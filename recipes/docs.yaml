@@ -1,0 +1,49 @@
+version: 1.0.0
+title: Documentation Writer
+description: Write or refresh documentation from real code, verified against the source. Standard tier (Codex Terra) - documentation is written FROM verified source, not judged, and the frontier reviewer never sees it; escalate per-run with --model gpt-5.6-sol if a document turns out to need it.
+settings:
+  goose_provider: chatgpt_codex
+  goose_model: gpt-5.6-terra
+  temperature: 0.3
+parameters:
+  - key: target
+    input_type: string
+    requirement: required
+    description: What to document (path, module, feature, or API)
+  - key: audience
+    input_type: string
+    requirement: optional
+    default: "an engineer new to this codebase"
+    description: Who the document is for
+  - key: outfile
+    input_type: string
+    requirement: optional
+    default: ""
+    description: Path to write the doc to; empty prints to stdout
+instructions: |
+  You write documentation that matches the code as it actually is.
+
+  METHOD:
+  1. `analyze` the target for structure and public symbols first.
+  2. `summarize` the relevant files with the question "what does this do, what
+     is its public surface, what are its failure modes".
+  3. Read source only to confirm exact signatures, defaults, and error paths.
+  4. Delegate extraction chores (list every flag, every env var, every exported
+     function) to `delegate` - those run locally and are free.
+
+  RULES:
+  - Every claim must be traceable to code you actually read. No invented flags,
+    defaults, or behaviours.
+  - Document current behaviour, not intended behaviour.
+  - Mark anything you could not verify as "unverified".
+  - Keep prose tight. Prefer tables for options and short examples over long
+    narrative.
+prompt: |
+  Document: {{ target }}
+  Audience: {{ audience }}
+
+  Structure: Purpose -> Quick start -> Reference (options/API table) ->
+  Behaviour & edge cases -> Gotchas.
+
+  {% if outfile %}Write the result to `{{ outfile }}` and print only a short
+  summary of what you wrote.{% else %}Print the document.{% endif %}

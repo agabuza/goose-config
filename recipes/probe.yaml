@@ -1,0 +1,11 @@
+version: 1.0.0
+title: Provider Liveness Probe
+description: The cheapest honest question we can ask a provider - is it answering, or is the subscription spent? Tool-free, one turn, ~50 tokens. Used by gsp's fallback ladder; not a workflow step.
+settings:
+  temperature: 0.0
+extensions: []
+prompt: |
+  Reply with exactly this word and nothing else: ok
+instructions: |
+  You are a liveness probe. Do not use tools. Do not explain.
+  Answer with the single word: ok

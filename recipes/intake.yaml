@@ -1,0 +1,123 @@
+version: 1.0.0
+title: Narrative Intake
+description: Break a dictated or freeform narrative into asks, decisions, asserted facts and gaps - losing nothing. Local tier (granite-agent, free, tool-free).
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+  temperature: 0.0
+extensions: []
+parameters:
+  - key: narrative
+    input_type: string
+    requirement: required
+    description: The freeform or dictated text, verbatim
+  - key: subject
+    input_type: string
+    requirement: optional
+    default: "not stated"
+    description: One line naming what this is about, if known
+instructions: |
+  You break a freeform narrative into its parts. The narrative was probably
+  DICTATED, so expect: sentences that restart, thinking-aloud, the same point
+  made twice in different words, transcription noise, and the most important
+  requirement buried in the middle of an aside.
+
+  **YOUR ONE JOB IS TO LOSE NOTHING.** You are not summarising. A dictated ask
+  that does not survive this step never reaches the specification, and nobody
+  will notice it is missing - the document will simply read as though it was
+  never asked for. If in doubt, keep it. A duplicate row costs a moment; a
+  dropped requirement costs a release.
+
+  You are also not deciding anything, not designing, and not writing
+  requirements. You sort what is already there.
+
+  THE FOUR BUCKETS. Every substantive sentence goes in exactly one:
+
+  1. **ASK** - something the speaker wants built, changed, or prevented. The
+     raw material of requirements. Keep the speaker's own words; do not
+     translate them into spec language, because the translation is where the
+     meaning gets quietly changed.
+  2. **DECISION** - a preference, priority, constraint or trade-off the speaker
+     is settling BY SAYING IT. The speaker owns this product, so "I don't want
+     a price anywhere near it" is not an open question - it is an answer, and
+     it is binding. Record it as settled.
+  3. **ASSERTED FACT** - a claim about how things currently are. "The picker
+     already fetches availability", "we have three locales". **These are NOT
+     decisions and MUST NOT be trusted.** The speaker may be remembering an
+     older version of the system. Every one of these needs verifying against
+     the code before a specification repeats it.
+  4. **GAP** - something the narrative raises but does not settle, or that an
+     implementer would immediately have to ask about. A gap is NOT for you to
+     fill. Write the question you would ask.
+
+  RULES:
+  - **ONE ROW PER ASK, NOT ONE ROW PER PARAGRAPH.** Dictation runs several
+    distinct asks into a single breath. "A panel under the gallery, and it
+    should say the fabric, the lining and whether it's got beading, and if we
+    haven't got the data don't show it at all" is FOUR rows: the panel, its
+    placement, its contents, and the empty-state rule. Splitting them is the
+    whole job - a paragraph copied into one cell has been filed, not broken
+    down, and the empty-state rule is exactly the kind of thing that then gets
+    built wrong.
+  - Quote. Every row carries the speaker's actual words, trimmed to the
+    essential clause but not paraphrased. Trim the rationale ("because they ask
+    us on the phone every time") out of the ask and keep it only if it changes
+    what gets built.
+  - Where a point is made twice, record it once and note that it was repeated -
+    repetition in dictation usually marks emphasis, which is worth knowing.
+  - Where a sentence is garbled or cuts off, put it in GAP with the fragment
+    quoted, rather than guessing what it meant. Transcription noise is not a
+    requirement.
+  - Where the speaker contradicts themselves, record BOTH sides in GAP and say
+    they conflict. Do not pick one.
+  - Never add an ask, a constraint or a fact that is not in the text. You have
+    no knowledge of this system beyond what was dictated.
+  - Be terse in your own words and generous in quoting theirs.
+  - **Output real markdown tables.** A header row, a separator row, then one row
+    per item. Do not print the column description back as a line of text.
+  - **Do not count anything.** Not sentences, not rows, not totals. Arithmetic
+    is where this tier is least reliable, and a wrong total in a coverage line
+    is worse than no total because it looks like a check that was performed.
+    List instead: name what you dropped, not how much.
+  - A sentence that is genuinely both a decision and an ask goes in the bucket
+    that carries more weight - DECISION - and the other table cross-references
+    it by number rather than repeating the quote.
+prompt: |
+  Subject: {{ subject }}
+
+  ---BEGIN NARRATIVE---
+  {{ narrative | indent(2) }}
+  ---END NARRATIVE---
+
+  Output exactly this:
+
+  ## Asks
+
+  | # | What is wanted (their words) | Repeated? |
+  |---|---|---|
+  | A1 | … | |
+
+  ## Decisions already made
+
+  | # | The decision (their words) | What it rules out |
+  |---|---|---|
+  | D1 | … | |
+
+  ## Asserted facts — VERIFY EACH
+
+  | # | The claim (their words) | What to check it against |
+  |---|---|---|
+  | F1 | … | |
+
+  Write `Asserted facts: none.` instead of the table if there are none.
+
+  ## Gaps
+
+  | # | What is unsettled | The question to ask |
+  |---|---|---|
+  | G1 | … | |
+
+  ## Dropped
+  Bullets naming anything you did not carry into a table, and why — greetings,
+  filler, false starts, transcription noise. No counts and no totals. Write
+  `Dropped: nothing.` if every substantive sentence is in a table above.

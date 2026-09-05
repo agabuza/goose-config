@@ -1,0 +1,1177 @@
+# Goose setup - four-tier, token-optimised
+
+Configured 2026-08-27. Goose 1.47.0.
+
+**2026-08-29:** the Claude tier moved from `claude-fable-5[1m]` to
+**`claude-opus-5[1m]`**, the latest Opus. The `[1m]` suffix is kept
+deliberately — the whole reason Claude sits on the implementer roles rather
+than the reviewer ones is the 1M context window (see "Why this way round"), so
+dropping the suffix would quietly invert the design. Verified live: the session
+banner reads `claude-acp claude-opus-5[1m]` and the model identifies as Claude
+Opus 5.
+
+## The routing rule
+
+| Tier      | Runs on                        | Cost        | Used for |
+|-----------|--------------------------------|-------------|----------|
+| **Heavy** | Codex ACP (`gpt-5.6-sol`) - default | cloud tokens | writing code, deep research, documentation |
+| **Heavy+**| Claude ACP (`claude-opus-5[1m]`) | cloud tokens | 1M-context research, planning, first-push implementation |
+| **Standard** | Claude ACP (`claude-sonnet-5[1m]`) | cloud tokens | fixing and spec-writing — roles an independent reviewer checks |
+| **Cheap** | Ollama `granite-agent` (local) | free        | analysing output, validating, cross-checking, GitHub churn, drafting comms |
+
+### Specification model ladder (2026-08-29)
+
+After evidence search, specification work no longer defaults to frontier
+models. The shell and Granite prepare bounded evidence; Luna performs
+finding-by-finding refinement; Terra drafts, verifies and reviews the delta.
+Opus/Sol are reserved for research, milestone review and an explicit
+`NEEDS_FRONTIER` packet: scope, precedence, adoption, missing evidence,
+unsatisfiability, owner decisions, or architectural ambiguity.
+
+| Spec role | Default | Override |
+|---|---|---|
+| Research | Claude Opus 1M | `GSP_SPEC_RESEARCH_PROVIDER` / `_MODEL` |
+| New draft | Codex Terra | `GSP_SPEC_DRAFT_PROVIDER` / `_MODEL` |
+| Iteration author | Codex Luna | `GSP_SPEC_AUTHOR_PROVIDER` / `_MODEL` |
+| As-built verification | Codex Terra | `GSP_SPEC_VERIFY_PROVIDER` / `_MODEL` |
+| Independent delta review | Codex Terra | `GSP_SPEC_REVIEW_PROVIDER` / `_MODEL` |
+
+For cross-provider independence, set either author or reviewer to
+`claude-sonnet-5[1m]` — the Sonnet identifier exposed by `claude-acp`, verified
+against the live provider on 2026-08-31 (both `claude-sonnet-5` and the `[1m]`
+variant resolve; the `[1m]` form is the one this configuration uses). The reviewer must not be the model that authored the
+change. Frontier models are explicit overrides, not iteration defaults:
+
+    GSP_SPEC_AUTHOR_PROVIDER=chatgpt_codex GSP_SPEC_AUTHOR_MODEL=gpt-5.6-terra gsp specloop 52
+
+`gsp specloop` takes only the PR number. It persists a per-PR checkpoint at
+`~/.cache/gsp/specloop-pr<PR>.state`, including the current author/review phase,
+review round and pushed SHA. Re-running `gsp specloop 52` therefore skips an
+author call when the preceding run already pushed its work but died during
+review. By default it continues until `READY` or an actionable failure; set
+`GSP_SPECLOOP_MAX=<n>` only when an unattended invocation needs a spending cap.
+
+The complete live transcript is both printed in the invoking terminal and
+appended to `~/.cache/gsp/specloop-pr<PR>.log`. `RDR` lines expose the wrapper's
+resume evidence, phase transitions and spend decisions; findings and agent
+output, including Goose's normally suppressed startup/prompt/tool preamble, are
+streamed in full. These are operational decision records, not hidden model
+chain-of-thought.
+    GSP_SPEC_REVIEW_PROVIDER=chatgpt_codex GSP_SPEC_REVIEW_MODEL=gpt-5.6-sol gsp specreview 52
+
+Everything delegated through the `delegate` tool runs on the **local** model
+(`GOOSE_SUBAGENT_PROVIDER: ollama`), so grunt work inside a cloud session is free.
+
+## Commands
+
+Local tier (free) - via the `gsl` wrapper, which reads the content for you:
+
+    gsl validate   <file> <criteria>            pass/fail per criterion
+    gsl crosscheck <claims-file> <truth-file>   drift between a doc and the source
+    gsl repl       <file> [focus]               analyse a log / output file
+    gsl repl -c    <command> [focus]            run a command, analyse its output
+    gsl comms      <file> [audience] [format]   draft a status update / summary
+    gsl gh         <gh-command> <task>          run a gh query, digest the result
+
+Heavy tier (cloud):
+
+    goose run --recipe research --params question="..." --params scope=.
+    goose run --recipe docs     --params target="src/foo.py" --params outfile=DOC.md
+
+Interactive session (defaults to Codex, smart_approve):
+
+    goose session
+
+## The local model: how `granite-agent` was chosen
+
+`granite-agent` is `granite4.1:8b` with `num_ctx 16384` baked in (see below).
+It replaced `qwen2.5-coder:14b`, which faked tool calls by printing JSON into
+message content.
+
+Two candidates were pulled and tested head-to-head:
+
+| Test | ornith:9b | granite4.1:8b |
+|---|---|---|
+| Native `tool_calls` (raw API, 3 tools) | PASS all 4 | PASS all 4 |
+| Correct tool among distractors | PASS | PASS |
+| Multi-turn (tool result fed back) | PASS | PASS |
+| Restraint (no tool needed) | PASS | PASS |
+| **Real Goose session (14 tools)** | **FAILED** - invented tool names (`execute`, `read`), 120s stream stall, hallucinated an unrelated "personal finance manager" task | **PASSED** - used real tools, no hallucination |
+| gh task / fs task time | 215s / 151s | 90s / 32s |
+| Cross-check digest (same input) | - | 67s vs qwen's 262s, identical verdicts |
+
+Lesson: a clean 3-tool probe proves nothing. `ornith` passed every isolated
+tool test and then collapsed under Goose's real 14-tool payload. Always test
+inside the actual harness.
+
+`ornith:9b` was tested and removed.
+
+### granite4.2:8b - tested and rejected (2026-08-27)
+
+4.2 is newer than 4.1 and was evaluated after the fact. It passes tool calling
+(all 4 probe tests native, both thinking modes) but FAILS structured output,
+which is the whole job of this tier: asked for a 4-row verdict table it rambled
+for 5150 tokens about one criterion with `think=0`, and produced a bracketed
+run-on with `think=1`. Granite 4.1 returns the correct 4-row table every run in
+185 tokens. Newer version, worse fit - 4.1 stays.
+
+Incidental: for thinking-capable models, `think=1` is *cleaner* than `think=0`,
+because reasoning goes to a separate field instead of bleeding into content.
+
+## Why the local recipes are still tool-free
+
+Even `granite4.1:8b` is unreliable at *autonomous multi-step* tool loops: when a
+`gh` command failed on a bad flag it stopped and asked for help rather than
+retrying, and when pushed to self-correct it dropped to printing suggested
+commands instead of running them.
+
+So the division of labour is: **the shell fetches, the model digests.** `gsl`
+runs the `gh`/file/command work itself - deterministic, exact, free - and the
+local recipes declare `extensions: []` to strip the tool surface entirely. The
+model only does what an 8B is reliably good at: reading text and reporting.
+
+Delegation *does* now work for single, explicit steps - a `delegate` call
+telling the subagent to run one named command executes locally and returns
+correct data (verified against live GitHub). Keep delegated tasks to one
+well-specified step; don't expect it to figure out a CLI on its own.
+
+## Context: the silent-truncation trap
+
+Ollama's default context is ~4K regardless of what the model supports. Sending
+40,672 chars produced a `prompt_eval_count` of only 2050 - the input was
+silently truncated and the model saw only the **tail**. Nothing errors; you just
+get a confident answer based on part of the data.
+
+Fix: `granite-agent` is a custom model with `num_ctx 16384` baked in via a
+Modelfile, so it applies no matter which client connects (Goose does not send
+`num_ctx`). Verified: the same 40k input now evaluates all 9086 tokens and the
+model sees both the first and last line.
+
+Sizing on the 8GB RTX 4060: 32768 ctx -> 11GB, 44% on CPU. 16384 -> 8.2GB,
+76% GPU. 12288 -> 7.5GB, 83% GPU. 16384 was chosen for headroom. To change it:
+
+    printf 'FROM granite4.1:8b\nPARAMETER num_ctx 12288\n' > Modelfile
+    ollama create granite-agent -f Modelfile
+
+`gsl` caps injected content at 40000 chars (`GSL_MAXCHARS`, ~10k tokens) to stay
+inside that window, and warns on stderr when it truncates.
+
+## Token controls in config.yaml
+
+- `GOOSE_AUTO_COMPACT_THRESHOLD: 0.6` - compact at 60% of context, not the default.
+- `GOOSE_TOOL_PAIR_SUMMARIZATION: true` - old tool call/response pairs become summaries.
+- `GOOSE_MAX_TOOL_RESPONSE_SIZE: 20000` - bigger tool output spills to a temp file
+  the agent reads on demand instead of landing in context. (Verified: output over
+  the cap is "written to" a file.)
+- `GOOSE_CLI_MIN_PRIORITY: 0.2` - terminal noise only, not tokens.
+- Extensions kept deliberately small - every enabled extension costs tool-schema
+  tokens on every turn. `code_execution`, `orchestrator` and `apps` are off.
+  `summarize` and `analyze` are on: they are the cheap way to read a codebase.
+
+## Gotchas found during setup
+
+- **Headless runs need `GOOSE_MODE=auto`.** The global mode is `smart_approve`,
+  which is right for interactive use but hard-fails in `goose run`. `gsl` sets
+  `auto` itself. For your own headless runs, prefix `GOOSE_MODE=auto`.
+- **Do not set `GOOSE_TOOLSHIM` globally.** It fires on the cloud path too and
+  burns an extra local call per turn. Not needed - local subagents call tools
+  fine without it - `granite-agent` emits native `tool_calls`, so the shim is
+  now redundant (it existed only for qwen2.5-coder, which faked them and has
+  been removed). If you ever need it: `GOOSE_TOOLSHIM=true
+  GOOSE_TOOLSHIM_OLLAMA_MODEL=granite-agent goose ...` (its default shim model
+  is `mistral-nemo`, which is not installed).
+- **Recipe params are substituted into the YAML before parsing**, so a multi-line
+  value breaks the recipe. Every free-text param uses `{{ x | indent(2) }}` to
+  survive this.
+- **The 14B model miscounts.** The validator asks for a list of problems, not a
+  "N passed / N failed" tally, because it got the tally wrong.
+- `goose doctor` in 1.47 launches an agent session rather than doing static
+  checks; it is not a config test.
+
+## Files
+
+- `~/.config/goose/config.yaml` - the config (backup: `config.yaml.bak.*`)
+- `~/.config/goose/recipes/` - research, docs (cloud) + validate, crosscheck, repl, comms (local).
+  The ENS-WORKFLOW-001 set - route, spec-author, spec-review, pr-fix, pr-review,
+  prbody, ready, wfcheck, specscan, testdigest - is listed under `gsp` below.
+- `~/.local/bin/gsl` - local-tier wrapper
+
+## Known limits of the local tier
+
+- **It miscounts.** Asked which author had the most PRs in a 6-row table it
+  answered "Tommaso Moro (2)" when Dependabot also had 2. Verify any count or
+  tally it produces; that is why the validator asks for a list of problems
+  rather than a numeric summary.
+- **It will not debug a CLI for you.** Give it the exact command via `gsl gh`.
+- **It does not fit fully in 8GB VRAM at 16K context** (76% GPU). Acceptable,
+  but a 12288 context is the fully-resident option if latency matters more.
+
+## Speed (measured, same task)
+
+- Cold (model not resident): ~35s, 5.3 tok/s
+- Warm: ~12s, 15.5 tok/s
+
+Quote the warm number. An earlier note claimed 2.7 tok/s; that was a cold-start
+measurement dominated by load time and understated throughput ~6x.
+
+## Installed models
+
+Only two, sharing the same blobs:
+- `granite-agent:latest` - what everything points at (granite4.1:8b + num_ctx 16384)
+- `granite4.1:8b` - the base layer granite-agent is built FROM; keep it
+
+Removed 2026-08-27: `granite4.2:8b`, `ornith:9b`, `qwen:latest`,
+`qwen2.5-coder:14b` (~20GB reclaimed).
+
+## Upgrade path
+
+The real ceiling is 8GB of VRAM. The models that would handle autonomous
+agentic loops well (`granite4.1:30b` at 17GB, `nemotron-3.5-lightning`,
+`qwen3.6:27b`) all need considerably more. On this machine, "shell fetches,
+model digests" is the architecture that works.
+
+---
+
+# PR orchestration: reviewer + fixer (`gsp`)
+
+Added 2026-08-28. Built for `agabuza/ensans-storefront`, whose delivery process
+is specified in `specs/DELIVERY_WORKFLOW_SPECIFICATION.md` (ENS-WORKFLOW-001).
+Point it elsewhere with `GSP_REPO` / `GSP_MAIN`.
+
+## The two roles, and why they are separate processes
+
+ENS-WORKFLOW-001 §2 is a loop: implement → reviewer → iterate until clear →
+report ready. `gsp` runs each half as its own Goose session, on a different
+model, in a different working tree.
+
+| Step | Role | Recipe | Model | Working tree | May write? |
+|---|---|---|---|---|---|
+| — | **Spec researcher** | `spec-research` | Claude ACP `claude-opus-5[1m]` | the repo, read-only | Writes one brief |
+| — | **Spec drafter** | `spec-draft` | Codex ACP `gpt-5.6-terra` | a worktree on the spec branch | Yes — the new spec + `specs/README.md` |
+| — | **As-built cross-check** | `spec-verify` | Codex ACP `gpt-5.6-terra` | the repo, read-only | **No** |
+| 0 | **Entry router** | `route` | local `granite-agent` | none (tool-free) | No |
+| 1–2 | **Spec author/refiner** | `spec-author` | Codex ACP `gpt-5.6-luna` | a worktree on the spec branch | Yes — the spec file only |
+| 3 | **Spec reviewer** | `spec-review` | Codex ACP `gpt-5.6-terra` | `ensans-prs/review-pr<N>`, detached | **No** |
+| 5 | **Implementer (first push)** | `impl` | Claude ACP `claude-opus-5[1m]` | a worktree on the feature branch | Yes — code + push, never `specs/` |
+| 5 | **Implementer / fixer** | `pr-fix` | Claude ACP `claude-opus-5[1m]` | the worktree holding the PR branch | Yes — commit + push only |
+| 5 | **PR body composer** | `prbody` | local `granite-agent` | none (tool-free) | No |
+| 6 | **Reviewer / auditor** | `pr-review` | Codex ACP `gpt-5.6-sol` | `ensans-prs/review-pr<N>`, detached at the PR head | **No** |
+| 7 | **Ready check** | `ready` | local `granite-agent` | none (tool-free) | No |
+| — | **Spec obligations** | `specscan` | local `granite-agent` | none (tool-free) | No |
+| — | **Workflow check** | `wfcheck` | local `granite-agent` | none (tool-free) | No |
+| — | **Claims cross-check** | `crosscheck` | local `granite-agent` | none (tool-free) | No |
+| — | **Test digest** | `testdigest` | local `granite-agent` | none (tool-free) | No |
+
+### The front half was missing until 2026-08-28
+
+`gsp` began as the back half of ENS-WORKFLOW-001 §2 — implement, review,
+iterate, report ready — because that is the half that was already happening.
+Steps 1–4 existed only in the document. A unit could be routed by nothing but
+the operator's judgement, which is what §4.4 forbids, and the spec round the
+whole sequence exists for (§1) had no command.
+
+`route`, `spec-author` and `spec-review` are that half. They are separate
+recipes rather than flags on the existing ones for one reason: **FR-002 and
+FR-003.** A spec change and its implementation must not reach the reviewer in
+the same push, and implementation must not begin — *including locally* — before
+the spec round is clear. A single agent holding both jobs discharges that rule
+on its own honour. Two recipes, one of which is told in its instructions that it
+may not write code at all, does not depend on honour.
+
+**`spec-author` is the only recipe here allowed to touch `specs/` and forbidden
+to touch anything else.** `pr-fix` is the mirror: it implements, and a finding it
+can only resolve by amending a spec is a STOP and a return to step 1, not a
+diff it is permitted to write.
+
+### Why this way round (revised 2026-08-28)
+
+The first cut had Claude reviewing and Codex fixing. That was wrong for this
+repository, and the reasoning is worth keeping because it is not obvious:
+
+- **The implementer needs the bigger window, not the reviewer.** The reviewer's
+  input is bounded — a diff, plus the spec sections the PR body names. The
+  implementer's is unbounded: it must hold §9 of the governing spec, the
+  surrounding components, eleven i18n keys across three locale maps, and the
+  test surface, and navigate to all of it. So the 1M-context model belongs on
+  `pr-fix`.
+- **Reviewing here is audit work.** Did the body name the version; did a spec
+  amendment travel with its implementation; was there an explicit no-issues
+  round. That is reading against a checklist. Implementing is synthesis.
+- **Cost follows turns.** Review is one pass; implementation is many turns of
+  tool loops. Putting the expensive model on the many-turn role is what drained
+  the ACP credits on 2026-08-28.
+- **The live evidence agrees.** The one real review round run to completion was
+  on Codex, and it produced nine correctly-cited findings including two process
+  violations.
+
+What is NOT a preference: **the reviewer must never be the model that wrote the
+code in that PR.** Direction is taste; sameness is the defect. If one tier is
+unavailable, skip the round rather than let one model review its own branch.
+
+Separation is not decoration. The reviewer runs in a **different clone**, on a
+**detached HEAD**, with `remote.origin.pushurl` set to `DISABLED-BY-GSP`, so it
+has no branch to commit onto and no remote to push to. A reviewer that can
+silently rewrite the branch it is judging is not a reviewer.
+
+The 1M-context model reads; the coding model writes. Both are told, in the
+recipe rather than in the prompt, that merging belongs to the user
+(ENS-WORKFLOW-001 §5).
+
+## Commands
+
+    gsp specnew <ID> <path> "<subject>"       a NEW spec, end to end
+    gsp research "<subject>" [scope]         the evidence base -> a brief
+    gsp verify   <spec> [sections]           factual claims vs the code
+    gsp feature <spec> "<what>" [br] [rounds]  the whole sequence, unattended
+    gsp route <spec|none> "<unit>"   step 0: where does this enter? (local, free)
+    gsp specpr <spec> <br> "<change>" steps 1-2: amend spec, open spec-only PR
+    gsp specreview <pr> [focus]      step 3: review the DOCUMENT (cloud)
+    gsp body <spec> "<what>" [label] [entry]  step 5: compose the §3.2 PR body
+    gsp ready    <pr> [gate-label]   step 7: the §3.3 conditions (local, free)
+
+    gsp status                    open PRs: branch, rounds answered, worktree
+    gsp review   <pr> [focus]     read-only reviewer -> findings file (cloud)
+    gsp wfcheck  <pr>             PR body vs ENS-WORKFLOW-001 §3.2 (local, free)
+    gsp spec     <file> [sec]     spec section -> obligations checklist (local, free)
+    gsp crosscheck <pr> [label]   PR body claims vs the diff or a gate log (local)
+    gsp integrate  <pr>           ahead/behind dev, conflicts, dirty (no model)
+    gsp fix      <pr> [file]      resolve, gate, push, comment (cloud)
+    gsp loop     <pr> [rounds]    review -> fix -> repeat until READY (default 3)
+
+    gsp gates    [dir] [label]    the gates, via the Linux-copy workaround
+    gsp baseline                  cache the origin/dev failing set
+    gsp delta    <label>          regressions against that baseline
+    gsp worktree <pr>             which worktree holds the PR branch
+    gsp rounds   <pr>             rounds answered so far
+
+Findings and gate logs land in `~/.cache/gsp/`, one file per round
+(`pr51-round5.md`), so a round is re-readable and re-runnable without paying
+for the review twice.
+
+## Fire and forget: `gsp feature`
+
+    gsp feature specs/GOWN_PRODUCT_DETAIL_PAGE_SPECIFICATION.md \
+        "Show a fabric-composition panel on the gown PDP"
+
+One command for the whole of §2. It routes the unit, runs the spec round if the
+route says one is needed, implements on a *separate* branch, runs the review
+round to `READY`, and finishes with the §3.3 check. Everything is teed to
+`~/.cache/gsp/feature-<slug>.log`, so an unattended run is readable afterwards.
+
+**It stops at ready-to-merge and never merges** (§5). Beyond that it halts, on
+purpose, at the five places ENS-WORKFLOW-001 says the call is not an agent's:
+
+| Halt | Rule | Why it is not automated |
+|---|---|---|
+| The document does not govern the unit | §2 precedence | Finding the right spec is a judgement about the whole `specs/` tree |
+| The spec is not agreed | FR-009 | The unit waits on a register item, and **recording one is the owner's call** |
+| Spec-only unit | §2.1 | It leaves at step 3; steps 4–6 are vacuous and MUST NOT be performed |
+| Implementer or fixer emits `RETURN-TO-STEP-1:` | FR-008 | The spec is silent or wrong; that returns the unit to step 1 |
+| Review round hits the cap without `READY` | §3.3 | Reporting ready on an unclean round is exactly what FR-004 forbids |
+
+The `RETURN-TO-STEP-1:` marker is a first-line contract in `impl.yaml` and
+`pr-fix.yaml`. It exists so the orchestrator can tell "the spec does not settle
+this" apart from an ordinary failed round — without it, a fixer would be looped
+against a requirement that has not been written yet.
+
+**The router is escalated to the cloud tier here**, unlike a bare `gsp route`.
+Unattended, a wrong §0.3 call is *acted on* rather than read, and the local 8B
+gets that call wrong (see the section below). `GSP_FEATURE_LOCAL_ROUTE=1`
+overrides it; there is no good reason to.
+
+`gsp feature` is a composition of commands that all still work alone — use them
+step by step when you want to read the route yourself, which is the honest
+default for anything load-bearing.
+
+## The primary commands
+
+Everything else in this file is machinery these two call.
+
+    gsp define @notes.md          # problem statement -> reviewed spec PR
+    # read it, merge it yourself
+    gsp build-pr 57               # merged spec PR -> linked implementation PR
+    gsp build GOWN_FABRIC_PANEL   # merged spec -> implementation PR (no PR provenance)
+
+**`gsp define`** takes your problem statement — dictate into a file and pass
+`@file`, or `-` for stdin — and runs one cloud agent that reads the repo,
+checks any factual claim you made against the code, drafts the specification in
+the house skeleton, registers it in `specs/README.md` §2 and §8, and opens the
+PR carrying it alone. Then spec review rounds until the reviewer is clean, and
+it **stops**.
+
+It stops there deliberately. Merging is yours (§5), and a spec-only unit leaves
+at step 3 anyway (§2.1) — there is no implementation phase to follow. The pause
+is also the point at which a human reads the document before it binds anything.
+
+**`gsp build`** takes the merged specification by name, id or path —
+`GOWN_FABRIC_PANEL`, `ENS-FABRIC-001`, or the path — implements it on its own
+branch, opens the PR, and runs review → fix until the reviewer returns `READY`.
+Then the §3.3 check, and it stops. You merge that one too.
+
+**`gsp build-pr <number>` is the preferred bridge from a specification update
+to its implementation.** It requires the source PR to be merged into the
+configured integration branch, verifies that its merge commit is contained in
+the freshly fetched `origin/dev`, and requires exactly one changed governing
+`specs/*.md` document (apart from `specs/README.md`). It then runs the same build
+loop on `feat/<spec-slug>-pr<number>`. The implementation prompt and PR body
+carry the source PR URL and merge SHA, and
+`~/.cache/gsp/build-pr<number>.receipt` records the source-to-implementation
+mapping and final `READY` state. The unique suffix allows later amendments to
+the same specification to produce distinct implementation units.
+
+A normal `gsp build <spec>` is always a fresh start. It fetches `origin/dev`,
+resolves and reads the specification from that fetched Git tree (never from the
+caller's current checkout), and creates `feat/<spec-filename-slug>` as a clean
+dedicated worktree based exactly on `origin/dev`. If that branch already exists,
+it stops instead of deleting recoverable work.
+
+Use `gsp build continue <spec>` after an interrupted build. It finds or restores
+the existing spec-named feature worktree without cleaning it, prints its commits
+and uncommitted status relative to `origin/dev`, and lets the implementer finish
+the in-place work. If an open implementation PR already exists, it skips the
+first-push implementation call and resumes at the review loop.
+
+If the branch it resumes is already contained in `origin/dev` — clean, no
+commits ahead, and its PR merged — it prints `NOTHING TO BUILD`, names the
+merged PR and exits 0 **without running the implementer**. That branch is spent;
+a further unit of the same specification needs its own branch, so delete the
+old one and its worktree and start a fresh `gsp build`. A worktree left behind
+by a run that died before the first push looks identical in Git terms, which is
+why the merged PR is part of the test and not an afterthought: without it, the
+stub gets refused too. Should no open PR exist after the implementer has run,
+the halt now distinguishes a branch whose work already merged from an
+implementer that genuinely failed to open one — the open-only PR lookup cannot
+see a merged PR, and used to blame the implementer for both.
+
+It refuses to run if the document is not on `origin/dev` yet, because building
+against a spec still sitting in an unmerged PR is how the code and the
+requirement drift apart before either has landed.
+
+Either command halts rather than guessing when the implementer or fixer emits
+`RETURN-TO-STEP-1:` — the spec is silent or wrong, which is a spec change and
+not a coding problem (FR-008). Logs land in `~/.cache/gsp/define-*.log` and
+`build-*.log`.
+
+### What the writer is held to
+
+- **Your decisions bind.** A preference you stated is an answer, not an open
+  question — you own the product. "No prices anywhere" is recorded as settled,
+  never demoted into the §0.4 adoption gate.
+- **Your factual claims do not.** *"I think we already have fabric in the
+  collections file"* is checked against the code before the document repeats
+  it, and reported CONFIRMED or CORRECTED with both sides quoted. A requester
+  describing their own system is often describing an older version of it.
+- **Nothing you asked for goes missing.** It must produce an ask-coverage
+  table naming the section that carries each ask, or saying it was not carried
+  and why. Dictation is where asks vanish, because you cannot easily re-read
+  what you said.
+- **Questions you left open stay open**, in §0.4 and the register, as yours
+  (FR-010).
+- **The `Status:` line.** §0.3 evaluates it mechanically, and documents here
+  are already defective for getting it wrong — a bare `Proposed` is UNDEFINED,
+  free-form prose is a defect, and asserting implementation-readiness while
+  making adoption a prerequisite is the ENS-BOOKING-002 defect. The writer
+  states its blocker explicitly.
+
+## The daily shape## The daily shape
+
+A unit that needs a spec change — the full sequence:
+
+    gsp route specs/GOWN_PRODUCT_DETAIL_PAGE_SPECIFICATION.md \
+        "Show the fabric panel on the gown PDP"        # step 0 — free
+    # read the route. It is a draft, not a verdict — see the warning below.
+    gsp specpr specs/GOWN_PRODUCT_DETAIL_PAGE_SPECIFICATION.md \
+        spec/pdp-fabric-panel "Add §7.4: the fabric panel …"   # steps 1–2
+    gsp specreview 52          # step 3 — and then STOP until it is clear
+    # only now:
+    gsp checkout 52 && gsp fix 52                              # step 5
+    gsp review 52              # step 6
+    gsp ready 52 booking       # step 7 — report ready; never merge
+
+A unit whose spec is already agreed enters at step 5 (§4.1) and skips the first
+three commands. `gsp route` is what decides which of those two you are in, and
+the answer is not yours to pick (§4.4).
+
+    gsp status                 # what is open and how far along it is
+    gsp wfcheck 51             # free — is the PR body even compliant?
+    gsp review 51              # cloud — findings
+    # read ~/.cache/gsp/pr51-round5.md yourself before spending on a fixer
+    gsp fix 51                 # cloud — takes the newest findings file
+    gsp gates ~/…/ensans-storefront-booking booking && gsp delta booking
+
+`gsp loop 51 3` chains review→fix up to three times and stops the moment the
+reviewer returns `READY`. Use it when you trust the unit; use the individual
+commands when you do not. **Read the findings before running the fixer** — that
+is the one manual step worth keeping, because the fixer will act on a wrong
+finding as readily as a right one.
+
+## GitHub is the review surface
+
+Findings do not live in `~/.cache/gsp`. They live on the PR, as **inline review
+comments anchored at `path:line`** — the shape this repository's rounds are
+already written in (all 27 comments on #51 are inline; every review body is
+empty). The local file is a mirror, not the source of truth.
+
+    gsp review 51            # reviews, then posts the round to the PR
+    gsp findings 51          # pull the newest posted round back down
+    gsp post 51 <file>       # post a findings file by hand (retry path)
+    gsp checkout 51          # create a worktree for the PR branch on this machine
+    GSP_NO_POST=1 gsp review 51    # review without posting
+
+That is what makes a round survive a different machine: reviewer runs on the
+laptop, fixer picks the round up on the desktop, and neither needs the other's
+filesystem. `gsp fix` now reads GitHub first and falls back to the local mirror
+only when nothing is posted.
+
+**The agent never posts.** `pr-review` is still forbidden from running
+`gh pr review` or `gh pr comment`; `~/.local/libexec/gsp-review-io` does the
+posting, from the extracted report. So what lands on the PR is exactly what you
+can read locally, the reviewer keeps no write capability, and a review can never
+be posted from the middle of a model's reasoning.
+
+### What anchors and what does not
+
+A comment can only be anchored to a line that is present in the diff. The helper
+parses the diff hunks, anchors what it can, and puts the rest in the review body
+under "Findings not anchorable to the diff" with the reason — so nothing is
+silently dropped. On round 5 of #51: **8 of 9 anchored**, F8 went to the body
+because `AvailableSlotPicker.tsx:785` is not in the diff.
+
+`## Checked and clean` and `## Not verified` always go in the body; they are not
+about a line.
+
+### Reading a round back
+
+`gsp findings <pr>` reassembles the markdown report from the posted review: the
+verdict from the body, the findings from the inline comments (matched to the
+review by `pull_request_review_id`, so other people's comments are not picked
+up), then the non-anchorable ones and the trailing sections. Round numbers come
+from a `<!-- gsp:review round=N head=SHA -->` marker in the body — invisible when
+rendered, exact when parsed.
+
+Re-posting the same round is refused unless `GSP_FORCE=1`, so a re-run after a
+crash does not duplicate a round.
+
+## Running reviews in parallel
+
+One clone per PR, at `ensans-prs/review-pr<N>`, created on first use:
+
+    gsp review 51 &
+    gsp review 52 &        # different clone, no interference
+
+They are **independent clones, not worktrees**, because a worktree shares the
+main repository's remotes and the push guard has to bind the reviewer only —
+disabling push on a shared remote would disable it for your own work too. The
+`.git` here is 17M, so a clone costs a couple of seconds and about that much
+disk. Each one gets `remote.origin.pushurl = DISABLED-BY-GSP` and sits on a
+detached HEAD at the PR head.
+
+A `flock` on `~/.cache/gsp/review-pr<N>.lock` keeps two reviews of the *same*
+PR from yanking the checkout out from under each other. The second command now
+waits and retries visibly for up to five minutes, then continues automatically
+when the first reviewer releases the lock. Set `GSP_REVIEW_LOCK_WAIT` to change
+the timeout in seconds (`0` restores fail-fast behavior). A timeout prints the
+lock path and tells the operator that the same command is safe to resume.
+
+    gsp clean         # remove clones for PRs that are no longer open
+    gsp clean 51      # remove one clone and its cached rounds
+
+The old shared `ensans-prs/review-worktree` is no longer used by `gsp`. It is
+left in place in case you use it by hand; delete it when you are ready.
+
+## Round numbering
+
+Rounds are counted from the PR itself, not from local state: `gsp` greps the
+comment thread for `## Round <n> addressed`, the convention PR #51 already uses.
+So the numbering survives a reboot, a different machine, and rounds you did by
+hand.
+
+## Gates
+
+`pnpm install` fails in-repo (`EPERM … futime`, Windows mount under WSL), so
+`gsp gates` tars the tree to a Linux temp dir, installs there, runs
+`validate:catalog` / `check` / `test` / `build`, extracts the failing test set,
+and writes it to `~/.cache/gsp/gates-<label>.txt`. Nothing is written back.
+
+`gsp baseline` does the same for `origin/dev` and caches the result; `gsp delta`
+diffs the two. That is the difference between "17 failures, same as baseline"
+and "17 failures, but not the same 17" — the check specs/README.md §4 asks for
+and the one a count alone cannot make.
+
+Note `pnpm` here is 11.15.1 while the repo pins 10.4.1 via `packageManager`. It
+has not bitten yet; if a gate result looks impossible, check that first.
+
+## What runs locally, and why it is safe there
+
+The rule the local tier earns its place with: **it never decides, it only
+extracts.** Anything that is a count, a set comparison or a verdict is computed
+in the shell, deterministically, and the model is handed the result to explain.
+
+| Command | What the shell does | What the 8B model does |
+|---|---|---|
+| `gsp spec F [sec]` | slices the section out of the markdown by heading level | lists the MUST/SHOULD sentences with their `FR-` / `§` refs |
+| `gsp wfcheck <pr>` | fetches the PR body | reports which §3.2 statements are absent |
+| `gsp route <spec> "<unit>"` | extracts the `Status:` line, the §0.4 gate, the §8 register rows and the document's heading list | applies §0.3 and §4 to what it was handed |
+| `gsp body <spec> …` | extracts the same, plus the cached failing-set delta | composes the §3.2 block, marking absent facts `TODO:` |
+| `gsp ready <pr> [label]` | pulls the posted round, the delta and the body | verdicts the three §3.3 conditions |
+| `gsp crosscheck <pr>` | fetches the body and the diff (or a gate log) | reports claims the source does not support |
+| `gsp gates` | runs the gates, extracts the failing set, `comm`s it against the baseline | explains only the entries `comm` produced |
+| `gsp integrate <pr>` | `rev-list --count`, `merge-tree` | **nothing — no model involved** |
+
+That last row is the point. Ahead/behind counts and conflict detection are
+exactly the kind of thing the local model gets wrong (it once answered "Tommaso
+Moro (2)" for the most-PRs author when Dependabot also had 2), and exactly the
+kind of thing git answers exactly and free. So git answers it.
+
+`gsp gates` will not let the model near the failing set either: `comm -13`
+produces the new failures, and `testdigest` is told in its own instructions that
+the list is authoritative and it may not add to it.
+
+### Feeding the local output upstream
+
+`gsp spec` output can ride into the implementer as an index into the document:
+
+    gsp spec specs/BOOKING_SLOT_PICKER_UX_REDESIGN.md 9 > /tmp/o9.md
+    GSP_CHECKLIST=/tmp/o9.md gsp fix 51
+
+`pr-fix` is told the checklist was extracted mechanically, is an index and not
+the document, and that where the two disagree the specification wins. That
+framing matters, because the extraction is imperfect: scanning §3 of
+ENS-WORKFLOW-001 returned 10 obligations with their `FR-007` / `FR-009` / `FR-011`
+refs correct in 54 seconds, but it marked every row "Applies when: always" even
+for the ones §3.1 makes conditional, and it did not separate the §3.1 spec-PR
+obligations from the §3.2 implementation ones. Useful as a map. Not a checklist
+to tick.
+
+## `gsp route` is a draft, not a verdict
+
+Measured on 2026-08-28, on the two questions the router is asked:
+
+- **Finding and reading the document — reliable.** Given the heading list it
+  picked the right governing section, quoted the `Status:` line verbatim, and
+  stopped inventing feature requirements once told not to.
+- **The §0.3 judgement — not reliable.** Handed
+  `BOOKING_SLOT_PICKER_UX_REDESIGN.md`, whose status line says §9 *"binds
+  nothing until the spec round on its PR is clear"*, it **quoted that blocker
+  and then answered `AGREED`**. A stated, unresolved precondition on
+  implementation means **not agreed** (§0.3), so the correct answer was *waits
+  on the register item*. That is FR-010's failure mode exactly — an agent
+  picking the convenient half of a line and thereby granting itself a gate the
+  owner holds.
+
+So: read the `## Agreed?` block yourself, against the quoted words directly
+beneath it. The router's value is that it *fetches and quotes the right words*;
+deciding what they mean is a judgement an 8B model does not make. Where the
+answer will be acted on:
+
+    GSP_ROUTE_PROVIDER=chatgpt_codex GSP_ROUTE_MODEL=gpt-5.6-sol gsp route …
+
+Two things are decided in shell instead, because a model can be talked out of
+them and `comm` cannot:
+
+- **Routing a feature against ENS-WORKFLOW-001 is refused outright.** That
+  document owns the *order* in which work happens and is never a feature's
+  requirements; asked twice with a UI change, the local model answered "YES,
+  this governs it" both times. `GSP_ROUTE_PROCESS=1` overrides it for a genuine
+  process change.
+- **Truncation is announced.** The §8 register runs to tens of KB and the local
+  context is 16K; `gsp route` caps it at `GSP_REGISTER_MAX` and says so in the
+  output rather than letting the model answer from a silently clipped register.
+
+## rtk: the filter Goose was not using
+
+`rtk` was wired into Claude Code only — a `PreToolUse` hook in
+`~/.claude/settings.json`. Goose has no equivalent hook (`rtk hook` supports
+claude, cursor, gemini, copilot and droid, not goose), so until 2026-08-29
+every Goose recipe here paid full price for its command output, on the cloud
+tiers, which is where it hurts most.
+
+Measured on this machine (`rtk gain`):
+
+| Command | Saved |
+|---|---|
+| `rtk gh pr diff` | **91.9%** |
+| `rtk git diff origin/dev…` | 85.8% |
+| `rtk pnpm install` | 42.3% |
+| `rtk grep` | 27.8% |
+| `rtk read` | 11.5% |
+
+`gh pr diff` is the single biggest one, and it is the core input to both
+reviewers. On PR #51: **125,772 bytes raw → 24,278 filtered.** It keeps file
+paths and `@@` hunk headers, so the `path:line` citations every review recipe
+demands survive it. It does drop context lines — the recipes now say to treat
+the condensed diff as a map and still open the exact range with `sed -n` around
+a finding.
+
+**It fixed a silent correctness bug, not just cost.** `gsp crosscheck` piped
+`gh pr diff` into the local model capped at `GSP_MAXCHARS` (40,000). The raw
+diff for #51 is 125KB — so two thirds of it were being cut off with no warning,
+and the model was reporting on claims it could not see the evidence for.
+Filtered, the whole diff fits under the cap. This is the silent-truncation trap
+this README warns about, found in the tooling that warns about it.
+
+Two places deliberately do **not** use it:
+
+- **The gates.** `run_gates` compares the failing test SET against a baseline
+  with `comm`. That arithmetic depends on vitest's exact output, and a filtered
+  test log would break the distinction between a regression and the baseline.
+  Gates run raw, and every implementer recipe is told so explicitly.
+- **`gh --json` calls.** Already minimal, and filtering would mangle the jq
+  output `gsp` parses.
+
+`GSP_NO_RTK=1` bypasses it. The cloud recipes ask for `rtk` by name and are told
+to fall back to the plain command if it is not on PATH, since a Goose session
+may not inherit it.
+
+## What the local tier does and does not decide
+
+`gsp wfcheck` is free and takes ~27s. It answers one question well: **is a
+required statement missing from the PR body?** — which specification and
+version, the §0.4 gate status, the quoted `Status:` line, the gate results,
+the outstanding verification.
+
+It does **not** decide whether the specification is actually agreed. On PR #51
+it marked C4/C5 "n/a — spec is agreed" from a body that describes §9 as
+`Proposed`. That judgement is ENS-WORKFLOW-001 §0.3 reasoning and belongs to the
+reviewer. Treat `wfcheck` as a completeness check, never as a verdict.
+
+## What is deliberately not automated
+
+- **Merging.** Both recipes prohibit it in their instructions, and §5 is quoted
+  in both. `dev` is a live storefront and merge order has had consequences.
+- **The spec round.** ENS-WORKFLOW-001 §2 steps 1–3 are a separate PR that
+  carries the spec alone and stops at review. `pr-fix` is instructed that if a
+  finding can only be resolved by amending a specification, it must stop and say
+  so rather than write the code — that is a return to step 1, not a fix.
+- **Approving.** `pr-review` never runs `gh pr review`. Its output is a file you
+  read; posting it is your call.
+
+## What PR #52 exposed (2026-08-29)
+
+The first real `gsp define` run. `spec-write` produced a registered
+specification and PR #52; round 1 of `spec-review` returned `ISSUES: 9`,
+including a genuine catch — a literal `$4,000` in a research quotation, against
+house rule 2's absolute no-prices rule. Then it fell over, and the way it fell
+over exposed three bugs worth keeping written down.
+
+**Two upstream failures, back to back.** The `spec-author` round hit *"You've
+hit your session limit"* on the Claude tier and pushed nothing. The round-2
+reviewer then died on an OpenAI `server_error` (500, request
+`d0a969f6-62c4-4df0-9d72-fec5f7ee374b`). Neither is a defect here — but what
+the orchestrator did about them was.
+
+**Bug 1 — round numbering collided.** `rounds_done` counts `## Round N
+addressed` comments, which only an *author* posts. When the author died it
+posted nothing, so round 2 was numbered "round 1" again. `next_round` now takes
+the max of answered rounds and **posted reviews** (`review_rounds_posted`
+already existed and was unused for this).
+
+**Bug 2 — a failed round deleted a successful one.** The reviewer wrote to
+`pr<N>-round<r>.md` and, on failure, `rm -f`'d it. With the collision above,
+that erased round 1's good findings. Extraction now goes to a `.partial` file
+which is installed over `$out` only on success; a failed run never deletes a
+file it did not write. The findings survived anyway — they were already posted
+to the PR, and `gsp findings 52` pulled them back. That is exactly what "GitHub
+is the review surface" is for, and this is the first time it paid.
+
+**Bug 3 — an author that pushed nothing was not noticed.** The loop went
+straight on to review an unchanged PR, spending a full cloud review to
+rediscover findings it already held. `define` and `build` now compare the
+branch head before and after the author/fixer; if it did not move, the round
+did not happen, and they halt naming the resume command — `gsp specreview <pr>`,
+**not** `gsp define`, which would open a second PR for the same document.
+
+The shape of all three: the pipeline assumed its agents either succeed or
+crash, and a cloud agent has a third state — it runs, burns its budget, and
+returns nothing. Every loop that spends money on the next step needs a
+did-anything-actually-happen check between them.
+
+Not fixed: there is no retry. A transient 500 still ends the run, and the fix
+is to re-run the same command once the upstream recovers.
+
+## Gotchas found while building this
+
+- **The reviewer must not delegate its JUDGEMENT** (revised 2026-08-31). The
+  first live run spawned subagents and spent twelve minutes retrying
+  `gh api repos/ensans/prs/51` — a wrong path the local 8B invented — before it
+  was killed. The response was a blanket `delegate` ban in `pr-review`,
+  `spec-review` and `spec-verify` plus `GOOSE_SUBAGENT_MAX_TURNS=1`. That
+  overshot: the failure was **network access inside a subagent**, not
+  delegation. Measured over the three days to 2026-08-31, the ban cost real
+  money — 1,980 `shell`/`Terminal` calls on paid models against 9 `delegate`
+  calls, a 220:1 ratio, with `gpt-5.6-sol` and Opus running their own `rg`.
+  The ban is now scoped instead of blanket. Every cloud recipe carries the same
+  clause:
+    - **allowed** — mechanical enumeration over files already on disk, where
+      the answer is a list and its correctness is checkable at a glance;
+    - **forbidden** — verdicts, severities, any reading or application of a
+      spec clause, and *any* network call (`gh`, `curl`, `git fetch`,
+      `pnpm install`). Fetch remotely yourself, write it to a file, delegate
+      reading the file. That single rule is what actually kills the `gh api`
+      loop.
+    - **the evidence rule** — a subagent's answer is a LEAD, never evidence.
+      No `path:line` from a subagent reaches a report until the calling model
+      re-opens the line itself. Reviewers must declare every delegated question
+      in a `## Delegated` section, marked `confirmed` or `discarded`; a finding
+      built on an unconfirmed lead may not appear.
+    - **one round per question**, with `GOOSE_SUBAGENT_MAX_TURNS=4` in the
+      review paths (was 1) and `6` globally. Hitting the cap means the wrong
+      thing was delegated.
+  Verified end-to-end on 2026-08-31: a Luna parent delegated a `routeMeta`
+  enumeration, the local subagent answered correctly from `deltest/`, and the
+  parent re-ran `rg` itself before reporting.
+- **`impl` and `pr-fix` were never told delegation existed.** Neither recipe
+  mentioned `delegate` in either direction, which is why 215 Opus `Terminal`
+  calls in three days were grunt work. Both now carry the clause above.
+- **The review clone needs executable dependencies.** Before starting the
+  reviewer, `gsp review` checks `pnpm exec vitest --version`. If unavailable it
+  links a PR worktree (or main checkout) dependency tree only when
+  `pnpm-lock.yaml` is byte-identical; otherwise it runs a visible
+  `pnpm install --frozen-lockfile`. The recipe must attempt `gsp gates` as a
+  fallback rather than silently classifying local gates as unavailable.
+- **The CLI interleaves tool calls with the answer.** `gsp review` keeps the
+  whole trace in `pr<n>-round<r>.raw.log` and extracts the report from the last
+  `## Verdict` heading to EOF. Without that, the fixer would be handed the
+  reviewer's shell history as if it were findings.
+- **Give the local model the RIGHT source of truth, or it will confidently
+  report that everything is missing.** The first wiring of `gsp crosscheck`
+  compared the whole PR body against a gate log. Every row came back MISSING —
+  correctly, since a build log contains no specification — and the model then
+  built a page of alarming conclusions on top of the category error. It now
+  extracts the body's own `## Gates` section (falling back to lines naming a
+  command or a count) and checks only that against the log. Same model, same
+  recipe: 5 focused rows in 73s instead of 8 wrong ones in 130s.
+- **A loose keyword grep is a bad narrowing.** The intermediate version filtered
+  the body for `test|build|check|...` and dragged in prose that merely mentioned
+  a test file, which the model then reported as a mismatch against a build log.
+  Narrow structurally (by heading), not lexically.
+- **`gpr` was taken** — it is an alias for `git pull --rebase` in your zsh
+  config, and a shell alias silently wins over a script on `PATH`. Hence `gsp`.
+- **`git fetch origin pull/N/head:branch` refuses** when that branch is checked
+  out. The review clone now fetches to `FETCH_HEAD` and checks out detached,
+  which is what you want for a reviewer anyway.
+
+## Verified on 2026-08-28
+
+- `gsp baseline` against `origin/dev`: `install`, `validate:catalog`, `check`
+  and `build` all pass; `test` reports **exactly 17 failures, all in
+  `server/tryon.test.ts`** — the baseline specs/README.md §4 documents, now
+  cached at `~/.cache/gsp/baseline.txt` and diffable with `gsp delta`.
+- `gsp wfcheck 51`: 27s, free, correctly located every §3.2 statement in the
+  PR body.
+- `gsp status`, `gsp rounds`, `gsp worktree`: read PR #51 as 4 rounds answered
+  on `feat/booking-calendar-any-date-impl` in `ensans-storefront-booking`.
+- `gsp gates` on the PR #51 worktree: 17 failing, `comm` against the cached
+  baseline reports **no new failures** — independently matching what the
+  reviewer concluded from its own run. The local digest correctly stayed silent.
+- `gsp integrate 51`: 9 ahead of `dev`, 0 behind, clean tree, nothing to merge.
+  No model involved.
+- `gsp spec … DELIVERY_WORKFLOW_SPECIFICATION.md 3`: 10 obligations with
+  `FR-007` / `FR-009` / `FR-011` refs correct, 54s, free.
+- `gsp crosscheck 51 booking`: verified `pnpm check` clean, 17/628, build and
+  `validate:catalog` clean against the actual log — and correctly flagged that
+  the body's Prettier claim is **not** supported by it, because `gsp gates` does
+  not run Prettier. 73s, free.
+- **A real review round 5 on PR #51**, on Codex (Claude ACP was out of credit).
+  ~11 minutes, 9 findings — 3 BLOCKER, 3 MAJOR, 3 MINOR — each citing a clause
+  and a `path:line`, plus twenty "checked and clean" entries and seven items it
+  explicitly declined to claim. It ran the gates itself against an independent
+  `origin/dev` baseline and confirmed the failing set matched. It changed
+  nothing: no commit, no comment, no review state. Output in
+  `~/.cache/gsp/pr51-round5.md`.
+
+  Note what the three blockers are: two are process findings (a spec amendment
+  that travelled with its implementation; an implementation begun without an
+  explicit no-issues round) and one is a house-rule violation (copy asserting
+  availability the client cannot know). A reviewer given the specification finds
+  those. A reviewer given only the diff does not.
+
+## Reading actual spend: `gsp usage`
+
+The Goose desktop cockpit groups spend by **provider**, so `gpt-5.6-sol`,
+`gpt-5.6-terra` and `gpt-5.6-luna` all collapse into one `chatgpt_codex` row
+and the Codex ladder looks like it never fires. It does — over the three days
+to 2026-08-31, Luna and Terra were the two most-used models by call count. What
+the cockpit was really showing is that Sol, at 30% of calls, was **79% of
+spend**.
+
+`usage_ledger` in the sessions database has the true per-call model, so:
+
+    gsp usage [days]        # default 7
+
+prints calls, tokens, cost and share per model with its tier, the frontier
+tier's share of spend, and a **delegation health** block: `shell`+`Terminal`
+calls on paid models against `delegate` calls, broken down by role. That ratio
+is the number to watch — it was 220:1 before the delegation rules were scoped,
+which is the whole reason the local tier looked unused.
+
+Local-tier calls carry no cost through Ollama, so a `0.00` in the cost column
+for `granite-agent` is correct, not missing data.
+
+## Residual risk, stated plainly
+
+The push guard and the detached HEAD stop the reviewer touching the branch via
+git. They do **not** stop it calling the GitHub API through `gh`, which uses your
+token, not the remote URL. Nothing in the reviewer recipe has a reason to, and
+it is told not to — but the guarantee there is instruction, not mechanism. A
+read-only token for the reviewer would close it properly.
+
+## The fallback ladder (automatic, 2026-09-02)
+
+The manual overrides below still work, but they are no longer the first line of
+defence. Every model call in `gsp` goes through one function, `goose_run`, and
+that is where the ladder lives.
+
+It sorts an upstream failure into four classes, because they want four different
+answers. The strings come off the real traces in `~/.cache/gsp/*.failed.log`:
+
+| class | what it looks like | what happens |
+| --- | --- | --- |
+| `quota` | `Rate limit exceeded: The usage limit has been reached.` | cross to the **other provider** — the subscription is spent, retrying is pointless for hours |
+| `transient` | `server_is_overloaded`, `service_unavailable_error`, `server_error` | retry the **same** model, 15s then 30s |
+| `context` | `prompt is too long` | step to the next rung; a smaller sibling will not help, a different one might |
+| `auth` | `Unauthorized`, `invalid_api_key` | **stop**. Swapping would hide a credential problem you need to fix |
+
+Matching is confined to Goose's own `Ran into this error` block. A bare search
+for `503` or `401` across a run's output would read a line number in a diff as
+an outage and throw away a good review.
+
+Rung 0 is always whatever the **recipe** pins, so recipes stay the single source
+of truth for tiering and the ladder is purely the chain below them. Rungs are
+ordered so the first fallback *crosses providers* — that is the one that
+survives a spent subscription — and only then steps down in capability:
+
+| role | rung 0 (recipe) | rung 1 | rung 2 |
+| --- | --- | --- | --- |
+| `pr-review` | codex sol | **claude opus** | codex terra |
+| `impl`, `research`, `spec-research` | claude opus | **codex sol** | claude sonnet |
+| `pr-fix`, `spec-write` | claude sonnet | **codex terra** | claude opus |
+| `spec-review`, `spec-verify`, `spec-draft` | codex terra | **claude sonnet** | codex luna |
+| `spec-author`, `docs` | codex luna / terra | **claude sonnet** | codex terra |
+| local roles | ollama granite | codex luna | — |
+
+The local rung exists for Ollama being down, not for quota — granite has none.
+
+### Waiting instead of demoting
+
+Swapping is right when the work is checkable downstream. It is wrong when the
+tier *is* the point: a review demoted to terra is a weaker gate on what merges.
+So the ladder can park instead.
+
+    GSP_ON_LIMIT=wait  GSP_WAIT_MAX=14400  gsp review 61
+
+That polls with `probe.yaml` — one tool-free turn, ~50 tokens, and free once the
+provider is actually refusing — and resumes **on the original model**. Waiting
+itself spends nothing.
+
+`define`, `build`, `build-pr`, `loop`, `specloop` and `feature` set
+`GSP_WAIT_MAX=14400` (4h) for themselves, because they run unattended and
+aborting mid-PR costs more than waiting. They still try the swap first; the wait
+is what happens when the whole ladder is spent. One-shot commands still fail
+fast unless you ask otherwise.
+
+### Seeing it
+
+    gsp probe            # which providers answer right now (6 probes, ~15s)
+    gsp fallbacks [n]    # what the ladder did: rung, result, per-rung tally
+    gsp wait <provider> [model] [min]   # queue a build behind a spent window
+
+`~/.cache/gsp/fallback.log` gets one row per model call. A column of `quota` on
+one rung is the signal to **retier that role**, not to keep swapping.
+
+    GSP_NO_FALLBACK=1    # one rung only — for measuring a model, not shipping
+    GSP_RETRIES=<n>      # attempts per rung on a transient error (default 2)
+
+### Granular review tiering (opt-in)
+
+`gsp usage 14` is blunt: `gpt-5.6-sol` is 40% of calls and **84% of spend**, at
+~53K input tokens per call. The reviewer is the cost, and the Codex limit it
+trips is what used to stop the pipeline.
+
+Not every review round is worth frontier. Round 1 is — it is the first full read
+of the diff against the specification, and a finding missed there survives to
+merge. A later round re-reading a handful of fix commits is a different job.
+
+    GSP_REVIEW_AUTOTIER=1 gsp loop 61
+
+Rounds >= 2 with under 150 changed lines across under 8 files run on
+`gpt-5.6-terra`. Round 1 never does, and neither does any PR touching `specs/` —
+a spec change riding an implementation PR is itself a section 2 step 5 violation
+the reviewer has to be sharp enough to catch. Caps are `GSP_AUTOTIER_LINES` and
+`GSP_AUTOTIER_FILES`.
+
+**Off by default.** It trades reviewer sharpness for tier on the gate that
+decides what merges. Turn it on deliberately.
+
+### What was NOT demoted, and why
+
+`pr-review` stays on Codex while `impl` stays on Claude. That split is not an
+accident of pricing — it is the only reason the review is independent of the
+implementation. Putting both on the same model would be the largest single
+saving available here and it would quietly delete the property the whole
+workflow is built on. `docs` moved sol -> terra (2026-09-02) because it writes
+*from* verified source rather than judging, and no reviewer reads it.
+
+## GitHub: no failover, only fail-safe (2026-09-03)
+
+There is no second GitHub. Nothing in `gsp` can fail *over* the way a model call
+can, so the only honest strategies are to retry what is transient and to fail
+**safe** — never cheap — on everything else.
+
+Fail-cheap is what the code did, and it was worse than crashing. Two bugs, both
+silent, both found by pointing a stubbed `gh` that always fails at the
+orchestrator:
+
+1. **`next_round` defaulted to `echo 0` when `gh` failed.** An unreachable
+   GitHub made a PR sitting at round 7 review as **round 1** — overwriting
+   `pr61-round1.md` with the new findings and posting a misnumbered review over
+   the top. The comment above that function already describes fixing this exact
+   class of bug once; the `|| echo 0` reintroduced it for the offline case.
+2. **`gsp loop`'s push guard compared two empty strings.** It proves the fixer
+   pushed by reading `head_of` before and after. When `ls-remote` failed both
+   reads were empty, `[[ -n $b ]]` short-circuited, and a fixer that committed
+   **nothing** read as success — so the loop went round again and re-reviewed an
+   unchanged PR at full frontier cost.
+
+What replaced them:
+
+| call | policy |
+| --- | --- |
+| transient (5xx, rate limit, secondary rate, DNS, reset, TLS) | retry 3x, 5s/10s backoff |
+| 404, bad flag, revoked token | fail immediately — retrying delays the report and changes nothing |
+| reads that decide state (`next_round`, `rounds_done`, `pr_branch`) | never default; degrade loudly or refuse |
+| the loop's push guard | `remote_head_or_die` — refuses rather than guessing |
+| a completed review that cannot be posted | the **outbox** |
+
+### The outbox
+
+A finished review is tens of thousands of frontier tokens, and posting it is the
+last step. If GitHub is down at that moment the findings are queued, not lost:
+
+    gsp outbox          # what is held
+    gsp outbox flush    # replay when GitHub is back
+
+`post_review` re-queues on failure, so a flush that dies part way through leaves
+the rest intact, and it verifies the review actually landed before clearing a
+file. It also refuses to treat "GitHub cannot tell me whether round 3 is posted"
+as "round 3 is not posted" — that is how a duplicate review appears the moment
+the API recovers.
+
+The local cache high-water mark is now a **floor on the round number in every
+case**, not only offline. A round held in the outbox is invisible to both GitHub
+counts, and without the floor the next review would reuse its number and
+overwrite the file it had just written.
+
+## The action log
+
+Every failure — model, GitHub, gate — appends one tab-separated line to
+`~/.cache/gsp/incidents.log`:
+
+    when  pid  kind  subject  result  detail
+
+Because the failures worth acting on are the **repeated** ones, and until now
+each was a line of scrollback in a terminal that has since been closed.
+
+    gsp incidents recent [n]      the tail
+    gsp incidents summary [days]  counts by kind/result, worst offenders
+    gsp incidents digest [days]   failure groups: count, first/last seen, example
+    gsp incidents improve [days]  remediation proposals from a cloud tier
+
+### Why `digest` has no model in it
+
+The first version handed the log to granite and asked it to group and count. It
+reported **2x** for a group the log says is **5x**. Counting is arithmetic, and
+this README is already blunt about what an 8B is unreliable at. `awk` cannot get
+it wrong, so awk does it and no model is involved.
+
+`gsp incidents improve` is where a model earns its place: `incident-review.yaml`
+(Codex Terra, read-only, with the fallback ladder behind it) reads the
+deterministic report *alongside `~/.local/bin/gsp` and the recipes*, cites
+`path:line` for each recurring group, and classifies it **WEATHER** (an upstream
+hiccup the retry already handles — no change) or **DESIGN** (gsp reliably doing
+something that fails). The counts are handed to it as authoritative and it is
+told never to recompute them.
+
+Two guardrails are written into that recipe, because they are the proposals a
+cost-driven analyst would otherwise reach for: it may not suggest putting the
+reviewer and implementer on the same model, and it may not suggest an agent
+merge or a gate be relaxed. It is also told that "nothing here needs changing"
+is a good answer — on its first real run it correctly called both recurring
+groups weather and proposed nothing.
+
+## When a cloud tier runs dry
+
+Claude ACP returned *"You're out of usage credits"* on the first live review
+(2026-08-28). Both roles take per-run overrides, so a dead tier is a flag, not a
+blocked pipeline:
+
+    GSP_REVIEW_PROVIDER=chatgpt_codex GSP_REVIEW_MODEL=gpt-5.6-sol gsp review 51
+    GSP_FIX_PROVIDER=claude-acp       GSP_FIX_MODEL=claude-opus-5[1m] gsp fix 51
+
+`pr-fix` and `spec-write` default to `claude-sonnet-5[1m]` (2026-08-31). Only
+roles with an **independent reviewer downstream** were demoted: the fixer is
+re-reviewed each round, and the spec writer is checked by `spec-verify` and
+`spec-review`. `impl`, `research` and `spec-research` stay on Opus — a first
+push and the evidence briefs everything else is built on have no such check.
+Both demoted recipes carry an escalate-rather-than-guess clause: unsettled spec,
+ambiguous clause, unexplained gate failure, or the word "presumably" means stop.
+
+The three implementation roles used to share one override, so escalating the
+fixer silently moved the implementer too. They are now separate, and each falls
+back to `GSP_FIX_*` so the old blanket form still behaves as it always did:
+
+    GSP_FIX_MODEL=claude-opus-5[1m]         gsp fix 51      # fixer only
+    GSP_SPEC_WRITE_MODEL=claude-opus-5[1m]  gsp define ...  # spec writer only
+    GSP_IMPL_MODEL=claude-opus-5[1m]        gsp build ...   # implementer only
+
+Running both roles on the same model works but costs you the independent second
+opinion, which is most of the value. Prefer swapping which role moves.
+
+A run that dies mid-flight still writes a file. `gsp review` now checks the
+output for a `## Verdict` heading and, if it is absent, renames it to
+`*.failed` and exits non-zero — so the fixer is never handed a rate-limit
+message as if it were findings. `gsp fix` re-checks the same thing.
+
+## Files
+
+**On the main path** (what `define` and `build` actually call):
+
+- `~/.config/goose/recipes/spec-write.yaml` — problem statement -> a registered spec + PR (cloud)
+- `~/.config/goose/recipes/spec-review.yaml` — reviews the document (cloud, read-only)
+- `~/.config/goose/recipes/spec-author.yaml` — addresses spec findings, round 2+ (cloud)
+- `~/.config/goose/recipes/impl.yaml` — first push of an implementation (cloud)
+- `~/.config/goose/recipes/pr-review.yaml` — reviews the diff (cloud, read-only)
+- `~/.config/goose/recipes/pr-fix.yaml` — addresses code findings (cloud)
+- `~/.config/goose/recipes/ready.yaml` — the §3.3 conditions (local, free)
+- `~/.config/goose/recipes/specscan.yaml` — obligations checklist (local, free)
+- `~/.config/goose/recipes/probe.yaml` — provider liveness, one tool-free turn (~50 tokens). Not a workflow step: the fallback ladder calls it, and so does `gsp probe`.
+- `~/.config/goose/recipes/incident-review.yaml` — reads the failure log plus the gsp source and proposes remediations (cloud, read-only). Called by `gsp incidents improve`.
+
+**Off the main path**, still callable, kept because they are useful alone:
+`spec-verify` (as-built cross-check of any document — worth running against the
+older specs, whose descriptive claims rot silently), `route`, `wfcheck`,
+`prbody`, `crosscheck`, `testdigest`, `research`, `docs`, `validate`, `repl`,
+`comms`, `ghwork`.
+
+**Superseded by `spec-write`** and unused by anything now — `intake.yaml`,
+`spec-research.yaml`, `spec-draft.yaml`. They were a three-agent chain doing
+what one agent does in `define`. Delete them when you are confident in the
+replacement.
+
+- `~/.config/goose/recipes/intake.yaml` — narrative breakdown (local, free)
+- `~/.config/goose/recipes/spec-research.yaml` — evidence base for a new spec (cloud, read-only)
+- `~/.config/goose/recipes/spec-draft.yaml` — authors a NEW spec + registers it (cloud)
+- `~/.config/goose/recipes/spec-verify.yaml` — as-built cross-check (cloud, read-only)
+- `~/.config/goose/recipes/route.yaml` — step 0, entry point (local, free)
+- `~/.config/goose/recipes/spec-author.yaml` — steps 1–2, spec-only PR (cloud, writes `specs/` only)
+- `~/.config/goose/recipes/spec-review.yaml` — step 3, reviews the document (cloud, read-only)
+- `~/.config/goose/recipes/pr-review.yaml` — step 6, reviewer (cloud, read-only)
+- `~/.config/goose/recipes/impl.yaml` — step 5, first push (cloud, writes code, never `specs/`)
+- `~/.config/goose/recipes/pr-fix.yaml` — step 5, fixer (cloud, writes + pushes)
+- `~/.config/goose/recipes/prbody.yaml` — §3.2 body composer (local, free)
+- `~/.config/goose/recipes/ready.yaml` — §3.3 ready check (local, free)
+- `~/.config/goose/recipes/wfcheck.yaml` — §3.2 body check (local, free)
+- `~/.local/bin/gsp` — the orchestrator (backups: `gsp.bak.*`)
+
+`gpr` was the obvious name and is already an alias for `git pull --rebase` in
+your zsh config. Hence `gsp`.

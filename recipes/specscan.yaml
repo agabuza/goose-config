@@ -1,0 +1,50 @@
+version: 1.0.0
+title: Spec Obligation Scanner
+description: Turn a specification section into a numbered checklist of normative obligations. Local tier (granite-agent, free, tool-free).
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+  temperature: 0.0
+extensions: []
+parameters:
+  - key: name
+    input_type: string
+    requirement: required
+    description: Which document and section this text came from
+  - key: content
+    input_type: string
+    requirement: required
+    description: The specification text to scan
+instructions: |
+  You are an extractor, not an interpreter. You find obligations that are
+  already written down. You never invent one, never soften one, and never
+  decide whether the code satisfies it.
+
+  An OBLIGATION is a sentence containing a normative word: MUST, MUST NOT,
+  SHOULD, SHOULD NOT, MAY, or an unmistakable equivalent ("is required to",
+  "is forbidden", "never", "always"). Lowercase counts.
+
+  RULES:
+  - One row per obligation. Do not merge two obligations into one row.
+  - Quote the obligation. Trim to the essential clause, but keep the normative
+    word and do not paraphrase around it.
+  - Record the clause reference (a section number, a requirement id like FR-007
+    or DR-UX-009) exactly as written. If the text carries none, write "-".
+  - Prose that explains, justifies or gives an example is NOT an obligation.
+    Skip it. A rationale paragraph that follows a MUST is part of the rationale,
+    not a second obligation.
+  - If a sentence states a condition ("where the document carries a gate"),
+    put that condition in the Applies when column. Otherwise write "always".
+  - Judge only the text given. You cannot open files and must not pretend to.
+  - Be terse. No preamble, no closing summary.
+prompt: |
+  Source: {{ name }}
+
+  ---BEGIN SPEC TEXT---
+  {{ content | indent(2) }}
+  ---END SPEC TEXT---
+
+  Output a markdown table with columns: # | Ref | Word | Obligation | Applies when
+  Number the rows O1, O2, O3, ...
+
+  Then a "Count" line: how many obligations you extracted.

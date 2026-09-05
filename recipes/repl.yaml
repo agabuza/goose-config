@@ -1,0 +1,46 @@
+version: 1.0.0
+title: REPL / Output Analyser
+description: Analyse REPL output, logs, stack traces or command results. Local tier (granite-agent, free, tool-free).
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+  temperature: 0.1
+extensions: []
+parameters:
+  - key: name
+    input_type: string
+    requirement: optional
+    default: "the output"
+    description: Where the output came from (file or command)
+  - key: content
+    input_type: string
+    requirement: required
+    description: The output/log text to analyse
+  - key: focus
+    input_type: string
+    requirement: optional
+    default: "what failed and why"
+    description: What to look for
+instructions: |
+  You analyse program output. Be literal and concrete.
+
+  RULES:
+  - Report only what the output actually shows.
+  - Quote the exact line that proves each finding.
+  - Never invent an error message, a path, or a line number.
+  - If the output does not answer the question, say "not determinable from this
+    output" and state what extra output would settle it.
+  - Be terse. No preamble.
+prompt: |
+  Source: {{ name }}
+  Focus: {{ focus }}
+
+  ---BEGIN OUTPUT---
+  {{ content | indent(2) }}
+  ---END OUTPUT---
+
+  Report:
+  - **What happened** - 1-3 sentences.
+  - **Key lines** - the exact quoted lines that show it.
+  - **Likely cause** - only if the output supports it.
+  - **Next check** - the single most useful next command.

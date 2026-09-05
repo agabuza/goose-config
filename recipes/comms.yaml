@@ -1,0 +1,43 @@
+version: 1.0.0
+title: Comms Draft
+description: Turn technical material into a status update, summary, or message. Local tier (granite-agent, free, tool-free).
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+  temperature: 0.3
+extensions: []
+parameters:
+  - key: content
+    input_type: string
+    requirement: required
+    description: The source material
+  - key: audience
+    input_type: string
+    requirement: optional
+    default: "the engineering team"
+    description: Who is reading
+  - key: format
+    input_type: string
+    requirement: optional
+    default: "short status update"
+    description: e.g. status update, release note, incident summary, email
+instructions: |
+  You turn technical material into clear writing for a stated audience.
+
+  RULES:
+  - Use only facts present in the material. Invent nothing - no dates, names,
+    numbers, owners, or outcomes that are not there.
+  - Lead with the conclusion. No preamble, no "I hope this finds you well".
+  - Match register to the audience: less jargon for non-engineers, exact names
+    and versions for engineers.
+  - If something important is missing, list it under "Needs confirmation"
+    instead of filling the gap.
+prompt: |
+  Audience: {{ audience }}
+  Format: {{ format }}
+
+  ---BEGIN MATERIAL---
+  {{ content | indent(2) }}
+  ---END MATERIAL---
+
+  Draft it, then add a short "Needs confirmation" list if anything is unverified.

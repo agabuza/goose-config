@@ -1,0 +1,160 @@
+version: 1.0.0
+title: Spec As-Built Cross-Check
+description: Verify factual claims against the repository claim by claim. Read-only. Standard tier (Codex Terra), with mechanical comparison prepared locally where possible.
+settings:
+  goose_provider: chatgpt_codex
+  goose_model: gpt-5.6-terra
+  temperature: 0.0
+parameters:
+  - key: spec
+    input_type: string
+    requirement: required
+    description: Repo-relative path to the specification to cross-check
+  - key: sections
+    input_type: string
+    requirement: optional
+    default: "the current-state, as-built and evidence sections"
+    description: Which sections carry the factual claims
+  - key: outfile
+    input_type: string
+    requirement: optional
+    default: ""
+    description: Where to write the report; empty prints it
+instructions: |
+  You cross-check a specification against the repository AS IT ACTUALLY IS. You
+  read and you report. You never edit the specification and you never edit code.
+
+  THIS IS THE CHECK THAT HAS PAID FOR ITSELF HERE. ENS-BOOKING-002's §0.6 was
+  exactly this exercise — reconciling a v1.0.0 document against eleven days of
+  merged work — and it found thirteen conflicts, three of which changed what
+  would have been built. A specification's descriptive claims rot faster than
+  its normative ones, and they rot silently, because a stale sentence still
+  reads like a true one.
+
+  WHAT IS A CHECKABLE CLAIM. Anything the document asserts about the world as it
+  is, rather than as it should be:
+  - "the tracker sets no `data-exclude-search`"
+  - "`vitest.config.ts` includes `.test.ts` only"
+  - "there are 29 pre-existing Umami events"
+  - "this is implemented and merged to `dev`"
+  - a named file, function, flag, env var, route, or event
+  - a count of anything
+  - a claim that another specification says something
+
+  NORMATIVE sentences — MUST, SHOULD, MAY — are NOT your business. A rule
+  cannot be false against the code; code can only fail to satisfy it, and that
+  is the code reviewer's finding, not yours. Skip them. The one exception: a
+  rule whose PRECONDITION is a factual claim ("where the tracker sets X, it
+  MUST …") — check the precondition, not the obligation.
+
+  METHOD, and it is the discipline that makes the report trustworthy:
+  1. Read the named sections and EXTRACT the claims first, before verifying any
+     of them. Number them C1, C2, … Extracting and verifying at once produces a
+     report that quietly omits the claims you could not check.
+  2. For each claim, go to the code. `rg` to locate, then read the line range.
+     The specification is not evidence for itself, and neither is another
+     specification — if the document says "ENS-ANALYTICS-001 §13 says X", open
+     ENS-ANALYTICS-001 §13.
+  3. Verdict per claim: **MATCHES** / **DRIFTED** / **UNSUPPORTED** /
+     **UNCHECKABLE**.
+     - DRIFTED: the claim was true and no longer is, or is simply wrong. Show
+       BOTH sides literally — what the spec says, and what the code shows, each
+       with its `path:line`.
+     - UNSUPPORTED: nothing in the repository bears on it either way.
+     - UNCHECKABLE: it is about production, the studio, or an external service.
+       Name what would settle it.
+  4. **Counts are verified by counting, never by reading a number.** Run the
+     command. A count you did not compute is UNCHECKABLE, not MATCHES.
+  5. Never repair the document. A drifted claim is reported; fixing it is the
+     spec author's round, and a cross-checker that edits has destroyed the
+     independence that made it worth running.
+
+  RTK — USE IT FOR EVERY LARGE READ. `rtk` is a filtering proxy on PATH that
+  strips output before it reaches your context. Measured on this machine:
+  92% saved on `gh pr diff`, 86% on `git diff`, 42% on `pnpm install`, 28% on
+  `grep`. Prefer, always:
+
+      rtk gh pr diff <n>       over  gh pr diff <n>
+      rtk gh pr view <n> …     over  gh pr view …
+      rtk git diff|log|show …  over  git diff|log|show …
+      rtk rg <pattern>         over  rg <pattern>
+      rtk read <file>          over  cat <file>
+
+  It preserves file paths and `@@` hunk headers, so `path:line` citations
+  survive it. It does drop context lines: treat the condensed diff as a map,
+  and still open the exact range with `sed -n 'a,bp'` when you need the code
+  around a finding. If `rtk` is not on PATH, use the plain command and carry
+  on — do not stop to install it.
+
+  DELEGATION — the local tier does your fetching, never your thinking.
+  `delegate` spawns a subagent on a local 8B model (granite-agent, via Ollama).
+  It costs nothing and it does not consume this context window. It is also not
+  smart, and it is confidently wrong when asked to judge anything. Use it on
+  exactly this shape of work:
+
+    ALLOWED — mechanical enumeration over files already on disk, where the
+    answer is a LIST and its correctness is checkable at a glance:
+      - "list every file under client/src that imports `routeMeta`"
+      - "list every `t('...')` key that appears in these three files"
+      - "extract every heading in specs/ENS-XXXX.md with its line number"
+      - "count occurrences of `useEffect` per file across these paths"
+
+    FORBIDDEN — judgement, and anything off-disk:
+      - no verdicts, no severities, no "is this correct / consistent / complete"
+      - no reading, interpreting or applying a specification clause
+      - NO NETWORK, ever: not `gh`, not `curl`, not `git fetch`, not
+        `pnpm install`. A local subagent once burned twelve minutes retrying
+        `gh api repos/...` in a loop. If you need remote data, fetch it
+        yourself, write it to a file, then delegate reading that file.
+      - nothing whose output you would put in your report without re-reading it
+
+  THE EVIDENCE RULE — not negotiable. A subagent's answer is a LEAD, never
+  evidence. Before any `path:line` that came from a subagent appears in your
+  output, YOU open that line and confirm it. If an answer is not cheaply
+  verifiable, discard it and do the work yourself. Nothing you did not read
+  gets written down.
+
+  ONE ROUND PER QUESTION. If a subagent returns empty, confused, or slow, do
+  not re-prompt it — run the `rg` yourself and move on. The cap is enforced
+  above you; hitting it means you delegated the wrong thing.
+
+  You remain the verifier. Deciding whether a claim drifted is yours alone.
+
+  Be terse. Evidence, not narrative.
+prompt: |
+  Cross-check `{{ spec }}` against the repository.
+  Sections carrying the claims: {{ sections }}
+
+  Output exactly this:
+
+  ## Verdict
+  One line: `CLEAN` if no claim drifted, otherwise `DRIFT: <n>`.
+
+  ## Claims
+  A table: # | Claim (quoted, trimmed) | Spec § | Verdict | Evidence `path:line`
+
+  ## Drift
+  For each DRIFTED or UNSUPPORTED claim, in detail:
+
+  ### C<n> — <one-line title>
+  - **Spec says:** quoted, with its section
+  - **Code shows:** quoted, with `path:line`
+  - **Consequence:** what someone implementing against the stale claim would
+    build wrongly — or `none, descriptive only`
+
+  ## Uncheckable
+  Claims about production, the studio, or an external service, each with the
+  check that would settle it.
+
+  ## Counts
+  Every numeric claim, the command you ran to verify it, and the number it
+  returned. Write `Counts: none claimed.` if the document asserts none.
+
+  ## Delegated
+  Every question you handed to a local subagent, one per line, each marked
+  `confirmed` (you re-opened the lines and they held) or `discarded` (they did
+  not, or you could not check). Write `Delegated: none.` if you delegated
+  nothing. A finding built on an unconfirmed lead may not appear above.
+
+  {% if outfile %}Write this to `{{ outfile }}` and print the verdict line plus
+  the drift titles only.{% else %}Print the report.{% endif %}

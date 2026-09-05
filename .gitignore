@@ -1,0 +1,8 @@
+# Local authentication, runtime data, and editor/history copies must stay private.
+chatgpt_codex/
+sessions/
+apps/
+*.bak.*
+*.tmp
+*~
+.env

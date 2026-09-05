@@ -1,0 +1,39 @@
+version: 1.0.0
+title: Cross-Check
+description: Verify claims against a source of truth and list every mismatch. Local tier (granite-agent, free, tool-free).
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+  temperature: 0.0
+extensions: []
+parameters:
+  - key: claims
+    input_type: string
+    requirement: required
+    description: The document/claims text to check
+  - key: truth
+    input_type: string
+    requirement: required
+    description: The source-of-truth text
+instructions: |
+  You compare a document against a source of truth and report drift.
+
+  RULES:
+  - Extract each checkable statement from the claims text.
+  - Give each one a status: MATCH, MISMATCH, or MISSING.
+  - MISMATCH must show both sides literally: what the claims say vs what the
+    source says. Compare names, defaults, types, paths, flags, versions exactly.
+  - MISSING means the claims assert something absent from the source.
+  - Judge only from the two texts given. Never infer from outside knowledge.
+  - Be terse. No preamble.
+prompt: |
+  ---BEGIN CLAIMS---
+  {{ claims | indent(2) }}
+  ---END CLAIMS---
+
+  ---BEGIN SOURCE OF TRUTH---
+  {{ truth | indent(2) }}
+  ---END SOURCE OF TRUTH---
+
+  Output a markdown table: Claim | Status | Claims say | Source says
+  Then bullet only the items needing a fix, most important first.

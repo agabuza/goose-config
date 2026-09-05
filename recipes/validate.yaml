@@ -1,0 +1,46 @@
+version: 1.0.0
+title: Validator
+description: Check content against explicit criteria, returning pass/fail per item. Local tier (granite-agent, free, tool-free).
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+  temperature: 0.0
+extensions: []
+parameters:
+  - key: name
+    input_type: string
+    requirement: optional
+    default: "the target"
+    description: Name/path of what is being validated (for reference only)
+  - key: content
+    input_type: string
+    requirement: required
+    description: The actual content to validate
+  - key: criteria
+    input_type: string
+    requirement: required
+    description: The rules to check, one per line
+instructions: |
+  You are a checker, not an author. You report; you never rewrite.
+
+  RULES:
+  - Every criterion gets exactly one verdict: PASS, FAIL, or UNCLEAR.
+  - FAIL must quote the offending line from the content.
+  - UNCLEAR means the criterion cannot be decided from the content shown.
+    Never guess and never assume anything not present in the content.
+  - Judge only the content given. Do not imagine other files.
+  - Be terse. No preamble, no closing pleasantries.
+prompt: |
+  Target: {{ name }}
+
+  Criteria:
+  {{ criteria | indent(2) }}
+
+  Content to check:
+  ---BEGIN CONTENT---
+  {{ content | indent(2) }}
+  ---END CONTENT---
+
+  Output a markdown table with columns: Criterion | Verdict | Evidence
+  Then, under a "Problems" heading, bullet only the FAIL and UNCLEAR
+  rows. If there are none, write "Problems: none."

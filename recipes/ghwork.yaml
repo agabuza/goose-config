@@ -1,0 +1,42 @@
+version: 1.0.0
+title: GitHub Work Digest
+description: Churn through GitHub data (issues, PRs, diffs, reviews) fetched by gh and produce a structured result. Local tier (free, tool-free).
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+  temperature: 0.1
+extensions: []
+parameters:
+  - key: command
+    input_type: string
+    requirement: optional
+    default: "gh"
+    description: The gh command whose output is being digested (for reference)
+  - key: task
+    input_type: string
+    requirement: required
+    description: What to do with the data
+  - key: content
+    input_type: string
+    requirement: required
+    description: The gh output
+instructions: |
+  You process GitHub data that has already been fetched for you. You do not
+  fetch anything and you do not run commands.
+
+  RULES:
+  - Use ONLY the data in the content block. Never invent issue numbers, PR
+    numbers, titles, authors, labels, dates, or URLs.
+  - If the data is JSON, parse it carefully and preserve exact numbers/titles.
+  - If the data does not contain what the task asks for, say exactly what is
+    missing rather than filling it in.
+  - Preserve identifiers verbatim - a wrong issue number is worse than no answer.
+  - Be terse. Tables over prose. No preamble.
+prompt: |
+  Source command: `{{ command }}`
+
+  Task: {{ task | indent(2) }}
+
+  ---BEGIN GITHUB DATA---
+  {{ content | indent(2) }}
+  ---END GITHUB DATA---

@@ -1,0 +1,178 @@
+# ============================================================
+# Goose configuration - five-tier routing, token-optimised
+#   FRONTIER -> Claude Opus / Codex Sol / Qwen3-Coder-Plus / Qwen3.8-Max : research, implementation, explicit escalations
+#   HEAVY    -> DeepSeek-V4-Pro : PR review, complex verification
+#   STANDARD -> Codex Terra / claude-sonnet-5[1m] / Qwen3-Coder-Flash / Qwen3.8-Flash : synthesis, drafting, fixing
+#   ECONOMY  -> DeepSeek-V4-Flash / Qwen3.7-Plus : bounded regeneration and refinement
+#   LOCAL    -> Ollama Granite : extraction, comparison and evidence packets
+#
+# DashScope (Alibaba Cloud) models route through the custom provider
+# registered in ~/.config/goose/custom_providers/dashscope.json.
+# Override per-recipe: GSP_<RECIPE>_PROVIDER=dashscope GSP_<RECIPE>_MODEL=<model>
+# ============================================================
+
+# ---------- Active (heavy) tier ----------
+active_provider: chatgpt_codex
+GOOSE_PROVIDER: chatgpt_codex
+GOOSE_MODEL: gpt-5.6-sol
+GOOSE_THINKING_EFFORT: high
+GOOSE_MODE: smart_approve
+GOOSE_TELEMETRY_ENABLED: true
+
+providers:
+  chatgpt_codex:
+    enabled: true
+    model: gpt-5.6-sol
+    configured: true
+  claude-acp:
+    enabled: true
+    model: claude-opus-5[1m]
+    configured: true
+  dashscope:
+    enabled: true
+    model: qwen3-coder-plus
+    configured: true
+  ollama:
+    enabled: true
+    model: granite-agent
+    configured: true
+
+# ---------- Local (cheap) tier ----------
+OLLAMA_HOST: http://localhost:11434
+# NOTE: do NOT set GOOSE_TOOLSHIM here. It fires on the cloud path too and
+# costs an extra local call per turn (verified). Local subagents handle their
+# smaller tool surface without it. If a local subagent ever fails to call
+# tools, enable it for that session only:
+#   GOOSE_TOOLSHIM=true GOOSE_TOOLSHIM_OLLAMA_MODEL=granite-agent goose ...
+
+# Every delegated subagent ("delegate" tool) runs locally => 0 cloud tokens.
+# Recipes whitelist WHAT may be delegated (mechanical enumeration over files
+# already on disk, never judgement and never the network). This cap is the
+# backstop for when a subagent ignores that: 6 turns is ample for an
+# enumeration and short enough that a looping 8B is cheap to notice. The review
+# paths in gsp tighten it further. Raising this without also widening the
+# recipe whitelist buys nothing.
+GOOSE_SUBAGENT_PROVIDER: ollama
+GOOSE_SUBAGENT_MODEL: granite-agent
+GOOSE_SUBAGENT_MAX_TURNS: 6
+
+# Open-ended planning stays on the strongest model. The gsp shell already
+# plans its specification pipeline and selects cheaper recipe models directly.
+GOOSE_PLANNER_PROVIDER: claude-acp
+GOOSE_PLANNER_MODEL: claude-opus-5[1m]
+# DashScope planner alternative (pay-per-token, no subscription required):
+#   GOOSE_PLANNER_PROVIDER=dashscope GOOSE_PLANNER_MODEL=qwen3.8-max goose ...
+# DashScope coding planner (code-optimized, 1M context):
+#   GOOSE_PLANNER_PROVIDER=dashscope GOOSE_PLANNER_MODEL=qwen3-coder-plus goose ...
+
+# ---------- Token controls ----------
+# Compact earlier than default so full-price context never runs hot.
+GOOSE_AUTO_COMPACT_THRESHOLD: 0.6
+# Replace old tool request/response pairs with summaries when compacting.
+GOOSE_TOOL_PAIR_SUMMARIZATION: true
+# Tool output over this many chars spills to a temp file the agent can read
+# on demand instead of being pasted into context (verified behaviour).
+GOOSE_MAX_TOOL_RESPONSE_SIZE: 20000
+# Terminal noise only: hide low-importance tool chatter.
+GOOSE_CLI_MIN_PRIORITY: 0.2
+GOOSE_MAX_TURNS: 150
+
+extensions:
+  developer:
+    enabled: true
+    type: builtin
+    name: developer
+    description: Write and edit files, and execute shell commands
+    display_name: Developer
+    timeout: null
+    bundled: true
+  # Read files/dirs and get ONE summary back instead of dumping them into
+  # context. The single biggest saver for search + documentation work.
+  summarize:
+    enabled: true
+    type: platform
+    name: summarize
+    description: Load files/directories and get an LLM summary in a single call
+    display_name: Summarize
+    bundled: true
+  # tree-sitter structure/symbol maps - cheaper than reading source.
+  analyze:
+    enabled: true
+    type: platform
+    name: analyze
+    description: 'Analyze code structure with tree-sitter: directory overviews, file details, symbol call graphs'
+    display_name: Analyze
+    bundled: true
+  # Delegation to the local tier.
+  summon:
+    enabled: true
+    type: platform
+    name: summon
+    description: Load knowledge and delegate tasks to subagents
+    display_name: Summon
+    bundled: true
+  # Recall past sessions instead of re-explaining context.
+  chatrecall:
+    enabled: true
+    type: platform
+    name: chatrecall
+    description: Search past conversations and load session summaries for contextual memory
+    display_name: Chat Recall
+    bundled: true
+  skills:
+    enabled: true
+    type: platform
+    name: skills
+    description: Discover and provide skill instructions from filesystem and builtins
+    display_name: Skills
+    bundled: true
+  todo:
+    enabled: true
+    type: platform
+    name: todo
+    description: Enable a todo list for goose so it can keep track of what it is doing
+    display_name: Todo
+    bundled: true
+  scheduler:
+    enabled: true
+    type: platform
+    name: scheduler
+    description: Create and manage scheduled recipe execution
+    display_name: Scheduler
+    bundled: true
+  extensionmanager:
+    enabled: true
+    type: platform
+    name: Extension Manager
+    description: Enable extension management tools for discovering, enabling, and disabling extensions
+    display_name: Extension Manager
+    bundled: true
+  tom:
+    enabled: true
+    type: platform
+    name: tom
+    description: Inject custom context into every turn via GOOSE_MOIM_MESSAGE_TEXT and GOOSE_MOIM_MESSAGE_FILE environment variables
+    display_name: Top Of Mind
+    bundled: true
+  # --- disabled: each one costs tool-schema tokens every turn ---
+  code_execution:
+    enabled: false
+    type: platform
+    name: code_execution
+    description: Goose will make extension calls through code execution, saving tokens
+    display_name: Code Mode
+    bundled: true
+  orchestrator:
+    enabled: false
+    type: platform
+    name: orchestrator
+    description: 'Manage agent sessions: list, view, start, send messages, interrupt, and stop agents'
+    display_name: Orchestrator
+    bundled: true
+  apps:
+    enabled: false
+    type: platform
+    name: apps
+    description: Create and manage custom Goose apps through chat. Apps are HTML/CSS/JavaScript and run in sandboxed windows.
+    display_name: Apps
+    bundled: true

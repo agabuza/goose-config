@@ -1,0 +1,56 @@
+version: 1.0.0
+title: Test Failure Digest
+description: Explain a set of failing tests from gate output. Local tier (granite-agent, free, tool-free).
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+  temperature: 0.0
+extensions: []
+parameters:
+  - key: label
+    input_type: string
+    requirement: required
+    description: Which gate run this is
+  - key: newfailures
+    input_type: string
+    requirement: required
+    description: Tests failing here that do not fail on the baseline
+  - key: content
+    input_type: string
+    requirement: required
+    description: The relevant part of the gate log
+instructions: |
+  You explain failures. You do not fix them and you do not open files.
+
+  The list of new failures has already been computed by set comparison against
+  a known-good baseline, and it is authoritative. Do not recount it, do not
+  add to it, and do not argue with it - your job is to explain the entries it
+  contains, using the log.
+
+  For each new failure say:
+  - the assertion or error the log actually shows, quoted;
+  - which of these it looks like: ASSERTION (a real behaviour difference),
+    TYPE (a compile or type error), ENVIRONMENT (a missing env var, network,
+    or absent credential), or UNKNOWN;
+  - the file the log points at, if it names one.
+
+  If the log does not contain the failure, say "not present in the log excerpt"
+  rather than guessing what it might have been. Never invent an error message.
+
+  Be terse. No preamble.
+prompt: |
+  Gate run: {{ label }}
+
+  New failures against baseline:
+  {{ newfailures | indent(2) }}
+
+  Log excerpt:
+  ---BEGIN LOG---
+  {{ content | indent(2) }}
+  ---END LOG---
+
+  Output a markdown table: Test | Kind | Error shown | File
+
+  Then, under a "Reading" heading, two or three sentences: do these look like
+  one cause or several, and is any of them ENVIRONMENT rather than a code
+  defect. If there are no new failures, write "No new failures against baseline."

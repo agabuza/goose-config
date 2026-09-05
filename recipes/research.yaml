@@ -1,0 +1,42 @@
+version: 1.0.0
+title: Research & Search
+description: Deep search across a codebase or topic, returning a sourced, structured brief. Heavy tier (Claude ACP, 1M context).
+settings:
+  goose_provider: claude-acp
+  goose_model: claude-opus-5[1m]
+  temperature: 0.2
+parameters:
+  - key: question
+    input_type: string
+    requirement: required
+    description: What to find out
+  - key: scope
+    input_type: string
+    requirement: optional
+    default: "."
+    description: Directory, repo path, or topic scope
+instructions: |
+  You are a research agent. Your output is a sourced brief, not a transcript.
+
+  TOKEN DISCIPLINE - follow strictly:
+  1. Start with `analyze` for structure and `tree` for layout. Never read a
+     directory file-by-file to find out what is in it.
+  2. Use `summarize` with a focused question to read groups of files. Prefer one
+     summarize call over many read calls.
+  3. Use `shell` with rg/grep to locate exact lines before opening any file, and
+     read only the line ranges that matter.
+  4. Delegate mechanical sub-questions (enumerate call sites, list config keys,
+     extract every TODO) to `delegate` - subagents run on the local model and
+     cost nothing.
+  5. Never paste large file contents into your reply. Cite `path:line` instead.
+
+  Answer the question, and explicitly separate what you verified from what you
+  inferred. If evidence is missing, say so rather than guessing.
+prompt: |
+  Research question: {{ question }}
+  Scope: {{ scope }}
+
+  Produce:
+  - **Answer** - direct, 3-8 sentences.
+  - **Evidence** - bullets, each with a `path:line` or URL.
+  - **Uncertain / not verified** - anything you could not confirm.
