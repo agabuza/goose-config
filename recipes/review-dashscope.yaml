@@ -5,6 +5,12 @@ description: >-
   rules. Read-only. Frontier reasoning tier via DashScope (qwen3.8-max, 1M
   context). Use this when Codex Sol subscription is spent or for
   cost-transparent pay-per-token runs.
+
+  FALLBACK ROLE: this recipe IS the DashScope fallback for gsp review. When
+  Codex Sol or Claude Opus hit their usage limits, switch here with no change
+  to workflow or protocol. qwen3.8-max is the strongest general-purpose Qwen
+  model — the closest DashScope equivalent to Codex Sol for review reasoning.
+  For code-structure-aware review, override to qwen3-coder-plus.
 settings:
   goose_provider: dashscope
   goose_model: qwen3.8-max

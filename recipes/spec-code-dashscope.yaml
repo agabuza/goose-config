@@ -6,6 +6,11 @@ description: >-
   context, code-optimized). Cheaper than Codex Terra or Claude Sonnet for
   claim-by-claim code verification; escalates to qwen3-coder-plus or
   gpt-5.6-terra on demand.
+
+  FALLBACK ROLE: this recipe IS the DashScope fallback for spec cross-checking.
+  When Codex Terra or Claude Sonnet hit their usage limits, switch here.
+  qwen3-coder-flash is the closest DashScope equivalent to Codex Terra for
+  code-structure-aware verification.
 settings:
   goose_provider: dashscope
   goose_model: qwen3-coder-flash

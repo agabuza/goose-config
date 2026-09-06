@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  printf 'Usage: %s [--push]\n' "${0##*/}"
+  printf 'Synchronize the shareable Goose configuration into this repository.\n'
+}
+
+push_changes=false
+case "${1:-}" in
+  '') ;;
+  --push) push_changes=true ;;
+  -h|--help) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source_dir="${GOOSE_CONFIG_DIR:-$HOME/.config/goose}"
+
+for required in README.md config.yaml permission.yaml recipes custom_providers/dashscope.json; do
+  if [[ ! -e "$source_dir/$required" ]]; then
+    printf 'Missing required Goose configuration: %s\n' "$source_dir/$required" >&2
+    exit 1
+  fi
+done
+
+sync_file() {
+  local source_file="$1"
+  local destination_file="$2"
+  install -Dm644 "$source_file" "$destination_file"
+}
+
+sync_file "$source_dir/README.md" "$repo_dir/README.md"
+sync_file "$source_dir/config.yaml" "$repo_dir/config.yaml"
+sync_file "$source_dir/permission.yaml" "$repo_dir/permission.yaml"
+sync_file "$source_dir/custom_providers/dashscope.json" "$repo_dir/custom_providers/dashscope.json"
+
+# Recipes are copied recursively, excluding editor/history backups. Remove only
+# obsolete tracked recipe YAML files; auth, sessions, apps, and .env files are
+# never considered by this export.
+while IFS= read -r -d '' source_recipe; do
+  relative_path="${source_recipe#"$source_dir/recipes/"}"
+  sync_file "$source_recipe" "$repo_dir/recipes/$relative_path"
+done < <(find "$source_dir/recipes" -type f -name '*.yaml' ! -name '*.bak.*' -print0)
+
+while IFS= read -r -d '' destination_recipe; do
+  relative_path="${destination_recipe#"$repo_dir/recipes/"}"
+  if [[ ! -f "$source_dir/recipes/$relative_path" ]] || [[ "$relative_path" == *.bak.* ]]; then
+    rm "$destination_recipe"
+  fi
+done < <(find "$repo_dir/recipes" -type f -name '*.yaml' -print0)
+
+rtk git -C "$repo_dir" add README.md config.yaml permission.yaml custom_providers/dashscope.json recipes sync-goose-config
+rtk git -C "$repo_dir" add -u recipes
+
+if rtk git -C "$repo_dir" diff --cached --quiet; then
+  printf 'Goose configuration is already up to date.\n'
+  exit 0
+fi
+
+rtk git -C "$repo_dir" diff --cached --check
+rtk git -C "$repo_dir" diff --cached --stat
+
+if "$push_changes"; then
+  rtk git -C "$repo_dir" commit -m 'chore: sync Goose configuration'
+  rtk git -C "$repo_dir" push
+fi

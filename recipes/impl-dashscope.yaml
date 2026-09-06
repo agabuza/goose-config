@@ -5,6 +5,11 @@ description: >-
   run the gates, open the PR. Never merges. Frontier code tier via DashScope
   (qwen3-coder-plus, 1M context, code-optimized). Use this when Claude/Codex
   subscriptions are spent or for cost-transparent pay-per-token runs.
+
+  FALLBACK ROLE: this recipe IS the DashScope fallback for gsp build. When
+  Claude Opus or Codex Sol hit their usage limits, switch here with no change
+  to workflow or protocol. qwen3-coder-plus is the closest DashScope equivalent
+  to Claude Opus for code generation and implementation tasks.
 settings:
   goose_provider: dashscope
   goose_model: qwen3-coder-plus

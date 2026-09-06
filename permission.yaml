@@ -1,6 +1,12 @@
 smart_approve:
   always_allow: []
   ask_before:
+  - edit
+  - extensionmanager__manage_extensions
+  - read_image
+  - shell
+  - todo__todo_write
+  - write
   - playwright__browser_click
   - playwright__browser_close
   - playwright__browser_drag
@@ -19,10 +25,4 @@ smart_approve:
   - playwright__browser_select_option
   - playwright__browser_tabs
   - playwright__browser_type
-  - edit
-  - extensionmanager__manage_extensions
-  - read_image
-  - shell
-  - todo__todo_write
-  - write
   never_allow: []
