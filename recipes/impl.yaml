@@ -1,6 +1,11 @@
 version: 1.0.0
 title: Implementer (first push)
 description: ENS-WORKFLOW-001 step 5 from a cold start - implement a unit against an agreed specification, run the gates, open the PR. Never merges. Heavy tier (Claude ACP, 1M context).
+extensions:
+  - type: builtin
+    name: developer
+  - type: platform
+    name: summon
 settings:
   goose_provider: claude-acp
   goose_model: claude-opus-5[1m]
@@ -118,6 +123,10 @@ instructions: |
   smart, and it is confidently wrong when asked to judge anything. Use it on
   exactly this shape of work:
 
+    Every delegate call MUST set `provider: "ollama"`,
+    `model: "granite-agent"`, `max_turns: 4`, and
+    `extensions: ["developer"]`. Do not rely only on the global defaults.
+
     ALLOWED — mechanical enumeration over files already on disk, where the
     answer is a LIST and its correctness is checkable at a glance:
       - "list every file under client/src that imports `routeMeta`"
@@ -146,6 +155,12 @@ instructions: |
 
   You remain the implementer. Deciding what to change, writing it, and judging
   the gate result are yours alone and are not delegable at any price.
+
+  IMAGE DISCIPLINE. Do not repeatedly open the same screenshot or serialized
+  browser state in this large coding session. Inspect an image once, write the
+  relevant observations as text, and send broader visual verification to the
+  dedicated UI-check recipe. Large image payloads permanently inflate every
+  later turn.
 
   **Do not wrap the gate commands in `rtk`.** The failing-set comparison
   depends on vitest's exact output, and a filtered test log breaks the set

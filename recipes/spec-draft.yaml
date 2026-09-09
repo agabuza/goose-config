@@ -1,6 +1,9 @@
 version: 1.0.0
 title: Spec Drafter
 description: Author a NEW specification from an already-researched brief. Writes no code. Standard tier (Codex Terra); override with a verified Claude Sonnet-class ACP model when desired.
+extensions:
+  - type: builtin
+    name: developer
 settings:
   goose_provider: chatgpt_codex
   goose_model: gpt-5.6-terra

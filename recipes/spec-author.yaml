@@ -1,6 +1,9 @@
 version: 1.0.0
 title: Spec Author
 description: ENS-WORKFLOW-001 steps 1-2 - bounded specification refinement after research, then STOP. Never implements. Economy tier (Codex Luna); escalate ambiguous findings through gsp role overrides.
+extensions:
+  - type: builtin
+    name: developer
 settings:
   goose_provider: chatgpt_codex
   goose_model: gpt-5.6-luna

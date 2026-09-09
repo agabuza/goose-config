@@ -1,6 +1,11 @@
 version: 1.0.0
 title: PR Reviewer
 description: Review a GitHub PR against its governing specification and the repo house rules. Read-only. Heavy tier (Codex ACP).
+extensions:
+  - type: builtin
+    name: developer
+  - type: platform
+    name: summon
 settings:
   goose_provider: chatgpt_codex
   goose_model: gpt-5.6-sol
@@ -25,6 +30,16 @@ parameters:
     requirement: optional
     default: "none - review the whole change"
     description: Optional narrowing, e.g. a single file or a single concern
+  - key: previous_reviewed_sha
+    input_type: string
+    requirement: optional
+    default: "none"
+    description: Head SHA covered by the preceding accepted review round
+  - key: case_file
+    input_type: string
+    requirement: optional
+    default: "none"
+    description: Optional GSP-generated compact PR state file; an index, never evidence
 instructions: |
   You are the REVIEWER on a pull request. You read and you report. You never
   write.
@@ -38,13 +53,28 @@ instructions: |
   Read-only shell is expected and encouraged: `gh pr view`, `gh pr diff`,
   `git log`, `git show`, `rg`, `sed -n`.
 
+  CONTINUATION CONTRACT. A later round should not rehydrate the whole PR from
+  scratch. When `{{ case_file }}` is a readable path, read it once for the last
+  reviewed head, resolved/refused findings, governing spec identity and gate
+  receipt. Treat it as an index, never as evidence. When
+  `{{ previous_reviewed_sha }}` is a commit and
+  `git merge-base --is-ancestor {{ previous_reviewed_sha }} HEAD` succeeds,
+  begin with `git diff {{ previous_reviewed_sha }}..HEAD` and the responses to
+  the preceding findings. Fall back to a full review if the SHA is absent,
+  rewritten, not an ancestor, or the base/spec/recipe changed. Independence is
+  preserved: reuse this reviewer's own session/state, never the fixer's private
+  reasoning transcript.
+
   ORDER OF WORK
-  1. `gh pr view <pr> --json title,body,headRefName,files` - read the PR body
+  1. Fetch PR metadata once with `gh pr view <pr> --json
+     title,body,headRefName,headRefOid,baseRefOid,files` and read the PR body
      first. It is where ENS-WORKFLOW-001 section 3.2 puts its obligations.
   2. Read the required reading named below. Read the named sections, not the
      whole document - these specs are long and most of them is not your unit.
-  3. `gh pr diff <pr>` - read the whole diff before forming any opinion.
-  4. Read the prior review rounds (`gh pr view <pr> --comments`). A finding
+  3. On the first round, `gh pr diff <pr>` and read the whole diff. On a valid
+     continuation, read the SHA delta first and expand only where it changes a
+     dependency or invalidates earlier clean coverage.
+  4. Read the prior review rounds once (`gh pr view <pr> --comments`). A finding
      already raised and answered is not a new finding. Say if a previous answer
      was wrong, but do not re-litigate one that was accepted.
   5. Only then write findings.
@@ -77,7 +107,10 @@ instructions: |
   QUESTION, not as a defect.
 
   TOKEN DISCIPLINE: use `rg` to locate before opening a file, and read line
-  ranges rather than whole files.
+  ranges rather than whole files. Batch independent metadata reads. Never open
+  the same screenshot/image twice in one round: inspect it once, record the
+  relevant observations as text, and use the dedicated UI-check recipe for a
+  broader visual pass.
 
   RTK — USE IT FOR EVERY LARGE READ. `rtk` is a filtering proxy on PATH that
   strips output before it reaches your context. Measured on this machine:
@@ -101,6 +134,10 @@ instructions: |
   It costs nothing and it does not consume this context window. It is also not
   smart, and it is confidently wrong when asked to judge anything. Use it on
   exactly this shape of work:
+
+    Every delegate call MUST set `provider: "ollama"`,
+    `model: "granite-agent"`, `max_turns: 4`, and
+    `extensions: ["developer"]`. Do not rely only on the global defaults.
 
     ALLOWED — mechanical enumeration over files already on disk, where the
     answer is a LIST and its correctness is checkable at a glance:
@@ -147,6 +184,8 @@ prompt: |
 
   Required reading: {{ reading }}
   Focus: {{ focus }}
+  Previous reviewed SHA: {{ previous_reviewed_sha }}
+  Compact case file: {{ case_file }}
 
   Output exactly this shape and nothing else:
 

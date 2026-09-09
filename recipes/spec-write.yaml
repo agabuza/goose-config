@@ -1,6 +1,15 @@
 version: 1.0.0
 title: Spec Writer
 description: Turn a problem statement into a new specification and open the PR carrying it alone. Researches, verifies the requester's claims, drafts, registers. Writes no code. Standard tier (Claude ACP Sonnet, 1M context); escalates to Opus on demand.
+extensions:
+  - type: builtin
+    name: developer
+  - type: platform
+    name: analyze
+  - type: platform
+    name: summarize
+  - type: platform
+    name: summon
 settings:
   goose_provider: claude-acp
   goose_model: claude-sonnet-5[1m]
@@ -76,6 +85,10 @@ instructions: |
   Token discipline: `analyze` and `tree` for structure, `rg` to locate before
   opening anything, read line RANGES not whole files, `summarize` for groups,
   and `delegate` mechanical enumeration to the free local tier.
+
+  Every delegate call MUST set `provider: "ollama"`,
+  `model: "granite-agent"`, `max_turns: 4`, and
+  `extensions: ["developer"]`. Do not rely only on the global defaults.
 
   YOU ARE ON THE STANDARD TIER (claude-sonnet-5, 1M context). This role runs
   below the frontier tier for one reason: its output passes through an

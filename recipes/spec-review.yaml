@@ -1,6 +1,11 @@
 version: 1.0.0
 title: Spec Reviewer
 description: ENS-WORKFLOW-001 step 3 - independent delta-first spec review. Read-only. Standard tier (Codex Terra); frontier only for explicit escalations or milestone reviews.
+extensions:
+  - type: builtin
+    name: developer
+  - type: platform
+    name: summon
 settings:
   goose_provider: chatgpt_codex
   goose_model: gpt-5.6-terra
@@ -135,6 +140,10 @@ instructions: |
   It costs nothing and it does not consume this context window. It is also not
   smart, and it is confidently wrong when asked to judge anything. Use it on
   exactly this shape of work:
+
+    Every delegate call MUST set `provider: "ollama"`,
+    `model: "granite-agent"`, `max_turns: 4`, and
+    `extensions: ["developer"]`. Do not rely only on the global defaults.
 
     ALLOWED — mechanical enumeration over files already on disk, where the
     answer is a LIST and its correctness is checkable at a glance:

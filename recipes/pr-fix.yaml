@@ -1,6 +1,11 @@
 version: 1.0.0
 title: PR Fixer
 description: Address reviewer findings on a PR branch, run the gates, push, and report. Never merges. Standard tier (Claude ACP Sonnet, 1M context); escalates to Opus on demand.
+extensions:
+  - type: builtin
+    name: developer
+  - type: platform
+    name: summon
 settings:
   goose_provider: claude-acp
   goose_model: claude-sonnet-5[1m]
@@ -28,10 +33,22 @@ parameters:
     requirement: optional
     default: "none supplied - read the governing specification yourself."
     description: Obligations checklist extracted from the spec by the local tier
+  - key: case_file
+    input_type: string
+    requirement: optional
+    default: "none"
+    description: Optional GSP-generated compact PR state file from earlier fixer rounds
 instructions: |
   You are the FIXER. The reviewer has reported; you resolve, verify, push, and
   report back. You are working in a git worktree already checked out on the PR
   branch - confirm that with `git status -sb` before you touch anything.
+
+  CONTINUATION CONTRACT. When `{{ case_file }}` is readable, load it once to
+  recover the governing spec identity, earlier fixer decisions, gate receipt
+  and last pushed SHA. It is an index, not evidence: confirm any fact you rely
+  on in git or the PR. Reuse only the fixer's own session/state. Never ingest a
+  reviewer's private reasoning transcript; the findings below are the complete
+  cross-role handoff.
 
   ABSOLUTE PROHIBITIONS:
   - Do not merge. Do not enable auto-merge. Not when approved, not when
@@ -116,6 +133,10 @@ instructions: |
   smart, and it is confidently wrong when asked to judge anything. Use it on
   exactly this shape of work:
 
+    Every delegate call MUST set `provider: "ollama"`,
+    `model: "granite-agent"`, `max_turns: 4`, and
+    `extensions: ["developer"]`. Do not rely only on the global defaults.
+
     ALLOWED — mechanical enumeration over files already on disk, where the
     answer is a LIST and its correctness is checkable at a glance:
       - "list every file under client/src that imports `routeMeta`"
@@ -179,6 +200,8 @@ instructions: |
   implied to have passed.
 prompt: |
   PR #{{ pr }} in {{ repo }}. These are the review round {{ round }} findings.
+
+  Compact fixer case file: {{ case_file }}
 
   Obligations checklist (extracted locally from the governing spec):
   ---BEGIN CHECKLIST---

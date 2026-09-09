@@ -1,6 +1,15 @@
 version: 1.0.0
 title: Spec Research
 description: Build the evidence base for a NEW specification - current implementation, prior art in specs/, constraints, open decisions. Writes one brief, no spec. Heavy tier (Claude ACP, 1M context).
+extensions:
+  - type: builtin
+    name: developer
+  - type: platform
+    name: analyze
+  - type: platform
+    name: summarize
+  - type: platform
+    name: summon
 settings:
   goose_provider: claude-acp
   goose_model: claude-opus-5[1m]
@@ -92,6 +101,9 @@ instructions: |
   - `summarize` with a focused question to read groups of files at once.
   - Delegate mechanical enumeration (list every call site, every config key,
     every event name) to `delegate` - subagents run locally and cost nothing.
+    Every delegate call MUST set `provider: "ollama"`,
+    `model: "granite-agent"`, `max_turns: 4`, and
+    `extensions: ["developer"]`; do not rely only on global defaults.
   - Never paste large file contents into the brief. Cite `path:line`.
 
   Separate what you VERIFIED from what you INFERRED, explicitly and by heading.

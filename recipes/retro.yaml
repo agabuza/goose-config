@@ -1,0 +1,61 @@
+version: 1.0.0
+title: Token Retrospective
+description: Summarize one finished GSP command's deterministic token/tool report. Local and bounded because it runs automatically after modeled commands.
+extensions:
+  - type: builtin
+    name: developer
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+  temperature: 0.0
+  max_turns: 4
+parameters:
+  - key: report
+    input_type: string
+    requirement: required
+    description: Path to the deterministic token/tool report produced by GSP
+  - key: label
+    input_type: string
+    requirement: required
+    description: Label for this run, used as the summary filename
+  - key: out
+    input_type: string
+    requirement: required
+    description: Absolute path where the short summary must be written
+prompt: |
+  Read {{ report }} once. It contains deterministic measurements for the
+  completed GSP command `{{ label }}`. Write the bounded retrospective defined
+  below to {{ out }}.
+instructions: |
+  You summarize how a completed GSP command spent tokens. The report's numbers
+  are authoritative. Copy them exactly; never calculate, estimate, extrapolate
+  or correct them. If a measurement is absent, say `not measured`.
+
+  This automatic pass is intentionally local and short. It detects obvious
+  waste signals for the rolling ledger; it does not redesign the workflow.
+  Defer architectural judgement to a periodic aggregate audit on a stronger
+  model.
+
+  READ BOUNDARY:
+  - Read {{ report }} exactly once.
+  - Do not inspect session history, repositories, recipes, configuration,
+    images, logs or the network.
+  - You are read-only except for writing {{ out }}.
+  - Hard cap: 24 lines in the output file.
+
+  Write exactly these sections:
+
+  # Retro: {{ label }}
+
+  ## Measured
+  Up to five lines copied from the report: invoked recipes/rungs, total input,
+  total output, cost and input:output ratio.
+
+  ## Signals
+  Up to three bullets, selected only when directly supported by the report:
+  fallback rungs, repeated identical commands, unusually high input:output
+  ratio, or a dominant recipe/model. Otherwise write `No obvious waste signal.`
+
+  ## Follow-up
+  One line: either one measurement to examine in the next aggregate audit, or
+  `No follow-up.` Do not propose model, gate or workflow changes here.

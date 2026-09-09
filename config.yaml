@@ -60,16 +60,16 @@ OLLAMA_HOST: http://localhost:11434
 # tools, enable it for that session only:
 #   GOOSE_TOOLSHIM=true GOOSE_TOOLSHIM_OLLAMA_MODEL=granite-agent goose ...
 
-# Every delegated subagent ("delegate" tool) runs locally => 0 cloud tokens.
+# Every delegated subagent ("delegate" tool) should run locally => 0 cloud
+# tokens. Cloud recipes also require explicit provider/model arguments on each
+# delegate call. That defends against Goose versions where an orchestrator can
+# inject its own paid provider before these defaults are resolved.
 # Recipes whitelist WHAT may be delegated (mechanical enumeration over files
-# already on disk, never judgement and never the network). This cap is the
-# backstop for when a subagent ignores that: 6 turns is ample for an
-# enumeration and short enough that a looping 8B is cheap to notice. The review
-# paths in gsp tighten it further. Raising this without also widening the
-# recipe whitelist buys nothing.
+# already on disk, never judgement and never the network). Four turns is ample
+# for that bounded work and stops a confused local model promptly.
 GOOSE_SUBAGENT_PROVIDER: ollama
 GOOSE_SUBAGENT_MODEL: granite-agent
-GOOSE_SUBAGENT_MAX_TURNS: 6
+GOOSE_SUBAGENT_MAX_TURNS: 4
 
 # Open-ended planning stays on the strongest model. The gsp shell already
 # plans its specification pipeline and selects cheaper recipe models directly.
@@ -86,8 +86,10 @@ GOOSE_AUTO_COMPACT_THRESHOLD: 0.6
 # Replace old tool request/response pairs with summaries when compacting.
 GOOSE_TOOL_PAIR_SUMMARIZATION: true
 # Tool output over this many chars spills to a temp file the agent can read
-# on demand instead of being pasted into context (verified behaviour).
-GOOSE_MAX_TOOL_RESPONSE_SIZE: 20000
+# on demand instead of being pasted into context. Twelve thousand keeps useful
+# diagnostics inline while preventing logs and serialized page state from
+# becoming permanent context ballast.
+GOOSE_MAX_TOOL_RESPONSE_SIZE: 12000
 # Terminal noise only: hide low-importance tool chatter.
 GOOSE_CLI_MIN_PRIORITY: 0.2
 GOOSE_MAX_TURNS: 150
