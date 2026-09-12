@@ -922,35 +922,91 @@ The manual overrides below still work, but they are no longer the first line of
 defence. Every model call in `gsp` goes through one function, `goose_run`, and
 that is where the ladder lives.
 
-It sorts an upstream failure into four classes, because they want four different
+It sorts an upstream failure into five classes, because they want five different
 answers. The strings come off the real traces in `~/.cache/gsp/*.failed.log`:
 
 | class | what it looks like | what happens |
 | --- | --- | --- |
-| `quota` | `Rate limit exceeded: The usage limit has been reached.` | cross to the **other provider** — the subscription is spent, retrying is pointless for hours |
+| `quota` | `Rate limit exceeded: The usage limit has been reached.`; Claude's `You've hit your weekly limit · resets 5am` / `monthly spend limit` / `session limit`, all carrying `"errorKind": "rate_limit"` | cross to the **other provider** — the subscription is spent, retrying is pointless for hours |
 | `transient` | `server_is_overloaded`, `service_unavailable_error`, `server_error` | retry the **same** model, 15s then 30s |
 | `context` | `prompt is too long` | step to the next rung; a smaller sibling will not help, a different one might |
+| `action_limit` | `I've reached the maximum number of actions I can do without user input.` — Goose's own turn budget, **not** an upstream error, and it exits 0 | step to the next rung. A fresh session gets a fresh budget and finishes the remainder |
 | `auth` | `Unauthorized`, `invalid_api_key` | **stop**. Swapping would hide a credential problem you need to fix |
 
-Matching is confined to Goose's own `Ran into this error` block. A bare search
-for `503` or `401` across a run's output would read a line number in a diff as
-an outage and throw away a good review.
+Matching is confined to Goose's own `Ran into this error` block, with one
+necessary exception: `action_limit` has no error block to match against, so it is
+matched over the whole output and the phrase is spelled out in full, to stop a
+diff or a review that merely *mentions* an action limit from discarding a run
+that actually succeeded. A bare search for `503` or `401` across a run's output
+would read a line number in a diff as an outage and throw away a good review.
+
+The two newest classes were both found the hard way on PR #79 (2026-09-08):
+
+* `action_limit` used to fall through to the `ok` short-circuit, because Goose
+  exits 0 and prints no error marker. The ladder recorded the rung as a success,
+  never retried and never stepped down, and `gsp build` halted at its own "the
+  fixer made no commit" check with six findings fixed across 22 files stranded
+  uncommitted in the worktree — plus a halt message blaming tier or credits that
+  were in fact fine.
+* Claude's **weekly** wording was absent from the `quota` patterns even though
+  its monthly wording had been added for precisely this reason. Every Claude cap
+  in `fallback.log` therefore read `fail`, which retires the rung outright
+  instead of waiting out a window that reopens at a known hour.
 
 Rung 0 is always whatever the **recipe** pins, so recipes stay the single source
 of truth for tiering and the ladder is purely the chain below them. Rungs are
 ordered so the first fallback *crosses providers* — that is the one that
-survives a spent subscription — and only then steps down in capability:
+survives a spent subscription — and only then steps down in capability. The
+**last rung is always DashScope** (added 2026-09-08):
 
-| role | rung 0 (recipe) | rung 1 | rung 2 |
-| --- | --- | --- | --- |
-| `pr-review` | codex sol | **claude opus** | codex terra |
-| `impl`, `research`, `spec-research` | claude opus | **codex sol** | claude sonnet |
-| `pr-fix`, `spec-write` | claude sonnet | **codex terra** | claude opus |
-| `spec-review`, `spec-verify`, `spec-draft` | codex terra | **claude sonnet** | codex luna |
-| `spec-author`, `docs` | codex luna / terra | **claude sonnet** | codex terra |
-| local roles | ollama granite | codex luna | — |
+| role | rung 0 (recipe) | rung 1 | rung 2 | rung 3 (floor) |
+| --- | --- | --- | --- | --- |
+| `pr-review` | codex sol | **claude opus** | codex terra | dashscope deepseek-v4-pro |
+| `impl`, `research`, `spec-research` | claude opus | **codex sol** | claude sonnet | dashscope qwen3.8-max |
+| `pr-fix`, `spec-write` | claude sonnet | **codex terra** | claude opus | dashscope qwen3.8-flash |
+| `spec-review`, `spec-verify`, `spec-draft` | codex terra | **claude sonnet** | codex luna | dashscope qwen3.8-max |
+| `spec-author`, `docs` | codex luna / terra | **claude sonnet** | codex terra | dashscope qwen3.8-flash |
+| local roles | ollama granite | codex luna | — | dashscope qwen3.7-plus |
 
 The local rung exists for Ollama being down, not for quota — granite has none.
+
+### Why the DashScope floor exists
+
+Rungs 1 and 2 are both *subscription* providers, so a single spent window can
+take out the whole ladder. That is not hypothetical: on 2026-09-07 the `impl`
+role lost claude opus (weekly limit), codex sol (subscription limit) and claude
+sonnet (weekly limit) within twenty seconds, `goose_run` printed `every rung for
+'impl' failed`, and `gsp build continue ENS-ANSWERHUB-001` died at step 5 with a
+clean worktree, no commit, no PR and no receipt. The spec had merged two hours
+earlier and the implementation simply never started.
+
+DashScope is pay-per-token with no subscription cap, so it is the one rung that
+is still answering exactly when the others are not. It goes **last**, not first,
+because a demoted review is a weaker gate on what merges — it is a floor, not a
+preference. For the same reason the floor model is chosen per role: `spec-review`
+and `impl` get the frontier reasoner (`qwen3.8-max`) rather than the standard
+tier, because those two are the roles where the tier *is* the point.
+
+Two things have to be right for the rung to work, and both were wrong before:
+
+* `~/.config/goose/custom_providers/dashscope.json` must point at the host the
+  key belongs to. An `sk-sp-` **Token Plan** key is rejected by the ordinary
+  `dashscope-intl.aliyuncs.com` host with `401 invalid_api_key`; it only works
+  against `token-plan.<region>.maas.aliyuncs.com`.
+* The model names must be ones the plan actually serves. `qwen3-coder-plus`,
+  `qwen3-coder-flash` and `kimi-k2.7-code` return `404 model_not_found` on the
+  Token Plan, so a ladder rung naming them dies just as dead as a spent
+  subscription. List what is served before adding a name:
+
+      curl -s "$BASE/models" -H "Authorization: Bearer $DASHSCOPE_API_KEY"
+
+`gsp probe` now probes the DashScope rungs alongside the subscription ones, so a
+mis-set base URL or a renamed model shows up there instead of at 3am mid-build.
+
+Note the interaction with waiting: `on_limit=swap` only parks on the **last**
+rung, which is now DashScope. A DashScope `quota` classification means a spend
+cap rather than a subscription window, so `GSP_WAIT_MAX` will idle where it used
+to retry — set `GSP_ON_LIMIT=fail` if you would rather the run stop.
 
 ### Waiting instead of demoting
 

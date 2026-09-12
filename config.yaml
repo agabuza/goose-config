@@ -1,25 +1,40 @@
 # ============================================================
 # Goose configuration - five-tier routing, token-optimised
-#   FRONTIER -> Claude Opus / Codex Sol / Qwen3-Coder-Plus / Qwen3.8-Max : research, implementation, explicit escalations
+#   FRONTIER -> Claude Opus / Codex Sol / Qwen3.8-Max : research, implementation, explicit escalations
 #   HEAVY    -> DeepSeek-V4-Pro : PR review, complex verification
-#   STANDARD -> Codex Terra / claude-sonnet-5[1m] / Qwen3-Coder-Flash / Qwen3.8-Flash : synthesis, drafting, fixing
-#   ECONOMY  -> DeepSeek-V4-Flash / Qwen3.7-Plus : bounded regeneration and refinement
+#   STANDARD -> Codex Terra / claude-sonnet-5[1m] / Qwen3.8-Flash : synthesis, drafting, fixing
+#   ECONOMY  -> DeepSeek-V4-Flash-0731 / Qwen3.7-Plus : bounded regeneration and refinement
 #   LOCAL    -> Ollama Granite : extraction, comparison and evidence packets
 #
 # DashScope (Alibaba Cloud) models route through the custom provider
 # registered in ~/.config/goose/custom_providers/dashscope.json.
+# That registration points at the TOKEN PLAN host
+# (token-plan.ap-southeast-1.maas.aliyuncs.com) and lists only models the plan
+# actually serves. An sk-sp- key is REJECTED by the ordinary dashscope-intl
+# host with 401 invalid_api_key, and qwen3-coder-plus / qwen3-coder-flash /
+# kimi-k2.7-code are not on the plan at all (404 model_not_found). Re-check
+# what is served before adding a model name anywhere in this file:
+#   curl -s $BASE/models -H "Authorization: Bearer $DASHSCOPE_API_KEY"
 # Override per-recipe: GSP_<RECIPE>_PROVIDER=dashscope GSP_<RECIPE>_MODEL=<model>
 #
-# FALLBACK ROUTING — when Claude/Codex hit usage limits, DashScope picks up:
-#   Claude Opus  -> qwen3-coder-plus (frontier code, 1M ctx) or qwen3.8-max (frontier reasoning)
-#   Codex Sol    -> deepseek-v4-pro (heavy review) or qwen3-coder-plus (code)
-#   Codex Terra  -> qwen3-coder-flash (standard code) or qwen3.8-flash (standard reasoning)
-#   Claude Sonnet-> qwen3.8-flash (standard reasoning) or qwen3-coder-flash (standard code)
-# Fallback is pay-per-token with no subscription cap — it works when subscriptions don't.
-# To activate: set the env vars for the failing recipe, e.g.:
-#   GSP_IMPL_PROVIDER=dashscope GSP_IMPL_MODEL=qwen3-coder-plus gsp build <unit>
+# FALLBACK ROUTING — DashScope is the LAST RUNG OF EVERY gsp LADDER
+# automatically (see ladder_for in ~/.local/bin/gsp), so no env var is needed
+# for it to fire. It is pay-per-token with no subscription cap, which makes it
+# the only rung still answering once both subscriptions are spent. Until it was
+# wired in, `fallback_provider` below was inert: on 2026-09-07 all three `impl`
+# rungs died together and ENS-ANSWERHUB-001 was abandoned at step 5 with a
+# clean worktree and nothing to show for it. When the rung does fire, the role
+# picks the model:
+#   impl / research / spec-research        -> qwen3.8-max   (frontier reasoning)
+#   spec-review / spec-verify / spec-draft -> qwen3.8-max   (a review is a merge gate - do not demote it)
+#   pr-review                              -> deepseek-v4-pro (heavy review)
+#   pr-fix / spec-write / spec-author / docs -> qwen3.8-flash (standard)
+#   local roles                            -> qwen3.7-plus  (economy)
+# To force a role onto DashScope AHEAD of the ladder, still set the env vars:
+#   GSP_IMPL_PROVIDER=dashscope GSP_IMPL_MODEL=qwen3.8-max gsp build <unit>
 #   GSP_REVIEW_PROVIDER=dashscope GSP_REVIEW_MODEL=qwen3.8-max gsp review <pr>
-#   GSP_UI_CHECK_PROVIDER=dashscope GSP_UI_CHECK_MODEL=deepseek-v4-flash gsp loop <pr>
+#   GSP_UI_CHECK_PROVIDER=dashscope GSP_UI_CHECK_MODEL=deepseek-v4-flash-0731 gsp loop <pr>
+# `gsp probe` now reports the DashScope rungs alongside the subscription ones.
 # ============================================================
 
 # ---------- Active (heavy) tier ----------
@@ -36,7 +51,7 @@ providers:
     model: gpt-5.6-sol
     configured: true
     fallback_provider: dashscope
-    fallback_model: qwen3-coder-plus
+    fallback_model: qwen3.8-max
   claude-acp:
     enabled: true
     model: claude-opus-5[1m]
@@ -45,7 +60,7 @@ providers:
     fallback_model: qwen3.8-max
   dashscope:
     enabled: true
-    model: qwen3-coder-plus
+    model: qwen3.8-max
     configured: true
   ollama:
     enabled: true
@@ -77,8 +92,8 @@ GOOSE_PLANNER_PROVIDER: claude-acp
 GOOSE_PLANNER_MODEL: claude-opus-5[1m]
 # DashScope planner alternative (pay-per-token, no subscription required):
 #   GOOSE_PLANNER_PROVIDER=dashscope GOOSE_PLANNER_MODEL=qwen3.8-max goose ...
-# DashScope coding planner (code-optimized, 1M context):
-#   GOOSE_PLANNER_PROVIDER=dashscope GOOSE_PLANNER_MODEL=qwen3-coder-plus goose ...
+# DashScope economy planner (bounded regeneration and refinement, 1M context):
+#   GOOSE_PLANNER_PROVIDER=dashscope GOOSE_PLANNER_MODEL=qwen3.7-plus goose ...
 
 # ---------- Token controls ----------
 # Compact earlier than default so full-price context never runs hot.

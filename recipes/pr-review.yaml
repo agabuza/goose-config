@@ -1,10 +1,11 @@
-version: 1.0.0
+version: 1.1.0
 title: PR Reviewer
 description: Review a GitHub PR against its governing specification and the repo house rules. Read-only. Heavy tier (Codex ACP).
 settings:
   goose_provider: chatgpt_codex
   goose_model: gpt-5.6-sol
   temperature: 0.1
+extensions: [developer, summon]
 parameters:
   - key: pr
     input_type: string
@@ -44,9 +45,19 @@ instructions: |
   2. Read the required reading named below. Read the named sections, not the
      whole document - these specs are long and most of them is not your unit.
   3. `gh pr diff <pr>` - read the whole diff before forming any opinion.
-  4. Read the prior review rounds (`gh pr view <pr> --comments`). A finding
-     already raised and answered is not a new finding. Say if a previous answer
-     was wrong, but do not re-litigate one that was accepted.
+  4. Read the prior rounds. **Both endpoints, because findings and bodies live
+     in different places and one of them holds almost nothing:**
+
+         gh api repos/<owner>/<repo>/pulls/<pr>/comments --paginate   # the findings
+         gh pr view <pr> --comments                                   # bodies + discussion
+
+     Findings are posted as INLINE review comments, anchored to `path:line`.
+     `gh pr view --comments` does **not** return them — measured on one PR, it
+     surfaced 3 of 21. Reading only that endpoint is why a question settled in
+     round 5 was re-raised as a regression in round 8. A finding already raised
+     and answered, or explicitly rejected with evidence, is NOT a new finding:
+     if you believe it is still wrong, say which prior round you are reopening
+     and why the answer given there fails.
   5. Only then write findings.
 
   WHAT TO CHECK, in priority order:
@@ -68,6 +79,54 @@ instructions: |
      only, never `.tsx`: a new client test placed in a `.tsx` file silently
      never executes, and that is a finding, not a nitpick.
   e. TESTS. Is the new behaviour's decisive predicate testable and tested?
+
+
+  SWEEP THE CLASS BEFORE YOU REPORT. When you find an inconsistency, it is
+  almost never alone: an author who updated one of six places updated one of
+  six. Before writing it up, grep for every other instance of the SAME class
+  and report them as ONE finding listing every location. Cross-references to a
+  renumbered section, a version string repeated across files, a count stated in
+  prose, "sole/single/only remaining blocker" phrasing, a decision recorded in
+  one register but not its sibling — all of these recur by construction.
+  One finding per class, not one per occurrence, and never one per round: a
+  four-round chase for a single logical error is a failure of this instruction,
+  not diligence.
+
+  MECHANICAL FIRST, JUDGEMENT SECOND. Spend the first pass on what is checkable
+  without judgement, and batch all of it into at most one finding: section
+  cross-references resolving to the section they name, version numbers agreeing
+  across every file that states them, stated counts matching what is
+  enumerated, every id referenced actually existing. These are lint. They are
+  real defects and worth reporting, but they are MINOR unless the wrong target
+  changes what an implementer would do, and they must never be the reason a
+  round is spent.
+
+  SEVERITY, CALIBRATED. The verdict rule depends on this being honest, and a
+  reviewer who marks everything MAJOR has produced a list, not a review.
+
+  - **BLOCKER** - implementation would be authorised against something that
+    cannot be built, or the PR violates FR-002 by carrying code.
+  - **MAJOR** - a rule that cannot be obeyed, two clauses that contradict on a
+    reachable case, or an obligation with no artefact. The test: would an
+    implementer following this document produce the wrong thing?
+  - **MINOR** - it is wrong but self-evidently so, and nobody is misled into
+    wrong work: a stale cross-reference, a count, a version string, a label
+    left behind by an edit elsewhere.
+  - **QUESTION** - a design decision you would have made differently. Not a
+    defect. You are not the owner.
+
+  `READY` is the verdict when nothing BLOCKER or MAJOR survives - **report any
+  MINOR findings underneath it and still say READY.** Do not spend a round on
+  MINORs alone; the author fixes them in the next push whatever it is for.
+
+  THE DOCUMENT IS YOUR SUBJECT, NOT THE PR'S PAPERWORK. Review the specification
+  and the hand-off §3.1 requires of the body. Do not audit the review trail
+  itself - who posted what, whether a round "looks" substantiated, whether the
+  reviewer and author share an identity. That is tooling, not this amendment,
+  and a reviewer once spent a round reporting missing findings that were present
+  the whole time on the endpoint it had not queried. If you nonetheless believe
+  PR metadata is defective, you must check EVERY endpoint that could hold the
+  data and quote the counts before saying so.
 
   WHAT NOT TO REPORT: formatting Prettier settles, restatements of the diff,
   speculative refactors, or anything you cannot point at a line for.
@@ -151,8 +210,9 @@ prompt: |
   Output exactly this shape and nothing else:
 
   ## Verdict
-  One line: `READY` if you found no blocking or major issue, otherwise
-  `ISSUES: <n>`.
+  One line: `READY` if nothing BLOCKER or MAJOR survives - MINOR findings do
+  not block it and are still listed below - otherwise `ISSUES: <n>`, counting
+  BLOCKER and MAJOR only.
 
   ## Findings
   For each, numbered F1, F2, ...:
