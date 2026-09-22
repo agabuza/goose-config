@@ -1,6 +1,11 @@
 version: 1.0.0
 title: Research & Search
 description: Deep search across a codebase or topic, returning a sourced, structured brief. Heavy tier (Claude ACP, 1M context).
+extensions:
+  - type: builtin
+    name: developer
+  - type: platform
+    name: summon
 settings:
   goose_provider: claude-acp
   goose_model: claude-opus-5[1m]

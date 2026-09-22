@@ -1,0 +1,3617 @@
+#!/usr/bin/env bash
+# gsp - Goose PR orchestration: reviewer and fixer agents over a GitHub PR.
+#
+# The division of labour mirrors ENS-WORKFLOW-001 section 2: the reviewer reads
+# and reports, the fixer resolves and pushes, and neither ever merges. They run
+# in different working trees so the reviewer physically cannot edit the branch
+# it is judging.
+set -euo pipefail
+
+# Load the local Muse credential into process memory only. No shell-profile
+# copy, temporary secret file, or credential output is needed.
+if [[ -z ${META_API_KEY:-} && -r $HOME/.config/goose/muse-api-key ]]; then
+  IFS= read -r META_API_KEY < "$HOME/.config/goose/muse-api-key" || true
+  export META_API_KEY
+fi
+
+REPO=${GSP_REPO:-agabuza/ensans-storefront}
+MAIN=${GSP_MAIN:-/mnt/c/Users/gabuz/projects/ensans-storefront}
+# One review clone per PR, so several reviews can run at once without fighting
+# over a shared checkout. Independent clones, not worktrees: a worktree shares
+# the main repo's remotes, and the push guard must apply to the reviewer only.
+REVIEWS=${GSP_REVIEWS:-/mnt/c/Users/gabuz/projects/ensans-prs}
+CACHE=${GSP_CACHE:-$HOME/.cache/gsp}
+BASELINE_REF=${GSP_BASELINE_REF:-origin/dev}
+WORKTREES=${GSP_WORKTREES:-$(dirname "$MAIN")}
+# Per-role model overrides. Specification work has its own ladder so research,
+# drafting, refinement, verification and review do not inherit expensive
+# implementation defaults. Recipe defaults are research=Opus, draft/review/
+# verify=Terra, refinement=Luna. A verified Claude Sonnet ACP id can be supplied
+# per role without changing a recipe.
+REVIEW_OVERRIDE=(); [[ -n ${GSP_REVIEW_PROVIDER:-} ]] && REVIEW_OVERRIDE=(--provider "$GSP_REVIEW_PROVIDER")
+[[ -n ${GSP_REVIEW_MODEL:-} ]] && REVIEW_OVERRIDE+=(--model "$GSP_REVIEW_MODEL")
+FIX_OVERRIDE=(); [[ -n ${GSP_FIX_PROVIDER:-} ]] && FIX_OVERRIDE=(--provider "$GSP_FIX_PROVIDER")
+[[ -n ${GSP_FIX_MODEL:-} ]] && FIX_OVERRIDE+=(--model "$GSP_FIX_MODEL")
+# `pr-fix` and `spec-write` default to Sonnet; `impl` stays on Opus. They used to
+# share FIX_OVERRIDE, which meant one variable moved all three - useless for
+# reverting a single demotion. Each now has its own, falling back to GSP_FIX_*
+# so the old blanket escalation still works exactly as before.
+IMPL_OVERRIDE=()
+[[ -n ${GSP_IMPL_PROVIDER:-${GSP_FIX_PROVIDER:-}} ]] && IMPL_OVERRIDE=(--provider "${GSP_IMPL_PROVIDER:-$GSP_FIX_PROVIDER}")
+[[ -n ${GSP_IMPL_MODEL:-${GSP_FIX_MODEL:-}} ]] && IMPL_OVERRIDE+=(--model "${GSP_IMPL_MODEL:-$GSP_FIX_MODEL}")
+SPEC_WRITE_OVERRIDE=()
+[[ -n ${GSP_SPEC_WRITE_PROVIDER:-${GSP_FIX_PROVIDER:-}} ]] && SPEC_WRITE_OVERRIDE=(--provider "${GSP_SPEC_WRITE_PROVIDER:-$GSP_FIX_PROVIDER}")
+[[ -n ${GSP_SPEC_WRITE_MODEL:-${GSP_FIX_MODEL:-}} ]] && SPEC_WRITE_OVERRIDE+=(--model "${GSP_SPEC_WRITE_MODEL:-$GSP_FIX_MODEL}")
+role_override() {
+  local role=$1 provider_var="GSP_${1}_PROVIDER" model_var="GSP_${1}_MODEL"
+  local -n out=$2
+  out=()
+  [[ -n ${!provider_var:-} ]] && out=(--provider "${!provider_var}")
+  [[ -n ${!model_var:-} ]] && out+=(--model "${!model_var}")
+  # An unset optional override is the normal case, not a startup failure.
+  # Without this explicit success, the final false [[ ... ]] becomes the
+  # function status and `set -e` silently terminates gsp during initialization.
+  return 0
+}
+SPEC_RESEARCH_OVERRIDE=(); role_override SPEC_RESEARCH SPEC_RESEARCH_OVERRIDE
+SPEC_DRAFT_OVERRIDE=(); role_override SPEC_DRAFT SPEC_DRAFT_OVERRIDE
+SPEC_AUTHOR_OVERRIDE=(); role_override SPEC_AUTHOR SPEC_AUTHOR_OVERRIDE
+SPEC_VERIFY_OVERRIDE=(); role_override SPEC_VERIFY SPEC_VERIFY_OVERRIDE
+# `gsp route` runs local and free, and the local tier is reliable on the
+# mechanical half (find the document, extract the words) and NOT reliable on the
+# judgement half: asked whether a status line naming an unresolved blocker means
+# "not agreed", it quoted the blocker and answered AGREED - FR-010's failure
+# exactly. Escalate the call when the answer will be acted on:
+#   GSP_ROUTE_PROVIDER=chatgpt_codex GSP_ROUTE_MODEL=gpt-5.6-sol gsp route ...
+ROUTE_OVERRIDE=(); [[ -n ${GSP_ROUTE_PROVIDER:-} ]] && ROUTE_OVERRIDE=(--provider "$GSP_ROUTE_PROVIDER")
+[[ -n ${GSP_ROUTE_MODEL:-} ]] && ROUTE_OVERRIDE+=(--model "$GSP_ROUTE_MODEL")
+# Intake runs local and free. Its one job is to lose nothing, and dropping a
+# dictated ask is the local tier's characteristic failure - escalate for a long
+# or load-bearing narrative.
+INTAKE_OVERRIDE=(); [[ -n ${GSP_INTAKE_PROVIDER:-} ]] && INTAKE_OVERRIDE=(--provider "$GSP_INTAKE_PROVIDER")
+[[ -n ${GSP_INTAKE_MODEL:-} ]] && INTAKE_OVERRIDE+=(--model "$GSP_INTAKE_MODEL")
+
+# Favorable cloud bias (2026-09-16).
+#
+# GSP_FAVORABLE_CLOUD=alibaba promotes DashScope rungs to the front of every
+# ladder, so the run tries Alibaba Cloud models first and falls back to the
+# subscription tiers only on quota or auth failure. Unset or any other value
+# leaves the ladders in their fit-based order.
+#
+# Night-time routing is automatic: between 22:00 and 08:00 UTC, DeepSeek models
+# on DashScope carry a 50% offpeak discount, so the same promotion fires without
+# the env var. GSP_FAVORABLE_CLOUD=alibaba forces it on regardless of the hour;
+# GSP_FAVORABLE_CLOUD=off forces it off even at night.
+GSP_FAVORABLE_CLOUD=${GSP_FAVORABLE_CLOUD:-}
+
+mkdir -p "$CACHE"
+
+# ============================================================================
+# The retrospective ledger
+#
+# Every goose_run appends one line here, so a finished command can be reviewed
+# against what it ACTUALLY spent rather than what it felt like it spent. The
+# run id keys one top-level gsp invocation; the EXIT trap below turns a
+# non-empty ledger into a retrospective. Local/free commands never call
+# goose_run, so they never produce one and never pay for one.
+RETRO_DIR="$CACHE/retro"
+GSP_RUN_ID="${GSP_RUN_ID:-$(date +%Y%m%d-%H%M%S)-$$}"
+GSP_RUN_START=${GSP_RUN_START:-$(date +%s)}
+RUN_LEDGER="$CACHE/run-$GSP_RUN_ID.ledger"
+mkdir -p "$RETRO_DIR"
+
+# gh resolves a repository from git context even when --repo is given, so run
+# from the main checkout. $ORIGPWD keeps the caller's directory for `gsp gates`.
+ORIGPWD=$PWD
+[[ -d $MAIN ]] && cd "$MAIN"
+
+die() { echo "gsp: $*" >&2; exit 1; }
+note() { echo "gsp: $*" >&2; }
+
+# ============================================================================
+# The action log
+#
+# One append-only record of everything that went wrong, across all three things
+# that can fail: a model call, a GitHub call, a gate. It exists because the
+# interesting failures are the REPEATED ones, and until now each was only a line
+# of scrollback in a terminal that is now closed.
+#
+# Tab-separated, one line per event, deliberately greppable:
+#   when  pid  kind  subject  result  detail
+# kind is model|gh|gate|git|halt. Read it with `gsp incidents`.
+incident() {   # incident <kind> <subject> <result> [detail]
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$$" "$1" "$2" "$3" \
+    "$(printf '%s' "${4:-}" | tr '\n\t' '  ' | cut -c1-400)" \
+    >> "$CACHE/incidents.log" 2>/dev/null || true
+}
+
+# ============================================================================
+# GitHub
+#
+# There is no second GitHub. Nothing here can fail OVER to another provider the
+# way a model call can, so the only honest strategies are: retry what is
+# transient, and fail SAFE - never cheap - on everything else.
+#
+# "Fail cheap" is what the old code did, and it was worse than crashing:
+#   next_round fell back to `echo 0` when gh failed, so an unreachable GitHub
+#   made a PR at round 7 review as round 1 - overwriting round 1's findings file
+#   and posting a misnumbered review over the top of it.
+#   The loop's "did the fixer actually push?" guard compared two empty strings
+#   when ls-remote failed, so a fixer that committed nothing read as success.
+# Both are silent. Both are now loud.
+# Only these are worth a second attempt. A 404, a bad flag or a revoked token
+# will fail identically forever, and retrying just delays the report.
+GH_RETRYABLE='rate limit|secondary rate|abuse detection|submitted too quickly|HTTP 5[0-9][0-9]|bad gateway|service unavailable|timeout|timed out|connection reset|could not resolve host|network is unreachable|TLS handshake|unexpected EOF|EOF occurred'
+gh_try() {   # gh_try <label> <gh args...> -> stdout; non-zero on failure
+  local label=$1; shift
+  local tries=${GSP_GH_RETRIES:-3} n=0 out rc back err
+  err=$(mktemp "${TMPDIR:-/tmp}/gsp-gh.XXXXXX")
+  while :; do
+    n=$(( n + 1 ))
+    if out=$(gh "$@" 2>"$err"); then
+      (( n > 1 )) && note "github: $label recovered on attempt $n"
+      printf '%s' "$out"; command rm -f "$err"; return 0
+    else
+      # $? after a failed `if` with no else is 0, not the condition's status.
+      # Reading it there made this wrapper report SUCCESS on every failure.
+      rc=$?
+    fi
+    # Only these are worth a second attempt. A 404, a bad flag or a revoked
+    # token will fail identically forever, and retrying just delays the report.
+    if grep -qEi "$GH_RETRYABLE" "$err" && (( n < tries )); then
+      back=$(( 5 * (1 << (n - 1)) ))
+      note "github: $label failed (attempt $n/$tries), retrying in ${back}s - $(head -1 "$err")"
+      incident gh "$label" retry "$(head -c 300 "$err")"
+      sleep "$back"; continue
+    fi
+    incident gh "$label" fail "$(head -c 300 "$err")"
+    note "github: $label failed - $(head -1 "$err")"
+    command rm -f "$err"; return "${rc:-1}"
+  done
+}
+
+# Is GitHub answering at all? Used to tell "no rounds yet" apart from "cannot
+# see the rounds", which is the distinction the round numbering turns on.
+gh_reachable() { gh_try "reachability" api rate_limit --jq .rate.limit >/dev/null 2>&1; }
+
+# ============================================================================
+# The outbox
+#
+# A review that completed is expensive - tens of thousands of frontier tokens -
+# and posting it is the last step. If GitHub is down at that moment the findings
+# must not evaporate: they are queued here and replayed, rather than lost with
+# the run that produced them.
+outbox_dir() { echo "$CACHE/outbox"; }
+outbox_queue() {   # outbox_queue <pr> <round> <findings-file>
+  local d; d=$(outbox_dir); mkdir -p "$d"
+  cp "$3" "$d/pr$1-round$2.md"
+  incident gh "post pr$1 round$2" queued "findings held in $d"
+  note "queued the round $2 findings for #$1 in the outbox - nothing was lost"
+  note "replay when GitHub is back with:  gsp outbox flush"
+}
+
+review_publication_ready() {   # Never consume stale rounds while a newer review is queued.
+  local held
+  for held in "$(outbox_dir)"/pr"$1"-round*.md; do
+    if [[ -e $held ]]; then
+      note "#$1 has a completed review awaiting publication: $held"
+      note "replay only this PR with: gsp outbox flush $1"
+      return 1
+    fi
+  done
+  return 0
+}
+
+# ============================================================================
+# Provider fallback
+#
+# Every model call in gsp goes through goose_run, so the ladder lives here and
+# nowhere else. Three failure classes are worth telling apart, and the strings
+# below were read off the real traces in ~/.cache/gsp/*.failed.log:
+#
+#   quota      "Rate limit exceeded: The usage limit has been reached."
+#              The SUBSCRIPTION is spent. Retrying the same provider is
+#              pointless for hours; the other provider is unaffected.
+#   transient  server_is_overloaded / service_unavailable_error / server_error.
+#              The same rung will very likely work a minute later.
+#   context    the request itself is too big. A bigger sibling may take it,
+#              a smaller one certainly will not.
+#
+# Before this, all three ended the same way: the run died and a `gsp build` or
+# `gsp loop` stopped mid-flight, holding a half-finished PR.
+#
+# A rung is "<provider> <model>". Rung 0 is always whatever the RECIPE pins (or
+# an explicit --provider/--model from the caller), so recipes stay the single
+# source of truth for tiering and this table is purely the fallback chain.
+# Rungs are ordered so the FIRST fallback CROSSES PROVIDERS - that is the one
+# that survives a spent subscription - and only then steps down in capability.
+#
+# The LAST rung is always DashScope (Alibaba Cloud Model Studio). It is
+# pay-per-token with no subscription cap, so it is the only rung left answering
+# once both the ChatGPT and Claude subscriptions are spent - which is exactly
+# when an unattended `gsp build` used to die mid-PR. On 2026-09-07 all three
+# `impl` rungs went down together and ENS-ANSWERHUB-001 was abandoned at step 5
+# with a clean worktree and nothing to show for it. DashScope sits last rather
+# than first because a demoted review is a weaker gate on what merges: it is a
+# floor, not a preference. Needs DASHSCOPE_API_KEY plus the provider registered
+# at ~/.config/goose/custom_providers/dashscope.json; that registration points
+# at the Token Plan host, and only models the plan actually serves are listed
+# there (verify with `gsp probe`, which now probes this rung too).
+RECIPES=${GOOSE_RECIPE_PATH:-$HOME/.config/goose/recipes}
+# Is DashScope usable at all? A rung with no key is not a fallback - it is a
+# guaranteed failed call on every role that names one. It matters more now that
+# Qwen/DeepSeek LEAD ladders rather than sit at the bottom of them: a
+# missing key currently classifies as `fail` (step down) only by accident of
+# wording, and the moment anyone maps "missing required key" to `auth` - which
+# is what it actually is - a rung-1 DashScope would abort the whole ladder
+# instead of stepping down, because `auth` deliberately returns rather than
+# swaps. Decide once, here, and the promotion below then activates by itself
+# the day the key exists.
+#   GSP_DASHSCOPE=1   force the rungs IN (key lives in Goose's keychain, not env)
+#   GSP_DASHSCOPE=0   force them OUT
+dashscope_configured() {
+  case "${GSP_DASHSCOPE:-}" in 1) return 0 ;; 0) return 1 ;; esac
+  [[ -n ${DASHSCOPE_API_KEY:-} ]]
+}
+
+# Muse Contributor is eligible only for explicitly shareable work and an API key.
+# The native Muse Code subscription/login is not a Meta Model API credential.
+muse_configured() {
+  [[ ${GSP_MUSE_SHAREABLE:-0} == 1 && -n ${META_API_KEY:-} && ${GSP_MUSE:-1} != 0 ]]
+}
+
+# A Muse implementation must be checked by a different model family, regardless
+# of effort. Refuse Muse review when provenance or the review base is unknown.
+muse_pending_path() {
+  local common branch key
+  common=$(git rev-parse --path-format=absolute --git-common-dir) || return 1
+  branch=$(git symbolic-ref --short HEAD) || return 1
+  key=$(printf '%s\n%s\n' "$common" "$branch" | sha256sum)
+  printf '%s/muse-pending/%s\n' "$CACHE" "${key%% *}"
+}
+
+muse_review_independent() {
+  local sha base f
+  sha=$(git rev-parse HEAD 2>/dev/null) || return 1
+  base=$(git rev-parse "${BASELINE_REF}" 2>/dev/null) || return 1
+  # Pending Muse edits may be finalized by another model after a stopped run.
+  # Include the base here: the first Muse attempt can stop before any commit.
+  local pending_sha
+  for f in "$CACHE"/muse-pending/*; do
+    [[ -f $f ]] || continue
+    IFS= read -r pending_sha < "$f" || return 1
+    git rev-parse --verify "$pending_sha^{commit}" >/dev/null 2>&1 || return 1
+    git merge-base --is-ancestor "$pending_sha" "$sha" 2>/dev/null && return 1
+  done
+  for f in "$CACHE"/muse-authored/*; do
+    [[ -f $f ]] || continue
+    if git merge-base --is-ancestor "${f##*/}" "$sha" 2>/dev/null; then
+      git merge-base --is-ancestor "${f##*/}" "$base" 2>/dev/null || return 1
+    fi
+  done
+}
+
+# Night-time offpeak detection (2026-09-16).
+#
+# DeepSeek models on DashScope carry a 50% offpeak discount between 22:00 and
+# 08:00 UTC. Qwen has no time-based pricing, so only the DeepSeek rungs are
+# promoted at night — qwen3.8-max keeps its fit-based position.
+#
+# The DashScope rung set is limited to deepseek-v4-pro-0813, deepseek-v4.1-flash
+# and qwen3.8-max (owner instruction, 2026-09-16): cheaper than the models they
+# replaced, and two of the three carry the offpeak discount. glm-5.2 is retired
+# from every ladder.
+#
+# GSP_FAVORABLE_CLOUD overrides:
+#   alibaba -> promote ALL DashScope rungs regardless of hour or discount
+#   off     -> never promote, even at night
+#   unset   -> promote only discounted DeepSeek rungs during the offpeak window
+is_night_utc() {
+  local h
+  h=$(date -u +%H)
+  (( 10#$h >= 22 || 10#$h < 8 ))
+}
+
+# Echo the promotion scope: "all", "discounted", or "" (none).
+favorable_cloud_scope() {
+  case "${GSP_FAVORABLE_CLOUD}" in
+    alibaba) printf 'all'; return 0 ;;
+    off)     printf ''; return 0 ;;
+  esac
+  if is_night_utc; then printf 'discounted'; return 0; fi
+  printf ''
+}
+
+# DashScope models with a verified offpeak discount (checked 2026-09-16 via
+# `bl model list --model deepseek-v4-pro`). Only these are injected at night;
+# GSP_FAVORABLE_CLOUD=alibaba promotes existing DashScope rungs without
+# injecting new ones, so this list is the night-time injection set.
+NIGHT_DASHSCOPE_RUNGS="dashscope deepseek-v4-pro-0813
+dashscope deepseek-v4.1-flash"
+
+# Reviewer vendor balancing (2026-09-15).
+#
+# "Leads the ladder" and "actually gets used" are different things. Rung 0 is
+# the recipe's pin, so a reviewer role pinned to one vendor used that vendor on
+# EVERY round and the other only once the first was spent - which is a fallback
+# relationship wearing a peer's label. The two checking roles now alternate
+# vendors per invocation, so with quota on both sides usage lands near 50/50,
+# and the vendor not picked this time is always the very next rung, so a spent
+# window still finishes the round on the other one.
+#
+# Round-robin, not a coin flip: over the handful of rounds a PR actually gets,
+# a random streak is indistinguishable from the old fixed behaviour, and the
+# point here is measurable parity rather than expected parity.
+#
+# Counters live in $CACHE/rr-<recipe>.count. Deleting one just restarts the
+# alternation; nothing depends on its value surviving.
+reviewer_pair() {   # <recipe> -> codex rung on line 1, dashscope rung on line 2
+  case "$1" in
+    pr-review)             printf '%s\n%s\n' "chatgpt_codex gpt-5.6-sol"   "dashscope deepseek-v4-pro-0813" ;;
+    spec-review|spec-verify) printf '%s\n%s\n' "chatgpt_codex gpt-5.6-terra" "dashscope deepseek-v4-pro-0813" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Which vendor leads THIS invocation, and which follows it.
+muse_turn_budget() {
+  local recipe=$1 limit
+  case "$recipe" in
+    pr-fix) limit=${GSP_MUSE_FIX_MAX_TURNS:-32} ;;
+    impl) limit=${GSP_MUSE_IMPL_MAX_TURNS:-64} ;;
+    spec-author) limit=${GSP_MUSE_AUTHOR_MAX_TURNS:-48} ;;
+    *) limit=${GSP_MUSE_REVIEW_MAX_TURNS:-96} ;;
+  esac
+  [[ $limit =~ ^[1-9][0-9]{0,3}$ ]] && (( limit <= 4096 )) || { note "invalid Muse turn budget for $recipe: use a positive integer <=4096"; return 1; }
+  printf '%s\n' "$limit"
+}
+
+balanced_rungs() {   # Equal scheduled turns across eligible review models.
+  local recipe=$1 pair n f lock i offset line
+  local -a seats=()
+  pair=$(reviewer_pair "$recipe") || return 1
+  seats+=("${pair%%$'\n'*}")
+  dashscope_configured && seats+=("${pair#*$'\n'}")
+  if muse_configured && muse_review_independent; then
+    seats+=("muse-high muse-spark-1.3-contributor")
+  fi
+  f="$CACHE/rr-${recipe}.count"
+  # Serialize read/increment/write so concurrent PRs preserve scheduled parity.
+  exec {lock}>"$f.lock"
+  flock "$lock" || return 1
+  n=$(cat "$f" 2>/dev/null || echo 0)
+  [[ $n =~ ^[0-9]{1,9}$ ]] || n=0
+  offset=$(( n % ${#seats[@]} ))
+  printf '%s\n' "$((n+1))" > "$f" || return 1
+  flock -u "$lock"
+  exec {lock}>&-
+  for ((i=0; i<${#seats[@]}; i++)); do
+    printf '%s\n' "${seats[$(( (offset+i) % ${#seats[@]} ))]}"
+  done
+}
+
+
+# Guarantee the round record reaches the PR.
+#
+# `spec-author` and `pr-fix` are both told to post a `## Round <n> addressed`
+# comment saying what was taken and what was refused. Measured on 2026-09-15
+# across Sonnet, Luna and GLM: six of seven rounds did not (GLM has since been
+# retired from the ladders; the finding stands for the roles it held). The work was done
+# and pushed every time - the record simply stayed in the commit message, where
+# the next reviewer does not look and ENS-WORKFLOW-001 FR-004a does not read.
+#
+# That rule matters more since FR-004a: a reviewer MUST read every prior round's
+# findings from the PR itself, so a round with no comment is a round the next
+# reviewer cannot audit. Rather than trust the instruction, verify it and fall
+# back to the author's own commit message, which in every observed case was an
+# accurate record in the wrong place. `gsp coverage` then checks the result.
+ensure_round_comment() {   # <pr> <round> <sha> <findings-file> <worktree>
+  local pr=$1 rnd=$2 sha=$3 ff=$4 tree=$5 body msg r
+  local -a raised=()
+  mapfile -t raised < <(grep -oE '^### +F[0-9]+' "$ff" 2>/dev/null | grep -oE 'F[0-9]+')
+  (( ${#raised[@]} )) || return 0
+
+  body=$(gh pr view "$pr" --repo "$REPO" --json comments \
+          --jq '[.comments[] | select(.body | test("^## Round"))] | last | .body // ""' 2>/dev/null) || true
+  local missing=0
+  for r in "${raised[@]}"; do
+    printf '%s' "$body" | grep -qE "\\b$r\\b" || { missing=1; break; }
+  done
+  (( missing )) || return 0
+
+  msg=$(git -C "$tree" log -1 --format='%s%n%n%b' "$sha" 2>/dev/null) || msg=""
+  [[ -n $msg ]] || msg="(the commit carried no message body)"
+  note "#$pr: no round comment accounts for ${raised[*]} - synthesising one from ${sha:0:8}"
+  if gh pr comment "$pr" --repo "$REPO" --body "## Round $rnd addressed — ${sha:0:7}
+
+Posted by \`gsp\`, not by the author: commit \`${sha:0:7}\` was pushed for this
+round but no comment on this PR accounted for its findings (**${raised[*]}**).
+ENS-WORKFLOW-001 FR-004a requires the next reviewer to read every prior round's
+findings and responses from the PR, so a round recorded only in a commit
+message is a round that reviewer cannot audit. The author's own commit message
+is reproduced verbatim below as that record.
+
+\`\`\`
+$msg
+\`\`\`
+
+Findings raised this round: **${raised[*]}**. This is a transcription, not an
+independent assessment - confirm with \`gsp coverage $pr $rnd\` and read the
+diff if the mapping is not obvious." >/dev/null 2>&1; then
+    note "#$pr: posted synthesised round comment"
+  else
+    note "#$pr: could not post the round comment - record it by hand before the next review"
+  fi
+}
+
+ladder_for() {   # ladder_for <recipe> -> one "provider model" rung per line
+  # Codex is DashScope's alternative in every role (owner instruction,
+  # 2026-09-16): where a DashScope rung leads or appears, the next rung is a
+  # chatgpt_codex one and Claude follows it. DashScope's Token Plan is a
+  # ONE-WEEK quota, so when it goes it is gone for days and the rung behind it
+  # is the one that actually carries the work.
+  #
+  # Qwen and DeepSeek are rungs chosen for FIT, not spill-over for spent
+  # subscriptions (revised 2026-09-15). Where one of them is the best model for
+  # a role it leads that role's ladder; where it is not, it does not appear
+  # merely to be present. Two design rules survive the change:
+  #
+  #   1. A role's rung 1 and its checking role's rung 1 are on DIFFERENT
+  #      VENDORS, so independence holds by construction rather than by luck.
+  #      A third vendor makes that easier, not harder - which is most of why
+  #      deepseek-v4-pro leads pr-review rather than sitting under it.
+  #   2. A review demoted to a weaker model is a weaker gate, so review roles
+  #      step across at equal strength before they step down.
+  #
+  # Only names the Token Plan actually serves may appear here; qwen3-coder-plus
+  # and qwen3-coder-flash are NOT among them and return 404 model_not_found.
+  local rungs
+  case "$1" in
+    # The retrospective judges how well the tiers were spent, so it runs on the
+    # most capable model available and crosses providers before demoting.
+    # A retrospective is bookkeeping about tokens; spending frontier tokens on
+    # it is the thing it exists to prevent. Local only: if granite is down the
+    # retro is skipped, never escalated (2026-09-22: 17 retros had walked to
+    # Opus/Sol in 14 days).
+    retro)
+      rungs=$(printf '%s\n' "ollama granite-agent") ;;
+    # Audit against a checklist, and the role where a third vendor buys the
+    # most: leading here keeps the reviewer off both implementer tiers.
+    pr-review)
+      rungs=$(printf '%s\n' "dashscope deepseek-v4-pro-0813" "chatgpt_codex gpt-5.6-terra" \
+        "claude-acp claude-opus-5[1m]") ;;
+    # The window IS the requirement for these (README, "Why this way round"),
+    # so a 1M-context model is an equal here, not a demotion.
+    impl|research|spec-research)
+      rungs=$(printf '%s\n' "claude-acp claude-opus-5[1m]" "dashscope qwen3.8-max" \
+        "chatgpt_codex gpt-5.6-sol") ;;
+    # Standard roles an independent reviewer checks afterwards, so a step down
+    # costs a review round, not correctness.
+    pr-fix|spec-write)
+      # DashScope first among the fallbacks, not third. The recipe pins these
+      # to Claude, so both remaining subscription tiers used to sit ahead of
+      # the pay-per-token one - and quota failures CLUSTER across subscription
+      # providers rather than arriving singly: on 2026-09-07 `impl` lost opus,
+      # sol and sonnet inside twenty seconds, and on 2026-09-14 Luna, Sonnet
+      # and Terra all refused a spec-author round that qwen then completed.
+      # Walking two spent tiers to reach the one rung that is never capped is
+      # latency bought for nothing.
+      rungs=$(printf '%s\n' "dashscope deepseek-v4.1-flash" "chatgpt_codex gpt-5.6-terra" \
+        "claude-acp claude-opus-5[1m]") ;;
+    # Checking roles. Rung 1 is Codex so it crosses the DeepSeek-flash-led
+    # spec-author below; the DashScope rung here is the frontier reasoner
+    # (deepseek-v4-pro-0813), never the flash tier, because this is a gate.
+    spec-review|spec-verify|spec-draft)
+      rungs=$(printf '%s\n' "chatgpt_codex gpt-5.6-terra" "claude-acp claude-sonnet-5[1m]" \
+        "dashscope deepseek-v4-pro-0813") ;;
+    # Iterative refinement against supplied findings - the flash tier's fit.
+    # It also keeps the author off the reviewer's MODEL above: both roles now
+    # draw from the same three-model DashScope set, so under night promotion a
+    # shared leader would put author and reviewer on one model. Pairing the
+    # gate with -pro-0813 and the author with -v4.1-flash preserves that split.
+    spec-author|docs)
+      rungs=$(printf '%s\n' "dashscope deepseek-v4.1-flash" "chatgpt_codex gpt-5.6-terra" \
+        "claude-acp claude-sonnet-5[1m]") ;;
+    # Local roles have no quota to exhaust; this rung is for ollama being down.
+    *)
+      rungs=$(printf '%s\n' "chatgpt_codex gpt-5.6-luna" "dashscope deepseek-v4.1-flash") ;;
+  esac
+
+  # High effort for bounded first-push implementation; low only for fixes
+  # that pass the same gates and receive an independent review downstream.
+  if muse_configured; then
+    case "$1" in
+      impl) rungs=$(printf '%s\n%s' "muse-high muse-spark-1.3-contributor" "$rungs") ;;
+      pr-fix) rungs=$(printf '%s\n%s' "muse-low muse-spark-1.3-contributor" "$rungs") ;;
+    esac
+  fi
+
+  # Favorable-cloud promotion (2026-09-16).
+  #
+  # Two scopes, both additive — they reorder or prepend rungs, never remove
+  # one, so every existing fallback chain survives intact:
+  #
+  #   "discounted" (night UTC, no env var): prepend the offpeak-discounted
+  #     DeepSeek rungs. These models are not in the fit-based ladders above
+  #     (the ladders name deepseek-v4-pro, not the -0813 snapshot or the
+  #     v4.1 MAJOR flash), so injection is the only way to reach them. The
+  #     existing rungs follow unchanged, so a role whose fit-based leader is
+  #     spent still falls through the same chain it always did.
+  #
+  #   "all" (GSP_FAVORABLE_CLOUD=alibaba): reorder existing rungs so every
+  #     dashscope rung comes first, preserving relative order within each
+  #     group. No injection — the ladders already name the right models for
+  #     each role, and alibaba-bias is a preference, not a substitution.
+  #
+  # Rung 0 (the recipe pin or caller override) is assembled in goose_run, not
+  # here, so an explicit --provider/--model still wins outright. This function
+  # only ever touches the fallback chain.
+  local fc_scope
+  fc_scope=$(favorable_cloud_scope)
+  case "$fc_scope" in
+    discounted)
+      rungs=$(printf '%s\n%s' "$NIGHT_DASHSCOPE_RUNGS" "$rungs") ;;
+    all)
+      local -a ds_first=() ds_rest=() line
+      while IFS= read -r line; do
+        [[ -z $line ]] && continue
+        if [[ $line == dashscope\ * ]]; then ds_first+=("$line")
+        else ds_rest+=("$line"); fi
+      done <<< "$rungs"
+      rungs=$(printf '%s\n' "${ds_first[@]}" "${ds_rest[@]}") ;;
+  esac
+
+  # A DashScope rung with no key is not a fallback, it is a guaranteed failed
+  # probe on every role that names one. Drop them rather than spend a timeout
+  # discovering the same thing each time; the promotion above then activates
+  # by itself the moment the key exists.
+  if dashscope_configured; then printf '%s\n' "$rungs"
+  else printf '%s\n' "$rungs" | grep -v '^dashscope ' || true; fi
+}
+
+recipe_provider() { local f="$RECIPES/$1.yaml"
+  [[ -r $f ]] && sed -n -E 's/^[[:space:]]*goose_provider:[[:space:]]*//p' "$f" | head -1; }
+recipe_model() { local f="$RECIPES/$1.yaml"
+  [[ -r $f ]] && sed -n -E 's/^[[:space:]]*goose_model:[[:space:]]*//p' "$f" | head -1; }
+
+# classify_out <text> <exit-status> -> ok|quota|transient|context|auth|fail
+#
+# Goose does not reliably exit non-zero on an upstream refusal - the reviewer
+# path already worked around that by checking for a "## Verdict" heading - so
+# the text is the primary signal and the status only a backstop. Matching is
+# confined to Goose's own "Ran into this error" block on purpose: a bare search
+# for "503" or "401" over a run's output would read a line number in a diff as
+# an outage and throw away a perfectly good result.
+classify_out() {
+  local t=$1 st=$2 err
+  # Goose's action-limit stop is NOT an upstream error: it prints a question,
+  # exits 0, and emits no "Ran into this error" marker - so it used to fall
+  # straight through to the `ok` short-circuit below. The ladder then believed
+  # the rung had succeeded, never retried and never stepped down, and the caller
+  # halted at its own "made no commit" check with the entire round's work left
+  # uncommitted in the worktree (PR #79, 2026-09-08: six findings fixed, 22
+  # files stranded, and a halt message blaming tier/credits that were fine).
+  # A fresh session gets a fresh action budget, so the right answer is the same
+  # as for `context`: step to the next rung and let it finish the remainder.
+  # Matched against the whole output rather than $err precisely because there is
+  # no error block to match against - so the phrase is spelled out in full to
+  # keep a diff or a review that merely mentions an action limit from
+  # misclassifying a run that actually succeeded.
+  case "$t" in
+    *"maximum number of actions I can do without user input"*) echo action_limit; return ;;
+  esac
+  err=$(printf '%s' "$t" | grep -a -A3 -m1 'Ran into this error' | tr '\n' ' ') || true
+  if [[ -z $err ]]; then
+    (( st == 0 )) && { echo ok; return; }
+    err=$t   # died without the marker: the whole tail is all we have
+  fi
+  case "$err" in
+    *"usage limit has been reached"*|*"Rate limit exceeded"*|*"rate_limit_exceeded"*|\
+    *"rate_limit"*|*"insufficient_quota"*|*"exceeded your current quota"*|\
+    *"reached your usage limit"*|*"Too Many Requests"*|*"429"*|\
+    *"spend limit"*|*"session limit resets"*|*"limit will reset"*|\
+    *"weekly limit"*|*"daily limit"*|*"monthly limit"*|\
+    *"usage limit reached"*|*"quota exceeded"*) echo quota; return ;;
+    # Claude's cap arrives as "You've hit your monthly spend limit ... your
+    # session limit resets 11:30pm". That is a WAIT, not a dead rung: it used to
+    # classify as `fail`, so the ladder retired the only working fallback and
+    # idled 3.5h on the other provider's quota instead of retrying after reset.
+    #
+    # The same bug survived in Claude's WEEKLY wording - "You've hit your weekly
+    # limit · resets 5am (Europe/Warsaw)" with {"errorKind": "rate_limit"} - which
+    # matched none of the patterns above, so every Claude cap in fallback.log was
+    # recorded as `fail` and the rung was retired instead of waited out. The
+    # `rate_limit` / `weekly limit` / `daily limit` / `monthly limit` patterns
+    # close that. Matching stays confined to the "Ran into this error" block, so
+    # the broader `rate_limit` token cannot pick up a diff line.
+  esac
+  case "$err" in
+    *"context_length_exceeded"*|*"maximum context length"*|\
+    *"prompt is too long"*|*"too long for"*) echo context; return ;;
+  esac
+  case "$err" in
+    *"invalid_api_key"*|*"Unauthorized"*|*"authentication"*|*"Authentication"*|\
+    *"token has expired"*|*"401"*) echo auth; return ;;
+  esac
+  case "$err" in
+    *"server_is_overloaded"*|*"service_unavailable"*|*"server_error"*|\
+    *"overloaded_error"*|*"Internal Server Error"*|*"502"*|*"503"*|*"504"*|\
+    *"connection closed"*|*"Connection refused"*|*"stream error"*|\
+    *"timed out"*|*"deadline exceeded"*) echo transient; return ;;
+  esac
+  echo fail
+}
+
+# A ~50-token call on a tool-free recipe: the cheapest honest question we can
+# ask a provider, and free once it is actually refusing.
+provider_ready() {   # provider_ready <provider> <model>
+  local out st=0
+  out=$(GOOSE_MODE=auto GOOSE_MAX_TURNS=1 timeout "${GSP_PROBE_TIMEOUT:-120}" \
+        goose run --no-session --recipe probe \
+        ${1:+--provider "$1"} ${2:+--model "$2"} 2>&1) || st=$?
+  [[ $(classify_out "$out" "$st") == ok ]]
+}
+
+# The "park until the window reopens, then go back to the original agent" path.
+# It burns nothing while it waits and returns to the SAME rung, so a `gsp build`
+# left overnight resumes on the model it was supposed to use rather than
+# finishing quietly on a demoted one.
+wait_for_provider() {   # wait_for_provider <provider> <model> <budget-seconds>
+  local p=$1 m=$2 budget=$3 poll=${GSP_WAIT_POLL:-300} deadline now
+  deadline=$(( $(date +%s) + budget ))
+  note "'$p' is over its limit. Waiting up to $(( budget / 60 ))m for it to reopen"
+  note "(tool-free probe every $(( poll / 60 ))m, no tokens spent waiting; Ctrl-C to give up)"
+  while now=$(date +%s); (( now < deadline )); do
+    sleep "$poll"
+    if provider_ready "$p" "$m"; then
+      note "'$p' is answering again - resuming on $p/$m"
+      return 0
+    fi
+    note "still limited; $(( (deadline - $(date +%s)) / 60 ))m of budget left"
+  done
+  note "gave up waiting on '$p' after $(( budget / 60 ))m"
+  return 1
+}
+
+# Goose echoes every parameter before running; drop the successful preamble,
+# but retain its final 200 lines and print them if Goose fails before its ready
+# banner. Previously those early provider/auth/rate-limit errors disappeared.
+#
+# On top of that this now walks the ladder above. Each attempt is streamed as
+# before AND captured, so a caller's own `tee`/grep still sees everything; where
+# a caller greps for the last marker (the reviewer's "## Verdict"), a retry's
+# output simply supersedes the failed attempt's.
+goose_run() {
+  local recipe=$1; shift
+  local -a args=() ; local pin_p="" pin_m=""
+  while (( $# )); do
+    case "$1" in
+      --provider) pin_p=$2; shift 2 ;;
+      --model)    pin_m=$2; shift 2 ;;
+      *)          args+=("$1"); shift ;;
+    esac
+  done
+
+  # Rung 0: the caller's explicit override, else whatever the recipe pins.
+  # Passing neither flag lets the recipe speak for itself, exactly as before.
+  local -a rungs=("$pin_p|$pin_m")
+  local r0_p=${pin_p:-$(recipe_provider "$recipe")}
+  local r0_m=${pin_m:-$(recipe_model "$recipe")}
+  if [[ ${GSP_NO_FALLBACK:-0} != 1 ]]; then
+    local line
+    while IFS= read -r line; do
+      [[ -n $line ]] && rungs+=("${line%% *}|${line#* }")
+    done < <(ladder_for "$recipe")
+  fi
+
+  # A checking role takes its primary from the BALANCED PAIR, not from the
+  # recipe's fixed pin - a fixed pin is exactly what made one vendor a
+  # permanent fallback. The pair's leader alternates per invocation, and the
+  # vendor not picked this time sits immediately behind it, so a spent window
+  # still finishes the round. An explicit --provider/--model from the caller
+  # still wins outright, which is what keeps the independence pins working.
+  local bal balline
+  if [[ -z $pin_p && -z $pin_m ]] && bal=$(balanced_rungs "$recipe"); then
+    local -a bal_rungs=()
+    while IFS= read -r balline; do
+      [[ -n $balline ]] && bal_rungs+=("${balline%% *}|${balline#* }")
+    done <<< "$bal"
+    # Anything else the ladder offered (the Claude tier) stays behind the pair,
+    # minus duplicates of the two just ordered.
+    local keep
+    for keep in "${rungs[@]:1}"; do
+      case " ${bal_rungs[*]} " in
+        *" $keep "*) ;;
+        *) bal_rungs+=("$keep") ;;
+      esac
+    done
+    rungs=("${bal_rungs[@]}")
+    r0_p=${rungs[0]%%|*}; r0_m=${rungs[0]#*|}
+  fi
+
+  # Caller pins cannot bypass Contributor eligibility or self-review checks.
+  local candidate cp cm
+  local -a eligible=()
+  for candidate in "${rungs[@]}"; do
+    cp=${candidate%%|*}; cm=${candidate#*|}
+    [[ $candidate == "|" ]] && { cp=$r0_p; cm=$r0_m; }
+    if [[ $cp == muse-high || $cp == muse-low ]]; then
+      muse_configured || { note "$recipe: skipping Muse (requires GSP_MUSE_SHAREABLE=1 and META_API_KEY)"; continue; }
+      case "$recipe" in
+        pr-review|spec-review|spec-verify)
+          muse_review_independent || { note "$recipe: skipping Muse to preserve independent review"; continue; } ;;
+        impl|pr-fix) ;;
+        spec-author)
+          [[ $cp == muse-high && -n $pin_p && -n $pin_m ]] || { note "$recipe: Muse spec refinement requires an explicit high-effort pin"; continue; } ;;
+        *) note "$recipe: Muse is restricted to code implementation/fixes and checking roles"; continue ;;
+      esac
+      case "$cm" in muse-spark-1.3-contributor) ;;
+        *) note "$recipe: unsupported Muse model/effort alias"; continue ;; esac
+      case "$recipe:$cp" in *review:muse-low|spec-verify:muse-low)
+        note "$recipe: low effort is not eligible for a review gate"; continue ;; esac
+    fi
+    eligible+=("$candidate")
+  done
+  (( ${#eligible[@]} )) || { note "$recipe: no eligible model rungs"; return 1; }
+  rungs=("${eligible[@]}")
+  [[ ${rungs[0]} != "|" ]] && { r0_p=${rungs[0]%%|*}; r0_m=${rungs[0]#*|}; }
+
+  # Rung 0 is now a DashScope model for the roles those models lead
+  # (pr-review, spec-author, docs), so the same key guard that filters the
+  # ladder has to reach rung 0 too - otherwise an unconfigured plan burns one
+  # guaranteed-failed call on EVERY invocation of those recipes, which is the
+  # exact cost the guard exists to avoid. Only drop it when something is left
+  # to fall to: with no ladder behind it, failing on the real credential error
+  # beats reporting that the recipe has no rungs at all.
+  if [[ $r0_p == dashscope ]] && ! dashscope_configured && (( ${#rungs[@]} > 1 )); then
+    note "$recipe: DASHSCOPE_API_KEY is not set - skipping rung 0 ($r0_p/$r0_m) and starting at the ladder (GSP_DASHSCOPE=1 overrides)"
+    rungs=("${rungs[@]:1}")
+    r0_p=${rungs[0]%%|*}; r0_m=${rungs[0]#*|}
+  fi
+
+  # Collapse rungs that resolve to the SAME model, keeping the first.
+  #
+  # Rung 0 is the literal "|" when the caller passes no pin, so goose falls
+  # back to the recipe's own settings - which means it is frequently the same
+  # model the ladder lists next, invisibly. `impl` was opus then opus;
+  # `spec-author` and `docs` were glm-5.2 then glm-5.2 (both now
+  # deepseek-v4.1-flash). A quota refusal on
+  # rung 0 therefore spent the next rung re-asking the model that had just
+  # refused, before any other vendor was tried. That is the precise opposite
+  # of what the ladder exists for, and it is why the redirection to Alibaba on
+  # a spent Codex/Claude window could arrive a whole rung later than it should.
+  local -a dd=(); local rr r0="$r0_p|$r0_m"
+  for rr in "${rungs[@]}"; do
+    # the caller-pin placeholder and the rung it resolves to are one rung
+    [[ $rr == "|" ]] && rr=$r0
+    case " ${dd[*]} " in *" $rr "*) continue ;; esac
+    dd+=("$rr")
+  done
+  rungs=("${dd[@]}")
+
+  local tries=${GSP_RETRIES:-2} on_limit=${GSP_ON_LIMIT:-swap}
+  local budget=${GSP_WAIT_MAX:-0}
+  local raw cls st n=0 rung prov mdl attempt back _t0 _dur
+  raw=$(mktemp "${TMPDIR:-/tmp}/gsp-run.XXXXXX")
+  # shellcheck disable=SC2064
+  trap "command rm -f '$raw'" RETURN
+
+  local muse_touched=0 muse_pending=""
+  case "$recipe" in
+    impl|pr-fix|spec-author)
+      muse_pending=$(muse_pending_path) || return 1
+      [[ ! -f $muse_pending ]] || muse_touched=1
+      ;;
+  esac
+
+  for rung in "${rungs[@]}"; do
+    prov=${rung%%|*}; mdl=${rung#*|}
+    local -a safety_args=()
+    local muse_limit
+    if [[ ${prov:-$r0_p} == muse-high || ${prov:-$r0_p} == muse-low ]]; then
+      muse_limit=$(muse_turn_budget "$recipe") || return 1
+      safety_args+=(--max-turns "$muse_limit")
+    fi
+    (( ++n > 1 )) && note "=== $recipe: fallback rung $n -> $prov/$mdl ==="
+    for (( attempt = 1; attempt <= tries + 1; attempt++ )); do
+      st=0; : > "$raw"; _t0=$SECONDS
+      if [[ -n $muse_pending && ( ${prov:-$r0_p} == muse-high || ${prov:-$r0_p} == muse-low ) ]]; then
+        muse_touched=1
+        if [[ ! -f $muse_pending ]]; then
+          mkdir -p "$CACHE/muse-pending" || return 1
+          git rev-parse HEAD > "$muse_pending" || return 1
+        fi
+      fi
+      if [[ ${GSP_TRANSPARENT:-0} == 1 ]]; then
+        GOOSE_MODE=auto goose run --no-session --recipe "$recipe" \
+          ${prov:+--provider "$prov"} ${mdl:+--model "$mdl"} "${safety_args[@]}" "${args[@]}" 2>&1 \
+          | tee "$raw"
+      else
+        GOOSE_MODE=auto goose run --no-session --recipe "$recipe" \
+          ${prov:+--provider "$prov"} ${mdl:+--model "$mdl"} "${safety_args[@]}" "${args[@]}" 2>&1 \
+          | tee "$raw" \
+          | awk '
+              { ring[NR % 200] = $0 }
+              /goose is ready/ { seen=1; next }
+              seen { print }
+              END {
+                if (!seen) {
+                  print "gsp: Goose failed before the ready banner; final startup output follows:"
+                  start = NR > 200 ? NR - 199 : 1
+                  for (i=start; i<=NR; i++) print ring[i % 200]
+                }
+              }'
+      fi || true
+      st=${PIPESTATUS[0]}
+      cls=$(classify_out "$(tail -c 8000 "$raw")" "$st")
+      printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
+        "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" >> "$CACHE/fallback.log" 2>/dev/null || true
+      _dur=$(( SECONDS - _t0 ))
+      # Same facts, keyed to THIS gsp invocation, so the retrospective can see
+      # one command's whole shape - including the rungs it burned getting there.
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
+        "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$_dur" \
+        >> "$RUN_LEDGER" 2>/dev/null || true
+      [[ $cls == ok ]] || incident model "$recipe ${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" \
+        "$(grep -a -m1 -A2 'Ran into this error' "$raw" | tr '\n' ' ')"
+          if [[ $muse_touched == 1 ]]; then
+            local authored_sha
+            authored_sha=$(git rev-parse HEAD) || return 1
+            mkdir -p "$CACHE/muse-authored"
+            printf '%s\t%s\t%s\n' "$recipe" "${mdl:-$r0_m}" "$(date -Iseconds)" > "$CACHE/muse-authored/$authored_sha" || return 1
+          fi
+      case "$cls" in
+        ok)
+          if [[ -n $muse_pending && -f $muse_pending ]] && git diff --quiet HEAD --; then
+            local pending_start
+            IFS= read -r pending_start < "$muse_pending" || return 1
+            [[ $(git rev-parse HEAD) == "$pending_start" ]] || rm -f "$muse_pending"
+          fi
+          return 0 ;;
+        transient)
+          if (( attempt <= tries )); then
+            back=$(( 15 * (1 << (attempt - 1)) ))
+            note "$recipe on ${prov:-$r0_p}: upstream overloaded - retrying in ${back}s (attempt $((attempt+1))/$((tries+1)))"
+            sleep "$back"; continue
+          fi
+          note "$recipe on ${prov:-$r0_p}: still overloaded after $((tries+1)) attempts" ;;
+        quota)
+          note "$recipe on ${prov:-$r0_p}: subscription limit reached"
+          # Waiting is worth it on the rung we actually wanted, or once the
+          # whole ladder is spent and there is nothing left to swap to.
+          if (( budget > 0 )) \
+             && [[ $on_limit == wait || ( $on_limit == swap && $n -eq ${#rungs[@]} ) ]] \
+             && wait_for_provider "${prov:-$r0_p}" "${mdl:-$r0_m}" "$budget"; then
+            attempt=0; continue
+          fi
+          [[ $on_limit == fail ]] && { note "GSP_ON_LIMIT=fail - not swapping providers"; return 1; } ;;
+        auth)
+          note "$recipe on ${prov:-$r0_p}: credentials rejected. Re-authenticate that provider - swapping would just hide it"
+          return 1 ;;
+        context)
+          note "$recipe on ${prov:-$r0_p}: request exceeded the context window" ;;
+        action_limit)
+          note "$recipe on ${prov:-$r0_p}: hit Goose's action limit mid-task and stopped asking to continue - its edits are still uncommitted in the worktree. A fresh session gets a fresh budget, so stepping to the next rung to finish the round" ;;
+        *)
+          note "$recipe on ${prov:-$r0_p}: failed (exit $st)" ;;
+      esac
+      break
+    done
+  done
+  note "every rung for '$recipe' failed. Ladder was: ${rungs[*]//|//}"
+  return 1
+}
+
+# rtk is a filtering proxy that strips command output before it reaches a
+# model. Measured here: ~92% off a PR diff. For the CLOUD tiers that is a cost
+# saving; for the LOCAL tier it is the difference between the diff fitting in
+# granite's 16K context and being silently truncated - which is the trap this
+# README already documents. Used only where output feeds a model: never around
+# the gates, whose failing-set arithmetic depends on vitest's exact output, and
+# never around `gh --json`, which is already minimal and would be mangled.
+have_rtk() { command -v rtk >/dev/null 2>&1; }
+
+# The Windows mount reports some worktree paths with a capital P.
+fixpath() { local p="${1/\/Projects\//\/projects\/}"; [[ -d $p ]] && { echo "$p"; return; }; echo "$1"; }
+
+pr_branch() { gh_try "pr view #$1" pr view "$1" --repo "$REPO" --json headRefName -q .headRefName; }
+
+# The newest PR on a branch that is NOT open, as "#N MERGED" or "#N CLOSED".
+# `gh pr list --state open` cannot see one, which is why a build resuming an
+# already-merged branch used to report "the implementer did not open one" - it
+# had asked only about open PRs. Empty when the branch never had one.
+closed_pr() {   # closed_pr <branch>
+  gh pr list --repo "$REPO" --head "$1" --state all --json number,state \
+    -q 'map(select(.state != "OPEN")) | max_by(.number) // empty | "#\(.number) \(.state)"' \
+    2>/dev/null || true
+}
+
+# Is this worktree's HEAD already contained in origin/<base>? A branch in that
+# state has nothing left to push: whatever it held reached the integration
+# branch through a PR that has since merged.
+integrated() { git -C "$1" merge-base --is-ancestor HEAD "origin/$2" 2>/dev/null; }
+
+# The halt text for "the open-PR lookup came back empty", which has two very
+# different causes. `gh pr list --state open` cannot see a MERGED PR, so a
+# branch whose work already landed looks identical to an agent that failed to
+# push one - and the agent used to be blamed for both. Every writer, drafter,
+# author and implementer call site shares this, so the distinction is made once.
+no_open_pr() {   # no_open_pr <branch> <actor> [worktree]
+  local prev base; prev=$(closed_pr "$1"); base=${GSP_SPEC_BASE:-dev}
+  if [[ -n $prev ]]; then
+    printf '%s' "no OPEN PR on $1, but $prev exists on this branch.
+     The $2 had nothing to open a PR with: this branch's work already reached
+     origin/$base through $prev. That is not the $2's failure. Confirm with:
+       git -C ${3:-$MAIN} log --oneline origin/$base..$1
+     If that is empty this unit has shipped, and the next one needs its own
+     branch - delete $1 and its worktree before starting it."
+  else
+    printf '%s' "no open PR on $1 - the $2 did not open one.
+     Look just above for the reason: it usually ran out of tier (session limit,
+     credits) or hit an upstream error.${3:+ Any work it did is still in $3.}"
+  fi
+}
+
+worktree_for_pr() {
+  local b; b=$(pr_branch "$1") || die "no such PR: #$1"
+  local w
+  w=$(git -C "$MAIN" worktree list --porcelain \
+      | awk -v want="refs/heads/$b" '/^worktree /{p=$2} /^branch /{if($2==want) print p}' | head -1)
+  [[ -n $w ]] || die "no worktree checked out on '$b' (git -C $MAIN worktree list)"
+  fixpath "$w"
+}
+
+# Rounds already answered on the PR, counted from the comment convention.
+rounds_done() {
+  gh_try "rounds on #$1" pr view "$1" --repo "$REPO" --json comments \
+    -q '[.comments[].body | select(test("^## Round [0-9]+ addressed"))] | length'
+}
+
+# GitHub is the review surface: findings are posted to the PR, and the fixer
+# reads them back from there. That is what makes a round survive a different
+# machine. The local cache is a mirror, not the source of truth.
+#
+# The AGENT never posts. The wrapper does, from the extracted report, so what
+# lands on the PR is exactly what you can read locally - and the reviewer keeps
+# no write capability at all.
+GSP_MARK='gsp:review'
+IO=${GSP_IO:-$HOME/.local/libexec/gsp-review-io}
+
+review_rounds_posted() {
+  gh_try "reviews on #$1" pr view "$1" --repo "$REPO" --json reviews \
+    -q "[.reviews[] | select(.body != null and (.body | test(\"$GSP_MARK\")))] | length"
+}
+
+post_review() {   # post_review <pr> <round> <findings-file>
+  local pr=$1 r=$2 f=$3 existing
+  [[ -x $IO ]] || die "helper not found or not executable: $IO"
+  # Ask GitHub whether this round is already up. If GitHub cannot answer, do NOT
+  # read that as "not posted yet" - that is how a duplicate review gets posted
+  # the moment the API comes back. Go straight to the outbox instead.
+  if existing=$(gh_try "posted rounds on #$pr" pr view "$pr" --repo "$REPO" \
+                  --json reviews -q '.reviews[].body // ""'); then
+    if grep -q "gsp:review round=$r " <<<"$existing" && [[ ${GSP_FORCE:-0} != 1 ]]; then
+      note "round $r is already posted on the PR - not posting again (GSP_FORCE=1 to repost)"
+      return 0
+    fi
+  else
+    outbox_queue "$pr" "$r" "$f"
+    return 2
+  fi
+  if "$IO" post "$REPO" "$pr" "$r" "$f"; then
+    incident gh "post pr$pr round$r" ok ""
+    return 0
+  fi
+  # The review itself succeeded and cost real frontier tokens. Losing it because
+  # the last step failed would be the expensive mistake, so it is held instead.
+  outbox_queue "$pr" "$r" "$f"
+  return 2
+}
+
+fetch_findings() {   # fetch_findings <pr> -> newest posted round, reassembled
+  [[ -x $IO ]] || return 1
+  "$IO" fetch "$REPO" "$1" 2>/dev/null
+}
+
+# A review describes ONE tree. `post` has always stamped which commit into the
+# review marker, but nothing read it back, so `ready` and `fix` replayed a
+# superseded round as though it still described the branch - PR #87, 2026-09-10:
+# round 1 was answered and pushed, and `gsp ready` then failed the PR on two
+# findings that the new head had already fixed. The reviewed commit is a fact
+# GitHub already holds; these three functions just stop discarding it.
+reviewed_head() {   # reviewed_head <pr> -> commit the newest posted review saw
+  [[ -x $IO ]] || return 1
+  "$IO" head "$REPO" "$1" 2>/dev/null
+}
+
+current_head() {    # current_head <pr> -> the branch tip right now
+  gh pr view "$1" --repo "$REPO" --json headRefOid -q .headRefOid 2>/dev/null
+}
+
+# stale_review_guard <pr> <hard|warn>
+# Says nothing when the review is current, or when either side is unknown -
+# an unanswerable GitHub must not manufacture a staleness claim.
+stale_review_guard() {
+  local pr=$1 mode=$2 rh ch n since
+  rh=$(reviewed_head "$pr") || return 0
+  ch=$(current_head "$pr")  || return 0
+  [[ -n $rh && -n $ch ]] || return 0
+  [[ $rh == "$ch" ]] && return 0
+  n=$(git rev-list --count "$rh".."$ch" 2>/dev/null) || n=""
+  since="${n:-some} commit(s)"
+  if [[ $mode == hard ]]; then
+    die "the newest posted review is STALE and was not used.
+     reviewed: $rh
+     head now: $ch  ($since later)
+     Those findings describe a tree that no longer exists, so they cannot tell
+     you whether this PR is ready - answered findings would still read as open.
+     Run 'gsp review $pr' for a round against the current head.
+     Override with GSP_STALE_OK=1 if you truly want the old round's verdict."
+    return 1   # `die` exits; this makes the guard correct without relying on it
+  fi
+  note "WARNING: the newest posted review is STALE."
+  note "  reviewed: $rh"
+  note "  head now: $ch  ($since later)"
+  note "  Findings may already be addressed, and their path:line anchors may"
+  note "  have moved. Prefer 'gsp review $pr' for a round against this head."
+}
+
+# ENS-WORKFLOW-001 §2.3: three rounds per PR. When the reviewer appends
+# " - DECIDE" (round >= 3 with BLOCKER/MAJOR surviving), every loop stops and
+# prints the surviving blocking findings as the owner's decision list instead
+# of running a fourth round. The owner merges with recorded exceptions, holds,
+# or sends the unit back to step 1; an agent never chooses among those.
+decide_packet() {   # decide_packet <pr> <findings-file>
+  local pr=$1 f=$2
+  echo ""
+  echo "=== ROUND BUDGET SPENT on #$pr - owner decision needed (ENS-WORKFLOW-001 §2.3) ==="
+  grep -E '^### F[0-9]+ - (BLOCKER|MAJOR)' "$f" | sed 's/^### /  /' || echo "  (no BLOCKER/MAJOR titles found in $f)"
+  echo "  Options: merge with the exceptions recorded in the PR body; hold; or return to step 1."
+  echo "  Findings: $f"
+}
+
+posted_round() {     # posted_round <pr> -> round number of the newest posted review
+  gh pr view "$1" --repo "$REPO" --json reviews \
+    -q "[.reviews[] | select(.body != null and (.body | test(\"$GSP_MARK\")))] | last | .body // empty" \
+  | sed -n 's/.*gsp:review round=\([0-9]*\) .*/\1/p' | head -1
+}
+
+# The round number must advance on what the REVIEWER posted, not only on what an
+# author answered. Counting answers alone means a failed author round makes the
+# next review reuse the same number - which overwrites its predecessor's
+# findings file and makes post_review reject the new review as a duplicate.
+next_round() {   # next_round <pr>
+  local answered posted file round local_high=0
+  # The local cache is a floor in EVERY case, not only offline. A round that
+  # completed but sits unposted in the outbox is invisible to both GitHub
+  # counts, and without this the next review would reuse its number and
+  # overwrite the findings file it already wrote.
+  # A first review has no matching files. With `set -euo pipefail`, using `ls`
+  # for this glob made that expected state fatal before the reviewer started.
+  for file in "$CACHE"/pr"$1"-round*.md; do
+    [[ -e $file ]] || continue
+    round=${file##*round}
+    round=${round%.md}
+    [[ $round =~ ^[0-9]+$ ]] || continue
+    (( round > local_high )) && local_high=$round
+  done
+  if answered=$(rounds_done "$1") && posted=$(review_rounds_posted "$1"); then
+    (( answered > posted )) || answered=$posted
+    (( answered > local_high )) || answered=$local_high
+    echo $(( answered + 1 ))
+    return 0
+  fi
+  # GitHub could not tell us. It used to default to 0 here, which numbered the
+  # next review round 1 and overwrote round 1's findings file on a PR that was
+  # already at round 7. There is no second GitHub to ask, so fall back to the
+  # only other record of what has happened - the local cache - and take its
+  # high-water mark. That can only ever be too LOW by rounds this machine never
+  # saw, and never low enough to clobber a file that is sitting right there.
+  if [[ -n ${GSP_ROUND:-} ]]; then
+    note "GitHub is unreachable; using GSP_ROUND=$GSP_ROUND as instructed"
+    incident gh "next_round #$1" forced "GSP_ROUND=$GSP_ROUND"
+    echo "$GSP_ROUND"; return 0
+  fi
+  note "GitHub is unreachable - cannot read the authoritative round number for #$1."
+  note "Falling back to the local cache high-water mark: round $(( local_high + 1 ))."
+  note "This will NOT overwrite an existing findings file, but if another machine"
+  note "posted a round this one never saw, the number will collide on the way out."
+  note "Override with GSP_ROUND=<n> if you know better."
+  incident gh "next_round #$1" degraded "local high-water $local_high; github unreachable"
+  echo $(( local_high + 1 ))
+}
+
+# Did this round find anything genuinely NEW? Compares round N's finding titles
+# against round N-1's: a finding whose distinctive words substantially overlap an
+# earlier one is a REPEAT however it was reworded. When every finding repeats,
+# another round cannot help - the cause sits a level up, usually a contradiction
+# in the specification the fixer has no authority to resolve.
+# Evidence, all 2026-09-03: PR #64 rounds 3-5 demanded a browser test this repo
+# has no runner for; PR #65 returned the same attribution BLOCKER twice with only
+# the wording changed; PR #55 held three rounds on a gate unsatisfiable by
+# construction. Each needed a fact from outside the document.
+stop_if_repeats() {   # stop_if_repeats <findings.md> <pr> <round> -> 0 when nothing new
+  local ff=$1 pr=$2 i=$3 prev
+  (( i >= 2 )) || return 1
+  prev="$CACHE/pr$pr-round$((i-1)).md"
+  [[ -r $ff && -r $prev ]] || return 1
+  python3 - "$ff" "$prev" <<'PYEOF' || return 1
+import re,sys
+STOP=set(("the a an of to in on for and or is are was were be been that this it its with by "
+          "not no cannot can must shall should does do their there when which what any all "
+          "still only does still leaves exposes").split())
+def sigs(path):
+    out=[]
+    for line in open(path,encoding="utf-8",errors="replace"):
+        m=re.match(r'^###\s+F\d+\s*[-\u2014]\s*([A-Z]+)\s*[-\u2014]\s*(.+)$',line.strip())
+        if m:
+            w={x for x in re.findall(r'[a-z0-9]+',m.group(2).lower()) if x not in STOP and len(x)>2}
+            if w: out.append(w)
+    return out
+cur,prev=sigs(sys.argv[1]),sigs(sys.argv[2])
+if not cur or not prev: sys.exit(1)
+def is_repeat(c):
+    return any(len(c&p)/len(c|p) >= 0.4 for p in prev if p)
+sys.exit(0 if all(is_repeat(c) for c in cur) else 1)
+PYEOF
+  note ""
+  note "round $i found nothing NEW - every finding restates round $((i-1))."
+  note "Another round cannot help: the cause is a level up, not in the diff."
+  note "Read $ff and fix the cause - usually one sentence in the specification."
+  return 0
+}
+
+latest_findings() {
+  local f; f=$(ls -1t "$CACHE"/pr"$1"-round*.md 2>/dev/null | head -1) || true
+  [[ -n ${f:-} ]] || die "no findings on file for #$1 - run 'gsp review $1' first"
+  echo "$f"
+}
+
+# spec_section <file> <sec>  e.g. spec_section specs/FOO.md 9  -> "## 9. ..." block
+spec_section() {
+  awk -v sec="$2" '
+    function lvl(l){ match(l,/^#+/); return RLENGTH }
+    /^#+[ \t]/ {
+      h=$0; sub(/^#+[ \t]+/,"",h)
+      if (!started && h ~ "^" sec "([.: )]|$)") { started=1; want=lvl($0); print; next }
+      if (started && lvl($0) <= want) exit
+    }
+    started { print }
+  ' "$1"
+}
+
+# ENS-WORKFLOW-001 section 0.3 turns on the `Status:` line and section 0.4 turns
+# on the adoption gate. Both are extracted by shell, deterministically, and only
+# then handed to a model. "Shell fetches, model digests" - a model asked to go
+# and find the status line finds a plausible one.
+status_line() {   # status_line <spec-file>
+  awk '/^\*\*Status:\*\*/{p=1;print;next} p&&/^\*\*/{exit} p&&/^$/{exit} p{print}' "$1"
+}
+
+gate_section() {  # gate_section <spec-file> -> the section 0.4 block, or a stated absence
+  local t; t=$(spec_section "$1" "0.4")
+  if [[ -n $t ]]; then printf '%s\n' "$t"
+  else echo "none - $(basename "$1") carries no section 0.4 adoption gate"; fi
+}
+
+register_rows() { # register_rows <needle> -> matching rows of specs/README.md section 8
+  local rm="$MAIN/specs/README.md" t
+  [[ -r $rm ]] || { echo "not supplied - $rm not readable"; return; }
+  t=$(spec_section "$rm" "8")
+  [[ -n $t ]] || { echo "not supplied - no section 8 in specs/README.md"; return; }
+  if [[ -n ${1:-} ]] && printf '%s\n' "$t" | grep -qi -- "$1"; then
+    printf '%s\n' "$t" | grep -i -- "$1" || true
+  else
+    printf '%s\n' "$t"
+  fi
+}
+
+scope_of() {      # scope_of <spec-file> -> section 0.2-style scope block + heading list
+  local t
+  t=$(spec_section "$1" "0.2")
+  [[ -n $t ]] || t=$(awk '/^#+[ \t]/{n++} n==1&&!/^#+[ \t]/{print} n>1{exit}' "$1")
+  printf '%s\n\nSection headings:\n' "$(printf '%s' "$t" | head -c "${GSP_SCOPE_MAX:-2500}")"
+  grep -E '^#{1,3}[ \t]' "$1" | sed 's/^#\{1,3\}[ \t]*/- /' | head -60
+}
+
+find_spec() {     # find_spec <name|id|path> -> the spec file
+  local want=$1 hits d
+  for d in "$ORIGPWD" "$MAIN"; do
+    [[ -r "$d/$want" ]] && { echo "$d/$want"; return 0; }
+  done
+  [[ -r $want ]] && { echo "$want"; return 0; }
+  for d in "$ORIGPWD/specs" "$MAIN/specs"; do
+    [[ -d $d ]] || continue
+    # by filename, then by Specification/Document ID inside the file
+    hits=$(find "$d" -maxdepth 1 -iname "*${want}*.md" 2>/dev/null)
+    [[ -z $hits ]] && hits=$(grep -ilE "^\*\*(Specification|Document) ID:\*\*[[:space:]]*${want}[[:space:]]*$" "$d"/*.md 2>/dev/null) || true
+    if [[ -n $hits ]]; then
+      if (( $(printf '%s\n' "$hits" | wc -l) > 1 )); then
+        die "'$want' matches more than one specification:
+$(printf '%s\n' "$hits" | sed 's/^/     /')
+     Name it more precisely, or pass the path."
+      fi
+      printf '%s\n' "$hits"; return 0
+    fi
+  done
+  die "no specification matches '$want' (looked in $ORIGPWD/specs and $MAIN/specs, by filename and by Specification ID)"
+}
+
+find_spec_in_ref() { # find_spec_in_ref <name|id|path> <git-ref> -> repo-relative path
+  local want=$1 ref=$2 p base id hits=""
+  want=${want#./}; want=${want#"$MAIN"/}; want=${want#"$ORIGPWD"/}
+  while IFS= read -r p; do
+    [[ -n $p ]] || continue
+    if [[ $p == "$want" ]]; then printf '%s\n' "$p"; return 0; fi
+    base=${p##*/}; base=${base%.md}
+    if [[ ${base,,} == *${want,,}* ]]; then hits+="$p"$'\n'; continue; fi
+    id=$(git -C "$MAIN" show "$ref:$p" 2>/dev/null \
+      | sed -n -E 's/^\*\*(Specification|Document) ID:\*\*[[:space:]]*//p' | head -1)
+    [[ -n $id && ${id,,} == ${want,,} ]] && hits+="$p"$'\n'
+  done < <(git -C "$MAIN" ls-tree -r --name-only "$ref" -- specs 2>/dev/null | grep '\.md$')
+  hits=$(printf '%s' "$hits" | sed '/^$/d' | sort -u)
+  [[ -n $hits ]] || die "no specification matches '$want' on $ref"
+  if (( $(printf '%s\n' "$hits" | wc -l) > 1 )); then
+    die "'$want' matches more than one specification on $ref:
+$(printf '%s\n' "$hits" | sed 's/^/     /')"
+  fi
+  printf '%s\n' "$hits"
+}
+
+read_arg() {      # read_arg <string|@file|-> -> the text
+  case "$1" in
+    @*) local f=${1#@}
+        for c in "$f" "$ORIGPWD/$f" "$MAIN/$f"; do
+          [[ -r $c ]] && { cat "$c"; return 0; }
+        done
+        die "cannot read '$f' (tried it as given, under $ORIGPWD, and under $MAIN)" ;;
+    -)  cat ;;
+    *)  printf '%s' "$1" ;;
+  esac
+}
+
+first_line() {    # first_line <text> -> a one-line subject for logs and slugs
+  printf '%s' "$1" | tr '\n' ' ' | sed 's/  */ /g;s/^ //' | cut -c1-100
+}
+
+head_of() {       # head_of <branch> -> remote sha, or empty
+  git -C "$MAIN" ls-remote origin "refs/heads/$1" 2>/dev/null | cut -f1
+}
+
+# `gsp loop` compares head_of before and after the fixer to prove it actually
+# pushed. When ls-remote failed, both sides were empty, the `[[ -n $b ]]` guard
+# short-circuited, and a fixer that committed NOTHING read as success - so the
+# loop went round again and re-reviewed an unchanged PR. Ask the question
+# separately from answering it.
+remote_head_or_die() {   # remote_head_or_die <branch> <when>
+  local sha; sha=$(head_of "$1")
+  [[ -n $sha ]] && { echo "$sha"; return 0; }
+  incident git "ls-remote $1" fail "$2"
+  die "cannot read origin/$1 from the remote ($2).
+     The loop proves the fixer pushed by comparing this sha before and after;
+     without it that check silently passes and an unchanged PR gets re-reviewed.
+     Fix connectivity and re-run - findings on disk are untouched."
+}
+
+resolve_spec() {  # resolve_spec <path> -> readable path: as given / $ORIGPWD / $MAIN / any worktree
+  local cand
+  for cand in "$1" "$ORIGPWD/$1" "$MAIN/$1"; do
+    [[ -r $cand ]] && { echo "$cand"; return 0; }
+  done
+  # $MAIN's checkout sits on whatever branch it was last left on, so a spec
+  # merged after that branch diverged is invisible here even though it is on
+  # origin/<base>. `build` never hits this - it reads the document out of
+  # origin/<base> and deliberately ignores the caller's checkout - but specpr,
+  # verify and feature resolve from the filesystem and used to die claiming the
+  # document could not be read. Look through the registered worktrees first;
+  # one of them is usually current.
+  local wt base=${GSP_SPEC_BASE:-dev}
+  while read -r wt; do
+    [[ -n $wt ]] || continue
+    wt=$(fixpath "$wt")
+    [[ -r $wt/$1 ]] && { echo "$wt/$1"; return 0; }
+  done < <(git -C "$MAIN" worktree list --porcelain 2>/dev/null | awk '/^worktree /{print $2}')
+  # Still nothing on disk. If it is on the integration branch, the problem is a
+  # stale checkout, not a missing document - say which, and how to fix it.
+  if git -C "$MAIN" cat-file -e "origin/$base:$1" 2>/dev/null; then
+    die "'$1' exists on origin/$base but in no checkout on disk.
+     $MAIN is on '$(git -C "$MAIN" rev-parse --abbrev-ref HEAD 2>/dev/null)', which predates it.
+     Run this from a worktree at origin/$base, or make one:
+       git -C $MAIN worktree add --detach <path> origin/$base"
+  fi
+  die "cannot read spec '$1' (tried it as given, under $ORIGPWD, under $MAIN,
+     and every registered worktree; it is not on origin/$base either)"
+}
+
+failing_set() {   # failing_set <vitest-log>  -> sorted list of failing test names
+  grep -E '^[[:space:]]*[×✕✗]' "$1" 2>/dev/null | sed 's/[[:space:]]*[0-9]*ms$//' \
+    | sed 's/^[[:space:]]*//' | sort -u
+}
+
+run_gates() {     # run_gates <src-dir> <label>  -> $CACHE/gates-<label>.txt
+  local src="$1" label="$2" work log
+  [[ -d $src ]] || die "not a directory: $src"
+  work=$(mktemp -d); log="$CACHE/gates-$label.log"
+  note "copying $src to $work (pnpm install fails on the Windows mount - specs/README.md section 4)"
+  tar -cf - -C "$src" --exclude=./node_modules --exclude=./.git --exclude=./dist . \
+    | (cd "$work" && tar -xf -)
+  {
+    echo "### gsp gates: $label"
+    echo "### source: $src"
+    echo "### date: $(date -Is)"
+    cd "$work"
+    echo "--- pnpm install ---";        pnpm install                 2>&1 || echo "GATE FAILED: install"
+    echo "--- pnpm validate:catalog ---"; pnpm validate:catalog      2>&1 || echo "GATE FAILED: validate:catalog"
+    echo "--- pnpm check ---";          pnpm check                   2>&1 || echo "GATE FAILED: check"
+    echo "--- pnpm test ---";           pnpm test                    2>&1 || echo "GATE FAILED: test"
+    echo "--- pnpm build ---";          pnpm build                   2>&1 || echo "GATE FAILED: build"
+  } | tee "$log"
+  failing_set "$log" > "$CACHE/gates-$label.txt"
+  # Which gates actually failed goes in the action log, so a gate that keeps
+  # breaking shows up as a group in `gsp incidents` rather than as a line in a
+  # terminal nobody kept.
+  grep -o 'GATE FAILED: .*' "$log" | sort -u | while read -r g; do
+    incident gate "${g#GATE FAILED: } ($label)" fail "$(grep -c . "$CACHE/gates-$label.txt") failing tests"
+  done
+  rm -rf "$work"
+  note "failing set -> $CACHE/gates-$label.txt ($(wc -l < "$CACHE/gates-$label.txt") tests)"
+  # Set comparison is deterministic and is the source of truth. The local model
+  # is only asked to explain the entries it produces - free, and never counts.
+  if [[ $label != baseline && -r $CACHE/baseline.txt ]]; then
+    comm -13 "$CACHE/baseline.txt" "$CACHE/gates-$label.txt" > "$CACHE/new-$label.txt" || true
+    if [[ -s $CACHE/new-$label.txt ]]; then
+      echo; note "$(wc -l < "$CACHE/new-$label.txt") new failure(s) vs baseline - digesting locally (free)"
+      goose_run testdigest --params label="$label" \
+        --params newfailures="$(cat "$CACHE/new-$label.txt")" \
+        --params content="$(tail -c 30000 "$log")"
+    else
+      note "no new failures against baseline"
+    fi
+  fi
+}
+
+# ============================================================================
+# The retrospective
+#
+# A finished command knows exactly what it spent: the run ledger has every
+# recipe/rung/duration, and Goose's own sessions.db has the real token counts.
+# retro_report turns both into a deterministic table - no model involved, so
+# the numbers are facts - and the retro recipe reasons over that table only.
+# This mirrors incident-review: compute first, judge second, never estimate.
+retro_report() {   # retro_report <since-epoch> <ledger> -> report on stdout
+  local since=$1 ledger=$2
+  echo "== recipes invoked this command (from the gsp run ledger) =="
+  if [[ -s $ledger ]]; then
+    printf '%-22s %-34s %-10s %6s\n' recipe rung result secs
+    awk -F'\t' '{printf "%-22s %-34s %-10s %6s\n", $2, $3, $4, $6}' "$ledger"
+    echo
+    echo "-- rungs burned per recipe (more than one means a fallback walk) --"
+    awk -F'\t' '{c[$2]++} END{for(k in c) printf "  %-22s %d invocation(s)\n", k, c[k]}' "$ledger"
+  else
+    echo "  (none)"
+  fi
+  echo
+  GSP_RETRO_SINCE="$since" python3 - <<'PYEOF'
+import os, sqlite3, json, collections
+since = int(os.environ["GSP_RETRO_SINCE"])
+db = os.environ.get("GOOSE_SESSIONS_DB") or os.path.expanduser(
+    "~/.local/share/goose/sessions/sessions.db")
+try:
+    c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+except Exception as e:
+    print(f"== token usage ==\n  (sessions db unreadable: {e})"); raise SystemExit
+rows = list(c.execute("""
+  select model, count(*), sum(input_tokens), sum(output_tokens), sum(cost)
+  from usage_ledger where created_timestamp >= ?
+  group by model order by sum(coalesce(input_tokens,0)) desc""", (since,)))
+print("== token usage in this command's window (authoritative) ==")
+if not rows:
+    print("  (no model calls recorded)")
+else:
+    print(f"{'model':<24}{'calls':>7}{'in':>12}{'out':>10}{'cost':>9}")
+    ti=to=tc=0
+    for m,n,i,o,cost in rows:
+        i,o,cost = i or 0, o or 0, cost or 0.0
+        ti+=i; to+=o; tc+=cost
+        print(f"{(m or '?'):<24}{n:>7}{i:>12,}{o:>10,}{cost:>9.2f}")
+    print(f"{'TOTAL':<24}{sum(r[1] for r in rows):>7}{ti:>12,}{to:>10,}{tc:>9.2f}")
+    if ti: print(f"\n  input:output ratio {ti/max(to,1):.0f}:1"
+                 "   (a high ratio means context is being re-sent, not generated)")
+
+tools = collections.Counter(); shells = collections.Counter(); nbig = 0
+for cj, in c.execute(
+        "select content_json from messages where created_timestamp >= ?", (since,)):
+    try: items = json.loads(cj)
+    except Exception: continue
+    if isinstance(items, dict): items = [items]
+    for it in items:
+        if not isinstance(it, dict): continue
+        if "toolRequest" in it or it.get("type") == "toolRequest":
+            tr = it.get("toolRequest", it)
+            try:
+                v = tr["toolCall"]["value"]; name = v["name"]
+            except Exception: continue
+            tools[name] += 1
+            if name in ("shell", "Terminal"):
+                cmdtxt = json.dumps(v.get("arguments", {}))[:300]
+                shells[cmdtxt] += 1
+print("\n== tool calls in window ==")
+if not tools: print("  (none recorded)")
+for name, n in tools.most_common():
+    print(f"  {name:<22}{n:>6}")
+rep = [(cmd, n) for cmd, n in shells.most_common(8) if n > 1]
+print("\n== repeated identical shell commands (re-run = wasted context) ==")
+if not rep: print("  (none repeated)")
+for cmd, n in rep:
+    print(f"  {n}x  {cmd[:160]}")
+PYEOF
+}
+
+# Run the retrospective for a finished command. Never fatal: a retro that
+# cannot run must not fail the work that already succeeded.
+do_retro() {   # do_retro <label> <since-epoch> <ledger>
+  local label=$1 since=$2 ledger=$3 rpt out
+  rpt=$(mktemp "${TMPDIR:-/tmp}/gsp-retro.XXXXXX")
+  out="$RETRO_DIR/${label}.md"
+  retro_report "$since" "$ledger" > "$rpt" 2>/dev/null || true
+  note "retrospective: $out"
+  # The report goes by PATH, never inlined: goose renders parameters into the
+  # recipe before parsing it as YAML, so a multi-line report breaks the block
+  # scalar. incident-review passes a path for the same reason.
+  if GSP_IN_RETRO=1 goose_run retro \
+       --params report="$rpt" --params label="$label" \
+       --params out="$out" >&2; then
+    [[ -s $out ]] || note "retro produced no file at $out"
+  else
+    note "retro did not complete; the work itself is unaffected"
+  fi
+  command rm -f "$rpt"
+}
+
+cmd=${1:-}; shift || true
+[[ -n $cmd ]] && note "starting command '$cmd' (pid $$)"
+
+# One retrospective per completed top-level command. It fires only when the
+# command actually spent model calls (a non-empty ledger), never inside a
+# retro itself, and never for the meta commands that only read the logs.
+gsp_exit_retro() {
+  local st=$?
+  trap - EXIT
+  [[ ${GSP_IN_RETRO:-0} == 1 ]] && exit $st
+  [[ ${GSP_RETRO:-1} == 1 ]] || exit $st
+  [[ -s ${RUN_LEDGER:-} ]] || exit $st
+  case "$cmd" in retro|probe|usage|status|fallbacks|incidents|outbox) exit $st ;; esac
+  do_retro "${cmd}-${GSP_RUN_ID}" "$GSP_RUN_START" "$RUN_LEDGER" || true
+  # Keep the rows before dropping the per-run file, so a later `gsp retro
+  # <hours>` can still attribute tokens per recipe. Without this the window
+  # retro sees only its own row - the first retro caught exactly that.
+  awk -v c="${cmd}" -F'\t' 'BEGIN{OFS="\t"}{print systime(), c, $1, $2, $3, $4, $5, $6}' \
+    "$RUN_LEDGER" >> "$RETRO_DIR/ledger.tsv" 2>/dev/null || true
+  command rm -f "$RUN_LEDGER"
+  exit $st
+}
+[[ -n $cmd ]] && trap gsp_exit_retro EXIT
+case "$cmd" in
+
+retro)
+  # A retrospective over an arbitrary window, independent of any one command.
+  # `gsp retro` reviews the last 24h; `gsp retro 6` the last six hours. The
+  # automatic per-command retro needs no argument and fires on its own.
+  hours=${1:-24}
+  [[ $hours =~ ^[0-9]+$ ]] || die "usage: gsp retro [hours]  (got: $hours)"
+  since=$(( $(date +%s) - hours * 3600 ))
+  led=$(mktemp "${TMPDIR:-/tmp}/gsp-retroled.XXXXXX")
+  # The rolling ledger (epoch, cmd, iso, recipe, rung, class, exit, secs) is
+  # reduced to the six columns retro_report reads, filtered to the window.
+  [[ -r $RETRO_DIR/ledger.tsv ]] && awk -v s="$since" -F'\t' 'BEGIN{OFS="\t"}
+    $1 >= s {print $3, $4" ("$2")", $5, $6, $7, $8}' "$RETRO_DIR/ledger.tsv" >> "$led"
+  for f in "$CACHE"/run-*.ledger; do [[ -e $f ]] && cat "$f" >> "$led"; done
+  do_retro "manual-${hours}h-$(date +%Y%m%d-%H%M%S)" "$since" "$led"
+  command rm -f "$led"
+  ;;
+
+status)
+  gh pr list --repo "$REPO" --state open --json number,title,headRefName,mergeable,isDraft \
+    -q '.[] | [.number, .headRefName, (if .isDraft then "draft" else .mergeable end), .title] | @tsv' \
+  | while IFS=$'\t' read -r n branch state title; do
+      r=$(rounds_done "$n" 2>/dev/null || echo '?')
+      w=$(worktree_for_pr "$n" 2>/dev/null || echo '(no worktree)')
+      printf '#%s  %s\n    branch:   %s\n    rounds:   %s answered\n    worktree: %s\n    title:    %s\n\n' \
+        "$n" "$state" "$branch" "$r" "$w" "$title"
+    done
+  ;;
+
+
+# Did the round comment actually account for every finding the reviewer raised?
+#
+# `spec-author` and `pr-fix` are both told the same thing: take each finding or
+# REFUSE IT WITH A REASON, because "a reasoned refusal is a legitimate outcome;
+# a silent skip is not". Nothing checked it. On 2026-09-15, PR #91's round
+# comment listed four findings taken and "Refused: none" against a review that
+# raised FIVE - and it had renumbered F5 to "F4", so the gap was invisible at a
+# glance. The dropped one was a MAJOR, the next review re-raised it, and the
+# round cost was paid twice.
+#
+# Counting is the load-bearing check, not ID matching, precisely because an
+# author that renumbers defeats ID matching. Local, free, no model.
+coverage)
+  [[ $# -ge 1 ]] || die "usage: gsp coverage <pr> [round]
+     Compares a review round's findings against the round comment that claims
+     to have addressed them. Local and free - run it before believing a round.
+     With no round, uses the newest findings file and the newest round comment,
+     and SAYS SO, because those two are not always the same round."
+  pr=$1; want=${2:-}
+  if [[ -n $want ]]; then
+    f="$CACHE/pr$pr-round$want.md"
+    [[ -r $f ]] || die "no findings file for #$pr round $want at $f"
+  else
+    f=$(latest_findings "$pr") || die "no findings on file for #$pr - run 'gsp specreview $pr' or 'gsp review $pr' first"
+  fi
+  fround=$(basename "$f" | sed -n "s/^pr${pr}-round\([0-9]*\)\.md$/\1/p")
+  mapfile -t raised < <(grep -oE '^### +F[0-9]+' "$f" | grep -oE 'F[0-9]+')
+  (( ${#raised[@]} )) || { note "#$pr round ${fround:-?}: the findings file records no '### F<n>' findings ($f)"; exit 0; }
+
+  # Pick the comment that claims this round, else the newest one.
+  if [[ -n $want ]]; then
+    body=$(gh pr view "$pr" --repo "$REPO" --json comments \
+            --jq "[.comments[] | select(.body | test(\"^## Round $want addressed\"))] | last | .body // \"\"" 2>/dev/null) || true
+    [[ -n $body ]] || die "#$pr: no '## Round $want addressed' comment posted"
+  else
+    body=$(gh pr view "$pr" --repo "$REPO" --json comments \
+            --jq '[.comments[] | select(.body | test("^## Round"))] | last | .body // ""' 2>/dev/null) || true
+    [[ -n $body ]] || die "#$pr: no '## Round ... addressed' comment posted yet - the author round has not reported"
+  fi
+  cround=$(printf '%s\n' "$body" | sed -n '1s/^## Round \([0-9]*\).*/\1/p')
+
+  mapfile -t claimed < <(printf '%s\n' "$body" | grep -oE '\bF[0-9]+\b' | sort -u -V)
+
+  printf 'PR #%s\n  findings:  %s (round %s)\n  comment:   "## Round %s addressed"\n  raised:    %d (%s)\n  accounted: %d (%s)\n' \
+    "$pr" "$(basename "$f")" "${fround:-?}" "${cround:-?}" \
+    "${#raised[@]}" "${raised[*]}" "${#claimed[@]}" "${claimed[*]:-none}"
+
+  # The two numbering schemes in play - findings files count reviews, authors
+  # count their own rounds - drift apart, and comparing across that drift is a
+  # false pass waiting to happen. Say it rather than quietly proceed.
+  if [[ -n ${fround:-} && -n ${cround:-} && $fround != "$cround" ]]; then
+    note "#$pr: round mismatch - findings are round $fround, the comment claims round $cround."
+    note "  These may not correspond. Re-run as 'gsp coverage $pr <round>' to pin the pair."
+  fi
+
+  missing=()
+  for r in "${raised[@]}"; do
+    printf '%s\n' "${claimed[@]}" | grep -qx "$r" || missing+=("$r")
+  done
+
+  if (( ${#missing[@]} )); then
+    note "#$pr: UNACCOUNTED FINDING(S): ${missing[*]}"
+    note "  Each must be taken or refused WITH A REASON. Neither appears in the round comment."
+    note "  Check for renumbering: an author that relabels F5 as F4 hides the gap."
+    exit 2
+  fi
+  if (( ${#claimed[@]} < ${#raised[@]} )); then
+    note "#$pr: the comment accounts for fewer findings (${#claimed[@]}) than were raised (${#raised[@]})"
+    exit 2
+  fi
+  note "#$pr: every finding raised is accounted for"
+  ;;
+
+# A receipt records the merged-spec-PR -> implementation-PR mapping that
+# 'gsp build-pr' creates. Its 'status' was only ever written at two moments:
+# the first implementation push ('reviewing'), and a build loop reaching READY
+# inside that same invocation. A PR merged afterwards, a loop resumed after an
+# interruption, or a chain finished by hand therefore leaves the receipt
+# asserting a state that is no longer true - on 2026-09-15 every receipt on
+# this machine read 'reviewing' or 'READY' while all six implementation PRs
+# were merged, so nothing could be trusted to say what had shipped.
+#
+# 'sync' reconciles each receipt against GitHub and gives the lifecycle the
+# terminal state it never had. 'link' records which roadmap section a chain
+# implements - the one fact that is lost when a single roadmap PR is split
+# across many spec PRs, and the reason a split roadmap cannot be tracked from
+# receipts alone. 'new' backfills a chain that build-pr did not create.
+receipts)
+  sub=${1:-list}; shift || true
+
+  # key=value, read and written without sourcing - a receipt is data, and a
+  # value may hold anything a PR title or URL holds.
+  rcpt_get() { grep -m1 "^$2=" "$1" 2>/dev/null | cut -d= -f2- || true; }
+  rcpt_set() {
+    local f=$1 k=$2 v=$3 tmp
+    tmp=$(mktemp "${TMPDIR:-/tmp}/gsp-rcpt.XXXXXX")
+    awk -v k="$k" -v v="$v" -F= 'BEGIN{done=0}
+      $1==k && !done {print k"="v; done=1; next}
+      {print}
+      END{if(!done) print k"="v}' "$f" > "$tmp" && mv "$tmp" "$f"
+  }
+  # GitHub's state for a PR, lowercased; empty when the PR cannot be read.
+  rcpt_state() {
+    gh pr view "$1" --repo "$REPO" --json state --jq '.state' 2>/dev/null \
+      | tr 'A-Z' 'a-z' || true
+  }
+
+  case "$sub" in
+    list|sync)
+      shopt -s nullglob
+      set -- "$CACHE"/build-pr*.receipt
+      shopt -u nullglob
+      [[ $# -gt 0 ]] || die "no receipts yet in $CACHE"
+      printf '%-8s %-8s %-10s %-12s %s\n' SPEC-PR IMPL-PR STATUS ROADMAP SPEC
+      for f in "$@"; do
+        spr=$(rcpt_get "$f" source_pr)
+        ipr=$(rcpt_get "$f" implementation_pr)
+        st=$(rcpt_get "$f" status)
+        rm_pr=$(rcpt_get "$f" roadmap_pr)
+        rm_sec=$(rcpt_get "$f" roadmap_section)
+        spec=$(basename "$(rcpt_get "$f" spec)")
+        if [[ $sub == sync && -n $ipr ]]; then
+          live=$(rcpt_state "$ipr")
+          if [[ -z $live ]]; then
+            note "#$ipr unreadable on $REPO - leaving '$st' as recorded"
+          elif [[ $live != "$st" ]]; then
+            rcpt_set "$f" status "$live"
+            # Keep the moment, not just the state: a merged receipt that
+            # cannot say when it merged is only half a record.
+            if [[ $live == merged ]]; then
+              mat=$(gh pr view "$ipr" --repo "$REPO" --json mergedAt \
+                     --jq '.mergedAt' 2>/dev/null || true)
+              [[ -n $mat ]] && rcpt_set "$f" implementation_merged_at "$mat"
+            fi
+            note "#$spr -> #$ipr: '$st' -> '$live'"
+            st=$live
+          fi
+        fi
+        printf '%-8s %-8s %-10s %-12s %s\n' \
+          "${spr:--}" "${ipr:--}" "${st:--}" \
+          "${rm_pr:+#$rm_pr ${rm_sec}}" "${spec:--}"
+      done
+      [[ $sub == sync ]] && note "reconciled against $REPO"
+      ;;
+
+    link)
+      [[ $# -ge 3 ]] || die "usage: gsp receipts link <spec-pr> <roadmap-pr> <section>
+     e.g. gsp receipts link 93 89 4.1"
+      f="$CACHE/build-pr$1.receipt"
+      [[ -r $f ]] || die "no receipt for spec PR #$1 at $f
+     'gsp receipts new $1 <impl-pr>' creates one first."
+      rcpt_set "$f" roadmap_pr "$2"
+      rcpt_set "$f" roadmap_section "$3"
+      note "#$1 recorded as roadmap PR #$2 section $3"
+      ;;
+
+    new)
+      [[ $# -ge 2 ]] || die "usage: gsp receipts new <spec-pr> <impl-pr> [spec-path]
+     Backfills a chain build-pr did not create. Reads both PRs from GitHub."
+      spr=$1; ipr=$2; specpath=${3:-}
+      f="$CACHE/build-pr$spr.receipt"
+      [[ -e $f ]] && die "receipt already exists: $f"
+      smerge=$(gh pr view "$spr" --repo "$REPO" --json mergeCommit \
+                --jq '.mergeCommit.oid // ""' 2>/dev/null || true)
+      surl=$(gh pr view "$spr" --repo "$REPO" --json url --jq '.url' 2>/dev/null || true)
+      [[ -n $surl ]] || die "cannot read spec PR #$spr from $REPO"
+      ibr=$(gh pr view "$ipr" --repo "$REPO" --json headRefName \
+             --jq '.headRefName' 2>/dev/null || true)
+      [[ -n $ibr ]] || die "cannot read implementation PR #$ipr from $REPO"
+      # The governing document, when not given, is whichever specs/*.md the
+      # spec PR changed that is not the index.
+      if [[ -z $specpath ]]; then
+        specpath=$(gh pr view "$spr" --repo "$REPO" --json files \
+          --jq '[.files[].path | select(startswith("specs/") and endswith(".md")
+                 and (endswith("README.md") | not))] | first // ""' 2>/dev/null || true)
+      fi
+      istate=$(rcpt_state "$ipr"); istate=${istate:-reviewing}
+      {
+        printf 'source_pr=%s\nsource_url=%s\nsource_merge_sha=%s\nspec=%s\n' \
+          "$spr" "$surl" "${smerge:-none}" "${specpath:-unknown}"
+        printf 'implementation_pr=%s\nimplementation_branch=%s\nstatus=%s\n' \
+          "$ipr" "$ibr" "$istate"
+        printf 'backfilled=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      } > "$f"
+      note "wrote $f (#$spr -> #$ipr, $istate)"
+      ;;
+
+    *) die "usage: gsp receipts [list|sync|link|new]" ;;
+  esac
+  ;;
+
+
+
+# Which providers are actually answering right now, and what the ladder would
+# do about it. Cheap enough to run before committing to an unattended build:
+# each row is one tool-free probe, and a refusing provider costs nothing.
+probe)
+  printf '%-16s %-24s %s\n' PROVIDER MODEL STATUS
+  for rung in "chatgpt_codex gpt-5.6-sol" "chatgpt_codex gpt-5.6-terra" \
+              "chatgpt_codex gpt-5.6-luna" "claude-acp claude-opus-5[1m]" \
+              "claude-acp claude-sonnet-5[1m]" \
+              "dashscope deepseek-v4-pro-0813" "dashscope deepseek-v4.1-flash" \
+              "dashscope qwen3.8-max" \
+              "ollama granite-agent"; do
+    p=${rung%% *}; m=${rung#* }
+    if provider_ready "$p" "$m"; then s="ok"; else s="UNAVAILABLE"; fi
+    printf '%-16s %-24s %s\n' "$p" "$m" "$s"
+  done
+  if muse_configured; then
+    for p in muse-high muse-low; do
+      m=muse-spark-1.3-contributor
+      if provider_ready "$p" "$m"; then s=ok; else s=UNAVAILABLE; fi
+      printf '%-16s %-24s %s\n' "$p" "$m" "$s"
+    done
+  fi
+  ;;
+
+# What the ladder has actually been doing. One row per model call, so a run of
+# 'quota' rows on one provider is the signal to retier rather than keep swapping.
+fallbacks)
+  n=${1:-40}
+  [[ -r $CACHE/fallback.log ]] || die "no ladder history yet at $CACHE/fallback.log"
+  printf '%-22s %-14s %-30s %s\n' WHEN RECIPE RUNG RESULT
+  tail -n "$n" "$CACHE/fallback.log" | while IFS=$'\t' read -r ts rec rung cls st; do
+    printf '%-22s %-14s %-30s %s\n' "${ts:0:19}" "$rec" "$rung" "$cls"
+  done
+  echo
+  echo "-- by result --"
+  awk -F'\t' '{c[$4]++} END{for(k in c) printf "  %-10s %d\n", k, c[k]}' "$CACHE/fallback.log"
+  echo "-- by rung --"
+  awk -F'\t' '{c[$3"\t"$4]++} END{for(k in c){split(k,a,"\t"); printf "  %-30s %-10s %d\n", a[1], a[2], c[k]}}' \
+    "$CACHE/fallback.log" | sort
+  ;;
+
+# Block until a provider's window reopens. The manual form of what goose_run
+# does on its own when GSP_WAIT_MAX is set - useful when you want to queue a
+# build behind a spent subscription without babysitting it.
+wait)
+  [[ $# -ge 1 ]] || die "usage: gsp wait <provider> [model] [minutes]
+     e.g. gsp wait chatgpt_codex gpt-5.6-sol 240 && gsp build MY_SPEC"
+  wp=$1; wm=${2:-}; wmin=${3:-240}
+  if provider_ready "$wp" "$wm"; then note "'$wp' is already answering"; exit 0; fi
+  wait_for_provider "$wp" "$wm" $(( wmin * 60 ))
+  ;;
+
+# Reviews that completed but could not be posted. They are the expensive ones -
+# a full frontier read of a diff - so they are held rather than lost.
+outbox)
+  d=$(outbox_dir); sub=${1:-list}
+  case "$sub" in
+    list)
+      [[ -d $d ]] && ls -1 "$d"/*.md >/dev/null 2>&1 || { echo "outbox is empty"; exit 0; }
+      echo "held reviews (replay with: gsp outbox flush)"
+      for f in "$d"/*.md; do
+        printf '  %-28s %s  %s\n' "$(basename "$f")" \
+          "$(date -r "$f" '+%Y-%m-%d %H:%M')" "$(wc -l < "$f") lines"
+      done ;;
+    flush)
+      filter_pr=${2:-}
+      [[ -z $filter_pr || $filter_pr =~ ^[0-9]+$ ]] || die "usage: gsp outbox flush [pr]"
+      [[ -d $d ]] && ls -1 "$d"/*.md >/dev/null 2>&1 || { echo "outbox is empty"; exit 0; }
+      gh_reachable || die "GitHub is still unreachable - nothing flushed, nothing lost"
+      for f in "$d"/*.md; do
+        b=$(basename "$f" .md); fpr=${b#pr}; fpr=${fpr%%-*}; fr=${b##*round}
+        [[ -z $filter_pr || $fpr == "$filter_pr" ]] || continue
+        note "replaying #$fpr round $fr from the outbox"
+        # post_review re-queues on failure, so a flush that dies part way
+        # through leaves the rest of the outbox intact.
+        if post_review "$fpr" "$fr" "$f" && [[ ! -e "$d/$(basename "$f")" || -s $f ]]; then
+          if gh_try "verify #$fpr" pr view "$fpr" --repo "$REPO" --json reviews \
+               -q '.reviews[].body // ""' | grep -q "gsp:review round=$fr "; then
+            command rm -f "$f"; note "posted and cleared #$fpr round $fr"
+          else
+            note "#$fpr round $fr is still not on the PR - keeping it in the outbox"
+          fi
+        fi
+      done ;;
+    drop) [[ $# -ge 2 ]] || die "usage: gsp outbox drop <file>"; command rm -f "$d/$(basename "$2")" ;;
+    *) die "usage: gsp outbox [list|flush [pr]|drop <file>]" ;;
+  esac
+  ;;
+
+# Every failure this machine has seen, in one place: model rungs, GitHub calls,
+# gates. The point is the REPEATED ones - a single overloaded server is noise, a
+# column of the same failure is a design problem.
+incidents)
+  LOGF="$CACHE/incidents.log"
+  [[ -r $LOGF ]] || die "no incidents recorded yet at $LOGF"
+  case "${1:-recent}" in
+    recent)
+      n=${2:-30}
+      printf '%-20s %-6s %-34s %-10s %s\n' WHEN KIND SUBJECT RESULT DETAIL
+      tail -n "$n" "$LOGF" | while IFS=$'\t' read -r ts pid kind subj res det; do
+        printf '%-20s %-6s %-34s %-10s %s\n' "${ts:0:19}" "$kind" "${subj:0:34}" "$res" "${det:0:60}"
+      done ;;
+    summary)
+      days=${2:-7}
+      since=$(date -Iseconds -d "-$days day")
+      echo "== incidents since ${since:0:10} =="
+      awk -F'\t' -v s="$since" '$1 >= s {n[$3"\t"$5]++; tot++}
+        END {
+          if (!tot) { print "  none"; exit }
+          printf "  %-8s %-12s %s\n", "KIND", "RESULT", "COUNT"
+          for (k in n) { split(k,a,"\t"); printf "  %-8s %-12s %d\n", a[1], a[2], n[k] }
+        }' "$LOGF" | sort -k3 -rn
+      echo
+      echo "== worst offenders (subject x result) =="
+      awk -F'\t' -v s="$since" '$1 >= s && $5 != "ok" {n[$3" "$4"\t"$5]++}
+        END { for (k in n) { split(k,a,"\t"); printf "  %5d  %-44s %s\n", n[k], a[1], a[2] } }' \
+        "$LOGF" | sort -rn | head -20 ;;
+    digest)
+      # Deterministic on purpose. The first version of this handed the log to
+      # the local 8B and asked it to group and count; it reported 2x for a
+      # group the log says is 5x. Counting is arithmetic, and the README is
+      # already blunt about what the local tier is unreliable at. awk cannot
+      # get this wrong, so awk does it and no model is involved.
+      days=${2:-7}; [[ ${1:-} =~ ^[0-9]+$ ]] && days=$1
+      since=$(date -Iseconds -d "-$days day")
+      echo "== failure groups, last $days day(s) =="
+      awk -F'\t' -v s="$since" '$1 >= s && $5 != "ok" {
+              k = $3 "\t" $4 "\t" $5; n[k]++
+              if (!(k in ex)) ex[k] = $6
+              if (!(k in first)) first[k] = $1
+              last[k] = $1 }
+            END {
+              if (!length(n)) { print "  none"; exit }
+              for (k in n) printf "%d\t%s\t%s\t%s\t%s\n", n[k], k, ex[k], first[k], last[k] }' \
+        "$LOGF" | sort -rn | while IFS=$'\t' read -r c kind subj res ex fst lst; do
+          printf '\n  %sx  %s/%s  ->  %s\n' "$c" "$kind" "$subj" "$res"
+          printf '      first %s   last %s\n' "${fst:0:16}" "${lst:0:16}"
+          printf '      e.g. %s\n' "${ex:0:150}"
+        done
+      echo
+      echo "Recurring groups are the design problems; a count of 1 is weather."
+      echo "To get remediation proposals from a cloud tier: gsp incidents improve [days]"
+      ;;
+    improve)
+      # THIS is where a model earns its place: reading the failure groups
+      # alongside the actual gsp source and recipes, and proposing what to
+      # change. That is judgement, so it runs on a cloud tier with the fallback
+      # ladder behind it - never on the local 8B.
+      days=${2:-7}; [[ ${1:-} =~ ^[0-9]+$ ]] && days=$1
+      report="$CACHE/incidents-$(date +%Y%m%d-%H%M%S).md"
+      { echo "# gsp failure groups, last $days day(s)"; echo
+        "$0" incidents digest "$days"; } > "$report" 2>/dev/null
+      grep -q '  none' "$report" && { echo "no failures in the last $days day(s)"; exit 0; }
+      note "handing $report to the improvement analyst (cloud tier)"
+      goose_run incident-review --params report="$report" --params window="$days days"
+      ;;
+    *) die "usage: gsp incidents [recent [n] | summary [days] | digest [days]]" ;;
+  esac
+  ;;
+worktree) [[ $# -ge 1 ]] || die "usage: gsp worktree <pr>"; worktree_for_pr "$1" ;;
+rounds)   [[ $# -ge 1 ]] || die "usage: gsp rounds <pr>";   rounds_done "$1" ;;
+
+# The Goose desktop cockpit groups spend by PROVIDER, so the whole Codex ladder
+# (sol/terra/luna) collapses into one "chatgpt_codex" row and the tiering looks
+# like it never happens. usage_ledger has the real per-call model, so read that.
+usage)
+  days=${1:-7}
+  [[ $days =~ ^[0-9]+$ ]] || die "usage: gsp usage [days]  (got: $days)"
+  DB="${GOOSE_SESSIONS_DB:-$HOME/.local/share/goose/sessions/sessions.db}"
+  [[ -r $DB ]] || die "no sessions database at $DB"
+  GSP_USAGE_DB="$DB" GSP_USAGE_DAYS="$days" python3 - <<'PYEOF'
+import os, sqlite3, json, collections
+
+db, days = os.environ["GSP_USAGE_DB"], int(os.environ["GSP_USAGE_DAYS"])
+c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+cut = f"-{days} day"
+
+TIER = {"gpt-5.6-sol": "FRONTIER", "claude-opus-5[1m]": "FRONTIER",
+        "gpt-5.6-terra": "STANDARD", "claude-sonnet-5[1m]": "STANDARD",
+        "claude-sonnet-5": "STANDARD", "gpt-5.6-luna": "ECONOMY",
+        "muse-spark-1.3-contributor": "PEER"}
+def tier(m): return TIER.get(m, "LOCAL" if m and ("granite" in m or "qwen" in m or "ornith" in m) else "?")
+
+rows = list(c.execute("""
+  select model, count(*), sum(input_tokens), sum(output_tokens), sum(cost)
+  from usage_ledger where created_timestamp > strftime('%s','now',?)
+  group by model order by sum(coalesce(cost,0)) desc, count(*) desc""", (cut,)))
+if not rows:
+    print(f"no model calls recorded in the last {days} day(s)"); raise SystemExit
+
+calls_all = sum(r[1] for r in rows) or 1
+cost_all  = sum(r[4] or 0 for r in rows) or 0.0
+print(f"== model usage, last {days} day(s) ==")
+print(f"{'tier':<9}{'model':<22}{'calls':>7}{'%calls':>8}{'in':>12}{'out':>9}{'cost':>9}{'%cost':>7}")
+for m, n, i, o, cost in rows:
+    cost_text = f"{cost:>9.2f}" if cost is not None else "  unknown"
+    pc = f"{100*cost/cost_all:>6.0f}%" if cost_all and cost is not None else "     -"
+    print(f"{tier(m):<9}{(m or '?'):<22}{n:>7}{100*n/calls_all:>7.0f}%{(i or 0):>12,}{(o or 0):>9,}{cost_text}{pc}")
+print(f"{'':<31}{calls_all:>7}{'':>8}{'':>12}{'':>9}{cost_all:>9.2f}")
+
+# Spend concentrated in the top tier is the thing worth seeing at a glance.
+front = sum(r[4] or 0 for r in rows if tier(r[0]) == "FRONTIER")
+if cost_all:
+    print(f"\nfrontier tier: {100*front/cost_all:.0f}% of spend, "
+          f"{100*sum(r[1] for r in rows if tier(r[0])=='FRONTIER')/calls_all:.0f}% of calls")
+
+# Delegation health: the local tier only earns its keep if the cloud tiers
+# actually hand it work, so count delegate against the grunt work it replaces.
+sess = {sid: (nm or "?") for sid, nm in c.execute("select id,name from sessions")}
+tools, by_role = collections.Counter(), collections.Counter()
+for sid, cj in c.execute(
+        "select session_id,content_json from messages where created_timestamp > strftime('%s','now',?)", (cut,)):
+    try: items = json.loads(cj)
+    except Exception: continue
+    if isinstance(items, dict): items = [items]
+    for it in items:
+        if not isinstance(it, dict): continue
+        if "toolRequest" in it or it.get("type") == "toolRequest":
+            tr = it.get("toolRequest", it)
+            try: name = tr["toolCall"]["value"]["name"]
+            except Exception: continue
+            tools[name] += 1
+            if name in ("shell", "Terminal", "delegate"):
+                by_role[(sess.get(sid, "?")[:26], name)] += 1
+
+grunt = tools["shell"] + tools["Terminal"]
+dele  = tools["delegate"]
+print(f"\n== delegation health ==")
+print(f"shell+Terminal on paid models: {grunt}      delegate: {dele}"
+      + (f"      ratio 1:{grunt//dele}" if dele else "      ratio 1:INF"))
+roles = sorted({r for r, _ in by_role})
+if roles:
+    print(f"{'role':<28}{'shell':>7}{'term':>7}{'deleg':>7}")
+    for r in roles:
+        print(f"{r:<28}{by_role[(r,'shell')]:>7}{by_role[(r,'Terminal')]:>7}{by_role[(r,'delegate')]:>7}")
+PYEOF
+  ;;
+
+review)
+  [[ $# -ge 1 ]] || die "usage: gsp review <pr> [focus]"
+  pr=$1; focus=${2:-}
+  REVIEW="$REVIEWS/review-pr$pr"
+  mkdir -p "$REVIEWS"
+  # One reviewer per PR at a time. Two runs sharing a checkout would yank the
+  # tree out from under each other mid-read.
+  exec 9>"$CACHE/review-pr$pr.lock"
+  review_lock_wait=${GSP_REVIEW_LOCK_WAIT:-300}
+  [[ $review_lock_wait =~ ^[0-9]+$ ]] \
+    || die "GSP_REVIEW_LOCK_WAIT must be a non-negative number of seconds"
+  review_lock_started=$SECONDS
+  review_lock_next_notice=0
+  while ! flock -n 9; do
+    review_lock_elapsed=$((SECONDS - review_lock_started))
+    if (( review_lock_elapsed >= review_lock_wait )); then
+      die "review #$pr remained busy for ${review_lock_wait}s; giving up (lock: $CACHE/review-pr$pr.lock). Re-run the same command to continue."
+    fi
+    if (( review_lock_elapsed >= review_lock_next_notice )); then
+      review_lock_remaining=$((review_lock_wait - review_lock_elapsed))
+      note "review #$pr is already running; waiting for its lock (${review_lock_remaining}s before timeout)"
+      review_lock_next_notice=$((review_lock_elapsed + 15))
+    fi
+    sleep 5
+  done
+  if (( SECONDS > review_lock_started )); then
+    note "review #$pr lock released; continuing automatically"
+  fi
+  if [[ ! -d $REVIEW/.git ]]; then
+    note "creating review clone $REVIEW"
+    git clone --quiet --no-hardlinks "$MAIN" "$REVIEW" >&2
+    git -C "$REVIEW" remote set-url origin "$(git -C "$MAIN" remote get-url origin)"
+  elif [[ -n $(git -C "$REVIEW" status --porcelain) && ${GSP_FORCE:-0} != 1 ]]; then
+    git -C "$REVIEW" status --short >&2
+    die "review clone $REVIEW has uncommitted changes (above). Clear them, or GSP_FORCE=1 to discard."
+  fi
+  # A reviewer that cannot push is a reviewer that cannot accidentally rewrite
+  # the branch it is judging.
+  git -C "$REVIEW" remote set-url --push origin DISABLED-BY-GSP
+  note "syncing $REVIEW to pull/$pr/head"
+  git -C "$REVIEW" fetch --force origin "pull/$pr/head" >&2
+  # Detached HEAD: there is no branch here for the reviewer to commit onto.
+  git -C "$REVIEW" checkout -f --detach FETCH_HEAD >&2
+  # The independent review clone does not inherit node_modules. Reuse a
+  # dependency tree only when it was installed for the exact same lockfile;
+  # otherwise bootstrap this clone explicitly. A missing vitest must never turn
+  # an executable gate into an unexplained "not verified" entry.
+  if ! (cd "$REVIEW" && pnpm exec vitest --version >/dev/null 2>&1); then
+    dep_source=""
+    source_wt=$(worktree_for_pr "$pr" 2>/dev/null) || true
+    for candidate in "$source_wt" "$MAIN"; do
+      [[ -n $candidate && -d "$candidate/node_modules" ]] || continue
+      [[ -r "$candidate/pnpm-lock.yaml" && -r "$REVIEW/pnpm-lock.yaml" ]] || continue
+      if cmp -s "$candidate/pnpm-lock.yaml" "$REVIEW/pnpm-lock.yaml"; then
+        dep_source="$candidate/node_modules"; break
+      fi
+    done
+    if [[ -n $dep_source ]]; then
+      [[ ! -L "$REVIEW/node_modules" ]] || unlink "$REVIEW/node_modules"
+      [[ ! -e "$REVIEW/node_modules" ]] || die "$REVIEW/node_modules exists but does not provide vitest; refusing to overwrite it"
+      note "attaching lockfile-matched review dependencies from $dep_source"
+      ln -s "$dep_source" "$REVIEW/node_modules"
+    else
+      note "no lockfile-matched dependencies found; installing review dependencies (frozen lockfile)"
+      (cd "$REVIEW" && pnpm install --frozen-lockfile) >&2
+    fi
+    (cd "$REVIEW" && pnpm exec vitest --version >/dev/null) \
+      || die "review dependencies were prepared but vitest is still unavailable in $REVIEW"
+  fi
+  r=$(next_round "$pr")
+
+  # Granular review tiering (opt-in: GSP_REVIEW_AUTOTIER=1).
+  #
+  # `gsp usage` says the reviewer is where the money and the Codex limit both
+  # go: gpt-5.6-sol is 40% of calls and 84% of spend, at ~53K input tokens per
+  # call. Not every one of those calls is worth frontier. Round 1 is - it is the
+  # first full read of the diff against the specification, and a missed finding
+  # there survives to merge. A LATER round re-reading a handful of fix commits
+  # is a different job, and STANDARD does it.
+  #
+  # The rule is deliberately timid: only rounds >= 2, only a small delta since
+  # the branch point, and never when the PR touches specs/ - a spec change in an
+  # implementation PR is itself a section 2 step 5 violation the reviewer has to
+  # be sharp enough to catch. Anything outside those bounds stays on sol.
+  if [[ ${GSP_REVIEW_AUTOTIER:-0} == 1 && ${#REVIEW_OVERRIDE[@]} -eq 0 && $r -ge 2 ]]; then
+    at_files=$(gh pr view "$pr" --repo "$REPO" --json files -q '.files[].path' 2>/dev/null || true)
+    at_lines=$(gh pr view "$pr" --repo "$REPO" --json files \
+                 -q '[.files[] | .additions + .deletions] | add // 0' 2>/dev/null || echo 99999)
+    at_n=$(printf '%s\n' "$at_files" | grep -c . || true)
+    if grep -q '^specs/' <<<"$at_files"; then
+      note "autotier: PR touches specs/ - staying on the frontier reviewer"
+    elif (( at_lines <= ${GSP_AUTOTIER_LINES:-150} && at_n <= ${GSP_AUTOTIER_FILES:-8} )); then
+      note "autotier: round $r, $at_lines changed lines across $at_n files - reviewing on gpt-5.6-terra"
+      note "          (GSP_REVIEW_AUTOTIER=0 to keep every round on the frontier model)"
+      REVIEW_OVERRIDE=(--provider chatgpt_codex --model gpt-5.6-terra)
+    else
+      note "autotier: round $r but $at_lines lines across $at_n files - staying on the frontier reviewer"
+    fi
+  fi
+  out="$CACHE/pr$pr-round$r.md"
+  note "review round $r -> $out (recipe: ${GSP_REVIEW_RECIPE:-pr-review})"
+  raw="$CACHE/pr$pr-round$r.raw.log"
+  # The recipe now permits `delegate` for mechanical enumeration only, and
+  # forbids the network inside a subagent - which is what actually bit us: a
+  # local 8B subagent once burned twelve minutes retrying
+  # `gh api repos/ensans/prs/51` in a loop. Four turns is enough for an
+  # enumeration (call, correct once, answer) and still bounds a looping 8B.
+  # The evidence rule in the recipe is the quality guard; this is the cost one.
+  # Continuation contract (recipe v2): the round number, the head the previous
+  # posted round saw (so round >= 2 reviews the delta, not the whole PR) and
+  # the compact case file when one exists. Before 2026-09-22 none of these was
+  # passed, so every round re-read everything.
+  prev_sha=$(reviewed_head "$pr" 2>/dev/null || true)
+  case_file="$CACHE/pr$pr.case"; [[ -r $case_file ]] || case_file="none"
+  ( cd "$REVIEW" && GOOSE_SUBAGENT_MAX_TURNS=4 goose_run "${GSP_REVIEW_RECIPE:-pr-review}" "${REVIEW_OVERRIDE[@]}" \
+      --params pr="$pr" --params repo="$REPO" --params round="$r" \
+      --params previous_reviewed_sha="${prev_sha:-none}" --params case_file="$case_file" \
+      ${focus:+--params focus="$focus"} ) | tee "$raw" >&2
+  # The CLI interleaves every tool call with the answer. The report is the tail,
+  # starting at the last "## Verdict" heading; keep that and drop the trace.
+  tmp="$CACHE/pr$pr-round$r.partial"
+  awk '/^[[:space:]]*## Verdict/{n=NR} {l[NR]=$0} END{if(n) for(i=n;i<=NR;i++) print l[i]}' \
+    "$raw" | sed 's/^  //' > "$tmp"
+  # A run that died mid-flight (rate limit, no credit, upstream 500) still
+  # leaves output behind. Do not let an author act on it - and do NOT delete
+  # $out, which may hold a PREVIOUS round's good findings.
+  if ! grep -q '## Verdict' "$tmp"; then
+    rm -f "$tmp"; mv "$raw" "$CACHE/pr$pr-round$r.failed.log"
+    tail -n 6 "$CACHE/pr$pr-round$r.failed.log" >&2
+    keep=""; [[ -r $out ]] && keep=" (round $r's earlier findings at $out are untouched)"
+    die "the reviewer produced no verdict - it died mid-run. Trace: $CACHE/pr$pr-round$r.failed.log$keep
+     Nothing was handed on. Re-run the same command when the upstream recovers."
+  fi
+  mv "$tmp" "$out"
+  # The offline path reads this file, not GitHub, so it needs the same fact.
+  if rh=$(current_head "$pr") && [[ -n $rh ]]; then
+    printf '\n<!-- gsp:reviewed round=%s head=%s -->\n' "$r" "$rh" >> "$out"
+  fi
+  note "findings -> $out (full trace: $raw)"
+  if [[ ${GSP_NO_POST:-0} == 1 ]]; then
+    note "GSP_NO_POST=1 - not posting. Post later with: gsp post $pr $out"
+  else
+    if ! post_review "$pr" "$r" "$out"; then
+      cat "$out"
+      die "review completed but is not published; authoring must stop.
+     Findings preserved at $out. Replay only this PR: gsp outbox flush $pr
+     Then resume the workflow; do not re-run the completed review."
+    fi
+  fi
+  cat "$out"
+  ;;
+
+post)
+  [[ $# -ge 1 ]] || die "usage: gsp post <pr> [findings-file]"
+  pr=$1
+  # Not fatal here: answering an older round after an unrelated push is a real
+  # thing to want. But the anchors may have moved, so say so loudly.
+  [[ $# -ge 2 ]] || stale_review_guard "$pr" warn
+  ff=${2:-$(latest_findings "$1")}
+  [[ -r $ff ]] || die "cannot read '$ff'"
+  grep -q '## Verdict' "$ff" || die "'$ff' has no verdict - it is not a completed review"
+  r=$(basename "$ff" .md); r=${r##*round}
+  post_review "$pr" "$r" "$ff"
+  ;;
+
+findings)
+  [[ $# -ge 1 ]] || die "usage: gsp findings <pr>"
+  out=$(fetch_findings "$1")
+  [[ -n $out ]] || die "no gsp review posted on #$1 yet"
+  r=$(posted_round "$1"); f="$CACHE/pr$1-round${r:-0}.md"
+  printf '%s\n' "$out" > "$f"
+  note "round ${r:-?} pulled from GitHub -> $f"
+  cat "$f"
+  ;;
+
+checkout)
+  [[ $# -ge 1 ]] || die "usage: gsp checkout <pr>"
+  pr=$1; b=$(pr_branch "$pr")
+  if w=$(worktree_for_pr "$pr" 2>/dev/null); then
+    echo "$w"; note "already checked out"; exit 0
+  fi
+  git -C "$MAIN" fetch -q origin "+refs/heads/$b:refs/remotes/origin/$b" 2>/dev/null \
+    || git -C "$MAIN" fetch -q origin "pull/$pr/head"
+  dir="$WORKTREES/$(basename "$MAIN")-pr$pr"
+  [[ -e $dir ]] && die "$dir already exists"
+  if git -C "$MAIN" show-ref --verify -q "refs/heads/$b"; then
+    git -C "$MAIN" worktree add "$dir" "$b" >&2
+  else
+    git -C "$MAIN" worktree add -b "$b" "$dir" "origin/$b" >&2 \
+      || git -C "$MAIN" worktree add -b "$b" "$dir" FETCH_HEAD >&2
+  fi
+  echo "$dir"
+  ;;
+
+wfcheck)
+  [[ $# -ge 1 ]] || die "usage: gsp wfcheck <pr>"
+  body=$(gh pr view "$1" --repo "$REPO" --json body -q .body)
+  [[ -n $body ]] || die "PR #$1 has an empty body - that is itself a section 3.2 failure"
+  goose_run wfcheck --params pr="$1" --params body="$body"
+  ;;
+
+fix)
+  [[ $# -ge 1 ]] || die "usage: gsp fix <pr> [findings-file]"
+  pr=$1
+  if [[ -n ${2:-} ]]; then
+    ff=$2
+  else
+    # Pull the round from the PR, so a fixer on any machine picks up the review
+    # a reviewer posted on any other. Fall back to the local mirror if offline.
+    if body=$(fetch_findings "$pr") && [[ -n $body ]]; then
+      r=$(posted_round "$pr"); ff="$CACHE/pr$pr-round${r:-0}.md"
+      printf '%s\n' "$body" > "$ff"
+      note "round ${r:-?} pulled from $REPO#$pr"
+    else
+      ff=$(latest_findings "$pr")
+      note "no review posted on the PR - falling back to the local mirror $ff"
+    fi
+  fi
+  [[ -r $ff ]] || die "cannot read findings file '$ff'"
+  wt=$(worktree_for_pr "$pr" 2>/dev/null) \
+    || die "no worktree on this machine for #$pr - run: gsp checkout $pr"
+  r=$(basename "$ff" .md); r=${r##*round}
+  note "fixing round $r in $wt from $ff"
+  grep -q '## Verdict' "$ff" || die "'$ff' has no verdict - it is not a completed review"
+  # An obligations checklist from `gsp spec` (local, free) rides along if one is
+  # named, so the implementer starts from the spec's own requirements.
+  CL=(); if [[ -n ${GSP_CHECKLIST:-} ]]; then
+    [[ -r $GSP_CHECKLIST ]] || die "GSP_CHECKLIST not readable: $GSP_CHECKLIST"
+    CL=(--params checklist="$(cat "$GSP_CHECKLIST")"); note "checklist: $GSP_CHECKLIST"
+  fi
+  ( cd "$wt" && goose_run pr-fix "${FIX_OVERRIDE[@]}" "${CL[@]}" \
+      --params pr="$pr" --params round="$r" \
+      --params repo="$REPO" --params findings="$(cat "$ff")" )
+  ;;
+
+spec)
+  [[ $# -ge 1 ]] || die "usage: gsp spec <file> [section]   (local, free)"
+  sec=${2:-}
+  # We chdir to $MAIN for gh, so resolve a relative path against the directory
+  # the caller was actually standing in first.
+  for cand in "$1" "$ORIGPWD/$1" "$MAIN/$1"; do
+    [[ -r $cand ]] && { f=$cand; break; }
+  done
+  [[ -n ${f:-} ]] || die "cannot read spec '$1' (tried it as given, under $ORIGPWD, and under $MAIN)"
+  if [[ -n $sec ]]; then
+    text=$(spec_section "$f" "$sec")
+    [[ -n $text ]] || die "no section '$sec' in $f"
+    label="$(basename "$f") section $sec"
+  else
+    text=$(cat "$f"); label="$(basename "$f")"
+  fi
+  n=${#text}
+  if (( n > ${GSP_MAXCHARS:-40000} )); then
+    note "warning: ${n} chars truncated to ${GSP_MAXCHARS:-40000} - scan a narrower section"
+    text="${text:0:${GSP_MAXCHARS:-40000}}"
+  fi
+  goose_run specscan --params name="$label" --params content="$text"
+  ;;
+
+crosscheck)
+  [[ $# -ge 1 ]] || die "usage: gsp crosscheck <pr> [gate-label]   (local, free)"
+  body=$(gh pr view "$1" --repo "$REPO" --json body -q .body)
+  [[ -n $body ]] || die "PR #$1 has an empty body"
+  label=${2:-}
+  if [[ -n $label ]]; then
+    # A gate log is the source of truth for gate claims and NOTHING else. Hand
+    # the model the whole PR body against it and it reports, correctly but
+    # uselessly, that a build log contains no specification - and then draws
+    # alarming conclusions from the category error. So narrow the claims first.
+    [[ -r "$CACHE/gates-$label.log" ]] || die "no gate log labelled '$label' - run 'gsp gates' first"
+    # Prefer the body's own "## Gates" section; fall back to lines that state a
+    # command or a count. A loose keyword grep drags in prose that merely says
+    # "test" and the model reports it as a mismatch against a build log.
+    gsec=$(printf '%s\n' "$body" | awk '/^#+[ \t]*Gates/{g=1;print;next} g&&/^#+[ \t]/{exit} g{print}')
+    if [[ -n $gsec ]]; then body=$gsec
+    else body=$(printf '%s\n' "$body" | grep -nE 'pnpm |[0-9]+ (failed|passed|failures)' || true); fi
+    [[ -n $body ]] || die "PR #$1 body makes no gate or test claim - nothing to cross-check against the log"
+    truth=$(tail -c 30000 "$CACHE/gates-$label.log")
+    note "cross-checking only the gate/test claims in the body ($(printf '%s\n' "$body" | wc -l) line(s))"
+  else
+    if have_rtk && [[ ${GSP_NO_RTK:-0} != 1 ]]; then
+      truth=$(rtk gh pr diff "$1" --repo "$REPO" 2>/dev/null | head -c "${GSP_MAXCHARS:-40000}")
+      note "diff via rtk ($(printf '%s' "$truth" | wc -c) chars after filtering)"
+    else
+      truth=$(gh pr diff "$1" --repo "$REPO" | head -c "${GSP_MAXCHARS:-40000}")
+    fi
+  fi
+  goose_run crosscheck --params claims="$body" --params truth="$truth"
+  ;;
+
+integrate)
+  [[ $# -ge 1 ]] || die "usage: gsp integrate <pr>"
+  wt=$(worktree_for_pr "$1"); b=$(pr_branch "$1")
+  git -C "$MAIN" fetch -q origin dev
+  behind=$(git -C "$wt" rev-list --count HEAD..origin/dev)
+  ahead=$(git -C "$wt" rev-list --count origin/dev..HEAD)
+  printf 'branch:   %s\nworktree: %s\nahead of dev:  %s commit(s)\nbehind dev:    %s commit(s)\n' \
+    "$b" "$wt" "$ahead" "$behind"
+  dirty=$(git -C "$wt" status --porcelain | wc -l)
+  echo "uncommitted:   $dirty file(s)"
+  if (( behind == 0 )); then
+    echo "merge check:   up to date, nothing to merge"
+  elif git -C "$wt" merge-tree --write-tree origin/dev HEAD >/dev/null 2>&1; then
+    echo "merge check:   dev merges cleanly (ENS-WORKFLOW-001 section 5 permits dev -> branch)"
+    echo "               run: git -C $wt merge origin/dev"
+  else
+    echo "merge check:   CONFLICTS - dev does not merge cleanly"
+    git -C "$wt" merge-tree --write-tree --name-only origin/dev HEAD 2>&1 | sed 's/^/               /' | head -20
+  fi
+  ;;
+
+# ---------------------------------------------------------------------------
+# ENS-WORKFLOW-001 section 2, steps 1-4. `gsp review`/`gsp fix` were always the
+# back half of the sequence - implement, review, iterate, report ready. These
+# are the front half: decide where the unit enters, write the spec, and have
+# the spec round the whole sequence exists for.
+# ---------------------------------------------------------------------------
+
+define)
+  # Unattended run: a spent subscription must park and resume, not abort and
+  # leave a half-built PR behind. Swapping providers is still tried first;
+  # this is the budget for waiting out the last rung. Set GSP_WAIT_MAX=0 to
+  # keep the old fail-fast behaviour, or GSP_ON_LIMIT=wait to hold the
+  # original model rather than accept a demotion.
+  export GSP_WAIT_MAX=${GSP_WAIT_MAX:-1800}
+  # THE FIRST OF THE TWO COMMANDS. Problem text in; a reviewed spec PR out.
+  # It stops when the review round is clean, because MERGING IS YOURS (section
+  # 5) and the whole point of stopping here is that you read the document
+  # before it binds anything.
+  [[ $# -ge 1 ]] || die "usage: gsp define <problem text|@file|-> [max-rounds]
+
+  gsp define @notes.md
+  gsp define - < dictation.txt
+
+  Writes the specification, opens the PR, and runs review rounds until clean.
+  Then STOPS for you to merge by hand."
+  problem=$(read_arg "$1"); max=${2:-3}
+  [[ -n ${problem//[[:space:]]/} ]] || die "the problem statement is empty"
+  slug=$(first_line "$problem" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' \
+         | sed 's/^-*//;s/-*$//' | cut -c1-40)
+  br="spec/$slug"
+  LOG="$CACHE/define-$slug.log"; : > "$LOG"
+  say() { printf '%s\n' "$*" | tee -a "$LOG" >&2; }
+  halt() { say ""; say "=== HALTED: $* ==="; say "log: $LOG"; exit 2; }
+
+  say "=== gsp define ==="
+  say "input:  $(printf '%s' "$problem" | wc -w) words"
+  say "branch: $br   base: ${GSP_SPEC_BASE:-dev}   max rounds: $max"
+  say "log:    $LOG"
+
+  wt="$WORKTREES/$(basename "$MAIN")-${br//\//-}"
+  if [[ -d $wt ]]; then say "reusing worktree $wt"
+  else
+    git -C "$MAIN" fetch -q origin "${GSP_SPEC_BASE:-dev}"
+    say "worktree $wt on $br"
+    git -C "$MAIN" worktree add -b "$br" "$wt" "origin/${GSP_SPEC_BASE:-dev}" >>"$LOG" 2>&1 \
+      || halt "could not create the worktree"
+  fi
+
+  say ""; say "--- writing the specification (cloud) ---"
+  ( cd "$wt" && goose_run spec-write "${SPEC_WRITE_OVERRIDE[@]}" \
+      --params problem="$problem" --params branch="$br" \
+      --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) 2>&1 | tee -a "$LOG"
+  pr=$(gh pr list --repo "$REPO" --head "$br" --state open --json number -q '.[0].number' 2>/dev/null) || true
+  [[ -n ${pr:-} ]] || halt "$(no_open_pr "$br" "writer" "$wt")"
+  spec=$(gh pr view "$pr" --repo "$REPO" --json files -q '.files[].path' 2>/dev/null \
+         | grep '^specs/.*\.md$' | grep -v 'README' | head -1) || true
+  say "spec PR: #$pr${spec:+   document: $spec}"
+
+  say ""; say "--- review rounds (up to $max) ---"
+  for i in $(seq 1 "$max"); do
+    say ""; say "--- round $i/$max on #$pr ---"
+    "$0" specreview "$pr" 2>&1 | tee -a "$LOG" || halt "the spec reviewer failed"
+    ff=$(latest_findings "$pr") || halt "the reviewer produced no findings file"
+    stop_if_repeats "$ff" "$pr" "$i" && break
+    if grep -qE 'DECIDE' "$ff"; then decide_packet "$pr" "$ff"; break; fi
+    if grep -qE '^[[:space:]]*READY' "$ff"; then
+      say ""
+      say "=================================================================="
+      say " Spec PR #$pr is clean after $i round(s)."
+      say "${spec:+ Document: $spec}"
+      say ""
+      say " OVER TO YOU: read it, then merge it yourself. Nothing here merges"
+      say " (ENS-WORKFLOW-001 section 5), and this is a spec-only unit, so it"
+      say " leaves at step 3 - there is no implementation phase to follow."
+      say ""
+      say " Once it is merged:   gsp build ${spec:-<the spec>}"
+      say "=================================================================="
+      say "log: $LOG"
+      exit 0
+    fi
+    (( i == max )) && halt "not clean after $max rounds. Read $CACHE/pr$pr-round*.md, then either raise the cap or fix it yourself."
+    say "--- addressing findings ---"
+    before=$(head_of "$br")
+    ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+        --params spec="${spec:-specs/}" --params change="$problem" --params branch="$br" \
+        --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" \
+        --params pr="$pr" --params findings="$(cat "$ff")" ) 2>&1 | tee -a "$LOG"
+    after=$(head_of "$br")
+    if [[ -n $before && $before == "$after" ]]; then
+      say ""
+      say "The author pushed nothing - $br is still at ${before:0:8}."
+      say "Reviewing an unchanged PR would spend a full cloud round to"
+      say "rediscover the findings it already has, so this stops here."
+      halt "the spec author made no commit. Usually it ran out of tier (session
+     limit, credits) or hit an upstream error - look just above for the reason.
+     The round-$i findings are on the PR and at $ff.
+     Resume with:  gsp specreview $pr    (after fixing the tier), or address
+     them by hand and re-run. Do NOT re-run 'gsp define' - it would open a
+     second PR for the same document."
+    fi
+  done
+  ;;
+
+build-pr)
+  # Unattended run: a spent subscription must park and resume, not abort and
+  # leave a half-built PR behind. Swapping providers is still tried first;
+  # this is the budget for waiting out the last rung. Set GSP_WAIT_MAX=0 to
+  # keep the old fail-fast behaviour, or GSP_ON_LIMIT=wait to hold the
+  # original model rather than accept a demotion.
+  export GSP_WAIT_MAX=${GSP_WAIT_MAX:-1800}
+  # Start from an immutable GitHub event, not from whichever copy of a spec is
+  # visible in the caller's checkout. The source PR is provenance for the new
+  # implementation PR; it is never reopened or modified.
+  [[ $# -ge 1 ]] || die "usage: gsp build-pr <merged-spec-pr> [\"focus\"] [max-rounds]"
+  source_pr=$1; focus=${2:-}; max=${3:-3}; base=${GSP_SPEC_BASE:-dev}
+  [[ $source_pr =~ ^[0-9]+$ ]] || die "build-pr expects a numeric PR number (got: $source_pr)"
+  note "reading merged specification PR #$source_pr"
+  meta=$(gh pr view "$source_pr" --repo "$REPO" \
+    --json state,baseRefName,url,mergedAt,mergeCommit \
+    -q '[.state, (.mergedAt // ""), (.mergeCommit.oid // ""), .url, .baseRefName] | @tsv') \
+    || die "no such PR in $REPO: #$source_pr"
+  IFS=$'\t' read -r state merged_at merge_sha source_url source_base <<<"$meta"
+  [[ $state == MERGED && -n $merged_at && -n $merge_sha ]] \
+    || die "PR #$source_pr is $state, not merged. build-pr only consumes an immutable merged specification PR."
+  [[ $source_base == "$base" ]] \
+    || die "PR #$source_pr merged into '$source_base', but this run builds from '$base' (set GSP_SPEC_BASE=$source_base if intentional)."
+  mapfile -t source_specs < <(gh pr view "$source_pr" --repo "$REPO" --json files -q '.files[].path' \
+    | grep '^specs/.*\.md$' | grep -v '^specs/README\.md$' || true)
+  (( ${#source_specs[@]} == 1 )) \
+    || die "PR #$source_pr must change exactly one governing specs/*.md document (excluding specs/README.md); found ${#source_specs[@]}."
+  rel=${source_specs[0]}
+  note "fetching origin/$base and verifying merge ${merge_sha:0:12}"
+  git -C "$MAIN" fetch origin "$base" >&2
+  git -C "$MAIN" merge-base --is-ancestor "$merge_sha" "origin/$base" \
+    || die "PR #$source_pr says it merged, but merge commit $merge_sha is not contained in origin/$base."
+  git -C "$MAIN" cat-file -e "origin/$base:$rel" 2>/dev/null \
+    || die "$rel from PR #$source_pr is not present on origin/$base."
+  export GSP_SOURCE_SPEC_PR="$source_pr"
+  export GSP_SOURCE_SPEC_PR_URL="$source_url"
+  export GSP_SOURCE_SPEC_MERGE_SHA="$merge_sha"
+  export GSP_SOURCE_SPEC_MERGED_AT="$merged_at"
+  exec "$0" build "$rel" "$focus" "$max"
+  ;;
+
+build)
+  # Unattended run: a spent subscription must park and resume, not abort and
+  # leave a half-built PR behind. Swapping providers is still tried first;
+  # this is the budget for waiting out the last rung. Set GSP_WAIT_MAX=0 to
+  # keep the old fail-fast behaviour, or GSP_ON_LIMIT=wait to hold the
+  # original model rather than accept a demotion.
+  export GSP_WAIT_MAX=${GSP_WAIT_MAX:-1800}
+  # THE SECOND OF THE TWO COMMANDS. Takes a merged specification by name and
+  # implements it: first push, then review -> fix until the reviewer says
+  # READY. Stops there. Merging the implementation is yours too.
+  [[ $# -ge 1 ]] || die "usage: gsp build [continue] <spec name|id|path> [\"focus\"] [max-rounds]
+
+  gsp build GOWN_FABRIC_PANEL
+  gsp build ENS-FABRIC-001
+  gsp build specs/GOWN_FABRIC_PANEL_SPECIFICATION.md
+
+  A normal build starts a new clean branch from freshly fetched origin/dev.
+  'gsp build continue <spec>' preserves and resumes an existing feature worktree."
+  mode=fresh
+  if [[ $1 == continue ]]; then mode=continue; shift; fi
+  [[ $# -ge 1 ]] || die "usage: gsp build $([[ $mode == continue ]] && echo continue )<spec> [\"focus\"] [max-rounds]"
+  want=$1; focus=${2:-}; max=${3:-3}; base=${GSP_SPEC_BASE:-dev}
+
+  # Resolve the specification from the fetched integration snapshot. The
+  # caller's checkout and current branch are deliberately not consulted.
+  note "fetching origin/$base before resolving the specification"
+  git -C "$MAIN" fetch origin "$base" >&2
+  rel=$(find_spec_in_ref "$want" "origin/$base") || exit 1
+  id=$(git -C "$MAIN" show "origin/$base:$rel" \
+       | sed -n -E 's/^\*\*(Specification|Document) ID:\*\*[[:space:]]*//p' | head -1) || true
+  slug=$(basename "${rel%.md}" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' \
+         | sed 's/^-*//;s/-*$//;s/-specification$//' | cut -c1-40)
+  source_pr=${GSP_SOURCE_SPEC_PR:-}
+  source_url=${GSP_SOURCE_SPEC_PR_URL:-}
+  source_merge_sha=${GSP_SOURCE_SPEC_MERGE_SHA:-}
+  source_merged_at=${GSP_SOURCE_SPEC_MERGED_AT:-}
+  [[ -z $source_pr ]] || slug="${slug}-pr${source_pr}"
+  br="feat/$slug"
+  LOG="$CACHE/build-$slug.log"; [[ $mode == fresh ]] && : > "$LOG" || touch "$LOG"
+  say() { printf '%s\n' "$*" | tee -a "$LOG" >&2; }
+  halt() { say ""; say "=== HALTED: $* ==="; say "log: $LOG"; exit 2; }
+
+  say "=== gsp build ==="
+  say "mode:   $mode"
+  say "spec:   $rel${id:+   ($id)} (resolved from origin/$base)"
+  if [[ -n $source_pr ]]; then
+    say "source: #$source_pr $source_url"
+    say "merge:  ${source_merge_sha:0:12} at $source_merged_at"
+  fi
+  say "branch: $br   base: origin/$base   max rounds: $max"
+  say "log:    $LOG"
+
+  # The document must actually be on the integration branch. Building against a
+  # spec that is still sitting in an unmerged PR is how the code and the
+  # requirement drift apart before either has landed.
+  say "merged:  yes, on origin/$base at $(git -C "$MAIN" rev-parse --short "origin/$base")"
+
+  say ""; say "--- step 5: implement (first push) ---"
+  wt=$(git -C "$MAIN" worktree list --porcelain \
+          | awk -v want="refs/heads/$br" '/^worktree /{p=$2} /^branch /{if($2==want) print p}' | head -1) \
+    || true
+  [[ -n $wt ]] && wt=$(fixpath "$wt")
+  target="$WORKTREES/$(basename "$MAIN")-${br//\//-}"
+  if [[ $mode == fresh ]]; then
+    [[ -z $wt ]] || halt "$br already has a worktree at $wt.
+     Preserve and resume it with: gsp build continue $want"
+    if git -C "$MAIN" show-ref --verify --quiet "refs/heads/$br" \
+       || git -C "$MAIN" ls-remote --exit-code --heads origin "$br" >/dev/null 2>&1; then
+      halt "$br already exists. A fresh build will not erase prior progress.
+     Resume it with: gsp build continue $want"
+    fi
+    [[ ! -e $target ]] || halt "$target already exists but is not the expected worktree"
+    wt=$target
+    say "creating clean worktree $wt from origin/$base"
+    git -C "$MAIN" worktree add -b "$br" "$wt" "origin/$base" >>"$LOG" 2>&1 \
+      || halt "could not create clean worktree from origin/$base"
+  else
+    if [[ -z $wt ]]; then
+      [[ ! -e $target ]] || halt "$target exists but is not a registered worktree"
+      wt=$target
+      if git -C "$MAIN" show-ref --verify --quiet "refs/heads/$br"; then
+        git -C "$MAIN" worktree add "$wt" "$br" >>"$LOG" 2>&1 || halt "could not restore worktree for $br"
+      elif git -C "$MAIN" ls-remote --exit-code --heads origin "$br" >/dev/null 2>&1; then
+        git -C "$MAIN" fetch origin "$br" >&2
+        git -C "$MAIN" worktree add -b "$br" "$wt" "origin/$br" >>"$LOG" 2>&1 || halt "could not restore origin/$br"
+      else
+        halt "no existing $br implementation was found; start with: gsp build $want"
+      fi
+    fi
+    say "continuing existing worktree $wt without cleaning it"
+    say "progress vs origin/$base: $(git -C "$wt" rev-list --count "origin/$base..HEAD") commit(s)"
+    if [[ -n $(git -C "$wt" status --porcelain) ]]; then
+      say "uncommitted progress:"
+      git -C "$wt" status --short
+    else
+      say "uncommitted progress: none"
+    fi
+    # A resumed branch already contained in origin/<base> has nothing left to
+    # build: it went in through a PR that has since merged. Handing it to the
+    # implementer spends a whole cloud session to be told so, and the open-only
+    # PR lookup below then reads the empty result as an implementer failure.
+    # That is exactly what happened to feat/google-reviews on 2026-09-02.
+    # The merged-PR half matters: a worktree created by a run that died before
+    # the implementer pushed is ALSO clean, zero-ahead and an ancestor of the
+    # base, and that one has everything left to build. Only a branch whose PR
+    # actually merged is spent. When gh cannot answer, prev is empty and this
+    # falls through to the implementer exactly as it did before.
+    prev=$(closed_pr "$br")
+    if [[ $prev == *" MERGED" ]] \
+       && [[ -z $(git -C "$wt" status --porcelain) ]] \
+       && (( $(git -C "$wt" rev-list --count "origin/$base..HEAD") == 0 )) \
+       && integrated "$wt" "$base"; then
+      say ""
+      say "=================================================================="
+      say " NOTHING TO BUILD - $br is already contained in origin/$base"
+      say " at $(git -C "$MAIN" rev-parse --short "origin/$base"), through $prev."
+      say " No commits ahead of the base, no uncommitted work: this has shipped."
+      say ""
+      say " The implementer was NOT run and nothing was pushed."
+      say " A further unit of $rel needs its own branch, not this spent one:"
+      say " delete $br and its worktree, then start it with a fresh 'gsp build'."
+      say "=================================================================="
+      say "log: $LOG"
+      exit 0
+    fi
+  fi
+  f="$wt/$rel"
+  [[ -r $f ]] || halt "$rel is missing from $br; the worktree is not based on the merged specification"
+  st=$(status_line "$f"); say "status: $(printf '%s' "$st" | head -1 | cut -c1-100)"
+  CL=(); if cl=$("$0" spec "$f" 2>/dev/null) && [[ -n $cl ]]; then
+    printf '%s\n' "$cl" > "$CACHE/checklist-$slug.md"; CL=(--params checklist="$cl")
+    say "obligations checklist -> $CACHE/checklist-$slug.md (free)"
+  fi
+  pr=$(gh pr list --repo "$REPO" --head "$br" --state open --json number -q '.[0].number' 2>/dev/null) || true
+  io="$CACHE/build-$slug-impl.log"
+  ran_impl=0
+  if [[ $mode == continue && -n ${pr:-} ]]; then
+    say "existing implementation PR: #$pr; implementation push already exists, continuing at review"
+  else
+    ran_impl=1
+    provenance=""
+    [[ -z $source_pr ]] || provenance=" This implementation is the follow-up to merged specification PR #$source_pr ($source_url), merge $source_merge_sha. Link that PR explicitly in the implementation PR body."
+    ( cd "$wt" && goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
+        --params unit="Implement ${id:-$rel}.${focus:+ Focus: $focus}$provenance" \
+        --params spec="$rel" --params entry="step 5 - the specification is merged and agreed" \
+        --params source_spec_pr="${source_pr:-none}" \
+        --params source_spec_pr_url="${source_url:-none}" \
+        --params source_spec_merge_sha="${source_merge_sha:-none}" \
+        --params branch="$br" --params base="$base" --params repo="$REPO" ) \
+      2>&1 | tee "$io" | tee -a "$LOG"
+  fi
+  if (( ran_impl )) && grep -q '^RETURN-TO-STEP-1:' "$io"; then
+    say ""; say "$(grep -m1 '^RETURN-TO-STEP-1:' "$io")"
+    halt "the implementer found the specification silent or wrong (FR-008).
+     That is a spec change, not a coding problem: run 'gsp define' again with
+     what is missing, or amend it with 'gsp specpr'."
+  fi
+  pr=$(gh pr list --repo "$REPO" --head "$br" --state open --json number -q '.[0].number' 2>/dev/null) || true
+  [[ -n ${pr:-} ]] || halt "$(no_open_pr "$br" "implementer" "$wt")"
+  say "implementation PR: #$pr"
+  if [[ -n $source_pr ]]; then
+    receipt="$CACHE/build-pr${source_pr}.receipt"
+    {
+      printf 'source_pr=%s\nsource_url=%s\nsource_merge_sha=%s\nspec=%s\n' \
+        "$source_pr" "$source_url" "$source_merge_sha" "$rel"
+      printf 'implementation_pr=%s\nimplementation_branch=%s\nstatus=reviewing\n' "$pr" "$br"
+      # Where a roadmap is split across many spec PRs, the section each chain
+      # implements is the one fact no other file records. 'gsp receipts link'
+      # can add it afterwards; these two record it at the moment it is true.
+      [[ -n ${GSP_ROADMAP_PR:-} ]] && printf 'roadmap_pr=%s\n' "$GSP_ROADMAP_PR"
+      [[ -n ${GSP_ROADMAP_SECTION:-} ]] && printf 'roadmap_section=%s\n' "$GSP_ROADMAP_SECTION"
+      :
+    } > "$receipt"
+    say "receipt: $receipt"
+  fi
+
+  say ""; say "--- steps 6: review -> fix, up to $max rounds ---"
+  for i in $(seq 1 "$max"); do
+    say ""; say "--- round $i/$max on #$pr ---"
+    "$0" review "$pr" 2>&1 | tee -a "$LOG" || halt "the reviewer failed"
+    ff=$(latest_findings "$pr") || halt "the reviewer produced no findings file"
+    stop_if_repeats "$ff" "$pr" "$i" && break
+    if grep -qE 'DECIDE' "$ff"; then decide_packet "$pr" "$ff"; break; fi
+    if grep -qE '^[[:space:]]*READY' "$ff"; then
+      say ""; say "--- step 7: the section 3.3 conditions ---"
+      "$0" ready "$pr" 2>&1 | tee -a "$LOG" || true
+      say ""
+      say "=================================================================="
+      say " PR #$pr is READY after $i round(s), on $br."
+      if [[ -n $source_pr ]]; then
+        sed -i 's/^status=.*/status=READY/' "$receipt"
+        say " Linked specification PR: #$source_pr ($source_url)"
+        say " Receipt: $receipt"
+      fi
+      say " Nothing was merged. Merge sequencing is yours (section 5)."
+      say "=================================================================="
+      say "log: $LOG"
+      exit 0
+    fi
+    (( i == max )) && { say ""; say "hit the $max-round cap without READY. Read $CACHE/pr$pr-round*.md."; break; }
+    fo="$CACHE/build-$slug-fix$i.log"
+    before=$(head_of "$br")
+    "$0" fix "$pr" "$ff" 2>&1 | tee "$fo" | tee -a "$LOG"
+    after=$(head_of "$br")
+    if [[ -n $before && $before == "$after" ]]; then
+      say ""
+      say "The fixer pushed nothing - $br is still at ${before:0:8}."
+      halt "the fixer made no commit. Usually it ran out of tier (session limit,
+     credits) or hit an upstream error - look just above for the reason.
+     The round-$i findings are on the PR and at $ff.
+     Resume with:  gsp fix $pr    then  gsp review $pr"
+    fi
+    if grep -q '^RETURN-TO-STEP-1:' "$fo"; then
+      say ""; say "$(grep -m1 '^RETURN-TO-STEP-1:' "$fo")"
+      halt "the fixer found the specification silent or wrong (FR-008) - that is a spec change, not a coding problem."
+    fi
+  done
+  ;;
+
+intake)
+  # Break a dictated narrative into asks, decisions, asserted facts and gaps.
+  # Free, and it is the cheapest possible checkpoint: read it before spending
+  # cloud tokens on research and drafting.
+  [[ $# -ge 1 ]] || die "usage: gsp intake <text|@file|->  [subject]   (local, free)
+
+  gsp intake @notes.md
+  gsp intake - < dictation.txt
+  pbpaste | gsp intake -"
+  nar=$(read_arg "$1"); subj=${2:-$(first_line "$nar")}
+  [[ -n ${nar//[[:space:]]/} ]] || die "the narrative is empty"
+  note "narrative: $(printf '%s' "$nar" | wc -w) words"
+  goose_run intake "${INTAKE_OVERRIDE[@]}" --params narrative="$nar" --params subject="$subj"
+  ;;
+
+research)
+  # The evidence base for a NEW specification. Heavy tier, read-only, writes
+  # one brief. Run it before drafting anything - a requirement invented before
+  # the evidence is gathered is what the spec round then spends rounds undoing.
+  [[ $# -ge 1 ]] || die "usage: gsp research <subject|@file|-> [scope]   (cloud)"
+  # Read the input ONCE: `-` is stdin, and reading it twice returns empty the
+  # second time. A bare `&&` assignment would also trip `set -e` when false.
+  nar=$(read_arg "$1"); scp=${2:-.}
+  [[ -n ${nar//[[:space:]]/} ]] || die "the subject is empty"
+  subj=$(first_line "$nar")
+  # A one-line subject is not a narrative; only pass one through when it is.
+  if [[ $nar == "$subj" ]]; then nar=""; fi
+  slug=$(printf '%s' "$subj" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' \
+         | sed 's/^-*//;s/-*$//' | cut -c1-40)
+  out="$CACHE/brief-$slug.md"
+  note "research -> $out"
+  ( cd "${GSP_RESEARCH_DIR:-$MAIN}" && goose_run spec-research "${SPEC_RESEARCH_OVERRIDE[@]}" \
+      --params subject="$subj" --params narrative="$nar" \
+      --params scope="$scp" --params outfile="$out" )
+  [[ -s $out ]] || die "the researcher wrote no brief to $out - nothing to draft from"
+  note "brief -> $out ($(wc -l < "$out") lines)"
+  ;;
+
+verify)
+  # As-built cross-check: the document's factual claims against the code.
+  # ENS-BOOKING-002 §0.6 is the precedent - thirteen conflicts, three of which
+  # changed what would have been built.
+  [[ $# -ge 1 ]] || die "usage: gsp verify <spec-file> [sections]   (cloud, read-only)"
+  f=$(resolve_spec "$1"); rel=${f#"$MAIN"/}; rel=${rel#"$ORIGPWD"/}
+  sec=${2:-"the current-state, as-built and evidence sections"}
+  out="$CACHE/verify-$(basename "${f%.md}").md"
+  root=$(git -C "$(dirname "$f")" rev-parse --show-toplevel 2>/dev/null) || root=$MAIN
+  rel=${f#"$root"/}
+  ( cd "$root" && GOOSE_SUBAGENT_MAX_TURNS=4 goose_run spec-verify "${SPEC_VERIFY_OVERRIDE[@]}" \
+      --params spec="$rel" --params sections="$sec" --params outfile="$out" )
+  [[ -s $out ]] && note "report -> $out"
+  ;;
+
+specnew)
+  # A NEW specification, end to end: research -> draft -> as-built cross-check
+  # -> spec PR -> review rounds. It STOPS AT STEP 3, because a spec-only unit
+  # leaves there (§2.1) and steps 4-6 are vacuous for it.
+  [[ $# -ge 3 ]] || die "usage: gsp specnew <ID> <path> \"<subject>\" [max-rounds]   (cloud)
+
+  e.g. gsp specnew ENS-FABRIC-001 specs/GOWN_FABRIC_PANEL_SPECIFICATION.md \\
+         \"a fabric-composition panel on the gown PDP\"
+
+  Runs the whole authoring workflow and stops when the spec round is clear.
+  There is no implementation: this unit leaves at step 3 (section 2.1)."
+  id=$1; path=$2; narrative=$(read_arg "$3"); max=${4:-3}
+  [[ -n ${narrative//[[:space:]]/} ]] || die "the subject/narrative is empty"
+  subj=$(first_line "$narrative")
+  [[ $path == specs/* ]] || die "a specification belongs under specs/ - got '$path'"
+  # The document may exist on the integration branch, in the caller's worktree,
+  # or on origin without being checked out here. Check all three - creating a
+  # second copy of a live specification is not recoverable by review.
+  for w in "$MAIN" "$ORIGPWD"; do
+    [[ -e "$w/$path" ]] && die "$path already exists at $w/$path.
+     Amending an existing document is 'gsp specpr', not 'gsp specnew'."
+  done
+  if git -C "$MAIN" cat-file -e "origin/${GSP_SPEC_BASE:-dev}:$path" 2>/dev/null; then
+    die "$path already exists on origin/${GSP_SPEC_BASE:-dev}.
+     Amending an existing document is 'gsp specpr', not 'gsp specnew'."
+  fi
+  slug=$(printf '%s' "$id" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-*//;s/-*$//')
+  br="spec/$slug"
+  LOG="$CACHE/specnew-$slug.log"; : > "$LOG"
+  say() { printf '%s\n' "$*" | tee -a "$LOG" >&2; }
+  halt() { say ""; say "=== HALTED: $* ==="; say "log: $LOG"; exit 2; }
+  title=$(basename "${path%.md}" | tr '_' ' ' | tr '[:upper:]' '[:lower:]' \
+          | sed 's/\b\(.\)/\u\1/g')
+
+  say "=== gsp specnew ==="
+  say "id:      $id"
+  say "path:    $path"
+  say "title:   $title"
+  say "subject: $subj"
+  say "input:   $(printf '%s' "$narrative" | wc -w) words"
+  say "branch:  $br   base: ${GSP_SPEC_BASE:-dev}   max rounds: $max"
+  say "log:     $LOG"
+
+  # ---- intake --------------------------------------------------------------
+  # Free, and it runs before anything expensive so a dictated ask that went
+  # missing is caught while the fix is still "say it again".
+  intake="$CACHE/intake-$slug.md"
+  say ""; say "--- intake: breaking the narrative down (local, free) ---"
+  if ! goose_run intake "${INTAKE_OVERRIDE[@]}" \
+        --params narrative="$narrative" --params subject="$subj" > "$intake" 2>>"$LOG"; then
+    halt "the intake failed - see $LOG"
+  fi
+  cat "$intake" | tee -a "$LOG"
+  grep -qiE '^#+[[:space:]]*Asks' "$intake" \
+    || halt "the intake produced no ask list - nothing reliable to draft from. Read $intake."
+  say ""
+  say "Read the intake above before this spends cloud tokens. An ask that is"
+  say "missing here will be missing from the specification."
+  if [[ ${GSP_INTAKE_PAUSE:-0} == 1 ]]; then
+    say "GSP_INTAKE_PAUSE=1 - stopping after intake. Re-run without it to continue."
+    exit 0
+  fi
+  # Both downstream agents get the requester's own words AND the breakdown.
+  intent=$(printf 'The requester said, verbatim:\n---\n%s\n---\n\nIntake breakdown:\n%s\n' \
+           "$narrative" "$(cat "$intake")")
+
+  # ---- research ------------------------------------------------------------
+  say ""; say "--- evidence base (cloud, read-only) ---"
+  rslug=$(printf '%s' "$subj" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' \
+          | sed 's/^-*//;s/-*$//' | cut -c1-40)
+  brief="$CACHE/brief-$rslug.md"
+  if [[ -s $brief && ${GSP_REUSE_BRIEF:-1} == 1 ]]; then
+    say "reusing existing brief $brief ($(wc -l < "$brief") lines) - GSP_REUSE_BRIEF=0 to re-research"
+  else
+    ( cd "${GSP_RESEARCH_DIR:-$MAIN}" && goose_run spec-research "${SPEC_RESEARCH_OVERRIDE[@]}" \
+        --params subject="$subj" --params narrative="$intent" \
+        --params scope="${GSP_RESEARCH_SCOPE:-.}" --params outfile="$brief" ) 2>&1 | tee -a "$LOG"
+  fi
+  [[ -s $brief ]] || halt "no research brief at $brief - nothing to draft from"
+
+  # ---- draft + PR ----------------------------------------------------------
+  say ""; say "--- steps 1-2: draft the document and open the spec-only PR ---"
+  wt="$WORKTREES/$(basename "$MAIN")-${br//\//-}"
+  if [[ -d $wt ]]; then say "reusing worktree $wt"
+  else
+    git -C "$MAIN" fetch -q origin "${GSP_SPEC_BASE:-dev}"
+    say "creating worktree $wt on $br"
+    git -C "$MAIN" worktree add -b "$br" "$wt" "origin/${GSP_SPEC_BASE:-dev}" >>"$LOG" 2>&1 \
+      || halt "could not create the worktree"
+  fi
+  ( cd "$wt" && goose_run spec-draft "${SPEC_DRAFT_OVERRIDE[@]}" \
+      --params title="$title" --params id="$id" --params path="$path" \
+      --params brief="$(cat "$brief")" --params narrative="$intent" --params branch="$br" \
+      --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) 2>&1 | tee -a "$LOG"
+  [[ -s "$wt/$path" ]] || halt "the drafter wrote no document at $path"
+  pr=$(gh pr list --repo "$REPO" --head "$br" --state open --json number -q '.[0].number' 2>/dev/null) || true
+  [[ -n ${pr:-} ]] || halt "$(no_open_pr "$br" "drafter" "$wt")"
+  say "spec PR: #$pr   document: $(wc -l < "$wt/$path") lines"
+
+  # ---- as-built cross-check ------------------------------------------------
+  say ""; say "--- cross-check: the draft's factual claims vs the code ---"
+  ( cd "$wt" && GOOSE_SUBAGENT_MAX_TURNS=4 goose_run spec-verify "${SPEC_VERIFY_OVERRIDE[@]}" \
+      --params spec="$path" --params outfile="$CACHE/verify-$slug.md" ) 2>&1 | tee -a "$LOG"
+  if [[ -s "$CACHE/verify-$slug.md" ]] && ! grep -qE '^[[:space:]]*CLEAN' "$CACHE/verify-$slug.md"; then
+    say ""
+    say "The cross-check found drift. It is reported, NOT repaired - repairing it"
+    say "is the author's round, and a cross-checker that edits has destroyed the"
+    say "independence that made it worth running. It rides into the review round"
+    say "below as findings."
+  fi
+
+  # ---- step 3: the spec round ---------------------------------------------
+  for i in $(seq 1 "$max"); do
+    say ""; say "--- step 3: spec review, round $i/$max (PR #$pr) ---"
+    "$0" specreview "$pr" 2>&1 | tee -a "$LOG" || halt "the spec reviewer failed"
+    ff=$(latest_findings "$pr") || halt "the spec reviewer produced no findings file"
+    stop_if_repeats "$ff" "$pr" "$i" && break
+    if grep -qE 'DECIDE' "$ff"; then decide_packet "$pr" "$ff"; break; fi
+    if grep -qE '^[[:space:]]*READY' "$ff"; then
+      say ""
+      say "=== done. Spec PR #$pr, round clear on round $i. ==="
+      say "This is a spec-only unit: it LEAVES AT STEP 3 (section 2.1). Steps 4-6"
+      say "are vacuous for it and are deliberately not performed."
+      say "Implementation is a separate unit - route it with 'gsp route $path \"…\"'"
+      say "once ${id}-ADOPT is closed in specs/README.md section 8."
+      say "Nothing was merged (section 5). log: $LOG"
+      exit 0
+    fi
+    (( i == max )) && halt "the spec round did not clear in $max rounds. Read $CACHE/pr$pr-round*.md and decide."
+    say "--- back to step 1: addressing findings ---"
+    xt=""; [[ -s "$CACHE/verify-$slug.md" ]] && xt=$(printf '\n\nAs-built cross-check report:\n%s' "$(cat "$CACHE/verify-$slug.md")")
+    ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+        --params spec="$path" --params change="$subj" --params branch="$br" \
+        --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" \
+        --params pr="$pr" --params findings="$(cat "$ff")$xt" ) 2>&1 | tee -a "$LOG"
+    say "(the requester's narrative stays in $intake for the next round)"
+  done
+  ;;
+
+impl)
+  # Step 5 from a cold start, on its own. `gsp feature` calls this; use it
+  # directly when you have already routed the unit yourself.
+  [[ $# -ge 3 ]] || die "usage: gsp impl <spec-file> \"<what to build>\" <branch> [entry-point]   (cloud)"
+  spec=$1; unit=$2; br=$3; entry=${4:-"step 5 (section 4.1) - asserted by the caller, not routed"}
+  f=$(resolve_spec "$spec"); rel=${f#"$MAIN"/}; rel=${rel#"$ORIGPWD"/}
+  if wt=$(git -C "$MAIN" worktree list --porcelain \
+          | awk -v want="refs/heads/$br" '/^worktree /{p=$2} /^branch /{if($2==want) print p}' | head -1) \
+     && [[ -n $wt ]]; then
+    wt=$(fixpath "$wt"); note "reusing worktree $wt (on $br)"
+  else
+    wt="$WORKTREES/$(basename "$MAIN")-${br//\//-}"
+    [[ -e $wt ]] && die "$wt already exists but is not a worktree on '$br'"
+    git -C "$MAIN" fetch -q origin "${GSP_SPEC_BASE:-dev}"
+    note "creating worktree $wt on new branch $br from origin/${GSP_SPEC_BASE:-dev}"
+    git -C "$MAIN" worktree add -b "$br" "$wt" "origin/${GSP_SPEC_BASE:-dev}" >&2
+  fi
+  CL=(); if [[ -n ${GSP_CHECKLIST:-} ]]; then
+    [[ -r $GSP_CHECKLIST ]] || die "GSP_CHECKLIST not readable: $GSP_CHECKLIST"
+    CL=(--params checklist="$(cat "$GSP_CHECKLIST")"); note "checklist: $GSP_CHECKLIST"
+  fi
+  ( cd "$wt" && goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
+      --params unit="$unit" --params spec="$rel" --params entry="$entry" \
+      --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" )
+  ;;
+
+feature)
+  # Unattended run: a spent subscription must park and resume, not abort and
+  # leave a half-built PR behind. Swapping providers is still tried first;
+  # this is the budget for waiting out the last rung. Set GSP_WAIT_MAX=0 to
+  # keep the old fail-fast behaviour, or GSP_ON_LIMIT=wait to hold the
+  # original model rather than accept a demotion.
+  export GSP_WAIT_MAX=${GSP_WAIT_MAX:-1800}
+  # Fire-and-forget: route -> [spec round] -> implement -> review round -> ready.
+  # It stops at READY. It never merges (section 5), and it halts rather than
+  # guessing at the four places ENS-WORKFLOW-001 says the call is not an
+  # agent's: a unit that is not agreed (FR-009), a wrong document, a mid-flight
+  # discovery that the spec is silent (FR-008), and the merge itself.
+  [[ $# -ge 2 ]] || die "usage: gsp feature <spec-file> \"<what to build>\" [branch] [max-rounds]
+
+  Drives ENS-WORKFLOW-001 section 2 end to end and stops at ready-to-merge.
+  Routes the unit, runs the spec round if one is needed, implements, runs the
+  review round to READY, then checks the section 3.3 conditions.
+
+  The router runs on the CLOUD tier here, not the local one: acting unattended
+  on a section 0.3 judgement an 8B model gets wrong is the failure this command
+  would otherwise industrialise. GSP_FEATURE_LOCAL_ROUTE=1 to override."
+  spec=$1; unit=$(read_arg "$2")
+  [[ -n ${unit//[[:space:]]/} ]] || die "the unit description is empty"
+  slug=$(printf '%s' "$(first_line "$unit")" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' \
+         | sed 's/^-*//;s/-*$//' | cut -c1-40)
+  br=${3:-feat/$slug}; max=${4:-3}
+  f=$(resolve_spec "$spec")
+  rel=${f#"$MAIN"/}; rel=${rel#"$ORIGPWD"/}
+  LOG="$CACHE/feature-$slug.log"
+  : > "$LOG"
+  say() { printf '%s\n' "$*" | tee -a "$LOG" >&2; }
+  halt() { say ""; say "=== HALTED: $* ==="; say "log: $LOG"; exit 2; }
+
+  say "=== gsp feature ==="
+  say "unit:   $unit"
+  say "spec:   $rel"
+  say "branch: $br   base: ${GSP_SPEC_BASE:-dev}   max rounds: $max"
+  say "log:    $LOG"
+
+  # ---- step 0: route -------------------------------------------------------
+  say ""; say "--- step 0: route ---"
+  if [[ ${GSP_FEATURE_LOCAL_ROUTE:-0} != 1 && -z ${GSP_ROUTE_PROVIDER:-} ]]; then
+    export GSP_ROUTE_PROVIDER=chatgpt_codex GSP_ROUTE_MODEL=gpt-5.6-sol
+    say "router escalated to $GSP_ROUTE_PROVIDER (unattended run)"
+  fi
+  # Capture first, PRINT first, then decide. Halting on a captured failure
+  # without showing what was captured tells the operator nothing.
+  rt=$("$0" route "$f" "$unit" 2>&1) && rc=0 || rc=$?
+  printf '%s\n' "$rt" | tee -a "$LOG"
+  (( rc == 0 )) || halt "the router refused or failed - its message is directly above"
+  govern=$(printf '%s\n' "$rt" | awk '/^#+[ \t]*Governs\?/{getline; while($0 ~ /^[[:space:]]*$/) getline; print; exit}')
+  enters=$(printf '%s\n' "$rt" | awk '/^#+[ \t]*Enters at/{getline; while($0 ~ /^[[:space:]]*$/) getline; print; exit}')
+  say ""; say "governs: ${govern:-<none>}"; say "enters:  ${enters:-<none>}"
+  case "$govern" in
+    *WRONG\ DOCUMENT*|*CANNOT\ TELL*) halt "the router says this document does not govern the unit. Route it against the spec that does (specs/README.md section 2)." ;;
+  esac
+  [[ -n $enters ]] || halt "the router returned no 'Enters at' line - nothing to act on"
+  case "$enters" in
+    *wait*|*WAIT*)
+      halt "the specification is not agreed (FR-009). The unit waits on a register item, or enters at section 4.3 - and recording the item is a decision for the owner, not for this command. The router's reasoning is above." ;;
+    *cannot\ route*) halt "the router could not route this unit" ;;
+  esac
+
+  needs_spec=0; spec_only=0
+  case "$enters" in *step\ 1*) needs_spec=1 ;; esac
+  # Section 2.1's second row: a spec-only unit leaves at step 3. Steps 4-6 are
+  # vacuous and MUST NOT be performed for form's sake - so this command stops
+  # there rather than manufacturing an implementation for a document change.
+  case "$enters" in *leaves\ at\ step\ 3*|*step\ 3*) spec_only=1 ;; esac
+  case "$unit" in *spec-only*|*"specification rewrite"*) spec_only=1 ;; esac
+
+  # ---- steps 1-4: the spec round ------------------------------------------
+  pr=""
+  if (( needs_spec )); then
+    say ""; say "--- steps 1-2: spec PR (writes specs/ only) ---"
+    "$0" specpr "$f" "spec/$slug" "$unit" 2>&1 | tee -a "$LOG"
+    pr=$(gh pr list --repo "$REPO" --head "spec/$slug" --state open --json number -q '.[0].number' 2>/dev/null) || true
+    [[ -n ${pr:-} ]] || halt "$(no_open_pr "spec/$slug" "spec author")"
+    say "spec PR: #$pr"
+    for i in $(seq 1 "$max"); do
+      say ""; say "--- step 3: spec review, round $i/$max (PR #$pr) ---"
+      "$0" specreview "$pr" 2>&1 | tee -a "$LOG" || halt "the spec reviewer failed"
+      ff=$(latest_findings "$pr") || halt "the spec reviewer produced no findings file"
+      stop_if_repeats "$ff" "$pr" "$i" && break
+    stop_if_repeats "$ff" "$pr" "$i" && break
+      if grep -qE 'DECIDE' "$ff"; then decide_packet "$pr" "$ff"; break; fi
+      if grep -qE '^[[:space:]]*READY' "$ff"; then
+        say "spec round clear on round $i - step 4 satisfied"; break
+      fi
+      (( i == max )) && halt "the spec round did not clear in $max rounds. Read $CACHE/pr$pr-round*.md and decide."
+      say "--- back to step 1: addressing spec findings ---"
+      wt=$(worktree_for_pr "$pr") || halt "no worktree for the spec PR"
+      ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+          --params spec="$rel" --params change="$unit" --params branch="spec/$slug" \
+          --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" \
+          --params pr="$pr" --params findings="$(cat "$ff")" ) 2>&1 | tee -a "$LOG"
+    done
+    if (( spec_only )); then
+      say ""
+      say "=== done. Spec PR #$pr, round clear. ==="
+      say "This unit is spec-only, so it LEAVES AT STEP 3 (section 2.1). Steps"
+      say "4-6 are vacuous for it and are deliberately not performed."
+      say "Nothing was merged (section 5). log: $LOG"
+      exit 0
+    fi
+    say ""
+    say "The spec round is clear. ENS-WORKFLOW-001 section 2 step 5 says the"
+    say "implementation is a SEPARATE push - never the same one as the amendment"
+    say "(FR-002). It goes on its own branch, $br, as its own PR."
+  fi
+
+  if (( spec_only )); then
+    halt "the router routed this as spec-only (leaves at step 3) but did not route it through step 1. Nothing to do - re-read the route above."
+  fi
+
+  # ---- step 5: implement ---------------------------------------------------
+  say ""; say "--- step 5: implement (first push) ---"
+  if wt=$(git -C "$MAIN" worktree list --porcelain \
+          | awk -v want="refs/heads/$br" '/^worktree /{p=$2} /^branch /{if($2==want) print p}' | head -1) \
+     && [[ -n $wt ]]; then
+    wt=$(fixpath "$wt"); say "reusing worktree $wt"
+  else
+    wt="$WORKTREES/$(basename "$MAIN")-${br//\//-}"
+    [[ -e $wt ]] && halt "$wt exists but is not a worktree on '$br'"
+    git -C "$MAIN" fetch -q origin "${GSP_SPEC_BASE:-dev}"
+    say "creating worktree $wt on $br"
+    git -C "$MAIN" worktree add -b "$br" "$wt" "origin/${GSP_SPEC_BASE:-dev}" >>"$LOG" 2>&1 \
+      || halt "could not create the worktree"
+  fi
+  # The obligations checklist is free and gives the implementer the spec's own
+  # requirements as an index rather than a summary.
+  CL=(); if cl=$("$0" spec "$f" 2>/dev/null) && [[ -n $cl ]]; then
+    printf '%s\n' "$cl" > "$CACHE/checklist-$slug.md"
+    CL=(--params checklist="$cl"); say "checklist -> $CACHE/checklist-$slug.md"
+  fi
+  impl_out="$CACHE/feature-$slug-impl.log"
+  ( cd "$wt" && goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
+      --params unit="$unit" --params spec="$rel" --params entry="$enters" \
+      --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) \
+    2>&1 | tee "$impl_out" | tee -a "$LOG"
+  if grep -q '^RETURN-TO-STEP-1:' "$impl_out"; then
+    say ""; say "$(grep -m1 '^RETURN-TO-STEP-1:' "$impl_out")"
+    halt "the implementer found the specification silent or wrong (FR-008). That returns the unit to step 1 and is not this command's call to make."
+  fi
+  ipr=$(gh pr list --repo "$REPO" --head "$br" --state open --json number -q '.[0].number' 2>/dev/null) || true
+  [[ -n ${ipr:-} ]] || halt "$(no_open_pr "$br" "implementer" "$wt")"
+  say "implementation PR: #$ipr"
+
+  # ---- steps 6: the review round ------------------------------------------
+  say ""; say "--- step 6: review round (up to $max) ---"
+  for i in $(seq 1 "$max"); do
+    say ""; say "--- review $i/$max on #$ipr ---"
+    "$0" review "$ipr" 2>&1 | tee -a "$LOG" || halt "the reviewer failed"
+    ff=$(latest_findings "$ipr") || halt "the reviewer produced no findings file"
+    stop_if_repeats "$ff" "$ipr" "$i" && break
+    if grep -qE 'DECIDE' "$ff"; then decide_packet "$ipr" "$ff"; break; fi
+    if grep -qE '^[[:space:]]*READY' "$ff"; then say "reviewer returned READY on round $i"; break; fi
+    (( i == max )) && { say "hit the $max-round cap without READY"; break; }
+    fix_out="$CACHE/feature-$slug-fix$i.log"
+    "$0" fix "$ipr" "$ff" 2>&1 | tee "$fix_out" | tee -a "$LOG"
+    if grep -q '^RETURN-TO-STEP-1:' "$fix_out"; then
+      say ""; say "$(grep -m1 '^RETURN-TO-STEP-1:' "$fix_out")"
+      halt "the fixer found the specification silent or wrong (FR-008) - back to step 1, which is the owner's call."
+    fi
+  done
+
+  # ---- step 7: report ready -----------------------------------------------
+  say ""; say "--- step 7: the section 3.3 conditions ---"
+  "$0" ready "$ipr" 2>&1 | tee -a "$LOG" || true
+  say ""
+  say "=== done. PR #$ipr on $br${pr:+  (spec PR #$pr)} ==="
+  say "Nothing was merged. Merge sequencing is yours (section 5)."
+  say "log: $LOG"
+  ;;
+
+route)
+  # Where does this unit enter? Section 0.3 (is the spec agreed), section 2.1
+  # and section 4 (which entry point). Local, free - and the answer is a route,
+  # never a licence to decide for yourself.
+  [[ $# -ge 2 ]] || die "usage: gsp route <spec-file> \"<what the unit of work is>\"   (local, free)
+       gsp route none \"<unit>\"     when no specification governs it"
+  unit=$2
+  if [[ $1 == none ]]; then
+    goose_run route "${ROUTE_OVERRIDE[@]}" --params unit="$unit"
+  else
+    f=$(resolve_spec "$1")
+    st=$(status_line "$f")
+    [[ -n $st ]] || st="not supplied - $(basename "$f") carries no **Status:** line"
+    ver=$(grep -m1 '^\*\*Version:\*\*' "$f" | sed 's/^\*\*Version:\*\*[[:space:]]*//') || true
+    id=$(grep -m1 '^\*\*Specification ID:\*\*' "$f" | sed 's/^\*\*Specification ID:\*\*[[:space:]]*//') || true
+    # The local 8B tier will not reliably notice that the document it was handed
+    # does not govern the unit - it was asked twice and answered "YES" both
+    # times for a process document handed a UI change. So the one case that IS
+    # mechanically decidable is decided here, not by a model that can be talked
+    # round. ENS-WORKFLOW-001 owns the ORDER in which work happens; it is never
+    # the requirements for a feature.
+    if [[ ${id:-} == ENS-WORKFLOW-001 && ${GSP_ROUTE_PROCESS:-0} != 1 ]]; then
+      die "ENS-WORKFLOW-001 governs the ORDER in which work happens, not what a
+     feature must do. Routing a behaviour change against it yields a confident
+     answer built on nothing (section 4.4 is the rule it launders).
+
+     Route against the specification that governs the CHANGE - find it in
+     specs/README.md section 2's document map - or, if this unit really is a
+     change to the delivery process itself, re-run with:
+       GSP_ROUTE_PROCESS=1 gsp route $1 \"...\""
+    fi
+    note "status line: $(printf '%s' "$st" | head -1 | cut -c1-90)"
+    goose_run route "${ROUTE_OVERRIDE[@]}" --params unit="$unit" \
+      --params spec="$(basename "$f") ${id:+($id) }${ver:+v$ver}" \
+      --params scope="$(scope_of "$f")" \
+      --params status="$st" \
+      --params gate="$(gate_section "$f")" \
+      --params register="$(reg=$(register_rows "${id:-}"); cap=${GSP_REGISTER_MAX:-6000}
+        if (( ${#reg} > cap )); then
+          note "register rows truncated ${#reg} -> $cap chars (GSP_REGISTER_MAX to raise)" >&2
+          printf '%s\n[TRUNCATED at %s chars - rows below this point were not shown]' "${reg:0:$cap}" "$cap"
+        else printf '%s' "$reg"; fi)"
+  fi
+  ;;
+
+specpr)
+  # Steps 1-2: amend the specification and open the spec-only PR. Then STOP.
+  # A separate recipe from `pr-fix` because FR-002 and FR-003 are the point:
+  # this session may not write implementation, here or anywhere.
+  [[ $# -ge 3 ]] || die "usage: gsp specpr <spec-file> <branch> \"<the amendment required>\"   (cloud)"
+  spec=$1; br=$2; change=$3
+  f=$(resolve_spec "$spec")
+  # The path handed to the recipe must be repo-relative - it runs inside a tree.
+  rel=${f#"$MAIN"/}; rel=${rel#"$ORIGPWD"/}
+  if wt=$(git -C "$MAIN" worktree list --porcelain \
+          | awk -v want="refs/heads/$br" '/^worktree /{p=$2} /^branch /{if($2==want) print p}' | head -1) \
+     && [[ -n $wt ]]; then
+    wt=$(fixpath "$wt"); note "reusing worktree $wt (on $br)"
+  else
+    wt="$WORKTREES/$(basename "$MAIN")-${br//\//-}"
+    [[ -e $wt ]] && die "$wt already exists but is not a worktree on '$br'"
+    git -C "$MAIN" fetch -q origin "${GSP_SPEC_BASE:-dev}"
+    note "creating worktree $wt on new branch $br from origin/${GSP_SPEC_BASE:-dev}"
+    git -C "$MAIN" worktree add -b "$br" "$wt" "origin/${GSP_SPEC_BASE:-dev}" >&2
+  fi
+  ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+      --params spec="$rel" --params change="$change" \
+      --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" )
+  note "step 2 done. Step 3 is 'gsp specreview <pr>'. Do not implement until it is clear (FR-003)."
+  ;;
+
+specreview)
+  # Step 3. Same read-only apparatus as `gsp review` - separate clone, detached
+  # HEAD, push disabled - with the recipe that reviews a document rather than a
+  # diff. The reviewer is never the model that wrote the spec.
+  [[ $# -ge 1 ]] || die "usage: gsp specreview <pr> [focus]   (cloud)"
+  GSP_REVIEW_RECIPE=spec-review \
+    GSP_REVIEW_PROVIDER=${GSP_SPEC_REVIEW_PROVIDER:-${GSP_REVIEW_PROVIDER:-}} \
+    GSP_REVIEW_MODEL=${GSP_SPEC_REVIEW_MODEL:-${GSP_REVIEW_MODEL:-}} \
+    exec "$0" review "$@"
+  ;;
+
+body)
+  # Compose the section 3.2 block of the PR body. `wfcheck` says what is
+  # missing; this writes it - from facts you supply, and marks the rest TODO.
+  [[ $# -ge 2 ]] || die "usage: gsp body <spec-file> \"<what the unit does>\" [gate-label] [entry-point]   (local, free)"
+  f=$(resolve_spec "$1"); summary=$2; label=${3:-}; entry=${4:-not supplied}
+  ver=$(grep -m1 '^\*\*Version:\*\*' "$f" | sed 's/^\*\*Version:\*\*[[:space:]]*//') || true
+  id=$(grep -m1 '^\*\*Specification ID:\*\*' "$f" | sed 's/^\*\*Specification ID:\*\*[[:space:]]*//') || true
+  gates="not supplied - run 'gsp gates <dir> <label>' and pass the label"
+  if [[ -n $label ]]; then
+    [[ -r "$CACHE/gates-$label.txt" ]] || die "no gate run labelled '$label' - run 'gsp gates' first"
+    if [[ -r $CACHE/baseline.txt ]]; then
+      gates=$(printf 'baseline: %s failing   %s: %s failing\nnew failures (regressions):\n%s\nnewly passing:\n%s\n' \
+        "$(wc -l < "$CACHE/baseline.txt")" "$label" "$(wc -l < "$CACHE/gates-$label.txt")" \
+        "$(comm -13 "$CACHE/baseline.txt" "$CACHE/gates-$label.txt" || true)" \
+        "$(comm -23 "$CACHE/baseline.txt" "$CACHE/gates-$label.txt" || true)")
+    else
+      gates="$label: $(wc -l < "$CACHE/gates-$label.txt") failing. NO BASELINE CACHED - run 'gsp baseline'. A count without a set comparison is not a delta."
+    fi
+  fi
+  goose_run prbody --params summary="$summary" \
+    --params spec="$(basename "$f") ${id:+($id) }${ver:+v$ver}" \
+    --params status="$(status_line "$f")" \
+    --params gate="$(gate_section "$f")" \
+    --params route="$entry" --params gates="$gates"
+  ;;
+
+ready)
+  # Section 3.3, before you report a unit ready. Reported - never merged.
+  [[ $# -ge 1 ]] || die "usage: gsp ready <pr> [gate-label]   (local, free)"
+  pr=$1; label=${2:-}
+  # A typo'd PR number must not yield a confident verdict about a PR that does
+  # not exist - the body would simply come back empty.
+  prbody=$(gh pr view "$pr" --repo "$REPO" --json body -q .body 2>/dev/null) \
+    || die "no such PR in $REPO: #$pr"
+  # R1 asks whether the LAST round came back clean. A round against a
+  # superseded head cannot answer that in either direction, so refuse rather
+  # than return a confident verdict built on it.
+  [[ ${GSP_STALE_OK:-0} == 1 ]] || stale_review_guard "$pr" hard
+  if body=$(fetch_findings "$pr") && [[ -n $body ]]; then
+    findings=$body; note "using the newest review posted on $REPO#$pr"
+  else
+    ff=$(latest_findings "$pr") || exit 1
+    [[ -r $ff ]] || die "cannot read findings file '$ff'"
+    findings=$(cat "$ff")
+    note "no review posted on the PR - using the local mirror $ff"
+  fi
+  gates="not supplied - pass a gate label"
+  if [[ -n $label ]]; then
+    [[ -r "$CACHE/gates-$label.txt" ]] || die "no gate run labelled '$label'"
+    if [[ -r $CACHE/baseline.txt ]]; then
+      gates=$(printf 'baseline: %s failing   %s: %s failing\nnew failures (regressions):\n%s\n' \
+        "$(wc -l < "$CACHE/baseline.txt")" "$label" "$(wc -l < "$CACHE/gates-$label.txt")" \
+        "$(comm -13 "$CACHE/baseline.txt" "$CACHE/gates-$label.txt" || true)")
+    else
+      gates="$label: $(wc -l < "$CACHE/gates-$label.txt") failing, NO BASELINE CACHED - no set comparison exists."
+    fi
+  fi
+  goose_run ready --params pr="$pr" --params findings="$findings" \
+    --params gates="$gates" \
+    --params body="$prbody"
+  ;;
+
+clean)
+  if [[ -n ${1:-} ]]; then
+    d="$REVIEWS/review-pr$1"
+    if [[ -d $d ]]; then rm -rf "$d"; note "removed $d"; else note "no review clone for #$1"; fi
+    rm -f "$CACHE"/pr"$1"-round* "$CACHE/review-pr$1.lock"
+  else
+    for d in "$REVIEWS"/review-pr*; do
+      [[ -d $d ]] || continue
+      n=${d##*review-pr}
+      if [[ $(gh pr view "$n" --repo "$REPO" --json state -q .state 2>/dev/null) == OPEN ]]; then
+        note "keeping $d (#$n still open)"
+      else
+        rm -rf "$d"; note "removed $d (#$n not open)"
+      fi
+    done
+  fi
+  ;;
+
+gates)    run_gates "$(fixpath "${1:-$ORIGPWD}")" "${2:-$(basename "${1:-$ORIGPWD}")}" ;;
+
+baseline)
+  work=$(mktemp -d)
+  note "materialising $BASELINE_REF into $work"
+  git -C "$MAIN" archive "$BASELINE_REF" | (cd "$work" && tar -xf -)
+  run_gates "$work" baseline
+  cp "$CACHE/gates-baseline.txt" "$CACHE/baseline.txt"
+  rm -rf "$work"
+  note "baseline cached: $CACHE/baseline.txt"
+  ;;
+
+delta)
+  [[ -r $CACHE/baseline.txt ]] || die "no baseline - run 'gsp baseline' first"
+  label=${1:?usage: gsp delta <label>}
+  [[ -r "$CACHE/gates-$label.txt" ]] || die "no gate run labelled '$label'"
+  echo "baseline: $(wc -l < "$CACHE/baseline.txt") failing   $label: $(wc -l < "$CACHE/gates-$label.txt") failing"
+  echo "--- new failures (regressions) ---"
+  comm -13 "$CACHE/baseline.txt" "$CACHE/gates-$label.txt" || true
+  echo "--- newly passing ---"
+  comm -23 "$CACHE/baseline.txt" "$CACHE/gates-$label.txt" || true
+  ;;
+
+specloop)
+  # Unattended run: a spent subscription must park and resume, not abort and
+  # leave a half-built PR behind. Swapping providers is still tried first;
+  # this is the budget for waiting out the last rung. Set GSP_WAIT_MAX=0 to
+  # keep the old fail-fast behaviour, or GSP_ON_LIMIT=wait to hold the
+  # original model rather than accept a demotion.
+  export GSP_WAIT_MAX=${GSP_WAIT_MAX:-1800}
+  # Resume the spec round on an EXISTING PR: address the findings that are
+  # already on it, re-review, repeat until clean. This is what `gsp define`
+  # runs internally - separated out so a run interrupted by a rate limit or an
+  # upstream 500 can be picked up without opening a second PR for the same
+  # document.
+  [[ $# -eq 1 ]] || die "usage: gsp specloop <pr>   (cloud)
+
+  Fix -> review -> repeat on an open spec PR, until the reviewer says READY.
+  Resumes automatically from its per-PR checkpoint. ENS-WORKFLOW-001 §2.3
+  budgets three rounds per PR: GSP_SPECLOOP_MAX defaults to 3 (0 = unlimited,
+  for an attended run only)."
+  pr=$1; max=${GSP_SPECLOOP_MAX:-3}
+  review_publication_ready "$pr" || die "review publication is incomplete; spec authoring stopped before any model call"
+  [[ $max =~ ^[0-9]+$ ]] || die "GSP_SPECLOOP_MAX must be zero or a positive integer"
+  LOG="$CACHE/specloop-pr$pr.log"
+  STATE="$CACHE/specloop-pr$pr.state"
+  # This command is explicitly an inspectable orchestration surface: do not
+  # suppress Goose's successful startup/prompt/tool preamble.
+  export GSP_TRANSPARENT=1
+  touch "$LOG"
+  # Capture the complete wrapper/agent stream once. Individual stages must not
+  # tee to this file again or the persistent transcript receives duplicates.
+  exec > >(tee -a "$LOG") 2>&1
+  say() { printf '%s\n' "$*"; }
+  halt() { say ""; say "=== HALTED: $* ==="; say "log: $LOG"; exit 2; }
+  checkpoint() {
+    local p=$1 r=$2 s=$3 n=$4 tmp="$STATE.tmp.$$"
+    printf 'phase=%s\nround=%s\nsha=%s\niteration=%s\nupdated=%s\n' \
+      "$p" "$r" "$s" "$n" "$(date -Is)" > "$tmp"
+    mv "$tmp" "$STATE"
+    phase=$p; saved_round=$r; saved_sha=$s; iteration=$n
+    say "RDR checkpoint: phase=$phase round=$saved_round sha=${saved_sha:-none} iteration=$iteration"
+  }
+  phase=author; saved_round=0; saved_sha=; iteration=0
+  if [[ -r $STATE ]]; then
+    phase=$(sed -n 's/^phase=//p' "$STATE" | head -1)
+    saved_round=$(sed -n 's/^round=//p' "$STATE" | head -1)
+    saved_sha=$(sed -n 's/^sha=//p' "$STATE" | head -1)
+    iteration=$(sed -n 's/^iteration=//p' "$STATE" | head -1)
+    [[ $phase == author || $phase == review ]] || halt "invalid checkpoint phase in $STATE"
+    [[ $saved_round =~ ^[0-9]+$ && $iteration =~ ^[0-9]+$ ]] || halt "invalid numeric checkpoint in $STATE"
+  fi
+
+  exec 8>"$CACHE/specloop-pr$pr.lock"
+  flock -n 8 || halt "another specloop for PR #$pr is already running (lock: $CACHE/specloop-pr$pr.lock)"
+  say ""
+  say "=== gsp specloop invocation $(date -Is) (pid $$) ==="
+  say "resolving PR #$pr through GitHub; log: $LOG"
+  gherr=$(mktemp)
+  if ! br=$(pr_branch "$pr" 2>"$gherr"); then
+    say "GitHub lookup failed before the loop could start:"
+    sed 's/^/  /' "$gherr" | tee -a "$LOG" >&2
+    rm -f "$gherr"
+    halt "could not resolve PR #$pr. Check connectivity/auth with: gh pr view $pr --repo $REPO"
+  fi
+  rm -f "$gherr"
+  say "resolved branch: $br"
+
+  # The document under review: the spec file the PR touches, not README.
+  gherr=$(mktemp)
+  files=$(gh pr view "$pr" --repo "$REPO" --json files -q '.files[].path' 2>"$gherr") || {
+    say "GitHub file lookup failed:"
+    sed 's/^/  /' "$gherr" | tee -a "$LOG" >&2
+    rm -f "$gherr"
+    halt "could not read the files on PR #$pr"
+  }
+  rm -f "$gherr"
+  spec=${GSP_SPEC_DOCUMENT:-}
+  if [[ -z $spec ]]; then
+    spec=$(printf '%s\n' "$files" | grep '^specs/.*\.md$' | grep -v 'README' | head -1) || true
+  fi
+  [[ -n ${spec:-} ]] || halt "PR #$pr touches no specs/*.md - this is not a spec PR. For a code PR use 'gsp loop $pr'."
+  [[ $spec == specs/*.md && $spec != */README.md ]] || halt "GSP_SPEC_DOCUMENT must name a specification under specs/, not README."
+  printf '%s\n' "$files" | grep -Fxq -- "$spec" || halt "selected specification $spec is not changed by PR #$pr"
+
+  if wt=$(worktree_for_pr "$pr" 2>/dev/null) && [[ -n $wt ]]; then
+    say "worktree: $wt"
+  else
+    halt "no worktree on this machine for '$br' - run: gsp checkout $pr"
+  fi
+
+  say "=== gsp specloop ==="
+  say "pr:     #$pr   branch: $br"
+  say "spec:   $spec"
+  if (( max > 0 )); then say "limit:  $max author iteration(s) this invocation (GSP_SPECLOOP_MAX)"
+  else say "limit:  none; continue until READY or an actionable failure"
+  fi
+  say "log:    $LOG"
+  say "state:  $STATE"
+  say "RDR resume: checkpoint says phase=$phase round=$saved_round sha=${saved_sha:-none} iteration=$iteration"
+
+  attempts=0
+  while :; do
+    # A pushed author commit followed by a failed review resumes at review. It
+    # must not spend another author call reprocessing the same findings.
+    if [[ $phase == review ]]; then
+      current=$(head_of "$br")
+      say ""
+      say "--- resume phase: review pushed SHA ${saved_sha:-unknown} ---"
+      if [[ -n $saved_sha && -n $current && $current != "$saved_sha" ]]; then
+        say "RDR decision: remote HEAD changed to ${current:0:8}; review the newest branch state."
+      else
+        say "RDR decision: author work is already pushed; skip author and continue with review."
+      fi
+      "$0" specreview "$pr" \
+        || halt "the reviewer died mid-run. Author fixes remain pushed; the checkpoint remains at review. Re-run 'gsp specloop $pr'."
+      r=$(posted_round "$pr"); r=${r:-$saved_round}
+      checkpoint author "$r" "$(head_of "$br")" "$iteration"
+    fi
+
+    # Pull the newest findings from the PR - so a loop resumed on another
+    # machine picks up the review posted anywhere.
+    if body=$(fetch_findings "$pr") && [[ -n $body ]]; then
+      r=$(posted_round "$pr"); ff="$CACHE/pr$pr-round${r:-0}.md"
+      printf '%s\n' "$body" > "$ff"
+      say ""; say "--- round ${r:-?} findings from $REPO#$pr ---"
+    else
+      ff=$(latest_findings "$pr") || halt "no findings for #$pr - run 'gsp specreview $pr' first"
+      r=$(basename "$ff" .md); r=${r##*round}
+      say ""; say "--- round ${r:-?} findings from local mirror $ff ---"
+    fi
+    say "RDR evidence: begin complete findings"
+    sed 's/^/| /' "$ff"
+    say "RDR evidence: end complete findings"
+    if grep -qE 'DECIDE' "$ff"; then decide_packet "$pr" "$ff"; break; fi
+    if grep -qE '^[[:space:]]*READY' "$ff"; then
+      rm -f "$STATE"
+      say ""
+      say "=================================================================="
+      say " Spec PR #$pr is clean. Document: $spec"
+      say " OVER TO YOU: read it, then merge it yourself (section 5)."
+      say " Once merged:  gsp build $(basename "${spec%.md}")"
+      say "=================================================================="
+      exit 0
+    fi
+
+    ((attempts+=1)); ((iteration+=1))
+    if (( max > 0 && attempts > max )); then
+      halt "GSP_SPECLOOP_MAX=$max reached. Checkpoint retained; re-run 'gsp specloop $pr' to continue."
+    fi
+    checkpoint author "${r:-0}" "$(head_of "$br")" "$iteration"
+    say "--- author iteration $iteration: addressing round ${r:-?} findings (cloud) ---"
+    say "RDR decision: findings are not READY; invoke the spec author against the displayed evidence."
+    before=$(head_of "$br")
+    ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+        --params spec="$spec" --params change="Address the reviewer's findings on #$pr." \
+        --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" \
+        --params repo="$REPO" --params pr="$pr" --params findings="$(cat "$ff")" )
+    after=$(head_of "$br")
+    if [[ -n $before && $before == "$after" ]]; then
+      say ""
+      say "The author pushed nothing - $br is still at ${before:0:8}."
+      halt "the spec author made no commit. Usually it ran out of tier (session
+     limit, credits) or hit an upstream error - the reason is just above.
+     The findings are still on the PR and at $ff. Re-run 'gsp specloop $pr'
+     once the tier recovers; nothing was lost."
+    fi
+
+    # The push happened; make sure its record reached the PR before the next
+    # reviewer is asked to read it (FR-004a).
+    ensure_round_comment "$pr" "${r:-0}" "$after" "$ff" "$wt" || true
+
+    checkpoint review "${r:-0}" "$after" "$iteration"
+    say "RDR decision: author pushed ${after:0:8}; checkpoint review before spending on the reviewer."
+    # The next pass enters the review phase. Keeping it at the top makes this
+    # exact boundary durable if the process is interrupted now.
+  done
+  ;;
+
+loop)
+  # Unattended run: a spent subscription must park and resume, not abort and
+  # leave a half-built PR behind. Swapping providers is still tried first;
+  # this is the budget for waiting out the last rung. Set GSP_WAIT_MAX=0 to
+  # keep the old fail-fast behaviour, or GSP_ON_LIMIT=wait to hold the
+  # original model rather than accept a demotion.
+  export GSP_WAIT_MAX=${GSP_WAIT_MAX:-1800}
+  [[ $# -ge 1 ]] || die "usage: gsp loop <pr> [max-rounds]"
+  pr=$1; max=${2:-3}
+  review_publication_ready "$pr" || die "review publication is incomplete; fixing stopped before any model call"
+  for i in $(seq 1 "$max"); do
+    echo "=================== gsp loop: iteration $i/$max ==================="
+    "$0" review "$pr"
+    f=$(latest_findings "$pr")
+    if grep -qE '^[[:space:]]*READY' "$f"; then
+      echo "gsp: reviewer returned READY. Stopping - report it ready; merging is the user's call."
+      exit 0
+    fi
+    if grep -qE 'DECIDE' "$f"; then
+      decide_packet "$pr" "$f"; exit 3
+    fi
+    b=$(remote_head_or_die "$(pr_branch "$pr")" "before the fixer")
+    "$0" fix "$pr" "$f"
+    a=$(remote_head_or_die "$(pr_branch "$pr")" "after the fixer")
+    if [[ -n $b && $b == "$a" ]]; then
+      die "the fixer made no commit - branch still at ${b:0:8}. It ran out of tier
+     or hit an upstream error (see above). Reviewing an unchanged PR would just
+     rediscover the same findings, so this stops. Findings kept at $f."
+    fi
+  done
+  echo "gsp: hit the $max-round cap without a READY verdict. Read $CACHE/pr$pr-round*.md and decide."
+  ;;
+
+""|-h|--help|help)
+  cat <<'USAGE'
+gsp - Goose orchestration for ENS-WORKFLOW-001 (nothing here ever merges)
+
+PRIMARY COMMANDS. Everything below them is the machinery they call.
+
+  gsp define <problem|@file|-> [rounds]
+        Your problem statement in; a reviewed specification PR out.
+        Writes the spec, registers it, opens the PR, and runs review rounds
+        until the reviewer is clean. Then it STOPS - you read the document
+        and merge it by hand.
+
+  gsp build <spec name|id|path> ["focus"] [rounds]
+        The merged specification in; a reviewed implementation PR out.
+        Implements it, then review -> fix until the reviewer says READY.
+        Stops there. You merge that one too.
+
+  gsp build-pr <merged-spec-pr> ["focus"] [rounds]
+        Preferred bridge for a merged specification update. Verifies the PR
+        merge on origin/dev, creates a unique implementation branch, links the
+        implementation PR back to the spec PR, and writes a durable receipt.
+
+  gsp build continue <spec name|id|path> ["focus"] [rounds]
+        Resume an existing spec-named feature worktree. Preserves uncommitted
+        implementation progress; if its PR exists, resumes at review.
+
+        gsp define @notes.md
+        # read the PR, merge it yourself, then:
+        gsp build-pr <merged-spec-pr>
+
+Anywhere text is taken, @file and - (stdin) work too - dictate into a file
+rather than fighting the shell over quotes.
+
+--- the machinery, usable alone -------------------------------------------
+
+  gsp status                    open PRs: branch, rounds answered, worktree
+  gsp receipts [sync|link|new]  spec-PR -> impl-PR ledger; sync reconciles it
+                                against GitHub, link records a roadmap section
+  gsp coverage <pr> [round]     did the round comment account for every finding
+                                the reviewer raised? (local, free)
+  gsp review   <pr> [focus]     code reviewer -> findings (cloud, read-only)
+  gsp fix      <pr> [file]      resolve, gate, push, comment (cloud)
+  gsp impl     <spec> "<what>" <branch>   first push (cloud)
+  gsp specreview <pr> [focus]   reviews a DOCUMENT, not a diff (cloud)
+  gsp specloop <pr>             resume a spec PR from its checkpoint until READY
+  gsp loop     <pr> [rounds]    resume a code PR: review -> fix -> repeat (cloud)
+  gsp specpr   <spec> <branch> "<change>"   amend an existing spec (cloud)
+  gsp ready    <pr> [label]     the section 3.3 conditions (local, free)
+  gsp body     <spec> "<what>" [label] [entry]   the 3.2 PR body (local, free)
+  gsp wfcheck  <pr>             PR body vs section 3.2 (local, free)
+  gsp spec     <file> [sec]     spec section -> obligations (local, free)
+  gsp verify   <spec> [sections]  the spec's factual claims vs the code (cloud)
+  gsp route    <spec|none> "<unit>"   which entry point (local, free)
+  gsp intake   <text|@file|->   break a narrative into asks/decisions/facts/gaps
+  gsp crosscheck <pr> [label]   PR claims vs diff or gate log (local, free)
+  gsp integrate  <pr>           ahead/behind dev, conflicts (no model)
+
+  GitHub is the review surface - findings are posted to the PR and read back:
+  gsp post <pr> [file]   gsp findings <pr>   gsp checkout <pr>   gsp clean [pr]
+
+  gsp probe                 which providers are answering right now
+  gsp retro [hours]         token-efficiency retrospective over a window.
+                            One also runs automatically after every command
+                            that spent model calls; summaries accumulate in
+                            $GSP_CACHE/retro/*.md. GSP_RETRO=0 disables it.
+  gsp outbox [flush [pr]]   reviews that completed but could not be posted
+  gsp incidents [recent|summary|digest|improve]
+                            the action log: every model, GitHub and gate
+                            failure. digest is deterministic; improve hands it
+                            to a cloud tier for remediation proposals
+  gsp fallbacks [n]         what the ladder did: rung, result, per-rung tally
+  gsp wait <provider> [model] [min]   block until a spent window reopens
+  gsp usage [days]          real per-MODEL spend and delegation health
+                            (the desktop cockpit groups by provider and
+                             hides the sol/terra/luna split)
+  gsp gates <dir> <label>   gates via the Linux-copy workaround
+  gsp baseline              cache the origin/dev failing set
+  gsp delta <label>         regressions vs that baseline
+
+Findings and gate logs live in ~/.cache/gsp.
+
+Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
+
+     --- provider fallback (every model call goes through one ladder) ---
+     A run no longer dies because one subscription is spent. goose_run sorts
+     upstream failures into quota / transient / context / auth and reacts to
+     each differently: transient retries the same model with backoff, quota
+     crosses to the OTHER provider, auth stops (swapping would hide it).
+     GSP_ON_LIMIT=swap|wait|fail   what a spent subscription does. Default
+                           swap: cross providers, and wait only once the whole
+                           ladder is spent. 'wait' parks on the ORIGINAL model
+                           instead of accepting a demotion - use it when the
+                           tier is the point (review, impl). 'fail' is the old
+                           behaviour.
+     GSP_WAIT_MAX=<secs>   how long a park may last. 0 = never wait (default
+                           for one-shot commands); define/build/build-pr/loop/
+                           specloop/feature default to 1800 (30m). It was 4h,
+                           but a 4-hour silent park is indistinguishable from
+                           progress: PR #78 sat overnight in one on 2026-09-07
+                           and nobody knew until morning. 30m fails visibly
+                           while the ladder's own provider swap still handles
+                           the common case without waiting at all.
+     GSP_WAIT_POLL=<secs>  probe interval while parked (default 300). Waiting
+                           spends no tokens; the probe is one tool-free turn.
+     GSP_RETRIES=<n>       attempts per rung on a TRANSIENT error (default 2,
+                           so 3 tries) with 15s/30s backoff.
+     GSP_NO_FALLBACK=1     one rung only - the recipe's own model. Use when you
+                           are measuring a specific model, not shipping.
+     GSP_PROBE_TIMEOUT=<s> per-probe timeout (default 120)
+     GSP_FAVORABLE_CLOUD=alibaba|off
+                           Bias the fallback ladder toward DashScope (Alibaba
+                           Cloud) rungs. 'alibaba' promotes every existing
+                           dashscope rung to the front of the ladder regardless
+                           of the hour. 'off' disables promotion even at night.
+                           Unset (default): between 22:00 and 08:00 UTC the
+                           offpeak-discounted DeepSeek rungs (deepseek-v4-pro-
+                           0813, deepseek-v4.1-flash - 50% off) are injected at
+                           the front; outside that window the ladder is unchanged.
+                           Promotion is additive: it reorders or prepends rungs,
+                           never removes one, so every existing fallback chain
+                           survives. Rung 0 (recipe pin or explicit --provider/
+                           --model) always wins outright.
+     GSP_DASHSCOPE=1|0     force DashScope rungs in or out regardless of whether
+                           DASHSCOPE_API_KEY is set in the environment (the key
+                           normally lives in Goose's keychain).
+
+     --- GitHub ---
+     There is no second GitHub, so nothing here fails OVER; it fails SAFE.
+     Transient errors (5xx, rate limit, DNS, reset) retry with backoff. Reads
+     that DECIDE something never fall back to a default - the old code let an
+     unreachable GitHub number a round-7 PR as round 1, overwriting round 1's
+     findings. A completed review that cannot be posted goes to the outbox
+     instead of dying with the run.
+     GSP_GH_RETRIES=<n>    attempts per GitHub call (default 3, 5s/10s backoff)
+     GSP_ROUND=<n>         force the review round number when GitHub is
+                           unreachable. Without it the local cache high-water
+                           mark is used, which can never clobber a findings
+                           file that is already on disk.
+     Held reviews:  gsp outbox        gsp outbox flush
+     Action log:    $GSP_CACHE/incidents.log  ->  gsp incidents
+
+     --- granular review tiering ---
+     GSP_REVIEW_AUTOTIER=1 review rounds >= 2 with a small delta run on
+                           gpt-5.6-terra instead of gpt-5.6-sol. Round 1 and
+                           any PR touching specs/ always stay frontier. Off by
+                           default: this trades reviewer sharpness for tier, on
+                           the gate that decides what merges - turn it on
+                           deliberately. `gsp usage` is the argument for it:
+                           the reviewer is 40% of calls and 84% of spend.
+     GSP_AUTOTIER_LINES=<n>  delta cap for the above (default 150)
+     GSP_AUTOTIER_FILES=<n>  file cap for the above (default 8)
+     Ladder history is appended to $GSP_CACHE/fallback.log; read it with
+     `gsp fallbacks`. A column of 'quota' on one rung is the signal to retier
+     that role, not to keep swapping.
+
+     GSP_SPEC_BASE=<branch>  base for new branches (default dev)
+     GSP_NO_RTK=1          bypass the rtk output filter (raw command output)
+     GSP_REVIEW_PROVIDER/_MODEL   reviewer (default codex sol / terra)
+     GSP_FIX_PROVIDER/_MODEL      fixer (default claude-sonnet-5[1m]); with no
+                           GSP_IMPL_*/GSP_SPEC_WRITE_* set it still moves all
+                           three implementation roles, as it always did
+     GSP_IMPL_PROVIDER/_MODEL     first-push implementer (default opus)
+     GSP_SPEC_WRITE_PROVIDER/_MODEL  spec writer (default claude-sonnet-5[1m])
+                           pr-fix and spec-write run STANDARD because an
+                           independent reviewer checks them. Escalate either on
+                           its own, e.g. GSP_FIX_MODEL=claude-opus-5[1m] gsp fix 53
+     GSP_MAXCHARS (default 40000) caps text sent to the local model
+     GSP_REGISTER_MAX (default 6000) caps the section 8 rows `gsp route` sends;
+                           truncation is announced, never silent
+     GSP_SCOPE_MAX (default 2500) caps the scope block `gsp route` sends
+     GSP_ROUTE_PROCESS=1   allow `gsp route` against ENS-WORKFLOW-001 itself,
+                           i.e. when the unit really is a process change
+     GSP_INTAKE_PAUSE=1    stop `gsp specnew` after the intake, so you can read
+                           the breakdown before spending anything on research
+     GSP_INTAKE_PROVIDER/_MODEL  run the intake on a cloud tier - worth it for a
+                           long narrative, where losing an ask is the risk
+     GSP_SPEC_RESEARCH_PROVIDER/_MODEL  override frontier evidence research
+     GSP_SPEC_DRAFT_PROVIDER/_MODEL     override standard new-spec drafting
+     GSP_SPEC_AUTHOR_PROVIDER/_MODEL    override economy refinement
+     GSP_SPEC_VERIFY_PROVIDER/_MODEL    override standard as-built verification
+     GSP_SPEC_REVIEW_PROVIDER/_MODEL    override independent delta review
+     GSP_SPECLOOP_MAX=<n>      optional per-invocation author-iteration safety
+                              cap; default 0 means continue until READY/failure
+     GSP_REUSE_BRIEF=0     force `gsp specnew` to re-run the research
+     GSP_RESEARCH_SCOPE=<dir>  narrow what `gsp specnew` researches
+     GSP_FEATURE_LOCAL_ROUTE=1  let `gsp feature` route on the local tier.
+                           Off by default: unattended, a wrong section 0.3 call
+                           is acted on rather than read
+     GSP_ROUTE_PROVIDER/_MODEL  run the router on a cloud tier. The local 8B is
+                           sound on extraction and NOT sound on the section 0.3
+                           judgement - escalate before acting on a close call
+     GSP_CHECKLIST=<file>  hand `gsp spec` output to the fixer as an index
+     GSP_NO_POST=1         review locally without posting to the PR
+     GSP_WORKTREES=<dir>   where `gsp checkout`/`gsp specpr` put worktrees
+     GSP_SPEC_BASE=<branch>  base for a `gsp specpr` branch (default dev)
+     GSP_REVIEW_RECIPE=<name>  which reviewer recipe `gsp review` runs
+                               (pr-review by default; spec-review via specreview)
+USAGE
+  ;;
+*) die "unknown command '$cmd' (try: gsp --help)" ;;
+esac

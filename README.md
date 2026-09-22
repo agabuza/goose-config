@@ -1,3 +1,50 @@
+# Muse Spark Contributor routing — 2026-09-16
+
+Meta documents improved coding/agent behavior, but this is not proof of equal
+review accuracy. Equal allocation means deterministic scheduled primary turns,
+not equal successful calls or tokens when quota/fallbacks differ.
+
+With META_API_KEY and GSP_MUSE_SHAREABLE=1, pr-review, spec-review and spec-verify
+rotate Codex, DeepSeek and Muse high equally when all three are eligible.
+Without the DashScope key, Codex/Muse rotate equally. Without shareable opt-in
+or the Meta API key, existing Codex/DeepSeek rotation remains.
+Counters are protected with flock. Explicit role pins retain precedence subject
+to Contributor eligibility and independent-review checks.
+
+impl keeps its recipe leader, then offers Muse high before ordinary fallbacks;
+pr-fix offers Muse low as a fallback. Night/Alibaba bias retains its existing
+fallback priority. Research, planning, spec authorship and local roles do not
+implicitly use Muse. muse-high/muse-low are separate Goose providers for the same native model ID,
+with reasoning_effort set per model and a 32768 output-token cap. Review never
+uses low. Both aliases are one family for independence purposes.
+
+Contributor prompts/responses may improve Meta products. Set shareability only
+for work whose complete required source/tool evidence is suitable for sharing.
+This is an explicit classification gate, not an automated privacy guarantee.
+The existing recipe prohibitions and gates remain binding; sensitive evidence,
+architecture ambiguity or repeated failures require rerouting/escalation.
+No automatic merge or approval bypass has been added.
+
+Successful Muse writer calls add SHA provenance under GSP_CACHE/muse-authored.
+Review excludes Muse if those commits are in the PR's ancestry but not its base.
+An unknown head/base refuses Muse review. Keep the cache shared by writer and
+reviewer; external Muse-authored changes need provenance imported or Muse review
+disabled with GSP_MUSE=0. Do not clear provenance during an active review loop.
+The existing fallback.log and run ledger record the provider (and thus effort).
+
+Enable for a shareable PR:
+  GSP_MUSE_SHAREABLE=1 gsp review <PR>
+Supply META_API_KEY through your normal secret environment; never in recipes.
+Native Muse Code login/subscription credentials are not assumed API keys.
+
+Sources:
+- https://research.meta.ai/blog/introducing-muse-spark-1-3
+- https://github.com/meta-models/meta-model-cookbook/tree/main/01_api_fundamentals
+- https://vercel.com/ai-gateway/models/muse-spark-1.3-contributor
+- https://aiscroll.io/article/reviews/muse-spark-13-contributor/
+
+---
+
 # Goose setup - four-tier, token-optimised
 
 Configured 2026-08-27. Goose 1.47.0.
@@ -17,7 +64,94 @@ Opus 5.
 | **Heavy** | Codex ACP (`gpt-5.6-sol`) - default | cloud tokens | writing code, deep research, documentation |
 | **Heavy+**| Claude ACP (`claude-opus-5[1m]`) | cloud tokens | 1M-context research, planning, first-push implementation |
 | **Standard** | Claude ACP (`claude-sonnet-5[1m]`) | cloud tokens | fixing and spec-writing — roles an independent reviewer checks |
+| **Peer** | DashScope (`deepseek-v4-pro`, `qwen3.8-max`, `glm-5.2`) | pay-per-token | PR review; 1M-context implementation; spec authoring and fixing |
 | **Cheap** | Ollama `granite-agent` (local) | free        | analysing output, validating, cross-checking, GitHub churn, drafting comms |
+
+**The Peer tier is assigned by fit, not by what is left (2026-09-15).** It used
+to sit at the bottom of every ladder as a floor — see "Why the DashScope floor
+exists" below, which is still true about *why the rung survives a spent
+subscription*, and no longer true about *where it sits*. Three roles now lead
+with it:
+
+| Role | Rung 1 | Why this model, not a cheaper seat |
+|---|---|---|
+| `pr-review` | `deepseek-v4-pro` | Review here is audit-against-a-checklist over a bounded diff, and this is a **third vendor** — so the reviewer is cross-vendor from both implementer tiers by construction rather than by luck |
+| `spec-author`, `docs` | `glm-5.2` | Finding-by-finding refinement against supplied findings, 202k ctx. Puts the author on a different vendor from the Codex-led reviewer |
+| `impl`, `research` | `qwen3.8-max` at rung 2 | "Why this way round" says the implementer needs the window; at 1M ctx this is an **equal on that axis**, ranked behind Opus rather than beneath it |
+
+`glm-5.2` was served by the provider but named in **no** ladder at all before
+this, and `gsp probe` never tested it. Both fixed.
+
+### Reviewers alternate vendors 50/50 (2026-09-15)
+
+"Leads the ladder" and "actually gets used" are different things. Rung 0 comes
+from the recipe's pin, so a reviewer role pinned to one vendor used that vendor
+on **every** round and the other only once the first was spent — a fallback
+relationship wearing a peer's label. The two checking roles now alternate per
+invocation via a counter in `$GSP_CACHE/rr-<recipe>.count`:
+
+| Role | odd invocation | even invocation |
+|---|---|---|
+| `pr-review` | `chatgpt_codex/gpt-5.6-sol` | `dashscope/deepseek-v4-pro` |
+| `spec-review`, `spec-verify` | `chatgpt_codex/gpt-5.6-terra` | `dashscope/deepseek-v4-pro` |
+
+Measured over 10 invocations each: 5/5 both ways. Round-robin rather than a
+coin flip — over the handful of rounds a PR actually gets, a random streak is
+indistinguishable from the old fixed behaviour, and the point is measurable
+parity, not expected parity. The vendor **not** picked sits immediately behind
+the leader, so a spent window still finishes the round. An explicit
+`GSP_*_PROVIDER`/`_MODEL` still wins outright, which is what keeps the
+independence pins working. With no key, Codex leads and DashScope is not
+offered at all.
+
+### Redirection to Alibaba when Codex or Claude hit quota
+
+Two independent layers, both verified 2026-09-15:
+
+**1. Goose's own provider fallback** — `chatgpt_codex` and `claude-acp` both
+declare `fallback_provider: dashscope`, `fallback_model: qwen3.8-max`. Until
+this date both pointed at `qwen3-coder-plus`, which this plan does not serve,
+so the redirection returned `404 model_not_found` and silently did nothing.
+
+**2. `gsp`'s ladder** — `classify_out` maps a spent window to `quota`, and
+`GSP_ON_LIMIT` defaults to `swap`, so the ladder steps to the next rung
+immediately. The 30-minute `GSP_WAIT_MAX` that `build`/`loop`/`specloop` set
+applies **only** when `$n -eq ${#rungs[@]}` — the last rung — so waiting is
+what happens after the whole ladder is spent, never instead of swapping.
+
+Every role reaches a DashScope rung by **rung 2** at the latest. `pr-fix` and
+`spec-write` were moved ahead of both remaining subscription tiers for this
+reason: quota failures **cluster** rather than arrive singly — on 2026-09-07
+`impl` lost opus, sol and sonnet inside twenty seconds, and on 2026-09-14
+Luna, Sonnet and Terra all refused a `spec-author` round that
+`dashscope/qwen3.8-flash` then completed. Walking two spent tiers to reach the
+one rung that is never capped is latency bought for nothing.
+
+**Duplicate rungs are now collapsed.** Rung 0 is the literal `"|"` placeholder
+when the caller passes no pin, so it resolves to the recipe's own model — which
+was frequently the same model the ladder listed next, invisibly: `impl` ran
+opus then opus, `spec-author` and `docs` ran glm-5.2 then glm-5.2. A quota
+refusal therefore spent the next rung re-asking the model that had just
+refused, delaying the redirect by a whole rung.
+
+**A missing key is now decided once, not per role.** `dashscope_configured()`
+drops every DashScope rung when `DASHSCOPE_API_KEY` is absent, so an
+unconfigured plan costs zero failed calls and the promotion above activates by
+itself the day the key exists. This matters more now that these models lead
+ladders: a missing key classifies as `fail` (step down) only by accident of
+wording, and the day anyone maps `missing required key` to `auth` — which is
+what it is — a rung-1 DashScope would **abort the whole ladder**, because
+`auth` deliberately returns rather than swaps. Override with `GSP_DASHSCOPE=1`
+when the key lives in Goose's keychain rather than the environment, or
+`GSP_DASHSCOPE=0` to force the rungs out.
+
+> **Caveat worth knowing before you set the key.** With DashScope at rung 1, a
+> *wrong* key is not a soft failure: `invalid_api_key` classifies as `auth`,
+> and `auth` returns rather than swapping, so `pr-review` and `spec-author`
+> would hard-fail instead of falling back. That is the existing design's
+> deliberate choice — "swapping would just hide it" — and it is the right one,
+> but it is louder at rung 1 than it was at rung 3. Run `gsp probe` once after
+> setting the key.
 
 ### Specification model ladder (2026-08-29)
 
@@ -308,6 +442,26 @@ What is NOT a preference: **the reviewer must never be the model that wrote the
 code in that PR.** Direction is taste; sameness is the defect. If one tier is
 unavailable, skip the round rather than let one model review its own branch.
 
+> **Open gap, found 2026-09-15: nothing enforces that rule at runtime.**
+> Independence is a *configuration* convention — different default providers per
+> role — not an invariant `gsp` checks. The fallback ladder can therefore
+> collapse it silently, and did: authoring PR #98, `spec-author` hit three
+> transient errors on `chatgpt_codex/gpt-5.6-luna` and fell to
+> `claude-acp/claude-sonnet-5[1m]`. Had the reviewer's ladder fallen the same
+> way, Sonnet would have reviewed its own text and the round would have been
+> posted as independent. Nothing in the log or the PR would have said so.
+>
+> Until a guard exists, pin the reviewer away from whatever actually served the
+> author — read the rung from `$GSP_CACHE/fallback.log`, then:
+>
+>     GSP_SPEC_REVIEW_PROVIDER=chatgpt_codex GSP_SPEC_REVIEW_MODEL=gpt-5.6-terra \
+>     GSP_NO_FALLBACK=1 gsp specreview <pr>
+>
+> `GSP_NO_FALLBACK=1` is the load-bearing half: without it a spent Terra window
+> re-opens the same hole the pin was closing. Failing the round loudly is the
+> behaviour this section already asks for — "skip the round" — so one rung is
+> correct here rather than merely cautious.
+
 Separation is not decoration. The reviewer runs in a **different clone**, on a
 **detached HEAD**, with `remote.origin.pushurl` set to `DISABLED-BY-GSP`, so it
 has no branch to commit onto and no remote to push to. A reviewer that can
@@ -419,6 +573,44 @@ carry the source PR URL and merge SHA, and
 mapping and final `READY` state. The unique suffix allows later amendments to
 the same specification to produce distinct implementation units.
 
+### Receipts go stale on their own — `gsp receipts` (added 2026-09-15)
+
+A receipt's `status` was only ever written at two moments: the first
+implementation push (`reviewing`), and a build loop reaching `READY` inside
+that same invocation. Nothing wrote to it afterwards. So a PR merged later, a
+loop resumed after an interruption, or a chain finished by hand leaves the
+receipt asserting a state that stopped being true — and the receipt is the
+only durable record of what a spec PR actually produced.
+
+That is not hypothetical. On 2026-09-15 all six receipts on this machine read
+`reviewing` or `READY` while **every one** of their implementation PRs (#61,
+#68, #72, #75, #81, #95) had merged, some of them eleven days earlier. Asked
+"what has shipped?", the receipts could not answer, and the same question was
+being answered wrongly at the time by `specs/README.md` §6 and by
+ENS-ROADMAP-001 §4.7 — which is how REV-2 and REV-3 came to be queued as
+unstarted work ten days after they merged.
+
+    gsp receipts                  the ledger: spec PR, impl PR, status, roadmap
+    gsp receipts sync             reconcile every status against GitHub
+    gsp receipts link <spec-pr> <roadmap-pr> <section>
+    gsp receipts new  <spec-pr> <impl-pr> [spec-path]
+
+`sync` gives the lifecycle the terminal state it never had (`merged`/`closed`),
+and stamps `implementation_merged_at` from GitHub — a merged receipt that
+cannot say *when* is only half a record. Run it before trusting any queue.
+
+`link` records **which roadmap section a chain implements**. When one roadmap
+PR is split across many spec PRs — ENS-ROADMAP-001 (#89) decides thirteen
+candidates in §§4.1–4.13, each intended as its own spec PR and its own
+implementation PR — nothing else in the repository or the cache captures that
+parent link, so coverage cannot be read back. `build-pr` now writes it at the
+moment it is true from `GSP_ROADMAP_PR` / `GSP_ROADMAP_SECTION`:
+
+    GSP_ROADMAP_PR=89 GSP_ROADMAP_SECTION=4.4 gsp build-pr 94
+
+`new` backfills a chain `build-pr` never created — a spec amended directly in
+its implementation PR, or work finished before these fields existed.
+
 A normal `gsp build <spec>` is always a fresh start. It fetches `origin/dev`,
 resolves and reads the specification from that fetched Git tree (never from the
 caller's current checkout), and creates `feat/<spec-filename-slug>` as a clean
@@ -504,6 +696,45 @@ reviewer returns `READY`. Use it when you trust the unit; use the individual
 commands when you do not. **Read the findings before running the fixer** — that
 is the one manual step worth keeping, because the fixer will act on a wrong
 finding as readily as a right one.
+
+## Concise, capped rounds - coupled to ENS-WORKFLOW-001 (2026-09-22)
+
+Measured before this change, over eleven spec PRs on `ensans-storefront`
+(#64-#107): 176 findings, 59% marked MAJOR, 37% about record-keeping (PR-body
+formalities, version rows, stale pointers, counts), seven to eighteen rounds
+per PR, and review bodies of 300-960 words of which 200-450 were a
+"Checked and clean" narrative. One `pr-review` round cost 1.6-4M input tokens.
+`gsp specloop` had no round cap by default, and `gsp review` never passed the
+continuation parameters the recipe declared, so every round re-read the whole
+PR. Retrospectives had escalated to Opus/Sol seventeen times in fourteen days.
+
+What changed, and where each rule lives:
+
+| Rule | Recipe / script | Spec clause |
+|---|---|---|
+| Three rounds per PR; round 3 verdict carries ` - DECIDE`; every loop stops and prints the owner's decision list | `pr-review`, `spec-review` (`round` param); `bin/gsp` `decide_packet`, `GSP_SPECLOOP_MAX=3` | ENS-WORKFLOW-001 §2.3, FR-012 |
+| Only BLOCKER/MAJOR block; MINOR/QUESTION advisory; `ISSUES: n` counts blocking only | both reviewers, "SEVERITY - one test" | FR-004c |
+| Record-keeping is one bundled MINOR finding, never a round of its own | both reviewers, check (d)/(e) | FR-013 |
+| Owner decisions are `OWNER` findings: question, options, default; never graded | both reviewers; `pr-fix`/`spec-author` write `owner - … - default kept` | FR-014, README §8 |
+| Spec review does not grade implementation detail the document does not need | `spec-review` check (d) | §2.4, FR-015 |
+| Report budget: 8 findings x 5 lines, Coverage 5 bullets, Not verified 3 lines, under 450 words | both reviewers, "LENGTH BUDGET" | FR-013 |
+| Round comment is one line per finding (`taken` / `refused` / `accepted` / `owner`) plus a `Gates:` line | `pr-fix`, `spec-author`; `gsp coverage` checks it | §3.2 |
+| History rows are one sentence | `spec-author` | §3.1 |
+| Round >= 2 reviews the delta (`previous_reviewed_sha`, `case_file` now passed) | `bin/gsp review` | - |
+| Shared tool rules are a 10-line block, not 800 words, in every recipe; every recipe pins `extensions` | all recipes | - |
+| Retro runs locally only, never escalates | `bin/gsp` `ladder_for retro` | - |
+| Gates go to a file; only failure lines are read | `pr-fix`, reviewers | README §4 |
+
+The workflow step -> command mapping that ENS-WORKFLOW-001 §2 now cites:
+
+| Step | Command |
+|---|---|
+| 1-2 write/amend the spec, open the spec PR | `gsp define "<problem>"` (new) · `gsp specpr <spec> <branch> "<change>"` (amend) |
+| 3 spec review rounds (max 3) | `gsp specreview <pr>` · `gsp specloop <pr>` |
+| 5 first implementation push | `gsp build-pr <merged-spec-pr>` · `gsp impl <spec> "<what>" <branch>` |
+| 6 implementation review -> fix (max 3) | `gsp review <pr>` · `gsp fix <pr>` · `gsp loop <pr>` |
+| 7 ready check, report | `gsp ready <pr>` · `gsp wfcheck <pr>` · `gsp coverage <pr> <round>` |
+| round budget spent | the loop prints `decide_packet`; the owner decides |
 
 ## GitHub is the review surface
 
@@ -922,35 +1153,100 @@ The manual overrides below still work, but they are no longer the first line of
 defence. Every model call in `gsp` goes through one function, `goose_run`, and
 that is where the ladder lives.
 
-It sorts an upstream failure into four classes, because they want four different
+It sorts an upstream failure into five classes, because they want five different
 answers. The strings come off the real traces in `~/.cache/gsp/*.failed.log`:
 
 | class | what it looks like | what happens |
 | --- | --- | --- |
-| `quota` | `Rate limit exceeded: The usage limit has been reached.` | cross to the **other provider** — the subscription is spent, retrying is pointless for hours |
+| `quota` | `Rate limit exceeded: The usage limit has been reached.`; Claude's `You've hit your weekly limit · resets 5am` / `monthly spend limit` / `session limit`, all carrying `"errorKind": "rate_limit"` | cross to the **other provider** — the subscription is spent, retrying is pointless for hours |
 | `transient` | `server_is_overloaded`, `service_unavailable_error`, `server_error` | retry the **same** model, 15s then 30s |
 | `context` | `prompt is too long` | step to the next rung; a smaller sibling will not help, a different one might |
+| `action_limit` | `I've reached the maximum number of actions I can do without user input.` — Goose's own turn budget, **not** an upstream error, and it exits 0 | step to the next rung. A fresh session gets a fresh budget and finishes the remainder |
 | `auth` | `Unauthorized`, `invalid_api_key` | **stop**. Swapping would hide a credential problem you need to fix |
 
-Matching is confined to Goose's own `Ran into this error` block. A bare search
-for `503` or `401` across a run's output would read a line number in a diff as
-an outage and throw away a good review.
+Matching is confined to Goose's own `Ran into this error` block, with one
+necessary exception: `action_limit` has no error block to match against, so it is
+matched over the whole output and the phrase is spelled out in full, to stop a
+diff or a review that merely *mentions* an action limit from discarding a run
+that actually succeeded. A bare search for `503` or `401` across a run's output
+would read a line number in a diff as an outage and throw away a good review.
+
+The two newest classes were both found the hard way on PR #79 (2026-09-08):
+
+* `action_limit` used to fall through to the `ok` short-circuit, because Goose
+  exits 0 and prints no error marker. The ladder recorded the rung as a success,
+  never retried and never stepped down, and `gsp build` halted at its own "the
+  fixer made no commit" check with six findings fixed across 22 files stranded
+  uncommitted in the worktree — plus a halt message blaming tier or credits that
+  were in fact fine.
+* Claude's **weekly** wording was absent from the `quota` patterns even though
+  its monthly wording had been added for precisely this reason. Every Claude cap
+  in `fallback.log` therefore read `fail`, which retires the rung outright
+  instead of waiting out a window that reopens at a known hour.
 
 Rung 0 is always whatever the **recipe** pins, so recipes stay the single source
 of truth for tiering and the ladder is purely the chain below them. Rungs are
 ordered so the first fallback *crosses providers* — that is the one that
-survives a spent subscription — and only then steps down in capability:
+survives a spent subscription — and only then steps down in capability. The
+**last rung is always DashScope** (added 2026-09-08):
 
-| role | rung 0 (recipe) | rung 1 | rung 2 |
-| --- | --- | --- | --- |
-| `pr-review` | codex sol | **claude opus** | codex terra |
-| `impl`, `research`, `spec-research` | claude opus | **codex sol** | claude sonnet |
-| `pr-fix`, `spec-write` | claude sonnet | **codex terra** | claude opus |
-| `spec-review`, `spec-verify`, `spec-draft` | codex terra | **claude sonnet** | codex luna |
-| `spec-author`, `docs` | codex luna / terra | **claude sonnet** | codex terra |
-| local roles | ollama granite | codex luna | — |
+| role | rung 0 (recipe) | rung 1 | rung 2 | rung 3 (floor) |
+| --- | --- | --- | --- | --- |
+| `pr-review` | codex sol | **claude opus** | codex terra | dashscope deepseek-v4-pro |
+| `impl`, `research`, `spec-research` | claude opus | **codex sol** | claude sonnet | dashscope qwen3.8-max |
+| `pr-fix`, `spec-write` | claude sonnet | **codex terra** | claude opus | dashscope qwen3.8-flash |
+| `spec-review`, `spec-verify`, `spec-draft` | codex terra | **claude sonnet** | codex luna | dashscope qwen3.8-max |
+| `spec-author`, `docs` | codex luna / terra | **claude sonnet** | codex terra | dashscope qwen3.8-flash |
+| local roles | ollama granite | codex luna | — | dashscope qwen3.7-plus |
 
 The local rung exists for Ollama being down, not for quota — granite has none.
+
+### Why the DashScope floor exists
+
+> **Superseded in part, 2026-09-15 — "floor" now names a *property*, not a
+> *position*.** Everything below about pay-per-token surviving a spent
+> subscription still holds and is still why the rung is worth having. What no
+> longer holds is the claim that it "goes last": `deepseek-v4-pro` leads
+> `pr-review` and `glm-5.2` leads `spec-author`, both on fit. See the Peer tier
+> in "The routing rule". The argument below explains why these models are the
+> ones still answering in an outage; it is not an argument that they belong at
+> the bottom when everything is healthy.
+
+Rungs 1 and 2 are both *subscription* providers, so a single spent window can
+take out the whole ladder. That is not hypothetical: on 2026-09-07 the `impl`
+role lost claude opus (weekly limit), codex sol (subscription limit) and claude
+sonnet (weekly limit) within twenty seconds, `goose_run` printed `every rung for
+'impl' failed`, and `gsp build continue ENS-ANSWERHUB-001` died at step 5 with a
+clean worktree, no commit, no PR and no receipt. The spec had merged two hours
+earlier and the implementation simply never started.
+
+DashScope is pay-per-token with no subscription cap, so it is the one rung that
+is still answering exactly when the others are not. It goes **last**, not first,
+because a demoted review is a weaker gate on what merges — it is a floor, not a
+preference. For the same reason the floor model is chosen per role: `spec-review`
+and `impl` get the frontier reasoner (`qwen3.8-max`) rather than the standard
+tier, because those two are the roles where the tier *is* the point.
+
+Two things have to be right for the rung to work, and both were wrong before:
+
+* `~/.config/goose/custom_providers/dashscope.json` must point at the host the
+  key belongs to. An `sk-sp-` **Token Plan** key is rejected by the ordinary
+  `dashscope-intl.aliyuncs.com` host with `401 invalid_api_key`; it only works
+  against `token-plan.<region>.maas.aliyuncs.com`.
+* The model names must be ones the plan actually serves. `qwen3-coder-plus`,
+  `qwen3-coder-flash` and `kimi-k2.7-code` return `404 model_not_found` on the
+  Token Plan, so a ladder rung naming them dies just as dead as a spent
+  subscription. List what is served before adding a name:
+
+      curl -s "$BASE/models" -H "Authorization: Bearer $DASHSCOPE_API_KEY"
+
+`gsp probe` now probes the DashScope rungs alongside the subscription ones, so a
+mis-set base URL or a renamed model shows up there instead of at 3am mid-build.
+
+Note the interaction with waiting: `on_limit=swap` only parks on the **last**
+rung, which is now DashScope. A DashScope `quota` classification means a spend
+cap rather than a subscription window, so `GSP_WAIT_MAX` will idle where it used
+to retry — set `GSP_ON_LIMIT=fail` if you would rather the run stop.
 
 ### Waiting instead of demoting
 
@@ -1175,3 +1471,32 @@ replacement.
 
 `gpr` was the obvious name and is already an alias for `git pull --rebase` in
 your zsh config. Hence `gsp`.
+
+## Cockpit usage compatibility (2026-09-16)
+
+Cockpit v0.2.2 cannot import the timestamp shape in this Goose v1.47 database. `~/.local/bin/cockpit` now wraps the original `/usr/local/bin/cockpit`, refreshes an allowlisted metadata snapshot using `~/.local/bin/goose-cockpit-sync`, and keeps it current every three seconds while cockpit runs. Restart an existing cockpit to load `~/.config/agent-cockpit/config.toml`.
+
+The snapshot at `~/.local/share/goose/cockpit-usage/sessions.db` contains only session IDs, model names, providers, timestamps and token counters. No transcript, tool output, credentials, or customer data is exported. The original Goose database is read-only. Cockpit counts Goose sessions, while `gsp usage` counts model calls.
+
+Muse pricing in cockpit is an estimate at the published Contributor rates: $0.10/M input, $0.20/M output, $0.002/M cached input (https://vercel.com/ai-gateway/models/muse-spark-1.3-contributor). The Goose session export does not include separate cached-token counters, so the cockpit estimate treats all input as uncached. Historical Goose ledger costs remain unchanged; missing costs display as unknown in `gsp usage`.
+
+### Review publication guard
+
+A completed review that cannot be published now returns a nonzero status, preserving findings in the outbox and stopping author/fix loops before stale findings can be used. Pending reviews also block a resumed loop before any paid model call. Recover just the affected PR with `gsp outbox flush 101`; plain `gsp outbox flush` remains a global replay and should only be used intentionally.
+
+### Mechanical Muse turn limits
+
+Muse rungs now receive Goose's actual `--max-turns` limit: 32 for bounded fixes, 48 for explicitly pinned spec refinement, 64 for implementation and 96 for review/checking. Configure positive limits (up to 4096) with `GSP_MUSE_FIX_MAX_TURNS`, `GSP_MUSE_AUTHOR_MAX_TURNS`, `GSP_MUSE_IMPL_MAX_TURNS`, or `GSP_MUSE_REVIEW_MAX_TURNS`. When Goose asks to continue at that limit, GSP classifies the stop as `action_limit` and tries the next eligible model with the unfinished edits preserved. Review roles still require a valid verdict and independent authorship.
+
+### Explicit primary document for coordinated spec PRs
+
+When a PR amends several documents, use `GSP_SPEC_DOCUMENT=specs/CONVERSION_TRACKING_SPECIFICATION.md gsp specloop 101` to keep refinement and the printed implementation handoff attached to ENS-CONV-001. The override must be a changed non-README Markdown document under `specs/`. Existing invocations retain their original first-document default. This selects the handoff document; a clean review still does not adopt it or close its owner/implementation gates.
+
+### Preserved Muse edits and review independence
+
+GSP retains branch provenance when a Muse writer stops before committing.
+A subsequent writer that commits those preserved edits records the final
+commit as containing Muse-authored work, including across separate GSP runs.
+Pending or unknown provenance excludes Muse from review until the handoff is
+settled; both effort levels belong to the same model family. Local fixture
+checks cover same-run fallback and resumed handoffs in both output modes.
