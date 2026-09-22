@@ -1,9 +1,9 @@
 version: 1.0.0
 title: Documentation Writer
-description: Write or refresh documentation from real code, verified against the source. Standard tier (Codex Terra) - documentation is written FROM verified source, not judged, and the frontier reviewer never sees it; escalate per-run with --model gpt-5.6-sol if a document turns out to need it.
+description: Write or refresh documentation from real code, verified against the source. Peer tier (DashScope GLM-5.2) - documentation is written FROM verified source, not judged, and the frontier reviewer never sees it; escalate per-run with --model gpt-5.6-sol if a document turns out to need it.
 settings:
-  goose_provider: chatgpt_codex
-  goose_model: gpt-5.6-terra
+  goose_provider: dashscope
+  goose_model: glm-5.2
   temperature: 0.3
 parameters:
   - key: target
