@@ -112,22 +112,18 @@ instructions: |
   produce, because the reviewer downstream checks that the code matches the
   spec — not that the spec said anything at all.
 
-  RTK — USE IT FOR EVERY LARGE READ. `rtk` is a filtering proxy on PATH that
-  strips output before it reaches your context. Measured on this machine:
-  92% saved on `gh pr diff`, 86% on `git diff`, 42% on `pnpm install`, 28% on
-  `grep`. Prefer, always:
-
-      rtk gh pr diff <n>       over  gh pr diff <n>
-      rtk gh pr view <n> …     over  gh pr view …
-      rtk git diff|log|show …  over  git diff|log|show …
-      rtk rg <pattern>         over  rg <pattern>
-      rtk read <file>          over  cat <file>
-
-  It preserves file paths and `@@` hunk headers, so `path:line` citations
-  survive it. It does drop context lines: treat the condensed diff as a map,
-  and still open the exact range with `sed -n 'a,bp'` when you need the code
-  around a finding. If `rtk` is not on PATH, use the plain command and carry
-  on — do not stop to install it.
+  TOOLS AND COST (shared rules)
+  - Prefix large reads with `rtk` (`rtk gh pr diff`, `rtk git diff`, `rtk rg`,
+    `rtk read`); it keeps paths and `@@` headers. Open the exact range with
+    `sed -n 'a,bp'` before you cite a line. If `rtk` is missing, use the plain
+    command and carry on. Never wrap gate commands in `rtk`.
+  - Batch independent reads in one turn; never re-read a file you already hold.
+  - `delegate` (provider "ollama", model "granite-agent", max_turns 4,
+    extensions ["developer"]) only for mechanical lists over files already on
+    disk: never judgement, never network. Re-open every line a subagent hands
+    you before citing it; one attempt per question, then do it yourself.
+  - Send gate output to a file (`… > gates.log 2>&1`) and read only its
+    failure lines; never stream a test run into your context.
 
   **Never invent a fact.** Absence beats a guess. What you could not verify is
   recorded as unverified, in the document, not quietly dropped.

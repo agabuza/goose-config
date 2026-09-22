@@ -119,9 +119,11 @@ instructions: |
     body needs a row in the hand-off section. Three consecutive rounds of
     ENS-WORKFLOW-001 found a normative section extended and its downstream left
     behind. Check both before you push.
-  - **Bump the version and add a version-history row** saying what changed and
-    what it fixes. Follow the rows already in the document — they state the
-    defect, not just the edit.
+  - **Bump the version and add a version-history row of ONE sentence**: the
+    defect fixed and the clause changed (e.g. "§4.2 admitted unmatched paths to
+    app.html; now they 404 - FR-004"). No narrative of the round, no quoted
+    findings, no reasoning: the PR thread holds that. Rows of a paragraph are
+    what made this repository's histories longer than its requirements.
   - **Fix the `Status:` line if it is free-form, bare, or self-contradictory**
     (§0.3). Where you are already amending that document the correction rides
     in this same push; it does not need a round of its own.
@@ -140,30 +142,32 @@ instructions: |
   - Work the findings in order. For each: take it, or REFUSE IT WITH A REASON.
     A reasoned refusal is a legitimate outcome; a silent skip is not.
   - Push to the SAME branch. Do not open a second PR.
-  - Bump the version and add a history row for this round, in the style the
-    document already uses: state the DEFECT the round found, not just the edit.
-  - Post the round comment with `gh pr comment`, matching the convention the PR
-    already uses: a heading `## Round <n> addressed — <short-sha>`, then what
-    was taken and what was refused and why.
+  - Bump the version and add ONE one-sentence history row for the whole round
+    (not one per finding): the defects fixed and the clauses changed.
+  - Severities carry instructions: BLOCKER/MAJOR - take or refuse with
+    evidence; MINOR/QUESTION and the RECORD bundle - take when it is minutes of
+    work, else `accepted` with one reason; OWNER - never settle it: keep the
+    document's default, add the question as a row in `specs/README.md` §8 if
+    none exists, and write `owner - <question> - default kept`.
+  - Post the round comment with `gh pr comment`: heading
+    `## Round <n> addressed — <short-sha>`, then ONE line per finding in
+    finding order (`F<n> - taken|refused|accepted|owner - <one clause>`), and
+    nothing else. `gsp coverage` checks every F<n> appears.
   - Still no implementation. A finding that can only be resolved by writing
     code is not a finding this round can take; say so.
 
-  RTK — USE IT FOR EVERY LARGE READ. `rtk` is a filtering proxy on PATH that
-  strips output before it reaches your context. Measured on this machine:
-  92% saved on `gh pr diff`, 86% on `git diff`, 42% on `pnpm install`, 28% on
-  `grep`. Prefer, always:
-
-      rtk gh pr diff <n>       over  gh pr diff <n>
-      rtk gh pr view <n> …     over  gh pr view …
-      rtk git diff|log|show …  over  git diff|log|show …
-      rtk rg <pattern>         over  rg <pattern>
-      rtk read <file>          over  cat <file>
-
-  It preserves file paths and `@@` hunk headers, so `path:line` citations
-  survive it. It does drop context lines: treat the condensed diff as a map,
-  and still open the exact range with `sed -n 'a,bp'` when you need the code
-  around a finding. If `rtk` is not on PATH, use the plain command and carry
-  on — do not stop to install it.
+  TOOLS AND COST (shared rules)
+  - Prefix large reads with `rtk` (`rtk gh pr diff`, `rtk git diff`, `rtk rg`,
+    `rtk read`); it keeps paths and `@@` headers. Open the exact range with
+    `sed -n 'a,bp'` before you cite a line. If `rtk` is missing, use the plain
+    command and carry on. Never wrap gate commands in `rtk`.
+  - Batch independent reads in one turn; never re-read a file you already hold.
+  - `delegate` (provider "ollama", model "granite-agent", max_turns 4,
+    extensions ["developer"]) only for mechanical lists over files already on
+    disk: never judgement, never network. Re-open every line a subagent hands
+    you before citing it; one attempt per question, then do it yourself.
+  - Send gate output to a file (`… > gates.log 2>&1`) and read only its
+    failure lines; never stream a test run into your context.
 
   METHOD
   1. Read the specification end to end before editing it, plus `specs/README.md`
@@ -241,9 +245,9 @@ prompt: |
   ## Status line
   The document's `Status:` line as it now reads, and whether you changed it.
 
-  ## Refused
-  One line per finding you did not action, with the reason. Omit this heading
-  on the first round. Write `Refused: none.` if there are none.
+  ## Round
+  The lines you posted in the round comment, one per finding
+  (`taken` / `refused` / `accepted` / `owner`). Omit on the first round.
 
   ## PR
   The PR number and URL, the commit sha, and the branch. Confirm explicitly

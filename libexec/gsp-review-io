@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Move gsp findings between a local markdown report and a GitHub PR review.
+
+The PR is the review surface: findings are posted as inline comments anchored at
+path:line, which is how this repository's rounds are already written. Anything
+that cannot be anchored to the diff goes in the review body so nothing is lost.
+
+  gsp-review-io post  <repo> <pr> <round> <findings.md>
+  gsp-review-io fetch <repo> <pr>
+  gsp-review-io head  <repo> <pr>   -> the commit the newest review was made against
+
+`post` stamps the reviewed commit into the review marker. `fetch` reads it back
+out and states it in the report, and `head` returns it alone, so a caller can
+tell a current review from one that a later push has superseded. Losing that
+was how a round-1 review of an old head got replayed as if it still described
+the branch.
+"""
+import json, re, subprocess, sys
+
+MARK = "gsp:review"
+
+
+def gh(*args, inp=None):
+    r = subprocess.run(["gh", *args], capture_output=True, text=True, input=inp)
+    if r.returncode:
+        sys.exit(f"gsp-review-io: gh {' '.join(args[:3])} failed: {r.stderr.strip()}")
+    return r.stdout
+
+
+def diff_lines(repo, pr):
+    """New-side line numbers that a comment may be anchored to, per file."""
+    out, path, ln, ok = gh("pr", "diff", str(pr), "--repo", repo), None, 0, {}
+    for line in out.splitlines():
+        if line.startswith("+++ b/"):
+            path = line[6:]
+            ok.setdefault(path, set())
+        elif line.startswith("@@"):
+            m = re.search(r"\+(\d+)", line)
+            ln = int(m.group(1)) if m else 0
+        elif path and line[:1] in ("+", " ") and not line.startswith("+++"):
+            ok[path].add(ln)
+            ln += 1
+        elif path and line.startswith("-"):
+            pass
+    return ok
+
+
+def split_findings(text):
+    """-> (verdict, [(title, body, path, line)], trailing_sections)"""
+    verdict = ""
+    m = re.search(r"^## Verdict\s*\n(.*?)(?=^## )", text, re.S | re.M)
+    if m:
+        verdict = m.group(1).strip()
+    body_after = ""
+    m = re.search(r"^(## (?:Coverage|Checked and clean).*)", text, re.S | re.M)
+    if m:
+        body_after = m.group(1).strip()
+    blocks = re.split(r"^(?=### F\d+ )", text, flags=re.M)
+    out = []
+    for b in blocks:
+        if not b.startswith("### F"):
+            continue
+        b = re.split(r"^## ", b, flags=re.M)[0].strip()
+        title = b.splitlines()[0][4:].strip()
+        w = re.search(r"\*\*Where:\*\*\s*`?([^`\s:]+):(\d+)", b)
+        out.append((title, b, w.group(1) if w else None, int(w.group(2)) if w else None))
+    return verdict, out, body_after
+
+
+def cmd_post(repo, pr, rnd, path):
+    text = open(path).read()
+    verdict, findings, trailing = split_findings(text)
+    if not findings and "## Verdict" not in text:
+        sys.exit("gsp-review-io: that file is not a review report")
+    head = gh("pr", "view", str(pr), "--repo", repo, "--json", "headRefOid",
+              "-q", ".headRefOid").strip()
+    anchorable = diff_lines(repo, pr)
+    inline, orphan = [], []
+    for title, block, f, ln in findings:
+        if f and ln and ln in anchorable.get(f, ()):
+            inline.append({"path": f, "line": ln, "side": "RIGHT", "body": block})
+        else:
+            why = "no path:line" if not f else f"{f}:{ln} is not in this diff"
+            orphan.append(f"{block}\n\n*(not anchorable — {why})*")
+    body = [f"## Review round {rnd}", "", "### Verdict", verdict or "(none stated)"]
+    if orphan:
+        body += ["", "### Findings not anchorable to the diff", ""] + orphan
+    if trailing:
+        body += ["", trailing]
+    body += ["", f"<!-- {MARK} round={rnd} head={head} -->"]
+    payload = {"commit_id": head, "event": "COMMENT",
+               "body": "\n".join(body), "comments": inline}
+    gh("api", f"repos/{repo}/pulls/{pr}/reviews", "-X", "POST", "--input", "-",
+       inp=json.dumps(payload))
+    print(f"posted round {rnd}: {len(inline)} inline, {len(orphan)} in the body",
+          file=sys.stderr)
+
+
+def cmd_head(repo, pr):
+    """Print the commit the newest gsp review was made against, and nothing else."""
+    reviews = json.loads(gh("api", f"repos/{repo}/pulls/{pr}/reviews", "--paginate"))
+    mine = [r for r in reviews if r.get("body") and MARK in r["body"]]
+    if not mine:
+        sys.exit(f"gsp-review-io: no gsp review posted on {repo}#{pr}")
+    m = re.search(r"head=([0-9a-f]{7,40})", mine[-1]["body"])
+    if not m:
+        # Reviews posted before the marker carried a head cannot be placed.
+        sys.exit("gsp-review-io: newest review records no head commit")
+    print(m.group(1))
+
+
+def cmd_fetch(repo, pr):
+    reviews = json.loads(gh("api", f"repos/{repo}/pulls/{pr}/reviews", "--paginate"))
+    mine = [r for r in reviews if r.get("body") and MARK in r["body"]]
+    if not mine:
+        sys.exit(f"gsp-review-io: no gsp review posted on {repo}#{pr}")
+    latest = mine[-1]
+    rnd = re.search(r"round=(\d+)", latest["body"])
+    rnd = rnd.group(1) if rnd else "?"
+    # The commit this review actually looked at. `post` has always written it
+    # into the marker; nothing read it back, so a superseded review was
+    # indistinguishable from a current one to every consumer downstream.
+    head = re.search(r"head=([0-9a-f]{7,40})", latest["body"])
+    head = head.group(1) if head else ""
+    comments = json.loads(gh("api", f"repos/{repo}/pulls/{pr}/comments", "--paginate"))
+    mine_c = [c for c in comments
+              if c.get("pull_request_review_id") == latest["id"]]
+    verdict = re.search(r"### Verdict\s*\n(.*?)(?=\n###|\n<!--|\Z)",
+                        latest["body"], re.S)
+    print(f"<!-- gsp:fetched round={rnd} head={head or 'unknown'} -->")
+    print(f"## Reviewed commit\n\n"
+          f"Round {rnd}, made against `{head or 'unknown'}`. Findings below "
+          f"describe THAT tree. If the branch head has moved since, they may "
+          f"already be addressed - verify against the current head before "
+          f"treating any of them as outstanding.\n")
+    print(f"## Verdict\n{(verdict.group(1).strip() if verdict else '(none)')}\n")
+    print("## Findings\n")
+    n = 0
+    for c in mine_c:
+        n += 1
+        b = c["body"]
+        if not b.lstrip().startswith("### F"):
+            b = f"### F{n} - {b.splitlines()[0][:80]}\n{b}"
+        if "**Where:**" not in b:
+            b += f"\n- **Where:** `{c['path']}:{c.get('line') or c.get('original_line')}`"
+        print(b + "\n")
+    rest = re.search(r"### Findings not anchorable to the diff\s*\n(.*?)(?=\n## |\n<!--|\Z)",
+                     latest["body"], re.S)
+    if rest:
+        print(rest.group(1).strip() + "\n")
+    tail = re.search(r"(## Checked and clean.*?)(?=\n<!--|\Z)", latest["body"], re.S)
+    if tail:
+        print(tail.group(1).strip())
+    print(f"\n<!-- fetched round {rnd} from {repo}#{pr} -->", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    if sys.argv[1] == "post":
+        cmd_post(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5])
+    elif sys.argv[1] == "fetch":
+        cmd_fetch(sys.argv[2], sys.argv[3])
+    elif sys.argv[1] == "head":
+        cmd_head(sys.argv[2], sys.argv[3])
+    else:
+        sys.exit(__doc__)

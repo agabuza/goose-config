@@ -1,6 +1,9 @@
 version: 1.0.0
 title: Incident Analyst
 description: Read gsp's failure groups alongside the orchestrator source and propose concrete, minimal remediations. Read-only. Standard tier (Codex Terra) - this is judgement, so it never runs on the local 8B.
+extensions:
+  - type: builtin
+    name: developer
 settings:
   goose_provider: chatgpt_codex
   goose_model: gpt-5.6-terra

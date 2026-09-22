@@ -15,5 +15,15 @@ To install into a fresh Goose setup, clone this repository and copy its tracked
 files into `~/.config/goose`. Preserve any existing authentication material in
 `~/.config/goose/chatgpt_codex/`.
 
-The configuration references optional local wrappers such as `gsl` and `gsp`.
-Those wrappers are intentionally out of scope for this configuration export.
+The orchestrator **is** part of this repository since 2026-09-22, because
+`ENS-WORKFLOW-001` (the delivery workflow of `agabuza/ensans-storefront`)
+names its commands step by step:
+
+```bash
+install -Dm755 bin/gsp            ~/.local/bin/gsp
+install -Dm755 libexec/gsp-review-io ~/.local/libexec/gsp-review-io
+```
+
+`gsp` reads `META_API_KEY` from the environment or `~/.config/goose/muse-api-key`
+(never committed) and `DASHSCOPE_API_KEY` from the environment. `gsl` remains a
+local convenience outside this export.

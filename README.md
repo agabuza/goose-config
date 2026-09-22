@@ -697,6 +697,45 @@ commands when you do not. **Read the findings before running the fixer** — tha
 is the one manual step worth keeping, because the fixer will act on a wrong
 finding as readily as a right one.
 
+## Concise, capped rounds - coupled to ENS-WORKFLOW-001 (2026-09-22)
+
+Measured before this change, over eleven spec PRs on `ensans-storefront`
+(#64-#107): 176 findings, 59% marked MAJOR, 37% about record-keeping (PR-body
+formalities, version rows, stale pointers, counts), seven to eighteen rounds
+per PR, and review bodies of 300-960 words of which 200-450 were a
+"Checked and clean" narrative. One `pr-review` round cost 1.6-4M input tokens.
+`gsp specloop` had no round cap by default, and `gsp review` never passed the
+continuation parameters the recipe declared, so every round re-read the whole
+PR. Retrospectives had escalated to Opus/Sol seventeen times in fourteen days.
+
+What changed, and where each rule lives:
+
+| Rule | Recipe / script | Spec clause |
+|---|---|---|
+| Three rounds per PR; round 3 verdict carries ` - DECIDE`; every loop stops and prints the owner's decision list | `pr-review`, `spec-review` (`round` param); `bin/gsp` `decide_packet`, `GSP_SPECLOOP_MAX=3` | ENS-WORKFLOW-001 §2.3, FR-012 |
+| Only BLOCKER/MAJOR block; MINOR/QUESTION advisory; `ISSUES: n` counts blocking only | both reviewers, "SEVERITY - one test" | FR-004c |
+| Record-keeping is one bundled MINOR finding, never a round of its own | both reviewers, check (d)/(e) | FR-013 |
+| Owner decisions are `OWNER` findings: question, options, default; never graded | both reviewers; `pr-fix`/`spec-author` write `owner - … - default kept` | FR-014, README §8 |
+| Spec review does not grade implementation detail the document does not need | `spec-review` check (d) | §2.4, FR-015 |
+| Report budget: 8 findings x 5 lines, Coverage 5 bullets, Not verified 3 lines, under 450 words | both reviewers, "LENGTH BUDGET" | FR-013 |
+| Round comment is one line per finding (`taken` / `refused` / `accepted` / `owner`) plus a `Gates:` line | `pr-fix`, `spec-author`; `gsp coverage` checks it | §3.2 |
+| History rows are one sentence | `spec-author` | §3.1 |
+| Round >= 2 reviews the delta (`previous_reviewed_sha`, `case_file` now passed) | `bin/gsp review` | - |
+| Shared tool rules are a 10-line block, not 800 words, in every recipe; every recipe pins `extensions` | all recipes | - |
+| Retro runs locally only, never escalates | `bin/gsp` `ladder_for retro` | - |
+| Gates go to a file; only failure lines are read | `pr-fix`, reviewers | README §4 |
+
+The workflow step -> command mapping that ENS-WORKFLOW-001 §2 now cites:
+
+| Step | Command |
+|---|---|
+| 1-2 write/amend the spec, open the spec PR | `gsp define "<problem>"` (new) · `gsp specpr <spec> <branch> "<change>"` (amend) |
+| 3 spec review rounds (max 3) | `gsp specreview <pr>` · `gsp specloop <pr>` |
+| 5 first implementation push | `gsp build-pr <merged-spec-pr>` · `gsp impl <spec> "<what>" <branch>` |
+| 6 implementation review -> fix (max 3) | `gsp review <pr>` · `gsp fix <pr>` · `gsp loop <pr>` |
+| 7 ready check, report | `gsp ready <pr>` · `gsp wfcheck <pr>` · `gsp coverage <pr> <round>` |
+| round budget spent | the loop prints `decide_packet`; the owner decides |
+
 ## GitHub is the review surface
 
 Findings do not live in `~/.cache/gsp`. They live on the PR, as **inline review
