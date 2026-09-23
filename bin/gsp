@@ -2245,7 +2245,17 @@ decision)
   case $sub in
     status) [[ $# -ge 1 ]] || die "usage: gsp decision status <ID>"; spec_index decision "$1" ;;
     index)  spec_index register ;;
-    *) die "usage: gsp decision status <ID> | index   (local, free)" ;;
+    draft)  [[ $# -ge 1 ]] || die "usage: gsp decision draft <doc> [out]   (local, free)"; spec_index draft-records --doc "$1" --out "${2:-$CACHE/decisions}" ;;
+    *) die "usage: gsp decision status <ID> | index | draft <doc> [out]   (local, free)" ;;
+  esac
+  ;;
+
+changes)
+  # T3.1: split a document's version-history table into specs/changes/ files.
+  sub=${1:-}; shift || true
+  case $sub in
+    draft) [[ $# -ge 1 ]] || die "usage: gsp changes draft <doc> [out]   (local, free)"; spec_index draft-changes --doc "$1" --out "${2:-$MAIN/specs/changes}" ;;
+    *) die "usage: gsp changes draft <doc> [out]   (local, free)" ;;
   esac
   ;;
 
@@ -3555,6 +3565,10 @@ rather than fighting the shell over quotes.
   gsp index    [build|check]    specs/index.json; check = the CI invariants (local, free)
   gsp decision status <ID>      record header or register row + state (local, free)
   gsp decision index            the decisions register, generated (local, free)
+  gsp decision draft <doc> [out]  one record per register row + decision the doc
+                                names; unknown fields left for the owner (local, free)
+  gsp changes draft <doc> [out]  split a version-history table into one change
+                                file per row under specs/changes/ (local, free)
   gsp state    write [dir]      render specs/state/{queue,decisions}.md from GitHub
                                 and the index, deterministically (local, free)
   gsp state    check [dir]      exit 1 if a committed state file lost its header
