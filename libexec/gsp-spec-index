@@ -142,6 +142,11 @@ def build(root):
     docs, records = [], []
     h = hashlib.sha256()
     for p in sorted(specs.rglob('*.md')):
+        # specs/state/ holds generated output (`gsp state write`), not corpus:
+        # its existence must not move corpus_sha, or `state check` would see a
+        # different sha the moment the files it renders are on disk.
+        if p.relative_to(specs).parts[:1] == ('state',):
+            continue
         h.update(p.read_bytes())
         if p.parent.name == 'decisions':
             records.append(index_record(root, p))
