@@ -1570,6 +1570,12 @@ receipts)
       set -- "$CACHE"/build-pr*.receipt
       shopt -u nullglob
       [[ $# -gt 0 ]] || die "no receipts yet in $CACHE"
+      # A receipt was judged against a specific corpus; stamp that on every
+      # receipt sync touches, but leave an existing stamp alone when the index
+      # helper is unavailable - nothing new can be sourced from it then.
+      if [[ $sub == sync ]]; then
+        idx_sha=$(spec_index sha 2>/dev/null || true)
+      fi
       printf '%-8s %-8s %-10s %-12s %s\n' SPEC-PR IMPL-PR STATUS ROADMAP SPEC
       for f in "$@"; do
         spr=$(rcpt_get "$f" source_pr)
@@ -1594,6 +1600,9 @@ receipts)
             note "#$spr -> #$ipr: '$st' -> '$live'"
             st=$live
           fi
+        fi
+        if [[ $sub == sync && -n ${idx_sha:-} ]]; then
+          rcpt_set "$f" index_sha "$idx_sha"
         fi
         printf '%-8s %-8s %-10s %-12s %s\n' \
           "${spr:--}" "${ipr:--}" "${st:--}" \
@@ -2128,12 +2137,13 @@ fix)
 index)
   # specs/index.json and its invariants (roadmap step 1). `check` is the CI gate:
   # hard failures fail, unregistered decision ids warn until records exist.
+  # --json emits the same diagnostics as a machine-readable array for CI.
   sub=${1:-check}; shift || true
   case $sub in
     build) spec_index build --out "${1:-$MAIN/specs/index.json}" ;;
     check) spec_index check "$@" ;;
     sha)   spec_index sha ;;
-    *) die "usage: gsp index build [out] | check [--strict] | sha   (local, free)" ;;
+    *) die "usage: gsp index build [out] | check [--strict] [--json] | sha   (local, free)" ;;
   esac
   ;;
 

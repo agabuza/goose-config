@@ -567,8 +567,11 @@ unstarted work ten days after they merged.
     gsp receipts new  <spec-pr> <impl-pr> [spec-path]
 
 `sync` gives the lifecycle the terminal state it never had (`merged`/`closed`),
-and stamps `implementation_merged_at` from GitHub — a merged receipt that
-cannot say *when* is only half a record. Run it before trusting any queue.
+stamps `implementation_merged_at` from GitHub — a merged receipt that cannot
+say *when* is only half a record — and refreshes `index_sha` on every receipt
+it writes, so a receipt always records the corpus it was reconciled against.
+If the index helper is unavailable, the existing `index_sha` is left untouched.
+Run it before trusting any queue.
 
 `link` records **which roadmap section a chain implements**. When one roadmap
 PR is split across many spec PRs — ENS-ROADMAP-001 (#89) decides thirteen
@@ -716,7 +719,7 @@ never greps a 200 KB document to find a requirement:
 | Command | What it returns | Cost |
 |---|---|---|
 | `gsp index build [out]` | `specs/index.json`: every document's id, version, status, sections with line ranges, requirement rows, decision ids, cross-references, and every record under `specs/**/decisions/` | local |
-| `gsp index check [--strict]` | the CI invariants: record headers complete (`status`, `scope`, and `enforced_by` or `revisit_when`), no duplicate requirement ids, `Version:`/`Status:` present; unregistered decision ids warn until records exist | local |
+| `gsp index check [--strict] [--json]` | the CI invariants: record headers complete (`status`, `scope`, and `enforced_by` or `revisit_when`), no duplicate requirement ids, `Version:`/`Status:` present; unregistered decision ids warn until records exist. `--json` prints the same diagnostics as an array of `{level, path, line, message}` for CI; exit 0 clean, 1 on any hard failure, 0 on warnings only unless `--strict` | local |
 | `gsp spec get <doc> <§x.y|FR-nnn|OD-…>` | one clause plus the rows and decisions it names, one line each, capped | local |
 | `gsp decision status <ID>` | a record header, or the README §8 register row and its state | local |
 | `gsp decision index` | the register as markdown, generated | local |
@@ -738,7 +741,8 @@ definition, never MAJOR; and an unknown decision id is one RECORD line. When a
 round hits the §2.3 budget, `decide_packet` writes each OWNER finding as a
 `status: proposed` record in `~/.cache/gsp/decisions/`, ready to be placed under
 `specs/**/decisions/` once the corpus has that folder. `gsp receipts new`
-records `index_sha`, the corpus the chain was judged against.
+records `index_sha`, and `gsp receipts sync` refreshes it on every receipt it
+touches — the corpus the chain was judged against.
 
 Why this shape: measured on 2026-09-23, a spec-review round spent 26 of 35
 shell commands locating text in `specs/`, and 9 of the last 20 findings were

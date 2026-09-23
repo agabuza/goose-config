@@ -291,25 +291,39 @@ def resolve(ix, root, body, budget):
     return head + ''.join(out) + ('\nDecisions named:\n' + '\n'.join(dec_lines) + '\n' if dec_lines else '')
 
 
-def check(ix, strict=False):
+def check(ix):
     """Hard failures: record invariants, duplicate requirement ids, missing
-    header lines. Warnings (failures only with --strict): decision identifiers
-    named in a document that have neither a register row nor a record - true
-    of today's corpus, and the migration target, so they are reported, not
-    fatal, until the records exist."""
-    fails, warns = [], []
+    header lines. Warnings: decision identifiers named in a document that have
+    neither a register row nor a record - true of today's corpus, and the
+    migration target, so they are reported, not fatal, until the records exist.
+
+    Returns (errors, warnings), each a list of dicts with `level`, `path`,
+    `line` and `message`. `line` is None when no single line is at fault; the
+    duplicate-record error carries an internal `_parens` flag so the text form
+    can render its path in parentheses as it has since 2026-09-23."""
+    errors, warnings = [], []
+
+    def err(path, msg, line=None, parens=False):
+        d = {'level': 'error', 'path': path, 'line': line, 'message': msg}
+        if parens:
+            d['_parens'] = True
+        errors.append(d)
+
+    def warn(path, line, msg):
+        warnings.append({'level': 'warning', 'path': path, 'line': line, 'message': msg})
+
     seen_rec = set()
     for r in ix['records']:
         if r['id'] in seen_rec:
-            fails.append(f'duplicate record id {r["id"]} ({r["path"]})')
+            err(r['path'], f'duplicate record id {r["id"]}', parens=True)
         seen_rec.add(r['id'])
         for k in ('status', 'scope'):
             if not r.get(k):
-                fails.append(f'{r["path"]}: record lacks {k}')
+                err(r['path'], f'record lacks {k}')
         if not (r.get('enforced_by') or r.get('revisit_when')):
-            fails.append(f'{r["path"]}: record has neither enforced_by nor revisit_when')
+            err(r['path'], 'record has neither enforced_by nor revisit_when')
         if r.get('status') not in (None, 'proposed', 'accepted', 'superseded', 'deprecated'):
-            fails.append(f'{r["path"]}: status {r["status"]!r} is not proposed|accepted|superseded|deprecated')
+            err(r['path'], f"status {r['status']!r} is not proposed|accepted|superseded|deprecated")
     for d in ix['docs']:
         if Path(d['path']).name == 'README.md':
             continue
@@ -317,20 +331,28 @@ def check(ix, strict=False):
         # step table may legitimately repeat P1 or S2
         ids = [r['id'] for r in d['requirements'] if REQ_REF_RE.fullmatch(r['id']) or '-' in r['id']]
         for dup in sorted({i for i in ids if ids.count(i) > 1}):
-            fails.append(f'{d["path"]}: requirement id {dup} appears {ids.count(dup)} times')
+            err(d['path'], f'requirement id {dup} appears {ids.count(dup)} times')
         if not d['version']:
-            fails.append(f'{d["path"]}: no **Version:** line')
+            err(d['path'], 'no **Version:** line')
         if not d['status']:
-            fails.append(f'{d["path"]}: no **Status:** line')
+            err(d['path'], 'no **Status:** line')
     # every OD/DEC id named anywhere resolves to a register row or a record
     known = {r['id'] for r in ix['register']} | {r['id'] for r in ix['records']}
     for d in ix['docs']:
         for dd in d['decisions']:
             if dd['id'] not in known:
-                warns.append(f'{d["path"]}:{dd["line"]}: {dd["id"]} has no register row and no record')
-    if strict:
-        fails.extend(warns); warns = []
-    return fails, warns
+                warn(d['path'], dd['line'], f'{dd["id"]} has no register row and no record')
+    return errors, warnings
+
+
+def render_diag(d):
+    """Canonical single-line text for a diagnostic; byte-identical to the
+    strings `check` produced before the JSON shape split them into fields."""
+    if d.get('_parens'):
+        return f"{d['message']} ({d['path']})"
+    if d['line'] is not None:
+        return f"{d['path']}:{d['line']}: {d['message']}"
+    return f"{d['path']}: {d['message']}"
 
 
 def main():
@@ -339,7 +361,9 @@ def main():
     ap.add_argument('--index', help='use this index.json instead of scanning')
     sub = ap.add_subparsers(dest='cmd', required=True)
     b = sub.add_parser('build'); b.add_argument('--out')
-    c = sub.add_parser('check'); c.add_argument('--strict', action='store_true', help='warnings become failures')
+    c = sub.add_parser('check')
+    c.add_argument('--strict', action='store_true', help='warnings count as failures')
+    c.add_argument('--json', action='store_true', help='print a JSON array of diagnostics on stdout')
     g = sub.add_parser('get'); g.add_argument('doc'); g.add_argument('ref'); g.add_argument('--budget', type=int, default=5000)
     dc = sub.add_parser('decision'); dc.add_argument('id')
     rs = sub.add_parser('resolve'); rs.add_argument('body_file'); rs.add_argument('--budget', type=int, default=6000)
@@ -359,13 +383,22 @@ def main():
     ix = load(a)
     root = ix['root']
     if a.cmd == 'check':
-        fails, warns = check(ix, strict=a.strict)
-        for w in warns:
-            print(f'warn: {w}')
-        if fails:
-            print('\n'.join(fails)); print(f'{len(fails)} failure(s), {len(warns)} warning(s)'); sys.exit(1)
+        errors, warnings = check(ix)
+        hard = errors + warnings if a.strict else errors
+        if a.json:
+            items = [{'level': d['level'], 'path': d['path'], 'line': d['line'], 'message': d['message']}
+                     for d in errors + warnings]
+            print(json.dumps(items, indent=2))
+            sys.exit(1 if hard else 0)
+        if not a.strict:
+            for w in warnings:
+                print(f'warn: {render_diag(w)}')
+        if hard:
+            print('\n'.join(render_diag(d) for d in hard))
+            print(f'{len(hard)} failure(s), {0 if a.strict else len(warnings)} warning(s)')
+            sys.exit(1)
         print(f'ok: {len(ix["docs"])} docs, {len(ix["records"])} records, {len(ix["register"])} register rows, '
-              f'{len(warns)} warning(s), corpus {ix["corpus_sha"]}')
+              f'{len(warnings)} warning(s), corpus {ix["corpus_sha"]}')
     elif a.cmd == 'get':
         sys.stdout.write(get(ix, root, a.doc, a.ref, a.budget))
     elif a.cmd == 'decision':

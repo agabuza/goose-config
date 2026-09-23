@@ -107,11 +107,95 @@ r2=$(run resolve "$tmp/body.md" --budget 300); grep -q 'not loaded (budget)' <<<
 
 # check: clean corpus passes; a record without enforcement or trigger fails
 run check >/dev/null || fail "check should pass on the fixture"; ok
+run check --json | python3 -m json.tool >/dev/null || fail "clean check --json is not JSON"; ok
+[[ "$(run check --json)" == "[]" ]] || fail "clean corpus should json to []"; ok
+
+# check --json: shape, and exit codes for clean / warnings-only / --strict
+cat > "$tmp/specs/WARNED.md" <<'EOF'
+# Warned
+
+**Specification ID:** ENS-WARN-001
+**Status:** Proposed
+**Version:** 1.0
+
+Names OD-NO-SUCH-RECORD.
+EOF
+export CHECK_JSON; CHECK_JSON=$(run check --json)
+python3 -m json.tool <<<"$CHECK_JSON" >/dev/null || fail "warnings check --json is not JSON"; ok
+python3 - <<'PY' || fail "check --json item shape"
+import json, os
+items = json.loads(os.environ['CHECK_JSON'])
+assert isinstance(items, list) and len(items) == 1, items
+d = items[0]
+assert set(d) == {'level', 'path', 'line', 'message'}, d
+assert d['level'] == 'warning'
+assert isinstance(d['path'], str) and isinstance(d['message'], str)
+assert isinstance(d['line'], int)
+assert 'OD-NO-SUCH-RECORD' in d['message']
+PY
+ok
+if run check >/dev/null 2>&1; then rc=0; else rc=$?; fi; [[ $rc -eq 0 ]] || fail "warnings-only should exit 0, got $rc"; ok
+if run check --strict >/dev/null 2>&1; then rc=0; else rc=$?; fi; [[ $rc -eq 1 ]] || fail "warnings-only --strict should exit 1, got $rc"; ok
+if run check --json --strict >/dev/null 2>&1; then rc=0; else rc=$?; fi; [[ $rc -eq 1 ]] || fail "--json --strict should exit 1, got $rc"; ok
+rm "$tmp/specs/WARNED.md"
+
 printf 'id: DEC-THING-002\ntitle: bad\nstatus: proposed\nscope: x\n---\n' > "$tmp/specs/features/thing/decisions/DEC-THING-002.md"
 run check >/dev/null 2>&1 && fail "check should fail on a record with neither enforced_by nor revisit_when"; ok
 (run check 2>&1 || true) | grep -q 'neither enforced_by nor revisit_when' || fail "check message"; ok
+if run check --json >/dev/null 2>&1; then rc=0; else rc=$?; fi; [[ $rc -eq 1 ]] || fail "hard failure --json should exit 1, got $rc"; ok
+error_json=$(run check --json 2>/dev/null || true)
+export ERROR_JSON="$error_json"
+python3 -m json.tool <<<"$error_json" >/dev/null || fail "hard failure --json is not JSON"; ok
+python3 - <<'PY' || fail "hard failure --json carries an error entry"
+import json, os
+items = json.loads(os.environ['ERROR_JSON'])
+assert any(d['level'] == 'error' and 'enforced_by nor revisit_when' in d['message'] and d['line'] is None for d in items), items
+PY
+ok
 rm "$tmp/specs/features/thing/decisions/DEC-THING-002.md"
 run register | grep -q '| DEC-THING-001 | accepted |' || fail "register"; ok
+
+# receipts sync refreshes index_sha on every receipt it touches, and leaves it
+# alone when the index helper is unavailable (stubbed gh, isolated GSP_CACHE)
+rsha=$(run sha)
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+echo merged
+EOF
+chmod +x "$tmp/bin/gh"
+
+mkdir -p "$tmp/cache-ok"
+cat > "$tmp/cache-ok/build-pr7.receipt" <<'EOF'
+source_pr=7
+source_url=https://example.invalid/pull/7
+source_merge_sha=abc123
+spec=specs/THING_SPECIFICATION.md
+implementation_pr=8
+implementation_branch=feat/thing
+status=merged
+EOF
+if ! PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-ok" GSP_MAIN="$tmp" GSP_SPEC_INDEX="$IX" \
+     "$repo/bin/gsp" receipts sync >"$tmp/sync.out" 2>"$tmp/sync.err"; then
+  cat "$tmp/sync.err" >&2
+  fail "gsp receipts sync (index available) failed"
+fi
+grep -q "^index_sha=$rsha$" "$tmp/cache-ok/build-pr7.receipt" || fail "receipts sync did not set index_sha=$rsha"; ok
+
+mkdir -p "$tmp/cache-noidx"
+cat > "$tmp/cache-noidx/build-pr9.receipt" <<'EOF'
+source_pr=9
+spec=specs/THING_SPECIFICATION.md
+implementation_pr=10
+status=merged
+index_sha=stale01234567
+EOF
+if ! PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-noidx" GSP_MAIN="$tmp" GSP_SPEC_INDEX="$tmp/bin/no-such-index" \
+     "$repo/bin/gsp" receipts sync >"$tmp/sync.out" 2>"$tmp/sync.err"; then
+  cat "$tmp/sync.err" >&2
+  fail "gsp receipts sync (index unavailable) failed"
+fi
+grep -q "^index_sha=stale01234567$" "$tmp/cache-noidx/build-pr9.receipt" || fail "receipts sync overwrote index_sha without a helper"; ok
 
 # gsp exposes the commands the README documents, and its syntax holds
 bash -n "$repo/bin/gsp" || fail "bin/gsp syntax"; ok
