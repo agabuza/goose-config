@@ -955,6 +955,14 @@ stale_review_guard() {
 # prints the surviving blocking findings as the owner's decision list instead
 # of running a fourth round. The owner merges with recorded exceptions, holds,
 # or sends the unit back to step 1; an agent never chooses among those.
+# A findings file is a DECIDE packet only when its VERDICT says so. Matching
+# the word anywhere misfired on findings that quote a register state such as
+# "DECIDED" (ensans #139 round 1 stopped with its budget unspent).
+is_decide() {   # is_decide <findings-file>
+  awk '/^## Verdict/{v=1;next} v&&NF{print;exit}' "$1" | grep -q -- ' - DECIDE' && return 0
+  grep -qE '^`?(ISSUES: [0-9]+|READY)[^`]* - DECIDE`?[[:space:]]*$' "$1"
+}
+
 decide_packet() {   # decide_packet <pr> <findings-file>
   local pr=$1 f=$2
   echo ""
@@ -2298,7 +2306,7 @@ define)
     "$0" specreview "$pr" 2>&1 | tee -a "$LOG" || halt "the spec reviewer failed"
     ff=$(latest_findings "$pr") || halt "the reviewer produced no findings file"
     stop_if_repeats "$ff" "$pr" "$i" && break
-    if grep -qE 'DECIDE' "$ff"; then decide_packet "$pr" "$ff"; break; fi
+    if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
     if grep -qE '^[[:space:]]*READY' "$ff"; then
       say ""
       say "=================================================================="
@@ -2560,7 +2568,7 @@ build)
     "$0" review "$pr" 2>&1 | tee -a "$LOG" || halt "the reviewer failed"
     ff=$(latest_findings "$pr") || halt "the reviewer produced no findings file"
     stop_if_repeats "$ff" "$pr" "$i" && break
-    if grep -qE 'DECIDE' "$ff"; then decide_packet "$pr" "$ff"; break; fi
+    if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
     if grep -qE '^[[:space:]]*READY' "$ff"; then
       say ""; say "--- step 7: the section 3.3 conditions ---"
       "$0" ready "$pr" 2>&1 | tee -a "$LOG" || true
@@ -2767,7 +2775,7 @@ specnew)
     "$0" specreview "$pr" 2>&1 | tee -a "$LOG" || halt "the spec reviewer failed"
     ff=$(latest_findings "$pr") || halt "the spec reviewer produced no findings file"
     stop_if_repeats "$ff" "$pr" "$i" && break
-    if grep -qE 'DECIDE' "$ff"; then decide_packet "$pr" "$ff"; break; fi
+    if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
     if grep -qE '^[[:space:]]*READY' "$ff"; then
       say ""
       say "=== done. Spec PR #$pr, round clear on round $i. ==="
@@ -2901,7 +2909,7 @@ feature)
       ff=$(latest_findings "$pr") || halt "the spec reviewer produced no findings file"
       stop_if_repeats "$ff" "$pr" "$i" && break
     stop_if_repeats "$ff" "$pr" "$i" && break
-      if grep -qE 'DECIDE' "$ff"; then decide_packet "$pr" "$ff"; break; fi
+      if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
       if grep -qE '^[[:space:]]*READY' "$ff"; then
         say "spec round clear on round $i - step 4 satisfied"; break
       fi
@@ -2971,7 +2979,7 @@ feature)
     "$0" review "$ipr" 2>&1 | tee -a "$LOG" || halt "the reviewer failed"
     ff=$(latest_findings "$ipr") || halt "the reviewer produced no findings file"
     stop_if_repeats "$ff" "$ipr" "$i" && break
-    if grep -qE 'DECIDE' "$ff"; then decide_packet "$ipr" "$ff"; break; fi
+    if is_decide "$ff"; then decide_packet "$ipr" "$ff"; break; fi
     if grep -qE '^[[:space:]]*READY' "$ff"; then say "reviewer returned READY on round $i"; break; fi
     (( i == max )) && { say "hit the $max-round cap without READY"; break; }
     fix_out="$CACHE/feature-$slug-fix$i.log"
@@ -3309,7 +3317,7 @@ specloop)
     say "RDR evidence: begin complete findings"
     sed 's/^/| /' "$ff"
     say "RDR evidence: end complete findings"
-    if grep -qE 'DECIDE' "$ff"; then decide_packet "$pr" "$ff"; break; fi
+    if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
     if grep -qE '^[[:space:]]*READY' "$ff"; then
       rm -f "$STATE"
       say ""
@@ -3373,7 +3381,7 @@ loop)
       echo "gsp: reviewer returned READY. Stopping - report it ready; merging is the user's call."
       exit 0
     fi
-    if grep -qE 'DECIDE' "$f"; then
+    if is_decide "$f"; then
       decide_packet "$pr" "$f"; exit 3
     fi
     b=$(remote_head_or_die "$(pr_branch "$pr")" "before the fixer")
