@@ -98,7 +98,7 @@ instructions: |
   say so.
 
   HOUSE RULES (the constitution; gsp fills this from the corpus):
-  {{ constitution }}
+  {{ constitution | indent(2) }}
 
   TOOLS AND COST (shared rules)
   - Prefix large reads with `rtk` (`rtk gh pr diff`, `rtk git diff`, `rtk rg`,

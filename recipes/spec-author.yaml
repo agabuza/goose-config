@@ -185,7 +185,7 @@ instructions: |
     failure lines; never stream a test run into your context.
 
   HOUSE RULES (the constitution; gsp fills this from the corpus):
-  {{ constitution }}
+  {{ constitution | indent(2) }}
 
   METHOD
   1. Read the specification end to end before editing it, plus `specs/README.md`

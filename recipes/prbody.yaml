@@ -101,7 +101,7 @@ prompt: |
   {{ gates | indent(2) }}
   ---END GATES---
 
-  Decisions relied on, accepted or superseded (ids only): {{ decisions }}
+  Decisions relied on, accepted or superseded (ids only): {{ decisions | indent(2) }}
 
   Could not be verified locally:
   ---BEGIN OUTSTANDING---

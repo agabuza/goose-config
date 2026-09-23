@@ -80,7 +80,7 @@ instructions: |
     looping a fixer against a requirement that does not exist yet.
 
   HOUSE RULES (the constitution; gsp fills this from the corpus):
-  {{ constitution }}
+  {{ constitution | indent(2) }}
 
   YOU ARE ON THE STANDARD TIER (claude-sonnet-5, 1M context). This role runs
   below the frontier tier for one reason: its output passes through an

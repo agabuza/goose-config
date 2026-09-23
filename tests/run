@@ -123,5 +123,10 @@ for p in reading constitution decisions; do
 done; ok
 grep -q 'key: constitution' "$repo/recipes/pr-fix.yaml" && grep -q 'key: constitution' "$repo/recipes/impl.yaml" || fail "fixer/implementer lack constitution"; ok
 grep -q 'key: decisions' "$repo/recipes/prbody.yaml" || fail "prbody lacks decisions"; ok
+# a multi-line parameter rendered into a YAML block scalar must be indented, or
+# Goose fails with "could not find expected ':'" before the model runs
+for r in pr-review spec-review pr-fix impl spec-author prbody; do
+  grep -nE '\{\{ (reading|constitution|decisions|findings|checklist) \}\}' "$repo/recipes/$r.yaml" && fail "$r: multi-line parameter used without | indent(2)"
+done; ok
 
 echo "ok: $pass checks passed"

@@ -173,15 +173,15 @@ prompt: |
   Review PR #{{ pr }} in {{ repo }}. Round {{ round }}.
 
   DECISIONS THE PR NAMES (state from the spec index; "unknown" = unregistered):
-  {{ decisions }}
+  {{ decisions | indent(2) }}
   A finding that questions a decision recorded as accepted, closed or resolved
   is OWNER by definition, never BLOCKER or MAJOR: cite the id, keep the default,
   move on. An "unknown" id is one RECORD line, not a finding of its own.
 
   HOUSE RULES (the constitution; gsp fills this from the corpus):
-  {{ constitution }}
+  {{ constitution | indent(2) }}
 
-  Required reading: {{ reading }}
+  Required reading: {{ reading | indent(2) }}
   Focus: {{ focus }}
   Previous reviewed SHA: {{ previous_reviewed_sha }}
   Case file: {{ case_file }}
