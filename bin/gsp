@@ -7,13 +7,6 @@
 # it is judging.
 set -euo pipefail
 
-# Load the local Muse credential into process memory only. No shell-profile
-# copy, temporary secret file, or credential output is needed.
-if [[ -z ${META_API_KEY:-} && -r $HOME/.config/goose/muse-api-key ]]; then
-  IFS= read -r META_API_KEY < "$HOME/.config/goose/muse-api-key" || true
-  export META_API_KEY
-fi
-
 REPO=${GSP_REPO:-agabuza/ensans-storefront}
 MAIN=${GSP_MAIN:-/mnt/c/Users/gabuz/projects/ensans-storefront}
 # One review clone per PR, so several reviews can run at once without fighting
@@ -254,43 +247,6 @@ dashscope_configured() {
   [[ -n ${DASHSCOPE_API_KEY:-} ]]
 }
 
-# Muse Contributor is eligible only for explicitly shareable work and an API key.
-# The native Muse Code subscription/login is not a Meta Model API credential.
-muse_configured() {
-  [[ ${GSP_MUSE_SHAREABLE:-0} == 1 && -n ${META_API_KEY:-} && ${GSP_MUSE:-1} != 0 ]]
-}
-
-# A Muse implementation must be checked by a different model family, regardless
-# of effort. Refuse Muse review when provenance or the review base is unknown.
-muse_pending_path() {
-  local common branch key
-  common=$(git rev-parse --path-format=absolute --git-common-dir) || return 1
-  branch=$(git symbolic-ref --short HEAD) || return 1
-  key=$(printf '%s\n%s\n' "$common" "$branch" | sha256sum)
-  printf '%s/muse-pending/%s\n' "$CACHE" "${key%% *}"
-}
-
-muse_review_independent() {
-  local sha base f
-  sha=$(git rev-parse HEAD 2>/dev/null) || return 1
-  base=$(git rev-parse "${BASELINE_REF}" 2>/dev/null) || return 1
-  # Pending Muse edits may be finalized by another model after a stopped run.
-  # Include the base here: the first Muse attempt can stop before any commit.
-  local pending_sha
-  for f in "$CACHE"/muse-pending/*; do
-    [[ -f $f ]] || continue
-    IFS= read -r pending_sha < "$f" || return 1
-    git rev-parse --verify "$pending_sha^{commit}" >/dev/null 2>&1 || return 1
-    git merge-base --is-ancestor "$pending_sha" "$sha" 2>/dev/null && return 1
-  done
-  for f in "$CACHE"/muse-authored/*; do
-    [[ -f $f ]] || continue
-    if git merge-base --is-ancestor "${f##*/}" "$sha" 2>/dev/null; then
-      git merge-base --is-ancestor "${f##*/}" "$base" 2>/dev/null || return 1
-    fi
-  done
-}
-
 # Night-time offpeak detection (2026-09-16).
 #
 # DeepSeek models on DashScope carry a 50% offpeak discount between 22:00 and
@@ -354,27 +310,12 @@ reviewer_pair() {   # <recipe> -> codex rung on line 1, dashscope rung on line 2
 }
 
 # Which vendor leads THIS invocation, and which follows it.
-muse_turn_budget() {
-  local recipe=$1 limit
-  case "$recipe" in
-    pr-fix) limit=${GSP_MUSE_FIX_MAX_TURNS:-32} ;;
-    impl) limit=${GSP_MUSE_IMPL_MAX_TURNS:-64} ;;
-    spec-author) limit=${GSP_MUSE_AUTHOR_MAX_TURNS:-48} ;;
-    *) limit=${GSP_MUSE_REVIEW_MAX_TURNS:-96} ;;
-  esac
-  [[ $limit =~ ^[1-9][0-9]{0,3}$ ]] && (( limit <= 4096 )) || { note "invalid Muse turn budget for $recipe: use a positive integer <=4096"; return 1; }
-  printf '%s\n' "$limit"
-}
-
 balanced_rungs() {   # Equal scheduled turns across eligible review models.
   local recipe=$1 pair n f lock i offset line
   local -a seats=()
   pair=$(reviewer_pair "$recipe") || return 1
   seats+=("${pair%%$'\n'*}")
   dashscope_configured && seats+=("${pair#*$'\n'}")
-  if muse_configured && muse_review_independent; then
-    seats+=("muse-high muse-spark-1.3-contributor")
-  fi
   f="$CACHE/rr-${recipe}.count"
   # Serialize read/increment/write so concurrent PRs preserve scheduled parity.
   exec {lock}>"$f.lock"
@@ -483,8 +424,10 @@ ladder_for() {   # ladder_for <recipe> -> one "provider model" rung per line
     # The window IS the requirement for these (README, "Why this way round"),
     # so a 1M-context model is an equal here, not a demotion.
     impl|research|spec-research)
-      rungs=$(printf '%s\n' "claude-acp claude-opus-5[1m]" "dashscope qwen3.8-max" \
-        "chatgpt_codex gpt-5.6-sol") ;;
+      # Codex frontier (Sol) is the first fallback: the heaviest reasoning work
+      # gets the top tier on the other vendor before the pay-per-token rung.
+      rungs=$(printf '%s\n' "claude-acp claude-opus-5[1m]" "chatgpt_codex gpt-5.6-sol" \
+        "dashscope qwen3.8-max") ;;
     # Standard roles an independent reviewer checks afterwards, so a step down
     # costs a review round, not correctness.
     pr-fix|spec-write)
@@ -496,8 +439,10 @@ ladder_for() {   # ladder_for <recipe> -> one "provider model" rung per line
       # and Terra all refused a spec-author round that qwen then completed.
       # Walking two spent tiers to reach the one rung that is never capped is
       # latency bought for nothing.
+      # Bounded, re-reviewed work: Codex Terra, then the Codex economy tier
+      # (Luna), before a frontier rung is spent.
       rungs=$(printf '%s\n' "dashscope deepseek-v4.1-flash" "chatgpt_codex gpt-5.6-terra" \
-        "claude-acp claude-opus-5[1m]") ;;
+        "chatgpt_codex gpt-5.6-luna" "claude-acp claude-opus-5[1m]") ;;
     # Checking roles. Rung 1 is Codex so it crosses the DeepSeek-flash-led
     # spec-author below; the DashScope rung here is the frontier reasoner
     # (deepseek-v4-pro-0813), never the flash tier, because this is a gate.
@@ -511,20 +456,11 @@ ladder_for() {   # ladder_for <recipe> -> one "provider model" rung per line
     # gate with -pro-0813 and the author with -v4.1-flash preserves that split.
     spec-author|docs)
       rungs=$(printf '%s\n' "dashscope deepseek-v4.1-flash" "chatgpt_codex gpt-5.6-terra" \
-        "claude-acp claude-sonnet-5[1m]") ;;
+        "chatgpt_codex gpt-5.6-luna" "claude-acp claude-sonnet-5[1m]") ;;
     # Local roles have no quota to exhaust; this rung is for ollama being down.
     *)
       rungs=$(printf '%s\n' "chatgpt_codex gpt-5.6-luna" "dashscope deepseek-v4.1-flash") ;;
   esac
-
-  # High effort for bounded first-push implementation; low only for fixes
-  # that pass the same gates and receive an independent review downstream.
-  if muse_configured; then
-    case "$1" in
-      impl) rungs=$(printf '%s\n%s' "muse-high muse-spark-1.3-contributor" "$rungs") ;;
-      pr-fix) rungs=$(printf '%s\n%s' "muse-low muse-spark-1.3-contributor" "$rungs") ;;
-    esac
-  fi
 
   # Favorable-cloud promotion (2026-09-16).
   #
@@ -735,21 +671,6 @@ goose_run() {
   for candidate in "${rungs[@]}"; do
     cp=${candidate%%|*}; cm=${candidate#*|}
     [[ $candidate == "|" ]] && { cp=$r0_p; cm=$r0_m; }
-    if [[ $cp == muse-high || $cp == muse-low ]]; then
-      muse_configured || { note "$recipe: skipping Muse (requires GSP_MUSE_SHAREABLE=1 and META_API_KEY)"; continue; }
-      case "$recipe" in
-        pr-review|spec-review|spec-verify)
-          muse_review_independent || { note "$recipe: skipping Muse to preserve independent review"; continue; } ;;
-        impl|pr-fix) ;;
-        spec-author)
-          [[ $cp == muse-high && -n $pin_p && -n $pin_m ]] || { note "$recipe: Muse spec refinement requires an explicit high-effort pin"; continue; } ;;
-        *) note "$recipe: Muse is restricted to code implementation/fixes and checking roles"; continue ;;
-      esac
-      case "$cm" in muse-spark-1.3-contributor) ;;
-        *) note "$recipe: unsupported Muse model/effort alias"; continue ;; esac
-      case "$recipe:$cp" in *review:muse-low|spec-verify:muse-low)
-        note "$recipe: low effort is not eligible for a review gate"; continue ;; esac
-    fi
     eligible+=("$candidate")
   done
   (( ${#eligible[@]} )) || { note "$recipe: no eligible model rungs"; return 1; }
@@ -796,32 +717,12 @@ goose_run() {
   # shellcheck disable=SC2064
   trap "command rm -f '$raw'" RETURN
 
-  local muse_touched=0 muse_pending=""
-  case "$recipe" in
-    impl|pr-fix|spec-author)
-      muse_pending=$(muse_pending_path) || return 1
-      [[ ! -f $muse_pending ]] || muse_touched=1
-      ;;
-  esac
-
   for rung in "${rungs[@]}"; do
     prov=${rung%%|*}; mdl=${rung#*|}
     local -a safety_args=()
-    local muse_limit
-    if [[ ${prov:-$r0_p} == muse-high || ${prov:-$r0_p} == muse-low ]]; then
-      muse_limit=$(muse_turn_budget "$recipe") || return 1
-      safety_args+=(--max-turns "$muse_limit")
-    fi
     (( ++n > 1 )) && note "=== $recipe: fallback rung $n -> $prov/$mdl ==="
     for (( attempt = 1; attempt <= tries + 1; attempt++ )); do
       st=0; : > "$raw"; _t0=$SECONDS
-      if [[ -n $muse_pending && ( ${prov:-$r0_p} == muse-high || ${prov:-$r0_p} == muse-low ) ]]; then
-        muse_touched=1
-        if [[ ! -f $muse_pending ]]; then
-          mkdir -p "$CACHE/muse-pending" || return 1
-          git rev-parse HEAD > "$muse_pending" || return 1
-        fi
-      fi
       if [[ ${GSP_TRANSPARENT:-0} == 1 ]]; then
         GOOSE_MODE=auto goose run --no-session --recipe "$recipe" \
           ${prov:+--provider "$prov"} ${mdl:+--model "$mdl"} "${safety_args[@]}" "${args[@]}" 2>&1 \
@@ -854,19 +755,8 @@ goose_run() {
         >> "$RUN_LEDGER" 2>/dev/null || true
       [[ $cls == ok ]] || incident model "$recipe ${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" \
         "$(grep -a -m1 -A2 'Ran into this error' "$raw" | tr '\n' ' ')"
-          if [[ $muse_touched == 1 ]]; then
-            local authored_sha
-            authored_sha=$(git rev-parse HEAD) || return 1
-            mkdir -p "$CACHE/muse-authored"
-            printf '%s\t%s\t%s\n' "$recipe" "${mdl:-$r0_m}" "$(date -Iseconds)" > "$CACHE/muse-authored/$authored_sha" || return 1
-          fi
       case "$cls" in
         ok)
-          if [[ -n $muse_pending && -f $muse_pending ]] && git diff --quiet HEAD --; then
-            local pending_start
-            IFS= read -r pending_start < "$muse_pending" || return 1
-            [[ $(git rev-parse HEAD) == "$pending_start" ]] || rm -f "$muse_pending"
-          fi
           return 0 ;;
         transient)
           if (( attempt <= tries )); then
@@ -1776,13 +1666,6 @@ probe)
     if provider_ready "$p" "$m"; then s="ok"; else s="UNAVAILABLE"; fi
     printf '%-16s %-24s %s\n' "$p" "$m" "$s"
   done
-  if muse_configured; then
-    for p in muse-high muse-low; do
-      m=muse-spark-1.3-contributor
-      if provider_ready "$p" "$m"; then s=ok; else s=UNAVAILABLE; fi
-      printf '%-16s %-24s %s\n' "$p" "$m" "$s"
-    done
-  fi
   ;;
 
 # What the ladder has actually been doing. One row per model call, so a run of
@@ -1940,8 +1823,7 @@ cut = f"-{days} day"
 
 TIER = {"gpt-5.6-sol": "FRONTIER", "claude-opus-5[1m]": "FRONTIER",
         "gpt-5.6-terra": "STANDARD", "claude-sonnet-5[1m]": "STANDARD",
-        "claude-sonnet-5": "STANDARD", "gpt-5.6-luna": "ECONOMY",
-        "muse-spark-1.3-contributor": "PEER"}
+        "claude-sonnet-5": "STANDARD", "gpt-5.6-luna": "ECONOMY"}
 def tier(m): return TIER.get(m, "LOCAL" if m and ("granite" in m or "qwen" in m or "ornith" in m) else "?")
 
 rows = list(c.execute("""

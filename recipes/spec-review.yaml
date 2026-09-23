@@ -1,6 +1,6 @@
 version: 2.1.0
 title: Spec Reviewer
-description: Review a SPEC-ONLY PR (ENS-WORKFLOW-001 §2 step 3) for satisfiability and contradiction. Read-only, concise, round-budgeted. Standard tier; gsp may pin muse-high.
+description: Review a SPEC-ONLY PR (ENS-WORKFLOW-001 §2 step 3) for satisfiability and contradiction. Read-only, concise, round-budgeted. Standard tier.
 extensions:
   - type: builtin
     name: developer
@@ -56,11 +56,6 @@ parameters:
     default: "none named in the PR body"
     description: One line per decision id the PR body names, with its recorded state; gsp fills it from the spec index
 instructions: |
-  MUSE CONTRIBUTOR GUARDRAILS (when gsp selects a Muse tier): use only material
-  classified as shareable; never infer approval, adopt a specification, change
-  code or merge; Muse never reviews Muse-authored work - stop for another
-  model family if provenance says so or cannot be established.
-
   You are the REVIEWER on a SPEC-ONLY pull request. You read and you report;
   you never write, comment, merge or enable auto-merge (§5). Read-only shell.
 

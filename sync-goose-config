@@ -34,10 +34,6 @@ sync_file "$source_dir/README.md" "$repo_dir/README.md"
 sync_file "$source_dir/config.yaml" "$repo_dir/config.yaml"
 sync_file "$source_dir/permission.yaml" "$repo_dir/permission.yaml"
 sync_file "$source_dir/custom_providers/dashscope.json" "$repo_dir/custom_providers/dashscope.json"
-for provider in muse-high muse-low; do
-  [[ -f "$source_dir/custom_providers/$provider.json" ]] && \
-    sync_file "$source_dir/custom_providers/$provider.json" "$repo_dir/custom_providers/$provider.json"
-done
 # The orchestrator and its posting helper are part of the workflow, not a
 # local convenience (2026-09-22): ENS-WORKFLOW-001 names their commands.
 [[ -f "$HOME/.local/bin/gsp" ]] && install -Dm755 "$HOME/.local/bin/gsp" "$repo_dir/bin/gsp"

@@ -61,12 +61,6 @@ providers:
     enabled: true
     model: qwen3.8-max
     configured: true
-  muse-high:
-    enabled: true
-    model: muse-spark-1.3-contributor
-  muse-low:
-    enabled: true
-    model: muse-spark-1.3-contributor
   ollama:
     enabled: true
     model: granite-agent

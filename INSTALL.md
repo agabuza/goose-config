@@ -30,6 +30,6 @@ install -Dm755 libexec/gsp-spec-index ~/.local/libexec/gsp-spec-index   # needs 
 is handed all go through it. Run `tests/run` after installing to prove the
 three binaries agree.
 
-`gsp` reads `META_API_KEY` from the environment or `~/.config/goose/muse-api-key`
-(never committed) and `DASHSCOPE_API_KEY` from the environment. `gsl` remains a
+`gsp` reads `DASHSCOPE_API_KEY` from the environment; Codex and Claude use
+their own logins. `gsl` remains a
 local convenience outside this export.
