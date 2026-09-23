@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""gsp-spec-index - deterministic index over a specs/ corpus, zero model calls.
+
+Subcommands (all print to stdout; exit 1 on a failed check or a miss):
+
+  build   [--root DIR] [--out FILE]        write index.json (default: stdout)
+  check   [--root DIR]                     invariants; non-zero exit on failure
+  get     <doc> <ref> [--budget N]         clause text: §x.y section, FR-nnn row,
+                                           or a decision id; depth-1 references
+                                           appended one line each; N bytes cap
+  decision <id>                            record header / register row + state
+  resolve <pr-body-file> [--budget N]      the `reading` block for a review round:
+                                           every §x.y / requirement id / decision id
+                                           the body names, resolved and capped
+  register                                 the decisions register as markdown
+  docs                                     one line per document: id, version, status
+
+The corpus is read from --root (default $GSP_MAIN or the cwd) at
+<root>/specs/**/*.md. Records in the target layout (specs/**/decisions/*.md
+with a `key: value` header) are indexed when present; the current README §8
+register rows and OD/DEC identifiers are indexed always, so the commands work
+on today's corpus and on the layered one without a flag.
+"""
+import argparse, hashlib, json, os, re, sys
+from pathlib import Path
+
+H_RE = re.compile(r'^(#{1,4})\s+(?:(\d+(?:\.\d+)*)[.:)]?\s+)?(.*)$')
+ROW_RE = re.compile(r'^\|\s*\*{0,2}`?([A-Z]{1,6}-?\d+[a-z]?|[A-Z]{2,5}-[A-Z0-9-]+-\d{3}-[A-Z]+-\d+)`?\*{0,2}\s*\|')
+DEC_RE = re.compile(r'\b((?:OD|DEC)-[A-Z0-9][A-Z0-9-]*[A-Z0-9])\b')
+SPEC_ID_RE = re.compile(r'\b(ENS-[A-Z0-9-]+-\d{3})\b')
+SEC_REF_RE = re.compile(r'§\s?(\d+(?:\.\d+)*)')
+REQ_REF_RE = re.compile(r'\b((?:FR|NFR|AC|E|V|U|A|B|T|NG)-?\d+[a-z]?)\b')
+HEADER_KEYS = ('id', 'title', 'status', 'decided_by', 'date', 'scope', 'supersedes',
+               'enforced_by', 'revisit_when')
+STATE_RE = re.compile(r'\*\*(open|closed|resolved|reopened|superseded|deferred|moot|accepted|proposed)\b[^*|]*', re.I)
+
+
+def read(p):
+    return p.read_text(encoding='utf-8', errors='replace')
+
+
+def header_line(text, key):
+    m = re.search(r'^\*\*' + re.escape(key) + r':\*\*\s*(.*)$', text, re.M)
+    return m.group(1).strip() if m else ''
+
+
+def doc_id_of(text, path):
+    """Identity comes from a header line only; a document that merely cites
+    another specification's ID in its text keeps its file stem as its ID."""
+    for k in ('Specification ID', 'Document ID', 'ID'):
+        v = header_line(text, k)
+        if not v:
+            continue
+        v = v.strip().strip('`*').strip()
+        if re.fullmatch(r'ENS-[A-Z0-9-]+', v):
+            return v, True            # the header value IS the id (ENS-CONV-001, ENS-CONV-001-BRIEF)
+        m = SPEC_ID_RE.search(v)
+        if m:
+            return m.group(1), False  # cites an id inside a longer value; never shadows the spec
+    return path.stem, True
+
+
+def index_doc(root, path):
+    text = read(path)
+    lines = text.split('\n')
+    rel = str(path.relative_to(root))
+    sections, stack = [], []
+    for i, l in enumerate(lines):
+        m = H_RE.match(l)
+        if not m or l.startswith('#####'):
+            continue
+        level = len(m.group(1))
+        if level == 1 and not sections:
+            continue
+        sec = {'num': m.group(2) or '', 'title': m.group(3).strip(), 'level': level,
+               'start': i + 1, 'end': len(lines)}
+        while stack and stack[-1]['level'] >= level:
+            stack.pop()['end'] = i
+        stack.append(sec)
+        sections.append(sec)
+    for s in sections:
+        s['bytes'] = sum(len(x) + 1 for x in lines[s['start'] - 1:s['end']])
+    reqs, decs = [], {}
+    for i, l in enumerate(lines):
+        m = ROW_RE.match(l)
+        if m:
+            reqs.append({'id': m.group(1), 'line': i + 1})
+        for d in DEC_RE.findall(l):
+            decs.setdefault(d, i + 1)
+    ids = set(SPEC_ID_RE.findall(text))
+    did, exact = doc_id_of(text, path)
+    return {
+        'path': rel, 'id': did, 'id_exact': exact,
+        'title': (lines[0].lstrip('# ').strip() if lines and lines[0].startswith('#') else path.stem),
+        'version': header_line(text, 'Version'), 'status': header_line(text, 'Status')[:160],
+        'bytes': len(text.encode('utf-8')), 'sections': sections, 'requirements': reqs,
+        'decisions': [{'id': k, 'line': v} for k, v in sorted(decs.items())],
+        'refs': sorted(ids),
+    }
+
+
+def index_record(root, path):
+    text = read(path)
+    head = {}
+    for l in text.split('\n'):
+        if l.strip() == '---':
+            break
+        m = re.match(r'^([a-z_]+):\s*(.*)$', l)
+        if m and m.group(1) in HEADER_KEYS:
+            head[m.group(1)] = m.group(2).strip()
+    head['path'] = str(path.relative_to(root))
+    head.setdefault('id', path.stem)
+    return head
+
+
+def register_rows(root, docs):
+    rm = root / 'specs' / 'README.md'
+    if not rm.exists():
+        return []
+    lines = read(rm).split('\n')
+    rows, inside = [], False
+    for i, l in enumerate(lines):
+        m = H_RE.match(l)
+        if m and len(m.group(1)) == 2:
+            inside = (m.group(2) or '').startswith('8')
+            continue
+        if inside and l.startswith('|'):
+            d = DEC_RE.search(l.split('|')[1] if l.count('|') > 1 else l)
+            if d:
+                st = STATE_RE.search(l) or re.search(r'\b(Open|Closed|Resolved|Reopened|Superseded|Deferred|Moot)\b', l)
+                rows.append({'id': d.group(1), 'line': i + 1,
+                             'state': (st.group(1).lower() if st else 'unstated'),
+                             'text': re.sub(r'\s+', ' ', l)[:400]})
+    return rows
+
+
+def build(root):
+    root = Path(root).resolve()
+    specs = root / 'specs'
+    if not specs.is_dir():
+        sys.exit(f'gsp-spec-index: no specs/ under {root}')
+    docs, records = [], []
+    h = hashlib.sha256()
+    for p in sorted(specs.rglob('*.md')):
+        h.update(p.read_bytes())
+        if p.parent.name == 'decisions':
+            records.append(index_record(root, p))
+        else:
+            docs.append(index_doc(root, p))
+    return {'root': str(root), 'corpus_sha': h.hexdigest()[:12], 'docs': docs,
+            'records': records, 'register': register_rows(root, docs)}
+
+
+def load(args):
+    if getattr(args, 'index', None) and Path(args.index).exists():
+        return json.loads(read(Path(args.index)))
+    return build(args.root)
+
+
+def find_doc(ix, key):
+    key_l = key.lower()
+    # exact-identity documents first, so a brief that cites a spec's id in its
+    # header never shadows the specification itself
+    for d in sorted(ix['docs'], key=lambda d: not d.get('id_exact', True)):
+        if d['id'].lower() == key_l or d['path'].lower() == key_l or Path(d['path']).name.lower() == key_l:
+            return d
+    for d in ix['docs']:
+        if key_l in d['id'].lower() or key_l in Path(d['path']).stem.lower():
+            return d
+    return None
+
+
+def section_text(root, d, num):
+    lines = read(Path(root) / d['path']).split('\n')
+    for s in d['sections']:
+        if s['num'] == num:
+            return '\n'.join(lines[s['start'] - 1:s['end']]).rstrip() + '\n'
+    return ''
+
+
+def row_text(root, d, rid):
+    lines = read(Path(root) / d['path']).split('\n')
+    for r in d['requirements']:
+        if r['id'].lower() == rid.lower():
+            return lines[r['line'] - 1] + '\n'
+    return ''
+
+
+def decision_text(ix, root, did):
+    for r in ix['records']:
+        if r['id'] == did:
+            return '\n'.join(f'{k}: {r[k]}' for k in HEADER_KEYS if k in r) + '\n', r.get('status', 'unstated')
+    for row in ix['register']:
+        if row['id'] == did:
+            return f"{did}: register row (specs/README.md:{row['line']}) state={row['state']}\n{row['text']}\n", row['state']
+    for d in ix['docs']:
+        for dd in d['decisions']:
+            if dd['id'] == did:
+                return f"{did}: named in {d['path']}:{dd['line']} (no register row, no record)\n", 'unregistered'
+    return '', 'unknown'
+
+
+def get(ix, root, doc_key, ref, budget):
+    d = find_doc(ix, doc_key)
+    if not d:
+        sys.exit(f'gsp-spec-index: no document matches {doc_key!r}')
+    out = ''
+    if re.fullmatch(r'\d+(\.\d+)*', ref):
+        out = section_text(root, d, ref)
+        label = f'{d["id"]} §{ref}'
+    elif DEC_RE.fullmatch(ref):
+        out, _ = decision_text(ix, root, ref)
+        label = ref
+    else:
+        out = row_text(root, d, ref)
+        label = f'{d["id"]} {ref}'
+    if not out:
+        sys.exit(f'gsp-spec-index: {label} not found in {d["path"]}')
+    body = f'### {label} ({d["path"]})\n{out}'
+    # depth-1: requirement rows and decisions the clause itself names, one line each
+    seen, extra = {ref}, []
+    for rid in REQ_REF_RE.findall(out):
+        if rid in seen:
+            continue
+        seen.add(rid)
+        t = row_text(root, d, rid)
+        if t and t.strip() not in out:   # a row the clause already contains is not a reference
+            extra.append(t.rstrip()[:300] + '\n')
+    for did in DEC_RE.findall(out):
+        if did in seen:
+            continue
+        seen.add(did)
+        t, st = decision_text(ix, root, did)
+        if t:
+            extra.append(f'{did} [{st}]\n')
+    if extra:
+        body += '\nReferenced (depth 1):\n' + ''.join(extra)
+    if len(body.encode()) > budget:
+        body = body.encode()[:budget].decode('utf-8', 'ignore') + f'\n[truncated at {budget} bytes - ask for a narrower clause]\n'
+    return body
+
+
+def resolve(ix, root, body, budget):
+    """Everything a PR body names, resolved from the index, within a budget."""
+    doc_ids = SPEC_ID_RE.findall(body)
+    primary = None
+    m = re.search(r'^\s*Spec:\s*(\S+)', body, re.M)
+    if m:
+        primary = find_doc(ix, m.group(1))
+    if not primary and doc_ids:
+        primary = find_doc(ix, doc_ids[0])
+    # A §x.y or FR-nnn belongs to the document ID that precedes it most
+    # recently in the body (the primary when none does), so "ENS-OAI-CONV-001
+    # §3.4" is not also loaded as §3.4 of every other document the body names.
+    wanted, current = [], primary
+    # greedy identifier: ENS-THING-001-BRIEF is one id, never ENS-THING-001 + "-BRIEF"
+    tok = re.compile(r'\b(ENS-[A-Z0-9]+(?:-[A-Z0-9]+)*)|§\s?(\d+(?:\.\d+)*)|\b((?:FR|NFR|AC|E|V|U|A|B|T|NG)-?\d+[a-z]?)\b')
+    for m in tok.finditer(body):
+        if m.group(1):
+            current = find_doc(ix, m.group(1)) or current
+        elif current and m.group(2):
+            if any(s['num'] == m.group(2) for s in current['sections']):
+                wanted.append((current, m.group(2)))
+        elif current and m.group(3):
+            if any(r['id'] == m.group(3) for r in current['requirements']):
+                wanted.append((current, m.group(3)))
+    decisions = list(dict.fromkeys(DEC_RE.findall(body)))
+    out, used, skipped = [], 0, []
+    seen = set()
+    for d, ref in wanted:
+        if (d['id'], ref) in seen:
+            continue
+        seen.add((d['id'], ref))
+        try:
+            t = get(ix, root, d['id'], ref, budget)
+        except SystemExit:
+            continue
+        if used + len(t.encode()) > budget:
+            skipped.append(f'{d["id"]} {ref if re.fullmatch(r"[A-Z].*", ref) else "§" + ref}')
+            continue
+        out.append(t)
+        used += len(t.encode())
+    dec_lines = []
+    for did in decisions:
+        t, st = decision_text(ix, root, did)
+        dec_lines.append(f'{did}: {st}' + (f' - {t.splitlines()[1][:160]}' if t.count("\n") > 1 else ''))
+    head = f'Resolved by gsp from index {ix["corpus_sha"]}' + (f' for {primary["id"]}' if primary else '') + \
+           f': {len(out)} clause(s), {used} bytes' + (f'; not loaded (budget): {", ".join(skipped)}' if skipped else '') + '\n'
+    if not out and not dec_lines:
+        return head + 'Nothing resolvable was named in the PR body; read only the sections it names in prose.\n'
+    return head + ''.join(out) + ('\nDecisions named:\n' + '\n'.join(dec_lines) + '\n' if dec_lines else '')
+
+
+def check(ix, strict=False):
+    """Hard failures: record invariants, duplicate requirement ids, missing
+    header lines. Warnings (failures only with --strict): decision identifiers
+    named in a document that have neither a register row nor a record - true
+    of today's corpus, and the migration target, so they are reported, not
+    fatal, until the records exist."""
+    fails, warns = [], []
+    seen_rec = set()
+    for r in ix['records']:
+        if r['id'] in seen_rec:
+            fails.append(f'duplicate record id {r["id"]} ({r["path"]})')
+        seen_rec.add(r['id'])
+        for k in ('status', 'scope'):
+            if not r.get(k):
+                fails.append(f'{r["path"]}: record lacks {k}')
+        if not (r.get('enforced_by') or r.get('revisit_when')):
+            fails.append(f'{r["path"]}: record has neither enforced_by nor revisit_when')
+        if r.get('status') not in (None, 'proposed', 'accepted', 'superseded', 'deprecated'):
+            fails.append(f'{r["path"]}: status {r["status"]!r} is not proposed|accepted|superseded|deprecated')
+    for d in ix['docs']:
+        if Path(d['path']).name == 'README.md':
+            continue
+        # only requirement-shaped ids are unique by contract; a priority or
+        # step table may legitimately repeat P1 or S2
+        ids = [r['id'] for r in d['requirements'] if REQ_REF_RE.fullmatch(r['id']) or '-' in r['id']]
+        for dup in sorted({i for i in ids if ids.count(i) > 1}):
+            fails.append(f'{d["path"]}: requirement id {dup} appears {ids.count(dup)} times')
+        if not d['version']:
+            fails.append(f'{d["path"]}: no **Version:** line')
+        if not d['status']:
+            fails.append(f'{d["path"]}: no **Status:** line')
+    # every OD/DEC id named anywhere resolves to a register row or a record
+    known = {r['id'] for r in ix['register']} | {r['id'] for r in ix['records']}
+    for d in ix['docs']:
+        for dd in d['decisions']:
+            if dd['id'] not in known:
+                warns.append(f'{d["path"]}:{dd["line"]}: {dd["id"]} has no register row and no record')
+    if strict:
+        fails.extend(warns); warns = []
+    return fails, warns
+
+
+def main():
+    ap = argparse.ArgumentParser(prog='gsp-spec-index')
+    ap.add_argument('--root', default=os.environ.get('GSP_MAIN') or os.getcwd())
+    ap.add_argument('--index', help='use this index.json instead of scanning')
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    b = sub.add_parser('build'); b.add_argument('--out')
+    c = sub.add_parser('check'); c.add_argument('--strict', action='store_true', help='warnings become failures')
+    g = sub.add_parser('get'); g.add_argument('doc'); g.add_argument('ref'); g.add_argument('--budget', type=int, default=5000)
+    dc = sub.add_parser('decision'); dc.add_argument('id')
+    rs = sub.add_parser('resolve'); rs.add_argument('body_file'); rs.add_argument('--budget', type=int, default=6000)
+    sub.add_parser('register'); sub.add_parser('docs'); sub.add_parser('sha')
+    a = ap.parse_args()
+
+    if a.cmd == 'build':
+        ix = build(a.root)
+        s = json.dumps(ix, indent=1)
+        if a.out:
+            Path(a.out).write_text(s, encoding='utf-8')
+            print(f'{a.out}: {len(ix["docs"])} docs, {sum(len(d["requirements"]) for d in ix["docs"])} requirement rows, '
+                  f'{len(ix["register"])} register rows, {len(ix["records"])} records, corpus {ix["corpus_sha"]}')
+        else:
+            print(s)
+        return
+    ix = load(a)
+    root = ix['root']
+    if a.cmd == 'check':
+        fails, warns = check(ix, strict=a.strict)
+        for w in warns:
+            print(f'warn: {w}')
+        if fails:
+            print('\n'.join(fails)); print(f'{len(fails)} failure(s), {len(warns)} warning(s)'); sys.exit(1)
+        print(f'ok: {len(ix["docs"])} docs, {len(ix["records"])} records, {len(ix["register"])} register rows, '
+              f'{len(warns)} warning(s), corpus {ix["corpus_sha"]}')
+    elif a.cmd == 'get':
+        sys.stdout.write(get(ix, root, a.doc, a.ref, a.budget))
+    elif a.cmd == 'decision':
+        t, st = decision_text(ix, root, a.id)
+        if not t:
+            sys.exit(f'gsp-spec-index: {a.id}: unknown - no record, no register row, not named in any document')
+        sys.stdout.write(t)
+    elif a.cmd == 'resolve':
+        sys.stdout.write(resolve(ix, root, read(Path(a.body_file)), a.budget))
+    elif a.cmd == 'register':
+        print('| ID | State | Where | Text |\n|---|---|---|---|')
+        for r in ix['records']:
+            print(f"| {r['id']} | {r.get('status','?')} | {r['path']} | {r.get('title','')} |")
+        for r in ix['register']:
+            cells = [c.strip() for c in r['text'].split('|')]
+            body = next((c for c in cells[2:] if c), '')  # first cell after the id
+            print(f"| {r['id']} | {r['state']} | specs/README.md:{r['line']} | {body[:120].replace('|', '/')} |")
+    elif a.cmd == 'sha':
+        print(ix['corpus_sha'])
+    elif a.cmd == 'docs':
+        for d in ix['docs']:
+            print(f"{d['id']:<24} v{d['version'] or '?':<8} {d['bytes']:>7}B  {len(d['requirements']):>3} rows  {d['path']}")
+
+
+if __name__ == '__main__':
+    main()

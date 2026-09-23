@@ -1,4 +1,4 @@
-version: 2.0.0
+version: 2.1.0
 title: PR Reviewer
 description: Review a GitHub PR against its governing specification and the repo house rules. Read-only, concise, round-budgeted. ENS-WORKFLOW-001 §2 step 6 (implementation round). Peer tier by default; gsp may pin muse-high.
 extensions:
@@ -29,7 +29,7 @@ parameters:
     input_type: string
     requirement: optional
     default: "specs/README.md §3; specs/DELIVERY_WORKFLOW_SPECIFICATION.md §2.3, §3.2, §4; plus only the sections of the specification the PR body names."
-    description: Required reading - named sections only, never whole documents
+    description: Required reading - named sections only, never whole documents. gsp resolves it from the spec index when the PR body names clauses (`gsp reading <pr>` shows what you get); this default applies only when nothing resolves.
   - key: focus
     input_type: string
     requirement: optional
@@ -45,6 +45,16 @@ parameters:
     requirement: optional
     default: "none"
     description: Optional gsp-generated compact PR state file; an index, never evidence
+  - key: constitution
+    input_type: string
+    requirement: optional
+    default: "not supplied - read specs/README.md §3 (the house rules) yourself before judging anything."
+    description: The house rules, filled by gsp from specs/constitution.md (or README §3 until it exists)
+  - key: decisions
+    input_type: string
+    requirement: optional
+    default: "none named in the PR body"
+    description: One line per decision id the PR body names, with its recorded state; gsp fills it from the spec index
 instructions: |
   MUSE CONTRIBUTOR GUARDRAILS (when gsp selects a Muse tier): use only material
   classified as shareable; never read credentials, .env files or customer data;
@@ -161,6 +171,15 @@ instructions: |
   in the prompt. Do not write it to a file and do not summarise it afterwards.
 prompt: |
   Review PR #{{ pr }} in {{ repo }}. Round {{ round }}.
+
+  DECISIONS THE PR NAMES (state from the spec index; "unknown" = unregistered):
+  {{ decisions }}
+  A finding that questions a decision recorded as accepted, closed or resolved
+  is OWNER by definition, never BLOCKER or MAJOR: cite the id, keep the default,
+  move on. An "unknown" id is one RECORD line, not a finding of its own.
+
+  HOUSE RULES (the constitution; gsp fills this from the corpus):
+  {{ constitution }}
 
   Required reading: {{ reading }}
   Focus: {{ focus }}

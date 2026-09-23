@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.1.0
 title: PR Fixer
 description: Address reviewer findings on a PR branch, run the gates, push, and report. Never merges. Standard tier (Claude ACP Sonnet, 1M context); escalates to Opus on demand.
 extensions:
@@ -38,6 +38,11 @@ parameters:
     requirement: optional
     default: "none"
     description: Optional GSP-generated compact PR state file from earlier fixer rounds
+  - key: constitution
+    input_type: string
+    requirement: optional
+    default: "- Never invent a fact. Absence beats a guess. Unknown is recorded as unknown. - No prices anywhere. `scripts/assert-no-prices.mjs` is a build gate. - i18n is all-or-nothing: a new key goes in `TranslationKeys` and all three locale maps (pl, en, de) or `tsc` fails. Default locale is pl. - Never hand-edit `api/index.js`; it is a build artifact. Edit `server/vercel-entry.ts` and rebuild. - Path aliases live in `tsconfig.json`, `vite.config.ts` and `vitest.config.ts`. Change one, change all three. - A client test in a `.tsx` file never runs - `vitest.config.ts` includes `.test.ts` only. Put it under `lib/` or `features/` as `.ts`."
+    description: The house rules, filled by gsp from specs/constitution.md (or README §3 until it exists); the default is the list this recipe carried before
 instructions: |
   MUSE CONTRIBUTOR GUARDRAILS (when gsp selects a Muse tier): use only material
   classified as shareable; never read credentials, .env files or customer data;
@@ -74,17 +79,8 @@ instructions: |
     then explain. An orchestrator reads that line and halts the run rather than
     looping a fixer against a requirement that does not exist yet.
 
-  HOUSE RULES that have broken this repository before:
-  - Never invent a fact. Absence beats a guess. Unknown is recorded as unknown.
-  - No prices anywhere. `scripts/assert-no-prices.mjs` is a build gate.
-  - i18n is all-or-nothing: a new key goes in `TranslationKeys` and all three
-    locale maps (pl, en, de) or `tsc` fails. Default locale is pl.
-  - Never hand-edit `api/index.js`; it is a build artifact. Edit
-    `server/vercel-entry.ts` and rebuild.
-  - Path aliases live in `tsconfig.json`, `vite.config.ts` and
-    `vitest.config.ts`. Change one, change all three.
-  - A client test in a `.tsx` file never runs - `vitest.config.ts` includes
-    `.test.ts` only. Put it under `lib/` or `features/` as `.ts`.
+  HOUSE RULES (the constitution; gsp fills this from the corpus):
+  {{ constitution }}
 
   YOU ARE ON THE STANDARD TIER (claude-sonnet-5, 1M context). This role runs
   below the frontier tier for one reason: its output passes through an

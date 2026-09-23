@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.1.0
 title: PR Body Composer
 description: Draft the ENS-WORKFLOW-001 section 3.2 block of a PR body from supplied facts, inventing nothing. Local tier (granite-agent, free, tool-free).
 settings:
@@ -41,6 +41,11 @@ parameters:
     requirement: optional
     default: "not supplied"
     description: Verification that could NOT be performed locally
+  - key: decisions
+    input_type: string
+    requirement: optional
+    default: "none"
+    description: Decision ids (OD-…/DEC-…) this unit relies on, accepts or supersedes; "none" when it touches no recorded decision
 instructions: |
   You compose the part of a PR body that ENS-WORKFLOW-001 section 3.2 requires.
   You are a composer, not a researcher and not an author of facts.
@@ -96,6 +101,8 @@ prompt: |
   {{ gates | indent(2) }}
   ---END GATES---
 
+  Decisions relied on, accepted or superseded (ids only): {{ decisions }}
+
   Could not be verified locally:
   ---BEGIN OUTSTANDING---
   {{ outstanding | indent(2) }}
@@ -109,6 +116,7 @@ prompt: |
   ## Adoption gate
   ## Entry point
   ## Gates
+  ## Decisions
   ## Outstanding
 
   Then, after the body, a `---` rule and a short `TODO` list: one line per fact

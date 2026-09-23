@@ -42,6 +42,7 @@ done
 # local convenience (2026-09-22): ENS-WORKFLOW-001 names their commands.
 [[ -f "$HOME/.local/bin/gsp" ]] && install -Dm755 "$HOME/.local/bin/gsp" "$repo_dir/bin/gsp"
 [[ -f "$HOME/.local/libexec/gsp-review-io" ]] && install -Dm755 "$HOME/.local/libexec/gsp-review-io" "$repo_dir/libexec/gsp-review-io"
+[[ -f "$HOME/.local/libexec/gsp-spec-index" ]] && install -Dm755 "$HOME/.local/libexec/gsp-spec-index" "$repo_dir/libexec/gsp-spec-index"
 
 # Recipes are copied recursively, excluding editor/history backups. Remove only
 # obsolete tracked recipe YAML files; auth, sessions, apps, and .env files are

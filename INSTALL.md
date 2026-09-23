@@ -22,7 +22,13 @@ names its commands step by step:
 ```bash
 install -Dm755 bin/gsp            ~/.local/bin/gsp
 install -Dm755 libexec/gsp-review-io ~/.local/libexec/gsp-review-io
+install -Dm755 libexec/gsp-spec-index ~/.local/libexec/gsp-spec-index   # needs python3 >= 3.9
 ```
+
+`gsp-spec-index` is the deterministic spec index (2026-09-23): `gsp index`,
+`gsp spec get`, `gsp decision status` and the resolved `reading` a review round
+is handed all go through it. Run `tests/run` after installing to prove the
+three binaries agree.
 
 `gsp` reads `META_API_KEY` from the environment or `~/.config/goose/muse-api-key`
 (never committed) and `DASHSCOPE_API_KEY` from the environment. `gsl` remains a

@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# Contract test for the spec index and the gsp commands built on it.
+# Builds a throw-away corpus in the target layout (a spec with FR rows, a
+# README with a §8 register, one decision record), then proves:
+#   - build/check/get/decision/resolve/register/sha behave as documented
+#   - the check gate fails on a record with neither enforced_by nor revisit_when
+#   - bin/gsp exposes every command the README table names
+# No network, no model, no dependency on the live corpus. Run from anywhere.
+set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); repo=$(dirname "$here")
+IX="$repo/libexec/gsp-spec-index"
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/gsp-index-test.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/specs/features/thing/decisions"
+fail() { echo "FAIL: $*" >&2; exit 1; }
+pass=0; ok() { pass=$((pass+1)); }
+
+cat > "$tmp/specs/THING_SPECIFICATION.md" <<'EOF'
+# Thing Specification
+
+**Specification ID:** ENS-THING-001
+**Status:** Proposed
+**Version:** 1.2.0
+
+## 1. Scope
+
+Words. See §3.1 and FR-002.
+
+## 3. Requirements
+
+### 3.1 Rows
+
+| ID | Requirement |
+|---|---|
+| **FR-001** | The thing MUST exist. |
+| **FR-002** | The thing MUST cite FR-001 and honour OD-THING-GATE. |
+
+## 4. Other
+EOF
+cat > "$tmp/specs/THING_BRIEF.md" <<'EOF'
+# Brief
+
+**Specification ID:** ENS-THING-001-BRIEF
+**Status:** Gated
+**Version:** 1.0
+
+## 1. Basis
+
+Implements ENS-THING-001 FR-002.
+EOF
+cat > "$tmp/specs/README.md" <<'EOF'
+# Specs
+
+## 3. House rules
+
+1. Never invent a fact.
+
+## 8. Open decisions register
+
+| ID | Decision |
+|---|---|
+| OD-THING-GATE | **Adopt the thing.** Open until the owner says so. |
+EOF
+cat > "$tmp/specs/features/thing/decisions/DEC-THING-001.md" <<'EOF'
+id: DEC-THING-001
+title: One thing, not two
+status: accepted
+decided_by: owner
+date: 2026-09-23
+scope: ENS-THING-001 FR-001
+supersedes:
+enforced_by: tests/thing.test.ts
+revisit_when: OD-THING-GATE closes
+---
+Context: optional body.
+EOF
+
+run() { python3 "$IX" --root "$tmp" "$@"; }
+
+# build + sha
+out=$(run build --out "$tmp/specs/index.json")
+grep -q '3 docs, 2 requirement rows, 1 register rows, 1 records' <<<"$out" || fail "build summary: $out"; ok   # README counts as a document
+sha=$(run sha); [[ $sha =~ ^[0-9a-f]{12}$ ]] || fail "sha: $sha"; ok
+
+# identity: the brief never shadows the spec
+run get ENS-THING-001 FR-002 | grep -q 'THING_SPECIFICATION.md' || fail "brief shadowed the spec"; ok
+run docs | grep -q 'ENS-THING-001-BRIEF' || fail "brief id not kept whole"; ok
+
+# get: section, row, depth-1 references, decision
+run get ENS-THING-001 3.1 | grep -q 'FR-001' || fail "section get"; ok
+g=$(run get ENS-THING-001 FR-002)
+grep -q 'Referenced (depth 1)' <<<"$g" && grep -q 'FR-001' <<<"$g" && grep -q 'OD-THING-GATE \[open\]' <<<"$g" || fail "depth-1 refs: $g"; ok
+run get ENS-THING-001 FR-999 >/dev/null 2>&1 && fail "missing row should exit 1"; ok
+run decision DEC-THING-001 | grep -q '^status: accepted' || fail "record header"; ok
+run decision OD-THING-GATE | grep -q 'state=open' || fail "register state"; ok
+run decision OD-NOPE >/dev/null 2>&1 && fail "unknown id should exit 1"; ok
+
+# resolve: attribution to the nearest preceding document id, budget respected
+cat > "$tmp/body.md" <<'EOF'
+Spec: ENS-THING-001 v1.2.0 — Proposed
+Implements §3.1 and FR-002 of it; ENS-THING-001-BRIEF §1 is the hand-off.
+Decisions: DEC-THING-001, OD-THING-GATE
+EOF
+r=$(run resolve "$tmp/body.md")
+grep -q '### ENS-THING-001 §3.1' <<<"$r" && grep -q '### ENS-THING-001 FR-002' <<<"$r" && grep -q '### ENS-THING-001-BRIEF §1' <<<"$r" || fail "resolve clauses: $r"; ok
+grep -q 'DEC-THING-001: accepted' <<<"$r" && grep -q 'OD-THING-GATE: open' <<<"$r" || fail "resolve decisions: $r"; ok
+r2=$(run resolve "$tmp/body.md" --budget 300); grep -q 'not loaded (budget)' <<<"$r2" || fail "budget not enforced"; ok
+
+# check: clean corpus passes; a record without enforcement or trigger fails
+run check >/dev/null || fail "check should pass on the fixture"; ok
+printf 'id: DEC-THING-002\ntitle: bad\nstatus: proposed\nscope: x\n---\n' > "$tmp/specs/features/thing/decisions/DEC-THING-002.md"
+run check >/dev/null 2>&1 && fail "check should fail on a record with neither enforced_by nor revisit_when"; ok
+(run check 2>&1 || true) | grep -q 'neither enforced_by nor revisit_when' || fail "check message"; ok
+rm "$tmp/specs/features/thing/decisions/DEC-THING-002.md"
+run register | grep -q '| DEC-THING-001 | accepted |' || fail "register"; ok
+
+# gsp exposes the commands the README documents, and its syntax holds
+bash -n "$repo/bin/gsp" || fail "bin/gsp syntax"; ok
+for c in 'gsp spec get' 'gsp index' 'gsp decision status' 'gsp decision index' 'gsp reading'; do
+  grep -q "^  $c" "$repo/bin/gsp" || fail "usage text lacks '$c'"
+done; ok
+for p in reading constitution decisions; do
+  grep -q "key: $p" "$repo/recipes/pr-review.yaml" || fail "pr-review lacks parameter $p"
+done; ok
+grep -q 'key: constitution' "$repo/recipes/pr-fix.yaml" && grep -q 'key: constitution' "$repo/recipes/impl.yaml" || fail "fixer/implementer lack constitution"; ok
+grep -q 'key: decisions' "$repo/recipes/prbody.yaml" || fail "prbody lacks decisions"; ok
+
+echo "ok: $pass checks passed"

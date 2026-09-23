@@ -665,7 +665,7 @@ not a coding problem (FR-008). Logs land in `~/.cache/gsp/define-*.log` and
   making adoption a prerequisite is the ENS-BOOKING-002 defect. The writer
   states its blocker explicitly.
 
-## The daily shape## The daily shape
+## The daily shape
 
 A unit that needs a spec change — the full sequence:
 
@@ -735,6 +735,44 @@ The workflow step -> command mapping that ENS-WORKFLOW-001 §2 now cites:
 | 6 implementation review -> fix (max 3) | `gsp review <pr>` · `gsp fix <pr>` · `gsp loop <pr>` |
 | 7 ready check, report | `gsp ready <pr>` · `gsp wfcheck <pr>` · `gsp coverage <pr> <round>` |
 | round budget spent | the loop prints `decide_packet`; the owner decides |
+
+## The spec index: shell fetches, model digests (2026-09-23)
+
+Every clause a round is handed from `specs/` now comes through one deterministic
+helper, `libexec/gsp-spec-index` (python3, zero model calls), so a reviewer
+never greps a 200 KB document to find a requirement:
+
+| Command | What it returns | Cost |
+|---|---|---|
+| `gsp index build [out]` | `specs/index.json`: every document's id, version, status, sections with line ranges, requirement rows, decision ids, cross-references, and every record under `specs/**/decisions/` | local |
+| `gsp index check [--strict]` | the CI invariants: record headers complete (`status`, `scope`, and `enforced_by` or `revisit_when`), no duplicate requirement ids, `Version:`/`Status:` present; unregistered decision ids warn until records exist | local |
+| `gsp spec get <doc> <§x.y|FR-nnn|OD-…>` | one clause plus the rows and decisions it names, one line each, capped | local |
+| `gsp decision status <ID>` | a record header, or the README §8 register row and its state | local |
+| `gsp decision index` | the register as markdown, generated | local |
+| `gsp reading <pr>` | exactly what the next review round is handed: the clauses the PR body names, resolved and capped at `GSP_READING_BUDGET` (6000 bytes) | local |
+
+`gsp review` computes three recipe parameters from it before any model runs:
+`reading` (the resolved clauses; the recipe's own default list applies when the
+body names nothing, or with `GSP_READING=recipe`), `decisions` (one line per
+decision id the body names, with its recorded state) and `constitution` (the
+house rules from `specs/constitution.md`, or README §3 until that file exists).
+`gsp fix`, `gsp impl`, `gsp specpr` and `gsp specloop` pass `constitution` too,
+so the house-rules block every recipe used to carry verbatim is one text with
+one source. Recipe defaults equal the old text, so a caller without gsp sees no
+change.
+
+Two reviewer rules ride with the parameters (pr-review, spec-review 2.1.0): a
+finding against a decision recorded as accepted, closed or resolved is OWNER by
+definition, never MAJOR; and an unknown decision id is one RECORD line. When a
+round hits the §2.3 budget, `decide_packet` writes each OWNER finding as a
+`status: proposed` record in `~/.cache/gsp/decisions/`, ready to be placed under
+`specs/**/decisions/` once the corpus has that folder. `gsp receipts new`
+records `index_sha`, the corpus the chain was judged against.
+
+Why this shape: measured on 2026-09-23, a spec-review round spent 26 of 35
+shell commands locating text in `specs/`, and 9 of the last 20 findings were
+owner or record items rather than defects. The index removes the first cost;
+the decision state removes the second.
 
 ## GitHub is the review surface
 

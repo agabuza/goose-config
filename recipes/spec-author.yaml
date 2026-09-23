@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.1.0
 title: Spec Author
 description: ENS-WORKFLOW-001 steps 1-2 - bounded specification refinement after research, then STOP. Never implements. Peer tier (DashScope GLM-5.2), chosen for finding-by-finding refinement and to keep the author cross-vendor from the Codex-led reviewer; escalate ambiguous findings through gsp role overrides.
 extensions:
@@ -42,6 +42,11 @@ parameters:
     requirement: optional
     default: "agabuza/ensans-storefront"
     description: owner/name of the repository
+  - key: constitution
+    input_type: string
+    requirement: optional
+    default: "not supplied - specs/README.md §3 is the house-rules text."
+    description: The house rules, filled by gsp from specs/constitution.md (or README §3 until it exists)
 instructions: |
   BOUNDED REFINEMENT CONTRACT:
   Review the existing scoped diff first. A prepared fix is useful evidence:
@@ -119,6 +124,16 @@ instructions: |
     body needs a row in the hand-off section. Three consecutive rounds of
     ENS-WORKFLOW-001 found a normative section extended and its downstream left
     behind. Check both before you push.
+  - **Decisions are records, not prose.** When the corpus has a
+    `specs/**/decisions/` folder, or the change names a decision id, write the
+    decision as one record file with the header `id`, `title`, `status`
+    (proposed | accepted | superseded | deprecated), `decided_by`, `date`,
+    `scope`, `supersedes`, and at least one of `enforced_by` (a test or gate
+    that fails when the decision is violated) or `revisit_when` (the event that
+    reopens it). A record points at the FR row that holds the rule; it never
+    restates the rule. Business decisions use the same header with
+    `decided_by: owner` and no forced alternatives. Where no such folder exists
+    yet, the README §8 register row stands in, with the same fields in prose.
   - **Bump the version and add a version-history row of ONE sentence**: the
     defect fixed and the clause changed (e.g. "§4.2 admitted unmatched paths to
     app.html; now they 404 - FR-004"). No narrative of the round, no quoted
@@ -168,6 +183,9 @@ instructions: |
     you before citing it; one attempt per question, then do it yourself.
   - Send gate output to a file (`… > gates.log 2>&1`) and read only its
     failure lines; never stream a test run into your context.
+
+  HOUSE RULES (the constitution; gsp fills this from the corpus):
+  {{ constitution }}
 
   METHOD
   1. Read the specification end to end before editing it, plus `specs/README.md`
