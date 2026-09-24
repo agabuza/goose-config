@@ -732,9 +732,9 @@ never greps a 200 KB document to find a requirement:
 
 | Command | What it returns | Cost |
 |---|---|---|
-| `gsp index build [out]` | `specs/index.json`: every document's id, version, status, sections with line ranges, requirement rows, decision ids, cross-references, and every record under `specs/**/decisions/` | local |
-| `gsp index check [--strict] [--json]` | the CI invariants: record headers complete (`status`, `scope`, and `enforced_by` or `revisit_when`), no duplicate requirement ids, `Version:`/`Status:` present; unregistered decision ids warn until records exist. `--json` prints the same diagnostics as an array of `{level, path, line, message}` for CI; exit 0 clean, 1 on any hard failure, 0 on warnings only unless `--strict` | local |
-| `gsp spec get <doc> <§x.y|FR-nnn|OD-…>` | one clause plus the rows and decisions it names, one line each, capped | local |
+| `gsp index build [out]` | `specs/index.json`: every document's id, version, status, sections with line ranges, requirement rows (tables and `- **FR-nnn:**` bullets, including indented continuations), decision ids, cross-references, and every record under `specs/**/decisions/` | local |
+| `gsp index check [--strict] [--json]` | the CI invariants: record headers complete (`status`, `scope`, and `enforced_by` or `revisit_when`), no duplicate requirement ids across table rows and bullet requirements, `Version:`/`Status:` present; unregistered decision ids warn until records exist. `--json` prints the same diagnostics as an array of `{level, path, line, message}` for CI; exit 0 clean, 1 on any hard failure, 0 on warnings only unless `--strict` | local |
+| `gsp spec get <doc> <§x.y|FR-nnn|OD-…>` | one clause plus the rows and decisions it names, one line each, capped; a bare bullet id or this document's `ENS-…-FR-nnn` bullet id resolves as `FR-nnn` | local |
 | `gsp spec path <doc-id|file>` | the document's current path. An id resolves through the index (exact identity — a brief id never shadows its parent spec), so a document moved to `specs/features/<slug>/spec.md` is still found; a path still resolves as before | local |
 | `gsp spec docs` | one line per document: id, version, byte size, requirement count, path | local |
 | `gsp decision status <ID>` | a record header, or the README §8 register row and its state | local |

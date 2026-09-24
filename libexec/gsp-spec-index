@@ -33,6 +33,7 @@ from pathlib import Path
 
 H_RE = re.compile(r'^(#{1,4})\s+(?:(\d+(?:\.\d+)*)[.:)]?\s+)?(.*)$')
 ROW_RE = re.compile(r'^\|\s*\*{0,2}`?([A-Z]{1,6}-?\d+[a-z]?|[A-Z]{2,5}-[A-Z0-9-]+-\d{3}-[A-Z]+-\d+)`?\*{0,2}\s*\|')
+BULLET_RE = re.compile(r'^\s*[-*+]\s+\*\*([^*]+):\*\*\s*(.*)$')
 DEC_RE = re.compile(r'\b((?:OD|DEC)-[A-Z0-9][A-Z0-9-]*[A-Z0-9])\b')
 SPEC_ID_RE = re.compile(r'\b(ENS-[A-Z0-9-]+-\d{3})\b')
 SEC_REF_RE = re.compile(r'§\s?(\d+(?:\.\d+)*)')
@@ -74,6 +75,25 @@ def doc_id_of(text, path):
     return path.stem, True
 
 
+def bullet_requirement(match, doc_id, id_exact):
+    """Return a short requirement id and text from a bold bullet lead.
+
+    A document-qualified id is accepted only when its ENS prefix is this
+    document's exact id; this prevents a copied requirement from another spec
+    being attributed locally.
+    """
+    lead = match.group(1).strip().strip('`')
+    text = match.group(2)
+    if REQ_REF_RE.fullmatch(lead):
+        return lead, text
+    prefix = doc_id + '-'
+    if id_exact and lead.startswith(prefix):
+        short_id = lead[len(prefix):]
+        if REQ_REF_RE.fullmatch(short_id):
+            return short_id, text
+    return '', ''
+
+
 def index_doc(root, path):
     text = read(path)
     lines = text.split('\n')
@@ -94,15 +114,24 @@ def index_doc(root, path):
         sections.append(sec)
     for s in sections:
         s['bytes'] = sum(len(x) + 1 for x in lines[s['start'] - 1:s['end']])
+    did, exact = doc_id_of(text, path)
     reqs, decs = [], {}
     for i, l in enumerate(lines):
         m = ROW_RE.match(l)
         if m:
             reqs.append({'id': m.group(1), 'line': i + 1})
+        m = BULLET_RE.match(l)
+        if m:
+            rid, first = bullet_requirement(m, did, exact)
+            if rid:
+                end = i + 1
+                while end < len(lines) and lines[end][:1].isspace() and lines[end].strip():
+                    end += 1
+                reqs.append({'id': rid, 'line': i + 1, 'end': end,
+                             'text': '\n'.join([first] + lines[i + 1:end])})
         for d in DEC_RE.findall(l):
             decs.setdefault(d, i + 1)
     ids = set(SPEC_ID_RE.findall(text))
-    did, exact = doc_id_of(text, path)
     return {
         'path': rel, 'id': did, 'id_exact': exact,
         'title': (lines[0].lstrip('# ').strip() if lines and lines[0].startswith('#') else path.stem),
@@ -215,7 +244,8 @@ def row_text(root, d, rid):
     lines = read(Path(root) / d['path']).split('\n')
     for r in d['requirements']:
         if r['id'].lower() == rid.lower():
-            return lines[r['line'] - 1] + '\n'
+            end = r.get('end', r['line'])
+            return '\n'.join(lines[r['line'] - 1:end]) + '\n'
     return ''
 
 
