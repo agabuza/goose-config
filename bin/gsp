@@ -1321,11 +1321,22 @@ remote_head_or_die() {   # remote_head_or_die <branch> <when>
      Fix connectivity and re-run - findings on disk are untouched."
 }
 
-resolve_spec() {  # resolve_spec <path> -> readable path: as given / $ORIGPWD / $MAIN / any worktree
+resolve_spec() {  # resolve_spec <path|ENS-id> -> readable path: as given / $ORIGPWD / $MAIN / index / any worktree
   local cand
   for cand in "$1" "$ORIGPWD/$1" "$MAIN/$1"; do
     [[ -r $cand ]] && { echo "$cand"; return 0; }
   done
+  # An ENS id resolves through the index, which names the document's CURRENT
+  # path, so a moved file is not orphaned by its id. Exact identity only:
+  # ENS-AVAIL-001 must not swallow its brief ENS-AVAIL-001-BRIEF.
+  if [[ $1 == ENS-* ]]; then
+    local rel
+    rel=$(spec_index docs 2>/dev/null \
+            | awk -v w="$1" 'tolower($1)==tolower(w){print $NF; exit}') || true
+    if [[ -n ${rel:-} && -r $MAIN/$rel ]]; then
+      echo "$MAIN/$rel"; return 0
+    fi
+  fi
   # $MAIN's checkout sits on whatever branch it was last left on, so a spec
   # merged after that branch diverged is invisible here even though it is on
   # origin/<base>. `build` never hits this - it reads the document out of
@@ -1696,6 +1707,21 @@ receipts)
         fi
         if [[ $sub == sync && -n ${idx_sha:-} ]]; then
           rcpt_set "$f" index_sha "$idx_sha"
+          # Backfill spec_id for receipts written before the field existed:
+          # fall back to the spec path, resolved through the index. A path that
+          # no longer resolves is reported, never invented (its id would have
+          # to be read back out of git history, which sync does not attempt).
+          sid=$(rcpt_get "$f" spec_id)
+          if [[ -z $sid ]]; then
+            sp=$(rcpt_get "$f" spec)
+            sid=$(spec_index docs 2>/dev/null \
+                    | awk -v p="$sp" 'tolower($NF)==tolower(p){print $1; exit}') || true
+            sid=${sid:-owner to confirm (spec_id)}
+            rcpt_set "$f" spec_id "$sid"
+            if [[ $sid == "owner to confirm (spec_id)" ]]; then
+              note "#$spr: spec path '$sp' no longer resolves - spec_id left as owner to confirm (spec_id)"
+            fi
+          fi
         fi
         printf '%-8s %-8s %-10s %-12s %s\n' \
           "${spr:--}" "${ipr:--}" "${st:--}" \
@@ -1736,9 +1762,14 @@ receipts)
                  and (endswith("README.md") | not))] | first // ""' 2>/dev/null || true)
       fi
       istate=$(rcpt_state "$ipr"); istate=${istate:-reviewing}
+      # spec_id comes from the index, so a moved document still resolves; it is
+      # never invented when the path is unknown or no longer indexed.
+      sid=$(spec_index docs 2>/dev/null \
+             | awk -v p="${specpath:-unknown}" 'tolower($NF)==tolower(p){print $1; exit}') || true
+      sid=${sid:-owner to confirm (spec_id)}
       {
-        printf 'source_pr=%s\nsource_url=%s\nsource_merge_sha=%s\nspec=%s\n' \
-          "$spr" "$surl" "${smerge:-none}" "${specpath:-unknown}"
+        printf 'source_pr=%s\nsource_url=%s\nsource_merge_sha=%s\nspec=%s\nspec_id=%s\n' \
+          "$spr" "$surl" "${smerge:-none}" "${specpath:-unknown}" "$sid"
         printf 'implementation_pr=%s\nimplementation_branch=%s\nstatus=%s\n' \
           "$ipr" "$ibr" "$istate"
         printf 'index_sha=%s\n' "$(spec_index sha 2>/dev/null || echo none)"
@@ -2280,15 +2311,13 @@ spec)
     shift; [[ $# -ge 2 ]] || die "usage: gsp spec get <doc-id|file> <§x.y | FR-nnn | OD-…> [--budget N]   (local, free)"
     spec_index get "$@"; exit
   elif [[ ${1:-} == docs ]]; then spec_index docs; exit
+  elif [[ ${1:-} == path ]]; then
+    shift; [[ $# -ge 1 ]] || die "usage: gsp spec path <doc-id|file>   (local, free)"
+    resolve_spec "$1"; exit
   fi
-  [[ $# -ge 1 ]] || die "usage: gsp spec <file> [section]   (local, free)"
+  [[ $# -ge 1 ]] || die "usage: gsp spec <file|id> [section]   (local, free)"
   sec=${2:-}
-  # We chdir to $MAIN for gh, so resolve a relative path against the directory
-  # the caller was actually standing in first.
-  for cand in "$1" "$ORIGPWD/$1" "$MAIN/$1"; do
-    [[ -r $cand ]] && { f=$cand; break; }
-  done
-  [[ -n ${f:-} ]] || die "cannot read spec '$1' (tried it as given, under $ORIGPWD, and under $MAIN)"
+  f=$(resolve_spec "$1")
   if [[ -n $sec ]]; then
     text=$(spec_section "$f" "$sec")
     [[ -n $text ]] || die "no section '$sec' in $f"
@@ -2663,8 +2692,9 @@ build)
   if [[ -n $source_pr ]]; then
     receipt="$CACHE/build-pr${source_pr}.receipt"
     {
-      printf 'source_pr=%s\nsource_url=%s\nsource_merge_sha=%s\nspec=%s\n' \
-        "$source_pr" "$source_url" "$source_merge_sha" "$rel"
+      printf 'source_pr=%s\nsource_url=%s\nsource_merge_sha=%s\nspec=%s\nspec_id=%s\n' \
+        "$source_pr" "$source_url" "$source_merge_sha" "$rel" \
+        "${id:-owner to confirm (spec_id)}"
       printf 'implementation_pr=%s\nimplementation_branch=%s\nstatus=reviewing\n' "$pr" "$br"
       # Where a roadmap is split across many spec PRs, the section each chain
       # implements is the one fact no other file records. 'gsp receipts link'
@@ -3560,8 +3590,10 @@ rather than fighting the shell over quotes.
   gsp ready    <pr> [label]     the section 3.3 conditions (local, free)
   gsp body     <spec> "<what>" [label] [entry]   the 3.2 PR body (local, free)
   gsp wfcheck  <pr>             PR body vs section 3.2 (local, free)
-  gsp spec     <file> [sec]     spec section -> obligations (local, free)
+  gsp spec     <file|id> [sec]  spec section -> obligations (local, free)
   gsp spec get <doc> <ref>      one clause (§x.y | FR-nnn | OD-…) + depth-1 refs, from the index (local, free)
+  gsp spec path <doc-id|file>   the document's current path, resolved through the index (local, free)
+  gsp spec docs                 one line per document: id, version, status (local, free)
   gsp index    [build|check]    specs/index.json; check = the CI invariants (local, free)
   gsp decision status <ID>      record header or register row + state (local, free)
   gsp decision index            the decisions register, generated (local, free)

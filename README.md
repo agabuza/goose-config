@@ -457,7 +457,9 @@ recipe rather than in the prompt, that merging belongs to the user
     gsp status                    open PRs: branch, rounds answered, worktree
     gsp review   <pr> [focus]     read-only reviewer -> findings file (cloud)
     gsp wfcheck  <pr>             PR body vs ENS-WORKFLOW-001 §3.2 (local, free)
-    gsp spec     <file> [sec]     spec section -> obligations checklist (local, free)
+    gsp spec     <file|id> [sec]  spec section -> obligations checklist (local, free)
+    gsp spec get <doc> <ref>      one clause (id, §x.y, FR-nnn, OD-…) from the index
+    gsp spec path <doc-id|file>   the document's current path, resolved by id (local, free)
     gsp crosscheck <pr> [label]   PR body claims vs the diff or a gate log (local)
     gsp integrate  <pr>           ahead/behind dev, conflicts, dirty (no model)
     gsp fix      <pr> [file]      resolve, gate, push, comment (cloud)
@@ -574,6 +576,16 @@ say *when* is only half a record — and refreshes `index_sha` on every receipt
 it writes, so a receipt always records the corpus it was reconciled against.
 If the index helper is unavailable, the existing `index_sha` is left untouched.
 Run it before trusting any queue.
+
+A receipt now also stores `spec_id=ENS-…-NNN` beside the `spec=` path, so the
+governing document is still resolvable after it moves under the layered layout.
+`build-pr` writes it from the merged spec's own header; `receipts new` sources
+it from the index by path. `sync` backfills it into older path-only receipts by
+resolving their `spec=` path through the index. Fall back is the path exactly
+as before — and when a path no
+longer exists (so the id could only be recovered by reading the old file back
+out of git history, which `sync` does not attempt), the field is written as
+`owner to confirm (spec_id)` and reported, never invented.
 
 `link` records **which roadmap section a chain implements**. When one roadmap
 PR is split across many spec PRs — ENS-ROADMAP-001 (#89) decides thirteen
@@ -723,6 +735,8 @@ never greps a 200 KB document to find a requirement:
 | `gsp index build [out]` | `specs/index.json`: every document's id, version, status, sections with line ranges, requirement rows, decision ids, cross-references, and every record under `specs/**/decisions/` | local |
 | `gsp index check [--strict] [--json]` | the CI invariants: record headers complete (`status`, `scope`, and `enforced_by` or `revisit_when`), no duplicate requirement ids, `Version:`/`Status:` present; unregistered decision ids warn until records exist. `--json` prints the same diagnostics as an array of `{level, path, line, message}` for CI; exit 0 clean, 1 on any hard failure, 0 on warnings only unless `--strict` | local |
 | `gsp spec get <doc> <§x.y|FR-nnn|OD-…>` | one clause plus the rows and decisions it names, one line each, capped | local |
+| `gsp spec path <doc-id|file>` | the document's current path. An id resolves through the index (exact identity — a brief id never shadows its parent spec), so a document moved to `specs/features/<slug>/spec.md` is still found; a path still resolves as before | local |
+| `gsp spec docs` | one line per document: id, version, byte size, requirement count, path | local |
 | `gsp decision status <ID>` | a record header, or the README §8 register row and its state | local |
 | `gsp decision index` | the register as markdown, generated | local |
 | `gsp decision draft <doc> [out]` | one decision record per README §8 register row plus every OD-/DEC- id the document names, written to `--out` (default `~/.cache/gsp/decisions/`, the same staging area `decide_packet` uses). Fields are sourced only from the row: the status word maps open→proposed, resolved/closed/adopted→accepted, superseded→superseded; the Owner column becomes `decided_by`, a `YYYY-MM-DD` becomes `date`, and `scope` is the document id plus the section where the id first appears. Anything unsourceable is written empty and named in `revisit_when: owner to confirm (<field>)`; `enforced_by` appears only when the row names a test/script path. Never overwrites an existing file — prints `exists: <path>` | local |

@@ -454,4 +454,81 @@ done; ok
 
 # Muse was removed 2026-09-23: no provider, rung or credential path may return
 grep -rniE 'muse-(high|low|spark)|META_API_KEY|muse_configured' "$repo/bin" "$repo/libexec" "$repo/recipes" "$repo/config.yaml" "$repo/custom_providers" && fail "Muse reference reintroduced"; ok
+
+# --- T5.1: specs resolve by id, even after the file moves (2026-09-24) ---
+# Move the fixture specification into the layered layout, rebuild the index,
+# and prove the id still names the moved file while a brief id never shadows
+# its parent, and a path still resolves exactly as it did before.
+id_gsp() {
+  PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-idx" GSP_MAIN="$tmp" \
+    GSP_SPEC_INDEX="$IX" "$repo/bin/gsp" "$@"
+}
+mkdir -p "$tmp/cache-idx" "$tmp/specs/features/thing"
+mv "$tmp/specs/THING_SPECIFICATION.md" "$tmp/specs/features/thing/spec.md"
+run build --out "$tmp/specs/index.json" >/dev/null
+
+mget=$(id_gsp spec get ENS-THING-001 FR-001)
+grep -q 'specs/features/thing/spec.md' <<<"$mget" || fail "spec get did not return the moved file: $mget"; ok
+mres=$(id_gsp spec path ENS-THING-001)
+[[ "$mres" == "$tmp/specs/features/thing/spec.md" ]] || fail "resolve_spec by id did not return the moved file: $mres"; ok
+mres_path=$(id_gsp spec path specs/features/thing/spec.md)
+[[ "$mres_path" == "specs/features/thing/spec.md" ]] || fail "resolve_spec by path regressed: $mres_path"; ok
+mbrief=$(id_gsp spec path ENS-THING-001-BRIEF)
+[[ "$mbrief" == "$tmp/specs/THING_BRIEF.md" ]] || fail "brief id shadowed its parent spec: $mbrief"; ok
+
+# A receipt written from now on stores spec_id next to the spec path, sourced
+# from the index (never invented when the path is unknown).
+cat > "$tmp/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == pr && $2 == view ]]; then
+  case "${7:-}" in
+    mergeCommit) echo sha31 ;;
+    url) echo https://example.invalid/pull/31 ;;
+    headRefName) echo feat/thing ;;
+    state) echo merged ;;
+    *) echo '{}' ;;
+  esac
+  exit 0
+fi
+echo '{}'
+EOF
+chmod +x "$tmp/bin/gh"
+mkdir -p "$tmp/cache-rcpt"
+if ! PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-rcpt" GSP_MAIN="$tmp" GSP_SPEC_INDEX="$IX" \
+     "$repo/bin/gsp" receipts new 31 32 specs/features/thing/spec.md >"$tmp/new.out" 2>"$tmp/new.err"; then
+  cat "$tmp/new.err" >&2; fail "gsp receipts new failed"
+fi
+grep -q '^spec_id=ENS-THING-001$' "$tmp/cache-rcpt/build-pr31.receipt" || fail "receipts new did not write spec_id"; ok
+
+# An old path-only receipt still resolves: sync backfills spec_id by falling
+# back to the spec path, resolved through the index.
+mkdir -p "$tmp/cache-old"
+cat > "$tmp/cache-old/build-pr41.receipt" <<'EOF'
+source_pr=41
+spec=specs/features/thing/spec.md
+implementation_pr=42
+status=merged
+EOF
+if ! PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-old" GSP_MAIN="$tmp" GSP_SPEC_INDEX="$IX" \
+     "$repo/bin/gsp" receipts sync >"$tmp/sync2.out" 2>"$tmp/sync2.err"; then
+  cat "$tmp/sync2.err" >&2; fail "gsp receipts sync (backfill) failed"
+fi
+grep -q '^spec_id=ENS-THING-001$' "$tmp/cache-old/build-pr41.receipt" || fail "sync did not backfill spec_id from the path"; ok
+
+# When the old path no longer exists, sync reports it clearly instead of
+# inventing an id from git history (which it does not attempt).
+mkdir -p "$tmp/cache-stale"
+cat > "$tmp/cache-stale/build-pr43.receipt" <<'EOF'
+source_pr=43
+spec=specs/THING_SPECIFICATION.md
+implementation_pr=44
+status=merged
+EOF
+if ! PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-stale" GSP_MAIN="$tmp" GSP_SPEC_INDEX="$IX" \
+     "$repo/bin/gsp" receipts sync >"$tmp/sync3.out" 2>"$tmp/sync3.err"; then
+  cat "$tmp/sync3.err" >&2; fail "gsp receipts sync (stale path) failed"
+fi
+grep -q '^spec_id=owner to confirm (spec_id)$' "$tmp/cache-stale/build-pr43.receipt" || fail "sync did not report an unresolvable stale path"; ok
+grep -q 'no longer resolves' "$tmp/sync3.err" || fail "sync did not report the stale path clearly"; ok
+
 echo "ok: $pass checks passed"
