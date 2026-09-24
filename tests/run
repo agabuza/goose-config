@@ -328,6 +328,8 @@ cat > "$tmp/specs/README.md" <<'EOF'
 | OD-THING-GATE | **Adopt the thing.** Open until the owner says so. | | |
 | OD-THING-DATED | **Ship the extra field.** Closed; owner decided 2026-09-24. | Owner | ENS-HIST-001 §1 |
 | OD-THING-BARE | **A decision with nothing sourced.** | | |
+| OD-THING-HASTEST | **A decision with a test path.** Open. Covered by tests/x.test.ts. | Owner | |
+| OD-THING-NOTEST | **A decision with a data file.** Closed. See latest/report.txt. | | |
 EOF
 cp "$tmp/specs/README.md" "$tmp/register.before"
 cp "$tmp/specs/HIST.md" "$tmp/hist.before"
@@ -340,12 +342,16 @@ grep -q '^title: Ship the extra field.$' "$draftdir/OD-THING-DATED.md" || fail "
 grep -q '^decided_by: Owner$'      "$draftdir/OD-THING-DATED.md" || fail "dated owner not filled"; ok
 grep -q '^date: 2026-09-24$'       "$draftdir/OD-THING-DATED.md" || fail "dated date not filled"; ok
 grep -q '^scope: ENS-HIST-001 §1$' "$draftdir/OD-THING-DATED.md" || fail "dated scope not doc id + section"; ok
+# a row whose status word is open maps to proposed, not to a prose word
+grep -q '^status: proposed$' "$draftdir/OD-THING-GATE.md" || fail "open row not mapped to proposed"; ok
 # a row without owner/date/status leaves them empty and asks the owner to confirm
 grep -q 'owner to confirm (status, decided_by, date)' "$draftdir/OD-THING-BARE.md" || fail "bare row should carry owner-to-confirm"; ok
 grep -q '^decided_by: *$' "$draftdir/OD-THING-BARE.md" || fail "bare decided_by not left empty"; ok
 grep -q '^date: *$'       "$draftdir/OD-THING-BARE.md" || fail "bare date not left empty"; ok
-# enforced_by is never invented
-if grep -l 'enforced_by' "$draftdir"/*.md; then fail "enforced_by invented from a row with no script path"; fi; ok
+# enforced_by: written only for a tests/…-rooted path, never invented otherwise
+grep -q '^enforced_by: tests/x.test.ts$' "$draftdir/OD-THING-HASTEST.md" || fail "enforced_by not written for a tests/ path"; ok
+if grep -q '^enforced_by:' "$draftdir/OD-THING-NOTEST.md"; then fail "enforced_by invented from latest/report.txt"; fi; ok
+if grep -l '^enforced_by:' "$draftdir"/OD-THING-DATED.md "$draftdir"/OD-THING-BARE.md "$draftdir"/OD-THING-GATE.md 2>/dev/null; then fail "enforced_by invented from a row with no script path"; fi; ok
 # neither command edits its source document
 cmp -s "$tmp/register.before" "$tmp/specs/README.md" || fail "draft-records edited the register source"; ok
 
@@ -363,6 +369,12 @@ ch=$(run draft-changes --doc specs/HIST.md --out "$changesdir")
 [[ -f "$changesdir/2026-09-20-ens-hist-001-v1.1.0.md" ]] || fail "older change file missing"; ok
 grep -q 'Recorded the decision.' "$changesdir/2026-09-24-ens-hist-001-v2.0.0.md" || fail "change file body is not the row text"; ok
 cmp -s "$tmp/hist.before" "$tmp/specs/HIST.md" || fail "draft-changes edited the document source"; ok
+
+# generated change files under specs/changes/ are output, not corpus: the index
+# must skip them, so check() does not demand Version:/Status: from their rows
+run draft-changes --doc ENS-HIST-001 --out "$tmp/specs/changes" >/dev/null
+run check >/dev/null || fail "change files under specs/changes/ broke index check"; ok
+run docs | grep -q 'changes/' && fail "change files were indexed as documents"; ok
 
 # gsp exposes the commands the README documents, and its syntax holds
 bash -n "$repo/bin/gsp" || fail "bin/gsp syntax"; ok

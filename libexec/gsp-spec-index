@@ -38,7 +38,8 @@ SEC_REF_RE = re.compile(r'§\s?(\d+(?:\.\d+)*)')
 REQ_REF_RE = re.compile(r'\b((?:FR|NFR|AC|E|V|U|A|B|T|NG)-?\d+[a-z]?)\b')
 HEADER_KEYS = ('id', 'title', 'status', 'decided_by', 'date', 'scope', 'supersedes',
                'enforced_by', 'revisit_when')
-STATE_RE = re.compile(r'\*\*(open|closed|resolved|reopened|superseded|deferred|moot|accepted|proposed)\b[^*|]*', re.I)
+STATE_RE = re.compile(r'\*\*(open|closed|resolved|reopened|superseded|deferred|moot|accepted|proposed|adopted)\b[^*|]*', re.I)
+BARE_STATE_RE = re.compile(r'(open|closed|resolved|reopened|superseded|deferred|moot|accepted|proposed|adopted)\b', re.I)
 # A register row's status word maps onto a record status. Identity entries allow
 # a row that already says `accepted`/`proposed` to pass through; reopened,
 # deferred and moot are deliberately not mapped (roadmap T3.1 names only these).
@@ -139,7 +140,9 @@ def register_rows(root, docs):
         if inside and l.startswith('|'):
             d = DEC_RE.search(l.split('|')[1] if l.count('|') > 1 else l)
             if d:
-                st = STATE_RE.search(l) or re.search(r'\b(Open|Closed|Resolved|Reopened|Superseded|Deferred|Moot)\b', l)
+                cells = [c.strip() for c in l.strip().split('|')]
+                decision = cells[2] if len(cells) > 2 else ''
+                st = STATE_RE.search(decision) or BARE_STATE_RE.search(decision)
                 rows.append({'id': d.group(1), 'line': i + 1,
                              'state': (st.group(1).lower() if st else 'unstated'),
                              'text': re.sub(r'\s+', ' ', l)[:400], 'raw': l})
@@ -154,10 +157,12 @@ def build(root):
     docs, records = [], []
     h = hashlib.sha256()
     for p in sorted(specs.rglob('*.md')):
-        # specs/state/ holds generated output (`gsp state write`), not corpus:
-        # its existence must not move corpus_sha, or `state check` would see a
-        # different sha the moment the files it renders are on disk.
-        if p.relative_to(specs).parts[:1] == ('state',):
+        # specs/state/ and specs/changes/ hold generated output (`gsp state
+        # write`, `gsp changes draft`), not corpus: their existence must not
+        # move corpus_sha, and they must not be indexed as documents (a change
+        # file is one history-table row and would fail the Version/Status
+        # invariants).
+        if p.relative_to(specs).parts[:1] in (('state',), ('changes',)):
             continue
         h.update(p.read_bytes())
         if p.parent.name == 'decisions':
@@ -398,17 +403,6 @@ def first_date(text):
     return m.group(1) if m else ''
 
 
-def register_status_word(text):
-    """The status word a register row carries: a bolded leading keyword first
-    (**CLOSED ..., **OPEN - ...), else a bare word. `OpenAI` never matches
-    because the word boundary after `open` fails."""
-    for w in ('superseded', 'resolved', 'closed', 'adopted', 'accepted',
-              'proposed', 'open', 'reopened', 'deferred', 'moot'):
-        if re.search(r'\*\*\s*' + w + r'\b', text, re.I) or re.search(r'\b' + w + r'\b', text, re.I):
-            return w
-    return ''
-
-
 def supersedes_of(text):
     m = (re.search(r'\bsupersedes\s+((?:OD|DEC)-[A-Z0-9][A-Z0-9-]*[A-Z0-9])\b', text, re.I)
          or re.search(r'\bsuperseded by\s+((?:OD|DEC)-[A-Z0-9][A-Z0-9-]*[A-Z0-9])\b', text, re.I))
@@ -416,11 +410,13 @@ def supersedes_of(text):
 
 
 def script_path(text):
-    """A test or script path only, never invented: a `tests/…`/`test/…` path, a
-    `*.test.*`/`*.spec.*` file, or a slash-prefixed path to a script source."""
-    for p in (r'\b(?:[A-Za-z0-9_./-]+/)?[A-Za-z0-9_.-]*tests?/[A-Za-z0-9_./-]+',
+    """A test or script path only, never invented: a `tests/`-rooted path, a
+    `*.test.*`/`*.spec.*` file, or a `scripts/*.{sh,py,mjs}` script. Anchored so
+    `latest/` never supplies a `test/`, and an implementation source path
+    (`server/…config.ts`) is not a script."""
+    for p in (r'\btests?/[A-Za-z0-9_./-]+',
               r'\b[A-Za-z0-9_.-]+\.(?:test|spec)\.[A-Za-z0-9]+',
-              r'\b(?:\.\.?/|[A-Za-z0-9_./-]+/)[A-Za-z0-9_.-]+\.(?:sh|py|mjs|cjs|js|ts)\b'):
+              r'\bscripts/[A-Za-z0-9_./-]+\.(?:sh|py|mjs)\b'):
         m = re.search(p, text)
         if m:
             return m.group(0).rstrip('.,;:')
@@ -447,7 +443,7 @@ def draft_record(ix, doc, did, reg, named_line):
     cells = row_cells(raw)
     decision = cell(cells, 2)
     title = bold_text(decision)
-    status = STATUS_MAP.get(register_status_word(raw), '')
+    status = STATUS_MAP.get(reg['state'], '') if reg else ''
     decided_by = cell(cells, 3)
     date = first_date(raw)
     supersedes = supersedes_of(raw)
