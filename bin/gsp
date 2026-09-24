@@ -1322,17 +1322,18 @@ remote_head_or_die() {   # remote_head_or_die <branch> <when>
 }
 
 resolve_spec() {  # resolve_spec <path|ENS-id> -> readable path: as given / $ORIGPWD / $MAIN / index / any worktree
-  local cand
+  local cand idx_tried=""
   for cand in "$1" "$ORIGPWD/$1" "$MAIN/$1"; do
     [[ -r $cand ]] && { echo "$cand"; return 0; }
   done
   # An ENS id resolves through the index, which names the document's CURRENT
-  # path, so a moved file is not orphaned by its id. Exact identity only:
-  # ENS-AVAIL-001 must not swallow its brief ENS-AVAIL-001-BRIEF.
-  if [[ $1 == ENS-* ]]; then
+  # path, so a moved file is not orphaned by its id. Exact identity only: the
+  # index's resolver prefers the document whose own header states the id, so
+  # ENS-AVAIL-001 does not swallow a brief that merely cites it in its header.
+  if [[ ${1,,} == ens-* ]]; then
     local rel
-    rel=$(spec_index docs 2>/dev/null \
-            | awk -v w="$1" 'tolower($1)==tolower(w){print $NF; exit}') || true
+    rel=$(spec_index path "$1" 2>/dev/null) || true
+    idx_tried=", the spec index ($SPEC_INDEX)"
     if [[ -n ${rel:-} && -r $MAIN/$rel ]]; then
       echo "$MAIN/$rel"; return 0
     fi
@@ -1358,7 +1359,7 @@ resolve_spec() {  # resolve_spec <path|ENS-id> -> readable path: as given / $ORI
      Run this from a worktree at origin/$base, or make one:
        git -C $MAIN worktree add --detach <path> origin/$base"
   fi
-  die "cannot read spec '$1' (tried it as given, under $ORIGPWD, under $MAIN,
+  die "cannot read spec '$1' (tried it as given, under $ORIGPWD, under $MAIN$idx_tried,
      and every registered worktree; it is not on origin/$base either)"
 }
 
@@ -1688,6 +1689,7 @@ receipts)
         rm_pr=$(rcpt_get "$f" roadmap_pr)
         rm_sec=$(rcpt_get "$f" roadmap_section)
         spec=$(basename "$(rcpt_get "$f" spec)")
+        sid=$(rcpt_get "$f" spec_id)
         if [[ $sub == sync && -n $ipr ]]; then
           live=$(rcpt_state "$ipr")
           if [[ -z $live ]]; then
@@ -1711,8 +1713,9 @@ receipts)
           # fall back to the spec path, resolved through the index. A path that
           # no longer resolves is reported, never invented (its id would have
           # to be read back out of git history, which sync does not attempt).
-          sid=$(rcpt_get "$f" spec_id)
-          if [[ -z $sid ]]; then
+          # The placeholder is treated as absent on read, so a receipt that
+          # once held it is retried rather than stuck with a dead value.
+          if [[ -z $sid || $sid == "owner to confirm (spec_id)" ]]; then
             sp=$(rcpt_get "$f" spec)
             sid=$(spec_index docs 2>/dev/null \
                     | awk -v p="$sp" 'tolower($NF)==tolower(p){print $1; exit}') || true
@@ -1725,9 +1728,9 @@ receipts)
         fi
         printf '%-8s %-8s %-10s %-12s %s\n' \
           "${spr:--}" "${ipr:--}" "${st:--}" \
-          "${rm_pr:+#$rm_pr ${rm_sec}}" "${spec:--}"
+          "${rm_pr:+#$rm_pr ${rm_sec}}" "${sid:-${spec:--}}"
       done
-      [[ $sub == sync ]] && note "reconciled against $REPO"
+      if [[ $sub == sync ]]; then note "reconciled against $REPO"; fi
       ;;
 
     link)
@@ -2559,6 +2562,10 @@ build)
   rel=$(find_spec_in_ref "$want" "origin/$base") || exit 1
   id=$(git -C "$MAIN" show "origin/$base:$rel" \
        | sed -n -E 's/^\*\*(Specification|Document) ID:\*\*[[:space:]]*//p' | head -1) || true
+  # The sed above strips leading but not trailing space, and several live specs
+  # keep a trailing run after their id; a spec_id with that tail does not
+  # round-trip, so trim it before the id is used anywhere.
+  id=${id%"${id##*[![:space:]]}"}
   slug=$(basename "${rel%.md}" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' \
          | sed 's/^-*//;s/-*$//;s/-specification$//' | cut -c1-40)
   source_pr=${GSP_SOURCE_SPEC_PR:-}

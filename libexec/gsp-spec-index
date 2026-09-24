@@ -14,6 +14,7 @@ Subcommands (all print to stdout; exit 1 on a failed check or a miss):
                                            the body names, resolved and capped
   register                                 the decisions register as markdown
   docs                                     one line per document: id, version, status
+  path    <doc|file>                       the document's current path (find_doc order)
   draft-records --doc <path|id> --out DIR  one .md per register row + doc-named
                                            OD/DEC id; fields sourced only from the
                                            row, unknown ones left for the owner
@@ -569,6 +570,7 @@ def main():
     rs = sub.add_parser('resolve'); rs.add_argument('body_file'); rs.add_argument('--budget', type=int, default=6000)
     dr = sub.add_parser('draft-records'); dr.add_argument('--doc', required=True); dr.add_argument('--out', required=True)
     dh = sub.add_parser('draft-changes'); dh.add_argument('--doc', required=True); dh.add_argument('--out', required=True)
+    ph = sub.add_parser('path'); ph.add_argument('doc')
     sub.add_parser('register'); sub.add_parser('docs'); sub.add_parser('sha')
     a = ap.parse_args()
 
@@ -627,6 +629,11 @@ def main():
     elif a.cmd == 'docs':
         for d in ix['docs']:
             print(f"{d['id']:<24} v{d['version'] or '?':<8} {d['bytes']:>7}B  {len(d['requirements']):>3} rows  {d['path']}")
+    elif a.cmd == 'path':
+        d = find_doc(ix, a.doc)
+        if not d:
+            sys.exit(f'gsp-spec-index: no document matches {a.doc!r}')
+        print(d['path'])
 
 
 if __name__ == '__main__':

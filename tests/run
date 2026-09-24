@@ -465,6 +465,20 @@ id_gsp() {
 }
 mkdir -p "$tmp/cache-idx" "$tmp/specs/features/thing"
 mv "$tmp/specs/THING_SPECIFICATION.md" "$tmp/specs/features/thing/spec.md"
+# A brief whose header only CITES the parent id (indexed id_exact=False) must
+# not shadow the parent specification: exact identity wins, so it must not be
+# the document `spec path ENS-THING-001` returns.
+cat > "$tmp/specs/THING_CITING_BRIEF.md" <<'EOF'
+# Citing brief
+
+**Document ID:** Implements ENS-THING-001 (hand-off note)
+**Status:** Gated
+**Version:** 1.0
+
+## 1. Basis
+
+Cites ENS-THING-001 FR-002.
+EOF
 run build --out "$tmp/specs/index.json" >/dev/null
 
 mget=$(id_gsp spec get ENS-THING-001 FR-001)
@@ -475,6 +489,8 @@ mres_path=$(id_gsp spec path specs/features/thing/spec.md)
 [[ "$mres_path" == "specs/features/thing/spec.md" ]] || fail "resolve_spec by path regressed: $mres_path"; ok
 mbrief=$(id_gsp spec path ENS-THING-001-BRIEF)
 [[ "$mbrief" == "$tmp/specs/THING_BRIEF.md" ]] || fail "brief id shadowed its parent spec: $mbrief"; ok
+mcite=$(id_gsp spec path ENS-THING-001)
+[[ "$mcite" == "$tmp/specs/features/thing/spec.md" ]] || fail "citing brief shadowed its parent spec: $mcite"; ok
 
 # A receipt written from now on stores spec_id next to the spec path, sourced
 # from the index (never invented when the path is unknown).
@@ -499,6 +515,11 @@ if ! PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-rcpt" GSP_MAIN="$tmp" GSP_SPEC_
   cat "$tmp/new.err" >&2; fail "gsp receipts new failed"
 fi
 grep -q '^spec_id=ENS-THING-001$' "$tmp/cache-rcpt/build-pr31.receipt" || fail "receipts new did not write spec_id"; ok
+# `receipts list` shows spec_id in the SPEC column, so a moved chain stays
+# identifiable instead of degrading to the basename `spec.md`.
+lst=$(PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-rcpt" GSP_MAIN="$tmp" GSP_SPEC_INDEX="$IX" \
+        "$repo/bin/gsp" receipts list)
+grep -q 'ENS-THING-001' <<<"$lst" || fail "receipts list SPEC column did not show spec_id"; ok
 
 # An old path-only receipt still resolves: sync backfills spec_id by falling
 # back to the spec path, resolved through the index.
