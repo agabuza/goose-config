@@ -1,47 +1,18 @@
-# Muse Spark Contributor routing — 2026-09-16
+# Model routing — Codex tiers replace Muse (2026-09-23)
 
-Meta documents improved coding/agent behavior, but this is not proof of equal
-review accuracy. Equal allocation means deterministic scheduled primary turns,
-not equal successful calls or tokens when quota/fallbacks differ.
+Muse was removed on 2026-09-23 (subscription ended): no Muse provider, rung,
+review seat, credential loader or provenance bookkeeping remains in `gsp`, the
+recipes or `config.yaml`. Codex fills the positions Muse held, by tier:
 
-With META_API_KEY and GSP_MUSE_SHAREABLE=1, pr-review, spec-review and spec-verify
-rotate Codex, DeepSeek and Muse high equally when all three are eligible.
-Without the DashScope key, Codex/Muse rotate equally. Without shareable opt-in
-or the Meta API key, existing Codex/DeepSeek rotation remains.
-Counters are protected with flock. Explicit role pins retain precedence subject
-to Contributor eligibility and independent-review checks.
+| Codex model | Tier | Where it now sits |
+|---|---|---|
+| `gpt-5.6-sol` | frontier | `pr-review` rung 0 in the review rotation; first fallback for `impl`, `research`, `spec-research` (before DashScope `qwen3.8-max`) |
+| `gpt-5.6-terra` | standard | `spec-review`/`spec-verify` rotation seat; autotier for small round-2+ reviews; second rung for `pr-fix`, `spec-write`, `spec-author`, `docs` |
+| `gpt-5.6-luna` | economy | third rung for `pr-fix`, `spec-write`, `spec-author`, `docs` (cheaper than a frontier rung for bounded, re-reviewed work); first fallback for local roles |
 
-impl keeps its recipe leader, then offers Muse high before ordinary fallbacks;
-pr-fix offers Muse low as a fallback. Night/Alibaba bias retains its existing
-fallback priority. Research, planning, spec authorship and local roles do not
-implicitly use Muse. muse-high/muse-low are separate Goose providers for the same native model ID,
-with reasoning_effort set per model and a 32768 output-token cap. Review never
-uses low. Both aliases are one family for independence purposes.
-
-Contributor prompts/responses may improve Meta products. Set shareability only
-for work whose complete required source/tool evidence is suitable for sharing.
-This is an explicit classification gate, not an automated privacy guarantee.
-The existing recipe prohibitions and gates remain binding; sensitive evidence,
-architecture ambiguity or repeated failures require rerouting/escalation.
-No automatic merge or approval bypass has been added.
-
-Successful Muse writer calls add SHA provenance under GSP_CACHE/muse-authored.
-Review excludes Muse if those commits are in the PR's ancestry but not its base.
-An unknown head/base refuses Muse review. Keep the cache shared by writer and
-reviewer; external Muse-authored changes need provenance imported or Muse review
-disabled with GSP_MUSE=0. Do not clear provenance during an active review loop.
-The existing fallback.log and run ledger record the provider (and thus effort).
-
-Enable for a shareable PR:
-  GSP_MUSE_SHAREABLE=1 gsp review <PR>
-Supply META_API_KEY through your normal secret environment; never in recipes.
-Native Muse Code login/subscription credentials are not assumed API keys.
-
-Sources:
-- https://research.meta.ai/blog/introducing-muse-spark-1-3
-- https://github.com/meta-models/meta-model-cookbook/tree/main/01_api_fundamentals
-- https://vercel.com/ai-gateway/models/muse-spark-1.3-contributor
-- https://aiscroll.io/article/reviews/muse-spark-13-contributor/
+Review rotation (`balanced_rungs`) is now two seats, Codex and DashScope
+DeepSeek, alternating round-robin per recipe; the reviewer-independence rule
+is unchanged (a reviewer is never the author's model family).
 
 ---
 
@@ -665,7 +636,7 @@ not a coding problem (FR-008). Logs land in `~/.cache/gsp/define-*.log` and
   making adoption a prerequisite is the ENS-BOOKING-002 defect. The writer
   states its blocker explicitly.
 
-## The daily shape## The daily shape
+## The daily shape
 
 A unit that needs a spec change — the full sequence:
 
@@ -735,6 +706,44 @@ The workflow step -> command mapping that ENS-WORKFLOW-001 §2 now cites:
 | 6 implementation review -> fix (max 3) | `gsp review <pr>` · `gsp fix <pr>` · `gsp loop <pr>` |
 | 7 ready check, report | `gsp ready <pr>` · `gsp wfcheck <pr>` · `gsp coverage <pr> <round>` |
 | round budget spent | the loop prints `decide_packet`; the owner decides |
+
+## The spec index: shell fetches, model digests (2026-09-23)
+
+Every clause a round is handed from `specs/` now comes through one deterministic
+helper, `libexec/gsp-spec-index` (python3, zero model calls), so a reviewer
+never greps a 200 KB document to find a requirement:
+
+| Command | What it returns | Cost |
+|---|---|---|
+| `gsp index build [out]` | `specs/index.json`: every document's id, version, status, sections with line ranges, requirement rows, decision ids, cross-references, and every record under `specs/**/decisions/` | local |
+| `gsp index check [--strict]` | the CI invariants: record headers complete (`status`, `scope`, and `enforced_by` or `revisit_when`), no duplicate requirement ids, `Version:`/`Status:` present; unregistered decision ids warn until records exist | local |
+| `gsp spec get <doc> <§x.y|FR-nnn|OD-…>` | one clause plus the rows and decisions it names, one line each, capped | local |
+| `gsp decision status <ID>` | a record header, or the README §8 register row and its state | local |
+| `gsp decision index` | the register as markdown, generated | local |
+| `gsp reading <pr>` | exactly what the next review round is handed: the clauses the PR body names, resolved and capped at `GSP_READING_BUDGET` (6000 bytes) | local |
+
+`gsp review` computes three recipe parameters from it before any model runs:
+`reading` (the resolved clauses; the recipe's own default list applies when the
+body names nothing, or with `GSP_READING=recipe`), `decisions` (one line per
+decision id the body names, with its recorded state) and `constitution` (the
+house rules from `specs/constitution.md`, or README §3 until that file exists).
+`gsp fix`, `gsp impl`, `gsp specpr` and `gsp specloop` pass `constitution` too,
+so the house-rules block every recipe used to carry verbatim is one text with
+one source. Recipe defaults equal the old text, so a caller without gsp sees no
+change.
+
+Two reviewer rules ride with the parameters (pr-review, spec-review 2.1.0): a
+finding against a decision recorded as accepted, closed or resolved is OWNER by
+definition, never MAJOR; and an unknown decision id is one RECORD line. When a
+round hits the §2.3 budget, `decide_packet` writes each OWNER finding as a
+`status: proposed` record in `~/.cache/gsp/decisions/`, ready to be placed under
+`specs/**/decisions/` once the corpus has that folder. `gsp receipts new`
+records `index_sha`, the corpus the chain was judged against.
+
+Why this shape: measured on 2026-09-23, a spec-review round spent 26 of 35
+shell commands locating text in `specs/`, and 9 of the last 20 findings were
+owner or record items rather than defects. The index removes the first cost;
+the decision state removes the second.
 
 ## GitHub is the review surface
 
@@ -1478,25 +1487,13 @@ Cockpit v0.2.2 cannot import the timestamp shape in this Goose v1.47 database. `
 
 The snapshot at `~/.local/share/goose/cockpit-usage/sessions.db` contains only session IDs, model names, providers, timestamps and token counters. No transcript, tool output, credentials, or customer data is exported. The original Goose database is read-only. Cockpit counts Goose sessions, while `gsp usage` counts model calls.
 
-Muse pricing in cockpit is an estimate at the published Contributor rates: $0.10/M input, $0.20/M output, $0.002/M cached input (https://vercel.com/ai-gateway/models/muse-spark-1.3-contributor). The Goose session export does not include separate cached-token counters, so the cockpit estimate treats all input as uncached. Historical Goose ledger costs remain unchanged; missing costs display as unknown in `gsp usage`.
 
 ### Review publication guard
 
 A completed review that cannot be published now returns a nonzero status, preserving findings in the outbox and stopping author/fix loops before stale findings can be used. Pending reviews also block a resumed loop before any paid model call. Recover just the affected PR with `gsp outbox flush 101`; plain `gsp outbox flush` remains a global replay and should only be used intentionally.
 
-### Mechanical Muse turn limits
-
-Muse rungs now receive Goose's actual `--max-turns` limit: 32 for bounded fixes, 48 for explicitly pinned spec refinement, 64 for implementation and 96 for review/checking. Configure positive limits (up to 4096) with `GSP_MUSE_FIX_MAX_TURNS`, `GSP_MUSE_AUTHOR_MAX_TURNS`, `GSP_MUSE_IMPL_MAX_TURNS`, or `GSP_MUSE_REVIEW_MAX_TURNS`. When Goose asks to continue at that limit, GSP classifies the stop as `action_limit` and tries the next eligible model with the unfinished edits preserved. Review roles still require a valid verdict and independent authorship.
 
 ### Explicit primary document for coordinated spec PRs
 
 When a PR amends several documents, use `GSP_SPEC_DOCUMENT=specs/CONVERSION_TRACKING_SPECIFICATION.md gsp specloop 101` to keep refinement and the printed implementation handoff attached to ENS-CONV-001. The override must be a changed non-README Markdown document under `specs/`. Existing invocations retain their original first-document default. This selects the handoff document; a clean review still does not adopt it or close its owner/implementation gates.
 
-### Preserved Muse edits and review independence
-
-GSP retains branch provenance when a Muse writer stops before committing.
-A subsequent writer that commits those preserved edits records the final
-commit as containing Muse-authored work, including across separate GSP runs.
-Pending or unknown provenance excludes Muse from review until the handoff is
-settled; both effort levels belong to the same model family. Local fixture
-checks cover same-run fallback and resumed handoffs in both output modes.
