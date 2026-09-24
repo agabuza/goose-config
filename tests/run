@@ -135,6 +135,10 @@ printf '## Verdict\n`ISSUES: 4`\n\n### F1 - MAJOR - x\nstate is DECIDED by the o
 printf '## Verdict\n`ISSUES: 1 - DECIDE`\n' > "$tmp/r3.md"
 ! is_decide "$tmp/r1.md" && is_decide "$tmp/r3.md" || fail "is_decide misreads verdicts"; ok
 
+# A READY verdict is written as `READY` (backticked) by every review recipe; the
+# loops must see it, or a clean PR gets a needless author pass (ensans #144)
+grep -qE "grep -qE '\^\[\[:space:\]\]\*\`\?READY'" "$repo/bin/gsp" || fail "loops do not accept a backticked READY verdict"; ok
+
 # Muse was removed 2026-09-23: no provider, rung or credential path may return
 grep -rniE 'muse-(high|low|spark)|META_API_KEY|muse_configured' "$repo/bin" "$repo/libexec" "$repo/recipes" "$repo/config.yaml" "$repo/custom_providers" && fail "Muse reference reintroduced"; ok
 echo "ok: $pass checks passed"

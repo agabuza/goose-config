@@ -2307,7 +2307,7 @@ define)
     ff=$(latest_findings "$pr") || halt "the reviewer produced no findings file"
     stop_if_repeats "$ff" "$pr" "$i" && break
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*READY' "$ff"; then
+    if grep -qE '^[[:space:]]*`?READY' "$ff"; then
       say ""
       say "=================================================================="
       say " Spec PR #$pr is clean after $i round(s)."
@@ -2569,7 +2569,7 @@ build)
     ff=$(latest_findings "$pr") || halt "the reviewer produced no findings file"
     stop_if_repeats "$ff" "$pr" "$i" && break
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*READY' "$ff"; then
+    if grep -qE '^[[:space:]]*`?READY' "$ff"; then
       say ""; say "--- step 7: the section 3.3 conditions ---"
       "$0" ready "$pr" 2>&1 | tee -a "$LOG" || true
       say ""
@@ -2776,7 +2776,7 @@ specnew)
     ff=$(latest_findings "$pr") || halt "the spec reviewer produced no findings file"
     stop_if_repeats "$ff" "$pr" "$i" && break
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*READY' "$ff"; then
+    if grep -qE '^[[:space:]]*`?READY' "$ff"; then
       say ""
       say "=== done. Spec PR #$pr, round clear on round $i. ==="
       say "This is a spec-only unit: it LEAVES AT STEP 3 (section 2.1). Steps 4-6"
@@ -2910,7 +2910,7 @@ feature)
       stop_if_repeats "$ff" "$pr" "$i" && break
     stop_if_repeats "$ff" "$pr" "$i" && break
       if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-      if grep -qE '^[[:space:]]*READY' "$ff"; then
+      if grep -qE '^[[:space:]]*`?READY' "$ff"; then
         say "spec round clear on round $i - step 4 satisfied"; break
       fi
       (( i == max )) && halt "the spec round did not clear in $max rounds. Read $CACHE/pr$pr-round*.md and decide."
@@ -2980,7 +2980,7 @@ feature)
     ff=$(latest_findings "$ipr") || halt "the reviewer produced no findings file"
     stop_if_repeats "$ff" "$ipr" "$i" && break
     if is_decide "$ff"; then decide_packet "$ipr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*READY' "$ff"; then say "reviewer returned READY on round $i"; break; fi
+    if grep -qE '^[[:space:]]*`?READY' "$ff"; then say "reviewer returned READY on round $i"; break; fi
     (( i == max )) && { say "hit the $max-round cap without READY"; break; }
     fix_out="$CACHE/feature-$slug-fix$i.log"
     "$0" fix "$ipr" "$ff" 2>&1 | tee "$fix_out" | tee -a "$LOG"
@@ -3318,7 +3318,7 @@ specloop)
     sed 's/^/| /' "$ff"
     say "RDR evidence: end complete findings"
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*READY' "$ff"; then
+    if grep -qE '^[[:space:]]*`?READY' "$ff"; then
       rm -f "$STATE"
       say ""
       say "=================================================================="
@@ -3377,7 +3377,7 @@ loop)
     echo "=================== gsp loop: iteration $i/$max ==================="
     "$0" review "$pr"
     f=$(latest_findings "$pr")
-    if grep -qE '^[[:space:]]*READY' "$f"; then
+    if grep -qE '^[[:space:]]*`?READY' "$f"; then
       echo "gsp: reviewer returned READY. Stopping - report it ready; merging is the user's call."
       exit 0
     fi
