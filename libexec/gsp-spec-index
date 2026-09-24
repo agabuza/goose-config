@@ -14,6 +14,13 @@ Subcommands (all print to stdout; exit 1 on a failed check or a miss):
                                            the body names, resolved and capped
   register                                 the decisions register as markdown
   docs                                     one line per document: id, version, status
+  path    <doc|file>                       the document's current path (find_doc order)
+  draft-records --doc <path|id> --out DIR  one .md per register row + doc-named
+                                           OD/DEC id; fields sourced only from the
+                                           row, unknown ones left for the owner
+  draft-changes --doc <path> --out DIR     split a version-history table into one
+                                           change file per row; prints the
+                                           replacement `**History:**` line
 
 The corpus is read from --root (default $GSP_MAIN or the cwd) at
 <root>/specs/**/*.md. Records in the target layout (specs/**/decisions/*.md
@@ -26,13 +33,21 @@ from pathlib import Path
 
 H_RE = re.compile(r'^(#{1,4})\s+(?:(\d+(?:\.\d+)*)[.:)]?\s+)?(.*)$')
 ROW_RE = re.compile(r'^\|\s*\*{0,2}`?([A-Z]{1,6}-?\d+[a-z]?|[A-Z]{2,5}-[A-Z0-9-]+-\d{3}-[A-Z]+-\d+)`?\*{0,2}\s*\|')
+BULLET_RE = re.compile(r'^\s*[-*+]\s+\*\*([^*]+):\*\*\s*(.*)$')
 DEC_RE = re.compile(r'\b((?:OD|DEC)-[A-Z0-9][A-Z0-9-]*[A-Z0-9])\b')
 SPEC_ID_RE = re.compile(r'\b(ENS-[A-Z0-9-]+-\d{3})\b')
 SEC_REF_RE = re.compile(r'§\s?(\d+(?:\.\d+)*)')
 REQ_REF_RE = re.compile(r'\b((?:FR|NFR|AC|E|V|U|A|B|T|NG)-?\d+[a-z]?)\b')
 HEADER_KEYS = ('id', 'title', 'status', 'decided_by', 'date', 'scope', 'supersedes',
                'enforced_by', 'revisit_when')
-STATE_RE = re.compile(r'\*\*(open|closed|resolved|reopened|superseded|deferred|moot|accepted|proposed)\b[^*|]*', re.I)
+STATE_RE = re.compile(r'\*\*(open|closed|resolved|reopened|superseded|deferred|moot|accepted|proposed|adopted)\b[^*|]*', re.I)
+BARE_STATE_RE = re.compile(r'^\s*\b(open|closed|resolved|reopened|superseded|deferred|moot|accepted|proposed|adopted)\b', re.I)
+# A register row's status word maps onto a record status. Identity entries allow
+# a row that already says `accepted`/`proposed` to pass through; reopened,
+# deferred and moot are deliberately not mapped (roadmap T3.1 names only these).
+STATUS_MAP = {'open': 'proposed', 'proposed': 'proposed', 'accepted': 'accepted',
+              'resolved': 'accepted', 'closed': 'accepted', 'adopted': 'accepted',
+              'superseded': 'superseded'}
 
 
 def read(p):
@@ -60,6 +75,25 @@ def doc_id_of(text, path):
     return path.stem, True
 
 
+def bullet_requirement(match, doc_id, id_exact):
+    """Return a short requirement id and text from a bold bullet lead.
+
+    A document-qualified id is accepted only when its ENS prefix is this
+    document's exact id; this prevents a copied requirement from another spec
+    being attributed locally.
+    """
+    lead = match.group(1).strip().strip('`')
+    text = match.group(2)
+    if REQ_REF_RE.fullmatch(lead):
+        return lead, text
+    prefix = doc_id + '-'
+    if id_exact and lead.startswith(prefix):
+        short_id = lead[len(prefix):]
+        if REQ_REF_RE.fullmatch(short_id):
+            return short_id, text
+    return '', ''
+
+
 def index_doc(root, path):
     text = read(path)
     lines = text.split('\n')
@@ -80,15 +114,24 @@ def index_doc(root, path):
         sections.append(sec)
     for s in sections:
         s['bytes'] = sum(len(x) + 1 for x in lines[s['start'] - 1:s['end']])
+    did, exact = doc_id_of(text, path)
     reqs, decs = [], {}
     for i, l in enumerate(lines):
         m = ROW_RE.match(l)
         if m:
             reqs.append({'id': m.group(1), 'line': i + 1})
+        m = BULLET_RE.match(l)
+        if m:
+            rid, first = bullet_requirement(m, did, exact)
+            if rid:
+                end = i + 1
+                while end < len(lines) and lines[end][:1].isspace() and lines[end].strip():
+                    end += 1
+                reqs.append({'id': rid, 'line': i + 1, 'end': end,
+                             'text': '\n'.join([first] + lines[i + 1:end])})
         for d in DEC_RE.findall(l):
             decs.setdefault(d, i + 1)
     ids = set(SPEC_ID_RE.findall(text))
-    did, exact = doc_id_of(text, path)
     return {
         'path': rel, 'id': did, 'id_exact': exact,
         'title': (lines[0].lstrip('# ').strip() if lines and lines[0].startswith('#') else path.stem),
@@ -127,10 +170,12 @@ def register_rows(root, docs):
         if inside and l.startswith('|'):
             d = DEC_RE.search(l.split('|')[1] if l.count('|') > 1 else l)
             if d:
-                st = STATE_RE.search(l) or re.search(r'\b(Open|Closed|Resolved|Reopened|Superseded|Deferred|Moot)\b', l)
+                cells = [c.strip() for c in l.strip().split('|')]
+                decision = cells[2] if len(cells) > 2 else ''
+                st = STATE_RE.search(decision) or BARE_STATE_RE.search(decision)
                 rows.append({'id': d.group(1), 'line': i + 1,
                              'state': (st.group(1).lower() if st else 'unstated'),
-                             'text': re.sub(r'\s+', ' ', l)[:400]})
+                             'text': re.sub(r'\s+', ' ', l)[:400], 'raw': l})
     return rows
 
 
@@ -142,6 +187,13 @@ def build(root):
     docs, records = [], []
     h = hashlib.sha256()
     for p in sorted(specs.rglob('*.md')):
+        # specs/state/ and specs/changes/ hold generated output (`gsp state
+        # write`, `gsp changes draft`), not corpus: their existence must not
+        # move corpus_sha, and they must not be indexed as documents (a change
+        # file is one history-table row and would fail the Version/Status
+        # invariants).
+        if p.relative_to(specs).parts[:1] in (('state',), ('changes',)):
+            continue
         h.update(p.read_bytes())
         if p.parent.name == 'decisions':
             records.append(index_record(root, p))
@@ -159,11 +211,21 @@ def load(args):
 
 def find_doc(ix, key):
     key_l = key.lower()
+    # An ENS id names exactly one document: the one whose own header states it.
+    # A brief whose header only cites the id is indexed with id_exact=False, and
+    # must not resolve the id - a stale checkout would otherwise hand the caller
+    # the brief instead of the specification. Miss rather than shadow, so
+    # `resolve_spec` falls through to its honest die naming the problem.
+    ens_key = key_l.startswith('ens-')
     # exact-identity documents first, so a brief that cites a spec's id in its
     # header never shadows the specification itself
     for d in sorted(ix['docs'], key=lambda d: not d.get('id_exact', True)):
-        if d['id'].lower() == key_l or d['path'].lower() == key_l or Path(d['path']).name.lower() == key_l:
+        if (d['id'].lower() == key_l and (not ens_key or d.get('id_exact'))) \
+                or d['path'].lower() == key_l \
+                or Path(d['path']).name.lower() == key_l:
             return d
+    if ens_key:
+        return None
     for d in ix['docs']:
         if key_l in d['id'].lower() or key_l in Path(d['path']).stem.lower():
             return d
@@ -182,7 +244,8 @@ def row_text(root, d, rid):
     lines = read(Path(root) / d['path']).split('\n')
     for r in d['requirements']:
         if r['id'].lower() == rid.lower():
-            return lines[r['line'] - 1] + '\n'
+            end = r.get('end', r['line'])
+            return '\n'.join(lines[r['line'] - 1:end]) + '\n'
     return ''
 
 
@@ -291,25 +354,39 @@ def resolve(ix, root, body, budget):
     return head + ''.join(out) + ('\nDecisions named:\n' + '\n'.join(dec_lines) + '\n' if dec_lines else '')
 
 
-def check(ix, strict=False):
+def check(ix):
     """Hard failures: record invariants, duplicate requirement ids, missing
-    header lines. Warnings (failures only with --strict): decision identifiers
-    named in a document that have neither a register row nor a record - true
-    of today's corpus, and the migration target, so they are reported, not
-    fatal, until the records exist."""
-    fails, warns = [], []
+    header lines. Warnings: decision identifiers named in a document that have
+    neither a register row nor a record - true of today's corpus, and the
+    migration target, so they are reported, not fatal, until the records exist.
+
+    Returns (errors, warnings), each a list of dicts with `level`, `path`,
+    `line` and `message`. `line` is None when no single line is at fault; the
+    duplicate-record error carries an internal `_parens` flag so the text form
+    can render its path in parentheses as it has since 2026-09-23."""
+    errors, warnings = [], []
+
+    def err(path, msg, line=None, parens=False):
+        d = {'level': 'error', 'path': path, 'line': line, 'message': msg}
+        if parens:
+            d['_parens'] = True
+        errors.append(d)
+
+    def warn(path, line, msg):
+        warnings.append({'level': 'warning', 'path': path, 'line': line, 'message': msg})
+
     seen_rec = set()
     for r in ix['records']:
         if r['id'] in seen_rec:
-            fails.append(f'duplicate record id {r["id"]} ({r["path"]})')
+            err(r['path'], f'duplicate record id {r["id"]}', parens=True)
         seen_rec.add(r['id'])
         for k in ('status', 'scope'):
             if not r.get(k):
-                fails.append(f'{r["path"]}: record lacks {k}')
+                err(r['path'], f'record lacks {k}')
         if not (r.get('enforced_by') or r.get('revisit_when')):
-            fails.append(f'{r["path"]}: record has neither enforced_by nor revisit_when')
+            err(r['path'], 'record has neither enforced_by nor revisit_when')
         if r.get('status') not in (None, 'proposed', 'accepted', 'superseded', 'deprecated'):
-            fails.append(f'{r["path"]}: status {r["status"]!r} is not proposed|accepted|superseded|deprecated')
+            err(r['path'], f"status {r['status']!r} is not proposed|accepted|superseded|deprecated")
     for d in ix['docs']:
         if Path(d['path']).name == 'README.md':
             continue
@@ -317,20 +394,206 @@ def check(ix, strict=False):
         # step table may legitimately repeat P1 or S2
         ids = [r['id'] for r in d['requirements'] if REQ_REF_RE.fullmatch(r['id']) or '-' in r['id']]
         for dup in sorted({i for i in ids if ids.count(i) > 1}):
-            fails.append(f'{d["path"]}: requirement id {dup} appears {ids.count(dup)} times')
+            err(d['path'], f'requirement id {dup} appears {ids.count(dup)} times')
         if not d['version']:
-            fails.append(f'{d["path"]}: no **Version:** line')
+            err(d['path'], 'no **Version:** line')
         if not d['status']:
-            fails.append(f'{d["path"]}: no **Status:** line')
+            err(d['path'], 'no **Status:** line')
     # every OD/DEC id named anywhere resolves to a register row or a record
     known = {r['id'] for r in ix['register']} | {r['id'] for r in ix['records']}
     for d in ix['docs']:
         for dd in d['decisions']:
             if dd['id'] not in known:
-                warns.append(f'{d["path"]}:{dd["line"]}: {dd["id"]} has no register row and no record')
-    if strict:
-        fails.extend(warns); warns = []
-    return fails, warns
+                warn(d['path'], dd['line'], f'{dd["id"]} has no register row and no record')
+    return errors, warnings
+
+
+def render_diag(d):
+    """Canonical single-line text for a diagnostic; byte-identical to the
+    strings `check` produced before the JSON shape split them into fields."""
+    if d.get('_parens'):
+        return f"{d['message']} ({d['path']})"
+    if d['line'] is not None:
+        return f"{d['path']}:{d['line']}: {d['message']}"
+    return f"{d['path']}: {d['message']}"
+
+
+# --- T3.1 record and change-file generators: pure transforms -----------------
+# `draft-records` and `draft-changes` turn free text already in the corpus (the
+# README §8 register, version-history tables) into decision records and change
+# files. They never read a field from anywhere but the text handed to them; a
+# field they cannot source is written empty and its name lands in revisit_when
+# as `owner to confirm (<field>)`, so nothing is invented.
+
+
+def row_cells(line):
+    return [c.strip() for c in line.strip().split('|')]
+
+
+def cell(cells, n):
+    return cells[n] if n < len(cells) else ''
+
+
+def bold_text(text):
+    m = re.search(r'\*\*(.+?)\*\*', text)
+    return m.group(1).strip() if m else ''
+
+
+def first_date(text):
+    m = re.search(r'\b(\d{4}-\d{2}-\d{2})\b', text)
+    return m.group(1) if m else ''
+
+
+def supersedes_of(text):
+    m = (re.search(r'\bsupersedes\s+((?:OD|DEC)-[A-Z0-9][A-Z0-9-]*[A-Z0-9])\b', text, re.I)
+         or re.search(r'\bsuperseded by\s+((?:OD|DEC)-[A-Z0-9][A-Z0-9-]*[A-Z0-9])\b', text, re.I))
+    return m.group(1) if m else ''
+
+
+def script_path(text):
+    """A test or script path only, never invented: a `tests/`-rooted path, a
+    `*.test.*`/`*.spec.*` file, or a `scripts/*.{sh,py,mjs}` script. Anchored so
+    `latest/` never supplies a `test/`, and an implementation source path
+    (`server/…config.ts`) is not a script."""
+    for p in (r'\btests?/[A-Za-z0-9_./-]+',
+              r'\b(?:[\w.-]+/)*[\w.-]+\.(?:test|spec)\.[A-Za-z0-9]+',
+              r'\bscripts/[A-Za-z0-9_./-]+\.(?:sh|py|mjs)\b'):
+        m = re.search(p, text)
+        if m:
+            return m.group(0).rstrip('.,;:')
+    return ''
+
+
+def section_number_for_line(doc, line):
+    best, lvl = '', -1
+    for s in doc['sections']:
+        if s['start'] <= line < s['end'] and s['level'] >= lvl:
+            lvl = s['level']
+            best = s['num']
+    return best
+
+
+def slugify(s):
+    return re.sub(r'[^a-z0-9]+', '-', s.lower()).strip('-')
+
+
+def version_key(v):
+    """A version text as a numeric tuple, so max() picks the newest row whether
+    the version-history table is newest-first or oldest-first."""
+    return tuple(int(x) for x in re.findall(r'\d+', v))
+
+
+def draft_record(ix, doc, did, reg, named_line):
+    """One decision record draft for `did`, sourced only from its register row
+    (if any) and the section in `doc` where the id first appears."""
+    raw = reg['raw'] if reg else ''
+    cells = row_cells(raw)
+    decision = cell(cells, 2)
+    title = bold_text(decision)
+    status = STATUS_MAP.get(reg['state'], '') if reg else ''
+    decided_by = cell(cells, 3)
+    date = first_date(raw)
+    supersedes = supersedes_of(raw)
+    enforced_by = script_path(raw)
+    if named_line is not None:
+        scope = f"{doc['id']} §{section_number_for_line(doc, named_line)}"
+    else:
+        scope = 'README §8'
+    unknown = [k for k, v in (('title', title), ('status', status),
+                              ('decided_by', decided_by), ('date', date)) if not v]
+    revisit = ('owner to confirm (' + ', '.join(unknown) + ')') if unknown \
+        else 'owner to confirm (revisit_when)'
+    return {'id': did, 'title': title, 'status': status, 'decided_by': decided_by,
+            'date': date, 'scope': scope, 'supersedes': supersedes,
+            'enforced_by': enforced_by, 'revisit_when': revisit}
+
+
+def draft_records(ix, root, doc_key, out):
+    d = find_doc(ix, doc_key)
+    if not d:
+        sys.exit(f'gsp-spec-index: no document matches {doc_key!r}')
+    reg = {r['id']: r for r in ix['register']}
+    named = {dd['id']: dd['line'] for dd in d['decisions']}
+    ids = [r['id'] for r in ix['register']]
+    ids += [dd['id'] for dd in d['decisions'] if dd['id'] not in reg]
+    outdir = Path(out)
+    for did in ids:
+        rec = draft_record(ix, d, did, reg.get(did), named.get(did))
+        lines = [f'{k}: {rec[k]}' for k in HEADER_KEYS if k != 'enforced_by' or rec[k]]
+        path = outdir / f'{did}.md'
+        if path.exists():
+            print(f'exists: {path}')
+            continue
+        outdir.mkdir(parents=True, exist_ok=True)
+        path.write_text('\n'.join(lines) + '\n---\n', encoding='utf-8')
+
+
+def history_table(lines):
+    """Return (headers, rows) for a version-history table: headers are the cell
+    values of the header row, rows are the original data-row lines. A heading
+    whose title mentions `version history` must precede the table."""
+    start = None
+    for i, l in enumerate(lines):
+        m = H_RE.match(l)
+        if m and 'version history' in m.group(3).lower():
+            start = i
+            break
+    if start is None:
+        return None, []
+    hdri = None
+    for i in range(start + 1, len(lines)):
+        l = lines[i].strip()
+        if l.startswith('|'):
+            hdri = i
+            break
+        if l.startswith('#'):
+            break
+    if hdri is None or hdri + 1 >= len(lines):
+        return None, []
+    if not re.fullmatch(r'\|[\s:\-|]+\|', lines[hdri + 1].strip()):
+        return None, []
+    headers = [c.strip() for c in lines[hdri].strip().strip('|').split('|')]
+    rows = []
+    for i in range(hdri + 2, len(lines)):
+        l = lines[i].strip()
+        if not l.startswith('|'):
+            break
+        if re.fullmatch(r'\|[\s:\-|]+\|', l):
+            continue
+        rows.append(lines[i])
+    return headers, rows
+
+
+def draft_changes(ix, root, doc_key, out):
+    d = find_doc(ix, doc_key)
+    if not d:
+        sys.exit(f'gsp-spec-index: no document matches {doc_key!r}')
+    lines = read(Path(root) / d['path']).split('\n')
+    headers, rows = history_table(lines)
+    if headers is None or not rows:
+        sys.exit(f'gsp-spec-index: no version-history table in {d["path"]}')
+    version_col = next((i for i, h in enumerate(headers) if 'version' in h.lower()), None)
+    date_col = next((i for i, h in enumerate(headers) if 'date' in h.lower()), None)
+    if version_col is None:
+        sys.exit(f'gsp-spec-index: version-history table in {d["path"]} has no version column')
+    slug = slugify(d['id'])
+    outdir = Path(out)
+    newest, best_key = None, ()
+    for row in rows:
+        cells = row_cells(row)
+        version = cell(cells, version_col + 1) or 'nover'
+        date = cell(cells, date_col + 1) if date_col is not None else ''
+        date = date or 'nodate'
+        key = version_key(version)
+        if key > best_key:
+            newest, best_key = version, key
+        path = outdir / f'{date}-{slug}-v{version}.md'
+        if path.exists():
+            print(f'exists: {path}')
+            continue
+        outdir.mkdir(parents=True, exist_ok=True)
+        path.write_text(row.strip() + '\n', encoding='utf-8')
+    print(f'**History:** see specs/changes/, newest v{newest or "nover"}')
 
 
 def main():
@@ -339,10 +602,15 @@ def main():
     ap.add_argument('--index', help='use this index.json instead of scanning')
     sub = ap.add_subparsers(dest='cmd', required=True)
     b = sub.add_parser('build'); b.add_argument('--out')
-    c = sub.add_parser('check'); c.add_argument('--strict', action='store_true', help='warnings become failures')
+    c = sub.add_parser('check')
+    c.add_argument('--strict', action='store_true', help='warnings count as failures')
+    c.add_argument('--json', action='store_true', help='print a JSON array of diagnostics on stdout')
     g = sub.add_parser('get'); g.add_argument('doc'); g.add_argument('ref'); g.add_argument('--budget', type=int, default=5000)
     dc = sub.add_parser('decision'); dc.add_argument('id')
     rs = sub.add_parser('resolve'); rs.add_argument('body_file'); rs.add_argument('--budget', type=int, default=6000)
+    dr = sub.add_parser('draft-records'); dr.add_argument('--doc', required=True); dr.add_argument('--out', required=True)
+    dh = sub.add_parser('draft-changes'); dh.add_argument('--doc', required=True); dh.add_argument('--out', required=True)
+    ph = sub.add_parser('path'); ph.add_argument('doc')
     sub.add_parser('register'); sub.add_parser('docs'); sub.add_parser('sha')
     a = ap.parse_args()
 
@@ -359,13 +627,22 @@ def main():
     ix = load(a)
     root = ix['root']
     if a.cmd == 'check':
-        fails, warns = check(ix, strict=a.strict)
-        for w in warns:
-            print(f'warn: {w}')
-        if fails:
-            print('\n'.join(fails)); print(f'{len(fails)} failure(s), {len(warns)} warning(s)'); sys.exit(1)
+        errors, warnings = check(ix)
+        hard = errors + warnings if a.strict else errors
+        if a.json:
+            items = [{'level': d['level'], 'path': d['path'], 'line': d['line'], 'message': d['message']}
+                     for d in errors + warnings]
+            print(json.dumps(items, indent=2))
+            sys.exit(1 if hard else 0)
+        if not a.strict:
+            for w in warnings:
+                print(f'warn: {render_diag(w)}')
+        if hard:
+            print('\n'.join(render_diag(d) for d in hard))
+            print(f'{len(hard)} failure(s), {0 if a.strict else len(warnings)} warning(s)')
+            sys.exit(1)
         print(f'ok: {len(ix["docs"])} docs, {len(ix["records"])} records, {len(ix["register"])} register rows, '
-              f'{len(warns)} warning(s), corpus {ix["corpus_sha"]}')
+              f'{len(warnings)} warning(s), corpus {ix["corpus_sha"]}')
     elif a.cmd == 'get':
         sys.stdout.write(get(ix, root, a.doc, a.ref, a.budget))
     elif a.cmd == 'decision':
@@ -375,6 +652,10 @@ def main():
         sys.stdout.write(t)
     elif a.cmd == 'resolve':
         sys.stdout.write(resolve(ix, root, read(Path(a.body_file)), a.budget))
+    elif a.cmd == 'draft-records':
+        draft_records(ix, root, a.doc, a.out)
+    elif a.cmd == 'draft-changes':
+        draft_changes(ix, root, a.doc, a.out)
     elif a.cmd == 'register':
         print('| ID | State | Where | Text |\n|---|---|---|---|')
         for r in ix['records']:
@@ -388,6 +669,11 @@ def main():
     elif a.cmd == 'docs':
         for d in ix['docs']:
             print(f"{d['id']:<24} v{d['version'] or '?':<8} {d['bytes']:>7}B  {len(d['requirements']):>3} rows  {d['path']}")
+    elif a.cmd == 'path':
+        d = find_doc(ix, a.doc)
+        if not d:
+            sys.exit(f'gsp-spec-index: no document matches {a.doc!r}')
+        print(d['path'])
 
 
 if __name__ == '__main__':
