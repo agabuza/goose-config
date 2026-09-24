@@ -182,11 +182,21 @@ def load(args):
 
 def find_doc(ix, key):
     key_l = key.lower()
+    # An ENS id names exactly one document: the one whose own header states it.
+    # A brief whose header only cites the id is indexed with id_exact=False, and
+    # must not resolve the id - a stale checkout would otherwise hand the caller
+    # the brief instead of the specification. Miss rather than shadow, so
+    # `resolve_spec` falls through to its honest die naming the problem.
+    ens_key = key_l.startswith('ens-')
     # exact-identity documents first, so a brief that cites a spec's id in its
     # header never shadows the specification itself
     for d in sorted(ix['docs'], key=lambda d: not d.get('id_exact', True)):
-        if d['id'].lower() == key_l or d['path'].lower() == key_l or Path(d['path']).name.lower() == key_l:
+        if (d['id'].lower() == key_l and (not ens_key or d.get('id_exact'))) \
+                or d['path'].lower() == key_l \
+                or Path(d['path']).name.lower() == key_l:
             return d
+    if ens_key:
+        return None
     for d in ix['docs']:
         if key_l in d['id'].lower() or key_l in Path(d['path']).stem.lower():
             return d

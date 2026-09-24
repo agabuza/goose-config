@@ -492,6 +492,35 @@ mbrief=$(id_gsp spec path ENS-THING-001-BRIEF)
 mcite=$(id_gsp spec path ENS-THING-001)
 [[ "$mcite" == "$tmp/specs/features/thing/spec.md" ]] || fail "citing brief shadowed its parent spec: $mcite"; ok
 
+# Exact identity is required even when the parent is absent: a brief whose
+# header only cites an id that has no specification anywhere must not resolve
+# that id (the stale-checkout case F1 guards), or `gsp spec path` hands the
+# caller the brief as if it were the spec. The miss must fall through to
+# resolve_spec's honest die instead.
+cat > "$tmp/specs/ORPHAN_CITING_BRIEF.md" <<'EOF'
+# Orphan brief
+
+**Document ID:** Implements ENS-ORPHAN-001 (hand-off note)
+**Status:** Gated
+**Version:** 1.0
+
+## 1. Basis
+
+Cites ENS-ORPHAN-001.
+EOF
+run build --out "$tmp/specs/index.json" >/dev/null
+if id_gsp spec path ENS-ORPHAN-001 >/dev/null 2>"$tmp/orphan.err"; then
+  fail "a citing brief with no parent spec resolved its cited id"
+fi; ok
+
+# The header-id extraction in find_spec_in_ref/build strips leading but not
+# trailing space, and several live specs carry a trailing run after the id; the
+# trim must remove it before the exact match. Assert the sed+trim pair verbatim.
+printf '**Document ID:** ENS-SDS-001  \n' > "$tmp/header-trailing.md"
+hid=$(sed -n -E 's/^\*\*(Specification|Document) ID:\*\*[[:space:]]*//p' "$tmp/header-trailing.md" | head -1)
+hid=${hid%"${hid##*[![:space:]]}"}
+[[ "$hid" == "ENS-SDS-001" ]] || fail "header id trim left a trailing run: '$hid'"; ok
+
 # A receipt written from now on stores spec_id next to the spec path, sourced
 # from the index (never invented when the path is unknown).
 cat > "$tmp/bin/gh" <<'EOF'

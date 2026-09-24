@@ -1275,6 +1275,9 @@ find_spec_in_ref() { # find_spec_in_ref <name|id|path> <git-ref> -> repo-relativ
     if [[ ${base,,} == *${want,,}* ]]; then hits+="$p"$'\n'; continue; fi
     id=$(git -C "$MAIN" show "$ref:$p" 2>/dev/null \
       | sed -n -E 's/^\*\*(Specification|Document) ID:\*\*[[:space:]]*//p' | head -1)
+    # Leading space is stripped by the sed above, but a trailing run after the
+    # id (several live specs carry one) must not fail the exact match.
+    id=${id%"${id##*[![:space:]]}"}
     [[ -n $id && ${id,,} == ${want,,} ]] && hits+="$p"$'\n'
   done < <(git -C "$MAIN" ls-tree -r --name-only "$ref" -- specs 2>/dev/null | grep '\.md$')
   hits=$(printf '%s' "$hits" | sed '/^$/d' | sort -u)
@@ -1726,6 +1729,10 @@ receipts)
             fi
           fi
         fi
+        # The placeholder is a receipt field, not a label: on display, fall back
+        # to the path so a chain that sync could not resolve still shows its
+        # basename exactly as before the spec_id field existed.
+        [[ $sid == "owner to confirm (spec_id)" ]] && sid=""
         printf '%-8s %-8s %-10s %-12s %s\n' \
           "${spr:--}" "${ipr:--}" "${st:--}" \
           "${rm_pr:+#$rm_pr ${rm_sec}}" "${sid:-${spec:--}}"
@@ -3600,7 +3607,7 @@ rather than fighting the shell over quotes.
   gsp spec     <file|id> [sec]  spec section -> obligations (local, free)
   gsp spec get <doc> <ref>      one clause (§x.y | FR-nnn | OD-…) + depth-1 refs, from the index (local, free)
   gsp spec path <doc-id|file>   the document's current path, resolved through the index (local, free)
-  gsp spec docs                 one line per document: id, version, status (local, free)
+  gsp spec docs                 one line per document: id, version, byte size, requirement count, path (local, free)
   gsp index    [build|check]    specs/index.json; check = the CI invariants (local, free)
   gsp decision status <ID>      record header or register row + state (local, free)
   gsp decision index            the decisions register, generated (local, free)
