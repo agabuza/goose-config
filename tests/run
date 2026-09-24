@@ -34,6 +34,11 @@ Words. See §3.1 and FR-002.
 | **FR-001** | The thing MUST exist. |
 | **FR-002** | The thing MUST cite FR-001 and honour OD-THING-GATE. |
 
+- **FR-003:** A bare bullet requirement MUST be indexed.
+- **ENS-THING-001-NFR-003:** A prefixed bullet requirement MUST be indexed.
+  Its indented continuation MUST remain part of the requirement text.
+- **ENS-OTHER-001-AC-010:** A bullet for another specification MUST be skipped.
+
 ## 4. Other
 EOF
 cat > "$tmp/specs/THING_BRIEF.md" <<'EOF'
@@ -58,7 +63,7 @@ cat > "$tmp/specs/README.md" <<'EOF'
 
 | ID | Decision |
 |---|---|
-| OD-THING-GATE | **Adopt the thing.** Open until the owner says so. |
+| OD-THING-GATE | **Open** — adopt the thing. |
 EOF
 cat > "$tmp/specs/features/thing/decisions/DEC-THING-001.md" <<'EOF'
 id: DEC-THING-001
@@ -78,8 +83,17 @@ run() { python3 "$IX" --root "$tmp" "$@"; }
 
 # build + sha
 out=$(run build --out "$tmp/specs/index.json")
-grep -q '3 docs, 2 requirement rows, 1 register rows, 1 records' <<<"$out" || fail "build summary: $out"; ok   # README counts as a document
+grep -q '3 docs, 4 requirement rows, 1 register rows, 1 records' <<<"$out" || fail "build summary: $out"; ok   # README counts as a document
 sha=$(run sha); [[ $sha =~ ^[0-9a-f]{12}$ ]] || fail "sha: $sha"; ok
+python3 - "$tmp/specs/index.json" <<'PY' || fail "bullet index rows"
+import json, sys
+reqs = {r['id']: r for d in json.load(open(sys.argv[1], encoding='utf-8'))['docs']
+        if d['id'] == 'ENS-THING-001' for r in d['requirements']}
+assert reqs['FR-003']['text'] == 'A bare bullet requirement MUST be indexed.'
+assert 'indented continuation' in reqs['NFR-003']['text']
+assert 'AC-010' not in reqs
+PY
+ok
 
 # identity: the brief never shadows the spec
 run get ENS-THING-001 FR-002 | grep -q 'THING_SPECIFICATION.md' || fail "brief shadowed the spec"; ok
@@ -90,6 +104,11 @@ run get ENS-THING-001 3.1 | grep -q 'FR-001' || fail "section get"; ok
 g=$(run get ENS-THING-001 FR-002)
 grep -q 'Referenced (depth 1)' <<<"$g" && grep -q 'FR-001' <<<"$g" && grep -q 'OD-THING-GATE \[open\]' <<<"$g" || fail "depth-1 refs: $g"; ok
 run get ENS-THING-001 FR-999 >/dev/null 2>&1 && fail "missing row should exit 1"; ok
+run get ENS-THING-001 FR-003 | grep -q 'bare bullet requirement' || fail "bare bullet get"; ok
+bullet=$(run get ENS-THING-001 NFR-003)
+grep -q 'ENS-THING-001-NFR-003' <<<"$bullet" && grep -q 'indented continuation' <<<"$bullet" || fail "prefixed multi-line bullet get: $bullet"; ok
+run get ENS-THING-001 AC-010 >/dev/null 2>&1 && fail "other document bullet was indexed"; ok
+run docs | grep -E 'ENS-THING-001.*  4 rows' >/dev/null || fail "docs did not count bullet rows"; ok
 run decision DEC-THING-001 | grep -q '^status: accepted' || fail "record header"; ok
 run decision OD-THING-GATE | grep -q 'state=open' || fail "register state"; ok
 run decision OD-NOPE >/dev/null 2>&1 && fail "unknown id should exit 1"; ok
@@ -105,19 +124,350 @@ grep -q '### ENS-THING-001 §3.1' <<<"$r" && grep -q '### ENS-THING-001 FR-002' 
 grep -q 'DEC-THING-001: accepted' <<<"$r" && grep -q 'OD-THING-GATE: open' <<<"$r" || fail "resolve decisions: $r"; ok
 r2=$(run resolve "$tmp/body.md" --budget 300); grep -q 'not loaded (budget)' <<<"$r2" || fail "budget not enforced"; ok
 
-# check: clean corpus passes; a record without enforcement or trigger fails
+# check: clean corpus passes; a bullet/table duplicate is a hard failure
 run check >/dev/null || fail "check should pass on the fixture"; ok
+cat >> "$tmp/specs/THING_SPECIFICATION.md" <<'EOF'
+
+- **FR-001:** A duplicate bullet MUST fail the check.
+EOF
+run check >/dev/null 2>&1 && fail "check should fail on a bullet/table duplicate"; ok
+(run check 2>&1 || true) | grep -q 'requirement id FR-001 appears 2 times' || fail "bullet duplicate check message"; ok
+sed -i '$d' "$tmp/specs/THING_SPECIFICATION.md"
+sed -i '$d' "$tmp/specs/THING_SPECIFICATION.md"
+run check --json | python3 -m json.tool >/dev/null || fail "clean check --json is not JSON"; ok
+[[ "$(run check --json)" == "[]" ]] || fail "clean corpus should json to []"; ok
+
+# check --json: shape, and exit codes for clean / warnings-only / --strict
+cat > "$tmp/specs/WARNED.md" <<'EOF'
+# Warned
+
+**Specification ID:** ENS-WARN-001
+**Status:** Proposed
+**Version:** 1.0
+
+Names OD-NO-SUCH-RECORD.
+EOF
+export CHECK_JSON; CHECK_JSON=$(run check --json)
+python3 -m json.tool <<<"$CHECK_JSON" >/dev/null || fail "warnings check --json is not JSON"; ok
+python3 - <<'PY' || fail "check --json item shape"
+import json, os
+items = json.loads(os.environ['CHECK_JSON'])
+assert isinstance(items, list) and len(items) == 1, items
+d = items[0]
+assert set(d) == {'level', 'path', 'line', 'message'}, d
+assert d['level'] == 'warning'
+assert isinstance(d['path'], str) and isinstance(d['message'], str)
+assert isinstance(d['line'], int)
+assert 'OD-NO-SUCH-RECORD' in d['message']
+PY
+ok
+if run check >/dev/null 2>&1; then rc=0; else rc=$?; fi; [[ $rc -eq 0 ]] || fail "warnings-only should exit 0, got $rc"; ok
+if run check --strict >/dev/null 2>&1; then rc=0; else rc=$?; fi; [[ $rc -eq 1 ]] || fail "warnings-only --strict should exit 1, got $rc"; ok
+if run check --json --strict >/dev/null 2>&1; then rc=0; else rc=$?; fi; [[ $rc -eq 1 ]] || fail "--json --strict should exit 1, got $rc"; ok
+rm "$tmp/specs/WARNED.md"
+
 printf 'id: DEC-THING-002\ntitle: bad\nstatus: proposed\nscope: x\n---\n' > "$tmp/specs/features/thing/decisions/DEC-THING-002.md"
 run check >/dev/null 2>&1 && fail "check should fail on a record with neither enforced_by nor revisit_when"; ok
 (run check 2>&1 || true) | grep -q 'neither enforced_by nor revisit_when' || fail "check message"; ok
+if run check --json >/dev/null 2>&1; then rc=0; else rc=$?; fi; [[ $rc -eq 1 ]] || fail "hard failure --json should exit 1, got $rc"; ok
+error_json=$(run check --json 2>/dev/null || true)
+export ERROR_JSON="$error_json"
+python3 -m json.tool <<<"$error_json" >/dev/null || fail "hard failure --json is not JSON"; ok
+python3 - <<'PY' || fail "hard failure --json carries an error entry"
+import json, os
+items = json.loads(os.environ['ERROR_JSON'])
+assert any(d['level'] == 'error' and 'enforced_by nor revisit_when' in d['message'] and d['line'] is None for d in items), items
+PY
+ok
 rm "$tmp/specs/features/thing/decisions/DEC-THING-002.md"
 run register | grep -q '| DEC-THING-001 | accepted |' || fail "register"; ok
 
+# receipts sync refreshes index_sha on every receipt it touches, and leaves it
+# alone when the index helper is unavailable (stubbed gh, isolated GSP_CACHE)
+rsha=$(run sha)
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+echo merged
+EOF
+chmod +x "$tmp/bin/gh"
+
+mkdir -p "$tmp/cache-ok"
+cat > "$tmp/cache-ok/build-pr7.receipt" <<'EOF'
+source_pr=7
+source_url=https://example.invalid/pull/7
+source_merge_sha=abc123
+spec=specs/THING_SPECIFICATION.md
+implementation_pr=8
+implementation_branch=feat/thing
+status=merged
+EOF
+if ! PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-ok" GSP_MAIN="$tmp" GSP_SPEC_INDEX="$IX" \
+     "$repo/bin/gsp" receipts sync >"$tmp/sync.out" 2>"$tmp/sync.err"; then
+  cat "$tmp/sync.err" >&2
+  fail "gsp receipts sync (index available) failed"
+fi
+grep -q "^index_sha=$rsha$" "$tmp/cache-ok/build-pr7.receipt" || fail "receipts sync did not set index_sha=$rsha"; ok
+
+mkdir -p "$tmp/cache-noidx"
+cat > "$tmp/cache-noidx/build-pr9.receipt" <<'EOF'
+source_pr=9
+spec=specs/THING_SPECIFICATION.md
+implementation_pr=10
+status=merged
+index_sha=stale01234567
+EOF
+if ! PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-noidx" GSP_MAIN="$tmp" GSP_SPEC_INDEX="$tmp/bin/no-such-index" \
+     "$repo/bin/gsp" receipts sync >"$tmp/sync.out" 2>"$tmp/sync.err"; then
+  cat "$tmp/sync.err" >&2
+  fail "gsp receipts sync (index unavailable) failed"
+fi
+grep -q "^index_sha=stale01234567$" "$tmp/cache-noidx/build-pr9.receipt" || fail "receipts sync overwrote index_sha without a helper"; ok
+
+# state write / check: a deterministic snapshot of the queue and the decisions
+# register, with a stubbed gh. The state files live under specs/state, which the
+# index must ignore - they are output, not corpus, or their own sha would move.
+cat > "$tmp/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == pr && $2 == list ]]; then
+  printf '7\tfeat/thing\tAdd the thing\n9\tfeat/other\tDo the other\n'
+  exit 0
+fi
+if [[ $1 == pr && $2 == view ]]; then
+  case "${3:-}" in
+    7) echo 2 ;;
+    *) echo 0 ;;
+  esac
+  exit 0
+fi
+echo '{}'
+EOF
+chmod +x "$tmp/bin/gh"
+
+mkdir -p "$tmp/cache-state"
+cat > "$tmp/cache-state/pr7-round1.md" <<'EOF'
+## Verdict
+ISSUES: 2
+
+## Findings
+### F1 - MAJOR - stale reference
+EOF
+cat > "$tmp/cache-state/pr7-round2.md" <<'EOF'
+## Verdict
+READY
+
+## Findings
+EOF
+cat > "$tmp/cache-state/build-pr7.receipt" <<'EOF'
+source_pr=1
+implementation_pr=7
+status=merged
+EOF
+
+state_gsp() {
+  PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-state" GSP_MAIN="$tmp" \
+    GSP_SPEC_INDEX="$IX" GSP_REPO="fixture/repo" "$repo/bin/gsp" "$@"
+}
+
+if ! state_gsp state write "$tmp/specs/state" >"$tmp/state.out" 2>"$tmp/state.err"; then
+  cat "$tmp/state.err" >&2
+  fail "state write failed"
+fi; ok
+
+# the index sha is the only stamp, and specs/state must not move it
+state_sha=$(run sha)
+[[ $state_sha == "$sha" ]] || fail "state files changed the corpus sha (index must ignore specs/state)"; ok
+head -1 "$tmp/specs/state/queue.md" | grep -q "^<!-- generated by gsp state write at $state_sha; do not edit -->" || fail "queue.md header"; ok
+head -1 "$tmp/specs/state/decisions.md" | grep -q "^<!-- generated by gsp state write at $state_sha; do not edit -->" || fail "decisions.md header"; ok
+
+{
+  printf '<!-- generated by gsp state write at %s; do not edit -->\n\n' "$state_sha"
+  printf '| # | Title | Branch | Rounds | Last verdict | Receipt |\n'
+  printf '|---|---|---|---|---|---|\n'
+  printf '| #7 | Add the thing | feat/thing | 2 | READY | merged |\n'
+  printf '| #9 | Do the other | feat/other | 0 | none | none |\n'
+} > "$tmp/expected-queue.md"
+cmp -s "$tmp/expected-queue.md" "$tmp/specs/state/queue.md" \
+  || { diff -u "$tmp/expected-queue.md" "$tmp/specs/state/queue.md" >&2 || true; fail "queue.md content"; }
+ok
+
+open_line=$(grep -n '^| OD-THING-GATE | open |' "$tmp/specs/state/decisions.md" | cut -d: -f1)
+acc_line=$(grep -n '^| DEC-THING-001 | accepted |' "$tmp/specs/state/decisions.md" | cut -d: -f1)
+[[ -n $open_line && -n $acc_line && $open_line -lt $acc_line ]] || fail "decisions.md open/proposed not first"; ok
+
+# a committed state file that matches a fresh render passes
+if state_gsp state check "$tmp/specs/state" >/dev/null 2>"$tmp/check.err"; then rc=0; else rc=$?; fi
+[[ $rc -eq 0 ]] || { cat "$tmp/check.err" >&2; fail "state check should pass on a fresh snapshot, got $rc"; }; ok
+
+# a header stripped from a committed state file fails check
+sed -i '1s/.*/not a generated header/' "$tmp/specs/state/decisions.md"
+if state_gsp state check "$tmp/specs/state" >/dev/null 2>"$tmp/check.err"; then rc=0; else rc=$?; fi
+[[ $rc -eq 1 ]] || fail "state check should exit 1 without the header, got $rc"; ok
+grep -q 'decisions.md: lacks the generated-at header' "$tmp/check.err" || fail "header check message"; ok
+
+# a drift from a fresh render fails check
+state_gsp state write "$tmp/specs/state" >/dev/null 2>&1
+printf '\n' >> "$tmp/specs/state/queue.md"
+if state_gsp state check "$tmp/specs/state" >/dev/null 2>"$tmp/check.err"; then rc=0; else rc=$?; fi
+[[ $rc -eq 1 ]] || fail "state check should exit 1 on drift, got $rc"; ok
+grep -q 'queue.md: differs from a fresh render' "$tmp/check.err" || fail "drift check message"; ok
+
+# a state file that was never committed fails check
+state_gsp state write "$tmp/specs/state" >/dev/null 2>&1
+rm "$tmp/specs/state/decisions.md"
+if state_gsp state check "$tmp/specs/state" >/dev/null 2>"$tmp/check.err"; then rc=0; else rc=$?; fi
+[[ $rc -eq 1 ]] || fail "state check should exit 1 on a missing state file, got $rc"; ok
+grep -q 'decisions.md: missing (not committed)' "$tmp/check.err" || fail "missing-file check message"; ok
+
+# T3.1 record and change-file generators (pure transforms, write nothing back).
+# A document that names an OD id, a version-history table to split, and a
+# rewritten §8 register whose rows run the field-sourcing gamut: owner + date +
+# status word (OD-THING-DATED), and none of them (OD-THING-BARE/GATE).
+cat > "$tmp/specs/HIST.md" <<'EOF'
+# History fixture
+
+**Specification ID:** ENS-HIST-001
+**Status:** Proposed
+**Version:** 2.0.0
+
+## 1. Scope
+
+Names OD-THING-DATED in this section.
+
+## 2. Version history
+
+| Version | Date | Change |
+|---|---|---|
+| 2.0.0 | 2026-09-24 | Recorded the decision. |
+| 1.1.0 | 2026-09-20 | Added the first change. |
+EOF
+cat > "$tmp/specs/README.md" <<'EOF'
+# Specs
+
+## 3. House rules
+
+1. Never invent a fact.
+
+## 8. Open decisions register
+
+| ID | Decision | Owner | Blocks |
+|---|---|---|---|
+| OD-THING-GATE | Open. **Adopt the thing.** Until the owner says so. | | |
+| OD-THING-DATED | Closed. **Ship the extra field.** Owner decided 2026-09-24. | Owner | ENS-HIST-001 §1 |
+| OD-THING-BARE | **A decision with nothing sourced.** | | |
+| OD-THING-HASTEST | Open. **A decision with a test path.** Covered by tests/x.test.ts. | Owner | |
+| OD-THING-NOTEST | Closed. **A decision with a data file.** See latest/report.txt. | | |
+| OD-THING-PROSE | **A note held in prose.** Records an accepted validate_only probe. | | |
+EOF
+cp "$tmp/specs/README.md" "$tmp/register.before"
+cp "$tmp/specs/HIST.md" "$tmp/hist.before"
+
+draftdir="$tmp/records"
+run draft-records --doc ENS-HIST-001 --out "$draftdir" >/dev/null
+# a row with owner + date + status word fills exactly those fields
+grep -q '^status: accepted$'     "$draftdir/OD-THING-DATED.md" || fail "dated status not mapped closed->accepted"; ok
+grep -q '^title: Ship the extra field.$' "$draftdir/OD-THING-DATED.md" || fail "dated title not filled from the bold"; ok
+grep -q '^decided_by: Owner$'      "$draftdir/OD-THING-DATED.md" || fail "dated owner not filled"; ok
+grep -q '^date: 2026-09-24$'       "$draftdir/OD-THING-DATED.md" || fail "dated date not filled"; ok
+grep -q '^scope: ENS-HIST-001 §1$' "$draftdir/OD-THING-DATED.md" || fail "dated scope not doc id + section"; ok
+# a row whose state word sits at the cell start maps open->proposed
+grep -q '^status: proposed$' "$draftdir/OD-THING-GATE.md" || fail "open row not mapped to proposed"; ok
+# a state word buried in body prose must not become the status (F1): OD-THING-PROSE's
+# headline bold and cell start carry no state word, so "accepted" in its prose is ignored
+grep -q '^status: *$' "$draftdir/OD-THING-PROSE.md" || fail "prose status word invented a status"; ok
+grep -q 'owner to confirm (status, decided_by, date)' "$draftdir/OD-THING-PROSE.md" || fail "prose row did not flag status for the owner"; ok
+# a row without owner/date/status leaves them empty and asks the owner to confirm
+grep -q 'owner to confirm (status, decided_by, date)' "$draftdir/OD-THING-BARE.md" || fail "bare row should carry owner-to-confirm"; ok
+grep -q '^decided_by: *$' "$draftdir/OD-THING-BARE.md" || fail "bare decided_by not left empty"; ok
+grep -q '^date: *$'       "$draftdir/OD-THING-BARE.md" || fail "bare date not left empty"; ok
+# enforced_by: written only for a tests/…-rooted path, never invented otherwise
+grep -q '^enforced_by: tests/x.test.ts$' "$draftdir/OD-THING-HASTEST.md" || fail "enforced_by not written for a tests/ path"; ok
+if grep -q '^enforced_by:' "$draftdir/OD-THING-NOTEST.md"; then fail "enforced_by invented from latest/report.txt"; fi; ok
+if grep -l '^enforced_by:' "$draftdir"/OD-THING-DATED.md "$draftdir"/OD-THING-BARE.md "$draftdir"/OD-THING-GATE.md 2>/dev/null; then fail "enforced_by invented from a row with no script path"; fi; ok
+# neither command edits its source document
+cmp -s "$tmp/register.before" "$tmp/specs/README.md" || fail "draft-records edited the register source"; ok
+
+# an existing record is never overwritten; the conflict is announced
+echo SENTINEL > "$draftdir/OD-THING-DATED.md"
+exists_out=$(run draft-records --doc ENS-HIST-001 --out "$draftdir")
+grep -q "exists: $draftdir/OD-THING-DATED.md" <<<"$exists_out" || fail "existing record not announced"; ok
+grep -q '^SENTINEL$' "$draftdir/OD-THING-DATED.md" || fail "existing record overwritten"; ok
+
+# draft-changes: N rows -> N change files; the table replacement line is printed
+changesdir="$tmp/changes"
+ch=$(run draft-changes --doc specs/HIST.md --out "$changesdir")
+[[ "$ch" == '**History:** see specs/changes/, newest v2.0.0' ]] || fail "changes header line: $ch"; ok
+[[ -f "$changesdir/2026-09-24-ens-hist-001-v2.0.0.md" ]] || fail "newest change file missing"; ok
+[[ -f "$changesdir/2026-09-20-ens-hist-001-v1.1.0.md" ]] || fail "older change file missing"; ok
+grep -q 'Recorded the decision.' "$changesdir/2026-09-24-ens-hist-001-v2.0.0.md" || fail "change file body is not the row text"; ok
+cmp -s "$tmp/hist.before" "$tmp/specs/HIST.md" || fail "draft-changes edited the document source"; ok
+
+# draft-changes: an oldest-first table still reports the newest version, prose
+# between the heading and the table is skipped, and a version-less row becomes
+# `nover` rather than being silently dropped or breaking the newest pick
+cat > "$tmp/specs/ASC.md" <<'EOF'
+# Ascending history fixture
+
+**Specification ID:** ENS-ASC-001
+**Status:** Proposed
+**Version:** 1.6.1
+
+## 1. Version history
+
+Some prose draft-changes must skip before it reaches the table.
+
+| Version | Date | Change |
+|---|---|---|
+| 1.0.0 | 2026-09-01 | First. |
+| 1.3.2 | 2026-09-10 | Second. |
+| 1.6.1 | 2026-09-20 | Third. |
+|  | 2026-09-20 | A row with no version. |
+EOF
+ascdir="$tmp/asc-changes"
+ac=$(run draft-changes --doc ENS-ASC-001 --out "$ascdir")
+[[ "$ac" == '**History:** see specs/changes/, newest v1.6.1' ]] || fail "ascending newest: $ac"; ok
+[[ -f "$ascdir/2026-09-20-ens-asc-001-v1.6.1.md" ]] || fail "ascending newest change file missing"; ok
+[[ -f "$ascdir/2026-09-20-ens-asc-001-vnover.md" ]] || fail "version-less row should become a nover file"; ok
+
+# draft-changes: a version-history table with a header and no data rows is a miss
+cat > "$tmp/specs/EMPTY.md" <<'EOF'
+# Empty history fixture
+
+**Specification ID:** ENS-EMPTY-001
+**Status:** Proposed
+**Version:** 1.0.0
+
+## 1. Version history
+
+| Version | Date | Change |
+|---|---|---|
+EOF
+if run draft-changes --doc ENS-EMPTY-001 --out "$tmp/empty-changes" >/dev/null 2>&1; then
+  fail "header-only history table should be a miss"
+fi; ok
+
+# generated change files under specs/changes/ are output, not corpus: the index
+# must skip them, so check() does not demand Version:/Status: from their rows
+run draft-changes --doc ENS-HIST-001 --out "$tmp/specs/changes" >/dev/null
+run check >/dev/null || fail "change files under specs/changes/ broke index check"; ok
+run docs | grep -q 'changes/' && fail "change files were indexed as documents"; ok
+
 # gsp exposes the commands the README documents, and its syntax holds
 bash -n "$repo/bin/gsp" || fail "bin/gsp syntax"; ok
-for c in 'gsp spec get' 'gsp index' 'gsp decision status' 'gsp decision index' 'gsp reading'; do
+for c in 'gsp spec get' 'gsp index' 'gsp decision status' 'gsp decision index' 'gsp decision draft' 'gsp changes draft' 'gsp state' 'gsp reading'; do
   grep -q "^  $c" "$repo/bin/gsp" || fail "usage text lacks '$c'"
 done; ok
+# the draft pass-throughs actually run end to end, not just appear in the usage
+# table: both route through spec_index to the index helper
+env PATH="$tmp/bin:$PATH" GSP_MAIN="$tmp" GSP_SPEC_INDEX="$IX" GSP_CACHE="$tmp/cache-ok" \
+  "$repo/bin/gsp" decision draft ENS-HIST-001 "$tmp/pass-records" >/dev/null 2>"$tmp/pass.err" \
+  || { cat "$tmp/pass.err" >&2; fail "gsp decision draft did not run"; }
+[[ -f "$tmp/pass-records/OD-THING-DATED.md" ]] || fail "gsp decision draft wrote no record"; ok
+pch=$(env PATH="$tmp/bin:$PATH" GSP_MAIN="$tmp" GSP_SPEC_INDEX="$IX" GSP_CACHE="$tmp/cache-ok" \
+  "$repo/bin/gsp" changes draft ENS-HIST-001 "$tmp/pass-changes" 2>"$tmp/pass-ch.err") \
+  || { cat "$tmp/pass-ch.err" >&2; fail "gsp changes draft did not run"; }
+[[ "$pch" == '**History:** see specs/changes/, newest v2.0.0' ]] || fail "gsp changes draft header line: $pch"; ok
+[[ -f "$tmp/pass-changes/2026-09-24-ens-hist-001-v2.0.0.md" ]] || fail "gsp changes draft wrote no change file"; ok
 for p in reading constitution decisions; do
   grep -q "key: $p" "$repo/recipes/pr-review.yaml" || fail "pr-review lacks parameter $p"
 done; ok
@@ -141,4 +491,131 @@ grep -qE "grep -qE '\^\[\[:space:\]\]\*\`\?READY'" "$repo/bin/gsp" || fail "loop
 
 # Muse was removed 2026-09-23: no provider, rung or credential path may return
 grep -rniE 'muse-(high|low|spark)|META_API_KEY|muse_configured' "$repo/bin" "$repo/libexec" "$repo/recipes" "$repo/config.yaml" "$repo/custom_providers" && fail "Muse reference reintroduced"; ok
+
+# --- T5.1: specs resolve by id, even after the file moves (2026-09-24) ---
+# Move the fixture specification into the layered layout, rebuild the index,
+# and prove the id still names the moved file while a brief id never shadows
+# its parent, and a path still resolves exactly as it did before.
+id_gsp() {
+  PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-idx" GSP_MAIN="$tmp" \
+    GSP_SPEC_INDEX="$IX" "$repo/bin/gsp" "$@"
+}
+mkdir -p "$tmp/cache-idx" "$tmp/specs/features/thing"
+mv "$tmp/specs/THING_SPECIFICATION.md" "$tmp/specs/features/thing/spec.md"
+# A brief whose header only CITES the parent id (indexed id_exact=False) must
+# not shadow the parent specification: exact identity wins, so it must not be
+# the document `spec path ENS-THING-001` returns.
+cat > "$tmp/specs/THING_CITING_BRIEF.md" <<'EOF'
+# Citing brief
+
+**Document ID:** Implements ENS-THING-001 (hand-off note)
+**Status:** Gated
+**Version:** 1.0
+
+## 1. Basis
+
+Cites ENS-THING-001 FR-002.
+EOF
+run build --out "$tmp/specs/index.json" >/dev/null
+
+mget=$(id_gsp spec get ENS-THING-001 FR-001)
+grep -q 'specs/features/thing/spec.md' <<<"$mget" || fail "spec get did not return the moved file: $mget"; ok
+mres=$(id_gsp spec path ENS-THING-001)
+[[ "$mres" == "$tmp/specs/features/thing/spec.md" ]] || fail "resolve_spec by id did not return the moved file: $mres"; ok
+mres_path=$(id_gsp spec path specs/features/thing/spec.md)
+[[ "$mres_path" == "specs/features/thing/spec.md" ]] || fail "resolve_spec by path regressed: $mres_path"; ok
+mbrief=$(id_gsp spec path ENS-THING-001-BRIEF)
+[[ "$mbrief" == "$tmp/specs/THING_BRIEF.md" ]] || fail "brief id shadowed its parent spec: $mbrief"; ok
+mcite=$(id_gsp spec path ENS-THING-001)
+[[ "$mcite" == "$tmp/specs/features/thing/spec.md" ]] || fail "citing brief shadowed its parent spec: $mcite"; ok
+
+# Exact identity is required even when the parent is absent: a brief whose
+# header only cites an id that has no specification anywhere must not resolve
+# that id (the stale-checkout case F1 guards), or `gsp spec path` hands the
+# caller the brief as if it were the spec. The miss must fall through to
+# resolve_spec's honest die instead.
+cat > "$tmp/specs/ORPHAN_CITING_BRIEF.md" <<'EOF'
+# Orphan brief
+
+**Document ID:** Implements ENS-ORPHAN-001 (hand-off note)
+**Status:** Gated
+**Version:** 1.0
+
+## 1. Basis
+
+Cites ENS-ORPHAN-001.
+EOF
+run build --out "$tmp/specs/index.json" >/dev/null
+if id_gsp spec path ENS-ORPHAN-001 >/dev/null 2>"$tmp/orphan.err"; then
+  fail "a citing brief with no parent spec resolved its cited id"
+fi; ok
+
+# The header-id extraction in find_spec_in_ref/build strips leading but not
+# trailing space, and several live specs carry a trailing run after the id; the
+# trim must remove it before the exact match. Assert the sed+trim pair verbatim.
+printf '**Document ID:** ENS-SDS-001  \n' > "$tmp/header-trailing.md"
+hid=$(sed -n -E 's/^\*\*(Specification|Document) ID:\*\*[[:space:]]*//p' "$tmp/header-trailing.md" | head -1)
+hid=${hid%"${hid##*[![:space:]]}"}
+[[ "$hid" == "ENS-SDS-001" ]] || fail "header id trim left a trailing run: '$hid'"; ok
+
+# A receipt written from now on stores spec_id next to the spec path, sourced
+# from the index (never invented when the path is unknown).
+cat > "$tmp/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == pr && $2 == view ]]; then
+  case "${7:-}" in
+    mergeCommit) echo sha31 ;;
+    url) echo https://example.invalid/pull/31 ;;
+    headRefName) echo feat/thing ;;
+    state) echo merged ;;
+    *) echo '{}' ;;
+  esac
+  exit 0
+fi
+echo '{}'
+EOF
+chmod +x "$tmp/bin/gh"
+mkdir -p "$tmp/cache-rcpt"
+if ! PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-rcpt" GSP_MAIN="$tmp" GSP_SPEC_INDEX="$IX" \
+     "$repo/bin/gsp" receipts new 31 32 specs/features/thing/spec.md >"$tmp/new.out" 2>"$tmp/new.err"; then
+  cat "$tmp/new.err" >&2; fail "gsp receipts new failed"
+fi
+grep -q '^spec_id=ENS-THING-001$' "$tmp/cache-rcpt/build-pr31.receipt" || fail "receipts new did not write spec_id"; ok
+# `receipts list` shows spec_id in the SPEC column, so a moved chain stays
+# identifiable instead of degrading to the basename `spec.md`.
+lst=$(PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-rcpt" GSP_MAIN="$tmp" GSP_SPEC_INDEX="$IX" \
+        "$repo/bin/gsp" receipts list)
+grep -q 'ENS-THING-001' <<<"$lst" || fail "receipts list SPEC column did not show spec_id"; ok
+
+# An old path-only receipt still resolves: sync backfills spec_id by falling
+# back to the spec path, resolved through the index.
+mkdir -p "$tmp/cache-old"
+cat > "$tmp/cache-old/build-pr41.receipt" <<'EOF'
+source_pr=41
+spec=specs/features/thing/spec.md
+implementation_pr=42
+status=merged
+EOF
+if ! PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-old" GSP_MAIN="$tmp" GSP_SPEC_INDEX="$IX" \
+     "$repo/bin/gsp" receipts sync >"$tmp/sync2.out" 2>"$tmp/sync2.err"; then
+  cat "$tmp/sync2.err" >&2; fail "gsp receipts sync (backfill) failed"
+fi
+grep -q '^spec_id=ENS-THING-001$' "$tmp/cache-old/build-pr41.receipt" || fail "sync did not backfill spec_id from the path"; ok
+
+# When the old path no longer exists, sync reports it clearly instead of
+# inventing an id from git history (which it does not attempt).
+mkdir -p "$tmp/cache-stale"
+cat > "$tmp/cache-stale/build-pr43.receipt" <<'EOF'
+source_pr=43
+spec=specs/THING_SPECIFICATION.md
+implementation_pr=44
+status=merged
+EOF
+if ! PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-stale" GSP_MAIN="$tmp" GSP_SPEC_INDEX="$IX" \
+     "$repo/bin/gsp" receipts sync >"$tmp/sync3.out" 2>"$tmp/sync3.err"; then
+  cat "$tmp/sync3.err" >&2; fail "gsp receipts sync (stale path) failed"
+fi
+grep -q '^spec_id=owner to confirm (spec_id)$' "$tmp/cache-stale/build-pr43.receipt" || fail "sync did not report an unresolvable stale path"; ok
+grep -q 'no longer resolves' "$tmp/sync3.err" || fail "sync did not report the stale path clearly"; ok
+
 echo "ok: $pass checks passed"

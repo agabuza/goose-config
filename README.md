@@ -457,7 +457,9 @@ recipe rather than in the prompt, that merging belongs to the user
     gsp status                    open PRs: branch, rounds answered, worktree
     gsp review   <pr> [focus]     read-only reviewer -> findings file (cloud)
     gsp wfcheck  <pr>             PR body vs ENS-WORKFLOW-001 §3.2 (local, free)
-    gsp spec     <file> [sec]     spec section -> obligations checklist (local, free)
+    gsp spec     <file|id> [sec]  spec section -> obligations checklist (local, free)
+    gsp spec get <doc> <ref>      one clause (id, §x.y, FR-nnn, OD-…) from the index
+    gsp spec path <doc-id|file>   the document's current path, resolved by id (local, free)
     gsp crosscheck <pr> [label]   PR body claims vs the diff or a gate log (local)
     gsp integrate  <pr>           ahead/behind dev, conflicts, dirty (no model)
     gsp fix      <pr> [file]      resolve, gate, push, comment (cloud)
@@ -468,6 +470,8 @@ recipe rather than in the prompt, that merging belongs to the user
     gsp delta    <label>          regressions against that baseline
     gsp worktree <pr>             which worktree holds the PR branch
     gsp rounds   <pr>             rounds answered so far
+    gsp state    write [dir]      render specs/state/{queue,decisions}.md (local, free)
+    gsp state    check [dir]      fail if a committed state file drifted (local, free)
 
 Findings and gate logs land in `~/.cache/gsp/`, one file per round
 (`pr51-round5.md`), so a round is re-readable and re-runnable without paying
@@ -567,8 +571,21 @@ unstarted work ten days after they merged.
     gsp receipts new  <spec-pr> <impl-pr> [spec-path]
 
 `sync` gives the lifecycle the terminal state it never had (`merged`/`closed`),
-and stamps `implementation_merged_at` from GitHub — a merged receipt that
-cannot say *when* is only half a record. Run it before trusting any queue.
+stamps `implementation_merged_at` from GitHub — a merged receipt that cannot
+say *when* is only half a record — and refreshes `index_sha` on every receipt
+it writes, so a receipt always records the corpus it was reconciled against.
+If the index helper is unavailable, the existing `index_sha` is left untouched.
+Run it before trusting any queue.
+
+A receipt now also stores `spec_id=ENS-…-NNN` beside the `spec=` path, so the
+governing document is still resolvable after it moves under the layered layout.
+`build-pr` writes it from the merged spec's own header; `receipts new` sources
+it from the index by path. `sync` backfills it into older path-only receipts by
+resolving their `spec=` path through the index. Fall back is the path exactly
+as before — and when a path no
+longer exists (so the id could only be recovered by reading the old file back
+out of git history, which `sync` does not attempt), the field is written as
+`owner to confirm (spec_id)` and reported, never invented.
 
 `link` records **which roadmap section a chain implements**. When one roadmap
 PR is split across many spec PRs — ENS-ROADMAP-001 (#89) decides thirteen
@@ -715,11 +732,17 @@ never greps a 200 KB document to find a requirement:
 
 | Command | What it returns | Cost |
 |---|---|---|
-| `gsp index build [out]` | `specs/index.json`: every document's id, version, status, sections with line ranges, requirement rows, decision ids, cross-references, and every record under `specs/**/decisions/` | local |
-| `gsp index check [--strict]` | the CI invariants: record headers complete (`status`, `scope`, and `enforced_by` or `revisit_when`), no duplicate requirement ids, `Version:`/`Status:` present; unregistered decision ids warn until records exist | local |
-| `gsp spec get <doc> <§x.y|FR-nnn|OD-…>` | one clause plus the rows and decisions it names, one line each, capped | local |
+| `gsp index build [out]` | `specs/index.json`: every document's id, version, status, sections with line ranges, requirement rows (tables and `- **FR-nnn:**` bullets, including indented continuations), decision ids, cross-references, and every record under `specs/**/decisions/` | local |
+| `gsp index check [--strict] [--json]` | the CI invariants: record headers complete (`status`, `scope`, and `enforced_by` or `revisit_when`), no duplicate requirement ids across table rows and bullet requirements, `Version:`/`Status:` present; unregistered decision ids warn until records exist. `--json` prints the same diagnostics as an array of `{level, path, line, message}` for CI; exit 0 clean, 1 on any hard failure, 0 on warnings only unless `--strict` | local |
+| `gsp spec get <doc> <§x.y|FR-nnn|OD-…>` | one clause plus the rows and decisions it names, one line each, capped; a bare bullet id or this document's `ENS-…-FR-nnn` bullet id resolves as `FR-nnn` | local |
+| `gsp spec path <doc-id|file>` | the document's current path. An id resolves through the index (exact identity — a brief id never shadows its parent spec), so a document moved to `specs/features/<slug>/spec.md` is still found; a path still resolves as before | local |
+| `gsp spec docs` | one line per document: id, version, byte size, requirement count, path | local |
 | `gsp decision status <ID>` | a record header, or the README §8 register row and its state | local |
 | `gsp decision index` | the register as markdown, generated | local |
+| `gsp decision draft <doc> [out]` | one decision record per README §8 register row plus every OD-/DEC- id the document names, written to `--out` (default `~/.cache/gsp/decisions/`, the same staging area `decide_packet` uses). Fields are sourced only from the row: the status word maps open→proposed, resolved/closed/adopted→accepted, superseded→superseded; the Owner column becomes `decided_by`, a `YYYY-MM-DD` becomes `date`, and `scope` is the document id plus the section where the id first appears. Anything unsourceable is written empty and named in `revisit_when: owner to confirm (<field>)`; `enforced_by` appears only when the row names a test/script path. Never overwrites an existing file — prints `exists: <path>` | local |
+| `gsp changes draft <doc> [out]` | splits the document's version-history table into `specs/changes/<date>-<doc-slug>-v<version>.md`, one file per row with the row text as the body, and prints the line that replaces the table: `**History:** see specs/changes/, newest v<newest>`. Neither command edits the source document | local |
+| `gsp state write [dir]` | renders `specs/state/queue.md` (open PRs: number, title, branch, rounds answered, last review verdict, receipt status) and `specs/state/decisions.md` (the register, open/proposed first). Each begins with a `<!-- generated by gsp state write at <sha> -->` header; the index sha is the only stamp, so the same inputs re-render byte-for-byte identical | local |
+| `gsp state check [dir]` | exits 1 when a committed state file lost its generated-at header or differs from a fresh render; prints which file | local |
 | `gsp reading <pr>` | exactly what the next review round is handed: the clauses the PR body names, resolved and capped at `GSP_READING_BUDGET` (6000 bytes) | local |
 
 `gsp review` computes three recipe parameters from it before any model runs:
@@ -738,7 +761,14 @@ definition, never MAJOR; and an unknown decision id is one RECORD line. When a
 round hits the §2.3 budget, `decide_packet` writes each OWNER finding as a
 `status: proposed` record in `~/.cache/gsp/decisions/`, ready to be placed under
 `specs/**/decisions/` once the corpus has that folder. `gsp receipts new`
-records `index_sha`, the corpus the chain was judged against.
+records `index_sha`, and `gsp receipts sync` refreshes it on every receipt it
+touches — the corpus the chain was judged against.
+
+`gsp state write` is the committed snapshot of that same corpus plus the open
+PR queue, under `specs/state/`. The index deliberately skips `specs/state/`,
+so the generated files are output, not corpus — otherwise writing the state
+would move `corpus_sha`, and `gsp state check` would see a different sha the
+moment the files it renders are on disk.
 
 Why this shape: measured on 2026-09-23, a spec-review round spent 26 of 35
 shell commands locating text in `specs/`, and 9 of the last 20 findings were
