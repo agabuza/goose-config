@@ -39,7 +39,7 @@ REQ_REF_RE = re.compile(r'\b((?:FR|NFR|AC|E|V|U|A|B|T|NG)-?\d+[a-z]?)\b')
 HEADER_KEYS = ('id', 'title', 'status', 'decided_by', 'date', 'scope', 'supersedes',
                'enforced_by', 'revisit_when')
 STATE_RE = re.compile(r'\*\*(open|closed|resolved|reopened|superseded|deferred|moot|accepted|proposed|adopted)\b[^*|]*', re.I)
-BARE_STATE_RE = re.compile(r'(open|closed|resolved|reopened|superseded|deferred|moot|accepted|proposed|adopted)\b', re.I)
+BARE_STATE_RE = re.compile(r'^\s*\b(open|closed|resolved|reopened|superseded|deferred|moot|accepted|proposed|adopted)\b', re.I)
 # A register row's status word maps onto a record status. Identity entries allow
 # a row that already says `accepted`/`proposed` to pass through; reopened,
 # deferred and moot are deliberately not mapped (roadmap T3.1 names only these).
@@ -415,7 +415,7 @@ def script_path(text):
     `latest/` never supplies a `test/`, and an implementation source path
     (`server/…config.ts`) is not a script."""
     for p in (r'\btests?/[A-Za-z0-9_./-]+',
-              r'\b[A-Za-z0-9_.-]+\.(?:test|spec)\.[A-Za-z0-9]+',
+              r'\b(?:[\w.-]+/)*[\w.-]+\.(?:test|spec)\.[A-Za-z0-9]+',
               r'\bscripts/[A-Za-z0-9_./-]+\.(?:sh|py|mjs)\b'):
         m = re.search(p, text)
         if m:
@@ -434,6 +434,12 @@ def section_number_for_line(doc, line):
 
 def slugify(s):
     return re.sub(r'[^a-z0-9]+', '-', s.lower()).strip('-')
+
+
+def version_key(v):
+    """A version text as a numeric tuple, so max() picks the newest row whether
+    the version-history table is newest-first or oldest-first."""
+    return tuple(int(x) for x in re.findall(r'\d+', v))
 
 
 def draft_record(ix, doc, did, reg, named_line):
@@ -499,8 +505,8 @@ def history_table(lines):
         if l.startswith('|'):
             hdri = i
             break
-        if l and not l.startswith('#'):
-            return None, []
+        if l.startswith('#'):
+            break
     if hdri is None or hdri + 1 >= len(lines):
         return None, []
     if not re.fullmatch(r'\|[\s:\-|]+\|', lines[hdri + 1].strip()):
@@ -523,7 +529,7 @@ def draft_changes(ix, root, doc_key, out):
         sys.exit(f'gsp-spec-index: no document matches {doc_key!r}')
     lines = read(Path(root) / d['path']).split('\n')
     headers, rows = history_table(lines)
-    if headers is None:
+    if headers is None or not rows:
         sys.exit(f'gsp-spec-index: no version-history table in {d["path"]}')
     version_col = next((i for i, h in enumerate(headers) if 'version' in h.lower()), None)
     date_col = next((i for i, h in enumerate(headers) if 'date' in h.lower()), None)
@@ -531,14 +537,15 @@ def draft_changes(ix, root, doc_key, out):
         sys.exit(f'gsp-spec-index: version-history table in {d["path"]} has no version column')
     slug = slugify(d['id'])
     outdir = Path(out)
-    newest = None
+    newest, best_key = None, ()
     for row in rows:
         cells = row_cells(row)
         version = cell(cells, version_col + 1) or 'nover'
         date = cell(cells, date_col + 1) if date_col is not None else ''
         date = date or 'nodate'
-        if newest is None:
-            newest = version
+        key = version_key(version)
+        if key > best_key:
+            newest, best_key = version, key
         path = outdir / f'{date}-{slug}-v{version}.md'
         if path.exists():
             print(f'exists: {path}')

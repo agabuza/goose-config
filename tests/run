@@ -58,7 +58,7 @@ cat > "$tmp/specs/README.md" <<'EOF'
 
 | ID | Decision |
 |---|---|
-| OD-THING-GATE | **Adopt the thing.** Open until the owner says so. |
+| OD-THING-GATE | **Open** — adopt the thing. |
 EOF
 cat > "$tmp/specs/features/thing/decisions/DEC-THING-001.md" <<'EOF'
 id: DEC-THING-001
@@ -325,11 +325,12 @@ cat > "$tmp/specs/README.md" <<'EOF'
 
 | ID | Decision | Owner | Blocks |
 |---|---|---|---|
-| OD-THING-GATE | **Adopt the thing.** Open until the owner says so. | | |
-| OD-THING-DATED | **Ship the extra field.** Closed; owner decided 2026-09-24. | Owner | ENS-HIST-001 §1 |
+| OD-THING-GATE | Open. **Adopt the thing.** Until the owner says so. | | |
+| OD-THING-DATED | Closed. **Ship the extra field.** Owner decided 2026-09-24. | Owner | ENS-HIST-001 §1 |
 | OD-THING-BARE | **A decision with nothing sourced.** | | |
-| OD-THING-HASTEST | **A decision with a test path.** Open. Covered by tests/x.test.ts. | Owner | |
-| OD-THING-NOTEST | **A decision with a data file.** Closed. See latest/report.txt. | | |
+| OD-THING-HASTEST | Open. **A decision with a test path.** Covered by tests/x.test.ts. | Owner | |
+| OD-THING-NOTEST | Closed. **A decision with a data file.** See latest/report.txt. | | |
+| OD-THING-PROSE | **A note held in prose.** Records an accepted validate_only probe. | | |
 EOF
 cp "$tmp/specs/README.md" "$tmp/register.before"
 cp "$tmp/specs/HIST.md" "$tmp/hist.before"
@@ -342,8 +343,12 @@ grep -q '^title: Ship the extra field.$' "$draftdir/OD-THING-DATED.md" || fail "
 grep -q '^decided_by: Owner$'      "$draftdir/OD-THING-DATED.md" || fail "dated owner not filled"; ok
 grep -q '^date: 2026-09-24$'       "$draftdir/OD-THING-DATED.md" || fail "dated date not filled"; ok
 grep -q '^scope: ENS-HIST-001 §1$' "$draftdir/OD-THING-DATED.md" || fail "dated scope not doc id + section"; ok
-# a row whose status word is open maps to proposed, not to a prose word
+# a row whose state word sits at the cell start maps open->proposed
 grep -q '^status: proposed$' "$draftdir/OD-THING-GATE.md" || fail "open row not mapped to proposed"; ok
+# a state word buried in body prose must not become the status (F1): OD-THING-PROSE's
+# headline bold and cell start carry no state word, so "accepted" in its prose is ignored
+grep -q '^status: *$' "$draftdir/OD-THING-PROSE.md" || fail "prose status word invented a status"; ok
+grep -q 'owner to confirm (status, decided_by, date)' "$draftdir/OD-THING-PROSE.md" || fail "prose row did not flag status for the owner"; ok
 # a row without owner/date/status leaves them empty and asks the owner to confirm
 grep -q 'owner to confirm (status, decided_by, date)' "$draftdir/OD-THING-BARE.md" || fail "bare row should carry owner-to-confirm"; ok
 grep -q '^decided_by: *$' "$draftdir/OD-THING-BARE.md" || fail "bare decided_by not left empty"; ok
@@ -370,6 +375,50 @@ ch=$(run draft-changes --doc specs/HIST.md --out "$changesdir")
 grep -q 'Recorded the decision.' "$changesdir/2026-09-24-ens-hist-001-v2.0.0.md" || fail "change file body is not the row text"; ok
 cmp -s "$tmp/hist.before" "$tmp/specs/HIST.md" || fail "draft-changes edited the document source"; ok
 
+# draft-changes: an oldest-first table still reports the newest version, prose
+# between the heading and the table is skipped, and a version-less row becomes
+# `nover` rather than being silently dropped or breaking the newest pick
+cat > "$tmp/specs/ASC.md" <<'EOF'
+# Ascending history fixture
+
+**Specification ID:** ENS-ASC-001
+**Status:** Proposed
+**Version:** 1.6.1
+
+## 1. Version history
+
+Some prose draft-changes must skip before it reaches the table.
+
+| Version | Date | Change |
+|---|---|---|
+| 1.0.0 | 2026-09-01 | First. |
+| 1.3.2 | 2026-09-10 | Second. |
+| 1.6.1 | 2026-09-20 | Third. |
+|  | 2026-09-20 | A row with no version. |
+EOF
+ascdir="$tmp/asc-changes"
+ac=$(run draft-changes --doc ENS-ASC-001 --out "$ascdir")
+[[ "$ac" == '**History:** see specs/changes/, newest v1.6.1' ]] || fail "ascending newest: $ac"; ok
+[[ -f "$ascdir/2026-09-20-ens-asc-001-v1.6.1.md" ]] || fail "ascending newest change file missing"; ok
+[[ -f "$ascdir/2026-09-20-ens-asc-001-vnover.md" ]] || fail "version-less row should become a nover file"; ok
+
+# draft-changes: a version-history table with a header and no data rows is a miss
+cat > "$tmp/specs/EMPTY.md" <<'EOF'
+# Empty history fixture
+
+**Specification ID:** ENS-EMPTY-001
+**Status:** Proposed
+**Version:** 1.0.0
+
+## 1. Version history
+
+| Version | Date | Change |
+|---|---|---|
+EOF
+if run draft-changes --doc ENS-EMPTY-001 --out "$tmp/empty-changes" >/dev/null 2>&1; then
+  fail "header-only history table should be a miss"
+fi; ok
+
 # generated change files under specs/changes/ are output, not corpus: the index
 # must skip them, so check() does not demand Version:/Status: from their rows
 run draft-changes --doc ENS-HIST-001 --out "$tmp/specs/changes" >/dev/null
@@ -381,6 +430,17 @@ bash -n "$repo/bin/gsp" || fail "bin/gsp syntax"; ok
 for c in 'gsp spec get' 'gsp index' 'gsp decision status' 'gsp decision index' 'gsp decision draft' 'gsp changes draft' 'gsp state' 'gsp reading'; do
   grep -q "^  $c" "$repo/bin/gsp" || fail "usage text lacks '$c'"
 done; ok
+# the draft pass-throughs actually run end to end, not just appear in the usage
+# table: both route through spec_index to the index helper
+env PATH="$tmp/bin:$PATH" GSP_MAIN="$tmp" GSP_SPEC_INDEX="$IX" GSP_CACHE="$tmp/cache-ok" \
+  "$repo/bin/gsp" decision draft ENS-HIST-001 "$tmp/pass-records" >/dev/null 2>"$tmp/pass.err" \
+  || { cat "$tmp/pass.err" >&2; fail "gsp decision draft did not run"; }
+[[ -f "$tmp/pass-records/OD-THING-DATED.md" ]] || fail "gsp decision draft wrote no record"; ok
+pch=$(env PATH="$tmp/bin:$PATH" GSP_MAIN="$tmp" GSP_SPEC_INDEX="$IX" GSP_CACHE="$tmp/cache-ok" \
+  "$repo/bin/gsp" changes draft ENS-HIST-001 "$tmp/pass-changes" 2>"$tmp/pass-ch.err") \
+  || { cat "$tmp/pass-ch.err" >&2; fail "gsp changes draft did not run"; }
+[[ "$pch" == '**History:** see specs/changes/, newest v2.0.0' ]] || fail "gsp changes draft header line: $pch"; ok
+[[ -f "$tmp/pass-changes/2026-09-24-ens-hist-001-v2.0.0.md" ]] || fail "gsp changes draft wrote no change file"; ok
 for p in reading constitution decisions; do
   grep -q "key: $p" "$repo/recipes/pr-review.yaml" || fail "pr-review lacks parameter $p"
 done; ok
