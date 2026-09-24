@@ -1,4 +1,4 @@
-version: 1.1.0
+version: 1.1.1
 title: Spec Author
 description: ENS-WORKFLOW-001 steps 1-2 - bounded specification refinement after research, then STOP. Never implements. Peer tier (DashScope GLM-5.2), chosen for finding-by-finding refinement and to keep the author cross-vendor from the Codex-led reviewer; escalate ambiguous findings through gsp role overrides.
 extensions:
@@ -193,7 +193,10 @@ instructions: |
      Push to the branch.
   6. Open the PR with `gh pr create`. The body carries §3.1: which document,
      which version, why; anything it contradicts; and FR-011's statement where
-     this is ENS-WORKFLOW-001.
+     this is ENS-WORKFLOW-001. It MUST also carry one line
+     `Decisions: <ids>` naming every OD-/DEC- id the change relies on
+     (accepted or superseded), or `Decisions: none` (ENS-WORKFLOW-001 FR-017);
+     a body without it costs a review round.
 
      **If the document has a §0.4 adoption gate, the body MUST carry a table of
      EVERY row in that gate - not prose, not a count, not "the gate is
