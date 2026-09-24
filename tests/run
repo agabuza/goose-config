@@ -124,14 +124,16 @@ grep -q '### ENS-THING-001 §3.1' <<<"$r" && grep -q '### ENS-THING-001 FR-002' 
 grep -q 'DEC-THING-001: accepted' <<<"$r" && grep -q 'OD-THING-GATE: open' <<<"$r" || fail "resolve decisions: $r"; ok
 r2=$(run resolve "$tmp/body.md" --budget 300); grep -q 'not loaded (budget)' <<<"$r2" || fail "budget not enforced"; ok
 
-# check: clean corpus passes; a bullet/table duplicate is a hard failure
+# check: clean corpus passes; a second definition of the SAME kind is a hard
+# failure (a bullet or table line citing an id defined the other way is a
+# citation, not a duplicate - see the CITE fixture below)
 run check >/dev/null || fail "check should pass on the fixture"; ok
 cat >> "$tmp/specs/THING_SPECIFICATION.md" <<'EOF'
 
-- **FR-001:** A duplicate bullet MUST fail the check.
+| **FR-001** | A duplicate row MUST fail the check. |
 EOF
-run check >/dev/null 2>&1 && fail "check should fail on a bullet/table duplicate"; ok
-(run check 2>&1 || true) | grep -q 'requirement id FR-001 appears 2 times' || fail "bullet duplicate check message"; ok
+run check >/dev/null 2>&1 && fail "check should fail on a same-kind duplicate"; ok
+(run check 2>&1 || true) | grep -q 'requirement id FR-001 appears 2 times' || fail "same-kind duplicate check message"; ok
 sed -i '$d' "$tmp/specs/THING_SPECIFICATION.md"
 sed -i '$d' "$tmp/specs/THING_SPECIFICATION.md"
 run check --json | python3 -m json.tool >/dev/null || fail "clean check --json is not JSON"; ok
@@ -488,6 +490,32 @@ printf '## Verdict\n`ISSUES: 1 - DECIDE`\n' > "$tmp/r3.md"
 # A READY verdict is written as `READY` (backticked) by every review recipe; the
 # loops must see it, or a clean PR gets a needless author pass (ensans #144)
 grep -qE "grep -qE '\^\[\[:space:\]\]\*\`\?READY'" "$repo/bin/gsp" || fail "loops do not accept a backticked READY verdict"; ok
+
+
+# a status/traceability table citing a bullet-defined id is not a duplicate;
+# a second definition of the same kind still is (ensans GOWN_PDP: 60 false failures)
+mkdir -p "$tmp/specs"; cat > "$tmp/specs/CITE_SPECIFICATION.md" <<'EOF2'
+# Cite Specification
+
+**Specification ID:** ENS-CITE-001
+**Status:** Proposed
+**Version:** 1.0.0
+
+## 1. Rules
+
+- **ENS-CITE-001-FR-001:** The thing MUST cite.
+
+## 2. Status
+
+| ID | State | Where |
+|---|---|---|
+| FR-001 | Partial | code.ts |
+EOF2
+run check >/dev/null 2>&1 || fail "bullet definition + table citation counted as a duplicate"; ok
+run docs | grep -q 'ENS-CITE-001 .* 1 rows' || fail "citation row was counted as a requirement"; ok
+printf -- '- **ENS-CITE-001-FR-001:** Again.\n' >> "$tmp/specs/CITE_SPECIFICATION.md"
+run check >/dev/null 2>&1 && fail "two bullet definitions of one id should fail"; ok
+rm "$tmp/specs/CITE_SPECIFICATION.md"
 
 # Muse was removed 2026-09-23: no provider, rung or credential path may return
 grep -rniE 'muse-(high|low|spark)|META_API_KEY|muse_configured' "$repo/bin" "$repo/libexec" "$repo/recipes" "$repo/config.yaml" "$repo/custom_providers" && fail "Muse reference reintroduced"; ok
