@@ -119,7 +119,7 @@ def index_doc(root, path):
     for i, l in enumerate(lines):
         m = ROW_RE.match(l)
         if m:
-            reqs.append({'id': m.group(1), 'line': i + 1})
+            reqs.append({'id': m.group(1), 'line': i + 1, 'kind': 'row'})
         m = BULLET_RE.match(l)
         if m:
             rid, first = bullet_requirement(m, did, exact)
@@ -127,10 +127,20 @@ def index_doc(root, path):
                 end = i + 1
                 while end < len(lines) and lines[end][:1].isspace() and lines[end].strip():
                     end += 1
-                reqs.append({'id': rid, 'line': i + 1, 'end': end,
+                reqs.append({'id': rid, 'line': i + 1, 'end': end, 'kind': 'bullet',
                              'text': '\n'.join([first] + lines[i + 1:end])})
         for d in DEC_RE.findall(l):
             decs.setdefault(d, i + 1)
+    # A document may define a requirement once (bullet or row) and cite it again
+    # in a table of another kind - a status or traceability matrix. The first
+    # definition is the requirement; a later line of the OTHER kind is a citation
+    # and is dropped here, so only a repeat of the same kind is a duplicate.
+    seen, kept = {}, []
+    for r in reqs:
+        k = seen.get(r['id'])
+        if k is None or k == r['kind']:
+            kept.append(r); seen.setdefault(r['id'], r['kind'])
+    reqs = kept
     ids = set(SPEC_ID_RE.findall(text))
     return {
         'path': rel, 'id': did, 'id_exact': exact,
