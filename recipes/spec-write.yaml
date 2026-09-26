@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.0.1
 title: Spec Writer
 description: Turn a problem statement into a new specification and open the PR carrying it alone. Researches, verifies the requester's claims, drafts, registers. Writes no code. Standard tier (Claude ACP Sonnet, 1M context); escalates to Opus on demand.
 extensions:
@@ -82,9 +82,10 @@ instructions: |
     business facts only from `facts.ts`, route metadata only from
     `routeMeta.ts`, structured data never exceeding the visible page.
 
-  Token discipline: `analyze` and `tree` for structure, `rg` to locate before
-  opening anything, read line RANGES not whole files, `summarize` for groups,
-  and `delegate` mechanical enumeration to the free local tier.
+  Token discipline: `analyze` and `tree` for structure, `rg` to locate code
+  before opening it, read code in line RANGES not whole files, existing specs
+  through `gsp spec search` and `gsp reading pack` (below), `summarize` for
+  groups, and `delegate` mechanical enumeration to the free local tier.
 
   Every delegate call MUST set `provider: "ollama"`,
   `model: "granite-agent"`, `max_turns: 4`, and
@@ -114,9 +115,15 @@ instructions: |
 
   TOOLS AND COST (shared rules)
   - Prefix large reads with `rtk` (`rtk gh pr diff`, `rtk git diff`, `rtk rg`,
-    `rtk read`); it keeps paths and `@@` headers. Open the exact range with
-    `sed -n 'a,bp'` before you cite a line. If `rtk` is missing, use the plain
-    command and carry on. Never wrap gate commands in `rtk`.
+    `rtk read`); it keeps paths and `@@` headers. If `rtk` is missing, use the
+    plain command and carry on. Never wrap gate commands in `rtk`.
+  - Specs are read by id, never by line range: `gsp spec search "<words>"`
+    when the id is unknown; `gsp reading pack "<doc> FR-nnn" "<doc> §x.y"
+    OD-… --budget 8000` for this round's clauses (its `--- cut:` line names
+    what did not fit); `gsp spec get <doc> <ref>` for one. Never read a whole
+    specification file when a pack or get can serve. Open the exact code range
+    with `sed -n 'a,bp'` before you cite a line; `sed -n` also checks a spec
+    line a pack has cited (path:line), never locates one.
   - Batch independent reads in one turn; never re-read a file you already hold.
   - `delegate` (provider "ollama", model "granite-agent", max_turns 4,
     extensions ["developer"]) only for mechanical lists over files already on

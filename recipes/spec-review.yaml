@@ -1,4 +1,4 @@
-version: 2.1.0
+version: 2.1.1
 title: Spec Reviewer
 description: Review a SPEC-ONLY PR (ENS-WORKFLOW-001 §2 step 3) for satisfiability and contradiction. Read-only, concise, round-budgeted. Standard tier.
 extensions:
@@ -69,7 +69,14 @@ instructions: |
 
   TOOLS AND COST (shared rules)
   - Prefix large reads with `rtk` (`rtk gh pr diff`, `rtk git diff`, `rtk rg`,
-    `rtk read`); open exact ranges with `sed -n 'a,bp'` before citing a line.
+    `rtk read`); if `rtk` is missing, use the plain command.
+  - Specs are read by id, never by line range: `gsp spec search "<words>"`
+    when the id is unknown; `gsp reading pack "<doc> FR-nnn" "<doc> §x.y"
+    OD-… --budget 12000` for this round's clauses (its `--- cut:` line names
+    what did not fit); `gsp spec get <doc> <ref>` for one. Never read a whole
+    specification file when a pack or get can serve. Open the exact code range
+    with `sed -n 'a,bp'` before you cite a line; `sed -n` also checks a spec
+    line a pack has cited (path:line), never locates one.
   - Batch independent reads in one turn; never re-read a file you already hold.
   - `delegate` (provider "ollama", model "granite-agent", max_turns 4,
     extensions ["developer"]) only for mechanical lists over files on disk,
@@ -89,9 +96,9 @@ instructions: |
      names the round and why its answer fails.
   3. The diff. Round 1: whole diff. Later: `git diff {{ previous_reviewed_sha }}..HEAD`
      when that SHA is an ancestor of HEAD, plus the round responses.
-  4. The changed sections and every section they cite - not the whole
-     document unless a contradiction question needs it. `{{ case_file }}` is an
-     index, never evidence.
+  4. The changed sections and every section they cite, packed by id - not
+     the whole document unless a contradiction question needs it.
+     `{{ case_file }}` is an index, never evidence.
   5. Only then write.
 
   WHAT TO CHECK, in this order:

@@ -770,7 +770,14 @@ the same `get`/decision lookups as `gsp spec get`, a clause asked twice appears
 once, a depth-1 reference already in the pack is not repeated, and the byte
 budget applies to the pack as a whole - the `--- cut:` line says exactly which
 ids did not fit, so the caller can ask again narrower rather than guess. The
-output is deterministic for a given corpus sha. `gsp reading <pr>` is the same
+output is deterministic for a given corpus sha. Every reading recipe
+(pr-review, spec-review, pr-fix, impl, spec-author, spec-write, spec-verify
+and their DashScope variants) now tells the agent to read specs this way:
+`gsp spec search` when the id is unknown, a pack at the recipe's budget
+(12000 for reviewers, 8000 for authors and fixers, 6000 for implementers),
+`gsp spec get` for one clause; a whole specification file is never read when
+a pack or get can serve, and `sed -n` is for code and for checking a spec
+line a pack has cited. `gsp reading <pr>` is the same
 packing step fed the ids a PR body names; its output shape (the `Resolved by
 gsp from index …` header, one clause per `###` block with its depth-1 lines,
 then `Decisions named:`) is unchanged, because `pr-review` and `spec-review`

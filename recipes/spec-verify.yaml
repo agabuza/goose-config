@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.0.1
 title: Spec As-Built Cross-Check
 description: Verify factual claims against the repository claim by claim. Read-only. Standard tier (Codex Terra), with mechanical comparison prepared locally where possible.
 extensions:
@@ -53,13 +53,14 @@ instructions: |
   MUST …") — check the precondition, not the obligation.
 
   METHOD, and it is the discipline that makes the report trustworthy:
-  1. Read the named sections and EXTRACT the claims first, before verifying any
-     of them. Number them C1, C2, … Extracting and verifying at once produces a
-     report that quietly omits the claims you could not check.
+  1. Read the named sections (`gsp reading pack "<spec> §x.y" …`) and EXTRACT
+     the claims first, before verifying any of them. Number them C1, C2, …
+     Extracting and verifying at once produces a report that quietly omits
+     the claims you could not check.
   2. For each claim, go to the code. `rg` to locate, then read the line range.
      The specification is not evidence for itself, and neither is another
-     specification — if the document says "ENS-ANALYTICS-001 §13 says X", open
-     ENS-ANALYTICS-001 §13.
+     specification — if the document says "ENS-ANALYTICS-001 §13 says X", run
+     `gsp spec get ENS-ANALYTICS-001 §13`.
   3. Verdict per claim: **MATCHES** / **DRIFTED** / **UNSUPPORTED** /
      **UNCHECKABLE**.
      - DRIFTED: the claim was true and no longer is, or is simply wrong. Show
@@ -76,9 +77,15 @@ instructions: |
 
   TOOLS AND COST (shared rules)
   - Prefix large reads with `rtk` (`rtk gh pr diff`, `rtk git diff`, `rtk rg`,
-    `rtk read`); it keeps paths and `@@` headers. Open the exact range with
-    `sed -n 'a,bp'` before you cite a line. If `rtk` is missing, use the plain
-    command and carry on. Never wrap gate commands in `rtk`.
+    `rtk read`); it keeps paths and `@@` headers. If `rtk` is missing, use the
+    plain command and carry on. Never wrap gate commands in `rtk`.
+  - Specs are read by id, never by line range: `gsp spec search "<words>"`
+    when the id is unknown; `gsp reading pack "<doc> FR-nnn" "<doc> §x.y"
+    OD-… --budget 12000` for this round's clauses (its `--- cut:` line names
+    what did not fit); `gsp spec get <doc> <ref>` for one. Never read a whole
+    specification file when a pack or get can serve. Open the exact code range
+    with `sed -n 'a,bp'` before you cite a line; `sed -n` also checks a spec
+    line a pack has cited (path:line), never locates one.
   - Batch independent reads in one turn; never re-read a file you already hold.
   - `delegate` (provider "ollama", model "granite-agent", max_turns 4,
     extensions ["developer"]) only for mechanical lists over files already on
@@ -89,8 +96,9 @@ instructions: |
 
   TOOLS AND COST (shared rules)
   - Prefix large reads with `rtk` (`rtk gh pr diff`, `rtk git diff`, `rtk rg`,
-    `rtk read`); open the exact range with `sed -n 'a,bp'` before you cite a
-    line. If `rtk` is missing, use the plain command. Never wrap gates in it.
+    `rtk read`); open the exact code range with `sed -n 'a,bp'` before you
+    cite a line; specs come from `gsp reading pack`, never by line range. If
+    `rtk` is missing, use the plain command. Never wrap gates in it.
   - Batch independent reads in one turn; never re-read a file you already hold.
   - `delegate` (provider "ollama", model "granite-agent", max_turns 4,
     extensions ["developer"]) only for mechanical lists over files already on
