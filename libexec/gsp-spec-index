@@ -92,6 +92,10 @@ def bullet_requirement(match, doc_id, id_exact):
     being attributed locally.
     """
     lead = match.group(1).strip().strip('`')
+    # `FR-042 (v3.5.0; evidenced by AC-031)` and `ENS-X-001-FR-126 (NFR-001)` are
+    # the id with an annotation, not another kind of bullet: the annotation is
+    # dropped from the id only; `get` re-reads the source line, so nothing is lost
+    lead = re.sub(r'\s*\(.*\)$', '', lead)
     text = match.group(2)
     if REQ_REF_RE.fullmatch(lead):
         return lead, text

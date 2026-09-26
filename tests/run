@@ -760,6 +760,9 @@ Words.
 | **FR-001** | A MUST exist. |
 | **FR-002** | A MUST cite FR-001, FR-003 and honour OD-PACK-GATE. |
 | **FR-003** | A MUST be third. |
+
+- **FR-004 (v2.0.0; evidenced by AC-001):** An annotated bullet lead MUST index as FR-004.
+- **ENS-PACKA-001-FR-005 (NFR-001):** A prefixed annotated lead MUST index as FR-005.
 EOF
 cat > "$pk/specs/B.md" <<'EOF'
 # Pack B
@@ -794,6 +797,13 @@ enforced_by: tests/run
 EOF
 P() { python3 "$IX" --root "$pk" "$@"; }
 psha=$(P sha)
+# a bullet whose bold lead carries an annotation in parentheses is the id it
+# starts with (ENS-BOOKING-001 writes FR-041..FR-043 that way); the annotation
+# never reaches the id, and the clause handed out is the source line intact
+P check >/dev/null || fail "pack corpus should pass check"; ok
+P docs | grep -E 'ENS-PACKA-001 .*  5 rows' >/dev/null || fail "annotated bullet leads not counted: $(P docs)"; ok
+P pack "ENS-PACKA-001 FR-004" --depth 0 | grep -q '^- \*\*FR-004 (v2.0.0; evidenced by AC-001):\*\* An annotated' || fail "annotated bullet lead"; ok
+P pack "ENS-PACKA-001 FR-005" --depth 0 | grep -q '^- \*\*ENS-PACKA-001-FR-005 (NFR-001):\*\*' || fail "prefixed annotated bullet lead"; ok
 P pack "ENS-PACKA-001 FR-002" "ENS-PACKB-001:FR-050" "ENS-PACKA-001 FR-002" > "$tmp/pack1.out"
 head -1 "$tmp/pack1.out" | grep -q "^# reading pack · corpus $psha · 7 items · [0-9]\+ bytes$" || fail "pack header: $(head -1 "$tmp/pack1.out")"; ok
 # the byte count is the bytes after the header line, and the item order is
