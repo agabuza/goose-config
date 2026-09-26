@@ -518,6 +518,7 @@ grep -q 'key: decisions' "$repo/recipes/prbody.yaml" || fail "prbody lacks decis
 # pack`, and none tells the agent to locate a spec clause by line range
 for r in pr-review spec-review pr-fix impl spec-author spec-write spec-verify impl-dashscope review-dashscope spec-code-dashscope; do
   grep -q 'gsp reading pack' "$repo/recipes/$r.yaml" || fail "$r does not read specs through gsp reading pack"; ok
+  grep -q 'before you cite a line' "$repo/recipes/$r.yaml" || fail "$r lost the cite-range rule"; ok
 done
 grep -lE 'Open the exact range with|read line RANGES not whole files|Read the specification end to end' "$repo/recipes"/*.yaml && fail "a recipe still locates spec clauses by line range"; ok
 # a multi-line parameter rendered into a YAML block scalar must be indented, or

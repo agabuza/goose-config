@@ -98,8 +98,9 @@ instructions: |
     when the id is unknown; `gsp reading pack "<doc> FR-nnn" "<doc> §x.y"
     OD-… --budget 12000` for this round's clauses (its `--- cut:` line names
     what did not fit); `gsp spec get <doc> <ref>` for one. Never read a whole
-    specification file when a pack or get can serve; `sed -n 'a,bp'` is for
-    code, and for checking a spec line a pack has cited (path:line).
+    specification file when a pack or get can serve. Open the exact code range
+    with `sed -n 'a,bp'` before you cite a line; `sed -n` also checks a spec
+    line a pack has cited (path:line), never locates one.
   - Batch independent reads in one turn; never re-read a file you already hold.
   - `delegate` (provider "ollama", model "granite-agent", max_turns 4,
     extensions ["developer"]) only for mechanical lists over files already on
