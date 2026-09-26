@@ -627,7 +627,7 @@ def draft_changes(ix, root, doc_key, out):
 # by the corpus sha, so it is rebuilt exactly when the specs change and the
 # same query over the same corpus always prints the same lines.
 
-ID_QUERY_RE = re.compile(r'^(?:[A-Z]{1,6}-?\d+[a-z]?|ENS-[A-Z0-9-]+|(?:OD|DEC)-[A-Z0-9][A-Z0-9-]*[A-Z0-9])$', re.I)
+ID_QUERY_RE = re.compile(r'^(?:[A-Z]{1,6}-?\d+[a-z]?|ENS-[A-Z0-9-]+|(?:OD|DEC)-[A-Z0-9][A-Z0-9-]*[A-Z0-9])$')   # case-sensitive: ids are uppercase
 SEARCH_KINDS = ('requirement', 'decision', 'section')
 SEARCH_COLS = 'kind, doc_id, item_id, path, line, text'
 
@@ -676,7 +676,10 @@ def search_db(ix):
             con.close()
         except sqlite3.Error:
             pass
-    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        sys.exit(f'gsp-spec-index: cannot create the search cache directory {path.parent}: {e.strerror or e}')
     for old in path.parent.glob('spec-search-*.sqlite'):
         if old == path:
             continue
@@ -690,13 +693,16 @@ def search_db(ix):
             old.unlink()
     tmp = path.with_name(path.name + '.tmp')
     tmp.unlink(missing_ok=True)
-    con = sqlite3.connect(tmp)
     cols = 'kind UNINDEXED, doc_id, item_id, path UNINDEXED, line UNINDEXED, text'
-    con.executescript(f"""
-        create table meta(key text primary key, value text);
-        create virtual table items using fts5({cols}, tokenize='porter unicode61');
-        create virtual table items_tri using fts5({cols}, tokenize='trigram');
-    """)
+    try:
+        con = sqlite3.connect(tmp)
+        con.executescript(f"""
+            create table meta(key text primary key, value text);
+            create virtual table items using fts5({cols}, tokenize='porter unicode61');
+            create virtual table items_tri using fts5({cols}, tokenize='trigram');
+        """)
+    except (OSError, sqlite3.Error) as e:
+        sys.exit(f'gsp-spec-index: cannot build the search cache at {tmp} (is FTS5 with the trigram tokenizer available in this SQLite {sqlite3.sqlite_version}?): {e}')
     items = search_items(ix)
     for t in ('items', 'items_tri'):
         con.executemany(f'insert into {t}({SEARCH_COLS}) values (?,?,?,?,?,?)', items)
