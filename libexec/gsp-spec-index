@@ -15,6 +15,9 @@ Subcommands (all print to stdout; exit 1 on a failed check or a miss):
   register                                 the decisions register as markdown
   docs                                     one line per document: id, version, status
   path    <doc|file>                       the document's current path (find_doc order)
+  search  "<query>" [--limit N] [--kind K]  ranked lexical search over requirement rows,
+                                           section headings and decisions (SQLite FTS5,
+                                           bm25, cached per corpus sha under $GSP_CACHE)
   draft-records --doc <path|id> --out DIR  one .md per register row + doc-named
                                            OD/DEC id; fields sourced only from the
                                            row, unknown ones left for the owner
@@ -94,6 +97,15 @@ def bullet_requirement(match, doc_id, id_exact):
     return '', ''
 
 
+def clean_text(s, limit=400):
+    """A requirement's text as the index stores it for search: markdown bold
+    and backticks stripped, whitespace collapsed, capped at `limit` characters.
+    `get` never reads this field - it re-reads the source lines - so the clause
+    a reviewer is handed keeps its markup."""
+    s = re.sub(r'\*\*|`', '', s)
+    return re.sub(r'\s+', ' ', s).strip()[:limit]
+
+
 def index_doc(root, path):
     text = read(path)
     lines = text.split('\n')
@@ -119,7 +131,10 @@ def index_doc(root, path):
     for i, l in enumerate(lines):
         m = ROW_RE.match(l)
         if m:
-            reqs.append({'id': m.group(1), 'line': i + 1, 'kind': 'row'})
+            # the requirement cell is the first non-empty cell after the id cell
+            cells = [c.strip() for c in l.strip().strip('|').split('|')]
+            body = next((c for c in cells[1:] if c), '')
+            reqs.append({'id': m.group(1), 'line': i + 1, 'kind': 'row', 'text': clean_text(body)})
         m = BULLET_RE.match(l)
         if m:
             rid, first = bullet_requirement(m, did, exact)
@@ -128,7 +143,7 @@ def index_doc(root, path):
                 while end < len(lines) and lines[end][:1].isspace() and lines[end].strip():
                     end += 1
                 reqs.append({'id': rid, 'line': i + 1, 'end': end, 'kind': 'bullet',
-                             'text': '\n'.join([first] + lines[i + 1:end])})
+                             'text': clean_text('\n'.join([first] + lines[i + 1:end]))})
         for d in DEC_RE.findall(l):
             decs.setdefault(d, i + 1)
     # A document may define a requirement once (bullet or row) and cite it again
@@ -606,6 +621,160 @@ def draft_changes(ix, root, doc_key, out):
     print(f'**History:** see specs/changes/, newest v{newest or "nover"}')
 
 
+# --- search: deterministic lexical search over the index (2026-09-26) --------
+# Owner decision: no MCP, no embeddings, no new dependencies. SQLite FTS5 from
+# the standard library ranks with bm25(); the database is a cache file named
+# by the corpus sha, so it is rebuilt exactly when the specs change and the
+# same query over the same corpus always prints the same lines.
+
+ID_QUERY_RE = re.compile(r'^(?:[A-Z]{1,6}-?\d+[a-z]?|ENS-[A-Z0-9-]+|(?:OD|DEC)-[A-Z0-9][A-Z0-9-]*[A-Z0-9])$', re.I)
+SEARCH_KINDS = ('requirement', 'decision', 'section')
+SEARCH_COLS = 'kind, doc_id, item_id, path, line, text'
+
+
+def search_items(ix):
+    """Every searchable item as (kind, doc_id, item_id, path, line, text), in
+    index order - documents sorted by path, then line order - so two builds of
+    the same corpus insert identical rows and bm25 ties break identically."""
+    items = []
+    readme_id = next((d['id'] for d in ix['docs'] if d['path'] == 'specs/README.md'), 'README')
+    for d in ix['docs']:
+        for s in d['sections']:
+            iid = f"§{s['num']}" if s['num'] else clean_text(s['title'], 80)
+            items.append(('section', d['id'], iid, d['path'], s['start'],
+                          clean_text(f"{s['num']} {s['title']}")))
+        for r in d['requirements']:
+            items.append(('requirement', d['id'], r['id'], d['path'], r['line'], r.get('text', '')))
+    for r in ix['records']:
+        text = ' '.join(x for x in (r.get('title', ''), r.get('scope', ''), r.get('status', '')) if x)
+        items.append(('decision', r['id'], r['id'], r['path'], 1, clean_text(text)))
+    for row in ix['register']:
+        items.append(('decision', readme_id, row['id'], 'specs/README.md', row['line'],
+                      clean_text(cell(row_cells(row['raw']), 2))))
+    return items
+
+
+def search_cache_path(ix):
+    cache = Path(os.environ.get('GSP_CACHE') or Path.home() / '.cache' / 'gsp')
+    return cache / f"spec-search-{ix['corpus_sha']}.sqlite"
+
+
+def search_db(ix):
+    """The FTS database for this corpus: reused while its sha matches the index,
+    otherwise built (into a temp file, then renamed, so a crash never leaves a
+    half-built cache) and every database another sha of the same root left
+    behind is deleted, so the cache holds one file per corpus."""
+    import sqlite3
+    path = search_cache_path(ix)
+    if path.exists():
+        try:
+            con = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+            meta = dict(con.execute('select key, value from meta'))
+            if meta.get('sha') == ix['corpus_sha'] and meta.get('complete') == '1':
+                print(f'gsp-spec-index: reusing search cache {path}', file=sys.stderr)
+                return con
+            con.close()
+        except sqlite3.Error:
+            pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for old in path.parent.glob('spec-search-*.sqlite'):
+        if old == path:
+            continue
+        try:
+            c = sqlite3.connect(f'file:{old}?mode=ro', uri=True)
+            old_root = dict(c.execute('select key, value from meta')).get('root')
+            c.close()
+        except sqlite3.Error:
+            old_root = None
+        if old_root == ix['root']:
+            old.unlink()
+    tmp = path.with_name(path.name + '.tmp')
+    tmp.unlink(missing_ok=True)
+    con = sqlite3.connect(tmp)
+    cols = 'kind UNINDEXED, doc_id, item_id, path UNINDEXED, line UNINDEXED, text'
+    con.executescript(f"""
+        create table meta(key text primary key, value text);
+        create virtual table items using fts5({cols}, tokenize='porter unicode61');
+        create virtual table items_tri using fts5({cols}, tokenize='trigram');
+    """)
+    items = search_items(ix)
+    for t in ('items', 'items_tri'):
+        con.executemany(f'insert into {t}({SEARCH_COLS}) values (?,?,?,?,?,?)', items)
+    con.executemany('insert into meta values (?,?)',
+                    [('sha', ix['corpus_sha']), ('root', ix['root']), ('complete', '1')])
+    con.commit()
+    con.close()
+    os.replace(tmp, path)
+    print(f'gsp-spec-index: built search cache {path}', file=sys.stderr)
+    return sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+
+
+def fts_quote(term):
+    """User input never reaches FTS5 as syntax: every term is a quoted string."""
+    return '"' + term.replace('"', '""') + '"'
+
+
+def search(ix, query, limit, kind):
+    """Hits as (score, doc_id, item_id, path, line, text). An id-shaped query is
+    looked up directly first (score `id`). Then the first rung of the ladder
+    that returns rows wins: all terms (porter) -> any term (porter) -> every
+    term as a substring (trigram) -> any trigram of any term (fuzzy). Within a
+    rung the order is bm25 rank, then doc_id, then item_id; the score column is
+    bm25 (lower is better). The fuzzy rung re-ranks its bm25 candidates by the
+    share of the query's trigrams the row contains (bm25 alone favours a short
+    row holding one rare trigram), and its score is minus that share."""
+    con = search_db(ix)
+    kind_sql = '' if kind == 'any' else ' and kind = :kind'
+    params = {'kind': kind, 'limit': limit}
+    hits, seen = [], set()
+
+    def add(rows):
+        for r in rows:
+            key = r[1:5]
+            if key not in seen and len(hits) < limit:
+                seen.add(key)
+                hits.append(r)
+
+    q = query.strip()
+    if ID_QUERY_RE.match(q):
+        add(con.execute(
+            f"select 'id', {SEARCH_COLS[6:]} from items"
+            f" where (lower(item_id) = lower(:q) or lower(doc_id) = lower(:q)){kind_sql}"
+            " order by lower(item_id) <> lower(:q), doc_id, cast(line as integer), item_id limit :limit",
+            {**params, 'q': q}))
+    terms = [t for t in re.split(r'\s+', q) if t]
+    long_terms = [t for t in terms if len(t) >= 3]          # trigram needs 3+ characters
+    grams = sorted({t[i:i + 3] for t in long_terms for i in range(len(t) - 2)})
+    ladder = [
+        ('items', ' '.join(fts_quote(t) for t in terms), 'all terms'),
+        ('items', ' OR '.join(fts_quote(t) for t in terms), 'any term'),
+        ('items_tri', ' '.join(fts_quote(t) for t in long_terms), 'substring'),
+        ('items_tri', ' OR '.join(fts_quote(g) for g in grams), 'fuzzy'),
+    ]
+    for table, match, rung in ladder:
+        if not match or len(hits) >= limit:
+            break
+        fuzzy = rung == 'fuzzy'
+        rows = con.execute(
+            f"select bm25({table}), {SEARCH_COLS[6:]} from {table}"
+            f" where {table} match :m{kind_sql} order by bm25({table}), doc_id, item_id limit :limit",
+            {**params, 'm': match, 'limit': 500 if fuzzy else limit}).fetchall()
+        if not rows:
+            continue
+        if fuzzy:
+            def share(r):
+                hay = ' '.join(str(x) for x in (r[2], r[5])).lower()
+                return sum(g.lower() in hay for g in grams) / len(grams)
+            rows = sorted(rows, key=lambda r: (-share(r), r[0], r[1], r[2]))[:limit]
+            rows = [(-share(r),) + tuple(r[1:]) for r in rows]
+        if rung != 'all terms':
+            print(f'gsp-spec-index: no row holds every term; showing {rung} matches', file=sys.stderr)
+        add([(f'{r[0]:.3f}',) + tuple(r[1:]) for r in rows])
+        break
+    con.close()
+    return hits
+
+
 def main():
     ap = argparse.ArgumentParser(prog='gsp-spec-index')
     ap.add_argument('--root', default=os.environ.get('GSP_MAIN') or os.getcwd())
@@ -621,6 +790,9 @@ def main():
     dr = sub.add_parser('draft-records'); dr.add_argument('--doc', required=True); dr.add_argument('--out', required=True)
     dh = sub.add_parser('draft-changes'); dh.add_argument('--doc', required=True); dh.add_argument('--out', required=True)
     ph = sub.add_parser('path'); ph.add_argument('doc')
+    se = sub.add_parser('search'); se.add_argument('query')
+    se.add_argument('--limit', type=int, default=8)
+    se.add_argument('--kind', choices=('any',) + SEARCH_KINDS, default='any')
     sub.add_parser('register'); sub.add_parser('docs'); sub.add_parser('sha')
     a = ap.parse_args()
 
@@ -684,6 +856,12 @@ def main():
         if not d:
             sys.exit(f'gsp-spec-index: no document matches {a.doc!r}')
         print(d['path'])
+    elif a.cmd == 'search':
+        hits = search(ix, a.query, a.limit, a.kind)
+        if not hits:
+            sys.exit(f'gsp-spec-index: nothing in the corpus matches {a.query!r}')
+        for score, doc_id, item_id, path, line, text in hits:
+            print(f'{score}\t{doc_id}\t{item_id}\t{path}:{line}\t{text[:120]}')
 
 
 if __name__ == '__main__':

@@ -2328,6 +2328,9 @@ spec)
   if [[ ${1:-} == get ]]; then
     shift; [[ $# -ge 2 ]] || die "usage: gsp spec get <doc-id|file> <§x.y | FR-nnn | OD-…> [--budget N]   (local, free)"
     spec_index get "$@"; exit
+  elif [[ ${1:-} == search ]]; then
+    shift; [[ $# -ge 1 ]] || die "usage: gsp spec search \"<query>\" [--limit N] [--kind any|requirement|decision|section]   (local, free)"
+    spec_index search "$@"; exit
   elif [[ ${1:-} == docs ]]; then spec_index docs; exit
   elif [[ ${1:-} == path ]]; then
     shift; [[ $# -ge 1 ]] || die "usage: gsp spec path <doc-id|file>   (local, free)"
@@ -3614,6 +3617,8 @@ rather than fighting the shell over quotes.
   gsp wfcheck  <pr>             PR body vs section 3.2 (local, free)
   gsp spec     <file|id> [sec]  spec section -> obligations (local, free)
   gsp spec get <doc> <ref>      one clause (§x.y | FR-nnn | OD-…) + depth-1 refs, from the index (local, free)
+  gsp spec search "<query>" [--limit N] [--kind K]  ranked rows, headings and decisions; FTS5 cache
+                                under $GSP_CACHE, rebuilt when the corpus sha changes (local, free)
   gsp spec path <doc-id|file>   the document's current path, resolved through the index (local, free)
   gsp spec docs                 one line per document: id, version, byte size, requirement count, path (local, free)
   gsp index    [build|check]    specs/index.json; check = the CI invariants (local, free)

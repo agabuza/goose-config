@@ -89,6 +89,7 @@ python3 - "$tmp/specs/index.json" <<'PY' || fail "bullet index rows"
 import json, sys
 reqs = {r['id']: r for d in json.load(open(sys.argv[1], encoding='utf-8'))['docs']
         if d['id'] == 'ENS-THING-001' for r in d['requirements']}
+assert reqs['FR-001']['text'] == 'The thing MUST exist.'          # table row: the requirement cell
 assert reqs['FR-003']['text'] == 'A bare bullet requirement MUST be indexed.'
 assert 'indented continuation' in reqs['NFR-003']['text']
 assert 'AC-010' not in reqs
@@ -456,7 +457,7 @@ run docs | grep -q 'changes/' && fail "change files were indexed as documents"; 
 
 # gsp exposes the commands the README documents, and its syntax holds
 bash -n "$repo/bin/gsp" || fail "bin/gsp syntax"; ok
-for c in 'gsp spec get' 'gsp index' 'gsp decision status' 'gsp decision index' 'gsp decision draft' 'gsp changes draft' 'gsp state' 'gsp reading'; do
+for c in 'gsp spec get' 'gsp spec search' 'gsp index' 'gsp decision status' 'gsp decision index' 'gsp decision draft' 'gsp changes draft' 'gsp state' 'gsp reading'; do
   grep -q "^  $c" "$repo/bin/gsp" || fail "usage text lacks '$c'"
 done; ok
 # the draft pass-throughs actually run end to end, not just appear in the usage
@@ -645,5 +646,59 @@ if ! PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-stale" GSP_MAIN="$tmp" GSP_SPEC
 fi
 grep -q '^spec_id=owner to confirm (spec_id)$' "$tmp/cache-stale/build-pr43.receipt" || fail "sync did not report an unresolvable stale path"; ok
 grep -q 'no longer resolves' "$tmp/sync3.err" || fail "sync did not report the stale path clearly"; ok
+
+# --- spec search: deterministic lexical search over the index (2026-09-26) ---
+# A self-contained corpus with its own GSP_CACHE proves: the index carries the
+# row text with markup stripped; search finds a row by two of its words, by its
+# id (first, score `id`) and by a misspelling (trigram fallback); the same
+# query prints byte-identical lines; the FTS cache is built once per corpus
+# sha, reused, and replaced (old file deleted) when the corpus changes.
+srch=$tmp/search; mkdir -p "$srch/specs" "$tmp/cache-search"
+cat > "$srch/specs/SEARCH_SPECIFICATION.md" <<'EOF'
+# Search Specification
+
+**Specification ID:** ENS-SEARCH-001
+**Status:** Proposed
+**Version:** 1.0.0
+
+## 2. Consent
+
+| ID | Requirement | Notes |
+|---|---|---|
+| **FR-015** | An ad-measurement `consent` control MUST default to **unchecked**. | none |
+| **FR-016** | The glossary MUST define every acronym once. | none |
+
+- **FR-017:** A wishlist heart MUST toggle without a page reload.
+EOF
+S() { GSP_CACHE="$tmp/cache-search" python3 "$IX" --root "$srch" "$@"; }
+S build --out "$srch/index.json" >/dev/null
+python3 - "$srch/index.json" <<'PY' || fail "row text in the index"
+import json, sys
+reqs = {r['id']: r for d in json.load(open(sys.argv[1], encoding='utf-8'))['docs'] for r in d['requirements']}
+assert reqs['FR-015']['text'] == 'An ad-measurement consent control MUST default to unchecked.', reqs['FR-015']
+assert reqs['FR-017']['text'] == 'A wishlist heart MUST toggle without a page reload.', reqs['FR-017']
+PY
+ok
+first=$(S search "consent unchecked" 2>/dev/null | head -1)
+[[ $first == *$'\t'FR-015$'\t'* ]] || fail "search by two words: $first"; ok
+first=$(S search FR-017 2>/dev/null | head -1)
+[[ $first == id$'\t'ENS-SEARCH-001$'\t'FR-017$'\t'* ]] || fail "search by id: $first"; ok
+S search "glosary" 2>"$tmp/search.err" | grep -q $'\tFR-016\t' || fail "trigram fallback: $(cat "$tmp/search.err")"; ok
+grep -q 'showing fuzzy matches' "$tmp/search.err" || fail "fallback rung not reported on stderr"; ok
+S search "consent unchecked" >"$tmp/s1.out" 2>/dev/null; S search "consent unchecked" >"$tmp/s2.out" 2>/dev/null
+cmp -s "$tmp/s1.out" "$tmp/s2.out" || fail "search output differs between two runs"; ok
+S search "consent" --kind section 2>/dev/null | grep -q $'\t§2\t' || fail "--kind section"; ok
+sha=$(S sha); db="$tmp/cache-search/spec-search-$sha.sqlite"
+[[ -f $db ]] || fail "no cache file at $db"; ok
+S search consent 2>&1 >/dev/null | grep -q "reusing search cache $db" || fail "cache not reused"; ok
+[[ $(ls "$tmp/cache-search"/spec-search-*.sqlite | wc -l) -eq 1 ]] || fail "more than one cache file"; ok
+echo "- **FR-018:** A changed corpus MUST rebuild the cache." >> "$srch/specs/SEARCH_SPECIFICATION.md"
+S search "rebuild the cache" 2>&1 >/dev/null | grep -q 'built search cache' || fail "changed corpus did not rebuild"; ok
+[[ ! -f $db && $(ls "$tmp/cache-search"/spec-search-*.sqlite | wc -l) -eq 1 ]] || fail "stale cache file kept"; ok
+S search "qqqqzzzz" >/dev/null 2>&1 && fail "no match should exit 1"; ok
+S search 'consent" OR (unchecked*' >/dev/null 2>&1 || fail "FTS5 syntax in the query must be data"; ok
+g=$(PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-search" GSP_MAIN="$srch" GSP_SPEC_INDEX="$IX" \
+      "$repo/bin/gsp" spec search "consent unchecked" --limit 1 2>/dev/null)
+[[ $g == *$'\t'FR-015$'\t'* ]] || fail "gsp spec search: $g"; ok
 
 echo "ok: $pass checks passed"
