@@ -534,11 +534,11 @@ def pack(ix, root, tokens, budget, depth, kind):
     """The reading pack: header line, the items separated by a blank line, and
     a final `--- cut:` line when the budget left any out."""
     kept, used, omitted = pack_items(ix, root, parse_refs(ix, tokens), budget, depth, kind)
-    out = f'# reading pack · corpus {ix["corpus_sha"]} · {len(kept)} items · {used} bytes\n'
-    out += '\n'.join(t for _, t in kept)
+    body = '\n'.join(t for _, t in kept)
     if omitted:
-        out += f'--- cut: {len(omitted)} item(s) omitted for budget: {", ".join(omitted)}\n'
-    return out
+        body += f'--- cut: {len(omitted)} item(s) omitted for budget: {", ".join(omitted)}\n'
+    # <bytes> is the size of everything after the header line, cut line included
+    return f'# reading pack · corpus {ix["corpus_sha"]} · {len(kept)} items · {len(body.encode())} bytes\n' + body
 
 
 def resolve(ix, root, body, budget):

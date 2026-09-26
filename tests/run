@@ -821,6 +821,8 @@ P pack "ENS-PACKA-001 FR-002" "ENS-PACKA-001 FR-001" | grep -c '^### ENS-PACKA-0
 P pack "ENS-PACKA-001 FR-002" "ENS-PACKB-001:FR-050" --budget 230 > "$tmp/pack2.out"
 head -1 "$tmp/pack2.out" | grep -q "^# reading pack · corpus $psha · 2 items · " || fail "tight header: $(head -1 "$tmp/pack2.out")"; ok
 tail -1 "$tmp/pack2.out" | grep -qx -- '--- cut: 5 item(s) omitted for budget: ENS-PACKA-001 FR-001, ENS-PACKA-001 FR-003, OD-PACK-GATE, ENS-PACKB-001 FR-001, DEC-PACK-001' || fail "cut line: $(tail -1 "$tmp/pack2.out")"; ok
+hb=$(head -1 "$tmp/pack2.out" | sed -E 's/.* · ([0-9]+) bytes$/\1/'); rb=$(tail -n +2 "$tmp/pack2.out" | wc -c | tr -d ' ')
+[ "$hb" = "$rb" ] || fail "tight header bytes $hb != post-header bytes $rb (cut line must be counted)"; ok
 [[ $(tail -c1 "$tmp/pack2.out" | od -An -tx1 | tr -d ' ') == 0a ]] || fail "pack output must end with a newline"; ok
 P pack "ENS-PACKA-001 FR-002" --budget 10 | grep -q '^--- cut: 4 item(s) omitted for budget: ENS-PACKA-001 FR-002, ' || fail "nothing fits: every item is named as omitted"; ok
 # --depth 0 packs only what was asked; --kind filters the depth-1 references
