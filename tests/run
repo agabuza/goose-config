@@ -124,6 +124,44 @@ r=$(run resolve "$tmp/body.md")
 grep -q '### ENS-THING-001 §3.1' <<<"$r" && grep -q '### ENS-THING-001 FR-002' <<<"$r" && grep -q '### ENS-THING-001-BRIEF §1' <<<"$r" || fail "resolve clauses: $r"; ok
 grep -q 'DEC-THING-001: accepted' <<<"$r" && grep -q 'OD-THING-GATE: open' <<<"$r" || fail "resolve decisions: $r"; ok
 r2=$(run resolve "$tmp/body.md" --budget 300); grep -q 'not loaded (budget)' <<<"$r2" || fail "budget not enforced"; ok
+# resolve is now a caller of the pack step (2026-09-26); the reading block a
+# review round receives must not have moved a byte. Captured from main's helper
+# (84db849) on this fixture before the change; the sha is this corpus's.
+cat > "$tmp/resolve.expected" <<'EOF'
+Resolved by gsp from index c652641899fb for ENS-THING-001: 3 clause(s), 843 bytes
+### ENS-THING-001 §3.1 (specs/THING_SPECIFICATION.md)
+### 3.1 Rows
+
+| ID | Requirement |
+|---|---|
+| **FR-001** | The thing MUST exist. |
+| **FR-002** | The thing MUST cite FR-001 and honour OD-THING-GATE. |
+
+- **FR-003:** A bare bullet requirement MUST be indexed.
+- **ENS-THING-001-NFR-003:** A prefixed bullet requirement MUST be indexed.
+  Its indented continuation MUST remain part of the requirement text.
+- **ENS-OTHER-001-AC-010:** A bullet for another specification MUST be skipped.
+
+Referenced (depth 1):
+OD-THING-GATE [open]
+### ENS-THING-001 FR-002 (specs/THING_SPECIFICATION.md)
+| **FR-002** | The thing MUST cite FR-001 and honour OD-THING-GATE. |
+
+Referenced (depth 1):
+| **FR-001** | The thing MUST exist. |
+OD-THING-GATE [open]
+### ENS-THING-001-BRIEF §1 (specs/THING_BRIEF.md)
+## 1. Basis
+
+Implements ENS-THING-001 FR-002.
+
+Decisions named:
+DEC-THING-001: accepted - title: One thing, not two
+OD-THING-GATE: open - | OD-THING-GATE | **Open** — adopt the thing. |
+EOF
+run resolve "$tmp/body.md" > "$tmp/resolve.actual"
+cmp -s "$tmp/resolve.expected" "$tmp/resolve.actual" \
+  || { diff -u "$tmp/resolve.expected" "$tmp/resolve.actual" >&2 || true; fail "resolve output changed"; }; ok
 
 # check: clean corpus passes; a second definition of the SAME kind is a hard
 # failure (a bullet or table line citing an id defined the other way is a
@@ -457,7 +495,7 @@ run docs | grep -q 'changes/' && fail "change files were indexed as documents"; 
 
 # gsp exposes the commands the README documents, and its syntax holds
 bash -n "$repo/bin/gsp" || fail "bin/gsp syntax"; ok
-for c in 'gsp spec get' 'gsp spec search' 'gsp index' 'gsp decision status' 'gsp decision index' 'gsp decision draft' 'gsp changes draft' 'gsp state' 'gsp reading'; do
+for c in 'gsp spec get' 'gsp spec search' 'gsp reading pack' 'gsp index' 'gsp decision status' 'gsp decision index' 'gsp decision draft' 'gsp changes draft' 'gsp state' 'gsp reading'; do
   grep -q "^  $c" "$repo/bin/gsp" || fail "usage text lacks '$c'"
 done; ok
 # the draft pass-throughs actually run end to end, not just appear in the usage
@@ -700,5 +738,109 @@ S search 'consent" OR (unchecked*' >/dev/null 2>&1 || fail "FTS5 syntax in the q
 g=$(PATH="$tmp/bin:$PATH" GSP_CACHE="$tmp/cache-search" GSP_MAIN="$srch" GSP_SPEC_INDEX="$IX" \
       "$repo/bin/gsp" spec search "consent unchecked" --limit 1 2>/dev/null)
 [[ $g == *$'\t'FR-015$'\t'* ]] || fail "gsp spec search: $g"; ok
+
+# reading pack: any set of ids, one budget, deterministic. Its own corpus so
+# a requirement id can be defined by two documents (ambiguous when bare).
+pk="$tmp/pack"; mkdir -p "$pk/specs/features/a/decisions"
+cat > "$pk/specs/A.md" <<'EOF'
+# Pack A
+
+**Specification ID:** ENS-PACKA-001
+**Status:** Proposed
+**Version:** 2.0.0
+
+## 1. Scope
+
+Words.
+
+## 2. Rules
+
+| ID | Requirement |
+|---|---|
+| **FR-001** | A MUST exist. |
+| **FR-002** | A MUST cite FR-001, FR-003 and honour OD-PACK-GATE. |
+| **FR-003** | A MUST be third. |
+EOF
+cat > "$pk/specs/B.md" <<'EOF'
+# Pack B
+
+**Specification ID:** ENS-PACKB-001
+**Status:** Proposed
+**Version:** 1.0.0
+
+## 1. Rules
+
+| ID | Requirement |
+|---|---|
+| **FR-001** | B MUST exist too. |
+| **FR-050** | B MUST cite FR-001 and DEC-PACK-001. |
+EOF
+cat > "$pk/specs/README.md" <<'EOF'
+# Specs
+
+## 8. Open decisions register
+
+| ID | Decision |
+|---|---|
+| OD-PACK-GATE | **Open** — adopt the pack. |
+EOF
+cat > "$pk/specs/features/a/decisions/DEC-PACK-001.md" <<'EOF'
+id: DEC-PACK-001
+title: One pack
+status: accepted
+scope: ENS-PACKB-001 FR-050
+enforced_by: tests/run
+---
+EOF
+P() { python3 "$IX" --root "$pk" "$@"; }
+psha=$(P sha)
+P pack "ENS-PACKA-001 FR-002" "ENS-PACKB-001:FR-050" "ENS-PACKA-001 FR-002" > "$tmp/pack1.out"
+head -1 "$tmp/pack1.out" | grep -q "^# reading pack · corpus $psha · 7 items · [0-9]\+ bytes$" || fail "pack header: $(head -1 "$tmp/pack1.out")"; ok
+# the byte count is the bytes after the header line, and the item order is
+# the refs as given, then their depth-1 references in first-seen order
+[[ $(head -1 "$tmp/pack1.out" | grep -o '[0-9]\+ bytes' | cut -d' ' -f1) -eq $(tail -n +2 "$tmp/pack1.out" | wc -c) ]] || fail "pack byte count"; ok
+labels=$(grep '^### ' "$tmp/pack1.out" | sed 's/^### //; s/ (.*//' | tr '\n' ';')
+[[ $labels == 'ENS-PACKA-001 FR-002;ENS-PACKB-001 FR-050;ENS-PACKA-001 FR-001;ENS-PACKA-001 FR-003;OD-PACK-GATE;ENS-PACKB-001 FR-001;DEC-PACK-001;' ]] || fail "pack order: $labels"; ok
+[[ $(grep -c '^### ' "$tmp/pack1.out") -eq 7 ]] || fail "the asked ref given twice must be packed once"; ok
+grep -q '^--- cut:' "$tmp/pack1.out" && fail "no cut line expected within budget"; ok
+grep -q '^### OD-PACK-GATE (specs/README.md)$' "$tmp/pack1.out" || fail "decision item path"; ok
+# depth-1 references that are also asked refs are packed once, as the asked item
+P pack "ENS-PACKA-001 FR-002" "ENS-PACKA-001 FR-001" | grep -c '^### ENS-PACKA-001 FR-001 ' | grep -qx 1 || fail "asked ref repeated as depth-1"; ok
+# tight budget: packing stops at the first item that does not fit, the cut
+# line names every omitted id, and the output still ends with a newline
+P pack "ENS-PACKA-001 FR-002" "ENS-PACKB-001:FR-050" --budget 230 > "$tmp/pack2.out"
+head -1 "$tmp/pack2.out" | grep -q "^# reading pack · corpus $psha · 2 items · " || fail "tight header: $(head -1 "$tmp/pack2.out")"; ok
+tail -1 "$tmp/pack2.out" | grep -qx -- '--- cut: 5 item(s) omitted for budget: ENS-PACKA-001 FR-001, ENS-PACKA-001 FR-003, OD-PACK-GATE, ENS-PACKB-001 FR-001, DEC-PACK-001' || fail "cut line: $(tail -1 "$tmp/pack2.out")"; ok
+[[ $(tail -c1 "$tmp/pack2.out" | od -An -tx1 | tr -d ' ') == 0a ]] || fail "pack output must end with a newline"; ok
+P pack "ENS-PACKA-001 FR-002" --budget 10 | grep -q '^--- cut: 4 item(s) omitted for budget: ENS-PACKA-001 FR-002, ' || fail "nothing fits: every item is named as omitted"; ok
+# --depth 0 packs only what was asked; --kind filters the depth-1 references
+P pack "ENS-PACKA-001 FR-002" --depth 0 | grep -q '^# reading pack · corpus [0-9a-f]\{12\} · 1 items · ' || fail "--depth 0"; ok
+P pack "ENS-PACKA-001 FR-002" --kind decision | grep '^### ' | sed 's/^### //; s/ (.*//' | tr '\n' ';' | grep -qx 'ENS-PACKA-001 FR-002;OD-PACK-GATE;' || fail "--kind decision"; ok
+# a bare id two documents define is ambiguous: exit 1, candidates listed
+if P pack FR-001 >"$tmp/amb.out" 2>"$tmp/amb.err"; then fail "ambiguous bare id should exit 1"; fi; ok
+grep -q 'FR-001 is ambiguous' "$tmp/amb.err" && grep -q 'ENS-PACKA-001:FR-001 (specs/A.md)' "$tmp/amb.err" && grep -q 'ENS-PACKB-001:FR-001 (specs/B.md)' "$tmp/amb.err" || fail "ambiguity candidates: $(cat "$tmp/amb.err")"; ok
+[[ ! -s $tmp/amb.out ]] || fail "an ambiguous pack must print nothing on stdout"; ok
+# a bare id one document defines, and a bare decision id, resolve
+P pack FR-050 --depth 0 | grep -q '^### ENS-PACKB-001 FR-050 (specs/B.md)$' || fail "unique bare requirement id"; ok
+P pack OD-PACK-GATE | grep -q 'OD-PACK-GATE: register row (specs/README.md:7) state=open' || fail "unique bare decision id"; ok
+P pack DEC-PACK-001 | grep -q '^### DEC-PACK-001 (specs/features/a/decisions/DEC-PACK-001.md)$' || fail "record decision path"; ok
+P pack OD-NOPE >/dev/null 2>&1 && fail "unknown decision should exit 1"; ok
+P pack "ENS-PACKA-001 FR-999" >/dev/null 2>&1 && fail "missing row should exit 1"; ok
+P pack "§2" >/dev/null 2>&1 && fail "a bare section needs a document"; ok
+# a doc id alone is its header block; a doc id followed by a §x.y is a section
+P pack ENS-PACKA-001 > "$tmp/pack3.out"
+grep -q '^### ENS-PACKA-001 (specs/A.md)$' "$tmp/pack3.out" && grep -q '^title: Pack A$' "$tmp/pack3.out" \
+  && grep -q '^version: 2.0.0$' "$tmp/pack3.out" && grep -q '^status: Proposed$' "$tmp/pack3.out" \
+  && grep -q '^  §2 Rules ([0-9]\+B)$' "$tmp/pack3.out" || fail "doc header block: $(cat "$tmp/pack3.out")"; ok
+P pack ENS-PACKA-001 §2 --depth 0 | grep -q '^### ENS-PACKA-001 §2 (specs/A.md)$' || fail "doc + section as two tokens"; ok
+P pack "ENS-PACKA-001 §2" --depth 0 | grep -q '^### ENS-PACKA-001 §2 (specs/A.md)$' || fail "doc + section as one token"; ok
+# two runs are byte-identical
+P pack "ENS-PACKA-001 FR-002" "ENS-PACKB-001:FR-050" OD-PACK-GATE > "$tmp/pack4.out"
+P pack "ENS-PACKA-001 FR-002" "ENS-PACKB-001:FR-050" OD-PACK-GATE > "$tmp/pack5.out"
+cmp -s "$tmp/pack4.out" "$tmp/pack5.out" || fail "pack output differs between two runs"; ok
+# and gsp exposes it, through spec_index, with the same first line
+g=$(PATH="$tmp/bin:$PATH" GSP_MAIN="$pk" GSP_SPEC_INDEX="$IX" GSP_CACHE="$tmp/cache-ok" \
+      "$repo/bin/gsp" reading pack "ENS-PACKA-001 FR-002" "ENS-PACKB-001:FR-050" --budget 230 2>/dev/null)
+[[ $(head -1 <<<"$g") == "$(head -1 "$tmp/pack2.out")" ]] || fail "gsp reading pack: $g"; ok
 
 echo "ok: $pass checks passed"
