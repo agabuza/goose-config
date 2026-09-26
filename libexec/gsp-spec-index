@@ -12,6 +12,12 @@ Subcommands (all print to stdout; exit 1 on a failed check or a miss):
   resolve <pr-body-file> [--budget N]      the `reading` block for a review round:
                                            every §x.y / requirement id / decision id
                                            the body names, resolved and capped
+  pack    <ref>... [--budget N] [--depth D] [--kind K]
+                                           a bounded reading pack for any set of ids:
+                                           `ENS-X-001 FR-015` / `ENS-X-001:FR-015` /
+                                           `ENS-X-001 §3.4`, a bare id unique in the
+                                           corpus, or a doc id alone (header block);
+                                           depth-1 references once, then `--- cut:`
   register                                 the decisions register as markdown
   docs                                     one line per document: id, version, status
   path    <doc|file>                       the document's current path (find_doc order)
@@ -86,6 +92,10 @@ def bullet_requirement(match, doc_id, id_exact):
     being attributed locally.
     """
     lead = match.group(1).strip().strip('`')
+    # `FR-042 (v3.5.0; evidenced by AC-031)` and `ENS-X-001-FR-126 (NFR-001)` are
+    # the id with an annotation, not another kind of bullet: the annotation is
+    # dropped from the id only; `get` re-reads the source line, so nothing is lost
+    lead = re.sub(r'\s*\(.*\)$', '', lead)
     text = match.group(2)
     if REQ_REF_RE.fullmatch(lead):
         return lead, text
@@ -288,44 +298,247 @@ def decision_text(ix, root, did):
     return '', 'unknown'
 
 
-def get(ix, root, doc_key, ref, budget):
-    d = find_doc(ix, doc_key)
-    if not d:
-        sys.exit(f'gsp-spec-index: no document matches {doc_key!r}')
-    out = ''
+def clause_label(d, ref):
+    if DEC_RE.fullmatch(ref):
+        return ref
+    return f'{d["id"]} §{ref}' if re.fullmatch(r'\d+(\.\d+)*', ref) else f'{d["id"]} {ref}'
+
+
+def clause(ix, root, d, ref):
+    """(label, text) for one clause of document `d`: a §x.y section, a
+    requirement row/bullet, or a decision id (`d` may be None for a decision).
+    `text` is empty when the clause is not in the document."""
+    label = clause_label(d, ref)
     if re.fullmatch(r'\d+(\.\d+)*', ref):
-        out = section_text(root, d, ref)
-        label = f'{d["id"]} §{ref}'
-    elif DEC_RE.fullmatch(ref):
-        out, _ = decision_text(ix, root, ref)
-        label = ref
-    else:
-        out = row_text(root, d, ref)
-        label = f'{d["id"]} {ref}'
-    if not out:
-        sys.exit(f'gsp-spec-index: {label} not found in {d["path"]}')
-    body = f'### {label} ({d["path"]})\n{out}'
-    # depth-1: requirement rows and decisions the clause itself names, one line each
-    seen, extra = {ref}, []
+        return label, section_text(root, d, ref)
+    if DEC_RE.fullmatch(ref):
+        return label, decision_text(ix, root, ref)[0]
+    return label, row_text(root, d, ref)
+
+
+def references(ix, root, d, ref, out):
+    """The depth-1 references of a clause, in order of first mention:
+    ('row', rid, text) for a requirement row of the same document the clause
+    names but does not itself contain, ('dec', did, text, state) for a decision
+    id it names. `ref` itself is never a reference."""
+    seen, refs = {ref}, []
     for rid in REQ_REF_RE.findall(out):
         if rid in seen:
             continue
         seen.add(rid)
-        t = row_text(root, d, rid)
+        t = row_text(root, d, rid) if d else ''
         if t and t.strip() not in out:   # a row the clause already contains is not a reference
-            extra.append(t.rstrip()[:300] + '\n')
+            refs.append(('row', rid, t))
     for did in DEC_RE.findall(out):
         if did in seen:
             continue
         seen.add(did)
         t, st = decision_text(ix, root, did)
         if t:
-            extra.append(f'{did} [{st}]\n')
+            refs.append(('dec', did, t, st))
+    return refs
+
+
+def get(ix, root, doc_key, ref, budget):
+    d = find_doc(ix, doc_key)
+    if not d:
+        sys.exit(f'gsp-spec-index: no document matches {doc_key!r}')
+    label, out = clause(ix, root, d, ref)
+    if not out:
+        sys.exit(f'gsp-spec-index: {label} not found in {d["path"]}')
+    body = f'### {label} ({d["path"]})\n{out}'
+    # depth-1: requirement rows and decisions the clause itself names, one line each
+    extra = []
+    for r in references(ix, root, d, ref, out):
+        if r[0] == 'row':
+            extra.append(r[2].rstrip()[:300] + '\n')
+        else:
+            extra.append(f'{r[1]} [{r[3]}]\n')
     if extra:
         body += '\nReferenced (depth 1):\n' + ''.join(extra)
     if len(body.encode()) > budget:
         body = body.encode()[:budget].decode('utf-8', 'ignore') + f'\n[truncated at {budget} bytes - ask for a narrower clause]\n'
     return body
+
+
+# --- reading pack (2026-09-26, step 3 of the spec-access design) -------------
+# One packing step serves two callers. `pack` takes any list of refs an agent
+# (or a recipe) names and returns the clauses within one byte budget, so a
+# recipe can say "fetch these clauses at this budget" instead of reading files
+# by line ranges. `resolve` feeds it the refs a PR body names and keeps the
+# output shape review rounds have been handed since 2026-09-22.
+
+PACK_KINDS = ('requirement', 'decision')
+
+
+def decision_path(ix, did):
+    """Where `decision_text` found the id, in the same order it looks."""
+    for r in ix['records']:
+        if r['id'] == did:
+            return r['path']
+    for row in ix['register']:
+        if row['id'] == did:
+            return 'specs/README.md'
+    for d in ix['docs']:
+        if any(dd['id'] == did for dd in d['decisions']):
+            return d['path']
+    return ''
+
+
+def doc_header(d):
+    """A document's header block: title, version, status, section list with
+    each section's byte size, so the caller can pick a clause that fits."""
+    lines = [f"title: {d['title']}", f"version: {d['version'] or '?'}",
+             f"status: {d['status'] or '?'}", 'sections:']
+    for s in d['sections']:
+        num = f"§{s['num']} " if s['num'] else ''
+        lines.append(f"  {num}{s['title']} ({s['bytes']}B)")
+    return '\n'.join(lines) + '\n'
+
+
+def pack_item(ix, root, d, ref):
+    """One pack item {key, kind, label, path, text} for (document, ref); `ref`
+    None is the document's header block, `d` None a bare decision id. Exits 1
+    naming the miss - a pack never silently lacks an item the caller asked for."""
+    if ref is None:
+        return {'key': ('doc', d['id']), 'kind': 'document', 'label': d['id'],
+                'path': d['path'], 'text': doc_header(d)}
+    label, text = clause(ix, root, d, ref)
+    if not text:
+        where = d['path'] if d else 'any record, register row or document'
+        sys.exit(f'gsp-spec-index: {label} not found in {where}')
+    if DEC_RE.fullmatch(ref):
+        return {'key': ('dec', ref), 'kind': 'decision', 'label': ref,
+                'path': decision_path(ix, ref), 'text': text}
+    if re.fullmatch(r'\d+(\.\d+)*', ref):
+        return {'key': ('sec', d['id'], ref), 'kind': 'section', 'label': label,
+                'path': d['path'], 'text': text}
+    return {'key': ('row', d['id'], ref.upper()), 'kind': 'requirement', 'label': label,
+            'path': d['path'], 'text': text}
+
+
+def render_item(it):
+    return f'### {it["label"]} ({it["path"]})\n{it["text"]}' if it['path'] \
+        else f'### {it["label"]}\n{it["text"]}'
+
+
+def parse_refs(ix, tokens):
+    """Argument tokens -> [(doc, ref)] for `pack_item`. Accepted forms:
+    `ENS-X-001 FR-015` or `ENS-X-001:FR-015` (one token; `§3.4` and `3.4` both
+    name a section), a doc id followed by a §x.y / requirement token as two
+    tokens, a bare decision id, a bare requirement id that exactly one document
+    defines, or a doc id / path alone (its header block). Ambiguity and misses
+    exit 1 with the candidates, so a caller never gets the wrong document."""
+    out, i = [], 0
+    while i < len(tokens):
+        t = tokens[i].strip(); i += 1
+        if not t:
+            continue
+        m = re.fullmatch(r'(\S+?)[\s:]+(§?\s?\S+)', t)
+        if m:
+            doc_key, ref = m.group(1), m.group(2)
+        elif DEC_RE.fullmatch(t):
+            out.append((None, t)); continue
+        elif REQ_REF_RE.fullmatch(t) or re.fullmatch(r'§?\d+(\.\d+)*', t):
+            if t.startswith('§') or t[0].isdigit():
+                sys.exit(f'gsp-spec-index: §{t.lstrip("§ ")} needs a document: write "ENS-X-001 §{t.lstrip("§ ")}"')
+            cands = [d for d in ix['docs'] if any(r['id'].lower() == t.lower() for r in d['requirements'])]
+            if not cands:
+                sys.exit(f'gsp-spec-index: {t} is defined in no document')
+            if len(cands) > 1:
+                sys.exit(f'gsp-spec-index: {t} is ambiguous; name the document:\n' +
+                         '\n'.join(f'  {d["id"]}:{t} ({d["path"]})' for d in cands))
+            out.append((cands[0], t)); continue
+        else:
+            doc_key, ref = t, None
+            nxt = tokens[i].strip() if i < len(tokens) else ''
+            if nxt and (REQ_REF_RE.fullmatch(nxt) or re.fullmatch(r'§?\s?\d+(\.\d+)*', nxt)):
+                ref = nxt; i += 1
+        d = find_doc(ix, doc_key)
+        if not d:
+            sys.exit(f'gsp-spec-index: no document matches {doc_key!r}')
+        if ref is not None:
+            ref = ref.lstrip('§').strip()
+        out.append((d, ref))
+    return out
+
+
+def pack_items(ix, root, wanted, budget, depth=1, kind='any', inline=False):
+    """The packing step `pack` and `resolve` share.
+
+    `wanted` is [(doc, ref)] in the order asked (ref None: the document's
+    header block; doc None: a decision id). A ref asked twice is packed once.
+
+    inline=False (`pack`): each item is rendered once; with depth 1 the
+    requirement rows and decisions the asked clauses name are appended after
+    them in first-seen order, never repeating an item already in the pack, and
+    `kind` (any|requirement|decision) filters those references only. The byte
+    budget bounds the rendered items together; at the first item that does not
+    fit, packing stops and every remaining item is reported as omitted.
+
+    inline=True (`resolve`, unchanged since 2026-09-22): each item is `get`'s
+    text - depth-1 references one line each inside the clause, an oversize
+    clause truncated - an item that does not fit is skipped and the next one
+    tried, and a ref `get` cannot resolve is dropped.
+
+    Returns (kept, used_bytes, omitted_labels); kept is [(label, text)]."""
+    kept, used, omitted, seen = [], 0, [], set()
+    if inline:
+        for d, ref in wanted:
+            if (d['id'], ref) in seen:
+                continue
+            seen.add((d['id'], ref))
+            try:
+                t = get(ix, root, d['id'], ref, budget)
+            except SystemExit:
+                continue
+            if used + len(t.encode()) > budget:
+                omitted.append(clause_label(d, ref))
+                continue
+            kept.append((clause_label(d, ref), t))
+            used += len(t.encode())
+        return kept, used, omitted
+    items, extra = [], []
+    for d, ref in wanted:
+        it = pack_item(ix, root, d, ref)
+        if it['key'] in seen:
+            continue
+        seen.add(it['key']); items.append(it)
+        if depth < 1 or ref is None:
+            continue
+        for r in references(ix, root, d, ref, it['text']):
+            if r[0] == 'row':
+                extra.append({'key': ('row', d['id'], r[1].upper()), 'kind': 'requirement',
+                              'label': f'{d["id"]} {r[1]}', 'path': d['path'], 'text': r[2]})
+            else:
+                extra.append({'key': ('dec', r[1]), 'kind': 'decision', 'label': r[1],
+                              'path': decision_path(ix, r[1]), 'text': r[2]})
+    for it in extra:
+        if it['key'] in seen or (kind != 'any' and it['kind'] != kind):
+            continue
+        seen.add(it['key']); items.append(it)
+    cut = False
+    for it in items:
+        t = render_item(it)
+        n = len(t.encode()) + (1 if kept else 0)   # a blank line separates items
+        if cut or used + n > budget:
+            cut = True
+            omitted.append(it['label'])
+            continue
+        kept.append((it['label'], t))
+        used += n
+    return kept, used, omitted
+
+
+def pack(ix, root, tokens, budget, depth, kind):
+    """The reading pack: header line, the items separated by a blank line, and
+    a final `--- cut:` line when the budget left any out."""
+    kept, used, omitted = pack_items(ix, root, parse_refs(ix, tokens), budget, depth, kind)
+    body = '\n'.join(t for _, t in kept)
+    if omitted:
+        body += f'--- cut: {len(omitted)} item(s) omitted for budget: {", ".join(omitted)}\n'
+    # <bytes> is the size of everything after the header line, cut line included
+    return f'# reading pack · corpus {ix["corpus_sha"]} · {len(kept)} items · {len(body.encode())} bytes\n' + body
 
 
 def resolve(ix, root, body, budget):
@@ -353,21 +566,8 @@ def resolve(ix, root, body, budget):
             if any(r['id'] == m.group(3) for r in current['requirements']):
                 wanted.append((current, m.group(3)))
     decisions = list(dict.fromkeys(DEC_RE.findall(body)))
-    out, used, skipped = [], 0, []
-    seen = set()
-    for d, ref in wanted:
-        if (d['id'], ref) in seen:
-            continue
-        seen.add((d['id'], ref))
-        try:
-            t = get(ix, root, d['id'], ref, budget)
-        except SystemExit:
-            continue
-        if used + len(t.encode()) > budget:
-            skipped.append(f'{d["id"]} {ref if re.fullmatch(r"[A-Z].*", ref) else "§" + ref}')
-            continue
-        out.append(t)
-        used += len(t.encode())
+    kept, used, skipped = pack_items(ix, root, wanted, budget, inline=True)
+    out = [t for _, t in kept]
     dec_lines = []
     for did in decisions:
         t, st = decision_text(ix, root, did)
@@ -793,6 +993,10 @@ def main():
     g = sub.add_parser('get'); g.add_argument('doc'); g.add_argument('ref'); g.add_argument('--budget', type=int, default=5000)
     dc = sub.add_parser('decision'); dc.add_argument('id')
     rs = sub.add_parser('resolve'); rs.add_argument('body_file'); rs.add_argument('--budget', type=int, default=6000)
+    pk = sub.add_parser('pack'); pk.add_argument('refs', nargs='+')
+    pk.add_argument('--budget', type=int, default=12000)
+    pk.add_argument('--depth', type=int, choices=(0, 1), default=1)
+    pk.add_argument('--kind', choices=('any',) + PACK_KINDS, default='any')
     dr = sub.add_parser('draft-records'); dr.add_argument('--doc', required=True); dr.add_argument('--out', required=True)
     dh = sub.add_parser('draft-changes'); dh.add_argument('--doc', required=True); dh.add_argument('--out', required=True)
     ph = sub.add_parser('path'); ph.add_argument('doc')
@@ -840,6 +1044,8 @@ def main():
         sys.stdout.write(t)
     elif a.cmd == 'resolve':
         sys.stdout.write(resolve(ix, root, read(Path(a.body_file)), a.budget))
+    elif a.cmd == 'pack':
+        sys.stdout.write(pack(ix, root, a.refs, a.budget, a.depth, a.kind))
     elif a.cmd == 'draft-records':
         draft_records(ix, root, a.doc, a.out)
     elif a.cmd == 'draft-changes':

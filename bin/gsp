@@ -2319,7 +2319,13 @@ state)
 
 reading)
   # What a review round is handed from the corpus, before any model runs.
-  [[ $# -ge 1 ]] || die "usage: gsp reading <pr>   (local, free)"
+  # `pack` is the same bounded shape for any refs an agent or recipe names
+  # (2026-09-26): no PR needed, no file read by line range.
+  if [[ ${1:-} == pack ]]; then
+    shift; [[ $# -ge 1 ]] || die "usage: gsp reading pack <ref>... [--budget N] [--depth 0|1] [--kind any|requirement|decision]   (local, free)"
+    spec_index pack "$@"; exit
+  fi
+  [[ $# -ge 1 ]] || die "usage: gsp reading <pr> | gsp reading pack <ref>...   (local, free)"
   bf=$(pr_body_file "$1"); [[ -s $bf ]] || die "cannot read the body of PR #$1"
   reading_for_body "$bf" || echo "nothing resolvable in the body of #$1 - the recipe default applies"
   ;;
@@ -3633,6 +3639,9 @@ rather than fighting the shell over quotes.
   gsp state    check [dir]      exit 1 if a committed state file lost its header
                                 or differs from a fresh render (local, free)
   gsp reading  <pr>             what a review round is handed from the index (local, free)
+  gsp reading pack <ref>...     a bounded reading pack for any ids - "ENS-X-001 FR-015",
+                                ENS-X-001:§3.4, OD-…, a unique bare id, a doc id alone
+                                (header block) [--budget N] [--depth 0|1] (local, free)
   gsp verify   <spec> [sections]  the spec's factual claims vs the code (cloud)
   gsp route    <spec|none> "<unit>"   which entry point (local, free)
   gsp intake   <text|@file|->   break a narrative into asks/decisions/facts/gaps
