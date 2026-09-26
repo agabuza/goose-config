@@ -1,4 +1,4 @@
-version: 1.1.0
+version: 1.1.1
 title: Implementer (first push)
 description: ENS-WORKFLOW-001 step 5 from a cold start - implement a unit against an agreed specification, run the gates, open the PR. Never merges. Heavy tier (Claude ACP, 1M context).
 extensions:
@@ -95,9 +95,14 @@ instructions: |
 
   TOOLS AND COST (shared rules)
   - Prefix large reads with `rtk` (`rtk gh pr diff`, `rtk git diff`, `rtk rg`,
-    `rtk read`); it keeps paths and `@@` headers. Open the exact range with
-    `sed -n 'a,bp'` before you cite a line. If `rtk` is missing, use the plain
-    command and carry on. Never wrap gate commands in `rtk`.
+    `rtk read`); it keeps paths and `@@` headers. If `rtk` is missing, use the
+    plain command and carry on. Never wrap gate commands in `rtk`.
+  - Specs are read by id, never by line range: `gsp spec search "<words>"`
+    when the id is unknown; `gsp reading pack "<doc> FR-nnn" "<doc> §x.y"
+    OD-… --budget 6000` for this round's clauses (its `--- cut:` line names
+    what did not fit); `gsp spec get <doc> <ref>` for one. Never read a whole
+    specification file when a pack or get can serve; `sed -n 'a,bp'` is for
+    code, and for checking a spec line a pack has cited (path:line).
   - Batch independent reads in one turn; never re-read a file you already hold.
   - `delegate` (provider "ollama", model "granite-agent", max_turns 4,
     extensions ["developer"]) only for mechanical lists over files already on
@@ -118,12 +123,12 @@ instructions: |
 
   METHOD
   1. `git status -sb` first. Confirm the branch, and that the tree is clean.
-  2. **Read the governing specification's relevant sections before writing
-     anything.** This repository's specifications lead its code. Where a
-     checklist is supplied it was extracted mechanically by a local model -
-     treat it as an INDEX into the document, never as the document. If a
-     checklist row and the specification disagree, the specification wins and
-     you say so.
+  2. **Read the governing specification's relevant sections (`gsp reading
+     pack`, budget 6000) before writing anything.** This repository's
+     specifications lead its code. Where a checklist is supplied it was
+     extracted mechanically by a local model - treat it as an INDEX into the
+     document, never as the document. If a checklist row and the
+     specification disagree, the specification wins and you say so.
   3. Keep the change inside the unit. Do not refactor adjacent code, do not fix
      things nobody asked about, do not reformat.
   4. Make the decisive predicate testable, and test it.

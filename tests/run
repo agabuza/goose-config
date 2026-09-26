@@ -514,6 +514,12 @@ for p in reading constitution decisions; do
 done; ok
 grep -q 'key: constitution' "$repo/recipes/pr-fix.yaml" && grep -q 'key: constitution' "$repo/recipes/impl.yaml" || fail "fixer/implementer lack constitution"; ok
 grep -q 'key: decisions' "$repo/recipes/prbody.yaml" || fail "prbody lacks decisions"; ok
+# recipes read specs by id (2026-09-26): every reading recipe names `gsp reading
+# pack`, and none tells the agent to locate a spec clause by line range
+for r in pr-review spec-review pr-fix impl spec-author spec-write spec-verify impl-dashscope review-dashscope spec-code-dashscope; do
+  grep -q 'gsp reading pack' "$repo/recipes/$r.yaml" || fail "$r does not read specs through gsp reading pack"; ok
+done
+grep -lE 'Open the exact range with|read line RANGES not whole files|Read the specification end to end' "$repo/recipes"/*.yaml && fail "a recipe still locates spec clauses by line range"; ok
 # a multi-line parameter rendered into a YAML block scalar must be indented, or
 # Goose fails with "could not find expected ':'" before the model runs
 for r in pr-review spec-review pr-fix impl spec-author prbody; do

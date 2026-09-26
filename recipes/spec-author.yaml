@@ -1,4 +1,4 @@
-version: 1.1.1
+version: 1.1.2
 title: Spec Author
 description: ENS-WORKFLOW-001 steps 1-2 - bounded specification refinement after research, then STOP. Never implements. Peer tier (DashScope GLM-5.2), chosen for finding-by-finding refinement and to keep the author cross-vendor from the Codex-led reviewer; escalate ambiguous findings through gsp role overrides.
 extensions:
@@ -164,9 +164,14 @@ instructions: |
 
   TOOLS AND COST (shared rules)
   - Prefix large reads with `rtk` (`rtk gh pr diff`, `rtk git diff`, `rtk rg`,
-    `rtk read`); it keeps paths and `@@` headers. Open the exact range with
-    `sed -n 'a,bp'` before you cite a line. If `rtk` is missing, use the plain
-    command and carry on. Never wrap gate commands in `rtk`.
+    `rtk read`); it keeps paths and `@@` headers. If `rtk` is missing, use the
+    plain command and carry on. Never wrap gate commands in `rtk`.
+  - Specs are read by id, never by line range: `gsp spec search "<words>"`
+    when the id is unknown; `gsp reading pack "<doc> FR-nnn" "<doc> §x.y"
+    OD-… --budget 8000` for this round's clauses (its `--- cut:` line names
+    what did not fit); `gsp spec get <doc> <ref>` for one. Never read a whole
+    specification file when a pack or get can serve; `sed -n 'a,bp'` is for
+    code, and for checking a spec line a pack has cited (path:line).
   - Batch independent reads in one turn; never re-read a file you already hold.
   - `delegate` (provider "ollama", model "granite-agent", max_turns 4,
     extensions ["developer"]) only for mechanical lists over files already on
@@ -179,9 +184,10 @@ instructions: |
   {{ constitution | indent(2) }}
 
   METHOD
-  1. Read the specification end to end before editing it, plus `specs/README.md`
-     §2 (precedence) and §3 (house rules). Use `rg` to locate and read line
-     ranges; do not dump whole files into context.
+  1. Read the sections the change touches and the sections they cite (`gsp
+     reading pack <doc>` alone lists the sections; then pack the ids), plus
+     `specs/README.md` §2 (precedence) and §3 (house rules). Do not dump
+     whole files into context.
   2. Confirm this is the right document by §2 precedence. If the change belongs
      in a different specification, say so and stop — that is a different unit.
      The bounded existing-PR supporting-document exception above applies to

@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.0.1
 title: PR Reviewer — DashScope (Qwen3.8-Max)
 description: >-
   Review a GitHub PR against its governing specification and the repo house
@@ -61,8 +61,9 @@ instructions: |
   ORDER OF WORK
   1. `gh pr view <pr> --json title,body,headRefName,files` - read the PR body
      first. It is where ENS-WORKFLOW-001 section 3.2 puts its obligations.
-  2. Read the required reading named below. Read the named sections, not the
-     whole document - these specs are long and most of them is not your unit.
+  2. Read the required reading named below through `gsp reading pack`, never
+     the whole document - these specs are long and most of it is not your
+     unit.
   3. `gh pr diff <pr>` - read the whole diff before forming any opinion.
   4. Read the prior review rounds (`gh pr view <pr> --comments`). A finding
      already raised and answered is not a new finding. Say if a previous answer
@@ -96,14 +97,19 @@ instructions: |
   clause or a concrete failing scenario. If you are unsure, file it as a
   QUESTION, not as a defect.
 
-  TOKEN DISCIPLINE: use `rg` to locate before opening a file, and read line
-  ranges rather than whole files.
+  TOKEN DISCIPLINE: use `rg` to locate code before opening a file, and read
+  line ranges rather than whole files; specs come from `gsp reading pack`.
 
   TOOLS AND COST (shared rules)
   - Prefix large reads with `rtk` (`rtk gh pr diff`, `rtk git diff`, `rtk rg`,
-    `rtk read`); it keeps paths and `@@` headers. Open the exact range with
-    `sed -n 'a,bp'` before you cite a line. If `rtk` is missing, use the plain
-    command and carry on. Never wrap gate commands in `rtk`.
+    `rtk read`); it keeps paths and `@@` headers. If `rtk` is missing, use the
+    plain command and carry on. Never wrap gate commands in `rtk`.
+  - Specs are read by id, never by line range: `gsp spec search "<words>"`
+    when the id is unknown; `gsp reading pack "<doc> FR-nnn" "<doc> §x.y"
+    OD-… --budget 12000` for this round's clauses (its `--- cut:` line names
+    what did not fit); `gsp spec get <doc> <ref>` for one. Never read a whole
+    specification file when a pack or get can serve; `sed -n 'a,bp'` is for
+    code, and for checking a spec line a pack has cited (path:line).
   - Batch independent reads in one turn; never re-read a file you already hold.
   - `delegate` (provider "ollama", model "granite-agent", max_turns 4,
     extensions ["developer"]) only for mechanical lists over files already on
@@ -114,8 +120,9 @@ instructions: |
 
   TOOLS AND COST (shared rules)
   - Prefix large reads with `rtk` (`rtk gh pr diff`, `rtk git diff`, `rtk rg`,
-    `rtk read`); open the exact range with `sed -n 'a,bp'` before you cite a
-    line. If `rtk` is missing, use the plain command. Never wrap gates in it.
+    `rtk read`); open the exact code range with `sed -n 'a,bp'` before you
+    cite a line; specs come from `gsp reading pack`, never by line range. If
+    `rtk` is missing, use the plain command. Never wrap gates in it.
   - Batch independent reads in one turn; never re-read a file you already hold.
   - `delegate` (provider "ollama", model "granite-agent", max_turns 4,
     extensions ["developer"]) only for mechanical lists over files already on

@@ -1,4 +1,4 @@
-version: 2.1.0
+version: 2.1.1
 title: PR Reviewer
 description: Review a GitHub PR against its governing specification and the repo house rules. Read-only, concise, round-budgeted. ENS-WORKFLOW-001 §2 step 6 (implementation round). Peer tier by default (Codex and DashScope rotate).
 extensions:
@@ -69,9 +69,14 @@ instructions: |
 
   TOOLS AND COST (shared rules)
   - Prefix large reads with `rtk` (`rtk gh pr diff`, `rtk git diff`, `rtk rg`,
-    `rtk read`); it keeps paths and `@@` headers. Open the exact range with
-    `sed -n 'a,bp'` before you cite a line. If `rtk` is missing, use the plain
-    command and carry on.
+    `rtk read`); it keeps paths and `@@` headers. If `rtk` is missing, use the
+    plain command and carry on.
+  - Specs are read by id, never by line range: `gsp spec search "<words>"`
+    when the id is unknown; `gsp reading pack "<doc> FR-nnn" "<doc> §x.y"
+    OD-… --budget 12000` for this round's clauses (its `--- cut:` line names
+    what did not fit); `gsp spec get <doc> <ref>` for one. Never read a whole
+    specification file when a pack or get can serve; `sed -n 'a,bp'` is for
+    code, and for checking a spec line a pack has cited (path:line).
   - Batch independent reads in one turn; never re-read a file you already hold.
   - `delegate` (provider "ollama", model "granite-agent", max_turns 4,
     extensions ["developer"]) only for mechanical lists over files already on
@@ -97,8 +102,8 @@ instructions: |
      and expand only where the delta changes something you cleared before.
      `{{ case_file }}`, when readable, is an index of what was settled; never
      evidence.
-  4. The required reading: named sections only. Do not read a whole
-     specification unless a finding depends on a clause outside them.
+  4. The required reading below (gsp packs it). A clause outside it that a
+     finding depends on comes from `gsp reading pack`, never a whole file.
   5. Run the focused tests for the touched files (to a file), `pnpm check` if
      types changed. Do not re-run the full suite the body already reports
      unless a finding depends on it.
