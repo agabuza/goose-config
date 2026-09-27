@@ -1,4 +1,4 @@
-version: 2.1.1
+version: 2.1.2
 title: PR Reviewer
 description: Review a GitHub PR against its governing specification and the repo house rules. Read-only, concise, round-budgeted. ENS-WORKFLOW-001 §2 step 6 (implementation round). Peer tier by default (Codex and DashScope rotate).
 extensions:
@@ -174,9 +174,12 @@ prompt: |
 
   DECISIONS THE PR NAMES (state from the spec index; "unknown" = unregistered):
   {{ decisions | indent(2) }}
-  A finding that questions a decision recorded as accepted, closed or resolved
-  is OWNER by definition, never BLOCKER or MAJOR: cite the id, keep the default,
-  move on. An "unknown" id is one RECORD line, not a finding of its own.
+  A finding that questions a decision recorded as accepted, closed or resolved,
+  or a proposed decision a delegate made on the owner's behalf, is OWNER by
+  definition, never BLOCKER or MAJOR: cite the id, keep the default, move on.
+  A proposed delegated decision that contradicts an accepted record or a
+  requirement row stays gradable (ENS-WORKFLOW-001 FR-018). An "unknown"
+  id is one RECORD line, not a finding of its own.
 
   HOUSE RULES (the constitution; gsp fills this from the corpus):
   {{ constitution | indent(2) }}

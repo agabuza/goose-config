@@ -1,4 +1,4 @@
-version: 1.1.0
+version: 1.1.1
 title: PR Body Composer
 description: Draft the ENS-WORKFLOW-001 section 3.2 block of a PR body from supplied facts, inventing nothing. Local tier (granite-agent, free, tool-free).
 settings:
@@ -101,7 +101,8 @@ prompt: |
   {{ gates | indent(2) }}
   ---END GATES---
 
-  Decisions relied on, accepted or superseded (ids only): {{ decisions | indent(2) }}
+  Decisions relied on (ids, each with its status: accepted, superseded, or
+  proposed awaiting owner acceptance): {{ decisions | indent(2) }}
 
   Could not be verified locally:
   ---BEGIN OUTSTANDING---

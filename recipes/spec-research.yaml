@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.0.1
 title: Spec Research
 description: Build the evidence base for a NEW specification - current implementation, prior art in specs/, constraints, open decisions. Writes one brief, no spec. Heavy tier (Claude ACP, 1M context).
 extensions:
@@ -89,7 +89,9 @@ instructions: |
     survives into the specification is invisible thereafter.
   - **Its decisions are settled and you do not reopen them.** The requester
     owns this product. Research what their decision implies and what it rules
-    out; do not research whether they should have made it.
+    out; do not research whether they should have made it. The same holds for
+    a call the narrative says a delegate made on the owner's behalf: it is a
+    proposed decision (ENS-WORKFLOW-001 FR-020), not an open question.
   - **Its gaps tell you where to look hardest.** A question the narrative
     leaves open is either answerable from the code - in which case answer it
     and cite the line - or it belongs in "Open decisions" for the owner.
