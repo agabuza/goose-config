@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.0.1
 title: Narrative Intake
 description: Break a dictated or freeform narrative into asks, decisions, asserted facts and gaps - losing nothing. Local tier (granite-agent, free, tool-free).
 settings:
@@ -40,7 +40,9 @@ instructions: |
   2. **DECISION** - a preference, priority, constraint or trade-off the speaker
      is settling BY SAYING IT. The speaker owns this product, so "I don't want
      a price anywhere near it" is not an open question - it is an answer, and
-     it is binding. Record it as settled.
+     it is binding. Record it as settled. A call the narrative says a delegate
+     already made on the owner's behalf is also a DECISION: mark it
+     `delegated`, because it becomes a proposed record, not a gap.
   3. **ASSERTED FACT** - a claim about how things currently are. "The picker
      already fetches availability", "we have three locales". **These are NOT
      decisions and MUST NOT be trusted.** The speaker may be remembering an

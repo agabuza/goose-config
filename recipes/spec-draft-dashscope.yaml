@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.0.1
 title: Spec Drafter — DashScope (Flash + Kimi)
 description: >-
   Author a NEW specification from a research brief, leveraging DashScope economy
@@ -137,7 +137,15 @@ instructions: |
   - **The brief is evidence.** It says what is true. Where it and the narrative
     disagree about a fact, the brief wins.
   - **The narrative is intent, and its decisions bind.** A preference they
-    stated is an ANSWER, not an open question.
+    stated is an ANSWER, not an open question: a §2.6 record, `status:
+    accepted`, `decided_by: owner`.
+  - **A call a delegate made on the owner's behalf is a decision too.** When
+    the narrative says an agent or person took a recommended call under the
+    owner's standing instruction, record it as a §2.6 record with
+    `status: proposed` and a `decided_by` naming the delegate and the
+    delegation (ENS-WORKFLOW-001 FR-020). Never list it in §0.4 as open.
+    §0.4 keeps two lists: decisions awaiting the owner's acceptance, and what
+    only the owner can supply (a fact, an account, a sign-off).
   - **Every ask must be traceable in the finished document.** An ask that
     silently vanished is the failure this step exists to prevent.
   - **A gap the narrative left open stays open.** Write it into §0.4.
