@@ -127,6 +127,64 @@ GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
 tail -1 "$c/fallback.log" | grep -q 'skip-cooldown' \
   || fail "FR-003 fallback.log: $(tail -1 "$c/fallback.log")"; ok
 
+# --- FR-002: a successful call resets the consecutive-failure count ---
+# quota failure -> successful recovery -> quota failure must cooldown at
+# the FIRST rung (15m), not escalate as if the failures were consecutive.
+c="$H/c-fr002c"; mkdir -p "$c"
+echo 0 > "$c/goose.state"
+cat > "$H/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+n=$(( $(cat "$GOOSE_SHIM_STATE") + 1 ))
+printf '%s' "$n" > "$GOOSE_SHIM_STATE"
+if [[ $n -eq 2 ]]; then
+  echo "goose is ready"
+  exit 0
+fi
+echo "Ran into this error: 429 Too Many Requests"
+exit 1
+EOF
+chmod +x "$H/bin/goose"
+cat > "$H/s-fr002c.sh" <<'EOF'
+GSP_NO_FALLBACK=1 goose_run faker --provider resetprov --model resetmodel \
+  || true
+# The cooldown window elapses (or the owner runs `gsp probe clear`)
+# before the retry; age "until" into the past without touching
+# "consecutive", so only the reset-on-success behaviour is under test.
+python3 - "$CACHE/providers.json" <<'PYEOF'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+d["resetprov/resetmodel"]["until"] = "2000-01-01T00:00:00+00:00"
+json.dump(d, open(p, "w", encoding="utf-8"))
+PYEOF
+GSP_NO_FALLBACK=1 goose_run faker --provider resetprov --model resetmodel
+GSP_NO_FALLBACK=1 goose_run faker --provider resetprov --model resetmodel \
+  || true
+EOF
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" GSP_WAIT_MAX=0 \
+  GOOSE_RECIPE_PATH="$H/recipes" GOOSE_SHIM_CALLS="$c/goose.calls" \
+  GOOSE_SHIM_STATE="$c/goose.state" \
+  hard "$H/s-fr002c.sh" >/dev/null 2>&1 || fail "FR-002 goose_run sequence"
+python3 - "$c/providers.json" <<'PY' || fail "FR-002 success did not reset"
+import json, sys
+d = json.load(open(sys.argv[1], encoding='utf-8'))
+e = d['resetprov/resetmodel']
+assert e['consecutive'] == 1, e
+from datetime import datetime
+delta = datetime.fromisoformat(e['until']).timestamp() \
+    - datetime.fromisoformat(e['recorded']).timestamp()
+assert 895 <= delta <= 905, delta
+PY
+ok
+# restore the shim to its default, stateless form for later cases
+cat > "$H/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+exit "${GOOSE_SHIM_EXIT:-0}"
+EOF
+chmod +x "$H/bin/goose"
+
 # --- FR-004: gsp probe shows the circuit, and clears it ---------------
 c="$H/c-fr004"; mkdir -p "$c"
 python3 "$CIRC" --file "$c/providers.json" record \
@@ -139,13 +197,13 @@ EOF
 chmod +x "$H/bin/gh"
 probe_out=$(GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
   GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
-  "$repo/bin/gsp" probe 2>/dev/null) || fail "FR-004 gsp probe failed"
+  bash "$repo/bin/gsp" probe 2>/dev/null) || fail "FR-004 gsp probe failed"
 grep -q 'cooldown until' <<<"$probe_out" \
   || fail "FR-004 probe showed no circuit state: $probe_out"; ok
 grep -E '^dashscope +qwen3.8-max .*cooldown until' <<<"$probe_out" \
   >/dev/null || fail "FR-004 cooldown is not on the seeded rung"; ok
 GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
-  GSP_REPO=fixture/repo "$repo/bin/gsp" probe clear --all >/dev/null \
+  GSP_REPO=fixture/repo bash "$repo/bin/gsp" probe clear --all >/dev/null \
   || fail "FR-004 probe clear failed"
 python3 - "$c/providers.json" <<'PY' || fail "FR-004 clear --all"
 import json, os, sys
@@ -310,12 +368,46 @@ EOF
 chmod +x "$H/bin/gh"
 st_out=$(GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
   GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
-  "$repo/bin/gsp" status 2>/dev/null) || fail "FR-012 gsp status failed"
+  bash "$repo/bin/gsp" status 2>/dev/null) || fail "FR-012 gsp status failed"
 grep -q 'outbox: 2 item(s) held' <<<"$st_out" \
   || fail "FR-012 no outbox count: $st_out"; ok
 grep -q 'oldest 3h' <<<"$st_out" || fail "FR-012 no age: $st_out"; ok
+# this fixture's `gh` cannot answer a PR's state, so the flush FR-011
+# triggers (status is not exempt - see below) leaves both items queued
+# rather than posting blind; the count above is still the pre-flush one.
 [[ -e "$c/outbox/pr7-round1.md" ]] \
-  || fail "FR-012 gsp status must not flush the outbox"; ok
+  || fail "FR-012 an unreadable PR state must not drop the queued item"; ok
+
+# --- FR-011 (dispatcher): gsp status is not exempt from the startup ---
+# flush; only `ready` is (FR-013 covers that exemption separately).
+c="$H/c-fr011b"; mkdir -p "$c/outbox"
+printf '## Verdict\nISSUES: 1\n' > "$c/outbox/pr7-round1.md"
+cat > "$H/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == api ]]; then echo 5000; exit 0; fi
+if [[ $1 == pr && $2 == view ]]; then echo OPEN; exit 0; fi
+exit 0
+EOF
+chmod +x "$H/bin/gh"
+cat > "$H/bin/io-status" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  post) printf 'posted %s %s\n' "$3" "$4" >> "${IO_POSTED:-/dev/null}"
+        exit 0 ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$H/bin/io-status"
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
+  GSP_IO="$H/bin/io-status" IO_POSTED="$c/io.posted" \
+  bash "$repo/bin/gsp" status >/dev/null 2>&1 \
+  || fail "FR-011 gsp status dispatcher failed"
+[[ -e "$c/outbox/pr7-round1.md" ]] \
+  && fail "FR-011 gsp status left an OPEN PR's round queued"; ok
+grep -qx 'posted 7 1' "$c/io.posted" 2>/dev/null \
+  || fail "FR-011 gsp status did not replay the queued round: \
+$(cat "$c/io.posted" 2>&1)"; ok
 
 # --- FR-013: gsp ready refuses while a round is queued ----------------
 c="$H/c-fr013"; mkdir -p "$c/outbox"
@@ -324,7 +416,7 @@ rc=0
 GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
   GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
   GOOSE_SHIM_CALLS="$c/goose.calls" \
-  "$repo/bin/gsp" ready 7 >/dev/null 2>&1 || rc=$?
+  bash "$repo/bin/gsp" ready 7 >/dev/null 2>&1 || rc=$?
 [[ $rc -ne 0 ]] || fail "FR-013 gsp ready returned 0 with a queued round"; ok
 [[ -e "$c/goose.calls" ]] && fail "FR-013 gsp ready made a model call"; ok
 [[ -e "$c/outbox/pr7-round1.md" ]] \
@@ -387,7 +479,7 @@ sl() {   # sl <cache> <args...> -> run gsp specloop in the fixture
     GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
     GSP_IO="$H/bin/io" GSP_WORKTREES="$FX" GSP_SPECLOOP_MAX=1 \
     GOOSE_SHIM_CALLS="$cache/goose.calls" GH_COMMENTS="$cache/gh.comments" \
-    "$repo/bin/gsp" specloop "$@"
+    bash "$repo/bin/gsp" specloop "$@"
 }
 
 # FR-014: a READY verdict writes the ack, naming the head it saw
@@ -444,7 +536,7 @@ run_gates_fixture() {   # run_gates_fixture <cache> <log> <label>
   GSP_CACHE="$1" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
     GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
     GSP_GATES_LOG="$2" GOOSE_SHIM_CALLS="$1/goose.calls" \
-    "$repo/bin/gsp" gates "$H/main" "$3"
+    bash "$repo/bin/gsp" gates "$H/main" "$3"
 }
 c="$H/c-fr018"; mkdir -p "$c"
 gate_log "$H/gates-same.log" "src/a.test.ts > keeps failing"
@@ -481,7 +573,7 @@ c="$H/c-fr020"; mkdir -p "$c"
   printf '%s\t1\tgate\ttest (x)\tbaseline\tsame as base\n' \
     "$(date -Iseconds)"; } > "$c/incidents.log"
 inc=$(GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_REPO=fixture/repo \
-  "$repo/bin/gsp" incidents summary 2>/dev/null) \
+  bash "$repo/bin/gsp" incidents summary 2>/dev/null) \
   || fail "FR-020 incidents summary failed"
 offenders=${inc#*worst offenders}
 grep -q 'baseline' <<<"$offenders" \
@@ -489,7 +581,7 @@ grep -q 'baseline' <<<"$offenders" \
 grep -q 'fail' <<<"$offenders" \
   || fail "FR-020 fail rows disappeared from worst offenders"; ok
 dig=$(GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_REPO=fixture/repo \
-  "$repo/bin/gsp" incidents digest 2>/dev/null) \
+  bash "$repo/bin/gsp" incidents digest 2>/dev/null) \
   || fail "FR-020 incidents digest failed"
 grep -q 'baseline' <<<"$dig" && fail "FR-020 digest grouped a baseline row"; ok
 
@@ -565,6 +657,16 @@ rc=0; sync_check "$H/sync-same" >/dev/null 2>&1 || rc=$?
 mk_sync_fixture "$H/sync-semver" 1.10.0 1.9.0
 rc=0; sync_check "$H/sync-semver" >/dev/null 2>&1 || rc=$?
 [[ $rc -ne 0 ]] || fail "FR-024 1.10.0 vs 1.9.0 compared as strings"; ok
+# a pre-release never outranks the release it precedes
+mk_sync_fixture "$H/sync-prerelease" 1.0.0-alpha 1.0.0
+rc=0; sync_check "$H/sync-prerelease" >/dev/null 2>&1 || rc=$?
+[[ $rc -eq 0 ]] \
+  || fail "FR-024 repo 1.0.0-alpha vs installed 1.0.0 exited $rc"; ok
+# ...but the release does outrank its own pre-release
+mk_sync_fixture "$H/sync-release" 1.0.0 1.0.0-alpha
+rc=0; sync_check "$H/sync-release" >/dev/null 2>&1 || rc=$?
+[[ $rc -ne 0 ]] \
+  || fail "FR-024 repo 1.0.0 vs installed 1.0.0-alpha exited 0"; ok
 
 # --- FR-025: the install direction, repo -> ~/.config/goose -----------
 d="$H/sync-install"

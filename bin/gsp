@@ -647,6 +647,13 @@ circuit_cooling() {   # circuit_cooling <provider> <model>
   circuit check --provider "$1" --model "${2:-}" 2>/dev/null
 }
 
+# FR-002: a successful call proves the rung is healthy again, so its
+# persisted consecutive-failure count must not survive to escalate the
+# next, unrelated failure straight to a later cooldown rung.
+circuit_reset() {   # circuit_reset <provider> <model>
+  circuit clear --provider "$1" --model "${2:-}" >/dev/null 2>&1 || true
+}
+
 # ============================================================================
 # Per-role budgets (ENS-GSP-HARD-001 FR-005, FR-007, FR-008, FR-010)
 #
@@ -1013,6 +1020,7 @@ goose_run() {
         "$(grep -a -m1 -A2 'Ran into this error' "$raw" | tr '\n' ' ')"
       case "$cls" in
         ok)
+          circuit_reset "${prov:-$r0_p}" "${mdl:-$r0_m}"
           return 0 ;;
         transient)
           if (( attempt <= tries )); then
@@ -1861,9 +1869,11 @@ cmd=${1:-}; shift || true
 # FR-011. The exempt set is the one the retrospective trap already uses -
 # the commands that only read local logs - plus `ready`, which FR-013
 # requires to REFUSE while an item is queued rather than quietly clear it
-# and then judge the PR against the round it just posted.
+# and then judge the PR against the round it just posted. `status` reaches
+# GitHub (gh pr list) like any other command here, so it is NOT exempt:
+# FR-011 covers every GitHub-reaching command except `ready`.
 case "$cmd" in
-  ""|-h|--help|help|ready|retro|probe|usage|status|fallbacks|incidents|outbox)
+  ""|-h|--help|help|ready|retro|probe|usage|fallbacks|incidents|outbox)
     ;;
   *) outbox_startup_flush || true ;;
 esac

@@ -41,18 +41,34 @@ def version_of(path: str) -> str:
 
 
 def parse_version(raw: str) -> tuple:
-    """A sortable key. Numeric runs compare as numbers so 1.10.0 beats
-    1.9.0; anything else compares as text, and a missing version sorts
-    below every stated one rather than being treated as 0.0.0."""
+    """A SemVer-precedence sortable key. Numeric core runs compare as
+    numbers so 1.10.0 beats 1.9.0; a release always outranks a
+    pre-release with the same core (1.0.0 > 1.0.0-alpha); pre-release
+    identifiers compare per SemVer 2.0 §11 (numeric fields compare
+    numerically and rank below alphanumeric ones, and a longer
+    identifier list outranks a shorter one whose prefix matches). A
+    missing version sorts below every stated one rather than being
+    treated as 0.0.0."""
     if not raw:
         return ()
-    parts: list = []
-    for chunk in re.split(r"[.+-]", raw):
-        if chunk.isdigit():
-            parts.append((1, int(chunk), ""))
-        elif chunk:
-            parts.append((0, 0, chunk))
-    return tuple(parts)
+    core, _, pre = raw.split("+", 1)[0].partition("-")
+
+    def core_key(text: str) -> tuple:
+        parts: list = []
+        for chunk in text.split("."):
+            if chunk.isdigit():
+                parts.append((1, int(chunk), ""))
+            elif chunk:
+                parts.append((0, 0, chunk))
+        return tuple(parts)
+
+    def pre_id_key(ident: str) -> tuple:
+        # Numeric identifiers always rank below alphanumeric ones.
+        return (0, int(ident), "") if ident.isdigit() else (1, 0, ident)
+
+    pre_ids = pre.split(".") if pre else []
+    pre_key = tuple(pre_id_key(i) for i in pre_ids)
+    return (core_key(core), 0 if pre_ids else 1, pre_key)
 
 
 def read_bytes(path: str) -> bytes:
