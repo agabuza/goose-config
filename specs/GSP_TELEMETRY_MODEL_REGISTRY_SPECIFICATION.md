@@ -6,7 +6,7 @@ MAY begin once this specification reaches Ready, per the owner's standing
 2026-10-01 instruction not to wait on merge for the high-impact backlog.
 Merging that PR MUST NOT happen until OD-GSP-TELE-001-001 (`specs/README.md`
 §8) is accepted, changed or rejected by the owner.
-**Version:** 1.0.2
+**Version:** 1.0.3
 
 ## 1. Purpose
 
@@ -444,11 +444,6 @@ This specification is satisfied when:
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-10-01 | Initial specification. |
-| 1.0.1 | 2026-10-01 | Round 1 (F1): FR-005/FR-002/FR-006 now key |
-|  |  | by joined provider/model, not model alone. |
-|  |  | Round 1 (F2): FR-013 is the one |
-|  |  | effective-token predicate; FR-008 defers |
-|  |  | to it. Round 1 (F3): FR-010 defines the |
-|  |  | percentile algorithm and rounding. |
-| 1.0.2 | 2026-10-01 | Round 2 (F1): wrapped the 1.0.1 |
-|  |  | history row so no line exceeds 80 columns. |
+| 1.0.1 | 2026-10-01 | R1: provider/model keys; FR-013 tokens; FR-010 p90. |
+| 1.0.2 | 2026-10-01 | R2: history rows kept within 80 columns. |
+| 1.0.3 | 2026-10-01 | R3: one history row per version (draft-changes). |
