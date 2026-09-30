@@ -1,8 +1,9 @@
 # GSP Orchestrator Hardening — Phase 0: Stop the Bleeding
 
 **Specification ID:** ENS-GSP-HARD-001
-**Status:** Proposed
-**Version:** 1.0.0
+**Status:** Proposed — implementation blocked by FR-027 pending owner
+confirmation of FR-005 timeout defaults (OD-GSP-HARD-001-001)
+**Version:** 1.0.1
 
 ## 1. Purpose
 
@@ -115,7 +116,8 @@ Note: the problem statement fixes the turn budgets (§4.3) and context
 limits (§4.4) by number but leaves the wall-clock minutes themselves to
 this specification. The seconds above are a proposal derived from the
 matching turn budgets, and are carried into §8 for confirmation before
-implementation rather than presented as a dictated constant.
+implementation rather than presented as a dictated constant. The pending
+confirmation is registered as OD-GSP-HARD-001-001 in `specs/README.md` §8.
 
 *Acceptance:* a unit test resolves the timeout budget for each named
 recipe and for an unnamed one, asserting the seconds above; a second
@@ -185,10 +187,10 @@ asserted to override impl's value.
 | **FR-012** | `gsp status` shows outbox count and oldest age. |
 | **FR-013** | `gsp ready` refuses while its PR has an unflushed item. |
 
-**FR-011.** At the start of any `gsp` command that can reach GitHub, if
-`gh_reachable` succeeds, the outbox is flushed automatically, skipping
-any queued item whose PR is closed or merged and replaying only to PRs
-still `OPEN`.
+**FR-011.** At the start of any `gsp` command other than `gsp ready` that
+can reach GitHub, if `gh_reachable` succeeds, the outbox is flushed
+automatically, skipping any queued item whose PR is closed or merged and
+replaying only to PRs still `OPEN`.
 *Acceptance:* seed two outbox files for two fixture PR numbers; stub
 `gh` to report one `OPEN` and one `MERGED`; stub the posting step; call
 the startup-flush function directly; assert only the `OPEN` PR's file
@@ -200,8 +202,9 @@ the age of its oldest item.
 list` to return no open PRs; run `gsp status`; grep its output for the
 count (`2`) and an age figure derived from the older file's mtime.
 
-**FR-013.** `gsp ready <pr>` exits non-zero, with no model call, when
-that PR has a pending outbox item.
+**FR-013.** Before any outbox replay, `gsp ready <pr>` exits non-zero,
+with no model call, when that PR has a pending outbox item. `gsp ready`
+is exempt from FR-011's automatic replay.
 *Acceptance:* seed `$GSP_CACHE/outbox/pr<N>-round1.md`; stub `gh`; run
 `gsp ready <N>`; assert a non-zero exit and that the stub recording
 `goose` invocations was never called.
@@ -335,6 +338,19 @@ line.
 to succeed immediately; invoke `goose_run` for that recipe; grep the
 resulting `fallback.log`/run-ledger line for `9.9.9`.
 
+### 4.10 Adoption blocker
+
+| ID | Requirement |
+|---|---|
+| **FR-027** | Owner confirms FR-005 defaults before implementation. |
+
+**FR-027.** Implementation of this specification MUST NOT begin until the
+owner accepts OD-GSP-HARD-001-001, confirming, changing, or rejecting the
+FR-005 timeout defaults; its proposed status blocks implementation until
+that event.
+*Acceptance:* before implementation begins, its author verifies that the
+§8 register entry for OD-GSP-HARD-001-001 is `accepted`.
+
 ## 5. Non-goals
 
 Phase 1/2 items (#25-#47) are explicitly out of scope: GitHub receipts,
@@ -368,3 +384,9 @@ This specification is satisfied when:
    or only extended, never narrowed.
 8. The owner has reviewed and merged it (ENS-WORKFLOW-001 §5); this
    specification PR itself is never self-merged.
+
+## 7. Version history
+
+| Version | Date | Change |
+|---|---|---|
+| 1.0.1 | 2026-09-30 | §4 fixes timeout confirmation, `ready` replay, and implementation blocking. |

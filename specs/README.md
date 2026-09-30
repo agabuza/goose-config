@@ -19,7 +19,7 @@ orchestrator's own code.
 
 | ID | Status | Version |
 |---|---|---|
-| ENS-GSP-HARD-001 | Proposed | 1.0.0 |
+| ENS-GSP-HARD-001 | Proposed — blocked by FR-027 | 1.0.1 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
 
@@ -54,6 +54,14 @@ The constitution `gsp` passes to every role working in this repository:
 
 | ID | Status | Version | Notes |
 |---|---|---|---|
-| ENS-GSP-HARD-001 | Proposed | 1.0.0 | Phase 0 orchestrator hardening. |
+| ENS-GSP-HARD-001 | Proposed — FR-027 blocked | 1.0.1 | Phase 0 hardening. |
 
-No open decisions (`OD-*`/`DEC-*`) exist yet in this corpus.
+| Decision | Status | Scope | Notes |
+|---|---|---|---|
+| OD-GSP-HARD-001-001 | Proposed | ENS-GSP-HARD-001 FR-005 | Timeout defaults. |
+
+- **OD-GSP-HARD-001-001** — title: Confirm FR-005 timeout defaults;
+  status: proposed; decided_by: owner; date: 2026-09-30; scope:
+  ENS-GSP-HARD-001 FR-005; supersedes: none; revisit_when: the owner
+  confirms, changes, or rejects the proposed timeout defaults. This record
+  blocks implementation under FR-027.
