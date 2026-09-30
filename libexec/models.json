@@ -71,6 +71,15 @@
     "served_on_plan": true,
     "cost_source": null
   },
+  "dashscope/qwen3.7-max": {
+    "tier": "FRONTIER",
+    "cost_known": false,
+    "cost_per_1m_input": null,
+    "cost_per_1m_output": null,
+    "cost_per_1m_cache_read": null,
+    "served_on_plan": true,
+    "cost_source": null
+  },
   "dashscope/qwen3.7-plus": {
     "tier": "ECONOMY",
     "cost_known": false,

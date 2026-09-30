@@ -70,6 +70,11 @@ def _load_models_module():
 
 
 M = _load_models_module()
+# FR-007: text-mode cells split on whitespace to recover fields, but
+# M.NO_PROVIDER ("unregistered (no provider)") has one embedded. Only the
+# printed table cell is rewritten; --json keeps "tier" and "registry_status"
+# verbatim.
+TEXT_TIER_LABEL = {M.NO_PROVIDER: "unregistered(no-provider)"}
 
 
 # ---------------------------------------------------------------- numbers
@@ -212,7 +217,10 @@ def collect(conn, days: int, registry: dict) -> dict:
     # ledger, `claude-acp/claude-sonnet-5`), and a share of tokens is only
     # honest if each row's tokens land on the side its own `cost` puts it.
     known_tokens = sum(g.tokens_known for g in rows)
-    withheld = pct(known_calls, calls_all, 1) < THRESHOLD_PCT if calls_all \
+    # FR-009: compare the unrounded ratio, not the value already rounded
+    # for display — 89.95..89.99% rounds to "90.0%" at one decimal but is
+    # still below threshold, and withholding must key off the true figure.
+    withheld = 100.0 * known_calls / calls_all < THRESHOLD_PCT if calls_all \
         else False
 
     roles = []
@@ -362,7 +370,7 @@ def render(rep: dict) -> list:
     body = []
     for r in rep["rows"]:
         cells = [
-            r["tier"],
+            TEXT_TIER_LABEL.get(r["tier"], r["tier"]),
             r["provider"] or NO_PROVIDER_CELL,
             r["model"] or "?",
             "{:,}".format(r["calls"]),

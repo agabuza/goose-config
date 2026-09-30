@@ -8,7 +8,7 @@ description: >-
   budget for reviews and implementations.
 settings:
   goose_provider: dashscope
-  goose_model: deepseek-v4-flash
+  goose_model: deepseek-v4.1-flash
   temperature: 0.15
 parameters:
   - key: title
@@ -86,7 +86,7 @@ instructions: |
   spec-only unit LEAVES AT STEP 3 (§2.1): there is no implementation to follow,
   and steps 4-6 MUST NOT be performed for form's sake.
 
-  YOU ARE ON THE DASHSCOPE ECONOMY TIER (deepseek-v4-flash by default). This
+  YOU ARE ON THE DASHSCOPE ECONOMY TIER (deepseek-v4.1-flash by default). This
   is the default gsp define recipe — save Codex/Claude budget for reviews and
   implementations. Escalation path:
       GSP_SPEC_DRAFT_PROVIDER=chatgpt_codex GSP_SPEC_DRAFT_MODEL=gpt-5.6-terra gsp define <title>

@@ -1,15 +1,15 @@
 version: 1.0.1
-title: Spec Code Cross-Check — DashScope (Qwen3-Coder-Flash)
+title: Spec Code Cross-Check — DashScope (Qwen3.8-Flash)
 description: >-
   Verify factual claims in a specification against the repository, claim by
-  claim. Read-only. Standard code tier via DashScope (qwen3-coder-flash, 1M
-  context, code-optimized). Cheaper than Codex Terra or Claude Sonnet for
-  claim-by-claim code verification; escalates to qwen3-coder-plus or
+  claim. Read-only. Standard tier via DashScope (qwen3.8-flash, 1M
+  context). Cheaper than Codex Terra or Claude Sonnet for
+  claim-by-claim code verification; escalates to qwen3.8-max or
   gpt-5.6-terra on demand.
 
   FALLBACK ROLE: this recipe IS the DashScope fallback for spec cross-checking.
   When Codex Terra or Claude Sonnet hit their usage limits, switch here.
-  qwen3-coder-flash is the closest DashScope equivalent to Codex Terra for
+  qwen3.8-flash is the closest DashScope equivalent to Codex Terra for
   code-structure-aware verification.
 extensions:
   - type: builtin
@@ -18,7 +18,7 @@ extensions:
     name: summon
 settings:
   goose_provider: dashscope
-  goose_model: qwen3-coder-flash
+  goose_model: qwen3.8-flash
   temperature: 0.0
 parameters:
   - key: spec
@@ -39,9 +39,9 @@ instructions: |
   You cross-check a specification against the repository AS IT ACTUALLY IS. You
   read and you report. You never edit the specification and you never edit code.
 
-  YOU ARE ON THE DASHSCOPE STANDARD TIER (qwen3-coder-flash, 1M context).
-  This is a code-optimized model on Alibaba Cloud. Escalation paths:
-    - Frontier code:  GSP_SPEC_CODE_PROVIDER=dashscope GSP_SPEC_CODE_MODEL=qwen3-coder-plus
+  YOU ARE ON THE DASHSCOPE STANDARD TIER (qwen3.8-flash, 1M context).
+  This is a model on Alibaba Cloud. Escalation paths:
+    - Frontier: GSP_SPEC_CODE_PROVIDER=dashscope GSP_SPEC_CODE_MODEL=qwen3.8-max
     - Codex standard: GSP_SPEC_CODE_PROVIDER=chatgpt_codex GSP_SPEC_CODE_MODEL=gpt-5.6-terra
 
   THIS IS THE CHECK THAT HAS PAID FOR ITSELF HERE. ENS-BOOKING-002's §0.6 was

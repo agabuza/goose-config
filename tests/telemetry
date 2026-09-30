@@ -99,6 +99,21 @@ for key, e in reg.items():
     assert src is None or (isinstance(src, str) and src.strip()), key
 PY
 ok
+# FR-001: every model custom_providers/dashscope.json serves must be a
+# served_on_plan: true registry entry, so the two lists cannot drift silently
+# (round 1 F2: qwen3.7-max was served but missing from the registry).
+python3 - "$REG" "$repo/custom_providers/dashscope.json" <<'PY' \
+    || fail "FR-001 registry missing a served dashscope model"
+import json, sys
+reg = json.load(open(sys.argv[1], encoding="utf-8"))
+served = json.load(open(sys.argv[2], encoding="utf-8"))
+for m in served["models"]:
+    key = "dashscope/" + m["name"]
+    entry = reg.get(key)
+    assert entry is not None, "not in registry: " + key
+    assert entry["served_on_plan"] is True, "not served_on_plan: true: " + key
+PY
+ok
 # cost_known: true with a null cost field is rejected
 cat > "$T/reg-bad-true.json" <<'EOF'
 {"p/m": {"tier": "STANDARD", "cost_known": true, "cost_per_1m_input": null,
@@ -208,12 +223,20 @@ ok
 TLIB="$T/gsp-lib.sh"
 awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$TLIB"
 grep -q '^ladder_for() {' "$TLIB" || fail "FR-003 library split lost ladder_for"
+grep -q '^recipe_provider() {' "$TLIB" \
+  || fail "FR-003 library split lost recipe_provider"
 ok
 cat > "$T/rungs.sh" <<'EOF'
 printf '%s\n' "$NIGHT_DASHSCOPE_RUNGS"
 for _r in $GSP_TELE_RECIPES; do
   GSP_FAVORABLE_CLOUD=off     ladder_for "$_r"
   GSP_FAVORABLE_CLOUD=alibaba ladder_for "$_r"
+  # Round 1 F1: rung 0, the recipe's own settings.goose_model pin, is
+  # assembled in goose_run (bin/gsp:568 comment) rather than by ladder_for,
+  # so it must be fed into the lint separately or a pinned, unserved model
+  # (the 2026-09-15 qwen3-coder-plus incident set) never gets caught.
+  _p=$(recipe_provider "$_r" || true); _m=$(recipe_model "$_r" || true)
+  if [[ -n $_p && -n $_m ]]; then printf '%s %s\n' "$_p" "$_m"; fi
 done
 EOF
 tele_recipes=$(cd "$repo/recipes" && ls *.yaml \
@@ -323,7 +346,7 @@ cov = rep["cost_coverage"]["calls"]
 assert cov["known"] == 1 and cov["total"] == 4, cov
 PY
 ok
-grep -q 'unregistered (no provider)' "$T/fr005.txt" \
+grep -q 'unregistered(no-provider)' "$T/fr005.txt" \
   || { cat "$T/fr005.txt" >&2; fail "FR-005 text mode lost the (c) tier"; }; ok
 grep -qE '^\?|[[:space:]]\?[[:space:]]' "$T/fr005.txt" \
   && { cat "$T/fr005.txt" >&2; fail "FR-005 rendered a bare ?"; }; ok
@@ -409,16 +432,21 @@ for l in lines[head + 1:head + 3]:
     assert len(l.split()) == ncol, (ncol, l)
 PY
 ok
-# a tier label that contains a space still cannot touch the next cell
-python3 - "$T/fr005.txt" <<'PY' || fail "FR-007 unregistered row merged"
-import re, sys
-for l in open(sys.argv[1], encoding="utf-8"):
-    if l.startswith("unregistered (no provider)"):
-        rest = l[len("unregistered (no provider)"):]
-        assert rest.startswith("  "), repr(l)
+# FR-007's stated method: splitting a data row on runs of whitespace must
+# recover the header's field count. The rendered tier label has no embedded
+# space (unlike the JSON "tier"/"registry_status" values, checked above),
+# so this holds without a prefix-check workaround.
+python3 - "$T/fr005.txt" <<'PY' || fail "FR-007 unregistered(no-provider) row split"
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+head = next(i for i, l in enumerate(lines) if l.split()[:1] == ["tier"])
+ncol = len(lines[head].split())
+for l in lines[head + 1:]:
+    if l.startswith("unregistered(no-provider)"):
+        assert len(l.split()) == ncol, (ncol, l.split())
         break
 else:
-    raise AssertionError("no unregistered (no provider) row rendered")
+    raise AssertionError("no unregistered(no-provider) row rendered")
 PY
 ok
 
