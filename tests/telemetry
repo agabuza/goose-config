@@ -436,7 +436,7 @@ ok
 # recover the header's field count. The rendered tier label has no embedded
 # space (unlike the JSON "tier"/"registry_status" values, checked above),
 # so this holds without a prefix-check workaround.
-python3 - "$T/fr005.txt" <<'PY' || fail "FR-007 unregistered(no-provider) row split"
+python3 - "$T/fr005.txt" <<'PY' || fail "FR-007 no-provider row split"
 import sys
 lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
 head = next(i for i, l in enumerate(lines) if l.split()[:1] == ["tier"])

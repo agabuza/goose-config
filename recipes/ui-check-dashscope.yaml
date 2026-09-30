@@ -1,4 +1,4 @@
-version: "1.0.0"
+version: "1.0.1"
 title: "ENSANS UI Check — DashScope Economy"
 description: >-
   Lightweight delegated UI verification for the ENSANS storefront using DashScope
@@ -6,7 +6,7 @@ description: >-
   URL. Designed as a second-verification pass: a cheaper model tests the UI,
   then returns structured results for the orchestrator or reviewer to consume.
   Use deepseek-v4.1-flash (default) for fast reasoning-heavy checks, or
-  kimi-k2.7-code for code-structure-aware checks.
+  qwen3.8-flash for code-structure-aware checks.
 
 parameters:
   - key: base_url

@@ -1,4 +1,4 @@
-version: 1.0.1
+version: 1.0.2
 title: Spec Code Cross-Check — DashScope (Qwen3.8-Flash)
 description: >-
   Verify factual claims in a specification against the repository, claim by
