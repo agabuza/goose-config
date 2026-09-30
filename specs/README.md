@@ -20,8 +20,12 @@ orchestrator's own code.
 | ID | Status | Version |
 |---|---|---|
 | ENS-GSP-HARD-001 | Proposed — blocked by FR-027 | 1.0.1 |
+| ENS-GSP-TELE-001 | Proposed — merge blocked by OD-GSP-TELE-001-001 | 1.0.0 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
+`ENS-GSP-TELE-001`: `specs/GSP_TELEMETRY_MODEL_REGISTRY_SPECIFICATION.md` —
+a `libexec/models.json` model registry and a decision-grade `gsp usage`
+(costs, tiers, width-safe columns, per-role stats).
 
 ## 3. House rules
 
@@ -55,13 +59,26 @@ The constitution `gsp` passes to every role working in this repository:
 | ID | Status | Version | Notes |
 |---|---|---|---|
 | ENS-GSP-HARD-001 | Proposed — FR-027 blocked | 1.0.1 | Phase 0 hardening. |
+| ENS-GSP-TELE-001 | Proposed — OD blocks merge | 1.0.0 | Registry, `usage`. |
 
 | Decision | Status | Scope | Notes |
 |---|---|---|---|
 | OD-GSP-HARD-001-001 | Proposed | ENS-GSP-HARD-001 FR-005 | Timeout defaults. |
+| OD-GSP-TELE-001-001 | Proposed | ENS-GSP-TELE-001 FR-014 | Cost-known def. |
 
 - **OD-GSP-HARD-001-001** — title: Confirm FR-005 timeout defaults;
   status: proposed; decided_by: owner; date: 2026-09-30; scope:
   ENS-GSP-HARD-001 FR-005; supersedes: none; revisit_when: the owner
   confirms, changes, or rejects the proposed timeout defaults. This record
   blocks implementation under FR-027.
+- **OD-GSP-TELE-001-001** — title: Confirm "known cost" excludes a
+  registry-computed estimate; status: proposed; decided_by: spec-author,
+  under the orchestrator's 2026-10-01 standing instruction to build the
+  high-impact backlog without waiting on merge; date: 2026-10-01; scope:
+  ENS-GSP-TELE-001 FR-014; supersedes: none; revisit_when: the owner
+  confirms, changes, or rejects treating `usage_ledger.cost IS NOT NULL`
+  as the sole definition of "known cost" (as opposed to `gsp usage`
+  computing a cost from `libexec/models.json`'s marginal rates for a row
+  Goose itself left unpriced). This record blocks MERGE of the
+  implementing PR only (ENS-GSP-TELE-001 §7 item 9); drafting and
+  building it may proceed unblocked, per the standing instruction.
