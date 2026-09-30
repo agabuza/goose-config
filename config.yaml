@@ -106,7 +106,12 @@ GOOSE_TOOL_PAIR_SUMMARIZATION: true
 GOOSE_MAX_TOOL_RESPONSE_SIZE: 12000
 # Terminal noise only: hide low-importance tool chatter.
 GOOSE_CLI_MIN_PRIORITY: 0.2
-GOOSE_MAX_TURNS: 150
+# ENS-GSP-HARD-001 FR-009. 150 was never a budget, it was a runaway
+# stop: the Spec Author's own budget is "at most 12 reads" and its
+# median run was 28 turns (#18), so nothing ever approached the old
+# ceiling except a loop. gsp passes a per-role --max-turns on top of
+# this; 80 is the backstop for anything invoked outside gsp.
+GOOSE_MAX_TURNS: 80
 
 extensions:
   developer:

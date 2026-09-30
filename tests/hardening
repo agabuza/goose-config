@@ -1,0 +1,609 @@
+# ENS-GSP-HARD-001 Phase 0: one case per FR row, sourced by tests/run.
+#
+# Sourced early, deliberately. tests/run stops at its first failure, and
+# the receipts/index_sha case above it is red on origin/main for reasons
+# that have nothing to do with this specification (PR #49); putting
+# these cases behind it would mean they never ran at all.
+#
+# Every case here is local: shims for `goose` and `gh` on PATH, a
+# throw-away $GSP_CACHE, a fixture git repository with a local `origin`.
+# No network, no model call, no read of the real ~/.cache/gsp.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+H="$tmp/hard"; mkdir -p "$H/bin" "$H/main" "$H/recipes"
+
+# bin/gsp is a library followed by a command dispatcher. Everything up
+# to `cmd=${1:-}` is the library; a test that wants to call goose_run or
+# run_gates directly sources exactly that much, so no case arm runs and
+# no argument has to be invented to reach a function.
+HLIB="$H/gsp-lib.sh"
+awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$HLIB"
+grep -q '^goose_run() {' "$HLIB" || fail "gsp library split lost goose_run"
+grep -q '^cmd=' "$HLIB" && fail "gsp library split kept the dispatcher"; ok
+
+# hard <snippet> : run <snippet> with that library loaded. Environment
+# comes from the caller, so each case sets its own GSP_CACHE.
+hard() { bash -euo pipefail -c 'source "$1"; source "$2"' _ "$HLIB" "$1"; }
+
+# A `goose` that records every invocation and never reaches a model.
+cat > "$H/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+exit "${GOOSE_SHIM_EXIT:-0}"
+EOF
+chmod +x "$H/bin/goose"
+export PATH="$H/bin:$PATH"
+
+# grep_soon: specloop writes through `exec > >(tee -a ...)`, so the last
+# few lines can land just after the process exits. Retry briefly rather
+# than race.
+grep_soon() {   # grep_soon <pattern> <file...>
+  local pat=$1 i; shift
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    grep -qF -- "$pat" "$@" 2>/dev/null && return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+CIRC="$repo/libexec/gsp-circuit"
+[[ -r $CIRC ]] || fail "libexec/gsp-circuit is missing"; ok
+
+# --- FR-001: a quota refusal persists, with the stated reset time -----
+c="$H/c-fr001"; mkdir -p "$c"
+cat > "$H/s-fr001.sh" <<'EOF'
+record_quota dashscope qwen3.8-max \
+  "Ran into this error: 1-month quota exhausted, resets 10-05 16:00 UTC"
+EOF
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GOOSE_RECIPE_PATH="$H/recipes" hard "$H/s-fr001.sh" \
+  || fail "FR-001 record_quota failed"
+[[ -r "$c/providers.json" ]] || fail "FR-001 wrote no providers.json"; ok
+python3 - "$c/providers.json" <<'PY' || fail "FR-001 entry shape"
+import json, sys
+d = json.load(open(sys.argv[1], encoding='utf-8'))
+e = d['dashscope/qwen3.8-max']
+assert e['source'] == 'reset', e
+assert '-10-05T16:00' in e['until'] and e['until'].endswith('+00:00'), e
+PY
+ok
+# an upstream that states no reset time falls to the cooldown ladder
+cat > "$H/s-fr001b.sh" <<'EOF'
+record_quota chatgpt_codex gpt-5.6-sol "Ran into this error: 429"
+EOF
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GOOSE_RECIPE_PATH="$H/recipes" hard "$H/s-fr001b.sh" \
+  || fail "FR-001 cooldown record failed"
+python3 - "$c/providers.json" <<'PY' || fail "FR-001 unparsed reset"
+import json, sys
+d = json.load(open(sys.argv[1], encoding='utf-8'))
+assert d['chatgpt_codex/gpt-5.6-sol']['source'] == 'cooldown', d
+PY
+ok
+
+# --- FR-002: 15m, 1h, 4h, then 4h forever, on one fixed clock --------
+c="$H/c-fr002"; mkdir -p "$c"
+NOW=1759266000
+for _ in 1 2 3 4; do
+  python3 "$CIRC" --file "$c/providers.json" --now "$NOW" record \
+    --provider p --model m >/dev/null || fail "FR-002 record failed"
+done >/dev/null
+python3 - "$c/providers.json" "$NOW" <<'PY' || fail "FR-002 escalation"
+import json, sys
+from datetime import datetime, timezone
+d = json.load(open(sys.argv[1], encoding='utf-8'))
+now = float(sys.argv[2])
+got = datetime.fromisoformat(d['p/m']['until']).timestamp()
+assert got == now + 14400, (got - now)
+assert d['p/m']['consecutive'] == 4, d
+PY
+ok
+# and each step in turn, asserted one call at a time
+c="$H/c-fr002b"; mkdir -p "$c"
+for want in 900 3600 14400 14400; do
+  got=$(python3 "$CIRC" --file "$c/providers.json" --now "$NOW" record \
+          --provider p --model m | cut -f2)
+  delta=$(python3 -c "import sys
+from datetime import datetime
+print(int(datetime.fromisoformat(sys.argv[1]).timestamp()) - $NOW)" "$got")
+  [[ $delta == "$want" ]] || fail "FR-002 step: wanted $want, got $delta"
+done
+ok
+
+# --- FR-003: a cooling rung costs zero `goose run` calls --------------
+c="$H/c-fr003"; mkdir -p "$c"
+python3 "$CIRC" --file "$c/providers.json" record --provider testprov \
+  --model testmodel --text "resets in 3 hours" >/dev/null \
+  || fail "FR-003 seed failed"
+cat > "$H/s-fr003.sh" <<'EOF'
+GSP_NO_FALLBACK=1 goose_run faker --provider testprov --model testmodel \
+  || true
+EOF
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GOOSE_RECIPE_PATH="$H/recipes" GOOSE_SHIM_CALLS="$c/goose.calls" \
+  hard "$H/s-fr003.sh" >/dev/null 2>&1
+[[ -e "$c/goose.calls" ]] && fail "FR-003 invoked goose on a parked rung"; ok
+tail -1 "$c/fallback.log" | grep -q 'skip-cooldown' \
+  || fail "FR-003 fallback.log: $(tail -1 "$c/fallback.log")"; ok
+
+# --- FR-004: gsp probe shows the circuit, and clears it ---------------
+c="$H/c-fr004"; mkdir -p "$c"
+python3 "$CIRC" --file "$c/providers.json" record \
+  --provider dashscope --model qwen3.8-max --text "resets in 2 hours" \
+  >/dev/null || fail "FR-004 seed failed"
+cat > "$H/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+echo '{}'
+EOF
+chmod +x "$H/bin/gh"
+probe_out=$(GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
+  "$repo/bin/gsp" probe 2>/dev/null) || fail "FR-004 gsp probe failed"
+grep -q 'cooldown until' <<<"$probe_out" \
+  || fail "FR-004 probe showed no circuit state: $probe_out"; ok
+grep -E '^dashscope +qwen3.8-max .*cooldown until' <<<"$probe_out" \
+  >/dev/null || fail "FR-004 cooldown is not on the seeded rung"; ok
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GSP_REPO=fixture/repo "$repo/bin/gsp" probe clear --all >/dev/null \
+  || fail "FR-004 probe clear failed"
+python3 - "$c/providers.json" <<'PY' || fail "FR-004 clear --all"
+import json, os, sys
+p = sys.argv[1]
+assert not os.path.exists(p) or json.load(open(p, encoding='utf-8')) == {}
+PY
+ok
+
+# --- FR-005: the wall-clock budget, per role, env-overridable ---------
+cat > "$H/s-fr005.sh" <<'EOF'
+for pair in "spec-author 1200" "spec-review 1500" "spec-verify 1500" \
+            "spec-draft 1500" "pr-review 1500" "pr-fix 1800" \
+            "impl 5400" "probe 600" "retro 600"; do
+  set -- $pair
+  got=$(timeout_for "$1")
+  [[ $got == "$2" ]] || { echo "timeout_for $1 = $got, want $2"; exit 1; }
+done
+got=$(GSP_TIMEOUT_IMPL=99 timeout_for impl)
+[[ $got == 99 ]] || { echo "GSP_TIMEOUT_IMPL did not override: $got"; exit 1; }
+EOF
+GSP_CACHE="$H/c-fr005" GSP_MAIN="$H/main" GOOSE_RECIPE_PATH="$H/recipes" \
+  hard "$H/s-fr005.sh" || fail "FR-005 timeout table"; ok
+grep -q 'timeout --kill-after=30s "\$tmo" \\' "$repo/bin/gsp" \
+  || fail "FR-005: goose run is not wrapped in timeout"; ok
+[[ $(grep -c 'timeout --kill-after=30s "\$tmo" \\' "$repo/bin/gsp") -eq 2 ]] \
+  || fail "FR-005: both goose run branches must be wrapped"; ok
+
+# --- FR-006: exit 124/137 is `timeout`, and steps to the next rung ----
+cat > "$H/s-fr006a.sh" <<'EOF'
+[[ $(classify_out "" 124) == timeout ]] || { echo "124"; exit 1; }
+[[ $(classify_out "" 137) == timeout ]] || { echo "137"; exit 1; }
+[[ $(classify_out "" 0) == ok ]] || { echo "0 regressed"; exit 1; }
+EOF
+GSP_CACHE="$H/c-fr006a" GSP_MAIN="$H/main" GOOSE_RECIPE_PATH="$H/recipes" \
+  hard "$H/s-fr006a.sh" || fail "FR-006 classify_out"; ok
+
+c="$H/c-fr006"; mkdir -p "$c"
+cat > "$H/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+if [[ -n ${GOOSE_SHIM_CALLS:-} ]]; then
+  n=$(grep -c . "$GOOSE_SHIM_CALLS")
+  if [[ $n -eq 1 ]]; then exit 124; fi
+fi
+exit 0
+EOF
+chmod +x "$H/bin/goose"
+cat > "$H/s-fr006b.sh" <<'EOF'
+ladder_for() { printf '%s\n' "rung2 m2"; }
+goose_run faker --provider rung1 --model m1
+EOF
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GOOSE_RECIPE_PATH="$H/recipes" GOOSE_SHIM_CALLS="$c/goose.calls" \
+  hard "$H/s-fr006b.sh" >/dev/null 2>&1 || fail "FR-006 goose_run failed"
+[[ $(grep -c . "$c/goose.calls") -eq 2 ]] \
+  || fail "FR-006 rung 1 was retried ($(grep -c . "$c/goose.calls") calls)"; ok
+grep -q 'rung1/m1' <<<"$(cut -f3,4 "$c/fallback.log" | head -1)" \
+  || fail "FR-006 rung 1 not logged first"; ok
+head -1 "$c/fallback.log" | cut -f4 | grep -qx timeout \
+  || fail "FR-006 rung 1 not classified timeout"; ok
+tail -1 "$c/fallback.log" | cut -f3,4 | grep -q 'rung2/m2' \
+  || fail "FR-006 did not step to rung 2"; ok
+awk -F'\t' '$3=="model" && $5=="timeout"' "$c/incidents.log" | grep -q . \
+  || fail "FR-006 no timeout row in incidents.log"; ok
+
+# --- FR-007: per-role --max-turns -------------------------------------
+cat > "$H/s-fr007.sh" <<'EOF'
+for pair in "spec-author 20" "spec-review 25" "spec-verify 25" \
+            "spec-draft 25" "pr-review 25" "pr-fix 30" "impl 60" \
+            "probe 8"; do
+  set -- $pair
+  got=$(max_turns_for "$1")
+  [[ $got == "$2" ]] || { echo "max_turns_for $1 = $got, want $2"; exit 1; }
+done
+got=$(GSP_MAX_TURNS_PR_FIX=99 max_turns_for pr-fix)
+[[ $got == 99 ]] || { echo "GSP_MAX_TURNS_PR_FIX: $got"; exit 1; }
+EOF
+GSP_CACHE="$H/c-fr007" GSP_MAIN="$H/main" GOOSE_RECIPE_PATH="$H/recipes" \
+  hard "$H/s-fr007.sh" || fail "FR-007 turn table"; ok
+grep -q 'safety_args=(--max-turns "\$mturns"' "$repo/bin/gsp" \
+  || fail "FR-007: --max-turns is not passed from goose_run"; ok
+
+# --- FR-008: --max-tool-repetitions 3, on every call ------------------
+cat > "$H/s-fr008.sh" <<'EOF'
+[[ $(max_tool_reps) == 3 ]] || { echo "default: $(max_tool_reps)"; exit 1; }
+got=$(GSP_MAX_TOOL_REPETITIONS=5 max_tool_reps)
+[[ $got == 5 ]] || { echo "override: $got"; exit 1; }
+EOF
+GSP_CACHE="$H/c-fr008" GSP_MAIN="$H/main" GOOSE_RECIPE_PATH="$H/recipes" \
+  hard "$H/s-fr008.sh" || fail "FR-008 repetition cap"; ok
+grep -q -- '--max-tool-repetitions "\$mreps"' "$repo/bin/gsp" \
+  || fail "FR-008: --max-tool-repetitions is not constructed in goose_run"; ok
+
+# --- FR-009: the global turn cap in config.yaml -----------------------
+grep -qE '^GOOSE_MAX_TURNS: 80$' "$repo/config.yaml" \
+  || fail "FR-009 GOOSE_MAX_TURNS is not 80"; ok
+grep -q 'GOOSE_MAX_TURNS: 150' "$repo/config.yaml" \
+  && fail "FR-009 the old 150 is still in config.yaml"; ok
+
+# --- FR-010: per-role GOOSE_CONTEXT_LIMIT -----------------------------
+cat > "$H/s-fr010.sh" <<'EOF'
+for pair in "spec-author 96000" "pr-fix 96000" "spec-write 96000" \
+            "spec-review 160000" "spec-verify 160000" \
+            "pr-review 160000" "impl 160000"; do
+  set -- $pair
+  got=$(context_limit_for "$1")
+  [[ $got == "$2" ]] || { echo "context_limit_for $1 = $got"; exit 1; }
+done
+got=$(context_limit_for retro)
+[[ -z $got ]] || { echo "retro should yield nothing, got '$got'"; exit 1; }
+got=$(GSP_CONTEXT_LIMIT_IMPL=50000 context_limit_for impl)
+[[ $got == 50000 ]] || { echo "GSP_CONTEXT_LIMIT_IMPL: $got"; exit 1; }
+EOF
+GSP_CACHE="$H/c-fr010" GSP_MAIN="$H/main" GOOSE_RECIPE_PATH="$H/recipes" \
+  hard "$H/s-fr010.sh" || fail "FR-010 context table"; ok
+grep -q 'run_env+=("GOOSE_CONTEXT_LIMIT=\$ctx")' "$repo/bin/gsp" \
+  || fail "FR-010: the limit is never exported"; ok
+
+# --- FR-011: startup flush skips a closed or merged PR ----------------
+c="$H/c-fr011"; mkdir -p "$c/outbox"
+printf '## Verdict\nISSUES: 1\n' > "$c/outbox/pr7-round1.md"
+printf '## Verdict\nISSUES: 1\n' > "$c/outbox/pr9-round1.md"
+cat > "$H/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == api ]]; then echo 5000; exit 0; fi
+if [[ $1 == pr && $2 == view ]]; then
+  case "$3" in
+    7) echo OPEN ;;
+    9) echo MERGED ;;
+    *) echo OPEN ;;
+  esac
+  exit 0
+fi
+echo '{}'
+EOF
+chmod +x "$H/bin/gh"
+cat > "$H/s-fr011.sh" <<'EOF'
+# the posting step is stubbed: FR-011 is about WHICH items are replayed
+post_review() { printf '%s %s\n' "$1" "$2" >> "$POSTED"; return 0; }
+outbox_startup_flush
+EOF
+POSTED="$c/posted" GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
+  hard "$H/s-fr011.sh" >/dev/null 2>&1 || fail "FR-011 flush failed"
+[[ -e "$c/outbox/pr7-round1.md" ]] \
+  && fail "FR-011 did not replay the OPEN PR's item"; ok
+[[ -e "$c/outbox/pr9-round1.md" ]] \
+  || fail "FR-011 posted or dropped the MERGED PR's item"; ok
+grep -qx '7 1' "$c/posted" || fail "FR-011 posted set: $(cat "$c/posted")"; ok
+grep -q '^9 ' "$c/posted" && fail "FR-011 posted to a merged PR"; ok
+
+# --- FR-012: gsp status reports the outbox ----------------------------
+c="$H/c-fr012"; mkdir -p "$c/outbox"
+printf 'old\n' > "$c/outbox/pr7-round1.md"
+printf 'new\n' > "$c/outbox/pr9-round1.md"
+touch -d '3 hours ago' "$c/outbox/pr7-round1.md"
+cat > "$H/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == api ]]; then echo 5000; exit 0; fi
+exit 0
+EOF
+chmod +x "$H/bin/gh"
+st_out=$(GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
+  "$repo/bin/gsp" status 2>/dev/null) || fail "FR-012 gsp status failed"
+grep -q 'outbox: 2 item(s) held' <<<"$st_out" \
+  || fail "FR-012 no outbox count: $st_out"; ok
+grep -q 'oldest 3h' <<<"$st_out" || fail "FR-012 no age: $st_out"; ok
+[[ -e "$c/outbox/pr7-round1.md" ]] \
+  || fail "FR-012 gsp status must not flush the outbox"; ok
+
+# --- FR-013: gsp ready refuses while a round is queued ----------------
+c="$H/c-fr013"; mkdir -p "$c/outbox"
+printf '## Verdict\nISSUES: 1\n' > "$c/outbox/pr7-round1.md"
+rc=0
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
+  GOOSE_SHIM_CALLS="$c/goose.calls" \
+  "$repo/bin/gsp" ready 7 >/dev/null 2>&1 || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-013 gsp ready returned 0 with a queued round"; ok
+[[ -e "$c/goose.calls" ]] && fail "FR-013 gsp ready made a model call"; ok
+[[ -e "$c/outbox/pr7-round1.md" ]] \
+  || fail "FR-013 gsp ready must not flush its own PR's item"; ok
+
+# --- FR-014..FR-017: the READY acknowledgement ------------------------
+# A real fixture repository with a local `origin`, so head_of() answers
+# from git rather than from a stub.
+FX="$H/fixture"; mkdir -p "$FX"
+git init -q --bare "$FX/origin"
+git init -q -b main "$FX/main"
+git -C "$FX/main" config user.email t@example.invalid
+git -C "$FX/main" config user.name tester
+mkdir -p "$FX/main/specs"
+printf '# Fixture\n' > "$FX/main/specs/FIXTURE_SPECIFICATION.md"
+git -C "$FX/main" add -A
+git -C "$FX/main" commit -qm "fixture"
+git -C "$FX/main" remote add origin "$FX/origin"
+git -C "$FX/main" checkout -q -b feat/fixture
+git -C "$FX/main" push -q origin feat/fixture
+git -C "$FX/main" checkout -q main
+git -C "$FX/main" worktree add -q "$FX/wt" feat/fixture
+FX_HEAD=$(git -C "$FX/main" rev-parse feat/fixture)
+
+cat > "$H/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == api ]]; then echo 5000; exit 0; fi
+if [[ $1 == pr && $2 == comment ]]; then
+  printf '%s\n' "$*" >> "${GH_COMMENTS:-/dev/null}"; exit 0
+fi
+if [[ $1 == pr && $2 == view ]]; then
+  for a in "$@"; do
+    case "$a" in
+      headRefName) echo feat/fixture; exit 0 ;;
+      files) echo specs/FIXTURE_SPECIFICATION.md; exit 0 ;;
+      reviews) echo "gsp:review round=1 sha=deadbeef"; exit 0 ;;
+      body) echo "fixture body"; exit 0 ;;
+      state) echo OPEN; exit 0 ;;
+    esac
+  done
+  echo '{}'; exit 0
+fi
+echo '{}'
+EOF
+chmod +x "$H/bin/gh"
+# gsp-review-io stand-in: `fetch` hands back a READY verdict.
+cat > "$H/bin/io" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  fetch) printf '## Verdict\n`READY`\n\n## Findings\nnone\n' ;;
+  head)  echo "${IO_HEAD:-}" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$H/bin/io"
+
+sl() {   # sl <cache> <args...> -> run gsp specloop in the fixture
+  local cache=$1; shift
+  GSP_CACHE="$cache" GSP_MAIN="$FX/main" GSP_CIRCUIT="$CIRC" \
+    GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
+    GSP_IO="$H/bin/io" GSP_WORKTREES="$FX" GSP_SPECLOOP_MAX=1 \
+    GOOSE_SHIM_CALLS="$cache/goose.calls" GH_COMMENTS="$cache/gh.comments" \
+    "$repo/bin/gsp" specloop "$@"
+}
+
+# FR-014: a READY verdict writes the ack, naming the head it saw
+c="$H/c-fr014"; mkdir -p "$c"
+sl "$c" 7 >"$c/out" 2>&1 || fail "FR-014 specloop failed: $(cat "$c/out")"
+[[ -r "$c/ready-ack-pr7" ]] || fail "FR-014 no ready_ack written"; ok
+grep -qx 'verdict=READY' "$c/ready-ack-pr7" \
+  || fail "FR-014 ack does not name READY: $(cat "$c/ready-ack-pr7")"; ok
+grep -qx "sha=$FX_HEAD" "$c/ready-ack-pr7" \
+  || fail "FR-014 ack sha: $(cat "$c/ready-ack-pr7")"; ok
+
+# FR-015: the same head re-enters as a no-op, with no model call
+c2="$H/c-fr015"; mkdir -p "$c2"
+cp "$c/ready-ack-pr7" "$c2/ready-ack-pr7"
+rc=0; sl "$c2" 7 >"$c2/out" 2>&1 || rc=$?
+[[ $rc -eq 0 ]] || fail "FR-015 exit $rc: $(cat "$c2/out")"; ok
+grep_soon 'already READY' "$c2/out" \
+  || fail "FR-015 no 'already READY': $(cat "$c2/out")"; ok
+[[ -e "$c2/goose.calls" ]] && fail "FR-015 made a model call"; ok
+
+# FR-016: --reopen clears the ack and posts the reason
+c3="$H/c-fr016"; mkdir -p "$c3"
+cp "$c/ready-ack-pr7" "$c3/ready-ack-pr7"
+sl "$c3" 7 --reopen "regression found" >"$c3/out" 2>&1 \
+  || fail "FR-016 specloop failed: $(cat "$c3/out")"
+grep -q 'regression found' "$c3/gh.comments" \
+  || fail "FR-016 reason was not posted: $(cat "$c3/gh.comments" 2>&1)"; ok
+# the loop ran again and re-acked, so the ack present now is a NEW one
+grep -q 'retracts the READY ack' "$c3/out" \
+  || fail "FR-016 did not retract the ack"; ok
+
+# FR-017: a moved head resumes without --reopen
+c4="$H/c-fr017"; mkdir -p "$c4"
+printf 'verdict=READY\nsha=%s\nacked=2026-09-30T00:00:00+00:00\n' \
+  "0000000000000000000000000000000000000000" > "$c4/ready-ack-pr7"
+sl "$c4" 7 >"$c4/out" 2>&1 || fail "FR-017 specloop failed: $(cat "$c4/out")"
+grep -q 'head moved past the READY ack' "$c4/out" \
+  || fail "FR-017 did not resume: $(cat "$c4/out")"; ok
+grep -qx "sha=$FX_HEAD" "$c4/ready-ack-pr7" \
+  || fail "FR-017 did not re-ack at the new head"; ok
+grep -q 'already READY' "$c4/out" && fail "FR-017 reported already READY"; ok
+
+# --- FR-018/FR-019: the gate incident follows the baseline diff -------
+gate_log() {   # gate_log <path> <failing test name...>
+  local out=$1; shift
+  { echo "### gsp gates: fixture"
+    echo "--- pnpm test ---"
+    local t
+    for t in "$@"; do printf '   × %s 3ms\n' "$t"; done
+    echo "GATE FAILED: test"
+  } > "$out"
+}
+run_gates_fixture() {   # run_gates_fixture <cache> <log> <label>
+  GSP_CACHE="$1" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+    GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
+    GSP_GATES_LOG="$2" GOOSE_SHIM_CALLS="$1/goose.calls" \
+    "$repo/bin/gsp" gates "$H/main" "$3"
+}
+c="$H/c-fr018"; mkdir -p "$c"
+gate_log "$H/gates-same.log" "src/a.test.ts > keeps failing"
+printf '× src/a.test.ts > keeps failing\n' > "$c/baseline.txt"
+run_gates_fixture "$c" "$H/gates-same.log" same >/dev/null 2>&1 \
+  || fail "FR-018 gates run failed"
+awk -F'\t' '$3=="gate" && $5=="baseline"' "$c/incidents.log" | grep -q . \
+  || fail "FR-018 no baseline row: $(cat "$c/incidents.log")"; ok
+awk -F'\t' '$3=="gate" && $5=="fail"' "$c/incidents.log" | grep -q . \
+  && fail "FR-018 an unchanged baseline was recorded as fail"; ok
+
+c="$H/c-fr018b"; mkdir -p "$c"
+gate_log "$H/gates-new.log" "src/a.test.ts > keeps failing" \
+  "src/b.test.ts > brand new"
+printf '× src/a.test.ts > keeps failing\n' > "$c/baseline.txt"
+run_gates_fixture "$c" "$H/gates-new.log" newer >/dev/null 2>&1 \
+  || fail "FR-018 gates run (new failure) failed"
+awk -F'\t' '$3=="gate" && $5=="fail" {print $6}' "$c/incidents.log" \
+  | grep -q '^new-1: × src/b.test.ts > brand new$' \
+  || fail "FR-018 detail: $(awk -F'\t' '$3=="gate"{print $6}' \
+       "$c/incidents.log")"; ok
+
+c="$H/c-fr019"; mkdir -p "$c"
+gate_log "$H/gates-nb.log" "src/a.test.ts > keeps failing"
+run_gates_fixture "$c" "$H/gates-nb.log" nobase >/dev/null 2>&1 \
+  || fail "FR-019 gates run failed"
+awk -F'\t' '$3=="gate" && $5=="fail" {print $6}' "$c/incidents.log" \
+  | grep -q 'no baseline' \
+  || fail "FR-019 detail: $(cat "$c/incidents.log")"; ok
+
+# --- FR-020: `baseline` rows are not worst offenders ------------------
+c="$H/c-fr020"; mkdir -p "$c"
+{ printf '%s\t1\tgate\ttest (x)\tfail\tnew-1: a\n' "$(date -Iseconds)"
+  printf '%s\t1\tgate\ttest (x)\tbaseline\tsame as base\n' \
+    "$(date -Iseconds)"; } > "$c/incidents.log"
+inc=$(GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_REPO=fixture/repo \
+  "$repo/bin/gsp" incidents summary 2>/dev/null) \
+  || fail "FR-020 incidents summary failed"
+offenders=${inc#*worst offenders}
+grep -q 'baseline' <<<"$offenders" \
+  && fail "FR-020 a baseline row reached worst offenders"; ok
+grep -q 'fail' <<<"$offenders" \
+  || fail "FR-020 fail rows disappeared from worst offenders"; ok
+dig=$(GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_REPO=fixture/repo \
+  "$repo/bin/gsp" incidents digest 2>/dev/null) \
+  || fail "FR-020 incidents digest failed"
+grep -q 'baseline' <<<"$dig" && fail "FR-020 digest grouped a baseline row"; ok
+
+# --- FR-021/FR-022: the retrospective is opt-in, and reports nothing --
+grep -qE '\{GSP_RETRO:-0\}' "$repo/bin/gsp" \
+  || fail "FR-021 GSP_RETRO does not default to 0"; ok
+cat > "$H/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+exit 0
+EOF
+chmod +x "$H/bin/goose"
+c="$H/c-fr021"; mkdir -p "$c"
+gate_log "$H/gates-retro.log" "src/a.test.ts > keeps failing"
+printf '× src/z.test.ts > unrelated\n' > "$c/baseline.txt"
+run_gates_fixture "$c" "$H/gates-retro.log" retroless >/dev/null 2>&1 \
+  || fail "FR-021 gates run failed"
+[[ -e "$c/goose.calls" ]] || fail "FR-021 fixture spent no model call"; ok
+ls "$c"/retro/*.md >/dev/null 2>&1 \
+  && fail "FR-021 a retro fired with GSP_RETRO unset"; ok
+
+c="$H/c-fr022"; mkdir -p "$c"
+printf '× src/z.test.ts > unrelated\n' > "$c/baseline.txt"
+GSP_RETRO=1 run_gates_fixture "$c" "$H/gates-retro.log" retroed \
+  >/dev/null 2>&1 || fail "FR-022 gates run failed"
+awk -F'\t' '$3=="retro" && $5=="empty"' "$c/incidents.log" | grep -q . \
+  || fail "FR-022 no empty-retro incident: $(cat "$c/incidents.log")"; ok
+
+# --- FR-023: the rolling ledger is windowed on append -----------------
+c="$H/c-fr023"; mkdir -p "$c/retro"
+old_ts=$(( $(date +%s) - 40 * 86400 ))
+new_ts=$(date +%s)
+{ printf '%s\tbuild\t2026-08-21T00:00:00\timpl\ta/b\tok\t0\t12\n' "$old_ts"
+  printf '%s\tbuild\t2026-09-30T00:00:00\timpl\ta/b\tok\t0\t12\n' "$new_ts"
+} > "$c/retro/ledger.tsv"
+cat > "$H/s-fr023.sh" <<'EOF'
+: > "$CACHE/empty.ledger"
+retro_ledger_append "$RETRO_DIR/ledger.tsv" build "$CACHE/empty.ledger"
+EOF
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GOOSE_RECIPE_PATH="$H/recipes" hard "$H/s-fr023.sh" \
+  || fail "FR-023 append/prune failed"
+grep -q "^$old_ts" "$c/retro/ledger.tsv" \
+  && fail "FR-023 a 40-day-old row survived the window"; ok
+grep -q "^$new_ts" "$c/retro/ledger.tsv" \
+  || fail "FR-023 today's row was pruned"; ok
+
+# --- FR-024: --check is non-zero only when the repo is ahead ----------
+mk_sync_fixture() {   # mk_sync_fixture <dir> <repo-version> <inst-version>
+  local d=$1
+  rm -rf "$d"; mkdir -p "$d/repo/recipes" "$d/installed/recipes"
+  cp "$repo/sync-goose-config" "$d/repo/sync-goose-config"
+  printf 'version: %s\ntitle: fixture\n' "$2" > "$d/repo/recipes/x.yaml"
+  printf 'version: %s\ntitle: fixture\n' "$3" \
+    > "$d/installed/recipes/x.yaml"
+}
+sync_check() {   # sync_check <dir>
+  GOOSE_CONFIG_DIR="$1/installed" \
+    GSP_RECIPE_SYNC="$repo/libexec/gsp-recipe-sync" \
+    bash "$1/repo/sync-goose-config" --check
+}
+mk_sync_fixture "$H/sync-ahead" 1.2.0 1.1.0
+rc=0; sync_check "$H/sync-ahead" >/dev/null 2>&1 || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-024 repo 1.2.0 vs installed 1.1.0 exited 0"; ok
+mk_sync_fixture "$H/sync-behind" 1.0.0 1.1.0
+rc=0; sync_check "$H/sync-behind" >/dev/null 2>&1 || rc=$?
+[[ $rc -eq 0 ]] || fail "FR-024 repo 1.0.0 vs installed 1.1.0 exited $rc"; ok
+# identical copies are not drift at all
+mk_sync_fixture "$H/sync-same" 1.1.0 1.1.0
+rc=0; sync_check "$H/sync-same" >/dev/null 2>&1 || rc=$?
+[[ $rc -eq 0 ]] || fail "FR-024 identical recipes exited $rc"; ok
+# 1.10.0 is ahead of 1.9.0: the comparison is semver, not string
+mk_sync_fixture "$H/sync-semver" 1.10.0 1.9.0
+rc=0; sync_check "$H/sync-semver" >/dev/null 2>&1 || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-024 1.10.0 vs 1.9.0 compared as strings"; ok
+
+# --- FR-025: the install direction, repo -> ~/.config/goose -----------
+d="$H/sync-install"
+rm -rf "$d"; mkdir -p "$d/repo/recipes" "$d/installed/recipes"
+cp "$repo/sync-goose-config" "$d/repo/sync-goose-config"
+printf 'version: 2.0.0\ntitle: installed by gsp\n' > "$d/repo/recipes/y.yaml"
+GOOSE_CONFIG_DIR="$d/installed" \
+  GSP_RECIPE_SYNC="$repo/libexec/gsp-recipe-sync" \
+  bash "$d/repo/sync-goose-config" --install >/dev/null \
+  || fail "FR-025 --install failed"
+[[ -f "$d/installed/recipes/y.yaml" ]] \
+  || fail "FR-025 the recipe was not installed"; ok
+cmp -s "$d/repo/recipes/y.yaml" "$d/installed/recipes/y.yaml" \
+  || fail "FR-025 installed content differs from the repo copy"; ok
+
+# --- FR-026: the ladder log names the recipe version ------------------
+c="$H/c-fr026"; mkdir -p "$c"
+printf 'version: 9.9.9\ntitle: fixture recipe\n' > "$H/recipes/faker.yaml"
+cat > "$H/s-fr026.sh" <<'EOF'
+GSP_NO_FALLBACK=1 goose_run faker --provider rung1 --model m1
+EOF
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GOOSE_RECIPE_PATH="$H/recipes" GOOSE_SHIM_CALLS="$c/goose.calls" \
+  hard "$H/s-fr026.sh" >/dev/null 2>&1 || fail "FR-026 goose_run failed"
+tail -1 "$c/fallback.log" | cut -f6 | grep -qx '9.9.9' \
+  || fail "FR-026 no recipe version: $(tail -1 "$c/fallback.log")"; ok
+rm -f "$H/recipes/faker.yaml"
+
+# --- the house rules this change is bound by --------------------------
+bash -n "$repo/bin/gsp" || fail "bin/gsp syntax"; ok
+bash -n "$repo/sync-goose-config" || fail "sync-goose-config syntax"; ok
+python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' \
+  "$repo/libexec/gsp-circuit" || fail "gsp-circuit syntax"; ok
+python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' \
+  "$repo/libexec/gsp-recipe-sync" || fail "gsp-recipe-sync syntax"; ok
+for r in "$repo"/recipes/*.yaml; do
+  python3 -c 'import yaml,sys; yaml.safe_load(open(sys.argv[1]))' "$r" \
+    || fail "recipe does not parse as YAML: $r"
+done; ok
+
+unset -f hard grep_soon gate_log run_gates_fixture sl
+unset -f mk_sync_fixture sync_check

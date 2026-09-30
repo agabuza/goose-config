@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Recipe drift between this repo and an installed Goose config.
+
+ENS-GSP-HARD-001 FR-024. `sync-goose-config` copied one way only -
+installed -> repo - so a machine whose ~/.config/goose was older than
+the repo reverted merged work on the next sync (issue #24). Telling
+"the repo moved ahead" from "this machine is merely different" is a
+semver comparison, which is data-structure work, so it lives here and
+not in the shell script.
+
+    check --repo <dir> --installed <dir>
+
+prints one TSV row per differing recipe:
+
+    <name>  <repo-version>  <installed-version>  <verdict>
+
+verdict is `repo-newer` (the repo's version: is strictly higher),
+`installed-newer`, or `same-version` (the files differ but neither
+version: moved - a hand edit on one side). Exit 1 when any row is
+`repo-newer`, which is the only case that means the installed copy is
+stale; otherwise exit 0.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import sys
+
+_VERSION = re.compile(r"^\s*version:\s*[\"']?([^\"'\s#]+)", re.M)
+
+
+def version_of(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return ""
+    m = _VERSION.search(text)
+    return m.group(1) if m else ""
+
+
+def parse_version(raw: str) -> tuple:
+    """A sortable key. Numeric runs compare as numbers so 1.10.0 beats
+    1.9.0; anything else compares as text, and a missing version sorts
+    below every stated one rather than being treated as 0.0.0."""
+    if not raw:
+        return ()
+    parts: list = []
+    for chunk in re.split(r"[.+-]", raw):
+        if chunk.isdigit():
+            parts.append((1, int(chunk), ""))
+        elif chunk:
+            parts.append((0, 0, chunk))
+    return tuple(parts)
+
+
+def read_bytes(path: str) -> bytes:
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except OSError:
+        return b""
+
+
+def recipes_in(root: str) -> dict:
+    found = {}
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            if not name.endswith(".yaml") or ".bak." in name:
+                continue
+            full = os.path.join(dirpath, name)
+            found[os.path.relpath(full, root)] = full
+    return found
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    repo = recipes_in(args.repo)
+    installed = recipes_in(args.installed)
+    stale = 0
+    for rel in sorted(repo):
+        repo_path = repo[rel]
+        inst_path = installed.get(rel)
+        rv = version_of(repo_path)
+        iv = version_of(inst_path) if inst_path else ""
+        if inst_path is not None and read_bytes(repo_path) == read_bytes(
+            inst_path
+        ):
+            continue
+        if inst_path is None:
+            verdict = "repo-newer"
+        elif parse_version(rv) > parse_version(iv):
+            verdict = "repo-newer"
+        elif parse_version(rv) < parse_version(iv):
+            verdict = "installed-newer"
+        else:
+            verdict = "same-version"
+        if verdict == "repo-newer":
+            stale += 1
+        print("%s\t%s\t%s\t%s" % (rel, rv or "-", iv or "-", verdict))
+    for rel in sorted(set(installed) - set(repo)):
+        print("%s\t-\t%s\t%s" % (rel, version_of(installed[rel]) or "-",
+                                 "installed-only"))
+    return 1 if stale else 0
+
+
+def cmd_plan(args: argparse.Namespace) -> int:
+    """The files `--install` would copy: every repo recipe the install
+    does not already hold byte-identically. Printing the plan keeps the
+    copying itself in the shell, where it is one `install -Dm644`."""
+    repo = recipes_in(args.repo)
+    installed = recipes_in(args.installed)
+    for rel in sorted(repo):
+        inst = installed.get(rel)
+        if inst is not None and read_bytes(repo[rel]) == read_bytes(inst):
+            continue
+        print(rel)
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="gsp-recipe-sync")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name, func in (("check", cmd_check), ("plan", cmd_plan)):
+        p = sub.add_parser(name)
+        p.add_argument("--repo", required=True)
+        p.add_argument("--installed", required=True)
+        p.set_defaults(func=func)
+    args = ap.parse_args(argv)
+    for d in (args.repo, args.installed):
+        if not os.path.isdir(d):
+            print("not a directory: %s" % d, file=sys.stderr)
+            return 2
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

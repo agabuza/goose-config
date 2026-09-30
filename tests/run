@@ -14,6 +14,11 @@ mkdir -p "$tmp/specs/features/thing/decisions"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass=0; ok() { pass=$((pass+1)); }
 
+# ENS-GSP-HARD-001 Phase 0. Sourced HERE, ahead of the corpus cases,
+# because this file stops at its first failure and the hardening cases
+# must not be hidden behind an unrelated one.
+source "$here/hardening"
+
 cat > "$tmp/specs/THING_SPECIFICATION.md" <<'EOF'
 # Thing Specification
 
