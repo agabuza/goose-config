@@ -1,0 +1,392 @@
+# GSP Orchestrator Hardening — Phase 0: Stop the Bleeding
+
+**Specification ID:** ENS-GSP-HARD-001
+**Status:** Proposed — implementation blocked by FR-027 pending owner
+confirmation of FR-005 timeout defaults (OD-GSP-HARD-001-001)
+**Version:** 1.0.1
+
+## 1. Purpose
+
+`bin/gsp` orchestrates the reviewer/fixer/author loop over `goose run`. The
+retrospective for 2026-09-23..30 (issues #16-#24, epic #48) found that the
+loop's cost is dominated by missing guardrails, not by model quality: spent
+providers retried as if healthy, unbounded `goose run` streams, an unused
+global turn cap, dead auto-compaction, a stranded outbox, a re-entrant
+READY loop, gate incidents written before the baseline diff, a retro that
+runs but never writes, and a one-way config sync that can revert merged
+work. Phase 0 closes each of these with a deterministic, locally-testable
+behaviour change.
+
+## 2. Evidence
+
+- #16: PR #210 lost ~6h to DashScope rungs already reporting "1-month quota
+  exhausted, resets 10-05 16:00 UTC"; Terra spec-author hit quota 21x in 4h.
+- #17: a quota-killed `goose run` stream hangs for ~3h with no wall clock.
+- #18: the only turn cap is `GOOSE_MAX_TURNS=150` (config.yaml:109); Spec
+  Author's own budget is "at most 12 reads", median 28 turns, max 150.
+- #19: `GOOSE_AUTO_COMPACT_THRESHOLD: 0.6` (config.yaml:99) is relative to
+  a 400K-1M window; 0 compactions fired across 8,598 turns.
+- #20: completed reviews strand in `$GSP_CACHE/outbox` for days.
+- #21: `specloop`/`loop` re-entered after READY restart at round 0, because
+  a READY verdict deletes the checkpoint (bin/gsp:3497) instead of marking
+  it.
+- #22: `run_gates` (bin/gsp:1382) writes its incident at line 1404, before
+  the baseline diff at line 1411 has run; 40/47 "fail" incidents were the
+  unchanged baseline.
+- #23: retro runs 113x/week and writes nothing (`GSP_RETRO` defaults to
+  `1` at bin/gsp:1532, but nothing checks the summary it produces).
+- #24: `sync-goose-config` only copies installed -> repo (sync-goose-config
+  lines 27-56); a stale local install would revert merged PR #15 on the
+  next sync.
+
+## 3. Scope
+
+In scope: `bin/gsp`, `config.yaml`, `sync-goose-config`, and any new file
+under `libexec/` needed to hold the data-structure logic these
+requirements imply, plus tests under `tests/`. This repository has no
+pnpm/Node project; the gate for every change here is `bash tests/run`, not
+`gsp gates` (that command targets the separate `GSP_MAIN` checkout and
+does not apply to this repo's own code). Out of scope:
+`agabuza/ensans-storefront` and ENS-WORKFLOW-001, which this unit
+references but does not modify.
+
+## 4. Requirements
+
+Each row below is a short label; the full requirement and its acceptance
+criterion (checkable by `bash tests/run`, no network, no model call)
+follow immediately as prose.
+
+### 4.1 Provider circuit breaker
+
+| ID | Requirement |
+|---|---|
+| **FR-001** | Persist quota state with a parsed reset time. |
+| **FR-002** | Exponential cooldown (15m/1h/4h) with no reset time. |
+| **FR-003** | Skip a cooling-down rung; log `skip-cooldown`. |
+| **FR-004** | `gsp probe` shows/clears persisted circuit state. |
+
+**FR-001.** On a `quota` classification, `goose_run` persists an entry for
+`<provider>/<model>` under `$GSP_CACHE/providers.json`, recording the
+reset time parsed from the upstream text when one is present.
+*Acceptance:* seed a quota error string containing a parseable reset time
+(e.g. "resets 10-05 16:00 UTC"); a `record_quota`-style helper writes
+`{"<provider>/<model>": {"until": "<ISO8601>", "source": "reset"}}`; a
+test parses `providers.json` with `python3 -c` and asserts the key and
+`source: reset`.
+
+**FR-002.** When no reset time can be parsed, the same rung's cooldown
+escalates per consecutive failure: 15 minutes, then 1 hour, then 4 hours,
+capped at 4 hours.
+*Acceptance:* call the cooldown helper three times for one rung with no
+reset time given, mocking `date +%s` to a fixed epoch; assert the
+recorded `until` values are `now+900s`, `now+3600s`, `now+14400s` in
+turn, and a fourth call stays at `now+14400s`.
+
+**FR-003.** Before attempting a rung, `goose_run` checks
+`providers.json`; a rung whose `until` is still in the future is skipped
+with zero `goose run` invocations, and a line is appended to
+`fallback.log` classified `skip-cooldown`.
+*Acceptance:* seed `providers.json` with a future `until` for the only
+rung in a fake ladder; put a `goose` shim earlier on `PATH` that touches
+a sentinel file if invoked; call `goose_run`; assert the sentinel was
+never created and the last `fallback.log` line reads `skip-cooldown`.
+
+**FR-004.** `gsp probe` shows each rung's persisted circuit state next to
+its live status; `gsp probe clear [<provider> <model>|--all]` removes
+matching entries from `providers.json`.
+*Acceptance:* seed a cooldown entry, shim `goose`/`gh` for an instant
+local probe, run `gsp probe`, and grep its output for the cooldown
+marker; run `gsp probe clear --all` and assert `providers.json` is empty
+or absent.
+
+### 4.2 Wall-clock budget
+
+| ID | Requirement |
+|---|---|
+| **FR-005** | Wrap every `goose run` call in `timeout <budget>`. |
+| **FR-006** | Classify exit 124/137 as `timeout`; step to next rung. |
+
+**FR-005.** Every `goose run` invocation inside `goose_run`'s attempt
+loop is wrapped in `timeout <seconds>`, where `<seconds>` is
+`GSP_TIMEOUT_<ROLE>` if set, else a per-role default: spec-author 1200;
+spec-review, spec-verify and spec-draft 1500; pr-review 1500; pr-fix
+1800; impl 5400; every other recipe 600.
+
+Note: the problem statement fixes the turn budgets (§4.3) and context
+limits (§4.4) by number but leaves the wall-clock minutes themselves to
+this specification. The seconds above are a proposal derived from the
+matching turn budgets, and are carried into §8 for confirmation before
+implementation rather than presented as a dictated constant. The pending
+confirmation is registered as OD-GSP-HARD-001-001 in `specs/README.md` §8.
+
+*Acceptance:* a unit test resolves the timeout budget for each named
+recipe and for an unnamed one, asserting the seconds above; a second
+assertion sets `GSP_TIMEOUT_IMPL=99` and confirms it overrides impl's
+default. The resolver is a pure function of recipe name and environment.
+
+**FR-006.** Exit 124 or 137 from that `timeout` is classified `timeout`
+(new, distinct from `transient`/`fail`/`context`/`quota`/`auth`), is
+recorded via `incident model ... timeout`, and moves `goose_run` to the
+next rung without a same-rung retry.
+*Acceptance:* call the classification function with `st=124` and empty
+output; assert the result is `timeout`. Drive `goose_run`'s loop with a
+`goose` shim that exits 124 on rung 1 and 0 on rung 2; assert rung 2 is
+reached with no repeated attempt on rung 1, and `incidents.log` gained a
+`timeout` row.
+
+### 4.3 Turn and tool-repetition budgets
+
+| ID | Requirement |
+|---|---|
+| **FR-007** | Per-role `--max-turns`, env-overridable. |
+| **FR-008** | `--max-tool-repetitions 3` on every call. |
+| **FR-009** | `config.yaml` `GOOSE_MAX_TURNS` lowered to 80. |
+
+**FR-007.** `goose_run` passes `--max-turns <N>` on every invocation:
+spec-author 20; spec-review, spec-verify and spec-draft 25 (grouped, per
+`ladder_for`'s existing case); pr-review 25; pr-fix 30; impl 60; every
+other recipe 8. Each is overridable via `GSP_MAX_TURNS_<ROLE>`.
+*Acceptance:* a unit test resolves `--max-turns` for each named recipe
+and for one unnamed recipe (e.g. `probe`), asserting 20/25/25/25/30/60/8
+respectively; `GSP_MAX_TURNS_PR_FIX=99` is asserted to override pr-fix's
+value.
+
+**FR-008.** `goose_run` passes `--max-tool-repetitions 3` on every
+invocation, overridable via `GSP_MAX_TOOL_REPETITIONS`.
+*Acceptance:* grep `bin/gsp` for the `--max-tool-repetitions` argument
+construction inside `goose_run`; a unit test asserts the default value
+`3` and that `GSP_MAX_TOOL_REPETITIONS=5` overrides it.
+
+**FR-009.** `config.yaml`'s top-level `GOOSE_MAX_TURNS` is lowered from
+`150` to `80`.
+*Acceptance:* `grep -qE '^GOOSE_MAX_TURNS: 80$' config.yaml` succeeds and
+`grep -q 'GOOSE_MAX_TURNS: 150' config.yaml` fails.
+
+### 4.4 Context-limit exports
+
+| ID | Requirement |
+|---|---|
+| **FR-010** | Per-role `GOOSE_CONTEXT_LIMIT` export, env-overridable. |
+
+**FR-010.** `goose_run` exports `GOOSE_CONTEXT_LIMIT` before invoking
+`goose`: `96000` for the author/fixer roles (spec-author, pr-fix,
+spec-write); `160000` for the reviewer/impl roles (spec-review,
+spec-verify, pr-review, impl). Each is overridable via
+`GSP_CONTEXT_LIMIT_<ROLE>`. Roles named in neither list get no export
+from this requirement.
+*Acceptance:* a unit test resolves the context limit for every role
+named above, asserting 96000 or 160000 as listed, and asserts an unnamed
+role (e.g. `retro`) yields no value; `GSP_CONTEXT_LIMIT_IMPL=50000` is
+asserted to override impl's value.
+
+### 4.5 Outbox integrity
+
+| ID | Requirement |
+|---|---|
+| **FR-011** | Flush the outbox at command start, skip closed/merged. |
+| **FR-012** | `gsp status` shows outbox count and oldest age. |
+| **FR-013** | `gsp ready` refuses while its PR has an unflushed item. |
+
+**FR-011.** At the start of any `gsp` command other than `gsp ready` that
+can reach GitHub, if `gh_reachable` succeeds, the outbox is flushed
+automatically, skipping any queued item whose PR is closed or merged and
+replaying only to PRs still `OPEN`.
+*Acceptance:* seed two outbox files for two fixture PR numbers; stub
+`gh` to report one `OPEN` and one `MERGED`; stub the posting step; call
+the startup-flush function directly; assert only the `OPEN` PR's file
+was replayed/removed and the `MERGED` PR's file was not silently posted.
+
+**FR-012.** `gsp status` additionally prints the outbox's item count and
+the age of its oldest item.
+*Acceptance:* seed two outbox files with distinct mtimes; stub `gh pr
+list` to return no open PRs; run `gsp status`; grep its output for the
+count (`2`) and an age figure derived from the older file's mtime.
+
+**FR-013.** Before any outbox replay, `gsp ready <pr>` exits non-zero,
+with no model call, when that PR has a pending outbox item. `gsp ready`
+is exempt from FR-011's automatic replay.
+*Acceptance:* seed `$GSP_CACHE/outbox/pr<N>-round1.md`; stub `gh`; run
+`gsp ready <N>`; assert a non-zero exit and that the stub recording
+`goose` invocations was never called.
+
+### 4.6 READY checkpoint idempotency
+
+| ID | Requirement |
+|---|---|
+| **FR-014** | Write a `ready_ack` (verdict + head sha) on READY. |
+| **FR-015** | Same head re-entry exits 0 "already READY". |
+| **FR-016** | `--reopen "<reason>"` clears it and posts the reason. |
+| **FR-017** | A new head reopens the loop automatically. |
+
+**FR-014.** On a READY verdict, `specloop`/`loop` persist a `ready_ack`
+record — verdict and the branch head sha at that moment — instead of
+unconditionally deleting the checkpoint.
+*Acceptance:* with `goose`/`gh` stubbed so review returns READY, run
+`specloop <pr>` against a fixture branch; assert a `ready_ack` file
+exists afterward naming `READY` and the fixture's head sha.
+
+**FR-015.** Re-invoking `specloop`/`loop` while the branch head still
+equals the `ready_ack`'s recorded sha exits 0 immediately with "already
+READY", with no review or author call.
+*Acceptance:* seed a `ready_ack` at the fixture's current head sha; run
+`specloop`/`loop` again with `goose`/`gh` stubbed to fail the test if
+invoked; assert exit 0, the "already READY" message, and zero stub
+calls.
+
+**FR-016.** `--reopen "<reason>"` clears the `ready_ack`, posts the
+given reason, then proceeds with normal looping.
+*Acceptance:* seed a `ready_ack`; run with `--reopen "regression
+found"` and a stubbed `gh pr comment`; assert the `ready_ack` file is
+gone and the stub recorded a call whose body contains "regression
+found".
+
+**FR-017.** If the branch head has moved past the `ready_ack`'s recorded
+sha, looping resumes automatically without `--reopen`.
+*Acceptance:* seed a `ready_ack` with an old sha; stub the head lookup
+to return a different sha; run `specloop`; assert it proceeds into the
+review/author flow instead of reporting "already READY".
+
+### 4.7 Gate-incident accuracy
+
+| ID | Requirement |
+|---|---|
+| **FR-018** | Incident after the baseline diff: `baseline` or `fail`. |
+| **FR-019** | No baseline cached: still `fail`, detail says so. |
+| **FR-020** | `gsp incidents` worst-offenders excludes `baseline`. |
+
+**FR-018.** `run_gates` computes the baseline diff before writing any
+gate incident, when a cached baseline exists and the label is not
+`baseline`. The incident result is `baseline` when the diff is empty,
+else `fail` with detail `new-N: <first line of the diff>`.
+*Acceptance:* seed `$GSP_CACHE/baseline.txt` and a fixture gate log
+whose failing set matches it exactly; run `run_gates` against the
+fixture; grep `incidents.log` for a `baseline` result, not `fail`. A
+second fixture with one additional failing test asserts a `fail` row
+whose detail matches `new-1: <that test name>`.
+
+**FR-019.** When no cached baseline exists, `run_gates` still records
+`fail`, with detail `no baseline cached`, preserving visibility until a
+baseline is established.
+*Acceptance:* with `$GSP_CACHE/baseline.txt` absent, run `run_gates`
+against a fixture with a failing test; grep `incidents.log` for a `fail`
+row whose detail contains `no baseline`.
+
+**FR-020.** `gsp incidents summary` and `gsp incidents digest` exclude
+rows whose result is `baseline` from their "worst offenders" / grouping
+output.
+*Acceptance:* seed `incidents.log` with `fail` and `baseline` rows
+sharing a subject; run `gsp incidents summary`; assert `baseline` rows
+are absent from "worst offenders" while `fail` rows still appear.
+
+### 4.8 Retrospective discipline
+
+| ID | Requirement |
+|---|---|
+| **FR-021** | `GSP_RETRO` defaults to `0` (opt-in). |
+| **FR-022** | Empty/missing summary is an `incident retro empty`. |
+| **FR-023** | The retro ledger is windowed by time on append. |
+
+**FR-021.** `GSP_RETRO` defaults to `0`; the automatic per-command
+retrospective fires only when the caller explicitly sets `GSP_RETRO=1`.
+*Acceptance:* `grep -qE '\{GSP_RETRO:-0\}' bin/gsp` succeeds (the literal
+default changed from `1`); run a stubbed command with `GSP_RETRO` unset
+and assert no file appears under `$GSP_CACHE/retro/`.
+
+**FR-022.** When `GSP_RETRO=1` and a retrospective completes but its
+summary file is empty or missing, an incident is recorded: kind `retro`,
+subject the label, result `empty`.
+*Acceptance:* stub the retro recipe call to exit 0 without writing its
+output file; run the retro path with `GSP_RETRO=1`; grep
+`incidents.log` for a row with kind `retro` and result `empty`.
+
+**FR-023.** The rolling ledger `$GSP_CACHE/retro/ledger.tsv` is windowed
+by time: on append, rows older than `GSP_RETRO_LEDGER_DAYS` (default 30)
+are dropped.
+*Acceptance:* seed `ledger.tsv` with one row timestamped 40 days ago and
+one timestamped now; invoke the append/prune step; assert the 40-day row
+is gone and today's row remains.
+
+### 4.9 Recipe sync integrity
+
+| ID | Requirement |
+|---|---|
+| **FR-024** | `sync-goose-config --check`: non-zero on real drift. |
+| **FR-025** | Add an install direction, repo -> `~/.config/goose`. |
+| **FR-026** | `gsp` logs the recipe `version:` it ran. |
+
+**FR-024.** `sync-goose-config --check` compares each installed recipe
+against its repo counterpart and exits non-zero only when they differ
+and the repo copy's `version:` is higher (semver-aware) than the
+installed copy's.
+*Acceptance:* build fixture "repo" and "installed" recipe directories
+differing only in `version:` (repo `1.2.0`, installed `1.1.0`); run
+`sync-goose-config --check` against them; assert non-zero exit. Repeat
+with repo `1.0.0` / installed `1.1.0`; assert exit 0.
+
+**FR-025.** `sync-goose-config` gains an install direction, repo ->
+`~/.config/goose` (e.g. `--install`), alongside the existing installed
+-> repo direction.
+*Acceptance:* fixture repo with a recipe and an empty fixture
+"installed" directory; run `sync-goose-config --install` with the
+install path overridden to the fixture; assert the recipe now exists
+there with matching content.
+
+**FR-026.** `goose_run` logs the invoked recipe's `version:` field (read
+from its YAML) on every call, alongside the existing recipe/rung/result
+line.
+*Acceptance:* seed a fixture recipe with `version: 9.9.9`; stub `goose`
+to succeed immediately; invoke `goose_run` for that recipe; grep the
+resulting `fallback.log`/run-ledger line for `9.9.9`.
+
+### 4.10 Adoption blocker
+
+| ID | Requirement |
+|---|---|
+| **FR-027** | Owner confirms FR-005 defaults before implementation. |
+
+**FR-027.** Implementation of this specification MUST NOT begin until the
+owner accepts OD-GSP-HARD-001-001, confirming, changing, or rejecting the
+FR-005 timeout defaults; its proposed status blocks implementation until
+that event.
+*Acceptance:* before implementation begins, its author verifies that the
+§8 register entry for OD-GSP-HARD-001-001 is `accepted`.
+
+## 5. Non-goals
+
+Phase 1/2 items (#25-#47) are explicitly out of scope: GitHub receipts,
+owner-state labels, a model registry, JSON verdict schemas, a recipe
+compiler, and a Python orchestration core. This unit makes no change to
+ENS-WORKFLOW-001 or to `agabuza/ensans-storefront`. It performs no
+provider/model re-selection beyond what FR-001 through FR-026 require —
+existing ladders, rung order and vendor-balancing logic are unchanged.
+Reconciling the currently installed `~/.config/goose` against this repo
+is an operational step to run after merge (via FR-024/FR-025), not part
+of this code change.
+
+## 6. Acceptance
+
+This specification is satisfied when:
+
+1. Every requirement in §4 has a corresponding case in `tests/run` (or a
+   file it sources) that exercises the acceptance criterion stated
+   above, using local shims for `goose` and `gh` — no network access, no
+   live model call, no dependency on the real `$GSP_CACHE`.
+2. `bash tests/run` exits 0.
+3. Every recipe under `recipes/` still parses as YAML
+   (`python3 -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))"`).
+4. No line added or modified by the implementing change exceeds 80
+   columns.
+5. No file's execute mode changes relative to `main` except where a
+   requirement explicitly adds a new executable script.
+6. Every recipe touched by the implementing change has its `version:`
+   bumped from the value on `main`.
+7. The PR carries no secret, key or token, and `.gitignore` is unchanged
+   or only extended, never narrowed.
+8. The owner has reviewed and merged it (ENS-WORKFLOW-001 §5); this
+   specification PR itself is never self-merged.
+
+## 7. Version history
+
+| Version | Date | Change |
+|---|---|---|
+| 1.0.1 | 2026-09-30 | §4 fixes timeout confirmation, `ready` replay, and implementation blocking. |
