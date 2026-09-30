@@ -1,0 +1,695 @@
+# ENS-GSP-TELE-001: one case per FR row, sourced by tests/run.
+#
+# Sourced early, ahead of the corpus cases, for the same reason
+# tests/hardening is: tests/run stops at its first failure, so a case
+# placed behind an unrelated red one never runs at all.
+#
+# Every case is local. Fixture sessions.db files are built here, the
+# registry is a fixture unless the case is specifically about the
+# committed one, and nothing reads the real ~/.local/share/goose,
+# $GSP_CACHE or the network. No model is ever called.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+T="$tmp/tele"; mkdir -p "$T"
+MODELS="$repo/libexec/gsp-models"
+USAGE="$repo/libexec/gsp-usage"
+REG="$repo/libexec/models.json"
+[[ -r $MODELS ]] || fail "libexec/gsp-models is missing"
+[[ -r $USAGE ]] || fail "libexec/gsp-usage is missing"
+[[ -r $REG ]] || fail "libexec/models.json is missing"; ok
+
+# mkdb <out.db> <spec.json> : build a fixture sessions.db in the live
+# schema's shape - the columns gsp usage actually reads, and the
+# usage_ledger -> sessions foreign key FR-005's join depends on.
+cat > "$T/mkdb.py" <<'PYEOF'
+import json, sqlite3, sys, time
+out, spec_path = sys.argv[1], sys.argv[2]
+spec = json.load(open(spec_path, encoding="utf-8"))
+now = int(time.time())
+c = sqlite3.connect(out)
+c.executescript("""
+create table sessions (id text primary key, name text not null default '',
+  recipe_json text, provider_name text);
+create table usage_ledger (id integer primary key autoincrement,
+  session_id text not null, created_timestamp integer not null, model text,
+  input_tokens integer, output_tokens integer, total_tokens integer,
+  cache_read_tokens integer, cache_write_tokens integer, cost real,
+  cost_source text, is_compaction integer);
+create table messages (id integer primary key autoincrement,
+  session_id text not null, role text not null default 'user',
+  content_json text not null, created_timestamp integer not null);
+""")
+for s in spec.get("sessions", []):
+    c.execute("insert into sessions (id,name,recipe_json,provider_name)"
+              " values (?,?,?,?)",
+              (s["id"], s.get("name", s["id"]),
+               json.dumps({"title": s["title"]}) if s.get("title") else
+               s.get("recipe_json"), s.get("provider_name")))
+for r in spec.get("ledger", []):
+    for _ in range(int(r.get("repeat", 1))):
+        c.execute(
+            "insert into usage_ledger (session_id,created_timestamp,model,"
+            "input_tokens,output_tokens,total_tokens,cache_read_tokens,"
+            "cost,cost_source,is_compaction) values (?,?,?,?,?,?,?,?,?,?)",
+            (r["session_id"], now - int(r.get("age", 60)), r.get("model"),
+             r.get("input_tokens"), r.get("output_tokens"),
+             r.get("total_tokens"), r.get("cache_read_tokens"),
+             r.get("cost"), r.get("cost_source"),
+             int(r.get("is_compaction", 0))))
+c.commit()
+PYEOF
+mkdb() { python3 "$T/mkdb.py" "$1" "$2" || fail "fixture db $1"; }
+
+# usage_text <db> <registry> [args...] : run the real command end to end.
+# bash "$repo/bin/gsp" so BASH_SOURCE is absolute and libexec resolves to
+# THIS checkout rather than $GSP_MAIN.
+usage_run() {
+  local db=$1 reg=$2; shift 2
+  env GOOSE_SESSIONS_DB="$db" GSP_MODELS_REGISTRY="$reg" \
+      GSP_CACHE="$T/cache" GSP_MAIN="$T/main" \
+      bash "$repo/bin/gsp" usage "$@" 2>"$T/err"
+}
+
+# ---- FR-001: the registry's shape is checked, not assumed -------------
+python3 "$MODELS" --registry "$REG" lint >/dev/null \
+  || { cat "$T/err" 2>/dev/null; fail "FR-001 committed registry failed lint"; }
+ok
+python3 - "$REG" <<'PY' || fail "FR-001 field set / types"
+import json, sys
+FIELDS = {"tier", "cost_known", "cost_per_1m_input", "cost_per_1m_output",
+          "cost_per_1m_cache_read", "served_on_plan", "cost_source"}
+TIERS = {"FRONTIER", "HEAVY", "STANDARD", "ECONOMY", "LOCAL"}
+reg = json.load(open(sys.argv[1], encoding="utf-8"))
+assert reg, "registry is empty"
+for key, e in reg.items():
+    assert "/" in key, key
+    assert set(e) == FIELDS, (key, sorted(e))
+    assert e["tier"] in TIERS, (key, e["tier"])
+    assert isinstance(e["cost_known"], bool), key
+    assert isinstance(e["served_on_plan"], bool), key
+    for f in ("cost_per_1m_input", "cost_per_1m_output",
+              "cost_per_1m_cache_read"):
+        v = e[f]
+        assert v is None or (isinstance(v, (int, float))
+                             and not isinstance(v, bool)), (key, f)
+        assert (v is None) == (not e["cost_known"]), (key, f)
+    src = e["cost_source"]
+    assert (src is None) == (not e["cost_known"]), key
+    assert src is None or (isinstance(src, str) and src.strip()), key
+PY
+ok
+# cost_known: true with a null cost field is rejected
+cat > "$T/reg-bad-true.json" <<'EOF'
+{"p/m": {"tier": "STANDARD", "cost_known": true, "cost_per_1m_input": null,
+  "cost_per_1m_output": 1, "cost_per_1m_cache_read": 1,
+  "served_on_plan": true, "cost_source": "vendor page 2026-10-01"}}
+EOF
+python3 "$MODELS" --registry "$T/reg-bad-true.json" lint >/dev/null 2>"$T/e1" \
+  && fail "FR-001 accepted cost_known: true with a null cost"
+grep -q 'cost_known is true but cost_per_1m_input is null' "$T/e1" \
+  || { cat "$T/e1" >&2; fail "FR-001 did not name the null cost field"; }; ok
+# cost_known: false with a non-null cost field is rejected
+cat > "$T/reg-bad-false.json" <<'EOF'
+{"p/m": {"tier": "STANDARD", "cost_known": false, "cost_per_1m_input": 3,
+  "cost_per_1m_output": null, "cost_per_1m_cache_read": null,
+  "served_on_plan": true, "cost_source": null}}
+EOF
+python3 "$MODELS" --registry "$T/reg-bad-false.json" lint >/dev/null 2>"$T/e2" \
+  && fail "FR-001 accepted cost_known: false with a cost"
+grep -q 'cost_known is false but cost_per_1m_input' "$T/e2" \
+  || { cat "$T/e2" >&2; fail "FR-001 did not name the stray cost field"; }; ok
+
+# ---- FR-002: classification is registry-driven, not substring-driven --
+[[ $(grep -c 'TIER = {' "$repo/bin/gsp") -eq 0 ]] \
+  || fail "FR-002 bin/gsp still carries a hardcoded TIER dict"; ok
+# the exact old expression, not a mention of it in a comment:
+#   "LOCAL" if m and ("granite" in m or "qwen" in m or "ornith" in m)
+grep -q '"ornith" in m' "$repo/bin/gsp" \
+  && fail "FR-002 the substring heuristic is still in bin/gsp"; ok
+grep -q '"granite" in m or' "$repo/bin/gsp" \
+  && fail "FR-002 the granite substring heuristic survives"; ok
+grep -q 'def tier(' "$repo/bin/gsp" \
+  && fail "FR-002 a second tier() classifier remains in bin/gsp"; ok
+# A fixture registry that contradicts the old heuristic outright: the
+# paid qwen3.8-max is FRONTIER and the local qwen2.5-coder:14b is LOCAL.
+cat > "$T/reg-fr002.json" <<'EOF'
+{
+  "dashscope/qwen3.8-max": {"tier": "FRONTIER", "cost_known": false,
+    "cost_per_1m_input": null, "cost_per_1m_output": null,
+    "cost_per_1m_cache_read": null, "served_on_plan": true,
+    "cost_source": null},
+  "ollama/qwen2.5-coder:14b": {"tier": "LOCAL", "cost_known": false,
+    "cost_per_1m_input": null, "cost_per_1m_output": null,
+    "cost_per_1m_cache_read": null, "served_on_plan": true,
+    "cost_source": null}
+}
+EOF
+cat > "$T/spec-fr002.json" <<'EOF'
+{"sessions": [{"id": "sa", "provider_name": "dashscope"},
+              {"id": "sb", "provider_name": "ollama"}],
+ "ledger": [
+   {"session_id": "sa", "model": "qwen3.8-max", "input_tokens": 10,
+    "output_tokens": 5, "total_tokens": 15, "cost": 1.0},
+   {"session_id": "sb", "model": "qwen2.5-coder:14b", "input_tokens": 10,
+    "output_tokens": 5, "total_tokens": 15, "cost": 1.0}]}
+EOF
+mkdb "$T/fr002.db" "$T/spec-fr002.json"
+usage_run "$T/fr002.db" "$T/reg-fr002.json" --json > "$T/fr002.json" \
+  || { cat "$T/err" >&2; fail "FR-002 usage --json failed"; }
+python3 - "$T/fr002.json" <<'PY' || fail "FR-002 tiers are not registry-driven"
+import json, sys
+rows = {(r["provider"], r["model"]): r
+        for r in json.load(open(sys.argv[1], encoding="utf-8"))["rows"]}
+assert rows[("dashscope", "qwen3.8-max")]["tier"] == "FRONTIER", rows
+assert rows[("ollama", "qwen2.5-coder:14b")]["tier"] == "LOCAL", rows
+PY
+ok
+# One model name, two providers, two tiers: proof `model` alone is not
+# and cannot be the lookup key.
+cat > "$T/reg-shared.json" <<'EOF'
+{
+  "provider-a/shared-model": {"tier": "FRONTIER", "cost_known": false,
+    "cost_per_1m_input": null, "cost_per_1m_output": null,
+    "cost_per_1m_cache_read": null, "served_on_plan": true,
+    "cost_source": null},
+  "provider-b/shared-model": {"tier": "ECONOMY", "cost_known": false,
+    "cost_per_1m_input": null, "cost_per_1m_output": null,
+    "cost_per_1m_cache_read": null, "served_on_plan": true,
+    "cost_source": null}
+}
+EOF
+cat > "$T/spec-shared.json" <<'EOF'
+{"sessions": [{"id": "pa", "provider_name": "provider-a"},
+              {"id": "pb", "provider_name": "provider-b"}],
+ "ledger": [
+   {"session_id": "pa", "model": "shared-model", "input_tokens": 7,
+    "output_tokens": 3, "total_tokens": 10, "cost": 2.0},
+   {"session_id": "pb", "model": "shared-model", "input_tokens": 7,
+    "output_tokens": 3, "total_tokens": 10, "cost": 1.0}]}
+EOF
+mkdb "$T/shared.db" "$T/spec-shared.json"
+usage_run "$T/shared.db" "$T/reg-shared.json" --json > "$T/shared.json" \
+  || { cat "$T/err" >&2; fail "FR-002 shared-model usage failed"; }
+python3 - "$T/shared.json" <<'PY' || fail "FR-002 provider/model key"
+import json, sys
+rows = {(r["provider"], r["model"]): r["tier"]
+        for r in json.load(open(sys.argv[1], encoding="utf-8"))["rows"]}
+assert rows[("provider-a", "shared-model")] == "FRONTIER", rows
+assert rows[("provider-b", "shared-model")] == "ECONOMY", rows
+PY
+ok
+
+# ---- FR-003 / FR-004: the ladder is linted against the registry ------
+# Split bin/gsp at the dispatcher so ladder_for can be called directly,
+# the same trick tests/hardening uses; then enumerate every rung every
+# recipe can yield, under both deterministic promotion scopes plus the
+# night injection set.
+TLIB="$T/gsp-lib.sh"
+awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$TLIB"
+grep -q '^ladder_for() {' "$TLIB" || fail "FR-003 library split lost ladder_for"
+ok
+cat > "$T/rungs.sh" <<'EOF'
+printf '%s\n' "$NIGHT_DASHSCOPE_RUNGS"
+for _r in $GSP_TELE_RECIPES; do
+  GSP_FAVORABLE_CLOUD=off     ladder_for "$_r"
+  GSP_FAVORABLE_CLOUD=alibaba ladder_for "$_r"
+done
+EOF
+tele_recipes=$(cd "$repo/recipes" && ls *.yaml \
+  | sed 's/\.yaml$//' | tr '\n' ' ')
+[[ -n $tele_recipes ]] || fail "FR-003 found no recipes to walk"
+mkdir -p "$T/cache" "$T/main"
+env GSP_CACHE="$T/cache" GSP_MAIN="$T/main" GSP_DASHSCOPE=1 \
+    GOOSE_RECIPE_PATH="$repo/recipes" GSP_TELE_RECIPES="$tele_recipes default" \
+    bash -euo pipefail -c 'source "$1"; source "$2"' _ "$TLIB" "$T/rungs.sh" \
+    > "$T/rungs.txt" 2>"$T/rungs.err" \
+  || { cat "$T/rungs.err" >&2; fail "FR-003 could not enumerate ladder rungs"; }
+[[ $(grep -c . "$T/rungs.txt") -ge 10 ]] \
+  || { cat "$T/rungs.txt" >&2; fail "FR-003 rung enumeration looks empty"; }; ok
+# FR-003 + FR-004 against the committed registry: every rung registered
+# and served.
+python3 "$MODELS" --registry "$REG" ladder-lint < "$T/rungs.txt" \
+    >/dev/null 2>"$T/ladder.err" \
+  || { cat "$T/ladder.err" >&2
+       fail "FR-003/FR-004 a live ladder rung is unregistered or unserved"; }
+ok
+# FR-003: drop one rung's model from the registry; the lint must fail and
+# name it.
+python3 - "$REG" "$T/reg-missing.json" <<'PY' || fail "FR-003 fixture build"
+import json, sys
+reg = json.load(open(sys.argv[1], encoding="utf-8"))
+del reg["chatgpt_codex/gpt-5.6-terra"]
+json.dump(reg, open(sys.argv[2], "w", encoding="utf-8"))
+PY
+python3 "$MODELS" --registry "$T/reg-missing.json" ladder-lint \
+    < "$T/rungs.txt" >/dev/null 2>"$T/miss.err" \
+  && fail "FR-003 lint passed with a rung missing from the registry"
+grep -q 'FR-003' "$T/miss.err" \
+  && grep -q 'chatgpt_codex/gpt-5.6-terra' "$T/miss.err" \
+  || { cat "$T/miss.err" >&2; fail "FR-003 did not name the missing rung"; }; ok
+# FR-004: mark one rung's model not served; the lint must fail and name it.
+python3 - "$REG" "$T/reg-unserved.json" <<'PY' || fail "FR-004 fixture build"
+import json, sys
+reg = json.load(open(sys.argv[1], encoding="utf-8"))
+reg["dashscope/deepseek-v4.1-flash"]["served_on_plan"] = False
+json.dump(reg, open(sys.argv[2], "w", encoding="utf-8"))
+PY
+python3 "$MODELS" --registry "$T/reg-unserved.json" ladder-lint \
+    < "$T/rungs.txt" >/dev/null 2>"$T/uns.err" \
+  && fail "FR-004 lint passed with a not-served rung"
+grep -q 'FR-004' "$T/uns.err" \
+  && grep -q 'dashscope/deepseek-v4.1-flash' "$T/uns.err" \
+  || { cat "$T/uns.err" >&2; fail "FR-004 did not name the unserved rung"; }; ok
+# The committed registry records the 2026-09-15 incident set as
+# served_on_plan: false, so FR-004 would have caught it before the 404.
+python3 - "$REG" <<'PY' || fail "FR-004 incident models are not marked"
+import json, sys
+reg = json.load(open(sys.argv[1], encoding="utf-8"))
+for m in ("qwen3-coder-plus", "qwen3-coder-flash", "deepseek-v4-flash"):
+    e = reg["dashscope/" + m]
+    assert e["served_on_plan"] is False, m
+PY
+ok
+
+# ---- FR-005: three outcomes, none of them a crash or a bare "?" ------
+cat > "$T/reg-fr005.json" <<'EOF'
+{"known-provider/known-model": {"tier": "HEAVY", "cost_known": true,
+  "cost_per_1m_input": 1, "cost_per_1m_output": 2,
+  "cost_per_1m_cache_read": 0, "served_on_plan": true,
+  "cost_source": "vendor pricing page, 2026-10-01"}}
+EOF
+cat > "$T/spec-fr005.json" <<'EOF'
+{"sessions": [
+   {"id": "ok", "provider_name": "known-provider"},
+   {"id": "gap", "provider_name": "real-provider"},
+   {"id": "noprov", "provider_name": null}],
+ "ledger": [
+   {"session_id": "ok", "model": "known-model", "input_tokens": 100,
+    "output_tokens": 100, "total_tokens": 200, "cost": 4.0},
+   {"session_id": "gap", "model": "some-model", "input_tokens": 30,
+    "output_tokens": 20, "total_tokens": 50},
+   {"session_id": "noprov", "model": "orphan-model", "input_tokens": 5,
+    "output_tokens": 5, "total_tokens": 10},
+   {"session_id": "vanished", "model": "orphan-model", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 2}]}
+EOF
+mkdb "$T/fr005.db" "$T/spec-fr005.json"
+usage_run "$T/fr005.db" "$T/reg-fr005.json" --json > "$T/fr005.json" \
+  || { cat "$T/err" >&2; fail "FR-005 usage did not exit 0"; }
+usage_run "$T/fr005.db" "$T/reg-fr005.json" > "$T/fr005.txt" \
+  || { cat "$T/err" >&2; fail "FR-005 text mode did not exit 0"; }
+python3 - "$T/fr005.json" <<'PY' || fail "FR-005 outcomes"
+import json, sys
+rep = json.load(open(sys.argv[1], encoding="utf-8"))
+rows = {(r["provider"], r["model"]): r for r in rep["rows"]}
+a = rows[("known-provider", "known-model")]
+assert a["tier"] == "HEAVY" and a["registry_status"] == "registered", a
+assert a["cost"] == 4.0, a
+b = rows[("real-provider", "some-model")]
+assert b["tier"] == "unregistered", b
+assert b["registry_status"] == "unregistered" and b["cost"] is None, b
+c = rows[("", "orphan-model")]
+assert c["tier"] == "unregistered (no provider)", c
+assert c["registry_status"] == "unregistered_no_provider", c
+# a NULL provider_name and a session_id matching no session are one
+# outcome: both land in (c), and both rows are in that group
+assert c["calls"] == 2, c
+u = rep["cost_coverage"]["unregistered"]
+assert u["calls"] == 1 and u["pairs"] == 1, u
+assert u["no_provider_calls"] == 2, u
+# (b) and (c) both count toward the unknown side of the coverage line
+cov = rep["cost_coverage"]["calls"]
+assert cov["known"] == 1 and cov["total"] == 4, cov
+PY
+ok
+grep -q 'unregistered (no provider)' "$T/fr005.txt" \
+  || { cat "$T/fr005.txt" >&2; fail "FR-005 text mode lost the (c) tier"; }; ok
+grep -qE '^\?|[[:space:]]\?[[:space:]]' "$T/fr005.txt" \
+  && { cat "$T/fr005.txt" >&2; fail "FR-005 rendered a bare ?"; }; ok
+
+# ---- FR-006: [days] and --json, in either order, structurally whole --
+usage_run "$T/fr005.db" "$T/reg-fr005.json" --json \
+  | python3 -c 'import json,sys; json.load(sys.stdin)' \
+  || fail "FR-006 --json is not valid JSON"; ok
+usage_run "$T/fr005.db" "$T/reg-fr005.json" 14 --json > "$T/f6a.json" \
+  || fail "FR-006 '14 --json' did not exit 0"; ok
+usage_run "$T/fr005.db" "$T/reg-fr005.json" --json 14 > "$T/f6b.json" \
+  || fail "FR-006 '--json 14' did not exit 0"; ok
+python3 - "$T/f6a.json" "$T/f6b.json" <<'PY' || fail "FR-006 JSON shape"
+import json, sys
+a = json.load(open(sys.argv[1], encoding="utf-8"))
+b = json.load(open(sys.argv[2], encoding="utf-8"))
+for rep in (a, b):
+    for k in ("rows", "cost_coverage", "roles", "delegation_health",
+              "window_days"):
+        assert k in rep, (k, sorted(rep))
+    assert rep["window_days"] == 14, rep["window_days"]
+    for r in rep["rows"]:
+        assert "provider" in r and "model" in r, r
+assert a == b, "argument order changed the report"
+PY
+ok
+env GOOSE_SESSIONS_DB="$T/fr005.db" GSP_MODELS_REGISTRY="$T/reg-fr005.json" \
+    GSP_CACHE="$T/cache" GSP_MAIN="$T/main" \
+    bash "$repo/bin/gsp" usage nonsense >/dev/null 2>&1 \
+  && fail "FR-006 'gsp usage nonsense' should exit non-zero"; ok
+
+# ---- FR-007: columns that cannot merge, whatever the magnitude -------
+cat > "$T/reg-wide.json" <<'EOF'
+{
+  "known-provider/wide-model": {"tier": "FRONTIER", "cost_known": false,
+    "cost_per_1m_input": null, "cost_per_1m_output": null,
+    "cost_per_1m_cache_read": null, "served_on_plan": true,
+    "cost_source": null},
+  "known-provider/small-model": {"tier": "ECONOMY", "cost_known": false,
+    "cost_per_1m_input": null, "cost_per_1m_output": null,
+    "cost_per_1m_cache_read": null, "served_on_plan": true,
+    "cost_source": null}
+}
+EOF
+# 1,422,680,511,757 tokens: thirteen digits, which the old
+# f"{...:>12,}{...:>9,}" pair rendered with no gap at all.
+cat > "$T/spec-wide.json" <<'EOF'
+{"sessions": [{"id": "w", "provider_name": "known-provider"}],
+ "ledger": [
+   {"session_id": "w", "model": "wide-model",
+    "input_tokens": 1422680511757, "output_tokens": 1757550,
+    "total_tokens": 1422682269307, "cost": 142268051.17},
+   {"session_id": "w", "model": "small-model", "input_tokens": 120,
+    "output_tokens": 45, "total_tokens": 165, "cost": 0.12}]}
+EOF
+mkdb "$T/wide.db" "$T/spec-wide.json"
+usage_run "$T/wide.db" "$T/reg-wide.json" > "$T/wide.txt" \
+  || { cat "$T/err" >&2; fail "FR-007 render failed"; }
+python3 - "$T/wide.txt" <<'PY' || fail "FR-007 columns merged"
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+head = next(i for i, l in enumerate(lines) if l.split()[:1] == ["tier"])
+ncol = len(lines[head].split())
+assert ncol == 8, lines[head]        # %cost prints: coverage is 100%
+data = [l for l in lines[head + 1:head + 3]]
+for l in data:
+    assert len(l.split()) == ncol, (ncol, l)
+    assert "1,422,680,511,757" not in l or "  " in l, l
+# the wide row's own tokens figure survived whole
+assert any("1,422,682,269,307" in l for l in data), data
+PY
+ok
+# today's typical magnitudes render the same column count
+usage_run "$T/fr002.db" "$T/reg-fr002.json" > "$T/typ.txt" \
+  || { cat "$T/err" >&2; fail "FR-007 typical render failed"; }
+python3 - "$T/typ.txt" <<'PY' || fail "FR-007 typical column count"
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+head = next(i for i, l in enumerate(lines) if l.split()[:1] == ["tier"])
+ncol = len(lines[head].split())
+assert ncol == 8, lines[head]
+for l in lines[head + 1:head + 3]:
+    assert len(l.split()) == ncol, (ncol, l)
+PY
+ok
+# a tier label that contains a space still cannot touch the next cell
+python3 - "$T/fr005.txt" <<'PY' || fail "FR-007 unregistered row merged"
+import re, sys
+for l in open(sys.argv[1], encoding="utf-8"):
+    if l.startswith("unregistered (no provider)"):
+        rest = l[len("unregistered (no provider)"):]
+        assert rest.startswith("  "), repr(l)
+        break
+else:
+    raise AssertionError("no unregistered (no provider) row rendered")
+PY
+ok
+
+# ---- FR-008: a coverage line that can be hand-computed ---------------
+# Two priced calls (200 + 200 effective tokens) and one unpriced call of
+# 1,000,000 effective tokens: 2/3 of calls, 400/1,000,400 of tokens.
+cat > "$T/spec-cov.json" <<'EOF'
+{"sessions": [{"id": "k", "provider_name": "known-provider"}],
+ "ledger": [
+   {"session_id": "k", "model": "known-model", "input_tokens": 100,
+    "output_tokens": 100, "total_tokens": 200, "cost": 1.0, "repeat": 2},
+   {"session_id": "k", "model": "known-model", "input_tokens": 400000,
+    "output_tokens": 600000, "total_tokens": 1000000}]}
+EOF
+mkdb "$T/cov.db" "$T/spec-cov.json"
+usage_run "$T/cov.db" "$T/reg-fr005.json" > "$T/cov.txt" \
+  || { cat "$T/err" >&2; fail "FR-008 render failed"; }
+grep -qF 'cost coverage: calls 2/3 (66.7%)   tokens 400/1,000,400 (0.0%)' \
+  "$T/cov.txt" \
+  || { cat "$T/cov.txt" >&2; fail "FR-008 coverage line"; }; ok
+usage_run "$T/cov.db" "$T/reg-fr005.json" --json > "$T/cov.json" \
+  || fail "FR-008 json render failed"
+python3 - "$T/cov.json" <<'PY' || fail "FR-008 coverage in JSON"
+import json, sys
+cov = json.load(open(sys.argv[1], encoding="utf-8"))["cost_coverage"]
+assert cov["calls"] == {"known": 2, "total": 3, "pct": 66.7}, cov
+assert cov["tokens"]["known"] == 400, cov
+assert cov["tokens"]["total"] == 1000400, cov
+PY
+ok
+
+# ---- FR-009: below 90% coverage, no spend share is printed -----------
+# 8 priced calls of 10 = 80%.
+cat > "$T/spec-80.json" <<'EOF'
+{"sessions": [{"id": "k", "provider_name": "known-provider"}],
+ "ledger": [
+   {"session_id": "k", "model": "known-model", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 2, "cost": 1.0, "repeat": 8},
+   {"session_id": "k", "model": "known-model", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 2, "repeat": 2}]}
+EOF
+mkdb "$T/c80.db" "$T/spec-80.json"
+usage_run "$T/c80.db" "$T/reg-fr005.json" > "$T/c80.txt" \
+  || { cat "$T/err" >&2; fail "FR-009 80% render failed"; }
+grep -q 'spend percentages withheld' "$T/c80.txt" \
+  || { cat "$T/c80.txt" >&2; fail "FR-009 no withholding line at 80%"; }
+grep -q '80.0% of calls' "$T/c80.txt" \
+  || { cat "$T/c80.txt" >&2; fail "FR-009 withholding line omits coverage"; }
+grep -q '%cost' "$T/c80.txt" \
+  && { cat "$T/c80.txt" >&2; fail "FR-009 a %cost column printed at 80%"; }
+grep -q 'of spend' "$T/c80.txt" \
+  && { cat "$T/c80.txt" >&2; fail "FR-009 a spend share printed at 80%"; }; ok
+# 19 of 20 priced = 95%: percentages print, withholding line does not.
+cat > "$T/spec-95.json" <<'EOF'
+{"sessions": [{"id": "k", "provider_name": "known-provider"}],
+ "ledger": [
+   {"session_id": "k", "model": "known-model", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 2, "cost": 1.0, "repeat": 19},
+   {"session_id": "k", "model": "known-model", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 2}]}
+EOF
+mkdb "$T/c95.db" "$T/spec-95.json"
+usage_run "$T/c95.db" "$T/reg-fr005.json" > "$T/c95.txt" \
+  || { cat "$T/err" >&2; fail "FR-009 95% render failed"; }
+grep -q 'spend percentages withheld' "$T/c95.txt" \
+  && { cat "$T/c95.txt" >&2; fail "FR-009 withheld at 95% coverage"; }
+grep -q '%cost' "$T/c95.txt" \
+  || { cat "$T/c95.txt" >&2; fail "FR-009 no %cost column at 95%"; }
+grep -q 'of spend' "$T/c95.txt" \
+  || { cat "$T/c95.txt" >&2; fail "FR-009 no frontier spend share at 95%"; }; ok
+
+# ---- FR-010 / FR-011 / FR-012: per-role turns, compaction, cache -----
+# One role, three sessions of 3, 7 and 10 turns: p50 = 7 exactly,
+# p90 = 7 + 0.8*(10-7) = 9.4, displayed 9. Not 7/7, 7/9.4 or 7/10.
+cat > "$T/spec-roles.json" <<'EOF'
+{"sessions": [
+   {"id": "r1", "provider_name": "known-provider", "title": "Spec Author"},
+   {"id": "r2", "provider_name": "known-provider", "title": "Spec Author"},
+   {"id": "r3", "provider_name": "known-provider", "title": "Spec Author"},
+   {"id": "r4", "provider_name": "known-provider", "title": "PR Reviewer"},
+   {"id": "r5", "provider_name": "known-provider"}],
+ "ledger": [
+   {"session_id": "r1", "model": "known-model", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 2, "cost": 1.0, "repeat": 3},
+   {"session_id": "r2", "model": "known-model", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 2, "cost": 1.0, "repeat": 7},
+   {"session_id": "r3", "model": "known-model", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 2, "cost": 1.0, "repeat": 9},
+   {"session_id": "r3", "model": "known-model", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 2, "cost": 1.0,
+    "is_compaction": 1},
+   {"session_id": "r4", "model": "known-model", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 2, "cost": 1.0},
+   {"session_id": "r5", "model": "known-model", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 2, "cost": 1.0}]}
+EOF
+mkdb "$T/roles.db" "$T/spec-roles.json"
+usage_run "$T/roles.db" "$T/reg-fr005.json" --json > "$T/roles.json" \
+  || { cat "$T/err" >&2; fail "FR-010 render failed"; }
+python3 - "$T/roles.json" <<'PY' || fail "FR-010/FR-011 per-role figures"
+import json, sys
+roles = {r["role"]: r
+         for r in json.load(open(sys.argv[1], encoding="utf-8"))["roles"]}
+sa = roles["Spec Author"]
+assert sa["sessions"] == 3 and sa["turns"] == 20, sa
+assert sa["turns_p50"] == 7, sa            # r=1.0, no interpolation
+assert sa["turns_p90"] == 9, sa            # 9.4 rounded, not 7 and not 10
+assert sa["compactions"] == 1, sa          # FR-011
+assert roles["PR Reviewer"]["compactions"] == 0, roles["PR Reviewer"]
+assert roles["PR Reviewer"]["turns_p50"] == 1, roles["PR Reviewer"]
+assert "(no recipe)" in roles, sorted(roles)   # never dropped
+PY
+ok
+usage_run "$T/roles.db" "$T/reg-fr005.json" > "$T/roles.txt" \
+  || fail "FR-010 text render failed"
+python3 - "$T/roles.txt" <<'PY' || fail "FR-010 printed p50/p90"
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+head = next(i for i, l in enumerate(lines) if l.split()[:1] == ["role"])
+cols = lines[head].split()
+row = next(l for l in lines[head + 1:] if l.startswith("Spec Author"))
+cells = row[len("Spec Author"):].split()
+got = dict(zip(cols[1:], cells))
+assert got["p50"] == "7" and got["p90"] == "9", got
+assert got["compaction"] == "1", got
+PY
+ok
+# FR-012: median, not mean, of cache_read_tokens/total_tokens.
+cat > "$T/spec-cache.json" <<'EOF'
+{"sessions": [
+   {"id": "c1", "provider_name": "known-provider", "title": "Spec Author"}],
+ "ledger": [
+   {"session_id": "c1", "model": "known-model", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 100, "cache_read_tokens": 40,
+    "cost": 1.0},
+   {"session_id": "c1", "model": "known-model", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 100, "cache_read_tokens": 90,
+    "cost": 1.0},
+   {"session_id": "c1", "model": "known-model", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 100, "cache_read_tokens": 95,
+    "cost": 1.0},
+   {"session_id": "c1", "model": "known-model", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 0, "cache_read_tokens": 1,
+    "cost": 1.0}]}
+EOF
+mkdb "$T/cache.db" "$T/spec-cache.json"
+usage_run "$T/cache.db" "$T/reg-fr005.json" --json > "$T/cache.json" \
+  || { cat "$T/err" >&2; fail "FR-012 render failed"; }
+python3 - "$T/cache.json" <<'PY' || fail "FR-012 cache-read share"
+import json, sys
+roles = {r["role"]: r
+         for r in json.load(open(sys.argv[1], encoding="utf-8"))["roles"]}
+# ratios 0.40, 0.90, 0.95 -> median 90%, mean would be 75%. The
+# total_tokens = 0 row is excluded, not counted as 100%.
+assert roles["Spec Author"]["cache_read_share_pct"] == 90, roles
+PY
+ok
+usage_run "$T/cache.db" "$T/reg-fr005.json" | grep -q '90%' \
+  || fail "FR-012 text mode did not print the cache-read share"; ok
+
+# ---- FR-013: one effective token count, marked where it differs ------
+cat > "$T/reg-acp.json" <<'EOF'
+{
+  "claude-acp/claude-sonnet-5[1m]": {"tier": "STANDARD",
+    "cost_known": true, "cost_per_1m_input": 0, "cost_per_1m_output": 0,
+    "cost_per_1m_cache_read": 0, "served_on_plan": true,
+    "cost_source": "subscription"},
+  "claude-acp/claude-opus-5[1m]": {"tier": "FRONTIER",
+    "cost_known": true, "cost_per_1m_input": 0, "cost_per_1m_output": 0,
+    "cost_per_1m_cache_read": 0, "served_on_plan": true,
+    "cost_source": "subscription"},
+  "chatgpt_codex/gpt-5.6-terra": {"tier": "STANDARD", "cost_known": true,
+    "cost_per_1m_input": 0, "cost_per_1m_output": 0,
+    "cost_per_1m_cache_read": 0, "served_on_plan": true,
+    "cost_source": "subscription"}
+}
+EOF
+cat > "$T/spec-acp.json" <<'EOF'
+{"sessions": [{"id": "acp", "provider_name": "claude-acp"},
+              {"id": "cdx", "provider_name": "chatgpt_codex"}],
+ "ledger": [
+   {"session_id": "acp", "model": "claude-sonnet-5[1m]",
+    "input_tokens": 0, "output_tokens": 0, "total_tokens": 500000,
+    "cost": 1.0},
+   {"session_id": "acp", "model": "claude-opus-5[1m]",
+    "input_tokens": 1000000, "output_tokens": 1000000,
+    "total_tokens": 300000000, "cost": 1.0},
+   {"session_id": "cdx", "model": "gpt-5.6-terra", "input_tokens": 100,
+    "output_tokens": 50, "total_tokens": 150, "cost": 1.0}]}
+EOF
+mkdb "$T/acp.db" "$T/spec-acp.json"
+usage_run "$T/acp.db" "$T/reg-acp.json" --json > "$T/acp.json" \
+  || { cat "$T/err" >&2; fail "FR-013 render failed"; }
+python3 - "$T/acp.json" <<'PY' || fail "FR-013 effective token count"
+import json, sys
+rep = json.load(open(sys.argv[1], encoding="utf-8"))
+rows = {r["model"]: r for r in rep["rows"]}
+a = rows["claude-sonnet-5[1m]"]
+assert a["effective_tokens"] == 500000, a
+assert a["tokens_from_total_tokens"] is True, a
+# non-zero input/output must NOT stop the predicate applying
+b = rows["claude-opus-5[1m]"]
+assert b["effective_tokens"] == 300000000, b
+assert b["tokens_from_total_tokens"] is True, b
+c = rows["gpt-5.6-terra"]
+assert c["effective_tokens"] == 150, c
+assert c["tokens_from_total_tokens"] is False, c
+assert rep["totals"]["effective_tokens"] == 500000 + 300000000 + 150, rep
+assert rep["cost_coverage"]["tokens"]["total"] == 300500150, rep
+PY
+ok
+usage_run "$T/acp.db" "$T/reg-acp.json" > "$T/acp.txt" \
+  || fail "FR-013 text render failed"
+python3 - "$T/acp.txt" <<'PY' || fail "FR-013 marker and legend"
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+lines = text.splitlines()
+def cell(model):
+    row = next(l for l in lines if (" %s " % model) in l)
+    return row.split()
+assert any("500,000*" in c for c in cell("claude-sonnet-5[1m]")), lines
+assert any("300,000,000*" in c for c in cell("claude-opus-5[1m]")), lines
+terra = cell("gpt-5.6-terra")
+assert "150" in terra and not any(c.endswith("*") for c in terra), terra
+assert "total_tokens" in text, "no legend explains the marker"
+assert "300,500,150" in text, "grand total is not the effective sum"
+PY
+ok
+
+# ---- FR-014: a recorded cost, never a computed one -------------------
+# A fully-priced, cost_known: true registry entry does not make an
+# unpriced ledger row known.
+cat > "$T/spec-fr014.json" <<'EOF'
+{"sessions": [{"id": "k", "provider_name": "known-provider"}],
+ "ledger": [
+   {"session_id": "k", "model": "known-model", "input_tokens": 1000000,
+    "output_tokens": 1000000, "total_tokens": 2000000}]}
+EOF
+mkdb "$T/fr014.db" "$T/spec-fr014.json"
+usage_run "$T/fr014.db" "$T/reg-fr005.json" --json > "$T/fr014.json" \
+  || { cat "$T/err" >&2; fail "FR-014 render failed"; }
+python3 - "$T/fr014.json" <<'PY' || fail "FR-014 a cost was manufactured"
+import json, sys
+rep = json.load(open(sys.argv[1], encoding="utf-8"))
+row = rep["rows"][0]
+assert row["cost"] is None, row
+assert row["cost_known_calls"] == 0, row
+cov = rep["cost_coverage"]["calls"]
+assert cov["known"] == 0 and cov["total"] == 1, cov
+assert rep["cost_coverage"]["tokens"]["known"] == 0, rep["cost_coverage"]
+assert rep["totals"]["cost"] is None, rep["totals"]
+PY
+ok
+usage_run "$T/fr014.db" "$T/reg-fr005.json" | grep -q 'unknown' \
+  || fail "FR-014 text mode did not report the cost as unknown"; ok
+# and no rate is read, let alone multiplied out, anywhere in the
+# renderer: a `cost_per_1m_*` string outside a docstring would be the
+# only way to reach one.
+python3 - "$USAGE" <<'RATE' || fail "FR-014 gsp-usage reaches a rate"
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+docs = set()
+for node in ast.walk(tree):
+    if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)):
+        first = node.body[0] if node.body else None
+        if (isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)):
+            docs.add(id(first.value))
+for node in ast.walk(tree):
+    if (isinstance(node, ast.Constant) and isinstance(node.value, str)
+            and id(node) not in docs):
+        assert "cost_per_1m" not in node.value, node.value
+RATE
+ok

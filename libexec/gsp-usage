@@ -1,0 +1,475 @@
+#!/usr/bin/env python3
+"""Decision-grade `gsp usage` (ENS-GSP-TELE-001 §4.2, FR-006..FR-014).
+
+The Goose desktop cockpit groups spend by PROVIDER, so the whole Codex
+ladder (sol/terra/luna) collapses into one `chatgpt_codex` row and the
+tiering looks like it never happens. `usage_ledger` has the real
+per-call model, so this reads that.
+
+What this replaces (issue #27): a six-entry hardcoded tier dict with a
+`"qwen" in model` fallback, `f"{...:>12,}{...:>9,}"` adjacent numeric
+fields that merged into `142,268,0511,757,550` once a value outgrew its
+stated minimum width, and a spend-percentage column printed at 67% cost
+coverage as though it were a share of the whole.
+
+Three rules hold everywhere below:
+
+  * Classification is the registry's job, not this file's. Every tier
+    comes from `libexec/models.json` keyed `"<provider>/<model>"`, where
+    the provider is joined from `sessions.provider_name` — a
+    `usage_ledger` row carries no provider of its own (FR-002, FR-005).
+  * A cost is known if and only if `usage_ledger.cost` is non-NULL. The
+    registry's `cost_per_1m_*` rates are NEVER multiplied against tokens
+    to manufacture one (FR-014); a plan's caching discounts and quota
+    specifics mean a catalog rate is not what was billed.
+  * Every token figure is the row's EFFECTIVE token count (FR-013):
+    `total_tokens` when it strictly exceeds `input_tokens +
+    output_tokens`, else that sum. `claude-acp` is the only model on
+    this host that populates `total_tokens` independently, and it
+    under-reports by two orders of magnitude without this.
+"""
+from __future__ import annotations
+import argparse
+import collections
+import importlib.machinery
+import importlib.util
+import json
+import math
+import os
+import sqlite3
+import sys
+
+THRESHOLD_PCT = 90.0   # FR-009: below this, no spend share is printed
+NO_RECIPE = "(no recipe)"
+NO_PROVIDER_CELL = "(none)"
+MARKER = "*"
+
+
+def _load_models_module():
+    """Import the sibling `gsp-models` (hyphenated, so not importable).
+
+    Bytecode caching is off for this one import: a report command has no
+    business dropping a `__pycache__` entry into the checkout it read.
+    """
+    path = os.environ.get("GSP_MODELS_LIB") or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "gsp-models")
+    if not os.path.isfile(path):
+        raise SystemExit("no model registry loader at %s" % path)
+    # `gsp-models` has no .py suffix, so name-based discovery finds
+    # nothing; hand importlib the loader for it outright.
+    loader = importlib.machinery.SourceFileLoader("gsp_models", path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    was = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader.exec_module(mod)
+    finally:
+        sys.dont_write_bytecode = was
+    return mod
+
+
+M = _load_models_module()
+
+
+# ---------------------------------------------------------------- numbers
+def round_half_up(x: float) -> int:
+    """Round to the nearest integer, .5 away from zero (FR-010)."""
+    if x >= 0:
+        return int(math.floor(x + 0.5))
+    return -int(math.floor(-x + 0.5))
+
+
+def percentile(values: list, p: float) -> float:
+    """Linear interpolation between closest ranks (FR-010).
+
+    The method `numpy.percentile`'s default and Excel's PERCENTILE.INC
+    use: for sorted x[0..n-1], r = (p/100)*(n-1), and the answer is
+    x[lo] + frac*(x[hi]-x[lo]). n == 1 returns that single value.
+    """
+    xs = sorted(values)
+    if not xs:
+        return 0.0
+    if len(xs) == 1:
+        return float(xs[0])
+    r = (p / 100.0) * (len(xs) - 1)
+    lo, hi = int(math.floor(r)), int(math.ceil(r))
+    return float(xs[lo]) + (r - lo) * (float(xs[hi]) - float(xs[lo]))
+
+
+def pct(num: float, den: float, places: int = 0) -> float:
+    if not den:
+        return 0.0
+    q = 10 ** places
+    return round_half_up(100.0 * num / den * q) / float(q)
+
+
+def effective_tokens(inp, out, total) -> tuple:
+    """One row's effective token count, and whether it came from
+    `total_tokens` (FR-013)."""
+    io = (inp or 0) + (out or 0)
+    tot = total or 0
+    if tot > io:
+        return tot, True
+    return io, False
+
+
+# ------------------------------------------------------------------ query
+LEDGER_SQL = """
+  select u.model, u.input_tokens, u.output_tokens, u.total_tokens,
+         u.cache_read_tokens, u.cost, u.is_compaction, u.session_id,
+         s.id, s.provider_name, s.recipe_json
+  from usage_ledger u left join sessions s on u.session_id = s.id
+  where u.created_timestamp > strftime('%s','now',?)
+"""
+
+TOOL_SQL = """
+  select session_id, content_json from messages
+  where created_timestamp > strftime('%s','now',?)
+"""
+
+
+def role_of(recipe_json) -> str:
+    """A session's role: `recipe_json.title`, else `(no recipe)`.
+
+    `recipes/spec-author.yaml:2` sets `title: Spec Author`, matching the
+    role names in the #48 baseline table exactly. A session with no
+    recipe is grouped, never dropped (FR-010).
+    """
+    if not recipe_json:
+        return NO_RECIPE
+    try:
+        parsed = json.loads(recipe_json)
+    except (ValueError, TypeError):
+        return NO_RECIPE
+    if not isinstance(parsed, dict):
+        return NO_RECIPE
+    title = parsed.get("title")
+    if not isinstance(title, str) or not title.strip():
+        return NO_RECIPE
+    return title.strip()
+
+
+class Group(object):
+    """One rendered table row: a (provider, model) pair (FR-005)."""
+
+    def __init__(self, provider, model, tier, status):
+        self.provider, self.model = provider, model
+        self.tier, self.status = tier, status
+        self.calls = 0
+        self.cost_known_calls = 0
+        self.input_tokens = 0
+        self.output_tokens = 0
+        self.tokens = 0
+        self.tokens_known = 0      # effective tokens on priced rows only
+        self.cost = 0.0
+        self.from_total = False
+
+
+def collect(conn, days: int, registry: dict) -> dict:
+    cut = "-%d day" % days
+    groups = {}
+    role_turns = collections.defaultdict(collections.Counter)
+    role_compactions = collections.Counter()
+    role_cache = collections.defaultdict(list)
+    for (model, inp, out, total, cache_read, cost, is_comp, sid,
+         joined_id, provider, recipe_json) in conn.execute(LEDGER_SQL,
+                                                           (cut,)):
+        resolved = provider if joined_id is not None else None
+        cls = M.classify(registry, resolved or "", model or "")
+        provider_cell = (resolved or "").strip()
+        key = (provider_cell, model or "")
+        g = groups.get(key)
+        if g is None:
+            g = groups[key] = Group(provider_cell, model or "",
+                                    cls["tier"], cls["status"])
+        eff, from_total = effective_tokens(inp, out, total)
+        g.calls += 1
+        g.input_tokens += inp or 0
+        g.output_tokens += out or 0
+        g.tokens += eff
+        g.from_total = g.from_total or from_total
+        if cost is not None:
+            g.cost_known_calls += 1
+            g.tokens_known += eff
+            g.cost += cost
+
+        role = role_of(recipe_json)
+        role_turns[role][sid] += 1
+        if is_comp:
+            role_compactions[role] += 1
+        if total:                      # FR-012: 0 / NULL excluded
+            role_cache[role].append(float(cache_read or 0) / float(total))
+
+    rows = sorted(groups.values(),
+                  key=lambda g: (-g.cost, -g.calls, g.provider, g.model))
+    calls_all = sum(g.calls for g in rows)
+    tokens_all = sum(g.tokens for g in rows)
+    cost_all = sum(g.cost for g in rows)
+    known_calls = sum(g.cost_known_calls for g in rows)
+    # FR-008's tokens side is counted per LEDGER ROW, not prorated over a
+    # group: a model can be priced on some calls and not others (live
+    # ledger, `claude-acp/claude-sonnet-5`), and a share of tokens is only
+    # honest if each row's tokens land on the side its own `cost` puts it.
+    known_tokens = sum(g.tokens_known for g in rows)
+    withheld = pct(known_calls, calls_all, 1) < THRESHOLD_PCT if calls_all \
+        else False
+
+    roles = []
+    for role in sorted(role_turns):
+        counts = list(role_turns[role].values())
+        ratios = role_cache.get(role, [])
+        roles.append({
+            "role": role,
+            "sessions": len(counts),
+            "turns": sum(counts),
+            "turns_p50": round_half_up(percentile(counts, 50)),
+            "turns_p90": round_half_up(percentile(counts, 90)),
+            "compactions": role_compactions[role],
+            "cache_read_share_pct":
+                round_half_up(percentile(ratios, 50) * 100)
+                if ratios else None,
+        })
+
+    return {
+        "window_days": days,
+        "rows": [{
+            "provider": g.provider,
+            "model": g.model,
+            "tier": g.tier,
+            "registry_status": g.status,
+            "calls": g.calls,
+            "pct_calls": pct(g.calls, calls_all),
+            "input_tokens": g.input_tokens,
+            "output_tokens": g.output_tokens,
+            "effective_tokens": g.tokens,
+            "tokens_from_total_tokens": g.from_total,
+            "cost": g.cost if g.cost_known_calls else None,
+            "cost_known_calls": g.cost_known_calls,
+            "pct_cost": (None if withheld or not g.cost_known_calls
+                         else pct(g.cost, cost_all)),
+        } for g in rows],
+        "totals": {"calls": calls_all, "effective_tokens": tokens_all,
+                   "cost": cost_all if known_calls else None},
+        "cost_coverage": {
+            "calls": {"known": known_calls, "total": calls_all,
+                      "pct": pct(known_calls, calls_all, 1)},
+            "tokens": {"known": known_tokens, "total": tokens_all,
+                       "pct": pct(known_tokens, tokens_all, 1)},
+            "threshold_pct": THRESHOLD_PCT,
+            "spend_percentages_withheld": withheld,
+            "unregistered": {
+                "calls": sum(g.calls for g in rows
+                             if g.status == "unregistered"),
+                "pairs": sum(1 for g in rows
+                             if g.status == "unregistered"),
+                "no_provider_calls": sum(
+                    g.calls for g in rows
+                    if g.status == "unregistered_no_provider"),
+            },
+        },
+        "frontier": {
+            "pct_calls": pct(sum(g.calls for g in rows
+                                 if g.tier == "FRONTIER"), calls_all),
+            "pct_cost": (None if withheld else
+                         pct(sum(g.cost for g in rows
+                                 if g.tier == "FRONTIER"), cost_all)),
+        },
+        "roles": roles,
+        "delegation_health": delegation(conn, cut),
+    }
+
+
+def delegation(conn, cut: str) -> dict:
+    """Delegation health: the local tier only earns its keep if the
+    cloud tiers actually hand it work, so count `delegate` against the
+    grunt work it replaces."""
+    sess = {sid: (nm or "?") for sid, nm in
+            conn.execute("select id,name from sessions")}
+    tools, by_role = collections.Counter(), collections.Counter()
+    for sid, cj in conn.execute(TOOL_SQL, (cut,)):
+        try:
+            items = json.loads(cj)
+        except Exception:
+            continue
+        if isinstance(items, dict):
+            items = [items]
+        if not isinstance(items, list):
+            continue
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            if "toolRequest" not in it and it.get("type") != "toolRequest":
+                continue
+            tr = it.get("toolRequest", it)
+            try:
+                name = tr["toolCall"]["value"]["name"]
+            except Exception:
+                continue
+            tools[name] += 1
+            if name in ("shell", "Terminal", "delegate"):
+                by_role[(sess.get(sid, "?")[:26], name)] += 1
+    grunt = tools["shell"] + tools["Terminal"]
+    dele = tools["delegate"]
+    return {
+        "shell": tools["shell"], "terminal": tools["Terminal"],
+        "delegate": dele, "grunt": grunt,
+        "ratio": (grunt // dele) if dele else None,
+        "by_session": [
+            {"session": s, "shell": by_role[(s, "shell")],
+             "terminal": by_role[(s, "Terminal")],
+             "delegate": by_role[(s, "delegate")]}
+            for s in sorted({s for s, _ in by_role})],
+    }
+
+
+# ----------------------------------------------------------------- render
+def table(headers: list, aligns: str, rows: list) -> list:
+    """Width-safe fixed columns (FR-007).
+
+    A Python format width is a FLOOR, not a cap: `f"{v:>12,}"` on a
+    13-character value renders 13 characters and runs straight into the
+    next field. So widths are measured from the values actually being
+    printed this run and cells are joined by a literal two spaces, which
+    no value can eat into.
+    """
+    widths = [len(h) for h in headers]
+    for row in rows:
+        for i, cell in enumerate(row):
+            widths[i] = max(widths[i], len(cell))
+    out = []
+    for row in [headers] + rows:
+        cells = []
+        for i, cell in enumerate(row):
+            cells.append(cell.rjust(widths[i]) if aligns[i] == "r"
+                         else cell.ljust(widths[i]))
+        out.append("  ".join(cells).rstrip())
+    return out
+
+
+def render(rep: dict) -> list:
+    days = rep["window_days"]
+    lines = ["== model usage, last %d day(s) ==" % days]
+    if not rep["rows"]:
+        return ["no model calls recorded in the last %d day(s)" % days]
+    withheld = rep["cost_coverage"]["spend_percentages_withheld"]
+    headers = ["tier", "provider", "model", "calls", "%calls", "tokens",
+               "cost"]
+    aligns = "lllrrrr"
+    if not withheld:
+        headers.append("%cost")
+        aligns += "r"
+    body = []
+    for r in rep["rows"]:
+        cells = [
+            r["tier"],
+            r["provider"] or NO_PROVIDER_CELL,
+            r["model"] or "?",
+            "{:,}".format(r["calls"]),
+            "%.0f%%" % r["pct_calls"],
+            "{:,}".format(r["effective_tokens"])
+            + (MARKER if r["tokens_from_total_tokens"] else ""),
+            "unknown" if r["cost"] is None else "%.2f" % r["cost"],
+        ]
+        if not withheld:
+            cells.append("-" if r["pct_cost"] is None
+                         else "%.0f%%" % r["pct_cost"])
+        body.append(cells)
+    lines += table(headers, aligns, body)
+
+    t = rep["totals"]
+    lines.append("total: {:,} call(s), {:,} token(s), cost {}".format(
+        t["calls"], t["effective_tokens"],
+        "unknown" if t["cost"] is None else "%.2f" % t["cost"]))
+    if any(r["tokens_from_total_tokens"] for r in rep["rows"]):
+        lines.append("%s tokens read from usage_ledger.total_tokens, which "
+                     "exceeds input+output for" % MARKER)
+        lines.append("  these rows; input+output alone under-reports them "
+                     "(FR-013).")
+
+    cov = rep["cost_coverage"]
+    lines.append("")
+    lines.append("cost coverage: calls {:,}/{:,} ({}%)   "
+                 "tokens {:,}/{:,} ({}%)".format(
+                     cov["calls"]["known"], cov["calls"]["total"],
+                     "%.1f" % cov["calls"]["pct"],
+                     cov["tokens"]["known"], cov["tokens"]["total"],
+                     "%.1f" % cov["tokens"]["pct"]))
+    lines.append("  known cost means Goose recorded one; no rate is ever "
+                 "multiplied out (FR-014).")
+    u = cov["unregistered"]
+    if u["calls"] or u["no_provider_calls"]:
+        lines.append("  unregistered: {:,} call(s) across {:,} "
+                     "provider/model pair(s); {:,} call(s) whose"
+                     .format(u["calls"], u["pairs"],
+                             u["no_provider_calls"]))
+        lines.append("  provider could not be resolved from sessions "
+                     "(a data gap, not a registry gap).")
+    if withheld:
+        lines.append("spend percentages withheld: cost coverage is "
+                     "%.1f%% of calls, under the" % cov["calls"]["pct"])
+        lines.append("  %.0f%% threshold - a share of a partial total "
+                     "would mislead (FR-009)." % cov["threshold_pct"])
+
+    # Spend concentrated in the top tier is the thing worth seeing at a
+    # glance; its CALL share is not a spend figure, so it survives
+    # FR-009's withholding.
+    f = rep["frontier"]
+    if f["pct_cost"] is None:
+        lines.append("\nfrontier tier: %.0f%% of calls "
+                     "(spend share withheld)" % f["pct_calls"])
+    else:
+        lines.append("\nfrontier tier: %.0f%% of spend, %.0f%% of calls"
+                     % (f["pct_cost"], f["pct_calls"]))
+
+    if rep["roles"]:
+        lines.append("\n== per role, last %d day(s) ==" % days)
+        rheaders = ["role", "sessions", "turns", "p50", "p90",
+                    "compaction", "cache-read"]
+        rrows = [[r["role"], "{:,}".format(r["sessions"]),
+                  "{:,}".format(r["turns"]), "%d" % r["turns_p50"],
+                  "%d" % r["turns_p90"], "{:,}".format(r["compactions"]),
+                  "-" if r["cache_read_share_pct"] is None
+                  else "%d%%" % r["cache_read_share_pct"]]
+                 for r in rep["roles"]]
+        lines += table(rheaders, "lrrrrrr", rrows)
+
+    d = rep["delegation_health"]
+    lines.append("\n== delegation health ==")
+    lines.append("shell+Terminal on paid models: %d      delegate: %d"
+                 "      ratio 1:%s"
+                 % (d["grunt"], d["delegate"],
+                    "INF" if d["ratio"] is None else d["ratio"]))
+    if d["by_session"]:
+        lines += table(["session", "shell", "term", "deleg"], "lrrr",
+                       [[s["session"], "%d" % s["shell"],
+                         "%d" % s["terminal"], "%d" % s["delegate"]]
+                        for s in d["by_session"]])
+    return lines
+
+
+def main(argv: list) -> int:
+    p = argparse.ArgumentParser(prog="gsp-usage")
+    p.add_argument("--db", required=True)
+    p.add_argument("--registry", required=True)
+    p.add_argument("--days", type=int, default=7)
+    p.add_argument("--json", action="store_true", dest="as_json")
+    args = p.parse_args(argv)
+    try:
+        registry = M.load(args.registry)
+    except M.RegistryError as exc:
+        print("model registry invalid:\n%s" % exc, file=sys.stderr)
+        return 1
+    conn = sqlite3.connect("file:%s?mode=ro" % args.db, uri=True)
+    rep = collect(conn, args.days, registry)
+    if args.as_json:
+        json.dump(rep, sys.stdout, indent=2, sort_keys=True)
+        sys.stdout.write("\n")
+    else:
+        for line in render(rep):
+            print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
