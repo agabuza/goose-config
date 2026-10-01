@@ -1960,11 +1960,14 @@ cmd=${1:-}; shift || true
 # FR-011. The exempt set is the one the retrospective trap already uses -
 # the commands that only read local logs - plus `ready`, which FR-013
 # requires to REFUSE while an item is queued rather than quietly clear it
-# and then judge the PR against the round it just posted. `status` reaches
-# GitHub (gh pr list) like any other command here, so it is NOT exempt:
-# FR-011 covers every GitHub-reaching command except `ready`.
+# and then judge the PR against the round it just posted, and `case`
+# (ENS-GSP-CONT-001 §3), which its own help advertises as local and free
+# and must not silently post a queued review or comment before it reads
+# the file (F5, round 2). `status` reaches GitHub (gh pr list) like any
+# other command here, so it is NOT exempt: FR-011 covers every
+# GitHub-reaching command except `ready` and `case`.
 case "$cmd" in
-  ""|-h|--help|help|ready|retro|probe|usage|fallbacks|incidents|outbox)
+  ""|-h|--help|help|ready|retro|probe|usage|fallbacks|incidents|outbox|case)
     ;;
   *) outbox_startup_flush || true ;;
 esac

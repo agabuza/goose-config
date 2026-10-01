@@ -300,9 +300,8 @@ def ingest_findings(state: dict, rnd: int, items: list[dict]) -> dict[int, str]:
         if tid is None:
             fid = mint("F", state["pr"], rnd, path_of(cand["where"]),
                        cand["title"], set(state["findings"]))
-            status = state.get("_prior_status", {}).get(fid, "open")
             state["findings"][fid] = {
-                "id": fid, "severity": cand["severity"], "status": status,
+                "id": fid, "severity": cand["severity"], "status": "open",
                 "first_round": rnd, "last_seen": rnd,
                 "new_scope": rnd > 2, "clause": cand["rule"],
                 "where": cand["where"], "what": cand["what"],
@@ -405,21 +404,38 @@ def build(cache: str, pr: int, repo: str, sha: str) -> dict:
     rounds = round_files(cache, pr)
     disp = dispositions(repo, pr)
     # FR-004: a `gh` that fails costs the disposition step and nothing
-    # else. Seed each id's status from the case file already on record
-    # so a round that mints no disposition for it (because `disp` came
-    # back empty) keeps that status instead of defaulting to `open`.
+    # else - `dispositions()` above is all-or-nothing, so a failing `gh`
+    # means NO round in this replay gets a fixer-side word, and every
+    # finding's status can only come out of this replay as `open` (its
+    # mint default, or an explicit reviewer `reopened`). The case file
+    # already on record is this build's fallback for such an id - but it
+    # must be applied AFTER the replay, never at mint time: seeding a
+    # status that early would drop a `wontfix` id out of `tracked`'s
+    # `!= "wontfix"` filter (below) before a later round in THIS SAME
+    # replay gets a chance to re-match it, minting a phantom second id
+    # for one finding (F1, round 2). `reopened` is every id an explicit
+    # `reopened` line named this replay - the one way `open` is itself a
+    # signal rather than silence - so overlaying the old status back
+    # onto it would discard that signal.
     prior_status = {f["id"]: f["status"]
                      for f in (load(cache, pr) or {}).get("findings") or []}
-    state = {"pr": pr, "findings": {}, "decisions": {},
-             "_prior_status": prior_status}
+    state = {"pr": pr, "findings": {}, "decisions": {}}
+    reopened: set[str] = set()
     for rnd, path in rounds:
         items = parse_round(path)
         owners = [i for i in items if i["severity"] == "OWNER"]
         gradable = [i for i in items if i["severity"] != "OWNER"]
         numbers = ingest_findings(state, rnd, gradable)
         numbers.update(ingest_decisions(state, rnd, owners))
-        apply_prior(state, rnd, parse_prior(path))
+        prior = parse_prior(path)
+        reopened.update(ident for ident, word in prior.items()
+                        if word == "reopened" and ident in state["findings"])
+        apply_prior(state, rnd, prior)
         apply_dispositions(state, numbers, disp.get(rnd, {}))
+    for fid, f in state["findings"].items():
+        if (f["status"] == "open" and fid not in reopened
+                and fid in prior_status):
+            f["status"] = prior_status[fid]
     # FR-007: the case file is a second READER of the reviewed head, never
     # a new source of it. The caller's `reviewed_head()` wins; the stamp
     # `review)` already writes into the newest round file is the offline
@@ -543,7 +559,12 @@ def cmd_prior(args) -> int:
         return 1
     fs, ds = unsettled(data)
     if not fs and not ds:
-        print("none")
+        # Print nothing (FR-008): the caller's `${prior:+...}` then omits
+        # the parameter exactly as it does on round 1, instead of handing
+        # the recipe the literal `none` - which its own `is anything but
+        # none` check reads as "round 1, fall back to the full paginated
+        # fetch" (F3, round 2), and which also inflates bin/gsp's own
+        # "N unsettled item(s)" log line to a false 1.
         return 0
     for f in fs:
         print("%s %s %s clause=%s where=%s new_scope=%s"

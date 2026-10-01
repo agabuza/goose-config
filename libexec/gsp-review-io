@@ -52,7 +52,8 @@ def split_findings(text):
     if m:
         verdict = m.group(1).strip()
     body_after = ""
-    m = re.search(r"^(## (?:Coverage|Checked and clean).*)", text, re.S | re.M)
+    m = re.search(r"^(## (?:Prior findings|Coverage|Checked and clean).*)",
+                  text, re.S | re.M)
     if m:
         body_after = m.group(1).strip()
     blocks = re.split(r"^(?=### F\d+ )", text, flags=re.M)

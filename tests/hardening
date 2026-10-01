@@ -409,6 +409,32 @@ grep -qx 'posted 7 1' "$c/io.posted" 2>/dev/null \
   || fail "FR-011 gsp status did not replay the queued round: \
 $(cat "$c/io.posted" 2>&1)"; ok
 
+# --- F5 (ENS-GSP-CONT-001, round 2 regression): `gsp case` is exempt --
+# from the startup flush. Its own help calls it local and free; it must
+# not silently post a queued round before it reads the case file.
+c="$H/c-f5"; mkdir -p "$c/outbox" "$c/case"
+printf '## Verdict\nISSUES: 1\n' > "$c/outbox/pr7-round1.md"
+cat > "$c/case/pr7.json" <<'EOF'
+{"pr": 7, "last_reviewed_sha": "abc1234", "findings": [], "decisions": []}
+EOF
+cat > "$H/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == api ]]; then echo 5000; exit 0; fi
+if [[ $1 == pr && $2 == view ]]; then echo OPEN; exit 0; fi
+exit 0
+EOF
+chmod +x "$H/bin/gh"
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
+  GSP_CASE_LIB="$repo/libexec/gsp-case" \
+  GSP_IO="$H/bin/io-status" IO_POSTED="$c/io.posted" \
+  bash "$repo/bin/gsp" case 7 >/dev/null 2>&1 \
+  || fail "F5 gsp case failed"
+[[ -e "$c/outbox/pr7-round1.md" ]] \
+  || fail "F5 gsp case flushed the queued round before reading the file"; ok
+[[ -e "$c/io.posted" ]] \
+  && fail "F5 gsp case posted the queued round: $(cat "$c/io.posted")"; ok
+
 # --- FR-013: gsp ready refuses while a round is queued ----------------
 c="$H/c-fr013"; mkdir -p "$c/outbox"
 printf '## Verdict\nISSUES: 1\n' > "$c/outbox/pr7-round1.md"

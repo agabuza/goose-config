@@ -225,6 +225,114 @@ grep -q 'subprocess.run(' "$KC" || fail "FR-002 no subprocess call at all"
 grep -qE '"gh", "pr", "view"' "$KC" \
   || fail "FR-002 the one subprocess call is not the gh comments read"; ok
 
+# --- F1 (round 2 regression): a `gh`-less REBUILD of a re-raised,
+# settled finding must not mint a phantom second id. Round 1 refused,
+# round 2 re-raises and is refused again, round 3's reviewer settles
+# it: one id, `wontfix`, in the authoritative build AND in every
+# `gh`-less rebuild run after it.
+cf1="$K/c-f1"; mkdir -p "$cf1"
+round "$cf1" 124 1 <<'EOF'
+## Verdict
+`ISSUES: 1`
+
+## Findings
+
+### F1 - BLOCKER - the fixer invocation omits the case file parameter
+- **Where:** `bin/gsp:2503`
+- **Rule:** FR-009
+- **What:** the recipe depends on a parameter it never receives.
+EOF
+python3 - "$cf1/comments.json" <<'PY'
+import json, sys
+def body(rnd):
+    return ("## Round %d addressed - abc1234\n"
+             "F1 - refused - the caller above already fills that "
+             "parameter\n"
+             "Gates: check ok, test 0/17 (baseline set identical)\n"
+             % rnd)
+json.dump({"comments": [{"body": body(1)}, {"body": body(2)}]},
+          open(sys.argv[1], "w", encoding="utf-8"))
+PY
+PATH="$K/bin:$PATH" GH_COMMENTS_JSON="$cf1/comments.json" \
+  kc "$cf1" 124 build --repo f/r >/dev/null 2>&1 || fail "F1 build round 1"
+F1ID=$(ids "$cf1/case/pr124.json")
+round "$cf1" 124 2 <<'EOF'
+## Verdict
+`ISSUES: 1`
+
+## Findings
+
+### F1 - BLOCKER - the fixer call still omits the case file parameter
+- **Where:** `bin/gsp:2503`
+- **Rule:** FR-009
+- **What:** round 1's answer does not hold - the call is unchanged.
+EOF
+PATH="$K/bin:$PATH" GH_COMMENTS_JSON="$cf1/comments.json" \
+  kc "$cf1" 124 build --repo f/r >/dev/null 2>&1 || fail "F1 build round 2"
+[[ $(ids "$cf1/case/pr124.json") == "$F1ID" ]] \
+  || fail "F1 round 2 re-raise minted a new id"; ok
+round "$cf1" 124 3 <<EOF
+## Verdict
+\`READY\`
+
+## Findings
+none
+
+## Prior findings
+- $F1ID - settled - the refusal is accepted
+EOF
+PATH="$K/bin:$PATH" GH_COMMENTS_JSON="$cf1/comments.json" \
+  kc "$cf1" 124 build --repo f/r >/dev/null 2>&1 || fail "F1 build round 3"
+[[ $(kq "$cf1/case/pr124.json" 'd["findings"][0]["status"]') == wontfix ]] \
+  || fail "F1 authoritative build did not settle to wontfix"; ok
+[[ $(kq "$cf1/case/pr124.json" 'len(d["findings"])') == 1 ]] \
+  || fail "F1 authoritative build minted more than one finding"; ok
+# Rebuild with `gh` unavailable: same id, still wontfix, no phantom.
+PATH="$K/bin:$PATH" GH_FAIL=1 kc "$cf1" 124 build --repo f/r \
+  >/dev/null 2>&1 || fail "F1 gh-less rebuild failed"
+python3 - "$cf1/case/pr124.json" "$F1ID" <<'PY' || fail "F1 phantom id"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+fid = sys.argv[2]
+assert len(d["findings"]) == 1, d["findings"]
+f = d["findings"][0]
+assert f["id"] == fid, f
+assert f["status"] == "wontfix", f
+PY
+ok
+
+# --- F2 (round 2 regression): `## Prior findings` reaches the posted
+# PR body. It used to fall between the parsed findings blocks and
+# `## Coverage` and be silently dropped - the only record of a
+# reviewer-agent closing a disputed BLOCKER/MAJOR as terminal `wontfix`.
+RIO="$repo/libexec/gsp-review-io"
+[[ -r $RIO ]] || fail "libexec/gsp-review-io is missing"; ok
+python3 - "$RIO" <<'PY' || fail "F2 Prior findings dropped from the posted body"
+import importlib.util, sys
+from importlib.machinery import SourceFileLoader
+loader = SourceFileLoader("rio", sys.argv[1])
+spec = importlib.util.spec_from_loader("rio", loader)
+rio = importlib.util.module_from_spec(spec)
+loader.exec_module(rio)
+text = """## Verdict
+`READY`
+
+## Findings
+none
+
+## Prior findings
+- F-90fe1b - settled - the refusal is accepted
+
+## Coverage
+- read the diff
+"""
+verdict, findings, trailing = rio.split_findings(text)
+assert "Prior findings" in trailing, trailing
+assert "F-90fe1b" in trailing, trailing
+assert "Coverage" in trailing, trailing
+PY
+ok
+
 # --- FR-003: an id survives a rewording, a move, and a near miss -----
 c3="$K/c-fr003"; mkdir -p "$c3"
 round "$c3" 7 1 <<'EOF'
@@ -412,6 +520,23 @@ PATH="$K/bin:$PATH" GH_COMMENTS_JSON="$c4d/comments.json" \
   kc "$c4d" 7 build --repo f/r >/dev/null 2>&1 || fail "FR-004d build"
 [[ $(kq "$c4d/case/pr7.json" 'd["findings"][0]["status"]') == wontfix ]] \
   || fail "FR-004 an accepted advisory needs no second round"; ok
+
+# --- F3 (round 2 regression): an all-settled case file makes `gsp-case
+# prior` print nothing, not the literal `none` - which bin/gsp's own
+# `${prior:+...}` would otherwise hand the recipe as a real value, read
+# as "round 1" and falling back to the full paginated comment fetch.
+cf3="$K/c-f3"; mkdir -p "$cf3/case"
+python3 - "$cf3/case/pr9.json" <<'PY'
+import json, sys
+json.dump({"pr": 9, "last_reviewed_sha": "abc1234", "findings": [
+    {"id": "F-aaaaaa", "severity": "BLOCKER", "status": "wontfix",
+     "first_round": 1, "last_seen": 2, "new_scope": False,
+     "clause": "FR-001", "where": "bin/gsp:1", "what": "settled"}],
+    "decisions": []}, open(sys.argv[1], "w", encoding="utf-8"))
+PY
+out=$(kc "$cf3" 9 prior) || fail "F3 all-settled prior must exit 0"
+[[ -z $out ]] || fail "F3 all-settled prior must print nothing, got: $out"
+ok
 
 # --- FR-005: new_scope is derived from first_round -------------------
 c5="$K/c-fr005"; mkdir -p "$c5"
