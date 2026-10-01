@@ -2,20 +2,78 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s [--push]\n' "${0##*/}"
-  printf 'Synchronize the shareable Goose configuration into this repository.\n'
+  printf 'Usage: %s [--push|--check|--install]\n' "${0##*/}"
+  printf 'Synchronize the shareable Goose configuration.\n\n'
+  printf '  (no flag)  installed -> repo, staged for commit\n'
+  printf '  --push     the same, then commit and push\n'
+  printf '  --check    report recipe drift; non-zero when the REPO is\n'
+  printf '             ahead of the installed copy (ENS-GSP-HARD-001\n'
+  printf '             FR-024)\n'
+  printf '  --install  repo -> installed, the direction that was\n'
+  printf '             missing (FR-025)\n'
 }
 
+# This script had exactly one direction - installed -> repo - so a
+# machine whose ~/.config/goose was older than the repository quietly
+# reverted merged work on the next sync (issue #24, which reverted PR
+# #15). --check names that situation and --install resolves it.
 push_changes=false
+mode=export
 case "${1:-}" in
   '') ;;
   --push) push_changes=true ;;
+  --check) mode=check ;;
+  --install) mode=install ;;
   -h|--help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
 esac
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source_dir="${GOOSE_CONFIG_DIR:-$HOME/.config/goose}"
+# The semver comparison is data-structure work, so it lives in Python.
+recipe_sync="${GSP_RECIPE_SYNC:-$repo_dir/libexec/gsp-recipe-sync}"
+
+if [[ $mode == check ]]; then
+  [[ -r $recipe_sync ]] || {
+    printf 'missing helper: %s\n' "$recipe_sync" >&2; exit 1; }
+  [[ -d "$source_dir/recipes" ]] || {
+    printf 'no installed recipes at %s\n' "$source_dir/recipes" >&2
+    exit 1; }
+  drift=$(python3 "$recipe_sync" check --repo "$repo_dir/recipes" \
+            --installed "$source_dir/recipes") && rc=0 || rc=$?
+  if [[ -n $drift ]]; then printf '%s\n' "$drift"; fi
+  if (( rc == 0 )); then
+    printf 'No recipe in this repository is ahead of %s.\n' "$source_dir"
+  else
+    printf 'The repository is ahead: run %s --install\n' "${0##*/}" >&2
+  fi
+  exit "$rc"
+fi
+
+if [[ $mode == install ]]; then
+  [[ -r $recipe_sync ]] || {
+    printf 'missing helper: %s\n' "$recipe_sync" >&2; exit 1; }
+  mkdir -p "$source_dir/recipes"
+  copied=0
+  while IFS= read -r relative_path; do
+    [[ -n $relative_path ]] || continue
+    install -Dm644 "$repo_dir/recipes/$relative_path" \
+      "$source_dir/recipes/$relative_path"
+    printf 'installed recipes/%s\n' "$relative_path"
+    copied=$((copied + 1))
+  done < <(python3 "$recipe_sync" plan --repo "$repo_dir/recipes" \
+             --installed "$source_dir/recipes")
+  for top in config.yaml permission.yaml; do
+    if [[ -f "$repo_dir/$top" ]] \
+       && ! cmp -s "$repo_dir/$top" "$source_dir/$top"; then
+      install -Dm644 "$repo_dir/$top" "$source_dir/$top"
+      printf 'installed %s\n' "$top"
+      copied=$((copied + 1))
+    fi
+  done
+  (( copied )) || printf '%s is already up to date.\n' "$source_dir"
+  exit 0
+fi
 
 for required in README.md config.yaml permission.yaml recipes custom_providers/dashscope.json; do
   if [[ ! -e "$source_dir/$required" ]]; then
