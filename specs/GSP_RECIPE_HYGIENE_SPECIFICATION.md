@@ -6,7 +6,7 @@ specification reaches Ready, per the owner's 2026-10-01 instruction not to
 wait on merge for the high-impact backlog. Merging that PR MUST NOT happen
 until OD-GSP-HYG-001-001 through OD-GSP-HYG-001-004 (specs/README.md §8)
 are each accepted, changed or rejected by the owner.
-**Version:** 1.0.1
+**Version:** 1.0.2
 
 ## 0. Open decisions
 
@@ -518,5 +518,6 @@ This specification is satisfied when:
 
 | Version | Date | Change |
 |---|---|---|
+| 1.0.2 | 2026-10-01 | §§2, 4, 7 fix lint scope, pairing, gate, version base. |
 | 1.0.1 | 2026-10-01 | Clarified lint scope, exceptions, gate, and hand-off. |
 | 1.0.0 | 2026-10-01 | Initial specification. |
