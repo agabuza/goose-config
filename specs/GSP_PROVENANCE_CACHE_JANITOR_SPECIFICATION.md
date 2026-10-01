@@ -6,7 +6,7 @@ this specification reaches Ready, per the owner's standing 2026-10-01
 instruction not to wait on merge for the high-impact backlog. Merging that PR
 MUST NOT happen until OD-GSP-PROV-001-001 (`specs/README.md` §8) is accepted,
 changed or rejected by the owner.
-**Version:** 1.0.1
+**Version:** 1.0.2
 
 ## 0. Open decisions
 
@@ -223,7 +223,8 @@ that count was always a property of which local files existed, and this
 unit's whole point is that the local file stops being load-bearing. Sync
 continues to stamp each local receipt it rebuilds or refreshes with
 `index_sha` when the index helper is available, and leaves an existing stamp
-unchanged when it is unavailable; this preserves `tests/run:266` and
+unchanged when it is unavailable; a GitHub-derived row with no local file is
+displayed only and does not create one. This preserves `tests/run:266` and
 `tests/run:281` while receipt status remains GitHub-derived under FR-006.
 *Acceptance:* a test runs `gsp receipts` with no local `build-pr*.receipt`
 files present and a fixture `gh pr list` response containing two PRs with
@@ -264,26 +265,28 @@ assert the rebuilt row reads `merged`, not `open` — reproducing the exact
 `build-pr209`/`#218` discrepancy found live in §2, now self-correcting.
 
 **FR-007.** Any `$CACHE/build-pr<N>.receipt` whose `implementation_pr` is
-**not** among the PRs FR-005's batch call already covered (the pre-rollout
-population: an impl PR that predates this unit's marker lines, or one that
-fell outside FR-005's `--search` window) is merged in as one additional
-row: one targeted `gh pr view <implementation_pr> --json state` call
-refreshes its `status` (FR-006's rule, applied once per such legacy row,
-not once per PR in the whole repo), and its `roadmap_pr`/`roadmap_section`
-fields ride along unchanged (§0.1, OD-GSP-PROV-001-001 — these two fields
-have no GitHub-sourced equivalent and are carried forward exactly as
-written, never invented when the legacy file lacks them either). Where a
-legacy receipt's `spec_pr` matches an FR-005 row's `spec_pr`, the legacy
-row's `roadmap_pr`/`roadmap_section` are attached to that FR-005 row
-instead of creating a duplicate.
+absent from FR-005's resulting receipt rows (the pre-rollout population: an
+impl PR that predates this unit's marker lines, or one that fell outside
+FR-005's `--search` window) is merged in as one additional row: one targeted
+`gh pr view <implementation_pr> --json state` call refreshes its `status`
+(FR-006's rule, applied once per such legacy row, not once per PR in the
+whole repo), and its `roadmap_pr`/`roadmap_section` fields ride along
+unchanged (§0.1, OD-GSP-PROV-001-001 — these two fields have no
+GitHub-sourced equivalent and are carried forward exactly as written, never
+invented when the legacy file lacks them either). Where a legacy receipt's
+`source_pr` matches an FR-005 row's `spec_pr`, the legacy row's
+`roadmap_pr`/`roadmap_section` are attached to that FR-005 row instead of
+creating a duplicate.
 *Acceptance:* a fixture local receipt for `implementation_pr=41` (not in
-the FR-005 batch fixture, simulating a pre-rollout PR) with
-`roadmap_pr=12`, `roadmap_section=3.2`; assert the rebuilt output includes
-row #41 with `status` taken from one targeted `gh pr view 41` call (counted
-by the fixture `gh` shim: exactly one such call, not zero and not more than
-one) and `roadmap_pr`/`roadmap_section` preserved. A second fixture where
-that legacy receipt's `spec_pr` also appears in an FR-005 row: assert one
-merged row, not two.
+the FR-005 receipt rows, simulating a pre-rollout PR) with `roadmap_pr=12`,
+`roadmap_section=3.2`; assert the rebuilt output includes row #41 with
+`status` taken from one targeted `gh pr view 41` call (counted by the fixture
+`gh` shim: exactly one such call, not zero and not more than one) and
+`roadmap_pr`/`roadmap_section` preserved. A second fixture where that legacy
+receipt's `source_pr` also appears in an FR-005 row: assert one merged row,
+not two. A third fixture has a recent pre-rollout receipt whose implementation
+PR is returned by FR-005 but has neither marker line; assert its legacy row
+is retained.
 
 **FR-008.** `gsp receipts list` (the subcommand named explicitly, not the
 no-argument default) keeps today's behaviour exactly: read-only over
@@ -317,11 +320,11 @@ this unit.
 **FR-010.** `bin/gsp`'s `clean)` block gains a new branch: when `$1` begins
 with `--`, parse `--locks`, `--states`, `--ledgers` (any combination,
 repeatable, order-independent) and `--dry-run` as flags and invoke
-`libexec/gsp-clean sweep` with the selected artifact classes; when `$1` is
-a bare PR number or absent, today's existing behaviour (FR-014 extends it,
-nothing else changes) runs exactly as now. Supplying a flag together with
-a PR number is a usage error (`gsp clean <pr>` already means something
-specific and different).
+`libexec/gsp-clean sweep` with the selected artifact classes; `--dry-run`
+without at least one class flag is a usage error. When `$1` is a bare PR
+number or absent, today's existing behaviour (FR-014 extends it, nothing
+else changes) runs exactly as now. Supplying a flag together with a PR number
+is a usage error (`gsp clean <pr>` already means something different).
 *Acceptance:* `gsp clean --locks` and `gsp clean 42` each exercise their
 own branch in isolation (asserted via fixture caches for each); `gsp clean
 42 --locks` asserts a non-zero exit and a usage message naming the
@@ -331,16 +334,21 @@ conflict.
 `review-pr<N>.lock`, `specloop-pr<N>.lock`, and `specloop-pr<N>.state` files
 for the selected classes. It skips an artifact whose `<N>` does not match
 `^[0-9]+$`. For the distinct valid numbers it makes one batched `gh pr list
---repo "$REPO" --state all --json number,state` call, then removes each
-artifact when **either**: (a) that batch reports `MERGED` or `CLOSED` — its PR
-is done regardless of age; **or** (b) its mtime is older than
-`GSP_CLEAN_STALE_HOURS` (default 48) and its associated lock is unheld. The
-associated lock is `review-pr<N>.lock` or `specloop-pr<N>.lock`; a `.state`
-uses its own PR's `specloop-pr<N>.lock`. The liveness probe opens an existing
-associated lock read-only and attempts non-blocking `flock`; it never creates
-a lock. A missing associated lock is unheld. These files have no stored pid,
-so a held lock is the direct liveness signal. If GitHub state is unavailable,
-condition (a) does not qualify an artifact, but condition (b) still does.
+--repo "$REPO" --state all --limit ${GSP_CLEAN_SYNC_LIMIT:-500} --json
+number,state` call, then removes each artifact when **either**: (a) that batch
+reports `MERGED` or `CLOSED` — its PR is done regardless of age; **or** (b)
+its mtime is older than `GSP_CLEAN_STALE_HOURS` (default 48) and its
+associated lock is unheld. A number absent from the batch response is
+unresolved, so only condition (b) can qualify it. The associated lock is
+`review-pr<N>.lock` or `specloop-pr<N>.lock`; a `.state` uses its own PR's
+`specloop-pr<N>.lock`. The liveness probe opens an existing associated lock
+read-only and attempts non-blocking `flock`; it never creates a lock. For a
+lock artifact qualifying through either condition, it holds that flock while
+unlinking and releases it only afterward; if it cannot acquire the flock, it
+keeps that lock artifact. A missing associated lock is unheld. These files
+have no stored pid, so a held lock is the direct liveness signal. If GitHub
+state is unavailable, condition (a) does not qualify an artifact, but
+condition (b) still does.
 `rr-<recipe>.count.lock` (bin/gsp:407) is out of scope for `--locks`: it is
 held only between `exec {lock}>` and `flock -u` in the same function call.
 *Acceptance:* fixture (a): `review-pr5.lock`, 1 hour old, fixture batch
@@ -356,23 +364,31 @@ fixture asserts exactly one batch call, never `gh pr view`.
 **FR-012.** For each `run-*.ledger` file (when `--ledgers` is given,
 pattern `run-<timestamp>-<pid>.ledger` matching `RUN_LEDGER`'s own format
 at bin/gsp:93), `libexec/gsp-clean` parses `<pid>` from the filename and
-removes the file when its mtime is older than `GSP_CLEAN_STALE_HOURS`
-(default 48, same env var and default as FR-011) **and** `kill -0 <pid>`
-fails (no process with that pid exists) — the literal "no live pid" case,
+qualifies the file for removal when its mtime is older than
+`GSP_CLEAN_STALE_HOURS` (default 48, same env var and default as FR-011)
+**and** `kill -0 <pid>` fails (no process with that pid exists) — the literal
+"no live pid" case,
 since a ledger file's own name already carries the pid that wrote it, with
 no "merged/closed" analogue (a ledger has no owning PR). Before removing a
-qualifying ledger, the janitor appends its rows through
-`retro_ledger_append "$RETRO_DIR/ledger.tsv"`; that destination's existing
-`GSP_RETRO_LEDGER_DAYS` pruning (default 30) applies before removal, so
-non-empty ledger rows are archived rather than destroyed even when
-`GSP_RETRO=0`. A pid collision after a reboot (a new, unrelated process
+qualifying ledger, `libexec/gsp-clean` emits its path; the `clean)` shell
+branch calls `libexec/gsp-retro-ledger archive "$RETRO_DIR/ledger.tsv" "$f"`,
+then removes it. The helper appends every retained row to its first argument
+with the row's parsed offset-aware ISO 8601 epoch in column 1, followed by
+`clean-sweep` and the six original fields, then applies the existing
+`GSP_RETRO_LEDGER_DAYS` pruning (default 30). Thus an old row is never
+re-stamped as current and cannot re-enter a later FR-015 window. The shell
+removes the file only after the archive succeeds; otherwise it leaves the
+file in place. Non-empty ledger rows are archived rather than destroyed even
+when `GSP_RETRO=0`. A pid collision after a reboot (a new, unrelated process
 reusing a recycled pid) can only produce a false *negative* (kept, not
 removed), never a false positive, because both conditions must hold.
 *Acceptance:* fixture `run-20260101-000000-999999.ledger` (a pid chosen to
-not exist on the test host), mtime 72 hours old: assert its rows are appended
-to `retro/ledger.tsv` before removal. Fixture `run-<ts>-$!.ledger` where `$!`
-is a real backgrounded `sleep` pid, mtime 72 hours old: assert kept. Fixture
-with a dead pid but mtime 1 hour old: assert kept (too new).
+not exist on the test host), mtime 72 hours old: assert its rows are archived
+to `retro/ledger.tsv` with their original epochs before removal. A `gsp retro
+2` fixture asserts a swept 10-day-old row remains excluded. Fixture
+`run-<ts>-$!.ledger` where `$!` is a real backgrounded `sleep` pid, mtime 72
+hours old: assert kept. Fixture with a dead pid but mtime 1 hour old: assert
+kept (too new).
 
 **FR-013.** Every artifact FR-011/FR-012 removes (or, under `--dry-run`,
 would remove) gets exactly one `note()` line to stderr naming the path and
@@ -514,9 +530,9 @@ This specification is satisfied when:
 3. Every recipe under `recipes/` still parses as YAML.
 4. No line added or modified by the implementing change exceeds 80
    columns.
-5. No file's execute mode changes relative to `main` except where a
-   requirement explicitly adds a new executable script (`libexec/gsp-
-   receipts`, `libexec/gsp-clean`).
+5. The new `libexec/gsp-receipts`, `libexec/gsp-clean`, and
+   `libexec/gsp-retro-ledger` modules are mode 644 like `libexec/gsp-case`
+   and `libexec/gsp-usage`; no execute mode changes relative to `main`.
 6. No recipe's `version:` needs bumping — `recipes/prbody.yaml` is
    unchanged per FR-003; if any other recipe is touched by the
    implementation, its `version:` is bumped from the value on `main`.
@@ -542,4 +558,5 @@ This specification is satisfied when:
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-10-01 | Initial specification. |
-| 1.0.1 | 2026-10-01 | Clarified provenance, sync, cleanup and retro rules (FR-001-015). |
+| 1.0.1 | 2026-10-01 | Clarified sync, cleanup, and retro rules. |
+| 1.0.2 | 2026-10-01 | Fixed FR-004, FR-007, and FR-010-012 defects. |
