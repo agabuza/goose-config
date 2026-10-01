@@ -21,11 +21,15 @@ orchestrator's own code.
 |---|---|---|
 | ENS-GSP-HARD-001 | Proposed — blocked by FR-027 | 1.0.1 |
 | ENS-GSP-TELE-001 | Proposed — merge blocked by OD-GSP-TELE-001-001 | 1.0.2 |
+| ENS-GSP-CONT-001 | Proposed — merge blocked by two OD rows | 1.0.0 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
 `ENS-GSP-TELE-001`: `specs/GSP_TELEMETRY_MODEL_REGISTRY_SPECIFICATION.md` —
 a `libexec/models.json` model registry and a decision-grade `gsp usage`
 (costs, tiers, width-safe columns, per-role stats).
+`ENS-GSP-CONT-001`: `specs/GSP_REVIEW_LOOP_CONTINUITY_SPECIFICATION.md` — a
+per-PR case file with stable finding ids, a persistent round cap, and a
+review clone that fetches its base ref fresh every round.
 
 ## 3. House rules
 
@@ -60,11 +64,14 @@ The constitution `gsp` passes to every role working in this repository:
 |---|---|---|---|
 | ENS-GSP-HARD-001 | Proposed — FR-027 blocked | 1.0.1 | Phase 0 hardening. |
 | ENS-GSP-TELE-001 | Proposed — OD blocks merge | 1.0.2 | Registry, `usage`. |
+| ENS-GSP-CONT-001 | Proposed — 2 ODs block merge | 1.0.0 | Case file, cap. |
 
 | Decision | Status | Scope | Notes |
 |---|---|---|---|
 | OD-GSP-HARD-001-001 | Proposed | ENS-GSP-HARD-001 FR-005 | Timeout defaults. |
 | OD-GSP-TELE-001-001 | Proposed | ENS-GSP-TELE-001 FR-014 | Cost-known def. |
+| OD-GSP-CONT-001-001 | Proposed | ENS-GSP-CONT-001 FR-012 | New-scope + cap. |
+| OD-GSP-CONT-001-002 | Proposed | ENS-GSP-CONT-001 FR-004 | Agent wontfix. |
 
 - **OD-GSP-HARD-001-001** — title: Confirm FR-005 timeout defaults;
   status: proposed; decided_by: owner; date: 2026-09-30; scope:
@@ -82,3 +89,26 @@ The constitution `gsp` passes to every role working in this repository:
   Goose itself left unpriced). This record blocks MERGE of the
   implementing PR only (ENS-GSP-TELE-001 §7 item 9); drafting and
   building it may proceed unblocked, per the standing instruction.
+- **OD-GSP-CONT-001-001** — title: Does a new-scope finding count toward
+  the round cap, or earn a grace round?; status: proposed; decided_by:
+  spec-author, under the orchestrator's 2026-10-01 standing instruction to
+  build the high-impact backlog without waiting on merge; date: 2026-10-01;
+  scope: ENS-GSP-CONT-001 FR-012; supersedes: none; revisit_when: the owner
+  confirms, changes, or rejects counting a `new_scope: true` finding toward
+  FR-010's round-cap total (the interim default) rather than exempting it.
+  This record blocks MERGE of the implementing PR only (ENS-GSP-CONT-001
+  §7 item 10); drafting and building it may proceed unblocked, per the
+  standing instruction.
+- **OD-GSP-CONT-001-002** — title: Can a reviewer-agent's acceptance alone
+  close a disputed BLOCKER/MAJOR as `wontfix`?; status: proposed;
+  decided_by: spec-author, under the orchestrator's 2026-10-01 standing
+  instruction to build the high-impact backlog without waiting on merge;
+  date: 2026-10-01; scope: ENS-GSP-CONT-001 FR-004; supersedes: none;
+  revisit_when: the owner confirms, changes, or rejects treating the
+  reviewer-agent's acceptance of a fixer's refusal as sufficient, alone, to
+  set a BLOCKER/MAJOR finding's case-file status to the terminal `wontfix`
+  (the interim default, matching today's unwritten practice), rather than
+  requiring issue #26's not-yet-built owner-state flow first. This record
+  blocks MERGE of the implementing PR only (ENS-GSP-CONT-001 §7 item 10);
+  drafting and building it may proceed unblocked, per the standing
+  instruction.
