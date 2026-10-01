@@ -6,7 +6,7 @@ MAY begin once this specification reaches Ready, per the owner's standing
 2026-10-01 instruction not to wait on merge for the high-impact backlog.
 Merging that PR MUST NOT happen until OD-GSP-VERD-001-001 (specs/README.md
 §8) is accepted, changed or rejected by the owner.
-**Version:** 1.0.1
+**Version:** 1.0.2
 
 ## 0. Open questions
 
@@ -19,8 +19,8 @@ verdict is `CLEAN` or `DRIFT: <n>`, and its output today is advisory-only —
 `specnew)`'s one consumer (bin/gsp:3504) only prints a warning, nothing halts
 or loops on it. FR-007 must decide whether the shared schema's top-level
 `verdict` field forces `spec-verify` onto the same READY/NOT READY/
-`READY - DECIDE`/`NOT READY - DECIDE`/`NEEDS_FRONTIER` enum pr-review and
-spec-review use, or
+`READY - DECIDE`/`NOT READY - DECIDE`/`NOT READY - DECIDE`/`NEEDS_FRONTIER` enum pr-review and spec-review use,
+or
 whether `spec-verify` keeps its own enum at that field (with the shared
 schema's *structure* — findings/decisions/coverage — common, but not every
 field's *value space*). Forcing the shared enum is simpler and is what "a
@@ -82,11 +82,11 @@ repository uses it yet.
 ## 2. Evidence
 
 - **The exact grep the problem statement names is real, and it exists at
-  seven call sites**, every one of them immediately preceded by an
-  `is_decide` check: `bin/gsp:3033` (`define)`), `bin/gsp:3305` (`build)`),
+  seven call sites**: `bin/gsp:3033` (`define)`), `bin/gsp:3305` (`build)`),
   `bin/gsp:3519` (`specnew)`), `bin/gsp:3653` and `bin/gsp:3724` (`feature)`),
   `bin/gsp:4107` (`specloop)`), `bin/gsp:4202` (`loop)`) — all the identical
-  `if grep -qE '^[[:space:]]*`?READY' "$ff"; then`. `pr-review` and
+  `if grep -qE '^[[:space:]]*`?READY' "$ff"; then`. The first six have an
+  `is_decide` check before this grep; `loop)` checks it afterwards. `pr-review` and
   `spec-review` share every one of these consumers: `specreview)`
   (bin/gsp:3817-3825) is a thin wrapper that `exec`s into the same `review)`
   block pr-review uses, with `GSP_REVIEW_RECIPE=spec-review`.
@@ -222,7 +222,7 @@ the top-level envelope:
         "schema_version": {"type": "string", "const": "1.0"},
         "verdict": {"type": "string",
           "enum": ["READY", "NOT READY", "READY - DECIDE",
-                   "NEEDS_FRONTIER"]},
+                   "NOT READY - DECIDE", "NEEDS_FRONTIER"]},
         "blocking_count": {"type": "integer", "minimum": 0},
         "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
         "decisions": {"type": "array", "items": {"$ref": "#/$defs/decision"}},
@@ -240,8 +240,10 @@ with `recipes/spec-author.yaml`'s existing, separate convention (§2); none of
 these four recipes derives or emits it (§5). `blocking_count` is required,
 equals the number of BLOCKER/MAJOR findings, and `render` derives `ISSUES:
 <n>` from it for human output, preserving the existing count without making it
-an enum. `READY - DECIDE` remains the round-budget form; FR-012 excludes it
-from the mismatch incident because it can carry unresolved blockers.
+an enum. `READY - DECIDE` is the round-budget form without surviving
+BLOCKER/MAJOR findings; `NOT READY - DECIDE` is the round-budget form with
+one or more surviving BLOCKER/MAJOR findings. FR-012 excludes both DECIDE
+forms from the mismatch incident because either can carry an owner decision.
 *Acceptance:* a unit test loads the canonical schema and each of the four
 recipes' embedded `response.json_schema` block (parsed out of the YAML) and
 asserts they are structurally identical (same required keys, same enum
@@ -302,7 +304,7 @@ and `id` are always required):
 - `spec-verify`'s claim table (recipes/spec-verify.yaml:120): every field,
   `verdict` from the existing `MATCHES`/`DRIFTED`/`UNSUPPORTED`/
   `UNCHECKABLE` vocabulary (§0.1 — unchanged by this unit).
-- `ready`'s three conditions (recipes/ready.yaml:83): `claim` is the
+- `ready`'s three conditions (recipes/ready.yaml:80-81): `claim` is the
   condition text, `verdict` is `PASS`/`FAIL`/`UNCLEAR`
   (recipes/ready.yaml's own existing vocabulary, unchanged), `evidence` is
   the quoted line.
@@ -318,8 +320,9 @@ and `id` are always required):
 *Acceptance:* a fixture spec-verify response with one `DRIFTED` claim, one
 fixture ready response with one `FAIL` condition, and one fixture pr-review
 response with two Coverage bullets and one Not-verified bullet; a unit test
-asserts each renders back into its recipe's own existing section headings
-and wording, unchanged from today's human-read format.
+asserts each renders back into its recipe's existing non-verdict section
+headings and wording, unchanged from today's human-read format; FR-007's
+shared-enum verdict line is the explicit spec-verify exception.
 
 ### 4.2 Recipe changes
 
@@ -339,14 +342,13 @@ writing markdown headers — every existing **policy** sentence survives
 unchanged (severity definitions at lines 146-158, the bundling rule at
 160-162, OWNER-finding handling at 164-169, the round-budget `- DECIDE` rule
 at 171-173, the length budget at 180-185): this unit changes the output
-*channel*, never what is graded or how. The round-budget rule becomes an
-instruction to set `verdict` to `READY - DECIDE` (not `NOT READY`) on round
-`>= 3`, whether or not BLOCKER/MAJOR findings survive. It renders with the
-existing ` - DECIDE` suffix; `blocking_count` preserves the existing `ISSUES:
-<count>` prefix where applicable. Every surviving BLOCKER/MAJOR remains the
+*channel*, never what is graded or how. The round-budget rule becomes an instruction to set `verdict` to `READY -
+DECIDE` on round `>= 3` when no BLOCKER/MAJOR finding survives, and to `NOT
+READY - DECIDE` when one or more survives. It renders with the existing ` -
+DECIDE` suffix; `blocking_count` preserves the existing `ISSUES: <count>`
+prefix where applicable. Every surviving BLOCKER/MAJOR remains the
 decision the owner has to make (recipes/pr-review.yaml:171-173).
-*Acceptance:* `goose recipe validate recipes/pr-review.yaml` exits 0 (schema
-syntactically valid, per the `validate_json_schema` rule §2 names); a
+*Acceptance:* `goose recipe validate recipes/pr-review.yaml` exits 0; a
 fixture round-1 and round-3 response.json object are both run through
 `libexec/gsp-verdict render` and the output preserves every heading a human
 reviewer of this recipe's output relies on today (`## Verdict`,
@@ -361,9 +363,11 @@ lines 80-134's policy content unchanged), `version:` increased.
 rewritten prompt (preserving the METHOD and claim-type rules at lines 39-76
 unchanged). Per OD-GSP-VERD-001-001's interim default (§0.1), the model sets
 `verdict` to `READY` when every claim's own verdict is `MATCHES`, `NOT READY`
-otherwise (any `DRIFTED` or `UNSUPPORTED` claim); `coverage[]` carries every
-claim with its own `MATCHES`/`DRIFTED`/`UNSUPPORTED`/`UNCHECKABLE` value
-unchanged, per FR-004. `version:` increased.
+otherwise (any `DRIFTED` or `UNSUPPORTED` claim); this shared enum replaces
+only spec-verify's rendered verdict line, while its `## Claims` and `## Drift`
+sections retain their existing wording. `coverage[]` carries every claim with
+its own `MATCHES`/`DRIFTED`/`UNSUPPORTED`/`UNCHECKABLE` value unchanged, per
+FR-004. `version:` increased.
 *Acceptance:* a fixture with one `DRIFTED` claim asserts top-level
 `verdict: "NOT READY"` and the claim's own `DRIFTED` value both appear in
 the rendered output; a fixture with all `MATCHES` claims asserts `verdict:
@@ -371,7 +375,7 @@ the rendered output; a fixture with all `MATCHES` claims asserts `verdict:
 
 **FR-008.** `recipes/ready.yaml` gets `response.json_schema` and a rewritten
 prompt (preserving the R1/R2/R3 conditions and their PASS/FAIL/UNCLEAR
-grading at lines 44-60 unchanged, and the closing "Merging is the user's
+grading at lines 37-60 unchanged, and the closing "Merging is the user's
 call" line as a fixed trailing sentence in the rendered output, not a schema
 field — it is not data, it is a standing disclaimer). `verdict` is `READY`
 when the aggregate is `Report ready: YES`, `NOT READY` when `NO`; `coverage[]`
@@ -387,15 +391,17 @@ testing whether `goose run --help`'s output lists `--output-format` among
 its flags (true for the installed 1.47.0 baseline, confirmed in §2). When
 true, and only for an invocation of one of the four recipes in scope here,
 `goose_run` passes `--output-format json` and captures stdout and stderr
-**separately** (not merged via `2>&1` as today, bin/gsp:985-987/991-993) —
-merging would interleave plain-text diagnostics into the JSONL stream and
-corrupt it. When the probe is false, or for any other recipe, invocation is
-unchanged (today's merged `2>&1 | tee "$raw"`). Either way, FR-010's
-extraction step is the single place that locates the schema's JSON object in
-whatever was captured — `--output-format json` is additional insurance per
-the problem statement's own "where supported" phrasing, never a
-precondition for FR-010 to work (§2's documented text-mode example already
-demonstrates extraction without it).
+**separately** (not merged via `2>&1` as today, bin/gsp:985-987/991-993).
+It then makes `$raw` by appending stderr to stdout solely for `classify_out`
+and the existing rung ladder; the pristine stdout capture remains the input
+to FR-010, so diagnostics cannot corrupt its JSONL stream. When the probe is
+false, or for any other recipe, invocation is unchanged (today's merged
+`2>&1 | tee "$raw"`). Either way, FR-010's extraction step is the single
+place that locates the schema's JSON object in its designated capture —
+`--output-format json` is additional insurance per the problem statement's
+own "where supported" phrasing, never a precondition for FR-010 to work
+(§2's documented text-mode example already demonstrates extraction without
+it).
 *Acceptance:* a stub `goose` binary whose `--help` lists `--output-format`
 and a second stub whose `--help` does not; a unit test asserts the former's
 invocation includes `--output-format json` with separated stdout/stderr
@@ -460,16 +466,17 @@ JSON missing the `coverage` key asserts the same.
 
 **FR-012.** When `verdict` is `READY` but `findings[]` contains any item with
 `severity` `BLOCKER` or `MAJOR`, a `verdict-inconsistent` incident is recorded
-(same `incident` mechanism, non-fatal) — logged for visibility only. `READY -
-DECIDE` is exempt because FR-005 requires it for a round-budget packet even
-when blockers survive. This unit does not override the model's stated verdict
+(same `incident` mechanism, non-fatal) — logged for visibility only. `READY - DECIDE` and `NOT READY - DECIDE` are exempt because FR-005 requires
+a DECIDE form for a round-budget packet. This unit does not override the
+model's stated verdict
 or invent a new gating rule on top of it: doing so would be grading policy (§5
 non-goal). The incident exists so a recurring mismatch is visible in `gsp
 incidents` without changing what any loop decides today.
 *Acceptance:* a fixture with `verdict: "READY"` and one `BLOCKER` finding
 asserts a `verdict-inconsistent` incident is logged and the calling command
 still proceeds exactly as a `READY` verdict dictates (no new halt, no
-override); one with `READY - DECIDE` and a BLOCKER asserts no such incident.
+override); one with `NOT READY - DECIDE` and a BLOCKER asserts no such
+incident.
 
 **FR-013.** `libexec/gsp-verdict render <json-file> --recipe <kind>` prints
 the markdown a human reads today — `## Verdict`, `## Findings`
@@ -494,16 +501,17 @@ FR-017 also use for "is this an old round," per the explicit backward-
 compatibility requirement — no version stamp or schema-version check is
 needed: presence of the `.json` file alone is the signal):
 - `is_decide()` (bin/gsp:1235-1238): when `pr$pr-round$r.json` exists, its
-  `verdict` field equalling `"READY - DECIDE"` replaces both regex branches;
-  the markdown fallback is unchanged.
+  `verdict` field equalling `"READY - DECIDE"` or `"NOT READY - DECIDE"`
+  replaces both regex branches; the markdown fallback is unchanged.
 - `last_verdict()` (bin/gsp:1489-1497): reads `.verdict` and formats
   `ISSUES: <blocking_count>` for non-ready values when the JSON is present;
   the `awk` fallback is unchanged.
 - The seven `grep -qE '^[[:space:]]*`?READY'` sites (§2's table) each test
   `.verdict == "READY"` against JSON when present, except `loop)`
   (bin/gsp:4202): its existing READY grep precedes `is_decide`, so its JSON
-  branch accepts `READY` or `READY - DECIDE`. No other site treats a DECIDE
-  verdict as done; the markdown fallback is unchanged.
+  branch accepts `READY` or `READY - DECIDE`; it treats `NOT READY - DECIDE`
+  as not ready, then emits the decision packet and exits 3. No other site
+  treats a DECIDE verdict as done; the markdown fallback is unchanged.
 - `specnew)`'s `CLEAN` check (bin/gsp:3504): tests `.verdict == "READY"`
   against `verify-$slug.json` when present (per OD-GSP-VERD-001-001's
   mapping, FR-007); the `grep -qE '^[[:space:]]*CLEAN'` fallback is
@@ -516,19 +524,24 @@ this code runs.
 — a JSON-backed round and a markdown-only (pre-rollout) round carrying the
 equivalent verdict — asserts identical control flow. The `loop)` pair includes
 `READY - DECIDE` with no BLOCKER/MAJOR and asserts `ready_ack_write` then exit
-0 in both paths. A ninth fixture (a JSON-backed round whose JSON FR-011 would
-reject) asserts the call site is never reached because the earlier halt fired.
+0 in both paths; a `NOT READY - DECIDE` pair with blockers asserts the decision
+packet then exit 3. A ninth fixture (a JSON-backed round whose JSON FR-011
+would reject) asserts the call site is never reached because the earlier halt
+fired.
 
 **FR-015.** The `ready)` block (bin/gsp:3855-3896) writes
 `$CACHE/pr$pr-ready.json` and, via FR-013, `$CACHE/pr$pr-ready.md` — files
 that do not exist today (§2: `ready`'s output is currently ephemeral stdout
-only). This is new persistence, not a reformat of existing persistence; it
-does not change `ready`'s report-only nature (§5) — nothing reads these
-files to gate anything, they exist so `ready`'s verdict is inspectable after
-the fact exactly as a review round's already is.
+only). It prints FR-013's rendered markdown to stdout as well as writing the
+files, so the owner continues to read the R1-R3 table and fixed disclaimer
+rather than the schema object. This is new persistence, not a reformat of
+existing persistence; it does not change `ready`'s report-only nature (§5) —
+nothing reads these files to gate anything, they exist so `ready`'s verdict is
+inspectable after the fact exactly as a review round's already is.
 *Acceptance:* `gsp ready <pr>` against a fixture, run twice, asserts both
-files exist after the first run and are overwritten (not appended) by the
-second, matching how round files already behave.
+files exist after the first run, the render is printed to stdout each time,
+and both files are overwritten (not appended) by the second, matching how
+round files already behave.
 
 ### 4.4 Posting and the existing case file
 
@@ -595,8 +608,8 @@ the problem statement. No new automated gating anywhere: `ready` stays
 report-only ("Merging is the user's call," unchanged), `spec-verify` stays
 advisory-only (§0.1's mapping gives it a `verdict` field; nothing new reads
 it to halt or loop). No change to review policy, severity definitions, the
-round-budget `- DECIDE` rule's actual trigger condition (round `>= 3` with
-BLOCKER/MAJOR surviving), or ENS-WORKFLOW-001 §2.3 — this unit changes how
+round-budget `- DECIDE` rule's actual trigger condition (round `>= 3`), or
+ENS-WORKFLOW-001 §2.3 — this unit changes how
 the existing verdict is represented and read back, never what it means or
 when it fires. No backfill of a `.json` sidecar for any round produced
 before this unit ships; backward compatibility means old rounds keep
@@ -613,9 +626,8 @@ spec); `libexec/gsp-case` is extended, not its governing specification.
 verdict JSON**, in a 7-day window — issue #48's own overnight-plan table
 names this exact figure for this exact unit ("rounds with machine-readable
 verdict 0% → 100%"), measured over `pr-review`/`spec-review` rounds (the
-`pr<N>-round<R>.md` family, the same population issue #48's "Review rounds:
-89 PRs, mean 1.99 rounds/PR" baseline row counts), matching the measurement
-method ENS-GSP-CONT-001 §6 already established for comparability.
+`pr<N>-round<R>.md` family), matching the measurement method
+ENS-GSP-CONT-001 §6 already established for comparability.
 
 **Baseline:** 0% — by construction, since no recipe anywhere in this
 repository uses `response.json_schema` today (§2); running the command below
@@ -640,7 +652,8 @@ window ENS-GSP-CONT-001 §6 uses):
     cache = os.path.expanduser('~/.cache/gsp')
     total = 0
     machine_readable = 0
-    enum = {'READY', 'NOT READY', 'READY - DECIDE', 'NEEDS_FRONTIER'}
+    enum = {'READY', 'NOT READY', 'READY - DECIDE', 'NOT READY - DECIDE',
+            'NEEDS_FRONTIER'}
     for f in glob.glob(os.path.join(cache, 'pr*-round*.md')):
         if not pat.search(f):
             continue
@@ -662,8 +675,9 @@ window ENS-GSP-CONT-001 §6 uses):
     " 2026-09-23
 
 Run with no argument (or `2026-09-23`) against the live cache before
-rollout, this prints `0/89 (0.0%)`, matching the window ENS-GSP-CONT-001 §6
-already verified live for the same file population.
+rollout, this prints `0/172 (0.0%)` for the 2026-09-23 window. The command
+counts round files; ENS-GSP-CONT-001 §6's separate PR-level count is not its
+denominator.
 
 ## 7. Acceptance
 
@@ -687,7 +701,8 @@ This specification is satisfied when:
    (`libexec/gsp-verdict`).
 7. `recipes/pr-review.yaml`, `recipes/spec-review.yaml`,
    `recipes/spec-verify.yaml` and `recipes/ready.yaml` each have their
-   `version:` strictly increased from the value on `main`.
+   `version:` strictly increased from its value at the implementing PR's
+   merge-base.
 8. The PR carries no secret, key or token, and `.gitignore` is unchanged or
    only extended, never narrowed.
 9. A round whose captured output has no valid schema'd JSON (FR-011's
@@ -710,3 +725,4 @@ This specification is satisfied when:
 |---|---|---|
 | 1.0.0 | 2026-10-01 | Initial specification. |
 | 1.0.1 | 2026-10-01 | §4 fixes JSON count, DECIDE, paths, exits, citations. |
+| 1.0.2 | 2026-10-01 | §4/§6/§7 fix DECIDE, capture, output, metrics, base. |
