@@ -4,9 +4,9 @@
 **Status:** `Proposed` — binds drafting nothing: building the implementing PR
 MAY begin once this specification reaches Ready, per the owner's standing
 2026-10-01 instruction not to wait on merge for the high-impact backlog.
-Merging that PR MUST NOT happen until OD-GSP-TELE-001-001 (`specs/README.md`
-§8) is accepted, changed or rejected by the owner.
-**Version:** 1.0.3
+OD-GSP-TELE-001-001 (`specs/README.md` §8) was accepted by the owner on
+2026-10-01; merge of the implementing PR is no longer blocked by it.
+**Version:** 1.0.4
 
 ## 1. Purpose
 
@@ -132,17 +132,17 @@ project and `gsp gates` does not apply.
 `"<provider>/<model>"` (matching `gsp-circuit`'s `key_of` convention,
 `libexec/gsp-circuit:167-168`), each carrying: `tier` (one of `FRONTIER`,
 `HEAVY`, `STANDARD`, `ECONOMY`, `LOCAL` — the five config.yaml:3-7
-declares); `cost_known` (bool); `cost_per_1m_input`,
+declares); `rate_known` (bool); `cost_per_1m_input`,
 `cost_per_1m_output`, `cost_per_1m_cache_read` (number or `null`, `null`
-iff `cost_known` is `false`); `served_on_plan` (bool); `cost_source` (a
+iff `rate_known` is `false`); `served_on_plan` (bool); `cost_source` (a
 citation string — vendor pricing page and date, or the fixed string
-`"subscription"` for a flat-rate plan model — `null` iff `cost_known` is
+`"subscription"` for a flat-rate plan model — `null` iff `rate_known` is
 `false`).
 *Acceptance:* a unit test loads `libexec/models.json`, asserts it parses
 as JSON, and asserts every entry carries all seven fields with the types
-above; a second assertion seeds an entry with `cost_known: true` and a
+above; a second assertion seeds an entry with `rate_known: true` and a
 `null` cost field and asserts the loader rejects it; a third does the
-same for `cost_known: false` paired with a non-null cost field.
+same for `rate_known: false` paired with a non-null cost field.
 
 **FR-002.** `tier()` and every model classification inside `gsp usage`
 read `libexec/models.json` exclusively, keyed by the
@@ -356,11 +356,10 @@ stays "unknown" exactly when Goose itself did not price it, matching the
 "never guess a price" requirement literally rather than softening it
 into a catalog-rate estimate the registry cannot verify against what was
 actually billed (caching discounts, plan specifics). This is
-OD-GSP-TELE-001-001 (specs/README.md §8): proposed by this specification
-under the orchestrator's 2026-10-01 standing build instruction, not yet
-accepted by the owner.
+OD-GSP-TELE-001-001 (specs/README.md §8), accepted by the owner on
+2026-10-01.
 *Acceptance:* a fixture ledger row for a model with a fully-populated,
-`cost_known: true` registry entry but `usage_ledger.cost = NULL`; assert
+`rate_known: true` registry entry but `usage_ledger.cost = NULL`; assert
 `gsp usage` still reports that row's cost as unknown and excludes it from
 the coverage numerator.
 
@@ -433,8 +432,8 @@ This specification is satisfied when:
 7. The PR carries no secret, key or token, and `.gitignore` is unchanged
    or only extended, never narrowed.
 8. `libexec/models.json` contains no `null` cost field on an entry
-   marked `cost_known: true`, and no non-null cost field on an entry
-   marked `cost_known: false` (FR-001).
+   marked `rate_known: true`, and no non-null cost field on an entry
+   marked `rate_known: false` (FR-001).
 9. The owner has reviewed and accepted OD-GSP-TELE-001-001 before the
    implementing PR is merged (FR-014); the PR MAY be opened and iterated
    on beforehand. This specification PR itself is never self-merged.
@@ -447,3 +446,4 @@ This specification is satisfied when:
 | 1.0.1 | 2026-10-01 | R1: provider/model keys; FR-013 tokens; FR-010 p90. |
 | 1.0.2 | 2026-10-01 | R2: history rows kept within 80 columns. |
 | 1.0.3 | 2026-10-01 | R3: one history row per version (draft-changes). |
+| 1.0.4 | 2026-10-01 | R3-owner: decision accepted; cost_known->rate_known. |

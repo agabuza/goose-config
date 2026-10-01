@@ -1,7 +1,7 @@
 {
   "chatgpt_codex/gpt-5.6-sol": {
     "tier": "FRONTIER",
-    "cost_known": true,
+    "rate_known": true,
     "cost_per_1m_input": 0,
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
@@ -10,7 +10,7 @@
   },
   "chatgpt_codex/gpt-5.6-terra": {
     "tier": "STANDARD",
-    "cost_known": true,
+    "rate_known": true,
     "cost_per_1m_input": 0,
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
@@ -19,7 +19,7 @@
   },
   "chatgpt_codex/gpt-5.6-luna": {
     "tier": "ECONOMY",
-    "cost_known": true,
+    "rate_known": true,
     "cost_per_1m_input": 0,
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
@@ -28,7 +28,7 @@
   },
   "claude-acp/claude-opus-5[1m]": {
     "tier": "FRONTIER",
-    "cost_known": true,
+    "rate_known": true,
     "cost_per_1m_input": 0,
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
@@ -37,7 +37,7 @@
   },
   "claude-acp/claude-sonnet-5[1m]": {
     "tier": "STANDARD",
-    "cost_known": true,
+    "rate_known": true,
     "cost_per_1m_input": 0,
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
@@ -46,7 +46,7 @@
   },
   "claude-acp/claude-sonnet-5": {
     "tier": "STANDARD",
-    "cost_known": true,
+    "rate_known": true,
     "cost_per_1m_input": 0,
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
@@ -55,7 +55,7 @@
   },
   "dashscope/qwen3.8-max": {
     "tier": "FRONTIER",
-    "cost_known": false,
+    "rate_known": false,
     "cost_per_1m_input": null,
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
@@ -64,7 +64,7 @@
   },
   "dashscope/qwen3.8-flash": {
     "tier": "STANDARD",
-    "cost_known": false,
+    "rate_known": false,
     "cost_per_1m_input": null,
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
@@ -73,7 +73,7 @@
   },
   "dashscope/qwen3.7-max": {
     "tier": "FRONTIER",
-    "cost_known": false,
+    "rate_known": false,
     "cost_per_1m_input": null,
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
@@ -82,7 +82,7 @@
   },
   "dashscope/qwen3.7-plus": {
     "tier": "ECONOMY",
-    "cost_known": false,
+    "rate_known": false,
     "cost_per_1m_input": null,
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
@@ -91,7 +91,7 @@
   },
   "dashscope/qwen3.6-flash": {
     "tier": "ECONOMY",
-    "cost_known": false,
+    "rate_known": false,
     "cost_per_1m_input": null,
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
@@ -100,7 +100,7 @@
   },
   "dashscope/glm-5.2": {
     "tier": "STANDARD",
-    "cost_known": false,
+    "rate_known": false,
     "cost_per_1m_input": null,
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
@@ -109,7 +109,7 @@
   },
   "dashscope/deepseek-v4-pro": {
     "tier": "HEAVY",
-    "cost_known": false,
+    "rate_known": false,
     "cost_per_1m_input": null,
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
@@ -118,7 +118,7 @@
   },
   "dashscope/deepseek-v4-pro-0813": {
     "tier": "HEAVY",
-    "cost_known": false,
+    "rate_known": false,
     "cost_per_1m_input": null,
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
@@ -127,7 +127,7 @@
   },
   "dashscope/deepseek-v4.1-flash": {
     "tier": "ECONOMY",
-    "cost_known": false,
+    "rate_known": false,
     "cost_per_1m_input": null,
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
@@ -136,7 +136,7 @@
   },
   "dashscope/deepseek-v4-flash-0731": {
     "tier": "ECONOMY",
-    "cost_known": false,
+    "rate_known": false,
     "cost_per_1m_input": null,
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
@@ -145,7 +145,7 @@
   },
   "dashscope/deepseek-v4-flash": {
     "tier": "ECONOMY",
-    "cost_known": false,
+    "rate_known": false,
     "cost_per_1m_input": null,
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
@@ -154,7 +154,7 @@
   },
   "dashscope/qwen3-coder-plus": {
     "tier": "STANDARD",
-    "cost_known": false,
+    "rate_known": false,
     "cost_per_1m_input": null,
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
@@ -163,7 +163,7 @@
   },
   "dashscope/qwen3-coder-flash": {
     "tier": "ECONOMY",
-    "cost_known": false,
+    "rate_known": false,
     "cost_per_1m_input": null,
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
@@ -172,7 +172,7 @@
   },
   "ollama/granite-agent": {
     "tier": "LOCAL",
-    "cost_known": true,
+    "rate_known": true,
     "cost_per_1m_input": 0,
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
@@ -181,7 +181,7 @@
   },
   "ollama/granite-agent:latest": {
     "tier": "LOCAL",
-    "cost_known": true,
+    "rate_known": true,
     "cost_per_1m_input": 0,
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
@@ -190,7 +190,7 @@
   },
   "ollama/granite4.1:8b": {
     "tier": "LOCAL",
-    "cost_known": true,
+    "rate_known": true,
     "cost_per_1m_input": 0,
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
@@ -199,7 +199,7 @@
   },
   "ollama/qwen2.5-coder:14b": {
     "tier": "LOCAL",
-    "cost_known": true,
+    "rate_known": true,
     "cost_per_1m_input": 0,
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
@@ -208,7 +208,7 @@
   },
   "ollama/qwen3.5:9b": {
     "tier": "LOCAL",
-    "cost_known": true,
+    "rate_known": true,
     "cost_per_1m_input": 0,
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
@@ -217,7 +217,7 @@
   },
   "ollama/ornith:9b": {
     "tier": "LOCAL",
-    "cost_known": true,
+    "rate_known": true,
     "cost_per_1m_input": 0,
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
