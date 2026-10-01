@@ -22,6 +22,7 @@ orchestrator's own code.
 | ENS-GSP-HARD-001 | Proposed — blocked by FR-027 | 1.0.1 |
 | ENS-GSP-TELE-001 | Proposed — merge blocked by OD-GSP-TELE-001-001 | 1.0.2 |
 | ENS-GSP-CONT-001 | Proposed — merge blocked by two OD rows | 1.0.0 |
+| ENS-GSP-PROV-001 | Proposed — merge blocked by one OD row | 1.0.0 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
 `ENS-GSP-TELE-001`: `specs/GSP_TELEMETRY_MODEL_REGISTRY_SPECIFICATION.md` —
@@ -30,6 +31,10 @@ a `libexec/models.json` model registry and a decision-grade `gsp usage`
 `ENS-GSP-CONT-001`: `specs/GSP_REVIEW_LOOP_CONTINUITY_SPECIFICATION.md` — a
 per-PR case file with stable finding ids, a persistent round cap, and a
 review clone that fetches its base ref fresh every round.
+`ENS-GSP-PROV-001`: `specs/GSP_PROVENANCE_CACHE_JANITOR_SPECIFICATION.md` —
+`Spec-PR`/`Spec` provenance lines in every impl PR body, `gsp receipts`
+rebuilt from GitHub by default, and `gsp clean --locks --states --ledgers`
+for coordination litter.
 
 ## 3. House rules
 
@@ -65,6 +70,7 @@ The constitution `gsp` passes to every role working in this repository:
 | ENS-GSP-HARD-001 | Proposed — FR-027 blocked | 1.0.1 | Phase 0 hardening. |
 | ENS-GSP-TELE-001 | Proposed — OD blocks merge | 1.0.2 | Registry, `usage`. |
 | ENS-GSP-CONT-001 | Proposed — 2 ODs block merge | 1.0.0 | Case file, cap. |
+| ENS-GSP-PROV-001 | Proposed — 1 OD blocks merge | 1.0.0 | Receipts, janitor. |
 
 | Decision | Status | Scope | Notes |
 |---|---|---|---|
@@ -72,6 +78,7 @@ The constitution `gsp` passes to every role working in this repository:
 | OD-GSP-TELE-001-001 | Proposed | ENS-GSP-TELE-001 FR-014 | Cost-known def. |
 | OD-GSP-CONT-001-001 | Proposed | ENS-GSP-CONT-001 FR-012 | New-scope + cap. |
 | OD-GSP-CONT-001-002 | Proposed | ENS-GSP-CONT-001 FR-004 | Agent wontfix. |
+| OD-GSP-PROV-001-001 | Proposed | ENS-GSP-PROV-001 FR-007 | Roadmap line? |
 
 - **OD-GSP-HARD-001-001** — title: Confirm FR-005 timeout defaults;
   status: proposed; decided_by: owner; date: 2026-09-30; scope:
@@ -112,3 +119,17 @@ The constitution `gsp` passes to every role working in this repository:
   blocks MERGE of the implementing PR only (ENS-GSP-CONT-001 §7 item 10);
   drafting and building it may proceed unblocked, per the standing
   instruction.
+- **OD-GSP-PROV-001-001** — title: Does `roadmap_pr`/`roadmap_section`
+  need its own PR-body line so it survives cache deletion too?; status:
+  proposed; decided_by: spec-author, under the orchestrator's 2026-10-01
+  standing instruction to build the high-impact backlog without waiting on
+  merge; date: 2026-10-01; scope: ENS-GSP-PROV-001 FR-007; supersedes: none;
+  revisit_when: the owner confirms, changes, or rejects adding a third PR
+  body line (e.g. `Roadmap: #<pr> <section>`) so `gsp receipts link`'s
+  roadmap attribution is recoverable from GitHub alone, like the spec/impl/
+  status chain FR-005-FR-006 already make recoverable, instead of the
+  interim default (no third line; that one field stays local-only and is
+  lost if `$CACHE/build-pr<N>.receipt` is deleted before the roadmap link
+  is read). This record blocks MERGE of the implementing PR only
+  (ENS-GSP-PROV-001 §7 item 11); drafting and building it may proceed
+  unblocked, per the standing instruction.
