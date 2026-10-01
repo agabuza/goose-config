@@ -291,11 +291,12 @@ the committed `libexec/models.json`. A fixture recipe pinning an
 unregistered or `served_on_plan: false` model fails, naming the file and
 the `provider/model` pair.
 
-**FR-006.** The lint treats only a recipe's `instructions:` block as the
-STATIC region. For a recipe that declares a literal `## This run` heading,
-that heading and everything after it is its FINAL region; the lint does not
-classify `prompt:` text before that heading. It fails, naming the file and
-line, on any `{{ ... }}` token in the static region — EXCEPT for a file on
+**FR-006.** The lint treats a recipe's `instructions:` block as STATIC. For
+a recipe that declares a literal `## This run` heading, it also treats each
+part of `prompt:` before that heading as STATIC and everything from the
+heading to end of file as FINAL. For a recipe with no such heading, it does
+not classify `prompt:` text. It fails, naming the file and line, on any
+`{{ ... }}` token in a static region — EXCEPT for a file on
 OD-GSP-HYG-001-002's exception list (§0.2): `impl.yaml`, `pr-fix.yaml`,
 `retro.yaml`, `spec-author.yaml`, `ui-check-code-aware.yaml`. A recipe not
 on the list has no `instructions:` interpolation, whether or not it declares
@@ -303,11 +304,12 @@ on the list has no `instructions:` interpolation, whether or not it declares
 *Acceptance:* `pr-review.yaml` and `spec-review.yaml`, after FR-009/FR-010,
 pass with zero static-region matches. A fixture recipe with a `{{ p }}` in
 its `instructions:` block before its `## This run` heading, not on the
-exception list, fails by name and line. A fixture matching an exception-list
-name with the same violation passes (proving the allowlist, not a universal
-pass, is what lets it through). Removing a name from the list and re-running
-against its unmodified recipe fails — proving the list is the only reason it
-passes today, not a bug in the detector.
+exception list, fails by name and line. A fixture with that heading and a
+`{{ p }}` in `prompt:` before it also fails by name and line. A fixture
+matching an exception-list name with the first violation passes (proving the
+allowlist, not a universal pass, is what lets it through). Removing a name
+from the list and re-running against its unmodified recipe fails — proving
+the list is the only reason it passes today, not a bug in the detector.
 
 **FR-007.** While enumerating regular files under `recipes/`, the lint
 skips any filename matching `*.bak*` (e.g.
@@ -415,6 +417,12 @@ states plainly that `gsp`'s ladder is now the only one. No other README
 section referencing the ladder, the balanced-rotation table, or the
 specification model ladder is altered.
 
+### 4.5 Implementing-PR hand-off
+
+| Requirement | PR-body evidence |
+|---|---|
+| §4.1 audit | One nearest-base diff summary for each deleted file. |
+
 ## 5. Non-goals
 
 No recipe generation from manifests, no `roles/<role>.yaml` compiler, no
@@ -510,5 +518,5 @@ This specification is satisfied when:
 
 | Version | Date | Change |
 |---|---|---|
-| 1.0.1 | 2026-10-01 | Clarified lint scope, exceptions, and base-branch gate. |
+| 1.0.1 | 2026-10-01 | Clarified lint scope, exceptions, gate, and hand-off. |
 | 1.0.0 | 2026-10-01 | Initial specification. |
