@@ -22,6 +22,7 @@ orchestrator's own code.
 | ENS-GSP-HARD-001 | Proposed — blocked by FR-027 | 1.0.1 |
 | ENS-GSP-TELE-001 | Proposed — merge blocked by OD-GSP-TELE-001-001 | 1.0.2 |
 | ENS-GSP-CONT-001 | Proposed — merge blocked by two OD rows | 1.0.0 |
+| ENS-GSP-LADR-001 | Proposed — adoption gate blocks implementation | 1.0.0 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
 `ENS-GSP-TELE-001`: `specs/GSP_TELEMETRY_MODEL_REGISTRY_SPECIFICATION.md` —
@@ -30,6 +31,9 @@ a `libexec/models.json` model registry and a decision-grade `gsp usage`
 `ENS-GSP-CONT-001`: `specs/GSP_REVIEW_LOOP_CONTINUITY_SPECIFICATION.md` — a
 per-PR case file with stable finding ids, a persistent round cap, and a
 review clone that fetches its base ref fresh every round.
+`ENS-GSP-LADR-001`: `specs/GSP_LADDER_CORRECTNESS_SPECIFICATION.md` — read
+before changing `goose_run` success classification, artifact post-conditions,
+or `gsp probe`; it specifies error-only fallback and bounded parallel probing.
 
 ## 3. House rules
 
@@ -65,6 +69,7 @@ The constitution `gsp` passes to every role working in this repository:
 | ENS-GSP-HARD-001 | Proposed — FR-027 blocked | 1.0.1 | Phase 0 hardening. |
 | ENS-GSP-TELE-001 | Proposed — OD blocks merge | 1.0.2 | Registry, `usage`. |
 | ENS-GSP-CONT-001 | Proposed — 2 ODs block merge | 1.0.0 | Case file, cap. |
+| ENS-GSP-LADR-001 | Proposed — adoption gate | 1.0.0 | Error-only; probe cap. |
 
 | Decision | Status | Scope | Notes |
 |---|---|---|---|
@@ -72,6 +77,7 @@ The constitution `gsp` passes to every role working in this repository:
 | OD-GSP-TELE-001-001 | Proposed | ENS-GSP-TELE-001 FR-014 | Cost-known def. |
 | OD-GSP-CONT-001-001 | Proposed | ENS-GSP-CONT-001 FR-012 | New-scope + cap. |
 | OD-GSP-CONT-001-002 | Proposed | ENS-GSP-CONT-001 FR-004 | Agent wontfix. |
+| ENS-GSP-LADR-001-ADOPT | Proposed | ENS-GSP-LADR-001 §0.4 | Owner adoption. |
 
 - **OD-GSP-HARD-001-001** — title: Confirm FR-005 timeout defaults;
   status: proposed; decided_by: owner; date: 2026-09-30; scope:
@@ -99,6 +105,11 @@ The constitution `gsp` passes to every role working in this repository:
   This record blocks MERGE of the implementing PR only (ENS-GSP-CONT-001
   §7 item 10); drafting and building it may proceed unblocked, per the
   standing instruction.
+- **ENS-GSP-LADR-001-ADOPT** — title: Adopt Ladder Correctness; status:
+  proposed; owner: agabuza; date: 2026-10-01; scope: ENS-GSP-LADR-001 §0.4;
+  closing it unblocks: implementation of ENS-GSP-LADR-001; open decisions:
+  none. This record blocks implementation only. The owner must still perform
+  the separate human merge required by ENS-WORKFLOW-001 §5.
 - **OD-GSP-CONT-001-002** — title: Can a reviewer-agent's acceptance alone
   close a disputed BLOCKER/MAJOR as `wontfix`?; status: proposed;
   decided_by: spec-author, under the orchestrator's 2026-10-01 standing
