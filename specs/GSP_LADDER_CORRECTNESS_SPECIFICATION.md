@@ -3,7 +3,7 @@
 **Specification ID:** ENS-GSP-LADR-001
 **Status:** `Proposed` — binds nothing until ENS-GSP-LADR-001-ADOPT is closed
 in `specs/README.md` §8. Implementation MUST NOT begin before then.
-**Version:** 1.0.0
+**Version:** 1.0.1
 **Date:** 2026-10-01
 **Owners:** agabuza (adoption and implementation-PR merge)
 **Governing and related specifications:** ENS-SDS-001; ENS-WORKFLOW-001;
@@ -49,6 +49,7 @@ The ordinary ENS-WORKFLOW-001 §5 human-merge gate remains separate.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.0.1 | 2026-10-01 | §6 corrects post-ref, remote, tail, and probe rules. |
 | 1.0.0 | 2026-10-01 | Initial specification. |
 
 ## 1. Executive decision
@@ -139,16 +140,12 @@ post-condition so an empty success cannot be mistaken for one, and bounds
   of 120s and no `--kill-after`, a single hung rung can block the whole
   table indefinitely; today's 9-rung loop already multiplies ordinary
   (non-hung) per-probe latency by up to 9x before printing a single row.
-- **One recipe family on the ladder is dead code and out of scope.** The
-  overnight baseline (issue #48, `#48#issuecomment-5920608121`, snapshot
-  2026-10-01): "Recipes defined but never invoked by gsp: 6 (*-dashscope)".
-  `review-dashscope.yaml` and `spec-code-dashscope.yaml` both declare a
-  `## Verdict` heading (lines 152 and 131) but `gsp` never calls either —
-  confirmed by `grep -rn goose_run bin/gsp`, which names only `pr-review`,
-  `spec-review`, `spec-verify`, `spec-author`, `pr-fix` and `impl` as the
-  recipes actually run. `post_condition_for` (§6.2) is scoped to the
-  recipes `gsp` actually invokes; the `*-dashscope` family is unreachable
-  and therefore out of this unit's reach too (§7).
+- **Reviewer recipes can be selected at run time.** `gsp review` invokes
+  `goose_run "${GSP_REVIEW_RECIPE:-pr-review}"` (bin/gsp:2661), and
+  `GSP_REVIEW_RECIPE=<name>` is a supported knob (bin/gsp:4485). Thus
+  `review-dashscope`, which declares `## Verdict`, can reach `goose_run`.
+  The verdict post-condition in §6.2 covers it; this unit does not change
+  provider order or wire any otherwise-unused recipe into a command.
 
 ## 3. Current implementation assessment
 
@@ -194,19 +191,23 @@ probe command. The following functional requirements define those boundaries.
 **ENS-GSP-LADR-001-FR-001.** Before `classify_out`'s
 `(( st == 0 )) && { echo ok; return; }` shortcut (bin/gsp:761) fires, it
 first checks the last four non-blank, non-separator lines of `$t` (the same
-input it already receives — the run's captured output) against two phrase
+input it already receives — the run's captured output) against four phrase
 sets, in this order:
 
 1. Quota phrases — the identical set already matched at bin/gsp:765-770
    (`"usage limit has been reached"`, `"Rate limit exceeded"`,
    `"rate_limit_exceeded"`, `"quota exceeded"`, etc.). A match: `echo quota;
    return`.
-2. Transient/network phrases — the existing overload set (bin/gsp:792-796)
+2. Context phrases — the existing set at bin/gsp:785-786. A match:
+   `echo context; return`.
+3. Auth phrases — the existing set at bin/gsp:789-790. A match: `echo auth;
+   return`.
+4. Transient/network phrases — the existing overload set (bin/gsp:792-796)
    plus four new ones named directly in issue #57: `"Network error"`,
    `"Could not connect"`, `"Please retry"`, `"Please resend"`. A match:
    `echo transient; return`.
 
-Only after neither set matches does the existing `(( st == 0 )) && echo ok`
+Only after none of the four sets matches does the existing `st==0` `ok`
 shortcut run unchanged. A non-zero `st` with no marker is unaffected — it
 already falls through to `err=$t` and the full existing `case` chain
 (bin/gsp:763-797), which this requirement does not touch. "The last four
@@ -254,7 +255,8 @@ path end to end.
 
     post_condition_for() {   # post_condition_for <recipe> -> kind, or empty
       case "$1" in
-        pr-review|spec-review|spec-verify) printf 'verdict' ;;
+        pr-review|spec-review|spec-verify|review-dashscope|\
+        spec-code-dashscope)               printf 'verdict' ;;
         spec-author|pr-fix)                printf 'push' ;;
       esac
     }
@@ -265,12 +267,14 @@ same convention `context_limit_for` already uses for an unlisted role
 (bin/gsp:719-722). This is deliberately scoped to the two artifact shapes
 the problem statement itself names ("review findings file, author/fixer
 push"); `impl`'s own completion signal (an opened PR, checked separately by
-`no_open_pr`) is a different shape and stays out of this unit (§7). The
-`*-dashscope` recipes (§2) are never passed to `goose_run` by anything in
-`bin/gsp`, so they need no entry and get none.
+`no_open_pr`) is a different shape and stays out of this unit (§7).
+`review-dashscope` and `spec-code-dashscope` declare `## Verdict` and are
+explicit verdict entries, including when the former is selected through
+`GSP_REVIEW_RECIPE` (§2).
 *Acceptance:* a table-driven test asserts `post_condition_for` returns
-`verdict` for `pr-review`, `spec-review`, `spec-verify`; `push` for
-`spec-author`, `pr-fix`; and empty for `impl` and one made-up recipe name.
+`verdict` for `pr-review`, `spec-review`, `spec-verify`, `review-dashscope`,
+and `spec-code-dashscope`; `push` for `spec-author`, `pr-fix`; and empty for
+`impl` and one made-up recipe name.
 
 **ENS-GSP-LADR-001-FR-004.** Inside `goose_run`'s per-rung attempt loop,
 immediately after
@@ -284,49 +288,62 @@ post-condition:
   same full-file check the reviewer path's own existing post-hoc code
   already performs at bin/gsp:2671/2676, just run here, per rung, instead of
   once after `goose_run` has already returned.
-- `push`: the ref named by the caller's new `--post-ref` argument (FR-005)
-  had its `head_of` value captured once, before this rung loop began; it is
-  compared against `head_of` taken again right after this attempt. Equal
-  (including both empty — no branch pushed yet either time) means unmet.
+- `push`: `--post-ref` is required. Before entering the rung loop and again
+  after each otherwise-`ok` attempt, `goose_run` reads the named remote ref.
+  Each read MUST use `remote_head_or_die`-style handling: an `ls-remote`
+  command failure is a git failure that stops the command without changing
+  `cls`, writing a provider-ladder row, or spending another rung. A
+  successfully queried absent ref is represented as empty, so an empty
+  before value followed by a non-empty after value passes; equal values,
+  including two successfully read empty values, mean unmet. If a `push`
+  recipe reaches `goose_run` without `--post-ref`, it MUST fail invocation
+  before the rung loop rather than compare an empty ref or classify a rung.
 
 A post-condition that fails overrides `cls` to `transient` **before** the
 `fallback.log` line is written, so the log records what actually happened
 (an empty `ok` never appears in `fallback.log` for these recipes again) and
 falls into the exact `transient` handling FR-002 already guarantees:
-same-rung retry up to `GSP_RETRIES`, then the next rung. A post-condition
-that passes changes nothing; `cls` stays `ok` and `goose_run` returns 0 as
-today. This closes the gap named directly in the problem statement: "an ok
-exit that fails it is reclassified transient for that rung and the next
-rung runs." The four existing caller-side before/after halts (§2) are left
-in place unchanged as a defensive backstop — they are expected to stop
-firing for this failure class once FR-004 ships (§6.2), not removed, since
-`goose_run` returning 0 for a `push` recipe now already proves the push
-happened.
+same-rung retry up to `GSP_RETRIES`, then the next rung. Its fallback note
+and incident record MUST identify `post-condition unmet`, not attribute the
+failure to upstream overload; `transient` remains solely the control-flow
+classification. A post-condition that passes changes nothing; `cls` stays
+`ok` and `goose_run` returns 0 as today. This closes the gap named directly
+in the problem statement: "an ok exit that fails it is reclassified transient
+for that rung and the next rung runs." The four existing caller-side
+before/after halts (§2) are left in place unchanged as a defensive backstop
+— they are expected to stop firing for this failure class once FR-004 ships
+(§6.2), not removed, since `goose_run` returning 0 for a `push` recipe now
+already proves the push happened.
 *Acceptance:* a fixture where rung 0's stub exits 0, prints ordinary
 (non-error) assistant text, but makes no commit on the fixture branch, and
 rung 1's stub actually commits: asserts `goose_run` returns 0, `fallback.log`
 shows rung 0 as `transient` (not `ok`) immediately followed by rung 1 as
 `ok`, and the fixture branch head matches rung 1's commit. A second fixture
 where every rung fails its post-condition: asserts `goose_run` returns 1 and
-every `fallback.log` row for the call is `transient`, none `ok`. A third
-fixture (the reviewer `verdict` kind) mirrors the first, using a raw capture
-with no `## Verdict` heading for rung 0 and a real verdict for rung 1.
+every `fallback.log` row for the call is `transient`, none `ok`, and each
+row identifies `post-condition unmet`. A third fixture (the reviewer
+`verdict` kind) mirrors the first, using a raw capture with no `## Verdict`
+heading for rung 0 and a real verdict for rung 1. A fourth simulates an
+`ls-remote` command failure: asserts `goose_run` fails as a git error, leaves
+`cls` unmodified, and writes no `transient` fallback or provider incident.
 
 **ENS-GSP-LADR-001-FR-005.** `goose_run` gains a new leading flag, stripped
-from `args` the
-same way `--provider`/`--model` already are (bin/gsp:843-849): `--post-ref
-<ref>`, required by none of today's call sites by default and consumed only
-when `post_condition_for` returns `push`. The four push call sites named in
-§2 each add it: `define`'s spec-author call (bin/gsp:3051) and
-`specloop`'s (bin/gsp:4127) pass `--post-ref "$br"`; `fix`'s pr-fix call
-(bin/gsp:2789) passes `--post-ref "$(pr_branch "$pr")"`. A recipe whose
+from `args` the same way `--provider`/`--model` already are (bin/gsp:843-849):
+`--post-ref <ref>`, consumed only when `post_condition_for` returns `push`.
+Every push-role call site MUST pass it: `pr-fix` in `fix` (bin/gsp:2789), and
+`spec-author` in `define` (bin/gsp:3051), `specnew` (bin/gsp:3532), `feature`
+(bin/gsp:3659), `specpr` (bin/gsp:3810), and `specloop` (bin/gsp:4128). Each
+passes the branch it instructed the author or fixer to push (`"$(pr_branch
+"$pr")"` for `fix`; `"$br"` for `define` and `specloop`; and the command's
+specification branch for `specnew`, `feature`, and `specpr`). A `push` call
+without `--post-ref` fails as FR-004 requires. A recipe whose
 `post_condition_for` is `verdict` or empty ignores `--post-ref` if one is
 passed, and needs none.
-*Acceptance:* a test stubs `goose_run` for each of the four call sites and
-asserts the captured argument list includes a `--post-ref` entry naming the
-exact ref each site's own `before=`/`after=` check already reads today
-(proving the new flag targets the identical ref the existing halt
-duplicated four times already checks).
+*Acceptance:* a test stubs `goose_run` for all six call sites and asserts the
+captured argument list includes a `--post-ref` entry naming the branch that
+each command instructs its author or fixer to push. A separate direct
+`goose_run spec-author` fixture without `--post-ref` asserts invocation fails
+before it starts a rung.
 
 ### 6.3 `gsp probe`: parallel, individually bounded, overall-capped
 
@@ -363,8 +380,9 @@ order), only the probing itself runs concurrently.
 *Acceptance:* a fixture with nine stubbed rungs each sleeping
 `GSP_PROBE_TIMEOUT - 1` seconds: asserts total wall-clock for `gsp probe`
 stays within roughly one rung's worth of time (one `GSP_PROBE_TIMEOUT`
-window plus fixed overhead), not nine times that — proving concurrency, not
-just a faster per-rung check.
+window plus fixed overhead), not nine times that; all nine rows report a
+completed status (`ok` or `UNAVAILABLE`), and none reports `TIMEOUT` —
+proving concurrency, not just a cap that stops sequential work.
 
 **ENS-GSP-LADR-001-FR-008.** A new overall cap, `GSP_PROBE_CAP` (default:
 `GSP_PROBE_TIMEOUT` plus 30 seconds, overridable independently), bounds the
@@ -376,10 +394,12 @@ actually completed), and the command still prints every other row and exits
 0 — `gsp probe` is an advisory, read-only check (§1's "cheap enough to run
 before committing to an unattended build"); it must never itself become the
 thing that hangs an operator's terminal.
-*Acceptance:* a fixture with eight ordinary stubbed rungs (fast `ok`/
-`UNAVAILABLE`) and one stubbed to sleep well past `GSP_PROBE_CAP`: asserts
-the command returns at or just after `GSP_PROBE_CAP`, exits 0, prints all
-nine rows, and the slow rung's row reads `TIMEOUT`.
+*Acceptance:* a fixture sets `GSP_PROBE_CAP` below `GSP_PROBE_TIMEOUT`, then
+uses eight ordinary stubbed rungs (fast `ok`/`UNAVAILABLE`) and one stubbed
+to sleep well past the cap: asserts the command returns at or just after
+`GSP_PROBE_CAP`, exits 0, prints all nine rows, and the slow rung's row reads
+`TIMEOUT`. This makes the overall cap, rather than FR-006's timeout and
+10-second kill grace, the binding limit.
 
 ## 7. Non-goals
 
@@ -391,10 +411,11 @@ in FR-003/FR-004 means exactly what it means today, "a `## Verdict` heading
 is present," nothing richer. No post-condition for `impl` — its completion
 signal (an opened PR via `no_open_pr`) is a different shape from "a push
 landed on a known ref" and is left for a future unit if ever needed. No
-change to the `*-dashscope` recipe family — it is unreachable from `gsp`
-today (§2) and stays that way; this unit neither wires it in nor deletes
-it. No change to the four existing caller-side "made no commit"/"no
-verdict" halt messages themselves (§2, §6.2 FR-004) — they stay as written,
+change to provider order or to wiring an otherwise-unused `*-dashscope`
+recipe into a command; FR-003 only verifies the existing verdict artifact
+when `review-dashscope` is selected through `GSP_REVIEW_RECIPE` (§2). No
+change to the four existing caller-side "made no commit"/"no verdict" halt
+messages themselves (§2, §6.2 FR-004) — they stay as written,
 expected to fire far less often, not removed or restructured. No change to
 `GSP_RETRIES`, `GSP_ON_LIMIT`, `GSP_WAIT_MAX`, `record_quota`,
 `circuit_cooling` or any other part of the already-working quota/transient
@@ -484,5 +505,6 @@ This specification is satisfied when:
    immediately followed by the next rung's own row.
 8. `gsp probe` against FR-008's fixture (one hung rung among nine) returns
    at or just after `GSP_PROBE_CAP`, not after the hung rung's own sleep
-   duration — proving the overall cap, not just the per-rung one, binds.
+   duration, with the fixture setting the cap below the per-probe timeout —
+   proving the overall cap, not just the per-rung one, binds.
 9. This specification PR is not self-merged (ENS-WORKFLOW-001 §5).
