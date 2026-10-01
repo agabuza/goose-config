@@ -22,7 +22,7 @@ orchestrator's own code.
 | ENS-GSP-HARD-001 | Proposed — blocked by FR-027 | 1.0.1 |
 | ENS-GSP-TELE-001 | Proposed — merge blocked by OD-GSP-TELE-001-001 | 1.0.2 |
 | ENS-GSP-CONT-001 | Proposed — merge blocked by two OD rows | 1.0.0 |
-| ENS-GSP-HYG-001 | Proposed — merge blocked by four OD rows | 1.0.0 |
+| ENS-GSP-HYG-001 | Proposed — merge blocked by four OD rows | 1.0.1 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
 `ENS-GSP-TELE-001`: `specs/GSP_TELEMETRY_MODEL_REGISTRY_SPECIFICATION.md` —
@@ -71,7 +71,7 @@ The constitution `gsp` passes to every role working in this repository:
 | ENS-GSP-HARD-001 | Proposed — FR-027 blocked | 1.0.1 | Phase 0 hardening. |
 | ENS-GSP-TELE-001 | Proposed — OD blocks merge | 1.0.2 | Registry, `usage`. |
 | ENS-GSP-CONT-001 | Proposed — 2 ODs block merge | 1.0.0 | Case file, cap. |
-| ENS-GSP-HYG-001 | Proposed — 4 ODs block merge | 1.0.0 | Dead forks, lint. |
+| ENS-GSP-HYG-001 | Proposed — 4 ODs block merge | 1.0.1 | Dead forks, lint. |
 
 | Decision | Status | Scope | Notes |
 |---|---|---|---|

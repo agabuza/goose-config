@@ -1,13 +1,12 @@
 # GSP Recipe Hygiene — Delete Dead Forks, Lint, Cache Order, One Fallback
 
 **Specification ID:** ENS-GSP-HYG-001
-**Status:** `Proposed` — binds drafting nothing: building the implementing PR
-MAY begin once this specification reaches Ready, per the owner's standing
-2026-10-01 instruction not to wait on merge for the high-impact backlog.
-Merging that PR MUST NOT happen until OD-GSP-HYG-001-001 through
-OD-GSP-HYG-001-004 (specs/README.md §8) are each accepted, changed or
-rejected by the owner.
-**Version:** 1.0.0
+**Status:** `Proposed` — implementation drafting MAY begin once this
+specification reaches Ready, per the owner's 2026-10-01 instruction not to
+wait on merge for the high-impact backlog. Merging that PR MUST NOT happen
+until OD-GSP-HYG-001-001 through OD-GSP-HYG-001-004 (specs/README.md §8)
+are each accepted, changed or rejected by the owner.
+**Version:** 1.0.1
 
 ## 0. Open decisions
 
@@ -58,9 +57,9 @@ model today, deliberately — each is documenting its own escalation path
 ("escalates to Opus on demand"), not an error. A lint that flags any second
 model name, unqualified, would fail all four on introduction for
 intentional, correct text. **Interim default (FR-004): a second model name
-is permitted only when it is immediately preceded, in the same sentence, by
-one of** `escalate`, `escalates`, `escalating`, `fallback`, `override`,
-`overrides` **(case-insensitive); unqualified otherwise.** This exempts the
+is permitted only when one of** `escalate`, `escalates`, `escalating`,
+`fallback`, `override`, `overrides` **precedes it anywhere earlier in the
+same sentence (case-insensitive); unqualified otherwise.** This exempts the
 four recipes above as currently written and still catches a stray or stale
 mismatch with no such lead-in. This is OD-GSP-HYG-001-003.
 
@@ -116,12 +115,13 @@ leaves `gsp`'s own fallback ladder as config.yaml's only routing authority.
   in templated form, and an escalation note. Nothing found worth folding
   forward (§4.1 FR-002 still requires the implementing PR to repeat this
   check against whatever the tree looks like by then).
-- **Two of the six have no reachable base recipe by name at all** —
+- **Three of the six have no same-stem base recipe** —
+  `review-dashscope.yaml` (paired with `pr-review.yaml`),
   `spec-code-dashscope.yaml` (closest analogue `spec-verify.yaml`) and
   `ui-check-dashscope.yaml` (closest analogue `ui-check-code-aware.yaml`,
-  itself also unreachable from `bin/gsp` — §0.4) — both orphaned from a
-  base that was since renamed or replaced, evidence these forks have been
-  drifting for longer than the ones with a same-stem base file.
+  itself also unreachable from `bin/gsp` — §0.4). These forks are orphaned
+  from a base that was renamed or replaced, evidence of longer drift than
+  the ones with a same-stem base file.
 - **tests/run already names four of the six by file stem and will break on
   their deletion if left unchanged**: `tests/run:533` (`spec-draft-dashscope`
   in the delegated-decision-rule loop) and `tests/run:544`
@@ -151,13 +151,13 @@ leaves `gsp`'s own fallback ladder as config.yaml's only routing authority.
   identical shape: `{{ round }}` at line 68, `{{ previous_reviewed_sha }}`
   at 97, `{{ case_file }}` at 101, then the same parameters-before-format
   ordering in `prompt:` (147-164 before 166-188).
-- **The already-compliant pattern that explains the 91% figure.**
-  `spec-author.yaml`'s `instructions:` block (lines 50-184, 135 lines) has
-  exactly ONE interpolation (`{{ constitution }}` at line 185, its very
-  last line) before `prompt:` begins at line 234; every other per-run value
-  sits inside `prompt:` (235-258), the last block in the file. This is the
-  shape issue #29's proposed fix describes and the shape FR-009/FR-010
-  reproduce in the two recipes below target.
+- **A static prefix in the already-high cache-read recipe.**
+  `spec-author.yaml` lines 50-184 are an uninterrupted 135-line static
+  prefix before the first interpolation (`{{ constitution | indent(2) }}`
+  at line 185). Its `instructions:` block continues through line 233;
+  `prompt:` begins at line 234 and carries the other per-run values at
+  lines 235-258. The 91% cache-read figure is evidence for profiling, not
+  evidence that this recipe already has FR-009/FR-010's required shape.
 - **`config.yaml`'s second fallback owner, confirmed by line.**
   `config.yaml:52-53` (`chatgpt_codex`) and `config.yaml:58-59`
   (`claude-acp`) both set `fallback_provider: dashscope` /
@@ -236,9 +236,10 @@ recipes it still names.
 
 **FR-002.** Before deleting, the implementing PR's description records a
 diff of each of the six against its nearest base recipe (§2's pairing:
+`review-dashscope.yaml` against `pr-review.yaml`,
 `spec-code-dashscope.yaml` against `spec-verify.yaml`,
-`ui-check-dashscope.yaml` against `ui-check-code-aware.yaml`, the other
-four against their same-stem base) and states explicitly whether anything
+`ui-check-dashscope.yaml` against `ui-check-code-aware.yaml`, and the other
+three against their same-stem base) and states explicitly whether anything
 beyond stale/hardcoded duplication or a now-moot escalation note was found.
 This specification's own audit (§2) found nothing to fold forward; FR-002
 exists so a change landing between this spec and the implementing PR is not
@@ -253,15 +254,16 @@ files, one line each, before the deletion commit.
 | **FR-003** | Every non-`*.bak*` recipe file declares `extensions:`. |
 | **FR-004** | A description names another model only via an escalation word. |
 | **FR-005** | Every `goose_model` exists, served, under its `goose_provider`. |
-| **FR-006** | No `{{ }}` outside one final "This run" section (allowlisted). |
+| **FR-006** | No `{{ }}` in `instructions:`; `This run` is final if declared. |
 | **FR-007** | `*.bak*`-glob files are never opened by the lint. |
 | **FR-008** | Wired into `bash tests/run` as a gate. |
 
-**FR-003.** A new `libexec/gsp-recipe-lint` reads every file matching
-`recipes/*.yaml` except one matching the glob `*.bak*` (FR-007) and fails,
-naming the file, if it has no top-level `extensions:` key — the exact
-failure mode issue #31 names (a recipe with no `extensions:` inherits all
-10 globally-enabled ones, `config.yaml`'s `extensions:` block, §2).
+**FR-003.** A new `libexec/gsp-recipe-lint` reads every regular file under
+`recipes/` except one matching the glob `*.bak*` (FR-007). It considers only
+files ending in `.yaml` recipe candidates and fails, naming the file, if it
+has no top-level `extensions:` key — the exact failure mode issue #31 names
+(a recipe with no `extensions:` inherits all 10 globally-enabled ones,
+`config.yaml`'s `extensions:` block, §2).
 *Acceptance:* a fixture recipe with no `extensions:` key fails the lint by
 name; every file currently under `recipes/` (post FR-001) passes.
 
@@ -270,9 +272,9 @@ a folded `>-` block) and its own pinned `goose_model:` under `settings:`.
 Any OTHER known model name found in the description (matched against
 `libexec/models.json`'s registered model and provider identifiers, plus
 their common short forms — "Opus", "Sonnet", "Terra", "Sol", "Luna") fails
-the lint UNLESS that mention is immediately preceded, in the same sentence,
-by one of `escalate`, `escalates`, `escalating`, `fallback`, `override`,
-`overrides` (case-insensitive) — OD-GSP-HYG-001-003's interim rule (§0.3).
+the lint UNLESS one of `escalate`, `escalates`, `escalating`, `fallback`,
+`override`, `overrides` precedes that mention anywhere earlier in the same
+sentence (case-insensitive) — OD-GSP-HYG-001-003's interim rule (§0.3).
 *Acceptance:* `docs.yaml`, `pr-fix.yaml`, `spec-write.yaml` and
 `spec-draft.yaml`, as they read today, all pass (their second mention is
 escalation-qualified). A fixture description naming a second model with no
@@ -289,27 +291,28 @@ the committed `libexec/models.json`. A fixture recipe pinning an
 unregistered or `served_on_plan: false` model fails, naming the file and
 the `provider/model` pair.
 
-**FR-006.** The lint treats a recipe's `instructions:` block and every part
-of `prompt:` before a literal `## This run` heading as the STATIC region,
-and everything from `## This run` to end of file as the FINAL region. It
-fails, naming the file and line, on any `{{ ... }}` token found in the
-static region — EXCEPT for a file on OD-GSP-HYG-001-002's exception list
-(§0.2): `impl.yaml`, `pr-fix.yaml`, `retro.yaml`, `spec-author.yaml`,
-`ui-check-code-aware.yaml`. A recipe not on the list and with no literal
-`## This run` heading at all is treated as having an empty final region —
-every `{{ }}` in it is in the static region and fails.
+**FR-006.** The lint treats only a recipe's `instructions:` block as the
+STATIC region. For a recipe that declares a literal `## This run` heading,
+that heading and everything after it is its FINAL region; the lint does not
+classify `prompt:` text before that heading. It fails, naming the file and
+line, on any `{{ ... }}` token in the static region — EXCEPT for a file on
+OD-GSP-HYG-001-002's exception list (§0.2): `impl.yaml`, `pr-fix.yaml`,
+`retro.yaml`, `spec-author.yaml`, `ui-check-code-aware.yaml`. A recipe not
+on the list has no `instructions:` interpolation, whether or not it declares
+`## This run`.
 *Acceptance:* `pr-review.yaml` and `spec-review.yaml`, after FR-009/FR-010,
-pass with zero static-region matches. A fixture recipe with a `{{ p }}`
-before its `## This run` heading, not on the exception list, fails by name
-and line. A fixture matching an exception-list name with the same
-violation passes (proving the allowlist, not a universal pass, is what
-lets it through). Removing a name from the list and re-running against its
-unmodified recipe fails — proving the list is the only reason it passes
-today, not a bug in the detector.
+pass with zero static-region matches. A fixture recipe with a `{{ p }}` in
+its `instructions:` block before its `## This run` heading, not on the
+exception list, fails by name and line. A fixture matching an exception-list
+name with the same violation passes (proving the allowlist, not a universal
+pass, is what lets it through). Removing a name from the list and re-running
+against its unmodified recipe fails — proving the list is the only reason it
+passes today, not a bug in the detector.
 
-**FR-007.** The lint's file glob skips any filename matching `*.bak*`
-(e.g. `recipes/impl.yaml.bak.2026-09-30`) entirely — never opened, never
-reported missing an `extensions:` key or anything else.
+**FR-007.** While enumerating regular files under `recipes/`, the lint
+skips any filename matching `*.bak*` (e.g.
+`recipes/impl.yaml.bak.2026-09-30`) entirely — never opened, never reported
+missing an `extensions:` key or anything else.
 *Acceptance:* a fixture directory with one valid recipe and one
 `*.bak.1*`-suffixed copy of an invalid one: the lint passes, reporting
 nothing about the `.bak` file.
@@ -478,15 +481,18 @@ This specification is satisfied when:
    (sourced by `tests/run`) exercising its stated acceptance criterion,
    using fixture recipe files — no network call, no model call, no
    dependency on a live `$GSP_CACHE`.
-2. `bash tests/run` exits 0.
+2. `bash tests/run` exits 0, except for the pre-existing
+   `tests/run:261` `bin/gsp` execute-mode failure that reproduces unchanged
+   on this unit's base branch.
 3. Every file under `recipes/` still parses as YAML.
 4. No line added or modified by the implementing change exceeds 80
    columns.
-5. No file's execute mode changes relative to `main` except where a
-   requirement explicitly adds a new executable script
+5. No file's execute mode changes relative to this unit's base branch,
+   except where a requirement explicitly adds a new executable script
    (`libexec/gsp-recipe-lint`).
 6. `recipes/pr-review.yaml` and `recipes/spec-review.yaml` each have their
-   `version:` bumped from the value on `main`; no other recipe's `version:`
+   `version:` bumped from this unit's base branch — `pr-review.yaml` from
+   `2.2.0`, `spec-review.yaml` from `2.1.2`; no other recipe's `version:`
    changes as part of this unit (§0.1, §5).
 7. The PR carries no secret, key or token, and `.gitignore` is unchanged or
    only extended, never narrowed.
@@ -504,4 +510,5 @@ This specification is satisfied when:
 
 | Version | Date | Change |
 |---|---|---|
+| 1.0.1 | 2026-10-01 | Clarified lint scope, exceptions, and base-branch gate. |
 | 1.0.0 | 2026-10-01 | Initial specification. |
