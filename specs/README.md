@@ -70,7 +70,7 @@ The constitution `gsp` passes to every role working in this repository:
 | ENS-GSP-HARD-001 | Proposed — FR-027 blocked | 1.0.1 | Phase 0 hardening. |
 | ENS-GSP-TELE-001 | Proposed — OD blocks merge | 1.0.2 | Registry, `usage`. |
 | ENS-GSP-CONT-001 | Proposed — 2 ODs block merge | 1.0.0 | Case file, cap. |
-| ENS-GSP-VERD-001 | Proposed — OD blocks merge | 1.0.0 | JSON verdicts. |
+| ENS-GSP-VERD-001 | Proposed — OD blocks merge | 1.0.1 | JSON verdicts. |
 
 | Decision | Status | Scope | Notes |
 |---|---|---|---|
