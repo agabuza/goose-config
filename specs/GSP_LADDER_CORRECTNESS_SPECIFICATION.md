@@ -3,7 +3,7 @@
 **Specification ID:** ENS-GSP-LADR-001
 **Status:** `Proposed` — binds nothing until ENS-GSP-LADR-001-ADOPT is closed
 in `specs/README.md` §8. Implementation MUST NOT begin before then.
-**Version:** 1.0.1
+**Version:** 1.0.2
 **Date:** 2026-10-01
 **Owners:** agabuza (adoption and implementation-PR merge)
 **Governing and related specifications:** ENS-SDS-001; ENS-WORKFLOW-001;
@@ -49,6 +49,7 @@ The ordinary ENS-WORKFLOW-001 §5 human-merge gate remains separate.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.0.2 | 2026-10-01 | R2 review: §4 scope, §2 `loop` check, FR-004 wording. |
 | 1.0.1 | 2026-10-01 | §6 corrects post-ref, remote, tail, and probe rules. |
 | 1.0.0 | 2026-10-01 | Initial specification. |
 
@@ -115,9 +116,14 @@ post-condition so an empty success cannot be mistaken for one, and bounds
   **after** `goose_run` has already returned 0 and always a hard `halt`/
   `die`, never a same-call fallback: spec-author in `define` (bin/gsp:3056-
   3067), spec-author in `specloop` (bin/gsp:4133-4137), pr-fix in `build-pr`
-  (bin/gsp:3333-3340), and pr-fix in `loop` (bin/gsp:4213-4219). Every one of
-  the four is the same shape: `before=$(head_of "$br")` /
-  `after=$(head_of "$br")`, then halt if unchanged.
+  (bin/gsp:3333-3340), and pr-fix in `loop` (bin/gsp:4213-4219). Three of the
+  four — `define`, `specloop`, `build-pr` — share the same shape:
+  `before=$(head_of "$br")` / `after=$(head_of "$br")`, then halt if
+  unchanged. `loop` (bin/gsp:4211-4219) instead calls `remote_head_or_die`
+  for each read, which dies immediately on any empty result rather than
+  comparing before/after — a materially different failure mode: it cannot
+  silently tolerate the empty-vs-empty read the other three sites' plain
+  `head_of` comparison allows.
 - **A per-role registry function already exists for exactly this shape of
   rule.** `timeout_for` (bin/gsp:677-688) and `max_turns_for` (bin/gsp:694-
   705) already map a recipe name to a per-role value with a `case` statement
@@ -162,10 +168,14 @@ rather than falls back (bin/gsp:2676-2681, 3056-3067, 3333-3340,
 
 In scope: `classify_out` (bin/gsp:734-799); a new `post_condition_for`
 registry function and the per-rung enforcement it drives inside `goose_run`
-(bin/gsp:840-1067); the four existing push-role call sites named in §2 (an
-added `--post-ref` argument to their `goose_run` calls, nothing else about
-their control flow); `provider_ready` (bin/gsp:803-809) and the `probe)`
-command block (bin/gsp:2268-2301). The gate is `bash tests/run`
+(bin/gsp:840-1067); every push-role `goose_run` call site named in FR-005
+(six sites, not only the four existing ad hoc before/after checks named in
+§2): `pr-fix` in `fix` (bin/gsp:2789); `spec-author` in `define` (bin/gsp:
+3051), `specnew` (bin/gsp:3532), `feature` (bin/gsp:3659), `specpr`
+(bin/gsp:3810), and `specloop` (bin/gsp:4128) — an added `--post-ref`
+argument to each `goose_run` call, nothing else about their control flow;
+`provider_ready` (bin/gsp:803-809) and the `probe)` command block
+(bin/gsp:2268-2301). The gate is `bash tests/run`
 (specs/README.md §3); new classification and concurrency-bookkeeping logic
 beyond plain string matching goes under `libexec/` with tests under
 `tests/ladder` (mirroring `tests/hardening`, `tests/telemetry`,
@@ -290,12 +300,14 @@ post-condition:
   once after `goose_run` has already returned.
 - `push`: `--post-ref` is required. Before entering the rung loop and again
   after each otherwise-`ok` attempt, `goose_run` reads the named remote ref.
-  Each read MUST use `remote_head_or_die`-style handling: an `ls-remote`
-  command failure is a git failure that stops the command without changing
-  `cls`, writing a provider-ladder row, or spending another rung. A
-  successfully queried absent ref is represented as empty, so an empty
-  before value followed by a non-empty after value passes; equal values,
-  including two successfully read empty values, mean unmet. If a `push`
+  Each read MUST distinguish a git failure from a successfully-queried
+  absent ref — unlike `remote_head_or_die` (bin/gsp:1690-1697), which dies on
+  either case alike: an `ls-remote` command failure is a git failure that
+  stops the command without changing `cls`, writing a provider-ladder row,
+  or spending another rung. A successfully queried absent ref is represented
+  as empty, so an empty before value followed by a non-empty after value
+  passes; equal values, including two successfully read empty values, mean
+  unmet. If a `push`
   recipe reaches `goose_run` without `--post-ref`, it MUST fail invocation
   before the rung loop rather than compare an empty ref or classify a rung.
 
