@@ -1,0 +1,847 @@
+# ENS-GSP-CONT-001: one case per FR row, sourced by tests/run.
+#
+# Sourced early, ahead of the corpus cases, for the same reason
+# tests/hardening and tests/telemetry are: tests/run stops at its first
+# failure, so a case placed behind an unrelated red one never runs.
+#
+# Every case is local. Round files, `gh` responses, the bare `origin`
+# and the PR branch are all fixtures built here; `gh`, `goose` and
+# `pnpm` are shims on a PATH set per invocation, never exported, so the
+# suites after this one see the PATH they always did. No network, no
+# model call, no read of the real ~/.cache/gsp.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+K="$tmp/cont"; mkdir -p "$K/bin"
+KC="$repo/libexec/gsp-case"
+[[ -r $KC ]] || fail "libexec/gsp-case is missing"; ok
+
+# kc <cache> <pr> <args...> : the module, directly.
+kc() { local c=$1 pr=$2; shift 2; python3 "$KC" --cache "$c" --pr "$pr" "$@"; }
+
+# kq <case.json> <python expr over `d`> : jq is not installed on every
+# host this runs on, and this suite must not be the one that needs it.
+kq() { python3 -c 'import json,sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+print(eval(sys.argv[2]))' "$1" "$2"; }
+
+# ids <case.json> : the finding ids, in file order, space separated.
+ids() { kq "$1" '" ".join(f["id"] for f in d["findings"])'; }
+
+# --- the shims -------------------------------------------------------
+# A `gh` that answers only what gsp asks of it here, records every call,
+# and never reaches the network. GH_FAIL=1 makes it refuse everything,
+# which is FR-002's "the builder still writes a case file" case.
+cat > "$K/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GH_CALLS:-/dev/null}"
+if [[ ${GH_FAIL:-0} == 1 ]]; then
+  echo "fixture gh: no such thing" >&2; exit 1
+fi
+if [[ $1 == api ]]; then echo 5000; exit 0; fi
+if [[ $1 == pr && $2 == comment ]]; then exit 0; fi
+if [[ $1 == pr && $2 == view ]]; then
+  want=""; jq=0
+  for a in "$@"; do
+    case "$a" in
+      comments|reviews|headRefName|headRefOid|body|files|state) want=$a ;;
+      -q|--jq) jq=1 ;;
+    esac
+  done
+  case "$want" in
+    comments)
+      if (( jq )); then echo "${GH_ROUNDS_DONE:-0}"
+      else cat "${GH_COMMENTS_JSON:-/dev/null}"; fi; exit 0 ;;
+    reviews)     echo "${GH_REVIEWS:-0}"; exit 0 ;;
+    headRefName) printf '%s\n' "${GH_BRANCH:-feat/fixture}"; exit 0 ;;
+    headRefOid)  printf '%s\n' "${GH_HEAD_OID:-}"; exit 0 ;;
+    body)        printf '%s\n' "${GH_BODY:-fixture body}"; exit 0 ;;
+    files)       printf '%s\n' "${GH_FILES:-}"; exit 0 ;;
+    state)       echo OPEN; exit 0 ;;
+  esac
+  echo '{}'; exit 0
+fi
+echo '{}'
+EOF
+# A `goose` that records its whole argv as one JSON line - goose_run
+# passes `--params` and `key=value` as two words, and a value may itself
+# contain newlines, so a line-oriented log could not be read back.
+cat > "$K/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+if [[ -n ${GOOSE_ARGV:-} ]]; then
+  python3 -c 'import json,sys;print(json.dumps(sys.argv[1:]))' "$@" \
+    >> "$GOOSE_ARGV"
+fi
+[[ -n ${GOOSE_SAY:-} && -r ${GOOSE_SAY:-} ]] && cat "$GOOSE_SAY"
+exit 0
+EOF
+# `pnpm exec vitest --version` answers, so the review clone's dependency
+# bootstrap is skipped. Nothing else is asked of pnpm on this path.
+cat > "$K/bin/pnpm" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == exec ]] && { echo "4.0.0"; exit 0; }
+exit 0
+EOF
+# `reviewed_head` goes through libexec/gsp-review-io; this stands in.
+cat > "$K/bin/io" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  head)  printf '%s\n' "${IO_HEAD:-}" ;;
+  fetch) exit 1 ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$K/bin/gh" "$K/bin/goose" "$K/bin/pnpm" "$K/bin/io"
+
+# What a reviewer's final message looks like when the shim plays one.
+cat > "$K/verdict.txt" <<'EOF'
+goose is ready
+## Verdict
+`READY`
+
+## Findings
+none
+EOF
+
+# param_of <argv.jsonl> <name> : the value of `--params <name>=...` from
+# the LAST recorded run. Exit 1 when that run never passed it.
+param_of() { python3 - "$1" "$2" <<'PY'
+import json, sys
+want = sys.argv[2] + "="
+out = None
+for line in open(sys.argv[1], encoding="utf-8"):
+    argv = json.loads(line)
+    for i, a in enumerate(argv):
+        if a == "--params" and i + 1 < len(argv) \
+           and argv[i + 1].startswith(want):
+            out = argv[i + 1][len(want):]
+if out is None:
+    sys.exit(1)
+sys.stdout.write(out)
+PY
+}
+
+# round <cache> <pr> <round> : write a fixture round file from stdin.
+round() { mkdir -p "$1"; cat > "$1/pr$2-round$3.md"; }
+
+# comments_json <out> <round> <line>... : the fixer's posted round
+# comment, in recipes/pr-fix.yaml:159-169's own shape. Built here rather
+# than written as a literal because a JSON string cannot be wrapped and
+# this file holds itself to 80 columns.
+comments_json() {
+  local out=$1 rnd=$2; shift 2
+  python3 - "$out" "$rnd" "$@" <<'CJ'
+import json, sys
+body = "## Round %s addressed - abc1234\n" % sys.argv[2]
+body += "".join(line + "\n" for line in sys.argv[3:])
+body += "Gates: check ok, test 0/17 (baseline set identical)\n"
+json.dump({"comments": [{"body": body}]},
+          open(sys.argv[1], "w", encoding="utf-8"))
+CJ
+}
+
+# --- FR-001: the schema -----------------------------------------------
+c="$K/c-fr001"; mkdir -p "$c"
+round "$c" 123 1 <<'EOF'
+## Verdict
+`ISSUES: 1`
+
+## Findings
+
+### F1 - BLOCKER - the fixer never receives the case file
+- **Where:** `bin/gsp:2503`
+- **Rule:** FR-009
+- **What:** the recipe declares case_file and the call omits it.
+- **Fix:** pass it.
+
+### F2 - OWNER - does a new-scope finding count toward the round cap
+- **Where:** `specs/README.md:91`
+- **Rule:** OD-GSP-CONT-001-001
+- **What:** the owner decides.
+EOF
+round "$c" 123 2 <<'EOF'
+## Verdict
+`ISSUES: 1`
+
+## Findings
+
+### F1 - MAJOR - the review clone never refetches its base ref
+- **Where:** `bin/gsp:2418`
+- **Rule:** FR-013
+- **What:** origin/dev is written once, at clone time.
+EOF
+GH_FAIL=1 PATH="$K/bin:$PATH" kc "$c" 123 build --repo f/r --sha abc1234 \
+  >/dev/null 2>&1 || fail "FR-001 build failed"
+CF="$c/case/pr123.json"
+[[ -r $CF ]] || fail "FR-001 no case file at \$CACHE/case/pr123.json"; ok
+python3 - "$CF" <<'PY' || fail "FR-001 schema"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["pr"] == 123, d["pr"]
+assert d["last_reviewed_sha"] == "abc1234", d["last_reviewed_sha"]
+want = {"id", "severity", "status", "first_round", "last_seen",
+        "new_scope", "clause", "where", "what"}
+assert len(d["findings"]) == 2, d["findings"]
+for f in d["findings"]:
+    assert set(f) == want, set(f) ^ want
+    assert f["status"] in ("open", "fixed", "refused", "wontfix"), f
+dwant = {"id", "first_round", "last_seen", "new_scope", "question", "where"}
+assert len(d["decisions"]) == 1, d["decisions"]
+for x in d["decisions"]:
+    assert set(x) == dwant, set(x) ^ dwant
+    assert "status" not in x and "severity" not in x, x
+PY
+ok
+
+# --- FR-002: deterministic, local, and `gh`-independent ---------------
+# Two runs over the same round files and the same fixture `gh` responses
+# are byte-identical.
+comments_json "$c/comments.json" 1 \
+  "F1 - taken - passed it - bin/gsp:2503" \
+  "F2 - owner - who decides - default kept"
+k2() { PATH="$K/bin:$PATH" GH_COMMENTS_JSON="$c/comments.json" \
+         kc "$c" 123 build --repo f/r --sha abc1234; }
+k2 >/dev/null 2>&1 || fail "FR-002 build with gh failed"
+cp "$CF" "$c/first.json"
+k2 >/dev/null 2>&1 || fail "FR-002 second build failed"
+cmp -s "$c/first.json" "$CF" || fail "FR-002 two builds differ"; ok
+# A `gh` that fails costs the disposition step and nothing else.
+cd="$K/c-fr002b"; mkdir -p "$cd"; cp "$c"/pr123-round*.md "$cd/"
+PATH="$K/bin:$PATH" GH_FAIL=1 kc "$cd" 123 build --repo f/r \
+  >/dev/null 2>&1 || fail "FR-002 a failing gh must not fail the build"
+python3 - "$cd/case/pr123.json" <<'PY' || fail "FR-002 gh-less case file"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["findings"] and all(f["status"] == "open" for f in d["findings"]), d
+PY
+ok
+# No model call is reachable from here: the module runs `gh` and nothing
+# else, and it is the only subprocess it knows how to start.
+grep -q 'subprocess.run(' "$KC" || fail "FR-002 no subprocess call at all"
+[[ $(grep -c 'subprocess.run(' "$KC") -eq 1 ]] \
+  || fail "FR-002 more than one subprocess call in libexec/gsp-case"; ok
+grep -qE '"gh", "pr", "view"' "$KC" \
+  || fail "FR-002 the one subprocess call is not the gh comments read"; ok
+
+# --- FR-003: an id survives a rewording, a move, and a near miss -----
+c3="$K/c-fr003"; mkdir -p "$c3"
+round "$c3" 7 1 <<'EOF'
+## Verdict
+`ISSUES: 1`
+
+## Findings
+
+### F1 - BLOCKER - the fixer invocation omits the case file parameter
+- **Where:** `bin/gsp:2503`
+- **Rule:** FR-009
+- **What:** the recipe depends on a parameter it never receives.
+EOF
+PATH="$K/bin:$PATH" GH_FAIL=1 kc "$c3" 7 build --repo f/r >/dev/null 2>&1
+ID1=$(ids "$c3/case/pr7.json")
+[[ $ID1 =~ ^F-[0-9a-f]{6}$ ]] || fail "FR-003 round 1 id shape: $ID1"; ok
+# Reworded title, moved 11 lines, same path and same **Rule:** clause.
+round "$c3" 7 2 <<'EOF'
+## Verdict
+`ISSUES: 2`
+
+## Findings
+
+### F1 - BLOCKER - case file parameter still omitted by the fixer call
+- **Where:** `bin/gsp:2514`
+- **Rule:** FR-009
+- **What:** unchanged since round 1.
+
+### F2 - MAJOR - rev-list counts commits in the opposite direction
+- **Where:** `bin/gsp:2514`
+- **Rule:** FR-009
+- **What:** a different defect under the same clause.
+EOF
+PATH="$K/bin:$PATH" GH_FAIL=1 kc "$c3" 7 build --repo f/r >/dev/null 2>&1
+python3 - "$c3/case/pr7.json" "$ID1" <<'PY' || fail "FR-003 reuse"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+old = sys.argv[2]
+by = {f["id"]: f for f in d["findings"]}
+assert old in by, "round 1's id was not reused: %s" % list(by)
+kept = by[old]
+assert kept["first_round"] == 1 and kept["last_seen"] == 2, kept
+assert kept["where"] == "bin/gsp:2514", kept        # newest match wins
+fresh = [f for f in d["findings"] if f["id"] != old]
+assert len(fresh) == 1, d["findings"]
+assert fresh[0]["first_round"] == 2, fresh[0]
+PY
+ok
+# Same file AND same clause, but no meaningful title overlap: a new id.
+c3b="$K/c-fr003b"; mkdir -p "$c3b"; cp "$c3/pr7-round1.md" "$c3b/"
+round "$c3b" 7 2 <<'EOF'
+## Verdict
+`ISSUES: 1`
+
+## Findings
+
+### F1 - MINOR - trailing whitespace inside a heredoc terminator
+- **Where:** `bin/gsp:2503`
+- **Rule:** FR-009
+- **What:** nothing to do with the earlier finding.
+EOF
+PATH="$K/bin:$PATH" GH_FAIL=1 kc "$c3b" 7 build --repo f/r >/dev/null 2>&1
+python3 - "$c3b/case/pr7.json" "$ID1" <<'PY' || fail "FR-003 near miss"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+new = [f for f in d["findings"] if f["id"] != sys.argv[2]]
+assert len(d["findings"]) == 2, d["findings"]
+assert len(new) == 1 and new[0]["first_round"] == 2, d["findings"]
+PY
+ok
+# Two round-2 candidates under one tracked finding's path: the higher
+# Jaccard wins the reuse, deterministically, and the other mints an id.
+python3 - "$c3/case/pr7.json" "$ID1" <<'PY' || fail "FR-003 greedy pick"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+by = {f["id"]: f for f in d["findings"]}
+assert by[sys.argv[2]]["severity"] == "BLOCKER", by[sys.argv[2]]
+other = [f for f in d["findings"] if f["id"] != sys.argv[2]][0]
+assert other["severity"] == "MAJOR", other
+PY
+ok
+# The matching rule is `stop_if_repeats`'s own constant, not a new one.
+grep -q 'JACCARD_MIN = 0.4' "$KC" \
+  || fail "FR-003 the 0.4 constant is not stated once"; ok
+grep -q '>= 0.4' "$repo/bin/gsp" \
+  || fail "FR-003 bin/gsp's own 0.4 heuristic moved"; ok
+
+# --- FR-004: the status lifecycle ------------------------------------
+# taken, then a round that stays silent: fixed, last_seen still 1.
+c4="$K/c-fr004"; mkdir -p "$c4"
+round "$c4" 7 1 <<'EOF'
+## Verdict
+`ISSUES: 1`
+
+## Findings
+
+### F1 - BLOCKER - the fixer invocation omits the case file parameter
+- **Where:** `bin/gsp:2503`
+- **Rule:** FR-009
+- **What:** the recipe depends on a parameter it never receives.
+EOF
+round "$c4" 7 2 <<'EOF'
+## Verdict
+`READY`
+
+## Findings
+none
+EOF
+comments_json "$c4/comments.json" 1 \
+  "F1 - taken - passed it - bin/gsp:2503"
+PATH="$K/bin:$PATH" GH_COMMENTS_JSON="$c4/comments.json" \
+  kc "$c4" 7 build --repo f/r >/dev/null 2>&1 || fail "FR-004 build"
+python3 - "$c4/case/pr7.json" <<'PY' || fail "FR-004 taken -> fixed"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+f, = d["findings"]
+assert f["status"] == "fixed", f
+assert f["last_seen"] == 1, f     # silence is never read as a mention
+PY
+ok
+# The same disposition, but round 2 re-raises it: back to open at 2.
+c4b="$K/c-fr004b"; mkdir -p "$c4b"
+cp "$c4/pr7-round1.md" "$c4b/"; cp "$c4/comments.json" "$c4b/"
+round "$c4b" 7 2 <<'EOF'
+## Verdict
+`ISSUES: 1`
+
+## Findings
+
+### F1 - BLOCKER - the fixer invocation still omits the case file parameter
+- **Where:** `bin/gsp:2503`
+- **Rule:** FR-009
+- **What:** round 1's answer does not hold - the call is unchanged.
+EOF
+PATH="$K/bin:$PATH" GH_COMMENTS_JSON="$c4b/comments.json" \
+  kc "$c4b" 7 build --repo f/r >/dev/null 2>&1 || fail "FR-004b build"
+python3 - "$c4b/case/pr7.json" <<'PY' || fail "FR-004 re-raise -> open"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+f, = d["findings"]
+assert f["status"] == "open", f
+assert f["last_seen"] == 2 and f["first_round"] == 1, f
+PY
+ok
+# A refused BLOCKER whose round-2 reviewer accepts the refusal: wontfix.
+# The reviewer names the stable id, which is what FR-008 handed it.
+c4c="$K/c-fr004c"; mkdir -p "$c4c"; cp "$c4/pr7-round1.md" "$c4c/"
+comments_json "$c4c/comments.json" 1 \
+  "F1 - refused - the caller above already fills that parameter"
+PATH="$K/bin:$PATH" GH_COMMENTS_JSON="$c4c/comments.json" \
+  kc "$c4c" 7 build --repo f/r >/dev/null 2>&1 || fail "FR-004c build 1"
+R1ID=$(ids "$c4c/case/pr7.json")
+[[ $(kq "$c4c/case/pr7.json" 'd["findings"][0]["status"]') == refused ]] \
+  || fail "FR-004 refused BLOCKER is not recorded as refused"; ok
+round "$c4c" 7 2 <<EOF
+## Verdict
+\`READY\`
+
+## Findings
+none
+
+## Prior findings
+- $R1ID - settled - the refusal holds; the caller does fill it
+EOF
+PATH="$K/bin:$PATH" GH_COMMENTS_JSON="$c4c/comments.json" \
+  kc "$c4c" 7 build --repo f/r >/dev/null 2>&1 || fail "FR-004c build 2"
+[[ $(kq "$c4c/case/pr7.json" 'd["findings"][0]["status"]') == wontfix ]] \
+  || fail "FR-004 an accepted refusal is not wontfix"; ok
+# An advisory finding the fixer marks `accepted` is terminal at once.
+c4d="$K/c-fr004d"; mkdir -p "$c4d"
+round "$c4d" 7 1 <<'EOF'
+## Verdict
+`ISSUES: 0`
+
+## Findings
+
+### F1 - MINOR - a comment names a fetch that has since moved
+- **Where:** `bin/gsp:2418`
+- **Rule:** correctness
+- **What:** harmless today.
+EOF
+comments_json "$c4d/comments.json" 1 \
+  "F1 - accepted - advisory, left as is"
+PATH="$K/bin:$PATH" GH_COMMENTS_JSON="$c4d/comments.json" \
+  kc "$c4d" 7 build --repo f/r >/dev/null 2>&1 || fail "FR-004d build"
+[[ $(kq "$c4d/case/pr7.json" 'd["findings"][0]["status"]') == wontfix ]] \
+  || fail "FR-004 an accepted advisory needs no second round"; ok
+
+# --- FR-005: new_scope is derived from first_round -------------------
+c5="$K/c-fr005"; mkdir -p "$c5"
+i=1
+for pair in "1 alpha lib/one.ts" "2 bravo lib/two.ts" "3 charlie lib/three.ts"
+do
+  set -- $pair
+  round "$c5" 7 "$1" <<EOF
+## Verdict
+\`ISSUES: 1\`
+
+## Findings
+
+### F1 - MAJOR - $2 handling drops a distinct unrelated argument
+- **Where:** \`$3:10\`
+- **Rule:** FR-00$1
+- **What:** raised first in round $1.
+EOF
+done
+PATH="$K/bin:$PATH" GH_FAIL=1 kc "$c5" 7 build --repo f/r >/dev/null 2>&1
+python3 - "$c5/case/pr7.json" <<'PY' || fail "FR-005 new_scope"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+got = [(f["first_round"], f["new_scope"]) for f in d["findings"]]
+assert got == [(1, False), (2, False), (3, True)], got
+PY
+ok
+
+# --- FR-006: OWNER items are decisions, never findings ---------------
+python3 - "$CF" <<'PY' || fail "FR-006 OWNER routing"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert [x["question"] for x in d["decisions"]] == \
+    ["does a new-scope finding count toward the round cap"], d["decisions"]
+sev = sorted(f["severity"] for f in d["findings"])
+assert sev == ["BLOCKER", "MAJOR"], sev
+assert "OWNER" not in sev, sev
+PY
+ok
+
+# --- FR-007: last_reviewed_sha, and `gsp clean` removes the file -----
+# The offline source is the marker `review)` already writes into a round
+# file, so the value is a READ of an existing fact either way.
+c7="$K/c-fr007"; mkdir -p "$c7"
+round "$c7" 123 1 <<'EOF'
+## Verdict
+`ISSUES: 1`
+
+## Findings
+
+### F1 - BLOCKER - a finding to hang the sha assertion on
+- **Where:** `bin/gsp:1`
+- **Rule:** FR-007
+- **What:** one finding.
+
+<!-- gsp:reviewed round=1 head=feedfacecafe -->
+EOF
+PATH="$K/bin:$PATH" GH_FAIL=1 kc "$c7" 123 build --repo f/r >/dev/null 2>&1
+[[ $(kq "$c7/case/pr123.json" 'd["last_reviewed_sha"]') == feedfacecafe ]] \
+  || fail "FR-007 last_reviewed_sha does not mirror the reviewed head"; ok
+PATH="$K/bin:$PATH" GH_FAIL=1 kc "$c7" 123 build --repo f/r \
+  --sha 0123456789ab >/dev/null 2>&1
+[[ $(kq "$c7/case/pr123.json" 'd["last_reviewed_sha"]') == 0123456789ab ]] \
+  || fail "FR-007 an explicit reviewed head must win"; ok
+kc "$c7" 123 escalate --rounds-done 5 >/dev/null 2>&1
+[[ -r "$c7/case/pr123-escalation.md" ]] || fail "FR-007 no escalation file"
+env PATH="$K/bin:$PATH" GSP_CACHE="$c7" GSP_MAIN="$K/bin" \
+    GSP_REVIEWS="$c7/reviews" GSP_REPO=f/r GSP_CASE_LIB="$KC" \
+    bash "$repo/bin/gsp" clean 123 >/dev/null 2>&1 \
+  || fail "FR-007 gsp clean 123 failed"
+[[ ! -e "$c7/case/pr123.json" ]] \
+  || fail "FR-007 gsp clean left the case file behind"; ok
+[[ ! -e "$c7/case/pr123-escalation.md" ]] \
+  || fail "FR-007 gsp clean left the escalation file behind"; ok
+
+# --- the fixture repository, for every case that runs `gsp review` ---
+# A real bare `origin` with a `dev` branch and a PR head at
+# refs/pull/7/head, so the review clone's fetch is a real fetch.
+FR="$K/fx"; mkdir -p "$FR"
+git init -q --bare "$FR/origin"
+git init -q -b dev "$FR/seed"
+git -C "$FR/seed" config user.email t@example.invalid
+git -C "$FR/seed" config user.name tester
+mkdir -p "$FR/seed/specs"
+printf '# Fixture\n\n## 3. House rules\n\n- one rule.\n' \
+  > "$FR/seed/specs/README.md"
+git -C "$FR/seed" add -A
+git -C "$FR/seed" commit -qm "base"
+git -C "$FR/seed" remote add origin "$FR/origin"
+git -C "$FR/seed" push -q origin dev
+git -C "$FR/seed" checkout -q -b feat/fixture
+printf 'the change\n' > "$FR/seed/change.txt"
+git -C "$FR/seed" add change.txt
+git -C "$FR/seed" commit -qm "the PR commit"
+PR_HEAD=$(git -C "$FR/seed" rev-parse HEAD)
+git -C "$FR/seed" push -q origin "HEAD:refs/pull/7/head"
+git -C "$FR/seed" push -q origin feat/fixture
+git -C "$FR/seed" checkout -q dev
+git -C "$FR/origin" symbolic-ref HEAD refs/heads/dev
+git clone -q -b dev "$FR/origin" "$FR/main"
+git -C "$FR/main" config user.email t@example.invalid
+git -C "$FR/main" config user.name tester
+DEV0=$(git -C "$FR/origin" rev-parse dev)
+
+# advance_dev <n> : push n more commits onto origin's dev.
+advance_dev() {
+  local n=$1 j
+  git -C "$FR/seed" checkout -q dev
+  for (( j = 0; j < n; j++ )); do
+    printf 'sibling %s\n' "$j" >> "$FR/seed/sibling.txt"
+    git -C "$FR/seed" add sibling.txt
+    git -C "$FR/seed" commit -qm "sibling $j"
+  done
+  git -C "$FR/seed" push -q origin dev
+}
+
+# gspr <cache> <args...> : gsp in the fixture, with the shims, offline.
+# Call `newcache <dir>` first: a caller's own `>"$dir/out"` redirection is
+# opened before this function could create the directory.
+newcache() { mkdir -p "$1"; }
+gspr() {
+  local cache=$1; shift
+  mkdir -p "$cache"
+  env PATH="$K/bin:$PATH" \
+      GSP_CACHE="$cache" GSP_MAIN="$FR/main" GSP_REVIEWS="$cache/reviews" \
+      GSP_WORKTREES="$cache/wt" GSP_REPO=fixture/repo \
+      GSP_BASELINE_REF=origin/dev GSP_CASE_LIB="$KC" \
+      GSP_IO="$K/bin/io" GSP_SPEC_INDEX="$repo/libexec/gsp-spec-index" \
+      GOOSE_RECIPE_PATH="$repo/recipes" GSP_READING=recipe \
+      GSP_NO_POST=1 GSP_TRANSPARENT=1 GSP_NO_FALLBACK=1 \
+      GOOSE_SAY="$K/verdict.txt" GOOSE_ARGV="$cache/goose.argv" \
+      GH_CALLS="$cache/gh.calls" \
+      GH_BRANCH="${GH_BRANCH:-feat/fixture}" \
+      GH_HEAD_OID="${GH_HEAD_OID:-$PR_HEAD}" \
+      IO_HEAD="${IO_HEAD:-$PR_HEAD}" \
+      GSP_GH_RETRIES=1 \
+      bash "$repo/bin/gsp" "$@"
+}
+
+# gspq <cache> <args...> : gspr with FR-014's commits-behind check
+# switched off. Everything from FR-008 down runs after the fixture `dev`
+# has deliberately been advanced 25 commits past the PR head, and those
+# cases are about the case file and the round cap, not about staleness.
+gspq() { GSP_REVIEW_BEHIND_LIMIT=0 gspr "$@"; }
+
+# --- FR-013: the base ref is refetched on EVERY round ----------------
+c13="$K/c-fr013"; newcache "$c13"
+gspr "$c13" review 7 >"$c13/r1.out" 2>&1 \
+  || fail "FR-013 round 1 review failed: $(tail -20 "$c13/r1.out")"
+RV="$c13/reviews/review-pr7"
+[[ -d $RV/.git ]] || fail "FR-013 no review clone"; ok
+[[ $(git -C "$RV" rev-parse refs/remotes/origin/dev) == "$DEV0" ]] \
+  || fail "FR-013 round 1 did not fetch origin/dev"; ok
+[[ $(git -C "$RV" rev-parse HEAD) == "$PR_HEAD" ]] \
+  || fail "FR-013 the clone checked out the base, not the PR head"; ok
+advance_dev 3
+DEV1=$(git -C "$FR/origin" rev-parse dev)
+[[ $DEV1 != "$DEV0" ]] || fail "FR-013 fixture dev did not advance"; ok
+gspr "$c13" review 7 >"$c13/r2.out" 2>&1 \
+  || fail "FR-013 round 2 review failed: $(tail -20 "$c13/r2.out")"
+[[ $(git -C "$RV" rev-parse refs/remotes/origin/dev) == "$DEV1" ]] \
+  || fail "FR-013 round 2 reused the base ref from clone time"; ok
+[[ $(git -C "$RV" rev-parse HEAD) == "$PR_HEAD" ]] \
+  || fail "FR-013 round 2 moved HEAD off the PR head"; ok
+# and it never went through $MAIN, whose own origin/dev is still stale
+[[ $(git -C "$FR/main" rev-parse refs/remotes/origin/dev) == "$DEV0" ]] \
+  || fail "FR-013 the fixture no longer proves independence from \$MAIN"; ok
+
+# --- FR-014: too far behind fails fast, with the rebase command ------
+c14="$K/c-fr014"; newcache "$c14"
+advance_dev 22      # 3 + 22 = 25 commits ahead of the PR head
+rc=0; gspr "$c14" review 7 >"$c14/out" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-014 a 25-commit-behind branch was reviewed"; ok
+grep -q '25 commits behind origin/dev' "$c14/out" \
+  || fail "FR-014 message: $(cat "$c14/out")"; ok
+grep -q 'git fetch origin dev && git rebase origin/dev' "$c14/out" \
+  || fail "FR-014 no exact rebase command: $(cat "$c14/out")"; ok
+[[ ! -e "$c14/goose.argv" ]] \
+  || fail "FR-014 a model call was made before the check"; ok
+# A second PR, 15 commits behind the same `dev`, under the same cap of
+# 20: the round proceeds, so the check is a threshold and not a blanket
+# refusal to review anything behind its base at all.
+git -C "$FR/seed" checkout -q -b feat/behind15 dev~15
+printf 'the other change\n' > "$FR/seed/other.txt"
+git -C "$FR/seed" add other.txt
+git -C "$FR/seed" commit -qm "the other PR commit"
+PR8_HEAD=$(git -C "$FR/seed" rev-parse HEAD)
+git -C "$FR/seed" push -q origin "HEAD:refs/pull/8/head"
+git -C "$FR/seed" push -q origin feat/behind15
+git -C "$FR/seed" checkout -q dev
+c14b="$K/c-fr014b"; newcache "$c14b"
+GH_BRANCH=feat/behind15 GH_HEAD_OID="$PR8_HEAD" IO_HEAD="$PR8_HEAD" \
+  gspr "$c14b" review 8 >"$c14b/out" 2>&1 \
+  || fail "FR-014 a 15-behind branch was refused: $(tail -20 "$c14b/out")"
+grep -q 'commits behind' "$c14b/out" \
+  && fail "FR-014 the limit fired below its own threshold"
+[[ -e "$c14b/goose.argv" ]] || fail "FR-014 no review ran at 15 < 20"; ok
+RV8="$c14b/reviews/review-pr8"
+[[ $(git -C "$RV8" rev-list --count \
+       "HEAD..refs/remotes/origin/dev") -eq 15 ]] \
+  || fail "FR-014 the fixture is not 15 commits behind"; ok
+
+# --- FR-008/FR-009: what the reviewer and the fixer are handed -------
+# Round 1: no case file yet, so case_file is "none", prior_findings is
+# not passed at all, and nothing paginates.
+c8="$K/c-fr008"; newcache "$c8"
+gspq "$c8" review 7 >"$c8/r1.out" 2>&1 \
+  || fail "FR-008 round 1 failed: $(tail -20 "$c8/r1.out")"
+[[ $(param_of "$c8/goose.argv" case_file) == none ]] \
+  || fail "FR-008 round 1 case_file: $(param_of "$c8/goose.argv" case_file)"; ok
+param_of "$c8/goose.argv" prior_findings >/dev/null 2>&1 \
+  && fail "FR-008 round 1 must pass no prior_findings at all"; ok
+grep -q -- '--paginate' "$c8/gh.calls" \
+  && fail "FR-008 bin/gsp itself paginated the comment endpoint"; ok
+# Round 2: a fixture case file with 2 unsettled and 3 wontfix findings.
+python3 - "$c8/case/pr7.json" <<'PY' || fail "FR-008 fixture case file"
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+d["findings"] = []
+for n, st in enumerate(["open", "refused", "wontfix", "wontfix", "wontfix"]):
+    d["findings"].append({
+        "id": "F-00000%d" % n, "severity": "BLOCKER", "status": st,
+        "first_round": 1, "last_seen": 1, "new_scope": False,
+        "clause": "FR-00%d" % n, "where": "bin/gsp:%d" % (100 + n),
+        "what": "fixture finding %d" % n})
+json.dump(d, open(p, "w", encoding="utf-8"), indent=2)
+PY
+: > "$c8/gh.calls"
+gspq "$c8" review 7 >"$c8/r2.out" 2>&1 \
+  || fail "FR-008 round 2 failed: $(tail -20 "$c8/r2.out")"
+PRIOR=$(param_of "$c8/goose.argv" prior_findings) \
+  || fail "FR-008 round 2 passed no prior_findings"
+grep -q 'F-000000' <<<"$PRIOR" && grep -q 'F-000001' <<<"$PRIOR" \
+  || fail "FR-008 the unsettled ids are missing: $PRIOR"; ok
+for n in 2 3 4; do
+  grep -q "F-00000$n" <<<"$PRIOR" \
+    && fail "FR-008 a wontfix id reached the reviewer: $PRIOR"
+done
+[[ $(grep -c . <<<"$PRIOR") -eq 2 ]] \
+  || fail "FR-008 exactly 2 lines expected, got: $PRIOR"; ok
+grep -q -- '--paginate' "$c8/gh.calls" \
+  && fail "FR-008 round 2 paginated the comment endpoint"; ok
+[[ $(param_of "$c8/goose.argv" case_file) == "$c8/case/pr7.json" ]] \
+  || fail "FR-008 round 2 case_file path"; ok
+# The recipe makes the substitution, not just the shell.
+grep -q 'prior_findings' "$repo/recipes/pr-review.yaml" \
+  || fail "FR-008 pr-review.yaml does not declare prior_findings"; ok
+grep -q 'do NOT paginate the comment endpoints' \
+  "$repo/recipes/pr-review.yaml" \
+  || fail "FR-008 step 2 still fetches unconditionally"; ok
+
+# FR-009: the fixer finally receives the parameter its recipe declares.
+mkdir -p "$c8/wt"
+git -C "$FR/main" worktree add -q "$c8/wt/pr7" feat/fixture 2>/dev/null \
+  || git -C "$FR/main" worktree add -q "$c8/wt/pr7" -b feat/fixture \
+       origin/feat/fixture
+cp "$c8/pr7-round1.md" "$c8/ff.md" 2>/dev/null || true
+round "$c8" 7 9 <<'EOF'
+## Verdict
+`ISSUES: 1`
+
+## Findings
+
+### F1 - BLOCKER - a finding for the fixer to be handed
+- **Where:** `bin/gsp:1`
+- **Rule:** FR-009
+- **What:** one finding.
+EOF
+: > "$c8/goose.argv"
+gspq "$c8" fix 7 "$c8/pr7-round9.md" >"$c8/fix.out" 2>&1 \
+  || fail "FR-009 gsp fix failed: $(tail -20 "$c8/fix.out")"
+[[ $(param_of "$c8/goose.argv" case_file) == "$c8/case/pr7.json" ]] \
+  || fail "FR-009 the fixer was not handed the case file: \
+$(param_of "$c8/goose.argv" case_file)"; ok
+# ... and "none" when there is no case file, matching the reviewer call.
+c9="$K/c-fr009"; mkdir -p "$c9"
+cp "$c8/pr7-round9.md" "$c9/"
+gspq "$c9" fix 7 "$c9/pr7-round9.md" >"$c9/out" 2>&1 \
+  || fail "FR-009 gsp fix (no case file) failed: $(tail -20 "$c9/out")"
+python3 - "$c9/goose.argv" <<'PY' || fail "FR-009 case_file=none"
+import json, sys
+argv = json.loads(open(sys.argv[1], encoding="utf-8").readline())
+i = argv.index("--params")
+vals = [argv[j + 1] for j, a in enumerate(argv) if a == "--params"]
+got = [v for v in vals if v.startswith("case_file=")]
+assert got == ["case_file=none"], got
+PY
+ok
+
+# --- FR-010/FR-011/FR-012: one authoritative, persistent round cap ---
+# At 4 rounds (cap 5) the next review proceeds.
+c10="$K/c-fr010"; mkdir -p "$c10"
+for n in 1 2 3 4; do
+  round "$c10" 7 "$n" <<EOF
+## Verdict
+\`ISSUES: 1\`
+
+## Findings
+
+### F1 - BLOCKER - a finding that outlives round $n unresolved
+- **Where:** \`bin/gsp:7\`
+- **Rule:** FR-010
+- **What:** still open after round $n.
+EOF
+done
+gspq "$c10" review 7 >"$c10/out4" 2>&1 \
+  || fail "FR-010 round 5 of 5 was refused: $(tail -20 "$c10/out4")"
+[[ -e "$c10/goose.argv" ]] || fail "FR-010 round 5 never ran"; ok
+# The round-5 file the review just wrote puts the PR AT the cap.
+[[ -r "$c10/pr7-round5.md" ]] || fail "FR-010 round 5 wrote no findings"; ok
+rc=0; gspq "$c10" review 7 >"$c10/out5" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] || fail "FR-010/FR-011 cap exit was $rc, want 4"; ok
+grep -q 'per-PR cap' "$c10/out5" \
+  || fail "FR-010 no cap message: $(cat "$c10/out5")"; ok
+[[ -r "$c10/case/pr7-escalation.md" ]] \
+  || fail "FR-011 no escalation file at \$CACHE/case/pr7-escalation.md"; ok
+grep -q "$c10/case/pr7-escalation.md" "$c10/out5" \
+  || fail "FR-011 the message does not name the escalation file"; ok
+# FR-011: every surviving item, by id and clause.
+python3 - "$c10/case/pr7.json" "$c10/case/pr7-escalation.md" <<'PY' \
+  || fail "FR-011 escalation contents"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+text = open(sys.argv[2], encoding="utf-8").read()
+alive = [f for f in d["findings"] if f["status"] != "wontfix"]
+assert alive, d["findings"]
+for f in alive:
+    assert f["id"] in text, (f["id"], text)
+    assert f["clause"] in text, (f["clause"], text)
+PY
+ok
+# `0` is unlimited, the convention GSP_SPECLOOP_MAX already set.
+GSP_CASE_ROUND_CAP=0 gspq "$c10" review 7 >"$c10/out0" 2>&1 \
+  || fail "FR-010 GSP_CASE_ROUND_CAP=0 is not unlimited"; ok
+GSP_CASE_ROUND_CAP=notanumber gspq "$c10" review 7 >"$c10/outbad" 2>&1 \
+  && fail "FR-010 a non-integer cap was accepted"
+grep -q 'GSP_CASE_ROUND_CAP must be a non-negative' "$c10/outbad" \
+  || fail "FR-010 bad cap message: $(cat "$c10/outbad")"; ok
+
+# FR-010's second acceptance: two separate `gsp loop` invocations, each
+# with its own local default max, against the same PR. The second must
+# refuse from the cumulative count, not from its own loop variable.
+c10b="$K/c-fr010b"; mkdir -p "$c10b"
+for n in 1 2 3 4 5; do
+  round "$c10b" 7 "$n" <<EOF
+## Verdict
+\`ISSUES: 1\`
+
+## Findings
+
+### F1 - BLOCKER - an unresolved finding carried through round $n
+- **Where:** \`bin/gsp:7\`
+- **Rule:** FR-012
+- **What:** still open after round $n.
+EOF
+done
+PATH="$K/bin:$PATH" GH_FAIL=1 kc "$c10b" 7 build --repo f/r >/dev/null 2>&1
+# FR-012: one of the survivors is new-scope, and the cap still fires.
+python3 - "$c10b/case/pr7.json" <<'PY' || fail "FR-012 fixture"
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+f = dict(d["findings"][0])
+f["id"] = "F-fedcba"
+f["first_round"] = 3
+f["new_scope"] = True
+f["clause"] = "FR-012"
+d["findings"].append(f)
+json.dump(d, open(p, "w", encoding="utf-8"), indent=2)
+PY
+rc=0; gspq "$c10b" loop 7 >"$c10b/l1.out" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] || fail "FR-010 first gsp loop exit $rc, want 4"; ok
+rc=0; gspq "$c10b" loop 7 >"$c10b/l2.out" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] \
+  || fail "FR-010 the SECOND gsp loop granted fresh rounds (exit $rc)"; ok
+[[ ! -e "$c10b/goose.argv" ]] \
+  || fail "FR-010 a capped loop still made a model call"; ok
+grep -q 'F-fedcba' "$c10b/case/pr7-escalation.md" \
+  || fail "FR-012 a new_scope finding was exempted from the escalation"; ok
+grep -q 'counts toward this' "$c10b/case/pr7-escalation.md" \
+  || fail "FR-012 the escalation does not state the counting rule"; ok
+# The cap lives in ONE place, read by every driver.
+[[ $(grep -c 'case_round_cap "\$' "$repo/bin/gsp") -ge 4 ]] \
+  || fail "FR-010 not every round driver calls case_round_cap"; ok
+
+# --- `gsp case <pr>`: the read command (§3) --------------------------
+cse=$(gspq "$c10b" case 7 2>/dev/null) || fail "gsp case 7 failed"
+grep -q 'F-fedcba' <<<"$cse" || fail "gsp case does not list ids: $cse"; ok
+gspq "$c10b" case 7 --json 2>/dev/null | python3 -c \
+  'import json,sys;d=json.load(sys.stdin);assert d["pr"]==7,d' \
+  || fail "gsp case --json is not the file verbatim"; ok
+gspq "$c10b" case 7 --prior 2>/dev/null | grep -q 'F-fedcba' \
+  || fail "gsp case --prior does not render the unsettled block"; ok
+gspq "$c10b" case 7 --nonsense >/dev/null 2>&1 \
+  && fail "gsp case accepted an unknown option"; ok
+
+# --- the acceptance conditions this suite can check itself (§7) ------
+# 6. both recipes' versions moved off main's values.
+for pair in "pr-review 2.1.2" "pr-fix 1.1.1"; do
+  set -- $pair
+  v=$(sed -n '1s/^version: //p' "$repo/recipes/$1.yaml")
+  [[ -n $v && $v != "$2" ]] \
+    || fail "§7.6 recipes/$1.yaml version is still $v"
+done
+ok
+# 5. libexec/gsp-case is the one new executable, and it is a module with
+#    a shebang like every other helper under libexec/.
+head -1 "$KC" | grep -q '^#!/usr/bin/env python3' \
+  || fail "§7.5 libexec/gsp-case has no python3 shebang"; ok
+# 8. EVERY case file any fixture above wrote validates against FR-001's
+#    schema - not only the one FR-001's own case built.
+python3 - "$K" <<'PY' || fail "§7.8 a fixture case file is off-schema"
+import glob, json, os, sys
+want = {"id", "severity", "status", "first_round", "last_seen",
+        "new_scope", "clause", "where", "what"}
+dwant = {"id", "first_round", "last_seen", "new_scope", "question", "where"}
+seen = 0
+for path in sorted(glob.glob(os.path.join(sys.argv[1], "*", "case",
+                                          "pr*.json"))):
+    d = json.load(open(path, encoding="utf-8"))
+    assert isinstance(d["pr"], int), path
+    assert isinstance(d["last_reviewed_sha"], str), path
+    for f in d["findings"]:
+        assert set(f) == want, (path, set(f) ^ want)
+        assert f["status"] in ("open", "fixed", "refused", "wontfix"), path
+        assert f["new_scope"] == (f["first_round"] > 2), (path, f)
+        assert f["last_seen"] >= f["first_round"], (path, f)
+    for x in d["decisions"]:
+        assert set(x) == dwant, (path, set(x) ^ dwant)
+    seen += 1
+assert seen >= 8, "only %d fixture case files were checked" % seen
+print("validated %d case files" % seen, file=sys.stderr)
+PY
+ok

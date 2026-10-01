@@ -1385,6 +1385,96 @@ latest_findings() {
 }
 
 # ============================================================================
+# ENS-GSP-CONT-001: the per-PR case file. Every round is a cold start
+# (`goose run --no-session`, no `--resume` anywhere here), so the only thing
+# that can carry a decision from round 1 to round 7 is a file on disk. The
+# schema, the id-matching rule and the escalation summary are data-structure
+# work and live in libexec/gsp-case; this end is five calls.
+CASE_LIB=${GSP_CASE_LIB:-}
+if [[ -z $CASE_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-case" \
+            "$HOME/.local/libexec/gsp-case"; do
+    if [[ -r $_k ]]; then CASE_LIB=$_k; break; fi
+  done
+fi
+# Every call is best-effort for the same reason `circuit` is: a missing helper
+# degrades to the behaviour before this unit existed, never stops a round.
+gsp_case() {   # gsp_case <pr> <subcommand> [args...]
+  local pr=$1; shift
+  [[ -n ${CASE_LIB:-} && -r ${CASE_LIB:-} ]] || return 1
+  python3 "$CASE_LIB" --cache "$CACHE" --pr "$pr" "$@"
+}
+
+# FR-001: one path, named in one place, so the reviewer call, the fixer call
+# and `gsp clean` cannot disagree about where the file is.
+case_path() { printf '%s/case/pr%s.json\n' "$CACHE" "$1"; }
+
+# FR-009's convention, taken verbatim from the reviewer call that has used it
+# since 2026-09-22: the path when it is readable, the string "none" when not.
+case_param() {   # case_param <pr>
+  local f; f=$(case_path "$1")
+  if [[ -r $f ]]; then printf '%s\n' "$f"; else printf 'none\n'; fi
+}
+
+# FR-002/FR-007: rebuild at the end of a successful round. Local round files
+# plus one `gh` call, no model. A failure here is reported and nothing else -
+# the round itself already succeeded, and losing the index must not lose it.
+case_build() {   # case_build <pr> [reviewed-sha]
+  local pr=$1 sha=${2:-} out
+  if out=$(gsp_case "$pr" build --repo "$REPO" --sha "$sha" 2>&1); then
+    note "case file: $(tail -1 <<<"$out")"
+  else
+    note "could not rebuild the case file for #$pr (continuing): $out"
+  fi
+}
+
+# FR-008: the compact unsettled block that replaces step 2's full paginated
+# comment fetch from round 2 on. Nothing when there is no case file yet, which
+# is exactly what makes round 1 behave as it always has.
+case_prior() {   # case_prior <pr>
+  gsp_case "$pr" prior 2>/dev/null || true
+}
+
+# FR-010: THE round counter. One function, so `build`, `loop` and a bare
+# `gsp review` all read the same number - the PR's cumulative total from
+# next_round()'s existing counting, never an invocation-local loop variable.
+case_rounds_done() {   # case_rounds_done <pr>
+  local n; n=$(next_round "$1" 2>/dev/null) || n=1
+  [[ $n =~ ^[0-9]+$ ]] || n=1
+  echo $(( n > 0 ? n - 1 : 0 ))
+}
+
+# FR-010/FR-011: 0 while another round is allowed. On the cap it writes the
+# escalation summary, says where, and returns 1 - the caller exits 4, a code
+# that collides with neither `die` (1), `gsp coverage` (2) nor `is_decide` (3).
+case_round_cap() {   # case_round_cap <pr>
+  local pr=$1 done_n cap esc st=0
+  [[ -n ${CASE_LIB:-} && -r ${CASE_LIB:-} ]] || return 0
+  cap=${GSP_CASE_ROUND_CAP:-5}
+  # A misspelt cap is a configuration error, never a silent "cap reached":
+  # treating it as the latter would stop every round on this PR and look
+  # exactly like a converging loop that had run out of budget.
+  [[ $cap =~ ^[0-9]+$ ]] || die "GSP_CASE_ROUND_CAP must be a non-negative
+     integer (0 = unlimited); got '$cap'"
+  done_n=$(case_rounds_done "$pr")
+  gsp_case "$pr" cap --rounds-done "$done_n" --cap "$cap" \
+    >/dev/null 2>&1 || st=$?
+  # Only 4 is "the cap is spent". Anything else is the helper itself
+  # failing, and a broken index must not become a hard stop on the work.
+  (( st == 4 )) || return 0
+  esc=$(gsp_case "$pr" escalate --rounds-done "$done_n" --cap "$cap" \
+          2>/dev/null) || esc=""
+  note ""
+  note "#$pr has had $done_n review round(s) - the per-PR cap ($cap) is spent."
+  note "This cap is state on the PR, not on this invocation: re-running any"
+  note "looping command will refuse again until the findings are settled."
+  [[ -n $esc ]] && note "Surviving findings and owner decisions: $esc"
+  note "Decide (ENS-WORKFLOW-001 §2.3), or raise the cap deliberately with"
+  note "GSP_CASE_ROUND_CAP=<n> (0 = unlimited)."
+  return 1
+}
+
+# ============================================================================
 # `gsp state` - a deterministic snapshot of the open-PR queue and the decisions
 # register, written under $MAIN/specs/state (or the dir given) so it can be
 # committed and diffed like any other repo file. The ONLY stamp is the spec
@@ -2390,6 +2480,10 @@ usage)
 review)
   [[ $# -ge 1 ]] || die "usage: gsp review <pr> [focus]"
   pr=$1; focus=${2:-}
+  # FR-010/FR-011, first thing: the cap is per-PR state, so a MANUAL review
+  # is checked exactly like one a loop drove. Nothing is cloned, installed or
+  # paid for past this point once the cap is spent.
+  case_round_cap "$pr" || exit 4
   REVIEW="$REVIEWS/review-pr$pr"
   mkdir -p "$REVIEWS"
   # One reviewer per PR at a time. Two runs sharing a checkout would yank the
@@ -2426,10 +2520,46 @@ review)
   # A reviewer that cannot push is a reviewer that cannot accidentally rewrite
   # the branch it is judging.
   git -C "$REVIEW" remote set-url --push origin DISABLED-BY-GSP
-  note "syncing $REVIEW to pull/$pr/head"
-  git -C "$REVIEW" fetch --force origin "pull/$pr/head" >&2
+  # FR-013: the base ref comes from the REAL remote on every round, not from
+  # whatever $MAIN happened to hold when this clone was first made. Before
+  # this, `$REVIEW`'s own origin/<base> was written once at clone time and
+  # never again, so a reviewer flagged already-merged work and missed sibling
+  # changes - issue #38 (R29), which cost rounds.
+  #
+  # One fetch, two refs, with explicit destinations. The spec names the
+  # two-ref fetch; the destinations are this implementation's, because a
+  # two-ref fetch makes FETCH_HEAD ambiguous and the checkout below must land
+  # on the PR head, never on the base branch.
+  base_branch=${BASELINE_REF#*/}
+  note "syncing $REVIEW to pull/$pr/head and origin/$base_branch"
+  if ! git -C "$REVIEW" fetch --quiet --force origin \
+         "+refs/heads/$base_branch:refs/remotes/origin/$base_branch" \
+         "+refs/pull/$pr/head:refs/gsp/pr$pr" >&2; then
+    note "could not fetch origin/$base_branch - syncing the PR head alone"
+    git -C "$REVIEW" fetch --quiet --force origin \
+      "+refs/pull/$pr/head:refs/gsp/pr$pr" >&2
+  fi
   # Detached HEAD: there is no branch here for the reviewer to commit onto.
-  git -C "$REVIEW" checkout -f --detach FETCH_HEAD >&2
+  git -C "$REVIEW" checkout -f --detach "refs/gsp/pr$pr" >&2
+  # FR-014: a branch far behind its base makes a reviewer judge a tree nobody
+  # will ever merge. Fail fast, before the dependency bootstrap and before any
+  # model call, and hand the author the two commands - in their OWN worktree,
+  # because $REVIEW cannot push. No automatic rebase: rewriting someone's
+  # history unasked is not this tool's call.
+  behind_limit=${GSP_REVIEW_BEHIND_LIMIT:-20}
+  [[ $behind_limit =~ ^[0-9]+$ ]] \
+    || die "GSP_REVIEW_BEHIND_LIMIT must be a non-negative integer"
+  behind=$(git -C "$REVIEW" rev-list --count \
+             "HEAD..refs/remotes/origin/$base_branch" 2>/dev/null || echo 0)
+  if (( behind_limit > 0 && behind > behind_limit )); then
+    die "#$pr is $behind commits behind origin/$base_branch
+     (limit $behind_limit).
+     A review of a tree this stale flags already-merged work and misses
+     sibling changes. Rebase in the PR's own worktree - 'gsp checkout $pr' -
+     never in the review clone:
+       git fetch origin $base_branch && git rebase origin/$base_branch
+     Then re-run. GSP_REVIEW_BEHIND_LIMIT=<n> raises the limit."
+  fi
   # The independent review clone does not inherit node_modules. Reuse a
   # dependency tree only when it was installed for the exact same lockfile;
   # otherwise bootstrap this clone explicitly. A missing vitest must never turn
@@ -2500,7 +2630,18 @@ review)
   # the compact case file when one exists. Before 2026-09-22 none of these was
   # passed, so every round re-read everything.
   prev_sha=$(reviewed_head "$pr" 2>/dev/null || true)
-  case_file="$CACHE/pr$pr.case"; [[ -r $case_file ]] || case_file="none"
+  # FR-001: the case file libexec/gsp-case actually writes, replacing the
+  # dangling $CACHE/pr<N>.case path nothing in this repo ever created.
+  case_file=$(case_param "$pr")
+  # FR-008: from round 2 on, the prior-round history the reviewer is handed is
+  # this compact block - open ids with their severity, clause and location -
+  # instead of step 2's full paginated inline-comment fetch. No case file
+  # means no block, and the recipe falls back to the fetch, which is why
+  # round 1 behaves exactly as it always has.
+  prior=""
+  (( r >= 2 )) && prior=$(case_prior "$pr")
+  [[ -n $prior ]] \
+    && note "prior findings: $(grep -c . <<<"$prior") unsettled item(s)"
   # Shell fetches, model digests: the clauses and decisions the body names are
   # resolved from the index here and handed over, so the reviewer never greps.
   body_f=$(pr_body_file "$pr")
@@ -2512,6 +2653,7 @@ review)
       --params pr="$pr" --params repo="$REPO" --params round="$r" \
       --params previous_reviewed_sha="${prev_sha:-none}" --params case_file="$case_file" \
       --params constitution="$constitution" \
+      ${prior:+--params prior_findings="$prior"} \
       ${reading:+--params reading="$reading"} ${decisions:+--params decisions="$decisions"} \
       ${focus:+--params focus="$focus"} ) | tee "$raw" >&2
   # The CLI interleaves every tool call with the answer. The report is the tail,
@@ -2545,6 +2687,11 @@ review)
      Then resume the workflow; do not re-run the completed review."
     fi
   fi
+  # FR-002/FR-007: the round succeeded, so the case file is rebuilt from it -
+  # local round files plus one `gh` call, no model. FR-007's last_reviewed_sha
+  # is `reviewed_head()`'s own value: the case file is a second reader of a
+  # fact GitHub already holds, never a new source of it.
+  case_build "$pr" "$(reviewed_head "$pr" 2>/dev/null || true)"
   cat "$out"
   ;;
 
@@ -2626,9 +2773,51 @@ fix)
     [[ -r $GSP_CHECKLIST ]] || die "GSP_CHECKLIST not readable: $GSP_CHECKLIST"
     CL=(--params checklist="$(cat "$GSP_CHECKLIST")"); note "checklist: $GSP_CHECKLIST"
   fi
+  # FR-009: pr-fix.yaml has declared `case_file` - and carried a CONTINUATION
+  # CONTRACT instruction block depending on it - since v1.0, and this call has
+  # never passed it. Filled exactly the way the reviewer call fills it.
+  case_file=$(case_param "$pr")
   ( cd "$wt" && goose_run pr-fix "${FIX_OVERRIDE[@]}" "${CL[@]}" \
       --params pr="$pr" --params round="$r" --params constitution="$(constitution_text)" \
-      --params repo="$REPO" --params findings="$(cat "$ff")" )
+      --params repo="$REPO" --params case_file="$case_file" \
+      --params findings="$(cat "$ff")" )
+  # FR-002: the fixer has posted its round comment, so the dispositions it
+  # recorded there are now readable. Rebuilding here is what turns
+  # `F<n> - taken` into this PR's stable id going to `fixed` (FR-004).
+  case_build "$pr"
+  ;;
+
+case)
+  # ENS-GSP-CONT-001 §3: the read command. What this PR's review loop has
+  # already decided, by stable id - local, free, no model call.
+  [[ $# -ge 1 ]] || die "usage: gsp case <pr> [--json] [--prior] [--rebuild]
+     The per-PR case file: every tracked finding by stable id, with the
+     status the fixer's own round comment gave it. Local and free.
+       --json     the file verbatim (FR-001's schema)
+       --prior    the compact block a round >= 2 reviewer is handed (FR-008)
+       --rebuild  rebuild it from the round files first (FR-002)"
+  cpr=$1; shift || true
+  cjson=0; cprior=0; crebuild=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --json)    cjson=1 ;;
+      --prior)   cprior=1 ;;
+      --rebuild) crebuild=1 ;;
+      *) die "gsp case: unknown option '$1'" ;;
+    esac
+    shift
+  done
+  [[ -n ${CASE_LIB:-} && -r ${CASE_LIB:-} ]] \
+    || die "libexec/gsp-case is missing"
+  (( crebuild )) && case_build "$cpr" \
+    "$(reviewed_head "$cpr" 2>/dev/null || true)"
+  if (( cprior )); then
+    gsp_case "$cpr" prior || die "no case file for #$cpr at $(case_path "$cpr")"
+  elif (( cjson )); then
+    gsp_case "$cpr" show --json
+  else
+    gsp_case "$cpr" show
+  fi
   ;;
 
 index)
@@ -3094,6 +3283,11 @@ build)
 
   say ""; say "--- steps 6: review -> fix, up to $max rounds ---"
   for i in $(seq 1 "$max"); do
+    # FR-010: the authoritative ceiling is the PR's cumulative round count,
+    # not this invocation's $i. Four loop drivers each defaulted their own
+    # local max=3 and each reset it to zero on re-entry, which is how the
+    # 2026-09-23..30 baseline reached 4, 5, 6 and 7 rounds on six PRs.
+    case_round_cap "$pr" || exit 4
     say ""; say "--- round $i/$max on #$pr ---"
     "$0" review "$pr" 2>&1 | tee -a "$LOG" || halt "the reviewer failed"
     ff=$(latest_findings "$pr") || halt "the reviewer produced no findings file"
@@ -3115,7 +3309,14 @@ build)
       say "log: $LOG"
       exit 0
     fi
-    (( i == max )) && { say ""; say "hit the $max-round cap without READY. Read $CACHE/pr$pr-round*.md."; break; }
+    # The per-INVOCATION budget. The per-PR ceiling is case_round_cap above;
+    # this one only stops THIS command from spending more than it was asked to.
+    if (( i == max )); then
+      say ""
+      say "this invocation's $max-round budget is spent without READY."
+      say "Read $CACHE/pr$pr-round*.md. The per-PR cap is separate."
+      break
+    fi
     fo="$CACHE/build-$slug-fix$i.log"
     before=$(head_of "$br")
     "$0" fix "$pr" "$ff" 2>&1 | tee "$fo" | tee -a "$LOG"
@@ -3505,13 +3706,16 @@ feature)
   # ---- steps 6: the review round ------------------------------------------
   say ""; say "--- step 6: review round (up to $max) ---"
   for i in $(seq 1 "$max"); do
+    case_round_cap "$ipr" || exit 4   # FR-010, per-PR, not per-invocation
     say ""; say "--- review $i/$max on #$ipr ---"
     "$0" review "$ipr" 2>&1 | tee -a "$LOG" || halt "the reviewer failed"
     ff=$(latest_findings "$ipr") || halt "the reviewer produced no findings file"
     stop_if_repeats "$ff" "$ipr" "$i" && break
     if is_decide "$ff"; then decide_packet "$ipr" "$ff"; break; fi
     if grep -qE '^[[:space:]]*`?READY' "$ff"; then say "reviewer returned READY on round $i"; break; fi
-    (( i == max )) && { say "hit the $max-round cap without READY"; break; }
+    # Per-invocation budget; the per-PR ceiling is case_round_cap above.
+    (( i == max )) \
+      && { say "this invocation's $max-round budget is spent"; break; }
     fix_out="$CACHE/feature-$slug-fix$i.log"
     "$0" fix "$ipr" "$ff" 2>&1 | tee "$fix_out" | tee -a "$LOG"
     if grep -q '^RETURN-TO-STEP-1:' "$fix_out"; then
@@ -3687,6 +3891,10 @@ clean)
     d="$REVIEWS/review-pr$1"
     if [[ -d $d ]]; then rm -rf "$d"; note "removed $d"; else note "no review clone for #$1"; fi
     rm -f "$CACHE"/pr"$1"-round* "$CACHE/review-pr$1.lock"
+    # FR-007: the case file and its escalation summary are round state too.
+    # Leaving either behind would hand the next round ids for findings whose
+    # evidence has just been deleted.
+    rm -f "$(case_path "$1")" "$CACHE/case/pr$1-escalation.md"
   else
     for d in "$REVIEWS"/review-pr*; do
       [[ -d $d ]] || continue
@@ -3975,6 +4183,11 @@ loop)
   fi
   for i in $(seq 1 "$max"); do
     echo "=================== gsp loop: iteration $i/$max ==================="
+    # FR-010: two separate `gsp loop <pr>` invocations each start $i at 1.
+    # The cap they both answer to is the PR's own cumulative round count,
+    # read from the case file, so the SECOND invocation refuses where the
+    # first left off instead of granting $max fresh rounds.
+    case_round_cap "$pr" || exit 4
     "$0" review "$pr"
     f=$(latest_findings "$pr")
     if grep -qE '^[[:space:]]*`?READY' "$f"; then
@@ -3995,7 +4208,9 @@ loop)
      rediscover the same findings, so this stops. Findings kept at $f."
     fi
   done
-  echo "gsp: hit the $max-round cap without a READY verdict. Read $CACHE/pr$pr-round*.md and decide."
+  echo "gsp: this invocation's $max-round budget is spent without a READY"
+  echo "     verdict. Read $CACHE/pr$pr-round*.md and decide. The per-PR cap"
+  echo "     (GSP_CASE_ROUND_CAP, default 5) is counted separately."
   ;;
 
 ""|-h|--help|help)
@@ -4038,6 +4253,10 @@ rather than fighting the shell over quotes.
                                 against GitHub, link records a roadmap section
   gsp coverage <pr> [round]     did the round comment account for every finding
                                 the reviewer raised? (local, free)
+  gsp case <pr> [--json]        what this PR's review loop has already decided,
+                                by stable finding id; --prior shows the block a
+                                round >= 2 reviewer gets, --rebuild refreshes
+                                it first (local, free)
   gsp review   <pr> [focus]     code reviewer -> findings (cloud, read-only)
   gsp fix      <pr> [file]      resolve, gate, push, comment (cloud)
   gsp impl     <spec> "<what>" <branch>   first push (cloud)
@@ -4207,6 +4426,15 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            reviewer's `reading`; recipe: the recipe's own default list
      GSP_READING_BUDGET=N      bytes of resolved clauses per round (default 6000)
      GSP_SPEC_INDEX=<path>     the index helper (default ~/.local/libexec/gsp-spec-index)
+     GSP_CASE_LIB=<path>       the case-file helper (default
+                           ~/.local/libexec/gsp-case)
+     GSP_CASE_ROUND_CAP=<n>    per-PR review-round ceiling, counted on the PR
+                           and not on the invocation (default 5; 0 = unlimited).
+                           Reaching it writes
+                           ~/.cache/gsp/case/pr<N>-escalation.md and exits 4
+     GSP_REVIEW_BEHIND_LIMIT=<n>  refuse to review a branch more than n commits
+                           behind its base, with a rebase hint (default 20;
+                           0 = no limit)
      GSP_DECISIONS="<ids>"     decision ids for the `Decisions:` line `gsp body` emits
      GSP_FIX_PROVIDER/_MODEL      fixer (default claude-sonnet-5[1m]); with no
                            GSP_IMPL_*/GSP_SPEC_WRITE_* set it still moves all

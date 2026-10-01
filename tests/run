@@ -24,6 +24,11 @@ source "$here/hardening"
 # the registry and `gsp usage` gates.
 source "$here/telemetry"
 
+# ENS-GSP-CONT-001 review-loop continuity cases, same placement and the
+# same reason: ahead of the corpus cases, so the case file, the round cap
+# and the fresh review base are never hidden behind an unrelated failure.
+source "$here/continuity"
+
 cat > "$tmp/specs/THING_SPECIFICATION.md" <<'EOF'
 # Thing Specification
 
