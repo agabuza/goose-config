@@ -1432,6 +1432,7 @@ case_build() {   # case_build <pr> [reviewed-sha]
 # comment fetch from round 2 on. Nothing when there is no case file yet, which
 # is exactly what makes round 1 behave as it always has.
 case_prior() {   # case_prior <pr>
+  local pr=$1
   gsp_case "$pr" prior 2>/dev/null || true
 }
 
@@ -2530,7 +2531,12 @@ review)
   # two-ref fetch; the destinations are this implementation's, because a
   # two-ref fetch makes FETCH_HEAD ambiguous and the checkout below must land
   # on the PR head, never on the base branch.
-  base_branch=${BASELINE_REF#*/}
+  # FR-014: this PR's own base, not whatever $BASELINE_REF defaults to -
+  # a stacked PR's base differs from the default, and naming the wrong
+  # branch here sends the author rebase advice they cannot act on.
+  base_branch=$(gh pr view "$pr" --repo "$REPO" --json baseRefName \
+                  -q .baseRefName 2>/dev/null)
+  [[ -n $base_branch ]] || base_branch=${BASELINE_REF#*/}
   note "syncing $REVIEW to pull/$pr/head and origin/$base_branch"
   if ! git -C "$REVIEW" fetch --quiet --force origin \
          "+refs/heads/$base_branch:refs/remotes/origin/$base_branch" \

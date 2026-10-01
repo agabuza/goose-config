@@ -44,7 +44,8 @@ if [[ $1 == pr && $2 == view ]]; then
   want=""; jq=0
   for a in "$@"; do
     case "$a" in
-      comments|reviews|headRefName|headRefOid|body|files|state) want=$a ;;
+      comments|reviews|headRefName|headRefOid|body|files|state|baseRefName)
+        want=$a ;;
       -q|--jq) jq=1 ;;
     esac
   done
@@ -58,6 +59,7 @@ if [[ $1 == pr && $2 == view ]]; then
     body)        printf '%s\n' "${GH_BODY:-fixture body}"; exit 0 ;;
     files)       printf '%s\n' "${GH_FILES:-}"; exit 0 ;;
     state)       echo OPEN; exit 0 ;;
+    baseRefName) printf '%s\n' "${GH_BASE_REF:-dev}"; exit 0 ;;
   esac
   echo '{}'; exit 0
 fi

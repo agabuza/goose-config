@@ -78,7 +78,7 @@ RE_HEADING = re.compile(r"^#{2,3}\s")
 RE_ROUND_MARK = re.compile(r"<!--\s*gsp:reviewed round=(\d+) head=([0-9a-f]+)")
 # The fixer's round comment (recipes/pr-fix.yaml:159-169) and its heading.
 RE_DISPOSITION = re.compile(
-    r"^\s*`?F(\d+)`?\s*[-–—]\s*"
+    r"^\s*[-*]?\s*\*{0,2}`?F(\d+)`?\*{0,2}\s*[-–—]\s*"
     r"(taken|refused|accepted|owner)\b", re.I)
 RE_ROUND_COMMENT = re.compile(r"^##\s*Round\s+(\d+)\s+addressed", re.I)
 # The round >= 2 reviewer's account of the ids FR-008 handed it
@@ -300,8 +300,9 @@ def ingest_findings(state: dict, rnd: int, items: list[dict]) -> dict[int, str]:
         if tid is None:
             fid = mint("F", state["pr"], rnd, path_of(cand["where"]),
                        cand["title"], set(state["findings"]))
+            status = state.get("_prior_status", {}).get(fid, "open")
             state["findings"][fid] = {
-                "id": fid, "severity": cand["severity"], "status": "open",
+                "id": fid, "severity": cand["severity"], "status": status,
                 "first_round": rnd, "last_seen": rnd,
                 "new_scope": rnd > 2, "clause": cand["rule"],
                 "where": cand["where"], "what": cand["what"],
@@ -369,12 +370,13 @@ def apply_prior(state: dict, rnd: int, prior: dict[str, str]) -> None:
             f["last_seen"] = max(f["last_seen"], rnd)
             if word == "reopened":
                 f["status"] = "open"
-            elif f["status"] == "refused":
+            elif f["status"] in ("refused", "fixed"):
+                # The reviewer confirmed the refusal or the fix held -
+                # both are now terminal, so FR-008 stops handing this id
+                # to later rounds. An `open` one has no fixer disposition
+                # on record yet, and FR-004 names no transition out of
+                # `open` for the reviewer alone, so it is left as is.
                 f["status"] = "wontfix"
-            # A `fixed` one stays fixed - the reviewer confirmed the fix
-            # held. An `open` one has no fixer disposition on record yet,
-            # and FR-004 names no transition out of `open` for the
-            # reviewer alone, so it is left exactly as it was.
             continue
         d = state["decisions"].get(ident)
         if d is not None:
@@ -402,7 +404,14 @@ def apply_dispositions(state: dict, numbers: dict[int, str],
 def build(cache: str, pr: int, repo: str, sha: str) -> dict:
     rounds = round_files(cache, pr)
     disp = dispositions(repo, pr)
-    state = {"pr": pr, "findings": {}, "decisions": {}}
+    # FR-004: a `gh` that fails costs the disposition step and nothing
+    # else. Seed each id's status from the case file already on record
+    # so a round that mints no disposition for it (because `disp` came
+    # back empty) keeps that status instead of defaulting to `open`.
+    prior_status = {f["id"]: f["status"]
+                     for f in (load(cache, pr) or {}).get("findings") or []}
+    state = {"pr": pr, "findings": {}, "decisions": {},
+             "_prior_status": prior_status}
     for rnd, path in rounds:
         items = parse_round(path)
         owners = [i for i in items if i["severity"] == "OWNER"]
@@ -534,7 +543,7 @@ def cmd_prior(args) -> int:
         return 1
     fs, ds = unsettled(data)
     if not fs and not ds:
-        print("none - the case file tracks no unsettled item")
+        print("none")
         return 0
     for f in fs:
         print("%s %s %s clause=%s where=%s new_scope=%s"
