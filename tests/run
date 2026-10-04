@@ -19,6 +19,11 @@ pass=0; ok() { pass=$((pass+1)); }
 # must not be hidden behind an unrelated one.
 source "$here/hardening"
 
+# ENS-GSP-TELE-001 telemetry cases, sourced here for the same reason:
+# ahead of the corpus cases, so an unrelated red case above cannot hide
+# the registry and `gsp usage` gates.
+source "$here/telemetry"
+
 cat > "$tmp/specs/THING_SPECIFICATION.md" <<'EOF'
 # Thing Specification
 

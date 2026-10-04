@@ -2351,79 +2351,40 @@ incidents)
 worktree) [[ $# -ge 1 ]] || die "usage: gsp worktree <pr>"; worktree_for_pr "$1" ;;
 rounds)   [[ $# -ge 1 ]] || die "usage: gsp rounds <pr>";   rounds_done "$1" ;;
 
-# The Goose desktop cockpit groups spend by PROVIDER, so the whole Codex ladder
-# (sol/terra/luna) collapses into one "chatgpt_codex" row and the tiering looks
-# like it never happens. usage_ledger has the real per-call model, so read that.
+# ENS-GSP-TELE-001 §4.2: the report itself lives in libexec/gsp-usage.
+# Tier and cost classification is registry work over a joined ledger (house
+# rule 2), and it was an embedded heredoc carrying a six-entry hardcoded tier
+# dict and a `"qwen" in model` guess until issue #27 made the cost of that
+# plain. This end is argument parsing and one exec.
 usage)
-  days=${1:-7}
-  [[ $days =~ ^[0-9]+$ ]] || die "usage: gsp usage [days]  (got: $days)"
+  days=7; usage_json=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --json) usage_json=1 ;;
+      *) [[ $1 =~ ^[0-9]+$ ]] \
+           || die "usage: gsp usage [days] [--json]  (got: $1)"
+         days=$1 ;;
+    esac
+    shift
+  done
   DB="${GOOSE_SESSIONS_DB:-$HOME/.local/share/goose/sessions/sessions.db}"
   [[ -r $DB ]] || die "no sessions database at $DB"
-  GSP_USAGE_DB="$DB" GSP_USAGE_DAYS="$days" python3 - <<'PYEOF'
-import os, sqlite3, json, collections
-
-db, days = os.environ["GSP_USAGE_DB"], int(os.environ["GSP_USAGE_DAYS"])
-c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-cut = f"-{days} day"
-
-TIER = {"gpt-5.6-sol": "FRONTIER", "claude-opus-5[1m]": "FRONTIER",
-        "gpt-5.6-terra": "STANDARD", "claude-sonnet-5[1m]": "STANDARD",
-        "claude-sonnet-5": "STANDARD", "gpt-5.6-luna": "ECONOMY"}
-def tier(m): return TIER.get(m, "LOCAL" if m and ("granite" in m or "qwen" in m or "ornith" in m) else "?")
-
-rows = list(c.execute("""
-  select model, count(*), sum(input_tokens), sum(output_tokens), sum(cost)
-  from usage_ledger where created_timestamp > strftime('%s','now',?)
-  group by model order by sum(coalesce(cost,0)) desc, count(*) desc""", (cut,)))
-if not rows:
-    print(f"no model calls recorded in the last {days} day(s)"); raise SystemExit
-
-calls_all = sum(r[1] for r in rows) or 1
-cost_all  = sum(r[4] or 0 for r in rows) or 0.0
-print(f"== model usage, last {days} day(s) ==")
-print(f"{'tier':<9}{'model':<22}{'calls':>7}{'%calls':>8}{'in':>12}{'out':>9}{'cost':>9}{'%cost':>7}")
-for m, n, i, o, cost in rows:
-    cost_text = f"{cost:>9.2f}" if cost is not None else "  unknown"
-    pc = f"{100*cost/cost_all:>6.0f}%" if cost_all and cost is not None else "     -"
-    print(f"{tier(m):<9}{(m or '?'):<22}{n:>7}{100*n/calls_all:>7.0f}%{(i or 0):>12,}{(o or 0):>9,}{cost_text}{pc}")
-print(f"{'':<31}{calls_all:>7}{'':>8}{'':>12}{'':>9}{cost_all:>9.2f}")
-
-# Spend concentrated in the top tier is the thing worth seeing at a glance.
-front = sum(r[4] or 0 for r in rows if tier(r[0]) == "FRONTIER")
-if cost_all:
-    print(f"\nfrontier tier: {100*front/cost_all:.0f}% of spend, "
-          f"{100*sum(r[1] for r in rows if tier(r[0])=='FRONTIER')/calls_all:.0f}% of calls")
-
-# Delegation health: the local tier only earns its keep if the cloud tiers
-# actually hand it work, so count delegate against the grunt work it replaces.
-sess = {sid: (nm or "?") for sid, nm in c.execute("select id,name from sessions")}
-tools, by_role = collections.Counter(), collections.Counter()
-for sid, cj in c.execute(
-        "select session_id,content_json from messages where created_timestamp > strftime('%s','now',?)", (cut,)):
-    try: items = json.loads(cj)
-    except Exception: continue
-    if isinstance(items, dict): items = [items]
-    for it in items:
-        if not isinstance(it, dict): continue
-        if "toolRequest" in it or it.get("type") == "toolRequest":
-            tr = it.get("toolRequest", it)
-            try: name = tr["toolCall"]["value"]["name"]
-            except Exception: continue
-            tools[name] += 1
-            if name in ("shell", "Terminal", "delegate"):
-                by_role[(sess.get(sid, "?")[:26], name)] += 1
-
-grunt = tools["shell"] + tools["Terminal"]
-dele  = tools["delegate"]
-print(f"\n== delegation health ==")
-print(f"shell+Terminal on paid models: {grunt}      delegate: {dele}"
-      + (f"      ratio 1:{grunt//dele}" if dele else "      ratio 1:INF"))
-roles = sorted({r for r, _ in by_role})
-if roles:
-    print(f"{'role':<28}{'shell':>7}{'term':>7}{'deleg':>7}")
-    for r in roles:
-        print(f"{r:<28}{by_role[(r,'shell')]:>7}{by_role[(r,'Terminal')]:>7}{by_role[(r,'delegate')]:>7}")
-PYEOF
+  usage_py=${GSP_USAGE_LIB:-}
+  [[ -n $usage_py ]] || for _u in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-usage" \
+                                 "$HOME/.local/libexec/gsp-usage"; do
+    [[ -r $_u ]] && { usage_py=$_u; break; }
+  done
+  [[ -n $usage_py && -r $usage_py ]] || die "libexec/gsp-usage is missing"
+  registry=${GSP_MODELS_REGISTRY:-}
+  [[ -n $registry ]] || for _m in \
+        "${GSP_LIBEXEC_DIR:-/nonexistent}/models.json" \
+        "$HOME/.local/libexec/models.json"; do
+    [[ -r $_m ]] && { registry=$_m; break; }
+  done
+  [[ -n $registry && -r $registry ]] || die "libexec/models.json is missing"
+  usage_args=(--db "$DB" --days "$days" --registry "$registry")
+  (( usage_json )) && usage_args+=(--json)
+  python3 "$usage_py" "${usage_args[@]}"
   ;;
 
 review)
@@ -4140,7 +4101,8 @@ rather than fighting the shell over quotes.
                             to a cloud tier for remediation proposals
   gsp fallbacks [n]         what the ladder did: rung, result, per-rung tally
   gsp wait <provider> [model] [min]   block until a spent window reopens
-  gsp usage [days]          real per-MODEL spend and delegation health
+  gsp usage [days] [--json] real per-MODEL spend, cost coverage,
+                            per-role turns and delegation health
                             (the desktop cockpit groups by provider and
                              hides the sol/terra/luna split)
   gsp gates <dir> <label>   gates via the Linux-copy workaround

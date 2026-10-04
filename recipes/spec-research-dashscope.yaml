@@ -1,11 +1,11 @@
-version: "1.0.0"
+version: "1.0.1"
 title: "Spec Research — DashScope (Web + Design)"
 description: >-
   Web research and design-parsing agent for gsp define. Browses reference
   websites, parses provided links (Figma, Box, reference pages), and translates
   visual/functional patterns into executable specification text. Defaults to
-  deepseek-v4-flash for reasoning-heavy research; override with
-  GOOSE_MODEL=kimi-k2.7-code for code-structure-aware translation.
+  deepseek-v4.1-flash for reasoning-heavy research; override with
+  GOOSE_MODEL=qwen3.8-flash for code-structure-aware translation.
   Economy-tier — run freely during spec drafting without burning Claude/Codex budget.
 
 parameters:
@@ -72,7 +72,7 @@ instructions: |
 
   TWO MODES OF OPERATION:
 
-  1. WEB RESEARCH (deepseek-v4-flash preferred):
+  1. WEB RESEARCH (deepseek-v4.1-flash preferred):
      - Browse comparable websites to find UX patterns, visual treatments,
        interaction models, and functional flows relevant to the topic.
      - Take screenshots of key patterns for evidence.
@@ -80,7 +80,7 @@ instructions: |
        ENSANS could adopt or adapt, and what to avoid.
      - Do NOT copy designs verbatim. Identify patterns and principles.
 
-  2. DESIGN PARSING (kimi-k2.7-code preferred):
+  2. DESIGN PARSING (qwen3.8-flash preferred):
      - Parse provided URLs (Figma, Box, reference pages) to extract structure,
        layout, component hierarchy, and interactive behaviour.
      - Translate visual/functional observations into code-structure descriptions:
@@ -165,6 +165,6 @@ activities:
 
 settings:
   goose_provider: dashscope
-  goose_model: deepseek-v4-flash
+  goose_model: deepseek-v4.1-flash
   temperature: 0.2
   max_turns: 80
