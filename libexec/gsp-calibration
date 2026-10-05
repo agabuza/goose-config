@@ -115,23 +115,32 @@ RANGE_SQL = """
 # `review)` holds a per-PR flock over this exact directory for the whole
 # round, but a delegating round writes a SECOND, later row at the same
 # `working_dir`: the subagent's session (`GOOSE_SUBAGENT_MAX_TURNS=4` at
-# `bin/gsp:2728`). The flock makes the match exclusive to this round, not
+# `bin/gsp:2730`). The flock makes the match exclusive to this round, not
 # to this round's OWN session - so recency alone picks the subagent's
-# row over the reviewer's. The reviewer always accumulates more turns
-# than a 4-turn-capped delegate, so ordering by turn count first (ties
-# broken by recency, then id) picks the reviewer's row regardless of
-# which of the round's sessions happened to write last.
-# `created_at` is stored as a UTC 'YYYY-MM-DD HH:MM:SS' string, which is
-# what `strftime('%s', ...)` reads; it tracks the first ledger row of
-# the same session to within ten seconds on this host.
+# row over the reviewer's. A reviewer round above 4 turns outruns a
+# 4-turn-capped delegate, so ordering by turn count first picks the
+# reviewer's row regardless of which of the round's sessions happened
+# to write last. Below that bound - a reviewer round that itself ran
+# ≤4 turns - the count ties, and the second ordering key breaks it by
+# `min(u.id)`: `usage_ledger.id` is one global autoincrement column, so
+# the session whose FIRST turn was logged earlier - the reviewer, which
+# opens and logs before it ever delegates - has the smaller minimum
+# regardless of which session's LAST row landed later. `s.id` cannot do
+# this job: it is `20261005_9`-shaped, text-sorted, and a delegate born
+# on the same day after turn 9 (`20261005_10`) would sort BEFORE the
+# reviewer it followed. `created_at` is kept only to anchor `--since`
+# (the attribution floor); it stays out of the ordering so a tie never
+# falls back to recency, which would hand it to the delegate. It is
+# stored as a UTC 'YYYY-MM-DD HH:MM:SS' string, which is what
+# `strftime('%s', ...)` reads; it tracks the first ledger row of the
+# same session to within ten seconds on this host.
 LAST_SESSION_SQL = """
   select s.id, count(u.id)
   from sessions s left join usage_ledger u on u.session_id = s.id
   where s.working_dir = ?
     and cast(strftime('%s', s.created_at) as integer) >= ?
   group by s.id
-  order by count(u.id) desc,
-           cast(strftime('%s', s.created_at) as integer) desc, s.id desc
+  order by count(u.id) desc, min(u.id) asc
   limit 1
 """
 
@@ -179,7 +188,8 @@ def sessions_between(conn, start, end) -> dict:
 def last_session(conn, working_dir: str, since) -> tuple:
     """FR-008: (session_id, turns) for the round's own session at
     `working_dir` created at or after `since` - the session with the
-    most turns, recency breaking ties - else None."""
+    most turns, ties broken toward the earlier-logged session - else
+    None."""
     row = conn.execute(LAST_SESSION_SQL,
                        (working_dir, int(since))).fetchone()
     if row is None:

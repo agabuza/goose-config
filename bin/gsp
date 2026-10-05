@@ -722,9 +722,11 @@ cap_history_write() {   # <recipe> <title> <cap> <source> <since>
 
 # FR-008. How many turns the review round that just finished actually
 # took. `review)` holds a per-PR flock over $REVIEW for the whole round,
-# so the newest session at that directory created at or after the round's
-# own start is that round's session. Nothing matched, or no database at
-# all, prints nothing - which the caller reads as "unknown", never as 0.
+# so the highest-turn session at that directory created at or after the
+# round's own start (ties broken toward the earlier-logged session) is
+# that round's session - matching the ordering `--last-session-turns`
+# actually runs. Nothing matched, or no database at all, prints nothing
+# - which the caller reads as "unknown", never as 0.
 review_round_turns() {   # review_round_turns <working-dir> <since>
   local n
   n=$(calibration --last-session-turns --working-dir "$1" --since "$2" \

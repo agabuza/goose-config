@@ -503,7 +503,7 @@ got=$(python3 "$CAL" --last-session-turns --db "$C/fr008.db" \
 [[ $got == unknown ]] || fail "FR-008 unmatched returned '$got'"; ok
 # F1 (round 1): a delegating round writes a SECOND, NEWER, SMALLER
 # session at the same working_dir - the subagent, `GOOSE_SUBAGENT_
-# MAX_TURNS=4` at bin/gsp:2728, run after the reviewer's own session.
+# MAX_TURNS=4` at bin/gsp:2730, run after the reviewer's own session.
 # Recency alone would pick the 4-turn delegate; this must pick the
 # 33-turn reviewer regardless.
 cat > "$C/spec-fr008-delegate.json" <<EOF
@@ -526,6 +526,32 @@ got=$(python3 "$CAL" --last-session --db "$C/fr008-delegate.db" \
   || fail "FR-008 delegate-round session-id lookup exited non-zero"
 [[ $got == $'reviewer\t33' ]] \
   || fail "F1 delegate round resolved to the wrong session: '$got'"
+ok
+# F2 (round 2 review): a reviewer round that itself ran AT OR UNDER the
+# delegate's 4-turn ceiling ties on turn count, so recency can no longer
+# break the tie - it would hand it to the delegate, which is always
+# younger. The tie-break is `min(u.id)` (usage_ledger's own autoincrement,
+# global across sessions): the reviewer logs its first turn before it
+# ever delegates, so its minimum ledger id is the smaller one regardless
+# of session id or created_at. This fixture gives the delegate the
+# LATER created_at (age 86) and would also give it the lexically SMALLER
+# session id (F2's other failure mode: text-sorting `s.id` breaks once a
+# day's session counter passes a digit boundary, e.g. "_10" < "_9") -
+# either of which would wrongly win a `s.id`- or recency-keyed tie-break.
+cat > "$C/spec-fr008-tie.json" <<EOF
+{"sessions": [
+  {"id": "20261005_9",  "working_dir": "$C/rd3", "title": "PR Reviewer",
+   "turns": 4, "age": 100},
+  {"id": "20261005_10", "working_dir": "$C/rd3", "title": "PR Reviewer",
+   "turns": 4, "age": 86}
+]}
+EOF
+mkdb "$C/fr008-tie.db" "$C/spec-fr008-tie.json"
+got=$(python3 "$CAL" --last-session --db "$C/fr008-tie.db" \
+        --working-dir "$C/rd3" --since $((now - 3600))) \
+  || fail "FR-008 tied-turns lookup exited non-zero"
+[[ $got == $'20261005_9\t4' ]] \
+  || fail "F2 a turn-count tie resolved to the wrong session: '$got'"
 ok
 # an unreadable database leaves the caller NOT capped, not halted
 cat > "$C/s-fr008.sh" <<EOF
