@@ -22,6 +22,7 @@ orchestrator's own code.
 | ENS-GSP-HARD-001 | Proposed — blocked by FR-027 | 1.0.1 |
 | ENS-GSP-TELE-001 | Proposed — OD-GSP-TELE-001-001 accepted | 1.0.4 |
 | ENS-GSP-CALIB-001 | Proposed — OD-GSP-CALIB-001-001 open | 1.0.1 |
+| ENS-GSP-INSTALL-001 | Proposed — no OD required | 1.0.0 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
 `ENS-GSP-TELE-001`: `specs/GSP_TELEMETRY_MODEL_REGISTRY_SPECIFICATION.md` —
@@ -31,6 +32,10 @@ a `libexec/models.json` model registry and a decision-grade `gsp usage`
 per-role `--max-turns` caps that track each role's own recent traffic
 instead of ENS-GSP-HARD-001's fixed floors alone, and a capped review
 round that marks itself PARTIAL instead of claiming READY.
+`ENS-GSP-INSTALL-001`: `specs/GSP_INSTALL_DRIFT_SPECIFICATION.md` — a
+provenance stamp and drift banner so a merged goose-config PR that
+nobody has installed is visible at `gsp` command start, plus an
+`install` that actually copies every helper `gsp` needs.
 
 ## 3. House rules
 
@@ -66,6 +71,7 @@ The constitution `gsp` passes to every role working in this repository:
 | ENS-GSP-HARD-001 | Proposed — FR-027 blocked | 1.0.1 | Phase 0 hardening. |
 | ENS-GSP-TELE-001 | Proposed — OD accepted | 1.0.4 | Registry, `usage`. |
 | ENS-GSP-CALIB-001 | Proposed — OD open | 1.0.1 | Calibrated turn caps. |
+| ENS-GSP-INSTALL-001 | Proposed — no OD | 1.0.0 | Install drift (#65). |
 
 | Decision | Status | Scope | Notes |
 |---|---|---|---|
