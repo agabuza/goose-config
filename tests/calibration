@@ -67,9 +67,13 @@ printf 'version: 1.0.0\ntitle:   "Quoted Title"   \n' \
 # ---- fixture databases ------------------------------------------------
 # The columns this unit reads: sessions.working_dir (§0.3's exclusion and
 # FR-008's attribution), sessions.created_at (FR-008's `--since`),
-# sessions.recipe_json (role_of) and one usage_ledger row per turn.
+# sessions.recipe_json (role_of), sessions.parent_session_id (FR-008's
+# root-vs-delegate selection) and one usage_ledger row per turn.
 # A negative `age` seeds a session in the FUTURE, which is how a case
-# gives FR-008 something to attribute at run time.
+# gives FR-008 something to attribute at run time. A session's `parent`
+# key names another session's `id` in this same spec and is written
+# straight to `parent_session_id`, exactly as a delegate's row carries
+# its reviewer's session id in the real database.
 cat > "$C/py/mkdb.py" <<'PYEOF'
 import json, sqlite3, sys, time
 out, spec_path = sys.argv[1], sys.argv[2]
@@ -79,7 +83,7 @@ c = sqlite3.connect(out)
 c.executescript("""
 create table sessions (id text primary key, name text not null default '',
   working_dir text not null, created_at timestamp, recipe_json text,
-  provider_name text);
+  provider_name text, parent_session_id text);
 create table usage_ledger (id integer primary key autoincrement,
   session_id text not null, created_timestamp integer not null, model text,
   input_tokens integer, output_tokens integer, total_tokens integer,
@@ -97,9 +101,11 @@ for s in spec["sessions"]:
         ts = now - int(s.get("age", 3600))
         c.execute(
             "insert into sessions (id,name,working_dir,created_at,"
-            "recipe_json) values (?,?,?,datetime(?,'unixepoch'),?)",
+            "recipe_json,parent_session_id) values "
+            "(?,?,?,datetime(?,'unixepoch'),?,?)",
             (sid, sid, s["working_dir"], ts,
-             json.dumps({"title": s["title"]}) if s.get("title") else None))
+             json.dumps({"title": s["title"]}) if s.get("title") else None,
+             s.get("parent")))
         turns = s["turns"][i] if isinstance(s["turns"], list) else s["turns"]
         for _ in range(int(turns)):
             c.execute(
@@ -508,15 +514,16 @@ got=$(python3 "$CAL" --last-session-turns --db "$C/fr008.db" \
 [[ $got == unknown ]] || fail "FR-008 unmatched returned '$got'"; ok
 # F1 (round 1): a delegating round writes a SECOND, NEWER, SMALLER
 # session at the same working_dir - the subagent, `GOOSE_SUBAGENT_
-# MAX_TURNS=4` at bin/gsp:2730, run after the reviewer's own session.
-# Recency alone would pick the 4-turn delegate; this must pick the
-# 33-turn reviewer regardless.
+# MAX_TURNS=4` at bin/gsp:2730, run after the reviewer's own session,
+# recording the reviewer's id as its own `parent_session_id`. Recency
+# alone would pick the 4-turn delegate; this must pick the 33-turn
+# reviewer regardless.
 cat > "$C/spec-fr008-delegate.json" <<EOF
 {"sessions": [
   {"id": "reviewer", "working_dir": "$C/rd2", "title": "PR Reviewer",
    "turns": 33, "age": 300},
   {"id": "subagent", "working_dir": "$C/rd2", "title": "PR Reviewer",
-   "turns": 4, "age": 286}
+   "turns": 4, "age": 286, "parent": "reviewer"}
 ]}
 EOF
 mkdb "$C/fr008-delegate.db" "$C/spec-fr008-delegate.json"
@@ -535,20 +542,20 @@ ok
 # F2 (round 2 review): a reviewer round that itself ran AT OR UNDER the
 # delegate's 4-turn ceiling ties on turn count, so recency can no longer
 # break the tie - it would hand it to the delegate, which is always
-# younger. The tie-break is `min(u.id)` (usage_ledger's own autoincrement,
-# global across sessions): the reviewer logs its first turn before it
-# ever delegates, so its minimum ledger id is the smaller one regardless
-# of session id or created_at. This fixture gives the delegate the
-# LATER created_at (age 86) and would also give it the lexically SMALLER
-# session id (F2's other failure mode: text-sorting `s.id` breaks once a
-# day's session counter passes a digit boundary, e.g. "_10" < "_9") -
-# either of which would wrongly win a `s.id`- or recency-keyed tie-break.
+# younger. Selection is now by `parent_session_id is null`, so the
+# delegate (marked with "parent" below) is excluded outright - turn
+# count never enters it. This fixture also gives the delegate the LATER
+# created_at (age 86) and the lexically SMALLER session id (F2's other
+# failure mode: text-sorting `s.id` breaks once a day's session counter
+# passes a digit boundary, e.g. "_10" < "_9") - either of which would
+# wrongly win a `s.id`- or recency-keyed tie-break, were one still in
+# play.
 cat > "$C/spec-fr008-tie.json" <<EOF
 {"sessions": [
   {"id": "20261005_9",  "working_dir": "$C/rd3", "title": "PR Reviewer",
    "turns": 4, "age": 100},
   {"id": "20261005_10", "working_dir": "$C/rd3", "title": "PR Reviewer",
-   "turns": 4, "age": 86}
+   "turns": 4, "age": 86, "parent": "20261005_9"}
 ]}
 EOF
 mkdb "$C/fr008-tie.db" "$C/spec-fr008-tie.json"
@@ -570,7 +577,7 @@ cat > "$C/spec-fr008-under.json" <<EOF
   {"id": "reviewer-u", "working_dir": "$C/rd4", "title": "PR Reviewer",
    "turns": 3, "age": 300},
   {"id": "subagent-u", "working_dir": "$C/rd4", "title": "PR Reviewer",
-   "turns": 4, "age": 286}
+   "turns": 4, "age": 286, "parent": "reviewer-u"}
 ]}
 EOF
 mkdb "$C/fr008-under.db" "$C/spec-fr008-under.json"
@@ -579,6 +586,30 @@ got=$(python3 "$CAL" --last-session --db "$C/fr008-under.db" \
   || fail "FR-008 under-cap delegate-round lookup exited non-zero"
 [[ $got == $'reviewer-u\t3' ]] \
   || fail "F1 (round 3) a 3-turn reviewer lost to its 4-turn delegate: '$got'"
+ok
+
+# F1 (round 4 owner): a zero-turn delegate. A `left join` session with
+# NO `usage_ledger` rows at all has `min(u.id)` of SQL `NULL`, and
+# SQLite sorts `NULL` first in `order by ... asc` - so a plain `min(u.id)`
+# ordering (round 3's fix) picks the zero-turn delegate ahead of a
+# 25-turn reviewer at cap 25, and no `PARTIAL` verdict is ever
+# published for a capped round. Filtering on `parent_session_id is
+# null` excludes the delegate before any ordering runs, regardless of
+# how few turns it logged.
+cat > "$C/spec-fr008-zerodelegate.json" <<EOF
+{"sessions": [
+  {"id": "reviewer-z", "working_dir": "$C/rd5", "title": "PR Reviewer",
+   "turns": 25, "age": 300},
+  {"id": "subagent-z", "working_dir": "$C/rd5", "title": "PR Reviewer",
+   "turns": 0, "age": 286, "parent": "reviewer-z"}
+]}
+EOF
+mkdb "$C/fr008-zerodelegate.db" "$C/spec-fr008-zerodelegate.json"
+got=$(python3 "$CAL" --last-session --db "$C/fr008-zerodelegate.db" \
+        --working-dir "$C/rd5" --since $((now - 3600))) \
+  || fail "FR-008 zero-turn-delegate lookup exited non-zero"
+[[ $got == $'reviewer-z\t25' ]] \
+  || fail "F1 (round 4) a zero-turn delegate shadowed its reviewer: '$got'"
 ok
 # an unreadable database leaves the caller NOT capped, not halted
 cat > "$C/s-fr008.sh" <<EOF

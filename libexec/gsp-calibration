@@ -116,33 +116,37 @@ RANGE_SQL = """
 # round, but a delegating round writes a SECOND, later row at the same
 # `working_dir`: the subagent's session (`GOOSE_SUBAGENT_MAX_TURNS=4` at
 # `bin/gsp:2730`). The flock makes the match exclusive to this round, not
-# to this round's OWN session - so recency alone picks the subagent's
-# row over the reviewer's, and turn count is no better a selector: a
-# reviewer round at or under the delegate's 4-turn ceiling (round-3 F1)
-# loses to its own delegate on turn count exactly the way it would on
-# recency, and a reviewer need not run long to be entitled to its cap
-# history record.
+# to this round's OWN session - so neither recency nor turn count can be
+# the selector: a reviewer round at or under the delegate's 4-turn
+# ceiling (round-3 F1) loses to its own delegate on turn count exactly
+# the way it would on recency, and a reviewer that delegates to a
+# session which never logs a single turn (round-4 F1) has no turn count
+# for an ordering key to even compare.
 #
 # The reviewer is always the PARENT of its delegate: it runs, decides to
-# delegate, and only THEN spawns the subagent session - so the
-# reviewer's session logs its first turn before the delegate's session
-# is even created. `usage_ledger.id` is one global autoincrement column
-# across every session, so `min(u.id)` per session is smallest for
-# whichever session logged first - the reviewer - regardless of how many
-# turns either session goes on to take. Ordering by `min(u.id)` alone,
-# with no turn-count key ahead of it, is what makes the selection
-# independent of turn count. `s.id` cannot do this job: it is
-# `20261005_9`-shaped, text-sorted, and a delegate born on the same day
-# after turn 9 (`20261005_10`) would sort BEFORE the reviewer it
-# followed. `created_at` is kept only to anchor `--since` (the
-# attribution floor); it stays out of the ordering because two sessions
-# opened within the same wall-clock second would tie on it with no
-# second key, while `usage_ledger.id` never ties between sessions.
+# delegate, and only THEN spawns the subagent session, which records
+# that lineage in its own `parent_session_id` column. Filtering on
+# `s.parent_session_id is null` selects the round's root session
+# directly - the delegate is excluded by construction, not out-ranked by
+# some proxy for "ran first" or "took fewer turns" that a zero-turn
+# delegate (`min(u.id)` is `NULL` for a session with no `usage_ledger`
+# rows at all, and SQLite sorts `NULL` first in `asc` order) or a
+# same-cap delegate could still win. `min(u.id)` remains only as the
+# tie-break between two root sessions in the same window (e.g. the
+# widened `--since` case below, with no delegate involved at all);
+# `s.id` cannot do that job: it is `20261005_9`-shaped, text-sorted, and
+# a session born on the same day after turn 9 (`20261005_10`) would sort
+# BEFORE the one that preceded it. `created_at` is kept only to anchor
+# `--since` (the attribution floor); it stays out of the ordering
+# because two sessions opened within the same wall-clock second would
+# tie on it with no second key, while `usage_ledger.id` never ties
+# between sessions.
 LAST_SESSION_SQL = """
   select s.id, count(u.id)
   from sessions s left join usage_ledger u on u.session_id = s.id
   where s.working_dir = ?
     and cast(strftime('%s', s.created_at) as integer) >= ?
+    and s.parent_session_id is null
   group by s.id
   order by min(u.id) asc
   limit 1
@@ -191,10 +195,9 @@ def sessions_between(conn, start, end) -> dict:
 
 def last_session(conn, working_dir: str, since) -> tuple:
     """FR-008: (session_id, turns) for the round's own session at
-    `working_dir` created at or after `since` - the EARLIEST session by
-    first logged turn (the reviewer, which always opens and logs before
-    it ever delegates), independent of how many turns either session
-    goes on to take - else None."""
+    `working_dir` created at or after `since` - the ROOT session (
+    `parent_session_id is null`), never a delegate, independent of how
+    many turns either session goes on to take - else None."""
     row = conn.execute(LAST_SESSION_SQL,
                        (working_dir, int(since))).fetchone()
     if row is None:
