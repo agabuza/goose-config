@@ -7,7 +7,7 @@ MAY begin once this specification reaches Ready, per the owner's standing
 backlog. This unit opens no owner decision (§0.6) — the single thing that
 still blocks MERGE of the implementing PR is the universal one, specs/
 README.md house rule 5 (nothing merges without the owner).
-**Version:** 1.0.2
+**Version:** 1.0.3
 
 ## 0. Scope notes and open questions
 
@@ -17,15 +17,15 @@ is a deliberate specification choice, without hunting through §2/§4 prose.
 **0.1 "The last READY head" already has a name and a file: it is issue
 #67's own instruction to reuse it.** `ready_ack_write`/`ready_ack_sha`/
 `ready_ack_current` (`bin/gsp:201-220`, ENS-GSP-HARD-001 FR-014/FR-015/
-FR-017, merged) already record exactly this: `loop` and `specloop` call
+FR-017, merged) already record exactly this: `specloop` and `loop` call
 `ready_ack_write "$pr" READY "$(head_of ...)"` the moment a round returns
-`READY` (`bin/gsp:4126`, `4215`), and both loops already check
-`ready_ack_current` before spending anything (`bin/gsp:4046`, `4201`).
+`READY` (`bin/gsp:4348`, `4442`), and both loops already check
+`ready_ack_current` before spending anything (`bin/gsp:4268`, `4423`).
 This unit adds **no new checkpoint file** — it reads the one checkpoint
 #52 already writes, from the one place both loops already read it: the
-`review)` command itself (`bin/gsp:2595` onward), which `gsp review`,
-`gsp loop` (via `"$0" review "$pr"`, `bin/gsp:4211`) and — because
-`specreview)` (`bin/gsp:3837-3844`) is `exec "$0" review "$@"` with
+`review)` command itself (`bin/gsp:2692` onward), which `gsp review`,
+`gsp loop` (via `"$0" review "$pr"`, `bin/gsp:4438`) and — because
+`specreview)` (`bin/gsp:4055-4063`) is `exec "$0" review "$@"` with
 `GSP_REVIEW_RECIPE=spec-review` — `gsp specreview`/`gsp specloop` all run
 through without exception.
 
@@ -43,7 +43,7 @@ running (§4.2) rather than hard-coded to either.
 **0.3 "The diff since that head" and "the previously reviewed set" are
 defined against the READY head, not the immediately preceding round.**
 `review)` already computes `prev_sha=$(reviewed_head "$pr")`
-(`bin/gsp:2710`) — the head the single most recent POSTED round saw —
+(`bin/gsp:2854`) — the head the single most recent POSTED round saw —
 and hands it to the recipe as `previous_reviewed_sha` for the model's own
 delta read (recipes/pr-review.yaml step 3, recipes/spec-review.yaml step
 3). That stays exactly as it is (§4.2 FR-005 does not touch it): it is
@@ -69,9 +69,9 @@ specs/README.md house rule 6 puts behaviour visible to the storefront
 workflow out of scope for a change here, reserving "a change here may
 harden how `gsp` runs that workflow." Per the problem statement's own
 non-goal, this unit does not touch how ENS-WORKFLOW-001 §2.3 counts
-rounds: an amendment round still calls `next_round` (`bin/gsp:1480`)
+rounds: an amendment round still calls `next_round` (`bin/gsp:1483`)
 exactly as a full round does, still consumes one of the sequence numbers
-`is_decide` (`bin/gsp:1389`) and the recipes' own round-budget
+`is_decide` (`bin/gsp:1392`) and the recipes' own round-budget
 instruction read against, and still gains ` - DECIDE` at round >= 3 with
 a BLOCKER/MAJOR surviving, unchanged. What this unit changes is only
 WHAT a round reads, WHICH recipe and tier runs it, and HOW it is
@@ -142,7 +142,7 @@ assumed from the problem statement.
   (ENS-REMIND-001)". `gh pr view 225` → `spec/confirm-email-qa-format` /
   "spec+impl(confirm): ... owner QA: dual-part HTML email...". Both run
   through `gsp specreview`/`gsp specloop`, which force
-  `GSP_REVIEW_RECIPE=spec-review` (`bin/gsp:3842`) — confirming §0.2.
+  `GSP_REVIEW_RECIPE=spec-review` (`bin/gsp:4060`) — confirming §0.2.
 - **The post-READY re-review pattern is real and reproducible from
   GitHub's own posted review history**, read via
   `gh pr view <pr> --repo agabuza/ensans-storefront --json reviews
@@ -189,8 +189,8 @@ assumed from the problem statement.
   understated by that estimate.
 - **`max_turns_floor`/`timeout_for` key on the recipe name by an explicit
   case arm, and a new recipe name with no arm falls to their silent
-  default.** `max_turns_floor` (`bin/gsp:784-793`) and `timeout_for`
-  (`bin/gsp:762-772`) both switch on `$1` (the recipe) with named cases
+  default.** `max_turns_floor` (`bin/gsp:787-796`) and `timeout_for`
+  (`bin/gsp:765-776`) both switch on `$1` (the recipe) with named cases
   for `spec-author`, `spec-review|spec-verify|spec-draft`, `pr-review`,
   `pr-fix`, `impl`, and a catch-all `*` of floor 8 / 600s. A brand-new
   recipe named, say, `pr-review-amendment` would fall straight into that
@@ -199,7 +199,7 @@ assumed from the problem statement.
   `PARTIAL` marking, defeating this unit's own point. §4.2 FR-008 closes
   this.
 - **`gsp decide`'s raw material already exists, but collides on itself
-  across rounds.** `decide_packet` (`bin/gsp:1420-1438`) already writes
+  across rounds.** `decide_packet` (`bin/gsp:1423-1442`) already writes
   one proposed decision record per `### F<n> - OWNER` finding to
   `$CACHE/decisions/pr$pr-$n.md` — keyed on the finding number `F<n>`
   alone, with no round number in the filename. An OWNER finding
@@ -217,14 +217,14 @@ assumed from the problem statement.
 
 In scope: a new `libexec/gsp-amendment` Python module (house rule 2) for
 the ancestor/delta/file-set/escalation computation; `bin/gsp`'s
-`review)` command (`bin/gsp:2595` onward, specifically the recipe/tier
-selection immediately after `r=$(next_round "$pr")` at `bin/gsp:2666`
-and ahead of the existing `GSP_REVIEW_AUTOTIER` block at `bin/gsp:2668-
-2695`); `max_turns_floor` (`bin/gsp:784-793`) and `timeout_for`
-(`bin/gsp:762-772`); two new light recipes, `recipes/pr-review-
+`review)` command (`bin/gsp:2692` onward, specifically the recipe/tier
+selection immediately after `r=$(next_round "$pr")` at `bin/gsp:2810`
+and ahead of the existing `GSP_REVIEW_AUTOTIER` block at `bin/gsp:2812-
+2838`); `max_turns_floor` (`bin/gsp:787-796`) and `timeout_for`
+(`bin/gsp:765-776`); two new light recipes, `recipes/pr-review-
 amendment.yaml` and `recipes/spec-review-amendment.yaml`; a new top-level
 `gsp decide <pr>` command built on `decide_packet`'s existing per-finding
-record shape (`bin/gsp:1420-1438`); a new `tests/amendment` file sourced
+record shape (`bin/gsp:1423-1442`); a new `tests/amendment` file sourced
 by `tests/run` alongside `hardening`, `telemetry` and `calibration`. Out
 of scope: ENS-WORKFLOW-001's round-counting/`DECIDE`-escalation mechanics
 and the owner merge gate (§0.4, non-goal per the problem statement);
@@ -285,7 +285,11 @@ reason names the file. A fourth with ancestor=false → `escalate`, reason
 
 **FR-003.** `libexec/gsp-amendment` is callable as `python3 libexec/
 gsp-amendment --plan --repo-dir <path> --base <ref> --ready-sha <sha>
---head-sha <sha> [--max-lines 200]`: it runs FR-001 and FR-002 against
+--head-sha <sha> [--max-lines N]`: `--max-lines` itself defaults to
+`${GSP_AMEND_MAX_LINES:-200}` when the flag is omitted — never a bare
+argparse default of `200` that would make FR-002's documented env-var
+override dead on every call `review)` makes, since FR-004 never passes
+`--max-lines` explicitly. It runs FR-001 and FR-002 against
 that one repository and prints a single JSON object
 (`{"ancestor": bool, "lines": int, "new_files": [...], "decision":
 "amendment"|"escalate", "reason": str}`) to stdout, nothing else. It
@@ -298,6 +302,10 @@ FR-002's `amendment` case; assert stdout parses as JSON with
 for a new file; assert `decision == "escalate"` and `reason` names that
 path. A third run against a path that is not a git repository; assert a
 non-zero exit and a message on stderr, never malformed JSON on stdout.
+A fourth run sets `GSP_AMEND_MAX_LINES=50`, omits `--max-lines`, and
+reproduces a 75-line delta; assert `decision == "escalate"` with reason
+naming `75` and `50` — proving the env var, not a hidden `200`, is the
+effective threshold when the flag is absent.
 
 ### 4.2 Amendment round selection inside `review)`
 
@@ -309,33 +317,47 @@ non-zero exit and a message on stderr, never malformed JSON on stdout.
 | **FR-007** | `GSP_AMEND_DISABLE=1` forces every round onto the full path. |
 | **FR-008** | `max_turns_floor`/`timeout_for` gain arms for the new recipes. |
 
-**FR-004.** Immediately after `r=$(next_round "$pr")` (`bin/gsp:2666`)
-and before the existing `GSP_REVIEW_AUTOTIER` block (`bin/gsp:2668-
-2695`), `review)` first hoists
+**FR-004.** Immediately after `r=$(next_round "$pr")` (`bin/gsp:2810`)
+and before the existing `GSP_REVIEW_AUTOTIER` block (`bin/gsp:2812-
+2838`), `review)` first hoists
 `review_recipe=${GSP_REVIEW_RECIPE:-pr-review}` from its current later
 assignment, then reads `ready_ack_sha "$pr"` (`bin/gsp:208`, already
 called by `loop`/`specloop` before this point, §0.1). When it is
-non-empty, it resolves the PR's own base with
-`gh pr view "$pr" --json baseRefName --jq .baseRefName` and calls FR-003
-in the already-fetched `$REVIEW` clone (no second `git fetch`: `$REVIEW`
-already holds `pull/$pr/head`, `bin/gsp:2635`) with
-`--repo-dir "$REVIEW" --base "$pr_base" --ready-sha "$ack_sha" --head-sha
-"$(current_head "$pr")"`; it MUST NOT pass the global `$BASELINE_REF`.
-Its `decision` and `reason` are logged via `note` either way
-(`note "amendment: ..."` or `note "escalating to a full round: <reason>"`),
-so a `gsp loop` run shows which path every round took without reading a
-findings file. A non-zero FR-003 exit, or a `head_sha` absent from
-`$REVIEW`, is treated as `escalate`, logged via `note`, and is never
-fatal. When `ready_ack_sha` is empty (no PR has ever reached READY), §4.1
-is not called and the existing full-round path is unchanged — this is the
+non-empty, it calls FR-003 in the already-fetched `$REVIEW` clone
+against `refs/remotes/origin/$base_branch` — the SAME ref and the SAME
+`$base_branch` variable `review)` itself already resolved with `gh pr
+view` and freshly fetched into `$REVIEW` earlier in this same
+invocation, on every round, not only at clone creation
+(ENS-GSP-CONT-001 FR-013, `bin/gsp:2750-2759`) — with `--repo-dir
+"$REVIEW" --base "refs/remotes/origin/$base_branch" --ready-sha
+"$ack_sha" --head-sha "$(current_head "$pr")"`. This reuses
+`$base_branch` rather than calling `gh pr view` a second time, and it
+means FR-003's merge-base is never computed against a base ref frozen
+at whatever commit `$REVIEW` happened to hold when the clone was first
+made: ENS-GSP-CONT-001 FR-013 already fetches `$base_branch` fresh on
+every `review)` invocation, specifically so a reviewer (and now this
+unit's own eligibility check) never judges against a stale base. It
+MUST NOT pass the global `$BASELINE_REF`. Its `decision` and `reason`
+are logged via `note` either way (`note "amendment: ..."` or
+`note "escalating to a full round: <reason>"`), so a `gsp loop` run
+shows which path every round took without reading a findings file. A
+non-zero FR-003 exit, or a `head_sha` absent from `$REVIEW`, is treated
+as `escalate`, logged via `note`, and is never fatal. When
+`ready_ack_sha` is empty (no PR has ever reached READY), §4.1 is not
+called and the existing full-round path is unchanged — this is the
 common case today and stays exactly as fast.
 *Acceptance:* drive `review)` against a fixture PR with no `ready_ack`
 file; assert FR-003 is never invoked (stub records zero calls) and the
 existing recipe/tier selection is unchanged. A second, stacked fixture
-PR has a base distinct from `$BASELINE_REF`; assert the `gh pr view`
-base is passed to FR-003. With a seeded `ready_ack` and a fixture
+PR has a base distinct from `$BASELINE_REF`; assert
+`refs/remotes/origin/$base_branch` (not `$BASELINE_REF`, and not a
+second `gh pr view` call) is passed to FR-003 as `--base`. A third
+fixture advances `$base_branch` between the PR reaching `ready_ack`
+and this round's own invocation; assert FR-003 is called against the
+post-advance sha, never the sha `$base_branch` pointed to when
+`$REVIEW` was first cloned. With a seeded `ready_ack` and a fixture
 `$REVIEW` clone reproducing FR-002's `amendment` case, assert a `note`
-line names "amendment". A third with the `escalate` case asserts a
+line names "amendment". A fourth with the `escalate` case asserts a
 `note` line names "escalating" and the reason.
 
 **FR-005.** With `review_recipe` assigned by FR-004 before this selection,
@@ -351,10 +373,10 @@ recipe is selected, `review)` sets `REVIEW_OVERRIDE=(--provider
 5.6-terra}")` (STANDARD tier in `libexec/models.json`) UNLESS
 `REVIEW_OVERRIDE` is already non-empty — the same guard
 `GSP_REVIEW_AUTOTIER`'s own tiering already uses
-(`${#REVIEW_OVERRIDE[@]} -eq 0`, `bin/gsp:2681`) — so an explicit
+(`${#REVIEW_OVERRIDE[@]} -eq 0`, `bin/gsp:2825`) — so an explicit
 `--provider`/`--model` pin from the caller still wins outright. When an
 amendment recipe IS selected for this round, the existing
-`GSP_REVIEW_AUTOTIER` block (`bin/gsp:2668-2695`) is skipped entirely
+`GSP_REVIEW_AUTOTIER` block (`bin/gsp:2812-2838`) is skipped entirely
 for that round: both mechanisms write `REVIEW_OVERRIDE`, and running
 both would make autotier's own re-evaluation silently clobber the
 tier this FR just set. When FR-004 returned `escalate` (or found no
@@ -373,24 +395,24 @@ review-amendment.yaml` exists reproduces the same selection for the spec
 path.
 
 **FR-006.** Before `post_review` publishes the findings file (the
-existing extraction at `bin/gsp:2738-2744`, ahead of the `<!-- gsp:
-reviewed ... -->` trailer already appended at `bin/gsp:2768`), an
+existing extraction at `bin/gsp:2894-2896`, ahead of the `<!-- gsp:
+reviewed ... -->` trailer already appended at `bin/gsp:2924`), an
 amendment round's `$out` gains one line strictly below the `## Verdict`
 value. The line is appended only AFTER `mark_verdict_partial`
-(ENS-GSP-CALIB-001 FR-010, `bin/gsp:1408-1419`) has run, so it can never
+(ENS-GSP-CALIB-001 FR-010, `bin/gsp:1411-1421`) has run, so it can never
 occupy the first non-blank line that function replaces:
 `AMENDMENT round: cumulative delta since <ready_sha> (<C> lines) — light
 review (decision conformance, contradictions, gates).` The recipe passed
 to `goose_run` remains the selected `*-amendment` name, so its existing
 fallback ladder writes that amendment name to `fallback.log`'s `recipe`
-column (`bin/gsp:1110`, `1162`). An escalated round's findings carry no
+column (`bin/gsp:1111`, `1163`). An escalated round's findings carry no
 such line and are byte-identical to today's full-round output —
 escalation is defined as "behaves exactly like a full round," not "a full
 round that mentions it almost wasn't." A round with no `ready_ack` at
 all (the common case) is likewise untouched.
 *Acceptance:* FR-005's first fixture (amendment selected, lines=150,
 2 files); assert `$out` contains the `AMENDMENT round:` line with the
-actual `previous_reviewed_sha`, cumulative 150-line budget and an
+actual `ready_ack_sha`, cumulative 150-line budget and an
 `*-amendment` fallback recipe value, with the findings body beneath it
 byte-identical to what the model produced. A partial fixture asserts the
 `PARTIAL` replacement is the verdict value and the AMENDMENT line remains
@@ -406,11 +428,11 @@ deliberate escape hatch, one env var" precedent.
 reproducing FR-002's `amendment` case, assert FR-003's CLI is never
 invoked and the round runs the full recipe at the full tier.
 
-**FR-008.** `max_turns_floor` (`bin/gsp:784-793`) gains two case arms:
+**FR-008.** `max_turns_floor` (`bin/gsp:787-796`) gains two case arms:
 `pr-review-amendment` returns the same floor as `pr-review` (25), and
 `spec-review-amendment` returns the same floor as `spec-review|spec-
 verify|spec-draft` (25); neither existing arm or its value changes.
-`timeout_for` (`bin/gsp:762-772`) gains the
+`timeout_for` (`bin/gsp:765-776`) gains the
 matching two arms, each returning the same timeout as its full
 counterpart (1500s for both). Both new recipe names are left to
 ENS-GSP-CALIB-001's existing calibration machinery exactly as every
@@ -439,50 +461,59 @@ for this FR). Their `title:` values are respectively `PR Reviewer
 (amendment)` and `Specification Reviewer (amendment)`, distinct from
 those of their full counterparts, so ENS-GSP-CALIB-001's title-keyed
 calibration and `gsp usage` report each as an independent cohort. Each
-accepts the same `pr`/`repo`/`round`/`previous_reviewed_sha`/`case_file`/
-`constitution`/`decisions` parameters
-its full counterpart does (so `review)`'s existing argument-building
-code at `bin/gsp:2715` needs no branch on which recipe is running),
-but its `reading` default and its instructions are narrowed: it reads
-ONLY the diff `previous_reviewed_sha..HEAD` (never the whole PR) and
-ONLY the clauses `{{ decisions }}` names plus whatever `reading_for_body`
-resolved for THIS round's PR body (unchanged mechanism, `bin/gsp:2715`)
-— never a cold read of the full specification or the full original diff.
-Its four checks, in order, are: (a) DECISION
-CONFORMANCE — does the delta do what every decision named in `{{
-decisions }}` with state `accepted`/`resolved` actually requires, with
-the same OWNER-finding exemption `pr-review.yaml`'s existing "A finding
-that questions a decision recorded as accepted... is OWNER by
-definition" rule already uses; (b) CONTRADICTION — does the delta
-contradict a clause the reading pack names or a decision it does not
-name; (c) GATES — does the PR body's own §3.2 gates block still match
-what actually ran (reusing `wfcheck`'s existing section 3.2 check,
-never re-running the gate itself); (d) ADDED-LINE MECHANICS — do changed
-lines meet the 80-column limit, do changed recipe files carry their
-required `version:` bump, and did any execute mode change? These are
-line checks on the delta, not a frontier re-read. It explicitly does NOT
-re-run the remaining full house-rule/style sweep (section b of
-`pr-review.yaml`'s "WHAT TO CHECK") or the RECORD finding
-(`pr-review.yaml`'s finding (d)) — those were already cleared by the
-full round that reached `ready_ack_sha`, and the delta is too small and
-too file-contained to have reopened them.
+accepts the same `pr`/`repo`/`round`/`reading`/`focus`/
+`previous_reviewed_sha`/`case_file`/`constitution`/`decisions`
+parameters its full counterpart does (so `review)`'s existing
+argument-building code at `bin/gsp:2883-2890` needs no branch on which
+recipe is running), but its `reading` default and its instructions are
+narrowed: it reads ONLY the diff `previous_reviewed_sha..HEAD` (never
+the whole PR) and ONLY the clauses `{{ decisions }}` names plus
+whatever `reading_for_body` resolved for THIS round's PR body
+(unchanged mechanism, `bin/gsp:2870`) — never a cold read of the full
+specification or the full original diff. Its four checks, in order,
+are: (a) DECISION CONFORMANCE — does the delta do what every decision
+named in `{{ decisions }}` with state `accepted`/`resolved` actually
+requires, with the same OWNER-finding exemption `pr-review.yaml`'s
+existing "A finding that questions a decision recorded as accepted...
+is OWNER by definition" rule already uses; (b) CONTRADICTION — does
+the delta contradict a clause the reading pack names or a decision it
+does not name; (c) GATES — does the PR body's own §3.2 gates block
+still match what actually ran (reusing `wfcheck`'s existing section
+3.2 check, never re-running the gate itself); (d) ADDED-LINE
+MECHANICS — the mechanical rules `{{ constitution }}` itself states
+for changed lines (in this corpus that is the 80-column limit, the
+`recipes/` `version:`-bump rule and the execute-mode rule, §3 house
+rules 1 and 3; in a repository whose `{{ constitution }}` is a
+different document — the storefront's own ENS-WORKFLOW-001, when
+`review)` runs against `$GSP_MAIN`, §0.4 — (d) checks whatever THAT
+constitution states instead, never these three fixed checks by name).
+These are line checks on the delta, not a frontier re-read. It
+explicitly does NOT re-run the remaining full house-rule/style sweep
+(section b of `pr-review.yaml`'s "WHAT TO CHECK") or the RECORD
+finding (`pr-review.yaml`'s finding (d)) — those were already cleared
+by the full round that reached `ready_ack_sha`, and the delta is too
+small and too file-contained to have reopened them.
 *Acceptance:* both recipe files parse as YAML, carry their distinct titles
 and declare every parameter `review)` passes. A lint check (new, alongside
 the existing "every recipe parses as YAML" gate) asserts each instructions
-block names (d)'s three added-line mechanical checks and contains neither
-literal strings used by the full recipes' remaining house-rule or
-RECORD-finding sections, so a future edit cannot silently widen the light
-recipe back into a full one without that change being visible in a diff of
-this check's expected strings.
+block's (d) names `{{ constitution }}` as the source of its mechanical
+rules — never a hard-coded column count, file pattern or check name —
+and contains neither literal strings used by the full recipes' remaining
+house-rule or RECORD-finding sections, so a future edit cannot silently
+widen the light recipe back into a full one, or hard-code a rule this
+repository's constitution does not state, without that change being
+visible in a diff of this check's expected strings.
 
 **FR-010.** Both new recipes emit the identical `## Verdict` /
 `## Findings` / `## Coverage` / `## Not verified` shape `pr-review.yaml`/
 `spec-review.yaml` already define, with the identical verdict
 vocabulary (`READY` or `ISSUES: <count>`, ` - DECIDE` appended at round
 >= 3 with a BLOCKER/MAJOR surviving) — so every existing downstream
-reader (`is_decide`, the six `READY`-grep call sites ENS-GSP-CALIB-001
-§2 enumerated, `decide_packet`) needs no change to understand an
-amendment round's output.
+reader (`is_decide`, the seven `READY`-grep call sites (`bin/gsp:3271,
+3543, 3757, 3891, 3962, 4345, 4440`, re-verified against this branch —
+ENS-GSP-CALIB-001 §2's own count is inherited from an earlier line
+count and is not re-derived here), `decide_packet`) needs no change to
+understand an amendment round's output.
 *Acceptance:* a fixture amendment-round output using each vocabulary
 form (`` `READY` ``, `` `ISSUES: 2` ``, `` `ISSUES: 1 - DECIDE` ``)
 is correctly read by the existing `is_decide` and the existing `grep -qE
@@ -508,7 +539,7 @@ comment endpoint. It also reads every `OD-*`/`DEC-*` id the PR body names.
 It maps each comment's `pull_request_review_id`, and each directly read
 non-anchorable finding, to that review body's `gsp:review round=N` marker
 before naming the record, then reuses `pr_body_file`/`decisions_for_body`
-(`bin/gsp:1457-1463`, unmodified). It
+(`bin/gsp:1460-1471`, unmodified). It
 writes one proposed decision record per still-open OWNER finding to
 `$CACHE/decisions/pr$pr-round$r-$n.md` — the round number included in
 the filename, closing the collision §2 found in `decide_packet`'s
@@ -519,7 +550,7 @@ round 5 keeps two records, not one overwriting the other — reusing
 `revisit_when`) verbatim. It then prints ONE consolidated list to
 stdout: every gathered OWNER finding (round, id, title, the PR's own
 default) and every PR-body-named `OD-*`/`DEC-*` id with its current
-registered state (via `spec_index decision`, `bin/gsp:1457` pattern),
+registered state (via `spec_index decision`, `bin/gsp:1460` pattern),
 grouped so the owner can read every open item for this one PR in a
 single sitting and land their decisions as one commit — directly
 answering the problem statement's "owner decisions... landing one at a
@@ -629,7 +660,12 @@ import sys, re
 rounds = {}
 for line in sys.stdin:
     pr, ts, body = line.rstrip("\n").split("\t", 2)
-    verdict = re.search(r"(READY|ISSUES: ?[0-9]+)", body)
+    # Anchored to the start of the verdict section, not searched anywhere
+    # in the body: a capped round posts PARTIAL\'s literal "... - not
+    # READY" into this same body, and an unanchored search over the whole
+    # text matches the substring "READY" inside "not READY".
+    tail = body.split("### Verdict", 1)[-1].strip()
+    verdict = re.search(r"^(READY|ISSUES: ?[0-9]+|PARTIAL)", tail)
     if verdict:
         rounds.setdefault(pr, []).append((ts, verdict.group(1)))
 post_ready = total = 0
@@ -647,7 +683,7 @@ print(f"post-READY rounds={post_ready} total-rounds={total} "
 '
 
 reads, per PR, the exact same `gsp:review` markers and verdict line
-`post_review`/`fetch_findings` already use (`bin/gsp:1344-1348`,
+`post_review`/`fetch_findings` already use (`bin/gsp:1298-1302`,
 `GSP_MARK`), counts rounds after each PR's own first `READY`, and sums
 numerator/denominator across `$PRS` — never substituting a current
 `ready_ack` file (which only ever holds the LATEST acknowledgement) for
@@ -700,3 +736,4 @@ This specification is satisfied when:
 | 1.0.0 | 2026-10-05 | Initial specification. |
 | 1.0.1 | 2026-10-05 | Correct §4.2–4.4 amendment defects. |
 | 1.0.2 | 2026-10-05 | Correct §2–§6 amendment review gaps. |
+| 1.0.3 | 2026-10-06 | r4-owner fixes; re-verify all `bin/gsp` cites. |
