@@ -24,7 +24,13 @@ grep -q '^cmd=' "$HLIB" && fail "gsp library split kept the dispatcher"; ok
 
 # hard <snippet> : run <snippet> with that library loaded. Environment
 # comes from the caller, so each case sets its own GSP_CACHE.
-hard() { bash -euo pipefail -c 'source "$1"; source "$2"' _ "$HLIB" "$1"; }
+#
+# GOOSE_SESSIONS_DB is pinned absent unless the caller names one:
+# ENS-GSP-CALIB-001 FR-005 gave max_turns_for a sessions.db read, and
+# these cases are about the static floors, so the database must not be
+# the real one this host happens to have.
+hard() { GOOSE_SESSIONS_DB="${GOOSE_SESSIONS_DB:-$H/absent.db}" \
+           bash -euo pipefail -c 'source "$1"; source "$2"' _ "$HLIB" "$1"; }
 
 # A `goose` that records every invocation and never reaches a model.
 cat > "$H/bin/goose" <<'EOF'

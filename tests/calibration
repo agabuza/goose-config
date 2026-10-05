@@ -1,0 +1,745 @@
+# ENS-GSP-CALIB-001: one case per FR row, sourced by tests/run.
+#
+# Sourced early, ahead of the corpus cases, for the same reason
+# tests/hardening and tests/telemetry are: tests/run stops at its first
+# failure, so a case placed behind an unrelated red one never runs.
+#
+# Every case is local. Fixture sessions.db files are built here, the
+# recipes are a fixture copy, and nothing reads the real
+# ~/.local/share/goose, the real $GSP_CACHE, or the network. No model is
+# ever called: `goose` and `gh` are shims on PATH.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+C="$tmp/calib"; mkdir -p "$C/bin" "$C/recipes" "$C/py"
+CAL="$repo/libexec/gsp-calibration"
+[[ -r $CAL ]] || fail "libexec/gsp-calibration is missing"; ok
+
+# bin/gsp is a library followed by a dispatcher; everything up to
+# `cmd=${1:-}` is the library. A case that wants max_turns_for or
+# recipe_title directly sources exactly that much.
+CLIB="$C/gsp-lib.sh"
+awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$CLIB"
+grep -q '^max_turns_resolve() {' "$CLIB" \
+  || fail "gsp library split lost max_turns_resolve"; ok
+
+# calsh <snippet> : run <snippet> with that library loaded. The caller
+# supplies the environment, so each case pins its own database.
+calsh() { bash -euo pipefail -c 'source "$1"; source "$2"' _ "$CLIB" "$1"; }
+
+# A `goose` that records every invocation, prints a fixture review and
+# never reaches a model.
+cat > "$C/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+[[ -r ${GOOSE_SHIM_OUT:-} ]] && cat "$GOOSE_SHIM_OUT"
+exit "${GOOSE_SHIM_EXIT:-0}"
+EOF
+chmod +x "$C/bin/goose"
+# A `gh` that answers only the read-only lookups these cases need and
+# fails everything else, so nothing can silently reach GitHub.
+cat > "$C/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GH_SHIM_CALLS:-/dev/null}"
+want=""; prev=""
+for a in "$@"; do
+  [[ $prev == --json ]] && want=$a
+  prev=$a
+done
+case "$want" in
+  headRefName) printf '%s\n' "${GH_SHIM_BRANCH:-spec/thing}" ;;
+  files)       printf '%s\n' "${GH_SHIM_FILES:-specs/THING_SPEC.md}" ;;
+  headRefOid)  ;;   # head unknown: the review marker is skipped
+  body)        ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$C/bin/gh"
+export PATH="$C/bin:$PATH"
+
+# The fixture recipes carry the REAL titles, because every grouping in
+# this unit keys on `sessions.recipe_json.title` and a made-up title
+# would test a mapping no session ever carries.
+cp "$repo"/recipes/*.yaml "$C/recipes/"
+printf 'version: 1.0.0\ntitle:   "Quoted Title"   \n' \
+  > "$C/recipes/quoted.yaml"
+
+# ---- fixture databases ------------------------------------------------
+# The columns this unit reads: sessions.working_dir (§0.3's exclusion and
+# FR-008's attribution), sessions.created_at (FR-008's `--since`),
+# sessions.recipe_json (role_of) and one usage_ledger row per turn.
+# A negative `age` seeds a session in the FUTURE, which is how a case
+# gives FR-008 something to attribute at run time.
+cat > "$C/py/mkdb.py" <<'PYEOF'
+import json, sqlite3, sys, time
+out, spec_path = sys.argv[1], sys.argv[2]
+spec = json.load(open(spec_path, encoding="utf-8"))
+now = int(spec.get("now") or time.time())
+c = sqlite3.connect(out)
+c.executescript("""
+create table sessions (id text primary key, name text not null default '',
+  working_dir text not null, created_at timestamp, recipe_json text,
+  provider_name text);
+create table usage_ledger (id integer primary key autoincrement,
+  session_id text not null, created_timestamp integer not null, model text,
+  input_tokens integer, output_tokens integer, total_tokens integer,
+  cache_read_tokens integer, cache_write_tokens integer, cost real,
+  cost_source text, is_compaction integer);
+create table messages (id integer primary key autoincrement,
+  session_id text not null, role text not null default 'user',
+  content_json text not null, created_timestamp integer not null);
+""")
+n = 0
+for s in spec["sessions"]:
+    for i in range(int(s.get("repeat", 1))):
+        n += 1
+        sid = s["id"] if s.get("repeat") is None else "%s%d" % (s["id"], i)
+        ts = now - int(s.get("age", 3600))
+        c.execute(
+            "insert into sessions (id,name,working_dir,created_at,"
+            "recipe_json) values (?,?,?,datetime(?,'unixepoch'),?)",
+            (sid, sid, s["working_dir"], ts,
+             json.dumps({"title": s["title"]}) if s.get("title") else None))
+        turns = s["turns"][i] if isinstance(s["turns"], list) else s["turns"]
+        for _ in range(int(turns)):
+            c.execute(
+                "insert into usage_ledger (session_id,created_timestamp,"
+                "model,input_tokens,output_tokens,total_tokens,cost,"
+                "is_compaction) values (?,?,?,?,?,?,?,?)",
+                (sid, ts, "fixture-model", 100, 10, 0, 0.01, 0))
+c.commit()
+print(n)
+PYEOF
+mkdb() { python3 "$C/py/mkdb.py" "$1" "$2" >/dev/null || fail "db $1"; }
+
+# The hyphenated module is not importable by name; one loader, reused.
+cat > "$C/py/cal.py" <<'PYEOF'
+import importlib.machinery, importlib.util, os, sys
+
+
+def load(path, name):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    was = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader.exec_module(mod)
+    finally:
+        sys.dont_write_bytecode = was
+    return mod
+
+
+CAL = load(os.environ["GSP_CAL_LIB"], "gsp_calibration")
+PYEOF
+calpy() { PYTHONPATH="$C/py" GSP_CAL_LIB="$CAL" \
+            PYTHONDONTWRITEBYTECODE=1 python3 -; }
+
+# ---- FR-001: per-role samples, storefront scope ----------------------
+cat > "$C/spec-excl.json" <<'EOF'
+{"sessions": [
+  {"id": "pr-out",  "title": "PR Reviewer",   "working_dir": "/w/app",
+   "turns": 3},
+  {"id": "pr-self", "title": "PR Reviewer",
+   "working_dir": "/w/goose-config", "turns": 9},
+  {"id": "sr-out",  "title": "Spec Reviewer", "working_dir": "/w/app",
+   "turns": 4},
+  {"id": "sr-self", "title": "Spec Reviewer",
+   "working_dir": "/home/x/work/goose-config-feat-g", "turns": 11}
+]}
+EOF
+mkdb "$C/excl.db" "$C/spec-excl.json"
+calpy <<PY || fail "FR-001 goose-config exclusion"
+from cal import CAL
+got = CAL.role_turns(CAL.connect("$C/excl.db"), 14)
+assert got == {"PR Reviewer": [3], "Spec Reviewer": [4]}, got
+PY
+ok
+cat > "$C/spec-win.json" <<'EOF'
+{"sessions": [
+  {"id": "in",  "title": "PR Reviewer", "working_dir": "/w/app",
+   "turns": 5, "age": 3600},
+  {"id": "out", "title": "PR Reviewer", "working_dir": "/w/app",
+   "turns": 7, "age": 1728000}
+]}
+EOF
+mkdb "$C/win.db" "$C/spec-win.json"
+calpy <<PY || fail "FR-001 14-day window"
+from cal import CAL
+conn = CAL.connect("$C/win.db")
+assert CAL.role_turns(conn, 14) == {"PR Reviewer": [5]}, "in-window only"
+assert CAL.role_turns(conn, 30) == {"PR Reviewer": [5, 7]}, "30-day window"
+PY
+ok
+# FR-001: ONE role-title mapping and ONE percentile, shared with
+# gsp-usage rather than restated here.
+calpy <<'PY' || fail "FR-001 shared role_of / percentile"
+import re
+from cal import CAL
+assert CAL.U.__name__ == "gsp_usage", CAL.U.__name__
+assert CAL.U.role_of is not None and CAL.U.percentile is not None
+src = open(CAL.__file__, encoding="utf-8").read()
+assert not re.search(r"^def (role_of|percentile)", src, re.M), \
+    "gsp-calibration redefines a gsp-usage primitive"
+PY
+ok
+
+# ---- FR-002: ceil(p95 * 1.2), floor, small-sample fallback -----------
+# §2's own figures, run through the real function. The 8-session Spec
+# Reviewer sample reproduces p95 = 33.70 exactly (r = 0.95*7 = 6.65 into
+# [.., 22, 40]); the PR Fixer shape is the live one, p95 = 1.65.
+calpy <<'PY' || fail "FR-002 effective cap"
+from cal import CAL
+# n < 8 whose calibrated figure WOULD clear the floor: the floor wins,
+# and the sample size is reported so the fallback is not silent.
+small = CAL.effective_cap([1, 4, 8, 19, 22, 40, 40], 25)
+assert small["n"] == 7, small
+assert small["fallback"] is True, small
+assert small["calibrated"] > 25, small
+assert small["effective"] == 25, small
+# exactly 8 sessions, §2's Spec Reviewer p95
+sr = CAL.effective_cap([1, 4, 4, 8, 12, 19, 22, 40], 25)
+assert abs(sr["p95"] - 33.70) < 1e-9, sr
+assert sr["calibrated"] == 41, sr
+assert sr["effective"] == 41 and sr["fallback"] is False, sr
+# PR Fixer's shape: calibrated below the floor leaves the floor standing
+pf = CAL.effective_cap([1, 1, 1, 1, 1, 1, 1, 2], 30)
+assert abs(pf["p95"] - 1.65) < 1e-9, pf
+assert pf["calibrated"] == 2 and pf["effective"] == 30, pf
+assert pf["fallback"] is False, pf
+# the minimum is a parameter, not a constant
+assert CAL.effective_cap([1, 4, 8, 19, 22, 40, 40], 25,
+                         min_sessions=7)["effective"] == 48
+PY
+ok
+
+# ---- FR-003: single-recipe CLI, cache merged not overwritten ---------
+cat > "$C/spec-two.json" <<'EOF'
+{"sessions": [
+  {"id": "sr", "title": "Spec Reviewer", "working_dir": "/w/app",
+   "repeat": 8, "turns": [1, 4, 4, 8, 12, 19, 22, 40]},
+  {"id": "pf", "title": "PR Fixer", "working_dir": "/w/app",
+   "repeat": 8, "turns": [1, 1, 1, 1, 1, 1, 1, 2]}
+]}
+EOF
+mkdb "$C/two.db" "$C/spec-two.json"
+cache="$C/cache-fr003.json"
+out1=$(python3 "$CAL" --db "$C/two.db" --recipe spec-review \
+         --title "Spec Reviewer" --floor 25 --cache "$cache") \
+  || fail "FR-003 first call failed"
+[[ $out1 == 41 ]] || fail "FR-003 stdout was '$out1', want a bare 41"; ok
+rc=0
+out2=$(python3 "$CAL" --db "$C/two.db" --recipe pr-fix \
+         --title "PR Fixer" --floor 30 --cache "$cache") || rc=$?
+[[ $rc -eq 0 ]] || fail "FR-003 second call exited $rc"
+[[ $out2 == 30 ]] || fail "FR-003 stdout was '$out2', want a bare 30"; ok
+python3 - "$cache" <<'PY' || fail "FR-003 cache entries"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert set(d) == {"spec-review", "pr-fix"}, sorted(d)
+need = {"n", "window_days", "min_sessions", "p95", "calibrated", "floor",
+        "effective", "fallback", "computed_at"}
+for k, e in d.items():
+    assert need <= set(e), (k, sorted(set(need) - set(e)))
+assert d["spec-review"]["effective"] == 41, d["spec-review"]
+assert d["pr-fix"]["effective"] == 30 and d["pr-fix"]["n"] == 8
+PY
+ok
+# a small sample is reported through the exit status, so the shell caller
+# can record WHY the floor won without re-reading the cache
+rc=0
+small=$(GSP_CAL_MIN_SESSIONS=9 python3 "$CAL" --db "$C/two.db" \
+          --recipe spec-review --title "Spec Reviewer" --floor 25 \
+          --cache "$C/cache-small.json") || rc=$?
+[[ $rc -eq 3 && $small == 25 ]] \
+  || fail "FR-002 GSP_CAL_MIN_SESSIONS=9: rc=$rc out=$small"; ok
+
+# ---- FR-004: recipe_title, normalised the way role_of groups ---------
+cat > "$C/s-fr004.sh" <<'EOF'
+want() {
+  got=$(recipe_title "$1")
+  [[ $got == "$2" ]] || { echo "recipe_title $1 = [$got] want [$2]"; exit 1; }
+}
+want spec-author  "Spec Author"
+want spec-review  "Spec Reviewer"
+want spec-verify  "Spec As-Built Cross-Check"
+want spec-draft   "Spec Drafter"
+want pr-review    "PR Reviewer"
+want pr-fix       "PR Fixer"
+want impl         "Implementer (first push)"
+want quoted       "Quoted Title"
+want nosuchrecipe ""
+EOF
+GSP_CACHE="$C/c-fr004" GSP_MAIN="$C/absent" \
+  GOOSE_RECIPE_PATH="$C/recipes" GOOSE_SESSIONS_DB="$C/absent.db" \
+  calsh "$C/s-fr004.sh" || fail "FR-004 recipe_title"; ok
+
+# ---- FR-005: resolution, provenance, and a durable cap record -------
+# The floors ENS-GSP-HARD-001 FR-007 set are still exactly what an
+# uncalibrated lookup returns (§5 non-goal, §7 item 8).
+cat > "$C/s-floors.sh" <<'EOF'
+for pair in "spec-author 20" "spec-review 25" "spec-verify 25" \
+            "spec-draft 25" "pr-review 25" "pr-fix 30" "impl 60" \
+            "probe 8"; do
+  set -- $pair
+  got=$(max_turns_floor "$1")
+  [[ $got == "$2" ]] || { echo "max_turns_floor $1 = $got"; exit 1; }
+done
+EOF
+GSP_CACHE="$C/c-floors" GSP_MAIN="$C/absent" \
+  GOOSE_RECIPE_PATH="$C/recipes" GOOSE_SESSIONS_DB="$C/absent.db" \
+  calsh "$C/s-floors.sh" || fail "FR-005 static floors moved"; ok
+
+mkdir -p "$C/run-cal" "$C/run-env"
+cat > "$C/spec-fr005.json" <<EOF
+{"sessions": [
+  {"id": "sr", "title": "Spec Reviewer", "working_dir": "/w/app",
+   "repeat": 8, "turns": [1, 4, 4, 8, 12, 19, 22, 40]},
+  {"id": "attr-cal", "working_dir": "$C/run-cal", "turns": 7,
+   "age": -600},
+  {"id": "attr-env", "working_dir": "$C/run-env", "turns": 3,
+   "age": -600}
+]}
+EOF
+mkdb "$C/fr005.db" "$C/spec-fr005.json"
+cat > "$C/s-fr005.sh" <<'EOF'
+# an applicable override wins before any database is opened
+got=$(GSP_MAX_TURNS_PR_FIX=99 max_turns_resolve pr-fix)
+[[ $got == $'99\tenv:GSP_MAX_TURNS_PR_FIX' ]] \
+  || { echo "override: [$got]"; exit 1; }
+[[ $(GSP_MAX_TURNS_PR_FIX=99 max_turns_for pr-fix) == 99 ]] \
+  || { echo "max_turns_for lost the override"; exit 1; }
+# and the calibrated cap is §2's Spec Reviewer figure
+got=$(max_turns_resolve spec-review)
+[[ $got == $'41\tcalibration' ]] || { echo "calibrated: [$got]"; exit 1; }
+[[ $(max_turns_for spec-review) == 41 ]] \
+  || { echo "max_turns_for lost the calibrated cap"; exit 1; }
+EOF
+GSP_CACHE="$C/c-fr005" GSP_MAIN="$C/absent" \
+  GOOSE_RECIPE_PATH="$C/recipes" GOOSE_SESSIONS_DB="$C/fr005.db" \
+  GSP_CALIBRATION="$CAL" calsh "$C/s-fr005.sh" \
+  || fail "FR-005 cap resolution"; ok
+# an override still resolves with no database at all
+cat > "$C/s-fr005b.sh" <<'EOF'
+got=$(GSP_MAX_TURNS_PR_FIX=99 max_turns_resolve pr-fix)
+[[ $got == $'99\tenv:GSP_MAX_TURNS_PR_FIX' ]] \
+  || { echo "override without a db: [$got]"; exit 1; }
+got=$(max_turns_resolve spec-review)
+[[ $got == $'25\tfloor:error' ]] || { echo "no db: [$got]"; exit 1; }
+EOF
+GSP_CACHE="$C/c-fr005b" GSP_MAIN="$C/absent" \
+  GOOSE_RECIPE_PATH="$C/recipes" GOOSE_SESSIONS_DB="$C/absent.db" \
+  GSP_CALIBRATION="$CAL" calsh "$C/s-fr005b.sh" \
+  || fail "FR-005 missing database"; ok
+
+# One session from each path, and the record that says which.
+cat > "$C/s-fr005c.sh" <<EOF
+ladder_for() { :; }
+cd "$C/run-cal"
+GSP_NO_FALLBACK=1 goose_run spec-review --provider p1 --model m1
+cd "$C/run-env"
+GSP_MAX_TURNS_PR_FIX=99 GSP_NO_FALLBACK=1 \
+  goose_run pr-fix --provider p1 --model m1
+EOF
+GSP_CACHE="$C/c-fr005c" GSP_MAIN="$C/absent" \
+  GOOSE_RECIPE_PATH="$C/recipes" GOOSE_SESSIONS_DB="$C/fr005.db" \
+  GSP_CALIBRATION="$CAL" GSP_CIRCUIT="$repo/libexec/gsp-circuit" \
+  calsh "$C/s-fr005c.sh" >/dev/null 2>&1 \
+  || fail "FR-005 goose_run failed"
+python3 - "$C/c-fr005c/cap-invocations.jsonl" <<'PY' \
+  || fail "FR-005 cap-history records"
+import json, sys
+recs = {}
+for line in open(sys.argv[1], encoding="utf-8"):
+    if line.strip():
+        r = json.loads(line)
+        recs[r["session_id"]] = r
+assert set(recs) == {"attr-cal", "attr-env"}, sorted(recs)
+cal = recs["attr-cal"]
+assert cal["recipe"] == "spec-review", cal
+assert cal["title"] == "Spec Reviewer", cal
+assert cal["effective_cap"] == 41, cal
+assert cal["source"] == "calibration", cal
+env = recs["attr-env"]
+assert env["recipe"] == "pr-fix", env
+assert env["title"] == "PR Fixer", env
+assert env["effective_cap"] == 99, env
+# the winning variable is named, so an override is measurable later as
+# an override rather than inferred from a cache that never saw it
+assert env["source"] == "env:GSP_MAX_TURNS_PR_FIX", env
+PY
+ok
+
+# ---- FR-006 / FR-007: gsp usage shows cap, capped and coverage -------
+cat > "$C/spec-usage.json" <<'EOF'
+{"sessions": [
+  {"id": "sr", "title": "Spec Reviewer", "working_dir": "/w/app",
+   "repeat": 14,
+   "turns": [1, 4, 4, 4, 8, 12, 15, 18, 19, 28, 32, 32, 33, 35]},
+  {"id": "pf", "title": "PR Fixer", "working_dir": "/w/app",
+   "repeat": 8, "turns": [1, 1, 1, 1, 1, 1, 1, 2]}
+]}
+EOF
+mkdb "$C/usage.db" "$C/spec-usage.json"
+# Cap history recording the cap each session ACTUALLY ran under: the
+# ENS-GSP-HARD-001 floor, which is the only cap that existed for them.
+mkdir -p "$C/c-fr006"
+python3 - "$C/c-fr006/cap-invocations.jsonl" <<'PY' \
+  || fail "FR-006 history fixture"
+import json, sys
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    for i in range(14):
+        fh.write(json.dumps({"session_id": "sr%d" % i,
+                             "recipe": "spec-review",
+                             "title": "Spec Reviewer",
+                             "effective_cap": 25,
+                             "source": "calibration"}) + "\n")
+    for i in range(8):
+        fh.write(json.dumps({"session_id": "pf%d" % i,
+                             "recipe": "pr-fix", "title": "PR Fixer",
+                             "effective_cap": 30,
+                             "source": "calibration"}) + "\n")
+PY
+usage_cal() {   # usage_cal <cache> [args...]
+  local cache=$1; shift
+  env GOOSE_SESSIONS_DB="$C/usage.db" \
+      GSP_MODELS_REGISTRY="$repo/libexec/models.json" \
+      GOOSE_RECIPE_PATH="$C/recipes" GSP_CALIBRATION="$CAL" \
+      GSP_CACHE="$cache" GSP_MAIN="$C/absent" \
+      bash "$repo/bin/gsp" usage "$@" 2>"$C/usage.err"
+}
+usage_cal "$C/c-fr006" 7 > "$C/usage.txt" \
+  || { cat "$C/usage.err" >&2; fail "FR-006 gsp usage failed"; }
+python3 - "$C/usage.txt" <<'PY' || fail "FR-006 rendered cap/capped"
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+head = next(i for i, l in enumerate(lines) if l.split()[:1] == ["role"])
+cols = lines[head].split()
+assert cols[-2:] == ["cap", "capped"], cols
+
+
+def row(name):
+    line = next(l for l in lines[head + 1:] if l.startswith(name))
+    return dict(zip(cols[1:], line[len(name):].split()))
+
+
+sr = row("Spec Reviewer")
+assert sr["cap"] == "41", sr
+assert sr["capped"] == "5/14", sr      # complete coverage: no "?"
+assert sr["sessions"] == "14", sr
+pf = row("PR Fixer")
+assert pf["cap"] == "30", pf
+assert pf["capped"] == "0/8", pf
+PY
+ok
+usage_cal "$C/c-fr006" 7 --json > "$C/usage.json" \
+  || { cat "$C/usage.err" >&2; fail "FR-007 gsp usage --json failed"; }
+python3 - "$C/usage.json" <<'PY' || fail "FR-007 JSON cap fields"
+import json, sys
+roles = {r["role"]: r
+         for r in json.load(open(sys.argv[1], encoding="utf-8"))["roles"]}
+sr = roles["Spec Reviewer"]
+assert sr["effective_cap"] == 41, sr
+assert sr["capped_sessions"] == 5, sr
+assert sr["cap_recorded_sessions"] == 14 == sr["sessions"], sr
+pf = roles["PR Fixer"]
+assert pf["effective_cap"] == 30, pf
+assert pf["capped_sessions"] == 0, pf
+assert pf["cap_recorded_sessions"] == 8 == pf["sessions"], pf
+PY
+ok
+# FR-006: incomplete coverage is labelled, never presented as a rate
+mkdir -p "$C/c-fr006b"
+grep -v '"session_id": "sr0"' "$C/c-fr006/cap-invocations.jsonl" \
+  > "$C/c-fr006b/cap-invocations.jsonl"
+usage_cal "$C/c-fr006b" 7 > "$C/usage-partial.txt" \
+  || { cat "$C/usage.err" >&2; fail "FR-006 partial render failed"; }
+grep -qE '^Spec Reviewer .* 5/13!$' "$C/usage-partial.txt" \
+  || { sed -n '/== per role/,$p' "$C/usage-partial.txt" >&2
+       fail "FR-006 partial coverage is not flagged"; }; ok
+grep -q 'not a rate (FR-006)' "$C/usage-partial.txt" \
+  || fail "FR-006 no incomplete-coverage note"; ok
+
+# ---- FR-008: a finished round's own turn count ----------------------
+mkdir -p "$C/rd"
+cat > "$C/spec-fr008.json" <<EOF
+{"sessions": [
+  {"id": "old", "working_dir": "$C/rd", "title": "PR Reviewer",
+   "turns": 2, "age": 7200},
+  {"id": "new", "working_dir": "$C/rd", "title": "PR Reviewer",
+   "turns": 9, "age": -300}
+]}
+EOF
+mkdb "$C/fr008.db" "$C/spec-fr008.json"
+now=$(date +%s)
+got=$(python3 "$CAL" --last-session-turns --db "$C/fr008.db" \
+        --working-dir "$C/rd" --since "$now") \
+  || fail "FR-008 lookup exited non-zero"
+[[ $got == 9 ]] || fail "FR-008 turn count was '$got', want 9"; ok
+# the same lookup, before the newer session existed, sees the older one
+got=$(python3 "$CAL" --last-session-turns --db "$C/fr008.db" \
+        --working-dir "$C/rd" --since $((now - 86400)))
+[[ $got == 9 ]] || fail "FR-008 newest-row ordering: '$got'"; ok
+# no session at that directory at all: unknown, not an exception
+got=$(python3 "$CAL" --last-session-turns --db "$C/fr008.db" \
+        --working-dir "$C/nowhere" --since "$now") \
+  || fail "FR-008 unmatched lookup exited non-zero"
+[[ $got == unknown ]] || fail "FR-008 unmatched returned '$got'"; ok
+# an unreadable database leaves the caller NOT capped, not halted
+cat > "$C/s-fr008.sh" <<EOF
+got=\$(review_round_turns "$C/rd" "$now")
+[[ -z \$got ]] || { echo "unreadable db yielded [\$got]"; exit 1; }
+echo "proceeded"
+EOF
+out=$(GSP_CACHE="$C/c-fr008" GSP_MAIN="$C/absent" \
+  GOOSE_RECIPE_PATH="$C/recipes" GOOSE_SESSIONS_DB="$C/absent.db" \
+  GSP_CALIBRATION="$CAL" calsh "$C/s-fr008.sh") \
+  || fail "FR-008 an unreadable database halted the caller"
+[[ $out == proceeded ]] || fail "FR-008 unreadable db: $out"; ok
+
+# ---- a fixture git origin, so `gsp review` can clone and fetch ------
+GITD="$C/git"; mkdir -p "$GITD"
+git init -q --bare "$GITD/origin.git"
+git clone -q "$GITD/origin.git" "$C/main" 2>/dev/null
+git -C "$C/main" config user.email gsp-test@example.invalid
+git -C "$C/main" config user.name "gsp test"
+mkdir -p "$C/main/specs"
+printf '# Thing\n' > "$C/main/specs/THING_SPEC.md"
+printf '# Specs\n\n## 3. House rules\n\n1. Never invent a fact.\n' \
+  > "$C/main/specs/README.md"
+git -C "$C/main" add -A
+git -C "$C/main" commit -qm "fixture"
+for ref in refs/heads/dev refs/heads/spec/thing refs/pull/1/head \
+           refs/pull/2/head; do
+  git -C "$C/main" push -q origin "HEAD:$ref"
+done
+git -C "$C/main" fetch -q origin
+git -C "$C/main" worktree add -q "$C/wt" -b spec/thing \
+  --track origin/spec/thing 2>/dev/null \
+  || git -C "$C/main" worktree add -q "$C/wt" spec/thing
+
+# The fixture review: a model that says READY, with findings under it.
+cat > "$C/review-ready.txt" <<'EOF'
+## Verdict
+`READY`
+
+### F1 - MINOR - a cosmetic nit
+Nothing material in the diff.
+EOF
+# The body the publication must preserve byte for byte: everything
+# beneath the heading and the verdict line, which is the one line FR-010
+# is allowed to rewrite.
+tail -n +3 "$C/review-ready.txt" > "$C/review-body.txt"
+
+review_cal() {   # review_cal <cache> <pr> <db> [extra env assignments...]
+  local cache=$1 pr=$2 db=$3; shift 3
+  env GSP_CACHE="$cache" GSP_MAIN="$C/main" GSP_REVIEWS="$C/prs" \
+      GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$C/recipes" \
+      GOOSE_SESSIONS_DB="$db" GSP_CALIBRATION="$CAL" \
+      GSP_CIRCUIT="$repo/libexec/gsp-circuit" \
+      GOOSE_SHIM_OUT="$C/review-ready.txt" \
+      GOOSE_SHIM_CALLS="$cache/goose.calls" \
+      GSP_NO_POST=1 GSP_ROUND=1 GSP_NO_FALLBACK=1 GSP_TRANSPARENT=1 \
+      GSP_MAX_TURNS_PR_REVIEW=5 "$@" \
+      bash "$repo/bin/gsp" review "$pr"
+}
+
+# ---- FR-009 / FR-010: a capped round says PARTIAL -------------------
+# PR #1's review clone is $C/prs/review-pr1, and the fixture database has
+# a session there with turns == the cap (5) created after the round
+# starts. PR #2's has 4, one short of it.
+mkdir -p "$C/prs"
+cat > "$C/spec-round.json" <<EOF
+{"sessions": [
+  {"id": "cap-hit",  "working_dir": "$C/prs/review-pr1",
+   "turns": 5, "age": -600},
+  {"id": "cap-miss", "working_dir": "$C/prs/review-pr2",
+   "turns": 4, "age": -600}
+]}
+EOF
+mkdb "$C/round.db" "$C/spec-round.json"
+mkdir -p "$C/c-capped" "$C/c-uncapped"
+review_cal "$C/c-capped" 1 "$C/round.db" > "$C/capped.out" \
+  2>"$C/capped.err" \
+  || { tail -20 "$C/capped.err" >&2; fail "FR-009 gsp review failed"; }
+awk -F'\t' '$3=="review" && $5=="capped"' \
+  "$C/c-capped/incidents.log" | grep -q . \
+  || { cat "$C/c-capped/incidents.log" >&2
+       fail "FR-009 no capped review row in incidents.log"; }; ok
+awk -F'\t' '$3=="review" && $5=="capped" {print $6}' \
+  "$C/c-capped/incidents.log" | grep -q 'turns=5 cap=5' \
+  || fail "FR-009 the capped row names neither turns nor cap"; ok
+FOUND="$C/c-capped/pr1-round1.md"
+grep -qE '^[[:space:]]*`?READY' "$FOUND" \
+  && fail "FR-010 a capped round still reads as READY"; ok
+head -2 "$FOUND" | grep -q 'PARTIAL' \
+  || { head -4 "$FOUND" >&2; fail "FR-010 no PARTIAL verdict"; }; ok
+sed -n '2p' "$FOUND" | grep -q 'turns=5 cap=5' \
+  || fail "FR-010 the PARTIAL verdict omits turns or cap"; ok
+tail -n +3 "$FOUND" > "$C/capped-body.txt"
+cmp -s "$C/capped-body.txt" "$C/review-body.txt" \
+  || { diff "$C/review-body.txt" "$C/capped-body.txt" >&2
+       fail "FR-010 the findings body was not preserved verbatim"; }; ok
+# ...and the DECIDE escalation is not entered either
+cat > "$C/s-decide.sh" <<EOF
+if is_decide "$FOUND"; then echo "capped round read as DECIDE"; exit 1; fi
+EOF
+GSP_CACHE="$C/c-fr010" GSP_MAIN="$C/absent" \
+  GOOSE_RECIPE_PATH="$C/recipes" GOOSE_SESSIONS_DB="$C/absent.db" \
+  calsh "$C/s-decide.sh" || fail "FR-010 capped round entered DECIDE"; ok
+
+# An UNCAPPED round that said READY is untouched.
+review_cal "$C/c-uncapped" 2 "$C/round.db" > "$C/uncapped.out" \
+  2>"$C/uncapped.err" \
+  || { tail -20 "$C/uncapped.err" >&2; fail "FR-009 round 2 failed"; }
+awk -F'\t' '$3=="review" && $5=="capped"' \
+  "$C/c-uncapped/incidents.log" 2>/dev/null | grep -q . \
+  && fail "FR-009 a round below its cap was recorded capped"; ok
+cmp -s "$C/c-uncapped/pr2-round1.md" "$C/review-ready.txt" \
+  || { diff "$C/review-ready.txt" "$C/c-uncapped/pr2-round1.md" >&2
+       fail "FR-010 an uncapped round's verdict was rewritten"; }; ok
+grep -qE '^[[:space:]]*`?READY' "$C/c-uncapped/pr2-round1.md" \
+  || fail "FR-010 an uncapped READY stopped reading as READY"; ok
+
+# FR-010 through the loop that acts on the verdict. `gsp specloop` reads
+# the published file, and must treat a capped round exactly as it treats
+# `ISSUES: N`: no READY acknowledgement, no "clean" banner, straight to
+# another author iteration. GSP_SPECLOOP_MAX=1 stops it at the author
+# call, and the author shim makes no commit - so the run halts there and
+# the decision it made on the way is the whole assertion.
+specloop_cal() {   # specloop_cal <cache> <pr>
+  env GSP_CACHE="$1" GSP_MAIN="$C/main" GSP_REVIEWS="$C/prs" \
+      GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$C/recipes" \
+      GOOSE_SESSIONS_DB="$C/absent.db" GSP_CALIBRATION="$CAL" \
+      GSP_CIRCUIT="$repo/libexec/gsp-circuit" \
+      GOOSE_SHIM_CALLS="$1/goose.calls" GH_SHIM_BRANCH=spec/thing \
+      GH_SHIM_FILES=specs/THING_SPEC.md GSP_SPECLOOP_MAX=1 \
+      GSP_WAIT_MAX=0 GSP_NO_FALLBACK=1 \
+      bash "$repo/bin/gsp" specloop "$2"
+}
+mkdir -p "$C/c-loop-partial"
+cp "$FOUND" "$C/c-loop-partial/pr1-round1.md"
+rc=0
+specloop_cal "$C/c-loop-partial" 1 > "$C/loop-partial.log" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] || { tail -20 "$C/loop-partial.log" >&2
+  fail "FR-010 specloop exited 0 on a PARTIAL round"; }
+grep -q 'spec-author' "$C/c-loop-partial/goose.calls" \
+  || { tail -20 "$C/loop-partial.log" >&2
+       fail "FR-010 specloop did not proceed to another author iteration"; }
+ok
+# ready_ack_write's own file, by its own name (ready_ack_file).
+[[ -e "$C/c-loop-partial/ready-ack-pr1" ]] \
+  && fail "FR-010 specloop acknowledged a capped round READY"; ok
+grep -q 'OVER TO YOU' "$C/loop-partial.log" \
+  && fail "FR-010 specloop printed the clean/READY banner"; ok
+# the same loop on an UNCAPPED READY round does reach the acknowledgement
+mkdir -p "$C/c-loop-ready"
+cp "$C/c-uncapped/pr2-round1.md" "$C/c-loop-ready/pr1-round1.md"
+rc=0
+specloop_cal "$C/c-loop-ready" 1 > "$C/loop-ready.log" 2>&1 || rc=$?
+[[ $rc -eq 0 ]] || { tail -20 "$C/loop-ready.log" >&2
+  fail "FR-010 specloop did not clear on an uncapped READY (rc=$rc)"; }
+[[ -e "$C/c-loop-ready/ready-ack-pr1" ]] \
+  || { ls "$C/c-loop-ready" >&2
+       fail "FR-010 specloop reached READY without ready_ack_write"; }; ok
+grep -q '^verdict=READY$' "$C/c-loop-ready/ready-ack-pr1" \
+  || fail "FR-010 the acknowledgement does not record READY"; ok
+grep -q 'OVER TO YOU' "$C/loop-ready.log" \
+  || fail "FR-010 specloop cleared without the banner"; ok
+
+# ---- FR-011: the §6 capped-rate, over recorded caps -----------------
+cat > "$C/spec-rate.json" <<'EOF'
+{"sessions": [
+  {"id": "sr-hit",  "title": "Spec Reviewer", "working_dir": "/w/app",
+   "turns": 30},
+  {"id": "sr-miss", "title": "Spec Reviewer", "working_dir": "/w/app",
+   "turns": 4},
+  {"id": "pr-hit",  "title": "PR Reviewer",   "working_dir": "/w/app",
+   "turns": 99},
+  {"id": "pr-self", "title": "PR Reviewer",
+   "working_dir": "/w/goose-config", "turns": 999},
+  {"id": "other",   "title": "PR Fixer",      "working_dir": "/w/app",
+   "turns": 44}
+]}
+EOF
+mkdb "$C/rate.db" "$C/spec-rate.json"
+# sr-hit ran under a calibrated 25; pr-hit under an override of 99. Both
+# are capped, and only a record can say so: the current cache knows
+# neither number.
+# Written out rather than heredoc'd: JSONL is one object per LINE, and
+# the override source names a variable too long to spell inside 80
+# columns on one of them.
+python3 - "$C/rate-history.jsonl" <<'RATEPY' \
+  || fail "FR-011 history fixture"
+import json, sys
+rows = [("sr-hit", 25, "calibration"),
+        ("sr-miss", 25, "calibration"),
+        ("pr-hit", 99, "env:GSP_MAX_TURNS_PR_REVIEW")]
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    for sid, cap, src in rows:
+        fh.write(json.dumps({"session_id": sid, "effective_cap": cap,
+                             "source": src}) + "\n")
+RATEPY
+rate_start=$(( $(date +%s) - 86400 ))
+rate_end=$(( $(date +%s) + 86400 ))
+rate() {   # rate <history> [--json]
+  python3 "$CAL" --capped-rate --db "$C/rate.db" --cap-history "$1" \
+    --start "$rate_start" --end "$rate_end" \
+    --title "Spec Reviewer" --title "PR Reviewer" "${@:2}"
+}
+rate "$C/rate-history.jsonl" --json > "$C/rate.json" \
+  || fail "FR-011 capped-rate exited non-zero on complete coverage"
+python3 - "$C/rate.json" <<'PY' || fail "FR-011 numerator/denominator"
+import json, sys
+r = json.load(open(sys.argv[1], encoding="utf-8"))
+assert r["eligible"] == 3, r          # the goose-config session is out
+assert r["capped"] == 2, r            # 30 >= 25 and 99 >= 99
+assert abs(r["pct"] - 66.7) < 0.05, r
+caps = {s["session_id"]: s["effective_cap"] for s in r["sessions"]}
+assert caps == {"sr-hit": 25, "sr-miss": 25, "pr-hit": 99}, caps
+assert "other" not in caps, "an untitled role leaked in"
+assert not r["problems"], r["problems"]
+PY
+ok
+rate "$C/rate-history.jsonl" > "$C/rate.txt" \
+  || fail "FR-011 text render exited non-zero"
+grep -q 'capped 2/3 session(s) (66.7%)' "$C/rate.txt" \
+  || { cat "$C/rate.txt" >&2; fail "FR-011 text summary"; }; ok
+# a missing record is a hole in the history, not a session to drop
+grep -v '"session_id": "pr-hit"' "$C/rate-history.jsonl" \
+  > "$C/rate-missing.jsonl"
+rate "$C/rate-missing.jsonl" >/dev/null 2>&1 \
+  && fail "FR-011 reported a rate with a record missing"; ok
+# and so is a duplicate one
+cat "$C/rate-history.jsonl" "$C/rate-history.jsonl" \
+  > "$C/rate-dup.jsonl"
+rate "$C/rate-dup.jsonl" >/dev/null 2>&1 \
+  && fail "FR-011 reported a rate with a duplicated record"; ok
+
+# ---- the house rules this change is bound by -------------------------
+bash -n "$repo/bin/gsp" || fail "bin/gsp syntax"; ok
+python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' \
+  "$CAL" || fail "gsp-calibration syntax"; ok
+python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' \
+  "$repo/libexec/gsp-usage" || fail "gsp-usage syntax"; ok
+# §5 / §7 item 8: the floor VALUES are not this unit's to change.
+python3 - "$repo/bin/gsp" <<'PY' || fail "a static floor value moved"
+import re, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+want = """  case "$1" in
+    spec-author)                        printf 20 ;;
+    spec-review|spec-verify|spec-draft) printf 25 ;;
+    pr-review)                          printf 25 ;;
+    pr-fix)                             printf 30 ;;
+    impl)                               printf 60 ;;
+    *)                                  printf 8  ;;
+  esac"""
+assert want in src, "ENS-GSP-HARD-001 FR-007's floor table is not intact"
+PY
+ok
+for r in "$repo"/recipes/*.yaml; do
+  python3 -c 'import yaml,sys; yaml.safe_load(open(sys.argv[1]))' "$r" \
+    || fail "recipe does not parse as YAML: $r"
+done; ok
+
+unset -f calsh calpy mkdb usage_cal review_cal specloop_cal rate

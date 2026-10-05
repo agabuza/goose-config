@@ -1,0 +1,586 @@
+#!/usr/bin/env python3
+"""Calibrated per-role turn caps (ENS-GSP-CALIB-001 §4.1, FR-001..FR-003,
+FR-008, FR-011).
+
+ENS-GSP-HARD-001 FR-007 gave every role a static `--max-turns` floor,
+calibrated once on 2026-09-23..30 traffic. Applied to the very next week
+of the real storefront loop those same numbers would have cut short 4 of
+10 Spec Author, 5 of 14 Spec Reviewer and 6 of 20 PR Reviewer sessions
+(issue #66) — and a capped reviewer is not merely slow, it is forced
+into a final turn that may be a partial read of the diff, on the one
+gate that decides whether a PR goes back to the owner to merge.
+
+So the floor stays a floor and this file supplies the ceiling: each
+role's cap tracks that role's OWN recent traffic.
+
+Four rules hold everywhere below:
+
+  * The role-title mapping and the percentile method are `gsp-usage`'s,
+    imported rather than re-stated (FR-001, FR-002). A second definition
+    of either is a second answer to "how many turns did that role take".
+  * Sessions whose `working_dir` contains `goose-config` are excluded:
+    they are the orchestrator's own self-development traffic, not the
+    workflow the floors were calibrated against (§0.3). On the window
+    §2 measured, 68 such sessions would otherwise have polluted every
+    role's sample.
+  * Calibration is per RECIPE TITLE, never per floor value.
+    `max_turns_for` gives spec-review, spec-verify and spec-draft the
+    same 25, but their titles are three different strings and their
+    workloads are three different jobs (§2).
+  * A sample too small to mean anything never raises a cap. Below
+    `--min-sessions` the floor wins outright, and the figure that lost
+    is still reported so the fallback is visible rather than silent
+    (FR-002).
+
+Exit codes, for the shell caller that has to record WHY a cap is what it
+is (FR-005's `source`) and cannot read it off the number:
+
+  0  resolved by calibration (sample at or above `--min-sessions`)
+  3  resolved to the static floor on a small sample
+  1  usage error, or the database could not be read at all
+
+stdout in both 0 and 3 is the effective cap and nothing else.
+"""
+from __future__ import annotations
+import argparse
+import collections
+import datetime
+import importlib.machinery
+import importlib.util
+import json
+import math
+import os
+import sqlite3
+import sys
+
+WINDOW_DAYS = 14
+MIN_SESSIONS = 8
+PERCENTILE = 95.0
+HEADROOM = 1.2
+UNKNOWN = "unknown"
+
+
+def _load_usage_module():
+    """Import the sibling `gsp-usage` (hyphenated, so not importable).
+
+    `role_of` and `percentile` are ENS-GSP-TELE-001's, and FR-001/FR-002
+    require the same two definitions here — so they are imported, not
+    copied. Bytecode caching is off for the same reason `gsp-usage`
+    turns it off for `gsp-models`: a read-only computation has no
+    business dropping a `__pycache__` entry into the checkout it read.
+    """
+    path = os.environ.get("GSP_USAGE_LIB") or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "gsp-usage")
+    if not os.path.isfile(path):
+        raise SystemExit("no usage library at %s" % path)
+    loader = importlib.machinery.SourceFileLoader("gsp_usage", path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    was = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader.exec_module(mod)
+    finally:
+        sys.dont_write_bytecode = was
+    return mod
+
+
+U = _load_usage_module()
+
+
+# ------------------------------------------------------------------ query
+# One `usage_ledger` row per turn, grouped by session, rolled up to the
+# session's `recipe_json.title` exactly as `role_of()` does. The join is
+# INNER on purpose: a ledger row with no `sessions` row carries no
+# `working_dir`, so §0.3's exclusion cannot be applied to it and it
+# cannot honestly be counted either way.
+#
+# The relative window is spelled the way `gsp-usage`'s own LEDGER_SQL
+# spells it (FR-001), so "last 14 days" means the same thing in both.
+WINDOW_SQL = """
+  select u.session_id, s.recipe_json
+  from usage_ledger u join sessions s on u.session_id = s.id
+  where u.created_timestamp > strftime('%s','now',?)
+    and instr(s.working_dir, 'goose-config') = 0
+"""
+
+RANGE_SQL = """
+  select u.session_id, s.recipe_json
+  from usage_ledger u join sessions s on u.session_id = s.id
+  where u.created_timestamp >= ? and u.created_timestamp < ?
+    and instr(s.working_dir, 'goose-config') = 0
+"""
+
+# FR-008. A review round's own session, with no new instrumentation:
+# `review)` holds a per-PR flock over this exact directory for the whole
+# round, so the newest row at that `working_dir` created at or after the
+# round's own start is that round's session and nothing else.
+# `created_at` is stored as a UTC 'YYYY-MM-DD HH:MM:SS' string, which is
+# what `strftime('%s', ...)` reads; it tracks the first ledger row of
+# the same session to within ten seconds on this host.
+LAST_SESSION_SQL = """
+  select s.id, count(u.id)
+  from sessions s left join usage_ledger u on u.session_id = s.id
+  where s.working_dir = ?
+    and cast(strftime('%s', s.created_at) as integer) >= ?
+  group by s.id
+  order by cast(strftime('%s', s.created_at) as integer) desc, s.id desc
+  limit 1
+"""
+
+
+def connect(path: str):
+    """Read-only, always. Nothing here ever writes to sessions.db."""
+    return sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+
+
+def _per_session(rows) -> dict:
+    """{session_id: (role, turns)} from (session_id, recipe_json) rows."""
+    out = {}
+    for sid, recipe_json in rows:
+        role, turns = out.get(sid, (None, 0))
+        out[sid] = (role if role is not None else U.role_of(recipe_json),
+                    turns + 1)
+    return out
+
+
+def _by_role(per_session: dict) -> dict:
+    grouped = collections.defaultdict(list)
+    for role, turns in per_session.values():
+        grouped[role].append(turns)
+    return {role: sorted(v) for role, v in grouped.items()}
+
+
+def role_turns(conn, window_days: int = WINDOW_DAYS) -> dict:
+    """FR-001: {role title: [turns per session]} over the last N days."""
+    return _by_role(_per_session(
+        conn.execute(WINDOW_SQL, ("-%d day" % int(window_days),))))
+
+
+def role_turns_between(conn, start, end) -> dict:
+    """FR-011's window form: the same grouping over [start, end)."""
+    return _by_role(_per_session(
+        conn.execute(RANGE_SQL, (int(start), int(end)))))
+
+
+def sessions_between(conn, start, end) -> dict:
+    """{session_id: (role, turns)} over [start, end) — FR-011 needs the
+    session identities, not just the shape of the sample."""
+    return _per_session(conn.execute(RANGE_SQL, (int(start), int(end))))
+
+
+def last_session(conn, working_dir: str, since) -> tuple:
+    """FR-008: (session_id, turns) for the newest session at
+    `working_dir` created at or after `since`, else None."""
+    row = conn.execute(LAST_SESSION_SQL,
+                       (working_dir, int(since))).fetchone()
+    if row is None:
+        return None
+    return (row[0], int(row[1] or 0))
+
+
+# ------------------------------------------------------------------ maths
+def effective_cap(turns, floor, min_sessions: int = MIN_SESSIONS) -> dict:
+    """FR-002, pure: one role's sample against one role's floor.
+
+    The floor arrives as an argument and is never duplicated here —
+    ENS-GSP-HARD-001 FR-007 owns those numbers (§5 non-goal), and a
+    second copy of them in this file would be a second place to change
+    them.
+
+    `calibrated` is reported even when it loses, so the small-sample
+    fallback is visible rather than silent.
+    """
+    turns = list(turns)
+    floor = int(floor)
+    min_sessions = int(min_sessions)
+    p95 = U.percentile(turns, PERCENTILE)
+    # `ceil` over a binary float is one ULP away from an off-by-one cap:
+    # a true p95*1.2 of 30.0 arriving as 30.000000000000004 would ceil to
+    # 31. Rounding at the ninth decimal first removes that artefact and
+    # cannot move any value a turn count can actually produce.
+    calibrated = int(math.ceil(round(p95 * HEADROOM, 9)))
+    fallback = len(turns) < min_sessions
+    return {
+        "n": len(turns),
+        "min_sessions": min_sessions,
+        "p95": p95,
+        "calibrated": calibrated,
+        "floor": floor,
+        "effective": floor if fallback else max(floor, calibrated),
+        "fallback": fallback,
+    }
+
+
+# ------------------------------------------------------- cache and history
+def _write_json(path: str, data) -> None:
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp, path)
+
+
+def merge_cache(path: str, recipe: str, entry: dict) -> dict:
+    """FR-003: one recipe's entry in, every other recipe's entry kept.
+
+    Whole-file overwrite is the bug this exists to avoid: `max_turns_for`
+    resolves one recipe per invocation, so a writer that rewrote the file
+    would leave the cache holding only whichever role ran last.
+    """
+    data = {}
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (ValueError, OSError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+    data[recipe] = entry
+    _write_json(path, data)
+    return data
+
+
+def now_stamp() -> str:
+    return datetime.datetime.now().astimezone().isoformat(
+        timespec="seconds")
+
+
+def load_history(path: str) -> list:
+    """FR-005's cap-history records, newest last. Absent is empty, but
+    unreadable is fatal: FR-011 must fail rather than report a rate over
+    a history it could not read."""
+    if not os.path.exists(path):
+        return []
+    out = []
+    with open(path, encoding="utf-8") as fh:
+        for n, line in enumerate(fh, 1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                raise SystemExit(
+                    "cap history %s line %d is not JSON" % (path, n))
+            if not isinstance(rec, dict):
+                raise SystemExit(
+                    "cap history %s line %d is not an object" % (path, n))
+            out.append(rec)
+    return out
+
+
+def append_history(path: str, rec: dict) -> None:
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, sort_keys=True) + "\n")
+
+
+# ------------------------------------------------------------ capped rate
+def capped_rate(conn, history: list, start, end, titles) -> dict:
+    """FR-011. Each eligible session is compared against the cap ITS OWN
+    record says was applied, never against a current cache value — an
+    overridden session and a calibrated one are both measurable, and
+    neither is retrospectively re-judged against a number that has since
+    moved.
+
+    Zero or multiple records for an eligible session is a hole in the
+    history, not a session to skip: §6 must fail rather than report a
+    rate that quietly drops it.
+    """
+    want = set(titles)
+    eligible = {sid: (role, turns)
+                for sid, (role, turns) in
+                sessions_between(conn, start, end).items()
+                if role in want}
+    by_session = collections.defaultdict(list)
+    for rec in history:
+        by_session[rec.get("session_id")].append(rec)
+
+    per_role = collections.defaultdict(lambda: {"capped": 0, "total": 0})
+    problems, rows, capped = [], [], 0
+    for sid in sorted(eligible):
+        role, turns = eligible[sid]
+        found = by_session.get(sid, [])
+        if len(found) != 1:
+            problems.append("%s (%s): %d cap-history record(s)"
+                            % (sid, role, len(found)))
+            continue
+        try:
+            cap = int(found[0]["effective_cap"])
+        except (KeyError, TypeError, ValueError):
+            problems.append("%s (%s): cap-history record has no usable "
+                            "effective_cap" % (sid, role))
+            continue
+        hit = turns >= cap
+        capped += 1 if hit else 0
+        per_role[role]["total"] += 1
+        per_role[role]["capped"] += 1 if hit else 0
+        rows.append({"session_id": sid, "role": role, "turns": turns,
+                     "effective_cap": cap, "capped": hit,
+                     "source": found[0].get("source")})
+
+    total = len(rows)
+    return {
+        "start": int(start), "end": int(end),
+        "titles": sorted(want),
+        "capped": capped, "eligible": total,
+        "pct": U.pct(capped, total, 1),
+        "roles": [{"role": r, "capped": per_role[r]["capped"],
+                   "eligible": per_role[r]["total"],
+                   "pct": U.pct(per_role[r]["capped"],
+                                per_role[r]["total"], 1)}
+                  for r in sorted(per_role)],
+        "sessions": rows,
+        "problems": problems,
+    }
+
+
+def render_capped_rate(rep: dict) -> list:
+    lines = ["== reviewer capped-rate, %d..%d =="
+             % (rep["start"], rep["end"]),
+             "titles: %s" % ", ".join(rep["titles"])]
+    for r in rep["roles"]:
+        lines.append("  %-26s %d/%d (%.1f%%)"
+                     % (r["role"], r["capped"], r["eligible"], r["pct"]))
+    lines.append("capped %d/%d session(s) (%.1f%%)"
+                 % (rep["capped"], rep["eligible"], rep["pct"]))
+    lines.append("each session is judged against the cap its own "
+                 "cap-history record")
+    lines.append("  says was applied (FR-011), not against today's "
+                 "calibration cache.")
+    return lines
+
+
+# ------------------------------------------------------------------- caps
+def caps_for_floors(conn, floors: dict, window_days: int,
+                    min_sessions: int) -> dict:
+    """FR-006's input: every role's current effective cap in one query.
+
+    `gsp usage` needs the whole table at once, and `floors` comes from
+    bin/gsp — the same source FR-005 resolves a single recipe's cap
+    from, so the report and the runtime cannot disagree about a floor.
+    """
+    samples = role_turns(conn, window_days)
+    out = {}
+    for title, floor in floors.items():
+        entry = effective_cap(samples.get(title, []), floor, min_sessions)
+        entry["window_days"] = int(window_days)
+        out[title] = entry
+    return out
+
+
+# -------------------------------------------------------------------- CLI
+def _resolve(args) -> int:
+    for name in ("recipe", "floor", "cache"):
+        if getattr(args, name) in (None, ""):
+            raise SystemExit("--%s is required to resolve a cap" % name)
+    if not args.title or len(args.title) != 1:
+        raise SystemExit("exactly one --title is required to resolve "
+                         "a cap")
+    title = args.title[0]
+    try:
+        conn = connect(args.db)
+        samples = role_turns(conn, args.window_days)
+    except sqlite3.Error as exc:
+        print("gsp-calibration: %s: %s" % (args.db, exc), file=sys.stderr)
+        return 1
+    entry = effective_cap(samples.get(title, []), args.floor,
+                          args.min_sessions)
+    entry["window_days"] = int(args.window_days)
+    entry["title"] = title
+    entry["computed_at"] = now_stamp()
+    merge_cache(args.cache, args.recipe, entry)
+    print(entry["effective"])
+    return 3 if entry["fallback"] else 0
+
+
+def read_floors(path: str) -> dict:
+    """`<title>\\t<floor>` per line, as bin/gsp can emit it with one
+    printf - the caller is shell, so it hands over lines, not JSON.
+
+    A title reached from two recipes keeps the LOWER floor: calibration
+    may raise a cap above a floor but never below one, so the lower input
+    is the one that cannot silently inflate the reported cap.
+    """
+    floors = {}
+    with open(path, encoding="utf-8") as fh:
+        for n, line in enumerate(fh, 1):
+            line = line.rstrip("\n")
+            if not line.strip():
+                continue
+            title, _, raw = line.partition("\t")
+            title = title.strip()
+            try:
+                floor = int(raw.strip())
+            except ValueError:
+                raise SystemExit("%s line %d: no floor after the tab"
+                                 % (path, n))
+            if not title:
+                raise SystemExit("%s line %d: empty title" % (path, n))
+            floors[title] = min(floors.get(title, floor), floor)
+    return floors
+
+
+def _caps(args) -> int:
+    if not args.floors:
+        raise SystemExit("--floors is required with --caps")
+    floors = read_floors(args.floors)
+    try:
+        conn = connect(args.db)
+        caps = caps_for_floors(conn, floors, args.window_days,
+                               args.min_sessions)
+    except sqlite3.Error as exc:
+        print("gsp-calibration: %s: %s" % (args.db, exc), file=sys.stderr)
+        return 1
+    json.dump(caps, sys.stdout, indent=2, sort_keys=True)
+    sys.stdout.write("\n")
+    return 0
+
+
+def _last_session(args, turns_only: bool) -> int:
+    """FR-008. Best-effort by contract: an unreadable database or an
+    unmatched directory is "unknown", never an exception and never a
+    non-zero exit. The caller is finishing a review round that already
+    succeeded, and this signal must not be able to halt it.
+    """
+    if args.working_dir is None or args.since is None:
+        raise SystemExit("--working-dir and --since are required")
+    try:
+        found = last_session(connect(args.db), args.working_dir,
+                             args.since)
+    except (sqlite3.Error, ValueError) as exc:
+        print("gsp-calibration: %s: %s" % (args.db, exc), file=sys.stderr)
+        found = None
+    if found is None:
+        print(UNKNOWN)
+        return 0
+    sid, turns = found
+    print(turns if turns_only else "%s\t%d" % (sid, turns))
+    return 0
+
+
+def _record_cap(args) -> int:
+    """FR-005's durable record, written after session attribution.
+
+    Attribution and the append are one call because a session that
+    cannot be attributed must leave NO record: FR-011 reads a missing
+    record as a hole in the history, which is exactly what it is, and a
+    record keyed to the wrong session would be worse than none.
+    """
+    if args.cap_history is None:
+        raise SystemExit("--cap-history is required with --record-cap")
+    for name in ("recipe", "effective_cap", "source"):
+        if getattr(args, name) in (None, ""):
+            raise SystemExit("--%s is required with --record-cap"
+                             % name.replace("_", "-"))
+    if args.working_dir is None or args.since is None:
+        raise SystemExit("--working-dir and --since are required")
+    try:
+        found = last_session(connect(args.db), args.working_dir,
+                             args.since)
+    except (sqlite3.Error, ValueError) as exc:
+        print("gsp-calibration: %s: %s" % (args.db, exc), file=sys.stderr)
+        found = None
+    if found is None:
+        print(UNKNOWN)
+        return 0
+    sid, turns = found
+    append_history(args.cap_history, {
+        "session_id": sid,
+        "recipe": args.recipe,
+        "title": (args.title or [""])[0],
+        "effective_cap": int(args.effective_cap),
+        "source": args.source,
+        "turns": turns,
+        "working_dir": args.working_dir,
+        "recorded_at": now_stamp(),
+    })
+    print(sid)
+    return 0
+
+
+def _capped_rate(args) -> int:
+    if args.cap_history is None:
+        raise SystemExit("--cap-history is required with --capped-rate")
+    if args.start is None or args.end is None:
+        raise SystemExit("--start and --end are required with "
+                         "--capped-rate")
+    if not args.title:
+        raise SystemExit("at least one --title is required with "
+                         "--capped-rate")
+    history = load_history(args.cap_history)
+    try:
+        conn = connect(args.db)
+        rep = capped_rate(conn, history, args.start, args.end,
+                          args.title)
+    except sqlite3.Error as exc:
+        print("gsp-calibration: %s: %s" % (args.db, exc), file=sys.stderr)
+        return 1
+    if args.as_json:
+        json.dump(rep, sys.stdout, indent=2, sort_keys=True)
+        sys.stdout.write("\n")
+    else:
+        for line in render_capped_rate(rep):
+            print(line)
+    if rep["problems"]:
+        print("cap-history coverage is incomplete - refusing to report a "
+              "rate (FR-011):", file=sys.stderr)
+        for p in rep["problems"]:
+            print("  %s" % p, file=sys.stderr)
+        return 1
+    return 0
+
+
+def main(argv: list) -> int:
+    p = argparse.ArgumentParser(prog="gsp-calibration")
+    p.add_argument("--db", required=True)
+    p.add_argument("--recipe")
+    p.add_argument("--title", action="append",
+                   help="repeatable for --capped-rate; exactly one when "
+                        "resolving a cap")
+    p.add_argument("--floor", type=int)
+    p.add_argument("--cache")
+    p.add_argument("--floors")
+    p.add_argument("--window-days", type=int, default=int(
+        os.environ.get("GSP_CAL_WINDOW_DAYS") or WINDOW_DAYS))
+    p.add_argument("--min-sessions", type=int, default=int(
+        os.environ.get("GSP_CAL_MIN_SESSIONS") or MIN_SESSIONS))
+    p.add_argument("--cap-history")
+    p.add_argument("--working-dir")
+    p.add_argument("--since", type=int)
+    p.add_argument("--effective-cap", type=int)
+    p.add_argument("--source")
+    p.add_argument("--start", type=int)
+    p.add_argument("--end", type=int)
+    p.add_argument("--json", action="store_true", dest="as_json")
+    p.add_argument("--caps", action="store_true")
+    p.add_argument("--last-session", action="store_true")
+    p.add_argument("--last-session-turns", action="store_true")
+    p.add_argument("--record-cap", action="store_true")
+    p.add_argument("--capped-rate", action="store_true")
+    args = p.parse_args(argv)
+    if args.min_sessions < 0 or args.window_days <= 0:
+        raise SystemExit("--window-days must be positive and "
+                         "--min-sessions non-negative")
+    if args.capped_rate:
+        return _capped_rate(args)
+    if args.record_cap:
+        return _record_cap(args)
+    if args.last_session_turns:
+        return _last_session(args, True)
+    if args.last_session:
+        return _last_session(args, False)
+    if args.caps:
+        return _caps(args)
+    return _resolve(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
