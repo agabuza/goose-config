@@ -25,6 +25,7 @@ orchestrator's own code.
 | ENS-GSP-CONT-001 | Proposed — both ODs accepted | 1.0.1 |
 | ENS-GSP-VERD-001 | Proposed — merge blocked by OD-GSP-VERD-001-001 | 1.0.3 |
 | ENS-GSP-HYG-001 | Proposed — merge blocked by four OD rows | 1.0.3 |
+| ENS-GSP-PROV-001 | Proposed — merge blocked by one OD row | 1.0.3 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
 `ENS-GSP-TELE-001`: `specs/GSP_TELEMETRY_MODEL_REGISTRY_SPECIFICATION.md` —
@@ -79,6 +80,7 @@ The constitution `gsp` passes to every role working in this repository:
 | ENS-GSP-CONT-001 | Proposed — ODs accepted | 1.0.1 | Case file, cap. |
 | ENS-GSP-VERD-001 | Proposed — OD blocks merge | 1.0.3 | JSON verdicts. |
 | ENS-GSP-HYG-001 | Proposed — 4 ODs block merge | 1.0.3 | Dead forks, lint. |
+| ENS-GSP-PROV-001 | Proposed — 1 OD blocks merge | 1.0.3 | Receipts, janitor. |
 
 | Decision | Status | Scope | Notes |
 |---|---|---|---|
@@ -92,6 +94,7 @@ The constitution `gsp` passes to every role working in this repository:
 | OD-GSP-HYG-001-002 | Proposed | ENS-GSP-HYG-001 FR-006 | Lint allowlist. |
 | OD-GSP-HYG-001-003 | Proposed | ENS-GSP-HYG-001 FR-004 | Model-name rule. |
 | OD-GSP-HYG-001-004 | Proposed | ENS-GSP-HYG-001 FR-001 | 7th orphan file. |
+| OD-GSP-PROV-001-001 | Proposed | ENS-GSP-PROV-001 FR-007 | Roadmap line? |
 
 - **OD-GSP-HARD-001-001** — title: Confirm FR-005 timeout defaults;
   status: proposed; decided_by: owner; date: 2026-09-30; scope:
@@ -193,3 +196,17 @@ The constitution `gsp` passes to every role working in this repository:
   This record blocks MERGE of the implementing PR only (ENS-GSP-HYG-001
   §7 item 10); drafting and building it may proceed unblocked, per the
   standing instruction.
+- **OD-GSP-PROV-001-001** — title: Does `roadmap_pr`/`roadmap_section`
+  need its own PR-body line so it survives cache deletion too?; status:
+  proposed; decided_by: spec-author, under the orchestrator's 2026-10-01
+  standing instruction to build the high-impact backlog without waiting on
+  merge; date: 2026-10-01; scope: ENS-GSP-PROV-001 FR-007; supersedes: none;
+  revisit_when: the owner confirms, changes, or rejects adding a third PR
+  body line (e.g. `Roadmap: #<pr> <section>`) so `gsp receipts link`'s
+  roadmap attribution is recoverable from GitHub alone, like the spec/impl/
+  status chain FR-005-FR-006 already make recoverable, instead of the
+  interim default (no third line; that one field stays local-only and is
+  lost if `$CACHE/build-pr<N>.receipt` is deleted before the roadmap link
+  is read). This record blocks MERGE of the implementing PR only
+  (ENS-GSP-PROV-001 §7 item 11); drafting and building it may proceed
+  unblocked, per the standing instruction.
