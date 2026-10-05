@@ -1,14 +1,11 @@
 # GSP Install Drift Detection
 
 **Specification ID:** ENS-GSP-INSTALL-001
-**Status:** Proposed — binds drafting nothing: building the implementing PR
-MAY begin once this specification reaches Ready, per the owner's standing
-2026-10-01/2026-10-05 instructions not to wait on merge for the high-impact
-backlog. No owner decision (OD) blocks this specification: issue #65 states
-its own baseline, numeric target and re-measure command directly (§6), so
-there is nothing left for the owner to rule on before implementation — only
-house rule 5's ordinary merge gate applies.
-**Version:** 1.0.0
+**Status:** Proposed — implementation drafting MAY begin under the owner's
+stated 2026-10-01/2026-10-05 instruction; MERGE remains subject to house
+rule 5 while the owner-confirmation question in `specs/README.md` §8 is
+open. The default is kept pending that confirmation.
+**Version:** 1.0.1
 
 ## 0. Scope notes and open questions
 
@@ -56,7 +53,7 @@ copied recipes, `config.yaml` and `permission.yaml` — never `bin/gsp` or
 any `libexec/` helper — and nothing told anyone to run it regardless. A
 merged fix that nobody has installed is not a fix; it is a line in a PR
 description. This unit makes the installed copy's staleness visible
-on every `gsp` invocation, makes `sync-goose-config install` actually
+on every `gsp` invocation, makes `sync-goose-config --install` actually
 install everything `gsp` depends on, and makes that staleness
 machine-checkable in CI-style automation via `--check`'s exit code.
 
@@ -166,25 +163,29 @@ ignored): `bin/gsp` and, for every helper `bin/gsp` needs installed,
 `libexec/<name>`. Destination mapping is mechanical: `bin/gsp` ->
 `$HOME/.local/bin/gsp`; `libexec/<name>` -> `$HOME/.local/libexec/<name>`
 (the same `bin`/`libexec` subdirectory names on both sides). Mode is 644
-for `libexec/models.json`, 755 for every other listed path. This file is
+for every `*.json` entry, 755 for every other listed path. This file is
 read by `sync-goose-config` (§4.3, §4.4), and its content is what
 `INSTALL.md` must match (§4.6) and what tests check for completeness
 against.
 
-The manifest MUST be a superset of every basename `bin/gsp` itself
-resolves through the `$HOME/.local/libexec/<name>` convention (§2) — this
-is a floor, not the whole list: `gsp-models` and `gsp-recipe-sync` are
-required entries too, because they are companion CLIs this toolset
-ships and issue #65 names them directly, even though `bin/gsp`'s own
-code never opens them by that path.
+The manifest MUST be a superset of every helper basename `bin/gsp` itself
+resolves through the `$HOME/.local/libexec/gsp-<name>` convention (§2) —
+this is a floor, not the whole list: `gsp-models` and `gsp-recipe-sync`
+are required entries too, because they are companion CLIs this toolset
+ships and issue #65 names them directly, even though `bin/gsp`'s own code
+never opens them by that path. It MUST list `libexec/gsp-calibration`; the
+implementing change MUST NOT merge before ENS-GSP-CALIB-001's
+`gsp-calibration` code has landed. The generated `gsp-installed.json` stamp
+(FR-002) is not a manifest entry.
 *Acceptance:* `install-manifest.txt` exists, is non-empty, and every line
-names a path that exists in the repository. Extract every literal
-`.local/libexec/<name>` occurrence from `bin/gsp` via
-`grep -oE '\.local/libexec/[A-Za-z0-9_.-]+' bin/gsp`, strip the prefix,
-and assert each resulting `libexec/<name>` appears in the manifest (the
-floor). Separately assert `libexec/gsp-models` and
-`libexec/gsp-recipe-sync` are present (the named additions). Assert
-`bin/gsp` is present exactly once.
+names a path that exists in the repository. Extract every literal helper
+`.local/libexec/gsp-<name>` occurrence from `bin/gsp` via
+`grep -oE '\.local/libexec/gsp-[a-z-]+(\.json)?' bin/gsp | grep -v
+'^\.local/libexec/gsp-installed\.json$'`, strip the prefix, and assert each
+resulting `libexec/<name>` appears in the manifest (the floor). Separately
+assert `libexec/gsp-models` and `libexec/gsp-recipe-sync` are present (the
+named additions), that `gsp-installed.json` is absent, and that `bin/gsp`
+is present exactly once.
 
 ### 4.2 Provenance stamp
 
@@ -194,10 +195,11 @@ floor). Separately assert `libexec/gsp-models` and
 
 **FR-002.** On a successful `sync-goose-config --install` run (FR-003),
 after every manifest file has been considered, `sync-goose-config` writes
-`~/.local/libexec/gsp-installed.json` (path overridable via
-`GSP_INSTALLED_STAMP`, for tests only — §0.3-style fixed default
-otherwise) containing exactly three fields: `sha` (`git -C "$repo_dir"
-rev-parse HEAD`, the goose-config checkout performing the install,
+`$GSP_INSTALL_HOME/.local/libexec/gsp-installed.json` (with
+`GSP_INSTALL_HOME` defaulting to `$HOME`; path also overridable via
+`GSP_INSTALLED_STAMP`, for tests only) containing exactly three fields:
+`sha` (`git -C "$repo_dir" rev-parse HEAD`, the goose-config checkout
+performing the install,
 written even when `copied` is 0 because the install still reflects that
 checkout's state), `date` (the install's own timestamp, ISO 8601, local
 offset), and `files` (the manifest's repo-relative path list, §4.1, in
@@ -226,9 +228,14 @@ path in `install-manifest.txt` (§4.1) to its mapped destination (§4.1),
 using the stated mode, for any destination that is missing or whose
 content differs from the repo's copy (byte comparison — these are
 scripts and one JSON data file, not semver-tagged recipes, so FR-024's
-version comparison does not apply here). This is additive to the
-existing recipe/`config.yaml`/`permission.yaml` copy (FR-025, unchanged,
-§0.1): both run in the same `--install` invocation.
+version comparison does not apply here). A missing or unreadable
+`install-manifest.txt` is a no-op for this manifest-copy step; it does not
+make `--install` non-zero. `GSP_INSTALL_HOME`, defaulting to `$HOME`, sets
+the manifest destination root for fixtures; it MUST be used for every
+manifest destination and stamp path, so a fixture never writes to real
+`~/.local`. This is additive to the existing recipe/`config.yaml`/
+`permission.yaml` copy (FR-025, unchanged, §0.1): both run in the same
+`--install` invocation.
 *Acceptance:* fixture repo manifest naming `bin/gsp` and one
 `libexec/` entry, fixture `$HOME/.local` empty; run `--install`; assert
 both destinations exist with content identical to the repo copies and
@@ -236,7 +243,8 @@ the correct mode (755 for both in this fixture). A second fixture seeds
 one destination already present and byte-identical; assert it is left
 with the same mtime (no gratuitous rewrite) while the missing one is
 still created. A third fixture includes a `.json` manifest entry; assert
-its installed mode is 644.
+its installed mode is 644. A fixture without a readable manifest exits
+zero and leaves its `GSP_INSTALL_HOME` tree unchanged.
 
 **FR-004.** Before `--install` overwrites a manifest destination whose
 existing content differs from the repo's copy, it copies the existing
@@ -265,18 +273,24 @@ identical timestamp suffix.
 destination (missing-destination or content-differs, same comparison
 FR-003 uses) and prints one line per differing or missing file:
 `<repo-relative-path>\tmissing` or `<repo-relative-path>\t
-content-differs`. The command's exit code is non-zero when EITHER this
-manifest comparison OR the existing recipe comparison (FR-024,
-unchanged) reports drift, and zero only when both report none. This is
-additive to FR-024's existing TSV rows and summary lines, which are
-unchanged in format and meaning (§0.1).
+content-differs`. A missing or unreadable manifest is a no-op for this
+comparison. The manifest comparison MUST run and print its rows before
+the existing installed-recipes guard, so fresh-install drift is visible.
+The command's exit code is non-zero when EITHER this manifest comparison
+OR the existing recipe comparison (FR-024, unchanged) reports drift, and
+zero only when both report none. This is additive to FR-024's existing
+TSV rows and summary lines, which are unchanged in format and meaning
+(§0.1).
 *Acceptance:* fixture repo/installed pair with recipes in sync but one
 manifest file (e.g. `bin/gsp`) missing from the fixture installed tree;
 assert `--check` exits non-zero and its output contains a `bin/gsp
 \tmissing` line. A second fixture with recipes AND the manifest both in
 sync asserts exit 0 and no manifest-drift lines. A third fixture with
 recipes out of sync but the manifest in sync asserts non-zero exit
-(FR-024 alone still governs it) with no manifest-drift lines present.
+(FR-024 alone still governs it) with no manifest-drift lines present. A
+fresh-install fixture with no installed recipes and a missing manifest
+destination prints its manifest-drift row before the recipe guard. A
+fixture without a readable manifest preserves FR-024's existing result.
 
 ### 4.5 Drift signal at `gsp` command start
 
@@ -303,9 +317,12 @@ signal must never be able to fail a caller). Behaviour:
    fetch failure or timeout, keep using the existing cached `origin_sha`
    if one exists; if none exists, print nothing and exit 0.
 4. Compare the stamp's `sha` to the resolved `origin_sha` (fresh or
-   cached). Equal: print nothing. Different: print exactly one line
-   naming both as short (7-char) shas and instructing
-   `sync-goose-config install`.
+   cached). Print nothing when they are equal or when `origin/main` is an
+   ancestor of the stamp (`git merge-base --is-ancestor origin/main <sha>`).
+   Otherwise print exactly one line naming both as short (7-char) shas and
+   instructing `sync-goose-config --install`. The bounded fetch applies to
+   every `gsp` command that invokes this check, including local-only ones;
+   that cost is accepted to keep the command-start signal uniform.
 *Acceptance (no network, no stubbed `git` — real local fixture repos):*
 build a bare "origin" repo and a clone "repo" of it with one commit A.
 (a) Stamp sha = A, empty cache: run `check`; assert no output and the
@@ -315,13 +332,14 @@ cache now holds `origin_sha=A`. (b) Push commit B to the bare origin
 `origin_sha` is STILL A (the cached fetch was not repeated). (c)
 Rewrite the cache's `fetched_at` to 25 hours in the past; re-run
 `check`: assert exactly one non-empty line, containing both `A`'s and
-`B`'s short shas, and the cache now holds `origin_sha=B`. (d) A fixture
-`--repo` pointing at a directory with a non-routable `origin` remote
-(`10.255.255.1`) and `--fetch-timeout 1`; assert `check` returns within
-a few seconds (proving the bound, not the OS's own multi-minute TCP
-timeout), prints nothing (no prior cache), and exits 0. (e) `--repo`
-pointing at a non-existent directory, and separately a missing
-`--stamp`: both print nothing and exit 0.
+`B`'s short shas, and the cache now holds `origin_sha=B`. (d) Stamp sha
+is a descendant of the fixture's `origin/main`; assert no output. (e) A
+fixture `--repo` pointing at a directory with a non-routable `origin`
+remote (`10.255.255.1`) and `--fetch-timeout 1`; assert `check` returns
+within a few seconds (proving the bound, not the OS's own multi-minute
+TCP timeout), prints nothing (no prior cache), and exits 0. (f) `--repo`
+pointing at a non-existent directory, and separately a missing `--stamp`:
+both print nothing and exit 0.
 
 **FR-007.** Immediately after `bin/gsp:2047`'s existing
 `note "starting command '$cmd' (pid $$)"`, when
@@ -355,27 +373,28 @@ called. Re-run with the stamp's sha equal to the fixture repo's
 |---|---|
 | **FR-008** | README/INSTALL.md state the post-merge install step. |
 
-**FR-008.** `INSTALL.md`'s install commands (currently `bin/gsp:22-31`)
+**FR-008.** `INSTALL.md`'s install commands (currently `INSTALL.md:22-31`)
 are rewritten to be generated from, or asserted to match exactly,
 `install-manifest.txt` (§4.1) — same files, same `-Dm755`/`-Dm644` modes,
 same destinations — so the two cannot silently diverge the way
 `INSTALL.md` and the live `libexec/` directory already have (§2).
 `INSTALL.md` and `README.md` each state, near their existing install
-documentation, that after a goose-config PR merges, `sync-goose-config
-install` is the next step, as part of this project's own merge flow
-(README.md's established style is a dated `##` section per change, per
-its existing entries; this unit's addition follows that convention).
+documentation, that after a goose-config PR merges,
+`sync-goose-config --install` is the next step, as part of this project's
+own merge flow (README.md's established style is a dated `##` section per
+change, per its existing
+entries; this unit's addition follows that convention).
 *Acceptance:* parse `INSTALL.md`'s fenced `install -Dm...` block
 (destination + mode per line) and `install-manifest.txt`'s mapping
 (§4.1); assert the two sets are identical. Grep `INSTALL.md` and
-`README.md` each for a line containing `sync-goose-config install`
+`README.md` each for a line containing `sync-goose-config --install`
 within 5 lines of a `merg` (merge/merging/merged) occurrence; assert
 both files match.
 
 ## 5. Non-goals
 
 No auto-install on merge or on any `gsp` invocation — the banner (FR-007)
-only informs; a human still runs `sync-goose-config install` (issue #65's
+only informs; a human still runs `sync-goose-config --install` (issue #65's
 own non-goal). No reconciliation of what recipes are CURRENTLY installed
 on any one host beyond what a corrected `install` run performs — issue
 #24's own reconciliation is explicitly out of scope. No change to
@@ -443,10 +462,13 @@ This specification is satisfied when:
 8. FR-024's recipe-drift comparison, exit semantics, and TSV row format
    are byte-for-byte unchanged in behaviour (§0.1, §5) — proven by the
    existing `tests/hardening` FR-024 cases still passing unmodified.
-9. This specification PR itself is never self-merged (house rule 5).
+9. The manifest lists `libexec/gsp-calibration`, and the implementing PR
+   does not merge before ENS-GSP-CALIB-001's code lands (FR-001).
+10. This specification PR itself is never self-merged (house rule 5).
 
 ## 8. Version history
 
 | Version | Date | Change |
 |---|---|---|
+| 1.0.1 | 2026-10-05 | Clarify install and owner gates. |
 | 1.0.0 | 2026-10-05 | Initial specification. |
