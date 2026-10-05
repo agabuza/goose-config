@@ -5,7 +5,7 @@
 stated 2026-10-01/2026-10-05 instruction; MERGE remains subject to house
 rule 5 while the owner-confirmation question in `specs/README.md` §8 is
 open. The default is kept pending that confirmation.
-**Version:** 1.0.2
+**Version:** 1.0.3
 
 ## 0. Scope notes and open questions
 
@@ -106,7 +106,7 @@ same window and source convention ENS-GSP-CALIB-001 §2 used:
   which is exactly 51 retrospective sessions producing zero persisted
   files.
 - **The command-start hook point already exists and is unconditional.**
-  `bin/gsp:2046-2047`:
+  `bin/gsp:2140-2141`:
   `cmd=${1:-}; shift || true` then
   `[[ -n $cmd ]] && note "starting command '$cmd' (pid $$)"` — this line
   runs for every non-empty command before any dispatch, gate, or model
@@ -114,13 +114,13 @@ same window and source convention ENS-GSP-CALIB-001 §2 used:
   "command start" issue #65 names, already instrumented with the right
   idiom.
 - **The two-location libexec resolution pattern is established and
-  copy-ready.** `bin/gsp:637-648` (`gsp-circuit`) and `bin/gsp:678-690`
+  copy-ready.** `bin/gsp:637-648` (`gsp-circuit`) and `bin/gsp:684-690`
   (`gsp-calibration`) both resolve an optional helper as
   `"${GSP_LIBEXEC_DIR:-/nonexistent}/<name>"` first, then
   `"$HOME/.local/libexec/<name>"`, assign nothing on failure, and every
   caller treats a missing helper as "degrade silently, never fail the
-  run" (`circuit()`/`calibration()`, same files). `bin/gsp:1296` and
-  `:1299` show the simpler single-default form
+  run" (`circuit()`/`calibration()`, same files). `bin/gsp:1299` and
+  `:1302` show the simpler single-default form
   (`IO=${GSP_IO:-$HOME/.local/libexec/gsp-review-io}`) for helpers that
   are not optional. The drift helper (§4.5) follows the optional,
   two-location form, since it must never turn a missing install into a
@@ -132,7 +132,7 @@ In scope: `sync-goose-config` (`install`/`--check` modes); a new
 repo-root install manifest file; a new `libexec/gsp-drift` Python module
 (house rule 2: it parses JSON, compares timestamps, and bounds a
 subprocess — real logic, not string plumbing); `bin/gsp`'s command-start
-hook (`bin/gsp:2046-2047`) and its existing two-location libexec
+hook (`bin/gsp:2140-2141`) and its existing two-location libexec
 resolution convention; `README.md` and `INSTALL.md`'s documentation of
 the post-merge step; a new `tests/install`, sourced by `tests/run`
 alongside `hardening`, `telemetry` and `calibration`.
@@ -179,13 +179,14 @@ implementing change MUST NOT merge before ENS-GSP-CALIB-001's
 (FR-002) is not a manifest entry.
 *Acceptance:* `install-manifest.txt` exists, is non-empty, and every line
 names a path that exists in the repository. Extract every literal helper
-`.local/libexec/gsp-<name>` occurrence from `bin/gsp` via
-`grep -oE '\.local/libexec/gsp-[a-z-]+(\.json)?' bin/gsp | grep -v
+`.local/libexec/<name>` occurrence from `bin/gsp` via
+`grep -oE '\.local/libexec/[a-z-]+(\.json)?' bin/gsp | grep -v
 '^\.local/libexec/gsp-installed\.json$'`, strip the prefix, and assert each
-resulting `libexec/<name>` appears in the manifest (the floor). Separately
-assert `libexec/gsp-models` and `libexec/gsp-recipe-sync` are present (the
-named additions), that `gsp-installed.json` is absent, and that `bin/gsp`
-is present exactly once.
+resulting `libexec/<name>` appears in the manifest (the floor; this now
+also catches the non-`gsp-` `models.json` occurrence). Separately assert
+`libexec/gsp-models`, `libexec/gsp-recipe-sync`, and `libexec/models.json`
+are present (the named additions), that `gsp-installed.json` is absent,
+and that `bin/gsp` is present exactly once.
 
 ### 4.2 Provenance stamp
 
@@ -234,10 +235,10 @@ version comparison does not apply here). A missing or unreadable
 `install-manifest.txt` is a no-op for this manifest-copy step; it does not
 make `--install` non-zero. `GSP_INSTALL_HOME`, defaulting to `$HOME`, sets
 the manifest destination root for fixtures; it MUST be used for every
-manifest destination and stamp path, so a fixture never writes to real
-`~/.local`. This is additive to the existing recipe/`config.yaml`/
-`permission.yaml` copy (FR-025, unchanged, §0.1): both run in the same
-`--install` invocation.
+manifest destination and the default stamp path, so a fixture never
+writes to real `~/.local`. This is additive to the existing recipe/
+`config.yaml`/`permission.yaml` copy (FR-025, unchanged, §0.2): both run
+in the same `--install` invocation.
 *Acceptance:* fixture repo manifest naming `bin/gsp` and one
 `libexec/` entry, fixture `$HOME/.local` empty; run `--install`; assert
 both destinations exist with content identical to the repo copies and
@@ -275,11 +276,12 @@ identical timestamp suffix.
 **FR-005.** `sync-goose-config --check` additionally compares every
 `install-manifest.txt` entry's repo copy against its installed
 destination (missing-destination or content-differs, same comparison
-FR-003 uses) and prints one line per differing or missing file:
-`<repo-relative-path>\tmissing` or `<repo-relative-path>\t
-content-differs`. A missing or unreadable manifest is a no-op for this
-comparison. The manifest comparison MUST run and print its rows before
-the existing installed-recipes guard, so fresh-install drift is visible.
+FR-003 uses) and prints one line per differing or missing file, in the
+form `<repo-relative-path>\tmissing` or
+`<repo-relative-path>\tcontent-differs`. A missing or unreadable
+manifest is a no-op for this comparison. The manifest comparison MUST
+run and print its rows before the existing installed-recipes guard, so
+fresh-install drift is visible.
 The command's exit code is non-zero when EITHER this manifest comparison
 OR the existing recipe comparison (FR-024, unchanged) reports drift, and
 zero only when both report none. This is additive to FR-024's existing
@@ -287,9 +289,9 @@ TSV rows and summary lines, which are unchanged in format and meaning
 (§0.1).
 *Acceptance:* fixture repo/installed pair with recipes in sync but one
 manifest file (e.g. `bin/gsp`) missing from the fixture installed tree;
-assert `--check` exits non-zero and its output contains a `bin/gsp
-\tmissing` line. A second fixture with recipes AND the manifest both in
-sync asserts exit 0 and no manifest-drift lines. A third fixture with
+assert `--check` exits non-zero and its output contains a
+`bin/gsp\tmissing` line. A second fixture with recipes AND the manifest
+both in sync asserts exit 0 and no manifest-drift lines. A third fixture with
 recipes out of sync but the manifest in sync asserts non-zero exit
 (FR-024 alone still governs it) with no manifest-drift lines present. A
 fresh-install fixture with no installed recipes and a missing manifest
@@ -345,7 +347,7 @@ TCP timeout), prints nothing (no prior cache), and exits 0. (f) `--repo`
 pointing at a non-existent directory, and separately a missing `--stamp`:
 both print nothing and exit 0.
 
-**FR-007.** Immediately after `bin/gsp:2047`'s existing
+**FR-007.** Immediately after `bin/gsp:2141`'s existing
 `note "starting command '$cmd' (pid $$)"`, when
 `${GSP_NO_DRIFT_CHECK:-0} != 1`, `bin/gsp` resolves `gsp-drift` via the
 same two-location convention `gsp-circuit`/`gsp-calibration` use
@@ -362,10 +364,12 @@ Neither path changes `$cmd`'s own exit code.
 *Acceptance:* fixture `HOME`, fixture goose-config repo (real git, two
 commits reachable as `origin/main` vs. the fixture stamp's recorded
 sha), `goose`/`gh` stubbed to fail the test if invoked (the banner must
-never call either); run `bash "$repo/bin/gsp" status` (or another cheap,
-exempt-from-nothing command) with env pointed at the fixtures; assert
-stderr contains exactly one `gsp: ` line matching the drift message
-format, in addition to the existing "starting command" line. Re-run with
+never call either), and an empty `$CACHE/incidents.log` so the command
+itself exits 0; run `bash "$repo/bin/gsp" incidents` — local-log only,
+so it never reaches `gh`/`goose` the way `status` does — with env
+pointed at the fixtures; assert stderr contains exactly one `gsp: `
+line matching the drift message format, in addition to the existing
+"starting command" line. Re-run with
 `GSP_NO_DRIFT_CHECK=1`; assert no drift line and (via a marker `gsp-drift`
 shim that would fail the test if invoked) that the helper was never
 called. Re-run with the stamp's sha equal to the fixture repo's
@@ -474,6 +478,7 @@ This specification is satisfied when:
 
 | Version | Date | Change |
 |---|---|---|
+| 1.0.3 | 2026-10-06 | Round 4: FR-003/FR-007 fixes, pin models.json (FR-001). |
 | 1.0.2 | 2026-10-05 | Stamp defects fixed in §4.2-§4.3 (FR-002-003). |
 | 1.0.1 | 2026-10-05 | Clarify install and owner gates. |
 | 1.0.0 | 2026-10-05 | Initial specification. |

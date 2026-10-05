@@ -23,7 +23,7 @@ orchestrator's own code.
 | ENS-GSP-TELE-001 | Proposed — OD-GSP-TELE-001-001 accepted | 1.0.4 |
 | ENS-GSP-CALIB-001 | Proposed — OD-GSP-CALIB-001-001 accepted | 1.0.2 |
 | ENS-GSP-CONT-001 | Proposed — both ODs accepted | 1.0.1 |
-| ENS-GSP-INSTALL-001 | Proposed — owner question open | 1.0.2 |
+| ENS-GSP-INSTALL-001 | Proposed — OD proposed | 1.0.3 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
 `ENS-GSP-TELE-001`: `specs/GSP_TELEMETRY_MODEL_REGISTRY_SPECIFICATION.md` —
@@ -72,7 +72,7 @@ The constitution `gsp` passes to every role working in this repository:
 | ENS-GSP-TELE-001 | Proposed — OD accepted | 1.0.4 | Registry, `usage`. |
 | ENS-GSP-CALIB-001 | Proposed — OD accepted | 1.0.2 | Calibrated turn caps. |
 | ENS-GSP-CONT-001 | Proposed — ODs accepted | 1.0.1 | Case file, cap. |
-| ENS-GSP-INSTALL-001 | Proposed — owner open | 1.0.2 | Install drift (#65). |
+| ENS-GSP-INSTALL-001 | Proposed — OD proposed | 1.0.3 | Install drift (#65). |
 
 | Decision | Status | Scope | Notes |
 |---|---|---|---|
@@ -81,6 +81,7 @@ The constitution `gsp` passes to every role working in this repository:
 | OD-GSP-CALIB-001-001 | Accepted | ENS-GSP-CALIB-001 §6 | Capped-rate target. |
 | OD-GSP-CONT-001-001 | Accepted | ENS-GSP-CONT-001 FR-012 | New-scope + cap. |
 | OD-GSP-CONT-001-002 | Accepted | ENS-GSP-CONT-001 FR-004 | Agent wontfix. |
+| OD-GSP-INSTALL-001-001 | Proposed | ENS-GSP-INSTALL-001 §0 | Drafting gate. |
 
 - **OD-GSP-HARD-001-001** — title: Confirm FR-005 timeout defaults;
   status: proposed; decided_by: owner; date: 2026-09-30; scope:
@@ -96,10 +97,13 @@ The constitution `gsp` passes to every role working in this repository:
   revisit_when: `gsp usage` ever derives a cost from a registry rate
   instead of `usage_ledger.cost`. No longer blocks MERGE of the
   implementing PR (ENS-GSP-TELE-001 §7 item 9).
-- **Owner** — 2026-10-05: confirm the stated 2026-10-01/2026-10-05
+- **OD-GSP-INSTALL-001-001** — title: Confirm the 2026-10-01/2026-10-05
   instruction allowing implementation drafting before this spec merges;
-  default kept: drafting MAY begin, but MERGE remains subject to house
-  rule 5.
+  status: proposed; decided_by: owner; date: 2026-10-05; scope:
+  ENS-GSP-INSTALL-001 §0; supersedes: none; ruling (kept default):
+  drafting MAY begin under that instruction, but MERGE remains subject
+  to house rule 5; revisit_when: the owner confirms, changes, or rejects
+  the instruction.
 - **OD-GSP-CALIB-001-001** — title: Confirm the success-metric target
   capped-rate; status: accepted; decided_by: owner; date: 2026-10-05;
   scope: ENS-GSP-CALIB-001 §6; supersedes: none; ruling: the target is
