@@ -47,6 +47,15 @@ prose, and the posted markdown is rendered from that same JSON.
 provenance stamp and drift banner so a merged goose-config PR that
 nobody has installed is visible at `gsp` command start, plus an
 `install` that actually copies every helper `gsp` needs.
+`ENS-GSP-HYG-001`: `specs/GSP_RECIPE_HYGIENE_SPECIFICATION.md` — deletes
+six unreachable `*-dashscope` recipe forks, adds a `tests/run` recipe
+lint, reorders `pr-review`/`spec-review` for a cache-friendly prefix, and
+removes `config.yaml`'s provider-level fallback so `gsp`'s ladder is the
+only routing authority.
+`ENS-GSP-PROV-001`: `specs/GSP_PROVENANCE_CACHE_JANITOR_SPECIFICATION.md` —
+`Spec-PR`/`Spec` provenance lines in every impl PR body, `gsp receipts`
+rebuilt from GitHub by default, and `gsp clean --locks --states --ledgers`
+for coordination litter.
 
 ## 3. House rules
 
