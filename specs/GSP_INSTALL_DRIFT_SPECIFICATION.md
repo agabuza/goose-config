@@ -5,7 +5,7 @@
 stated 2026-10-01/2026-10-05 instruction; MERGE remains subject to house
 rule 5 while the owner-confirmation question in `specs/README.md` §8 is
 open. The default is kept pending that confirmation.
-**Version:** 1.0.1
+**Version:** 1.0.2
 
 ## 0. Scope notes and open questions
 
@@ -193,20 +193,22 @@ is present exactly once.
 |---|---|
 | **FR-002** | `install` writes `~/.local/libexec/gsp-installed.json`. |
 
-**FR-002.** On a successful `sync-goose-config --install` run (FR-003),
-after every manifest file has been considered, `sync-goose-config` writes
-`$GSP_INSTALL_HOME/.local/libexec/gsp-installed.json` (with
-`GSP_INSTALL_HOME` defaulting to `$HOME`; path also overridable via
-`GSP_INSTALLED_STAMP`, for tests only) containing exactly three fields:
-`sha` (`git -C "$repo_dir" rev-parse HEAD`, the goose-config checkout
-performing the install,
-written even when `copied` is 0 because the install still reflects that
-checkout's state), `date` (the install's own timestamp, ISO 8601, local
-offset), and `files` (the manifest's repo-relative path list, §4.1, in
-manifest order). The stamp is written via `libexec/gsp-drift stamp`
-(house rule 2: JSON construction alongside the reader `check` (§4.5)
-subcommand belongs in one module, not duplicated as ad hoc shell
-JSON-building).
+**FR-002.** On a successful `sync-goose-config --install` run for which
+`install-manifest.txt` is readable (FR-003), after every manifest file has
+been considered, `sync-goose-config` writes
+`$GSP_INSTALL_HOME/.local/libexec/gsp-installed.json`, with
+`GSP_INSTALL_HOME` defaulting to `$HOME`. If `GSP_INSTALLED_STAMP` is set,
+it takes precedence over that default path and MAY name a path outside
+`$GSP_INSTALL_HOME`; it is for tests only. The stamp contains exactly three
+fields: `sha` (`git -C "$repo_dir" rev-parse HEAD`, the goose-config
+checkout performing the install, written even when `copied` is 0 because
+the install still reflects that checkout's state), `date` (the install's own
+timestamp, ISO 8601, local offset), and `files` (the manifest's repo-relative
+path list, §4.1, in manifest order). The stamp is written via
+`libexec/gsp-drift stamp` (house rule 2: JSON construction alongside the
+reader `check` (§4.5) subcommand belongs in one module, not duplicated as ad
+hoc shell JSON-building). A no-manifest no-op under FR-003 MUST NOT create or
+rewrite a stamp.
 *Acceptance:* run `sync-goose-config --install` against a fixture repo
 (a real git repo with one commit) and a fixture `$HOME`; assert
 `gsp-installed.json` exists, parses as JSON, its `sha` equals the fixture
@@ -244,7 +246,9 @@ one destination already present and byte-identical; assert it is left
 with the same mtime (no gratuitous rewrite) while the missing one is
 still created. A third fixture includes a `.json` manifest entry; assert
 its installed mode is 644. A fixture without a readable manifest exits
-zero and leaves its `GSP_INSTALL_HOME` tree unchanged.
+zero and leaves its `GSP_INSTALL_HOME` tree and default stamp path
+unchanged; repeat it with `GSP_INSTALLED_STAMP` outside that tree and
+assert that override path is also unchanged.
 
 **FR-004.** Before `--install` overwrites a manifest destination whose
 existing content differs from the repo's copy, it copies the existing
@@ -470,5 +474,6 @@ This specification is satisfied when:
 
 | Version | Date | Change |
 |---|---|---|
+| 1.0.2 | 2026-10-05 | Stamp defects fixed in §4.2-§4.3 (FR-002-003). |
 | 1.0.1 | 2026-10-05 | Clarify install and owner gates. |
 | 1.0.0 | 2026-10-05 | Initial specification. |
