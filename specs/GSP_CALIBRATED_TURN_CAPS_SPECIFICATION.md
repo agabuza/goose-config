@@ -1,12 +1,10 @@
 # GSP Calibrated Per-Role Turn Caps
 
 **Specification ID:** ENS-GSP-CALIB-001
-**Status:** Proposed — binds drafting nothing: building the implementing PR
-MAY begin once this specification reaches Ready, per the owner's standing
-2026-10-01/2026-10-05 instructions not to wait on merge for the high-impact
-backlog. OD-GSP-CALIB-001-001 (`specs/README.md` §8) blocks MERGE of the
-implementing PR only, never its drafting.
-**Version:** 1.0.1
+**Status:** Proposed — binds drafting nothing. OD-GSP-CALIB-001-001
+(`specs/README.md` §8) was accepted by the owner on 2026-10-05 (<=10%
+target), so no open decision blocks merging the implementing PR.
+**Version:** 1.0.2
 
 ## 0. Scope notes and open questions
 
@@ -47,13 +45,12 @@ verifies this exclusion against the live database: 68 sessions in the
 storefront-loop window ran with a `goose-config` working directory and
 would otherwise have polluted every role's sample.
 
-**0.4 Open: the success-metric target is a proposal, not a given
-number.** Unlike ENS-GSP-TELE-001's ">=90%" (issue #27's own "Done when"
-line), issue #66 states no numeric target for how low the capped-round
-rate should fall after this change installs — only that it should fall.
-§6 proposes <=10%, carried as **OD-GSP-CALIB-001-001**
-(`specs/README.md` §8). Per the owner's 2026-10-05 standing instruction,
-this blocks MERGE of the implementing PR, never its drafting.
+**0.4 Decided: the success-metric target.** Unlike ENS-GSP-TELE-001's
+">=90%" (issue #27's own "Done when" line), issue #66 states no numeric
+target for how low the capped-round rate should fall after this change
+installs — only that it should fall. §6 proposed <=10%, carried as
+**OD-GSP-CALIB-001-001** (`specs/README.md` §8); the owner accepted it
+on 2026-10-05, so it no longer blocks merging the implementing PR.
 
 ## 1. Purpose
 
@@ -419,10 +416,8 @@ in that window).
 
 **Target:** <=10% combined capped-rate for Spec Reviewer + PR Reviewer,
 measured the same way, over a comparable 7-day window after this unit
-is installed — **PROPOSED, OD-GSP-CALIB-001-001** (§0.4,
-`specs/README.md` §8); the owner confirms, raises, or lowers this
-number before the implementing PR is merged, never before it is opened
-or iterated on.
+is installed — **ACCEPTED by the owner on 2026-10-05,
+OD-GSP-CALIB-001-001** (§0.4, `specs/README.md` §8).
 
 **Re-measure command** (run after installation with `<start-epoch>` and
 `<end-epoch>` bounding the comparable seven-day UTC window; it uses the
@@ -474,3 +469,4 @@ This specification is satisfied when:
 |---|---|---|
 | 1.0.0 | 2026-10-05 | Initial specification. |
 | 1.0.1 | 2026-10-05 | Cap history makes rate durable (FR-005/011). |
+| 1.0.2 | 2026-10-05 | Owner accepted OD-GSP-CALIB-001-001 (<=10%). |

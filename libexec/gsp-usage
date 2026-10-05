@@ -43,6 +43,11 @@ THRESHOLD_PCT = 90.0   # FR-009: below this, no spend share is printed
 NO_RECIPE = "(no recipe)"
 NO_PROVIDER_CELL = "(none)"
 MARKER = "*"
+# ENS-GSP-CALIB-001 FR-006: not MARKER, which already flags a token
+# figure read from total_tokens, and not "?", which is this file's
+# "no model recorded" cell (FR-005) - the three mean different things and
+# can appear in the same report.
+CAP_PARTIAL = "!"
 
 
 def _load_models_module():
@@ -171,8 +176,35 @@ class Group(object):
         self.from_total = False
 
 
-def collect(conn, days: int, registry: dict) -> dict:
+def cap_records(history: list) -> dict:
+    """{session_id: effective_cap} from ENS-GSP-CALIB-001 FR-005's
+    cap-history records.
+
+    The cap a session ran under is a fact about THAT session, and it is
+    not recoverable from a current calibration figure: an override leaves
+    no trace in the cache at all, and a calibrated number moves as the
+    traffic it was computed from moves. So FR-006 compares each session's
+    turns against its own record and nothing else.
+    """
+    out = {}
+    for rec in history or []:
+        if not isinstance(rec, dict):
+            continue
+        sid = rec.get("session_id")
+        try:
+            cap = int(rec["effective_cap"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if sid:
+            out[sid] = cap
+    return out
+
+
+def collect(conn, days: int, registry: dict, caps: dict = None,
+            history: list = None) -> dict:
     cut = "-%d day" % days
+    applied = cap_records(history)
+    caps = caps or {}
     groups = {}
     role_turns = collections.defaultdict(collections.Counter)
     role_compactions = collections.Counter()
@@ -224,8 +256,22 @@ def collect(conn, days: int, registry: dict) -> dict:
 
     roles = []
     for role in sorted(role_turns):
-        counts = list(role_turns[role].values())
+        per_session = role_turns[role]
+        counts = list(per_session.values())
         ratios = role_cache.get(role, [])
+        # ENS-GSP-CALIB-001 FR-006. `capped` counts only sessions that
+        # HAVE a record, and `cap_recorded_sessions` says how many that
+        # was - so a partial history reads as an incomplete count rather
+        # than as a rate over the whole population.
+        recorded = capped = 0
+        for sid, turns in per_session.items():
+            cap = applied.get(sid)
+            if cap is None:
+                continue
+            recorded += 1
+            if turns >= cap:
+                capped += 1
+        cap_entry = caps.get(role) or {}
         roles.append({
             "role": role,
             "sessions": len(counts),
@@ -236,6 +282,9 @@ def collect(conn, days: int, registry: dict) -> dict:
             "cache_read_share_pct":
                 round_half_up(percentile(ratios, 50) * 100)
                 if ratios else None,
+            "effective_cap": cap_entry.get("effective"),
+            "capped_sessions": capped,
+            "cap_recorded_sessions": recorded,
         })
 
     return {
@@ -431,15 +480,36 @@ def render(rep: dict) -> list:
 
     if rep["roles"]:
         lines.append("\n== per role, last %d day(s) ==" % days)
+        # ENS-GSP-CALIB-001 FR-006 appends `cap` and `capped` and nothing
+        # else moves: the existing columns keep their positions, so a
+        # reader (or a test) that recovers fields by position still can.
         rheaders = ["role", "sessions", "turns", "p50", "p90",
-                    "compaction", "cache-read"]
-        rrows = [[r["role"], "{:,}".format(r["sessions"]),
-                  "{:,}".format(r["turns"]), "%d" % r["turns_p50"],
-                  "%d" % r["turns_p90"], "{:,}".format(r["compactions"]),
-                  "-" if r["cache_read_share_pct"] is None
-                  else "%d%%" % r["cache_read_share_pct"]]
-                 for r in rep["roles"]]
-        lines += table(rheaders, "lrrrrrr", rrows)
+                    "compaction", "cache-read", "cap", "capped"]
+        rrows, partial = [], False
+        for r in rep["roles"]:
+            rec = r["cap_recorded_sessions"]
+            short = rec < r["sessions"]
+            partial = partial or short
+            rrows.append([
+                r["role"], "{:,}".format(r["sessions"]),
+                "{:,}".format(r["turns"]), "%d" % r["turns_p50"],
+                "%d" % r["turns_p90"], "{:,}".format(r["compactions"]),
+                "-" if r["cache_read_share_pct"] is None
+                else "%d%%" % r["cache_read_share_pct"],
+                "-" if r["effective_cap"] is None
+                else "%d" % r["effective_cap"],
+                "%d/%d%s" % (r["capped_sessions"], rec,
+                             CAP_PARTIAL if short else "")])
+        lines += table(rheaders, "lrrrrrrrr", rrows)
+        lines.append("cap is the effective --max-turns for the role now; "
+                     "capped is sessions at or")
+        lines.append("  above the cap THEIR OWN run applied / sessions "
+                     "with a cap-history record.")
+        if partial:
+            lines.append("%s cap history does not cover the whole window "
+                         "for this role, so the" % CAP_PARTIAL)
+            lines.append("  figure is a count over the sessions it does "
+                         "cover - not a rate (FR-006).")
 
     d = rep["delegation_health"]
     lines.append("\n== delegation health ==")
@@ -461,14 +531,37 @@ def main(argv: list) -> int:
     p.add_argument("--registry", required=True)
     p.add_argument("--days", type=int, default=7)
     p.add_argument("--json", action="store_true", dest="as_json")
+    # ENS-GSP-CALIB-001 FR-006/FR-007. Both are optional: an installation
+    # with no calibration helper and no cap history still renders every
+    # column it rendered before, with `cap` and `capped` empty.
+    p.add_argument("--caps", help="JSON from gsp-calibration --caps")
+    p.add_argument("--cap-history", help="FR-005 cap-history JSONL")
     args = p.parse_args(argv)
     try:
         registry = M.load(args.registry)
     except M.RegistryError as exc:
         print("model registry invalid:\n%s" % exc, file=sys.stderr)
         return 1
+    caps = {}
+    if args.caps:
+        with open(args.caps, encoding="utf-8") as fh:
+            caps = json.load(fh)
+    history = []
+    if args.cap_history and os.path.exists(args.cap_history):
+        with open(args.cap_history, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                # Optional input (FR-006/FR-007): a malformed record is a
+                # hole in coverage, which the `!` marker already renders -
+                # not a reason to take the whole report down.
+                try:
+                    history.append(json.loads(line))
+                except ValueError:
+                    continue
     conn = sqlite3.connect("file:%s?mode=ro" % args.db, uri=True)
-    rep = collect(conn, args.days, registry)
+    rep = collect(conn, args.days, registry, caps, history)
     if args.as_json:
         json.dump(rep, sys.stdout, indent=2, sort_keys=True)
         sys.stdout.write("\n")

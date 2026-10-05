@@ -1,20 +1,18 @@
 # GSP Review-Loop Continuity — Per-PR Case File and a Fresh Review Base
 
 **Specification ID:** ENS-GSP-CONT-001
-**Status:** `Proposed` — binds drafting nothing: building the implementing PR
-MAY begin once this specification reaches Ready, per the owner's standing
-2026-10-01 instruction not to wait on merge for the high-impact backlog.
-Merging that PR MUST NOT happen until OD-GSP-CONT-001-001 and
-OD-GSP-CONT-001-002 (specs/README.md §8) are each accepted, changed or
-rejected by the owner.
-**Version:** 1.0.0
+**Status:** `Proposed` — binds drafting nothing. The owner accepted
+OD-GSP-CONT-001-001 and OD-GSP-CONT-001-002 (specs/README.md §8) on
+2026-10-05, both at their interim defaults, so no open decision blocks
+merging the implementing PR.
+**Version:** 1.0.1
 
-## 0. Open decisions
+## 0. Decisions (accepted 2026-10-05)
 
 Two policy choices this unit depends on are the owner's call, not the spec
-author's. Each has a proposed interim default so drafting and building are
-not blocked (per the Status line above); each is registered in
-specs/README.md §8.
+author's. Each carried an interim default so drafting and building were
+not blocked; the owner accepted both defaults on 2026-10-05, and each is
+registered in specs/README.md §8.
 
 ### 0.1 Does a new-scope finding count toward the round cap?
 
@@ -25,7 +23,7 @@ round-cap total, or earns the PR a grace round exempt from the count.
 Counting it is simpler and keeps the cap a hard ceiling on elapsed cost
 regardless of fault; exempting it is fairer to an author who did everything
 asked in the original rounds. **Interim default (FR-012): it counts.** This
-is OD-GSP-CONT-001-001.
+is OD-GSP-CONT-001-001, accepted by the owner on 2026-10-05.
 
 ### 0.2 Can a reviewer-agent alone close a disputed BLOCKER/MAJOR as `wontfix`?
 
@@ -44,7 +42,7 @@ adds no new human checkpoint beyond the ones ENS-WORKFLOW-001 §5 already
 requires at merge. A stricter answer (route BLOCKER/MAJOR `wontfix` through
 issue #26's not-yet-built owner-state flow instead) is deferred to that
 issue, per this specification's non-goals (§5). This is
-OD-GSP-CONT-001-002.
+OD-GSP-CONT-001-002, accepted by the owner on 2026-10-05.
 
 ## 1. Purpose
 
@@ -513,3 +511,4 @@ This specification is satisfied when:
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-10-01 | Initial specification. |
+| 1.0.1 | 2026-10-05 | Owner accepted OD-GSP-CONT-001-001 and -002. |

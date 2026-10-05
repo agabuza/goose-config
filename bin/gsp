@@ -605,6 +605,23 @@ recipe_version() { local f="$RECIPES/$1.yaml"
   sed -n -E 's/^[[:space:]]*version:[[:space:]]*//p' "$f" \
     | head -1 | tr -d '"'"'"' ' ; }
 
+# FR-004 (ENS-GSP-CALIB-001). Calibration groups sessions by
+# `sessions.recipe_json.title` - which is this field - and `role_of()`
+# (libexec/gsp-usage:137-155) strips it before grouping. So the cap and
+# the sample it is calibrated from have to agree on one normalisation,
+# and this is it: surrounding YAML double quotes and incidental
+# whitespace are not part of the title either side sees.
+# Unlike recipe_version this cannot use `tr -d`: a title has spaces
+# INSIDE it ("Implementer (first push)"), and deleting them would key
+# every lookup on a string no session ever carried.
+recipe_title() {   # recipe_title <recipe> -> the title, or empty
+  local f="$RECIPES/$1.yaml"
+  [[ -r $f ]] || return 0
+  sed -n -E 's/^[[:space:]]*title:[[:space:]]*//p' "$f" | head -1 \
+    | sed -E 's/\r$//; s/[[:space:]]+$//; s/^"(.*)"$/\1/;
+              s/^[[:space:]]+//; s/[[:space:]]+$//'
+}
+
 # ============================================================================
 # The provider circuit breaker (ENS-GSP-HARD-001 FR-001..FR-004)
 #
@@ -655,18 +672,89 @@ circuit_reset() {   # circuit_reset <provider> <model>
 }
 
 # ============================================================================
+# Calibrated turn caps (ENS-GSP-CALIB-001 FR-003, FR-005, FR-008, FR-011)
+#
+# The percentile arithmetic, the sessions.db reading and the cap-history
+# records are data structure work and live in libexec/gsp-calibration
+# (house rule 2), not here. This end resolves the helper and names the
+# three paths it reads and writes.
+#
+# The database is the one `gsp usage` already reads; absent, every cap
+# falls back to ENS-GSP-HARD-001's static floor and nothing fails.
+CALIBRATION=${GSP_CALIBRATION:-}
+if [[ -z $CALIBRATION ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-calibration" \
+            "$HOME/.local/libexec/gsp-calibration"; do
+    if [[ -r $_k ]]; then CALIBRATION=$_k; break; fi
+  done
+fi
+SESSIONS_DB=${GOOSE_SESSIONS_DB:-$HOME/.local/share/goose/sessions/sessions.db}
+# FR-003: an audit artefact, never a staleness-avoidance layer. Every
+# resolution recomputes from the live database; this file exists so
+# `gsp usage` and a reviewer can see what the numbers were built from.
+CAL_CACHE="$CACHE/calibration.json"
+# FR-005: the cap a session actually ran under. Not recoverable from the
+# cache later - that holds today's number, and an env override leaves no
+# trace in it at all - so §6's capped-rate is measured against this.
+CAP_HISTORY="$CACHE/cap-invocations.jsonl"
+
+# Every call below is best-effort. A missing helper, an unreadable
+# database or an unattributable session degrades to "no record" and never
+# stops a run: these signals exist to measure the orchestrator, and a
+# measurement that can halt a review round is worse than no measurement.
+calibration() {
+  [[ -n ${CALIBRATION:-} && -r ${CALIBRATION:-} && -r $SESSIONS_DB ]] \
+    || return 1
+  python3 "$CALIBRATION" --db "$SESSIONS_DB" "$@"
+}
+
+# FR-005. Associates the session this invocation created with the cap it
+# actually ran under and where that cap came from. Attribution and the
+# append are one helper call on purpose: a record keyed to the wrong
+# session would be worse than the hole FR-011 correctly refuses to
+# average over.
+cap_history_write() {   # <recipe> <title> <cap> <source> <since>
+  calibration --record-cap --cap-history "$CAP_HISTORY" \
+    --working-dir "$PWD" --since "$5" --recipe "$1" --title "$2" \
+    --effective-cap "$3" --source "$4" >/dev/null 2>&1 || true
+  return 0
+}
+
+# FR-008. How many turns the review round that just finished actually
+# took. `review)` holds a per-PR flock over $REVIEW for the whole round,
+# so the EARLIEST session at that directory created at or after the
+# round's own start (the reviewer, which always opens and logs its
+# first turn before it ever delegates) is that round's session -
+# matching the ordering `--last-session-turns` actually runs,
+# independent of turn count. Nothing matched, or no database at all,
+# prints nothing - which the caller reads as "unknown", never as 0.
+review_round_turns() {   # review_round_turns <working-dir> <since>
+  local n
+  n=$(calibration --last-session-turns --working-dir "$1" --since "$2" \
+        2>/dev/null) || return 0
+  [[ $n =~ ^[0-9]+$ ]] || return 0
+  printf '%s' "$n"
+}
+
+# ============================================================================
 # Per-role budgets (ENS-GSP-HARD-001 FR-005, FR-007, FR-008, FR-010)
 #
-# Every one of these is a pure function of the recipe name and the
-# environment - no clock, no network, no file - so `tests/run` can assert
-# the whole table without a model call. The env override is spelled
+# timeout_for, max_tool_reps and context_limit_for are pure functions of
+# the recipe name and the environment - no clock, no network, no file -
+# so `tests/run` can assert the whole table without a model call.
+# max_turns_for is the one exception: ENS-GSP-CALIB-001 FR-005 gives it a
+# calibration read, which degrades to the static floor when the database
+# or the helper is missing. The env override is spelled
 # GSP_<KIND>_<ROLE>, where ROLE is the recipe name upper-cased with `-`
 # turned into `_`: GSP_TIMEOUT_IMPL, GSP_MAX_TURNS_PR_FIX,
 # GSP_CONTEXT_LIMIT_SPEC_AUTHOR.
-role_env() {   # role_env <kind> <recipe> -> the override, or empty
-  local role=${2^^} var
+role_env_var() {   # role_env_var <kind> <recipe> -> the variable NAME
+  local role=${2^^}
   role=${role//-/_}
-  var="GSP_$1_$role"
+  printf 'GSP_%s_%s' "$1" "$role"
+}
+role_env() {   # role_env <kind> <recipe> -> the override, or empty
+  local var; var=$(role_env_var "$1" "$2")
   printf '%s' "${!var:-}"
 }
 
@@ -691,9 +779,12 @@ timeout_for() {   # timeout_for <recipe> -> seconds
 # Author's own budget is "at most 12 reads" and its median run was 28
 # turns against a ceiling of 150 (#18). A per-role cap is the one that
 # can actually bind.
-max_turns_for() {   # max_turns_for <recipe> -> turns
-  local v; v=$(role_env MAX_TURNS "$1")
-  if [[ -n $v ]]; then printf '%s' "$v"; return 0; fi
+#
+# These numbers are now a FLOOR, not the whole answer - see
+# max_turns_resolve below. They are deliberately left exactly as
+# ENS-GSP-HARD-001 FR-007 set them: changing a floor value is a non-goal
+# of ENS-GSP-CALIB-001 (§5), which only adds a ceiling above them.
+max_turns_floor() {   # max_turns_floor <recipe> -> the static floor
   case "$1" in
     spec-author)                        printf 20 ;;
     spec-review|spec-verify|spec-draft) printf 25 ;;
@@ -702,6 +793,52 @@ max_turns_for() {   # max_turns_for <recipe> -> turns
     impl)                               printf 60 ;;
     *)                                  printf 8  ;;
   esac
+}
+
+# FR-005 (ENS-GSP-CALIB-001). A floor calibrated once, on one week, is a
+# floor that binds on the next one: applied to 2026-09-28..10-05 the
+# numbers above would have cut short 4 of 10 Spec Author, 5 of 14 Spec
+# Reviewer and 6 of 20 PR Reviewer sessions (#66), and the reviewer roles
+# are exactly where the load moved to. So each role's cap now tracks that
+# role's own last 14 days - ceil(p95 * 1.2), never below the floor, never
+# raised on a sample too small to mean anything.
+#
+# An applicable env override still wins outright, BEFORE any database is
+# opened: GSP_MAX_TURNS_<ROLE> is the escape hatch, and an escape hatch
+# that needs a working calibration path is not one.
+#
+# Prints "<cap>\t<source>". The source is provenance the cap alone cannot
+# carry, and FR-005 records it per session: env:<VAR>, calibration,
+# floor:small-sample, or floor:error.
+max_turns_resolve() {   # max_turns_resolve <recipe> -> "<cap>\t<source>"
+  local recipe=$1 var v floor title cap rc=0
+  # FR-005 needs the variable's NAME, not just its value: `source` has to
+  # say WHICH override won, and role_env alone cannot tell the caller.
+  var=$(role_env_var MAX_TURNS "$recipe")
+  v=${!var:-}
+  if [[ -n $v ]]; then printf '%s\t%s' "$v" "env:$var"; return 0; fi
+  floor=$(max_turns_floor "$recipe")
+  title=$(recipe_title "$recipe")
+  # No title is nothing to group a sample BY: `role_of()` keys on exactly
+  # this string, so without it there is no sample and the floor is the
+  # only honest answer. goose_run says so once per invocation.
+  if [[ -z $title ]]; then
+    printf '%s\t%s' "$floor" "floor:error"; return 0
+  fi
+  cap=$(calibration --recipe "$recipe" --title "$title" \
+          --floor "$floor" --cache "$CAL_CACHE" 2>/dev/null) || rc=$?
+  case "$rc" in
+    0) printf '%s\t%s' "$cap" calibration ;;
+    3) printf '%s\t%s' "$cap" floor:small-sample ;;
+    *) printf '%s\t%s' "$floor" floor:error ;;
+  esac
+}
+
+# The one-value accessor the rest of gsp and tests/hardening use. The
+# resolution happens once in max_turns_resolve; this never carries a
+# second copy of it.
+max_turns_for() {   # max_turns_for <recipe> -> turns
+  max_turns_resolve "$1" | cut -f1
 }
 
 # FR-008. The characteristic runaway is not a long task, it is the same
@@ -936,9 +1073,21 @@ goose_run() {
   # FR-005/007/008/010/026, resolved once: none of them depends on which
   # rung is being tried, and a per-attempt lookup would only invite the
   # four to drift apart.
-  local tmo mturns mreps ctx rver cool
+  local tmo mturns mreps ctx rver cool mt_source mt_title _mt _sess_since
   tmo=$(timeout_for "$recipe")
-  mturns=$(max_turns_for "$recipe")
+  # ENS-GSP-CALIB-001 FR-005/FR-009. The cap and WHERE IT CAME FROM are
+  # one resolution: the caller that has to compare a finished round's
+  # turns against the cap it ran under must get the same number this
+  # invocation built --max-turns from, never a second one computed a
+  # moment later from a sample that has since moved. $CAP_PRERESOLVED is
+  # how `review)` hands that number in; unset is the normal case.
+  if [[ -n ${CAP_PRERESOLVED:-} ]]; then _mt=$CAP_PRERESOLVED
+  else _mt=$(max_turns_resolve "$recipe"); fi
+  mturns=${_mt%%	*}; mt_source=${_mt#*	}
+  mt_title=$(recipe_title "$recipe")
+  if [[ $mt_source == floor:error ]]; then
+    note "$recipe: no calibrated turn cap - static floor $mturns (FR-005)"
+  fi
   mreps=$(max_tool_reps)
   ctx=$(context_limit_for "$recipe")
   rver=$(recipe_version "$recipe")
@@ -966,6 +1115,10 @@ goose_run() {
     fi
     for (( attempt = 1; attempt <= tries + 1; attempt++ )); do
       st=0; : > "$raw"; _t0=$SECONDS
+      # ENS-GSP-CALIB-001 FR-005/FR-008: the attribution floor for the
+      # session this attempt is about to create. Captured per attempt, so
+      # a retry does not attribute the cap to the attempt before it.
+      _sess_since=$(date +%s)
       # FR-010: the context limit is an EXPORT, not a flag - goose reads
       # it from the environment - so the whole invocation goes through
       # `env` rather than a prefix assignment.
@@ -1021,6 +1174,10 @@ goose_run() {
       case "$cls" in
         ok)
           circuit_reset "${prov:-$r0_p}" "${mdl:-$r0_m}"
+          # FR-005: one durable record per attributable session, written
+          # AFTER attribution and never inferred from the cache.
+          cap_history_write "$recipe" "$mt_title" "$mturns" "$mt_source" \
+            "$_sess_since"
           return 0 ;;
         transient)
           if (( attempt <= tries )); then
@@ -1235,6 +1392,32 @@ stale_review_guard() {
 is_decide() {   # is_decide <findings-file>
   awk '/^## Verdict/{v=1;next} v&&NF{print;exit}' "$1" | grep -q -- ' - DECIDE' && return 0
   grep -qE '^`?(ISSUES: [0-9]+|READY)[^`]* - DECIDE`?[[:space:]]*$' "$1"
+}
+
+# ENS-GSP-CALIB-001 FR-010. A round that ran into its turn cap was
+# stopped mid-job, and its final turn may be a partial read of the diff -
+# on the one gate that decides whether a PR goes back to the owner to
+# merge. So it says so, in the only place a verdict is read from: the
+# first non-blank line after "## Verdict" in the published findings file.
+# Six call sites grep exactly that file for READY, every one of them
+# reached through latest_findings/fetch_findings rather than a second
+# copy, so rewriting the line once here is sufficient for all of them and
+# none needs its own patch.
+#
+# Exactly one line is replaced by exactly one line: a capped round's
+# findings are real findings and are preserved byte for byte. It is only
+# the claim to have FINISHED that was not earned. The full model output
+# survives untouched in the round's raw trace.
+mark_verdict_partial() {   # <findings-file> <turns> <cap>
+  local f=$1 turns=$2 cap=$3 tmp="$1.verdict.tmp" repl
+  repl="PARTIAL: the review stopped at its turn cap"
+  repl+=" (turns=$turns cap=$cap) - not READY"
+  awk -v repl="$repl" '
+    !rewrote && seen && /[^[:space:]]/ { print repl; rewrote = 1; next }
+    /^[[:space:]]*## Verdict/ { seen = 1 }
+    { print }
+  ' "$f" > "$tmp" && mv "$tmp" "$f"
+  rm -f "$tmp"
 }
 
 decide_packet() {   # decide_packet <pr> <findings-file>
@@ -2478,7 +2661,32 @@ usage)
   [[ -n $registry && -r $registry ]] || die "libexec/models.json is missing"
   usage_args=(--db "$DB" --days "$days" --registry "$registry")
   (( usage_json )) && usage_args+=(--json)
-  python3 "$usage_py" "${usage_args[@]}"
+  # ENS-GSP-CALIB-001 FR-006/FR-007. The floors are bin/gsp's to supply -
+  # the same max_turns_floor FR-005 resolves a live cap from, so the
+  # report and the runtime cannot disagree about one. They go over as
+  # "<title>\t<floor>" lines rather than JSON: building JSON in shell is
+  # exactly the work house rule 2 keeps out of here.
+  cap_floors=$(mktemp "${TMPDIR:-/tmp}/gsp-floors.XXXXXX")
+  cap_caps=$(mktemp "${TMPDIR:-/tmp}/gsp-caps.XXXXXX")
+  for _rf in "$RECIPES"/*.yaml; do
+    [[ -r $_rf ]] || continue
+    _rn=$(basename "$_rf" .yaml); _rt=$(recipe_title "$_rn")
+    [[ -n $_rt ]] || continue
+    printf '%s\t%s\n' "$_rt" "$(max_turns_floor "$_rn")"
+  done > "$cap_floors"
+  # Both are optional. No helper, no database or no recipes leaves `cap`
+  # and `capped` empty rather than failing a report that is still correct
+  # about everything else.
+  if [[ -s $cap_floors ]] \
+     && calibration --caps --floors "$cap_floors" > "$cap_caps" 2>/dev/null
+  then usage_args+=(--caps "$cap_caps"); fi
+  if [[ -r $CAP_HISTORY ]]; then
+    usage_args+=(--cap-history "$CAP_HISTORY")
+  fi
+  usage_rc=0
+  python3 "$usage_py" "${usage_args[@]}" || usage_rc=$?
+  rm -f "$cap_floors" "$cap_caps"
+  (( usage_rc == 0 )) || exit "$usage_rc"
   ;;
 
 review)
@@ -2628,7 +2836,8 @@ review)
     fi
   fi
   out="$CACHE/pr$pr-round$r.md"
-  note "review round $r -> $out (recipe: ${GSP_REVIEW_RECIPE:-pr-review})"
+  review_recipe=${GSP_REVIEW_RECIPE:-pr-review}
+  note "review round $r -> $out (recipe: $review_recipe)"
   raw="$CACHE/pr$pr-round$r.raw.log"
   # The recipe now permits `delegate` for mechanical enumeration only, and
   # forbids the network inside a subagent - which is what actually bit us: a
@@ -2660,13 +2869,24 @@ review)
   decisions=$(decisions_for_body "$body_f" 2>/dev/null || true)
   constitution=$(constitution_text)
   [[ -n $reading ]] && note "reading: $(head -1 <<<"$reading")"
-  ( cd "$REVIEW" && GOOSE_SUBAGENT_MAX_TURNS=4 goose_run "${GSP_REVIEW_RECIPE:-pr-review}" "${REVIEW_OVERRIDE[@]}" \
+  # ENS-GSP-CALIB-001 FR-005/FR-008/FR-009. The cap is resolved HERE,
+  # once, and handed to goose_run: judging the finished round against a
+  # number recomputed afterwards would judge it against a cap it never
+  # ran under. $cap_since is the attribution floor for this round's own
+  # session - the per-PR flock above holds $REVIEW for the whole round,
+  # so "newest at that directory, created at or after this" is exact.
+  CAP_PRERESOLVED=$(max_turns_resolve "$review_recipe")
+  review_cap=${CAP_PRERESOLVED%%	*}
+  cap_since=$(date +%s)
+  ( cd "$REVIEW" && GOOSE_SUBAGENT_MAX_TURNS=4 \
+      goose_run "$review_recipe" "${REVIEW_OVERRIDE[@]}" \
       --params pr="$pr" --params repo="$REPO" --params round="$r" \
       --params previous_reviewed_sha="${prev_sha:-none}" --params case_file="$case_file" \
       --params constitution="$constitution" \
       ${prior:+--params prior_findings="$prior"} \
       ${reading:+--params reading="$reading"} ${decisions:+--params decisions="$decisions"} \
       ${focus:+--params focus="$focus"} ) | tee "$raw" >&2
+  CAP_PRERESOLVED=""
   # The CLI interleaves every tool call with the answer. The report is the tail,
   # starting at the last "## Verdict" heading; keep that and drop the trace.
   tmp="$CACHE/pr$pr-round$r.partial"
@@ -2683,6 +2903,20 @@ review)
      Nothing was handed on. Re-run the same command when the upstream recovers."
   fi
   mv "$tmp" "$out"
+  # ENS-GSP-CALIB-001 FR-008/FR-009/FR-010. Best-effort by contract: an
+  # unknown turn count is NOT capped, because this signal exists to
+  # describe a review that already succeeded and must never be able to
+  # halt one (the same tolerance ensure_round_comment is given below).
+  round_turns=$(review_round_turns "$REVIEW" "$cap_since")
+  if [[ -n $round_turns && $review_cap =~ ^[0-9]+$ ]] \
+     && (( round_turns >= review_cap )); then
+    note "round $r on #$pr stopped at its turn cap ($round_turns/$review_cap)."
+    note "  Its last turn may be a partial read, so the verdict is PARTIAL and"
+    note "  cannot be read as READY (FR-010). Findings are kept verbatim."
+    incident review "$review_recipe round $r pr#$pr" capped \
+      "turns=$round_turns cap=$review_cap"
+    mark_verdict_partial "$out" "$round_turns" "$review_cap"
+  fi
   # The offline path reads this file, not GitHub, so it needs the same fact.
   if rh=$(current_head "$pr") && [[ -n $rh ]]; then
     printf '\n<!-- gsp:reviewed round=%s head=%s -->\n' "$r" "$rh" >> "$out"
