@@ -23,6 +23,7 @@ orchestrator's own code.
 | ENS-GSP-TELE-001 | Proposed — OD-GSP-TELE-001-001 accepted | 1.0.4 |
 | ENS-GSP-CALIB-001 | Proposed — OD-GSP-CALIB-001-001 accepted | 1.0.2 |
 | ENS-GSP-CONT-001 | Proposed — both ODs accepted | 1.0.1 |
+| ENS-GSP-VERD-001 | Proposed — merge blocked by OD-GSP-VERD-001-001 | 1.0.3 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
 `ENS-GSP-TELE-001`: `specs/GSP_TELEMETRY_MODEL_REGISTRY_SPECIFICATION.md` —
@@ -35,6 +36,10 @@ round that marks itself PARTIAL instead of claiming READY.
 `ENS-GSP-CONT-001`: `specs/GSP_REVIEW_LOOP_CONTINUITY_SPECIFICATION.md` — a
 per-PR case file with stable finding ids, a persistent round cap, and a
 review clone that fetches its base ref fresh every round.
+`ENS-GSP-VERD-001`: `specs/GSP_STRUCTURED_VERDICTS_SPECIFICATION.md` — a
+shared `response.json_schema` for pr-review, spec-review, spec-verify and
+ready, so a round's verdict is read from validated JSON, never grepped from
+prose, and the posted markdown is rendered from that same JSON.
 
 ## 3. House rules
 
@@ -71,6 +76,7 @@ The constitution `gsp` passes to every role working in this repository:
 | ENS-GSP-TELE-001 | Proposed — OD accepted | 1.0.4 | Registry, `usage`. |
 | ENS-GSP-CALIB-001 | Proposed — OD accepted | 1.0.2 | Calibrated turn caps. |
 | ENS-GSP-CONT-001 | Proposed — ODs accepted | 1.0.1 | Case file, cap. |
+| ENS-GSP-VERD-001 | Proposed — OD blocks merge | 1.0.3 | JSON verdicts. |
 
 | Decision | Status | Scope | Notes |
 |---|---|---|---|
@@ -79,6 +85,7 @@ The constitution `gsp` passes to every role working in this repository:
 | OD-GSP-CALIB-001-001 | Accepted | ENS-GSP-CALIB-001 §6 | Capped-rate target. |
 | OD-GSP-CONT-001-001 | Accepted | ENS-GSP-CONT-001 FR-012 | New-scope + cap. |
 | OD-GSP-CONT-001-002 | Accepted | ENS-GSP-CONT-001 FR-004 | Agent wontfix. |
+| OD-GSP-VERD-001-001 | Proposed | ENS-GSP-VERD-001 FR-007 | verify enum map. |
 
 - **OD-GSP-HARD-001-001** — title: Confirm FR-005 timeout defaults;
   status: proposed; decided_by: owner; date: 2026-09-30; scope:
@@ -118,3 +125,16 @@ The constitution `gsp` passes to every role working in this repository:
   the terminal `wontfix` (the interim default, today's practice);
   revisit_when: issue #26's owner-state flow exists. No longer blocks
   MERGE of the implementing PR (ENS-GSP-CONT-001 §7 item 10).
+- **OD-GSP-VERD-001-001** — title: Does `spec-verify`'s shared `verdict`
+  field reuse READY/NOT READY, or keep its own CLEAN/DRIFT vocabulary?;
+  status: proposed; decided_by: spec-author, under the orchestrator's
+  2026-10-01 standing instruction to build the high-impact backlog without
+  waiting on merge; date: 2026-10-01; scope: ENS-GSP-VERD-001 FR-007;
+  supersedes: none; revisit_when: the owner confirms, changes, or rejects
+  mapping `spec-verify`'s existing `CLEAN`/`DRIFT: <n>` verdict onto the
+  shared `READY`/`NOT READY` enum (the interim default: `CLEAN` -> `READY`,
+  any `DRIFTED`/`UNSUPPORTED` claim -> `NOT READY`, with the original
+  per-claim vocabulary preserved unchanged inside `coverage[]`) rather than
+  giving `spec-verify` its own enum at that field. This record blocks MERGE
+  of the implementing PR only (ENS-GSP-VERD-001 §7 item 11); drafting and
+  building it may proceed unblocked, per the standing instruction.
