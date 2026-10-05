@@ -320,6 +320,7 @@ def ingest_findings(state: dict, rnd: int, items: list[dict]) -> dict[int, str]:
             # FR-004: an explicit re-raise reopens. Silence never does.
             if f["status"] in ("fixed", "refused"):
                 f["status"] = "open"
+                state["_reraised"].add(tid)
             fid = tid
         numbers[cand["n"]] = fid
     return numbers
@@ -414,12 +415,15 @@ def build(cache: str, pr: int, repo: str, sha: str) -> dict:
     # `!= "wontfix"` filter (below) before a later round in THIS SAME
     # replay gets a chance to re-match it, minting a phantom second id
     # for one finding (F1, round 2). `reopened` is every id an explicit
-    # `reopened` line named this replay - the one way `open` is itself a
-    # signal rather than silence - so overlaying the old status back
-    # onto it would discard that signal.
+    # `reopened` line named this replay, and `_reraised` is every id
+    # `ingest_findings` itself moved out of `fixed`/`refused` back to
+    # `open` because a later round's `## Findings` raised it again -
+    # together the two ways `open` is itself a signal rather than
+    # silence, so overlaying the old status back onto either would
+    # discard that signal.
     prior_status = {f["id"]: f["status"]
                      for f in (load(cache, pr) or {}).get("findings") or []}
-    state = {"pr": pr, "findings": {}, "decisions": {}}
+    state = {"pr": pr, "findings": {}, "decisions": {}, "_reraised": set()}
     reopened: set[str] = set()
     for rnd, path in rounds:
         items = parse_round(path)
@@ -434,6 +438,7 @@ def build(cache: str, pr: int, repo: str, sha: str) -> dict:
         apply_dispositions(state, numbers, disp.get(rnd, {}))
     for fid, f in state["findings"].items():
         if (f["status"] == "open" and fid not in reopened
+                and fid not in state["_reraised"]
                 and fid in prior_status):
             f["status"] = prior_status[fid]
     # FR-007: the case file is a second READER of the reviewed head, never
