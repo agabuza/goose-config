@@ -23,7 +23,7 @@ orchestrator's own code.
 | ENS-GSP-TELE-001 | Proposed — OD-GSP-TELE-001-001 accepted | 1.0.4 |
 | ENS-GSP-CALIB-001 | Proposed — OD-GSP-CALIB-001-001 accepted | 1.0.2 |
 | ENS-GSP-CONT-001 | Proposed — both ODs accepted | 1.0.1 |
-| ENS-GSP-LADR-001 | Proposed — ADOPT accepted; builds on merge | 1.0.2 |
+| ENS-GSP-LADR-001 | Proposed — ADOPT accepted; builds on merge | 1.0.3 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
 `ENS-GSP-TELE-001`: `specs/GSP_TELEMETRY_MODEL_REGISTRY_SPECIFICATION.md` —
@@ -75,7 +75,7 @@ The constitution `gsp` passes to every role working in this repository:
 | ENS-GSP-TELE-001 | Proposed — OD accepted | 1.0.4 | Registry, `usage`. |
 | ENS-GSP-CALIB-001 | Proposed — OD accepted | 1.0.2 | Calibrated turn caps. |
 | ENS-GSP-CONT-001 | Proposed — ODs accepted | 1.0.1 | Case file, cap. |
-| ENS-GSP-LADR-001 | Proposed — adopted | 1.0.2 | Error-only; probe cap. |
+| ENS-GSP-LADR-001 | Proposed — adopted | 1.0.3 | Error-only; probe cap. |
 
 | Decision | Status | Scope | Notes |
 |---|---|---|---|
