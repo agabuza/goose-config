@@ -26,6 +26,7 @@ orchestrator's own code.
 | ENS-GSP-VERD-001 | Proposed — merge blocked by OD-GSP-VERD-001-001 | 1.0.3 |
 | ENS-GSP-HYG-001 | Proposed — merge blocked by four OD rows | 1.0.3 |
 | ENS-GSP-PROV-001 | Proposed — merge blocked by one OD row | 1.0.3 |
+| ENS-GSP-INSTALL-001 | Proposed — OD proposed | 1.0.3 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
 `ENS-GSP-TELE-001`: `specs/GSP_TELEMETRY_MODEL_REGISTRY_SPECIFICATION.md` —
@@ -42,6 +43,10 @@ review clone that fetches its base ref fresh every round.
 shared `response.json_schema` for pr-review, spec-review, spec-verify and
 ready, so a round's verdict is read from validated JSON, never grepped from
 prose, and the posted markdown is rendered from that same JSON.
+`ENS-GSP-INSTALL-001`: `specs/GSP_INSTALL_DRIFT_SPECIFICATION.md` — a
+provenance stamp and drift banner so a merged goose-config PR that
+nobody has installed is visible at `gsp` command start, plus an
+`install` that actually copies every helper `gsp` needs.
 `ENS-GSP-HYG-001`: `specs/GSP_RECIPE_HYGIENE_SPECIFICATION.md` — deletes
 six unreachable `*-dashscope` recipe forks, adds a `tests/run` recipe
 lint, reorders `pr-review`/`spec-review` for a cache-friendly prefix, and
@@ -90,6 +95,7 @@ The constitution `gsp` passes to every role working in this repository:
 | ENS-GSP-VERD-001 | Proposed — OD blocks merge | 1.0.3 | JSON verdicts. |
 | ENS-GSP-HYG-001 | Proposed — 4 ODs block merge | 1.0.3 | Dead forks, lint. |
 | ENS-GSP-PROV-001 | Proposed — 1 OD blocks merge | 1.0.3 | Receipts, janitor. |
+| ENS-GSP-INSTALL-001 | Proposed — OD proposed | 1.0.3 | Install drift (#65). |
 
 | Decision | Status | Scope | Notes |
 |---|---|---|---|
@@ -104,6 +110,7 @@ The constitution `gsp` passes to every role working in this repository:
 | OD-GSP-HYG-001-003 | Proposed | ENS-GSP-HYG-001 FR-004 | Model-name rule. |
 | OD-GSP-HYG-001-004 | Proposed | ENS-GSP-HYG-001 FR-001 | 7th orphan file. |
 | OD-GSP-PROV-001-001 | Proposed | ENS-GSP-PROV-001 FR-007 | Roadmap line? |
+| OD-GSP-INSTALL-001-001 | Proposed | ENS-GSP-INSTALL-001 §0 | Drafting gate. |
 
 - **OD-GSP-HARD-001-001** — title: Confirm FR-005 timeout defaults;
   status: proposed; decided_by: owner; date: 2026-09-30; scope:
@@ -119,6 +126,14 @@ The constitution `gsp` passes to every role working in this repository:
   revisit_when: `gsp usage` ever derives a cost from a registry rate
   instead of `usage_ledger.cost`. No longer blocks MERGE of the
   implementing PR (ENS-GSP-TELE-001 §7 item 9).
+- **OD-GSP-INSTALL-001-001** — title: Confirm the 2026-10-01/2026-10-05
+  instruction allowing implementation drafting before this spec merges;
+  status: proposed; decided_by: spec-author, under the owner's
+  2026-10-01/2026-10-05 standing instructions; date: 2026-10-05; scope:
+  ENS-GSP-INSTALL-001 §0; supersedes: none; ruling (kept default):
+  drafting MAY begin under that instruction, but MERGE remains subject
+  to house rule 5; revisit_when: the owner confirms, changes, or rejects
+  the instruction.
 - **OD-GSP-CALIB-001-001** — title: Confirm the success-metric target
   capped-rate; status: accepted; decided_by: owner; date: 2026-10-05;
   scope: ENS-GSP-CALIB-001 §6; supersedes: none; ruling: the target is
