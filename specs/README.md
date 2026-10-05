@@ -43,6 +43,10 @@ review clone that fetches its base ref fresh every round.
 shared `response.json_schema` for pr-review, spec-review, spec-verify and
 ready, so a round's verdict is read from validated JSON, never grepped from
 prose, and the posted markdown is rendered from that same JSON.
+`ENS-GSP-INSTALL-001`: `specs/GSP_INSTALL_DRIFT_SPECIFICATION.md` — a
+provenance stamp and drift banner so a merged goose-config PR that
+nobody has installed is visible at `gsp` command start, plus an
+`install` that actually copies every helper `gsp` needs.
 
 ## 3. House rules
 
