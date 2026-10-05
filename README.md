@@ -749,6 +749,39 @@ never greps a 200 KB document to find a requirement:
 | `gsp reading <pr>` | exactly what the next review round is handed: the clauses the PR body names, resolved and capped at `GSP_READING_BUDGET` (6000 bytes) | local |
 | `gsp reading pack <ref>... [--budget N] [--depth 0\|1] [--kind any\|requirement\|decision]` | a bounded reading pack for any set of ids, not only a PR body. Each ref is `"ENS-X-001 FR-015"` / `ENS-X-001:FR-015` / `"ENS-X-001 §3.4"` (a doc id followed by a §x.y or requirement token also works as two arguments), a bare decision id, a bare requirement id that exactly one document defines (ambiguous → exit 1 listing the candidates), or a doc id alone (its header block: title, version, status, section list with sizes). First line `# reading pack · corpus <sha> · <k> items · <bytes> bytes`; then the refs in the order given, then the rows and decisions they name once each (depth 1, default 12000 bytes); when the budget would be exceeded packing stops and a final `--- cut: <n> item(s) omitted for budget: <ids…>` names what was left out | local |
 
+`gsp case <pr>` (ENS-GSP-CONT-001) is what a review loop has already
+decided, read back from one file per PR at `$GSP_CACHE/case/pr<N>.json`.
+Every round of `goose run` is `--no-session`, so round 3's `F2` used to
+have no relation to round 1's `F2`; the case file gives each finding a
+**stable id** that survives a round, together with its severity, the
+status the fixer's own round comment gave it
+(`open`/`fixed`/`refused`/`wontfix` - never inferred from a finding's
+absence), the round it was first raised in, `new_scope` when that round
+is later than 2, and its clause and location. `### F<n> - OWNER - ...`
+items are tracked separately as `decisions`, with no status and no
+severity, because nothing here resolves them.
+
+It is built deterministically - local round files plus one `gh` call for
+the fixer's posted dispositions, no model - by `libexec/gsp-case`, at the
+end of every successful `gsp review` and `gsp fix`. Two findings are the
+same finding when their `**Where:**` paths match and their
+title-plus-`**Rule:**` token sets overlap by the same Jaccard 0.4 that
+`stop_if_repeats` has used in production all along. `--json` prints the
+file verbatim; `--prior` prints the compact unsettled block a round >= 2
+reviewer is handed in place of the PR's whole inline-comment history;
+`--rebuild` refreshes it first. `gsp clean <pr>` removes it.
+
+Two ceilings come with it. `GSP_CASE_ROUND_CAP` (default 5, `0`
+unlimited) is a per-PR round cap every driver reads from the same
+function, so two `gsp loop` invocations against one PR no longer grant
+three fresh rounds each; reaching it writes
+`$GSP_CACHE/case/pr<N>-escalation.md` and exits 4 without starting
+another round. `GSP_REVIEW_BEHIND_LIMIT` (default 20, `0` no limit)
+refuses to review a branch further behind its base than that, with the
+exact rebase commands for the PR's own worktree - and the review clone
+now refetches `origin/<base>` from the real remote on every round, not
+once at clone time.
+
 `gsp spec search` (2026-09-26) is the deterministic way to find a clause when
 its id is unknown: no model, no MCP, no embeddings, nothing beyond python3's
 `sqlite3`. The index rows (each requirement's text, bold and backticks

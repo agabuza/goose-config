@@ -1,0 +1,710 @@
+#!/usr/bin/env python3
+"""Per-PR review case file for gsp (ENS-GSP-CONT-001 FR-001..FR-012).
+
+Every `goose run` this orchestrator makes is `--no-session`, so a review
+round is a cold start: round 3's `F2` has no relation to round 1's `F2`,
+and nothing a prior round decided has a name a later round can reuse
+(issue #33). This module is that name. One JSON file per PR,
+
+    $GSP_CACHE/case/pr<N>.json
+
+carries a stable `id` per finding, the status the fixer's own round
+comment gave it, the round it was first raised in, and the head the
+newest review saw:
+
+    {
+      "pr": 123,
+      "last_reviewed_sha": "abc1234...",
+      "findings": [
+        {"id": "F-a1b2c3", "severity": "BLOCKER", "status": "open",
+         "first_round": 1, "last_seen": 3, "new_scope": false,
+         "clause": "FR-009", "where": "bin/gsp:2503", "what": "..."}
+      ],
+      "decisions": [
+        {"id": "D-d4e5f6", "first_round": 2, "last_seen": 2,
+         "new_scope": false, "question": "...", "where": "bin/gsp:91"}
+      ]
+    }
+
+Everything here is deterministic and local (FR-002): the findings come
+from `$GSP_CACHE/pr<N>-round<R>.md` files already on disk, and the
+dispositions from ONE `gh pr view --json comments` call - the same call
+`gsp coverage` already makes. No `goose run`, no model, and a `gh` that
+fails only costs the disposition step, never the file.
+
+`build` replays every round from 1 upward rather than mutating what it
+finds, so two runs over the same inputs are byte-identical AND an `id`
+minted in round 1 is reproduced in round 7 - the two properties FR-002
+and FR-003 ask for at once.
+
+Subcommands:
+    build     rebuild the case file from the round files and `gh`
+    show      print the case file (text, or --json verbatim)
+    prior     FR-008's compact unsettled-items block for the reviewer
+    cap       FR-010's round-cap comparison (exit 4 when reached)
+    escalate  FR-011's local escalation summary
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+
+# The exact stop list and tokenisation `stop_if_repeats` runs in
+# production (bin/gsp:1357-1372). FR-003 applies the same comparison to
+# id assignment instead of round-level "nothing new" detection, so the
+# two must not drift: a finding this module calls the same finding is
+# one that heuristic already calls a repeat.
+STOP = set((
+    "the a an of to in on for and or is are was were be been that this "
+    "it its with by not no cannot can must shall should does do their "
+    "there when which what any all still only does still leaves exposes"
+).split())
+
+JACCARD_MIN = 0.4          # FR-003, the constant already in production
+DEFAULT_ROUND_CAP = 5      # FR-010
+STATUSES = ("open", "fixed", "refused", "wontfix")
+
+# `### F<n> - SEVERITY - title`, with either dash the reviewer may emit.
+RE_FINDING = re.compile(
+    r"^###\s+F(\d+)\s*[-–—]\s*([A-Z]+)\s*[-–—]\s*(.+)$")
+RE_FIELD = re.compile(r"^[-*]\s*\*\*(Where|Rule|What)\s*:\*\*\s*(.*)$")
+RE_HEADING = re.compile(r"^#{2,3}\s")
+RE_ROUND_MARK = re.compile(r"<!--\s*gsp:reviewed round=(\d+) head=([0-9a-f]+)")
+# The fixer's round comment (recipes/pr-fix.yaml:159-169) and its heading.
+RE_DISPOSITION = re.compile(
+    r"^\s*[-*]?\s*\*{0,2}`?F(\d+)`?\*{0,2}\s*[-–—]\s*"
+    r"(taken|refused|accepted|owner)\b", re.I)
+RE_ROUND_COMMENT = re.compile(r"^##\s*Round\s+(\d+)\s+addressed", re.I)
+# The round >= 2 reviewer's account of the ids FR-008 handed it
+# (recipes/pr-review.yaml "## Prior findings").
+RE_PRIOR = re.compile(
+    r"^\s*[-*]?\s*`?([FD]-[0-9a-f]+)`?\s*[-–—]\s*"
+    r"(settled|reopened)\b", re.I)
+RE_PRIOR_HEADING = re.compile(r"^##\s*Prior findings\b", re.I)
+
+
+def tokens(text: str) -> set[str]:
+    """The stop-word-filtered token set FR-003 compares."""
+    return {w for w in re.findall(r"[a-z0-9]+", text.lower())
+            if w not in STOP and len(w) > 2}
+
+
+def jaccard(a: set[str], b: set[str]) -> float:
+    if not a or not b:
+        return 0.0
+    return len(a & b) / len(a | b)
+
+
+def path_of(where: str) -> str:
+    """The `path` half of a `**Where:** path:line`.
+
+    FR-003 matches on the PATH, never on the line: a reviewer that
+    re-grades the same problem after the file moved by eleven lines is
+    still describing one finding.
+    """
+    w = where.strip().strip("`").strip()
+    m = re.match(r"^(.*?):\d+(?:[-:]\d+)?$", w)
+    return (m.group(1) if m else w).strip()
+
+
+# ---------------------------------------------------------------- parsing
+
+
+def parse_round(path: str) -> list[dict]:
+    """Every `### F<n>` item in one round file, in file order."""
+    items: list[dict] = []
+    cur: dict | None = None
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            line = line.rstrip("\n")
+            m = RE_FINDING.match(line.strip())
+            if m:
+                cur = {"n": int(m.group(1)), "severity": m.group(2).upper(),
+                       "title": m.group(3).strip(), "where": "", "rule": "",
+                       "what": ""}
+                items.append(cur)
+                continue
+            if cur is None:
+                continue
+            if RE_HEADING.match(line):
+                cur = None
+                continue
+            f = RE_FIELD.match(line.strip())
+            if f:
+                key = f.group(1).lower()
+                val = f.group(2).strip().strip("`").strip()
+                cur["where" if key == "where" else
+                    "rule" if key == "rule" else "what"] = val
+    return items
+
+
+def parse_prior(path: str) -> dict[str, str]:
+    """`<id> - settled|reopened` lines from a round's Prior findings."""
+    out: dict[str, str] = {}
+    inside = False
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            line = line.rstrip("\n")
+            if RE_PRIOR_HEADING.match(line.strip()):
+                inside = True
+                continue
+            if inside and line.startswith("## "):
+                inside = False
+                continue
+            if not inside:
+                continue
+            m = RE_PRIOR.match(line)
+            if m:
+                # Canonical id form: an upper-case kind, lower-case hex.
+                raw = m.group(1)
+                out[raw[0].upper() + raw[1:].lower()] = m.group(2).lower()
+    return out
+
+
+def reviewed_marker(path: str) -> str:
+    """The head `review)` stamped into a round file, when it did."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                m = RE_ROUND_MARK.search(line)
+                if m:
+                    return m.group(2)
+    except OSError:
+        pass
+    return ""
+
+
+def round_files(cache: str, pr: int) -> list[tuple[int, str]]:
+    """(round, path) for every local round file, ascending by round."""
+    pat = re.compile(r"pr%d-round(\d+)\.md$" % pr)
+    out = []
+    for f in glob.glob(os.path.join(cache, "pr%d-round*.md" % pr)):
+        m = pat.search(f)
+        if m:
+            out.append((int(m.group(1)), f))
+    out.sort()
+    return out
+
+
+def dispositions(repo: str, pr: int) -> dict[int, dict[int, str]]:
+    """{round: {F<n>: word}} from the fixer's posted round comments.
+
+    FR-002: ONE `gh` call, the same one `gsp coverage` makes. A `gh`
+    that is missing, unauthenticated or offline costs this step and
+    nothing else - the caller still writes a case file from the local
+    round files alone.
+    """
+    if not repo:
+        return {}
+    try:
+        raw = subprocess.run(
+            ["gh", "pr", "view", str(pr), "--repo", repo,
+             "--json", "comments"],
+            check=True, capture_output=True, text=True, timeout=60).stdout
+        comments = json.loads(raw).get("comments") or []
+    except Exception:
+        return {}
+    out: dict[int, dict[int, str]] = {}
+    for c in comments:
+        body = (c or {}).get("body") or ""
+        head = RE_ROUND_COMMENT.match(body.lstrip().splitlines()[0]
+                                      if body.strip() else "")
+        if not head:
+            continue
+        rnd = int(head.group(1))
+        # A round answered twice: the newest comment is the one that
+        # stands, exactly as `gsp coverage` reads it.
+        got: dict[int, str] = {}
+        for line in body.splitlines():
+            m = RE_DISPOSITION.match(line)
+            if m:
+                got[int(m.group(1))] = m.group(2).lower()
+        if got:
+            out[rnd] = got
+    return out
+
+
+# ------------------------------------------------------------------ build
+
+
+def mint(kind: str, pr: int, first_round: int, path: str, title: str,
+         taken: set[str]) -> str:
+    """A stable id: a hash of the facts that first identified the item.
+
+    Derived, not counted, so replaying round 1 in a round-7 rebuild
+    reproduces the id round 1 assigned (FR-003, "once assigned, an id
+    never changes").
+    """
+    seed = "\n".join((kind, str(pr), str(first_round), path, title))
+    digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()
+    for start in range(0, len(digest) - 6):
+        cand = "%s-%s" % (kind, digest[start:start + 6])
+        if cand not in taken:
+            return cand
+    raise RuntimeError("could not mint an id for %s" % seed)
+
+
+def match_round(candidates: list[dict], tracked: list[dict],
+                key_title: str) -> dict[int, str]:
+    """FR-003's greedy assignment: candidate index -> tracked id.
+
+    Pairs are eligible when the `**Where:**` paths are equal and the
+    title-plus-Rule token sets overlap by >= 0.4. Assignment is by
+    descending Jaccard, ties broken by the tracked item's ascending id,
+    then by the candidate's own order - three total orders, so there is
+    no ambiguity left for a tie to resolve differently next run.
+    """
+    pairs = []
+    for ci, cand in enumerate(candidates):
+        for tr in tracked:
+            if path_of(cand["where"]) != path_of(tr.get("where", "")):
+                continue
+            score = jaccard(cand["_tok"], tokens(
+                "%s %s" % (tr.get(key_title, ""), tr.get("clause", ""))))
+            if score >= JACCARD_MIN:
+                pairs.append((-score, tr["id"], ci))
+    pairs.sort()
+    used_c: set[int] = set()
+    used_t: set[str] = set()
+    out: dict[int, str] = {}
+    for _score, tid, ci in pairs:
+        if ci in used_c or tid in used_t:
+            continue
+        used_c.add(ci)
+        used_t.add(tid)
+        out[ci] = tid
+    return out
+
+
+def ingest_findings(state: dict, rnd: int, items: list[dict],
+                    prior_status: dict[str, str],
+                    prior_last_seen: dict[str, int]) -> dict[int, str]:
+    """Match/mint round `rnd`'s gradable findings. Returns F<n> -> id."""
+    cands = []
+    for it in items:
+        it = dict(it)
+        it["_tok"] = tokens("%s %s" % (it["title"], it["rule"]))
+        cands.append(it)
+    # FR-003: a `wontfix` item is terminal and never a match candidate.
+    tracked = [f for f in state["findings"].values()
+               if f["status"] != "wontfix"]
+    tracked.sort(key=lambda f: f["id"])
+    pairing = match_round(cands, tracked, "what_title")
+    numbers: dict[int, str] = {}
+    for ci, cand in enumerate(cands):
+        tid = pairing.get(ci)
+        if tid is None:
+            fid = mint("F", state["pr"], rnd, path_of(cand["where"]),
+                       cand["title"], set(state["findings"]))
+            state["findings"][fid] = {
+                "id": fid, "severity": cand["severity"], "status": "open",
+                "first_round": rnd, "last_seen": rnd,
+                "new_scope": rnd > 2, "clause": cand["rule"],
+                "where": cand["where"], "what": cand["what"],
+                "what_title": cand["title"],
+            }
+        else:
+            f = state["findings"][tid]
+            # A reviewer may rephrase or re-grade the same underlying
+            # problem; identity is the only field that is frozen.
+            f["severity"] = cand["severity"]
+            f["clause"] = cand["rule"]
+            f["where"] = cand["where"]
+            f["what"] = cand["what"]
+            f["what_title"] = cand["title"]
+            f["last_seen"] = rnd
+            # FR-004: an explicit re-raise reopens. Silence never does.
+            if f["status"] in ("fixed", "refused"):
+                f["status"] = "open"
+                state["_reraised"].add(tid)
+            elif (prior_status.get(tid) in ("fixed", "refused")
+                  and rnd > prior_last_seen.get(tid, 0)):
+                # A `gh` failure this replay costs the whole build its
+                # disposition step (see `build`'s comment), so `tid`
+                # never got promoted out of its mint-time `open` to
+                # `fixed`/`refused` above and the check just missed it -
+                # but the case file already on disk, from a run where
+                # `gh` worked, recorded it as settled as of an earlier
+                # round than this one. Seeing it again now is still a
+                # re-raise; only the first branch's signal was lost.
+                state["_reraised"].add(tid)
+            fid = tid
+        numbers[cand["n"]] = fid
+    return numbers
+
+
+def ingest_decisions(state: dict, rnd: int,
+                     items: list[dict]) -> dict[int, str]:
+    """FR-006: OWNER items are decisions, never findings."""
+    cands = []
+    for it in items:
+        it = dict(it)
+        it["_tok"] = tokens("%s %s" % (it["title"], it["rule"]))
+        cands.append(it)
+    tracked = sorted(state["decisions"].values(), key=lambda d: d["id"])
+    pairing = match_round(cands, tracked, "question")
+    numbers: dict[int, str] = {}
+    for ci, cand in enumerate(cands):
+        did = pairing.get(ci)
+        if did is None:
+            did = mint("D", state["pr"], rnd, path_of(cand["where"]),
+                       cand["title"], set(state["decisions"]))
+            state["decisions"][did] = {
+                "id": did, "first_round": rnd, "last_seen": rnd,
+                "new_scope": rnd > 2, "question": cand["title"],
+                "where": cand["where"],
+            }
+        else:
+            d = state["decisions"][did]
+            d["question"] = cand["title"]
+            d["where"] = cand["where"]
+            d["last_seen"] = rnd
+        numbers[cand["n"]] = did
+    return numbers
+
+
+def apply_prior(state: dict, rnd: int, prior: dict[str, str]) -> None:
+    """FR-004's reviewer-side transitions, from `## Prior findings`.
+
+    Per OD-GSP-CONT-001-002 (§0.2) the reviewer-agent's own acceptance
+    is sufficient on every severity - today's unwritten practice,
+    written down. This unit adds no human checkpoint beyond the ones
+    ENS-WORKFLOW-001 §5 already requires at merge.
+    """
+    for ident, word in sorted(prior.items()):
+        f = state["findings"].get(ident)
+        if f is not None:
+            f["last_seen"] = max(f["last_seen"], rnd)
+            if word == "reopened":
+                f["status"] = "open"
+            elif f["status"] in ("refused", "fixed"):
+                # The reviewer confirmed the refusal or the fix held -
+                # both are now terminal, so FR-008 stops handing this id
+                # to later rounds. An `open` one has no fixer disposition
+                # on record yet, and FR-004 names no transition out of
+                # `open` for the reviewer alone, so it is left as is.
+                f["status"] = "wontfix"
+            continue
+        d = state["decisions"].get(ident)
+        if d is not None:
+            d["last_seen"] = max(d["last_seen"], rnd)
+
+
+def apply_dispositions(state: dict, numbers: dict[int, str],
+                       words: dict[int, str]) -> None:
+    """FR-004's fixer-side transitions, from the round comment."""
+    for n, word in sorted(words.items()):
+        fid = numbers.get(n)
+        if fid is None or fid not in state["findings"]:
+            continue       # an OWNER item, or a number this round never had
+        f = state["findings"][fid]
+        if word == "taken":
+            f["status"] = "fixed"
+        elif word == "refused":
+            f["status"] = "refused"
+        elif word == "accepted":
+            # pr-fix.yaml:140 - "advisory findings never justify a round
+            # of their own", so an accepted one is terminal immediately.
+            f["status"] = "wontfix"
+
+
+def build(cache: str, pr: int, repo: str, sha: str) -> dict:
+    rounds = round_files(cache, pr)
+    disp = dispositions(repo, pr)
+    # FR-004: a `gh` that fails costs the disposition step and nothing
+    # else - `dispositions()` above is all-or-nothing, so a failing `gh`
+    # means NO round in this replay gets a fixer-side word, and every
+    # finding's status can only come out of this replay as `open` (its
+    # mint default, or an explicit reviewer `reopened`). The case file
+    # already on record is this build's fallback for such an id - but it
+    # must be applied AFTER the replay, never at mint time: seeding a
+    # status that early would drop a `wontfix` id out of `tracked`'s
+    # `!= "wontfix"` filter (below) before a later round in THIS SAME
+    # replay gets a chance to re-match it, minting a phantom second id
+    # for one finding (F1, round 2). `reopened` is every id an explicit
+    # `reopened` line named this replay, and `_reraised` is every id
+    # `ingest_findings` itself moved out of `fixed`/`refused` back to
+    # `open` because a later round's `## Findings` raised it again -
+    # together the two ways `open` is itself a signal rather than
+    # silence, so overlaying the old status back onto either would
+    # discard that signal.
+    prior_findings = (load(cache, pr) or {}).get("findings") or []
+    prior_status = {f["id"]: f["status"] for f in prior_findings}
+    prior_last_seen = {f["id"]: f["last_seen"] for f in prior_findings}
+    state = {"pr": pr, "findings": {}, "decisions": {}, "_reraised": set()}
+    reopened: set[str] = set()
+    for rnd, path in rounds:
+        items = parse_round(path)
+        owners = [i for i in items if i["severity"] == "OWNER"]
+        gradable = [i for i in items if i["severity"] != "OWNER"]
+        numbers = ingest_findings(state, rnd, gradable,
+                                  prior_status, prior_last_seen)
+        numbers.update(ingest_decisions(state, rnd, owners))
+        prior = parse_prior(path)
+        reopened.update(ident for ident, word in prior.items()
+                        if word == "reopened" and ident in state["findings"])
+        apply_prior(state, rnd, prior)
+        apply_dispositions(state, numbers, disp.get(rnd, {}))
+    for fid, f in state["findings"].items():
+        if (f["status"] == "open" and fid not in reopened
+                and fid not in state["_reraised"]
+                and fid in prior_status):
+            f["status"] = prior_status[fid]
+    # FR-007: the case file is a second READER of the reviewed head, never
+    # a new source of it. The caller's `reviewed_head()` wins; the stamp
+    # `review)` already writes into the newest round file is the offline
+    # fallback; a value already on record is never silently dropped.
+    if not sha and rounds:
+        sha = reviewed_marker(rounds[-1][1])
+    if not sha:
+        sha = (load(cache, pr) or {}).get("last_reviewed_sha") or ""
+    return emit(state, sha)
+
+
+def emit(state: dict, sha: str) -> dict:
+    """FR-001's exact field set, in a stable order."""
+    findings = []
+    for f in sorted(state["findings"].values(),
+                    key=lambda x: (x["first_round"], x["id"])):
+        findings.append({
+            "id": f["id"], "severity": f["severity"], "status": f["status"],
+            "first_round": f["first_round"], "last_seen": f["last_seen"],
+            "new_scope": f["new_scope"], "clause": f["clause"],
+            "where": f["where"], "what": f["what"],
+        })
+    decisions = []
+    for d in sorted(state["decisions"].values(),
+                    key=lambda x: (x["first_round"], x["id"])):
+        decisions.append({
+            "id": d["id"], "first_round": d["first_round"],
+            "last_seen": d["last_seen"], "new_scope": d["new_scope"],
+            "question": d["question"], "where": d["where"],
+        })
+    return {"pr": state["pr"], "last_reviewed_sha": sha,
+            "findings": findings, "decisions": decisions}
+
+
+# ------------------------------------------------------------------- i/o
+
+
+def case_path(cache: str, pr: int) -> str:
+    return os.path.join(cache, "case", "pr%d.json" % pr)
+
+
+def load(cache: str, pr: int) -> dict | None:
+    try:
+        with open(case_path(cache, pr), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def save(cache: str, pr: int, data: dict) -> str:
+    path = case_path(cache, pr)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
+    os.replace(tmp, path)
+    return path
+
+
+def unsettled(data: dict) -> tuple[list[dict], list[dict]]:
+    """What FR-008 hands the reviewer and FR-011 escalates."""
+    fs = [f for f in data.get("findings") or []
+          if f.get("status") != "wontfix"]
+    ds = list(data.get("decisions") or [])
+    return fs, ds
+
+
+# -------------------------------------------------------------- commands
+
+
+def cmd_build(args) -> int:
+    data = build(args.cache, args.pr, args.repo or "", args.sha or "")
+    path = save(args.cache, args.pr, data)
+    fs, ds = unsettled(data)
+    print("case #%d: %d finding(s), %d unsettled, %d decision(s) -> %s"
+          % (args.pr, len(data["findings"]), len(fs), len(ds), path),
+          file=sys.stderr)
+    print(path)
+    return 0
+
+
+def cmd_show(args) -> int:
+    data = load(args.cache, args.pr)
+    if data is None:
+        print("no case file for #%d at %s"
+              % (args.pr, case_path(args.cache, args.pr)), file=sys.stderr)
+        return 1
+    if args.json:
+        json.dump(data, sys.stdout, indent=2, ensure_ascii=False)
+        sys.stdout.write("\n")
+        return 0
+    print("PR #%d   reviewed head: %s"
+          % (data["pr"], data.get("last_reviewed_sha") or "unknown"))
+    for f in data.get("findings") or []:
+        print("  %-10s %-8s %-8s %-14s %s%s"
+              % (f["id"], f["severity"], f["status"], f["clause"] or "-",
+                 f["where"] or "-",
+                 "  new-scope" if f["new_scope"] else ""))
+    for d in data.get("decisions") or []:
+        print("  %-10s %-8s %-8s %-14s %s%s"
+              % (d["id"], "OWNER", "-", "-", d["where"] or "-",
+                 "  new-scope" if d["new_scope"] else ""))
+    print("  rounds: first %s, last seen %s"
+          % (min([i["first_round"] for i in (data.get("findings") or [])
+                  + (data.get("decisions") or [])] or [0]),
+             max([i["last_seen"] for i in (data.get("findings") or [])
+                  + (data.get("decisions") or [])] or [0])))
+    return 0
+
+
+def cmd_prior(args) -> int:
+    """FR-008: the compact unsettled block a round >= 2 reviewer gets.
+
+    `id`, `severity`, `clause`, `where`, `new_scope` and the status - an
+    index of what was settled, with no historical prose, so step 2 of
+    the recipe no longer paginates the PR's whole comment history.
+    """
+    data = load(args.cache, args.pr)
+    if data is None:
+        return 1
+    fs, ds = unsettled(data)
+    if not fs and not ds:
+        # Print nothing (FR-008): the caller's `${prior:+...}` then omits
+        # the parameter exactly as it does on round 1, instead of handing
+        # the recipe the literal `none` - which its own `is anything but
+        # none` check reads as "round 1, fall back to the full paginated
+        # fetch" (F3, round 2), and which also inflates bin/gsp's own
+        # "N unsettled item(s)" log line to a false 1.
+        return 0
+    for f in fs:
+        print("%s %s %s clause=%s where=%s new_scope=%s"
+              % (f["id"], f["severity"], f["status"], f["clause"] or "none",
+                 f["where"] or "none",
+                 "true" if f["new_scope"] else "false"))
+    for d in ds:
+        print("%s OWNER decision where=%s new_scope=%s question=%s"
+              % (d["id"], d["where"] or "none",
+                 "true" if d["new_scope"] else "false", d["question"]))
+    return 0
+
+
+def resolve_cap(raw: str | None) -> int:
+    """FR-010: default 5, `0` unlimited (GSP_SPECLOOP_MAX's convention)."""
+    if raw is None or raw == "":
+        return DEFAULT_ROUND_CAP
+    if not re.fullmatch(r"[0-9]+", raw):
+        sys.exit("gsp-case: GSP_CASE_ROUND_CAP must be a non-negative "
+                 "integer (0 = unlimited); got '%s'" % raw)
+    return int(raw)
+
+
+def cmd_cap(args) -> int:
+    """Exit 0 while another round is allowed, 4 once the cap is reached."""
+    cap = resolve_cap(args.cap if args.cap is not None
+                      else os.environ.get("GSP_CASE_ROUND_CAP"))
+    done = args.rounds_done
+    if cap == 0:
+        print("rounds %d of unlimited (GSP_CASE_ROUND_CAP=0)" % done)
+        return 0
+    if done < cap:
+        print("rounds %d of %d" % (done, cap))
+        return 0
+    print("rounds %d of %d - cap reached" % (done, cap))
+    return 4
+
+
+def cmd_escalate(args) -> int:
+    """FR-011: a local summary, the same shape `decide_packet` writes."""
+    data = load(args.cache, args.pr) or {"pr": args.pr, "findings": [],
+                                         "decisions": []}
+    fs, ds = unsettled(data)
+    cap = resolve_cap(args.cap if args.cap is not None
+                      else os.environ.get("GSP_CASE_ROUND_CAP"))
+    out = os.path.join(args.cache, "case",
+                       "pr%d-escalation.md" % args.pr)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    lines = ["# Round cap reached on #%d (ENS-GSP-CONT-001 FR-011)" % args.pr,
+             "",
+             "Rounds completed: %d. Cap: %d (GSP_CASE_ROUND_CAP overrides; "
+             "0 = unlimited)." % (args.rounds_done, cap),
+             "No further automatic round will start. A new-scope finding "
+             "counts toward this",
+             "cap like any other (FR-012, OD-GSP-CONT-001-001's interim "
+             "default).",
+             "",
+             "## Surviving findings"]
+    if fs:
+        for f in fs:
+            lines.append("- %s - %s - %s - clause %s - %s%s"
+                         % (f["id"], f["severity"], f["status"],
+                            f["clause"] or "none", f["where"] or "none",
+                            " - new-scope" if f["new_scope"] else ""))
+            if f.get("what"):
+                lines.append("  %s" % f["what"])
+    else:
+        lines.append("none.")
+    lines += ["", "## Surviving owner decisions"]
+    if ds:
+        for d in ds:
+            lines.append("- %s - %s%s"
+                         % (d["id"], d["where"] or "none",
+                            " - new-scope" if d["new_scope"] else ""))
+            lines.append("  %s" % d["question"])
+    else:
+        lines.append("none.")
+    lines += ["",
+              "Options: merge with the exceptions recorded in the PR body; "
+              "hold; or return",
+              "to step 1. Nothing here is labelled or posted - the owner "
+              "reads this file.",
+              ""]
+    with open(out, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines))
+    print(out)
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="gsp-case", description=__doc__)
+    ap.add_argument("--cache", required=True, help="$GSP_CACHE")
+    ap.add_argument("--pr", required=True, type=int)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    b = sub.add_parser("build", help="rebuild the case file")
+    b.add_argument("--repo", default="", help="owner/name for the gh call")
+    b.add_argument("--sha", default="", help="this round's reviewed head")
+    b.set_defaults(func=cmd_build)
+
+    s = sub.add_parser("show", help="print the case file")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(func=cmd_show)
+
+    p = sub.add_parser("prior", help="FR-008's compact unsettled block")
+    p.set_defaults(func=cmd_prior)
+
+    c = sub.add_parser("cap", help="FR-010's round-cap comparison")
+    c.add_argument("--rounds-done", required=True, type=int)
+    c.add_argument("--cap", default=None)
+    c.set_defaults(func=cmd_cap)
+
+    e = sub.add_parser("escalate", help="FR-011's escalation summary")
+    e.add_argument("--rounds-done", required=True, type=int)
+    e.add_argument("--cap", default=None)
+    e.set_defaults(func=cmd_escalate)
+
+    args = ap.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
