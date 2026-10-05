@@ -24,7 +24,13 @@ grep -q '^cmd=' "$HLIB" && fail "gsp library split kept the dispatcher"; ok
 
 # hard <snippet> : run <snippet> with that library loaded. Environment
 # comes from the caller, so each case sets its own GSP_CACHE.
-hard() { bash -euo pipefail -c 'source "$1"; source "$2"' _ "$HLIB" "$1"; }
+#
+# GOOSE_SESSIONS_DB is pinned absent unless the caller names one:
+# ENS-GSP-CALIB-001 FR-005 gave max_turns_for a sessions.db read, and
+# these cases are about the static floors, so the database must not be
+# the real one this host happens to have.
+hard() { GOOSE_SESSIONS_DB="${GOOSE_SESSIONS_DB:-$H/absent.db}" \
+           bash -euo pipefail -c 'source "$1"; source "$2"' _ "$HLIB" "$1"; }
 
 # A `goose` that records every invocation and never reaches a model.
 cat > "$H/bin/goose" <<'EOF'
@@ -475,7 +481,8 @@ chmod +x "$H/bin/io"
 
 sl() {   # sl <cache> <args...> -> run gsp specloop in the fixture
   local cache=$1; shift
-  GSP_CACHE="$cache" GSP_MAIN="$FX/main" GSP_CIRCUIT="$CIRC" \
+  GOOSE_SESSIONS_DB="${GOOSE_SESSIONS_DB:-$H/absent.db}" \
+    GSP_CACHE="$cache" GSP_MAIN="$FX/main" GSP_CIRCUIT="$CIRC" \
     GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
     GSP_IO="$H/bin/io" GSP_WORKTREES="$FX" GSP_SPECLOOP_MAX=1 \
     GOOSE_SHIM_CALLS="$cache/goose.calls" GH_COMMENTS="$cache/gh.comments" \
@@ -533,7 +540,8 @@ gate_log() {   # gate_log <path> <failing test name...>
   } > "$out"
 }
 run_gates_fixture() {   # run_gates_fixture <cache> <log> <label>
-  GSP_CACHE="$1" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GOOSE_SESSIONS_DB="${GOOSE_SESSIONS_DB:-$H/absent.db}" \
+    GSP_CACHE="$1" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
     GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
     GSP_GATES_LOG="$2" GOOSE_SHIM_CALLS="$1/goose.calls" \
     bash "$repo/bin/gsp" gates "$H/main" "$3"

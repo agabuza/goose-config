@@ -24,6 +24,11 @@ source "$here/hardening"
 # the registry and `gsp usage` gates.
 source "$here/telemetry"
 
+# ENS-GSP-CALIB-001 calibrated turn caps, same placement and the same
+# reason: these cases gate `max_turns_for`, `gsp usage` and the capped
+# review round, and must not sit behind an unrelated failure.
+source "$here/calibration"
+
 cat > "$tmp/specs/THING_SPECIFICATION.md" <<'EOF'
 # Thing Specification
 
