@@ -6,7 +6,7 @@ specification reaches Ready, per the owner's 2026-10-01 instruction not to
 wait on merge for the high-impact backlog. Merging that PR MUST NOT happen
 until OD-GSP-HYG-001-001 through OD-GSP-HYG-001-004 (specs/README.md §8)
 are each accepted, changed or rejected by the owner.
-**Version:** 1.0.2
+**Version:** 1.0.3
 
 ## 0. Open decisions
 
@@ -98,8 +98,9 @@ leaves `gsp`'s own fallback ladder as config.yaml's only routing authority.
   six — `impl-dashscope`, `review-dashscope`, `spec-code-dashscope`,
   `spec-draft-dashscope`, `spec-research-dashscope`, `ui-check-dashscope` —
   each returns 0. The fallback path that does exist swaps
-  `--provider`/`--model` flags on the SAME recipe call (`bin/gsp:474-591`,
-  `reviewer_pair()`/`ladder_for()`); it never names a different recipe file.
+  `--provider`/`--model` flags on the SAME recipe call (`bin/gsp:390`
+  `reviewer_pair()`, `bin/gsp:474-592` `ladder_for()`); it never names a
+  different recipe file.
 - **No unique rule survives a diff against each pair's current base.**
   `impl-dashscope.yaml` vs `impl.yaml`: adds a hardcoded house-rules block
   where the base now uses `{{ constitution | indent(2) }}` (drift, not a
@@ -123,8 +124,8 @@ leaves `gsp`'s own fallback ladder as config.yaml's only routing authority.
   from a base that was renamed or replaced, evidence of longer drift than
   the ones with a same-stem base file.
 - **tests/run already names four of the six by file stem and will break on
-  their deletion if left unchanged**: `tests/run:533` (`spec-draft-dashscope`
-  in the delegated-decision-rule loop) and `tests/run:544`
+  their deletion if left unchanged**: `tests/run:538` (`spec-draft-dashscope`
+  in the delegated-decision-rule loop) and `tests/run:549`
   (`impl-dashscope`, `review-dashscope`, `spec-code-dashscope` in the
   "reads specs through `gsp reading pack`" loop) — both loops `grep` a file
   by exact name and `fail` if the grep's exit status is read as absence,
@@ -141,7 +142,7 @@ leaves `gsp`'s own fallback ladder as config.yaml's only routing authority.
   `{{ prior_findings }}` at line 104, `{{ previous_reviewed_sha }}` at line
   117-119, and `{{ case_file }}` at line 121 — all inside `instructions:`
   (lines 69-188), which should be pure static role/rules text. Its
-  `prompt:` block (189-251) then puts the per-run values (`pr`, `repo`,
+  `prompt:` block (189-250) then puts the per-run values (`pr`, `repo`,
   `round`, `decisions`, `constitution`, `reading`, `focus`,
   `previous_reviewed_sha`, `case_file`, `prior_findings`) at lines 190-210,
   BEFORE the static output-format spec (Verdict/Findings/Prior
@@ -162,9 +163,9 @@ leaves `gsp`'s own fallback ladder as config.yaml's only routing authority.
   `config.yaml:52-53` (`chatgpt_codex`) and `config.yaml:58-59`
   (`claude-acp`) both set `fallback_provider: dashscope` /
   `fallback_model: qwen3.8-max`. `gsp`'s own ladder
-  (`bin/gsp:474-591 ladder_for()`, `bin/gsp:840-` `goose_run()`) computes
+  (`bin/gsp:474-592 ladder_for()`, `bin/gsp:977-` `goose_run()`) computes
   an independent, ordered rung list and always passes the chosen rung as an
-  explicit CLI flag — `bin/gsp:985-992`:
+  explicit CLI flag — `bin/gsp:1138-1139,1144-1145`:
   `${prov:+--provider "$prov"} ${mdl:+--model "$mdl"}` — on every single
   `goose run` call, never relying on `config.yaml`'s provider-level default
   to redirect anything. `README.md:74` already documents the rule this
@@ -226,8 +227,8 @@ test under `tests/` (e.g. `tests/hygiene`), following `tests/hardening`,
 **FR-001.** `recipes/impl-dashscope.yaml`, `recipes/review-dashscope.yaml`,
 `recipes/spec-code-dashscope.yaml`, `recipes/spec-draft-dashscope.yaml`,
 `recipes/spec-research-dashscope.yaml` and `recipes/ui-check-dashscope.yaml`
-are deleted. `tests/run:533`'s loop drops `spec-draft-dashscope` from its
-list and `tests/run:544`'s loop drops `impl-dashscope`, `review-dashscope`
+are deleted. `tests/run:538`'s loop drops `spec-draft-dashscope` from its
+list and `tests/run:549`'s loop drops `impl-dashscope`, `review-dashscope`
 and `spec-code-dashscope` from its list (§2); both loops' remaining entries
 are unchanged.
 *Acceptance:* none of the six paths exist on the branch; `bash tests/run`
@@ -268,17 +269,25 @@ has no top-level `extensions:` key — the exact failure mode issue #31 names
 name; every file currently under `recipes/` (post FR-001) passes.
 
 **FR-004.** The lint reads each recipe's `description:` field (a scalar or
-a folded `>-` block) and its own pinned `goose_model:` under `settings:`.
-Any OTHER known model name found in the description (matched against
-`libexec/models.json`'s registered model and provider identifiers, plus
-their common short forms — "Opus", "Sonnet", "Terra", "Sol", "Luna") fails
-the lint UNLESS one of `escalate`, `escalates`, `escalating`, `fallback`,
-`override`, `overrides` precedes that mention anywhere earlier in the same
-sentence (case-insensitive) — OD-GSP-HYG-001-003's interim rule (§0.3).
+a folded `>-` block) and its own pinned `goose_provider:`/`goose_model:`
+under `settings:`. Any OTHER known model or provider name found in the
+description (matched against `libexec/models.json`'s registered model and
+provider identifiers, plus their common short forms — "Opus", "Sonnet",
+"Terra", "Sol", "Luna") fails the lint UNLESS EITHER the match equals the
+recipe's own pinned `goose_provider:` or `goose_model:` (naming the rung
+you are already on is never a violation, regardless of wording), OR one
+of `escalate`, `escalates`, `escalating`, `fallback`, `override`,
+`overrides` precedes that mention anywhere earlier in the same sentence
+(case-insensitive) — OD-GSP-HYG-001-003's interim rule (§0.3). A sentence
+boundary is a period followed by whitespace or end of field, so a
+version's internal period (`gpt-5.6-sol`) never splits one.
 *Acceptance:* `docs.yaml`, `pr-fix.yaml`, `spec-write.yaml` and
 `spec-draft.yaml`, as they read today, all pass (their second mention is
-escalation-qualified). A fixture description naming a second model with no
-such lead-in fails, naming the file and the unqualified mention.
+escalation-qualified). `pr-review.yaml` and `spec-author.yaml`, which each
+name their own pinned provider ("DashScope") with no escalation word
+anywhere, also pass (self-pin exemption). A fixture description naming a
+second model with no such lead-in and no match to its own pin fails,
+naming the file and the unqualified mention.
 
 **FR-005.** For every recipe with a `settings.goose_model`, the lint
 confirms `"<goose_provider>/<goose_model>"` is a key in
@@ -292,12 +301,15 @@ unregistered or `served_on_plan: false` model fails, naming the file and
 the `provider/model` pair.
 
 **FR-006.** The lint treats a recipe's `instructions:` block as STATIC. For
-a recipe that declares a literal `## This run` heading, it also treats each
-part of `prompt:` before that heading as STATIC and everything from the
-heading to end of file as FINAL. For a recipe with no such heading, it does
-not classify `prompt:` text. It fails, naming the file and line, on any
-`{{ ... }}` token in a static region — EXCEPT for a file on
-OD-GSP-HYG-001-002's exception list (§0.2): `impl.yaml`, `pr-fix.yaml`,
+a recipe that declares a literal `## This run` heading — matched against
+each line of `prompt:` with its YAML block-scalar indentation stripped,
+since the heading lives inside a `prompt: |` block and is never at column
+0 — it also treats each part of `prompt:` before that heading as STATIC
+and everything from the heading to end of file as FINAL. For a recipe
+with no such heading, it does not classify `prompt:` text. It fails,
+naming the file and line, on any `{{ ... }}` token in a static region —
+EXCEPT for a file on OD-GSP-HYG-001-002's exception list (§0.2):
+`impl.yaml`, `pr-fix.yaml`,
 `retro.yaml`, `spec-author.yaml`, `ui-check-code-aware.yaml`. A recipe not
 on the list has no `instructions:` interpolation, whether or not it declares
 `## This run`.
@@ -342,29 +354,33 @@ sentence in `instructions:` that today interpolates `{{ round }}`
 (117-119) or `{{ case_file }}` (121) is reworded to refer to the concept
 (e.g. "this round", "the round number given below") without interpolating
 the live value there — the value itself is read once, in the final
-section; (b) the static output-format spec currently at the tail of
-`prompt:` (lines 212-250: Verdict, Findings, Prior findings, Coverage, Not
-verified) moves ahead of every interpolated value; (c) a single `## This
-run` heading, placed last, carries every parameter this recipe declares
-(`pr`, `repo`, `round`, `decisions`, `constitution`, `reading`, `focus`,
-`previous_reviewed_sha`, `case_file`, `prior_findings`) and nothing else.
-No requirement's observable behaviour changes: the same inputs still
-produce a reviewer run with the same ORDER OF WORK, severity rules, round
-budget, bundling rule, owner-decision handling and output shape — this is
-a reordering and rewording of where a value is read and named, not a
-change to what the reviewer is told to do. `version:` is bumped from
-`2.2.0`.
+section; `prompt:`'s "the unsettled block above" (line 230) is also
+reworded to name that block directly (e.g. "the UNSETTLED FROM EARLIER
+ROUNDS block below"), since (b) moves it out of the spatial relationship
+"above" assumes; (b) the static output-format spec currently at the tail
+of `prompt:` (lines 212-250: Verdict, Findings, Prior findings, Coverage,
+Not verified) moves ahead of every interpolated value; (c) a single `##
+This run` heading, placed last, carries every parameter this recipe
+declares (`pr`, `repo`, `round`, `decisions`, `constitution`, `reading`,
+`focus`, `previous_reviewed_sha`, `case_file`, `prior_findings`) and
+nothing else. No requirement's observable behaviour changes: the same
+inputs still produce a reviewer run with the same ORDER OF WORK, severity
+rules, round budget, bundling rule, owner-decision handling and output
+shape — this is a reordering and rewording of where a value is read and
+named, not a change to what the reviewer is told to do. `version:` is
+bumped from `2.2.0`.
 *Acceptance:* FR-006's lint passes on this file with the exception list
 NOT applied to it (proving it earned a real pass, not an allowlisted one).
-`tests/run:527-528` (parameter keys), `tests/run:537-538` (delegated-
-decision OWNER grading), `tests/run:542-546` (`gsp reading pack` /
-cite-range rules) and `tests/run:552` (indent-filter check) all still pass
+`tests/run:532-533` (parameter keys), `tests/run:542-543` (delegated-
+decision OWNER grading), `tests/run:549-552` (`gsp reading pack` /
+cite-range rules) and `tests/run:557` (indent-filter check) all still pass
 unmodified — proving the content these assertions check survived the
 reorder, not just the lint. A reviewer invocation's rendered prompt for
 round 1 and round 3 (fixture `goose_run`, no real model call) is diffed
 against its pre-change text and asserted to carry the same set of
-sentences, only reordered and with the four reworded spots confirmed to
-contain no `{{ }}` any more.
+sentences, only reordered, with the reworded spots confirmed to contain no
+`{{ }}` any more, and the former "above" reference confirmed to name its
+block directly instead.
 
 **FR-010.** `recipes/spec-review.yaml` gets the identical treatment:
 `{{ round }}` (line 68), `{{ previous_reviewed_sha }}` (97) and
@@ -375,9 +391,9 @@ carrying `pr`, `repo`, `round`, `decisions`, `constitution`, `reading`,
 `focus`, `previous_reviewed_sha`, `case_file`. No behaviour change, same
 bar as FR-009. `version:` is bumped from `2.1.2`.
 *Acceptance:* same shape as FR-009's: lint passes unallowlisted;
-`tests/run:527` (reading/constitution/decisions keys, this file is not in
-that specific loop but shares the pattern), `tests/run:537-538`,
-`tests/run:542-546` and `tests/run:552` all still pass for this file's
+`tests/run:532` (reading/constitution/decisions keys, this file is not in
+that specific loop but shares the pattern), `tests/run:542-543`,
+`tests/run:549-552` and `tests/run:557` all still pass for this file's
 name where they already name it; a before/after rendered-prompt diff shows
 reordering only.
 
@@ -403,12 +419,13 @@ Claude hit quota") is rewritten to state, as a decision rather than an open
 question: Goose's provider-level fallback is removed from `config.yaml`
 (FR-011) because `gsp`'s own ladder already names the next rung
 deterministically and always passes it as an explicit `--provider`/
-`--model` CLI flag on every `goose run` call (`bin/gsp:985-992`, cited in
-§2) — the two layers could disagree (issue #34's problem statement) and
-the provider-level layer was never the one actually redirecting a run,
-since an explicit flag always wins (`README.md:74`'s existing rule). The
-surrounding subsections this change does not affect — "Duplicate rungs are
-now collapsed," "A missing key is now decided once," the caveat about a
+`--model` CLI flag on every `goose run` call (`bin/gsp:1138-1139`,
+`:1144-1145`, cited in §2) — the two layers could disagree (issue #34's
+problem statement) and the provider-level layer was never the one actually
+redirecting a run, since an explicit flag always wins (`README.md:74`'s
+existing rule). The surrounding subsections this change does not affect —
+"Duplicate rungs are now collapsed," "A missing key is now decided once,"
+the caveat about a
 wrong key at rung 1 — are left in place; they describe `gsp`'s ladder
 behaviour, which is unchanged by this unit.
 *Acceptance:* `README.md` no longer describes `config.yaml`'s
@@ -489,9 +506,10 @@ This specification is satisfied when:
    (sourced by `tests/run`) exercising its stated acceptance criterion,
    using fixture recipe files — no network call, no model call, no
    dependency on a live `$GSP_CACHE`.
-2. `bash tests/run` exits 0, except for the pre-existing
-   `tests/run:261` `bin/gsp` execute-mode failure that reproduces unchanged
-   on this unit's base branch.
+2. `bash tests/run` exits 0. (The `tests/run:261` `bin/gsp` execute-mode
+   failure earlier rounds carved out here no longer reproduces on this
+   unit's base branch — PR #61 fixed the repo's execute bits — so no
+   carve-out applies.)
 3. Every file under `recipes/` still parses as YAML.
 4. No line added or modified by the implementing change exceeds 80
    columns.
@@ -505,7 +523,7 @@ This specification is satisfied when:
 7. The PR carries no secret, key or token, and `.gitignore` is unchanged or
    only extended, never narrowed.
 8. The six files named in FR-001 are absent from the tree, and
-   `tests/run:533`/`tests/run:544`'s lists no longer name any of them
+   `tests/run:538`/`tests/run:549`'s lists no longer name any of them
    (§2, §4.1).
 9. `config.yaml` carries no `fallback_provider`/`fallback_model` key
    (FR-011) and `README.md:78-125` documents why (FR-012).
@@ -518,6 +536,7 @@ This specification is satisfied when:
 
 | Version | Date | Change |
 |---|---|---|
+| 1.0.3 | 2026-10-06 | FR-004 self-pin, FR-009 reword, §7 gate, re-cite lines. |
 | 1.0.2 | 2026-10-01 | §§2, 4, 7 fix lint scope, pairing, gate, version base. |
 | 1.0.1 | 2026-10-01 | Clarified lint scope, exceptions, gate, and hand-off. |
 | 1.0.0 | 2026-10-01 | Initial specification. |
