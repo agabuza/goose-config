@@ -6,7 +6,7 @@ this specification reaches Ready, per the owner's standing 2026-10-01
 instruction not to wait on merge for the high-impact backlog. Merging that PR
 MUST NOT happen until OD-GSP-PROV-001-001 (`specs/README.md` §8) is accepted,
 changed or rejected by the owner.
-**Version:** 1.0.2
+**Version:** 1.0.3
 
 ## 0. Open decisions
 
@@ -19,7 +19,7 @@ blocked (per the Status line above); it is registered in specs/README.md §8.
 FR-004's rebuild makes the spec-PR -> impl-PR -> status chain fully
 recoverable from GitHub alone, per the problem statement's own words: "the
 local file is a cache that can be deleted." `gsp receipts link`'s
-`roadmap_pr`/`roadmap_section` fields (bin/gsp:2211-2220) are the one
+`roadmap_pr`/`roadmap_section` fields (bin/gsp:2394-2403) are the one
 exception — nothing on GitHub records them, so FR-007's merge step can only
 carry them forward from a `build-pr<N>.receipt` file that still exists on
 disk; deleting the cache loses them permanently, same as today. A stricter
@@ -52,15 +52,15 @@ both answered by re-deriving the fact, never by trusting a stale write.
 ## 2. Evidence
 
 - **Only `build` ever writes a receipt, and only when it ran the whole
-  chain itself.** `bin/gsp:3273-3291` (`build)`): `if [[ -n $source_pr ]];
+  chain itself.** `bin/gsp:3514-3527` (`build)`): `if [[ -n $source_pr ]];
   then ... > "$receipt"`. No other command — `specnew`, `feature`, a hand-run
   `gh pr create`, or a chain resumed after an interruption — writes this
-  file. `gsp receipts list|sync` (bin/gsp:2144-2148) globs
+  file. `gsp receipts list|sync` (bin/gsp:2328-2331) globs
   `$CACHE/build-pr*.receipt` and `die`s when none exist; it has no other
   source of truth.
 - **The existing dashboard already shows the gap, unexplained.**
-  `state_queue_row()` (bin/gsp:1510-1517) joins `gh pr list --state open`
-  against `receipt_status()` (bin/gsp:1502-1508), which prints literal
+  `state_queue_row()` (bin/gsp:1693-1700) joins `gh pr list --state open`
+  against `receipt_status()` (bin/gsp:1685-1691), which prints literal
   `none` when no receipt file exists for that PR number — the Receipt
   column of `gsp queue`'s table, blank for every PR `build` did not drive
   end to end.
@@ -84,8 +84,8 @@ both answered by re-deriving the fact, never by trusting a stale write.
   issue #48 snapshot.
 - **The retro ledger's per-command cleanup is gated behind a flag that
   defaults off, so by default it never runs.** `gsp_exit_retro()`
-  (bin/gsp:1977-1995): `[[ ${GSP_RETRO:-0} == 1 ]] || exit $st` returns
-  *before* `command rm -f "$RUN_LEDGER"` (line 1993) is ever reached. FR-021's
+  (bin/gsp:2161-2178): `[[ ${GSP_RETRO:-0} == 1 ]] || exit $st` returns
+  *before* `command rm -f "$RUN_LEDGER"` (line 2176) is ever reached. FR-021's
   own comment says this default was flipped off deliberately to fix issue
   #23 ("fired 113 times a week and wrote nothing anyone read") — fixing #23
   left every top-level command that calls `goose_run` leaking its
@@ -101,24 +101,24 @@ both answered by re-deriving the fact, never by trusting a stale write.
   **all 399 (100%)** are still on disk and already more than 48 hours past
   that window as of this measurement — nothing has ever swept any of them.
 - **No command sweeps review/specloop locks or specloop checkpoints at
-  all, by any rule.** `review-pr<N>.lock` (bin/gsp:2495) and
-  `specloop-pr<N>.lock` (bin/gsp:4005) are opened with `exec N>...` and
+  all, by any rule.** `review-pr<N>.lock` (bin/gsp:2703) and
+  `specloop-pr<N>.lock` (bin/gsp:4243) are opened with `exec N>...` and
   released with `flock -u`/fd close; nothing ever `rm`s the zero-byte file
-  itself. `specloop-pr<N>.state` (bin/gsp:3977) is only ever overwritten
-  (`checkpoint()`, bin/gsp:3986-3991) or read, never deleted, except that
-  `gsp clean <pr>` (bin/gsp:3899-3906) already removes `review-pr$pr.lock`
+  itself. `specloop-pr<N>.state` (bin/gsp:4215) is only ever overwritten
+  (`checkpoint()`, bin/gsp:4225-4232) or read, never deleted, except that
+  `gsp clean <pr>` (bin/gsp:4137-4144) already removes `review-pr$pr.lock`
   for a *named* PR but **not** `specloop-pr$pr.lock` or
   `specloop-pr$pr.state`, despite both carrying the same PR number — an
   existing, narrower gap in the one sweep that does exist today.
 - **`gsp retro`'s raw-ledger ingestion has no time filter at all, unlike
   its own rolling-ledger arm in the same function.**
-  `retro_ledger_append()` (bin/gsp:1912-1926) prunes `ledger.tsv` by
+  `retro_ledger_append()` (bin/gsp:2095-2109) prunes `ledger.tsv` by
   `$1 >= cut` (epoch, column 1) before ever writing it back — but the
-  manual `retro)` command (bin/gsp:2007-2011) builds its report from that
+  manual `retro)` command (bin/gsp:2182-2197) builds its report from that
   pruned file *plus* `for f in "$CACHE"/run-*.ledger; do cat "$f" >> "$led";
   done` — every orphan file in cache, unconditionally, though each line
   already carries its own `date -Iseconds` timestamp in column 1
-  (bin/gsp:1016-1018) that could be compared against the requested window
+  (bin/gsp:1169-1171) that could be compared against the requested window
   exactly as `ledger.tsv`'s epoch column already is. `gsp usage` is
   unaffected: `libexec/gsp-usage:128,133` already windows
   `usage_ledger.created_timestamp` against `strftime('%s','now',?)` for
@@ -128,14 +128,25 @@ both answered by re-deriving the fact, never by trusting a stale write.
 ## 3. Scope
 
 In scope: the `body)`, `receipts)`, `clean)` and `retro)` case blocks in
-`bin/gsp`; three new Python modules under `libexec/` (`gsp-receipts`, the
+`bin/gsp`, plus `bin/gsp`'s own command list (`bin/gsp:4499-4500` for `gsp
+receipts`, `bin/gsp:4551` for `gsp clean`) and the three `README.md`
+sections those commands document (`README.md:454` for `gsp body`,
+`README.md:570-573` for `gsp receipts`, `README.md:917-918` for `gsp
+clean`) — FR-001's documentation update is not the only one this unit
+owes. Three new Python modules live under `libexec/` (`gsp-receipts`, the
 batched-rebuild and body-marker-matching logic; `gsp-clean`, artifact
 selection and liveness; and `gsp-retro-ledger`, offset-aware ledger-time
-parsing), each with tests under a new `tests/provenance`, sourced in
-`tests/run` ahead of the corpus cases exactly
-as `continuity`/`telemetry`/`hardening` already are (specs/README.md §3,
-house rule 2: parsing and liveness decisions are "real data structures,"
-not string/line plumbing). Out of scope is listed in full in §5. The gate is
+parsing); each is resolved and invoked exactly as `libexec/gsp-case` and
+`libexec/gsp-usage` already are — a `$GSP_LIBEXEC_DIR` ->
+`$HOME/.local/libexec` lookup, with a
+`GSP_RECEIPTS_LIB`/`GSP_CLEAN_LIB`/`GSP_RETRO_LEDGER_LIB` override
+(`GSP_CASE_LIB`'s own lookup, bin/gsp:1576-1582; `GSP_USAGE_LIB`'s,
+bin/gsp:2649-2654), then run as `python3 "$LIB" <subcommand> ...`, never a
+bare path — each with tests under a new `tests/provenance`, sourced in
+`tests/run` ahead of the corpus cases exactly as
+`continuity`/`telemetry`/`hardening` already are (specs/README.md §3, house
+rule 2: parsing and liveness decisions are "real data structures," not
+string/line plumbing). Out of scope is listed in full in §5. The gate is
 `bash tests/run`.
 
 ## 4. Requirements
@@ -149,7 +160,7 @@ not string/line plumbing). Out of scope is listed in full in §5. The gate is
 | **FR-003** | Shell appends both lines after the model call; never the model. |
 
 **FR-001.** `gsp body`'s usage becomes `gsp body <spec-file> "<what the unit
-does>" <spec-pr> [gate-label] [entry-point]` (bin/gsp:3828-3845): a new
+does>" <spec-pr> [gate-label] [entry-point]` (bin/gsp:4066-4091): a new
 required third positional, the number of the PR that carries the
 specification being implemented. `<spec-pr>` MUST match `^[0-9]+$`; omitting
 it or supplying another value is a usage error identical in style to the
@@ -157,14 +168,14 @@ existing `[[ $# -ge 2 ]] || die "usage: ..."` check, extended to `$# -ge 3`.
 There is no optional/TODO path for this one field, unlike every other `gsp
 body` parameter — a receipt that cannot be built because the body never named
 a spec PR number is exactly the gap this unit exists to close. The command
-list at `bin/gsp:4283` and `README.md:454` is updated to this argument order.
+list at `bin/gsp:4521` and `README.md:454` is updated to this argument order.
 *Acceptance:* a test invokes `gsp body <spec> "summary"` with no third
 argument, and another with `perf` as `<spec-pr>`, and asserts a non-zero exit
 and a usage message naming `<spec-pr>`. A third test with three arguments and
 a stubbed `goose_run` proceeds without that error.
 
 **FR-002.** `gsp body` computes `<sha>` only after converting the resolved
-spec path (from `resolve_spec`, bin/gsp:1700) to a `$MAIN`-relative path. A
+spec path (from `resolve_spec`, bin/gsp:1883) to a `$MAIN`-relative path. A
 resolved path outside `$MAIN` is a usage error naming that resolved location.
 For a `$MAIN`-relative path, `<sha>` is the latest commit on `origin/<base>`
 (`${GSP_SPEC_BASE:-dev}`) that touched that path — `git -C "$MAIN" log -1
@@ -197,7 +208,7 @@ because FR-005's rebuild greps for them verbatim, and a temperature-0.0
 local model asked to copy two literal lines into the middle of generated
 prose is still a model, not a guarantee. `<path>` is the `$MAIN`-relative
 path established by FR-002, exactly as `gsp receipts`' `spec=` field
-already is (bin/gsp:2249-2250), so an existing reader sees the same shape.
+already is (bin/gsp:2432-2433), so an existing reader sees the same shape.
 *Acceptance:* a test stubs `goose_run` to return prose that *itself*
 contains a scrambled, wrong `Spec-PR:` line (simulating model drift) and
 asserts the final output's **last two lines** are the shell-appended ones,
@@ -216,7 +227,7 @@ two lines are present even when the stub's prose is empty.
 | **FR-009** | `link`/`new` subcommands are unchanged. |
 
 **FR-004.** `gsp receipts` with no subcommand (`sub=${1:-list}` at
-bin/gsp:2124 defaults to `list` today) defaults to `sync` instead: the full
+bin/gsp:2307 defaults to `list` today) defaults to `sync` instead: the full
 GitHub rebuild of FR-005-FR-007, not a read of whatever happens to be in
 `$CACHE`. This is the literal fix for "0 receipts written for ~53 PRs" —
 that count was always a property of which local files existed, and this
@@ -235,7 +246,7 @@ stamp and unavailable-helper assertions.
 
 **FR-005.** `libexec/gsp-receipts sync` calls `gh pr list --repo "$REPO"
 --state all --search "updated:>=<cutoff>" --json
-number,state,body,mergedAt,url --limit <N>` once, where `<cutoff>` is
+number,state,body,mergedAt --limit <N>` once, where `<cutoff>` is
 `GSP_RECEIPTS_SYNC_DAYS` (default 30; `0` disables the date filter, but
 still returns at most `GSP_RECEIPTS_SYNC_LIMIT` rows) days before now, and
 `<N>` is `GSP_RECEIPTS_SYNC_LIMIT` (default 500). For each returned PR, its
@@ -258,7 +269,12 @@ invoked for that PR).
 `.state` for that PR, lowercased — never a separately stored value, never
 stale between calls, matching "status from GitHub state" exactly. There is
 no `status=` field left behind from a prior run to disagree with; the field
-is recomputed from the one source every time `sync` runs.
+is recomputed from the one source every time `sync` runs. On a transition
+to `merged`, the rebuild also writes `implementation_merged_at` from that
+same batch row's `mergedAt` field (today's behaviour, bin/gsp:2354-2358)
+and keeps the existing `spec_id` backfill (bin/gsp:2363-2380) unchanged;
+both ride the one FR-005 batch call already makes, needing no second `gh`
+request.
 *Acceptance:* a fixture where a legacy local receipt (FR-007) claims
 `status=open` and the batch call's `.state` for that same PR is `MERGED`;
 assert the rebuilt row reads `merged`, not `open` — reproducing the exact
@@ -298,7 +314,7 @@ reaches for the offline form knows what it is.
 shim available (any invocation of `gh` fails the test) asserts `gsp
 receipts list` still succeeds and prints the advisory note.
 
-**FR-009.** `link` and `new` (bin/gsp:2211-2257) are unchanged: both still
+**FR-009.** `link` and `new` (bin/gsp:2394-2440) are unchanged: both still
 read and write `$CACHE/build-pr<N>.receipt` exactly as today. This unit
 adds a GitHub-sourced rebuild path; it does not remove the local write path
 those two subcommands depend on.
@@ -320,8 +336,9 @@ this unit.
 **FR-010.** `bin/gsp`'s `clean)` block gains a new branch: when `$1` begins
 with `--`, parse `--locks`, `--states`, `--ledgers` (any combination,
 repeatable, order-independent) and `--dry-run` as flags and invoke
-`libexec/gsp-clean sweep` with the selected artifact classes; `--dry-run`
-without at least one class flag is a usage error. When `$1` is a bare PR
+`libexec/gsp-clean sweep` with the selected artifact classes and, when
+given, `--dry-run`; `--dry-run` without at least one class flag is a usage
+error. When `$1` is a bare PR
 number or absent, today's existing behaviour (FR-014 extends it, nothing
 else changes) runs exactly as now. Supplying a flag together with a PR number
 is a usage error (`gsp clean <pr>` already means something different).
@@ -336,9 +353,13 @@ for the selected classes. It skips an artifact whose `<N>` does not match
 `^[0-9]+$`. For the distinct valid numbers it makes one batched `gh pr list
 --repo "$REPO" --state all --limit ${GSP_CLEAN_SYNC_LIMIT:-500} --json
 number,state` call, then removes each artifact when **either**: (a) that batch
-reports `MERGED` or `CLOSED` — its PR is done regardless of age; **or** (b)
-its mtime is older than `GSP_CLEAN_STALE_HOURS` (default 48) and its
-associated lock is unheld. A number absent from the batch response is
+reports `MERGED` or `CLOSED` — its PR is done regardless of age, except
+that a `.state` file under (a) is removed only if its associated
+`specloop-pr<N>.lock` is also unheld, the same probe (b) already uses — a
+live specloop is the one liveness signal these files have, and it is not
+overridden by a terminal PR state; **or** (b) its mtime is older than
+`GSP_CLEAN_STALE_HOURS` (default 48) and its associated lock is unheld. A
+number absent from the batch response is
 unresolved, so only condition (b) can qualify it. The associated lock is
 `review-pr<N>.lock` or `specloop-pr<N>.lock`; a `.state` uses its own PR's
 `specloop-pr<N>.lock`. The liveness probe opens an existing associated lock
@@ -357,9 +378,13 @@ reports #5 `MERGED`; assert removed. Fixture (b), stale+unheld:
 removed. Fixture (b), stale+held: a subshell holds `specloop-pr7.lock` (72
 hours old, #7 `OPEN`); assert it is not removed. Fixture `review-pr8.lock`,
 1 hour old, #8 `OPEN`; assert kept. A stale state whose lock was removed by
-`--locks --states` is removed without recreating its missing lock. Invalid
-`review-prcontinue.lock` and `specloop-pr--help.lock` are skipped, and the
-fixture asserts exactly one batch call, never `gh pr view`.
+`--locks --states` is removed without recreating its missing lock. Fixture
+(a), state+held: a subshell holds `specloop-pr10.lock` while
+`specloop-pr10.state` is 1 hour old and batch reports #10 `MERGED`; assert
+the state is not removed — the condition-(a) counterpart to the
+stale+held fixture above. Invalid `review-prcontinue.lock` and
+`specloop-pr--help.lock` are skipped, and the fixture asserts exactly one
+batch call, never `gh pr view`.
 
 **FR-012.** For each `run-*.ledger` file (when `--ledgers` is given,
 pattern `run-<timestamp>-<pid>.ledger` matching `RUN_LEDGER`'s own format
@@ -367,10 +392,13 @@ at bin/gsp:93), `libexec/gsp-clean` parses `<pid>` from the filename and
 qualifies the file for removal when its mtime is older than
 `GSP_CLEAN_STALE_HOURS` (default 48, same env var and default as FR-011)
 **and** `kill -0 <pid>` fails (no process with that pid exists) — the literal
-"no live pid" case,
-since a ledger file's own name already carries the pid that wrote it, with
-no "merged/closed" analogue (a ledger has no owning PR). Before removing a
-qualifying ledger, `libexec/gsp-clean` emits its path; the `clean)` shell
+"no live pid" case, since a ledger file's own name already carries the pid
+that wrote it, with no "merged/closed" analogue (a ledger has no owning
+PR). It skips a `run-*.ledger` file whose filename yields no `^[0-9]+$`
+pid, naming it once on stderr — mirroring FR-011's skip rule for an
+invalid `<N>` — since `GSP_RUN_ID` is env-overridable (bin/gsp:91) and
+need not end in a numeric pid. Before removing a qualifying ledger,
+`libexec/gsp-clean` emits its path; the `clean)` shell
 branch calls `libexec/gsp-retro-ledger archive "$RETRO_DIR/ledger.tsv" "$f"`,
 then removes it. The helper appends every retained row to its first argument
 with the row's parsed offset-aware ISO 8601 epoch in column 1, followed by
@@ -379,9 +407,13 @@ with the row's parsed offset-aware ISO 8601 epoch in column 1, followed by
 re-stamped as current and cannot re-enter a later FR-015 window. The shell
 removes the file only after the archive succeeds; otherwise it leaves the
 file in place. Non-empty ledger rows are archived rather than destroyed even
-when `GSP_RETRO=0`. A pid collision after a reboot (a new, unrelated process
-reusing a recycled pid) can only produce a false *negative* (kept, not
-removed), never a false positive, because both conditions must hold.
+when `GSP_RETRO=0`. Under `--dry-run`, `libexec/gsp-clean` emits the same
+`would remove` line (FR-013) for a qualifying ledger but unlinks nothing
+and emits no path for archiving, so the `clean)` shell branch's `archive`
+call never fires for it. A pid collision after a reboot (a new,
+unrelated process reusing a recycled pid) can only produce a false
+*negative* (kept, not removed), never a false positive, because both
+conditions must hold.
 *Acceptance:* fixture `run-20260101-000000-999999.ledger` (a pid chosen to
 not exist on the test host), mtime 72 hours old: assert its rows are archived
 to `retro/ledger.tsv` with their original epochs before removal. A `gsp retro
@@ -400,10 +432,11 @@ signal (something was actually swept) is never buried in noise. Under
 `would remove`; the exit code is 0 whether or not anything qualified.
 *Acceptance:* the FR-011/FR-012 removal fixtures above each assert exactly
 one matching stderr line per removed artifact. A `--dry-run` run over the
-same fixtures asserts the files still exist afterward and the stderr lines
-read `would remove ...`.
+same fixtures asserts the files still exist afterward, `retro/ledger.tsv`
+is unchanged (no `archive` call fired for the ledger fixture), and the
+stderr lines read `would remove ...`.
 
-**FR-014.** `gsp clean <pr>` (bin/gsp:3899-3906, unchanged positional
+**FR-014.** `gsp clean <pr>` (bin/gsp:4137-4144, unchanged positional
 form) additionally removes `$CACHE/specloop-pr$pr.lock` and
 `$CACHE/specloop-pr$pr.state` alongside the review lock it already
 clears — closing the gap in §2 where a named PR's specloop checkpoint and
@@ -419,14 +452,17 @@ afterward, alongside the pre-existing `review-pr9.lock` removal.
 | **FR-015** | `gsp retro <hours>` filters orphan ledgers by their own time. |
 
 **FR-015.** The `retro)` command's `for f in "$CACHE"/run-*.ledger; do ...;
-done` loop (bin/gsp:2011) filters each line by its own column-1
+done` loop (bin/gsp:2194) filters each line by its own column-1
 `date -Iseconds` timestamp against the same `$since` epoch the `ledger.tsv`
-arm (lines 2009-2010) already uses, instead of concatenating every orphan
-file unconditionally. `libexec/gsp-retro-ledger` parses the offset-aware ISO
-8601 timestamp into an epoch before comparing it to `$since` and `now`; this
-new data logic has a `tests/provenance` case. A line outside `[$since, now]`
-is dropped before `$led`, the same outcome FR-012's janitor produces by
-deleting the file once old enough. This fixes a window still inside FR-012's
+arm (lines 2192-2193) already uses, instead of concatenating every orphan
+file unconditionally: in place of `cat "$f"`, the loop pipes `$f` through
+`libexec/gsp-retro-ledger`'s new `filter` subcommand (`filter <since>`,
+reading the ledger on stdin, resolved per §3 exactly like `archive`).
+`filter` parses the offset-aware ISO 8601 timestamp into an epoch before
+comparing it to `$since` and `now`; this new data logic has a
+`tests/provenance` case. A line outside `[$since, now]` is dropped before
+`$led`, the same outcome FR-012's janitor produces by deleting the file
+once old enough. This fixes a window still inside FR-012's
 48-hour retention.
 *Acceptance:* fixture `run-A.ledger` with a line timestamped 10 days ago and
 `run-B.ledger` with an offset-bearing line timestamped 1 hour ago, both in
@@ -532,7 +568,10 @@ This specification is satisfied when:
    columns.
 5. The new `libexec/gsp-receipts`, `libexec/gsp-clean`, and
    `libexec/gsp-retro-ledger` modules are mode 644 like `libexec/gsp-case`
-   and `libexec/gsp-usage`; no execute mode changes relative to `main`.
+   and `libexec/gsp-calibration` (the only other two existing modules
+   checked in at mode 644 on `main`; `libexec/gsp-usage` and the rest are
+   755 despite being invoked via `python3`, an existing inconsistency this
+   unit does not change); no execute mode changes relative to `main`.
 6. No recipe's `version:` needs bumping — `recipes/prbody.yaml` is
    unchanged per FR-003; if any other recipe is touched by the
    implementation, its `version:` is bumped from the value on `main`.
@@ -560,3 +599,4 @@ This specification is satisfied when:
 | 1.0.0 | 2026-10-01 | Initial specification. |
 | 1.0.1 | 2026-10-01 | Clarified sync, cleanup, and retro rules. |
 | 1.0.2 | 2026-10-01 | Fixed FR-004, FR-007, and FR-010-012 defects. |
+| 1.0.3 | 2026-10-06 | Round 4: dry-run passthrough, state liveness, cites. |
