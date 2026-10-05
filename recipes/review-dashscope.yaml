@@ -1,4 +1,4 @@
-version: 1.0.1
+version: 1.0.2
 title: PR Reviewer — DashScope (Qwen3.8-Max)
 description: >-
   Review a GitHub PR against its governing specification and the repo house
@@ -10,7 +10,7 @@ description: >-
   Codex Sol or Claude Opus hit their usage limits, switch here with no change
   to workflow or protocol. qwen3.8-max is the strongest general-purpose Qwen
   model — the closest DashScope equivalent to Codex Sol for review reasoning.
-  For code-structure-aware review, override to qwen3-coder-plus.
+  For code-structure-aware review, override to qwen3.8-flash.
 extensions:
   - type: builtin
     name: developer

@@ -20,8 +20,12 @@ orchestrator's own code.
 | ID | Status | Version |
 |---|---|---|
 | ENS-GSP-HARD-001 | Proposed — blocked by FR-027 | 1.0.1 |
+| ENS-GSP-TELE-001 | Proposed — OD-GSP-TELE-001-001 accepted | 1.0.4 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
+`ENS-GSP-TELE-001`: `specs/GSP_TELEMETRY_MODEL_REGISTRY_SPECIFICATION.md` —
+a `libexec/models.json` model registry and a decision-grade `gsp usage`
+(costs, tiers, width-safe columns, per-role stats).
 
 ## 3. House rules
 
@@ -55,13 +59,24 @@ The constitution `gsp` passes to every role working in this repository:
 | ID | Status | Version | Notes |
 |---|---|---|---|
 | ENS-GSP-HARD-001 | Proposed — FR-027 blocked | 1.0.1 | Phase 0 hardening. |
+| ENS-GSP-TELE-001 | Proposed — OD accepted | 1.0.4 | Registry, `usage`. |
 
 | Decision | Status | Scope | Notes |
 |---|---|---|---|
 | OD-GSP-HARD-001-001 | Proposed | ENS-GSP-HARD-001 FR-005 | Timeout defaults. |
+| OD-GSP-TELE-001-001 | Accepted | ENS-GSP-TELE-001 FR-014 | Cost-known def. |
 
 - **OD-GSP-HARD-001-001** — title: Confirm FR-005 timeout defaults;
   status: proposed; decided_by: owner; date: 2026-09-30; scope:
   ENS-GSP-HARD-001 FR-005; supersedes: none; revisit_when: the owner
   confirms, changes, or rejects the proposed timeout defaults. This record
   blocks implementation under FR-027.
+- **OD-GSP-TELE-001-001** — title: Confirm "known cost" excludes a
+  registry-computed estimate; status: accepted; decided_by: owner;
+  date: 2026-10-01; scope: ENS-GSP-TELE-001 FR-014; supersedes: none;
+  ruling: `usage_ledger.cost IS NOT NULL` is the sole definition of
+  "known cost"; a `libexec/models.json` rate may be displayed, labelled
+  as an estimate, but is never counted toward cost coverage;
+  revisit_when: `gsp usage` ever derives a cost from a registry rate
+  instead of `usage_ledger.cost`. No longer blocks MERGE of the
+  implementing PR (ENS-GSP-TELE-001 §7 item 9).

@@ -1,14 +1,14 @@
-version: 1.0.1
-title: Spec Drafter — DashScope (Flash + Kimi)
+version: 1.0.2
+title: Spec Drafter — DashScope (DeepSeek Flash + Qwen3.8-Flash)
 description: >-
   Author a NEW specification from a research brief, leveraging DashScope economy
   models for both research and drafting. DeepSeek Flash browses reference sites
-  and parses provided URLs; Kimi translates design patterns into code-structure-
-  aware spec text. Use this as the default gsp define recipe — save Codex/Claude
-  budget for reviews and implementations.
+  and parses provided URLs; Qwen3.8-Flash translates design patterns into
+  code-structure-aware spec text. Use this as the default gsp define recipe —
+  save Codex/Claude budget for reviews and implementations.
 settings:
   goose_provider: dashscope
-  goose_model: deepseek-v4-flash
+  goose_model: deepseek-v4.1-flash
   temperature: 0.15
 parameters:
   - key: title
@@ -86,7 +86,7 @@ instructions: |
   spec-only unit LEAVES AT STEP 3 (§2.1): there is no implementation to follow,
   and steps 4-6 MUST NOT be performed for form's sake.
 
-  YOU ARE ON THE DASHSCOPE ECONOMY TIER (deepseek-v4-flash by default). This
+  YOU ARE ON THE DASHSCOPE ECONOMY TIER (deepseek-v4.1-flash by default). This
   is the default gsp define recipe — save Codex/Claude budget for reviews and
   implementations. Escalation path:
       GSP_SPEC_DRAFT_PROVIDER=chatgpt_codex GSP_SPEC_DRAFT_MODEL=gpt-5.6-terra gsp define <title>
@@ -213,14 +213,15 @@ instructions: |
      why, its §0.4 gate owners, and anything it contradicts.
   7. **Stop.** Report the PR as open and waiting on the spec reviewer.
 
-  WHEN TO USE KIMI INSTEAD OF FLASH:
+  WHEN TO USE QWEN3.8-FLASH INSTEAD OF DEEPSEEK FLASH:
   Override the model when the task is design-structure translation (parsing
   Figma/component trees, extracting ARIA patterns, producing React interface
   sketches) rather than web research:
-      GOOSE_MODEL=kimi-k2.7-code goose run --recipe spec-draft-dashscope.yaml ...
-  Kimi is code-structure-aware — it will mark structural hypotheses with
-  "[structural hypothesis]" and produce better component-level spec text.
-  Flash is better for browsing multiple sites and reasoning about UX flows.
+      GOOSE_MODEL=qwen3.8-flash goose run --recipe spec-draft-dashscope.yaml ...
+  Qwen3.8-Flash is code-structure-aware — it will mark structural hypotheses
+  with "[structural hypothesis]" and produce better component-level spec text.
+  DeepSeek Flash is better for browsing multiple sites and reasoning about UX
+  flows.
 prompt: |
   Repository: {{ repo }}. Base: {{ base }}. Branch: `{{ branch }}`.
   New specification: **{{ title }}** (`{{ id }}`) at `{{ path }}`

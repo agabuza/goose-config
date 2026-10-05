@@ -1,15 +1,16 @@
-version: 1.0.1
-title: Implementer — DashScope (Qwen3-Coder-Plus)
+version: 1.0.2
+title: Implementer — DashScope (Qwen3.8-Max)
 description: >-
   ENS-WORKFLOW-001 step 5 — implement a unit against an agreed specification,
-  run the gates, open the PR. Never merges. Frontier code tier via DashScope
-  (qwen3-coder-plus, 1M context, code-optimized). Use this when Claude/Codex
-  subscriptions are spent or for cost-transparent pay-per-token runs.
+  run the gates, open the PR. Never merges. Frontier tier via DashScope
+  (qwen3.8-max, 1M context). Use this when Claude/Codex subscriptions are
+  spent or for cost-transparent pay-per-token runs.
 
   FALLBACK ROLE: this recipe IS the DashScope fallback for gsp build. When
   Claude Opus or Codex Sol hit their usage limits, switch here with no change
-  to workflow or protocol. qwen3-coder-plus is the closest DashScope equivalent
-  to Claude Opus for code generation and implementation tasks.
+  to workflow or protocol. qwen3.8-max is the closest DashScope equivalent
+  to Claude Opus for code generation and implementation tasks (the same rung
+  `ladder_for` falls back to for `impl`, `bin/gsp`).
 extensions:
   - type: builtin
     name: developer
@@ -17,7 +18,7 @@ extensions:
     name: summon
 settings:
   goose_provider: dashscope
-  goose_model: qwen3-coder-plus
+  goose_model: qwen3.8-max
   temperature: 0.1
 parameters:
   - key: unit
@@ -72,8 +73,8 @@ instructions: |
   discharged: the specification is agreed and needs no amendment. You implement
   it, gate it, push it, open the PR, and report. You do not merge.
 
-  YOU ARE ON THE DASHSCOPE TIER (qwen3-coder-plus, 1M context). This is a
-  code-optimized model on Alibaba Cloud, routed via the DashScope OpenAI-
+  YOU ARE ON THE DASHSCOPE TIER (qwen3.8-max, 1M context). This is a
+  frontier model on Alibaba Cloud, routed via the DashScope OpenAI-
   compatible API. Escalation path if this model cannot handle the task:
       GSP_IMPL_PROVIDER=claude-acp GSP_IMPL_MODEL=claude-opus-5[1m] gsp build <unit>
 

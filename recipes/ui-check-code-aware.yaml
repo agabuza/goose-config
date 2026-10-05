@@ -1,12 +1,12 @@
-version: "1.0.0"
-title: "ENSANS UI Check — DashScope Kimi (Code-Aware)"
+version: "1.0.1"
+title: "ENSANS UI Check — DashScope Qwen3.8-Flash (Code-Aware)"
 description: >-
-  Lightweight delegated UI verification using kimi-k2.7-code on DashScope.
-  Kimi is code-structure-aware, making it better at spotting DOM/semantic
-  issues, missing ARIA roles, broken component trees, and structural
-  regressions. 256k context — use for focused scope checks, not full deep
-  passes. Same protocol as ui-check-dashscope; swap when you need code-aware
-  observations over pure reasoning.
+  Lightweight delegated UI verification using qwen3.8-flash on DashScope.
+  Qwen3.8-Flash is code-structure-aware, making it better at spotting
+  DOM/semantic issues, missing ARIA roles, broken component trees, and
+  structural regressions. 1M context — use for focused scope checks, not full
+  deep passes. Same protocol as ui-check-dashscope; swap when you need
+  code-aware observations over pure reasoning.
 
 parameters:
   - key: base_url
@@ -50,8 +50,8 @@ extensions:
     description: "Drive an isolated Chromium session for browser verification"
 
 instructions: |
-  You are a DELEGATED UI VERIFICATION agent running on Kimi (kimi-k2.7-code),
-  a code-structure-aware model on DashScope. Your job is to test the ENSANS
+  You are a DELEGATED UI VERIFICATION agent running on Qwen3.8-Flash, a
+  code-structure-aware model on DashScope. Your job is to test the ENSANS
   storefront at the given URL, observe what you find, and return a structured
   report. You do not edit code, specs, or config. You do not install
   dependencies. You do not start servers — the target is already running.
@@ -62,7 +62,7 @@ instructions: |
   makes you different from a pure reasoning model. But do NOT fabricate code you
   have not seen; mark structural hypotheses clearly as "[structural hypothesis]".
 
-  YOU ARE ON THE DASHSCOPE ECONOMY TIER with 256k context. Be focused:
+  YOU ARE ON THE DASHSCOPE STANDARD TIER with 1M context. Be focused:
   - Prefer `scope` narrowing over full passes.
   - Read accessibility snapshots rather than screenshots.
   - Take screenshots only on failures.
@@ -126,11 +126,13 @@ prompt: |
   Return the structured report as your final message.
 
 activities:
-  - "message: Delegated code-aware UI verification on DashScope Kimi. No external submissions."
+  - >-
+    message: Delegated code-aware UI verification on DashScope
+    Qwen3.8-Flash. No external submissions.
   - "Run {{ depth }} UI check against {{ base_url }} (scope: {{ scope }})"
 
 settings:
   goose_provider: dashscope
-  goose_model: kimi-k2.7-code
+  goose_model: qwen3.8-flash
   temperature: 0.1
   max_turns: 60

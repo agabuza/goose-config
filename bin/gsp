@@ -183,6 +183,92 @@ outbox_queue() {   # outbox_queue <pr> <round> <findings-file>
   note "replay when GitHub is back with:  gsp outbox flush"
 }
 
+# ============================================================================
+# The READY acknowledgement (ENS-GSP-HARD-001 FR-014..FR-017)
+#
+# A READY verdict used to DELETE the loop's checkpoint, so re-running
+# `gsp specloop` on a finished PR started again at round 0 and paid for a
+# full review of a document nobody had touched (#21). Deleting the state
+# loses the one fact worth keeping: that THIS tree was judged ready.
+#
+# The ack is that fact - verdict plus the head sha it was given at - so
+# the three cases separate cleanly:
+#   head unchanged -> nothing to review; exit 0 (FR-015)
+#   head moved     -> a new tree; resume automatically (FR-017)
+#   --reopen       -> the owner disagrees; clear it and say why (FR-016)
+ready_ack_file() { echo "$CACHE/ready-ack-pr$1"; }
+
+ready_ack_write() {   # ready_ack_write <pr> <verdict> <sha>
+  local f; f=$(ready_ack_file "$1")
+  printf 'verdict=%s\nsha=%s\nacked=%s\n' "$2" "${3:-}" "$(date -Is)" \
+    > "$f.tmp.$$"
+  mv "$f.tmp.$$" "$f"
+}
+
+ready_ack_sha() {   # ready_ack_sha <pr> -> the acked sha, or empty
+  local f; f=$(ready_ack_file "$1")
+  [[ -r $f ]] || return 0
+  sed -n 's/^sha=//p' "$f" | head -1
+}
+
+ready_ack_clear() { command rm -f "$(ready_ack_file "$1")"; }
+
+# FR-015/FR-017: 0 when this head is already acknowledged READY.
+ready_ack_current() {   # ready_ack_current <pr> <head-sha>
+  local acked; acked=$(ready_ack_sha "$1")
+  [[ -n $acked && -n ${2:-} && $acked == "$2" ]]
+}
+
+outbox_held() {   # outbox_held -> one queued findings file per line
+  local d; d=$(outbox_dir)
+  [[ -d $d ]] || return 0
+  find "$d" -maxdepth 1 -type f -name 'pr*-round*.md' | sort
+}
+
+# FR-012: how much is queued, and how long the oldest has waited. A
+# review that completed but never reached GitHub is invisible to both
+# `gh` and the loop, which is how #20's stranded rounds survived days.
+outbox_summary() {   # outbox_summary -> "<count> <oldest-age-seconds>"
+  local f n=0 oldest="" mt now
+  now=$(date +%s)
+  while IFS= read -r f; do
+    [[ -n $f ]] || continue
+    n=$((n + 1))
+    mt=$(date -r "$f" +%s 2>/dev/null || echo "$now")
+    if [[ -z $oldest ]] || (( mt < oldest )); then oldest=$mt; fi
+  done < <(outbox_held)
+  printf '%s %s\n' "$n" "$(( n ? now - ${oldest:-$now} : 0 ))"
+}
+
+# FR-011: replay what is queued at the START of a command, not only when
+# someone remembers `gsp outbox flush`. A queued item whose PR has since
+# closed or merged is SKIPPED, never posted - a review on a merged PR is
+# noise, and deleting it here would destroy the only copy. It stays
+# queued and visible in `gsp status` until a human drops it.
+outbox_startup_flush() {
+  local f b fpr fr st
+  [[ -n $(outbox_held) ]] || return 0
+  gh_reachable || return 0
+  while IFS= read -r f; do
+    [[ -n $f ]] || continue
+    b=$(basename "$f" .md); fpr=${b#pr}; fpr=${fpr%%-*}; fr=${b##*round}
+    st=$(gh_try "pr state #$fpr" pr view "$fpr" --repo "$REPO" \
+           --json state -q .state 2>/dev/null) || st=""
+    case "$st" in
+      OPEN)
+        note "outbox: replaying #$fpr round $fr"
+        if post_review "$fpr" "$fr" "$f"; then
+          command rm -f "$f"
+          note "outbox: posted and cleared #$fpr round $fr"
+        fi ;;
+      "")
+        note "outbox: #$fpr unreadable on $REPO - round $fr stays queued" ;;
+      *)
+        note "outbox: #$fpr is $st - round $fr stays queued, not posted" ;;
+    esac
+  done < <(outbox_held)
+}
+
 review_publication_ready() {   # Never consume stale rounds while a newer review is queued.
   local held
   for held in "$(outbox_dir)"/pr"$1"-round*.md; do
@@ -510,7 +596,134 @@ recipe_provider() { local f="$RECIPES/$1.yaml"
 recipe_model() { local f="$RECIPES/$1.yaml"
   [[ -r $f ]] && sed -n -E 's/^[[:space:]]*goose_model:[[:space:]]*//p' "$f" | head -1; }
 
-# classify_out <text> <exit-status> -> ok|quota|transient|context|auth|fail
+# FR-026: which VERSION of a recipe actually ran. A recipe is edited far
+# more often than bin/gsp is, so "the reviewer missed it" and "the
+# reviewer ran last week's checklist" are different diagnoses and the
+# ladder log could not tell them apart.
+recipe_version() { local f="$RECIPES/$1.yaml"
+  [[ -r $f ]] || return 0
+  sed -n -E 's/^[[:space:]]*version:[[:space:]]*//p' "$f" \
+    | head -1 | tr -d '"'"'"' ' ; }
+
+# ============================================================================
+# The provider circuit breaker (ENS-GSP-HARD-001 FR-001..FR-004)
+#
+# A quota refusal is a fact about a RUNG, and it outlives the process
+# that met it. Until now it did not: each `gsp` invocation started with
+# a clean slate and re-asked a provider that had already said "1-month
+# quota exhausted, resets 10-05 16:00 UTC" - #16, ~6h of PR #210 spent
+# discovering the same refusal 21 times.
+#
+# State is persisted by libexec/gsp-circuit into $GSP_CACHE/providers.json;
+# the parsing, the ISO8601 arithmetic and the escalation ladder are data
+# structure work and live there, not here. This end is three calls.
+GSP_LIBEXEC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../libexec" \
+                    2>/dev/null && pwd || true)
+CIRCUIT=${GSP_CIRCUIT:-}
+if [[ -z $CIRCUIT ]]; then
+  for _c in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-circuit" \
+            "$HOME/.local/libexec/gsp-circuit"; do
+    if [[ -r $_c ]]; then CIRCUIT=$_c; break; fi
+  done
+fi
+PROVIDERS_JSON="$CACHE/providers.json"
+# Every call is best-effort: a missing helper degrades to the old
+# behaviour (try every rung) rather than stopping the run.
+circuit() {
+  [[ -n ${CIRCUIT:-} && -r ${CIRCUIT:-} ]] || return 1
+  python3 "$CIRCUIT" --file "$PROVIDERS_JSON" "$@"
+}
+
+# FR-001/FR-002: persist the refusal, with the upstream's own reset time
+# when it states one and an escalating cooldown when it does not.
+record_quota() {   # record_quota <provider> <model> <upstream-text>
+  circuit record --provider "$1" --model "${2:-}" --text "${3:-}" \
+    >/dev/null 2>&1 || true
+}
+
+# FR-003: prints "<until>\t<source>\t<seconds-left>" and succeeds while
+# the rung is parked; fails (silently) the moment it is usable again.
+circuit_cooling() {   # circuit_cooling <provider> <model>
+  circuit check --provider "$1" --model "${2:-}" 2>/dev/null
+}
+
+# FR-002: a successful call proves the rung is healthy again, so its
+# persisted consecutive-failure count must not survive to escalate the
+# next, unrelated failure straight to a later cooldown rung.
+circuit_reset() {   # circuit_reset <provider> <model>
+  circuit clear --provider "$1" --model "${2:-}" >/dev/null 2>&1 || true
+}
+
+# ============================================================================
+# Per-role budgets (ENS-GSP-HARD-001 FR-005, FR-007, FR-008, FR-010)
+#
+# Every one of these is a pure function of the recipe name and the
+# environment - no clock, no network, no file - so `tests/run` can assert
+# the whole table without a model call. The env override is spelled
+# GSP_<KIND>_<ROLE>, where ROLE is the recipe name upper-cased with `-`
+# turned into `_`: GSP_TIMEOUT_IMPL, GSP_MAX_TURNS_PR_FIX,
+# GSP_CONTEXT_LIMIT_SPEC_AUTHOR.
+role_env() {   # role_env <kind> <recipe> -> the override, or empty
+  local role=${2^^} var
+  role=${role//-/_}
+  var="GSP_$1_$role"
+  printf '%s' "${!var:-}"
+}
+
+# FR-005. A quota-killed `goose run` stream hangs with no wall clock at
+# all - #17 lost ~3h to one. The seconds below are OD-GSP-HARD-001-001's
+# PROPOSED defaults, carried here as overridable values while that
+# decision is still open; changing one is an env var, not a patch.
+timeout_for() {   # timeout_for <recipe> -> seconds
+  local v; v=$(role_env TIMEOUT "$1")
+  if [[ -n $v ]]; then printf '%s' "$v"; return 0; fi
+  case "$1" in
+    spec-author)                        printf 1200 ;;
+    spec-review|spec-verify|spec-draft) printf 1500 ;;
+    pr-review)                          printf 1500 ;;
+    pr-fix)                             printf 1800 ;;
+    impl)                               printf 5400 ;;
+    *)                                  printf 600  ;;
+  esac
+}
+
+# FR-007. GOOSE_MAX_TURNS was the only cap and it was global: Spec
+# Author's own budget is "at most 12 reads" and its median run was 28
+# turns against a ceiling of 150 (#18). A per-role cap is the one that
+# can actually bind.
+max_turns_for() {   # max_turns_for <recipe> -> turns
+  local v; v=$(role_env MAX_TURNS "$1")
+  if [[ -n $v ]]; then printf '%s' "$v"; return 0; fi
+  case "$1" in
+    spec-author)                        printf 20 ;;
+    spec-review|spec-verify|spec-draft) printf 25 ;;
+    pr-review)                          printf 25 ;;
+    pr-fix)                             printf 30 ;;
+    impl)                               printf 60 ;;
+    *)                                  printf 8  ;;
+  esac
+}
+
+# FR-008. The characteristic runaway is not a long task, it is the same
+# tool call repeated: re-reading one file until the turn cap stops it.
+max_tool_reps() { printf '%s' "${GSP_MAX_TOOL_REPETITIONS:-3}"; }
+
+# FR-010. GOOSE_AUTO_COMPACT_THRESHOLD is relative to a 400K-1M window,
+# so 0.6 of it never fired once across 8,598 turns (#19). Capping the
+# window itself is what makes compaction reachable. Roles named in
+# neither list get no export - an unlisted role keeps the provider
+# default rather than inheriting a number chosen for someone else.
+context_limit_for() {   # context_limit_for <recipe> -> limit, or empty
+  local v; v=$(role_env CONTEXT_LIMIT "$1")
+  if [[ -n $v ]]; then printf '%s' "$v"; return 0; fi
+  case "$1" in
+    spec-author|pr-fix|spec-write)             printf 96000  ;;
+    spec-review|spec-verify|pr-review|impl)    printf 160000 ;;
+  esac
+}
+
+# classify_out <text> <exit-status>
+#   -> ok|quota|transient|timeout|context|auth|action_limit|fail
 #
 # Goose does not reliably exit non-zero on an upstream refusal - the reviewer
 # path already worked around that by checking for a "## Verdict" heading - so
@@ -520,6 +733,13 @@ recipe_model() { local f="$RECIPES/$1.yaml"
 # an outage and throw away a perfectly good result.
 classify_out() {
   local t=$1 st=$2 err
+  # FR-006. `timeout` sends SIGTERM (124) and SIGKILL on --kill-after
+  # (137), and a stream killed mid-sentence leaves output that matches
+  # nothing below - so the STATUS decides here, before any text rule.
+  # This is deliberately distinct from `transient`: an overloaded server
+  # is worth a same-rung retry, a rung that hung for the whole budget is
+  # not. Its caller steps to the next rung instead.
+  case "$st" in 124|137) echo timeout; return ;; esac
   # Goose's action-limit stop is NOT an upstream error: it prints a question,
   # exits 0, and emits no "Ran into this error" marker - so it used to fall
   # straight through to the `ok` short-circuit below. The ladder then believed
@@ -713,23 +933,64 @@ goose_run() {
   local tries=${GSP_RETRIES:-2} on_limit=${GSP_ON_LIMIT:-swap}
   local budget=${GSP_WAIT_MAX:-0}
   local raw cls st n=0 rung prov mdl attempt back _t0 _dur
+  # FR-005/007/008/010/026, resolved once: none of them depends on which
+  # rung is being tried, and a per-attempt lookup would only invite the
+  # four to drift apart.
+  local tmo mturns mreps ctx rver cool
+  tmo=$(timeout_for "$recipe")
+  mturns=$(max_turns_for "$recipe")
+  mreps=$(max_tool_reps)
+  ctx=$(context_limit_for "$recipe")
+  rver=$(recipe_version "$recipe")
   raw=$(mktemp "${TMPDIR:-/tmp}/gsp-run.XXXXXX")
   # shellcheck disable=SC2064
   trap "command rm -f '$raw'" RETURN
 
   for rung in "${rungs[@]}"; do
     prov=${rung%%|*}; mdl=${rung#*|}
-    local -a safety_args=()
+    # FR-007/FR-008: every invocation is bounded, on every rung.
+    local -a safety_args=(--max-turns "$mturns"
+                          --max-tool-repetitions "$mreps")
     (( ++n > 1 )) && note "=== $recipe: fallback rung $n -> $prov/$mdl ==="
+    # FR-003: a rung the breaker parked costs zero `goose run` calls.
+    # The skip is LOGGED, because a ladder that silently shortens is
+    # indistinguishable from a ladder that was never configured.
+    if cool=$(circuit_cooling "${prov:-$r0_p}" "${mdl:-$r0_m}"); then
+      local until_at=${cool%%	*}
+      note "$recipe: ${prov:-$r0_p}/${mdl:-$r0_m} is cooling down"
+      note "  until $until_at - skipping it (gsp probe clear overrides)"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
+        "${prov:-$r0_p}/${mdl:-$r0_m}" skip-cooldown 0 "$rver" \
+        >> "$CACHE/fallback.log" 2>/dev/null || true
+      continue
+    fi
     for (( attempt = 1; attempt <= tries + 1; attempt++ )); do
       st=0; : > "$raw"; _t0=$SECONDS
+      # FR-010: the context limit is an EXPORT, not a flag - goose reads
+      # it from the environment - so the whole invocation goes through
+      # `env` rather than a prefix assignment.
+      local -a run_env=(GOOSE_MODE=auto)
+      if [[ -n $ctx ]]; then run_env+=("GOOSE_CONTEXT_LIMIT=$ctx"); fi
+      # FR-005: every `goose run` carries a wall clock. --kill-after
+      # covers the stream that ignores SIGTERM, which is exactly the
+      # hung-socket case this exists for.
+      # `fi || true` used to run `true` on every failing attempt, and
+      # `true` is itself a pipeline - so PIPESTATUS was reset to (0) and
+      # $st below was ALWAYS 0 on failure. That is why the status could
+      # only ever be "a backstop". FR-006 needs the real number, so the
+      # exemption moves onto the pipeline itself with `!`, which leaves
+      # PIPESTATUS alone.
       if [[ ${GSP_TRANSPARENT:-0} == 1 ]]; then
-        GOOSE_MODE=auto goose run --no-session --recipe "$recipe" \
-          ${prov:+--provider "$prov"} ${mdl:+--model "$mdl"} "${safety_args[@]}" "${args[@]}" 2>&1 \
+        ! env "${run_env[@]}" timeout --kill-after=30s "$tmo" \
+          goose run --no-session --recipe "$recipe" \
+          ${prov:+--provider "$prov"} ${mdl:+--model "$mdl"} \
+          "${safety_args[@]}" "${args[@]}" 2>&1 \
           | tee "$raw"
       else
-        GOOSE_MODE=auto goose run --no-session --recipe "$recipe" \
-          ${prov:+--provider "$prov"} ${mdl:+--model "$mdl"} "${safety_args[@]}" "${args[@]}" 2>&1 \
+        ! env "${run_env[@]}" timeout --kill-after=30s "$tmo" \
+          goose run --no-session --recipe "$recipe" \
+          ${prov:+--provider "$prov"} ${mdl:+--model "$mdl"} \
+          "${safety_args[@]}" "${args[@]}" 2>&1 \
           | tee "$raw" \
           | awk '
               { ring[NR % 200] = $0 }
@@ -742,11 +1003,13 @@ goose_run() {
                   for (i=start; i<=NR; i++) print ring[i % 200]
                 }
               }'
-      fi || true
+      fi
       st=${PIPESTATUS[0]}
       cls=$(classify_out "$(tail -c 8000 "$raw")" "$st")
-      printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
-        "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" >> "$CACHE/fallback.log" 2>/dev/null || true
+      # FR-026: the sixth column is the recipe's own `version:`.
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
+        "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$rver" \
+        >> "$CACHE/fallback.log" 2>/dev/null || true
       _dur=$(( SECONDS - _t0 ))
       # Same facts, keyed to THIS gsp invocation, so the retrospective can see
       # one command's whole shape - including the rungs it burned getting there.
@@ -757,6 +1020,7 @@ goose_run() {
         "$(grep -a -m1 -A2 'Ran into this error' "$raw" | tr '\n' ' ')"
       case "$cls" in
         ok)
+          circuit_reset "${prov:-$r0_p}" "${mdl:-$r0_m}"
           return 0 ;;
         transient)
           if (( attempt <= tries )); then
@@ -767,6 +1031,11 @@ goose_run() {
           note "$recipe on ${prov:-$r0_p}: still overloaded after $((tries+1)) attempts" ;;
         quota)
           note "$recipe on ${prov:-$r0_p}: subscription limit reached"
+          # FR-001/FR-002: the refusal outlives this process. Record it
+          # with the upstream's own words so a stated reset time is used
+          # in preference to the cooldown ladder's guess.
+          record_quota "${prov:-$r0_p}" "${mdl:-$r0_m}" \
+            "$(tail -c 4000 "$raw")"
           # Waiting is worth it on the rung we actually wanted, or once the
           # whole ladder is spent and there is nothing left to swap to.
           if (( budget > 0 )) \
@@ -778,6 +1047,11 @@ goose_run() {
         auth)
           note "$recipe on ${prov:-$r0_p}: credentials rejected. Re-authenticate that provider - swapping would just hide it"
           return 1 ;;
+        timeout)
+          # FR-006. No same-rung retry: the budget already gave this one
+          # a full wall clock, and a second attempt just spends it twice.
+          note "$recipe on ${prov:-$r0_p}: no completion within ${tmo}s"
+          note "  the stream is hung, not slow - stepping to the next rung" ;;
         context)
           note "$recipe on ${prov:-$r0_p}: request exceeded the context window" ;;
         action_limit)
@@ -1382,38 +1656,80 @@ failing_set() {   # failing_set <vitest-log>  -> sorted list of failing test nam
 run_gates() {     # run_gates <src-dir> <label>  -> $CACHE/gates-<label>.txt
   local src="$1" label="$2" work log
   [[ -d $src ]] || die "not a directory: $src"
-  work=$(mktemp -d); log="$CACHE/gates-$label.log"
-  note "copying $src to $work (pnpm install fails on the Windows mount - specs/README.md section 4)"
-  tar -cf - -C "$src" --exclude=./node_modules --exclude=./.git --exclude=./dist . \
-    | (cd "$work" && tar -xf -)
-  {
-    echo "### gsp gates: $label"
-    echo "### source: $src"
-    echo "### date: $(date -Is)"
-    cd "$work"
-    echo "--- pnpm install ---";        pnpm install                 2>&1 || echo "GATE FAILED: install"
-    echo "--- pnpm validate:catalog ---"; pnpm validate:catalog      2>&1 || echo "GATE FAILED: validate:catalog"
-    echo "--- pnpm check ---";          pnpm check                   2>&1 || echo "GATE FAILED: check"
-    echo "--- pnpm test ---";           pnpm test                    2>&1 || echo "GATE FAILED: test"
-    echo "--- pnpm build ---";          pnpm build                   2>&1 || echo "GATE FAILED: build"
-  } | tee "$log"
+  log="$CACHE/gates-$label.log"
+  # GSP_GATES_LOG re-classifies an EXISTING gate log instead of running
+  # the gates again. The arithmetic below - baseline diff, then incident
+  # - is the part FR-018/FR-019 change and the part `tests/run` has to
+  # be able to replay; re-running pnpm to reach it would need a Node
+  # project this repository does not have.
+  if [[ -n ${GSP_GATES_LOG:-} ]]; then
+    [[ -r ${GSP_GATES_LOG} ]] || die "no gate log at $GSP_GATES_LOG"
+    [[ $GSP_GATES_LOG -ef $log ]] || cp "$GSP_GATES_LOG" "$log"
+    note "re-reading the gate log at $log (GSP_GATES_LOG)"
+  else
+    work=$(mktemp -d)
+    # pnpm install fails on the Windows mount - specs/README.md §4.
+    note "copying $src to $work before running the gates"
+    tar -cf - -C "$src" --exclude=./node_modules --exclude=./.git \
+      --exclude=./dist . | (cd "$work" && tar -xf -)
+    {
+      echo "### gsp gates: $label"
+      echo "### source: $src"
+      echo "### date: $(date -Is)"
+      cd "$work"
+      for g in install validate:catalog check test build; do
+        echo "--- pnpm $g ---"
+        pnpm "$g" 2>&1 || echo "GATE FAILED: $g"
+      done
+    } | tee "$log"
+    rm -rf "$work"
+  fi
   failing_set "$log" > "$CACHE/gates-$label.txt"
+  local nfail; nfail=$(wc -l < "$CACHE/gates-$label.txt")
+  note "failing set -> $CACHE/gates-$label.txt ($nfail tests)"
+
+  # FR-018. The baseline diff comes FIRST. It used to run seven lines
+  # below the incident it should decide, so 40 of 47 recorded gate
+  # "fail"s were the unchanged baseline (#22) - the log said the branch
+  # was broken when nothing on it was.
+  local gate_result=fail gate_detail="" newf="$CACHE/new-$label.txt"
+  : > "$newf"
+  if [[ $label == baseline ]]; then
+    gate_result=baseline
+    gate_detail="this run IS the baseline"
+  elif [[ -r $CACHE/baseline.txt ]]; then
+    comm -13 "$CACHE/baseline.txt" "$CACHE/gates-$label.txt" > "$newf" || true
+    if [[ -s $newf ]]; then
+      gate_result=fail
+      gate_detail="new-$(grep -c . "$newf"): $(head -1 "$newf")"
+    else
+      gate_result=baseline
+      gate_detail="failing set equals the cached baseline"
+    fi
+  else
+    # FR-019. No baseline is not "probably fine": with nothing to
+    # compare against, the honest record is still `fail`, and the detail
+    # says why the set comparison could not be made.
+    gate_result=fail
+    gate_detail="no baseline cached at $CACHE/baseline.txt"
+  fi
+
   # Which gates actually failed goes in the action log, so a gate that keeps
   # breaking shows up as a group in `gsp incidents` rather than as a line in a
   # terminal nobody kept.
   grep -o 'GATE FAILED: .*' "$log" | sort -u | while read -r g; do
-    incident gate "${g#GATE FAILED: } ($label)" fail "$(grep -c . "$CACHE/gates-$label.txt") failing tests"
+    incident gate "${g#GATE FAILED: } ($label)" "$gate_result" "$gate_detail"
   done
-  rm -rf "$work"
-  note "failing set -> $CACHE/gates-$label.txt ($(wc -l < "$CACHE/gates-$label.txt") tests)"
+
   # Set comparison is deterministic and is the source of truth. The local model
   # is only asked to explain the entries it produces - free, and never counts.
   if [[ $label != baseline && -r $CACHE/baseline.txt ]]; then
-    comm -13 "$CACHE/baseline.txt" "$CACHE/gates-$label.txt" > "$CACHE/new-$label.txt" || true
-    if [[ -s $CACHE/new-$label.txt ]]; then
-      echo; note "$(wc -l < "$CACHE/new-$label.txt") new failure(s) vs baseline - digesting locally (free)"
+    if [[ -s $newf ]]; then
+      echo
+      note "$(wc -l < "$newf") new failure(s) vs baseline -"
+      note "  digesting them locally (free)"
       goose_run testdigest --params label="$label" \
-        --params newfailures="$(cat "$CACHE/new-$label.txt")" \
+        --params newfailures="$(cat "$newf")" \
         --params content="$(tail -c 30000 "$log")"
     else
       note "no new failures against baseline"
@@ -1498,6 +1814,27 @@ for cmd, n in rep:
 PYEOF
 }
 
+# FR-023. The rolling ledger is append-only and nothing ever trimmed
+# it, so it grows without limit and every `gsp retro <hours>` re-reads
+# rows it will then filter away. Append and prune in one step, keyed on
+# the epoch in column 1, so the file can only ever hold the window.
+retro_ledger_append() {   # retro_ledger_append <ledger> <cmd> <run-ledger>
+  local ledger=$1 what=$2 run=$3 days cut tmp
+  days=${GSP_RETRO_LEDGER_DAYS:-30}
+  [[ $days =~ ^[0-9]+$ ]] || days=30
+  cut=$(( $(date +%s) - days * 86400 ))
+  if [[ -r $run ]]; then
+    awk -v c="$what" -F'\t' 'BEGIN{OFS="\t"}
+      {print systime(), c, $1, $2, $3, $4, $5, $6}' \
+      "$run" >> "$ledger" 2>/dev/null || true
+  fi
+  [[ -r $ledger ]] || return 0
+  tmp="$ledger.tmp.$$"
+  awk -F'\t' -v cut="$cut" '$1 ~ /^[0-9]+$/ && $1 >= cut' "$ledger" \
+    > "$tmp" 2>/dev/null || true
+  mv "$tmp" "$ledger"
+}
+
 # Run the retrospective for a finished command. Never fatal: a retro that
 # cannot run must not fail the work that already succeeded.
 do_retro() {   # do_retro <label> <since-epoch> <ledger>
@@ -1512,15 +1849,34 @@ do_retro() {   # do_retro <label> <since-epoch> <ledger>
   if GSP_IN_RETRO=1 goose_run retro \
        --params report="$rpt" --params label="$label" \
        --params out="$out" >&2; then
-    [[ -s $out ]] || note "retro produced no file at $out"
+    # FR-022. A retro that exits 0 and writes nothing is the failure
+    # mode #23 describes, and it was reported only to a terminal. It is
+    # an incident: a paid call that produced no artefact.
+    if [[ ! -s $out ]]; then
+      note "retro produced no file at $out"
+      incident retro "$label" empty "no summary written to $out"
+    fi
   else
     note "retro did not complete; the work itself is unaffected"
+    incident retro "$label" fail "the retro recipe did not complete"
   fi
   command rm -f "$rpt"
 }
 
 cmd=${1:-}; shift || true
 [[ -n $cmd ]] && note "starting command '$cmd' (pid $$)"
+
+# FR-011. The exempt set is the one the retrospective trap already uses -
+# the commands that only read local logs - plus `ready`, which FR-013
+# requires to REFUSE while an item is queued rather than quietly clear it
+# and then judge the PR against the round it just posted. `status` reaches
+# GitHub (gh pr list) like any other command here, so it is NOT exempt:
+# FR-011 covers every GitHub-reaching command except `ready`.
+case "$cmd" in
+  ""|-h|--help|help|ready|retro|probe|usage|fallbacks|incidents|outbox)
+    ;;
+  *) outbox_startup_flush || true ;;
+esac
 
 # One retrospective per completed top-level command. It fires only when the
 # command actually spent model calls (a non-empty ledger), never inside a
@@ -1529,15 +1885,17 @@ gsp_exit_retro() {
   local st=$?
   trap - EXIT
   [[ ${GSP_IN_RETRO:-0} == 1 ]] && exit $st
-  [[ ${GSP_RETRO:-1} == 1 ]] || exit $st
+  # FR-021. This fired 113 times a week and wrote nothing anyone read
+  # (#23). An automatic cost is only worth paying when it is asked for,
+  # so the default is now off: GSP_RETRO=1 opts in.
+  [[ ${GSP_RETRO:-0} == 1 ]] || exit $st
   [[ -s ${RUN_LEDGER:-} ]] || exit $st
   case "$cmd" in retro|probe|usage|status|fallbacks|incidents|outbox) exit $st ;; esac
   do_retro "${cmd}-${GSP_RUN_ID}" "$GSP_RUN_START" "$RUN_LEDGER" || true
   # Keep the rows before dropping the per-run file, so a later `gsp retro
   # <hours>` can still attribute tokens per recipe. Without this the window
   # retro sees only its own row - the first retro caught exactly that.
-  awk -v c="${cmd}" -F'\t' 'BEGIN{OFS="\t"}{print systime(), c, $1, $2, $3, $4, $5, $6}' \
-    "$RUN_LEDGER" >> "$RETRO_DIR/ledger.tsv" 2>/dev/null || true
+  retro_ledger_append "$RETRO_DIR/ledger.tsv" "$cmd" "$RUN_LEDGER"
   command rm -f "$RUN_LEDGER"
   exit $st
 }
@@ -1562,6 +1920,14 @@ retro)
   ;;
 
 status)
+  read -r ob_n ob_age < <(outbox_summary)
+  if (( ob_n > 0 )); then
+    printf 'outbox: %s item(s) held, oldest %sh %sm old (gsp outbox list)\n' \
+      "$ob_n" "$(( ob_age / 3600 ))" "$(( ob_age % 3600 / 60 ))"
+  else
+    printf 'outbox: 0 items held\n'
+  fi
+  echo
   gh pr list --repo "$REPO" --state open --json number,title,headRefName,mergeable,isDraft \
     -q '.[] | [.number, .headRefName, (if .isDraft then "draft" else .mergeable end), .title] | @tsv' \
   | while IFS=$'\t' read -r n branch state title; do
@@ -1806,7 +2172,25 @@ receipts)
 # do about it. Cheap enough to run before committing to an unattended build:
 # each row is one tool-free probe, and a refusing provider costs nothing.
 probe)
-  printf '%-16s %-24s %s\n' PROVIDER MODEL STATUS
+  # FR-004: the live probe answers "is it refusing right now"; the
+  # circuit column answers "is gsp going to try it at all". They are
+  # different questions and a ladder that skips a rung which probes `ok`
+  # is otherwise inexplicable.
+  if [[ ${1:-} == clear ]]; then
+    shift
+    if [[ ${1:-} == --all || $# -eq 0 ]]; then
+      circuit clear --all || die "no circuit helper at ${CIRCUIT:-<unset>}"
+    else
+      [[ $# -ge 1 ]] || die "usage: gsp probe clear [<provider> <model>|--all]"
+      circuit clear --provider "$1" --model "${2:-}" \
+        || note "nothing recorded for $1/${2:-}"
+    fi
+    exit 0
+  fi
+  printf '%-16s %-24s %-12s %s\n' PROVIDER MODEL STATUS CIRCUIT
+  # One read of providers.json for the whole table, so the column cannot
+  # shift underneath the rows while the probes run.
+  circuit_rows=$(circuit show 2>/dev/null || true)
   for rung in "chatgpt_codex gpt-5.6-sol" "chatgpt_codex gpt-5.6-terra" \
               "chatgpt_codex gpt-5.6-luna" "claude-acp claude-opus-5[1m]" \
               "claude-acp claude-sonnet-5[1m]" \
@@ -1814,8 +2198,11 @@ probe)
               "dashscope qwen3.8-max" \
               "ollama granite-agent"; do
     p=${rung%% *}; m=${rung#* }
+    c=$(printf '%s\n' "$circuit_rows" \
+          | awk -F'\t' -v k="$p/$m" '$1==k && $2=="cooldown" {
+              print "cooldown until " $3; exit }')
     if provider_ready "$p" "$m"; then s="ok"; else s="UNAVAILABLE"; fi
-    printf '%-16s %-24s %s\n' "$p" "$m" "$s"
+    printf '%-16s %-24s %-12s %s\n' "$p" "$m" "$s" "${c:--}"
   done
   ;;
 
@@ -1824,9 +2211,11 @@ probe)
 fallbacks)
   n=${1:-40}
   [[ -r $CACHE/fallback.log ]] || die "no ladder history yet at $CACHE/fallback.log"
-  printf '%-22s %-14s %-30s %s\n' WHEN RECIPE RUNG RESULT
-  tail -n "$n" "$CACHE/fallback.log" | while IFS=$'\t' read -r ts rec rung cls st; do
-    printf '%-22s %-14s %-30s %s\n' "${ts:0:19}" "$rec" "$rung" "$cls"
+  printf '%-22s %-14s %-30s %-12s %s\n' WHEN RECIPE RUNG RESULT RECIPE-VER
+  tail -n "$n" "$CACHE/fallback.log" \
+    | while IFS=$'\t' read -r ts rec rung cls st ver; do
+    printf '%-22s %-14s %-30s %-12s %s\n' \
+      "${ts:0:19}" "$rec" "$rung" "$cls" "${ver:--}"
   done
   echo
   echo "-- by result --"
@@ -1909,7 +2298,12 @@ incidents)
         }' "$LOGF" | sort -k3 -rn
       echo
       echo "== worst offenders (subject x result) =="
-      awk -F'\t' -v s="$since" '$1 >= s && $5 != "ok" {n[$3" "$4"\t"$5]++}
+      # FR-020. A `baseline` row is a gate that failed exactly as it
+      # already did on the base branch - a fact about the repository,
+      # not about this change. Counting it here is what let 40 unchanged
+      # baseline runs dominate the offenders table (#22).
+      awk -F'\t' -v s="$since" \
+        '$1 >= s && $5 != "ok" && $5 != "baseline" {n[$3" "$4"\t"$5]++}
         END { for (k in n) { split(k,a,"\t"); printf "  %5d  %-44s %s\n", n[k], a[1], a[2] } }' \
         "$LOGF" | sort -rn | head -20 ;;
     digest)
@@ -1921,7 +2315,7 @@ incidents)
       days=${2:-7}; [[ ${1:-} =~ ^[0-9]+$ ]] && days=$1
       since=$(date -Iseconds -d "-$days day")
       echo "== failure groups, last $days day(s) =="
-      awk -F'\t' -v s="$since" '$1 >= s && $5 != "ok" {
+      awk -F'\t' -v s="$since" '$1 >= s && $5 != "ok" && $5 != "baseline" {
               k = $3 "\t" $4 "\t" $5; n[k]++
               if (!(k in ex)) ex[k] = $6
               if (!(k in first)) first[k] = $1
@@ -1957,79 +2351,40 @@ incidents)
 worktree) [[ $# -ge 1 ]] || die "usage: gsp worktree <pr>"; worktree_for_pr "$1" ;;
 rounds)   [[ $# -ge 1 ]] || die "usage: gsp rounds <pr>";   rounds_done "$1" ;;
 
-# The Goose desktop cockpit groups spend by PROVIDER, so the whole Codex ladder
-# (sol/terra/luna) collapses into one "chatgpt_codex" row and the tiering looks
-# like it never happens. usage_ledger has the real per-call model, so read that.
+# ENS-GSP-TELE-001 §4.2: the report itself lives in libexec/gsp-usage.
+# Tier and cost classification is registry work over a joined ledger (house
+# rule 2), and it was an embedded heredoc carrying a six-entry hardcoded tier
+# dict and a `"qwen" in model` guess until issue #27 made the cost of that
+# plain. This end is argument parsing and one exec.
 usage)
-  days=${1:-7}
-  [[ $days =~ ^[0-9]+$ ]] || die "usage: gsp usage [days]  (got: $days)"
+  days=7; usage_json=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --json) usage_json=1 ;;
+      *) [[ $1 =~ ^[0-9]+$ ]] \
+           || die "usage: gsp usage [days] [--json]  (got: $1)"
+         days=$1 ;;
+    esac
+    shift
+  done
   DB="${GOOSE_SESSIONS_DB:-$HOME/.local/share/goose/sessions/sessions.db}"
   [[ -r $DB ]] || die "no sessions database at $DB"
-  GSP_USAGE_DB="$DB" GSP_USAGE_DAYS="$days" python3 - <<'PYEOF'
-import os, sqlite3, json, collections
-
-db, days = os.environ["GSP_USAGE_DB"], int(os.environ["GSP_USAGE_DAYS"])
-c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-cut = f"-{days} day"
-
-TIER = {"gpt-5.6-sol": "FRONTIER", "claude-opus-5[1m]": "FRONTIER",
-        "gpt-5.6-terra": "STANDARD", "claude-sonnet-5[1m]": "STANDARD",
-        "claude-sonnet-5": "STANDARD", "gpt-5.6-luna": "ECONOMY"}
-def tier(m): return TIER.get(m, "LOCAL" if m and ("granite" in m or "qwen" in m or "ornith" in m) else "?")
-
-rows = list(c.execute("""
-  select model, count(*), sum(input_tokens), sum(output_tokens), sum(cost)
-  from usage_ledger where created_timestamp > strftime('%s','now',?)
-  group by model order by sum(coalesce(cost,0)) desc, count(*) desc""", (cut,)))
-if not rows:
-    print(f"no model calls recorded in the last {days} day(s)"); raise SystemExit
-
-calls_all = sum(r[1] for r in rows) or 1
-cost_all  = sum(r[4] or 0 for r in rows) or 0.0
-print(f"== model usage, last {days} day(s) ==")
-print(f"{'tier':<9}{'model':<22}{'calls':>7}{'%calls':>8}{'in':>12}{'out':>9}{'cost':>9}{'%cost':>7}")
-for m, n, i, o, cost in rows:
-    cost_text = f"{cost:>9.2f}" if cost is not None else "  unknown"
-    pc = f"{100*cost/cost_all:>6.0f}%" if cost_all and cost is not None else "     -"
-    print(f"{tier(m):<9}{(m or '?'):<22}{n:>7}{100*n/calls_all:>7.0f}%{(i or 0):>12,}{(o or 0):>9,}{cost_text}{pc}")
-print(f"{'':<31}{calls_all:>7}{'':>8}{'':>12}{'':>9}{cost_all:>9.2f}")
-
-# Spend concentrated in the top tier is the thing worth seeing at a glance.
-front = sum(r[4] or 0 for r in rows if tier(r[0]) == "FRONTIER")
-if cost_all:
-    print(f"\nfrontier tier: {100*front/cost_all:.0f}% of spend, "
-          f"{100*sum(r[1] for r in rows if tier(r[0])=='FRONTIER')/calls_all:.0f}% of calls")
-
-# Delegation health: the local tier only earns its keep if the cloud tiers
-# actually hand it work, so count delegate against the grunt work it replaces.
-sess = {sid: (nm or "?") for sid, nm in c.execute("select id,name from sessions")}
-tools, by_role = collections.Counter(), collections.Counter()
-for sid, cj in c.execute(
-        "select session_id,content_json from messages where created_timestamp > strftime('%s','now',?)", (cut,)):
-    try: items = json.loads(cj)
-    except Exception: continue
-    if isinstance(items, dict): items = [items]
-    for it in items:
-        if not isinstance(it, dict): continue
-        if "toolRequest" in it or it.get("type") == "toolRequest":
-            tr = it.get("toolRequest", it)
-            try: name = tr["toolCall"]["value"]["name"]
-            except Exception: continue
-            tools[name] += 1
-            if name in ("shell", "Terminal", "delegate"):
-                by_role[(sess.get(sid, "?")[:26], name)] += 1
-
-grunt = tools["shell"] + tools["Terminal"]
-dele  = tools["delegate"]
-print(f"\n== delegation health ==")
-print(f"shell+Terminal on paid models: {grunt}      delegate: {dele}"
-      + (f"      ratio 1:{grunt//dele}" if dele else "      ratio 1:INF"))
-roles = sorted({r for r, _ in by_role})
-if roles:
-    print(f"{'role':<28}{'shell':>7}{'term':>7}{'deleg':>7}")
-    for r in roles:
-        print(f"{r:<28}{by_role[(r,'shell')]:>7}{by_role[(r,'Terminal')]:>7}{by_role[(r,'delegate')]:>7}")
-PYEOF
+  usage_py=${GSP_USAGE_LIB:-}
+  [[ -n $usage_py ]] || for _u in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-usage" \
+                                 "$HOME/.local/libexec/gsp-usage"; do
+    [[ -r $_u ]] && { usage_py=$_u; break; }
+  done
+  [[ -n $usage_py && -r $usage_py ]] || die "libexec/gsp-usage is missing"
+  registry=${GSP_MODELS_REGISTRY:-}
+  [[ -n $registry ]] || for _m in \
+        "${GSP_LIBEXEC_DIR:-/nonexistent}/models.json" \
+        "$HOME/.local/libexec/models.json"; do
+    [[ -r $_m ]] && { registry=$_m; break; }
+  done
+  [[ -n $registry && -r $registry ]] || die "libexec/models.json is missing"
+  usage_args=(--db "$DB" --days "$days" --registry "$registry")
+  (( usage_json )) && usage_args+=(--json)
+  python3 "$usage_py" "${usage_args[@]}"
   ;;
 
 review)
@@ -3290,6 +3645,13 @@ ready)
   # Section 3.3, before you report a unit ready. Reported - never merged.
   [[ $# -ge 1 ]] || die "usage: gsp ready <pr> [gate-label]   (local, free)"
   pr=$1; label=${2:-}
+  # FR-013. Before ANY model call or GitHub read: a queued round is a
+  # review this PR has not seen yet, so every verdict `ready` could give
+  # is about a tree the reviewer already superseded. Refuse, and say
+  # which command resolves it.
+  review_publication_ready "$pr" \
+    || die "#$pr has an unflushed review in the outbox - 'gsp outbox flush $pr'
+     first. Judging it now would answer about a round the PR never saw."
   # A typo'd PR number must not yield a confident verdict about a PR that does
   # not exist - the body would simply come back empty.
   prbody=$(gh pr view "$pr" --repo "$REPO" --json body -q .body 2>/dev/null) \
@@ -3375,12 +3737,24 @@ specloop)
   # runs internally - separated out so a run interrupted by a rate limit or an
   # upstream 500 can be picked up without opening a second PR for the same
   # document.
-  [[ $# -eq 1 ]] || die "usage: gsp specloop <pr>   (cloud)
+  reopen_reason=""
+  sl_args=()
+  while (( $# )); do
+    case "$1" in
+      --reopen)
+        [[ $# -ge 2 && -n ${2:-} ]] || die "--reopen needs a reason"
+        reopen_reason=$2; shift 2 ;;
+      *) sl_args+=("$1"); shift ;;
+    esac
+  done
+  set -- "${sl_args[@]+"${sl_args[@]}"}"
+  [[ $# -eq 1 ]] || die "usage: gsp specloop <pr> [--reopen \"<reason>\"]
 
   Fix -> review -> repeat on an open spec PR, until the reviewer says READY.
   Resumes automatically from its per-PR checkpoint. ENS-WORKFLOW-001 §2.3
   budgets three rounds per PR: GSP_SPECLOOP_MAX defaults to 3 (0 = unlimited,
-  for an attended run only)."
+  for an attended run only). --reopen \"<reason>\" retracts a READY
+  acknowledgement, posts the reason on the PR, and loops again."
   pr=$1; max=${GSP_SPECLOOP_MAX:-3}
   review_publication_ready "$pr" || die "review publication is incomplete; spec authoring stopped before any model call"
   [[ $max =~ ^[0-9]+$ ]] || die "GSP_SPECLOOP_MAX must be zero or a positive integer"
@@ -3427,6 +3801,26 @@ specloop)
   fi
   rm -f "$gherr"
   say "resolved branch: $br"
+
+  # FR-015/016/017. Three cases, decided before anything is spent.
+  ack_sha=$(ready_ack_sha "$pr")
+  head_now=$(head_of "$br")
+  if [[ -n $reopen_reason ]]; then
+    ready_ack_clear "$pr"
+    say "RDR decision: --reopen retracts the READY ack: $reopen_reason"
+    gh_try "reopen comment #$pr" pr comment "$pr" --repo "$REPO" \
+      --body "gsp: reopening #$pr. Reason: $reopen_reason" >/dev/null \
+      || note "could not post the reopen reason on #$pr"
+  elif [[ -n $ack_sha ]]; then
+    if ready_ack_current "$pr" "$head_now"; then
+      say "already READY: #$pr was acknowledged at ${ack_sha:0:8} and the"
+      say "branch is still there. Nothing to review. Merge it, or retract"
+      say "the acknowledgement with: gsp specloop $pr --reopen \"<reason>\""
+      exit 0
+    fi
+    say "RDR decision: head moved past the READY ack ${ack_sha:0:8};"
+    say "  resuming the loop on ${head_now:0:8} without --reopen."
+  fi
 
   # The document under review: the spec file the PR touches, not README.
   gherr=$(mktemp)
@@ -3496,7 +3890,9 @@ specloop)
     say "RDR evidence: end complete findings"
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
     if grep -qE '^[[:space:]]*`?READY' "$ff"; then
-      rm -f "$STATE"
+      # FR-014: record WHICH tree was judged ready. Deleting the
+      # checkpoint here is what made a restart re-enter at round 0.
+      ready_ack_write "$pr" READY "$(head_of "$br")"
       say ""
       say "=================================================================="
       say " Spec PR #$pr is clean. Document: $spec"
@@ -3547,14 +3943,45 @@ loop)
   # keep the old fail-fast behaviour, or GSP_ON_LIMIT=wait to hold the
   # original model rather than accept a demotion.
   export GSP_WAIT_MAX=${GSP_WAIT_MAX:-1800}
-  [[ $# -ge 1 ]] || die "usage: gsp loop <pr> [max-rounds]"
+  reopen_reason=""
+  lp_args=()
+  while (( $# )); do
+    case "$1" in
+      --reopen)
+        [[ $# -ge 2 && -n ${2:-} ]] || die "--reopen needs a reason"
+        reopen_reason=$2; shift 2 ;;
+      *) lp_args+=("$1"); shift ;;
+    esac
+  done
+  set -- "${lp_args[@]+"${lp_args[@]}"}"
+  [[ $# -ge 1 ]] || die "usage: gsp loop <pr> [max-rounds] [--reopen \"<r>\"]"
   pr=$1; max=${2:-3}
   review_publication_ready "$pr" || die "review publication is incomplete; fixing stopped before any model call"
+  # FR-015/016/017, before the first review is paid for.
+  lp_br=$(pr_branch "$pr"); lp_head=$(head_of "$lp_br")
+  lp_ack=$(ready_ack_sha "$pr")
+  if [[ -n $reopen_reason ]]; then
+    ready_ack_clear "$pr"
+    echo "gsp: --reopen retracts the READY ack: $reopen_reason"
+    gh_try "reopen comment #$pr" pr comment "$pr" --repo "$REPO" \
+      --body "gsp: reopening #$pr. Reason: $reopen_reason" >/dev/null \
+      || note "could not post the reopen reason on #$pr"
+  elif [[ -n $lp_ack ]]; then
+    if ready_ack_current "$pr" "$lp_head"; then
+      echo "gsp: already READY - #$pr was acknowledged at ${lp_ack:0:8} and"
+      echo "     the branch has not moved. Merging is still the user's call;"
+      echo "     retract with: gsp loop $pr --reopen \"<reason>\""
+      exit 0
+    fi
+    echo "gsp: head moved past the READY ack ${lp_ack:0:8} - looping again."
+  fi
   for i in $(seq 1 "$max"); do
     echo "=================== gsp loop: iteration $i/$max ==================="
     "$0" review "$pr"
     f=$(latest_findings "$pr")
     if grep -qE '^[[:space:]]*`?READY' "$f"; then
+      # FR-014: the verdict is about ONE tree; record which.
+      ready_ack_write "$pr" READY "$(head_of "$lp_br")"
       echo "gsp: reviewer returned READY. Stopping - report it ready; merging is the user's call."
       exit 0
     fi
@@ -3617,8 +4044,14 @@ rather than fighting the shell over quotes.
   gsp fix      <pr> [file]      resolve, gate, push, comment (cloud)
   gsp impl     <spec> "<what>" <branch>   first push (cloud)
   gsp specreview <pr> [focus]   reviews a DOCUMENT, not a diff (cloud)
-  gsp specloop <pr>             resume a spec PR from its checkpoint until READY
-  gsp loop     <pr> [rounds]    resume a code PR: review -> fix -> repeat (cloud)
+  gsp specloop <pr> [--reopen "<why>"]
+                                resume a spec PR from its checkpoint until
+                                READY. A PR already acknowledged READY at the
+                                current head exits 0 without spending; --reopen
+                                retracts that acknowledgement and posts why
+  gsp loop     <pr> [rounds] [--reopen "<why>"]
+                                resume a code PR: review -> fix -> repeat
+                                (cloud); same READY acknowledgement as above
   gsp specpr   <spec> <branch> "<change>"   amend an existing spec (cloud)
   gsp ready    <pr> [label]     the section 3.3 conditions (local, free)
   gsp body     <spec> "<what>" [label] [entry]   the 3.2 PR body (local, free)
@@ -3653,11 +4086,14 @@ rather than fighting the shell over quotes.
   GitHub is the review surface - findings are posted to the PR and read back:
   gsp post <pr> [file]   gsp findings <pr>   gsp checkout <pr>   gsp clean [pr]
 
-  gsp probe                 which providers are answering right now
+  gsp probe                 which providers are answering right now, and
+                            which the circuit breaker has parked
+  gsp probe clear [p m|--all]
+                            drop parked entries from providers.json
   gsp retro [hours]         token-efficiency retrospective over a window.
-                            One also runs automatically after every command
-                            that spent model calls; summaries accumulate in
-                            $GSP_CACHE/retro/*.md. GSP_RETRO=0 disables it.
+                            The automatic per-command one is OPT-IN: set
+                            GSP_RETRO=1. Summaries land in
+                            $GSP_CACHE/retro/*.md.
   gsp outbox [flush [pr]]   reviews that completed but could not be posted
   gsp incidents [recent|summary|digest|improve]
                             the action log: every model, GitHub and gate
@@ -3665,7 +4101,8 @@ rather than fighting the shell over quotes.
                             to a cloud tier for remediation proposals
   gsp fallbacks [n]         what the ladder did: rung, result, per-rung tally
   gsp wait <provider> [model] [min]   block until a spent window reopens
-  gsp usage [days]          real per-MODEL spend and delegation health
+  gsp usage [days] [--json] real per-MODEL spend, cost coverage,
+                            per-role turns and delegation health
                             (the desktop cockpit groups by provider and
                              hides the sol/terra/luna split)
   gsp gates <dir> <label>   gates via the Linux-copy workaround
@@ -3687,6 +4124,22 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            instead of accepting a demotion - use it when the
                            tier is the point (review, impl). 'fail' is the old
                            behaviour.
+     GSP_TIMEOUT_<ROLE>=<secs>     wall clock per goose run. Defaults:
+                           spec-author 1200; spec-review/verify/draft 1500;
+                           pr-review 1500; pr-fix 1800; impl 5400; else 600.
+                           OD-GSP-HARD-001-001 is still open on these numbers
+     GSP_MAX_TURNS_<ROLE>=<n>      turns per goose run. Defaults: spec-author
+                           20; spec-review/verify/draft 25; pr-review 25;
+                           pr-fix 30; impl 60; else 8
+     GSP_MAX_TOOL_REPETITIONS=<n>  identical tool calls allowed (default 3)
+     GSP_CONTEXT_LIMIT_<ROLE>=<n>  GOOSE_CONTEXT_LIMIT export. Defaults:
+                           96000 for spec-author/pr-fix/spec-write, 160000 for
+                           spec-review/spec-verify/pr-review/impl
+     GSP_RETRO=1           run the per-command retrospective (off by default)
+     GSP_RETRO_LEDGER_DAYS=<n>     window for $GSP_CACHE/retro/ledger.tsv
+                           (default 30); older rows are dropped on append
+     GSP_GATES_LOG=<file>  re-classify an existing gate log instead of
+                           re-running the gates
      GSP_WAIT_MAX=<secs>   how long a park may last. 0 = never wait (default
                            for one-shot commands); define/build/build-pr/loop/
                            specloop/feature default to 1800 (30m). It was 4h,

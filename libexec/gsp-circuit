@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""Persisted provider circuit state for gsp (ENS-GSP-HARD-001 FR-001..004).
+
+A quota refusal is a FACT about a rung that outlives the process that
+found it: the subscription is spent until a stated reset, or - when the
+upstream says nothing useful - for a cooldown that lengthens each time
+the same rung refuses again. `gsp` kept that fact in memory only, so the
+next invocation re-asked a provider that had already said "1-month quota
+exhausted, resets 10-05 16:00 UTC" (issue #16).
+
+State lives in one JSON object, keyed "<provider>/<model>":
+
+    {"dashscope/qwen3.8-max": {"until": "<ISO8601>",
+                               "source": "reset" | "cooldown",
+                               "consecutive": 2,
+                               "recorded": "<ISO8601>"}}
+
+`source` says where `until` came from, because the two decay
+differently: a parsed reset is the upstream's own promise and never
+escalates, a cooldown is a guess and does.
+
+Commands: record, check, show, clear. Every command takes --file so a
+test can drive it against a throw-away cache, and --now so the clock is
+an input rather than an ambient fact.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import tempfile
+from datetime import datetime, timedelta, timezone
+
+# 15 minutes, then an hour, then four hours, then four hours forever.
+# FR-002: the cap matters more than the curve - a rung that is merely
+# slow to recover must not be parked for a day by arithmetic.
+COOLDOWNS = (900, 3600, 14400)
+
+UTC = timezone.utc
+
+
+def _iso(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, UTC).isoformat()
+
+
+def load(path: str) -> dict:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save(path: str, data: dict) -> None:
+    """Replace the file atomically: a half-written providers.json read by
+    the next `gsp` would look like no circuit state at all."""
+    parent = os.path.dirname(path) or "."
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=parent, prefix=".providers-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+# --------------------------------------------------------------------
+# Reset-time parsing
+#
+# Upstreams state a reset in whatever shape they please. Four forms are
+# recognised, all of them seen in $GSP_CACHE/*.failed.log; anything else
+# is NOT guessed at - an unparsed reset falls through to the cooldown
+# ladder, which is the honest answer rather than an invented deadline.
+
+_ISO = re.compile(
+    r"(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?"
+    r"\s*(Z|UTC|GMT)?",
+    re.I,
+)
+_MMDD = re.compile(
+    r"(?<!\d)(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2})\s*(?:UTC|GMT|Z)",
+    re.I,
+)
+_CLOCK = re.compile(
+    r"reset[s]?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)", re.I
+)
+_RELATIVE = re.compile(
+    r"reset[s]?\s+in\s+(\d+)\s*(minute|hour|day)s?", re.I
+)
+
+
+def _future(candidate: datetime, now: datetime) -> datetime | None:
+    """A reset in the past is a stale sentence, not a deadline."""
+    if candidate <= now:
+        return None
+    if candidate - now > timedelta(days=366):
+        return None
+    return candidate
+
+
+def parse_reset(text: str, now_epoch: float) -> str | None:
+    """-> ISO8601 of the stated reset, or None when none is stated."""
+    if not text:
+        return None
+    now = datetime.fromtimestamp(now_epoch, UTC)
+
+    m = _ISO.search(text)
+    if m:
+        y, mo, d, hh, mm, ss, _z = m.groups()
+        try:
+            cand = datetime(
+                int(y), int(mo), int(d), int(hh), int(mm),
+                int(ss or 0), tzinfo=UTC,
+            )
+        except ValueError:
+            cand = None
+        if cand is not None:
+            hit = _future(cand, now)
+            if hit:
+                return hit.isoformat()
+
+    m = _MMDD.search(text)
+    if m:
+        mo, d, hh, mm = (int(g) for g in m.groups())
+        # No year is given, so the only sane reading is "the next time
+        # that date comes round"; roll forward rather than report a
+        # reset that has already happened.
+        for year in (now.year, now.year + 1):
+            try:
+                cand = datetime(year, mo, d, hh, mm, tzinfo=UTC)
+            except ValueError:
+                continue
+            hit = _future(cand, now)
+            if hit:
+                return hit.isoformat()
+
+    m = _CLOCK.search(text)
+    if m:
+        hour, minute, half = int(m.group(1)), int(m.group(2) or 0), m.group(3)
+        hour = hour % 12 + (12 if half.lower() == "pm" else 0)
+        cand = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if cand <= now:
+            cand += timedelta(days=1)
+        return cand.isoformat()
+
+    m = _RELATIVE.search(text)
+    if m:
+        n, unit = int(m.group(1)), m.group(2).lower()
+        step = {"minute": 60, "hour": 3600, "day": 86400}[unit]
+        return (now + timedelta(seconds=n * step)).isoformat()
+
+    return None
+
+
+# --------------------------------------------------------------------
+
+
+def key_of(provider: str, model: str) -> str:
+    return "%s/%s" % (provider or "", model or "")
+
+
+def cmd_record(args: argparse.Namespace) -> int:
+    data = load(args.file)
+    key = key_of(args.provider, args.model)
+    prev = data.get(key) if isinstance(data.get(key), dict) else {}
+    until = parse_reset(args.text or "", args.now)
+    if until is not None:
+        source = "reset"
+        consecutive = int(prev.get("consecutive") or 0) + 1
+    else:
+        source = "cooldown"
+        # The count never resets on a refusal, including one recorded
+        # while the previous cooldown is still running: FR-002 escalates
+        # per CONSECUTIVE failure, not per expired window.
+        consecutive = int(prev.get("consecutive") or 0) + 1
+        idx = min(consecutive, len(COOLDOWNS)) - 1
+        until = _iso(args.now + COOLDOWNS[idx])
+    data[key] = {
+        "until": until,
+        "source": source,
+        "consecutive": consecutive,
+        "recorded": _iso(args.now),
+    }
+    save(args.file, data)
+    print("%s\t%s\t%s" % (key, until, source))
+    return 0
+
+
+def _entry_until(entry: object) -> datetime | None:
+    if not isinstance(entry, dict):
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(entry.get("until")))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    """exit 0 while the rung is cooling down, 1 once it is usable."""
+    entry = load(args.file).get(key_of(args.provider, args.model))
+    until = _entry_until(entry)
+    if until is None:
+        return 1
+    now = datetime.fromtimestamp(args.now, UTC)
+    if until <= now:
+        return 1
+    print("%s\t%s\t%d" % (
+        until.isoformat(), entry.get("source", "cooldown"),
+        int((until - now).total_seconds()),
+    ))
+    return 0
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    data = load(args.file)
+    now = datetime.fromtimestamp(args.now, UTC)
+    for key in sorted(data):
+        until = _entry_until(data[key])
+        if until is None:
+            continue
+        state = "cooldown" if until > now else "expired"
+        entry = data[key]
+        print("%s\t%s\t%s\t%s" % (
+            key, state, until.isoformat(),
+            entry.get("source", "cooldown"),
+        ))
+    return 0
+
+
+def cmd_clear(args: argparse.Namespace) -> int:
+    if args.all:
+        save(args.file, {})
+        print("cleared all circuit state")
+        return 0
+    if not args.provider:
+        print("clear needs --all or --provider/--model", file=sys.stderr)
+        return 2
+    data = load(args.file)
+    key = key_of(args.provider, args.model)
+    if data.pop(key, None) is None:
+        print("no circuit entry for %s" % key, file=sys.stderr)
+        save(args.file, data)
+        return 1
+    save(args.file, data)
+    print("cleared %s" % key)
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="gsp-circuit", description=__doc__)
+    ap.add_argument("--file", required=True, help="providers.json path")
+    ap.add_argument(
+        "--now", type=float, default=None,
+        help="epoch seconds to treat as now (default: the real clock)",
+    )
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    rec = sub.add_parser("record", help="record a quota refusal")
+    rec.add_argument("--provider", required=True)
+    rec.add_argument("--model", default="")
+    rec.add_argument("--text", default="", help="the upstream error text")
+    rec.set_defaults(func=cmd_record)
+
+    chk = sub.add_parser("check", help="exit 0 while cooling down")
+    chk.add_argument("--provider", required=True)
+    chk.add_argument("--model", default="")
+    chk.set_defaults(func=cmd_check)
+
+    shw = sub.add_parser("show", help="one row per recorded rung")
+    shw.set_defaults(func=cmd_show)
+
+    clr = sub.add_parser("clear", help="drop matching entries")
+    clr.add_argument("--all", action="store_true")
+    clr.add_argument("--provider", default="")
+    clr.add_argument("--model", default="")
+    clr.set_defaults(func=cmd_clear)
+
+    args = ap.parse_args(argv)
+    if args.now is None:
+        args.now = datetime.now(UTC).timestamp()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

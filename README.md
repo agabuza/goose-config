@@ -1206,15 +1206,38 @@ spend**.
 `usage_ledger` in the sessions database has the true per-call model, so:
 
     gsp usage [days]        # default 7
+    gsp usage [days] --json # the same report as one JSON document
 
-prints calls, tokens, cost and share per model with its tier, the frontier
-tier's share of spend, and a **delegation health** block: `shell`+`Terminal`
-calls on paid models against `delegate` calls, broken down by role. That ratio
-is the number to watch — it was 220:1 before the delegation rules were scoped,
-which is the whole reason the local tier looked unused.
+prints calls, tokens, cost and share per **provider and model** with its tier,
+the frontier tier's share of spend, per-role turn percentiles, and a
+**delegation health** block: `shell`+`Terminal` calls on paid models against
+`delegate` calls, broken down by role. That ratio is the number to watch — it
+was 220:1 before the delegation rules were scoped, which is the whole reason
+the local tier looked unused.
 
-Local-tier calls carry no cost through Ollama, so a `0.00` in the cost column
-for `granite-agent` is correct, not missing data.
+Three things it deliberately will not do (ENS-GSP-TELE-001):
+
+- **Guess a tier.** Every tier comes from `libexec/models.json`, keyed
+  `"<provider>/<model>"` — a `usage_ledger` row has no provider column, so the
+  provider is joined from `sessions.provider_name`. A pair the registry does
+  not name renders `unregistered`, and a row whose provider cannot be resolved
+  at all renders `unregistered (no provider)`, tallied separately so a registry
+  gap and a `sessions` gap are never confused. Neither is ever a bare `?`.
+- **Guess a price.** A cost is known if and only if `usage_ledger.cost` is
+  non-`NULL`. The registry's `cost_per_1m_*` rates exist for lint and for
+  rate-shopping by eye; they are never multiplied against tokens to
+  manufacture a figure Goose itself declined to record. Ollama rows show
+  `unknown`, not `0.00`: a local call is unpriced, which is not the same fact
+  as a call that cost nothing.
+- **Show a share of a partial total.** Below 90% cost coverage every spend
+  percentage is withheld and the coverage figure is printed in its place. The
+  cost-coverage line itself always prints, for calls and for tokens.
+
+A rung the ladder names but the registry does not — or names with
+`served_on_plan: false` — fails `bash tests/run`. That is the gate the
+2026-09-15 `qwen3-coder-plus` incident went without: three ladder entries the
+Token Plan does not serve, discovered by a live `404 model_not_found` on every
+call rather than before merge.
 
 ## Residual risk, stated plainly
 
