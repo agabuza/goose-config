@@ -2745,8 +2745,10 @@ review)
   # FR-014: this PR's own base, not whatever $BASELINE_REF defaults to -
   # a stacked PR's base differs from the default, and naming the wrong
   # branch here sends the author rebase advice they cannot act on.
+  # `|| true`: under set -e a failed lookup would exit here instead of
+  # reaching the BASELINE_REF fallback below.
   base_branch=$(gh pr view "$pr" --repo "$REPO" --json baseRefName \
-                  -q .baseRefName 2>/dev/null)
+                  -q .baseRefName 2>/dev/null) || true
   [[ -n $base_branch ]] || base_branch=${BASELINE_REF#*/}
   note "syncing $REVIEW to pull/$pr/head and origin/$base_branch"
   if ! git -C "$REVIEW" fetch --quiet --force origin \
