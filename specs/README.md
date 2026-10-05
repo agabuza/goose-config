@@ -21,7 +21,8 @@ orchestrator's own code.
 |---|---|---|
 | ENS-GSP-HARD-001 | Proposed — blocked by FR-027 | 1.0.1 |
 | ENS-GSP-TELE-001 | Proposed — OD-GSP-TELE-001-001 accepted | 1.0.4 |
-| ENS-GSP-CALIB-001 | Proposed — OD-GSP-CALIB-001-001 open | 1.0.1 |
+| ENS-GSP-CALIB-001 | Proposed — OD-GSP-CALIB-001-001 accepted | 1.0.2 |
+| ENS-GSP-CONT-001 | Proposed — both ODs accepted | 1.0.1 |
 | ENS-GSP-AMEND-001 | Proposed | 1.0.2 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
@@ -32,12 +33,9 @@ a `libexec/models.json` model registry and a decision-grade `gsp usage`
 per-role `--max-turns` caps that track each role's own recent traffic
 instead of ENS-GSP-HARD-001's fixed floors alone, and a capped review
 round that marks itself PARTIAL instead of claiming READY.
-`ENS-GSP-AMEND-001`:
-`specs/GSP_POST_READY_AMENDMENT_ROUNDS_SPECIFICATION.md` — a light,
-STANDARD-tier AMENDMENT round for a PR whose last READY head (#52's
-`ready_ack`) is an ancestor of its new head, escalating to a full round
-on a large delta or a new file; `gsp decide <pr>` batches a PR's open
-owner decisions into one packet.
+`ENS-GSP-CONT-001`: `specs/GSP_REVIEW_LOOP_CONTINUITY_SPECIFICATION.md` — a
+per-PR case file with stable finding ids, a persistent round cap, and a
+review clone that fetches its base ref fresh every round.
 
 ## 3. House rules
 
@@ -72,14 +70,17 @@ The constitution `gsp` passes to every role working in this repository:
 |---|---|---|---|
 | ENS-GSP-HARD-001 | Proposed — FR-027 blocked | 1.0.1 | Phase 0 hardening. |
 | ENS-GSP-TELE-001 | Proposed — OD accepted | 1.0.4 | Registry, `usage`. |
-| ENS-GSP-CALIB-001 | Proposed — OD open | 1.0.1 | Calibrated turn caps. |
+| ENS-GSP-CALIB-001 | Proposed — OD accepted | 1.0.2 | Calibrated turn caps. |
+| ENS-GSP-CONT-001 | Proposed — ODs accepted | 1.0.1 | Case file, cap. |
 | ENS-GSP-AMEND-001 | Proposed | 1.0.2 | Post-READY amendment rounds. |
 
 | Decision | Status | Scope | Notes |
 |---|---|---|---|
 | OD-GSP-HARD-001-001 | Proposed | ENS-GSP-HARD-001 FR-005 | Timeout defaults. |
 | OD-GSP-TELE-001-001 | Accepted | ENS-GSP-TELE-001 FR-014 | Cost-known def. |
-| OD-GSP-CALIB-001-001 | Proposed | ENS-GSP-CALIB-001 §6 | Capped-rate target. |
+| OD-GSP-CALIB-001-001 | Accepted | ENS-GSP-CALIB-001 §6 | Capped-rate target. |
+| OD-GSP-CONT-001-001 | Accepted | ENS-GSP-CONT-001 FR-012 | New-scope + cap. |
+| OD-GSP-CONT-001-002 | Accepted | ENS-GSP-CONT-001 FR-004 | Agent wontfix. |
 
 - **OD-GSP-HARD-001-001** — title: Confirm FR-005 timeout defaults;
   status: proposed; decided_by: owner; date: 2026-09-30; scope:
@@ -96,11 +97,26 @@ The constitution `gsp` passes to every role working in this repository:
   instead of `usage_ledger.cost`. No longer blocks MERGE of the
   implementing PR (ENS-GSP-TELE-001 §7 item 9).
 - **OD-GSP-CALIB-001-001** — title: Confirm the success-metric target
-  capped-rate; status: proposed; decided_by: owner; date: 2026-10-05;
-  scope: ENS-GSP-CALIB-001 §6; supersedes: none; proposal: <=10%
-  combined Spec Reviewer + PR Reviewer capped-rate over a comparable
-  7-day window after install, down from the 32.4% baseline measured
-  2026-09-28..10-05; revisit_when: the owner confirms, raises, or
-  lowers this target. Blocks MERGE of the implementing PR only
-  (ENS-GSP-CALIB-001 §7 item 9), never its drafting, per the owner's
-  2026-10-05 standing instruction.
+  capped-rate; status: accepted; decided_by: owner; date: 2026-10-05;
+  scope: ENS-GSP-CALIB-001 §6; supersedes: none; ruling: the target is
+  <=10% combined Spec Reviewer + PR Reviewer capped-rate over a
+  comparable 7-day window after install, down from the 32.4% baseline
+  measured 2026-09-28..10-05; revisit_when: the first post-install
+  measurement misses the target. No longer blocks MERGE of the
+  implementing PR (ENS-GSP-CALIB-001 §7 item 9).
+- **OD-GSP-CONT-001-001** — title: Does a new-scope finding count toward
+  the round cap, or earn a grace round?; status: accepted; decided_by:
+  owner; date: 2026-10-05; scope: ENS-GSP-CONT-001 FR-012; supersedes:
+  none; ruling: a `new_scope: true` finding counts toward FR-010's
+  round-cap total like any other open item (the interim default);
+  revisit_when: the cap repeatedly stops PRs on late new-scope findings.
+  No longer blocks MERGE of the implementing PR (ENS-GSP-CONT-001 §7
+  item 10).
+- **OD-GSP-CONT-001-002** — title: Can a reviewer-agent's acceptance alone
+  close a disputed BLOCKER/MAJOR as `wontfix`?; status: accepted;
+  decided_by: owner; date: 2026-10-05; scope: ENS-GSP-CONT-001 FR-004;
+  supersedes: none; ruling: yes — the reviewer-agent's acceptance of a
+  fixer's refusal is sufficient, alone, to set a BLOCKER/MAJOR finding to
+  the terminal `wontfix` (the interim default, today's practice);
+  revisit_when: issue #26's owner-state flow exists. No longer blocks
+  MERGE of the implementing PR (ENS-GSP-CONT-001 §7 item 10).

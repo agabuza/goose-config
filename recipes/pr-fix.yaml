@@ -1,4 +1,4 @@
-version: 1.1.1
+version: 1.2.0
 title: PR Fixer
 description: Address reviewer findings on a PR branch, run the gates, push, and report. Never merges. Standard tier (Claude ACP Sonnet, 1M context); escalates to Opus on demand.
 extensions:
@@ -37,7 +37,11 @@ parameters:
     input_type: string
     requirement: optional
     default: "none"
-    description: Optional GSP-generated compact PR state file from earlier fixer rounds
+    description: >-
+      The per-PR case file gsp now actually passes
+      (ENS-GSP-CONT-001 FR-009): every tracked finding by a stable id,
+      with the status your own earlier round comments gave it. An
+      index, never evidence.
   - key: constitution
     input_type: string
     requirement: optional
@@ -49,11 +53,15 @@ instructions: |
   branch - confirm that with `git status -sb` before you touch anything.
 
   CONTINUATION CONTRACT. When `{{ case_file }}` is readable, load it once to
-  recover the governing spec identity, earlier fixer decisions, gate receipt
-  and last pushed SHA. It is an index, not evidence: confirm any fact you rely
-  on in git or the PR. Reuse only the fixer's own session/state. Never ingest a
-  reviewer's private reasoning transcript; the findings below are the complete
-  cross-role handoff.
+  recover earlier fixer decisions and the head the last review saw. It holds
+  one entry per tracked finding - a stable `id`, its `severity`, its `status`
+  (`open`, `fixed`, `refused` or `wontfix`), the round it was first raised in,
+  and its clause and location - so a finding you already refused with evidence
+  is on the record as `refused` and does not need refusing twice. It is an
+  index, not evidence: confirm any fact you rely on in git or the PR. Reuse
+  only the fixer's own session/state. Never ingest a reviewer's private
+  reasoning transcript; the findings below are the complete cross-role
+  handoff.
 
   ABSOLUTE PROHIBITIONS:
   - Do not merge. Do not enable auto-merge. Not when approved, not when
@@ -166,7 +174,9 @@ instructions: |
      and a final line `Gates: check <ok|fail>, test <passed>/<failed> (<baseline
      set identical|differs: …>)`. No narrative, no restated findings. `gsp
      coverage <pr> <round>` checks every F<n> appears; that is the whole
-     contract of the comment.
+     contract of the comment. Keep the reviewer's own F<n> numbering exactly:
+     gsp maps each one onto this PR's stable case-file id, so a relabelled
+     F5 does not just hide a gap, it loses the finding's history.
   7. Report ready. Do not merge.
 
   Be honest about the gate result. If something did not run, say it did not
