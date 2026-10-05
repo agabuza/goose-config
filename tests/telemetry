@@ -77,7 +77,7 @@ python3 "$MODELS" --registry "$REG" lint >/dev/null \
 ok
 python3 - "$REG" <<'PY' || fail "FR-001 field set / types"
 import json, sys
-FIELDS = {"tier", "cost_known", "cost_per_1m_input", "cost_per_1m_output",
+FIELDS = {"tier", "rate_known", "cost_per_1m_input", "cost_per_1m_output",
           "cost_per_1m_cache_read", "served_on_plan", "cost_source"}
 TIERS = {"FRONTIER", "HEAVY", "STANDARD", "ECONOMY", "LOCAL"}
 reg = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -86,16 +86,16 @@ for key, e in reg.items():
     assert "/" in key, key
     assert set(e) == FIELDS, (key, sorted(e))
     assert e["tier"] in TIERS, (key, e["tier"])
-    assert isinstance(e["cost_known"], bool), key
+    assert isinstance(e["rate_known"], bool), key
     assert isinstance(e["served_on_plan"], bool), key
     for f in ("cost_per_1m_input", "cost_per_1m_output",
               "cost_per_1m_cache_read"):
         v = e[f]
         assert v is None or (isinstance(v, (int, float))
                              and not isinstance(v, bool)), (key, f)
-        assert (v is None) == (not e["cost_known"]), (key, f)
+        assert (v is None) == (not e["rate_known"]), (key, f)
     src = e["cost_source"]
-    assert (src is None) == (not e["cost_known"]), key
+    assert (src is None) == (not e["rate_known"]), key
     assert src is None or (isinstance(src, str) and src.strip()), key
 PY
 ok
@@ -114,25 +114,25 @@ for m in served["models"]:
     assert entry["served_on_plan"] is True, "not served_on_plan: true: " + key
 PY
 ok
-# cost_known: true with a null cost field is rejected
+# rate_known: true with a null cost field is rejected
 cat > "$T/reg-bad-true.json" <<'EOF'
-{"p/m": {"tier": "STANDARD", "cost_known": true, "cost_per_1m_input": null,
+{"p/m": {"tier": "STANDARD", "rate_known": true, "cost_per_1m_input": null,
   "cost_per_1m_output": 1, "cost_per_1m_cache_read": 1,
   "served_on_plan": true, "cost_source": "vendor page 2026-10-01"}}
 EOF
 python3 "$MODELS" --registry "$T/reg-bad-true.json" lint >/dev/null 2>"$T/e1" \
-  && fail "FR-001 accepted cost_known: true with a null cost"
-grep -q 'cost_known is true but cost_per_1m_input is null' "$T/e1" \
+  && fail "FR-001 accepted rate_known: true with a null cost"
+grep -q 'rate_known is true but cost_per_1m_input is null' "$T/e1" \
   || { cat "$T/e1" >&2; fail "FR-001 did not name the null cost field"; }; ok
-# cost_known: false with a non-null cost field is rejected
+# rate_known: false with a non-null cost field is rejected
 cat > "$T/reg-bad-false.json" <<'EOF'
-{"p/m": {"tier": "STANDARD", "cost_known": false, "cost_per_1m_input": 3,
+{"p/m": {"tier": "STANDARD", "rate_known": false, "cost_per_1m_input": 3,
   "cost_per_1m_output": null, "cost_per_1m_cache_read": null,
   "served_on_plan": true, "cost_source": null}}
 EOF
 python3 "$MODELS" --registry "$T/reg-bad-false.json" lint >/dev/null 2>"$T/e2" \
-  && fail "FR-001 accepted cost_known: false with a cost"
-grep -q 'cost_known is false but cost_per_1m_input' "$T/e2" \
+  && fail "FR-001 accepted rate_known: false with a cost"
+grep -q 'rate_known is false but cost_per_1m_input' "$T/e2" \
   || { cat "$T/e2" >&2; fail "FR-001 did not name the stray cost field"; }; ok
 
 # ---- FR-002: classification is registry-driven, not substring-driven --
@@ -150,11 +150,11 @@ grep -q 'def tier(' "$repo/bin/gsp" \
 # paid qwen3.8-max is FRONTIER and the local qwen2.5-coder:14b is LOCAL.
 cat > "$T/reg-fr002.json" <<'EOF'
 {
-  "dashscope/qwen3.8-max": {"tier": "FRONTIER", "cost_known": false,
+  "dashscope/qwen3.8-max": {"tier": "FRONTIER", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
     "cost_source": null},
-  "ollama/qwen2.5-coder:14b": {"tier": "LOCAL", "cost_known": false,
+  "ollama/qwen2.5-coder:14b": {"tier": "LOCAL", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
     "cost_source": null}
@@ -184,11 +184,11 @@ ok
 # and cannot be the lookup key.
 cat > "$T/reg-shared.json" <<'EOF'
 {
-  "provider-a/shared-model": {"tier": "FRONTIER", "cost_known": false,
+  "provider-a/shared-model": {"tier": "FRONTIER", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
     "cost_source": null},
-  "provider-b/shared-model": {"tier": "ECONOMY", "cost_known": false,
+  "provider-b/shared-model": {"tier": "ECONOMY", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
     "cost_source": null}
@@ -297,7 +297,7 @@ ok
 
 # ---- FR-005: three outcomes, none of them a crash or a bare "?" ------
 cat > "$T/reg-fr005.json" <<'EOF'
-{"known-provider/known-model": {"tier": "HEAVY", "cost_known": true,
+{"known-provider/known-model": {"tier": "HEAVY", "rate_known": true,
   "cost_per_1m_input": 1, "cost_per_1m_output": 2,
   "cost_per_1m_cache_read": 0, "served_on_plan": true,
   "cost_source": "vendor pricing page, 2026-10-01"}}
@@ -381,11 +381,11 @@ env GOOSE_SESSIONS_DB="$T/fr005.db" GSP_MODELS_REGISTRY="$T/reg-fr005.json" \
 # ---- FR-007: columns that cannot merge, whatever the magnitude -------
 cat > "$T/reg-wide.json" <<'EOF'
 {
-  "known-provider/wide-model": {"tier": "FRONTIER", "cost_known": false,
+  "known-provider/wide-model": {"tier": "FRONTIER", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
     "cost_source": null},
-  "known-provider/small-model": {"tier": "ECONOMY", "cost_known": false,
+  "known-provider/small-model": {"tier": "ECONOMY", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
     "cost_source": null}
@@ -611,14 +611,14 @@ usage_run "$T/cache.db" "$T/reg-fr005.json" | grep -q '90%' \
 cat > "$T/reg-acp.json" <<'EOF'
 {
   "claude-acp/claude-sonnet-5[1m]": {"tier": "STANDARD",
-    "cost_known": true, "cost_per_1m_input": 0, "cost_per_1m_output": 0,
+    "rate_known": true, "cost_per_1m_input": 0, "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0, "served_on_plan": true,
     "cost_source": "subscription"},
   "claude-acp/claude-opus-5[1m]": {"tier": "FRONTIER",
-    "cost_known": true, "cost_per_1m_input": 0, "cost_per_1m_output": 0,
+    "rate_known": true, "cost_per_1m_input": 0, "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0, "served_on_plan": true,
     "cost_source": "subscription"},
-  "chatgpt_codex/gpt-5.6-terra": {"tier": "STANDARD", "cost_known": true,
+  "chatgpt_codex/gpt-5.6-terra": {"tier": "STANDARD", "rate_known": true,
     "cost_per_1m_input": 0, "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0, "served_on_plan": true,
     "cost_source": "subscription"}
@@ -677,7 +677,7 @@ PY
 ok
 
 # ---- FR-014: a recorded cost, never a computed one -------------------
-# A fully-priced, cost_known: true registry entry does not make an
+# A fully-priced, rate_known: true registry entry does not make an
 # unpriced ledger row known.
 cat > "$T/spec-fr014.json" <<'EOF'
 {"sessions": [{"id": "k", "provider_name": "known-provider"}],

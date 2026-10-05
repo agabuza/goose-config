@@ -180,13 +180,12 @@ def collect(conn, days: int, registry: dict) -> dict:
     for (model, inp, out, total, cache_read, cost, is_comp, sid,
          joined_id, provider, recipe_json) in conn.execute(LEDGER_SQL,
                                                            (cut,)):
-        resolved = provider if joined_id is not None else None
-        cls = M.classify(registry, resolved or "", model or "")
-        provider_cell = (resolved or "").strip()
-        key = (provider_cell, model or "")
+        resolved = (provider or "").strip() if joined_id is not None else ""
+        cls = M.classify(registry, resolved, model or "")
+        key = (resolved, model or "")
         g = groups.get(key)
         if g is None:
-            g = groups[key] = Group(provider_cell, model or "",
+            g = groups[key] = Group(resolved, model or "",
                                     cls["tier"], cls["status"])
         eff, from_total = effective_tokens(inp, out, total)
         g.calls += 1
@@ -213,9 +212,9 @@ def collect(conn, days: int, registry: dict) -> dict:
     cost_all = sum(g.cost for g in rows)
     known_calls = sum(g.cost_known_calls for g in rows)
     # FR-008's tokens side is counted per LEDGER ROW, not prorated over a
-    # group: a model can be priced on some calls and not others (live
-    # ledger, `claude-acp/claude-sonnet-5`), and a share of tokens is only
-    # honest if each row's tokens land on the side its own `cost` puts it.
+    # group: per-row attribution is honest whether or not a group is
+    # partially priced, since each row's tokens land on the side its own
+    # `cost` puts it.
     known_tokens = sum(g.tokens_known for g in rows)
     # FR-009: compare the unrounded ratio, not the value already rounded
     # for display — 89.95..89.99% rounds to "90.0%" at one decimal but is

@@ -17,20 +17,25 @@ providers at two different tiers, so `model` alone cannot be the key.
 Each entry carries exactly seven fields:
 
     tier                    one of FRONTIER HEAVY STANDARD ECONOMY LOCAL
-    cost_known              bool
-    cost_per_1m_input       number, or null iff cost_known is false
-    cost_per_1m_output      number, or null iff cost_known is false
-    cost_per_1m_cache_read  number, or null iff cost_known is false
+    rate_known              bool
+    cost_per_1m_input       number, or null iff rate_known is false
+    cost_per_1m_output      number, or null iff rate_known is false
+    cost_per_1m_cache_read  number, or null iff rate_known is false
     served_on_plan          bool
     cost_source             non-empty citation string, or null iff
-                            cost_known is false. The fixed string
+                            rate_known is false. The fixed string
                             "subscription" marks a flat-rate plan model,
                             whose MARGINAL cost per 1M tokens is 0.
 
-`cost_known: false` with null costs is the honest entry for a
+`rate_known: false` with null costs is the honest entry for a
 pay-per-token model nobody has cited a dated price for yet; FR-014 keeps
 these rates out of `gsp usage`'s arithmetic entirely, so an absent price
 costs a reader nothing but a `cost unknown` cell.
+
+`rate_known` is NOT `gsp usage`'s "known cost" (OD-GSP-TELE-001-001):
+this field says a citable marginal rate exists in this file, for lint
+and a human's own rate-shopping; `gsp usage` only calls a cost known
+when `usage_ledger.cost` is non-NULL, never by consulting this field.
 
 Two commands:
 
@@ -48,7 +53,7 @@ import sys
 TIERS = ("FRONTIER", "HEAVY", "STANDARD", "ECONOMY", "LOCAL")
 COST_FIELDS = ("cost_per_1m_input", "cost_per_1m_output",
                "cost_per_1m_cache_read")
-FIELDS = ("tier", "cost_known") + COST_FIELDS + ("served_on_plan",
+FIELDS = ("tier", "rate_known") + COST_FIELDS + ("served_on_plan",
                                                  "cost_source")
 
 # tier labels for a ledger row the registry cannot classify (FR-005).
@@ -95,9 +100,9 @@ def validate(data: object) -> dict:
         if entry["tier"] not in TIERS:
             problems.append("%s tier %r is not one of %s"
                             % (where, entry["tier"], " ".join(TIERS)))
-        known = entry["cost_known"]
+        known = entry["rate_known"]
         if not isinstance(known, bool):
-            problems.append("%s cost_known is not a boolean" % where)
+            problems.append("%s rate_known is not a boolean" % where)
             known = None
         if not isinstance(entry["served_on_plan"], bool):
             problems.append("%s served_on_plan is not a boolean" % where)
@@ -109,19 +114,19 @@ def validate(data: object) -> dict:
                                 % (where, field))
                 continue
             if known is True and v is None:
-                problems.append("%s cost_known is true but %s is null"
+                problems.append("%s rate_known is true but %s is null"
                                 % (where, field))
             elif known is False and v is not None:
-                problems.append("%s cost_known is false but %s is %r"
+                problems.append("%s rate_known is false but %s is %r"
                                 % (where, field, v))
         if src is not None and not isinstance(src, str):
             problems.append("%s cost_source is neither a string nor null"
                             % where)
         elif known is True and (src is None or not src.strip()):
-            problems.append("%s cost_known is true but cost_source is "
+            problems.append("%s rate_known is true but cost_source is "
                             "missing" % where)
         elif known is False and src is not None:
-            problems.append("%s cost_known is false but cost_source is %r"
+            problems.append("%s rate_known is false but cost_source is %r"
                             % (where, src))
     if problems:
         raise RegistryError("\n".join(problems))
