@@ -492,10 +492,15 @@ got=$(python3 "$CAL" --last-session-turns --db "$C/fr008.db" \
         --working-dir "$C/rd" --since "$now") \
   || fail "FR-008 lookup exited non-zero"
 [[ $got == 9 ]] || fail "FR-008 turn count was '$got', want 9"; ok
-# the same lookup, before the newer session existed, sees the older one
+# the same lookup, widened to a window that also includes the older
+# session: FR-008/round-3 F1 selects by EARLIEST session regardless of
+# turn count, so a wider --since now attributes the round to "old" (2
+# turns), not "new" (9) - the window is what scopes this to one round in
+# production (the per-PR flock sets `--since` to the round's own start),
+# not a turn-count or recency comparison between the two rows.
 got=$(python3 "$CAL" --last-session-turns --db "$C/fr008.db" \
         --working-dir "$C/rd" --since $((now - 86400)))
-[[ $got == 9 ]] || fail "FR-008 newest-row ordering: '$got'"; ok
+[[ $got == 2 ]] || fail "FR-008 earliest-session ordering: '$got'"; ok
 # no session at that directory at all: unknown, not an exception
 got=$(python3 "$CAL" --last-session-turns --db "$C/fr008.db" \
         --working-dir "$C/nowhere" --since "$now") \
@@ -552,6 +557,28 @@ got=$(python3 "$CAL" --last-session --db "$C/fr008-tie.db" \
   || fail "FR-008 tied-turns lookup exited non-zero"
 [[ $got == $'20261005_9\t4' ]] \
   || fail "F2 a turn-count tie resolved to the wrong session: '$got'"
+ok
+# F1 (round 3 owner): a reviewer round BELOW the delegate's 4-turn
+# ceiling is not a tie - it is the exact case round 2's fix (turn count
+# first, `min(u.id)` only as a tie-break) still lost: a 3-turn reviewer
+# ranks behind its 4-turn delegate on turn count alone, so the delegate
+# would win outright before the tie-break is ever reached. Selection
+# must be independent of turn count, so this must still pick the
+# 3-turn reviewer.
+cat > "$C/spec-fr008-under.json" <<EOF
+{"sessions": [
+  {"id": "reviewer-u", "working_dir": "$C/rd4", "title": "PR Reviewer",
+   "turns": 3, "age": 300},
+  {"id": "subagent-u", "working_dir": "$C/rd4", "title": "PR Reviewer",
+   "turns": 4, "age": 286}
+]}
+EOF
+mkdb "$C/fr008-under.db" "$C/spec-fr008-under.json"
+got=$(python3 "$CAL" --last-session --db "$C/fr008-under.db" \
+        --working-dir "$C/rd4" --since $((now - 3600))) \
+  || fail "FR-008 under-cap delegate-round lookup exited non-zero"
+[[ $got == $'reviewer-u\t3' ]] \
+  || fail "F1 (round 3) a 3-turn reviewer lost to its 4-turn delegate: '$got'"
 ok
 # an unreadable database leaves the caller NOT capped, not halted
 cat > "$C/s-fr008.sh" <<EOF

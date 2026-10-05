@@ -117,30 +117,34 @@ RANGE_SQL = """
 # `working_dir`: the subagent's session (`GOOSE_SUBAGENT_MAX_TURNS=4` at
 # `bin/gsp:2730`). The flock makes the match exclusive to this round, not
 # to this round's OWN session - so recency alone picks the subagent's
-# row over the reviewer's. A reviewer round above 4 turns outruns a
-# 4-turn-capped delegate, so ordering by turn count first picks the
-# reviewer's row regardless of which of the round's sessions happened
-# to write last. Below that bound - a reviewer round that itself ran
-# ≤4 turns - the count ties, and the second ordering key breaks it by
-# `min(u.id)`: `usage_ledger.id` is one global autoincrement column, so
-# the session whose FIRST turn was logged earlier - the reviewer, which
-# opens and logs before it ever delegates - has the smaller minimum
-# regardless of which session's LAST row landed later. `s.id` cannot do
-# this job: it is `20261005_9`-shaped, text-sorted, and a delegate born
-# on the same day after turn 9 (`20261005_10`) would sort BEFORE the
-# reviewer it followed. `created_at` is kept only to anchor `--since`
-# (the attribution floor); it stays out of the ordering so a tie never
-# falls back to recency, which would hand it to the delegate. It is
-# stored as a UTC 'YYYY-MM-DD HH:MM:SS' string, which is what
-# `strftime('%s', ...)` reads; it tracks the first ledger row of the
-# same session to within ten seconds on this host.
+# row over the reviewer's, and turn count is no better a selector: a
+# reviewer round at or under the delegate's 4-turn ceiling (round-3 F1)
+# loses to its own delegate on turn count exactly the way it would on
+# recency, and a reviewer need not run long to be entitled to its cap
+# history record.
+#
+# The reviewer is always the PARENT of its delegate: it runs, decides to
+# delegate, and only THEN spawns the subagent session - so the
+# reviewer's session logs its first turn before the delegate's session
+# is even created. `usage_ledger.id` is one global autoincrement column
+# across every session, so `min(u.id)` per session is smallest for
+# whichever session logged first - the reviewer - regardless of how many
+# turns either session goes on to take. Ordering by `min(u.id)` alone,
+# with no turn-count key ahead of it, is what makes the selection
+# independent of turn count. `s.id` cannot do this job: it is
+# `20261005_9`-shaped, text-sorted, and a delegate born on the same day
+# after turn 9 (`20261005_10`) would sort BEFORE the reviewer it
+# followed. `created_at` is kept only to anchor `--since` (the
+# attribution floor); it stays out of the ordering because two sessions
+# opened within the same wall-clock second would tie on it with no
+# second key, while `usage_ledger.id` never ties between sessions.
 LAST_SESSION_SQL = """
   select s.id, count(u.id)
   from sessions s left join usage_ledger u on u.session_id = s.id
   where s.working_dir = ?
     and cast(strftime('%s', s.created_at) as integer) >= ?
   group by s.id
-  order by count(u.id) desc, min(u.id) asc
+  order by min(u.id) asc
   limit 1
 """
 
@@ -187,9 +191,10 @@ def sessions_between(conn, start, end) -> dict:
 
 def last_session(conn, working_dir: str, since) -> tuple:
     """FR-008: (session_id, turns) for the round's own session at
-    `working_dir` created at or after `since` - the session with the
-    most turns, ties broken toward the earlier-logged session - else
-    None."""
+    `working_dir` created at or after `since` - the EARLIEST session by
+    first logged turn (the reviewer, which always opens and logs before
+    it ever delegates), independent of how many turns either session
+    goes on to take - else None."""
     row = conn.execute(LAST_SESSION_SQL,
                        (working_dir, int(since))).fetchone()
     if row is None:
