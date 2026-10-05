@@ -27,7 +27,7 @@ orchestrator's own code.
 | ENS-GSP-HYG-001 | Proposed — merge blocked by four OD rows | 1.0.3 |
 | ENS-GSP-PROV-001 | Proposed — merge blocked by one OD row | 1.0.3 |
 | ENS-GSP-INSTALL-001 | Proposed — OD proposed | 1.0.3 |
-| ENS-GSP-AMEND-001 | Proposed | 1.0.3 |
+| ENS-GSP-AMEND-001 | Proposed | 1.0.4 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
 `ENS-GSP-TELE-001`: `specs/GSP_TELEMETRY_MODEL_REGISTRY_SPECIFICATION.md` —
@@ -94,7 +94,7 @@ The constitution `gsp` passes to every role working in this repository:
 | ENS-GSP-HYG-001 | Proposed — 4 ODs block merge | 1.0.3 | Dead forks, lint. |
 | ENS-GSP-PROV-001 | Proposed — 1 OD blocks merge | 1.0.3 | Receipts, janitor. |
 | ENS-GSP-INSTALL-001 | Proposed — OD proposed | 1.0.3 | Install drift (#65). |
-| ENS-GSP-AMEND-001 | Proposed | 1.0.3 | Post-READY amendment rounds. |
+| ENS-GSP-AMEND-001 | Proposed | 1.0.4 | Post-READY amendment rounds. |
 
 | Decision | Status | Scope | Notes |
 |---|---|---|---|

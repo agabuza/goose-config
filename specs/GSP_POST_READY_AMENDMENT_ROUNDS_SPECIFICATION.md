@@ -7,7 +7,7 @@ MAY begin once this specification reaches Ready, per the owner's standing
 backlog. This unit opens no owner decision (§0.6) — the single thing that
 still blocks MERGE of the implementing PR is the universal one, specs/
 README.md house rule 5 (nothing merges without the owner).
-**Version:** 1.0.3
+**Version:** 1.0.4
 
 ## 0. Scope notes and open questions
 
@@ -462,8 +462,8 @@ for this FR). Their `title:` values are respectively `PR Reviewer
 those of their full counterparts, so ENS-GSP-CALIB-001's title-keyed
 calibration and `gsp usage` report each as an independent cohort. Each
 accepts the same `pr`/`repo`/`round`/`reading`/`focus`/
-`previous_reviewed_sha`/`case_file`/`constitution`/`decisions`
-parameters its full counterpart does (so `review)`'s existing
+`previous_reviewed_sha`/`case_file`/`constitution`/`decisions`/
+`prior_findings` parameters its full counterpart does (so `review)`'s existing
 argument-building code at `bin/gsp:2883-2890` needs no branch on which
 recipe is running), but its `reading` default and its instructions are
 narrowed: it reads ONLY the diff `previous_reviewed_sha..HEAD` (never
@@ -665,7 +665,7 @@ for line in sys.stdin:
     # READY" into this same body, and an unanchored search over the whole
     # text matches the substring "READY" inside "not READY".
     tail = body.split("### Verdict", 1)[-1].strip()
-    verdict = re.search(r"^(READY|ISSUES: ?[0-9]+|PARTIAL)", tail)
+    verdict = re.search(r"^`?(READY|ISSUES: ?[0-9]+|PARTIAL)`?", tail)
     if verdict:
         rounds.setdefault(pr, []).append((ts, verdict.group(1)))
 post_ready = total = 0
@@ -737,3 +737,4 @@ This specification is satisfied when:
 | 1.0.1 | 2026-10-05 | Correct §4.2–4.4 amendment defects. |
 | 1.0.2 | 2026-10-05 | Correct §2–§6 amendment review gaps. |
 | 1.0.3 | 2026-10-06 | r4-owner fixes; re-verify all `bin/gsp` cites. |
+| 1.0.4 | 2026-10-06 | r5-owner: fix §6 verdict regex, FR-009 params. |
