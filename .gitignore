@@ -6,3 +6,7 @@ apps/
 *.tmp
 *~
 .env
+
+# Python bytecode is rebuilt by every helper run; never track it.
+__pycache__/
+*.pyc
