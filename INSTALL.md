@@ -23,6 +23,11 @@ names its commands step by step:
 install -Dm755 bin/gsp            ~/.local/bin/gsp
 install -Dm755 libexec/gsp-review-io ~/.local/libexec/gsp-review-io
 install -Dm755 libexec/gsp-spec-index ~/.local/libexec/gsp-spec-index   # needs python3 >= 3.9
+install -Dm755 libexec/gsp-circuit ~/.local/libexec/gsp-circuit
+install -Dm755 libexec/gsp-recipe-sync ~/.local/libexec/gsp-recipe-sync
+install -Dm755 libexec/gsp-usage  ~/.local/libexec/gsp-usage
+install -Dm755 libexec/gsp-models ~/.local/libexec/gsp-models
+install -Dm644 libexec/models.json ~/.local/libexec/models.json
 ```
 
 `gsp-spec-index` is the deterministic spec index (2026-09-23): `gsp index`,

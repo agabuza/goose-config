@@ -282,7 +282,9 @@ def match_round(candidates: list[dict], tracked: list[dict],
     return out
 
 
-def ingest_findings(state: dict, rnd: int, items: list[dict]) -> dict[int, str]:
+def ingest_findings(state: dict, rnd: int, items: list[dict],
+                    prior_status: dict[str, str],
+                    prior_last_seen: dict[str, int]) -> dict[int, str]:
     """Match/mint round `rnd`'s gradable findings. Returns F<n> -> id."""
     cands = []
     for it in items:
@@ -320,6 +322,18 @@ def ingest_findings(state: dict, rnd: int, items: list[dict]) -> dict[int, str]:
             # FR-004: an explicit re-raise reopens. Silence never does.
             if f["status"] in ("fixed", "refused"):
                 f["status"] = "open"
+                state["_reraised"].add(tid)
+            elif (prior_status.get(tid) in ("fixed", "refused")
+                  and rnd > prior_last_seen.get(tid, 0)):
+                # A `gh` failure this replay costs the whole build its
+                # disposition step (see `build`'s comment), so `tid`
+                # never got promoted out of its mint-time `open` to
+                # `fixed`/`refused` above and the check just missed it -
+                # but the case file already on disk, from a run where
+                # `gh` worked, recorded it as settled as of an earlier
+                # round than this one. Seeing it again now is still a
+                # re-raise; only the first branch's signal was lost.
+                state["_reraised"].add(tid)
             fid = tid
         numbers[cand["n"]] = fid
     return numbers
@@ -414,18 +428,23 @@ def build(cache: str, pr: int, repo: str, sha: str) -> dict:
     # `!= "wontfix"` filter (below) before a later round in THIS SAME
     # replay gets a chance to re-match it, minting a phantom second id
     # for one finding (F1, round 2). `reopened` is every id an explicit
-    # `reopened` line named this replay - the one way `open` is itself a
-    # signal rather than silence - so overlaying the old status back
-    # onto it would discard that signal.
-    prior_status = {f["id"]: f["status"]
-                     for f in (load(cache, pr) or {}).get("findings") or []}
-    state = {"pr": pr, "findings": {}, "decisions": {}}
+    # `reopened` line named this replay, and `_reraised` is every id
+    # `ingest_findings` itself moved out of `fixed`/`refused` back to
+    # `open` because a later round's `## Findings` raised it again -
+    # together the two ways `open` is itself a signal rather than
+    # silence, so overlaying the old status back onto either would
+    # discard that signal.
+    prior_findings = (load(cache, pr) or {}).get("findings") or []
+    prior_status = {f["id"]: f["status"] for f in prior_findings}
+    prior_last_seen = {f["id"]: f["last_seen"] for f in prior_findings}
+    state = {"pr": pr, "findings": {}, "decisions": {}, "_reraised": set()}
     reopened: set[str] = set()
     for rnd, path in rounds:
         items = parse_round(path)
         owners = [i for i in items if i["severity"] == "OWNER"]
         gradable = [i for i in items if i["severity"] != "OWNER"]
-        numbers = ingest_findings(state, rnd, gradable)
+        numbers = ingest_findings(state, rnd, gradable,
+                                  prior_status, prior_last_seen)
         numbers.update(ingest_decisions(state, rnd, owners))
         prior = parse_prior(path)
         reopened.update(ident for ident, word in prior.items()
@@ -434,6 +453,7 @@ def build(cache: str, pr: int, repo: str, sha: str) -> dict:
         apply_dispositions(state, numbers, disp.get(rnd, {}))
     for fid, f in state["findings"].items():
         if (f["status"] == "open" and fid not in reopened
+                and fid not in state["_reraised"]
                 and fid in prior_status):
             f["status"] = prior_status[fid]
     # FR-007: the case file is a second READER of the reviewed head, never
