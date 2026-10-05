@@ -2573,7 +2573,9 @@ review)
   # dependency tree only when it was installed for the exact same lockfile;
   # otherwise bootstrap this clone explicitly. A missing vitest must never turn
   # an executable gate into an unexplained "not verified" entry.
-  if ! (cd "$REVIEW" && pnpm exec vitest --version >/dev/null 2>&1); then
+  # A repository with no package.json (goose-config itself) has no node gate.
+  if [[ -r $REVIEW/package.json ]] \
+     && ! (cd "$REVIEW" && pnpm exec vitest --version >/dev/null 2>&1); then
     dep_source=""
     source_wt=$(worktree_for_pr "$pr" 2>/dev/null) || true
     for candidate in "$source_wt" "$MAIN"; do
