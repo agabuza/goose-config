@@ -460,6 +460,22 @@ grep -qE '^Spec Reviewer .* 5/13!$' "$C/usage-partial.txt" \
 grep -q 'not a rate (FR-006)' "$C/usage-partial.txt" \
   || fail "FR-006 no incomplete-coverage note"; ok
 
+# F3 (round 1 review): a malformed cap-history line must not take the
+# whole `gsp usage` report down - it is a coverage hole (FR-006's "!"),
+# not a reason to crash where gsp-calibration.load_history would raise.
+mkdir -p "$C/c-fr006c"
+{ grep -v '"session_id": "sr0"' "$C/c-fr006/cap-invocations.jsonl"
+  printf 'this is not json\n'; } > "$C/c-fr006c/cap-invocations.jsonl"
+rc=0
+usage_cal "$C/c-fr006c" 7 > "$C/usage-malformed.txt" || rc=$?
+[[ $rc -eq 0 ]] \
+  || { cat "$C/usage.err" >&2
+       fail "F3 a malformed cap-history line crashed gsp usage (rc=$rc)"; }
+ok
+grep -qE '^Spec Reviewer .* 5/13!$' "$C/usage-malformed.txt" \
+  || { sed -n '/== per role/,$p' "$C/usage-malformed.txt" >&2
+       fail "F3 malformed line did not read as a coverage hole"; }; ok
+
 # ---- FR-008: a finished round's own turn count ----------------------
 mkdir -p "$C/rd"
 cat > "$C/spec-fr008.json" <<EOF
@@ -485,6 +501,32 @@ got=$(python3 "$CAL" --last-session-turns --db "$C/fr008.db" \
         --working-dir "$C/nowhere" --since "$now") \
   || fail "FR-008 unmatched lookup exited non-zero"
 [[ $got == unknown ]] || fail "FR-008 unmatched returned '$got'"; ok
+# F1 (round 1): a delegating round writes a SECOND, NEWER, SMALLER
+# session at the same working_dir - the subagent, `GOOSE_SUBAGENT_
+# MAX_TURNS=4` at bin/gsp:2728, run after the reviewer's own session.
+# Recency alone would pick the 4-turn delegate; this must pick the
+# 33-turn reviewer regardless.
+cat > "$C/spec-fr008-delegate.json" <<EOF
+{"sessions": [
+  {"id": "reviewer", "working_dir": "$C/rd2", "title": "PR Reviewer",
+   "turns": 33, "age": 300},
+  {"id": "subagent", "working_dir": "$C/rd2", "title": "PR Reviewer",
+   "turns": 4, "age": 286}
+]}
+EOF
+mkdb "$C/fr008-delegate.db" "$C/spec-fr008-delegate.json"
+got=$(python3 "$CAL" --last-session-turns --db "$C/fr008-delegate.db" \
+        --working-dir "$C/rd2" --since $((now - 3600))) \
+  || fail "FR-008 delegate-round lookup exited non-zero"
+[[ $got == 33 ]] \
+  || fail "F1 subagent session shadowed the reviewer's: got '$got', want 33"
+ok
+got=$(python3 "$CAL" --last-session --db "$C/fr008-delegate.db" \
+        --working-dir "$C/rd2" --since $((now - 3600))) \
+  || fail "FR-008 delegate-round session-id lookup exited non-zero"
+[[ $got == $'reviewer\t33' ]] \
+  || fail "F1 delegate round resolved to the wrong session: '$got'"
+ok
 # an unreadable database leaves the caller NOT capped, not halted
 cat > "$C/s-fr008.sh" <<EOF
 got=\$(review_round_turns "$C/rd" "$now")

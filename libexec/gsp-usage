@@ -550,8 +550,16 @@ def main(argv: list) -> int:
     if args.cap_history and os.path.exists(args.cap_history):
         with open(args.cap_history, encoding="utf-8") as fh:
             for line in fh:
-                if line.strip():
+                line = line.strip()
+                if not line:
+                    continue
+                # Optional input (FR-006/FR-007): a malformed record is a
+                # hole in coverage, which the `!` marker already renders -
+                # not a reason to take the whole report down.
+                try:
                     history.append(json.loads(line))
+                except ValueError:
+                    continue
     conn = sqlite3.connect("file:%s?mode=ro" % args.db, uri=True)
     rep = collect(conn, args.days, registry, caps, history)
     if args.as_json:

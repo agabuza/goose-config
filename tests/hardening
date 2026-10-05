@@ -481,7 +481,8 @@ chmod +x "$H/bin/io"
 
 sl() {   # sl <cache> <args...> -> run gsp specloop in the fixture
   local cache=$1; shift
-  GSP_CACHE="$cache" GSP_MAIN="$FX/main" GSP_CIRCUIT="$CIRC" \
+  GOOSE_SESSIONS_DB="${GOOSE_SESSIONS_DB:-$H/absent.db}" \
+    GSP_CACHE="$cache" GSP_MAIN="$FX/main" GSP_CIRCUIT="$CIRC" \
     GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
     GSP_IO="$H/bin/io" GSP_WORKTREES="$FX" GSP_SPECLOOP_MAX=1 \
     GOOSE_SHIM_CALLS="$cache/goose.calls" GH_COMMENTS="$cache/gh.comments" \
@@ -539,7 +540,8 @@ gate_log() {   # gate_log <path> <failing test name...>
   } > "$out"
 }
 run_gates_fixture() {   # run_gates_fixture <cache> <log> <label>
-  GSP_CACHE="$1" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GOOSE_SESSIONS_DB="${GOOSE_SESSIONS_DB:-$H/absent.db}" \
+    GSP_CACHE="$1" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
     GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
     GSP_GATES_LOG="$2" GOOSE_SHIM_CALLS="$1/goose.calls" \
     bash "$repo/bin/gsp" gates "$H/main" "$3"
