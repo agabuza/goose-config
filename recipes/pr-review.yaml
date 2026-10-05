@@ -1,4 +1,4 @@
-version: 2.1.2
+version: 2.2.0
 title: PR Reviewer
 description: Review a GitHub PR against its governing specification and the repo house rules. Read-only, concise, round-budgeted. ENS-WORKFLOW-001 §2 step 6 (implementation round). Peer tier by default (Codex and DashScope rotate).
 extensions:
@@ -45,6 +45,17 @@ parameters:
     requirement: optional
     default: "none"
     description: Optional gsp-generated compact PR state file; an index, never evidence
+  - key: prior_findings
+    input_type: string
+    requirement: optional
+    default: "none"
+    description: >-
+      Round >= 2 only (ENS-GSP-CONT-001 FR-008): the case file's
+      unsettled findings and owner decisions, one line each, by the
+      stable id that survives a round. gsp fills it from
+      libexec/gsp-case. When it is supplied it REPLACES the paginated
+      inline-comment history; "none" means round 1, or no case file
+      yet, and the full fetch applies.
   - key: constitution
     input_type: string
     requirement: optional
@@ -90,8 +101,14 @@ instructions: |
   1. `gh pr view <pr> --json title,body,headRefName,headRefOid,files` and read
      the body: it carries the §3.2 block (spec, version, status line, entry
      route, files, gates).
-  2. Prior rounds, BOTH endpoints, because findings are inline comments and the
-     issue view holds almost none of them (3 of 21 on one PR):
+  2. Prior rounds. When `{{ prior_findings }}` is anything but `none`, it IS
+     the prior-round record: one line per unsettled finding or owner decision,
+     by a stable id that survives a round, with its severity, clause and
+     location. Read that and do NOT paginate the comment endpoints - the whole
+     point of it is that you no longer re-read a PR's entire comment history
+     to learn what round 1 already decided. When it is `none` (round 1, or no
+     case file yet), fall back to BOTH endpoints, because findings are inline
+     comments and the issue view holds almost none of them (3 of 21 on one PR):
        gh api repos/<owner>/<repo>/pulls/<pr>/comments --paginate   # findings
        gh pr view <pr> --comments                                   # responses
      A finding already answered, or refused with evidence, is not a new
@@ -189,6 +206,9 @@ prompt: |
   Previous reviewed SHA: {{ previous_reviewed_sha }}
   Case file: {{ case_file }}
 
+  UNSETTLED FROM EARLIER ROUNDS (stable ids; "none" on round 1):
+  {{ prior_findings | indent(2) }}
+
   Output exactly this shape and nothing else:
 
   ## Verdict
@@ -205,6 +225,21 @@ prompt: |
   - **Rule:** spec clause id, house rule number, or `correctness`
   - **What:** one sentence
   - **Fix:** the smallest change (BLOCKER/MAJOR add one line: **Fails when:** input -> wrong output)
+
+  ## Prior findings
+  Omit this whole section on round 1, and whenever the unsettled block above
+  is `none`. Otherwise one line per id you were handed there, and nothing
+  else:
+
+  - `<id> - settled - <the refusal is accepted, or the fix held>`
+  - `<id> - reopened - <which round it came from and why its answer fails>`
+
+  A `settled` line is terminal and the round cap reads it, so write one only
+  for something you checked against this tree. An id you say nothing about
+  keeps the status it had - silence is never read as resolution. Re-raising
+  the same problem in Findings above reopens it whether you list it here or
+  not; a reworded title with the same file and clause is the SAME finding, not
+  a new one.
 
   ## Coverage
   Up to 5 one-line bullets: the commands you ran and the sections you read,
