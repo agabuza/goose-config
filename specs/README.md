@@ -21,11 +21,16 @@ orchestrator's own code.
 |---|---|---|
 | ENS-GSP-HARD-001 | Proposed — blocked by FR-027 | 1.0.1 |
 | ENS-GSP-TELE-001 | Proposed — OD-GSP-TELE-001-001 accepted | 1.0.4 |
+| ENS-GSP-CALIB-001 | Proposed — OD-GSP-CALIB-001-001 open | 1.0.0 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
 `ENS-GSP-TELE-001`: `specs/GSP_TELEMETRY_MODEL_REGISTRY_SPECIFICATION.md` —
 a `libexec/models.json` model registry and a decision-grade `gsp usage`
 (costs, tiers, width-safe columns, per-role stats).
+`ENS-GSP-CALIB-001`: `specs/GSP_CALIBRATED_TURN_CAPS_SPECIFICATION.md` —
+per-role `--max-turns` caps that track each role's own recent traffic
+instead of ENS-GSP-HARD-001's fixed floors alone, and a capped review
+round that marks itself PARTIAL instead of claiming READY.
 
 ## 3. House rules
 
@@ -60,11 +65,13 @@ The constitution `gsp` passes to every role working in this repository:
 |---|---|---|---|
 | ENS-GSP-HARD-001 | Proposed — FR-027 blocked | 1.0.1 | Phase 0 hardening. |
 | ENS-GSP-TELE-001 | Proposed — OD accepted | 1.0.4 | Registry, `usage`. |
+| ENS-GSP-CALIB-001 | Proposed — OD open | 1.0.0 | Calibrated turn caps. |
 
 | Decision | Status | Scope | Notes |
 |---|---|---|---|
 | OD-GSP-HARD-001-001 | Proposed | ENS-GSP-HARD-001 FR-005 | Timeout defaults. |
 | OD-GSP-TELE-001-001 | Accepted | ENS-GSP-TELE-001 FR-014 | Cost-known def. |
+| OD-GSP-CALIB-001-001 | Proposed | ENS-GSP-CALIB-001 §6 | Capped-rate target. |
 
 - **OD-GSP-HARD-001-001** — title: Confirm FR-005 timeout defaults;
   status: proposed; decided_by: owner; date: 2026-09-30; scope:
@@ -80,3 +87,12 @@ The constitution `gsp` passes to every role working in this repository:
   revisit_when: `gsp usage` ever derives a cost from a registry rate
   instead of `usage_ledger.cost`. No longer blocks MERGE of the
   implementing PR (ENS-GSP-TELE-001 §7 item 9).
+- **OD-GSP-CALIB-001-001** — title: Confirm the success-metric target
+  capped-rate; status: proposed; decided_by: owner; date: 2026-10-05;
+  scope: ENS-GSP-CALIB-001 §6; supersedes: none; proposal: <=10%
+  combined Spec Reviewer + PR Reviewer capped-rate over a comparable
+  7-day window after install, down from the 32.4% baseline measured
+  2026-09-28..10-05; revisit_when: the owner confirms, raises, or
+  lowers this target. Blocks MERGE of the implementing PR only
+  (ENS-GSP-CALIB-001 §7 item 9), never its drafting, per the owner's
+  2026-10-05 standing instruction.
