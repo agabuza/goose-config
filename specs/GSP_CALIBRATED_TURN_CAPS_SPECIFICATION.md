@@ -6,7 +6,7 @@ MAY begin once this specification reaches Ready, per the owner's standing
 2026-10-01/2026-10-05 instructions not to wait on merge for the high-impact
 backlog. OD-GSP-CALIB-001-001 (`specs/README.md` §8) blocks MERGE of the
 implementing PR only, never its drafting.
-**Version:** 1.0.0
+**Version:** 1.0.1
 
 ## 0. Scope notes and open questions
 
@@ -185,11 +185,11 @@ open read-only `sessions.db` connection and a window in days, returns one
 list of per-session turn counts per role title: one `usage_ledger` row
 per turn, grouped by `session_id`, rolled up to the session's
 `recipe_json.title` exactly as `role_of()` does
-(`libexec/gsp-usage:137-155`, imported from `gsp-usage` via the same
-`SourceFileLoader` pattern `gsp-usage` already uses for `gsp-models`,
-house rule 2's "reuse" read as "do not fork a second copy"). Sessions
-whose `working_dir` contains the literal substring `goose-config` are
-excluded before grouping (§0.3). The window is measured on
+(`libexec/gsp-usage:137-155`). The calibration reader and `gsp usage`
+MUST use the same role-title mapping and percentile definition; sharing
+an implementation is permitted but not required. Sessions whose
+`working_dir` contains the literal substring `goose-config` are excluded
+before grouping (§0.3). The window is measured on
 `usage_ledger.created_timestamp`, matching `gsp-usage`'s own `LEDGER_SQL`
 windowing convention.
 *Acceptance:* a fixture `sessions.db` (schema matching the live
@@ -243,72 +243,81 @@ integer, nothing else.
 | ID | Requirement |
 |---|---|
 | **FR-004** | `recipe_title()`: read a recipe's `title:` field. |
-| **FR-005** | `max_turns_for`: override, then calibrated, then floor. |
+| **FR-005** | Resolve and durably record each invocation's actual cap. |
 
-**FR-004.** A new `recipe_title()` function, alongside
-`recipe_provider`/`recipe_model`/`recipe_version`
-(`bin/gsp:594-603`), reads a recipe's `title:` field the same way: one
-`sed -n` extraction, stripping a surrounding pair of double quotes if
-present (`recipes/spec-research-dashscope.yaml:2` and
-`recipes/ui-check-code-aware.yaml:2` quote their titles; most recipes
-do not).
+**FR-004.** `bin/gsp` resolves a recipe's `title:` field to the
+non-empty title used by `role_of()`, with surrounding YAML double quotes
+and incidental whitespace absent from the result. It MUST apply this
+normalisation consistently for cap calibration and cap-history records.
 *Acceptance:* a unit test calls `recipe_title` for `spec-author`,
 `spec-review`, `spec-verify`, `spec-draft`, `pr-review`, `pr-fix`,
 `impl`, and one quoted-title recipe, asserting each returns exactly the
 string from §2's table, with no surrounding quotes or whitespace.
 
-**FR-005.** `max_turns_for` keeps its existing case-statement body as
-the static floor (renamed `static_max_turns_for`, identical values,
-identical env-override check — ENS-GSP-HARD-001's FR-007 override
-semantics are unchanged) and wraps it: `role_env MAX_TURNS <recipe>`
-(`bin/gsp:666-671`) still wins outright when set — "env overrides, as
-#52 defines them, still win," checked first, with no database lookup at
-all when it fires. Otherwise, `max_turns_for` resolves the recipe's
-title via `recipe_title` and invokes FR-003's CLI against
-`$GSP_SESSIONS_DB` (default as `gsp usage` already resolves it,
-`bin/gsp:2370`) with that title and the static floor, returning
-whatever it prints. A database error, a missing database, or any
-non-zero exit from the calibration CLI falls back to the static floor
-and logs a `note`, never fails the calling `goose_run`.
+**FR-005.** `max_turns_for` retains ENS-GSP-HARD-001 FR-007's static
+floors and override semantics. An applicable environment override wins
+before calibration, without requiring a calibration or cache read.
+Otherwise the effective cap is FR-003's result for the recipe title and
+floor. A missing database or calibration failure uses the static floor,
+logs a `note`, and never fails `goose_run`.
+
+For every `goose_run` that creates an attributable session, `bin/gsp`
+MUST append exactly one durable JSON record under `$GSP_CACHE` associating
+that session's id with `recipe`, normalised `title`, `effective_cap`, and
+`source`. `source` MUST distinguish the winning environment variable
+(`env:<name>`), a calibration result, a small-sample floor, and a
+calibration-error floor. This cap-history record is the authoritative
+record of the cap actually applied to that session; it is written after
+session attribution and does not permit an override to be inferred from
+the calibration cache.
 *Acceptance:* with `GSP_MAX_TURNS_PR_FIX=99` set, assert `max_turns_for
-pr-fix` returns `99` with no database read (verified by pointing
-`GSP_SESSIONS_DB` at a path that does not exist and confirming no
-failure). With the override unset and a fixture database reproducing
-§2's Spec Reviewer figures, assert `max_turns_for spec-review` returns
-`41`. With the override unset and `GSP_SESSIONS_DB` pointed at a
-nonexistent path, assert `max_turns_for spec-review` returns `25` (the
-static floor) rather than failing.
+pr-fix` returns `99` while an unavailable calibration database does not
+prevent resolution. With the override unset and a fixture database
+reproducing §2's Spec Reviewer figures, assert `max_turns_for
+spec-review` returns `41`; an unavailable database returns `25`. For
+one session from each path, assert the history record has its session id,
+actual cap, and the required source, including the override's variable.
 
 ### 4.3 `gsp usage` visibility
 
 | ID | Requirement |
 |---|---|
 | **FR-006** | Per-role table gains effective cap and capped-session count. |
-| **FR-007** | `--json` carries the same two fields per role. |
+| **FR-007** | `--json` exposes cap counts and cap-history coverage. |
+| **FR-011** | Windowed capped-rate uses each session's recorded cap. |
 
-**FR-006.** `gsp usage`'s per-role section
-(`libexec/gsp-usage:432-442`) gains two columns: `cap` (the role's
-current effective cap, FR-001/FR-002's computation over its own
-14-day/min-8 window, independent of `gsp usage`'s own `[days]`
-argument) and `capped` (how many of that role's sessions, within `gsp
-usage`'s own reporting window, had turns at or above that cap). `bin/gsp`
-passes the same static floor table FR-005 uses (recipe name, title,
-floor — one shared source, never a second copy) to `gsp-usage` so it can
-compute `cap` without guessing a floor; `gsp-usage` imports
-`gsp-calibration`'s FR-001/FR-002 functions directly (in-process,
-reusing the connection `collect()` already opened) rather than
-shelling out.
-*Acceptance:* a fixture database reproducing §2's Spec Reviewer and PR
-Fixer shapes; run `gsp usage 7`; assert the rendered per-role table's
-Spec Reviewer row shows `cap` 41 and `capped` 5, and the PR Fixer row
-shows `cap` 30 and `capped` 0 — matching §2 exactly.
+**FR-006.** `gsp usage`'s per-role section gains `cap` (the current
+effective cap from FR-001/FR-002 over its own 14-day/min-8 window) and
+`capped` (sessions in its reporting window whose own cap-history record
+shows turns at or above the cap actually applied). It also displays the
+number of sessions with cap-history records. If that coverage is not the
+role's complete reporting-window population, the command MUST label the
+capped count incomplete rather than present it as a rate. The floor input
+for this calculation is the same source FR-005 uses.
+*Acceptance:* a fixture database and cap history reproducing §2's Spec
+Reviewer and PR Fixer shapes; run `gsp usage 7`; assert the rendered
+rows show Spec Reviewer `cap` 41 and `capped` 5, and PR Fixer `cap` 30
+and `capped` 0, with complete history coverage.
 
-**FR-007.** `gsp usage --json`'s `roles` array carries `effective_cap`
-and `capped_sessions` on every role object, computed identically to
-FR-006.
-*Acceptance:* the same fixture, run with `--json`; parse the output and
-assert the Spec Reviewer object's `effective_cap` is `41` and
-`capped_sessions` is `5`.
+**FR-007.** `gsp usage --json`'s `roles` array carries `effective_cap`,
+`capped_sessions`, and `cap_recorded_sessions` for every role, computed
+as FR-006 specifies.
+*Acceptance:* the same fixture, run with `--json`; assert the Spec
+Reviewer object has `effective_cap` 41, `capped_sessions` 5, and full
+recorded-session coverage.
+
+**FR-011.** `libexec/gsp-calibration --capped-rate` accepts a read-only
+database, cap-history path, explicit start and end timestamps, and role
+titles. Eligible sessions are those in that window for the supplied
+titles whose working directory does not contain `goose-config`. It
+reports the capped numerator, eligible-session denominator, and
+percentage by joining each eligible session to its one cap-history record
+and comparing turns to that record's `effective_cap`. It MUST exit
+non-zero when any eligible session has zero or multiple records, so §6
+cannot silently substitute a current cache value for a historical cap.
+*Acceptance:* a fixture with an override record and a calibrated record
+asserts the reported numerator uses both recorded caps. Removing or
+duplicating either record asserts a non-zero exit.
 
 ### 4.4 Capped-round detection and marking
 
@@ -354,21 +363,13 @@ to the resolved cap; assert `incidents.log` gains a row with kind
 turn count and the cap. A second run whose matching session has turns
 strictly below the cap asserts no such row is added.
 
-**FR-010.** When FR-009 fires, before `$tmp` is moved to `$out`
-(`bin/gsp:2534`) and before `post_review` publishes it
-(`bin/gsp:2543`), the first non-blank line after `## Verdict` is
-rewritten: if it matches `^[[:space:]]*`?READY`, the `READY` token is
-replaced with `PARTIAL (round capped at <n>/<cap> turns)`; otherwise
-(an `ISSUES: N` verdict that was itself capped) ` - PARTIAL (capped at
-<n>/<cap> turns)` is appended to that line. The findings body already
-produced is kept verbatim — this marks the round, it does not discard
-what the reviewer found before running out of turns (ENS-GSP-WORKFLOW-
-001's three-round budget and `DECIDE` escalation, §0.2, are untouched:
-a `PARTIAL`-prefixed line matches none of `is_decide()`'s `READY`/
-`ISSUES: N` patterns, so a capped round is never eligible to force a
-`DECIDE` packet on an incomplete read). No code path reads `READY` from
-a capped round's file: all six grep sites named in §2 read this same
-rewritten file via `latest_findings`/`fetch_findings`.
+**FR-010.** When FR-009 fires, before publication, `bin/gsp` marks
+the round verdict `PARTIAL`, including its observed turns and applied
+cap. It preserves the findings body verbatim. A capped round MUST NOT be
+interpreted as `READY`, trigger a READY acknowledgement, or enter the
+`DECIDE` escalation path; uncapped verdict handling is unchanged. The
+published findings file is the single verdict source for every downstream
+reader.
 *Acceptance:* with FR-009's fixture (a capped round whose model output
 said `` `READY` ``), assert the published `$out` content's verdict line
 no longer matches `^[[:space:]]*`?READY` anywhere, that it contains
@@ -423,45 +424,19 @@ is installed — **PROPOSED, OD-GSP-CALIB-001-001** (§0.4,
 number before the implementing PR is merged, never before it is opened
 or iterated on.
 
-**Re-measure command** (run against
-`~/.local/share/goose/sessions/sessions.db` and `$GSP_CACHE`, no
-network, no model call; `<start>`/`<end>` are the 7-day window's UTC
-bounds after install):
+**Re-measure command** (run after installation with `<start-epoch>` and
+`<end-epoch>` bounding the comparable seven-day UTC window; it uses the
+installed database and durable cap history, no network or model call):
 
-    python3 -c "
-    import sqlite3, json, os
-    db = os.path.expanduser('~/.local/share/goose/sessions/sessions.db')
-    cache = os.path.expanduser('~/.cache/gsp/calibration.json')
-    c = sqlite3.connect(f'file:{db}?mode=ro', uri=True)
-    start, end = '<start-epoch>', '<end-epoch>'
-    rows = c.execute('''
-      select s.id, s.working_dir, s.recipe_json, count(u.id)
-      from sessions s join usage_ledger u on u.session_id = s.id
-      where u.created_timestamp >= ? and u.created_timestamp < ?
-      group by s.id
-    ''', (start, end)).fetchall()
-    caps = json.load(open(cache))['by_title'] if os.path.exists(cache) \
-        else {}
-    def title_of(rj):
-        try:
-            t = json.loads(rj or '{}').get('title')
-            return t.strip() if isinstance(t, str) and t.strip() else None
-        except Exception:
-            return None
-    capped = total = 0
-    for sid, wd, rj, turns in rows:
-        if 'goose-config' in (wd or ''):
-            continue
-        t = title_of(rj)
-        if t not in ('Spec Reviewer', 'PR Reviewer'):
-            continue
-        total += 1
-        eff = caps.get(t, {}).get('effective')
-        if eff is not None and turns >= eff:
-            capped += 1
-    pct = 100 * capped / total if total else 0.0
-    print(f'{capped}/{total} = {pct:.1f}%')
-    "
+    python3 libexec/gsp-calibration --capped-rate \
+      --db ~/.local/share/goose/sessions/sessions.db \
+      --cap-history "$GSP_CACHE/cap-invocations.jsonl" \
+      --start <start-epoch> --end <end-epoch> \
+      --title "Spec Reviewer" --title "PR Reviewer"
+
+The command MUST fail rather than report a rate if history coverage is
+incomplete (FR-011). This makes overridden sessions measurable by their
+recorded override, not a later cache value.
 
 Once implemented, `gsp usage <days> --json`'s per-role `capped_sessions`
 / `sessions` fields (FR-007) report the same shape windowed by
@@ -498,3 +473,4 @@ This specification is satisfied when:
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-10-05 | Initial specification. |
+| 1.0.1 | 2026-10-05 | Cap history makes rate durable (FR-005/011). |
