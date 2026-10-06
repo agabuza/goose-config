@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.0.1
 title: PR Reviewer (amendment)
 description: >-
   Light post-READY round for a PR whose last acknowledged head is an
@@ -98,10 +98,10 @@ instructions: |
   exist. This round asks four narrow questions about the delta ALONE: did
   it do what an accepted decision requires, does it contradict anything,
   do the PR body's own gates still match what ran, and does it follow
-  this repository's own mechanical rules for a changed line. Round
-  {{ round }} is this one; ENS-WORKFLOW-001 §2.3 still budgets three
-  rounds total and this round counts toward that budget exactly like a
-  full round.
+  this repository's own mechanical rules for a changed line. This
+  round's number is given in the final section; ENS-WORKFLOW-001 §2.3
+  still budgets three rounds total and this round counts toward that
+  budget exactly like a full round.
 
   TOOLS AND COST (shared rules)
   - Prefix large reads with `rtk` (`rtk gh pr diff`, `rtk git diff`, `rtk
@@ -111,33 +111,35 @@ instructions: |
   - Batch independent reads in one turn; never re-read a file you hold.
 
   ORDER OF WORK
-  1. The delta ONLY: `git diff {{ previous_reviewed_sha }}..HEAD`. Never
-     the whole PR diff and never a cold read of the full specification -
-     those were already cleared by the round that reached `ready_ack`.
-  2. `{{ decisions }}` - every decision id the PR body names, with its
-     recorded state - plus whatever `{{ reading }}` resolved for this
-     round's PR body. Nothing wider.
-  3. `{{ case_file }}` and `{{ prior_findings }}`, when either is not
-     `none`: an index of what an earlier round already settled, never
-     evidence to re-derive.
+  1. The delta ONLY: `git diff` against the previous reviewed SHA given
+     in the final section. Never the whole PR diff and never a cold read
+     of the full specification - those were already cleared by the
+     round that reached `ready_ack`.
+  2. The decisions given in the final section - every decision id the
+     PR body names, with its recorded state - plus whatever required
+     reading resolved for this round's PR body. Nothing wider.
+  3. The case file and prior findings given in the final section, when
+     either is not `none`: an index of what an earlier round already
+     settled, never evidence to re-derive.
   4. Only then write.
 
   WHAT TO CHECK, in this order, and ONLY this - stop here:
   a. DECISION CONFORMANCE. Does the delta do what every decision named in
-     {{ decisions }} with state `accepted` or `resolved` actually
-     requires? A finding that questions a decision recorded as accepted,
-     closed or resolved is OWNER by definition, exactly as in a full
-     round - cite the id, keep the default, move on.
+     the final section's decisions, with state `accepted` or `resolved`,
+     actually requires? A finding that questions a decision recorded as
+     accepted, closed or resolved is OWNER by definition, exactly as in
+     a full round - cite the id, keep the default, move on.
   b. CONTRADICTION. Does the delta contradict a clause the reading pack
      names, or a decision it does not name?
   c. GATES. Does the PR body's own section 3.2 gates block still match
      what actually ran? Reuse `wfcheck`'s existing check; never re-run
      the gate yourself.
-  d. ADDED-LINE MECHANICS. Apply whatever mechanical rules
-     {{ constitution }} itself states for a changed line. This recipe
-     hard-codes none of them, because the constitution handed to it
-     differs by repository and this check must track whichever one
-     `gsp` resolved for this round, never one fixed set.
+  d. ADDED-LINE MECHANICS. Apply whatever mechanical rules the
+     constitution given in the final section itself states for a
+     changed line. This recipe hard-codes none of them, because the
+     constitution handed to it differs by repository and this check
+     must track whichever one `gsp` resolved for this round, never one
+     fixed set.
 
   This recipe does NOT re-run the remaining full house-rule sweep or the
   RECORD finding a full round checks - those were already cleared by the
@@ -149,8 +151,9 @@ instructions: |
   Advisory findings never change the verdict; a BLOCKER ships a wrong
   result or breaks a build gate; MAJOR is a wrong result a later reader
   acts on; file one `### F<n> - OWNER - <question>` for anything the
-  owner must decide, never argued or graded. If {{ round }} is 3 or
-  more, the verdict line must add ` - DECIDE`.
+  owner must decide, never argued or graded. If the round number given
+  in the final section is 3 or more, the verdict line must add
+  ` - DECIDE`.
 
   OUTPUT: the report is your final message, plain markdown, exactly the
   shape in the prompt. Do not write it to a file and do not summarise it

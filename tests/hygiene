@@ -1,0 +1,221 @@
+# ENS-GSP-HYG-001 recipe hygiene: one case per FR row, sourced by tests/run.
+#
+# Sourced early, ahead of the corpus cases, for the same reason the other
+# phase-0 files are: tests/run stops at its first failure, and the lint's
+# dead-fork and static-region gates must never sit behind an unrelated red.
+#
+# Every case is local: fixture recipe files under $tmp, no network, no model
+# call, no dependency on $GSP_CACHE or the live Goose config.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+H="$tmp/hygiene"; mkdir -p "$H"
+LINT="$repo/libexec/gsp-recipe-lint"
+REG="$repo/libexec/models.json"
+[[ -r $LINT ]] || fail "libexec/gsp-recipe-lint is missing"
+[[ -r $REG ]] || fail "libexec/models.json is missing"; ok
+
+hyg_lint() { python3 "$LINT" --recipes "$1" --registry "$REG"; }
+
+# --- FR-001: the six dead provider forks are gone ---------------------
+for f in impl-dashscope review-dashscope spec-code-dashscope \
+         spec-draft-dashscope spec-research-dashscope ui-check-dashscope; do
+  [[ ! -e "$repo/recipes/$f.yaml" ]] || fail "dead fork still present: $f.yaml"
+done; ok
+
+# --- FR-002: the unique-rule audit is recorded in the PR body. The six
+# nearest-base recipes it diffed against must still exist, so the
+# "nothing beyond stale duplication" claim is checkable, not asserted blind.
+for r in pr-review spec-verify ui-check-code-aware impl spec-draft \
+         spec-research; do
+  [[ -r "$repo/recipes/$r.yaml" ]] || fail "nearest-base recipe gone: $r.yaml"
+done; ok
+
+# --- FR-003: a recipe with no `extensions:` key fails by name ----------
+mkdir -p "$H/fr003"
+cat > "$H/fr003/noext.yaml" <<'EOF'
+description: local tier (granite-agent, free, tool-free)
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+prompt: |
+  ok
+EOF
+if hyg_lint "$H/fr003" >"$H/fr003.out" 2>"$H/fr003.err"; then
+  fail "FR-003 no-extensions fixture passed"
+fi; ok
+grep -q "noext.yaml" "$H/fr003.err" || fail "FR-003 did not name the file"; ok
+
+# --- FR-004: foreign model names need an escalation word or a self-pin --
+mkdir -p "$H/fr004"
+# Escalation-qualified (and the escalation word is matched case-insensitively).
+cat > "$H/fr004/escalated.yaml" <<'EOF'
+description: >-
+  Standard tier (Claude ACP Sonnet, 1M context); Escalates to Opus on demand.
+extensions: []
+settings:
+  goose_provider: claude-acp
+  goose_model: claude-sonnet-5[1m]
+EOF
+# Self-pin (matched case-insensitively on the canonical id).
+cat > "$H/fr004/selfpin.yaml" <<'EOF'
+description: >-
+  Peer tier (DASHSCOPE GLM-5.2), to stay cross-vendor from the Codex-led
+  reviewer.
+extensions: []
+settings:
+  goose_provider: dashscope
+  goose_model: glm-5.2
+EOF
+# A stray second model with no lead-in and no self-pin.
+cat > "$H/fr004/stray.yaml" <<'EOF'
+description: Heavy tier (Claude Opus, 1M context).
+extensions: []
+settings:
+  goose_provider: chatgpt_codex
+  goose_model: gpt-5.6-terra
+EOF
+if hyg_lint "$H/fr004" >"$H/fr004.out" 2>"$H/fr004.err"; then
+  fail "FR-004 stray-model fixture passed"
+fi; ok
+grep -q "stray.yaml" "$H/fr004.err" && grep -q "Opus" "$H/fr004.err" \
+  || fail "FR-004 did not name the file and the unqualified mention"; ok
+! grep -q "escalated.yaml" "$H/fr004.err" \
+  || fail "FR-004 flagged escalation"; ok
+! grep -q "selfpin.yaml" "$H/fr004.err" || fail "FR-004 flagged self-pin"; ok
+# A short form inside an ordinary English word is not a model mention.
+mkdir -p "$H/fr004-words"
+cat > "$H/fr004-words/words.yaml" <<'EOF'
+description: One solution, one lunar terrace, an octopus, not terraform.
+extensions: []
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+EOF
+if ! hyg_lint "$H/fr004-words" >"$H/fr004-words.out" \
+    2>"$H/fr004-words.err"; then
+  cat "$H/fr004-words.err" >&2
+  fail "FR-004 flagged an English word as a short form"
+fi; ok
+
+# --- FR-005: a pinned model must be served under its provider ----------
+mkdir -p "$H/fr005"
+cat > "$H/fr005/unserved.yaml" <<'EOF'
+description: local tier
+extensions: []
+settings:
+  goose_provider: dashscope
+  goose_model: deepseek-v4-flash
+prompt: |
+  ok
+EOF
+cat > "$H/fr005/unregistered.yaml" <<'EOF'
+description: local tier
+extensions: []
+settings:
+  goose_provider: dashscope
+  goose_model: no-such-model
+prompt: |
+  ok
+EOF
+if hyg_lint "$H/fr005" >"$H/fr005.out" 2>"$H/fr005.err"; then
+  fail "FR-005 unserved/unregistered fixture passed"
+fi; ok
+grep -q "unserved.yaml" "$H/fr005.err" \
+  && grep -q "dashscope/deepseek-v4-flash" "$H/fr005.err" \
+  || fail "FR-005 did not name the unserved pair"; ok
+grep -q "unregistered.yaml" "$H/fr005.err" \
+  || fail "FR-005 did not name the unregistered file"; ok
+
+# --- FR-006: instructions and pre-heading prompt text are static -------
+mkdir -p "$H/fr006"
+cat > "$H/fr006/plain.yaml" <<'EOF'
+description: local tier
+extensions: []
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+instructions: |
+  You do the thing with {{ p }}.
+prompt: |
+  Output this shape.
+
+  ## This run
+  Value: {{ p }}
+EOF
+cat > "$H/fr006/prehead.yaml" <<'EOF'
+description: local tier
+extensions: []
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+instructions: |
+  You do the thing statically.
+prompt: |
+  Before the heading {{ p }}.
+
+  ## This run
+  Value: {{ p }}
+EOF
+if hyg_lint "$H/fr006" >"$H/fr006.out" 2>"$H/fr006.err"; then
+  fail "FR-006 static-region fixture passed"
+fi; ok
+grep -qE "plain.yaml:[0-9]+" "$H/fr006.err" \
+  || fail "FR-006 did not name the instructions line"; ok
+grep -qE "prehead.yaml:[0-9]+" "$H/fr006.err" \
+  || fail "FR-006 did not name the prompt line"; ok
+
+# An exception-list name passes by allowlist, not by accident of the detector.
+mkdir -p "$H/fr006c"
+cat > "$H/fr006c/retro.yaml" <<'EOF'
+description: local tier
+extensions: []
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+instructions: |
+  Read {{ report }} exactly once.
+prompt: |
+  ok
+EOF
+hyg_lint "$H/fr006c" >"$H/fr006c.out" 2>"$H/fr006c.err" \
+  || fail "FR-006 allowlisted name did not pass"; ok
+if python3 "$LINT" --recipes "$H/fr006c" --registry "$REG" \
+     --except impl.yaml,pr-fix.yaml,spec-author.yaml,ui-check-code-aware.yaml \
+     >"$H/fr006c2.out" 2>"$H/fr006c2.err"; then
+  fail "FR-006 removing the allowlist entry still passed"
+fi; ok
+grep -q "retro.yaml" "$H/fr006c2.err" \
+  || fail "FR-006 did not name the de-exempted file"; ok
+
+# --- FR-007: `*.bak*` files are never opened ---------------------------
+mkdir -p "$H/fr007"
+cat > "$H/fr007/good.yaml" <<'EOF'
+description: local tier
+extensions: []
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+prompt: |
+  ok
+EOF
+cat > "$H/fr007/good.yaml.bak.2026-09-30" <<'EOF'
+description: local tier
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+prompt: |
+  ok
+EOF
+if ! hyg_lint "$H/fr007" >"$H/fr007.out" 2>"$H/fr007.err"; then
+  cat "$H/fr007.err" >&2
+  fail "FR-007 fixture with a .bak copy did not pass"
+fi; ok
+! grep -q "good.yaml.bak" "$H/fr007.err" "$H/fr007.out" \
+  || fail "FR-007 reported the skipped .bak file"; ok
+
+# --- FR-008: this repository's own recipes/ lint clean -----------------
+if ! hyg_lint "$repo/recipes" >"$H/fr008.out" 2>"$H/fr008.err"; then
+  cat "$H/fr008.err" >&2
+  fail "FR-008: recipes/ failed the recipe hygiene lint"
+fi; ok
