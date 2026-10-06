@@ -235,6 +235,30 @@ grep -q 'pr view' "$c/calls" \
 [[ $(grep -c 'pr list' "$c/calls") -eq 1 ]] \
   || fail "FR-005 batch call count != 1"; ok
 
+# --- FR-005b: the LAST marker lines win over an earlier scrambled pair -
+# FR-003 appends the canonical lines last; an earlier model-drift line
+# must not be read back as authoritative by the rebuild.
+cat > "$P/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GH_SHIM_CALLS:-/dev/null}"
+if [[ $1 == pr && $2 == list ]]; then
+  cat <<'JSON'
+[{"number":63,"state":"MERGED","mergedAt":null,
+  "body":"Spec-PR: #9\nSpec: x@badbadb\nSpec-PR: #50\nSpec: specs/A@abc1234"}]
+JSON
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$P/bin/gh"
+c="$P/c-fr005b"; mkdir -p "$c"
+prov "$c" receipts >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-005 last-match receipts failed"; }
+grep -qE '^50[[:space:]]+63' "$c/out" \
+  || fail "FR-005 last-match did not take the last Spec-PR: $(cat "$c/out")"; ok
+grep -qE '^999' "$c/out" \
+  && fail "FR-005 last-match read the scrambled Spec-PR"; ok
+
 # --- FR-006: status is the batch .state, never the stale local write ---
 cat > "$P/bin/gh" <<'EOF'
 #!/usr/bin/env bash

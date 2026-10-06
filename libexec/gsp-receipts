@@ -137,15 +137,18 @@ def cmd_sync(args) -> int:
     rows: list[dict] = []
     for pr in pr_list(repo, days, limit):
         body = str(pr.get("body") or "").replace("\r\n", "\n")
-        m_pr = RE_SPEC_PR.search(body)
-        m_spec = RE_SPEC.search(body)
-        if not (m_pr and m_spec):
+        # FR-003 appends the canonical lines LAST, byte-exact, after the
+        # model's own composed prose. Take the last match so a drift line
+        # the model wrote earlier is never read back as authoritative.
+        spec_prs = RE_SPEC_PR.findall(body)
+        specs = RE_SPEC.findall(body)
+        if not (spec_prs and specs):
             continue
         rows.append({
-            "spec_pr": int(m_pr.group(1)),
+            "spec_pr": int(spec_prs[-1]),
             "impl_pr": int(pr.get("number") or 0),
-            "spec": m_spec.group(1),
-            "sha": m_spec.group(2),
+            "spec": specs[-1][0],
+            "sha": specs[-1][1],
             "status": str(pr.get("state") or "").lower(),
             "merged_at": pr.get("mergedAt"),
             "roadmap_pr": None,
