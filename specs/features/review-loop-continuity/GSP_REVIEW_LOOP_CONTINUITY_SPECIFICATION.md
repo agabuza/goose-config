@@ -1,10 +1,9 @@
 # GSP Review-Loop Continuity — Per-PR Case File and a Fresh Review Base
 
 **Specification ID:** ENS-GSP-CONT-001
-**Status:** `Proposed` — binds drafting nothing. The owner accepted
-OD-GSP-CONT-001-001 and OD-GSP-CONT-001-002 (specs/README.md §8) on
-2026-10-05, both at their interim defaults, so no open decision blocks
-merging the implementing PR.
+**Status:** `Proposed` — binds drafting nothing. OD-GSP-CONT-001-001 and
+OD-GSP-CONT-001-002 are accepted, so no open decision blocks merging the
+implementing PR.
 **Version:** 1.0.1
 
 ## 0. Decisions (accepted 2026-10-05)
@@ -12,37 +11,15 @@ merging the implementing PR.
 Two policy choices this unit depends on are the owner's call, not the spec
 author's. Each carried an interim default so drafting and building were
 not blocked; the owner accepted both defaults on 2026-10-05, and each is
-registered in specs/README.md §8.
+registered as a decision record.
 
 ### 0.1 Does a new-scope finding count toward the round cap?
 
-A finding first raised after round 2 is tagged `new-scope` (FR-005) because
-the reviewer found it late, through no fault of the PR's original scope.
-FR-012 must decide whether such a finding still counts toward FR-010's
-round-cap total, or earns the PR a grace round exempt from the count.
-Counting it is simpler and keeps the cap a hard ceiling on elapsed cost
-regardless of fault; exempting it is fairer to an author who did everything
-asked in the original rounds. **Interim default (FR-012): it counts.** This
-is OD-GSP-CONT-001-001, accepted by the owner on 2026-10-05.
+Recorded in `decisions/OD-GSP-CONT-001-001.md`.
 
 ### 0.2 Can a reviewer-agent alone close a disputed BLOCKER/MAJOR as `wontfix`?
 
-Today a fixer may `refuse` a BLOCKER/MAJOR finding with evidence, and "the
-reviewer has accepted them before" (recipes/pr-fix.yaml:135) — already
-shipped behaviour this unit only has to name, not invent (FR-004). The
-question FR-004 must settle is narrower: once `wontfix` becomes a tracked,
-terminal, machine-readable status that FR-010's round-cap and this
-specification's success metric both read, is the reviewer-agent's acceptance
-alone still sufficient to set it on a BLOCKER/MAJOR finding — the severity
-class defined as "ships a wrong result to a user" — with no human owner ever
-confirming that specific disposition? **Interim default (FR-004): yes,
-unchanged from today's practice** — the reviewer-agent's acceptance in the
-following round's output is sufficient, exactly as it is today; this unit
-adds no new human checkpoint beyond the ones ENS-WORKFLOW-001 §5 already
-requires at merge. A stricter answer (route BLOCKER/MAJOR `wontfix` through
-issue #26's not-yet-built owner-state flow instead) is deferred to that
-issue, per this specification's non-goals (§5). This is
-OD-GSP-CONT-001-002, accepted by the owner on 2026-10-05.
+Recorded in `decisions/OD-GSP-CONT-001-002.md`.
 
 ## 1. Purpose
 
@@ -145,7 +122,7 @@ round>=2 input contract in `recipes/pr-review.yaml` (step 2's source of
 prior-round context) and the already-declared-but-unwired `case_file`
 parameter in `recipes/pr-fix.yaml`; a new `gsp case <pr> [--json]` read
 command. Out of scope is listed in full in §5. The gate is `bash tests/run`
-(specs/README.md §3); new matching-algorithm logic is Python under
+(constitution H-01); new matching-algorithm logic is Python under
 `libexec/` with tests under `tests/`, following `tests/hardening` and
 `tests/telemetry`'s pattern (e.g. `tests/continuity`).
 
@@ -425,7 +402,7 @@ spec-authoring loop it drives — this unit is scoped to the PR-
 implementation review/fix loop only. No change to `ladder_for`, model
 routing, `config.yaml`, `custom_providers/dashscope.json`,
 ENS-GSP-TELE-001, or `agabuza/ensans-storefront`'s own workflow definition
-(specs/README.md §1, house rule 6).
+(specs/README.md §1, constitution H-06).
 
 ## 6. Success metric
 
@@ -506,9 +483,4 @@ This specification is satisfied when:
     is merged (§0); the PR MAY be opened and iterated on beforehand. This
     specification PR itself is never self-merged.
 
-## 8. Version history
-
-| Version | Date | Change |
-|---|---|---|
-| 1.0.0 | 2026-10-01 | Initial specification. |
-| 1.0.1 | 2026-10-05 | Owner accepted OD-GSP-CONT-001-001 and -002. |
+**History:** see specs/changes/, newest v1.0.1

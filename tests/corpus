@@ -1,0 +1,140 @@
+# ENS-GSP-CORPUS-001: one case per FR row, sourced by tests/run.
+#
+# Unlike the other suites these cases read the repository's OWN specs/,
+# not a fixture: the layout is the thing under test. Everything is local -
+# the index is built from disk, `gh` and `goose` are shimmed to fail.
+#
+# Uses $tmp, $repo, $IX, fail() and ok() from tests/run.
+
+CP="$tmp/corpus"; mkdir -p "$CP/bin"
+printf '#!/bin/sh\necho "corpus test: $0 must not run" >&2; exit 97\n' \
+  > "$CP/bin/gh"
+cp "$CP/bin/gh" "$CP/bin/goose"; chmod +x "$CP/bin/gh" "$CP/bin/goose"
+CX() { python3 "$IX" --root "$repo" "$@"; }
+
+# FR-001: only README.md and constitution.md sit directly in specs/, and
+# each ENS-GSP id resolves to its feature directory.
+top=$(cd "$repo/specs" && ls -1 ./*.md | sed 's|^\./||' | sort | tr '\n' ' ')
+[[ $top == 'README.md constitution.md ' ]] \
+  || fail "FR-001: specs/*.md is '$top'"; ok
+while read -r id slug; do
+  got=$(CX path "$id") || fail "FR-001: $id does not resolve"
+  [[ $got == specs/features/$slug/*_SPECIFICATION.md ]] \
+    || fail "FR-001: $id resolves to $got, not specs/features/$slug/"
+  ok
+done <<'MAP'
+ENS-GSP-HARD-001 hardening-phase0
+ENS-GSP-TELE-001 telemetry-model-registry
+ENS-GSP-CALIB-001 calibrated-turn-caps
+ENS-GSP-CONT-001 review-loop-continuity
+ENS-GSP-VERD-001 structured-verdicts
+ENS-GSP-HYG-001 recipe-hygiene
+ENS-GSP-PROV-001 provenance-cache-janitor
+ENS-GSP-INSTALL-001 install-drift
+ENS-GSP-LADR-001 ladder-correctness
+ENS-GSP-AMEND-001 post-ready-amendment-rounds
+MAP
+[[ $(CX path ENS-GSP-CORPUS-001) == \
+   specs/platform/GSP_CORPUS_LAYOUT_SPECIFICATION.md ]] \
+  || fail "FR-001: ENS-GSP-CORPUS-001 is not under specs/platform/"; ok
+
+# FR-002: the constitution carries H-01..H-06 and is what
+# constitution_text() returns for this checkout.
+C="$repo/specs/constitution.md"
+grep -q '^\*\*Version:\*\*' "$C" && grep -q '^\*\*Status:\*\*' "$C" \
+  || fail "FR-002: constitution lacks a Version or Status line"; ok
+for h in H-01 H-02 H-03 H-04 H-05 H-06; do
+  grep -q "\*\*$h " "$C" || fail "FR-002: constitution lacks $h"; ok
+done
+ct=$(MAIN="$repo" bash -c \
+  'eval "$(sed -n "/^constitution_text() {/,/^}/p" "$1")"; constitution_text' \
+  _ "$repo/bin/gsp")
+[[ $ct == "$(cat "$C")" ]] \
+  || fail "FR-002: constitution_text() does not return constitution.md"; ok
+
+# FR-003: no specification keeps a history table, and each document has
+# exactly as many change files as it had history rows.
+for f in "$repo"/specs/features/*/*.md "$repo"/specs/platform/*.md; do
+  ! grep -qE '^#{2,3} [0-9.]+ Version history' "$f" \
+    || fail "FR-003: ${f#$repo/} still has a Version history section"
+  grep -q '^\*\*History:\*\* see specs/changes/, newest v' "$f" \
+    || fail "FR-003: ${f#$repo/} lacks its History pointer"
+  ok
+done
+while read -r id n; do
+  got=$(ls "$repo"/specs/changes/*-"$id"-v*.md 2>/dev/null | wc -l)
+  [[ $got -eq $n ]] || fail "FR-003: $id has $got change files, want $n"
+  ok
+done <<'ROWS'
+ens-gsp-hard-001 1
+ens-gsp-tele-001 5
+ens-gsp-calib-001 3
+ens-gsp-cont-001 2
+ens-gsp-verd-001 4
+ens-gsp-hyg-001 5
+ens-gsp-prov-001 5
+ens-gsp-install-001 5
+ens-gsp-ladr-001 4
+ens-gsp-amend-001 5
+ROWS
+
+# FR-004: every record has the nine ENS-WORKFLOW-001 §2.6 keys, in order,
+# non-empty, and an enforced_by or revisit_when other than `none`; every
+# id resolves to its record, not a register row.
+keys='id title status decided_by date scope supersedes enforced_by revisit_when'
+nrec=0
+for r in "$repo"/specs/*/*/decisions/*.md "$repo"/specs/platform/decisions/*.md; do
+  [[ -e $r ]] || continue
+  nrec=$((nrec+1))
+  got=$(sed '/^---$/q' "$r" | sed -n 's/^\([a-z_]*\):.*/\1/p' | tr '\n' ' ')
+  [[ $got == "$keys " ]] || fail "FR-004: ${r#$repo/} keys are '$got'"
+  ! sed '/^---$/q' "$r" | grep -qE '^[a-z_]+: *$' \
+    || fail "FR-004: ${r#$repo/} has an empty key"
+  eb=$(sed -n 's/^enforced_by: *//p' "$r")
+  rw=$(sed -n 's/^revisit_when: *//p' "$r")
+  [[ $eb != none || $rw != none ]] \
+    || fail "FR-004: ${r#$repo/} has neither enforced_by nor revisit_when"
+  id=$(sed -n 's/^id: *//p' "$r")
+  [[ $(basename "$r" .md) == "$id" ]] \
+    || fail "FR-004: ${r#$repo/} holds id $id"
+  CX decision "$id" | head -1 | grep -q "^id: $id\$" \
+    || fail "FR-004: $id resolves to a register row, not its record"
+  ok
+done
+[[ $nrec -eq 15 ]] || fail "FR-004: $nrec records, want 15"; ok
+
+# FR-005: a Status line names no acceptance date narrative.
+for f in "$repo"/specs/features/*/*.md; do
+  st=$(sed -n '/^\*\*Status:\*\*/,/^\*\*/p' "$f" | sed '$d')
+  ! grep -qiE 'accepted .* on 20[0-9-]+|merged by the owner' <<<"$st" \
+    || fail "FR-005: ${f#$repo/} Status line still narrates"
+  ok
+done
+
+# FR-006: README is a map: no register row or bullet, every spec mapped.
+R="$repo/specs/README.md"
+! grep -qE '^\| (OD|ENS-GSP-[A-Z]+-[0-9]+-ADOPT)|^- \*\*OD-' "$R" \
+  || fail "FR-006: specs/README.md still carries register entries"; ok
+for f in "$repo"/specs/features/*/*.md "$repo"/specs/platform/*.md; do
+  rel=${f#$repo/specs/}
+  grep -qF "\`${rel%/*}/\`" "$R" && grep -qF "\`${rel##*/}\`" "$R" \
+    || fail "FR-006: ${f#$repo/} is not in the README document map"
+  ok
+done
+
+# FR-007: committed state files carry the generator header.
+PATH="$CP/bin:$PATH" GSP_MAIN="$repo" GSP_SPEC_INDEX="$IX" \
+  GSP_CACHE="$CP/cache" "$repo/bin/gsp" state check \
+  >"$CP/state.out" 2>&1 || { cat "$CP/state.out" >&2; fail "FR-007"; }; ok
+
+# FR-008: the index check is clean on the real corpus.
+out=$(CX check) || fail "FR-008: index check failed: $out"
+grep -qE '^ok: .* 15 records, 0 register rows, 0 warning\(s\)' <<<"$out" \
+  || fail "FR-008: index check says: $out"; ok
+[[ ! -e $repo/specs/index.json ]] \
+  || fail "FR-008: specs/index.json is committed"; ok
+
+# FR-009: no tracked file outside specs/changes/ names a flat spec path.
+hits=$(git -C "$repo" grep -nE 'specs/GSP_[A-Z_]+_SPECIFICATION\.md' \
+  -- ':!specs/changes/' ':!tests/corpus' || true)
+[[ -z $hits ]] || fail "FR-009: flat spec paths remain: $hits"; ok

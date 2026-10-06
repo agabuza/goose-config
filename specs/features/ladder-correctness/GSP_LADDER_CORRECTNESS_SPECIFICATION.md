@@ -1,9 +1,10 @@
 # GSP Ladder Correctness — An Error-Only Goose Run Must Never Count As OK
 
 **Specification ID:** ENS-GSP-LADR-001
-**Status:** `Proposed` — ENS-GSP-LADR-001-ADOPT was accepted by the owner on
-2026-10-06, so implementation may begin once this specification merges.
+**Status:** `Proposed` — ENS-GSP-LADR-001-ADOPT is accepted, so
+implementation may begin once this specification merges.
 **Version:** 1.0.3
+**History:** see specs/changes/, newest v1.0.3
 **Date:** 2026-10-01
 **Owners:** agabuza (adoption and implementation-PR merge)
 **Governing and related specifications:** ENS-SDS-001; ENS-WORKFLOW-001;
@@ -38,21 +39,12 @@ before that loop's existing post-hoc check.
 ### 0.4 Adoption gate
 
 **ENS-GSP-LADR-001-ADOPT — owner: agabuza.** The owner accepted this gate on
-2026-10-06 (`specs/README.md` §8), so implementation may be built once this
+2026-10-06, so implementation may be built once this
 specification merges. There are no unresolved design parameters: the requested
 provider phrases, role artifacts, probe bounds, test fixtures, primary metric,
 and non-goals are specified in §§4-8. The standing 2026-10-01 owner
 instruction permitted this draft specification PR without waiting for a merge;
 the ordinary ENS-WORKFLOW-001 §5 human-merge gate remains separate.
-
-### 0.5 Version history
-
-| Version | Date | Change |
-|---|---|---|
-| 1.0.3 | 2026-10-06 | ADOPT accepted; bin/gsp citations re-verified. |
-| 1.0.2 | 2026-10-01 | R2 review: §4 scope, §2 `loop` check, FR-004 wording. |
-| 1.0.1 | 2026-10-01 | §6 corrects post-ref, remote, tail, and probe rules. |
-| 1.0.0 | 2026-10-01 | Initial specification. |
 
 ## 1. Executive decision
 
@@ -180,10 +172,10 @@ registry function and the per-rung enforcement it drives inside `goose_run`
 argument to each `goose_run` call, nothing else about their control flow;
 `provider_ready` (bin/gsp:940-946) and the `probe)` command block
 (bin/gsp:2451-2484). The gate is `bash tests/run`
-(specs/README.md §3); new classification and concurrency-bookkeeping logic
+(constitution H-01); new classification and concurrency-bookkeeping logic
 beyond plain string matching goes under `libexec/` with tests under
 `tests/ladder` (mirroring `tests/hardening`, `tests/telemetry`,
-`tests/continuity`), per house rule 2. Out of scope is listed in §7.
+`tests/continuity`), per constitution H-02. Out of scope is listed in §7.
 
 ## 5. Correctness architecture
 

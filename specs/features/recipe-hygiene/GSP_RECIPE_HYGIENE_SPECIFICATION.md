@@ -1,9 +1,8 @@
 # GSP Recipe Hygiene — Delete Dead Forks, Lint, Cache Order, One Fallback
 
 **Specification ID:** ENS-GSP-HYG-001
-**Status:** `Proposed` — the owner accepted OD-GSP-HYG-001-001 through
-OD-GSP-HYG-001-004 (specs/README.md §8) on 2026-10-06, each at its interim
-default; the implementing PR (#76) was merged by the owner that day.
+**Status:** `Proposed` — OD-GSP-HYG-001-001 through OD-GSP-HYG-001-004
+are accepted; the implementing PR (#76) is merged.
 **Version:** 1.0.4
 
 ## 0. Decisions (accepted 2026-10-06)
@@ -11,73 +10,23 @@ default; the implementing PR (#76) was merged by the owner that day.
 Four choices this unit depends on are the owner's call, not the spec
 author's. Each carried an interim default so drafting and building were not
 blocked; the owner accepted all four defaults on 2026-10-06, and each is
-registered in specs/README.md §8.
+registered as a decision record.
 
 ### 0.1 Does "review/author recipes" reach beyond pr-review and spec-review?
 
-The problem statement asks to "reorder review/author recipes." The only
-baseline evidence naming specific roles is the #48 snapshot (comment
-5920608121): PR Reviewer 72%, Spec Reviewer 78%, Spec Author 91%. Spec
-Author already clears the 85% bar issue #29 sets, and no cache-read figure
-exists for PR Fixer in that snapshot at all. Reordering spec-author.yaml or
-pr-fix.yaml now would touch recipes this unit has no baseline number to
-judge against. **Interim default (§3, FR-009/FR-010): scope the reorder to
-`recipes/pr-review.yaml` and `recipes/spec-review.yaml` only** — the two
-recipes the baseline table and the success metric (§6) actually name.
-spec-author.yaml and pr-fix.yaml are left for a future unit if their own
-profiling later shows the same problem. This is OD-GSP-HYG-001-001,
-accepted by the owner on 2026-10-06.
+Recorded in `decisions/OD-GSP-HYG-001-001.md`.
 
 ### 0.2 How much of the "no `{{ }}` before the final section" rule applies?
 
-Checked against every non-dashscope recipe (`instructions:` block only,
-before any `prompt:`/`activities:` boundary): `impl.yaml:94`,
-`pr-fix.yaml:55,84,160`, `retro.yaml:40,43,48`, `spec-author.yaml:185`, and
-`ui-check-code-aware.yaml:84,86` all interpolate a parameter inside static
-instruction prose today, same as `pr-review.yaml` and `spec-review.yaml`
-before this unit's reorder. A lint that fails on first introduction would
-force an unplanned rewrite of five recipes this unit was never asked to
-touch (0.1), on top of the two it was. **Interim default (FR-006): the lint
-carries a fixed, named exception list** — `impl.yaml`, `pr-fix.yaml`,
-`retro.yaml`, `spec-author.yaml`, `ui-check-code-aware.yaml` — exempted from
-this one rule only, until a future unit migrates each and removes it from
-the list one at a time. `pr-review.yaml` and `spec-review.yaml` are NOT on
-the list; this unit must bring them to zero violations (§4.3). This is
-OD-GSP-HYG-001-002, accepted by the owner on 2026-10-06.
+Recorded in `decisions/OD-GSP-HYG-001-002.md`.
 
 ### 0.3 What counts as "naming a model other than the pinned one"?
 
-Checked against every recipe's `description:` field against its pinned
-`goose_model:`: `docs.yaml:3` (pins glm-5.2, names "gpt-5.6-sol"),
-`pr-fix.yaml:3` (pins claude-sonnet-5[1m], names "Opus"),
-`spec-write.yaml:3` (pins claude-sonnet-5[1m], names "Opus"), and
-`spec-draft.yaml:3` (pins gpt-5.6-terra, names "Sonnet") all name a second
-model today, deliberately — each is documenting its own escalation path
-("escalates to Opus on demand"), not an error. A lint that flags any second
-model name, unqualified, would fail all four on introduction for
-intentional, correct text. **Interim default (FR-004): a second model name
-is permitted only when one of** `escalate`, `escalates`, `escalating`,
-`fallback`, `override`, `overrides` **precedes it anywhere earlier in the
-same sentence (case-insensitive); unqualified otherwise.** This exempts the
-four recipes above as currently written and still catches a stray or stale
-mismatch with no such lead-in. This is OD-GSP-HYG-001-003, accepted by
-the owner on 2026-10-06.
+Recorded in `decisions/OD-GSP-HYG-001-003.md`.
 
 ### 0.4 Does `ui-check-code-aware.yaml` belong in this unit's deletion list?
 
-`ui-check-code-aware.yaml` has zero references anywhere in `bin/gsp`
-(`grep -c ui-check-code-aware bin/gsp` = 0) — unreachable from gsp exactly
-like the six named recipes, confirmed by the same test issue #31 applied to
-them. It is not named in the problem statement or issue #31, because its
-name does not match the `*-dashscope` pattern both cite, even though it IS
-a DashScope recipe (`goose_provider: dashscope`, `goose_model:
-qwen3.8-flash`) and is, on the "Done when: No recipe is unreachable from
-gsp" bar, exactly the same kind of dead file. Deleting it now would satisfy
-that bar fully; leaving it keeps the literal six-item list the requester
-gave. **Interim default: leave it.** It is new scope this unit was not
-asked for, and issue #31's own title and "Proposed fix" list both stop at
-six names. This is OD-GSP-HYG-001-004, accepted by the owner on
-2026-10-06.
+Recorded in `decisions/OD-GSP-HYG-001-004.md`.
 
 ## 1. Purpose
 
@@ -209,9 +158,9 @@ reordering `recipes/pr-review.yaml` and `recipes/spec-review.yaml` only
 (OD-GSP-HYG-001-001, §0.1); removing `fallback_provider`/`fallback_model`
 from `config.yaml`'s `chatgpt_codex` and `claude-acp` blocks; rewriting
 `README.md:78-125` to document the resulting single-owner routing. Version
-bumps on every recipe this unit's changes touch (house rule 3). Out of
+bumps on every recipe this unit's changes touch (constitution H-03). Out of
 scope is listed in full in §5. The gate is `bash tests/run`
-(specs/README.md §3); the lint's description/model/interpolation checks are
+(constitution H-01); the lint's description/model/interpolation checks are
 real parsing over recipe text, so they are Python under `libexec/`, with a
 test under `tests/` (e.g. `tests/hygiene`), following `tests/hardening`,
 `tests/telemetry` and `tests/continuity`'s pattern.
@@ -533,12 +482,4 @@ This specification is satisfied when:
     (§0); the PR MAY be opened and iterated on beforehand. This
     specification PR itself is never self-merged.
 
-## 8. Version history
-
-| Version | Date | Change |
-|---|---|---|
-| 1.0.4 | 2026-10-06 | Owner accepted OD-GSP-HYG-001-001 through -004. |
-| 1.0.3 | 2026-10-06 | FR-004 self-pin, FR-009 reword, §7 gate, re-cite lines. |
-| 1.0.2 | 2026-10-01 | §§2, 4, 7 fix lint scope, pairing, gate, version base. |
-| 1.0.1 | 2026-10-01 | Clarified lint scope, exceptions, gate, and hand-off. |
-| 1.0.0 | 2026-10-01 | Initial specification. |
+**History:** see specs/changes/, newest v1.0.4

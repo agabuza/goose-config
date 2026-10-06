@@ -12,30 +12,7 @@ Merging that PR MUST NOT happen until OD-GSP-VERD-001-001 (specs/README.md
 
 ### 0.1 `spec-verify`'s `verdict` field: shared enum, or keep CLEAN/DRIFT?
 
-`spec-verify` (recipes/spec-verify.yaml:116-120) has never used the
-READY/`ISSUES: <n>` vocabulary `pr-review` and `spec-review` share
-(recipes/pr-review.yaml:214-217, recipes/spec-review.yaml:168-170); its own
-verdict is `CLEAN` or `DRIFT: <n>`, and its output today is advisory-only —
-`specnew)`'s one consumer (bin/gsp:3742) only prints a warning, nothing halts
-or loops on it. FR-007 must decide whether the shared schema's top-level
-`verdict` field forces `spec-verify` onto the same READY/NOT READY/
-`READY - DECIDE`/`NOT READY - DECIDE`/`NEEDS_FRONTIER` enum pr-review
-and spec-review use, or whether `spec-verify` keeps its own enum at
-that field (with the shared
-schema's *structure* — findings/decisions/coverage — common, but not every
-field's *value space*). Forcing the shared enum is simpler and is what "a
-shared JSON schema... used by pr-review, spec-review, spec-verify and ready"
-reads as literally; it also means a future unit could point the same
-round-cap/decide machinery at `spec-verify` without a second translation
-layer. It also means, for the first time, an advisory-only check emits a
-value ("NOT READY") that looks exactly like the gating signal the other
-three recipes use — nothing in this unit wires that up (§5), but the
-vocabulary now invites it. **Interim default (FR-007): the shared enum
-applies; `CLEAN` maps to `READY`, any `DRIFTED` or `UNSUPPORTED` claim maps
-to `NOT READY`; the original `CLEAN`/`DRIFTED`/`UNSUPPORTED`/`UNCHECKABLE`
-vocabulary survives unchanged inside each `coverage[]` item, so no
-information is lost, only summarised at the top level.** This is
-OD-GSP-VERD-001-001.
+Recorded in `decisions/OD-GSP-VERD-001-001.md`.
 
 ### 0.2 Other open questions, not raised to an owner decision
 
@@ -51,7 +28,7 @@ OD-GSP-VERD-001-001.
   to a future unit (§5 non-goals). Nothing here blocks it; nothing here
   requires it.
 - **The exact numeral each touched recipe's `version:` bumps to** is left to
-  the implementing PR, per house rule 3 (specs/README.md §3) — this
+  the implementing PR, per constitution H-03 — this
   specification requires only that each one strictly increases.
 
 ## 1. Purpose
@@ -192,7 +169,7 @@ document; a new `libexec/gsp-verdict` module (extraction, validation,
 rendering) with `tests/verdicts`; the `bin/gsp` call sites enumerated in §2
 and §4.3; `libexec/gsp-review-io`'s `cmd_post`/`cmd_fetch`/`split_findings`;
 `libexec/gsp-case`'s `build()` (additive only — see §4.4, FR-017). The gate
-is `bash tests/run` (specs/README.md §3); every recipe this change touches
+is `bash tests/run` (constitution H-01); every recipe this change touches
 bumps its own `version:`; no line added or modified exceeds 80 columns; new
 parsing/rendering logic is Python under `libexec/`, tested under
 `tests/verdicts`, following `tests/continuity`'s fixture style exactly (local
@@ -725,11 +702,4 @@ This specification is satisfied when:
     MAY be opened and iterated on beforehand. This specification PR itself
     is never self-merged.
 
-## 8. Version history
-
-| Version | Date | Change |
-|---|---|---|
-| 1.0.0 | 2026-10-01 | Initial specification. |
-| 1.0.1 | 2026-10-01 | §4 fixes JSON count, DECIDE, paths, exits, citations. |
-| 1.0.2 | 2026-10-01 | §4/§6/§7 fix DECIDE, capture, output, metrics, base. |
-| 1.0.3 | 2026-10-06 | §0/§4/§7 fix wrap, DECIDE map, dup, base, cites. |
+**History:** see specs/changes/, newest v1.0.3

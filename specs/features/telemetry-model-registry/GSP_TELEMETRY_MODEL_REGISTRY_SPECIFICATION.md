@@ -4,8 +4,8 @@
 **Status:** `Proposed` — binds drafting nothing: building the implementing PR
 MAY begin once this specification reaches Ready, per the owner's standing
 2026-10-01 instruction not to wait on merge for the high-impact backlog.
-OD-GSP-TELE-001-001 (`specs/README.md` §8) was accepted by the owner on
-2026-10-01; merge of the implementing PR is no longer blocked by it.
+OD-GSP-TELE-001-001 is accepted; merge of the implementing PR is no longer
+blocked by it.
 **Version:** 1.0.4
 
 ## 1. Purpose
@@ -106,14 +106,14 @@ model actually gets called.
 In scope: a new registry file, `libexec/models.json`; the `tier()`
 function and rendering inside `gsp usage`'s embedded Python
 (bin/gsp:2357-2426); a new `libexec/` loader/lint module for the registry
-(house rule 2 — new data-structure logic in Python under `libexec/`, with
+(constitution H-02 — new data-structure logic in Python under `libexec/`, with
 a test under `tests/`); a lint case in `tests/run` (or a file it sources)
 cross-checking `ladder_for`'s rungs against the registry. Out of scope:
 `ladder_for`'s rung selection, ordering, or fallback algorithm itself (§5);
 `config.yaml`; `custom_providers/dashscope.json`; any requirement of
 ENS-GSP-HARD-001, which this unit does not modify; ENS-WORKFLOW-001 and
-`agabuza/ensans-storefront` (specs/README.md §1, house rule 6). The gate is
-`bash tests/run`, per specs/README.md §3 — this repo has no pnpm/Node
+`agabuza/ensans-storefront` (specs/README.md §1, constitution H-06). The gate is
+`bash tests/run`, per constitution H-01 — this repo has no pnpm/Node
 project and `gsp gates` does not apply.
 
 ## 4. Requirements
@@ -356,7 +356,7 @@ stays "unknown" exactly when Goose itself did not price it, matching the
 "never guess a price" requirement literally rather than softening it
 into a catalog-rate estimate the registry cannot verify against what was
 actually billed (caching discounts, plan specifics). This is
-OD-GSP-TELE-001-001 (specs/README.md §8), accepted by the owner on
+OD-GSP-TELE-001-001, accepted by the owner on
 2026-10-01.
 *Acceptance:* a fixture ledger row for a model with a fully-populated,
 `rate_known: true` registry entry but `usage_ledger.cost = NULL`; assert
@@ -438,12 +438,4 @@ This specification is satisfied when:
    implementing PR is merged (FR-014); the PR MAY be opened and iterated
    on beforehand. This specification PR itself is never self-merged.
 
-## 8. Version history
-
-| Version | Date | Change |
-|---|---|---|
-| 1.0.0 | 2026-10-01 | Initial specification. |
-| 1.0.1 | 2026-10-01 | R1: provider/model keys; FR-013 tokens; FR-010 p90. |
-| 1.0.2 | 2026-10-01 | R2: history rows kept within 80 columns. |
-| 1.0.3 | 2026-10-01 | R3: one history row per version (draft-changes). |
-| 1.0.4 | 2026-10-01 | R3-owner: decision accepted; cost_known->rate_known. |
+**History:** see specs/changes/, newest v1.0.4

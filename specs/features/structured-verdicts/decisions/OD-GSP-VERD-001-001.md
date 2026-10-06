@@ -1,0 +1,54 @@
+id: OD-GSP-VERD-001-001
+title: Does `spec-verify`'s shared `verdict` field reuse READY/NOT READY, or …
+status: proposed
+decided_by: spec-author, under the orchestrator's 2026-10-01 standing …
+date: 2026-10-01
+scope: ENS-GSP-VERD-001 FR-007
+supersedes: none
+enforced_by: none
+revisit_when: the owner confirms, changes, or rejects mapping `spec-verify`'s …
+---
+**title:** Does `spec-verify`'s shared `verdict` field reuse READY/NOT
+READY, or keep its own CLEAN/DRIFT vocabulary?
+
+**decided_by:** spec-author, under the orchestrator's 2026-10-01
+standing instruction to build the high-impact backlog without waiting on
+merge
+
+**revisit_when:** the owner confirms, changes, or rejects mapping
+`spec-verify`'s existing `CLEAN`/`DRIFT: <n>` verdict onto the shared
+`READY`/`NOT READY` enum (the interim default: `CLEAN` -> `READY`, any
+`DRIFTED`/`UNSUPPORTED` claim -> `NOT READY`, with the original
+per-claim vocabulary preserved unchanged inside `coverage[]`) rather
+than giving `spec-verify` its own enum at that field
+
+This record blocks MERGE of the implementing PR only (ENS-GSP-VERD-001
+§7 item 11); drafting and building it may proceed unblocked, per the
+standing instruction.
+
+## Background (moved from ENS-GSP-VERD-001 §0.1)
+
+`spec-verify` (recipes/spec-verify.yaml:116-120) has never used the
+READY/`ISSUES: <n>` vocabulary `pr-review` and `spec-review` share
+(recipes/pr-review.yaml:214-217, recipes/spec-review.yaml:168-170); its own
+verdict is `CLEAN` or `DRIFT: <n>`, and its output today is advisory-only —
+`specnew)`'s one consumer (bin/gsp:3742) only prints a warning, nothing halts
+or loops on it. FR-007 must decide whether the shared schema's top-level
+`verdict` field forces `spec-verify` onto the same READY/NOT READY/
+`READY - DECIDE`/`NOT READY - DECIDE`/`NEEDS_FRONTIER` enum pr-review
+and spec-review use, or whether `spec-verify` keeps its own enum at
+that field (with the shared
+schema's *structure* — findings/decisions/coverage — common, but not every
+field's *value space*). Forcing the shared enum is simpler and is what "a
+shared JSON schema... used by pr-review, spec-review, spec-verify and ready"
+reads as literally; it also means a future unit could point the same
+round-cap/decide machinery at `spec-verify` without a second translation
+layer. It also means, for the first time, an advisory-only check emits a
+value ("NOT READY") that looks exactly like the gating signal the other
+three recipes use — nothing in this unit wires that up (§5), but the
+vocabulary now invites it. **Interim default (FR-007): the shared enum
+applies; `CLEAN` maps to `READY`, any `DRIFTED` or `UNSUPPORTED` claim maps
+to `NOT READY`; the original `CLEAN`/`DRIFTED`/`UNSUPPORTED`/`UNCHECKABLE`
+vocabulary survives unchanged inside each `coverage[]` item, so no
+information is lost, only summarised at the top level.** This is
+OD-GSP-VERD-001-001.
