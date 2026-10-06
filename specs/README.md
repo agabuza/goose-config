@@ -28,6 +28,7 @@ orchestrator's own code.
 | ENS-GSP-PROV-001 | Proposed — merge blocked by one OD row | 1.0.3 |
 | ENS-GSP-INSTALL-001 | Proposed — OD proposed | 1.0.3 |
 | ENS-GSP-LADR-001 | Proposed — ADOPT accepted; builds on merge | 1.0.3 |
+| ENS-GSP-AMEND-001 | Proposed | 1.0.4 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
 `ENS-GSP-TELE-001`: `specs/GSP_TELEMETRY_MODEL_REGISTRY_SPECIFICATION.md` —
@@ -60,6 +61,12 @@ for coordination litter.
 `ENS-GSP-LADR-001`: `specs/GSP_LADDER_CORRECTNESS_SPECIFICATION.md` — read
 before changing `goose_run` success classification, artifact post-conditions,
 or `gsp probe`; it specifies error-only fallback and bounded parallel probing.
+`ENS-GSP-AMEND-001`:
+`specs/GSP_POST_READY_AMENDMENT_ROUNDS_SPECIFICATION.md` — a light,
+STANDARD-tier AMENDMENT round for a PR whose last READY head (#52's
+`ready_ack`) is an ancestor of its new head, escalating to a full round
+on a large delta or a new file; `gsp decide <pr>` batches a PR's open
+owner decisions into one packet.
 
 ## 3. House rules
 
@@ -101,6 +108,7 @@ The constitution `gsp` passes to every role working in this repository:
 | ENS-GSP-PROV-001 | Proposed — 1 OD blocks merge | 1.0.3 | Receipts, janitor. |
 | ENS-GSP-INSTALL-001 | Proposed — OD proposed | 1.0.3 | Install drift (#65). |
 | ENS-GSP-LADR-001 | Proposed — adopted | 1.0.3 | Error-only; probe cap. |
+| ENS-GSP-AMEND-001 | Proposed | 1.0.4 | Post-READY amendment rounds. |
 
 | Decision | Status | Scope | Notes |
 |---|---|---|---|
