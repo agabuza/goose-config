@@ -34,6 +34,12 @@ source "$here/calibration"
 # and the fresh review base are never hidden behind an unrelated failure.
 source "$here/continuity"
 
+# ENS-GSP-INSTALL-001 install-drift cases, same placement and the same
+# reason: ahead of the corpus cases, so a red case above cannot hide the
+# manifest, the provenance stamp, --check's second drift surface, or the
+# command-start banner.
+source "$here/install"
+
 cat > "$tmp/specs/THING_SPECIFICATION.md" <<'EOF'
 # Thing Specification
 

@@ -1621,3 +1621,16 @@ A completed review that cannot be published now returns a nonzero status, preser
 
 When a PR amends several documents, use `GSP_SPEC_DOCUMENT=specs/CONVERSION_TRACKING_SPECIFICATION.md gsp specloop 101` to keep refinement and the printed implementation handoff attached to ENS-CONV-001. The override must be a changed non-README Markdown document under `specs/`. Existing invocations retain their original first-document default. This selects the handoff document; a clean review still does not adopt it or close its owner/implementation gates.
 
+
+## Install drift: the post-merge step (2026-10-06)
+
+This repository ships not only the shareable `~/.config/goose` files but also
+the `gsp` orchestrator (`bin/gsp`) and every `libexec/` helper it needs. Those
+land in `~/.local` only when `sync-goose-config --install` runs; cloning the
+repo does not install them, and a merged goose-config PR does not run on this
+host until that step happens. Once a goose-config PR merges, therefore,
+`sync-goose-config --install` is the next step, as part of this project's own
+merge flow (`INSTALL.md` states the same thing). The install manifest
+(`install-manifest.txt`) is the single source of truth for what that command
+copies, and `gsp` now prints a one-line drift banner at command start whenever
+the installed copy falls behind `origin/main`.

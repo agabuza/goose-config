@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Install drift for `sync-goose-config` and `bin/gsp` (ENS-GSP-INSTALL-001).
+
+Two subcommands in one module (house rule 2): JSON construction and its
+reader are data-structure work, and a single source beats re-deriving the
+stamp's shape in shell.
+
+  stamp  --repo <dir> --manifest <path> --stamp <out>
+      Write the provenance stamp `gsp-installed.json`: `sha` (the
+      goose-config checkout's HEAD), `date` (the install's own ISO 8601
+      timestamp, local offset), and `files` (the manifest's repo-relative
+      paths, in manifest order). FR-002.
+
+  check  --repo <dir> --stamp <path> --cache <path>
+         [--max-age-hours 24] [--fetch-timeout 5]
+      Print at most one line telling the operator to run
+      `sync-goose-config --install` when the installed copy is behind
+      origin/main, and always exit 0. FR-006.
+
+`check` is best-effort: a missing helper, a fetch failure, or a stamp the
+caller is not entitled to read prints nothing and never fails the caller.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from datetime import datetime
+
+
+def read_manifest(path: str) -> list:
+    """The manifest's commands, one repo-relative path per line, with
+    blank lines and #-comments dropped. Readable-but-empty is legal."""
+    files = []
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for raw in fh:
+                line = raw.strip()
+                if line and not line.startswith("#"):
+                    files.append(line)
+    except OSError:
+        return []
+    return files
+
+
+def git_out(args_list: list, cwd: str, timeout: float = None) -> str:
+    """Run `git -C <cwd> <args>` and return trimmed stdout, or '' on any
+    failure (non-zero exit, timeout, missing git)."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", cwd, *args_list],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            text=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if proc.returncode != 0:
+        return ""
+    return proc.stdout.strip()
+
+
+def git_ok(args_list: list, cwd: str, timeout: float = None) -> bool:
+    """Run `git -C <cwd> <args>`; True only on a clean zero exit. The
+    timeout is a Python subprocess timeout, never an external `timeout`."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", cwd, *args_list],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0
+
+
+def write_json(path: str, data: dict) -> None:
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+        fh.write("\n")
+
+
+def cmd_stamp(args: argparse.Namespace) -> int:
+    files = read_manifest(args.manifest)
+    sha = git_out(["rev-parse", "HEAD"], args.repo)
+    if not sha:
+        return 1
+    stamp = {
+        "sha": sha,
+        "date": datetime.now().astimezone().isoformat(),
+        "files": files,
+    }
+    write_json(args.stamp, stamp)
+    return 0
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    if not os.path.isdir(args.repo):
+        return 0
+    if not git_ok(["rev-parse", "--git-dir"], args.repo):
+        return 0
+    stamp_sha = None
+    try:
+        with open(args.stamp, encoding="utf-8") as fh:
+            stamp = json.load(fh)
+        stamp_sha = stamp.get("sha")
+    except (OSError, ValueError):
+        return 0
+    if not stamp_sha:
+        return 0
+
+    cache = {"origin_sha": None, "fetched_at": 0.0}
+    try:
+        with open(args.cache, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data.get("origin_sha"), str):
+            cache["origin_sha"] = data["origin_sha"]
+        fetched = data.get("fetched_at")
+        if isinstance(fetched, (int, float)):
+            cache["fetched_at"] = float(fetched)
+    except (OSError, ValueError):
+        cache = {"origin_sha": None, "fetched_at": 0.0}
+
+    origin_sha = cache["origin_sha"]
+    stale = origin_sha is None or (
+        time.time() - cache["fetched_at"] > args.max_age_hours * 3600
+    )
+    if stale and git_ok(
+        ["fetch", "-q", "origin", "main"], args.repo, args.fetch_timeout
+    ):
+        fetched_sha = git_out(["rev-parse", "origin/main"], args.repo)
+        if fetched_sha:
+            origin_sha = fetched_sha
+            write_json(
+                args.cache,
+                {"origin_sha": fetched_sha, "fetched_at": time.time()},
+            )
+    if not origin_sha:
+        return 0
+    if origin_sha == stamp_sha:
+        return 0
+    if git_ok(
+        ["merge-base", "--is-ancestor", "origin/main", stamp_sha], args.repo
+    ):
+        return 0
+    print(
+        "installed %s is behind origin/main %s; run "
+        "sync-goose-config --install" % (stamp_sha[:7], origin_sha[:7])
+    )
+    return 0
+
+
+def main(argv: list) -> int:
+    ap = argparse.ArgumentParser(prog="gsp-drift")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("stamp")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--manifest", required=True)
+    p.add_argument("--stamp", required=True)
+    p.set_defaults(func=cmd_stamp)
+
+    p = sub.add_parser("check")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--stamp", required=True)
+    p.add_argument("--cache", required=True)
+    p.add_argument("--max-age-hours", type=int, default=24)
+    p.add_argument("--fetch-timeout", type=float, default=5)
+    p.set_defaults(func=cmd_check)
+
+    args = ap.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

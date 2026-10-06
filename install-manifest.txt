@@ -1,0 +1,17 @@
+# Single source of truth for what `sync-goose-config --install` copies
+# outside ~/.config/goose (ENS-GSP-INSTALL-001 FR-001, FR-008). One
+# repo-relative path per line; blank lines and #-comments are ignored.
+# Destination mapping is mechanical: bin/gsp -> ~/.local/bin/gsp,
+# libexec/<name> -> ~/.local/libexec/<name> (same subdir names both
+# sides). Mode is 644 for *.json, 755 for every other listed path.
+bin/gsp
+libexec/gsp-calibration
+libexec/gsp-case
+libexec/gsp-circuit
+libexec/gsp-drift
+libexec/gsp-models
+libexec/gsp-recipe-sync
+libexec/gsp-review-io
+libexec/gsp-spec-index
+libexec/gsp-usage
+libexec/models.json

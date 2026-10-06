@@ -1,0 +1,448 @@
+# ENS-GSP-INSTALL-001: one case per FR row, sourced by tests/run.
+#
+# Sourced ahead of the corpus cases for the same reason hardening,
+# telemetry, calibration and continuity are: tests/run stops at its first
+# failure, and an unrelated red case above must not hide these gates.
+#
+# Every case is local: fixture git repos (bare origin + clone), a fixture
+# $HOME, no network beyond the real local-fixture `git fetch` calls
+# FR-006 itself requires, no model, no read of the live ~/.local or
+# ~/.config/goose, and `goose`/`gh` are shimmed to fail if invoked.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+I="$tmp/install"; mkdir -p "$I"
+DRIFT="$repo/libexec/gsp-drift"
+RCP="$repo/libexec/gsp-recipe-sync"
+[[ -r $DRIFT ]] || fail "libexec/gsp-drift is missing"
+[[ -r $RCP ]] || fail "libexec/gsp-recipe-sync is missing"; ok
+
+# write_stamp <path> <sha> : a minimal stamp JSON, in the shape FR-002
+# writes (the `check` reader only needs `sha`).
+write_stamp() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+json.dump({"sha": sys.argv[2], "date": "2026-01-01T00:00:00+00:00",
+           "files": []}, open(sys.argv[1], "w"))
+PY
+}
+
+# --- FR-001: install-manifest.txt is the single source of truth -------
+MAN="$repo/install-manifest.txt"
+[[ -s $MAN ]] || fail "FR-001 manifest missing or empty"; ok
+while IFS= read -r line; do
+  case "$line" in ''|'#'*) continue ;; esac
+  [[ -e "$repo/$line" ]] || fail "FR-001 manifest path missing: $line"
+done < "$MAN"
+ok
+# the floor: every helper basename bin/gsp resolves through
+# ~/.local/libexec/<name> must appear in the manifest
+for name in $(grep -oE '\.local/libexec/[a-z-]+(\.json)?' "$repo/bin/gsp" \
+              | grep -v '^\.local/libexec/gsp-installed\.json$' \
+              | sed 's#^\.local/libexec/##' | sort -u); do
+  grep -qx "libexec/$name" "$MAN" || fail "FR-001 floor missing: libexec/$name"
+done
+ok
+# the named additions, the absent stamp, and bin/gsp exactly once
+for add in libexec/gsp-models libexec/gsp-recipe-sync libexec/models.json; do
+  grep -qx "$add" "$MAN" || fail "FR-001 missing named addition: $add"
+done
+ok
+grep -q 'gsp-installed.json' "$MAN" \
+  && fail "FR-001 stamp must not be a manifest entry"; ok
+[[ $(grep -cx 'bin/gsp' "$MAN") == 1 ]] || fail "FR-001 bin/gsp count"; ok
+
+# fixture scaffolding shared by the install/check cases: a git repo whose
+# HEAD exists, with sync-goose-config and the stamp helper copied in.
+mk_install_fixture() {   # mk_install_fixture <dir>
+  local d=$1
+  rm -rf "$d"; mkdir -p "$d/repo/bin" "$d/repo/libexec" "$d/repo/recipes"
+  git init -q -b main "$d/repo"
+  git -C "$d/repo" config user.email t@example.invalid
+  git -C "$d/repo" config user.name tester
+  cp "$repo/sync-goose-config" "$d/repo/sync-goose-config"
+  mkdir -p "$d/repo/libexec"; cp "$DRIFT" "$d/repo/libexec/gsp-drift"
+}
+install_run() {   # install_run <dir> [extra env NAME=VALUE ...]
+  GOOSE_CONFIG_DIR="$1/config" GSP_INSTALL_HOME="$1/home" \
+    GSP_RECIPE_SYNC="$RCP" env "${@:2}" \
+    bash "$1/repo/sync-goose-config" --install
+}
+
+# --- FR-002: provenance stamp written on --install --------------------
+D="$I/fr002"; mk_install_fixture "$D"
+printf '#!/bin/sh\necho fixture gsp\n' > "$D/repo/bin/gsp"
+printf '#!/bin/sh\necho fixture helper\n' > "$D/repo/libexec/gsp-x"
+printf 'bin/gsp\nlibexec/gsp-x\n' > "$D/repo/install-manifest.txt"
+git -C "$D/repo" add -A; git -C "$D/repo" commit -qm fixture
+head_sha=$(git -C "$D/repo" rev-parse HEAD)
+install_run "$D" >/dev/null || fail "FR-002 --install failed"
+stamp="$D/home/.local/libexec/gsp-installed.json"
+[[ -f $stamp ]] || fail "FR-002 no stamp written"; ok
+python3 - "$stamp" "$head_sha" <<'PY' || fail "FR-002 stamp shape"
+import json, sys, datetime
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+assert s["sha"] == sys.argv[2], s
+datetime.datetime.fromisoformat(s["date"])
+assert s["files"] == ["bin/gsp", "libexec/gsp-x"], s["files"]
+PY
+ok
+# a second run (no changes) rewrites the stamp: date advances, sha fixed
+date1=$(python3 -c 'import json;print(json.load(open("'"$stamp"'"))["date"])')
+sleep 1
+install_run "$D" >/dev/null || fail "FR-002 re-run --install failed"
+python3 - "$stamp" "$head_sha" "$date1" <<'PY' || fail "FR-002 stamp re-run"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+assert s["sha"] == sys.argv[2], s
+assert s["date"] > sys.argv[3], (s["date"], sys.argv[3])
+PY
+ok
+
+# --- FR-003: --install copies every manifest file with the stated mode -
+D="$I/fr003"; mk_install_fixture "$D"
+printf '#!/bin/sh\necho gsp\n' > "$D/repo/bin/gsp"
+printf '#!/bin/sh\necho helper\n' > "$D/repo/libexec/gsp-x"
+printf '{"k":"v"}\n' > "$D/repo/libexec/models.json"
+cat > "$D/repo/install-manifest.txt" <<'EOF'
+bin/gsp
+libexec/gsp-x
+libexec/models.json
+EOF
+git -C "$D/repo" add -A; git -C "$D/repo" commit -qm fixture
+install_run "$D" >/dev/null || fail "FR-003 --install failed"
+for pair in "bin/gsp 755 $D/home/.local/bin/gsp" \
+            "libexec/gsp-x 755 $D/home/.local/libexec/gsp-x" \
+            "libexec/models.json 644 $D/home/.local/libexec/models.json"; do
+  set -- $pair; rel=$1; want=$2; dest=$3
+  [[ -f $dest ]] || fail "FR-003 missing destination: $rel"
+  cmp -s "$D/repo/$rel" "$dest" || fail "FR-003 content differs: $rel"
+  [[ $(stat -c %a "$dest") == "$want" ]] \
+    || fail "FR-003 mode for $rel: $(stat -c %a "$dest") != $want"
+done
+ok
+# a byte-identical destination is not gratuitously rewritten
+D="$I/fr003b"; mk_install_fixture "$D"
+printf '#!/bin/sh\necho gsp\n' > "$D/repo/bin/gsp"
+printf '#!/bin/sh\necho helper\n' > "$D/repo/libexec/gsp-x"
+printf 'bin/gsp\nlibexec/gsp-x\n' > "$D/repo/install-manifest.txt"
+git -C "$D/repo" add -A; git -C "$D/repo" commit -qm fixture
+mkdir -p "$D/home/.local/bin"
+install -Dm755 "$D/repo/bin/gsp" "$D/home/.local/bin/gsp"
+touch -d '2020-01-01 00:00:00' "$D/home/.local/bin/gsp"
+before=$(stat -c %Y "$D/home/.local/bin/gsp")
+install_run "$D" >/dev/null || fail "FR-003b --install failed"
+[[ -f "$D/home/.local/libexec/gsp-x" ]] || fail "FR-003b helper not created"; ok
+[[ $(stat -c %Y "$D/home/.local/bin/gsp") == "$before" ]] \
+  || fail "FR-003b identical destination rewritten"; ok
+# a missing/unreadable manifest is a no-op and writes no stamp
+D="$I/fr003c"; mk_install_fixture "$D"
+printf '#!/bin/sh\necho gsp\n' > "$D/repo/bin/gsp"
+git -C "$D/repo" add -A; git -C "$D/repo" commit -qm fixture
+install_run "$D" >/dev/null || fail "FR-003c no-manifest install failed"; ok
+[[ -e "$D/home/.local" ]] && fail "FR-003c wrote into GSP_INSTALL_HOME"; ok
+[[ -e "$D/home/.local/libexec/gsp-installed.json" ]] \
+  && fail "FR-003c wrote the default stamp"; ok
+override="$D/override/gsp-installed.json"
+install_run "$D" GSP_INSTALLED_STAMP="$override" >/dev/null \
+  || fail "FR-003c --install (override) failed"; ok
+[[ -e "$override" ]] && fail "FR-003c wrote the override stamp path"; ok
+
+# --- FR-004: a differing destination is backed up before overwrite -----
+D="$I/fr004"; mk_install_fixture "$D"
+printf '#!/bin/sh\necho NEW gsp\n' > "$D/repo/bin/gsp"
+printf '#!/bin/sh\necho NEW helper\n' > "$D/repo/libexec/gsp-x"
+printf 'bin/gsp\nlibexec/gsp-x\n' > "$D/repo/install-manifest.txt"
+git -C "$D/repo" add -A; git -C "$D/repo" commit -qm fixture
+mkdir -p "$D/home/.local/bin" "$D/home/.local/libexec"
+printf '#!/bin/sh\necho OLD gsp\n' > "$D/home/.local/bin/gsp"
+printf '#!/bin/sh\necho OLD helper\n' > "$D/home/.local/libexec/gsp-x"
+install_run "$D" >/dev/null || fail "FR-004 --install failed"
+bak1=$(ls "$D/home/.local/bin" | grep '^gsp\.bak\.')
+bak2=$(ls "$D/home/.local/libexec" | grep '^gsp-x\.bak\.')
+[[ -n $bak1 && -n $bak2 ]] || fail "FR-004 no backup written"; ok
+grep -q 'OLD gsp' "$D/home/.local/bin/$bak1" || fail "FR-004 gsp backup"; ok
+grep -q 'OLD helper' "$D/home/.local/libexec/$bak2" \
+  || fail "FR-004 helper backup"; ok
+cmp -s "$D/repo/bin/gsp" "$D/home/.local/bin/gsp" || fail "FR-004 gsp u"; ok
+cmp -s "$D/repo/libexec/gsp-x" "$D/home/.local/libexec/gsp-x" \
+  || fail "FR-004 helper u"; ok
+[[ ${bak1#gsp.bak.} == "${bak2#gsp-x.bak.}" ]] \
+  || fail "FR-004 backups do not share a timestamp"; ok
+n_before=$(ls "$D/home/.local/bin" | grep -c '^gsp\.bak\.' || true)
+install_run "$D" >/dev/null || fail "FR-004 re-run failed"
+n_after=$(ls "$D/home/.local/bin" | grep -c '^gsp\.bak\.' || true)
+[[ $n_before == "$n_after" ]] || fail "FR-004 second run wrote a new backup"; ok
+
+# --- FR-005: --check reports manifest drift too -----------------------
+ck_run() {   # ck_run <dir>
+  GOOSE_CONFIG_DIR="$1/config" GSP_INSTALL_HOME="$1/home" \
+    GSP_RECIPE_SYNC="$RCP" bash "$1/repo/sync-goose-config" --check
+}
+mk_check_fixture() {   # mk_check_fixture <dir>
+  local d=$1
+  rm -rf "$d"; mkdir -p "$d/repo/bin" "$d/repo/libexec" "$d/repo/recipes" \
+    "$d/config/recipes"
+  cp "$repo/sync-goose-config" "$d/repo/sync-goose-config"
+}
+# recipes in sync, one manifest file missing -> non-zero + a missing row
+D="$I/fr005a"; mk_check_fixture "$D"
+printf '#!/bin/sh\necho gsp\n' > "$D/repo/bin/gsp"
+printf '#!/bin/sh\necho helper\n' > "$D/repo/libexec/gsp-x"
+printf 'version: 1.0.0\ntitle: r\n' > "$D/repo/recipes/r.yaml"
+printf 'version: 1.0.0\ntitle: r\n' > "$D/config/recipes/r.yaml"
+printf 'bin/gsp\nlibexec/gsp-x\n' > "$D/repo/install-manifest.txt"
+mkdir -p "$D/home/.local/libexec"
+cp "$D/repo/libexec/gsp-x" "$D/home/.local/libexec/gsp-x"
+rc=0; out=$(ck_run "$D" 2>/dev/null) || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-005a missing manifest file exited 0"; ok
+grep -qxF $'bin/gsp\tmissing' <<<"$out" || fail "FR-005a no missing row"; ok
+# recipes and manifest both in sync -> exit 0, no manifest-drift rows
+D="$I/fr005b"; mk_check_fixture "$D"
+printf '#!/bin/sh\necho gsp\n' > "$D/repo/bin/gsp"
+printf '#!/bin/sh\necho helper\n' > "$D/repo/libexec/gsp-x"
+printf 'version: 1.0.0\ntitle: r\n' > "$D/repo/recipes/r.yaml"
+printf 'version: 1.0.0\ntitle: r\n' > "$D/config/recipes/r.yaml"
+printf 'bin/gsp\nlibexec/gsp-x\n' > "$D/repo/install-manifest.txt"
+mkdir -p "$D/home/.local/bin" "$D/home/.local/libexec"
+cp "$D/repo/bin/gsp" "$D/home/.local/bin/gsp"
+cp "$D/repo/libexec/gsp-x" "$D/home/.local/libexec/gsp-x"
+rc=0; out=$(ck_run "$D" 2>/dev/null) || rc=$?
+[[ $rc -eq 0 ]] || fail "FR-005b in-sync exited $rc: $out"; ok
+grep -qE $'\t(missing|content-differs)$' <<<"$out" \
+  && fail "FR-005b unexpected manifest-drift row: $out"; ok
+# recipes ahead but manifest in sync -> FR-024 alone governs, no manifest row
+D="$I/fr005c"; mk_check_fixture "$D"
+printf '#!/bin/sh\necho gsp\n' > "$D/repo/bin/gsp"
+printf 'version: 1.1.0\ntitle: r\n' > "$D/repo/recipes/r.yaml"
+printf 'version: 1.0.0\ntitle: r\n' > "$D/config/recipes/r.yaml"
+printf 'bin/gsp\n' > "$D/repo/install-manifest.txt"
+mkdir -p "$D/home/.local/bin"
+cp "$D/repo/bin/gsp" "$D/home/.local/bin/gsp"
+rc=0; out=$(ck_run "$D" 2>/dev/null) || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-005c recipes-only drift exited 0"; ok
+grep -qE $'\t(missing|content-differs)$' <<<"$out" \
+  && fail "FR-005c unexpected manifest-drift row: $out"; ok
+# fresh install (no recipes, missing manifest dest) still prints the row
+D="$I/fr005d"; mk_check_fixture "$D"
+printf '#!/bin/sh\necho gsp\n' > "$D/repo/bin/gsp"
+printf 'bin/gsp\n' > "$D/repo/install-manifest.txt"
+rc=0; out=$(ck_run "$D" 2>/dev/null) || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-005d fresh install exited 0"; ok
+grep -qxF $'bin/gsp\tmissing' <<<"$out" \
+  || fail "FR-005d manifest row not printed before the guard: $out"; ok
+# no readable manifest preserves FR-024's own result
+D="$I/fr005e"; mk_check_fixture "$D"
+printf 'version: 1.1.0\ntitle: r\n' > "$D/repo/recipes/r.yaml"
+printf 'version: 1.0.0\ntitle: r\n' > "$D/config/recipes/r.yaml"
+rc=0; out=$(ck_run "$D" 2>/dev/null) || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-005e recipes-only (no manifest) exited 0"; ok
+grep -qE $'\t(missing|content-differs)$' <<<"$out" \
+  && fail "FR-005e manifest drift without a manifest: $out"; ok
+
+# --- FR-006: gsp-drift check, one line, cached, bounded ----------------
+mk_git_pair() {   # mk_git_pair <dir>
+  local d=$1
+  rm -rf "$d"; mkdir -p "$d"
+  git init -q --bare "$d/origin"
+  git init -q -b main "$d/repo"
+  git -C "$d/repo" config user.email t@example.invalid
+  git -C "$d/repo" config user.name tester
+  git -C "$d/repo" remote add origin "$d/origin"
+}
+# (a) stamp=A, empty cache: no output, cache now holds origin_sha=A
+D="$I/fr006a"; mk_git_pair "$D"
+printf 'x\n' > "$D/repo/f"
+git -C "$D/repo" add -A; git -C "$D/repo" commit -qm A
+git -C "$D/repo" push -q -u origin main
+A=$(git -C "$D/repo" rev-parse HEAD)
+write_stamp "$D/stamp.json" "$A"
+out=$(python3 "$DRIFT" check --repo "$D/repo" --stamp "$D/stamp.json" \
+  --cache "$D/cache.json" 2>&1); rc=$?
+[[ $rc -eq 0 && -z $out ]] || fail "FR-006a printed/failed: $out"; ok
+python3 - "$D/cache.json" "$A" <<'PY' || fail "FR-006a cache not origin_sha=A"
+import json, sys
+c = json.load(open(sys.argv[1], encoding="utf-8"))
+assert c["origin_sha"] == sys.argv[2], c
+assert isinstance(c["fetched_at"], (int, float)), c
+PY
+ok
+# (b) push B, re-run immediately: cached fetch not repeated, still no output
+printf 'y\n' > "$D/repo/f"
+git -C "$D/repo" add -A; git -C "$D/repo" commit -qm B
+git -C "$D/repo" push -q origin main
+B=$(git -C "$D/repo" rev-parse HEAD)
+out=$(python3 "$DRIFT" check --repo "$D/repo" --stamp "$D/stamp.json" \
+  --cache "$D/cache.json" 2>&1); rc=$?
+[[ $rc -eq 0 && -z $out ]] || fail "FR-006b printed/failed: $out"; ok
+python3 - "$D/cache.json" "$A" <<'PY' || fail "FR-006b cache origin_sha moved"
+import json, sys
+c = json.load(open(sys.argv[1], encoding="utf-8"))
+assert c["origin_sha"] == sys.argv[2], c
+PY
+ok
+# (c) stale cache: one line naming both shas, cache updated to B
+python3 - "$D/cache.json" <<'PY'
+import json, sys, time
+c = json.load(open(sys.argv[1], encoding="utf-8"))
+c["fetched_at"] = time.time() - 25 * 3600
+json.dump(c, open(sys.argv[1], "w"))
+PY
+out=$(python3 "$DRIFT" check --repo "$D/repo" --stamp "$D/stamp.json" \
+  --cache "$D/cache.json" 2>&1); rc=$?
+[[ $rc -eq 0 ]] || fail "FR-006c check exited $rc"; ok
+[[ $(printf '%s\n' "$out" | grep -c .) == 1 ]] \
+  || fail "FR-006c not one line"; ok
+[[ $out == *${A:0:7}* && $out == *${B:0:7}* ]] \
+  || fail "FR-006c missing shas"; ok
+python3 - "$D/cache.json" "$B" <<'PY' || fail "FR-006c cache not origin_sha=B"
+import json, sys
+c = json.load(open(sys.argv[1], encoding="utf-8"))
+assert c["origin_sha"] == sys.argv[2], c
+PY
+ok
+# (d) stamp is a descendant of origin/main: no output
+D="$I/fr006d"; mk_git_pair "$D"
+printf 'x\n' > "$D/repo/f"
+git -C "$D/repo" add -A; git -C "$D/repo" commit -qm A
+git -C "$D/repo" push -q -u origin main
+printf 'z\n' > "$D/repo/g"
+git -C "$D/repo" add -A; git -C "$D/repo" commit -qm C
+C=$(git -C "$D/repo" rev-parse HEAD)
+write_stamp "$D/stamp.json" "$C"
+out=$(python3 "$DRIFT" check --repo "$D/repo" --stamp "$D/stamp.json" \
+  --cache "$D/cache.json" 2>&1); rc=$?
+[[ $rc -eq 0 && -z $out ]] || fail "FR-006d descendant printed: $out"; ok
+# (e) non-routable origin, --fetch-timeout 1: bounded, silent, exit 0
+D="$I/fr006e"; rm -rf "$D"; mkdir -p "$D/repo"
+git init -q -b main "$D/repo"
+git -C "$D/repo" config user.email t@example.invalid
+git -C "$D/repo" config user.name tester
+printf 'x\n' > "$D/repo/f"
+git -C "$D/repo" add -A; git -C "$D/repo" commit -qm A
+git -C "$D/repo" remote add origin http://10.255.255.1/repo.git
+A=$(git -C "$D/repo" rev-parse HEAD)
+write_stamp "$D/stamp.json" "$A"
+start=$(date +%s)
+out=$(python3 "$DRIFT" check --repo "$D/repo" --stamp "$D/stamp.json" \
+  --cache "$D/no-cache.json" --fetch-timeout 1 2>&1); rc=$?
+elapsed=$(( $(date +%s) - start ))
+[[ $rc -eq 0 && -z $out ]] || fail "FR-006e printed/failed: $out"; ok
+[[ $elapsed -lt 10 ]] || fail "FR-006e fetch not bounded (${elapsed}s)"; ok
+[[ -e "$D/no-cache.json" ]] && fail "FR-006e wrote a cache on fetch failure"; ok
+# (f) non-existent repo dir, and missing stamp: both print nothing, exit 0
+out=$(python3 "$DRIFT" check --repo "$D/does-not-exist" \
+  --stamp "$D/stamp.json" --cache "$D/c.json" 2>&1); rc=$?
+[[ $rc -eq 0 && -z $out ]] || fail "FR-006f nonexistent repo: $out"; ok
+out=$(python3 "$DRIFT" check --repo "$D/repo" \
+  --stamp "$D/no-such-stamp.json" --cache "$D/c2.json" 2>&1); rc=$?
+[[ $rc -eq 0 && -z $out ]] || fail "FR-006f missing stamp: $out"; ok
+
+# --- FR-007: bin/gsp prints the banner once at command start -----------
+D="$I/fr007"; rm -rf "$D"; mkdir -p "$D/bin" "$D/main" "$D/cache" "$D/home"
+cat > "$D/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+echo "FR-007 goose invoked" >&2; exit 99
+EOF
+cat > "$D/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+echo "FR-007 gh invoked" >&2; exit 99
+EOF
+chmod +x "$D/bin/goose" "$D/bin/gh"
+: > "$D/cache/incidents.log"
+git init -q --bare "$D/origin"
+git init -q -b main "$D/repo"
+git -C "$D/repo" config user.email t@example.invalid
+git -C "$D/repo" config user.name tester
+git -C "$D/repo" remote add origin "$D/origin"
+printf 'a\n' > "$D/repo/f"
+git -C "$D/repo" add -A; git -C "$D/repo" commit -qm A
+git -C "$D/repo" push -q -u origin main
+A=$(git -C "$D/repo" rev-parse HEAD)
+printf 'b\n' > "$D/repo/f"
+git -C "$D/repo" add -A; git -C "$D/repo" commit -qm B
+git -C "$D/repo" push -q origin main
+B=$(git -C "$D/repo" rev-parse HEAD)
+write_stamp "$D/stamp.json" "$A"
+run_inc() {
+  GSP_MAIN="$D/main" GSP_CACHE="$D/cache" \
+    GSP_GOOSE_CONFIG_REPO="$D/repo" GSP_INSTALLED_STAMP="$D/stamp.json" \
+    HOME="$D/home" PATH="$D/bin:$PATH" \
+    bash "$repo/bin/gsp" incidents
+}
+run_inc >"$D/out" 2>"$D/err"
+grep -qF "starting command 'incidents'" "$D/err" || fail "FR-007 start note"; ok
+[[ $(grep -cF '; run sync-goose-config --install' "$D/err" || true) == 1 ]] \
+  || fail "FR-007 drift line count: $(cat "$D/err")"; ok
+grep -qF "${A:0:7}" "$D/err" && grep -qF "${B:0:7}" "$D/err" \
+  || fail "FR-007 banner missing shas: $(cat "$D/err")"; ok
+# opt-out skips resolution and the helper entirely
+cat > "$D/bin/gsp-drift-marker" <<'EOF'
+#!/usr/bin/env bash
+touch "${DRIFT_MARKER:-/tmp/fr007-marker}"; echo "helper called" >&2; exit 1
+EOF
+chmod +x "$D/bin/gsp-drift-marker"
+marker="$D/marker"; rm -f "$marker"
+GSP_NO_DRIFT_CHECK=1 GSP_DRIFT="$D/gsp-drift-marker" DRIFT_MARKER="$marker" \
+  run_inc >"$D/out2" 2>"$D/err2"
+[[ -e "$marker" ]] && fail "FR-007 helper called despite opt-out"; ok
+grep -qF '; run sync-goose-config --install' "$D/err2" \
+  && fail "FR-007 opt-out printed drift"; ok
+# in sync (stamp sha == origin/main): no drift line
+write_stamp "$D/stamp.json" "$B"
+rm -f "$D/cache/drift-check.json"
+run_inc >"$D/out3" 2>"$D/err3"
+grep -qF '; run sync-goose-config --install' "$D/err3" \
+  && fail "FR-007 in-sync printed drift: $(cat "$D/err3")"; ok
+
+# --- FR-008: INSTALL.md matches the manifest; docs state the step ------
+INST="$repo/INSTALL.md"
+python3 - "$MAN" "$INST" <<'PY' || fail "FR-008 INSTALL.md != manifest"
+import re, sys
+man, inst = sys.argv[1], sys.argv[2]
+want = {}
+for raw in open(man, encoding="utf-8"):
+    line = raw.strip()
+    if not line or line.startswith("#"):
+        continue
+    dest = ("~/.local/bin/gsp" if line == "bin/gsp"
+            else "~/.local/libexec/" + line[len("libexec/"):])
+    want[dest] = "644" if line.endswith(".json") else "755"
+got = {}
+in_block = False
+for raw in open(inst, encoding="utf-8"):
+    line = raw.rstrip()
+    if line.strip().startswith("```"):
+        in_block = not in_block
+        continue
+    if not in_block:
+        continue
+    line = line.split("#", 1)[0].strip()
+    if not line:
+        continue
+    m = re.match(r"install\s+-Dm(\d+)\s+\S+\s+(\S+)\s*$", line)
+    if not m:
+        raise SystemExit("unparsable install line: %r" % line)
+    got[m.group(2)] = m.group(1)
+assert got == want, (sorted(want.items()), sorted(got.items()))
+PY
+ok
+for f in "$repo/INSTALL.md" "$repo/README.md"; do
+  python3 - "$f" <<'PY' || fail "FR-008 merge-step proximity in ${f#$repo/}"
+import re, sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+merg = [i for i, l in enumerate(lines) if re.search(r"merg", l)]
+inst = [i for i, l in enumerate(lines) if "sync-goose-config --install" in l]
+assert merg and inst, (merg, inst)
+assert any(abs(i - j) <= 5 for i in inst for j in merg), (merg, inst)
+PY
+  ok
+done
+
+# the module and the two scripts still parse / keep verifying
+python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' \
+  "$repo/libexec/gsp-drift" || fail "gsp-drift syntax"; ok
+bash -n "$repo/sync-goose-config" || fail "sync-goose-config syntax"; ok
+
+unset -f write_stamp mk_install_fixture install_run ck_run mk_check_fixture \
+  mk_git_pair run_inc

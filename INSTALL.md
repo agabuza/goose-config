@@ -17,23 +17,31 @@ files into `~/.config/goose`. Preserve any existing authentication material in
 
 The orchestrator **is** part of this repository since 2026-09-22, because
 `ENS-WORKFLOW-001` (the delivery workflow of `agabuza/ensans-storefront`)
-names its commands step by step:
+names its commands step by step. The commands below are generated from, and
+must match exactly, `install-manifest.txt` (ENS-GSP-INSTALL-001 FR-008): the
+same files, the same modes, the same destinations. A single
+`sync-goose-config --install` performs all of them, so once a goose-config
+PR merges, running that install is the next step in this project's own merge
+flow:
 
 ```bash
-install -Dm755 bin/gsp            ~/.local/bin/gsp
-install -Dm755 libexec/gsp-review-io ~/.local/libexec/gsp-review-io
-install -Dm755 libexec/gsp-spec-index ~/.local/libexec/gsp-spec-index   # needs python3 >= 3.9
+install -Dm755 bin/gsp ~/.local/bin/gsp
+install -Dm755 libexec/gsp-calibration ~/.local/libexec/gsp-calibration
+install -Dm755 libexec/gsp-case ~/.local/libexec/gsp-case
 install -Dm755 libexec/gsp-circuit ~/.local/libexec/gsp-circuit
-install -Dm755 libexec/gsp-recipe-sync ~/.local/libexec/gsp-recipe-sync
-install -Dm755 libexec/gsp-usage  ~/.local/libexec/gsp-usage
+install -Dm755 libexec/gsp-drift ~/.local/libexec/gsp-drift
 install -Dm755 libexec/gsp-models ~/.local/libexec/gsp-models
+install -Dm755 libexec/gsp-recipe-sync ~/.local/libexec/gsp-recipe-sync
+install -Dm755 libexec/gsp-review-io ~/.local/libexec/gsp-review-io
+install -Dm755 libexec/gsp-spec-index ~/.local/libexec/gsp-spec-index  # py3.9+
+install -Dm755 libexec/gsp-usage ~/.local/libexec/gsp-usage
 install -Dm644 libexec/models.json ~/.local/libexec/models.json
 ```
 
 `gsp-spec-index` is the deterministic spec index (2026-09-23): `gsp index`,
 `gsp spec get`, `gsp decision status` and the resolved `reading` a review round
 is handed all go through it. Run `tests/run` after installing to prove the
-three binaries agree.
+binaries agree.
 
 `gsp` reads `DASHSCOPE_API_KEY` from the environment; Codex and Claude use
 their own logins. `gsl` remains a
