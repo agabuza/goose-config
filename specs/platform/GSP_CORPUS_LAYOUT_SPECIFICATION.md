@@ -3,7 +3,7 @@
 **Specification ID:** ENS-GSP-CORPUS-001
 **Status:** Proposed — owner-directed (2026-10-07); OD-GSP-CORPUS-001-001
 and OD-GSP-CORPUS-001-002 proposed.
-**Version:** 1.0.3
+**Version:** 1.0.4
 
 ## 0. Scope notes and open questions
 
@@ -161,11 +161,14 @@ ENS-WORKFLOW-001 §2.6's keys — `id`, `title`, `status`, `decided_by`,
 filled from the register bullet, never left blank: a key the bullet
 leaves unstated reads `none`. Every one of the 13 bullets states a
 `revisit_when` (verified 2026-10-07), so each record satisfies §2.6's
-enforced_by-or-revisit_when rule from its bullet alone; were a bullet to
-state neither, the implementer raises it as an OWNER finding rather than
-supplying a value. The bullet's `ruling:` text and any
+enforced_by-or-revisit_when rule from its bullet alone. The bullet's
+`ruling:` text and any
 trailing sentence about merge gating become the record's body, verbatim,
 followed by any Background section FR-005 moves there.
+A header line that would pass 80 columns (H-01) keeps the value's leading
+words and ends ` …`; the full value then opens the body verbatim as
+`**<key>:** <value>`. The index reads one line per key, so a header
+value is never wrapped.
 This unit's own two delegated decisions are written the same way, under
 `specs/platform/decisions/`.
 
@@ -201,8 +204,10 @@ status word, and one sentence of scope. §3 is replaced by a pointer to
 `state/decisions.md`. The file states, once, the reading order: the
 constitution, then only the specification and records a task names.
 *Acceptance:* no `| OD-` row and no `- **OD-` bullet remains in
-`specs/README.md`; every specification path under `specs/features/` and
-`specs/platform/` appears in its §2 table.
+`specs/README.md`; every specification under `specs/features/` and
+`specs/platform/`
+appears in its §2 map, as its directory and its file name (a full path
+can pass 80 columns, so the two are separate code spans).
 
 ### 4.5 Generated state and index
 
@@ -283,8 +288,10 @@ This specification is satisfied when:
    against the repository's own `specs/`.
 2. `bash tests/run` exits 0.
 3. Every recipe under `recipes/` still parses as YAML (none is touched).
-4. No line added or modified exceeds 80 columns. Moved lines that
-   already exceeded 80 columns are not "modified" by a `git mv`.
+4. No line added or modified exceeds 80 columns. Moved text is not
+   "modified": a `git mv`, a history row carried into `specs/changes/`,
+   and a §0 subsection carried into a record keep their lines as they
+   were. `specs/state/*.md` is generated (FR-007) and exempt.
 5. No file's execute mode changes; `tests/corpus` is added 644, like
    the other suites `tests/run` sources.
 6. No recipe's `version:` needs bumping: no file under `recipes/` changes.
@@ -296,4 +303,4 @@ This specification is satisfied when:
 9. This specification PR and its implementing PR are never self-merged
    (house rule 5).
 
-**History:** see specs/changes/, newest v1.0.3
+**History:** see specs/changes/, newest v1.0.4
