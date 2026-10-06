@@ -1,0 +1,396 @@
+# ENS-GSP-LADR-001: one case per FR row, sourced by tests/run.
+#
+# Sourced early, ahead of the corpus cases, for the same reason
+# tests/hardening/telemetry/calibration/continuity are: tests/run stops
+# at its first failure, and a case placed behind an unrelated red one
+# would never run.
+#
+# Every case is local: a `goose` shim on PATH, a throw-away $GSP_CACHE,
+# and - for the push post-condition - a real bare git `origin`
+# (continuity's own fixture shape, reused here). No network, no model
+# call, no read of the real ~/.cache/gsp.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+L="$tmp/ladder"; mkdir -p "$L/bin" "$L/recipes" "$L/main"
+
+# bin/gsp is a library followed by a command dispatcher (the split
+# tests/hardening, tests/telemetry and tests/calibration already use):
+# everything up to `cmd=${1:-}` is the library, and a case that wants
+# classify_out, post_condition_for, head_of_checked or goose_run
+# directly sources exactly that much, so no case arm runs and no
+# argument has to be invented to reach a function.
+LLIB="$L/gsp-lib.sh"
+awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$LLIB"
+grep -q '^goose_run() {' "$LLIB" || fail "gsp library split lost goose_run"
+grep -q '^post_condition_for() {' "$LLIB" \
+  || fail "gsp library split lost post_condition_for"
+grep -q '^head_of_checked() {' "$LLIB" \
+  || fail "gsp library split lost head_of_checked"; ok
+
+# ladder <snippet> : run <snippet> with that library loaded. Environment
+# comes from the caller, so each case sets its own GSP_CACHE/GSP_MAIN.
+# GOOSE_SESSIONS_DB is pinned absent unless the caller names one, the
+# same reason tests/hardening's hard() does: the turn-cap resolution
+# must see the static floor, not whatever sessions.db this host has.
+ladder() { GOOSE_SESSIONS_DB="${GOOSE_SESSIONS_DB:-$L/absent.db}" \
+             bash -euo pipefail -c 'source "$1"; source "$2"' \
+             _ "$LLIB" "$1"; }
+
+# A `goose` that records its whole argv and plays back whatever text a
+# case asks for. Individual cases below overwrite this with a more
+# elaborate shim where the fixture needs state across calls (FR-002,
+# FR-004) or a real push (FR-004's push kind).
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "goose is ready"
+exit "${GOOSE_SHIM_EXIT:-0}"
+EOF
+chmod +x "$L/bin/goose"
+export PATH="$L/bin:$PATH"
+
+# --- FR-001: classify_out catches an error-only `ok` before the ------
+# st==0 shortcut fires, from the identical phrase taxonomy already in
+# the file plus the four new transient phrases issue #57 names.
+cat > "$L/s-fr001a.sh" <<'EOF'
+t=$'goose is ready\n'\
+$'Rate limit exceeded: The usage limit has been reached.\n'\
+$'Network error: Could not connect to chatgpt.com'
+got=$(classify_out "$t" 0)
+[[ $got == quota ]] \
+  || { echo "PR#56 fixture classified $got, want quota"; exit 1; }
+EOF
+GSP_CACHE="$L/c-fr001a" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  ladder "$L/s-fr001a.sh" || fail "FR-001 PR#56 fixture misclassified"; ok
+
+cat > "$L/s-fr001b.sh" <<'EOF'
+t=$'goose is ready\n'\
+$'Network error: Stream decode error: error decoding response body\n'\
+$'Please resend your message to try again.'
+got=$(classify_out "$t" 0)
+[[ $got == transient ]] \
+  || { echo "pr142-round2 fixture classified $got, want transient"; exit 1; }
+EOF
+GSP_CACHE="$L/c-fr001b" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  ladder "$L/s-fr001b.sh" \
+  || fail "FR-001 pr142-round2 fixture misclassified"; ok
+
+# Negative control: a new phrase appears only in EARLIER tool output,
+# never in the last four non-blank lines - a real result must stay ok.
+cat > "$L/s-fr001c.sh" <<'EOF'
+t=$'goose is ready\n'\
+$'Network error seen in an old log, already retried\n'\
+$'some tool output\nmore tool output\n## Verdict\n`READY`\n\nall clean'
+got=$(classify_out "$t" 0)
+[[ $got == ok ]] \
+  || { echo "negative control classified $got, want ok"; exit 1; }
+EOF
+GSP_CACHE="$L/c-fr001c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  ladder "$L/s-fr001c.sh" \
+  || fail "FR-001 negative control turned a real result into a failure"; ok
+
+# --- FR-002: no second mechanism - the existing quota/transient switch -
+# already drives the fallback once FR-001 reclassifies an error-only ok.
+# Recipe "impl" carries no post-condition (FR-003), so this case is
+# about the ladder switch alone.
+c="$L/c-fr002"; mkdir -p "$c"; echo 0 > "$c/goose.state"
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+n=$(( $(cat "$GOOSE_SHIM_STATE") + 1 )); printf '%s' "$n" > "$GOOSE_SHIM_STATE"
+echo "goose is ready"
+if [[ $n -eq 1 ]]; then
+  echo "Rate limit exceeded: The usage limit has been reached."
+fi
+exit 0
+EOF
+chmod +x "$L/bin/goose"
+cat > "$L/s-fr002.sh" <<'EOF'
+ladder_for() { printf '%s\n' "rung2 m2"; }
+goose_run impl --provider rung1 --model m1
+EOF
+GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  GOOSE_SHIM_CALLS="$c/goose.calls" GOOSE_SHIM_STATE="$c/goose.state" \
+  ladder "$L/s-fr002.sh" || fail "FR-002 goose_run did not return 0"
+[[ $(sed -n '1p' "$c/fallback.log" | cut -f3,4) == $'rung1/m1\tquota' ]] \
+  || fail "FR-002 rung 1 not classified quota: $(sed -n '1p' "$c/fallback.log")"
+[[ $(sed -n '2p' "$c/fallback.log" | cut -f3,4) == $'rung2/m2\tok' ]] \
+  || fail "FR-002 rung 2 not classified ok: $(sed -n '2p' "$c/fallback.log")"
+[[ $(grep -c . "$c/goose.calls") -eq 2 ]] \
+  || fail "FR-002 expected exactly 2 goose calls, not a wasted retry"
+ok
+
+# --- FR-003: post_condition_for maps recipe -> verdict|push|none -------
+cat > "$L/s-fr003.sh" <<'EOF'
+for r in pr-review spec-review spec-verify review-dashscope \
+         spec-code-dashscope; do
+  got=$(post_condition_for "$r")
+  [[ $got == verdict ]] || { echo "$r -> '$got', want verdict"; exit 1; }
+done
+for r in spec-author pr-fix; do
+  got=$(post_condition_for "$r")
+  [[ $got == push ]] || { echo "$r -> '$got', want push"; exit 1; }
+done
+for r in impl made-up-recipe-xyz; do
+  got=$(post_condition_for "$r")
+  [[ -z $got ]] || { echo "$r -> '$got', want empty"; exit 1; }
+done
+EOF
+GSP_CACHE="$L/c-fr003" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  ladder "$L/s-fr003.sh" || fail "FR-003 post_condition_for table"; ok
+
+# --- FR-004: an `ok` that fails its post-condition reclassifies --------
+# transient; a post-condition that passes changes nothing.
+# -- verdict kind: rung 1's reply has no verdict, rung 2's does. --------
+c="$L/c-fr004v"; mkdir -p "$c"; echo 0 > "$c/goose.state"
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+n=$(( $(cat "$GOOSE_SHIM_STATE") + 1 )); printf '%s' "$n" > "$GOOSE_SHIM_STATE"
+echo "goose is ready"
+if [[ $n -eq 1 ]]; then
+  echo "an ordinary successful-looking reply, no verdict here"
+else
+  echo "## Verdict"; echo '`READY`'
+fi
+exit 0
+EOF
+chmod +x "$L/bin/goose"
+cat > "$L/s-fr004v.sh" <<'EOF'
+ladder_for() { printf '%s\n' "rung2 m2"; }
+goose_run pr-review --provider rung1 --model m1
+EOF
+GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" GSP_RETRIES=0 \
+  GOOSE_SHIM_CALLS="$c/goose.calls" GOOSE_SHIM_STATE="$c/goose.state" \
+  ladder "$L/s-fr004v.sh" || fail "FR-004 verdict fixture: goose_run failed"
+row1=$(sed -n '1p' "$c/fallback.log")
+[[ $(cut -f3,4 <<<"$row1") == $'rung1/m1\ttransient' ]] \
+  || fail "FR-004 verdict: rung 1 not reclassified transient: $row1"
+[[ $(sed -n '2p' "$c/fallback.log" | cut -f3,4) == $'rung2/m2\tok' ]] \
+  || fail "FR-004 verdict: rung 2 not ok: $(sed -n '2p' "$c/fallback.log")"
+grep -q 'post-condition unmet' "$c/incidents.log" \
+  || fail "FR-004 verdict: incident did not identify post-condition unmet"
+ok
+
+# -- push kind: a real bare origin, continuity's own fixture shape. ----
+PF="$L/push-fixture"; rm -rf "$PF"; mkdir -p "$PF"
+git init -q --bare "$PF/origin"
+git init -q -b main "$PF/seed" >/dev/null
+git -C "$PF/seed" config user.email t@example.invalid
+git -C "$PF/seed" config user.name tester
+echo base > "$PF/seed/f.txt"
+git -C "$PF/seed" add -A
+git -C "$PF/seed" commit -qm base
+git -C "$PF/seed" remote add origin "$PF/origin"
+git -C "$PF/seed" push -q origin main
+git -C "$PF/seed" checkout -q -b feat/push-test
+git -C "$PF/seed" push -q origin feat/push-test
+git clone -q "$PF/origin" "$PF/wt" >/dev/null
+git -C "$PF/wt" config user.email t@example.invalid
+git -C "$PF/wt" config user.name tester
+git -C "$PF/wt" checkout -q feat/push-test
+
+c="$L/c-fr004p"; mkdir -p "$c"
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "goose is ready"
+for a in "$@"; do
+  if [[ $a == rung2 ]]; then
+    echo "pushed" >> f.txt
+    git add -A
+    git commit -qm "push by rung2" >/dev/null
+    git push -q origin HEAD:feat/push-test
+    break
+  fi
+done
+exit 0
+EOF
+chmod +x "$L/bin/goose"
+cat > "$L/s-fr004p.sh" <<'EOF'
+ladder_for() { printf '%s\n' "rung2 m2"; }
+cd "$MAIN"
+goose_run pr-fix --provider rung1 --model m1 --post-ref feat/push-test
+EOF
+GSP_CACHE="$c" GSP_MAIN="$PF/wt" GOOSE_RECIPE_PATH="$L/recipes" \
+  GSP_RETRIES=0 \
+  ladder "$L/s-fr004p.sh" || fail "FR-004 push fixture: goose_run failed"
+row1=$(sed -n '1p' "$c/fallback.log")
+[[ $(cut -f3,4 <<<"$row1") == $'rung1/m1\ttransient' ]] \
+  || fail "FR-004 push: rung 1 not reclassified transient: $row1"
+[[ $(sed -n '2p' "$c/fallback.log" | cut -f3,4) == $'rung2/m2\tok' ]] \
+  || fail "FR-004 push: rung 2 not ok: $(sed -n '2p' "$c/fallback.log")"
+[[ $(git -C "$PF/origin" rev-parse feat/push-test) \
+   == $(git -C "$PF/wt" rev-parse feat/push-test) ]] \
+  || fail "FR-004 push: origin does not have rung 2's commit"
+ok
+
+# -- every rung fails its post-condition: 1, every row transient. ------
+c="$L/c-fr004f"; mkdir -p "$c"
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "goose is ready"
+exit 0
+EOF
+chmod +x "$L/bin/goose"
+cat > "$L/s-fr004f.sh" <<'EOF'
+ladder_for() { printf '%s\n' "rung2 m2"; }
+cd "$MAIN"
+goose_run pr-fix --provider rung1 --model m1 --post-ref feat/push-test
+EOF
+if GSP_CACHE="$c" GSP_MAIN="$PF/wt" GOOSE_RECIPE_PATH="$L/recipes" \
+     GSP_RETRIES=0 \
+     ladder "$L/s-fr004f.sh" >/dev/null 2>&1; then
+  fail "FR-004 every-rung-fails: goose_run should have returned 1"
+fi
+[[ $(grep -c . "$c/fallback.log") -eq 2 ]] \
+  || fail "FR-004 every-rung-fails: expected 2 fallback.log rows"
+rows=$(cat "$c/fallback.log")
+[[ $(cut -f4 "$c/fallback.log" | sort -u) == transient ]] \
+  || fail "FR-004 every-rung-fails: a row was not transient: $rows"
+incidents=$(grep -c 'post-condition unmet' "$c/incidents.log")
+[[ $incidents -eq 2 ]] \
+  || fail "FR-004 every-rung-fails: incidents did not all identify unmet"
+ok
+
+# -- an ls-remote failure is a git error, not a classification. --------
+c="$L/c-fr004g"; mkdir -p "$c"
+mkdir -p "$L/no-origin-main"; git init -q "$L/no-origin-main" >/dev/null
+cat > "$L/s-fr004g.sh" <<'EOF'
+goose_run pr-fix --provider rung1 --model m1 --post-ref some-branch
+EOF
+if GSP_CACHE="$c" GSP_MAIN="$L/no-origin-main" GOOSE_RECIPE_PATH="$L/recipes" \
+     GOOSE_SHIM_CALLS="$c/goose.calls" \
+     ladder "$L/s-fr004g.sh" >/dev/null 2>&1; then
+  fail "FR-004 git failure: goose_run should have returned 1"
+fi
+[[ ! -e "$c/goose.calls" ]] \
+  || fail "FR-004 git failure: goose was invoked despite the git failure"
+[[ ! -s "$c/fallback.log" ]] \
+  || fail "FR-004 git failure: a fallback.log row was written"
+[[ ! -s "$c/incidents.log" ]] \
+  || fail "FR-004 git failure: an incident was recorded"
+ok
+
+# --- FR-005: every push call site passes --post-ref --------------------
+mapfile -t sites < <(
+  grep -n -E 'goose_run (spec-author|pr-fix) ' "$repo/bin/gsp" | cut -d: -f1
+)
+[[ ${#sites[@]} -eq 6 ]] \
+  || fail "FR-005: expected 6 push call sites, found ${#sites[@]}"
+for ln in "${sites[@]}"; do
+  nxt=$(sed -n "$((ln+1))p" "$repo/bin/gsp")
+  [[ $nxt == *--post-ref* ]] \
+    || fail "FR-005: call site at bin/gsp:$ln has no --post-ref next"
+done
+ok
+
+# A push recipe with no --post-ref fails invocation before any rung.
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "goose is ready"; exit 0
+EOF
+chmod +x "$L/bin/goose"
+cat > "$L/s-fr005.sh" <<'EOF'
+if goose_run spec-author --provider rung1 --model m1; then
+  echo "expected invocation failure"; exit 1
+fi
+EOF
+c="$L/c-fr005"; mkdir -p "$c"
+GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  GOOSE_SHIM_CALLS="$c/goose.calls" \
+  ladder "$L/s-fr005.sh" \
+  || fail "FR-005: goose_run spec-author without --post-ref should fail cleanly"
+[[ ! -e "$c/goose.calls" ]] \
+  || fail "FR-005: goose was invoked despite the missing --post-ref"
+ok
+
+# --- FR-006: provider_ready's timeout actually kills a hung stream -----
+grep -q -- 'timeout --kill-after=10s "\${GSP_PROBE_TIMEOUT:-120}"' \
+  "$repo/bin/gsp" || fail "FR-006: provider_ready has no --kill-after=10s"
+ok
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+trap '' TERM
+exec sleep 120
+EOF
+chmod +x "$L/bin/goose"
+cat > "$L/s-fr006.sh" <<'EOF'
+t0=$(date +%s)
+if provider_ready testprov testmodel; then
+  echo "unexpectedly ready"; exit 1
+fi
+t1=$(date +%s)
+printf '%s\n' "$(( t1 - t0 ))"
+EOF
+dur=$(GSP_CACHE="$L/c-fr006" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  GSP_PROBE_TIMEOUT=2 ladder "$L/s-fr006.sh") \
+  || fail "FR-006 provider_ready fixture failed"
+[[ $dur -le 20 ]] \
+  || fail "FR-006: provider_ready took ${dur}s - --kill-after did not bind"
+ok
+
+# --- FR-007: gsp probe runs its nine rungs concurrently -----------------
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+sleep "$(( ${GSP_PROBE_TIMEOUT:-120} - 1 ))"
+echo "goose is ready"
+exit 0
+EOF
+chmod +x "$L/bin/goose"
+t0=$(date +%s)
+if ! out=$(GSP_CACHE="$L/c-fr007" GSP_MAIN="$L/main" GSP_REPO=fixture/repo \
+             GOOSE_RECIPE_PATH="$L/recipes" GSP_PROBE_TIMEOUT=3 \
+             bash "$repo/bin/gsp" probe 2>/dev/null); then
+  fail "FR-007: gsp probe exited non-zero"
+fi
+t1=$(date +%s); elapsed=$(( t1 - t0 ))
+(( elapsed <= 8 )) \
+  || fail "FR-007: gsp probe took ${elapsed}s - rungs did not run in parallel"
+statuses=$(awk 'NR>1{print $3}' <<<"$out")
+[[ $(grep -cx ok <<<"$statuses") -eq 9 ]] \
+  || fail "FR-007: not all nine rungs reported ok: $statuses"
+ok
+
+# --- FR-008: an overall cap; a still-running rung reports TIMEOUT -------
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+for a in "$@"; do
+  if [[ $a == granite-agent ]]; then
+    sleep 10
+    echo "goose is ready"
+    exit 0
+  fi
+done
+echo "goose is ready"
+exit 0
+EOF
+chmod +x "$L/bin/goose"
+t0=$(date +%s)
+if ! out=$(GSP_CACHE="$L/c-fr008" GSP_MAIN="$L/main" GSP_REPO=fixture/repo \
+             GOOSE_RECIPE_PATH="$L/recipes" GSP_PROBE_TIMEOUT=30 \
+             GSP_PROBE_CAP=3 bash "$repo/bin/gsp" probe 2>/dev/null); then
+  fail "FR-008: gsp probe should exit 0 even with a hung rung"
+fi
+t1=$(date +%s); elapsed=$(( t1 - t0 ))
+(( elapsed <= 8 )) \
+  || fail "FR-008: gsp probe took ${elapsed}s - the overall cap did not bind"
+[[ $(awk '$1=="ollama"{print $3}' <<<"$out") == TIMEOUT ]] \
+  || fail "FR-008: the hung rung did not report TIMEOUT: $out"
+[[ $(awk 'NR>1 && $1!="ollama"{print $3}' <<<"$out" | grep -cx ok) -eq 8 ]] \
+  || fail "FR-008: the other eight rungs were not all ok: $out"
+[[ $(awk 'NR>1' <<<"$out" | wc -l) -eq 9 ]] \
+  || fail "FR-008: gsp probe did not print all nine rows: $out"
+ok
+
+# restore the shim to its default, stateless form before this file ends,
+# so a later suite that reuses "goose" on PATH sees a harmless default.
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+exit "${GOOSE_SHIM_EXIT:-0}"
+EOF
+chmod +x "$L/bin/goose"

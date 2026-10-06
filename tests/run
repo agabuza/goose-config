@@ -34,6 +34,11 @@ source "$here/calibration"
 # and the fresh review base are never hidden behind an unrelated failure.
 source "$here/continuity"
 
+# ENS-GSP-LADR-001 ladder correctness cases, same placement and the same
+# reason: classify_out's tail-phrase check, the post-condition registry
+# and gsp probe's concurrency must not sit behind an unrelated failure.
+source "$here/ladder"
+
 cat > "$tmp/specs/THING_SPECIFICATION.md" <<'EOF'
 # Thing Specification
 
