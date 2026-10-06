@@ -188,11 +188,10 @@ The constitution `gsp` passes to every role working in this repository:
   pr-review and spec-review?; status: accepted; decided_by: owner; date:
   2026-10-06; scope: ENS-GSP-HYG-001 §3; supersedes: none; ruling: no — the
   cache-friendly reorder is scoped to `recipes/pr-review.yaml` and
-  `recipes/spec-review.yaml` (the interim default; the implementation also
-  applied it to the two amendment recipes so FR-006 holds), leaving
-  `spec-author.yaml` and `pr-fix.yaml` for a future unit; revisit_when: a
-  cache-read baseline shows either recipe below the 85% target. No longer blocks
-  MERGE of the implementing PR (#76, merged 2026-10-06).
+  `recipes/spec-review.yaml` (the interim default), leaving `spec-author.yaml`
+  and `pr-fix.yaml` for a future unit; revisit_when: a cache-read baseline shows
+  either recipe below the 85% target. No longer blocks MERGE of the implementing
+  PR (#76, merged 2026-10-06).
 - **OD-GSP-HYG-001-002** — title: How much of the "no `{{ }}` before the final
   section" lint applies today?; status: accepted; decided_by: owner; date:
   2026-10-06; scope: ENS-GSP-HYG-001 FR-006; supersedes: none; ruling: the fixed

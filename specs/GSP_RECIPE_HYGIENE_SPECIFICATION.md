@@ -447,8 +447,8 @@ No recipe generation from manifests, no `roles/<role>.yaml` compiler, no
 shared-fragment composition and no retiring `.bak.*` files beyond what
 `.gitignore` already does — all of issue #40, explicitly deferred by the
 problem statement's own non-goals line. No change to
-`recipes/ui-check-code-aware.yaml` (OD-GSP-HYG-001-004, §0.4) — it stays,
-pending the owner's answer. No reorder of `recipes/spec-author.yaml` or
+`recipes/ui-check-code-aware.yaml` (OD-GSP-HYG-001-004, §0.4) — it stays
+(accepted by the owner 2026-10-06). No reorder of `recipes/spec-author.yaml` or
 `recipes/pr-fix.yaml` (OD-GSP-HYG-001-001, §0.1) — left for a future unit.
 No migration of the five recipes on FR-006's exception list
 (OD-GSP-HYG-001-002, §0.2) off that list — a future unit's job, one at a
