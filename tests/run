@@ -39,6 +39,14 @@ source "$here/continuity"
 # and gsp probe's concurrency must not sit behind an unrelated failure.
 source "$here/ladder"
 
+# ENS-GSP-AMEND-001 post-READY amendment round cases, same placement and
+# the same reason: ahead of the corpus cases, so the ancestor/delta
+# computation, the amendment recipe selection and `gsp decide` are never
+# hidden behind an unrelated failure. Sourced after continuity: it reuses
+# that file's fixture bare repository and shims rather than rebuilding
+# them.
+source "$here/amendment"
+
 cat > "$tmp/specs/THING_SPECIFICATION.md" <<'EOF'
 # Thing Specification
 

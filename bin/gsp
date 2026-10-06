@@ -771,6 +771,12 @@ timeout_for() {   # timeout_for <recipe> -> seconds
     pr-review)                          printf 1500 ;;
     pr-fix)                             printf 1800 ;;
     impl)                               printf 5400 ;;
+    # ENS-GSP-AMEND-001 FR-008: the same timeout as each recipe's full
+    # counterpart - a brand-new recipe name with no arm here would fall
+    # into the catch-all below, which is not enough time to even read a
+    # 200-line amendment delta.
+    pr-review-amendment)                printf 1500 ;;
+    spec-review-amendment)              printf 1500 ;;
     *)                                  printf 600  ;;
   esac
 }
@@ -791,6 +797,12 @@ max_turns_floor() {   # max_turns_floor <recipe> -> the static floor
     pr-review)                          printf 25 ;;
     pr-fix)                             printf 30 ;;
     impl)                               printf 60 ;;
+    # ENS-GSP-AMEND-001 FR-008: same floor as each full counterpart, used
+    # as the small-sample fallback until each amendment recipe name has
+    # its own calibrated cohort (ENS-GSP-CALIB-001 FR-002) - never the
+    # catch-all's floor of 8, which a 200-line delta can exceed easily.
+    pr-review-amendment)                printf 25 ;;
+    spec-review-amendment)              printf 25 ;;
     *)                                  printf 8  ;;
   esac
 }
@@ -1508,6 +1520,33 @@ mark_verdict_partial() {   # <findings-file> <turns> <cap>
   rm -f "$tmp"
 }
 
+# ENS-GSP-AMEND-001 FR-006. An amendment round's findings gain one line
+# strictly below the ## Verdict value, naming the cumulative delta it
+# actually reviewed. Called AFTER mark_verdict_partial, so it can never
+# occupy the first non-blank line that function replaces - it inserts
+# immediately after whatever that line now reads (READY, ISSUES: n, or
+# PARTIAL), never overwriting it.
+insert_amendment_note() {   # <findings-file> <line>
+  local f=$1 line=$2 tmp="$1.amend.tmp"
+  awk -v line="$line" '
+    !inserted && seen && /[^[:space:]]/ { print; print line; inserted=1; next }
+    /^[[:space:]]*## Verdict/ { seen = 1 }
+    { print }
+  ' "$f" > "$tmp" && mv "$tmp" "$f"
+  rm -f "$tmp"
+}
+
+# ENS-GSP-AMEND-001 FR-012. "Open" means gsp-spec-index's own STATUS_MAP
+# (libexec/gsp-spec-index) does not resolve the raw register state to
+# accepted or superseded; a state it does not recognise at all - same as
+# no state found - counts as open, the same "ambiguous reads as needing
+# the owner's attention" bias decide_packet already applies. The state
+# helper owns STATUS_MAP and its STATE_RE/BARE_STATE_RE vocabulary, so no
+# second state list can drift here; an unavailable answer remains open.
+decision_is_open() {   # decision_is_open <raw-state-or-empty>
+  [[ $(spec_index state-is-open "${1:-}" 2>/dev/null) == open ]]
+}
+
 decide_packet() {   # decide_packet <pr> <findings-file>
   local pr=$1 f=$2
   echo ""
@@ -1551,6 +1590,19 @@ decisions_for_body() {
     out+="$(spec_index decision "$id" 2>/dev/null | head -1 || echo "$id: unknown - no record, no register row")"$'\n'
   done
   [[ -n $out ]] && printf '%s' "$out"
+}
+# record_state <ID> -> a specs/**/decisions record's own `status:` cell,
+# resolved through gsp-spec-index's STATE_RE/BARE_STATE_RE + STATUS_MAP
+# (FR-012), empty when the id has no record or its cell names no state
+# word. `decisions_for_body` prints a register row's `state=` but a
+# record's `id:` line only, so the state of a record is read here, under
+# the id that line names.
+record_state() {
+  local cell
+  cell=$(spec_index decision "$1" 2>/dev/null \
+           | sed -nE '/^status:/{s/^status:[[:space:]]*//p;q}') || cell=''
+  [[ -n $cell ]] || return 0
+  spec_index state-map "$cell" 2>/dev/null || true
 }
 pr_body_file() {   # pr_body_file <pr> -> cached body path (refetched each call)
   local f="$CACHE/pr$1.body"
@@ -1675,6 +1727,25 @@ gsp_case() {   # gsp_case <pr> <subcommand> [args...]
   [[ -n ${CASE_LIB:-} && -r ${CASE_LIB:-} ]] || return 1
   python3 "$CASE_LIB" --cache "$CACHE" --pr "$pr" "$@"
 }
+
+# ENS-GSP-AMEND-001: the ancestor/delta/escalation computation (FR-001..
+# FR-003) and the whole-PR owner-decision gatherer (FR-011..FR-013).
+# Same discovery convention as CASE_LIB: a missing helper escalates every
+# round to the full path rather than failing one.
+AMEND_LIB=${GSP_AMEND_LIB:-}
+if [[ -z $AMEND_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-amendment" \
+            "$HOME/.local/libexec/gsp-amendment"; do
+    if [[ -r $_k ]]; then AMEND_LIB=$_k; break; fi
+  done
+fi
+DECIDE_LIB=${GSP_DECIDE_LIB:-}
+if [[ -z $DECIDE_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-decide" \
+            "$HOME/.local/libexec/gsp-decide"; do
+    if [[ -r $_k ]]; then DECIDE_LIB=$_k; break; fi
+  done
+fi
 
 # FR-001: one path, named in one place, so the reviewer call, the fixer call
 # and `gsp clean` cannot disagree about where the file is.
@@ -2938,6 +3009,56 @@ review)
       || die "review dependencies were prepared but vitest is still unavailable in $REVIEW"
   fi
   r=$(next_round "$pr")
+  review_recipe=${GSP_REVIEW_RECIPE:-pr-review}
+
+  # ENS-GSP-AMEND-001 FR-004/FR-005/FR-006/FR-007. A round reviewing a tree
+  # that is a small, already-scoped step past this PR's own last READY head
+  # (#52's ready_ack) earns a light AMENDMENT recipe at STANDARD tier
+  # instead of paying for a full frontier round that re-confirms what
+  # already passed (issue #67: 27% of posted rounds were exactly this).
+  # GSP_AMEND_DISABLE=1 is the one escape hatch (mirrors GSP_NO_FALLBACK):
+  # every round then proceeds exactly as it does today, regardless of
+  # ready_ack state, and libexec/gsp-amendment is never invoked.
+  amend_selected=0
+  if [[ ${GSP_AMEND_DISABLE:-0} != 1 ]]; then
+    amend_ack_sha=$(ready_ack_sha "$pr")
+    if [[ -n $amend_ack_sha ]]; then
+      amend_decision=escalate; amend_reason="amendment check unavailable"
+      amend_lines=0
+      amend_head=$(current_head "$pr") || amend_head=""
+      if [[ -n $amend_head && -n ${AMEND_LIB:-} && -r ${AMEND_LIB:-} ]] \
+         && amend_json=$(python3 "$AMEND_LIB" --plan --repo-dir "$REVIEW" \
+               --base "refs/remotes/origin/$base_branch" \
+               --ready-sha "$amend_ack_sha" --head-sha "$amend_head" \
+               2>/dev/null)
+      then
+        IFS=$'\x1e' read -r amend_decision amend_reason amend_lines <<<"$(
+          python3 -c 'import json,sys
+d = json.loads(sys.argv[1])
+sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
+          "$amend_json")"
+      fi
+      if [[ $amend_decision == amendment ]]; then
+        note "amendment: cumulative delta since $amend_ack_sha" \
+             "($amend_lines lines)"
+        amend_recipe="${review_recipe}-amendment"
+        if [[ -r "$RECIPES/$amend_recipe.yaml" ]]; then
+          review_recipe=$amend_recipe
+          amend_selected=1
+          if [[ ${#REVIEW_OVERRIDE[@]} -eq 0 ]]; then
+            amend_p=${GSP_AMEND_PROVIDER:-chatgpt_codex}
+            amend_m=${GSP_AMEND_MODEL:-gpt-5.6-terra}
+            REVIEW_OVERRIDE=(--provider "$amend_p" --model "$amend_m")
+          fi
+        else
+          note "amendment: no $amend_recipe recipe -" \
+               "falling back to the full round"
+        fi
+      else
+        note "escalating to a full round: $amend_reason"
+      fi
+    fi
+  fi
 
   # Granular review tiering (opt-in: GSP_REVIEW_AUTOTIER=1).
   #
@@ -2952,7 +3073,11 @@ review)
   # the branch point, and never when the PR touches specs/ - a spec change in an
   # implementation PR is itself a section 2 step 5 violation the reviewer has to
   # be sharp enough to catch. Anything outside those bounds stays on sol.
-  if [[ ${GSP_REVIEW_AUTOTIER:-0} == 1 && ${#REVIEW_OVERRIDE[@]} -eq 0 && $r -ge 2 ]]; then
+  # ENS-GSP-AMEND-001 FR-005: never when this round already tiered down via
+  # an amendment recipe - both mechanisms write REVIEW_OVERRIDE, and running
+  # both would make this re-evaluation silently clobber the tier FR-005 set.
+  if [[ ${GSP_REVIEW_AUTOTIER:-0} == 1 && ${#REVIEW_OVERRIDE[@]} -eq 0 \
+        && $r -ge 2 && $amend_selected -eq 0 ]]; then
     at_files=$(gh pr view "$pr" --repo "$REPO" --json files -q '.files[].path' 2>/dev/null || true)
     at_lines=$(gh pr view "$pr" --repo "$REPO" --json files \
                  -q '[.files[] | .additions + .deletions] | add // 0' 2>/dev/null || echo 99999)
@@ -2968,7 +3093,6 @@ review)
     fi
   fi
   out="$CACHE/pr$pr-round$r.md"
-  review_recipe=${GSP_REVIEW_RECIPE:-pr-review}
   note "review round $r -> $out (recipe: $review_recipe)"
   raw="$CACHE/pr$pr-round$r.raw.log"
   # The recipe now permits `delegate` for mechanical enumeration only, and
@@ -3049,6 +3173,16 @@ review)
       "turns=$round_turns cap=$review_cap"
     mark_verdict_partial "$out" "$round_turns" "$review_cap"
   fi
+  # ENS-GSP-AMEND-001 FR-006. Only when FR-005 actually selected a light
+  # recipe for this round, and only after mark_verdict_partial above, so
+  # this line can never occupy the slot that function replaces. An
+  # escalated round, or one with no ready_ack at all, is untouched.
+  if [[ $amend_selected == 1 ]]; then
+    amend_note="AMENDMENT round: cumulative delta since $amend_ack_sha "
+    amend_note+="($amend_lines lines) — light review (decision"
+    amend_note+=" conformance, contradictions, gates)."
+    insert_amendment_note "$out" "$amend_note"
+  fi
   # The offline path reads this file, not GitHub, so it needs the same fact.
   if rh=$(current_head "$pr") && [[ -n $rh ]]; then
     printf '\n<!-- gsp:reviewed round=%s head=%s -->\n' "$r" "$rh" >> "$out"
@@ -3093,6 +3227,68 @@ findings)
   printf '%s\n' "$out" > "$f"
   note "round ${r:-?} pulled from GitHub -> $f"
   cat "$f"
+  ;;
+
+decide)
+  # ENS-GSP-AMEND-001 FR-011/FR-012/FR-013: every open owner decision for
+  # one PR, gathered from every round posted on it (not only the round
+  # that triggered a DECIDE escalation), in one sitting. Read-only: no
+  # `goose run`, no write to the PR itself.
+  [[ $# -ge 1 ]] || die "usage: gsp decide <pr>   (local, free, read-only)"
+  pr=$1
+  [[ -n ${DECIDE_LIB:-} && -r ${DECIDE_LIB:-} ]] \
+    || die "libexec/gsp-decide is missing"
+  decide_json=$(python3 "$DECIDE_LIB" --repo "$REPO" --pr "$pr" \
+                  --cache "$CACHE") || die "gsp decide: gathering failed"
+  owner_count=$(python3 -c 'import json, sys
+print(len(json.load(sys.stdin)["owner"]))' <<<"$decide_json")
+  # FR-011/FR-012: every OD-*/DEC-* id this PR's own body names, each with
+  # its current registered state, so the owner sees settled items next to
+  # the open ones rather than a list that silently drops them. "Open" is
+  # gsp-spec-index's STATUS_MAP semantics, via decision_is_open above:
+  # proposed/unstated/reopened/deferred/moot count open; accepted/resolved/
+  # closed/adopted/superseded are settled.
+  decide_body=$(pr_body_file "$pr")
+  decide_lines=""; decide_open=0
+  if [[ -s $decide_body ]]; then
+    while IFS= read -r decide_line; do
+      [[ -n $decide_line ]] || continue
+      decide_raw=$(sed -nE 's/.*state=([A-Za-z]+).*/\1/p' <<<"$decide_line")
+      if [[ -z $decide_raw && $decide_line == id:* ]]; then
+        # A decision resolved to a specs/**/decisions record prints its
+        # header block, not a register row's `state=` line, so its own
+        # `status:` cell is the state here - read from the index under
+        # the id that line names. Without this the record's line carries
+        # no state at all and `decision_is_open ""` counts a
+        # `status: accepted` record as open.
+        decide_raw=$(record_state "${decide_line#id: }")
+        decide_line+=" state=${decide_raw:-unstated}"
+      fi
+      decide_lines+="$decide_line"$'\n'
+      if decision_is_open "$decide_raw"; then
+        decide_open=$((decide_open + 1))
+      fi
+    done <<<"$(decisions_for_body "$decide_body" 2>/dev/null || true)"
+  fi
+  if [[ $owner_count -eq 0 && $decide_open -eq 0 ]]; then
+    echo "nothing open for #$pr"
+    exit 0
+  fi
+  echo "=== Open items for #$pr ($REPO) ==="
+  if [[ $owner_count -gt 0 ]]; then
+    echo "-- Owner findings (records: $CACHE/decisions/pr$pr-round*.md) --"
+    python3 -c 'import json, sys
+d = json.load(sys.stdin)
+for it in d["owner"]:
+    default = it["default"] or "see the PR for detail"
+    print("  round %s %s - %s (default: %s)"
+          % (it["round"], it["id"], it["title"], default))' \
+      <<<"$decide_json"
+  fi
+  if [[ -n $decide_lines ]]; then
+    echo "-- Named decisions (OD-*/DEC-* ids the PR body names) --"
+    printf '%s' "$decide_lines" | sed 's/^/  /'
+  fi
   ;;
 
 checkout)
@@ -4640,6 +4836,9 @@ rather than fighting the shell over quotes.
                                 by stable finding id; --prior shows the block a
                                 round >= 2 reviewer gets, --rebuild refreshes
                                 it first (local, free)
+  gsp decide   <pr>             every open OWNER finding and named OD-*/
+                                DEC-* id for this PR, from every round
+                                posted on it, in one sitting (local, free)
   gsp review   <pr> [focus]     code reviewer -> findings (cloud, read-only)
   gsp fix      <pr> [file]      resolve, gate, push, comment (cloud)
   gsp impl     <spec> "<what>" <branch>   first push (cloud)
@@ -4818,6 +5017,15 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_REVIEW_BEHIND_LIMIT=<n>  refuse to review a branch more than n commits
                            behind its base, with a rebase hint (default 20;
                            0 = no limit)
+     GSP_AMEND_DISABLE=1       every review round runs the full path,
+                           regardless of ready_ack state (ENS-GSP-AMEND-001)
+     GSP_AMEND_MAX_LINES=<n>   cumulative-delta line budget for an amendment
+                           round before it escalates to a full one (default 200)
+     GSP_AMEND_PROVIDER/_MODEL    amendment-round tier (default codex terra)
+     GSP_AMEND_LIB=<path>      the ancestor/delta helper (default
+                           ~/.local/libexec/gsp-amendment)
+     GSP_DECIDE_LIB=<path>     the `gsp decide` gatherer (default
+                           ~/.local/libexec/gsp-decide)
      GSP_DECISIONS="<ids>"     decision ids for the `Decisions:` line `gsp body` emits
      GSP_FIX_PROVIDER/_MODEL      fixer (default claude-sonnet-5[1m]); with no
                            GSP_IMPL_*/GSP_SPEC_WRITE_* set it still moves all
