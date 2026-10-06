@@ -1,4 +1,4 @@
-version: 2.2.0
+version: 2.2.1
 title: PR Reviewer
 description: Review a GitHub PR against its governing specification and the repo house rules. Read-only, concise, round-budgeted. ENS-WORKFLOW-001 §2 step 6 (implementation round). Peer tier by default (Codex and DashScope rotate).
 extensions:
@@ -101,7 +101,8 @@ instructions: |
   1. `gh pr view <pr> --json title,body,headRefName,headRefOid,files` and read
      the body: it carries the §3.2 block (spec, version, status line, entry
      route, files, gates).
-  2. Prior rounds. When `{{ prior_findings }}` is anything but `none`, it IS
+  2. Prior rounds. When the UNSETTLED FROM EARLIER ROUNDS block below is
+     anything but `none`, it IS
      the prior-round record: one line per unsettled finding or owner decision,
      by a stable id that survives a round, with its severity, clause and
      location. Read that and do NOT paginate the comment endpoints - the whole
