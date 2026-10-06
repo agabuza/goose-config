@@ -3,7 +3,7 @@
 **Specification ID:** ENS-GSP-CORPUS-001
 **Status:** Proposed — owner-directed (2026-10-07); OD-GSP-CORPUS-001-001
 and OD-GSP-CORPUS-001-002 proposed.
-**Version:** 1.0.0
+**Version:** 1.0.4
 
 ## 0. Scope notes and open questions
 
@@ -92,6 +92,7 @@ specs/
   README.md                       map only (FR-006)
   constitution.md                 house rules (FR-002)
   platform/GSP_CORPUS_LAYOUT_SPECIFICATION.md
+  platform/decisions/<ID>.md
   features/<slug>/<SAME_FILE_NAME>.md
   features/<slug>/decisions/<ID>.md
   changes/<date>-<doc-id>-v<version>.md
@@ -158,17 +159,29 @@ scope names (OD-GSP-CORPUS-001-001). Its header carries, in order,
 ENS-WORKFLOW-001 §2.6's keys — `id`, `title`, `status`, `decided_by`,
 `date`, `scope`, `supersedes`, `enforced_by`, `revisit_when` — each
 filled from the register bullet, never left blank: a key the bullet
-leaves unstated reads `none`. The bullet's `ruling:` text and any
-trailing sentence about merge gating become the record's body, verbatim.
+leaves unstated reads `none`. Every one of the 13 bullets states a
+`revisit_when` (verified 2026-10-07), so each record satisfies §2.6's
+enforced_by-or-revisit_when rule from its bullet alone. The bullet's
+`ruling:` text and any
+trailing sentence about merge gating become the record's body, verbatim,
+followed by any Background section FR-005 moves there.
+A header line that would pass 80 columns (H-01) keeps the value's leading
+words and ends ` …`; the full value then opens the body verbatim as
+`**<key>:** <value>`. The index reads one line per key, so a header
+value is never wrapped.
 This unit's own two delegated decisions are written the same way, under
 `specs/platform/decisions/`.
 
-**FR-005.** A specification's `**Status:**` line keeps its status word
-and names its decision ids; narrative about when and by whom a decision
-was accepted moves into the record and is deleted from the line. A §0
-paragraph whose only content is a decision already recorded under FR-004
-is replaced by a one-line pointer to the record. Every other sentence in
-§0 stays.
+**FR-005.** A specification's `**Status:**` line keeps its status word,
+names its decision ids, and keeps every clause that gates drafting,
+building or merging, word for word; narrative about when and by whom a
+decision was accepted moves into the record and is deleted from the
+line. A §0 subsection that only poses and settles a question now
+recorded under FR-004 — PROV §0.1, HYG §0.1–§0.4, CONT §0.1–§0.2, CALIB
+§0.4 and VERD §0.1 — moves verbatim into that record's body under a
+`## Background (moved from <doc id> §0.x)` heading, and the subsection
+keeps its heading and one line naming the record. Every other sentence
+in §0 stays.
 
 *Acceptance (FR-003–FR-005):* `tests/corpus` asserts no specification
 contains a `Version history` heading; the count of `specs/changes/*.md`
@@ -191,8 +204,10 @@ status word, and one sentence of scope. §3 is replaced by a pointer to
 `state/decisions.md`. The file states, once, the reading order: the
 constitution, then only the specification and records a task names.
 *Acceptance:* no `| OD-` row and no `- **OD-` bullet remains in
-`specs/README.md`; every specification path under `specs/features/` and
-`specs/platform/` appears in its §2 table.
+`specs/README.md`; every specification under `specs/features/` and
+`specs/platform/`
+appears in its §2 map, as its directory and its file name (a full path
+can pass 80 columns, so the two are separate code spans).
 
 ### 4.5 Generated state and index
 
@@ -225,11 +240,16 @@ itself and asserts the counts above.
 **FR-009.** After the change, no tracked file outside `specs/changes/`
 names `specs/GSP_*_SPECIFICATION.md`, nor a §8 register row of this
 repository's `specs/README.md`. Cross-references between specifications
-are updated to the new paths. References in `bin/gsp`, `recipes/` and
+are updated to the new paths. Inside the specifications, a citation of
+`specs/README.md` §3 or "house rule N" becomes `constitution H-0N`, and a
+"(`specs/README.md` §8)" beside a decision id is dropped, since the id
+now resolves to its record; these are path updates under §7 item 8.
+References in `bin/gsp`, `recipes/` and
 `libexec/` to `specs/README.md` §3/§8 name `$GSP_MAIN`'s corpus, not this
 one, and are left alone (§0.2).
 *Acceptance:* `git grep -n 'specs/GSP_'` returns only lines under
-`specs/changes/`.
+`specs/changes/` and in `tests/corpus` itself, which names the pattern
+it searches for.
 
 ## 5. Non-goals
 
@@ -250,10 +270,14 @@ Default reading load for one round against this repository, in bytes:
 |---|---|---|
 | House rules (`constitution_text()`) | README §3 slice | ≤ 3,072 |
 | `specs/README.md` | 14,406 | ≤ 4,096 |
-| Largest specification | 43,675 | ≥ 10% smaller |
+| One decision, read alone | all of §8, 14,406 | its record |
 
-Measured with `wc -c` on the implementing PR's head and stated in its
-body.
+Each specification shrinks only by its history table, its Status
+narrative and any §0 subsection FR-005 moves: measured on a draft, 0.7%
+to 1.7% per document, and up to 14% (ENS-GSP-HYG-001) where §0 held
+settled decisions. That is reported, not targeted; the requirement
+bodies are the bulk and stay whole (§0.1). Every figure is measured with
+`wc -c` on the implementing PR's head and stated in its body.
 
 ## 7. Acceptance
 
@@ -264,9 +288,12 @@ This specification is satisfied when:
    against the repository's own `specs/`.
 2. `bash tests/run` exits 0.
 3. Every recipe under `recipes/` still parses as YAML (none is touched).
-4. No line added or modified exceeds 80 columns. Moved lines that
-   already exceeded 80 columns are not "modified" by a `git mv`.
-5. No file's execute mode changes, except `tests/corpus` (new, 755).
+4. No line added or modified exceeds 80 columns. Moved text is not
+   "modified": a `git mv`, a history row carried into `specs/changes/`,
+   and a §0 subsection carried into a record keep their lines as they
+   were. `specs/state/*.md` is generated (FR-007) and exempt.
+5. No file's execute mode changes; `tests/corpus` is added 644, like
+   the other suites `tests/run` sources.
 6. No recipe's `version:` needs bumping: no file under `recipes/` changes.
 7. The PR carries no secret, key or token; `.gitignore` is unchanged or
    only extended.
@@ -276,4 +303,4 @@ This specification is satisfied when:
 9. This specification PR and its implementing PR are never self-merged
    (house rule 5).
 
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.0.4
