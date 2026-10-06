@@ -27,6 +27,7 @@ orchestrator's own code.
 | ENS-GSP-HYG-001 | Proposed — merge blocked by four OD rows | 1.0.3 |
 | ENS-GSP-PROV-001 | Proposed — merge blocked by one OD row | 1.0.3 |
 | ENS-GSP-INSTALL-001 | Proposed — OD proposed | 1.0.3 |
+| ENS-GSP-LADR-001 | Proposed — ADOPT accepted; builds on merge | 1.0.3 |
 | ENS-GSP-AMEND-001 | Proposed | 1.0.4 |
 
 `ENS-GSP-HARD-001`: `specs/GSP_HARDENING_PHASE0_SPECIFICATION.md`.
@@ -48,6 +49,18 @@ prose, and the posted markdown is rendered from that same JSON.
 provenance stamp and drift banner so a merged goose-config PR that
 nobody has installed is visible at `gsp` command start, plus an
 `install` that actually copies every helper `gsp` needs.
+`ENS-GSP-HYG-001`: `specs/GSP_RECIPE_HYGIENE_SPECIFICATION.md` — deletes
+six unreachable `*-dashscope` recipe forks, adds a `tests/run` recipe
+lint, reorders `pr-review`/`spec-review` for a cache-friendly prefix, and
+removes `config.yaml`'s provider-level fallback so `gsp`'s ladder is the
+only routing authority.
+`ENS-GSP-PROV-001`: `specs/GSP_PROVENANCE_CACHE_JANITOR_SPECIFICATION.md` —
+`Spec-PR`/`Spec` provenance lines in every impl PR body, `gsp receipts`
+rebuilt from GitHub by default, and `gsp clean --locks --states --ledgers`
+for coordination litter.
+`ENS-GSP-LADR-001`: `specs/GSP_LADDER_CORRECTNESS_SPECIFICATION.md` — read
+before changing `goose_run` success classification, artifact post-conditions,
+or `gsp probe`; it specifies error-only fallback and bounded parallel probing.
 `ENS-GSP-AMEND-001`:
 `specs/GSP_POST_READY_AMENDMENT_ROUNDS_SPECIFICATION.md` — a light,
 STANDARD-tier AMENDMENT round for a PR whose last READY head (#52's
@@ -94,6 +107,7 @@ The constitution `gsp` passes to every role working in this repository:
 | ENS-GSP-HYG-001 | Proposed — 4 ODs block merge | 1.0.3 | Dead forks, lint. |
 | ENS-GSP-PROV-001 | Proposed — 1 OD blocks merge | 1.0.3 | Receipts, janitor. |
 | ENS-GSP-INSTALL-001 | Proposed — OD proposed | 1.0.3 | Install drift (#65). |
+| ENS-GSP-LADR-001 | Proposed — adopted | 1.0.3 | Error-only; probe cap. |
 | ENS-GSP-AMEND-001 | Proposed | 1.0.4 | Post-READY amendment rounds. |
 
 | Decision | Status | Scope | Notes |
@@ -110,6 +124,7 @@ The constitution `gsp` passes to every role working in this repository:
 | OD-GSP-HYG-001-004 | Proposed | ENS-GSP-HYG-001 FR-001 | 7th orphan file. |
 | OD-GSP-PROV-001-001 | Proposed | ENS-GSP-PROV-001 FR-007 | Roadmap line? |
 | OD-GSP-INSTALL-001-001 | Proposed | ENS-GSP-INSTALL-001 §0 | Drafting gate. |
+| ENS-GSP-LADR-001-ADOPT | Accepted | ENS-GSP-LADR-001 §0.4 | Owner adoption. |
 
 - **OD-GSP-HARD-001-001** — title: Confirm FR-005 timeout defaults;
   status: proposed; decided_by: owner; date: 2026-09-30; scope:
@@ -233,3 +248,10 @@ The constitution `gsp` passes to every role working in this repository:
   is read). This record blocks MERGE of the implementing PR only
   (ENS-GSP-PROV-001 §7 item 11); drafting and building it may proceed
   unblocked, per the standing instruction.
+- **ENS-GSP-LADR-001-ADOPT** — title: Adopt Ladder Correctness; status:
+  accepted; decided_by: owner; date: 2026-10-06; scope: ENS-GSP-LADR-001
+  §0.4; supersedes: none; ruling: adopted — the implementation of
+  ENS-GSP-LADR-001 may be built once this specification merges;
+  revisit_when: the implementing PR finds a requirement it cannot meet.
+  The owner must still perform the separate human merge required by
+  ENS-WORKFLOW-001 §5.
