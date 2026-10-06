@@ -33,9 +33,52 @@ source_dir="${GOOSE_CONFIG_DIR:-$HOME/.config/goose}"
 # The semver comparison is data-structure work, so it lives in Python.
 recipe_sync="${GSP_RECIPE_SYNC:-$repo_dir/libexec/gsp-recipe-sync}"
 
+# ENS-GSP-INSTALL-001: the install manifest lists every path `install`
+# copies outside ~/.config/goose (bin/gsp + the libexec helpers), and
+# GSP_INSTALL_HOME roots that tree for fixtures (FR-001, FR-003).
+install_home="${GSP_INSTALL_HOME:-$HOME}"
+manifest="$repo_dir/install-manifest.txt"
+
+# FR-001's mechanical destination mapping: bin/gsp -> ~/.local/bin/gsp,
+# libexec/<name> -> ~/.local/libexec/<name>. Mode is 644 for *.json, 755
+# for every other listed path.
+manifest_dest() {   # manifest_dest <repo-relative-path>
+  local rel=$1
+  case "$rel" in
+    bin/gsp) printf '%s/.local/bin/gsp\n' "$install_home" ;;
+    libexec/*)
+      printf '%s/.local/libexec/%s\n' "$install_home" "${rel#libexec/}" ;;
+    *) return 1 ;;
+  esac
+}
+manifest_mode() {   # manifest_mode <repo-relative-path>
+  case "$1" in
+    *.json) printf '644\n' ;;
+    *) printf '755\n' ;;
+  esac
+}
+
 if [[ $mode == check ]]; then
   [[ -r $recipe_sync ]] || {
     printf 'missing helper: %s\n' "$recipe_sync" >&2; exit 1; }
+  # FR-005 (ENS-GSP-INSTALL-001): report manifest drift FIRST, before
+  # the installed-recipes guard, so fresh-install drift stays visible.
+  manifest_rc=0
+  if [[ -r $manifest ]]; then
+    while IFS= read -r rel || [[ -n $rel ]]; do
+      case "$rel" in
+        ''|'#'*) continue ;;
+      esac
+      dest=$(manifest_dest "$rel") || continue
+      if [[ ! -f $dest ]]; then
+        printf '%s\tmissing\n' "$rel"
+        manifest_rc=1
+      elif ! cmp -s "$repo_dir/$rel" "$dest"; then
+        printf '%s\tcontent-differs\n' "$rel"
+        manifest_rc=1
+      fi
+    done < "$manifest"
+  fi
   [[ -d "$source_dir/recipes" ]] || {
     printf 'no installed recipes at %s\n' "$source_dir/recipes" >&2
     exit 1; }
@@ -47,6 +90,7 @@ if [[ $mode == check ]]; then
   else
     printf 'The repository is ahead: run %s --install\n' "${0##*/}" >&2
   fi
+  (( manifest_rc )) && rc=1
   exit "$rc"
 fi
 
@@ -72,6 +116,36 @@ if [[ $mode == install ]]; then
     fi
   done
   (( copied )) || printf '%s is already up to date.\n' "$source_dir"
+
+  # FR-003/FR-004 (ENS-GSP-INSTALL-001): additionally install every
+  # manifest path (bin/gsp + the libexec helpers) to ~/.local. Additive
+  # to the recipe/config copy above; a missing manifest is a no-op and
+  # must not make --install non-zero.
+  if [[ -r $manifest ]]; then
+    run_ts=$(date +%Y%m%d_%H%M%S)
+    while IFS= read -r rel || [[ -n $rel ]]; do
+      case "$rel" in
+        ''|'#'*) continue ;;
+      esac
+      dest=$(manifest_dest "$rel") || continue
+      mode=$(manifest_mode "$rel")
+      [[ -f "$repo_dir/$rel" ]] || continue
+      if [[ -f $dest ]] && cmp -s "$repo_dir/$rel" "$dest"; then
+        continue
+      fi
+      [[ -f $dest ]] && cp -p "$dest" "$dest.bak.$run_ts"
+      install -Dm"$mode" "$repo_dir/$rel" "$dest"
+      printf 'installed %s\n' "$rel"
+    done < "$manifest"
+    # FR-002: write the provenance stamp after every manifest file has
+    # been considered, even when nothing was copied, so the install
+    # always reflects this checkout's state.
+    stamp_default="$install_home/.local/libexec/gsp-installed.json"
+    stamp_path="${GSP_INSTALLED_STAMP:-$stamp_default}"
+    python3 "$repo_dir/libexec/gsp-drift" stamp \
+      --repo "$repo_dir" --manifest "$manifest" \
+      --stamp "$stamp_path"
+  fi
   exit 0
 fi
 

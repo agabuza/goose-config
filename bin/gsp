@@ -2339,6 +2339,28 @@ do_retro() {   # do_retro <label> <since-epoch> <ledger>
 cmd=${1:-}; shift || true
 [[ -n $cmd ]] && note "starting command '$cmd' (pid $$)"
 
+# FR-007 (ENS-GSP-INSTALL-001): one best-effort drift banner at command
+# start, computed by libexec/gsp-drift. The same two-location resolve
+# circuit/calibration use; any failure is swallowed, so a missing helper
+# or a dead fetch never changes what the command itself does.
+if [[ ${GSP_NO_DRIFT_CHECK:-0} != 1 ]]; then
+  DRIFT=${GSP_DRIFT:-}
+  if [[ -z $DRIFT ]]; then
+    for _d in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-drift" \
+              "$HOME/.local/libexec/gsp-drift"; do
+      if [[ -r $_d ]]; then DRIFT=$_d; break; fi
+    done
+  fi
+  if [[ -n ${DRIFT:-} && -r ${DRIFT:-} ]]; then
+    stamp_base="$HOME/.local/libexec/gsp-installed.json"
+    drift_out=$(python3 "$DRIFT" check \
+      --repo "${GSP_GOOSE_CONFIG_REPO:-$HOME/work/goose-config}" \
+      --stamp "${GSP_INSTALLED_STAMP:-$stamp_base}" \
+      --cache "$CACHE/drift-check.json" 2>/dev/null || true)
+    [[ -n $drift_out ]] && note "$drift_out"
+  fi
+fi
+
 # FR-011. The exempt set is the one the retrospective trap already uses -
 # the commands that only read local logs - plus `ready`, which FR-013
 # requires to REFUSE while an item is queued rather than quietly clear it
