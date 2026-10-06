@@ -3,7 +3,7 @@
 **Specification ID:** ENS-GSP-CORPUS-001
 **Status:** Proposed — owner-directed (2026-10-07); OD-GSP-CORPUS-001-001
 and OD-GSP-CORPUS-001-002 proposed.
-**Version:** 1.0.0
+**Version:** 1.0.1
 
 ## 0. Scope notes and open questions
 
@@ -92,6 +92,7 @@ specs/
   README.md                       map only (FR-006)
   constitution.md                 house rules (FR-002)
   platform/GSP_CORPUS_LAYOUT_SPECIFICATION.md
+  platform/decisions/<ID>.md
   features/<slug>/<SAME_FILE_NAME>.md
   features/<slug>/decisions/<ID>.md
   changes/<date>-<doc-id>-v<version>.md
@@ -276,4 +277,4 @@ This specification is satisfied when:
 9. This specification PR and its implementing PR are never self-merged
    (house rule 5).
 
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.0.1
