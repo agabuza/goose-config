@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Rebuild `gsp receipts` rows from GitHub, not from a local cache.
+
+ENS-GSP-PROV-001 FR-004..FR-007. The local `$CACHE/build-pr<N>.receipt`
+file is a cache that can be deleted; the durable authority is two marker
+lines in the implementation PR's own body:
+
+    Spec-PR: #<spec-pr>
+    Spec: <spec-path>@<sha>
+
+`gsp receipts` (no argument) now rebuilds from that authority with ONE
+batched `gh pr list` call, deriving every row's `status` from the same
+call's `.state` (never a stale local write). Legacy pre-rollout receipts
+with no marker lines are merged back in with a single targeted
+`gh pr view <impl-pr>` status refresh each, and their
+`roadmap_pr`/`roadmap_section` fields ride along unchanged.
+
+Subcommands:
+    sync   the batched rebuild; writes leader/status/mergedAt/roadmap
+           refreshes into the local receipts it already has, and prints
+           the combined rows on stdout.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+
+RE_SPEC_PR = re.compile(r'^Spec-PR: #(\d+)$', re.MULTILINE)
+RE_SPEC = re.compile(r'^Spec: (.+)@([0-9a-f]{7,40})$', re.MULTILINE)
+
+HEADER = '%-8s %-8s %-10s %-12s %s\n' % (
+    'SPEC-PR', 'IMPL-PR', 'STATUS', 'ROADMAP', 'SPEC')
+
+
+def gh(*argv: str) -> str:
+    """Run a gh subcommand on PATH and return its stdout ('' on failure)."""
+    try:
+        p = subprocess.run(
+            list(argv), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, encoding="utf-8")
+    except OSError:
+        return ""
+    return p.stdout if p.returncode == 0 else ""
+
+
+def pr_list(repo: str, days: int, limit: int) -> list[dict]:
+    """One batched `gh pr list`; the rows FR-005 works on."""
+    argv = ["gh", "pr", "list", "--repo", repo, "--state", "all",
+            "--json", "number,state,body,mergedAt", "--limit", str(limit)]
+    if days > 0:
+        cutoff = datetime.date.today() - datetime.timedelta(days=days)
+        argv += ["--search", f"updated:>={cutoff.isoformat()}"]
+    raw = gh(*argv).strip()
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+    return data if isinstance(data, list) else []
+
+
+def pr_state(repo: str, pr: int) -> str:
+    """A single targeted `gh pr view <pr> --json state` -> lowercased."""
+    raw = gh("gh", "pr", "view", str(pr), "--repo", repo, "--json", "state")
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return ""
+    return str(data.get("state", "")).lower() if isinstance(data, dict) else ""
+
+
+def read_receipt(path: str) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.rstrip("\n")
+                if "=" in line:
+                    k, _, v = line.partition("=")
+                    fields[k] = v
+    except OSError:
+        pass
+    return fields
+
+
+def write_receipt(path: str, updates: dict[str, str]) -> None:
+    """Set the given keys in a key=value receipt, preserving the rest."""
+    fields: dict[str, str] = {}
+    order: list[str] = []
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.rstrip("\n")
+                if "=" in line:
+                    k, _, v = line.partition("=")
+                    if k not in fields:
+                        order.append(k)
+                    fields[k] = v
+    except OSError:
+        pass
+    for k, v in updates.items():
+        if k not in fields and k not in order:
+            order.append(k)
+        fields[k] = v
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        for k in order:
+            fh.write(f"{k}={fields[k]}\n")
+    os.replace(tmp, path)
+
+
+def spec_column(spec_id: str | None, spec: str) -> str:
+    """The SPEC display column: id when known, else the path basename."""
+    if spec_id and spec_id != "owner to confirm (spec_id)":
+        return spec_id
+    return os.path.basename(spec) if spec else "-"
+
+
+
+
+
+def cmd_sync(args) -> int:
+    cache = args.cache
+    repo = args.repo
+    days_env = os.environ.get("GSP_RECEIPTS_SYNC_DAYS", "30")
+    days = int(days_env) if days_env.lstrip("-").isdigit() else 30
+    limit_env = os.environ.get("GSP_RECEIPTS_SYNC_LIMIT", "500")
+    limit = int(limit_env) if limit_env.isdigit() else 500
+
+    rows: list[dict] = []
+    for pr in pr_list(repo, days, limit):
+        body = str(pr.get("body") or "").replace("\r\n", "\n")
+        m_pr = RE_SPEC_PR.search(body)
+        m_spec = RE_SPEC.search(body)
+        if not (m_pr and m_spec):
+            continue
+        rows.append({
+            "spec_pr": int(m_pr.group(1)),
+            "impl_pr": int(pr.get("number") or 0),
+            "spec": m_spec.group(1),
+            "sha": m_spec.group(2),
+            "status": str(pr.get("state") or "").lower(),
+            "merged_at": pr.get("mergedAt"),
+            "roadmap_pr": None,
+            "roadmap_section": None,
+            "spec_id": None,
+        })
+
+    by_spec_pr = {r["spec_pr"]: r for r in rows}
+    by_impl_pr = {r["impl_pr"]: r for r in rows}
+
+    # Legacy local receipts that predate the marker lines (FR-007).
+    legacy_paths = sorted(glob.glob(os.path.join(cache, "build-pr*.receipt")))
+    for path in legacy_paths:
+        lf = read_receipt(path)
+        spr = lf.get("source_pr", "").strip()
+        ipr = lf.get("implementation_pr", "").strip()
+        if not spr.isdigit():
+            continue
+        spec_pr = int(spr)
+        impl_pr = int(ipr) if ipr.isdigit() else None
+
+        if spec_pr in by_spec_pr:
+            # The chain this legacy receipt records is now answered by a
+            # marker row for the same spec PR: carry the roadmap fields
+            # forward onto that row rather than create a duplicate.
+            target = by_spec_pr[spec_pr]
+            if target["roadmap_pr"] is None and lf.get("roadmap_pr"):
+                target["roadmap_pr"] = lf.get("roadmap_pr")
+            if target["roadmap_section"] is None and lf.get("roadmap_section"):
+                target["roadmap_section"] = lf.get("roadmap_section")
+            if target["spec_id"] is None:
+                target["spec_id"] = lf.get("spec_id")
+            continue
+
+        if impl_pr is not None and impl_pr in by_impl_pr:
+            # Already represented by a marker row; nothing more to say.
+            continue
+
+        # Pre-rollout: an impl PR with no marker lines, or one outside the
+        # batch window. Refresh its status with one targeted call.
+        status = pr_state(repo, impl_pr) if impl_pr is not None else ""
+        rows.append({
+            "spec_pr": spec_pr,
+            "impl_pr": impl_pr,
+            "spec": lf.get("spec", ""),
+            "status": status or lf.get("status", "").strip(),
+            "merged_at": None,
+            "roadmap_pr": lf.get("roadmap_pr"),
+            "roadmap_section": lf.get("roadmap_section"),
+            "spec_id": lf.get("spec_id"),
+        })
+
+    rows.sort(key=lambda r: (r["spec_pr"], r["impl_pr"] or 0))
+
+    # Write refreshes back into the local receipts we still hold.
+    for row in rows:
+        f = os.path.join(cache, f"build-pr{row['spec_pr']}.receipt")
+        if not os.path.isfile(f):
+            continue
+        updates = {"status": row["status"] or "?"}
+        if row["impl_pr"] is not None:
+            updates["implementation_pr"] = str(row["impl_pr"])
+        if row.get("spec"):
+            updates["spec"] = row["spec"]
+        if row["status"] == "merged" and row.get("merged_at"):
+            updates["implementation_merged_at"] = row["merged_at"]
+        if row.get("roadmap_pr"):
+            updates["roadmap_pr"] = row["roadmap_pr"]
+            updates["roadmap_section"] = row.get("roadmap_section", "")
+        write_receipt(f, updates)
+
+    # Display the combined rows.
+    sys.stdout.write(HEADER)
+    for row in rows:
+        spr = str(row["spec_pr"])
+        ipr = str(row["impl_pr"]) if row["impl_pr"] is not None else "-"
+        st = row["status"] or "-"
+        roadmap = ""
+        if row.get("roadmap_pr"):
+            roadmap = f"#{row['roadmap_pr']} {row.get('roadmap_section') or ''}"
+        spec_col = spec_column(row.get("spec_id"), row.get("spec", ""))
+        sys.stdout.write('%-8s %-8s %-10s %-12s %s\n' % (
+            spr, ipr, st, roadmap, spec_col))
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="gsp-receipts", description=__doc__)
+    ap.add_argument("--cache", required=True, help="$GSP_CACHE")
+    ap.add_argument("--repo", default="", help="owner/name for the gh calls")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("sync", help="batched GitHub rebuild")
+    s.set_defaults(func=cmd_sync)
+    args = ap.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

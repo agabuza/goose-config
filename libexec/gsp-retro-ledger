@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Offset-aware retro ledger parsing for gsp (ENS-GSP-PROV-001).
+
+The run ledger (`$CACHE/run-<ts>-<pid>.ledger`) writes its first column
+with `date -Iseconds`, e.g. `2026-10-06T04:30:00+02:00`. The rolling
+ledger (`$CACHE/retro/ledger.tsv`) stores that same moment as a bare
+epoch in its own first column. Two jobs need to move between those two
+representations without re-stamping an old row as if it were current:
+
+    filter   keep only the stdin ledger lines whose OWN column-1
+             timestamp falls inside [since, now] (FR-015)
+    archive  append a run-ledger's rows to the rolling ledger, keyed by
+             each row's OWN parsed epoch, then prune to the rolling
+             window (FR-012)
+
+Both are plain data-shaping: no network, no model, no dependence on the
+live `$GSP_CACHE`.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import os
+import sys
+
+
+def parse_epoch(text: str) -> float | None:
+    """Column-1 `date -Iseconds` -> UTC epoch, or None when unparseable."""
+    ts = text.strip()
+    if not ts:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(ts).timestamp()
+    except ValueError:
+        return None
+
+
+def cmd_filter(args) -> int:
+    since = args.since
+    now = datetime.datetime.now().astimezone().timestamp()
+    out = sys.stdout
+    for line in sys.stdin:
+        raw = line.rstrip("\n")
+        if not raw:
+            continue
+        first = raw.split("\t", 1)[0]
+        ep = parse_epoch(first)
+        # A line we cannot time-key cannot be proven outside the window;
+        # keep it rather than silently destroy a row we could not judge.
+        if ep is None or (since <= ep <= now):
+            out.write(raw + "\n")
+    return 0
+
+
+def cmd_archive(args) -> int:
+    ledger = args.ledger
+    run = args.run
+    if not os.path.isfile(run):
+        return 0
+    days = os.environ.get("GSP_RETRO_LEDGER_DAYS", "30")
+    if not days.isdigit():
+        days = "30"
+    cut = datetime.datetime.now().astimezone().timestamp() - int(days) * 86400
+
+    appended = []
+    with open(run, "r", encoding="utf-8") as fh:
+        for line in fh:
+            raw = line.rstrip("\n")
+            if not raw:
+                continue
+            fields = raw.split("\t")
+            iso = fields[0]
+            ep = parse_epoch(iso)
+            # An unparseable row cannot be re-keyed to its true moment;
+            # fall back to "now" rather than invent a timestamp of our own.
+            if ep is None:
+                ep = datetime.datetime.now().astimezone().timestamp()
+            # column 2 is `clean-sweep`, the six original fields follow.
+            rest = fields[:6]
+            appended.append("\t".join([str(int(ep)), "clean-sweep", *rest]))
+
+    if appended:
+        with open(ledger, "a", encoding="utf-8") as fh:
+            for row in appended:
+                fh.write(row + "\n")
+
+    # Prune to the rolling window, keyed on the epoch in column 1 exactly
+    # as retro_ledger_append does, so an old row can never re-enter a
+    # later window after a sweep.
+    if not os.path.isfile(ledger):
+        return 0
+    tmp = f"{ledger}.tmp.{os.getpid()}"
+    kept = 0
+    try:
+        with open(ledger, "r", encoding="utf-8") as fin, \
+                open(tmp, "w", encoding="utf-8") as fout:
+            for line in fin:
+                first = line.split("\t", 1)[0]
+                if first.isdigit() and int(first) >= cut:
+                    fout.write(line)
+                    kept += 1
+        os.replace(tmp, ledger)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="gsp-retro-ledger", description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    f = sub.add_parser("filter", help="keep ledger lines inside [since, now]")
+    f.add_argument("since", type=float, help="window start, epoch seconds")
+    f.set_defaults(func=cmd_filter)
+
+    a = sub.add_parser("archive",
+                   help="append a run-ledger to the rolling ledger")
+    a.add_argument("ledger", help="the rolling ledger.tsv path")
+    a.add_argument("run", help="the run-*.ledger path")
+    a.set_defaults(func=cmd_archive)
+
+    args = ap.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

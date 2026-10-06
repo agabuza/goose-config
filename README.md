@@ -451,7 +451,8 @@ recipe rather than in the prompt, that merging belongs to the user
     gsp route <spec|none> "<unit>"   step 0: where does this enter? (local, free)
     gsp specpr <spec> <br> "<change>" steps 1-2: amend spec, open spec-only PR
     gsp specreview <pr> [focus]      step 3: review the DOCUMENT (cloud)
-    gsp body <spec> "<what>" [label] [entry]  step 5: compose the §3.2 PR body
+    gsp body <spec> "<what>" <spec-pr> [label] [entry]
+                                               step 5: compose the §3.2 PR body
     gsp ready    <pr> [gate-label]   step 7: the §3.3 conditions (local, free)
 
     gsp status                    open PRs: branch, rounds answered, worktree
@@ -567,17 +568,23 @@ being answered wrongly at the time by `specs/README.md` §6 and by
 ENS-ROADMAP-001 §4.7 — which is how REV-2 and REV-3 came to be queued as
 unstarted work ten days after they merged.
 
-    gsp receipts                  the ledger: spec PR, impl PR, status, roadmap
-    gsp receipts sync             reconcile every status against GitHub
+    gsp receipts                  rebuild the ledger from GitHub (one call)
+    gsp receipts list             read the local cache (may be stale)
     gsp receipts link <spec-pr> <roadmap-pr> <section>
     gsp receipts new  <spec-pr> <impl-pr> [spec-path]
 
-`sync` gives the lifecycle the terminal state it never had (`merged`/`closed`),
-stamps `implementation_merged_at` from GitHub — a merged receipt that cannot
-say *when* is only half a record — and refreshes `index_sha` on every receipt
-it writes, so a receipt always records the corpus it was reconciled against.
-If the index helper is unavailable, the existing `index_sha` is left untouched.
-Run it before trusting any queue.
+`gsp receipts` with no argument now rebuilds the ledger from GitHub rather than
+reading whatever happens to be in the cache. One batched `gh pr list` carries
+every PR whose body names both marker lines this unit adds (`Spec-PR:` and
+`Spec:`); each row's `status` is that same call's `.state` — never a stale
+local write — and `implementation_merged_at` is taken from the same row's
+`mergedAt`. Legacy receipts predating the marker lines are merged back in, with
+one targeted `gh pr view` to refresh their status. `gsp receipts list` stays
+the network-free cache-only read.
+
+Run it before trusting any queue. A receipt's spec path still resolves a
+`spec_id` from the index, and `index_sha` is refreshed on every receipt sync
+writes (left untouched when the index helper is unavailable).
 
 A receipt now also stores `spec_id=ENS-…-NNN` beside the `spec=` path, so the
 governing document is still resolvable after it moves under the layered layout.
@@ -916,6 +923,8 @@ lock path and tells the operator that the same command is safe to resume.
 
     gsp clean         # remove clones for PRs that are no longer open
     gsp clean 51      # remove one clone and its cached rounds
+    gsp clean --locks|--states|--ledgers [--dry-run]
+                     # sweep stale lock/state/ledger coordination files
 
 The old shared `ensans-prs/review-worktree` is no longer used by `gsp`. It is
 left in place in case you use it by hand; delete it when you are ready.
