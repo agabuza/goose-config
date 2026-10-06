@@ -3,7 +3,7 @@
 **Specification ID:** ENS-GSP-CORPUS-001
 **Status:** Proposed — owner-directed (2026-10-07); OD-GSP-CORPUS-001-001
 and OD-GSP-CORPUS-001-002 proposed.
-**Version:** 1.0.2
+**Version:** 1.0.3
 
 ## 0. Scope notes and open questions
 
@@ -164,7 +164,8 @@ leaves unstated reads `none`. Every one of the 13 bullets states a
 enforced_by-or-revisit_when rule from its bullet alone; were a bullet to
 state neither, the implementer raises it as an OWNER finding rather than
 supplying a value. The bullet's `ruling:` text and any
-trailing sentence about merge gating become the record's body, verbatim.
+trailing sentence about merge gating become the record's body, verbatim,
+followed by any Background section FR-005 moves there.
 This unit's own two delegated decisions are written the same way, under
 `specs/platform/decisions/`.
 
@@ -172,10 +173,12 @@ This unit's own two delegated decisions are written the same way, under
 names its decision ids, and keeps every clause that gates drafting,
 building or merging, word for word; narrative about when and by whom a
 decision was accepted moves into the record and is deleted from the
-line. A §0
-paragraph whose only content is a decision already recorded under FR-004
-is replaced by a one-line pointer to the record. Every other sentence in
-§0 stays.
+line. A §0 subsection that only poses and settles a question now
+recorded under FR-004 — PROV §0.1, HYG §0.1–§0.4, CONT §0.1–§0.2, CALIB
+§0.4 and VERD §0.1 — moves verbatim into that record's body under a
+`## Background (moved from <doc id> §0.x)` heading, and the subsection
+keeps its heading and one line naming the record. Every other sentence
+in §0 stays.
 
 *Acceptance (FR-003–FR-005):* `tests/corpus` asserts no specification
 contains a `Version history` heading; the count of `specs/changes/*.md`
@@ -262,10 +265,14 @@ Default reading load for one round against this repository, in bytes:
 |---|---|---|
 | House rules (`constitution_text()`) | README §3 slice | ≤ 3,072 |
 | `specs/README.md` | 14,406 | ≤ 4,096 |
-| Largest specification | 43,675 | ≥ 10% smaller |
+| One decision, read alone | all of §8, 14,406 | its record |
 
-Measured with `wc -c` on the implementing PR's head and stated in its
-body.
+Each specification shrinks only by its history table, its Status
+narrative and any §0 subsection FR-005 moves: measured on a draft, 0.7%
+to 1.7% per document, and up to 14% (ENS-GSP-HYG-001) where §0 held
+settled decisions. That is reported, not targeted; the requirement
+bodies are the bulk and stay whole (§0.1). Every figure is measured with
+`wc -c` on the implementing PR's head and stated in its body.
 
 ## 7. Acceptance
 
@@ -289,4 +296,4 @@ This specification is satisfied when:
 9. This specification PR and its implementing PR are never self-merged
    (house rule 5).
 
-**History:** see specs/changes/, newest v1.0.2
+**History:** see specs/changes/, newest v1.0.3
