@@ -1,11 +1,10 @@
 # GSP Install Drift Detection
 
 **Specification ID:** ENS-GSP-INSTALL-001
-**Status:** Proposed — implementation drafting MAY begin under the owner's
-stated 2026-10-01/2026-10-05 instruction; MERGE remains subject to house
-rule 5 while the owner-confirmation question in `specs/README.md` §8 is
-open. The default is kept pending that confirmation.
-**Version:** 1.0.3
+**Status:** Proposed — the owner accepted OD-GSP-INSTALL-001-001
+(`specs/README.md` §8) on 2026-10-06, confirming the drafting instruction;
+the implementing PR (#78) was merged by the owner that day.
+**Version:** 1.0.4
 
 ## 0. Scope notes and open questions
 
@@ -478,6 +477,7 @@ This specification is satisfied when:
 
 | Version | Date | Change |
 |---|---|---|
+| 1.0.4 | 2026-10-06 | Owner accepted OD-GSP-INSTALL-001-001. |
 | 1.0.3 | 2026-10-06 | Round 4: FR-003/FR-007 fixes, pin models.json (FR-001). |
 | 1.0.2 | 2026-10-05 | Stamp defects fixed in §4.2-§4.3 (FR-002-003). |
 | 1.0.1 | 2026-10-05 | Clarify install and owner gates. |

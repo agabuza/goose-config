@@ -24,9 +24,9 @@ orchestrator's own code.
 | ENS-GSP-CALIB-001 | Proposed — OD-GSP-CALIB-001-001 accepted | 1.0.2 |
 | ENS-GSP-CONT-001 | Proposed — both ODs accepted | 1.0.1 |
 | ENS-GSP-VERD-001 | Proposed — merge blocked by OD-GSP-VERD-001-001 | 1.0.3 |
-| ENS-GSP-HYG-001 | Proposed — merge blocked by four OD rows | 1.0.3 |
-| ENS-GSP-PROV-001 | Proposed — merge blocked by one OD row | 1.0.3 |
-| ENS-GSP-INSTALL-001 | Proposed — OD proposed | 1.0.3 |
+| ENS-GSP-HYG-001 | Proposed — four ODs accepted | 1.0.4 |
+| ENS-GSP-PROV-001 | Proposed — OD accepted | 1.0.4 |
+| ENS-GSP-INSTALL-001 | Proposed — OD accepted | 1.0.4 |
 | ENS-GSP-LADR-001 | Proposed — ADOPT accepted; builds on merge | 1.0.3 |
 | ENS-GSP-AMEND-001 | Proposed | 1.0.4 |
 
@@ -104,9 +104,9 @@ The constitution `gsp` passes to every role working in this repository:
 | ENS-GSP-CALIB-001 | Proposed — OD accepted | 1.0.2 | Calibrated turn caps. |
 | ENS-GSP-CONT-001 | Proposed — ODs accepted | 1.0.1 | Case file, cap. |
 | ENS-GSP-VERD-001 | Proposed — OD blocks merge | 1.0.3 | JSON verdicts. |
-| ENS-GSP-HYG-001 | Proposed — 4 ODs block merge | 1.0.3 | Dead forks, lint. |
-| ENS-GSP-PROV-001 | Proposed — 1 OD blocks merge | 1.0.3 | Receipts, janitor. |
-| ENS-GSP-INSTALL-001 | Proposed — OD proposed | 1.0.3 | Install drift (#65). |
+| ENS-GSP-HYG-001 | Proposed — ODs accepted | 1.0.4 | Dead forks, lint. |
+| ENS-GSP-PROV-001 | Proposed — OD accepted | 1.0.4 | Receipts, janitor. |
+| ENS-GSP-INSTALL-001 | Proposed — OD accepted | 1.0.4 | Install drift (#65). |
 | ENS-GSP-LADR-001 | Proposed — adopted | 1.0.3 | Error-only; probe cap. |
 | ENS-GSP-AMEND-001 | Proposed | 1.0.4 | Post-READY amendment rounds. |
 
@@ -118,12 +118,12 @@ The constitution `gsp` passes to every role working in this repository:
 | OD-GSP-CONT-001-001 | Accepted | ENS-GSP-CONT-001 FR-012 | New-scope + cap. |
 | OD-GSP-CONT-001-002 | Accepted | ENS-GSP-CONT-001 FR-004 | Agent wontfix. |
 | OD-GSP-VERD-001-001 | Proposed | ENS-GSP-VERD-001 FR-007 | verify enum map. |
-| OD-GSP-HYG-001-001 | Proposed | ENS-GSP-HYG-001 §3 | Reorder scope. |
-| OD-GSP-HYG-001-002 | Proposed | ENS-GSP-HYG-001 FR-006 | Lint allowlist. |
-| OD-GSP-HYG-001-003 | Proposed | ENS-GSP-HYG-001 FR-004 | Model-name rule. |
-| OD-GSP-HYG-001-004 | Proposed | ENS-GSP-HYG-001 FR-001 | 7th orphan file. |
-| OD-GSP-PROV-001-001 | Proposed | ENS-GSP-PROV-001 FR-007 | Roadmap line? |
-| OD-GSP-INSTALL-001-001 | Proposed | ENS-GSP-INSTALL-001 §0 | Drafting gate. |
+| OD-GSP-HYG-001-001 | Accepted | ENS-GSP-HYG-001 §3 | Reorder scope. |
+| OD-GSP-HYG-001-002 | Accepted | ENS-GSP-HYG-001 FR-006 | Lint allowlist. |
+| OD-GSP-HYG-001-003 | Accepted | ENS-GSP-HYG-001 FR-004 | Model-name rule. |
+| OD-GSP-HYG-001-004 | Accepted | ENS-GSP-HYG-001 FR-001 | 7th orphan file. |
+| OD-GSP-PROV-001-001 | Accepted | ENS-GSP-PROV-001 FR-007 | Roadmap line? |
+| OD-GSP-INSTALL-001-001 | Accepted | ENS-GSP-INSTALL-001 §0 | Drafting gate. |
 | ENS-GSP-LADR-001-ADOPT | Accepted | ENS-GSP-LADR-001 §0.4 | Owner adoption. |
 
 - **OD-GSP-HARD-001-001** — title: Confirm FR-005 timeout defaults;
@@ -141,13 +141,12 @@ The constitution `gsp` passes to every role working in this repository:
   instead of `usage_ledger.cost`. No longer blocks MERGE of the
   implementing PR (ENS-GSP-TELE-001 §7 item 9).
 - **OD-GSP-INSTALL-001-001** — title: Confirm the 2026-10-01/2026-10-05
-  instruction allowing implementation drafting before this spec merges;
-  status: proposed; decided_by: spec-author, under the owner's
-  2026-10-01/2026-10-05 standing instructions; date: 2026-10-05; scope:
-  ENS-GSP-INSTALL-001 §0; supersedes: none; ruling (kept default):
-  drafting MAY begin under that instruction, but MERGE remains subject
-  to house rule 5; revisit_when: the owner confirms, changes, or rejects
-  the instruction.
+  instruction allowing implementation drafting before this spec merges; status:
+  accepted; decided_by: owner; date: 2026-10-06; scope: ENS-GSP-INSTALL-001 §0;
+  supersedes: none; ruling: confirmed — drafting MAY begin before the spec
+  merges, and MERGE stays with the owner under house rule 5 (the kept default);
+  revisit_when: the owner changes the standing instruction. The implementing PR
+  (#78) was merged by the owner on 2026-10-06.
 - **OD-GSP-CALIB-001-001** — title: Confirm the success-metric target
   capped-rate; status: accepted; decided_by: owner; date: 2026-10-05;
   scope: ENS-GSP-CALIB-001 §6; supersedes: none; ruling: the target is
@@ -185,69 +184,45 @@ The constitution `gsp` passes to every role working in this repository:
   giving `spec-verify` its own enum at that field. This record blocks MERGE
   of the implementing PR only (ENS-GSP-VERD-001 §7 item 11); drafting and
   building it may proceed unblocked, per the standing instruction.
-- **OD-GSP-HYG-001-001** — title: Does "review/author recipes" reach
-  beyond pr-review and spec-review?; status: proposed; decided_by:
-  spec-author, under the orchestrator's 2026-10-01 standing instruction to
-  build the high-impact backlog without waiting on merge; date: 2026-10-01;
-  scope: ENS-GSP-HYG-001 §3; supersedes: none; revisit_when: the owner
-  confirms, changes, or rejects scoping the cache-friendly reorder to
-  `recipes/pr-review.yaml` and `recipes/spec-review.yaml` only (the interim
-  default), leaving `spec-author.yaml` (already above the 85% target) and
-  `pr-fix.yaml` (no baseline cache-read figure exists for it) for a future
-  unit. This record blocks MERGE of the implementing PR only
-  (ENS-GSP-HYG-001 §7 item 10); drafting and building it may proceed
-  unblocked, per the standing instruction.
-- **OD-GSP-HYG-001-002** — title: How much of the "no `{{ }}` before the
-  final section" lint applies today?; status: proposed; decided_by:
-  spec-author, under the orchestrator's 2026-10-01 standing instruction to
-  build the high-impact backlog without waiting on merge; date: 2026-10-01;
-  scope: ENS-GSP-HYG-001 FR-006; supersedes: none; revisit_when: the owner
-  confirms, changes, or rejects the interim fixed exception list
-  (`impl.yaml`, `pr-fix.yaml`, `retro.yaml`, `spec-author.yaml`,
-  `ui-check-code-aware.yaml`) that lets five pre-existing recipes keep an
-  early `{{ }}` interpolation this lint would otherwise fail on
-  introduction, versus requiring all five rewritten now. This record
-  blocks MERGE of the implementing PR only (ENS-GSP-HYG-001 §7 item 10);
-  drafting and building it may proceed unblocked, per the standing
-  instruction.
-- **OD-GSP-HYG-001-003** — title: What counts as "naming a model other
-  than the pinned one"?; status: proposed; decided_by: spec-author, under
-  the orchestrator's 2026-10-01 standing instruction to build the
-  high-impact backlog without waiting on merge; date: 2026-10-01; scope:
-  ENS-GSP-HYG-001 FR-004; supersedes: none; revisit_when: the owner
-  confirms, changes, or rejects the interim rule permitting a second model
-  name only when led by `escalate(s/ing)`, `fallback`, or `override(s)` in
-  the same sentence — the carve-out that lets `docs.yaml`, `pr-fix.yaml`,
-  `spec-write.yaml` and `spec-draft.yaml` keep their existing, intentional
-  escalation text. This record blocks MERGE of the implementing PR only
-  (ENS-GSP-HYG-001 §7 item 10); drafting and building it may proceed
-  unblocked, per the standing instruction.
-- **OD-GSP-HYG-001-004** — title: Does `ui-check-code-aware.yaml` belong
-  in this unit's deletion list?; status: proposed; decided_by: spec-author,
-  under the orchestrator's 2026-10-01 standing instruction to build the
-  high-impact backlog without waiting on merge; date: 2026-10-01; scope:
-  ENS-GSP-HYG-001 FR-001; supersedes: none; revisit_when: the owner
-  confirms, changes, or rejects leaving this file in place (the interim
-  default) despite it being unreachable from `bin/gsp` exactly like the
-  six named recipes, solely because its name does not match the
-  `*-dashscope` pattern the problem statement and issue #31 both name.
-  This record blocks MERGE of the implementing PR only (ENS-GSP-HYG-001
-  §7 item 10); drafting and building it may proceed unblocked, per the
-  standing instruction.
-- **OD-GSP-PROV-001-001** — title: Does `roadmap_pr`/`roadmap_section`
-  need its own PR-body line so it survives cache deletion too?; status:
-  proposed; decided_by: spec-author, under the orchestrator's 2026-10-01
-  standing instruction to build the high-impact backlog without waiting on
-  merge; date: 2026-10-01; scope: ENS-GSP-PROV-001 FR-007; supersedes: none;
-  revisit_when: the owner confirms, changes, or rejects adding a third PR
-  body line (e.g. `Roadmap: #<pr> <section>`) so `gsp receipts link`'s
-  roadmap attribution is recoverable from GitHub alone, like the spec/impl/
-  status chain FR-005-FR-006 already make recoverable, instead of the
-  interim default (no third line; that one field stays local-only and is
-  lost if `$CACHE/build-pr<N>.receipt` is deleted before the roadmap link
-  is read). This record blocks MERGE of the implementing PR only
-  (ENS-GSP-PROV-001 §7 item 11); drafting and building it may proceed
-  unblocked, per the standing instruction.
+- **OD-GSP-HYG-001-001** — title: Does "review/author recipes" reach beyond
+  pr-review and spec-review?; status: accepted; decided_by: owner; date:
+  2026-10-06; scope: ENS-GSP-HYG-001 §3; supersedes: none; ruling: no — the
+  cache-friendly reorder is scoped to `recipes/pr-review.yaml` and
+  `recipes/spec-review.yaml` (the interim default; the implementation also
+  applied it to the two amendment recipes so FR-006 holds), leaving
+  `spec-author.yaml` and `pr-fix.yaml` for a future unit; revisit_when: a
+  cache-read baseline shows either recipe below the 85% target. No longer blocks
+  MERGE of the implementing PR (#76, merged 2026-10-06).
+- **OD-GSP-HYG-001-002** — title: How much of the "no `{{ }}` before the final
+  section" lint applies today?; status: accepted; decided_by: owner; date:
+  2026-10-06; scope: ENS-GSP-HYG-001 FR-006; supersedes: none; ruling: the fixed
+  exception list (`impl.yaml`, `pr-fix.yaml`, `retro.yaml`, `spec-author.yaml`,
+  `ui-check-code-aware.yaml`) stands; a recipe leaves it only by being
+  rewritten, and no recipe is added to it (the interim default); revisit_when: a
+  listed recipe is rewritten. No longer blocks MERGE of the implementing PR
+  (#76, merged 2026-10-06).
+- **OD-GSP-HYG-001-003** — title: What counts as "naming a model other than the
+  pinned one"?; status: accepted; decided_by: owner; date: 2026-10-06; scope:
+  ENS-GSP-HYG-001 FR-004; supersedes: none; ruling: a second model name is
+  allowed only when led by `escalate(s/ing)`, `fallback`, or `override(s)` in
+  the same sentence (the interim default), so `docs.yaml`, `pr-fix.yaml`,
+  `spec-write.yaml` and `spec-draft.yaml` keep their escalation text;
+  revisit_when: the lint flags intentional text the rule does not cover. No
+  longer blocks MERGE of the implementing PR (#76, merged 2026-10-06).
+- **OD-GSP-HYG-001-004** — title: Does `ui-check-code-aware.yaml` belong in this
+  unit's deletion list?; status: accepted; decided_by: owner; date: 2026-10-06;
+  scope: ENS-GSP-HYG-001 FR-001; supersedes: none; ruling: no — it stays (the
+  interim default), though unreachable from `bin/gsp`, because it does not match
+  the `*-dashscope` pattern issue #31 names; revisit_when: a future unit audits
+  recipes unreachable from `bin/gsp`. No longer blocks MERGE of the implementing
+  PR (#76, merged 2026-10-06).
+- **OD-GSP-PROV-001-001** — title: Does `roadmap_pr`/`roadmap_section` need its
+  own PR-body line so it survives cache deletion too?; status: accepted;
+  decided_by: owner; date: 2026-10-06; scope: ENS-GSP-PROV-001 FR-007;
+  supersedes: none; ruling: no — no third PR-body line; roadmap attribution
+  stays local-only in `$CACHE/build-pr<N>.receipt` (the interim default);
+  revisit_when: a roadmap link is lost to cache deletion. No longer blocks MERGE
+  of the implementing PR (#77, merged 2026-10-06).
 - **ENS-GSP-LADR-001-ADOPT** — title: Adopt Ladder Correctness; status:
   accepted; decided_by: owner; date: 2026-10-06; scope: ENS-GSP-LADR-001
   §0.4; supersedes: none; ruling: adopted — the implementation of
