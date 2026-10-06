@@ -1,19 +1,17 @@
 # GSP Recipe Hygiene — Delete Dead Forks, Lint, Cache Order, One Fallback
 
 **Specification ID:** ENS-GSP-HYG-001
-**Status:** `Proposed` — implementation drafting MAY begin once this
-specification reaches Ready, per the owner's 2026-10-01 instruction not to
-wait on merge for the high-impact backlog. Merging that PR MUST NOT happen
-until OD-GSP-HYG-001-001 through OD-GSP-HYG-001-004 (specs/README.md §8)
-are each accepted, changed or rejected by the owner.
-**Version:** 1.0.3
+**Status:** `Proposed` — the owner accepted OD-GSP-HYG-001-001 through
+OD-GSP-HYG-001-004 (specs/README.md §8) on 2026-10-06, each at its interim
+default; the implementing PR (#76) was merged by the owner that day.
+**Version:** 1.0.4
 
-## 0. Open decisions
+## 0. Decisions (accepted 2026-10-06)
 
 Four choices this unit depends on are the owner's call, not the spec
-author's. Each has a proposed interim default so drafting and building are
-not blocked (per the Status line above); each is registered in
-specs/README.md §8.
+author's. Each carried an interim default so drafting and building were not
+blocked; the owner accepted all four defaults on 2026-10-06, and each is
+registered in specs/README.md §8.
 
 ### 0.1 Does "review/author recipes" reach beyond pr-review and spec-review?
 
@@ -27,7 +25,8 @@ judge against. **Interim default (§3, FR-009/FR-010): scope the reorder to
 `recipes/pr-review.yaml` and `recipes/spec-review.yaml` only** — the two
 recipes the baseline table and the success metric (§6) actually name.
 spec-author.yaml and pr-fix.yaml are left for a future unit if their own
-profiling later shows the same problem. This is OD-GSP-HYG-001-001.
+profiling later shows the same problem. This is OD-GSP-HYG-001-001,
+accepted by the owner on 2026-10-06.
 
 ### 0.2 How much of the "no `{{ }}` before the final section" rule applies?
 
@@ -44,7 +43,7 @@ carries a fixed, named exception list** — `impl.yaml`, `pr-fix.yaml`,
 this one rule only, until a future unit migrates each and removes it from
 the list one at a time. `pr-review.yaml` and `spec-review.yaml` are NOT on
 the list; this unit must bring them to zero violations (§4.3). This is
-OD-GSP-HYG-001-002.
+OD-GSP-HYG-001-002, accepted by the owner on 2026-10-06.
 
 ### 0.3 What counts as "naming a model other than the pinned one"?
 
@@ -61,7 +60,8 @@ is permitted only when one of** `escalate`, `escalates`, `escalating`,
 `fallback`, `override`, `overrides` **precedes it anywhere earlier in the
 same sentence (case-insensitive); unqualified otherwise.** This exempts the
 four recipes above as currently written and still catches a stray or stale
-mismatch with no such lead-in. This is OD-GSP-HYG-001-003.
+mismatch with no such lead-in. This is OD-GSP-HYG-001-003, accepted by
+the owner on 2026-10-06.
 
 ### 0.4 Does `ui-check-code-aware.yaml` belong in this unit's deletion list?
 
@@ -76,7 +76,8 @@ gsp" bar, exactly the same kind of dead file. Deleting it now would satisfy
 that bar fully; leaving it keeps the literal six-item list the requester
 gave. **Interim default: leave it.** It is new scope this unit was not
 asked for, and issue #31's own title and "Proposed fix" list both stop at
-six names. This is OD-GSP-HYG-001-004.
+six names. This is OD-GSP-HYG-001-004, accepted by the owner on
+2026-10-06.
 
 ## 1. Purpose
 
@@ -446,8 +447,8 @@ No recipe generation from manifests, no `roles/<role>.yaml` compiler, no
 shared-fragment composition and no retiring `.bak.*` files beyond what
 `.gitignore` already does — all of issue #40, explicitly deferred by the
 problem statement's own non-goals line. No change to
-`recipes/ui-check-code-aware.yaml` (OD-GSP-HYG-001-004, §0.4) — it stays,
-pending the owner's answer. No reorder of `recipes/spec-author.yaml` or
+`recipes/ui-check-code-aware.yaml` (OD-GSP-HYG-001-004, §0.4) — it stays
+(accepted by the owner 2026-10-06). No reorder of `recipes/spec-author.yaml` or
 `recipes/pr-fix.yaml` (OD-GSP-HYG-001-001, §0.1) — left for a future unit.
 No migration of the five recipes on FR-006's exception list
 (OD-GSP-HYG-001-002, §0.2) off that list — a future unit's job, one at a
@@ -536,6 +537,7 @@ This specification is satisfied when:
 
 | Version | Date | Change |
 |---|---|---|
+| 1.0.4 | 2026-10-06 | Owner accepted OD-GSP-HYG-001-001 through -004. |
 | 1.0.3 | 2026-10-06 | FR-004 self-pin, FR-009 reword, §7 gate, re-cite lines. |
 | 1.0.2 | 2026-10-01 | §§2, 4, 7 fix lint scope, pairing, gate, version base. |
 | 1.0.1 | 2026-10-01 | Clarified lint scope, exceptions, gate, and hand-off. |

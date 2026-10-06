@@ -1,18 +1,17 @@
 # GSP Provenance and Cache Janitor — Receipts From GitHub, No Litter
 
 **Specification ID:** ENS-GSP-PROV-001
-**Status:** `Proposed` — implementation drafting and building MAY begin once
-this specification reaches Ready, per the owner's standing 2026-10-01
-instruction not to wait on merge for the high-impact backlog. Merging that PR
-MUST NOT happen until OD-GSP-PROV-001-001 (`specs/README.md` §8) is accepted,
-changed or rejected by the owner.
-**Version:** 1.0.3
+**Status:** `Proposed` — the owner accepted OD-GSP-PROV-001-001
+(`specs/README.md` §8) on 2026-10-06 at its interim default; the implementing
+PR (#77) was merged by the owner that day.
+**Version:** 1.0.4
 
-## 0. Open decisions
+## 0. Decisions (accepted 2026-10-06)
 
 One policy choice this unit depends on is the owner's call, not the spec
-author's. It has a proposed interim default so drafting and building are not
-blocked (per the Status line above); it is registered in specs/README.md §8.
+author's. It carried an interim default so drafting and building were not
+blocked; the owner accepted it on 2026-10-06, and it is registered in
+specs/README.md §8.
 
 ### 0.1 Does `roadmap_pr`/`roadmap_section` need its own PR-body line too?
 
@@ -28,7 +27,8 @@ one field is cache-deletable too. **Interim default (FR-007): no third line
 in this unit** — `roadmap_pr`/`roadmap_section` stay local-only and
 non-recoverable-after-deletion, an explicitly named gap rather than a silent
 one; everything else §6's metric measures (the spec/impl/status chain) is
-fully recoverable. This is OD-GSP-PROV-001-001.
+fully recoverable. This is OD-GSP-PROV-001-001, accepted by the owner on
+2026-10-06.
 
 ## 1. Purpose
 
@@ -600,3 +600,4 @@ This specification is satisfied when:
 | 1.0.1 | 2026-10-01 | Clarified sync, cleanup, and retro rules. |
 | 1.0.2 | 2026-10-01 | Fixed FR-004, FR-007, and FR-010-012 defects. |
 | 1.0.3 | 2026-10-06 | Round 4: dry-run passthrough, state liveness, cites. |
+| 1.0.4 | 2026-10-06 | Owner accepted OD-GSP-PROV-001-001. |
