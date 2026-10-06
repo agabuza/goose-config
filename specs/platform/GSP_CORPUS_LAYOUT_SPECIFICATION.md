@@ -3,7 +3,7 @@
 **Specification ID:** ENS-GSP-CORPUS-001
 **Status:** Proposed — owner-directed (2026-10-07); OD-GSP-CORPUS-001-001
 and OD-GSP-CORPUS-001-002 proposed.
-**Version:** 1.0.4
+**Version:** 1.0.5
 
 ## 0. Scope notes and open questions
 
@@ -219,8 +219,10 @@ can pass 80 columns, so the two are separate code spans).
 **FR-007.** The implementing change commits `specs/state/queue.md` and
 `specs/state/decisions.md` as written by
 `GSP_MAIN=<checkout> GSP_REPO=agabuza/goose-config gsp state write`.
-*Acceptance:* `gsp state check` exits 0 in `tests/corpus` (it checks
-the generated header offline).
+*Acceptance:* `tests/corpus` asserts, offline, that both files carry the
+generator header stamped with the current corpus sha. `gsp state check`
+re-renders the queue from GitHub, so it is not part of `tests/run`; the
+implementer runs it and states its result in the implementing PR body.
 
 **FR-008.** `gsp-spec-index --root . check` reports `ok` with 0 warnings,
 0 register rows and 15 records, and indexes every specification under
@@ -303,4 +305,4 @@ This specification is satisfied when:
 9. This specification PR and its implementing PR are never self-merged
    (house rule 5).
 
-**History:** see specs/changes/, newest v1.0.4
+**History:** see specs/changes/, newest v1.0.5
