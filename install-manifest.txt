@@ -9,10 +9,14 @@ libexec/gsp-amendment
 libexec/gsp-calibration
 libexec/gsp-case
 libexec/gsp-circuit
+libexec/gsp-clean
 libexec/gsp-decide
 libexec/gsp-drift
 libexec/gsp-models
+libexec/gsp-receipts
+libexec/gsp-recipe-lint
 libexec/gsp-recipe-sync
+libexec/gsp-retro-ledger
 libexec/gsp-review-io
 libexec/gsp-spec-index
 libexec/gsp-usage
