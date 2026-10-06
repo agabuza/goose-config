@@ -1,0 +1,675 @@
+# ENS-GSP-AMEND-001: one case per FR row, sourced by tests/run.
+#
+# Sourced early, ahead of the corpus cases, for the same reason
+# tests/hardening, tests/telemetry, tests/calibration and tests/continuity
+# are: tests/run stops at its first failure, so a case placed behind an
+# unrelated red one never runs.
+#
+# FR-001/FR-002/FR-003 are exercised directly against real throwaway git
+# repositories (no shim needed - the module only ever calls `git`).
+# FR-004 through FR-007 drive `bin/gsp review` end to end, reusing the
+# fixture bare repository, the `gh`/`goose`/`pnpm` shims and the
+# `gspr`/`gspq`/`newcache`/`param_of` helpers tests/continuity already
+# built (sourced immediately before this file by tests/run) - rebuilding
+# that fixture a second time here would buy nothing. FR-008 extracts
+# `bin/gsp`'s own library the same way tests/calibration does. FR-009/
+# FR-010 are static checks over the two new recipe files. FR-011/FR-012/
+# FR-013 get their own small `gh`/`goose` shim, local to this file, since
+# `gsp decide` reads endpoints tests/continuity's shim never answers.
+#
+# No network, no model call, no dependency on the real ~/.cache/gsp.
+# Uses $tmp, $repo, fail() and ok() from tests/run, and $FR, $K, $PR_HEAD,
+# gspr(), gspq(), newcache(), param_of() from tests/continuity.
+
+AMEND_LIB="$repo/libexec/gsp-amendment"
+DECIDE_LIB="$repo/libexec/gsp-decide"
+[[ -r $AMEND_LIB ]] || fail "libexec/gsp-amendment is missing"; ok
+[[ -r $DECIDE_LIB ]] || fail "libexec/gsp-decide is missing"; ok
+
+# amplan <repo-dir> <base> <ready-sha> <head-sha> [--max-lines N] : the
+# CLI, directly.
+amplan() { python3 "$AMEND_LIB" --plan "$@"; }
+
+# amfield <json> <key> : one field out of the CLI's JSON object. A
+# string field prints bare; anything else (bool, int, list) prints as
+# JSON, so a list compares byte-for-byte, not via Python's repr().
+amfield() { python3 -c 'import json,sys
+v = json.load(sys.stdin)[sys.argv[1]]
+print(v if isinstance(v, str) else json.dumps(v))' "$2" <<<"$1"; }
+
+# --- FR-001/FR-002/FR-003: a standalone fixture git repository ---------
+AM="$tmp/amend"; mkdir -p "$AM"
+git init -q -b main "$AM/repo"
+git -C "$AM/repo" config user.email t@example.invalid
+git -C "$AM/repo" config user.name tester
+printf 'base\n' > "$AM/repo/a.txt"
+git -C "$AM/repo" add a.txt
+git -C "$AM/repo" commit -qm base
+AM_BASE=$(git -C "$AM/repo" rev-parse HEAD)
+printf 'base\none\n' > "$AM/repo/a.txt"; git -C "$AM/repo" commit -qam c1
+printf 'base\none\ntwo\n' > "$AM/repo/a.txt"; git -C "$AM/repo" commit -qam c2
+AM_READY=$(git -C "$AM/repo" rev-parse HEAD)
+printf 'base\none\ntwo\nthree\n' > "$AM/repo/a.txt"
+git -C "$AM/repo" commit -qam c3
+AM_HEAD=$(git -C "$AM/repo" rev-parse HEAD)
+
+out=$(amplan --repo-dir "$AM/repo" --base "$AM_BASE" \
+       --ready-sha "$AM_READY" --head-sha "$AM_HEAD") \
+  || fail "FR-001 amendment-fixture plan failed"
+[[ $(amfield "$out" ancestor) == true ]] || fail "FR-001 ancestor=true: $out"
+real_lines=$(git -C "$AM/repo" diff --shortstat "$AM_READY..$AM_HEAD" \
+  | awk '{for (i=1;i<=NF;i++)
+            if ($(i+1) ~ /^insertion|^deletion/) n+=$i}
+         END{print n+0}')
+[[ $(amfield "$out" lines) == "$real_lines" ]] \
+  || fail "FR-001 line count mismatch: $out vs git diff --shortstat=$real_lines"
+ok
+[[ $(amfield "$out" new_files) == "[]" ]] \
+  || fail "FR-001 new_files not empty: $out"; ok
+[[ $(amfield "$out" decision) == amendment ]] \
+  || fail "FR-002 amendment case: $out"; ok
+
+# Second fixture: the last commit adds a new file - new_files = {C}.
+printf 'c\n' > "$AM/repo/c.txt"; git -C "$AM/repo" add c.txt
+git -C "$AM/repo" commit -qm c4
+AM_HEAD2=$(git -C "$AM/repo" rev-parse HEAD)
+out=$(amplan --repo-dir "$AM/repo" --base "$AM_BASE" \
+       --ready-sha "$AM_READY" --head-sha "$AM_HEAD2") \
+  || fail "FR-001 new-file-fixture plan failed"
+[[ $(amfield "$out" new_files) == '["c.txt"]' ]] \
+  || fail "FR-001 new_files != {c.txt}: $out"; ok
+[[ $(amfield "$out" decision) == escalate ]] \
+  || fail "FR-002 escalate on a new file: $out"; ok
+grep -q 'c.txt' <<<"$(amfield "$out" reason)" \
+  || fail "FR-002 reason does not name the file: $out"; ok
+
+# Third fixture: ready_sha is NOT an ancestor of head_sha (a
+# force-push/rebase replaced the branch's own history).
+git -C "$AM/repo" checkout -q "$AM_BASE"
+printf 'other\n' > "$AM/repo/other.txt"
+git -C "$AM/repo" add other.txt
+git -C "$AM/repo" commit -qm other
+AM_OTHER=$(git -C "$AM/repo" rev-parse HEAD)
+out=$(amplan --repo-dir "$AM/repo" --base "$AM_BASE" \
+       --ready-sha "$AM_HEAD2" --head-sha "$AM_OTHER") \
+  || fail "FR-001 not-ancestor-fixture plan failed"
+[[ $(amfield "$out" ancestor) == false ]] \
+  || fail "FR-001 ancestor should be false: $out"; ok
+[[ $(amfield "$out" decision) == escalate ]] \
+  || fail "FR-002 escalate when not an ancestor: $out"; ok
+[[ $(amfield "$out" reason) == 'not an ancestor' ]] \
+  || fail "FR-002 reason should name 'not an ancestor': $out"; ok
+
+# FR-002 fourth case: lines over threshold, no new files -> escalate,
+# reason names both numbers.
+out=$(GSP_AMEND_MAX_LINES=0 amplan --repo-dir "$AM/repo" --base "$AM_BASE" \
+       --ready-sha "$AM_READY" --head-sha "$AM_HEAD") \
+  || fail "FR-002 threshold-fixture plan failed"
+[[ $(amfield "$out" decision) == escalate ]] \
+  || fail "FR-002 lines-over-threshold should escalate: $out"; ok
+reason=$(amfield "$out" reason)
+grep -q '0' <<<"$reason" || fail "FR-002 reason omits the threshold: $reason"
+ok
+
+# FR-003: non-zero exit and a stderr message, never malformed JSON on
+# stdout, against a path that is not a git repository.
+rc=0
+amstdout=$(amplan --repo-dir "$AM" --base x --ready-sha y --head-sha z \
+             2>"$AM/err.log") || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-003 a non-git path was accepted"
+[[ -z $amstdout ]] || fail "FR-003 stdout was not empty on failure: $amstdout"
+[[ -s $AM/err.log ]] || fail "FR-003 no message on stderr"
+ok
+
+# FR-003 fourth case: GSP_AMEND_MAX_LINES, no --max-lines flag at all,
+# proves the env var is the effective threshold, never a hidden 200.
+printf 'base\n' > "$AM/repo2.txt" 2>/dev/null || true
+git -C "$AM/repo" checkout -q main
+AM75=$(git -C "$AM/repo" rev-parse HEAD)
+for n in $(seq 1 75); do printf 'l%s\n' "$n" >> "$AM/repo/a.txt"; done
+git -C "$AM/repo" commit -qam c75
+AM75H=$(git -C "$AM/repo" rev-parse HEAD)
+out=$(GSP_AMEND_MAX_LINES=50 amplan --repo-dir "$AM/repo" --base "$AM_BASE" \
+       --ready-sha "$AM75" --head-sha "$AM75H") \
+  || fail "FR-003 env-override fixture plan failed"
+[[ $(amfield "$out" decision) == escalate ]] \
+  || fail "FR-003 GSP_AMEND_MAX_LINES=50 over a 75-line delta: $out"
+reason=$(amfield "$out" reason)
+grep -q '75' <<<"$reason" && grep -q '50' <<<"$reason" \
+  || fail "FR-003 reason does not name both 75 and 50: $reason"
+ok
+
+# --- FR-008: max_turns_floor/timeout_for gain two arms, and the six
+# existing arms and values are byte-for-byte unchanged -----------------
+AMC="$tmp/amend-calib"; mkdir -p "$AMC"
+AMCLIB="$AMC/gsp-lib.sh"
+awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$AMCLIB"
+grep -q '^max_turns_floor() {' "$AMCLIB" \
+  || fail "FR-008 gsp library split lost max_turns_floor"; ok
+amsh() {
+  GSP_SPEC_INDEX="$repo/libexec/gsp-spec-index" \
+    bash -euo pipefail -c 'source "$1"; source "$2"' _ "$AMCLIB" "$1"
+}
+
+cat > "$AMC/s-new.sh" <<'EOF'
+[[ $(max_turns_floor pr-review-amendment) == 25 ]] \
+  || { echo "floor pr-review-amendment"; exit 1; }
+[[ $(max_turns_floor spec-review-amendment) == 25 ]] \
+  || { echo "floor spec-review-amendment"; exit 1; }
+[[ $(timeout_for pr-review-amendment) == 1500 ]] \
+  || { echo "timeout pr-review-amendment"; exit 1; }
+[[ $(timeout_for spec-review-amendment) == 1500 ]] \
+  || { echo "timeout spec-review-amendment"; exit 1; }
+EOF
+amsh "$AMC/s-new.sh" || fail "FR-008 new arms"; ok
+
+cat > "$AMC/s-regress.sh" <<'EOF'
+for pair in "spec-author 20" "spec-review 25" "spec-verify 25" \
+            "spec-draft 25" "pr-review 25" "pr-fix 30" "impl 60"; do
+  set -- $pair
+  got=$(max_turns_floor "$1")
+  [[ $got == "$2" ]] || { echo "floor $1 = $got"; exit 1; }
+done
+for pair in "spec-author 1200" "spec-review 1500" "spec-verify 1500" \
+            "spec-draft 1500" "pr-review 1500" "pr-fix 1800" "impl 5400"; do
+  set -- $pair
+  got=$(timeout_for "$1")
+  [[ $got == "$2" ]] || { echo "timeout $1 = $got"; exit 1; }
+done
+EOF
+amsh "$AMC/s-regress.sh" || fail "FR-008 existing arms moved"; ok
+
+# --- FR-009/FR-010: the two new recipes ---------------------------------
+for pair in "pr-review-amendment pr-review" \
+            "spec-review-amendment spec-review"; do
+  set -- $pair
+  af="$repo/recipes/$1.yaml"; ff="$repo/recipes/$2.yaml"
+  [[ -r $af ]] || fail "FR-009 $af is missing"
+  python3 -c 'import yaml,sys; yaml.safe_load(open(sys.argv[1]))' "$af" \
+    || fail "FR-009 $af does not parse as YAML"
+  python3 - "$af" "$ff" <<'PY' || fail "FR-009 $1 vs $2 mismatch"
+import sys, yaml
+a = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+f = yaml.safe_load(open(sys.argv[2], encoding="utf-8"))
+assert a["title"] != f["title"], "titles must differ"
+assert a["title"].endswith("(amendment)"), a["title"]
+akeys = {p["key"] for p in a["parameters"]}
+fkeys = {p["key"] for p in f["parameters"]}
+assert akeys == fkeys, (akeys, fkeys)
+PY
+  ok
+  grep -q '{{ constitution }}' "$af" \
+    || fail "FR-009 $1: (d) does not name {{ constitution }}"; ok
+  grep -qE 'git add -A|api/index\.js|routeMeta\.ts|facts\.ts|JSON-LD' "$af" \
+    && fail "FR-009 $1 carries a full-recipe house-rule literal"
+  grep -qE '\- RECORD \-' "$af" \
+    && fail "FR-009 $1 carries the RECORD finding"
+  grep -qiE '80[ -]col(umn)?' "$af" \
+    && fail "FR-009 $1 hard-codes a column count"
+  ok
+done
+
+# FR-010: the existing verdict readers, unmodified, over each vocabulary
+# form an amendment round can post, with FR-006's AMENDMENT line present.
+AMV="$tmp/amend-verdict"; mkdir -p "$AMV"
+is_decide() {
+  awk '/^## Verdict/{v=1;next} v&&NF{print;exit}' "$1" \
+    | grep -q -- ' - DECIDE' && return 0
+  grep -qE '^`?(ISSUES: [0-9]+|READY)[^`]* - DECIDE`?[[:space:]]*$' "$1"
+}
+cat > "$AMV/ready.md" <<'EOF'
+## Verdict
+`READY`
+AMENDMENT round: cumulative delta since abc1234 (12 lines) - light review.
+
+## Findings
+none
+EOF
+is_decide "$AMV/ready.md" && fail "FR-010 READY misread as DECIDE"
+grep -qE '^[[:space:]]*`?READY' "$AMV/ready.md" \
+  || fail "FR-010 the existing READY grep no longer matches"
+ok
+cat > "$AMV/issues.md" <<'EOF'
+## Verdict
+`ISSUES: 2`
+AMENDMENT round: cumulative delta since abc1234 (12 lines) - light review.
+
+## Findings
+### F1 - MAJOR - x
+### F2 - MINOR - y
+EOF
+is_decide "$AMV/issues.md" && fail "FR-010 ISSUES misread as DECIDE"; ok
+cat > "$AMV/decide.md" <<'EOF'
+## Verdict
+`ISSUES: 1 - DECIDE`
+AMENDMENT round: cumulative delta since abc1234 (12 lines) - light review.
+
+## Findings
+### F1 - BLOCKER - x
+EOF
+is_decide "$AMV/decide.md" || fail "FR-010 DECIDE form not read as DECIDE"
+ok
+
+# --- FR-004/FR-005/FR-006/FR-007: `review)` end to end ------------------
+# Reuses tests/continuity's fixture bare repo ($FR), shims ($K/bin) and
+# gspr/gspq/newcache/param_of helpers. Two new PRs, built off the current
+# tip of origin/dev, distinct from continuity's own #7/#8.
+git -C "$FR/seed" fetch -q origin dev
+AM_DEVTIP=$(git -C "$FR/seed" rev-parse origin/dev)
+
+# PR 90: a ready commit, then a small amendment that only edits the same
+# file - the "amendment" fixture FR-004/FR-005/FR-006 need.
+git -C "$FR/seed" checkout -q -B amend/pr90 "$AM_DEVTIP"
+printf 'alpha\n' > "$FR/seed/amend90.txt"
+git -C "$FR/seed" add amend90.txt
+git -C "$FR/seed" commit -qm "ready commit"
+AM_READY90=$(git -C "$FR/seed" rev-parse HEAD)
+printf 'alpha\nbeta\n' > "$FR/seed/amend90.txt"
+git -C "$FR/seed" commit -qam "small amendment"
+AM_HEAD90=$(git -C "$FR/seed" rev-parse HEAD)
+git -C "$FR/seed" push -q origin "HEAD:refs/pull/90/head"
+git -C "$FR/seed" push -q -f origin amend/pr90
+
+# PR 91: a ready commit, then an amendment that adds a NEW file - the
+# "escalate" fixture.
+git -C "$FR/seed" checkout -q -B amend/pr91 "$AM_DEVTIP"
+printf 'alpha\n' > "$FR/seed/amend91.txt"
+git -C "$FR/seed" add amend91.txt
+git -C "$FR/seed" commit -qm "ready commit"
+AM_READY91=$(git -C "$FR/seed" rev-parse HEAD)
+printf 'new\n' > "$FR/seed/newfile91.txt"
+git -C "$FR/seed" add newfile91.txt
+git -C "$FR/seed" commit -qm "amendment adds a new file"
+AM_HEAD91=$(git -C "$FR/seed" rev-parse HEAD)
+git -C "$FR/seed" push -q origin "HEAD:refs/pull/91/head"
+git -C "$FR/seed" push -q -f origin amend/pr91
+git -C "$FR/seed" checkout -q dev
+
+seed_ready_ack() {   # seed_ready_ack <cache> <pr> <sha>
+  printf 'verdict=READY\nsha=%s\nacked=%s\n' "$3" "$(date -Is)" \
+    > "$1/ready-ack-pr$2"
+}
+# argv_has <argv.jsonl> <needle> : the needle is a JSON-quoted element
+# somewhere in the LAST recorded invocation.
+argv_has() { grep -q "\"$2\"" "$1"; }
+
+# A: no ready_ack at all -> the amendment check is never reached.
+ca="$K/c-amend-a"; newcache "$ca"
+GH_BRANCH=amend/pr90 GH_HEAD_OID="$AM_HEAD90" IO_HEAD="$AM_HEAD90" \
+  gspq "$ca" review 90 >"$ca/out" 2>&1 \
+  || fail "FR-004 no-ready-ack round failed: $(tail -30 "$ca/out")"
+grep -qE 'amendment:|escalating to a full round' "$ca/out" \
+  && fail "FR-004 ran the amendment check with no ready_ack"
+ok
+argv_has "$ca/goose.argv" pr-review-amendment \
+  && fail "FR-004 selected the amendment recipe with no ready_ack"
+ok
+
+# B: ready_ack present, small delta, no new files -> amendment selected.
+cb="$K/c-amend-b"; newcache "$cb"
+seed_ready_ack "$cb" 90 "$AM_READY90"
+# FR-005's STANDARD tier is a DEFAULT, asserted here: clear any ambient
+# GSP_REVIEW_* pin (a live shell may carry one) so the amendment tier is
+# what actually runs, never an inherited provider override.
+GH_BRANCH=amend/pr90 GH_HEAD_OID="$AM_HEAD90" IO_HEAD="$AM_HEAD90" \
+  GSP_REVIEW_PROVIDER= GSP_REVIEW_MODEL= \
+  gspq "$cb" review 90 >"$cb/out" 2>&1 \
+  || fail "FR-004/FR-005 amendment round failed: $(tail -30 "$cb/out")"
+grep -q 'amendment: cumulative delta since' "$cb/out" \
+  || fail "FR-004 no amendment note: $(cat "$cb/out")"; ok
+argv_has "$cb/goose.argv" pr-review-amendment \
+  || fail "FR-005 amendment recipe was not invoked"; ok
+python3 - "$cb/goose.argv" <<'PY' || fail "FR-005 provider/model mismatch"
+import json, sys
+argv = json.loads(open(sys.argv[1], encoding="utf-8").readline())
+assert "chatgpt_codex" in argv, argv
+assert "gpt-5.6-terra" in argv, argv
+PY
+ok
+OUT90=$(ls "$cb"/pr90-round*.md | head -1)
+grep -q 'AMENDMENT round: cumulative delta since' "$OUT90" \
+  || fail "FR-006 no AMENDMENT line in the posted findings"; ok
+
+# C: ready_ack present, delta adds a new file -> escalate, full round.
+cc="$K/c-amend-c"; newcache "$cc"
+seed_ready_ack "$cc" 91 "$AM_READY91"
+GH_BRANCH=amend/pr91 GH_HEAD_OID="$AM_HEAD91" IO_HEAD="$AM_HEAD91" \
+  gspq "$cc" review 91 >"$cc/out" 2>&1 \
+  || fail "FR-004 escalate round failed: $(tail -30 "$cc/out")"
+grep -q 'escalating to a full round' "$cc/out" \
+  || fail "FR-004 no escalation note: $(cat "$cc/out")"; ok
+grep -q 'newfile91.txt' "$cc/out" \
+  || fail "FR-004 escalation reason omits the new file"; ok
+argv_has "$cc/goose.argv" pr-review-amendment \
+  && fail "FR-005 escalated round used the amendment recipe"
+argv_has "$cc/goose.argv" pr-review || fail "FR-005 no full-recipe call"
+ok
+OUT91=$(ls "$cc"/pr91-round*.md | head -1)
+grep -q 'AMENDMENT round:' "$OUT91" \
+  && fail "FR-006 an escalated round carries an AMENDMENT line"
+ok
+
+# D: GSP_AMEND_DISABLE=1 short-circuits before any FR-003 call.
+cd_="$K/c-amend-d"; newcache "$cd_"
+seed_ready_ack "$cd_" 90 "$AM_READY90"
+GH_BRANCH=amend/pr90 GH_HEAD_OID="$AM_HEAD90" IO_HEAD="$AM_HEAD90" \
+  GSP_AMEND_DISABLE=1 gspq "$cd_" review 90 >"$cd_/out" 2>&1 \
+  || fail "FR-007 disabled round failed: $(tail -30 "$cd_/out")"
+grep -qE 'amendment:|escalating to a full round' "$cd_/out" \
+  && fail "FR-007 GSP_AMEND_DISABLE=1 still ran the amendment check"
+argv_has "$cd_/goose.argv" pr-review-amendment \
+  && fail "FR-007 GSP_AMEND_DISABLE=1 still chose the amendment recipe"
+ok
+
+# E: autotier's own file/line probe is skipped for a round FR-005 has
+# already tiered down (round >= 2, via one pre-existing local round file).
+ce="$K/c-amend-e"; newcache "$ce"
+seed_ready_ack "$ce" 90 "$AM_READY90"
+: > "$ce/pr90-round1.md"
+GH_BRANCH=amend/pr90 GH_HEAD_OID="$AM_HEAD90" IO_HEAD="$AM_HEAD90" \
+  GSP_REVIEW_AUTOTIER=1 gspq "$ce" review 90 >"$ce/out" 2>&1 \
+  || fail "FR-005 autotier-skip round failed: $(tail -30 "$ce/out")"
+grep -q 'amendment: cumulative delta since' "$ce/out" \
+  || fail "FR-005 round 2 did not select amendment"; ok
+grep -q -- '--json files' "$ce/gh.calls" \
+  && fail "FR-005 autotier's file/line probe ran despite amendment"
+ok
+
+# F: an explicit caller pin survives FR-005's own tiering.
+cf_="$K/c-amend-f"; newcache "$cf_"
+seed_ready_ack "$cf_" 90 "$AM_READY90"
+GH_BRANCH=amend/pr90 GH_HEAD_OID="$AM_HEAD90" IO_HEAD="$AM_HEAD90" \
+  GSP_REVIEW_PROVIDER=custom_provider GSP_REVIEW_MODEL=custom_model \
+  gspq "$cf_" review 90 >"$cf_/out" 2>&1 \
+  || fail "FR-005 explicit-pin round failed: $(tail -30 "$cf_/out")"
+python3 - "$cf_/goose.argv" <<'PY' || fail "FR-005 explicit pin lost"
+import json, sys
+argv = json.loads(open(sys.argv[1], encoding="utf-8").readline())
+assert "custom_provider" in argv, argv
+assert "custom_model" in argv, argv
+assert "chatgpt_codex" not in argv, argv
+PY
+argv_has "$cf_/goose.argv" pr-review-amendment \
+  || fail "FR-005 explicit pin suppressed the amendment recipe"
+ok
+
+# G: FR-003 is called against the PR's own base branch, never the global
+# $BASELINE_REF - proven by pointing BASELINE_REF at a ref that does not
+# exist in the review clone at all. If FR-004 used it the merge-base
+# lookup would fail and the round would escalate instead.
+cg="$K/c-amend-g"; newcache "$cg"
+seed_ready_ack "$cg" 90 "$AM_READY90"
+GH_BRANCH=amend/pr90 GH_HEAD_OID="$AM_HEAD90" IO_HEAD="$AM_HEAD90" \
+  GSP_BASELINE_REF=origin/does-not-exist \
+  gspq "$cg" review 90 >"$cg/out" 2>&1 \
+  || fail "FR-004 base-branch round failed: $(tail -30 "$cg/out")"
+grep -q 'amendment: cumulative delta since' "$cg/out" \
+  || fail "FR-004 used \$BASELINE_REF instead of the PR's base_branch:
+$(cat "$cg/out")"
+ok
+
+# H: the spec-only path selects spec-review-amendment the same way (FR-005
+# acceptance 4). GSP_REVIEW_RECIPE=spec-review is exactly what `gsp
+# specreview`/`gsp specloop` export before exec'ing `review`.
+ch="$K/c-amend-h"; newcache "$ch"
+seed_ready_ack "$ch" 90 "$AM_READY90"
+GH_BRANCH=amend/pr90 GH_HEAD_OID="$AM_HEAD90" IO_HEAD="$AM_HEAD90" \
+  GSP_REVIEW_PROVIDER= GSP_REVIEW_MODEL= GSP_REVIEW_RECIPE=spec-review \
+  gspq "$ch" review 90 >"$ch/out" 2>&1 \
+  || fail "FR-005 spec-review amendment round failed: $(tail -30 "$ch/out")"
+grep -q 'amendment: cumulative delta since' "$ch/out" \
+  || fail "FR-005 spec path did not select amendment: $(cat "$ch/out")"
+argv_has "$ch/goose.argv" spec-review-amendment \
+  || fail "FR-005 spec-review amendment recipe was not invoked"
+ok
+
+# --- FR-011/FR-012/FR-013: `gsp decide <pr>` ----------------------------
+DK="$tmp/decide"; mkdir -p "$DK/bin" "$DK/main/specs"
+cat > "$DK/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${DECIDE_GH_CALLS:-/dev/null}"
+if [[ $1 == api ]]; then
+  case "$2" in
+    */reviews)  cat "${DECIDE_REVIEWS_JSON:-/dev/null}" 2>/dev/null \
+                  || echo '[]' ;;
+    */comments) cat "${DECIDE_COMMENTS_JSON:-/dev/null}" 2>/dev/null \
+                  || echo '[]' ;;
+    *) echo '[]' ;;
+  esac
+  exit 0
+fi
+if [[ $1 == pr && $2 == view ]]; then
+  for a in "$@"; do
+    [[ $a == --comments ]] && {
+      printf '%s\n' "${DECIDE_ISSUE_COMMENTS:-(no findings here)}"
+      exit 0
+    }
+  done
+  printf '%s\n' "${DECIDE_BODY:-}"
+  exit 0
+fi
+echo '{}'
+EOF
+cat > "$DK/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+touch "${DECIDE_GOOSE_CALLED:-/dev/null}"
+exit 0
+EOF
+chmod +x "$DK/bin/gh" "$DK/bin/goose"
+
+dgsp() {   # dgsp <cache> <args...>
+  local cache=$1; shift
+  mkdir -p "$cache"
+  env PATH="$DK/bin:$PATH" GSP_REPO=fixture/decide GSP_CACHE="$cache" \
+      GSP_MAIN="$DK/main" GSP_SPEC_INDEX="$repo/libexec/gsp-spec-index" \
+      GSP_DECIDE_LIB="$DECIDE_LIB" GSP_REVIEWS="$cache/reviews" \
+      GSP_WORKTREES="$cache/wt" GSP_CASE_LIB="$repo/libexec/gsp-case" \
+      bash "$repo/bin/gsp" "$@"
+}
+
+# FR-011: round 2 and round 5 raise the same label F1 (inline comments,
+# each linked to its own posted review via pull_request_review_id), plus
+# one OWNER finding embedded directly in a review body's own "Findings
+# not anchorable to the diff" section.
+python3 - "$DK/reviews.json" <<'PY'
+import json, sys
+reviews = [
+    {"id": 1001, "body": "## Review round 2\n\n### Verdict\nISSUES: 1\n\n"
+                          "<!-- gsp:review round=2 head=aaa111 -->"},
+    {"id": 1002, "body": "## Review round 5\n\n### Verdict\nISSUES: 1\n\n"
+                          "### Findings not anchorable to the diff\n\n"
+                          "### F2 - OWNER - should X default to Y\n"
+                          "- Question: should X default to Y\n"
+                          "- Options: Y, Z\n"
+                          "- Default: Y\n\n"
+                          "<!-- gsp:review round=5 head=bbb222 -->"},
+]
+json.dump(reviews, open(sys.argv[1], "w", encoding="utf-8"))
+PY
+python3 - "$DK/comments.json" <<'PY'
+import json, sys
+comments = [
+    {"pull_request_review_id": 1001,
+     "body": "### F1 - OWNER - which default timeout applies\n"
+             "- Question: which default timeout applies\n"
+             "- Options: 30s, 60s\n"
+             "- Default: 30s\n"},
+    {"pull_request_review_id": 1002,
+     "body": "### F1 - OWNER - which default timeout applies (re-raised)\n"
+             "- Question: which default timeout applies\n"
+             "- Options: 30s, 60s\n"
+             "- Default: 30s\n"},
+]
+json.dump(comments, open(sys.argv[1], "w", encoding="utf-8"))
+PY
+cdec="$DK/c-fr011"; mkdir -p "$cdec"
+# `export` (not a prefix on an assignment) - prefix vars in front of
+# `decide_out=$(...)` would never reach dgsp's subprocess tree: that
+# line is an assignment-only command, and bash exports a prefix only
+# when a command NAME follows it.
+export DECIDE_REVIEWS_JSON="$DK/reviews.json" \
+       DECIDE_COMMENTS_JSON="$DK/comments.json" \
+       DECIDE_GOOSE_CALLED="$cdec/goose-called" DECIDE_GH_CALLS="$cdec/gh.calls"
+dgsp "$cdec" decide 200 >"$cdec/out" 2>&1 \
+  || fail "FR-011 gsp decide failed: $(cat "$cdec/out")"
+decide_out=$(cat "$cdec/out")
+unset DECIDE_REVIEWS_JSON DECIDE_COMMENTS_JSON DECIDE_GOOSE_CALLED \
+      DECIDE_GH_CALLS
+for f in pr200-round2-F1.md pr200-round5-F1.md pr200-round5-F2.md; do
+  [[ -r "$cdec/decisions/$f" ]] || fail "FR-011 missing record $f: $decide_out"
+done
+ok
+grep -q 'round 2 F1' <<<"$decide_out" \
+  || fail "FR-011 stdout omits round 2 F1: $decide_out"
+grep -q 'round 5 F1' <<<"$decide_out" \
+  || fail "FR-011 stdout omits round 5 F1: $decide_out"
+grep -q 'round 5 F2' <<<"$decide_out" \
+  || fail "FR-011 stdout omits round 5 F2: $decide_out"
+ok
+[[ ! -e "$cdec/goose-called" ]] \
+  || fail "FR-013 gsp decide invoked goose"
+grep -qE 'pr (comment|review)' "$cdec/gh.calls" \
+  && fail "FR-013 gsp decide posted to the PR"
+ok
+
+# FR-011 also reads issue comments. Its gh view prints each comment with
+# metadata followed by its body; a gsp marker on that body supplies the round.
+cissue="$DK/c-fr011-issue"; mkdir -p "$cissue"
+export DECIDE_ISSUE_COMMENTS=$'author:\towner\nassociation:\towner\n'
+export DECIDE_ISSUE_COMMENTS+=$'edited:\tfalse\nstatus:\tcommented\n--\n'
+export DECIDE_ISSUE_COMMENTS+=$'## Owner question\n\n'
+export DECIDE_ISSUE_COMMENTS+=$'### F3 - OWNER - choose a durable default\n'
+export DECIDE_ISSUE_COMMENTS+=$'- Default: durable\n\n'
+export DECIDE_ISSUE_COMMENTS+=$'<!-- gsp:review round=7 head=ccc333 -->'
+dgsp "$cissue" decide 205 >"$cissue/out" 2>&1 \
+  || fail "FR-011 issue-comment gsp decide failed: $(cat "$cissue/out")"
+issue_out=$(cat "$cissue/out")
+unset DECIDE_ISSUE_COMMENTS
+grep -q 'round 7 F3' <<<"$issue_out" \
+  || fail "FR-011 stdout omits issue-comment F3: $issue_out"
+[[ -r "$cissue/decisions/pr205-round7-F3.md" ]] \
+  || fail "FR-011 issue-comment record missing: $issue_out"
+ok
+
+# FR-011 second fixture: a PR body naming one OD-* id in accepted state
+# and one in proposed state. The printed list must show BOTH with their
+# current registered states (FR-011), and FR-012's open determination
+# resolves them through gsp-spec-index's register rather than by hand.
+cat > "$DK/main/specs/README.md" <<'R'
+## 8. Register
+
+| ID | Status | Scope |
+|---|---|---|
+| OD-FIX-ACCEPTED | **Accepted** — settled by owner. |
+| OD-FIX-PROPOSED | **Proposed** — awaiting owner. |
+R
+ddec="$DK/c-fr011b"; mkdir -p "$ddec"
+export DECIDE_BODY='Decisions named: OD-FIX-ACCEPTED, OD-FIX-PROPOSED.'
+export DECIDE_GOOSE_CALLED="$ddec/goose-called"
+dgsp "$ddec" decide 202 >"$ddec/out" 2>&1 \
+  || fail "FR-011 OD-fixture gsp decide failed: $(cat "$ddec/out")"
+ddec_out=$(cat "$ddec/out")
+unset DECIDE_BODY DECIDE_GOOSE_CALLED
+grep -q 'OD-FIX-ACCEPTED' <<<"$ddec_out" \
+  || fail "FR-011 OD list omits the accepted id: $ddec_out"
+grep -q 'state=accepted' <<<"$ddec_out" \
+  || fail "FR-011 accepted id shown with the wrong state: $ddec_out"
+grep -q 'OD-FIX-PROPOSED' <<<"$ddec_out" \
+  || fail "FR-011 OD list omits the proposed id: $ddec_out"
+grep -q 'state=proposed' <<<"$ddec_out" \
+  || fail "FR-011 proposed id shown with the wrong state: $ddec_out"
+ok
+
+# FR-011 third fixture: no OWNER findings, no named decision ids ->
+# "nothing open", and no new file written.
+cempty="$DK/c-empty"; mkdir -p "$cempty"
+export DECIDE_GOOSE_CALLED="$cempty/goose-called"
+dgsp "$cempty" decide 201 >"$cempty/out" 2>&1 \
+  || fail "FR-011 empty-fixture gsp decide failed: $(cat "$cempty/out")"
+empty_out=$(cat "$cempty/out")
+unset DECIDE_GOOSE_CALLED
+grep -qi 'nothing open' <<<"$empty_out" \
+  || fail "FR-011 empty fixture did not report 'nothing open': $empty_out"
+[[ ! -d "$cempty/decisions" ]] \
+  || [[ -z $(ls -A "$cempty/decisions" 2>/dev/null) ]] \
+  || fail "FR-011 empty fixture still wrote a record"
+ok
+
+# --- FR-012: "open" is proposed/unstated, never accepted/superseded ----
+# The REAL function, sourced from bin/gsp's own library (AMCLIB, built
+# for FR-008 above) - never a second, hand-written copy of the same case
+# statement, which could drift from the one `gsp decide` actually calls.
+cat > "$AMC/s-open.sh" <<'SH'
+for pair in "accepted closed" "resolved closed" "closed closed" \
+            "adopted closed" "superseded closed" "proposed open" \
+            "unstated open" " open"; do
+  set -- $pair
+  state=$1; want=${2:-open}
+  if decision_is_open "$state"; then got=open; else got=closed; fi
+  [[ $got == "$want" ]] || { echo "decision_is_open $state = $got"; exit 1; }
+done
+SH
+amsh "$AMC/s-open.sh" || fail "FR-012 decision_is_open mapping"
+ok
+
+# FR-012's open decision comes from the index, not bin/gsp's state list.
+python3 "$repo/libexec/gsp-spec-index" state-is-open accepted \
+  | grep -qx settled || fail "FR-012 accepted state remains open"
+python3 "$repo/libexec/gsp-spec-index" state-is-open proposed \
+  | grep -qx open || fail "FR-012 proposed state is settled"
+ok
+
+# FR-012 end to end: the filter `gsp decide` itself applies. Register
+# rows in every settled state, named by the PR body, are not open; a row
+# whose state does not resolve is (the same "ambiguous reads as needing
+# the owner" bias decide_packet already applies to a fresh OWNER item).
+cat > "$DK/main/specs/README.md" <<'R'
+## 8. Register
+
+| ID | Status | Scope |
+|---|---|---|
+| OD-FIX-ACCEPTED | **Accepted** — settled by owner. |
+| OD-FIX-CLOSED | **Closed** — settled by owner. |
+| OD-FIX-ADOPTED | **Adopted** — settled by owner. |
+| OD-FIX-SUPERSEDED | **Superseded** — settled by owner. |
+| OD-FIX-BARE | — no state stated at all. |
+R
+# Prove the rows resolve before asserting on the filter, so the settled
+# case below cannot pass merely because nothing was found at all.
+for pair in "OD-FIX-ACCEPTED accepted" "OD-FIX-CLOSED closed" \
+            "OD-FIX-ADOPTED adopted" "OD-FIX-SUPERSEDED superseded" \
+            "OD-FIX-BARE unstated"; do
+  set -- $pair
+  python3 "$repo/libexec/gsp-spec-index" --root "$DK/main" decision "$1" \
+    | grep -q "state=$2" \
+    || fail "FR-012 fixture: $1 did not resolve to state=$2"
+done
+ok
+cset="$DK/c-fr012-settled"; mkdir -p "$cset"
+export DECIDE_BODY='Named: OD-FIX-ACCEPTED, OD-FIX-CLOSED,'
+export DECIDE_BODY+=' OD-FIX-ADOPTED, OD-FIX-SUPERSEDED.'
+export DECIDE_GOOSE_CALLED="$cset/goose-called"
+dgsp "$cset" decide 203 >"$cset/out" 2>&1 \
+  || fail "FR-012 settled-fixture gsp decide failed: $(cat "$cset/out")"
+settled_out=$(cat "$cset/out")
+unset DECIDE_BODY DECIDE_GOOSE_CALLED
+grep -qi 'nothing open' <<<"$settled_out" \
+  || fail "FR-012 a settled state counted as open: $settled_out"
+ok
+
+cbare="$DK/c-fr012-bare"; mkdir -p "$cbare"
+export DECIDE_BODY='Named: OD-FIX-BARE.'
+export DECIDE_GOOSE_CALLED="$cbare/goose-called"
+dgsp "$cbare" decide 204 >"$cbare/out" 2>&1 \
+  || fail "FR-012 unstated-fixture gsp decide failed: $(cat "$cbare/out")"
+bare_out=$(cat "$cbare/out")
+unset DECIDE_BODY DECIDE_GOOSE_CALLED
+grep -qi 'nothing open' <<<"$bare_out" \
+  && fail "FR-012 an unstated state counted as settled: $bare_out"
+grep -q 'OD-FIX-BARE' <<<"$bare_out" \
+  || fail "FR-012 the unstated id is not listed: $bare_out"
+grep -q 'state=unstated' <<<"$bare_out" \
+  || fail "FR-012 the unstated row's state is not shown: $bare_out"
+ok
+
+unset -f amplan amfield is_decide seed_ready_ack argv_has amsh dgsp
