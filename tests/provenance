@@ -1,0 +1,616 @@
+# ENS-GSP-PROV-001: provenance lines, GitHub-rebuilt receipts, a cache
+# janitor, and windowed retro ledgers. One case per FR row, sourced by
+# tests/run ahead of the corpus cases.
+#
+# Every case is local: a fixture git origin, a throw-away $GSP_CACHE, and
+# `goose`/`gh` shims on PATH. No network, no model call, no read of the
+# real ~/.cache/gsp or ~/.local/share/goose.
+#
+# The ambient orchestrator env carries GSP_SPEC_BASE/GSP_CACHE/GSP_MAIN/
+# GSP_REPO; every case below pins the ones it depends on rather than
+# inheriting them, so the fixtures decide what is asserted.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+P="$tmp/prov"; mkdir -p "$P/bin" "$P/main" "$P/recipes" "$P/reviews"
+
+# $P/main is a throw-away git checkout so `gsp body` can compute a
+# provenance sha (FR-002) without touching any real checkout.
+git init -q "$P/main" 2>/dev/null
+git -C "$P/main" config user.email gsp-test@example.invalid
+git -C "$P/main" config user.name "gsp test"
+printf '**Specification ID:** ENS-THING-001\n**Version:** 1.0.0\n' \
+  > "$P/main/THING.md"
+git -C "$P/main" add THING.md
+git -C "$P/main" commit -qm "fixture spec"
+
+# A `goose` that never reaches a model. For `report=`/`out=` invocations
+# (the retro recipe) it copies the deterministic report through verbatim,
+# so `gsp retro` completes without a model; for `gsp body` it emits a
+# fixture prose body from GOOSE_SHIM_OUT. Everything else exits 0 after
+# the ready banner goose_run's awk filter keys on.
+cat > "$P/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+report=""; out=""
+for a in "$@"; do
+  case "$a" in report=*) report=${a#report=} ;; out=*) out=${a#out=} ;; esac
+done
+echo "goose is ready"
+if [[ -n $report && -n $out && -r $report ]]; then
+  cp "$report" "$out"; exit "${GOOSE_SHIM_EXIT:-0}"
+fi
+[[ -r ${GOOSE_SHIM_OUT:-} ]] && cat "$GOOSE_SHIM_OUT"
+exit "${GOOSE_SHIM_EXIT:-0}"
+EOF
+chmod +x "$P/bin/goose"
+
+# The default `gh` fails everything, so no case can silently reach GitHub.
+# Each case that needs a GitHub surface rewrites this shim first.
+cat > "$P/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GH_SHIM_CALLS:-/dev/null}"
+exit 1
+EOF
+chmod +x "$P/bin/gh"
+
+cp "$repo"/recipes/*.yaml "$P/recipes/"
+
+# prov <cache> <args...> : run bin/gsp with the fixture env and shims.
+prov() {
+  local cache=$1; shift
+  env PATH="$P/bin:$PATH" GSP_CACHE="$cache" GSP_MAIN="$P/main" \
+    GSP_SPEC_BASE=dev GSP_REVIEWS="$P/reviews" GSP_REPO=fixture/repo \
+    GOOSE_RECIPE_PATH="$P/recipes" GOOSE_SESSIONS_DB="$P/absent.db" \
+    "$repo/bin/gsp" "$@"
+}
+
+# --- FR-001: the body positional validates <spec-pr> ------------------
+prose="$P/prose.txt"
+printf 'Model composed some prose.\n' > "$prose"
+
+c="$P/c-fr001"; mkdir -p "$c"
+rc=0
+GOOSE_SHIM_OUT="$prose" prov "$c" body THING.md "does the thing" \
+  >"$c/out" 2>"$c/err" || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-001 missing <spec-pr> accepted"; ok
+grep -q '<spec-pr>' "$c/err" \
+  || fail "FR-001 usage did not name <spec-pr>: $(cat "$c/err")"; ok
+
+rm -rf "$c"; mkdir -p "$c"
+rc=0
+GOOSE_SHIM_OUT="$prose" prov "$c" body THING.md "does the thing" perf \
+  >"$c/out2" 2>"$c/err2" || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-001 non-numeric <spec-pr> accepted"; ok
+grep -q '<spec-pr>' "$c/err2" \
+  || fail "FR-001 non-numeric usage did not name <spec-pr>"; ok
+
+# three arguments (a valid PR number) proceed past the usage gate: the
+# model stub runs and its prose plus the two provenance lines come back.
+rm -rf "$c"; mkdir -p "$c"
+GOOSE_SHIM_OUT="$prose" prov "$c" body THING.md "does the thing" 50 \
+  >"$c/out3" 2>"$c/err3" \
+  || { cat "$c/err3" >&2; fail "FR-001 valid <spec-pr> was rejected"; }
+grep -q '^Spec-PR: #50$' "$c/out3" \
+  || fail "FR-001 valid body lacked provenance"; ok
+
+# --- FR-002: the sha pins the committed spec, else its content hash ---
+G="$P/git"; rm -rf "$G"; mkdir -p "$G"
+git init -q --bare "$G/origin.git"
+git clone -q "$G/origin.git" "$G/main" 2>/dev/null
+git -C "$G/main" config user.email gsp-test@example.invalid
+git -C "$G/main" config user.name "gsp test"
+mkdir -p "$G/main/specs"
+printf '**Specification ID:** ENS-SHA-001\n**Version:** 1.0.0\n# Committed\n' \
+  > "$G/main/specs/SHA_SPEC.md"
+git -C "$G/main" add -A
+git -C "$G/main" commit -qm "commit the spec"
+for ref in refs/heads/dev refs/heads/other; do
+  git -C "$G/main" push -q origin "HEAD:$ref"
+done
+git -C "$G/main" fetch -q origin
+dev_sha=$(git -C "$G/main" log -1 --format=%H origin/dev -- specs/SHA_SPEC.md)
+[[ -n $dev_sha ]] || fail "FR-002 fixture committed no spec on origin/dev"; ok
+
+c="$P/c-fr002"; mkdir -p "$c"
+GOOSE_SHIM_OUT="$prose" GOOSE_SHIM_CALLS="$c/calls" \
+  env PATH="$P/bin:$PATH" GSP_CACHE="$c" GSP_MAIN="$G/main" \
+  GSP_SPEC_BASE=dev GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$P/recipes" \
+  GOOSE_SESSIONS_DB="$P/absent.db" \
+  "$repo/bin/gsp" body specs/SHA_SPEC.md "the thing" 60 \
+  >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-002 committed-spec body failed"; }
+grep -q "^Spec: specs/SHA_SPEC.md@$dev_sha$" "$c/out" \
+  || fail "FR-002 emitted sha != commit sha $(tail -3 "$c/out")"; ok
+
+# a path that exists only on a separate branch (not origin/dev): content
+# hash.
+git -C "$G/main" checkout -q -b unmerged 2>/dev/null \
+  || git -C "$G/main" checkout -q unmerged
+printf '**Specification ID:** ENS-SHA-002\n**Version:** 1.0.0\n# Branch\n' \
+  > "$G/main/specs/BRANCH_ONLY.md"
+git -C "$G/main" add specs/BRANCH_ONLY.md
+git -C "$G/main" commit -qm "branch-only spec"
+git -C "$G/main" push -q origin HEAD:refs/heads/only-branch
+git -C "$G/main" fetch -q origin
+content_sha=$(git -C "$G/main" hash-object "$G/main/specs/BRANCH_ONLY.md")
+c2="$P/c-fr002b"; mkdir -p "$c2"
+GOOSE_SHIM_OUT="$prose" \
+  env PATH="$P/bin:$PATH" GSP_CACHE="$c2" GSP_MAIN="$G/main" \
+  GSP_SPEC_BASE=dev GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$P/recipes" \
+  GOOSE_SESSIONS_DB="$P/absent.db" \
+  "$repo/bin/gsp" body specs/BRANCH_ONLY.md "the thing" 61 \
+  >"$c2/out" 2>"$c2/err" \
+  || { cat "$c2/err" >&2; fail "FR-002 branch-only body failed"; }
+grep -q "^Spec: specs/BRANCH_ONLY.md@$content_sha$" "$c2/out" \
+  || fail "FR-002 emitted sha != content hash: $(tail -3 "$c2/err")"; ok
+
+# a path outside $MAIN is a usage error naming the resolved location.
+outside="$P/outside.md"
+printf '**Specification ID:** ENS-OUT-001\n' > "$outside"
+rc=0
+prov "$c2" body "$outside" "the thing" 62 >"$c2/out3" 2>"$c2/err3" || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-002 outside-\$MAIN path accepted"; ok
+grep -q 'outside' "$c2/err3" \
+  || fail "FR-002 error did not name the location"; ok
+
+# --- FR-003: the two lines are shell-appended byte-exact --------------
+# a stub that itself emits a scrambled, wrong Spec-PR line
+printf 'Some prose.\nSpec-PR: #999\nmore prose\n' > "$P/scrambled.txt"
+c="$P/c-fr003"; mkdir -p "$c"
+GOOSE_SHIM_OUT="$P/scrambled.txt" prov "$c" body THING.md "x" 70 \
+  >"$c/out" 2>"$c/err" || { cat "$c/err" >&2; fail "FR-003 body failed"; }
+tail -2 "$c/out" > "$c/last2"
+# the last two lines must be the shell-appended ones; the scrambled #999
+# line must NOT be in the final byte-exact tail
+grep -q '^Spec-PR: #70$' "$c/last2" \
+  || fail "FR-003 appended Spec-PR line wrong: $(cat "$c/last2")"; ok
+grep -q '^Spec-PR: #999$' "$c/last2" \
+  && fail "FR-003 model's scrambled line survived"; ok
+grep -q '^Spec: THING.md@' "$c/last2" \
+  || fail "FR-003 appended Spec line wrong"; ok
+
+# two lines present even when the stub's prose is empty
+: > "$P/empty.txt"
+c="$P/c-fr003b"; mkdir -p "$c"
+GOOSE_SHIM_OUT="$P/empty.txt" prov "$c" body THING.md "x" 71 \
+  >"$c/out2" 2>"$c/err2" \
+  || { cat "$c/err2" >&2; fail "FR-003 empty body failed"; }
+grep -q '^Spec-PR: #71$' "$c/out2" \
+  || fail "FR-003 empty prose lacked Spec-PR line"; ok
+grep -q '^Spec: THING.md@' "$c/out2" \
+  || fail "FR-003 empty prose lacked Spec line"; ok
+
+# --- FR-004: bare `gsp receipts` is the GitHub rebuild, no empty die ---
+cat > "$P/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GH_SHIM_CALLS:-/dev/null}"
+if [[ $1 == pr && $2 == list ]]; then
+  cat <<'JSON'
+[
+ {"number":60,"state":"MERGED","mergedAt":"2026-10-01T00:00:00Z",
+  "body":"fixes\n\nSpec-PR: #50\nSpec: specs/A.md@abc1234567\n"},
+ {"number":61,"state":"MERGED","mergedAt":"2026-10-01T00:00:01Z",
+  "body":"fixes\n\nSpec-PR: #51\nSpec: specs/B.md@def1234567\n"}
+]
+JSON
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$P/bin/gh"
+c="$P/c-fr004"; mkdir -p "$c"
+prov "$c" receipts >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-004 bare receipts died on an empty cache"; }
+grep -qE '^50[[:space:]]+60' "$c/out" \
+  || fail "FR-004 row #50/#60 missing: $(cat "$c/out")"; ok
+grep -qE '^51[[:space:]]+61' "$c/out" || fail "FR-004 row #51/#61 missing"; ok
+
+# --- FR-005: one batched call; a single-marker PR is silently skipped --
+cat > "$P/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GH_SHIM_CALLS:-/dev/null}"
+if [[ $1 == pr && $2 == list ]]; then
+  cat <<'JSON'
+[
+ {"number":60,"state":"MERGED","mergedAt":null,
+  "body":"Spec-PR: #50\nSpec: specs/A.md@abc1234567"},
+ {"number":61,"state":"OPEN","mergedAt":null,"body":"only Spec-PR: #51"},
+ {"number":62,"state":"OPEN","mergedAt":null,"body":"chore"}
+]
+JSON
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$P/bin/gh"
+c="$P/c-fr005"; mkdir -p "$c"
+GH_SHIM_CALLS="$c/calls" prov "$c" receipts >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-005 receipts failed"; }
+[[ $(grep -c '^[^ ]' "$c/out") -eq 2 ]] \
+  || fail "FR-005 listed more than the one two-marker PR: $(cat "$c/out")"; ok
+grep -qE '^50[[:space:]]+60' "$c/out" || fail "FR-005 row #50/#60 missing"; ok
+grep -q 'pr view' "$c/calls" \
+  && fail "FR-005 made a second gh pr view call"; ok
+[[ $(grep -c 'pr list' "$c/calls") -eq 1 ]] \
+  || fail "FR-005 batch call count != 1"; ok
+
+# --- FR-005b: the LAST marker lines win over an earlier scrambled pair -
+# FR-003 appends the canonical lines last; an earlier model-drift line
+# must not be read back as authoritative by the rebuild.
+cat > "$P/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GH_SHIM_CALLS:-/dev/null}"
+if [[ $1 == pr && $2 == list ]]; then
+  cat <<'JSON'
+[{"number":63,"state":"MERGED","mergedAt":null,
+  "body":"Spec-PR: #9\nSpec: x@badbadb\nSpec-PR: #50\nSpec: specs/A@abc1234"}]
+JSON
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$P/bin/gh"
+c="$P/c-fr005b"; mkdir -p "$c"
+prov "$c" receipts >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-005 last-match receipts failed"; }
+grep -qE '^50[[:space:]]+63' "$c/out" \
+  || fail "FR-005 last-match did not take the last Spec-PR: $(cat "$c/out")"; ok
+grep -qE '^999' "$c/out" \
+  && fail "FR-005 last-match read the scrambled Spec-PR"; ok
+
+# --- FR-006: status is the batch .state, never the stale local write ---
+cat > "$P/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GH_SHIM_CALLS:-/dev/null}"
+if [[ $1 == pr && $2 == list ]]; then
+  cat <<'JSON'
+[{"number":60,"state":"MERGED","mergedAt":"2026-10-01T00:00:00Z",
+  "body":"Spec-PR: #50\nSpec: specs/A.md@abc1234567"}]
+JSON
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$P/bin/gh"
+c="$P/c-fr006"; mkdir -p "$c"
+cat > "$c/build-pr50.receipt" <<'EOF'
+source_pr=50
+spec=specs/A.md
+implementation_pr=60
+status=open
+EOF
+prov "$c" receipts >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-006 receipts failed"; }
+grep -qE '^50[[:space:]]+60[[:space:]]+merged' "$c/out" \
+  || fail "FR-006 row still open: $(cat "$c/out")"; ok
+grep -q '^status=merged$' "$c/build-pr50.receipt" \
+  || fail "FR-006 local status not self-corrected"; ok
+
+# --- FR-007: legacy receipts merge in with one targeted pr view --------
+cat > "$P/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GH_SHIM_CALLS:-/dev/null}"
+if [[ $1 == pr && $2 == list ]]; then
+  echo '[]'
+  exit 0
+fi
+if [[ $1 == pr && $2 == view ]]; then
+  echo '{"state":"CLOSED"}'
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$P/bin/gh"
+c="$P/c-fr007"; mkdir -p "$c"
+cat > "$c/build-pr41.receipt" <<'EOF'
+source_pr=41
+spec=specs/C.md
+implementation_pr=42
+status=open
+roadmap_pr=12
+roadmap_section=3.2
+EOF
+GH_SHIM_CALLS="$c/calls" prov "$c" receipts >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-007 receipts failed"; }
+grep -qE '^41[[:space:]]+42[[:space:]]+closed[[:space:]]+#12 3.2' "$c/out" \
+  || fail "FR-007 legacy row not merged in: $(cat "$c/out")"; ok
+[[ $(grep -c 'pr view 42' "$c/calls") -eq 1 ]] \
+  || fail "FR-007 targeted pr view count != 1: $(cat "$c/calls")"; ok
+grep -q '^roadmap_pr=12$' "$c/build-pr41.receipt" \
+  || fail "FR-007 roadmap dropped"; ok
+
+# a legacy receipt whose source_pr matches a marker row merges into one row
+cat > "$P/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GH_SHIM_CALLS:-/dev/null}"
+if [[ $1 == pr && $2 == list ]]; then
+  cat <<'JSON'
+[{"number":60,"state":"MERGED","mergedAt":"2026-10-01T00:00:00Z",
+  "body":"Spec-PR: #50\nSpec: specs/A.md@abc1234567"}]
+JSON
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$P/bin/gh"
+c="$P/c-fr007b"; mkdir -p "$c"
+cat > "$c/build-pr50.receipt" <<'EOF'
+source_pr=50
+spec=specs/A.md
+implementation_pr=59
+status=open
+roadmap_pr=12
+roadmap_section=3.2
+EOF
+prov "$c" receipts >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-007b receipts failed"; }
+[[ $(grep -c '^50[[:space:]]' "$c/out") -eq 1 ]] \
+  || fail "FR-007b produced two rows for one spec PR: $(cat "$c/out")"; ok
+grep -qE '^50[[:space:]]+60[[:space:]]+merged[[:space:]]+#12 3.2' "$c/out" \
+  || fail "FR-007b roadmap not carried onto the marker row: $(cat "$c/out")"; ok
+
+# a recent pre-rollout receipt whose impl PR the batch returned, no markers
+cat > "$P/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GH_SHIM_CALLS:-/dev/null}"
+if [[ $1 == pr && $2 == list ]]; then
+  echo '[{"number":42,"state":"MERGED","mergedAt":null,"body":"old PR"}]'
+  exit 0
+fi
+if [[ $1 == pr && $2 == view ]]; then
+  echo '{"state":"MERGED"}'
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$P/bin/gh"
+c="$P/c-fr007c"; mkdir -p "$c"
+cat > "$c/build-pr41.receipt" <<'EOF'
+source_pr=41
+spec=specs/C.md
+implementation_pr=42
+status=open
+EOF
+prov "$c" receipts >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-007c receipts failed"; }
+grep -qE '^41[[:space:]]+42' "$c/out" \
+  || fail "FR-007c pre-rollout legacy row dropped: $(cat "$c/out")"; ok
+
+# --- FR-008: list is network-free and prints the advisory ------------
+cat > "$P/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+exit 99
+EOF
+chmod +x "$P/bin/gh"
+c="$P/c-fr008"; mkdir -p "$c"
+cat > "$c/build-pr3.receipt" <<'EOF'
+source_pr=3
+implementation_pr=4
+status=open
+EOF
+prov "$c" receipts list >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-008 list failed"; }
+grep -q 'local cache only' "$c/err" || fail "FR-008 advisory note missing"; ok
+grep -qE '^3[[:space:]]+4' "$c/out" || fail "FR-008 list output wrong"; ok
+
+# --- FR-009: link then list shows the roadmap fields -----------------
+cat > "$P/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+chmod +x "$P/bin/gh"
+c="$P/c-fr009"; mkdir -p "$c"
+cat > "$c/build-pr93.receipt" <<'EOF'
+source_pr=93
+implementation_pr=94
+status=open
+EOF
+prov "$c" receipts link 93 89 4.1 >"$c/link.out" 2>"$c/link.err" \
+  || { cat "$c/link.err" >&2; fail "FR-009 link failed"; }
+prov "$c" receipts list >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-009 list after link failed"; }
+grep -q '#89 4.1' "$c/out" \
+  || fail "FR-009 linked roadmap not shown: $(cat "$c/out")"; ok
+
+# --- the janitor fixtures: a batched gh that answers PR state ----------
+cat > "$P/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GH_SHIM_CALLS:-/dev/null}"
+if [[ $1 == pr && $2 == list ]]; then
+  cat <<'JSON'
+[
+ {"number":5,"state":"MERGED"},{"number":6,"state":"OPEN"},
+ {"number":7,"state":"OPEN"},{"number":8,"state":"OPEN"},
+ {"number":10,"state":"MERGED"}
+]
+JSON
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$P/bin/gh"
+
+# --- FR-010: flag branch and PR-number branch are distinct -----------
+c="$P/c-fr010"; mkdir -p "$c"
+touch "$c/review-pr5.lock"
+GH_SHIM_CALLS="$c/calls" prov "$c" clean --locks >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-010 --locks failed"; }
+[[ -e "$c/review-pr5.lock" ]] && fail "FR-010 --locks did not remove #5"; ok
+
+# gsp clean 42 --locks asserts a usage error naming the conflict
+mkdir -p "$c/sub"; touch "$c/sub/review-pr42.lock"
+rc=0
+prov "$c/sub" clean 42 --locks >"$c/sub/out" 2>"$c/sub/err" || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-010 clean <pr> + flag accepted"; ok
+grep -qi 'combine' "$c/sub/err" \
+  || fail "FR-010 usage did not name the conflict"; ok
+
+# --dry-run without at least one class flag is a usage error
+rc=0
+prov "$c/sub" clean --dry-run >"$c/sub/d.out" 2>"$c/sub/d.err" || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-010 bare --dry-run accepted"; ok
+grep -qi 'class' "$c/sub/d.err" \
+  || fail "FR-010 bare --dry-run did not name the missing class"; ok
+
+# --- FR-011: lock/state eligibility, liveness and the one batch call ---
+c="$P/c-fr011"; mkdir -p "$c"
+touch "$c/review-pr5.lock"                    # 1h old, MERGED -> (a)
+touch "$c/review-pr6.lock"; touch -d '-72 hours' "$c/review-pr6.lock"
+touch "$c/review-pr8.lock"                    # 1h old, OPEN -> kept
+touch "$c/specloop-pr--help.lock"             # invalid N -> skipped
+touch "$c/review-prcontinue.lock"             # invalid N -> skipped
+# a held stale lock (#7 OPEN) must survive: a subshell holds the flock
+touch "$c/specloop-pr7.lock"; touch -d '-72 hours' "$c/specloop-pr7.lock"
+flock -x "$c/specloop-pr7.lock" sleep 30 &
+held7=$!
+sleep 0.2
+GH_SHIM_CALLS="$c/calls" prov "$c" clean --locks >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-011 --locks failed"; }
+[[ ! -e "$c/review-pr5.lock" ]] || fail "FR-011 (a) terminal lock kept"; ok
+grep -q 'review-pr5.lock (merged)' "$c/err" \
+  || fail "FR-011 (a) reason missing"; ok
+[[ ! -e "$c/review-pr6.lock" ]] \
+  || fail "FR-011 (b) stale+unheld lock kept"; ok
+[[ -e "$c/review-pr8.lock" ]] || fail "FR-011 fresh OPEN lock removed"; ok
+[[ -e "$c/specloop-pr7.lock" ]] || fail "FR-011 held stale lock removed"; ok
+[[ -e "$c/specloop-pr--help.lock" ]] || fail "FR-011 invalid lock removed"; ok
+[[ -e "$c/review-prcontinue.lock" ]] \
+  || fail "FR-011 invalid review lock removed"; ok
+kill "$held7" 2>/dev/null || true
+[[ $(grep -c 'pr list' "$c/calls") -eq 1 ]] \
+  || fail "FR-011 batch call count != 1"; ok
+grep -q 'pr view' "$c/calls" && fail "FR-011 made a gh pr view call"; ok
+
+# a terminal state whose specloop lock is held is NOT removed
+c="$P/c-fr011b"; mkdir -p "$c"
+touch "$c/specloop-pr10.state"
+touch "$c/specloop-pr10.lock"
+flock -x "$c/specloop-pr10.lock" sleep 30 &
+held10=$!
+sleep 0.2
+GH_SHIM_CALLS="$c/calls" prov "$c" clean --states >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-011b --states failed"; }
+[[ -e "$c/specloop-pr10.state" ]] \
+  || fail "FR-011b terminal state w/ held lock removed"; ok
+kill "$held10" 2>/dev/null || true
+
+# a stale state whose lock was removed by --locks --states goes too
+c="$P/c-fr011c"; mkdir -p "$c"
+touch "$c/specloop-pr6.state"; touch -d '-72 hours' "$c/specloop-pr6.state"
+touch "$c/specloop-pr6.lock"   # #6 OPEN, 72h: lock removed, state's lock gone
+touch -d '-72 hours' "$c/specloop-pr6.lock"
+GH_SHIM_CALLS="$c/calls" prov "$c" clean --locks --states \
+  >"$c/out" 2>"$c/err" || { cat "$c/err" >&2; fail "FR-011c sweep failed"; }
+[[ ! -e "$c/specloop-pr6.state" ]] || fail "FR-011c stale state survived"; ok
+[[ ! -e "$c/specloop-pr6.lock" ]] || fail "FR-011c state's lock not swept"; ok
+
+# --- FR-012: ledgers archive rows then go, only when pid is dead ------
+c="$P/c-fr012"; mkdir -p "$c/retro"
+dead="$c/run-20260101-000000-999999.ledger"
+printf '2026-10-06T03:00:00+02:00\trec\trung\tok\t0\t5\n' > "$dead"
+touch -d '-72 hours' "$dead"
+# a dead pid but only 1 hour old: kept (too new)
+printf '2026-10-06T03:00:00+02:00\tnew\trung\tok\t0\t5\n' \
+  > "$c/run-20260101-000000-999998.ledger"
+# a live pid (a real background sleep), 72h old: kept
+sleep 300 &
+live=$!
+livef="$c/run-20260101-000000-$live.ledger"
+printf '2026-10-06T03:00:00+02:00\tlive\trung\tok\t0\t5\n' > "$livef"
+touch -d '-72 hours' "$livef"
+prov "$c" clean --ledgers >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-012 --ledgers failed"; }
+[[ ! -e $dead ]] || fail "FR-012 dead stale ledger kept"; ok
+grep -q 'stale+dead-pid 999999' "$c/err" \
+  || fail "FR-012 dead-pid note missing"; ok
+archived="1791248400	clean-sweep	2026-10-06T03:00:00+02:00	rec"
+grep -q "^$archived" "$c/retro/ledger.tsv" \
+  || fail "FR-012 ledger not archived: $(cat "$c/retro/ledger.tsv")"; ok
+[[ -e "$c/run-20260101-000000-999998.ledger" ]] \
+  || fail "FR-012 too-new ledger removed"; ok
+[[ -e $livef ]] || fail "FR-012 live-pid ledger removed"; ok
+kill "$live" 2>/dev/null || true
+
+# a swept 10-day-old row keeps its OWN epoch in the rolling ledger, so a
+# later `gsp retro 2` still excludes it - it cannot re-enter a window just
+# because a sweep re-keyed it (FR-012 acceptance).
+c="$P/c-fr012b"; mkdir -p "$c/retro"
+sw_iso=$(date -Iseconds -d "@$(( $(date +%s) - 10 * 86400 ))")
+printf '%s\tOLDSWEEP\trung\tok\t0\t5\n' "$sw_iso" \
+  > "$c/run-20260101-000000-999997.ledger"
+touch -d '-72 hours' "$c/run-20260101-000000-999997.ledger"
+prov "$c" clean --ledgers >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-012b sweep failed"; }
+[[ -s "$c/retro/ledger.tsv" ]] || fail "FR-012b sweep archived nothing"; ok
+GOOSE_SHIM_CALLS="$c/calls" prov "$c" retro 2 >"$c/r.out" 2>"$c/r.err"
+rpt=$(ls "$c/retro"/manual-*.md 2>/dev/null | head -1)
+[[ -n $rpt ]] || { cat "$c/r.err" >&2; fail "FR-012b retro no report"; }
+grep -q 'OLDSWEEP' "$rpt" \
+  && fail "FR-012b swept 10-day-old row re-entered the window"; ok
+
+# --- FR-013: one note per removal; --dry-run removes nothing ----------
+c="$P/c-fr013"; mkdir -p "$c/retro"
+touch "$c/review-pr5.lock"
+dl="$c/run-20260101-000000-999999.ledger"
+printf '2026-10-06T03:00:00+02:00\trec\trung\tok\t0\t5\n' > "$dl"
+touch -d '-72 hours' "$dl"
+prov "$c" clean --locks --ledgers --dry-run >"$c/dr.out" 2>"$c/dr.err" \
+  || { cat "$c/dr.err" >&2; fail "FR-013 dry-run failed"; }
+[[ -e "$c/review-pr5.lock" ]] || fail "FR-013 dry-run removed a lock"; ok
+[[ -e $dl ]] || fail "FR-013 dry-run removed a ledger"; ok
+[[ ! -e "$c/retro/ledger.tsv" ]] || fail "FR-013 dry-run archived a ledger"; ok
+grep -q 'would remove' "$c/dr.err" \
+  || fail "FR-013 dry-run said 'removed' not 'would remove'"; ok
+
+# the real run removes exactly the fixtures and announces each once
+prov "$c" clean --locks --ledgers >"$c/run.out" 2>"$c/run.err" \
+  || { cat "$c/run.err" >&2; fail "FR-013 real sweep failed"; }
+[[ ! -e "$c/review-pr5.lock" ]] || fail "FR-013 real run kept the lock"; ok
+[[ ! -e $dl ]] || fail "FR-013 real run kept the ledger"; ok
+[[ $(grep -c 'review-pr5.lock (merged)' "$c/run.err") -eq 1 ]] \
+  || fail "FR-013 lock note not emitted exactly once"; ok
+[[ $(grep -c 'stale+dead-pid 999999' "$c/run.err") -eq 1 ]] \
+  || fail "FR-013 ledger note not emitted exactly once"; ok
+
+# --- FR-014: clean <pr> also removes that PR's specloop lock/state ----
+c="$P/c-fr014"; mkdir -p "$c"
+touch "$c/review-pr9.lock" "$c/specloop-pr9.lock" "$c/specloop-pr9.state"
+mkdir -p "$P/reviews/review-pr9"
+prov "$c" clean 9 >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-014 clean <pr> failed"; }
+[[ ! -e "$c/review-pr9.lock" ]] || fail "FR-014 review lock kept"; ok
+[[ ! -e "$c/specloop-pr9.lock" ]] || fail "FR-014 specloop lock kept"; ok
+[[ ! -e "$c/specloop-pr9.state" ]] || fail "FR-014 specloop state kept"; ok
+
+# --- FR-015: retro windows orphan ledgers by their own timestamp ------
+# the filter data logic, offset-aware: a 10-day-old line drops, a 1-hour
+# offset-bearing line survives.
+now=$(date +%s)
+old_iso=$(date -Iseconds -d "@$((now - 10 * 86400))")
+new_iso=$(date -Iseconds -d "@$((now - 3600))")
+since=$((now - 2 * 3600))
+printf '%s\tOLD\trung\tok\t0\t5\n%s\tNEW\trung\tok\t0\t5\n' \
+  "$old_iso" "$new_iso" \
+  | python3 "$repo/libexec/gsp-retro-ledger" filter "$since" > "$P/filtered"
+grep -q 'NEW' "$P/filtered" || fail "FR-015 filter dropped the fresh line"; ok
+grep -q 'OLD' "$P/filtered" && fail "FR-015 filter kept a 10-day-old line"; ok
+
+# and the `gsp retro 2` command reflects only the fresh orphan ledger
+c="$P/c-fr015"; mkdir -p "$c/retro"
+printf '%s\tOLD-RECIPE\told/rung\tok\t0\t5\n' "$old_iso" > "$c/run-A.ledger"
+printf '%s\tNEW-RECIPE\tnew/rung\tok\t0\t5\n' "$new_iso" > "$c/run-B.ledger"
+GOOSE_SHIM_CALLS="$c/calls" prov "$c" retro 2 >"$c/out" 2>"$c/err"
+rpt=$(ls "$c/retro"/manual-*.md 2>/dev/null | head -1)
+[[ -n $rpt ]] || { cat "$c/err" >&2; fail "FR-015 retro wrote no report"; }
+grep -q 'NEW-RECIPE' "$rpt" || fail "FR-015 report lost the fresh ledger"; ok
+grep -q 'OLD-RECIPE' "$rpt" \
+  && fail "FR-015 report includes a 10-day-old ledger"; ok
+
+# --- acceptance §7: no new labels, no mode change left behind ----------
+python3 "$repo/libexec/gsp-receipts" --help >/dev/null 2>&1 \
+  || fail "gsp-receipts does not run"; ok
+python3 "$repo/libexec/gsp-clean" --help >/dev/null 2>&1 \
+  || fail "gsp-clean does not run"; ok
+python3 "$repo/libexec/gsp-retro-ledger" --help >/dev/null 2>&1 \
+  || fail "gsp-retro-ledger does not run"; ok

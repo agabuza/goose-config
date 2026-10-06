@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Sweep gsp's coordination litter on a stated, auditable rule.
+
+ENS-GSP-PROV-001 FR-010..FR-013. `gsp clean --locks|--states|--ledgers`
+retires the lock, checkpoint and per-run-ledger files that no command
+ever swept: a lock or state is removed when its PR is done (MERGED/
+CLOSED) or when it is stale AND unheld; a run ledger is removed when it
+is stale AND its embedded pid is dead. Selection and liveness live here
+(house rule 2) as real data-shaping, not string/line plumbing.
+
+One batched `gh pr list` decides every lock/state PR state. Under
+`--dry-run` nothing is unlinked and every would-be-removal is announced
+with `would remove`. Ledgers are special: this module does not destroy a
+non-empty ledger itself; it prints the eligible path on stdout and the
+`clean)` shell branch archives the rows then removes the file, so the
+reference `$RETRO_DIR/ledger.tsv` is supplied by the shell.
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+RE_LOCK = re.compile(r'^(?:review|specloop)-pr(\d+)\.lock$')
+RE_STATE = re.compile(r'^specloop-pr(\d+)\.state$')
+RE_LEDGER = re.compile(r'^run-.*-(\d+)\.ledger$')
+
+TERMINAL = ("merged", "closed")
+
+
+def gh(*argv: str) -> str:
+    try:
+        p = subprocess.run(
+            list(argv), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, encoding="utf-8")
+    except OSError:
+        return ""
+    return p.stdout if p.returncode == 0 else ""
+
+
+def pr_states(repo: str, limit: int) -> dict[int, str]:
+    """One batched `gh pr list --json number,state` -> {number: state}."""
+    raw = gh("gh", "pr", "list", "--repo", repo, "--state", "all",
+             "--limit", str(limit), "--json", "number,state")
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(data, list):
+        return {}
+    out: dict[int, str] = {}
+    for pr in data:
+        n = pr.get("number")
+        st = str(pr.get("state") or "").lower()
+        if isinstance(n, int):
+            out[n] = st
+    return out
+
+
+def stale_now(path: str, hours: int) -> bool:
+    try:
+        return (time.time() - os.path.getmtime(path)) > hours * 3600
+    except OSError:
+        return False
+
+
+def lock_held(path: str) -> bool:
+    """Non-destructive probe: is the existing lock held? Missing = unheld."""
+    if not os.path.exists(path):
+        return False
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        return False
+    finally:
+        os.close(fd)
+
+
+def unlink_lock(path: str) -> bool:
+    """Acquire the flock, unlink while holding it, release; False if held."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        os.unlink(path)
+        return True
+    finally:
+        os.close(fd)
+
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True   # EPERM -> exists but not ours to signal
+
+
+def emit(path: str, reason: str, dry: bool) -> None:
+    verb = "would remove" if dry else "removed"
+    sys.stderr.write(f"gsp: {verb} {path} ({reason})\n")
+
+
+def sweep(cache: str, repo: str, locks: bool, states: bool,
+          ledgers: bool, dry: bool) -> int:
+    hours_env = os.environ.get("GSP_CLEAN_STALE_HOURS", "48")
+    hours = int(hours_env) if hours_env.isdigit() else 48
+    limit_env = os.environ.get("GSP_CLEAN_SYNC_LIMIT", "500")
+    limit = int(limit_env) if limit_env.isdigit() else 500
+
+    entries = sorted(os.listdir(cache)) if os.path.isdir(cache) else []
+
+    lock_cands: list[tuple[str, int]] = []
+    state_cands: list[tuple[str, int]] = []
+    for fn in entries:
+        path = os.path.join(cache, fn)
+        if locks:
+            m = RE_LOCK.match(fn)
+            if m:
+                lock_cands.append((path, int(m.group(1))))
+        if states:
+            m = RE_STATE.match(fn)
+            if m:
+                state_cands.append((path, int(m.group(1))))
+
+    states_map = pr_states(repo, limit) if (lock_cands or state_cands) else {}
+
+    for path, n in lock_cands:
+        state = states_map.get(n)
+        terminal = state in TERMINAL
+        stale = stale_now(path, hours)
+        reason = None
+        if terminal:
+            reason = state
+        elif stale and not lock_held(path):
+            reason = "stale+unheld"
+        if reason is None:
+            continue
+        if dry:
+            emit(path, reason, True)
+        elif unlink_lock(path):
+            emit(path, reason, False)
+
+    for path, n in state_cands:
+        assoc = os.path.join(cache, f"specloop-pr{n}.lock")
+        state = states_map.get(n)
+        terminal = state in TERMINAL
+        stale = stale_now(path, hours)
+        if lock_held(assoc):
+            continue
+        if terminal:
+            reason = state
+        elif stale:
+            reason = "stale+unheld"
+        else:
+            continue
+        if dry:
+            emit(path, reason, True)
+        else:
+            os.unlink(path)
+            emit(path, reason, False)
+
+    if ledgers:
+        for fn in entries:
+            if not (fn.startswith("run-") and fn.endswith(".ledger")):
+                continue
+            path = os.path.join(cache, fn)
+            m = RE_LEDGER.match(fn)
+            if not m:
+                # FR-013: an artifact that is kept prints nothing. A
+                # filename with no numeric pid cannot be time/pid judged,
+                # so it is left in place, and named nowhere.
+                continue
+            pid = int(m.group(1))
+            if not stale_now(path, hours):
+                continue
+            if pid_alive(pid):
+                continue
+            if dry:
+                emit(path, f"stale+dead-pid {pid}", True)
+            else:
+                sys.stdout.write(path + "\n")
+
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="gsp-clean", description=__doc__)
+    ap.add_argument("--cache", required=True, help="$GSP_CACHE")
+    ap.add_argument("--repo", default="", help="owner/name for the gh call")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("sweep", help="sweep the selected artifact classes")
+    s.add_argument("--locks", action="store_true")
+    s.add_argument("--states", action="store_true")
+    s.add_argument("--ledgers", action="store_true")
+    s.add_argument("--dry-run", action="store_true")
+    s.set_defaults(func=lambda a: sweep(
+        a.cache, a.repo, a.locks, a.states, a.ledgers, a.dry_run))
+    args = ap.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
