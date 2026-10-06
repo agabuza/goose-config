@@ -39,6 +39,11 @@ source "$here/continuity"
 # and gsp probe's concurrency must not sit behind an unrelated failure.
 source "$here/ladder"
 
+# ENS-GSP-HYG-001 recipe hygiene lint, same placement and the same reason:
+# ahead of the corpus cases, so a dead fork or a static-region interpolation
+# is never hidden behind an unrelated failure.
+source "$here/hygiene"
+
 cat > "$tmp/specs/THING_SPECIFICATION.md" <<'EOF'
 # Thing Specification
 
@@ -540,7 +545,7 @@ done; ok
 grep -q 'key: constitution' "$repo/recipes/pr-fix.yaml" && grep -q 'key: constitution' "$repo/recipes/impl.yaml" || fail "fixer/implementer lack constitution"; ok
 grep -q 'key: decisions' "$repo/recipes/prbody.yaml" || fail "prbody lacks decisions"; ok
 # ENS-WORKFLOW-001 FR-020: a delegate's call is a proposed record, never an open item.
-for r in spec-write spec-draft spec-draft-dashscope; do
+for r in spec-write spec-draft; do
   grep -q 'delegate made on the owner' "$repo/recipes/$r.yaml" || fail "$r lacks the delegated-decision rule"; ok
   grep -q 'status: proposed' "$repo/recipes/$r.yaml" || fail "$r does not record delegated calls as proposed"; ok
 done
@@ -551,7 +556,7 @@ grep -q 'or proposed' "$repo/recipes/spec-author.yaml" || fail "spec-author Deci
 grep -q 'proposed awaiting owner acceptance' "$repo/recipes/prbody.yaml" || fail "prbody Decisions line omits proposed"; ok
 # recipes read specs by id (2026-09-26): every reading recipe names `gsp reading
 # pack`, and none tells the agent to locate a spec clause by line range
-for r in pr-review spec-review pr-fix impl spec-author spec-write spec-verify impl-dashscope review-dashscope spec-code-dashscope; do
+for r in pr-review spec-review pr-fix impl spec-author spec-write spec-verify; do
   grep -q 'gsp reading pack' "$repo/recipes/$r.yaml" || fail "$r does not read specs through gsp reading pack"; ok
   grep -q 'before you cite a line' "$repo/recipes/$r.yaml" || fail "$r lost the cite-range rule"; ok
 done

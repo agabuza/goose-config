@@ -77,16 +77,17 @@ offered at all.
 
 ### Redirection to Alibaba when Codex or Claude hit quota
 
-Two independent layers, both verified 2026-09-15:
-
-**1. Goose's own provider fallback** — `chatgpt_codex` and `claude-acp` both
-declare `fallback_provider: dashscope`, `fallback_model: qwen3.8-max`. Until
-this date both pointed at `qwen3-coder-plus`, which this plan does not serve,
-so the redirection returned `404 model_not_found` and silently did nothing.
-
-**2. `gsp`'s ladder** — `classify_out` maps a spent window to `quota`, and
+`gsp`'s ladder is the repository's **only** routing authority. Goose's
+provider-level `fallback_provider`/`fallback_model` keys were removed from
+`config.yaml` because they were never the layer actually redirecting a run:
+`goose_run` passes the ladder's chosen rung as an explicit `--provider`/
+`--model` CLI flag on every `goose run` call (`bin/gsp:1138-1139`,
+`bin/gsp:1144-1145`), and an explicit flag always wins (the
+`GSP_*_PROVIDER`/`_MODEL` rule above). A second, independent layer could only
+disagree with the ladder (issue #34), and it was never the one actually
+redirecting a run. `classify_out` maps a spent window to `quota`, and
 `GSP_ON_LIMIT` defaults to `swap`, so the ladder steps to the next rung
-immediately. The 30-minute `GSP_WAIT_MAX` that `build`/`loop`/`specloop` set
+immediately; the 30-minute `GSP_WAIT_MAX` that `build`/`loop`/`specloop` set
 applies **only** when `$n -eq ${#rungs[@]}` — the last rung — so waiting is
 what happens after the whole ladder is spent, never instead of swapping.
 

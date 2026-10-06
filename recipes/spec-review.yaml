@@ -1,4 +1,4 @@
-version: 2.1.2
+version: 2.2.0
 title: Spec Reviewer
 description: Review a SPEC-ONLY PR (ENS-WORKFLOW-001 §2 step 3) for satisfiability and contradiction. Read-only, concise, round-budgeted. Standard tier.
 extensions:
@@ -65,7 +65,7 @@ instructions: |
   ordering, and the owner's design choices are not defects. Measured cost of
   forgetting this: spec PRs in this repository ran seven to eighteen rounds,
   with 37% of findings about record-keeping and 59% marked MAJOR.
-  ENS-WORKFLOW-001 §2.3 budgets three rounds; round {{ round }} is this one.
+  ENS-WORKFLOW-001 §2.3 budgets three rounds; the round number is given below.
 
   TOOLS AND COST (shared rules)
   - Prefix large reads with `rtk` (`rtk gh pr diff`, `rtk git diff`, `rtk rg`,
@@ -94,11 +94,12 @@ instructions: |
        gh pr view <pr> --comments
      Answered or refused-with-evidence findings are closed; reopening one
      names the round and why its answer fails.
-  3. The diff. Round 1: whole diff. Later: `git diff {{ previous_reviewed_sha }}..HEAD`
-     when that SHA is an ancestor of HEAD, plus the round responses.
+  3. The diff. Round 1: whole diff. Later: `git diff <prev-sha>..HEAD` when
+     the previous reviewed SHA (given below) is an ancestor of HEAD, plus the
+     round responses.
   4. The changed sections and every section they cite, packed by id - not
      the whole document unless a contradiction question needs it.
-     `{{ case_file }}` is an index, never evidence.
+     The case file (given below) is an index, never evidence.
   5. Only then write.
 
   WHAT TO CHECK, in this order:
@@ -144,6 +145,32 @@ instructions: |
 
   OUTPUT: final message, plain markdown, exactly the prompt's shape.
 prompt: |
+  Output exactly this shape and nothing else:
+
+  ## Verdict
+  `READY` when no BLOCKER or MAJOR survives, otherwise `ISSUES: <count of
+  BLOCKER+MAJOR>`. Append ` - DECIDE` on round 3 or later.
+
+  ## Findings
+  Blocking first, then advisory, then the single RECORD finding, then OWNER
+  items, numbered F1, F2, ...:
+
+  ### F<n> - <BLOCKER|MAJOR|MINOR|QUESTION|OWNER> - <one-line title>
+  - **Where:** `path:line`
+  - **Rule:** clause or requirement id, or `satisfiability` / `contradiction`
+  - **What:** one sentence
+  - **Fix:** the smallest change (BLOCKER/MAJOR add one line:
+    **Cannot be obeyed when:** the concrete case)
+
+  ## Coverage
+  Up to 5 one-line bullets: sections read, MUSTs checked for satisfiability
+  (count), documents cross-checked. Nothing else.
+
+  ## Not verified
+  Up to 3 lines, only decisions or facts that belong to the owner.
+  `Not verified: none.` if nothing.
+
+  ## This run
   Review the SPEC-ONLY PR #{{ pr }} in {{ repo }}. Round {{ round }}.
 
   DECISIONS THE PR NAMES (state from the spec index; "unknown" = unregistered):
@@ -162,27 +189,3 @@ prompt: |
   Focus: {{ focus }}
   Previous reviewed SHA: {{ previous_reviewed_sha }}
   Case file: {{ case_file }}
-
-  Output exactly this shape and nothing else:
-
-  ## Verdict
-  `READY` when no BLOCKER or MAJOR survives, otherwise `ISSUES: <count of
-  BLOCKER+MAJOR>`. Append ` - DECIDE` on round 3 or later.
-
-  ## Findings
-  Blocking first, then advisory, then the single RECORD finding, then OWNER
-  items, numbered F1, F2, ...:
-
-  ### F<n> - <BLOCKER|MAJOR|MINOR|QUESTION|OWNER> - <one-line title>
-  - **Where:** `path:line`
-  - **Rule:** clause or requirement id, or `satisfiability` / `contradiction`
-  - **What:** one sentence
-  - **Fix:** the smallest change (BLOCKER/MAJOR add one line: **Cannot be obeyed when:** the concrete case)
-
-  ## Coverage
-  Up to 5 one-line bullets: sections read, MUSTs checked for satisfiability
-  (count), documents cross-checked. Nothing else.
-
-  ## Not verified
-  Up to 3 lines, only decisions or facts that belong to the owner.
-  `Not verified: none.` if nothing.

@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""Recipe hygiene lint (ENS-GSP-HYG-001 FR-003..FR-007).
+
+Reads every `*.yaml` file under a recipes directory - never a `*.bak*`
+file - and enforces the four lint rows of the recipe-hygiene unit:
+
+  FR-003  every recipe declares a top-level `extensions:` key;
+  FR-004  a description names a foreign model/provider only after an
+          escalation word, or not at all;
+  FR-005  every pinned `goose_model` is served under its `goose_provider`;
+  FR-006  the `instructions:` block, and `prompt:` before a `## This run`
+          heading, are static (no `{{ }}`), save a named exception list;
+  FR-007  `*.bak*` files are skipped, never opened, never reported.
+
+FR-004 matches a description against `libexec/models.json`'s registered
+provider and model identifiers plus their common short forms ("Opus",
+"Sonnet", "Terra", "Sol", "Luna"); a foreign mention is allowed only when
+it equals the recipe's own pin or an escalation word precedes it earlier
+in the same sentence. FR-005 reuses `libexec/gsp-models`'s registry
+lookup, the same check its `ladder-lint` applies to ladder rungs.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import os
+import re
+import sys
+
+import yaml
+
+INTERP_RE = re.compile(r"\{\{.*?\}\}")
+
+# FR-006 exception list (OD-GSP-HYG-001-002). Filenames only.
+DEFAULT_EXCEPTIONS = (
+    "impl.yaml",
+    "pr-fix.yaml",
+    "retro.yaml",
+    "spec-author.yaml",
+    "ui-check-code-aware.yaml",
+)
+
+# FR-004 escalation words, matched case-insensitively as substrings.
+ESCALATION_WORDS = (
+    "escalate",
+    "escalates",
+    "escalating",
+    "fallback",
+    "override",
+    "overrides",
+)
+
+# FR-004 short forms -> (provider, model) canonical identity.
+SHORT_FORMS = {
+    "opus": ("claude-acp", "claude-opus-5[1m]"),
+    "sonnet": ("claude-acp", "claude-sonnet-5[1m]"),
+    "terra": ("chatgpt_codex", "gpt-5.6-terra"),
+    "sol": ("chatgpt_codex", "gpt-5.6-sol"),
+    "luna": ("chatgpt_codex", "gpt-5.6-luna"),
+}
+
+
+def _load_models_module():
+    """Import the sibling `gsp-models` (hyphenated, so not importable)."""
+    path = os.environ.get("GSP_MODELS_LIB") or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "gsp-models")
+    if not os.path.isfile(path):
+        raise SystemExit("no model registry loader at %s" % path)
+    loader = importlib.machinery.SourceFileLoader("gsp_models", path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    was = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader.exec_module(mod)
+    finally:
+        sys.dont_write_bytecode = was
+    return mod
+
+
+M = _load_models_module()
+
+
+def recipes_in(root: str) -> list[str]:
+    """Regular `*.yaml` files under `root`, leaving `*.bak*` alone (FR-007)."""
+    found: list[str] = []
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            if re.search(r"\.bak", name, re.IGNORECASE):
+                continue
+            if not name.endswith(".yaml"):
+                continue
+            found.append(os.path.join(dirpath, name))
+    return sorted(found)
+
+
+def top_level_key_line(raw_lines: list[str], key: str) -> int | None:
+    """1-based file line of the column-0 `key:` line, else None."""
+    pat = re.compile(r"^" + re.escape(key) + r":")
+    for i, ln in enumerate(raw_lines, start=1):
+        if pat.match(ln):
+            return i
+    return None
+
+
+# ---------------------------------------------------------------- FR-003
+def check_extensions(path: str, data: dict) -> list[str]:
+    if "extensions" in data:
+        return []
+    return ["%s: missing top-level extensions: key (FR-003)" % path]
+
+
+# ---------------------------------------------------------------- FR-004
+def _known_names(registry: dict) -> list[tuple[str, str, tuple]]:
+    """(lowercase name, kind, identity) triples for the description matcher.
+
+    kind is "provider" or "model"; identity is ("provider", p) for a
+    provider name and ("model", p, m) for a model name.
+    """
+    names: list[tuple[str, str, tuple]] = []
+    providers: set[str] = set()
+    seen_models: set[str] = set()
+    for key in registry:
+        provider, model = key.split("/", 1)
+        providers.add(provider)
+        if model.lower() not in seen_models:
+            seen_models.add(model.lower())
+            names.append((model.lower(), "model", ("model", provider, model)))
+    for p in sorted(providers):
+        names.append((p.lower(), "provider", ("provider", p)))
+    for short, (provider, model) in SHORT_FORMS.items():
+        names.append((short, "model", ("model", provider, model)))
+    # Longest first so an overlapping shorter form never shadows a fuller id.
+    names.sort(key=lambda t: (-len(t[0]), t[0]))
+    return names
+
+
+def _sentence_spans(text: str) -> list[tuple[int, int]]:
+    """Half-open char spans of sentences; a period splits only when followed
+    by whitespace or end of field, so `gpt-5.6-sol` never splits."""
+    spans: list[tuple[int, int]] = []
+    start = 0
+    for i, ch in enumerate(text):
+        tail = i + 1
+        if ch == "." and (tail == len(text) or text[tail].isspace()):
+            spans.append((start, tail))
+            start = tail
+    if start < len(text):
+        spans.append((start, len(text)))
+    return spans
+
+
+def _escalation_qualifies(text: str, start: int) -> bool:
+    """An escalation word precedes `start` in the sentence containing it."""
+    spans = _sentence_spans(text)
+    sentence_start = 0
+    for s, e in spans:
+        if s <= start < e:
+            sentence_start = s
+            break
+    prefix = text[sentence_start:start].lower()
+    return any(w in prefix for w in ESCALATION_WORDS)
+
+
+def _pin(data: dict) -> tuple[str, str]:
+    settings = data.get("settings") or {}
+    if not isinstance(settings, dict):
+        settings = {}
+    return (
+        (settings.get("goose_provider") or "").lower(),
+        (settings.get("goose_model") or "").lower(),
+    )
+
+
+def check_description(path: str, data: dict, registry: dict) -> list[str]:
+    desc = data.get("description")
+    if not isinstance(desc, str) or not desc.strip():
+        return []
+    pinned_provider, pinned_model = _pin(data)
+    lower = desc.lower()
+    picked: list[tuple[int, int, str, tuple]] = []
+    pos = 0
+    for name, kind, identity in _known_names(registry):
+        idx = 0
+        while True:
+            at = lower.find(name, idx)
+            if at == -1:
+                break
+            picked.append((at, at + len(name), name, kind, identity))
+            idx = at + 1
+    picked.sort(key=lambda o: (o[0], -(o[1] - o[0])))
+    mentions: list[tuple[int, int, str, tuple]] = []
+    cursor = 0
+    for start, end, _name, kind, identity in picked:
+        if start < cursor:
+            continue
+        mentions.append((start, end, kind, identity))
+        cursor = end
+    mentions.sort(key=lambda o: o[0])
+
+    problems: list[str] = []
+    for start, end, kind, identity in mentions:
+        if kind == "provider":
+            is_own = identity[1] == pinned_provider
+        else:
+            _p, _m = identity[1], identity[2]
+            is_own = (_p == pinned_provider and _m == pinned_model)
+        if is_own or _escalation_qualifies(desc, start):
+            continue
+        mention = desc[start:end]
+        problems.append(
+            "%s: description names foreign model/provider %r "
+            "with no escalation word (FR-004)" % (path, mention))
+    return problems
+
+
+# ---------------------------------------------------------------- FR-005
+def check_model_served(path: str, data: dict, registry: dict) -> list[str]:
+    settings = data.get("settings") or {}
+    if not isinstance(settings, dict):
+        return []
+    model = settings.get("goose_model")
+    if model is None:
+        return []
+    provider = settings.get("goose_provider") or ""
+    res = M.classify(registry, provider, model)
+    if res["status"] == "registered" and res["entry"]["served_on_plan"]:
+        return []
+    return ["%s: model %s not a served registry entry (FR-005)"
+            % (path, M.key_of(provider, model))]
+
+
+# ---------------------------------------------------------------- FR-006
+def _static_interpolations(text: str, base_line: int) -> list[tuple[int, int]]:
+    """(file line, column) for each `{{ }}` in `text` at 1-based `base_line`."""
+    hits: list[tuple[int, int]] = []
+    for m in INTERP_RE.finditer(text):
+        line_within = text[:m.start()].count("\n")
+        hits.append((base_line + line_within, m.start()))
+    return hits
+
+
+def check_static(path: str, data: dict, raw_lines: list[str],
+                 exceptions: set[str]) -> list[str]:
+    name = os.path.basename(path)
+    if name in exceptions:
+        return []
+    problems: list[str] = []
+    instructions = data.get("instructions")
+    if isinstance(instructions, str):
+        il = top_level_key_line(raw_lines, "instructions")
+        if il is not None:
+            for line, _col in _static_interpolations(instructions, il + 1):
+                problems.append(
+                    "%s:%d: interpolation in instructions: block (FR-006)"
+                    % (path, line))
+    prompt = data.get("prompt")
+    if isinstance(prompt, str):
+        pl = top_level_key_line(raw_lines, "prompt")
+        prompt_lines = prompt.split("\n")
+        heading = next(
+            (i for i, ln in enumerate(prompt_lines)
+             if ln.strip() == "## This run"), None)
+        if heading is not None and pl is not None:
+            for i in range(heading):
+                for _col in INTERP_RE.finditer(prompt_lines[i]):
+                    problems.append(
+                        "%s:%d: interpolation before ## This run (FR-006)"
+                        % (path, pl + 1 + i))
+    return problems
+
+
+# ---------------------------------------------------------------- main
+def lint_file(path: str, registry: dict, exceptions: set[str]) -> list[str]:
+    with open(path, encoding="utf-8") as fh:
+        raw = fh.read()
+    data = yaml.safe_load(raw)
+    if not isinstance(data, dict):
+        return ["%s: not a mapping" % path]
+    raw_lines = raw.split("\n")
+    problems: list[str] = []
+    problems += check_extensions(path, data)
+    problems += check_description(path, data, registry)
+    problems += check_model_served(path, data, registry)
+    problems += check_static(path, data, raw_lines, exceptions)
+    return problems
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="gsp-recipe-lint")
+    ap.add_argument("--recipes", required=True, help="recipes directory")
+    ap.add_argument("--registry", required=True, help="path to models.json")
+    ap.add_argument("--except", dest="exceptions", default=None,
+                    help="comma-separated filenames exempt from FR-006")
+    args = ap.parse_args(argv)
+
+    if not os.path.isdir(args.recipes):
+        print("not a directory: %s" % args.recipes, file=sys.stderr)
+        return 2
+    try:
+        registry = M.load(args.registry)
+    except M.RegistryError as exc:
+        print("model registry invalid:\n%s" % exc, file=sys.stderr)
+        return 1
+
+    exceptions = set(DEFAULT_EXCEPTIONS)
+    if args.exceptions is not None:
+        exceptions = {n.strip() for n in args.exceptions.split(",") if n.strip()}
+
+    checked = 0
+    problems: list[str] = []
+    for path in recipes_in(args.recipes):
+        checked += 1
+        problems += lint_file(path, registry, exceptions)
+
+    if problems:
+        for p in problems:
+            print(p, file=sys.stderr)
+        return 1
+    print("%d recipe(s) clean" % checked)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
