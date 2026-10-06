@@ -1540,12 +1540,11 @@ insert_amendment_note() {   # <findings-file> <line>
 # (libexec/gsp-spec-index) does not resolve the raw register state to
 # accepted or superseded; a state it does not recognise at all - same as
 # no state found - counts as open, the same "ambiguous reads as needing
-# the owner's attention" bias decide_packet already applies.
+# the owner's attention" bias decide_packet already applies. The state
+# helper owns STATUS_MAP and its STATE_RE/BARE_STATE_RE vocabulary, so no
+# second state list can drift here; an unavailable answer remains open.
 decision_is_open() {   # decision_is_open <raw-state-or-empty>
-  case "${1,,}" in
-    accepted|resolved|closed|adopted|superseded) return 1 ;;
-    *) return 0 ;;
-  esac
+  [[ $(spec_index state-is-open "${1:-}" 2>/dev/null) == open ]]
 }
 
 decide_packet() {   # decide_packet <pr> <findings-file>
@@ -1591,6 +1590,19 @@ decisions_for_body() {
     out+="$(spec_index decision "$id" 2>/dev/null | head -1 || echo "$id: unknown - no record, no register row")"$'\n'
   done
   [[ -n $out ]] && printf '%s' "$out"
+}
+# record_state <ID> -> a specs/**/decisions record's own `status:` cell,
+# resolved through gsp-spec-index's STATE_RE/BARE_STATE_RE + STATUS_MAP
+# (FR-012), empty when the id has no record or its cell names no state
+# word. `decisions_for_body` prints a register row's `state=` but a
+# record's `id:` line only, so the state of a record is read here, under
+# the id that line names.
+record_state() {
+  local cell
+  cell=$(spec_index decision "$1" 2>/dev/null \
+           | sed -nE '/^status:/{s/^status:[[:space:]]*//p;q}') || cell=''
+  [[ -n $cell ]] || return 0
+  spec_index state-map "$cell" 2>/dev/null || true
 }
 pr_body_file() {   # pr_body_file <pr> -> cached body path (refetched each call)
   local f="$CACHE/pr$1.body"
@@ -3241,8 +3253,18 @@ print(len(json.load(sys.stdin)["owner"]))' <<<"$decide_json")
   if [[ -s $decide_body ]]; then
     while IFS= read -r decide_line; do
       [[ -n $decide_line ]] || continue
-      decide_lines+="$decide_line"$'\n'
       decide_raw=$(sed -nE 's/.*state=([A-Za-z]+).*/\1/p' <<<"$decide_line")
+      if [[ -z $decide_raw && $decide_line == id:* ]]; then
+        # A decision resolved to a specs/**/decisions record prints its
+        # header block, not a register row's `state=` line, so its own
+        # `status:` cell is the state here - read from the index under
+        # the id that line names. Without this the record's line carries
+        # no state at all and `decision_is_open ""` counts a
+        # `status: accepted` record as open.
+        decide_raw=$(record_state "${decide_line#id: }")
+        decide_line+=" state=${decide_raw:-unstated}"
+      fi
+      decide_lines+="$decide_line"$'\n'
       if decision_is_open "$decide_raw"; then
         decide_open=$((decide_open + 1))
       fi

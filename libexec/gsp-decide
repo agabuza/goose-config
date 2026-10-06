@@ -39,6 +39,13 @@ OWNER_RE = re.compile(r'^### (F\d+) - OWNER - (.*)$', re.M)
 BLOCK_SPLIT_RE = re.compile(r'^(?=### F\d+ )', re.M)
 ROUND_RE = re.compile(r'gsp:review round=(\d+)')
 DEFAULT_RE = re.compile(r'(?im)^[-*\s]*(?:\*\*)?default(?:\*\*)?:?\s*(.+)$')
+# One comment in `gh pr view --comments` is preceded by this metadata
+# header; splitting on it yields the comment bodies, review bodies
+# included, so each OWNER finding sits in the same chunk as its round.
+COMMENT_HEADER_RE = re.compile(
+    r'(?m)^author:[^\n]*\nassociation:[^\n]*\nedited:[^\n]*\n'
+    r'status:[^\n]*\n--\n'
+)
 
 
 def gh(*args):
@@ -109,7 +116,27 @@ def gather(repo, pr):
     # live, ENS-GSP-AMEND-001 §2 - 3 of 21 on one PR, and none of those
     # three were OWNER items), but the read happens for completeness and
     # so a caller can never mistake "we didn't look" for "nothing open".
-    gh("pr", "view", str(pr), "--repo", repo, "--comments")
+    # `gh pr view --comments` renders the PR's comments, review bodies
+    # included. Each review body carries its own `gsp:review round=N`
+    # marker, so an OWNER finding in a comment block maps to its round
+    # exactly as the reviews source above does; a comment with no marker
+    # has no determinable round and is skipped, the same way an inline
+    # comment whose review is not a gsp review is skipped above.
+    issue_raw = gh("pr", "view", str(pr), "--repo", repo, "--comments")
+    for block in COMMENT_HEADER_RE.split(issue_raw or ""):
+        block = block.strip()
+        if not block:
+            continue
+        m = ROUND_RE.search(block)
+        if m is None:
+            continue
+        rnd = int(m.group(1))
+        for label, title, fblock in owner_findings_in(block):
+            key = (rnd, label)
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append((rnd, label, title, extract_default(fblock)))
 
     items.sort(key=lambda it: (it[0], it[1]))
     return items

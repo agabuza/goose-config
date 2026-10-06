@@ -146,7 +146,10 @@ AMCLIB="$AMC/gsp-lib.sh"
 awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$AMCLIB"
 grep -q '^max_turns_floor() {' "$AMCLIB" \
   || fail "FR-008 gsp library split lost max_turns_floor"; ok
-amsh() { bash -euo pipefail -c 'source "$1"; source "$2"' _ "$AMCLIB" "$1"; }
+amsh() {
+  GSP_SPEC_INDEX="$repo/libexec/gsp-spec-index" \
+    bash -euo pipefail -c 'source "$1"; source "$2"' _ "$AMCLIB" "$1"
+}
 
 cat > "$AMC/s-new.sh" <<'EOF'
 [[ $(max_turns_floor pr-review-amendment) == 25 ]] \
@@ -437,7 +440,10 @@ if [[ $1 == api ]]; then
 fi
 if [[ $1 == pr && $2 == view ]]; then
   for a in "$@"; do
-    [[ $a == --comments ]] && { echo "(no findings here)"; exit 0; }
+    [[ $a == --comments ]] && {
+      printf '%s\n' "${DECIDE_ISSUE_COMMENTS:-(no findings here)}"
+      exit 0
+    }
   done
   printf '%s\n' "${DECIDE_BODY:-}"
   exit 0
@@ -526,6 +532,25 @@ grep -qE 'pr (comment|review)' "$cdec/gh.calls" \
   && fail "FR-013 gsp decide posted to the PR"
 ok
 
+# FR-011 also reads issue comments. Its gh view prints each comment with
+# metadata followed by its body; a gsp marker on that body supplies the round.
+cissue="$DK/c-fr011-issue"; mkdir -p "$cissue"
+export DECIDE_ISSUE_COMMENTS=$'author:\towner\nassociation:\towner\n'
+export DECIDE_ISSUE_COMMENTS+=$'edited:\tfalse\nstatus:\tcommented\n--\n'
+export DECIDE_ISSUE_COMMENTS+=$'## Owner question\n\n'
+export DECIDE_ISSUE_COMMENTS+=$'### F3 - OWNER - choose a durable default\n'
+export DECIDE_ISSUE_COMMENTS+=$'- Default: durable\n\n'
+export DECIDE_ISSUE_COMMENTS+=$'<!-- gsp:review round=7 head=ccc333 -->'
+dgsp "$cissue" decide 205 >"$cissue/out" 2>&1 \
+  || fail "FR-011 issue-comment gsp decide failed: $(cat "$cissue/out")"
+issue_out=$(cat "$cissue/out")
+unset DECIDE_ISSUE_COMMENTS
+grep -q 'round 7 F3' <<<"$issue_out" \
+  || fail "FR-011 stdout omits issue-comment F3: $issue_out"
+[[ -r "$cissue/decisions/pr205-round7-F3.md" ]] \
+  || fail "FR-011 issue-comment record missing: $issue_out"
+ok
+
 # FR-011 second fixture: a PR body naming one OD-* id in accepted state
 # and one in proposed state. The printed list must show BOTH with their
 # current registered states (FR-011), and FR-012's open determination
@@ -585,6 +610,13 @@ for pair in "accepted closed" "resolved closed" "closed closed" \
 done
 SH
 amsh "$AMC/s-open.sh" || fail "FR-012 decision_is_open mapping"
+ok
+
+# FR-012's open decision comes from the index, not bin/gsp's state list.
+python3 "$repo/libexec/gsp-spec-index" state-is-open accepted \
+  | grep -qx settled || fail "FR-012 accepted state remains open"
+python3 "$repo/libexec/gsp-spec-index" state-is-open proposed \
+  | grep -qx open || fail "FR-012 proposed state is settled"
 ok
 
 # FR-012 end to end: the filter `gsp decide` itself applies. Register
