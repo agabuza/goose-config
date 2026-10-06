@@ -112,13 +112,15 @@ def check_extensions(path: str, data: dict) -> list[str]:
 
 
 # ---------------------------------------------------------------- FR-004
-def _known_names(registry: dict) -> list[tuple[str, str, tuple]]:
-    """(lowercase name, kind, identity) triples for the description matcher.
+def _known_names(registry: dict) -> list[tuple[str, str, tuple, bool]]:
+    """(lowercase name, kind, identity, is_short) for the matcher.
 
     kind is "provider" or "model"; identity is ("provider", p) for a
-    provider name and ("model", p, m) for a model name.
+    provider name and ("model", p, m) for a model name. `is_short` marks
+    the common short forms ("Opus", "Terra", ...) so a match is only
+    taken at a word boundary, never inside an ordinary English word.
     """
-    names: list[tuple[str, str, tuple]] = []
+    names: list[tuple[str, str, tuple, bool]] = []
     providers: set[str] = set()
     seen_models: set[str] = set()
     for key in registry:
@@ -126,11 +128,12 @@ def _known_names(registry: dict) -> list[tuple[str, str, tuple]]:
         providers.add(provider)
         if model.lower() not in seen_models:
             seen_models.add(model.lower())
-            names.append((model.lower(), "model", ("model", provider, model)))
+            names.append((model.lower(), "model",
+                          ("model", provider, model), False))
     for p in sorted(providers):
-        names.append((p.lower(), "provider", ("provider", p)))
+        names.append((p.lower(), "provider", ("provider", p), False))
     for short, (provider, model) in SHORT_FORMS.items():
-        names.append((short, "model", ("model", provider, model)))
+        names.append((short, "model", ("model", provider, model), True))
     # Longest first so an overlapping shorter form never shadows a fuller id.
     names.sort(key=lambda t: (-len(t[0]), t[0]))
     return names
@@ -163,6 +166,17 @@ def _escalation_qualifies(text: str, start: int) -> bool:
     return any(w in prefix for w in ESCALATION_WORDS)
 
 
+def _short_boundary_ok(text: str, at: int, name: str) -> bool:
+    """True when the short form `name` at `at` sits between non-letters
+    (or the ends of the field), so it is a whole word, not a substring of
+    an ordinary English word like "solution" or "lunar"."""
+    before = text[at - 1] if at > 0 else ""
+    after_at = at + len(name)
+    after = text[after_at] if after_at < len(text) else ""
+    return (not before or not before.isalpha()) and (
+        not after or not after.isalpha())
+
+
 def _pin(data: dict) -> tuple[str, str]:
     settings = data.get("settings") or {}
     if not isinstance(settings, dict):
@@ -181,13 +195,14 @@ def check_description(path: str, data: dict, registry: dict) -> list[str]:
     lower = desc.lower()
     picked: list[tuple[int, int, str, tuple]] = []
     pos = 0
-    for name, kind, identity in _known_names(registry):
+    for name, kind, identity, is_short in _known_names(registry):
         idx = 0
         while True:
             at = lower.find(name, idx)
             if at == -1:
                 break
-            picked.append((at, at + len(name), name, kind, identity))
+            if not is_short or _short_boundary_ok(lower, at, name):
+                picked.append((at, at + len(name), name, kind, identity))
             idx = at + 1
     picked.sort(key=lambda o: (o[0], -(o[1] - o[0])))
     mentions: list[tuple[int, int, str, tuple]] = []
@@ -306,7 +321,9 @@ def main(argv: list[str]) -> int:
 
     exceptions = set(DEFAULT_EXCEPTIONS)
     if args.exceptions is not None:
-        exceptions = {n.strip() for n in args.exceptions.split(",") if n.strip()}
+        exceptions = {
+            n.strip() for n in args.exceptions.split(",") if n.strip()
+        }
 
     checked = 0
     problems: list[str] = []

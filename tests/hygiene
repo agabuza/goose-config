@@ -50,7 +50,8 @@ grep -q "noext.yaml" "$H/fr003.err" || fail "FR-003 did not name the file"; ok
 mkdir -p "$H/fr004"
 # Escalation-qualified (and the escalation word is matched case-insensitively).
 cat > "$H/fr004/escalated.yaml" <<'EOF'
-description: Standard tier (Claude ACP Sonnet, 1M context); Escalates to Opus on demand.
+description: >-
+  Standard tier (Claude ACP Sonnet, 1M context); Escalates to Opus on demand.
 extensions: []
 settings:
   goose_provider: claude-acp
@@ -58,7 +59,9 @@ settings:
 EOF
 # Self-pin (matched case-insensitively on the canonical id).
 cat > "$H/fr004/selfpin.yaml" <<'EOF'
-description: Peer tier (DASHSCOPE GLM-5.2), to stay cross-vendor from the Codex-led reviewer.
+description: >-
+  Peer tier (DASHSCOPE GLM-5.2), to stay cross-vendor from the Codex-led
+  reviewer.
 extensions: []
 settings:
   goose_provider: dashscope
@@ -77,8 +80,23 @@ if hyg_lint "$H/fr004" >"$H/fr004.out" 2>"$H/fr004.err"; then
 fi; ok
 grep -q "stray.yaml" "$H/fr004.err" && grep -q "Opus" "$H/fr004.err" \
   || fail "FR-004 did not name the file and the unqualified mention"; ok
-! grep -q "escalated.yaml" "$H/fr004.err" || fail "FR-004 flagged escalation"; ok
+! grep -q "escalated.yaml" "$H/fr004.err" \
+  || fail "FR-004 flagged escalation"; ok
 ! grep -q "selfpin.yaml" "$H/fr004.err" || fail "FR-004 flagged self-pin"; ok
+# A short form inside an ordinary English word is not a model mention.
+mkdir -p "$H/fr004-words"
+cat > "$H/fr004-words/words.yaml" <<'EOF'
+description: One solution, one lunar terrace, an octopus, not terraform.
+extensions: []
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+EOF
+if ! hyg_lint "$H/fr004-words" >"$H/fr004-words.out" \
+    2>"$H/fr004-words.err"; then
+  cat "$H/fr004-words.err" >&2
+  fail "FR-004 flagged an English word as a short form"
+fi; ok
 
 # --- FR-005: a pinned model must be served under its provider ----------
 mkdir -p "$H/fr005"

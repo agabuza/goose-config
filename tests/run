@@ -556,7 +556,8 @@ grep -q 'or proposed' "$repo/recipes/spec-author.yaml" || fail "spec-author Deci
 grep -q 'proposed awaiting owner acceptance' "$repo/recipes/prbody.yaml" || fail "prbody Decisions line omits proposed"; ok
 # recipes read specs by id (2026-09-26): every reading recipe names `gsp reading
 # pack`, and none tells the agent to locate a spec clause by line range
-for r in pr-review spec-review pr-fix impl spec-author spec-write spec-verify; do
+for r in pr-review spec-review pr-fix impl spec-author spec-write \
+        spec-verify; do
   grep -q 'gsp reading pack' "$repo/recipes/$r.yaml" || fail "$r does not read specs through gsp reading pack"; ok
   grep -q 'before you cite a line' "$repo/recipes/$r.yaml" || fail "$r lost the cite-range rule"; ok
 done
