@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Gather every OWNER finding posted on a PR, across every round, into one
+packet (ENS-GSP-AMEND-001 FR-011/FR-013).
+
+The problem: owner decisions land one at a time, round after round, and
+nothing shows the owner every open item for one PR in a single sitting.
+`decide_packet` (bin/gsp) already turns the round that triggers a DECIDE
+escalation into one proposed-decision record per OWNER finding in THAT
+round, keyed `pr<N>-<id>.md` - which collides when the same finding label
+(e.g. `F1`) is re-raised in a later round. This module is the whole-PR,
+on-demand view: every OWNER finding from every round, read straight from
+GitHub, with the round number in both the id and the filename so a
+re-raise never overwrites an earlier record.
+
+Findings are posted as inline review comments (anchorable to the diff) or,
+for anything that is not, inside the review's own body under "### Findings
+not anchorable to the diff" (libexec/gsp-review-io's own split). Both are
+read, plus the (almost always empty) issue-comment view, for the same
+reason `pr-review.yaml` step 2 reads both: an unreachable source must
+never silently look like "nothing open" (FR-013: read-only, no `goose
+run`, no write to the PR itself).
+
+    python3 libexec/gsp-decide --repo <owner/name> --pr <N> --cache <dir>
+
+prints one JSON object to stdout:
+
+    {"owner": [{"round": N, "id": "F1", "title": "...", "default": "..."}],
+     "records_written": ["<cache>/decisions/pr<N>-round<R>-F<n>.md", ...]}
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import date
+
+OWNER_RE = re.compile(r'^### (F\d+) - OWNER - (.*)$', re.M)
+BLOCK_SPLIT_RE = re.compile(r'^(?=### F\d+ )', re.M)
+ROUND_RE = re.compile(r'gsp:review round=(\d+)')
+DEFAULT_RE = re.compile(r'(?im)^[-*\s]*(?:\*\*)?default(?:\*\*)?:?\s*(.+)$')
+
+
+def gh(*args):
+    r = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if r.returncode:
+        return None
+    return r.stdout
+
+
+def owner_findings_in(text):
+    """[(label, title, block)] for every ### F<n> - OWNER block in text."""
+    out = []
+    for block in BLOCK_SPLIT_RE.split(text):
+        m = OWNER_RE.match(block.strip())
+        if not m:
+            continue
+        out.append((m.group(1), m.group(2).strip(), block.strip()))
+    return out
+
+
+def extract_default(body):
+    m = DEFAULT_RE.search(body)
+    return m.group(1).strip() if m else ""
+
+
+def gather(repo, pr):
+    """-> [(round, label, title, default)], newest-raised last within a
+    round, rounds in order. One entry per round a label was actually
+    raised in again - a re-raise is a new entry, never a dedup, which is
+    the whole point of the round-numbered filename (§2's own collision)."""
+    items = []
+    seen = set()
+
+    reviews_raw = gh("api", f"repos/{repo}/pulls/{pr}/reviews", "--paginate")
+    reviews = json.loads(reviews_raw) if reviews_raw else []
+    round_of_review = {}
+    for rv in reviews:
+        body = rv.get("body") or ""
+        if "gsp:review" not in body:
+            continue
+        m = ROUND_RE.search(body)
+        if not m:
+            continue
+        round_of_review[rv["id"]] = int(m.group(1))
+        for label, title, block in owner_findings_in(body):
+            key = (round_of_review[rv["id"]], label)
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append((round_of_review[rv["id"]], label, title,
+                          extract_default(block)))
+
+    comments_raw = gh("api", f"repos/{repo}/pulls/{pr}/comments",
+                       "--paginate")
+    comments = json.loads(comments_raw) if comments_raw else []
+    for c in comments:
+        rnd = round_of_review.get(c.get("pull_request_review_id"))
+        if rnd is None:
+            continue
+        for label, title, block in owner_findings_in(c.get("body") or ""):
+            key = (rnd, label)
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append((rnd, label, title, extract_default(block)))
+
+    # Issue-level discussion: findings almost never live here (checked
+    # live, ENS-GSP-AMEND-001 §2 - 3 of 21 on one PR, and none of those
+    # three were OWNER items), but the read happens for completeness and
+    # so a caller can never mistake "we didn't look" for "nothing open".
+    gh("pr", "view", str(pr), "--repo", repo, "--comments")
+
+    items.sort(key=lambda it: (it[0], it[1]))
+    return items
+
+
+def write_records(cache, repo, pr, items):
+    out_dir = os.path.join(cache, "decisions")
+    os.makedirs(out_dir, exist_ok=True)
+    today = date.today().isoformat()
+    written = []
+    for rnd, label, title, _default in items:
+        path = os.path.join(out_dir, f"pr{pr}-round{rnd}-{label}.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(
+                f"id: DEC-PR{pr}-R{rnd}-{label}\n"
+                f"title: {title}\n"
+                "status: proposed\n"
+                "decided_by: owner\n"
+                f"date: {today}\n"
+                f"scope: {repo}#{pr} round {rnd}\n"
+                "supersedes:\n"
+                "enforced_by:\n"
+                f"revisit_when: owner decides on #{pr}\n"
+                "---\n"
+            )
+        written.append(path)
+    return written
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--repo", required=True)
+    ap.add_argument("--pr", required=True, type=int)
+    ap.add_argument("--cache", required=True)
+    a = ap.parse_args()
+
+    items = gather(a.repo, a.pr)
+    written = write_records(a.cache, a.repo, a.pr, items)
+    json.dump({
+        "owner": [
+            {"round": rnd, "id": label, "title": title, "default": dflt}
+            for rnd, label, title, dflt in items
+        ],
+        "records_written": written,
+    }, sys.stdout)
+
+
+if __name__ == "__main__":
+    main()

@@ -848,19 +848,25 @@ python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' \
   "$CAL" || fail "gsp-calibration syntax"; ok
 python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' \
   "$repo/libexec/gsp-usage" || fail "gsp-usage syntax"; ok
-# §5 / §7 item 8: the floor VALUES are not this unit's to change.
+# §5 / §7 item 8: the floor VALUES are not this unit's to change. Each
+# arm is checked as its own line, not one contiguous block: ENS-GSP-AMEND-
+# 001 FR-008 adds two new, separately named arms to this same function,
+# and a whole-block match would make every future recipe's own floor arm
+# a breaking change to THIS unit's test.
 python3 - "$repo/bin/gsp" <<'PY' || fail "a static floor value moved"
-import re, sys
+import sys
 src = open(sys.argv[1], encoding="utf-8").read()
-want = """  case "$1" in
-    spec-author)                        printf 20 ;;
-    spec-review|spec-verify|spec-draft) printf 25 ;;
-    pr-review)                          printf 25 ;;
-    pr-fix)                             printf 30 ;;
-    impl)                               printf 60 ;;
-    *)                                  printf 8  ;;
-  esac"""
-assert want in src, "ENS-GSP-HARD-001 FR-007's floor table is not intact"
+want = [
+    'spec-author)                        printf 20 ;;',
+    'spec-review|spec-verify|spec-draft) printf 25 ;;',
+    'pr-review)                          printf 25 ;;',
+    'pr-fix)                             printf 30 ;;',
+    'impl)                               printf 60 ;;',
+    '*)                                  printf 8  ;;',
+]
+missing = [w for w in want if w not in src]
+assert not missing, \
+    f"ENS-GSP-HARD-001 FR-007's floor table is not intact: {missing}"
 PY
 ok
 for r in "$repo"/recipes/*.yaml; do
