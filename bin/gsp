@@ -1747,6 +1747,33 @@ if [[ -z $DECIDE_LIB ]]; then
   done
 fi
 
+# ENS-GSP-PROV-001: the three helpers that re-derive receipts from GitHub,
+# sweep coordination litter, and parse offset-aware ledger times. Resolved
+# and invoked exactly like gsp-case/gsp-usage - a $GSP_LIBEXEC_DIR ->
+# $HOME/.local/libexec lookup with a per-helper override, run as
+# `python3 "$LIB" <subcommand> ...`, never a bare path.
+RECEIPTS_LIB=${GSP_RECEIPTS_LIB:-}
+if [[ -z $RECEIPTS_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-receipts" \
+            "$HOME/.local/libexec/gsp-receipts"; do
+    if [[ -r $_k ]]; then RECEIPTS_LIB=$_k; break; fi
+  done
+fi
+CLEAN_LIB=${GSP_CLEAN_LIB:-}
+if [[ -z $CLEAN_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-clean" \
+            "$HOME/.local/libexec/gsp-clean"; do
+    if [[ -r $_k ]]; then CLEAN_LIB=$_k; break; fi
+  done
+fi
+RETRO_LEDGER_LIB=${GSP_RETRO_LEDGER_LIB:-}
+if [[ -z $RETRO_LEDGER_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-retro-ledger" \
+            "$HOME/.local/libexec/gsp-retro-ledger"; do
+    if [[ -r $_k ]]; then RETRO_LEDGER_LIB=$_k; break; fi
+  done
+fi
+
 # FR-001: one path, named in one place, so the reviewer call, the fixer call
 # and `gsp clean` cannot disagree about where the file is.
 case_path() { printf '%s/case/pr%s.json\n' "$CACHE" "$1"; }
@@ -2363,7 +2390,20 @@ retro)
   # reduced to the six columns retro_report reads, filtered to the window.
   [[ -r $RETRO_DIR/ledger.tsv ]] && awk -v s="$since" -F'\t' 'BEGIN{OFS="\t"}
     $1 >= s {print $3, $4" ("$2")", $5, $6, $7, $8}' "$RETRO_DIR/ledger.tsv" >> "$led"
-  for f in "$CACHE"/run-*.ledger; do [[ -e $f ]] && cat "$f" >> "$led"; done
+  # FR-015: orphan ledgers are windowed by their OWN column-1 timestamp, the
+  # same [since, now] window the rolling-ledger arm already uses - never
+  # concatenated unconditionally. `gsp-retro-ledger filter` reads the offset-
+  # aware ISO timestamp into an epoch before comparing. A missing helper
+  # degrades to the old unconditional cat rather than stopping the report,
+  # exactly as `circuit` and `gsp_case` degrade around a missing module.
+  if [[ -n ${RETRO_LEDGER_LIB:-} && -r ${RETRO_LEDGER_LIB:-} ]]; then
+    for f in "$CACHE"/run-*.ledger; do
+      [[ -e $f ]] || continue
+      python3 "$RETRO_LEDGER_LIB" filter "$since" < "$f" >> "$led"
+    done
+  else
+    for f in "$CACHE"/run-*.ledger; do [[ -e $f ]] && cat "$f" >> "$led"; done
+  fi
   do_retro "manual-${hours}h-$(date +%Y%m%d-%H%M%S)" "$since" "$led"
   command rm -f "$led"
   ;;
@@ -2476,7 +2516,8 @@ coverage)
 # across many spec PRs, and the reason a split roadmap cannot be tracked from
 # receipts alone. 'new' backfills a chain that build-pr did not create.
 receipts)
-  sub=${1:-list}; shift || true
+  # FR-004: no argument now rebuilds from GitHub, not from the local cache.
+  sub=${1:-sync}; shift || true
 
   # key=value, read and written without sourcing - a receipt is data, and a
   # value may hold anything a PR title or URL holds.
@@ -2496,17 +2537,49 @@ receipts)
   }
 
   case "$sub" in
-    list|sync)
+    sync)
+      # FR-005/FR-006/FR-007: one batched rebuild from GitHub, deriving every
+      # row's status from that same call's .state - never a stale local write.
+      [[ -n ${RECEIPTS_LIB:-} && -r ${RECEIPTS_LIB:-} ]] \
+        || die "libexec/gsp-receipts is missing"
+      python3 "$RECEIPTS_LIB" --cache "$CACHE" --repo "$REPO" sync
+      # A receipt was judged against a specific corpus; stamp that on every
+      # local receipt the rebuild refreshed, but leave an existing stamp alone
+      # when the index helper is unavailable - nothing can be sourced then.
+      # The spec_id backfill is unchanged from before the rebuild existed.
+      idx_sha=$(spec_index sha 2>/dev/null || true)
+      shopt -s nullglob
+      set -- "$CACHE"/build-pr*.receipt
+      shopt -u nullglob
+      for f in "$@"; do
+        if [[ -n ${idx_sha:-} ]]; then
+          rcpt_set "$f" index_sha "$idx_sha"
+          sid=$(rcpt_get "$f" spec_id)
+          if [[ -z $sid || $sid == "owner to confirm (spec_id)" ]]; then
+            sp=$(rcpt_get "$f" spec)
+            sid=$(spec_index docs 2>/dev/null | awk -v p="$sp" \
+              'tolower($NF)==tolower(p){print $1; exit}') || true
+            sid=${sid:-owner to confirm (spec_id)}
+            rcpt_set "$f" spec_id "$sid"
+            if [[ $sid == "owner to confirm (spec_id)" ]]; then
+              note "$sp no longer resolves - spec_id left as owner to confirm"
+            fi
+          fi
+        fi
+      done
+      note "reconciled against $REPO"
+      ;;
+
+    list)
+      # FR-008: the named read-only form keeps today's cache-only behaviour,
+      # with one advisory line so a caller knows what it is reading.
       shopt -s nullglob
       set -- "$CACHE"/build-pr*.receipt
       shopt -u nullglob
       [[ $# -gt 0 ]] || die "no receipts yet in $CACHE"
-      # A receipt was judged against a specific corpus; stamp that on every
-      # receipt sync touches, but leave an existing stamp alone when the index
-      # helper is unavailable - nothing new can be sourced from it then.
-      if [[ $sub == sync ]]; then
-        idx_sha=$(spec_index sha 2>/dev/null || true)
-      fi
+      list_note="local cache only - may be stale;"
+      list_note+=" 'gsp receipts' (no argument) rebuilds from $REPO"
+      note "$list_note"
       printf '%-8s %-8s %-10s %-12s %s\n' SPEC-PR IMPL-PR STATUS ROADMAP SPEC
       for f in "$@"; do
         spr=$(rcpt_get "$f" source_pr)
@@ -2516,51 +2589,11 @@ receipts)
         rm_sec=$(rcpt_get "$f" roadmap_section)
         spec=$(basename "$(rcpt_get "$f" spec)")
         sid=$(rcpt_get "$f" spec_id)
-        if [[ $sub == sync && -n $ipr ]]; then
-          live=$(rcpt_state "$ipr")
-          if [[ -z $live ]]; then
-            note "#$ipr unreadable on $REPO - leaving '$st' as recorded"
-          elif [[ $live != "$st" ]]; then
-            rcpt_set "$f" status "$live"
-            # Keep the moment, not just the state: a merged receipt that
-            # cannot say when it merged is only half a record.
-            if [[ $live == merged ]]; then
-              mat=$(gh pr view "$ipr" --repo "$REPO" --json mergedAt \
-                     --jq '.mergedAt' 2>/dev/null || true)
-              [[ -n $mat ]] && rcpt_set "$f" implementation_merged_at "$mat"
-            fi
-            note "#$spr -> #$ipr: '$st' -> '$live'"
-            st=$live
-          fi
-        fi
-        if [[ $sub == sync && -n ${idx_sha:-} ]]; then
-          rcpt_set "$f" index_sha "$idx_sha"
-          # Backfill spec_id for receipts written before the field existed:
-          # fall back to the spec path, resolved through the index. A path that
-          # no longer resolves is reported, never invented (its id would have
-          # to be read back out of git history, which sync does not attempt).
-          # The placeholder is treated as absent on read, so a receipt that
-          # once held it is retried rather than stuck with a dead value.
-          if [[ -z $sid || $sid == "owner to confirm (spec_id)" ]]; then
-            sp=$(rcpt_get "$f" spec)
-            sid=$(spec_index docs 2>/dev/null \
-                    | awk -v p="$sp" 'tolower($NF)==tolower(p){print $1; exit}') || true
-            sid=${sid:-owner to confirm (spec_id)}
-            rcpt_set "$f" spec_id "$sid"
-            if [[ $sid == "owner to confirm (spec_id)" ]]; then
-              note "#$spr: spec path '$sp' no longer resolves - spec_id left as owner to confirm (spec_id)"
-            fi
-          fi
-        fi
-        # The placeholder is a receipt field, not a label: on display, fall back
-        # to the path so a chain that sync could not resolve still shows its
-        # basename exactly as before the spec_id field existed.
         [[ $sid == "owner to confirm (spec_id)" ]] && sid=""
         printf '%-8s %-8s %-10s %-12s %s\n' \
           "${spr:--}" "${ipr:--}" "${st:--}" \
           "${rm_pr:+#$rm_pr ${rm_sec}}" "${sid:-${spec:--}}"
       done
-      if [[ $sub == sync ]]; then note "reconciled against $REPO"; fi
       ;;
 
     link)
@@ -4397,8 +4430,29 @@ specreview)
 body)
   # Compose the section 3.2 block of the PR body. `wfcheck` says what is
   # missing; this writes it - from facts you supply, and marks the rest TODO.
-  [[ $# -ge 2 ]] || die "usage: gsp body <spec-file> \"<what the unit does>\" [gate-label] [entry-point]   (local, free)"
-  f=$(resolve_spec "$1"); summary=$2; label=${3:-}; entry=${4:-not supplied}
+  [[ $# -ge 3 ]] || die "usage: gsp body <spec-file> \"<what>\" <spec-pr>
+     [gate-label] [entry-point]   (local, free)"
+  f=$(resolve_spec "$1"); summary=$2; spec_pr=$3
+  label=${4:-}; entry=${5:-not supplied}
+  # FR-001: the spec PR number is the one field with no optional/TODO path -
+  # a receipt that cannot be built without it is the gap this unit closes.
+  [[ $spec_pr =~ ^[0-9]+$ ]] \
+    || die "usage: gsp body <spec> \"<what>\" <spec-pr> [gate-label] [entry]
+     (local, free); <spec-pr> must be a PR number: got '$spec_pr'"
+  # FR-002: only a $MAIN-relative path can yield a provenance sha. The sha is
+  # the latest commit on origin/<base> that touched it, else the content hash
+  # of a spec that lives only on its not-yet-merged PR branch - never a
+  # placeholder, so pre-merge drift becomes a diffable fact.
+  base=${GSP_SPEC_BASE:-dev}
+  case "$f" in
+    "$MAIN"/*) rel=${f#"$MAIN"/} ;;
+    /*) die "'$f' is outside \$MAIN ($MAIN) - no provenance sha" ;;
+    *) rel=$f ;;   # resolve_spec returned it relative to the $MAIN working dir
+  esac
+  sha=$(git -C "$MAIN" log -1 --format=%H "origin/$base" -- "$rel" \
+        2>/dev/null || true)
+  [[ -n $sha ]] || sha=$(git -C "$MAIN" hash-object "$f" 2>/dev/null || true)
+  [[ -n $sha ]] || die "cannot compute a provenance sha for '$f'"
   ver=$(grep -m1 '^\*\*Version:\*\*' "$f" | sed 's/^\*\*Version:\*\*[[:space:]]*//') || true
   id=$(grep -m1 '^\*\*Specification ID:\*\*' "$f" | sed 's/^\*\*Specification ID:\*\*[[:space:]]*//') || true
   gates="not supplied - run 'gsp gates <dir> <label>' and pass the label"
@@ -4413,12 +4467,16 @@ body)
       gates="$label: $(wc -l < "$CACHE/gates-$label.txt") failing. NO BASELINE CACHED - run 'gsp baseline'. A count without a set comparison is not a delta."
     fi
   fi
-  goose_run prbody --params summary="$summary" \
+  text=$(goose_run prbody --params summary="$summary" \
     --params spec="$(basename "$f") ${id:+($id) }${ver:+v$ver}" \
     --params status="$(status_line "$f")" \
     --params gate="$(gate_section "$f")" \
     --params route="$entry" --params gates="$gates" \
-    --params decisions="${GSP_DECISIONS:-none}"
+    --params decisions="${GSP_DECISIONS:-none}")
+  # FR-003: the two provenance lines are appended by shell, never the model -
+  # FR-005's rebuild greps for them verbatim, and a model cannot be trusted to
+  # copy them into the middle of its own prose.
+  printf '%s\n\nSpec-PR: #%s\nSpec: %s@%s\n' "$text" "$spec_pr" "$rel" "$sha"
   ;;
 
 ready)
@@ -4465,10 +4523,57 @@ ready)
   ;;
 
 clean)
-  if [[ -n ${1:-} ]]; then
+  # FR-010: --locks|--states|--ledgers [--dry-run] sweeps coordination
+  # litter by a stated rule; a bare PR number keeps its old meaning (FR-014
+  # extends it). The two forms never combine.
+  if [[ ${1:-} == --* ]]; then
+    locks=; states=; ledgers=; dry=
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --locks) locks=1 ;;
+        --states) states=1 ;;
+        --ledgers) ledgers=1 ;;
+        --dry-run) dry=1 ;;
+        *) die "usage: gsp clean --locks|--states|--ledgers [--dry-run]
+     (got '$1'; flags do not combine with a PR number)" ;;
+      esac
+      shift
+    done
+    [[ -n $locks || -n $states || -n $ledgers ]] \
+      || die "usage: gsp clean --dry-run names no artifact class
+     (need --locks, --states or --ledgers)"
+    [[ -n ${CLEAN_LIB:-} && -r ${CLEAN_LIB:-} ]] \
+      || die "libexec/gsp-clean is missing"
+    ledger_list=$(mktemp "${TMPDIR:-/tmp}/gsp-clean.XXXXXX")
+    python3 "$CLEAN_LIB" --cache "$CACHE" --repo "$REPO" sweep \
+      ${locks:+--locks} ${states:+--states} ${ledgers:+--ledgers} \
+      ${dry:+--dry-run} > "$ledger_list"
+    # FR-012: a qualifying ledger's rows are archived before the file is
+    # removed, so a non-empty ledger survives even with GSP_RETRO=0. gsp-clean
+    # prints each qualifying path; this branch archives, then removes - and
+    # leaves the file in place if the archive fails.
+    if [[ -n $ledgers && -z ${dry:-} \
+          && -n ${RETRO_LEDGER_LIB:-} && -r ${RETRO_LEDGER_LIB:-} ]]; then
+      while IFS= read -r f; do
+        [[ -n $f ]] || continue
+        if python3 "$RETRO_LEDGER_LIB" archive "$RETRO_DIR/ledger.tsv" "$f"
+        then
+          command rm -f "$f"
+          lpid=$(basename "$f" .ledger); lpid=${lpid##*-}
+          note "removed $f (stale+dead-pid $lpid)"
+        fi
+      done < "$ledger_list"
+    fi
+    rm -f "$ledger_list"
+  elif [[ -n ${1:-} ]]; then
+    [[ $# -le 1 ]] || die "usage: gsp clean <pr>   (got '$2'; a class flag
+     does not combine with a PR number)"
     d="$REVIEWS/review-pr$1"
     if [[ -d $d ]]; then rm -rf "$d"; note "removed $d"; else note "no review clone for #$1"; fi
     rm -f "$CACHE"/pr"$1"-round* "$CACHE/review-pr$1.lock"
+    # FR-014: the same PR's specloop lock and checkpoint survived the old
+    # clean; close that gap alongside the review lock it already cleared.
+    rm -f "$CACHE/specloop-pr$1.lock" "$CACHE/specloop-pr$1.state"
     # FR-007: the case file and its escalation summary are round state too.
     # Leaving either behind would hand the next round ids for findings whose
     # evidence has just been deleted.
@@ -4828,8 +4933,10 @@ rather than fighting the shell over quotes.
 --- the machinery, usable alone -------------------------------------------
 
   gsp status                    open PRs: branch, rounds answered, worktree
-  gsp receipts [sync|link|new]  spec-PR -> impl-PR ledger; sync reconciles it
-                                against GitHub, link records a roadmap section
+  gsp receipts [list|sync|link|new]
+                                spec-PR -> impl-PR ledger; no argument rebuilds
+                                it from GitHub (one batched call), list reads
+                                the local cache, link records a roadmap section
   gsp coverage <pr> [round]     did the round comment account for every finding
                                 the reviewer raised? (local, free)
   gsp case <pr> [--json]        what this PR's review loop has already decided,
@@ -4853,7 +4960,8 @@ rather than fighting the shell over quotes.
                                 (cloud); same READY acknowledgement as above
   gsp specpr   <spec> <branch> "<change>"   amend an existing spec (cloud)
   gsp ready    <pr> [label]     the section 3.3 conditions (local, free)
-  gsp body     <spec> "<what>" [label] [entry]   the 3.2 PR body (local, free)
+  gsp body     <spec> "<what>" <spec-pr> [label] [entry]
+                                the 3.2 PR body + provenance lines (local, free)
   gsp wfcheck  <pr>             PR body vs section 3.2 (local, free)
   gsp spec     <file|id> [sec]  spec section -> obligations (local, free)
   gsp spec get <doc> <ref>      one clause (§x.y | FR-nnn | OD-…) + depth-1 refs, from the index (local, free)
@@ -4883,7 +4991,10 @@ rather than fighting the shell over quotes.
   gsp integrate  <pr>           ahead/behind dev, conflicts (no model)
 
   GitHub is the review surface - findings are posted to the PR and read back:
-  gsp post <pr> [file]   gsp findings <pr>   gsp checkout <pr>   gsp clean [pr]
+  gsp post <pr> [file]   gsp findings <pr>   gsp checkout <pr>
+  gsp clean [pr]                remove one PR's clones and cached rounds
+  gsp clean --locks|--states|--ledgers [--dry-run]
+                                sweep stale coordination files (local-ish)
 
   gsp probe                 which providers are answering right now, and
                             which the circuit breaker has parked

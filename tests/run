@@ -47,6 +47,12 @@ source "$here/ladder"
 # them.
 source "$here/amendment"
 
+# ENS-GSP-PROV-001 provenance/cache-janitor cases, same placement and the
+# same reason: ahead of the corpus cases, so the provenance lines, the
+# GitHub-rebuilt receipts, the cache sweep and the windowed retro are never
+# hidden behind an unrelated failure.
+source "$here/provenance"
+
 cat > "$tmp/specs/THING_SPECIFICATION.md" <<'EOF'
 # Thing Specification
 
