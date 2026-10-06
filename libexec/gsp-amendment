@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Ancestor/delta/escalation computation for a post-READY review round
+(ENS-GSP-AMEND-001 FR-001..FR-003).
+
+#52's `ready_ack` already records the head a PR was last acknowledged
+READY at. This module answers, cheaply and read-only, whether a NEW
+round is reviewing a tree that is a small, already-scoped step past
+that head (an AMENDMENT) or a whole PR for the first time (a full
+round) - without caching anything (FR-001: "computed fresh each call").
+
+    python3 libexec/gsp-amendment --plan --repo-dir <path> --base <ref> \
+        --ready-sha <sha> --head-sha <sha> [--max-lines N]
+
+prints one JSON object to stdout:
+
+    {"ancestor": bool, "lines": int, "new_files": [...],
+     "decision": "amendment"|"escalate", "reason": str}
+
+and nothing else. No network call, no write of any kind - a read-only
+query over an already-checked-out tree. A non-zero exit and a message
+on stderr on any failure (not a git repo, an unresolvable ref); never
+malformed JSON on stdout.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+
+def _git(repo_dir, *args):
+    r = subprocess.run(["git", "-C", repo_dir, *args],
+                        capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(
+            f"git -C {repo_dir} {' '.join(args)} failed: {r.stderr.strip()}")
+    return r.stdout
+
+
+def _is_ancestor(repo_dir, ancestor, descendant):
+    r = subprocess.run(
+        ["git", "-C", repo_dir, "merge-base", "--is-ancestor",
+         ancestor, descendant],
+        capture_output=True, text=True)
+    if r.returncode not in (0, 1):
+        raise RuntimeError(
+            f"git merge-base --is-ancestor {ancestor} {descendant} failed: "
+            f"{r.stderr.strip()}")
+    return r.returncode == 0
+
+
+def _lines_between(repo_dir, a, b):
+    out = _git(repo_dir, "diff", "--shortstat", f"{a}..{b}")
+    added = deleted = 0
+    for tok in out.split(","):
+        tok = tok.strip()
+        if tok.endswith("insertion(+)") or tok.endswith("insertions(+)"):
+            added = int(tok.split()[0])
+        elif tok.endswith("deletion(-)") or tok.endswith("deletions(-)"):
+            deleted = int(tok.split()[0])
+    return added + deleted
+
+
+def _files_between(repo_dir, a, b):
+    out = _git(repo_dir, "diff", "--name-only", f"{a}..{b}")
+    return {line for line in out.splitlines() if line}
+
+
+def plan(repo_dir, base, ready_sha, head_sha):   # FR-001
+    """-> {"ancestor": bool, "lines": int, "new_files": [...]}
+
+    A missing or equal ready_sha is "not eligible", not an error. A
+    ready_sha that is not an ancestor of head_sha (a force-push/rebase
+    replaced the branch's own history) likewise reports ancestor=false
+    and computes no delta.
+    """
+    if not ready_sha or ready_sha == head_sha:
+        return {"ancestor": False, "lines": 0, "new_files": []}
+    if not _is_ancestor(repo_dir, ready_sha, head_sha):
+        return {"ancestor": False, "lines": 0, "new_files": []}
+    lines = _lines_between(repo_dir, ready_sha, head_sha)
+    merge_base = _git(repo_dir, "merge-base", base, ready_sha).strip()
+    already_reviewed = _files_between(repo_dir, merge_base, ready_sha)
+    touched = _files_between(repo_dir, ready_sha, head_sha)
+    new_files = sorted(touched - already_reviewed)
+    return {"ancestor": True, "lines": lines, "new_files": new_files}
+
+
+def decide(the_plan, max_lines):   # FR-002
+    """-> {"decision": "amendment"|"escalate", "reason": str}"""
+    if not the_plan["ancestor"]:
+        return {"decision": "escalate", "reason": "not an ancestor"}
+    lines = the_plan["lines"]
+    if lines > max_lines:
+        return {"decision": "escalate",
+                 "reason": f"{lines} lines > {max_lines}"}
+    new_files = the_plan["new_files"]
+    if new_files:
+        word = "file" if len(new_files) == 1 else "files"
+        return {"decision": "escalate",
+                 "reason": f"new {word}: {', '.join(new_files)}"}
+    return {"decision": "amendment", "reason": ""}
+
+
+def main():
+    ap = argparse.ArgumentParser(add_help=True)
+    ap.add_argument("--plan", action="store_true", required=True)
+    ap.add_argument("--repo-dir", required=True)
+    ap.add_argument("--base", required=True)
+    ap.add_argument("--ready-sha", required=True)
+    ap.add_argument("--head-sha", required=True)
+    ap.add_argument("--max-lines", type=int, default=None)
+    a = ap.parse_args()
+
+    # FR-003: --max-lines itself defaults to GSP_AMEND_MAX_LINES:-200 when
+    # the flag is omitted - never a bare argparse default of 200, which
+    # would make the env-var override dead on every call bin/gsp makes
+    # (bin/gsp never passes --max-lines explicitly).
+    max_lines = a.max_lines
+    if max_lines is None:
+        max_lines = int(os.environ.get("GSP_AMEND_MAX_LINES", "200"))
+
+    try:
+        if subprocess.run(
+                ["git", "-C", a.repo_dir, "rev-parse", "--git-dir"],
+                capture_output=True).returncode:
+            sys.exit(f"gsp-amendment: {a.repo_dir} is not a git repository")
+        the_plan = plan(a.repo_dir, a.base, a.ready_sha, a.head_sha)
+        result = {**the_plan, **decide(the_plan, max_lines)}
+    except RuntimeError as e:
+        sys.exit(f"gsp-amendment: {e}")
+
+    json.dump(result, sys.stdout)
+
+
+if __name__ == "__main__":
+    main()

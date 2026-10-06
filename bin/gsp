@@ -771,6 +771,12 @@ timeout_for() {   # timeout_for <recipe> -> seconds
     pr-review)                          printf 1500 ;;
     pr-fix)                             printf 1800 ;;
     impl)                               printf 5400 ;;
+    # ENS-GSP-AMEND-001 FR-008: the same timeout as each recipe's full
+    # counterpart - a brand-new recipe name with no arm here would fall
+    # into the catch-all below, which is not enough time to even read a
+    # 200-line amendment delta.
+    pr-review-amendment)                printf 1500 ;;
+    spec-review-amendment)              printf 1500 ;;
     *)                                  printf 600  ;;
   esac
 }
@@ -791,6 +797,12 @@ max_turns_floor() {   # max_turns_floor <recipe> -> the static floor
     pr-review)                          printf 25 ;;
     pr-fix)                             printf 30 ;;
     impl)                               printf 60 ;;
+    # ENS-GSP-AMEND-001 FR-008: same floor as each full counterpart, used
+    # as the small-sample fallback until each amendment recipe name has
+    # its own calibrated cohort (ENS-GSP-CALIB-001 FR-002) - never the
+    # catch-all's floor of 8, which a 200-line delta can exceed easily.
+    pr-review-amendment)                printf 25 ;;
+    spec-review-amendment)              printf 25 ;;
     *)                                  printf 8  ;;
   esac
 }
@@ -859,6 +871,20 @@ context_limit_for() {   # context_limit_for <recipe> -> limit, or empty
   esac
 }
 
+# FR-003 (ENS-GSP-LADR-001). Same shape and placement as timeout_for: a
+# recipe name maps to the post-condition kind goose_run must verify
+# before trusting its own `ok` classification - the artifact a role is
+# required to leave, not a second classification scheme. An unlisted
+# recipe keeps today's behaviour exactly, the same convention
+# context_limit_for already uses for an unlisted role.
+post_condition_for() {   # post_condition_for <recipe> -> kind, or empty
+  case "$1" in
+    pr-review|spec-review|spec-verify|review-dashscope|\
+    spec-code-dashscope)               printf 'verdict' ;;
+    spec-author|pr-fix)                printf 'push' ;;
+  esac
+}
+
 # classify_out <text> <exit-status>
 #   -> ok|quota|transient|timeout|context|auth|action_limit|fail
 #
@@ -869,7 +895,7 @@ context_limit_for() {   # context_limit_for <recipe> -> limit, or empty
 # for "503" or "401" over a run's output would read a line number in a diff as
 # an outage and throw away a perfectly good result.
 classify_out() {
-  local t=$1 st=$2 err
+  local t=$1 st=$2 err tail4 allow_ok=0
   # FR-006. `timeout` sends SIGTERM (124) and SIGKILL on --kill-after
   # (137), and a stream killed mid-sentence leaves output that matches
   # nothing below - so the STATUS decides here, before any text rule.
@@ -895,8 +921,21 @@ classify_out() {
   esac
   err=$(printf '%s' "$t" | grep -a -A3 -m1 'Ran into this error' | tr '\n' ' ') || true
   if [[ -z $err ]]; then
-    (( st == 0 )) && { echo ok; return; }
-    err=$t   # died without the marker: the whole tail is all we have
+    if (( st == 0 )); then
+      # FR-001 (ENS-GSP-LADR-001). Goose does not always wrap an upstream
+      # refusal in its own "Ran into this error" marker - PR #56's rate
+      # limit and network refusals arrived as plain assistant text and
+      # exited 0. Check the last four non-blank, non-separator lines
+      # against the same phrase sets below before trusting a clean exit;
+      # earlier tool-call output is never inspected, so a real result
+      # cannot be turned into a false failure by a stray phrase upstream.
+      tail4=$(printf '%s' "$t" | grep -av -E '^[[:space:]]*$|^─+$' \
+              | tail -n4 | tr '\n' ' ')
+      err=$tail4
+      allow_ok=1
+    else
+      err=$t   # died without the marker: the whole tail is all we have
+    fi
   fi
   case "$err" in
     *"usage limit has been reached"*|*"Rate limit exceeded"*|*"rate_limit_exceeded"*|\
@@ -930,8 +969,14 @@ classify_out() {
     *"server_is_overloaded"*|*"service_unavailable"*|*"server_error"*|\
     *"overloaded_error"*|*"Internal Server Error"*|*"502"*|*"503"*|*"504"*|\
     *"connection closed"*|*"Connection refused"*|*"stream error"*|\
-    *"timed out"*|*"deadline exceeded"*) echo transient; return ;;
+    *"timed out"*|*"deadline exceeded"*|\
+    *"Network error"*|*"Could not connect"*|*"Please retry"*|\
+    *"Please resend"*) echo transient; return ;;
   esac
+  # FR-001: only reached once none of the four phrase sets matched -
+  # the original `st==0` shortcut, unmoved for every path except the
+  # new tail check above.
+  (( allow_ok )) && { echo ok; return; }
   echo fail
 }
 
@@ -939,7 +984,12 @@ classify_out() {
 # ask a provider, and free once it is actually refusing.
 provider_ready() {   # provider_ready <provider> <model>
   local out st=0
-  out=$(GOOSE_MODE=auto GOOSE_MAX_TURNS=1 timeout "${GSP_PROBE_TIMEOUT:-120}" \
+  # FR-006 (ENS-GSP-LADR-001): goose_run's own invocation already learned
+  # this - a stream that ignores SIGTERM otherwise just hangs until it
+  # exits on its own. --kill-after=10s is the same fix, scaled to a
+  # ~50-token probe rather than a full run.
+  out=$(GOOSE_MODE=auto GOOSE_MAX_TURNS=1 \
+        timeout --kill-after=10s "${GSP_PROBE_TIMEOUT:-120}" \
         goose run --no-session --recipe probe \
         ${1:+--provider "$1"} ${2:+--model "$2"} 2>&1) || st=$?
   [[ $(classify_out "$out" "$st") == ok ]]
@@ -976,14 +1026,24 @@ wait_for_provider() {   # wait_for_provider <provider> <model> <budget-seconds>
 # output simply supersedes the failed attempt's.
 goose_run() {
   local recipe=$1; shift
-  local -a args=() ; local pin_p="" pin_m=""
+  local -a args=() ; local pin_p="" pin_m="" post_ref=""
   while (( $# )); do
     case "$1" in
       --provider) pin_p=$2; shift 2 ;;
       --model)    pin_m=$2; shift 2 ;;
+      --post-ref) post_ref=$2; shift 2 ;;
       *)          args+=("$1"); shift ;;
     esac
   done
+  # FR-005 (ENS-GSP-LADR-001): a `push` recipe's post-condition has
+  # nothing to compare without a ref, so it fails invocation here -
+  # before any rung, any `goose run`, any fallback.log row - rather than
+  # comparing an empty ref or silently skipping the check.
+  local post_kind; post_kind=$(post_condition_for "$recipe")
+  if [[ $post_kind == push && -z $post_ref ]]; then
+    note "$recipe: --post-ref is required for a push recipe (FR-005)"
+    return 1
+  fi
 
   # Rung 0: the caller's explicit override, else whatever the recipe pins.
   # Passing neither flag lets the recipe speak for itself, exactly as before.
@@ -1095,6 +1155,18 @@ goose_run() {
   # shellcheck disable=SC2064
   trap "command rm -f '$raw'" RETURN
 
+  # FR-004: read the ref once before any rung runs, so the first
+  # otherwise-ok attempt has something real to compare against. A git
+  # failure here stops the command outright - it is a git error, not a
+  # classification of the recipe's own run.
+  local post_before="" post_after=""
+  if [[ $post_kind == push ]]; then
+    post_before=$(head_of_checked "$post_ref") || {
+      note "$recipe: cannot read origin/$post_ref before the rung loop"
+      return 1
+    }
+  fi
+
   for rung in "${rungs[@]}"; do
     prov=${rung%%|*}; mdl=${rung#*|}
     # FR-007/FR-008: every invocation is bounded, on every rung.
@@ -1159,6 +1231,27 @@ goose_run() {
       fi
       st=${PIPESTATUS[0]}
       cls=$(classify_out "$(tail -c 8000 "$raw")" "$st")
+      # FR-004: an `ok` exit from a role that must leave an artifact
+      # still has to prove the artifact landed - checked per rung, here,
+      # before the ladder trusts it, not after goose_run has already
+      # returned 0.
+      local post_detail=""
+      if [[ $cls == ok && $post_kind == verdict ]]; then
+        if ! grep -q '## Verdict' "$raw"; then
+          cls=transient; post_detail="post-condition unmet: no verdict"
+        fi
+      elif [[ $cls == ok && $post_kind == push ]]; then
+        if post_after=$(head_of_checked "$post_ref"); then
+          if [[ $post_before == "$post_after" ]]; then
+            cls=transient
+            post_detail="post-condition unmet: no push to $post_ref"
+          fi
+          post_before=$post_after
+        else
+          note "$recipe on ${prov:-$r0_p}: cannot read origin/$post_ref"
+          return 1
+        fi
+      fi
       # FR-026: the sixth column is the recipe's own `version:`.
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
         "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$rver" \
@@ -1169,8 +1262,15 @@ goose_run() {
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
         "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$_dur" \
         >> "$RUN_LEDGER" 2>/dev/null || true
-      [[ $cls == ok ]] || incident model "$recipe ${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" \
-        "$(grep -a -m1 -A2 'Ran into this error' "$raw" | tr '\n' ' ')"
+      # FR-004: the post-condition's own detail, never the upstream-
+      # overload text, when that is why cls was overridden to transient.
+      if [[ -n $post_detail ]]; then
+        incident model "$recipe ${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" \
+          "$post_detail"
+      elif [[ $cls != ok ]]; then
+        incident model "$recipe ${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" \
+          "$(grep -a -m1 -A2 'Ran into this error' "$raw" | tr '\n' ' ')"
+      fi
       case "$cls" in
         ok)
           circuit_reset "${prov:-$r0_p}" "${mdl:-$r0_m}"
@@ -1420,6 +1520,33 @@ mark_verdict_partial() {   # <findings-file> <turns> <cap>
   rm -f "$tmp"
 }
 
+# ENS-GSP-AMEND-001 FR-006. An amendment round's findings gain one line
+# strictly below the ## Verdict value, naming the cumulative delta it
+# actually reviewed. Called AFTER mark_verdict_partial, so it can never
+# occupy the first non-blank line that function replaces - it inserts
+# immediately after whatever that line now reads (READY, ISSUES: n, or
+# PARTIAL), never overwriting it.
+insert_amendment_note() {   # <findings-file> <line>
+  local f=$1 line=$2 tmp="$1.amend.tmp"
+  awk -v line="$line" '
+    !inserted && seen && /[^[:space:]]/ { print; print line; inserted=1; next }
+    /^[[:space:]]*## Verdict/ { seen = 1 }
+    { print }
+  ' "$f" > "$tmp" && mv "$tmp" "$f"
+  rm -f "$tmp"
+}
+
+# ENS-GSP-AMEND-001 FR-012. "Open" means gsp-spec-index's own STATUS_MAP
+# (libexec/gsp-spec-index) does not resolve the raw register state to
+# accepted or superseded; a state it does not recognise at all - same as
+# no state found - counts as open, the same "ambiguous reads as needing
+# the owner's attention" bias decide_packet already applies. The state
+# helper owns STATUS_MAP and its STATE_RE/BARE_STATE_RE vocabulary, so no
+# second state list can drift here; an unavailable answer remains open.
+decision_is_open() {   # decision_is_open <raw-state-or-empty>
+  [[ $(spec_index state-is-open "${1:-}" 2>/dev/null) == open ]]
+}
+
 decide_packet() {   # decide_packet <pr> <findings-file>
   local pr=$1 f=$2
   echo ""
@@ -1463,6 +1590,19 @@ decisions_for_body() {
     out+="$(spec_index decision "$id" 2>/dev/null | head -1 || echo "$id: unknown - no record, no register row")"$'\n'
   done
   [[ -n $out ]] && printf '%s' "$out"
+}
+# record_state <ID> -> a specs/**/decisions record's own `status:` cell,
+# resolved through gsp-spec-index's STATE_RE/BARE_STATE_RE + STATUS_MAP
+# (FR-012), empty when the id has no record or its cell names no state
+# word. `decisions_for_body` prints a register row's `state=` but a
+# record's `id:` line only, so the state of a record is read here, under
+# the id that line names.
+record_state() {
+  local cell
+  cell=$(spec_index decision "$1" 2>/dev/null \
+           | sed -nE '/^status:/{s/^status:[[:space:]]*//p;q}') || cell=''
+  [[ -n $cell ]] || return 0
+  spec_index state-map "$cell" 2>/dev/null || true
 }
 pr_body_file() {   # pr_body_file <pr> -> cached body path (refetched each call)
   local f="$CACHE/pr$1.body"
@@ -1587,6 +1727,25 @@ gsp_case() {   # gsp_case <pr> <subcommand> [args...]
   [[ -n ${CASE_LIB:-} && -r ${CASE_LIB:-} ]] || return 1
   python3 "$CASE_LIB" --cache "$CACHE" --pr "$pr" "$@"
 }
+
+# ENS-GSP-AMEND-001: the ancestor/delta/escalation computation (FR-001..
+# FR-003) and the whole-PR owner-decision gatherer (FR-011..FR-013).
+# Same discovery convention as CASE_LIB: a missing helper escalates every
+# round to the full path rather than failing one.
+AMEND_LIB=${GSP_AMEND_LIB:-}
+if [[ -z $AMEND_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-amendment" \
+            "$HOME/.local/libexec/gsp-amendment"; do
+    if [[ -r $_k ]]; then AMEND_LIB=$_k; break; fi
+  done
+fi
+DECIDE_LIB=${GSP_DECIDE_LIB:-}
+if [[ -z $DECIDE_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-decide" \
+            "$HOME/.local/libexec/gsp-decide"; do
+    if [[ -r $_k ]]; then DECIDE_LIB=$_k; break; fi
+  done
+fi
 
 # FR-001: one path, named in one place, so the reviewer call, the fixer call
 # and `gsp clean` cannot disagree about where the file is.
@@ -1863,6 +2022,19 @@ first_line() {    # first_line <text> -> a one-line subject for logs and slugs
 
 head_of() {       # head_of <branch> -> remote sha, or empty
   git -C "$MAIN" ls-remote origin "refs/heads/$1" 2>/dev/null | cut -f1
+}
+
+# FR-004 (ENS-GSP-LADR-001). goose_run's push post-condition has to tell
+# a git failure (stop the command outright) from a successfully-queried
+# absent ref (legitimately empty - e.g. before the branch's first push)
+# apart. head_of's own `2>/dev/null` piped into `cut` throws away the
+# exit status that distinction needs.
+head_of_checked() {   # head_of_checked <branch> -> sha, maybe empty; rc 1
+                      # on git failure
+  local out
+  out=$(git -C "$MAIN" ls-remote origin "refs/heads/$1" 2>/dev/null) \
+    || return 1
+  printf '%s' "$out" | cut -f1
 }
 
 # `gsp loop` compares head_of before and after the fixer to prove it actually
@@ -2490,19 +2662,48 @@ probe)
   # One read of providers.json for the whole table, so the column cannot
   # shift underneath the rows while the probes run.
   circuit_rows=$(circuit show 2>/dev/null || true)
-  for rung in "chatgpt_codex gpt-5.6-sol" "chatgpt_codex gpt-5.6-terra" \
-              "chatgpt_codex gpt-5.6-luna" "claude-acp claude-opus-5[1m]" \
-              "claude-acp claude-sonnet-5[1m]" \
-              "dashscope deepseek-v4-pro-0813" "dashscope deepseek-v4.1-flash" \
-              "dashscope qwen3.8-max" \
-              "ollama granite-agent"; do
-    p=${rung%% *}; m=${rung#* }
+  declare -a probe_rungs=(
+    "chatgpt_codex gpt-5.6-sol" "chatgpt_codex gpt-5.6-terra" \
+    "chatgpt_codex gpt-5.6-luna" "claude-acp claude-opus-5[1m]" \
+    "claude-acp claude-sonnet-5[1m]" "dashscope deepseek-v4-pro-0813" \
+    "dashscope deepseek-v4.1-flash" "dashscope qwen3.8-max" \
+    "ollama granite-agent")
+  # FR-007: each rung's check is its own background job, one row per
+  # temp file - the per-PR-file bookkeeping libexec/gsp-case already
+  # uses - so the table no longer blocks the next rung on this one. The
+  # printed order below is still the fixed list above, unchanged.
+  pd=$(mktemp -d "${TMPDIR:-/tmp}/gsp-probe.XXXXXX")
+  declare -a probe_pids=()
+  for i in "${!probe_rungs[@]}"; do
+    p=${probe_rungs[i]%% *}; m=${probe_rungs[i]#* }
+    ( if provider_ready "$p" "$m"; then echo ok; else echo UNAVAILABLE; fi
+    ) > "$pd/$i" &
+    probe_pids[i]=$!
+  done
+  # FR-008: an overall cap, independent of FR-006's per-rung timeout - a
+  # hung rung must never hold up every other row, or this advisory,
+  # read-only check becomes the thing that hangs an operator's terminal.
+  cap=${GSP_PROBE_CAP:-$(( ${GSP_PROBE_TIMEOUT:-120} + 30 ))}
+  deadline=$(( $(date +%s) + cap ))
+  while :; do
+    remain=0
+    for i in "${!probe_rungs[@]}"; do
+      [[ -s $pd/$i ]] && continue
+      kill -0 "${probe_pids[i]}" 2>/dev/null && remain=1
+    done
+    (( ! remain )) && break
+    (( $(date +%s) >= deadline )) && break
+    sleep 0.2
+  done
+  for i in "${!probe_rungs[@]}"; do
+    p=${probe_rungs[i]%% *}; m=${probe_rungs[i]#* }
+    if [[ -s $pd/$i ]]; then s=$(cat "$pd/$i"); else s=TIMEOUT; fi
     c=$(printf '%s\n' "$circuit_rows" \
           | awk -F'\t' -v k="$p/$m" '$1==k && $2=="cooldown" {
               print "cooldown until " $3; exit }')
-    if provider_ready "$p" "$m"; then s="ok"; else s="UNAVAILABLE"; fi
     printf '%-16s %-24s %-12s %s\n' "$p" "$m" "$s" "${c:--}"
   done
+  rm -rf "$pd"
   ;;
 
 # What the ladder has actually been doing. One row per model call, so a run of
@@ -2830,6 +3031,56 @@ review)
       || die "review dependencies were prepared but vitest is still unavailable in $REVIEW"
   fi
   r=$(next_round "$pr")
+  review_recipe=${GSP_REVIEW_RECIPE:-pr-review}
+
+  # ENS-GSP-AMEND-001 FR-004/FR-005/FR-006/FR-007. A round reviewing a tree
+  # that is a small, already-scoped step past this PR's own last READY head
+  # (#52's ready_ack) earns a light AMENDMENT recipe at STANDARD tier
+  # instead of paying for a full frontier round that re-confirms what
+  # already passed (issue #67: 27% of posted rounds were exactly this).
+  # GSP_AMEND_DISABLE=1 is the one escape hatch (mirrors GSP_NO_FALLBACK):
+  # every round then proceeds exactly as it does today, regardless of
+  # ready_ack state, and libexec/gsp-amendment is never invoked.
+  amend_selected=0
+  if [[ ${GSP_AMEND_DISABLE:-0} != 1 ]]; then
+    amend_ack_sha=$(ready_ack_sha "$pr")
+    if [[ -n $amend_ack_sha ]]; then
+      amend_decision=escalate; amend_reason="amendment check unavailable"
+      amend_lines=0
+      amend_head=$(current_head "$pr") || amend_head=""
+      if [[ -n $amend_head && -n ${AMEND_LIB:-} && -r ${AMEND_LIB:-} ]] \
+         && amend_json=$(python3 "$AMEND_LIB" --plan --repo-dir "$REVIEW" \
+               --base "refs/remotes/origin/$base_branch" \
+               --ready-sha "$amend_ack_sha" --head-sha "$amend_head" \
+               2>/dev/null)
+      then
+        IFS=$'\x1e' read -r amend_decision amend_reason amend_lines <<<"$(
+          python3 -c 'import json,sys
+d = json.loads(sys.argv[1])
+sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
+          "$amend_json")"
+      fi
+      if [[ $amend_decision == amendment ]]; then
+        note "amendment: cumulative delta since $amend_ack_sha" \
+             "($amend_lines lines)"
+        amend_recipe="${review_recipe}-amendment"
+        if [[ -r "$RECIPES/$amend_recipe.yaml" ]]; then
+          review_recipe=$amend_recipe
+          amend_selected=1
+          if [[ ${#REVIEW_OVERRIDE[@]} -eq 0 ]]; then
+            amend_p=${GSP_AMEND_PROVIDER:-chatgpt_codex}
+            amend_m=${GSP_AMEND_MODEL:-gpt-5.6-terra}
+            REVIEW_OVERRIDE=(--provider "$amend_p" --model "$amend_m")
+          fi
+        else
+          note "amendment: no $amend_recipe recipe -" \
+               "falling back to the full round"
+        fi
+      else
+        note "escalating to a full round: $amend_reason"
+      fi
+    fi
+  fi
 
   # Granular review tiering (opt-in: GSP_REVIEW_AUTOTIER=1).
   #
@@ -2844,7 +3095,11 @@ review)
   # the branch point, and never when the PR touches specs/ - a spec change in an
   # implementation PR is itself a section 2 step 5 violation the reviewer has to
   # be sharp enough to catch. Anything outside those bounds stays on sol.
-  if [[ ${GSP_REVIEW_AUTOTIER:-0} == 1 && ${#REVIEW_OVERRIDE[@]} -eq 0 && $r -ge 2 ]]; then
+  # ENS-GSP-AMEND-001 FR-005: never when this round already tiered down via
+  # an amendment recipe - both mechanisms write REVIEW_OVERRIDE, and running
+  # both would make this re-evaluation silently clobber the tier FR-005 set.
+  if [[ ${GSP_REVIEW_AUTOTIER:-0} == 1 && ${#REVIEW_OVERRIDE[@]} -eq 0 \
+        && $r -ge 2 && $amend_selected -eq 0 ]]; then
     at_files=$(gh pr view "$pr" --repo "$REPO" --json files -q '.files[].path' 2>/dev/null || true)
     at_lines=$(gh pr view "$pr" --repo "$REPO" --json files \
                  -q '[.files[] | .additions + .deletions] | add // 0' 2>/dev/null || echo 99999)
@@ -2860,7 +3115,6 @@ review)
     fi
   fi
   out="$CACHE/pr$pr-round$r.md"
-  review_recipe=${GSP_REVIEW_RECIPE:-pr-review}
   note "review round $r -> $out (recipe: $review_recipe)"
   raw="$CACHE/pr$pr-round$r.raw.log"
   # The recipe now permits `delegate` for mechanical enumeration only, and
@@ -2941,6 +3195,16 @@ review)
       "turns=$round_turns cap=$review_cap"
     mark_verdict_partial "$out" "$round_turns" "$review_cap"
   fi
+  # ENS-GSP-AMEND-001 FR-006. Only when FR-005 actually selected a light
+  # recipe for this round, and only after mark_verdict_partial above, so
+  # this line can never occupy the slot that function replaces. An
+  # escalated round, or one with no ready_ack at all, is untouched.
+  if [[ $amend_selected == 1 ]]; then
+    amend_note="AMENDMENT round: cumulative delta since $amend_ack_sha "
+    amend_note+="($amend_lines lines) — light review (decision"
+    amend_note+=" conformance, contradictions, gates)."
+    insert_amendment_note "$out" "$amend_note"
+  fi
   # The offline path reads this file, not GitHub, so it needs the same fact.
   if rh=$(current_head "$pr") && [[ -n $rh ]]; then
     printf '\n<!-- gsp:reviewed round=%s head=%s -->\n' "$r" "$rh" >> "$out"
@@ -2985,6 +3249,68 @@ findings)
   printf '%s\n' "$out" > "$f"
   note "round ${r:-?} pulled from GitHub -> $f"
   cat "$f"
+  ;;
+
+decide)
+  # ENS-GSP-AMEND-001 FR-011/FR-012/FR-013: every open owner decision for
+  # one PR, gathered from every round posted on it (not only the round
+  # that triggered a DECIDE escalation), in one sitting. Read-only: no
+  # `goose run`, no write to the PR itself.
+  [[ $# -ge 1 ]] || die "usage: gsp decide <pr>   (local, free, read-only)"
+  pr=$1
+  [[ -n ${DECIDE_LIB:-} && -r ${DECIDE_LIB:-} ]] \
+    || die "libexec/gsp-decide is missing"
+  decide_json=$(python3 "$DECIDE_LIB" --repo "$REPO" --pr "$pr" \
+                  --cache "$CACHE") || die "gsp decide: gathering failed"
+  owner_count=$(python3 -c 'import json, sys
+print(len(json.load(sys.stdin)["owner"]))' <<<"$decide_json")
+  # FR-011/FR-012: every OD-*/DEC-* id this PR's own body names, each with
+  # its current registered state, so the owner sees settled items next to
+  # the open ones rather than a list that silently drops them. "Open" is
+  # gsp-spec-index's STATUS_MAP semantics, via decision_is_open above:
+  # proposed/unstated/reopened/deferred/moot count open; accepted/resolved/
+  # closed/adopted/superseded are settled.
+  decide_body=$(pr_body_file "$pr")
+  decide_lines=""; decide_open=0
+  if [[ -s $decide_body ]]; then
+    while IFS= read -r decide_line; do
+      [[ -n $decide_line ]] || continue
+      decide_raw=$(sed -nE 's/.*state=([A-Za-z]+).*/\1/p' <<<"$decide_line")
+      if [[ -z $decide_raw && $decide_line == id:* ]]; then
+        # A decision resolved to a specs/**/decisions record prints its
+        # header block, not a register row's `state=` line, so its own
+        # `status:` cell is the state here - read from the index under
+        # the id that line names. Without this the record's line carries
+        # no state at all and `decision_is_open ""` counts a
+        # `status: accepted` record as open.
+        decide_raw=$(record_state "${decide_line#id: }")
+        decide_line+=" state=${decide_raw:-unstated}"
+      fi
+      decide_lines+="$decide_line"$'\n'
+      if decision_is_open "$decide_raw"; then
+        decide_open=$((decide_open + 1))
+      fi
+    done <<<"$(decisions_for_body "$decide_body" 2>/dev/null || true)"
+  fi
+  if [[ $owner_count -eq 0 && $decide_open -eq 0 ]]; then
+    echo "nothing open for #$pr"
+    exit 0
+  fi
+  echo "=== Open items for #$pr ($REPO) ==="
+  if [[ $owner_count -gt 0 ]]; then
+    echo "-- Owner findings (records: $CACHE/decisions/pr$pr-round*.md) --"
+    python3 -c 'import json, sys
+d = json.load(sys.stdin)
+for it in d["owner"]:
+    default = it["default"] or "see the PR for detail"
+    print("  round %s %s - %s (default: %s)"
+          % (it["round"], it["id"], it["title"], default))' \
+      <<<"$decide_json"
+  fi
+  if [[ -n $decide_lines ]]; then
+    echo "-- Named decisions (OD-*/DEC-* ids the PR body names) --"
+    printf '%s' "$decide_lines" | sed 's/^/  /'
+  fi
   ;;
 
 checkout)
@@ -3047,6 +3373,7 @@ fix)
   # never passed it. Filled exactly the way the reviewer call fills it.
   case_file=$(case_param "$pr")
   ( cd "$wt" && goose_run pr-fix "${FIX_OVERRIDE[@]}" "${CL[@]}" \
+      --post-ref "$(pr_branch "$pr")" \
       --params pr="$pr" --params round="$r" --params constitution="$(constitution_text)" \
       --params repo="$REPO" --params case_file="$case_file" \
       --params findings="$(cat "$ff")" )
@@ -3309,6 +3636,7 @@ define)
     say "--- addressing findings ---"
     before=$(head_of "$br")
     ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+        --post-ref "$br" \
         --params spec="${spec:-specs/}" --params change="$problem" --params branch="$br" \
         --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" \
         --params pr="$pr" --params findings="$(cat "$ff")" ) 2>&1 | tee -a "$LOG"
@@ -3790,6 +4118,7 @@ specnew)
     say "--- back to step 1: addressing findings ---"
     xt=""; [[ -s "$CACHE/verify-$slug.md" ]] && xt=$(printf '\n\nAs-built cross-check report:\n%s' "$(cat "$CACHE/verify-$slug.md")")
     ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+        --post-ref "$br" \
         --params spec="$path" --params change="$subj" --params branch="$br" \
         --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" \
         --params pr="$pr" --params findings="$(cat "$ff")$xt" ) 2>&1 | tee -a "$LOG"
@@ -3917,6 +4246,7 @@ feature)
       say "--- back to step 1: addressing spec findings ---"
       wt=$(worktree_for_pr "$pr") || halt "no worktree for the spec PR"
       ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+          --post-ref "spec/$slug" \
           --params spec="$rel" --params change="$unit" --params branch="spec/$slug" \
           --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" \
           --params pr="$pr" --params findings="$(cat "$ff")" ) 2>&1 | tee -a "$LOG"
@@ -4068,6 +4398,7 @@ specpr)
     git -C "$MAIN" worktree add -b "$br" "$wt" "origin/${GSP_SPEC_BASE:-dev}" >&2
   fi
   ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+      --post-ref "$br" \
       --params constitution="$(constitution_text)" \
       --params spec="$rel" --params change="$change" \
       --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" )
@@ -4386,6 +4717,7 @@ specloop)
     say "RDR decision: findings are not READY; invoke the spec author against the displayed evidence."
     before=$(head_of "$br")
     ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+        --post-ref "$br" \
         --params constitution="$(constitution_text)" \
         --params spec="$spec" --params change="Address the reviewer's findings on #$pr." \
         --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" \
@@ -4526,6 +4858,9 @@ rather than fighting the shell over quotes.
                                 by stable finding id; --prior shows the block a
                                 round >= 2 reviewer gets, --rebuild refreshes
                                 it first (local, free)
+  gsp decide   <pr>             every open OWNER finding and named OD-*/
+                                DEC-* id for this PR, from every round
+                                posted on it, in one sitting (local, free)
   gsp review   <pr> [focus]     code reviewer -> findings (cloud, read-only)
   gsp fix      <pr> [file]      resolve, gate, push, comment (cloud)
   gsp impl     <spec> "<what>" <branch>   first push (cloud)
@@ -4704,6 +5039,15 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_REVIEW_BEHIND_LIMIT=<n>  refuse to review a branch more than n commits
                            behind its base, with a rebase hint (default 20;
                            0 = no limit)
+     GSP_AMEND_DISABLE=1       every review round runs the full path,
+                           regardless of ready_ack state (ENS-GSP-AMEND-001)
+     GSP_AMEND_MAX_LINES=<n>   cumulative-delta line budget for an amendment
+                           round before it escalates to a full one (default 200)
+     GSP_AMEND_PROVIDER/_MODEL    amendment-round tier (default codex terra)
+     GSP_AMEND_LIB=<path>      the ancestor/delta helper (default
+                           ~/.local/libexec/gsp-amendment)
+     GSP_DECIDE_LIB=<path>     the `gsp decide` gatherer (default
+                           ~/.local/libexec/gsp-decide)
      GSP_DECISIONS="<ids>"     decision ids for the `Decisions:` line `gsp body` emits
      GSP_FIX_PROVIDER/_MODEL      fixer (default claude-sonnet-5[1m]); with no
                            GSP_IMPL_*/GSP_SPEC_WRITE_* set it still moves all

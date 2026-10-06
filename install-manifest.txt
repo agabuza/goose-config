@@ -5,9 +5,11 @@
 # libexec/<name> -> ~/.local/libexec/<name> (same subdir names both
 # sides). Mode is 644 for *.json, 755 for every other listed path.
 bin/gsp
+libexec/gsp-amendment
 libexec/gsp-calibration
 libexec/gsp-case
 libexec/gsp-circuit
+libexec/gsp-decide
 libexec/gsp-drift
 libexec/gsp-models
 libexec/gsp-recipe-sync

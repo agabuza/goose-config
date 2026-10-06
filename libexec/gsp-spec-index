@@ -59,6 +59,22 @@ STATUS_MAP = {'open': 'proposed', 'proposed': 'proposed', 'accepted': 'accepted'
               'superseded': 'superseded'}
 
 
+def state_map(raw):
+    """A raw state cell -> the record status STATUS_MAP resolves it to, '' for
+    a word it does not map (reopened/deferred/moot) or none at all. The word is
+    read with STATE_RE/BARE_STATE_RE first, so a cell that is prose
+    (`**Accepted** - settled by owner.`) resolves exactly as the register row it
+    came from does, and a word that is already a record status
+    (`accepted`) passes through unchanged."""
+    st = STATE_RE.search(raw) or BARE_STATE_RE.search(raw)
+    return STATUS_MAP.get(st.group(1).lower(), '') if st else ''
+
+
+def state_is_open(raw):
+    """Whether raw is unresolved under STATUS_MAP's FR-012 semantics."""
+    return state_map(raw) not in {'accepted', 'superseded'}
+
+
 def read(p):
     return p.read_text(encoding='utf-8', errors='replace')
 
@@ -1003,6 +1019,8 @@ def main():
     se = sub.add_parser('search'); se.add_argument('query')
     se.add_argument('--limit', type=int, default=8)
     se.add_argument('--kind', choices=('any',) + SEARCH_KINDS, default='any')
+    sm = sub.add_parser('state-map'); sm.add_argument('raw')
+    so = sub.add_parser('state-is-open'); so.add_argument('raw')
     sub.add_parser('register'); sub.add_parser('docs'); sub.add_parser('sha')
     a = ap.parse_args()
 
@@ -1015,6 +1033,14 @@ def main():
                   f'{len(ix["register"])} register rows, {len(ix["records"])} records, corpus {ix["corpus_sha"]}')
         else:
             print(s)
+        return
+    if a.cmd in {'state-map', 'state-is-open'}:
+        # These need no corpus scan: STATUS_MAP is a module constant, and
+        # `gsp decide` asks once per named id.
+        if a.cmd == 'state-map':
+            sys.stdout.write(state_map(a.raw) + '\n')
+        else:
+            sys.stdout.write('open\n' if state_is_open(a.raw) else 'settled\n')
         return
     ix = load(a)
     root = ix['root']
