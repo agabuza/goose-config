@@ -571,13 +571,10 @@ grep -qi 'nothing open' <<<"$empty_out" \
 ok
 
 # --- FR-012: "open" is proposed/unstated, never accepted/superseded ----
-cat > "$DK/decision_is_open.sh" <<'SH'
-decision_is_open() {
-  case "${1,,}" in
-    accepted|resolved|closed|adopted|superseded) return 1 ;;
-    *) return 0 ;;
-  esac
-}
+# The REAL function, sourced from bin/gsp's own library (AMCLIB, built
+# for FR-008 above) - never a second, hand-written copy of the same case
+# statement, which could drift from the one `gsp decide` actually calls.
+cat > "$AMC/s-open.sh" <<'SH'
 for pair in "accepted closed" "resolved closed" "closed closed" \
             "adopted closed" "superseded closed" "proposed open" \
             "unstated open" " open"; do
@@ -587,9 +584,60 @@ for pair in "accepted closed" "resolved closed" "closed closed" \
   [[ $got == "$want" ]] || { echo "decision_is_open $state = $got"; exit 1; }
 done
 SH
-bash "$DK/decision_is_open.sh" || fail "FR-012 decision_is_open mapping"
+amsh "$AMC/s-open.sh" || fail "FR-012 decision_is_open mapping"
 ok
-grep -q '^decision_is_open() {' "$repo/bin/gsp" \
-  || fail "FR-012 decision_is_open is missing from bin/gsp"; ok
+
+# FR-012 end to end: the filter `gsp decide` itself applies. Register
+# rows in every settled state, named by the PR body, are not open; a row
+# whose state does not resolve is (the same "ambiguous reads as needing
+# the owner" bias decide_packet already applies to a fresh OWNER item).
+cat > "$DK/main/specs/README.md" <<'R'
+## 8. Register
+
+| ID | Status | Scope |
+|---|---|---|
+| OD-FIX-ACCEPTED | **Accepted** — settled by owner. |
+| OD-FIX-CLOSED | **Closed** — settled by owner. |
+| OD-FIX-ADOPTED | **Adopted** — settled by owner. |
+| OD-FIX-SUPERSEDED | **Superseded** — settled by owner. |
+| OD-FIX-BARE | — no state stated at all. |
+R
+# Prove the rows resolve before asserting on the filter, so the settled
+# case below cannot pass merely because nothing was found at all.
+for pair in "OD-FIX-ACCEPTED accepted" "OD-FIX-CLOSED closed" \
+            "OD-FIX-ADOPTED adopted" "OD-FIX-SUPERSEDED superseded" \
+            "OD-FIX-BARE unstated"; do
+  set -- $pair
+  python3 "$repo/libexec/gsp-spec-index" --root "$DK/main" decision "$1" \
+    | grep -q "state=$2" \
+    || fail "FR-012 fixture: $1 did not resolve to state=$2"
+done
+ok
+cset="$DK/c-fr012-settled"; mkdir -p "$cset"
+export DECIDE_BODY='Named: OD-FIX-ACCEPTED, OD-FIX-CLOSED,'
+export DECIDE_BODY+=' OD-FIX-ADOPTED, OD-FIX-SUPERSEDED.'
+export DECIDE_GOOSE_CALLED="$cset/goose-called"
+dgsp "$cset" decide 203 >"$cset/out" 2>&1 \
+  || fail "FR-012 settled-fixture gsp decide failed: $(cat "$cset/out")"
+settled_out=$(cat "$cset/out")
+unset DECIDE_BODY DECIDE_GOOSE_CALLED
+grep -qi 'nothing open' <<<"$settled_out" \
+  || fail "FR-012 a settled state counted as open: $settled_out"
+ok
+
+cbare="$DK/c-fr012-bare"; mkdir -p "$cbare"
+export DECIDE_BODY='Named: OD-FIX-BARE.'
+export DECIDE_GOOSE_CALLED="$cbare/goose-called"
+dgsp "$cbare" decide 204 >"$cbare/out" 2>&1 \
+  || fail "FR-012 unstated-fixture gsp decide failed: $(cat "$cbare/out")"
+bare_out=$(cat "$cbare/out")
+unset DECIDE_BODY DECIDE_GOOSE_CALLED
+grep -qi 'nothing open' <<<"$bare_out" \
+  && fail "FR-012 an unstated state counted as settled: $bare_out"
+grep -q 'OD-FIX-BARE' <<<"$bare_out" \
+  || fail "FR-012 the unstated id is not listed: $bare_out"
+grep -q 'state=unstated' <<<"$bare_out" \
+  || fail "FR-012 the unstated row's state is not shown: $bare_out"
+ok
 
 unset -f amplan amfield is_decide seed_ready_ack argv_has amsh dgsp
