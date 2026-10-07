@@ -5,8 +5,8 @@
 MAY begin once this specification reaches Ready, per the owner's standing
 2026-10-01/2026-10-05 instructions not to wait on merge for the high-impact
 backlog. This unit opens no owner decision (§0.6) — the single thing that
-still blocks MERGE of the implementing PR is the universal one, specs/
-README.md house rule 5 (nothing merges without the owner).
+still blocks MERGE of the implementing PR is the universal one, constitution
+H-05 (nothing merges without the owner).
 **Version:** 1.0.4
 
 ## 0. Scope notes and open questions
@@ -65,7 +65,7 @@ just the files the single most recent round happened to read.
 
 **0.4 This does not redefine ENS-WORKFLOW-001, by the same reasoning
 ENS-GSP-CALIB-001 §0.2 and ENS-GSP-HARD-001's READY-ack mechanism used.**
-specs/README.md house rule 6 puts behaviour visible to the storefront
+constitution H-06 puts behaviour visible to the storefront
 workflow out of scope for a change here, reserving "a change here may
 harden how `gsp` runs that workflow." Per the problem statement's own
 non-goal, this unit does not touch how ENS-WORKFLOW-001 §2.3 counts
@@ -215,7 +215,7 @@ assumed from the problem statement.
 
 ## 3. Scope
 
-In scope: a new `libexec/gsp-amendment` Python module (house rule 2) for
+In scope: a new `libexec/gsp-amendment` Python module (constitution H-02) for
 the ancestor/delta/file-set/escalation computation; `bin/gsp`'s
 `review)` command (`bin/gsp:2692` onward, specifically the recipe/tier
 selection immediately after `r=$(next_round "$pr")` at `bin/gsp:2810`
@@ -237,7 +237,7 @@ need, §4.2 FR-008); `GSP_REVIEW_AUTOTIER`'s own opt-in tiering of round
 `REVIEW_OVERRIDE` without conflicting); any requirement of
 ENS-GSP-HARD-001, ENS-GSP-TELE-001 or ENS-GSP-CALIB-001, none of whose
 own specification text this unit edits. The gate is `bash tests/run`
-(specs/README.md §3).
+(constitution H-01).
 
 ## 4. Requirements
 
@@ -455,7 +455,7 @@ timeout moves).
 | **FR-010** | Verdict vocabulary and round-budget instruction unchanged. |
 
 **FR-009.** `recipes/pr-review-amendment.yaml` and `recipes/spec-
-review-amendment.yaml` are new recipe files (house rule 3: a new file's
+review-amendment.yaml` are new recipe files (constitution H-03: a new file's
 `version:` starts at its own value; no existing recipe's version moves
 for this FR). Their `title:` values are respectively `PR Reviewer
 (amendment)` and `Specification Reviewer (amendment)`, distinct from
@@ -482,8 +482,8 @@ still match what actually ran (reusing `wfcheck`'s existing section
 3.2 check, never re-running the gate itself); (d) ADDED-LINE
 MECHANICS — the mechanical rules `{{ constitution }}` itself states
 for changed lines (in this corpus that is the 80-column limit, the
-`recipes/` `version:`-bump rule and the execute-mode rule, §3 house
-rules 1 and 3; in a repository whose `{{ constitution }}` is a
+`recipes/` `version:`-bump rule and the execute-mode rule, constitution
+H-01 and H-03; in a repository whose `{{ constitution }}` is a
 different document — the storefront's own ENS-WORKFLOW-001, when
 `review)` runs against `$GSP_MAIN`, §0.4 — (d) checks whatever THAT
 constitution states instead, never these three fixed checks by name).
@@ -725,16 +725,8 @@ This specification is satisfied when:
 9. `GSP_REVIEW_AUTOTIER`'s existing behaviour, reached whenever this
    unit's own check returns `escalate` or finds no `ready_ack`, is
    unmodified (§4.2 FR-005, §5).
-10. This specification PR itself is never self-merged (specs/README.md
-    house rule 5); no owner decision blocks it beyond that universal
+10. This specification PR itself is never self-merged (constitution
+    H-05); no owner decision blocks it beyond that universal
     gate (§0.6).
 
-## 8. Version history
-
-| Version | Date | Change |
-|---|---|---|
-| 1.0.0 | 2026-10-05 | Initial specification. |
-| 1.0.1 | 2026-10-05 | Correct §4.2–4.4 amendment defects. |
-| 1.0.2 | 2026-10-05 | Correct §2–§6 amendment review gaps. |
-| 1.0.3 | 2026-10-06 | r4-owner fixes; re-verify all `bin/gsp` cites. |
-| 1.0.4 | 2026-10-06 | r5-owner: fix §6 verdict regex, FR-009 params. |
+**History:** see specs/changes/, newest v1.0.4

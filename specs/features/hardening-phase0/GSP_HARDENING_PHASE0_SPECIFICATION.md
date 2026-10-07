@@ -117,7 +117,7 @@ limits (§4.4) by number but leaves the wall-clock minutes themselves to
 this specification. The seconds above are a proposal derived from the
 matching turn budgets, and are carried into §8 for confirmation before
 implementation rather than presented as a dictated constant. The pending
-confirmation is registered as OD-GSP-HARD-001-001 in `specs/README.md` §8.
+confirmation is recorded as decision record OD-GSP-HARD-001-001.
 
 *Acceptance:* a unit test resolves the timeout budget for each named
 recipe and for an unnamed one, asserting the seconds above; a second
@@ -385,8 +385,4 @@ This specification is satisfied when:
 8. The owner has reviewed and merged it (ENS-WORKFLOW-001 §5); this
    specification PR itself is never self-merged.
 
-## 7. Version history
-
-| Version | Date | Change |
-|---|---|---|
-| 1.0.1 | 2026-09-30 | §4 fixes timeout confirmation, `ready` replay, and implementation blocking. |
+**History:** see specs/changes/, newest v1.0.1

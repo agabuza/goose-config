@@ -1,9 +1,8 @@
 # GSP Calibrated Per-Role Turn Caps
 
 **Specification ID:** ENS-GSP-CALIB-001
-**Status:** Proposed — binds drafting nothing. OD-GSP-CALIB-001-001
-(`specs/README.md` §8) was accepted by the owner on 2026-10-05 (<=10%
-target), so no open decision blocks merging the implementing PR.
+**Status:** Proposed — binds drafting nothing. OD-GSP-CALIB-001-001 is
+accepted, so no open decision blocks merging the implementing PR.
 **Version:** 1.0.2
 
 ## 0. Scope notes and open questions
@@ -19,8 +18,8 @@ on that exact string, trailing whitespace stripped, nothing abbreviated.
 This specification uses the real title everywhere a role is named in a
 requirement; issue #66's shorthand is not a second, looser key.
 
-**0.2 This does not redefine ENS-WORKFLOW-001.** specs/README.md house
-rule 6 puts behaviour visible to the storefront workflow out of scope for
+**0.2 This does not redefine ENS-WORKFLOW-001.** constitution
+H-06 puts behaviour visible to the storefront workflow out of scope for
 a hardening change here, reserving only "a change here may harden how
 `gsp` runs that workflow." §4.4 forces a capped round's verdict away from
 `READY` and off the three-round `DECIDE` escalation path
@@ -45,12 +44,8 @@ verifies this exclusion against the live database: 68 sessions in the
 storefront-loop window ran with a `goose-config` working directory and
 would otherwise have polluted every role's sample.
 
-**0.4 Decided: the success-metric target.** Unlike ENS-GSP-TELE-001's
-">=90%" (issue #27's own "Done when" line), issue #66 states no numeric
-target for how low the capped-round rate should fall after this change
-installs — only that it should fall. §6 proposed <=10%, carried as
-**OD-GSP-CALIB-001-001** (`specs/README.md` §8); the owner accepted it
-on 2026-10-05, so it no longer blocks merging the implementing PR.
+**0.4 Decided: the success-metric target.** Recorded in
+`decisions/OD-GSP-CALIB-001-001.md`.
 
 ## 1. Purpose
 
@@ -151,7 +146,7 @@ session whose `working_dir` contains `goose-config` (§0.3):
 
 ## 3. Scope
 
-In scope: a new `libexec/gsp-calibration` Python module (house rule 2);
+In scope: a new `libexec/gsp-calibration` Python module (constitution H-02);
 `bin/gsp`'s `max_turns_for` (`bin/gsp:694-705`) and the `usage)` command
 (`bin/gsp:2359-2388`); the `review)` command's round-completion path
 (`bin/gsp:2513-2549`), which both `gsp review`/`gsp loop` (PR Reviewer)
@@ -165,7 +160,7 @@ and `telemetry`. Out of scope: `ladder_for`'s rung selection
 `agabuza/ensans-storefront` and ENS-WORKFLOW-001's own round/merge
 mechanics (§0.2); any requirement of ENS-GSP-HARD-001 or
 ENS-GSP-TELE-001, neither of whose own specification text this unit
-edits. The gate is `bash tests/run` (specs/README.md §3).
+edits. The gate is `bash tests/run` (constitution H-01).
 
 ## 4. Requirements
 
@@ -417,7 +412,7 @@ in that window).
 **Target:** <=10% combined capped-rate for Spec Reviewer + PR Reviewer,
 measured the same way, over a comparable 7-day window after this unit
 is installed — **ACCEPTED by the owner on 2026-10-05,
-OD-GSP-CALIB-001-001** (§0.4, `specs/README.md` §8).
+OD-GSP-CALIB-001-001** (§0.4).
 
 **Re-measure command** (run after installation with `<start-epoch>` and
 `<end-epoch>` bounding the comparable seven-day UTC window; it uses the
@@ -463,10 +458,4 @@ This specification is satisfied when:
    the implementing PR is merged; the PR MAY be opened and iterated on
    beforehand. This specification PR itself is never self-merged.
 
-## 8. Version history
-
-| Version | Date | Change |
-|---|---|---|
-| 1.0.0 | 2026-10-05 | Initial specification. |
-| 1.0.1 | 2026-10-05 | Cap history makes rate durable (FR-005/011). |
-| 1.0.2 | 2026-10-05 | Owner accepted OD-GSP-CALIB-001-001 (<=10%). |
+**History:** see specs/changes/, newest v1.0.2

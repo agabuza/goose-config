@@ -64,6 +64,10 @@ source "$here/amendment"
 # hidden behind an unrelated failure.
 source "$here/provenance"
 
+# ENS-GSP-CORPUS-001 corpus-layout cases. Unlike the suites above they
+# read the repository's own specs/, the layout being what they test.
+source "$here/corpus"
+
 cat > "$tmp/specs/THING_SPECIFICATION.md" <<'EOF'
 # Thing Specification
 

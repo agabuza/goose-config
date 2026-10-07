@@ -1,34 +1,20 @@
 # GSP Provenance and Cache Janitor — Receipts From GitHub, No Litter
 
 **Specification ID:** ENS-GSP-PROV-001
-**Status:** `Proposed` — the owner accepted OD-GSP-PROV-001-001
-(`specs/README.md` §8) on 2026-10-06 at its interim default; the implementing
-PR (#77) was merged by the owner that day.
+**Status:** `Proposed` — OD-GSP-PROV-001-001 is accepted; the
+implementing PR (#77) is merged.
 **Version:** 1.0.4
 
 ## 0. Decisions (accepted 2026-10-06)
 
 One policy choice this unit depends on is the owner's call, not the spec
 author's. It carried an interim default so drafting and building were not
-blocked; the owner accepted it on 2026-10-06, and it is registered in
-specs/README.md §8.
+blocked; the owner accepted it on 2026-10-06, and it is recorded as
+a decision record.
 
 ### 0.1 Does `roadmap_pr`/`roadmap_section` need its own PR-body line too?
 
-FR-004's rebuild makes the spec-PR -> impl-PR -> status chain fully
-recoverable from GitHub alone, per the problem statement's own words: "the
-local file is a cache that can be deleted." `gsp receipts link`'s
-`roadmap_pr`/`roadmap_section` fields (bin/gsp:2394-2403) are the one
-exception — nothing on GitHub records them, so FR-007's merge step can only
-carry them forward from a `build-pr<N>.receipt` file that still exists on
-disk; deleting the cache loses them permanently, same as today. A stricter
-design would add a third body line (e.g. `Roadmap: #<pr> <section>`) so this
-one field is cache-deletable too. **Interim default (FR-007): no third line
-in this unit** — `roadmap_pr`/`roadmap_section` stay local-only and
-non-recoverable-after-deletion, an explicitly named gap rather than a silent
-one; everything else §6's metric measures (the spec/impl/status chain) is
-fully recoverable. This is OD-GSP-PROV-001-001, accepted by the owner on
-2026-10-06.
+Recorded in `decisions/OD-GSP-PROV-001-001.md`.
 
 ## 1. Purpose
 
@@ -144,8 +130,8 @@ parsing); each is resolved and invoked exactly as `libexec/gsp-case` and
 bin/gsp:2649-2654), then run as `python3 "$LIB" <subcommand> ...`, never a
 bare path — each with tests under a new `tests/provenance`, sourced in
 `tests/run` ahead of the corpus cases exactly as
-`continuity`/`telemetry`/`hardening` already are (specs/README.md §3, house
-rule 2: parsing and liveness decisions are "real data structures," not
+`continuity`/`telemetry`/`hardening` already are (constitution H-02:
+parsing and liveness decisions are "real data structures," not
 string/line plumbing). Out of scope is listed in full in §5. The gate is
 `bash tests/run`.
 
@@ -496,7 +482,7 @@ an outbox item is unposted real review content with its own lifecycle
 sweeping it would be data loss, not janitorial work. No change to
 `libexec/gsp-case`, `libexec/gsp-spec-index`, `ladder_for`, model routing,
 `config.yaml`, or `agabuza/ensans-storefront`'s own workflow definition
-(specs/README.md §1, house rule 6).
+(specs/README.md §1, constitution H-06).
 
 ## 6. Success metric
 
@@ -592,12 +578,4 @@ This specification is satisfied when:
     MAY be opened and iterated on beforehand. This specification PR itself
     is never self-merged.
 
-## 8. Version history
-
-| Version | Date | Change |
-|---|---|---|
-| 1.0.0 | 2026-10-01 | Initial specification. |
-| 1.0.1 | 2026-10-01 | Clarified sync, cleanup, and retro rules. |
-| 1.0.2 | 2026-10-01 | Fixed FR-004, FR-007, and FR-010-012 defects. |
-| 1.0.3 | 2026-10-06 | Round 4: dry-run passthrough, state liveness, cites. |
-| 1.0.4 | 2026-10-06 | Owner accepted OD-GSP-PROV-001-001. |
+**History:** see specs/changes/, newest v1.0.4

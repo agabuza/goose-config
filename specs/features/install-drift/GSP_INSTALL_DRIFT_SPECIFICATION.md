@@ -1,9 +1,8 @@
 # GSP Install Drift Detection
 
 **Specification ID:** ENS-GSP-INSTALL-001
-**Status:** Proposed — the owner accepted OD-GSP-INSTALL-001-001
-(`specs/README.md` §8) on 2026-10-06, confirming the drafting instruction;
-the implementing PR (#78) was merged by the owner that day.
+**Status:** Proposed — OD-GSP-INSTALL-001-001 is accepted; the
+implementing PR (#78) is merged.
 **Version:** 1.0.4
 
 ## 0. Scope notes and open questions
@@ -129,7 +128,7 @@ same window and source convention ENS-GSP-CALIB-001 §2 used:
 
 In scope: `sync-goose-config` (`install`/`--check` modes); a new
 repo-root install manifest file; a new `libexec/gsp-drift` Python module
-(house rule 2: it parses JSON, compares timestamps, and bounds a
+(constitution H-02: it parses JSON, compares timestamps, and bounds a
 subprocess — real logic, not string plumbing); `bin/gsp`'s command-start
 hook (`bin/gsp:2140-2141`) and its existing two-location libexec
 resolution convention; `README.md` and `INSTALL.md`'s documentation of
@@ -145,8 +144,8 @@ auto-installing on merge (issue #65's own non-goal); any change to
 ENS-GSP-CALIB-001 or ENS-GSP-TELE-001's own specification text, though
 this unit's manifest (§4.1) now names `gsp-calibration`, which those
 units' code already requires but never added to an install list; any
-change to `agabuza/ensans-storefront` or ENS-WORKFLOW-001 (house rule 6).
-The gate is `bash tests/run` (specs/README.md §3).
+change to `agabuza/ensans-storefront` or ENS-WORKFLOW-001 (constitution H-06).
+The gate is `bash tests/run` (constitution H-01).
 
 ## 4. Requirements
 
@@ -205,7 +204,7 @@ checkout performing the install, written even when `copied` is 0 because
 the install still reflects that checkout's state), `date` (the install's own
 timestamp, ISO 8601, local offset), and `files` (the manifest's repo-relative
 path list, §4.1, in manifest order). The stamp is written via
-`libexec/gsp-drift stamp` (house rule 2: JSON construction alongside the
+`libexec/gsp-drift stamp` (constitution H-02: JSON construction alongside the
 reader `check` (§4.5) subcommand belongs in one module, not duplicated as ad
 hoc shell JSON-building). A no-manifest no-op under FR-003 MUST NOT create or
 rewrite a stamp.
@@ -413,7 +412,7 @@ this unit's manifest now installs `gsp-calibration`, which those units'
 code already required. No TTL/refresh machinery beyond the one 24-hour
 cached fetch FR-006 defines — no background daemon, no second cache
 layer. No network call beyond the one bounded `git fetch`. No change to
-`agabuza/ensans-storefront` or ENS-WORKFLOW-001 (house rule 6).
+`agabuza/ensans-storefront` or ENS-WORKFLOW-001 (constitution H-06).
 
 ## 6. Success metric
 
@@ -471,14 +470,6 @@ This specification is satisfied when:
    existing `tests/hardening` FR-024 cases still passing unmodified.
 9. The manifest lists `libexec/gsp-calibration`, and the implementing PR
    does not merge before ENS-GSP-CALIB-001's code lands (FR-001).
-10. This specification PR itself is never self-merged (house rule 5).
+10. This specification PR itself is never self-merged (constitution H-05).
 
-## 8. Version history
-
-| Version | Date | Change |
-|---|---|---|
-| 1.0.4 | 2026-10-06 | Owner accepted OD-GSP-INSTALL-001-001. |
-| 1.0.3 | 2026-10-06 | Round 4: FR-003/FR-007 fixes, pin models.json (FR-001). |
-| 1.0.2 | 2026-10-05 | Stamp defects fixed in §4.2-§4.3 (FR-002-003). |
-| 1.0.1 | 2026-10-05 | Clarify install and owner gates. |
-| 1.0.0 | 2026-10-05 | Initial specification. |
+**History:** see specs/changes/, newest v1.0.4
