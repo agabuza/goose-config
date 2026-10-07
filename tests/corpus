@@ -142,6 +142,21 @@ grep -qE '^ok: .* 15 records, 0 register rows, 0 warning\(s\)' <<<"$out" \
 [[ ! -e $repo/specs/index.json ]] \
   || fail "FR-008: specs/index.json is committed"; ok
 
+# FR-009: inside the specifications no README §3/§8 or "house rule N"
+# citation survives, even across a line break.
+python3 - "$repo" <<'PY' || fail "FR-009: stale README citation remains"
+import glob, re, sys
+pat = re.compile(r'specs/\s*README\.md`?\s*(§\s*[38]|constitution|house)'
+                 r'|house\s+rules?\s+\d')
+bad = [(p, s[:m.start()].count('\n') + 1)
+       for p in glob.glob(sys.argv[1] + '/specs/features/*/*.md')
+       for s in [open(p).read()] for m in pat.finditer(s)]
+for p, n in bad:
+    print(f'{p}:{n}', file=sys.stderr)
+sys.exit(1 if bad else 0)
+PY
+ok
+
 # FR-009: no tracked file outside specs/changes/ names a flat spec path.
 hits=$(git -C "$repo" grep -nE 'specs/GSP_[A-Z_]+_SPECIFICATION\.md' \
   -- ':!specs/changes/' ':!tests/corpus' || true)

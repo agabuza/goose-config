@@ -4,8 +4,8 @@
 **Status:** `Proposed` — binds drafting nothing: building the implementing PR
 MAY begin once this specification reaches Ready, per the owner's standing
 2026-10-01 instruction not to wait on merge for the high-impact backlog.
-Merging that PR MUST NOT happen until OD-GSP-VERD-001-001 (specs/README.md
-§8) is accepted, changed or rejected by the owner.
+Merging that PR MUST NOT happen until OD-GSP-VERD-001-001
+is accepted, changed or rejected by the owner.
 **Version:** 1.0.3
 
 ## 0. Open questions

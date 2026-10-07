@@ -725,8 +725,8 @@ This specification is satisfied when:
 9. `GSP_REVIEW_AUTOTIER`'s existing behaviour, reached whenever this
    unit's own check returns `escalate` or finds no `ready_ack`, is
    unmodified (§4.2 FR-005, §5).
-10. This specification PR itself is never self-merged (specs/README.md
-    constitution H-05); no owner decision blocks it beyond that universal
+10. This specification PR itself is never self-merged (constitution
+    H-05); no owner decision blocks it beyond that universal
     gate (§0.6).
 
 **History:** see specs/changes/, newest v1.0.4
