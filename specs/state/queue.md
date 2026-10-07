@@ -2,5 +2,4 @@
 
 | # | Title | Branch | Rounds | Last verdict | Receipt |
 |---|---|---|---|---|---|
-| #81 | spec(gsp-corpus): adopt the storefront corpus layout (ENS-GSP-CORPUS-001) | spec/corpus-layout | 2 | `ISSUES: 1 - DECIDE` | none |
-| #82 | feat(gsp-corpus): migrate specs/ to the granular layout (ENS-GSP-CORPUS-001) | feat/corpus-layout | 0 | ISSUES: 2 | none |
+| #82 | feat(gsp-corpus): migrate specs/ to the granular layout (ENS-GSP-CORPUS-001) | feat/corpus-layout | 1 | ISSUES: 2 | none |
