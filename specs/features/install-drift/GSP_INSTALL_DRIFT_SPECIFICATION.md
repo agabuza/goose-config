@@ -2,8 +2,8 @@
 
 **Specification ID:** ENS-GSP-INSTALL-001
 **Status:** Proposed — OD-GSP-INSTALL-001-001 is accepted; the
-implementing PR (#78) is merged.
-**Version:** 1.0.5
+implementing PR (#78) is merged. v1.0.5 adds FR-009, not yet built.
+**Version:** 1.0.6
 
 ## 0. Scope notes and open questions
 
@@ -21,8 +21,10 @@ path.** Issue #65's sentence is "`install` installs every helper bin/gsp
 needs ... backing up the previous copy" — grammatically attached to the
 helper-install action. The existing recipe/`config.yaml`/`permission.yaml`
 install path (FR-025, merged in #52) does not back up today, and this unit
-does not add that behaviour there; it applies only to the new bin/gsp +
-`libexec/*` copy step (§4.3).
+does not add that behaviour there; it applies to the new bin/gsp +
+`libexec/*` copy step (§4.3) and, since v1.0.5, to the two files FR-009
+newly installs (`README.md`, `custom_providers/dashscope.json`), which
+had no install path before and may hold hand edits.
 
 **0.3 `GSP_GOOSE_CONFIG_REPO`'s default is a real, observed path, not a
 placeholder.** `bin/gsp` already hardcodes machine-specific defaults
@@ -417,15 +419,15 @@ FR-008 section.
 `--install` MUST also install `README.md` and
 `custom_providers/dashscope.json` from the repository into
 `~/.config/goose`, mode 644, backing up a differing previous copy first
-exactly as FR-004 does for manifest files. The set the export reads and
-the set `--install` writes MUST be one list in `sync-goose-config`, used
-by both directions, so a sixth file cannot be added to one alone.
+exactly as FR-004 does for manifest files. The set of files the export
+reads and the set `--install` writes MUST be identical, so a file cannot
+be added to one direction alone.
 *Acceptance:* in a fixture `$HOME` whose installed `README.md` and
 `custom_providers/dashscope.json` differ from the repository's, run
 `--install`, then a plain sync; assert the sync stages no change to
-either file and each differing previous copy was backed up. Assert, by
-parsing `sync-goose-config`, that the export and install directions
-iterate the same list.
+either file and each differing previous copy was backed up. Add a sixth
+top-level file to the fixture's `~/.config/goose` export set the way the
+implementation defines it, and assert `--install` then writes it too.
 
 ## 5. Non-goals
 
@@ -504,4 +506,4 @@ This specification is satisfied when:
 11. FR-009: a plain sync after `--install` stages nothing for any file
     in the shared export/install list.
 
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.6
