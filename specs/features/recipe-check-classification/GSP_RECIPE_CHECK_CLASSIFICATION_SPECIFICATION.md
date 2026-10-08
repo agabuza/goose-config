@@ -45,7 +45,7 @@ model is asked to decide.
   unchanged". This unit moves the *authority* for R1 and R2 out of the model
   while leaving the three conditions, their names and their grading
   vocabulary exactly where VERD-001 puts them. The reconciliation is
-  recorded as `OD-GSP-CHECK-001-003` and specified in FR-004; nothing here
+  recorded as `OD-GSP-CHECK-001-003` and specified in §4.3; nothing here
   edits VERD-001's document.
 - **ENS-GSP-VERD-001 also owns the `response.json_schema` mechanism** and
   the `goose_run` capture changes that read it back (its FR-009, FR-010).
