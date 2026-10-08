@@ -192,6 +192,12 @@ git -C "$F" -c user.name=t -c user.email=t@t commit -qm old
 old=$(git -C "$F" rev-parse HEAD)
 mkdir -p "$F/specs/features/foo"
 git -C "$F" mv specs/FOO_SPECIFICATION.md specs/features/foo/
+mkdir -p "$F/specs/changes" "$F/specs/features/foo/decisions"
+printf '| 1.0.0 | 2026-10-08 | x |\n' \
+  > "$F/specs/changes/2026-10-08-ens-foo-001-v1.0.0.md"
+printf 'id: OD-ENS-FOO-001-001\n' \
+  > "$F/specs/features/foo/decisions/OD-ENS-FOO-001-001.md"
+git -C "$F" add -A
 git -C "$F" -c user.name=t -c user.email=t@t commit -qm moved
 got=$(MAIN="$F" ORIGPWD="$F" bash -c '
   die() { echo "die: $*" >&2; exit 1; }; source "$1"

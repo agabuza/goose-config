@@ -2038,7 +2038,8 @@ find_spec_in_ref() { # find_spec_in_ref <name|id|path> <git-ref> -> repo-relativ
     # id (several live specs carry one) must not fail the exact match.
     id=${id%"${id##*[![:space:]]}"}
     [[ -n $id && ${id,,} == ${want,,} ]] && hits+="$p"$'\n'
-  done < <(git -C "$MAIN" ls-tree -r --name-only "$ref" -- specs 2>/dev/null | grep '\.md$')
+  done < <(git -C "$MAIN" ls-tree -r --name-only "$ref" -- specs 2>/dev/null \
+    | governing_specs)
   hits=$(printf '%s' "$hits" | sed '/^$/d' | sort -u)
   [[ -n $hits ]] || die "no specification matches '$want' on $ref"
   if (( $(printf '%s\n' "$hits" | wc -l) > 1 )); then
