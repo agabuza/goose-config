@@ -1,0 +1,18 @@
+Loading recipe: Fixture Schema Probe
+Description: Minimal recipe to record a real response.json_schema invocation.
+
+
+    __( O)>  ● new session · ollama granite-agent
+   \____)    20261008_16 · /tmp/gsp-verdict-fixture
+     L L     goose is ready
+
+  ────────────────────────────────────────
+  ▸ final_output recipe
+    coverage: 
+    schema_version: 1.0
+    verdict: READY
+    blocking_count: 0
+    findings: 
+    decisions: 
+
+{"coverage":[],"schema_version":"1.0","verdict":"READY","blocking_count":0,"findings":[],"decisions":[]}

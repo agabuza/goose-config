@@ -99,6 +99,11 @@ ORIGPWD=$PWD
 [[ -d $MAIN ]] && cd "$MAIN"
 
 die() { echo "gsp: $*" >&2; exit 1; }
+# ENS-GSP-VERD-001 FR-011: a verdict-invalid incident is a distinct,
+# counted failure (exit 5), never the generic `die` (exit 1) - so a
+# caller can tell "the reviewer produced no valid verdict JSON" apart
+# from every other failure class without parsing stderr text.
+die5() { echo "gsp: $*" >&2; exit 5; }
 note() { echo "gsp: $*" >&2; }
 
 # ============================================================================
@@ -1016,6 +1021,34 @@ wait_for_provider() {   # wait_for_provider <provider> <model> <budget-seconds>
   return 1
 }
 
+# ENS-GSP-VERD-001 FR-009: checked once per process (cached in
+# $_GOOSE_OUTPUT_FORMAT), by testing whether `goose run --help` lists
+# `--output-format` among its flags - true for the installed 1.47.0
+# baseline this unit was built and fixture-recorded against (§2).
+_GOOSE_OUTPUT_FORMAT=""
+goose_supports_output_format() {
+  if [[ -z $_GOOSE_OUTPUT_FORMAT ]]; then
+    if goose run --help 2>/dev/null | grep -q -- '--output-format'; then
+      _GOOSE_OUTPUT_FORMAT=1
+    else
+      _GOOSE_OUTPUT_FORMAT=0
+    fi
+  fi
+  [[ $_GOOSE_OUTPUT_FORMAT == 1 ]]
+}
+
+# The four recipes ENS-GSP-VERD-001 gave a response.json_schema. Their
+# final answer is schema'd JSON, not the "## Verdict" markdown heading
+# every other recipe may still write - exactly these four names, never a
+# prefix match, so an amendment variant (out of this unit's scope, §3)
+# keeps today's merged-capture behaviour untouched.
+_verdict_schema_recipe() {
+  case "$1" in
+    pr-review|spec-review|spec-verify|ready) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # Goose echoes every parameter before running; drop the successful preamble,
 # but retain its final 200 lines and print them if Goose fails before its ready
 # banner. Previously those early provider/auth/rate-limit errors disappeared.
@@ -1129,7 +1162,7 @@ goose_run() {
 
   local tries=${GSP_RETRIES:-2} on_limit=${GSP_ON_LIMIT:-swap}
   local budget=${GSP_WAIT_MAX:-0}
-  local raw cls st n=0 rung prov mdl attempt back _t0 _dur
+  local raw vstdout vstderr cls st n=0 rung prov mdl attempt back _t0 _dur
   # FR-005/007/008/010/026, resolved once: none of them depends on which
   # rung is being tried, and a per-attempt lookup would only invite the
   # four to drift apart.
@@ -1152,8 +1185,16 @@ goose_run() {
   ctx=$(context_limit_for "$recipe")
   rver=$(recipe_version "$recipe")
   raw=$(mktemp "${TMPDIR:-/tmp}/gsp-run.XXXXXX")
+  # ENS-GSP-VERD-001 FR-009: the two halves of a separated capture.
+  # $raw itself stays the COMBINED (stdout+stderr) capture classify_out
+  # and the ladder already read; $vstdout is the pristine stdout stream
+  # FR-010 extraction needs, streamed to this function's own stdout (so
+  # the caller's own capture - review)'s $CACHE/pr$pr-round$r.raw.log,
+  # for example - receives it unmixed with stderr).
+  vstdout=$(mktemp "${TMPDIR:-/tmp}/gsp-run.XXXXXX")
+  vstderr=$(mktemp "${TMPDIR:-/tmp}/gsp-run.XXXXXX")
   # shellcheck disable=SC2064
-  trap "command rm -f '$raw'" RETURN
+  trap "command rm -f '$raw' '$vstdout' '$vstderr'" RETURN
 
   # FR-004: read the ref once before any rung runs, so the first
   # otherwise-ok attempt has something real to compare against. A git
@@ -1186,7 +1227,7 @@ goose_run() {
       continue
     fi
     for (( attempt = 1; attempt <= tries + 1; attempt++ )); do
-      st=0; : > "$raw"; _t0=$SECONDS
+      st=0; : > "$raw"; : > "$vstdout"; : > "$vstderr"; _t0=$SECONDS
       # ENS-GSP-CALIB-001 FR-005/FR-008: the attribution floor for the
       # session this attempt is about to create. Captured per attempt, so
       # a retry does not attribute the cap to the attempt before it.
@@ -1205,12 +1246,32 @@ goose_run() {
       # only ever be "a backstop". FR-006 needs the real number, so the
       # exemption moves onto the pipeline itself with `!`, which leaves
       # PIPESTATUS alone.
-      if [[ ${GSP_TRANSPARENT:-0} == 1 ]]; then
+      if _verdict_schema_recipe "$recipe" \
+         && goose_supports_output_format; then
+        # ENS-GSP-VERD-001 FR-009: stdout and stderr captured SEPARATELY
+        # (never merged via 2>&1) so FR-010's extraction reads a stream
+        # goose's own narration cannot have corrupted. stderr is
+        # redirected straight to a file; stdout still goes through
+        # `tee` so this function's own stdout - what the caller
+        # captures - carries the pristine stream.
+        ! env "${run_env[@]}" timeout --kill-after=30s "$tmo" \
+          goose run --no-session --recipe "$recipe" \
+          --output-format json \
+          ${prov:+--provider "$prov"} ${mdl:+--model "$mdl"} \
+          "${safety_args[@]}" "${args[@]}" \
+          2> "$vstderr" | tee "$vstdout"
+        st=${PIPESTATUS[0]}
+        # $raw becomes the COMBINED capture, solely for classify_out and
+        # the ladder below - exactly as it already was for every other
+        # recipe; $vstdout (never this) is FR-010's own input.
+        cat "$vstdout" "$vstderr" > "$raw" 2>/dev/null || true
+      elif [[ ${GSP_TRANSPARENT:-0} == 1 ]]; then
         ! env "${run_env[@]}" timeout --kill-after=30s "$tmo" \
           goose run --no-session --recipe "$recipe" \
           ${prov:+--provider "$prov"} ${mdl:+--model "$mdl"} \
           "${safety_args[@]}" "${args[@]}" 2>&1 \
           | tee "$raw"
+        st=${PIPESTATUS[0]}
       else
         ! env "${run_env[@]}" timeout --kill-after=30s "$tmo" \
           goose run --no-session --recipe "$recipe" \
@@ -1228,8 +1289,8 @@ goose_run() {
                   for (i=start; i<=NR; i++) print ring[i % 200]
                 }
               }'
+        st=${PIPESTATUS[0]}
       fi
-      st=${PIPESTATUS[0]}
       cls=$(classify_out "$(tail -c 8000 "$raw")" "$st")
       # FR-004: an `ok` exit from a role that must leave an artifact
       # still has to prove the artifact landed - checked per rung, here,
@@ -1237,7 +1298,17 @@ goose_run() {
       # returned 0.
       local post_detail=""
       if [[ $cls == ok && $post_kind == verdict ]]; then
-        if ! grep -q '## Verdict' "$raw"; then
+        # ENS-GSP-VERD-001 FR-009: pr-review/spec-review/spec-verify no
+        # longer write a "## Verdict" heading themselves once
+        # response.json_schema is set - their final answer is the
+        # schema's JSON object instead (confirmed against the real,
+        # installed goose: tests/verdicts/fixtures/real-goose-*.raw).
+        # Either shape satisfies the post-condition; a recipe not yet
+        # carrying the schema still only has the heading to show.
+        if ! grep -q '## Verdict' "$raw" \
+           && { [[ -z ${VERDICT_LIB:-} || ! -r ${VERDICT_LIB:-} ]] \
+                || ! python3 "$VERDICT_LIB" extract "$raw" \
+                     >/dev/null 2>&1; }; then
           cls=transient; post_detail="post-condition unmet: no verdict"
         fi
       elif [[ $cls == ok && $post_kind == push ]]; then
@@ -1435,7 +1506,9 @@ post_review() {   # post_review <pr> <round> <findings-file>
 
 fetch_findings() {   # fetch_findings <pr> -> newest posted round, reassembled
   [[ -x $IO ]] || return 1
-  "$IO" fetch "$REPO" "$1" 2>/dev/null
+  # ENS-GSP-VERD-001 FR-016: $CACHE lets `fetch` prefer a freshly-posted
+  # round's own local JSON sidecar over re-parsing GitHub's markdown.
+  "$IO" fetch "$REPO" "$1" "$CACHE" 2>/dev/null
 }
 
 # A review describes ONE tree. `post` has always stamped which commit into the
@@ -1490,6 +1563,12 @@ stale_review_guard() {
 # the word anywhere misfired on findings that quote a register state such as
 # "DECIDED" (ensans #139 round 1 stopped with its budget unspent).
 is_decide() {   # is_decide <findings-file>
+  # ENS-GSP-VERD-001 FR-014: the JSON sidecar, when present, replaces
+  # both regex branches below outright.
+  local jf="${1%.md}.json" v
+  if v=$(json_verdict_field "$jf" verdict 2>/dev/null); then
+    [[ $v == "READY - DECIDE" || $v == "NOT READY - DECIDE" ]]; return
+  fi
   awk '/^## Verdict/{v=1;next} v&&NF{print;exit}' "$1" | grep -q -- ' - DECIDE' && return 0
   grep -qE '^`?(ISSUES: [0-9]+|READY)[^`]* - DECIDE`?[[:space:]]*$' "$1"
 }
@@ -1708,6 +1787,85 @@ latest_findings() {
 }
 
 # ============================================================================
+# ENS-GSP-VERD-001: extract/validate/render a structured verdict. Same
+# discovery convention as every other libexec helper - a $GSP_LIBEXEC_DIR
+# -> $HOME/.local/libexec lookup with a per-helper override.
+VERDICT_LIB=${GSP_VERDICT_LIB:-}
+if [[ -z $VERDICT_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-verdict" \
+            "$HOME/.local/libexec/gsp-verdict"; do
+    if [[ -r $_k ]]; then VERDICT_LIB=$_k; break; fi
+  done
+fi
+
+# FR-011/FR-014. Unlike CASE_LIB/AMEND_LIB, a missing VERDICT_LIB is not
+# a degrade-quietly case: the four recipes below always carry
+# response.json_schema now, so a run that produced anything at all has a
+# verdict JSON to extract, and skipping that check would silently defeat
+# the whole unit. require_verdict_lib dies loudly instead.
+require_verdict_lib() {
+  [[ -n $VERDICT_LIB && -r $VERDICT_LIB ]] \
+    || die "libexec/gsp-verdict is missing (ENS-GSP-VERD-001) - cannot" \
+           "validate the verdict JSON"
+}
+
+# json_verdict_field <json-file> <key> -> the field's string value, or a
+# non-zero exit when the file is missing, unreadable or fails to parse
+# (the caller's cue to fall back to the markdown-only path, FR-014).
+json_verdict_field() {
+  [[ -r $1 ]] || return 1
+  python3 -c '
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    sys.exit(1)
+sys.stdout.write(str(d.get(sys.argv[2], "")))
+' "$1" "$2"
+}
+
+# is_ready_verdict <findings-file> -> 0 when the JSON sidecar (when
+# present) or the markdown fallback (FR-014) says READY. Six of the
+# seven call sites named in ENS-GSP-VERD-001 §2 use this: is_decide()
+# runs first at every one of them, so a DECIDE-suffixed verdict never
+# reaches here.
+is_ready_verdict() {
+  local f=$1 jf="${1%.md}.json" v
+  if v=$(json_verdict_field "$jf" verdict 2>/dev/null); then
+    [[ $v == READY ]]; return
+  fi
+  grep -qE '^[[:space:]]*`?READY' "$f"
+}
+
+# is_ready_or_decide_verdict <findings-file> -> loop)'s own rule
+# (bin/gsp §2): its READY grep runs BEFORE is_decide, so its JSON branch
+# must accept READY or READY - DECIDE as "stop here" - is_decide still
+# gets the final say on a DECIDE verdict's packet/exit-3 path below it.
+is_ready_or_decide_verdict() {
+  local f=$1 jf="${1%.md}.json" v
+  if v=$(json_verdict_field "$jf" verdict 2>/dev/null); then
+    [[ $v == READY || $v == "READY - DECIDE" ]]; return
+  fi
+  grep -qE '^[[:space:]]*`?READY' "$f"
+}
+
+# ENS-GSP-CALIB-001's turn-cap PARTIAL marker rewrites a round's
+# markdown verdict line in place; a READY/READY - DECIDE sidecar would
+# otherwise go stale the instant that happens. Forces the JSON verdict
+# to the matching NOT READY form, leaving blocking_count untouched.
+verdict_force_not_ready() {   # verdict_force_not_ready <json-file>
+  python3 -c '
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+if d.get("verdict") in ("READY", "READY - DECIDE"):
+    d["verdict"] = ("NOT READY - DECIDE"
+                     if d["verdict"].endswith("DECIDE") else "NOT READY")
+    json.dump(d, open(p, "w", encoding="utf-8"), sort_keys=True)
+' "$1"
+}
+
+# ============================================================================
 # ENS-GSP-CONT-001: the per-PR case file. Every round is a cold start
 # (`goose run --no-session`, no `--resume` anywhere here), so the only thing
 # that can carry a decision from round 1 to round 7 is a file on disk. The
@@ -1856,12 +2014,23 @@ state_header() { printf '<!-- generated by gsp state write at %s; do not edit --
 # newest findings file for the PR. Nothing when no round has been reviewed yet:
 # an absence is "none", never a value invented from a file that isn't there.
 last_verdict() {   # last_verdict <pr>
-  local pr=$1 f v
+  local pr=$1 f v jf bc
   shopt -s nullglob
   local files=("$CACHE"/pr"$pr"-round*.md)
   shopt -u nullglob
   (( ${#files[@]} )) || return 0
   f=$(printf '%s\n' "${files[@]}" | sort -V | tail -1)
+  # ENS-GSP-VERD-001 FR-014: the JSON sidecar, mapped explicitly so a
+  # DECIDE verdict with zero blockers never collapses to `ISSUES: 0`.
+  jf="${f%.md}.json"
+  if v=$(json_verdict_field "$jf" verdict 2>/dev/null); then
+    bc=$(json_verdict_field "$jf" blocking_count 2>/dev/null || echo 0)
+    case "$v" in
+      READY|"READY - DECIDE") printf '%s' "$v"; return ;;
+      "NOT READY")            printf 'ISSUES: %s' "$bc"; return ;;
+      "NOT READY - DECIDE")   printf 'ISSUES: %s - DECIDE' "$bc"; return ;;
+    esac
+  fi
   v=$(awk '/^[[:space:]]*## Verdict/{f=1; next} f && /[^[:space:]]/{print; exit}' "$f")
   printf '%s' "$v"
 }
@@ -3198,22 +3367,57 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
       ${reading:+--params reading="$reading"} ${decisions:+--params decisions="$decisions"} \
       ${focus:+--params focus="$focus"} ) | tee "$raw" >&2
   CAP_PRERESOLVED=""
-  # The CLI interleaves every tool call with the answer. The report is the tail,
-  # starting at the last "## Verdict" heading; keep that and drop the trace.
   tmp="$CACHE/pr$pr-round$r.partial"
-  awk '/^[[:space:]]*## Verdict/{n=NR} {l[NR]=$0} END{if(n) for(i=n;i<=NR;i++) print l[i]}' \
-    "$raw" | sed 's/^  //' > "$tmp"
-  # A run that died mid-flight (rate limit, no credit, upstream 500) still
-  # leaves output behind. Do not let an author act on it - and do NOT delete
-  # $out, which may hold a PREVIOUS round's good findings.
-  if ! grep -q '## Verdict' "$tmp"; then
-    rm -f "$tmp"; mv "$raw" "$CACHE/pr$pr-round$r.failed.log"
-    tail -n 6 "$CACHE/pr$pr-round$r.failed.log" >&2
-    keep=""; [[ -r $out ]] && keep=" (round $r's earlier findings at $out are untouched)"
-    die "the reviewer produced no verdict - it died mid-run. Trace: $CACHE/pr$pr-round$r.failed.log$keep
+  json_out="$CACHE/pr$pr-round$r.json"
+  if _verdict_schema_recipe "$review_recipe"; then
+    # ENS-GSP-VERD-001 FR-010/FR-011: the schema'd JSON, scanned from the
+    # pristine capture, replaces the old "## Verdict"-heading slice. A
+    # run that died mid-flight (rate limit, no credit, upstream 500)
+    # simply has none - same incident, same halt, never read as a
+    # legitimate in-progress round.
+    require_verdict_lib
+    if ! python3 "$VERDICT_LIB" extract "$raw" > "$json_out" 2>/dev/null \
+       || [[ ! -s $json_out ]]; then
+      vreasons=$(python3 "$VERDICT_LIB" reasons "$raw" 2>/dev/null)
+      rm -f "$json_out"; mv "$raw" "$CACHE/pr$pr-round$r.failed.log"
+      tail -n 6 "$CACHE/pr$pr-round$r.failed.log" >&2
+      incident verdict-invalid "$review_recipe round $r pr#$pr" invalid \
+        "${vreasons:-no JSON matching the schema was found}"
+      keep=""
+      [[ -r $out ]] \
+        && keep=" (this round's earlier findings at $out are untouched)"
+      die5 "the reviewer produced no valid verdict JSON (FR-011).
+     Trace: $CACHE/pr$pr-round$r.failed.log$keep
      Nothing was handed on. Re-run the same command when the upstream recovers."
+    fi
+    # FR-012: advisory only - logged for visibility, never a halt and
+    # never an override of the model's own stated verdict.
+    if [[ $(python3 "$VERDICT_LIB" mismatch "$json_out") == 1 ]]; then
+      incident verdict-inconsistent "$review_recipe round $r pr#$pr" \
+        mismatch "READY with a surviving BLOCKER/MAJOR finding"
+    fi
+    python3 "$VERDICT_LIB" render "$json_out" \
+      --recipe "$review_recipe" > "$tmp"
+    mv "$tmp" "$out"
+  else
+    # The markdown-only path, unchanged - still used by the amendment
+    # recipes (out of this unit's scope, §3), which keep writing their
+    # verdict as free-text prose rather than response.json_schema.
+    awk '/^[[:space:]]*## Verdict/{n=NR} {l[NR]=$0}
+         END{if(n) for(i=n;i<=NR;i++) print l[i]}' \
+      "$raw" | sed 's/^  //' > "$tmp"
+    if ! grep -q '## Verdict' "$tmp"; then
+      rm -f "$tmp"; mv "$raw" "$CACHE/pr$pr-round$r.failed.log"
+      tail -n 6 "$CACHE/pr$pr-round$r.failed.log" >&2
+      keep=""
+      [[ -r $out ]] \
+        && keep=" (this round's earlier findings at $out are untouched)"
+      die "the reviewer produced no verdict - it died mid-run.
+     Trace: $CACHE/pr$pr-round$r.failed.log$keep
+     Nothing was handed on. Re-run the same command when the upstream recovers."
+    fi
+    mv "$tmp" "$out"
   fi
-  mv "$tmp" "$out"
   # ENS-GSP-CALIB-001 FR-008/FR-009/FR-010. Best-effort by contract: an
   # unknown turn count is NOT capped, because this signal exists to
   # describe a review that already succeeded and must never be able to
@@ -3227,6 +3431,10 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
     incident review "$review_recipe round $r pr#$pr" capped \
       "turns=$round_turns cap=$review_cap"
     mark_verdict_partial "$out" "$round_turns" "$review_cap"
+    # FR-014: a JSON-first reader must see the same PARTIAL/not-READY
+    # fact the markdown now states, or it would trust a stale READY the
+    # turn-cap just overrode in the rendered file alone.
+    [[ -s $json_out ]] && verdict_force_not_ready "$json_out"
   fi
   # ENS-GSP-AMEND-001 FR-006. Only when FR-005 actually selected a light
   # recipe for this round, and only after mark_verdict_partial above, so
@@ -3650,7 +3858,7 @@ define)
     ff=$(latest_findings "$pr") || halt "the reviewer produced no findings file"
     stop_if_repeats "$ff" "$pr" "$i" && break
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*`?READY' "$ff"; then
+    if is_ready_verdict "$ff"; then
       say ""
       say "=================================================================="
       say " Spec PR #$pr is clean after $i round(s)."
@@ -3923,7 +4131,7 @@ build)
     ff=$(latest_findings "$pr") || halt "the reviewer produced no findings file"
     stop_if_repeats "$ff" "$pr" "$i" && break
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*`?READY' "$ff"; then
+    if is_ready_verdict "$ff"; then
       say ""; say "--- step 7: the section 3.3 conditions ---"
       "$0" ready "$pr" 2>&1 | tee -a "$LOG" || true
       say ""
@@ -4012,11 +4220,27 @@ verify)
   f=$(resolve_spec "$1"); rel=${f#"$MAIN"/}; rel=${rel#"$ORIGPWD"/}
   sec=${2:-"the current-state, as-built and evidence sections"}
   out="$CACHE/verify-$(basename "${f%.md}").md"
+  json_out="${out%.md}.json"
+  vraw="${out%.md}.raw.log"
   root=$(git -C "$(dirname "$f")" rev-parse --show-toplevel 2>/dev/null) || root=$MAIN
   rel=${f#"$root"/}
   ( cd "$root" && GOOSE_SUBAGENT_MAX_TURNS=4 goose_run spec-verify "${SPEC_VERIFY_OVERRIDE[@]}" \
-      --params spec="$rel" --params sections="$sec" --params outfile="$out" )
-  [[ -s $out ]] && note "report -> $out"
+      --params spec="$rel" --params sections="$sec" ) \
+    | tee "$vraw"
+  # ENS-GSP-VERD-001 FR-010/FR-011/FR-013: the schema'd JSON replaces
+  # direct capture of the model's own markdown for this report too.
+  require_verdict_lib
+  if ! python3 "$VERDICT_LIB" extract "$vraw" > "$json_out" 2>/dev/null \
+     || [[ ! -s $json_out ]]; then
+    vreasons=$(python3 "$VERDICT_LIB" reasons "$vraw" 2>/dev/null)
+    rm -f "$json_out"
+    incident verdict-invalid "spec-verify $rel" invalid \
+      "${vreasons:-no JSON matching the schema was found}"
+    die5 "the cross-check produced no valid verdict JSON (FR-011).
+     Trace: $vraw"
+  fi
+  python3 "$VERDICT_LIB" render "$json_out" --recipe spec-verify > "$out"
+  note "report -> $out"
   ;;
 
 specnew)
@@ -4120,9 +4344,28 @@ specnew)
 
   # ---- as-built cross-check ------------------------------------------------
   say ""; say "--- cross-check: the draft's factual claims vs the code ---"
+  verify_raw="$CACHE/verify-$slug.raw.log"
+  verify_md="$CACHE/verify-$slug.md"
+  verify_json="$CACHE/verify-$slug.json"
   ( cd "$wt" && GOOSE_SUBAGENT_MAX_TURNS=4 goose_run spec-verify "${SPEC_VERIFY_OVERRIDE[@]}" \
-      --params spec="$path" --params outfile="$CACHE/verify-$slug.md" ) 2>&1 | tee -a "$LOG"
-  if [[ -s "$CACHE/verify-$slug.md" ]] && ! grep -qE '^[[:space:]]*CLEAN' "$CACHE/verify-$slug.md"; then
+      --params spec="$path" ) 2>&1 \
+    | tee -a "$LOG" "$verify_raw"
+  # ENS-GSP-VERD-001 FR-010/FR-011/FR-013: the schema'd JSON replaces
+  # direct capture of the model's own markdown for this report too.
+  require_verdict_lib
+  if ! python3 "$VERDICT_LIB" extract "$verify_raw" > "$verify_json" \
+        2>/dev/null \
+     || [[ ! -s $verify_json ]]; then
+    vreasons=$(python3 "$VERDICT_LIB" reasons "$verify_raw" 2>/dev/null)
+    rm -f "$verify_json"
+    incident verdict-invalid "spec-verify $path" invalid \
+      "${vreasons:-no JSON matching the schema was found}"
+    halt "the cross-check produced no valid verdict JSON (FR-011).
+     Trace: $verify_raw"
+  fi
+  python3 "$VERDICT_LIB" render "$verify_json" \
+    --recipe spec-verify > "$verify_md"
+  if [[ $(json_verdict_field "$verify_json" verdict) != READY ]]; then
     say ""
     say "The cross-check found drift. It is reported, NOT repaired - repairing it"
     say "is the author's round, and a cross-checker that edits has destroyed the"
@@ -4137,7 +4380,7 @@ specnew)
     ff=$(latest_findings "$pr") || halt "the spec reviewer produced no findings file"
     stop_if_repeats "$ff" "$pr" "$i" && break
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*`?READY' "$ff"; then
+    if is_ready_verdict "$ff"; then
       say ""
       say "=== done. Spec PR #$pr, round clear on round $i. ==="
       say "This is a spec-only unit: it LEAVES AT STEP 3 (section 2.1). Steps 4-6"
@@ -4272,7 +4515,7 @@ feature)
       stop_if_repeats "$ff" "$pr" "$i" && break
     stop_if_repeats "$ff" "$pr" "$i" && break
       if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-      if grep -qE '^[[:space:]]*`?READY' "$ff"; then
+      if is_ready_verdict "$ff"; then
         say "spec round clear on round $i - step 4 satisfied"; break
       fi
       (( i == max )) && halt "the spec round did not clear in $max rounds. Read $CACHE/pr$pr-round*.md and decide."
@@ -4344,7 +4587,9 @@ feature)
     ff=$(latest_findings "$ipr") || halt "the reviewer produced no findings file"
     stop_if_repeats "$ff" "$ipr" "$i" && break
     if is_decide "$ff"; then decide_packet "$ipr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*`?READY' "$ff"; then say "reviewer returned READY on round $i"; break; fi
+    if is_ready_verdict "$ff"; then
+      say "reviewer returned READY on round $i"; break
+    fi
     # Per-invocation budget; the per-PR ceiling is case_round_cap above.
     (( i == max )) \
       && { say "this invocation's $max-round budget is spent"; break; }
@@ -4539,9 +4784,30 @@ ready)
       gates="$label: $(wc -l < "$CACHE/gates-$label.txt") failing, NO BASELINE CACHED - no set comparison exists."
     fi
   fi
+  # ENS-GSP-VERD-001 FR-015: this used to stream straight to the
+  # terminal and persist nothing. It now writes the files FR-013
+  # renders, same as a review round, while still printing the rendered
+  # report (the R1-R3 table, the disclaimer) exactly as before.
+  ready_out="$CACHE/pr$pr-ready.md"
+  ready_json="$CACHE/pr$pr-ready.json"
+  ready_raw="$CACHE/pr$pr-ready.raw.log"
   goose_run ready --params pr="$pr" --params findings="$findings" \
     --params gates="$gates" \
-    --params body="$prbody"
+    --params body="$prbody" \
+    | tee "$ready_raw"
+  require_verdict_lib
+  if ! python3 "$VERDICT_LIB" extract "$ready_raw" > "$ready_json" \
+        2>/dev/null \
+     || [[ ! -s $ready_json ]]; then
+    vreasons=$(python3 "$VERDICT_LIB" reasons "$ready_raw" 2>/dev/null)
+    rm -f "$ready_json"
+    incident verdict-invalid "ready pr#$pr" invalid \
+      "${vreasons:-no JSON matching the schema was found}"
+    die5 "the ready check produced no valid verdict JSON (FR-011).
+     Trace: $ready_raw"
+  fi
+  python3 "$VERDICT_LIB" render "$ready_json" --recipe ready > "$ready_out"
+  cat "$ready_out"
   ;;
 
 clean)
@@ -4800,7 +5066,7 @@ specloop)
     sed 's/^/| /' "$ff"
     say "RDR evidence: end complete findings"
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*`?READY' "$ff"; then
+    if is_ready_verdict "$ff"; then
       # FR-014: record WHICH tree was judged ready. Deleting the
       # checkpoint here is what made a restart re-enter at round 0.
       ready_ack_write "$pr" READY "$(head_of "$br")"
@@ -4896,7 +5162,7 @@ loop)
     case_round_cap "$pr" || exit 4
     "$0" review "$pr"
     f=$(latest_findings "$pr")
-    if grep -qE '^[[:space:]]*`?READY' "$f"; then
+    if is_ready_or_decide_verdict "$f"; then
       # FR-014: the verdict is about ONE tree; record which.
       ready_ack_write "$pr" READY "$(head_of "$lp_br")"
       echo "gsp: reviewer returned READY. Stopping - report it ready; merging is the user's call."

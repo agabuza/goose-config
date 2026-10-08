@@ -1,0 +1,528 @@
+# ENS-GSP-VERD-001: one case per FR row, sourced by tests/run.
+#
+# Sourced here, ahead of the corpus cases, for the same reason every
+# other feature suite is: tests/run stops at its first failure, so a
+# case placed behind an unrelated red one never runs.
+#
+# Every case is local: libexec/gsp-verdict and libexec/gsp-case are
+# called directly (no goose, no model); the bin/gsp library split
+# (tests/hardening's own technique) exercises the bash helpers without
+# a full `gsp review` invocation; one fixture pair
+# (tests/verdicts-fixture-real-goose-*.raw) is the one recorded,
+# real-`goose` capture §0.2 and FR-009/FR-010 require - no other network
+# call, no other live model call.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+V="$tmp/verd"; mkdir -p "$V/bin"
+VL="$repo/libexec/gsp-verdict"
+SCHEMA="$repo/recipes/schemas/review-response.schema.json"
+[[ -r $VL ]] || fail "libexec/gsp-verdict is missing"; ok
+[[ -r $SCHEMA ]] || fail "canonical review-response schema is missing"; ok
+
+gv() { python3 "$VL" "$@"; }
+
+# vq <json-file> <python expr over `d`> : same convention as continuity's
+# own kq(), so a host without jq is never the reason this suite fails.
+vq() { python3 -c 'import json,sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+print(eval(sys.argv[2]))' "$1" "$2"; }
+
+# The bin/gsp library split (tests/hardening's own technique): everything
+# up to the dispatcher, so a case can call goose_run/is_decide/etc.
+# directly without inventing a full subcommand invocation.
+VLIB="$V/gsp-lib.sh"
+awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$VLIB"
+grep -q '^is_decide()' "$VLIB" || fail "gsp library split lost is_decide"; ok
+
+# vhard <snippet-file> : run it with the library loaded, same env every
+# call site below extends with its own GSP_CACHE/fixture paths.
+vhard() {
+  GSP_VERDICT_LIB="$VL" GSP_MAIN="$V/main" \
+    bash -euo pipefail -c 'source "$1"; source "$2"' _ "$VLIB" "$1"
+}
+mkdir -p "$V/main"
+
+# =====================================================================
+# FR-001: one canonical schema; every recipe's copy matches it
+# structurally (same required keys, same enum values, same $defs).
+# =====================================================================
+python3 - "$SCHEMA" "$repo/recipes/pr-review.yaml" \
+         "$repo/recipes/spec-review.yaml" "$repo/recipes/spec-verify.yaml" \
+         "$repo/recipes/ready.yaml" <<'PY' || fail "FR-001 schema identity"
+import json, sys, yaml
+
+canon_path, *recipe_paths = sys.argv[1:]
+canon = json.load(open(canon_path, encoding="utf-8"))
+core = {k: canon[k] for k in ("type", "required", "properties", "$defs")}
+
+for rp in recipe_paths:
+    data = yaml.safe_load(open(rp, encoding="utf-8"))
+    embedded = data.get("response", {}).get("json_schema")
+    assert embedded is not None, f"{rp}: no response.json_schema"
+    assert embedded.get("required") == core["required"], \
+        f"{rp}: required keys differ: {embedded.get('required')}"
+    v_enum = embedded["properties"]["verdict"]["enum"]
+    assert v_enum == core["properties"]["verdict"]["enum"], \
+        f"{rp}: verdict enum differs: {v_enum}"
+    sev_enum = embedded["$defs"]["finding"]["properties"]["severity"]["enum"]
+    c_sev = core["$defs"]["finding"]["properties"]["severity"]["enum"]
+    assert sev_enum == c_sev, f"{rp}: severity enum differs: {sev_enum}"
+    assert embedded["$defs"] == core["$defs"], f"{rp}: $defs differ"
+print("ok")
+PY
+ok
+
+# A drift between a recipe's copy and the canonical document must be
+# CAUGHT: mutate one recipe's embedded enum in a throw-away copy and
+# assert the same comparison fails.
+cp "$repo/recipes/pr-review.yaml" "$V/pr-review-drifted.yaml"
+sed -i 's/NEEDS_FRONTIER/DRIFTED_ENUM_VALUE/' "$V/pr-review-drifted.yaml"
+if python3 - "$SCHEMA" "$V/pr-review-drifted.yaml" <<'PY'
+import json, sys, yaml
+canon = json.load(open(sys.argv[1], encoding="utf-8"))
+data = yaml.safe_load(open(sys.argv[2], encoding="utf-8"))
+embedded = data["response"]["json_schema"]
+v_enum = embedded["properties"]["verdict"]["enum"]
+c_enum = canon["properties"]["verdict"]["enum"]
+sys.exit(0 if v_enum == c_enum else 1)
+PY
+then fail "FR-001 drift check: a mutated enum was not caught"; fi; ok
+
+# =====================================================================
+# FR-002/FR-003/FR-004/FR-013: a fixture pr-review response round-trips
+# through render() byte-for-byte compatible with today's human-read
+# shape, and twice is deterministic.
+# =====================================================================
+cat > "$V/pr-review.json" <<'EOF'
+{"schema_version":"1.0","verdict":"NOT READY","blocking_count":1,
+ "findings":[
+   {"id":"F1","severity":"BLOCKER","clause":"FR-009","file":"bin/gsp",
+    "line":2503,"summary":"wrong thing","fix":"do the smallest fix"},
+   {"id":"F2","severity":"RECORD","clause":"house-rule","file":"a.ts",
+    "line":1,"summary":"minor note","fix":"n/a"}],
+ "decisions":[
+   {"id":"D1","question":"adopt X or Y?","options":["X","Y"],
+    "default_taken":"X","where":"bin/gsp:91"}],
+ "coverage":[
+   {"id":"C1","claim":"ran pnpm check","verified":true},
+   {"id":"C2","claim":"did not run e2e","verified":false}]}
+EOF
+gv render "$V/pr-review.json" --recipe pr-review > "$V/pr-review.out1"
+gv render "$V/pr-review.json" --recipe pr-review > "$V/pr-review.out2"
+cmp -s "$V/pr-review.out1" "$V/pr-review.out2" \
+  || fail "FR-013 render is not deterministic"; ok
+grep -q '^## Verdict$' "$V/pr-review.out1" || fail "FR-013 missing ## Verdict"
+grep -q '^## Findings$' "$V/pr-review.out1" || fail "FR-013 missing ## Findings"
+grep -q '^## Coverage$' "$V/pr-review.out1" || fail "FR-013 missing ## Coverage"
+grep -q '^## Not verified$' "$V/pr-review.out1" \
+  || fail "FR-013 missing ## Not verified"
+grep -q '^ISSUES: 1$' "$V/pr-review.out1" \
+  || fail "FR-002 blocking_count -> ISSUES: n"
+grep -q '### F1 - BLOCKER - wrong thing' "$V/pr-review.out1" \
+  || fail "FR-002 BLOCKER finding block"
+grep -qF -- '- **Where:** `bin/gsp:2503`' "$V/pr-review.out1" \
+  || fail "FR-002 path:line split into file/line, rendered back as Where"
+grep -q '### F3 - OWNER - adopt X or Y?' "$V/pr-review.out1" \
+  || fail "FR-003 OWNER item rendered as a finding-shaped block"
+grep -qF 'Options: X, Y' "$V/pr-review.out1" || fail "FR-003 options line"
+grep -qF 'Default taken: X' "$V/pr-review.out1" \
+  || fail "FR-003 default_taken line"
+grep -qF -- '- ran pnpm check' "$V/pr-review.out1" \
+  || fail "FR-004 verified:true -> Coverage bullet"
+grep -qF -- '- did not run e2e' "$V/pr-review.out1" \
+  || fail "FR-004 verified:false -> Not verified bullet"
+ok
+
+# =====================================================================
+# FR-004/FR-007: spec-verify's shared-enum mapping (OD-GSP-VERD-001-001)
+# - a DRIFTED claim forces NOT READY; all-MATCHES forces READY; the
+# per-claim vocabulary survives unchanged inside coverage[].
+# =====================================================================
+cat > "$V/spec-verify-drift.json" <<'EOF'
+{"schema_version":"1.0","verdict":"NOT READY","blocking_count":1,
+ "findings":[],"decisions":[],
+ "coverage":[{"id":"C1","claim":"the gate is bash tests/run",
+   "verdict":"DRIFTED","evidence":"tests/run:1"}]}
+EOF
+out=$(gv render "$V/spec-verify-drift.json" --recipe spec-verify)
+grep -q '^NOT READY$' <<<"$out" || fail "FR-007 DRIFTED claim -> NOT READY"
+grep -q 'DRIFTED' <<<"$out" \
+  || fail "FR-007 per-claim DRIFTED survives in render"
+
+cat > "$V/spec-verify-clean.json" <<'EOF'
+{"schema_version":"1.0","verdict":"READY","blocking_count":0,
+ "findings":[],"decisions":[],
+ "coverage":[{"id":"C1","claim":"x","verdict":"MATCHES","evidence":"a:1"}]}
+EOF
+out=$(gv render "$V/spec-verify-clean.json" --recipe spec-verify)
+grep -q '^READY$' <<<"$out" || fail "FR-007 all-MATCHES -> READY"
+ok
+
+# =====================================================================
+# FR-008: ready's R1-R3 table and the fixed disclaimer sentence.
+# =====================================================================
+cat > "$V/ready-fail.json" <<'EOF'
+{"schema_version":"1.0","verdict":"NOT READY","blocking_count":1,
+ "findings":[],"decisions":[],
+ "coverage":[
+   {"id":"R1","claim":"no issues","verdict":"PASS","evidence":"READY"},
+   {"id":"R2","claim":"gates green","verdict":"FAIL","evidence":"2 failing"},
+   {"id":"R3","claim":"outstanding named","verdict":"PASS","evidence":"none"}]}
+EOF
+out=$(gv render "$V/ready-fail.json" --recipe ready)
+grep -q '^Report ready: NO$' <<<"$out" || fail "FR-008 one FAIL -> NOT READY"
+grep -qF "Merging is the user's call (section 5)." <<<"$out" \
+  || fail "FR-008 fixed disclaimer sentence"
+
+cat > "$V/ready-pass.json" <<'EOF'
+{"schema_version":"1.0","verdict":"READY","blocking_count":0,
+ "findings":[],"decisions":[],
+ "coverage":[
+   {"id":"R1","claim":"no issues","verdict":"PASS","evidence":"READY"},
+   {"id":"R2","claim":"gates green","verdict":"PASS","evidence":"0 failing"},
+   {"id":"R3","claim":"outstanding named","verdict":"PASS","evidence":"none"}]}
+EOF
+out=$(gv render "$V/ready-pass.json" --recipe ready)
+grep -q '^Report ready: YES$' <<<"$out" || fail "FR-008 all PASS -> READY"
+ok
+
+# =====================================================================
+# FR-010/FR-011: extraction, including the one recorded real-goose
+# fixture (§0.2) in both text mode and --output-format json mode, and
+# the exact §2 failure shape (a blank body under "## Verdict").
+# =====================================================================
+RGT="$repo/tests/verdicts-fixture-real-goose-text-mode.raw"
+RGJ="$repo/tests/verdicts-fixture-real-goose-json-mode.raw"
+[[ -r $RGT ]] || fail "missing the recorded real-goose text-mode fixture"
+[[ -r $RGJ ]] || fail "missing the recorded real-goose json-mode fixture"
+t=$(gv extract "$RGT") \
+  || fail "FR-010 extract failed on the recorded text-mode fixture"
+j=$(gv extract "$RGJ") \
+  || fail "FR-010 extract failed on the recorded json-mode fixture"
+[[ "$t" == "$j" ]] \
+  || fail "FR-010 text-mode and json-mode fixtures extracted different objects"
+grep -q '"verdict": "READY"' <<<"$t" || fail "FR-010 recorded fixture verdict"
+ok
+
+# A fixture with narration, tool-call noise, and the schema'd JSON as the
+# true last line.
+# A minimal, valid envelope, compact (one line - FR-010 scans lines),
+# built in Python so the SOURCE line here stays short regardless of how
+# long the one line it writes is.
+minimal_envelope() {   # minimal_envelope <out-file> [extra lines first]
+  python3 -c '
+import json, sys
+obj = {"schema_version": "1.0", "verdict": "READY",
+       "blocking_count": 0, "findings": [], "decisions": [],
+       "coverage": []}
+out = sys.argv[1]
+with open(out, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(obj) + "\n")
+' "$1"
+}
+printf '%s\n' "Loading recipe: PR Reviewer" \
+  '  tool call: rg -n "foo" bin/gsp' "  tool result: 3 matches" \
+  > "$V/narrated.raw"
+minimal_envelope "$V/narrated.raw"
+gv extract "$V/narrated.raw" >/dev/null \
+  || fail "FR-010 extract: narration-then-JSON fixture"
+ok
+# A second fixture with one trailing blank line after the object.
+: > "$V/trailing-blank.raw"
+minimal_envelope "$V/trailing-blank.raw"
+printf '\n' >> "$V/trailing-blank.raw"
+gv extract "$V/trailing-blank.raw" >/dev/null \
+  || fail "FR-010 extract: trailing-blank-line fixture"
+ok
+
+# FR-011's exact failure shape: a "## Verdict" heading with a blank body.
+printf '## Verdict\n\n## Findings\n' > "$V/empty-verdict.raw"
+if gv extract "$V/empty-verdict.raw" >/dev/null 2>&1; then
+  fail "FR-011: an empty-body verdict heading must not extract as valid"
+fi
+reasons=$(gv reasons "$V/empty-verdict.raw")
+[[ -n $reasons ]] || fail "FR-011: reasons must explain the failure"
+ok
+# Syntactically valid JSON missing the coverage key.
+python3 -c '
+import json
+obj = {"schema_version": "1.0", "verdict": "READY",
+       "blocking_count": 0, "findings": [], "decisions": []}
+print(json.dumps(obj))
+' > "$V/missing-coverage.raw"
+if gv extract "$V/missing-coverage.raw" >/dev/null 2>&1; then
+  fail "FR-011: a JSON object missing a required key must not extract"
+fi
+gv reasons "$V/missing-coverage.raw" | grep -q "coverage" \
+  || fail "FR-011: reasons must name the missing key"
+ok
+
+# =====================================================================
+# FR-012: a READY verdict with a surviving BLOCKER/MAJOR is an advisory
+# mismatch; a DECIDE form with the same finding is exempt.
+# =====================================================================
+cat > "$V/mismatch-ready.json" <<'EOF'
+{"schema_version":"1.0","verdict":"READY","blocking_count":0,
+ "findings":[{"id":"F1","severity":"BLOCKER","clause":"x","file":"a",
+   "line":1,"summary":"s","fix":"f"}],"decisions":[],"coverage":[]}
+EOF
+[[ $(gv mismatch "$V/mismatch-ready.json") == 1 ]] \
+  || fail "FR-012: READY with a BLOCKER must be flagged as mismatched"
+cat > "$V/mismatch-decide.json" <<'EOF'
+{"schema_version":"1.0","verdict":"NOT READY - DECIDE","blocking_count":1,
+ "findings":[{"id":"F1","severity":"BLOCKER","clause":"x","file":"a",
+   "line":1,"summary":"s","fix":"f"}],"decisions":[],"coverage":[]}
+EOF
+[[ $(gv mismatch "$V/mismatch-decide.json") == 0 ]] \
+  || fail "FR-012: a DECIDE form must be exempt from the mismatch check"
+ok
+
+# =====================================================================
+# FR-014: every verdict-reading call site reads JSON first, markdown
+# second - exercised directly against the bash helpers, one JSON-backed
+# round and one markdown-only round carrying the equivalent verdict.
+# =====================================================================
+mkdir -p "$V/cache14"
+# A JSON-backed READY-DECIDE round and its rendered markdown sibling.
+cat > "$V/cache14/pr1-round3.json" <<'EOF'
+{"schema_version":"1.0","verdict":"READY - DECIDE","blocking_count":0,
+ "findings":[],"decisions":[],"coverage":[]}
+EOF
+python3 "$VL" render "$V/cache14/pr1-round3.json" --recipe pr-review \
+  > "$V/cache14/pr1-round3.md"
+# A markdown-only round (pre-rollout) carrying the equivalent verdict.
+cat > "$V/cache14/pr1-round4.md" <<'EOF'
+## Verdict
+READY - DECIDE
+
+## Findings
+
+None.
+EOF
+cat > "$V/s-fr014-decide.sh" <<EOF
+is_decide "$V/cache14/pr1-round3.md" || exit 1
+is_decide "$V/cache14/pr1-round4.md" || exit 1
+EOF
+vhard "$V/s-fr014-decide.sh" \
+  || fail "FR-014 is_decide: JSON-backed and markdown-only must agree"
+ok
+
+# last_verdict: NOT READY - DECIDE must never collapse to ISSUES: 0.
+mkdir -p "$V/cache14b"
+cat > "$V/cache14b/pr2-round3.json" <<'EOF'
+{"schema_version":"1.0","verdict":"NOT READY - DECIDE","blocking_count":2,
+ "findings":[],"decisions":[],"coverage":[]}
+EOF
+python3 "$VL" render "$V/cache14b/pr2-round3.json" --recipe pr-review \
+  > "$V/cache14b/pr2-round3.md"
+cat > "$V/s-fr014-lastverdict.sh" <<EOF
+CACHE="$V/cache14b"
+v=\$(last_verdict 2)
+[[ \$v == "ISSUES: 2 - DECIDE" ]] || exit 1
+EOF
+vhard "$V/s-fr014-lastverdict.sh" \
+  || fail "FR-014 last_verdict: NOT READY - DECIDE mapping"
+ok
+
+# is_ready_verdict: six-of-seven sites' rule (JSON-backed vs
+# markdown-only, both READY).
+mkdir -p "$V/cache14c"
+cat > "$V/cache14c/pr3-round1.json" <<'EOF'
+{"schema_version":"1.0","verdict":"READY","blocking_count":0,
+ "findings":[],"decisions":[],"coverage":[]}
+EOF
+python3 "$VL" render "$V/cache14c/pr3-round1.json" --recipe pr-review \
+  > "$V/cache14c/pr3-round1.md"
+printf '## Verdict\nREADY\n' > "$V/cache14c/pr3-round2.md"
+cat > "$V/s-fr014-ready.sh" <<EOF
+is_ready_verdict "$V/cache14c/pr3-round1.md" || exit 1
+is_ready_verdict "$V/cache14c/pr3-round2.md" || exit 1
+EOF
+vhard "$V/s-fr014-ready.sh" \
+  || fail "FR-014 is_ready_verdict: JSON-backed and markdown-only must agree"
+ok
+
+# loop)'s own rule: is_ready_or_decide_verdict accepts READY - DECIDE too,
+# and NOT READY - DECIDE is NOT ready (is_decide takes it from there).
+cat > "$V/s-fr014-loop.sh" <<EOF
+is_ready_or_decide_verdict "$V/cache14/pr1-round3.md" || exit 1
+if is_ready_or_decide_verdict "$V/cache14b/pr2-round3.md"; then exit 1; fi
+EOF
+vhard "$V/s-fr014-loop.sh" \
+  || fail "FR-014 is_ready_or_decide_verdict: loop)'s own rule"
+ok
+
+# A ninth fixture: a JSON-backed round whose JSON FR-011 would reject.
+# The call site must never be reached - json_verdict_field itself must
+# refuse it, so a caller falls through to (in this case, absent)
+# markdown rather than trusting a malformed sidecar.
+mkdir -p "$V/cache14d"
+printf 'not json at all' > "$V/cache14d/pr4-round1.json"
+printf '## Verdict\nISSUES: 1\n' > "$V/cache14d/pr4-round1.md"
+cat > "$V/s-fr014-reject.sh" <<EOF
+if is_ready_verdict "$V/cache14d/pr4-round1.md"; then exit 1; fi
+EOF
+vhard "$V/s-fr014-reject.sh" \
+  || fail "FR-014: a malformed sidecar must fall back to markdown, not crash"
+ok
+
+# =====================================================================
+# FR-009: the capability probe and the exact-four-names gate, directly.
+# =====================================================================
+cat > "$V/bin/goose-with-flag" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == run && $2 == --help ]] && printf -- '--output-format <FORMAT>\n'
+exit 0
+EOF
+cat > "$V/bin/goose-without-flag" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == run && $2 == --help ]] && printf -- 'no such flag here\n'
+exit 0
+EOF
+chmod +x "$V/bin/goose-with-flag" "$V/bin/goose-without-flag"
+
+cat > "$V/s-fr009-with.sh" <<'EOF'
+goose_supports_output_format || exit 1
+EOF
+( PATH="$V/bin:$PATH"; cp "$V/bin/goose-with-flag" "$V/bin/goose"
+  vhard "$V/s-fr009-with.sh" ) \
+  || fail "FR-009: the probe must find --output-format when goose lists it"
+ok
+
+cat > "$V/s-fr009-without.sh" <<'EOF'
+if goose_supports_output_format; then exit 1; fi
+EOF
+( PATH="$V/bin:$PATH"; cp "$V/bin/goose-without-flag" "$V/bin/goose"
+  vhard "$V/s-fr009-without.sh" ) \
+  || fail "FR-009: the probe must be false when goose does not list it"
+ok
+
+# The in-scope gate is an exact match on exactly four names, never a
+# prefix - the amendment recipes (out of this unit's scope) must not
+# match.
+cat > "$V/s-fr009-scope.sh" <<'EOF'
+_verdict_schema_recipe pr-review || exit 1
+_verdict_schema_recipe spec-review || exit 1
+_verdict_schema_recipe spec-verify || exit 1
+_verdict_schema_recipe ready || exit 1
+if _verdict_schema_recipe pr-review-amendment; then exit 1; fi
+if _verdict_schema_recipe spec-review-amendment; then exit 1; fi
+if _verdict_schema_recipe impl; then exit 1; fi
+EOF
+vhard "$V/s-fr009-scope.sh" \
+  || fail "FR-009: the in-scope gate must match exactly the four recipes"
+ok
+
+# =====================================================================
+# FR-016: gsp-review-io reads findings[]/decisions[] from a round's
+# JSON sidecar when present; a round with no sidecar runs the regex
+# path unchanged.
+# =====================================================================
+IOLIB="$repo/libexec/gsp-review-io"
+[[ -r $IOLIB ]] || fail "libexec/gsp-review-io is missing"; ok
+python3 - "$IOLIB" "$V/pr-review.json" <<'PY' \
+  || fail "FR-016 split_findings_json"
+import importlib.machinery, importlib.util, json, sys
+
+iolib_path, json_path = sys.argv[1:]
+loader = importlib.machinery.SourceFileLoader("gsp_review_io", iolib_path)
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+
+obj = json.load(open(json_path, encoding="utf-8"))
+verdict, findings, trailing = mod.split_findings_json(obj)
+assert verdict == "ISSUES: 1", verdict
+assert len(findings) == 3, findings  # F1 BLOCKER, F2 RECORD, F3 OWNER
+title, body, path, line = findings[0]
+assert path == "bin/gsp" and line == 2503, (path, line)
+assert "ran pnpm check" in trailing
+# A round with no JSON sidecar still runs the regex path unchanged.
+md = ("## Verdict\nREADY\n\n## Findings\n\n### F1 - BLOCKER - x\n"
+      "- **Where:** `a:1`\n\n## Coverage\n- ran it\n")
+v2, f2, t2 = mod.split_findings(md)
+assert v2 == "READY", v2
+assert f2[0][2:] == ("a", 1), f2
+print("ok")
+PY
+ok
+
+# =====================================================================
+# FR-017: gsp-case's build() prefers a round's JSON sidecar; a mixed,
+# mid-rollout PR (one JSON round, one markdown round) combines correctly,
+# and a JSON-sourced decision carries options/default_taken while a
+# markdown-sourced one carries neither.
+# =====================================================================
+KC="$repo/libexec/gsp-case"
+[[ -r $KC ]] || fail "libexec/gsp-case is missing"; ok
+mkdir -p "$V/case17/bin"
+cat > "$V/case17/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+chmod +x "$V/case17/bin/gh"
+cat > "$V/case17/pr9-round1.json" <<'EOF'
+{"schema_version":"1.0","verdict":"NOT READY","blocking_count":1,
+ "findings":[{"id":"F1","severity":"BLOCKER","clause":"FR-009",
+   "file":"bin/gsp","line":2503,"summary":"wrong thing","fix":"fix it"}],
+ "decisions":[{"id":"D1","question":"adopt X or Y?","options":["X","Y"],
+   "default_taken":"X","where":"bin/gsp:91"}],
+ "coverage":[]}
+EOF
+python3 "$VL" render "$V/case17/pr9-round1.json" --recipe pr-review \
+  > "$V/case17/pr9-round1.md"
+cat > "$V/case17/pr9-round2.md" <<'EOF'
+## Verdict
+ISSUES: 1
+
+## Findings
+
+### F1 - BLOCKER - wrong thing, still
+- **Where:** `bin/gsp:2503`
+- **Rule:** FR-009
+- **What:** wrong thing, still
+- **Fix:** fix it properly
+
+### F2 - OWNER - a markdown-only decision
+- **Where:** `bin/gsp:50`
+- **Rule:** correctness
+- **What:** a markdown-only decision
+EOF
+out=$(PATH="$V/case17/bin:$PATH" python3 "$KC" --cache "$V/case17" \
+      --pr 9 build --repo x/y --sha deadbeef 2>&1) \
+  || fail "FR-017 mixed-rollout build failed: $out"
+cf="$V/case17/case/pr9.json"
+[[ -r $cf ]] || fail "FR-017: build produced no case file"
+nfind=$(vq "$cf" "len(d['findings'])")
+[[ $nfind == 1 ]] || fail "FR-017: round 1's JSON finding and round 2's" \
+  "markdown re-raise must combine into ONE finding (got $nfind)"
+lastseen=$(vq "$cf" "d['findings'][0]['last_seen']")
+[[ $lastseen == 2 ]] || fail "FR-017: the re-raise must update last_seen to 2"
+ndec=$(vq "$cf" "len(d['decisions'])")
+[[ $ndec == 2 ]] || fail "FR-017: expected 2 decisions (JSON + markdown-only)"
+opts1=$(vq "$cf" "d['decisions'][0]['options']")
+[[ $opts1 == "['X', 'Y']" ]] \
+  || fail "FR-017: the JSON-sourced decision must carry options"
+default1=$(vq "$cf" "d['decisions'][0]['default_taken']")
+[[ $default1 == "X" ]] \
+  || fail "FR-017: the JSON-sourced decision must carry default_taken"
+opts2=$(vq "$cf" "d['decisions'][1]['options']")
+[[ $opts2 == "None" ]] \
+  || fail "FR-017: the markdown-sourced decision must carry no options"
+ok
+
+# =====================================================================
+# §7 item 3: every touched recipe still validates against the real,
+# installed goose. Not a fixture - this is the acceptance criterion
+# itself, run directly.
+# =====================================================================
+if command -v goose >/dev/null 2>&1; then
+  for r in pr-review spec-review spec-verify ready; do
+    goose recipe validate "$repo/recipes/$r.yaml" >/dev/null 2>&1 \
+      || fail "goose recipe validate failed for $r.yaml"
+  done
+  ok
+else
+  echo "skip: goose not installed - recipe validate not run" >&2
+fi
