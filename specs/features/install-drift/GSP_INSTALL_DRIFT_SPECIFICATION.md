@@ -3,7 +3,7 @@
 **Specification ID:** ENS-GSP-INSTALL-001
 **Status:** Proposed — OD-GSP-INSTALL-001-001 is accepted; the
 implementing PR (#78) is merged.
-**Version:** 1.0.4
+**Version:** 1.0.5
 
 ## 0. Scope notes and open questions
 
@@ -397,6 +397,36 @@ entries; this unit's addition follows that convention).
 within 5 lines of a `merg` (merge/merging/merged) occurrence; assert
 both files match.
 
+### 4.7 Install covers everything the export takes (v1.0.5)
+
+| ID | Requirement |
+|---|---|
+| **FR-009** | `--install` writes back every file the export reads. |
+
+**FR-009.** The export direction (no flag) copies five things from
+`~/.config/goose` into the repository: `README.md`, `config.yaml`,
+`permission.yaml`, `custom_providers/dashscope.json` and `recipes/`.
+`--install` wrote back only the last three, so an installed `README.md`
+or `custom_providers/dashscope.json` stayed at whatever copy was last
+placed by hand, and the next plain sync staged that stale copy over
+merged work — issue #24's failure, reached through a file #24's fix did
+not cover. Observed 2026-10-07: the installed `README.md` was
+byte-identical to commit `68fd996` (2026-09-23), and a plain sync staged
+a 176-line deletion of merged README content, including this unit's own
+FR-008 section.
+`--install` MUST also install `README.md` and
+`custom_providers/dashscope.json` from the repository into
+`~/.config/goose`, mode 644, backing up a differing previous copy first
+exactly as FR-004 does for manifest files. The set the export reads and
+the set `--install` writes MUST be one list in `sync-goose-config`, used
+by both directions, so a sixth file cannot be added to one alone.
+*Acceptance:* in a fixture `$HOME` whose installed `README.md` and
+`custom_providers/dashscope.json` differ from the repository's, run
+`--install`, then a plain sync; assert the sync stages no change to
+either file and each differing previous copy was backed up. Assert, by
+parsing `sync-goose-config`, that the export and install directions
+iterate the same list.
+
 ## 5. Non-goals
 
 No auto-install on merge or on any `gsp` invocation — the banner (FR-007)
@@ -471,5 +501,7 @@ This specification is satisfied when:
 9. The manifest lists `libexec/gsp-calibration`, and the implementing PR
    does not merge before ENS-GSP-CALIB-001's code lands (FR-001).
 10. This specification PR itself is never self-merged (constitution H-05).
+11. FR-009: a plain sync after `--install` stages nothing for any file
+    in the shared export/install list.
 
-**History:** see specs/changes/, newest v1.0.4
+**History:** see specs/changes/, newest v1.0.5
