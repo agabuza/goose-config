@@ -5,8 +5,8 @@
 until both OD-GSP-OWNER-001-001 and ENS-GSP-OWNER-001-ADOPT are accepted
 (§0.4); both are `proposed` today. Merging any PR remains the owner's,
 constitution H-05.
-**Version:** 1.0.0
-**History:** see specs/changes/, newest v1.0.0
+**Version:** 1.0.1
+**History:** see specs/changes/, newest v1.0.1
 **Owners:** agabuza (both §0.6 decisions; the merge gate)
 **Governing and related specifications:** constitution H-01, H-02, H-05,
 H-06; ENS-GSP-CORPUS-001 §4.1, §4.4, §4.6; ENS-GSP-CONT-001 FR-006;
@@ -289,7 +289,7 @@ requires no change outside the table.
 **FR-002.** The derivation MUST read the verdict from the newest round
 file the way `last_verdict` does (`bin/gsp:1858-1868`) and MUST treat an
 absent verdict, or a verdict string the accepted table does not name, as
-missing evidence under FR-004 — not as active work. It MUST NOT depend on
+missing evidence under FR-006 — not as active work. It MUST NOT depend on
 `recipes/schemas/`, which ENS-GSP-VERD-001 FR-001 specifies but which does
 not exist yet.
 *Acceptance:* fixtures with no round file, an empty verdict line, a
@@ -325,11 +325,12 @@ a state change in either direction.
 
 **FR-006.** When FR-002 or FR-003 reports missing evidence, the
 implementation MUST follow the policy OD-GSP-OWNER-001-001 question 4
-selects and MUST NOT infer a state. Until that record is accepted, no
+selects, MUST NOT infer a state, and MUST report the affected PR and the
+missing source distinctly (§5.3). Until that record is accepted, no
 implementation may create, set or clear an owner-state label at all.
 *Acceptance:* a `gh`-unavailable fixture and a missing-case-file fixture
-each take the accepted branch, and a stub asserts no label write occurs on
-either path.
+each take the accepted branch and name the PR and the missing source, and
+a stub asserts no label write occurs on either path.
 
 ### 7.3 `gsp waiting`
 
