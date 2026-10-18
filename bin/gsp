@@ -2176,6 +2176,23 @@ $(printf '%s\n' "$hits" | sed 's/^/     /')
   die "no specification matches '$want' (looked in $ORIGPWD/specs and $MAIN/specs, by filename and by Specification ID)"
 }
 
+# governing_specs: stdin = a spec PR's changed paths -> the governing
+# documents among them. Under ENS-GSP-CORPUS-001 a spec PR also adds change
+# files and decision records and regenerates state; none of those is the
+# specification being built.
+governing_specs() {
+  grep -E '^specs/.*\.md$' \
+    | grep -vE '^specs/(README|constitution)\.md$' \
+    | grep -vE '^specs/(changes|state)/|/decisions/' \
+    || true
+}
+# spec_id_of: stdin = a specification -> its stated id, trailing space trimmed
+spec_id_of() {
+  local id
+  id=$(sed -n -E \
+    's/^\*\*(Specification|Document) ID:\*\*[[:space:]]*//p' | head -1)
+  printf '%s\n' "${id%"${id##*[![:space:]]}"}"
+}
 find_spec_in_ref() { # find_spec_in_ref <name|id|path> <git-ref> -> repo-relative path
   local want=$1 ref=$2 p base id hits=""
   want=${want#./}; want=${want#"$MAIN"/}; want=${want#"$ORIGPWD"/}
@@ -2190,7 +2207,8 @@ find_spec_in_ref() { # find_spec_in_ref <name|id|path> <git-ref> -> repo-relativ
     # id (several live specs carry one) must not fail the exact match.
     id=${id%"${id##*[![:space:]]}"}
     [[ -n $id && ${id,,} == ${want,,} ]] && hits+="$p"$'\n'
-  done < <(git -C "$MAIN" ls-tree -r --name-only "$ref" -- specs 2>/dev/null | grep '\.md$')
+  done < <(git -C "$MAIN" ls-tree -r --name-only "$ref" -- specs 2>/dev/null \
+    | governing_specs)
   hits=$(printf '%s' "$hits" | sed '/^$/d' | sort -u)
   [[ -n $hits ]] || die "no specification matches '$want' on $ref"
   if (( $(printf '%s\n' "$hits" | wc -l) > 1 )); then
@@ -2815,8 +2833,7 @@ receipts)
       # spec PR changed that is not the index.
       if [[ -z $specpath ]]; then
         specpath=$(gh pr view "$spr" --repo "$REPO" --json files \
-          --jq '[.files[].path | select(startswith("specs/") and endswith(".md")
-                 and (endswith("README.md") | not))] | first // ""' 2>/dev/null || true)
+          --jq '.files[].path' 2>/dev/null | governing_specs | head -1)
       fi
       istate=$(rcpt_state "$ipr"); istate=${istate:-reviewing}
       # spec_id comes from the index, so a moved document still resolves; it is
@@ -3847,8 +3864,8 @@ define)
       --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) 2>&1 | tee -a "$LOG"
   pr=$(gh pr list --repo "$REPO" --head "$br" --state open --json number -q '.[0].number' 2>/dev/null) || true
   [[ -n ${pr:-} ]] || halt "$(no_open_pr "$br" "writer" "$wt")"
-  spec=$(gh pr view "$pr" --repo "$REPO" --json files -q '.files[].path' 2>/dev/null \
-         | grep '^specs/.*\.md$' | grep -v 'README' | head -1) || true
+  spec=$(gh pr view "$pr" --repo "$REPO" --json files -q '.files[].path' \
+         2>/dev/null | governing_specs | head -1) || true
   say "spec PR: #$pr${spec:+   document: $spec}"
 
   say ""; say "--- review rounds (up to $max) ---"
@@ -3921,16 +3938,27 @@ build-pr)
   [[ $source_base == "$base" ]] \
     || die "PR #$source_pr merged into '$source_base', but this run builds from '$base' (set GSP_SPEC_BASE=$source_base if intentional)."
   mapfile -t source_specs < <(gh pr view "$source_pr" --repo "$REPO" --json files -q '.files[].path' \
-    | grep '^specs/.*\.md$' | grep -v '^specs/README\.md$' || true)
+    | governing_specs)
   (( ${#source_specs[@]} == 1 )) \
-    || die "PR #$source_pr must change exactly one governing specs/*.md document (excluding specs/README.md); found ${#source_specs[@]}."
+    || die "PR #$source_pr must change exactly one governing specification \
+(records, change files, state, README and constitution excluded); \
+found ${#source_specs[@]}: ${source_specs[*]}"
   rel=${source_specs[0]}
   note "fetching origin/$base and verifying merge ${merge_sha:0:12}"
   git -C "$MAIN" fetch origin "$base" >&2
   git -C "$MAIN" merge-base --is-ancestor "$merge_sha" "origin/$base" \
     || die "PR #$source_pr says it merged, but merge commit $merge_sha is not contained in origin/$base."
-  git -C "$MAIN" cat-file -e "origin/$base:$rel" 2>/dev/null \
-    || die "$rel from PR #$source_pr is not present on origin/$base."
+  # A specification merged before ENS-GSP-CORPUS-001 names its old flat
+  # path; follow it by the id the document states, not by the path.
+  if ! git -C "$MAIN" cat-file -e "origin/$base:$rel" 2>/dev/null; then
+    moved_id=$(git -C "$MAIN" show "$merge_sha:$rel" 2>/dev/null | spec_id_of)
+    [[ -n $moved_id ]] \
+      || die "$rel from PR #$source_pr is not present on origin/$base \
+and states no Specification ID to follow."
+    moved=$(find_spec_in_ref "$moved_id" "origin/$base") || exit 1
+    note "$rel moved to $moved since PR #$source_pr (followed by $moved_id)"
+    rel=$moved
+  fi
   export GSP_SOURCE_SPEC_PR="$source_pr"
   export GSP_SOURCE_SPEC_PR_URL="$source_url"
   export GSP_SOURCE_SPEC_MERGE_SHA="$merge_sha"
@@ -5010,7 +5038,7 @@ specloop)
   rm -f "$gherr"
   spec=${GSP_SPEC_DOCUMENT:-}
   if [[ -z $spec ]]; then
-    spec=$(printf '%s\n' "$files" | grep '^specs/.*\.md$' | grep -v 'README' | head -1) || true
+    spec=$(printf '%s\n' "$files" | governing_specs | head -1) || true
   fi
   [[ -n ${spec:-} ]] || halt "PR #$pr touches no specs/*.md - this is not a spec PR. For a code PR use 'gsp loop $pr'."
   [[ $spec == specs/*.md && $spec != */README.md ]] || halt "GSP_SPEC_DOCUMENT must name a specification under specs/, not README."
