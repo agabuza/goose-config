@@ -158,7 +158,7 @@ document; 30 matches pr-fix, the nearest read-then-write role. Both are
 floors that ENS-GSP-CALIB-001's calibration may raise.
 *Acceptance:* a unit test resolves `--max-turns` for each named recipe
 and for one unnamed recipe (e.g. `probe`), asserting
-20/25/25/25/30/60/40/30/8 respectively; `GSP_MAX_TURNS_PR_FIX=99` is
+20/25/25/25/25/30/60/40/30/8 respectively; `GSP_MAX_TURNS_PR_FIX=99` is
 asserted to override pr-fix's value.
 
 **FR-008.** `goose_run` passes `--max-tool-repetitions 3` on every
