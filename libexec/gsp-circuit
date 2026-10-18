@@ -108,19 +108,57 @@ _RELATIVE = re.compile(
 )
 
 
-def _zone(name: str | None):
-    """-> tzinfo for a stated "(Area/City)", or None when unusable.
+def _zone(name: str):
+    """-> tzinfo for a stated "(Area/City)", or None when this host
+    cannot resolve it.
 
-    An unknown zone is not worth an exception: the sentence still
-    states a clock time, so fall back to the old UTC reading rather
-    than throw away the only deadline the upstream gave us.
+    Reading a zone we cannot resolve as UTC is precisely the bug this
+    parser was fixed for: "10:10pm (Europe/Warsaw)" became 22:10Z, two
+    hours past a deadline nobody stated. A host without tzdata would
+    recreate it silently. So an unresolvable zone means the reset is
+    unparsed, and FR-002's cooldown ladder answers instead - the
+    honest guess, not an invented deadline.
     """
-    if not name or ZoneInfo is None:
+    if ZoneInfo is None:
         return None
     try:
         return ZoneInfo(name)
     except (KeyError, ValueError, OSError):
         return None
+
+
+def _clock_instants(hour: int, minute: int, zone, here: datetime) -> list:
+    """-> sorted UTC instants at which `zone`'s clock reads hour:minute,
+    on `here`'s local date and the two after it.
+
+    A wall-clock time is not a function: at the autumn fold it happens
+    twice, in the spring gap never. Both folds are resolved and only
+    the instants whose local clock really reads hour:minute are kept,
+    so an overlapped reset keeps its second occurrence instead of
+    being rolled a day forward, and one that never happens is not
+    invented. Three days is enough: tomorrow's occurrence is always
+    ahead of now unless it falls in a gap.
+    """
+    found: list[datetime] = []
+    for day in range(3):
+        local = (here + timedelta(days=day)).date()
+        try:
+            naive = datetime(
+                local.year, local.month, local.day, hour, minute
+            )
+        except ValueError:
+            continue
+        for fold in (0, 1):
+            cand = naive.replace(tzinfo=zone, fold=fold)
+            instant = cand.astimezone(UTC)
+            back = instant.astimezone(zone)
+            if (back.date(), back.hour, back.minute) != (
+                local, hour, minute
+            ):
+                continue  # a clock time this zone never shows that day
+            if instant not in found:
+                found.append(instant)
+    return sorted(found)
 
 
 def _future(candidate: datetime, now: datetime) -> datetime | None:
@@ -173,16 +211,18 @@ def parse_reset(text: str, now_epoch: float) -> str | None:
         hour, minute, half = int(m.group(1)), int(m.group(2) or 0), m.group(3)
         hour = hour % 12 + (12 if half.lower() == "pm" else 0)
         # The clock belongs to whatever zone the upstream stated; with
-        # none stated it is read as UTC, as it always was. Only the
-        # returned string is UTC either way.
-        zone = _zone(m.group(4))
-        here = now.astimezone(zone) if zone is not None else now
-        cand = here.replace(
-            hour=hour, minute=minute, second=0, microsecond=0
-        )
-        if cand <= here:
-            cand += timedelta(days=1)
-        return cand.astimezone(UTC).isoformat()
+        # none stated it is read as UTC, as it always was. A stated
+        # zone this host cannot resolve leaves the sentence unparsed
+        # and falls through to the cooldown ladder. Only the returned
+        # string is UTC in every case.
+        stated = m.group(4)
+        zone = UTC if stated is None else _zone(stated)
+        if zone is not None:
+            for instant in _clock_instants(hour, minute, zone,
+                                           now.astimezone(zone)):
+                hit = _future(instant, now)
+                if hit:
+                    return hit.isoformat()
 
     m = _RELATIVE.search(text)
     if m:

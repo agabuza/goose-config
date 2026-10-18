@@ -121,10 +121,65 @@ src=$(python3 "$CIRC" --file "$c/providers.json" --now "$SUMMER" \
 got=$(reset_at "$SUMMER" "resets 10:10pm")
 [[ $got == 2026-07-15T22:10:00+00:00 ]] \
   || fail "no-suffix reset changed to $got"; ok
-# an unknown zone is not an exception, it is the old reading
-got=$(reset_at "$SUMMER" "quota spent, resets 10:10pm (Mars/Olympus)")
+# A zone we cannot resolve is not an exception, and it is not UTC
+# either: reading it as UTC is the two-hour bug above, dressed up. The
+# sentence is unparsed, so FR-002's ladder answers (F1, round 1).
+reset_src() {  # reset_src <epoch> <text> -> the recorded `source`
+  python3 "$CIRC" --file "$c/providers.json" --now "$1" record \
+    --provider p --model m --text "$2" | cut -f3
+}
+got=$(reset_src "$SUMMER" "quota spent, resets 10:10pm (Mars/Olympus)")
+[[ $got == cooldown ]] || fail "unknown zone sourced as $got"; ok
+# The same for a host whose Python has no zoneinfo at all, and for one
+# whose zoneinfo cannot find the tzdata: a shim shadows the stdlib
+# module so neither case needs this host to be stripped down.
+shim="$H/tz-nomod"; mkdir -p "$shim"
+cat > "$shim/zoneinfo.py" <<'EOF'
+raise ImportError("no zoneinfo on this build")
+EOF
+got=$(PYTHONPATH="$shim" reset_src "$SUMMER" \
+        "resets 10:10pm (Europe/Warsaw)")
+[[ $got == cooldown ]] || fail "zoneinfo-less host sourced as $got"; ok
+shim="$H/tz-nodata"; mkdir -p "$shim"
+cat > "$shim/zoneinfo.py" <<'EOF'
+class ZoneInfoNotFoundError(KeyError):
+    pass
+
+
+class ZoneInfo:
+    def __init__(self, key):
+        raise ZoneInfoNotFoundError(key)
+EOF
+got=$(PYTHONPATH="$shim" reset_src "$SUMMER" \
+        "resets 10:10pm (Europe/Warsaw)")
+[[ $got == cooldown ]] || fail "tzdata-less host sourced as $got"; ok
+# ... while a bare clock with no zone stated still reads as UTC there,
+# because that reading invents nothing.
+got=$(PYTHONPATH="$shim" reset_at "$SUMMER" "resets 10:10pm")
 [[ $got == 2026-07-15T22:10:00+00:00 ]] \
-  || fail "unknown zone did not fall back: $got"; ok
+  || fail "tzdata-less no-suffix reset changed to $got"; ok
+
+# A clock time inside the autumn fold happens twice. Warsaw turns
+# 03:00 CEST back to 02:00 CET on 2026-10-25, so "2:30am" is both
+# 00:30Z and 01:30Z. Taking only the first and then rolling to
+# tomorrow parks the rung ~23h past its own deadline (F2, round 1).
+FOLD_PRE=1792882800   # 2026-10-24T23:00:00Z - both occurrences ahead
+FOLD_MID=1792889100   # 2026-10-25T00:45:00Z - fold 0 gone, fold 1 not
+FOLD_POST=1792892700  # 2026-10-25T01:45:00Z - both gone
+got=$(reset_at "$FOLD_PRE" "resets 2:30am (Europe/Warsaw)")
+[[ $got == 2026-10-25T00:30:00+00:00 ]] \
+  || fail "first fold not taken: $got"; ok
+got=$(reset_at "$FOLD_MID" "resets 2:30am (Europe/Warsaw)")
+[[ $got == 2026-10-25T01:30:00+00:00 ]] \
+  || fail "second fold skipped: $got"; ok
+got=$(reset_at "$FOLD_POST" "resets 2:30am (Europe/Warsaw)")
+[[ $got == 2026-10-26T01:30:00+00:00 ]] \
+  || fail "rolled wrong once both folds passed: $got"; ok
+# The spring gap is the mirror case: 02:30 never happens in Warsaw on
+# 2026-03-29, so the next time that clock reads 2:30am is the 30th.
+got=$(reset_at 1774742400 "resets 2:30am (Europe/Warsaw)")
+[[ $got == 2026-03-30T00:30:00+00:00 ]] \
+  || fail "skipped clock time not rolled: $got"; ok
 
 # --- FR-002: 15m, 1h, 4h, then 4h forever, on one fixed clock --------
 c="$H/c-fr002"; mkdir -p "$c"
