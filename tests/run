@@ -34,6 +34,13 @@ source "$here/calibration"
 # and the fresh review base are never hidden behind an unrelated failure.
 source "$here/continuity"
 
+# The review lock's wait budget. No specification governs it, so it has
+# no suite of its own to sit in; it is sourced here because it reuses
+# tests/continuity's fixture repository, shims and `gspq` helper, and
+# because an operator-facing timeout must not sit behind an unrelated
+# red case either.
+source "$here/review-lock"
+
 # ENS-GSP-INSTALL-001 install-drift cases, same placement and the same
 # reason: ahead of the corpus cases, so a red case above cannot hide the
 # manifest, the provenance stamp, --check's second drift surface, or the
