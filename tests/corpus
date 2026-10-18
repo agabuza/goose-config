@@ -53,7 +53,8 @@ ct=$(MAIN="$repo" bash -c \
   || fail "FR-002: constitution_text() does not return constitution.md"; ok
 
 # FR-003: no specification keeps a history table, and each document has
-# exactly as many change files as it had history rows.
+# at least as many change files as it had history rows (later spec PRs
+# add more).
 for f in "$repo"/specs/features/*/*.md "$repo"/specs/platform/*.md; do
   ! grep -qE '^#{2,3} [0-9.]+ Version history' "$f" \
     || fail "FR-003: ${f#$repo/} still has a Version history section"
@@ -63,7 +64,8 @@ for f in "$repo"/specs/features/*/*.md "$repo"/specs/platform/*.md; do
 done
 while read -r id n; do
   got=$(ls "$repo"/specs/changes/*-"$id"-v*.md 2>/dev/null | wc -l)
-  [[ $got -eq $n ]] || fail "FR-003: $id has $got change files, want $n"
+  [[ $got -ge $n ]] \
+    || fail "FR-003: $id has $got change files, want at least $n"
   ok
 done <<'ROWS'
 ens-gsp-hard-001 1
