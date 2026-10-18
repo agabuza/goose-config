@@ -64,7 +64,7 @@ in `decisions/OD-GSP-OWNER-001-001.md`:
 `decisions/ENS-GSP-OWNER-001-ADOPT.md` is the adoption gate itself.
 Neither silence, nor a label appearing, nor digest output is acceptance.
 
-### 0.5 Version history
+### 0.5 History
 
 Kept as one file per version under `specs/changes/`
 (ENS-GSP-CORPUS-001 FR-003). The v1.0.0 row ships with this document.
