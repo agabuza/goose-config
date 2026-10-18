@@ -53,7 +53,8 @@ ct=$(MAIN="$repo" bash -c \
   || fail "FR-002: constitution_text() does not return constitution.md"; ok
 
 # FR-003: no specification keeps a history table, and each document has
-# exactly as many change files as it had history rows.
+# at least as many change files as it had history rows (later spec PRs
+# add more).
 for f in "$repo"/specs/features/*/*.md "$repo"/specs/platform/*.md; do
   ! grep -qE '^#{2,3} [0-9.]+ Version history' "$f" \
     || fail "FR-003: ${f#$repo/} still has a Version history section"
@@ -63,7 +64,8 @@ for f in "$repo"/specs/features/*/*.md "$repo"/specs/platform/*.md; do
 done
 while read -r id n; do
   got=$(ls "$repo"/specs/changes/*-"$id"-v*.md 2>/dev/null | wc -l)
-  [[ $got -eq $n ]] || fail "FR-003: $id has $got change files, want $n"
+  [[ $got -ge $n ]] \
+    || fail "FR-003: $id has $got change files, want at least $n"
   ok
 done <<'ROWS'
 ens-gsp-hard-001 1
@@ -102,7 +104,8 @@ for r in "$repo"/specs/features/*/decisions/*.md \
     || fail "FR-004: $id resolves to a register row, not its record"
   ok
 done
-[[ $nrec -eq 15 ]] || fail "FR-004: $nrec records, want 15"; ok
+# the 15 records the migration created must exist; later specs add more
+[[ $nrec -ge 15 ]] || fail "FR-004: $nrec records, want at least 15"; ok
 
 # FR-005: a Status line names no acceptance date narrative.
 for f in "$repo"/specs/features/*/*.md; do
@@ -137,7 +140,8 @@ done
 
 # FR-008: the index check is clean on the real corpus.
 out=$(CX check) || fail "FR-008: index check failed: $out"
-grep -qE '^ok: .* 15 records, 0 register rows, 0 warning\(s\)' <<<"$out" \
+grep -qE "^ok: .* $nrec records, 0 register rows, 0 warning\\(s\\)" \
+  <<<"$out" \
   || fail "FR-008: index check says: $out"; ok
 [[ ! -e $repo/specs/index.json ]] \
   || fail "FR-008: specs/index.json is committed"; ok
@@ -161,3 +165,47 @@ ok
 hits=$(git -C "$repo" grep -nE 'specs/GSP_[A-Z_]+_SPECIFICATION\.md' \
   -- ':!specs/changes/' ':!tests/corpus' || true)
 [[ -z $hits ]] || fail "FR-009: flat spec paths remain: $hits"; ok
+
+# build-pr and the spec-PR readers after the corpus move: a spec PR also
+# carries change files, records and state, and a spec merged before the
+# move names a path that no longer exists. Functions come from bin/gsp.
+BP="$CP/buildpr"; mkdir -p "$BP"
+sed -n '/^governing_specs() {/,/^}/p;/^spec_id_of() {/,/^}/p' \
+  "$repo/bin/gsp" > "$BP/fns.sh"
+sed -n '/^find_spec_in_ref() {/,/^}/p' "$repo/bin/gsp" >> "$BP/fns.sh"
+gs() { bash -c 'source "$1"; governing_specs' _ "$BP/fns.sh"; }
+got=$(printf '%s\n' specs/README.md \
+  specs/changes/2026-10-07-ens-gsp-corpus-001-v1.0.0.md \
+  specs/platform/GSP_CORPUS_LAYOUT_SPECIFICATION.md \
+  specs/platform/decisions/OD-GSP-CORPUS-001-001.md \
+  specs/state/queue.md specs/constitution.md | gs)
+[[ $got == specs/platform/GSP_CORPUS_LAYOUT_SPECIFICATION.md ]] \
+  || fail "governing_specs on a layout spec PR gave '$got'"; ok
+got=$(printf '%s\n' specs/GSP_STRUCTURED_VERDICTS_SPECIFICATION.md \
+  specs/README.md | gs)
+[[ $got == specs/GSP_STRUCTURED_VERDICTS_SPECIFICATION.md ]] \
+  || fail "governing_specs on a flat spec PR gave '$got'"; ok
+
+# a moved specification is followed by its id
+F="$BP/repo"; mkdir -p "$F/specs"
+git -C "$F" init -q
+printf '# Foo\n\n**Specification ID:** ENS-FOO-001  \n' \
+  > "$F/specs/FOO_SPECIFICATION.md"
+git -C "$F" add -A
+git -C "$F" -c user.name=t -c user.email=t@t commit -qm old
+old=$(git -C "$F" rev-parse HEAD)
+mkdir -p "$F/specs/features/foo"
+git -C "$F" mv specs/FOO_SPECIFICATION.md specs/features/foo/
+mkdir -p "$F/specs/changes" "$F/specs/features/foo/decisions"
+printf '| 1.0.0 | 2026-10-08 | x |\n' \
+  > "$F/specs/changes/2026-10-08-ens-foo-001-v1.0.0.md"
+printf 'id: OD-ENS-FOO-001-001\n' \
+  > "$F/specs/features/foo/decisions/OD-ENS-FOO-001-001.md"
+git -C "$F" add -A
+git -C "$F" -c user.name=t -c user.email=t@t commit -qm moved
+got=$(MAIN="$F" ORIGPWD="$F" bash -c '
+  die() { echo "die: $*" >&2; exit 1; }; source "$1"
+  id=$(git -C "$MAIN" show "$2:specs/FOO_SPECIFICATION.md" | spec_id_of)
+  find_spec_in_ref "$id" HEAD' _ "$BP/fns.sh" "$old")
+[[ $got == specs/features/foo/FOO_SPECIFICATION.md ]] \
+  || fail "a moved spec resolved to '$got'"; ok

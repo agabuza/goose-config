@@ -7,6 +7,12 @@
 #   - bin/gsp exposes every command the README table names
 # No network, no model, no dependency on the live corpus. Run from anywhere.
 set -euo pipefail
+# The gate runs inside operator and reviewer shells that export GSP_*
+# (provider pins, caps, GSP_CACHE). Inherited, they change what bin/gsp
+# does under test - and GSP_CACHE would point it at the live cache - so
+# the same commit passed or failed depending on who ran it. Every case
+# sets the GSP_* it needs explicitly.
+while read -r v; do unset "$v"; done < <(compgen -e | grep '^GSP_' || true)
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); repo=$(dirname "$here")
 IX="$repo/libexec/gsp-spec-index"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/gsp-index-test.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
