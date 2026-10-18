@@ -2957,7 +2957,7 @@ review)
   # One reviewer per PR at a time. Two runs sharing a checkout would yank the
   # tree out from under each other mid-read.
   exec 9>"$CACHE/review-pr$pr.lock"
-  review_lock_wait=${GSP_REVIEW_LOCK_WAIT:-300}
+  review_lock_wait=${GSP_REVIEW_LOCK_WAIT:-1800}
   [[ $review_lock_wait =~ ^[0-9]+$ ]] \
     || die "GSP_REVIEW_LOCK_WAIT must be a non-negative number of seconds"
   review_lock_started=$SECONDS
