@@ -33,6 +33,11 @@ import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 
+try:  # stdlib since 3.9; absent only on a stripped-down build
+    from zoneinfo import ZoneInfo
+except ImportError:  # pragma: no cover
+    ZoneInfo = None
+
 # 15 minutes, then an hour, then four hours, then four hours forever.
 # FR-002: the cap matters more than the curve - a rung that is merely
 # slow to recover must not be parked for a day by arithmetic.
@@ -90,12 +95,32 @@ _MMDD = re.compile(
     r"(?<!\d)(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2})\s*(?:UTC|GMT|Z)",
     re.I,
 )
+# Group 4 is an optional stated zone. Claude says "resets 10:10pm
+# (Europe/Warsaw)", and reading that clock as UTC parks the rung two
+# hours past its own deadline every summer (retro 2026-10-18).
 _CLOCK = re.compile(
-    r"reset[s]?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)", re.I
+    r"reset[s]?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)"
+    r"(?:\s*\(\s*([A-Za-z][A-Za-z_+-]*(?:/[A-Za-z0-9_+-]+)+)\s*\))?",
+    re.I,
 )
 _RELATIVE = re.compile(
     r"reset[s]?\s+in\s+(\d+)\s*(minute|hour|day)s?", re.I
 )
+
+
+def _zone(name: str | None):
+    """-> tzinfo for a stated "(Area/City)", or None when unusable.
+
+    An unknown zone is not worth an exception: the sentence still
+    states a clock time, so fall back to the old UTC reading rather
+    than throw away the only deadline the upstream gave us.
+    """
+    if not name or ZoneInfo is None:
+        return None
+    try:
+        return ZoneInfo(name)
+    except (KeyError, ValueError, OSError):
+        return None
 
 
 def _future(candidate: datetime, now: datetime) -> datetime | None:
@@ -147,10 +172,17 @@ def parse_reset(text: str, now_epoch: float) -> str | None:
     if m:
         hour, minute, half = int(m.group(1)), int(m.group(2) or 0), m.group(3)
         hour = hour % 12 + (12 if half.lower() == "pm" else 0)
-        cand = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if cand <= now:
+        # The clock belongs to whatever zone the upstream stated; with
+        # none stated it is read as UTC, as it always was. Only the
+        # returned string is UTC either way.
+        zone = _zone(m.group(4))
+        here = now.astimezone(zone) if zone is not None else now
+        cand = here.replace(
+            hour=hour, minute=minute, second=0, microsecond=0
+        )
+        if cand <= here:
             cand += timedelta(days=1)
-        return cand.isoformat()
+        return cand.astimezone(UTC).isoformat()
 
     m = _RELATIVE.search(text)
     if m:
