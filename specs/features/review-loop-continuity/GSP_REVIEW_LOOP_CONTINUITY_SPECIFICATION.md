@@ -1,17 +1,17 @@
 # GSP Review-Loop Continuity — Per-PR Case File and a Fresh Review Base
 
 **Specification ID:** ENS-GSP-CONT-001
-**Status:** `Proposed` — binds drafting nothing. OD-GSP-CONT-001-001 and
-OD-GSP-CONT-001-002 are accepted, so no open decision blocks merging the
-implementing PR.
-**Version:** 1.0.1
+**Status:** `Proposed` — binds drafting nothing; owner-directed.
+OD-GSP-CONT-001-001, OD-GSP-CONT-001-002 and OD-GSP-CONT-001-003 are
+accepted, so no open decision blocks merging the implementing PR.
+**Version:** 1.0.2
 
-## 0. Decisions (accepted 2026-10-05)
+## 0. Decisions
 
-Two policy choices this unit depends on are the owner's call, not the spec
-author's. Each carried an interim default so drafting and building were
-not blocked; the owner accepted both defaults on 2026-10-05, and each is
-registered as a decision record.
+Three policy choices this unit depends on are the owner's call, not the
+spec author's. The first two carried an interim default so drafting and
+building were not blocked; the third fixes the round cap itself. All
+three are accepted, and each is registered as a decision record.
 
 ### 0.1 Does a new-scope finding count toward the round cap?
 
@@ -20,6 +20,10 @@ Recorded in `decisions/OD-GSP-CONT-001-001.md`.
 ### 0.2 Can a reviewer-agent alone close a disputed BLOCKER/MAJOR as `wontfix`?
 
 Recorded in `decisions/OD-GSP-CONT-001-002.md`.
+
+### 0.3 What is the default round cap, and when may it be raised?
+
+Recorded in `decisions/OD-GSP-CONT-001-003.md`.
 
 ## 1. Purpose
 
@@ -76,6 +80,24 @@ says so instead of running again.
   (`$CACHE/specloop-pr$pr.state`) and supports an explicit unlimited budget
   (`GSP_SPECLOOP_MAX=0`) — proof a persistent, authoritative per-PR counter
   is an accepted pattern here, just not one the PR-review loop uses yet.
+- **The cap that shipped is higher than the workflow's own budget, and
+  the rounds above it are the expensive ones.** `bin/gsp:1823`
+  (`cap=${GSP_CASE_ROUND_CAP:-5}`) and `libexec/gsp-case:70`
+  (`DEFAULT_ROUND_CAP = 5`) both default to 5, while ENS-WORKFLOW-001
+  §2.3 budgets three rounds per PR and `bin/gsp:1484`'s own comment
+  already says so ("three rounds per PR ... instead of running a fourth
+  round"). Operator wrappers then raise the environment cap further, to
+  6-11 (`cap = reviews + 5`) — reported by the 2026-10-18 retro (C31);
+  those wrappers live outside this repository and cannot be verified
+  from it. What *is* verifiable here, measured live on this host
+  2026-10-19 against `$GSP_CACHE/pr*-round*.md` mtimes from 2026-10-04
+  00:00 +02:00 onward: 222 round files, **58 of them round 4 or later**
+  (28 at round 4, 15 at 5, 8 at 6, 5 at 7, 2 at 8). The retro cites 65
+  of 245 for the same window; the live count is the lower figure and is
+  the one this document relies on. The retro further attributes ~45M
+  tokens to round-4-and-later reviews, each preceded by a ~3.5-4.3M fix
+  cycle — a per-round cost this corpus has no local source for, carried
+  here as the retro's figure, not as a verified one.
 - **The review clone only inherits the base ref once, at creation.**
   bin/gsp:2418-2432: `git clone --no-hardlinks "$MAIN" "$REVIEW"` runs only
   `if [[ ! -d $REVIEW/.git ]]`; every subsequent round's only fetch into
@@ -267,7 +289,7 @@ afterward.
 |---|---|
 | **FR-008** | Round >= 2: reviewer gets open IDs + diff, not full history. |
 | **FR-009** | The fixer invocation finally receives `--params case_file=`. |
-| **FR-010** | One authoritative, persistent round cap (default 5). |
+| **FR-010** | One authoritative, persistent round cap (default 3). |
 | **FR-011** | Hitting the cap escalates locally; it does not keep looping. |
 | **FR-012** | New-scope findings count toward the cap (OD-GSP-CONT-001-001). |
 
@@ -300,20 +322,30 @@ not — matching the reviewer call's existing convention exactly.
 **FR-010.** One function (`case_round_cap` or equivalent, under
 `libexec/gsp-case` or `bin/gsp`) is the single place that counts a PR's
 total rounds (via `next_round()`'s existing counting, bin/gsp:1300-1339) and
-compares it against a cap, default 5, overridable by `GSP_CASE_ROUND_CAP`
-(a non-negative integer; `0` means unlimited, matching `GSP_SPECLOOP_MAX`'s
-existing convention at bin/gsp:3758). Every call site that currently
-re-implements its own local `max=${n:-3}` loop-exhaustion check (`build`,
-`loop`, and any other case block driving multiple rounds) calls this one
-function instead of comparing its own local iteration counter; a direct,
-manual `gsp review <pr>` invocation — not run through any looping command —
-is checked too, so the cap holds regardless of how rounds are driven. This
-does not change ENS-WORKFLOW-001 §2.3's round-3 `DECIDE` tag or
-ENS-GSP-HARD-001's turn/wall-clock budgets (§5): those are unchanged,
-softer signals this unit's cap sits on top of.
-*Acceptance:* a fixture case file at round 4 (cap 5, GSP_CASE_ROUND_CAP
-unset) asserts the next `gsp review` call proceeds; at round 5 it refuses
-before invoking `goose_run` at all (FR-011) and exits non-zero. A second
+compares it against a cap whose default is **3**, matching
+ENS-WORKFLOW-001 §2.3's three rounds per PR — "no fourth round" —
+exactly. A cap above the default is reachable only through FR-015's
+reasoned override; `GSP_CASE_ROUND_CAP` stays a non-negative integer and
+`0` still means unlimited (matching `GSP_SPECLOOP_MAX`'s existing
+convention at bin/gsp:3758), but the number alone is no longer enough to
+raise it. Every call site that currently re-implements its own local
+`max=${n:-3}` loop-exhaustion check (`build`, `loop`, and any other case
+block driving multiple rounds) calls this one function instead of
+comparing its own local iteration counter; a direct, manual
+`gsp review <pr>` invocation — not run through any looping command — is
+checked too, so the cap holds regardless of how rounds are driven.
+This still changes neither ENS-WORKFLOW-001 §2.3's round-3 `DECIDE` tag
+nor ENS-GSP-HARD-001's turn/wall-clock budgets (§5): both are unchanged.
+What changes is that the cap no longer sits *above* §2.3. At 3 it
+coincides with it, so a loop that would have started a fourth round now
+stops where §2.3 already said it should, and the round-3 `DECIDE` packet
+`is_decide` already builds (bin/gsp:1484-1496, 1553) is the signal that
+gets read instead of a fourth review.
+*Acceptance:* a fixture case file at round 2 (cap 3, GSP_CASE_ROUND_CAP
+unset) asserts the next `gsp review` call proceeds; at round 3 it refuses
+before invoking `goose_run` at all (FR-011) and exits non-zero. The
+round-4 fixture, which proceeded under the old default of 5, now reads
+cap 3 and refuses. A second
 test drives two separate `gsp loop` invocations against the same fixture
 PR, each with its own local default `max`, and asserts the SECOND
 invocation still refuses once the cumulative round count (read from the
@@ -381,6 +413,67 @@ without being asked.
 the message names the exact rebase command. A second fixture at 15 commits
 behind (same cap) asserts the round proceeds normally.
 
+### 4.4 A cap above the default carries a reason (v1.0.2)
+
+| ID | Requirement |
+|---|---|
+| **FR-015** | Raising the cap needs a stated reason, and is logged. |
+
+**FR-015.** Raising FR-010's cap above its default MUST carry a reason
+in the same invocation that raises it: `GSP_CASE_ROUND_CAP=<n>` together
+with a non-empty `GSP_CASE_ROUND_CAP_REASON="<text>"`, or the equivalent
+CLI pair (`--round-cap <n> --round-cap-reason "<text>"`) on a command
+that drives rounds. The two forms carry identical weight; where both are
+given the flag wins, exactly as a flag already wins over the environment
+in `libexec/gsp-case`'s own cap resolution (`args.cap if args.cap is not
+None else os.environ.get(...)`, libexec/gsp-case:604-614).
+
+A raise given without a reason MUST be refused: the command exits
+non-zero *before* any `goose_run` call, with a message naming
+ENS-WORKFLOW-001 §2.3 and the three-round budget it sets, and stating
+that a higher cap needs a stated reason. A missing reason is a
+configuration error, handled exactly as a non-numeric cap already is
+(bin/gsp:1827) — never a silent fall back to the default, which would
+discard the operator's intent without saying so, and never a silent
+"cap reached", which would be indistinguishable from a loop that had
+honestly run out of budget.
+
+`0` (unlimited) is the largest possible raise and is not exempt: it MUST
+carry a reason too. A value at or below the default needs none —
+lowering a ceiling needs no justification.
+
+Every accepted raise MUST write exactly one `incidents.log` row, through
+the existing `incident()` helper (bin/gsp:115-119), once per invocation
+and not once per round: `incident round-cap "<role> pr#<pr>" override
+"cap=<n> reason=<text>"`. Kind `round-cap`, subject carrying the role
+and the PR, result `override`, detail carrying the cap and the reason —
+the same tab-separated shape every other incident uses, and the same way
+ENS-GSP-CALIB-001 FR-009 already added a kind of its own (`review`) to
+the five `bin/gsp:114` names. A PR whose cap is raised again and again
+then shows up as a group in `gsp incidents summary` instead of as lost
+scrollback. The reason is recorded as given, subject only to
+`incident()`'s existing 400-column cut, never reworded or summarised.
+
+A post-READY AMENDMENT round (ENS-GSP-AMEND-001) on a PR that already
+spent three rounds is the case this override exists for, not an
+exception to it: AMEND-001 §0.4 keeps an amendment round consuming one
+of §2.3's sequence numbers like any other round, so at cap 3 it needs a
+reasoned raise. Giving amendment rounds a budget of their own remains
+what AMEND-001 §0.4 already calls it — a process change against
+ENS-WORKFLOW-001, not this unit's (§5).
+*Acceptance:* `GSP_CASE_ROUND_CAP=6` with no reason, against FR-010's
+round-4 fixture, asserts a non-zero exit before any `goose_run` call and
+a message containing `§2.3`. The same cap with
+`GSP_CASE_ROUND_CAP_REASON="owner: release blocker"` asserts the round
+proceeds and `incidents.log` gains exactly one row whose kind is
+`round-cap`, whose result is `override`, and whose detail contains both
+`cap=6` and the reason text; a second round inside that same invocation
+asserts no second row. `GSP_CASE_ROUND_CAP=0` with no reason asserts
+the same refusal as `6`. `GSP_CASE_ROUND_CAP=2` with no reason asserts
+the round is governed by 2 and no row is written. The flag pair asserts
+identically to the environment pair, and the two together assert the
+flag's value is the one logged.
+
 ## 5. Non-goals
 
 No named Goose sessions and no `--resume` — every round stays
@@ -396,8 +489,14 @@ behaviour — it keeps working exactly as today; a future unit may point it
 at the case file instead, this one does not require it. No change to
 ENS-WORKFLOW-001 §2.3's round-3 `DECIDE` tag, to `stop_if_repeats`'s
 existing "nothing new" aggregate check, or to any ENS-GSP-HARD-001 budget
-(turn/wall-clock/circuit breaker) — FR-010's cap is an additional ceiling,
-not a replacement for any of them. No change to `specloop` or the
+(turn/wall-clock/circuit breaker) — FR-010's cap, now 3, coincides with
+§2.3's budget instead of sitting above it, and still replaces none of
+them. No automatic raise of that cap, and no raise at all without a
+stated reason (FR-015) — nothing in this unit decides on its own that a
+PR deserves a fourth round. No separate round budget for post-READY
+AMENDMENT rounds: FR-015's reasoned override is the only route past cap
+3 for one, and a budget of their own stays a process change against
+ENS-WORKFLOW-001 (ENS-GSP-AMEND-001 §0.4). No change to `specloop` or the
 spec-authoring loop it drives — this unit is scoped to the PR-
 implementation review/fix loop only. No change to `ladder_for`, model
 routing, `config.yaml`, `custom_providers/dashscope.json`,
@@ -479,8 +578,14 @@ This specification is satisfied when:
    the same PR (FR-010's second acceptance test) — the cap is per-PR state,
    never per-invocation.
 10. The owner has reviewed and accepted, changed, or rejected
-    OD-GSP-CONT-001-001 and OD-GSP-CONT-001-002 before the implementing PR
-    is merged (§0); the PR MAY be opened and iterated on beforehand. This
-    specification PR itself is never self-merged.
+    OD-GSP-CONT-001-001, OD-GSP-CONT-001-002 and OD-GSP-CONT-001-003
+    before the implementing PR is merged (§0); the PR MAY be opened and
+    iterated on beforehand. This specification PR itself is never
+    self-merged.
+11. A cap raised without a reason is refused before any `goose_run`
+    call, with a message naming ENS-WORKFLOW-001 §2.3, and every
+    accepted raise leaves exactly one `round-cap`/`override` row in
+    `$CACHE/incidents.log` carrying the role, the PR, the cap and the
+    reason as given (FR-015).
 
-**History:** see specs/changes/, newest v1.0.1
+**History:** see specs/changes/, newest v1.0.2
