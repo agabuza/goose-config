@@ -1716,15 +1716,27 @@ stale_review_guard() {
 # A findings file is a DECIDE packet only when its VERDICT says so. Matching
 # the word anywhere misfired on findings that quote a register state such as
 # "DECIDED" (ensans #139 round 1 stopped with its budget unspent).
+#
+# ENS-WORKFLOW-001 §4.3 live defect (owner-directed retro fix 2026-10-18,
+# C1): §2.3 puts " - DECIDE" on a verdict only when a BLOCKER or MAJOR
+# SURVIVES, so a READY verdict can never be a decision packet - there is
+# nothing for the owner to decide. Both recipes appended it from round 3
+# unconditionally, and 45 of 122 posted READY verdicts therefore read
+# "READY - DECIDE"; every one of them halted its loop with "ROUND BUDGET
+# SPENT ... owner decision needed", skipped the ready-ack and wrote a stub
+# decision record. So the reader now requires the `ISSUES: <n>` form on
+# both branches: an already-posted "READY - DECIDE" is a READY, which is
+# what verdict_is_ready reads it as.
 is_decide() {   # is_decide <findings-file>
   # ENS-GSP-VERD-001 FR-014: the JSON sidecar, when present, replaces
   # both regex branches below outright.
   local jf="${1%.md}.json" v
   if v=$(json_verdict_field "$jf" verdict 2>/dev/null); then
-    [[ $v == "READY - DECIDE" || $v == "NOT READY - DECIDE" ]]; return
+    [[ $v == "NOT READY - DECIDE" ]]; return
   fi
-  awk '/^## Verdict/{v=1;next} v&&NF{print;exit}' "$1" | grep -q -- ' - DECIDE' && return 0
-  grep -qE '^`?(ISSUES: [0-9]+|READY)[^`]* - DECIDE`?[[:space:]]*$' "$1"
+  awk '/^## Verdict/{v=1;next} v&&NF{print;exit}' "$1" \
+    | grep -qE '^`?ISSUES: [0-9]+[^`]* - DECIDE`?[[:space:]]*$' && return 0
+  grep -qE '^`?ISSUES: [0-9]+[^`]* - DECIDE`?[[:space:]]*$' "$1"
 }
 
 # ENS-GSP-CALIB-001 FR-010. A round that ran into its turn cap was
@@ -1785,10 +1797,17 @@ insert_amendment_note() {   # <findings-file> <line>
 # This is THE verdict reader: every call site named in
 # ENS-GSP-VERD-001 §2 goes through it or through its _or_decide
 # sibling, and the raw READY grep lives here and nowhere else.
+# ENS-WORKFLOW-001 §4.3 live defect (retro 2026-10-18, C1): the sidecar
+# branch accepts "READY - DECIDE" as a READY, exactly as the markdown
+# branch's `^[[:space:]]*`?READY` already did. A round that posted that
+# verdict before the recipes were fixed has no surviving BLOCKER/MAJOR, so
+# it is ready; with is_decide no longer claiming it either, a JSON-backed
+# round would otherwise be neither ready nor a packet and the loop would
+# burn its remaining budget on a tree that had already passed.
 verdict_is_ready() {   # verdict_is_ready <findings-file>
   local v jf="${1%.md}.json"
   if v=$(json_verdict_field "$jf" verdict 2>/dev/null); then
-    [[ $v == READY ]]; return
+    [[ $v == READY || $v == "READY - DECIDE" ]]; return
   fi
   v=$(awk '/^[[:space:]]*## Verdict/{f=1; next}
            f && /[^[:space:]]/{print; exit}' "$1")
@@ -2040,7 +2059,8 @@ sys.stdout.write(str(d.get(sys.argv[2], "")))
 # (bin/gsp §2): its READY check runs BEFORE is_decide, so its JSON
 # branch must accept READY or READY - DECIDE as "stop here" - is_decide
 # still gets the final say on a DECIDE verdict's packet/exit-3 path
-# below it. The markdown fallback defers to verdict_is_ready: a
+# below it, which since the 2026-10-18 §4.3 fix is the NOT READY form
+# alone. The markdown fallback defers to verdict_is_ready: a
 # `READY - DECIDE` verdict VALUE already satisfies that scoped check,
 # so there is no second raw grep to keep in step with it.
 verdict_is_ready_or_decide() {

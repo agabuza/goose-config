@@ -6,7 +6,7 @@ MAY begin once this specification reaches Ready, per the owner's standing
 2026-10-01 instruction not to wait on merge for the high-impact backlog.
 OD-GSP-VERD-001-001 was accepted on 2026-10-19 and no longer holds merge of
 that PR; merge itself remains the owner's under constitution H-05.
-**Version:** 1.0.4
+**Version:** 1.0.5
 
 ## 0. Open questions
 
@@ -219,10 +219,13 @@ with `recipes/spec-author.yaml`'s existing, separate convention (§2); none of
 these four recipes derives or emits it (§5). `blocking_count` is required,
 equals the number of BLOCKER/MAJOR findings, and `render` derives `ISSUES:
 <n>` from it for human output, preserving the existing count without making it
-an enum. `READY - DECIDE` is the round-budget form without surviving
-BLOCKER/MAJOR findings; `NOT READY - DECIDE` is the round-budget form with
-one or more surviving BLOCKER/MAJOR findings. FR-012 excludes both DECIDE
-forms from the mismatch incident because either can carry an owner decision.
+an enum. `NOT READY - DECIDE` is the round-budget form, and the only
+DECIDE form a recipe emits: ENS-WORKFLOW-001 §2.3 appends ` - DECIDE`
+only when a BLOCKER or MAJOR survives, so a READY verdict never carries
+it and no recipe under this unit emits `READY - DECIDE` (FR-005). That
+string stays in the enum for one reason only — a round written before the
+2026-10-18 §4.3 fix can carry it, and FR-014 reads it back as READY.
+FR-012 exempts `NOT READY - DECIDE` alone.
 *Acceptance:* a unit test loads the canonical schema and each of the four
 recipes' embedded `response.json_schema` block (parsed out of the YAML) and
 asserts they are structurally identical (same required keys, same enum
@@ -322,9 +325,13 @@ unchanged (severity definitions at lines 146-158, the bundling rule at
 160-162, OWNER-finding handling at 164-169, the round-budget `- DECIDE` rule
 at 171-173, the length budget at 180-185): this unit changes the output
 *channel*, never what is graded or how. The round-budget rule becomes
-an instruction to set `verdict` to `READY - DECIDE` on round `>= 3`
-when no BLOCKER/MAJOR finding survives, and to `NOT READY - DECIDE`
-when one or more survives. It renders with the existing ` -
+an instruction to set `verdict` to `NOT READY - DECIDE` on round `>= 3`
+when one or more BLOCKER/MAJOR findings survive. When none survives the
+verdict stays `READY` on every round, and the prompt forbids
+`READY - DECIDE` outright: ENS-WORKFLOW-001 §2.3 appends ` - DECIDE`
+only to a verdict a surviving BLOCKER or MAJOR makes the owner's, so a
+READY verdict never carries the suffix — there is no decision to take.
+It renders with the existing ` -
 DECIDE` suffix; `blocking_count` preserves the existing `ISSUES: <count>`
 prefix where applicable. Every surviving BLOCKER/MAJOR remains the
 decision the owner has to make (recipes/pr-review.yaml:171-173).
@@ -447,8 +454,11 @@ JSON missing the `coverage` key asserts the same.
 **FR-012.** When `verdict` is `READY` but `findings[]` contains any item with
 `severity` `BLOCKER` or `MAJOR`, a `verdict-inconsistent` incident is recorded
 (same `incident` mechanism, non-fatal) — logged for visibility only.
-`READY - DECIDE` and `NOT READY - DECIDE` are exempt because FR-005
-requires a DECIDE form for a round-budget packet. This unit does not
+`NOT READY - DECIDE` is exempt because FR-005 requires that form for a
+round-budget packet, which by definition has a surviving BLOCKER/MAJOR.
+`READY - DECIDE` needs no exemption: no recipe under this unit emits it
+(FR-005), and this check runs once, where a round's JSON is written, so
+it never sees that value. This unit does not
 override the model's stated verdict or invent a new gating rule on
 top of it: doing so would be grading policy (§5 non-goal). The
 incident exists so a recurring mismatch is visible in `gsp incidents`
@@ -482,8 +492,12 @@ FR-017 also use for "is this an old round," per the explicit backward-
 compatibility requirement — no version stamp or schema-version check is
 needed: presence of the `.json` file alone is the signal):
 - `is_decide()` (bin/gsp:1392-1395): when `pr$pr-round$r.json` exists, its
-  `verdict` field equalling `"READY - DECIDE"` or `"NOT READY - DECIDE"`
-  replaces both regex branches; the markdown fallback is unchanged.
+  `verdict` field equalling `"NOT READY - DECIDE"` replaces both regex
+  branches. A READY verdict is never a packet — nothing blocking
+  survives, so there is nothing for the owner to decide — so an older
+  round's `"READY - DECIDE"` reads as READY here and in
+  `verdict_is_ready`. The markdown fallback requires the `ISSUES: <n>`
+  form for that same reason.
 - `last_verdict()` (bin/gsp:1672-1680): reads `.verdict` when the JSON is
   present and maps it explicitly — `READY` -> `READY`; `READY - DECIDE` ->
   `READY - DECIDE`; `NOT READY` -> `ISSUES: <blocking_count>`; `NOT READY -
@@ -592,7 +606,8 @@ the problem statement. No new automated gating anywhere: `ready` stays
 report-only ("Merging is the user's call," unchanged), `spec-verify` stays
 advisory-only (§0.1's mapping gives it a `verdict` field; nothing new reads
 it to halt or loop). No change to review policy, severity definitions, the
-round-budget `- DECIDE` rule's actual trigger condition (round `>= 3`), or
+round-budget `- DECIDE` rule's actual trigger condition (round `>= 3`
+with a surviving BLOCKER or MAJOR), or
 ENS-WORKFLOW-001 §2.3 — this unit changes how
 the existing verdict is represented and read back, never what it means or
 when it fires. No backfill of a `.json` sidecar for any round produced
@@ -703,4 +718,4 @@ This specification is satisfied when:
     no longer holds merge of the implementing PR. This specification PR
     itself is never self-merged.
 
-**History:** see specs/changes/, newest v1.0.4
+**History:** see specs/changes/, newest v1.0.5

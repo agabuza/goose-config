@@ -1,4 +1,4 @@
-version: 2.3.0
+version: 2.4.0
 title: Spec Reviewer
 description: Review a SPEC-ONLY PR (ENS-WORKFLOW-001 §2 step 3) for satisfiability and contradiction. Read-only, concise, round-budgeted. Standard tier.
 extensions:
@@ -242,8 +242,12 @@ instructions: |
 
   BUNDLING (FR-004b): one finding per class, every location listed, found now.
 
-  ROUND BUDGET: on round 3 or later append ` - DECIDE` to the verdict and
-  phrase every surviving BLOCKER/MAJOR as the decision the owner must make.
+  ROUND BUDGET: on round 3 or later append ` - DECIDE` to the verdict only
+  when a BLOCKER or MAJOR survives - that is, only ever to an `ISSUES:`
+  verdict - and phrase every surviving BLOCKER/MAJOR as the decision the
+  owner must make. A `READY` verdict never carries ` - DECIDE`: nothing
+  blocking survives, so there is no decision for the owner to take. OWNER
+  findings stay listed under a READY verdict (§2.3).
 
   WHAT NOT TO REPORT: prose style, section order, a rule you dislike that is
   consistent and satisfiable, narrative you would add, anything answered
@@ -262,11 +266,13 @@ prompt: |
 
   `verdict`: `READY` when no BLOCKER or MAJOR finding survives, otherwise
   `NOT READY`. On round 3 or later (given below as the round number), use
-  the round-budget form instead: `READY - DECIDE` when no BLOCKER/MAJOR
-  survives, `NOT READY - DECIDE` when one or more do.
+  the round-budget form `NOT READY - DECIDE` when one or more BLOCKER/MAJOR
+  survive. When none survives the verdict stays `READY` on every round:
+  never emit `READY - DECIDE`, which claims an owner decision that does
+  not exist.
 
   `blocking_count`: the number of surviving BLOCKER+MAJOR findings (0
-  when verdict is READY or READY - DECIDE).
+  when verdict is READY).
 
   `findings[]`: blocking first, then advisory, then the single RECORD
   finding - one item each, `{id, severity, clause, file, line, summary,
