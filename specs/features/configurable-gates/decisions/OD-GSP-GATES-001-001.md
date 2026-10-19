@@ -1,7 +1,7 @@
 id: OD-GSP-GATES-001-001
 title: Where does the per-repo gate list come from?
-status: proposed
-decided_by: spec-author (requester instruction, 2026-10-18 retrospective)
+status: accepted
+decided_by: owner (delegated to Claude, overnight run 2026-10-18; …
 date: 2026-10-19
 scope: ENS-GSP-GATES-001 FR-003
 supersedes: none
@@ -10,6 +10,18 @@ revisit_when: a third repository needs a gate list, or the constitution …
 ---
 **revisit_when:** a third repository needs a gate list, or the
 constitution gains a machine-readable gates line
+
+**decided_by:** owner (delegated to Claude, overnight run 2026-10-18;
+revocable by reverting this PR)
+
+Accepted at the interim default §0.4 already records:
+"**OD-GSP-GATES-001-001** — the gate list comes from `GSP_GATES` plus a
+per-repo table in `bin/gsp`, not from the target repository's own
+constitution." The default is unchanged; it is now binding.
+
+**Background:** the owner delegated this overnight run's business
+decisions to Claude on 2026-10-18 ("make necessary business decisions
+… to unblock yourself"; config and permission overrides excluded).
 
 `GSP_GATES` first, then a per-repo table keyed on `$REPO` inside
 `bin/gsp` — one entry today, `agabuza/goose-config` to `bash tests/run`.
