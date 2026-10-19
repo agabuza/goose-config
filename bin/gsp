@@ -128,6 +128,27 @@ declare -A SUBCMD_USAGE=(
      and SAYS SO, because those two are not always the same round."
   [rounds]='usage: gsp rounds <pr>   (local, free)'
   [post]='usage: gsp post <pr> [findings-file]'
+  # Round 1 F1: the claim was "every subcommand that takes a PR number" but
+  # ten of eighteen had the guard. The rest are below - each reached a gh
+  # read, a `git worktree add` or a cache write on the literal "--help".
+  [checkout]='usage: gsp checkout <pr>'
+  [findings]='usage: gsp findings <pr>'
+  [wfcheck]='usage: gsp wfcheck <pr>'
+  [crosscheck]='usage: gsp crosscheck <pr> [gate-label]   (local, free)'
+  [integrate]='usage: gsp integrate <pr>'
+  [worktree]='usage: gsp worktree <pr>'
+  [ready]='usage: gsp ready <pr> [gate-label]   (local, free)'
+  [build-pr]='usage: gsp build-pr <merged-spec-pr> ["focus"] [max-rounds]'
+  [case]="usage: gsp case <pr> [--json] [--prior] [--rebuild]
+     The per-PR case file: every tracked finding by stable id, with the
+     status the fixer's own round comment gave it. Local and free.
+       --json     the file verbatim (FR-001's schema)
+       --prior    the compact block a round >= 2 reviewer is handed (FR-008)
+       --rebuild  rebuild it from the round files first (FR-002)"
+  [clean]="usage: gsp clean [<pr> | --locks|--states|--ledgers [--dry-run]]
+     Bare: review clones for PRs that are no longer open, plus any --help
+     stray. With a PR: that PR's clone, round files, locks and case file.
+     The class flags never combine with a PR number."
 )
 # subcmd_help <cmd> <first-arg>: -h/--help prints that subcommand's usage
 # lines and exits 0, before the subcommand does anything at all.
@@ -2937,9 +2958,14 @@ incidents)
     *) die "usage: gsp incidents [recent [n] | summary [days] | digest [days]]" ;;
   esac
   ;;
-worktree) [[ $# -ge 1 ]] || die "usage: gsp worktree <pr>"; worktree_for_pr "$1" ;;
-rounds)   subcmd_help rounds "${1:-}"; need_pr "${1:-}" rounds
-          rounds_done "$1" ;;
+worktree)
+  subcmd_help worktree "${1:-}"
+  need_pr "${1:-}" worktree
+  worktree_for_pr "$1" ;;
+rounds)
+  subcmd_help rounds "${1:-}"
+  need_pr "${1:-}" rounds
+  rounds_done "$1" ;;
 
 # ENS-GSP-TELE-001 §4.2: the report itself lives in libexec/gsp-usage.
 # Tier and cost classification is registry work over a joined ledger (house
@@ -3334,7 +3360,8 @@ post)
   ;;
 
 findings)
-  [[ $# -ge 1 ]] || die "usage: gsp findings <pr>"
+  subcmd_help findings "${1:-}"
+  need_pr "${1:-}" findings
   out=$(fetch_findings "$1")
   [[ -n $out ]] || die "no gsp review posted on #$1 yet"
   r=$(posted_round "$1"); f="$CACHE/pr$1-round${r:-0}.md"
@@ -3407,7 +3434,11 @@ for it in d["owner"]:
   ;;
 
 checkout)
-  [[ $# -ge 1 ]] || die "usage: gsp checkout <pr>"
+  # Round 1 F1: ahead of pr_branch, which reads the PR over gh, and well
+  # ahead of `git worktree add -b "$b"`, which on "--help" created a branch
+  # and a worktree both named after the literal string.
+  subcmd_help checkout "${1:-}"
+  need_pr "${1:-}" checkout
   pr=$1; b=$(pr_branch "$pr")
   if w=$(worktree_for_pr "$pr" 2>/dev/null); then
     echo "$w"; note "already checked out"; exit 0
@@ -3426,7 +3457,8 @@ checkout)
   ;;
 
 wfcheck)
-  [[ $# -ge 1 ]] || die "usage: gsp wfcheck <pr>"
+  subcmd_help wfcheck "${1:-}"
+  need_pr "${1:-}" wfcheck
   body=$(gh pr view "$1" --repo "$REPO" --json body -q .body)
   [[ -n $body ]] || die "PR #$1 has an empty body - that is itself a section 3.2 failure"
   goose_run wfcheck --params pr="$1" --params body="$body"
@@ -3480,12 +3512,8 @@ fix)
 case)
   # ENS-GSP-CONT-001 §3: the read command. What this PR's review loop has
   # already decided, by stable id - local, free, no model call.
-  [[ $# -ge 1 ]] || die "usage: gsp case <pr> [--json] [--prior] [--rebuild]
-     The per-PR case file: every tracked finding by stable id, with the
-     status the fixer's own round comment gave it. Local and free.
-       --json     the file verbatim (FR-001's schema)
-       --prior    the compact block a round >= 2 reviewer is handed (FR-008)
-       --rebuild  rebuild it from the round files first (FR-002)"
+  subcmd_help case "${1:-}"
+  need_pr "${1:-}" case
   cpr=$1; shift || true
   cjson=0; cprior=0; crebuild=0
   while [[ $# -gt 0 ]]; do
@@ -3595,7 +3623,8 @@ spec)
   ;;
 
 crosscheck)
-  [[ $# -ge 1 ]] || die "usage: gsp crosscheck <pr> [gate-label]   (local, free)"
+  subcmd_help crosscheck "${1:-}"
+  need_pr "${1:-}" crosscheck
   body=$(gh pr view "$1" --repo "$REPO" --json body -q .body)
   [[ -n $body ]] || die "PR #$1 has an empty body"
   label=${2:-}
@@ -3626,7 +3655,8 @@ crosscheck)
   ;;
 
 integrate)
-  [[ $# -ge 1 ]] || die "usage: gsp integrate <pr>"
+  subcmd_help integrate "${1:-}"
+  need_pr "${1:-}" integrate
   wt=$(worktree_for_pr "$1"); b=$(pr_branch "$1")
   git -C "$MAIN" fetch -q origin dev
   behind=$(git -C "$wt" rev-list --count HEAD..origin/dev)
@@ -3751,6 +3781,8 @@ define)
   ;;
 
 build-pr)
+  subcmd_help build-pr "${1:-}"
+  need_pr "${1:-}" build-pr
   # Unattended run: a spent subscription must park and resume, not abort and
   # leave a half-built PR behind. Swapping providers is still tried first;
   # this is the budget for waiting out the last rung. Set GSP_WAIT_MAX=0 to
@@ -3760,9 +3792,7 @@ build-pr)
   # Start from an immutable GitHub event, not from whichever copy of a spec is
   # visible in the caller's checkout. The source PR is provenance for the new
   # implementation PR; it is never reopened or modified.
-  [[ $# -ge 1 ]] || die "usage: gsp build-pr <merged-spec-pr> [\"focus\"] [max-rounds]"
   source_pr=$1; focus=${2:-}; max=${3:-3}; base=${GSP_SPEC_BASE:-dev}
-  [[ $source_pr =~ ^[0-9]+$ ]] || die "build-pr expects a numeric PR number (got: $source_pr)"
   note "reading merged specification PR #$source_pr"
   meta=$(gh pr view "$source_pr" --repo "$REPO" \
     --json state,baseRefName,url,mergedAt,mergeCommit \
@@ -4577,7 +4607,8 @@ body)
 
 ready)
   # Section 3.3, before you report a unit ready. Reported - never merged.
-  [[ $# -ge 1 ]] || die "usage: gsp ready <pr> [gate-label]   (local, free)"
+  subcmd_help ready "${1:-}"
+  need_pr "${1:-}" ready
   pr=$1; label=${2:-}
   # FR-013. Before ANY model call or GitHub read: a queued round is a
   # review this PR has not seen yet, so every verdict `ready` could give
@@ -4619,6 +4650,12 @@ ready)
   ;;
 
 clean)
+  subcmd_help clean "${1:-}"
+  # Round 1 F1: `gsp clean <garbage>` used to expand
+  # "$CACHE"/pr<garbage>-round* and rm -rf "$REVIEWS/review-pr<garbage>".
+  # A PR argument is a number here as well - checked before the purge below
+  # removes anything. A class flag or no argument is not a PR argument.
+  [[ -z ${1:-} || ${1:-} == --* ]] || need_pr "$1" clean
   # §4.3: the state a pre-guard `gsp <cmd> --help` left behind is still in
   # the cache of every install that ran one - gates---help.log,
   # pr--help.body, review-pr--help.lock, specloop-pr--help.lock and

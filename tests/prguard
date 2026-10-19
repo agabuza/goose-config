@@ -10,7 +10,7 @@
 #
 # Uses $tmp, $repo, fail() and ok() from tests/run.
 
-PG="$tmp/prguard"; mkdir -p "$PG/main" "$PG/reviews"
+PG="$tmp/prguard"; mkdir -p "$PG/main" "$PG/reviews" "$PG/wt"
 
 # The guard runs inside the subcommand, after the unconditional
 # `mkdir -p $CACHE` at the top of bin/gsp. What it must not do is leave a
@@ -20,6 +20,7 @@ PG="$tmp/prguard"; mkdir -p "$PG/main" "$PG/reviews"
 pg_run() {   # pg_run <cache-dir> <args...> -> exit status of bin/gsp
   local cache=$1; shift
   GSP_CACHE="$cache" GSP_MAIN="$PG/main" GSP_REVIEWS="$PG/reviews" \
+    GSP_WORKTREES="$PG/wt" \
     GSP_REPO=fixture/repo GSP_NO_DRIFT_CHECK=1 \
     bash "$repo/bin/gsp" "$@"
 }
@@ -27,10 +28,16 @@ pg_files() {   # pg_files <cache-dir> -> number of files written
   find "$1" -type f 2>/dev/null | wc -l | tr -d ' '
 }
 
-# Every subcommand that takes a PR number. `body` carries its PR number in
-# the third argument, so its non-numeric case puts the bad value there.
+# Every subcommand that takes a PR number. Round 1 F1: the first ten were
+# the original guard; the rest were left reading "--help" as the PR, and
+# `checkout` went as far as `git worktree add -b --help`. `body` carries its
+# PR number in the third argument, so its non-numeric case puts the bad
+# value there. `clean` takes a PR number OR a class flag, so its bad-PR case
+# is below with the two forms that must keep working.
 PG_CMDS=(review fix loop specloop specreview body decide coverage rounds
-         post)
+         post
+         checkout findings wfcheck crosscheck integrate case ready worktree
+         build-pr clean)
 
 for pg_c in "${PG_CMDS[@]}"; do
   # --- -h and --help: usage on stdout, exit 0, nothing written -------
@@ -63,6 +70,17 @@ for pg_c in "${PG_CMDS[@]}"; do
   ok
 done
 
+# Round 1 F1, the worst case on its own: `gsp checkout --help` ran
+# pr_branch "--help" (a live gh read) and then `git worktree add -b --help
+# "$WORKTREES/...-pr--help"`, leaving a real branch and a real worktree
+# named after the literal string. Nothing may appear under $GSP_WORKTREES.
+for pg_arg in -h --help not-a-number; do
+  pg_run "$PG/wt-checkout" checkout "$pg_arg" >/dev/null 2>&1 || true
+  [[ -z $(ls -A "$PG/wt") ]] \
+    || fail "checkout $pg_arg created $(ls -A "$PG/wt") under GSP_WORKTREES"
+  ok
+done
+
 # `--help` must not be read as a PR number even when it looks like a flag
 # the subcommand knows: `loop`/`specloop` strip --reopen before reading the
 # PR, so their guard has to survive that rewrite.
@@ -72,6 +90,20 @@ if pg_run "$pg_cache" loop --reopen "a reason" --help >/dev/null 2>&1; then
 fi
 ok
 [[ $(pg_files "$pg_cache") == 0 ]] || fail "loop --reopen wrote cache files"
+ok
+
+# --- gsp clean keeps its class-flag and bare forms ------------------
+# `clean` is the one guarded subcommand whose first argument is a PR number
+# OR a class flag, so need_pr must not fire on a flag. --dry-run alone still
+# refuses for its own reason (it names no class) and writes nothing.
+pg_cache="$PG/clean-flag"
+pg_out=$(pg_run "$pg_cache" clean --dry-run 2>&1) \
+  && fail "gsp clean --dry-run should refuse: it names no artifact class"
+ok
+[[ $pg_out == *"names no artifact class"* ]] \
+  || fail "gsp clean --dry-run gave the PR guard's message, not its own"
+ok
+[[ $(pg_files "$pg_cache") == 0 ]] || fail "gsp clean --dry-run wrote files"
 ok
 
 # --- gsp clean clears the strays an unguarded run already left ------
@@ -97,7 +129,8 @@ ok
 # The guard is the FIRST thing each subcommand does. A regression that
 # moves it below a lock or a gh call would still pass the cases above on a
 # fast machine, so pin the ordering in the source too.
-for pg_c in review fix post decide coverage; do
+# Round 1 F1 extends it to every guarded subcommand, not five of them.
+for pg_c in "${PG_CMDS[@]}"; do
   awk -v c="$pg_c" '
     $0 == c")" { inblk = 1; next }
     inblk && /^  *#/ { next }
@@ -105,5 +138,14 @@ for pg_c in review fix post decide coverage; do
     inblk { print; exit }
   ' "$repo/bin/gsp" | grep -q "^  subcmd_help $pg_c " \
     || fail "$pg_c does not open with subcmd_help"
+  ok
+  # And need_pr must be in the arm at all - subcmd_help alone only answers
+  # -h/--help; it is need_pr that refuses every other non-number.
+  awk -v c="$pg_c" '
+    $0 == c")" { inblk = 1; next }
+    inblk && /^[a-z]/ { exit }
+    inblk { print }
+  ' "$repo/bin/gsp" | grep -q "need_pr .* $pg_c\$" \
+    || fail "$pg_c never calls need_pr"
   ok
 done
