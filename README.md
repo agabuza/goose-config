@@ -927,6 +927,8 @@ lock path and tells the operator that the same command is safe to resume.
     gsp clean 51      # remove one clone and its cached rounds
     gsp clean --locks|--states|--ledgers [--dry-run]
                      # sweep stale lock/state/ledger coordination files
+    gsp clean --attempts [--dry-run]
+                     # sweep the retained per-attempt captures (below)
 
 The old shared `ensans-prs/review-worktree` is no longer used by `gsp`. It is
 left in place in case you use it by hand; delete it when you are ready.
@@ -1327,6 +1329,56 @@ The two newest classes were both found the hard way on PR #79 (2026-09-08):
   its monthly wording had been added for precisely this reason. Every Claude cap
   in `fallback.log` therefore read `fail`, which retires the rung outright
   instead of waiting out a window that reopens at a known hour.
+
+### A failure `gsp` caused is not a failure of the provider's (2026-10-19)
+
+The five classes above are all *upstream* failures. A sixth class, `local`,
+is the opposite: it is `gsp`'s own failure, and it is deliberately not in
+that table.
+
+An attempt is `local` when it matched none of the phrase sets above, ran
+for `GSP_LOCAL_MAX_SECONDS` (default 5) or less, and never printed Goose's
+own `goose is ready` banner. A run that never became ready never reached a
+provider at all — an unparsable recipe, a missing binary, a bad argument —
+and the next rung can no more fix that than it can fix a rejected
+credential. So `local` **stops**, exactly as `auth` does: no same-rung
+retry, no swap, and nothing written to the circuit breaker.
+
+The banner is the whole distinction. A refusal that arrives in under five
+seconds *before* the banner is still classified by the class that owns it:
+a rejected credential is `auth`, a spent window is `quota`, a refused
+connection is `transient`. And a run that printed the banner is never
+`local` however fast it then failed — it reached a provider.
+
+This matters because the alternative was measured. Over the 14 days to
+2026-10-19, `fallback.log` held 19 `fail` rows; 16 of them were six
+complete ladder walks in which every rung was exhausted inside one second.
+Every rung of those walks was charged a loss no provider caused, moving
+five rungs' ok-rates by up to four points. One `local` row replaces each
+such walk.
+
+### Every non-`ok` attempt's output now outlives the attempt
+
+Each attempt's capture used to be a `mktemp` file deleted by `goose_run`'s
+own `RETURN` trap, and the incident record kept only what a
+`Ran into this error` grep found. An attempt with no such block therefore
+recorded an empty detail and the output that would have explained it was
+gone — 67 of 152 `model` incidents in that same window, and 19 of 19 of
+the `fail`-result ones.
+
+Every attempt that is not `ok` now keeps a capped copy at
+`~/.cache/gsp/attempt-<run-id>-<k>.log`, mode 600: the last
+`GSP_ATTEMPT_LOG_BYTES` bytes (default 8192), because the end is where a
+failure's own words are. `<k>` counts attempts, not rungs, so a same-rung
+retry cannot overwrite the evidence a repeated failure is made of. An `ok`
+attempt keeps nothing, and the original capture is still deleted on
+return.
+
+`gsp clean --attempts` retires them on the same two-condition rule
+`--ledgers` already uses: older than `GSP_CLEAN_STALE_HOURS` (default 48)
+**and** the pid embedded in the name is dead. There is no archive step —
+the file is already a capped copy of transient output, so
+`retro/ledger.tsv` is never touched.
 
 Rung 0 is always whatever the **recipe** pins, so recipes stay the single source
 of truth for tiering and the ladder is purely the chain below them. Rungs are

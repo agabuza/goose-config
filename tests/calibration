@@ -32,6 +32,9 @@ calsh() { bash -euo pipefail -c 'source "$1"; source "$2"' _ "$CLIB" "$1"; }
 cat > "$C/bin/goose" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+# ENS-GSP-LADR-001 FR-011: the ready banner is what says this run
+# reached a provider; a success without one is `local` by definition.
+echo "goose is ready"
 [[ -r ${GOOSE_SHIM_OUT:-} ]] && cat "$GOOSE_SHIM_OUT"
 exit "${GOOSE_SHIM_EXIT:-0}"
 EOF
@@ -363,6 +366,9 @@ git -C "$C/fr005-main" config user.name tester
 cat > "$C/bin/goose" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "\${GOOSE_SHIM_CALLS:-/dev/null}"
+# ENS-GSP-LADR-001 FR-011: the ready banner is what says this run
+# reached a provider; a success without one is \`local\` by definition.
+echo "goose is ready"
 for a in "\$@"; do
   [[ \$a == spec-review ]] && { echo "## Verdict"; echo '\`READY\`'; }
 done
@@ -391,6 +397,9 @@ GSP_CACHE="$C/c-fr005c" GSP_MAIN="$C/fr005-main" \
 cat > "$C/bin/goose" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+# ENS-GSP-LADR-001 FR-011: the ready banner is what says this run
+# reached a provider; a success without one is `local` by definition.
+echo "goose is ready"
 [[ -r ${GOOSE_SHIM_OUT:-} ]] && cat "$GOOSE_SHIM_OUT"
 exit "${GOOSE_SHIM_EXIT:-0}"
 EOF
