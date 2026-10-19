@@ -2,8 +2,8 @@
 
 **Specification ID:** ENS-GSP-INSTALL-001
 **Status:** Proposed — OD-GSP-INSTALL-001-001 is accepted; the
-implementing PR (#78) is merged.
-**Version:** 1.0.4
+implementing PR (#78) is merged. v1.0.5 adds FR-009, not yet built.
+**Version:** 1.0.6
 
 ## 0. Scope notes and open questions
 
@@ -21,8 +21,10 @@ path.** Issue #65's sentence is "`install` installs every helper bin/gsp
 needs ... backing up the previous copy" — grammatically attached to the
 helper-install action. The existing recipe/`config.yaml`/`permission.yaml`
 install path (FR-025, merged in #52) does not back up today, and this unit
-does not add that behaviour there; it applies only to the new bin/gsp +
-`libexec/*` copy step (§4.3).
+does not add that behaviour there; it applies to the new bin/gsp +
+`libexec/*` copy step (§4.3) and, since v1.0.5, to the two files FR-009
+newly installs (`README.md`, `custom_providers/dashscope.json`), which
+had no install path before and may hold hand edits.
 
 **0.3 `GSP_GOOSE_CONFIG_REPO`'s default is a real, observed path, not a
 placeholder.** `bin/gsp` already hardcodes machine-specific defaults
@@ -397,6 +399,36 @@ entries; this unit's addition follows that convention).
 within 5 lines of a `merg` (merge/merging/merged) occurrence; assert
 both files match.
 
+### 4.7 Install covers everything the export takes (v1.0.5)
+
+| ID | Requirement |
+|---|---|
+| **FR-009** | `--install` writes back every file the export reads. |
+
+**FR-009.** The export direction (no flag) copies five things from
+`~/.config/goose` into the repository: `README.md`, `config.yaml`,
+`permission.yaml`, `custom_providers/dashscope.json` and `recipes/`.
+`--install` wrote back only the last three, so an installed `README.md`
+or `custom_providers/dashscope.json` stayed at whatever copy was last
+placed by hand, and the next plain sync staged that stale copy over
+merged work — issue #24's failure, reached through a file #24's fix did
+not cover. Observed 2026-10-07: the installed `README.md` was
+byte-identical to commit `68fd996` (2026-09-23), and a plain sync staged
+a 176-line deletion of merged README content, including this unit's own
+FR-008 section.
+`--install` MUST also install `README.md` and
+`custom_providers/dashscope.json` from the repository into
+`~/.config/goose`, mode 644, backing up a differing previous copy first
+exactly as FR-004 does for manifest files. The set of files the export
+reads and the set `--install` writes MUST be identical, so a file cannot
+be added to one direction alone.
+*Acceptance:* in a fixture `$HOME` whose installed `README.md` and
+`custom_providers/dashscope.json` differ from the repository's, run
+`--install`, then a plain sync; assert the sync stages no change to
+either file and each differing previous copy was backed up. Add a sixth
+top-level file to the fixture's `~/.config/goose` export set the way the
+implementation defines it, and assert `--install` then writes it too.
+
 ## 5. Non-goals
 
 No auto-install on merge or on any `gsp` invocation — the banner (FR-007)
@@ -471,5 +503,7 @@ This specification is satisfied when:
 9. The manifest lists `libexec/gsp-calibration`, and the implementing PR
    does not merge before ENS-GSP-CALIB-001's code lands (FR-001).
 10. This specification PR itself is never self-merged (constitution H-05).
+11. FR-009: a plain sync after `--install` stages nothing for any file
+    in the shared export/install list.
 
-**History:** see specs/changes/, newest v1.0.4
+**History:** see specs/changes/, newest v1.0.6
