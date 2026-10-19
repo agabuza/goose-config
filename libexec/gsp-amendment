@@ -16,12 +16,17 @@ prints one JSON object to stdout:
     {"ancestor": bool, "lines": int, "new_files": [...],
      "decision": "amendment"|"escalate", "reason": str}
 
+where `lines` is the PR's OWN delta - its contribution against its own
+merge-base then, against its own merge-base now - so a base-sync merge
+measures 0 and not the thousands of lines the base moved (see plan()).
+
 and nothing else. No network call, no write of any kind - a read-only
 query over an already-checked-out tree. A non-zero exit and a message
 on stderr on any failure (not a git repo, an unresolvable ref); never
 malformed JSON on stdout.
 """
 import argparse
+import difflib
 import json
 import os
 import subprocess
@@ -49,21 +54,121 @@ def _is_ancestor(repo_dir, ancestor, descendant):
     return r.returncode == 0
 
 
-def _lines_between(repo_dir, a, b):
-    out = _git(repo_dir, "diff", "--shortstat", f"{a}..{b}")
-    added = deleted = 0
-    for tok in out.split(","):
-        tok = tok.strip()
-        if tok.endswith("insertion(+)") or tok.endswith("insertions(+)"):
-            added = int(tok.split()[0])
-        elif tok.endswith("deletion(-)") or tok.endswith("deletions(-)"):
-            deleted = int(tok.split()[0])
-    return added + deleted
+# A diff header line carries no content of its own: the hunk ranges move
+# whenever anything above them moves, and `index`/mode/rename lines say
+# nothing about which lines this PR contributed. Dropping them is what
+# makes two patches for the same contribution compare equal across a
+# base-sync merge. `Binary files ... differ` IS kept: it is the only
+# evidence a binary path carries, so an added binary still registers.
+_PATCH_SKIP = ("--- ", "+++ ", "@@", "index ", "old mode ", "new mode ",
+               "new file mode ", "deleted file mode ",
+               "similarity index ", "dissimilarity index ",
+               "rename from ", "rename to ", "copy from ", "copy to ",
+               "\\ No newline at end of file")
 
 
-def _files_between(repo_dir, a, b):
-    out = _git(repo_dir, "diff", "--name-only", f"{a}..{b}")
-    return {line for line in out.splitlines() if line}
+def _unquote(path):
+    """git's C-style quoting, off for UTF-8 (core.quotePath=false below)."""
+    if len(path) > 1 and path.startswith('"') and path.endswith('"'):
+        return path[1:-1].encode("utf-8", "surrogateescape").decode(
+            "unicode_escape")
+    return path
+
+
+def _strip_prefix(path):
+    return path[2:] if len(path) > 2 and path[1] == "/" else path
+
+
+def _header_path(line):
+    """The path out of one `--- a/x` / `+++ b/x` header, or None."""
+    rest = _unquote(line[4:].strip())
+    return None if rest == "/dev/null" else _strip_prefix(rest)
+
+
+def _pair_path(line):
+    """The path out of `diff --git a/x b/x`, for a header that has no
+    `---`/`+++` pair at all (a mode-only change). --no-renames means
+    both halves name the same path, so a symmetric split is exact; an
+    asymmetric one is not guessed at, it reports None."""
+    rest = line[len("diff --git "):]
+    mid = (len(rest) - 1) // 2
+    left, right = rest[:mid], rest[mid + 1:]
+    if left and left == right.replace("b/", "a/", 1):
+        return _strip_prefix(_unquote(left))
+    return None
+
+
+def _patch_map(repo_dir, a, b):
+    """-> {path: [the +/- lines this diff attributes to that path]}
+
+    One `git diff` call, split per file. -U0 drops context, --no-renames
+    keeps a rename an honest delete+add, and the header lines above are
+    dropped, so the value is exactly the content this range contributed
+    to that path - independent of where in the file it now sits.
+
+    `--- `/`+++ ` are read as headers ONLY inside a file's header block:
+    a removed line whose own content begins `-- ` prints as `--- ...` in
+    the body, and reading that as a filename would key the whole patch
+    on someone's SQL comment.
+    """
+    out = _git(repo_dir, "-c", "core.quotePath=false", "diff", "--no-color",
+               "-U0", "--no-renames", f"{a}..{b}")
+    files, path, body, head = {}, None, [], None
+
+    def flush():
+        if path is not None:
+            files[path] = body
+
+    for line in out.splitlines():
+        if line.startswith("diff --git "):
+            # Round 1 F2: a file whose ONLY change is a mode flip has no
+            # `---`/`+++` and no `@@`, so its path is still unresolved
+            # when the next file's header arrives. Resolve it from the
+            # pending `diff --git` BEFORE flushing, or that file drops
+            # out of the map entirely unless it happened to be last -
+            # and a `chmod +x` H-01 polices would ride the light path
+            # unseen. Same resolve as the end-of-loop one below.
+            if head is not None and path is None:
+                path = _pair_path(head)
+            flush()
+            path, body, head = None, [], line
+            continue
+        if head is not None:
+            if line.startswith("@@"):
+                if path is None:
+                    path = _pair_path(head)
+                head = None
+                continue
+            if line.startswith("--- ") or line.startswith("+++ "):
+                path = _header_path(line) or path
+                continue
+            # The only header line that is itself the whole evidence a
+            # path carries: a binary has no +/- body to compare.
+            if line.startswith("Binary files "):
+                body.append(line)
+            continue
+        if line.startswith("@@"):
+            continue
+        if line.startswith(("+", "-")):
+            body.append(line)
+    if head is not None and path is None:
+        path = _pair_path(head)
+    flush()
+    return files
+
+
+def _patch_delta(before, after):
+    """Lines of one path's own contribution that actually changed.
+
+    Counted the way git counts a modified line: one removed plus one
+    added, so the number is comparable with `git diff --shortstat`.
+    """
+    matcher = difflib.SequenceMatcher(None, before, after, autojunk=False)
+    n = 0
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag != "equal":
+            n += (i2 - i1) + (j2 - j1)
+    return n
 
 
 def plan(repo_dir, base, ready_sha, head_sha):   # FR-001
@@ -78,11 +183,29 @@ def plan(repo_dir, base, ready_sha, head_sha):   # FR-001
         return {"ancestor": False, "lines": 0, "new_files": []}
     if not _is_ancestor(repo_dir, ready_sha, head_sha):
         return {"ancestor": False, "lines": 0, "new_files": []}
-    lines = _lines_between(repo_dir, ready_sha, head_sha)
-    merge_base = _git(repo_dir, "merge-base", base, ready_sha).strip()
-    already_reviewed = _files_between(repo_dir, merge_base, ready_sha)
-    touched = _files_between(repo_dir, ready_sha, head_sha)
-    new_files = sorted(touched - already_reviewed)
+    # The PR's OWN delta, not `ready_sha..head_sha`. A stacked PR that
+    # merges its base in to resolve a conflict moves its head by every
+    # line the base moved: the seven merge-only post-READY rounds
+    # measured 2026-10-18 reported 10105, 9816, 6186, 96, 6178, 8920 and
+    # 8561 lines that way, and six of the seven escalated to a full
+    # round over work nobody on this PR wrote. Comparing the PR's
+    # contribution at each point - its diff against its OWN merge-base
+    # then, against its OWN merge-base now - makes a base sync measure 0
+    # and leaves a real fix measuring the fix. Files that came only from
+    # the base sit below the new merge-base and never appear at all.
+    mb_old = _git(repo_dir, "merge-base", base, ready_sha).strip()
+    mb_new = _git(repo_dir, "merge-base", base, head_sha).strip()
+    was = _patch_map(repo_dir, mb_old, ready_sha)
+    now = _patch_map(repo_dir, mb_new, head_sha)
+    lines = 0
+    own_files = []
+    for path in sorted(set(was) | set(now)):
+        before, after = was.get(path), now.get(path)
+        if before == after:
+            continue
+        own_files.append(path)
+        lines += _patch_delta(before or [], after or [])
+    new_files = [p for p in own_files if p not in was]
     return {"ancestor": True, "lines": lines, "new_files": new_files}
 
 

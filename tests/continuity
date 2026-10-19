@@ -779,7 +779,9 @@ gspr() {
       GSP_WORKTREES="$cache/wt" GSP_REPO=fixture/repo \
       GSP_BASELINE_REF=origin/dev GSP_CASE_LIB="$KC" \
       GSP_IO="$K/bin/io" GSP_SPEC_INDEX="$repo/libexec/gsp-spec-index" \
-      GOOSE_RECIPE_PATH="$repo/recipes" GSP_READING=recipe \
+      GOOSE_RECIPE_PATH="$repo/recipes" \
+      GSP_READING="${GSP_READING:-recipe}" \
+      GH_BODY="${GH_BODY:-fixture body}" \
       GSP_NO_POST=1 GSP_TRANSPARENT=1 GSP_NO_FALLBACK=1 \
       GOOSE_SAY="$K/verdict.txt" GOOSE_ARGV="$cache/goose.argv" \
       GH_CALLS="$cache/gh.calls" \
@@ -852,6 +854,149 @@ RV8="$c14b/reviews/review-pr8"
 [[ $(git -C "$RV8" rev-list --count \
        "HEAD..refs/remotes/origin/dev") -eq 15 ]] \
   || fail "FR-014 the fixture is not 15 commits behind"; ok
+
+# --- §4.3 live defect: the brief resolves at the PR HEAD -------------
+# Retro 2026-10-18 C14. Before this, decisions_for_body and
+# reading_for_body ran the index against the operator's $MAIN checkout,
+# so a PR that ADDS a decision record got a brief calling its own id
+# "unknown" and the round was spent correcting gsp. Two fixtures: a head
+# that carries a record $MAIN has never seen, and a head with no
+# readable specs/ at all (the fallback).
+git -C "$FR/seed" checkout -q -b feat/headroot dev
+mkdir -p "$FR/seed/specs/features/headroot/decisions"
+cat > "$FR/seed/specs/HEADROOT_SPECIFICATION.md" <<'EOF'
+# Headroot Specification
+
+**Specification ID:** ENS-HEADROOT-001
+**Status:** Proposed
+**Version:** 1.0.0
+
+## 1. Scope
+
+The clause this PR's own head adds. See FR-001.
+
+## 3. Requirements
+
+| ID | Requirement |
+|---|---|
+| **FR-001** | The brief MUST resolve against the head tree. |
+EOF
+cat > "$FR/seed/specs/features/headroot/decisions/OD-HEADROOT-001.md" \
+  <<'EOF'
+id: OD-HEADROOT-001
+title: Resolve the brief at the PR head
+status: accepted
+decided_by: owner
+date: 2026-10-18
+scope: ENS-HEADROOT-001 FR-001
+supersedes:
+enforced_by: tests/continuity
+revisit_when: the index grows a tree-aware mode
+---
+Context: the record this PR adds, absent from $MAIN.
+EOF
+git -C "$FR/seed" add -A
+git -C "$FR/seed" commit -qm "the head-only decision record"
+PR9_HEAD=$(git -C "$FR/seed" rev-parse HEAD)
+git -C "$FR/seed" push -q origin "HEAD:refs/pull/9/head"
+git -C "$FR/seed" push -q origin feat/headroot
+git -C "$FR/seed" checkout -q dev
+# The fixture only proves anything if $MAIN genuinely cannot resolve it.
+python3 "$repo/libexec/gsp-spec-index" --root "$FR/main" \
+  decision OD-HEADROOT-001 >/dev/null 2>&1 \
+  && fail "§4.3 \$MAIN already resolves the head-only record"; ok
+c43="$K/c-headroot"; newcache "$c43"
+HR_BODY="Spec: ENS-HEADROOT-001 v1.0.0 — Proposed
+Implements §1 and FR-001 of it.
+Decisions: OD-HEADROOT-001"
+GH_BRANCH=feat/headroot GH_HEAD_OID="$PR9_HEAD" IO_HEAD="$PR9_HEAD" \
+  GH_BODY="$HR_BODY" GSP_READING=auto \
+  gspq "$c43" review 9 >"$c43/out" 2>&1 \
+  || fail "§4.3 head-root review failed: $(tail -20 "$c43/out")"
+HRD=$(param_of "$c43/goose.argv" decisions) \
+  || fail "§4.3 the reviewer was handed no decisions block"
+grep -q 'OD-HEADROOT-001' <<<"$HRD" \
+  || fail "§4.3 the head-only id is missing: $HRD"; ok
+grep -q 'unknown' <<<"$HRD" \
+  && fail "§4.3 the head's own record resolved as unknown: $HRD"; ok
+grep -q "^resolved at ${PR9_HEAD:0:12} " <<<"$HRD" \
+  || fail "§4.3 the decisions block is not labelled: $HRD"; ok
+HRR=$(param_of "$c43/goose.argv" reading) \
+  || fail "§4.3 the reviewer was handed no reading block"
+grep -q "^resolved at ${PR9_HEAD:0:12} " <<<"$HRR" \
+  || fail "§4.3 the reading block is not labelled: $HRR"; ok
+grep -q 'ENS-HEADROOT-001 FR-001' <<<"$HRR" \
+  || fail "§4.3 the head-only clause was not read: $HRR"; ok
+[[ -d "$c43/headroot-pr9-${PR9_HEAD:0:12}/specs" ]] \
+  || fail "§4.3 no cached head root at \$CACHE/headroot-pr9-<sha12>"; ok
+# Round 2 reuses the materialised tree rather than extracting again.
+HRSTAMP=$(stat -c %Y "$c43/headroot-pr9-${PR9_HEAD:0:12}")
+GH_BRANCH=feat/headroot GH_HEAD_OID="$PR9_HEAD" IO_HEAD="$PR9_HEAD" \
+  GH_BODY="$HR_BODY" GSP_READING=auto \
+  gspq "$c43" review 9 >"$c43/out2" 2>&1 \
+  || fail "§4.3 head-root round 2 failed: $(tail -20 "$c43/out2")"
+[[ $(stat -c %Y "$c43/headroot-pr9-${PR9_HEAD:0:12}") == "$HRSTAMP" ]] \
+  || fail "§4.3 round 2 re-extracted the head root"; ok
+# gsp clean takes the cache dir with the rest of the PR's round state.
+GH_BRANCH=feat/headroot gspq "$c43" clean 9 >/dev/null 2>&1 \
+  || fail "§4.3 gsp clean 9 failed"
+[[ ! -e "$c43/headroot-pr9-${PR9_HEAD:0:12}" ]] \
+  || fail "§4.3 gsp clean left the head root behind"; ok
+
+# Fallback: a head with no specs/ at all falls back to $MAIN, says so in
+# one line, and still hands the reviewer a resolved brief.
+cat > "$FR/main/specs/MAINONLY_SPECIFICATION.md" <<'EOF'
+# Main-only Specification
+
+**Specification ID:** ENS-MAINONLY-001
+**Status:** Proposed
+**Version:** 1.0.0
+
+## 1. Scope
+
+Only the operator's checkout has this.
+EOF
+mkdir -p "$FR/main/specs/features/mainonly/decisions"
+cat > "$FR/main/specs/features/mainonly/decisions/OD-MAINONLY-001.md" \
+  <<'EOF'
+id: OD-MAINONLY-001
+title: The fallback still resolves
+status: accepted
+decided_by: owner
+date: 2026-10-18
+scope: ENS-MAINONLY-001
+supersedes:
+enforced_by: tests/continuity
+revisit_when: never
+---
+Context: present in $MAIN, absent from every PR head here.
+EOF
+git -C "$FR/seed" checkout -q -b feat/nospecs dev
+git -C "$FR/seed" rm -rq specs
+printf 'no specs here\n' > "$FR/seed/nospecs.txt"
+git -C "$FR/seed" add -A
+git -C "$FR/seed" commit -qm "a head with no specs/"
+PR11_HEAD=$(git -C "$FR/seed" rev-parse HEAD)
+git -C "$FR/seed" push -q origin "HEAD:refs/pull/11/head"
+git -C "$FR/seed" push -q origin feat/nospecs
+git -C "$FR/seed" checkout -q dev
+c43b="$K/c-headroot-fallback"; newcache "$c43b"
+GH_BRANCH=feat/nospecs GH_HEAD_OID="$PR11_HEAD" IO_HEAD="$PR11_HEAD" \
+  GH_BODY="Decisions: OD-MAINONLY-001" GSP_READING=auto \
+  gspq "$c43b" review 11 >"$c43b/out" 2>&1 \
+  || fail "§4.3 fallback review failed: $(tail -20 "$c43b/out")"
+grep -q 'resolving the brief against' "$c43b/out" \
+  || fail "§4.3 the fallback printed no note: $(tail -5 "$c43b/out")"; ok
+compgen -G "$c43b/headroot-pr11-*" >/dev/null \
+  && fail "§4.3 an unreadable head tree still cached a root"; ok
+FBD=$(param_of "$c43b/goose.argv" decisions) \
+  || fail "§4.3 the fallback handed over no decisions block"
+grep -q 'OD-MAINONLY-001' <<<"$FBD" \
+  || fail "§4.3 the fallback did not resolve from \$MAIN: $FBD"; ok
+grep -q 'unknown' <<<"$FBD" \
+  && fail "§4.3 the fallback left a \$MAIN record unknown: $FBD"; ok
+grep -q "^resolved at $FR/main (" <<<"$FBD" \
+  || fail "§4.3 the fallback brief is not labelled: $FBD"; ok
 
 # --- FR-008/FR-009: what the reviewer and the fixer are handed -------
 # Round 1: no case file yet, so case_file is "none", prior_findings is

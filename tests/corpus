@@ -209,3 +209,82 @@ got=$(MAIN="$F" ORIGPWD="$F" bash -c '
   find_spec_in_ref "$id" HEAD' _ "$BP/fns.sh" "$old")
 [[ $got == specs/features/foo/FOO_SPECIFICATION.md ]] \
   || fail "a moved spec resolved to '$got'"; ok
+
+# --- C42 (retro 2026-10-18): build-pr accepts a spec PR that also
+# --- carries its decision records -------------------------------------
+# The governing_specs filter above already drops specs/**/decisions/*.md,
+# so the "exactly one governing specification" refusal that forced the
+# GSP_SOURCE_SPEC_PR workaround no longer exists. These cases pin that
+# end to end, through `gsp build-pr` itself, and keep the gate honest for
+# a PR that really does change two specifications.
+BR="$CP/buildpr-e2e"; rm -rf "$BR"; mkdir -p "$BR/bin"
+git init -q --bare "$BR/origin.git"
+git clone -q "$BR/origin.git" "$BR/main" 2>/dev/null
+git -C "$BR/main" config user.email gsp-test@example.invalid
+git -C "$BR/main" config user.name "gsp test"
+mkdir -p "$BR/main/specs/features/thing/decisions" "$BR/main/specs/changes"
+printf '**Specification ID:** ENS-BPR-001\n**Version:** 1.0.0\n# Thing\n' \
+  > "$BR/main/specs/features/thing/THING_SPECIFICATION.md"
+git -C "$BR/main" add -A
+git -C "$BR/main" commit -qm "spec on dev"
+git -C "$BR/main" push -q origin HEAD:refs/heads/dev
+# a commit that exists but is NOT on dev: the merge verification that
+# runs immediately AFTER the one-governing-spec gate, so its message
+# proves the gate let the records through.
+git -C "$BR/main" checkout -q --detach
+printf 'unmerged\n' > "$BR/main/side.txt"
+git -C "$BR/main" add side.txt
+git -C "$BR/main" commit -qm "not on dev"
+side_sha=$(git -C "$BR/main" rev-parse HEAD)
+git -C "$BR/main" push -q origin "HEAD:refs/heads/side"
+git -C "$BR/main" fetch -q origin
+
+cat > "$BR/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *"--json files"*) cat "$GH_FILES" ;;
+  *mergeCommit*) printf '%s\n' "$GH_META" ;;
+  *) echo "gh: unexpected: $*" >&2; exit 1 ;;
+esac
+EOF
+printf '#!/bin/sh\necho "build-pr test: goose must not run" >&2\nexit 97\n' \
+  > "$BR/bin/goose"
+chmod +x "$BR/bin/gh" "$BR/bin/goose"
+
+bpr() {  # bpr <cache> <files-list> -> stderr of `gsp build-pr 55`
+  local cache=$1 files=$2
+  env PATH="$BR/bin:$PATH" GSP_CACHE="$cache" GSP_MAIN="$BR/main" \
+    GSP_REPO=fixture/repo GSP_SPEC_BASE=dev \
+    GH_FILES="$files" \
+    GH_META="MERGED	2026-10-18T00:00:00Z	$side_sha	http://x/55	dev" \
+    "$repo/bin/gsp" build-pr 55
+}
+
+# the real shape of a spec PR: the document, its record, its change file,
+# the regenerated state and the index README.
+cat > "$BR/files-ok" <<'EOF'
+specs/features/thing/THING_SPECIFICATION.md
+specs/features/thing/decisions/OD-ENS-BPR-001-001.md
+specs/changes/2026-10-18-ens-bpr-001-v1.0.0.md
+specs/state/queue.md
+specs/README.md
+EOF
+c="$BR/c-ok"; mkdir -p "$c"; rc=0
+bpr "$c" "$BR/files-ok" >"$c/out" 2>"$c/err" || rc=$?
+grep -q 'exactly one governing specification' "$c/err" \
+  && fail "C42 build-pr still refuses a PR carrying its records"; ok
+grep -q "is not contained in origin/dev" "$c/err" \
+  || fail "C42 build-pr did not reach the merge check: $(cat "$c/err")"; ok
+[[ $rc -ne 0 ]] || fail "C42 build-pr accepted an unmerged merge sha"; ok
+
+# the gate still refuses a PR that changes two governing specifications.
+cat > "$BR/files-two" <<'EOF'
+specs/features/thing/THING_SPECIFICATION.md
+specs/features/other/OTHER_SPECIFICATION.md
+specs/features/thing/decisions/OD-ENS-BPR-001-001.md
+EOF
+c="$BR/c-two"; mkdir -p "$c"; rc=0
+bpr "$c" "$BR/files-two" >"$c/out" 2>"$c/err" || rc=$?
+[[ $rc -ne 0 ]] || fail "C42 build-pr accepted two governing specs"; ok
+grep -q 'exactly one governing specification' "$c/err" \
+  || fail "C42 two-spec refusal changed: $(cat "$c/err")"; ok
