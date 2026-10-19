@@ -1400,7 +1400,14 @@ IO=${GSP_IO:-$HOME/.local/libexec/gsp-review-io}
 # The spec index (2026-09-23): deterministic lookups over $MAIN/specs, zero
 # model calls. Everything a round is handed from the corpus comes through it.
 SPEC_INDEX=${GSP_SPEC_INDEX:-$HOME/.local/libexec/gsp-spec-index}
-spec_index() { [[ -x $SPEC_INDEX ]] || return 1; python3 "$SPEC_INDEX" --root "$MAIN" "$@"; }
+# The tree the index is read from. Empty - the default everywhere - means
+# $MAIN, exactly as before. The reviewer brief sets it to the PR head's own
+# materialised specs/ for the length of two calls (§4.3 live defect, below).
+SPEC_ROOT=""
+spec_index() {
+  [[ -x $SPEC_INDEX ]] || return 1
+  python3 "$SPEC_INDEX" --root "${SPEC_ROOT:-$MAIN}" "$@"
+}
 
 review_rounds_posted() {
   gh_try "reviews on #$1" pr view "$1" --repo "$REPO" --json reviews \
@@ -1536,6 +1543,20 @@ insert_amendment_note() {   # <findings-file> <line>
   rm -f "$tmp"
 }
 
+# ENS-GSP-AMEND-001 FR-004. Is THIS round's verdict a READY? Read from
+# the verdict VALUE - the first non-blank line after "## Verdict", the
+# one line mark_verdict_partial rewrites - and never from a grep over
+# the whole file, which also matches the word inside a finding's own
+# prose. A turn-capped round reads `PARTIAL: ... - not READY` here and
+# is correctly not a READY, which is why the ack call site in `review)`
+# runs after mark_verdict_partial, never before it.
+verdict_is_ready() {   # verdict_is_ready <findings-file>
+  local v
+  v=$(awk '/^[[:space:]]*## Verdict/{f=1; next}
+           f && /[^[:space:]]/{print; exit}' "$1")
+  grep -qE '^[[:space:]]*`?READY' <<<"$v"
+}
+
 # ENS-GSP-AMEND-001 FR-012. "Open" means gsp-spec-index's own STATUS_MAP
 # (libexec/gsp-spec-index) does not resolve the raw register state to
 # accepted or superseded; a state it does not recognise at all - same as
@@ -1582,6 +1603,38 @@ constitution_text() {
 reading_for_body() {
   [[ ${GSP_READING:-auto} == auto && -s $1 ]] || return 1
   spec_index resolve "$1" --budget "${GSP_READING_BUDGET:-6000}"
+}
+# head_spec_root <pr> <review-clone> <sha> -> a cached tree holding the PR
+# HEAD's own specs/, for the brief to resolve its ids against.
+#
+# ENS-WORKFLOW-001 §4.3 live defect (owner-directed retro fix 2026-10-18,
+# C14): `reading_for_body` and `decisions_for_body` resolved every id
+# against the OPERATOR's $MAIN checkout, never the tree under review. A PR
+# that adds or amends a decision record or a spec clause therefore got a
+# brief calling its own id "unknown" or quoting the superseded text, and
+# the round was spent correcting gsp - 31 findings in 31 of 222 rounds
+# (14%) since 10-04.
+#
+# One directory per (pr, sha): the tree at a given sha never changes, so a
+# materialised one is always current and is reused by every later round and
+# by the fix path. `.part` keeps a half-extracted tree from ever being read
+# as a whole one; the pid makes two concurrent extractions independent.
+head_spec_root() {
+  local pr=$1 dir=$2 sha=$3 root part
+  [[ -n $sha && -d $dir ]] || return 1
+  root="$CACHE/headroot-pr$pr-${sha:0:12}"
+  [[ -d $root/specs ]] && { printf '%s\n' "$root"; return 0; }
+  part="$root.$$.part"
+  rm -rf "$part"
+  mkdir -p "$part" || return 1
+  if ! git -C "$dir" archive "$sha" specs 2>/dev/null \
+       | tar -x -C "$part" 2>/dev/null \
+     || [[ ! -d $part/specs ]]; then
+    rm -rf "$part"; return 1
+  fi
+  if [[ -d $root/specs ]]; then rm -rf "$part"      # another round won
+  elif ! mv "$part" "$root" 2>/dev/null; then rm -rf "$part"; return 1; fi
+  printf '%s\n' "$root"
 }
 # decisions_for_body <body-file> -> one line per OD/DEC id the body names + state
 decisions_for_body() {
@@ -2974,7 +3027,7 @@ review)
   # One reviewer per PR at a time. Two runs sharing a checkout would yank the
   # tree out from under each other mid-read.
   exec 9>"$CACHE/review-pr$pr.lock"
-  review_lock_wait=${GSP_REVIEW_LOCK_WAIT:-300}
+  review_lock_wait=${GSP_REVIEW_LOCK_WAIT:-1800}
   [[ $review_lock_wait =~ ^[0-9]+$ ]] \
     || die "GSP_REVIEW_LOCK_WAIT must be a non-negative number of seconds"
   review_lock_started=$SECONDS
@@ -3117,17 +3170,30 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
         if [[ -r "$RECIPES/$amend_recipe.yaml" ]]; then
           review_recipe=$amend_recipe
           amend_selected=1
+          amend_reason="own delta within the amendment budget"
           if [[ ${#REVIEW_OVERRIDE[@]} -eq 0 ]]; then
             amend_p=${GSP_AMEND_PROVIDER:-chatgpt_codex}
             amend_m=${GSP_AMEND_MODEL:-gpt-5.6-terra}
             REVIEW_OVERRIDE=(--provider "$amend_p" --model "$amend_m")
           fi
         else
+          amend_reason="no $amend_recipe recipe"
           note "amendment: no $amend_recipe recipe -" \
                "falling back to the full round"
         fi
       else
         note "escalating to a full round: $amend_reason"
+      fi
+      # FR-004 (retro 2026-10-18): the decision is also a durable row,
+      # not only a note on a terminal nobody kept. `gsp incidents
+      # summary` counts light against escalate from these rows - the
+      # measurement §6 needs and nothing wrote until now. The RESULT
+      # column is what the round actually ran, so a missing recipe file
+      # reads `escalate`, exactly like a real escalation.
+      if [[ $amend_selected == 1 ]]; then
+        incident amend "pr#$pr" light "$amend_reason lines=$amend_lines"
+      else
+        incident amend "pr#$pr" escalate "$amend_reason lines=$amend_lines"
       fi
     fi
   fi
@@ -3193,8 +3259,27 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   # Shell fetches, model digests: the clauses and decisions the body names are
   # resolved from the index here and handed over, so the reviewer never greps.
   body_f=$(pr_body_file "$pr")
+  # §4.3 live defect: the brief describes THIS PR, so the ids and clauses
+  # its body names are resolved against the PR head's own specs/ - the tree
+  # the reviewer is reading - not against whatever the operator happens to
+  # have checked out in $MAIN. $REVIEW is already detached on the head.
+  head_sha=$(git -C "$REVIEW" rev-parse HEAD 2>/dev/null) || head_sha=""
+  spec_root=$(head_spec_root "$pr" "$REVIEW" "$head_sha") || spec_root=""
+  if [[ -n $spec_root ]]; then
+    resolved_at="resolved at ${head_sha:0:12} (this PR's head tree)"
+  else
+    note "the PR head tree carries no readable specs/ - resolving the" \
+         "brief against $MAIN instead"
+    resolved_at="resolved at $MAIN (the PR head tree could not be read)"
+  fi
+  SPEC_ROOT=$spec_root
   reading=$(reading_for_body "$body_f" 2>/dev/null || true)
   decisions=$(decisions_for_body "$body_f" 2>/dev/null || true)
+  SPEC_ROOT=""
+  # The brief says which tree it was resolved against, so a reviewer never
+  # has to guess whether an "unknown" id is really unknown.
+  [[ -n $reading ]] && reading="$resolved_at"$'\n'"$reading"
+  [[ -n $decisions ]] && decisions="$resolved_at"$'\n'"$decisions"
   constitution=$(constitution_text)
   [[ -n $reading ]] && note "reading: $(head -1 <<<"$reading")"
   # ENS-GSP-CALIB-001 FR-005/FR-008/FR-009. The cap is resolved HERE,
@@ -3258,6 +3343,20 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   # The offline path reads this file, not GitHub, so it needs the same fact.
   if rh=$(current_head "$pr") && [[ -n $rh ]]; then
     printf '\n<!-- gsp:reviewed round=%s head=%s -->\n' "$r" "$rh" >> "$out"
+    # ENS-GSP-AMEND-001 FR-004 (retro 2026-10-18). Every READY writes the
+    # ack, not just the two loops. ready_ack_write was reached from `loop`
+    # and `specloop` alone, so a bare `gsp review`/`gsp specreview` - 75
+    # of the operator wrapper's calls since 10-04 - left no ack behind,
+    # and the light path above (which runs only when ready_ack_sha is set)
+    # could never fire on the round after: 26 acks for 61 PRs that reached
+    # READY, and 1 of 73 post-READY reviews on the light recipe. Written
+    # beside the reviewed marker, for the same reason that marker is
+    # written here: this file is what the offline path reads. AFTER
+    # mark_verdict_partial, so a turn-capped READY is never acked.
+    if verdict_is_ready "$out"; then
+      ready_ack_write "$pr" READY "$rh"
+      note "ready ack: #$pr acknowledged READY at ${rh:0:8}"
+    fi
   fi
   note "findings -> $out (full trace: $raw)"
   if [[ ${GSP_NO_POST:-0} == 1 ]]; then
@@ -3667,7 +3766,7 @@ define)
     ff=$(latest_findings "$pr") || halt "the reviewer produced no findings file"
     stop_if_repeats "$ff" "$pr" "$i" && break
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*`?READY' "$ff"; then
+    if verdict_is_ready "$ff"; then
       say ""
       say "=================================================================="
       say " Spec PR #$pr is clean after $i round(s)."
@@ -3951,7 +4050,7 @@ build)
     ff=$(latest_findings "$pr") || halt "the reviewer produced no findings file"
     stop_if_repeats "$ff" "$pr" "$i" && break
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*`?READY' "$ff"; then
+    if verdict_is_ready "$ff"; then
       say ""; say "--- step 7: the section 3.3 conditions ---"
       "$0" ready "$pr" 2>&1 | tee -a "$LOG" || true
       say ""
@@ -4165,7 +4264,7 @@ specnew)
     ff=$(latest_findings "$pr") || halt "the spec reviewer produced no findings file"
     stop_if_repeats "$ff" "$pr" "$i" && break
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*`?READY' "$ff"; then
+    if verdict_is_ready "$ff"; then
       say ""
       say "=== done. Spec PR #$pr, round clear on round $i. ==="
       say "This is a spec-only unit: it LEAVES AT STEP 3 (section 2.1). Steps 4-6"
@@ -4300,7 +4399,7 @@ feature)
       stop_if_repeats "$ff" "$pr" "$i" && break
     stop_if_repeats "$ff" "$pr" "$i" && break
       if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-      if grep -qE '^[[:space:]]*`?READY' "$ff"; then
+      if verdict_is_ready "$ff"; then
         say "spec round clear on round $i - step 4 satisfied"; break
       fi
       (( i == max )) && halt "the spec round did not clear in $max rounds. Read $CACHE/pr$pr-round*.md and decide."
@@ -4372,7 +4471,9 @@ feature)
     ff=$(latest_findings "$ipr") || halt "the reviewer produced no findings file"
     stop_if_repeats "$ff" "$ipr" "$i" && break
     if is_decide "$ff"; then decide_packet "$ipr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*`?READY' "$ff"; then say "reviewer returned READY on round $i"; break; fi
+    if verdict_is_ready "$ff"; then
+      say "reviewer returned READY on round $i"; break
+    fi
     # Per-invocation budget; the per-PR ceiling is case_round_cap above.
     (( i == max )) \
       && { say "this invocation's $max-round budget is spent"; break; }
@@ -4493,7 +4594,21 @@ body)
   # the latest commit on origin/<base> that touched it, else the content hash
   # of a spec that lives only on its not-yet-merged PR branch - never a
   # placeholder, so pre-merge drift becomes a diffable fact.
-  base=${GSP_SPEC_BASE:-dev}
+  #
+  # C42: which origin/<base> is the PR's own, not dev. On a stacked PR the
+  # spec sits on the parent branch, so a dev-relative lookup found nothing
+  # and fell through to the content hash - quoting the working copy as if
+  # it were merged state, silently, unless the operator remembered
+  # GSP_SPEC_BASE. Read the base from the PR, the same lookup FR-014 makes
+  # for the review clone. An explicit GSP_SPEC_BASE still wins, and dev
+  # remains the fallback when `gh` cannot answer (offline, or no such PR).
+  base=${GSP_SPEC_BASE:-}
+  if [[ -z $base ]]; then
+    base=$(gh pr view "$spec_pr" --repo "$REPO" --json baseRefName \
+             -q .baseRefName 2>/dev/null) || true
+    [[ -n $base ]] || base=dev
+    note "spec base: origin/$base (from #$spec_pr; GSP_SPEC_BASE overrides)"
+  fi
   case "$f" in
     "$MAIN"/*) rel=${f#"$MAIN"/} ;;
     /*) die "'$f' is outside \$MAIN ($MAIN) - no provenance sha" ;;
@@ -4628,6 +4743,10 @@ clean)
     # Leaving either behind would hand the next round ids for findings whose
     # evidence has just been deleted.
     rm -f "$(case_path "$1")" "$CACHE/case/pr$1-escalation.md"
+    # §4.3 live defect: the brief's head-resolved specs/ trees for this PR.
+    # Inert caches of a tree git still has, so removing them costs one
+    # `git archive` on the next round.
+    rm -rf "$CACHE"/headroot-pr"$1"-*
   else
     for d in "$REVIEWS"/review-pr*; do
       [[ -d $d ]] || continue
@@ -4827,11 +4946,22 @@ specloop)
     say "RDR evidence: begin complete findings"
     sed 's/^/| /' "$ff"
     say "RDR evidence: end complete findings"
-    if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*`?READY' "$ff"; then
-      # FR-014: record WHICH tree was judged ready. Deleting the
-      # checkpoint here is what made a restart re-enter at round 0.
+    # FR-014: record WHICH tree was judged ready. Deleting the
+    # checkpoint here is what made a restart re-enter at round 0.
+    # ENS-GSP-AMEND-001 FR-004 (retro 2026-10-18): the write is hoisted
+    # ABOVE the is_decide break below, which used to swallow it - a
+    # `READY - DECIDE` round broke out one line before the ack and left
+    # the next round to pay for a full re-review of a tree that had
+    # already passed. Round 1 F1: and it reads verdict_is_ready, not the
+    # whole-file grep this PR replaced in `review)` - acking a tree the
+    # round did not pass is the same defect whichever call site does it.
+    sl_ready=0
+    if verdict_is_ready "$ff"; then sl_ready=1; fi
+    if (( sl_ready )); then
       ready_ack_write "$pr" READY "$(head_of "$br")"
+    fi
+    if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
+    if (( sl_ready )); then
       say ""
       say "=================================================================="
       say " Spec PR #$pr is clean. Document: $spec"
@@ -4924,7 +5054,7 @@ loop)
     case_round_cap "$pr" || exit 4
     "$0" review "$pr"
     f=$(latest_findings "$pr")
-    if grep -qE '^[[:space:]]*`?READY' "$f"; then
+    if verdict_is_ready "$f"; then
       # FR-014: the verdict is about ONE tree; record which.
       ready_ack_write "$pr" READY "$(head_of "$lp_br")"
       echo "gsp: reviewer returned READY. Stopping - report it ready; merging is the user's call."
