@@ -1118,6 +1118,50 @@ _verdict_schema_recipe() {
   esac
 }
 
+# ENS-WORKFLOW-001 §4.3 live defect (owner-directed, retro 2026-10-18),
+# against ENS-GSP-VERD-001 FR-005..FR-008 as merged in #86.
+#
+# `response.json_schema` makes goose register a `final_output` tool and
+# refuse to end the run until the model calls it. The claude-acp provider
+# never exposes goose's tools to the model at all, so the tool cannot be
+# called and goose reprints "You MUST call the `final_output` tool NOW"
+# until the action cap or the wall clock stops the round: review-108-REV.log
+# and review-107-R107.log (2026-10-19) each end in dozens of verbatim
+# repeats and then "I've reached the maximum number of actions I can do
+# without user input", with the whole review already written out as plain
+# JSON text above them.
+#
+# So a claude-acp rung runs the SAME recipe from a copy with the top-level
+# `response:` key removed. Nothing instructional is lost: each of the four
+# prompts already ends on "Output nothing besides it" (for example
+# recipes/pr-review.yaml:319), so the model emits the schema's object as
+# text, which is exactly what FR-010 `extract` scans for in text mode.
+# What is given up is goose's own validate-and-retry enforcement of the
+# shape - for the one provider where that enforcement cannot fire at all.
+#
+# Line-oriented on purpose rather than a YAML load-and-dump: goose_run has
+# to work when VERDICT_LIB is unresolved (bin/gsp:2004-2010 resolves it
+# AFTER this function, from paths that need not exist), and re-emitting
+# the whole document would also rewrite every other key's formatting -
+# including the `version:` and `title:` lines recipe_version and
+# recipe_title still read off the ORIGINAL file.
+# `response:` is at column 0 in all four recipes, so its block is every
+# following line up to the next column-0 key.
+#
+# _strip_response_recipe <recipe> <dest-file>
+_strip_response_recipe() {
+  local src="$RECIPES/$1.yaml" dest=$2
+  [[ -r $src ]] || return 1
+  grep -q '^response:' "$src" || return 1
+  awk '
+    /^response:/            { skip = 1; next }
+    skip && /^[^[:space:]]/ { skip = 0 }
+    skip                    { next }
+                            { print }
+  ' "$src" > "$dest" 2>/dev/null || return 1
+  [[ -s $dest ]] && ! grep -q '^response:' "$dest"
+}
+
 # Goose echoes every parameter before running; drop the successful preamble,
 # but retain its final 200 lines and print them if Goose fails before its ready
 # banner. Previously those early provider/auth/rate-limit errors disappeared.
@@ -1232,6 +1276,7 @@ goose_run() {
   local tries=${GSP_RETRIES:-2} on_limit=${GSP_ON_LIMIT:-swap}
   local budget=${GSP_WAIT_MAX:-0}
   local raw vstdout vstderr cls st n=0 rung prov mdl attempt back _t0 _dur
+  local rcpdir run_recipe acp_strip
   # FR-005/007/008/010/026, resolved once: none of them depends on which
   # rung is being tried, and a per-attempt lookup would only invite the
   # four to drift apart.
@@ -1262,8 +1307,15 @@ goose_run() {
   # for example - receives it unmixed with stderr).
   vstdout=$(mktemp "${TMPDIR:-/tmp}/gsp-run.XXXXXX")
   vstderr=$(mktemp "${TMPDIR:-/tmp}/gsp-run.XXXXXX")
+  # §4.3 live defect: this invocation's own temp dir, the only place a
+  # schema-stripped recipe copy is ever written. Made here, beside the
+  # captures, so it is covered by the same RETURN trap and cannot
+  # outlive the run that needed it - and so nothing is ever written
+  # back into $RECIPES, which every other rung still reads from.
+  rcpdir=$(mktemp -d "${TMPDIR:-/tmp}/gsp-recipe.XXXXXX")
   # shellcheck disable=SC2064
-  trap "command rm -f '$raw' '$vstdout' '$vstderr'" RETURN
+  trap "command rm -f '$raw' '$vstdout' '$vstderr'
+        command rm -rf '$rcpdir'" RETURN
 
   # FR-004: read the ref once before any rung runs, so the first
   # otherwise-ok attempt has something real to compare against. A git
@@ -1295,6 +1347,27 @@ goose_run() {
         >> "$CACHE/fallback.log" 2>/dev/null || true
       continue
     fi
+    # §4.3 live defect: resolved PER RUNG, because the ladder steps from
+    # claude-acp to providers that do expose goose's tools (and back), so
+    # "can this rung call final_output" is a property of the rung, not of
+    # the command. $recipe itself is never reassigned - the fallback.log
+    # row below, $rver, $mt_title and every telemetry row keep the
+    # original recipe's name and version, exactly as before.
+    run_recipe=$recipe; acp_strip=0
+    if _verdict_schema_recipe "$recipe" \
+       && [[ ${prov:-$r0_p} == claude-acp ]]; then
+      if _strip_response_recipe "$recipe" "$rcpdir/$recipe.yaml"; then
+        run_recipe="$rcpdir/$recipe.yaml"; acp_strip=1
+        note "$recipe: claude-acp cannot call goose's final_output tool" \
+             "- running this rung without response.json_schema (§4.3)"
+      else
+        # A recipe with no `response:` to remove is already in the right
+        # shape; anything else here is unreadable or unexpected, and
+        # running the original is strictly what happened before this fix.
+        note "$recipe: nothing to strip for claude-acp - running the" \
+             "recipe as it stands (§4.3)"
+      fi
+    fi
     for (( attempt = 1; attempt <= tries + 1; attempt++ )); do
       st=0; : > "$raw"; : > "$vstdout"; : > "$vstderr"; _t0=$SECONDS
       # ENS-GSP-CALIB-001 FR-005/FR-008: the attribution floor for the
@@ -1315,7 +1388,12 @@ goose_run() {
       # only ever be "a backstop". FR-006 needs the real number, so the
       # exemption moves onto the pipeline itself with `!`, which leaves
       # PIPESTATUS alone.
-      if _verdict_schema_recipe "$recipe" \
+      # §4.3 live defect: a stripped rung has no schema left to validate,
+      # so it takes the text-mode path - the merged capture FR-010 already
+      # extracts from "exactly as for --output-format text". `(( ! ... ))`
+      # rather than a second provider test, so the capture mode and the
+      # recipe copy can never disagree about which rung this is.
+      if _verdict_schema_recipe "$recipe" && (( ! acp_strip )) \
          && goose_supports_output_format; then
         # ENS-GSP-VERD-001 FR-009: stdout and stderr captured SEPARATELY
         # (never merged via 2>&1) so FR-010's extraction reads a stream
@@ -1324,7 +1402,7 @@ goose_run() {
         # `tee` so this function's own stdout - what the caller
         # captures - carries the pristine stream.
         ! env "${run_env[@]}" timeout --kill-after=30s "$tmo" \
-          goose run --no-session --recipe "$recipe" \
+          goose run --no-session --recipe "$run_recipe" \
           --output-format json \
           ${prov:+--provider "$prov"} ${mdl:+--model "$mdl"} \
           "${safety_args[@]}" "${args[@]}" \
@@ -1336,14 +1414,14 @@ goose_run() {
         cat "$vstdout" "$vstderr" > "$raw" 2>/dev/null || true
       elif [[ ${GSP_TRANSPARENT:-0} == 1 ]]; then
         ! env "${run_env[@]}" timeout --kill-after=30s "$tmo" \
-          goose run --no-session --recipe "$recipe" \
+          goose run --no-session --recipe "$run_recipe" \
           ${prov:+--provider "$prov"} ${mdl:+--model "$mdl"} \
           "${safety_args[@]}" "${args[@]}" 2>&1 \
           | tee "$raw"
         st=${PIPESTATUS[0]}
       else
         ! env "${run_env[@]}" timeout --kill-after=30s "$tmo" \
-          goose run --no-session --recipe "$recipe" \
+          goose run --no-session --recipe "$run_recipe" \
           ${prov:+--provider "$prov"} ${mdl:+--model "$mdl"} \
           "${safety_args[@]}" "${args[@]}" 2>&1 \
           | tee "$raw" \
