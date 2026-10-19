@@ -325,7 +325,7 @@ vhard "$V/s-fr014-lastverdict.sh" \
   || fail "FR-014 last_verdict: NOT READY - DECIDE mapping"
 ok
 
-# is_ready_verdict: six-of-seven sites' rule (JSON-backed vs
+# verdict_is_ready: six-of-seven sites' rule (JSON-backed vs
 # markdown-only, both READY).
 mkdir -p "$V/cache14c"
 cat > "$V/cache14c/pr3-round1.json" <<'EOF'
@@ -336,21 +336,21 @@ python3 "$VL" render "$V/cache14c/pr3-round1.json" --recipe pr-review \
   > "$V/cache14c/pr3-round1.md"
 printf '## Verdict\nREADY\n' > "$V/cache14c/pr3-round2.md"
 cat > "$V/s-fr014-ready.sh" <<EOF
-is_ready_verdict "$V/cache14c/pr3-round1.md" || exit 1
-is_ready_verdict "$V/cache14c/pr3-round2.md" || exit 1
+verdict_is_ready "$V/cache14c/pr3-round1.md" || exit 1
+verdict_is_ready "$V/cache14c/pr3-round2.md" || exit 1
 EOF
 vhard "$V/s-fr014-ready.sh" \
-  || fail "FR-014 is_ready_verdict: JSON-backed and markdown-only must agree"
+  || fail "FR-014 verdict_is_ready: JSON-backed and markdown-only must agree"
 ok
 
-# loop)'s own rule: is_ready_or_decide_verdict accepts READY - DECIDE too,
+# loop)'s own rule: verdict_is_ready_or_decide accepts READY - DECIDE too,
 # and NOT READY - DECIDE is NOT ready (is_decide takes it from there).
 cat > "$V/s-fr014-loop.sh" <<EOF
-is_ready_or_decide_verdict "$V/cache14/pr1-round3.md" || exit 1
-if is_ready_or_decide_verdict "$V/cache14b/pr2-round3.md"; then exit 1; fi
+verdict_is_ready_or_decide "$V/cache14/pr1-round3.md" || exit 1
+if verdict_is_ready_or_decide "$V/cache14b/pr2-round3.md"; then exit 1; fi
 EOF
 vhard "$V/s-fr014-loop.sh" \
-  || fail "FR-014 is_ready_or_decide_verdict: loop)'s own rule"
+  || fail "FR-014 verdict_is_ready_or_decide: loop)'s own rule"
 ok
 
 # A ninth fixture: a JSON-backed round whose JSON FR-011 would reject.
@@ -361,10 +361,50 @@ mkdir -p "$V/cache14d"
 printf 'not json at all' > "$V/cache14d/pr4-round1.json"
 printf '## Verdict\nISSUES: 1\n' > "$V/cache14d/pr4-round1.md"
 cat > "$V/s-fr014-reject.sh" <<EOF
-if is_ready_verdict "$V/cache14d/pr4-round1.md"; then exit 1; fi
+if verdict_is_ready "$V/cache14d/pr4-round1.md"; then exit 1; fi
 EOF
 vhard "$V/s-fr014-reject.sh" \
   || fail "FR-014: a malformed sidecar must fall back to markdown, not crash"
+ok
+
+# Round fix-86 F1. The two helpers this branch added and PR #99's
+# verdict_is_ready were reconciled into ONE reader, so the merged
+# helper has to honour both sides' rules at once. Case A: the sidecar
+# outranks the markdown - a READY sidecar beside an ISSUES body is
+# READY, which is the FR-014 layering.
+mkdir -p "$V/cache14e"
+cat > "$V/cache14e/pr5-round1.json" <<'EOF'
+{"schema_version":"1.0","verdict":"READY","blocking_count":0,
+ "findings":[],"decisions":[],"coverage":[]}
+EOF
+printf '## Verdict
+ISSUES: 2
+' > "$V/cache14e/pr5-round1.md"
+cat > "$V/s-fr086-sidecar-wins.sh" <<EOF
+verdict_is_ready "$V/cache14e/pr5-round1.md" || exit 1
+EOF
+vhard "$V/s-fr086-sidecar-wins.sh" \
+  || fail "fix-86 F1: a READY sidecar must outrank an ISSUES markdown body"
+ok
+
+# Case B: with NO sidecar, the markdown read stays PR #99's scoped one.
+# A line starting with READY outside the ## Verdict section - quoted
+# prior-round text is the live case - must NOT read as a READY. This is
+# the bug the pre-merge fallback grep would have reintroduced.
+mkdir -p "$V/cache14f"
+cat > "$V/cache14f/pr6-round1.md" <<'EOF'
+## Verdict
+ISSUES: 1
+
+## Prior findings
+READY was last round's verdict; it no longer holds.
+EOF
+cat > "$V/s-fr086-scoped.sh" <<EOF
+if verdict_is_ready "$V/cache14f/pr6-round1.md"; then exit 1; fi
+if verdict_is_ready_or_decide "$V/cache14f/pr6-round1.md"; then exit 1; fi
+EOF
+vhard "$V/s-fr086-scoped.sh" \
+  || fail "fix-86 F1: a READY line outside ## Verdict is not a verdict"
 ok
 
 # =====================================================================

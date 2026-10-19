@@ -1,7 +1,7 @@
 id: OD-GSP-GATES-001-004
 title: Does a gate failure with an empty vitest delta read `fail`?
-status: proposed
-decided_by: spec-author (beyond the dictated scope; see the body)
+status: accepted
+decided_by: owner (delegated to Claude, overnight run 2026-10-18; …
 date: 2026-10-19
 scope: ENS-GSP-GATES-001 FR-012
 supersedes: none
@@ -10,6 +10,18 @@ revisit_when: the owner prefers the storefront's verdicts byte-identical …
 ---
 **revisit_when:** the owner prefers the storefront's verdicts
 byte-identical to today's, gate failures included
+
+**decided_by:** owner (delegated to Claude, overnight run 2026-10-18;
+revocable by reverting this PR)
+
+Accepted at the interim default §0.4 already records:
+"**OD-GSP-GATES-001-004** — a gate failure with an empty vitest delta
+reads `fail`, not `baseline`." The default is unchanged; it is now
+binding.
+
+**Background:** the owner delegated this overnight run's business
+decisions to Claude on 2026-10-18 ("make necessary business decisions
+… to unblock yourself"; config and permission overrides excluded).
 
 Yes. `failing_set` reads vitest marker lines only (`bin/gsp:2142-2145`),
 so a gate whose output has none — `bash tests/run` is exactly such a

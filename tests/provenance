@@ -614,3 +614,82 @@ python3 "$repo/libexec/gsp-clean" --help >/dev/null 2>&1 \
   || fail "gsp-clean does not run"; ok
 python3 "$repo/libexec/gsp-retro-ledger" --help >/dev/null 2>&1 \
   || fail "gsp-retro-ledger does not run"; ok
+# --- C42 (retro 2026-10-18): `gsp body` quotes the PR's own base -------
+# FR-002 says the sha is the latest commit on origin/<base> that touched
+# the spec. <base> used to be a hard `dev`, so on a stacked PR - whose
+# spec is on the parent branch, not on dev - the lookup found nothing and
+# fell back to the content hash of the working copy. The base now comes
+# from the PR itself; GSP_SPEC_BASE still overrides it.
+S="$P/stack"; rm -rf "$S"; mkdir -p "$S"
+git init -q --bare "$S/origin.git"
+git clone -q "$S/origin.git" "$S/main" 2>/dev/null
+git -C "$S/main" config user.email gsp-test@example.invalid
+git -C "$S/main" config user.name "gsp test"
+mkdir -p "$S/main/specs"
+printf '# Base\n' > "$S/main/specs/UNRELATED.md"
+git -C "$S/main" add -A
+git -C "$S/main" commit -qm "dev tip"
+git -C "$S/main" push -q origin HEAD:refs/heads/dev
+# the stacked parent branch is the only ref carrying the spec
+git -C "$S/main" checkout -q -b parent
+printf '**Specification ID:** ENS-STACK-001\n**Version:** 1.0.0\n# Stack\n' \
+  > "$S/main/specs/STACK_SPEC.md"
+git -C "$S/main" add specs/STACK_SPEC.md
+git -C "$S/main" commit -qm "spec on the parent branch"
+git -C "$S/main" push -q origin HEAD:refs/heads/parent
+git -C "$S/main" fetch -q origin
+parent_sha=$(git -C "$S/main" log -1 --format=%H origin/parent \
+               -- specs/STACK_SPEC.md)
+stack_hash=$(git -C "$S/main" hash-object "$S/main/specs/STACK_SPEC.md")
+[[ -n $parent_sha && $parent_sha != "$stack_hash" ]] \
+  || fail "C42 fixture: commit sha and content hash are indistinguishable"; ok
+
+# a `gh` that answers the FR-014 baseRefName lookup and nothing else
+cat > "$S/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GH_SHIM_CALLS:-/dev/null}"
+case "$*" in
+  *baseRefName*) printf '%s\n' "${GH_SHIM_BASE-parent}" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$S/gh"
+mkdir -p "$S/bin"; cp "$P/bin/goose" "$S/bin/goose"; cp "$S/gh" "$S/bin/gh"
+
+# body <cache> <extra-env...> -- <args>: no GSP_SPEC_BASE unless a case
+# sets one, which is the whole point of the case.
+stackbody() {
+  local cache=$1; shift
+  env PATH="$S/bin:$PATH" GSP_CACHE="$cache" GSP_MAIN="$S/main" \
+    GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$P/recipes" \
+    GOOSE_SESSIONS_DB="$P/absent.db" GOOSE_SHIM_OUT="$prose" "$@" \
+    "$repo/bin/gsp" body specs/STACK_SPEC.md "the stacked thing" 70
+}
+
+c="$S/c-base"; mkdir -p "$c"
+stackbody "$c" GH_SHIM_CALLS="$c/gh" >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "C42 stacked body failed"; }
+grep -q "^Spec: specs/STACK_SPEC.md@$parent_sha$" "$c/out" \
+  || fail "C42 body did not quote origin/parent: $(tail -2 "$c/out")"; ok
+grep -q 'baseRefName' "$c/gh" \
+  || fail "C42 body never asked the PR for its base"; ok
+
+# GSP_SPEC_BASE still wins: pinned to dev, where the spec does not exist,
+# the sha falls back to the content hash and the PR is never consulted.
+c="$S/c-override"; mkdir -p "$c"
+stackbody "$c" GH_SHIM_CALLS="$c/gh" GSP_SPEC_BASE=dev \
+  >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "C42 GSP_SPEC_BASE=dev body failed"; }
+grep -q "^Spec: specs/STACK_SPEC.md@$stack_hash$" "$c/out" \
+  || fail "C42 GSP_SPEC_BASE=dev was overridden: $(tail -2 "$c/out")"; ok
+[[ ! -s $c/gh ]] \
+  || fail "C42 explicit base still asked GitHub: $(cat "$c/gh")"; ok
+
+# and with no answer from `gh` (offline, or no such PR) the base is dev.
+# GH_SHIM_BASE= (empty, hence the shim's `-` rather than `:-`) is the
+# shim saying the lookup produced nothing.
+c="$S/c-offline"; mkdir -p "$c"
+stackbody "$c" GH_SHIM_BASE= >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "C42 offline body failed"; }
+grep -q "^Spec: specs/STACK_SPEC.md@$stack_hash$" "$c/out" \
+  || fail "C42 unanswered base lookup did not fall back to dev"; ok
