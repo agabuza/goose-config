@@ -40,6 +40,13 @@ source "$here/calibration"
 # and the fresh review base are never hidden behind an unrelated failure.
 source "$here/continuity"
 
+# The review lock's wait budget. No specification governs it, so it has
+# no suite of its own to sit in; it is sourced here because it reuses
+# tests/continuity's fixture repository, shims and `gspq` helper, and
+# because an operator-facing timeout must not sit behind an unrelated
+# red case either.
+source "$here/review-lock"
+
 # ENS-GSP-INSTALL-001 install-drift cases, same placement and the same
 # reason: ahead of the corpus cases, so a red case above cannot hide the
 # manifest, the provenance stamp, --check's second drift surface, or the
@@ -69,6 +76,25 @@ source "$here/amendment"
 # GitHub-rebuilt receipts, the cache sweep and the windowed retro are never
 # hidden behind an unrelated failure.
 source "$here/provenance"
+
+# ENS-GSP-GATES-001 configurable, hardened gate cases, same placement and
+# the same reason: ahead of the corpus cases, so the gate list, the
+# trapped work directory, the per-gate wall clock and the `gates` block
+# the review round hands the reviewer are never hidden behind an
+# unrelated failure. Every case is offline - no pnpm, no network, no
+# model call.
+source "$here/gates"
+# ENS-WORKFLOW-001 §4.3 live-defect cases (retro 2026-10-18): a PR
+# argument must be a number and -h/--help must print help, both before any
+# lock, log, cache write or gh call. Same placement and the same reason:
+# ahead of the corpus cases, so an unrelated red case cannot hide them.
+source "$here/prguard"
+
+# ENS-GSP-VERD-001 structured-verdict cases, same placement and the same
+# reason: ahead of the corpus cases, so the schema-identity check, the
+# extract/render/mismatch helpers and the JSON-first call sites are
+# never hidden behind an unrelated failure.
+source "$here/verdicts"
 
 # ENS-GSP-CORPUS-001 corpus-layout cases. Unlike the suites above they
 # read the repository's own specs/, the layout being what they test.

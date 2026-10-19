@@ -88,6 +88,99 @@ assert d['chatgpt_codex/gpt-5.6-sol']['source'] == 'cooldown', d
 PY
 ok
 
+# --- §4.3 live defect: a clock-form reset states its own zone ---------
+# Claude refuses with "resets 10:10pm (Europe/Warsaw)". Reading that
+# clock as UTC parked a live rung two extra hours per refusal under
+# CEST - 10 such rows in incidents.log, 2026-10-04..18 (retro
+# 2026-10-18 C26). The zone is part of the sentence, so read it.
+c="$H/c-tz"; mkdir -p "$c"
+reset_at() {   # reset_at <epoch> <text> -> the recorded ISO `until`
+  python3 "$CIRC" --file "$c/providers.json" --now "$1" record \
+    --provider p --model m --text "$2" | cut -f2
+}
+SUMMER=1784109600   # 2026-07-15T10:00:00Z - Warsaw is CEST, UTC+2
+WINTER=1768471200   # 2026-01-15T10:00:00Z - Warsaw is CET, UTC+1
+LATE=1784149200     # 2026-07-15T21:00:00Z - 23:10 in Warsaw already
+
+got=$(reset_at "$SUMMER" "resets 10:10pm (Europe/Warsaw)")
+[[ $got == 2026-07-15T20:10:00+00:00 ]] \
+  || fail "CEST reset recorded as $got, wanted 20:10Z"; ok
+got=$(reset_at "$WINTER" "resets 10:10pm (Europe/Warsaw)")
+[[ $got == 2026-01-15T21:10:00+00:00 ]] \
+  || fail "CET reset recorded as $got, wanted 21:10Z"; ok
+# 22:10 in Warsaw has already gone by, so the deadline is tomorrow's
+got=$(reset_at "$LATE" "resets 10:10pm (Europe/Warsaw)")
+[[ $got == 2026-07-16T20:10:00+00:00 ]] \
+  || fail "a passed reset did not roll to tomorrow: $got"; ok
+# a zoned reset is still the upstream's own promise, not a cooldown
+src=$(python3 "$CIRC" --file "$c/providers.json" --now "$SUMMER" \
+        record --provider p --model m \
+        --text "resets 10:10pm (Europe/Warsaw)" | cut -f3)
+[[ $src == reset ]] || fail "zoned reset sourced as $src"; ok
+# no suffix: the clock is read as UTC, exactly as it always was
+got=$(reset_at "$SUMMER" "resets 10:10pm")
+[[ $got == 2026-07-15T22:10:00+00:00 ]] \
+  || fail "no-suffix reset changed to $got"; ok
+# A zone we cannot resolve is not an exception, and it is not UTC
+# either: reading it as UTC is the two-hour bug above, dressed up. The
+# sentence is unparsed, so FR-002's ladder answers (F1, round 1).
+reset_src() {  # reset_src <epoch> <text> -> the recorded `source`
+  python3 "$CIRC" --file "$c/providers.json" --now "$1" record \
+    --provider p --model m --text "$2" | cut -f3
+}
+got=$(reset_src "$SUMMER" "quota spent, resets 10:10pm (Mars/Olympus)")
+[[ $got == cooldown ]] || fail "unknown zone sourced as $got"; ok
+# The same for a host whose Python has no zoneinfo at all, and for one
+# whose zoneinfo cannot find the tzdata: a shim shadows the stdlib
+# module so neither case needs this host to be stripped down.
+shim="$H/tz-nomod"; mkdir -p "$shim"
+cat > "$shim/zoneinfo.py" <<'EOF'
+raise ImportError("no zoneinfo on this build")
+EOF
+got=$(PYTHONPATH="$shim" reset_src "$SUMMER" \
+        "resets 10:10pm (Europe/Warsaw)")
+[[ $got == cooldown ]] || fail "zoneinfo-less host sourced as $got"; ok
+shim="$H/tz-nodata"; mkdir -p "$shim"
+cat > "$shim/zoneinfo.py" <<'EOF'
+class ZoneInfoNotFoundError(KeyError):
+    pass
+
+
+class ZoneInfo:
+    def __init__(self, key):
+        raise ZoneInfoNotFoundError(key)
+EOF
+got=$(PYTHONPATH="$shim" reset_src "$SUMMER" \
+        "resets 10:10pm (Europe/Warsaw)")
+[[ $got == cooldown ]] || fail "tzdata-less host sourced as $got"; ok
+# ... while a bare clock with no zone stated still reads as UTC there,
+# because that reading invents nothing.
+got=$(PYTHONPATH="$shim" reset_at "$SUMMER" "resets 10:10pm")
+[[ $got == 2026-07-15T22:10:00+00:00 ]] \
+  || fail "tzdata-less no-suffix reset changed to $got"; ok
+
+# A clock time inside the autumn fold happens twice. Warsaw turns
+# 03:00 CEST back to 02:00 CET on 2026-10-25, so "2:30am" is both
+# 00:30Z and 01:30Z. Taking only the first and then rolling to
+# tomorrow parks the rung ~23h past its own deadline (F2, round 1).
+FOLD_PRE=1792882800   # 2026-10-24T23:00:00Z - both occurrences ahead
+FOLD_MID=1792889100   # 2026-10-25T00:45:00Z - fold 0 gone, fold 1 not
+FOLD_POST=1792892700  # 2026-10-25T01:45:00Z - both gone
+got=$(reset_at "$FOLD_PRE" "resets 2:30am (Europe/Warsaw)")
+[[ $got == 2026-10-25T00:30:00+00:00 ]] \
+  || fail "first fold not taken: $got"; ok
+got=$(reset_at "$FOLD_MID" "resets 2:30am (Europe/Warsaw)")
+[[ $got == 2026-10-25T01:30:00+00:00 ]] \
+  || fail "second fold skipped: $got"; ok
+got=$(reset_at "$FOLD_POST" "resets 2:30am (Europe/Warsaw)")
+[[ $got == 2026-10-26T01:30:00+00:00 ]] \
+  || fail "rolled wrong once both folds passed: $got"; ok
+# The spring gap is the mirror case: 02:30 never happens in Warsaw on
+# 2026-03-29, so the next time that clock reads 2:30am is the 30th.
+got=$(reset_at 1774742400 "resets 2:30am (Europe/Warsaw)")
+[[ $got == 2026-03-30T00:30:00+00:00 ]] \
+  || fail "skipped clock time not rolled: $got"; ok
+
 # --- FR-002: 15m, 1h, 4h, then 4h forever, on one fixed clock --------
 c="$H/c-fr002"; mkdir -p "$c"
 NOW=1759266000
@@ -234,8 +327,10 @@ GSP_CACHE="$H/c-fr005" GSP_MAIN="$H/main" GOOSE_RECIPE_PATH="$H/recipes" \
   hard "$H/s-fr005.sh" || fail "FR-005 timeout table"; ok
 grep -q 'timeout --kill-after=30s "\$tmo" \\' "$repo/bin/gsp" \
   || fail "FR-005: goose run is not wrapped in timeout"; ok
-[[ $(grep -c 'timeout --kill-after=30s "\$tmo" \\' "$repo/bin/gsp") -eq 2 ]] \
-  || fail "FR-005: both goose run branches must be wrapped"; ok
+# ENS-GSP-VERD-001 FR-009 added a third capture branch (the separated
+# stdout/stderr path for the four schema'd recipes); all three wrap.
+[[ $(grep -c 'timeout --kill-after=30s "\$tmo" \\' "$repo/bin/gsp") -eq 3 ]] \
+  || fail "FR-005: every goose run branch must be wrapped"; ok
 
 # --- FR-006: exit 124/137 is `timeout`, and steps to the next rung ----
 cat > "$H/s-fr006a.sh" <<'EOF'
@@ -741,5 +836,5 @@ for r in "$repo"/recipes/*.yaml; do
     || fail "recipe does not parse as YAML: $r"
 done; ok
 
-unset -f hard grep_soon gate_log run_gates_fixture sl
+unset -f hard grep_soon gate_log run_gates_fixture sl reset_at
 unset -f mk_sync_fixture sync_check

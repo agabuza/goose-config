@@ -3,7 +3,7 @@
 **Specification ID:** ENS-GSP-CORPUS-001
 **Status:** Proposed — owner-directed (2026-10-07); OD-GSP-CORPUS-001-001
 and OD-GSP-CORPUS-001-002 proposed.
-**Version:** 1.0.5
+**Version:** 1.0.6
 
 ## 0. Scope notes and open questions
 
@@ -19,13 +19,21 @@ ENS-WORKFLOW-001 §2.5 (corpus layout) and §2.6 (decision records), in
 `agabuza/ensans-storefront`, define the target shape. This document does
 not restate them; it maps this corpus onto them and states only where the
 mapping needs a choice (§4). Adopting the storefront's layout here does
-not redefine the storefront workflow (house rule 6): no `bin/gsp`, recipe
-or `libexec/` behaviour changes.
+not redefine the storefront workflow (H-06): no recipe and no
+`libexec/` behaviour change, and the one `bin/gsp` change this unit makes
+— the queue renderer of FR-007 and FR-010 — is opt-in per repository
+(FR-011), so a storefront render stays byte-identical.
 
 **0.3 The top-level `README.md` is out of scope.** The 100 KB operator
 manual at the repository root, and `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`
 beside it, are a separate later unit (owner, 2026-10-07: "Phase 2,
-separate PRs"). This unit touches only `specs/` and `tests/`.
+separate PRs"). This unit touches `specs/`, `tests/` and — from v1.0.6 —
+the `gsp state` renderer in `bin/gsp` (§3) with the three root
+`README.md` lines that document it: the `gsp state write` and
+`gsp state check` rows of the command table, and the `gsp state write`
+paragraph below it. Correcting a manual line that the same change
+falsifies is not the phase-2 split; nothing else in the root files is
+touched.
 
 **0.4 Two calls are delegated and recorded `proposed`** (§2.6): where
 decision records live (OD-GSP-CORPUS-001-001) and whether
@@ -69,13 +77,37 @@ writes the scope into `decided_by`, and skips
 missing value. The implementer therefore completes each record by hand
 from its bullet (FR-004); fixing the generator is a non-goal (§5).
 
+**Queue churn, measured 2026-10-18 (retro C13) and again 2026-10-19.**
+Three of the queue's six columns are stable: `#`, `Title` and `Branch`
+come from the single `gh pr list` call and move only when a PR opens or
+closes. The other three move on every review round of every open PR.
+`Rounds` costs one `gh pr view --json comments` per open PR — seven
+extra calls on tonight's queue — and `Last verdict` and `Receipt` are
+read out of `$GSP_CACHE` (`pr<N>-round*.md`, `build-pr<N>.receipt`), so
+a committed value is one machine's cache. What that cost:
+
+- #87: an Opus spec-author round timed out after 1200 s re-running
+  `gsp state write` while other PRs advanced.
+- #88: each spec PR merge forced the others to merge main and
+  regenerate; both state files conflicted.
+- #83 round 4 F2 and #88 round 2 F1: Codex reviewers raised stale-queue
+  RECORD findings.
+- A spec PR's revert lands on state too: reverting the merge restores a
+  queue that was already stale.
+- Two of the three live columns are machine-local, so `gsp state check`
+  cannot pass on a second machine at all.
+
 ## 3. Scope
 
-In scope: every file under `specs/`, and one new `tests/corpus` suite
-sourced by `tests/run`.
+In scope: every file under `specs/`; one new `tests/corpus` suite
+sourced by `tests/run`; in `bin/gsp` the `gsp state` renderer alone —
+`state_queue`, `state_queue_row`, `state_write`, `state_check` and the
+`state` usage line (FR-007, FR-010, FR-011); and the three root
+`README.md` lines that document that command (§0.3).
 
-Out of scope: the root `README.md`, `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`,
-`INSTALL.md`, `bin/gsp`, `libexec/`, `recipes/`, `config.yaml`.
+Out of scope: the rest of the root `README.md`,
+`GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`, `INSTALL.md`, every other
+function in `bin/gsp`, `libexec/`, `recipes/`, `config.yaml`.
 
 ## 4. Requirements
 
@@ -97,6 +129,7 @@ specs/
   features/<slug>/decisions/<ID>.md
   changes/<date>-<doc-id>-v<version>.md
   state/queue.md, state/decisions.md   generated (FR-007)
+  state/queue.columns                  opt-in marker (FR-011)
 ```
 
 No `*.md` other than `README.md` and `constitution.md` sits directly in
@@ -213,16 +246,36 @@ can pass 80 columns, so the two are separate code spans).
 
 | ID | Requirement |
 |---|---|
-| **FR-007** | `specs/state/` is written by `gsp state write`, never by hand. |
+| **FR-007** | `specs/state/` is generated; the queue keeps stable columns. |
 | **FR-008** | The index check passes on the migrated corpus. |
+| **FR-010** | The live columns render to `$GSP_CACHE`, not into the repo. |
+| **FR-011** | The stable-column queue is opt-in per repository. |
+
+FR-010 and FR-011 are new in v1.0.6 and sit here, after FR-009's number:
+a requirement id never moves once it is written.
 
 **FR-007.** The implementing change commits `specs/state/queue.md` and
 `specs/state/decisions.md` as written by
-`GSP_MAIN=<checkout> GSP_REPO=agabuza/goose-config gsp state write`.
+`GSP_MAIN=<checkout> GSP_REPO=agabuza/goose-config gsp state write`;
+neither is edited by hand. `queue.md` carries exactly three columns —
+`#`, `Title`, `Branch` — one row per open PR, sorted by number, from the
+single `gh pr list` call that already yields all three. A title is
+written in full: never truncated, never ellipsised; a `|` inside it
+stays escaped as it is today. No `Rounds`, `Last verdict` or `Receipt`
+column is committed (FR-010). `decisions.md`, the generated-at header
+and the index sha that stamps it are unchanged. `gsp state check`
+re-renders those three columns and compares only them, so no live value
+can make a committed file drift, and the check reads no `$GSP_CACHE`.
 *Acceptance:* `tests/corpus` asserts, offline, that both files carry the
-generator header stamped with the current corpus sha. `gsp state check`
-re-renders the queue from GitHub, so it is not part of `tests/run`; the
-implementer runs it and states its result in the implementing PR body.
+generator header stamped with the current corpus sha — that assertion is
+unchanged by this amendment. A second case renders a queue into a temp
+dir with a stubbed `gh` and a `stable` marker, keeps the bytes, then
+simulates a review round on another open PR — one more
+`## Round N addressed` comment from the stub, a new `pr<N>-round<R>.md`
+and a `build-pr<N>.receipt` under a temp `$GSP_CACHE` — re-renders, and
+asserts `cmp` finds `queue.md` byte-identical. `gsp state check` reaches
+GitHub, so it is not part of `tests/run`; the implementer runs it and
+states its result in the implementing PR body (§4.7).
 
 **FR-008.** `gsp-spec-index --root . check` reports `ok` with 0 warnings,
 0 register rows and 15 records, and indexes every specification under
@@ -232,6 +285,48 @@ this repository to rebuild it, a committed copy would go stale on the
 first amendment, and every reader already builds the index from disk.
 *Acceptance:* `tests/corpus` runs the check against the repository
 itself and asserts the counts above.
+
+**FR-010.** `gsp state write` also writes
+`$GSP_CACHE/state/queue-live.md`: the same rows with today's six columns
+in today's order (`#`, `Title`, `Branch`, `Rounds`, `Last verdict`,
+`Receipt`) under the same generated-at header, and it prints that table
+on stdout. `gsp state live` prints the last such render from disk, with
+no GitHub call, and exits 1 naming `gsp state write` when there is none.
+`$GSP_CACHE` lies outside every checkout, so the live render is
+uncommitted by construction and `.gitignore` needs no new rule.
+`gsp state check` ignores it: a missing or stale `queue-live.md` is not
+drift.
+*Acceptance:* `tests/corpus` asserts that a write into a temp dir leaves
+`$GSP_CACHE/state/queue-live.md` holding the six-column header and one
+row per stubbed PR, that no file under the rendered dir names a live
+column, and that `gsp state live` reprints that file with `gh` shimmed
+to fail.
+
+**FR-011.** The three-column render is opt-in per repository, keyed to
+the directory being rendered: `gsp state write` and `gsp state check`
+read `<dir>/queue.columns`, which this repository commits as one line
+reading `stable`. Absent, both render today's six columns; reading
+`stable`, the three of FR-007; holding anything else, the command stops
+and names the two accepted values, `stable` and `live`.
+`queue.columns` is the one hand-written file under `specs/state/`
+(FR-007), and the index already skips that directory (FR-008).
+
+The alternative was to change the renderer for every corpus and amend
+the storefront's `specs/README.md` in a paired storefront PR. This
+document takes the opt-in because (a) that README states in §1 and §6
+that the queue carries "review rounds, verdicts, and receipts"
+(v1.0.19, 2026-10-15), so an unconditional change falsifies another
+repository's corpus, and H-06 puts storefront-visible behaviour out of
+scope for a specification written here; (b) a paired PR couples two
+merges in two repositories — the cross-PR ordering cost this amendment
+exists to remove; (c) the storefront's queue is not the one that churns
+(§2) — this corpus's spec PRs are. The storefront may opt in later by
+committing its own `queue.columns`, with no further change here.
+*Acceptance:* with no marker, a render into a temp dir is byte-identical
+to the six-column table `tests/run`'s existing state suite already
+asserts, and that suite is unchanged and still passes (§7 item 10);
+with the marker, the same inputs render three columns; with any other
+word in it, `gsp state write` exits non-zero naming `stable` and `live`.
 
 ### 4.6 No dangling path
 
@@ -253,6 +348,17 @@ one, and are left alone (§0.2).
 `specs/changes/` and in `tests/corpus` itself, which names the pattern
 it searches for.
 
+### 4.7 Implementing-PR hand-off
+
+Every obligation this document places on the implementing PR's body:
+
+| Requirement | PR-body evidence |
+|---|---|
+| §4.5 FR-007 | The `gsp state check` run and its result. |
+| §4.5 FR-011 | That `tests/run`'s state suite is unchanged. |
+| §6 metric | The `wc -c` figures, from the command §6 names. |
+| §7 item 8 | The moved-spec diff command and its result. |
+
 ## 5. Non-goals
 
 - Splitting the root `README.md` or `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`
@@ -263,6 +369,12 @@ it searches for.
 - Writing `acceptance.md` files; the storefront layout allows them, and
   none exists to move.
 - Any change to a requirement's meaning in the ten specifications.
+- Changing `specs/state/decisions.md`, the generated-at header, or the
+  index sha that stamps it (FR-007).
+- Committing the live render, or any second committed state file: the
+  live columns are cache, not corpus (FR-010).
+- Any change in `agabuza/ensans-storefront`, paired or otherwise
+  (FR-011).
 
 ## 6. Success metric
 
@@ -281,13 +393,21 @@ settled decisions. That is reported, not targeted; the requirement
 bodies are the bulk and stay whole (§0.1). Every figure is measured with
 `wc -c` on the implementing PR's head and stated in its body.
 
+From v1.0.6 the unit carries a second, countable metric: a review round
+on an open PR changes no committed file. Before, a round could move
+`Rounds`, `Last verdict` or `Receipt` in `specs/state/queue.md`; after,
+the committed queue moves only when a PR opens or closes. FR-007's
+acceptance case measures it; it is not estimated.
+
 ## 7. Acceptance
 
 This specification is satisfied when:
 
 1. Every requirement in §4 has a case in a new `tests/corpus`, sourced by
    `tests/run` the way `install` and `calibration` are, running offline
-   against the repository's own `specs/`.
+   against the repository's own `specs/` (the FR-007, FR-010 and FR-011
+   cases render into a temp dir with a stubbed `gh` and a temp
+   `$GSP_CACHE`; they are offline too).
 2. `bash tests/run` exits 0.
 3. Every recipe under `recipes/` still parses as YAML (none is touched).
 4. No line added or modified exceeds 80 columns. Moved text is not
@@ -303,6 +423,9 @@ This specification is satisfied when:
    ignoring the FR-003/FR-005 deletions and path updates, is empty
    (§0.1); the implementing PR body shows that diff's command and result.
 9. This specification PR and its implementing PR are never self-merged
-   (house rule 5).
+   (H-05).
+10. `tests/run`'s existing state suite passes unmodified: a directory
+    with no `queue.columns` marker still gets the six-column render
+    (FR-011).
 
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.6

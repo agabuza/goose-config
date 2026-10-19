@@ -426,6 +426,250 @@ argv_has "$ch/goose.argv" spec-review-amendment \
   || fail "FR-005 spec-review amendment recipe was not invoked"
 ok
 
+# --- retro 2026-10-18 (ENS-WORKFLOW-001 §4.3 live defect, candidate C2):
+# every READY writes the ack, and the planner measures the PR's OWN
+# delta rather than ready_sha..head ---------------------------------------
+
+# R1: a BARE `gsp review` - no loop anywhere near it - leaves the ack
+# behind. Before this fix only `loop`/`specloop` wrote it, so the light
+# path above (which needs ready_ack_sha) could never fire after the 53+22
+# bare review/specreview calls the operator wrappers made since 10-04.
+cr1="$K/c-amend-ack"; newcache "$cr1"
+[[ ! -e "$cr1/ready-ack-pr90" ]] || fail "R1 fixture cache is not clean"
+GH_BRANCH=amend/pr90 GH_HEAD_OID="$AM_HEAD90" IO_HEAD="$AM_HEAD90" \
+  gspq "$cr1" review 90 >"$cr1/out" 2>&1 \
+  || fail "R1 bare review round failed: $(tail -30 "$cr1/out")"
+[[ -r "$cr1/ready-ack-pr90" ]] \
+  || fail "R1 a bare READY review wrote no ready ack: $(cat "$cr1/out")"
+grep -q "^sha=$AM_HEAD90$" "$cr1/ready-ack-pr90" \
+  || fail "R1 the ack names the wrong head: $(cat "$cr1/ready-ack-pr90")"
+grep -q '^verdict=READY$' "$cr1/ready-ack-pr90" \
+  || fail "R1 the ack verdict is not READY"
+ok
+
+# R2: `gsp specreview` inherits the same write through its own exec into
+# `review)` - it is one `exec "$0" review`, no second code path.
+cr2="$K/c-amend-ack-spec"; newcache "$cr2"
+GH_BRANCH=amend/pr90 GH_HEAD_OID="$AM_HEAD90" IO_HEAD="$AM_HEAD90" \
+  GSP_REVIEW_PROVIDER= GSP_REVIEW_MODEL= \
+  gspq "$cr2" specreview 90 >"$cr2/out" 2>&1 \
+  || fail "R2 bare specreview round failed: $(tail -30 "$cr2/out")"
+grep -q "^sha=$AM_HEAD90$" "$cr2/ready-ack-pr90" \
+  || fail "R2 specreview wrote no ready ack: $(tail -30 "$cr2/out")"
+ok
+
+# R3: the RISK the unit names - a turn-capped (PARTIAL) READY must never
+# be acked. verdict_is_ready reads the verdict VALUE, so the ack is
+# correct in the order `review)` actually runs these: cap first, the
+# AMENDMENT line second, the ack last.
+cat > "$AMC/s-verdict.sh" <<'EOF'
+d=$(mktemp -d); f="$d/f.md"
+ready() { printf '## Verdict\n`READY`\n\n## Findings\nnone\n' > "$f"; }
+ready
+if ! verdict_is_ready "$f"; then echo "READY not read as READY"; exit 1; fi
+ready
+mark_verdict_partial "$f" 25 25
+if verdict_is_ready "$f"; then echo "PARTIAL read as READY"; exit 1; fi
+ready
+mark_verdict_partial "$f" 25 25
+insert_amendment_note "$f" "AMENDMENT round: cumulative delta (3 lines)"
+if verdict_is_ready "$f"; then echo "capped amendment acked"; exit 1; fi
+ready
+insert_amendment_note "$f" "AMENDMENT round: cumulative delta (3 lines)"
+if ! verdict_is_ready "$f"; then echo "amendment READY lost"; exit 1; fi
+printf '## Verdict\n`ISSUES: 1`\n\n## Findings\n\nREADY is a word here\n' \
+  > "$f"
+if verdict_is_ready "$f"; then echo "prose read as a verdict"; exit 1; fi
+rm -rf "$d"
+EOF
+amsh "$AMC/s-verdict.sh" || fail "R3 verdict_is_ready"; ok
+
+# R4/R5/R6: the own-delta fixture. A stacked PR syncs its base in: the
+# head moves by every line the base moved (the seven merge-only
+# post-READY rounds measured 10105, 9816, 6186, 96, 6178, 8920 and 8561
+# lines that way, six of them escalating over work nobody on the PR
+# wrote), while the PR's own contribution has not changed at all.
+SY="$AM/sync"; git init -q -b main "$SY"
+git -C "$SY" config user.email t@example.invalid
+git -C "$SY" config user.name tester
+printf 'base\n' > "$SY/a.txt"; printf -- '-- a sql comment\n' > "$SY/q.sql"
+git -C "$SY" add -A; git -C "$SY" commit -qm base
+git -C "$SY" checkout -q -b feat
+printf 'base\nalpha\n' > "$SY/a.txt"; git -C "$SY" commit -qam "pr work"
+SY_READY=$(git -C "$SY" rev-parse HEAD)
+git -C "$SY" checkout -q main
+for n in $(seq 1 300); do printf 'l%s\n' "$n" >> "$SY/big.txt"; done
+printf -- '-- the base edits this comment too\n' > "$SY/q.sql"
+git -C "$SY" add -A; git -C "$SY" commit -qm "base moves on"
+git -C "$SY" checkout -q feat
+git -C "$SY" merge -q --no-edit main
+SY_MERGED=$(git -C "$SY" rev-parse HEAD)
+
+# R4: the measure this fix replaces would have seen 300+ lines here.
+old_measure=$(git -C "$SY" diff --shortstat "$SY_READY..$SY_MERGED" \
+  | awk '{for (i=1;i<=NF;i++)
+            if ($(i+1) ~ /^insertion|^deletion/) n+=$i}
+         END{print n+0}')
+(( old_measure > 200 )) \
+  || fail "R4 fixture does not reproduce an inflated ready..head measure"
+out=$(amplan --repo-dir "$SY" --base main --ready-sha "$SY_READY" \
+       --head-sha "$SY_MERGED") || fail "R4 merge-only plan failed"
+[[ $(amfield "$out" ancestor) == true ]] \
+  || fail "R4 a merge commit is still a descendant of the ack: $out"
+[[ $(amfield "$out" lines) == 0 ]] \
+  || fail "R4 a base-sync merge is not 0 own lines (was $old_measure): $out"
+[[ $(amfield "$out" new_files) == "[]" ]] \
+  || fail "R4 base-only files leaked into new_files: $out"
+[[ $(amfield "$out" decision) == amendment ]] \
+  || fail "R4 a merge-only sync should stay light: $out"
+ok
+
+# R5: a real fix after that merge measures the FIX, not the base.
+printf 'base\nalpha\nthe fix\n' > "$SY/a.txt"
+git -C "$SY" commit -qam "a real fix, after the sync"
+SY_FIX=$(git -C "$SY" rev-parse HEAD)
+out=$(amplan --repo-dir "$SY" --base main --ready-sha "$SY_READY" \
+       --head-sha "$SY_FIX") || fail "R5 fix-after-merge plan failed"
+[[ $(amfield "$out" lines) == 1 ]] \
+  || fail "R5 the fix's own delta is not 1 line: $out"
+[[ $(amfield "$out" new_files) == "[]" ]] \
+  || fail "R5 an edit to an already-reviewed file is not a new file: $out"
+[[ $(amfield "$out" decision) == amendment ]] \
+  || fail "R5 a one-line fix after a base sync should stay light: $out"
+ok
+
+# R6: the escalation rules still bite on the PR's OWN new file, and the
+# file the BASE brought in (big.txt) is not one of them.
+printf 'fresh\n' > "$SY/c.txt"; git -C "$SY" add c.txt
+git -C "$SY" commit -qm "the PR adds its own new file"
+SY_NEW=$(git -C "$SY" rev-parse HEAD)
+out=$(amplan --repo-dir "$SY" --base main --ready-sha "$SY_READY" \
+       --head-sha "$SY_NEW") || fail "R6 new-file plan failed"
+[[ $(amfield "$out" new_files) == '["c.txt"]' ]] \
+  || fail "R6 new_files is not exactly the PR's own new file: $out"
+[[ $(amfield "$out" decision) == escalate ]] \
+  || fail "R6 a new file no longer escalates: $out"
+ok
+out=$(GSP_AMEND_MAX_LINES=0 amplan --repo-dir "$SY" --base main \
+       --ready-sha "$SY_READY" --head-sha "$SY_FIX") \
+  || fail "R6 threshold plan failed"
+[[ $(amfield "$out" decision) == escalate ]] \
+  || fail "R6 the line threshold no longer bites on the own delta: $out"
+ok
+
+# R7: every decision is also one durable incidents.log row - what §6
+# measures light against escalate from, and what nothing wrote before.
+cr7="$K/c-amend-log"; newcache "$cr7"
+seed_ready_ack "$cr7" 90 "$AM_READY90"
+GH_BRANCH=amend/pr90 GH_HEAD_OID="$AM_HEAD90" IO_HEAD="$AM_HEAD90" \
+  gspq "$cr7" review 90 >"$cr7/out" 2>&1 \
+  || fail "R7 light round failed: $(tail -30 "$cr7/out")"
+awk -F'\t' '$3 == "amend" && $4 == "pr#90" && $5 == "light"' \
+  "$cr7/incidents.log" | grep -q . \
+  || fail "R7 no light row in incidents.log: $(cat "$cr7/incidents.log")"
+grep -q 'lines=' "$cr7/incidents.log" \
+  || fail "R7 the light row does not carry its line count"
+ok
+cr8="$K/c-amend-log-esc"; newcache "$cr8"
+seed_ready_ack "$cr8" 91 "$AM_READY91"
+GH_BRANCH=amend/pr91 GH_HEAD_OID="$AM_HEAD91" IO_HEAD="$AM_HEAD91" \
+  gspq "$cr8" review 91 >"$cr8/out" 2>&1 \
+  || fail "R8 escalate round failed: $(tail -30 "$cr8/out")"
+awk -F'\t' '$3 == "amend" && $4 == "pr#91" && $5 == "escalate"' \
+  "$cr8/incidents.log" | grep -q . \
+  || fail "R8 no escalate row in incidents.log: $(cat "$cr8/incidents.log")"
+ok
+
+# R9: specloop's READY ack is written ABOVE the is_decide break, so a
+# `READY - DECIDE` round no longer breaks out one line before the write.
+python3 - "$repo/bin/gsp" <<'PY' || fail "R9 specloop ack order"
+import sys
+src = open(sys.argv[1], encoding="utf-8").read()
+block = src.split("\nspecloop)", 1)[1].split("\nloop)", 1)[0]
+ack = block.index('ready_ack_write "$pr" READY')
+brk = block.index('if is_decide "$ff"; then decide_packet')
+assert ack < brk, "specloop still writes the ack after the DECIDE break"
+PY
+ok
+
+# R10 (round 1 F1): verdict_is_ready is the ONLY way a verdict is read.
+# The helper exists because a whole-file grep "also matches the word
+# inside a finding's own prose" (R3 proves it), but round 1 landed it at
+# the `review)` ack alone - `specloop`'s and `loop`'s own acks, and the
+# five "this PR is clean, go merge it" breaks, still grepped the whole
+# posted body. So this asserts the raw grep survives in exactly one
+# place: the helper's own body, over the extracted verdict VALUE.
+python3 - "$repo/bin/gsp" <<'R10' || fail "R10 whole-file READY grep"
+import re, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+raw = re.compile(r"grep -qE '\^\[\[:space:\]\]\*`\?READY'(?P<arg>[^\n]*)")
+hits = [m.group("arg").strip() for m in raw.finditer(src)]
+assert hits == ['<<<"$v"'], f"whole-file READY greps remain: {hits}"
+for name in ("specloop)", "loop)"):
+    block = src.split("\n" + name, 1)[1].split("ready_ack_write", 1)[0]
+    assert "verdict_is_ready" in block, f"{name} ack is not verdict-gated"
+R10
+ok
+
+# R11 (round 1 F2): a file whose only change is a mode flip has no
+# `---`/`+++` and no `@@`, so _patch_map had nothing to resolve its path
+# from until the NEXT file's header arrived - by which point it had
+# already flushed. Any mode-only file not last in diff order vanished
+# from the map: uncounted, unreported, so a `chmod +x` H-01 polices rode
+# the light path unseen. a-script.sh sorts before z.txt.
+MO="$AM/mode"; git init -q -b main "$MO"
+git -C "$MO" config user.email t@example.invalid
+git -C "$MO" config user.name tester
+printf 'x\n' > "$MO/a-script.sh"; printf 'z\n' > "$MO/z.txt"
+git -C "$MO" add -A; git -C "$MO" commit -qm base
+git -C "$MO" checkout -q -b feat
+printf 'z\npr work\n' > "$MO/z.txt"; git -C "$MO" commit -qam "pr work on z"
+MO_READY=$(git -C "$MO" rev-parse HEAD)
+chmod +x "$MO/a-script.sh"
+printf 'z\npr work\nfix\n' > "$MO/z.txt"
+git -C "$MO" commit -qam "chmod a-script.sh + a 1-line fix to z"
+MO_HEAD=$(git -C "$MO" rev-parse HEAD)
+git -C "$MO" diff --no-color -U0 --no-renames "$MO_READY..$MO_HEAD" \
+  | grep -q '^new mode ' \
+  || fail "R11 fixture reproduces no mode-only change"
+out=$(amplan --repo-dir "$MO" --base main --ready-sha "$MO_READY" \
+       --head-sha "$MO_HEAD") || fail "R11 mode-only plan failed"
+[[ $(amfield "$out" new_files) == '["a-script.sh"]' ]] \
+  || fail "R11 a non-last mode-only file is missing from the map: $out"
+[[ $(amfield "$out" decision) == escalate ]] \
+  || fail "R11 a mode flip rode the light path undetected: $out"
+amfield "$out" reason | grep -q 'a-script.sh' \
+  || fail "R11 the reason does not name the mode-flipped path: $out"
+ok
+
+# R11b: a mode-only file LAST in diff order kept working through the
+# end-of-loop resolve - that arm is what masked the bug, so it is the
+# one a future refactor is most likely to drop. Its own repo: here the
+# mode-flipped path must be untouched by the PR at ready time, so that
+# its ONLY entry in the diff is `old mode`/`new mode` with no `@@`.
+ML="$AM/mode-last"; git init -q -b main "$ML"
+git -C "$ML" config user.email t@example.invalid
+git -C "$ML" config user.name tester
+printf 'm\n' > "$ML/m.txt"; printf 'z\n' > "$ML/z.txt"
+git -C "$ML" add -A; git -C "$ML" commit -qm base
+git -C "$ML" checkout -q -b feat
+printf 'm\npr work\n' > "$ML/m.txt"
+git -C "$ML" commit -qam "pr work on m"
+ML_READY=$(git -C "$ML" rev-parse HEAD)
+printf 'a\n' > "$ML/a.txt"; git -C "$ML" add a.txt
+git -C "$ML" add --chmod=+x z.txt
+git -C "$ML" commit -qm "a new a.txt, then a mode-only z.txt last"
+ML_HEAD=$(git -C "$ML" rev-parse HEAD)
+ML_MB=$(git -C "$ML" merge-base main "$ML_HEAD")
+git -C "$ML" diff --no-color -U0 --no-renames "$ML_MB..$ML_HEAD" \
+  | tail -3 | grep -q '^new mode ' \
+  || fail "R11b fixture does not end on a mode-only file"
+out=$(amplan --repo-dir "$ML" --base main --ready-sha "$ML_READY" \
+       --head-sha "$ML_HEAD") || fail "R11b last-file mode-only plan failed"
+amfield "$out" new_files | grep -q 'z.txt' \
+  || fail "R11b a LAST mode-only file is missing from the map: $out"
+ok
+
 # --- FR-011/FR-012/FR-013: `gsp decide <pr>` ----------------------------
 DK="$tmp/decide"; mkdir -p "$DK/bin" "$DK/main/specs"
 cat > "$DK/bin/gh" <<'EOF'

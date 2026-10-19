@@ -1,0 +1,516 @@
+# ENS-GSP-GATES-001: one case per FR row, sourced by tests/run.
+#
+# Sourced early, like every suite above it: tests/run stops at its first
+# failure, and these cases gate the one command that produces this
+# repository's single deterministic fact - `bash tests/run` itself.
+#
+# Every case is local. No pnpm, no network, no model call, no read of
+# the real ~/.cache/gsp: each case names its own $GSP_CACHE and its own
+# $GSP_GATES_TMP, and the gate entries are `echo`, `exit` and `sleep`.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+G="$tmp/gates"; mkdir -p "$G/bin" "$G/recipes"
+
+# The library split tests/hardening uses: everything up to the command
+# dispatcher, so gate_list_for/gate_parse/gate_budget can be called
+# directly without inventing an argument to reach them.
+GLIB="$G/gsp-lib.sh"
+awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$GLIB"
+grep -q '^run_gates() {' "$GLIB" || fail "gsp library split lost run_gates"
+grep -q '^gate_list_for() {' "$GLIB" \
+  || fail "gsp library split lost gate_list_for"; ok
+
+# glib <snippet>: evaluate <snippet> with that library loaded. $GSP_*
+# comes from the caller, so each case states what it needs.
+glib() { GSP_CACHE="${GSP_CACHE:-$G/libcache}" \
+           bash -euo pipefail -c 'source "$1"; eval "$2"' _ "$GLIB" "$1"; }
+
+# gsp <cache> <gates-tmp> <args...>: one `gsp` run, fully pinned.
+gg() {
+  local cache=$1 gt=$2; shift 2
+  mkdir -p "$cache"
+  GSP_CACHE="$cache" GSP_GATES_TMP="$gt" GSP_MAIN="$G/src" \
+    GSP_REPO="${GSP_REPO:-fixture/repo}" GSP_NO_DRIFT_CHECK=1 \
+    GOOSE_RECIPE_PATH="$G/recipes" GOOSE_SESSIONS_DB="$G/absent.db" \
+    bash "$repo/bin/gsp" "$@"
+}
+
+# A real git work tree, so FR-021's `### commit:` is a sha and not a
+# guess: `git archive` output is not a work tree, which is exactly why
+# FR-021 lets the caller supply the sha.
+mkdir -p "$G/src"
+git init -q "$G/src"
+git -C "$G/src" config user.email t@example.invalid
+git -C "$G/src" config user.name tester
+printf 'fixture\n' > "$G/src/README.md"
+git -C "$G/src" add -A
+git -C "$G/src" commit -qm "fixture"
+G_HEAD=$(git -C "$G/src" rev-parse HEAD)
+
+# --- FR-002: the default list is the storefront's five pnpm scripts ---
+want='pnpm install;pnpm validate:catalog;pnpm check;pnpm test;pnpm build'
+got=$(glib 'printf "%s" "$(gate_list_for agabuza/ensans-storefront)"')
+[[ $got == "$want" ]] \
+  || fail "FR-002 default list is '$got', not '$want'"; ok
+# ... and its labels are the five `--- pnpm ... ---` headers, in order
+hdrs=$(glib 'gate_parse "$(gate_list_for agabuza/ensans-storefront)" \
+  | sed "s/^/--- /;s/$/ ---/"')
+[[ $(grep -c . <<<"$hdrs") -eq 5 ]] \
+  || fail "FR-002 expected five headers, got: $hdrs"; ok
+[[ $(head -1 <<<"$hdrs") == '--- pnpm install ---' ]] \
+  || fail "FR-002 first header is '$(head -1 <<<"$hdrs")'"; ok
+[[ $(tail -1 <<<"$hdrs") == '--- pnpm build ---' ]] \
+  || fail "FR-002 last header is '$(tail -1 <<<"$hdrs")'"; ok
+
+# --- FR-003: the per-repo table, and GSP_GATES over it ----------------
+got=$(glib 'printf "%s" "$(gate_list_for agabuza/goose-config)"')
+[[ $got == 'bash tests/run' ]] \
+  || fail "FR-003 goose-config resolves to '$got'"; ok
+got=$(GSP_GATES='echo x' glib \
+  'printf "%s" "$(gate_list_for agabuza/goose-config)"')
+[[ $got == 'echo x' ]] || fail "FR-003 GSP_GATES lost to the table"; ok
+got=$(GSP_GATES='echo x' glib \
+  'printf "%s" "$(gate_list_for agabuza/ensans-storefront)"')
+[[ $got == 'echo x' ]] \
+  || fail "FR-003 GSP_GATES lost to the default"; ok
+grep -q "agabuza/goose-config) printf '%s' 'bash tests/run'" "$repo/bin/gsp" \
+  || fail "FR-003 the per-repo table is not a table in bin/gsp"; ok
+
+# --- FR-001: `;`-separated, trimmed, empties skipped ------------------
+c="$G/c-fr001"; t="$G/t-fr001"
+GSP_GATES='echo one;;  echo two  ' gg "$c" "$t" gates "$G/src" one \
+  >/dev/null 2>&1 || fail "FR-001 gates run failed"
+n=$(grep -c '^--- ' "$c/gates-one.log")
+[[ $n -eq 2 ]] || fail "FR-001 expected two labels, got $n:
+$(grep '^--- ' "$c/gates-one.log")"; ok
+grep -qx -- '--- echo one ---' "$c/gates-one.log" \
+  || fail "FR-001 'echo one' is not a label"; ok
+grep -qx -- '--- echo two ---' "$c/gates-one.log" \
+  || fail "FR-001 'echo two' was not trimmed to a label"; ok
+# a fresh shell per entry: a cd in one entry cannot reach the next
+c="$G/c-fr001b"; t="$G/t-fr001b"
+GSP_GATES='cd /;pwd' gg "$c" "$t" gates "$G/src" fresh >/dev/null 2>&1 \
+  || fail "FR-001 fresh-shell run failed"
+grep -q "^$t/g\." "$c/gates-fresh.log" \
+  || fail "FR-001 a cd in one entry reached the next:
+$(cat "$c/gates-fresh.log")"; ok
+# zero entries dies naming GSP_GATES, and runs nothing
+c="$G/c-fr001c"; t="$G/t-fr001c"; rc=0
+GSP_GATES=';' gg "$c" "$t" gates "$G/src" zero >"$c-out" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-001 an empty list exited 0"; ok
+grep -q 'GSP_GATES' "$c-out" \
+  || fail "FR-001 the empty-list message does not name GSP_GATES:
+$(cat "$c-out")"; ok
+[[ -e "$c/gates-zero.log" ]] && fail "FR-001 an empty list still ran"; ok
+
+# --- FR-002: the header block carries `### gates:` --------------------
+grep -qx '### gates: echo one;;  echo two  ' "$G/c-fr001/gates-one.log" \
+  || fail "FR-002 no '### gates:' line:
+$(head -8 "$G/c-fr001/gates-one.log")"; ok
+
+# --- FR-002/FR-010: a failing gate names its whole label --------------
+c="$G/c-fr002"; t="$G/t-fr002"
+GSP_GATES='pnpm install' gg "$c" "$t" gates "$G/src" lbl >/dev/null 2>&1 \
+  || fail "FR-002 label run failed"
+grep -qx 'GATE FAILED: pnpm install' "$c/gates-lbl.log" \
+  || fail "FR-002 the failure line is not the whole label (OD-002):
+$(grep GATE "$c/gates-lbl.log")"; ok
+grep -qx 'GATE FAILED: install' "$c/gates-lbl.log" \
+  && fail "FR-002 the old truncated label survived"; ok
+
+# --- FR-004: the gate environment is per-repo -------------------------
+c="$G/c-fr004"; t="$G/t-fr004"
+cnt="compgen -e | grep -c '^GSP_' || true"
+GSP_REPO=agabuza/goose-config GSP_GATES="$cnt" \
+  gg "$c" "$t" gates "$G/src" env1 >/dev/null 2>&1 \
+  || fail "FR-004 clean-env run failed"
+got=$(sed -n '/^--- /,$p' "$c/gates-env1.log" | sed -n '2p')
+[[ $got == 0 ]] \
+  || fail "FR-004 goose-config saw $got GSP_* variables, not 0"; ok
+c="$G/c-fr004b"; t="$G/t-fr004b"
+GSP_REPO=agabuza/goose-config GSP_GATES_ENV=inherit GSP_GATES="$cnt" \
+  gg "$c" "$t" gates "$G/src" env2 >/dev/null 2>&1 \
+  || fail "FR-004 inherit run failed"
+got=$(sed -n '/^--- /,$p' "$c/gates-env2.log" | sed -n '2p')
+[[ $got -gt 0 ]] \
+  || fail "FR-004 GSP_GATES_ENV=inherit still stripped the environment"; ok
+rc=0
+GSP_GATES_ENV=sideways GSP_GATES='echo x' \
+  gg "$G/c-fr004c" "$G/t-fr004c" gates "$G/src" env3 \
+  >"$G/c-fr004c-out" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-004 a bad GSP_GATES_ENV exited 0"; ok
+grep -q 'GSP_GATES_ENV' "$G/c-fr004c-out" \
+  || fail "FR-004 the message does not name GSP_GATES_ENV"; ok
+
+# --- FR-005: the work dir is $GSP_GATES_TMP's g.XXXXXX ----------------
+c="$G/c-fr005"; t="$G/t-fr005"
+GSP_GATES='pwd' gg "$c" "$t" gates "$G/src" cwd >/dev/null 2>&1 \
+  || fail "FR-005 pwd run failed"
+got=$(sed -n '/^--- pwd ---/,$p' "$c/gates-cwd.log" | sed -n '2p')
+[[ $got =~ ^"$t"/g\.[A-Za-z0-9]{6}$ ]] \
+  || fail "FR-005 the gate ran in '$got', not $t/g.XXXXXX"; ok
+grep -q 'mktemp -d "$root/g.XXXXXX"' "$repo/bin/gsp" \
+  || fail "FR-005 the g.XXXXXX template is gone from bin/gsp"; ok
+grep -qE '^\s+work=\$\(mktemp -d\)\s*$' "$repo/bin/gsp" \
+  && fail "FR-005 a bare 'mktemp -d' work dir survives in bin/gsp"; ok
+
+# --- FR-006/FR-020: nothing is left behind ----------------------------
+# A list that fails on an entry that is NOT the last.
+c="$G/c-fr006"; t="$G/t-fr006"
+GSP_GATES='echo a;exit 1;echo c' gg "$c" "$t" gates "$G/src" mid \
+  >/dev/null 2>&1 || fail "FR-020 mid-failure run failed"
+grep -qx -- '--- echo c ---' "$c/gates-mid.log" \
+  || fail "FR-020 the list did not continue past the failing entry"; ok
+left=$(ls -A "$t" 2>/dev/null || true)
+[[ -z $left ]] || fail "FR-020 the gates root is not empty: $left"; ok
+# ... and the same under a TERM mid-run.
+c="$G/c-fr006b"; t="$G/t-fr006b"; mkdir -p "$c" "$t"
+GSP_GATES='sleep 20' gg "$c" "$t" gates "$G/src" term >/dev/null 2>&1 &
+gpid=$!
+for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  [[ -n $(ls -A "$t" 2>/dev/null || true) ]] && break
+  sleep 0.2
+done
+[[ -n $(ls -A "$t" 2>/dev/null || true) ]] \
+  || fail "FR-006 the TERM case never created a work dir"; ok
+kill -TERM "$gpid" 2>/dev/null || true
+wait "$gpid" 2>/dev/null || true
+for _i in 1 2 3 4 5 6 7 8 9 10; do
+  [[ -z $(ls -A "$t" 2>/dev/null || true) ]] && break
+  sleep 0.2
+done
+left=$(ls -A "$t" 2>/dev/null || true)
+[[ -z $left ]] || fail "FR-006 a TERM left the work dir behind: $left"; ok
+
+# --- FR-007: a root under /mnt/ is refused before any copy ------------
+c="$G/c-fr007"; rc=0
+mkdir -p "$c"
+GSP_CACHE="$c" GSP_GATES_TMP=/mnt/c/does-not-matter GSP_MAIN="$G/src" \
+  GSP_REPO=fixture/repo GSP_NO_DRIFT_CHECK=1 GSP_GATES='echo x' \
+  bash "$repo/bin/gsp" gates "$G/src" mnt >"$c/out" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-007 a /mnt/ root exited 0"; ok
+grep -q 'GSP_GATES_TMP' "$c/out" \
+  || fail "FR-007 the refusal does not name GSP_GATES_TMP:
+$(cat "$c/out")"; ok
+grep -q '/mnt/c/does-not-matter' "$c/out" \
+  || fail "FR-007 the refusal does not name the root it refused"; ok
+[[ -e /mnt/c/does-not-matter ]] \
+  && fail "FR-007 the refused root was created anyway"; ok
+
+# --- FR-008: the pid file, and `baseline` shares the root -------------
+c="$G/c-fr008"; t="$G/t-fr008"
+GSP_GATES='cat "$PWD".pid' gg "$c" "$t" gates "$G/src" pidf \
+  >/dev/null 2>&1 || fail "FR-008 pid run failed"
+got=$(sed -n '/^--- /,$p' "$c/gates-pidf.log" | sed -n '2p')
+[[ $got =~ ^[0-9]+$ ]] \
+  || fail "FR-008 the gate could not read a pid sibling: '$got'"; ok
+kill -0 "$got" 2>/dev/null \
+  && fail "FR-008 the pid is still live after gsp returned"; ok
+c="$G/c-fr008b"; t="$G/t-fr008b"
+GSP_GATES='echo bl' GSP_BASELINE_REF=HEAD \
+  gg "$c" "$t" baseline >/dev/null 2>&1 || fail "FR-008 baseline failed"
+left=$(ls -A "$t" 2>/dev/null || true)
+[[ -z $left ]] || fail "FR-008 gsp baseline left $left behind"; ok
+[[ -r "$c/baseline.txt" ]] || fail "FR-008 baseline cached nothing"; ok
+grep -qx "### commit: $G_HEAD" "$c/gates-baseline.log" \
+  || fail "FR-021 baseline's commit is not \$BASELINE_REF's sha:
+$(grep '^### commit:' "$c/gates-baseline.log")"; ok
+
+# --- FR-009: the budget, and what is not a budget ---------------------
+got=$(glib 'printf "%s" "$(gate_budget)"')
+[[ $got == 900 ]] || fail "FR-009 the default budget is '$got', not 900"; ok
+got=$(GSP_GATE_TIMEOUT=0 glib 'printf "%s" "$(gate_budget)"')
+[[ $got == 0 ]] || fail "FR-009 0 was not accepted as 'no bound'"; ok
+rc=0; out=$(GSP_GATE_TIMEOUT=9m glib 'gate_budget' 2>&1) || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-009 a non-integer budget was accepted"; ok
+grep -q 'GSP_GATE_TIMEOUT' <<<"$out" \
+  || fail "FR-009 the message does not name GSP_GATE_TIMEOUT: $out"; ok
+grep -q 'timeout --kill-after=30s "$GATE_BUDGET" bash -c "$e"' \
+  "$repo/bin/gsp" || fail "FR-009 the timeout invocation is not the
+     documented one"; ok
+
+# --- FR-010/FR-011/FR-019: a gate that outlives its wall clock --------
+c="$G/c-fr019"; t="$G/t-fr019"
+GSP_GATE_TIMEOUT=1 GSP_GATES='sleep 30;echo after' \
+  gg "$c" "$t" gates "$G/src" slow >/dev/null 2>&1 \
+  || fail "FR-019 the timeout run failed"
+grep -qx 'GATE TIMEOUT: sleep 30' "$c/gates-slow.log" \
+  || fail "FR-010 no GATE TIMEOUT line:
+$(grep GATE "$c/gates-slow.log")"; ok
+grep -qx 'GATE FAILED: sleep 30' "$c/gates-slow.log" \
+  && fail "FR-010 a timeout also wrote GATE FAILED"; ok
+grep -qx -- '--- echo after ---' "$c/gates-slow.log" \
+  || fail "FR-010 the list did not continue past the timeout"; ok
+grep -qx 'GATE TIMEOUT: sleep 30' "$c/gates-slow.txt" \
+  || fail "FR-011 the timeout is not in the failing set:
+$(cat "$c/gates-slow.txt")"; ok
+# The `fail` the run records is FR-021's result line: a timeout writes no
+# `GATE FAILED:` label, so by FR-010 it earns no gate incident row.
+grep -qx '### result: fail' "$c/gates-slow.log" \
+  || fail "FR-019 the timed-out run did not record result: fail:
+$(grep '^### result' "$c/gates-slow.log")"; ok
+
+# --- FR-018: the replay fixture, in the new label form ----------------
+# Drives FR-011's and FR-012's arithmetic with no gate run at all, the
+# way tests/hardening drives ENS-GSP-HARD-001 FR-018/FR-019.
+FIX="$G/fixture-gates.log"
+{ echo "### gsp gates: review-pr7"
+  echo "### source: $G/src"
+  echo "### date: 2026-10-19T00:00:00+02:00"
+  echo "### gates: bash tests/run"
+  echo "### repo: agabuza/goose-config"
+  echo "### commit: 1111111111111111111111111111111111111111"
+  echo "--- bash tests/run ---"
+  printf '   × tests/a > keeps failing 3ms\n'
+  echo "GATE FAILED: bash tests/run"
+  echo "GATE TIMEOUT: bash tests/run"
+} > "$FIX"
+c="$G/c-fr018"; mkdir -p "$c"
+printf '× tests/a > keeps failing\n' > "$c/baseline.txt"
+GSP_GATES_LOG="$FIX" gg "$c" "$G/t-fr018" gates "$G/src" rep1 \
+  >/dev/null 2>&1 || fail "FR-018 the replay failed"
+grep -qx '× tests/a > keeps failing' "$c/gates-rep1.txt" \
+  || fail "FR-011 the replay lost the vitest marker line:
+$(cat "$c/gates-rep1.txt")"; ok
+grep -qx 'GATE TIMEOUT: bash tests/run' "$c/gates-rep1.txt" \
+  || fail "FR-011 the replay lost the GATE TIMEOUT line"; ok
+grep -qx 'bash tests/run' "$c/gatefail-rep1.txt" \
+  || fail "FR-012 no gatefail set:
+$(cat "$c/gatefail-rep1.txt" 2>&1)"; ok
+[[ -z $(ls -A "$G/t-fr018" 2>/dev/null || true) ]] \
+  || fail "FR-018 a replay created a work directory"; ok
+
+# --- FR-012: a new gate failure reads fail, not baseline --------------
+# The vitest set equals the cached baseline, so the vitest arithmetic
+# alone says `baseline`; one GATE FAILED label absent from the cached
+# gate-failure baseline moves the verdict (OD-GSP-GATES-001-004).
+# A fixture with no timeout line, so the vitest delta is provably empty
+# and the verdict can only have moved for the gate-failure reason.
+FIX2="$G/fixture-gatefail.log"
+grep -v '^GATE TIMEOUT: ' "$FIX" > "$FIX2"
+c="$G/c-fr012"; mkdir -p "$c"
+printf '× tests/a > keeps failing\n' > "$c/baseline.txt"
+printf '' > "$c/gatefail-baseline.txt"
+GSP_GATES_LOG="$FIX2" gg "$c" "$G/t-fr012" gates "$G/src" rep2 \
+  >/dev/null 2>&1 || fail "FR-012 the new-gate-failure replay failed"
+[[ ! -s "$c/new-rep2.txt" ]] \
+  || fail "FR-012 the vitest delta was not empty: $(cat "$c/new-rep2.txt")"
+ok
+awk -F'\t' '$3=="gate" && $5=="fail"' "$c/incidents.log" | grep -q . \
+  || fail "FR-012 a new gate failure did not read fail:
+$(cat "$c/incidents.log")"; ok
+awk -F'\t' '$3=="gate" {print $6}' "$c/incidents.log" \
+  | grep -q 'failing set equals the cached baseline' \
+  || fail "FR-012 the incident DETAIL string changed:
+$(awk -F'\t' '$3=="gate"{print $6}' "$c/incidents.log")"; ok
+# the same label present in the gate-failure baseline reads baseline
+c="$G/c-fr012b"; mkdir -p "$c"
+printf '× tests/a > keeps failing\n' > "$c/baseline.txt"
+printf 'bash tests/run\n' > "$c/gatefail-baseline.txt"
+GSP_GATES_LOG="$FIX2" gg "$c" "$G/t-fr012b" gates "$G/src" rep3 \
+  >/dev/null 2>&1 || fail "FR-012 the known-gate-failure replay failed"
+awk -F'\t' '$3=="gate" && $5=="baseline"' "$c/incidents.log" | grep -q . \
+  || fail "FR-012 a known gate failure did not read baseline:
+$(cat "$c/incidents.log")"; ok
+awk -F'\t' '$3=="gate" && $5=="fail"' "$c/incidents.log" | grep -q . \
+  && fail "FR-012 a known gate failure still read fail"; ok
+
+# --- FR-013: gsp clean --gates-tmp ------------------------------------
+c="$G/c-fr013"; t="$G/t-fr013"; mkdir -p "$c" "$t"
+mkdir -p "$t/g.FRESHH" "$t/g.OLDDED" "$t/g.OLDLIV"
+# This test's own pid is the live one FR-013's acceptance names: it is
+# alive for the whole suite and leaks no process behind a failed case.
+printf '%s\n' "$$" > "$t/g.FRESHH.pid"
+printf '999999\n' > "$t/g.OLDDED.pid"
+printf '%s\n' "$$" > "$t/g.OLDLIV.pid"
+touch -d '3 days ago' "$t/g.OLDDED" "$t/g.OLDLIV"
+gg "$c" "$t" clean --gates-tmp --dry-run >"$c/dry.out" 2>"$c/dry.err" \
+  || { cat "$c/dry.err" >&2; fail "FR-013 the dry run failed"; }
+grep -q "would remove $t/g.OLDDED" "$c/dry.err" \
+  || fail "FR-013 the dry run did not name the stale dead entry:
+$(cat "$c/dry.err")"; ok
+grep -q "g.FRESHH" "$c/dry.err" \
+  && fail "FR-013 the dry run named a fresh entry"; ok
+grep -q "kept $t/g.OLDLIV" "$c/dry.err" \
+  || fail "FR-013 a live-pid entry was not reported as kept"; ok
+gg "$c" "$t" clean --gates-tmp >"$c/run.out" 2>"$c/run.err" \
+  || { cat "$c/run.err" >&2; fail "FR-013 the sweep failed"; }
+[[ -e "$t/g.OLDDED" ]] && fail "FR-013 the stale dead entry survived"; ok
+[[ -e "$t/g.OLDDED.pid" ]] && fail "FR-013 its .pid sibling survived"; ok
+[[ -d "$t/g.OLDLIV" ]] || fail "FR-013 a live-pid entry was removed"; ok
+[[ -d "$t/g.FRESHH" ]] || fail "FR-013 a fresh entry was removed"; ok
+grep -q 'def sweep_gates' "$repo/libexec/gsp-clean" \
+  || fail "FR-013 the selection logic is not in libexec/gsp-clean"; ok
+
+# --- FR-014: dead siblings are pruned before the run's own dir --------
+c="$G/c-fr014"; t="$G/t-fr014"; mkdir -p "$c" "$t"
+mkdir -p "$t/g.DEADXX" "$t/g.LIVEXX"
+printf '999999\n' > "$t/g.DEADXX.pid"
+printf '%s\n' "$$" > "$t/g.LIVEXX.pid"
+touch -d '3 hours ago' "$t/g.DEADXX" "$t/g.LIVEXX"
+GSP_GATES='echo x' gg "$c" "$t" gates "$G/src" prune >/dev/null 2>&1 \
+  || fail "FR-014 the prune run failed"
+[[ -e "$t/g.DEADXX" ]] && fail "FR-014 an old dead-pid entry survived"; ok
+[[ -d "$t/g.LIVEXX" ]] || fail "FR-014 an old LIVE-pid entry was removed"; ok
+left=$(ls -A "$t" | grep -v '^g.LIVEXX' || true)
+[[ -z $left ]] || fail "FR-014 the run's own entry survived: $left"; ok
+
+# --- FR-015: the recipe takes `gates` and names no pnpm ---------------
+PRR="$repo/recipes/pr-review.yaml"
+python3 -c 'import sys,yaml; yaml.safe_load(open(sys.argv[1]))' "$PRR" \
+  || fail "FR-015 recipes/pr-review.yaml does not parse as YAML"; ok
+python3 - "$PRR" <<'PY' || fail "FR-015 no optional 'gates' parameter"
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+g = [p for p in d["parameters"] if p["key"] == "gates"]
+assert len(g) == 1, g
+assert g[0]["requirement"] == "optional", g[0]
+assert "no gate result was supplied" in g[0]["default"], g[0]
+PY
+ok
+grep -qi 'pnpm' "$PRR" && fail "FR-015 the recipe still names pnpm"; ok
+grep -q '{{ gates' "$PRR" \
+  || fail "FR-015 the instructions never render the gates block"; ok
+mainver=$(git -C "$repo" show main:recipes/pr-review.yaml 2>/dev/null \
+  | sed -n 's/^version: //p' | head -1)
+nowver=$(sed -n 's/^version: //p' "$PRR" | head -1)
+if [[ -n $mainver ]]; then
+  [[ $nowver != "$mainver" ]] \
+    || fail "FR-015 version: was not bumped (still $nowver)"; ok
+  python3 - "$mainver" "$nowver" <<'PY' \
+    || fail "FR-015 version: $nowver is not greater than main's $mainver"
+import sys
+a = [int(x) for x in sys.argv[1].split(".")]
+b = [int(x) for x in sys.argv[2].split(".")]
+assert b > a, (a, b)
+PY
+  ok
+fi
+
+# --- FR-016: the round is handed what already ran ---------------------
+# gates_block is driven directly: a review round reaches GitHub, a
+# review clone and a model call, none of which belong in this suite.
+blk() {   # blk <cache> <pr> -> the gates parameter text
+  local cache=$1 pr=$2
+  GSP_CACHE="$cache" GSP_MAIN="$G/src" GSP_REPO="${GSP_REPO:-fixture/repo}" \
+    PATH="$G/bin:$PATH" \
+    bash -euo pipefail -c 'source "$1"; gates_block "$2"' _ "$GLIB" "$pr"
+}
+# a `gh` that answers the head, so no network is touched
+cat > "$G/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "${GH_HEAD:-}"
+EOF
+chmod +x "$G/bin/gh"
+# (a) no gate log: the list, and the no-result line
+c="$G/c-fr016a"; mkdir -p "$c"
+out=$(GSP_REPO=agabuza/goose-config blk "$c" 7)
+grep -q 'bash tests/run' <<<"$out" \
+  || fail "FR-016a the block does not carry the gate list:
+$out"; ok
+grep -q 'no gate result was supplied' <<<"$out" \
+  || fail "FR-016a the block does not say no gate ran:
+$out"; ok
+grep -q 'repo: agabuza/goose-config' <<<"$out" \
+  || fail "FR-016a the block does not name the repo"; ok
+SHA2=2222222222222222222222222222222222222222
+SHA3=3333333333333333333333333333333333333333
+# (b) a fixture log with a commit, result: fail and one GATE FAILED,
+#     and no vitest marker line at all - the shape `bash tests/run` has
+c="$G/c-fr016b"; mkdir -p "$c"
+{ echo "### gsp gates: review-pr7"
+  echo "### gates: bash tests/run"
+  echo "### repo: agabuza/goose-config"
+  echo "### commit: $SHA2"
+  echo "--- bash tests/run ---"
+  echo "FAIL: something"
+  echo "GATE FAILED: bash tests/run"
+  echo "### result: fail"
+} > "$c/gates-review-pr7.log"
+: > "$c/gates-review-pr7.txt"
+out=$(GSP_REPO=agabuza/goose-config GH_HEAD=$SHA2 blk "$c" 7)
+grep -q "$SHA2" <<<"$out" \
+  || fail "FR-016b the block does not name the gate's commit:
+$out"; ok
+grep -qx 'result: fail' <<<"$out" \
+  || fail "FR-016b the block does not carry result: fail:
+$out"; ok
+grep -q 'GATE FAILED: bash tests/run' <<<"$out" \
+  || fail "FR-016b the block does not name the failing gate"; ok
+grep -q '0 failing' <<<"$out" \
+  && fail "FR-016b the block presented a count as a verdict:
+$out"; ok
+grep -q 'the gate ran against the head under review' <<<"$out" \
+  || fail "FR-016b an equal commit and head did not read as a match:
+$out"; ok
+# a log with no `### result:` reads unknown, never an inferred verdict
+c="$G/c-fr016d"; mkdir -p "$c"
+grep -v '^### result: ' "$G/c-fr016b/gates-review-pr7.log" \
+  > "$c/gates-review-pr7.log"
+out=$(GSP_REPO=agabuza/goose-config blk "$c" 7)
+grep -qx 'result: unknown' <<<"$out" \
+  || fail "FR-016 a log with no result: did not read unknown:
+$out"; ok
+# (c) a commit that differs from the head reads STALE, naming both
+c="$G/c-fr016c"; mkdir -p "$c"
+cp "$G/c-fr016b/gates-review-pr7.log" "$c/gates-review-pr7.log"
+out=$(GSP_REPO=agabuza/goose-config GH_HEAD=$SHA3 blk "$c" 7)
+grep -q "STALE: the gate ran against $SHA2" \
+  <<<"$out" || fail "FR-016c no STALE line:
+$out"; ok
+grep -q "$SHA3" <<<"$out" \
+  || fail "FR-016c the STALE line does not name the head"; ok
+# an unanswerable GitHub reads STALE, never a match
+out=$(GSP_REPO=agabuza/goose-config GH_HEAD= blk "$c" 7)
+grep -q 'STALE:' <<<"$out" \
+  || fail "FR-016 an unknown head did not read STALE:
+$out"; ok
+# the round reads review-pr<pr> and no other label
+grep -q 'lbl="review-pr$pr"' "$repo/bin/gsp" \
+  || fail "FR-016 the round's gate label is not review-pr<pr>"; ok
+# and it never runs the gates
+grep -q 'gates_blk=$(gates_block "$pr")' "$repo/bin/gsp" \
+  || fail "FR-016 the review arm does not build the gates block"; ok
+
+# --- FR-017: --help documents every variable and the flag -------------
+h=$(gg "$G/c-fr017" "$G/t-fr017" --help 2>&1) || true
+for v in GSP_GATES GSP_GATES_TMP GSP_GATE_TIMEOUT GSP_GATES_ENV \
+         GSP_CLEAN_GATES_HOURS --gates-tmp; do
+  grep -q -- "$v" <<<"$h" || fail "FR-017 --help never names $v"
+done
+ok
+
+# --- FR-021: the log says which tree it judged, and how it ended ------
+c="$G/c-fr021"; t="$G/t-fr021"
+GSP_GATES='echo first;exit 1' gg "$c" "$t" gates "$G/src" prov \
+  >/dev/null 2>&1 || fail "FR-021 the provenance run failed"
+grep -qx "### repo: fixture/repo" "$c/gates-prov.log" \
+  || fail "FR-021 no '### repo:' line"; ok
+grep -qx "### commit: $G_HEAD" "$c/gates-prov.log" \
+  || fail "FR-021 '### commit:' is not the tree's HEAD:
+$(grep '^### commit:' "$c/gates-prov.log")"; ok
+[[ $(grep -c '^### result: ' "$c/gates-prov.log") -eq 1 ]] \
+  || fail "FR-021 expected exactly one '### result:' line:
+$(grep '^### result: ' "$c/gates-prov.log")"; ok
+grep -qx '### result: fail' "$c/gates-prov.log" \
+  || fail "FR-021 the result line is not fail"; ok
+# a replay inherits the commit and still carries exactly one result
+c2="$G/c-fr021b"; mkdir -p "$c2"
+GSP_GATES_LOG="$c/gates-prov.log" gg "$c2" "$G/t-fr021b" gates "$G/src" rp \
+  >/dev/null 2>&1 || fail "FR-021 the replay failed"
+grep -qx "### commit: $G_HEAD" "$c2/gates-rp.log" \
+  || fail "FR-021 the replay rewrote the commit line"; ok
+[[ $(grep -c '^### result: ' "$c2/gates-rp.log") -eq 1 ]] \
+  || fail "FR-021 the replay added a second '### result:' line:
+$(grep '^### result: ' "$c2/gates-rp.log")"; ok
+# the gate-failure set readable from the log is the set on disk
+grep -qx 'exit 1' "$c/gatefail-prov.txt" \
+  || fail "FR-021 gatefail-<label>.txt disagrees with the log:
+$(cat "$c/gatefail-prov.txt")"; ok
+
+# --- §7.5: tests/gates is mode 644, like every other suite -----------
+m=$(stat -c '%a' "$repo/tests/gates")
+[[ $m == 644 ]] || fail "§7.5 tests/gates is mode $m, not 644"; ok
+
+unset -f glib gg blk
