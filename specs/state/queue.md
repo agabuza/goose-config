@@ -2,7 +2,7 @@
 
 | # | Title | Branch | Rounds | Last verdict | Receipt |
 |---|---|---|---|---|---|
-| #86 | feat(gsp-verdict): structured JSON verdicts for pr-review/spec-review/spec-verify/ready (ENS-GSP-VERD-001) | feat/gsp-structured-verdicts-pr58 | 0 | READY | none |
+| #86 | feat(gsp-verdict): structured JSON verdicts for pr-review/spec-review/spec-verify/ready (ENS-GSP-VERD-001) | feat/gsp-structured-verdicts-pr58 | 0 | ISSUES: 1 | none |
 | #87 | spec(gsp-hardening): turn floors for spec-write and spec-research (ENS-GSP-HARD-001 v1.0.2) | spec/authoring-turn-floors | 2 | `ISSUES: 1` | none |
 | #88 | spec(gsp-check): deterministic code for countable recipe checks (ENS-GSP-CHECK-001) | spec/issue-37-agabuza-goose-config-gsp-still- | 1 | `READY` | none |
 | #89 | spec(gsp-owner): owner state and the gsp waiting digest (ENS-GSP-OWNER-001) | spec/issue-26-agabuza-goose-config-sev-critic | 1 | `READY` | none |
@@ -14,3 +14,4 @@
 | #100 | spec(gsp-calib): censor cap-reached rows, exclude claude-acp (ENS-GSP-CALIB-001 v1.0.3) | spec/calibration-censored-caps | 0 | none | none |
 | #101 | fix(gsp): body quotes the spec from the PR base; build-pr accepts decision records | fix/body-base-and-buildpr-records | 0 | none | none |
 | #102 | spec(gsp-corpus): committed queue keeps only stable columns (ENS-GSP-CORPUS-001 v1.0.6) | spec/state-queue-stable-columns | 0 | none | none |
+| #103 | spec(gsp-gates): record delegated owner decisions (ADOPT, OD-001..004) | spec/gates-record-decisions | 0 | none | none |
