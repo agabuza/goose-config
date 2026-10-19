@@ -1,7 +1,7 @@
 id: OD-GSP-GATES-001-003
 title: Is the GSP_*-stripped gate environment scoped to the repo or to …
-status: proposed
-decided_by: spec-author (requester instruction, 2026-10-18 retrospective)
+status: accepted
+decided_by: owner (delegated to Claude, overnight run 2026-10-18; …
 date: 2026-10-19
 scope: ENS-GSP-GATES-001 FR-004
 supersedes: none
@@ -10,6 +10,18 @@ revisit_when: a second repository needs a hermetic gate environment
 ---
 **title:** Is the GSP_*-stripped gate environment scoped to the repo or
 to the source of the gate list?
+
+**decided_by:** owner (delegated to Claude, overnight run 2026-10-18;
+revocable by reverting this PR)
+
+Accepted at the interim default §0.4 already records:
+"**OD-GSP-GATES-001-003** — the GSP_*-stripped gate environment is
+scoped to the repository, not to where the list came from." The default
+is unchanged; it is now binding.
+
+**Background:** the owner delegated this overnight run's business
+decisions to Claude on 2026-10-18 ("make necessary business decisions
+… to unblock yourself"; config and permission overrides excluded).
 
 To the repository. The problem statement asks for `bash tests/run` to
 run "with GSP_* unset" as part of the goose-config default, which would

@@ -1,7 +1,7 @@
 id: OD-GSP-GATES-001-002
 title: Does `GATE FAILED:` carry the full label or the bare script name?
-status: proposed
-decided_by: spec-author (requester instruction, 2026-10-18 retrospective)
+status: accepted
+decided_by: owner (delegated to Claude, overnight run 2026-10-18; …
 date: 2026-10-19
 scope: ENS-GSP-GATES-001 FR-002
 supersedes: none
@@ -10,6 +10,18 @@ revisit_when: the owner wants `gsp incidents` gate history continuous …
 ---
 **revisit_when:** the owner wants `gsp incidents` gate history
 continuous across this change
+
+**decided_by:** owner (delegated to Claude, overnight run 2026-10-18;
+revocable by reverting this PR)
+
+Accepted at the interim default §0.4 already records:
+"**OD-GSP-GATES-001-002** — `GATE FAILED:` carries the full label, which
+breaks `gsp incidents` offender grouping once." The default is
+unchanged; it is now binding.
+
+**Background:** the owner delegated this overnight run's business
+decisions to Claude on 2026-10-18 ("make necessary business decisions
+… to unblock yourself"; config and permission overrides excluded).
 
 The full label. Once a gate's label is its command text, the failure
 line reads `GATE FAILED: pnpm install`, where today it reads

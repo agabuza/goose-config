@@ -1,14 +1,15 @@
 # GSP Configurable, Hardened Gates — One Gate List, On Disk, Bounded
 
 **Specification ID:** ENS-GSP-GATES-001
-**Status:** `Proposed` — binds nothing until ENS-GSP-GATES-001-ADOPT is
-accepted in `decisions/`; implementation MUST NOT begin before then.
-OD-GSP-GATES-001-001 to -004 are `proposed`; drafting proceeds on their
-interim defaults, and none of them lifts the bar on building.
-**Version:** 1.0.1
+**Status:** `Proposed` — ENS-GSP-GATES-001-ADOPT is accepted in
+`decisions/`, so implementation may begin once this specification
+merges. OD-GSP-GATES-001-001 to -004 are `accepted`, each at the
+interim default §0.4 records; no default changed.
+**Version:** 1.0.2
 **Date:** 2026-10-19
-**Owners:** the repository owner (adoption, and the four proposed
-decisions); no other approver.
+**Owners:** the repository owner (adoption, and the four decisions, all
+accepted 2026-10-19 under the delegation the records name); no other
+approver.
 **Related specifications:** ENS-GSP-HARD-001 (FR-005/FR-006 wall clocks,
 FR-018/FR-019 gate incidents), ENS-GSP-PROV-001 (FR-010 to FR-013
 `gsp clean`), ENS-GSP-CORPUS-001 (this corpus's layout), and the
@@ -82,11 +83,12 @@ and a disk-backed work directory.
 
 ### 0.4 Adoption gate
 
-**Awaiting the owner's acceptance.** Drafting proceeds on the interim
-defaults recorded below; building MUST NOT begin until
-ENS-GSP-GATES-001-ADOPT is accepted, as the Status line above and the
-record itself both require. An interim default is something to draft
-against, never a licence to implement:
+**Accepted on 2026-10-19.** ENS-GSP-GATES-001-ADOPT is accepted, so
+building may begin once this specification PR merges, and each of the
+four decisions below is accepted at the interim default this section
+already recorded — no default was changed by the acceptance. The five
+records in `decisions/` carry the delegation the acceptance rests on
+and the one-line background for it. What was accepted:
 
 - **ENS-GSP-GATES-001-ADOPT** — that this unit may be built, once this
   specification PR merges.
@@ -646,4 +648,4 @@ This specification is satisfied when:
    only extended (H-04).
 9. Neither this PR nor the implementing PR is self-merged (H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.1
+**History:** see specs/changes/, newest v1.0.2
