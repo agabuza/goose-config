@@ -272,7 +272,8 @@ needs; the attempt-capture write inside `goose_run`'s attempt loop
 (bin/gsp:1188-1320), beside the `fallback.log` and `$RUN_LEDGER` rows it
 already writes (bin/gsp:1256-1264); one new `local)` arm in the per-rung
 `case` (bin/gsp:1274-1317); and the fourth artifact class in the
-`clean)` flag branch (bin/gsp:4575-4617) with its selection rule in
+`clean)` case arm's `--locks|--states|--ledgers` flag branch with its
+selection rule in
 `libexec/gsp-clean`. The gate is `bash tests/run`
 (constitution H-01); new classification and concurrency-bookkeeping logic
 beyond plain string matching goes under `libexec/` with tests under
@@ -584,7 +585,8 @@ holding its own attempt's output.
 
 **ENS-GSP-LADR-001-FR-010.** `gsp clean` gains a fourth artifact class,
 `--attempts`, alongside the three ENS-GSP-PROV-001 §4.3 defines. It parses
-and combines exactly as they do (bin/gsp:4581-4591), honours `--dry-run`
+and combines exactly as they do (the `clean)` case arm's flag
+parser), honours `--dry-run`
 identically, is a usage error when combined with a bare PR number, and
 emits one `note()` line per removal (or per would-be removal) naming the
 path — ENS-GSP-PROV-001 FR-013, unchanged. Selection lives in
