@@ -102,6 +102,48 @@ die() { echo "gsp: $*" >&2; exit 1; }
 note() { echo "gsp: $*" >&2; }
 
 # ============================================================================
+# A PR argument must be a number
+#
+# ENS-WORKFLOW-001 §4.3, retro 2026-10-18: `gsp review --help` read "--help"
+# as the PR number and went on to take a lock, cache a PR body and call gh,
+# which is how ~/.cache/gsp collected review-pr--help.lock, pr--help.body,
+# specloop-pr--help.lock, specloop-pr--help.log and gates---help.log. Help
+# is answered first and a non-numeric PR refused second, both before any
+# lock, log, cache write or gh call. The usage line each subcommand already
+# had is the single source for both messages - the main USAGE block below is
+# untouched.
+declare -A SUBCMD_USAGE=(
+  [review]='usage: gsp review <pr> [focus]   (cloud, read-only)'
+  [fix]='usage: gsp fix <pr> [findings-file]   (cloud)'
+  [loop]='usage: gsp loop <pr> [max-rounds] [--reopen "<reason>"]   (cloud)'
+  [specloop]='usage: gsp specloop <pr> [--reopen "<reason>"]   (cloud)'
+  [specreview]='usage: gsp specreview <pr> [focus]   (cloud)'
+  [body]='usage: gsp body <spec-file> "<what>" <spec-pr> [gate-label]
+     [entry-point]   (local, free)'
+  [decide]='usage: gsp decide <pr>   (local, free, read-only)'
+  [coverage]="usage: gsp coverage <pr> [round]
+     Compares a review round's findings against the round comment that claims
+     to have addressed them. Local and free - run it before believing a round.
+     With no round, uses the newest findings file and the newest round comment,
+     and SAYS SO, because those two are not always the same round."
+  [rounds]='usage: gsp rounds <pr>   (local, free)'
+  [post]='usage: gsp post <pr> [findings-file]'
+)
+# subcmd_help <cmd> <first-arg>: -h/--help prints that subcommand's usage
+# lines and exits 0, before the subcommand does anything at all.
+subcmd_help() {
+  case "${2:-}" in
+    -h|--help) printf '%s\n' "${SUBCMD_USAGE[$1]}"; exit 0 ;;
+  esac
+  return 0
+}
+# need_pr <pr-ish> <cmd>: the PR argument is a number or nothing happens.
+need_pr() {
+  [[ ${1:-} =~ ^[0-9]+$ ]] \
+    || die "${SUBCMD_USAGE[${2:-}]:-usage: gsp <cmd> <pr-number> ...}"
+}
+
+# ============================================================================
 # The action log
 #
 # One append-only record of everything that went wrong, across all three things
@@ -2481,11 +2523,8 @@ status)
 # Counting is the load-bearing check, not ID matching, precisely because an
 # author that renumbers defeats ID matching. Local, free, no model.
 coverage)
-  [[ $# -ge 1 ]] || die "usage: gsp coverage <pr> [round]
-     Compares a review round's findings against the round comment that claims
-     to have addressed them. Local and free - run it before believing a round.
-     With no round, uses the newest findings file and the newest round comment,
-     and SAYS SO, because those two are not always the same round."
+  subcmd_help coverage "${1:-}"
+  need_pr "${1:-}" coverage
   pr=$1; want=${2:-}
   if [[ -n $want ]]; then
     f="$CACHE/pr$pr-round$want.md"
@@ -2899,7 +2938,8 @@ incidents)
   esac
   ;;
 worktree) [[ $# -ge 1 ]] || die "usage: gsp worktree <pr>"; worktree_for_pr "$1" ;;
-rounds)   [[ $# -ge 1 ]] || die "usage: gsp rounds <pr>";   rounds_done "$1" ;;
+rounds)   subcmd_help rounds "${1:-}"; need_pr "${1:-}" rounds
+          rounds_done "$1" ;;
 
 # ENS-GSP-TELE-001 §4.2: the report itself lives in libexec/gsp-usage.
 # Tier and cost classification is registry work over a joined ledger (house
@@ -2963,7 +3003,8 @@ usage)
   ;;
 
 review)
-  [[ $# -ge 1 ]] || die "usage: gsp review <pr> [focus]"
+  subcmd_help review "${1:-}"
+  need_pr "${1:-}" review
   pr=$1; focus=${2:-}
   # FR-010/FR-011, first thing: the cap is per-PR state, so a MANUAL review
   # is checked exactly like one a loop drove. Nothing is cloned, installed or
@@ -3279,7 +3320,8 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   ;;
 
 post)
-  [[ $# -ge 1 ]] || die "usage: gsp post <pr> [findings-file]"
+  subcmd_help post "${1:-}"
+  need_pr "${1:-}" post
   pr=$1
   # Not fatal here: answering an older round after an unrelated push is a real
   # thing to want. But the anchors may have moved, so say so loudly.
@@ -3306,7 +3348,8 @@ decide)
   # one PR, gathered from every round posted on it (not only the round
   # that triggered a DECIDE escalation), in one sitting. Read-only: no
   # `goose run`, no write to the PR itself.
-  [[ $# -ge 1 ]] || die "usage: gsp decide <pr>   (local, free, read-only)"
+  subcmd_help decide "${1:-}"
+  need_pr "${1:-}" decide
   pr=$1
   [[ -n ${DECIDE_LIB:-} && -r ${DECIDE_LIB:-} ]] \
     || die "libexec/gsp-decide is missing"
@@ -3390,7 +3433,8 @@ wfcheck)
   ;;
 
 fix)
-  [[ $# -ge 1 ]] || die "usage: gsp fix <pr> [findings-file]"
+  subcmd_help fix "${1:-}"
+  need_pr "${1:-}" fix
   pr=$1
   if [[ -n ${2:-} ]]; then
     ff=$2
@@ -4470,7 +4514,8 @@ specreview)
   # Step 3. Same read-only apparatus as `gsp review` - separate clone, detached
   # HEAD, push disabled - with the recipe that reviews a document rather than a
   # diff. The reviewer is never the model that wrote the spec.
-  [[ $# -ge 1 ]] || die "usage: gsp specreview <pr> [focus]   (cloud)"
+  subcmd_help specreview "${1:-}"
+  need_pr "${1:-}" specreview
   GSP_REVIEW_RECIPE=spec-review \
     GSP_REVIEW_PROVIDER=${GSP_SPEC_REVIEW_PROVIDER:-${GSP_REVIEW_PROVIDER:-}} \
     GSP_REVIEW_MODEL=${GSP_SPEC_REVIEW_MODEL:-${GSP_REVIEW_MODEL:-}} \
@@ -4480,15 +4525,16 @@ specreview)
 body)
   # Compose the section 3.2 block of the PR body. `wfcheck` says what is
   # missing; this writes it - from facts you supply, and marks the rest TODO.
+  subcmd_help body "${1:-}"
   [[ $# -ge 3 ]] || die "usage: gsp body <spec-file> \"<what>\" <spec-pr>
      [gate-label] [entry-point]   (local, free)"
-  f=$(resolve_spec "$1"); summary=$2; spec_pr=$3
-  label=${4:-}; entry=${5:-not supplied}
   # FR-001: the spec PR number is the one field with no optional/TODO path -
   # a receipt that cannot be built without it is the gap this unit closes.
-  [[ $spec_pr =~ ^[0-9]+$ ]] \
-    || die "usage: gsp body <spec> \"<what>\" <spec-pr> [gate-label] [entry]
-     (local, free); <spec-pr> must be a PR number: got '$spec_pr'"
+  # §4.3: checked before resolve_spec, so no argument that is not a PR
+  # number ever reaches a lookup.
+  need_pr "${3:-}" body
+  f=$(resolve_spec "$1"); summary=$2; spec_pr=$3
+  label=${4:-}; entry=${5:-not supplied}
   # FR-002: only a $MAIN-relative path can yield a provenance sha. The sha is
   # the latest commit on origin/<base> that touched it, else the content hash
   # of a spec that lives only on its not-yet-merged PR branch - never a
@@ -4573,6 +4619,19 @@ ready)
   ;;
 
 clean)
+  # §4.3: the state a pre-guard `gsp <cmd> --help` left behind is still in
+  # the cache of every install that ran one - gates---help.log,
+  # pr--help.body, review-pr--help.lock, specloop-pr--help.lock and
+  # specloop-pr--help.log. `gsp clean` and `gsp clean <pr>` clear it. The
+  # class sweeps keep their own eligibility rule instead: ENS-GSP-PROV-001
+  # FR-011 requires --locks to SKIP a lock whose PR number will not parse,
+  # which is exactly these names, so the purge stays out of their way.
+  if [[ ${1:-} != --* ]]; then
+    for helpstray in "$CACHE"/*--help*; do
+      [[ -f $helpstray ]] || continue
+      rm -f "$helpstray"; note "removed $helpstray (--help stray)"
+    done
+  fi
   # FR-010: --locks|--states|--ledgers [--dry-run] sweeps coordination
   # litter by a stated rule; a bare PR number keeps its old meaning (FR-014
   # extends it). The two forms never combine.
@@ -4665,6 +4724,9 @@ delta)
   ;;
 
 specloop)
+  # §4.3, ahead of everything: "--help" used to reach the lock and the log,
+  # leaving specloop-pr--help.lock and specloop-pr--help.log behind.
+  subcmd_help specloop "${1:-}"
   # Unattended run: a spent subscription must park and resume, not abort and
   # leave a half-built PR behind. Swapping providers is still tried first;
   # this is the budget for waiting out the last rung. Set GSP_WAIT_MAX=0 to
@@ -4687,6 +4749,7 @@ specloop)
     esac
   done
   set -- "${sl_args[@]+"${sl_args[@]}"}"
+  need_pr "${1:-}" specloop
   [[ $# -eq 1 ]] || die "usage: gsp specloop <pr> [--reopen \"<reason>\"]
 
   Fix -> review -> repeat on an open spec PR, until the reviewer says READY.
@@ -4877,6 +4940,8 @@ specloop)
   ;;
 
 loop)
+  # §4.3, ahead of everything: see `specloop` above.
+  subcmd_help loop "${1:-}"
   # Unattended run: a spent subscription must park and resume, not abort and
   # leave a half-built PR behind. Swapping providers is still tried first;
   # this is the budget for waiting out the last rung. Set GSP_WAIT_MAX=0 to
@@ -4894,6 +4959,7 @@ loop)
     esac
   done
   set -- "${lp_args[@]+"${lp_args[@]}"}"
+  need_pr "${1:-}" loop
   [[ $# -ge 1 ]] || die "usage: gsp loop <pr> [max-rounds] [--reopen \"<r>\"]"
   pr=$1; max=${2:-3}
   review_publication_ready "$pr" || die "review publication is incomplete; fixing stopped before any model call"

@@ -1,0 +1,109 @@
+# ENS-WORKFLOW-001 §4.3 live defect (retro 2026-10-18): a PR argument must
+# be a number, and `-h`/`--help` must print help.
+#
+# Before the guard, `gsp review --help` read "--help" as the PR number and
+# carried on into the lock, the body cache and gh, so ~/.cache/gsp filled up
+# with gates---help.log, pr--help.body, review-pr--help.lock,
+# specloop-pr--help.lock and specloop-pr--help.log. Every case here is
+# local: a throw-away $GSP_CACHE per invocation, no network, no model call,
+# no read of the real cache.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+PG="$tmp/prguard"; mkdir -p "$PG/main" "$PG/reviews"
+
+# The guard runs inside the subcommand, after the unconditional
+# `mkdir -p $CACHE` at the top of bin/gsp. What it must not do is leave a
+# FILE behind, so that is what each case counts. The drift banner is pinned
+# off because it caches its own probe under $GSP_CACHE on every command,
+# independently of which subcommand was asked for.
+pg_run() {   # pg_run <cache-dir> <args...> -> exit status of bin/gsp
+  local cache=$1; shift
+  GSP_CACHE="$cache" GSP_MAIN="$PG/main" GSP_REVIEWS="$PG/reviews" \
+    GSP_REPO=fixture/repo GSP_NO_DRIFT_CHECK=1 \
+    bash "$repo/bin/gsp" "$@"
+}
+pg_files() {   # pg_files <cache-dir> -> number of files written
+  find "$1" -type f 2>/dev/null | wc -l | tr -d ' '
+}
+
+# Every subcommand that takes a PR number. `body` carries its PR number in
+# the third argument, so its non-numeric case puts the bad value there.
+PG_CMDS=(review fix loop specloop specreview body decide coverage rounds
+         post)
+
+for pg_c in "${PG_CMDS[@]}"; do
+  # --- -h and --help: usage on stdout, exit 0, nothing written -------
+  for pg_flag in -h --help; do
+    pg_cache="$PG/help-$pg_c${pg_flag//-/}"
+    pg_out=$(pg_run "$pg_cache" "$pg_c" "$pg_flag" 2>/dev/null) \
+      || fail "$pg_c $pg_flag exited non-zero"
+    ok
+    [[ $pg_out == "usage: gsp $pg_c"* ]] \
+      || fail "$pg_c $pg_flag printed no usage line: $pg_out"
+    ok
+    [[ $(pg_files "$pg_cache") == 0 ]] \
+      || fail "$pg_c $pg_flag wrote $(pg_files "$pg_cache") cache file(s)"
+    ok
+  done
+
+  # --- a non-numeric PR: non-zero, nothing written ------------------
+  pg_cache="$PG/bad-$pg_c"
+  if [[ $pg_c == body ]]; then
+    pg_args=("$pg_c" specs/SOME_SPEC.md "what changed" not-a-number)
+  else
+    pg_args=("$pg_c" not-a-number)
+  fi
+  if pg_run "$pg_cache" "${pg_args[@]}" >/dev/null 2>&1; then
+    fail "$pg_c accepted a non-numeric PR argument"
+  fi
+  ok
+  [[ $(pg_files "$pg_cache") == 0 ]] \
+    || fail "$pg_c on a bad PR wrote $(pg_files "$pg_cache") cache file(s)"
+  ok
+done
+
+# `--help` must not be read as a PR number even when it looks like a flag
+# the subcommand knows: `loop`/`specloop` strip --reopen before reading the
+# PR, so their guard has to survive that rewrite.
+pg_cache="$PG/reopen-loop"
+if pg_run "$pg_cache" loop --reopen "a reason" --help >/dev/null 2>&1; then
+  fail "loop --reopen ... --help accepted --help as the PR number"
+fi
+ok
+[[ $(pg_files "$pg_cache") == 0 ]] || fail "loop --reopen wrote cache files"
+ok
+
+# --- gsp clean clears the strays an unguarded run already left ------
+pg_cache="$PG/clean"; mkdir -p "$pg_cache/case"
+for pg_stray in gates---help.log pr--help.body review-pr--help.lock \
+                specloop-pr--help.lock specloop-pr--help.log; do
+  : > "$pg_cache/$pg_stray"
+done
+: > "$pg_cache/gates-pr77.log"      # a real artefact, must survive
+pg_run "$pg_cache" clean 77 >/dev/null 2>&1 \
+  || fail "gsp clean 77 failed against the stray fixture"
+ok
+for pg_stray in gates---help.log pr--help.body review-pr--help.lock \
+                specloop-pr--help.lock specloop-pr--help.log; do
+  [[ -e "$pg_cache/$pg_stray" ]] \
+    && fail "gsp clean left the --help stray $pg_stray behind"
+done
+ok
+[[ -e "$pg_cache/gates-pr77.log" ]] \
+  || fail "gsp clean removed gates-pr77.log, which holds no '--help'"
+ok
+
+# The guard is the FIRST thing each subcommand does. A regression that
+# moves it below a lock or a gh call would still pass the cases above on a
+# fast machine, so pin the ordering in the source too.
+for pg_c in review fix post decide coverage; do
+  awk -v c="$pg_c" '
+    $0 == c")" { inblk = 1; next }
+    inblk && /^  *#/ { next }
+    inblk && NF == 0 { next }
+    inblk { print; exit }
+  ' "$repo/bin/gsp" | grep -q "^  subcmd_help $pg_c " \
+    || fail "$pg_c does not open with subcmd_help"
+  ok
+done
