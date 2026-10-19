@@ -300,12 +300,46 @@ READY - DECIDE
 
 None.
 EOF
+# ENS-WORKFLOW-001 §2.3 via §4.3 (retro 2026-10-18, C1): neither form is
+# a DECIDE packet. §2.3 appends " - DECIDE" only when a BLOCKER or MAJOR
+# survives, and this fixture's blocking_count is 0 - so both the sidecar
+# and the markdown render read as READY, exactly as FR-014's own
+# acceptance text requires (ready_ack_write, then exit 0, in both paths).
 cat > "$V/s-fr014-decide.sh" <<EOF
-is_decide "$V/cache14/pr1-round3.md" || exit 1
-is_decide "$V/cache14/pr1-round4.md" || exit 1
+if is_decide "$V/cache14/pr1-round3.md"; then exit 1; fi
+if is_decide "$V/cache14/pr1-round4.md"; then exit 1; fi
+verdict_is_ready "$V/cache14/pr1-round3.md" || exit 2
+verdict_is_ready "$V/cache14/pr1-round4.md" || exit 3
 EOF
 vhard "$V/s-fr014-decide.sh" \
-  || fail "FR-014 is_decide: JSON-backed and markdown-only must agree"
+  || fail "FR-014 READY - DECIDE must read as READY, never as a packet"
+ok
+
+# The sidecar form of the same rule, asserted against the JSON alone: a
+# NOT READY - DECIDE sidecar IS the packet, a READY - DECIDE one is not,
+# whatever markdown sits beside it. The .md here carries the opposite
+# verdict value so a sidecar-first read is the only way to pass.
+mkdir -p "$V/cache14e"
+cat > "$V/cache14e/pr9-round3.json" <<'EOF'
+{"schema_version":"1.0","verdict":"READY - DECIDE","blocking_count":0,
+ "findings":[],"decisions":[],"coverage":[]}
+EOF
+printf '## Verdict\n`ISSUES: 1 - DECIDE`\n' > "$V/cache14e/pr9-round3.md"
+cat > "$V/cache14e/pr9-round4.json" <<'EOF'
+{"schema_version":"1.0","verdict":"NOT READY - DECIDE","blocking_count":1,
+ "findings":[{"id":"F1","severity":"BLOCKER","clause":"FR-001",
+ "file":"bin/gsp","line":1,"summary":"s","fix":"f"}],
+ "decisions":[],"coverage":[]}
+EOF
+printf '## Verdict\n`READY`\n' > "$V/cache14e/pr9-round4.md"
+cat > "$V/s-fr014-decide-sidecar.sh" <<EOF
+if is_decide "$V/cache14e/pr9-round3.md"; then exit 1; fi
+verdict_is_ready "$V/cache14e/pr9-round3.md" || exit 2
+is_decide "$V/cache14e/pr9-round4.md" || exit 3
+if verdict_is_ready "$V/cache14e/pr9-round4.md"; then exit 4; fi
+EOF
+vhard "$V/s-fr014-decide-sidecar.sh" \
+  || fail "FR-014 sidecar: only NOT READY - DECIDE is a decision packet"
 ok
 
 # last_verdict: NOT READY - DECIDE must never collapse to ISSUES: 0.

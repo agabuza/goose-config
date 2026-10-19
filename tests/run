@@ -630,6 +630,34 @@ printf '## Verdict\n`ISSUES: 4`\n\n### F1 - MAJOR - x\nstate is DECIDED by the o
 printf '## Verdict\n`ISSUES: 1 - DECIDE`\n' > "$tmp/r3.md"
 ! is_decide "$tmp/r1.md" && is_decide "$tmp/r3.md" || fail "is_decide misreads verdicts"; ok
 
+# ENS-WORKFLOW-001 §2.3 via §4.3 (retro 2026-10-18, C1): " - DECIDE" marks a
+# verdict only when a BLOCKER or MAJOR survives, so a READY verdict is never
+# a decision packet. 45 of 122 posted READY verdicts read "READY - DECIDE"
+# and every one halted its loop with the budget spent. The markdown form:
+printf '## Verdict\n`READY - DECIDE`\n' > "$tmp/rrd.md"
+printf '## Verdict\nREADY - DECIDE\n\n## Findings\n\nNone.\n' > "$tmp/rrd2.md"
+is_decide "$tmp/rrd.md" && fail "READY - DECIDE read as a DECIDE packet"; ok
+is_decide "$tmp/rrd2.md" && fail "bare READY - DECIDE read as a packet"; ok
+eval "$(sed -n '/^verdict_is_ready() {/,/^}/p' "$repo/bin/gsp")"
+verdict_is_ready "$tmp/rrd.md" || fail "READY - DECIDE is not read as READY"; ok
+verdict_is_ready "$tmp/rrd2.md" || fail "bare READY - DECIDE not READY"; ok
+# ...and a surviving blocker's ISSUES form still is the packet
+printf '## Verdict\n`ISSUES: 2 - DECIDE`\n' > "$tmp/rid.md"
+is_decide "$tmp/rid.md" || fail "ISSUES - DECIDE no longer read as a packet"; ok
+verdict_is_ready "$tmp/rid.md" && fail "ISSUES - DECIDE read as READY"; ok
+unset -f verdict_is_ready
+# the recipes are the source of the defect: neither may still instruct the
+# round-budget suffix on a READY verdict (pr-review 2.5.0, spec-review 2.4.0)
+for r in pr-review spec-review; do
+  grep -q 'never carries ` - DECIDE`' "$repo/recipes/$r.yaml" \
+    || fail "$r does not forbid ' - DECIDE' on a READY verdict"; ok
+  grep -q 'never emit' "$repo/recipes/$r.yaml" \
+    || fail "$r's schema prompt still allows READY - DECIDE"; ok
+  grep -qE '^  `?READY - DECIDE`? when no BLOCKER' "$repo/recipes/$r.yaml" \
+    && fail "$r still tells the model to emit READY - DECIDE"
+  ok
+done
+
 # A READY verdict is written as `READY` (backticked) by every review recipe; the
 # loops must see it, or a clean PR gets a needless author pass (ensans #144)
 grep -qE "grep -qE '\^\[\[:space:\]\]\*\`\?READY'" "$repo/bin/gsp" || fail "loops do not accept a backticked READY verdict"; ok
