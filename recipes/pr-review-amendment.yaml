@@ -1,4 +1,4 @@
-version: 1.0.1
+version: 1.0.2
 title: PR Reviewer (amendment)
 description: >-
   Light post-READY round for a PR whose last acknowledged head is an
@@ -85,6 +85,20 @@ parameters:
     description: >-
       One line per decision id the PR body names, with its recorded state;
       gsp fills it from the spec index
+  - key: gates
+    input_type: string
+    requirement: optional
+    default: >-
+      no gate result was supplied for this PR. Establish the gate
+      yourself before any finding depends on one.
+    description: >-
+      ENS-GSP-GATES-001 FR-016. What gsp already ran against this PR:
+      the repository's effective gate list and, when a `review-pr<pr>`
+      gate log exists, the commit it judged, its `result:`, every gate
+      that failed or timed out, and the vitest delta. Declared here
+      because ENS-GSP-AMEND-001 FR-009 holds this recipe's parameter
+      set equal to pr-review.yaml's, and `gsp` passes the same block to
+      whichever of the two a round selects.
 instructions: |
   You are the REVIEWER on an AMENDMENT round (ENS-GSP-AMEND-001): this PR
   already reached READY once (#52's ready_ack), and the only thing that
@@ -132,8 +146,9 @@ instructions: |
   b. CONTRADICTION. Does the delta contradict a clause the reading pack
      names, or a decision it does not name?
   c. GATES. Does the PR body's own section 3.2 gates block still match
-     what actually ran? Reuse `wfcheck`'s existing check; never re-run
-     the gate yourself.
+     what actually ran? The GATE RESULT block in the final section is
+     what gsp already ran; reuse `wfcheck`'s existing check; never
+     re-run the gate yourself.
   d. ADDED-LINE MECHANICS. Apply whatever mechanical rules the
      constitution given in the final section itself states for a
      changed line. This recipe hard-codes none of them, because the
@@ -180,6 +195,9 @@ prompt: |
 
   UNSETTLED FROM EARLIER ROUNDS (stable ids; "none" if nothing applies):
   {{ prior_findings | indent(2) }}
+
+  GATE RESULT (ENS-GSP-GATES-001 FR-016; what gsp already ran, not a count):
+  {{ gates | indent(2) }}
 
   Output exactly this shape and nothing else:
 

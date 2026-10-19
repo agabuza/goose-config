@@ -1,4 +1,4 @@
-version: 2.3.0
+version: 2.4.0
 title: PR Reviewer
 description: Review a GitHub PR against its governing specification and the repo house rules. Read-only, concise, round-budgeted. ENS-WORKFLOW-001 §2 step 6 (implementation round). Peer tier by default (Codex and DashScope rotate).
 extensions:
@@ -10,6 +10,116 @@ settings:
   goose_provider: dashscope
   goose_model: deepseek-v4-pro
   temperature: 0.1
+# ENS-GSP-VERD-001 FR-001/FR-005: a literal copy of
+# recipes/schemas/review-response.schema.json - every recipe's copy
+# must match it structurally (tests/verdicts checks this).
+response:
+  json_schema:
+    type: object
+    required:
+    - schema_version
+    - verdict
+    - blocking_count
+    - findings
+    - decisions
+    - coverage
+    properties:
+      schema_version:
+        type: string
+        const: '1.0'
+      verdict:
+        type: string
+        enum:
+        - READY
+        - NOT READY
+        - READY - DECIDE
+        - NOT READY - DECIDE
+        - NEEDS_FRONTIER
+      blocking_count:
+        type: integer
+        minimum: 0
+      findings:
+        type: array
+        items:
+          $ref: '#/$defs/finding'
+      decisions:
+        type: array
+        items:
+          $ref: '#/$defs/decision'
+      coverage:
+        type: array
+        items:
+          $ref: '#/$defs/coverage'
+    $defs:
+      finding:
+        type: object
+        required:
+        - id
+        - severity
+        - clause
+        - file
+        - line
+        - summary
+        - fix
+        properties:
+          id:
+            type: string
+          severity:
+            type: string
+            enum:
+            - BLOCKER
+            - MAJOR
+            - MINOR
+            - QUESTION
+            - RECORD
+          clause:
+            type: string
+          file:
+            type: string
+          line:
+            type: integer
+            minimum: 1
+          summary:
+            type: string
+          fix:
+            type: string
+      decision:
+        type: object
+        required:
+        - id
+        - question
+        - options
+        - default_taken
+        - where
+        properties:
+          id:
+            type: string
+          question:
+            type: string
+          options:
+            type: array
+            items:
+              type: string
+          default_taken:
+            type: string
+          where:
+            type: string
+      coverage:
+        type: object
+        required:
+        - id
+        - claim
+        properties:
+          id:
+            type: string
+          claim:
+            type: string
+          verdict:
+            type: string
+          evidence:
+            type: string
+          verified:
+            type: boolean
 parameters:
   - key: pr
     input_type: string
@@ -66,6 +176,19 @@ parameters:
     requirement: optional
     default: "none named in the PR body"
     description: One line per decision id the PR body names, with its recorded state; gsp fills it from the spec index
+  - key: gates
+    input_type: string
+    requirement: optional
+    default: >-
+      no gate result was supplied for this PR. Establish the gate
+      yourself before any finding depends on one.
+    description: >-
+      ENS-GSP-GATES-001 FR-016. What gsp already ran against this PR:
+      the repository's effective gate list, and - when a
+      `review-pr<pr>` gate log exists - the commit it judged, its
+      `result:`, every gate that failed or timed out, and the vitest
+      delta. Never a count presented as a verdict. gsp fills it; the
+      default above is what you get when no gate has run.
 instructions: |
   You are the REVIEWER on a pull request. You read and you report; you never
   write, commit, push, comment (`gh pr review` / `gh pr comment`), merge or
@@ -123,9 +246,13 @@ instructions: |
      was settled; never evidence.
   4. The required reading below (gsp packs it). A clause outside it that a
      finding depends on comes from `gsp reading pack`, never a whole file.
-  5. Run the focused tests for the touched files (to a file), `pnpm check` if
-     types changed. Do not re-run the full suite the body already reports
-     unless a finding depends on it.
+  5. The GATE RESULT block below (`gates`): the repository's own gate list and
+     what gsp already ran against this PR - the commit it judged, how it
+     ended, and which gates failed or timed out. Read it before you run
+     anything. Run a gate command yourself ONLY when a finding depends on a
+     result that block does not carry, and send its output to a file. Do not
+     re-derive a result the block already states, and do not re-run the full
+     suite the body already reports.
   6. Only then write.
 
   WHAT TO CHECK, in this order, and stop when the budget below is spent:
@@ -188,46 +315,57 @@ instructions: |
   OUTPUT: the report is your final message, plain markdown, exactly the shape
   in the prompt. Do not write it to a file and do not summarise it afterwards.
 prompt: |
-  Output exactly this shape and nothing else:
+  Populate the structured response - the schema enforces the shape, this
+  tells you what belongs in each field. Output nothing besides it.
 
-  ## Verdict
-  One line: `READY` when no BLOCKER or MAJOR survives (advisory findings may
-  still be listed), otherwise `ISSUES: <count of BLOCKER+MAJOR>`. Append
-  ` - DECIDE` on round 3 or later.
+  `schema_version`: always `"1.0"`.
 
-  ## Findings
-  Blocking first, then advisory, then the single RECORD finding, then OWNER
-  items. For each, numbered F1, F2, ... in that order:
+  `verdict`: `READY` when no BLOCKER or MAJOR finding survives (advisory
+  findings may still be listed), otherwise `NOT READY`. On round 3 or
+  later (given below as the round number), use the round-budget form
+  instead: `READY - DECIDE` when no BLOCKER/MAJOR survives, `NOT READY -
+  DECIDE` when one or more do.
 
-  ### F<n> - <BLOCKER|MAJOR|MINOR|QUESTION|OWNER> - <one-line title>
-  - **Where:** `path:line`
-  - **Rule:** spec clause id, house rule number, or `correctness`
-  - **What:** one sentence
-  - **Fix:** the smallest change (BLOCKER/MAJOR add one line:
-    **Fails when:** input -> wrong output)
+  `blocking_count`: the number of surviving BLOCKER+MAJOR findings (0
+  when verdict is READY or READY - DECIDE).
 
-  ## Prior findings
-  Omit this whole section on round 1, and whenever the UNSETTLED FROM EARLIER
-  ROUNDS block below is `none`. Otherwise one line per id you were handed
-  there, and nothing else:
+  `findings[]`: blocking first, then advisory, then the single RECORD
+  finding - one item each, `{id, severity, clause, file, line, summary,
+  fix}`. `id` is this round's local label (F1, F2, ... in that order).
+  `severity` is BLOCKER/MAJOR/MINOR/QUESTION/RECORD - never OWNER (an
+  OWNER item is a `decisions[]` entry below, not a finding). `clause` is
+  the spec clause id, house rule number, or `correctness`. `file`/`line`
+  are both required - anything without a real path:line is not a finding,
+  as today. `summary` is one sentence; `fix` is the smallest change - for
+  BLOCKER/MAJOR, fold in the "Fails when: input -> wrong output" line the
+  current format requires. RECORD is always exactly one finding, severity
+  RECORD, listing every instance in the files the PR touches; it never
+  blocks.
 
-  - `<id> - settled - <the refusal is accepted, or the fix held>`
-  - `<id> - reopened - <which round it came from and why its answer fails>`
+  `decisions[]`: one item per OWNER question - `{id, question, options,
+  default_taken, where}`. Use this, never a `findings[]` entry, for
+  anything where the right answer is the owner's (an adoption gate, a
+  brand or studio fact, a design the spec leaves open, an owner-directed
+  entry route the body records). `id` continues this round's F<n>
+  numbering. `options` lists the choices; `default_taken` is the default
+  the PR took. A decision never changes `verdict`.
 
-  A `settled` line is terminal and the round cap reads it, so write one only
-  for something you checked against this tree. An id you say nothing about
-  keeps the status it had - silence is never read as resolution. Re-raising
-  the same problem in Findings above reopens it whether you list it here or
-  not; a reworded title with the same file and clause is the SAME finding, not
-  a new one.
+  `coverage[]`: two different things share this array, told apart by
+  `verified` -
+  - one item per thing you actually ran or read (Coverage today):
+    `{id, claim, verified: true}` - at most 5;
+  - one item per thing the OWNER must check outside the repository
+    (Not verified today - a preview, production, a studio fact):
+    `{id, claim, verified: false}` - at most 3.
+  Omit `verdict`/`evidence` on both; those two fields belong to
+  spec-verify and ready's own uses of this same array, not to this one.
 
-  ## Coverage
-  Up to 5 one-line bullets: the commands you ran and the sections you read,
-  with their result. Nothing else.
-
-  ## Not verified
-  Up to 3 lines, only what the owner must check outside the repository (a
-  preview, production, a studio fact). `Not verified: none.` if nothing.
+  PRIOR ROUNDS. The UNSETTLED FROM EARLIER ROUNDS block below names ids
+  from an earlier round. Re-raising the same problem in `findings[]`
+  reopens it under a new local id, whether you say anything else about it
+  or not - there is no separate "settled" field. Saying nothing about an
+  id that genuinely holds is correct: leaving it out of `findings[]` IS
+  how you report it settled.
 
   ## This run
   Review PR #{{ pr }} in {{ repo }}. Round {{ round }}.
@@ -251,3 +389,6 @@ prompt: |
 
   UNSETTLED FROM EARLIER ROUNDS (stable ids; "none" on round 1):
   {{ prior_findings | indent(2) }}
+
+  GATE RESULT (ENS-GSP-GATES-001 FR-016; what gsp already ran, not a count):
+  {{ gates | indent(2) }}

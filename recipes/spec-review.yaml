@@ -1,4 +1,4 @@
-version: 2.2.0
+version: 2.3.0
 title: Spec Reviewer
 description: Review a SPEC-ONLY PR (ENS-WORKFLOW-001 §2 step 3) for satisfiability and contradiction. Read-only, concise, round-budgeted. Standard tier.
 extensions:
@@ -10,6 +10,116 @@ settings:
   goose_provider: chatgpt_codex
   goose_model: gpt-5.6-terra
   temperature: 0.1
+# ENS-GSP-VERD-001 FR-001/FR-006: a literal copy of
+# recipes/schemas/review-response.schema.json - every recipe's copy
+# must match it structurally (tests/verdicts checks this).
+response:
+  json_schema:
+    type: object
+    required:
+    - schema_version
+    - verdict
+    - blocking_count
+    - findings
+    - decisions
+    - coverage
+    properties:
+      schema_version:
+        type: string
+        const: '1.0'
+      verdict:
+        type: string
+        enum:
+        - READY
+        - NOT READY
+        - READY - DECIDE
+        - NOT READY - DECIDE
+        - NEEDS_FRONTIER
+      blocking_count:
+        type: integer
+        minimum: 0
+      findings:
+        type: array
+        items:
+          $ref: '#/$defs/finding'
+      decisions:
+        type: array
+        items:
+          $ref: '#/$defs/decision'
+      coverage:
+        type: array
+        items:
+          $ref: '#/$defs/coverage'
+    $defs:
+      finding:
+        type: object
+        required:
+        - id
+        - severity
+        - clause
+        - file
+        - line
+        - summary
+        - fix
+        properties:
+          id:
+            type: string
+          severity:
+            type: string
+            enum:
+            - BLOCKER
+            - MAJOR
+            - MINOR
+            - QUESTION
+            - RECORD
+          clause:
+            type: string
+          file:
+            type: string
+          line:
+            type: integer
+            minimum: 1
+          summary:
+            type: string
+          fix:
+            type: string
+      decision:
+        type: object
+        required:
+        - id
+        - question
+        - options
+        - default_taken
+        - where
+        properties:
+          id:
+            type: string
+          question:
+            type: string
+          options:
+            type: array
+            items:
+              type: string
+          default_taken:
+            type: string
+          where:
+            type: string
+      coverage:
+        type: object
+        required:
+        - id
+        - claim
+        properties:
+          id:
+            type: string
+          claim:
+            type: string
+          verdict:
+            type: string
+          evidence:
+            type: string
+          verified:
+            type: boolean
 parameters:
   - key: pr
     input_type: string
@@ -145,30 +255,44 @@ instructions: |
 
   OUTPUT: final message, plain markdown, exactly the prompt's shape.
 prompt: |
-  Output exactly this shape and nothing else:
+  Populate the structured response - the schema enforces the shape, this
+  tells you what belongs in each field. Output nothing besides it.
 
-  ## Verdict
-  `READY` when no BLOCKER or MAJOR survives, otherwise `ISSUES: <count of
-  BLOCKER+MAJOR>`. Append ` - DECIDE` on round 3 or later.
+  `schema_version`: always `"1.0"`.
 
-  ## Findings
-  Blocking first, then advisory, then the single RECORD finding, then OWNER
-  items, numbered F1, F2, ...:
+  `verdict`: `READY` when no BLOCKER or MAJOR finding survives, otherwise
+  `NOT READY`. On round 3 or later (given below as the round number), use
+  the round-budget form instead: `READY - DECIDE` when no BLOCKER/MAJOR
+  survives, `NOT READY - DECIDE` when one or more do.
 
-  ### F<n> - <BLOCKER|MAJOR|MINOR|QUESTION|OWNER> - <one-line title>
-  - **Where:** `path:line`
-  - **Rule:** clause or requirement id, or `satisfiability` / `contradiction`
-  - **What:** one sentence
-  - **Fix:** the smallest change (BLOCKER/MAJOR add one line:
-    **Cannot be obeyed when:** the concrete case)
+  `blocking_count`: the number of surviving BLOCKER+MAJOR findings (0
+  when verdict is READY or READY - DECIDE).
 
-  ## Coverage
-  Up to 5 one-line bullets: sections read, MUSTs checked for satisfiability
-  (count), documents cross-checked. Nothing else.
+  `findings[]`: blocking first, then advisory, then the single RECORD
+  finding - one item each, `{id, severity, clause, file, line, summary,
+  fix}`. `id` is this round's local label (F1, F2, ... in that order).
+  `severity` is BLOCKER/MAJOR/MINOR/QUESTION/RECORD - never OWNER (an
+  OWNER item is a `decisions[]` entry below, not a finding). `clause` is
+  the clause or requirement id, or `satisfiability` / `contradiction`.
+  `file`/`line` are both required. `summary` is one sentence; `fix` is
+  the smallest change - for BLOCKER/MAJOR, fold in the "Cannot be obeyed
+  when: the concrete case" line the current format requires.
 
-  ## Not verified
-  Up to 3 lines, only decisions or facts that belong to the owner.
-  `Not verified: none.` if nothing.
+  `decisions[]`: one item per OWNER question - `{id, question, options,
+  default_taken, where}`. Use this, never a `findings[]` entry, for
+  anything where the right answer is the owner's. `id` continues this
+  round's F<n> numbering. `options` lists the choices; `default_taken`
+  is the default the PR chose. A decision never changes `verdict`.
+
+  `coverage[]`: two different things share this array, told apart by
+  `verified` -
+  - one item per thing read or checked (Coverage today - sections read,
+    MUSTs checked for satisfiability, documents cross-checked):
+    `{id, claim, verified: true}` - at most 5;
+  - one item per decision or fact that belongs to the owner (Not
+    verified today): `{id, claim, verified: false}` - at most 3.
+  Omit `verdict`/`evidence` on both; those two fields belong to
+  spec-verify and ready's own uses of this same array, not to this one.
 
   ## This run
   Review the SPEC-ONLY PR #{{ pr }} in {{ repo }}. Round {{ round }}.
