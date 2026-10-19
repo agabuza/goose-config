@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Sweep gsp's coordination litter on a stated, auditable rule.
 
-ENS-GSP-PROV-001 FR-010..FR-013. `gsp clean --locks|--states|--ledgers`
+ENS-GSP-PROV-001 FR-010..FR-013 and ENS-GSP-GATES-001 FR-013.
+`gsp clean --locks|--states|--ledgers|--gates-tmp`
 retires the lock, checkpoint and per-run-ledger files that no command
 ever swept: a lock or state is removed when its PR is done (MERGED/
 CLOSED) or when it is stale AND unheld; a run ledger is removed when it
@@ -22,6 +23,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -29,6 +31,9 @@ import time
 RE_LOCK = re.compile(r'^(?:review|specloop)-pr(\d+)\.lock$')
 RE_STATE = re.compile(r'^specloop-pr(\d+)\.state$')
 RE_LEDGER = re.compile(r'^run-.*-(\d+)\.ledger$')
+# ENS-GSP-GATES-001 FR-013. `g.XXXXXX` is run_gates' work-dir template;
+# its `.pid` sibling names the gsp process that owns it.
+RE_GATES = re.compile(r'^g\.[A-Za-z0-9]{6}$')
 
 TERMINAL = ("merged", "closed")
 
@@ -119,14 +124,71 @@ def emit(path: str, reason: str, dry: bool) -> None:
     sys.stderr.write(f"gsp: {verb} {path} ({reason})\n")
 
 
+def keep(path: str, reason: str) -> None:
+    """FR-013: a kept gate work dir is REPORTED kept, not passed over.
+
+    An operator looking for the tree that is filling the disk has to be
+    able to tell "still running" from "swept".
+    """
+    sys.stderr.write(f"gsp: kept {path} ({reason})\n")
+
+
+def owner_pid(workdir: str) -> int | None:
+    """The pid in <work-dir>.pid, or None when it is absent/unreadable."""
+    try:
+        with open(workdir + ".pid", encoding="utf-8") as fh:
+            txt = fh.read().strip()
+    except OSError:
+        return None
+    return int(txt) if txt.isdigit() else None
+
+
+def sweep_gates(root: str, dry: bool) -> None:
+    """FR-013: remove every `g.*` entry older than the window, keeping
+    any whose `.pid` names a live process - at any age, because two gate
+    runs may legitimately overlap.
+    """
+    hours_env = os.environ.get("GSP_CLEAN_GATES_HOURS", "24")
+    hours = int(hours_env) if hours_env.isdigit() else 24
+    if not os.path.isdir(root):
+        return
+    for fn in sorted(os.listdir(root)):
+        if not RE_GATES.match(fn):
+            continue
+        path = os.path.join(root, fn)
+        # Staleness first: a fresh work directory is not a candidate at
+        # all, so it is named nowhere - the same rule the ledger class
+        # follows for an artifact it keeps.
+        if not stale_now(path, hours):
+            continue
+        pid = owner_pid(path)
+        if pid is not None and pid_alive(pid):
+            keep(path, f"live pid {pid}")
+            continue
+        reason = f"stale+dead-pid {pid}" if pid is not None else "stale+no-pid"
+        if dry:
+            emit(path, reason, True)
+            continue
+        shutil.rmtree(path, ignore_errors=True)
+        try:
+            os.unlink(path + ".pid")
+        except OSError:
+            pass
+        emit(path, reason, False)
+
+
 def sweep(cache: str, repo: str, locks: bool, states: bool,
-          ledgers: bool, dry: bool) -> int:
+          ledgers: bool, dry: bool, gates_tmp: bool = False,
+          gates_root: str = "") -> int:
     hours_env = os.environ.get("GSP_CLEAN_STALE_HOURS", "48")
     hours = int(hours_env) if hours_env.isdigit() else 48
     limit_env = os.environ.get("GSP_CLEAN_SYNC_LIMIT", "500")
     limit = int(limit_env) if limit_env.isdigit() else 500
 
     entries = sorted(os.listdir(cache)) if os.path.isdir(cache) else []
+
+    if gates_tmp:
+        sweep_gates(gates_root or os.path.join(cache, "gates-tmp"), dry)
 
     lock_cands: list[tuple[str, int]] = []
     state_cands: list[tuple[str, int]] = []
@@ -206,14 +268,18 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="gsp-clean", description=__doc__)
     ap.add_argument("--cache", required=True, help="$GSP_CACHE")
     ap.add_argument("--repo", default="", help="owner/name for the gh call")
+    ap.add_argument("--gates-root", default="",
+                    help="${GSP_GATES_TMP:-$GSP_CACHE/gates-tmp}")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("sweep", help="sweep the selected artifact classes")
     s.add_argument("--locks", action="store_true")
     s.add_argument("--states", action="store_true")
     s.add_argument("--ledgers", action="store_true")
+    s.add_argument("--gates-tmp", action="store_true")
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(func=lambda a: sweep(
-        a.cache, a.repo, a.locks, a.states, a.ledgers, a.dry_run))
+        a.cache, a.repo, a.locks, a.states, a.ledgers, a.dry_run,
+        a.gates_tmp, a.gates_root))
     args = ap.parse_args(argv)
     return args.func(args)
 
