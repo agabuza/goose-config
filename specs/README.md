@@ -60,6 +60,9 @@ its directory's `decisions/`; its history is in `changes/`.
 - **ENS-GSP-OWNER-001** (Proposed) — `features/owner-state-digest/`
   `GSP_OWNER_STATE_DIGEST_SPECIFICATION.md`: Derived owner states, gsp-managed
   PR labels, and the cross-PR `gsp waiting` digest.
+- **ENS-GSP-GATES-001** (Proposed) — `features/configurable-gates/`
+  `GSP_CONFIGURABLE_GATES_SPECIFICATION.md`: A configurable gate list, a
+  disk-backed trapped work dir, a per-gate wall clock.
 
 ## 3. House rules
 
