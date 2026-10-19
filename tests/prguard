@@ -33,11 +33,14 @@ pg_files() {   # pg_files <cache-dir> -> number of files written
 # `checkout` went as far as `git worktree add -b --help`. `body` carries its
 # PR number in the third argument, so its non-numeric case puts the bad
 # value there. `clean` takes a PR number OR a class flag, so its bad-PR case
-# is below with the two forms that must keep working.
+# is below with the two forms that must keep working. Round 2 F1 adds
+# `reading`, which was in neither the guard nor this list and so still wrote
+# pr--help.body - this list IS the completeness check, so a PR-taking
+# subcommand missing from it is the defect, not an omission in a test.
 PG_CMDS=(review fix loop specloop specreview body decide coverage rounds
          post
          checkout findings wfcheck crosscheck integrate case ready worktree
-         build-pr clean)
+         build-pr clean reading)
 
 for pg_c in "${PG_CMDS[@]}"; do
   # --- -h and --help: usage on stdout, exit 0, nothing written -------
@@ -104,6 +107,20 @@ ok
   || fail "gsp clean --dry-run gave the PR guard's message, not its own"
 ok
 [[ $(pg_files "$pg_cache") == 0 ]] || fail "gsp clean --dry-run wrote files"
+ok
+
+# --- gsp reading keeps its `pack` form -----------------------------
+# `reading` is the other guarded subcommand whose first argument is a PR
+# number OR a literal word, so need_pr must not fire on `pack`. Bare `pack`
+# still refuses for its own reason (it names no ref) and writes nothing.
+pg_cache="$PG/reading-pack"
+pg_out=$(pg_run "$pg_cache" reading pack 2>&1) \
+  && fail "gsp reading pack should refuse: it names no ref"
+ok
+[[ $pg_out == *"gsp reading pack <ref>"* ]] \
+  || fail "gsp reading pack gave the PR guard's message, not its own"
+ok
+[[ $(pg_files "$pg_cache") == 0 ]] || fail "gsp reading pack wrote files"
 ok
 
 # --- gsp clean clears the strays an unguarded run already left ------
