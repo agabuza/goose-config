@@ -1,4 +1,4 @@
-version: 1.0.2
+version: 1.0.3
 title: PR Reviewer (amendment)
 description: >-
   Light post-READY round for a PR whose last acknowledged head is an
@@ -167,8 +167,10 @@ instructions: |
   result or breaks a build gate; MAJOR is a wrong result a later reader
   acts on; file one `### F<n> - OWNER - <question>` for anything the
   owner must decide, never argued or graded. If the round number given
-  in the final section is 3 or more, the verdict line must add
-  ` - DECIDE`.
+  in the final section is 3 or more AND a BLOCKER or MAJOR survives, the
+  verdict line adds ` - DECIDE` - only ever to an `ISSUES:` verdict. A
+  `READY` verdict never carries ` - DECIDE`: nothing blocking survives,
+  so there is no decision for the owner to take (§2.3).
 
   OUTPUT: the report is your final message, plain markdown, exactly the
   shape in the prompt. Do not write it to a file and do not summarise it
@@ -203,8 +205,9 @@ prompt: |
 
   ## Verdict
   One line: `READY` when no BLOCKER or MAJOR survives (advisory findings may
-  still be listed), otherwise `ISSUES: <count of BLOCKER+MAJOR>`. Append
-  ` - DECIDE` on round 3 or later.
+  still be listed), otherwise `ISSUES: <count of BLOCKER+MAJOR>`. On round 3
+  or later append ` - DECIDE` to an `ISSUES:` verdict only; a `READY`
+  verdict never carries ` - DECIDE`.
 
   ## Findings
   Blocking first, then advisory, then OWNER items. For each, numbered F1,

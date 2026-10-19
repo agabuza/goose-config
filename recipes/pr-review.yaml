@@ -1,4 +1,4 @@
-version: 2.4.0
+version: 2.5.0
 title: PR Reviewer
 description: Review a GitHub PR against its governing specification and the repo house rules. Read-only, concise, round-budgeted. ENS-WORKFLOW-001 §2 step 6 (implementation round). Peer tier by default (Codex and DashScope rotate).
 extensions:
@@ -296,9 +296,13 @@ instructions: |
   the default the PR took. It never changes the verdict. The owner reads these
   in one sitting (specs/README.md §8), not one per round.
 
-  ROUND BUDGET. If this round's number is 3 or more, the verdict line must add
-  ` - DECIDE`, and every surviving BLOCKER/MAJOR must be phrased as the
-  decision the owner has to make, because there is no round 4 (§2.3).
+  ROUND BUDGET. If this round's number is 3 or more AND a BLOCKER or MAJOR
+  survives, the verdict line adds ` - DECIDE` - only ever to an `ISSUES:`
+  verdict - and every surviving BLOCKER/MAJOR must be phrased as the
+  decision the owner has to make, because there is no round 4 (§2.3). A
+  `READY` verdict never carries ` - DECIDE`: nothing blocking survives, so
+  there is no decision for the owner to take. Any OWNER finding stays
+  listed under the READY verdict and is read in one sitting, as above.
 
   WHAT NOT TO REPORT: formatting Prettier settles; restatements of the diff;
   refactors nobody asked for; design you would have chosen differently but
@@ -323,11 +327,12 @@ prompt: |
   `verdict`: `READY` when no BLOCKER or MAJOR finding survives (advisory
   findings may still be listed), otherwise `NOT READY`. On round 3 or
   later (given below as the round number), use the round-budget form
-  instead: `READY - DECIDE` when no BLOCKER/MAJOR survives, `NOT READY -
-  DECIDE` when one or more do.
+  `NOT READY - DECIDE` when one or more BLOCKER/MAJOR survive. When none
+  survives the verdict stays `READY` on every round: never emit
+  `READY - DECIDE`, which claims an owner decision that does not exist.
 
   `blocking_count`: the number of surviving BLOCKER+MAJOR findings (0
-  when verdict is READY or READY - DECIDE).
+  when verdict is READY).
 
   `findings[]`: blocking first, then advisory, then the single RECORD
   finding - one item each, `{id, severity, clause, file, line, summary,

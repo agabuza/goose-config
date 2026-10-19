@@ -215,11 +215,11 @@ done
 # FR-010: the existing verdict readers, unmodified, over each vocabulary
 # form an amendment round can post, with FR-006's AMENDMENT line present.
 AMV="$tmp/amend-verdict"; mkdir -p "$AMV"
-is_decide() {
-  awk '/^## Verdict/{v=1;next} v&&NF{print;exit}' "$1" \
-    | grep -q -- ' - DECIDE' && return 0
-  grep -qE '^`?(ISSUES: [0-9]+|READY)[^`]* - DECIDE`?[[:space:]]*$' "$1"
-}
+# The reader under test, as bin/gsp defines it - eval'd rather than
+# retyped so the 2026-10-18 §4.3 fix (" - DECIDE" only on an `ISSUES:`
+# verdict) cannot be true in one copy and false in the other. The sidecar
+# branch is inert here: these fixtures are markdown-only.
+eval "$(sed -n '/^is_decide() {/,/^}/p' "$repo/bin/gsp")"
 cat > "$AMV/ready.md" <<'EOF'
 ## Verdict
 `READY`
@@ -251,6 +251,22 @@ AMENDMENT round: cumulative delta since abc1234 (12 lines) - light review.
 ### F1 - BLOCKER - x
 EOF
 is_decide "$AMV/decide.md" || fail "FR-010 DECIDE form not read as DECIDE"
+ok
+# ENS-WORKFLOW-001 §2.3 via §4.3 (retro 2026-10-18, C1): an amendment
+# round's READY - DECIDE is a READY, not a packet - the AMENDMENT line
+# sitting directly under the verdict value must not change that.
+cat > "$AMV/ready-decide.md" <<'EOF'
+## Verdict
+`READY - DECIDE`
+AMENDMENT round: cumulative delta since abc1234 (12 lines) - light review.
+
+## Findings
+none
+EOF
+is_decide "$AMV/ready-decide.md" \
+  && fail "FR-010 READY - DECIDE misread as a DECIDE packet"
+grep -qE '^[[:space:]]*`?READY' "$AMV/ready-decide.md" \
+  || fail "FR-010 READY - DECIDE no longer matches the READY grep"
 ok
 
 # --- FR-004/FR-005/FR-006/FR-007: `review)` end to end ------------------

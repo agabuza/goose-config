@@ -1,4 +1,4 @@
-version: 1.0.1
+version: 1.0.2
 title: Specification Reviewer (amendment)
 description: >-
   Light post-READY round for a spec-only PR whose last acknowledged head
@@ -147,7 +147,10 @@ instructions: |
   which an implementer could not comply; MAJOR is wrong under the
   natural reading; file one OWNER finding for anything the answer is the
   owner's, never argued or graded. If the round number given in the
-  final section is 3 or more, the verdict line must add ` - DECIDE`.
+  final section is 3 or more AND a BLOCKER or MAJOR survives, the verdict
+  line adds ` - DECIDE` - only ever to an `ISSUES:` verdict. A `READY`
+  verdict never carries ` - DECIDE`: nothing blocking survives, so there
+  is no decision for the owner to take (§2.3).
 
   OUTPUT: final message, plain markdown, exactly the prompt's shape.
 prompt: |
@@ -174,7 +177,8 @@ prompt: |
 
   ## Verdict
   `READY` when no BLOCKER or MAJOR survives, otherwise `ISSUES: <count of
-  BLOCKER+MAJOR>`. Append ` - DECIDE` on round 3 or later.
+  BLOCKER+MAJOR>`. On round 3 or later append ` - DECIDE` to an `ISSUES:`
+  verdict only; a `READY` verdict never carries ` - DECIDE`.
 
   ## Findings
   Blocking first, then advisory, then OWNER items, numbered F1, F2, ...:

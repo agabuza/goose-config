@@ -300,12 +300,46 @@ READY - DECIDE
 
 None.
 EOF
+# ENS-WORKFLOW-001 §2.3 via §4.3 (retro 2026-10-18, C1): neither form is
+# a DECIDE packet. §2.3 appends " - DECIDE" only when a BLOCKER or MAJOR
+# survives, and this fixture's blocking_count is 0 - so both the sidecar
+# and the markdown render read as READY, exactly as FR-014's own
+# acceptance text requires (ready_ack_write, then exit 0, in both paths).
 cat > "$V/s-fr014-decide.sh" <<EOF
-is_decide "$V/cache14/pr1-round3.md" || exit 1
-is_decide "$V/cache14/pr1-round4.md" || exit 1
+if is_decide "$V/cache14/pr1-round3.md"; then exit 1; fi
+if is_decide "$V/cache14/pr1-round4.md"; then exit 1; fi
+verdict_is_ready "$V/cache14/pr1-round3.md" || exit 2
+verdict_is_ready "$V/cache14/pr1-round4.md" || exit 3
 EOF
 vhard "$V/s-fr014-decide.sh" \
-  || fail "FR-014 is_decide: JSON-backed and markdown-only must agree"
+  || fail "FR-014 READY - DECIDE must read as READY, never as a packet"
+ok
+
+# The sidecar form of the same rule, asserted against the JSON alone: a
+# NOT READY - DECIDE sidecar IS the packet, a READY - DECIDE one is not,
+# whatever markdown sits beside it. The .md here carries the opposite
+# verdict value so a sidecar-first read is the only way to pass.
+mkdir -p "$V/cache14e"
+cat > "$V/cache14e/pr9-round3.json" <<'EOF'
+{"schema_version":"1.0","verdict":"READY - DECIDE","blocking_count":0,
+ "findings":[],"decisions":[],"coverage":[]}
+EOF
+printf '## Verdict\n`ISSUES: 1 - DECIDE`\n' > "$V/cache14e/pr9-round3.md"
+cat > "$V/cache14e/pr9-round4.json" <<'EOF'
+{"schema_version":"1.0","verdict":"NOT READY - DECIDE","blocking_count":1,
+ "findings":[{"id":"F1","severity":"BLOCKER","clause":"FR-001",
+ "file":"bin/gsp","line":1,"summary":"s","fix":"f"}],
+ "decisions":[],"coverage":[]}
+EOF
+printf '## Verdict\n`READY`\n' > "$V/cache14e/pr9-round4.md"
+cat > "$V/s-fr014-decide-sidecar.sh" <<EOF
+if is_decide "$V/cache14e/pr9-round3.md"; then exit 1; fi
+verdict_is_ready "$V/cache14e/pr9-round3.md" || exit 2
+is_decide "$V/cache14e/pr9-round4.md" || exit 3
+if verdict_is_ready "$V/cache14e/pr9-round4.md"; then exit 4; fi
+EOF
+vhard "$V/s-fr014-decide-sidecar.sh" \
+  || fail "FR-014 sidecar: only NOT READY - DECIDE is a decision packet"
 ok
 
 # last_verdict: NOT READY - DECIDE must never collapse to ISSUES: 0.
@@ -566,3 +600,226 @@ if command -v goose >/dev/null 2>&1; then
 else
   echo "skip: goose not installed - recipe validate not run" >&2
 fi
+
+# =====================================================================
+# ENS-WORKFLOW-001 §4.3 live defect (owner-directed, retro 2026-10-18)
+# against ENS-GSP-VERD-001 FR-005..FR-008 as merged in #86: a claude-acp
+# rung never gets goose's tools, so the `final_output` tool
+# `response.json_schema` registers can never be called and the round
+# loops on "You MUST call the `final_output` tool NOW" until the action
+# cap (review-108-REV.log, review-107-R107.log, 2026-10-19). gsp must
+# run a claude-acp rung from a copy with the top-level `response:` key
+# removed, and leave every other provider's rung untouched.
+# =====================================================================
+A="$V/acp"; mkdir -p "$A/bin" "$A/bin-rec" "$A/recipes" "$A/main"
+cp "$repo/recipes/pr-review.yaml" "$A/recipes/pr-review.yaml"
+grep -q '^response:' "$A/recipes/pr-review.yaml" \
+  || fail "§4.3 fixture: pr-review.yaml carries no response: to strip"; ok
+acp_ver=$(sed -n -E 's/^version:[[:space:]]*//p' \
+          "$A/recipes/pr-review.yaml" | head -1)
+
+# _strip_response_recipe, directly, on all four in-scope recipes: the
+# `response:` block goes and NOTHING else moves - every other top-level
+# key is still there and still carries the identical value, so the copy
+# is the same recipe minus goose's own schema enforcement.
+for r in pr-review spec-review spec-verify ready; do
+  cp "$repo/recipes/$r.yaml" "$A/recipes/$r.yaml"
+  cat > "$A/s-strip.sh" <<EOF
+_strip_response_recipe $r "$A/stripped-$r.yaml" || exit 1
+EOF
+  GSP_CACHE="$A/c-strip" GOOSE_RECIPE_PATH="$A/recipes" \
+    vhard "$A/s-strip.sh" || fail "§4.3: strip $r failed"
+  grep -q '^response:' "$A/stripped-$r.yaml" \
+    && fail "§4.3: $r's copy still carries a top-level response:"
+  grep -q 'json_schema' "$A/stripped-$r.yaml" \
+    && fail "§4.3: $r's copy still carries the schema body"
+  python3 - "$repo/recipes/$r.yaml" "$A/stripped-$r.yaml" \
+    <<'PY' || fail "§4.3: $r's copy is not the original minus response:"
+import sys, yaml
+orig = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+copy = yaml.safe_load(open(sys.argv[2], encoding="utf-8"))
+assert "response" in orig, "the fixture recipe has no response: to strip"
+assert set(orig) - set(copy) == {"response"}, set(orig) - set(copy)
+assert not set(copy) - set(orig), set(copy) - set(orig)
+for key in copy:
+    assert copy[key] == orig[key], "%s moved" % key
+assert "Output nothing besides it" in copy["prompt"], \
+    "the prompt no longer tells the model to emit only the object"
+PY
+done
+rm -f "$A/recipes/spec-review.yaml" "$A/recipes/spec-verify.yaml" \
+      "$A/recipes/ready.yaml"
+ok
+
+# The one-line, compact envelope a text-mode run ends on (§2's
+# documented shape). Written here rather than reusing $V/pr-review.json
+# because that fixture's `"line": 2503` contains the substring `503`,
+# which classify_out's tail check reads as an upstream 503 and
+# reclassifies `transient` - a property of the fixture, not of this fix.
+python3 - "$A/answer.json" <<'PY'
+import json, sys
+json.dump({
+    "schema_version": "1.0", "verdict": "READY", "blocking_count": 0,
+    "findings": [], "decisions": [],
+    "coverage": [{"id": "C1", "claim": "read the diff", "verified": True}],
+}, open(sys.argv[1], "w", encoding="utf-8"))
+PY
+
+# The claude-acp shim: it FAILS - exactly as the real provider does -
+# when it is handed a recipe that still carries `response:`, replaying
+# the demand-loop tail from review-108-REV.log rather than an answer.
+cat > "$A/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == run && $2 == --help ]]; then
+  printf -- '--output-format <FORMAT>\n'; exit 0
+fi
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+rcp=""; prev=""
+for a in "$@"; do [[ $prev == --recipe ]] && rcp=$a; prev=$a; done
+printf '%s\n' "$rcp" >> "${GOOSE_SHIM_RECIPES:-/dev/null}"
+echo "goose is ready"
+if grep -q '^response:' "$rcp" 2>/dev/null; then
+  echo 'You MUST call the `final_output` tool NOW with the final output.'
+  echo "I've reached the maximum number of actions I can do" \
+       "without user input. Would you like me to continue?"
+  exit 0
+fi
+cat "$GOOSE_SHIM_ANSWER"
+exit 0
+EOF
+chmod +x "$A/bin/goose"
+
+# Negative control: the shim really does stall on an unstripped recipe,
+# so a green case below cannot be green by accident.
+ctl=$(GOOSE_SHIM_ANSWER="$A/answer.json" "$A/bin/goose" run \
+      --recipe "$A/recipes/pr-review.yaml" 2>&1)
+grep -q 'final_output' <<<"$ctl" \
+  || fail "§4.3 control: the shim must stall on an unstripped recipe"
+grep -q 'schema_version' <<<"$ctl" \
+  && fail "§4.3 control: the stalling shim must emit no envelope"; ok
+
+# --- claude-acp: the rung gets a stripped COPY and the round lands. ---
+c="$A/c-acp"; mkdir -p "$c"
+cat > "$A/s-acp.sh" <<'EOF'
+goose_run pr-review --provider claude-acp --model 'claude-opus-5[1m]'
+EOF
+GSP_CACHE="$c" GOOSE_RECIPE_PATH="$A/recipes" GSP_NO_FALLBACK=1 \
+  GSP_RETRIES=0 GOOSE_SESSIONS_DB="$A/absent.db" \
+  GOOSE_SHIM_ANSWER="$A/answer.json" GOOSE_SHIM_CALLS="$c/calls" \
+  GOOSE_SHIM_RECIPES="$c/recipes.seen" PATH="$A/bin:$PATH" \
+  vhard "$A/s-acp.sh" > "$c/out" 2>"$c/err" \
+  || fail "§4.3: a claude-acp pr-review rung must land: $(tail -3 "$c/err")"
+row=$(sed -n '1p' "$c/fallback.log")
+[[ $(cut -f4 <<<"$row") == ok ]] \
+  || fail "§4.3: the claude-acp rung did not classify ok: $row"
+grep -q 'You MUST call' "$c/out" "$c/err" \
+  && fail "§4.3: the round still hit the final_output demand loop"
+grep -q 'maximum number of actions' "$c/out" "$c/err" \
+  && fail "§4.3: the round still ran out its action budget"
+seen=$(sed -n '1p' "$c/recipes.seen")
+[[ -n $seen ]] || fail "§4.3: the shim recorded no --recipe argument"
+[[ $seen != "$A/recipes/pr-review.yaml" ]] \
+  || fail "§4.3: claude-acp was handed the ORIGINAL recipe, not a copy"
+[[ $(basename "$seen") == pr-review.yaml ]] \
+  || fail "§4.3: the copy must keep the recipe's own file name: $seen"
+[[ -e $seen ]] \
+  && fail "§4.3: the copy outlived the run - it must go on exit"
+grep -q -- '--output-format json' "$c/calls" \
+  && fail "§4.3: a stripped rung must take the text-mode capture path"
+ok
+
+# FR-026 and the retro's own requirement: the ledger row names the
+# ORIGINAL recipe and its version, never the temp copy's path.
+[[ $(cut -f2 <<<"$row") == pr-review ]] \
+  || fail "§4.3: fallback.log must name the original recipe: $row"
+[[ $(cut -f6 <<<"$row") == "$acp_ver" ]] \
+  || fail "§4.3: fallback.log must keep the original version: $row"
+[[ $(cut -f3 <<<"$row") == 'claude-acp/claude-opus-5[1m]' ]] \
+  || fail "§4.3: fallback.log must keep the rung it ran on: $row"
+# Nothing was written back into the recipe directory itself.
+grep -q '^response:' "$A/recipes/pr-review.yaml" \
+  || fail "§4.3: the recipe on disk was modified in place"
+[[ $(find "$A/recipes" -type f | wc -l | tr -d " ") == 1 ]] \
+  || fail "§4.3: the strip left a file behind in GOOSE_RECIPE_PATH"
+ok
+
+# --- any other provider: the ORIGINAL recipe, schema and flag intact. -
+cat > "$A/bin-rec/goose" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == run && $2 == --help ]]; then
+  printf -- '--output-format <FORMAT>\n'; exit 0
+fi
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+rcp=""; prev=""
+for a in "$@"; do [[ $prev == --recipe ]] && rcp=$a; prev=$a; done
+printf '%s\n' "$rcp" >> "${GOOSE_SHIM_RECIPES:-/dev/null}"
+echo "goose is ready"
+cat "$GOOSE_SHIM_ANSWER"
+exit 0
+EOF
+chmod +x "$A/bin-rec/goose"
+c="$A/c-codex"; mkdir -p "$c"
+cat > "$A/s-codex.sh" <<'EOF'
+goose_run pr-review --provider chatgpt_codex --model gpt-5.6-sol
+EOF
+GSP_CACHE="$c" GOOSE_RECIPE_PATH="$A/recipes" GSP_NO_FALLBACK=1 \
+  GSP_RETRIES=0 GOOSE_SESSIONS_DB="$A/absent.db" \
+  GOOSE_SHIM_ANSWER="$A/answer.json" GOOSE_SHIM_CALLS="$c/calls" \
+  GOOSE_SHIM_RECIPES="$c/recipes.seen" PATH="$A/bin-rec:$PATH" \
+  vhard "$A/s-codex.sh" > "$c/out" 2>"$c/err" \
+  || fail "§4.3: a non-claude-acp rung must still land: $(tail -3 "$c/err")"
+# Unchanged behaviour is the original recipe, by its $RECIPES path
+# (§4.3 absolute path) - never a copy, never a path this fix invented.
+seen=$(sed -n '1p' "$c/recipes.seen")
+[[ $seen == "$A/recipes/pr-review.yaml" ]] \
+  || fail "§4.3: a non-claude-acp rung must get the original: $seen"
+grep -q '^response:' "$seen" \
+  || fail "§4.3: a non-claude-acp rung must keep response.json_schema"
+grep -q -- '--output-format json' "$c/calls" \
+  || fail "§4.3: FR-009's flag must survive for a non-acp rung"
+grep -q 'claude-acp cannot call' "$c/err" \
+  && fail "§4.3: the strip note fired on a non-claude-acp rung"
+ok
+
+# A ladder that steps claude-acp -> chatgpt_codex resolves the strip PER
+# RUNG: the first attempt gets a copy, the second the original.
+c="$A/c-ladder"; mkdir -p "$c"
+cat > "$A/bin/goose-ladder" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == run && $2 == --help ]]; then
+  printf -- '--output-format <FORMAT>\n'; exit 0
+fi
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+rcp=""; prev=""
+for a in "$@"; do [[ $prev == --recipe ]] && rcp=$a; prev=$a; done
+printf '%s\n' "$rcp" >> "${GOOSE_SHIM_RECIPES:-/dev/null}"
+echo "goose is ready"
+n=$(( $(cat "$GOOSE_SHIM_STATE") + 1 ))
+printf '%s' "$n" > "$GOOSE_SHIM_STATE"
+if (( n == 1 )); then
+  echo "Rate limit exceeded: The usage limit has been reached."
+else
+  cat "$GOOSE_SHIM_ANSWER"
+fi
+exit 0
+EOF
+chmod +x "$A/bin/goose-ladder"
+mkdir -p "$A/bin-lad"; cp "$A/bin/goose-ladder" "$A/bin-lad/goose"
+echo 0 > "$c/state"
+cat > "$A/s-ladder.sh" <<'EOF'
+ladder_for() { printf '%s\n' "chatgpt_codex gpt-5.6-sol"; }
+balanced_rungs() { return 1; }
+goose_run pr-review --provider claude-acp --model 'claude-opus-5[1m]'
+EOF
+GSP_CACHE="$c" GOOSE_RECIPE_PATH="$A/recipes" GSP_RETRIES=0 \
+  GOOSE_SESSIONS_DB="$A/absent.db" GOOSE_SHIM_ANSWER="$A/answer.json" \
+  GOOSE_SHIM_CALLS="$c/calls" GOOSE_SHIM_RECIPES="$c/recipes.seen" \
+  GOOSE_SHIM_STATE="$c/state" PATH="$A/bin-lad:$PATH" \
+  vhard "$A/s-ladder.sh" > "$c/out" 2>"$c/err" \
+  || fail "§4.3: the acp->codex ladder must land: $(tail -3 "$c/err")"
+r1=$(sed -n '1p' "$c/recipes.seen")
+[[ $r1 == /*/pr-review.yaml && $r1 != "$A/recipes/pr-review.yaml" ]] \
+  || fail "§4.3: rung 1 (claude-acp) must get a stripped copy: $r1"
+[[ $(sed -n '2p' "$c/recipes.seen") == "$A/recipes/pr-review.yaml" ]] \
+  || fail "§4.3: rung 2 (chatgpt_codex) must get the original recipe"
+ok
