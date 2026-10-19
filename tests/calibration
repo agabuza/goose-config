@@ -70,8 +70,12 @@ printf 'version: 1.0.0\ntitle:   "Quoted Title"   \n' \
 # ---- fixture databases ------------------------------------------------
 # The columns this unit reads: sessions.working_dir (§0.3's exclusion and
 # FR-008's attribution), sessions.created_at (FR-008's `--since`),
-# sessions.recipe_json (role_of), sessions.parent_session_id (FR-008's
-# root-vs-delegate selection) and one usage_ledger row per turn.
+# sessions.recipe_json (role_of), sessions.provider_name (FR-014's
+# exclusion), sessions.parent_session_id (FR-008's root-vs-delegate
+# selection) and one usage_ledger row per turn.
+# A session with no `provider` key gets a NULL `provider_name`, which is
+# what every pre-FR-014 case above relies on: NULL is not `claude-acp`,
+# so those samples are unchanged.
 # A negative `age` seeds a session in the FUTURE, which is how a case
 # gives FR-008 something to attribute at run time. A session's `parent`
 # key names another session's `id` in this same spec and is written
@@ -104,11 +108,11 @@ for s in spec["sessions"]:
         ts = now - int(s.get("age", 3600))
         c.execute(
             "insert into sessions (id,name,working_dir,created_at,"
-            "recipe_json,parent_session_id) values "
-            "(?,?,?,datetime(?,'unixepoch'),?,?)",
+            "recipe_json,provider_name,parent_session_id) values "
+            "(?,?,?,datetime(?,'unixepoch'),?,?,?)",
             (sid, sid, s["working_dir"], ts,
              json.dumps({"title": s["title"]}) if s.get("title") else None,
-             s.get("parent")))
+             s.get("provider"), s.get("parent")))
         turns = s["turns"][i] if isinstance(s["turns"], list) else s["turns"]
         for _ in range(int(turns)):
             c.execute(
@@ -247,21 +251,42 @@ import json, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
 assert set(d) == {"spec-review", "pr-fix"}, sorted(d)
 need = {"n", "window_days", "min_sessions", "p95", "calibrated", "floor",
-        "effective", "fallback", "computed_at"}
+        "effective", "fallback", "computed_at",
+        # FR-003's FR-013/FR-014/FR-015/FR-016 additions: every
+        # reduction the sample took, recorded rather than inferred
+        "censored", "provider_excluded", "ok_sessions", "unknown_status",
+        "observed_max", "guard", "rule"}
 for k, e in d.items():
     assert need <= set(e), (k, sorted(set(need) - set(e)))
 assert d["spec-review"]["effective"] == 41, d["spec-review"]
 assert d["pr-fix"]["effective"] == 30 and d["pr-fix"]["n"] == 8
+# no cap history at all: nothing is censored, no role is on the ok-only
+# rule, and `n` is what it always was (§0.5's no-op case)
+for k, e in d.items():
+    assert e["rule"] == "uncensored", (k, e)
+    assert e["censored"] == 0 and e["ok_sessions"] == 0, (k, e)
+    assert e["provider_excluded"] == 0, (k, e)
+    assert e["unknown_status"] == e["n"], (k, e)
 PY
 ok
 # a small sample is reported through the exit status, so the shell caller
-# can record WHY the floor won without re-reading the cache
+# can record WHY the floor won without re-reading the cache. With
+# FR-015 installed this sample's own maximum (40) is above the floor
+# (25), so the guard wins and says so with its own status - 4, not 3.
 rc=0
 small=$(GSP_CAL_MIN_SESSIONS=9 python3 "$CAL" --db "$C/two.db" \
           --recipe spec-review --title "Spec Reviewer" --floor 25 \
           --cache "$C/cache-small.json") || rc=$?
-[[ $rc -eq 3 && $small == 25 ]] \
+[[ $rc -eq 4 && $small == 40 ]] \
   || fail "FR-002 GSP_CAL_MIN_SESSIONS=9: rc=$rc out=$small"; ok
+# ...and a small sample whose own maximum is below the floor still
+# reports the plain small-sample status, so the two are distinguishable
+rc=0
+small=$(GSP_CAL_MIN_SESSIONS=9 python3 "$CAL" --db "$C/two.db" \
+          --recipe pr-fix --title "PR Fixer" --floor 30 \
+          --cache "$C/cache-small2.json") || rc=$?
+[[ $rc -eq 3 && $small == 30 ]] \
+  || fail "FR-002 small sample below the floor: rc=$rc out=$small"; ok
 
 # ---- FR-004: recipe_title, normalised the way role_of groups ---------
 cat > "$C/s-fr004.sh" <<'EOF'
@@ -458,13 +483,17 @@ with open(sys.argv[1], "w", encoding="utf-8") as fh:
                              "effective_cap": 30,
                              "source": "calibration"}) + "\n")
 PY
-usage_cal() {   # usage_cal <cache> [args...]
-  local cache=$1; shift
-  env GOOSE_SESSIONS_DB="$C/usage.db" \
+usage_any() {   # usage_any <db> <cache> <helper> [args...]
+  local db=$1 cache=$2 helper=$3; shift 3
+  env GOOSE_SESSIONS_DB="$db" \
       GSP_MODELS_REGISTRY="$repo/libexec/models.json" \
-      GOOSE_RECIPE_PATH="$C/recipes" GSP_CALIBRATION="$CAL" \
+      GOOSE_RECIPE_PATH="$C/recipes" GSP_CALIBRATION="$helper" \
       GSP_CACHE="$cache" GSP_MAIN="$C/absent" \
       bash "$repo/bin/gsp" usage "$@" 2>"$C/usage.err"
+}
+usage_cal() {   # usage_cal <cache> [args...]
+  local cache=$1; shift
+  usage_any "$C/usage.db" "$cache" "$CAL" "$@"
 }
 usage_cal "$C/c-fr006" 7 > "$C/usage.txt" \
   || { cat "$C/usage.err" >&2; fail "FR-006 gsp usage failed"; }
@@ -482,12 +511,36 @@ def row(name):
 
 
 sr = row("Spec Reviewer")
-assert sr["cap"] == "41", sr
+# §2's Spec Reviewer shape against the floor of 25 it actually ran
+# under: the 5 sessions whose own record shows them capped are the 5
+# FR-013 censors, so the sample the cap is built from is the other 9
+# (p95 18.6 -> 23, below the floor) and the floor stands. §6 says this
+# in as many words - "a capped reviewer session is precisely a censored
+# one" - and the case below shows the same fixture resolving the
+# uncensored 41 the moment the history is taken away.
+assert sr["cap"] == "25", sr
 assert sr["capped"] == "5/14", sr      # complete coverage: no "?"
 assert sr["sessions"] == "14", sr
 pf = row("PR Fixer")
 assert pf["cap"] == "30", pf
 assert pf["capped"] == "0/8", pf
+PY
+ok
+# The same fixture with no cap history: nothing is censored, and the cap
+# is the uncensored 41. The censoring above is FR-013's doing and
+# nothing else's.
+mkdir -p "$C/c-fr006-nohist"
+usage_cal "$C/c-fr006-nohist" 7 --json > "$C/usage-nohist.json" \
+  || { cat "$C/usage.err" >&2; fail "FR-006 no-history run failed"; }
+python3 - "$C/usage-nohist.json" <<'PY' || fail "FR-013 moved the cap"
+import json, sys
+roles = {r["role"]: r
+         for r in json.load(open(sys.argv[1], encoding="utf-8"))["roles"]}
+sr = roles["Spec Reviewer"]
+assert sr["effective_cap"] == 41, sr
+assert sr["censored_sessions"] == 0, sr
+assert sr["capped_sessions"] == 0, sr   # no record says so
+assert sr["cap_recorded_sessions"] == 0, sr
 PY
 ok
 usage_cal "$C/c-fr006" 7 --json > "$C/usage.json" \
@@ -497,13 +550,20 @@ import json, sys
 roles = {r["role"]: r
          for r in json.load(open(sys.argv[1], encoding="utf-8"))["roles"]}
 sr = roles["Spec Reviewer"]
-assert sr["effective_cap"] == 41, sr
+assert sr["effective_cap"] == 25, sr    # FR-013, see the case above
 assert sr["capped_sessions"] == 5, sr
 assert sr["cap_recorded_sessions"] == 14 == sr["sessions"], sr
+# FR-007: the reductions the cap's own sample took, readable without
+# opening the FR-003 cache. The 5 capped sessions are the 5 censored
+# ones, and the role's own `sessions` total still counts all 14.
+assert sr["censored_sessions"] == 5, sr
+assert sr["provider_excluded_sessions"] == 0, sr
+assert sr["rule"] == "uncensored", sr
 pf = roles["PR Fixer"]
 assert pf["effective_cap"] == 30, pf
 assert pf["capped_sessions"] == 0, pf
 assert pf["cap_recorded_sessions"] == 8 == pf["sessions"], pf
+assert pf["censored_sessions"] == 0, pf
 PY
 ok
 # FR-006: incomplete coverage is labelled, never presented as a rate
@@ -905,6 +965,554 @@ cat "$C/rate-history.jsonl" "$C/rate-history.jsonl" \
 rate "$C/rate-dup.jsonl" >/dev/null 2>&1 \
   && fail "FR-011 reported a rate with a duplicated record"; ok
 
+# ---- FR-014: no sample this unit builds holds a claude-acp session ---
+# One `claude-acp` session writes a single `usage_ledger` row for an
+# entire run - 1.1M to 44.5M tokens on that one "turn" (§2) - so its
+# turn count is not a turn count and no --max-turns can ever bind on it.
+cat > "$C/spec-acp.json" <<'EOF'
+{"sessions": [
+  {"id": "acp", "title": "Implementer (first push)",
+   "working_dir": "/w/app", "provider": "claude-acp", "repeat": 19,
+   "turns": 1},
+  {"id": "real", "title": "Implementer (first push)",
+   "working_dir": "/w/app", "provider": "anthropic", "repeat": 7,
+   "turns": [31, 47, 85, 100, 138, 149, 149]}
+]}
+EOF
+mkdb "$C/acp.db" "$C/spec-acp.json"
+calpy <<PY || fail "FR-014 claude-acp in the sample"
+from cal import CAL
+conn = CAL.connect("$C/acp.db")
+s = CAL.role_samples(conn, 14)["Implementer (first push)"]
+# §2's impl shape: 26 in-window sessions, 19 of them claude-acp
+assert s["turns"] == [31, 47, 85, 100, 138, 149, 149], s
+assert s["provider_excluded"] == 19, s
+# so FR-002 takes its small-sample branch, and §0.6's "for impl, FR-015's
+# guard becomes the whole cap" is what resolves it
+e = CAL.resolve_cap(s, 60)
+assert e["n"] == 7 and e["fallback"] is True, e
+assert e["guard"] is True and e["effective"] == 149, e
+PY
+ok
+# ...and out of FR-011's denominator too: a session no cap can bind on
+# must not be able to dilute §6's rate.
+acp_start=$(( $(date +%s) - 86400 ))
+acp_end=$(( $(date +%s) + 86400 ))
+python3 - "$C/acp-history.jsonl" <<'PY' || fail "FR-014 rate fixture"
+import json, sys
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    for i in range(7):
+        fh.write(json.dumps({"session_id": "real%d" % i,
+                             "effective_cap": 149,
+                             "title": "Implementer (first push)",
+                             "status": "ok"}) + "\n")
+PY
+acp_rate() {
+  python3 "$CAL" --capped-rate --db "$C/acp.db" \
+    --cap-history "$C/acp-history.jsonl" --json \
+    --start "$acp_start" --end "$acp_end" \
+    --title "Implementer (first push)"
+}
+acp_rate > "$C/acp-rate.json" \
+  || { acp_rate >&2; fail "FR-014 capped-rate refused a complete history"; }
+python3 - "$C/acp-rate.json" <<'PY' || fail "FR-014 rate denominator"
+import json, sys
+r = json.load(open(sys.argv[1], encoding="utf-8"))
+# 26 eligible sessions in the window, 19 of them claude-acp with no
+# record at all: if they counted, this would be a coverage failure AND a
+# 7/26 denominator. Neither happens.
+assert not r["problems"], r["problems"]
+assert r["eligible"] == 7, r
+assert r["capped"] == 2, r              # the two 149-turn runs
+PY
+ok
+# FR-001's last sentence: both exclusions are the calibration reader's
+# alone. `gsp usage` reports spend that HAPPENED, so its own per-role
+# figures are identical with the filter in place and with no calibration
+# helper to apply it at all.
+mkdir -p "$C/c-acp" "$C/c-acp-nofilter"
+usage_any "$C/acp.db" "$C/c-acp" "$CAL" 7 --json > "$C/acp-usage.json" \
+  || { cat "$C/usage.err" >&2; fail "FR-014 gsp usage failed"; }
+usage_any "$C/acp.db" "$C/c-acp-nofilter" "$C/absent-helper" 7 --json \
+  > "$C/acp-usage-nofilter.json" \
+  || { cat "$C/usage.err" >&2; fail "FR-014 gsp usage without the helper"; }
+python3 - "$C/acp-usage.json" "$C/acp-usage-nofilter.json" <<'PY' \
+  || fail "FR-014 changed what gsp usage observed"
+import json, sys
+
+
+def observed(path):
+    doc = json.load(open(path, encoding="utf-8"))
+    keep = ("role", "sessions", "turns", "turns_p50", "turns_p90",
+            "compactions")
+    return {r["role"]: {k: r[k] for k in keep} for r in doc["roles"]}
+
+
+with_filter, without = observed(sys.argv[1]), observed(sys.argv[2])
+assert with_filter == without, (with_filter, without)
+impl = with_filter["Implementer (first push)"]
+assert impl["sessions"] == 26, impl      # all 19 acp sessions counted
+assert impl["turns"] == 19 + 699, impl   # and all of their turns
+PY
+ok
+
+# ---- FR-012: one record per attributable session, every outcome -----
+# Until now cap_history_write was reached from goose_run's `ok)` arm
+# alone, so a session the cap STOPPED - action_limit, the very
+# population FR-013 has to censor - left no record at all (§0.5). These
+# cases drive the real goose_run and read the records back.
+mkdir -p "$C/r-al" "$C/r-ok" "$C/r-quota" "$C/r-lad" "$C/r-none" \
+         "$C/r-acp" "$C/r-guard"
+cat > "$C/spec-fr012.json" <<EOF
+{"sessions": [
+  {"id": "s-al", "title": "Implementer (first push)",
+   "working_dir": "$C/r-al", "turns": 12, "age": -600},
+  {"id": "s-ok", "title": "Implementer (first push)",
+   "working_dir": "$C/r-ok", "turns": 3, "age": -600},
+  {"id": "s-quota", "title": "Implementer (first push)",
+   "working_dir": "$C/r-quota", "turns": 5, "age": -600},
+  {"id": "s-acp", "title": "Implementer (first push)",
+   "working_dir": "$C/r-acp", "turns": 4, "age": -600},
+  {"id": "s-lad1", "title": "Implementer (first push)",
+   "working_dir": "$C/r-lad", "turns": 2, "age": -4},
+  {"id": "s-lad2", "title": "Implementer (first push)",
+   "working_dir": "$C/r-lad", "turns": 6, "age": -14}
+]}
+EOF
+mkdb "$C/fr012.db" "$C/spec-fr012.json"
+# One shim, three classifications, chosen per run by the environment.
+# The action-limit phrase is Goose's own, printed on a clean exit 0 -
+# which is exactly why classify_out matches the text and not the status.
+cat > "$C/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "goose is ready"
+case "${GOOSE_SHIM_CLASS:-ok}" in
+  action_limit)
+    printf '%s %s\n' "I have reached the maximum number of" \
+      "actions I can do without user input" ;;
+  quota)
+    echo "Rate limit exceeded: The usage limit has been reached." ;;
+esac
+exit 0
+EOF
+chmod +x "$C/bin/goose"
+cat > "$C/s-fr012.sh" <<'EOF'
+ladder_for() { :; }
+cd "$RUN_DIR"
+GSP_NO_FALLBACK=1 goose_run impl --provider "$RUN_PROV" --model m1
+EOF
+fr012_run() {   # fr012_run <cache> <class> <dir> <provider> -> rc
+  local rc=0
+  env GSP_CACHE="$1" GSP_MAIN="$C/absent" GOOSE_RECIPE_PATH="$C/recipes" \
+    GOOSE_SESSIONS_DB="$C/fr012.db" GSP_CALIBRATION="$CAL" \
+    GSP_CIRCUIT="$C/absent-circuit" GSP_WAIT_MAX=0 GSP_RETRIES=0 \
+    GSP_TRANSPARENT=1 GOOSE_SHIM_CLASS="$2" RUN_DIR="$3" \
+    RUN_PROV="$4" \
+    bash -euo pipefail -c 'source "$1"; source "$2"' _ "$CLIB" \
+      "$C/s-fr012.sh" >/dev/null 2>&1 || rc=$?
+  printf '%s' "$rc"
+}
+mkdir -p "$C/c-fr012"
+al_rc=$(fr012_run "$C/c-fr012" action_limit "$C/r-al" p1)
+ok_rc=$(fr012_run "$C/c-fr012" ok "$C/r-ok" p1)
+quota_rc=$(fr012_run "$C/c-fr012" quota "$C/r-quota" p1)
+python3 - "$C/c-fr012/cap-invocations.jsonl" <<'PY' \
+  || fail "FR-012 records per outcome"
+import json, sys
+recs = {}
+for line in open(sys.argv[1], encoding="utf-8"):
+    if line.strip():
+        r = json.loads(line)
+        recs.setdefault(r["session_id"], []).append(r)
+assert sorted(recs) == ["s-al", "s-ok", "s-quota"], sorted(recs)
+for sid, want_status, want_turns in (("s-al", "action_limit", 12),
+                                     ("s-ok", "ok", 3),
+                                     ("s-quota", "quota", 5)):
+    got = recs[sid]
+    assert len(got) == 1, (sid, got)        # exactly one, not one per try
+    r = got[0]
+    assert r["status"] == want_status, r
+    assert r["provider"] == "p1", r
+    assert r["turns"] == want_turns, r
+    assert r["recipe"] == "impl", r
+    assert r["title"] == "Implementer (first push)", r
+    # the cap it RAN under, recorded even though the run did not finish
+    assert r["effective_cap"] == 60, r
+    assert r["source"] == "floor:small-sample", r
+PY
+ok
+# An unattributable session leaves no record, and the command's own exit
+# status is the same as the attributable run's.
+mkdir -p "$C/c-fr012-none"
+for cls in action_limit ok quota; do
+  none_rc=$(fr012_run "$C/c-fr012-none" "$cls" "$C/r-none" p1)
+  case "$cls" in
+    action_limit) want=$al_rc ;;
+    ok)           want=$ok_rc ;;
+    *)            want=$quota_rc ;;
+  esac
+  [[ $none_rc == "$want" ]] \
+    || fail "FR-012 $cls: unattributable rc $none_rc, attributable $want"
+done
+[[ -e "$C/c-fr012-none/cap-invocations.jsonl" ]] \
+  && fail "FR-012 an unattributable session left a record"; ok
+# FR-014's fourth case: a claude-acp invocation is still capped and
+# still recorded - FR-014 removes it from the SAMPLE only (§5).
+mkdir -p "$C/c-fr012-acp"
+fr012_run "$C/c-fr012-acp" ok "$C/r-acp" claude-acp >/dev/null
+python3 - "$C/c-fr012-acp/cap-invocations.jsonl" <<'PY' \
+  || fail "FR-014 a claude-acp session left no record"
+import json, sys
+recs = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8")
+        if l.strip()]
+assert len(recs) == 1, recs
+assert recs[0]["session_id"] == "s-acp", recs
+assert recs[0]["effective_cap"] == 60, recs
+assert recs[0]["status"] == "ok", recs
+PY
+ok
+# A laddered invocation records one session per rung, each with its own
+# provider and status - never one record standing for several. Rung 1
+# sleeps so the two rungs' attribution floors fall either side of the
+# fixture's second session; in production the same separation comes from
+# two `goose run` calls that cannot share a session.
+cat > "$C/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+n=$(( $(cat "$GOOSE_SHIM_STATE") + 1 ))
+printf '%s' "$n" > "$GOOSE_SHIM_STATE"
+echo "goose is ready"
+if (( n == 1 )); then
+  echo "Rate limit exceeded: The usage limit has been reached."
+  sleep 7
+fi
+exit 0
+EOF
+chmod +x "$C/bin/goose"
+cat > "$C/s-fr012b.sh" <<'EOF'
+ladder_for() { printf '%s\n' "rung2 m2"; }
+cd "$RUN_DIR"
+goose_run impl --provider rung1 --model m1
+EOF
+mkdir -p "$C/c-fr012-lad"
+echo 0 > "$C/c-fr012-lad/goose.state"
+env GSP_CACHE="$C/c-fr012-lad" GSP_MAIN="$C/absent" \
+  GOOSE_RECIPE_PATH="$C/recipes" GOOSE_SESSIONS_DB="$C/fr012.db" \
+  GSP_CALIBRATION="$CAL" GSP_CIRCUIT="$repo/libexec/gsp-circuit" \
+  GSP_WAIT_MAX=0 GSP_RETRIES=0 GSP_TRANSPARENT=1 \
+  GOOSE_SHIM_STATE="$C/c-fr012-lad/goose.state" RUN_DIR="$C/r-lad" \
+  bash -euo pipefail -c 'source "$1"; source "$2"' _ "$CLIB" \
+    "$C/s-fr012b.sh" >/dev/null 2>&1 \
+  || fail "FR-012 the laddered run did not reach its second rung"
+python3 - "$C/c-fr012-lad/cap-invocations.jsonl" <<'PY' \
+  || fail "FR-012 one record per rung"
+import json, sys
+recs = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8")
+        if l.strip()]
+got = {(r["session_id"], r["provider"], r["status"]) for r in recs}
+assert got == {("s-lad1", "rung1", "quota"),
+               ("s-lad2", "rung2", "ok")}, sorted(got)
+PY
+ok
+# Restore the default shim: every case below this point is written
+# against the GOOSE_SHIM_OUT/GOOSE_SHIM_CALLS form.
+cat > "$C/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+[[ -r ${GOOSE_SHIM_OUT:-} ]] && cat "$GOOSE_SHIM_OUT"
+exit "${GOOSE_SHIM_EXIT:-0}"
+EOF
+chmod +x "$C/bin/goose"
+# FR-012's fifth case, and §7 item 9: feed the history those runs wrote
+# straight to FR-013 and the action_limit session is censored. FR-013
+# alone would pass its own cases and change nothing (§0.5) - this is the
+# end-to-end link, and it is why the two install together.
+calpy <<PY || fail "FR-013 did not censor the action_limit session"
+from cal import CAL
+conn = CAL.connect("$C/fr012.db")
+hist = CAL.load_history("$C/c-fr012/cap-invocations.jsonl")
+role = "Implementer (first push)"
+before = CAL.role_samples(conn, 14)[role]
+assert before["censored"] == 0, before
+assert 12 in before["turns"], before
+after = CAL.role_samples(conn, 14, hist)[role]
+assert after["censored"] == 1, after
+assert 12 not in after["turns"], after
+assert sorted(after["turns"]) == [2, 3, 4, 5, 6], after
+assert after["ok_sessions"] == 1, after         # s-ok alone
+PY
+ok
+
+# ---- FR-013: a run the cap stopped is censored, not sampled ---------
+calpy <<'PY' || fail "FR-013 censoring"
+from cal import CAL
+R = "PR Reviewer"
+
+
+def hist(rows):
+    return [{"session_id": s, "title": t, "effective_cap": c,
+             "status": st} for s, t, c, st in rows]
+
+
+def sample(turns, rows, title=R, minimum=8):
+    per = {"s%d" % i: (title, t) for i, t in enumerate(turns)}
+    return CAL.build_samples(per, None, hist(rows), minimum)[title]
+
+
+# 10 sessions with records, 3 of them at or above their own recorded cap
+turns = [4, 8, 12, 16, 20, 24, 28, 50, 60, 70]
+info = sample(turns, [("s%d" % i, R, 40, "") for i in range(10)])
+assert info["censored"] == 3, info
+assert info["turns"] == [4, 8, 12, 16, 20, 24, 28], info
+assert CAL.resolve_cap(info, 25)["n"] == 7, info
+# status action_limit with turns BELOW its cap: censored anyway, because
+# the two conditions are one event seen from two sides
+info = sample([5], [("s0", R, 99, "action_limit")])
+assert info["censored"] == 1 and info["turns"] == [], info
+# a session that reaches a DIFFERENT, higher session's cap but not its
+# own is not censored: the cap compared against is always its own
+info = sample([30, 10], [("s0", R, 40, ""), ("s1", R, 20, "")])
+assert info["censored"] == 0, info
+assert info["turns"] == [10, 30], info
+# two records for one session AND title: unknown status - not censored,
+# not counted ok, and counted so the hole is visible
+info = sample([30], [("s0", R, 20, "ok"), ("s0", R, 99, "ok")])
+assert info["censored"] == 0 and info["ok_sessions"] == 0, info
+assert info["unknown_status"] == 1 and info["turns"] == [30], info
+# §2's live shape: no record reaches its own cap, so censoring is a
+# no-op and the sample is untouched. §0.5's no-op is a passing test,
+# not an assumption.
+live = [1, 4, 4, 8, 12, 19, 22, 40]
+info = sample(live, [("s%d" % i, R, 47, "ok") for i in range(8)])
+assert info["censored"] == 0, info
+assert info["turns"] == live, info
+PY
+ok
+
+# ---- FR-015: the fallback never cuts off a finished run -------------
+calpy <<'PY' || fail "FR-015 observed-maximum guard"
+from cal import CAL
+R = "Implementer (first push)"
+
+
+def sample(uncensored, stopped=(), minimum=8):
+    """`uncensored` sessions have no record (unknown status, sampled);
+    every `stopped` one has a record FR-013 censors."""
+    per, hist = {}, []
+    for i, t in enumerate(uncensored):
+        per["u%d" % i] = (R, t)
+    for i, t in enumerate(stopped):
+        per["c%d" % i] = (R, t)
+        hist.append({"session_id": "c%d" % i, "title": R,
+                     "effective_cap": 999, "status": "action_limit"})
+    return CAL.build_samples(per, None, hist, minimum)[R]
+
+
+# §2's live impl shape after FR-013 and FR-014: the floor of 60 would
+# cut off both the 85- and the 100-turn run that finished
+e = CAL.resolve_cap(sample([31, 47, 85, 100]), 60)
+assert e["effective"] == 100 and e["guard"] is True, e
+assert e["observed_max"] == 100 and e["fallback"] is True, e
+# an uncensored maximum below the floor leaves the floor standing
+e = CAL.resolve_cap(sample([3, 7, 9]), 60)
+assert e["effective"] == 60 and e["guard"] is False, e
+assert e["observed_max"] == 9, e
+# every in-window session censored: the floor exactly, guard silent
+e = CAL.resolve_cap(sample([], stopped=[80, 90, 140, 149]), 60)
+assert e["effective"] == 60 and e["guard"] is False, e
+assert e["observed_max"] == 0 and e["n"] == 0, e
+assert e["censored"] == 4, e
+# §0.7's gap, asserted as SPECIFIED behaviour: at or above the minimum
+# the guard does not apply, so a sample whose own maximum exceeds
+# ceil(p95 * 1.2) keeps FR-002's value. Spec Reviewer is live in this
+# state by one turn (§2); a later change to it is a visible test change.
+e = CAL.resolve_cap(sample([1, 4, 4, 4, 8, 12, 15, 48]), 25)
+assert e["fallback"] is False, e
+assert e["observed_max"] == 48 > e["effective"], e
+assert e["effective"] == e["calibrated"] and e["guard"] is False, e
+PY
+ok
+
+# ---- FR-016: ok-only p95 once a role has 8 linked ok sessions -------
+calpy <<'PY' || fail "FR-016 ok-only rule"
+from cal import CAL
+R = "Spec Reviewer"
+
+
+def sample(rows, extra=(), minimum=8):
+    """rows: (turns, status) with a record; extra: turns with none."""
+    per, hist = {}, []
+    for i, (turns, status) in enumerate(rows):
+        per["r%d" % i] = (R, turns)
+        hist.append({"session_id": "r%d" % i, "title": R,
+                     "effective_cap": 999, "status": status})
+    for i, turns in enumerate(extra):
+        per["u%d" % i] = (R, turns)
+    return CAL.build_samples(per, None, hist, minimum)[R]
+
+
+# 7 ok records and 4 unknown-status sessions: below the threshold, so
+# the sample stays FR-013/FR-014's uncensored set
+info = sample([(t, "ok") for t in (2, 4, 6, 8, 10, 12, 14)],
+              extra=(50, 60, 70, 80))
+assert info["rule"] == "uncensored", info
+assert info["ok_sessions"] == 7 and info["unknown_status"] == 4, info
+assert info["turns"] == [2, 4, 6, 8, 10, 12, 14, 50, 60, 70, 80], info
+# 8 ok records: the percentile is computed over those 8 alone, and an
+# unknown-status session in the same window is absent from the sample
+info = sample([(t, "ok") for t in (2, 4, 6, 8, 10, 12, 14, 16)],
+              extra=(500,))
+assert info["rule"] == "ok-only", info
+assert info["turns"] == [2, 4, 6, 8, 10, 12, 14, 16], info
+assert 500 not in info["turns"], info
+assert info["unknown_status"] == 1, info
+# and the threshold shares GSP_CAL_MIN_SESSIONS: one knob moves both
+info = sample([(t, "ok") for t in (2, 4, 6, 8, 10, 12, 14)],
+              extra=(500,), minimum=7)
+assert info["rule"] == "ok-only" and 500 not in info["turns"], info
+PY
+ok
+# The switch is per ROLE: one role on the ok-only rule and one below the
+# threshold resolve independently within one --caps run, each with its
+# own `rule` in its own entry.
+cat > "$C/spec-fr016.json" <<'EOF'
+{"sessions": [
+  {"id": "sr", "title": "Spec Reviewer", "working_dir": "/w/app",
+   "repeat": 8, "turns": [2, 4, 6, 8, 10, 12, 14, 16]},
+  {"id": "pr", "title": "PR Reviewer", "working_dir": "/w/app",
+   "repeat": 8, "turns": [3, 6, 9, 12, 15, 18, 21, 24]}
+]}
+EOF
+mkdb "$C/fr016.db" "$C/spec-fr016.json"
+python3 - "$C/fr016-history.jsonl" <<'PY' || fail "FR-016 history fixture"
+import json, sys
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    for i in range(8):     # Spec Reviewer: 8 linked ok sessions
+        fh.write(json.dumps({"session_id": "sr%d" % i,
+                             "title": "Spec Reviewer",
+                             "effective_cap": 999,
+                             "status": "ok"}) + "\n")
+    for i in range(3):     # PR Reviewer: 3, below the threshold
+        fh.write(json.dumps({"session_id": "pr%d" % i,
+                             "title": "PR Reviewer",
+                             "effective_cap": 999,
+                             "status": "ok"}) + "\n")
+PY
+printf 'Spec Reviewer\t25\nPR Reviewer\t25\n' > "$C/fr016-floors.tsv"
+python3 "$CAL" --db "$C/fr016.db" --caps --floors "$C/fr016-floors.tsv" \
+  --cap-history "$C/fr016-history.jsonl" > "$C/fr016-caps.json" \
+  || fail "FR-016 --caps failed"
+python3 - "$C/fr016-caps.json" <<'PY' || fail "FR-016 per-role rules"
+import json, sys
+caps = json.load(open(sys.argv[1], encoding="utf-8"))
+sr, pr = caps["Spec Reviewer"], caps["PR Reviewer"]
+assert sr["rule"] == "ok-only" and sr["ok_sessions"] == 8, sr
+assert pr["rule"] == "uncensored" and pr["ok_sessions"] == 3, pr
+assert pr["unknown_status"] == 5, pr
+PY
+ok
+
+# ---- FR-005: the guard's own source, recorded per session -----------
+cat > "$C/spec-guard.json" <<EOF
+{"sessions": [
+  {"id": "g", "title": "Implementer (first push)",
+   "working_dir": "/w/app", "repeat": 4, "turns": [31, 47, 85, 100]},
+  {"id": "attr-guard", "working_dir": "$C/r-guard", "turns": 3,
+   "age": -600}
+]}
+EOF
+mkdb "$C/guard.db" "$C/spec-guard.json"
+cat > "$C/s-guard.sh" <<'EOF'
+got=$(max_turns_resolve impl)
+[[ $got == $'100\tfloor:observed-max' ]] \
+  || { echo "guarded resolution: [$got]"; exit 1; }
+EOF
+GSP_CACHE="$C/c-guard" GSP_MAIN="$C/absent" \
+  GOOSE_RECIPE_PATH="$C/recipes" GOOSE_SESSIONS_DB="$C/guard.db" \
+  GSP_CALIBRATION="$CAL" calsh "$C/s-guard.sh" \
+  || fail "FR-015 max_turns_resolve did not apply the guard"; ok
+cat > "$C/s-guard2.sh" <<'EOF'
+ladder_for() { :; }
+cd "$RUN_DIR"
+GSP_NO_FALLBACK=1 goose_run impl --provider p1 --model m1
+EOF
+mkdir -p "$C/c-guard2"
+env GSP_CACHE="$C/c-guard2" GSP_MAIN="$C/absent" \
+  GOOSE_RECIPE_PATH="$C/recipes" GOOSE_SESSIONS_DB="$C/guard.db" \
+  GSP_CALIBRATION="$CAL" GSP_CIRCUIT="$C/absent-circuit" \
+  GSP_TRANSPARENT=1 GSP_RETRIES=0 RUN_DIR="$C/r-guard" \
+  bash -euo pipefail -c 'source "$1"; source "$2"' _ "$CLIB" \
+    "$C/s-guard2.sh" >/dev/null 2>&1 \
+  || fail "FR-015 the guarded goose_run failed"
+python3 - "$C/c-guard2/cap-invocations.jsonl" <<'PY' \
+  || fail "FR-005 the guard's source was not recorded"
+import json, sys
+recs = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8")
+        if l.strip()]
+assert len(recs) == 1, recs
+assert recs[0]["session_id"] == "attr-guard", recs
+assert recs[0]["effective_cap"] == 100, recs
+assert recs[0]["source"] == "floor:observed-max", recs
+PY
+ok
+
+# ---- §7 item 11: the guard can only ever raise a cap ----------------
+# Mechanical, over every fixture database this file built and every
+# floor ENS-GSP-HARD-001 FR-007 sets: the resolved cap with the guard is
+# never below the cap the same sample resolves to without it.
+calpy <<PY || fail "§7.11 the guard lowered a cap"
+import glob
+from cal import CAL
+hists = [[]]
+for h in sorted(glob.glob("$C/*history*.jsonl")) \
+        + sorted(glob.glob("$C/c-*/cap-invocations.jsonl")):
+    try:
+        hists.append(CAL.load_history(h, False))
+    except OSError:
+        pass
+checked = 0
+for db in sorted(glob.glob("$C/*.db")):
+    try:
+        conn = CAL.connect(db)
+    except Exception:
+        continue
+    for hist in hists:
+        try:
+            samples = CAL.role_samples(conn, 14, hist)
+        except Exception:
+            continue
+        for role, info in samples.items():
+            for floor in (8, 20, 25, 30, 60):
+                on = CAL.resolve_cap(info, floor)["effective"]
+                off = CAL.resolve_cap(info, floor, guard=False)
+                assert on >= off["effective"], (db, role, floor, on, off)
+                if not on == off["effective"]:
+                    assert off["fallback"] is True, (db, role, floor)
+                checked += 1
+assert checked > 100, checked
+PY
+ok
+
+# ---- §7 item 12: this unit changes neither of its two inputs --------
+python3 - "$repo/bin/gsp" <<'PY' || fail "classify_out's status set moved"
+import re
+import sys
+src = open(sys.argv[1], encoding="utf-8").read()
+head = src.index("classify_out() {")
+body = src[head:src.index("\n}\n", head)]
+got = set(re.findall(r"echo ([a-z_]+); return", body))
+got |= set(re.findall(r"^\s*echo ([a-z_]+)\s*$", body, re.M))
+want = {"ok", "quota", "transient", "timeout", "context", "auth",
+        "action_limit", "fail"}
+assert got == want, sorted(got ^ want)
+assert "#   -> ok|quota|transient|timeout|context|auth|action_limit|fail" \
+    in src, "classify_out's documented status set moved"
+PY
+ok
+grep -qx '  goose_provider: claude-acp' "$repo/recipes/impl.yaml" \
+  || fail "§0.6/§5: recipes/impl.yaml's goose_provider pin moved"; ok
+
 # ---- the house rules this change is bound by -------------------------
 bash -n "$repo/bin/gsp" || fail "bin/gsp syntax"; ok
 python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' \
@@ -937,4 +1545,5 @@ for r in "$repo"/recipes/*.yaml; do
     || fail "recipe does not parse as YAML: $r"
 done; ok
 
-unset -f calsh calpy mkdb usage_cal review_cal specloop_cal rate
+unset -f calsh calpy mkdb usage_any usage_cal review_cal \
+         specloop_cal rate acp_rate fr012_run

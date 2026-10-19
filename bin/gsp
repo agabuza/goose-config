@@ -782,15 +782,24 @@ calibration() {
   python3 "$CALIBRATION" --db "$SESSIONS_DB" "$@"
 }
 
-# FR-005. Associates the session this invocation created with the cap it
-# actually ran under and where that cap came from. Attribution and the
-# append are one helper call on purpose: a record keyed to the wrong
-# session would be worse than the hole FR-011 correctly refuses to
+# FR-005/FR-012. Associates the session this invocation created with the
+# cap it actually ran under, where that cap came from, the provider the
+# rung ran on and the status classify_out returned for it. Attribution
+# and the append are one helper call on purpose: a record keyed to the
+# wrong session would be worse than the hole FR-011 correctly refuses to
 # average over.
-cap_history_write() {   # <recipe> <title> <cap> <source> <since>
+#
+# FR-012: called on EVERY outcome, not on `ok` alone. A session the cap
+# stopped classifies action_limit, and while this was reached only from
+# the `ok)` arm that session - the very population FR-013 has to censor -
+# left no record at all (§0.5). A non-`ok` session is recorded WITH the
+# cap it ran under, because this record is the only place the cap a
+# stopped run hit is ever written down.
+cap_history_write() {   # <recipe> <title> <cap> <source> <since> <prov> <st>
   calibration --record-cap --cap-history "$CAP_HISTORY" \
     --working-dir "$PWD" --since "$5" --recipe "$1" --title "$2" \
-    --effective-cap "$3" --source "$4" >/dev/null 2>&1 || true
+    --effective-cap "$3" --source "$4" --provider "${6:-}" \
+    --status "${7:-}" >/dev/null 2>&1 || true
   return 0
 }
 
@@ -895,7 +904,13 @@ max_turns_floor() {   # max_turns_floor <recipe> -> the static floor
 #
 # Prints "<cap>\t<source>". The source is provenance the cap alone cannot
 # carry, and FR-005 records it per session: env:<VAR>, calibration,
-# floor:small-sample, or floor:error.
+# floor:small-sample, floor:observed-max, or floor:error.
+#
+# floor:observed-max is FR-015's guard: censoring (FR-013) and the
+# claude-acp exclusion (FR-014) can shrink a sample below the minimum,
+# and `impl`'s floor of 60 would then cut off the 85- and 100-turn runs
+# that actually finished (§2). On that branch the fallback is
+# max(floor, observed_max), and the source says which one won.
 max_turns_resolve() {   # max_turns_resolve <recipe> -> "<cap>\t<source>"
   local recipe=$1 var v floor title cap rc=0
   # FR-005 needs the variable's NAME, not just its value: `source` has to
@@ -911,11 +926,17 @@ max_turns_resolve() {   # max_turns_resolve <recipe> -> "<cap>\t<source>"
   if [[ -z $title ]]; then
     printf '%s\t%s' "$floor" "floor:error"; return 0
   fi
+  # FR-013/FR-016 need the cap history to censor a stopped run and to
+  # count a role's `ok` sessions, so the same file FR-012 writes goes
+  # back in here. Absent, every session reads unknown-status and the
+  # sample is FR-014's uncensored one - today's behaviour exactly.
   cap=$(calibration --recipe "$recipe" --title "$title" \
-          --floor "$floor" --cache "$CAL_CACHE" 2>/dev/null) || rc=$?
+          --floor "$floor" --cache "$CAL_CACHE" \
+          --cap-history "$CAP_HISTORY" 2>/dev/null) || rc=$?
   case "$rc" in
     0) printf '%s\t%s' "$cap" calibration ;;
     3) printf '%s\t%s' "$cap" floor:small-sample ;;
+    4) printf '%s\t%s' "$cap" floor:observed-max ;;
     *) printf '%s\t%s' "$floor" floor:error ;;
   esac
 }
@@ -1563,13 +1584,20 @@ goose_run() {
         incident model "$recipe ${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" \
           "$(grep -a -m1 -A2 'Ran into this error' "$raw" | tr '\n' ' ')"
       fi
+      # FR-005/FR-012: one durable record per attributable session,
+      # written AFTER attribution, never inferred from the cache, and on
+      # EVERY outcome - the arms below are reached for all of them, and
+      # the record FR-013 censors is the one an action_limit attempt
+      # leaves here. Placed before the dispatch rather than inside the
+      # arms so no future arm can be added without one, and so each
+      # rung's own attempt records its own provider and status (a
+      # laddered invocation leaves one record per attributable rung,
+      # never one standing for several).
+      cap_history_write "$recipe" "$mt_title" "$mturns" "$mt_source" \
+        "$_sess_since" "${prov:-$r0_p}" "$cls"
       case "$cls" in
         ok)
           circuit_reset "${prov:-$r0_p}" "${mdl:-$r0_m}"
-          # FR-005: one durable record per attributable session, written
-          # AFTER attribution and never inferred from the cache.
-          cap_history_write "$recipe" "$mt_title" "$mturns" "$mt_source" \
-            "$_sess_since"
           return 0 ;;
         transient)
           if (( attempt <= tries )); then
@@ -3789,8 +3817,12 @@ usage)
   # Both are optional. No helper, no database or no recipes leaves `cap`
   # and `capped` empty rather than failing a report that is still correct
   # about everything else.
+  # FR-007: the history goes to the calibration side too, so the `cap`
+  # this report prints is built from the same censored, claude-acp-free
+  # sample FR-005 resolves a live cap from (FR-013, FR-014, FR-016).
   if [[ -s $cap_floors ]] \
-     && calibration --caps --floors "$cap_floors" > "$cap_caps" 2>/dev/null
+     && calibration --caps --floors "$cap_floors" \
+          --cap-history "$CAP_HISTORY" > "$cap_caps" 2>/dev/null
   then usage_args+=(--caps "$cap_caps"); fi
   if [[ -r $CAP_HISTORY ]]; then
     usage_args+=(--cap-history "$CAP_HISTORY")
