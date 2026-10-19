@@ -1400,7 +1400,14 @@ IO=${GSP_IO:-$HOME/.local/libexec/gsp-review-io}
 # The spec index (2026-09-23): deterministic lookups over $MAIN/specs, zero
 # model calls. Everything a round is handed from the corpus comes through it.
 SPEC_INDEX=${GSP_SPEC_INDEX:-$HOME/.local/libexec/gsp-spec-index}
-spec_index() { [[ -x $SPEC_INDEX ]] || return 1; python3 "$SPEC_INDEX" --root "$MAIN" "$@"; }
+# The tree the index is read from. Empty - the default everywhere - means
+# $MAIN, exactly as before. The reviewer brief sets it to the PR head's own
+# materialised specs/ for the length of two calls (§4.3 live defect, below).
+SPEC_ROOT=""
+spec_index() {
+  [[ -x $SPEC_INDEX ]] || return 1
+  python3 "$SPEC_INDEX" --root "${SPEC_ROOT:-$MAIN}" "$@"
+}
 
 review_rounds_posted() {
   gh_try "reviews on #$1" pr view "$1" --repo "$REPO" --json reviews \
@@ -1582,6 +1589,38 @@ constitution_text() {
 reading_for_body() {
   [[ ${GSP_READING:-auto} == auto && -s $1 ]] || return 1
   spec_index resolve "$1" --budget "${GSP_READING_BUDGET:-6000}"
+}
+# head_spec_root <pr> <review-clone> <sha> -> a cached tree holding the PR
+# HEAD's own specs/, for the brief to resolve its ids against.
+#
+# ENS-WORKFLOW-001 §4.3 live defect (owner-directed retro fix 2026-10-18,
+# C14): `reading_for_body` and `decisions_for_body` resolved every id
+# against the OPERATOR's $MAIN checkout, never the tree under review. A PR
+# that adds or amends a decision record or a spec clause therefore got a
+# brief calling its own id "unknown" or quoting the superseded text, and
+# the round was spent correcting gsp - 31 findings in 31 of 222 rounds
+# (14%) since 10-04.
+#
+# One directory per (pr, sha): the tree at a given sha never changes, so a
+# materialised one is always current and is reused by every later round and
+# by the fix path. `.part` keeps a half-extracted tree from ever being read
+# as a whole one; the pid makes two concurrent extractions independent.
+head_spec_root() {
+  local pr=$1 dir=$2 sha=$3 root part
+  [[ -n $sha && -d $dir ]] || return 1
+  root="$CACHE/headroot-pr$pr-${sha:0:12}"
+  [[ -d $root/specs ]] && { printf '%s\n' "$root"; return 0; }
+  part="$root.$$.part"
+  rm -rf "$part"
+  mkdir -p "$part" || return 1
+  if ! git -C "$dir" archive "$sha" specs 2>/dev/null \
+       | tar -x -C "$part" 2>/dev/null \
+     || [[ ! -d $part/specs ]]; then
+    rm -rf "$part"; return 1
+  fi
+  if [[ -d $root/specs ]]; then rm -rf "$part"      # another round won
+  elif ! mv "$part" "$root" 2>/dev/null; then rm -rf "$part"; return 1; fi
+  printf '%s\n' "$root"
 }
 # decisions_for_body <body-file> -> one line per OD/DEC id the body names + state
 decisions_for_body() {
@@ -2974,7 +3013,7 @@ review)
   # One reviewer per PR at a time. Two runs sharing a checkout would yank the
   # tree out from under each other mid-read.
   exec 9>"$CACHE/review-pr$pr.lock"
-  review_lock_wait=${GSP_REVIEW_LOCK_WAIT:-300}
+  review_lock_wait=${GSP_REVIEW_LOCK_WAIT:-1800}
   [[ $review_lock_wait =~ ^[0-9]+$ ]] \
     || die "GSP_REVIEW_LOCK_WAIT must be a non-negative number of seconds"
   review_lock_started=$SECONDS
@@ -3193,8 +3232,27 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   # Shell fetches, model digests: the clauses and decisions the body names are
   # resolved from the index here and handed over, so the reviewer never greps.
   body_f=$(pr_body_file "$pr")
+  # §4.3 live defect: the brief describes THIS PR, so the ids and clauses
+  # its body names are resolved against the PR head's own specs/ - the tree
+  # the reviewer is reading - not against whatever the operator happens to
+  # have checked out in $MAIN. $REVIEW is already detached on the head.
+  head_sha=$(git -C "$REVIEW" rev-parse HEAD 2>/dev/null) || head_sha=""
+  spec_root=$(head_spec_root "$pr" "$REVIEW" "$head_sha") || spec_root=""
+  if [[ -n $spec_root ]]; then
+    resolved_at="resolved at ${head_sha:0:12} (this PR's head tree)"
+  else
+    note "the PR head tree carries no readable specs/ - resolving the" \
+         "brief against $MAIN instead"
+    resolved_at="resolved at $MAIN (the PR head tree could not be read)"
+  fi
+  SPEC_ROOT=$spec_root
   reading=$(reading_for_body "$body_f" 2>/dev/null || true)
   decisions=$(decisions_for_body "$body_f" 2>/dev/null || true)
+  SPEC_ROOT=""
+  # The brief says which tree it was resolved against, so a reviewer never
+  # has to guess whether an "unknown" id is really unknown.
+  [[ -n $reading ]] && reading="$resolved_at"$'\n'"$reading"
+  [[ -n $decisions ]] && decisions="$resolved_at"$'\n'"$decisions"
   constitution=$(constitution_text)
   [[ -n $reading ]] && note "reading: $(head -1 <<<"$reading")"
   # ENS-GSP-CALIB-001 FR-005/FR-008/FR-009. The cap is resolved HERE,
@@ -4493,7 +4551,21 @@ body)
   # the latest commit on origin/<base> that touched it, else the content hash
   # of a spec that lives only on its not-yet-merged PR branch - never a
   # placeholder, so pre-merge drift becomes a diffable fact.
-  base=${GSP_SPEC_BASE:-dev}
+  #
+  # C42: which origin/<base> is the PR's own, not dev. On a stacked PR the
+  # spec sits on the parent branch, so a dev-relative lookup found nothing
+  # and fell through to the content hash - quoting the working copy as if
+  # it were merged state, silently, unless the operator remembered
+  # GSP_SPEC_BASE. Read the base from the PR, the same lookup FR-014 makes
+  # for the review clone. An explicit GSP_SPEC_BASE still wins, and dev
+  # remains the fallback when `gh` cannot answer (offline, or no such PR).
+  base=${GSP_SPEC_BASE:-}
+  if [[ -z $base ]]; then
+    base=$(gh pr view "$spec_pr" --repo "$REPO" --json baseRefName \
+             -q .baseRefName 2>/dev/null) || true
+    [[ -n $base ]] || base=dev
+    note "spec base: origin/$base (from #$spec_pr; GSP_SPEC_BASE overrides)"
+  fi
   case "$f" in
     "$MAIN"/*) rel=${f#"$MAIN"/} ;;
     /*) die "'$f' is outside \$MAIN ($MAIN) - no provenance sha" ;;
@@ -4628,6 +4700,10 @@ clean)
     # Leaving either behind would hand the next round ids for findings whose
     # evidence has just been deleted.
     rm -f "$(case_path "$1")" "$CACHE/case/pr$1-escalation.md"
+    # §4.3 live defect: the brief's head-resolved specs/ trees for this PR.
+    # Inert caches of a tree git still has, so removing them costs one
+    # `git archive` on the next round.
+    rm -rf "$CACHE"/headroot-pr"$1"-*
   else
     for d in "$REVIEWS"/review-pr*; do
       [[ -d $d ]] || continue
