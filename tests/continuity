@@ -38,7 +38,16 @@ printf '%s\n' "$*" >> "${GH_CALLS:-/dev/null}"
 if [[ ${GH_FAIL:-0} == 1 ]]; then
   echo "fixture gh: no such thing" >&2; exit 1
 fi
-if [[ $1 == api ]]; then echo 5000; exit 0; fi
+if [[ $1 == api ]]; then
+  # gsp-decide reads two paginated list endpoints and json.loads what
+  # comes back; a bare rate-limit number there is not a list and blows
+  # up in its own loop. Answer each endpoint in its own shape.
+  case "${2:-}" in
+    */reviews|*/comments) echo '[]' ;;
+    *) echo 5000 ;;
+  esac
+  exit 0
+fi
 if [[ $1 == pr && $2 == comment ]]; then exit 0; fi
 if [[ $1 == pr && $2 == view ]]; then
   want=""; jq=0
@@ -58,7 +67,13 @@ if [[ $1 == pr && $2 == view ]]; then
     headRefOid)  printf '%s\n' "${GH_HEAD_OID:-}"; exit 0 ;;
     body)        printf '%s\n' "${GH_BODY:-fixture body}"; exit 0 ;;
     files)       printf '%s\n' "${GH_FILES:-}"; exit 0 ;;
-    state)       echo OPEN; exit 0 ;;
+    state)
+      # GH_CLOSED is a space-separated list of PR numbers this run is to
+      # call closed; everything else is OPEN, as it always was.
+      for p in ${GH_CLOSED:-}; do
+        [[ $p == "$3" ]] && { echo CLOSED; exit 0; }
+      done
+      echo OPEN; exit 0 ;;
     baseRefName) printf '%s\n' "${GH_BASE_REF:-dev}"; exit 0 ;;
   esac
   echo '{}'; exit 0
@@ -778,6 +793,8 @@ gspr() {
       GSP_CACHE="$cache" GSP_MAIN="$FR/main" GSP_REVIEWS="$cache/reviews" \
       GSP_WORKTREES="$cache/wt" GSP_REPO=fixture/repo \
       GSP_BASELINE_REF=origin/dev GSP_CASE_LIB="$KC" \
+      GSP_DECIDE_LIB="$repo/libexec/gsp-decide" \
+      GH_CLOSED="${GH_CLOSED:-}" \
       GSP_IO="$K/bin/io" GSP_SPEC_INDEX="$repo/libexec/gsp-spec-index" \
       GOOSE_RECIPE_PATH="$repo/recipes" \
       GSP_READING="${GSP_READING:-recipe}" \
@@ -997,6 +1014,117 @@ grep -q 'unknown' <<<"$FBD" \
   && fail "§4.3 the fallback left a \$MAIN record unknown: $FBD"; ok
 grep -q "^resolved at $FR/main (" <<<"$FBD" \
   || fail "§4.3 the fallback brief is not labelled: $FBD"; ok
+
+# --- §4.3 F1: the no-argument sweep drops headroot caches too --------
+# `clean <pr>` has always taken this PR's head roots with the rest of
+# its round state. The sweep that removes a CLOSED PR's whole review
+# clone did not, so a closed PR left one headroot-pr<N>-<sha12> dir per
+# reviewed head in $CACHE, permanently, with nothing left on disk that
+# could ever name them again.
+csw="$K/c-sweep"; newcache "$csw"
+mkdir -p "$csw/reviews/review-pr9" "$csw/reviews/review-pr7" \
+         "$csw/headroot-pr9-aaaaaaaaaaaa/specs" \
+         "$csw/headroot-pr9-bbbbbbbbbbbb/specs" \
+         "$csw/headroot-pr7-cccccccccccc/specs"
+GH_CLOSED=9 gspr "$csw" clean >"$csw/out" 2>&1 \
+  || fail "§4.3 gsp clean (sweep) failed: $(cat "$csw/out")"
+[[ ! -e "$csw/reviews/review-pr9" ]] \
+  || fail "§4.3 the sweep kept a closed PR's review clone"; ok
+[[ ! -e "$csw/headroot-pr9-aaaaaaaaaaaa" ]] \
+  || fail "§4.3 the sweep left #9's first head root behind"; ok
+[[ ! -e "$csw/headroot-pr9-bbbbbbbbbbbb" ]] \
+  || fail "§4.3 the sweep left #9's second head root behind"; ok
+# An OPEN PR is untouched - the sweep's own rule, unchanged.
+[[ -d "$csw/reviews/review-pr7" ]] \
+  || fail "§4.3 the sweep removed an OPEN PR's review clone"; ok
+[[ -d "$csw/headroot-pr7-cccccccccccc" ]] \
+  || fail "§4.3 the sweep removed an OPEN PR's head root"; ok
+
+# --- §4.3 F2: `gsp decide` resolves its ids at the PR head too -------
+# The owner reads `gsp decide` to decide. It ran the index against the
+# operator's $MAIN, so a PR that ADDS the very record under discussion
+# had its own id listed as "unknown", with no state to weigh.
+git -C "$FR/seed" checkout -q -b feat/decidehead dev
+mkdir -p "$FR/seed/specs/features/decidehead/decisions"
+cat > "$FR/seed/specs/features/decidehead/decisions/OD-DECIDEHEAD-001.md" \
+  <<'EOF'
+id: OD-DECIDEHEAD-001
+title: Resolve gsp decide at the PR head
+status: proposed
+decided_by: owner
+date: 2026-10-18
+scope: ENS-HEADROOT-001 FR-001
+supersedes:
+enforced_by: tests/continuity
+revisit_when: the owner answers
+---
+Context: the OPEN record this PR's own head adds, absent from $MAIN.
+EOF
+git -C "$FR/seed" add -A
+git -C "$FR/seed" commit -qm "the head-only open decision record"
+PR12_HEAD=$(git -C "$FR/seed" rev-parse HEAD)
+git -C "$FR/seed" push -q origin "HEAD:refs/pull/12/head"
+git -C "$FR/seed" push -q origin feat/decidehead
+git -C "$FR/seed" checkout -q dev
+python3 "$repo/libexec/gsp-spec-index" --root "$FR/main" \
+  decision OD-DECIDEHEAD-001 >/dev/null 2>&1 \
+  && fail "§4.3 \$MAIN already resolves the head-only record"; ok
+cdh="$K/c-decidehead"; newcache "$cdh"
+DH_BODY="Decisions: OD-DECIDEHEAD-001"
+# One review round first: that is what leaves the detached review clone
+# `decide` reads the head tree out of, exactly as a real PR would.
+GH_BRANCH=feat/decidehead GH_HEAD_OID="$PR12_HEAD" IO_HEAD="$PR12_HEAD" \
+  GH_BODY="$DH_BODY" \
+  gspq "$cdh" review 12 >"$cdh/r.out" 2>&1 \
+  || fail "§4.3 decide fixture review failed: $(tail -20 "$cdh/r.out")"
+GH_BRANCH=feat/decidehead GH_HEAD_OID="$PR12_HEAD" IO_HEAD="$PR12_HEAD" \
+  GH_BODY="$DH_BODY" \
+  gspq "$cdh" decide 12 >"$cdh/out" 2>&1 \
+  || fail "§4.3 gsp decide failed: $(cat "$cdh/out")"
+grep -q 'OD-DECIDEHEAD-001' "$cdh/out" \
+  || fail "§4.3 decide omits the head-only id: $(cat "$cdh/out")"; ok
+grep -q 'unknown' "$cdh/out" \
+  && fail "§4.3 decide called the head's own record unknown:
+$(cat "$cdh/out")"; ok
+grep -q "resolved at ${PR12_HEAD:0:12} (this PR's head tree)" "$cdh/out" \
+  || fail "§4.3 decide's list is not labelled: $(cat "$cdh/out")"; ok
+# The state is the HEAD record's own `status:` cell, not an unstated
+# placeholder - that is the number the open-item count is built from.
+grep -q 'state=proposed' "$cdh/out" \
+  || fail "§4.3 decide read no state from the head record:
+$(cat "$cdh/out")"; ok
+[[ -d "$cdh/headroot-pr12-${PR12_HEAD:0:12}/specs" ]] \
+  || fail "§4.3 decide cached no head root for #12"; ok
+
+# Fallback: a head with no readable specs/ resolves against $MAIN, says
+# so in the same one line the reviewer brief prints, and still answers.
+cat > "$FR/main/specs/features/mainonly/decisions/OD-MAINOPEN-001.md" \
+  <<'EOF'
+id: OD-MAINOPEN-001
+title: The fallback still carries a state
+status: proposed
+decided_by: owner
+date: 2026-10-18
+scope: ENS-MAINONLY-001
+supersedes:
+enforced_by: tests/continuity
+revisit_when: the owner answers
+---
+Context: open, in $MAIN, absent from every PR head here.
+EOF
+cdhb="$K/c-decide-fallback"; newcache "$cdhb"
+GH_BRANCH=feat/nospecs GH_HEAD_OID="$PR11_HEAD" IO_HEAD="$PR11_HEAD" \
+  GH_BODY="Decisions: OD-MAINOPEN-001" \
+  gspq "$cdhb" decide 11 >"$cdhb/out" 2>&1 \
+  || fail "§4.3 decide fallback failed: $(cat "$cdhb/out")"
+grep -q 'resolving the brief against' "$cdhb/out" \
+  || fail "§4.3 decide printed no fallback note: $(cat "$cdhb/out")"; ok
+grep -q "resolved at $FR/main (" "$cdhb/out" \
+  || fail "§4.3 the fallback list is not labelled: $(cat "$cdhb/out")"; ok
+grep -q 'OD-MAINOPEN-001.*state=proposed' "$cdhb/out" \
+  || fail "§4.3 the fallback resolved no state: $(cat "$cdhb/out")"; ok
+compgen -G "$cdhb/headroot-pr11-*" >/dev/null \
+  && fail "§4.3 decide cached a root for an unreadable head tree"; ok
 
 # --- FR-008/FR-009: what the reviewer and the fixer are handed -------
 # Round 1: no case file yet, so case_file is "none", prior_findings is
