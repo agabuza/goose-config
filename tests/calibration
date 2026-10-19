@@ -363,10 +363,13 @@ git -C "$C/fr005-main" config user.name tester
 cat > "$C/bin/goose" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "\${GOOSE_SHIM_CALLS:-/dev/null}"
+# §4.3: the recipe arrives as "\$RECIPES/<name>.yaml", so match the
+# file this shim was handed rather than a bare name.
 for a in "\$@"; do
-  [[ \$a == spec-review ]] && { echo "## Verdict"; echo '\`READY\`'; }
+  [[ \$a == */spec-review.yaml ]] \\
+    && { echo "## Verdict"; echo '\`READY\`'; }
 done
-if [[ "\$*" == *" pr-fix "* ]]; then
+if [[ "\$*" == */pr-fix.yaml* ]]; then
   ( cd "$C/fr005-main" && echo change >> f.txt && git add -A \
       && git commit -qm push >/dev/null \
       && git push -q origin HEAD:fr005-branch )

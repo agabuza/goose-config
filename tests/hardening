@@ -13,6 +13,16 @@
 
 H="$tmp/hard"; mkdir -p "$H/bin" "$H/main" "$H/recipes"
 
+# §4.3 (2026-10-19): goose is handed "$RECIPES/<name>.yaml" now, and a
+# name $RECIPES does not hold fails the invocation before any rung, so
+# the fixture $RECIPES has to hold every recipe these cases drive -
+# `faker` directly, `testdigest` and `retro` through the FR-018/FR-022
+# gate runs. No version: or title: here: the FR-026 case sets its own,
+# and every other resolution reads what it read before these existed.
+for _r in faker testdigest retro; do
+  printf '# hardening fixture: %s\n' "$_r" > "$H/recipes/$_r.yaml"
+done; unset _r
+
 # bin/gsp is a library followed by a command dispatcher. Everything up
 # to `cmd=${1:-}` is the library; a test that wants to call goose_run or
 # run_gates directly sources exactly that much, so no case arm runs and
@@ -822,7 +832,87 @@ GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
   hard "$H/s-fr026.sh" >/dev/null 2>&1 || fail "FR-026 goose_run failed"
 tail -1 "$c/fallback.log" | cut -f6 | grep -qx '9.9.9' \
   || fail "FR-026 no recipe version: $(tail -1 "$c/fallback.log")"; ok
-rm -f "$H/recipes/faker.yaml"
+printf '# hardening fixture: faker\n' > "$H/recipes/faker.yaml"
+
+# --- §4.3 live defect: every recipe goes by absolute path -------------
+# `goose run --recipe <name>` resolves a BARE name against the current
+# working directory before it consults $GOOSE_RECIPE_PATH, and gsp runs
+# its reviewers inside the review clone - so for this repository the PR
+# under review supplied the reviewer's own recipes/pr-review.yaml. #107
+# round 1 ran the PR's 2.5.0 while fallback.log recorded $RECIPES'
+# 2.3.0. The clone below is that trap, reproduced: two pr-review.yaml
+# files, differing only in version, and gsp standing in the wrong one.
+c="$H/c-abspath"; mkdir -p "$c" "$H/clone/recipes" "$H/vbin"
+printf 'version: 2.3.0\ntitle: PR Reviewer\n' \
+  > "$H/recipes/pr-review.yaml"
+printf 'version: 1.0.0\ntitle: Probe\n' > "$H/recipes/probe.yaml"
+printf 'version: 2.5.0\ntitle: PR Reviewer\n' \
+  > "$H/clone/recipes/pr-review.yaml"
+printf 'version: 9.0.0\ntitle: Probe\n' > "$H/clone/recipes/probe.yaml"
+# pr-review carries a verdict post-condition, so this shim answers it;
+# otherwise the ladder would retry and the case would measure that.
+cat > "$H/vbin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "## Verdict"
+EOF
+chmod +x "$H/vbin/goose"
+cat > "$H/s-abspath.sh" <<'EOF'
+cd "$CLONE" || exit 1
+GSP_NO_FALLBACK=1 goose_run pr-review --provider rung1 --model m1
+EOF
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GOOSE_RECIPE_PATH="$H/recipes" GOOSE_SHIM_CALLS="$c/goose.calls" \
+  CLONE="$H/clone" PATH="$H/vbin:$PATH" \
+  hard "$H/s-abspath.sh" >/dev/null 2>&1 \
+  || fail "§4.3 goose_run failed from the clone"
+grep -qF -- "--recipe $H/recipes/pr-review.yaml" "$c/goose.calls" \
+  || fail "§4.3 recipe not passed by \$RECIPES path:
+$(cat "$c/goose.calls")"; ok
+grep -qF -- "--recipe pr-review " "$c/goose.calls" \
+  && fail "§4.3 a bare recipe name still reaches goose"; ok
+grep -qF -- "$H/clone/recipes" "$c/goose.calls" \
+  && fail "§4.3 the clone's own recipe reached goose"; ok
+# and the ledger names the version of the file that actually ran
+tail -1 "$c/fallback.log" | cut -f6 | grep -qx '2.3.0' \
+  || fail "§4.3 ledger version: $(tail -1 "$c/fallback.log")"; ok
+
+# the tool-free probe is a `goose run --recipe` too, and takes the
+# same path - a probe.yaml in whatever directory gsp stands in is not
+# this orchestrator's probe.
+c="$H/c-abspath-probe"; mkdir -p "$c"
+cat > "$H/s-abspath-probe.sh" <<'EOF'
+cd "$CLONE" || exit 1
+provider_ready rung1 m1 || true
+EOF
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GOOSE_RECIPE_PATH="$H/recipes" GOOSE_SHIM_CALLS="$c/goose.calls" \
+  CLONE="$H/clone" PATH="$H/vbin:$PATH" \
+  hard "$H/s-abspath-probe.sh" >/dev/null 2>&1 \
+  || fail "§4.3 provider_ready failed from the clone"
+grep -qF -- "--recipe $H/recipes/probe.yaml" "$c/goose.calls" \
+  || fail "§4.3 probe not passed by \$RECIPES path:
+$(cat "$c/goose.calls")"; ok
+
+# a name $RECIPES does not hold is an invocation error, stated out
+# loud, with zero `goose run` calls behind it.
+c="$H/c-abspath-missing"; mkdir -p "$c"
+cat > "$H/s-abspath-missing.sh" <<'EOF'
+GSP_NO_FALLBACK=1 goose_run ghost --provider rung1 --model m1
+EOF
+apst=0
+apout=$(GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GOOSE_RECIPE_PATH="$H/recipes" GOOSE_SHIM_CALLS="$c/goose.calls" \
+  PATH="$H/vbin:$PATH" hard "$H/s-abspath-missing.sh" 2>&1) || apst=$?
+(( apst != 0 )) || fail "§4.3 a missing recipe did not fail"; ok
+grep -qF 'ghost: no recipe at' <<<"$apout" \
+  || fail "§4.3 a missing recipe failed quietly: $apout"; ok
+[[ ! -s "$c/goose.calls" ]] \
+  || fail "§4.3 a missing recipe still called goose"; ok
+[[ ! -s "$c/fallback.log" ]] \
+  || fail "§4.3 a missing recipe wrote a ladder row"; ok
+rm -f "$H/recipes/pr-review.yaml" "$H/recipes/probe.yaml"
+unset apst apout
 
 # --- the house rules this change is bound by --------------------------
 bash -n "$repo/bin/gsp" || fail "bin/gsp syntax"; ok
