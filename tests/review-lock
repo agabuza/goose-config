@@ -1,0 +1,111 @@
+# The review lock's wait budget, sourced by tests/run.
+#
+# No specification governs this default (ENS-WORKFLOW-001 §4.2): it is an
+# operator-facing timeout on `review)`'s own flock, raised from 300 s to
+# 1800 s because one review round takes about 1500 s. These cases exist
+# so a later edit cannot silently restore the five-minute budget - a lock
+# held for 301-1799 s is exactly the window in which the two defaults
+# disagree, and nothing but the gate holds the number.
+#
+# Sourced after tests/continuity, whose fixture bare repository, `gh` and
+# `goose` shims and `gspq`/`newcache` helpers these cases reuse. By then
+# the fixture's `dev` is 25 commits past the PR head, so every call goes
+# through `gspq` (FR-014's behind-limit off), exactly as the continuity
+# cases below that point do.
+#
+# No network, no model call, no read of the real ~/.cache/gsp. Uses
+# $repo, fail() and ok() from tests/run, and $K, gspq() and newcache()
+# from tests/continuity.
+
+# An operator who exports GSP_REVIEW_LOCK_WAIT - 33 wrappers did - must
+# not get to decide what the unset default resolves to here.
+unset GSP_REVIEW_LOCK_WAIT
+
+# hold_lock <cache> <pr> : hold review-pr<pr>.lock in a background
+# process, returning only once it is really held, and set $LOCK_HOLDER
+# to its pid. `touch <cache>/release` lets it go; the holder's fd
+# closing is what unlocks it.
+hold_lock() {
+  local c=$1 pr=$2 i
+  mkdir -p "$c"; : > "$c/review-pr$pr.lock"
+  flock "$c/review-pr$pr.lock" bash -c '
+    touch "$1/held"
+    while [[ ! -e "$1/release" ]]; do sleep 0.2; done' _ "$c" &
+  LOCK_HOLDER=$!
+  for (( i = 0; i < 200; i++ )); do
+    if [[ -e "$c/held" ]]; then return 0; fi
+    sleep 0.1
+  done
+  fail "lock fixture: nothing ever held $c/review-pr$pr.lock"
+}
+
+# drop_lock <cache> : release it and reap the holder.
+drop_lock() {
+  touch "$1/release"
+  wait "$LOCK_HOLDER" 2>/dev/null || true
+}
+
+# --- an unset GSP_REVIEW_LOCK_WAIT is 1800s, and it continues ---------
+lw1="$K/c-lockwait-default"; newcache "$lw1"
+hold_lock "$lw1" 7
+gspq "$lw1" review 7 >"$lw1/out" 2>&1 &
+lw1_pid=$!
+for (( i = 0; i < 300; i++ )); do
+  if grep -q 'before timeout' "$lw1/out" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+# The notice prints the budget still LEFT, so the first one - written on
+# the first failed flock, before any sleep - is the resolved wait itself,
+# give or take the one second $SECONDS can tick over in between. 300 or
+# anything else below 1799 fails this.
+grep -qE 'waiting for its lock \((1800|1799)s before timeout\)' "$lw1/out" \
+  || fail "unset GSP_REVIEW_LOCK_WAIT is not 1800s: $(cat "$lw1/out")"; ok
+drop_lock "$lw1"
+wait "$lw1_pid" \
+  || fail "the review never continued: $(tail -20 "$lw1/out")"; ok
+grep -q 'lock released; continuing automatically' "$lw1/out" \
+  || fail "no continue notice: $(tail -20 "$lw1/out")"; ok
+[[ -e "$lw1/goose.argv" ]] \
+  || fail "the review that continued never ran"; ok
+
+# --- the same two messages quote an explicit budget ------------------
+# Without this, the 1800 above could be a literal in the notice rather
+# than the number `review)` actually waits.
+lw2="$K/c-lockwait-set"; newcache "$lw2"
+hold_lock "$lw2" 7
+lw2_rc=0
+GSP_REVIEW_LOCK_WAIT=3 gspq "$lw2" review 7 >"$lw2/out" 2>&1 || lw2_rc=$?
+drop_lock "$lw2"
+[[ $lw2_rc -ne 0 ]] || fail "a 3s budget outlasted a held lock"; ok
+grep -q 'waiting for its lock (3s before timeout)' "$lw2/out" \
+  || fail "the notice does not quote the budget: $(cat "$lw2/out")"; ok
+grep -q 'remained busy for 3s; giving up' "$lw2/out" \
+  || fail "no timeout message: $(cat "$lw2/out")"; ok
+grep -q 'review-pr7.lock' "$lw2/out" \
+  || fail "the timeout hides the lock path: $(cat "$lw2/out")"; ok
+grep -q 'Re-run the same command to continue' "$lw2/out" \
+  || fail "the timeout does not say it is resumable"; ok
+[[ ! -e "$lw2/goose.argv" ]] \
+  || fail "a model call was made without the lock"; ok
+
+# --- 0 is the documented fail-fast, and it does not wait at all ------
+lw3="$K/c-lockwait-zero"; newcache "$lw3"
+hold_lock "$lw3" 7
+lw3_rc=0
+GSP_REVIEW_LOCK_WAIT=0 gspq "$lw3" review 7 >"$lw3/out" 2>&1 || lw3_rc=$?
+drop_lock "$lw3"
+[[ $lw3_rc -ne 0 ]] || fail "GSP_REVIEW_LOCK_WAIT=0 took a held lock"; ok
+grep -q 'remained busy for 0s; giving up' "$lw3/out" \
+  || fail "0 did not fail fast: $(cat "$lw3/out")"; ok
+grep -q 'before timeout' "$lw3/out" && fail "0 printed a wait notice"
+ok
+
+# --- a non-numeric budget is refused before anything is clone/paid ----
+lw4="$K/c-lockwait-bad"; newcache "$lw4"
+lw4_rc=0
+GSP_REVIEW_LOCK_WAIT=5m gspq "$lw4" review 7 >"$lw4/out" 2>&1 || lw4_rc=$?
+[[ $lw4_rc -ne 0 ]] || fail "GSP_REVIEW_LOCK_WAIT=5m was accepted"; ok
+grep -q 'must be a non-negative number of seconds' "$lw4/out" \
+  || fail "no usable message for 5m: $(cat "$lw4/out")"; ok
+[[ ! -e "$lw4/goose.argv" ]] \
+  || fail "a model call was made on a bad budget"; ok

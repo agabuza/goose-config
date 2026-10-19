@@ -60,6 +60,9 @@ its directory's `decisions/`; its history is in `changes/`.
 - **ENS-GSP-CHECK-001** (Proposed) — `features/recipe-check-classification/`
   `GSP_RECIPE_CHECK_CLASSIFICATION_SPECIFICATION.md`: Deterministic code for
   countable recipe checks; models only for judgement (#37).
+- **ENS-GSP-GATES-001** (Proposed) — `features/configurable-gates/`
+  `GSP_CONFIGURABLE_GATES_SPECIFICATION.md`: A configurable gate list, a
+  disk-backed trapped work dir, a per-gate wall clock.
 
 ## 3. House rules
 
