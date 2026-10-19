@@ -1,30 +1,38 @@
 id: OD-GSP-VERD-001-001
 title: Does `spec-verify`'s shared `verdict` field reuse READY/NOT READY, or …
-status: proposed
-decided_by: spec-author, under the orchestrator's 2026-10-01 standing …
-date: 2026-10-01
+status: accepted
+decided_by: owner (delegated to Claude, overnight run 2026-10-18; revocable …
+date: 2026-10-19
 scope: ENS-GSP-VERD-001 FR-007
 supersedes: none
 enforced_by: none
-revisit_when: the owner confirms, changes, or rejects mapping `spec-verify`'s …
+revisit_when: the owner revokes the delegation, or reopens whether …
 ---
 **title:** Does `spec-verify`'s shared `verdict` field reuse READY/NOT
 READY, or keep its own CLEAN/DRIFT vocabulary?
 
-**decided_by:** spec-author, under the orchestrator's 2026-10-01
-standing instruction to build the high-impact backlog without waiting on
-merge
+**decided_by:** owner (delegated to Claude, overnight run 2026-10-18;
+revocable by reverting this PR)
 
-**revisit_when:** the owner confirms, changes, or rejects mapping
-`spec-verify`'s existing `CLEAN`/`DRIFT: <n>` verdict onto the shared
-`READY`/`NOT READY` enum (the interim default: `CLEAN` -> `READY`, any
-`DRIFTED`/`UNSUPPORTED` claim -> `NOT READY`, with the original
-per-claim vocabulary preserved unchanged inside `coverage[]`) rather
-than giving `spec-verify` its own enum at that field
+**revisit_when:** the owner revokes the delegation, or reopens whether
+`spec-verify` should keep its own enum at the shared `verdict` field
+(the original revisit_when — "the owner confirms, changes, or rejects
+mapping …" — is spent, this acceptance being that confirmation)
 
-This record blocks MERGE of the implementing PR only (ENS-GSP-VERD-001
-§7 item 11); drafting and building it may proceed unblocked, per the
-standing instruction.
+Accepted at the interim default this record's own Background already
+states: the shared enum applies; `spec-verify`'s `CLEAN` maps to `READY`,
+any `DRIFTED` or `UNSUPPORTED` claim maps to `NOT READY`, and the per-claim
+`CLEAN`/`DRIFTED`/`UNSUPPORTED`/`UNCHECKABLE` vocabulary survives unchanged
+inside `coverage[]`. The default is unchanged; it is now binding, and
+ENS-GSP-VERD-001 FR-007 already carries it, so no requirement text moves.
+
+**Background:** the owner delegated this overnight run's business
+decisions to Claude on 2026-10-18 ("make necessary business decisions
+… to unblock yourself"; config and permission overrides excluded).
+
+No longer blocks MERGE of the implementing PR (#86, open) — ENS-GSP-VERD-001
+§7 item 11 is met. Merge itself stays with the owner under constitution
+H-05.
 
 ## Background (moved from ENS-GSP-VERD-001 §0.1)
 
