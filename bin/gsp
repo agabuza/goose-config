@@ -1536,6 +1536,20 @@ insert_amendment_note() {   # <findings-file> <line>
   rm -f "$tmp"
 }
 
+# ENS-GSP-AMEND-001 FR-004. Is THIS round's verdict a READY? Read from
+# the verdict VALUE - the first non-blank line after "## Verdict", the
+# one line mark_verdict_partial rewrites - and never from a grep over
+# the whole file, which also matches the word inside a finding's own
+# prose. A turn-capped round reads `PARTIAL: ... - not READY` here and
+# is correctly not a READY, which is why the ack call site in `review)`
+# runs after mark_verdict_partial, never before it.
+verdict_is_ready() {   # verdict_is_ready <findings-file>
+  local v
+  v=$(awk '/^[[:space:]]*## Verdict/{f=1; next}
+           f && /[^[:space:]]/{print; exit}' "$1")
+  grep -qE '^[[:space:]]*`?READY' <<<"$v"
+}
+
 # ENS-GSP-AMEND-001 FR-012. "Open" means gsp-spec-index's own STATUS_MAP
 # (libexec/gsp-spec-index) does not resolve the raw register state to
 # accepted or superseded; a state it does not recognise at all - same as
@@ -3117,17 +3131,30 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
         if [[ -r "$RECIPES/$amend_recipe.yaml" ]]; then
           review_recipe=$amend_recipe
           amend_selected=1
+          amend_reason="own delta within the amendment budget"
           if [[ ${#REVIEW_OVERRIDE[@]} -eq 0 ]]; then
             amend_p=${GSP_AMEND_PROVIDER:-chatgpt_codex}
             amend_m=${GSP_AMEND_MODEL:-gpt-5.6-terra}
             REVIEW_OVERRIDE=(--provider "$amend_p" --model "$amend_m")
           fi
         else
+          amend_reason="no $amend_recipe recipe"
           note "amendment: no $amend_recipe recipe -" \
                "falling back to the full round"
         fi
       else
         note "escalating to a full round: $amend_reason"
+      fi
+      # FR-004 (retro 2026-10-18): the decision is also a durable row,
+      # not only a note on a terminal nobody kept. `gsp incidents
+      # summary` counts light against escalate from these rows - the
+      # measurement §6 needs and nothing wrote until now. The RESULT
+      # column is what the round actually ran, so a missing recipe file
+      # reads `escalate`, exactly like a real escalation.
+      if [[ $amend_selected == 1 ]]; then
+        incident amend "pr#$pr" light "$amend_reason lines=$amend_lines"
+      else
+        incident amend "pr#$pr" escalate "$amend_reason lines=$amend_lines"
       fi
     fi
   fi
@@ -3258,6 +3285,20 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   # The offline path reads this file, not GitHub, so it needs the same fact.
   if rh=$(current_head "$pr") && [[ -n $rh ]]; then
     printf '\n<!-- gsp:reviewed round=%s head=%s -->\n' "$r" "$rh" >> "$out"
+    # ENS-GSP-AMEND-001 FR-004 (retro 2026-10-18). Every READY writes the
+    # ack, not just the two loops. ready_ack_write was reached from `loop`
+    # and `specloop` alone, so a bare `gsp review`/`gsp specreview` - 75
+    # of the operator wrapper's calls since 10-04 - left no ack behind,
+    # and the light path above (which runs only when ready_ack_sha is set)
+    # could never fire on the round after: 26 acks for 61 PRs that reached
+    # READY, and 1 of 73 post-READY reviews on the light recipe. Written
+    # beside the reviewed marker, for the same reason that marker is
+    # written here: this file is what the offline path reads. AFTER
+    # mark_verdict_partial, so a turn-capped READY is never acked.
+    if verdict_is_ready "$out"; then
+      ready_ack_write "$pr" READY "$rh"
+      note "ready ack: #$pr acknowledged READY at ${rh:0:8}"
+    fi
   fi
   note "findings -> $out (full trace: $raw)"
   if [[ ${GSP_NO_POST:-0} == 1 ]]; then
@@ -4827,11 +4868,20 @@ specloop)
     say "RDR evidence: begin complete findings"
     sed 's/^/| /' "$ff"
     say "RDR evidence: end complete findings"
-    if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*`?READY' "$ff"; then
-      # FR-014: record WHICH tree was judged ready. Deleting the
-      # checkpoint here is what made a restart re-enter at round 0.
+    # FR-014: record WHICH tree was judged ready. Deleting the
+    # checkpoint here is what made a restart re-enter at round 0.
+    # ENS-GSP-AMEND-001 FR-004 (retro 2026-10-18): the write is hoisted
+    # ABOVE the is_decide break below, which used to swallow it - a
+    # `READY - DECIDE` round broke out one line before the ack and left
+    # the next round to pay for a full re-review of a tree that had
+    # already passed.
+    sl_ready=0
+    if grep -qE '^[[:space:]]*`?READY' "$ff"; then sl_ready=1; fi
+    if (( sl_ready )); then
       ready_ack_write "$pr" READY "$(head_of "$br")"
+    fi
+    if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
+    if (( sl_ready )); then
       say ""
       say "=================================================================="
       say " Spec PR #$pr is clean. Document: $spec"
