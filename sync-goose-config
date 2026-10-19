@@ -30,6 +30,15 @@ esac
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source_dir="${GOOSE_CONFIG_DIR:-$HOME/.config/goose}"
+# Export and install consume this one list, so neither direction can acquire
+# a top-level Goose configuration file the other does not handle (FR-009).
+goose_config_paths=(
+  README.md
+  config.yaml
+  permission.yaml
+  custom_providers/dashscope.json
+  recipes
+)
 # The semver comparison is data-structure work, so it lives in Python.
 recipe_sync="${GSP_RECIPE_SYNC:-$repo_dir/libexec/gsp-recipe-sync}"
 
@@ -98,6 +107,7 @@ if [[ $mode == install ]]; then
   [[ -r $recipe_sync ]] || {
     printf 'missing helper: %s\n' "$recipe_sync" >&2; exit 1; }
   mkdir -p "$source_dir/recipes"
+  run_ts=$(date +%Y%m%d_%H%M%S)
   copied=0
   while IFS= read -r relative_path; do
     [[ -n $relative_path ]] || continue
@@ -107,9 +117,15 @@ if [[ $mode == install ]]; then
     copied=$((copied + 1))
   done < <(python3 "$recipe_sync" plan --repo "$repo_dir/recipes" \
              --installed "$source_dir/recipes")
-  for top in config.yaml permission.yaml; do
-    if [[ -f "$repo_dir/$top" ]] \
-       && ! cmp -s "$repo_dir/$top" "$source_dir/$top"; then
+  for top in "${goose_config_paths[@]}"; do
+    [[ -f "$repo_dir/$top" ]] || continue
+    if ! cmp -s "$repo_dir/$top" "$source_dir/$top"; then
+      case "$top" in
+        README.md|custom_providers/dashscope.json)
+          [[ -f "$source_dir/$top" ]] && cp -p \
+            "$source_dir/$top" "$source_dir/$top.bak.$run_ts"
+          ;;
+      esac
       install -Dm644 "$repo_dir/$top" "$source_dir/$top"
       printf 'installed %s\n' "$top"
       copied=$((copied + 1))
@@ -122,7 +138,6 @@ if [[ $mode == install ]]; then
   # to the recipe/config copy above; a missing manifest is a no-op and
   # must not make --install non-zero.
   if [[ -r $manifest ]]; then
-    run_ts=$(date +%Y%m%d_%H%M%S)
     while IFS= read -r rel || [[ -n $rel ]]; do
       case "$rel" in
         ''|'#'*) continue ;;
@@ -149,7 +164,7 @@ if [[ $mode == install ]]; then
   exit 0
 fi
 
-for required in README.md config.yaml permission.yaml recipes custom_providers/dashscope.json; do
+for required in "${goose_config_paths[@]}"; do
   if [[ ! -e "$source_dir/$required" ]]; then
     printf 'Missing required Goose configuration: %s\n' "$source_dir/$required" >&2
     exit 1
@@ -162,10 +177,10 @@ sync_file() {
   install -Dm644 "$source_file" "$destination_file"
 }
 
-sync_file "$source_dir/README.md" "$repo_dir/README.md"
-sync_file "$source_dir/config.yaml" "$repo_dir/config.yaml"
-sync_file "$source_dir/permission.yaml" "$repo_dir/permission.yaml"
-sync_file "$source_dir/custom_providers/dashscope.json" "$repo_dir/custom_providers/dashscope.json"
+for goose_path in "${goose_config_paths[@]}"; do
+  [[ $goose_path == recipes ]] && continue
+  sync_file "$source_dir/$goose_path" "$repo_dir/$goose_path"
+done
 # The orchestrator and its posting helper are part of the workflow, not a
 # local convenience (2026-09-22): ENS-WORKFLOW-001 names their commands.
 [[ -f "$HOME/.local/bin/gsp" ]] && install -Dm755 "$HOME/.local/bin/gsp" "$repo_dir/bin/gsp"
@@ -187,7 +202,7 @@ while IFS= read -r -d '' destination_recipe; do
   fi
 done < <(find "$repo_dir/recipes" -type f -name '*.yaml' -print0)
 
-rtk git -C "$repo_dir" add README.md config.yaml permission.yaml custom_providers/dashscope.json recipes sync-goose-config
+rtk git -C "$repo_dir" add "${goose_config_paths[@]}" sync-goose-config
 rtk git -C "$repo_dir" add -u recipes
 
 if rtk git -C "$repo_dir" diff --cached --quiet; then
