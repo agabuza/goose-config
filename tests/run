@@ -84,6 +84,11 @@ source "$here/provenance"
 # unrelated failure. Every case is offline - no pnpm, no network, no
 # model call.
 source "$here/gates"
+# ENS-WORKFLOW-001 §4.3 live-defect cases (retro 2026-10-18): a PR
+# argument must be a number and -h/--help must print help, both before any
+# lock, log, cache write or gh call. Same placement and the same reason:
+# ahead of the corpus cases, so an unrelated red case cannot hide them.
+source "$here/prguard"
 
 # ENS-GSP-CORPUS-001 corpus-layout cases. Unlike the suites above they
 # read the repository's own specs/, the layout being what they test.
