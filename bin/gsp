@@ -3708,7 +3708,7 @@ define)
     ff=$(latest_findings "$pr") || halt "the reviewer produced no findings file"
     stop_if_repeats "$ff" "$pr" "$i" && break
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*`?READY' "$ff"; then
+    if verdict_is_ready "$ff"; then
       say ""
       say "=================================================================="
       say " Spec PR #$pr is clean after $i round(s)."
@@ -3992,7 +3992,7 @@ build)
     ff=$(latest_findings "$pr") || halt "the reviewer produced no findings file"
     stop_if_repeats "$ff" "$pr" "$i" && break
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*`?READY' "$ff"; then
+    if verdict_is_ready "$ff"; then
       say ""; say "--- step 7: the section 3.3 conditions ---"
       "$0" ready "$pr" 2>&1 | tee -a "$LOG" || true
       say ""
@@ -4206,7 +4206,7 @@ specnew)
     ff=$(latest_findings "$pr") || halt "the spec reviewer produced no findings file"
     stop_if_repeats "$ff" "$pr" "$i" && break
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*`?READY' "$ff"; then
+    if verdict_is_ready "$ff"; then
       say ""
       say "=== done. Spec PR #$pr, round clear on round $i. ==="
       say "This is a spec-only unit: it LEAVES AT STEP 3 (section 2.1). Steps 4-6"
@@ -4341,7 +4341,7 @@ feature)
       stop_if_repeats "$ff" "$pr" "$i" && break
     stop_if_repeats "$ff" "$pr" "$i" && break
       if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
-      if grep -qE '^[[:space:]]*`?READY' "$ff"; then
+      if verdict_is_ready "$ff"; then
         say "spec round clear on round $i - step 4 satisfied"; break
       fi
       (( i == max )) && halt "the spec round did not clear in $max rounds. Read $CACHE/pr$pr-round*.md and decide."
@@ -4413,7 +4413,9 @@ feature)
     ff=$(latest_findings "$ipr") || halt "the reviewer produced no findings file"
     stop_if_repeats "$ff" "$ipr" "$i" && break
     if is_decide "$ff"; then decide_packet "$ipr" "$ff"; break; fi
-    if grep -qE '^[[:space:]]*`?READY' "$ff"; then say "reviewer returned READY on round $i"; break; fi
+    if verdict_is_ready "$ff"; then
+      say "reviewer returned READY on round $i"; break
+    fi
     # Per-invocation budget; the per-PR ceiling is case_round_cap above.
     (( i == max )) \
       && { say "this invocation's $max-round budget is spent"; break; }
@@ -4874,9 +4876,11 @@ specloop)
     # ABOVE the is_decide break below, which used to swallow it - a
     # `READY - DECIDE` round broke out one line before the ack and left
     # the next round to pay for a full re-review of a tree that had
-    # already passed.
+    # already passed. Round 1 F1: and it reads verdict_is_ready, not the
+    # whole-file grep this PR replaced in `review)` - acking a tree the
+    # round did not pass is the same defect whichever call site does it.
     sl_ready=0
-    if grep -qE '^[[:space:]]*`?READY' "$ff"; then sl_ready=1; fi
+    if verdict_is_ready "$ff"; then sl_ready=1; fi
     if (( sl_ready )); then
       ready_ack_write "$pr" READY "$(head_of "$br")"
     fi
@@ -4974,7 +4978,7 @@ loop)
     case_round_cap "$pr" || exit 4
     "$0" review "$pr"
     f=$(latest_findings "$pr")
-    if grep -qE '^[[:space:]]*`?READY' "$f"; then
+    if verdict_is_ready "$f"; then
       # FR-014: the verdict is about ONE tree; record which.
       ready_ack_write "$pr" READY "$(head_of "$lp_br")"
       echo "gsp: reviewer returned READY. Stopping - report it ready; merging is the user's call."

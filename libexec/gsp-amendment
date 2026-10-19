@@ -121,6 +121,15 @@ def _patch_map(repo_dir, a, b):
 
     for line in out.splitlines():
         if line.startswith("diff --git "):
+            # Round 1 F2: a file whose ONLY change is a mode flip has no
+            # `---`/`+++` and no `@@`, so its path is still unresolved
+            # when the next file's header arrives. Resolve it from the
+            # pending `diff --git` BEFORE flushing, or that file drops
+            # out of the map entirely unless it happened to be last -
+            # and a `chmod +x` H-01 polices would ride the light path
+            # unseen. Same resolve as the end-of-loop one below.
+            if head is not None and path is None:
+                path = _pair_path(head)
             flush()
             path, body, head = None, [], line
             continue

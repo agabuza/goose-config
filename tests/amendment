@@ -592,6 +592,84 @@ assert ack < brk, "specloop still writes the ack after the DECIDE break"
 PY
 ok
 
+# R10 (round 1 F1): verdict_is_ready is the ONLY way a verdict is read.
+# The helper exists because a whole-file grep "also matches the word
+# inside a finding's own prose" (R3 proves it), but round 1 landed it at
+# the `review)` ack alone - `specloop`'s and `loop`'s own acks, and the
+# five "this PR is clean, go merge it" breaks, still grepped the whole
+# posted body. So this asserts the raw grep survives in exactly one
+# place: the helper's own body, over the extracted verdict VALUE.
+python3 - "$repo/bin/gsp" <<'R10' || fail "R10 whole-file READY grep"
+import re, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+raw = re.compile(r"grep -qE '\^\[\[:space:\]\]\*`\?READY'(?P<arg>[^\n]*)")
+hits = [m.group("arg").strip() for m in raw.finditer(src)]
+assert hits == ['<<<"$v"'], f"whole-file READY greps remain: {hits}"
+for name in ("specloop)", "loop)"):
+    block = src.split("\n" + name, 1)[1].split("ready_ack_write", 1)[0]
+    assert "verdict_is_ready" in block, f"{name} ack is not verdict-gated"
+R10
+ok
+
+# R11 (round 1 F2): a file whose only change is a mode flip has no
+# `---`/`+++` and no `@@`, so _patch_map had nothing to resolve its path
+# from until the NEXT file's header arrived - by which point it had
+# already flushed. Any mode-only file not last in diff order vanished
+# from the map: uncounted, unreported, so a `chmod +x` H-01 polices rode
+# the light path unseen. a-script.sh sorts before z.txt.
+MO="$AM/mode"; git init -q -b main "$MO"
+git -C "$MO" config user.email t@example.invalid
+git -C "$MO" config user.name tester
+printf 'x\n' > "$MO/a-script.sh"; printf 'z\n' > "$MO/z.txt"
+git -C "$MO" add -A; git -C "$MO" commit -qm base
+git -C "$MO" checkout -q -b feat
+printf 'z\npr work\n' > "$MO/z.txt"; git -C "$MO" commit -qam "pr work on z"
+MO_READY=$(git -C "$MO" rev-parse HEAD)
+chmod +x "$MO/a-script.sh"
+printf 'z\npr work\nfix\n' > "$MO/z.txt"
+git -C "$MO" commit -qam "chmod a-script.sh + a 1-line fix to z"
+MO_HEAD=$(git -C "$MO" rev-parse HEAD)
+git -C "$MO" diff --no-color -U0 --no-renames "$MO_READY..$MO_HEAD" \
+  | grep -q '^new mode ' \
+  || fail "R11 fixture reproduces no mode-only change"
+out=$(amplan --repo-dir "$MO" --base main --ready-sha "$MO_READY" \
+       --head-sha "$MO_HEAD") || fail "R11 mode-only plan failed"
+[[ $(amfield "$out" new_files) == '["a-script.sh"]' ]] \
+  || fail "R11 a non-last mode-only file is missing from the map: $out"
+[[ $(amfield "$out" decision) == escalate ]] \
+  || fail "R11 a mode flip rode the light path undetected: $out"
+amfield "$out" reason | grep -q 'a-script.sh' \
+  || fail "R11 the reason does not name the mode-flipped path: $out"
+ok
+
+# R11b: a mode-only file LAST in diff order kept working through the
+# end-of-loop resolve - that arm is what masked the bug, so it is the
+# one a future refactor is most likely to drop. Its own repo: here the
+# mode-flipped path must be untouched by the PR at ready time, so that
+# its ONLY entry in the diff is `old mode`/`new mode` with no `@@`.
+ML="$AM/mode-last"; git init -q -b main "$ML"
+git -C "$ML" config user.email t@example.invalid
+git -C "$ML" config user.name tester
+printf 'm\n' > "$ML/m.txt"; printf 'z\n' > "$ML/z.txt"
+git -C "$ML" add -A; git -C "$ML" commit -qm base
+git -C "$ML" checkout -q -b feat
+printf 'm\npr work\n' > "$ML/m.txt"
+git -C "$ML" commit -qam "pr work on m"
+ML_READY=$(git -C "$ML" rev-parse HEAD)
+printf 'a\n' > "$ML/a.txt"; git -C "$ML" add a.txt
+git -C "$ML" add --chmod=+x z.txt
+git -C "$ML" commit -qm "a new a.txt, then a mode-only z.txt last"
+ML_HEAD=$(git -C "$ML" rev-parse HEAD)
+ML_MB=$(git -C "$ML" merge-base main "$ML_HEAD")
+git -C "$ML" diff --no-color -U0 --no-renames "$ML_MB..$ML_HEAD" \
+  | tail -3 | grep -q '^new mode ' \
+  || fail "R11b fixture does not end on a mode-only file"
+out=$(amplan --repo-dir "$ML" --base main --ready-sha "$ML_READY" \
+       --head-sha "$ML_HEAD") || fail "R11b last-file mode-only plan failed"
+amfield "$out" new_files | grep -q 'z.txt' \
+  || fail "R11b a LAST mode-only file is missing from the map: $out"
+ok
+
 # --- FR-011/FR-012/FR-013: `gsp decide <pr>` ----------------------------
 DK="$tmp/decide"; mkdir -p "$DK/bin" "$DK/main/specs"
 cat > "$DK/bin/gh" <<'EOF'
