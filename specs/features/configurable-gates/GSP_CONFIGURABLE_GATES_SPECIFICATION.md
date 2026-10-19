@@ -3,9 +3,9 @@
 **Specification ID:** ENS-GSP-GATES-001
 **Status:** `Proposed` — binds nothing until ENS-GSP-GATES-001-ADOPT is
 accepted in `decisions/`; implementation MUST NOT begin before then.
-OD-GSP-GATES-001-001 to -004 are `proposed` and block neither drafting
-nor building.
-**Version:** 1.0.0
+OD-GSP-GATES-001-001 to -004 are `proposed`; drafting proceeds on their
+interim defaults, and none of them lifts the bar on building.
+**Version:** 1.0.1
 **Date:** 2026-10-19
 **Owners:** the repository owner (adoption, and the four proposed
 decisions); no other approver.
@@ -44,6 +44,12 @@ prune at `run_gates` entry; §6 cannot be met without it) and FR-008's
 extension of the same work-dir root and trap to `gsp baseline`'s own
 `mktemp -d` (`bin/gsp:4647`), which leaks by exactly the same mechanism.
 
+A third addition, FR-021, arrived in review round 1 for the same reason:
+the evidence FR-016 hands the reviewer has to say which commit it judged
+and how the run ended, or a cached gate log can be read as a verdict
+about a tree it never saw. It adds three header lines to the gate log and
+changes no arithmetic.
+
 ### 0.2 Normative language
 
 MUST, MUST NOT, SHOULD and MAY carry their ENS-SDS-001 meanings. Every
@@ -54,8 +60,12 @@ describes or motivates, and binds nothing on its own.
 
 This document owns `run_gates`, the `gates` and `baseline` dispatch arms
 that call it, `failing_set`, the gates-tmp class in `libexec/gsp-clean`,
-and the `gates` parameter of `recipes/pr-review.yaml`. It owns no model
-call, no provider ladder rung and no review-round arithmetic.
+the `gates` parameter of `recipes/pr-review.yaml`, and the one `gates=`
+argument the `review` arm passes to that recipe (`bin/gsp:3210`). It owns
+no model call, no provider ladder rung and no review-round arithmetic —
+and, specifically, not the gate summaries `gsp body` and `gsp ready`
+build (`bin/gsp:4511-4518`, `:4571`), which ENS-GSP-PROV-001 FR-001
+reaches and §5 names as a gap this unit leaves open.
 
 Per the constitution's P-01, an accepted decision record outranks this
 document. Registration here follows ENS-GSP-CORPUS-001 FR-004 and FR-006,
@@ -72,8 +82,11 @@ and a disk-backed work directory.
 
 ### 0.4 Adoption gate
 
-**Awaiting the owner's acceptance** (drafting and building proceed on
-their interim defaults):
+**Awaiting the owner's acceptance.** Drafting proceeds on the interim
+defaults recorded below; building MUST NOT begin until
+ENS-GSP-GATES-001-ADOPT is accepted, as the Status line above and the
+record itself both require. An interim default is something to draft
+against, never a licence to implement:
 
 - **ENS-GSP-GATES-001-ADOPT** — that this unit may be built, once this
   specification PR merges.
@@ -206,7 +219,8 @@ Read on `main` at `6f8c3ab` and from `$GSP_CACHE` on the owner's host,
 ## 3. Scope
 
 In scope: `run_gates` and `failing_set` in `bin/gsp`; the `gates`,
-`baseline` and `clean` dispatch arms; `libexec/gsp-clean`;
+`baseline` and `clean` dispatch arms; the `review` arm's parameter
+assembly (`bin/gsp:3210`), its `gates=` argument only; `libexec/gsp-clean`;
 `recipes/pr-review.yaml`; `gsp --help`'s env block; one new `tests/gates`
 suite sourced by `tests/run`.
 
@@ -419,7 +433,7 @@ second is untouched, and the run's own entry is gone when it returns.
 | ID | Requirement |
 |---|---|
 | **FR-015** | `pr-review.yaml` takes `gates` and stops naming pnpm. |
-| **FR-016** | The round fills it from the list and the cached run. |
+| **FR-016** | The round fills it from the list and the labelled run. |
 
 **FR-015.** `recipes/pr-review.yaml` MUST gain an optional `gates`
 parameter, defaulting to a string that says no gate result was supplied
@@ -432,18 +446,51 @@ carry. Its `version:` MUST be bumped (constitution H-03).
 YAML, declares a `gates` parameter, contains no `pnpm`, and carries a
 `version:` greater than the one on `main`.
 
-**FR-016.** When it invokes the review recipe (`bin/gsp:3210`), `gsp`
-MUST pass `gates=` built from two deterministic parts: the effective gate
-list for `$REPO` resolved by FR-001 to FR-003, one label per line; and,
-when `$CACHE/gates-<label>.txt` exists for the round's gate label, the
-same summary `prbody` already builds (`bin/gsp:4511-4518`), or otherwise
-one line stating that no gate run is cached and that running the gates is
-the operator's step. It MUST NOT run the gates as part of a review round
-(§0.5 item 2): resolving the list is free, running it is not.
+**FR-016.** The round's gate label MUST be exactly `review-pr<pr>` — the
+form the one surviving review gate log already uses
+(`gates-review-pr71.log`, §2) — and the round MUST read no other label:
+a label the operator chose for some other tree is not evidence about
+this PR. When it invokes the review recipe (`bin/gsp:3210`), `gsp` MUST
+pass `gates=` built, in this order, from:
+
+1. `repo: $REPO` and the effective gate list for `$REPO` resolved by
+   FR-001 to FR-003, one entry per line. Both are free to resolve and
+   MUST always be present, whether or not a gate ran.
+2. When `$CACHE/gates-review-pr<pr>.log` exists: the `commit:` and
+   `result:` values and every `GATE FAILED: <label>` and
+   `GATE TIMEOUT: <label>` label that log carries, each read by FR-021's
+   rule, followed by the vitest delta in the same form `gsp delta`
+   prints — or, with no baseline cached at `$CACHE/baseline.txt`, one
+   line saying so in place of a delta, never a bare count presented as
+   one. A `result:` the log does not carry MUST read `unknown`.
+3. One line comparing that `commit:` against the PR's current head
+   (`current_head`, `bin/gsp:1452`): that the evidence matches the head
+   under review when the two are equal, and otherwise `STALE: the gate
+   ran against <gate-sha>, the head is <head-sha>` plus the instruction
+   to establish the gate itself. When either side is `unknown` — no
+   recorded commit, or a GitHub that did not answer — the line MUST read
+   stale, never as a match.
+4. When that log does not exist: FR-015's default string, stating that no
+   gate result was supplied and that running the gates is the operator's
+   step.
+
+The block MUST NOT state an outcome derived from the vitest failing set
+alone. `bash tests/run` fails without writing a vitest marker line, so
+`gates-review-pr<pr>.txt` can be empty while the gate was red, and a
+block built from that count would hand the reviewer `0 failing` about a
+failed gate — which is why part 2 carries `result:` and the
+`GATE FAILED:` labels and not a count. `gsp` MUST NOT run the gates as
+part of a review round (§0.5 item 2): resolving the list is free, running
+it is not.
 *Acceptance:* `tests/gates` drives the round's parameter assembly with a
-stubbed `goose run` and asserts the recorded `gates` parameter holds
-`bash tests/run` under `GSP_REPO=agabuza/goose-config`, plus the
-no-cached-run line when no gate file exists.
+stubbed `goose run` and asserts, in three cases, that the recorded
+`gates` parameter (a) holds `bash tests/run` and the no-cached-run line
+under `GSP_REPO=agabuza/goose-config` with no gate log present; (b) for a
+fixture `gates-review-pr<pr>.log` carrying a `commit:`, `result: fail`,
+one `GATE FAILED: bash tests/run` and no vitest marker line, names that
+sha, `fail` and that label, and nowhere says `0 failing`; (c) for a
+fixture whose `commit:` differs from a stubbed `current_head`, carries
+the `STALE` line naming both shas.
 
 ### 4.6 The variables are documented where they are read
 
@@ -494,6 +541,35 @@ entry and no `g.*.pid` file once `gsp gates` has returned.
 *Acceptance:* the case passes offline; it asserts on the root's listing,
 not on one path it predicted.
 
+### 4.8 A gate log says which tree it judged, and how it ended
+
+| ID | Requirement |
+|---|---|
+| **FR-021** | The log carries `repo:`, `commit:` and one `result:`. |
+
+**FR-021.** In the log's header block, beside the `### gates:` line
+FR-002 adds, `run_gates` MUST write `### repo: $REPO` and
+`### commit: <sha>`, where `<sha>` is `git -C <src-dir> rev-parse HEAD`
+and is the literal `unknown` when `<src-dir>` is not a work tree or the
+command fails. For the `baseline` arm (FR-008) the sha is the one
+`$BASELINE_REF` resolves to. After the baseline arithmetic of FR-012,
+`run_gates` MUST append `### result: <outcome>`, whose value is the same
+`fail` or `baseline` it records on that run's incident rows — no third
+verdict is introduced here — and the log MUST end up carrying exactly one
+`### result:` line: a `GSP_GATES_LOG` replay MUST replace any `### result:`
+line the replayed log already held rather than add a second. A replay
+inherits the replayed log's `commit:` line, and writes `unknown` when it
+has none; it MUST NOT substitute the sha of whatever tree the replaying
+host happens to sit on. The set of `GATE FAILED:` labels readable from
+the log MUST be the set FR-012 writes to `$CACHE/gatefail-<label>.txt`,
+so the two artifacts cannot disagree about which gates failed.
+*Acceptance:* `tests/gates` runs a two-entry list whose second entry
+exits 1 against a case-local git work tree and asserts the log carries
+`### repo:`, a `### commit:` equal to that tree's `HEAD`, and exactly one
+`### result: fail`; a second case replays that log through
+`GSP_GATES_LOG` and asserts the `commit:` line is unchanged and that one
+`### result:` line remains.
+
 ## 5. Non-goals
 
 - Profiles and targets (retrospective candidate C37). FR-003 hard-codes
@@ -513,6 +589,14 @@ not on one path it predicted.
   gates; it needs its own unit.
 - Any change to the vitest failing-set arithmetic beyond FR-011's added
   line class.
+- Teaching `gsp body`'s and `gsp ready`'s own gate summaries
+  (`bin/gsp:4511-4518`, `:4571`) to read FR-021's `commit:`/`result:`
+  lines or FR-012's gate-failure set. They keep counting the vitest set
+  only, so on a `bash tests/run` that fails without a vitest marker they
+  will print `0 failing` where FR-016's block prints `fail` — a named
+  gap, not a fixed one. `gsp body`'s `[gate-label]` argument is
+  ENS-GSP-PROV-001 FR-001's (§0.3), and changing both summaries means
+  changing what a PR body asserts; that is its own unit.
 
 ## 6. Success metric
 
@@ -553,11 +637,13 @@ This specification is satisfied when:
 6. A replay of the existing `tests/hardening` gate fixture produces the
    same failing set and the same incident rows it produces on `main`; the
    implementing PR body shows the command and the result.
-7. The implementing PR body states, for the default list, that the log
-   header lines are byte-identical to `main`'s and that the only changed
-   log text is `GATE FAILED:`'s label (OD-GSP-GATES-001-002).
+7. The implementing PR body states, for the default list, that every
+   `--- <label> ---` line is byte-identical to `main`'s, and that the
+   only changed or added log text is `GATE FAILED:`'s label
+   (OD-GSP-GATES-001-002), FR-002's `### gates:` line and FR-021's
+   `### repo:`, `### commit:` and `### result:` lines.
 8. The PR carries no secret, key or token; `.gitignore` is unchanged or
    only extended (H-04).
 9. Neither this PR nor the implementing PR is self-merged (H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.0.1
