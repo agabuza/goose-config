@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Calibrated per-role turn caps (ENS-GSP-CALIB-001 §4.1, FR-001..FR-003,
-FR-008, FR-011).
+FR-008, FR-011, FR-013..FR-016).
 
 ENS-GSP-HARD-001 FR-007 gave every role a static `--max-turns` floor,
 calibrated once on 2026-09-23..30 traffic. Applied to the very next week
@@ -13,7 +13,7 @@ gate that decides whether a PR goes back to the owner to merge.
 So the floor stays a floor and this file supplies the ceiling: each
 role's cap tracks that role's OWN recent traffic.
 
-Four rules hold everywhere below:
+Seven rules hold everywhere below:
 
   * The role-title mapping and the percentile method are `gsp-usage`'s,
     imported rather than re-stated (FR-001, FR-002). A second definition
@@ -31,15 +31,29 @@ Four rules hold everywhere below:
     `--min-sessions` the floor wins outright, and the figure that lost
     is still reported so the fallback is visible rather than silent
     (FR-002).
+  * A run the cap itself stopped is right-censored, never sampled
+    (FR-013). Its turn count says how long the CAP was, not how long the
+    work was, and feeding it back into the p95 is how `impl` ratcheted
+    140 -> 179 on its own truncated runs (§2).
+  * A `claude-acp` session is not a turn sample at all: one
+    `usage_ledger` row covers an entire run, up to 44.5M tokens on a
+    single "turn", so no `--max-turns` can ever bind on it. Every sample
+    built here excludes it (FR-014) - and only the SAMPLE: those
+    sessions are still capped and still recorded.
+  * Censoring can shrink a sample below the minimum, and the floor it
+    falls back to may sit below a run that demonstrably finished. So
+    that fallback is `max(floor, observed_max)` over runs known to have
+    finished (FR-015), and it can only raise a cap, never lower one.
 
 Exit codes, for the shell caller that has to record WHY a cap is what it
 is (FR-005's `source`) and cannot read it off the number:
 
   0  resolved by calibration (sample at or above `--min-sessions`)
   3  resolved to the static floor on a small sample
+  4  resolved to FR-015's observed maximum on a small sample
   1  usage error, or the database could not be read at all
 
-stdout in both 0 and 3 is the effective cap and nothing else.
+stdout in 0, 3 and 4 is the effective cap and nothing else.
 """
 from __future__ import annotations
 import argparse
@@ -58,6 +72,13 @@ MIN_SESSIONS = 8
 PERCENTILE = 95.0
 HEADROOM = 1.2
 UNKNOWN = "unknown"
+# FR-014. The one provider whose `usage_ledger` row count is not a turn
+# count: all 19 in-window `claude-acp` impl sessions logged exactly one
+# row, for 1.1M to 44.5M tokens each (§2).
+ACP = "claude-acp"
+# FR-013's two faces of one event, and FR-016's threshold status.
+STOPPED = "action_limit"
+FINISHED = "ok"
 
 
 def _load_usage_module():
@@ -97,15 +118,20 @@ U = _load_usage_module()
 #
 # The relative window is spelled the way `gsp-usage`'s own LEDGER_SQL
 # spells it (FR-001), so "last 14 days" means the same thing in both.
+#
+# `s.provider_name` comes over with every row for FR-014: the exclusion
+# is read from the session's own provider column, not from a cap-history
+# record, because the sample is built from sessions and a session with no
+# record still has a provider.
 WINDOW_SQL = """
-  select u.session_id, s.recipe_json
+  select u.session_id, s.recipe_json, s.provider_name
   from usage_ledger u join sessions s on u.session_id = s.id
   where u.created_timestamp > strftime('%s','now',?)
     and instr(s.working_dir, 'goose-config') = 0
 """
 
 RANGE_SQL = """
-  select u.session_id, s.recipe_json
+  select u.session_id, s.recipe_json, s.provider_name
   from usage_ledger u join sessions s on u.session_id = s.id
   where u.created_timestamp >= ? and u.created_timestamp < ?
     and instr(s.working_dir, 'goose-config') = 0
@@ -159,38 +185,140 @@ def connect(path: str):
 
 
 def _per_session(rows) -> dict:
-    """{session_id: (role, turns)} from (session_id, recipe_json) rows."""
+    """{session_id: (role, turns, provider)} from the queries above."""
     out = {}
-    for sid, recipe_json in rows:
-        role, turns = out.get(sid, (None, 0))
+    for sid, recipe_json, provider in rows:
+        role, turns, prov = out.get(sid, (None, 0, None))
         out[sid] = (role if role is not None else U.role_of(recipe_json),
-                    turns + 1)
+                    turns + 1,
+                    prov if prov is not None else (provider or ""))
     return out
 
 
-def _by_role(per_session: dict) -> dict:
-    grouped = collections.defaultdict(list)
-    for role, turns in per_session.values():
-        grouped[role].append(turns)
-    return {role: sorted(v) for role, v in grouped.items()}
+def _drop_acp(per_session: dict) -> tuple:
+    """FR-014, applied BEFORE grouping, alongside §0.3's working-directory
+    exclusion: ({session_id: (role, turns)}, {role: dropped count}).
+
+    The count is kept rather than discarded because FR-003 reports what
+    each `n` was reduced FROM - a sample that shrank by 19 sessions and
+    one that was always 7 long are different facts about a role.
+    """
+    kept, dropped = {}, collections.Counter()
+    for sid in sorted(per_session):
+        role, turns, prov = per_session[sid]
+        if (prov or "").strip() == ACP:
+            dropped[role] += 1
+            continue
+        kept[sid] = (role, turns)
+    return kept, dropped
 
 
-def role_turns(conn, window_days: int = WINDOW_DAYS) -> dict:
-    """FR-001: {role title: [turns per session]} over the last N days."""
-    return _by_role(_per_session(
+def empty_sample(provider_excluded: int = 0) -> dict:
+    """A role with nothing left to sample, finalised the same way."""
+    return _finalise({"uncensored": [], "ok": [], "censored": 0,
+                      "unknown_status": 0,
+                      "provider_excluded": int(provider_excluded)},
+                     MIN_SESSIONS)
+
+
+def _finalise(info: dict, min_sessions: int) -> dict:
+    """FR-016's per-role switch, then the sample FR-002 will see.
+
+    The threshold is `min_sessions` itself, so `GSP_CAL_MIN_SESSIONS`
+    moves the ok-only switch and the small-sample fallback together -
+    one knob, as FR-016 requires.
+    """
+    ok_only = len(info["ok"]) >= int(min_sessions)
+    sample = info["ok"] if ok_only else info["uncensored"]
+    info["rule"] = "ok-only" if ok_only else "uncensored"
+    info["ok_sessions"] = len(info["ok"])
+    info["turns"] = sorted(sample)
+    # FR-015: the largest run known to have FINISHED. Both candidate sets
+    # already exclude every censored session, so a run the cap stopped
+    # cannot raise this - which is the whole point of the guard.
+    info["observed_max"] = max(sample) if sample else 0
+    return info
+
+
+def build_samples(per_session: dict, dropped=None, history=None,
+                  min_sessions: int = MIN_SESSIONS) -> dict:
+    """FR-013/FR-014/FR-016: each role's sample and every reduction that
+    produced it, from already-grouped sessions. Pure - no database.
+
+    Censoring is decided per session against that session's OWN record
+    (FR-011's rule, for FR-011's reason: a cap that has since moved
+    cannot be allowed to re-judge a run retrospectively). Zero records,
+    or more than one for the role being calibrated, is an unknown status:
+    not censored, not counted `ok`, and counted so the hole is visible.
+    """
+    by_session = collections.defaultdict(list)
+    for rec in history or []:
+        if isinstance(rec, dict):
+            by_session[rec.get("session_id")].append(rec)
+    roles = {}
+    for sid in sorted(per_session):
+        role, turns = per_session[sid]
+        info = roles.setdefault(role, {"uncensored": [], "ok": [],
+                                       "censored": 0, "unknown_status": 0,
+                                       "provider_excluded": 0})
+        recs = [r for r in by_session.get(sid, ())
+                if str(r.get("title") or "") == role]
+        if len(recs) != 1:
+            info["unknown_status"] += 1
+            info["uncensored"].append(turns)
+            continue
+        status = str(recs[0].get("status") or "")
+        try:
+            cap = int(recs[0]["effective_cap"])
+        except (KeyError, TypeError, ValueError):
+            cap = None
+        if status == STOPPED or (cap is not None and turns >= cap):
+            info["censored"] += 1
+            continue
+        info["uncensored"].append(turns)
+        if status == FINISHED:
+            info["ok"].append(turns)
+    for role in set(roles) | set(dropped or ()):
+        info = roles.setdefault(role, {"uncensored": [], "ok": [],
+                                       "censored": 0, "unknown_status": 0,
+                                       "provider_excluded": 0})
+        info["provider_excluded"] = int((dropped or {}).get(role, 0))
+        _finalise(info, min_sessions)
+    return roles
+
+
+def role_samples(conn, window_days: int = WINDOW_DAYS, history=None,
+                 min_sessions: int = MIN_SESSIONS) -> dict:
+    """FR-001 + FR-013/FR-014/FR-016: {role title: sample} over N days."""
+    kept, dropped = _drop_acp(_per_session(
         conn.execute(WINDOW_SQL, ("-%d day" % int(window_days),))))
+    return build_samples(kept, dropped, history, min_sessions)
+
+
+def role_turns(conn, window_days: int = WINDOW_DAYS, history=None,
+               min_sessions: int = MIN_SESSIONS) -> dict:
+    """FR-001: {role title: [turns per session]} over the last N days -
+    the sample itself, with every reduction already applied."""
+    return {role: info["turns"] for role, info
+            in role_samples(conn, window_days, history,
+                            min_sessions).items()}
 
 
 def role_turns_between(conn, start, end) -> dict:
     """FR-011's window form: the same grouping over [start, end)."""
-    return _by_role(_per_session(
-        conn.execute(RANGE_SQL, (int(start), int(end)))))
+    grouped = collections.defaultdict(list)
+    for role, turns in sessions_between(conn, start, end).values():
+        grouped[role].append(turns)
+    return {role: sorted(v) for role, v in grouped.items()}
 
 
 def sessions_between(conn, start, end) -> dict:
     """{session_id: (role, turns)} over [start, end) — FR-011 needs the
-    session identities, not just the shape of the sample."""
-    return _per_session(conn.execute(RANGE_SQL, (int(start), int(end))))
+    session identities, not just the shape of the sample. `claude-acp` is
+    already gone: FR-014 excludes it from FR-011's denominator too."""
+    kept, _ = _drop_acp(_per_session(
+        conn.execute(RANGE_SQL, (int(start), int(end)))))
+    return kept
 
 
 def last_session(conn, working_dir: str, since) -> tuple:
@@ -238,6 +366,38 @@ def effective_cap(turns, floor, min_sessions: int = MIN_SESSIONS) -> dict:
     }
 
 
+def resolve_cap(info: dict, floor, min_sessions: int = MIN_SESSIONS,
+                guard: bool = True) -> dict:
+    """FR-002's arithmetic over FR-013/FR-014/FR-016's sample, then
+    FR-015's guard - in that order, and nowhere else.
+
+    `effective_cap` above stays pure and unaware of all four: it is
+    handed a list and a floor, exactly as before. Everything a reader
+    needs to see WHICH sample produced the number is recorded here, so
+    no reduction is ever inferred from the value (FR-003, FR-016).
+
+    `guard=False` exists for §7 item 11's assertion that the guard can
+    only ever raise a cap, never lower one.
+    """
+    entry = effective_cap(info["turns"], floor, min_sessions)
+    entry.update({
+        "censored": int(info["censored"]),
+        "provider_excluded": int(info["provider_excluded"]),
+        "ok_sessions": int(info["ok_sessions"]),
+        "unknown_status": int(info["unknown_status"]),
+        "observed_max": int(info["observed_max"]),
+        "rule": info["rule"],
+        "guard": False,
+    })
+    # FR-015, the small-sample branch only (§0.7 states the gap this
+    # leaves at or above the minimum, and why it is not closed here).
+    if entry["fallback"] and guard \
+       and entry["observed_max"] > entry["effective"]:
+        entry["effective"] = entry["observed_max"]
+        entry["guard"] = True
+    return entry
+
+
 # ------------------------------------------------------- cache and history
 def _write_json(path: str, data) -> None:
     parent = os.path.dirname(os.path.abspath(path))
@@ -276,14 +436,25 @@ def now_stamp() -> str:
         timespec="seconds")
 
 
-def load_history(path: str) -> list:
-    """FR-005's cap-history records, newest last. Absent is empty, but
-    unreadable is fatal: FR-011 must fail rather than report a rate over
-    a history it could not read."""
-    if not os.path.exists(path):
+def load_history(path: str, strict: bool = True) -> list:
+    """FR-005's cap-history records, newest last. Absent is empty.
+
+    `strict` is FR-011's contract: a history it could not read in full
+    must fail rather than report a rate. Cap RESOLUTION reads the same
+    file with `strict=False`, because FR-005 forbids a calibration
+    problem from being able to stop a `goose_run` - a malformed line
+    there costs one session's censoring, not the run.
+    """
+    if not path or not os.path.exists(path):
         return []
     out = []
-    with open(path, encoding="utf-8") as fh:
+    try:
+        fh = open(path, encoding="utf-8")
+    except OSError:
+        if strict:
+            raise
+        return []
+    with fh:
         for n, line in enumerate(fh, 1):
             line = line.strip()
             if not line:
@@ -291,9 +462,13 @@ def load_history(path: str) -> list:
             try:
                 rec = json.loads(line)
             except ValueError:
+                if not strict:
+                    continue
                 raise SystemExit(
                     "cap history %s line %d is not JSON" % (path, n))
             if not isinstance(rec, dict):
+                if not strict:
+                    continue
                 raise SystemExit(
                     "cap history %s line %d is not an object" % (path, n))
             out.append(rec)
@@ -319,6 +494,11 @@ def capped_rate(conn, history: list, start, end, titles) -> dict:
     Zero or multiple records for an eligible session is a hole in the
     history, not a session to skip: §6 must fail rather than report a
     rate that quietly drops it.
+
+    FR-014 is already applied to the denominator by `sessions_between`:
+    a `claude-acp` session no cap can bind on counted as a free "not
+    capped" in §6's 32.4% figure, which is why §6 restates its baseline
+    on both bases rather than comparing across them.
     """
     want = set(titles)
     eligible = {sid: (role, turns)
@@ -386,17 +566,22 @@ def render_capped_rate(rep: dict) -> list:
 
 # ------------------------------------------------------------------- caps
 def caps_for_floors(conn, floors: dict, window_days: int,
-                    min_sessions: int) -> dict:
+                    min_sessions: int, history=None) -> dict:
     """FR-006's input: every role's current effective cap in one query.
 
     `gsp usage` needs the whole table at once, and `floors` comes from
     bin/gsp — the same source FR-005 resolves a single recipe's cap
     from, so the report and the runtime cannot disagree about a floor.
+
+    `history` is the same cap history FR-005 writes, so the cap this
+    reports is built from the same reduced sample the runtime resolves
+    from (FR-007's reason for carrying the counts at all).
     """
-    samples = role_turns(conn, window_days)
+    samples = role_samples(conn, window_days, history, min_sessions)
     out = {}
     for title, floor in floors.items():
-        entry = effective_cap(samples.get(title, []), floor, min_sessions)
+        entry = resolve_cap(samples.get(title) or empty_sample(), floor,
+                            min_sessions)
         entry["window_days"] = int(window_days)
         out[title] = entry
     return out
@@ -413,18 +598,26 @@ def _resolve(args) -> int:
     title = args.title[0]
     try:
         conn = connect(args.db)
-        samples = role_turns(conn, args.window_days)
+        # FR-013/FR-016 read the cap history tolerantly here: one bad
+        # line must not turn every cap resolution into floor:error.
+        samples = role_samples(conn, args.window_days,
+                               load_history(args.cap_history, False),
+                               args.min_sessions)
     except sqlite3.Error as exc:
         print("gsp-calibration: %s: %s" % (args.db, exc), file=sys.stderr)
         return 1
-    entry = effective_cap(samples.get(title, []), args.floor,
-                          args.min_sessions)
+    entry = resolve_cap(samples.get(title) or empty_sample(), args.floor,
+                        args.min_sessions)
     entry["window_days"] = int(args.window_days)
     entry["title"] = title
     entry["computed_at"] = now_stamp()
     merge_cache(args.cache, args.recipe, entry)
     print(entry["effective"])
-    return 3 if entry["fallback"] else 0
+    if not entry["fallback"]:
+        return 0
+    # FR-005's `source` must distinguish a floor the guard raised from
+    # one it did not, and the caller is shell with one number on stdout.
+    return 4 if entry["guard"] else 3
 
 
 def read_floors(path: str) -> dict:
@@ -461,7 +654,8 @@ def _caps(args) -> int:
     try:
         conn = connect(args.db)
         caps = caps_for_floors(conn, floors, args.window_days,
-                               args.min_sessions)
+                               args.min_sessions,
+                               load_history(args.cap_history, False))
     except sqlite3.Error as exc:
         print("gsp-calibration: %s: %s" % (args.db, exc), file=sys.stderr)
         return 1
@@ -493,12 +687,19 @@ def _last_session(args, turns_only: bool) -> int:
 
 
 def _record_cap(args) -> int:
-    """FR-005's durable record, written after session attribution.
+    """FR-005's durable record, written after session attribution, on
+    every outcome and never on `ok` alone (FR-012).
 
     Attribution and the append are one call because a session that
     cannot be attributed must leave NO record: FR-011 reads a missing
     record as a hole in the history, which is exactly what it is, and a
     record keyed to the wrong session would be worse than none.
+
+    `--status` and `--provider` are what make FR-013 possible at all: a
+    run the cap stopped classifies `action_limit`, and until FR-012 it
+    left no record to censor (§0.5). Both are additions - FR-005's own
+    fields keep their names, so a reader written against FR-005 still
+    works.
     """
     if args.cap_history is None:
         raise SystemExit("--cap-history is required with --record-cap")
@@ -524,6 +725,8 @@ def _record_cap(args) -> int:
         "title": (args.title or [""])[0],
         "effective_cap": int(args.effective_cap),
         "source": args.source,
+        "provider": args.provider or "",
+        "status": args.status or "",
         "turns": turns,
         "working_dir": args.working_dir,
         "recorded_at": now_stamp(),
@@ -583,6 +786,10 @@ def main(argv: list) -> int:
     p.add_argument("--since", type=int)
     p.add_argument("--effective-cap", type=int)
     p.add_argument("--source")
+    # FR-012: the rung's own provider and the status classify_out
+    # returned for that attempt, recorded on every outcome.
+    p.add_argument("--provider")
+    p.add_argument("--status")
     p.add_argument("--start", type=int)
     p.add_argument("--end", type=int)
     p.add_argument("--json", action="store_true", dest="as_json")
