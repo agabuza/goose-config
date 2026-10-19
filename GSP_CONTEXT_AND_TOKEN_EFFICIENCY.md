@@ -92,6 +92,16 @@ is intentionally outside this configuration export today.
 
 ### A. Stop discarding every session
 
+**Status: deferred (2026-10-19, retro 2026-10-18 C35).** Delta-first review
+already ships (`previous_reviewed_sha` and the case file, ENS-GSP-CONT-001),
+which removes most of the re-discovery this section targets. Measured Oct
+4-18: review rounds >= 2 cost 118M tokens in total, 0.82M per round against
+1.14M for round 1, and probes cost about 1M (0.04%). The ceiling for
+resumable sessions is about 40-60M raw tokens per two weeks, much of it cache
+reads, for an L-effort change. Re-evaluate when rounds >= 2 exceed 10% of all
+gsp tokens, measured cache-weighted once `gsp usage --layers` (C32) exists
+and the round cap of 3 (C31) and the ready-ack fix (C2) have shipped.
+
 Current `goose_run` invokes `goose run --no-session --recipe ...`, guaranteeing
 a cold context on every round. Replace that with deterministic, role-scoped
 sessions:
