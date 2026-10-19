@@ -9,14 +9,25 @@ extensions: []
 response:
   json_schema:
     type: object
-    required: ["schema_version", "verdict", "blocking_count", "findings", "decisions", "coverage"]
+    required:
+    - schema_version
+    - verdict
+    - blocking_count
+    - findings
+    - decisions
+    - coverage
     properties:
       schema_version:
         type: string
         const: "1.0"
       verdict:
         type: string
-        enum: ["READY", "NOT READY", "READY - DECIDE", "NOT READY - DECIDE", "NEEDS_FRONTIER"]
+        enum:
+        - READY
+        - NOT READY
+        - READY - DECIDE
+        - NOT READY - DECIDE
+        - NEEDS_FRONTIER
       blocking_count:
         type: integer
         minimum: 0

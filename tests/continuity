@@ -91,7 +91,8 @@ fi
 say=$GOOSE_SAY
 for a in "$@"; do
   case $a in
-    pr-review|spec-review|spec-verify|ready) say=${GOOSE_SAY_JSON:-$GOOSE_SAY} ;;
+    pr-review|spec-review|spec-verify|ready)
+      say=${GOOSE_SAY_JSON:-$GOOSE_SAY} ;;
   esac
 done
 [[ -n $say && -r $say ]] && cat "$say"
