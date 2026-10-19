@@ -285,6 +285,17 @@ def collect(conn, days: int, registry: dict, caps: dict = None,
             "effective_cap": cap_entry.get("effective"),
             "capped_sessions": capped,
             "cap_recorded_sessions": recorded,
+            # ENS-GSP-CALIB-001 FR-007. The reductions that produced the
+            # sample `effective_cap` was built from (FR-013, FR-014) and
+            # which rule produced it (FR-016), so a reader can see what
+            # a cap was calibrated over without opening the FR-003
+            # cache. They report on the sample, never on this report's
+            # own totals: `sessions` and every token figure above stay
+            # the observed traffic, which is what FR-001 requires.
+            "censored_sessions": cap_entry.get("censored"),
+            "provider_excluded_sessions":
+                cap_entry.get("provider_excluded"),
+            "rule": cap_entry.get("rule"),
         })
 
     return {
