@@ -917,7 +917,8 @@ detached HEAD at the PR head.
 
 A `flock` on `~/.cache/gsp/review-pr<N>.lock` keeps two reviews of the *same*
 PR from yanking the checkout out from under each other. The second command now
-waits and retries visibly for up to five minutes, then continues automatically
+waits and retries visibly for up to thirty minutes (one review takes about
+25), then continues automatically
 when the first reviewer releases the lock. Set `GSP_REVIEW_LOCK_WAIT` to change
 the timeout in seconds (`0` restores fail-fast behavior). A timeout prints the
 lock path and tells the operator that the same command is safe to resume.

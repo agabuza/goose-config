@@ -174,6 +174,50 @@ install_run "$D" >/dev/null || fail "FR-004 re-run failed"
 n_after=$(ls "$D/home/.local/bin" | grep -c '^gsp\.bak\.' || true)
 [[ $n_before == "$n_after" ]] || fail "FR-004 second run wrote a new backup"; ok
 
+# --- FR-009: install and export use the same Goose configuration list --
+D="$I/fr009"; mk_install_fixture "$D"
+printf 'new README\n' > "$D/repo/README.md"
+printf 'new config\n' > "$D/repo/config.yaml"
+printf 'new permission\n' > "$D/repo/permission.yaml"
+printf 'version: 1\n' > "$D/repo/recipes/fixture.yaml"
+mkdir -p "$D/repo/custom_providers" "$D/config/custom_providers"
+printf 'new provider\n' > "$D/repo/custom_providers/dashscope.json"
+printf 'old README\n' > "$D/config/README.md"
+printf 'old provider\n' > "$D/config/custom_providers/dashscope.json"
+git -C "$D/repo" add README.md config.yaml permission.yaml \
+  custom_providers/dashscope.json sync-goose-config libexec/gsp-drift
+git -C "$D/repo" commit -qm fixture
+install_run "$D" >/dev/null || fail "FR-009 --install failed"
+for path in README.md custom_providers/dashscope.json; do
+  cmp -s "$D/repo/$path" "$D/config/$path" \
+    || fail "FR-009 not installed: $path"
+  backup=$(find "$D/config" -name "${path##*/}.bak.*" -print -quit)
+  [[ -n $backup ]] || fail "FR-009 no backup: $path"
+  case "$path" in
+    README.md) old='old README' ;;
+    custom_providers/dashscope.json) old='old provider' ;;
+  esac
+  grep -qx "$old" "$backup" || fail "FR-009 backup content: $path"
+  [[ $(stat -c %a "$D/config/$path") == 644 ]] \
+    || fail "FR-009 mode: $path"
+done
+GOOSE_CONFIG_DIR="$D/config" GSP_INSTALL_HOME="$D/home" \
+  GSP_RECIPE_SYNC="$RCP" HOME="$D/home" \
+  bash "$D/repo/sync-goose-config" >/dev/null \
+  || fail "FR-009 plain sync failed"
+git -C "$D/repo" diff --cached --quiet -- README.md \
+  custom_providers/dashscope.json || fail "FR-009 plain sync staged files"
+ok
+
+# Add an export item at the shared list and verify install gains it too.
+sed -i '/  recipes/i\  fixture-extra.txt' "$D/repo/sync-goose-config"
+printf 'fixture extra\n' > "$D/repo/fixture-extra.txt"
+bash -n "$D/repo/sync-goose-config" || fail "FR-009 fixture syntax"
+install_run "$D" >/dev/null || fail "FR-009 sixth file install failed"
+cmp -s "$D/repo/fixture-extra.txt" "$D/config/fixture-extra.txt" \
+  || fail "FR-009 sixth file was not installed"
+ok
+
 # --- FR-005: --check reports manifest drift too -----------------------
 ck_run() {   # ck_run <dir>
   GOOSE_CONFIG_DIR="$1/config" GSP_INSTALL_HOME="$1/home" \
