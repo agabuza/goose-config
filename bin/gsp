@@ -4493,7 +4493,21 @@ body)
   # the latest commit on origin/<base> that touched it, else the content hash
   # of a spec that lives only on its not-yet-merged PR branch - never a
   # placeholder, so pre-merge drift becomes a diffable fact.
-  base=${GSP_SPEC_BASE:-dev}
+  #
+  # C42: which origin/<base> is the PR's own, not dev. On a stacked PR the
+  # spec sits on the parent branch, so a dev-relative lookup found nothing
+  # and fell through to the content hash - quoting the working copy as if
+  # it were merged state, silently, unless the operator remembered
+  # GSP_SPEC_BASE. Read the base from the PR, the same lookup FR-014 makes
+  # for the review clone. An explicit GSP_SPEC_BASE still wins, and dev
+  # remains the fallback when `gh` cannot answer (offline, or no such PR).
+  base=${GSP_SPEC_BASE:-}
+  if [[ -z $base ]]; then
+    base=$(gh pr view "$spec_pr" --repo "$REPO" --json baseRefName \
+             -q .baseRefName 2>/dev/null) || true
+    [[ -n $base ]] || base=dev
+    note "spec base: origin/$base (from #$spec_pr; GSP_SPEC_BASE overrides)"
+  fi
   case "$f" in
     "$MAIN"/*) rel=${f#"$MAIN"/} ;;
     /*) die "'$f' is outside \$MAIN ($MAIN) - no provenance sha" ;;
