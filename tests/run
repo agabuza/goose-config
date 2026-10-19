@@ -657,6 +657,19 @@ for r in pr-review spec-review; do
     && fail "$r still tells the model to emit READY - DECIDE"
   ok
 done
+# ...and so are the two amendment recipes, which carry the same round-budget
+# rule in prose (no response.json_schema of their own): pr-review-amendment
+# 1.0.3, spec-review-amendment 1.0.2. Round 3 of an amendment loop reads
+# is_decide exactly as a full round does (tests/amendment, FR-010).
+for r in pr-review-amendment spec-review-amendment; do
+  grep -q 'never carries ` - DECIDE`' "$repo/recipes/$r.yaml" \
+    || fail "$r does not forbid ' - DECIDE' on a READY verdict"; ok
+  grep -qE 'is 3 or more, the verdict line must add' "$repo/recipes/$r.yaml" \
+    && fail "$r still appends ' - DECIDE' on round 3 unconditionally"
+  grep -qE '^  \` - DECIDE\` on round 3 or later\.$' "$repo/recipes/$r.yaml" \
+    && fail "$r's prompt still appends ' - DECIDE' unconditionally"
+  ok
+done
 
 # A READY verdict is written as `READY` (backticked) by every review recipe; the
 # loops must see it, or a clean PR gets a needless author pass (ensans #144)
