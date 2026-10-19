@@ -4,15 +4,16 @@
 **Status:** `Proposed` — binds drafting nothing: building the implementing PR
 MAY begin once this specification reaches Ready, per the owner's standing
 2026-10-01 instruction not to wait on merge for the high-impact backlog.
-Merging that PR MUST NOT happen until OD-GSP-VERD-001-001
-is accepted, changed or rejected by the owner.
-**Version:** 1.0.3
+OD-GSP-VERD-001-001 was accepted on 2026-10-19 and no longer holds merge of
+that PR; merge itself remains the owner's under constitution H-05.
+**Version:** 1.0.4
 
 ## 0. Open questions
 
 ### 0.1 `spec-verify`'s `verdict` field: shared enum, or keep CLEAN/DRIFT?
 
-Recorded in `decisions/OD-GSP-VERD-001-001.md`.
+Recorded in `decisions/OD-GSP-VERD-001-001.md`, accepted 2026-10-19: the
+record's own interim default stands unchanged, so FR-007 is unaffected.
 
 ### 0.2 Other open questions, not raised to an owner decision
 
@@ -697,9 +698,9 @@ This specification is satisfied when:
     fetch`, and every §4.3 call site (FR-014's, FR-016's and FR-017's
     acceptance criteria) — proving backward compatibility per-round, not
     merely "the feature can be turned off."
-11. The owner has reviewed and accepted, changed or rejected
-    OD-GSP-VERD-001-001 (§0.1) before the implementing PR is merged; the PR
-    MAY be opened and iterated on beforehand. This specification PR itself
-    is never self-merged.
+11. OD-GSP-VERD-001-001 (§0.1) has been accepted — 2026-10-19, unchanged
+    from its own interim default — so this criterion is met and the record
+    no longer holds merge of the implementing PR. This specification PR
+    itself is never self-merged.
 
-**History:** see specs/changes/, newest v1.0.3
+**History:** see specs/changes/, newest v1.0.4

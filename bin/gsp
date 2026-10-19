@@ -3777,6 +3777,36 @@ print(len(json.load(sys.stdin)["owner"]))' <<<"$decide_json")
   # proposed/unstated/reopened/deferred/moot count open; accepted/resolved/
   # closed/adopted/superseded are settled.
   decide_body=$(pr_body_file "$pr")
+  # §4.3 live defect (owner-directed retro fix 2026-10-18, C14): the
+  # owner reads THIS list to decide, so its ids - and the `status:` cell
+  # `record_state` reads under each one - resolve against the PR head's
+  # own specs/, the tree the decision is actually about, exactly as the
+  # reviewer brief does. Before this, a PR that adds or amends a record
+  # had its own id listed as `unknown` here, or carried the superseded
+  # state, and the owner decided on the wrong text.
+  #
+  # The review clone is already detached on that head whenever a round
+  # has run; $MAIN is tried next, and the brief says which tree won, so
+  # an `unknown` is never ambiguous. Read-only either way: head_spec_root
+  # only extracts from objects the chosen clone already has.
+  decide_sha=$(reviewed_head "$pr" 2>/dev/null || true)
+  [[ -n $decide_sha ]] \
+    || decide_sha=$(current_head "$pr" 2>/dev/null || true)
+  decide_root=""
+  for decide_dir in "$REVIEWS/review-pr$pr" "$MAIN"; do
+    [[ -d $decide_dir/.git ]] || continue
+    if decide_root=$(head_spec_root "$pr" "$decide_dir" "$decide_sha")
+    then break; fi
+    decide_root=""
+  done
+  if [[ -n $decide_root ]]; then
+    decide_at="resolved at ${decide_sha:0:12} (this PR's head tree)"
+  else
+    note "the PR head tree carries no readable specs/ - resolving the" \
+         "brief against $MAIN instead"
+    decide_at="resolved at $MAIN (the PR head tree could not be read)"
+  fi
+  SPEC_ROOT=$decide_root
   decide_lines=""; decide_open=0
   if [[ -s $decide_body ]]; then
     while IFS= read -r decide_line; do
@@ -3798,6 +3828,7 @@ print(len(json.load(sys.stdin)["owner"]))' <<<"$decide_json")
       fi
     done <<<"$(decisions_for_body "$decide_body" 2>/dev/null || true)"
   fi
+  SPEC_ROOT=""
   if [[ $owner_count -eq 0 && $decide_open -eq 0 ]]; then
     echo "nothing open for #$pr"
     exit 0
@@ -3815,6 +3846,7 @@ for it in d["owner"]:
   fi
   if [[ -n $decide_lines ]]; then
     echo "-- Named decisions (OD-*/DEC-* ids the PR body names) --"
+    echo "  $decide_at"
     printf '%s' "$decide_lines" | sed 's/^/  /'
   fi
   ;;
@@ -5118,6 +5150,13 @@ clean)
         note "keeping $d (#$n still open)"
       else
         rm -rf "$d"; note "removed $d (#$n not open)"
+        # §4.3 live defect: `clean <pr>` above already drops this PR's
+        # head-resolved specs/ trees, but the no-argument sweep did not -
+        # so every closed PR left its headroot-pr<N>-<sha12> dirs in
+        # $CACHE forever, one per reviewed head, and nothing ever
+        # collected them. Same removal, same reasoning: an inert cache of
+        # a tree git still has.
+        rm -rf "$CACHE"/headroot-pr"$n"-*
       fi
     done
   fi

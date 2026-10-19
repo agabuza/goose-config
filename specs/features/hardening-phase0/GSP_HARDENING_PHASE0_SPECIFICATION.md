@@ -3,7 +3,7 @@
 **Specification ID:** ENS-GSP-HARD-001
 **Status:** Proposed — implementation blocked by FR-027 pending owner
 confirmation of FR-005 timeout defaults (OD-GSP-HARD-001-001)
-**Version:** 1.0.1
+**Version:** 1.0.2
 
 ## 1. Purpose
 
@@ -144,12 +144,22 @@ reached with no repeated attempt on rung 1, and `incidents.log` gained a
 
 **FR-007.** `goose_run` passes `--max-turns <N>` on every invocation:
 spec-author 20; spec-review, spec-verify and spec-draft 25 (grouped, per
-`ladder_for`'s existing case); pr-review 25; pr-fix 30; impl 60; every
-other recipe 8. Each is overridable via `GSP_MAX_TURNS_<ROLE>`.
+`ladder_for`'s existing case); pr-review 25; pr-fix 30; impl 60;
+spec-write 40; spec-research 30; every other recipe 8. Each is
+overridable via `GSP_MAX_TURNS_<ROLE>`.
+The two authoring floors were added in v1.0.2. `spec-write` (behind
+`gsp define`) and `spec-research` read the corpus and the code before
+writing anything, and fell to the catch-all 8: on 2026-10-08 every
+non-hanging rung of two `gsp define` runs hit Goose's action limit while
+still reading, so the command could not produce a specification at all.
+ENS-GSP-CALIB-001 cannot lift a role it has no history for, and a role
+that never completes builds none. 40 is impl's 60 scaled to a single
+document; 30 matches pr-fix, the nearest read-then-write role. Both are
+floors that ENS-GSP-CALIB-001's calibration may raise.
 *Acceptance:* a unit test resolves `--max-turns` for each named recipe
-and for one unnamed recipe (e.g. `probe`), asserting 20/25/25/25/30/60/8
-respectively; `GSP_MAX_TURNS_PR_FIX=99` is asserted to override pr-fix's
-value.
+and for one unnamed recipe (e.g. `probe`), asserting
+20/25/25/25/25/30/60/40/30/8 respectively; `GSP_MAX_TURNS_PR_FIX=99` is
+asserted to override pr-fix's value.
 
 **FR-008.** `goose_run` passes `--max-tool-repetitions 3` on every
 invocation, overridable via `GSP_MAX_TOOL_REPETITIONS`.
@@ -385,4 +395,4 @@ This specification is satisfied when:
 8. The owner has reviewed and merged it (ENS-WORKFLOW-001 §5); this
    specification PR itself is never self-merged.
 
-**History:** see specs/changes/, newest v1.0.1
+**History:** see specs/changes/, newest v1.0.2
