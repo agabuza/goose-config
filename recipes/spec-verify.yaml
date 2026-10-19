@@ -1,4 +1,4 @@
-version: 1.1.0
+version: 1.0.1
 title: Spec As-Built Cross-Check
 description: Verify factual claims against the repository claim by claim. Read-only. Standard tier (Codex Terra), with mechanical comparison prepared locally where possible.
 extensions:
@@ -10,116 +10,6 @@ settings:
   goose_provider: chatgpt_codex
   goose_model: gpt-5.6-terra
   temperature: 0.0
-# ENS-GSP-VERD-001 FR-001/FR-007, OD-GSP-VERD-001-001: a literal copy of
-# recipes/schemas/review-response.schema.json - every recipe's copy must
-# match it structurally (tests/verdicts checks this).
-response:
-  json_schema:
-    type: object
-    required:
-    - schema_version
-    - verdict
-    - blocking_count
-    - findings
-    - decisions
-    - coverage
-    properties:
-      schema_version:
-        type: string
-        const: '1.0'
-      verdict:
-        type: string
-        enum:
-        - READY
-        - NOT READY
-        - READY - DECIDE
-        - NOT READY - DECIDE
-        - NEEDS_FRONTIER
-      blocking_count:
-        type: integer
-        minimum: 0
-      findings:
-        type: array
-        items:
-          $ref: '#/$defs/finding'
-      decisions:
-        type: array
-        items:
-          $ref: '#/$defs/decision'
-      coverage:
-        type: array
-        items:
-          $ref: '#/$defs/coverage'
-    $defs:
-      finding:
-        type: object
-        required:
-        - id
-        - severity
-        - clause
-        - file
-        - line
-        - summary
-        - fix
-        properties:
-          id:
-            type: string
-          severity:
-            type: string
-            enum:
-            - BLOCKER
-            - MAJOR
-            - MINOR
-            - QUESTION
-            - RECORD
-          clause:
-            type: string
-          file:
-            type: string
-          line:
-            type: integer
-            minimum: 1
-          summary:
-            type: string
-          fix:
-            type: string
-      decision:
-        type: object
-        required:
-        - id
-        - question
-        - options
-        - default_taken
-        - where
-        properties:
-          id:
-            type: string
-          question:
-            type: string
-          options:
-            type: array
-            items:
-              type: string
-          default_taken:
-            type: string
-          where:
-            type: string
-      coverage:
-        type: object
-        required:
-        - id
-        - claim
-        properties:
-          id:
-            type: string
-          claim:
-            type: string
-          verdict:
-            type: string
-          evidence:
-            type: string
-          verified:
-            type: boolean
 parameters:
   - key: spec
     input_type: string
@@ -130,6 +20,11 @@ parameters:
     requirement: optional
     default: "the current-state, as-built and evidence sections"
     description: Which sections carry the factual claims
+  - key: outfile
+    input_type: string
+    requirement: optional
+    default: ""
+    description: Where to write the report; empty prints it
 instructions: |
   You cross-check a specification against the repository AS IT ACTUALLY IS. You
   read and you report. You never edit the specification and you never edit code.
@@ -216,28 +111,36 @@ prompt: |
   Cross-check `{{ spec }}` against the repository.
   Sections carrying the claims: {{ sections }}
 
-  Populate the structured response - the schema enforces the shape, this
-  tells you what belongs in each field. Output nothing besides it.
+  Output exactly this:
 
-  `schema_version`: always `"1.0"`. `findings[]` and `decisions[]` are
-  always empty arrays - this recipe reports claims, never findings or
-  owner decisions.
+  ## Verdict
+  One line: `CLEAN` if no claim drifted, otherwise `DRIFT: <n>`.
 
-  `verdict` (OD-GSP-VERD-001-001's interim mapping): `READY` when every
-  claim's own verdict is `MATCHES`, `NOT READY` when any claim is
-  `DRIFTED` or `UNSUPPORTED` (`UNCHECKABLE` alone does not make it
-  `NOT READY`). `blocking_count`: the number of `DRIFTED` claims.
+  ## Claims
+  A table: # | Claim (quoted, trimmed) | Spec § | Verdict | Evidence `path:line`
 
-  `coverage[]`: one item per claim you extracted (C1, C2, ... in that
-  order) - `{id, claim, verdict, evidence, verified: true}`. `claim` is
-  the claim, quoted and trimmed, with its spec section folded in
-  parenthetically, e.g. `"the tracker sets no data-exclude-search (§4.2)"`.
-  `verdict` is MATCHES / DRIFTED / UNSUPPORTED / UNCHECKABLE, exactly as
-  METHOD above defines them - this vocabulary is unchanged by the shared
-  schema (OD-GSP-VERD-001-001). `evidence` is `path:line` for a checked
-  claim; for a DRIFTED or UNSUPPORTED claim, append the code's own
-  wording and what someone implementing against the stale claim would
-  build wrongly (`none, descriptive only` when there is no consequence);
-  for UNCHECKABLE, the check that would settle it; for a counted claim,
-  the command you ran and the number it returned - a count you did not
-  compute is UNCHECKABLE, never MATCHES.
+  ## Drift
+  For each DRIFTED or UNSUPPORTED claim, in detail:
+
+  ### C<n> — <one-line title>
+  - **Spec says:** quoted, with its section
+  - **Code shows:** quoted, with `path:line`
+  - **Consequence:** what someone implementing against the stale claim would
+    build wrongly — or `none, descriptive only`
+
+  ## Uncheckable
+  Claims about production, the studio, or an external service, each with the
+  check that would settle it.
+
+  ## Counts
+  Every numeric claim, the command you ran to verify it, and the number it
+  returned. Write `Counts: none claimed.` if the document asserts none.
+
+  ## Delegated
+  Every question you handed to a local subagent, one per line, each marked
+  `confirmed` (you re-opened the lines and they held) or `discarded` (they did
+  not, or you could not check). Write `Delegated: none.` if you delegated
+  nothing. A finding built on an unconfirmed lead may not appear above.
+
+  {% if outfile %}Write this to `{{ outfile }}` and print the verdict line plus
+  the drift titles only.{% else %}Print the report.{% endif %}

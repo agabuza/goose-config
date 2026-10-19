@@ -327,10 +327,8 @@ GSP_CACHE="$H/c-fr005" GSP_MAIN="$H/main" GOOSE_RECIPE_PATH="$H/recipes" \
   hard "$H/s-fr005.sh" || fail "FR-005 timeout table"; ok
 grep -q 'timeout --kill-after=30s "\$tmo" \\' "$repo/bin/gsp" \
   || fail "FR-005: goose run is not wrapped in timeout"; ok
-# ENS-GSP-VERD-001 FR-009 added a third capture branch (the separated
-# stdout/stderr path for the four schema'd recipes); all three wrap.
-[[ $(grep -c 'timeout --kill-after=30s "\$tmo" \\' "$repo/bin/gsp") -eq 3 ]] \
-  || fail "FR-005: every goose run branch must be wrapped"; ok
+[[ $(grep -c 'timeout --kill-after=30s "\$tmo" \\' "$repo/bin/gsp") -eq 2 ]] \
+  || fail "FR-005: both goose run branches must be wrapped"; ok
 
 # --- FR-006: exit 124/137 is `timeout`, and steps to the next rung ----
 cat > "$H/s-fr006a.sh" <<'EOF'

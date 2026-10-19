@@ -146,14 +146,6 @@ GSP_CACHE="$L/c-fr003" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
 c="$L/c-fr004v"; mkdir -p "$c"; echo 0 > "$c/goose.state"
 cat > "$L/bin/goose" <<'EOF'
 #!/usr/bin/env bash
-# ENS-GSP-VERD-001 FR-009: goose_run's capability probe (`goose run
-# --help`, cached once per process) must not count as a rung attempt -
-# it carries no state and is never logged to GOOSE_SHIM_CALLS, the same
-# exemption tests/verdicts gives it for the identical reason.
-if [[ $1 == run && $2 == --help ]]; then
-  printf -- '--output-format <FORMAT>\n'
-  exit 0
-fi
 printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
 n=$(( $(cat "$GOOSE_SHIM_STATE") + 1 )); printf '%s' "$n" > "$GOOSE_SHIM_STATE"
 echo "goose is ready"

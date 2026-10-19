@@ -85,32 +85,11 @@ EOF
 # contain newlines, so a line-oriented log could not be read back.
 cat > "$K/bin/goose" <<'EOF'
 #!/usr/bin/env bash
-# ENS-GSP-VERD-001 FR-009: goose_run's capability probe (`goose run
-# --help`, cached once per process) must not count as a real
-# invocation - it carries no params and is never logged to GOOSE_ARGV.
-if [[ $1 == run && $2 == --help ]]; then
-  printf -- '--output-format <FORMAT>\n'
-  exit 0
-fi
 if [[ -n ${GOOSE_ARGV:-} ]]; then
   python3 -c 'import json,sys;print(json.dumps(sys.argv[1:]))' "$@" \
     >> "$GOOSE_ARGV"
 fi
-# FR-005/FR-006/FR-007/FR-008: only the four recipes response.json_schema
-# was added to (pr-review, spec-review, spec-verify, ready) answer with
-# the schema'd JSON; every other recipe - the amendment variants among
-# them, out of this unit's scope (§3) - keeps the handwritten "## Verdict"
-# markdown GOOSE_SAY already names, or every amendment-round case here
-# dies on FR-011's "no valid verdict JSON" the amendment path never
-# produces.
-say=$GOOSE_SAY
-for a in "$@"; do
-  case $a in
-    pr-review|spec-review|spec-verify|ready)
-      say=${GOOSE_SAY_JSON:-$GOOSE_SAY} ;;
-  esac
-done
-[[ -n $say && -r $say ]] && cat "$say"
+[[ -n ${GOOSE_SAY:-} && -r ${GOOSE_SAY:-} ]] && cat "$GOOSE_SAY"
 # ENS-GSP-LADR-001 gave pr-fix a `push` post-condition: goose_run now
 # verifies the branch actually moved before trusting an `ok`. Every
 # `fix` call in this file runs inside a worktree on a branch that
@@ -146,8 +125,6 @@ EOF
 chmod +x "$K/bin/gh" "$K/bin/goose" "$K/bin/pnpm" "$K/bin/io"
 
 # What a reviewer's final message looks like when the shim plays one.
-# The markdown form - still what every non-schema recipe answers with,
-# the amendment variants among them (out of this unit's scope, §3).
 cat > "$K/verdict.txt" <<'EOF'
 goose is ready
 ## Verdict
@@ -156,19 +133,6 @@ goose is ready
 ## Findings
 none
 EOF
-# ENS-GSP-VERD-001 FR-009: pr-review/spec-review/spec-verify/ready carry
-# response.json_schema now, so their narration is followed by the
-# schema's JSON, not handwritten markdown - built in Python so this
-# source line stays under 80 columns regardless of how long the one
-# compact JSON line it writes is. The goose shim above picks this file
-# over verdict.txt by recipe name (FR-005/FR-006/FR-007/FR-008).
-printf '%s\n' "goose is ready" > "$K/verdict-json.txt"
-python3 -c '
-import json
-obj = {"schema_version": "1.0", "verdict": "READY", "blocking_count": 0,
-       "findings": [], "decisions": [], "coverage": []}
-print(json.dumps(obj))
-' >> "$K/verdict-json.txt"
 
 # param_of <argv.jsonl> <name> : the value of `--params <name>=...` from
 # the LAST recorded run. Exit 1 when that run never passed it.
@@ -252,16 +216,11 @@ assert len(d["findings"]) == 2, d["findings"]
 for f in d["findings"]:
     assert set(f) == want, set(f) ^ want
     assert f["status"] in ("open", "fixed", "refused", "wontfix"), f
-dwant = {"id", "first_round", "last_seen", "new_scope", "question",
-         "where",
-         # ENS-GSP-VERD-001 FR-003/FR-017: additive, present (null when
-         # absent) on every decision regardless of its round's source.
-         "options", "default_taken"}
+dwant = {"id", "first_round", "last_seen", "new_scope", "question", "where"}
 assert len(d["decisions"]) == 1, d["decisions"]
 for x in d["decisions"]:
     assert set(x) == dwant, set(x) ^ dwant
     assert "status" not in x and "severity" not in x, x
-    assert x["options"] is None and x["default_taken"] is None, x
 PY
 ok
 
@@ -841,8 +800,7 @@ gspr() {
       GSP_READING="${GSP_READING:-recipe}" \
       GH_BODY="${GH_BODY:-fixture body}" \
       GSP_NO_POST=1 GSP_TRANSPARENT=1 GSP_NO_FALLBACK=1 \
-      GOOSE_SAY="$K/verdict.txt" GOOSE_SAY_JSON="$K/verdict-json.txt" \
-      GOOSE_ARGV="$cache/goose.argv" \
+      GOOSE_SAY="$K/verdict.txt" GOOSE_ARGV="$cache/goose.argv" \
       GH_CALLS="$cache/gh.calls" \
       GH_BRANCH="${GH_BRANCH:-feat/fixture}" \
       GH_HEAD_OID="${GH_HEAD_OID:-$PR_HEAD}" \
@@ -1382,11 +1340,7 @@ python3 - "$K" <<'PY' || fail "§7.8 a fixture case file is off-schema"
 import glob, json, os, sys
 want = {"id", "severity", "status", "first_round", "last_seen",
         "new_scope", "clause", "where", "what"}
-dwant = {"id", "first_round", "last_seen", "new_scope", "question",
-         "where",
-         # ENS-GSP-VERD-001 FR-003/FR-017: additive, present (null when
-         # absent) on every decision regardless of its round's source.
-         "options", "default_taken"}
+dwant = {"id", "first_round", "last_seen", "new_scope", "question", "where"}
 seen = 0
 for path in sorted(glob.glob(os.path.join(sys.argv[1], "*", "case",
                                           "pr*.json"))):

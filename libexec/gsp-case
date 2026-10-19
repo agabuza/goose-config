@@ -144,37 +144,6 @@ def parse_round(path: str) -> list[dict]:
     return items
 
 
-def parse_round_json(path: str) -> list[dict]:
-    """ENS-GSP-VERD-001 FR-017: the JSON analogue of parse_round() -
-    same output shape (keys `n`/`severity`/`title`/`where`/`rule`/`what`),
-    additive-only (no change to FR-003/FR-005 of ENS-GSP-CONT-001, which
-    operate on this shape regardless of which function produced it).
-    An OWNER item (a `decisions[]` entry) additionally carries `options`
-    and `default_taken`, read as absent by a markdown-sourced item."""
-    with open(path, encoding="utf-8") as fh:
-        obj = json.load(fh)
-    items: list[dict] = []
-    n = 0
-    for f in obj.get("findings") or []:
-        n += 1
-        where = "%s:%s" % (f.get("file", ""), f.get("line", ""))
-        items.append({
-            "n": n, "severity": f.get("severity", ""),
-            "title": f.get("summary", ""), "where": where,
-            "rule": f.get("clause", ""), "what": f.get("summary", ""),
-        })
-    for d in obj.get("decisions") or []:
-        n += 1
-        items.append({
-            "n": n, "severity": "OWNER", "title": d.get("question", ""),
-            "where": d.get("where", ""), "rule": "",
-            "what": d.get("question", ""),
-            "options": d.get("options"),
-            "default_taken": d.get("default_taken"),
-        })
-    return items
-
-
 def parse_prior(path: str) -> dict[str, str]:
     """`<id> - settled|reopened` lines from a round's Prior findings."""
     out: dict[str, str] = {}
@@ -383,33 +352,19 @@ def ingest_decisions(state: dict, rnd: int,
     numbers: dict[int, str] = {}
     for ci, cand in enumerate(cands):
         did = pairing.get(ci)
-        # ENS-GSP-VERD-001 FR-003/FR-017: only a JSON-sourced round's
-        # item carries these; a markdown-sourced one leaves them absent
-        # (None), exactly the "null for a round with no JSON sidecar"
-        # backward-compatibility rule FR-014/FR-016 already use.
-        opts = cand.get("options")
-        default_taken = cand.get("default_taken")
         if did is None:
             did = mint("D", state["pr"], rnd, path_of(cand["where"]),
                        cand["title"], set(state["decisions"]))
             state["decisions"][did] = {
                 "id": did, "first_round": rnd, "last_seen": rnd,
                 "new_scope": rnd > 2, "question": cand["title"],
-                "where": cand["where"], "options": opts,
-                "default_taken": default_taken,
+                "where": cand["where"],
             }
         else:
             d = state["decisions"][did]
             d["question"] = cand["title"]
             d["where"] = cand["where"]
             d["last_seen"] = rnd
-            # A later markdown-only round re-raising the same decision
-            # carries neither field; keep whatever an earlier JSON round
-            # already recorded rather than regressing it to null.
-            if opts is not None:
-                d["options"] = opts
-            if default_taken is not None:
-                d["default_taken"] = default_taken
         numbers[cand["n"]] = did
     return numbers
 
@@ -485,15 +440,7 @@ def build(cache: str, pr: int, repo: str, sha: str) -> dict:
     state = {"pr": pr, "findings": {}, "decisions": {}, "_reraised": set()}
     reopened: set[str] = set()
     for rnd, path in rounds:
-        # ENS-GSP-VERD-001 FR-017: a sibling JSON file, when present,
-        # is this round's source of truth; the markdown is still what
-        # parse_prior() below reads (FR-016/FR-014's "Prior findings"
-        # continuity is a markdown-only concept, unchanged by this unit).
-        json_path = path[:-3] + ".json" if path.endswith(".md") else None
-        if json_path and os.path.isfile(json_path):
-            items = parse_round_json(json_path)
-        else:
-            items = parse_round(path)
+        items = parse_round(path)
         owners = [i for i in items if i["severity"] == "OWNER"]
         gradable = [i for i in items if i["severity"] != "OWNER"]
         numbers = ingest_findings(state, rnd, gradable,
@@ -538,11 +485,6 @@ def emit(state: dict, sha: str) -> dict:
             "id": d["id"], "first_round": d["first_round"],
             "last_seen": d["last_seen"], "new_scope": d["new_scope"],
             "question": d["question"], "where": d["where"],
-            # ENS-GSP-VERD-001 FR-003/FR-017: present only when a
-            # JSON-backed round supplied them; null for a decision
-            # recorded only from markdown.
-            "options": d.get("options"),
-            "default_taken": d.get("default_taken"),
         })
     return {"pr": state["pr"], "last_reviewed_sha": sha,
             "findings": findings, "decisions": decisions}
