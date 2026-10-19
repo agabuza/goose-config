@@ -6,7 +6,7 @@ path:line, which is how this repository's rounds are already written. Anything
 that cannot be anchored to the diff goes in the review body so nothing is lost.
 
   gsp-review-io post  <repo> <pr> <round> <findings.md>
-  gsp-review-io fetch <repo> <pr>
+  gsp-review-io fetch <repo> <pr> [cache-dir]
   gsp-review-io head  <repo> <pr>   -> the commit the newest review was made against
 
 `post` stamps the reviewed commit into the review marker. `fetch` reads it back
@@ -14,10 +14,45 @@ out and states it in the report, and `head` returns it alone, so a caller can
 tell a current review from one that a later push has superseded. Losing that
 was how a round-1 review of an old head got replayed as if it still described
 the branch.
+
+ENS-GSP-VERD-001 FR-016: `post` reads `findings[]`/`decisions[]` straight
+from a round's JSON sidecar when `<findings.md>.json` exists (file/line
+anchoring, severity/clause/summary/fix rendered through gsp-verdict's own
+render helpers), instead of `split_findings()`'s regex slice of the `.md`
+text. `fetch` gains the same "prefer the local JSON when a local round
+file for the fetched round still exists" check, given a 3rd `<cache-dir>`
+argument - omitted (or no matching local file), it runs exactly as before.
 """
-import json, re, subprocess, sys
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
 
 MARK = "gsp:review"
+
+
+def _load_verdict_module():
+    """Import the sibling `gsp-verdict` (hyphenated, so not importable)."""
+    path = os.environ.get("GSP_VERDICT_LIB") or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "gsp-verdict")
+    if not os.path.isfile(path):
+        return None
+    loader = importlib.machinery.SourceFileLoader("gsp_verdict", path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    was = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader.exec_module(mod)
+    finally:
+        sys.dont_write_bytecode = was
+    return mod
+
+
+GV = _load_verdict_module()
 
 
 def gh(*args, inp=None):
@@ -68,11 +103,49 @@ def split_findings(text):
     return verdict, out, body_after
 
 
+def split_findings_json(obj):
+    """FR-016's JSON analogue of split_findings() - same return shape,
+    reusing gsp-verdict's own per-item render so the posted text is
+    byte-identical to what a human reading the rendered .md would see."""
+    verdict = GV._human_verdict_line(obj)
+    findings = obj.get("findings") or []
+    decisions = obj.get("decisions") or []
+    order = {"BLOCKER": 0, "MAJOR": 1, "MINOR": 2, "QUESTION": 3,
+             "RECORD": 4}
+    ordered = sorted(findings,
+                      key=lambda f: order.get(f.get("severity"), 9))
+    out = []
+    n = 0
+    for f in ordered:
+        n += 1
+        body = GV._render_finding(f, n)
+        w = re.search(r"\*\*Where:\*\*\s*`?([^`\s:]+):(\d+)", body)
+        out.append((f.get("summary", ""), body,
+                    w.group(1) if w else None,
+                    int(w.group(2)) if w else None))
+    for d in decisions:
+        n += 1
+        body = GV._render_decision(d, n)
+        w = re.search(r"\*\*Where:\*\*\s*`?([^`\s:]+):(\d+)", body)
+        out.append((d.get("question", ""), body,
+                    w.group(1) if w else None,
+                    int(w.group(2)) if w else None))
+    trailing = GV._render_coverage_bullets(obj)
+    return verdict, out, trailing
+
+
 def cmd_post(repo, pr, rnd, path):
-    text = open(path).read()
-    verdict, findings, trailing = split_findings(text)
-    if not findings and "## Verdict" not in text:
-        sys.exit("gsp-review-io: that file is not a review report")
+    json_path = path[:-3] + ".json" if path.endswith(".md") \
+        else path + ".json"
+    if GV and os.path.isfile(json_path):
+        with open(json_path, encoding="utf-8") as fh:
+            obj = json.load(fh)
+        verdict, findings, trailing = split_findings_json(obj)
+    else:
+        text = open(path).read()
+        verdict, findings, trailing = split_findings(text)
+        if not findings and "## Verdict" not in text:
+            sys.exit("gsp-review-io: that file is not a review report")
     head = gh("pr", "view", str(pr), "--repo", repo, "--json", "headRefOid",
               "-q", ".headRefOid").strip()
     anchorable = diff_lines(repo, pr)
@@ -110,7 +183,7 @@ def cmd_head(repo, pr):
     print(m.group(1))
 
 
-def cmd_fetch(repo, pr):
+def cmd_fetch(repo, pr, cache=None):
     reviews = json.loads(gh("api", f"repos/{repo}/pulls/{pr}/reviews", "--paginate"))
     mine = [r for r in reviews if r.get("body") and MARK in r["body"]]
     if not mine:
@@ -123,17 +196,33 @@ def cmd_fetch(repo, pr):
     # indistinguishable from a current one to every consumer downstream.
     head = re.search(r"head=([0-9a-f]{7,40})", latest["body"])
     head = head.group(1) if head else ""
-    comments = json.loads(gh("api", f"repos/{repo}/pulls/{pr}/comments", "--paginate"))
-    mine_c = [c for c in comments
-              if c.get("pull_request_review_id") == latest["id"]]
-    verdict = re.search(r"### Verdict\s*\n(.*?)(?=\n###|\n<!--|\Z)",
-                        latest["body"], re.S)
     print(f"<!-- gsp:fetched round={rnd} head={head or 'unknown'} -->")
     print(f"## Reviewed commit\n\n"
           f"Round {rnd}, made against `{head or 'unknown'}`. Findings below "
           f"describe THAT tree. If the branch head has moved since, they may "
           f"already be addressed - verify against the current head before "
           f"treating any of them as outstanding.\n")
+    # ENS-GSP-VERD-001 FR-016: a freshly-posted round still has its own
+    # local JSON sidecar - read it back structurally rather than
+    # re-parsing the markdown GitHub already stored from our own post.
+    local_json = None
+    if GV and cache and rnd != "?":
+        candidate = os.path.join(cache, f"pr{pr}-round{rnd}.json")
+        if os.path.isfile(candidate):
+            local_json = candidate
+    if local_json:
+        with open(local_json, encoding="utf-8") as fh:
+            obj = json.load(fh)
+        print(GV.render(obj, "pr-review"))
+        print(f"\n<!-- fetched round {rnd} from local sidecar -->",
+              file=sys.stderr)
+        return
+    comments = json.loads(
+        gh("api", f"repos/{repo}/pulls/{pr}/comments", "--paginate"))
+    mine_c = [c for c in comments
+              if c.get("pull_request_review_id") == latest["id"]]
+    verdict = re.search(r"### Verdict\s*\n(.*?)(?=\n###|\n<!--|\Z)",
+                        latest["body"], re.S)
     print(f"## Verdict\n{(verdict.group(1).strip() if verdict else '(none)')}\n")
     print("## Findings\n")
     n = 0
@@ -161,7 +250,8 @@ if __name__ == "__main__":
     if sys.argv[1] == "post":
         cmd_post(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5])
     elif sys.argv[1] == "fetch":
-        cmd_fetch(sys.argv[2], sys.argv[3])
+        cmd_fetch(sys.argv[2], sys.argv[3],
+                  sys.argv[4] if len(sys.argv) > 4 else None)
     elif sys.argv[1] == "head":
         cmd_head(sys.argv[2], sys.argv[3])
     else:

@@ -3,12 +3,13 @@
 **Specification ID:** ENS-GSP-LADR-001
 **Status:** `Proposed` — ENS-GSP-LADR-001-ADOPT is accepted, so
 implementation may begin once this specification merges.
-**Version:** 1.0.3
-**History:** see specs/changes/, newest v1.0.3
+**Version:** 1.0.4
+**History:** see specs/changes/, newest v1.0.4
 **Date:** 2026-10-01
 **Owners:** agabuza (adoption and implementation-PR merge)
 **Governing and related specifications:** ENS-SDS-001; ENS-WORKFLOW-001;
-ENS-GSP-HARD-001 §4.2; ENS-GSP-TELE-001 §7; ENS-GSP-CONT-001 §4.
+ENS-GSP-HARD-001 §4.2; ENS-GSP-TELE-001 §7; ENS-GSP-CONT-001 §4;
+ENS-GSP-PROV-001 §4.3.
 
 ## 0. Document control and precedence
 
@@ -30,11 +31,28 @@ ENS-SDS-001 governs this document's normative form and precedence.
 ENS-WORKFLOW-001 governs implementation readiness, review, and human merge.
 ENS-GSP-HARD-001 §4.2 remains the authority for `goose_run` invocation
 timeouts and its `timeout` classification; this document supplements it only
-for `provider_ready` and does not alter its taxonomy. ENS-GSP-TELE-001 §7
+for `provider_ready` and does not alter that classification. The `local`
+class FR-011 adds is new and terminal, and is tested only after every
+phrase set ENS-GSP-HARD-001's own handling depends on has already been
+tested: no existing class is renamed, reordered or re-scoped, and the
+circuit state ENS-GSP-HARD-001 FR-001-FR-003 owns is neither read nor
+written for it (§6.5). One consequence is left open on purpose:
+`gsp incidents summary`/`digest`'s worst-offender arithmetic
+(ENS-GSP-HARD-001 FR-020) excludes only `baseline` today, so a `local`
+incident will still be listed under its rung's subject until that
+specification adds `local` to the same exclusion list. §7 names that as an
+open hand-off to ENS-GSP-HARD-001; it is not a requirement of this
+document and nothing here changes that arithmetic. ENS-GSP-TELE-001 §7
 remains the authority for telemetry and its success-metric conventions.
 ENS-GSP-CONT-001 §4 remains the authority for review-loop continuity and case
 files; the per-rung verdict check here only prevents a false-success return
-before that loop's existing post-hoc check.
+before that loop's existing post-hoc check. ENS-GSP-PROV-001 §4.3 remains
+the authority for `gsp clean`'s sweep: FR-010 here adds a fourth artifact
+class alongside the three that specification defines, and reuses its
+stale-hours rule (FR-011), its dead-pid rule (FR-012) and its
+one-note-per-removal rule (FR-013) unchanged. `--locks`, `--states` and
+`--ledgers` keep their exact present meaning, including `--ledgers`'
+archive-then-remove step, which the new class does not use.
 
 ### 0.4 Adoption gate
 
@@ -42,7 +60,13 @@ before that loop's existing post-hoc check.
 2026-10-06, so implementation may be built once this
 specification merges. There are no unresolved design parameters: the requested
 provider phrases, role artifacts, probe bounds, test fixtures, primary metric,
-and non-goals are specified in §§4-8. The standing 2026-10-01 owner
+and non-goals are specified in §§4-8. The 2026-10-18 retrospective's two
+additions (§6.4's attempt-log retention, §6.5's `local` class) carry their
+own stated defaults — an 8 KB cap, a 5-second ceiling, and the ready-banner
+test — so they open no new design parameter and the accepted gate stands.
+The ADOPT record's `revisit_when` ("the implementing PR finds a requirement
+it cannot meet") is not triggered by an amendment that only adds
+requirements. The standing 2026-10-01 owner
 instruction permitted this draft specification PR without waiting for a merge;
 the ordinary ENS-WORKFLOW-001 §5 human-merge gate remains separate.
 
@@ -64,6 +88,21 @@ cannot actually kill a hung stream. This unit makes an error-only exit 0
 reclassify the same as a non-zero exit, gives artifact-producing roles a
 post-condition so an empty success cannot be mistaken for one, and bounds
 `gsp probe` so one hung provider cannot block the whole table.
+
+The 2026-10-18 retrospective (C28) found two further ways this same ladder
+misreports itself, both downstream of the classification fix above. First,
+nothing survives a failed attempt: the attempt's only capture is a
+`mktemp` file removed by `goose_run`'s own `RETURN` trap
+(bin/gsp:1154,1156), so an attempt that printed no "Ran into this error"
+block leaves an incident with an empty detail and no retrievable output —
+44% of the `model` incidents in the retrospective's own window, and every
+instant failure by construction. Second, a failure that never reached a
+provider at all — an unparsable recipe, a missing binary, a bad argument —
+is classified `fail` exactly like a provider failure, so it walks the
+entire ladder and charges each rung a loss no provider caused. This
+amendment keeps a capped copy of every non-`ok` attempt, and gives that
+second shape its own terminal class, `local`, which stops the ladder the
+way `auth` already does.
 
 ## 2. Problem and evidence
 
@@ -148,6 +187,57 @@ post-condition so an empty success cannot be mistaken for one, and bounds
   `review-dashscope`, which declares `## Verdict`, can reach `goose_run`.
   The verdict post-condition in §6.2 covers it; this unit does not change
   provider order or wire any otherwise-unused recipe into a command.
+- **A failed attempt leaves no error text, because the only copy of its
+  output is deleted on return.** `goose_run` captures every attempt into
+  `raw=$(mktemp ...)` (bin/gsp:1154) and installs
+  `trap "command rm -f '$raw'" RETURN` on the very next line
+  (bin/gsp:1156). `classify_out` is handed only `tail -c 8000 "$raw"`
+  (bin/gsp:1233), and the incident record keeps only what
+  `grep -a -m1 -A2 'Ran into this error'` finds (bin/gsp:1271-1272), itself
+  truncated to 400 characters by `incident` (bin/gsp:117). An attempt with
+  no "Ran into this error" block therefore records an empty detail, and the
+  output that would have explained it is gone the moment `goose_run`
+  returns. Verified live 2026-10-19 against `$GSP_CACHE/incidents.log` for
+  the retrospective's own 14-day window (rows at or after 2026-10-05):
+  **67 of 152** `model` incidents (44.1%) carry an empty detail field —
+  and of the 19 whose result is `fail`, **19 of 19** do.
+- **An instant local failure walks the whole ladder, and every rung on it
+  is charged for the walk.** `classify_out` has no class for "this attempt
+  never reached a provider". A run that dies before Goose's own
+  `goose is ready` banner (the banner bin/gsp:1222 already greps for)
+  matches no phrase set, so it falls through to `echo fail`
+  (bin/gsp:979-980), and `fail` lands in the per-rung `case`'s default arm
+  (bin/gsp:1316-1317), which notes the failure and steps to the next rung.
+  Verified live 2026-10-19 over the same window: `$GSP_CACHE/fallback.log`
+  holds **19** `fail` rows and, cross-referenced against
+  `$GSP_CACHE/run-*.ledger`'s own duration column, **16 of the 19 ran 0 or
+  1 second** and form **6 complete ladder walks** — two four-rung
+  `pr-review` ladders (2026-10-06T01:52:09, 2026-10-06T06:43:56) and four
+  two-rung `spec-review` ladders (2026-10-15T11:04:43, 11:04:46, 11:04:52,
+  11:05:36) — every rung of each exhausted inside one second. The other 3
+  are genuine mid-run failures (exit 15 after 440 s, 141 s and 73 s).
+  Recomputing per-rung ok-rate over the same window with only those 16 rows
+  excluded moves every affected rung by about three points:
+  `chatgpt_codex/gpt-5.6-terra` 60.8% -> 63.2%,
+  `claude-acp/claude-opus-5[1m]` 83.9% -> 87.0%,
+  `claude-acp/claude-sonnet-5[1m]` 81.5% -> 84.6%,
+  `dashscope/deepseek-v4-pro-0813` 73.7% -> 75.3%,
+  `dashscope/deepseek-v4.1-flash` 26.7% -> 30.8%. The ladder's own health
+  record is being moved by failures no provider caused.
+- **The ladder already has a terminal, non-provider class to copy.** The
+  `auth)` arm (bin/gsp:1304-1306) is the shape `local` needs: it notes the
+  cause, returns 1, and never swaps — "swapping would just hide it," as its
+  own message says. A local failure is the same kind of thing: the next
+  rung can no more fix an unparsable recipe than it can fix a rejected
+  credential. No new control-flow mechanism is needed, only a second arm
+  of a kind the switch already has.
+- **The attempt log has an existing naming and sweep convention to
+  inherit.** `GSP_RUN_ID` (bin/gsp:91) keys one top-level `gsp` invocation
+  as `<timestamp>-<pid>`, and `RUN_LEDGER` (bin/gsp:93) already names a
+  per-run cache file from it. `gsp clean --ledgers` sweeps those by parsing
+  that embedded pid (`libexec/gsp-clean`'s `RE_LEDGER`, ENS-GSP-PROV-001
+  FR-012). A per-attempt capture named from the same run id is swept by
+  the same rule, with no new liveness concept to invent.
 
 ## 3. Current implementation assessment
 
@@ -158,7 +248,12 @@ perform their artifact checks after `goose_run` returns, where failure stops
 rather than falls back (bin/gsp:2900-2905, 3294-3305, 3571-3578,
 4371-4375, 4451-4457). `provider_ready` has an unbounded-after-SIGTERM
 `timeout`, and `probe)` invokes it serially for nine rungs
-(bin/gsp:940-946, 2451-2484). §2 provides the observed evidence.
+(bin/gsp:940-946, 2451-2484). Each attempt's capture is a `mktemp` file
+destroyed by `goose_run`'s own `RETURN` trap (bin/gsp:1154,1156), so no
+non-`ok` attempt's output outlives the call; and `classify_out` has no
+class for a run that failed before it reached a provider, so such a run is
+`fail` and walks every remaining rung (bin/gsp:979-980, 1316-1317). §2
+provides the observed evidence.
 
 ## 4. Scope and non-goals
 
@@ -171,7 +266,15 @@ registry function and the per-rung enforcement it drives inside `goose_run`
 (bin/gsp:4048), and `specloop` (bin/gsp:4366) — an added `--post-ref`
 argument to each `goose_run` call, nothing else about their control flow;
 `provider_ready` (bin/gsp:940-946) and the `probe)` command block
-(bin/gsp:2451-2484). The gate is `bash tests/run`
+(bin/gsp:2451-2484). Added by this amendment: `classify_out`'s argument
+list (bin/gsp:897), which gains the two per-attempt facts the `local` test
+needs; the attempt-capture write inside `goose_run`'s attempt loop
+(bin/gsp:1188-1320), beside the `fallback.log` and `$RUN_LEDGER` rows it
+already writes (bin/gsp:1256-1264); one new `local)` arm in the per-rung
+`case` (bin/gsp:1274-1317); and the fourth artifact class in the
+`clean)` case arm's `--locks|--states|--ledgers` flag branch with its
+selection rule in
+`libexec/gsp-clean`. The gate is `bash tests/run`
 (constitution H-01); new classification and concurrency-bookkeeping logic
 beyond plain string matching goes under `libexec/` with tests under
 `tests/ladder` (mirroring `tests/hardening`, `tests/telemetry`,
@@ -179,11 +282,15 @@ beyond plain string matching goes under `libexec/` with tests under
 
 ## 5. Correctness architecture
 
-The ladder has three correctness boundaries. First, it classifies each captured
+The ladder has five correctness boundaries. First, it classifies each captured
 provider result before it declares a rung successful. Second, it verifies the
 artifact a role is required to leave before returning success from that rung.
 Third, it bounds each independent provider-health observation and the whole
-probe command. The following functional requirements define those boundaries.
+probe command. Fourth, it keeps the evidence for every attempt it rejected,
+for exactly as long as that evidence is worth keeping. Fifth, it
+distinguishes a failure of its own making from a failure of the provider's,
+and declines to spend the ladder — or the ladder's health record — on the
+former. The following functional requirements define those boundaries.
 
 ## 6. Functional requirements
 
@@ -213,8 +320,12 @@ sets, in this order:
    `"Could not connect"`, `"Please retry"`, `"Please resend"`. A match:
    `echo transient; return`.
 
-Only after none of the four sets matches does the existing `st==0` `ok`
-shortcut run unchanged. A non-zero `st` with no marker is unaffected — it
+Only after none of the four sets matches, and after FR-011's `local` test
+has also declined the attempt, does the existing `st==0` `ok`
+shortcut run unchanged. FR-011 inserts itself immediately before that
+shortcut and leaves all four phrase sets above it, and their order,
+exactly as this requirement states them. A non-zero `st` with no
+marker is unaffected — it
 already falls through to `err=$t` and the full existing `case` chain
 (bin/gsp:900-934), which this requirement does not touch. "The last four
 non-blank, non-separator lines" (blank lines and a `───`-only line stripped)
@@ -240,6 +351,11 @@ code: once FR-001 reclassifies an error-only exit-0 run, the existing switch
 must still route
 it through the same `quota`/`transient` handling a genuine non-zero exit
 gets, with no exit-status-conditioned special case anywhere in that switch.
+FR-012 adds one new arm, `local)`, to the same switch. That does not
+weaken this guarantee: it is a guarantee about the `quota` and `transient`
+arms specifically — they must keep routing an error-only exit-0 run
+exactly as they route a non-zero exit — and an added arm for a class
+neither arm can ever receive leaves both untouched.
 *Acceptance:* a fixture ladder of two rungs where rung 0 is stubbed to exit
 0 with PR #56's own error-only text and rung 1 is stubbed to exit 0 with a
 real result: asserts `goose_run` returns 0, the result is rung 1's, and
@@ -409,6 +525,215 @@ to sleep well past the cap: asserts the command returns at or just after
 `TIMEOUT`. This makes the overall cap, rather than FR-006's timeout and
 10-second kill grace, the binding limit.
 
+### 6.4 Every non-`ok` attempt's output outlives the attempt
+
+| ID | Requirement |
+|---|---|
+| **FR-009** | Keep a capped copy of every non-`ok` attempt's capture. |
+| **FR-010** | `gsp clean --attempts` prunes them on the existing rule. |
+
+**ENS-GSP-LADR-001-FR-009.** After the `fallback.log` and `$RUN_LEDGER`
+rows for an attempt are written (bin/gsp:1256-1264) — by which point `cls`
+is final, FR-004's post-condition override included — and before the
+incident record that names the file (bin/gsp:1266-1272), `goose_run` MUST
+retain the attempt's captured output whenever `cls` is anything other
+than `ok`:
+
+    tail -c "${GSP_ATTEMPT_LOG_BYTES:-8192}" "$raw" \
+      > "$CACHE/attempt-$GSP_RUN_ID-<k>.log"
+
+- The cap is 8 KB (8192 bytes), overridable with
+  `GSP_ATTEMPT_LOG_BYTES`. The retained bytes are the **tail** of the
+  capture: the end is where a failure's own words are, and it is the same
+  end `classify_out` already reads. The existing `tail -c 8000`
+  (bin/gsp:1233) is a separate, unchanged slice feeding classification;
+  this one is the artifact.
+- `<k>` is a per-invocation attempt counter, starting at 1 and
+  incremented once for every `goose run` this invocation actually makes.
+  It is **not** the rung index `n`: a same-rung `transient` retry
+  (bin/gsp:1188) reuses `n` and would overwrite the first attempt's
+  evidence, which is precisely the evidence a repeated failure needs. A
+  rung the breaker parked (bin/gsp:1177-1187) runs no `goose run`, so it
+  neither increments `<k>` nor writes a file.
+- `$GSP_RUN_ID` (bin/gsp:91) keys the file to one top-level `gsp`
+  invocation and carries that invocation's pid, which is what makes
+  FR-010's sweep possible without a new liveness concept.
+- The file MUST be created mode 600, as the `mktemp` capture it copies
+  already is (bin/gsp:1154): a failed attempt's output can contain
+  whatever the provider echoed back, and this requirement must not widen
+  who can read it.
+- The write is best-effort, like the `fallback.log` and `$RUN_LEDGER`
+  rows beside it (bin/gsp:1256-1264): a failure to write MUST NOT change
+  `cls`, the ladder's path, or `goose_run`'s return value.
+- An `ok` attempt retains nothing. The `RETURN` trap (bin/gsp:1156) stays
+  exactly as it is — `$raw` is still removed when `goose_run` returns;
+  this requirement adds a copy, it does not extend the original's life.
+
+*Acceptance:* a fixture whose rung-0 stub exits 1 printing three lines and
+no "Ran into this error" block, and whose rung-1 stub succeeds: asserts
+exactly one `attempt-<run>-1.log` exists under the fixture `$CACHE`, that
+its content is the stub's own output, that its mode is 600, that no file
+is written for rung 1's `ok` attempt, and that the capture `$raw` itself
+is gone after the call. A second fixture sets `GSP_ATTEMPT_LOG_BYTES=64`
+against a stub printing 10 KB: asserts the retained file is 64 bytes and
+holds the **last** 64 bytes. A third fixture makes `$CACHE` unwritable:
+asserts `goose_run`'s classification, fallback rows and return value are
+byte-for-byte what they are without the failure. A fourth fixture forces
+two `transient` attempts on one rung (`GSP_RETRIES=1`): asserts two
+distinct files, `attempt-<run>-1.log` and `attempt-<run>-2.log`, each
+holding its own attempt's output.
+
+**ENS-GSP-LADR-001-FR-010.** `gsp clean` gains a fourth artifact class,
+`--attempts`, alongside the three ENS-GSP-PROV-001 §4.3 defines. It parses
+and combines exactly as they do (the `clean)` case arm's flag
+parser), honours `--dry-run`
+identically, is a usage error when combined with a bare PR number, and
+emits one `note()` line per removal (or per would-be removal) naming the
+path — ENS-GSP-PROV-001 FR-013, unchanged. Selection lives in
+`libexec/gsp-clean` with the others: an `attempt-*.log` file qualifies for
+removal when its mtime is older than `GSP_CLEAN_STALE_HOURS` (default 48,
+the same env var and default as ENS-GSP-PROV-001 FR-011/FR-012) **and**
+the pid embedded in its name is dead (`kill -0` fails) — the identical
+two-condition rule FR-012 applies to `run-*.ledger`, and for the identical
+reason: the filename carries the pid that wrote it and there is no owning
+PR. A filename yielding no `^[0-9]+$` pid is skipped and named once on
+stderr, mirroring FR-011's and FR-012's own skip rules, since
+`GSP_RUN_ID` is env-overridable (bin/gsp:91). There is no archive step:
+the file is already a capped copy of transient output, not a ledger of
+rows, so a qualifying attempt log is removed outright and nothing is
+appended to `retro/ledger.tsv`. `--locks`, `--states` and `--ledgers` are
+not changed in any way, nor are bare `gsp clean` and `gsp clean <pr>` —
+an attempt log is run-keyed, never PR-keyed.
+*Acceptance:* fixture `attempt-20260101-000000-999999-1.log` (a pid chosen
+not to exist on the test host), mtime 72 hours old: `gsp clean --attempts`
+asserts it is removed, with one `note()` line naming it, and that
+`retro/ledger.tsv` is untouched. Fixture with a real backgrounded `sleep`
+pid in the name, mtime 72 hours old: asserts kept. Fixture with a dead pid
+but mtime 1 hour old: asserts kept. `--dry-run` over the first fixture
+asserts the file still exists and the line says `would remove`.
+`attempt-bogus.log` asserts it is skipped and named once on stderr. A
+fixture running `gsp clean --attempts --ledgers` over one qualifying file
+of each class asserts both are removed and only the ledger's rows are
+archived.
+
+### 6.5 A failure `gsp` caused is not a failure of the provider's
+
+| ID | Requirement |
+|---|---|
+| **FR-011** | A new terminal class, `local`, checked last of all. |
+| **FR-012** | `local` stops the ladder and spares the provider's record. |
+
+**ENS-GSP-LADR-001-FR-011.** `classify_out` (bin/gsp:897) gains a new
+terminal classification, `local`, added to the return set its own header
+comment states (bin/gsp:888-889), and two further optional positional
+arguments after `<exit-status>`:
+
+    classify_out <text> <exit-status> [<elapsed-seconds>] [<banner-seen>]
+
+`<banner-seen>` is `1` when Goose's own `goose is ready` banner appeared
+in this attempt's output and `0` when it did not. Both MUST be computed by
+the caller from facts `classify_out` cannot see: the banner is printed at
+the **start** of a run, so it MUST be tested against the **full** capture
+(`grep -qa 'goose is ready' "$raw"`), never the `tail -c 8000` slice
+(bin/gsp:1233) that would miss it on any long output; and the elapsed
+value MUST be the same number the `$RUN_LEDGER` row records
+(bin/gsp:1262-1264), which means computing it before `classify_out` is
+called — today `_dur` is computed after it (bin/gsp:1259) — and reusing
+the one value, so classification and telemetry can never disagree about
+how long an attempt took.
+
+When either argument is absent or empty, the `local` test is skipped
+entirely and `classify_out` behaves exactly as it does today. That is how
+`provider_ready`'s existing two-argument call (bin/gsp:995) keeps its
+present behaviour with no change: a ~50-token probe is not a ladder and
+has nothing to stop.
+
+The test runs **after** the quota, context, auth and transient `case` arms
+(bin/gsp:940-975) and immediately **before** the `(( allow_ok )) && { echo
+ok; return; }` shortcut (bin/gsp:979). An attempt is `local` when all
+three hold:
+
+1. No arm above it has already classified the attempt — including the
+   124/137 `timeout` backstop (bin/gsp:905), which still decides first.
+2. Its elapsed time is at or below `GSP_LOCAL_MAX_SECONDS` (default 5).
+3. `<banner-seen>` is `0`: Goose never printed `goose is ready`.
+
+A match is `echo local; return`. Checking last is what makes the class
+safe: a provider refusal that arrives in under five seconds before the
+banner — a rejected credential, a spent quota, a refused connection — has
+already been classified by the arm that owns it, so an auth error before
+the banner is still `auth`, a quota refusal before the banner is still
+`quota`, and a network error before the banner is still `transient`. Only
+a failure that said nothing any provider says, in under five seconds,
+without Goose ever becoming ready, is `local`. A run that printed the
+banner is never `local` however fast it then failed: it reached a
+provider, which is the whole distinction.
+*Acceptance:* a stub that exits 1 instantly printing nothing, called with
+elapsed 0 and banner 0: asserts `local`. The same stub's text with an auth
+phrase ("Unauthorized"), elapsed 0, banner 0: asserts `auth`, not `local`.
+A quota phrase, elapsed 0, banner 0: asserts `quota`. A network phrase,
+elapsed 0, banner 0: asserts `transient`. Ordinary assistant text, elapsed
+0, banner **1**: asserts `ok` — the banner alone takes the attempt out of
+the class. The same unmatched text with elapsed 6 and banner 0: asserts
+`fail`, the present behaviour, and with `GSP_LOCAL_MAX_SECONDS=10`:
+asserts `local`. Status 124 with elapsed 0 and banner 0: asserts
+`timeout`. The two-argument form of every case above: asserts no call ever
+returns `local`.
+
+**ENS-GSP-LADR-001-FR-012.** `goose_run`'s per-rung `case "$cls" in ...
+esac` (bin/gsp:1274-1317) gains one new arm, `local)`, beside the other
+terminal arm it already has, `auth)` (bin/gsp:1304-1306). For a `local`
+classification:
+
+- The `fallback.log` and `$RUN_LEDGER` rows are written by the existing
+  lines (bin/gsp:1256-1264) with no change at all: they already print
+  `$cls`, so the row records `local`. One attempt, one row.
+- An incident MUST be written whose result is `local` and whose detail is
+  the attempt's **last 20 non-blank lines**, newline-collapsed, together
+  with the path of FR-009's retained attempt log. `incident`'s existing
+  400-character single-line truncation (bin/gsp:117) applies unchanged, so
+  the recorded detail is that pointer plus as much of the 20 lines as
+  fits; the untruncated 20 lines are in the FR-009 file, which is the
+  artifact that preserves them. Nothing about `incident` changes. This
+  replaces, for this class, the empty detail today's
+  `grep -a -m1 -A2 'Ran into this error'` produces (bin/gsp:1271-1272) for
+  an attempt that has no such block — which is every `local` failure.
+- Provider circuit state MUST NOT be touched: no `record_quota` /
+  `circuit record` (bin/gsp:657-660) and no `circuit_reset`
+  (bin/gsp:670-672). A failure `gsp` caused neither parks a rung nor
+  clears a rung's persisted consecutive-failure count. `providers.json`
+  MUST be byte-identical across a `local` failure.
+- The ladder MUST stop. No same-rung retry and no next rung:
+  `goose_run` returns non-zero (1) from the arm, exactly as `auth)` does.
+  The "every rung for '$recipe' failed" message (bin/gsp:1322) is
+  therefore never reached for a `local` failure, because no ladder was
+  walked. The arm's own `note()` names the local cause and the retained
+  attempt-log path, so the operator has somewhere to look — the same
+  courtesy `auth)` extends with "Re-authenticate that provider".
+
+A `local` row is not an observation of a provider, so per-rung ok-rate
+arithmetic over `fallback.log` MUST exclude `local` rows, exactly as it
+already excludes the `skip-cooldown` rows a parked rung writes
+(bin/gsp:1183-1185): neither is an attempt a provider answered. `gsp
+fallbacks` itself needs no change — its by-result and by-rung summaries
+count each class separately, so `local` appears as itself
+(bin/gsp:2771-2775).
+*Acceptance:* a fixture ladder of two rungs whose rung-0 stub exits 1
+before the ready banner: asserts `goose_run` returns non-zero, that
+`fallback.log` holds exactly **one** row for the call and its class is
+`local`, that **no** row exists for rung 1 and rung 1's stub was never
+invoked, that `providers.json` is byte-identical before and after, and
+that `incidents.log` holds one row whose result is `local` and whose
+detail names the `attempt-<run>-1.log` path. A second fixture whose
+rung-0 stub prints an auth error before the banner and exits 1: asserts
+one `auth` row, not `local`, and the same single-rung stop — the class
+boundary, asserted at the ladder and not only in `classify_out`. A third
+fixture whose rung-0 stub prints a transient phrase before the banner and
+exits 1: asserts rung 1 **is** tried and its `ok` row follows rung 0's
+`transient` row, proving `local` did not swallow the provider case the
+ladder exists for. A fourth fixture asserts a `local` failure writes no
+`skip-cooldown`, no retry row, and leaves `GSP_RETRIES` unspent.
+
 ## 7. Non-goals
 
 No change to which providers lead or follow any ladder (explicit non-goal
@@ -433,6 +758,35 @@ does not touch what happens once that return value is correct. No change
 to `gsp probe clear`, the `providers.json` circuit-breaker state it reads,
 or the fixed nine-rung list `probe)` iterates (bin/gsp:2471-2476) — FR-007/
 FR-008 change how those nine checks run, never which nine they are.
+
+Added by this amendment. No change to `incident` itself (bin/gsp:115-119):
+its tab-separated shape and its 400-character detail truncation stand, and
+FR-012 works within them by pointing at FR-009's retained file rather than
+widening the log line. **No change to `gsp incidents
+summary`/`digest`'s worst-offender arithmetic
+(ENS-GSP-HARD-001 FR-020), which excludes only `baseline` today** — so a
+`local` incident will still be listed under its rung's
+`<recipe> <provider>/<model>` subject there, attributing to a provider a
+failure FR-012 deliberately refuses to attribute to it anywhere else.
+That exclusion belongs to ENS-GSP-HARD-001 and is named here as an open
+hand-off to it (§0.3), not fixed here; this document changes neither that
+command nor the subject format, so nothing regresses, and the gap is
+visible rather than silently closed in someone else's document. No change
+to the `RETURN` trap that removes `$raw` (bin/gsp:1156) — FR-009 keeps a
+capped copy, it does not keep the original alive. No retention of an `ok`
+attempt's output: the problem is unexplained failure, and an `ok` capture
+is the one output a caller already has. No retroactive reclassification of
+historical `fallback.log`, `$RUN_LEDGER` or `incidents.log` rows: the
+`fail` rows §2 counts stay `fail`, and FR-012's class applies from
+rollout forward only. No change to `classify_out`'s existing phrase sets,
+their order, or the `timeout` backstop above them — FR-011 adds one test
+below all of them and nothing else. No change to the `goose is ready`
+startup filter (bin/gsp:1215-1230): FR-011 reads the banner that filter
+already looks for; it does not alter what is printed. No new provider
+circuit behaviour of any kind — FR-012's whole contribution to the
+circuit is to leave it alone. No change to `--locks`, `--states`,
+`--ledgers`, bare `gsp clean`, or `gsp clean <pr>` (ENS-GSP-PROV-001
+§4.3): FR-010 adds a fourth class beside them.
 
 ## 8. Success metric
 
@@ -491,6 +845,76 @@ this reproduces exactly 2 (`pr140-round3.failed.log`,
 `pr142-round2.failed.log`), confirming the source and window before relying
 on it for the post-rollout target comparison.
 
+**Secondary metric A (FR-009): non-`ok` attempts with no retrievable error
+text.** Of the `model` incidents recorded in a window, the share whose
+detail field is empty *and* for which no `attempt-*.log` file exists —
+i.e. the failures that still cannot be explained after the fact.
+**Baseline** (window 2026-10-05 00:00 to 2026-10-19 00:00 +02:00, the
+14-day window the 2026-10-18 retrospective itself used): verified live
+2026-10-19 against `$GSP_CACHE/incidents.log` — **67 of 152** (44.1%), and
+**19 of 19** of the `fail`-result rows, with no `attempt-*.log` files in
+existence at all. **Target:** 0% — FR-009 writes a file for every non-`ok`
+attempt, so an unexplained failure becomes a missing file rather than a
+missing sentence. Re-measure (local, free, reads only `$GSP_CACHE`):
+
+    awk -F'\t' -v s=2026-10-05 -v e=2026-10-19 '
+      $3=="model" && $1>=s && $1<e { t++
+        if ($6 ~ /^[[:space:]]*$/) n++ }
+      END { printf "%d/%d model incidents with an empty detail\n", n, t }
+    ' ~/.cache/gsp/incidents.log
+    ls ~/.cache/gsp/attempt-*.log 2>/dev/null | wc -l
+
+Run on this host 2026-10-19 this prints `67/152 model incidents with an
+empty detail` and `0`, reproducing the baseline exactly.
+
+**Secondary metric B (FR-011/FR-012): ladder walks spent on a local
+failure.** The number of ladder walks in a window in which every attempt
+for a recipe failed, and every one of them in a second or less — a ladder
+spent on a failure no provider caused, and the source of the per-rung
+ok-rate pollution §2 measures. Grouping is by `$CACHE/run-<id>.ledger`
+file and recipe, because the per-run ledger is the only artifact that
+records which attempts belonged to one `gsp` invocation (`fallback.log`
+has no run id, and a walk can straddle a second boundary, so grouping its
+rows by timestamp splits one walk into two).
+**Baseline** (same 14-day window): verified live 2026-10-19 against
+`$GSP_CACHE/run-*.ledger` — **6** walks over **16** rows (of the 19 `fail`
+rows `fallback.log` holds for the window), moving four rungs' ok-rates by
+1.6 to 4.1 points (§2). **Target:** 0 walks, and at most one `local` row
+per such failure — FR-012 stops the ladder at its first rung, so those 16
+rows become 6 and none of the 6 is attributed to a provider. Re-measure:
+
+    python3 -c "
+    import glob, os, collections
+    start, end = '2026-10-05', '2026-10-19'
+    cache = os.path.expanduser('~/.cache/gsp')
+    walks = rows = 0
+    for f in sorted(glob.glob(os.path.join(cache, 'run-*.ledger'))):
+        g = collections.defaultdict(list)
+        for line in open(f, errors='replace'):
+            c = line.rstrip('\n').split('\t')
+            if len(c) < 6 or not (start <= c[0] < end):
+                continue
+            g[c[1]].append((c[3], c[5]))
+        for recipe, attempts in g.items():
+            if all(cls == 'fail' and d.isdigit() and int(d) <= 1
+                   for cls, d in attempts):
+                walks += 1; rows += len(attempts)
+    print(f'{walks} instant-failure ladder walk(s), {rows} row(s)')
+    "
+
+Run on this host 2026-10-19 this prints `6 instant-failure ladder walk(s),
+16 row(s)`, reproducing the baseline exactly. It reads the live per-run
+ledgers, so it must be run before `gsp clean --ledgers`
+(ENS-GSP-PROV-001 FR-012) retires the window's files; after a sweep the
+same rows are in `$GSP_CACHE/retro/ledger.tsv` under that requirement's
+own archive layout, which prefixes two columns.
+
+Both baselines are stated against the retrospective's own 14-day window
+rather than the primary metric's 7-day one, because that is the window the
+2026-10-18 retrospective measured and the only one in which the counts
+above are reproducible. The primary metric's window and target are
+unchanged.
+
 ## 9. Acceptance
 
 This specification is satisfied when:
@@ -515,4 +939,19 @@ This specification is satisfied when:
    at or just after `GSP_PROBE_CAP`, not after the hung rung's own sleep
    duration, with the fixture setting the cap below the per-probe timeout —
    proving the overall cap, not just the per-rung one, binds.
-9. This specification PR is not self-merged (ENS-WORKFLOW-001 §5).
+9. For every fixture in FR-009's acceptance, exactly one
+   `attempt-<run>-<k>.log` exists per non-`ok` attempt and none for an
+   `ok` attempt; each is at most `GSP_ATTEMPT_LOG_BYTES` and mode 600;
+   and `$raw` is still gone once `goose_run` has returned.
+10. A `local` classification produces exactly one `fallback.log` row for
+   the whole call, `providers.json` byte-identical before and after, and
+   a non-zero `goose_run` return — asserted against FR-012's two-rung
+   fixture, with rung 1's stub never invoked.
+11. An auth, quota or transient phrase in an attempt that failed before
+   the ready banner still classifies as `auth`, `quota` or `transient`
+   respectively, never `local` (FR-011, FR-012 acceptance).
+12. `gsp clean --attempts` removes only a stale attempt log with a dead
+   pid, leaves `retro/ledger.tsv` untouched, and leaves `--locks`,
+   `--states` and `--ledgers` behaving exactly as ENS-GSP-PROV-001 §4.3
+   specifies (its own `tests/provenance` cases still pass unchanged).
+13. This specification PR is not self-merged (ENS-WORKFLOW-001 §5).

@@ -1,4 +1,4 @@
-version: 1.0.0
+version: 1.1.0
 title: Ready-to-Report Check
 description: Check the ENS-WORKFLOW-001 section 3.3 conditions before a unit is reported ready. Local tier (granite-agent, free, tool-free).
 settings:
@@ -6,6 +6,116 @@ settings:
   goose_model: granite-agent
   temperature: 0.0
 extensions: []
+# ENS-GSP-VERD-001 FR-001/FR-008: a literal copy of
+# recipes/schemas/review-response.schema.json - every recipe's copy
+# must match it structurally (tests/verdicts checks this).
+response:
+  json_schema:
+    type: object
+    required:
+    - schema_version
+    - verdict
+    - blocking_count
+    - findings
+    - decisions
+    - coverage
+    properties:
+      schema_version:
+        type: string
+        const: '1.0'
+      verdict:
+        type: string
+        enum:
+        - READY
+        - NOT READY
+        - READY - DECIDE
+        - NOT READY - DECIDE
+        - NEEDS_FRONTIER
+      blocking_count:
+        type: integer
+        minimum: 0
+      findings:
+        type: array
+        items:
+          $ref: '#/$defs/finding'
+      decisions:
+        type: array
+        items:
+          $ref: '#/$defs/decision'
+      coverage:
+        type: array
+        items:
+          $ref: '#/$defs/coverage'
+    $defs:
+      finding:
+        type: object
+        required:
+        - id
+        - severity
+        - clause
+        - file
+        - line
+        - summary
+        - fix
+        properties:
+          id:
+            type: string
+          severity:
+            type: string
+            enum:
+            - BLOCKER
+            - MAJOR
+            - MINOR
+            - QUESTION
+            - RECORD
+          clause:
+            type: string
+          file:
+            type: string
+          line:
+            type: integer
+            minimum: 1
+          summary:
+            type: string
+          fix:
+            type: string
+      decision:
+        type: object
+        required:
+        - id
+        - question
+        - options
+        - default_taken
+        - where
+        properties:
+          id:
+            type: string
+          question:
+            type: string
+          options:
+            type: array
+            items:
+              type: string
+          default_taken:
+            type: string
+          where:
+            type: string
+      coverage:
+        type: object
+        required:
+        - id
+        - claim
+        properties:
+          id:
+            type: string
+          claim:
+            type: string
+          verdict:
+            type: string
+          evidence:
+            type: string
+          verified:
+            type: boolean
 parameters:
   - key: pr
     input_type: string
@@ -77,10 +187,22 @@ prompt: |
   {{ body | indent(2) }}
   ---END BODY---
 
-  Output a markdown table: Condition | Verdict | Evidence
-  One row per condition R1, R2, R3.
+  Populate the structured response - the schema enforces the shape, this
+  tells you what belongs in each field. Output nothing besides it.
 
-  Then one line, `Report ready: YES` only if all three are PASS, otherwise
-  `Report ready: NO` followed by bullets naming what is missing.
+  `schema_version`: always `"1.0"`. `findings[]` and `decisions[]` are
+  always empty arrays - this recipe checks three fixed conditions, never
+  findings or owner decisions.
 
-  Then one line, verbatim: `Merging is the user's call (section 5).`
+  `coverage[]`: exactly three items, one per condition, in order -
+  `{id: "R1", claim, verdict, evidence}`, then R2, then R3. `claim` is
+  the condition's own name ("R1: last round raised no issues", "R2:
+  gates green with an honest test delta", "R3: outstanding verification
+  named"). `verdict` is PASS, FAIL or UNCLEAR - exactly the vocabulary
+  the rules above already use. `evidence` quotes the offending line, or
+  states that the required statement is absent.
+
+  `verdict` (top level): `READY` when all three conditions are PASS,
+  `NOT READY` otherwise. `blocking_count`: the number of FAIL conditions
+  (an UNCLEAR condition still makes it NOT READY, but is not itself a
+  block).

@@ -687,18 +687,29 @@ git -C "$C/main" worktree add -q "$C/wt" -b spec/thing \
   --track origin/spec/thing 2>/dev/null \
   || git -C "$C/main" worktree add -q "$C/wt" spec/thing
 
-# The fixture review: a model that says READY, with findings under it.
-cat > "$C/review-ready.txt" <<'EOF'
-## Verdict
-`READY`
-
-### F1 - MINOR - a cosmetic nit
-Nothing material in the diff.
-EOF
-# The body the publication must preserve byte for byte: everything
-# beneath the heading and the verdict line, which is the one line FR-010
-# is allowed to rewrite.
-tail -n +3 "$C/review-ready.txt" > "$C/review-body.txt"
+# The fixture review: ENS-GSP-VERD-001 FR-009 - pr-review now carries
+# response.json_schema, so a real `goose` answers with this JSON, not
+# handwritten markdown; bin/gsp renders the .md FROM it (FR-013). A
+# compact single line, same as a real goose's text-mode answer (the
+# recorded fixture, tests/verdicts-fixture-real-goose-text-mode.raw,
+# is one line too) - built in Python so this source line stays short.
+python3 -c '
+import json
+obj = {"schema_version": "1.0", "verdict": "READY", "blocking_count": 0,
+       "findings": [{"id": "F1", "severity": "MINOR",
+                     "clause": "correctness", "file": "a.ts", "line": 1,
+                     "summary": "a cosmetic nit",
+                     "fix": "Nothing material in the diff."}],
+       "decisions": [], "coverage": []}
+print(json.dumps(obj))
+' > "$C/review-ready.txt"
+# The body FR-010 is allowed to rewrite is only the verdict line; render
+# the same JSON once here as the independent reference for "everything
+# else preserved verbatim," rather than hand-maintaining a markdown twin
+# of the renderer's own output format.
+python3 "$repo/libexec/gsp-verdict" render "$C/review-ready.txt" \
+  --recipe pr-review > "$C/review-rendered.md"
+tail -n +3 "$C/review-rendered.md" > "$C/review-body.txt"
 
 review_cal() {   # review_cal <cache> <pr> <db> [extra env assignments...]
   local cache=$1 pr=$2 db=$3; shift 3
@@ -764,8 +775,8 @@ review_cal "$C/c-uncapped" 2 "$C/round.db" > "$C/uncapped.out" \
 awk -F'\t' '$3=="review" && $5=="capped"' \
   "$C/c-uncapped/incidents.log" 2>/dev/null | grep -q . \
   && fail "FR-009 a round below its cap was recorded capped"; ok
-cmp -s "$C/c-uncapped/pr2-round1.md" "$C/review-ready.txt" \
-  || { diff "$C/review-ready.txt" "$C/c-uncapped/pr2-round1.md" >&2
+cmp -s "$C/c-uncapped/pr2-round1.md" "$C/review-rendered.md" \
+  || { diff "$C/review-rendered.md" "$C/c-uncapped/pr2-round1.md" >&2
        fail "FR-010 an uncapped round's verdict was rewritten"; }; ok
 grep -qE '^[[:space:]]*`?READY' "$C/c-uncapped/pr2-round1.md" \
   || fail "FR-010 an uncapped READY stopped reading as READY"; ok

@@ -20,4 +20,5 @@ libexec/gsp-retro-ledger
 libexec/gsp-review-io
 libexec/gsp-spec-index
 libexec/gsp-usage
+libexec/gsp-verdict
 libexec/models.json
