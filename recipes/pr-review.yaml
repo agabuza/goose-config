@@ -1,4 +1,4 @@
-version: 2.3.0
+version: 2.4.0
 title: PR Reviewer
 description: Review a GitHub PR against its governing specification and the repo house rules. Read-only, concise, round-budgeted. ENS-WORKFLOW-001 §2 step 6 (implementation round). Peer tier by default (Codex and DashScope rotate).
 extensions:
@@ -66,6 +66,19 @@ parameters:
     requirement: optional
     default: "none named in the PR body"
     description: One line per decision id the PR body names, with its recorded state; gsp fills it from the spec index
+  - key: gates
+    input_type: string
+    requirement: optional
+    default: >-
+      no gate result was supplied for this PR. Establish the gate
+      yourself before any finding depends on one.
+    description: >-
+      ENS-GSP-GATES-001 FR-016. What gsp already ran against this PR:
+      the repository's effective gate list, and - when a
+      `review-pr<pr>` gate log exists - the commit it judged, its
+      `result:`, every gate that failed or timed out, and the vitest
+      delta. Never a count presented as a verdict. gsp fills it; the
+      default above is what you get when no gate has run.
 instructions: |
   You are the REVIEWER on a pull request. You read and you report; you never
   write, commit, push, comment (`gh pr review` / `gh pr comment`), merge or
@@ -123,9 +136,13 @@ instructions: |
      was settled; never evidence.
   4. The required reading below (gsp packs it). A clause outside it that a
      finding depends on comes from `gsp reading pack`, never a whole file.
-  5. Run the focused tests for the touched files (to a file), `pnpm check` if
-     types changed. Do not re-run the full suite the body already reports
-     unless a finding depends on it.
+  5. The GATE RESULT block below (`gates`): the repository's own gate list and
+     what gsp already ran against this PR - the commit it judged, how it
+     ended, and which gates failed or timed out. Read it before you run
+     anything. Run a gate command yourself ONLY when a finding depends on a
+     result that block does not carry, and send its output to a file. Do not
+     re-derive a result the block already states, and do not re-run the full
+     suite the body already reports.
   6. Only then write.
 
   WHAT TO CHECK, in this order, and stop when the budget below is spent:
@@ -251,3 +268,6 @@ prompt: |
 
   UNSETTLED FROM EARLIER ROUNDS (stable ids; "none" on round 1):
   {{ prior_findings | indent(2) }}
+
+  GATE RESULT (ENS-GSP-GATES-001 FR-016; what gsp already ran, not a count):
+  {{ gates | indent(2) }}

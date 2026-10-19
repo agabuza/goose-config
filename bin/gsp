@@ -2192,13 +2192,232 @@ resolve_spec() {  # resolve_spec <path|ENS-id> -> readable path: as given / $ORI
      and every registered worktree; it is not on origin/$base either)"
 }
 
-failing_set() {   # failing_set <vitest-log>  -> sorted list of failing test names
-  grep -E '^[[:space:]]*[×✕✗]' "$1" 2>/dev/null | sed 's/[[:space:]]*[0-9]*ms$//' \
-    | sed 's/^[[:space:]]*//' | sort -u
+# ============================================================================
+# The gate list
+#
+# ENS-GSP-GATES-001 FR-001/FR-002/FR-003. The list used to be a literal
+# `for g in install validate:catalog check test build` over pnpm, so the
+# one gate this repository has - `bash tests/run` (constitution H-01) -
+# could never run here, and the action log's 246 gate rows name no
+# goose-config label at all. The list is now a value: GSP_GATES wins over
+# a per-repo table, which wins over the storefront's five pnpm scripts.
+# The table lives HERE, keyed on $REPO, and is deliberately not read from
+# the target repository's own constitution (OD-GSP-GATES-001-001).
+GATES_DEFAULT='pnpm install;pnpm validate:catalog;pnpm check;pnpm test'
+GATES_DEFAULT="$GATES_DEFAULT;pnpm build"
+
+# FR-015/FR-016. One string, read by the review round when no gate log
+# exists and declared as the recipe's own `gates` default, so the two can
+# never drift apart.
+GATES_NONE="no gate result was supplied for this PR. Establish the gate"
+GATES_NONE="$GATES_NONE yourself before any finding depends on one."
+
+gate_list_for() {   # gate_list_for <repo> -> the raw ;-separated list
+  # Set-ness, not non-emptiness: GSP_GATES='' is an operator naming a
+  # list, and FR-001 requires a list of zero entries to die naming the
+  # variable rather than quietly fall back to five pnpm scripts the
+  # repository may not even have.
+  if [[ -n ${GSP_GATES+x} ]]; then printf '%s' "$GSP_GATES"; return 0; fi
+  case "$1" in
+    agabuza/goose-config) printf '%s' 'bash tests/run' ;;
+    *)                    printf '%s' "$GATES_DEFAULT" ;;
+  esac
 }
 
-run_gates() {     # run_gates <src-dir> <label>  -> $CACHE/gates-<label>.txt
-  local src="$1" label="$2" work log
+# FR-001. The separator is `;`, surrounding whitespace is stripped, an
+# empty entry is skipped, and the label IS the command text - so the log
+# header and the failure line can no longer disagree the way they did on
+# main (`--- pnpm install ---` against `GATE FAILED: install`).
+gate_parse() {   # gate_parse <list> -> one trimmed entry per line
+  local e; local -a parts=()
+  IFS=';' read -ra parts -d '' <<<"$1" || true
+  for e in ${parts[@]+"${parts[@]}"}; do
+    e="${e#"${e%%[![:space:]]*}"}"
+    e="${e%"${e##*[![:space:]]}"}"
+    [[ -n $e ]] && printf '%s\n' "$e"
+  done
+  return 0
+}
+
+# FR-004. The gate environment is scoped to the REPOSITORY, not to where
+# the list came from (OD-GSP-GATES-001-003). `bash tests/run` here is
+# gsp's own suite, and its first act is to unset every GSP_* precisely
+# because an inherited GSP_CACHE made the same commit pass or fail
+# depending on who ran it; stripping them before the gate starts makes
+# that hold however the suite is invoked.
+gate_env_mode() {   # gate_env_mode <repo> -> clean|inherit
+  case "${GSP_GATES_ENV:-}" in
+    clean|inherit) printf '%s' "$GSP_GATES_ENV"; return 0 ;;
+    "") : ;;
+    *) die "GSP_GATES_ENV must be 'clean' or 'inherit'
+     (got '$GSP_GATES_ENV')" ;;
+  esac
+  case "$1" in
+    agabuza/goose-config) printf clean ;;
+    *)                    printf inherit ;;
+  esac
+}
+
+# FR-009. `timeout --kill-after=30s <budget>` is the pattern goose_run
+# already uses over a model call. 0 is accepted and means no bound, for
+# the one case - a gate legitimately longer than any budget - where the
+# operator has decided to wait.
+gate_budget() {   # gate_budget -> the per-gate budget in seconds
+  local b=${GSP_GATE_TIMEOUT:-900}
+  [[ $b =~ ^[0-9]+$ ]] \
+    || die "GSP_GATE_TIMEOUT must be a non-negative integer (got '$b')"
+  printf '%s' "$b"
+}
+
+# ============================================================================
+# The gate work directory
+#
+# FR-005 to FR-008 and FR-014. main's bare `mktemp -d` put the working
+# copy on /tmp, which is tmpfs on this host (1 048 576 inodes), under no
+# trap and no wall clock: one surviving log shows pnpm reaching
+# ERR_PNPM_ENOSPC while symlinking into /tmp/tmp.yHwyGNPNvA/node_modules.
+# A directory nothing can name is also a directory nothing can sweep, so
+# the root is stated, the template is `g.XXXXXX`, each directory carries
+# its owner's pid, and a trap removes both.
+GATES_WORKDIRS=""
+
+gates_root() {   # gates_root -> the work-dir root for this host
+  printf '%s' "${GSP_GATES_TMP:-$CACHE/gates-tmp}"
+}
+
+# FR-007. A Windows-mount work directory is the failure the copy exists
+# to avoid, and discovering it through a half-finished install costs
+# minutes and then reports as a gate failure.
+gates_check_root() {   # gates_check_root <root>
+  [[ $1 == /mnt/* ]] && die "refusing a gate work directory under /mnt.
+     GSP_GATES_TMP resolves to '$1'. A working copy there is the
+     Windows-mount failure the copy exists to avoid; point GSP_GATES_TMP
+     at a path on disk (default \$GSP_CACHE/gates-tmp)."
+  return 0
+}
+
+# FR-014. A SIGKILL, a power loss or a host sleep outlives FR-006's trap,
+# so the next run sweeps what the last one could not - which is what
+# makes §6's "0 work dirs older than 1 h" reachable at all. Never fatal,
+# and never touches a live pid's directory at any age: two runs overlap.
+gates_prune() {   # gates_prune <root> <older-than-minutes>
+  local d p
+  [[ -d $1 ]] || return 0
+  while IFS= read -r d; do
+    [[ -n $d ]] || continue
+    p=""; [[ -r $d.pid ]] && p=$(cat "$d.pid" 2>/dev/null) || true
+    if [[ $p =~ ^[0-9]+$ ]] && kill -0 "$p" 2>/dev/null; then continue; fi
+    rm -rf "$d" "$d.pid" 2>/dev/null || true
+  done < <(find "$1" -maxdepth 1 -name 'g.*' ! -name '*.pid' \
+             -mmin "+$2" 2>/dev/null || true)
+  return 0
+}
+
+# FR-006's trap body. It also stops a gate still running under the
+# directory: bash defers a trap until the running foreground command
+# finishes, so run_gates waits on a BACKGROUND job and this is reached
+# while the gate is still alive.
+gates_rm() {   # gates_rm <work-dir>
+  local p=""
+  [[ -r $1/.gpid ]] && p=$(cat "$1/.gpid" 2>/dev/null) || true
+  if [[ $p =~ ^[0-9]+$ ]]; then
+    if command -v pkill >/dev/null 2>&1; then
+      pkill -TERM -P "$p" 2>/dev/null || true
+    fi
+    kill -TERM "$p" 2>/dev/null || true
+  fi
+  rm -rf "$1" "$1.pid" 2>/dev/null || true
+  return 0
+}
+
+# Bash keeps ONE RETURN trap, so a nested run_gates replaces its
+# caller's. INT and TERM therefore sweep every directory this process
+# owns, not just the innermost one.
+gates_rm_all() {
+  local d
+  while IFS= read -r d; do
+    [[ -n $d ]] || continue
+    gates_rm "$d"
+  done <<<"$GATES_WORKDIRS"
+  return 0
+}
+
+# FR-008. The pid file is what `gsp clean --gates-tmp` (FR-013) and the
+# entry prune (FR-014) read to tell a live run's directory from a leak.
+gates_workdir() {   # gates_workdir -> a fresh work dir, pid file written
+  local root w
+  root=$(gates_root)
+  gates_check_root "$root"
+  mkdir -p "$root" || die "cannot create the gate work root '$root'"
+  gates_prune "$root" "${GSP_GATES_PRUNE_MINUTES:-60}"
+  w=$(mktemp -d "$root/g.XXXXXX") \
+    || die "cannot create a gate work directory under '$root'"
+  printf '%s\n' "$$" > "$w.pid"
+  printf '%s' "$w"
+}
+
+# gates_workdir is read through a command substitution, so it cannot
+# register anything itself: the assignment would die with the subshell.
+# The caller registers, immediately, before it installs its trap.
+gates_register() {   # gates_register <work-dir>
+  GATES_WORKDIRS="$GATES_WORKDIRS$1"$'\n'
+  return 0
+}
+
+failing_set() {   # failing_set <vitest-log>  -> sorted list of failing test names
+  { grep -E '^[[:space:]]*[×✕✗]' "$1" 2>/dev/null \
+      | sed 's/[[:space:]]*[0-9]*ms$//' | sed 's/^[[:space:]]*//' || true
+    # FR-011. A gate killed by its wall clock is a failure too, and
+    # leaves no vitest marker line behind to be read as one. A log with
+    # no timeout line yields byte-identical output to main's.
+    grep -o 'GATE TIMEOUT: .*' "$1" 2>/dev/null || true
+  } | sort -u
+}
+
+# The gate loop itself, as a function so run_gates can run it as a
+# BACKGROUND job: bash defers a trap until the foreground command
+# returns, and `wait` is the one builtin it interrupts - without which a
+# TERM mid-gate would not reach FR-006's trap until the last gate ended.
+gates_body() {   # gates_body <work> <src> <label>
+  local work=$1 src=$2 label=$3 e rc
+  local -a genv=()
+  printf '%s\n' "$BASHPID" > "$work/.gpid" 2>/dev/null || true
+  echo "### gsp gates: $label"
+  echo "### source: $src"
+  echo "### date: $(date -Is)"
+  # FR-002/FR-021. A run killed inside its first gate still records what
+  # it was going to run and which tree it judged; FR-012's arithmetic
+  # appends the one `### result:` line afterwards.
+  echo "### gates: $GATE_LIST"
+  echo "### repo: $REPO"
+  echo "### commit: $GATE_COMMIT"
+  if [[ $GATE_ENV == clean ]]; then
+    while IFS= read -r e; do
+      [[ -n $e ]] && genv+=(-u "$e")
+    done < <(compgen -e | grep '^GSP_' || true)
+  fi
+  cd "$work"
+  while IFS= read -r e; do
+    [[ -n $e ]] || continue
+    echo "--- $e ---"
+    rc=0
+    env ${genv[@]+"${genv[@]}"} \
+      timeout --kill-after=30s "$GATE_BUDGET" bash -c "$e" 2>&1 || rc=$?
+    # FR-010. 124 and 137 are timeout's SIGTERM and SIGKILL codes,
+    # classified exactly as ENS-GSP-HARD-001 FR-006 classifies them for a
+    # model call. A timed-out gate writes ONE line, never both; the list
+    # continues to the next entry either way, as it always has.
+    if (( rc == 124 || rc == 137 )); then
+      echo "GATE TIMEOUT: $e"
+    elif (( rc != 0 )); then
+      echo "GATE FAILED: $e"
+    fi
+  done <<<"$GATE_ENTRIES"
+  return 0
+}
+
+run_gates() {     # run_gates <src-dir> <label> [commit-sha]
+  local src="$1" label="$2" work log q
   [[ -d $src ]] || die "not a directory: $src"
   log="$CACHE/gates-$label.log"
   # GSP_GATES_LOG re-classifies an EXISTING gate log instead of running
@@ -2211,26 +2430,48 @@ run_gates() {     # run_gates <src-dir> <label>  -> $CACHE/gates-<label>.txt
     [[ $GSP_GATES_LOG -ef $log ]] || cp "$GSP_GATES_LOG" "$log"
     note "re-reading the gate log at $log (GSP_GATES_LOG)"
   else
-    work=$(mktemp -d)
+    GATE_LIST=$(gate_list_for "$REPO")
+    GATE_ENTRIES=$(gate_parse "$GATE_LIST")
+    # FR-001. Never run zero gates and report a pass.
+    [[ -n $GATE_ENTRIES ]] || die "GSP_GATES resolved to no gate at all.
+     The list was '$GATE_LIST', which holds no non-empty entry, so this
+     run would have reported a pass without running anything."
+    GATE_BUDGET=$(gate_budget)
+    GATE_ENV=$(gate_env_mode "$REPO")
+    # FR-021. The sha the caller resolved wins ($BASELINE_REF's, for the
+    # `baseline` arm, whose extraction is not a work tree at all).
+    GATE_COMMIT=${3:-}
+    if [[ -z $GATE_COMMIT ]]; then
+      GATE_COMMIT=$(git -C "$src" rev-parse HEAD 2>/dev/null) || GATE_COMMIT=""
+      [[ -n $GATE_COMMIT ]] || GATE_COMMIT=unknown
+    fi
+    work=$(gates_workdir)
+    gates_register "$work"
+    # FR-006. Installed BEFORE the copy begins, so the removal depends on
+    # neither the copy completing nor the gates passing.
+    printf -v q '%q' "$work"
+    trap "gates_rm $q" RETURN
+    trap 'gates_rm_all; exit 143' TERM
+    trap 'gates_rm_all; exit 130' INT
     # pnpm install fails on the Windows mount - specs/README.md §4.
     note "copying $src to $work before running the gates"
+    note "gates ($GATE_ENV env, ${GATE_BUDGET}s each): $GATE_LIST"
     tar -cf - -C "$src" --exclude=./node_modules --exclude=./.git \
       --exclude=./dist . | (cd "$work" && tar -xf -)
-    {
-      echo "### gsp gates: $label"
-      echo "### source: $src"
-      echo "### date: $(date -Is)"
-      cd "$work"
-      for g in install validate:catalog check test build; do
-        echo "--- pnpm $g ---"
-        pnpm "$g" 2>&1 || echo "GATE FAILED: $g"
-      done
-    } | tee "$log"
-    rm -rf "$work"
+    { gates_body "$work" "$src" "$label"; } | tee "$log" &
+    wait $! || true
+    gates_rm "$work"
   fi
   failing_set "$log" > "$CACHE/gates-$label.txt"
   local nfail; nfail=$(wc -l < "$CACHE/gates-$label.txt")
   note "failing set -> $CACHE/gates-$label.txt ($nfail tests)"
+
+  # FR-012. Which gates failed is an artifact now, not only a grep, and
+  # it is read with the SAME expression the incident rows below use - so
+  # the log and $CACHE/gatefail-<label>.txt cannot disagree (FR-021).
+  local gatefail="$CACHE/gatefail-$label.txt"
+  grep -o 'GATE FAILED: .*' "$log" 2>/dev/null \
+    | sed 's/^GATE FAILED: //' | sort -u > "$gatefail" || true
 
   # FR-018. The baseline diff comes FIRST. It used to run seven lines
   # below the incident it should decide, so 40 of 47 recorded gate
@@ -2258,12 +2499,36 @@ run_gates() {     # run_gates <src-dir> <label>  -> $CACHE/gates-<label>.txt
     gate_detail="no baseline cached at $CACHE/baseline.txt"
   fi
 
+  # FR-012 / OD-GSP-GATES-001-004. A gate that fails while the vitest
+  # failing set stays empty used to read `baseline`: `bash tests/run`
+  # fails without writing a vitest marker line, so the one gate this
+  # unit exists to enable would have reported `baseline` on a red suite.
+  # The DETAIL string is left exactly as the vitest arithmetic wrote it -
+  # FR-012 requires it unchanged - so only the verdict moves, and the
+  # reason is said out loud on stderr instead.
+  if [[ $label != baseline && -r $CACHE/gatefail-baseline.txt ]]; then
+    local newg=""
+    newg=$(comm -13 "$CACHE/gatefail-baseline.txt" "$gatefail" 2>/dev/null) \
+      || newg=""
+    if [[ -n $newg && $gate_result != fail ]]; then
+      gate_result=fail
+      note "gate failure absent from the gate-failure baseline -> fail:"
+      note "  $(head -1 <<<"$newg")"
+    fi
+  fi
+
+  # FR-021. Exactly one `### result:` line: a replay re-classifies the
+  # log it was handed rather than appending a second verdict to it.
+  sed -i '/^### result: /d' "$log" 2>/dev/null || true
+  printf '### result: %s\n' "$gate_result" >> "$log"
+
   # Which gates actually failed goes in the action log, so a gate that keeps
   # breaking shows up as a group in `gsp incidents` rather than as a line in a
   # terminal nobody kept.
-  grep -o 'GATE FAILED: .*' "$log" | sort -u | while read -r g; do
-    incident gate "${g#GATE FAILED: } ($label)" "$gate_result" "$gate_detail"
-  done
+  while read -r g; do
+    [[ -n $g ]] || continue
+    incident gate "$g ($label)" "$gate_result" "$gate_detail"
+  done < "$gatefail"
 
   # Set comparison is deterministic and is the source of truth. The local model
   # is only asked to explain the entries it produces - free, and never counts.
@@ -2279,6 +2544,91 @@ run_gates() {     # run_gates <src-dir> <label>  -> $CACHE/gates-<label>.txt
       note "no new failures against baseline"
     fi
   fi
+}
+
+# FR-008. `gsp baseline` leaked by exactly the same mechanism run_gates
+# did - a bare `mktemp -d`, removed only when everything returned - so it
+# is a function now, sharing the root, the template, the pid file and the
+# trap. The RETURN trap is re-armed after run_gates returns because bash
+# keeps one RETURN trap and the nested call replaced it.
+run_baseline() {
+  local work q bsha
+  work=$(gates_workdir)
+  gates_register "$work"
+  printf -v q '%q' "$work"
+  trap "gates_rm $q" RETURN
+  trap 'gates_rm_all; exit 143' TERM
+  trap 'gates_rm_all; exit 130' INT
+  note "materialising $BASELINE_REF into $work"
+  bsha=$(git -C "$MAIN" rev-parse "$BASELINE_REF" 2>/dev/null) || bsha=""
+  [[ -n $bsha ]] || bsha=unknown
+  git -C "$MAIN" archive "$BASELINE_REF" | (cd "$work" && tar -xf -)
+  run_gates "$work" baseline "$bsha"
+  trap "gates_rm $q" RETURN
+  cp "$CACHE/gates-baseline.txt" "$CACHE/baseline.txt"
+  note "baseline cached: $CACHE/baseline.txt"
+}
+
+# FR-016. What gsp already ran against this PR, in the one block the
+# review recipe reads. The label is exactly `review-pr<pr>` and no other
+# label is read: a label the operator chose for some other tree is not
+# evidence about this PR. Resolving the list is free; RUNNING it is not,
+# and a review round still never runs the gates (§0.5 item 2).
+gates_block() {   # gates_block <pr> -> the `gates` parameter text
+  local pr=$1 glog sha res head_sha lbl
+  # One `local` expands every word before it assigns any of them, so
+  # $glog cannot be written in the same statement as $pr.
+  lbl="review-pr$pr"
+  glog="$CACHE/gates-$lbl.log"
+  printf 'repo: %s\n' "$REPO"
+  printf 'gate list for this repo (what `gsp gates` runs here):\n'
+  gate_parse "$(gate_list_for "$REPO")" | sed 's/^/  /'
+  if [[ ! -r $glog ]]; then
+    printf '%s\n' "$GATES_NONE"
+    printf 'gate log looked for: %s (absent)\n' "$glog"
+    return 0
+  fi
+  printf 'gate log: %s\n' "$glog"
+  sha=$(sed -n 's/^### commit: //p' "$glog" 2>/dev/null | head -1) || sha=""
+  [[ -n $sha ]] || sha=unknown
+  res=$(sed -n 's/^### result: //p' "$glog" 2>/dev/null | head -1) || res=""
+  # FR-016 part 2: a `result:` the log does not carry reads `unknown`,
+  # never a verdict inferred from the vitest count.
+  [[ -n $res ]] || res=unknown
+  printf 'commit: %s\n' "$sha"
+  printf 'result: %s\n' "$res"
+  printf 'gates that failed:\n'
+  { grep -o 'GATE FAILED: .*' "$glog" 2>/dev/null || true
+    grep -o 'GATE TIMEOUT: .*' "$glog" 2>/dev/null || true; } \
+    | sort -u | sed 's/^/  /' | grep . || printf '  none\n'
+  printf 'vitest delta:\n'
+  if [[ -r $CACHE/baseline.txt && -r "$CACHE/gates-$lbl.txt" ]]; then
+    printf '  baseline: %s failing   %s: %s failing\n' \
+      "$(wc -l < "$CACHE/baseline.txt")" "$lbl" \
+      "$(wc -l < "$CACHE/gates-$lbl.txt")"
+    printf '  --- new failures (regressions) ---\n'
+    comm -13 "$CACHE/baseline.txt" "$CACHE/gates-$lbl.txt" 2>/dev/null \
+      | sed 's/^/  /' || true
+    printf '  --- newly passing ---\n'
+    comm -23 "$CACHE/baseline.txt" "$CACHE/gates-$lbl.txt" 2>/dev/null \
+      | sed 's/^/  /' || true
+  else
+    printf '  no baseline cached at %s - no vitest delta can be read,\n' \
+      "$CACHE/baseline.txt"
+    printf '  and a bare count is not one.\n'
+  fi
+  # FR-016 part 3. An unknown on either side reads STALE, never a match:
+  # a GitHub that did not answer must not manufacture agreement.
+  head_sha=$(current_head "$pr" 2>/dev/null) || head_sha=""
+  [[ -n $head_sha ]] || head_sha=unknown
+  if [[ $sha != unknown && $head_sha != unknown && $sha == "$head_sha" ]]; then
+    printf 'the gate ran against the head under review (%s)\n' "$sha"
+  else
+    printf 'STALE: the gate ran against %s, the head is %s\n' \
+      "$sha" "$head_sha"
+    printf 'Establish the gate yourself before any finding depends on it.\n'
+  fi
+  return 0
 }
 
 # ============================================================================
@@ -3281,6 +3631,12 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   [[ -n $reading ]] && reading="$resolved_at"$'\n'"$reading"
   [[ -n $decisions ]] && decisions="$resolved_at"$'\n'"$decisions"
   constitution=$(constitution_text)
+  # ENS-GSP-GATES-001 FR-016. The reviewer is told what gsp already ran,
+  # so a round stops re-deriving it: `recipes/pr-review.yaml` used to
+  # name `pnpm` and nothing told it what had run, which on a
+  # goose-config PR meant a gate that does not exist here. Resolving the
+  # list is free; running it is not, and this never runs it.
+  gates_blk=$(gates_block "$pr")
   [[ -n $reading ]] && note "reading: $(head -1 <<<"$reading")"
   # ENS-GSP-CALIB-001 FR-005/FR-008/FR-009. The cap is resolved HERE,
   # once, and handed to goose_run: judging the finished round against a
@@ -3296,6 +3652,7 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
       --params pr="$pr" --params repo="$REPO" --params round="$r" \
       --params previous_reviewed_sha="${prev_sha:-none}" --params case_file="$case_file" \
       --params constitution="$constitution" \
+      --params gates="$gates_blk" \
       ${prior:+--params prior_findings="$prior"} \
       ${reading:+--params reading="$reading"} ${decisions:+--params decisions="$decisions"} \
       ${focus:+--params focus="$focus"} ) | tee "$raw" >&2
@@ -4692,27 +5049,33 @@ clean)
   # litter by a stated rule; a bare PR number keeps its old meaning (FR-014
   # extends it). The two forms never combine.
   if [[ ${1:-} == --* ]]; then
-    locks=; states=; ledgers=; dry=
+    locks=; states=; ledgers=; gatestmp=; dry=
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --locks) locks=1 ;;
         --states) states=1 ;;
         --ledgers) ledgers=1 ;;
+        # ENS-GSP-GATES-001 FR-013. A gate work directory whose owning
+        # process died to a SIGKILL, a power loss or a host sleep is a
+        # tree-sized leak on disk, and until now nothing swept it.
+        --gates-tmp) gatestmp=1 ;;
         --dry-run) dry=1 ;;
-        *) die "usage: gsp clean --locks|--states|--ledgers [--dry-run]
+        *) die "usage: gsp clean --locks|--states|--ledgers|--gates-tmp
+     [--dry-run]
      (got '$1'; flags do not combine with a PR number)" ;;
       esac
       shift
     done
-    [[ -n $locks || -n $states || -n $ledgers ]] \
+    [[ -n $locks || -n $states || -n $ledgers || -n $gatestmp ]] \
       || die "usage: gsp clean --dry-run names no artifact class
-     (need --locks, --states or --ledgers)"
+     (need --locks, --states, --ledgers or --gates-tmp)"
     [[ -n ${CLEAN_LIB:-} && -r ${CLEAN_LIB:-} ]] \
       || die "libexec/gsp-clean is missing"
     ledger_list=$(mktemp "${TMPDIR:-/tmp}/gsp-clean.XXXXXX")
-    python3 "$CLEAN_LIB" --cache "$CACHE" --repo "$REPO" sweep \
+    python3 "$CLEAN_LIB" --cache "$CACHE" --repo "$REPO" \
+      --gates-root "$(gates_root)" sweep \
       ${locks:+--locks} ${states:+--states} ${ledgers:+--ledgers} \
-      ${dry:+--dry-run} > "$ledger_list"
+      ${gatestmp:+--gates-tmp} ${dry:+--dry-run} > "$ledger_list"
     # FR-012: a qualifying ledger's rows are archived before the file is
     # removed, so a non-empty ledger survives even with GSP_RETRO=0. gsp-clean
     # prints each qualifying path; this branch archives, then removes - and
@@ -4762,15 +5125,7 @@ clean)
 
 gates)    run_gates "$(fixpath "${1:-$ORIGPWD}")" "${2:-$(basename "${1:-$ORIGPWD}")}" ;;
 
-baseline)
-  work=$(mktemp -d)
-  note "materialising $BASELINE_REF into $work"
-  git -C "$MAIN" archive "$BASELINE_REF" | (cd "$work" && tar -xf -)
-  run_gates "$work" baseline
-  cp "$CACHE/gates-baseline.txt" "$CACHE/baseline.txt"
-  rm -rf "$work"
-  note "baseline cached: $CACHE/baseline.txt"
-  ;;
+baseline) run_baseline ;;
 
 delta)
   [[ -r $CACHE/baseline.txt ]] || die "no baseline - run 'gsp baseline' first"
@@ -5173,8 +5528,10 @@ rather than fighting the shell over quotes.
   GitHub is the review surface - findings are posted to the PR and read back:
   gsp post <pr> [file]   gsp findings <pr>   gsp checkout <pr>
   gsp clean [pr]                remove one PR's clones and cached rounds
-  gsp clean --locks|--states|--ledgers [--dry-run]
-                                sweep stale coordination files (local-ish)
+  gsp clean --locks|--states|--ledgers|--gates-tmp [--dry-run]
+                                sweep stale coordination files (local-ish).
+                                --gates-tmp retires gate work dirs older than
+                                GSP_CLEAN_GATES_HOURS whose .pid is dead
 
   gsp probe                 which providers are answering right now, and
                             which the circuit breaker has parked
@@ -5230,6 +5587,25 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            (default 30); older rows are dropped on append
      GSP_GATES_LOG=<file>  re-classify an existing gate log instead of
                            re-running the gates
+     GSP_GATES=<list>      the `;`-separated gate list. Each entry runs as
+                           `bash -c <entry>` in the copied tree and its label
+                           IS its command text. Default: `bash tests/run` for
+                           agabuza/goose-config, else `pnpm install;pnpm
+                           validate:catalog;pnpm check;pnpm test;pnpm build`.
+                           Set, it wins over the per-repo table; a list of
+                           zero entries is refused, never run as a pass
+     GSP_GATES_TMP=<dir>   root for the `g.XXXXXX` gate work dirs (default
+                           $GSP_CACHE/gates-tmp). A root under /mnt/ is
+                           refused before anything is copied
+     GSP_GATE_TIMEOUT=<s>  wall clock per gate (default 900). 0 means no
+                           bound; a non-integer is refused
+     GSP_GATES_ENV=clean|inherit
+                           whether a gate runs with every GSP_* removed from
+                           its environment. Default clean for
+                           agabuza/goose-config, inherit elsewhere
+     GSP_CLEAN_GATES_HOURS=<n>     age at which `clean --gates-tmp` retires a
+                           gate work dir (default 24); one whose .pid names a
+                           live process is kept at any age
      GSP_WAIT_MAX=<secs>   how long a park may last. 0 = never wait (default
                            for one-shot commands); define/build/build-pr/loop/
                            specloop/feature default to 1800 (30m). It was 4h,
