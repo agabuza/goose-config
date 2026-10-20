@@ -403,11 +403,396 @@ t1=$(date +%s); elapsed=$(( t1 - t0 ))
   || fail "FR-008: gsp probe did not print all nine rows: $out"
 ok
 
-# restore the shim to its default, stateless form before this file ends,
-# so a later suite that reuses "goose" on PATH sees a harmless default.
+# --- FR-009: every non-`ok` attempt's output outlives the attempt ------
+# A pinned GSP_RUN_ID makes the retained file's name predictable, which
+# is also the name FR-010's sweep parses the pid out of. A per-case
+# TMPDIR is what lets these cases assert the ORIGINAL capture is gone:
+# goose_run's $raw is `mktemp "$TMPDIR/gsp-run.XXXXXX"`, so "no
+# gsp-run.* left" is the RETURN trap still doing its job.
+RID=20260101-000000-999999
+
+# -- rung 0 fails with three plain lines and no error block; rung 1 ok.
+c="$L/c-fr009a"; mkdir -p "$c" "$c/tmp"; echo 0 > "$c/goose.state"
 cat > "$L/bin/goose" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+n=$(( $(cat "$GOOSE_SHIM_STATE") + 1 )); printf '%s' "$n" > "$GOOSE_SHIM_STATE"
+echo "goose is ready"
+if [[ $n -eq 1 ]]; then
+  echo "rung0 line one"; echo "rung0 line two"; echo "rung0 line three"
+  exit 1
+fi
+echo "rung1 did the work"
+exit 0
+EOF
+chmod +x "$L/bin/goose"
+cat > "$L/s-fr009a.sh" <<'EOF'
+ladder_for() { printf '%s\n' "rung2 m2"; }
+goose_run impl --provider rung1 --model m1
+EOF
+GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  GSP_RUN_ID="$RID" TMPDIR="$c/tmp" \
+  GOOSE_SHIM_CALLS="$c/goose.calls" GOOSE_SHIM_STATE="$c/goose.state" \
+  ladder "$L/s-fr009a.sh" || fail "FR-009: goose_run did not reach rung 2"
+[[ -f "$c/attempt-$RID-1.log" ]] \
+  || fail "FR-009: no attempt log retained for rung 1's non-ok attempt"
+[[ $(ls -1 "$c"/attempt-*.log | wc -l) -eq 1 ]] \
+  || fail "FR-009: expected exactly one attempt log, not one per rung"
+[[ ! -e "$c/attempt-$RID-2.log" ]] \
+  || fail "FR-009: rung 2's \`ok\` attempt retained a log; an ok keeps none"
+grep -q 'rung0 line three' "$c/attempt-$RID-1.log" \
+  || fail "FR-009: the retained log is not the attempt's own output"
+[[ $(stat -c %a "$c/attempt-$RID-1.log") == 600 ]] \
+  || fail "FR-009: retained log is mode $(stat -c %a "$c/attempt-$RID-1.log")"
+[[ -z $(ls -1 "$c/tmp"/gsp-run.* 2>/dev/null) ]] \
+  || fail "FR-009: \$raw outlived goose_run - the RETURN trap was weakened"
+ok
+
+# -- the cap is a cap, and it keeps the TAIL (where a failure's words are).
+c="$L/c-fr009b"; mkdir -p "$c" "$c/tmp"
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+echo "goose is ready"
+for i in $(seq 1 500); do
+  echo "pad pad pad pad pad pad pad pad line $i"
+done
+echo "THE-VERY-LAST-WORDS"
+exit 1
+EOF
+chmod +x "$L/bin/goose"
+cat > "$L/s-fr009b.sh" <<'EOF'
+GSP_NO_FALLBACK=1 goose_run impl --provider rung1 --model m1 || true
+EOF
+GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GSP_ATTEMPT_LOG_BYTES=64 \
+  ladder "$L/s-fr009b.sh" >/dev/null 2>&1 \
+  || fail "FR-009 cap fixture: snippet failed"
+[[ $(stat -c %s "$c/attempt-$RID-1.log") -eq 64 ]] \
+  || fail "FR-009: GSP_ATTEMPT_LOG_BYTES=64 retained \
+$(stat -c %s "$c/attempt-$RID-1.log") bytes"
+grep -q 'THE-VERY-LAST-WORDS' "$c/attempt-$RID-1.log" \
+  || fail "FR-009: the cap kept the head, not the tail, of the capture"
+ok
+
+# -- an unwritable $CACHE changes no classification, no row, no return.
+# Compared against a writable control run of the identical fixture, so
+# "byte-for-byte what they are without the failure" is asserted rather
+# than assumed.
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "goose is ready"; echo "rung said no"; exit 1
+EOF
+chmod +x "$L/bin/goose"
+cat > "$L/s-fr009c.sh" <<'EOF'
+if GSP_NO_FALLBACK=1 goose_run impl --provider rung1 --model m1; then
+  echo "expected a failing rung"; exit 1
+fi
+EOF
+c="$L/c-fr009ctl"; mkdir -p "$c/retro" "$c/tmp"
+GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GOOSE_SHIM_CALLS="$c/goose.calls" \
+  ladder "$L/s-fr009c.sh" >/dev/null 2>&1 \
+  || fail "FR-009 control: goose_run did not report the rung failed"
+ctl_rows=$(cut -f2,3,4,5 "$c/fallback.log"); ctl_calls=$(grep -c . \
+  "$c/goose.calls")
+c="$L/c-fr009ro"; mkdir -p "$c/retro" "$c/tmp"
+chmod 500 "$c"
+GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GOOSE_SHIM_CALLS="$L/c-fr009ro.calls" \
+  ladder "$L/s-fr009c.sh" >/dev/null 2>&1 \
+  || { chmod 700 "$c"
+       fail "FR-009: an unwritable \$CACHE changed the return"; }
+[[ $(grep -c . "$L/c-fr009ro.calls") -eq $ctl_calls ]] \
+  || { chmod 700 "$c"; fail "FR-009: an unwritable \$CACHE changed the path"; }
+[[ -z $(ls -1 "$c"/attempt-*.log 2>/dev/null) ]] \
+  || { chmod 700 "$c"
+       fail "FR-009: wrote an attempt log into a locked cache"; }
+chmod 700 "$c"
+ok
+
+# -- two transient attempts on ONE rung get two distinct files: the
+# counter is per-INVOCATION, not the rung index, so a retry cannot
+# overwrite the evidence a repeated failure is made of.
+c="$L/c-fr009d"; mkdir -p "$c" "$c/tmp"; echo 0 > "$c/goose.state"
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+n=$(( $(cat "$GOOSE_SHIM_STATE") + 1 )); printf '%s' "$n" > "$GOOSE_SHIM_STATE"
+echo "goose is ready"
+echo "ATTEMPT-NUMBER-$n"
+echo "Network error: Could not connect"
+exit 1
+EOF
+chmod +x "$L/bin/goose"
+cat > "$L/s-fr009d.sh" <<'EOF'
+# the transient backoff is 15s of real sleeping and nothing under test
+# depends on it elapsing, so it is stubbed out for this case only.
+sleep() { :; }
+GSP_NO_FALLBACK=1 goose_run impl --provider rung1 --model m1 || true
+EOF
+GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GSP_RETRIES=1 \
+  GOOSE_SHIM_STATE="$c/goose.state" \
+  ladder "$L/s-fr009d.sh" >/dev/null 2>&1 \
+  || fail "FR-009 retry fixture: snippet failed"
+[[ -f "$c/attempt-$RID-1.log" && -f "$c/attempt-$RID-2.log" ]] \
+  || fail "FR-009: a same-rung retry did not get its own attempt log"
+grep -q 'ATTEMPT-NUMBER-1' "$c/attempt-$RID-1.log" \
+  || fail "FR-009: attempt log 1 does not hold attempt 1's own output"
+grep -q 'ATTEMPT-NUMBER-2' "$c/attempt-$RID-2.log" \
+  || fail "FR-009: attempt log 2 does not hold attempt 2's own output"
+ok
+
+# --- FR-011: `local` is checked last of all ----------------------------
+# Every row of the acceptance table, including the two-argument form of
+# each - the form provider_ready uses, which must never return `local`.
+cat > "$L/s-fr011.sh" <<'EOF'
+chk() {   # chk <want> <text> <st> [<elapsed> <banner>]
+  local want=$1; shift
+  local got; got=$(classify_out "$@")
+  [[ $got == "$want" ]] || { echo "classify_out $* -> $got, want $want"
+                             exit 1; }
+}
+chk local       ''                      1 0 0
+chk auth        'Unauthorized'          1 0 0
+chk quota       'Rate limit exceeded'   1 0 0
+chk transient   'Network error'         1 0 0
+chk ok          'ordinary reply'        0 0 1
+chk fail        'ordinary reply'        1 6 0
+chk timeout     ''                      124 0 0
+GSP_LOCAL_MAX_SECONDS=10 chk local 'ordinary reply' 1 6 0
+# the two-argument form never returns `local`, whatever the text.
+for t in '' 'Unauthorized' 'Rate limit exceeded' 'Network error' \
+         'ordinary reply'; do
+  for st in 0 1; do
+    got=$(classify_out "$t" "$st")
+    [[ $got != local ]] \
+      || { echo "two-arg classify_out '$t' $st returned local"; exit 1; }
+  done
+done
+EOF
+GSP_CACHE="$L/c-fr011" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  ladder "$L/s-fr011.sh" || fail "FR-011 classify_out table"; ok
+
+# --- FR-012: `local` stops the ladder and spares the provider ----------
+# Rung 0 dies before the ready banner. One row, one rung, one incident,
+# and providers.json untouched.
+c="$L/c-fr012a"; mkdir -p "$c" "$c/tmp"
+printf '{}\n' > "$c/providers.json"
+pj_before=$(md5sum < "$c/providers.json")
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "gsp-fixture: could not parse recipe" >&2
+exit 1
+EOF
+chmod +x "$L/bin/goose"
+cat > "$L/s-fr012a.sh" <<'EOF'
+ladder_for() { printf '%s\n' "rung2 m2"; }
+goose_run impl --provider rung1 --model m1
+EOF
+if GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+     GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GOOSE_SHIM_CALLS="$c/goose.calls" \
+     ladder "$L/s-fr012a.sh" >/dev/null 2>&1; then
+  fail "FR-012: a local failure must make goose_run return non-zero"
+fi
+[[ $(grep -c . "$c/fallback.log") -eq 1 ]] \
+  || fail "FR-012: expected exactly 1 fallback.log row, got \
+$(grep -c . "$c/fallback.log") - the ladder was walked"
+[[ $(cut -f3,4 "$c/fallback.log") == $'rung1/m1\tlocal' ]] \
+  || fail "FR-012: the one row is not rung1/m1 local: $(cat "$c/fallback.log")"
+[[ $(grep -c . "$c/goose.calls") -eq 1 ]] \
+  || fail "FR-012: rung 2's stub was invoked; a local failure must not swap"
+[[ $(md5sum < "$c/providers.json") == "$pj_before" ]] \
+  || fail "FR-012: providers.json changed across a local failure"
+[[ $(grep -c . "$c/incidents.log") -eq 1 ]] \
+  || fail "FR-012: expected exactly one incident row"
+[[ $(cut -f5 "$c/incidents.log") == local ]] \
+  || fail "FR-012: the incident's result is not local: \
+$(cat "$c/incidents.log")"
+cut -f6 "$c/incidents.log" | grep -q "attempt-$RID-1.log" \
+  || fail "FR-012: the incident detail does not name the attempt log path"
+cut -f6 "$c/incidents.log" | grep -q 'could not parse recipe' \
+  || fail "FR-012: the incident detail does not carry the attempt's own lines"
+ok
+
+# -- the class boundary, asserted at the LADDER and not only in
+# classify_out: an auth phrase before the banner is still `auth`.
+c="$L/c-fr012b"; mkdir -p "$c" "$c/tmp"
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "Unauthorized: invalid_api_key" >&2
+exit 1
+EOF
+chmod +x "$L/bin/goose"
+if GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+     GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GOOSE_SHIM_CALLS="$c/goose.calls" \
+     ladder "$L/s-fr012a.sh" >/dev/null 2>&1; then
+  fail "FR-012 auth boundary: goose_run should have returned non-zero"
+fi
+[[ $(cut -f4 "$c/fallback.log") == auth ]] \
+  || fail "FR-012: a pre-banner auth error was classified \
+$(cut -f4 "$c/fallback.log"), not auth"
+[[ $(grep -c . "$c/goose.calls") -eq 1 ]] \
+  || fail "FR-012 auth boundary: the ladder did not stop at one rung"
+ok
+
+# -- and a transient phrase before the banner still spends the ladder:
+# `local` must not swallow the provider case the ladder exists for.
+c="$L/c-fr012c"; mkdir -p "$c" "$c/tmp"; echo 0 > "$c/goose.state"
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+n=$(( $(cat "$GOOSE_SHIM_STATE") + 1 )); printf '%s' "$n" > "$GOOSE_SHIM_STATE"
+if [[ $n -eq 1 ]]; then
+  echo "Could not connect to the upstream" >&2
+  exit 1
+fi
+echo "goose is ready"; echo "rung 2 did the work"; exit 0
+EOF
+chmod +x "$L/bin/goose"
+GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GSP_RETRIES=0 \
+  GOOSE_SHIM_CALLS="$c/goose.calls" GOOSE_SHIM_STATE="$c/goose.state" \
+  ladder "$L/s-fr012a.sh" >/dev/null 2>&1 \
+  || fail "FR-012 transient boundary: rung 2 was never reached"
+[[ $(sed -n '1p' "$c/fallback.log" | cut -f3,4) == $'rung1/m1\ttransient' ]] \
+  || fail "FR-012: a pre-banner network error was not transient: \
+$(sed -n '1p' "$c/fallback.log")"
+[[ $(sed -n '2p' "$c/fallback.log" | cut -f3,4) == $'rung2/m2\tok' ]] \
+  || fail "FR-012: rung 2's ok row does not follow rung 1's transient row"
+ok
+
+# -- a local failure spends no retry and parks no rung.
+c="$L/c-fr012d"; mkdir -p "$c" "$c/tmp"
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+exit 1
+EOF
+chmod +x "$L/bin/goose"
+if GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+     GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GSP_RETRIES=2 \
+     GOOSE_SHIM_CALLS="$c/goose.calls" \
+     ladder "$L/s-fr012a.sh" >/dev/null 2>&1; then
+  fail "FR-012 retries fixture: goose_run should have returned non-zero"
+fi
+[[ $(grep -c . "$c/goose.calls") -eq 1 ]] \
+  || fail "FR-012: GSP_RETRIES=2 was spent on a local failure"
+[[ $(grep -c . "$c/fallback.log") -eq 1 ]] \
+  || fail "FR-012: more than one row for one local failure"
+if grep -q 'skip-cooldown' "$c/fallback.log"; then
+  fail "FR-012: a local failure wrote a skip-cooldown row"
+fi
+ok
+
+# --- FR-010: gsp clean --attempts prunes on the existing rule ----------
+# A fourth class beside --locks/--states/--ledgers: stale AND dead pid,
+# removed outright, with retro/ledger.tsv never touched.
+DEADPID=999999
+clean_fixture() {   # clean_fixture <dir> ; prints nothing
+  rm -rf "$1"; mkdir -p "$1/retro"
+}
+# -- stale + dead pid: removed, named once, retro/ledger.tsv untouched.
+c="$L/c-fr010a"; clean_fixture "$c"
+: > "$c/retro/ledger.tsv"; printf 'untouched\n' > "$c/retro/ledger.tsv"
+A="$c/attempt-20260101-000000-$DEADPID-1.log"
+printf 'the failed attempt\n' > "$A"; touch -d '72 hours ago' "$A"
+out=$(GSP_CACHE="$c" GSP_MAIN="$L/main" GSP_REPO=fixture/repo \
+        bash "$repo/bin/gsp" clean --attempts 2>&1) \
+  || fail "FR-010: gsp clean --attempts exited non-zero"
+[[ ! -e $A ]] || fail "FR-010: a stale attempt log with a dead pid was kept"
+[[ $(grep -c "removed .*$(basename "$A")" <<<"$out") -eq 1 ]] \
+  || fail "FR-010: expected exactly one removal line naming it: $out"
+[[ $(cat "$c/retro/ledger.tsv") == untouched ]] \
+  || fail "FR-010: retro/ledger.tsv was touched by an attempt-log sweep"
+ok
+
+# -- a live pid is kept at any age; a fresh file is kept at any pid.
+c="$L/c-fr010b"; clean_fixture "$c"
+sleep 60 & live=$!
+A="$c/attempt-20260101-000000-$live-1.log"
+printf 'x\n' > "$A"; touch -d '72 hours ago' "$A"
+B="$c/attempt-20260101-000000-$DEADPID-2.log"
+printf 'x\n' > "$B"; touch -d '1 hour ago' "$B"
+GSP_CACHE="$c" GSP_MAIN="$L/main" GSP_REPO=fixture/repo \
+  bash "$repo/bin/gsp" clean --attempts >/dev/null 2>&1 \
+  || { kill "$live" 2>/dev/null; fail "FR-010: clean --attempts failed"; }
+kill "$live" 2>/dev/null; wait "$live" 2>/dev/null || true
+[[ -e $A ]] || fail "FR-010: an attempt log whose run pid is still live was \
+removed"
+[[ -e $B ]] || fail "FR-010: an attempt log only 1 hour old was removed"
+ok
+
+# -- --dry-run announces and removes nothing.
+c="$L/c-fr010c"; clean_fixture "$c"
+A="$c/attempt-20260101-000000-$DEADPID-1.log"
+printf 'x\n' > "$A"; touch -d '72 hours ago' "$A"
+out=$(GSP_CACHE="$c" GSP_MAIN="$L/main" GSP_REPO=fixture/repo \
+        bash "$repo/bin/gsp" clean --attempts --dry-run 2>&1) \
+  || fail "FR-010: clean --attempts --dry-run exited non-zero"
+[[ -e $A ]] || fail "FR-010: --dry-run removed the file"
+grep -q "would remove .*$(basename "$A")" <<<"$out" \
+  || fail "FR-010: --dry-run did not say 'would remove': $out"
+ok
+
+# -- a name with no numeric pid is skipped, and SAID so once: GSP_RUN_ID
+# is env-overridable, so an unjudgeable name is an operator's doing.
+c="$L/c-fr010d"; clean_fixture "$c"
+A="$c/attempt-bogus.log"; printf 'x\n' > "$A"; touch -d '72 hours ago' "$A"
+out=$(GSP_CACHE="$c" GSP_MAIN="$L/main" GSP_REPO=fixture/repo \
+        bash "$repo/bin/gsp" clean --attempts 2>&1) \
+  || fail "FR-010: clean --attempts exited non-zero on an unparsable name"
+[[ -e $A ]] || fail "FR-010: attempt-bogus.log was removed"
+[[ $(grep -c 'attempt-bogus.log' <<<"$out") -eq 1 ]] \
+  || fail "FR-010: attempt-bogus.log was not named exactly once: $out"
+ok
+
+# -- the classes combine, and only the ledger's rows are archived.
+c="$L/c-fr010e"; clean_fixture "$c"
+A="$c/attempt-20260101-000000-$DEADPID-1.log"
+printf 'attempt rows\n' > "$A"; touch -d '72 hours ago' "$A"
+G="$c/run-20260101-000000-$DEADPID.ledger"
+# the row's own timestamp has to be inside the rolling retro window
+# (GSP_RETRO_LEDGER_DAYS, 30 by default) or the archive's prune step
+# drops it again the moment it is appended.
+printf '%s\timpl\tp/m\tok\t0\t12\n' "$(date -Iseconds)" > "$G"
+touch -d '72 hours ago' "$G"
+GSP_CACHE="$c" GSP_MAIN="$L/main" GSP_REPO=fixture/repo \
+  bash "$repo/bin/gsp" clean --attempts --ledgers >/dev/null 2>&1 \
+  || fail "FR-010: gsp clean --attempts --ledgers exited non-zero"
+[[ ! -e $A ]] || fail "FR-010: the attempt log survived a combined sweep"
+[[ ! -e $G ]] || fail "FR-010: the ledger survived a combined sweep"
+grep -q 'impl' "$c/retro/ledger.tsv" \
+  || fail "FR-010: the ledger's rows were not archived"
+if grep -q 'attempt rows' "$c/retro/ledger.tsv"; then
+  fail "FR-010: the attempt log's content was archived; it must not be"
+fi
+ok
+
+# -- --attempts is a usage error with a bare PR number, and `clean
+# --dry-run` alone still names no class.
+if GSP_CACHE="$L/c-fr010f" GSP_MAIN="$L/main" GSP_REPO=fixture/repo \
+     bash "$repo/bin/gsp" clean 7 --attempts >/dev/null 2>&1; then
+  fail "FR-010: 'gsp clean 7 --attempts' should be a usage error"
+fi
+if GSP_CACHE="$L/c-fr010g" GSP_MAIN="$L/main" GSP_REPO=fixture/repo \
+     bash "$repo/bin/gsp" clean --dry-run >/dev/null 2>&1; then
+  fail "FR-010: 'gsp clean --dry-run' alone should name no artifact class"
+fi
+ok
+
+# restore the shim to its default, stateless form before this file ends,
+# so a later suite that reuses "goose" on PATH sees a harmless default.
+# FR-011: "harmless" now has to include the ready banner. A shim that
+# exits 0 without one is a goose that never started, which this unit
+# classifies `local` - and a later suite inheriting it off PATH would
+# see every one of its model calls stop the ladder.
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "goose is ready"
 exit "${GOOSE_SHIM_EXIT:-0}"
 EOF
 chmod +x "$L/bin/goose"

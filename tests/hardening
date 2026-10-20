@@ -359,6 +359,12 @@ if [[ -n ${GOOSE_SHIM_CALLS:-} ]]; then
   n=$(grep -c . "$GOOSE_SHIM_CALLS")
   if [[ $n -eq 1 ]]; then exit 124; fi
 fi
+# ENS-GSP-LADR-001 FR-011: a goose that reached a provider printed its
+# ready banner, and the banner is now what separates a provider's answer
+# from a failure gsp itself caused. A stub that succeeds without one is
+# simulating a run that never started, which is `local` by definition -
+# so rung 2's success says so, exactly as the real binary does.
+echo "goose is ready"
 exit 0
 EOF
 chmod +x "$H/bin/goose"
@@ -730,6 +736,9 @@ grep -qE '\{GSP_RETRO:-0\}' "$repo/bin/gsp" \
 cat > "$H/bin/goose" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+# ENS-GSP-LADR-001 FR-011: the ready banner is what says this run
+# reached a provider; a success without one is `local` by definition.
+echo "goose is ready"
 exit 0
 EOF
 chmod +x "$H/bin/goose"
@@ -854,6 +863,8 @@ printf 'version: 9.0.0\ntitle: Probe\n' > "$H/clone/recipes/probe.yaml"
 cat > "$H/vbin/goose" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+# ENS-GSP-LADR-001 FR-011: without the ready banner a success is `local`.
+echo "goose is ready"
 echo "## Verdict"
 EOF
 chmod +x "$H/vbin/goose"

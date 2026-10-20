@@ -1006,8 +1006,8 @@ post_condition_for() {   # post_condition_for <recipe> -> kind, or empty
   esac
 }
 
-# classify_out <text> <exit-status>
-#   -> ok|quota|transient|timeout|context|auth|action_limit|fail
+# classify_out <text> <exit-status> [<elapsed-seconds>] [<banner-seen>]
+#   -> ok|quota|transient|timeout|context|auth|action_limit|local|fail
 #
 # Goose does not reliably exit non-zero on an upstream refusal - the reviewer
 # path already worked around that by checking for a "## Verdict" heading - so
@@ -1015,8 +1015,16 @@ post_condition_for() {   # post_condition_for <recipe> -> kind, or empty
 # confined to Goose's own "Ran into this error" block on purpose: a bare search
 # for "503" or "401" over a run's output would read a line number in a diff as
 # an outage and throw away a perfectly good result.
+#
+# FR-011 (ENS-GSP-LADR-001). The last two arguments are the two facts this
+# function cannot see for itself, and both are the CALLER's to compute: the
+# ready banner is printed at the START of a run, so it must be tested
+# against the full capture rather than the tail slice handed in as <text>,
+# and the elapsed seconds must be the same number the run ledger records.
+# Omitting either skips the `local` test entirely, which is how
+# provider_ready's two-argument call keeps its present behaviour unchanged.
 classify_out() {
-  local t=$1 st=$2 err tail4 allow_ok=0
+  local t=$1 st=$2 elapsed=${3:-} banner=${4:-} err tail4 allow_ok=0
   # FR-006. `timeout` sends SIGTERM (124) and SIGKILL on --kill-after
   # (137), and a stream killed mid-sentence leaves output that matches
   # nothing below - so the STATUS decides here, before any text rule.
@@ -1094,6 +1102,22 @@ classify_out() {
     *"Network error"*|*"Could not connect"*|*"Please retry"*|\
     *"Please resend"*) echo transient; return ;;
   esac
+  # FR-011: checked LAST of all, and that is what makes the class safe.
+  # A provider refusal that arrives in under five seconds before the
+  # banner - a rejected credential, a spent window, a refused connection
+  # - has already been claimed by the arm that owns it above, so an auth
+  # error before the banner is still `auth` and a network error before
+  # the banner is still `transient`. Only a failure that said nothing any
+  # provider says, fast, without Goose ever becoming ready, never reached
+  # a provider at all - and a rung that never reached one is gsp's own
+  # failure to fix, not the next rung's. A run that printed the banner is
+  # never `local` however fast it then failed: it reached a provider,
+  # which is the whole distinction.
+  if [[ -n $elapsed && -n $banner ]] && [[ $elapsed =~ ^[0-9]+$ ]] \
+     && (( elapsed <= ${GSP_LOCAL_MAX_SECONDS:-5} )) \
+     && [[ $banner == 0 ]]; then
+    echo local; return
+  fi
   # FR-001: only reached once none of the four phrase sets matched -
   # the original `st==0` shortcut, unmoved for every path except the
   # new tail check above.
@@ -1335,6 +1359,11 @@ goose_run() {
   local budget=${GSP_WAIT_MAX:-0}
   local raw vstdout vstderr cls st n=0 rung prov mdl attempt back _t0 _dur
   local rcpdir run_recipe acp_strip
+  # FR-009/FR-011: the per-INVOCATION attempt counter that names each
+  # retained capture, the attempt's own ready-banner fact, and the path
+  # of the file this attempt's evidence was kept in (empty when the
+  # attempt was `ok`, or when the best-effort write could not land).
+  local _att=0 _banner=0 _alog=""
   # FR-005/007/008/010/026, resolved once: none of them depends on which
   # rung is being tried, and a per-attempt lookup would only invite the
   # four to drift apart.
@@ -1496,7 +1525,22 @@ goose_run() {
               }'
         st=${PIPESTATUS[0]}
       fi
-      cls=$(classify_out "$(tail -c 8000 "$raw")" "$st")
+      # FR-009: one `goose run` this invocation actually made. NOT the
+      # rung index: a same-rung transient retry reuses $n and would
+      # overwrite the first attempt's evidence, which is precisely the
+      # evidence a repeated failure needs. A rung the breaker parked
+      # `continue`s above without reaching here, so it never counts.
+      (( ++_att ))
+      # FR-011: both facts classify_out cannot see. The banner is
+      # printed at the START of a run, so it is tested against the FULL
+      # capture - the `tail -c 8000` slice below would miss it on any
+      # long output. And the duration moves ABOVE the classification it
+      # now feeds, so the one value reaches both classify_out and the
+      # ledger row and the two can never disagree about how long an
+      # attempt took.
+      _dur=$(( SECONDS - _t0 ))
+      if grep -qa 'goose is ready' "$raw"; then _banner=1; else _banner=0; fi
+      cls=$(classify_out "$(tail -c 8000 "$raw")" "$st" "$_dur" "$_banner")
       # FR-004: an `ok` exit from a role that must leave an artifact
       # still has to prove the artifact landed - checked per rung, here,
       # before the ladder trusts it, not after goose_run has already
@@ -1532,17 +1576,47 @@ goose_run() {
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
         "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$rver" \
         >> "$CACHE/fallback.log" 2>/dev/null || true
-      _dur=$(( SECONDS - _t0 ))
       # Same facts, keyed to THIS gsp invocation, so the retrospective can see
       # one command's whole shape - including the rungs it burned getting there.
+      # FR-011: $_dur is the value computed above, before classify_out, so
+      # this row and the classification agree by construction.
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
         "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$_dur" \
         >> "$RUN_LEDGER" 2>/dev/null || true
+      # FR-009: $cls is final here - FR-004's post-condition override
+      # included - so the evidence is kept under the class it is filed
+      # against. The capture itself dies with the RETURN trap; without
+      # this copy no non-`ok` attempt's output outlives the call, which
+      # is why 19 of 19 `fail` incidents carried an empty detail. The
+      # TAIL is retained because the end is where a failure's own words
+      # are, and mode 600 because a provider's echo is whatever it was.
+      # Best-effort, exactly like the two rows above it: a write that
+      # cannot land changes no classification, no path and no return.
+      _alog=""
+      if [[ $cls != ok ]]; then
+        _alog="$CACHE/attempt-$GSP_RUN_ID-$_att.log"
+        if ! ( umask 077
+               tail -c "${GSP_ATTEMPT_LOG_BYTES:-8192}" "$raw" \
+                 > "$_alog" ) 2>/dev/null; then
+          _alog=""
+        fi
+      fi
       # FR-004: the post-condition's own detail, never the upstream-
       # overload text, when that is why cls was overridden to transient.
       if [[ -n $post_detail ]]; then
         incident model "$recipe ${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" \
           "$post_detail"
+      elif [[ $cls == local ]]; then
+        # FR-012: a `local` attempt has no "Ran into this error" block to
+        # grep - by construction, that is what made it `local` - so the
+        # grep below would file it with an empty detail, the exact gap
+        # FR-009 exists to close. The retained log's path goes FIRST, so
+        # `incident`'s unchanged 400-character truncation keeps the
+        # pointer and spends the remainder on the attempt's own last 20
+        # non-blank lines. The untruncated 20 are in that file.
+        incident model "$recipe ${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" \
+          "${_alog:-no attempt log} $(grep -av -E '^[[:space:]]*$' "$raw" \
+             | tail -n20 | tr '\n' ' ')"
       elif [[ $cls != ok ]]; then
         incident model "$recipe ${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" \
           "$(grep -a -m1 -A2 'Ran into this error' "$raw" | tr '\n' ' ')"
@@ -1586,6 +1660,27 @@ goose_run() {
           [[ $on_limit == fail ]] && { note "GSP_ON_LIMIT=fail - not swapping providers"; return 1; } ;;
         auth)
           note "$recipe on ${prov:-$r0_p}: credentials rejected. Re-authenticate that provider - swapping would just hide it"
+          return 1 ;;
+        local)
+          # FR-012: the second terminal arm, and deliberately the same
+          # shape as auth) above it. This attempt never reached a
+          # provider - no ready banner, nothing any provider says, inside
+          # GSP_LOCAL_MAX_SECONDS - so the next rung can no more fix it
+          # than it can fix a rejected credential. Walking the ladder
+          # anyway is what charged 16 rows across 6 complete walks to
+          # providers that were never asked, and moved five rungs'
+          # ok-rates by up to 4 points. So: no retry, no swap, and
+          # NOTHING touched in the circuit - no record_quota, no
+          # circuit_reset. Leaving the provider's record alone is this
+          # arm's whole contribution to it. The one fallback.log and
+          # ledger row already written above record `local` as itself.
+          note "$recipe on ${prov:-$r0_p}: failed locally in ${_dur}s" \
+               "before Goose was ready (exit $st) - gsp's own failure," \
+               "not the provider's, so the ladder stops instead of" \
+               "charging every rung for it"
+          if [[ -n $_alog ]]; then
+            note "  the attempt's own output: $_alog"
+          fi
           return 1 ;;
         timeout)
           # FR-006. No same-rung retry: the budget already gave this one
@@ -5700,7 +5795,7 @@ clean)
   # litter by a stated rule; a bare PR number keeps its old meaning (FR-014
   # extends it). The two forms never combine.
   if [[ ${1:-} == --* ]]; then
-    locks=; states=; ledgers=; gatestmp=; dry=
+    locks=; states=; ledgers=; gatestmp=; attempts=; dry=
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --locks) locks=1 ;;
@@ -5710,23 +5805,30 @@ clean)
         # process died to a SIGKILL, a power loss or a host sleep is a
         # tree-sized leak on disk, and until now nothing swept it.
         --gates-tmp) gatestmp=1 ;;
+        # ENS-GSP-LADR-001 FR-010. A fourth class beside the three
+        # above, parsed and combined exactly as they are: the capped
+        # per-attempt captures FR-009 retains are run-keyed, never
+        # PR-keyed, so nothing else was ever going to sweep them.
+        --attempts) attempts=1 ;;
         --dry-run) dry=1 ;;
         *) die "usage: gsp clean --locks|--states|--ledgers|--gates-tmp
-     [--dry-run]
+     |--attempts [--dry-run]
      (got '$1'; flags do not combine with a PR number)" ;;
       esac
       shift
     done
-    [[ -n $locks || -n $states || -n $ledgers || -n $gatestmp ]] \
+    [[ -n $locks || -n $states || -n $ledgers || -n $gatestmp \
+       || -n $attempts ]] \
       || die "usage: gsp clean --dry-run names no artifact class
-     (need --locks, --states, --ledgers or --gates-tmp)"
+     (need --locks, --states, --ledgers, --gates-tmp or --attempts)"
     [[ -n ${CLEAN_LIB:-} && -r ${CLEAN_LIB:-} ]] \
       || die "libexec/gsp-clean is missing"
     ledger_list=$(mktemp "${TMPDIR:-/tmp}/gsp-clean.XXXXXX")
     python3 "$CLEAN_LIB" --cache "$CACHE" --repo "$REPO" \
       --gates-root "$(gates_root)" sweep \
       ${locks:+--locks} ${states:+--states} ${ledgers:+--ledgers} \
-      ${gatestmp:+--gates-tmp} ${dry:+--dry-run} > "$ledger_list"
+      ${gatestmp:+--gates-tmp} ${attempts:+--attempts} \
+      ${dry:+--dry-run} > "$ledger_list"
     # FR-012: a qualifying ledger's rows are archived before the file is
     # removed, so a non-empty ledger survives even with GSP_RETRO=0. gsp-clean
     # prints each qualifying path; this branch archives, then removes - and
@@ -6196,10 +6298,12 @@ rather than fighting the shell over quotes.
   GitHub is the review surface - findings are posted to the PR and read back:
   gsp post <pr> [file]   gsp findings <pr>   gsp checkout <pr>
   gsp clean [pr]                remove one PR's clones and cached rounds
-  gsp clean --locks|--states|--ledgers|--gates-tmp [--dry-run]
+  gsp clean --locks|--states|--ledgers|--gates-tmp|--attempts [--dry-run]
                                 sweep stale coordination files (local-ish).
                                 --gates-tmp retires gate work dirs older than
-                                GSP_CLEAN_GATES_HOURS whose .pid is dead
+                                GSP_CLEAN_GATES_HOURS whose .pid is dead.
+                                --attempts retires the retained per-attempt
+                                captures whose run pid is dead
 
   gsp probe                 which providers are answering right now, and
                             which the circuit breaker has parked
@@ -6274,6 +6378,14 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_CLEAN_GATES_HOURS=<n>     age at which `clean --gates-tmp` retires a
                            gate work dir (default 24); one whose .pid names a
                            live process is kept at any age
+     GSP_ATTEMPT_LOG_BYTES=<n>     how much of a non-ok attempt's output is
+                           retained in $GSP_CACHE/attempt-<run>-<k>.log
+                           (default 8192, the tail, mode 600)
+     GSP_LOCAL_MAX_SECONDS=<n>     at or below this many seconds, an attempt
+                           that never printed `goose is ready` and matched no
+                           provider phrase is classified `local` - gsp's own
+                           failure, so the ladder stops instead of charging
+                           every rung for it (default 5)
      GSP_WAIT_MAX=<secs>   how long a park may last. 0 = never wait (default
                            for one-shot commands); define/build/build-pr/loop/
                            specloop/feature default to 1800 (30m). It was 4h,
