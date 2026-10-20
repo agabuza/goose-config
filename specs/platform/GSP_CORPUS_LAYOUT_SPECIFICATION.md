@@ -2,8 +2,8 @@
 
 **Specification ID:** ENS-GSP-CORPUS-001
 **Status:** Proposed — owner-directed (2026-10-07);
-OD-GSP-CORPUS-001-001 and OD-GSP-CORPUS-001-002 are `accepted` (owner,
-2026-10-20), each at its own stated answer; neither gates anything.
+OD-GSP-CORPUS-001-001 and OD-GSP-CORPUS-001-002 are `accepted`; neither
+gates anything.
 **Version:** 1.0.7
 
 ## 0. Scope notes and open questions
