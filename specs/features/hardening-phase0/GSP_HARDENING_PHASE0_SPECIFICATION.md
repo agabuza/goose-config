@@ -1,9 +1,10 @@
 # GSP Orchestrator Hardening — Phase 0: Stop the Bleeding
 
 **Specification ID:** ENS-GSP-HARD-001
-**Status:** Proposed — implementation blocked by FR-027 pending owner
-confirmation of FR-005 timeout defaults (OD-GSP-HARD-001-001)
-**Version:** 1.0.2
+**Status:** Proposed — OD-GSP-HARD-001-001 is `accepted` (owner,
+2026-10-20), so FR-027's gate is satisfied and implementation may begin
+once this specification merges. FR-005's pr-fix default is 2400.
+**Version:** 1.0.3
 
 ## 1. Purpose
 
@@ -110,19 +111,26 @@ or absent.
 loop is wrapped in `timeout <seconds>`, where `<seconds>` is
 `GSP_TIMEOUT_<ROLE>` if set, else a per-role default: spec-author 1200;
 spec-review, spec-verify and spec-draft 1500; pr-review 1500; pr-fix
-1800; impl 5400; every other recipe 600.
+2400; impl 5400; every other recipe 600.
 
 Note: the problem statement fixes the turn budgets (§4.3) and context
 limits (§4.4) by number but leaves the wall-clock minutes themselves to
-this specification. The seconds above are a proposal derived from the
-matching turn budgets, and are carried into §8 for confirmation before
-implementation rather than presented as a dictated constant. The pending
-confirmation is recorded as decision record OD-GSP-HARD-001-001.
+this specification. The seconds above began as a proposal derived from
+the matching turn budgets, carried for confirmation rather than
+presented as a dictated constant. The owner confirmed them on
+2026-10-20 in `decisions/OD-GSP-HARD-001-001.md` (rendered into
+`specs/state/decisions.md`), changing pr-fix alone from 1800 to 2400:
+on 2026-10-19 two Opus pr-fix runs were killed at 1800 s while still
+working, and the night run used `GSP_TIMEOUT_PR_FIX=2400` without a
+timeout. The seconds above are now binding defaults.
 
 *Acceptance:* a unit test resolves the timeout budget for each named
-recipe and for an unnamed one, asserting the seconds above; a second
-assertion sets `GSP_TIMEOUT_IMPL=99` and confirms it overrides impl's
-default. The resolver is a pure function of recipe name and environment.
+recipe and for an unnamed one, asserting the seconds above —
+1200/1500/1500/1500/1500/2400/5400/600 for spec-author, spec-review,
+spec-verify, spec-draft, pr-review, pr-fix, impl and an unnamed recipe
+respectively; a second assertion sets `GSP_TIMEOUT_IMPL=99` and confirms
+it overrides impl's default. The resolver is a pure function of recipe
+name and environment.
 
 **FR-006.** Exit 124 or 137 from that `timeout` is classified `timeout`
 (new, distinct from `transient`/`fail`/`context`/`quota`/`auth`), is
@@ -357,9 +365,14 @@ resulting `fallback.log`/run-ledger line for `9.9.9`.
 **FR-027.** Implementation of this specification MUST NOT begin until the
 owner accepts OD-GSP-HARD-001-001, confirming, changing, or rejecting the
 FR-005 timeout defaults; its proposed status blocks implementation until
-that event.
-*Acceptance:* before implementation begins, its author verifies that the
-§8 register entry for OD-GSP-HARD-001-001 is `accepted`.
+that event. That event has happened: the owner accepted the record on
+2026-10-20, keeping every proposed default except pr-fix, which becomes
+2400. This gate is satisfied and no longer blocks implementation.
+*Acceptance:* before implementation begins, its author verifies that
+`decisions/OD-GSP-HARD-001-001.md` reads `status: accepted` — the
+register that `§8` named before ENS-GSP-CORPUS-001 FR-006 deleted it is
+now `specs/state/decisions.md`, generated from that record. Verified
+2026-10-20: the record reads `accepted`.
 
 ## 5. Non-goals
 
@@ -395,4 +408,4 @@ This specification is satisfied when:
 8. The owner has reviewed and merged it (ENS-WORKFLOW-001 §5); this
    specification PR itself is never self-merged.
 
-**History:** see specs/changes/, newest v1.0.2
+**History:** see specs/changes/, newest v1.0.3
