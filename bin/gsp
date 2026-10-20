@@ -670,6 +670,27 @@ ladder_for() {   # ladder_for <recipe> -> one "provider model" rung per line
   else printf '%s\n' "$rungs" | grep -v '^dashscope ' || true; fi
 }
 
+# ENS-WORKFLOW-001 §4.3 live defect (2026-10-19). `goose run --recipe
+# <name>` resolves a BARE name from the current working directory before
+# it consults $GOOSE_RECIPE_PATH. gsp runs its reviewers inside the
+# review clone, so for this repository the PR under review supplied the
+# reviewer's own recipes/<name>.yaml: #107 round 1 ran the PR's pr-review
+# 2.5.0 while the ladder log recorded 2.3.0, the version $RECIPES holds.
+# A PR could therefore rewrite the instructions it was reviewed under,
+# and fallback.log named a file that never ran. Every invocation passes
+# the absolute $RECIPES path instead; the bare name is unchanged
+# everywhere else, so logs, ledgers and the version/title/pin lookups
+# above still key on it.
+recipe_file() {   # recipe_file <recipe> -> "$RECIPES/<recipe>.yaml"
+  local f="$RECIPES/$1.yaml"
+  if [[ ! -r $f ]]; then
+    note "$1: no recipe at $f"
+    note "  (GOOSE_RECIPE_PATH=$RECIPES; run sync-goose-config --install)"
+    return 1
+  fi
+  printf '%s\n' "$f"
+}
+
 recipe_provider() { local f="$RECIPES/$1.yaml"
   [[ -r $f ]] && sed -n -E 's/^[[:space:]]*goose_provider:[[:space:]]*//p' "$f" | head -1; }
 recipe_model() { local f="$RECIPES/$1.yaml"
@@ -1107,14 +1128,18 @@ classify_out() {
 # A ~50-token call on a tool-free recipe: the cheapest honest question we can
 # ask a provider, and free once it is actually refusing.
 provider_ready() {   # provider_ready <provider> <model>
-  local out st=0
+  local out st=0 rfile
+  # §4.3: the probe is a `goose run --recipe` like any other, so it
+  # takes the absolute path too - a `probe.yaml` in whatever directory
+  # gsp happens to stand in is not this orchestrator's probe.
+  rfile=$(recipe_file probe) || return 1
   # FR-006 (ENS-GSP-LADR-001): goose_run's own invocation already learned
   # this - a stream that ignores SIGTERM otherwise just hangs until it
   # exits on its own. --kill-after=10s is the same fix, scaled to a
   # ~50-token probe rather than a full run.
   out=$(GOOSE_MODE=auto GOOSE_MAX_TURNS=1 \
         timeout --kill-after=10s "${GSP_PROBE_TIMEOUT:-120}" \
-        goose run --no-session --recipe probe \
+        goose run --no-session --recipe "$rfile" \
         ${1:+--provider "$1"} ${2:+--model "$2"} 2>&1) || st=$?
   [[ $(classify_out "$out" "$st") == ok ]]
 }
@@ -1240,6 +1265,13 @@ goose_run() {
     note "$recipe: --post-ref is required for a push recipe (FR-005)"
     return 1
   fi
+
+  # §4.3: resolved once, here - before any rung, any `goose run`, any
+  # fallback.log row - so a missing recipe is one loud invocation error
+  # rather than a ladder's worth of identical failures. $recipe itself
+  # stays the bare name every log, ledger and lookup below uses.
+  local rfile
+  rfile=$(recipe_file "$recipe") || return 1
 
   # Rung 0: the caller's explicit override, else whatever the recipe pins.
   # Passing neither flag lets the recipe speak for itself, exactly as before.
@@ -1408,7 +1440,7 @@ goose_run() {
     # the command. $recipe itself is never reassigned - the fallback.log
     # row below, $rver, $mt_title and every telemetry row keep the
     # original recipe's name and version, exactly as before.
-    run_recipe=$recipe; acp_strip=0
+    run_recipe=$rfile; acp_strip=0
     if _verdict_schema_recipe "$recipe" \
        && [[ ${prov:-$r0_p} == claude-acp ]]; then
       if _strip_response_recipe "$recipe" "$rcpdir/$recipe.yaml"; then

@@ -14,6 +14,15 @@
 
 L="$tmp/ladder"; mkdir -p "$L/bin" "$L/recipes" "$L/main"
 
+# §4.3 (2026-10-19): goose is handed "$RECIPES/<name>.yaml" now, and a
+# name $RECIPES does not hold fails the invocation before any rung. The
+# fixture $RECIPES therefore has to hold every recipe these cases drive.
+# They carry no version: or title:, so every other resolution these
+# cases make reads exactly what it read before the fixture existed.
+for _r in impl pr-review pr-fix spec-author probe; do
+  printf '# ladder fixture: %s\n' "$_r" > "$L/recipes/$_r.yaml"
+done; unset _r
+
 # bin/gsp is a library followed by a command dispatcher (the split
 # tests/hardening, tests/telemetry and tests/calibration already use):
 # everything up to `cmd=${1:-}` is the library, and a case that wants

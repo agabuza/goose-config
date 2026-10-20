@@ -12,6 +12,15 @@
 
 G="$tmp/gates"; mkdir -p "$G/bin" "$G/recipes"
 
+# §4.3 (2026-10-19): goose is handed "$RECIPES/<name>.yaml" now, and a
+# name $RECIPES does not hold fails the invocation before any rung, so
+# the fixture $RECIPES has to hold the recipes a gate run reaches - the
+# local digest of a new failure, and the opt-in retrospective. They
+# carry no version: or title:, so nothing else resolves differently.
+for _r in testdigest retro; do
+  printf '# gates fixture: %s\n' "$_r" > "$G/recipes/$_r.yaml"
+done; unset _r
+
 # The library split tests/hardening uses: everything up to the command
 # dispatcher, so gate_list_for/gate_parse/gate_budget can be called
 # directly without inventing an argument to reach them.
