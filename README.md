@@ -779,12 +779,33 @@ file verbatim; `--prior` prints the compact unsettled block a round >= 2
 reviewer is handed in place of the PR's whole inline-comment history;
 `--rebuild` refreshes it first. `gsp clean <pr>` removes it.
 
-Two ceilings come with it. `GSP_CASE_ROUND_CAP` (default 5, `0`
+Two ceilings come with it. `GSP_CASE_ROUND_CAP` (default 3, `0`
 unlimited) is a per-PR round cap every driver reads from the same
 function, so two `gsp loop` invocations against one PR no longer grant
 three fresh rounds each; reaching it writes
 `$GSP_CACHE/case/pr<N>-escalation.md` and exits 4 without starting
-another round. `GSP_REVIEW_BEHIND_LIMIT` (default 20, `0` no limit)
+another round. 3 is ENS-WORKFLOW-001 §2.3's own three-rounds-per-PR
+budget: the cap used to ship at 5 and so sat two rounds above the
+budget it was meant to hold, which is what let rounds 4 and 5 run as
+ordinary rounds.
+
+Raising it above 3 takes a stated reason in the same invocation
+(2026-10-19, FR-015): `GSP_CASE_ROUND_CAP=6` together with
+`GSP_CASE_ROUND_CAP_REASON="owner: release blocker"`, or the equivalent
+`--round-cap 6 --round-cap-reason "..."` flag pair on `gsp review`,
+`gsp loop`, `gsp build`, `gsp build-pr` or `gsp feature`. The flag wins
+where both are given. A raise with no reason is refused before any model
+call, naming §2.3 — never a silent fall back to 3 (that would discard
+the intent without saying so) and never a silent "cap reached" (which
+would be indistinguishable from a loop that had honestly run out of
+budget). `0` is the largest raise there is, so it needs a reason too. A
+value at or below 3 needs none. Every accepted raise leaves exactly one
+`round-cap`/`override` row in `$GSP_CACHE/incidents.log` carrying the
+role, the PR, the cap and the reason as given — once per invocation, not
+once per round — so a PR whose cap is raised again and again shows up as
+a group in `gsp incidents summary` instead of as lost scrollback.
+
+`GSP_REVIEW_BEHIND_LIMIT` (default 20, `0` no limit)
 refuses to review a branch further behind its base than that, with the
 exact rebase commands for the PR's own worktree - and the review clone
 now refetches `origin/<base>` from the real remote on every round, not
