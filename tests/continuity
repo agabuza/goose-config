@@ -1257,9 +1257,16 @@ PY
 ok
 
 # --- FR-010/FR-011/FR-012: one authoritative, persistent round cap ---
-# At 4 rounds (cap 5) the next review proceeds.
+# v1.0.2: the default is 3, ENS-WORKFLOW-001 §2.3's own budget, where it
+# used to be 5 and so sat two rounds ABOVE the budget it enforced.
+[[ $(sed -n 's/^DEFAULT_ROUND_CAP = \([0-9]*\).*/\1/p' "$KC") == 3 ]] \
+  || fail "FR-010 libexec/gsp-case DEFAULT_ROUND_CAP is not 3"; ok
+[[ $(sed -n 's/^CASE_ROUND_CAP_DEFAULT=\([0-9]*\).*/\1/p' \
+       "$repo/bin/gsp") == 3 ]] \
+  || fail "FR-010 bin/gsp CASE_ROUND_CAP_DEFAULT is not 3"; ok
+# At 2 rounds (cap 3, GSP_CASE_ROUND_CAP unset) the next review proceeds.
 c10="$K/c-fr010"; mkdir -p "$c10"
-for n in 1 2 3 4; do
+for n in 1 2; do
   round "$c10" 7 "$n" <<EOF
 ## Verdict
 \`ISSUES: 1\`
@@ -1272,18 +1279,18 @@ for n in 1 2 3 4; do
 - **What:** still open after round $n.
 EOF
 done
-gspq "$c10" review 7 >"$c10/out4" 2>&1 \
-  || fail "FR-010 round 5 of 5 was refused: $(tail -20 "$c10/out4")"
-[[ -e "$c10/goose.argv" ]] || fail "FR-010 round 5 never ran"; ok
-# The round-5 file the review just wrote puts the PR AT the cap.
-[[ -r "$c10/pr7-round5.md" ]] || fail "FR-010 round 5 wrote no findings"; ok
-rc=0; gspq "$c10" review 7 >"$c10/out5" 2>&1 || rc=$?
+gspq "$c10" review 7 >"$c10/out2" 2>&1 \
+  || fail "FR-010 round 3 of 3 was refused: $(tail -20 "$c10/out2")"
+[[ -e "$c10/goose.argv" ]] || fail "FR-010 round 3 never ran"; ok
+# The round-3 file the review just wrote puts the PR AT the cap.
+[[ -r "$c10/pr7-round3.md" ]] || fail "FR-010 round 3 wrote no findings"; ok
+rc=0; gspq "$c10" review 7 >"$c10/out3" 2>&1 || rc=$?
 [[ $rc -eq 4 ]] || fail "FR-010/FR-011 cap exit was $rc, want 4"; ok
-grep -q 'per-PR cap' "$c10/out5" \
-  || fail "FR-010 no cap message: $(cat "$c10/out5")"; ok
+grep -q 'per-PR cap' "$c10/out3" \
+  || fail "FR-010 no cap message: $(cat "$c10/out3")"; ok
 [[ -r "$c10/case/pr7-escalation.md" ]] \
   || fail "FR-011 no escalation file at \$CACHE/case/pr7-escalation.md"; ok
-grep -q "$c10/case/pr7-escalation.md" "$c10/out5" \
+grep -q "$c10/case/pr7-escalation.md" "$c10/out3" \
   || fail "FR-011 the message does not name the escalation file"; ok
 # FR-011: every surviving item, by id and clause.
 python3 - "$c10/case/pr7.json" "$c10/case/pr7-escalation.md" <<'PY' \
@@ -1298,13 +1305,36 @@ for f in alive:
     assert f["clause"] in text, (f["clause"], text)
 PY
 ok
-# `0` is unlimited, the convention GSP_SPECLOOP_MAX already set.
-GSP_CASE_ROUND_CAP=0 gspq "$c10" review 7 >"$c10/out0" 2>&1 \
+# `0` is unlimited, the convention GSP_SPECLOOP_MAX already set - but it
+# is also the largest raise there is, so FR-015 wants its reason.
+GSP_CASE_ROUND_CAP=0 GSP_CASE_ROUND_CAP_REASON="unlimited, on purpose" \
+  gspq "$c10" review 7 >"$c10/out0" 2>&1 \
   || fail "FR-010 GSP_CASE_ROUND_CAP=0 is not unlimited"; ok
 GSP_CASE_ROUND_CAP=notanumber gspq "$c10" review 7 >"$c10/outbad" 2>&1 \
   && fail "FR-010 a non-integer cap was accepted"
 grep -q 'GSP_CASE_ROUND_CAP must be a non-negative' "$c10/outbad" \
   || fail "FR-010 bad cap message: $(cat "$c10/outbad")"; ok
+# FR-010's third acceptance: the round-4 fixture that proceeded under the
+# old default of 5 now reads 3 and refuses.
+c10c="$K/c-fr010c"; mkdir -p "$c10c"
+for n in 1 2 3 4; do
+  round "$c10c" 7 "$n" <<EOF
+## Verdict
+\`ISSUES: 1\`
+
+## Findings
+
+### F1 - BLOCKER - a finding that outlives round $n unresolved
+- **Where:** \`bin/gsp:7\`
+- **Rule:** FR-010
+- **What:** still open after round $n.
+EOF
+done
+rc=0; gspq "$c10c" review 7 >"$c10c/out" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] \
+  || fail "FR-010 the round-4 fixture still reads the old cap 5 (exit $rc)"; ok
+[[ ! -e "$c10c/goose.argv" ]] \
+  || fail "FR-010 the round-4 fixture reached goose_run"; ok
 
 # FR-010's second acceptance: two separate `gsp loop` invocations, each
 # with its own local default max, against the same PR. The second must
@@ -1351,6 +1381,216 @@ grep -q 'counts toward this' "$c10b/case/pr7-escalation.md" \
 # The cap lives in ONE place, read by every driver.
 [[ $(grep -c 'case_round_cap "\$' "$repo/bin/gsp") -ge 4 ]] \
   || fail "FR-010 not every round driver calls case_round_cap"; ok
+
+# --- FR-015: a cap above the default carries a reason (v1.0.2) -------
+# capcount <cache> : round-cap/override rows in that cache's incident log.
+capcount() {
+  [[ -r "$1/incidents.log" ]] || { echo 0; return; }
+  awk -F'\t' '$3 == "round-cap" && $5 == "override"' "$1/incidents.log" \
+    | grep -c . || true
+}
+# fourround <cache> : four completed rounds with one finding still open -
+# the fixture that proceeded as an ordinary round under the old cap of 5.
+fourround() {
+  local c=$1 n
+  mkdir -p "$c"
+  for n in 1 2 3 4; do
+    round "$c" 7 "$n" <<EOF
+## Verdict
+\`ISSUES: 1\`
+
+## Findings
+
+### F1 - BLOCKER - a finding that outlives round $n unresolved
+- **Where:** \`bin/gsp:7\`
+- **Rule:** FR-015
+- **What:** still open after round $n.
+EOF
+  done
+}
+
+# A raise with no reason is refused, before any goose_run, naming §2.3.
+c15="$K/c-fr015"; fourround "$c15"
+rc=0
+GSP_CASE_ROUND_CAP=6 gspq "$c15" review 7 >"$c15/noreason" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-015 an unreasoned raise to 6 was accepted"; ok
+grep -q '§2.3' "$c15/noreason" \
+  || fail "FR-015 the refusal does not name §2.3: $(cat "$c15/noreason")"; ok
+grep -q 'ENS-WORKFLOW-001' "$c15/noreason" \
+  || fail "FR-015 the refusal does not name ENS-WORKFLOW-001"; ok
+grep -q 'stated reason' "$c15/noreason" \
+  || fail "FR-015 the refusal does not say a reason is needed"; ok
+[[ ! -e "$c15/goose.argv" ]] \
+  || fail "FR-015 an unreasoned raise still reached goose_run"; ok
+# Never a silent "cap reached": that is indistinguishable from a loop
+# that had honestly run out of budget, which is the whole point.
+grep -q 'per-PR cap' "$c15/noreason" \
+  && fail "FR-015 the refusal masqueraded as a spent cap"; ok
+[[ $(capcount "$c15") -eq 0 ]] \
+  || fail "FR-015 a REFUSED raise was logged as an override"; ok
+# `0` is unlimited, the largest raise there is, and not exempt.
+rc=0
+GSP_CASE_ROUND_CAP=0 gspq "$c15" review 7 >"$c15/zero" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-015 an unreasoned raise to 0 was accepted"; ok
+grep -q '§2.3' "$c15/zero" \
+  || fail "FR-015 the 0 refusal does not name §2.3"; ok
+[[ ! -e "$c15/goose.argv" ]] \
+  || fail "FR-015 an unreasoned 0 still reached goose_run"; ok
+
+# A value at or below the default needs no reason - lowering a ceiling
+# needs no justification - and writes no row. It also GOVERNS: the round
+# is capped at 2, not at the default 3.
+c15b="$K/c-fr015b"; mkdir -p "$c15b"
+round "$c15b" 7 1 <<'EOF'
+## Verdict
+`ISSUES: 1`
+
+## Findings
+
+### F1 - BLOCKER - a finding the lowered cap still sees
+- **Where:** `bin/gsp:7`
+- **Rule:** FR-015
+- **What:** still open after round 1.
+EOF
+GSP_CASE_ROUND_CAP=2 gspq "$c15b" review 7 >"$c15b/low" 2>&1 \
+  || fail "FR-015 cap 2 at 1 round was refused: $(tail -20 "$c15b/low")"; ok
+[[ $(capcount "$c15b") -eq 0 ]] \
+  || fail "FR-015 a cap at or below the default was logged as a raise"; ok
+rc=0; GSP_CASE_ROUND_CAP=2 gspq "$c15b" review 7 >"$c15b/low2" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] \
+  || fail "FR-015 cap 2 did not govern at 2 rounds done (exit $rc)"; ok
+
+# The same raise WITH a reason proceeds, and leaves exactly one row.
+c15c="$K/c-fr015c"; mkdir -p "$c15c"
+for n in 1 2; do
+  round "$c15c" 7 "$n" <<EOF
+## Verdict
+\`ISSUES: 1\`
+
+## Findings
+
+### F1 - BLOCKER - a finding carried past the default cap
+- **Where:** \`bin/gsp:7\`
+- **Rule:** FR-015
+- **What:** still open after round $n.
+EOF
+done
+GSP_CASE_ROUND_CAP=6 \
+  GSP_CASE_ROUND_CAP_REASON="owner: release blocker" \
+  gspq "$c15c" review 7 >"$c15c/env" 2>&1 \
+  || fail "FR-015 a reasoned raise was refused: $(tail -20 "$c15c/env")"; ok
+[[ -r "$c15c/pr7-round3.md" ]] \
+  || fail "FR-015 the reasoned raise ran no round"; ok
+[[ $(capcount "$c15c") -eq 1 ]] \
+  || fail "FR-015 want exactly 1 round-cap row, got $(capcount "$c15c")"; ok
+awk -F'\t' '$3 == "round-cap"' "$c15c/incidents.log" > "$c15c/row"
+grep -q 'override' "$c15c/row" \
+  || fail "FR-015 the row's result is not 'override': $(cat "$c15c/row")"; ok
+grep -q 'review pr#7' "$c15c/row" \
+  || fail "FR-015 the row's subject lacks the role and the PR"; ok
+grep -q 'cap=6' "$c15c/row" \
+  || fail "FR-015 the row's detail lacks cap=6"; ok
+grep -q 'owner: release blocker' "$c15c/row" \
+  || fail "FR-015 the row's detail lacks the reason as given"; ok
+
+# Once per INVOCATION, not once per round. `gsp loop` checks the cap in
+# its own loop body and again in the `gsp review` child it spawns, so one
+# invocation makes two cap checks across a process boundary - which is
+# what the exported sentinel has to survive. Two checks, one row.
+c15d="$K/c-fr015d"; mkdir -p "$c15d"
+for n in 1 2; do
+  round "$c15d" 7 "$n" <<EOF
+## Verdict
+\`ISSUES: 1\`
+
+## Findings
+
+### F1 - BLOCKER - a finding the loop carries into its own review child
+- **Where:** \`bin/gsp:7\`
+- **Rule:** FR-015
+- **What:** still open after round $n.
+EOF
+done
+GSP_CASE_ROUND_CAP=6 GSP_CASE_ROUND_CAP_REASON="owner: two checks" \
+  gspq "$c15d" loop 7 >"$c15d/loop" 2>&1 \
+  || fail "FR-015 the reasoned loop failed: $(tail -20 "$c15d/loop")"; ok
+[[ -r "$c15d/pr7-round3.md" ]] \
+  || fail "FR-015 the loop's review child never ran"; ok
+[[ $(capcount "$c15d") -eq 1 ]] \
+  || fail "FR-015 two cap checks in one invocation wrote \
+$(capcount "$c15d") rows, want 1"; ok
+grep -q 'loop pr#7' "$c15d/incidents.log" \
+  || fail "FR-015 the row names the child's role, not the invocation's"; ok
+
+# The flag pair carries identical weight, and where both forms are given
+# the flag's value is the one that governs AND the one that is logged.
+c15e="$K/c-fr015e"; mkdir -p "$c15e"
+for n in 1 2; do
+  round "$c15e" 7 "$n" <<EOF
+## Verdict
+\`ISSUES: 1\`
+
+## Findings
+
+### F1 - BLOCKER - a finding raised past the cap by flag
+- **Where:** \`bin/gsp:7\`
+- **Rule:** FR-015
+- **What:** still open after round $n.
+EOF
+done
+gspq "$c15e" review 7 --round-cap 7 \
+  --round-cap-reason "flag: the stated reason" >"$c15e/flag" 2>&1 \
+  || fail "FR-015 the flag pair was refused: $(tail -20 "$c15e/flag")"; ok
+[[ -r "$c15e/pr7-round3.md" ]] || fail "FR-015 the flag pair ran no round"; ok
+[[ $(capcount "$c15e") -eq 1 ]] \
+  || fail "FR-015 the flag pair wrote $(capcount "$c15e") rows, want 1"; ok
+grep -q 'cap=7' "$c15e/incidents.log" \
+  || fail "FR-015 the flag's cap is not the one logged"; ok
+grep -q 'flag: the stated reason' "$c15e/incidents.log" \
+  || fail "FR-015 the flag's reason is not the one logged"; ok
+# A flag raise with no reason is refused exactly as the env pair is.
+c15f="$K/c-fr015f"; fourround "$c15f"
+rc=0
+gspq "$c15f" review 7 --round-cap 6 >"$c15f/out" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-015 an unreasoned --round-cap was accepted"; ok
+grep -q '§2.3' "$c15f/out" \
+  || fail "FR-015 the flag refusal does not name §2.3"; ok
+# Both forms together: the flag wins, over a LOWER environment cap, and
+# the flag's reason is the one recorded.
+c15g="$K/c-fr015g"; mkdir -p "$c15g"
+for n in 1 2 3; do
+  round "$c15g" 7 "$n" <<EOF
+## Verdict
+\`ISSUES: 1\`
+
+## Findings
+
+### F1 - BLOCKER - a finding the flag's higher cap carries
+- **Where:** \`bin/gsp:7\`
+- **Rule:** FR-015
+- **What:** still open after round $n.
+EOF
+done
+GSP_CASE_ROUND_CAP=4 GSP_CASE_ROUND_CAP_REASON="env: the other reason" \
+  gspq "$c15g" review 7 --round-cap 9 \
+    --round-cap-reason "flag: wins over the environment" \
+    >"$c15g/both" 2>&1 \
+  || fail "FR-015 both forms together were refused: $(tail -20 "$c15g/both")"
+ok
+grep -q 'cap=9' "$c15g/incidents.log" \
+  || fail "FR-015 the environment's cap was logged over the flag's"; ok
+grep -q 'flag: wins over the environment' "$c15g/incidents.log" \
+  || fail "FR-015 the environment's reason was logged over the flag's"; ok
+grep -q 'env: the other reason' "$c15g/incidents.log" \
+  && fail "FR-015 the environment's reason reached the row"; ok
+# A blank reason is no reason: whitespace is not a justification.
+c15h="$K/c-fr015h"; fourround "$c15h"
+rc=0
+GSP_CASE_ROUND_CAP=6 GSP_CASE_ROUND_CAP_REASON="   " \
+  gspq "$c15h" review 7 >"$c15h/blank" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-015 a whitespace-only reason was accepted"; ok
+[[ $(capcount "$c15h") -eq 0 ]] \
+  || fail "FR-015 a whitespace-only reason was logged as an override"; ok
 
 # --- `gsp case <pr>`: the read command (§3) --------------------------
 cse=$(gspq "$c10b" case 7 2>/dev/null) || fail "gsp case 7 failed"

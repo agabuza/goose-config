@@ -118,9 +118,11 @@ note() { echo "gsp: $*" >&2; }
 # had is the single source for both messages - the main USAGE block below is
 # untouched.
 declare -A SUBCMD_USAGE=(
-  [review]='usage: gsp review <pr> [focus]   (cloud, read-only)'
+  [review]='usage: gsp review <pr> [focus]
+     [--round-cap <n> --round-cap-reason "<text>"]   (cloud, read-only)'
   [fix]='usage: gsp fix <pr> [findings-file]   (cloud)'
-  [loop]='usage: gsp loop <pr> [max-rounds] [--reopen "<reason>"]   (cloud)'
+  [loop]='usage: gsp loop <pr> [max-rounds] [--reopen "<reason>"]
+     [--round-cap <n> --round-cap-reason "<text>"]   (cloud)'
   [specloop]='usage: gsp specloop <pr> [--reopen "<reason>"]   (cloud)'
   [specreview]='usage: gsp specreview <pr> [focus]   (cloud)'
   [body]='usage: gsp body <spec-file> "<what>" <spec-pr> [gate-label]
@@ -149,7 +151,8 @@ declare -A SUBCMD_USAGE=(
   [integrate]='usage: gsp integrate <pr>'
   [worktree]='usage: gsp worktree <pr>'
   [ready]='usage: gsp ready <pr> [gate-label]   (local, free)'
-  [build-pr]='usage: gsp build-pr <merged-spec-pr> ["focus"] [max-rounds]'
+  [build-pr]='usage: gsp build-pr <merged-spec-pr> ["focus"] [max-rounds]
+     [--round-cap <n> --round-cap-reason "<text>"]'
   [case]="usage: gsp case <pr> [--json] [--prior] [--rebuild]
      The per-PR case file: every tracked finding by stable id, with the
      status the fixer's own round comment gave it. Local and free.
@@ -185,7 +188,9 @@ need_pr() {
 #
 # Tab-separated, one line per event, deliberately greppable:
 #   when  pid  kind  subject  result  detail
-# kind is model|gh|gate|git|halt. Read it with `gsp incidents`.
+# kind is model|gh|gate|git|halt, plus the kinds later units added of
+# their own: review (ENS-GSP-CALIB-001 FR-009) and round-cap
+# (ENS-GSP-CONT-001 FR-015). Read it with `gsp incidents`.
 incident() {   # incident <kind> <subject> <result> [detail]
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$$" "$1" "$2" "$3" \
     "$(printf '%s' "${4:-}" | tr '\n\t' '  ' | cut -c1-400)" \
@@ -2317,18 +2322,84 @@ case_rounds_done() {   # case_rounds_done <pr>
   echo $(( n > 0 ? n - 1 : 0 ))
 }
 
+# FR-010 (v1.0.2): THE default, 3, and the same number libexec/gsp-case's
+# own DEFAULT_ROUND_CAP carries. 3 coincides with ENS-WORKFLOW-001 §2.3's
+# three-rounds-per-PR budget, which this cap used to sit two rounds above.
+CASE_ROUND_CAP_DEFAULT=3
+
+# FR-015: strip `--round-cap <n>` / `--round-cap-reason "<text>"` out of a
+# round-driving command's arguments and carry them onward as the two
+# environment variables, EXPORTED - which is how "the flag wins" is
+# implemented (it overwrites the variable) and how one invocation's raise
+# reaches the `gsp review` children `loop` and `build` spawn, so the
+# incident row below stays one per invocation and not one per round.
+# The surviving arguments come back in ROUND_CAP_REST.
+round_cap_args() {   # round_cap_args "$@"  -> sets ROUND_CAP_REST
+  ROUND_CAP_REST=()
+  while (( $# )); do
+    case "$1" in
+      --round-cap)
+        [[ $# -ge 2 && -n ${2:-} ]] || die "--round-cap needs a number"
+        export GSP_CASE_ROUND_CAP="$2"; shift 2 ;;
+      --round-cap-reason)
+        [[ $# -ge 2 && -n ${2:-} ]] \
+          || die "--round-cap-reason needs a reason"
+        export GSP_CASE_ROUND_CAP_REASON="$2"; shift 2 ;;
+      *) ROUND_CAP_REST+=("$1"); shift ;;
+    esac
+  done
+}
+
+# FR-015: a cap above the default is refused unless the same invocation
+# states why, and every accepted raise leaves exactly one incidents.log
+# row. Called from case_round_cap, so the refusal lands before any
+# goose_run on every command that drives rounds.
+case_round_cap_reason() {   # case_round_cap_reason <pr> <cap>
+  local pr=$1 cap=$2 st=0
+  gsp_case "$pr" capcheck --cap "$cap" \
+    --reason "${GSP_CASE_ROUND_CAP_REASON:-}" >/dev/null 2>&1 || st=$?
+  if (( st == 1 )); then
+    # Never a silent fall back to the default (that would discard the
+    # operator's intent without saying so) and never a silent "cap
+    # reached" (indistinguishable from an honestly spent budget). A
+    # missing reason is a configuration error, handled as a non-numeric
+    # cap already is above.
+    die "GSP_CASE_ROUND_CAP=$cap raises the per-PR round cap above
+     $CASE_ROUND_CAP_DEFAULT, which is ENS-WORKFLOW-001 §2.3's three-round
+     budget per PR. A higher cap needs a stated reason: set
+     GSP_CASE_ROUND_CAP_REASON=\"<text>\" or pass --round-cap $cap
+     --round-cap-reason \"<text>\". 0 means unlimited and is the largest
+     raise there is, so it needs a reason too (FR-015)."
+  fi
+  (( st == 0 )) || return 0   # a broken helper is not a hard stop
+  # Exactly one row per invocation. The sentinel is exported so the
+  # `gsp review` children a loop spawns inherit it and stay quiet.
+  [[ ${GSP_ROUND_CAP_LOGGED:-} == 1 ]] && return 0
+  [[ $cap == "$CASE_ROUND_CAP_DEFAULT" ]] && return 0
+  (( cap > CASE_ROUND_CAP_DEFAULT || cap == 0 )) || return 0
+  # The role is the subcommand that drove the rounds - `loop`, `build`,
+  # `review` - which is what `$cmd` already holds (bin/gsp:3190).
+  incident round-cap "${cmd:-gsp} pr#$pr" override \
+    "cap=$cap reason=${GSP_CASE_ROUND_CAP_REASON:-}"
+  export GSP_ROUND_CAP_LOGGED=1
+  return 0
+}
+
 # FR-010/FR-011: 0 while another round is allowed. On the cap it writes the
 # escalation summary, says where, and returns 1 - the caller exits 4, a code
 # that collides with neither `die` (1), `gsp coverage` (2) nor `is_decide` (3).
 case_round_cap() {   # case_round_cap <pr>
   local pr=$1 done_n cap esc st=0
   [[ -n ${CASE_LIB:-} && -r ${CASE_LIB:-} ]] || return 0
-  cap=${GSP_CASE_ROUND_CAP:-5}
+  cap=${GSP_CASE_ROUND_CAP:-$CASE_ROUND_CAP_DEFAULT}
   # A misspelt cap is a configuration error, never a silent "cap reached":
   # treating it as the latter would stop every round on this PR and look
   # exactly like a converging loop that had run out of budget.
   [[ $cap =~ ^[0-9]+$ ]] || die "GSP_CASE_ROUND_CAP must be a non-negative
      integer (0 = unlimited); got '$cap'"
+  # FR-015, before the cap is believed: a raise without a reason is not a
+  # cap at all, and this refuses it ahead of any goose_run.
+  case_round_cap_reason "$pr" "$cap"
   done_n=$(case_rounds_done "$pr")
   gsp_case "$pr" cap --rounds-done "$done_n" --cap "$cap" \
     >/dev/null 2>&1 || st=$?
@@ -2342,8 +2413,11 @@ case_round_cap() {   # case_round_cap <pr>
   note "This cap is state on the PR, not on this invocation: re-running any"
   note "looping command will refuse again until the findings are settled."
   [[ -n $esc ]] && note "Surviving findings and owner decisions: $esc"
-  note "Decide (ENS-WORKFLOW-001 §2.3), or raise the cap deliberately with"
-  note "GSP_CASE_ROUND_CAP=<n> (0 = unlimited)."
+  note "Decide (ENS-WORKFLOW-001 §2.3, whose three-round budget this cap now"
+  note "coincides with), or raise the cap deliberately - which takes a stated"
+  note "reason (FR-015): GSP_CASE_ROUND_CAP=<n> with"
+  note "GSP_CASE_ROUND_CAP_REASON=\"<text>\", or --round-cap <n>"
+  note "--round-cap-reason \"<text>\". 0 is unlimited and needs one too."
   return 1
 }
 
@@ -3835,6 +3909,10 @@ usage)
 
 review)
   subcmd_help review "${1:-}"
+  # FR-015: the flag pair carries identical weight to the environment pair,
+  # on every command that drives rounds - a bare `gsp review` among them,
+  # because FR-010's cap is checked there too.
+  round_cap_args "$@"; set -- "${ROUND_CAP_REST[@]+"${ROUND_CAP_REST[@]}"}"
   need_pr "${1:-}" review
   pr=$1; focus=${2:-}
   # FR-010/FR-011, first thing: the cap is per-PR state, so a MANUAL review
@@ -4715,6 +4793,9 @@ define)
 
 build-pr)
   subcmd_help build-pr "${1:-}"
+  # FR-015. `round_cap_args` EXPORTS what it finds, so the `exec "$0" build`
+  # below carries the raise and its reason onward without a fourth argument.
+  round_cap_args "$@"; set -- "${ROUND_CAP_REST[@]+"${ROUND_CAP_REST[@]}"}"
   need_pr "${1:-}" build-pr
   # Unattended run: a spent subscription must park and resume, not abort and
   # leave a half-built PR behind. Swapping providers is still tried first;
@@ -4772,6 +4853,8 @@ build)
   # keep the old fail-fast behaviour, or GSP_ON_LIMIT=wait to hold the
   # original model rather than accept a demotion.
   export GSP_WAIT_MAX=${GSP_WAIT_MAX:-1800}
+  # FR-015's flag pair, before the positional max-rounds is read.
+  round_cap_args "$@"; set -- "${ROUND_CAP_REST[@]+"${ROUND_CAP_REST[@]}"}"
   # THE SECOND OF THE TWO COMMANDS. Takes a merged specification by name and
   # implements it: first push, then review -> fix until the reviewer says
   # READY. Stops there. Merging the implementation is yours too.
@@ -5263,6 +5346,8 @@ feature)
   # keep the old fail-fast behaviour, or GSP_ON_LIMIT=wait to hold the
   # original model rather than accept a demotion.
   export GSP_WAIT_MAX=${GSP_WAIT_MAX:-1800}
+  # FR-015's flag pair; this block drives rounds too (case_round_cap below).
+  round_cap_args "$@"; set -- "${ROUND_CAP_REST[@]+"${ROUND_CAP_REST[@]}"}"
   # Fire-and-forget: route -> [spec round] -> implement -> review round -> ready.
   # It stops at READY. It never merges (section 5), and it halts rather than
   # guessing at the four places ENS-WORKFLOW-001 says the call is not an
@@ -6028,6 +6113,8 @@ loop)
     esac
   done
   set -- "${lp_args[@]+"${lp_args[@]}"}"
+  # FR-015's flag pair, after --reopen has had its own say.
+  round_cap_args "$@"; set -- "${ROUND_CAP_REST[@]+"${ROUND_CAP_REST[@]}"}"
   need_pr "${1:-}" loop
   [[ $# -ge 1 ]] || die "usage: gsp loop <pr> [max-rounds] [--reopen \"<r>\"]"
   pr=$1; max=${2:-3}
@@ -6079,7 +6166,8 @@ loop)
   done
   echo "gsp: this invocation's $max-round budget is spent without a READY"
   echo "     verdict. Read $CACHE/pr$pr-round*.md and decide. The per-PR cap"
-  echo "     (GSP_CASE_ROUND_CAP, default 5) is counted separately."
+  echo "     (GSP_CASE_ROUND_CAP, default 3) is counted separately, and a"
+  echo "     cap above 3 needs --round-cap-reason (FR-015)."
   ;;
 
 ""|-h|--help|help)
@@ -6338,9 +6426,17 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_CASE_LIB=<path>       the case-file helper (default
                            ~/.local/libexec/gsp-case)
      GSP_CASE_ROUND_CAP=<n>    per-PR review-round ceiling, counted on the PR
-                           and not on the invocation (default 5; 0 = unlimited).
+                           and not on the invocation (default 3, which is
+                           ENS-WORKFLOW-001 §2.3's budget; 0 = unlimited).
                            Reaching it writes
                            ~/.cache/gsp/case/pr<N>-escalation.md and exits 4
+     GSP_CASE_ROUND_CAP_REASON=<text>  why the cap is raised above 3. REQUIRED
+                           for any raise, 0 included; a raise without one is
+                           refused before any model call and logged nowhere.
+                           Each accepted raise writes one round-cap/override
+                           row to ~/.cache/gsp/incidents.log, once per
+                           invocation. --round-cap <n> --round-cap-reason
+                           "<text>" is the equivalent flag pair, and wins
      GSP_REVIEW_BEHIND_LIMIT=<n>  refuse to review a branch more than n commits
                            behind its base, with a rebase hint (default 20;
                            0 = no limit)

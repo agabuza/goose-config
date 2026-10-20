@@ -42,6 +42,7 @@ Subcommands:
     show      print the case file (text, or --json verbatim)
     prior     FR-008's compact unsettled-items block for the reviewer
     cap       FR-010's round-cap comparison (exit 4 when reached)
+    capcheck  FR-015's reasoned-raise check (exit 1 when unreasoned)
     escalate  FR-011's local escalation summary
 """
 from __future__ import annotations
@@ -67,7 +68,12 @@ STOP = set((
 ).split())
 
 JACCARD_MIN = 0.4          # FR-003, the constant already in production
-DEFAULT_ROUND_CAP = 5      # FR-010
+# FR-010 (v1.0.2): 3, so the cap COINCIDES with ENS-WORKFLOW-001 §2.3's
+# three-rounds-per-PR budget instead of sitting two rounds above it. The
+# previous 5 is what let round 4 and 5 run as ordinary rounds; a raise
+# past 3 now needs FR-015's stated reason. bin/gsp's `case_round_cap`
+# carries the same number and tests/continuity asserts the two agree.
+DEFAULT_ROUND_CAP = 3      # FR-010
 STATUSES = ("open", "fixed", "refused", "wontfix")
 
 # `### F<n> - SEVERITY - title`, with either dash the reviewer may emit.
@@ -657,13 +663,45 @@ def cmd_prior(args) -> int:
 
 
 def resolve_cap(raw: str | None) -> int:
-    """FR-010: default 5, `0` unlimited (GSP_SPECLOOP_MAX's convention)."""
+    """FR-010: default 3, `0` unlimited (GSP_SPECLOOP_MAX's convention)."""
     if raw is None or raw == "":
         return DEFAULT_ROUND_CAP
     if not re.fullmatch(r"[0-9]+", raw):
         sys.exit("gsp-case: GSP_CASE_ROUND_CAP must be a non-negative "
                  "integer (0 = unlimited); got '%s'" % raw)
     return int(raw)
+
+
+def cap_is_raise(cap: int) -> bool:
+    """FR-015: is this cap above the default, so it needs a reason?
+
+    `0` is unlimited, which is the LARGEST possible raise and therefore
+    never the exemption its numeric value would otherwise make it. A
+    value at or below the default needs no justification - lowering a
+    ceiling needs none.
+    """
+    return cap == 0 or cap > DEFAULT_ROUND_CAP
+
+
+def cmd_capcheck(args) -> int:
+    """FR-015: 0 when the cap as given is allowed, 1 when it needs a
+    reason it was not given. Print the resolved cap either way, so a
+    caller reads one number from one place.
+
+    Separate from `cap` because this answers "may this cap be used at
+    all", which is a configuration question, while `cap` answers "is
+    there another round left", which is state on the PR. Conflating the
+    two would make an unreasoned raise indistinguishable from a loop
+    that had honestly run out of budget - exactly what FR-015 forbids.
+    """
+    cap = resolve_cap(args.cap if args.cap is not None
+                      else os.environ.get("GSP_CASE_ROUND_CAP"))
+    reason = (args.reason if args.reason is not None
+              else os.environ.get("GSP_CASE_ROUND_CAP_REASON", ""))
+    print(cap)
+    if not cap_is_raise(cap):
+        return 0
+    return 0 if reason.strip() else 1
 
 
 def cmd_cap(args) -> int:
@@ -693,12 +731,18 @@ def cmd_escalate(args) -> int:
     os.makedirs(os.path.dirname(out), exist_ok=True)
     lines = ["# Round cap reached on #%d (ENS-GSP-CONT-001 FR-011)" % args.pr,
              "",
-             "Rounds completed: %d. Cap: %d (GSP_CASE_ROUND_CAP overrides; "
-             "0 = unlimited)." % (args.rounds_done, cap),
+             "Rounds completed: %d. Cap: %d - ENS-WORKFLOW-001 §2.3's "
+             "three-round budget." % (args.rounds_done, cap),
              "No further automatic round will start. A new-scope finding "
              "counts toward this",
              "cap like any other (FR-012, OD-GSP-CONT-001-001's interim "
              "default).",
+             "Raising the cap past %d needs a stated reason "
+             "(GSP_CASE_ROUND_CAP=<n> with" % DEFAULT_ROUND_CAP,
+             "GSP_CASE_ROUND_CAP_REASON=\"<text>\", or --round-cap <n> "
+             "--round-cap-reason \"<text>\");",
+             "`0` is unlimited and is the largest raise, so it needs one "
+             "too (FR-015).",
              "",
              "## Surviving findings"]
     if fs:
@@ -754,6 +798,11 @@ def main(argv: list[str]) -> int:
     c.add_argument("--rounds-done", required=True, type=int)
     c.add_argument("--cap", default=None)
     c.set_defaults(func=cmd_cap)
+
+    k = sub.add_parser("capcheck", help="FR-015's reasoned-raise check")
+    k.add_argument("--cap", default=None)
+    k.add_argument("--reason", default=None)
+    k.set_defaults(func=cmd_capcheck)
 
     e = sub.add_parser("escalate", help="FR-011's escalation summary")
     e.add_argument("--rounds-done", required=True, type=int)
