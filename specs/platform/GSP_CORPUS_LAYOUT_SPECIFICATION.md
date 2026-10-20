@@ -1,9 +1,10 @@
 # GSP Corpus Layout
 
 **Specification ID:** ENS-GSP-CORPUS-001
-**Status:** Proposed — owner-directed (2026-10-07); OD-GSP-CORPUS-001-001
-and OD-GSP-CORPUS-001-002 proposed.
-**Version:** 1.0.6
+**Status:** Proposed — owner-directed (2026-10-07);
+OD-GSP-CORPUS-001-001 and OD-GSP-CORPUS-001-002 are `accepted`; neither
+gates anything.
+**Version:** 1.0.7
 
 ## 0. Scope notes and open questions
 
@@ -35,10 +36,14 @@ paragraph below it. Correcting a manual line that the same change
 falsifies is not the phase-2 split; nothing else in the root files is
 touched.
 
-**0.4 Two calls are delegated and recorded `proposed`** (§2.6): where
+**0.4 Two delegated calls, both now `accepted`** (§2.6): where
 decision records live (OD-GSP-CORPUS-001-001) and whether
-`specs/index.json` is committed (OD-GSP-CORPUS-001-002). Neither blocks
-drafting or building; the owner accepts or reverses each at merge.
+`specs/index.json` is committed (OD-GSP-CORPUS-001-002). The owner
+accepted both unchanged on 2026-10-20, each at the answer its record
+already stated: a record stays under the specification its scope names
+(FR-004), and `specs/index.json` is not committed (FR-008). Neither
+blocked drafting or building, and neither is open now; nothing waits on
+either record.
 
 ## 1. Purpose
 
@@ -428,4 +433,4 @@ This specification is satisfied when:
     with no `queue.columns` marker still gets the six-column render
     (FR-011).
 
-**History:** see specs/changes/, newest v1.0.6
+**History:** see specs/changes/, newest v1.0.7
