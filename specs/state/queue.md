@@ -2,6 +2,5 @@
 
 | # | Title | Branch |
 |---|---|---|
-| #109 | fix(gsp): pass recipes by absolute path so a reviewed PR cannot supply its reviewer's recipe | fix/recipe-absolute-path |
 | #116 | spec(gsp-owner): proposed answers to OD-GSP-OWNER-001-001 for owner acceptance | spec/owner-od-answers |
 | #118 | feat(gsp-corpus): stable committed queue, live columns to cache (ENS-GSP-CORPUS-001 FR-007/010/011) | feat/gsp-corpus-layout-pr102 |
