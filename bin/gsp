@@ -2496,8 +2496,41 @@ receipt_status() {   # receipt_status <pr>
   printf '%s' "${s:-?}"
 }
 
-state_queue_row() {   # state_queue_row <pr> <branch> <title>
-  local n=$1 branch=$2 title=$3 r verdict rcpt
+# ENS-GSP-CORPUS-001 FR-007: the one `gh pr list` call behind both renders.
+# Memoised, so a stable queue and the live render of FR-010 cost one call.
+STATE_PR_LIST=''; STATE_PR_LIST_SET=''
+state_pr_list() {
+  [[ -n $STATE_PR_LIST_SET ]] && { printf '%s' "$STATE_PR_LIST"; return 0; }
+  STATE_PR_LIST=$(gh pr list --repo "$REPO" --state open \
+      --json number,title,headRefName \
+      -q '.[] | [.number, .headRefName, .title] | @tsv') \
+    || die "cannot list open PRs for $REPO"
+  STATE_PR_LIST_SET=1
+  printf '%s' "$STATE_PR_LIST"
+}
+
+# FR-011: the committed queue's column set is opt-in per repository, keyed
+# to the directory being rendered. No marker renders today's six columns;
+# `stable` renders the three of FR-007; anything else stops the command.
+state_columns() {   # state_columns <dir>  -> stable|live
+  local f=$1/queue.columns w
+  [[ -r $f ]] || { printf 'live'; return 0; }
+  w=$(tr -d '[:space:]' < "$f")
+  case $w in
+    stable|live) printf '%s' "$w" ;;
+    *) die "$f: '$w' is not a queue column set - use 'stable' or 'live'" ;;
+  esac
+}
+
+state_queue_row() {   # state_queue_row <mode> <pr> <branch> <title>
+  local mode=$1 n=$2 branch=$3 title=$4 r verdict rcpt
+  # FR-007: a stable row reads only `gh pr list`'s three fields, so no
+  # review round and no one machine's $GSP_CACHE can move a committed
+  # queue. A title is written in full; a `|` inside it stays escaped.
+  if [[ $mode == stable ]]; then
+    printf '| #%s | %s | %s |\n' "$n" "${title//|/\\|}" "$branch"
+    return 0
+  fi
   r=$(rounds_done "$n" 2>/dev/null || echo '?')
   verdict=$(last_verdict "$n")
   rcpt=$(receipt_status "$n")
@@ -2505,16 +2538,20 @@ state_queue_row() {   # state_queue_row <pr> <branch> <title>
     "$n" "${title//|/\\|}" "$branch" "$r" "${verdict:-none}" "$rcpt"
 }
 
-state_queue() {   # the queue.md table, open PRs sorted by number (deterministic)
-  local list
-  list=$(gh pr list --repo "$REPO" --state open --json number,title,headRefName \
-          -q '.[] | [.number, .headRefName, .title] | @tsv') \
-    || die "cannot list open PRs for $REPO"
-  printf '| # | Title | Branch | Rounds | Last verdict | Receipt |\n|---|---|---|---|---|---|\n'
+state_queue() {   # state_queue [stable|live]  open PRs sorted by number
+  local mode=${1:-live} list
+  list=$(state_pr_list)
+  if [[ $mode == stable ]]; then
+    printf '| # | Title | Branch |\n|---|---|---|\n'
+  else
+    printf '| # | Title | Branch | Rounds | Last verdict | Receipt |\n'
+    printf '|---|---|---|---|---|---|\n'
+  fi
   [[ -z $list ]] && return 0
-  printf '%s\n' "$list" | sort -k1,1n | while IFS=$'\t' read -r n branch title; do
+  printf '%s\n' "$list" | sort -k1,1n | while IFS=$'\t' read -r n branch title
+  do
     [[ -n $n ]] || continue
-    state_queue_row "$n" "$branch" "$title"
+    state_queue_row "$mode" "$n" "$branch" "$title"
   done
 }
 
@@ -2531,20 +2568,40 @@ state_decisions() {   # decisions.md: the register, open/proposed rows first
 }
 
 state_write() {   # state_write [dir]   default $MAIN/specs/state
-  local dir=${1:-$MAIN/specs/state} sha
+  local dir=${1:-$MAIN/specs/state} sha mode
   sha=$(spec_index sha) || die "cannot read the spec index sha ($SPEC_INDEX)"
   mkdir -p "$dir"
-  { state_header "$sha"; echo; state_queue; } > "$dir/queue.md"
+  mode=$(state_columns "$dir") || exit 1
+  { state_header "$sha"; echo; state_queue "$mode"; } > "$dir/queue.md"
   { state_header "$sha"; echo; state_decisions; } > "$dir/decisions.md"
   note "wrote $dir/queue.md and $dir/decisions.md (index $sha)"
+  # FR-010: the live columns are cache, not corpus. $GSP_CACHE lies
+  # outside every checkout, so this render is uncommitted by
+  # construction and .gitignore needs no new rule.
+  mkdir -p "$CACHE/state"
+  { state_header "$sha"; echo; state_queue live; } \
+    > "$CACHE/state/queue-live.md"
+  note "wrote $CACHE/state/queue-live.md (live columns, not committed)"
+  cat "$CACHE/state/queue-live.md"
+}
+
+# FR-010: reprint the last live render from disk, with no GitHub call.
+state_live() {   # state_live
+  local f=$CACHE/state/queue-live.md
+  [[ -r $f ]] || die "no live queue at $f - run gsp state write first"
+  cat "$f"
 }
 
 state_check() {   # state_check [dir]   exit 1 on a missing header or drift
-  local dir=${1:-$MAIN/specs/state} sha tmp f h rc=0
+  local dir=${1:-$MAIN/specs/state} sha tmp f h rc=0 mode
   sha=$(spec_index sha) || die "cannot read the spec index sha ($SPEC_INDEX)"
+  # FR-007/FR-011: re-render only the committed column set, so no live
+  # value can make a committed file drift. In `stable` mode nothing below
+  # reads $GSP_CACHE and no `gh pr view` call is made.
+  mode=$(state_columns "$dir") || exit 1
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/gsp-state.XXXXXX")
   trap "command rm -rf '$tmp'" RETURN
-  { state_header "$sha"; echo; state_queue; } > "$tmp/queue.md"
+  { state_header "$sha"; echo; state_queue "$mode"; } > "$tmp/queue.md"
   { state_header "$sha"; echo; state_decisions; } > "$tmp/decisions.md"
   for f in queue.md decisions.md; do
     if [[ ! -r "$dir/$f" ]]; then note "$dir/$f: missing (not committed)"; rc=1; continue; fi
@@ -4614,7 +4671,9 @@ state)
   case $sub in
     write) state_write "$@" ;;
     check) state_check "$@" ;;
-    *) die "usage: gsp state write [dir] | check [dir]   (local, free)" ;;
+    live)  state_live ;;
+    *) die "usage: gsp state write [dir] | check [dir] | live" \
+           "  (local, free)" ;;
   esac
   ;;
 
@@ -6282,9 +6341,12 @@ rather than fighting the shell over quotes.
   gsp changes draft <doc> [out]  split a version-history table into one change
                                 file per row under specs/changes/ (local, free)
   gsp state    write [dir]      render specs/state/{queue,decisions}.md from GitHub
-                                and the index, deterministically (local, free)
+                                and the index; <dir>/queue.columns picks the
+                                queue's columns (local, free)
   gsp state    check [dir]      exit 1 if a committed state file lost its header
                                 or differs from a fresh render (local, free)
+  gsp state    live             reprint the cached six-column queue, offline
+                                (local, free)
   gsp reading  <pr>             what a review round is handed from the index (local, free)
   gsp reading pack <ref>...     a bounded reading pack for any ids - "ENS-X-001 FR-015",
                                 ENS-X-001:§3.4, OD-…, a unique bare id, a doc id alone
