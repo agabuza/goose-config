@@ -13,6 +13,7 @@ libexec/gsp-clean
 libexec/gsp-decide
 libexec/gsp-drift
 libexec/gsp-models
+libexec/gsp-quota
 libexec/gsp-receipts
 libexec/gsp-recipe-lint
 libexec/gsp-recipe-sync
