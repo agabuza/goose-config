@@ -465,6 +465,20 @@ qv claude-acp 'claude-opus-5(1m)'
   || fail "FR-017 wrote $(ls "$QCACHE/quota"/*.json | wc -l) entries"; ok
 qv claude-acp 'claude-opus-5[1m]'
 (( QRC == 0 )) || fail "FR-017 the bracket entry lost its own verdict"; ok
+# an explicit --file is not keyed by the digest above, so the entry
+# must still NAME this rung: two rungs pointed at one file would
+# otherwise swap verdicts. A mismatch is a miss like any other.
+qreset; QFILE="$QCACHE/shared.json"
+qsay "$S1" '{"five_hour":{"utilization":1},"seven_day":{}}'
+qv claude-acp 'claude-opus-5[1m]'
+(( QRC == 0 )) || fail "FR-017 --file first rung: $QLINE"
+qsay "$S1" '{"five_hour":{"utilization":100},"seven_day":{}}'
+qv claude-acp 'claude-sonnet-5[1m]'
+(( QRC == 3 )) \
+  || fail "FR-017 a second rung read the first's --file verdict"; ok
+[[ $(qreqs "$S1") == 1 ]] \
+  || fail "FR-017 a --file rung mismatch did not re-fetch"; ok
+unset QFILE
 # eight parallel checks for one rung against a 1s stub make ONE request
 qreset; qsay "$S1" "$CLAUDE_OK"; printf '1\n' > "$S1/delay"
 command rm -f "$Q/par".*

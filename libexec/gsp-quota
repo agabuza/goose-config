@@ -484,15 +484,24 @@ def cache_save(path: str, provider: str, model: str, verdict: str,
             pass
 
 
-def cache_load(path: str, now: float, ttl: float) -> tuple | None:
+def cache_load(path: str, now: float, ttl: float,
+               provider: str, model: str) -> tuple | None:
     """-> (verdict, windows) while the entry is fresh, else None. An
-    unreadable, truncated or stale entry is a MISS, never an error."""
+    unreadable, truncated or stale entry is a MISS, never an error.
+
+    FR-017: the entry must also be THIS rung's. The default path is
+    keyed by an injective digest, so the check is redundant there; an
+    explicit `--file` is not keyed at all, and two rungs pointed at one
+    would otherwise swap verdicts. A mismatch is a miss like any
+    other."""
     try:
         with open(path, encoding="utf-8") as fh:
             entry = json.load(fh)
     except (OSError, ValueError):
         return None
     if not isinstance(entry, dict):
+        return None
+    if entry.get("provider") != provider or entry.get("model") != model:
         return None
     if entry.get("verdict") not in ("ok", "soft", "hard"):
         return None
@@ -569,7 +578,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     cap, ttl = cap_pct(), ttl_seconds()
     path = cache_path(args.file, provider, model)
 
-    hit = cache_load(path, now, ttl)
+    hit = cache_load(path, now, ttl, provider, model)
     if hit is None:
         # FR-017: single-flight. Parallel lanes read the absent entry
         # before either writes, so an atomic replace alone cannot stop
@@ -578,7 +587,8 @@ def cmd_check(args: argparse.Namespace) -> int:
         try:
             if fd is not None:
                 # The lane we waited on has written one by now.
-                hit = cache_load(path, now, ttl)
+                hit = cache_load(path, now, ttl,
+                                 provider, model)
             if hit is None:
                 windows, platform_hard, reason = adapter(model, now)
                 if reason is not None:
