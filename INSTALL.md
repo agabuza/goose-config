@@ -34,6 +34,7 @@ install -Dm755 libexec/gsp-clean ~/.local/libexec/gsp-clean
 install -Dm755 libexec/gsp-decide ~/.local/libexec/gsp-decide
 install -Dm755 libexec/gsp-drift ~/.local/libexec/gsp-drift
 install -Dm755 libexec/gsp-models ~/.local/libexec/gsp-models
+install -Dm755 libexec/gsp-quota ~/.local/libexec/gsp-quota
 install -Dm755 libexec/gsp-receipts ~/.local/libexec/gsp-receipts
 install -Dm755 libexec/gsp-recipe-lint ~/.local/libexec/gsp-recipe-lint
 install -Dm755 libexec/gsp-recipe-sync ~/.local/libexec/gsp-recipe-sync
