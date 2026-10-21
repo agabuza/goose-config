@@ -3,11 +3,13 @@
 **Specification ID:** ENS-GSP-QUOTA-001
 **Status:** `Proposed` — ENS-GSP-QUOTA-001-ADOPT is `proposed` in
 `decisions/`, so nothing here may be built until the owner accepts it.
-OD-GSP-QUOTA-001-001 to -004 are `proposed`, each at the default §4
-already makes binding (95 %, fail-open on unknown, the two undocumented
+OD-GSP-QUOTA-001-001 is `accepted` (the owner's soft/hard model of
+2026-10-21) and, per P-01, binds §4 ahead of this document.
+OD-GSP-QUOTA-001-002 to -004 are `proposed`, each at the default §4
+already makes binding (fail-open on unknown, the two undocumented
 endpoints, the no-reset fallback); each is the owner's to change, and no
 requirement below waits on one.
-**Version:** 1.0.0
+**Version:** 1.0.1
 **Date:** 2026-10-21
 **Owners:** the repository owner (adoption, and the four decisions); no
 other approver.
@@ -32,14 +34,23 @@ for this rung?*
 
 What it must not change: the ladder's shape, the rung order, the
 balanced reviewer pair, `classify_out`'s classes, the circuit's JSON
-schema, and what any role is asked to do. An exhausted pre-flight
-verdict takes the path a refusal already takes — the same circuit
-record, the same `GSP_ON_LIMIT` arm, the same `fallback.log` row shape —
-so a run that would have swapped providers after a refusal swaps before
-one, and nothing downstream can tell the difference except that no
-tokens were spent. A reviewer who finds a new verdict class, a new
-ladder order or a changed recipe has found a defect in the implementing
-change, not a design choice.
+schema, and what any role is asked to do.
+
+The question has two negative answers, and they are not the same answer
+(OD-GSP-QUOTA-001-001, `accepted` 2026-10-21). A `hard` verdict — the
+platform says it will refuse this rung now — takes the path a refusal
+already takes: the same circuit record, the same `GSP_ON_LIMIT` arm, the
+same `fallback.log` row shape, so a run that would have swapped
+providers after a refusal swaps before one, and nothing downstream can
+tell the difference except that no tokens were spent. A `soft` verdict —
+a window at or above the cap, while the platform still says yes — stops
+nothing: it moves this rung behind the rungs that still have quota, and
+when none of them has any, the soft rung runs. Only a hard verdict ever
+stops a start.
+
+A reviewer who finds a new `classify_out` class, a new ladder order or a
+changed recipe has found a defect in the implementing change, not a
+design choice.
 
 ### 0.2 Normative language
 
@@ -52,8 +63,9 @@ describes or motivates, and binds nothing on its own.
 This document owns one new file, `libexec/gsp-quota`, and in `bin/gsp`
 exactly: the pre-flight call inside `goose_run`'s attempt loop
 (`bin/gsp:1458`), the lane gate the arms in FR-010's table call,
-`wait_for_provider` (`bin/gsp:1151`), a new `quota` dispatch arm, and
-the `gsp --help` env block. It owns one new suite, `tests/quota`.
+`wait_for_provider` (`bin/gsp:1151`) and therefore the behaviour of the
+`wait` arm that calls it (`bin/gsp:3809`), a new `quota` dispatch arm,
+and the `gsp --help` env block. It owns one new suite, `tests/quota`.
 
 It owns no recipe, no ladder order, no verdict arithmetic, and not
 `classify_out` (ENS-GSP-LADR-001 FR-001/FR-011) nor the circuit's own
@@ -76,35 +88,41 @@ asked rather than after it refuses.
 
 **Not accepted.** ENS-GSP-QUOTA-001-ADOPT is `proposed`: this unit may
 be drafted and reviewed, and may not be built, until the owner accepts
-it. The four decisions below are `proposed` at the defaults §4 makes
-binding; each record states the proposal, its cost and how to reverse
-it. None of them blocks drafting, and none has to be settled before the
-implementing PR opens — each is a value or a fallback this document
-already fixes, so acceptance confirms or edits a default rather than
-unblocking a requirement.
+it. OD-GSP-QUOTA-001-001 is `accepted`, and §4 is written to it. The
+three records under it are `proposed` at the defaults §4 makes binding;
+each record states the proposal, its cost and how to reverse it. None of
+them blocks drafting, and none has to be settled before the implementing
+PR opens — each is a value or a fallback this document already fixes, so
+acceptance confirms or edits a default rather than unblocking a
+requirement.
 
 - **ENS-GSP-QUOTA-001-ADOPT** — that this unit may be built, once this
   specification PR merges.
-- **OD-GSP-QUOTA-001-001** — `GSP_QUOTA_MAX_PCT` defaults to 95: a
-  window at or above 95 % utilisation counts as exhausted even while the
-  platform still says `allowed`.
+- **OD-GSP-QUOTA-001-001** (`accepted` 2026-10-21) — the soft/hard
+  model. `GSP_QUOTA_MAX_PCT` (95) is a SOFT threshold: a rung at or
+  above it is tried after the rungs that still have quota, and runs
+  anyway when none of them does. Only a hard limit the platform states —
+  `limit_reached`, `allowed` false, or a window at 100 % — stops a
+  start. This supersedes the problem statement's "exhausted = ≥ 95 % →
+  do not start" and, per P-01, outranks this document.
 - **OD-GSP-QUOTA-001-002** — an `unknown` verdict is fail-OPEN: the run
   proceeds exactly as today, with the circuit and the probe as the
   safety net.
 - **OD-GSP-QUOTA-001-003** — that two undocumented endpoints
   (`api.anthropic.com/api/oauth/usage`,
   `chatgpt.com/backend-api/wham/usage`) may be depended on at all.
-- **OD-GSP-QUOTA-001-004** — an exhausted verdict that carries no reset
-  time falls back to the circuit's existing cooldown ladder, which
-  escalates; only a stated reset is written as `source: reset`.
+- **OD-GSP-QUOTA-001-004** — a hard verdict that carries no reset time
+  falls back to the circuit's existing cooldown ladder, which escalates;
+  only a stated reset is written as `source: reset`.
 
 **What only the owner can supply:** nothing this unit needs to be built.
-The 95 % threshold, the 60 s cache TTL, the 10 s HTTP timeout, the
-fail-open rule and the two endpoints are the problem statement's own
-values (2026-10-21) and are treated as settled defaults, not as open
-questions. OD-GSP-HARD-001-001 is `accepted` and governs `goose_run`'s
-per-role timeouts; it does not govern `GSP_QUOTA_TIMEOUT`, which bounds
-one HTTP call rather than a model call.
+The soft threshold's value (95), the 60 s cache TTL, the 10 s HTTP
+timeout, the fail-open rule and the two endpoints are settled defaults,
+not open questions: the last four are the problem statement's own values
+(2026-10-21), and the first is OD-GSP-QUOTA-001-001's.
+OD-GSP-HARD-001-001 is `accepted` and governs `goose_run`'s per-role
+timeouts; it does not govern `GSP_QUOTA_TIMEOUT`, which bounds one HTTP
+call rather than a model call.
 
 ### 0.5 Six corrections to the problem statement
 
@@ -121,11 +139,15 @@ Each is re-stated with its evidence in §2; none changes what §4 requires.
    after it.
 2. **`provider_ready` has three callers, not one.** Besides
    `wait_for_provider` (`bin/gsp:1158`) it is called by `gsp probe`
-   (`bin/gsp:3753`) and `gsp wait` (`bin/gsp:3809`). Only the first is
-   in scope for FR-013; `gsp probe` keeps its ~50-token liveness answer,
-   because "is this rung answering at all" and "has this platform quota
-   left" are different questions and the operator command that exists to
-   answer the first must keep answering it.
+   (`bin/gsp:3753`) and `gsp wait` (`bin/gsp:3809`). FR-013 changes
+   `wait_for_provider`, so BOTH of its callers — `goose_run`'s park and
+   the `wait` arm — poll the quota check instead of the probe, which is
+   why §3 puts `gsp wait` in scope rather than out of it. What stays a
+   probe is the liveness question: `gsp probe` keeps its ~50-token
+   answer, and so does the `wait` arm's own pre-park check
+   (`bin/gsp:3808`), because "is this rung answering at all" and "has
+   this platform quota left" are different questions and the operator
+   commands that exist to answer the first must keep answering it.
 3. **Terra was not already exhausted when Sol refused.** Sol's three
    `quota` rows are stamped 2026-10-19T01:18:22..31; Terra's first is
    01:35:14, seventeen minutes later, and its `skip-cooldown` rows start
@@ -153,9 +175,9 @@ Each is re-stated with its evidence in §2; none changes what §4 requires.
    FR-011 passes the platform's reset as an ISO8601 string in `--text`,
    which `_ISO` matches, and the record is written with
    `source: "reset"`. No flag and no schema is added. The parser also
-   refuses a reset in the past or more than 366 days out, and an
-   exhausted verdict with no reset at all leaves nothing for it to
-   parse — which is why FR-011 needs OD-GSP-QUOTA-001-004's fallback.
+   refuses a reset in the past or more than 366 days out, and a `hard`
+   verdict with no reset at all leaves nothing for it to parse — which
+   is why FR-011 needs OD-GSP-QUOTA-001-004's fallback.
 
 ## 1. Purpose
 
@@ -171,8 +193,9 @@ its edits uncommitted in the worktree — the same shape of damage
 
 Both platforms will say, for free and in advance, how much of each
 window is gone. Nothing in `gsp` asks. This unit asks once per rung per
-minute, before the spend, and turns a mid-run refusal into a skipped
-rung — the thing the ladder already knows how to handle.
+minute, before the spend, and turns a mid-run refusal into either a
+skipped rung or a rung the ladder tries second — both things the ladder
+already knows how to handle.
 
 ## 2. Evidence
 
@@ -232,25 +255,31 @@ than that.
 
 In scope: a new `libexec/gsp-quota`; in `bin/gsp` the pre-flight call in
 `goose_run`'s attempt loop, the lane gate and its call sites (FR-010's
-table), `wait_for_provider`, a new `quota` dispatch arm and its usage
-line, and the `gsp --help` env block; one new `tests/quota` suite
-sourced by `tests/run`, and the one line in `tests/run` that keeps every
-other suite from making an HTTP call (FR-018).
+table), `wait_for_provider` and therefore `gsp wait`, which parks
+through it (FR-013), a new `quota` dispatch arm and its usage line, and
+the `gsp --help` env block; one new `tests/quota` suite sourced by
+`tests/run`, and the one line in `tests/run` that keeps every other
+suite from making an HTTP call (FR-018).
+
+`gsp wait` is in scope for its park only: FR-013 states what that park
+must do, and no line of the arm itself changes — in particular its
+pre-park `provider_ready` call stays the probe it is today (§0.5 item
+2).
 
 Out of scope: `classify_out`, `libexec/gsp-circuit`, every recipe,
 `config.yaml`, the ladder tables (`ladder_for`, `reviewer_pair`,
-`balanced_rungs`), `gsp probe`, `gsp wait`, and the root `README.md`
+`balanced_rungs`), `gsp probe`, and the root `README.md`
 (ENS-GSP-CORPUS-001 §0.3 holds it for a later unit; §5 names the gap).
 
 ## 4. Requirements
 
-### 4.1 One helper, one question, three answers
+### 4.1 One helper, one question, four answers
 
 | ID | Requirement |
 |---|---|
-| **FR-001** | `libexec/gsp-quota check` answers rc 0 / 3 / 4. |
+| **FR-001** | `libexec/gsp-quota check` answers rc 0 / 2 / 3 / 4. |
 | **FR-002** | One line of output per verdict, in a fixed format. |
-| **FR-003** | Exhausted = the platform's word, or a window ≥ the cap. |
+| **FR-003** | Hard is the platform's word; soft is a window ≥ the cap. |
 | **FR-004** | Every HTTP call is bounded, and there is one per check. |
 
 **FR-001.** A new `libexec/gsp-quota`, run as `python3 -I` with the
@@ -260,8 +289,14 @@ standard library only and no new dependency (H-02), implements
 | rc | Verdict | Meaning |
 |---|---|---|
 | 0 | `ok` | the platform has quota for this rung |
-| 3 | `exhausted` | it does not; the reset is printed when stated |
+| 2 | `soft` | a window is at the cap; the platform still says yes |
+| 3 | `hard` | the platform says it will refuse this rung now |
 | 4 | `unknown` | the question could not be answered |
+
+Only rc 3 stops a start. rc 2 reorders the ladder and runs the rung
+anyway when nothing better is free (FR-009, FR-012), and rc 4 changes
+nothing at all (FR-015). The four codes are the helper's whole contract;
+`gsp quota` reuses three of them as its own exit codes (FR-021).
 
 `unknown` covers, each with its own printed reason: no adapter for the
 provider, the credential file missing or unreadable, a credential whose
@@ -270,9 +305,9 @@ timeout, and a body that is not JSON or does not carry the fields the
 adapter reads. `--now <epoch>` and `--file <path>` are accepted as they
 are by `libexec/gsp-circuit`, so a test drives the clock and the cache
 as inputs rather than as ambient facts.
-*Acceptance:* `tests/quota` asserts each rc against a stub for both
-adapters, and asserts rc 4 for an unknown provider with no HTTP call
-made at all (the stub records every request it receives).
+*Acceptance:* `tests/quota` asserts each of the four rcs against a stub
+for both adapters, and asserts rc 4 for an unknown provider with no HTTP
+call made at all (the stub records every request it receives).
 
 **FR-002.** `check` prints exactly one line on stdout, tab-separated,
 and nothing else:
@@ -281,32 +316,47 @@ and nothing else:
 <verdict>\t<provider>/<model>\t<windows>\t<reset|->
 ```
 
+`<verdict>` is one of the four words in FR-001's table.
 `<windows>` is a comma-separated `<name>=<n>%` list in the order the
 adapter read them (`five_hour=12%,seven_day=63%`), or `-` when none was
-read; `<reset>` is an ISO8601 UTC instant or `-`. On `unknown` the third
+read; `<reset>` is an ISO8601 UTC instant or `-`, and on `soft` and
+`hard` it is the earliest reset among the windows that produced the
+verdict (FR-005/FR-006). On `unknown` the third
 field is `-` and the fourth is the reason, lower-case and hyphenated
 (`no-adapter`, `no-credentials`, `credentials-expired`, `http-401`,
 `http-500`, `timeout`, `unparsable`). Diagnostics go to stderr. No
 field, on any path, may contain a credential (FR-019).
-*Acceptance:* `tests/quota` asserts the four shapes literally, and that
+*Acceptance:* `tests/quota` asserts all four shapes literally, and that
 stdout is one line in every case.
 
-**FR-003.** A rung is `exhausted` when either holds:
+**FR-003.** `check` reads the platform's own answer and every window its
+adapter reads, and reports the worst of them:
 
-1. the platform says so — ChatGPT's `rate_limit.limit_reached` is true
-   or `rate_limit.allowed` is false;
-2. any window the adapter read reports a used percentage at or above
-   `GSP_QUOTA_MAX_PCT` (default 95, OD-GSP-QUOTA-001-001).
+1. **`hard`** — the platform says it will refuse: ChatGPT's
+   `rate_limit.limit_reached` is true, or `rate_limit.allowed` is false,
+   or any window the adapter read reports 100 % or more used.
+2. **`soft`** — no hard condition holds, and any window the adapter read
+   reports a used percentage at or above `GSP_QUOTA_MAX_PCT` (default
+   95, OD-GSP-QUOTA-001-001).
+3. **`ok`** — neither holds.
 
-Rule 2 is what keeps an iteration from dying part-way: a window at 97 %
-will serve the first turns of a review and refuse the rest, which costs
-the whole round. A percentage that is absent, null or not a number is
-not a window and is ignored — never read as 0, never as 100.
+A percentage that is absent, null or not a number is not a window and is
+ignored — never read as 0, never as 100.
+
+The cap is soft because of what a hard cap would cost. A window at 97 %
+will serve the first turns of a review and refuse the rest, which is the
+expensive failure this unit exists to avoid — so a rung in that state
+goes behind any rung that still has quota. But a rung that is skipped
+when every alternative is spent is a round that does not happen at all,
+which is worse than a round that may end early: so when there is no
+alternative, the soft rung runs (OD-GSP-QUOTA-001-001, `accepted`
+2026-10-21). §4.3 to §4.5 are where that difference is spent.
 *Acceptance:* `tests/quota` drives, per adapter, a body under the
-threshold (rc 0), a body at exactly the threshold (rc 3), a body above
-it (rc 3), a `limit_reached` body with every percentage low (rc 3), and
-a body whose percentages are null (rc 0 when nothing else is exhausted,
-and the window absent from FR-002's list).
+threshold (rc 0), a body at exactly the threshold (rc 2), a body above
+it but under 100 % (rc 2), a body with a window at 100 % (rc 3), a
+`limit_reached` body with every percentage low (rc 3), and a body whose
+percentages are null (rc 0 when no window and no platform word says
+otherwise, and the window absent from FR-002's list).
 
 **FR-004.** Each HTTP call is bounded by `GSP_QUOTA_TIMEOUT` seconds
 (default 10) and a check makes at most one call: one provider, one
@@ -346,18 +396,19 @@ absent per-model window is ignored (FR-003). When
 `GET https://chatgpt.com/backend-api/wham/usage` with
 `Authorization: Bearer <token>` and
 `ChatGPT-Account-Id: <account-id>`. It reads `rate_limit.allowed` and
-`rate_limit.limit_reached` (FR-003 rule 1) and, as windows,
+`rate_limit.limit_reached` (FR-003's hard rule) and, as windows,
 `rate_limit.primary_window.used_percent` and
 `rate_limit.secondary_window.used_percent`. The reset is
 `reset_at` (epoch seconds) when present, else now plus
-`reset_after_seconds`, taken from the earliest window that caused the
-exhaustion. With either credential field absent — the API-key-only
+`reset_after_seconds`, taken from the earliest window that produced the
+verdict. With either credential field absent — the API-key-only
 `auth.json` shape §2 names — the verdict is `unknown` /
 `no-credentials` and no call is made.
 
-Both adapters, when exhausted by rule 2, report the earliest reset among
-the windows that crossed the threshold, so the rung is re-tried as soon
-as the binding window reopens rather than at the latest one.
+Both adapters, on `soft` and on a `hard` caused by a window rather than
+by the platform's word, report the earliest reset among the windows that
+produced the verdict, so the rung is re-tried as soon as the binding
+window reopens rather than at the latest one.
 *Acceptance (FR-005/FR-006):* `tests/quota` serves, per adapter, a
 recorded-shape body from a loopback stub and asserts the verdict, the
 window list, the chosen reset, the request path and every request
@@ -398,18 +449,43 @@ opened — asserted by pointing `HOME` at a temp dir whose
 **FR-009.** Inside `goose_run`'s attempt loop (`bin/gsp:1458`), before
 the `goose run` invocation and after the circuit's own skip
 (`bin/gsp:1428`), `gsp` calls the check for the rung that attempt would
-use (`${prov:-$r0_p}` / `${mdl:-$r0_m}`). Because the hook is in
-`goose_run`, it covers every agent iteration without a second call site:
-`pr-review`, `spec-review`, `spec-verify`, `impl`, `pr-fix`,
-`spec-author`, `spec-write`, `spec-draft`, the two amendment recipes,
-and every local recipe (free, by FR-007). The circuit stays first so a
-parked rung still costs no HTTP call, and a same-rung retry after a
-transient error re-reads the cache rather than the endpoint (FR-017).
+use (`${prov:-$r0_p}` / `${mdl:-$r0_m}`), and acts on the verdict:
+
+| Verdict | What this attempt does |
+|---|---|
+| `ok` | runs, exactly as today |
+| `soft` | is deferred; the ladder steps to the next rung |
+| `hard` | writes FR-011's record, then takes FR-012's path |
+| `unknown` | runs, exactly as today (FR-015) |
+
+A deferred rung is remembered, not dropped. When the ladder reaches its
+end with no attempt having succeeded and at least one rung deferred,
+`goose_run` makes a second pass over the deferred rungs in their
+original ladder order and tries each in turn, without asking the check
+again: the soft rung still runs (OD-GSP-QUOTA-001-001). The pass is
+conditioned on the absence of a success rather than on the absence of an
+attempt, so a ladder whose alternative rung ran and then failed for some
+reason of its own still tries every rung it would have tried on `main` —
+this unit may reorder the ladder, never shorten it. A rung deferred and
+then run is therefore not a skip: FR-012 logs the deferral, and the run
+that follows is logged exactly as it is today.
+
+Because the hook is in `goose_run`, it covers every agent iteration
+without a second call site: `pr-review`, `spec-review`, `spec-verify`,
+`impl`, `pr-fix`, `spec-author`, `spec-write`, `spec-draft`, the two
+amendment recipes, and every local recipe (free, by FR-007). The circuit
+stays first so a parked rung still costs no HTTP call, and a same-rung
+retry after a transient error re-reads the cache rather than the
+endpoint (FR-017).
 *Acceptance:* `tests/quota` runs `goose_run` with a stubbed `goose` and
-an `exhausted` check, and asserts the stub was never invoked; a second
-case asserts the check is made once per attempt and that the ordering
-circuit → quota → `goose run` holds, from the order of the lines each
-stub appends to one log.
+asserts: with every rung `hard`, the stub was never invoked; with a
+`soft` leading rung and an `ok` second rung, the second ran and the
+first never did; with a `soft` leading rung whose every alternative is
+`soft`, `hard` or circuit-parked, the leading rung ran on the second
+pass; with a `hard` leading rung and an `ok` alternative, the
+alternative ran. A further case asserts the check is made once per
+attempt and that the ordering circuit → quota → `goose run` holds, from
+the order of the lines each stub appends to one log.
 
 **FR-010.** A lane asks once before it creates setup, through one
 helper, called at the top of each arm below with the recipe that lane
@@ -427,28 +503,30 @@ runs first:
 | `specreview` | `spec-review` |
 
 The helper halts the lane only when EVERY rung of that recipe's ladder
-is `exhausted` or circuit-parked, because a single rung with quota left
-is a lane whose setup is not wasted. On that verdict it names each rung
-and its reset and stops before the first `git clone` or
-`git worktree add` — unless `GSP_ON_LIMIT=wait` and `GSP_WAIT_MAX` is
-non-zero, in which case it parks on the leading rung through
-`wait_for_provider` (FR-013) and proceeds when that returns. `loop` and
-`specloop` add no call of their own: they drive the arms above, which
-gate themselves, and FR-017's cache makes the repeat free.
+is `hard` or circuit-parked, because any other rung is a lane whose
+setup is not wasted: an `ok` or `unknown` rung runs, and a `soft` rung
+runs too once the ladder finds nothing better (FR-009). On that verdict
+the helper names each rung and its reset and stops before the first
+`git clone` or `git worktree add` — unless `GSP_ON_LIMIT=wait` and
+`GSP_WAIT_MAX` is non-zero, in which case it parks on the leading rung
+through `wait_for_provider` (FR-013) and proceeds when that returns.
+`loop` and `specloop` add no call of their own: they drive the arms
+above, which gate themselves, and FR-017's cache makes the repeat free.
 *Acceptance:* `tests/quota` asserts, per arm in the table, that the gate
 call precedes that arm's first clone or worktree command in `bin/gsp`;
-a behavioural case drives `review` with every `pr-review` rung
-exhausted and asserts no clone was made, no `goose` call was made, and
-the message named each rung's reset.
+a behavioural case drives `review` with every `pr-review` rung `hard`
+and asserts no clone was made, no `goose` call was made, and the message
+named each rung's reset; a second behavioural case makes one rung `soft`
+and the rest `hard` and asserts the lane builds its setup and runs.
 
-### 4.4 Exhausted writes the circuit, then takes the refusal path
+### 4.4 A hard verdict writes the circuit, then takes the refusal path
 
 | ID | Requirement |
 |---|---|
 | **FR-011** | The record carries the platform's reset, `source: reset`. |
 | **FR-012** | After the record, the rung follows today's quota path. |
 
-**FR-011.** On `exhausted`, `gsp` writes the circuit for that rung
+**FR-011.** On `hard`, `gsp` writes the circuit for that rung
 before anything else, by handing `gsp-circuit record` the reset as an
 ISO8601 string in `--text` (§0.5 item 6), so the entry reads
 `source: "reset"` and never escalates. When the platform states no
@@ -458,26 +536,56 @@ circuit's own cooldown ladder answers instead
 (OD-GSP-QUOTA-001-004): an invented deadline would be worse than a
 15-minute guess, and the cooldown is the answer `record_quota` already
 gives for an unparsable refusal.
+
+A `soft` verdict writes NOTHING to the circuit. Nothing has refused, the
+rung may still be the one that runs (FR-009), and a record would park a
+rung the ladder is about to need — which is the one way this unit could
+make a run worse than it is today.
 *Acceptance:* `tests/quota` asserts, against a temp `providers.json`,
-that an exhausted verdict with a reset writes `source: "reset"` and that
-exact `until`; that one without a reset writes `source: "cooldown"`; and
-that `consecutive` is left to the circuit in both cases.
+that a `hard` verdict with a reset writes `source: "reset"` and that
+exact `until`; that one without a reset writes `source: "cooldown"`;
+that `consecutive` is left to the circuit in both cases; and that a
+`soft` verdict leaves `providers.json` byte-identical.
 
 **FR-012.** After the record, the attempt continues down the path a
-`quota` classification already takes (`bin/gsp:1647-1660`), with one
-difference: no `goose run` is invoked, so there is no capture to
-classify. Specifically: one `fallback.log` row is appended for the rung
-with result `skip-quota` — a new result word, so a pre-flight skip is
-never counted as a refusal the platform made; `GSP_ON_LIMIT` decides
-what happens next on its real values (`swap` steps to the next rung,
-`wait` parks through FR-013 when `GSP_WAIT_MAX` allows, `fail` returns
-1); `GSP_NO_FALLBACK=1` still means the one rung only; and an incident
-is filed exactly as the `quota` arm files one. No `cap_history_write`
-record is written, because no session was created.
-*Acceptance:* `tests/quota` asserts, per `GSP_ON_LIMIT` value, that an
-exhausted leading rung produces the same next action as a stubbed
-`quota` refusal does on `main`, that the `fallback.log` row reads
-`skip-quota`, and that `GSP_NO_FALLBACK=1` tries exactly one rung.
+`quota` classification already takes (`bin/gsp:1647-1660`), with two
+differences: no `goose run` is invoked, so there is no capture to
+classify; and the wait is the last resort rather than the first, because
+a rung that has quota is always better than a wait for one that has none
+(OD-GSP-QUOTA-001-001). Specifically:
+
+- one `fallback.log` row is appended for the rung: `skip-quota` on a
+  `hard` verdict, written here, after the record; and `defer-quota` on a
+  `soft` one, written at FR-009's deferral instead, with no record
+  before it. Two new result words, so neither is ever counted as a
+  refusal the platform made, and a ladder that skipped or reordered a
+  rung is readable afterwards rather than silent;
+- `gsp` steps to the next rung the check does not call `hard`, on every
+  `GSP_ON_LIMIT` value, for as long as such a rung exists — including
+  under `GSP_ON_LIMIT=wait`, which no longer parks on the leading rung
+  while an alternative has quota;
+- when no such rung exists, `GSP_ON_LIMIT` decides on its real values:
+  `swap` and `wait` park through FR-013 when `GSP_WAIT_MAX` is non-zero,
+  and give up as they do today when it is 0; `fail` returns 1 without
+  waiting;
+- `GSP_NO_FALLBACK=1` still means the one rung only, so there is no
+  alternative to step to: a `soft` rung runs at once (FR-009's second
+  pass over a ladder of one), and a `hard` rung goes straight to the
+  `GSP_ON_LIMIT` arm above;
+- an incident is filed exactly as the `quota` arm files one;
+- no `cap_history_write` record is written, because no session was
+  created.
+
+A refusal that still arrives mid-call is untouched by this unit: the
+`quota` arm `classify_out` feeds keeps today's behaviour, its wait
+included, because both are out of scope (§3).
+*Acceptance:* `tests/quota` asserts, per `GSP_ON_LIMIT` value, that a
+`hard` leading rung with no alternative produces the same next action as
+a stubbed `quota` refusal does on `main`; that a `hard` leading rung
+with an `ok` alternative runs the alternative even under
+`GSP_ON_LIMIT=wait`; that the `fallback.log` row reads `skip-quota` for
+`hard` and `defer-quota` for `soft`; and that `GSP_NO_FALLBACK=1` tries
+exactly one rung, which runs when it is `soft`.
 
 ### 4.5 Waiting stops spending probes
 
@@ -486,18 +594,36 @@ exhausted leading rung produces the same next action as a stubbed
 | **FR-013** | A park polls the quota check, not a model probe. |
 | **FR-014** | A known reset replaces the fixed poll interval. |
 
-**FR-013.** `wait_for_provider` asks the check first. On `ok` it
-returns 0 and the rung resumes; on `exhausted` it keeps waiting; on
-`unknown` it falls back to `provider_ready`'s ~50-token probe, exactly
-as today. The 27 probes of §2's recorded park become 0 for an adapter
-provider and stay 27 for one without an adapter.
+**FR-013.** `wait_for_provider` asks the check first, on every poll. On
+`ok` or `soft` it returns 0 and the rung resumes — a park is only ever
+entered because nothing better was free (FR-012), so a window back under
+100 % is reason enough to go. On `hard` it keeps waiting. On `unknown`
+it falls back to `provider_ready`'s ~50-token probe, exactly as today;
+so does a call with no model, which `gsp wait <provider>` may make,
+since a check needs a rung and half a rung is not one. The 27 probes of
+§2's recorded park become 0 for an adapter provider and stay 27 for one
+without an adapter.
+
+`gsp wait` is in scope for exactly this reason (§3, §0.5 item 2): it
+calls `wait_for_provider` directly, so its park polls the quota check
+too and sleeps to the reported reset under FR-014 when one is known,
+rather than spending a probe every 5 minutes. No line of the `wait` arm
+changes: its pre-park `provider_ready` call still answers "is this
+provider answering already" with a probe, which is the question that arm
+asks before it parks, and its budget is still its third argument in
+minutes.
 *Acceptance:* `tests/quota` asserts that a park on an adapter rung whose
-stub says `exhausted`, then `ok`, makes no `goose` call and returns 0;
-and that a park on `dashscope` still calls the probe.
+stub says `hard`, then `ok`, makes no `goose` call and returns 0; that
+one whose stub says `hard`, then `soft`, also returns 0; that a park on
+`dashscope` still calls the probe; that `gsp wait` on an adapter rung
+with a model parks on the check with no `goose` call after its pre-park
+probe; and that `gsp wait` with no model argument polls the probe.
 
 **FR-014.** When the verdict carries a reset, the sleep is until that
 reset plus 5 s, capped by the remaining budget, instead of
-`GSP_WAIT_POLL`; with no reset known, `GSP_WAIT_POLL` is unchanged. Each
+`GSP_WAIT_POLL`; with no reset known, `GSP_WAIT_POLL` is unchanged. This
+holds for both of `wait_for_provider`'s callers, `goose_run`'s park and
+`gsp wait`'s, because it is the one function that sleeps. Each
 poll still prints the existing `still limited` line with the budget
 remaining, so a parked run reads the same way it does today.
 *Acceptance:* `tests/quota` drives a park with `--now` and a stub reset
@@ -509,7 +635,7 @@ sleep bounded by the budget.
 | ID | Requirement |
 |---|---|
 | **FR-015** | `unknown` proceeds exactly as today. |
-| **FR-016** | One `note` per process per rung, naming the reason. |
+| **FR-016** | One `note` per process per provider, with the reason. |
 
 **FR-015.** On `unknown`, every path above behaves as it does on `main`:
 the attempt runs, the circuit and `classify_out` remain the safety net,
@@ -525,13 +651,19 @@ that is missing entirely each produce the same calls as `main`; and that
 a helper killed by a timeout leaves the run proceeding.
 
 **FR-016.** An `unknown` verdict prints one `note` line per process per
-rung — `gsp: quota unknown for <provider>/<model> (<reason>) -
-proceeding` — deduplicated in process memory on the rung key, so a
-40-rung run on a provider with no adapter prints one line, not forty.
-`ok` and `exhausted` print no note of their own; `exhausted` is already
-announced by FR-012's path.
+PROVIDER — `gsp: quota unknown for <provider>/<model> (<reason>) -
+proceeding` — deduplicated in process memory on the provider key alone,
+not on the rung. So a run that walks 40 rungs of a provider with no
+adapter prints one line, not forty, and a run that walks three models of
+one provider prints one, not three. The line names the rung and the
+reason of the first `unknown` seen for that provider; a later `unknown`
+on the same provider, whatever its model or reason, adds nothing. Two
+providers print one line each. `ok`, `soft` and `hard` print no note of
+their own: `soft` and `hard` are already announced by FR-009's and
+FR-012's paths.
 *Acceptance:* `tests/quota` asserts exactly one such line for three
-attempts on the same rung, one line each for two different rungs, and
+attempts on the same rung; exactly one for two different models of the
+same provider; one line each for rungs of two different providers; and
 none at all on `ok`.
 
 ### 4.7 The cache, and the off switch
@@ -539,7 +671,7 @@ none at all on `ok`.
 | ID | Requirement |
 |---|---|
 | **FR-017** | A verdict is cached per rung for `GSP_QUOTA_TTL` seconds. |
-| **FR-018** | `GSP_QUOTA=off` removes the feature from every path. |
+| **FR-018** | `GSP_QUOTA` takes `on` (the default) and `off`. |
 
 **FR-017.** Each verdict is cached under
 `$GSP_CACHE/quota/<provider>-<sanitised-model>.json`, written by the
@@ -547,23 +679,58 @@ atomic replace `libexec/gsp-circuit:60` already uses, mode 600, and
 re-read while it is younger than `GSP_QUOTA_TTL` seconds (default 60).
 The model is sanitised for a file name by replacing every character
 outside `[A-Za-z0-9._-]` with `_`, so `claude-opus-5[1m]` and a future
-`claude-opus-5(1m)` cannot collide on the same file. Parallel lanes
-therefore make at most one call per rung per TTL window per machine. An
-unreadable, truncated or stale entry is a cache miss, never an error.
+`claude-opus-5(1m)` cannot collide on the same file. An unreadable,
+truncated or stale entry is a cache miss, never an error.
+
+A cache miss takes a single-flight advisory lock before it calls, so
+parallel lanes do not each pay for the same miss — an atomic replace
+alone cannot prevent that, because both lanes read the absent or stale
+entry before either writes. The helper opens the entry's own
+`<path>.lock`, mode 600, takes an exclusive `flock(2)` on it
+(`fcntl.flock` with `LOCK_EX | LOCK_NB`, retried on a short sleep) and
+waits at most `GSP_QUOTA_TIMEOUT + 2` seconds for it — one HTTP timeout
+and slack, 12 s at the defaults, and no seventh variable. Having taken
+the lock it RE-READS the cache entry, because the lane it waited on has
+by then written one, and returns that entry if it is now fresh; only
+then does it call, write the entry by the atomic replace above, and
+release the lock. On lock timeout it makes the call anyway and writes
+its own entry: a wedged lock, or a filesystem whose `flock` does not
+work, must cost one extra HTTP call and never a stalled rung — the same
+fail-open reading FR-015 gives every other failure inside the helper.
+
+The guarantee is therefore: at most one call per rung per TTL window per
+machine while the lock works, and at most one call per lane per TTL
+window when it does not.
 *Acceptance:* `tests/quota` asserts that three checks inside the TTL
 make one request, that one after it makes a second, that the file is
-mode 600, and that a corrupt file is re-fetched rather than fatal.
+mode 600, and that a corrupt file is re-fetched rather than fatal; that
+eight checks for one rung started in parallel against a stub that sleeps
+1 s make exactly one request and all eight print the same verdict; and
+that with the lock held by another process past the bound the check
+still answers, within the bound plus one HTTP timeout, having made its
+own request.
 
-**FR-018.** With `GSP_QUOTA=off`, no check is made, no file is read, no
-cache entry is written and no note is printed, on every path in §4.3 to
-§4.5 and in `gsp quota` (FR-021), which prints one line saying the
-feature is off and exits 0. `tests/run` sets `GSP_QUOTA=off` for every
-suite but `tests/quota` — after the loop that unsets inherited `GSP_*`
-— so the gate can make no HTTP call from any other suite, and
+**FR-018.** `GSP_QUOTA` takes exactly two values: `on`, which is also
+what an unset or an empty variable means, and `off`. Pre-flight checking
+is mandatory while it is `on`, on every path §4.3 to §4.5 names; there
+is no third state and no partial enablement. Any other value is read as
+`on` and prints one `note` line per process —
+`gsp: GSP_QUOTA=<value> is not on or off - treating it as on` — so a
+typo cannot quietly disable the feature; that note is its own, separate
+from FR-016's, and is printed once however many rungs are checked.
+
+With `GSP_QUOTA=off`, no check is made, no file is read, no cache entry
+is written, no lock is taken and no note is printed, on every path in
+§4.3 to §4.5 and in `gsp quota` (FR-021), which prints one line saying
+the feature is off and exits 0. `tests/run` sets `GSP_QUOTA=off` for
+every suite but `tests/quota` — after the loop that unsets inherited
+`GSP_*` — so the gate can make no HTTP call from any other suite, and
 `tests/quota` sets its own loopback seam explicitly (FR-008).
 *Acceptance:* `tests/quota` asserts that with `GSP_QUOTA=off` a stub
-that fails on any request is never reached, and that every other suite
-still passes unmodified.
+that fails on any request is never reached; that `GSP_QUOTA` unset,
+empty and `on` each make the same one request; that `GSP_QUOTA=yes`
+makes it too and prints the warning exactly once; and that every other
+suite still passes unmodified.
 
 ### 4.8 What may be read, sent, logged and kept
 
@@ -592,11 +759,12 @@ case. A second case asserts a 302 to another host is `unknown` and that
 the stub's second host was never contacted.
 
 **FR-020.** A cache entry holds exactly: the provider, the model, the
-window percentages, the reset times, the verdict, and the epoch it was
-checked at. It MUST NOT hold any other field from the response — no
-email, no user id, no account id, no organisation, no plan name — and
-the adapters MUST read only the fields FR-005 and FR-006 name, so a
-field added upstream is never copied anywhere.
+window percentages, the reset times, the verdict (one of FR-001's four
+words), and the epoch it was checked at. It MUST NOT hold any other
+field from the response — no email, no user id, no account id, no
+organisation, no plan name — and the adapters MUST read only the fields
+FR-005 and FR-006 name, so a field added upstream is never copied
+anywhere.
 *Acceptance:* `tests/quota` serves a body carrying `email`, `user_id`,
 `account_id` and `plan` beside the real fields, and asserts the cache
 file's key set is exactly the six above and that none of the four
@@ -611,15 +779,19 @@ decoy values appears anywhere under `$GSP_CACHE`.
 **FR-021.** A new `gsp quota` arm prints one line per rung of the same
 fixed list `gsp probe` uses (`bin/gsp:3739-3744`), in that order:
 provider, model, verdict, the window percentages, and the reset. It
-makes no model call, honours FR-017's cache, and exits 0 unless every
-rung it asked about is `exhausted`, in which case it exits 3 — so
-`gsp quota || sleep` is usable in a launch script. Rungs without an
-adapter print `unknown no-adapter`, which is the honest row for them.
+makes no model call, honours FR-017's cache, and exits with the same
+three codes the helper uses (FR-001): 3 when every rung it asked about
+is `hard`; 2 when no rung is `ok` or `unknown` and at least one is
+`soft`; 0 otherwise. So `gsp quota || sleep` is still usable in a launch
+script, and it now tells a spent ladder from a tight one. Rungs without
+an adapter print `unknown no-adapter`, which is the honest row for
+them.
 Its usage line is added to `gsp --help`'s command table beside
 `gsp probe`'s, marked `(local, no model call)`.
 *Acceptance:* `tests/quota` asserts one line per rung against both
-stubs, the column order, exit 3 when all are exhausted, exit 0
-otherwise, and that `gsp --help` carries the usage line (the existing
+stubs, the column order, exit 3 when every rung is `hard`, exit 2 when
+every rung is `soft`, exit 0 when one rung is `ok` and 0 again when one
+is `unknown`, and that `gsp --help` carries the usage line (the existing
 `tests/run` usage-table case covers the pattern).
 
 ### 4.10 The variables are documented where they are read
@@ -629,9 +801,12 @@ otherwise, and that `gsp --help` carries the usage line (the existing
 | **FR-022** | Six variables, in `gsp --help`'s env block. |
 
 **FR-022.** `gsp --help`'s env block documents, with its default and
-one sentence each: `GSP_QUOTA` (`off` disables the feature),
-`GSP_QUOTA_MAX_PCT` (95), `GSP_QUOTA_TTL` (60), `GSP_QUOTA_TIMEOUT`
-(10), and the two loopback-only test seams `GSP_QUOTA_BASE_*` and
+one sentence each: `GSP_QUOTA` (`on` by default, including when it is
+unset or empty; `off` disables the feature; any other value reads as
+`on` with a warning — FR-018), `GSP_QUOTA_MAX_PCT` (95, and soft:
+FR-003), `GSP_QUOTA_TTL` (60), `GSP_QUOTA_TIMEOUT` (10, which also
+bounds FR-017's lock wait, at +2 s), and the two loopback-only test
+seams `GSP_QUOTA_BASE_*` and
 `GSP_QUOTA_CRED_*` named as test seams, not as operator knobs. This
 follows ENS-GSP-GATES-001 §4.6: a variable that is read and not
 documented where the operator looks is a variable nobody can use.
@@ -648,8 +823,10 @@ name the implementation reads is one of the six.
 - Any change to the circuit's JSON schema, its parser or its escalation
   ladder (§2, §0.5 item 6). The one entry this unit writes is a record
   the circuit already supports.
-- Replacing `gsp probe` or `gsp wait` with a quota check: liveness and
-  quota are different questions (§0.5 item 2).
+- Replacing `gsp probe` with a quota check, or replacing the `wait`
+  arm's own pre-park liveness check with one: liveness and quota are
+  different questions (§0.5 item 2). What `gsp wait` does inherit is the
+  park itself, which is `wait_for_provider`'s and therefore FR-013's.
 - Verifying the two endpoints from this document. Confirming them means
   sending the account's own OAuth token to a third-party host, which
   FR-019 confines to a run that needs it; the shapes in §2 are the
@@ -673,12 +850,14 @@ the 7 days after the implementing merge, against the 7 days to
 2026-10-21 as the baseline (§2):
 
 1. **`quota` rows on an adapter rung fall from 68 to at most 7**, with
-   `skip-quota` rows taking their place. Read as
+   `skip-quota` and `defer-quota` rows taking their place. Read as
    `awk -F'\t' '$4=="quota"' $GSP_CACHE/fallback.log` over both caches,
    counting only `claude-acp` and `chatgpt_codex` rungs. The target is
-   not 0: a window that crosses the threshold during a run still
-   refuses mid-call, and that refusal is correct behaviour, not a miss.
-   One `quota` row per adapter per day is the allowance.
+   not 0, and under the soft cap it cannot be: a window that crosses the
+   threshold during a run still refuses mid-call, and so can a soft rung
+   the ladder had to come back to because nothing better was free
+   (OD-GSP-QUOTA-001-001). Both refusals are correct behaviour, not
+   misses. One `quota` row per adapter per day is the allowance.
 2. **0 probe polls while parked on an adapter rung.** Read as
    `grep -c 'still limited' $GSP_CACHE/*.log` on logs written after the
    merge, cross-checked against the `fallback.log` rung: every remaining
@@ -716,9 +895,10 @@ This specification is satisfied when:
 8. The PR carries no secret, key or token; `.gitignore` is unchanged or
    only extended (H-04). `$GSP_CACHE/quota/` lies outside every
    checkout, so no new rule is needed.
-9. This specification's own four `proposed` records are still
+9. OD-GSP-QUOTA-001-001 is `accepted` and §4 is written to it; this
+   specification's three remaining `proposed` records are still
    `proposed`, or carry the owner's acceptance; the implementing PR body
    names each one's state at merge.
 10. Neither this PR nor the implementing PR is self-merged (H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.0.1

@@ -15,13 +15,18 @@ itself are not gated.
 The owner asked for the unit on 2026-10-21 ("before starting every new
 agent iteration check usage limit per platform so that we don't initiate
 review or implementation if there is no quota"), which is a request for
-a specification, not an acceptance of one: the three calls the owner
-named for themselves (OD-GSP-QUOTA-001-001 to -003) and the one this
-document had to resolve to stay unambiguous (OD-GSP-QUOTA-001-004) are
-all still `proposed`.
+a specification, not an acceptance of one: this record is still
+`proposed`, and so are OD-GSP-QUOTA-001-002 to -004 — the two further
+calls the owner reserved and the one this document had to resolve to
+stay unambiguous.
 
-Accepting this record does not accept those four; each is binding as a
-default while it is `proposed`, and changing any of them after
+OD-GSP-QUOTA-001-001 is the exception: the owner settled the soft/hard
+model on 2026-10-21, after reading the draft, so that record is
+`accepted` and §4 is written to it. Acceptance of this record is still
+outstanding and still gates every line of implementation.
+
+Accepting this record does not accept the other three; each is binding
+as a default while it is `proposed`, and changing any of them after
 acceptance is an env default or one adapter, never a redraft (§0.4).
 
 The owner must still perform the separate human merge required by
