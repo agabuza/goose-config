@@ -66,6 +66,9 @@ its directory's `decisions/`; its history is in `changes/`.
 - **ENS-GSP-GATES-001** (Proposed) — `features/configurable-gates/`
   `GSP_CONFIGURABLE_GATES_SPECIFICATION.md`: A configurable gate list, a
   disk-backed trapped work dir, a per-gate wall clock.
+- **ENS-GSP-QUOTA-001** (Proposed) — `features/preflight-quota/`
+  `GSP_PREFLIGHT_QUOTA_SPECIFICATION.md`: A per-platform quota check
+  before every agent iteration; `gsp quota`.
 
 ## 3. House rules
 
