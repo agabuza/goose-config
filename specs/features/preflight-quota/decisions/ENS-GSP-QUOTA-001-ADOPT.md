@@ -1,6 +1,6 @@
 id: ENS-GSP-QUOTA-001-ADOPT
 title: Adopt the Pre-Flight Quota Check
-status: proposed
+status: accepted
 decided_by: owner
 date: 2026-10-21
 scope: ENS-GSP-QUOTA-001 §0.4
@@ -8,6 +8,8 @@ supersedes: none
 enforced_by: none
 revisit_when: the owner accepts, changes or rejects this unit
 ---
+**Accepted by the owner on 2026-10-21** at the default recorded below.
+
 Gates implementation. Until this record reads `accepted`, nothing in
 ENS-GSP-QUOTA-001 may be built; drafting and review of the document
 itself are not gated.

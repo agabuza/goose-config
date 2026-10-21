@@ -1,15 +1,10 @@
 # GSP Pre-Flight Quota Check — Ask the Platform Before Every Iteration
 
 **Specification ID:** ENS-GSP-QUOTA-001
-**Status:** `Proposed` — ENS-GSP-QUOTA-001-ADOPT is `proposed` in
-`decisions/`, so nothing here may be built until the owner accepts it.
-OD-GSP-QUOTA-001-001 is `accepted` (the owner's soft/hard model of
-2026-10-21) and, per P-01, binds §4 ahead of this document.
-OD-GSP-QUOTA-001-002 to -004 are `proposed`, each at the default §4
-already makes binding (fail-open on unknown, the two undocumented
-endpoints, the no-reset fallback); each is the owner's to change, and no
-requirement below waits on one.
-**Version:** 1.0.2
+**Status:** `Proposed` — ENS-GSP-QUOTA-001-ADOPT and
+OD-GSP-QUOTA-001-001 to -004 are `accepted` in `decisions/`; building the
+implementing PR may begin.
+**Version:** 1.0.3
 **Date:** 2026-10-21
 **Owners:** the repository owner (adoption, and the four decisions); no
 other approver.
@@ -86,15 +81,11 @@ asked rather than after it refuses.
 
 ### 0.4 Adoption gate, and the four decisions the owner must settle
 
-**Not accepted.** ENS-GSP-QUOTA-001-ADOPT is `proposed`: this unit may
-be drafted and reviewed, and may not be built, until the owner accepts
-it. OD-GSP-QUOTA-001-001 is `accepted`, and §4 is written to it. The
-three records under it are `proposed` at the defaults §4 makes binding;
-each record states the proposal, its cost and how to reverse it. None of
-them blocks drafting, and none has to be settled before the implementing
-PR opens — each is a value or a fallback this document already fixes, so
-acceptance confirms or edits a default rather than unblocking a
-requirement.
+**Accepted.** The owner accepted ENS-GSP-QUOTA-001-ADOPT and
+OD-GSP-QUOTA-001-002 to -004 on 2026-10-21, each at the default §4
+already made binding; OD-GSP-QUOTA-001-001 was accepted earlier the same
+day and §4 is written to it. The implementing PR may be built. Each
+record states its decision, its cost and how to reverse it.
 
 - **ENS-GSP-QUOTA-001-ADOPT** — that this unit may be built, once this
   specification PR merges.
@@ -914,10 +905,9 @@ This specification is satisfied when:
 8. The PR carries no secret, key or token; `.gitignore` is unchanged or
    only extended (H-04). `$GSP_CACHE/quota/` lies outside every
    checkout, so no new rule is needed.
-9. OD-GSP-QUOTA-001-001 is `accepted` and §4 is written to it; this
-   specification's three remaining `proposed` records are still
-   `proposed`, or carry the owner's acceptance; the implementing PR body
-   names each one's state at merge.
+9. ENS-GSP-QUOTA-001-ADOPT and OD-GSP-QUOTA-001-001 to -004 are
+   `accepted` (owner, 2026-10-21) and §4 is written to them; the
+   implementing PR body names each one's state at merge.
 10. Neither this PR nor the implementing PR is self-merged (H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.2
+**History:** see specs/changes/, newest v1.0.3

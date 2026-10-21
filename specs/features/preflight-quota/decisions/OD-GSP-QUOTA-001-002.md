@@ -1,6 +1,6 @@
 id: OD-GSP-QUOTA-001-002
 title: Does an unanswerable quota question stop the loop or let it run?
-status: proposed
+status: accepted
 decided_by: owner
 date: 2026-10-21
 scope: ENS-GSP-QUOTA-001 FR-015, FR-016
@@ -8,6 +8,8 @@ supersedes: none
 enforced_by: tests/quota (FR-015 fail-open cases)
 revisit_when: a run proceeds on unknown and burns a lane that a working …
 ---
+**Accepted by the owner on 2026-10-21** at the default recorded below.
+
 **revisit_when:** a run proceeds on unknown and burns a lane that a
 working endpoint would have saved
 

@@ -1,6 +1,6 @@
 id: OD-GSP-QUOTA-001-003
 title: May gsp depend on two undocumented vendor usage endpoints?
-status: proposed
+status: accepted
 decided_by: owner
 date: 2026-10-21
 scope: ENS-GSP-QUOTA-001 FR-005, FR-006
@@ -8,6 +8,8 @@ supersedes: none
 enforced_by: tests/quota (FR-005/FR-006 recorded-shape cases)
 revisit_when: either endpoint changes shape, moves, or starts refusing
 ---
+**Accepted by the owner on 2026-10-21** at the default recorded below.
+
 **Proposed: yes, for an advisory read only, and never on the critical
 path.** `GET api.anthropic.com/api/oauth/usage` and
 `GET chatgpt.com/backend-api/wham/usage` are both undocumented: neither

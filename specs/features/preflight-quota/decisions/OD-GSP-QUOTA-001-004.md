@@ -1,13 +1,15 @@
 id: OD-GSP-QUOTA-001-004
 title: What until does a hard verdict with no stated reset write?
-status: proposed
-decided_by: Claude, drafting ENS-GSP-QUOTA-001 (owner to confirm)
+status: accepted
+decided_by: owner
 date: 2026-10-21
 scope: ENS-GSP-QUOTA-001 FR-011
 supersedes: none
 enforced_by: tests/quota (FR-011 no-reset case)
-revisit_when: the owner confirms or changes the cooldown fallback
+revisit_when: a platform starts answering hard with no reset field
 ---
+**Accepted by the owner on 2026-10-21** at the default recorded below.
+
 **Proposed: fall back to the circuit's existing cooldown ladder.** When
 a platform's answer is `hard` (OD-GSP-QUOTA-001-001) but states no
 usable reset — the field is absent or null, or the parser refuses it as
