@@ -9,7 +9,7 @@ OD-GSP-QUOTA-001-002 to -004 are `proposed`, each at the default §4
 already makes binding (fail-open on unknown, the two undocumented
 endpoints, the no-reset fallback); each is the owner's to change, and no
 requirement below waits on one.
-**Version:** 1.0.1
+**Version:** 1.0.2
 **Date:** 2026-10-21
 **Owners:** the repository owner (adoption, and the four decisions); no
 other approver.
@@ -360,13 +360,21 @@ otherwise, and the window absent from FR-002's list).
 
 **FR-004.** Each HTTP call is bounded by `GSP_QUOTA_TIMEOUT` seconds
 (default 10) and a check makes at most one call: one provider, one
-endpoint, no retry, no redirect followed to another host (FR-019). The
-whole feature therefore adds at most `GSP_QUOTA_TIMEOUT` seconds to one
-rung attempt, and nothing to a cached one (FR-017).
+endpoint, no retry, no redirect followed to another host (FR-019). What
+that costs one rung check: nothing at all on a cache hit (FR-017); at
+most `GSP_QUOTA_TIMEOUT` seconds on a miss that takes FR-017's
+single-flight lock; and, when that lock is held past its own bound, at
+most `2 x GSP_QUOTA_TIMEOUT + 2` seconds — the lock wait
+(`GSP_QUOTA_TIMEOUT + 2`) plus the one call the wait then fails open
+into. The last of those, 22 s at the defaults, is the whole delay this
+unit adds to one rung attempt, and it is the figure every other
+statement of the bound in this document uses.
 *Acceptance:* `tests/quota` points an adapter at a loopback stub that
 sleeps past the timeout with `GSP_QUOTA_TIMEOUT=1` and asserts rc 4
 `timeout` inside 3 s; a second case asserts the stub logged exactly one
-request for one check.
+request for one check; a third holds the lock past its bound with
+`GSP_QUOTA_TIMEOUT=1` and asserts the check answers inside
+`2 x GSP_QUOTA_TIMEOUT + 2` seconds.
 
 ### 4.2 Two adapters, and everything else is unknown
 
@@ -674,13 +682,19 @@ none at all on `ok`.
 | **FR-018** | `GSP_QUOTA` takes `on` (the default) and `off`. |
 
 **FR-017.** Each verdict is cached under
-`$GSP_CACHE/quota/<provider>-<sanitised-model>.json`, written by the
-atomic replace `libexec/gsp-circuit:60` already uses, mode 600, and
-re-read while it is younger than `GSP_QUOTA_TTL` seconds (default 60).
-The model is sanitised for a file name by replacing every character
-outside `[A-Za-z0-9._-]` with `_`, so `claude-opus-5[1m]` and a future
-`claude-opus-5(1m)` cannot collide on the same file. An unreadable,
-truncated or stale entry is a cache miss, never an error.
+`$GSP_CACHE/quota/<key>.json`, written by the atomic replace
+`libexec/gsp-circuit:60` already uses, mode 600, and re-read while it
+is younger than `GSP_QUOTA_TTL` seconds (default 60). The key is
+`<sanitised-provider>__<digest>`: the provider with every character
+outside `[A-Za-z0-9._-]` replaced by `_`, then two underscores, then
+the first 16 hex characters of `sha256("<provider>/<model>")` taken
+over the unsanitised names. The sanitised half is for the human reading
+`ls $GSP_CACHE/quota/` and carries no meaning the helper relies on; the
+digest is what makes the key injective in practice, so
+`claude-opus-5[1m]` and a future `claude-opus-5(1m)` get two distinct
+entries and neither can reuse the other's verdict. Sanitising the model
+into the name instead would have mapped both to one file. An
+unreadable, truncated or stale entry is a cache miss, never an error.
 
 A cache miss takes a single-flight advisory lock before it calls, so
 parallel lanes do not each pay for the same miss — an atomic replace
@@ -700,14 +714,18 @@ fail-open reading FR-015 gives every other failure inside the helper.
 
 The guarantee is therefore: at most one call per rung per TTL window per
 machine while the lock works, and at most one call per lane per TTL
-window when it does not.
+window when it does not. The delay this path may cost is FR-004's
+`2 x GSP_QUOTA_TIMEOUT + 2` seconds — the lock wait above plus that one
+fallback call — and no more.
 *Acceptance:* `tests/quota` asserts that three checks inside the TTL
 make one request, that one after it makes a second, that the file is
 mode 600, and that a corrupt file is re-fetched rather than fatal; that
-eight checks for one rung started in parallel against a stub that sleeps
-1 s make exactly one request and all eight print the same verdict; and
-that with the lock held by another process past the bound the check
-still answers, within the bound plus one HTTP timeout, having made its
+`claude-opus-5[1m]` and `claude-opus-5(1m)` on one provider write two
+entries, each reading back its own verdict; that eight checks for one
+rung started in parallel against a stub that sleeps 1 s make exactly
+one request and all eight print the same verdict; and that with the
+lock held by another process past the bound the check still answers,
+within FR-004's `2 x GSP_QUOTA_TIMEOUT + 2` seconds, having made its
 own request.
 
 **FR-018.** `GSP_QUOTA` takes exactly two values: `on`, which is also
@@ -805,7 +823,8 @@ one sentence each: `GSP_QUOTA` (`on` by default, including when it is
 unset or empty; `off` disables the feature; any other value reads as
 `on` with a warning — FR-018), `GSP_QUOTA_MAX_PCT` (95, and soft:
 FR-003), `GSP_QUOTA_TTL` (60), `GSP_QUOTA_TIMEOUT` (10, which also
-bounds FR-017's lock wait, at +2 s), and the two loopback-only test
+bounds FR-017's lock wait, at +2 s, for FR-004's worst case of
+`2 x GSP_QUOTA_TIMEOUT + 2` s), and the two loopback-only test
 seams `GSP_QUOTA_BASE_*` and
 `GSP_QUOTA_CRED_*` named as test seams, not as operator knobs. This
 follows ENS-GSP-GATES-001 §4.6: a variable that is read and not
@@ -901,4 +920,4 @@ This specification is satisfied when:
    names each one's state at merge.
 10. Neither this PR nor the implementing PR is self-merged (H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.1
+**History:** see specs/changes/, newest v1.0.2
