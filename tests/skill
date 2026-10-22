@@ -328,6 +328,21 @@ grep -qi -- 'merge-gat' <<<"$desc" \
   || fail "FR-002 description does not name merge-gating: $desc"; ok
 grep -qi -- 'goose-config' <<<"$desc" \
   || fail "FR-002 description does not name goose-config: $desc"; ok
+# fix-122b F1: FR-002 says the description "does not describe the
+# skill's internals", and round 2 had it enumerate seven of the eleven
+# FR-004 entry points ("among the define, specpr, specloop, build-pr,
+# loop, review and fix lanes") - both a restatement of the decision
+# tree and, read as a closed set, a trigger that skips the impl, build,
+# specreview and ready work the skill also covers. The trigger names
+# the work, never the subcommands. Checked over the eight FR-004 names
+# that are command names only; `review`, `loop` and `ready` are exempt
+# because FR-002 itself requires the description to name a review loop,
+# and READY there is the verdict, not the `ready` command.
+for c in define specpr specloop build-pr build impl fix specreview; do
+  grep -qiE -- "(^|[^[:alnum:]_])$c([^[:alnum:]_]|$)" <<<"$desc" \
+    && fail "FR-002 description names the '$c' subcommand: $desc"
+done
+ok
 n=$(wc -l < "$SK/SKILL.md")
 (( n <= 200 )) || fail "FR-002 SKILL.md is $n lines"; ok
 long=$(find "$repo/skills" -type f -name '*.md' -print0 \
