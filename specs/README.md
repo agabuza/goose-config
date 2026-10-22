@@ -69,6 +69,9 @@ its directory's `decisions/`; its history is in `changes/`.
 - **ENS-GSP-QUOTA-001** (Proposed) — `features/preflight-quota/`
   `GSP_PREFLIGHT_QUOTA_SPECIFICATION.md`: A per-platform quota check
   before every agent iteration; `gsp quota`.
+- **ENS-GSP-SKILL-001** (Proposed) — `features/operator-skill/`
+  `GSP_OPERATOR_SKILL_SPECIFICATION.md`: A Claude Code operator skill
+  for `gsp`, installed by `sync-goose-config` and drift-gated.
 
 ## 3. House rules
 
