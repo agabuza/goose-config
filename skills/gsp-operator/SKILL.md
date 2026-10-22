@@ -1,10 +1,13 @@
 ---
 name: gsp-operator
 description: >-
-  Carried procedure for operating the gsp orchestrator against
-  agabuza/goose-config and agabuza/ensans-storefront: choose an entry
-  point, source an env profile, launch a lane, and drive a spec PR or a
-  code review loop to READY without polling and without merging.
+  Use when operating the gsp orchestrator on agabuza/goose-config or
+  agabuza/ensans-storefront: choosing an entry point among the define,
+  specpr, specloop, build-pr, loop, review and fix lanes, sourcing a
+  gsp env profile, launching and waiting on a lane, driving a spec PR
+  or a code review loop to READY, regenerating specs/state, or
+  merge-gating an agabuza/goose-config PR — never merging
+  agabuza/ensans-storefront.
 ---
 
 # gsp operator

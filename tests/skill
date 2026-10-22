@@ -317,6 +317,17 @@ for w in gsp goose-config spec review; do
     || fail "FR-002 description does not name '$w': $desc"
 done
 ok
+# fix-122 F1: the description is the trigger Claude selects on, so it
+# must say when to use the skill and name the merge-gate work it
+# carries. "without merging" alone read as an exclusion and kept the
+# skill off the one gate §4.7 FR-010 puts in it: merge-gating an
+# agabuza/goose-config PR through scripts/merge-gate.
+grep -qi -- 'use when' <<<"$desc" \
+  || fail "FR-002 description is not a trigger ('use when'): $desc"; ok
+grep -qi -- 'merge-gat' <<<"$desc" \
+  || fail "FR-002 description does not name merge-gating: $desc"; ok
+grep -qi -- 'goose-config' <<<"$desc" \
+  || fail "FR-002 description does not name goose-config: $desc"; ok
 n=$(wc -l < "$SK/SKILL.md")
 (( n <= 200 )) || fail "FR-002 SKILL.md is $n lines"; ok
 long=$(find "$repo/skills" -type f -name '*.md' -print0 \
