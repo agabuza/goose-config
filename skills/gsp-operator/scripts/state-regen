@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# ENS-GSP-SKILL-001 FR-015. Regenerate specs/state/ with the WORKTREE's
+# own bin/gsp, by absolute path, and the env profile of the repository
+# being regenerated. It never edits a state file by hand
+# (specs/README.md §4), and it refuses to run when GSP_REPO and the
+# invoking worktree disagree - the mistake gotchas.md row 2 names.
+#
+#   state-regen [--profile <file>] [<worktree>]
+#
+# Exit codes: 0 done, 2 usage or a missing bin/gsp, 3 GSP_REPO or
+# GSP_MAIN is unset, 4 GSP_REPO is not this worktree's origin, 5 the
+# regeneration itself failed.
+set -euo pipefail
+
+usage() {
+  printf 'Usage: %s [--profile <file>] [<worktree>]\n' "${0##*/}"
+  printf 'Re-render specs/state/ using the worktree own bin/gsp.\n'
+}
+die() { local rc=$1; shift; printf '%s: %s\n' "${0##*/}" "$*" >&2; exit "$rc"; }
+
+profile=
+while (( $# )); do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --profile) profile=${2:-}; [[ -n $profile ]] || { usage >&2; exit 2; }
+               shift 2 ;;
+    -*) usage >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
+wt=${1:-$PWD}
+[[ -d $wt ]] || die 2 "no such worktree: $wt"
+wt=$(cd -- "$wt" && pwd)
+
+if [[ -n $profile ]]; then
+  [[ -r $profile ]] || die 2 "cannot read the profile: $profile"
+  # shellcheck disable=SC1090
+  . "$profile"
+fi
+
+# FR-015: the worktree's own orchestrator, absolute, never the
+# installed copy and never a relative path.
+gsp_bin=$wt/bin/gsp
+[[ -x $gsp_bin ]] || die 2 "not executable: $gsp_bin"
+
+[[ -n ${GSP_REPO:-} ]] \
+  || die 3 'GSP_REPO is unset - source the repository env profile first'
+[[ -n ${GSP_MAIN:-} ]] \
+  || die 3 'GSP_MAIN is unset - source the repository env profile first'
+
+origin_url=$(git -C "$wt" remote get-url origin 2>/dev/null) \
+  || die 4 "$wt has no origin remote"
+origin_slug=$(printf '%s' "$origin_url" | python3 -c '
+import re, sys
+u = sys.stdin.read().strip().rstrip("/")
+u = re.sub(r"\.git$", "", u)
+m = re.search(r"([^/:]+/[^/]+)$", u)
+print(m.group(1) if m else "")
+')
+[[ $origin_slug == "$GSP_REPO" ]] \
+  || die 4 "GSP_REPO is $GSP_REPO but $wt tracks $origin_slug - source
+that repository's profile, or regenerate its own worktree"
+
+before=$(git -C "$wt" rev-parse HEAD 2>/dev/null || printf 'unknown')
+printf '%s: %s at %s\n' "${0##*/}" "$GSP_REPO" "$before" >&2
+
+# bin/gsp resets its own SPEC_ROOT, so the index root is GSP_MAIN:
+# point that at the worktree whose state is being regenerated, or the
+# sha in the generated header is some other checkout's. The state
+# directory is passed explicitly too, so this writes nothing outside
+# the invoking worktree.
+GSP_MAIN="$wt" GSP_SPEC_INDEX="$wt/libexec/gsp-spec-index" \
+  GSP_IO="$wt/libexec/gsp-review-io" \
+  bash "$gsp_bin" state write "$wt/specs/state" \
+  || die 5 'state write failed'
+
+printf '%s: changed under specs/state:\n' "${0##*/}"
+git -C "$wt" --no-pager diff --stat -- specs/state \
+  || true
+git -C "$wt" diff --quiet -- specs/state \
+  && printf '  (nothing: specs/state was already current)\n' || true
+exit 0

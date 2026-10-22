@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# ENS-GSP-SKILL-001 FR-014. Start one gsp lane so it outlives both the
+# shell and the Claude Code session, and leave exactly one thing to
+# wait on: a status file appended to once, at the end.
+#
+#   launch <tag> -- <gsp args..>
+#
+# Resolves the orchestrator to an ABSOLUTE path (FR-011 row 3) and runs
+# it under `setsid nohup`. Prints the log and status paths and exits 0
+# as soon as the lane is started. A tag that is still running is
+# refused rather than overwritten.
+#
+# Seams, deliberately not GSP_*-named so the drift guard's "every GSP_*
+# the skill names is read by the code" check stays meaningful:
+#   LAUNCH_GSP   the orchestrator to run (default: $GSP_MAIN/bin/gsp,
+#                else the `gsp` on PATH)
+#   LAUNCH_DIR   the run-directory root (default ~/.cache/gsp-lanes)
+set -euo pipefail
+
+usage() {
+  printf 'Usage: %s <tag> -- <gsp args..>\n' "${0##*/}"
+  printf 'Start a detached gsp lane; print its log and status paths.\n'
+}
+die() { local rc=$1; shift; printf '%s: %s\n' "${0##*/}" "$*" >&2; exit "$rc"; }
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+esac
+tag=${1:-}
+[[ -n $tag ]] || { usage >&2; exit 2; }
+case "$tag" in
+  *[!A-Za-z0-9._-]*) die 2 "tag '$tag' is not [A-Za-z0-9._-]+" ;;
+esac
+shift
+[[ ${1:-} == '--' ]] || { usage >&2; exit 2; }
+shift
+(( $# )) || { usage >&2; exit 2; }
+
+# the orchestrator, absolute
+lane_bin=${LAUNCH_GSP:-}
+if [[ -z $lane_bin ]]; then
+  if [[ -n ${GSP_MAIN:-} && -x "${GSP_MAIN%/}/bin/gsp" ]]; then
+    lane_bin=${GSP_MAIN%/}/bin/gsp
+  else
+    lane_bin=$(command -v gsp || true)
+  fi
+fi
+[[ -n $lane_bin ]] \
+  || die 2 'cannot find gsp: set LAUNCH_GSP or GSP_MAIN'
+[[ -e $lane_bin ]] || die 2 "no such orchestrator: $lane_bin"
+lane_dir=$(cd -- "$(dirname -- "$lane_bin")" && pwd)
+lane_bin=$lane_dir/$(basename -- "$lane_bin")
+[[ -x $lane_bin ]] || die 2 "not executable: $lane_bin"
+
+root=${LAUNCH_DIR:-$HOME/.cache/gsp-lanes}
+run=$root/$tag
+log=$run/log
+status=$run/status
+pidf=$run/pid
+
+if [[ -d $run ]]; then
+  if [[ -f $status ]] && grep -qx DONE "$status"; then
+    :   # finished: this tag may be reused
+  elif [[ -f $pidf ]] && kill -0 "$(cat "$pidf")" 2>/dev/null; then
+    die 3 "tag '$tag' is already running (pid $(cat "$pidf")); wait on
+$status or choose another tag"
+  fi
+fi
+
+mkdir -p "$run"
+rm -f "$pidf"
+: > "$status"
+{ printf 'launch: gsp=%s\n' "$lane_bin"
+  printf 'launch: args='; printf '%q ' "$@"; printf '\n'
+  printf 'launch: started=%s\n' "$(date -Iseconds)"
+} > "$log"
+
+# The lane records its own pid first, so liveness is the lane's and not
+# setsid's (setsid forks, so $! would be the wrong process).
+setsid nohup bash -c '
+  set -u
+  printf "%s\n" "$$" > "$1"
+  pidf=$1; lg=$2; st=$3; shift 3
+  rc=0
+  "$@" >>"$lg" 2>&1 || rc=$?
+  printf "exit=%s\nDONE\n" "$rc" >> "$st"
+  rm -f "$pidf"
+' lane "$pidf" "$log" "$status" "$lane_bin" "$@" \
+  </dev/null >>"$log" 2>&1 &
+disown || true
+
+# Bounded wait for the pid file, so the refusal above is reliable.
+for _ in $(seq 1 40); do
+  if [[ -s $pidf ]]; then break; fi
+  if [[ -f $status ]] && grep -qx DONE "$status"; then break; fi
+  sleep 0.05
+done
+
+printf 'log:    %s\n' "$log"
+printf 'status: %s\n' "$status"
+printf 'wait on %s for a DONE line; the line above it is exit=<rc>.\n' \
+  "$status"
+exit 0

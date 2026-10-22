@@ -441,25 +441,57 @@ grep -qF '; run sync-goose-config --install' "$D/err3" \
 
 # --- FR-008: INSTALL.md matches the manifest; docs state the step ------
 INST="$repo/INSTALL.md"
-python3 - "$MAN" "$INST" <<'PY' || fail "FR-008 INSTALL.md != manifest"
+# FR-008's checker, kept as a function so ENS-GSP-SKILL-001 FR-017's
+# case can drive it over a fixture manifest/INSTALL.md pair. Non-zero
+# means the block and the manifest disagree. tests/skill unsets it.
+install_md_check() {   # install_md_check <manifest> <INSTALL.md>
+  python3 - "$1" "$2" <<'EOPY'
 import re, sys
 man, inst = sys.argv[1], sys.argv[2]
+
+
+def dest(rel):
+    # FR-001's two families, unchanged, plus ENS-GSP-SKILL-001 FR-016's.
+    if rel == "bin/gsp":
+        return "~/.local/bin/gsp"
+    if rel.startswith("libexec/"):
+        return "~/.local/libexec/" + rel[len("libexec/"):]
+    if rel.startswith("skills/"):
+        return "~/.claude/skills/" + rel[len("skills/"):]
+    raise SystemExit("unmapped manifest line: %r" % rel)
+
+
+def mode(rel):
+    if rel.startswith("skills/") and "/scripts/" in rel:
+        return "755"
+    if rel.endswith(".md") or rel.endswith(".json"):
+        return "644"
+    return "755"
+
+
 want = {}
 for raw in open(man, encoding="utf-8"):
     line = raw.strip()
     if not line or line.startswith("#"):
         continue
-    dest = ("~/.local/bin/gsp" if line == "bin/gsp"
-            else "~/.local/libexec/" + line[len("libexec/"):])
-    want[dest] = "644" if line.endswith(".json") else "755"
+    want[dest(line)] = mode(line)
 got = {}
 in_block = False
+pending = ""
 for raw in open(inst, encoding="utf-8"):
     line = raw.rstrip()
     if line.strip().startswith("```"):
         in_block = not in_block
         continue
     if not in_block:
+        continue
+    # A destination too long for 80 columns (H-01) is written as a
+    # shell continuation; join it before parsing (FR-017).
+    if pending:
+        line = pending + " " + line.strip()
+        pending = ""
+    if line.endswith("\\"):
+        pending = line[:-1].rstrip()
         continue
     line = line.split("#", 1)[0].strip()
     if not line:
@@ -468,8 +500,11 @@ for raw in open(inst, encoding="utf-8"):
     if not m:
         raise SystemExit("unparsable install line: %r" % line)
     got[m.group(2)] = m.group(1)
+assert not pending, "dangling continuation in %s" % inst
 assert got == want, (sorted(want.items()), sorted(got.items()))
-PY
+EOPY
+}
+install_md_check "$MAN" "$INST" || fail "FR-008 INSTALL.md != manifest"
 ok
 for f in "$repo/INSTALL.md" "$repo/README.md"; do
   python3 - "$f" <<'PY' || fail "FR-008 merge-step proximity in ${f#$repo/}"
