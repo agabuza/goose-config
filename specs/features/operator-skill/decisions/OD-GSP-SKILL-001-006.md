@@ -1,8 +1,8 @@
 id: OD-GSP-SKILL-001-006
 title: Is the skill installed user-level or per repository?
-status: proposed
-decided_by: owner (pending)
-date: none
+status: accepted
+decided_by: owner
+date: 2026-10-22
 scope: ENS-GSP-SKILL-001 §0.2, FR-016, FR-017, FR-018
 supersedes: none
 enforced_by: tests/skill (FR-016 destination-mapping cases)
@@ -12,7 +12,7 @@ revisit_when: two checkouts need different versions of the procedure …
 the procedure at the same time, which a single user-level copy cannot
 express
 
-**Proposed: user-level, `~/.claude/skills/gsp-operator/`.**
+**Accepted: user-level, `~/.claude/skills/gsp-operator/`.**
 `manifest_dest` maps `skills/<name>/<rest>` to
 `$install_home/.claude/skills/<name>/<rest>` (FR-016), so one
 `sync-goose-config --install` places the skill once for every session
@@ -34,6 +34,6 @@ goose-config checkout has nothing to install from
 (OD-GSP-SKILL-001-001's own `revisit_when`). Both are accepted as the
 price of a single current copy.
 
-This is drafted, not decided, and gates nothing. A per-repo answer
-changes `manifest_dest`'s one new rule and FR-016's fixture
-destinations; no other requirement's meaning moves.
+Accepted at the drafted default, so nothing in §4 moves. A per-repo
+answer would have changed `manifest_dest`'s one new rule and FR-016's
+fixture destinations; no other requirement's meaning was at stake.

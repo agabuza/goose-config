@@ -15,7 +15,8 @@ rather than the skill too stale
 **Accepted: yes, through the ordinary two-PR path.** An agent may open
 a specification PR against this corpus and then an implementation PR,
 in `agabuza/goose-config`, for the purpose of keeping this skill
-current. It merges neither (OD-GSP-SKILL-001-003); the owner does.
+current. It merges only as OD-GSP-SKILL-001-003 allows: never by
+default, goose-config only with per-run owner authority.
 
 This grant is what makes the drift guard survivable. `tests/skill`
 fails the gate when a PR renames a subcommand or drops the last read of

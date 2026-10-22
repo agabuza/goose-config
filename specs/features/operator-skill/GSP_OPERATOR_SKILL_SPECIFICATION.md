@@ -1,23 +1,23 @@
 # GSP Operator Skill — One Carried Procedure for Claude Code Sessions
 
 **Specification ID:** ENS-GSP-SKILL-001
-**Status:** `Proposed` — ENS-GSP-SKILL-001-ADOPT and
-OD-GSP-SKILL-001-001 to -004 are `accepted` in `decisions/`;
-OD-GSP-SKILL-001-005 and -006 are `proposed`, gate nothing, and §0.4
-names the default each is drafted to. Building the implementing PR may
-begin.
-**Version:** 1.0.0
+**Status:** `Proposed` — ENS-GSP-SKILL-001-ADOPT and all six of
+OD-GSP-SKILL-001-001 to -006 are `accepted` in `decisions/`; §0.4
+records the two the owner settled last. Nothing in this document is
+open. Building the implementing PR may begin.
+**Version:** 1.0.1
 **Date:** 2026-10-22
-**Owners:** the repository owner (adoption, and the six decisions); no
-other approver.
+**Owners:** the repository owner (adoption, and the six decisions, all
+accepted 2026-10-22); no other approver.
 **Related specifications:** ENS-GSP-INSTALL-001 (FR-001 the manifest and
 its destination mapping, FR-005 the drift surface, FR-007 the banner,
 FR-008 INSTALL.md agreement — this unit amends FR-001 and FR-008, §4.6),
 ENS-GSP-QUOTA-001 (FR-001 the four verdicts, OD-GSP-QUOTA-001-001 the
 soft/hard rule the skill restates as procedure), ENS-GSP-CONT-001 (the
-per-PR round cap), ENS-GSP-GATES-001 (§4.6, the env-documentation
-rule this follows), ENS-GSP-CORPUS-001 (this corpus's layout), and the
-constitution's H-01, H-02, H-04 and H-05.
+per-PR round cap and FR-015's override flags), ENS-GSP-GATES-001
+(§4.6, the env-documentation rule this follows), ENS-GSP-CORPUS-001
+(this corpus's layout), and the constitution's H-01, H-02, H-04 and
+H-05.
 
 ## 0. Scope notes and open questions
 
@@ -47,7 +47,7 @@ the checkout this corpus's own PRs are worked from. It stores facts, not
 runnable steps. And it goes stale silently, because nothing compares it
 to the code. A skill in this repository inverts all three: it is
 user-level and so directory-independent (OD-GSP-SKILL-001-006,
-`proposed`), it carries scripts that run, and it is gated by a test in
+`accepted`), it carries scripts that run, and it is gated by a test in
 the same repository as the code it describes (§4.11).
 
 ### 0.3 The skill is not the writers' instructions
@@ -60,27 +60,26 @@ sources an env profile, launches a lane and reads the result back. The
 two never share text: a rule that belongs to both is written in the
 recipe and *pointed at* from the skill (§4.2).
 
-### 0.4 Left open: two delegated calls, each drafted to its default
+### 0.4 The two delegated calls, accepted at their drafted defaults
 
-Two questions are the owner's and are recorded `proposed`, not decided
-(§2.6 records in `decisions/`). Neither blocks drafting or building:
-§4 is written to the default stated in each record, and changing either
-answer is a rename or a path change inside the implementing PR, not a
-change to any requirement here.
+**Accepted on 2026-10-22.** The two questions this section held open
+are the owner's and are now `accepted` in `decisions/`, each at the
+default this section already recorded — neither default changed, so no
+requirement in §4 moves. What was accepted:
 
-- **OD-GSP-SKILL-001-005 — the skill's name.** Drafted as
-  `gsp-operator`. Every path in §4 reads `skills/gsp-operator/`; a
-  different name substitutes mechanically in §4.1, §4.6 and §4.8.
-- **OD-GSP-SKILL-001-006 — user-level or per-repo install.** Drafted as
-  user-level, `~/.claude/skills/gsp-operator/`. The alternative is a
-  per-repo `.claude/skills/` in each target checkout, which would
-  reintroduce exactly the directory-scoping §0.2 exists to remove, and
-  would need one copy per checkout; that is why the default is the
-  proposal and not merely the status quo.
+- **OD-GSP-SKILL-001-005 — the skill's name.** `gsp-operator`. Every
+  path in §4 reads `skills/gsp-operator/`, and §4.1, §4.6 and §4.8 name
+  it directly rather than through a placeholder.
+- **OD-GSP-SKILL-001-006 — user-level or per-repo install.**
+  User-level, `~/.claude/skills/gsp-operator/`. The rejected
+  alternative is a per-repo `.claude/skills/` in each target checkout,
+  which would reintroduce exactly the directory-scoping §0.2 exists to
+  remove, and would need one copy per checkout.
 
-Nothing else in this document is open. The merge policy, the home
-repository, the pointers-not-copies rule and the agents-may-iterate
-grant are `accepted` (§2.6).
+Nothing in this document is open. All six delegated calls — the home
+repository, the pointers-not-copies rule, the merge policy, the
+agents-may-iterate grant, the name and the install level — are
+`accepted` (§2.6).
 
 ### 0.5 What the implementing PR may not quietly widen
 
@@ -321,10 +320,12 @@ flag list for a subcommand, a rung order, a provider's model list, a PR
 number's state, or a round count. Where the procedure needs a number
 that is the code's (`GSP_QUOTA_MAX_PCT`'s ceiling, the round cap), it
 names the variable or the requirement that owns it and says where to
-read the current value. Two exceptions, both necessary and both bounded:
-the env profiles of §4.4 are files whose content *is* variable
-assignments, and the gotchas reference of §4.8 may quote the one-line
-fix for a mistake.
+read the current value. Naming the *interface* that sets such a value —
+`GSP_CASE_ROUND_CAP` and the `--round-cap` pair of FR-009 rule 1 — is
+neither a value nor a subcommand's flag list, and is not forbidden. Two
+exceptions, both necessary and both bounded: the env profiles of §4.4
+are files whose content *is* variable assignments, and the gotchas
+reference of §4.8 may quote the one-line fix for a mistake.
 *Acceptance:* `tests/skill` asserts every one of the nine pointers above
 appears verbatim somewhere under `skills/gsp-operator/`, and that no
 `*.md` file under `skills/` outside `references/env-*.md` contains a
@@ -508,11 +509,13 @@ phrased as what must not happen rather than as advice:
 
 1. At the per-PR round cap the owner decides. The cap is the code's —
    `bin/gsp`'s `CASE_ROUND_CAP_DEFAULT`, which ENS-GSP-CONT-001 owns
-   and ENS-WORKFLOW-001 §2.3's round rule fixes, raised only through
-   `GSP_CASE_ROUND_CAP` — so `SKILL.md` names those two and `gsp help`
-   as where to read the current value, and states no number (FR-003).
-   The cap is not raised by an agent; a round past it is an owner
-   instruction, recorded as one.
+   and ENS-WORKFLOW-001 §2.3's round rule fixes, raised through
+   `GSP_CASE_ROUND_CAP` or the equivalent `--round-cap <n>` /
+   `--round-cap-reason "<why>"` pair (ENS-GSP-CONT-001 FR-015) — so
+   `SKILL.md` names the default's variable, both overrides and
+   `gsp help` as where to read the current value, and states no number
+   (FR-003). The cap is not raised by an agent; a round past it is an
+   owner instruction, recorded as one.
 2. A PR is merged only on an explicit READY at the *current* head. A
    READY acknowledged against an earlier head is not a READY
    (`bin/gsp:6606` loops again when the head moves past the ack).
@@ -800,4 +803,4 @@ This specification is satisfied when:
 10. This specification PR and its implementing PR are never self-merged
     (H-05, FR-010).
 
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.0.1
