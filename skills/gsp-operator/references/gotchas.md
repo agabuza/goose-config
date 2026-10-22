@@ -1,0 +1,50 @@
+# Gotchas — the measured recurring mistakes
+
+One entry per mistake: what it is, the one-line fix, and the evidence
+it was measured from, so a reader can tell a measured mistake from a
+superstition. The list is open — a run that measures an eighth adds a
+row here and a change file, not a new reference file.
+
+1. **`+x` is dropped under `core.fileMode=false`.** Fix: verify every
+   gate from a FRESH checkout of the commit, never from the worktree,
+   and add a new script's mode with `git update-index --chmod=+x`.
+   Evidence: `git config core.fileMode` reads `false` in this
+   repository's worktrees; the stale auto-memory recorded a `chmod`
+   workaround that only holds when the gate runs from a fresh
+   checkout (ENS-GSP-SKILL-001 §2).
+
+2. **`gsp state write` is run with the wrong binary or without the
+   repository's env.** Fix: run `scripts/state-regen`, which uses the
+   worktree's own `bin/gsp` by absolute path and that repository's
+   profile. Evidence: the 2026-10-18 run's env file had to redefine
+   the command as a shell function over the checkout's copy, because
+   the installed copy was not the one under test (§2).
+
+3. **`bin/gsp` is invoked by a relative path.** Fix: always absolute,
+   which `scripts/launch` enforces. Evidence: PR #109, merged, is
+   titled "pass recipes by absolute path so a reviewed PR cannot
+   supply its reviewer's recipe".
+
+4. **`git checkout` is run inside the checkout lanes read `bin/gsp`
+   from.** Fix: never; take a separate worktree, and let each writer
+   write only inside its own. Evidence: every lane's
+   `git -C "$GSP_MAIN" worktree add` writes that one checkout's
+   `.git/config` (§2).
+
+5. **A READY PR is tested without merging current main.** Fix: merge
+   `origin/<base>` into the head first, which `scripts/merge-gate`
+   does for you at the head commit. Evidence: PR #109's head was its
+   own commit plus a merge of `origin/main`, and the combination —
+   not either PR alone — broke `tests/calibration` and
+   `tests/hardening` (§2).
+
+6. **A running lane is polled instead of waited on.** Fix: one bounded
+   wait on the status file `scripts/launch` writes
+   (`launch-and-wait.md`). Evidence: 1,398 poll turns and 371M context
+   tokens in the fortnight to 2026-10-18, retro row C7 (§2).
+
+7. **Two concurrent `impl` lanes share one `GSP_MAIN`.** Fix: stagger
+   them; the second starts only after the first worktree exists.
+   Evidence: every lane calls `worktree add` against `GSP_MAIN`, and
+   every lock the orchestrator takes is per-PR, never per `GSP_MAIN`
+   (§2).

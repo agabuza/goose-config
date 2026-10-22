@@ -51,17 +51,27 @@ manifest="$repo_dir/install-manifest.txt"
 # FR-001's mechanical destination mapping: bin/gsp -> ~/.local/bin/gsp,
 # libexec/<name> -> ~/.local/libexec/<name>. Mode is 644 for *.json, 755
 # for every other listed path.
+# ENS-GSP-SKILL-001 FR-016 adds one more mechanical family beside those
+# two: skills/<name>/<rest> -> ~/.claude/skills/<name>/<rest>, every
+# intervening directory preserved. Its mode rule is 755 under
+# skills/*/scripts/ and 644 for a listed *.md; the two existing rules
+# keep their current effect on every path they already cover, so no
+# bin/ or libexec/ entry changes mode.
 manifest_dest() {   # manifest_dest <repo-relative-path>
   local rel=$1
   case "$rel" in
     bin/gsp) printf '%s/.local/bin/gsp\n' "$install_home" ;;
     libexec/*)
       printf '%s/.local/libexec/%s\n' "$install_home" "${rel#libexec/}" ;;
+    skills/*/*)
+      printf '%s/.claude/skills/%s\n' "$install_home" "${rel#skills/}" ;;
     *) return 1 ;;
   esac
 }
 manifest_mode() {   # manifest_mode <repo-relative-path>
   case "$1" in
+    skills/*/scripts/*) printf '755\n' ;;
+    *.md) printf '644\n' ;;
     *.json) printf '644\n' ;;
     *) printf '755\n' ;;
   esac

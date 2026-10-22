@@ -1,0 +1,823 @@
+# ENS-GSP-SKILL-001: one case per FR row, sourced by tests/run.
+#
+# Sourced immediately after tests/install, for two reasons: it extends
+# the same two surfaces that suite gates (install-manifest.txt and
+# INSTALL.md), and FR-017's case drives tests/install's own
+# install_md_check() over a fixture pair - that file defines the
+# function and this one unsets it.
+#
+# Unlike most suites, the drift-guard cases read the repository's OWN
+# skills/ directory: whether every pointer in it still resolves against
+# the code at this commit is the thing under test (FR-019). Everything
+# is local - `gh` and `goose` are shimmed to fail, `bin/gsp help` is
+# invoked with an empty environment, every write goes under $tmp or a
+# fixture $GSP_INSTALL_HOME, and nothing reads or writes the live
+# ~/.local, ~/.config/goose or ~/.claude.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+SKL="$tmp/skill"; SK="$repo/skills/gsp-operator"
+mkdir -p "$SKL/bin" "$SKL/home" "$SKL/cache"
+printf '#!/bin/sh\necho "skill test: $0 must not run" >&2; exit 97\n' \
+  > "$SKL/bin/gh"
+cp "$SKL/bin/gh" "$SKL/bin/goose"; chmod +x "$SKL/bin/gh" "$SKL/bin/goose"
+KRCP="$repo/libexec/gsp-recipe-sync"
+KDRIFT="$repo/libexec/gsp-drift"
+[[ -r $KRCP && -r $KDRIFT ]] || fail "install helpers missing"; ok
+
+# ---------------------------------------------------------------------
+# §4's command-name set. A command row is an INDENTED line of
+# `bin/gsp help` whose first word is `gsp`; its command names are the
+# words following each `gsp` on that row. `help` prints no row of its
+# own yet dispatches, so it is a member by name.
+CMDS="$SKL/cmds"
+env -i HOME="$SKL/home" PATH="$SKL/bin:/usr/bin:/bin" GSP_NO_DRIFT_CHECK=1 \
+  bash "$repo/bin/gsp" help 2>/dev/null \
+  | awk '/^[[:space:]]+gsp[[:space:]]/ {
+           for (i = 1; i <= NF; i++) if ($i == "gsp") print $(i + 1) }' \
+  > "$SKL/cmds.raw" || true
+{ cat "$SKL/cmds.raw"; printf 'help\n'; } | sort -u > "$CMDS"
+(( $(wc -l < "$CMDS") >= 40 )) \
+  || fail "§4: only $(wc -l < "$CMDS") command names read from gsp help"; ok
+for c in define help status; do
+  grep -qx "$c" "$CMDS" || fail "§4: '$c' is not in the command-name set"
+done
+ok
+
+# ---------------------------------------------------------------------
+# FR-019's drift guard, as one function over a root directory holding a
+# skills/ tree, so the five fault cases can drive it over a fixture
+# copy and the sixth over this repository itself. Non-zero, with the
+# faults on stderr, means the guard bit.
+skill_guard() {   # skill_guard <root-with-skills/>
+  python3 - "$1" "$repo" "$CMDS" <<'EOPY'
+import os
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(sys.argv[1])
+code = pathlib.Path(sys.argv[2])
+cmds = set(open(sys.argv[3], encoding="utf-8").read().split())
+skills = root / "skills"
+faults = []
+
+
+def rd(p):
+    return p.read_text(encoding="utf-8", errors="replace")
+
+
+files = sorted(p for p in skills.rglob("*") if p.is_file())
+if not files:
+    faults.append("no file under %s" % skills)
+text = {p: rd(p) for p in files}
+
+# The code the skill points at, as one blob: bin/gsp plus libexec/.
+blob = rd(code / "bin" / "gsp")
+for p in sorted((code / "libexec").iterdir()):
+    if p.is_file():
+        blob += rd(p)
+
+POINTERS = [
+    "gsp help", "gsp status", "gsp quota", "gsp case <pr>",
+    "gsp decide <pr>", "specs/state/queue.md",
+    "specs/state/decisions.md", "specs/constitution.md",
+    "The fallback ladder (automatic, 2026-09-02)",
+    "Running reviews in parallel",
+]
+
+
+def skill_dir_of(p):
+    return skills / p.relative_to(skills).parts[0]
+
+
+for p, t in sorted(text.items()):
+    rel = p.relative_to(root)
+    # check 1: a word presented as a gsp subcommand must be one.
+    for m in re.finditer(r"`gsp ([a-z][a-z0-9-]*)", t):
+        if m.group(1) not in cmds:
+            faults.append("check1 %s: `gsp %s` is not a command name of "
+                          "bin/gsp help" % (rel, m.group(1)))
+    # check 2: a GSP_* name must be read by the code.
+    for name in sorted(set(re.findall(r"GSP_[A-Z0-9_]+", t))):
+        if name not in blob:
+            faults.append("check2 %s: %s is read nowhere in bin/gsp or "
+                          "libexec/" % (rel, name))
+    # check 3: a named path under skills/ must exist, and a named
+    # scripts/ entry must be executable.
+    named = set()
+    for m in re.finditer(r"`((?:skills|references|scripts)"
+                         r"/[A-Za-z0-9._/-]+)`", t):
+        named.add(m.group(1))
+    for m in re.finditer(r"`([A-Za-z0-9._-]+\.md)`", t):
+        named.add(m.group(1))
+    for n in sorted(named):
+        if n.startswith("skills/"):
+            cands = [root / n]
+        else:
+            # a bare name is relative to the naming file's own
+            # directory; a references/ or scripts/ path is relative to
+            # the skill directory.
+            cands = [p.parent / n, skill_dir_of(p) / n]
+        target = next((c for c in cands if c.is_file()), cands[-1])
+        if not target.is_file():
+            faults.append("check3 %s: names %s, which does not exist"
+                          % (rel, n))
+            continue
+        if "scripts" in target.parts and not os.access(target, os.X_OK):
+            faults.append("check3 %s: names %s, which is not executable"
+                          % (rel, n))
+
+for d in sorted(p for p in skills.iterdir() if p.is_dir()):
+    sm = d / "SKILL.md"
+    if not sm.is_file():
+        faults.append("check4 %s: no SKILL.md" % sm.relative_to(root))
+        continue
+    lines = rd(sm).splitlines()
+    if len(lines) > 200:
+        faults.append("check4 %s: %d lines exceeds 200"
+                      % (sm.relative_to(root), len(lines)))
+    if not lines or lines[0].strip() != "---":
+        faults.append("check4 %s: no opening frontmatter ---"
+                      % sm.relative_to(root))
+        continue
+    end = None
+    for i, l in enumerate(lines[1:], 1):
+        if l.strip() == "---":
+            end = i
+            break
+    if end is None:
+        faults.append("check4 %s: no closing frontmatter ---"
+                      % sm.relative_to(root))
+        continue
+    fm = lines[1:end]
+    for key in ("name", "description"):
+        if not any(l.startswith(key + ":") for l in fm):
+            faults.append("check4 %s: frontmatter lacks %s"
+                          % (sm.relative_to(root), key))
+    # check 5: every FR-003 pointer is present in this skill.
+    body = "".join(t for p, t in text.items() if skill_dir_of(p) == d)
+    for ptr in POINTERS:
+        if ptr not in body:
+            faults.append("check5 %s: the pointer %r is absent"
+                          % (d.relative_to(root), ptr))
+
+for f in faults:
+    print(f, file=sys.stderr)
+sys.exit(1 if faults else 0)
+EOPY
+}
+
+# fixture_skill <dir> : a copy of this repository's skills/ under <dir>
+fixture_skill() {   # fixture_skill <dir>
+  rm -rf "$1"; mkdir -p "$1"
+  cp -a "$repo/skills" "$1/skills"
+}
+
+# --- FR-019: the guard passes on the real skill ------------------------
+skill_guard "$repo" || fail "FR-019: the real skills/ fails its own guard"
+ok
+
+# --- FR-019: one injected fault per case, each asserted to fail --------
+SKF="$SKL/fault"
+# 1. an unknown subcommand
+fixture_skill "$SKF/1"
+printf '\nPoint at `gsp frobnicate` for this.\n' \
+  >> "$SKF/1/skills/gsp-operator/SKILL.md"
+skill_guard "$SKF/1" 2>"$SKF/1.err" \
+  && fail "FR-019 check1: an unknown subcommand passed"; ok
+grep -q 'check1' "$SKF/1.err" || fail "FR-019 check1 wrong fault"; ok
+# 2. a GSP_* name the code never reads
+fixture_skill "$SKF/2"
+printf '\nSet `GSP_NOT_A_REAL_KNOB` first.\n' \
+  >> "$SKF/2/skills/gsp-operator/references/pointers.md"
+skill_guard "$SKF/2" 2>"$SKF/2.err" \
+  && fail "FR-019 check2: an unread GSP_* passed"; ok
+grep -q 'check2' "$SKF/2.err" || fail "FR-019 check2 wrong fault"; ok
+# 3. a named script path that does not exist
+fixture_skill "$SKF/3"
+printf '\nRun `scripts/absent` for this.\n' \
+  >> "$SKF/3/skills/gsp-operator/SKILL.md"
+skill_guard "$SKF/3" 2>"$SKF/3.err" \
+  && fail "FR-019 check3: a missing script path passed"; ok
+grep -q 'check3' "$SKF/3.err" || fail "FR-019 check3 wrong fault"; ok
+# 3b. a named script that exists but is not executable
+fixture_skill "$SKF/3b"
+chmod -x "$SKF/3b/skills/gsp-operator/scripts/launch"
+skill_guard "$SKF/3b" 2>"$SKF/3b.err" \
+  && fail "FR-019 check3: a non-executable script passed"; ok
+grep -q 'not executable' "$SKF/3b.err" || fail "FR-019 check3 mode"; ok
+# 4. a SKILL.md past 200 lines
+fixture_skill "$SKF/4"
+for _ in $(seq 1 40); do
+  printf 'Padding that keeps every other check satisfied.\n' \
+    >> "$SKF/4/skills/gsp-operator/SKILL.md"
+done
+skill_guard "$SKF/4" 2>"$SKF/4.err" \
+  && fail "FR-019 check4: a 200+ line SKILL.md passed"; ok
+grep -q 'exceeds 200' "$SKF/4.err" || fail "FR-019 check4 wrong fault"; ok
+# 5. frontmatter with description removed
+fixture_skill "$SKF/5"
+python3 - "$SKF/5/skills/gsp-operator/SKILL.md" <<'EOPY'
+import sys
+p = sys.argv[1]
+lines = open(p, encoding="utf-8").read().splitlines(True)
+out, dropping = [], False
+for i, l in enumerate(lines):
+    if l.startswith("description:"):
+        dropping = True
+        continue
+    if dropping:
+        if l.startswith("  ") or not l.strip():
+            continue
+        dropping = False
+    out.append(l)
+open(p, "w", encoding="utf-8").writelines(out)
+EOPY
+skill_guard "$SKF/5" 2>"$SKF/5.err" \
+  && fail "FR-019 check5: frontmatter without description passed"; ok
+grep -q 'lacks description' "$SKF/5.err" || fail "FR-019 check4 key"; ok
+# 6. a missing FR-003 pointer
+fixture_skill "$SKF/6"
+for f in "$SKF/6"/skills/gsp-operator/SKILL.md \
+         "$SKF/6"/skills/gsp-operator/references/*.md; do
+  python3 - "$f" <<'EOPY'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+open(p, "w", encoding="utf-8").write(s.replace("Running reviews in parallel",
+                                               "running reviews somehow"))
+EOPY
+done
+skill_guard "$SKF/6" 2>"$SKF/6.err" \
+  && fail "FR-019 check5: a missing pointer passed"; ok
+grep -q 'check5' "$SKF/6.err" || fail "FR-019 check5 wrong fault"; ok
+
+# --- FR-001: the directory holds SKILL.md, references/, scripts/ -------
+[[ -d $SK ]] || fail "FR-001 no skills/gsp-operator/"; ok
+[[ -f "$SK/SKILL.md" ]] || fail "FR-001 no SKILL.md"; ok
+for d in references scripts; do
+  [[ -d "$SK/$d" ]] || fail "FR-001 no $d/"
+  (( $(find "$SK/$d" -maxdepth 1 -type f | wc -l) >= 1 )) \
+    || fail "FR-001 $d/ is empty"
+done
+ok
+ents=$(cd "$SK" && ls -1 | sort | tr '\n' ' ')
+[[ $ents == 'SKILL.md references scripts ' ]] \
+  || fail "FR-001 gsp-operator/ holds '$ents'"; ok
+sdirs=$(cd "$repo/skills" && ls -1 | sort | tr '\n' ' ')
+[[ $sdirs == 'gsp-operator ' ]] \
+  || fail "FR-001 skills/ holds more than gsp-operator: '$sdirs'"; ok
+scr=$(cd "$SK/scripts" && ls -1 | sort | tr '\n' ' ')
+[[ $scr == 'launch merge-gate state-regen ' ]] \
+  || fail "FR-001/§4.10 scripts/ holds '$scr'"; ok
+for s in launch merge-gate state-regen; do
+  [[ -x "$SK/scripts/$s" ]] || fail "FR-001 scripts/$s is not executable"
+  bash -n "$SK/scripts/$s" || fail "FR-001 scripts/$s does not parse"
+  grep -qx 'set -euo pipefail' "$SK/scripts/$s" \
+    || fail "H-02: scripts/$s is not set -euo pipefail"
+done
+ok
+
+# --- FR-002: frontmatter, 200 lines, 80 columns -------------------------
+[[ $(head -1 "$SK/SKILL.md") == '---' ]] || fail "FR-002 no opening ---"; ok
+fm_end=$(awk 'NR>1 && $0=="---" { print NR; exit }' "$SK/SKILL.md")
+[[ -n $fm_end ]] || fail "FR-002 no closing ---"; ok
+fm=$(sed -n "2,$((fm_end - 1))p" "$SK/SKILL.md")
+grep -q '^name:' <<<"$fm" || fail "FR-002 frontmatter lacks name"; ok
+grep -q '^description:' <<<"$fm" || fail "FR-002 lacks description"; ok
+[[ $(sed -n 's/^name:[[:space:]]*//p' <<<"$fm") == 'gsp-operator' ]] \
+  || fail "FR-002 name is not gsp-operator"; ok
+# the description may be a folded scalar, so join its continuation lines
+desc=$(python3 - "$SK/SKILL.md" <<'EOPY'
+import re
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+end = next(i for i, l in enumerate(lines[1:], 1) if l.strip() == "---")
+fm, out, taking = lines[1:end], [], False
+for l in fm:
+    if l.startswith("description:"):
+        rest = l[len("description:"):].strip()
+        taking = True
+        if rest not in (">", ">-", "|", "|-", ""):
+            out.append(rest)
+            taking = False
+        continue
+    if taking:
+        if l.startswith((" ", "\t")):
+            out.append(l.strip())
+            continue
+        taking = False
+print(re.sub(r"\s+", " ", " ".join(out)).strip())
+EOPY
+)
+[[ -n $desc ]] || fail "FR-002 description is empty"; ok
+for w in gsp goose-config spec review; do
+  grep -qi -- "$w" <<<"$desc" \
+    || fail "FR-002 description does not name '$w': $desc"
+done
+ok
+n=$(wc -l < "$SK/SKILL.md")
+(( n <= 200 )) || fail "FR-002 SKILL.md is $n lines"; ok
+long=$(find "$repo/skills" -type f -name '*.md' -print0 \
+       | xargs -0 awk 'length > 80 {
+             print FILENAME ":" FNR " is " length " columns" }')
+[[ -z $long ]] || fail "FR-002/H-01: over 80 columns: $long"; ok
+
+# --- FR-003: pointers, never copies ------------------------------------
+all=$(cat "$SK/SKILL.md" "$SK"/references/*.md "$SK"/scripts/*)
+while IFS= read -r ptr; do
+  grep -qF -- "$ptr" <<<"$all" || fail "FR-003 pointer absent: $ptr"
+done <<'MAP'
+gsp help
+gsp status
+gsp quota
+gsp case <pr>
+gsp decide <pr>
+specs/state/queue.md
+specs/state/decisions.md
+specs/constitution.md
+The fallback ladder (automatic, 2026-09-02)
+Running reviews in parallel
+MAP
+ok
+for h in 'The fallback ladder (automatic, 2026-09-02)' \
+         'Running reviews in parallel'; do
+  grep -qxF "## $h" "$repo/README.md" \
+    || fail "FR-003: README.md has no heading '$h'"
+done
+ok
+while IFS= read -r f; do
+  case "$f" in */references/env-*.md) continue ;; esac
+  grep -qE '^[[:space:]]*(export[[:space:]]+)?GSP_[A-Z0-9_]+=' "$f" \
+    && fail "FR-003: ${f#$repo/} carries a GSP_* assignment"
+done < <(find "$repo/skills" -type f -name '*.md' | sort)
+ok
+
+# --- FR-004: the eleven entry points ----------------------------------
+for e in define specpr specloop build-pr build impl loop fix review \
+         specreview ready; do
+  grep -qF -- "\`$e\`" "$SK/SKILL.md" \
+    || fail "FR-004: SKILL.md does not name the entry point $e"
+  grep -qx "$e" "$CMDS" \
+    || fail "FR-004: $e is not a command name of bin/gsp help"
+done
+ok
+
+# --- FR-005: one flat env profile per target repository ----------------
+for p in env-storefront env-goose-config; do
+  [[ -f "$SK/references/$p.md" ]] || fail "FR-005 no references/$p.md"
+done
+ok
+for p in env-storefront env-goose-config; do
+  f=$SK/references/$p.md
+  for v in GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_SPEC_BASE \
+           GSP_BASELINE_REF GSP_DASHSCOPE GSP_ON_LIMIT GSP_NO_FALLBACK \
+           GSP_IMPL_PROVIDER GSP_IMPL_MODEL GSP_FIX_PROVIDER \
+           GSP_FIX_MODEL GSP_SPEC_WRITE_PROVIDER GSP_SPEC_WRITE_MODEL \
+           GSP_REVIEW_PROVIDER GSP_REVIEW_MODEL; do
+    grep -qE "^[[:space:]]*(export[[:space:]]+)?$v=" "$f" \
+      || fail "FR-005: $p.md does not assign $v"
+  done
+  dup=$(grep -oE '^[[:space:]]*(export[[:space:]]+)?GSP_[A-Z0-9_]+=' "$f" \
+        | grep -oE 'GSP_[A-Z0-9_]+' | sort | uniq -d | tr '\n' ' ')
+  [[ -z $dup ]] || fail "FR-005: $p.md assigns twice: $dup"
+  grep -qE '^[[:space:]]*[a-z_]+\(\)' "$f" \
+    && fail "FR-005: $p.md defines a shell function"
+  grep -qi 'alternat' "$f" \
+    || fail "FR-005: $p.md does not state the alternation rule"
+  for v in $(grep -oE '^[[:space:]]*(export[[:space:]]+)?GSP_[A-Z0-9_]+=' \
+               "$f" | grep -oE 'GSP_[A-Z0-9_]+' | sort -u); do
+    grep -qho "$v" "$repo/bin/gsp" "$repo"/libexec/* >/dev/null 2>&1 \
+      || fail "FR-005: $p.md assigns $v, read nowhere in the code"
+  done
+done
+ok
+# H-04: a profile names credential variables, never a value
+grep -qE 'DASHSCOPE_API_KEY[[:space:]]*=' "$SK"/references/env-*.md \
+  && fail "H-04: an env profile assigns DASHSCOPE_API_KEY"; ok
+
+# --- FR-006: the quota procedure is ENS-GSP-QUOTA-001's ----------------
+qf=$SK/references/quota.md
+[[ -f $qf ]] || fail "FR-006 no references/quota.md"; ok
+for s in 'gsp quota' GSP_QUOTA_MAX_PCT GSP_ON_LIMIT ENS-GSP-QUOTA-001 \
+         soft hard unknown; do
+  grep -qF -- "$s" "$qf" || fail "FR-006: quota.md does not name $s"
+done
+ok
+sp=$(env -i HOME="$SKL/home" PATH="$SKL/bin:/usr/bin:/bin" \
+       GSP_NO_DRIFT_CHECK=1 GSP_QUOTA=off GSP_MAIN="$repo" \
+       GSP_REPO=agabuza/goose-config GSP_CACHE="$SKL/cache" \
+       GSP_SPEC_INDEX="$repo/libexec/gsp-spec-index" \
+       bash "$repo/bin/gsp" spec path ENS-GSP-QUOTA-001 2>/dev/null)
+[[ $sp == *"/specs/"*"_SPECIFICATION.md" && -f $sp ]] \
+  || fail "FR-006: ENS-GSP-QUOTA-001 does not resolve: '$sp'"; ok
+
+# --- FR-007/FR-008: launch, one bounded wait, staggered impl -----------
+lw=$(cat "$SK/SKILL.md" "$SK"/references/*.md)
+for s in 'scripts/launch' setsid nohup GSP_MAIN; do
+  grep -qF -- "$s" <<<"$lw" || fail "FR-007/8: the skill never names $s"
+done
+ok
+for s in sleep tail pgrep until poll; do
+  grep -qiF -- "$s" <<<"$lw" || fail "FR-008: the poll ban omits $s"
+done
+ok
+grep -qF '1,398' <<<"$lw" || fail "FR-008: the measured cost is absent"; ok
+grep -qF 'stagger' <<<"$lw" || fail "FR-008: the impl stagger is absent"; ok
+[[ -x "$SK/scripts/launch" ]] || fail "FR-008 scripts/launch not +x"; ok
+
+# --- FR-009/FR-010: the hard rules and the merge policy ----------------
+sm=$SK/SKILL.md
+for s in CASE_ROUND_CAP_DEFAULT GSP_CASE_ROUND_CAP '--round-cap' \
+         '--round-cap-reason' ENS-GSP-CONT-001 READY BLOCKER MAJOR \
+         'git checkout' 'sync-goose-config --install' \
+         agabuza/ensans-storefront agabuza/goose-config \
+         'scripts/merge-gate' 'merge authority' never; do
+  grep -qF -- "$s" "$sm" || fail "FR-009/10: SKILL.md does not name $s"
+done
+ok
+for s in '~/.local' '~/.config/goose' '~/.claude/skills'; do
+  grep -qF -- "$s" "$sm" || fail "FR-009 rule 5 does not name $s"
+done
+ok
+
+# --- FR-011: the gotchas reference -------------------------------------
+gf=$SK/references/gotchas.md
+[[ -f $gf ]] || fail "FR-011 no references/gotchas.md"; ok
+(( $(grep -c '^[0-9]\+\. ' "$gf") >= 7 )) \
+  || fail "FR-011: fewer than seven gotcha entries"; ok
+for s in core.fileMode 'gsp state write' GSP_MAIN READY \
+         'scripts/merge-gate'; do
+  grep -qF -- "$s" "$gf" || fail "FR-011: gotchas.md does not name $s"
+done
+ok
+
+# --- FR-012: the first step is the drift banner ------------------------
+for s in origin/main 'sync-goose-config --install' gsp-drift; do
+  grep -qF -- "$s" "$sm" || fail "FR-012: SKILL.md does not name $s"
+done
+ok
+grep -qF 'installed %s is behind origin/main %s' "$KDRIFT" \
+  || fail "FR-012: gsp-drift no longer prints that banner"; ok
+
+# --- FR-013: merge-gate gates and prints; it never merges --------------
+MG="$SKL/mg"; mkdir -p "$MG/bin"
+REALGIT=$(command -v git)
+{ printf '#!/usr/bin/env bash\n'
+  printf 'printf "%%s\\n" "$*" >> "$MG_GIT_LOG"\n'
+  printf 'exec %s "$@"\n' "$REALGIT"
+} > "$MG/bin/git"
+{ printf '#!/usr/bin/env bash\n'
+  printf 'printf "%%s\\n" "$*" >> "$MG_GH_LOG"\n'
+  printf 'if [[ $1 == pr && $2 == view ]]; then\n'
+  printf '  printf "{\\"headRefOid\\":\\"%%s\\",'
+  printf '\\"baseRefName\\":\\"main\\"}\\n" "$MG_HEAD"\n'
+  printf '  exit 0\n'
+  printf 'fi\n'
+  printf 'echo "unexpected gh call: $*" >&2; exit 97\n'
+} > "$MG/bin/gh"
+chmod +x "$MG/bin/git" "$MG/bin/gh"
+# the refusal is first: non-zero, naming the repository, with no gh call
+: > "$MG/gh-refuse.log"; : > "$MG/git-refuse.log"
+rc=0
+MG_GH_LOG="$MG/gh-refuse.log" MG_GIT_LOG="$MG/git-refuse.log" \
+  PATH="$MG/bin:$PATH" bash "$SK/scripts/merge-gate" \
+  agabuza/ensans-storefront 1 >"$MG/refuse.out" 2>"$MG/refuse.err" || rc=$?
+(( rc != 0 )) || fail "FR-013: the storefront refusal exited 0"; ok
+grep -qF 'agabuza/ensans-storefront' "$MG/refuse.err" \
+  || fail "FR-013: the refusal does not name the repository"; ok
+grep -qF 'OD-GSP-SKILL-001-003' "$MG/refuse.err" \
+  || fail "FR-013: the refusal does not name the decision"; ok
+[[ ! -s "$MG/gh-refuse.log" ]] \
+  || fail "FR-013: the refusal made a gh call: $(cat "$MG/gh-refuse.log")"; ok
+# a fixture pass: a bare origin, a head commit on a branch off main
+git init -q --bare "$MG/origin.git"
+git init -q -b main "$MG/src"
+git -C "$MG/src" config user.email t@example.invalid
+git -C "$MG/src" config user.name tester
+printf 'a\n' > "$MG/src/a"
+git -C "$MG/src" add -A; git -C "$MG/src" commit -qm base
+git -C "$MG/src" remote add origin "$MG/origin.git"
+git -C "$MG/src" push -q -u origin main
+git -C "$MG/src" checkout -q -b feat
+printf 'b\n' > "$MG/src/b"
+git -C "$MG/src" add -A; git -C "$MG/src" commit -qm head
+git -C "$MG/src" push -q origin feat
+MG_PASS_HEAD=$(git -C "$MG/src" rev-parse HEAD)
+: > "$MG/gh-pass.log"; : > "$MG/git-pass.log"
+rc=0
+MG_GH_LOG="$MG/gh-pass.log" MG_GIT_LOG="$MG/git-pass.log" \
+  MG_HEAD="$MG_PASS_HEAD" MERGE_GATE_ORIGIN="$MG/origin.git" \
+  MERGE_GATE_CMD='true' MERGE_GATE_WORK="$MG" PATH="$MG/bin:$PATH" \
+  bash "$SK/scripts/merge-gate" agabuza/goose-config 42 \
+  >"$MG/pass.out" 2>"$MG/pass.err" || rc=$?
+(( rc == 0 )) \
+  || { cat "$MG/pass.err" >&2; fail "FR-013: the fixture pass exited $rc"; }
+ok
+grep -qE "^PASS agabuza/goose-config#42 at $MG_PASS_HEAD " "$MG/pass.out" \
+  || fail "FR-013: no PASS line with the full sha: $(cat "$MG/pass.out")"; ok
+mgline='^gh pr merge [0-9]+ -R \S+ --merge'
+mgline="$mgline"' --match-head-commit [0-9a-f]{40}$'
+grep -qE "$mgline" "$MG/pass.out" \
+  || fail "FR-013: no merge command line: $(cat "$MG/pass.out")"; ok
+grep -qF 'ROLLBACK' "$MG/pass.out" \
+  || fail "FR-013: no ROLLBACK row: $(cat "$MG/pass.out")"; ok
+[[ -s "$MG/git-pass.log" ]] || fail "FR-013: the gate made no git call"; ok
+# a gate failure is its own non-zero exit and prints no merge line
+rc=0
+MG_GH_LOG="$MG/gh-fail.log" MG_GIT_LOG="$MG/git-fail.log" \
+  MG_HEAD="$MG_PASS_HEAD" MERGE_GATE_ORIGIN="$MG/origin.git" \
+  MERGE_GATE_CMD='false' MERGE_GATE_WORK="$MG" PATH="$MG/bin:$PATH" \
+  bash "$SK/scripts/merge-gate" agabuza/goose-config 42 \
+  >"$MG/fail.out" 2>"$MG/fail.err" || rc=$?
+(( rc != 0 )) || fail "FR-013: a failing gate exited 0"; ok
+grep -qF 'gh pr merge' "$MG/fail.out" \
+  && fail "FR-013: a failing gate printed the merge line"; ok
+# a head that moved while the gate ran is its own non-zero exit
+MGMOVE="$MG/bin2"; mkdir -p "$MGMOVE"
+cp "$MG/bin/git" "$MGMOVE/git"
+{ printf '#!/usr/bin/env bash\n'
+  printf 'n=$(cat "$MG_TURN" 2>/dev/null || echo 0)\n'
+  printf 'printf "%%s\\n" "$((n + 1))" > "$MG_TURN"\n'
+  printf 'if (( n == 0 )); then h=$MG_HEAD; else h=$MG_HEAD2; fi\n'
+  printf 'printf "{\\"headRefOid\\":\\"%%s\\",'
+  printf '\\"baseRefName\\":\\"main\\"}\\n" "$h"\n'
+} > "$MGMOVE/gh"
+chmod +x "$MGMOVE/gh"
+rc=0
+MG_GIT_LOG="$MG/git-move.log" MG_TURN="$MG/turn" \
+  MG_HEAD="$MG_PASS_HEAD" MG_HEAD2=$(printf '0%039d' 1) \
+  MERGE_GATE_ORIGIN="$MG/origin.git" MERGE_GATE_CMD='true' \
+  MERGE_GATE_WORK="$MG" PATH="$MGMOVE:$PATH" \
+  bash "$SK/scripts/merge-gate" agabuza/goose-config 42 \
+  >"$MG/move.out" 2>"$MG/move.err" || rc=$?
+(( rc != 0 )) || fail "FR-013: a moved head exited 0"; ok
+grep -qF 'moved' "$MG/move.err" \
+  || fail "FR-013: the moved-head message: $(cat "$MG/move.err")"; ok
+# §4.10/FR-013: the merge command text is never invoked, only printed
+while IFS= read -r line; do
+  case "$line" in *'gh pr merge'*) ;; *) continue ;; esac
+  [[ $line =~ ^[[:space:]]*(printf|echo)[[:space:]] ]] \
+    || fail "FR-013: a line invokes the merge command: $line"
+done < "$SK/scripts/merge-gate"
+ok
+grep -qF 'gh pr merge' "$SK/scripts/merge-gate" \
+  || fail "FR-013: merge-gate prints no merge command line"; ok
+for s in launch state-regen; do
+  grep -qiF 'merge' "$SK/scripts/$s" \
+    && fail "§4.10: scripts/$s mentions merging at all"
+done
+ok
+# every gh call merge-gate makes is a read; the merge line is printed
+while IFS= read -r line; do
+  case "$line" in
+    *'gh pr view'*|*'gh pr merge'*) continue ;;
+    'gh '*|*' gh '*) fail "FR-013: an unexpected gh call: $line" ;;
+  esac
+done < "$SK/scripts/merge-gate"
+ok
+# the goose-config gate is the constitution's, named in the script
+grep -qF 'bash tests/run' "$SK/scripts/merge-gate" \
+  || fail "FR-013: merge-gate does not name the goose-config gate"; ok
+grep -qF 'env -i HOME=' "$SK/scripts/merge-gate" \
+  || fail "FR-013: merge-gate does not use the hardened invocation"; ok
+
+# --- FR-014: launch detaches, logs, and writes one status line ---------
+LN="$SKL/launch"; mkdir -p "$LN/bin"
+printf '#!/usr/bin/env bash\necho "lane ran: $*"\nexit 7\n' > "$LN/bin/lane"
+printf '#!/usr/bin/env bash\nsleep 30\n' > "$LN/bin/slow"
+chmod +x "$LN/bin/lane" "$LN/bin/slow"
+t0=$SECONDS
+LAUNCH_GSP="$LN/bin/lane" LAUNCH_DIR="$LN/run" \
+  bash "$SK/scripts/launch" t -- impl ENS-X "do it" \
+  >"$LN/out" 2>"$LN/err" || fail "FR-014: launch exited non-zero"
+(( SECONDS - t0 < 10 )) || fail "FR-014: launch did not return promptly"; ok
+grep -qF "$LN/run/t/log" "$LN/out" || fail "FR-014: no log path printed"; ok
+grep -qF "$LN/run/t/status" "$LN/out" \
+  || fail "FR-014: no status path printed"; ok
+for _ in $(seq 1 200); do
+  if grep -qx DONE "$LN/run/t/status" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+grep -qx DONE "$LN/run/t/status" \
+  || fail "FR-014: no DONE marker: $(cat "$LN/run/t/status" 2>&1)"; ok
+grep -qx 'exit=7' "$LN/run/t/status" \
+  || fail "FR-014: no exit=7: $(cat "$LN/run/t/status")"; ok
+[[ $(wc -l < "$LN/run/t/status") == 2 ]] \
+  || fail "FR-014: the status file was appended more than once"; ok
+grep -qF 'lane ran: impl ENS-X' "$LN/run/t/log" \
+  || fail "FR-014: the log does not hold the lane output"; ok
+lp=$(sed -n 's/^launch: gsp=//p' "$LN/run/t/log" | head -1)
+[[ $lp == /* ]] || fail "FR-014: the recorded gsp path is not absolute"; ok
+grep -qF 'setsid' "$SK/scripts/launch" || fail "FR-014 no setsid"; ok
+grep -qF 'nohup' "$SK/scripts/launch" || fail "FR-014 no nohup"; ok
+# a tag that is still running is refused, not overwritten
+LAUNCH_GSP="$LN/bin/slow" LAUNCH_DIR="$LN/run2" \
+  bash "$SK/scripts/launch" u -- loop 1 >/dev/null 2>&1 \
+  || fail "FR-014: the first launch of a live tag failed"; ok
+rc=0
+LAUNCH_GSP="$LN/bin/slow" LAUNCH_DIR="$LN/run2" \
+  bash "$SK/scripts/launch" u -- loop 1 \
+  >"$LN/out2" 2>"$LN/err2" || rc=$?
+(( rc != 0 )) || fail "FR-014: a second launch of a live tag exited 0"; ok
+grep -qF 'already running' "$LN/err2" \
+  || fail "FR-014: the refusal message: $(cat "$LN/err2")"; ok
+lpid=$(cat "$LN/run2/u/pid" 2>/dev/null || true)
+[[ -n ${lpid:-} ]] && { kill -- -"$lpid" 2>/dev/null || kill "$lpid" \
+  2>/dev/null || true; }
+ok
+# a finished tag may be reused
+LAUNCH_GSP="$LN/bin/lane" LAUNCH_DIR="$LN/run" \
+  bash "$SK/scripts/launch" t -- impl again >/dev/null 2>&1 \
+  || fail "FR-014: a finished tag was refused"; ok
+
+# --- FR-015: state-regen uses the worktree's own gsp -------------------
+SR="$SKL/sr"
+mk_sr() {   # mk_sr <dir> <origin-slug>
+  local d=$1 slug=$2
+  rm -rf "$d"; mkdir -p "$d/bin" "$d/libexec" "$d/specs/state"
+  git init -q -b main "$d"
+  git -C "$d" config user.email t@example.invalid
+  git -C "$d" config user.name tester
+  git -C "$d" remote add origin "https://github.com/$slug.git"
+  { printf '#!/usr/bin/env bash\n'
+    printf 'printf "%%s %%s\\n" "$0" "$*" >> "%s/gsp.calls"\n' "$d"
+  } > "$d/bin/gsp"
+  chmod +x "$d/bin/gsp"
+  printf 'x\n' > "$d/f"
+  git -C "$d" add -A; git -C "$d" commit -qm fixture
+}
+SKD="$SR/ok"; mk_sr "$SKD" agabuza/goose-config
+rc=0
+GSP_REPO=agabuza/goose-config GSP_MAIN="$SKD" \
+  bash "$SK/scripts/state-regen" "$SKD" >"$SR/ok.out" 2>"$SR/ok.err" || rc=$?
+(( rc == 0 )) \
+  || { cat "$SR/ok.err" >&2; fail "FR-015: state-regen exited $rc"; }
+ok
+grep -qF ' state write ' "$SKD/gsp.calls" \
+  || fail "FR-015: no state write call: $(cat "$SKD/gsp.calls" 2>&1)"; ok
+grep -qE "^/.*/bin/gsp state write " "$SKD/gsp.calls" \
+  || fail "FR-015: gsp was not invoked by an absolute path"; ok
+grep -qF "$SKD/bin/gsp" "$SKD/gsp.calls" \
+  || fail "FR-015: a gsp other than the worktree's own was used"; ok
+grep -qF "$SKD/specs/state" "$SKD/gsp.calls" \
+  || fail "FR-015: state was not written into the worktree"; ok
+# GSP_REPO / GSP_MAIN are required
+for miss in GSP_REPO GSP_MAIN; do
+  SKD2="$SR/miss-$miss"; mk_sr "$SKD2" agabuza/goose-config
+  rc=0
+  if [[ $miss == GSP_REPO ]]; then
+    GSP_MAIN="$SKD2" bash "$SK/scripts/state-regen" "$SKD2" \
+      >/dev/null 2>"$SR/$miss.err" || rc=$?
+  else
+    GSP_REPO=agabuza/goose-config bash "$SK/scripts/state-regen" "$SKD2" \
+      >/dev/null 2>"$SR/$miss.err" || rc=$?
+  fi
+  (( rc != 0 )) || fail "FR-015: a missing $miss exited 0"
+  grep -qF "$miss" "$SR/$miss.err" \
+    || fail "FR-015: the refusal does not name $miss"
+  [[ -e "$SKD2/gsp.calls" ]] && fail "FR-015: gsp ran despite a missing $miss"
+done
+ok
+# GSP_REPO that is not this worktree's origin is refused
+SKD3="$SR/wrong"; mk_sr "$SKD3" agabuza/goose-config
+rc=0
+GSP_REPO=agabuza/ensans-storefront GSP_MAIN="$SKD3" \
+  bash "$SK/scripts/state-regen" "$SKD3" >/dev/null 2>"$SR/wrong.err" || rc=$?
+(( rc != 0 )) || fail "FR-015: a mismatched GSP_REPO exited 0"; ok
+grep -qF 'agabuza/ensans-storefront' "$SR/wrong.err" \
+  || fail "FR-015: the refusal does not name GSP_REPO's value"; ok
+[[ -e "$SKD3/gsp.calls" ]] \
+  && fail "FR-015: gsp ran despite a mismatched GSP_REPO"; ok
+
+# --- FR-016: skills/<name>/<rest> -> ~/.claude/skills/<name>/<rest> ----
+mk_sync_fixture() {   # mk_sync_fixture <dir>
+  local d=$1
+  rm -rf "$d"; mkdir -p "$d/repo/bin" "$d/repo/libexec" "$d/repo/recipes"
+  git init -q -b main "$d/repo"
+  git -C "$d/repo" config user.email t@example.invalid
+  git -C "$d/repo" config user.name tester
+  cp "$repo/sync-goose-config" "$d/repo/sync-goose-config"
+  cp "$KDRIFT" "$d/repo/libexec/gsp-drift"
+}
+sync_install() {   # sync_install <dir>
+  GOOSE_CONFIG_DIR="$1/config" GSP_INSTALL_HOME="$1/home" \
+    GSP_RECIPE_SYNC="$KRCP" bash "$1/repo/sync-goose-config" --install
+}
+SKD="$SKL/fr016"; mk_sync_fixture "$SKD"
+mkdir -p "$SKD/repo/skills/x/references" "$SKD/repo/skills/x/scripts"
+printf '#!/bin/sh\necho gsp\n' > "$SKD/repo/bin/gsp"
+printf '# fixture skill\n' > "$SKD/repo/skills/x/SKILL.md"
+printf '# fixture ref\n' > "$SKD/repo/skills/x/references/r.md"
+printf '#!/bin/sh\necho y\n' > "$SKD/repo/skills/x/scripts/y"
+cat > "$SKD/repo/install-manifest.txt" <<'EOM'
+bin/gsp
+skills/x/SKILL.md
+skills/x/references/r.md
+skills/x/scripts/y
+EOM
+git -C "$SKD/repo" add -A; git -C "$SKD/repo" commit -qm fixture
+sync_install "$SKD" >/dev/null || fail "FR-016 --install failed"; ok
+for pair in "skills/x/SKILL.md 644 .claude/skills/x/SKILL.md" \
+            "skills/x/references/r.md 644 .claude/skills/x/references/r.md" \
+            "skills/x/scripts/y 755 .claude/skills/x/scripts/y"; do
+  set -- $pair; rel=$1; want=$2; dest=$SKD/home/$3
+  [[ -f $dest ]] || fail "FR-016 missing destination for $rel"
+  cmp -s "$SKD/repo/$rel" "$dest" || fail "FR-016 content differs: $rel"
+  [[ $(stat -c %a "$dest") == "$want" ]] \
+    || fail "FR-016 mode for $rel: $(stat -c %a "$dest") != $want"
+done
+ok
+[[ $(stat -c %a "$SKD/home/.local/bin/gsp") == 755 ]] \
+  || fail "FR-016: bin/gsp's mode changed"; ok
+# every file under skills/ is a manifest line, and vice versa
+while IFS= read -r f; do
+  grep -qxF "$f" "$repo/install-manifest.txt" \
+    || fail "FR-016: $f is not in install-manifest.txt"
+done < <(cd "$repo" && find skills -type f | sort)
+ok
+while IFS= read -r l; do
+  [[ -f "$repo/$l" ]] || fail "FR-016: manifest names a missing $l"
+done < <(grep '^skills/' "$repo/install-manifest.txt")
+ok
+# the real manifest's skills lines all map and keep their stated mode
+while IFS= read -r l; do
+  case "$l" in
+    skills/*/scripts/*) want=755 ;;
+    *.md) want=644 ;;
+    *) want=755 ;;
+  esac
+  got=$(install_home="$SKL/home" bash -c '
+      eval "$(sed -n "/^manifest_mode() {/,/^}/p" "$1")"
+      manifest_mode "$2"' _ "$repo/sync-goose-config" "$l")
+  [[ $got == "$want" ]] || fail "FR-016: manifest_mode $l gave $got"
+done < <(grep '^skills/' "$repo/install-manifest.txt")
+ok
+
+# --- FR-017: INSTALL.md and the manifest cannot disagree ---------------
+install_md_check "$repo/install-manifest.txt" "$repo/INSTALL.md" \
+  || fail "FR-017: INSTALL.md does not match the manifest"; ok
+IM="$SKL/fr017"; mkdir -p "$IM"
+printf 'skills/x/SKILL.md\nskills/x/scripts/y\n' > "$IM/manifest.txt"
+cat > "$IM/good.md" <<'EOM'
+```bash
+install -Dm644 skills/x/SKILL.md ~/.claude/skills/x/SKILL.md
+install -Dm755 skills/x/scripts/y ~/.claude/skills/x/scripts/y
+```
+EOM
+install_md_check "$IM/manifest.txt" "$IM/good.md" \
+  || fail "FR-017: a correct fixture block was rejected"; ok
+cat > "$IM/bad.md" <<'EOM'
+```bash
+install -Dm755 skills/x/SKILL.md ~/.claude/skills/x/SKILL.md
+install -Dm755 skills/x/scripts/y ~/.claude/skills/x/scripts/y
+```
+EOM
+install_md_check "$IM/manifest.txt" "$IM/bad.md" 2>/dev/null \
+  && fail "FR-017: a skill line with the wrong mode was accepted"; ok
+cat > "$IM/cont.md" <<'EOM'
+```bash
+install -Dm644 skills/x/SKILL.md \
+  ~/.claude/skills/x/SKILL.md
+install -Dm755 skills/x/scripts/y \
+  ~/.claude/skills/x/scripts/y
+```
+EOM
+install_md_check "$IM/manifest.txt" "$IM/cont.md" \
+  || fail "FR-017: a continued install line was rejected"; ok
+
+# --- FR-018: an edited installed skill file is a drift row -------------
+SKD="$SKL/fr018"; mk_sync_fixture "$SKD"
+mkdir -p "$SKD/repo/skills/x/scripts" "$SKD/config/recipes"
+printf '#!/bin/sh\necho gsp\n' > "$SKD/repo/bin/gsp"
+printf '# fixture skill\n' > "$SKD/repo/skills/x/SKILL.md"
+printf '#!/bin/sh\necho y\n' > "$SKD/repo/skills/x/scripts/y"
+printf 'version: 1.0.0\ntitle: r\n' > "$SKD/repo/recipes/r.yaml"
+printf 'version: 1.0.0\ntitle: r\n' > "$SKD/config/recipes/r.yaml"
+printf 'bin/gsp\nskills/x/SKILL.md\nskills/x/scripts/y\n' \
+  > "$SKD/repo/install-manifest.txt"
+git -C "$SKD/repo" add -A; git -C "$SKD/repo" commit -qm fixture
+sync_install "$SKD" >/dev/null || fail "FR-018 --install failed"; ok
+printf '# hand-edited\n' >> "$SKD/home/.claude/skills/x/SKILL.md"
+rc=0
+out=$(GOOSE_CONFIG_DIR="$SKD/config" GSP_INSTALL_HOME="$SKD/home" \
+        GSP_RECIPE_SYNC="$KRCP" bash "$SKD/repo/sync-goose-config" --check \
+        2>/dev/null) || rc=$?
+(( rc != 0 )) || fail "FR-018: a modified skill file left --check at 0"; ok
+grep -qxF $'skills/x/SKILL.md\tcontent-differs' <<<"$out" \
+  || fail "FR-018: no drift row for the skill file: $out"; ok
+rm -f "$SKD/home/.claude/skills/x/scripts/y"
+rc=0
+out=$(GOOSE_CONFIG_DIR="$SKD/config" GSP_INSTALL_HOME="$SKD/home" \
+        GSP_RECIPE_SYNC="$KRCP" bash "$SKD/repo/sync-goose-config" --check \
+        2>/dev/null) || rc=$?
+(( rc != 0 )) || fail "FR-018: a removed skill file left --check at 0"; ok
+grep -qxF $'skills/x/scripts/y\tmissing' <<<"$out" \
+  || fail "FR-018: no missing row for the skill script: $out"; ok
+
+# --- §5 / §7: this unit changes no orchestrator behaviour --------------
+bash -n "$repo/sync-goose-config" || fail "§7: sync-goose-config syntax"; ok
+
+unset -f skill_guard fixture_skill mk_sr mk_sync_fixture sync_install \
+  install_md_check

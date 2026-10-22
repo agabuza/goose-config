@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# ENS-GSP-SKILL-001 FR-013. Gate a goose-config PR and PRINT the merge
+# command line. It never merges, and holds no credential that would let
+# it (OD-GSP-SKILL-001-003, constitution H-05).
+#
+#   merge-gate <owner/repo> <pr>
+#
+# agabuza/ensans-storefront is refused outright, before any network
+# call. For any other repository it resolves the PR's head commit and
+# base, takes a FRESH clone detached at that head commit - never the
+# operator's working checkout, so core.fileMode and local edits cannot
+# affect the result - merges origin/<base> into it, and runs the
+# repository's gate.
+#
+# Exit codes: 0 pass, 2 usage, 3 refused repository, 4 PR metadata
+# unreadable, 5 origin/<base> would not merge, 6 gate failed, 7 the
+# head moved while the gate ran.
+#
+# Seams, deliberately not GSP_*-named:
+#   MERGE_GATE_ORIGIN  clone URL (default https://github.com/<repo>.git)
+#   MERGE_GATE_CMD     gate command, run inside the clone
+#   MERGE_GATE_WORK    work-directory root (default $TMPDIR)
+set -euo pipefail
+
+usage() {
+  printf 'Usage: %s <owner/repo> <pr>\n' "${0##*/}"
+  printf 'Gate a PR at its head and print the merge command line.\n'
+  printf 'It never merges.\n'
+}
+die() { local rc=$1; shift; printf '%s: %s\n' "${0##*/}" "$*" >&2; exit "$rc"; }
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+esac
+slug=${1:-}; pr=${2:-}
+[[ -n $slug && -n $pr ]] || { usage >&2; exit 2; }
+[[ $slug == */* ]] || die 2 "'$slug' is not owner/repo"
+[[ $pr =~ ^[0-9]+$ ]] || die 2 "PR must be a number, got '$pr'"
+
+# FR-013: the refusal is first, so no network call is made for it.
+if [[ $slug == agabuza/ensans-storefront ]]; then
+  die 3 "agabuza/ensans-storefront is never merged through this skill
+(OD-GSP-SKILL-001-003); open or push the PR and report it ready"
+fi
+
+# The repository's gate. For agabuza/goose-config that is the
+# constitution H-01 invocation bin/gsp's gate table names, hardened
+# with `env -i` so an operator's exported GSP_* cannot change what the
+# gate does (the same commit used to pass or fail by who ran it).
+gate_for() {   # gate_for <slug> -> the gate command, or empty
+  case "$1" in
+    agabuza/goose-config)
+      printf 'env -i HOME=%q PATH=%q bash tests/run' "$HOME" "$PATH" ;;
+    *) printf '' ;;
+  esac
+}
+gate_cmd=${MERGE_GATE_CMD:-$(gate_for "$slug")}
+[[ -n $gate_cmd ]] || die 2 "no gate is defined for $slug"
+
+pr_head() {   # pr_head -> "<40-sha> <base>"
+  local json
+  json=$(gh pr view "$pr" -R "$slug" \
+           --json headRefOid,baseRefName) || return 1
+  printf '%s' "$json" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+sha, base = d.get("headRefOid") or "", d.get("baseRefName") or ""
+if len(sha) != 40 or not base:
+    sys.exit("merge-gate: unusable PR metadata: %r" % d)
+print(sha, base)
+'
+}
+
+read -r head base < <(pr_head) \
+  || die 4 "cannot read the head and base of $slug#$pr"
+[[ ${head:-} =~ ^[0-9a-f]{40}$ ]] || die 4 "head is not a sha: '${head:-}'"
+
+origin_url=${MERGE_GATE_ORIGIN:-https://github.com/$slug.git}
+work=$(mktemp -d "${MERGE_GATE_WORK:-${TMPDIR:-/tmp}}/merge-gate.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+clone=$work/repo
+
+git clone -q --no-tags "$origin_url" "$clone" \
+  || die 4 "cannot clone $origin_url"
+if ! git -C "$clone" cat-file -e "$head^{commit}" 2>/dev/null; then
+  git -C "$clone" fetch -q origin "pull/$pr/head" \
+    || die 4 "head $head is not reachable in $origin_url"
+fi
+git -C "$clone" checkout -q --detach "$head" \
+  || die 4 "cannot check out $head"
+git -C "$clone" fetch -q origin \
+    "+refs/heads/$base:refs/remotes/origin/$base" \
+  || die 4 "cannot fetch origin/$base"
+
+if ! git -C "$clone" -c user.email=merge-gate@invalid \
+       -c user.name=merge-gate merge --no-edit "origin/$base" \
+       >"$work/merge.log" 2>&1; then
+  sed 's/^/  /' "$work/merge.log" >&2
+  die 5 "origin/$base does not merge cleanly into $head"
+fi
+
+printf '%s: gate: %s\n' "${0##*/}" "$gate_cmd" >&2
+if ! ( cd "$clone" && eval "$gate_cmd" ); then
+  printf 'FAIL %s#%s at %s\n' "$slug" "$pr" "$head"
+  die 6 "the gate failed; nothing to print"
+fi
+
+read -r head_now _ < <(pr_head) \
+  || die 4 "cannot re-read the head of $slug#$pr"
+[[ $head_now == "$head" ]] \
+  || die 7 "the head moved while the gate ran: $head -> $head_now"
+
+printf 'PASS %s#%s at %s (base %s)\n' "$slug" "$pr" "$head" "$base"
+printf 'The owner merges. With merge authority for this run, run:\n'
+printf 'gh pr merge %s -R %s --merge --match-head-commit %s\n' \
+  "$pr" "$slug" "$head"
+printf 'Add this row to the PR body:\n'
+printf 'ROLLBACK: git revert -m 1 <merge sha> on %s, then run\n' "$base"
+printf 'sync-goose-config --install; no data or config migration.\n'
+exit 0

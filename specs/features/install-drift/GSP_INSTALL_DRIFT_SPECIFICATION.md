@@ -3,7 +3,7 @@
 **Specification ID:** ENS-GSP-INSTALL-001
 **Status:** Proposed — OD-GSP-INSTALL-001-001 is accepted; the
 implementing PR (#78) is merged. v1.0.5 adds FR-009, not yet built.
-**Version:** 1.0.6
+**Version:** 1.0.7
 
 ## 0. Scope notes and open questions
 
@@ -162,11 +162,14 @@ repo-relative path per line (blank lines and `#`-prefixed comments
 ignored): `bin/gsp` and, for every helper `bin/gsp` needs installed,
 `libexec/<name>`. Destination mapping is mechanical: `bin/gsp` ->
 `$HOME/.local/bin/gsp`; `libexec/<name>` -> `$HOME/.local/libexec/<name>`
-(the same `bin`/`libexec` subdirectory names on both sides). Mode is 644
-for every `*.json` entry, 755 for every other listed path. This file is
-read by `sync-goose-config` (§4.3, §4.4), and its content is what
-`INSTALL.md` must match (§4.6) and what tests check for completeness
-against.
+(the same `bin`/`libexec` subdirectory names on both sides);
+`skills/<name>/<rest>` -> `$HOME/.claude/skills/<name>/<rest>`, every
+intervening directory preserved (v1.0.7, ENS-GSP-SKILL-001 FR-016).
+Mode is 755 for every listed path under `skills/*/scripts/`, 644 for
+every `*.md` and every `*.json` entry, 755 for every other listed path.
+This file is read by `sync-goose-config` (§4.3, §4.4), and its content
+is what `INSTALL.md` must match (§4.6) and what tests check for
+completeness against.
 
 The manifest MUST be a superset of every helper basename `bin/gsp` itself
 resolves through the `$HOME/.local/libexec/gsp-<name>` convention (§2) —
@@ -384,7 +387,9 @@ called. Re-run with the stamp's sha equal to the fixture repo's
 **FR-008.** `INSTALL.md`'s install commands (currently `INSTALL.md:22-31`)
 are rewritten to be generated from, or asserted to match exactly,
 `install-manifest.txt` (§4.1) — same files, same `-Dm755`/`-Dm644` modes,
-same destinations — so the two cannot silently diverge the way
+same destinations, `~/.local/bin`, `~/.local/libexec` and
+`~/.claude/skills` alike (v1.0.7, ENS-GSP-SKILL-001 FR-017) — so the two
+cannot silently diverge the way
 `INSTALL.md` and the live `libexec/` directory already have (§2).
 `INSTALL.md` and `README.md` each state, near their existing install
 documentation, that after a goose-config PR merges,
@@ -506,4 +511,4 @@ This specification is satisfied when:
 11. FR-009: a plain sync after `--install` stages nothing for any file
     in the shared export/install list.
 
-**History:** see specs/changes/, newest v1.0.6
+**History:** see specs/changes/, newest v1.0.7
