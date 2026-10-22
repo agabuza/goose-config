@@ -15,7 +15,7 @@ its destination mapping, FR-005 the drift surface, FR-007 the banner,
 FR-008 INSTALL.md agreement — this unit amends FR-001 and FR-008, §4.6),
 ENS-GSP-QUOTA-001 (FR-001 the four verdicts, OD-GSP-QUOTA-001-001 the
 soft/hard rule the skill restates as procedure), ENS-GSP-CONT-001 (the
-per-PR round cap of 3), ENS-GSP-GATES-001 (§4.6, the env-documentation
+per-PR round cap), ENS-GSP-GATES-001 (§4.6, the env-documentation
 rule this follows), ENS-GSP-CORPUS-001 (this corpus's layout), and the
 constitution's H-01, H-02, H-04 and H-05.
 
@@ -319,7 +319,7 @@ rules are the README headings "The fallback ladder (automatic,
 Consequently no file under `skills/` carries a `GSP_*` default value, a
 flag list for a subcommand, a rung order, a provider's model list, a PR
 number's state, or a round count. Where the procedure needs a number
-that is the code's (`GSP_QUOTA_MAX_PCT`'s 95, the round cap's 3), it
+that is the code's (`GSP_QUOTA_MAX_PCT`'s ceiling, the round cap), it
 names the variable or the requirement that owns it and says where to
 read the current value. Two exceptions, both necessary and both bounded:
 the env profiles of §4.4 are files whose content *is* variable
@@ -506,10 +506,13 @@ naming that `skills/...` path and exits non-zero.
 **FR-009.** `SKILL.md` carries these six, each in one or two lines, each
 phrased as what must not happen rather than as advice:
 
-1. At the per-PR round cap the owner decides. The cap is
-   `bin/gsp`'s `CASE_ROUND_CAP_DEFAULT` (ENS-GSP-CONT-001; 3 today,
-   coinciding with ENS-WORKFLOW-001 §2.3) and is not raised by an agent;
-   a round past it is an owner instruction, recorded as one.
+1. At the per-PR round cap the owner decides. The cap is the code's —
+   `bin/gsp`'s `CASE_ROUND_CAP_DEFAULT`, which ENS-GSP-CONT-001 owns
+   and ENS-WORKFLOW-001 §2.3's round rule fixes, raised only through
+   `GSP_CASE_ROUND_CAP` — so `SKILL.md` names those two and `gsp help`
+   as where to read the current value, and states no number (FR-003).
+   The cap is not raised by an agent; a round past it is an owner
+   instruction, recorded as one.
 2. A PR is merged only on an explicit READY at the *current* head. A
    READY acknowledged against an earlier head is not a READY
    (`bin/gsp:6606` loops again when the head moves past the ack).
