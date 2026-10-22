@@ -34,7 +34,7 @@ change, not a design choice.
 
 The skill is therefore judged on two things and no others: that every
 pointer in it resolves against the code at the commit under review
-(§4.8, the drift guard), and that it carries the procedure rather than
+(§4.11, the drift guard), and that it carries the procedure rather than
 a copy of the documents it points at (§4.2, OD-GSP-SKILL-001-002).
 
 ### 0.2 Why the skill lives here and not in Claude Code's memory
@@ -48,7 +48,7 @@ runnable steps. And it goes stale silently, because nothing compares it
 to the code. A skill in this repository inverts all three: it is
 user-level and so directory-independent (OD-GSP-SKILL-001-006,
 `proposed`), it carries scripts that run, and it is gated by a test in
-the same repository as the code it describes (§4.8).
+the same repository as the code it describes (§4.11).
 
 ### 0.3 The skill is not the writers' instructions
 
@@ -84,11 +84,12 @@ grant are `accepted` (§2.6).
 
 ### 0.5 What the implementing PR may not quietly widen
 
-The skill is the deliverable; the scripts are three, named in §4.7, and
+The skill is the deliverable; the scripts are three, named in §4.10, and
 no fourth is added. `merge-gate` never merges — it is a gate and a
-printed command line, and §4.7 FR-013 states that as a prohibition, not
-a preference, because the one thing an operator skill must never grow is
-a way to merge on its own authority (H-05, OD-GSP-SKILL-001-003).
+printed command line, and §4.10 FR-013 states that as a prohibition,
+not a preference, because the one thing an operator skill must never
+grow is a way to merge on its own authority (H-05,
+OD-GSP-SKILL-001-003).
 
 ## 1. Purpose
 
@@ -131,8 +132,9 @@ problem statement stated and this section corrects are marked.
   tracked files (`bin/`, `libexec/`, `recipes/`, `config.yaml`,
   `sync-goose-config`).
 - **README.** Stated: 1,647 lines. Measured: 1,734 (`README.md`).
-- **Subcommands.** Stated: ~20. Measured: 42 distinct first words in
-  `gsp help`'s command rows.
+- **Subcommands.** Stated: ~20. Measured: 44 distinct command names in
+  `gsp help`'s command rows, and 45 counting `help`, which dispatches
+  but prints no row of its own (§4).
 - **`gsp help` itself.** Not stated. Measured: 362 lines, of which the
   env block below `bin/gsp:6775`'s `Env:` line is the bulk.
 - **Target repositories.** Stated: 2. Confirmed: the default, and
@@ -238,6 +240,31 @@ specification other than ENS-GSP-INSTALL-001.
 
 ## 4. Requirements
 
+**The command set every check below tests against.** A *command row* of
+`bin/gsp help`'s output is an **indented** line whose first word is
+`gsp`; its **command names** are the words which follow each `gsp` on
+that row. The row `  gsp define <problem|@file|-> [rounds]` contributes
+`define`, and a multi-word row such as
+`  gsp build continue <spec name|id|path>` contributes `build` — the
+word after the `gsp`, not the whole phrase. Three cases decide the set's
+edges, and each is a case a check would otherwise reject a real command
+set over:
+
+- The unindented first line of output, `gsp - Goose orchestration …`,
+  is not a command row, so `-` is never a member.
+- A row that packs several commands —
+  `  gsp post <pr> [file]   gsp findings <pr>   gsp checkout <pr>` —
+  contributes one name per `gsp` on it, so `findings` and `checkout`
+  are members as much as `post` is.
+- `help` prints no row of its own, yet `bin/gsp:6641` dispatches it and
+  §4.2 requires the skill to point at it. It is a member by name.
+
+Wherever this specification checks that a word the skill presents as a
+`gsp` subcommand is real, the check is membership in that set of command
+names — never in the set of the rows' first words, which is `gsp` alone.
+At the commit under test the rows yield 44 command names, and the set
+has 45 members with `help` (§2).
+
 ### 4.1 The skill directory and the Claude Code skill format
 
 | ID | Requirement |
@@ -248,7 +275,7 @@ specification other than ENS-GSP-INSTALL-001.
 **FR-001.** The repository gains `skills/gsp-operator/` containing
 exactly `SKILL.md`, a `references/` directory of one `*.md` file per
 subject §4.2–§4.5 and §4.8 name, and a `scripts/` directory holding the
-three scripts of §4.7 and nothing else. `references/` and `scripts/`
+three scripts of §4.10 and nothing else. `references/` and `scripts/`
 each hold at least one file; no other directory is added under
 `skills/`.
 
@@ -321,9 +348,9 @@ building" finds the entry point without reading all eleven rows. Each
 row names its command; it does not restate the command's arguments
 (FR-003), which `gsp help` holds.
 *Acceptance:* `tests/skill` asserts each of the eleven names appears in
-`SKILL.md`, and that each is one of the first words of a line in
-`bin/gsp help`'s output at the commit under test (the §4.8 check, which
-is what makes a renamed subcommand fail the gate).
+`SKILL.md`, and that each is a command name of `bin/gsp help` as §4
+defines it at the commit under test (check 1 of §4.11, which is what
+makes a renamed subcommand fail the gate).
 
 ### 4.4 Env profiles as files, and quota handling
 
@@ -356,7 +383,7 @@ skill tells it to write) performs, not as code inside the profile.
 every variable listed above; that no `GSP_*` name is assigned twice in
 one file; that neither file contains a line matching `^\s*[a-z_]+\(\)`
 (no shell function); and that every `GSP_*` name assigned in either file
-is read somewhere in `bin/gsp` or `libexec/` (the §4.8 check).
+is read somewhere in `bin/gsp` or `libexec/` (check 2 of §4.11).
 
 **FR-006.** The skill's quota procedure is ENS-GSP-QUOTA-001's, named
 and not restated: it points at `gsp quota` for the current rows and at
@@ -383,7 +410,7 @@ and that `ENS-GSP-QUOTA-001` resolves through `gsp spec path`.
 | **FR-008** | One bounded wait per lane; concurrent `impl` is staggered. |
 
 **FR-007.** The skill's only sanctioned way to start a `gsp` lane is
-`scripts/launch` (§4.7 FR-014). `SKILL.md` states that a lane started
+`scripts/launch` (§4.10 FR-014). `SKILL.md` states that a lane started
 any other way — a foreground call, a bare `&`, a tool-backgrounded
 command without a status file — is a defect, because the tool call that
 started it outlives neither the lane nor the session.
@@ -653,8 +680,8 @@ invoking worktree's `origin` remote does not.
 other suites are (`tests/run:32-114`), runs offline against this
 repository's own `skills/` and fails when:
 
-1. a word the skill presents as a `gsp` subcommand is not one of the
-   first words of a line in `bin/gsp help`'s output;
+1. a word the skill presents as a `gsp` subcommand is not a command
+   name of `bin/gsp help` as §4 defines it;
 2. a `GSP_*` name any file under `skills/` mentions is read nowhere in
    `bin/gsp` or `libexec/`;
 3. a path under `skills/` that a skill file names does not exist, or a
