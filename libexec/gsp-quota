@@ -1,0 +1,630 @@
+#!/usr/bin/env python3
+"""Pre-flight quota check for gsp (ENS-GSP-QUOTA-001 FR-001..FR-020).
+
+Today `gsp` learns that a subscription is spent by spending it: a rung
+runs, the upstream refuses, `classify_out` reads the refusal as `quota`
+and the circuit parks the rung - after the clone, the worktree, the
+gates and the context a recipe assembled have all been paid for. Both
+subscription platforms will say, for free and in advance, how much of
+each window is gone. This helper asks, once per rung per TTL window,
+and answers in four exit codes:
+
+    0  ok       the platform has quota for this rung
+    2  soft     a window is at the cap; the platform still says yes
+    3  hard     the platform says it will refuse this rung now
+    4  unknown  the question could not be answered
+
+Only rc 3 stops a start (FR-001). rc 4 is fail-OPEN by construction
+(OD-GSP-QUOTA-001-002): an outage, a shape change or a revoked token on
+an undocumented endpoint must never stop the loop, so every failure in
+here - a missing adapter, a missing credential, a non-200, a timeout, a
+body that moved - is `unknown` and the caller proceeds exactly as it
+does today.
+
+One line on stdout per verdict, tab-separated, and nothing else
+(FR-002):
+
+    <verdict>\t<provider>/<model>\t<windows>\t<reset|->
+
+with `<windows>` a comma-separated `<name>=<n>%` list in the order the
+adapter read them, or `-`; and on `unknown` the third field is `-` and
+the fourth is the reason. Diagnostics go to stderr. No field on any
+path carries a credential (FR-019): the token is read from its file
+here, sent as a header to that adapter's own host, and never written to
+the cache, a log, a note or argv - which is why this helper reads the
+file itself and has no token argument at all.
+
+Commands: check. `--file` and `--now` are accepted as `gsp-circuit`
+accepts them, so a test drives the cache and the clock as inputs rather
+than as ambient facts.
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import socket
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+
+UTC = timezone.utc
+
+# FR-001: the four codes are this helper's whole contract.
+RC = {"ok": 0, "soft": 2, "hard": 3, "unknown": 4}
+
+# OD-GSP-QUOTA-001-003: two undocumented endpoints, depended on
+# deliberately. FR-019 confines each token to its own host.
+REAL_BASE = {
+    "claude": "https://api.anthropic.com",
+    "codex": "https://chatgpt.com",
+}
+USAGE_PATH = {
+    "claude": "/api/oauth/usage",
+    "codex": "/backend-api/wham/usage",
+}
+# FR-005/FR-006: read at call time, and nowhere else (FR-019).
+REAL_CRED = {
+    "claude": os.path.join(os.path.expanduser("~"), ".claude",
+                           ".credentials.json"),
+    "codex": os.path.join(os.path.expanduser("~"), ".codex",
+                          "auth.json"),
+}
+# FR-008: the one test seam, per adapter, and loopback-only.
+BASE_ENV = {
+    "claude": "GSP_QUOTA_BASE_CLAUDE",
+    "codex": "GSP_QUOTA_BASE_CODEX",
+}
+CRED_ENV = {
+    "claude": "GSP_QUOTA_CRED_CLAUDE",
+    "codex": "GSP_QUOTA_CRED_CODEX",
+}
+LOOPBACK = ("127.0.0.1", "::1", "localhost")
+
+# A usage body is a handful of numbers. Anything far larger than that is
+# not the shape this reads, and reading it all would be the one
+# unbounded thing in a helper whose whole point is a bounded question.
+MAX_BODY = 262144
+
+
+# --------------------------------------------------------------------
+# Environment, with every default the specification states
+
+
+def _env_num(name: str, default: float) -> float:
+    raw = os.environ.get(name, "")
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return val if val > 0 else default
+
+
+def cap_pct() -> float:
+    """FR-003: the SOFT threshold (OD-GSP-QUOTA-001-001)."""
+    return _env_num("GSP_QUOTA_MAX_PCT", 95.0)
+
+
+def ttl_seconds() -> float:
+    """FR-017: how long one verdict is reused for."""
+    return _env_num("GSP_QUOTA_TTL", 60.0)
+
+
+def http_timeout() -> float:
+    """FR-004: the bound on one HTTP call."""
+    return _env_num("GSP_QUOTA_TIMEOUT", 10.0)
+
+
+# --------------------------------------------------------------------
+# Time
+
+
+def _iso(epoch: float) -> str:
+    return datetime.fromtimestamp(int(epoch), UTC).isoformat()
+
+
+def _epoch_of(value: object) -> float | None:
+    """-> epoch seconds for a number the platform stated, or None.
+
+    `claudeAiOauth.expiresAt` is in MILLISECONDS; `reset_at` is in
+    seconds. Nothing in either shape is a plausible second-count past
+    the year 5138, so the magnitude is what tells them apart.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    val = float(value)
+    if val <= 0:
+        return None
+    return val / 1000.0 if val > 1e11 else val
+
+
+def _instant_of(value: object, now: float) -> str | None:
+    """-> ISO8601 UTC for a reset the platform stated, or None."""
+    epoch = _epoch_of(value)
+    if epoch is not None:
+        return _iso(epoch)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return _iso(parsed.timestamp())
+
+
+# --------------------------------------------------------------------
+# Verdict arithmetic (FR-003)
+
+
+def _number(value: object) -> float | None:
+    """FR-003: a percentage that is absent, null or not a number is not
+    a window. Never read as 0, never as 100."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _window(obj: object, pct_key: str, reset: str | None) -> tuple | None:
+    """-> (percent, reset-instant-or-None) for one window, or None."""
+    if not isinstance(obj, dict):
+        return None
+    pct = _number(obj.get(pct_key))
+    if pct is None:
+        return None
+    return (pct, reset)
+
+
+def verdict_of(windows: list, platform_hard: bool, cap: float) -> str:
+    """FR-003: the platform's own word, then every window, worst first."""
+    if any(pct >= 100.0 for _, pct, _ in windows):
+        return "hard"
+    if platform_hard:
+        return "hard"
+    if any(pct >= cap for _, pct, _ in windows):
+        return "soft"
+    return "ok"
+
+
+def binding(verdict: str, windows: list, cap: float) -> list:
+    """The windows that produced the verdict - never the others, so the
+    reset reported is the one the rung is actually waiting on."""
+    if verdict == "hard":
+        return [w for w in windows if w[1] >= 100.0]
+    if verdict == "soft":
+        return [w for w in windows if w[1] >= cap]
+    return []
+
+
+def earliest(windows: list) -> str | None:
+    """FR-005/FR-006: the earliest reset among them, so a rung is
+    re-tried when the binding window reopens, not the latest one."""
+    found = sorted(r for _, _, r in windows if r)
+    return found[0] if found else None
+
+
+# --------------------------------------------------------------------
+# Output (FR-002)
+
+
+def _pct(value: float) -> str:
+    return "%g" % value
+
+
+def emit(verdict: str, provider: str, model: str,
+         windows: list, reset: str | None) -> int:
+    cols = ",".join("%s=%s%%" % (n, _pct(p)) for n, p, _ in windows)
+    print("%s\t%s/%s\t%s\t%s" % (
+        verdict, provider, model, cols or "-", reset or "-",
+    ))
+    return RC[verdict]
+
+
+def unknown(provider: str, model: str, reason: str) -> int:
+    print("unknown\t%s/%s\t-\t%s" % (provider, model, reason))
+    return RC["unknown"]
+
+
+# --------------------------------------------------------------------
+# HTTP (FR-004, FR-019)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """FR-019: a redirect is never followed. Returning None leaves the
+    3xx unhandled, so it surfaces as an HTTPError and the second host
+    is never contacted."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def http_get(url: str, headers: dict) -> tuple:
+    """-> (body-dict, None) or (None, reason). One call, no retry."""
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    opener = urllib.request.build_opener(_NoRedirect())
+    try:
+        with opener.open(req, timeout=http_timeout()) as resp:
+            raw = resp.read(MAX_BODY)
+    except urllib.error.HTTPError as exc:
+        code = int(exc.code)
+        try:
+            exc.close()
+        except Exception:  # pragma: no cover - best effort
+            pass
+        if 300 <= code < 400:
+            return None, "http-3xx"
+        return None, "http-%d" % code
+    except socket.timeout:
+        return None, "timeout"
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, socket.timeout):
+            return None, "timeout"
+        return None, "connect-error"
+    except OSError:
+        return None, "connect-error"
+    try:
+        body = json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        return None, "unparsable"
+    if not isinstance(body, dict):
+        return None, "unparsable"
+    return body, None
+
+
+def endpoint(which: str) -> tuple:
+    """-> (base-url, credential-path) for this adapter.
+
+    FR-008: the base-URL override is honoured only for a loopback host;
+    any other host is refused outright and the real endpoint is used.
+    While an override is in force the credential comes from
+    GSP_QUOTA_CRED_* and the real file is never opened - which is what
+    makes the seam safe.
+    """
+    raw = os.environ.get(BASE_ENV[which], "").strip()
+    if not raw:
+        return REAL_BASE[which], REAL_CRED[which]
+    host = (urllib.parse.urlsplit(raw).hostname or "").lower()
+    if host not in LOOPBACK:
+        sys.stderr.write(
+            "gsp-quota: %s is not a loopback host - ignoring the"
+            " override and using %s\n" % (BASE_ENV[which],
+                                          REAL_BASE[which]))
+        return REAL_BASE[which], REAL_CRED[which]
+    return raw.rstrip("/"), os.environ.get(CRED_ENV[which], "")
+
+
+def _cred_json(path: str) -> dict | None:
+    if not path:
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _token_of(obj: object, key: str) -> str | None:
+    if not isinstance(obj, dict):
+        return None
+    val = obj.get(key)
+    return val if isinstance(val, str) and val else None
+
+
+# --------------------------------------------------------------------
+# The two adapters (FR-005, FR-006)
+
+
+def _model_tag_source(model: str) -> str:
+    """`claude-opus-5[1m]` -> `claudeopus51m`, so `seven_day_opus`
+    binds and `seven_day_sonnet` does not."""
+    return re.sub(r"[^a-z0-9]", "", (model or "").lower())
+
+
+def adapter_claude(model: str, now: float) -> tuple:
+    """-> (windows, platform_hard, reason). FR-005."""
+    base, cred = endpoint("claude")
+    data = _cred_json(cred)
+    oauth = data.get("claudeAiOauth") if data else None
+    token = _token_of(oauth, "accessToken")
+    if token is None:
+        return [], False, "no-credentials"
+    expiry = _epoch_of(oauth.get("expiresAt"))
+    if expiry is not None and expiry <= now:
+        return [], False, "credentials-expired"
+    body, reason = http_get(base + USAGE_PATH["claude"], {
+        "Authorization": "Bearer " + token,
+        "anthropic-beta": "oauth-2025-04-20",
+    })
+    if reason is not None:
+        return [], False, reason
+    named = [k for k in ("five_hour", "seven_day")
+             if isinstance(body.get(k), dict)]
+    if not named:
+        return [], False, "unparsable"
+    windows = []
+    for name in named:
+        obj = body[name]
+        got = _window(obj, "utilization",
+                      _instant_of(obj.get("resets_at"), now))
+        if got is not None:
+            windows.append((name,) + got)
+    # At most ONE per-model window: the non-null `seven_day_<tag>`
+    # whose tag occurs in this rung's model id. A null or absent one is
+    # ignored (FR-003), so the scan continues past it.
+    tag_src = _model_tag_source(model)
+    for key in body:
+        if not key.startswith("seven_day_"):
+            continue
+        tag = key[len("seven_day_"):]
+        if not tag or tag not in tag_src:
+            continue
+        obj = body[key]
+        got = _window(obj, "utilization",
+                      _instant_of(obj.get("resets_at"), now)
+                      if isinstance(obj, dict) else None)
+        if got is not None:
+            windows.append((key,) + got)
+            break
+    return windows, False, None
+
+
+def adapter_codex(model: str, now: float) -> tuple:
+    """-> (windows, platform_hard, reason). FR-006."""
+    base, cred = endpoint("codex")
+    data = _cred_json(cred)
+    tokens = data.get("tokens") if data else None
+    token = _token_of(tokens, "access_token")
+    account = _token_of(tokens, "account_id")
+    # The API-key-only auth.json shape (§2) has neither; it is not a
+    # subscription this can ask about, and it costs no call to say so.
+    if token is None or account is None:
+        return [], False, "no-credentials"
+    body, reason = http_get(base + USAGE_PATH["codex"], {
+        "Authorization": "Bearer " + token,
+        "ChatGPT-Account-Id": account,
+    })
+    if reason is not None:
+        return [], False, reason
+    rl = body.get("rate_limit")
+    if not isinstance(rl, dict):
+        return [], False, "unparsable"
+    platform_hard = (rl.get("limit_reached") is True
+                     or rl.get("allowed") is False)
+    windows = []
+    for name in ("primary_window", "secondary_window"):
+        obj = rl.get(name)
+        if not isinstance(obj, dict):
+            continue
+        reset = _instant_of(obj.get("reset_at"), now)
+        if reset is None:
+            after = _number(obj.get("reset_after_seconds"))
+            if after is not None and after >= 0:
+                reset = _iso(now + after)
+        got = _window(obj, "used_percent", reset)
+        if got is not None:
+            windows.append((name,) + got)
+    return windows, platform_hard, None
+
+
+ADAPTERS = {
+    "claude-acp": ("claude", adapter_claude),
+    "chatgpt_codex": ("codex", adapter_codex),
+}
+
+
+# --------------------------------------------------------------------
+# The cache and its single-flight lock (FR-017, FR-020)
+
+
+def key_of(provider: str, model: str) -> str:
+    """`<sanitised-provider>__<digest>`. The sanitised half is for the
+    human reading `ls`; the digest is what makes the key injective, so
+    `claude-opus-5[1m]` and a future `claude-opus-5(1m)` get two
+    distinct entries and neither can reuse the other's verdict."""
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", provider or "")
+    digest = hashlib.sha256(
+        ("%s/%s" % (provider or "", model or "")).encode("utf-8")
+    ).hexdigest()[:16]
+    return "%s__%s" % (safe, digest)
+
+
+def cache_root() -> str:
+    cache = os.environ.get("GSP_CACHE") or os.path.join(
+        os.path.expanduser("~"), ".cache", "gsp")
+    return os.path.join(cache, "quota")
+
+
+def cache_path(explicit: str | None, provider: str, model: str) -> str:
+    if explicit:
+        return explicit
+    return os.path.join(cache_root(), key_of(provider, model) + ".json")
+
+
+def cache_save(path: str, provider: str, model: str, verdict: str,
+               windows: list, now: float) -> None:
+    """FR-020: exactly six fields, and no identity. Written by the same
+    atomic replace libexec/gsp-circuit uses, mode 600 - a half-written
+    entry read by the next rung would be a verdict nobody computed."""
+    entry = {
+        "provider": provider,
+        "model": model,
+        "windows": [[n, p] for n, p, _ in windows],
+        "resets": [[n, r] for n, _, r in windows],
+        "verdict": verdict,
+        "checked": int(now),
+    }
+    parent = os.path.dirname(path) or "."
+    try:
+        os.makedirs(parent, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=parent, prefix=".quota-")
+    except OSError:
+        return
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(entry, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def cache_load(path: str, now: float, ttl: float,
+               provider: str, model: str) -> tuple | None:
+    """-> (verdict, windows) while the entry is fresh, else None. An
+    unreadable, truncated or stale entry is a MISS, never an error.
+
+    FR-017: the entry must also be THIS rung's. The default path is
+    keyed by an injective digest, so the check is redundant there; an
+    explicit `--file` is not keyed at all, and two rungs pointed at one
+    would otherwise swap verdicts. A mismatch is a miss like any
+    other."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            entry = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(entry, dict):
+        return None
+    if entry.get("provider") != provider or entry.get("model") != model:
+        return None
+    if entry.get("verdict") not in ("ok", "soft", "hard"):
+        return None
+    checked = _number(entry.get("checked"))
+    if checked is None or checked > now or now - checked >= ttl:
+        return None
+    resets = {}
+    if isinstance(entry.get("resets"), list):
+        for row in entry["resets"]:
+            if isinstance(row, list) and len(row) == 2:
+                resets[row[0]] = row[1] if isinstance(row[1], str) else None
+    windows = []
+    if not isinstance(entry.get("windows"), list):
+        return None
+    for row in entry["windows"]:
+        if not (isinstance(row, list) and len(row) == 2):
+            return None
+        pct = _number(row[1])
+        if not isinstance(row[0], str) or pct is None:
+            return None
+        windows.append((row[0], pct, resets.get(row[0])))
+    return entry["verdict"], windows
+
+
+def lock_take(path: str, bound: float) -> int | None:
+    """FR-017: an exclusive flock on `<entry>.lock`, mode 600, waited on
+    for at most `bound` seconds. -> the held fd, or None on timeout."""
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        return None
+    try:
+        os.fchmod(fd, 0o600)
+    except OSError:
+        pass
+    deadline = time.monotonic() + bound
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except OSError:
+            if time.monotonic() >= deadline:
+                os.close(fd)
+                return None
+            time.sleep(0.05)
+
+
+def lock_drop(fd: int) -> None:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+
+# --------------------------------------------------------------------
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    provider = args.provider
+    model = args.model or ""
+    now = args.now
+    # FR-007: a provider with no adapter answers `unknown` / `no-adapter`
+    # with no file read and no HTTP call, so adding a provider to gsp
+    # needs no change here and a local ollama rung costs nothing.
+    entry = ADAPTERS.get(provider)
+    if entry is None:
+        return unknown(provider, model, "no-adapter")
+    which, adapter = entry
+    cap, ttl = cap_pct(), ttl_seconds()
+    path = cache_path(args.file, provider, model)
+
+    hit = cache_load(path, now, ttl, provider, model)
+    if hit is None:
+        # FR-017: single-flight. Parallel lanes read the absent entry
+        # before either writes, so an atomic replace alone cannot stop
+        # them each paying for the same miss.
+        fd = lock_take(path + ".lock", http_timeout() + 2)
+        try:
+            if fd is not None:
+                # The lane we waited on has written one by now.
+                hit = cache_load(path, now, ttl,
+                                 provider, model)
+            if hit is None:
+                windows, platform_hard, reason = adapter(model, now)
+                if reason is not None:
+                    return unknown(provider, model, reason)
+                verdict = verdict_of(windows, platform_hard, cap)
+                cache_save(path, provider, model, verdict, windows, now)
+                hit = (verdict, windows)
+        finally:
+            if fd is not None:
+                lock_drop(fd)
+
+    verdict, windows = hit
+    return emit(verdict, provider, model, windows,
+                earliest(binding(verdict, windows, cap)))
+
+
+def main(argv: list) -> int:
+    ap = argparse.ArgumentParser(prog="gsp-quota", description=__doc__)
+    ap.add_argument("--file", default="",
+                    help="cache entry path (default: "
+                         "$GSP_CACHE/quota/<key>.json)")
+    ap.add_argument("--now", type=float, default=None,
+                    help="epoch seconds to treat as now")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    chk = sub.add_parser("check", help="one verdict for one rung")
+    chk.add_argument("--provider", required=True)
+    chk.add_argument("--model", default="")
+    chk.set_defaults(func=cmd_check)
+    args = ap.parse_args(argv)
+    if args.now is None:
+        args.now = time.time()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:  # pragma: no cover
+        sys.exit(4)

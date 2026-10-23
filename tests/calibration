@@ -32,6 +32,9 @@ calsh() { bash -euo pipefail -c 'source "$1"; source "$2"' _ "$CLIB" "$1"; }
 cat > "$C/bin/goose" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+# ENS-GSP-LADR-001 FR-011: the ready banner is what says this run
+# reached a provider; a success without one is `local` by definition.
+echo "goose is ready"
 [[ -r ${GOOSE_SHIM_OUT:-} ]] && cat "$GOOSE_SHIM_OUT"
 exit "${GOOSE_SHIM_EXIT:-0}"
 EOF
@@ -388,10 +391,16 @@ git -C "$C/fr005-main" config user.name tester
 cat > "$C/bin/goose" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "\${GOOSE_SHIM_CALLS:-/dev/null}"
+# §4.3: the recipe arrives as "\$RECIPES/<name>.yaml", so match the
+# file this shim was handed rather than a bare name.
+# ENS-GSP-LADR-001 FR-011: the ready banner is what says this run
+# reached a provider; a success without one is \`local\` by definition.
+echo "goose is ready"
 for a in "\$@"; do
-  [[ \$a == spec-review ]] && { echo "## Verdict"; echo '\`READY\`'; }
+  [[ \$a == */spec-review.yaml ]] \\
+    && { echo "## Verdict"; echo '\`READY\`'; }
 done
-if [[ "\$*" == *" pr-fix "* ]]; then
+if [[ "\$*" == */pr-fix.yaml* ]]; then
   ( cd "$C/fr005-main" && echo change >> f.txt && git add -A \
       && git commit -qm push >/dev/null \
       && git push -q origin HEAD:fr005-branch )
@@ -416,6 +425,9 @@ GSP_CACHE="$C/c-fr005c" GSP_MAIN="$C/fr005-main" \
 cat > "$C/bin/goose" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+# ENS-GSP-LADR-001 FR-011: the ready banner is what says this run
+# reached a provider; a success without one is `local` by definition.
+echo "goose is ready"
 [[ -r ${GOOSE_SHIM_OUT:-} ]] && cat "$GOOSE_SHIM_OUT"
 exit "${GOOSE_SHIM_EXIT:-0}"
 EOF
@@ -1207,10 +1219,14 @@ assert got == {("s-lad1", "rung1", "quota"),
 PY
 ok
 # Restore the default shim: every case below this point is written
-# against the GOOSE_SHIM_OUT/GOOSE_SHIM_CALLS form.
+# against the GOOSE_SHIM_OUT/GOOSE_SHIM_CALLS form - including the
+# banner, because the shim at the top of this file is what it restores.
 cat > "$C/bin/goose" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+# ENS-GSP-LADR-001 FR-011: the ready banner is what says this run
+# reached a provider; a success without one is `local` by definition.
+echo "goose is ready"
 [[ -r ${GOOSE_SHIM_OUT:-} ]] && cat "$GOOSE_SHIM_OUT"
 exit "${GOOSE_SHIM_EXIT:-0}"
 EOF
@@ -1494,11 +1510,16 @@ head = src.index("classify_out() {")
 body = src[head:src.index("\n}\n", head)]
 got = set(re.findall(r"echo ([a-z_]+); return", body))
 got |= set(re.findall(r"^\s*echo ([a-z_]+)\s*$", body, re.M))
+# `local` is ENS-GSP-LADR-001 FR-011's, not this unit's: that
+# specification adds the one terminal class and the header comment that
+# names it. The guard keeps its force - exact set, exact documented line
+# - and still fails on anything THIS unit adds or removes.
 want = {"ok", "quota", "transient", "timeout", "context", "auth",
-        "action_limit", "fail"}
+        "action_limit", "local", "fail"}
 assert got == want, sorted(got ^ want)
-assert "#   -> ok|quota|transient|timeout|context|auth|action_limit|fail" \
-    in src, "classify_out's documented status set moved"
+assert "#   -> ok|quota|transient|timeout|context|auth|" \
+    "action_limit|local|fail" in src, \
+    "classify_out's documented status set moved"
 PY
 ok
 grep -qx '  goose_provider: claude-acp' "$repo/recipes/impl.yaml" \

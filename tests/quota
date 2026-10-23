@@ -1,0 +1,1122 @@
+# ENS-GSP-QUOTA-001: one case per FR row, sourced by tests/run.
+#
+# Every case is OFFLINE. Each adapter is pointed at a loopback stub this
+# file starts (FR-008), no real endpoint is reachable from here, and no
+# model call is made: `goose` is a shim that records its invocations.
+# The two fixture credentials carry the sentinel TOKENSENTINEL and the
+# last case greps every file the suite wrote, the captured streams and
+# the helper's own /proc snapshots for it (FR-019).
+#
+# tests/run exports GSP_QUOTA=off for every other suite, so the gate can
+# make no HTTP call from one; every case here sets what it needs.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+Q="$tmp/quota"
+mkdir -p "$Q/bin" "$Q/main" "$Q/recipes" "$Q/home" "$Q/root/bin" \
+         "$Q/root/libexec" "$Q/noq/bin" "$Q/noq/libexec" "$Q/noq/home"
+QH="$repo/libexec/gsp-quota"
+[[ -x $QH ]] || fail "libexec/gsp-quota is missing or not 755"; ok
+[[ $(stat -c '%a' "$QH") == 755 ]] \
+  || fail "libexec/gsp-quota is mode $(stat -c '%a' "$QH"), wanted 755"; ok
+
+# bin/gsp is a library followed by a dispatcher; a case that drives
+# goose_run or the lane gate sources exactly the library, the same split
+# tests/hardening uses. The copy lives under a bin/ whose sibling
+# libexec/ holds the two helpers, because that is how bin/gsp resolves
+# them and this unit adds no env override to resolve them with (FR-022).
+ln -sf "$repo/libexec/gsp-quota" "$Q/root/libexec/gsp-quota"
+ln -sf "$repo/libexec/gsp-circuit" "$Q/root/libexec/gsp-circuit"
+ln -sf "$repo/libexec/gsp-circuit" "$Q/noq/libexec/gsp-circuit"
+QLIB="$Q/root/bin/gsp-lib.sh"
+awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$QLIB"
+grep -q '^quota_check() {' "$QLIB" || fail "library split lost quota_check"
+grep -q '^quota_lane_gate() {' "$QLIB" \
+  || fail "library split lost quota_lane_gate"; ok
+cp "$QLIB" "$Q/noq/bin/gsp-lib.sh"
+
+# A `goose` that records every invocation and never reaches a model.
+cat > "$Q/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+printf '%s\n' "goose is ready"
+printf '%s\n' "${GOOSE_SHIM_SAY:-## Verdict}"
+exit "${GOOSE_SHIM_EXIT:-0}"
+EOF
+chmod +x "$Q/bin/goose"
+for _r in faker probe; do
+  printf '# quota fixture: %s\nversion: 9.9.9\n' "$_r" > "$Q/recipes/$_r.yaml"
+done; unset _r
+# The lane gate asks about a recipe's ladder; this fixture recipe pins a
+# rung of its own so rung 0 is asked about too.
+printf '%s\n' 'version: 9.9.9' 'goose_provider: claude-acp' \
+  'goose_model: claude-opus-5[1m]' > "$Q/recipes/lanefix.yaml"
+
+# ---------------------------------------------------------------------
+# The loopback stub. One process per "host", driven by files in its own
+# control directory, so a case changes what the platform says without
+# restarting anything - and every request it receives is recorded, which
+# is how the no-call cases are asserted.
+cat > "$Q/stub.py" <<'EOF'
+import json
+import os
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+D = sys.argv[1]
+
+
+def rd(name, default=""):
+    try:
+        with open(os.path.join(D, name), encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return default
+
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+
+    def do_GET(self):
+        with open(os.path.join(D, "requests.log"), "a",
+                  encoding="utf-8") as fh:
+            fh.write("%s\t%s\n" % (self.path, json.dumps(
+                {k.lower(): v for k, v in self.headers.items()})))
+        try:
+            secs = float(rd("delay", "0") or 0)
+        except ValueError:
+            secs = 0.0
+        if secs > 0:
+            time.sleep(secs)
+        try:
+            status = int(rd("status", "200") or 200)
+        except ValueError:
+            status = 200
+        loc = rd("location")
+        if loc:
+            self.send_response(status)
+            self.send_header("Location", loc)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        # A park has to see the platform CHANGE its mind: `body2`, when
+        # it is there, is what every request after the first gets.
+        with open(os.path.join(D, "requests.log"), encoding="utf-8") as fh:
+            nth = len([r for r in fh.read().splitlines() if r])
+        name = "body2" if (nth > 1 and rd("body2")) else "body"
+        raw = rd(name, "{}").encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def log_message(self, *a):
+        pass
+
+
+srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+with open(os.path.join(D, "port.tmp"), "w", encoding="utf-8") as fh:
+    fh.write(str(srv.server_address[1]))
+os.replace(os.path.join(D, "port.tmp"), os.path.join(D, "port"))
+srv.serve_forever()
+EOF
+
+declare -a QSTUB_PIDS=()
+qstub_start() {   # qstub_start <dir> -> writes <dir>/port
+  local d=$1 i
+  mkdir -p "$d"; : > "$d/requests.log"; command rm -f "$d/port"
+  printf '{}\n' > "$d/body"; printf '200\n' > "$d/status"
+  printf '0\n' > "$d/delay"; : > "$d/location"; : > "$d/body2"
+  python3 "$Q/stub.py" "$d" >/dev/null 2>&1 &
+  QSTUB_PIDS+=($!)
+  for i in $(seq 1 100); do
+    [[ -s $d/port ]] && return 0
+    sleep 0.1
+  done
+  fail "the loopback stub in $d never reported a port"
+}
+qstub_stop() { local p; for p in "${QSTUB_PIDS[@]+"${QSTUB_PIDS[@]}"}"
+  do kill "$p" 2>/dev/null || true; done; }
+# The stubs are background children of this shell and would outlive it.
+# tests/run's own EXIT trap only removes $tmp, so extend it rather than
+# replace it - a failing case must not leak a listening socket.
+trap 'qstub_stop; rm -rf "$tmp"' EXIT
+
+S1="$Q/stub1"; S2="$Q/stub2"; S3="$Q/stub3"
+qstub_start "$S1"; qstub_start "$S2"; qstub_start "$S3"; ok
+P1=$(cat "$S1/port"); P2=$(cat "$S2/port"); P3=$(cat "$S3/port")
+
+qsay() {   # qsay <stub-dir> <json>  : what the platform says next
+  printf '%s\n' "$2" > "$1/body"
+  printf '200\n' > "$1/status"; printf '0\n' > "$1/delay"
+  : > "$1/location"; : > "$1/requests.log"; : > "$1/body2"
+}
+qreqs() { wc -l < "$1/requests.log" | tr -d ' '; }
+
+# ---------------------------------------------------------------------
+# The two fixture credentials. Both carry the sentinel, which must never
+# leave the request header (FR-019).
+printf '%s\n' '{"claudeAiOauth":{"accessToken":"TOKENSENTINEL",' \
+  '"expiresAt":9999999999000}}' > "$Q/cred-claude.json"
+printf '%s\n' '{"tokens":{"access_token":"TOKENSENTINEL",' \
+  '"account_id":"acct-fixture"},"auth_mode":"chatgpt"}' \
+  > "$Q/cred-codex.json"
+# The API-key-only auth.json shape §2 names: no usable subscription token
+printf '%s\n' '{"OPENAI_API_KEY":"sk-TOKENSENTINEL",' \
+  '"auth_mode":"apikey"}' > "$Q/cred-codex-apikey.json"
+printf '%s\n' '{"claudeAiOauth":{"accessToken":"TOKENSENTINEL",' \
+  '"expiresAt":1000000000000}}' > "$Q/cred-claude-expired.json"
+# $HOME for every case: a sentinel the stub would never accept, so a
+# case that opened the REAL credential path is a case that failed.
+mkdir -p "$Q/home/.claude" "$Q/home/.codex"
+printf '%s\n' '{"claudeAiOauth":{"accessToken":"REALHOMETOKEN"}}' \
+  > "$Q/home/.claude/.credentials.json"
+printf '%s\n' '{"tokens":{"access_token":"REALHOMETOKEN",' \
+  '"account_id":"realhome"}}' > "$Q/home/.codex/auth.json"
+
+QCACHE="$Q/cache"
+QNOW=1792536000           # 2026-10-20T22:40:00Z
+qreset() { command rm -rf "$QCACHE"; mkdir -p "$QCACHE"; }
+qreset
+
+qcheck() {   # qcheck <provider> <model> -> the one verdict line
+  env GSP_CACHE="$QCACHE" HOME="$Q/home" \
+      GSP_QUOTA_BASE_CLAUDE="${QBC:-http://127.0.0.1:$P1}" \
+      GSP_QUOTA_CRED_CLAUDE="${QCC:-$Q/cred-claude.json}" \
+      GSP_QUOTA_BASE_CODEX="${QBX:-http://127.0.0.1:$P1}" \
+      GSP_QUOTA_CRED_CODEX="${QCX:-$Q/cred-codex.json}" \
+      GSP_QUOTA_MAX_PCT="${QPCT:-95}" GSP_QUOTA_TTL="${QTTL:-60}" \
+      GSP_QUOTA_TIMEOUT="${QTMO:-10}" \
+      python3 -I "$QH" --now "$QNOW" ${QFILE:+--file "$QFILE"} \
+        check --provider "$1" --model "$2"
+}
+qv() {   # qv <provider> <model> : sets $QLINE and $QRC
+  QRC=0; QLINE=$(qcheck "$1" "$2" 2>"$Q/err") || QRC=$?
+}
+# FR-002's line, assembled rather than written out, so a case asserts
+# the format literally and still fits in 80 columns (H-01).
+qwant() {   # qwant <verdict> <rung> <windows> <reset|reason>
+  printf '%s\t%s\t%s\t%s' "$1" "$2" "$3" "$4"
+}
+CM='claude-acp/claude-opus-5[1m]'
+SM='claude-acp/claude-sonnet-5[1m]'
+XM='chatgpt_codex/gpt-5.6-sol'
+
+CLAUDE_OK='{"five_hour":{"utilization":12,"resets_at":"2026-10-21T04:00:00Z"},
+ "seven_day":{"utilization":63,"resets_at":"2026-10-25T00:00:00Z"},
+ "seven_day_opus":null,"seven_day_sonnet":null,
+ "email":"decoy@example.com","user_id":"decoy-user",
+ "account_id":"decoy-acct","plan":"decoy-plan"}'
+CODEX_OK='{"rate_limit":{"allowed":true,"limit_reached":false,
+ "primary_window":{"used_percent":20,"reset_after_seconds":3600},
+ "secondary_window":{"used_percent":40,"reset_at":1792636000}},
+ "email":"decoy@example.com","user_id":"decoy-user",
+ "account_id":"decoy-acct","plan":"decoy-plan"}'
+
+# =====================================================================
+# FR-001/FR-002/FR-003: four rcs, one fixed line, worst window wins
+# =====================================================================
+qsay "$S1" "$CLAUDE_OK"; qreset
+qv claude-acp 'claude-opus-5[1m]'
+(( QRC == 0 )) || fail "FR-001 claude ok rc=$QRC ($QLINE)"; ok
+[[ $QLINE == "$(qwant ok "$CM" 'five_hour=12%,seven_day=63%' -)" ]] \
+  || fail "FR-002 claude ok line: $QLINE"; ok
+[[ $(printf '%s\n' "$QLINE" | wc -l) == 1 ]] \
+  || fail "FR-002 printed more than one line"; ok
+
+qsay "$S1" "$CODEX_OK"; qreset
+qv chatgpt_codex gpt-5.6-sol
+(( QRC == 0 )) || fail "FR-001 codex ok rc=$QRC ($QLINE)"; ok
+[[ $QLINE == "$(qwant ok "$XM" \
+     'primary_window=20%,secondary_window=40%' -)" ]] \
+  || fail "FR-002 codex ok line: $QLINE"; ok
+
+# at exactly the threshold -> soft, and the reset is the binding window's
+qsay "$S1" '{"five_hour":{"utilization":95,
+ "resets_at":"2026-10-21T04:00:00Z"},
+ "seven_day":{"utilization":10,"resets_at":"2026-10-25T00:00:00Z"}}'
+qreset; qv claude-acp 'claude-opus-5[1m]'
+(( QRC == 2 )) || fail "FR-003 at-threshold rc=$QRC ($QLINE)"; ok
+[[ $QLINE == "$(qwant soft "$CM" 'five_hour=95%,seven_day=10%' \
+     '2026-10-21T04:00:00+00:00')" ]] \
+  || fail "FR-002 soft line: $QLINE"; ok
+# above the threshold but under 100% -> still soft
+qsay "$S1" '{"five_hour":{"utilization":97,
+ "resets_at":"2026-10-21T04:00:00Z"},"seven_day":{"utilization":10}}'
+qreset; qv claude-acp 'claude-opus-5[1m]'
+(( QRC == 2 )) || fail "FR-003 above-threshold rc=$QRC ($QLINE)"; ok
+# a window at 100% is the platform saying it will refuse
+qsay "$S1" '{"five_hour":{"utilization":100,
+ "resets_at":"2026-10-21T04:00:00Z"},"seven_day":{"utilization":10}}'
+qreset; qv claude-acp 'claude-opus-5[1m]'
+(( QRC == 3 )) || fail "FR-003 100% rc=$QRC ($QLINE)"; ok
+[[ $QLINE == "$(qwant hard "$CM" 'five_hour=100%,seven_day=10%' \
+     '2026-10-21T04:00:00+00:00')" ]] \
+  || fail "FR-002 hard line: $QLINE"; ok
+# limit_reached with every percentage low is still hard - the platform's
+# own word, and FR-006 reports no window reset for it
+qsay "$S1" '{"rate_limit":{"allowed":true,"limit_reached":true,
+ "primary_window":{"used_percent":3,"reset_at":1792636000}}}'
+qreset; qv chatgpt_codex gpt-5.6-sol
+(( QRC == 3 )) || fail "FR-003 limit_reached rc=$QRC ($QLINE)"; ok
+[[ $QLINE == "$(qwant hard "$XM" 'primary_window=3%' -)" ]] \
+  || fail "FR-003 platform-word line: $QLINE"; ok
+# allowed:false is the same word said the other way round
+qsay "$S1" '{"rate_limit":{"allowed":false,"limit_reached":false,
+ "primary_window":{"used_percent":3}}}'
+qreset; qv chatgpt_codex gpt-5.6-sol
+(( QRC == 3 )) || fail "FR-003 allowed:false rc=$QRC ($QLINE)"; ok
+# a null percentage is NOT a window: never read as 0, never as 100, and
+# absent from FR-002's list
+qsay "$S1" '{"five_hour":{"utilization":null,"resets_at":"x"},
+ "seven_day":{"utilization":"63%"}}'
+qreset; qv claude-acp 'claude-opus-5[1m]'
+(( QRC == 0 )) || fail "FR-003 null percentages rc=$QRC ($QLINE)"; ok
+[[ $QLINE == "$(qwant ok "$CM" - -)" ]] \
+  || fail "FR-003 null-window line: $QLINE"; ok
+# the soft cap is a knob, and it is read
+qsay "$S1" '{"five_hour":{"utilization":50},"seven_day":{}}'
+qreset; QPCT=40 qv claude-acp 'claude-opus-5[1m]'
+(( QRC == 2 )) || fail "FR-003 GSP_QUOTA_MAX_PCT=40 rc=$QRC"; ok
+unset QPCT
+
+# =====================================================================
+# FR-004: every HTTP call bounded, one per check
+# =====================================================================
+qsay "$S1" "$CLAUDE_OK"; printf '3\n' > "$S1/delay"; qreset
+_t0=$SECONDS
+QTMO=1 qv claude-acp 'claude-opus-5[1m]'
+_el=$(( SECONDS - _t0 ))
+(( QRC == 4 )) || fail "FR-004 timeout rc=$QRC ($QLINE)"; ok
+[[ $QLINE == "$(qwant unknown "$CM" - timeout)" ]] \
+  || fail "FR-004 timeout line: $QLINE"; ok
+(( _el <= 3 )) || fail "FR-004 a 1s timeout took ${_el}s"; ok
+qsay "$S1" "$CLAUDE_OK"; qreset
+qv claude-acp 'claude-opus-5[1m]'
+[[ $(qreqs "$S1") == 1 ]] \
+  || fail "FR-004 one check made $(qreqs "$S1") request(s)"; ok
+
+# =====================================================================
+# FR-005: the claude-acp adapter, its path, its headers, its windows
+# =====================================================================
+qsay "$S1" "$CLAUDE_OK"; qreset
+qv claude-acp 'claude-opus-5[1m]'
+python3 - "$S1/requests.log" <<'PY' || fail "FR-005 request shape"
+import json
+import sys
+rows = [r for r in open(sys.argv[1], encoding="utf-8").read().splitlines() if r]
+assert len(rows) == 1, rows
+path, hdrs = rows[0].split("\t", 1)
+assert path == "/api/oauth/usage", path
+h = json.loads(hdrs)
+assert h.get("authorization") == "Bearer TOKENSENTINEL", sorted(h)
+assert h.get("anthropic-beta") == "oauth-2025-04-20", sorted(h)
+PY
+ok
+# at most ONE per-model window, bound by tag: opus binds, sonnet does not
+qsay "$S1" '{"five_hour":{"utilization":1},"seven_day":{"utilization":2},
+ "seven_day_opus":{"utilization":97,"resets_at":"2026-10-24T00:00:00Z"},
+ "seven_day_sonnet":{"utilization":99,
+                     "resets_at":"2026-10-22T00:00:00Z"}}'
+qreset; qv claude-acp 'claude-opus-5[1m]'
+[[ $QLINE == "$(qwant soft "$CM" \
+     'five_hour=1%,seven_day=2%,seven_day_opus=97%' \
+     '2026-10-24T00:00:00+00:00')" ]] \
+  || fail "FR-005 per-model window: $QLINE"; ok
+qreset; qv claude-acp 'claude-sonnet-5[1m]'
+[[ $QLINE == "$(qwant soft "$SM" \
+     'five_hour=1%,seven_day=2%,seven_day_sonnet=99%' \
+     '2026-10-22T00:00:00+00:00')" ]] \
+  || fail "FR-005 sonnet per-model window: $QLINE"; ok
+# a null per-model window is ignored, not read as a window
+qsay "$S1" '{"five_hour":{"utilization":1},"seven_day":{"utilization":2},
+ "seven_day_opus":null}'
+qreset; qv claude-acp 'claude-opus-5[1m]'
+[[ $QLINE == "$(qwant ok "$CM" 'five_hour=1%,seven_day=2%' -)" ]] \
+  || fail "FR-005 null per-model window: $QLINE"; ok
+# a credential whose stated expiry has passed: unknown, and NO call
+qsay "$S1" "$CLAUDE_OK"; qreset
+QCC="$Q/cred-claude-expired.json" qv claude-acp 'claude-opus-5[1m]'
+(( QRC == 4 )) || fail "FR-005 expired rc=$QRC ($QLINE)"; ok
+[[ $QLINE == "$(qwant unknown "$CM" - credentials-expired)" ]] \
+  || fail "FR-005 expired line: $QLINE"; ok
+[[ $(qreqs "$S1") == 0 ]] \
+  || fail "FR-005 an expired credential still called the endpoint"; ok
+# an unreadable credential file is unknown / no-credentials, and no call
+qreset; QCC="$Q/does-not-exist.json" qv claude-acp 'claude-opus-5[1m]'
+[[ $QLINE == "$(qwant unknown "$CM" - no-credentials)" ]] \
+  || fail "FR-005 missing credential line: $QLINE"; ok
+[[ $(qreqs "$S1") == 0 ]] \
+  || fail "FR-005 a missing credential still called the endpoint"; ok
+
+# =====================================================================
+# FR-006: the chatgpt_codex adapter, its path, its headers, its reset
+# =====================================================================
+qsay "$S1" "$CODEX_OK"; qreset
+qv chatgpt_codex gpt-5.6-sol
+python3 - "$S1/requests.log" <<'PY' || fail "FR-006 request shape"
+import json
+import sys
+rows = [r for r in open(sys.argv[1], encoding="utf-8").read().splitlines() if r]
+assert len(rows) == 1, rows
+path, hdrs = rows[0].split("\t", 1)
+assert path == "/backend-api/wham/usage", path
+h = json.loads(hdrs)
+assert h.get("authorization") == "Bearer TOKENSENTINEL", sorted(h)
+assert h.get("chatgpt-account-id") == "acct-fixture", sorted(h)
+PY
+ok
+# reset_at wins where present; reset_after_seconds is now + that
+qsay "$S1" '{"rate_limit":{"allowed":true,"limit_reached":false,
+ "primary_window":{"used_percent":96,"reset_after_seconds":600},
+ "secondary_window":{"used_percent":99,"reset_at":1792636000}}}'
+qreset; qv chatgpt_codex gpt-5.6-sol
+(( QRC == 2 )) || fail "FR-006 soft rc=$QRC ($QLINE)"; ok
+[[ $QLINE == "$(qwant soft "$XM" \
+     'primary_window=96%,secondary_window=99%' \
+     '2026-10-20T22:50:00+00:00')" ]] \
+  || fail "FR-006 earliest reset: $QLINE"; ok
+# the API-key-only shape: unknown / no-credentials, and no HTTP call
+qsay "$S1" "$CODEX_OK"; qreset
+QCX="$Q/cred-codex-apikey.json" qv chatgpt_codex gpt-5.6-sol
+[[ $QLINE == "$(qwant unknown "$XM" - no-credentials)" ]] \
+  || fail "FR-006 api-key shape: $QLINE"; ok
+[[ $(qreqs "$S1") == 0 ]] \
+  || fail "FR-006 an api-key-only auth.json still called out"; ok
+
+# =====================================================================
+# FR-007: a provider with no adapter is unknown, and costs nothing
+# =====================================================================
+qsay "$S1" "$CLAUDE_OK"
+for _p in dashscope ollama made-up-provider; do
+  qreset; qv "$_p" some-model
+  (( QRC == 4 )) || fail "FR-007 $_p rc=$QRC ($QLINE)"
+  [[ $QLINE == "$(qwant unknown "$_p/some-model" - no-adapter)" ]] \
+    || fail "FR-007 $_p line: $QLINE"
+done; unset _p; ok
+[[ $(qreqs "$S1") == 0 ]] \
+  || fail "FR-007 a provider with no adapter made an HTTP call"; ok
+[[ -z $(ls -A "$QCACHE" 2>/dev/null) ]] \
+  || fail "FR-007 no-adapter wrote $(ls -A "$QCACHE") under the cache"; ok
+
+# =====================================================================
+# FR-008: the seam is loopback-only, and switches credentials
+# =====================================================================
+# a non-loopback override is refused outright and the REAL host is what
+# the adapter would have used - so the stub is never contacted
+qsay "$S1" "$CLAUDE_OK"; qreset
+QBC="http://example.invalid:$P1" qv claude-acp 'claude-opus-5[1m]'
+(( QRC == 4 )) || fail "FR-008 non-loopback rc=$QRC ($QLINE)"; ok
+[[ $(qreqs "$S1") == 0 ]] \
+  || fail "FR-008 a non-loopback override still reached the stub"; ok
+grep -q 'not a loopback host' "$Q/err" \
+  || fail "FR-008 refused the override silently: $(cat "$Q/err")"; ok
+grep -q 'api.anthropic.com' "$Q/err" \
+  || fail "FR-008 did not name the real host it used instead"; ok
+grep -q 'api.anthropic.com' "$QH" \
+  || fail "FR-008 the real Claude host is not in the helper"; ok
+# [::1] and localhost are honoured too
+qsay "$S1" "$CLAUDE_OK"; qreset
+QBC="http://localhost:$P1" qv claude-acp 'claude-opus-5[1m]'
+(( QRC == 0 )) || fail "FR-008 localhost override rc=$QRC ($QLINE)"; ok
+# with an override in force the REAL credential path is never opened:
+# $HOME holds a token the stub's assertion below would reject
+qsay "$S1" "$CLAUDE_OK"; qreset
+qv claude-acp 'claude-opus-5[1m]'
+grep -q REALHOMETOKEN "$S1/requests.log" \
+  && fail "FR-008 the real \$HOME credential was sent"; ok
+grep -q TOKENSENTINEL "$S1/requests.log" \
+  || fail "FR-008 the fixture credential was not the one sent"; ok
+
+# =====================================================================
+# FR-017: the cache, its key, its mode, and its single-flight lock
+# =====================================================================
+qsay "$S1" "$CLAUDE_OK"; qreset
+for _i in 1 2 3; do qv claude-acp 'claude-opus-5[1m]'; done; unset _i
+[[ $(qreqs "$S1") == 1 ]] \
+  || fail "FR-017 three checks in the TTL made $(qreqs "$S1") requests"; ok
+QNOW=$(( QNOW + 61 )) qv claude-acp 'claude-opus-5[1m]'
+[[ $(qreqs "$S1") == 2 ]] \
+  || fail "FR-017 a check past the TTL did not re-fetch"; ok
+_cf=$(ls "$QCACHE/quota"/*.json | head -1)
+[[ $(stat -c '%a' "$_cf") == 600 ]] \
+  || fail "FR-017 cache entry is mode $(stat -c '%a' "$_cf")"; ok
+[[ $(stat -c '%a' "$_cf.lock") == 600 ]] \
+  || fail "FR-017 lock file is mode $(stat -c '%a' "$_cf.lock")"; ok
+# a corrupt entry is a MISS, never an error
+printf 'not json at all' > "$_cf"; : > "$S1/requests.log"
+qv claude-acp 'claude-opus-5[1m]'
+(( QRC == 0 )) || fail "FR-017 a corrupt entry was fatal: $QLINE"; ok
+[[ $(qreqs "$S1") == 1 ]] \
+  || fail "FR-017 a corrupt entry was not re-fetched"; ok
+# the key is injective: two model ids that sanitise alike get two
+# entries, and each reads back its OWN verdict
+qreset
+qsay "$S1" '{"five_hour":{"utilization":1},"seven_day":{}}'
+qv claude-acp 'claude-opus-5[1m]'
+[[ $QRC == 0 ]] || fail "FR-017 bracket-model first check: $QLINE"
+qsay "$S1" '{"five_hour":{"utilization":100},"seven_day":{}}'
+: > "$S1/requests.log"
+qv claude-acp 'claude-opus-5(1m)'
+(( QRC == 3 )) || fail "FR-017 paren-model reused the bracket verdict"; ok
+[[ $(ls "$QCACHE/quota"/*.json | wc -l) == 2 ]] \
+  || fail "FR-017 wrote $(ls "$QCACHE/quota"/*.json | wc -l) entries"; ok
+qv claude-acp 'claude-opus-5[1m]'
+(( QRC == 0 )) || fail "FR-017 the bracket entry lost its own verdict"; ok
+# an explicit --file is not keyed by the digest above, so the entry
+# must still NAME this rung: two rungs pointed at one file would
+# otherwise swap verdicts. A mismatch is a miss like any other.
+qreset; QFILE="$QCACHE/shared.json"
+qsay "$S1" '{"five_hour":{"utilization":1},"seven_day":{}}'
+qv claude-acp 'claude-opus-5[1m]'
+(( QRC == 0 )) || fail "FR-017 --file first rung: $QLINE"
+qsay "$S1" '{"five_hour":{"utilization":100},"seven_day":{}}'
+qv claude-acp 'claude-sonnet-5[1m]'
+(( QRC == 3 )) \
+  || fail "FR-017 a second rung read the first's --file verdict"; ok
+[[ $(qreqs "$S1") == 1 ]] \
+  || fail "FR-017 a --file rung mismatch did not re-fetch"; ok
+unset QFILE
+# eight parallel checks for one rung against a 1s stub make ONE request
+qreset; qsay "$S1" "$CLAUDE_OK"; printf '1\n' > "$S1/delay"
+command rm -f "$Q/par".*
+declare -a _ppids=()
+for _i in 1 2 3 4 5 6 7 8; do
+  ( qcheck claude-acp 'claude-opus-5[1m]' > "$Q/par.$_i" 2>/dev/null ) &
+  _ppids+=($!)
+done
+# Named pids, never a bare `wait`: the two stub servers are background
+# jobs of this shell too, and they never exit.
+for _i in "${_ppids[@]}"; do wait "$_i" 2>/dev/null || true; done
+unset _i _ppids
+[[ $(qreqs "$S1") == 1 ]] \
+  || fail "FR-017 eight parallel checks made $(qreqs "$S1") requests"; ok
+[[ $(cat "$Q/par".* | sort -u | wc -l) == 1 ]] \
+  || fail "FR-017 parallel checks disagreed: $(cat "$Q/par".* | sort -u)"; ok
+# a lock held past its own bound costs one extra call, never a stall
+qreset; qsay "$S1" "$CLAUDE_OK"
+QFILE="$QCACHE/held.json"
+flock "$QCACHE/held.json.lock" sleep 12 &
+_holder=$!
+sleep 0.5
+_t0=$SECONDS
+QTMO=1 QFILE="$QCACHE/held.json" qv claude-acp 'claude-opus-5[1m]'
+_el=$(( SECONDS - _t0 ))
+kill "$_holder" 2>/dev/null || true; wait "$_holder" 2>/dev/null || true
+unset QFILE
+(( QRC == 0 )) || fail "FR-017 a held lock stalled the check: $QLINE"; ok
+(( _el <= 4 )) || fail "FR-017 a held lock cost ${_el}s, bound is 2x1+2"; ok
+[[ $(qreqs "$S1") == 1 ]] \
+  || fail "FR-017 the lock-timeout path made $(qreqs "$S1") requests"; ok
+
+# =====================================================================
+# FR-019/FR-020: nothing but the six fields, and no identity
+# =====================================================================
+qreset; qsay "$S1" "$CLAUDE_OK"
+qv claude-acp 'claude-opus-5[1m]'
+_cf=$(ls "$QCACHE/quota"/*.json | head -1)
+python3 - "$_cf" <<'PY' || fail "FR-020 cache key set"
+import json
+import sys
+want = {"provider", "model", "windows", "resets", "verdict", "checked"}
+got = set(json.load(open(sys.argv[1], encoding="utf-8")))
+assert got == want, (sorted(got), sorted(want))
+PY
+ok
+for _d in 'decoy@example.com' decoy-user decoy-acct decoy-plan; do
+  grep -rq "$_d" "$QCACHE" \
+    && fail "FR-020 the decoy '$_d' reached the cache"
+done; unset _d; ok
+# a 3xx is unknown, and the second host is never contacted
+qreset; : > "$S2/requests.log"
+printf '302\n' > "$S1/status"
+printf 'http://127.0.0.1:%s/api/oauth/usage\n' "$P2" > "$S1/location"
+: > "$S1/requests.log"
+qv claude-acp 'claude-opus-5[1m]'
+(( QRC == 4 )) || fail "FR-019 a 302 was followed: rc=$QRC ($QLINE)"; ok
+[[ $QLINE == "$(qwant unknown "$CM" - http-3xx)" ]] \
+  || fail "FR-019 redirect line: $QLINE"; ok
+[[ $(qreqs "$S2") == 0 ]] \
+  || fail "FR-019 the redirect's second host was contacted"; ok
+# a non-200 and a body that is not JSON are each unknown, with a reason
+for _case in '401 http-401' '500 http-500'; do
+  qreset; qsay "$S1" "$CLAUDE_OK"
+  printf '%s\n' "${_case%% *}" > "$S1/status"
+  qv claude-acp 'claude-opus-5[1m]'
+  [[ $QLINE == "$(qwant unknown "$CM" - "${_case#* }")" ]] \
+    || fail "FR-001 ${_case%% *} line: $QLINE"
+done; unset _case; ok
+qreset; qsay "$S1" 'this is not json'
+qv claude-acp 'claude-opus-5[1m]'
+[[ $QLINE == "$(qwant unknown "$CM" - unparsable)" ]] \
+  || fail "FR-001 unparsable body line: $QLINE"; ok
+qreset; qsay "$S1" '{"nothing":"the adapter reads"}'
+qv claude-acp 'claude-opus-5[1m]'
+[[ $QLINE == "$(qwant unknown "$CM" - unparsable)" ]] \
+  || fail "FR-001 missing-fields line: $QLINE"; ok
+# the token never reaches this process's argv or environment: snapshot
+# the running helper's own /proc while a 2s stub holds it open
+qreset; qsay "$S1" "$CLAUDE_OK"; printf '2\n' > "$S1/delay"
+( qcheck claude-acp 'claude-opus-5[1m]' >/dev/null 2>&1 ) &
+_qpid=$!
+_snap=0
+for _i in $(seq 1 40); do
+  _kid=$(pgrep -P "$_qpid" -f gsp-quota 2>/dev/null | head -1) || true
+  [[ -n ${_kid:-} ]] || _kid=$(pgrep -f 'gsp-quota check' 2>/dev/null \
+    | head -1) || true
+  if [[ -n ${_kid:-} && -r /proc/$_kid/cmdline ]]; then
+    tr '\0' ' ' < "/proc/$_kid/cmdline" > "$Q/proc.cmdline" 2>/dev/null \
+      || true
+    tr '\0' '\n' < "/proc/$_kid/environ" > "$Q/proc.environ" 2>/dev/null \
+      || true
+    [[ -s $Q/proc.cmdline ]] && { _snap=1; break; }
+  fi
+  sleep 0.1
+done
+wait "$_qpid" 2>/dev/null || true
+(( _snap )) || fail "FR-019 could not snapshot the helper's /proc"; ok
+grep -q TOKENSENTINEL "$Q/proc.cmdline" \
+  && fail "FR-019 the token was in the helper's argv"; ok
+grep -q TOKENSENTINEL "$Q/proc.environ" \
+  && fail "FR-019 the token was in the helper's environment"; ok
+printf '0\n' > "$S1/delay"
+
+# =====================================================================
+# Driving bin/gsp itself. The library split above is sourced, so
+# goose_run, the lane gate and the park are called directly; `goose` is
+# the shim on $Q/bin, which never reaches a model. The Claude adapter
+# points at stub 1 and the Codex adapter at stub 3, so a case can give
+# one rung quota and the other none.
+# =====================================================================
+printf '%s\n' 'version: 9.9.9' 'goose_provider: claude-acp' \
+  'goose_model: claude-opus-5[1m]' > "$Q/recipes/impl.yaml"
+# A helper that is READABLE and broken: FR-015's "a traceback, or a
+# non-zero rc the contract does not define".
+mkdir -p "$Q/badq/bin" "$Q/badq/libexec"
+cp "$QLIB" "$Q/badq/bin/gsp-lib.sh"
+ln -sf "$repo/libexec/gsp-circuit" "$Q/badq/libexec/gsp-circuit"
+printf '%s\n' 'raise SystemExit("gsp-quota exploded")' \
+  > "$Q/badq/libexec/gsp-quota"
+# A helper that never answers: FR-015's "a timeout of the helper
+# process itself".
+mkdir -p "$Q/slowq/bin" "$Q/slowq/libexec"
+cp "$QLIB" "$Q/slowq/bin/gsp-lib.sh"
+ln -sf "$repo/libexec/gsp-circuit" "$Q/slowq/libexec/gsp-circuit"
+printf '%s\n' 'import time' 'time.sleep(600)' \
+  > "$Q/slowq/libexec/gsp-quota"
+
+QCASE=0
+qrun() {   # qrun <snippet> [KEY=VAL ...] : sets $QC (the case cache dir)
+  local snip=$1; shift
+  QCASE=$(( QCASE + 1 )); QC="$Q/run$QCASE"; mkdir -p "$QC"
+  # The lane gate HALTS its lane with a non-zero exit, so this wrapper
+  # keeps the status rather than letting `set -e` end the suite on it.
+  QRUN_RC=0
+  # $QSEED pre-loads this case's circuit state, so a case can say "the
+  # breaker already parked this rung" before the first rung is tried.
+  [[ -n ${QSEED:-} ]] && cp "$QSEED" "$QC/providers.json"
+  env PATH="$Q/bin:$PATH" HOME="${QRHOME:-$Q/home}" \
+      GSP_CACHE="$QC" GSP_MAIN="$Q/main" \
+      GOOSE_RECIPE_PATH="$Q/recipes" \
+      GOOSE_SESSIONS_DB="$Q/absent.db" \
+      GOOSE_SHIM_CALLS="$QC/goose.calls" \
+      GSP_DASHSCOPE=0 GSP_FAVORABLE_CLOUD=off \
+      GSP_QUOTA=on \
+      GSP_QUOTA_BASE_CLAUDE="http://127.0.0.1:$P1" \
+      GSP_QUOTA_CRED_CLAUDE="$Q/cred-claude.json" \
+      GSP_QUOTA_BASE_CODEX="http://127.0.0.1:$P3" \
+      GSP_QUOTA_CRED_CODEX="$Q/cred-codex.json" \
+      "$@" \
+      bash -euo pipefail -c 'source "$1"; source "$2"' _ \
+        "${QRLIB:-$QLIB}" "$snip" > "$QC/out" 2> "$QC/err" \
+    || QRUN_RC=$?
+}
+qcalls() { [[ -r "$QC/goose.calls" ]] \
+  && wc -l < "$QC/goose.calls" | tr -d ' ' || echo 0; }
+qrows() {   # qrows <result> -> rows in this case's fallback.log
+  [[ -r "$QC/fallback.log" ]] \
+    && awk -F'\t' -v w="$1" '$4==w' "$QC/fallback.log" | wc -l \
+       | tr -d ' ' || echo 0; }
+
+# These are read against the REAL clock - bin/gsp passes the helper no
+# --now - so a stated reset has to be genuinely in the future, and
+# inside the 366 days the circuit's parser accepts.
+HARD_CLAUDE='{"five_hour":{"utilization":100,
+ "resets_at":"2027-01-15T04:00:00Z"},"seven_day":{"utilization":10}}'
+SOFT_CLAUDE='{"five_hour":{"utilization":96,
+ "resets_at":"2027-01-15T04:00:00Z"},"seven_day":{"utilization":10}}'
+OK_CLAUDE='{"five_hour":{"utilization":5},"seven_day":{"utilization":5}}'
+HARD_CODEX='{"rate_limit":{"allowed":false,"limit_reached":true,
+ "primary_window":{"used_percent":100,"reset_after_seconds":7200}}}'
+SOFT_CODEX='{"rate_limit":{"allowed":true,"limit_reached":false,
+ "primary_window":{"used_percent":98,"reset_after_seconds":7200}}}'
+OK_CODEX='{"rate_limit":{"allowed":true,"limit_reached":false,
+ "primary_window":{"used_percent":4,"reset_after_seconds":7200}}}'
+
+cat > "$Q/s-impl.sh" <<'EOF'
+goose_run impl || true
+EOF
+cat > "$Q/s-impl-rc.sh" <<'EOF'
+goose_run impl && echo "RUN_RC=0" || echo "RUN_RC=$?"
+EOF
+cat > "$Q/s-one.sh" <<'EOF'
+GSP_NO_FALLBACK=1 goose_run impl && echo "RUN_RC=0" || echo "RUN_RC=$?"
+EOF
+
+# --- FR-009: with every rung `hard`, goose is never invoked ----------
+qsay "$S1" "$HARD_CLAUDE"; qsay "$S3" "$HARD_CODEX"
+qrun "$Q/s-impl.sh"
+[[ $(qcalls) == 0 ]] \
+  || fail "FR-009 goose ran on a ladder with no quota: $(qcalls) call(s)"; ok
+[[ $(qrows skip-quota) == 2 ]] \
+  || fail "FR-009 skip-quota rows: $(qrows skip-quota)"; ok
+grep -q 'has no quota' "$QC/err" \
+  || fail "FR-009 said nothing about the spent rungs"; ok
+# FR-011: the platform's reset, recorded as source "reset"
+python3 - "$QC/providers.json" <<'PY' || fail "FR-011 record shape"
+import json
+import sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+c = d["claude-acp/claude-opus-5[1m]"]
+assert c["source"] == "reset", c
+assert c["until"] == "2027-01-15T04:00:00+00:00", c
+assert c["consecutive"] == 1, c
+x = d["chatgpt_codex/gpt-5.6-sol"]
+assert x["source"] == "reset", x
+PY
+ok
+# FR-012: an incident exactly as the quota arm files one, and NO
+# cap_history record - no session was created
+grep -q $'\tquota\t' "$QC/incidents.log" \
+  || fail "FR-012 filed no quota incident"; ok
+[[ -e "$QC/cap-history.tsv" ]] \
+  && fail "FR-012 wrote a cap-history record for a rung that never ran"
+ok
+
+# --- FR-011: a hard verdict with no stated reset falls to the cooldown
+qsay "$S1" '{"five_hour":{"utilization":100},"seven_day":{}}'
+qsay "$S3" "$HARD_CODEX"
+qrun "$Q/s-impl.sh"
+python3 - "$QC/providers.json" <<'PY' || fail "FR-011 cooldown fallback"
+import json
+import sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+c = d["claude-acp/claude-opus-5[1m]"]
+assert c["source"] == "cooldown", c
+assert c["consecutive"] == 1, c
+PY
+ok
+
+# --- FR-011: a soft verdict writes NOTHING to the circuit ------------
+# A record would park a rung the ladder is about to need - the one way
+# this unit could make a run worse than it is today. Asserted against
+# the ENTRY, not the file: the run that follows the deferral succeeds,
+# and circuit_reset rewrites providers.json on every success, exactly as
+# it does on `main`.
+qsay "$S1" "$SOFT_CLAUDE"; qsay "$S3" "$SOFT_CODEX"
+qrun "$Q/s-impl.sh"
+python3 - "$QC/providers.json" <<'PY' || fail "FR-011 soft wrote a record"
+import json
+import os
+import sys
+path = sys.argv[1]
+d = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
+for key in ("claude-acp/claude-opus-5[1m]", "chatgpt_codex/gpt-5.6-sol"):
+    assert key not in d, (key, d)
+PY
+ok
+[[ $(qrows defer-quota) == 2 ]] \
+  || fail "FR-012 defer-quota rows: $(qrows defer-quota)"; ok
+
+# --- FR-009: soft leading rung, ok second -> the second ran ----------
+qsay "$S1" "$SOFT_CLAUDE"; qsay "$S3" "$OK_CODEX"
+qrun "$Q/s-impl.sh"
+[[ $(qcalls) == 1 ]] \
+  || fail "FR-009 soft-then-ok made $(qcalls) goose call(s)"; ok
+grep -q 'provider chatgpt_codex' "$QC/goose.calls" \
+  || fail "FR-009 did not run the rung with quota: $(cat "$QC/goose.calls")"
+ok
+grep -q 'provider claude-acp' "$QC/goose.calls" \
+  && fail "FR-009 ran the deferred rung while another had quota"; ok
+
+# --- FR-009: every alternative spent -> the soft rung runs, 2nd pass -
+qsay "$S1" "$SOFT_CLAUDE"; qsay "$S3" "$SOFT_CODEX"
+qrun "$Q/s-impl.sh"
+[[ $(qcalls) -ge 1 ]] \
+  || fail "FR-009 a ladder of soft rungs ran nothing at all"; ok
+head -1 "$QC/goose.calls" | grep -q 'provider claude-acp' \
+  || fail "FR-009 the second pass lost the original ladder order"; ok
+grep -q 'deferred rung' "$QC/err" \
+  || fail "FR-009 the second pass was not announced"; ok
+
+# --- FR-009/FR-012: hard leading rung, ok alternative, ON_LIMIT=wait -
+qsay "$S1" "$HARD_CLAUDE"; qsay "$S3" "$OK_CODEX"
+qrun "$Q/s-impl.sh" GSP_ON_LIMIT=wait GSP_WAIT_MAX=600
+[[ $(qcalls) == 1 ]] \
+  || fail "FR-012 hard-then-ok made $(qcalls) goose call(s)"; ok
+grep -q 'provider chatgpt_codex' "$QC/goose.calls" \
+  || fail "FR-012 GSP_ON_LIMIT=wait parked instead of swapping"; ok
+grep -q 'Waiting up to' "$QC/err" \
+  && fail "FR-012 parked while an alternative still had quota"; ok
+
+# --- FR-009: the ordering circuit -> quota -> `goose run` ------------
+# A circuit-parked rung costs no HTTP call (the circuit is first), and
+# an unparked `hard` rung costs no `goose run` (the check is second).
+qsay "$S1" "$OK_CLAUDE"; qsay "$S3" "$HARD_CODEX"
+python3 "$repo/libexec/gsp-circuit" --file "$Q/seed-parked.json" record \
+  --provider claude-acp --model 'claude-opus-5[1m]' \
+  --text "resets in 3 hours" >/dev/null
+QSEED="$Q/seed-parked.json" qrun "$Q/s-impl.sh"
+[[ $(qreqs "$S1") == 0 ]] \
+  || fail "FR-009 a circuit-parked rung still cost an HTTP call"; ok
+[[ $(qrows skip-cooldown) == 1 ]] \
+  || fail "FR-009 the circuit skip was not logged"; ok
+[[ $(qcalls) == 0 ]] \
+  || fail "FR-009 a hard rung behind a parked one still ran goose"; ok
+[[ $(qreqs "$S3") == 1 ]] \
+  || fail "FR-009 the second rung made $(qreqs "$S3") check(s)"; ok
+
+# --- FR-012: GSP_ON_LIMIT on a hard rung with NO alternative --------
+qsay "$S1" "$HARD_CLAUDE"
+qrun "$Q/s-one.sh" GSP_ON_LIMIT=fail GSP_WAIT_MAX=600
+grep -q 'RUN_RC=1' "$QC/out" || fail "FR-012 fail did not return 1"; ok
+grep -q 'GSP_ON_LIMIT=fail' "$QC/err" \
+  || fail "FR-012 fail printed no reason"; ok
+grep -q 'Waiting up to' "$QC/err" \
+  && fail "FR-012 GSP_ON_LIMIT=fail waited"; ok
+[[ $(qcalls) == 0 ]] || fail "FR-012 fail still ran goose"; ok
+qsay "$S1" "$HARD_CLAUDE"
+qrun "$Q/s-one.sh" GSP_ON_LIMIT=swap GSP_WAIT_MAX=0
+grep -q 'RUN_RC=1' "$QC/out" \
+  || fail "FR-012 swap with no budget did not give up"; ok
+grep -q 'Waiting up to' "$QC/err" \
+  && fail "FR-012 swap waited with GSP_WAIT_MAX=0"; ok
+qsay "$S1" "$HARD_CLAUDE"
+qrun "$Q/s-one.sh" GSP_ON_LIMIT=wait GSP_WAIT_MAX=2 GSP_WAIT_POLL=1
+grep -q 'Waiting up to' "$QC/err" \
+  || fail "FR-012 wait with a budget did not park"; ok
+[[ $(qcalls) == 0 ]] \
+  || fail "FR-012 the park spent a probe on an adapter rung"; ok
+# GSP_NO_FALLBACK=1 is one rung only - and a soft one runs at once
+qsay "$S1" "$SOFT_CLAUDE"
+qrun "$Q/s-one.sh"
+grep -q 'RUN_RC=0' "$QC/out" \
+  || fail "FR-012 GSP_NO_FALLBACK=1 did not run the soft rung"; ok
+[[ $(qcalls) == 1 ]] \
+  || fail "FR-012 one rung made $(qcalls) goose call(s)"; ok
+[[ $(qrows defer-quota) == 1 ]] \
+  || fail "FR-012 the deferral of a lone soft rung was not logged"; ok
+
+# --- FR-015: every failure inside the helper is fail-OPEN -----------
+# HTTP 500, a garbage body, no credential file, a broken helper, a
+# helper that never answers, and no helper at all: all six run the rung.
+qsay "$S1" "$OK_CLAUDE"; printf '500\n' > "$S1/status"
+qrun "$Q/s-one.sh"
+[[ $(qcalls) == 1 ]] || fail "FR-015 an HTTP 500 stopped the rung"; ok
+qsay "$S1" 'not json'
+qrun "$Q/s-one.sh"
+[[ $(qcalls) == 1 ]] || fail "FR-015 a garbage body stopped the rung"; ok
+qsay "$S1" "$OK_CLAUDE"
+qrun "$Q/s-one.sh" GSP_QUOTA_CRED_CLAUDE="$Q/absent.json"
+[[ $(qcalls) == 1 ]] \
+  || fail "FR-015 a missing credential stopped the rung"; ok
+QRLIB="$Q/badq/bin/gsp-lib.sh" qrun "$Q/s-one.sh"
+unset QRLIB
+[[ $(qcalls) == 1 ]] || fail "FR-015 a broken helper stopped the rung"; ok
+QRLIB="$Q/slowq/bin/gsp-lib.sh" qrun "$Q/s-one.sh" GSP_QUOTA_TIMEOUT=1
+unset QRLIB
+[[ $(qcalls) == 1 ]] \
+  || fail "FR-015 a helper killed by a timeout stopped the rung"; ok
+QRLIB="$Q/noq/bin/gsp-lib.sh" QRHOME="$Q/noq/home" qrun "$Q/s-one.sh"
+unset QRLIB QRHOME
+[[ $(qcalls) == 1 ]] || fail "FR-015 a missing helper stopped the rung"; ok
+grep -q 'quota unknown for claude-acp' "$QC/err" \
+  || fail "FR-016 said nothing on an unknown verdict"; ok
+printf '200\n' > "$S1/status"
+
+# --- FR-016: one note per process per PROVIDER ----------------------
+cat > "$Q/s-notes.sh" <<'EOF'
+quota_check dashscope m1 || true
+quota_check dashscope m1 || true
+quota_check dashscope m1 || true
+EOF
+qrun "$Q/s-notes.sh"
+[[ $(grep -c 'quota unknown' "$QC/err") == 1 ]] \
+  || fail "FR-016 three attempts on one rung printed \
+$(grep -c 'quota unknown' "$QC/err") notes"; ok
+cat > "$Q/s-notes2.sh" <<'EOF'
+quota_check dashscope m1 || true
+quota_check dashscope m2 || true
+EOF
+qrun "$Q/s-notes2.sh"
+[[ $(grep -c 'quota unknown' "$QC/err") == 1 ]] \
+  || fail "FR-016 two models of one provider printed \
+$(grep -c 'quota unknown' "$QC/err") notes"; ok
+cat > "$Q/s-notes3.sh" <<'EOF'
+quota_check dashscope m1 || true
+quota_check ollama m1 || true
+EOF
+qrun "$Q/s-notes3.sh"
+[[ $(grep -c 'quota unknown' "$QC/err") == 2 ]] \
+  || fail "FR-016 two providers printed \
+$(grep -c 'quota unknown' "$QC/err") notes"; ok
+grep -q 'no-adapter) - proceeding' "$QC/err" \
+  || fail "FR-016 the note carries no reason: $(cat "$QC/err")"; ok
+qsay "$S1" "$OK_CLAUDE"
+cat > "$Q/s-notes4.sh" <<'EOF'
+quota_check claude-acp 'claude-opus-5[1m]' || true
+EOF
+qrun "$Q/s-notes4.sh"
+grep -q 'quota unknown' "$QC/err" \
+  && fail "FR-016 printed a note on an `ok` verdict"; ok
+
+# --- FR-010: the lane gate, before any clone or worktree ------------
+# Static, per arm in FR-010's table: the gate call precedes that arm's
+# first `git clone` or `git worktree add`.
+qgate_before() {   # qgate_before <arm> <recipe-pattern>
+  awk -v arm="$1" '
+    $0 ~ "^" arm "\\)$"      { inarm = 1; next }
+    inarm && /^[a-z][a-z-]*\)$/ { exit }
+    inarm && /quota_lane_gate/  { if (!clone) gate = 1; next }
+    inarm && /git clone|worktree add/ { clone = 1; next }
+    END { exit (gate && !early) ? 0 : 1 }
+  ' "$repo/bin/gsp"
+}
+for _a in review fix impl define build feature specpr specreview; do
+  qgate_before "$_a" \
+    || fail "FR-010 $_a: no quota_lane_gate before its first clone"
+done; unset _a; ok
+grep -q 'quota_lane_gate "\${GSP_REVIEW_RECIPE:-pr-review}"' \
+  "$repo/bin/gsp" || fail "FR-010 review does not gate on its recipe"; ok
+# Behavioural: every rung hard -> no setup, no goose call, and each
+# rung's reset named.
+cat > "$Q/s-gate.sh" <<'EOF'
+quota_lane_gate lanefix && echo "GATE_RC=0" || echo "GATE_RC=$?"
+EOF
+qsay "$S1" "$HARD_CLAUDE"; qsay "$S3" "$HARD_CODEX"
+qrun "$Q/s-gate.sh"
+grep -q 'GATE_RC' "$QC/out" \
+  && fail "FR-010 the gate returned instead of halting the lane"; ok
+(( QRUN_RC == 3 )) \
+  || fail "FR-010 the halted lane exited $QRUN_RC, wanted 3"; ok
+grep -q 'not building setup' "$QC/err" \
+  || fail "FR-010 the gate said nothing: $(cat "$QC/err")"; ok
+grep -q 'claude-acp/claude-opus-5\[1m\] hard until 2027-01-15T04' \
+  "$QC/err" || fail "FR-010 did not name the Claude rung's reset"; ok
+grep -q 'chatgpt_codex/gpt-5.6-luna hard until' "$QC/err" \
+  || fail "FR-010 did not name the Codex rung's reset"; ok
+[[ $(qcalls) == 0 ]] || fail "FR-010 the halted lane still ran goose"; ok
+# one rung soft, the rest hard -> the lane builds its setup and runs
+qsay "$S1" "$SOFT_CLAUDE"; qsay "$S3" "$HARD_CODEX"
+qrun "$Q/s-gate.sh"
+grep -q 'GATE_RC=0' "$QC/out" \
+  || fail "FR-010 a soft rung halted the lane: $(cat "$QC/err")"; ok
+# a circuit-parked rung counts as blocked, and is named as parked
+qsay "$S1" "$HARD_CLAUDE"; qsay "$S3" "$HARD_CODEX"
+QSEED="$Q/seed-parked.json" qrun "$Q/s-gate.sh"
+grep -q 'claude-acp/claude-opus-5\[1m\] parked until' "$QC/err" \
+  || fail "FR-010 a parked rung was not named as parked"; ok
+
+# --- FR-013/FR-014: the park polls the check, not a probe -----------
+cat > "$Q/s-park.sh" <<'EOF'
+wait_for_provider "$PARK_P" "$PARK_M" "${PARK_BUDGET:-10}" \
+  && echo "PARK_RC=0" || echo "PARK_RC=$?"
+EOF
+# hard, then ok: no goose call at all, and the park returns 0. The body
+# states no reset, so GSP_WAIT_POLL governs the interval here and
+# FR-014's reset-driven sleep is exercised on its own below.
+HARD_NO_RESET='{"five_hour":{"utilization":100},"seven_day":{}}'
+qsay "$S1" "$HARD_NO_RESET"; printf '%s\n' "$OK_CLAUDE" > "$S1/body2"
+qrun "$Q/s-park.sh" PARK_P=claude-acp PARK_M='claude-opus-5[1m]' \
+  PARK_BUDGET=12 GSP_WAIT_POLL=1 GSP_QUOTA_TTL=1
+grep -q 'PARK_RC=0' "$QC/out" \
+  || fail "FR-013 hard-then-ok did not resume: $(cat "$QC/err")"; ok
+[[ $(qcalls) == 0 ]] \
+  || fail "FR-013 the park spent $(qcalls) probe(s) on an adapter rung"; ok
+grep -q 'has quota again' "$QC/err" \
+  || fail "FR-013 did not say why it resumed"; ok
+# hard, then soft: a window back under 100% is reason enough to go
+qsay "$S1" "$HARD_NO_RESET"; printf '%s\n' "$SOFT_CLAUDE" > "$S1/body2"
+qrun "$Q/s-park.sh" PARK_P=claude-acp PARK_M='claude-opus-5[1m]' \
+  PARK_BUDGET=12 GSP_WAIT_POLL=1 GSP_QUOTA_TTL=1
+grep -q 'PARK_RC=0' "$QC/out" \
+  || fail "FR-013 hard-then-soft did not resume: $(cat "$QC/err")"; ok
+[[ $(qcalls) == 0 ]] \
+  || fail "FR-013 hard-then-soft spent a probe"; ok
+# a provider with no adapter still polls the ~50-token probe
+qrun "$Q/s-park.sh" PARK_P=dashscope PARK_M=qwen3.8-max \
+  PARK_BUDGET=3 GSP_WAIT_POLL=1 GOOSE_SHIM_EXIT=1
+[[ $(qcalls) -ge 1 ]] \
+  || fail "FR-013 a park on dashscope made no probe at all"; ok
+# a call with no model is half a rung, and polls the probe too
+qrun "$Q/s-park.sh" PARK_P=claude-acp PARK_M= \
+  PARK_BUDGET=3 GSP_WAIT_POLL=1 GOOSE_SHIM_EXIT=1
+[[ $(qcalls) -ge 1 ]] \
+  || fail "FR-013 a park with no model made no probe"; ok
+# FR-014: a stated reset replaces GSP_WAIT_POLL, and is capped by the
+# budget. 2s out, so one poll - not the fixed 300s one.
+qsay "$S3" '{"rate_limit":{"allowed":true,"limit_reached":true,
+ "primary_window":{"used_percent":100,"reset_after_seconds":2}}}'
+printf '%s\n' "$OK_CODEX" > "$S3/body2"
+_t0=$SECONDS
+qrun "$Q/s-park.sh" PARK_P=chatgpt_codex PARK_M=gpt-5.6-sol \
+  PARK_BUDGET=40 GSP_WAIT_POLL=300 GSP_QUOTA_TTL=1
+_el=$(( SECONDS - _t0 ))
+grep -q 'PARK_RC=0' "$QC/out" \
+  || fail "FR-014 the reset-driven park did not resume"; ok
+(( _el >= 5 && _el <= 20 )) \
+  || fail "FR-014 a 2s reset slept ${_el}s, not ~7s"; ok
+# and the sleep never outruns the budget
+qsay "$S3" "$HARD_CODEX"
+_t0=$SECONDS
+qrun "$Q/s-park.sh" PARK_P=chatgpt_codex PARK_M=gpt-5.6-sol \
+  PARK_BUDGET=3 GSP_WAIT_POLL=300 GSP_QUOTA_TTL=1
+_el=$(( SECONDS - _t0 ))
+grep -q 'PARK_RC=1' "$QC/out" \
+  || fail "FR-014 a spent budget did not give up"; ok
+(( _el <= 12 )) \
+  || fail "FR-014 a 7200s reset slept ${_el}s past a 3s budget"; ok
+grep -q 'still limited' "$QC/err" \
+  || fail "FR-014 the park stopped printing the budget line"; ok
+: > "$S1/body2"; : > "$S3/body2"
+
+# --- FR-018: the off switch -----------------------------------------
+# off: a stub that fails on any request is never reached
+qsay "$S1" "$OK_CLAUDE"; printf '500\n' > "$S1/status"
+qrun "$Q/s-one.sh" GSP_QUOTA=off
+[[ $(qreqs "$S1") == 0 ]] \
+  || fail "FR-018 GSP_QUOTA=off still made $(qreqs "$S1") request(s)"; ok
+[[ $(qcalls) == 1 ]] || fail "FR-018 off did not run the rung"; ok
+[[ -z $(ls -A "$QC/quota" 2>/dev/null) ]] \
+  || fail "FR-018 off wrote a cache entry"; ok
+grep -q 'quota' "$QC/err" && fail "FR-018 off printed a quota note"; ok
+printf '200\n' > "$S1/status"
+# unset, empty and `on` each make the same one request
+for _v in UNSET EMPTY on; do
+  qsay "$S1" "$OK_CLAUDE"
+  case $_v in
+    UNSET) qrun "$Q/s-one.sh" GSP_QUOTA= ;;
+    EMPTY) qrun "$Q/s-one.sh" GSP_QUOTA="" ;;
+    *)     qrun "$Q/s-one.sh" GSP_QUOTA=on ;;
+  esac
+  [[ $(qreqs "$S1") == 1 ]] \
+    || fail "FR-018 GSP_QUOTA=$_v made $(qreqs "$S1") request(s)"
+  [[ $(qcalls) == 1 ]] || fail "FR-018 GSP_QUOTA=$_v did not run the rung"
+done; unset _v; ok
+# any other value reads as `on`, and warns exactly once
+qsay "$S1" "$OK_CLAUDE"
+qrun "$Q/s-notes.sh" GSP_QUOTA=yes
+[[ $(grep -c 'is not on or off' "$QC/err") == 1 ]] \
+  || fail "FR-018 GSP_QUOTA=yes warned \
+$(grep -c 'is not on or off' "$QC/err") time(s)"; ok
+qsay "$S1" "$OK_CLAUDE"
+qrun "$Q/s-one.sh" GSP_QUOTA=yes
+[[ $(qreqs "$S1") == 1 ]] \
+  || fail "FR-018 GSP_QUOTA=yes did not check"; ok
+
+# --- FR-021: gsp quota, one row per rung ----------------------------
+qgsp() {   # qgsp <args...> : the full dispatcher, offline
+  QCASE=$(( QCASE + 1 )); QC="$Q/run$QCASE"; mkdir -p "$QC"
+  env PATH="$Q/bin:$PATH" HOME="$Q/home" \
+      GSP_CACHE="$QC" GSP_MAIN="$Q/main" GSP_REPO=fixture/repo \
+      GOOSE_RECIPE_PATH="$Q/recipes" GSP_NO_DRIFT_CHECK=1 \
+      GOOSE_SESSIONS_DB="$Q/absent.db" \
+      GOOSE_SHIM_CALLS="$QC/goose.calls" \
+      GSP_QUOTA="${QON:-on}" \
+      GSP_QUOTA_BASE_CLAUDE="http://127.0.0.1:$P1" \
+      GSP_QUOTA_CRED_CLAUDE="$Q/cred-claude.json" \
+      GSP_QUOTA_BASE_CODEX="http://127.0.0.1:$P3" \
+      GSP_QUOTA_CRED_CODEX="$Q/cred-codex.json" \
+      bash "$repo/bin/gsp" "$@" > "$QC/out" 2> "$QC/err"
+}
+qsay "$S1" "$OK_CLAUDE"; qsay "$S3" "$OK_CODEX"
+QRC=0; qgsp quota || QRC=$?
+(( QRC == 0 )) || fail "FR-021 exit $QRC with rungs that have quota"; ok
+[[ $(wc -l < "$QC/out") == 10 ]] \
+  || fail "FR-021 printed $(wc -l < "$QC/out") lines, wanted 9 + header"; ok
+head -1 "$QC/out" | grep -q 'PROVIDER *MODEL *VERDICT *WINDOWS *RESET' \
+  || fail "FR-021 column order: $(head -1 "$QC/out")"; ok
+grep -q '^ollama  *granite-agent  *unknown  *no-adapter' "$QC/out" \
+  || fail "FR-021 no-adapter row: $(grep ollama "$QC/out")"; ok
+grep -q '^claude-acp  *claude-opus-5\[1m\]  *ok  *five_hour=5%' "$QC/out" \
+  || fail "FR-021 claude row: $(grep claude-opus "$QC/out")"; ok
+[[ $(qcalls) == 0 ]] || fail "FR-021 made a model call"; ok
+# exit 3 when every rung it asked about is hard
+qsay "$S1" "$HARD_CLAUDE"; qsay "$S3" "$HARD_CODEX"
+QRC=0; qgsp quota || QRC=$?
+(( QRC == 3 )) || fail "FR-021 a wholly spent ladder exited $QRC"; ok
+# exit 2 when every rung it asked about is soft
+qsay "$S1" "$SOFT_CLAUDE"; qsay "$S3" "$SOFT_CODEX"
+QRC=0; qgsp quota || QRC=$?
+(( QRC == 2 )) || fail "FR-021 a wholly tight ladder exited $QRC"; ok
+# one ok rung, and one rung whose platform could not answer: both 0
+qsay "$S1" "$OK_CLAUDE"; qsay "$S3" "$HARD_CODEX"
+QRC=0; qgsp quota || QRC=$?
+(( QRC == 0 )) || fail "FR-021 one ok rung exited $QRC"; ok
+qsay "$S1" "$OK_CLAUDE"; qsay "$S3" "$HARD_CODEX"
+printf '500\n' > "$S1/status"
+QRC=0; qgsp quota || QRC=$?
+(( QRC == 0 )) || fail "FR-021 one unknown rung exited $QRC"; ok
+printf '200\n' > "$S1/status"
+# off is off here too
+QON=off qgsp quota || fail "FR-018 gsp quota with the feature off"
+grep -q 'GSP_QUOTA=off' "$QC/out" \
+  || fail "FR-018 gsp quota said nothing about being off"; ok
+# the usage line, beside gsp probe's
+qgsp --help || true
+grep -q '^  gsp quota  *what each rung has LEFT' "$QC/out" \
+  || fail "FR-021 gsp --help carries no `gsp quota` usage line"; ok
+grep -q 'local, no model call' "$QC/out" \
+  || fail "FR-021 the usage line is not marked local"; ok
+
+# --- FR-022: six variables, documented where they are read ----------
+qgsp --help || true
+for _e in 'GSP_QUOTA=on|off' 'GSP_QUOTA_MAX_PCT=<n>' \
+          'GSP_QUOTA_TTL=<secs>' 'GSP_QUOTA_TIMEOUT=<s>' \
+          'GSP_QUOTA_BASE_CLAUDE' 'GSP_QUOTA_CRED_CLAUDE'; do
+  grep -qF "$_e" "$QC/out" || fail "FR-022 --help lacks $_e"
+done; unset _e
+for _d in 'on by default' 'default 95' 'default 60' 'default 10'; do
+  grep -qF "$_d" "$QC/out" || fail "FR-022 --help lacks the default '$_d'"
+done; unset _d; ok
+# every GSP_QUOTA* name the implementation reads is one of the six
+python3 - "$repo/bin/gsp" "$QH" <<'PY' || fail "FR-022 undocumented name"
+import re
+import sys
+# The six FR-022 documents, with the two seams spelled out per
+# adapter; the bare `GSP_QUOTA_BASE_`/`_CRED_` stems are how the
+# documentation and the comments write those two families.
+want = {
+    "GSP_QUOTA", "GSP_QUOTA_MAX_PCT", "GSP_QUOTA_TTL",
+    "GSP_QUOTA_TIMEOUT", "GSP_QUOTA_BASE_CLAUDE", "GSP_QUOTA_BASE_CODEX",
+    "GSP_QUOTA_CRED_CLAUDE", "GSP_QUOTA_CRED_CODEX",
+    "GSP_QUOTA_BASE_", "GSP_QUOTA_CRED_",
+}
+got = set()
+for path in sys.argv[1:]:
+    got |= set(re.findall(r"GSP_QUOTA[A-Z_]*",
+                          open(path, encoding="utf-8").read()))
+extra = got - want
+assert not extra, sorted(extra)
+PY
+ok
+
+# --- FR-019: the sentinel reaches nothing this suite wrote ----------
+# Every verdict and every failure path above has run by now, so this is
+# the whole of what the unit can write: the caches, every log, both
+# captured streams, and the helper's own /proc snapshots.
+# Two places the sentinel BELONGS: the fixture credential files it was
+# read from, and each stub's own request log - which is the wire, the
+# one destination FR-019 allows, and which an FR-008 case above asserts
+# it reached. Everywhere else is a leak.
+_hits=$(grep -rlF TOKENSENTINEL "$Q" 2>/dev/null \
+  | grep -v -E '/cred-(claude|codex)[^/]*\.json$' \
+  | grep -v -E '/stub[0-9]+/requests\.log$' || true)
+[[ -z $_hits ]] \
+  || fail "FR-019 the credential sentinel leaked into: $_hits"; ok
+unset _hits
+
+# Nothing below this file needs a listening socket.
+qstub_stop; QSTUB_PIDS=()

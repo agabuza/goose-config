@@ -3,7 +3,9 @@
 # repo-relative path per line; blank lines and #-comments are ignored.
 # Destination mapping is mechanical: bin/gsp -> ~/.local/bin/gsp,
 # libexec/<name> -> ~/.local/libexec/<name> (same subdir names both
-# sides). Mode is 644 for *.json, 755 for every other listed path.
+# sides), skills/<name>/<rest> -> ~/.claude/skills/<name>/<rest>
+# (ENS-GSP-SKILL-001 FR-016). Mode is 755 under skills/*/scripts/, 644
+# for *.md and *.json, 755 for every other listed path.
 bin/gsp
 libexec/gsp-amendment
 libexec/gsp-calibration
@@ -13,6 +15,7 @@ libexec/gsp-clean
 libexec/gsp-decide
 libexec/gsp-drift
 libexec/gsp-models
+libexec/gsp-quota
 libexec/gsp-receipts
 libexec/gsp-recipe-lint
 libexec/gsp-recipe-sync
@@ -22,3 +25,13 @@ libexec/gsp-spec-index
 libexec/gsp-usage
 libexec/gsp-verdict
 libexec/models.json
+skills/gsp-operator/SKILL.md
+skills/gsp-operator/references/env-goose-config.md
+skills/gsp-operator/references/env-storefront.md
+skills/gsp-operator/references/gotchas.md
+skills/gsp-operator/references/launch-and-wait.md
+skills/gsp-operator/references/pointers.md
+skills/gsp-operator/references/quota.md
+skills/gsp-operator/scripts/launch
+skills/gsp-operator/scripts/merge-gate
+skills/gsp-operator/scripts/state-regen

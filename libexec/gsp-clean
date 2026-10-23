@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
 """Sweep gsp's coordination litter on a stated, auditable rule.
 
-ENS-GSP-PROV-001 FR-010..FR-013 and ENS-GSP-GATES-001 FR-013.
-`gsp clean --locks|--states|--ledgers|--gates-tmp`
-retires the lock, checkpoint and per-run-ledger files that no command
-ever swept: a lock or state is removed when its PR is done (MERGED/
-CLOSED) or when it is stale AND unheld; a run ledger is removed when it
-is stale AND its embedded pid is dead. Selection and liveness live here
-(house rule 2) as real data-shaping, not string/line plumbing.
+ENS-GSP-PROV-001 FR-010..FR-013, ENS-GSP-GATES-001 FR-013 and
+ENS-GSP-LADR-001 FR-010.
+`gsp clean --locks|--states|--ledgers|--gates-tmp|--attempts`
+retires the lock, checkpoint, per-run-ledger and retained-attempt files
+that no command ever swept: a lock or state is removed when its PR is
+done (MERGED/CLOSED) or when it is stale AND unheld; a run ledger and an
+attempt log are removed when stale AND their embedded pid is dead.
+Selection and liveness live here (house rule 2) as real data-shaping,
+not string/line plumbing.
 
 One batched `gh pr list` decides every lock/state PR state. Under
 `--dry-run` nothing is unlinked and every would-be-removal is announced
 with `would remove`. Ledgers are special: this module does not destroy a
 non-empty ledger itself; it prints the eligible path on stdout and the
 `clean)` shell branch archives the rows then removes the file, so the
-reference `$RETRO_DIR/ledger.tsv` is supplied by the shell.
+reference `$RETRO_DIR/ledger.tsv` is supplied by the shell. An attempt
+log is NOT special in that way: it is already a capped copy of transient
+output rather than a ledger of rows, so there is nothing to archive and
+this module removes it outright, touching `retro/ledger.tsv` never and
+stdout never.
 """
 from __future__ import annotations
 
@@ -31,6 +37,12 @@ import time
 RE_LOCK = re.compile(r'^(?:review|specloop)-pr(\d+)\.lock$')
 RE_STATE = re.compile(r'^specloop-pr(\d+)\.state$')
 RE_LEDGER = re.compile(r'^run-.*-(\d+)\.ledger$')
+# ENS-GSP-LADR-001 FR-009/FR-010. `attempt-<run-id>-<k>.log`, where the
+# run id is itself `<timestamp>-<pid>`: the pid is the second-to-last
+# dash-separated field and the attempt counter the last. Greedy `.*`
+# therefore lands group 1 on the pid, which is the one field the sweep
+# rule needs - the same embedded-pid liveness RE_LEDGER relies on.
+RE_ATTEMPT = re.compile(r'^attempt-.*-(\d+)-\d+\.log$')
 # ENS-GSP-GATES-001 FR-013. `g.XXXXXX` is run_gates' work-dir template;
 # its `.pid` sibling names the gsp process that owns it.
 RE_GATES = re.compile(r'^g\.[A-Za-z0-9]{6}$')
@@ -177,9 +189,46 @@ def sweep_gates(root: str, dry: bool) -> None:
         emit(path, reason, False)
 
 
+def sweep_attempts(cache: str, entries: list[str], hours: int,
+                   dry: bool) -> None:
+    """FR-010: a retained attempt log is removed on the identical
+    two-condition rule FR-012 applies to a run ledger - stale AND its
+    embedded pid dead - and for the identical reason: the filename
+    carries the pid that wrote it and there is no owning PR.
+
+    Unlike the ledger class there is no archive step, so the removal
+    happens here rather than being handed back to the shell. A name
+    yielding no numeric pid cannot be judged by either condition, so it
+    is kept and SAID so: `GSP_RUN_ID` is env-overridable, which makes an
+    unparsable name an operator's doing and worth one line.
+    """
+    for fn in entries:
+        if not (fn.startswith("attempt-") and fn.endswith(".log")):
+            continue
+        path = os.path.join(cache, fn)
+        m = RE_ATTEMPT.match(fn)
+        if not m:
+            keep(path, "no numeric pid in the name")
+            continue
+        if not stale_now(path, hours):
+            continue
+        pid = int(m.group(1))
+        if pid_alive(pid):
+            continue
+        reason = f"stale+dead-pid {pid}"
+        if dry:
+            emit(path, reason, True)
+            continue
+        try:
+            os.unlink(path)
+        except OSError:
+            continue
+        emit(path, reason, False)
+
+
 def sweep(cache: str, repo: str, locks: bool, states: bool,
           ledgers: bool, dry: bool, gates_tmp: bool = False,
-          gates_root: str = "") -> int:
+          gates_root: str = "", attempts: bool = False) -> int:
     hours_env = os.environ.get("GSP_CLEAN_STALE_HOURS", "48")
     hours = int(hours_env) if hours_env.isdigit() else 48
     limit_env = os.environ.get("GSP_CLEAN_SYNC_LIMIT", "500")
@@ -189,6 +238,9 @@ def sweep(cache: str, repo: str, locks: bool, states: bool,
 
     if gates_tmp:
         sweep_gates(gates_root or os.path.join(cache, "gates-tmp"), dry)
+
+    if attempts:
+        sweep_attempts(cache, entries, hours, dry)
 
     lock_cands: list[tuple[str, int]] = []
     state_cands: list[tuple[str, int]] = []
@@ -276,10 +328,11 @@ def main(argv: list[str]) -> int:
     s.add_argument("--states", action="store_true")
     s.add_argument("--ledgers", action="store_true")
     s.add_argument("--gates-tmp", action="store_true")
+    s.add_argument("--attempts", action="store_true")
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(func=lambda a: sweep(
         a.cache, a.repo, a.locks, a.states, a.ledgers, a.dry_run,
-        a.gates_tmp, a.gates_root))
+        a.gates_tmp, a.gates_root, a.attempts))
     args = ap.parse_args(argv)
     return args.func(args)
 

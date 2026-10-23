@@ -308,9 +308,10 @@ seed_ready_ack() {   # seed_ready_ack <cache> <pr> <sha>
   printf 'verdict=READY\nsha=%s\nacked=%s\n' "$3" "$(date -Is)" \
     > "$1/ready-ack-pr$2"
 }
-# argv_has <argv.jsonl> <needle> : the needle is a JSON-quoted element
-# somewhere in the LAST recorded invocation.
-argv_has() { grep -q "\"$2\"" "$1"; }
+# argv_has <argv.jsonl> <recipe> : §4.3 (2026-10-19) - goose is handed
+# "$RECIPES/<recipe>.yaml" rather than a bare name, so the needle is
+# that file name, somewhere in the LAST recorded invocation.
+argv_has() { grep -q "/$2\.yaml\"" "$1"; }
 
 # A: no ready_ack at all -> the amendment check is never reached.
 ca="$K/c-amend-a"; newcache "$ca"

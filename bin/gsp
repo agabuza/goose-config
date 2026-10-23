@@ -670,6 +670,27 @@ ladder_for() {   # ladder_for <recipe> -> one "provider model" rung per line
   else printf '%s\n' "$rungs" | grep -v '^dashscope ' || true; fi
 }
 
+# ENS-WORKFLOW-001 §4.3 live defect (2026-10-19). `goose run --recipe
+# <name>` resolves a BARE name from the current working directory before
+# it consults $GOOSE_RECIPE_PATH. gsp runs its reviewers inside the
+# review clone, so for this repository the PR under review supplied the
+# reviewer's own recipes/<name>.yaml: #107 round 1 ran the PR's pr-review
+# 2.5.0 while the ladder log recorded 2.3.0, the version $RECIPES holds.
+# A PR could therefore rewrite the instructions it was reviewed under,
+# and fallback.log named a file that never ran. Every invocation passes
+# the absolute $RECIPES path instead; the bare name is unchanged
+# everywhere else, so logs, ledgers and the version/title/pin lookups
+# above still key on it.
+recipe_file() {   # recipe_file <recipe> -> "$RECIPES/<recipe>.yaml"
+  local f="$RECIPES/$1.yaml"
+  if [[ ! -r $f ]]; then
+    note "$1: no recipe at $f"
+    note "  (GOOSE_RECIPE_PATH=$RECIPES; run sync-goose-config --install)"
+    return 1
+  fi
+  printf '%s\n' "$f"
+}
+
 recipe_provider() { local f="$RECIPES/$1.yaml"
   [[ -r $f ]] && sed -n -E 's/^[[:space:]]*goose_provider:[[:space:]]*//p' "$f" | head -1; }
 recipe_model() { local f="$RECIPES/$1.yaml"
@@ -748,6 +769,207 @@ circuit_cooling() {   # circuit_cooling <provider> <model>
 # next, unrelated failure straight to a later cooldown rung.
 circuit_reset() {   # circuit_reset <provider> <model>
   circuit clear --provider "$1" --model "${2:-}" >/dev/null 2>&1 || true
+}
+
+# ============================================================================
+# Pre-flight quota (ENS-GSP-QUOTA-001 FR-001..FR-022)
+#
+# The circuit above can only replay a refusal gsp has already PAID for.
+# Both subscription platforms will say, for free and in advance, how
+# much of each window is gone - so this end asks before the spend, and
+# the question has four answers (libexec/gsp-quota, FR-001):
+#
+#   ok      the rung runs, exactly as today
+#   soft    the rung is DEFERRED behind the rungs that still have quota,
+#           and runs anyway once none of them does (OD-GSP-QUOTA-001-001)
+#   hard    the circuit is written and the rung takes the refusal path
+#   unknown nothing changes at all (OD-GSP-QUOTA-001-002, fail-OPEN)
+#
+# The HTTP call, the adapters, the cache and its lock are data structure
+# work and live in the helper (house rule 2). This end resolves it,
+# tests its RC rather than its output (FR-015), and spends the verdict.
+QUOTA=""
+for _q in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-quota" \
+          "$HOME/.local/libexec/gsp-quota"; do
+  if [[ -r $_q ]]; then QUOTA=$_q; break; fi
+done
+
+# FR-018: exactly two values, `on` (also an unset or empty variable) and
+# `off`. There is no third state and no partial enablement; any other
+# value reads as `on` with ONE note per process, so a typo cannot
+# quietly disable the feature.
+_QUOTA_STATE=""
+quota_on() {
+  if [[ -z $_QUOTA_STATE ]]; then
+    case "${GSP_QUOTA-on}" in
+      ""|on) _QUOTA_STATE=on ;;
+      off)   _QUOTA_STATE=off ;;
+      *)     _QUOTA_STATE=on
+             note "GSP_QUOTA=$GSP_QUOTA is not on or off -" \
+                  "treating it as on" ;;
+    esac
+  fi
+  [[ $_QUOTA_STATE == on ]]
+}
+
+# FR-016: one note per process per PROVIDER, keyed on the provider
+# alone and never on the rung - so a run that walks 40 rungs of a
+# provider with no adapter prints one line, not forty, and a run that
+# walks three models of one provider prints one, not three.
+declare -A _QUOTA_NOTED=()
+QUOTA_VERDICT="" QUOTA_LINE="" QUOTA_WINDOWS=""
+QUOTA_RESET="" QUOTA_REASON=""
+
+# The verdict is returned as the RC and left in the five globals above,
+# so the note dedup survives the call: a `$(quota_check ...)` would run
+# it in a subshell and print its line once per rung.
+quota_check() {   # quota_check <provider> <model> -> rc 0|2|3|4
+  local p=$1 m=${2:-} rc=0 out tmo bound
+  QUOTA_VERDICT="" QUOTA_LINE="" QUOTA_WINDOWS=""
+  QUOTA_RESET="" QUOTA_REASON=""
+  # FR-018: off means no check, no file read, no cache entry, no lock
+  # and no note - every path behaves exactly as it does on main.
+  quota_on || { QUOTA_VERDICT=ok; return 0; }
+  if [[ -z ${QUOTA:-} || ! -r ${QUOTA:-} ]]; then
+    QUOTA_VERDICT=unknown; QUOTA_REASON=no-helper
+    quota_note "$p" "$m"; return 4
+  fi
+  # FR-004/FR-015: the helper's own worst case is 2 x GSP_QUOTA_TIMEOUT
+  # + 2 s (the lock wait plus the one call it fails open into); a
+  # process that outlives even that is read as `unknown` like any other
+  # failure in here, so a wedged helper can never hang a rung.
+  tmo=${GSP_QUOTA_TIMEOUT:-10}
+  [[ $tmo =~ ^[0-9]+$ ]] && (( tmo > 0 )) || tmo=10
+  bound=$(( tmo * 2 + 10 ))
+  out=$(timeout --kill-after=5s "$bound" \
+          python3 -I "$QUOTA" check --provider "$p" --model "$m" \
+          2>/dev/null) || rc=$?
+  QUOTA_LINE=$(printf '%s' "$out" | head -1)
+  case $rc in
+    0) QUOTA_VERDICT=ok ;;
+    2) QUOTA_VERDICT=soft ;;
+    3) QUOTA_VERDICT=hard ;;
+    *) QUOTA_VERDICT=unknown ;;
+  esac
+  if [[ $QUOTA_LINE == *$'\t'* ]]; then
+    QUOTA_WINDOWS=$(printf '%s' "$QUOTA_LINE" | cut -f3)
+    QUOTA_RESET=$(printf '%s' "$QUOTA_LINE" | cut -f4)
+  fi
+  if [[ $QUOTA_VERDICT == unknown ]]; then
+    QUOTA_REASON=${QUOTA_RESET:-helper-failed}
+    QUOTA_WINDOWS=""; QUOTA_RESET=""
+    quota_note "$p" "$m"
+    return 4
+  fi
+  [[ $QUOTA_RESET == - ]] && QUOTA_RESET=""
+  case $QUOTA_VERDICT in
+    soft) return 2 ;;
+    hard) return 3 ;;
+  esac
+  return 0
+}
+
+quota_note() {   # quota_note <provider> <model>
+  local p=$1 m=${2:-}
+  [[ -n ${_QUOTA_NOTED[$p]:-} ]] && return 0
+  _QUOTA_NOTED[$p]=1
+  note "quota unknown for $p/$m (${QUOTA_REASON:-unknown}) - proceeding"
+}
+
+# FR-011: on `hard` the circuit is written BEFORE anything else, by
+# handing `gsp-circuit record` the platform's reset as an ISO8601 string
+# in --text - which `_ISO` matches - so the entry reads source: "reset"
+# and never escalates. With no reset stated, or one the parser refuses
+# as past or more than 366 days out, the same call is made with no text
+# and the circuit's own cooldown ladder answers instead
+# (OD-GSP-QUOTA-001-004): an invented deadline would be worse than a
+# 15-minute guess. No flag and no schema is added.
+quota_record_hard() {   # quota_record_hard <provider> <model> [reset]
+  local reset=${3:-}
+  if [[ -n $reset && $reset != - ]]; then
+    record_quota "$1" "${2:-}" \
+      "pre-flight quota check: the platform resets $reset"
+  else
+    record_quota "$1" "${2:-}" ""
+  fi
+}
+
+# FR-012: two new result words in the ladder log, so neither is ever
+# counted as a refusal the platform made and a ladder that skipped or
+# reordered a rung is readable afterwards rather than silent.
+quota_log() {   # quota_log <recipe> <provider/model> <result> <version>
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$1" \
+    "$2" "$3" 0 "${4:-}" >> "$CACHE/fallback.log" 2>/dev/null || true
+}
+
+# FR-014: seconds from now until a stated reset, or empty. A reset
+# already past yields 1, never a negative sleep.
+quota_reset_seconds() {   # quota_reset_seconds <iso8601>
+  [[ -n ${1:-} && $1 != - ]] || return 1
+  python3 -I - "$1" <<'PY' 2>/dev/null || return 1
+import sys
+from datetime import datetime, timezone
+text = sys.argv[1].strip()
+if text.endswith(("Z", "z")):
+    text = text[:-1] + "+00:00"
+try:
+    when = datetime.fromisoformat(text)
+except ValueError:
+    raise SystemExit(1)
+if when.tzinfo is None:
+    when = when.replace(tzinfo=timezone.utc)
+left = when.timestamp() - datetime.now(timezone.utc).timestamp()
+print(max(1, int(left)))
+PY
+}
+
+# FR-010: a lane asks ONCE, before it creates any setup, and halts only
+# when EVERY rung of that recipe's ladder is `hard` or circuit-parked -
+# because any other rung is a lane whose setup is not wasted: an `ok`
+# or `unknown` rung runs, and a `soft` rung runs too once the ladder
+# finds nothing better (FR-009). `loop` and `specloop` add no call of
+# their own: they drive the arms that gate themselves, and FR-017's
+# cache makes the repeat free.
+quota_lane_gate() {   # quota_lane_gate <recipe>
+  local recipe=$1 rung p m qrc line
+  quota_on || return 0
+  local -a seen=() blocked=()
+  # Rung 0 is the recipe's own pin, then the ladder behind it. A pin
+  # the recipe does not state is not a rung, and a duplicate is one
+  # rung asked about twice.
+  while IFS= read -r rung; do
+    p=${rung%% *}; m=${rung#* }
+    [[ -n $p && -n $m && $p != "$m" ]] || continue
+    case " ${seen[*]:-} " in *" $p $m "*) continue ;; esac
+    seen+=("$p $m")
+  done < <(printf '%s %s\n' "$(recipe_provider "$recipe")" \
+             "$(recipe_model "$recipe")"; ladder_for "$recipe")
+  (( ${#seen[@]} )) || return 0
+  for rung in "${seen[@]}"; do
+    p=${rung%% *}; m=${rung#* }
+    if line=$(circuit_cooling "$p" "$m"); then
+      blocked+=("$p/$m parked until ${line%%	*}")
+      continue
+    fi
+    qrc=0; quota_check "$p" "$m" || qrc=$?
+    (( qrc == 3 )) || return 0
+    blocked+=("$p/$m hard${QUOTA_RESET:+ until $QUOTA_RESET}")
+  done
+  (( ${#blocked[@]} )) || return 0
+  note "$recipe: every rung has no quota left - not building setup:"
+  for rung in "${blocked[@]}"; do note "  $rung"; done
+  # GSP_ON_LIMIT=wait with a budget is the one instruction to hold the
+  # lane rather than drop it; the park polls the check, not a probe.
+  if [[ ${GSP_ON_LIMIT:-swap} == wait ]] \
+     && [[ ${GSP_WAIT_MAX:-0} =~ ^[0-9]+$ ]] \
+     && (( ${GSP_WAIT_MAX:-0} > 0 )); then
+    p=${seen[0]%% *}; m=${seen[0]#* }
+    wait_for_provider "$p" "$m" "${GSP_WAIT_MAX:-0}" || true
+    return 0
+  fi
+  note "  GSP_QUOTA=off, or GSP_ON_LIMIT=wait with a non-zero" \
+       "GSP_WAIT_MAX, overrides this"
+  exit 3
 }
 
 # ============================================================================
@@ -985,8 +1207,8 @@ post_condition_for() {   # post_condition_for <recipe> -> kind, or empty
   esac
 }
 
-# classify_out <text> <exit-status>
-#   -> ok|quota|transient|timeout|context|auth|action_limit|fail
+# classify_out <text> <exit-status> [<elapsed-seconds>] [<banner-seen>]
+#   -> ok|quota|transient|timeout|context|auth|action_limit|local|fail
 #
 # Goose does not reliably exit non-zero on an upstream refusal - the reviewer
 # path already worked around that by checking for a "## Verdict" heading - so
@@ -994,8 +1216,16 @@ post_condition_for() {   # post_condition_for <recipe> -> kind, or empty
 # confined to Goose's own "Ran into this error" block on purpose: a bare search
 # for "503" or "401" over a run's output would read a line number in a diff as
 # an outage and throw away a perfectly good result.
+#
+# FR-011 (ENS-GSP-LADR-001). The last two arguments are the two facts this
+# function cannot see for itself, and both are the CALLER's to compute: the
+# ready banner is printed at the START of a run, so it must be tested
+# against the full capture rather than the tail slice handed in as <text>,
+# and the elapsed seconds must be the same number the run ledger records.
+# Omitting either skips the `local` test entirely, which is how
+# provider_ready's two-argument call keeps its present behaviour unchanged.
 classify_out() {
-  local t=$1 st=$2 err tail4 allow_ok=0
+  local t=$1 st=$2 elapsed=${3:-} banner=${4:-} err tail4 allow_ok=0
   # FR-006. `timeout` sends SIGTERM (124) and SIGKILL on --kill-after
   # (137), and a stream killed mid-sentence leaves output that matches
   # nothing below - so the STATUS decides here, before any text rule.
@@ -1073,6 +1303,22 @@ classify_out() {
     *"Network error"*|*"Could not connect"*|*"Please retry"*|\
     *"Please resend"*) echo transient; return ;;
   esac
+  # FR-011: checked LAST of all, and that is what makes the class safe.
+  # A provider refusal that arrives in under five seconds before the
+  # banner - a rejected credential, a spent window, a refused connection
+  # - has already been claimed by the arm that owns it above, so an auth
+  # error before the banner is still `auth` and a network error before
+  # the banner is still `transient`. Only a failure that said nothing any
+  # provider says, fast, without Goose ever becoming ready, never reached
+  # a provider at all - and a rung that never reached one is gsp's own
+  # failure to fix, not the next rung's. A run that printed the banner is
+  # never `local` however fast it then failed: it reached a provider,
+  # which is the whole distinction.
+  if [[ -n $elapsed && -n $banner ]] && [[ $elapsed =~ ^[0-9]+$ ]] \
+     && (( elapsed <= ${GSP_LOCAL_MAX_SECONDS:-5} )) \
+     && [[ $banner == 0 ]]; then
+    echo local; return
+  fi
   # FR-001: only reached once none of the four phrase sets matched -
   # the original `st==0` shortcut, unmoved for every path except the
   # new tail check above.
@@ -1083,14 +1329,18 @@ classify_out() {
 # A ~50-token call on a tool-free recipe: the cheapest honest question we can
 # ask a provider, and free once it is actually refusing.
 provider_ready() {   # provider_ready <provider> <model>
-  local out st=0
+  local out st=0 rfile
+  # §4.3: the probe is a `goose run --recipe` like any other, so it
+  # takes the absolute path too - a `probe.yaml` in whatever directory
+  # gsp happens to stand in is not this orchestrator's probe.
+  rfile=$(recipe_file probe) || return 1
   # FR-006 (ENS-GSP-LADR-001): goose_run's own invocation already learned
   # this - a stream that ignores SIGTERM otherwise just hangs until it
   # exits on its own. --kill-after=10s is the same fix, scaled to a
   # ~50-token probe rather than a full run.
   out=$(GOOSE_MODE=auto GOOSE_MAX_TURNS=1 \
         timeout --kill-after=10s "${GSP_PROBE_TIMEOUT:-120}" \
-        goose run --no-session --recipe probe \
+        goose run --no-session --recipe "$rfile" \
         ${1:+--provider "$1"} ${2:+--model "$2"} 2>&1) || st=$?
   [[ $(classify_out "$out" "$st") == ok ]]
 }
@@ -1099,14 +1349,43 @@ provider_ready() {   # provider_ready <provider> <model>
 # It burns nothing while it waits and returns to the SAME rung, so a `gsp build`
 # left overnight resumes on the model it was supposed to use rather than
 # finishing quietly on a demoted one.
+#
+# ENS-GSP-QUOTA-001 FR-013/FR-014: the poll asks the QUOTA CHECK, not a
+# model probe. A park is only ever entered because nothing better was
+# free (FR-012), so a window back under 100% is reason enough to go -
+# `ok` and `soft` both return 0. `unknown`, and a call with no model
+# (which `gsp wait <provider>` may make, since a check needs a rung and
+# half a rung is not one), fall back to `provider_ready`'s ~50-token
+# probe exactly as today. The 27 probes of the one recorded park become
+# 0 for an adapter provider and stay 27 for one without an adapter.
 wait_for_provider() {   # wait_for_provider <provider> <model> <budget-seconds>
   local p=$1 m=$2 budget=$3 poll=${GSP_WAIT_POLL:-300} deadline now
+  local qrc nap secs
   deadline=$(( $(date +%s) + budget ))
   note "'$p' is over its limit. Waiting up to $(( budget / 60 ))m for it to reopen"
-  note "(tool-free probe every $(( poll / 60 ))m, no tokens spent waiting; Ctrl-C to give up)"
+  note "(a free quota check each poll, and a tool-free probe only when" \
+       "it cannot answer; no tokens spent waiting; Ctrl-C to give up)"
   while now=$(date +%s); (( now < deadline )); do
-    sleep "$poll"
-    if provider_ready "$p" "$m"; then
+    qrc=4
+    [[ -n $m ]] && { qrc=0; quota_check "$p" "$m" || qrc=$?; }
+    if (( qrc == 0 || qrc == 2 )); then
+      note "'$p' has quota again - resuming on $p/$m"
+      return 0
+    fi
+    # FR-014: a known reset replaces the fixed poll interval, capped by
+    # the remaining budget, so the rung is re-tried when the binding
+    # window reopens rather than 5 minutes at a time.
+    nap=$poll
+    if (( qrc == 3 )) && secs=$(quota_reset_seconds "$QUOTA_RESET"); then
+      nap=$(( secs + 5 ))
+    fi
+    now=$(date +%s)
+    (( nap > deadline - now )) && nap=$(( deadline - now ))
+    (( nap < 1 )) && nap=1
+    sleep "$nap"
+    # `unknown` keeps today's behaviour exactly: one tool-free probe per
+    # poll, after the sleep (FR-015).
+    if (( qrc != 3 )) && provider_ready "$p" "$m"; then
       note "'$p' is answering again - resuming on $p/$m"
       return 0
     fi
@@ -1217,6 +1496,13 @@ goose_run() {
     return 1
   fi
 
+  # §4.3: resolved once, here - before any rung, any `goose run`, any
+  # fallback.log row - so a missing recipe is one loud invocation error
+  # rather than a ladder's worth of identical failures. $recipe itself
+  # stays the bare name every log, ledger and lookup below uses.
+  local rfile
+  rfile=$(recipe_file "$recipe") || return 1
+
   # Rung 0: the caller's explicit override, else whatever the recipe pins.
   # Passing neither flag lets the recipe speak for itself, exactly as before.
   local -a rungs=("$pin_p|$pin_m")
@@ -1303,6 +1589,11 @@ goose_run() {
   local budget=${GSP_WAIT_MAX:-0}
   local raw vstdout vstderr cls st n=0 rung prov mdl attempt back _t0 _dur
   local rcpdir run_recipe acp_strip
+  # FR-009/FR-011: the per-INVOCATION attempt counter that names each
+  # retained capture, the attempt's own ready-banner fact, and the path
+  # of the file this attempt's evidence was kept in (empty when the
+  # attempt was `ok`, or when the best-effort write could not land).
+  local _att=0 _banner=0 _alog=""
   # FR-005/007/008/010/026, resolved once: none of them depends on which
   # rung is being tried, and a per-attempt lookup would only invite the
   # four to drift apart.
@@ -1355,7 +1646,44 @@ goose_run() {
     }
   fi
 
-  for rung in "${rungs[@]}"; do
+  # FR-009: the ladder this invocation actually walks. A `soft` rung is
+  # DEFERRED, never dropped: when the walk ends with no attempt having
+  # succeeded and at least one rung deferred, the deferred rungs are
+  # appended in their ORIGINAL ladder order and tried in turn, without
+  # asking the check again - the soft rung still runs
+  # (OD-GSP-QUOTA-001-001). The second pass is conditioned on the
+  # absence of a SUCCESS rather than on the absence of an attempt, so a
+  # ladder whose alternative rung ran and then failed for a reason of
+  # its own still tries every rung it would have tried on `main`: this
+  # unit may reorder the ladder, never shorten it.
+  local -a work=("${rungs[@]}") _qdefer=()
+  local _qi=0 _qsecond=0 _qparked=0 _qhard=0 _qhp="" _qhm="" qrc=0
+  while :; do
+    if (( _qi >= ${#work[@]} )); then
+      if (( ! _qsecond )) && (( ${#_qdefer[@]} )); then
+        note "$recipe: nothing with quota left ran - trying" \
+             "${#_qdefer[@]} deferred rung(s) anyway (FR-009)"
+        work+=("${_qdefer[@]}"); _qsecond=1; continue
+      fi
+      # FR-012: no rung the check does not call `hard` is left, so
+      # GSP_ON_LIMIT decides on its real values - and the wait is the
+      # LAST resort rather than the first, because a rung that has
+      # quota is always better than a wait for one that has none.
+      if (( _qhard && ! _qparked )); then
+        if [[ $on_limit == fail ]]; then
+          note "GSP_ON_LIMIT=fail - not swapping providers"; return 1
+        fi
+        if (( budget > 0 )); then
+          _qparked=1
+          if wait_for_provider "$_qhp" "$_qhm" "$budget"; then
+            work=("${rungs[@]}"); _qdefer=(); _qi=0; _qsecond=0; n=0
+            continue
+          fi
+        fi
+      fi
+      break
+    fi
+    rung=${work[_qi]}; _qi=$(( _qi + 1 ))
     prov=${rung%%|*}; mdl=${rung#*|}
     # FR-007/FR-008: every invocation is bounded, on every rung.
     local -a safety_args=(--max-turns "$mturns"
@@ -1379,7 +1707,7 @@ goose_run() {
     # the command. $recipe itself is never reassigned - the fallback.log
     # row below, $rver, $mt_title and every telemetry row keep the
     # original recipe's name and version, exactly as before.
-    run_recipe=$recipe; acp_strip=0
+    run_recipe=$rfile; acp_strip=0
     if _verdict_schema_recipe "$recipe" \
        && [[ ${prov:-$r0_p} == claude-acp ]]; then
       if _strip_response_recipe "$recipe" "$rcpdir/$recipe.yaml"; then
@@ -1395,6 +1723,42 @@ goose_run() {
       fi
     fi
     for (( attempt = 1; attempt <= tries + 1; attempt++ )); do
+      # FR-009: after the circuit's own skip and before the `goose run`
+      # invocation, once per attempt - so the ordering
+      # circuit -> quota -> `goose run` holds, a parked rung still
+      # costs no HTTP call, and a same-rung retry after a transient
+      # error re-reads FR-017's cache rather than the endpoint. Because
+      # the hook is HERE it covers every agent iteration without a
+      # second call site. The second pass does not ask again.
+      if (( ! _qsecond )); then
+        qrc=0; quota_check "${prov:-$r0_p}" "${mdl:-$r0_m}" || qrc=$?
+        if (( qrc == 2 )); then
+          note "$recipe: ${prov:-$r0_p}/${mdl:-$r0_m} is at its quota" \
+               "cap (${QUOTA_WINDOWS:--})"
+          note "  deferring it behind the rungs that still have quota"
+          quota_log "$recipe" "${prov:-$r0_p}/${mdl:-$r0_m}" \
+            defer-quota "$rver"
+          _qdefer+=("$rung"); break
+        elif (( qrc == 3 )); then
+          note "$recipe: ${prov:-$r0_p}/${mdl:-$r0_m} has no quota" \
+               "left (${QUOTA_WINDOWS:--})"
+          note "  ${QUOTA_RESET:+until $QUOTA_RESET - }not starting" \
+               "it, so no tokens are spent on a refusal"
+          # FR-011: the circuit first, with the platform's own reset.
+          quota_record_hard "${prov:-$r0_p}" "${mdl:-$r0_m}" \
+            "$QUOTA_RESET"
+          quota_log "$recipe" "${prov:-$r0_p}/${mdl:-$r0_m}" \
+            skip-quota "$rver"
+          # FR-012: an incident exactly as the `quota` arm files one,
+          # and no cap_history_write - no session was created.
+          incident model "$recipe ${prov:-$r0_p}/${mdl:-$r0_m}" quota \
+            "pre-flight: hard (${QUOTA_WINDOWS:--}) reset ${QUOTA_RESET:--}"
+          (( ++_qhard ))
+          [[ -n $_qhp ]] \
+            || { _qhp=${prov:-$r0_p}; _qhm=${mdl:-$r0_m}; }
+          break
+        fi
+      fi
       st=0; : > "$raw"; : > "$vstdout"; : > "$vstderr"; _t0=$SECONDS
       # ENS-GSP-CALIB-001 FR-005/FR-008: the attribution floor for the
       # session this attempt is about to create. Captured per attempt, so
@@ -1464,7 +1828,22 @@ goose_run() {
               }'
         st=${PIPESTATUS[0]}
       fi
-      cls=$(classify_out "$(tail -c 8000 "$raw")" "$st")
+      # FR-009: one `goose run` this invocation actually made. NOT the
+      # rung index: a same-rung transient retry reuses $n and would
+      # overwrite the first attempt's evidence, which is precisely the
+      # evidence a repeated failure needs. A rung the breaker parked
+      # `continue`s above without reaching here, so it never counts.
+      (( ++_att ))
+      # FR-011: both facts classify_out cannot see. The banner is
+      # printed at the START of a run, so it is tested against the FULL
+      # capture - the `tail -c 8000` slice below would miss it on any
+      # long output. And the duration moves ABOVE the classification it
+      # now feeds, so the one value reaches both classify_out and the
+      # ledger row and the two can never disagree about how long an
+      # attempt took.
+      _dur=$(( SECONDS - _t0 ))
+      if grep -qa 'goose is ready' "$raw"; then _banner=1; else _banner=0; fi
+      cls=$(classify_out "$(tail -c 8000 "$raw")" "$st" "$_dur" "$_banner")
       # FR-004: an `ok` exit from a role that must leave an artifact
       # still has to prove the artifact landed - checked per rung, here,
       # before the ladder trusts it, not after goose_run has already
@@ -1500,17 +1879,47 @@ goose_run() {
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
         "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$rver" \
         >> "$CACHE/fallback.log" 2>/dev/null || true
-      _dur=$(( SECONDS - _t0 ))
       # Same facts, keyed to THIS gsp invocation, so the retrospective can see
       # one command's whole shape - including the rungs it burned getting there.
+      # FR-011: $_dur is the value computed above, before classify_out, so
+      # this row and the classification agree by construction.
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
         "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$_dur" \
         >> "$RUN_LEDGER" 2>/dev/null || true
+      # FR-009: $cls is final here - FR-004's post-condition override
+      # included - so the evidence is kept under the class it is filed
+      # against. The capture itself dies with the RETURN trap; without
+      # this copy no non-`ok` attempt's output outlives the call, which
+      # is why 19 of 19 `fail` incidents carried an empty detail. The
+      # TAIL is retained because the end is where a failure's own words
+      # are, and mode 600 because a provider's echo is whatever it was.
+      # Best-effort, exactly like the two rows above it: a write that
+      # cannot land changes no classification, no path and no return.
+      _alog=""
+      if [[ $cls != ok ]]; then
+        _alog="$CACHE/attempt-$GSP_RUN_ID-$_att.log"
+        if ! ( umask 077
+               tail -c "${GSP_ATTEMPT_LOG_BYTES:-8192}" "$raw" \
+                 > "$_alog" ) 2>/dev/null; then
+          _alog=""
+        fi
+      fi
       # FR-004: the post-condition's own detail, never the upstream-
       # overload text, when that is why cls was overridden to transient.
       if [[ -n $post_detail ]]; then
         incident model "$recipe ${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" \
           "$post_detail"
+      elif [[ $cls == local ]]; then
+        # FR-012: a `local` attempt has no "Ran into this error" block to
+        # grep - by construction, that is what made it `local` - so the
+        # grep below would file it with an empty detail, the exact gap
+        # FR-009 exists to close. The retained log's path goes FIRST, so
+        # `incident`'s unchanged 400-character truncation keeps the
+        # pointer and spends the remainder on the attempt's own last 20
+        # non-blank lines. The untruncated 20 are in that file.
+        incident model "$recipe ${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" \
+          "${_alog:-no attempt log} $(grep -av -E '^[[:space:]]*$' "$raw" \
+             | tail -n20 | tr '\n' ' ')"
       elif [[ $cls != ok ]]; then
         incident model "$recipe ${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" \
           "$(grep -a -m1 -A2 'Ran into this error' "$raw" | tr '\n' ' ')"
@@ -1547,13 +1956,35 @@ goose_run() {
           # Waiting is worth it on the rung we actually wanted, or once the
           # whole ladder is spent and there is nothing left to swap to.
           if (( budget > 0 )) \
-             && [[ $on_limit == wait || ( $on_limit == swap && $n -eq ${#rungs[@]} ) ]] \
+             && [[ $on_limit == wait \
+                   || ( $on_limit == swap && $n -ge ${#rungs[@]} ) ]] \
              && wait_for_provider "${prov:-$r0_p}" "${mdl:-$r0_m}" "$budget"; then
             attempt=0; continue
           fi
           [[ $on_limit == fail ]] && { note "GSP_ON_LIMIT=fail - not swapping providers"; return 1; } ;;
         auth)
           note "$recipe on ${prov:-$r0_p}: credentials rejected. Re-authenticate that provider - swapping would just hide it"
+          return 1 ;;
+        local)
+          # FR-012: the second terminal arm, and deliberately the same
+          # shape as auth) above it. This attempt never reached a
+          # provider - no ready banner, nothing any provider says, inside
+          # GSP_LOCAL_MAX_SECONDS - so the next rung can no more fix it
+          # than it can fix a rejected credential. Walking the ladder
+          # anyway is what charged 16 rows across 6 complete walks to
+          # providers that were never asked, and moved five rungs'
+          # ok-rates by up to 4 points. So: no retry, no swap, and
+          # NOTHING touched in the circuit - no record_quota, no
+          # circuit_reset. Leaving the provider's record alone is this
+          # arm's whole contribution to it. The one fallback.log and
+          # ledger row already written above record `local` as itself.
+          note "$recipe on ${prov:-$r0_p}: failed locally in ${_dur}s" \
+               "before Goose was ready (exit $st) - gsp's own failure," \
+               "not the provider's, so the ladder stops instead of" \
+               "charging every rung for it"
+          if [[ -n $_alog ]]; then
+            note "  the attempt's own output: $_alog"
+          fi
           return 1 ;;
         timeout)
           # FR-006. No same-rung retry: the budget already gave this one
@@ -2369,8 +2800,41 @@ receipt_status() {   # receipt_status <pr>
   printf '%s' "${s:-?}"
 }
 
-state_queue_row() {   # state_queue_row <pr> <branch> <title>
-  local n=$1 branch=$2 title=$3 r verdict rcpt
+# ENS-GSP-CORPUS-001 FR-007: the one `gh pr list` call behind both renders.
+# Memoised, so a stable queue and the live render of FR-010 cost one call.
+STATE_PR_LIST=''; STATE_PR_LIST_SET=''
+state_pr_list() {
+  [[ -n $STATE_PR_LIST_SET ]] && { printf '%s' "$STATE_PR_LIST"; return 0; }
+  STATE_PR_LIST=$(gh pr list --repo "$REPO" --state open \
+      --json number,title,headRefName \
+      -q '.[] | [.number, .headRefName, .title] | @tsv') \
+    || die "cannot list open PRs for $REPO"
+  STATE_PR_LIST_SET=1
+  printf '%s' "$STATE_PR_LIST"
+}
+
+# FR-011: the committed queue's column set is opt-in per repository, keyed
+# to the directory being rendered. No marker renders today's six columns;
+# `stable` renders the three of FR-007; anything else stops the command.
+state_columns() {   # state_columns <dir>  -> stable|live
+  local f=$1/queue.columns w
+  [[ -r $f ]] || { printf 'live'; return 0; }
+  w=$(tr -d '[:space:]' < "$f")
+  case $w in
+    stable|live) printf '%s' "$w" ;;
+    *) die "$f: '$w' is not a queue column set - use 'stable' or 'live'" ;;
+  esac
+}
+
+state_queue_row() {   # state_queue_row <mode> <pr> <branch> <title>
+  local mode=$1 n=$2 branch=$3 title=$4 r verdict rcpt
+  # FR-007: a stable row reads only `gh pr list`'s three fields, so no
+  # review round and no one machine's $GSP_CACHE can move a committed
+  # queue. A title is written in full; a `|` inside it stays escaped.
+  if [[ $mode == stable ]]; then
+    printf '| #%s | %s | %s |\n' "$n" "${title//|/\\|}" "$branch"
+    return 0
+  fi
   r=$(rounds_done "$n" 2>/dev/null || echo '?')
   verdict=$(last_verdict "$n")
   rcpt=$(receipt_status "$n")
@@ -2378,16 +2842,20 @@ state_queue_row() {   # state_queue_row <pr> <branch> <title>
     "$n" "${title//|/\\|}" "$branch" "$r" "${verdict:-none}" "$rcpt"
 }
 
-state_queue() {   # the queue.md table, open PRs sorted by number (deterministic)
-  local list
-  list=$(gh pr list --repo "$REPO" --state open --json number,title,headRefName \
-          -q '.[] | [.number, .headRefName, .title] | @tsv') \
-    || die "cannot list open PRs for $REPO"
-  printf '| # | Title | Branch | Rounds | Last verdict | Receipt |\n|---|---|---|---|---|---|\n'
+state_queue() {   # state_queue [stable|live]  open PRs sorted by number
+  local mode=${1:-live} list
+  list=$(state_pr_list)
+  if [[ $mode == stable ]]; then
+    printf '| # | Title | Branch |\n|---|---|---|\n'
+  else
+    printf '| # | Title | Branch | Rounds | Last verdict | Receipt |\n'
+    printf '|---|---|---|---|---|---|\n'
+  fi
   [[ -z $list ]] && return 0
-  printf '%s\n' "$list" | sort -k1,1n | while IFS=$'\t' read -r n branch title; do
+  printf '%s\n' "$list" | sort -k1,1n | while IFS=$'\t' read -r n branch title
+  do
     [[ -n $n ]] || continue
-    state_queue_row "$n" "$branch" "$title"
+    state_queue_row "$mode" "$n" "$branch" "$title"
   done
 }
 
@@ -2404,20 +2872,40 @@ state_decisions() {   # decisions.md: the register, open/proposed rows first
 }
 
 state_write() {   # state_write [dir]   default $MAIN/specs/state
-  local dir=${1:-$MAIN/specs/state} sha
+  local dir=${1:-$MAIN/specs/state} sha mode
   sha=$(spec_index sha) || die "cannot read the spec index sha ($SPEC_INDEX)"
   mkdir -p "$dir"
-  { state_header "$sha"; echo; state_queue; } > "$dir/queue.md"
+  mode=$(state_columns "$dir") || exit 1
+  { state_header "$sha"; echo; state_queue "$mode"; } > "$dir/queue.md"
   { state_header "$sha"; echo; state_decisions; } > "$dir/decisions.md"
   note "wrote $dir/queue.md and $dir/decisions.md (index $sha)"
+  # FR-010: the live columns are cache, not corpus. $GSP_CACHE lies
+  # outside every checkout, so this render is uncommitted by
+  # construction and .gitignore needs no new rule.
+  mkdir -p "$CACHE/state"
+  { state_header "$sha"; echo; state_queue live; } \
+    > "$CACHE/state/queue-live.md"
+  note "wrote $CACHE/state/queue-live.md (live columns, not committed)"
+  cat "$CACHE/state/queue-live.md"
+}
+
+# FR-010: reprint the last live render from disk, with no GitHub call.
+state_live() {   # state_live
+  local f=$CACHE/state/queue-live.md
+  [[ -r $f ]] || die "no live queue at $f - run gsp state write first"
+  cat "$f"
 }
 
 state_check() {   # state_check [dir]   exit 1 on a missing header or drift
-  local dir=${1:-$MAIN/specs/state} sha tmp f h rc=0
+  local dir=${1:-$MAIN/specs/state} sha tmp f h rc=0 mode
   sha=$(spec_index sha) || die "cannot read the spec index sha ($SPEC_INDEX)"
+  # FR-007/FR-011: re-render only the committed column set, so no live
+  # value can make a committed file drift. In `stable` mode nothing below
+  # reads $GSP_CACHE and no `gh pr view` call is made.
+  mode=$(state_columns "$dir") || exit 1
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/gsp-state.XXXXXX")
   trap "command rm -rf '$tmp'" RETURN
-  { state_header "$sha"; echo; state_queue; } > "$tmp/queue.md"
+  { state_header "$sha"; echo; state_queue "$mode"; } > "$tmp/queue.md"
   { state_header "$sha"; echo; state_decisions; } > "$tmp/decisions.md"
   for f in queue.md decisions.md; do
     if [[ ! -r "$dir/$f" ]]; then note "$dir/$f: missing (not committed)"; rc=1; continue; fi
@@ -3596,6 +4084,55 @@ probe)
   rm -rf "$pd"
   ;;
 
+# What every rung has LEFT, before a lane is launched. `gsp probe` asks
+# whether a rung is answering; this asks whether it still has quota.
+# Different questions, so both commands exist (ENS-GSP-QUOTA-001 §5).
+# No model call is made and FR-017's cache is honoured, so running it
+# in a launch script costs at most one HTTP call per rung per minute.
+quota)
+  # FR-018: off is off everywhere, this arm included.
+  if ! quota_on; then
+    echo "gsp quota: GSP_QUOTA=off - pre-flight quota checking is off"
+    exit 0
+  fi
+  printf '%-16s %-24s %-8s %-30s %s\n' \
+    PROVIDER MODEL VERDICT WINDOWS RESET
+  # FR-021: the same fixed list `gsp probe` uses, in that order.
+  declare -a quota_rungs=(
+    "chatgpt_codex gpt-5.6-sol" "chatgpt_codex gpt-5.6-terra" \
+    "chatgpt_codex gpt-5.6-luna" "claude-acp claude-opus-5[1m]" \
+    "claude-acp claude-sonnet-5[1m]" "dashscope deepseek-v4-pro-0813" \
+    "dashscope deepseek-v4.1-flash" "dashscope qwen3.8-max" \
+    "ollama granite-agent")
+  q_ok=0; q_soft=0; q_hard=0; q_unknown=0
+  for qr in "${quota_rungs[@]}"; do
+    qp=${qr%% *}; qm=${qr#* }
+    qrc=0; quota_check "$qp" "$qm" || qrc=$?
+    # A rung with no adapter is a ROW, not a vote: it was never asked,
+    # so counting it would make the three codes unreachable on a ladder
+    # that holds one. Every rung that WAS asked counts, `unknown`
+    # included - a platform that could not answer is not a spent one.
+    case $qrc in
+      0) q_ok=$(( q_ok + 1 )) ;;
+      2) q_soft=$(( q_soft + 1 )) ;;
+      3) q_hard=$(( q_hard + 1 )) ;;
+      *) [[ $QUOTA_REASON == no-adapter ]] \
+           || q_unknown=$(( q_unknown + 1 )) ;;
+    esac
+    printf '%-16s %-24s %-8s %-30s %s\n' "$qp" "$qm" \
+      "$QUOTA_VERDICT" "${QUOTA_WINDOWS:-${QUOTA_REASON:--}}" \
+      "${QUOTA_RESET:--}"
+  done
+  # FR-021: the helper's own three codes, so `gsp quota || sleep` is
+  # still usable in a launch script and now tells a spent ladder from a
+  # tight one.
+  if (( q_ok > 0 || q_unknown > 0 || q_hard + q_soft == 0 )); then
+    exit 0
+  fi
+  if (( q_soft > 0 )); then exit 2; fi
+  exit 3
+  ;;
+
 # What the ladder has actually been doing. One row per model call, so a run of
 # 'quota' rows on one provider is the signal to retier rather than keep swapping.
 fallbacks)
@@ -3824,6 +4361,9 @@ review)
   # is checked exactly like one a loop drove. Nothing is cloned, installed or
   # paid for past this point once the cap is spent.
   case_round_cap "$pr" || exit 4
+  # FR-010: before any clone or worktree - a lane whose every rung
+  # is spent must not pay for setup it cannot use.
+  quota_lane_gate "${GSP_REVIEW_RECIPE:-pr-review}"
   REVIEW="$REVIEWS/review-pr$pr"
   mkdir -p "$REVIEWS"
   # One reviewer per PR at a time. Two runs sharing a checkout would yank the
@@ -4380,6 +4920,9 @@ fix)
   subcmd_help fix "${1:-}"
   need_pr "${1:-}" fix
   pr=$1
+  # FR-010: before any clone or worktree - a lane whose every rung
+  # is spent must not pay for setup it cannot use.
+  quota_lane_gate pr-fix
   if [[ -n ${2:-} ]]; then
     ff=$2
   else
@@ -4487,7 +5030,9 @@ state)
   case $sub in
     write) state_write "$@" ;;
     check) state_check "$@" ;;
-    *) die "usage: gsp state write [dir] | check [dir]   (local, free)" ;;
+    live)  state_live ;;
+    *) die "usage: gsp state write [dir] | check [dir] | live" \
+           "  (local, free)" ;;
   esac
   ;;
 
@@ -4619,6 +5164,9 @@ define)
   Then STOPS for you to merge by hand."
   problem=$(read_arg "$1"); max=${2:-3}
   [[ -n ${problem//[[:space:]]/} ]] || die "the problem statement is empty"
+  # FR-010: before any clone or worktree - a lane whose every rung
+  # is spent must not pay for setup it cannot use.
+  quota_lane_gate spec-draft
   slug=$(first_line "$problem" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' \
          | sed 's/^-*//;s/-*$//' | cut -c1-40)
   br="spec/$slug"
@@ -4775,6 +5323,9 @@ build)
   if [[ $1 == continue ]]; then mode=continue; shift; fi
   [[ $# -ge 1 ]] || die "usage: gsp build $([[ $mode == continue ]] && echo continue )<spec> [\"focus\"] [max-rounds]"
   want=$1; focus=${2:-}; max=${3:-3}; base=${GSP_SPEC_BASE:-dev}
+  # FR-010: before any clone or worktree - a lane whose every rung
+  # is spent must not pay for setup it cannot use.
+  quota_lane_gate spec-author
 
   # Resolve the specification from the fetched integration snapshot. The
   # caller's checkout and current branch are deliberately not consulted.
@@ -5222,6 +5773,9 @@ impl)
   # directly when you have already routed the unit yourself.
   [[ $# -ge 3 ]] || die "usage: gsp impl <spec-file> \"<what to build>\" <branch> [entry-point]   (cloud)"
   spec=$1; unit=$2; br=$3; entry=${4:-"step 5 (section 4.1) - asserted by the caller, not routed"}
+  # FR-010: before any clone or worktree - a lane whose every rung
+  # is spent must not pay for setup it cannot use.
+  quota_lane_gate impl
   f=$(resolve_spec "$spec"); rel=${f#"$MAIN"/}; rel=${rel#"$ORIGPWD"/}
   if wt=$(git -C "$MAIN" worktree list --porcelain \
           | awk -v want="refs/heads/$br" '/^worktree /{p=$2} /^branch /{if($2==want) print p}' | head -1) \
@@ -5269,6 +5823,9 @@ feature)
   would otherwise industrialise. GSP_FEATURE_LOCAL_ROUTE=1 to override."
   spec=$1; unit=$(read_arg "$2")
   [[ -n ${unit//[[:space:]]/} ]] || die "the unit description is empty"
+  # FR-010: before any clone or worktree - a lane whose every rung
+  # is spent must not pay for setup it cannot use.
+  quota_lane_gate spec-author
   slug=$(printf '%s' "$(first_line "$unit")" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' \
          | sed 's/^-*//;s/-*$//' | cut -c1-40)
   br=${3:-feat/$slug}; max=${4:-3}
@@ -5478,6 +6035,9 @@ specpr)
   # this session may not write implementation, here or anywhere.
   [[ $# -ge 3 ]] || die "usage: gsp specpr <spec-file> <branch> \"<the amendment required>\"   (cloud)"
   spec=$1; br=$2; change=$3
+  # FR-010: before any clone or worktree - a lane whose every rung
+  # is spent must not pay for setup it cannot use.
+  quota_lane_gate spec-author
   f=$(resolve_spec "$spec")
   # The path handed to the recipe must be repo-relative - it runs inside a tree.
   rel=${f#"$MAIN"/}; rel=${rel#"$ORIGPWD"/}
@@ -5506,6 +6066,9 @@ specreview)
   # diff. The reviewer is never the model that wrote the spec.
   subcmd_help specreview "${1:-}"
   need_pr "${1:-}" specreview
+  # FR-010: before any clone or worktree - a lane whose every rung
+  # is spent must not pay for setup it cannot use.
+  quota_lane_gate spec-review
   GSP_REVIEW_RECIPE=spec-review \
     GSP_REVIEW_PROVIDER=${GSP_SPEC_REVIEW_PROVIDER:-${GSP_REVIEW_PROVIDER:-}} \
     GSP_REVIEW_MODEL=${GSP_SPEC_REVIEW_MODEL:-${GSP_REVIEW_MODEL:-}} \
@@ -5668,7 +6231,7 @@ clean)
   # litter by a stated rule; a bare PR number keeps its old meaning (FR-014
   # extends it). The two forms never combine.
   if [[ ${1:-} == --* ]]; then
-    locks=; states=; ledgers=; gatestmp=; dry=
+    locks=; states=; ledgers=; gatestmp=; attempts=; dry=
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --locks) locks=1 ;;
@@ -5678,23 +6241,30 @@ clean)
         # process died to a SIGKILL, a power loss or a host sleep is a
         # tree-sized leak on disk, and until now nothing swept it.
         --gates-tmp) gatestmp=1 ;;
+        # ENS-GSP-LADR-001 FR-010. A fourth class beside the three
+        # above, parsed and combined exactly as they are: the capped
+        # per-attempt captures FR-009 retains are run-keyed, never
+        # PR-keyed, so nothing else was ever going to sweep them.
+        --attempts) attempts=1 ;;
         --dry-run) dry=1 ;;
         *) die "usage: gsp clean --locks|--states|--ledgers|--gates-tmp
-     [--dry-run]
+     |--attempts [--dry-run]
      (got '$1'; flags do not combine with a PR number)" ;;
       esac
       shift
     done
-    [[ -n $locks || -n $states || -n $ledgers || -n $gatestmp ]] \
+    [[ -n $locks || -n $states || -n $ledgers || -n $gatestmp \
+       || -n $attempts ]] \
       || die "usage: gsp clean --dry-run names no artifact class
-     (need --locks, --states, --ledgers or --gates-tmp)"
+     (need --locks, --states, --ledgers, --gates-tmp or --attempts)"
     [[ -n ${CLEAN_LIB:-} && -r ${CLEAN_LIB:-} ]] \
       || die "libexec/gsp-clean is missing"
     ledger_list=$(mktemp "${TMPDIR:-/tmp}/gsp-clean.XXXXXX")
     python3 "$CLEAN_LIB" --cache "$CACHE" --repo "$REPO" \
       --gates-root "$(gates_root)" sweep \
       ${locks:+--locks} ${states:+--states} ${ledgers:+--ledgers} \
-      ${gatestmp:+--gates-tmp} ${dry:+--dry-run} > "$ledger_list"
+      ${gatestmp:+--gates-tmp} ${attempts:+--attempts} \
+      ${dry:+--dry-run} > "$ledger_list"
     # FR-012: a qualifying ledger's rows are archived before the file is
     # removed, so a non-empty ledger survives even with GSP_RETRO=0. gsp-clean
     # prints each qualifying path; this branch archives, then removes - and
@@ -6148,9 +6718,12 @@ rather than fighting the shell over quotes.
   gsp changes draft <doc> [out]  split a version-history table into one change
                                 file per row under specs/changes/ (local, free)
   gsp state    write [dir]      render specs/state/{queue,decisions}.md from GitHub
-                                and the index, deterministically (local, free)
+                                and the index; <dir>/queue.columns picks the
+                                queue's columns (local, free)
   gsp state    check [dir]      exit 1 if a committed state file lost its header
                                 or differs from a fresh render (local, free)
+  gsp state    live             reprint the cached six-column queue, offline
+                                (local, free)
   gsp reading  <pr>             what a review round is handed from the index (local, free)
   gsp reading pack <ref>...     a bounded reading pack for any ids - "ENS-X-001 FR-015",
                                 ENS-X-001:§3.4, OD-…, a unique bare id, a doc id alone
@@ -6164,15 +6737,20 @@ rather than fighting the shell over quotes.
   GitHub is the review surface - findings are posted to the PR and read back:
   gsp post <pr> [file]   gsp findings <pr>   gsp checkout <pr>
   gsp clean [pr]                remove one PR's clones and cached rounds
-  gsp clean --locks|--states|--ledgers|--gates-tmp [--dry-run]
+  gsp clean --locks|--states|--ledgers|--gates-tmp|--attempts [--dry-run]
                                 sweep stale coordination files (local-ish).
                                 --gates-tmp retires gate work dirs older than
-                                GSP_CLEAN_GATES_HOURS whose .pid is dead
+                                GSP_CLEAN_GATES_HOURS whose .pid is dead.
+                                --attempts retires the retained per-attempt
+                                captures whose run pid is dead
 
   gsp probe                 which providers are answering right now, and
                             which the circuit breaker has parked
   gsp probe clear [p m|--all]
                             drop parked entries from providers.json
+  gsp quota                 what each rung has LEFT - one row per rung, from
+                            the platform's own usage endpoint
+                            (local, no model call)
   gsp retro [hours]         token-efficiency retrospective over a window.
                             The automatic per-command one is OPT-IN: set
                             GSP_RETRO=1. Summaries land in
@@ -6242,6 +6820,14 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_CLEAN_GATES_HOURS=<n>     age at which `clean --gates-tmp` retires a
                            gate work dir (default 24); one whose .pid names a
                            live process is kept at any age
+     GSP_ATTEMPT_LOG_BYTES=<n>     how much of a non-ok attempt's output is
+                           retained in $GSP_CACHE/attempt-<run>-<k>.log
+                           (default 8192, the tail, mode 600)
+     GSP_LOCAL_MAX_SECONDS=<n>     at or below this many seconds, an attempt
+                           that never printed `goose is ready` and matched no
+                           provider phrase is classified `local` - gsp's own
+                           failure, so the ladder stops instead of charging
+                           every rung for it (default 5)
      GSP_WAIT_MAX=<secs>   how long a park may last. 0 = never wait (default
                            for one-shot commands); define/build/build-pr/loop/
                            specloop/feature default to 1800 (30m). It was 4h,
@@ -6257,6 +6843,45 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_NO_FALLBACK=1     one rung only - the recipe's own model. Use when you
                            are measuring a specific model, not shipping.
      GSP_PROBE_TIMEOUT=<s> per-probe timeout (default 120)
+
+     --- pre-flight quota (ENS-GSP-QUOTA-001) ---
+     Before every rung and before every lane builds setup, gsp asks the
+     platform whether that rung still has quota - which both subscription
+     platforms answer for free and in advance. A `hard` answer takes the
+     path a refusal already takes, without spending the call; a `soft`
+     one moves the rung behind the rungs that still have quota and runs
+     it anyway once none of them does; `unknown` changes nothing.
+     GSP_QUOTA=on|off      on by default, including when the variable is
+                           unset or empty. 'off' disables the feature
+                           outright: no check, no file read, no cache
+                           entry, no lock, no note. Any OTHER value reads
+                           as 'on' and warns once, so a typo cannot
+                           quietly disable it
+     GSP_QUOTA_MAX_PCT=<n> the SOFT cap, in percent (default 95). A rung
+                           at or above it is tried after the rungs that
+                           still have quota, and runs anyway when none of
+                           them does. Only a hard limit the platform
+                           states stops a start
+     GSP_QUOTA_TTL=<secs>  how long one rung's verdict is reused from
+                           $GSP_CACHE/quota/ (default 60), so a ladder
+                           walked twice inside the window costs one call
+     GSP_QUOTA_TIMEOUT=<s> wall clock on one HTTP call (default 10). It
+                           also bounds the single-flight lock wait, at
+                           +2s, so the worst case one rung check can add
+                           is 2 x GSP_QUOTA_TIMEOUT + 2 seconds
+     GSP_QUOTA_BASE_CLAUDE / GSP_QUOTA_BASE_CODEX
+                           TEST SEAM, not an operator knob: a per-adapter
+                           base-URL override, honoured only when its host
+                           is 127.0.0.1, [::1] or localhost. Any other
+                           host is refused and the real endpoint is used
+     GSP_QUOTA_CRED_CLAUDE / GSP_QUOTA_CRED_CODEX
+                           TEST SEAM, not an operator knob: where an
+                           adapter reads its credential WHILE a loopback
+                           base override is in force. The real credential
+                           file is then never opened
+     Quota history is readable with `gsp quota`; the ladder log's
+     `skip-quota` and `defer-quota` rows are what a pre-flight answer
+     did, and are never counted as a refusal the platform made.
      GSP_FAVORABLE_CLOUD=alibaba|off
                            Bias the fallback ladder toward DashScope (Alibaba
                            Cloud) rungs. 'alibaba' promotes every existing

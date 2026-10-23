@@ -13,6 +13,12 @@ set -euo pipefail
 # the same commit passed or failed depending on who ran it. Every case
 # sets the GSP_* it needs explicitly.
 while read -r v; do unset "$v"; done < <(compgen -e | grep '^GSP_' || true)
+# ENS-GSP-QUOTA-001 FR-018: the pre-flight quota check is ON by default,
+# so every suite that drives goose_run or a lane gate would reach a
+# platform's usage endpoint from the gate. Off for all of them, after
+# the unset loop above so an inherited value cannot survive it;
+# tests/quota sets its own loopback seam explicitly (FR-008).
+export GSP_QUOTA=off
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); repo=$(dirname "$here")
 IX="$repo/libexec/gsp-spec-index"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/gsp-index-test.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
@@ -52,6 +58,14 @@ source "$here/review-lock"
 # manifest, the provenance stamp, --check's second drift surface, or the
 # command-start banner.
 source "$here/install"
+
+# ENS-GSP-SKILL-001 operator-skill cases, sourced immediately after the
+# install suite: this unit extends the same manifest and INSTALL.md
+# surfaces that suite gates, and FR-017's case drives tests/install's
+# install_md_check() over a fixture pair, which that file defines and
+# this one unsets. Ahead of the corpus cases for the same reason as the
+# suites above: a red case there must not hide the drift guard.
+source "$here/skill"
 
 # ENS-GSP-LADR-001 ladder correctness cases, same placement and the same
 # reason: classify_out's tail-phrase check, the post-condition registry
@@ -95,6 +109,13 @@ source "$here/prguard"
 # extract/render/mismatch helpers and the JSON-first call sites are
 # never hidden behind an unrelated failure.
 source "$here/verdicts"
+
+# ENS-GSP-QUOTA-001 pre-flight quota cases, same placement and the same
+# reason: ahead of the corpus cases, so the four verdicts, the two
+# adapters, the lane gate, the park and the cache are never hidden
+# behind an unrelated failure. Every case is offline - every HTTP call
+# goes to a loopback stub this suite starts, and `goose` is a shim.
+source "$here/quota"
 
 # ENS-GSP-CORPUS-001 corpus-layout cases. Unlike the suites above they
 # read the repository's own specs/, the layout being what they test.

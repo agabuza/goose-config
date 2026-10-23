@@ -34,6 +34,7 @@ install -Dm755 libexec/gsp-clean ~/.local/libexec/gsp-clean
 install -Dm755 libexec/gsp-decide ~/.local/libexec/gsp-decide
 install -Dm755 libexec/gsp-drift ~/.local/libexec/gsp-drift
 install -Dm755 libexec/gsp-models ~/.local/libexec/gsp-models
+install -Dm755 libexec/gsp-quota ~/.local/libexec/gsp-quota
 install -Dm755 libexec/gsp-receipts ~/.local/libexec/gsp-receipts
 install -Dm755 libexec/gsp-recipe-lint ~/.local/libexec/gsp-recipe-lint
 install -Dm755 libexec/gsp-recipe-sync ~/.local/libexec/gsp-recipe-sync
@@ -43,7 +44,37 @@ install -Dm755 libexec/gsp-spec-index ~/.local/libexec/gsp-spec-index  # py3.9+
 install -Dm755 libexec/gsp-usage ~/.local/libexec/gsp-usage
 install -Dm755 libexec/gsp-verdict ~/.local/libexec/gsp-verdict
 install -Dm644 libexec/models.json ~/.local/libexec/models.json
+install -Dm644 skills/gsp-operator/SKILL.md \
+  ~/.claude/skills/gsp-operator/SKILL.md
+install -Dm644 skills/gsp-operator/references/env-goose-config.md \
+  ~/.claude/skills/gsp-operator/references/env-goose-config.md
+install -Dm644 skills/gsp-operator/references/env-storefront.md \
+  ~/.claude/skills/gsp-operator/references/env-storefront.md
+install -Dm644 skills/gsp-operator/references/gotchas.md \
+  ~/.claude/skills/gsp-operator/references/gotchas.md
+install -Dm644 skills/gsp-operator/references/launch-and-wait.md \
+  ~/.claude/skills/gsp-operator/references/launch-and-wait.md
+install -Dm644 skills/gsp-operator/references/pointers.md \
+  ~/.claude/skills/gsp-operator/references/pointers.md
+install -Dm644 skills/gsp-operator/references/quota.md \
+  ~/.claude/skills/gsp-operator/references/quota.md
+install -Dm755 skills/gsp-operator/scripts/launch \
+  ~/.claude/skills/gsp-operator/scripts/launch
+install -Dm755 skills/gsp-operator/scripts/merge-gate \
+  ~/.claude/skills/gsp-operator/scripts/merge-gate
+install -Dm755 skills/gsp-operator/scripts/state-regen \
+  ~/.claude/skills/gsp-operator/scripts/state-regen
 ```
+
+The `skills/gsp-operator/*` lines install the Claude Code operator
+skill (ENS-GSP-SKILL-001 FR-016). It is user-level, so it is directory
+independent: one copy under `~/.claude/skills/gsp-operator/` serves a
+session started in any checkout. `sync-goose-config --check` reports a
+hand-edited or absent installed skill file as a drift row like any
+other manifest path (FR-018), and `--install` is the only thing that
+writes there. A destination too long for 80 columns is written as a
+shell continuation; the generated block and the manifest still have to
+agree line for line.
 
 `gsp-spec-index` is the deterministic spec index (2026-09-23): `gsp index`,
 `gsp spec get`, `gsp decision status` and the resolved `reading` a review round

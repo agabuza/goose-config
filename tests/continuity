@@ -103,10 +103,12 @@ fi
 # markdown GOOSE_SAY already names, or every amendment-round case here
 # dies on FR-011's "no valid verdict JSON" the amendment path never
 # produces.
+# §4.3 (2026-10-19): the recipe arrives as "$RECIPES/<name>.yaml", so
+# match the file this shim was handed rather than a bare name.
 say=$GOOSE_SAY
 for a in "$@"; do
   case $a in
-    pr-review|spec-review|spec-verify|ready)
+    */pr-review.yaml|*/spec-review.yaml|*/spec-verify.yaml|*/ready.yaml)
       say=${GOOSE_SAY_JSON:-$GOOSE_SAY} ;;
   esac
 done
@@ -118,7 +120,7 @@ done
 # cheap and leaves the push post-condition exactly as satisfied as a
 # real fixer would.
 for a in "$@"; do
-  if [[ $a == pr-fix ]]; then
+  if [[ $a == */pr-fix.yaml ]]; then
     git commit --allow-empty -qm "fixture fix" >/dev/null 2>&1
     git push -q origin "HEAD:$(git symbolic-ref --short HEAD)" \
       >/dev/null 2>&1

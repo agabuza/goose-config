@@ -5,8 +5,8 @@
 `decisions/`, so implementation may begin once this specification
 merges. OD-GSP-GATES-001-001 to -004 are `accepted`, each at the
 interim default §0.4 records; no default changed.
-**Version:** 1.0.2
-**Date:** 2026-10-19
+**Version:** 1.0.3
+**Date:** 2026-10-20
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
 approver.
@@ -105,9 +105,10 @@ and the one-line background for it. What was accepted:
 **What only the owner can supply:** nothing this unit needs. The 900 s
 per-gate budget, the `;` separator, the one-day prune and the
 `bash tests/run` default are the problem statement's own numbers and are
-treated as settled, not open. OD-GSP-HARD-001-001 is still open on
-`goose_run`'s per-role timeouts; it does not govern `GSP_GATE_TIMEOUT`,
-which is a new budget over a gate process, not over a model call.
+treated as settled, not open. OD-GSP-HARD-001-001 is `accepted` (owner,
+2026-10-20) on `goose_run`'s per-role timeouts; it does not govern
+`GSP_GATE_TIMEOUT`, which is a new budget over a gate process, not over
+a model call.
 
 ### 0.5 Three corrections to the problem statement
 
@@ -648,4 +649,4 @@ This specification is satisfied when:
    only extended (H-04).
 9. Neither this PR nor the implementing PR is self-merged (H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.2
+**History:** see specs/changes/, newest v1.0.3
