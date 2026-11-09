@@ -14,7 +14,7 @@ Entries are keyed `"<provider>/<model>"`, the same convention
 and this host's own ledger holds one model name served by two different
 providers at two different tiers, so `model` alone cannot be the key.
 
-Each entry carries exactly seven fields:
+Each entry carries exactly eight fields:
 
     tier                    one of FRONTIER HEAVY STANDARD ECONOMY LOCAL
     rate_known              bool
@@ -26,6 +26,16 @@ Each entry carries exactly seven fields:
                             rate_known is false. The fixed string
                             "subscription" marks a flat-rate plan model,
                             whose MARGINAL cost per 1M tokens is 0.
+    family                  non-empty string naming the WEIGHT VENDOR -
+                            who trained the weights, never who serves
+                            them (ENS-GSP-INDEP-001 FR-001). Explicit
+                            per entry, never a glob: a name no vendor
+                            rule reaches fails closed to its own
+                            "<provider>/<model>" string, so a model is
+                            never silently grouped with weights it does
+                            not share. Read by the reviewer-
+                            independence guard and by nothing in the
+                            cost or tier arithmetic.
 
 `rate_known: false` with null costs is the honest entry for a
 pay-per-token model nobody has cited a dated price for yet; FR-014 keeps
@@ -40,6 +50,13 @@ when `usage_ledger.cost` is non-NULL, never by consulting this field.
 Two commands:
 
     lint                    validate a registry file against the above
+    families                read "<provider>/<model>" lines on stdin and
+                            print "<provider>/<model>\t<family>" per
+                            line, resolving an UNREGISTERED key to
+                            itself (ENS-GSP-INDEP-001 FR-002). This is
+                            the one family reader bin/gsp and
+                            libexec/gsp-authors use; there is no second
+                            family table anywhere.
     ladder-lint             read "<provider> <model>" rungs on stdin and
                             fail, naming each one, if any is unregistered
                             (FR-003) or has served_on_plan: false
@@ -54,7 +71,8 @@ TIERS = ("FRONTIER", "HEAVY", "STANDARD", "ECONOMY", "LOCAL")
 COST_FIELDS = ("cost_per_1m_input", "cost_per_1m_output",
                "cost_per_1m_cache_read")
 FIELDS = ("tier", "rate_known") + COST_FIELDS + ("served_on_plan",
-                                                 "cost_source")
+                                                 "cost_source",
+                                                 "family")
 
 # tier labels for a ledger row the registry cannot classify (FR-005).
 # Never "?": a reader has to be able to tell "the registry has a gap"
@@ -128,6 +146,17 @@ def validate(data: object) -> dict:
         elif known is False and src is not None:
             problems.append("%s rate_known is false but cost_source is %r"
                             % (where, src))
+        # ENS-GSP-INDEP-001 FR-002: absent is already caught by the
+        # `missing` check above; this is the type and the emptiness,
+        # reported in the same list and the same format as every other
+        # field error. A blank family would group every blank-family
+        # entry together, which is the one failure this field exists
+        # to prevent.
+        fam = entry["family"]
+        if not isinstance(fam, str):
+            problems.append("%s family is not a string" % where)
+        elif not fam.strip():
+            problems.append("%s family is empty" % where)
     if problems:
         raise RegistryError("\n".join(problems))
     return data
@@ -165,13 +194,28 @@ def classify(registry: dict, provider: str, model: str) -> dict:
     return {"status": "registered", "tier": entry["tier"], "entry": entry}
 
 
+def family_of(registry: dict, key: str) -> str:
+    """The weight vendor for `key` (ENS-GSP-INDEP-001 FR-001).
+
+    An UNREGISTERED key resolves to itself, which is what makes the
+    guard fail closed in both directions: the key matches no registered
+    family, so it is never dropped as an author family it has no part
+    in, and it matches exactly itself, so it is still refused as its
+    own reviewer.
+    """
+    entry = registry.get(key)
+    if entry is None:
+        return key
+    return entry["family"]
+
+
 def cmd_lint(args: argparse.Namespace) -> int:
     try:
         registry = load(args.registry)
     except RegistryError as exc:
         print("model registry invalid:\n%s" % exc, file=sys.stderr)
         return 1
-    print("%s: %d entries, all seven fields present and consistent"
+    print("%s: %d entries, all eight fields present and consistent"
           % (args.registry, len(registry)))
     return 0
 
@@ -220,6 +264,29 @@ def cmd_ladder_lint(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_families(args: argparse.Namespace) -> int:
+    """ENS-GSP-INDEP-001 FR-002: the one family reader.
+
+    Reads "<provider>/<model>" keys on stdin, one per line, and prints
+    "<key>\t<family>". Blank lines and #-comments are skipped so a
+    caller may pipe a commented rung list straight in. Unregistered
+    keys resolve to themselves (FR-001), so this never fails on a key
+    the registry has not heard of - which is the point: an unknown
+    model must still be refused as its own reviewer.
+    """
+    try:
+        registry = load(args.registry)
+    except RegistryError as exc:
+        print("model registry invalid:\n%s" % exc, file=sys.stderr)
+        return 1
+    for raw in sys.stdin:
+        key = raw.strip()
+        if not key or key.startswith("#"):
+            continue
+        print("%s\t%s" % (key, family_of(registry, key)))
+    return 0
+
+
 def main(argv: list) -> int:
     p = argparse.ArgumentParser(prog="gsp-models",
                                 description=__doc__.splitlines()[0])
@@ -229,8 +296,12 @@ def main(argv: list) -> int:
     sub.add_parser("lint", help="validate the registry file")
     sub.add_parser("ladder-lint",
                    help="check \"<provider> <model>\" rungs on stdin")
+    sub.add_parser("families",
+                   help="map \"<provider>/<model>\" keys on stdin to"
+                        " their weight vendor")
     args = p.parse_args(argv)
-    return {"lint": cmd_lint, "ladder-lint": cmd_ladder_lint}[args.cmd](args)
+    return {"lint": cmd_lint, "ladder-lint": cmd_ladder_lint,
+            "families": cmd_families}[args.cmd](args)
 
 
 if __name__ == "__main__":
