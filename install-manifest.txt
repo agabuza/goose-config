@@ -8,6 +8,7 @@
 # for *.md and *.json, 755 for every other listed path.
 bin/gsp
 libexec/gsp-amendment
+libexec/gsp-authors
 libexec/gsp-calibration
 libexec/gsp-case
 libexec/gsp-circuit

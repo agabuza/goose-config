@@ -6,7 +6,8 @@
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
-    "cost_source": "subscription"
+    "cost_source": "subscription",
+    "family": "openai"
   },
   "chatgpt_codex/gpt-5.6-terra": {
     "tier": "STANDARD",
@@ -15,7 +16,8 @@
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
-    "cost_source": "subscription"
+    "cost_source": "subscription",
+    "family": "openai"
   },
   "chatgpt_codex/gpt-5.6-luna": {
     "tier": "ECONOMY",
@@ -24,7 +26,8 @@
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
-    "cost_source": "subscription"
+    "cost_source": "subscription",
+    "family": "openai"
   },
   "claude-acp/claude-opus-5[1m]": {
     "tier": "FRONTIER",
@@ -33,7 +36,8 @@
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
-    "cost_source": "subscription"
+    "cost_source": "subscription",
+    "family": "anthropic"
   },
   "claude-acp/claude-sonnet-5[1m]": {
     "tier": "STANDARD",
@@ -42,7 +46,8 @@
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
-    "cost_source": "subscription"
+    "cost_source": "subscription",
+    "family": "anthropic"
   },
   "claude-acp/claude-sonnet-5": {
     "tier": "STANDARD",
@@ -51,7 +56,8 @@
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
-    "cost_source": "subscription"
+    "cost_source": "subscription",
+    "family": "anthropic"
   },
   "dashscope/qwen3.8-max": {
     "tier": "FRONTIER",
@@ -60,7 +66,8 @@
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
-    "cost_source": null
+    "cost_source": null,
+    "family": "alibaba"
   },
   "dashscope/qwen3.8-flash": {
     "tier": "STANDARD",
@@ -69,7 +76,8 @@
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
-    "cost_source": null
+    "cost_source": null,
+    "family": "alibaba"
   },
   "dashscope/qwen3.7-max": {
     "tier": "FRONTIER",
@@ -78,7 +86,8 @@
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
-    "cost_source": null
+    "cost_source": null,
+    "family": "alibaba"
   },
   "dashscope/qwen3.7-plus": {
     "tier": "ECONOMY",
@@ -87,7 +96,8 @@
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
-    "cost_source": null
+    "cost_source": null,
+    "family": "alibaba"
   },
   "dashscope/qwen3.6-flash": {
     "tier": "ECONOMY",
@@ -96,7 +106,8 @@
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
-    "cost_source": null
+    "cost_source": null,
+    "family": "alibaba"
   },
   "dashscope/glm-5.2": {
     "tier": "STANDARD",
@@ -105,7 +116,8 @@
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
-    "cost_source": null
+    "cost_source": null,
+    "family": "zhipu"
   },
   "dashscope/deepseek-v4-pro": {
     "tier": "HEAVY",
@@ -114,7 +126,8 @@
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
-    "cost_source": null
+    "cost_source": null,
+    "family": "deepseek"
   },
   "dashscope/deepseek-v4-pro-0813": {
     "tier": "HEAVY",
@@ -123,7 +136,8 @@
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
-    "cost_source": null
+    "cost_source": null,
+    "family": "deepseek"
   },
   "dashscope/deepseek-v4.1-flash": {
     "tier": "ECONOMY",
@@ -132,7 +146,8 @@
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
-    "cost_source": null
+    "cost_source": null,
+    "family": "deepseek"
   },
   "dashscope/deepseek-v4-flash-0731": {
     "tier": "ECONOMY",
@@ -141,7 +156,8 @@
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
-    "cost_source": null
+    "cost_source": null,
+    "family": "deepseek"
   },
   "dashscope/deepseek-v4-flash": {
     "tier": "ECONOMY",
@@ -150,7 +166,8 @@
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
     "served_on_plan": false,
-    "cost_source": null
+    "cost_source": null,
+    "family": "deepseek"
   },
   "dashscope/qwen3-coder-plus": {
     "tier": "STANDARD",
@@ -159,7 +176,8 @@
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
     "served_on_plan": false,
-    "cost_source": null
+    "cost_source": null,
+    "family": "alibaba"
   },
   "dashscope/qwen3-coder-flash": {
     "tier": "ECONOMY",
@@ -168,7 +186,8 @@
     "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null,
     "served_on_plan": false,
-    "cost_source": null
+    "cost_source": null,
+    "family": "alibaba"
   },
   "ollama/granite-agent": {
     "tier": "LOCAL",
@@ -177,7 +196,8 @@
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
-    "cost_source": "local ollama, no vendor billing (2026-10-01)"
+    "cost_source": "local ollama, no vendor billing (2026-10-01)",
+    "family": "ibm"
   },
   "ollama/granite-agent:latest": {
     "tier": "LOCAL",
@@ -186,7 +206,8 @@
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
-    "cost_source": "local ollama, no vendor billing (2026-10-01)"
+    "cost_source": "local ollama, no vendor billing (2026-10-01)",
+    "family": "ibm"
   },
   "ollama/granite4.1:8b": {
     "tier": "LOCAL",
@@ -195,7 +216,8 @@
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
-    "cost_source": "local ollama, no vendor billing (2026-10-01)"
+    "cost_source": "local ollama, no vendor billing (2026-10-01)",
+    "family": "ibm"
   },
   "ollama/qwen2.5-coder:14b": {
     "tier": "LOCAL",
@@ -204,7 +226,8 @@
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
-    "cost_source": "local ollama, no vendor billing (2026-10-01)"
+    "cost_source": "local ollama, no vendor billing (2026-10-01)",
+    "family": "alibaba"
   },
   "ollama/qwen3.5:9b": {
     "tier": "LOCAL",
@@ -213,7 +236,8 @@
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
-    "cost_source": "local ollama, no vendor billing (2026-10-01)"
+    "cost_source": "local ollama, no vendor billing (2026-10-01)",
+    "family": "alibaba"
   },
   "ollama/ornith:9b": {
     "tier": "LOCAL",
@@ -222,6 +246,7 @@
     "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
-    "cost_source": "local ollama, no vendor billing (2026-10-01)"
+    "cost_source": "local ollama, no vendor billing (2026-10-01)",
+    "family": "ollama/ornith:9b"
   }
 }

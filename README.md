@@ -414,25 +414,63 @@ What is NOT a preference: **the reviewer must never be the model that wrote the
 code in that PR.** Direction is taste; sameness is the defect. If one tier is
 unavailable, skip the round rather than let one model review its own branch.
 
-> **Open gap, found 2026-09-15: nothing enforces that rule at runtime.**
-> Independence is a *configuration* convention — different default providers per
-> role — not an invariant `gsp` checks. The fallback ladder can therefore
-> collapse it silently, and did: authoring PR #98, `spec-author` hit three
-> transient errors on `chatgpt_codex/gpt-5.6-luna` and fell to
-> `claude-acp/claude-sonnet-5[1m]`. Had the reviewer's ladder fallen the same
-> way, Sonnet would have reviewed its own text and the round would have been
-> posted as independent. Nothing in the log or the PR would have said so.
+> **The guard, ENS-GSP-INDEP-001: this is enforced at rung selection, by
+> model family.** Until 2026-11 it was a *configuration* convention —
+> different default providers per role — and the fallback ladder could
+> collapse it silently. It did come close: authoring PR #98, `spec-author`
+> hit three transient errors on `chatgpt_codex/gpt-5.6-luna` and fell to
+> `claude-acp/claude-sonnet-5[1m]`. Had the reviewer's ladder fallen the
+> same way, Sonnet would have reviewed its own text and the round would
+> have been posted as independent, with nothing in the log or the PR
+> saying so.
 >
-> Until a guard exists, pin the reviewer away from whatever actually served the
-> author — read the rung from `$GSP_CACHE/fallback.log`, then:
+> Now `gsp` checks it. Every successful author round (`impl`, `pr-fix`,
+> `spec-draft`, `spec-write`, `spec-author`, `docs`) records the rung that
+> actually served against its branch in `$GSP_CACHE/authors/<branch>.tsv`;
+> `Co-Authored-By:` trailers are a second, partial source for the PRs a
+> human authored by hand. When a **checking role** (`spec-review`,
+> `spec-verify`, `pr-review` and the two `-amendment` recipes) picks its
+> rungs, each candidate's **weight vendor** — `libexec/models.json`'s
+> `family` field, who trained the weights rather than who serves them — is
+> compared against that branch's author families:
 >
->     GSP_SPEC_REVIEW_PROVIDER=chatgpt_codex GSP_SPEC_REVIEW_MODEL=gpt-5.6-terra \
->     GSP_NO_FALLBACK=1 gsp specreview <pr>
+> - rungs outside the author families go first, in ladder order;
+> - rungs of an author family but a *different* model follow as a
+>   last-resort tail, reached only once every independent rung was
+>   cooling, out of quota or failed;
+> - the **identical** model is dropped outright, and one
+>   `skip-independence` row per dropped rung lands in
+>   `$GSP_CACHE/fallback.log`. Dropping a rung never writes the circuit —
+>   an independence drop is not a provider failure.
 >
-> `GSP_NO_FALLBACK=1` is the load-bearing half: without it a spent Terra window
-> re-opens the same hole the pin was closing. Failing the round loudly is the
-> behaviour this section already asks for — "skip the round" — so one rung is
-> correct here rather than merely cautious.
+> **A caller pin is filtered too.** An explicit `--provider/--model`,
+> `GSP_REVIEW_PROVIDER`/`_MODEL`, `GSP_SPEC_REVIEW_PROVIDER`/`_MODEL` and
+> the pin `gsp` synthesises for an amendment round are all rung 0 and all
+> partitioned by the same rule. `GSP_NO_FALLBACK=1` and `GSP_FORCE=1` are
+> not escape hatches either. There is no variable that permits a model to
+> review its own work; the reversal is an edit to the specification.
+>
+> **A round with nothing independent left refuses** rather than running:
+> non-zero exit, zero model calls, one `independence` incident, no
+> findings file, nothing posted, and the loop halts exactly as it halts on
+> a reviewer failure. That is this section's own "skip the round" rule,
+> now in code.
+>
+> **A round with no known author runs, and says so.** A human-authored PR
+> has no ledger row and may have no recognised trailer; refusing it would
+> refuse the normal case. Every findings file and every posted review body
+> therefore carries one provenance line:
+>
+>     Reviewer: <provider/model> (<family>) · author families: <set> ·
+>     independence: verified|same-vendor fallback|unverified
+>
+> — one line, wrapped here only to fit this page.
+>
+> The status word is `verified`, `same-vendor fallback` or `unverified`, so
+> independence is a readable fact about a round rather than an assumption
+> about a configuration — `grep -c 'independence: '` over the posted
+> bodies, and `grep -c skip-independence $GSP_CACHE/fallback.log` over the
+> ladder.
 
 Separation is not decoration. The reviewer runs in a **different clone**, on a
 **detached HEAD**, with `remote.origin.pushurl` set to `DISABLED-BY-GSP`, so it

@@ -48,3 +48,12 @@ row here and a change file, not a new reference file.
    Evidence: every lane calls `worktree add` against `GSP_MAIN`, and
    every lock the orchestrator takes is per-PR, never per `GSP_MAIN`
    (§2).
+
+8. **A round that refuses with an independence incident is read as a
+   broken reviewer.** Fix: give the ladder a rung outside the author's
+   family (or get the owner's call on a third vendor) — never re-run
+   with a pin, which is filtered exactly like every other rung.
+   Evidence: `gsp` enforces reviewer independence at rung selection by
+   model family, so an identical-model rung is dropped and an
+   identical-only ladder refuses before any model call
+   (ENS-GSP-INDEP-001 §2, `README.md:417-425`).
