@@ -7,8 +7,8 @@ it. Five delegated calls — OD-GSP-INDEP-001-001 to -005 — are `proposed`
 at the defaults §4 already makes binding; drafting did not wait on them
 and building need not either. Two questions are open and owner-only,
 OD-GSP-INDEP-001-006 and -007 (§0.4); neither gates anything in §4.
-**Version:** 1.0.0
-**Date:** 2026-11-09
+**Version:** 1.0.1
+**Date:** 2026-11-10
 **Owners:** the repository owner (adoption, OD-E00-1, and the two open
 calls); no other approver.
 **Related specifications:** ENS-GSP-TELE-001 (FR-001 the model registry
@@ -22,9 +22,11 @@ ENS-GSP-AMEND-001 (FR-004–FR-007, the amendment recipes and the
 synthesised reviewer pin §4.4 must be able to drop), ENS-GSP-VERD-001
 (FR-010/FR-011 the rendered findings file §4.6 adds a line to),
 ENS-GSP-PROV-001 (`gsp clean`, which does not sweep this unit's ledger
-— OD-GSP-INDEP-001-006), ENS-GSP-SKILL-001 (§4.8's gotcha row), and the
+— OD-GSP-INDEP-001-006), ENS-GSP-SKILL-001 (§4.8's gotcha row),
+ENS-GSP-CORPUS-001 (FR-004/FR-006 for registration, and FR-007 with its
+§7 item 4 for the generated `specs/state/` files), and the
 constitution's H-01, H-02, H-05 and H-06.
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.0.1
 
 ## 0. Scope notes and open questions
 
@@ -58,9 +60,11 @@ describes or motivates and binds nothing on its own.
 This document owns one new file, `libexec/gsp-authors`, one new suite,
 `tests/independence`, and in `bin/gsp` exactly: the rung-selection loop
 at `bin/gsp:1543-1552`, the `ok` arm of the attempt dispatch at
-`bin/gsp:1939-1941`, the `GSP_REVIEW_BRANCH` export in the `review`,
-`specreview`, `specloop`, `loop` and `verify` arms, the provenance line
-written beside `bin/gsp:4729`, and the `gsp --help` env block. It owns
+`bin/gsp:1939-1941`, the `GSP_REVIEW_BRANCH` setting at every
+`goose_run` of a checking or author role — FR-013's two tables: the
+`review`, `specreview`, `specloop`, `loop`, `verify`, `specnew`, `fix`,
+`define`, `build`, `impl`, `feature` and `specpr` arms — the provenance
+line written beside `bin/gsp:4729`, and the `gsp --help` env block. It owns
 the `family` field it adds to `libexec/models.json` and the two
 validators that would otherwise reject it (§4.1).
 
@@ -396,11 +400,12 @@ new suite, `tests/independence`, sourced by `tests/run`. In
 lint's summary line, and one new `families` subcommand. In
 `tests/telemetry`, the two seven-name assertions. In `bin/gsp`: the
 rung-selection loop at `1543-1552`, the `ok` arm at `1939-1941`, the
-`GSP_REVIEW_BRANCH` export in the `review`, `specreview`, `specloop`,
-`loop` and `verify` arms, the provenance insertion beside `4729`, and
-the `Env:` block at `6775`. In `README.md`, the "Open gap" block quote
-at `417-434`. In `skills/gsp-operator/references/gotchas.md`, one new
-numbered row.
+`GSP_REVIEW_BRANCH` setting in the twelve arms of FR-013's two tables
+(`review`, `specreview`, `specloop`, `loop`, `verify`, `specnew`,
+`fix`, `define`, `build`, `impl`, `feature`, `specpr`), the provenance
+insertion beside `4729`, and the `Env:` block at `6775`. In
+`README.md`, the "Open gap" block quote at `417-434`. In
+`skills/gsp-operator/references/gotchas.md`, one new numbered row.
 
 **Out of scope.** `ladder_for` and `reviewer_pair`'s contents.
 `classify_out`. `libexec/gsp-circuit` and every circuit record.
@@ -427,7 +432,7 @@ posting mechanics. `gsp clean` and the ledger's retention
 | **FR-010** | Same-vendor rungs follow as a marked tail. |
 | **FR-011** | Only-identical refuses: non-zero, zero goose calls. |
 | **FR-012** | One `skip-independence` row; never a circuit write. |
-| **FR-013** | `GSP_REVIEW_BRANCH` names the reviewed branch. |
+| **FR-013** | `GSP_REVIEW_BRANCH` names the branch under work. |
 | **FR-014** | Findings files and review bodies carry a provenance line. |
 | **FR-015** | `unverified` runs the round and says so. |
 | **FR-016** | No environment variable permits identical self-review. |
@@ -640,6 +645,23 @@ roles read (FR-013). It is one variable and not two because every arm
 that runs an author role is already working on exactly one branch, and
 a second name would be a second thing to forget to set.
 
+FR-013's **author-role table** is what supplies it, and is where this
+requirement would otherwise be unsatisfiable: in v1.0.0 that
+requirement named only the checking-role arms, so no author-role call
+site carried the variable and this clause recorded nothing. The table
+names every arm that runs one of the six roles above and the branch
+each already holds. `docs` is the one role with no row, because
+`bin/gsp` has no call site for it at all — `ladder_for`'s
+`spec-author|docs` case (`bin/gsp:622`) and `recipes/docs.yaml` are its
+only mentions — and an arm that ever invokes it falls under FR-013's
+rule by construction.
+
+An author role run outside those arms — a bare `goose run`, or a new
+arm that omits the setting — records nothing, and the branch later
+reads `unverified` (FR-015) rather than a false `verified`. That is the
+honest degradation and not a licence: FR-013 is a MUST on every arm the
+table names.
+
 *Acceptance:* with a `goose` shim that succeeds, driving `goose_run
 impl` with `GSP_REVIEW_BRANCH=b` leaves one ledger row naming the shim's
 served rung and `--recipe impl`; driving `goose_run pr-review` the same
@@ -743,11 +765,26 @@ word with no change: it tallies column 4 generically.
 *Acceptance (FR-008–FR-012):* see §7's test list, which names one case
 per clause.
 
-### 4.5 Naming the reviewed branch
+### 4.5 Naming the branch under work
 
-**FR-013.** `GSP_REVIEW_BRANCH` MUST be exported, before the round's
-`goose_run`, by the `review`, `specreview`, `specloop`, `loop` and
-`verify` arms:
+**FR-013.** `GSP_REVIEW_BRANCH` MUST be in the environment of every
+`goose_run` that runs a checking role (FR-008) **or an author role**
+(FR-007), naming the branch that invocation reviews or authors. One
+variable serves both kinds, for the reason §4.3 gives: a second name
+would be a second thing to forget to set.
+
+It MUST be set **per invocation** — an environment prefix on the
+`goose_run` call, or an assignment inside the `( cd "$wt" && … )`
+subshell that already wraps every author call — and MUST NOT be one
+`export` at arm scope. `feature` is why: it runs `spec-author` against
+`spec/$slug` and `impl` against `$br` in the same arm, so one arm-wide
+value would name the wrong branch for one of the two, and a wrong
+branch reads another branch's ledger — which can *admit* a rung FR-009
+should have dropped, not merely drop one it need not have.
+
+Both tables below abbreviate a `bin/gsp` line number to `:nnnn`.
+
+The checking-role arms:
 
 | Arm | Value | Source |
 |---|---|---|
@@ -756,21 +793,56 @@ per clause.
 | `specloop` | its own `$br` | `bin/gsp:6409` |
 | `loop` | its own `$lp_br` | `bin/gsp:6591` |
 | `verify` | the current branch of `$root` | `rev-parse` in `$root` |
+| `specnew` | its own `$br` `:5639` | its own `spec-verify` `:5716` |
+
+`specnew`'s row is added in v1.0.1: it runs `spec-verify` itself
+(`bin/gsp:5716`) rather than through `"$0" verify`, so the arm that
+drafts a specification is also an arm that runs a checking role on it.
+
+The author-role arms. Each already holds the branch it is authoring and
+already passes it to the recipe as `--params branch` or `--post-ref`,
+so no arm computes a new value:
+
+| Arm | Author role(s) | Value |
+|---|---|---|
+| `fix` | `pr-fix` `:4956` | `pr_branch "$pr"` `:4957` |
+| `define` | `spec-write` `:5192`, `spec-author` `:5226` | `$br` `:5172` |
+| `build` | `impl` `:5453` | `$br` `:5348` |
+| `impl` | `impl` `:5795` | `$br`, argument 3 `:5775` |
+| `specnew` | `spec-draft` `:5702`, `spec-author` `:5762` | `$br` `:5639` |
+| `feature` | `spec-author` `:5898` | `spec/$slug` `:5900` |
+| `feature` | `impl` `:5943` | `$br` `:5831` |
+| `specpr` | `spec-author` `:6055` | `$br`, argument 2 `:6037` |
+| `specloop` | `spec-author` `:6537` | `$br` `:6409` |
+
+An arm reached through `"$0"` — `build-pr`'s `exec "$0" build`, `loop`'s
+`"$0" fix`, `feature`'s `"$0" review` and `"$0" specreview`, `define`'s
+and `specnew`'s `"$0" specreview` — computes its own value from its own
+PR or branch and needs no prefix from its caller. Because nothing is
+exported at arm scope, no parent's value can reach a child that does
+not set its own, which is what makes `review`'s operator fallback below
+safe.
 
 It MUST NOT be derived inside `goose_run` from the working tree: the
 reviewer's clone is on a detached HEAD by construction
 (`bin/gsp:4400ff`), so a tree-derived answer there is `HEAD` and not a
 branch. `specloop` and `loop` already hold the value (§2); `review`
-calls `pr_branch` once more, and a `pr_branch` that cannot answer
-leaves the variable empty, which FR-006 and FR-015 turn into
-`unverified` rather than into a halt.
+reads `${GSP_REVIEW_BRANCH:-$(pr_branch "$pr")}`, so an operator can
+name the subject of a bare `gsp review` and a `pr_branch` that cannot
+answer leaves the variable empty, which FR-006 and FR-015 turn into
+`unverified` rather than into a halt. Every other arm in both tables
+assigns its own computed value and discards any inherited one.
 
 An operator MAY set `GSP_REVIEW_BRANCH` explicitly for a bare
 `gsp review`; it is documented in the `Env:` block at `bin/gsp:6775`
 alongside the variables it sits with, per ENS-GSP-GATES-001 §4.6's
 documentation rule. It is a *subject* selector, never an override: it
-says which branch is being reviewed and can only ever add author
-families, never remove them (FR-016).
+says which branch is being reviewed, so it selects which ledger
+FR-004 reads and nothing else. It cannot restore an identical rung,
+exempt a pin from FR-009's partition, or widen what FR-016 forbids. A
+wrong value therefore reads the wrong branch's author families — which
+is why every arm in both tables computes its own and only a bare
+`gsp review`, with no parent arm to inherit from, falls back to it.
 
 ### 4.6 Provenance on every round
 
@@ -883,6 +955,7 @@ Every obligation this document places on the implementing PR's body:
 |---|---|
 | §4.1 FR-002 | The `lint` output showing `all eight fields`. |
 | §4.4 FR-012 | A `fallback.log` excerpt with a `skip-independence` row. |
+| §4.5 FR-013 | `git grep -n GSP_REVIEW_BRANCH bin/gsp`, one hit per arm. |
 | §4.6 FR-014 | One real provenance line per status word. |
 | §6 | The two counted figures, from the commands §6 names. |
 | §7 item 2 | `bash tests/run` exit status, from a fresh checkout. |
@@ -906,6 +979,10 @@ Every obligation this document places on the implementing PR's body:
 - Any `gsp usage` or cost behaviour from the new registry field.
 - Backfilling the ledger from history. The trailer inference of FR-005
   is the only retrospective source, and it is deliberately partial.
+- Reconciling H-01's 80-column rule with `gsp state write`'s row
+  format. ENS-GSP-CORPUS-001 FR-007 owns the generator and its §7
+  item 4 owns the exemption; this unit's eight registration rows are
+  generator output and are not hand-wrapped (§7 item 4).
 - Any change in `agabuza/ensans-storefront` (H-06).
 
 ## 6. Success metric
@@ -983,13 +1060,35 @@ This specification is satisfied when:
    10. **Every registry entry has a `family`** (FR-001), and the lint
        accepts eight fields and rejects a missing or empty one
        (FR-002).
+   11. **Every arm that runs a checking or author role names the
+       branch** (FR-013): a static read of `bin/gsp` asserts that each
+       of the twelve arms in FR-013's two tables sets
+       `GSP_REVIEW_BRANCH` on the invocation rather than once at arm
+       scope, that `feature`'s two author calls carry `spec/$slug` and
+       `$br` respectively, and that `specnew`'s own `spec-verify` call
+       carries `$br`. Paired with case 1 of §4.3's acceptance, this is
+       what makes FR-007 reachable: a recorded author round requires
+       both the clause and the variable.
 2. `bash tests/run` exits 0, run from a **fresh checkout** of the head
    commit — not from the worktree — because `core.fileMode` is `false`
    here and `tests/independence` is a new file whose mode the gate
    checks (gotcha 1 of §4.8's file).
 3. Every recipe under `recipes/` still parses as YAML. None is touched,
    so no `version:` is bumped (H-03).
-4. No line added or modified exceeds 80 columns (H-01).
+4. No line added or modified exceeds 80 columns (H-01), with one
+   exemption this document records rather than exercises:
+   `specs/state/decisions.md` and `specs/state/queue.md` are written by
+   `gsp state write` and "neither is edited by hand"
+   (ENS-GSP-CORPUS-001 FR-007), and that document's §7 item 4 already
+   states the exemption — "`specs/state/*.md` is generated (FR-007) and
+   exempt". The eight rows this unit's registration adds to
+   `specs/state/decisions.md` are generator output in the generator's
+   own format, identical in shape to the 42 rows already committed, and
+   reformatting them by hand would both break FR-007 and make
+   `gsp state check` drift. H-01 and that exemption are in tension and
+   ENS-GSP-CORPUS-001 owns the generator, so the reconciliation — a
+   generator that wraps, or an H-01 carve-out in the constitution — is
+   named here as unreconciled and left to that document (§5).
 5. No file's execute mode changes; `tests/independence` is added 644,
    like every other suite `tests/run` sources.
 6. `libexec/gsp-authors` is added with mode 755, the one new executable
