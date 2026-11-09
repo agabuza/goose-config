@@ -72,6 +72,10 @@ its directory's `decisions/`; its history is in `changes/`.
 - **ENS-GSP-SKILL-001** (Proposed) — `features/operator-skill/`
   `GSP_OPERATOR_SKILL_SPECIFICATION.md`: A Claude Code operator skill
   for `gsp`, installed by `sync-goose-config` and drift-gated.
+- **ENS-GSP-SPECQ-001** (Proposed) — `features/spec-quality/`
+  `GSP_SPEC_QUALITY_SPECIFICATION.md`: One shared spec skeleton with
+  Alternatives and Risks sections, plus a necessity-and-reuse lens in
+  research and review. Read it before changing a `spec-*` recipe.
 
 ## 3. House rules
 
