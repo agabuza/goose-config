@@ -64,9 +64,12 @@ definition, never MAJOR.
 So the lens of §6.6 has exactly three targets, all of them mechanical:
 a MUST no named observer consumes, a rule another document or component
 already governs, and a document this PR creates that is missing one of
-the two new sections. Whether the feature should exist at all is never a
-graded finding; it is at most one OWNER `decisions[]` entry per round,
-and only when the research brief has already named a concrete
+the two new sections. Of the three, only the second can block a round,
+and only because it is an ordinary contradiction graded by the rule
+that already grades contradictions — no new blocking route is created
+(FR-011 row 2, FR-014). Whether the feature should exist at all is
+never a graded finding; it is at most one OWNER `decisions[]` entry per
+round, and only when the research brief has already named a concrete
 alternative (FR-012). A round that argues the owner out of their own
 feature has produced an opinion, not a review.
 
@@ -290,15 +293,15 @@ base commit.
 ## 3. Scope
 
 In scope: one new file `recipes/templates/spec-skeleton.md`; in
-`bin/gsp`, one new resolver function beside `constitution_text()` and
-the two `--params` additions at `bin/gsp:5192` and `bin/gsp:5702`; in
+`bin/gsp`, the skeleton resolver and the `--params skeleton=` addition
+to the `define` and `specnew` lanes' two recipe invocations; in
 `recipes/spec-draft.yaml` and `recipes/spec-write.yaml`, the `skeleton`
 parameter, the deletion of the embedded block and the `version:` bump;
 in `recipes/spec-research.yaml`, one new prompt heading, its supporting
 paragraph and its `version:` bump; in `recipes/spec-review.yaml`, check
 **f** and its `version:` bump; one line in `install-manifest.txt`; in
-`sync-goose-config`, `manifest_dest` alone; the `INSTALL.md` command
-block and `tests/install`'s `install_md_check` derivation; a new
+`sync-goose-config`, the manifest destination mapping alone; the
+`INSTALL.md` command block and its `tests/install` checker; a new
 `tests/specq` suite sourced by `tests/run`; and a one-paragraph
 amendment to ENS-GSP-INSTALL-001 FR-001 and FR-008 with its change file.
 
@@ -337,6 +340,13 @@ reverse (ENS-WORKFLOW-001 FR-020).
 - **A new severity class for an unnecessary rule.** ENS-WORKFLOW-001
   §2.4 and FR-013 fix the classes and the report shape.
   *Rejected by owner.*
+- **Make the duplication row advisory, so that no finding check f
+  surfaces can block a round.** It would create a second, weaker class
+  of contradiction — a rule two documents can disagree about, reported
+  where nobody has to act on it — which is a new severity class in all
+  but name. The ask was that the row be reported under check b; check b
+  grades. *Rejected by owner* (OD-GSP-SPECQ-001-002: no new severity
+  class; FR-011 row 2).
 - **Grade "should this feature exist".**
   `recipes/spec-review.yaml:252` and
   `recipes/spec-research.yaml:76-80`: the owner's design choices are not
@@ -370,6 +380,16 @@ the owner decision accepting the risk.
   two-section check into check e's existing bundled record finding,
   FR-012 caps the OWNER question at one per round, FR-014 forbids any
   budget or shape change.
+- **Check f's duplication row blocks rounds over duplication that was
+  not worth blocking.** Noticed by: the drafter, on a `NOT READY`
+  round whose only blocking finding is row 2. **Accepted** — row 2 is
+  an ordinary check-b contradiction and is graded by check b's existing
+  rules (FR-011 row 2, FR-014), so the owner's severity test applies
+  unchanged: it blocks only when an implementer following the document
+  would produce the wrong thing. Bounding it any further would mean a
+  weaker contradiction class, which OD-GSP-SPECQ-001-002 rules out
+  (§4). Duplication that cannot be disagreed about stays MINOR under
+  row 1.
 - **The lens becomes "should this feature exist", re-argued across
   rounds.** Noticed by: the owner, re-deciding a settled call in rounds
   2 and 3. Mitigated: FR-012 — never graded, at most one `decisions[]`
@@ -469,16 +489,20 @@ heading before `Functional requirements`; that it names
 | **FR-003** | A resolver reads it; an unreadable file halts the lane. |
 | **FR-004** | `define` and `specnew` pass `--params skeleton=`. |
 
-**FR-003.** `bin/gsp` gains one function beside `constitution_text()`
-(`bin/gsp:2316`) which prints the content of
-`$RECIPES/templates/spec-skeleton.md` — `$RECIPES` being the variable
-`bin/gsp:398` already resolves from `GOOSE_RECIPE_PATH`, so the same
-override that selects a recipe directory selects its skeleton. Unlike
-`constitution_text()` it has no fallback chain and no default string:
-when the file is unreadable the function returns non-zero and the
-calling lane stops, with a message naming the resolved path, the current
-value of `GOOSE_RECIPE_PATH` and `sync-goose-config --install`, in the
-shape `recipe_file()` already uses (`bin/gsp:684-692`).
+**FR-003.** `bin/gsp` resolves the skeleton from
+`templates/spec-skeleton.md` inside the recipe directory
+`GOOSE_RECIPE_PATH` selects (`bin/gsp:398`), so the one override that
+selects a recipe directory selects its skeleton too. Two properties of
+that resolution are requirements; everything else about it — whether it
+is a function, what it is called, where in the file it sits — is the
+implementer's (ENS-WORKFLOW-001 §2.4).
+
+1. **No fallback and no default.** There is no second path tried, and
+   no built-in string substituted, when the file is unreadable. The
+   observable form: with the file removed, no lane drafts anything.
+2. **The lane halts, saying how to fix it.** `gsp define` and
+   `gsp specnew` exit non-zero and print the resolved path, the current
+   value of `GOOSE_RECIPE_PATH` and `sync-goose-config --install`.
 
 A fallback would be a second copy of the skeleton living in `bin/gsp`
 (§4), and an empty default would let a lane draft a shapeless document
@@ -492,14 +516,16 @@ fail, that `gsp define <text>` and `gsp specnew <id> <path> <subject>`
 under a `GOOSE_RECIPE_PATH` whose `templates/` is absent exit non-zero,
 print the resolved path and the string `sync-goose-config --install`,
 and create no worktree; and that under a `GOOSE_RECIPE_PATH` holding
-the file, the resolver prints its bytes unchanged.
+the file neither lane halts at that gate.
 
-**FR-004.** `bin/gsp:5192` (`gsp define` → `spec-write`) and
-`bin/gsp:5702` (`gsp specnew` → `spec-draft`) each pass one further
-`--params skeleton="<the resolved text>"`, resolved once per lane, the
-same way and in the same place the five existing call sites pass
-`--params constitution=`. No other recipe invocation gains the
-parameter.
+**FR-004.** The `gsp define` lane's `spec-write` invocation and the
+`gsp specnew` lane's `spec-draft` invocation each carry one further
+`--params skeleton="<the resolved text>"`, resolved once per lane. No
+other recipe invocation in `bin/gsp` carries the parameter. At this
+specification's base commit those two call sites are `bin/gsp:5192` and
+`bin/gsp:5702`, beside the five that already pass
+`--params constitution=`; the requirement is on the two lanes'
+invocations, not on those line numbers.
 *Acceptance:* `tests/specq` asserts, with `goose` replaced by a shim
 that records its argv, that each of the two lanes invokes its recipe
 with a `skeleton` parameter whose value contains
@@ -558,28 +584,27 @@ recorded in the test as a literal table.
 | **FR-009** | ENS-GSP-INSTALL-001 FR-001/FR-008 are amended to match. |
 
 **FR-007.** `install-manifest.txt` gains the line
-`recipes/templates/spec-skeleton.md`, and `sync-goose-config`'s
-`manifest_dest` (`sync-goose-config:60-70`) gains one mechanical rule
-beside its three existing ones: `recipes/<rest>` maps to
+`recipes/templates/spec-skeleton.md`, and `sync-goose-config --install`
+installs every `recipes/<rest>` manifest line to
 `$GOOSE_CONFIG_DIR/recipes/<rest>` — the installed recipes directory,
-defaulting to `~/.config/goose/recipes`, the same tree `$RECIPES` names
-in `bin/gsp` (FR-003) — with every intervening directory preserved.
-This is the first manifest family rooted at the Goose configuration
-directory rather than at `$install_home`; the three existing families
-keep their root and their effect unchanged, so no `bin/`, `libexec/` or
-`skills/` entry moves.
+defaulting to `~/.config/goose/recipes`, the same tree `bin/gsp`
+resolves the skeleton from (FR-003) — creating every intervening
+directory. This is the first manifest family rooted at the Goose
+configuration directory rather than at `$install_home`, and it is the
+only family that changes: every `bin/`, `libexec/` and `skills/` line
+installs to the destination and the mode it installs to today.
 
-`manifest_mode` (`sync-goose-config:71-78`) is **not** changed: its
-existing `*.md` rule already returns 644, which is the mode this file
-wants. The install loop (`sync-goose-config:150-164`), its backup of a
-differing previous copy and the provenance stamp
-(`sync-goose-config:165-172`) are unchanged — the skeleton is an
-ordinary manifest path from `--install`'s point of view, and it enters
-the stamp as one. `sync-goose-config --check` gains no code either: once
-the mapping resolves, a missing or hand-edited installed skeleton is
-reported as a drift row and makes `--check` non-zero under
-ENS-GSP-INSTALL-001 FR-005's existing logic
-(`sync-goose-config:88-100`).
+The installed skeleton is mode 644. `--install` backs up a differing
+previous copy and records the skeleton in its provenance stamp the way
+it does any other manifest path, and `--check` reports a missing or
+hand-edited installed skeleton as a drift row and exits non-zero, under
+ENS-GSP-INSTALL-001 FR-005's existing logic. Those are the behaviours
+the implementing PR has to show. It should need no new code for them —
+the existing `*.md` rule already yields 644 and the install loop, the
+stamp and `--check` already treat any mapped path alike — but that is a
+prediction about the cheapest implementation, not a constraint on it;
+what is constrained is the mode and destination of every *other*
+installed file, which must not move (ENS-WORKFLOW-001 §2.4).
 
 The export direction is untouched (§0.5). `sync-goose-config:206`
 and `:213` copy and prune `*.yaml` only, so the installed copy can never
@@ -593,31 +618,38 @@ seam `tests/install:67` already uses), that `sync-goose-config
 hand-edited in place makes `sync-goose-config --check` print a row
 naming it and exit non-zero; that
 `recipes/templates/spec-skeleton.md` appears in `install-manifest.txt`
-and every `recipes/` manifest line names a file that exists; and that a
+and every `recipes/` manifest line names a file that exists; that a
 plain export sync afterwards stages nothing for that path
-(ENS-GSP-INSTALL-001 FR-009).
+(ENS-GSP-INSTALL-001 FR-009); and that the installed path and mode of
+every `bin/`, `libexec/` and `skills/` manifest line are identical to
+what the base commit's `sync-goose-config` produces from the same
+fixture.
 
 **FR-008.** `INSTALL.md`'s generated command block gains the
 corresponding `install -Dm644 recipes/templates/spec-skeleton.md
 ~/.config/goose/recipes/templates/spec-skeleton.md` entry, wrapped the
 way its `skills/` lines already are, and `tests/install`'s FR-008
-checker (`tests/install:447-506`) has its `dest()` derivation extended
-with the `recipes/` family so the block and the manifest still cannot
-disagree. The checker's existing derivations for `bin/gsp`,
-`libexec/*` and `skills/*`, and its whole `mode()` function, are
-unchanged. Without this the new manifest line makes
-`tests/install:461` raise and the gate is red (§2, §5).
+checker learns the `recipes/` family, so that the block and the manifest
+still cannot disagree: the checker accepts the new line, still rejects
+it if its destination is wrong, and still accepts and rejects every
+`bin/`, `libexec/` and `skills/` line exactly as it does today. This is
+load-bearing rather than tidy-up: until the checker knows the family,
+the new manifest line makes `tests/install:461` raise and the gate is
+red (§2, §5). Which of the checker's derivations carries the new family
+is the implementer's (ENS-WORKFLOW-001 §2.4).
 *Acceptance:* `bash tests/run` passes with the extended checker, every
 other `tests/install` case unchanged; and `tests/specq` asserts the
 checker rejects a fixture `INSTALL.md` whose `recipes/` line names the
 wrong destination.
 
 **FR-009.** Because ENS-GSP-INSTALL-001 FR-001 states the destination
-mapping and the mode rule as closed lists, and FR-008 states what
-`INSTALL.md` must match, the implementing PR amends those sentences in
-the same PR to add this fourth family, bumps that document to `1.0.8`,
-and adds its change file under `specs/changes/`. It adds no requirement
-there and changes no other sentence of that document.
+mapping as a closed list, and FR-008 states what `INSTALL.md` must
+match, the implementing PR amends those two sentences in the same PR to
+add this fourth family, bumps that document to `1.0.8`, and adds its
+change file under `specs/changes/`. Its mode rule needs no amendment:
+the existing `*.md` rule already yields the 644 this file wants
+(FR-007). It adds no requirement there and changes no other sentence of
+that document.
 *Acceptance:* the amendment is in the implementing PR with its change
 file; `gsp index check` reports `ok` with 0 warnings; and the diff to
 ENS-GSP-INSTALL-001 touches only FR-001's family list, FR-008's covered
@@ -693,7 +725,12 @@ check **f. NECESSITY AND REUSE** immediately after check e
    bundling rule (FR-004b, `recipes/spec-review.yaml:243`) applies
    unchanged. No new severity and no new finding class: duplication two
    documents can disagree about *is* a contradiction, and duplication
-   they cannot is a MINOR "remove" under row 1.
+   they cannot is a MINOR "remove" under row 1. Because it is a check-b
+   finding and check b's severity rules are untouched, this row **can**
+   be graded BLOCKER or MAJOR and can therefore make a round `NOT
+   READY` — the same effect the same evidence would have had before this
+   unit existed, reached by the same rule. Row 2 is the one row of
+   check f that can block; rows 1 and 3 cannot (FR-014).
 3. **A document this PR creates that lacks either new section.** One
    line inside the single bundled record-keeping finding check e
    already produces, never a finding of its own. The line names which
@@ -731,8 +768,11 @@ in this corpus is `specs/state/decisions.md` — this corpus's
 `specs/README.md` has no §8, ENS-GSP-CORPUS-001 FR-006 having deleted
 it — and in the storefront corpus is that repository's own register.
 *Acceptance:* `tests/specq` asserts the check-f block names `OWNER`,
-`decisions[]`, `at most one` and `research brief`, and that it contains
-neither `BLOCKER` nor `MAJOR`.
+`decisions[]`, `at most one` and `research brief`; that the sentences
+naming `OWNER` also name `never graded`; and that every line of the
+block naming `BLOCKER` or `MAJOR` also names `check b` — so the only
+blocking route check f has is row 2's, and a later edit that grades the
+OWNER question or row 1 reds the gate.
 
 **FR-013.** FR-011 row 3 applies to a document the PR under review
 **creates** — a file the PR's own diff adds — and to no other. A
@@ -751,11 +791,18 @@ of `recipes/spec-review.yaml:16-122` is byte-identical before and after,
 its `severity` enum included; the LENGTH BUDGET paragraph
 (`recipes/spec-review.yaml:256-258`) is unchanged, so eight findings,
 five lines each and 450 words still bound the round; the BUNDLING rule
-is unchanged; and the ROUND BUDGET `- DECIDE` rule is unchanged. No
-finding check f produces can change a verdict: rows 1 and 3 are MINOR
-or ride the record finding, which ENS-WORKFLOW-001 FR-004c keeps
-advisory, and row 2 is reported under check b, whose severity rules it
-does not alter.
+is unchanged; and the ROUND BUDGET `- DECIDE` rule is unchanged.
+
+What check f cannot do is introduce a *new* way for a finding to block.
+Rows 1 and 3 and the FR-012 OWNER entry can never change a verdict:
+row 1 is MINOR and row 3 rides check e's record finding, both of which
+ENS-WORKFLOW-001 FR-004c keeps advisory, and an OWNER `decisions[]`
+entry is never graded. Row 2 can change a verdict, because it is an
+ordinary check-b contradiction and check b's severity rules are
+untouched (FR-011 row 2) — the verdict rule that grades it is the
+existing one, applied to evidence check f told the reviewer to look
+for. This unit adds no severity class, no finding class and no verdict
+value; it does not claim that nothing it surfaces can block.
 *Acceptance:* `tests/specq` asserts the `response:` block of
 `recipes/spec-review.yaml` is byte-identical to the base commit's and
 still structurally matches
@@ -770,11 +817,12 @@ ROUND BUDGET paragraphs are byte-identical to the base commit's.
 | **FR-015** | A new `tests/specq`, offline, sourced by `tests/run`. |
 
 **FR-015.** A new `tests/specq`, sourced by `tests/run` the way the
-other suites are and placed immediately after `source "$here/skill"`
-(`tests/run:60-68`), because it extends the same manifest and
-`INSTALL.md` surfaces those two suites gate. It runs offline — no
-network, no model call, `gh` and `goose` shimmed to fail — and fails
-when any of these is true:
+other suites are, so that `bash tests/run` runs it and a failure in it
+fails the gate. It SHOULD sit beside `install` and `skill` in the run
+order, the two suites that gate the same manifest and `INSTALL.md`
+surfaces, but the gate's result does not depend on where it sits. It
+runs offline — no network, no model call, `gh` and `goose` shimmed to
+fail — and fails when any of these is true:
 
 1. `recipes/templates/spec-skeleton.md` is absent, or is not a line of
    `install-manifest.txt`, or a `recipes/` manifest line names a file
@@ -790,8 +838,8 @@ when any of these is true:
 5. any of the four recipes fails to parse as YAML, or did not bump its
    `version:`;
 6. any line of `recipes/templates/spec-skeleton.md` exceeds 80 columns
-   (H-01), swept with the `awk 'length > 80'` form
-   `tests/skill:348-351` already uses.
+   (H-01) — the same sweep `tests/skill` already applies to the
+   operator skill's files.
 
 A false positive has one escape hatch and it is not a suppression list:
 the recipe or the skeleton is rewritten so it no longer carries the
@@ -814,7 +862,7 @@ Every obligation this document places on the implementing PR's body:
 | §6.1 FR-002 | The merge resolution, line by differing line. |
 | §6.1 FR-002 | That -003's row was carried through unchanged. |
 | §6.3 FR-006 | The four `version:` values, before and after. |
-| §6.4 FR-007 | That `manifest_mode` was not changed. |
+| §6.4 FR-007 | No other installed file's destination or mode moved. |
 | §6.4 FR-007 | The `--check` drift row for a hand-edited copy. |
 | §6.4 FR-008 | That `tests/install`'s other cases pass, unchanged. |
 | §6.4 FR-009 | The ENS-GSP-INSTALL-001 v1.0.8 amendment and its file. |
@@ -825,8 +873,11 @@ Every obligation this document places on the implementing PR's body:
 
 ## 7. Non-goals
 
-- Any change to what `gsp` does: no lane, verdict, round count,
-  severity class or report shape (§0.2, FR-014).
+- Any change to what `gsp` does: no lane, no verdict value, no round
+  count, no severity class, no report shape, and no change to the rule
+  that computes a verdict from the findings it is given (§0.2, FR-014).
+  Check f can still surface a check-b contradiction that blocks, under
+  the existing rule (FR-011 row 2).
 - A second template, or a general include mechanism for recipes. One
   file, one parameter (§0.5).
 - Back-filling `Alternatives considered` or `Risks and failure modes`
@@ -901,8 +952,9 @@ This specification is satisfied when:
    ENS-GSP-SPECQ-001 to this path.
 9. The ENS-GSP-INSTALL-001 v1.0.8 amendment of FR-009 is in the same
    PR, with its change file, and changes no sentence of that document
-   other than FR-001's family and mode lists and FR-008's covered
-   destinations.
+   other than FR-001's destination-family list and FR-008's covered
+   destinations — its mode rule is unchanged, the existing `*.md` rule
+   already yielding 644 (FR-007).
 10. `sync-goose-config --check` reports a drift row for a hand-edited
     installed skeleton, and a plain export sync after `--install`
     stages nothing for that path (FR-007).
