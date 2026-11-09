@@ -212,7 +212,7 @@ reasons for the opt-in marker),
 `specs/features/preflight-quota/GSP_PREFLIGHT_QUOTA_SPECIFICATION.md`
 and
 `specs/features/operator-skill/GSP_OPERATOR_SKILL_SPECIFICATION.md`.
-Five of the corpus's 40 decision records do the same. None of the eight
+Five of the corpus's 42 decision records do the same. None of the eight
 is findable from a heading, and none names who rejected the option.
 
 **The reviewer is explicitly told not to look.**
