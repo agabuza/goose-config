@@ -732,8 +732,15 @@ that full machine is issue #26, deliberately out of scope here; this unit
 only tracks and surfaces them. No automatic rebase, merge, or history
 rewrite when FR-014's commits-behind check fails — it fails fast and hints,
 nothing more. No change to `gsp coverage`'s existing text-reparsing
-behaviour — it keeps working exactly as today; a future unit may point it
-at the case file instead, this one does not require it. No change to
+*approach* — it still reads the findings file and the posted round
+comment as text, never the case file, and a future unit may point it at
+the case file instead; this one does not require it. **Narrowed in
+v1.0.3:** this sentence read "it keeps working exactly as today" until
+FR-019 added one check to that same text (does a refused line cite
+evidence) and one `incidents.log` row. The id-accounting check, its
+message and its exit 2 are untouched, the case file is still not read,
+and the default exit code for every comment that accounts for its
+findings is still 0 (OD-GSP-CONT-001-004). No change to
 ENS-WORKFLOW-001 §2.3's round-3 `DECIDE` tag, to `stop_if_repeats`'s
 existing "nothing new" aggregate check, or to any ENS-GSP-HARD-001 budget
 (turn/wall-clock/circuit breaker) — FR-010's cap, now 3, coincides with
