@@ -395,23 +395,40 @@ for p in env-storefront env-goose-config; do
   [[ -f "$SK/references/$p.md" ]] || fail "FR-005 no references/$p.md"
 done
 ok
+# Every role whose _MODEL override bin/gsp names in full carries both
+# pins; the four it builds from the role name at run time
+# (`role_override`, bin/gsp:39) carry the _PROVIDER only, because a
+# _MODEL pin for them would be a GSP_* name check 2 reads nowhere.
 for p in env-storefront env-goose-config; do
   f=$SK/references/$p.md
   for v in GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_SPEC_BASE \
            GSP_BASELINE_REF GSP_DASHSCOPE GSP_ON_LIMIT GSP_NO_FALLBACK \
-           GSP_IMPL_PROVIDER GSP_IMPL_MODEL GSP_FIX_PROVIDER \
-           GSP_FIX_MODEL GSP_SPEC_WRITE_PROVIDER GSP_SPEC_WRITE_MODEL \
-           GSP_REVIEW_PROVIDER GSP_REVIEW_MODEL; do
+           GSP_SPEC_RESEARCH_PROVIDER GSP_SPEC_DRAFT_PROVIDER \
+           GSP_SPEC_AUTHOR_PROVIDER GSP_SPEC_WRITE_PROVIDER \
+           GSP_SPEC_WRITE_MODEL GSP_IMPL_PROVIDER GSP_IMPL_MODEL \
+           GSP_FIX_PROVIDER GSP_FIX_MODEL GSP_SPEC_REVIEW_PROVIDER \
+           GSP_SPEC_REVIEW_MODEL GSP_SPEC_VERIFY_PROVIDER \
+           GSP_REVIEW_PROVIDER GSP_REVIEW_MODEL GSP_AMEND_PROVIDER \
+           GSP_AMEND_MODEL; do
     grep -qE "^[[:space:]]*(export[[:space:]]+)?$v=" "$f" \
       || fail "FR-005: $p.md does not assign $v"
   done
+  # §0.6 point 2: the platform is gone in both profiles, not probed.
+  grep -qE "^[[:space:]]*(export[[:space:]]+)?GSP_DASHSCOPE=0[[:space:]]*$" \
+    "$f" || fail "FR-005: $p.md does not set GSP_DASHSCOPE=0"
   dup=$(grep -oE '^[[:space:]]*(export[[:space:]]+)?GSP_[A-Z0-9_]+=' "$f" \
         | grep -oE 'GSP_[A-Z0-9_]+' | sort | uniq -d | tr '\n' ' ')
   [[ -z $dup ]] || fail "FR-005: $p.md assigns twice: $dup"
   grep -qE '^[[:space:]]*[a-z_]+\(\)' "$f" \
     && fail "FR-005: $p.md defines a shell function"
+  # the alternation rule is replaced, not softened: two live vendors
+  # cannot satisfy it, because alternating puts the checker on the
+  # writer's vendor half the time (§0.6).
+  for s in 'reviewer selection' 'same-vendor fallback'; do
+    grep -qi -- "$s" "$f" || fail "FR-005: $p.md does not say '$s'"
+  done
   grep -qi 'alternat' "$f" \
-    || fail "FR-005: $p.md does not state the alternation rule"
+    && fail "FR-005: $p.md still carries an alternat-rooted word"
   for v in $(grep -oE '^[[:space:]]*(export[[:space:]]+)?GSP_[A-Z0-9_]+=' \
                "$f" | grep -oE 'GSP_[A-Z0-9_]+' | sort -u); do
     grep -qho "$v" "$repo/bin/gsp" "$repo"/libexec/* >/dev/null 2>&1 \
@@ -419,6 +436,66 @@ for p in env-storefront env-goose-config; do
   done
 done
 ok
+
+# FR-005: within one profile, no writer pin's _PROVIDER value equals any
+# checker pin's _PROVIDER value - the whole content of "Claude writes,
+# Codex reviews" (§0.6 point 1), checked as data rather than by reading
+# the prose. Non-zero with the reason on stderr means a profile is in a
+# state the committed steady state forbids.
+profile_vendors() {   # profile_vendors <profile.md..>
+  python3 - "$@" <<'EOPY'
+import re
+import sys
+
+WRITERS = ("SPEC_RESEARCH", "SPEC_DRAFT", "SPEC_AUTHOR", "SPEC_WRITE",
+           "IMPL", "FIX")
+CHECKERS = ("SPEC_REVIEW", "SPEC_VERIFY", "REVIEW", "AMEND")
+ASSIGN = re.compile(r"^\s*(?:export\s+)?GSP_([A-Z0-9_]+)_PROVIDER="
+                    r"['\"]?([^'\"\s#]+)")
+faults = []
+for path in sys.argv[1:]:
+    pinned = {}
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            m = ASSIGN.match(line)
+            if m:
+                pinned[m.group(1)] = m.group(2)
+    missing = [r for r in WRITERS + CHECKERS if r not in pinned]
+    if missing:
+        faults.append("%s: no provider pin for %s"
+                      % (path, ", ".join(missing)))
+    shared = ({pinned[r] for r in WRITERS if r in pinned}
+              & {pinned[r] for r in CHECKERS if r in pinned})
+    if shared:
+        faults.append("%s: a writer and a checker share %s"
+                      % (path, ", ".join(sorted(shared))))
+for f in faults:
+    print(f, file=sys.stderr)
+raise SystemExit(1 if faults else 0)
+EOPY
+}
+profile_vendors "$SK/references/env-goose-config.md" \
+                "$SK/references/env-storefront.md" \
+  || fail "FR-005: a profile's writer and checker share a vendor"; ok
+# the same check over a fixture in which one reviewer pin has been
+# moved onto the writer's vendor, so the check is known to bite.
+PV="$SKL/vendors"; mkdir -p "$PV"
+sed 's/^export GSP_REVIEW_PROVIDER=.*/export GSP_REVIEW_PROVIDER=claude-acp/' \
+  "$SK/references/env-goose-config.md" > "$PV/overlap.md"
+grep -q 'GSP_REVIEW_PROVIDER=claude-acp' "$PV/overlap.md" \
+  || fail "FR-005 fixture: the overlap was not injected"; ok
+profile_vendors "$PV/overlap.md" 2>"$PV/overlap.err" \
+  && fail "FR-005: a writer/checker vendor overlap passed"; ok
+grep -q 'share claude-acp' "$PV/overlap.err" \
+  || fail "FR-005: the overlap fault names no shared vendor"; ok
+# and over a fixture with a checker pin deleted, so an absent role
+# cannot silently empty the comparison.
+sed '/^export GSP_SPEC_VERIFY_PROVIDER=/d' \
+  "$SK/references/env-goose-config.md" > "$PV/missing.md"
+profile_vendors "$PV/missing.md" 2>"$PV/missing.err" \
+  && fail "FR-005: a profile missing a role pin passed"; ok
+grep -q 'SPEC_VERIFY' "$PV/missing.err" \
+  || fail "FR-005: the missing-role fault names no role"; ok
 # H-04: a profile names credential variables, never a value
 grep -qE 'DASHSCOPE_API_KEY[[:space:]]*=' "$SK"/references/env-*.md \
   && fail "H-04: an env profile assigns DASHSCOPE_API_KEY"; ok
@@ -842,8 +919,63 @@ out=$(GOOSE_CONFIG_DIR="$SKD/config" GSP_INSTALL_HOME="$SKD/home" \
 grep -qxF $'skills/x/scripts/y\tmissing' <<<"$out" \
   || fail "FR-018: no missing row for the skill script: $out"; ok
 
+# --- FR-020: the three committed recipe pins follow the FR-005 rule ---
+python3 - "$repo" <<'EOPY' || fail "FR-020: a committed recipe pin is wrong"
+import json
+import os
+import sys
+
+import yaml
+
+repo = sys.argv[1]
+with open(os.path.join(repo, "libexec", "models.json"),
+          encoding="utf-8") as fh:
+    registry = json.load(fh)
+faults = []
+for name in ("spec-author", "spec-draft", "docs"):
+    path = os.path.join(repo, "recipes", name + ".yaml")
+    with open(path, encoding="utf-8") as fh:
+        data = yaml.safe_load(fh)
+    settings = data.get("settings") or {}
+    provider = settings.get("goose_provider")
+    model = settings.get("goose_model")
+    if provider != "claude-acp":
+        faults.append("%s.yaml: goose_provider is %r" % (name, provider))
+    if not (isinstance(model, str) and model.startswith("claude-")):
+        faults.append("%s.yaml: goose_model is %r" % (name, model))
+    key = "%s/%s" % (provider, model)
+    if not (registry.get(key) or {}).get("served_on_plan"):
+        faults.append("%s.yaml: %s is not a served_on_plan key of "
+                      "libexec/models.json" % (name, key))
+for f in faults:
+    print(f, file=sys.stderr)
+raise SystemExit(1 if faults else 0)
+EOPY
+ok
+
+# --- FR-021: the root README says the mode changed, and when ----------
+RMH="$SKL/readme-head"
+awk '/^# Goose setup/ { exit } { print }' "$repo/README.md" > "$RMH"
+[[ -s $RMH ]] || fail "FR-021: no '# Goose setup' heading in README.md"; ok
+for s in 2026-11-09 claude-acp chatgpt_codex \
+         skills/gsp-operator/references/env-goose-config.md \
+         skills/gsp-operator/references/env-storefront.md; do
+  grep -qF -- "$s" "$RMH" \
+    || fail "FR-021: README.md above '# Goose setup' does not name $s"
+done
+ok
+# the note cannot be delivered by deleting what the skill points at:
+# FR-003's two headings are asserted present above, and the historic
+# sections they head still sit below the note.
+for h in 'The fallback ladder (automatic, 2026-09-02)' \
+         'Running reviews in parallel'; do
+  grep -qxF "## $h" "$repo/README.md" \
+    || fail "FR-021: README.md no longer heads '$h'"
+done
+ok
+
 # --- §5 / §7: this unit changes no orchestrator behaviour --------------
 bash -n "$repo/sync-goose-config" || fail "§7: sync-goose-config syntax"; ok
 
 unset -f skill_guard fixture_skill mk_sr mk_sync_fixture sync_install \
-  install_md_check
+  install_md_check profile_vendors

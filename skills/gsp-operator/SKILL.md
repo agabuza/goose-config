@@ -93,9 +93,10 @@ shell function. Read the current reviewer by eye.
 - `agabuza/goose-config` → `references/env-goose-config.md`
 - `agabuza/ensans-storefront` → `references/env-storefront.md`
 
-The reviewer alternation is a procedure the operator performs, not code
-inside the profile; the profile states which vendor alternates with
-which. Check quota before a lane starts: see `references/quota.md`.
+Reviewer selection is a procedure the operator performs, not code
+inside the profile: Claude writes, Codex reviews, and each profile
+states the rule and its same-vendor fallback. Check quota before a
+lane starts: see `references/quota.md`.
 
 ## Step 3 — launch, then wait once
 
