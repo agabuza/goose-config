@@ -826,7 +826,13 @@ not a success metric for this unit — nothing in §4.5 targets a number of
 refusals, and a round comment that cites evidence every time is the
 outcome, not a count to drive down:
 
-    gsp incidents | grep -F $'\trefusal\t'
+    gsp incidents summary 14
+    gsp incidents recent 200 | grep -w refusal
+
+`summary` groups the window by kind and result (the `refusal`/`warn`
+count is the whole measure); `recent` lists the rows themselves, with
+the PR, the round and the ids FR-019 recorded, so a suspected false
+positive is read back against its own round comment.
 
 A row the owner judges a false positive — a refusal whose reason an
 opener could follow but FR-018's grammar did not match — is the reason
