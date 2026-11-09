@@ -72,6 +72,9 @@ its directory's `decisions/`; its history is in `changes/`.
 - **ENS-GSP-SKILL-001** (Proposed) — `features/operator-skill/`
   `GSP_OPERATOR_SKILL_SPECIFICATION.md`: A Claude Code operator skill
   for `gsp`, installed by `sync-goose-config` and drift-gated.
+- **ENS-GSP-INDEP-001** (Proposed) — `features/reviewer-independence/`
+  `GSP_REVIEWER_INDEPENDENCE_SPECIFICATION.md`: Reviewer independence
+  enforced in code at rung selection, with a per-branch author ledger.
 
 ## 3. House rules
 
