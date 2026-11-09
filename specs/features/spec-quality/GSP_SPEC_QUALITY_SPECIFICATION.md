@@ -164,14 +164,18 @@ corpus copy available offline (its
 Figures the problem statement stated and this section corrects are
 marked.
 
-**The skeleton exists twice, and the copies already differ in eleven of
-twenty-five lines.** `recipes/spec-draft.yaml:96-122` and
+**The skeleton exists twice, and the copies already differ in ten of
+their twenty-one rows.** `recipes/spec-draft.yaml:96-122` and
 `recipes/spec-write.yaml:150-173` each embed a `THE HOUSE SKELETON`
-block. Diffed as text, 11 lines differ. One difference is semantic and
-is the one the problem statement names: `recipes/spec-draft.yaml:119`
-reads `## 3. Research basis`, `recipes/spec-write.yaml:170` reads
-`## 3. Current implementation assessment`. The other ten are wording and
-column alignment — `**Owners:** <from the brief>` against
+block: a lead-in of three lines against two, then a twenty-one-row
+document outline in each. Diffed as text, the outlines differ in ten
+rows — twelve lines of the drafter's copy against ten of the writer's,
+two rows wrapping to two lines in one copy and one in the other. One
+difference is semantic and is the one the problem statement names:
+`recipes/spec-draft.yaml:119` reads `## 3. Research basis`,
+`recipes/spec-write.yaml:170` reads
+`## 3. Current implementation assessment`. The other nine are wording
+and column alignment — `**Owners:** <from the brief>` against
 `**Owners:** <who must approve>`, and five `### 0.x` rows whose comment
 columns were re-aligned in one copy and not the other.
 
@@ -228,11 +232,11 @@ this unit extends are `bin/gsp:5192` (`gsp define` → `spec-write`) and
 
 **A new interpolation cannot go in `instructions:`.** ENS-GSP-HYG-001
 FR-006 requires the `instructions:` block to be static, and
-`libexec/gsp-recipe-lint:35-41` exempts only `impl.yaml`, `pr-fix.yaml`,
+`libexec/gsp-recipe-lint:36-42` exempts only `impl.yaml`, `pr-fix.yaml`,
 `retro.yaml`, `spec-author.yaml` and `ui-check-code-aware.yaml` —
 neither `spec-draft.yaml` nor `spec-write.yaml`. The same check's second
 half rejects an interpolation in `prompt:` only *before* a
-`## This run` heading (`libexec/gsp-recipe-lint:273-287`); neither
+`## This run` heading (`libexec/gsp-recipe-lint:273-286`); neither
 recipe has such a heading, so their whole `prompt:` block already sits
 outside the rule, which is why `{{ problem }}` and `{{ brief }}` lint
 clean today. Measured: `gsp-recipe-lint --recipes recipes --registry
@@ -240,7 +244,7 @@ libexec/models.json` reports "29 recipe(s) clean".
 
 **Nothing under `recipes/` that is not `*.yaml` is installed today.**
 `libexec/gsp-recipe-sync:86` skips any name not ending `.yaml`, and
-`sync-goose-config:189-194` globs `*.yaml` on the export side.
+`sync-goose-config:206` and `:213` glob `*.yaml` on the export side.
 Measured: `~/.config/goose/recipes` holds 87 files and **no
 subdirectory**, while this repository's `recipes/` has one today
 (`schemas/`) and two after this unit.
@@ -260,7 +264,7 @@ manifest line is silently skipped by both `--install`
 `sync-goose-config:71-78` (`manifest_mode`) returns 755 under
 `skills/*/scripts/`, 644 for `*.md` and `*.json`, 755 otherwise — so a
 `*.md` line already gets the right mode with no change.
-`tests/install:447-505` derives the expected `INSTALL.md` block from the
+`tests/install:447-506` derives the expected `INSTALL.md` block from the
 manifest by the same rules and **raises** on an unmapped line
 (`tests/install:461`, `raise SystemExit("unmapped manifest line: %r")`).
 A manifest line added without extending that checker therefore reds
@@ -275,7 +279,7 @@ count**. The 450-word figure is the recipe's own, at
 `recipes/spec-review.yaml:256-258`. Both bind; the citation does not.
 
 **The gate already has the two shapes the new tests need.** An
-80-column sweep over a tracked tree exists at `tests/skill:347-351`
+80-column sweep over a tracked tree exists at `tests/skill:348-351`
 (`awk 'length > 80'`); a YAML-parse loop over `recipes/*.yaml` exists at
 `tests/hardening:935-937`. `tests/corpus:107-108` and `:301` assert
 record and document counts as a floor and as a re-derived value, so a
@@ -316,7 +320,7 @@ row names the option, why it was rejected, and who rejected it — an
 reverse (ENS-WORKFLOW-001 FR-020).
 
 - **Add both sections to each embedded copy, leaving two skeletons.**
-  Widens a drift that is already 11 of 25 lines (§2), and which copy a
+  Widens a drift that is already 10 of 21 rows (§2), and which copy a
   drafter sees would still depend on the entry point.
   *Rejected by owner.*
 - **Put the skeleton in `skills/gsp-operator/references/`.** A writer
@@ -409,12 +413,12 @@ added by this unit, and no file outside it carries a second copy of the
 skeleton (FR-006).
 
 **FR-002.** The file's content is the merge of
-`recipes/spec-draft.yaml:98-122` and `recipes/spec-write.yaml:152-173`
+`recipes/spec-draft.yaml:99-122` and `recipes/spec-write.yaml:152-173`
 — the two embedded blocks without their `THE HOUSE SKELETON` lead-in
 lines — resolved as follows and in no other way:
 
-1. Where the two differ only in wording or column alignment (ten of the
-   eleven differing lines, §2), the `spec-write.yaml` form is taken: it
+1. Where the two differ only in wording or column alignment (nine of
+   the ten differing rows, §2), the `spec-write.yaml` form is taken: it
    is the shorter and the newer (`version: 1.0.2` against `1.0.1`).
 2. §3's heading is `## 3. Current implementation assessment`, the
    `spec-write.yaml` form, which `recipes/spec-research.yaml:58`
@@ -519,7 +523,7 @@ run shapeless (FR-003).
 
 The interpolation sits in each recipe's `prompt:` block, never in
 `instructions:`. ENS-GSP-HYG-001 FR-006 requires `instructions:` to be
-static and `libexec/gsp-recipe-lint:35-41` exempts neither file, so
+static and `libexec/gsp-recipe-lint:36-42` exempts neither file, so
 `{{ skeleton }}` in `instructions:` fails the lint and therefore the
 gate; the same check reaches a `prompt:` only before a `## This run`
 heading, which neither recipe has (§2). Each recipe's `instructions:`
@@ -567,18 +571,18 @@ keep their root and their effect unchanged, so no `bin/`, `libexec/` or
 
 `manifest_mode` (`sync-goose-config:71-78`) is **not** changed: its
 existing `*.md` rule already returns 644, which is the mode this file
-wants. The install loop (`sync-goose-config:155-170`), its backup of a
+wants. The install loop (`sync-goose-config:150-164`), its backup of a
 differing previous copy and the provenance stamp
-(`sync-goose-config:172-177`) are unchanged — the skeleton is an
+(`sync-goose-config:165-172`) are unchanged — the skeleton is an
 ordinary manifest path from `--install`'s point of view, and it enters
 the stamp as one. `sync-goose-config --check` gains no code either: once
 the mapping resolves, a missing or hand-edited installed skeleton is
 reported as a drift row and makes `--check` non-zero under
 ENS-GSP-INSTALL-001 FR-005's existing logic
-(`sync-goose-config:88-104`).
+(`sync-goose-config:88-100`).
 
-The export direction is untouched (§0.5). `sync-goose-config:189-194`
-copies and prunes `*.yaml` only, so the installed copy can never
+The export direction is untouched (§0.5). `sync-goose-config:206`
+and `:213` copy and prune `*.yaml` only, so the installed copy can never
 overwrite the authored one, and an installed-but-untracked template is
 never deleted from the repository.
 *Acceptance:* `tests/specq` asserts, against a fixture repository with
@@ -597,7 +601,7 @@ plain export sync afterwards stages nothing for that path
 corresponding `install -Dm644 recipes/templates/spec-skeleton.md
 ~/.config/goose/recipes/templates/spec-skeleton.md` entry, wrapped the
 way its `skills/` lines already are, and `tests/install`'s FR-008
-checker (`tests/install:447-505`) has its `dest()` derivation extended
+checker (`tests/install:447-506`) has its `dest()` derivation extended
 with the `recipes/` family so the block and the manifest still cannot
 disagree. The checker's existing derivations for `bin/gsp`,
 `libexec/*` and `skills/*`, and its whole `mode()` function, are
@@ -626,7 +630,7 @@ destinations, the `**Version:**` line and the `**History:**` line.
 | **FR-010** | One new brief heading; it lists, it does not decide. |
 
 **FR-010.** `recipes/spec-research.yaml`'s `prompt:` block gains one
-heading, `## Simpler alternatives and reuse`, among the existing ten
+heading, `## Simpler alternatives and reuse`, among the existing eight
 (`recipes/spec-research.yaml:124-152`), and its `instructions:` block
 gains a static paragraph saying what belongs under it. It carries three
 lists and no verdict:
@@ -672,7 +676,7 @@ the `prompt:` block and not `instructions:`.
 
 **FR-011.** `recipes/spec-review.yaml`'s `instructions:` block gains a
 check **f. NECESSITY AND REUSE** immediately after check e
-(`recipes/spec-review.yaml:229-231`), with these rows and no others:
+(`recipes/spec-review.yaml:229-230`), with these rows and no others:
 
 1. **An added MUST that names no observer.** A new or changed MUST for
    which the document names no user, caller, test, report or reader
@@ -686,7 +690,7 @@ check **f. NECESSITY AND REUSE** immediately after check e
    governs.** Reported under **check b, contradiction**, with both sides
    quoted one line each — the new clause and the existing clause or
    `path:line` — so the finding carries its own proof and the existing
-   bundling rule (FR-004b, `recipes/spec-review.yaml:254-255`) applies
+   bundling rule (FR-004b, `recipes/spec-review.yaml:243`) applies
    unchanged. No new severity and no new finding class: duplication two
    documents can disagree about *is* a contradiction, and duplication
    they cannot is a MINOR "remove" under row 1.
@@ -717,10 +721,11 @@ alternative the question is not asked at all — "this might not be
 needed" with nothing behind it is the opinion §0.3 exists to keep out.
 
 This is the existing OWNER route, not a new one:
-`recipes/spec-review.yaml:245-248` already defines OWNER as never
+`recipes/spec-review.yaml:238-240` already defines OWNER as never
 graded and never blocking, and the prompt already routes an OWNER item
 to `decisions[]` rather than `findings[]`
-(`recipes/spec-review.yaml:360-366`). ENS-WORKFLOW-001 FR-014 requires
+(`recipes/spec-review.yaml:280-281` and `:287-289`).
+ENS-WORKFLOW-001 FR-014 requires
 such an item to be recorded where the owner answers the register, which
 in this corpus is `specs/state/decisions.md` — this corpus's
 `specs/README.md` has no §8, ENS-GSP-CORPUS-001 FR-006 having deleted
@@ -742,7 +747,7 @@ that already existed — and names `OD-GSP-SPECQ-001-001`.
 
 **FR-014.** Check f adds no severity class, changes no budget and
 changes no report shape. Specifically: the `response.json_schema` block
-of `recipes/spec-review.yaml:5-130` is byte-identical before and after,
+of `recipes/spec-review.yaml:16-122` is byte-identical before and after,
 its `severity` enum included; the LENGTH BUDGET paragraph
 (`recipes/spec-review.yaml:256-258`) is unchanged, so eight findings,
 five lines each and 450 words still bound the round; the BUNDLING rule
@@ -786,7 +791,7 @@ when any of these is true:
    `version:`;
 6. any line of `recipes/templates/spec-skeleton.md` exceeds 80 columns
    (H-01), swept with the `awk 'length > 80'` form
-   `tests/skill:347-351` already uses.
+   `tests/skill:348-351` already uses.
 
 A false positive has one escape hatch and it is not a suppression list:
 the recipe or the skeleton is rewritten so it no longer carries the
@@ -849,8 +854,8 @@ Three countable figures, each measured on the implementing PR's head and
 stated in its body:
 
 - **Copies of the skeleton in the repository.** Before: 2
-  (`recipes/spec-draft.yaml:98-122`,
-  `recipes/spec-write.yaml:152-173`), differing in 11 of 25 lines.
+  (`recipes/spec-draft.yaml:99-122`,
+  `recipes/spec-write.yaml:152-173`), differing in 10 of 21 rows.
   Target: 1, with a gate that fails on a second (FR-006, FR-015).
 - **Prompts in the drafting sequence that ask for a rejected
   alternative, a failure mode, or an existing component that would do
