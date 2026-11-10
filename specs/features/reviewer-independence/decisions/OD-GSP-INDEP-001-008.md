@@ -10,8 +10,9 @@ revisit_when: a constitutional carve-out for generator-written …
 ---
 **Owner decision, 2026-11-10:** files carrying the `gsp state write`
 generator header (`specs/state/*.md`) are exempt from H-01's 80-column
-rule; the constitution is amended to say so in its own PR. Hand-written
-lines stay inside 80 columns.
+rule; the constitution is amended to say so in its own PR (#139).
+Hand-written lines stay inside 80 columns. This status supersedes the
+drafting text below, which records the question as it stood while open.
 
 **scope:** ENS-GSP-INDEP-001 §7 item 4 and §5; the constitution's H-01
 and P-01; ENS-GSP-CORPUS-001 FR-002 (the constitution's text) and
