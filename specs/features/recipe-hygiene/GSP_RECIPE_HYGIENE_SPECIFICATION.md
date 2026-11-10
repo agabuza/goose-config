@@ -3,7 +3,7 @@
 **Specification ID:** ENS-GSP-HYG-001
 **Status:** `Proposed` — OD-GSP-HYG-001-001 through OD-GSP-HYG-001-004
 are accepted; the implementing PR (#76) is merged.
-**Version:** 1.0.4
+**Version:** 1.0.5
 
 ## 0. Decisions (accepted 2026-10-06)
 
@@ -234,8 +234,10 @@ version's internal period (`gpt-5.6-sol`) never splits one.
 *Acceptance:* `docs.yaml`, `pr-fix.yaml`, `spec-write.yaml` and
 `spec-draft.yaml`, as they read today, all pass (their second mention is
 escalation-qualified). `pr-review.yaml` and `spec-author.yaml`, which each
-name their own pinned provider ("DashScope") with no escalation word
-anywhere, also pass (self-pin exemption). A fixture description naming a
+name their own pinned tier with no escalation word anywhere —
+"DashScope" for `pr-review.yaml`, "Claude Sonnet" for
+`spec-author.yaml` since ENS-GSP-SKILL-001 FR-020 repinned it — also
+pass (self-pin exemption). A fixture description naming a
 second model with no such lead-in and no match to its own pin fails,
 naming the file and the unqualified mention.
 
@@ -482,4 +484,4 @@ This specification is satisfied when:
     (§0); the PR MAY be opened and iterated on beforehand. This
     specification PR itself is never self-merged.
 
-**History:** see specs/changes/, newest v1.0.4
+**History:** see specs/changes/, newest v1.0.5
