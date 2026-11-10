@@ -919,6 +919,26 @@ QSEED="$Q/seed-parked.json" qrun "$Q/s-gate.sh"
 grep -q 'claude-acp/claude-opus-5\[1m\] parked until' "$QC/err" \
   || fail "FR-010 a parked rung was not named as parked"; ok
 
+# Rung 0 is the caller's role override, not the recipe pin: a Claude
+# pin at a hard limit does not halt a lane whose role is pinned to an
+# ok Codex rung; and GSP_NO_FALLBACK=1 leaves the ladder out entirely.
+cat > "$Q/s-gate-ovr.sh" <<'EOF'
+quota_lane_gate lanefix --provider chatgpt_codex --model gpt-5.6-luna \
+  && echo "GATE_RC=0" || echo "GATE_RC=$?"
+EOF
+qsay "$S1" "$HARD_CLAUDE"; qsay "$S3" "$OK_CODEX"
+qrun "$Q/s-gate-ovr.sh" GSP_NO_FALLBACK=1
+grep -q 'GATE_RC=0' "$QC/out" \
+  || fail "gate checked the recipe pin, not the override: $(cat "$QC/err")"
+ok
+qsay "$S1" "$HARD_CLAUDE"; qsay "$S3" "$OK_CODEX"
+qrun "$Q/s-gate.sh" GSP_NO_FALLBACK=1
+(( QRUN_RC == 3 )) \
+  || fail "NO_FALLBACK gate let a hard pinned rung through ($QRUN_RC)"; ok
+grep -q 'chatgpt_codex' "$QC/err" \
+  && fail "NO_FALLBACK gate still consulted the ladder: $(cat "$QC/err")"
+ok
+
 # --- FR-013/FR-014: the park polls the check, not a probe -----------
 cat > "$Q/s-park.sh" <<'EOF'
 wait_for_provider "$PARK_P" "$PARK_M" "${PARK_BUDGET:-10}" \

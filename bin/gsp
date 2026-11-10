@@ -930,20 +930,33 @@ PY
 # finds nothing better (FR-009). `loop` and `specloop` add no call of
 # their own: they drive the arms that gate themselves, and FR-017's
 # cache makes the repeat free.
-quota_lane_gate() {   # quota_lane_gate <recipe>
-  local recipe=$1 rung p m qrc line
+quota_lane_gate() {   # quota_lane_gate <recipe> [--provider P] [--model M]
+  local recipe=$1 rung p m qrc line r0p r0m
+  shift
   quota_on || return 0
+  # Rung 0 is what goose_run will actually call: the caller's role
+  # override (the same array it passes goose_run) over the recipe's pin.
+  # Checking the recipe pin alone gated a rung the run never used (a
+  # dead dashscope/glm-5.2 while the role was pinned to Claude).
+  r0p=$(recipe_provider "$recipe"); r0m=$(recipe_model "$recipe")
+  while (( $# )); do
+    case $1 in
+      --provider) r0p=${2:-}; shift 2 ;;
+      --model) r0m=${2:-}; shift 2 ;;
+      *) shift ;;
+    esac
+  done
   local -a seen=() blocked=()
-  # Rung 0 is the recipe's own pin, then the ladder behind it. A pin
-  # the recipe does not state is not a rung, and a duplicate is one
-  # rung asked about twice.
+  # Then the ladder behind it, unless GSP_NO_FALLBACK=1 makes rung 0
+  # the only rung. A pin the recipe does not state is not a rung, and a
+  # duplicate is one rung asked about twice.
   while IFS= read -r rung; do
     p=${rung%% *}; m=${rung#* }
     [[ -n $p && -n $m && $p != "$m" ]] || continue
     case " ${seen[*]:-} " in *" $p $m "*) continue ;; esac
     seen+=("$p $m")
-  done < <(printf '%s %s\n' "$(recipe_provider "$recipe")" \
-             "$(recipe_model "$recipe")"; ladder_for "$recipe")
+  done < <(printf '%s %s\n' "$r0p" "$r0m"
+           [[ ${GSP_NO_FALLBACK:-0} == 1 ]] || ladder_for "$recipe")
   (( ${#seen[@]} )) || return 0
   for rung in "${seen[@]}"; do
     p=${rung%% *}; m=${rung#* }
@@ -4363,7 +4376,7 @@ review)
   case_round_cap "$pr" || exit 4
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
-  quota_lane_gate "${GSP_REVIEW_RECIPE:-pr-review}"
+  quota_lane_gate "${GSP_REVIEW_RECIPE:-pr-review}" "${REVIEW_OVERRIDE[@]}"
   REVIEW="$REVIEWS/review-pr$pr"
   mkdir -p "$REVIEWS"
   # One reviewer per PR at a time. Two runs sharing a checkout would yank the
@@ -4922,7 +4935,7 @@ fix)
   pr=$1
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
-  quota_lane_gate pr-fix
+  quota_lane_gate pr-fix "${FIX_OVERRIDE[@]}"
   if [[ -n ${2:-} ]]; then
     ff=$2
   else
@@ -5166,7 +5179,7 @@ define)
   [[ -n ${problem//[[:space:]]/} ]] || die "the problem statement is empty"
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
-  quota_lane_gate spec-draft
+  quota_lane_gate spec-write "${SPEC_WRITE_OVERRIDE[@]}"
   slug=$(first_line "$problem" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' \
          | sed 's/^-*//;s/-*$//' | cut -c1-40)
   br="spec/$slug"
@@ -5325,7 +5338,7 @@ build)
   want=$1; focus=${2:-}; max=${3:-3}; base=${GSP_SPEC_BASE:-dev}
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
-  quota_lane_gate spec-author
+  quota_lane_gate spec-author "${SPEC_AUTHOR_OVERRIDE[@]}"
 
   # Resolve the specification from the fetched integration snapshot. The
   # caller's checkout and current branch are deliberately not consulted.
@@ -5775,7 +5788,7 @@ impl)
   spec=$1; unit=$2; br=$3; entry=${4:-"step 5 (section 4.1) - asserted by the caller, not routed"}
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
-  quota_lane_gate impl
+  quota_lane_gate impl "${IMPL_OVERRIDE[@]}"
   f=$(resolve_spec "$spec"); rel=${f#"$MAIN"/}; rel=${rel#"$ORIGPWD"/}
   if wt=$(git -C "$MAIN" worktree list --porcelain \
           | awk -v want="refs/heads/$br" '/^worktree /{p=$2} /^branch /{if($2==want) print p}' | head -1) \
@@ -5825,7 +5838,7 @@ feature)
   [[ -n ${unit//[[:space:]]/} ]] || die "the unit description is empty"
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
-  quota_lane_gate spec-author
+  quota_lane_gate spec-author "${SPEC_AUTHOR_OVERRIDE[@]}"
   slug=$(printf '%s' "$(first_line "$unit")" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' \
          | sed 's/^-*//;s/-*$//' | cut -c1-40)
   br=${3:-feat/$slug}; max=${4:-3}
@@ -6037,7 +6050,7 @@ specpr)
   spec=$1; br=$2; change=$3
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
-  quota_lane_gate spec-author
+  quota_lane_gate spec-author "${SPEC_AUTHOR_OVERRIDE[@]}"
   f=$(resolve_spec "$spec")
   # The path handed to the recipe must be repo-relative - it runs inside a tree.
   rel=${f#"$MAIN"/}; rel=${rel#"$ORIGPWD"/}
@@ -6068,7 +6081,11 @@ specreview)
   need_pr "${1:-}" specreview
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
-  quota_lane_gate spec-review
+  _sr=(); [[ -n ${GSP_SPEC_REVIEW_PROVIDER:-${GSP_REVIEW_PROVIDER:-}} ]] \
+    && _sr=(--provider "${GSP_SPEC_REVIEW_PROVIDER:-$GSP_REVIEW_PROVIDER}")
+  [[ -n ${GSP_SPEC_REVIEW_MODEL:-${GSP_REVIEW_MODEL:-}} ]] \
+    && _sr+=(--model "${GSP_SPEC_REVIEW_MODEL:-$GSP_REVIEW_MODEL}")
+  quota_lane_gate spec-review "${_sr[@]}"
   GSP_REVIEW_RECIPE=spec-review \
     GSP_REVIEW_PROVIDER=${GSP_SPEC_REVIEW_PROVIDER:-${GSP_REVIEW_PROVIDER:-}} \
     GSP_REVIEW_MODEL=${GSP_SPEC_REVIEW_MODEL:-${GSP_REVIEW_MODEL:-}} \
