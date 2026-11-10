@@ -1,0 +1,486 @@
+# ENS-GSP-SPECQ-001 §6.8 (FR-016..FR-021): the owner-facing comprehension
+# paraphrase. FR-015 creates this suite and FR-021 places the paraphrase
+# cases in it, under the same rule: offline, no network request and no
+# model call, the same result with `gh` and `goose` made to fail.
+#
+# Sourced early, ahead of the corpus cases, for the same reason the other
+# phase-0 files are: tests/run stops at its first failure, and a case
+# placed behind an unrelated red one would never run.
+#
+# Every case is local: a `goose` shim and a `gh` shim on PATH, a
+# throw-away $GSP_CACHE per invocation, a throw-away copy of `recipes/`
+# per injected fault, and no read of the real cache or the live Goose
+# config. Nothing here writes inside the repository.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+PQ="$tmp/specq"; mkdir -p "$PQ/bin" "$PQ/main/specs" "$PQ/home" "$PQ/faults"
+PQ_RECIPE="$repo/recipes/spec-paraphrase.yaml"
+
+# --- the fixture document --------------------------------------------
+# It states an id, so FR-017 item 2's slug is exercised rather than the
+# base-name fallback, and it carries one sentence the `document`
+# parameter's value is then grepped for.
+PQ_DOC="$PQ/main/specs/FIXTURE_SPECIFICATION.md"
+cat > "$PQ_DOC" <<'EOF'
+# Fixture Specification
+
+**Specification ID:** ENS-SPECQ-FIXTURE-001
+**Status:** Proposed
+**Version:** 1.0.0
+
+## 1. Scope
+
+The hinge sentence this suite looks for in the document parameter.
+EOF
+PQ_SLUG=ens-specq-fixture-001
+PQ_HINGE="The hinge sentence this suite looks for in the document parameter."
+
+# --- the shims -------------------------------------------------------
+# A `goose` that records every argument on its own line, plays back
+# whatever prose a case asks for, and never reaches a model. goose_run
+# prints everything AFTER its ready banner, so the fixture prose below
+# the banner is what the lane captures.
+cat > "$PQ/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+if [[ ${1:-} == run && ${2:-} == --help ]]; then exit 0; fi
+for a in "$@"; do printf '%s\n' "$a"; done >> "${PQ_GOOSE_ARGS:-/dev/null}"
+echo "goose is ready"
+if [[ -n ${PQ_GOOSE_OUT:-} && -r ${PQ_GOOSE_OUT:-} ]]; then
+  cat "$PQ_GOOSE_OUT"
+fi
+exit "${PQ_GOOSE_EXIT:-0}"
+EOF
+chmod +x "$PQ/bin/goose"
+
+# A `gh` that logs every call (the PQ_GH_LOG shape tests/continuity uses),
+# answers only `pr view --json files`, and refuses everything when
+# PQ_GH_FAIL=1. PQ_GH_POSTS=1 is FR-021 case 4's injected fault: a shim that
+# records a `gh pr comment`, so the check that rejects it is itself
+# proven to reject something.
+cat > "$PQ/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${PQ_GH_LOG:-/dev/null}"
+if [[ ${PQ_GH_POSTS:-0} == 1 ]]; then
+  printf 'pr comment 7 --body injected\n' >> "${PQ_GH_LOG:-/dev/null}"
+fi
+if [[ ${PQ_GH_FAIL:-0} == 1 ]]; then
+  echo "fixture gh: no such thing" >&2; exit 1
+fi
+if [[ ${1:-} == pr && ${2:-} == view ]]; then
+  for a in "$@"; do
+    if [[ $a == files ]]; then cat "${PQ_GH_FILES:-/dev/null}"; exit 0; fi
+  done
+fi
+exit 0
+EOF
+chmod +x "$PQ/bin/gh"
+
+# The PR's own file list: one governing document among the noise
+# `governing_specs` exists to drop.
+cat > "$PQ/files.txt" <<'EOF'
+README.md
+specs/FIXTURE_SPECIFICATION.md
+specs/changes/2026-11-10-ens-specq-fixture-001-v1.0.0.md
+specs/features/thing/decisions/OD-SPECQ-FIXTURE-1.md
+EOF
+
+# The paraphrase the shim plays back - the recipe's four headings, in
+# order, with the third one written out empty rather than omitted.
+cat > "$PQ/answer.md" <<'EOF'
+## What this requires
+
+- One paraphrase of one fixture document.
+
+## What it says exists today
+
+- A fixture document exists and states its own id.
+
+## Sections I could not paraphrase
+
+None - every section was restated.
+
+## Undefined project-specific terms
+
+- ENS-SPECQ-FIXTURE-001
+EOF
+: > "$PQ/empty.md"
+
+# pq_run <cache> <recipes-dir> <args...> : bin/gsp with both shims first on
+# PATH, a throw-away cache and a named recipe tree. GOOSE_SESSIONS_DB is
+# pinned absent for the reason tests/ladder pins it: the turn-cap
+# resolution must see the static floor, not whatever this host has.
+pq_run() {
+  local cache=$1 rdir=$2; shift 2
+  env PATH="$PQ/bin:$PATH" HOME="$PQ/home" \
+    GOOSE_RECIPE_PATH="$rdir" GOOSE_SESSIONS_DB="$PQ/absent.db" \
+    GSP_CACHE="$cache" GSP_MAIN="$PQ/main" GSP_REVIEWS="$PQ/reviews" \
+    GSP_WORKTREES="$PQ/wt" GSP_REPO=fixture/repo GSP_NO_DRIFT_CHECK=1 \
+    PQ_GH_LOG="${PQ_GH_LOG:-/dev/null}" PQ_GOOSE_ARGS="${PQ_GOOSE_ARGS:-}" \
+    PQ_GOOSE_OUT="${PQ_GOOSE_OUT:-}" PQ_GH_FILES="$PQ/files.txt" \
+    PQ_GH_POSTS="${PQ_GH_POSTS:-0}" PQ_GH_FAIL="${PQ_GH_FAIL:-0}" \
+    bash "$repo/bin/gsp" "$@"
+}
+
+# =====================================================================
+# FR-021's six conditions, as checks. Each is a function, so the same
+# check runs against the real tree (which must pass) and against a
+# throw-away copy carrying exactly one injected fault (which must fail).
+# =====================================================================
+
+# Condition 1 - the recipe's shape (FR-016 items 1, 2, 3 and 4).
+pq_c1() {   # pq_c1 <recipes-dir>
+  local r="$1/spec-paraphrase.yaml"
+  [[ -r $r ]] || { echo "c1: no spec-paraphrase.yaml in $1" >&2; return 1; }
+  python3 - "$r" <<'PY'
+import sys, yaml
+path = sys.argv[1]
+d = yaml.safe_load(open(path, encoding="utf-8"))
+bad = []
+params = d.get("parameters") or []
+keys = [p.get("key") for p in params]
+if keys != ["document"]:
+    bad.append("parameters are %r, want exactly ['document']" % (keys,))
+if params and params[0].get("requirement") != "required":
+    bad.append("document is not requirement: required")
+if params and params[0].get("input_type") != "string":
+    bad.append("document is not input_type: string")
+if "reading" in keys:
+    bad.append("a reading parameter is declared")
+if d.get("extensions") != []:
+    bad.append("extensions: is %r, want []" % (d.get("extensions"),))
+if "response" in d:
+    bad.append("a response: block is present")
+s = d.get("settings") or {}
+pin = (s.get("goose_provider"), s.get("goose_model"))
+if pin != ("chatgpt_codex", "gpt-5.6-luna"):
+    bad.append("pin is %r, want chatgpt_codex/gpt-5.6-luna" % (pin,))
+instructions = d.get("instructions") or ""
+prompt = d.get("prompt") or ""
+if "{{" in instructions:
+    bad.append("instructions: interpolates a parameter")
+if "{{ document | indent(2) }}" not in prompt:
+    bad.append("prompt: lacks {{ document | indent(2) }}")
+heads = ["What this requires", "What it says exists today",
+         "Sections I could not paraphrase",
+         "Undefined project-specific terms"]
+at = [instructions.find("## " + h) for h in heads]
+if -1 in at or at != sorted(at):
+    bad.append("the four headings are missing or out of order: %r" % (at,))
+for key in ("constitution", "decisions", "brief", "pr"):
+    if key in keys:
+        bad.append("a %s parameter is declared" % key)
+if "gsp reading pack" in instructions + prompt:
+    bad.append("the recipe cites gsp reading pack")
+if bad:
+    print("c1: %s: %s" % (path, "; ".join(bad)), file=sys.stderr)
+    raise SystemExit(1)
+PY
+}
+
+# Condition 5 - no forbidden phrase, no line over 80 columns.
+pq_c5() {   # pq_c5 <recipes-dir>
+  local r="$1/spec-paraphrase.yaml"
+  [[ -r $r ]] || { echo "c5: no spec-paraphrase.yaml in $1" >&2; return 1; }
+  local pq_bad='Open the exact range with'
+  pq_bad+='|read line RANGES not whole files'
+  pq_bad+='|Read the specification end to end'
+  if grep -qE "$pq_bad" "$r"; then
+    echo "c5: $r matches a tests/run:641 forbidden phrase" >&2; return 1
+  fi
+  awk 'length > 80 {
+         printf "c5: %s:%d is %d columns\n", FILENAME, FNR, \
+                length > "/dev/stderr"
+         bad = 1
+       }
+       END { exit bad ? 1 : 0 }' "$r"
+}
+
+# Condition 6 - FR-020's four discovery surfaces, one row each.
+pq_c6() {   # pq_c6 <gsp> <readme> <pointers>
+  local g=$1 rm=$2 pt=$3 miss=""
+  grep -q '^  \[paraphrase\]=.usage: gsp paraphrase' "$g" \
+    || miss+=" SUBCMD_USAGE[paraphrase]"
+  grep -qE '^  gsp paraphrase <pr\|spec>' "$g" \
+    || miss+=" the gsp-help row"
+  grep -q 'paraphrase-<id>.md' "$g" || miss+=" the help row's file"
+  grep -qE '^    gsp paraphrase <pr\|spec>' "$rm" || miss+=" the README row"
+  grep -q 'gsp paraphrase <pr' "$pt" || miss+=" the operator-skill row"
+  [[ -z $miss ]] || { echo "c6: surfaces lack their row:$miss" >&2; return 1; }
+  # The subcommand's FIRST statement is subcmd_help, before any cache
+  # write, `gh` call or model call (FR-020 item 1).
+  awk '
+    $0 == "paraphrase)" { inblk = 1; next }
+    inblk && /^  *#/    { next }
+    inblk && NF == 0    { next }
+    inblk               { print; exit }
+  ' "$g" | grep -q '^  subcmd_help paraphrase ' \
+    || { echo "c6: the arm does not open with subcmd_help" >&2; return 1; }
+}
+
+# Condition 2 - the run passed exactly one --params, and it was the
+# resolved document's own text.
+pq_c2() {   # pq_c2 <goose-argv-log>
+  local n
+  n=$(grep -cx -- '--params' "$1" 2>/dev/null || true)
+  [[ $n == 1 ]] || { echo >&2 "c2: $n --params, want 1"; return 1; }
+  grep -qx -- '--params' "$1" || { echo >&2 "c2: no --params"; return 1; }
+  grep -q '^document=' "$1" \
+    || { echo >&2 "c2: the parameter is not document="; return 1; }
+  grep -qF "$PQ_HINGE" "$1" \
+    || { echo >&2 "c2: the document value is not the document's text"
+         return 1; }
+  return 0
+}
+
+# FR-019, second case: ENS-GSP-INDEP-001 is absent from this tree, so the
+# run is on the recipe's OWN pin and no filter substituted a rung for it.
+# goose_run resolves the caller-pin placeholder to the pin it reads off
+# the recipe file, so the pair reaching `goose` is the recipe's.
+pq_pin() {   # pq_pin <goose-argv-log>
+  grep -A1 -x -- '--provider' "$1" | grep -qx 'chatgpt_codex' \
+    || { echo >&2 "FR-019: the run did not use the recipe's provider"
+         return 1; }
+  grep -A1 -x -- '--model' "$1" | grep -qx 'gpt-5.6-luna' \
+    || { echo >&2 "FR-019: the run did not use the recipe's model"
+         return 1; }
+  return 0
+}
+
+# Condition 4 - the shimmed `gh` log carries no call but `pr view`.
+pq_c4() {   # pq_c4 <gh-log>
+  local line
+  while IFS= read -r line; do
+    [[ -n ${line//[[:space:]]/} ]] || continue
+    case "$line" in
+      "pr view "*) ;;
+      *) echo >&2 "c4: gh was called as '$line'"; return 1 ;;
+    esac
+  done < "$1"
+  return 0
+}
+
+# --- FR-016/FR-021 case 1, 5, 6: the REAL tree passes every check -----
+[[ -r $PQ_RECIPE ]] || fail "FR-016 recipes/spec-paraphrase.yaml is missing"; ok
+pq_c1 "$repo/recipes" || fail "FR-021 c1: the real recipe fails its shape"; ok
+pq_c5 "$repo/recipes" || fail "FR-021 c5: the real recipe fails phrase/width"
+ok
+pq_c6 "$repo/bin/gsp" "$repo/README.md" \
+     "$repo/skills/gsp-operator/references/pointers.md" \
+  || fail "FR-021 c6: a discovery surface lacks its row"; ok
+# FR-016: the recipe is not added to tests/run's closed list of recipes
+# that must read through `gsp reading pack`, and the lint reports the
+# whole tree clean with it in place.
+grep -n 'spec-paraphrase' "$repo/tests/run" >/dev/null 2>&1 \
+  && fail "FR-016 spec-paraphrase was added to a tests/run recipe list"; ok
+python3 "$repo/libexec/gsp-recipe-lint" --recipes "$repo/recipes" \
+  --registry "$repo/libexec/models.json" > "$PQ/lint.out" 2>"$PQ/lint.err" \
+  || { cat "$PQ/lint.err" >&2; fail "FR-016 the recipe tree fails the lint"; }
+grep -q '^30 recipe(s) clean$' "$PQ/lint.out" \
+  || fail "FR-016 lint says '$(cat "$PQ/lint.out")', want 30 recipe(s) clean"
+ok
+
+# --- FR-021: one injected fault per throw-away copy, each must fail ---
+# The real tree is never written to: each fault is a fresh copy of
+# recipes/ (or of bin/gsp) under $tmp.
+pq_fault() {   # pq_fault <name> -> a fresh recipes/ copy, path on stdout
+  local d="$PQ/faults/$1"
+  rm -rf "$d"; mkdir -p "$d"; cp "$repo"/recipes/*.yaml "$d/"
+  printf '%s\n' "$d"
+}
+
+pq_f=$(pq_fault deleted); rm -f "$pq_f/spec-paraphrase.yaml"
+pq_c1 "$pq_f" >/dev/null 2>&1 && fail "FR-021 c1 passed a deleted recipe"; ok
+
+pq_f=$(pq_fault reading)
+python3 - "$pq_f/spec-paraphrase.yaml" <<'PY'
+import sys
+p = sys.argv[1]
+t = open(p, encoding="utf-8").read()
+t = t.replace("    description: The whole text of the document, untruncated",
+              "    description: The whole text of the document, untruncated\n"
+              "  - key: reading\n    input_type: string\n"
+              "    requirement: optional\n    description: a reading pack")
+open(p, "w", encoding="utf-8").write(t)
+PY
+pq_c1 "$pq_f" >/dev/null 2>&1 \
+  && fail "FR-021 c1 passed an added reading parameter"; ok
+
+pq_f=$(pq_fault extensions)
+sed -i 's/^extensions: \[\]$/extensions:\n  - developer/' \
+  "$pq_f/spec-paraphrase.yaml"
+pq_c1 "$pq_f" >/dev/null 2>&1 \
+  && fail "FR-021 c1 passed a non-empty extensions:"; ok
+
+pq_f=$(pq_fault response)
+printf 'response:\n  json_schema:\n    type: object\n' \
+  >> "$pq_f/spec-paraphrase.yaml"
+pq_c1 "$pq_f" >/dev/null 2>&1 && fail "FR-021 c1 passed a response: block"; ok
+
+pq_f=$(pq_fault pin)
+sed -i 's/^  goose_model: gpt-5.6-luna$/  goose_model: gpt-5.6-terra/' \
+  "$pq_f/spec-paraphrase.yaml"
+pq_c1 "$pq_f" >/dev/null 2>&1 && fail "FR-021 c1 passed a foreign pin"; ok
+
+pq_f=$(pq_fault phrase)
+printf '# Read the specification end to end\n' >> "$pq_f/spec-paraphrase.yaml"
+pq_c5 "$pq_f" >/dev/null 2>&1 && fail "FR-021 c5 passed a forbidden phrase"; ok
+
+pq_f=$(pq_fault wide)
+printf '# %081d\n' 1 >> "$pq_f/spec-paraphrase.yaml"
+pq_c5 "$pq_f" >/dev/null 2>&1 && fail "FR-021 c5 passed an 81-column line"; ok
+
+# A usage table with the row removed: a copy of bin/gsp, never the file.
+sed '/^  \[paraphrase\]=/,/review round\.'"'"'$/d' "$repo/bin/gsp" \
+  > "$PQ/gsp-norow"
+grep -q '\[paraphrase\]=' "$PQ/gsp-norow" \
+  && fail "FR-021 c6 fixture: the usage row was not removed"; ok
+pq_c6 "$PQ/gsp-norow" "$repo/README.md" \
+     "$repo/skills/gsp-operator/references/pointers.md" >/dev/null 2>&1 \
+  && fail "FR-021 c6 passed a usage table with the row removed"; ok
+
+# --- FR-017: the document form writes one file and prints its path ----
+PQ_CACHE1="$PQ/c-spec"; PQ_GH_LOG="$PQ/gh-spec.log"; : > "$PQ_GH_LOG"
+PQ_GOOSE_ARGS="$PQ/argv-spec.log"; : > "$PQ_GOOSE_ARGS"
+PQ_GOOSE_OUT="$PQ/answer.md"
+pq_out=$(pq_run "$PQ_CACHE1" "$repo/recipes" paraphrase "$PQ_DOC" \
+           2>"$PQ/spec.err") \
+  || { cat "$PQ/spec.err" >&2; fail "FR-017 gsp paraphrase <spec> failed"; }
+ok
+PQ_OUTFILE="$PQ_CACHE1/paraphrase-$PQ_SLUG.md"
+[[ -s $PQ_OUTFILE ]] || fail "FR-017 no paraphrase at $PQ_OUTFILE"; ok
+[[ $(tail -1 <<<"$pq_out") == "$PQ_OUTFILE" ]] \
+  || fail "FR-017 the path was not printed: $(tail -1 <<<"$pq_out")"; ok
+for pq_h in 'What this requires' 'What it says exists today' \
+           'Sections I could not paraphrase' \
+           'Undefined project-specific terms'; do
+  grep -q "^## $pq_h\$" "$PQ_OUTFILE" || fail "FR-017 the file lacks '## $pq_h'"
+done; ok
+pq_c2 "$PQ_GOOSE_ARGS" || fail "FR-021 c2 failed on the document form"; ok
+pq_pin "$PQ_GOOSE_ARGS" || fail "FR-019 the run left the recipe's pin"; ok
+pq_c4 "$PQ_GH_LOG" || fail "FR-021 c4 failed on the document form"; ok
+# FR-018: no round file, no case file, no outbox entry - the paraphrase
+# is not a review round and nothing reads it back.
+pq_extra=$(find "$PQ_CACHE1" \( -name '*round*' -o -name '*findings*' \
+            -o -path '*case*' -o -path '*outbox*' \) -print 2>/dev/null)
+[[ -z $pq_extra ]] || fail "FR-018 the run left round/case/outbox state:
+$pq_extra"; ok
+# FR-019, second case: ENS-GSP-INDEP-001 is not present in this tree, so
+# the run is on the recipe's own pin and no filter is applied. No
+# checking-role filter exists to look a ledger or a registry up with,
+# and `spec-paraphrase` is in no reviewer pair, so no balanced-pair
+# counter was written either.
+grep -q 'checking_role\|independence_filter' "$repo/bin/gsp" \
+  && fail "FR-019 bin/gsp carries a checking-role filter"; ok
+[[ ! -e "$PQ_CACHE1/rr-spec-paraphrase.count" ]] \
+  || fail "FR-019 the run made a balanced-pair ledger lookup"; ok
+
+# --- FR-017: the PR form resolves the same document, same file --------
+PQ_CACHE2="$PQ/c-pr"; PQ_GH_LOG="$PQ/gh-pr.log"; : > "$PQ_GH_LOG"
+PQ_GOOSE_ARGS="$PQ/argv-pr.log"; : > "$PQ_GOOSE_ARGS"
+pq_out=$(pq_run "$PQ_CACHE2" "$repo/recipes" paraphrase 77 2>"$PQ/pr.err") \
+  || { cat "$PQ/pr.err" >&2; fail "FR-017 gsp paraphrase <pr> failed"; }
+ok
+[[ -s "$PQ_CACHE2/paraphrase-$PQ_SLUG.md" ]] \
+  || fail "FR-017 the PR form wrote no $PQ_CACHE2/paraphrase-$PQ_SLUG.md"; ok
+[[ $(tail -1 <<<"$pq_out") == "$PQ_CACHE2/paraphrase-$PQ_SLUG.md" ]] \
+  || fail "FR-017 the PR form printed no path"; ok
+cmp -s "$PQ_OUTFILE" "$PQ_CACHE2/paraphrase-$PQ_SLUG.md" \
+  || fail "OD-GSP-SPECQ-001-005 the two forms wrote different files"; ok
+pq_c2 "$PQ_GOOSE_ARGS" || fail "FR-021 c2 failed on the PR form"; ok
+pq_c4 "$PQ_GH_LOG" || fail "FR-021 c4 failed on the PR form"; ok
+grep -q '^pr view 77 ' "$PQ/gh-pr.log" \
+  || fail "FR-017 the PR form made no pr view call"; ok
+
+# --- FR-021 case 4's fault: a shim that records a `gh pr comment` -----
+PQ_CACHE3="$PQ/c-posts"; PQ_GH_LOG="$PQ/gh-posts.log"; : > "$PQ_GH_LOG"
+PQ_GOOSE_ARGS="$PQ/argv-posts.log"; : > "$PQ_GOOSE_ARGS"
+PQ_GH_POSTS=1 pq_run "$PQ_CACHE3" "$repo/recipes" paraphrase 77 \
+  >/dev/null 2>&1 \
+  || fail "FR-021 c4 fixture: the run itself failed"; ok
+grep -q '^pr comment ' "$PQ/gh-posts.log" \
+  || fail "FR-021 c4 fixture recorded no pr comment"; ok
+pq_c4 "$PQ/gh-posts.log" >/dev/null 2>&1 \
+  && fail "FR-021 c4 passed a log carrying a pr comment"; ok
+unset PQ_GH_POSTS
+
+# --- FR-018: the document form still writes its file with `gh` dead ---
+PQ_CACHE4="$PQ/c-ghfail"; PQ_GH_LOG="$PQ/gh-fail.log"; : > "$PQ_GH_LOG"
+PQ_GOOSE_ARGS="$PQ/argv-ghfail.log"; : > "$PQ_GOOSE_ARGS"
+PQ_GH_FAIL=1 pq_run "$PQ_CACHE4" "$repo/recipes" paraphrase "$PQ_DOC" \
+  >/dev/null \
+  2>"$PQ/ghfail.err" \
+  || { cat "$PQ/ghfail.err" >&2; fail "FR-018 the document form needs gh"; }
+ok
+[[ -s "$PQ_CACHE4/paraphrase-$PQ_SLUG.md" ]] \
+  || fail "FR-018 no file written with gh made to fail"; ok
+[[ ! -s $PQ_GH_LOG ]] || fail "FR-018 the document form called gh at all:
+$(cat "$PQ_GH_LOG")"; ok
+unset PQ_GH_FAIL
+
+# --- FR-017 item 4: a run that produces nothing fails, naming the path
+PQ_CACHE5="$PQ/c-empty"; PQ_GH_LOG="$PQ/gh-empty.log"; : > "$PQ_GH_LOG"
+PQ_GOOSE_ARGS="$PQ/argv-empty.log"; : > "$PQ_GOOSE_ARGS"
+PQ_GOOSE_OUT="$PQ/empty.md"
+if pq_run "$PQ_CACHE5" "$repo/recipes" paraphrase "$PQ_DOC" \
+     >"$PQ/empty.out" 2>"$PQ/empty.err"; then
+  fail "FR-017 an empty answer should exit non-zero"
+fi; ok
+grep -q "paraphrase-$PQ_SLUG.md" "$PQ/empty.err" \
+  || fail "FR-017 the empty-run failure does not name the path:
+$(cat "$PQ/empty.err")"; ok
+[[ ! -e "$PQ_CACHE5/paraphrase-$PQ_SLUG.md" ]] \
+  || fail "FR-017 an empty run left a file behind"; ok
+PQ_GOOSE_OUT="$PQ/answer.md"
+
+# --- FR-017 item 1: nothing to resolve exits non-zero, writes nothing -
+# A PR whose file list names no specification, and an argument that
+# resolves to nothing, each refuse BEFORE anything is written.
+cat > "$PQ/files-none.txt" <<'EOF'
+README.md
+specs/changes/2026-11-10-ens-specq-fixture-001-v1.0.0.md
+EOF
+PQ_CACHE6="$PQ/c-nospec"; PQ_GH_LOG="$PQ/gh-nospec.log"; : > "$PQ_GH_LOG"
+if PQ_GH_FILES="$PQ/files-none.txt" env PATH="$PQ/bin:$PATH" HOME="$PQ/home" \
+     GOOSE_RECIPE_PATH="$repo/recipes" GOOSE_SESSIONS_DB="$PQ/absent.db" \
+     GSP_CACHE="$PQ_CACHE6" GSP_MAIN="$PQ/main" GSP_REVIEWS="$PQ/reviews" \
+     GSP_WORKTREES="$PQ/wt" GSP_REPO=fixture/repo GSP_NO_DRIFT_CHECK=1 \
+     PQ_GH_LOG="$PQ_GH_LOG" PQ_GH_FILES="$PQ/files-none.txt" \
+     bash "$repo/bin/gsp" paraphrase 77 >/dev/null 2>"$PQ/nospec.err"; then
+  fail "FR-017 a PR with no specification should exit non-zero"
+fi; ok
+grep -q 'changes no specification' "$PQ/nospec.err" \
+  || fail "FR-017 the no-specification refusal does not say what:
+$(cat "$PQ/nospec.err")"
+ok
+[[ -z $(find "$PQ_CACHE6" -type f 2>/dev/null) ]] \
+  || fail "FR-017 the no-specification refusal wrote a file"; ok
+
+PQ_CACHE7="$PQ/c-nodoc"; PQ_GH_LOG="$PQ/gh-nodoc.log"; : > "$PQ_GH_LOG"
+if pq_run "$PQ_CACHE7" "$repo/recipes" paraphrase no-such-document.md \
+     >/dev/null 2>"$PQ/nodoc.err"; then
+  fail "FR-017 an unresolvable document should exit non-zero"
+fi; ok
+[[ -z $(find "$PQ_CACHE7" -type f 2>/dev/null) ]] \
+  || fail "FR-017 the unresolvable-document refusal wrote a file"; ok
+
+# --- FR-017 item 5: opt-in and manual - nothing calls it -------------
+# Every lane in bin/gsp runs its steps as `"$0" <cmd>`, so one grep
+# covers define, specnew, specreview, specloop, feature, review and
+# loop at once; `goose_run spec-paraphrase` appears exactly once, in the
+# arm itself; and no recipe, helper or gate names the command.
+grep -q '"\$0" paraphrase' "$repo/bin/gsp" \
+  && fail "FR-017 item 5: a bin/gsp lane runs paraphrase as a step"; ok
+[[ $(grep -c 'goose_run spec-paraphrase' "$repo/bin/gsp") == 1 ]] \
+  || fail "FR-017 item 5: spec-paraphrase is run from more than one place"
+ok
+pq_callers=$(grep -rl 'gsp paraphrase' "$repo/recipes" "$repo/libexec" \
+              2>/dev/null || true)
+[[ -z $pq_callers ]] \
+  || fail "FR-017 item 5: a recipe or helper names the command:
+$pq_callers"; ok
+# And it is no `gsp ready` condition: the arm that computes them never
+# mentions it.
+awk '$0 == "ready)" { inblk = 1; next } inblk && /^[a-z]/ { exit }
+     inblk { print }' "$repo/bin/gsp" | grep -q paraphrase \
+  && fail "FR-017 item 5: the ready arm names paraphrase"; ok

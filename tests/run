@@ -104,6 +104,13 @@ source "$here/gates"
 # ahead of the corpus cases, so an unrelated red case cannot hide them.
 source "$here/prguard"
 
+# ENS-GSP-SPECQ-001 §6.8 (FR-016..FR-021) paraphrase cases, same
+# placement and the same reason: ahead of the corpus cases, so the
+# recipe's shape, the written file, the silent `gh` log and the four
+# discovery surfaces are never hidden behind an unrelated failure.
+# Offline: a `goose` shim, a `gh` shim and a throw-away $GSP_CACHE.
+source "$here/specq"
+
 # ENS-GSP-VERD-001 structured-verdict cases, same placement and the same
 # reason: ahead of the corpus cases, so the schema-identity check, the
 # extract/render/mismatch helpers and the JSON-first call sites are
