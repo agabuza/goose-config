@@ -1,13 +1,19 @@
 id: ENS-GSP-ASBUILT-001-ADOPT
 title: Does the owner adopt ENS-GSP-ASBUILT-001 as drafted?
-status: proposed
-decided_by: owner
-date: 2026-11-09
+status: accepted
+decided_by: owner (2026-11-10, in session)
+date: 2026-11-10
 scope: ENS-GSP-ASBUILT-001 (the whole document)
 supersedes: none
 enforced_by: tests/asbuilt (every FR row) once the unit is built
 revisit_when: a sweep's report is read and acted on twice and the …
 ---
+**Owner decision, 2026-11-10: accepted as proposed** (the owner, in
+session, ratifying the overnight run's decisions log). This status
+supersedes the drafting text below: where it calls this record
+`proposed`, a delegated call or awaiting the owner, it records how the
+record was drafted, not its standing now.
+
 **revisit_when:** a sweep's report is read and acted on twice and the
 selection was wrong both times — which would mean the anchoring rule,
 not the cadence, is the thing to fix

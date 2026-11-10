@@ -72,7 +72,7 @@ its directory's `decisions/`; its history is in `changes/`.
 - **ENS-GSP-SKILL-001** (Proposed) — `features/operator-skill/`
   `GSP_OPERATOR_SKILL_SPECIFICATION.md`: A Claude Code operator skill
   for `gsp`, installed by `sync-goose-config` and drift-gated.
-- **ENS-GSP-ASBUILT-001** (Proposed) — `features/asbuilt-sweep/`
+- **ENS-GSP-ASBUILT-001** (Accepted) — `features/asbuilt-sweep/`
   `GSP_ASBUILT_SWEEP_SPECIFICATION.md`: An incremental, bounded
   as-built drift sweep over a spec corpus; `gsp asbuilt`, report only.
 
