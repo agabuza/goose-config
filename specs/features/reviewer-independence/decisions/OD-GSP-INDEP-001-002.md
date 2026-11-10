@@ -8,8 +8,11 @@ supersedes: none
 enforced_by: tests/independence (§7 item 1 cases 3, 4 and 5)
 revisit_when: a same-vendor fallback round posts a READY that an …
 ---
-**Owner decision, 2026-11-10:** accepted as proposed (the owner, in
-session, ratifying the overnight run's decisions log).
+**Owner decision, 2026-11-10: accepted as proposed** (the owner, in
+session, ratifying the overnight run's decisions log). This status
+supersedes the drafting text below: where it calls this record
+`proposed`, a delegated call or awaiting the owner, it records how the
+record was drafted, not its standing now.
 
 **revisit_when:** a same-vendor fallback round posts a READY that an
 independent round then reopens, which would be direct evidence that the

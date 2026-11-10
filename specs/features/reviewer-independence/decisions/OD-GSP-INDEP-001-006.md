@@ -8,8 +8,11 @@ supersedes: none
 enforced_by: none
 revisit_when: $GSP_CACHE/authors/ is large enough to notice, or a branch …
 ---
-**Owner decision, 2026-11-10:** accepted as proposed (the owner, in
-session, ratifying the overnight run's decisions log).
+**Owner decision, 2026-11-10: accepted as proposed** (the owner, in
+session, ratifying the overnight run's decisions log). This status
+supersedes the drafting text below: where it calls this record
+`proposed`, a delegated call or awaiting the owner, it records how the
+record was drafted, not its standing now.
 
 **revisit_when:** `$GSP_CACHE/authors/` is large enough to notice, or a
 branch slug collision is observed to have dropped a reviewer that need
