@@ -802,9 +802,11 @@ implementing PR may not ship:
 2. **It never changes the outcome.** The primary command's exit code,
    stdout and stderr are identical to the same command run with
    `GSP_ASBUILT_AUTO=0`, except for at most one `note` line naming the
-   log path. The detached sweep's own exit code is recorded in its
-   `auto` record and is discarded by the parent, so a sweep that exits
-   3 at the quota preflight never turns a green `gsp build` red.
+   log path. The detached sweep's own exit code is carried by its
+   `auto` record's `<outcome>` (FR-003: `0` -> `complete` or `partial`,
+   `3` -> `quota`, `5` -> `no-verdict`, anything else -> `error`) and is
+   discarded by the parent, so a sweep that exits 3 at the quota
+   preflight never turns a green `gsp build` red.
 3. **It never shares the parent's streams or ledger.** The sweep writes
    only under `$GSP_CACHE` (FR-009) and does not inherit the parent's
    `RUN_LEDGER`, so the parent's retrospective counts the parent's
