@@ -855,9 +855,11 @@ unattended work nobody is waiting on, and a refusal the operator can
 re-run costs less than a terminal held open for up to half an hour.
 What it says depends on who asked for it:
 
-- **manual** (no `--auto`): one line on stderr naming the lock and the
-  newest `$GSP_CACHE/asbuilt/auto-*.log`, and exit 4 (FR-007). The
-  operator asked for a sweep and must never be told one happened.
+- **manual** (no `--auto`): one line on stderr naming the lock, and
+  the newest `$GSP_CACHE/asbuilt/auto-*.log` when there is one — the
+  live sweep may be another manual run, which writes no such log —
+  and exit 4 (FR-007). The operator asked for a sweep and must never
+  be told one happened.
 - **automatic** (`--auto`): nothing beyond its own log, exit 4 — which
   FR-017 discards — and **no `auto` record**, because a run that spent
   nothing must not consume FR-016's interval.
