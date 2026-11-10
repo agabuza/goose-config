@@ -717,7 +717,9 @@ check **f. NECESSITY AND REUSE** immediately after check e
    unnecessary-detail finding. MINOR and not MAJOR because the document
    is not wrong, it is carrying something nobody consumes; and
    ENS-WORKFLOW-001 FR-004c keeps MINOR advisory, so this row can never
-   buy a round or change a verdict.
+   buy a round or change a verdict. That reasoning is this document's:
+   the recipe's row 1 states the class it produces and does not name the
+   class it does not (FR-012).
 2. **An added rule another specification or component already
    governs.** Reported under **check b, contradiction**, with both sides
    quoted one line each — the new clause and the existing clause or
@@ -769,10 +771,12 @@ in this corpus is `specs/state/decisions.md` — this corpus's
 it — and in the storefront corpus is that repository's own register.
 *Acceptance:* `tests/specq` asserts the check-f block names `OWNER`,
 `decisions[]`, `at most one` and `research brief`; that the sentences
-naming `OWNER` also name `never graded`; and that every line of the
-block naming `BLOCKER` or `MAJOR` also names `check b` — so the only
-blocking route check f has is row 2's, and a later edit that grades the
-OWNER question or row 1 reds the gate.
+naming `OWNER` also name `never graded`; and that, splitting the block
+at its three row markers, rows 1 and 3 and the OWNER sentences name
+neither `BLOCKER` nor `MAJOR`, while row 2 names `check b` — so the
+only blocking route check f has is row 2's, and a later edit that grades
+the OWNER question or row 1 reds the gate. The assertion is per row and
+not per line: where a row's prose wraps is the implementer's.
 
 **FR-013.** FR-011 row 3 applies to a document the PR under review
 **creates** — a file the PR's own diff adds — and to no other. A
@@ -821,8 +825,10 @@ other suites are, so that `bash tests/run` runs it and a failure in it
 fails the gate. It SHOULD sit beside `install` and `skill` in the run
 order, the two suites that gate the same manifest and `INSTALL.md`
 surfaces, but the gate's result does not depend on where it sits. It
-runs offline — no network, no model call, `gh` and `goose` shimmed to
-fail — and fails when any of these is true:
+runs offline: it makes no network request and no model call, and it
+reaches the same result with `gh` and `goose` made to fail. How it is
+kept offline is the implementer's (ENS-WORKFLOW-001 §2.4). It fails
+when any of these is true:
 
 1. `recipes/templates/spec-skeleton.md` is absent, or is not a line of
    `install-manifest.txt`, or a `recipes/` manifest line names a file
@@ -844,14 +850,14 @@ fail — and fails when any of these is true:
 A false positive has one escape hatch and it is not a suppression list:
 the recipe or the skeleton is rewritten so it no longer carries the
 thing the check names.
-*Acceptance:* the cases above, each driven by a fixture copy of
-`recipes/` under `$tmp` with exactly one fault injected — a deleted
-skeleton, a manifest line naming a missing file, a `skeleton` parameter
-marked optional, a re-embedded `## 0. Document control` block, a
-`prompt:` with the research heading removed, an `instructions:` with
-check f removed, an unbumped `version:`, an 81-column line — and each
-asserted to fail; plus one case asserting the real `recipes/` tree
-passes every check.
+*Acceptance:* the cases above, each driven by a throwaway copy of
+`recipes/` carrying exactly one injected fault and leaving the real tree
+unmodified — a deleted skeleton, a manifest line naming a missing file,
+a `skeleton` parameter marked optional, a re-embedded
+`## 0. Document control` block, a `prompt:` with the research heading
+removed, an `instructions:` with check f removed, an unbumped
+`version:`, an 81-column line — and each asserted to fail; plus one case
+asserting the real `recipes/` tree passes every check.
 
 ### 6.8 Implementing-PR hand-off
 
@@ -935,7 +941,8 @@ This specification is satisfied when:
 
 1. Every requirement in §6 has a case in a new `tests/specq`, sourced
    by `tests/run` the way `install` and `skill` are, running offline —
-   no network, no model call, every `gh` and `goose` shimmed to fail.
+   no network request, no model call, the same result with `gh` and
+   `goose` made to fail (FR-015).
 2. `env -i HOME=<home> PATH=<path> bash tests/run` exits 0.
 3. Every recipe under `recipes/` still parses as YAML, and
    `gsp-recipe-lint --recipes recipes --registry libexec/models.json`
