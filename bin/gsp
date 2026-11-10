@@ -930,8 +930,15 @@ PY
 # finds nothing better (FR-009). `loop` and `specloop` add no call of
 # their own: they drive the arms that gate themselves, and FR-017's
 # cache makes the repeat free.
+#
+# "Every rung" therefore means every rung THIS lane may hand goose_run,
+# not the recipe's pin alone: the caller's role override, the balanced
+# pair goose_run puts in front of rung 0, any tier the arm selects after
+# this gate (`--also`), and the ladder. Missing one of those is a lane
+# halted over a rung it was never going to call.
 quota_lane_gate() {   # quota_lane_gate <recipe> [--provider P] [--model M]
-  local recipe=$1 rung p m qrc line r0p r0m
+                      #                 [--also P M]...
+  local recipe=$1 rung p m qrc line r0p r0m pair pinned=0
   shift
   quota_on || return 0
   # Rung 0 is what goose_run will actually call: the caller's role
@@ -939,23 +946,45 @@ quota_lane_gate() {   # quota_lane_gate <recipe> [--provider P] [--model M]
   # Checking the recipe pin alone gated a rung the run never used (a
   # dead dashscope/glm-5.2 while the role was pinned to Claude).
   r0p=$(recipe_provider "$recipe"); r0m=$(recipe_model "$recipe")
+  local -a also=()
   while (( $# )); do
     case $1 in
-      --provider) r0p=${2:-}; shift 2 ;;
-      --model) r0m=${2:-}; shift 2 ;;
+      --provider) r0p=${2:-}; pinned=1; shift 2 ;;
+      --model) r0m=${2:-}; pinned=1; shift 2 ;;
+      # A rung this lane's own LATER selection may hand goose_run,
+      # named by the arm because only the arm knows it: the review
+      # arm's amendment and autotier tiers are chosen after the clone,
+      # which is after this gate by FR-010's own ordering. Not a ladder
+      # rung, so GSP_NO_FALLBACK does not drop it - goose_run will be
+      # handed it as an explicit pin.
+      --also) also+=("${2:-} ${3:-}"); shift 3 ;;
       *) shift ;;
     esac
   done
   local -a seen=() blocked=()
-  # Then the ladder behind it, unless GSP_NO_FALLBACK=1 makes rung 0
-  # the only rung. A pin the recipe does not state is not a rung, and a
-  # duplicate is one rung asked about twice.
+  # Then the pair, the deferred rungs and the ladder - the ladder unless
+  # GSP_NO_FALLBACK=1, which drops it there too. A pin the recipe does
+  # not state is not a rung, and a duplicate is one rung asked twice.
   while IFS= read -r rung; do
     p=${rung%% *}; m=${rung#* }
     [[ -n $p && -n $m && $p != "$m" ]] || continue
     case " ${seen[*]:-} " in *" $p $m "*) continue ;; esac
     seen+=("$p $m")
   done < <(printf '%s %s\n' "$r0p" "$r0m"
+           # With no caller pin, goose_run orders a checking role's
+           # BALANCED PAIR in FRONT of rung 0 (bin/gsp:1538) - under
+           # GSP_NO_FALLBACK=1 too - so the rung it calls is a pair
+           # member and not the recipe's pin. Read `reviewer_pair`,
+           # never `balanced_rungs`: this question must not advance the
+           # round-robin counter that decides who leads the real run.
+           # The dashscope seat is conditioned exactly as that pair is.
+           if (( ! pinned )) && pair=$(reviewer_pair "$recipe"); then
+             printf '%s\n' "${pair%%$'\n'*}"
+             if dashscope_configured; then
+               printf '%s\n' "${pair#*$'\n'}"
+             fi
+           fi
+           if (( ${#also[@]} )); then printf '%s\n' "${also[@]}"; fi
            [[ ${GSP_NO_FALLBACK:-0} == 1 ]] || ladder_for "$recipe")
   (( ${#seen[@]} )) || return 0
   for rung in "${seen[@]}"; do
@@ -4376,7 +4405,31 @@ review)
   case_round_cap "$pr" || exit 4
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
-  quota_lane_gate "${GSP_REVIEW_RECIPE:-pr-review}" "${REVIEW_OVERRIDE[@]}"
+  #
+  # With no role override of its own, this arm picks a tier LATER, after
+  # the clone the gate exists to avoid: ENS-GSP-AMEND-001 FR-005's
+  # amendment rung and autotier's both write REVIEW_OVERRIDE below, and
+  # goose_run then runs the rung they wrote. Those are rungs of this
+  # lane, so the gate is told about them; without that it halted the
+  # lane over a `pr-review` pin the round was never going to call.
+  # Only the preconditions readable here gate each candidate - the
+  # amendment's own plan decision needs the clone, so a candidate named
+  # here is a rung that MAY run, which is exactly FR-010's test: a rung
+  # with quota means the setup is not wasted.
+  REVIEW_ALSO=()
+  if (( ${#REVIEW_OVERRIDE[@]} == 0 )); then
+    if [[ ${GSP_AMEND_DISABLE:-0} != 1 && -n $(ready_ack_sha "$pr") \
+          && -r "$RECIPES/${GSP_REVIEW_RECIPE:-pr-review}-amendment.yaml" ]]
+    then
+      REVIEW_ALSO+=(--also "${GSP_AMEND_PROVIDER:-chatgpt_codex}" \
+                           "${GSP_AMEND_MODEL:-gpt-5.6-terra}")
+    fi
+    if [[ ${GSP_REVIEW_AUTOTIER:-0} == 1 ]]; then
+      REVIEW_ALSO+=(--also chatgpt_codex gpt-5.6-terra)
+    fi
+  fi
+  quota_lane_gate "${GSP_REVIEW_RECIPE:-pr-review}" "${REVIEW_OVERRIDE[@]}" \
+    "${REVIEW_ALSO[@]}"
   REVIEW="$REVIEWS/review-pr$pr"
   mkdir -p "$REVIEWS"
   # One reviewer per PR at a time. Two runs sharing a checkout would yank the
