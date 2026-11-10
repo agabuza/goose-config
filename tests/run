@@ -67,6 +67,17 @@ source "$here/install"
 # suites above: a red case there must not hide the drift guard.
 source "$here/skill"
 
+# ENS-GSP-ASBUILT-001 as-built sweep cases, sourced immediately after
+# the skill suite: this unit extends the same three surfaces those two
+# gate - install-manifest.txt, INSTALL.md and the operator skill's
+# pointers - and its FR-012 case reads the row it adds there. Ahead of
+# the corpus cases for the reason every suite above it is (FR-015): a
+# red case elsewhere must not hide this gate. Every case is offline -
+# the corpus is a throw-away git repository in $tmp, `goose` and `gh`
+# are shims, `gsp-quota` is a fixture that exits with a chosen code,
+# and no case reads the live corpus or the live cache.
+source "$here/asbuilt"
+
 # ENS-GSP-LADR-001 ladder correctness cases, same placement and the same
 # reason: classify_out's tail-phrase check, the post-condition registry
 # and gsp probe's concurrency must not sit behind an unrelated failure.

@@ -27,6 +27,7 @@ flow:
 ```bash
 install -Dm755 bin/gsp ~/.local/bin/gsp
 install -Dm755 libexec/gsp-amendment ~/.local/libexec/gsp-amendment
+install -Dm755 libexec/gsp-asbuilt ~/.local/libexec/gsp-asbuilt
 install -Dm755 libexec/gsp-calibration ~/.local/libexec/gsp-calibration
 install -Dm755 libexec/gsp-case ~/.local/libexec/gsp-case
 install -Dm755 libexec/gsp-circuit ~/.local/libexec/gsp-circuit

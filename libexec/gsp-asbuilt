@@ -1,0 +1,486 @@
+#!/usr/bin/env python3
+"""gsp-asbuilt - incremental as-built drift selection (ENS-GSP-ASBUILT-001).
+
+The sweep is `gsp verify` run on a selection. Which documents that
+selection holds, which cite no code at all, what was already swept and
+what one run's verdict JSON says that differs from the document are all
+data structure work, so they live here and not in `bin/gsp` (H-02).
+
+Subcommands (stdout only, one record per line, tab separated):
+
+  candidates --main DIR
+        FR-001's candidate set: <doc-id>  <path>  <cited>, index order.
+  select --main DIR --base REF --since SHA|none [--cache FILE]
+        FR-001/FR-005: <doc-id>  <path>  <changed>  <cited>
+        <last-swept|never>, oldest-swept first.
+  unanchored --main DIR
+        FR-002: <doc-id>  <path> per candidate citing no resolvable file.
+  render --json FILE --doc-id ID --path PATH
+        FR-006: the per-document block - the counts line and ONLY the
+        DRIFTED, UNSUPPORTED and UNCHECKABLE entries of coverage[].
+  state show --main DIR [--cache FILE]
+        FR-003: the `sweep` sha for that checkout or `none` on line 1,
+        then <doc-id>  <sha>  <iso> per `doc` marker.
+  state advance --main DIR --sha SHA --docs FILE [--partial]
+        FR-003: rewrite that checkout's records, leaving every other
+        checkout's bytes untouched. `--partial` writes the `doc`
+        markers and leaves the `sweep` line exactly as it was, which is
+        FR-007's incomplete sweep: the marker neither advances nor is
+        lost, so the next run still reaches the rest (§0.3).
+
+Every subcommand takes --cache (default $GSP_CACHE/asbuilt.state), so
+the swept markers and FR-005's order are inputs a test supplies rather
+than ambient facts - exactly as --file is for libexec/gsp-circuit.
+
+Standard library only, no new dependency (H-02). No network, no model
+call, no `git` write, and nothing written outside --cache (FR-009).
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+NAME = "gsp-asbuilt"
+NEVER = "never"
+NO_WINDOW = ("", "none", "NONE", "None")
+# ENS-GSP-CORPUS-001 FR-001 makes these two the map and the house rules;
+# neither is a specification, so neither is ever a candidate (FR-001).
+NOT_SPECS = ("specs/README.md", "specs/constitution.md")
+# FR-006 reports only the differences. `MATCHES` is counted, never listed.
+DIFFERENCES = ("DRIFTED", "UNSUPPORTED", "UNCHECKABLE")
+VERDICTS = ("MATCHES",) + DIFFERENCES
+# A single-backtick token. The pattern excludes backticks, so ``x`` and a
+# fenced block's delimiter cannot be read as one citation.
+TOKEN_RE = re.compile(r"`([^`\n]+)`")
+FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
+DEPRECATED_RE = re.compile(r"\bdeprecated\b", re.I)
+INSTALL_HINT = ("run `sync-goose-config --install` "
+                "(INSTALL.md, ENS-GSP-INSTALL-001 FR-008)")
+
+
+def die(msg: str) -> "None":
+    raise SystemExit("%s: %s" % (NAME, msg))
+
+
+def warn(msg: str) -> None:
+    print("%s: %s" % (NAME, msg), file=sys.stderr)
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+# ---------------------------------------------------------------------
+# The index, as a module rather than a subprocess, so FR-001's candidate
+# rule reads the index's own state_map and one vocabulary governs both
+# (libexec/gsp-spec-index:62).
+def index_module():
+    # Loading the index writes NOTHING beside it: a SourceFileLoader
+    # caches bytecode by default, which would put a __pycache__ into
+    # whichever libexec/ the index was found in - a file outside
+    # $GSP_CACHE, which FR-009 forbids outright.
+    sys.dont_write_bytecode = True
+    here = Path(__file__).resolve().parent
+    for cand in (os.environ.get("GSP_SPEC_INDEX", ""),
+                 str(here / "gsp-spec-index"),
+                 str(Path.home() / ".local" / "libexec"
+                     / "gsp-spec-index")):
+        if cand and os.access(cand, os.R_OK):
+            loader = importlib.machinery.SourceFileLoader("gsp_ix", cand)
+            spec = importlib.util.spec_from_loader("gsp_ix", loader)
+            mod = importlib.util.module_from_spec(spec)
+            loader.exec_module(mod)
+            return mod
+    die("gsp-spec-index is not installed - " + INSTALL_HINT)
+
+
+def resolved_main(main: str) -> Path:
+    root = Path(main).expanduser()
+    if not root.is_dir():
+        die("--main %s is not a directory" % main)
+    root = root.resolve()
+    if not (root / "specs").is_dir():
+        die("--main %s has no specs/ - it is not a corpus" % root)
+    return root
+
+
+def candidates(root: Path):
+    """FR-001: every document the index lists, less the two files that
+    sit directly in specs/ and less anything superseded or deprecated."""
+    ix = index_module()
+    out = []
+    for doc in ix.build(str(root))["docs"]:
+        if doc["path"] in NOT_SPECS:
+            continue
+        status = doc.get("status") or ""
+        if ix.state_map(status) == "superseded":
+            continue
+        if DEPRECATED_RE.search(status):
+            continue
+        out.append(doc)
+    return out
+
+
+# ---------------------------------------------------------------------
+# FR-001's cited-path rule, stated once.
+def cited_path(root: Path, token: str) -> str:
+    """The repo-relative file a single-backtick token anchors to, or ''.
+
+    The token is taken up to its first `:`, so `bin/gsp:1574` yields
+    `bin/gsp`. A token containing whitespace is not a path; an absolute
+    one, or one resolving outside root, is discarded; and the target
+    must be a FILE, because a directory would anchor the document to
+    everything beneath it.
+    """
+    if not token or any(ch.isspace() for ch in token):
+        return ""
+    tok = token.split(":", 1)[0]
+    if not tok or tok.startswith("~") or os.path.isabs(tok):
+        return ""
+    try:
+        target = (root / tok).resolve()
+        rel = target.relative_to(root)
+    except (OSError, ValueError):
+        return ""
+    if not target.is_file():
+        return ""
+    return str(rel)
+
+
+def cited_paths(root: Path, rel: str):
+    """Every distinct cited path in one document, first mention first.
+    A token inside a fenced code block is skipped: a fence here is
+    example input rather than a citation."""
+    try:
+        text = (root / rel).read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        warn("%s is unreadable (%s) - read as citing nothing" % (rel, exc))
+        return []
+    found, seen, fenced = [], set(), False
+    for line in text.splitlines():
+        if FENCE_RE.match(line):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        for token in TOKEN_RE.findall(line):
+            path = cited_path(root, token)
+            if path and path not in seen:
+                seen.add(path)
+                found.append(path)
+    return found
+
+
+# ---------------------------------------------------------------------
+# The window. Read-only `git` against --main, and never a fetch (FR-009).
+def git_out(root: Path, *args):
+    try:
+        proc = subprocess.run(["git", "-C", str(root)] + list(args),
+                              stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL)
+    except OSError as exc:
+        return 1, "%s" % exc
+    return proc.returncode, proc.stdout.decode("utf-8", "replace")
+
+
+def changed_set(root: Path, since: str, base: str):
+    """The files the window touched, or None when every candidate is
+    selected. FR-001: with `--since none` no `git diff` is run, and a
+    `--since` --main cannot resolve says so and behaves as `none` - a
+    sweep that cannot tell what changed must consider everything,
+    never nothing."""
+    if since in NO_WINDOW:
+        return None
+    rc, _ = git_out(root, "rev-parse", "--verify", "--quiet",
+                    "%s^{commit}" % since)
+    if rc != 0:
+        warn("--since %s is not a commit %s can resolve - selecting "
+             "every candidate" % (since, root))
+        return None
+    rc, out = git_out(root, "diff", "--name-only",
+                      "%s..%s" % (since, base))
+    if rc != 0:
+        warn("git diff %s..%s failed - selecting every candidate"
+             % (since, base))
+        return None
+    return {line.strip() for line in out.splitlines() if line.strip()}
+
+
+# ---------------------------------------------------------------------
+# FR-003: the state file. One $GSP_CACHE serves every checkout on the
+# machine, so every record is keyed by the absolute --main path and a
+# storefront sha can never be read as a goose-config one.
+def cache_path(args) -> str:
+    if getattr(args, "cache", None):
+        return args.cache
+    base = os.environ.get("GSP_CACHE") or str(Path.home() / ".cache"
+                                              / "gsp")
+    return os.path.join(base, "asbuilt.state")
+
+
+def parse_state(path: str):
+    """(records, malformed, read) for the state file. A record is the
+    raw line with its fields; nothing is repaired in place."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            raw = fh.read()
+    except FileNotFoundError:
+        return [], 0, True
+    except OSError as exc:
+        warn("%s is unreadable (%s) - read as empty" % (path, exc))
+        return [], 0, False
+    records, malformed = [], 0
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        fields = line.split("\t")
+        if fields[0] == "sweep" and len(fields) == 4:
+            records.append((line, fields))
+        elif fields[0] == "doc" and len(fields) == 5:
+            records.append((line, fields))
+        else:
+            malformed += 1
+    if malformed:
+        warn("%s has %d malformed line(s) - read as empty, never "
+             "repaired in place" % (path, malformed))
+    return records, malformed, True
+
+
+def markers(path: str, main: str):
+    """FR-003: this checkout's `sweep` sha and its `doc` markers. A
+    malformed file yields neither - losing a marker costs one wider
+    sweep, and guessing at a half-written one costs a false 'no
+    drift'."""
+    records, malformed, _ = parse_state(path)
+    if malformed:
+        return "", {}
+    sweep, docs = "", {}
+    for _, fields in records:
+        if fields[1] != main:
+            continue
+        if fields[0] == "sweep":
+            sweep = fields[2]
+        else:
+            docs[fields[2]] = (fields[3], fields[4])
+    return sweep, docs
+
+
+def write_state(path: str, lines) -> None:
+    parent = os.path.dirname(path) or "."
+    os.makedirs(parent, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        for line in lines:
+            fh.write(line + "\n")
+    os.replace(tmp, path)
+
+
+# ---------------------------------------------------------------------
+def cmd_candidates(args) -> int:
+    root = resolved_main(args.main)
+    for doc in candidates(root):
+        print("%s\t%s\t%d" % (doc["id"], doc["path"],
+                              len(cited_paths(root, doc["path"]))))
+    return 0
+
+
+def cmd_select(args) -> int:
+    root = resolved_main(args.main)
+    window = changed_set(root, args.since, args.base)
+    _, docs = markers(cache_path(args), str(root))
+    rows = []
+    for order, doc in enumerate(candidates(root)):
+        cited = cited_paths(root, doc["path"])
+        if window is None:
+            # No window is every window: with `--since none` each cited
+            # path counts as changed, so FR-005's tie-break still has a
+            # total order to work with.
+            changed = len(cited)
+        else:
+            changed = sum(1 for path in cited if path in window)
+            if changed == 0:
+                continue
+        mark = docs.get(doc["id"])
+        rows.append(((1 if mark else 0), (mark[1] if mark else ""),
+                     -changed, order, doc["id"], doc["path"], changed,
+                     len(cited), mark[1] if mark else NEVER))
+    # FR-005 (OD-GSP-ASBUILT-001-003): never swept first, then the
+    # oldest `doc` marker, then the larger <changed>, then index path
+    # order - so the order is total and deterministic.
+    rows.sort(key=lambda row: row[:4])
+    for row in rows:
+        print("%s\t%s\t%d\t%d\t%s" % row[4:])
+    return 0
+
+
+def cmd_unanchored(args) -> int:
+    root = resolved_main(args.main)
+    for doc in candidates(root):
+        if not cited_paths(root, doc["path"]):
+            print("%s\t%s" % (doc["id"], doc["path"]))
+    return 0
+
+
+def cmd_render(args) -> int:
+    """FR-006: one document's block, from the JSON `gsp verify` already
+    wrote - never from the model's rendered prose."""
+    try:
+        with open(args.json, encoding="utf-8") as fh:
+            obj = json.load(fh)
+    except (OSError, ValueError) as exc:
+        die("%s is not readable verdict JSON (%s)" % (args.json, exc))
+    coverage = obj.get("coverage") or []
+    if not isinstance(coverage, list):
+        die("%s has no coverage[] array" % args.json)
+    counts = {word: 0 for word in VERDICTS}
+    groups = {word: [] for word in DIFFERENCES}
+    other = 0
+    for claim in coverage:
+        if not isinstance(claim, dict):
+            other += 1
+            continue
+        word = str(claim.get("verdict", "")).strip().upper()
+        if word in counts:
+            counts[word] += 1
+        else:
+            other += 1
+        if word in groups:
+            groups[word].append(claim)
+    print("### %s — %s" % (args.doc_id, args.path))
+    print()
+    print("claims: %d — matches %d, drifted %d, unsupported %d, "
+          "uncheckable %d%s"
+          % (len(coverage), counts["MATCHES"], counts["DRIFTED"],
+             counts["UNSUPPORTED"], counts["UNCHECKABLE"],
+             (", unrecognised %d" % other) if other else ""))
+    print()
+    if not any(groups[word] for word in DIFFERENCES):
+        print("No drift detected.")
+        return 0
+    for word in DIFFERENCES:
+        if not groups[word]:
+            continue
+        print("**%s**" % word)
+        print()
+        for claim in groups[word]:
+            print("- %s" % one_line(claim.get("claim", "")))
+            print("  - evidence: %s"
+                  % one_line(claim.get("evidence", "")))
+        print()
+    return 0
+
+
+def one_line(value) -> str:
+    return re.sub(r"\s+", " ", str(value)).strip() or "(none stated)"
+
+
+def cmd_state_show(args) -> int:
+    root = resolved_main(args.main)
+    sweep, docs = markers(cache_path(args), str(root))
+    print(sweep or "none")
+    for doc_id in sorted(docs):
+        sha, when = docs[doc_id]
+        print("%s\t%s\t%s" % (doc_id, sha, when))
+    return 0
+
+
+def cmd_state_advance(args) -> int:
+    root = resolved_main(args.main)
+    main = str(root)
+    path = cache_path(args)
+    records, _, _ = parse_state(path)
+    # Every other checkout's bytes survive verbatim; only this one's
+    # records are rewritten (FR-003).
+    kept = [line for line, fields in records if fields[1] != main]
+    try:
+        with open(args.docs, encoding="utf-8") as fh:
+            swept = [line.split("\t")[0].strip()
+                     for line in fh if line.strip()]
+    except OSError as exc:
+        die("--docs %s is unreadable (%s)" % (args.docs, exc))
+    mine = [line for line, fields in records
+            if fields[1] == main and fields[0] == "sweep"]
+    _, previous = markers(path, main)
+    when = args.now or now_iso()
+    fresh = dict(previous)
+    for doc_id in swept:
+        fresh[doc_id] = (args.sha, when)
+    out = list(kept)
+    # FR-007: an incomplete sweep keeps its per-document markers, which
+    # is what lets the next run reach the rest (§0.3), and leaves the
+    # `sweep` marker's own bytes exactly as they were - the marker is
+    # neither advanced nor lost.
+    if args.partial:
+        out.extend(mine[-1:])
+    else:
+        out.append("sweep\t%s\t%s\t%s" % (main, args.sha, when))
+    for doc_id in sorted(fresh):
+        sha, stamp = fresh[doc_id]
+        out.append("doc\t%s\t%s\t%s\t%s" % (main, doc_id, sha, stamp))
+    write_state(path, out)
+    return 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog=NAME, description=__doc__)
+    sub = parser.add_subparsers(dest="cmd")
+
+    def with_cache(p):
+        p.add_argument("--cache", default="")
+        return p
+
+    p = sub.add_parser("candidates")
+    p.add_argument("--main", required=True)
+
+    p = with_cache(sub.add_parser("select"))
+    p.add_argument("--main", required=True)
+    p.add_argument("--base", required=True)
+    p.add_argument("--since", required=True)
+
+    p = sub.add_parser("unanchored")
+    p.add_argument("--main", required=True)
+
+    p = sub.add_parser("render")
+    p.add_argument("--json", required=True)
+    p.add_argument("--doc-id", dest="doc_id", required=True)
+    p.add_argument("--path", required=True)
+
+    p = sub.add_parser("state")
+    ssub = p.add_subparsers(dest="state_cmd")
+    sp = with_cache(ssub.add_parser("show"))
+    sp.add_argument("--main", required=True)
+    sp = with_cache(ssub.add_parser("advance"))
+    sp.add_argument("--main", required=True)
+    sp.add_argument("--sha", required=True)
+    sp.add_argument("--docs", required=True)
+    sp.add_argument("--partial", action="store_true")
+    sp.add_argument("--now", default="")
+
+    args = parser.parse_args(argv)
+    if args.cmd == "candidates":
+        return cmd_candidates(args)
+    if args.cmd == "select":
+        return cmd_select(args)
+    if args.cmd == "unanchored":
+        return cmd_unanchored(args)
+    if args.cmd == "render":
+        return cmd_render(args)
+    if args.cmd == "state":
+        if args.state_cmd == "show":
+            return cmd_state_show(args)
+        if args.state_cmd == "advance":
+            return cmd_state_advance(args)
+    parser.print_usage(sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
