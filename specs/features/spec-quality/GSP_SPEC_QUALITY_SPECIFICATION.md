@@ -967,4 +967,4 @@ This specification is satisfied when:
 11. This specification PR and its implementing PR are never
     self-merged (H-05, ENS-WORKFLOW-001 §5).
 
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.0.1
