@@ -1952,10 +1952,13 @@ goose_run() {
         transient)
           if (( attempt <= tries )); then
             back=$(( 15 * (1 << (attempt - 1)) ))
-            note "$recipe on ${prov:-$r0_p}: ${post_detail:-upstream overloaded} - retrying in ${back}s (attempt $((attempt+1))/$((tries+1)))"
+            note "$recipe on ${prov:-$r0_p}:" \
+              "${post_detail:-upstream overloaded} - retrying in ${back}s" \
+              "(attempt $((attempt+1))/$((tries+1)))"
             sleep "$back"; continue
           fi
-          note "$recipe on ${prov:-$r0_p}: ${post_detail:-still overloaded} after $((tries+1)) attempts" ;;
+          note "$recipe on ${prov:-$r0_p}:" \
+            "${post_detail:-still overloaded} after $((tries+1)) attempts" ;;
         quota)
           note "$recipe on ${prov:-$r0_p}: subscription limit reached"
           # FR-001/FR-002: the refusal outlives this process. Record it
