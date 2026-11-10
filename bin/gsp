@@ -1246,8 +1246,18 @@ classify_out() {
   # no error block to match against - so the phrase is spelled out in full to
   # keep a diff or a review that merely mentions an action limit from
   # misclassifying a run that actually succeeded.
+  # A spent Codex window ends the same way: goose prints its error block,
+  # then the action-limit question (2026-11-10 01:19, three reviews filed
+  # as action_limit and stepped instead of waited). The error block wins.
   case "$t" in
-    *"maximum number of actions I can do without user input"*) echo action_limit; return ;;
+    *"maximum number of actions I can do without user input"*)
+      err=$(printf '%s' "$t" | grep -a -A3 -m1 'Ran into this error' \
+            | tr '\n' ' ') || true
+      case "$err" in
+        *"usage limit has been reached"*|*"Rate limit exceeded"*|\
+        *"rate_limit"*|*"Too Many Requests"*) echo quota; return ;;
+      esac
+      echo action_limit; return ;;
   esac
   err=$(printf '%s' "$t" | grep -a -A3 -m1 'Ran into this error' | tr '\n' ' ') || true
   if [[ -z $err ]]; then
