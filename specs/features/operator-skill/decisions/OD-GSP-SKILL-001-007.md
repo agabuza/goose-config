@@ -8,8 +8,11 @@ supersedes: none
 enforced_by: tests/skill (FR-005: writer and checker pins differ)
 revisit_when: a third vendor is live, or ENS-GSP-INDEP-001 lands
 ---
-**Owner decision, 2026-11-10:** accepted as proposed (the owner, in
-session, ratifying the overnight run's decisions log).
+**Owner decision, 2026-11-10: accepted as proposed** (the owner, in
+session, ratifying the overnight run's decisions log). This status
+supersedes the drafting text below: where it calls this record
+`proposed`, a delegated call or awaiting the owner, it records how the
+record was drafted, not its standing now.
 
 **The owner's part is answered.** On 2026-11-09 the owner settled that
 a spent Codex reviewer falls back to Claude rather than waiting (their
