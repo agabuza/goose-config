@@ -1,13 +1,16 @@
 id: OD-GSP-INDEP-001-007
 title: Does an `unverified` round ever become a halt rather than a label?
-status: proposed
-decided_by: owner
-date: none
+status: accepted
+decided_by: owner (2026-11-10, in session)
+date: 2026-11-10
 scope: ENS-GSP-INDEP-001 FR-014, FR-015, §6
 supersedes: none
 enforced_by: none
 revisit_when: §6's reported unverified share has fallen and stabilised, …
 ---
+**Owner decision, 2026-11-10:** accepted as proposed (the owner, in
+session, ratifying the overnight run's decisions log).
+
 **revisit_when:** §6's reported `unverified` share has fallen and
 stabilised, which is the evidence that the ledger is populated enough
 for a halt to be safe

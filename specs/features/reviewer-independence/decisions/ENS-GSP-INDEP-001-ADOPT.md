@@ -1,13 +1,16 @@
 id: ENS-GSP-INDEP-001-ADOPT
 title: Does the owner adopt ENS-GSP-INDEP-001 as drafted?
-status: proposed
-decided_by: owner
-date: none
+status: accepted
+decided_by: owner (2026-11-10, in session)
+date: 2026-11-10
 scope: ENS-GSP-INDEP-001 (the whole document)
 supersedes: none
 enforced_by: tests/independence (the ten cases of §7 item 1)
 revisit_when: the balanced-pair parity drift FR-019 accepts is observed …
 ---
+**Owner decision, 2026-11-10:** accepted as proposed (the owner, in
+session, ratifying the overnight run's decisions log).
+
 **revisit_when:** the balanced-pair parity drift FR-019 accepts is
 observed to matter — a reviewer-usage report that misleads because
 filtered seats were counted — or a third vendor goes live and makes the

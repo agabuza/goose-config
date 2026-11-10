@@ -1,13 +1,16 @@
 id: OD-GSP-INDEP-001-001
 title: At what granularity is a "model family" compared?
-status: proposed
-decided_by: owner (delegated; drafted here for ratification)
-date: none
+status: accepted
+decided_by: owner (2026-11-10, in session)
+date: 2026-11-10
 scope: ENS-GSP-INDEP-001 FR-001, FR-002, FR-009
 supersedes: none
 enforced_by: tests/independence (§7 item 1 cases 8 and 10)
 revisit_when: a provider serves another vendor's weights under a name the …
 ---
+**Owner decision, 2026-11-10:** accepted as proposed (the owner, in
+session, ratifying the overnight run's decisions log).
+
 **revisit_when:** a provider serves another vendor's weights under a
 name the explicit table does not already cover, which is the situation
 `dashscope` serving DeepSeek, Zhipu and Alibaba weights already is

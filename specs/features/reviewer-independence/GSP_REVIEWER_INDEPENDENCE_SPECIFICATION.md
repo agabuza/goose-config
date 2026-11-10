@@ -1,14 +1,13 @@
 # GSP Reviewer Independence — A Guard in Code, Not a Convention
 
 **Specification ID:** ENS-GSP-INDEP-001
-**Status:** `Proposed` — ENS-GSP-INDEP-001-ADOPT is `proposed` and gates
-building. OD-E00-1 is `accepted` (owner, 2026-11-09) and §4 is written to
-it. Five delegated calls — OD-GSP-INDEP-001-001 to -005 — are `proposed`
-at the defaults §4 already makes binding; drafting did not wait on them
-and building need not either. Three questions are open and owner-only,
-OD-GSP-INDEP-001-006, -007 and -008 (§0.4); none gates anything in §4,
-and -008 gates §7 item 4 alone.
-**Version:** 1.0.2
+**Status:** `Accepted` — ENS-GSP-INDEP-001-ADOPT is `accepted` (owner,
+2026-11-10). OD-E00-1 is `accepted` (owner, 2026-11-09) and §4 is written
+to it. OD-GSP-INDEP-001-001, -002, -003, -006, -007 and -008 are
+`accepted` (owner, 2026-11-10); -004 and -005 stay `proposed` at the
+defaults §4 already makes binding. -008 is settled by exempting generated
+`specs/state/*.md` files from H-01's 80-column rule in the constitution.
+**Version:** 1.0.3
 **Date:** 2026-11-10
 **Owners:** the repository owner (adoption, OD-E00-1, and the three
 open calls); no other approver.
@@ -28,7 +27,7 @@ ENS-GSP-CORPUS-001 (FR-004/FR-006 for registration, FR-007 for the
 generated `specs/state/` files, and FR-002 for the constitution's own
 text — the H-01 breach §7 item 4 declares is reconcilable only there),
 and the constitution's H-01, H-02, H-05, H-06 and P-01.
-**History:** see specs/changes/, newest v1.0.2
+**History:** see specs/changes/, newest v1.0.3
 
 ## 0. Scope notes and open questions
 
