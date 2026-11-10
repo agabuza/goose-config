@@ -24,3 +24,4 @@
 | #141 | fix(gsp-quota): the lane gate checks the rung goose_run will call | fix/gsp-quota-gate-role-override |
 | #142 | fix(gsp-quota): read goose's Codex login first (ENS-GSP-QUOTA-001 v1.0.4) | fix/gsp-quota-codex-goose-token |
 | #143 | fix(gsp-review): a reviewer's scratch no longer refuses the next round | fix/gsp-review-clone-scratch |
+| #144 | fix(gsp): a clean run's closing summary is not an error | fix/gsp-tail-scan-phrases-only |
