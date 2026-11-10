@@ -5,8 +5,8 @@
 2026-11-10), and so is OD-GSP-ASBUILT-001-001 (owner, 2026-11-10: the
 sweep runs automatically when it is due, §4.7). OD-GSP-ASBUILT-001-002
 and -003 remain `proposed` at the defaults §4 is drafted to (§0.4).
-**Version:** 1.0.2
-**Date:** 2026-11-09
+**Version:** 1.0.3
+**Date:** 2026-11-10
 **Owners:** the repository owner (adoption and -001, both `accepted`
 2026-11-10; -002 and -003 still `proposed`); no other approver.
 **Related specifications:** ENS-GSP-QUOTA-001 (FR-001 the four verdicts,
@@ -110,6 +110,17 @@ document at a time (FR-004); what changed is that something other than
 a human may start it, and that §5's non-goal is now a scheduler rather
 than a cadence.
 
+v1.0.3 settled the one question the dictation left open: the owner
+bounded *automatic* sweeps to one at a time, and v1.0.2 read that as
+exempting a manual run from the lock. It cannot be read that way. Both
+sweeps write `$GSP_CACHE/verify-<basename>.*`, one dated report and
+one state file, and §0.7 holds `gsp verify`'s output paths out of
+scope, so there is no per-sweep version of them to give a second run.
+FR-018's lock is therefore the one lock every sweep takes, and
+FR-004's `--auto` is the one flag that tells an operator's run from
+the trigger's — which is strictly stronger than the dictation, not a
+departure from it.
+
 The evidence §2 recorded against a cadence is unchanged, and it is now
 the reason the trigger is bounded rather than the reason there is none:
 a 7-day window selects 20–33 of 39 storefront documents, so an
@@ -169,11 +180,40 @@ at all, by a later unit that a human opens.
   codes. If the sweep needs something `verify` does not give it, that
   is a finding against this document, not a quiet edit to a shared arm.
 - No parallelism, no retry loop, no second model call per document.
-- No second concurrent sweep. §4.7 FR-017's detach is one background
-  run behind FR-018's lock — never a pool, and never a second sweep
-  while one is still live.
+- No second concurrent sweep, manual or automatic. Every sweep holds
+  FR-018's one lock for its whole life — never a pool, never a second
+  sweep while one is still live, and no exemption for a run an
+  operator started.
 - No new cloud dependency: the helper is standard-library Python (H-02).
 - Nothing written under `$GSP_MAIN`, including no `git fetch`.
+
+### 0.8 The two shapes this document draws, and what binds in them
+
+The fenced shapes below are the drafted interface between the helper
+and the arm. They sit here, outside §4, because what the requirements
+bind is the *content* FR-001 and FR-003 name — the ordering inputs, the
+per-document marker, the `auto` outcome and the count §6's fourth
+metric is read from — and not the byte layout. An implementing PR may
+choose another layout provided every field named in §4 survives,
+`tests/asbuilt` asserts whichever it chose literally (FR-014), and both
+stay greppable line-based text a reader can open with `sed`.
+
+`gsp-asbuilt select` prints one tab-separated line per selected
+document, nothing else on stdout:
+
+```text
+<doc-id>\t<repo-relative path>\t<changed>\t<cited>\t<last-swept|never>
+```
+
+`$GSP_CACHE/asbuilt.state` holds three kinds of record, each a kind
+word and then its fields, the shape `bin/gsp` already uses for
+`fallback.log` and `incidents.log`:
+
+```text
+sweep\t<main-abs-path>\t<base-sha>\t<iso8601>
+doc\t<main-abs-path>\t<doc-id>\t<base-sha>\t<iso8601>
+auto\t<main-abs-path>\t<outcome>\t<docs-verified>\t<iso8601>
+```
 
 ## 1. Purpose
 
@@ -307,19 +347,13 @@ only and no new dependency (H-02), implements
 gsp-asbuilt select --main <dir> --base <ref> --since <sha|none>
 ```
 
-and prints one tab-separated line per selected document, nothing else
-on stdout:
-
-```text
-<doc-id>\t<repo-relative path>\t<changed>\t<cited>\t<last-swept|never>
-```
-
-sorted by FR-005's order. `<changed>` is how many of that document's
-cited paths are in the window, `<cited>` how many it cites in total.
-Every subcommand also takes `--cache <path>` (default
-`$GSP_CACHE/asbuilt.state`), so the order and the `<last-swept>` column
-are inputs a test supplies rather than ambient facts, exactly as
-`--file` is for `libexec/gsp-circuit`.
+and prints, on stdout and nothing else, one line per selected document
+in FR-005's order, carrying its doc id, its repo-relative path, how
+many of its cited paths the window touched, how many it cites in total,
+and when it was last swept or that it never was (§0.8). Every
+subcommand also takes `--cache <path>` (default
+`$GSP_CACHE/asbuilt.state`), so the order and the last-swept column are
+inputs a test supplies rather than ambient facts.
 
 The **candidate set** is every document the index at `--main` lists
 (`gsp-spec-index --root <dir> build`, the `docs` array) except:
@@ -360,15 +394,9 @@ path order, and nothing else. It makes no `git` call.
 *Acceptance:* `tests/asbuilt` asserts the fixture's one unanchored
 document is listed and that an anchored one is not.
 
-**FR-003.** The helper owns `$GSP_CACHE/asbuilt.state`, a
-tab-separated line-based file with a leading kind word, the shape
-`bin/gsp` already uses for `fallback.log` and `incidents.log`:
-
-```text
-sweep\t<main-abs-path>\t<base-sha>\t<iso8601>
-doc\t<main-abs-path>\t<doc-id>\t<base-sha>\t<iso8601>
-auto\t<main-abs-path>\t<outcome>\t<docs-verified>\t<iso8601>
-```
+**FR-003.** The helper owns `$GSP_CACHE/asbuilt.state`, a line-based
+file of three kinds of record — `sweep`, `doc` and `auto` — whose
+fields §0.8 draws.
 
 The `sweep` line is the last **fully** swept sha for that checkout —
 the dictated content of the file — and each `doc` line is when that
@@ -385,8 +413,9 @@ The `auto` line and two further subcommands were added in v1.0.2 for
 §4.7's trigger. An `auto` line is what an *automatic* sweep wrote as its
 last act — its `<outcome>` is one of `complete`, `partial`, `quota`,
 `no-verdict` or `error`, and `<docs-verified>` is how many documents it
-got a parsed verdict for — and a manual `gsp asbuilt` writes none, so
-the record says how the trigger has been behaving and nothing else.
+got a parsed verdict for — and a sweep run without FR-004's `--auto`
+writes none, so the record says how the trigger has been behaving and
+nothing else.
 `state auto --main <dir> --outcome <word> --docs <n>` writes it, and
 `state due --main <dir> --days <n>` is FR-016's due predicate itself: it
 prints one word (`due` or `fresh`), exits 0 when a sweep is due, 1 when
@@ -408,7 +437,7 @@ enumerates and exits 0, 1 and 2 as specified, and that `state show`,
 
 | ID | Requirement |
 |---|---|
-| **FR-004** | `gsp asbuilt [--all] [--max N]`, one document at a time. |
+| **FR-004** | `gsp asbuilt [--all] [--max N] [--auto]`, behind one lock. |
 | **FR-005** | `--max` bounds the run; the order is oldest-swept first. |
 | **FR-006** | One dated report, carrying only the differences. |
 | **FR-007** | The swept sha advances only on a complete, clean sweep. |
@@ -416,19 +445,33 @@ enumerates and exits 0, 1 and 2 as specified, and that `state show`,
 **FR-004.** A new `asbuilt` arm in `bin/gsp` runs, for `--main`
 defaulting to `$MAIN`:
 
-1. `--base` = `git -C $MAIN rev-parse HEAD`, because the tree
+1. FR-018's lock, taken before any state file is read and held for the
+   whole run. A sweep that cannot take it stops here: it verifies
+   nothing, writes no report and advances no marker, and FR-018 states
+   what it prints and FR-007 the code it exits.
+2. `--base` = `git -C $MAIN rev-parse HEAD`, because the tree
    `gsp verify` reads is that checkout's working tree, so the sha the
    state file records must be the one the claims were checked against.
-2. `--since` = the `sweep` sha FR-003 holds for `$MAIN`, or `none` when
+3. `--since` = the `sweep` sha FR-003 holds for `$MAIN`, or `none` when
    there is none; `--all` forces `none`.
-3. `gsp-asbuilt select` with those three values.
-4. For each selected document, in FR-005's order, up to `--max`: the
+4. `gsp-asbuilt select` with those three values.
+5. For each selected document, in FR-005's order, up to `--max`: the
    FR-008 quota preflight, then `gsp verify <repo-relative path>`,
-   **one at a time**. No two runs overlap, ever: a sweep exists to not
-   compete for the subscription, each run's output is bounded by being
-   read before the next starts, and `$GSP_CACHE/verify-*` paths are
-   derived from the document's basename and would collide.
-5. `gsp-asbuilt unanchored`, and the FR-006 report.
+   **one at a time**. No two `gsp verify` runs inside one sweep
+   overlap: a sweep exists to not compete for the subscription, and
+   each run's output is bounded by being read before the next starts.
+   Two *sweeps* do not overlap either, and that is step 1's lock
+   rather than this rule — `$GSP_CACHE/verify-*` paths are derived
+   from the document's basename, so two sweeps that reach the same
+   document collide in files §0.7 keeps outside this unit's scope.
+6. `gsp-asbuilt unanchored`, and the FR-006 report.
+
+`--auto` is the only difference between a sweep a human started and
+one FR-017's trigger detached, and it changes exactly two things: the
+run writes FR-003's `auto` record as its last act, and a lock it
+cannot take is silent rather than reported (FR-018). The selection,
+the order, the bound, the report and the advance rule are identical,
+which is what keeps the trigger a launcher rather than a second mode.
 
 There is no cron entry, no `systemd` timer, no `/schedule` routine and
 no clock anywhere in **the arm**: the arm sweeps the selection it is
@@ -440,13 +483,12 @@ trigger a small addition rather than a second mode
 (OD-GSP-ASBUILT-001-001).
 *Acceptance:* `tests/asbuilt` drives the arm with a `goose` shim that
 appends a start and an end line per invocation and asserts the lines
-strictly alternate (no start follows a start), that the `--params
-spec=` values are the selected documents in FR-005's order, and that
-the arm's own text carries no line-final `&`, no `wait`, no
-`xargs -P`, no `setsid` and no second `goose_run` — the §4.7 trigger
-block is not part of the arm and carries its own case (FR-017). A
-further case asserts the arm names no crontab, no `systemd` timer and
-no `schedule`, and reads no date.
+strictly alternate (no start follows a start), and that the `--params
+spec=` values are the selected documents in FR-005's order. A further
+case runs one fixture twice under two system dates a month apart and
+asserts the two reports and the two state files agree once their own
+timestamps are elided: the arm reads no clock, and the §4.7 trigger
+that does carries its own cases (FR-016).
 
 **FR-005.** `--max N` (N ≥ 1) bounds how many documents are verified in
 one run; the default is 5 and `GSP_ASBUILT_MAX` overrides that default.
@@ -513,7 +555,8 @@ any of the three still writes its report and its per-document `doc`
 markers. The arm's exit codes are: `0` the selection completed or was
 bounded by `--max`; `3` stopped at the quota preflight (the code
 `quota_lane_gate` already exits with); `5` stopped because a run
-produced no valid verdict (the code `die5` already uses); `2` a usage
+produced no valid verdict (the code `die5` already uses); `4` a sweep
+was already running, so this one did nothing (FR-018); `2` a usage
 error.
 *Acceptance:* `tests/asbuilt` asserts no `sweep` line after a truncated
 run, after a quota stop, after a missing-verdict run, and after a run
@@ -553,16 +596,14 @@ documents spans the time five cloud cross-checks take, and the window
 that was open at document one can be spent by a review round by
 document four. FR-017's cache in ENS-GSP-QUOTA-001 makes the repeat
 cheap.
-*Acceptance:* `tests/asbuilt` points `GSP_LIBEXEC_DIR` at a directory
-holding the real `gsp-asbuilt` and a fixture `gsp-quota` that exits
-with the code the case wants — no HTTP anywhere, the seam
-`tests/quota` already uses — and asserts: all rungs `ok` runs
-every document; all rungs `soft` stops before the first document with
-rc 3, no `goose` call, no `sweep` line and the reason in the report;
-one rung `ok` with the rest `hard` runs; all rungs `unknown` runs;
-`GSP_QUOTA=off` runs with the fixture `gsp-quota` never executed; and
-a mid-sweep flip to `soft` stops after the documents already done,
-keeping their `doc` markers.
+*Acceptance:* `tests/asbuilt` supplies every rung's verdict from the
+test itself, offline and with no HTTP anywhere (FR-015), and asserts:
+all rungs `ok` runs every document; all rungs `soft` stops before the
+first document with rc 3, no `goose` call, no `sweep` line and the
+reason in the report; one rung `ok` with the rest `hard` runs; all
+rungs `unknown` runs; `GSP_QUOTA=off` runs with no rung's verdict read
+at all; and a mid-sweep flip to `soft` stops after the documents
+already done, keeping their `doc` markers.
 
 ### 4.4 What the sweep never does
 
@@ -579,9 +620,10 @@ line in a report and nothing else (§0.1).
 checkout with `gh` shimmed to append to a file and fail, and asserts
 that file is empty; asserts `git -C <main> status --porcelain` and
 `git -C <main> rev-parse HEAD` are unchanged and `diff -r` finds the
-fixture `specs/` tree byte-identical to a pre-run copy; and asserts the
-arm's own text contains no `gh `, `git commit`, `git push`, `git
-fetch` or redirection into `$MAIN`.
+fixture `specs/` tree byte-identical to a pre-run copy; and compares
+an inventory of the fixture checkout and of `$GSP_CACHE`'s parent
+taken before and after the run, asserting every path that was created
+or modified lies under `$GSP_CACHE`.
 
 ### 4.5 The five documentation surfaces
 
@@ -602,9 +644,9 @@ default, in the form ENS-GSP-GATES-001 FR-017 requires of every new
 variable (FR-019 adds the two the trigger needs, in the same form and
 beside it).
 *Acceptance:* `tests/asbuilt` asserts `gsp asbuilt --help` exits 0 and
-prints the usage with no model call and no `git` call, that `gsp help`
-names `gsp asbuilt` and `GSP_ASBUILT_MAX`, and that the row says
-`cloud`.
+prints the usage, naming `--all`, `--max` and `--auto`, with no model
+call and no `git` call; that `gsp help` names `gsp asbuilt` and
+`GSP_ASBUILT_MAX`; and that the row says `cloud`.
 
 **FR-011.** The root `README.md` gains one section — placed with the
 other operator sections, titled so it cannot be confused with install
@@ -670,9 +712,7 @@ it are: a red case elsewhere must not hide this gate. Every case is
 offline — `goose` and `gh` are shims, `gsp-quota` is a fixture that
 exits with a chosen code, `$GSP_CACHE` and `$GSP_MAIN` are temp
 directories, and no case reads the live corpus or the live cache. The
-suite also asserts `libexec/gsp-asbuilt` is mode 755 and parses under
-`python3 -m py_compile`, as `tests/quota` does for `gsp-quota`
-(`tests/quota:19-22`).
+suite also asserts `libexec/gsp-asbuilt` is mode 755.
 *Acceptance:* `bash tests/run` exits 0 with the suite sourced, and the
 suite makes no network call: the `gh` and `goose` shims record every
 invocation and the quota fixture never opens a socket.
@@ -683,7 +723,7 @@ invocation and the quota fixture never opens a socket.
 |---|---|
 | **FR-016** | A primary command start checks whether a sweep is due. |
 | **FR-017** | A due sweep is detached and the command is unaffected. |
-| **FR-018** | At most one automatic sweep at a time, behind a lock. |
+| **FR-018** | At most one sweep at a time, behind one shared lock. |
 | **FR-019** | `GSP_ASBUILT_AUTO` and `GSP_ASBUILT_EVERY_DAYS`, documented. |
 
 **FR-016.** `bin/gsp` gains one trigger block in its command-start
@@ -743,7 +783,7 @@ none with the same due cache.
 **FR-017.** When FR-016 says a sweep is due, the trigger launches
 
 ```text
-gsp asbuilt --max <GSP_ASBUILT_MAX, default 5>
+gsp asbuilt --auto --max <GSP_ASBUILT_MAX, default 5>
 ```
 
 **detached**: its own session (`setsid`, falling back to `nohup`),
@@ -770,13 +810,14 @@ implementing PR may not ship:
    `RUN_LEDGER`, so the parent's retrospective counts the parent's
    calls and the sweep's spend is attributed to the sweep.
 
-The sweep so launched is an ordinary `gsp asbuilt`: FR-004's sequence,
-FR-005's bound and order, FR-006's report, FR-007's advance rule and
-FR-008's per-document quota preflight all apply unchanged, which is the
-whole reason the trigger needs no second code path. A sweep stopped at
-the preflight exits 3 into its own log, writes an `auto` record of
-outcome `quota`, advances no `sweep` sha, and is therefore due again at
-the next primary command start (FR-016).
+The sweep so launched is an ordinary `gsp asbuilt` but for `--auto`:
+FR-004's sequence — its lock included — FR-005's bound and order,
+FR-006's report, FR-007's advance rule and FR-008's per-document quota
+preflight all apply unchanged, which is the whole reason the trigger
+needs no second code path. A sweep stopped at the preflight exits 3
+into its own log, writes an `auto` record of outcome `quota`, advances
+no `sweep` sha, and is therefore due again at the next primary command
+start (FR-016).
 *Acceptance:* `tests/asbuilt` runs the same due primary command twice —
 once as it is, once with `GSP_ASBUILT_AUTO=0` — with a `goose` shim,
 and asserts the two exit codes are equal and the two stdouts identical
@@ -784,36 +825,61 @@ once the log-path line is removed; asserts the parent returns before a
 stubbed sweep that sleeps has finished; asserts exactly one file
 appeared under `$GSP_CACHE/asbuilt/` matching `auto-*.log`, that the
 sweep's output is in it and in neither the parent's stdout nor its
-stderr; and asserts the trigger block's text carries no `wait` and no
-command substitution around the launch.
+stderr.
 
-**FR-018.** The trigger takes an exclusive non-blocking `flock` on
-`$GSP_CACHE/asbuilt-auto.lock` before it launches anything, in the form
-`bin/gsp` already uses for a review round (`bin/gsp:4371-4380`) and a
-spec loop (`bin/gsp:6403-6404`), and the **detached** sweep holds it for
-its whole life rather than the parent. A trigger that cannot take the
-lock does nothing at all: it is not an error, it prints nothing, and it
-never queues.
+**FR-018.** Every sweep takes an exclusive non-blocking `flock` on
+`$GSP_CACHE/asbuilt.lock` as FR-004's first step and holds it for its
+whole life — a sweep a human started and a sweep FR-017 detached
+alike, on the one lock, in the form `bin/gsp` already uses for a spec
+loop (`bin/gsp:6403-6404`). The process doing the sweeping holds it,
+never the primary command that launched it, so a `gsp build` that
+detached a sweep holds no lock of its own.
 
 One at a time is not a nicety here. Two concurrent sweeps would write
 the same `$GSP_CACHE/verify-<basename>.*` paths (FR-004), interleave
 blocks inside one dated report (FR-006) and race each other's
 `state advance` (FR-003) — and two primary commands starting a minute
-apart is the ordinary case, not the unlucky one. A lock left by a
-killed sweep needs no reaper: the descriptor dies with the process, so
-the next trigger takes it.
+apart is the ordinary case, not the unlucky one. Those collisions
+cannot be engineered away by this unit: the `verify-*` paths are
+`gsp verify`'s own and §0.7 holds that command out of scope, so
+serialising whole sweeps is the only fix available. That is why there
+is no exemption for a run an operator started — an exemption would
+leave exactly the race this requirement exists to remove, in shared
+state neither sweep owns.
 
-A manual `gsp asbuilt` neither takes this lock nor is blocked by it.
-The operator asked for that run, FR-004's "one at a time" is about
-documents within a sweep, and a manual sweep overlapping an automatic
-one is the operator's call to make — the dated report records both
-blocks and FR-006 never truncates.
+A sweep that cannot take the lock does nothing: no `gsp verify`, no
+cloud call, no report, no `doc` marker and no `sweep` sha. It never
+waits and never queues — the blocking wait `gsp review` uses
+(`bin/gsp:4371-4388`) is deliberately not copied, because a sweep is
+unattended work nobody is waiting on, and a refusal the operator can
+re-run costs less than a terminal held open for up to half an hour.
+What it says depends on who asked for it:
+
+- **manual** (no `--auto`): one line on stderr naming the lock and the
+  newest `$GSP_CACHE/asbuilt/auto-*.log`, and exit 4 (FR-007). The
+  operator asked for a sweep and must never be told one happened.
+- **automatic** (`--auto`): nothing beyond its own log, exit 4 — which
+  FR-017 discards — and **no `auto` record**, because a run that spent
+  nothing must not consume FR-016's interval.
+
+FR-016's trigger makes the same non-blocking check before it launches,
+so the ordinary busy case starts no process at all, and a trigger
+whose check fails does nothing: it is not an error, it prints nothing,
+and it never queues. That check is an economy and not the guarantee —
+between it and the detached sweep's own `flock` another sweep can take
+the lock, and then the detached sweep exits 4 having spent nothing. A
+lock left by a killed sweep needs no reaper: the descriptor dies with
+the process, so the next sweep takes it.
 *Acceptance:* `tests/asbuilt` holds the lock from the test itself and
 asserts a due primary command launches no sweep, exits with its own
-unchanged code and prints no error; releases it and asserts the next
-due command launches exactly one; asserts two due commands started back
-to back produce exactly one sweep; and asserts a manual `gsp asbuilt`
-runs to completion while the lock is held.
+unchanged code and prints no error; that a manual `gsp asbuilt` with
+the lock held exits 4, names the lock on stderr, makes no `goose`
+call, writes no report and leaves the state file byte-identical; that
+an `--auto` sweep with the lock held exits 4, prints nothing outside
+its log and writes no `auto` record; releases the lock and asserts the
+next due command launches exactly one sweep and the next manual run
+completes; and asserts two due commands started back to back produce
+exactly one sweep and exactly one `auto` record.
 
 **FR-019.** `gsp help`'s env block gains two variables, beside
 `GSP_ASBUILT_MAX` (FR-010) and in the form ENS-GSP-GATES-001 FR-017
@@ -857,7 +923,7 @@ Every obligation this document places on the implementing PR's body:
 | §4.6 FR-015 | `bash tests/run`'s check count and failure count. |
 | §4.7 FR-016 | One real `state due`: the record, the interval, the answer. |
 | §4.7 FR-017 | One primary command's rc and stdout, trigger on and off. |
-| §4.7 FR-018 | That two back-to-back due commands produced one sweep. |
+| §4.7 FR-018 | One sweep from two due commands; a refusal's rc and line. |
 | §6 | The cloud-call count of the demonstrated sweep. |
 
 ## 5. Non-goals
@@ -923,7 +989,13 @@ This specification is satisfied when:
 2. `bash tests/run` exits 0.
 3. Every recipe under `recipes/` still parses as YAML, and none is
    touched, so no `version:` field needs bumping (H-03, §0.7).
-4. No line added or modified exceeds 80 columns (H-01).
+4. No line added or modified exceeds 80 columns (H-01), except the
+   rows `gsp state write` generates in `specs/state/*.md`. That
+   generator emits table rows that cannot wrap, `tests/corpus` asserts
+   the files it wrote are the committed ones, and the carve-out is the
+   constitution's to grant, not this unit's: it is PR #139's
+   v1.0.1 amendment of H-01 (owner, 2026-11-10). Named here,
+   unreconciled here.
 5. No file's execute mode changes except the one new executable this
    unit adds: `libexec/gsp-asbuilt` at 755, with `tests/asbuilt` at 644
    like every other suite (H-01).
@@ -942,5 +1014,8 @@ This specification is satisfied when:
 11. No primary command's exit code or stdout is changed by the trigger,
     beyond the one `note` line FR-017 allows; `GSP_ASBUILT_AUTO=0` is
     the switch that demonstrates it (FR-017, FR-019).
+12. No two sweeps run at once, manual or automatic: every sweep holds
+    `$GSP_CACHE/asbuilt.lock` for its whole life, and one that cannot
+    take it verifies nothing and exits 4 (FR-004, FR-018).
 
-**History:** see specs/changes/, newest v1.0.2
+**History:** see specs/changes/, newest v1.0.3

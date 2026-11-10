@@ -60,3 +60,14 @@ What moved in §4: FR-004 keeps its no-clock rule, now scoped explicitly
 to the arm; §4.7 is new (FR-016–FR-019); FR-003 gains the `auto` record
 and the `state due` predicate; §5's non-goal became a scheduler rather
 than a cadence; the hand-off table moved to §4.8.
+
+**v1.0.3, on "at most one automatic sweep".** The dictation bounds
+automatic sweeps; v1.0.2 read that as exempting a manual `gsp asbuilt`
+from the lock, which left two sweeps racing the same
+`$GSP_CACHE/verify-*` paths, dated report and state file — paths §0.7
+holds out of scope, so they cannot be made per-sweep. FR-018's lock is
+now the one lock every sweep takes, and FR-004's `--auto` tells the
+two apart for the `auto` record and for what a blocked run prints.
+Stronger than the dictation, in the direction it argues for; if the
+owner wants a manual run able to pre-empt instead, FR-018's two bullets
+are what change.
