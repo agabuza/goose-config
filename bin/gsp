@@ -132,7 +132,9 @@ declare -A SUBCMD_USAGE=(
      Compares a review round's findings against the round comment that claims
      to have addressed them. Local and free - run it before believing a round.
      With no round, uses the newest findings file and the newest round comment,
-     and SAYS SO, because those two are not always the same round."
+     and SAYS SO, because those two are not always the same round.
+     Also names every refusal that cites nothing openable (FR-019): a
+     warning by default, exit 2 under GSP_REFUSAL_STRICT=1."
   [rounds]='usage: gsp rounds <pr>   (local, free)'
   [post]='usage: gsp post <pr> [findings-file]'
   # Round 1 F1: the claim was "every subcommand that takes a PR number" but
@@ -189,8 +191,9 @@ need_pr() {
 # Tab-separated, one line per event, deliberately greppable:
 #   when  pid  kind  subject  result  detail
 # kind is model|gh|gate|git|halt, plus the kinds later units added of
-# their own: review (ENS-GSP-CALIB-001 FR-009) and round-cap
-# (ENS-GSP-CONT-001 FR-015). Read it with `gsp incidents`.
+# their own: review (ENS-GSP-CALIB-001 FR-009), round-cap
+# (ENS-GSP-CONT-001 FR-015) and refusal (ENS-GSP-CONT-001 FR-019).
+# Read it with `gsp incidents`.
 incident() {   # incident <kind> <subject> <result> [detail]
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$$" "$1" "$2" "$3" \
     "$(printf '%s' "${4:-}" | tr '\n\t' '  ' | cut -c1-400)" \
@@ -3856,6 +3859,38 @@ coverage)
     printf '%s\n' "${claimed[@]}" | grep -qx "$r" || missing+=("$r")
   done
 
+  # ENS-GSP-CONT-001 FR-019: a refusal that cites nothing a reader can
+  # open is not "rejected with evidence" in ENS-WORKFLOW-001 FR-004a's
+  # sense, so it does not close the finding it answers - and the next
+  # reviewer cannot tell it from a settled one. Which refusals cite
+  # something is FR-018's syntactic question, answered in
+  # libexec/gsp-case (H-02); this end hands over the body it already
+  # holds and reads the ids back.
+  #
+  # Reported BEFORE the unaccounted-finding check below, so a comment
+  # that fails both says both - but that check keeps its exit, because a
+  # finding nobody answered at all is the more serious failure.
+  unevidenced=(); refstrict=0
+  if [[ ${GSP_REFUSAL_STRICT:-} == 1 ]]; then refstrict=1; fi
+  if refout=$(printf '%s\n' "$body" | gsp_case "$pr" refusals - \
+                2>/dev/null); then
+    mapfile -t unevidenced < <(printf '%s\n' "$refout" \
+      | sed -n 's/^unevidenced: //p' | tr ' ' '\n' \
+      | grep -vx 'none' | grep . || true)
+  fi
+  if (( ${#unevidenced[@]} )); then
+    note "#$pr: UNEVIDENCED REFUSAL(S): ${unevidenced[*]}"
+    note "  ENS-WORKFLOW-001 FR-004a closes a finding only when it was"
+    note "  rejected WITH evidence. Either add evidence the next reviewer"
+    note "  can open - a path:line, an FR-nnn, an OD-/DEC- id, a §x.y -"
+    note "  or make the line 'F<n> - owner - <question> - default kept'."
+    # One row per reporting invocation: OD-GSP-CONT-001-004's revisit
+    # condition is two weeks of these, read with `gsp incidents`.
+    if (( refstrict )); then refres=strict; else refres=warn; fi
+    incident refusal "pr#$pr round ${cround:-?}" "$refres" \
+      "${unevidenced[*]}"
+  fi
+
   if (( ${#missing[@]} )); then
     note "#$pr: UNACCOUNTED FINDING(S): ${missing[*]}"
     note "  Each must be taken or refused WITH A REASON. Neither appears in the round comment."
@@ -3864,6 +3899,14 @@ coverage)
   fi
   if (( ${#claimed[@]} < ${#raised[@]} )); then
     note "#$pr: the comment accounts for fewer findings (${#claimed[@]}) than were raised (${#raised[@]})"
+    exit 2
+  fi
+  # FR-019: warn by default (OD-GSP-CONT-001-004's drafted default, so
+  # nothing changes behaviour on the day this ships); exit 2 under
+  # GSP_REFUSAL_STRICT=1, exactly as an unaccounted finding does. Any
+  # value other than 1 leaves the default in force.
+  if (( ${#unevidenced[@]} && refstrict )); then
+    note "#$pr: GSP_REFUSAL_STRICT=1 - an unevidenced refusal fails"
     exit 2
   fi
   note "#$pr: every finding raised is accounted for"

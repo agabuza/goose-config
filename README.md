@@ -805,6 +805,33 @@ role, the PR, the cap and the reason as given — once per invocation, not
 once per round — so a PR whose cap is raised again and again shows up as
 a group in `gsp incidents summary` instead of as lost scrollback.
 
+A refusal cites evidence (2026-11-10, FR-016..FR-019). The round
+comment already says what was taken and what was refused; what it did
+not say is why anyone should believe a refusal. `pr-fix` and
+`spec-author` are now told that a `refused` line carries at least one
+thing the next reviewer can open — a `path:line`, an `FR-nnn`, an
+`OD-`/`DEC-` id, or a `§x.y` — and that a refusal which cannot carry
+one is written `F<n> - owner - <question> - default kept` instead,
+never as an unevidenced `refused` and never as silence. `pr-review` and
+`spec-review` are told the matching half: a refusal citing nothing
+openable is not "rejected with evidence" in ENS-WORKFLOW-001 FR-004a's
+sense, so the reviewer MAY reopen that finding **once**, naming the
+round it was refused in.
+
+`gsp coverage` reads it for you. `libexec/gsp-case refusals <file|->`
+splits a round comment's refused ids by whether their reason cites one
+of those four forms (`taken`, `accepted` and `owner` lines are never
+examined), and `gsp coverage` prints `UNEVIDENCED REFUSAL(S): F…` with
+the two ways out. By default that is a **warning** and the exit stays 0,
+so nothing changes behaviour on the day it ships; `GSP_REFUSAL_STRICT=1`
+makes it exit 2 exactly as an unaccounted finding does. The check is
+syntactic — it can tell that a refusal cites something openable, never
+that the citation supports the refusal, which is why it warns first.
+Every reporting invocation leaves one `refusal`/`warn`|`strict` row in
+`$GSP_CACHE/incidents.log`, so the two weeks before the default is
+flipped are read with `gsp incidents summary 14`, not from memory
+(OD-GSP-CONT-001-004).
+
 `GSP_REVIEW_BEHIND_LIMIT` (default 20, `0` no limit)
 refuses to review a branch further behind its base than that, with the
 exact rebase commands for the PR's own worktree - and the review clone

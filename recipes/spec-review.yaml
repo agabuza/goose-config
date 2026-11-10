@@ -1,4 +1,4 @@
-version: 2.4.0
+version: 2.5.0
 title: Spec Reviewer
 description: Review a SPEC-ONLY PR (ENS-WORKFLOW-001 §2 step 3) for satisfiability and contradiction. Read-only, concise, round-budgeted. Standard tier.
 extensions:
@@ -204,6 +204,16 @@ instructions: |
        gh pr view <pr> --comments
      Answered or refused-with-evidence findings are closed; reopening one
      names the round and why its answer fails.
+     A refusal that cites nothing openable - no `path:line`, no requirement
+     id, no `OD-`/`DEC-` id, no `§x.y` - is not "rejected with evidence" in
+     ENS-WORKFLOW-001 FR-004a's sense, so it did not close the finding it
+     answered. You MAY reopen such a finding ONCE, naming the round it was
+     refused in and the fact that the refusal cited nothing openable. A
+     reopened finding is an ordinary finding of the same severity in this
+     round's output: no new severity, no new field, nothing outside
+     `findings[]`, and it keeps the stable id it already had. Reopening the
+     same id a second time on this ground is not permitted - a refusal
+     answered again without evidence is the owner's, not a third round's.
   3. The diff. Round 1: whole diff. Later: `git diff <prev-sha>..HEAD` when
      the previous reviewed SHA (given below) is an ancestor of HEAD, plus the
      round responses.
