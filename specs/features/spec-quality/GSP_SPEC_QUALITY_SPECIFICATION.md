@@ -1,15 +1,14 @@
 # GSP Spec Quality — One Skeleton, Alternatives, Risks, Necessity
 
 **Specification ID:** ENS-GSP-SPECQ-001
-**Status:** `Proposed` — drafting is complete; building the implementing
-PR MUST NOT begin until `ENS-GSP-SPECQ-001-ADOPT` is accepted by the
-owner, and merging it is the owner's act alone (constitution H-05,
-ENS-WORKFLOW-001 §5). Nothing else in this document is open:
-`OD-GSP-SPECQ-001-002` is `accepted`, and `OD-GSP-SPECQ-001-001`, `-003`
-and `-004` are `proposed` delegated calls at the defaults §6 is drafted
-to (§0.4), gating nothing.
-**Version:** 1.0.0
-**History:** see specs/changes/, newest v1.0.0
+**Status:** `Accepted` — `ENS-GSP-SPECQ-001-ADOPT` is `accepted` (owner,
+2026-11-10), so the implementing PR may be built; merging it is the
+owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
+`OD-GSP-SPECQ-001-001` and `-002` are `accepted`; `-003` and `-004` are
+`proposed` delegated calls at the defaults §6 is drafted to (§0.4),
+gating nothing.
+**Version:** 1.0.1
+**History:** see specs/changes/, newest v1.0.1
 **Date:** 2026-11-09
 **Owners:** the repository owner (adoption, the one accepted record
 and the three proposed delegated calls of §0.4); no other approver.
