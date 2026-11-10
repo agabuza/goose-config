@@ -8,8 +8,11 @@ supersedes: none
 enforced_by: tests/asbuilt (every FR row) once the unit is built
 revisit_when: a sweep's report is read and acted on twice and the …
 ---
-**Owner decision, 2026-11-10:** accepted as proposed (the owner, in
-session, ratifying the overnight run's decisions log).
+**Owner decision, 2026-11-10: accepted as proposed** (the owner, in
+session, ratifying the overnight run's decisions log). This status
+supersedes the drafting text below: where it calls this record
+`proposed`, a delegated call or awaiting the owner, it records how the
+record was drafted, not its standing now.
 
 **revisit_when:** a sweep's report is read and acted on twice and the
 selection was wrong both times — which would mean the anchoring rule,
