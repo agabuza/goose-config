@@ -5,12 +5,13 @@
 building. OD-E00-1 is `accepted` (owner, 2026-11-09) and §4 is written to
 it. Five delegated calls — OD-GSP-INDEP-001-001 to -005 — are `proposed`
 at the defaults §4 already makes binding; drafting did not wait on them
-and building need not either. Two questions are open and owner-only,
-OD-GSP-INDEP-001-006 and -007 (§0.4); neither gates anything in §4.
-**Version:** 1.0.1
+and building need not either. Three questions are open and owner-only,
+OD-GSP-INDEP-001-006, -007 and -008 (§0.4); none gates anything in §4,
+and -008 gates §7 item 4 alone.
+**Version:** 1.0.2
 **Date:** 2026-11-10
-**Owners:** the repository owner (adoption, OD-E00-1, and the two open
-calls); no other approver.
+**Owners:** the repository owner (adoption, OD-E00-1, and the three
+open calls); no other approver.
 **Related specifications:** ENS-GSP-TELE-001 (FR-001 the model registry
 — this unit adds its eighth field and amends its lint and test, §4.1,
 OD-GSP-INDEP-001-005), ENS-GSP-LADR-001 (FR-001/FR-011 `classify_out`
@@ -23,10 +24,11 @@ synthesised reviewer pin §4.4 must be able to drop), ENS-GSP-VERD-001
 (FR-010/FR-011 the rendered findings file §4.6 adds a line to),
 ENS-GSP-PROV-001 (`gsp clean`, which does not sweep this unit's ledger
 — OD-GSP-INDEP-001-006), ENS-GSP-SKILL-001 (§4.8's gotcha row),
-ENS-GSP-CORPUS-001 (FR-004/FR-006 for registration, and FR-007 with its
-§7 item 4 for the generated `specs/state/` files), and the
-constitution's H-01, H-02, H-05 and H-06.
-**History:** see specs/changes/, newest v1.0.1
+ENS-GSP-CORPUS-001 (FR-004/FR-006 for registration, FR-007 for the
+generated `specs/state/` files, and FR-002 for the constitution's own
+text — the H-01 breach §7 item 4 declares is reconcilable only there),
+and the constitution's H-01, H-02, H-05, H-06 and P-01.
+**History:** see specs/changes/, newest v1.0.2
 
 ## 0. Scope notes and open questions
 
@@ -70,9 +72,10 @@ validators that would otherwise reject it (§4.1).
 
 It owns no recipe, no ladder, no verdict arithmetic, no circuit record
 and no quota adapter. Registration follows ENS-GSP-CORPUS-001 FR-004 and
-FR-006: this unit's nine records live in
+FR-006: this unit's ten records live in
 `specs/features/reviewer-independence/decisions/`, and the generated
-rows in `specs/state/decisions.md` are where their state is read from.
+rows in `specs/state/decisions.md` are where their state is read from —
+rows that are themselves the H-01 breach §7 item 4 declares.
 
 H-06 (boundary) holds, and is the reason this unit is in scope at all:
 it hardens *how* `gsp` picks the model that runs an ENS-WORKFLOW-001
@@ -81,9 +84,9 @@ vocabulary and the storefront's merge gate are untouched. A storefront
 round that was already independent by configuration runs byte-identically
 after this change; one that was not now says so, or does not run.
 
-### 0.4 The two open questions, and the five delegated defaults
+### 0.4 The three open questions, and the five delegated defaults
 
-**Open, and owner-only. Neither gates building.**
+**Open, and owner-only. None gates building.**
 
 - **OD-GSP-INDEP-001-006 — does the author ledger get swept, and with
   what retention?** `gsp clean` (ENS-GSP-PROV-001) sweeps locks, states,
@@ -105,6 +108,16 @@ after this change; one that was not now says so, or does not run.
   behaviour. Whether, after the ledger has run long enough to be
   trusted, a `gsp`-authored branch reading `unverified` should halt
   instead is an owner call that needs data this unit exists to produce.
+- **OD-GSP-INDEP-001-008 — how is H-01 reconciled with the generated
+  `specs/state/*.md` rows?** This is the one open question that is not
+  about this unit's behaviour, and the one that gates an acceptance
+  item rather than nothing: §7 item 4. `bash tests/run` compels a
+  `gsp state write` after any specification edit and that generator
+  emits rows far past 80 columns, so H-01's gate clause and its
+  80-column clause cannot both hold for any specification PR here. The
+  owner either amends H-01 to carve out generator-written
+  `specs/state/*.md` (ENS-GSP-CORPUS-001 FR-002) or has FR-007's
+  generator wrap. Nothing in §4 waits on the answer; §7 item 4 does.
 
 **Delegated, recorded `proposed` for ratification, and already binding
 on §4.** Each was dictated in the problem statement or is the one
@@ -959,6 +972,7 @@ Every obligation this document places on the implementing PR's body:
 | §4.6 FR-014 | One real provenance line per status word. |
 | §6 | The two counted figures, from the commands §6 names. |
 | §7 item 2 | `bash tests/run` exit status, from a fresh checkout. |
+| §7 item 4 | `awk 'length>80'` over the diff: only `specs/state/*`. |
 
 ## 5. Non-goals
 
@@ -980,9 +994,11 @@ Every obligation this document places on the implementing PR's body:
 - Backfilling the ledger from history. The trailer inference of FR-005
   is the only retrospective source, and it is deliberately partial.
 - Reconciling H-01's 80-column rule with `gsp state write`'s row
-  format. ENS-GSP-CORPUS-001 FR-007 owns the generator and its §7
-  item 4 owns the exemption; this unit's eight registration rows are
-  generator output and are not hand-wrapped (§7 item 4).
+  format. The constitution's text (ENS-GSP-CORPUS-001 FR-002) and the
+  generator (FR-007) both belong to that document, and only a change to
+  one of them can close it — a specification cannot, under P-01. This
+  unit declares the breach and reports it, and cures nothing
+  (§7 item 4, OD-GSP-INDEP-001-008).
 - Any change in `agabuza/ensans-storefront` (H-06).
 
 ## 6. Success metric
@@ -1075,20 +1091,38 @@ This specification is satisfied when:
    checks (gotcha 1 of §4.8's file).
 3. Every recipe under `recipes/` still parses as YAML. None is touched,
    so no `version:` is bumped (H-03).
-4. No line added or modified exceeds 80 columns (H-01), with one
-   exemption this document records rather than exercises:
-   `specs/state/decisions.md` and `specs/state/queue.md` are written by
-   `gsp state write` and "neither is edited by hand"
-   (ENS-GSP-CORPUS-001 FR-007), and that document's §7 item 4 already
-   states the exemption — "`specs/state/*.md` is generated (FR-007) and
-   exempt". The eight rows this unit's registration adds to
-   `specs/state/decisions.md` are generator output in the generator's
-   own format, identical in shape to the 42 rows already committed, and
-   reformatting them by hand would both break FR-007 and make
-   `gsp state check` drift. H-01 and that exemption are in tension and
-   ENS-GSP-CORPUS-001 owns the generator, so the reconciliation — a
-   generator that wraps, or an H-01 carve-out in the constitution — is
-   named here as unreconciled and left to that document (§5).
+4. H-01's 80-column rule holds here without exemption, and this
+   document claims none. Every line this unit writes by hand is inside
+   80 columns — the specification, the ten records, `bin/gsp`,
+   `libexec/gsp-authors`, `tests/independence`, `README.md`,
+   `libexec/models.json`, `install-manifest.txt`, `sync-goose-config` —
+   and the implementing PR shows that measurement (§4.9).
+
+   `specs/state/*.md` is the exception, and it is not optional and not
+   hand-written. `tests/corpus:129-139` asserts that both committed
+   state files carry the generator header stamped with the *current*
+   corpus sha, so `bash tests/run` — H-01's own gate, item 2 above —
+   fails until `gsp state write` has rewritten them after any
+   specification edit, and that generator emits rows of 129 to 184
+   columns. H-01's gate clause and its 80-column clause therefore
+   cannot both hold for any specification PR in this corpus. The rows
+   this unit's registration adds at `specs/state/decisions.md:14-22`
+   and `:52` are one instance of a condition that predates it: 42 such
+   rows are already committed.
+
+   ENS-GSP-CORPUS-001 §7 item 4 — "`specs/state/*.md` is generated
+   (FR-007) and exempt" — does not settle it and is not relied on
+   here. P-01 ranks the constitution above the governing
+   specification, so no specification can exempt a line from H-01.
+
+   This item is therefore **open, not satisfied**, and it is the one
+   acceptance item building cannot close. It closes when H-01 itself
+   carries a carve-out for generator-written `specs/state/*.md`
+   (ENS-GSP-CORPUS-001 FR-002 owns that text) or when FR-007's
+   generator wraps; OD-GSP-INDEP-001-008 puts the choice to the owner.
+   Until one lands, this specification PR and its implementing PR stand
+   in declared breach of H-01 in `specs/state/*.md` and nowhere else —
+   declared and reported in the PR body (§4.9), not licensed.
 5. No file's execute mode changes; `tests/independence` is added 644,
    like every other suite `tests/run` sources.
 6. `libexec/gsp-authors` is added with mode 755, the one new executable
@@ -1097,7 +1131,7 @@ This specification is satisfied when:
    `libexec/gsp-quota` (ENS-GSP-INSTALL-001 FR-001).
 7. `python3 libexec/gsp-spec-index --root . check` reports `ok` with 0
    warnings, and resolves `ENS-GSP-INDEP-001` to this file and each of
-   this unit's nine decision ids to a record.
+   this unit's ten decision ids to a record.
 8. The PR carries no secret, key or token; `.gitignore` is unchanged or
    only extended (H-04).
 9. This specification PR and its implementing PR are never self-merged
