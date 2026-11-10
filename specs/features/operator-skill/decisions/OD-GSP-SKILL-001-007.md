@@ -1,13 +1,16 @@
 id: OD-GSP-SKILL-001-007
 title: Which Claude model reviews when the Codex reviewer is spent?
-status: proposed
-decided_by: owner
-date: 2026-11-09
+status: accepted
+decided_by: owner (2026-11-10, in session)
+date: 2026-11-10
 scope: ENS-GSP-SKILL-001 §0.6 point 3, FR-005 rules 2 and 3
 supersedes: none
 enforced_by: tests/skill (FR-005: writer and checker pins differ)
 revisit_when: a third vendor is live, or ENS-GSP-INDEP-001 lands
 ---
+**Owner decision, 2026-11-10:** accepted as proposed (the owner, in
+session, ratifying the overnight run's decisions log).
+
 **The owner's part is answered.** On 2026-11-09 the owner settled that
 a spent Codex reviewer falls back to Claude rather than waiting (their
 own register's `E00-1` entry; §0.6 point 3 says why that id is not
