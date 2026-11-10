@@ -8,8 +8,11 @@ supersedes: none
 enforced_by: tests/independence (the ten cases of §7 item 1)
 revisit_when: the balanced-pair parity drift FR-019 accepts is observed …
 ---
-**Owner decision, 2026-11-10:** accepted as proposed (the owner, in
-session, ratifying the overnight run's decisions log).
+**Owner decision, 2026-11-10: accepted as proposed** (the owner, in
+session, ratifying the overnight run's decisions log). This status
+supersedes the drafting text below: where it calls this record
+`proposed`, a delegated call or awaiting the owner, it records how the
+record was drafted, not its standing now.
 
 **revisit_when:** the balanced-pair parity drift FR-019 accepts is
 observed to matter — a reviewer-usage report that misleads because

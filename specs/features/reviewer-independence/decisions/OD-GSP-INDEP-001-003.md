@@ -8,8 +8,11 @@ supersedes: none
 enforced_by: tests/independence (§7 item 1 case 5, GSP_FORCE and …
 revisit_when: never, by construction — reversing this is an amendment to …
 ---
-**Owner decision, 2026-11-10:** accepted as proposed (the owner, in
-session, ratifying the overnight run's decisions log).
+**Owner decision, 2026-11-10: accepted as proposed** (the owner, in
+session, ratifying the overnight run's decisions log). This status
+supersedes the drafting text below: where it calls this record
+`proposed`, a delegated call or awaiting the owner, it records how the
+record was drafted, not its standing now.
 
 **enforced_by:** tests/independence (§7 item 1 case 5, `GSP_FORCE=1` and
 `GSP_NO_FALLBACK=1` each still refusing an identical-only ladder)
