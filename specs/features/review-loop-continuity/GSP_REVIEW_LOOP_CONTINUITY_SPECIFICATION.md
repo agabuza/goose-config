@@ -2,14 +2,11 @@
 
 **Specification ID:** ENS-GSP-CONT-001
 **Status:** `Proposed` — binds drafting nothing; owner-directed.
-OD-GSP-CONT-001-001, OD-GSP-CONT-001-002 and OD-GSP-CONT-001-003 are
-accepted. OD-GSP-CONT-001-004 (§0.4, new in v1.0.3) is `proposed` and
-carries a drafted default that fails nothing — `gsp coverage` warns and
-still exits 0 (FR-019) — so no open decision blocks drafting or
-building either. The owner's answer on it is the one §7 item 10
-obligation still outstanding, due before the PR implementing §4.5 is
-merged.
-**Version:** 1.0.3
+OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
+owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
+(FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
+obligation remains outstanding.
+**Version:** 1.0.4
 
 ## 0. Decisions
 
@@ -896,4 +893,4 @@ This specification is satisfied when:
     `agabuza/ensans-storefront` is touched by the implementing PR, and
     its §3.2 grammar is cited, never edited (H-06).
 
-**History:** see specs/changes/, newest v1.0.3
+**History:** see specs/changes/, newest v1.0.4
