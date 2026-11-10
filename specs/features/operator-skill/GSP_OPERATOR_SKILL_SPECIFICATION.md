@@ -1,15 +1,12 @@
 # GSP Operator Skill — One Carried Procedure for Claude Code Sessions
 
 **Specification ID:** ENS-GSP-SKILL-001
-**Status:** `Proposed` — ENS-GSP-SKILL-001-ADOPT and all six of
-OD-GSP-SKILL-001-001 to -006 are `accepted` in `decisions/`; §0.4
-records the two the owner settled last. One delegated call is open:
-OD-GSP-SKILL-001-007 (`proposed`, §0.6), which refines the owner's
-2026-11-09 answer on an exhausted reviewer vendor and is the only
-sentence of FR-005's reviewer-selection rule that may still move.
-Building the implementing PR may begin — §0.6 states why the open call
-does not gate it.
-**Version:** 1.0.4
+**Status:** `Proposed` — ENS-GSP-SKILL-001-ADOPT and all seven of
+OD-GSP-SKILL-001-001 to -007 are `accepted` in `decisions/`; -007, which
+refines the owner's 2026-11-09 answer on an exhausted reviewer vendor
+(a different Claude model, never the identical one), was accepted by the
+owner on 2026-11-10. Building the implementing PR may begin.
+**Version:** 1.0.5
 **Date:** 2026-11-10
 **Owners:** the repository owner (adoption, and the six decisions, all
 accepted 2026-10-22; the two-vendor operating mode of §0.6, decided
@@ -447,7 +444,7 @@ line of `recipes/spec-author.yaml`, `recipes/spec-draft.yaml` and
 amendment to ENS-GSP-HYG-001 FR-004's acceptance with its change file
 (FR-020).
 
-Also in scope, from v1.0.4 and bounded by §0.7: one new
+Also in scope, from v1.0.5 and bounded by §0.7: one new
 `skills/gsp-operator/references/` file documenting the upstream
 brainstorm hand-off, and one row in `SKILL.md`'s Step 1 that reaches it
 (§4.14 FR-022). That reference is an ordinary skill file: it takes its
@@ -1271,4 +1268,4 @@ This specification is satisfied when:
     checks, no `concepts_brief.md` is committed, and `.gitignore` is
     unchanged (§4.14 FR-022).
 
-**History:** see specs/changes/, newest v1.0.4
+**History:** see specs/changes/, newest v1.0.5
