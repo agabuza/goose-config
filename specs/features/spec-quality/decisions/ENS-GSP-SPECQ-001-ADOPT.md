@@ -1,13 +1,16 @@
 id: ENS-GSP-SPECQ-001-ADOPT
 title: Does the owner adopt ENS-GSP-SPECQ-001 as drafted?
-status: proposed
-decided_by: owner
-date: none
+status: accepted
+decided_by: owner (2026-11-10, in session)
+date: 2026-11-10
 scope: ENS-GSP-SPECQ-001 (the whole document)
 supersedes: none
 enforced_by: tests/specq (FR-015, the six-case gate over the skeleton …
 revisit_when: a round cites an alternative the brief listed and the …
 ---
+**Owner decision, 2026-11-10:** accepted as proposed (the owner, in
+session, ratifying the overnight run's decisions log).
+
 **enforced_by:** tests/specq (FR-015, the six-case gate over the
 skeleton, the four recipes and the manifest line)
 

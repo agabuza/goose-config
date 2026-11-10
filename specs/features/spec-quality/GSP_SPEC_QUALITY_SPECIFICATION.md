@@ -1,18 +1,17 @@
 # GSP Spec Quality — One Skeleton, Alternatives, Risks, Necessity
 
 **Specification ID:** ENS-GSP-SPECQ-001
-**Status:** `Proposed` — drafting is complete; building the implementing
-PR MUST NOT begin until `ENS-GSP-SPECQ-001-ADOPT` is accepted by the
-owner, and merging it is the owner's act alone (constitution H-05,
-ENS-WORKFLOW-001 §5). Nothing else in this document is open:
-`OD-GSP-SPECQ-001-002` and `OD-E06-1` are `accepted`, and
-`OD-GSP-SPECQ-001-001`, `-003`, `-004` and `-005` are `proposed`
-delegated calls at the defaults §6 is drafted to (§0.4), gating
-nothing.
-**Version:** 1.0.1
+**Status:** `Accepted` — `ENS-GSP-SPECQ-001-ADOPT` is `accepted` (owner,
+2026-11-10), so the implementing PR may be built; merging it is the
+owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
+`OD-GSP-SPECQ-001-001`, `-002` and `OD-E06-1` are `accepted`; `-003`,
+`-004` and `-005` are `proposed` delegated calls at the defaults §6 is
+drafted to (§0.4), gating nothing.
+**Version:** 1.0.2
+**History:** see specs/changes/, newest v1.0.2
 **Date:** 2026-11-10
-**Owners:** the repository owner (adoption, the two accepted records
-and the four proposed delegated calls of §0.4); no other approver.
+**Owners:** the repository owner (adoption, the three accepted records
+and the three proposed delegated calls of §0.4); no other approver.
 **Related specifications:** ENS-GSP-HYG-001 (FR-006, the static
 `instructions:` rule that decides where the skeleton is interpolated,
 §6.3), ENS-GSP-INSTALL-001 (FR-001 the manifest and its destination
@@ -198,7 +197,7 @@ requirements and tells the author to search the codebase rather than
 reinvent. That repository is not vendored here, and §2 cites it as
 evidence about nothing.
 
-**A fourth ask, carried here by amendment (v1.0.1).** On the same day
+**A fourth ask, carried here by amendment (v1.0.2).** On the same day
 the owner asked that something read the finished document the way they
 read it before merging — once, in plain language, with no reading pack
 and no context beyond the document — and say back what it requires.
@@ -231,7 +230,7 @@ installed `~/.config/goose` on this host, and the newest storefront
 corpus copy available offline (its
 `specs/platform/DELIVERY_WORKFLOW_SPECIFICATION.md` reads v1.6.0).
 Figures the problem statement stated and this section corrects are
-marked. The paragraphs v1.0.1 adds for §6.8 are measured 2026-11-10
+marked. The paragraphs v1.0.2 adds for §6.8 are measured 2026-11-10
 against the same base commit; one of them reads a branch rather than
 this corpus, and says so.
 
@@ -479,7 +478,7 @@ paragraph and its `version:` bump; in `recipes/spec-review.yaml`, check
 `tests/specq` suite sourced by `tests/run`; and a one-paragraph
 amendment to ENS-GSP-INSTALL-001 FR-001 and FR-008 with its change file.
 
-Also in scope, from v1.0.1: one new file `recipes/spec-paraphrase.yaml`;
+Also in scope, from v1.0.2: one new file `recipes/spec-paraphrase.yaml`;
 in `bin/gsp`, the `paraphrase` subcommand, its `SUBCMD_USAGE` row and
 its `gsp help` row; one line in `README.md`'s `## Commands` block; one
 row in `skills/gsp-operator/references/pointers.md`; `paraphrase` added
@@ -498,7 +497,7 @@ of `sync-goose-config`; the storefront repository's `specs/README.md`
 corpus; and every specification other than ENS-GSP-INSTALL-001 and the
 one conditional amendment FR-019 names.
 
-Also out of scope, from v1.0.1: any posting path for the paraphrase and
+Also out of scope, from v1.0.2: any posting path for the paraphrase and
 any change to `libexec/gsp-review-io`; ENS-WORKFLOW-001 FR-012 and
 FR-013; `recipes/spec-review.yaml`'s and `recipes/spec-verify.yaml`'s
 parameters; `SKILL.md`'s step list; and testing
@@ -549,7 +548,7 @@ reverse (ENS-WORKFLOW-001 FR-020).
   corpus look like; recorded as OD-GSP-SPECQ-001-003 (§0.4).
   *Rejected by drafter (proposed).*
 
-The rows below belong to §6.8, added by v1.0.1.
+The rows below belong to §6.8, added by v1.0.2.
 
 - **Post the paraphrase to the PR as a comment.** It would be a review
   round in everything but name — a model's reading of the document,
@@ -643,7 +642,7 @@ the owner decision accepting the risk.
   FR-015 asserts the §3 heading and the research heading as literals in
   `tests/specq`, so a one-sided edit reds the gate.
 
-The rows below belong to §6.8, added by v1.0.1.
+The rows below belong to §6.8, added by v1.0.2.
 
 - **The paraphrase is never run, because nothing runs it.** Noticed
   by: nobody — an opt-in command that is never called leaves no trace.
@@ -1523,4 +1522,4 @@ This specification is satisfied when:
 14. This specification PR and its implementing PR are never
     self-merged (H-05, ENS-WORKFLOW-001 §5).
 
-**History:** see specs/changes/, newest v1.0.1
+**History:** see specs/changes/, newest v1.0.2
