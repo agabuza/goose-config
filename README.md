@@ -426,7 +426,10 @@ unavailable, skip the round rather than let one model review its own branch.
 >
 > Now `gsp` checks it. Every successful author round (`impl`, `pr-fix`,
 > `spec-draft`, `spec-write`, `spec-author`, `docs`) records the rung that
-> actually served against its branch in `$GSP_CACHE/authors/<branch>.tsv`;
+> actually served against the branch it wrote, in
+> `$GSP_CACHE/authors/<branch>.tsv` — every arm that runs one names that
+> branch on the invocation, which is what fills the ledger the check then
+> reads;
 > `Co-Authored-By:` trailers are a second, partial source for the PRs a
 > human authored by hand. When a **checking role** (`spec-review`,
 > `spec-verify`, `pr-review` and the two `-amendment` recipes) picks its

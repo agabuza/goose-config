@@ -4704,18 +4704,20 @@ review)
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
   quota_lane_gate "${GSP_REVIEW_RECIPE:-pr-review}"
-  # ENS-GSP-INDEP-001 FR-013: the branch under review, named for the
-  # independence guard. It cannot be derived inside goose_run from the
-  # working tree - the reviewer's clone is detached by construction
-  # below, so a tree-derived answer there is `HEAD` and not a branch. A
-  # pr_branch that cannot answer leaves it empty, which FR-006 and
-  # FR-015 turn into an `unverified` round rather than into a halt. An
-  # operator may set it explicitly for a bare `gsp review`; it is a
-  # SUBJECT selector, never an override, and can only ever add author
-  # families (FR-016). `specreview` inherits it through the exec.
-  if [[ -z ${GSP_REVIEW_BRANCH:-} ]]; then
-    export GSP_REVIEW_BRANCH="$(pr_branch "$pr" 2>/dev/null || true)"
-  fi
+  # ENS-GSP-INDEP-001 FR-013 (v1.0.1): the branch under review, for the
+  # independence guard. Resolved HERE and handed to goose_run as a
+  # per-invocation prefix below - never exported at arm scope, so no
+  # value of this arm's can reach a child arm that must compute its own.
+  # It cannot be derived inside goose_run either: the reviewer's clone is
+  # detached by construction below, so a tree-derived answer there is
+  # `HEAD` and not a branch.
+  #
+  # `${GSP_REVIEW_BRANCH:-...}` is the one documented operator fallback
+  # in either table: a bare `gsp review` has no parent arm to inherit
+  # from, so an operator may name the subject itself. A `pr_branch` that
+  # cannot answer leaves it empty, which FR-006 and FR-015 turn into an
+  # `unverified` round rather than into a halt.
+  review_branch=${GSP_REVIEW_BRANCH:-$(pr_branch "$pr" 2>/dev/null || true)}
   REVIEW="$REVIEWS/review-pr$pr"
   mkdir -p "$REVIEWS"
   # One reviewer per PR at a time. Two runs sharing a checkout would yank the
@@ -4999,6 +5001,7 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   export GSP_ROUND_RECORD="$CACHE/pr$pr-round$r.served"
   rm -f "$GSP_ROUND_RECORD"
   ( cd "$REVIEW" && GOOSE_SUBAGENT_MAX_TURNS=4 \
+      GSP_REVIEW_BRANCH="$review_branch" \
       goose_run "$review_recipe" "${REVIEW_OVERRIDE[@]}" \
       --params pr="$pr" --params repo="$REPO" --params round="$r" \
       --params previous_reviewed_sha="${prev_sha:-none}" --params case_file="$case_file" \
@@ -5323,8 +5326,13 @@ fix)
   # CONTRACT instruction block depending on it - since v1.0, and this call has
   # never passed it. Filled exactly the way the reviewer call fills it.
   case_file=$(case_param "$pr")
-  ( cd "$wt" && goose_run pr-fix "${FIX_OVERRIDE[@]}" "${CL[@]}" \
-      --post-ref "$(pr_branch "$pr")" \
+  # FR-013: resolved once and used twice - the post-condition ref and the
+  # branch this author round is recorded against are the same branch, and
+  # two `gh` calls for one answer is one more than the arm needs.
+  fix_branch=$(pr_branch "$pr")
+  ( cd "$wt" && GSP_REVIEW_BRANCH="$fix_branch" \
+      goose_run pr-fix "${FIX_OVERRIDE[@]}" "${CL[@]}" \
+      --post-ref "$fix_branch" \
       --params pr="$pr" --params round="$r" --params constitution="$(constitution_text)" \
       --params repo="$REPO" --params case_file="$case_file" \
       --params findings="$(cat "$ff")" )
@@ -5559,7 +5567,8 @@ define)
   fi
 
   say ""; say "--- writing the specification (cloud) ---"
-  ( cd "$wt" && goose_run spec-write "${SPEC_WRITE_OVERRIDE[@]}" \
+  ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+      goose_run spec-write "${SPEC_WRITE_OVERRIDE[@]}" \
       --params problem="$problem" --params branch="$br" \
       --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) 2>&1 | tee -a "$LOG"
   pr=$(gh pr list --repo "$REPO" --head "$br" --state open --json number -q '.[0].number' 2>/dev/null) || true
@@ -5593,7 +5602,8 @@ define)
     (( i == max )) && halt "not clean after $max rounds. Read $CACHE/pr$pr-round*.md, then either raise the cap or fix it yourself."
     say "--- addressing findings ---"
     before=$(head_of "$br")
-    ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+    ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+        goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
         --post-ref "$br" \
         --params spec="${spec:-specs/}" --params change="$problem" --params branch="$br" \
         --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" \
@@ -5820,7 +5830,8 @@ build)
     ran_impl=1
     provenance=""
     [[ -z $source_pr ]] || provenance=" This implementation is the follow-up to merged specification PR #$source_pr ($source_url), merge $source_merge_sha. Link that PR explicitly in the implementation PR body."
-    ( cd "$wt" && goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
+    ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+        goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
         --params unit="Implement ${id:-$rel}.${focus:+ Focus: $focus}$provenance" \
         --params spec="$rel" --params entry="step 5 - the specification is merged and agreed" \
         --params source_spec_pr="${source_pr:-none}" \
@@ -5965,14 +5976,14 @@ verify)
   # the same tier - so this is the arm where the guard earns its keep.
   # $root is a real worktree on a real branch here (unlike the
   # reviewer's detached clone), so the branch is read from it; a
-  # detached or unreadable HEAD leaves the variable empty, which FR-015
-  # turns into an `unverified` round rather than a halt.
-  if [[ -z ${GSP_REVIEW_BRANCH:-} ]]; then
-    export GSP_REVIEW_BRANCH="$(git -C "$root" rev-parse \
-      --abbrev-ref HEAD 2>/dev/null || true)"
-    [[ ${GSP_REVIEW_BRANCH:-} == HEAD ]] && export GSP_REVIEW_BRANCH=""
-  fi
-  ( cd "$root" && GOOSE_SUBAGENT_MAX_TURNS=4 goose_run spec-verify "${SPEC_VERIFY_OVERRIDE[@]}" \
+  # detached HEAD leaves it empty, which FR-015 turns into an
+  # `unverified` round rather than a halt.
+  verify_branch=$(git -C "$root" rev-parse --abbrev-ref HEAD \
+    2>/dev/null || true)
+  [[ $verify_branch == HEAD ]] && verify_branch=""
+  ( cd "$root" && GOOSE_SUBAGENT_MAX_TURNS=4 \
+      GSP_REVIEW_BRANCH="$verify_branch" \
+      goose_run spec-verify "${SPEC_VERIFY_OVERRIDE[@]}" \
       --params spec="$rel" --params sections="$sec" ) \
     | tee "$vraw"
   # ENS-GSP-VERD-001 FR-010/FR-011/FR-013: the schema'd JSON replaces
@@ -6081,7 +6092,8 @@ specnew)
     git -C "$MAIN" worktree add -b "$br" "$wt" "origin/${GSP_SPEC_BASE:-dev}" >>"$LOG" 2>&1 \
       || halt "could not create the worktree"
   fi
-  ( cd "$wt" && goose_run spec-draft "${SPEC_DRAFT_OVERRIDE[@]}" \
+  ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+      goose_run spec-draft "${SPEC_DRAFT_OVERRIDE[@]}" \
       --params title="$title" --params id="$id" --params path="$path" \
       --params brief="$(cat "$brief")" --params narrative="$intent" --params branch="$br" \
       --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) 2>&1 | tee -a "$LOG"
@@ -6095,7 +6107,11 @@ specnew)
   verify_raw="$CACHE/verify-$slug.raw.log"
   verify_md="$CACHE/verify-$slug.md"
   verify_json="$CACHE/verify-$slug.json"
-  ( cd "$wt" && GOOSE_SUBAGENT_MAX_TURNS=4 goose_run spec-verify "${SPEC_VERIFY_OVERRIDE[@]}" \
+  # FR-013: specnew runs spec-verify ITSELF rather than through
+  # `"$0" verify`, so this checking role needs its own prefix - and on
+  # the default path it is the first thing that checks the draft.
+  ( cd "$wt" && GOOSE_SUBAGENT_MAX_TURNS=4 GSP_REVIEW_BRANCH="$br" \
+      goose_run spec-verify "${SPEC_VERIFY_OVERRIDE[@]}" \
       --params spec="$path" ) 2>&1 \
     | tee -a "$LOG" "$verify_raw"
   # ENS-GSP-VERD-001 FR-010/FR-011/FR-013: the schema'd JSON replaces
@@ -6141,7 +6157,8 @@ specnew)
     (( i == max )) && halt "the spec round did not clear in $max rounds. Read $CACHE/pr$pr-round*.md and decide."
     say "--- back to step 1: addressing findings ---"
     xt=""; [[ -s "$CACHE/verify-$slug.md" ]] && xt=$(printf '\n\nAs-built cross-check report:\n%s' "$(cat "$CACHE/verify-$slug.md")")
-    ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+    ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+        goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
         --post-ref "$br" \
         --params spec="$path" --params change="$subj" --params branch="$br" \
         --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" \
@@ -6174,7 +6191,8 @@ impl)
     [[ -r $GSP_CHECKLIST ]] || die "GSP_CHECKLIST not readable: $GSP_CHECKLIST"
     CL=(--params checklist="$(cat "$GSP_CHECKLIST")"); note "checklist: $GSP_CHECKLIST"
   fi
-  ( cd "$wt" && goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
+  ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+      goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
       --params constitution="$(constitution_text)" \
       --params unit="$unit" --params spec="$rel" --params entry="$entry" \
       --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" )
@@ -6277,7 +6295,8 @@ feature)
       (( i == max )) && halt "the spec round did not clear in $max rounds. Read $CACHE/pr$pr-round*.md and decide."
       say "--- back to step 1: addressing spec findings ---"
       wt=$(worktree_for_pr "$pr") || halt "no worktree for the spec PR"
-      ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+      ( cd "$wt" && GSP_REVIEW_BRANCH="spec/$slug" \
+          goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
           --post-ref "spec/$slug" \
           --params spec="$rel" --params change="$unit" --params branch="spec/$slug" \
           --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" \
@@ -6322,7 +6341,8 @@ feature)
     CL=(--params checklist="$cl"); say "checklist -> $CACHE/checklist-$slug.md"
   fi
   impl_out="$CACHE/feature-$slug-impl.log"
-  ( cd "$wt" && goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
+  ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+      goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
       --params unit="$unit" --params spec="$rel" --params entry="$enters" \
       --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) \
     2>&1 | tee "$impl_out" | tee -a "$LOG"
@@ -6434,7 +6454,8 @@ specpr)
     note "creating worktree $wt on new branch $br from origin/${GSP_SPEC_BASE:-dev}"
     git -C "$MAIN" worktree add -b "$br" "$wt" "origin/${GSP_SPEC_BASE:-dev}" >&2
   fi
-  ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+  ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+      goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
       --post-ref "$br" \
       --params constitution="$(constitution_text)" \
       --params spec="$rel" --params change="$change" \
@@ -6800,11 +6821,6 @@ specloop)
   fi
   rm -f "$gherr"
   say "resolved branch: $br"
-  # ENS-GSP-INDEP-001 FR-013: this loop already holds the branch, so the
-  # reviewer it spawns is told which branch it is judging rather than
-  # asking GitHub a second time. Exported, so every `"$0" specreview`
-  # child below inherits it.
-  export GSP_REVIEW_BRANCH="$br"
 
   # FR-015/016/017. Three cases, decided before anything is spent.
   ack_sha=$(ready_ack_sha "$pr")
@@ -6872,7 +6888,7 @@ specloop)
       else
         say "RDR decision: author work is already pushed; skip author and continue with review."
       fi
-      "$0" specreview "$pr" \
+      GSP_REVIEW_BRANCH="$br" "$0" specreview "$pr" \
         || halt "the reviewer died mid-run. Author fixes remain pushed; the checkpoint remains at review. Re-run 'gsp specloop $pr'."
       r=$(posted_round "$pr"); r=${r:-$saved_round}
       checkpoint author "$r" "$(head_of "$br")" "$iteration"
@@ -6925,7 +6941,8 @@ specloop)
     say "--- author iteration $iteration: addressing round ${r:-?} findings (cloud) ---"
     say "RDR decision: findings are not READY; invoke the spec author against the displayed evidence."
     before=$(head_of "$br")
-    ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+    ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+        goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
         --post-ref "$br" \
         --params constitution="$(constitution_text)" \
         --params spec="$spec" --params change="Address the reviewer's findings on #$pr." \
@@ -6980,10 +6997,6 @@ loop)
   review_publication_ready "$pr" || die "review publication is incomplete; fixing stopped before any model call"
   # FR-015/016/017, before the first review is paid for.
   lp_br=$(pr_branch "$pr"); lp_head=$(head_of "$lp_br")
-  # ENS-GSP-INDEP-001 FR-013, for the same reason specloop exports it:
-  # the branch is already in hand, and every `"$0" review` child this
-  # loop spawns needs it to check the reviewer against the author.
-  export GSP_REVIEW_BRANCH="$lp_br"
   lp_ack=$(ready_ack_sha "$pr")
   if [[ -n $reopen_reason ]]; then
     ready_ack_clear "$pr"
@@ -7007,7 +7020,7 @@ loop)
     # read from the case file, so the SECOND invocation refuses where the
     # first left off instead of granting $max fresh rounds.
     case_round_cap "$pr" || exit 4
-    "$0" review "$pr"
+    GSP_REVIEW_BRANCH="$lp_br" "$0" review "$pr"
     f=$(latest_findings "$pr")
     if verdict_is_ready_or_decide "$f"; then
       # FR-014: the verdict is about ONE tree; record which.
@@ -7328,14 +7341,20 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_REVIEW_PROVIDER/_MODEL   reviewer (default codex sol / terra).
                            Subject to the independence filter below: a pin of
                            the author's own model is DROPPED, never honoured
-     GSP_REVIEW_BRANCH=<branch>   which branch is being reviewed, for the
-                           reviewer-independence guard (ENS-GSP-INDEP-001
-                           FR-013). Set automatically by review, specreview,
-                           specloop, loop and verify; set it by hand only for
+     GSP_REVIEW_BRANCH=<branch>   which branch is being reviewed OR
+                           authored, for the reviewer-independence guard
+                           (ENS-GSP-INDEP-001 FR-013). Set per invocation by
+                           the twelve arms that run a checking or an author
+                           role - review, specreview, specloop, loop, verify,
+                           specnew, fix, define, build, impl, feature and
+                           specpr - never exported at arm scope, so no arm's
+                           value can reach another's. Set it by hand only for
                            a bare `gsp review` off a branch gsp cannot
-                           resolve. It is a SUBJECT selector, never an
-                           override: it can only ever ADD author families, so
-                           no value of it lets a model review its own work.
+                           resolve: that is the one arm with no parent to
+                           inherit from. It is a SUBJECT selector, never an
+                           override - it picks which branch's author ledger
+                           is read and nothing else, so no value of it lets a
+                           model review its own work.
                            A checking role (spec-review, spec-verify,
                            pr-review and the two -amendment recipes) drops
                            every rung whose model family wrote this branch -

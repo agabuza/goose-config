@@ -615,30 +615,100 @@ irun "$I/s-author.sh" IRECIPE=impl
 [[ ! -d "$IC/authors" ]] \
   || fail "FR-007 a branchless round created the ledger"; ok
 
-# --- FR-013: the five arms name the reviewed branch -------------------
-# The arms themselves cannot be driven here (every one needs `gh`), so
-# this is the structural half: each arm sets the variable, goose_run
-# never derives it from a working tree, and the Env: block documents it.
-for _arm in 'export GSP_REVIEW_BRANCH="$(pr_branch "$pr"' \
-            'export GSP_REVIEW_BRANCH="$br"' \
-            'export GSP_REVIEW_BRANCH="$lp_br"' \
-            'export GSP_REVIEW_BRANCH="$(git -C "$root" rev-parse'; do
-  grep -qF "$_arm" "$repo/bin/gsp" \
-    || fail "FR-013 bin/gsp does not carry: $_arm"
+# --- §7.11/FR-013: every arm names the branch, per invocation ---------
+# A static read of bin/gsp (the arms themselves all need `gh`, so none
+# can be driven here). v1.0.0 set the variable in five checking arms
+# only, so no author round ever recorded, every branch read `unknown`
+# and FR-009's partition was a permanent no-op - this case is what makes
+# FR-007 reachable, paired with §4.3's own.
+#
+# iarm <arm> : the text of one `<arm>)` case arm, up to the next one.
+# Always captured into a variable before grepping, never piped: under
+# `pipefail` a `grep -q` that matches early exits first, awk takes the
+# SIGPIPE, and the pipeline's status is 141 even though the assertion
+# passed.
+iarm() {
+  awk -v a="$1)" '
+    $0 == a           { inside = 1; next }
+    inside && /^[a-z][a-z-]*\)$/ { exit }
+    inside            { print }
+  ' "$repo/bin/gsp"
+}
+# Each arm must carry the variable on an INVOCATION - a prefix on the
+# goose_run call, or on the `"$0" <arm>` child that runs the role - and
+# never one `export` at arm scope.
+for _a in review fix define build verify specnew impl feature specpr \
+          specloop loop; do
+  _at=$(iarm "$_a")
+  grep -q 'GSP_REVIEW_BRANCH=' <<<"$_at" \
+    || fail "FR-013 the $_a arm never names GSP_REVIEW_BRANCH"
+  grep -q 'export GSP_REVIEW_BRANCH' <<<"$_at" \
+    && fail "FR-013 the $_a arm exports it at arm scope"
   ok
-done; unset _arm
-# specreview reaches `review` by exec, so it inherits the export rather
-# than computing a second answer.
-awk '/^specreview\)/{f=1} f&&/exec "\$0" review/{print; exit}' \
-  "$repo/bin/gsp" | grep -q 'exec "\$0" review' \
+done; unset _a _at
+# Not one `export` anywhere: nothing may reach a child arm that has to
+# compute its own value, which is what makes `review`'s documented
+# operator fallback safe.
+grep -q 'export GSP_REVIEW_BRANCH' "$repo/bin/gsp" \
+  && fail "FR-013 GSP_REVIEW_BRANCH is exported at arm scope somewhere"; ok
+# specreview reaches `review` by exec, so it inherits rather than
+# computing a second answer - the one row in either table with no
+# assignment of its own.
+_at=$(iarm specreview)
+grep -q 'exec "\$0" review' <<<"$_at" \
   || fail "FR-013 specreview no longer execs review"; ok
-grep -q 'GSP_REVIEW_BRANCH=<branch>' "$repo/bin/gsp" \
-  || fail "FR-013 GSP_REVIEW_BRANCH is not in the Env: block"; ok
-# goose_run reads the variable and derives nothing from the tree: the
-# reviewer's clone is detached, so a tree-derived answer there is HEAD.
+
+# `review` is the ONE documented operator fallback: a bare `gsp review`
+# has no parent arm to inherit from.
+grep -qF 'review_branch=${GSP_REVIEW_BRANCH:-$(pr_branch "$pr"' \
+  "$repo/bin/gsp" \
+  || fail "FR-013 review does not read the operator fallback"; ok
+_at=$(iarm review)
+grep -qF 'GSP_REVIEW_BRANCH="$review_branch"' <<<"$_at" \
+  || fail "FR-013 review's goose_run carries no prefix"; ok
+
+# `feature` is WHY the setting is per invocation and not per arm: it
+# authors `spec/$slug` with spec-author and `$br` with impl in one arm,
+# so a single arm-wide value would name the wrong branch for one of the
+# two - and a wrong branch reads another branch's ledger, which can
+# ADMIT a rung FR-009 should have dropped.
+_at=$(iarm feature)
+grep -qF 'GSP_REVIEW_BRANCH="spec/$slug"' <<<"$_at" \
+  || fail "FR-013 feature's spec-author does not name spec/\$slug"; ok
+grep -qF 'GSP_REVIEW_BRANCH="$br"' <<<"$_at" \
+  || fail "FR-013 feature's impl does not name \$br"; ok
+[[ $(grep -c 'GSP_REVIEW_BRANCH=' <<<"$_at") == 2 ]] \
+  || fail "FR-013 feature carries"\
+          "$(grep -c 'GSP_REVIEW_BRANCH=' <<<"$_at") settings, want 2"
+ok
+
+# `specnew` runs spec-verify ITSELF rather than through `"$0" verify`,
+# so that checking role needs its own prefix - and on the default path
+# it is the first thing that checks the draft it just wrote.
+_at=$(iarm specnew)
+grep -qF 'GOOSE_SUBAGENT_MAX_TURNS=4 GSP_REVIEW_BRANCH="$br"' <<<"$_at" \
+  || fail "FR-013 specnew's own spec-verify does not name \$br"; ok
+# ...and its two author roles as well: spec-draft and spec-author.
+[[ $(grep -c 'GSP_REVIEW_BRANCH=' <<<"$_at") == 3 ]] \
+  || fail "FR-013 specnew carries"\
+          "$(grep -c 'GSP_REVIEW_BRANCH=' <<<"$_at") settings, want 3"
+ok
+
+# `fix` resolves the branch once and spends it twice - the post-condition
+# ref and the recorded branch are the same branch.
+_at=$(iarm fix)
+grep -qF 'fix_branch=$(pr_branch "$pr")' <<<"$_at" \
+  || fail "FR-013 fix does not resolve its branch once"; ok
+grep -qF -e '--post-ref "$fix_branch"' <<<"$_at" \
+  || fail "FR-013 fix's post-ref is not the resolved branch"; ok
+
+# goose_run reads the variable and derives nothing from a working tree:
+# the reviewer's clone is detached, so a tree-derived answer is HEAD.
 sed -n "/^indep_author_families() {/,/^}/p" "$repo/bin/gsp" \
   | grep -q 'rev-parse' \
   && fail "FR-013 goose_run derives the branch from a working tree"; ok
+grep -q 'GSP_REVIEW_BRANCH=<branch>' "$repo/bin/gsp" \
+  || fail "FR-013 GSP_REVIEW_BRANCH is not in the Env: block"; ok
 
 # --- FR-014/FR-015: the line's shape, and where it sits ---------------
 # One line, strictly BELOW the verdict value, so verdict_is_ready still
@@ -768,7 +838,8 @@ grep -q 'install -Dm755 libexec/gsp-authors ~/.local/libexec/gsp-authors' \
   "$repo/INSTALL.md" || fail "INSTALL.md does not carry gsp-authors"; ok
 [[ -x "$AUTH" ]] || fail "libexec/gsp-authors is not executable"; ok
 
-unset -f irun iseed icalls irows irungs iprov irefusal atr igit ibranch
+unset -f irun iseed icalls irows irungs iprov irefusal atr igit ibranch iarm
+unset _at
 unset I IC IRC ICASE ISEED ISEED_AUTHOR IAUTH IMODL IMAIN \
       AUTH MODL MREG ILIB IFIX IBARE AC TC RO ilint ifam afams amods \
       aboth abad amodempty arow impl_plain irun2_ic
