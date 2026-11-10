@@ -58,6 +58,8 @@ install -Dm644 skills/gsp-operator/references/pointers.md \
   ~/.claude/skills/gsp-operator/references/pointers.md
 install -Dm644 skills/gsp-operator/references/quota.md \
   ~/.claude/skills/gsp-operator/references/quota.md
+install -Dm644 skills/gsp-operator/references/upstream-brainstorm.md \
+  ~/.claude/skills/gsp-operator/references/upstream-brainstorm.md
 install -Dm755 skills/gsp-operator/scripts/launch \
   ~/.claude/skills/gsp-operator/scripts/launch
 install -Dm755 skills/gsp-operator/scripts/merge-gate \

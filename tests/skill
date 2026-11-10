@@ -842,6 +842,53 @@ out=$(GOOSE_CONFIG_DIR="$SKD/config" GSP_INSTALL_HOME="$SKD/home" \
 grep -qxF $'skills/x/scripts/y\tmissing' <<<"$out" \
   || fail "FR-018: no missing row for the skill script: $out"; ok
 
+# --- FR-022: the upstream brainstorm hand-off --------------------------
+ub=$SK/references/upstream-brainstorm.md
+[[ -f $ub ]] || fail "FR-022 no references/upstream-brainstorm.md"; ok
+# SKILL.md reaches it from two places and no others: the file list at
+# the top, and the one Step 1 row FR-004 names.
+ubn=$(grep -cF 'references/upstream-brainstorm.md' "$SK/SKILL.md")
+(( ubn == 2 )) || fail "FR-022: SKILL.md names the reference $ubn times"; ok
+for s in 'claude plugin marketplace add google/elephant-goldfish-model' \
+         'claude plugin install egm@egm' '/egm:egm-brainstorm' \
+         'gsp define' '## Overview' '## Goals vs. Non-Goals' \
+         '## Alternatives Weighed' \
+         '## Key Decisions & Staging for Next Steps' \
+         'Reviewer objections (not decisions)'; do
+  grep -qF -- "$s" "$ub" || fail "FR-022: the reference omits '$s'"
+done
+ok
+# FR-019 check 3's own pattern, applied to the reference: every name it
+# matches resolves in this repository, and the brief - deliberately not
+# a file here - is named without being matched.
+python3 - "$ub" "$SK" "$repo" <<'EOPY' \
+  || fail "FR-022: check 3 over the reference"
+import pathlib
+import re
+import sys
+
+f = pathlib.Path(sys.argv[1])
+sk = pathlib.Path(sys.argv[2])
+root = pathlib.Path(sys.argv[3])
+t = f.read_text(encoding="utf-8")
+named = set(m.group(1) for m in re.finditer(
+    r"`((?:skills|references|scripts)/[A-Za-z0-9._/-]+)`", t))
+named |= set(m.group(1) for m in re.finditer(
+    r"`([A-Za-z0-9._-]+\.md)`", t))
+bad = []
+for n in sorted(named):
+    cands = [root / n] if n.startswith("skills/") else [f.parent / n, sk / n]
+    if not any(c.is_file() for c in cands):
+        bad.append(n)
+assert not bad, "names absent from this repository: %s" % bad
+assert "concepts_brief.md" in t, "the reference never names the brief"
+assert "concepts_brief.md" not in named, "the brief is matched by check 3"
+EOPY
+ok
+# §4.11's final case again, now with the new file under the guard.
+skill_guard "$repo" || fail "FR-022: the real skills/ fails FR-019"
+ok
+
 # --- §5 / §7: this unit changes no orchestrator behaviour --------------
 bash -n "$repo/sync-goose-config" || fail "§7: sync-goose-config syntax"; ok
 

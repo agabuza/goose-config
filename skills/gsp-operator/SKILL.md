@@ -21,6 +21,8 @@ read on demand:
 - `references/quota.md` — what a quota verdict means for the operator.
 - `references/launch-and-wait.md` — one bounded wait, never a poll.
 - `references/gotchas.md` — the measured recurring mistakes.
+- `references/upstream-brainstorm.md` — the optional adversarial
+  brainstorm that runs before `define`.
 - `scripts/launch`, `scripts/merge-gate`, `scripts/state-regen`.
 
 ## Step 0 — establish which gsp is in play
@@ -47,6 +49,11 @@ names its command only; the arguments are in `gsp help`.
 Each bullet is one entry point: the situation it answers, the
 situation it is the wrong answer to, and the profile to source first.
 
+- **The problem is not yet clear enough to state** → the upstream
+  brainstorm, then `define` (either profile). This row names no `gsp`
+  command and no entry point requires it; the procedure is
+  `references/upstream-brainstorm.md`. Wrong when a problem statement
+  is already in hand: that is `define` directly.
 - **A problem statement is in hand and no document exists yet** →
   `define` (either profile). Wrong when a document already exists:
   amend that one with `specpr` rather than opening a second.
