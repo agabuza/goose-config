@@ -886,9 +886,11 @@ This specification is satisfied when:
     unevidenced, no `taken`/`accepted`/`owner` line is ever reported,
     `gsp coverage` warns and exits 0 by default, and exits 2 under
     `GSP_REFUSAL_STRICT=1` (FR-018, FR-019, OD-GSP-CONT-001-004).
-13. All four recipes §4.5 touches carry FR-016's and FR-017's
-    instructions, and `recipes/pr-review.yaml`'s and
-    `recipes/spec-review.yaml`'s `response.json_schema` blocks are
+13. Each of the four recipes §4.5 touches carries whichever of
+    FR-016's or FR-017's instructions applies to it: `recipes/pr-fix.yaml`
+    and `recipes/spec-author.yaml` carry FR-016's, and
+    `recipes/pr-review.yaml` and `recipes/spec-review.yaml` carry
+    FR-017's. Both reviewer recipes' `response.json_schema` blocks are
     byte-identical to `main`'s (ENS-GSP-VERD-001 is untouched).
 14. ENS-WORKFLOW-001 is unchanged: no file under
     `agabuza/ensans-storefront` is touched by the implementing PR, and
