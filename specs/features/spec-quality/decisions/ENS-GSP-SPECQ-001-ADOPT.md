@@ -8,8 +8,11 @@ supersedes: none
 enforced_by: tests/specq (FR-015, the six-case gate over the skeleton …
 revisit_when: a round cites an alternative the brief listed and the …
 ---
-**Owner decision, 2026-11-10:** accepted as proposed (the owner, in
-session, ratifying the overnight run's decisions log).
+**Owner decision, 2026-11-10: accepted as proposed** (the owner, in
+session, ratifying the overnight run's decisions log). This status
+supersedes the drafting text below: where it calls this record
+`proposed`, a delegated call or awaiting the owner, it records how the
+record was drafted, not its standing now.
 
 **enforced_by:** tests/specq (FR-015, the six-case gate over the
 skeleton, the four recipes and the manifest line)
