@@ -27,6 +27,15 @@ Subcommands (stdout only, one record per line, tab separated):
         markers and leaves the `sweep` line exactly as it was, which is
         FR-007's incomplete sweep: the marker neither advances nor is
         lost, so the next run still reaches the rest (§0.3).
+  state auto --main DIR --outcome WORD --docs N
+        FR-003 (v1.0.2): the `auto` record an AUTOMATIC sweep writes as
+        its last act - what it ended as and how many documents it got a
+        parsed verdict for. A sweep run without `--auto` writes none.
+  state due --main DIR --days N
+        FR-016 (v1.0.2): the due predicate itself. One word on stdout
+        (`due` or `fresh`), exit 0 when a sweep is due, 1 when it is
+        not, 2 on a usage error - so the date arithmetic lives here and
+        not in `bin/gsp` (H-02).
 
 Every subcommand takes --cache (default $GSP_CACHE/asbuilt.state), so
 the swept markers and FR-005's order are inputs a test supplies rather
@@ -54,6 +63,15 @@ NO_WINDOW = ("", "none", "NONE", "None")
 # ENS-GSP-CORPUS-001 FR-001 makes these two the map and the house rules;
 # neither is a specification, so neither is ever a candidate (FR-001).
 NOT_SPECS = ("specs/README.md", "specs/constitution.md")
+# FR-003's `auto` outcomes, which FR-017 maps the sweep's exit code onto.
+OUTCOMES = ("complete", "partial", "quota", "no-verdict", "error")
+# One `auto` record per automatic sweep is appended, never collapsed:
+# §6's fourth metric counts how many a single interval started, which a
+# single remembered record could never show. Bounded so that one cache
+# file cannot grow without limit - at the documented 14-day interval
+# this is many years of records, and a quota-stopped sweep that spent
+# nothing (FR-016 clause 2) is the only one that writes them in bursts.
+AUTO_KEEP = 64
 # FR-006 reports only the differences. `MATCHES` is counted, never listed.
 DIFFERENCES = ("DRIFTED", "UNSUPPORTED", "UNCHECKABLE")
 VERDICTS = ("MATCHES",) + DIFFERENCES
@@ -70,12 +88,39 @@ def die(msg: str) -> "None":
     raise SystemExit("%s: %s" % (NAME, msg))
 
 
+def die2(msg: str) -> "None":
+    """A usage error, which FR-003 gives `state due` exit code 2 for -
+    told apart from `fresh` (1) so the trigger can swallow both without
+    ever reading a bad `--days` as an answer."""
+    warn(msg)
+    raise SystemExit(2)
+
+
 def warn(msg: str) -> None:
     print("%s: %s" % (NAME, msg), file=sys.stderr)
 
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def age_days(stamp: str):
+    """How many days ago an ISO 8601 record was written, or None when
+    the field does not parse. None is read as infinitely old by FR-016's
+    clause 1 and as no later advance by its clause 2 - both the
+    sweep-more direction, because a marker nobody can read is a marker
+    that cannot be trusted to say a sweep already happened."""
+    text = (stamp or "").strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        when = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    delta = datetime.now(timezone.utc) - when
+    return delta.total_seconds() / 86400.0
 
 
 # ---------------------------------------------------------------------
@@ -246,6 +291,8 @@ def parse_state(path: str):
             records.append((line, fields))
         elif fields[0] == "doc" and len(fields) == 5:
             records.append((line, fields))
+        elif fields[0] == "auto" and len(fields) == 5:
+            records.append((line, fields))
         else:
             malformed += 1
     if malformed:
@@ -268,9 +315,30 @@ def markers(path: str, main: str):
             continue
         if fields[0] == "sweep":
             sweep = fields[2]
-        else:
+        elif fields[0] == "doc":
             docs[fields[2]] = (fields[3], fields[4])
     return sweep, docs
+
+
+def state_for(path: str, main: str):
+    """FR-003/FR-016: this checkout's records by kind - the `sweep`
+    fields or None, the `doc` rows and the `auto` rows, oldest first. A
+    malformed file yields none of them, for the reason markers() gives:
+    guessing at a half-written marker costs a false 'no drift'."""
+    records, malformed, _ = parse_state(path)
+    sweep, docs, autos = None, [], []
+    if malformed:
+        return sweep, docs, autos
+    for _, fields in records:
+        if fields[1] != main:
+            continue
+        if fields[0] == "sweep":
+            sweep = fields
+        elif fields[0] == "doc":
+            docs.append(fields)
+        else:
+            autos.append(fields)
+    return sweep, docs, autos
 
 
 def write_state(path: str, lines) -> None:
@@ -408,12 +476,17 @@ def cmd_state_advance(args) -> int:
         die("--docs %s is unreadable (%s)" % (args.docs, exc))
     mine = [line for line, fields in records
             if fields[1] == main and fields[0] == "sweep"]
+    # This checkout's `auto` records are the TRIGGER's history (FR-016
+    # clause 2, §6's fourth metric), not this sweep's markers, so an
+    # advance carries them through untouched rather than rewriting them.
+    autos = [line for line, fields in records
+             if fields[1] == main and fields[0] == "auto"]
     _, previous = markers(path, main)
     when = args.now or now_iso()
     fresh = dict(previous)
     for doc_id in swept:
         fresh[doc_id] = (args.sha, when)
-    out = list(kept)
+    out = list(kept) + autos
     # FR-007: an incomplete sweep keeps its per-document markers, which
     # is what lets the next run reach the rest (§0.3), and leaves the
     # `sweep` marker's own bytes exactly as they were - the marker is
@@ -427,6 +500,74 @@ def cmd_state_advance(args) -> int:
         out.append("doc\t%s\t%s\t%s\t%s" % (main, doc_id, sha, stamp))
     write_state(path, out)
     return 0
+
+
+def cmd_state_auto(args) -> int:
+    """FR-003: the record an automatic sweep writes as its last act.
+
+    FR-017 maps the sweep's own exit code onto <outcome> and discards
+    the code itself, so this line is the only place it survives - and
+    with <docs-verified> it is what FR-016's clause 2 reads to tell a
+    sweep that spent something from one stopped at the preflight.
+    """
+    root = resolved_main(args.main)
+    main_abs = str(root)
+    if args.outcome not in OUTCOMES:
+        die2("--outcome must be one of: %s" % ", ".join(OUTCOMES))
+    if not re.fullmatch(r"[0-9]+", args.docs or ""):
+        die2("--docs takes a count >= 0 (got '%s')" % (args.docs or ""))
+    path = cache_path(args)
+    records, _, _ = parse_state(path)
+    kept, mine = [], []
+    for line, fields in records:
+        if fields[1] == main_abs and fields[0] == "auto":
+            mine.append(line)
+        else:
+            # Every other checkout's bytes survive verbatim, and so do
+            # this one's `sweep` and `doc` markers (FR-003).
+            kept.append(line)
+    mine.append("auto\t%s\t%s\t%d\t%s"
+                % (main_abs, args.outcome, int(args.docs),
+                   args.now or now_iso()))
+    write_state(path, kept + mine[-AUTO_KEEP:])
+    return 0
+
+
+def cmd_state_due(args) -> int:
+    """FR-016's due predicate, whole. Two clauses, both required:
+
+    1. this checkout has no `sweep` record, or its timestamp is more
+       than --days days old; AND
+    2. the file holds no later advance for it - no `doc` line and no
+       COUNTING `auto` line newer than the same interval.
+
+    Clause 2 is what stops the rule from running continuously: in a
+    corpus where every selection truncates at --max, FR-007 never
+    advances the `sweep` line, and clause 1 alone would be true at
+    every primary command start for ever. An `auto` line counts unless
+    its outcome is `quota` and it verified 0 documents - a sweep
+    stopped at the preflight spent nothing and is retried.
+    """
+    if not re.fullmatch(r"[1-9][0-9]*", args.days or ""):
+        die2("--days takes a positive integer (got '%s')"
+             % (args.days or ""))
+    days = int(args.days)
+    root = resolved_main(args.main)
+    sweep, docs, autos = state_for(cache_path(args), str(root))
+
+    def recent(stamp: str) -> bool:
+        age = age_days(stamp)
+        return age is not None and age <= days
+
+    stale = sweep is None or not recent(sweep[3])
+    later = any(recent(row[4]) for row in docs)
+    for row in autos:
+        if row[2] == "quota" and row[3].strip() == "0":
+            continue
+        later = later or recent(row[4])
+    due = stale and not later
+    print("due" if due else "fresh")
+    return 0 if due else 1
 
 
 def main(argv=None) -> int:
@@ -463,6 +604,14 @@ def main(argv=None) -> int:
     sp.add_argument("--docs", required=True)
     sp.add_argument("--partial", action="store_true")
     sp.add_argument("--now", default="")
+    sp = with_cache(ssub.add_parser("auto"))
+    sp.add_argument("--main", required=True)
+    sp.add_argument("--outcome", required=True)
+    sp.add_argument("--docs", required=True)
+    sp.add_argument("--now", default="")
+    sp = with_cache(ssub.add_parser("due"))
+    sp.add_argument("--main", required=True)
+    sp.add_argument("--days", required=True)
 
     args = parser.parse_args(argv)
     if args.cmd == "candidates":
@@ -478,6 +627,10 @@ def main(argv=None) -> int:
             return cmd_state_show(args)
         if args.state_cmd == "advance":
             return cmd_state_advance(args)
+        if args.state_cmd == "auto":
+            return cmd_state_auto(args)
+        if args.state_cmd == "due":
+            return cmd_state_due(args)
     parser.print_usage(sys.stderr)
     return 2
 

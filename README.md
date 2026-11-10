@@ -531,7 +531,19 @@ here is stricter than elsewhere on purpose: a sweep stops when every rung is
 `soft`, `hard` or parked, because nobody is holding for it and the review loop
 that someone *is* holding for should get the window at the cap.
 
-There is no cadence: the sweep runs when you run it.
+**It starts itself when it is due.** `gsp define`, `gsp build` and `gsp
+build-pr` each ask once, at command start, whether the last completed sweep for
+`$GSP_MAIN` is older than `GSP_ASBUILT_EVERY_DAYS` (default 14; no state file
+at all counts as due) and, when one is, detach `gsp asbuilt --auto` with its
+own log under `$GSP_CACHE/asbuilt/`. The command you ran is unaffected: the
+same exit code, the same output but for one line naming that log, and no step
+that holds for the sweep. One sweep runs at a time, manual or automatic, behind
+`$GSP_CACHE/asbuilt.lock`; a run that cannot take the lock sweeps nothing and
+says so. `GSP_ASBUILT_AUTO=0` is the single off switch.
+
+There is still no scheduler — no cron entry and no timer. The only clock is
+that one question at the start of a command you were running anyway
+(OD-GSP-ASBUILT-001-001; ENS-GSP-ASBUILT-001 FR-016 to FR-019).
 
 ## Fire and forget: `gsp feature`
 

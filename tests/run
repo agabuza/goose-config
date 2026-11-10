@@ -19,6 +19,13 @@ while read -r v; do unset "$v"; done < <(compgen -e | grep '^GSP_' || true)
 # the unset loop above so an inherited value cannot survive it;
 # tests/quota sets its own loopback seam explicitly (FR-008).
 export GSP_QUOTA=off
+# ENS-GSP-ASBUILT-001 FR-016/FR-019: the command-start sweep trigger is
+# ON by default, so every suite that runs `gsp define`, `gsp build` or
+# `gsp build-pr` would detach a real sweep against its own fixture
+# checkout. Off for all of them, after the unset loop above so an
+# inherited value cannot survive it; tests/asbuilt drives the trigger
+# itself with its own env, exactly as tests/quota does for GSP_QUOTA.
+export GSP_ASBUILT_AUTO=0
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); repo=$(dirname "$here")
 IX="$repo/libexec/gsp-spec-index"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/gsp-index-test.XXXXXX"); trap 'rm -rf "$tmp"' EXIT

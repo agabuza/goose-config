@@ -949,5 +949,616 @@ grep -qE '[0-9]' <<<"$AB_ROW" \
 grep -qF '`gsp asbuilt`' <<<"$AB_ROW" \
   || fail "FR-012 the pointers row does not point at the command"; ok
 
+# =====================================================================
+# §4.7's automatic trigger (FR-016..FR-019, OD-GSP-ASBUILT-001-001,
+# accepted by the owner 2026-11-10). Offline like every case above: the
+# due predicate is driven on the helper directly, the trigger's launch
+# is measured with a STUBBED `asbuilt` arm in a copy of bin/gsp that
+# records its arguments and reaches nothing, and the two cases that
+# need a real lock run the real arm against the fixture corpus with the
+# `goose` shim.
+ABM_R=$(cd "$ABM" && pwd -P)
+
+# One seeded state file per case, written in days-ago rather than in
+# dates, so the cases say what FR-016 says: `sweep:<days>`,
+# `doc:<days>`, `auto:<outcome>:<docs-verified>:<days>`.
+ab_seed() {   # ab_seed <file> <spec>...
+  python3 - "$ABM_R" "$@" <<'EOPY'
+import sys
+from datetime import datetime, timedelta, timezone
+
+main, dest, specs = sys.argv[1], sys.argv[2], sys.argv[3:]
+
+
+def stamp(days):
+    when = datetime.now(timezone.utc) - timedelta(days=float(days))
+    return when.isoformat()
+
+
+rows = []
+for spec in specs:
+    bits = spec.split(":")
+    if bits[0] == "sweep":
+        rows.append("sweep\t%s\tbase111\t%s" % (main, stamp(bits[1])))
+    elif bits[0] == "doc":
+        rows.append("doc\t%s\tENS-A-001\tbase111\t%s"
+                    % (main, stamp(bits[1])))
+    elif bits[0] == "auto":
+        rows.append("auto\t%s\t%s\t%s\t%s"
+                    % (main, bits[1], bits[2], stamp(bits[3])))
+    else:
+        raise SystemExit("ab_seed: unknown spec %r" % spec)
+with open(dest, "w", encoding="utf-8") as fh:
+    for row in rows:
+        fh.write(row + "\n")
+EOPY
+}
+
+# --- FR-003: `state auto` round trips and isolates other checkouts ---
+AB_AU="$AB/auto.state"
+{ printf 'sweep\t%s\tother111\t2026-01-01T00:00:00+00:00\n' "$AB_OTHER"
+  printf 'auto\t%s\tcomplete\t4\t2026-01-01T00:00:00+00:00\n' "$AB_OTHER"
+} > "$AB_AU"
+grep -F "$AB_OTHER" "$AB_AU" > "$AB/au-other.before"
+abh state auto --main "$ABM" --outcome quota --docs 0 --cache "$AB_AU" \
+  --now 2026-11-10T00:00:00+00:00
+grep -qF $'auto\t'"$ABM_R"$'\tquota\t0\t2026-11-10T00:00:00+00:00' \
+  "$AB_AU" || fail "FR-003 state auto did not round-trip:
+$(cat "$AB_AU")"; ok
+grep -F "$AB_OTHER" "$AB_AU" > "$AB/au-other.after"
+cmp -s "$AB/au-other.before" "$AB/au-other.after" \
+  || fail "FR-003 state auto rewrote another --main's lines:
+$(diff -u "$AB/au-other.before" "$AB/au-other.after")"; ok
+# FR-003: the outcome word and the count are the record's vocabulary,
+# so neither is taken on trust - a usage error is rc 2.
+AB_RC=0; abh state auto --main "$ABM" --outcome sortof --docs 1 \
+  --cache "$AB_AU" >/dev/null 2>&1 || AB_RC=$?
+(( AB_RC == 2 )) \
+  || fail "FR-003 an unknown --outcome exited $AB_RC, wanted 2"; ok
+AB_RC=0; abh state auto --main "$ABM" --outcome complete --docs some \
+  --cache "$AB_AU" >/dev/null 2>&1 || AB_RC=$?
+(( AB_RC == 2 )) \
+  || fail "FR-003 a non-numeric --docs exited $AB_RC, wanted 2"; ok
+# FR-003: an `auto` record is the TRIGGER's history, so a later
+# `state advance` for the same checkout carries it through untouched.
+printf 'ENS-A-001\n' > "$AB/au-docs"
+abh state auto --main "$ABM" --outcome partial --docs 2 \
+  --cache "$AB_AU" --now 2026-11-11T00:00:00+00:00
+abh state advance --main "$ABM" --sha "$AB_C3" --docs "$AB/au-docs" \
+  --cache "$AB_AU" --now 2026-11-12T00:00:00+00:00
+[[ $(grep -cF $'auto\t'"$ABM_R" "$AB_AU") -eq 2 ]] \
+  || fail "FR-003 state advance lost this checkout's auto records:
+$(cat "$AB_AU")"; ok
+# FR-003: `state auto` and `state due` make no network and no `git`
+# call - the date arithmetic is the only thing they do.
+: > "$AB/git.calls"
+AB_GIT_CALLS="$AB/git.calls" PATH="$AB/bin:$PATH" \
+  abh state auto --main "$ABM" --outcome complete --docs 1 \
+  --cache "$AB_AU" >/dev/null 2>&1
+AB_GIT_CALLS="$AB/git.calls" PATH="$AB/bin:$PATH" \
+  abh state due --main "$ABM" --days 14 --cache "$AB_AU" \
+  >/dev/null 2>&1 || true
+[[ ! -s $AB/git.calls ]] \
+  || fail "FR-003 state auto/due made a git call:
+$(cat "$AB/git.calls")"; ok
+
+# --- FR-016: `state due` answers every case the trigger reads --------
+# One function per row of FR-016's acceptance: the seeded record, the
+# interval, the word and the exit code, from the file alone.
+abdue() {   # abdue <want-word> <want-rc> <spec>...
+  local want=$1 wantrc=$2; shift 2
+  ab_seed "$AB/due.state" "$@"
+  AB_RC=0
+  abh state due --main "$ABM" --days 14 --cache "$AB/due.state" \
+    > "$AB/due.out" 2> "$AB/due.err" || AB_RC=$?
+  [[ $(cat "$AB/due.out") == "$want" ]] \
+    || fail "FR-016 [$*] said '$(cat "$AB/due.out")', wanted '$want'"
+  (( AB_RC == wantrc )) \
+    || fail "FR-016 [$*] exited $AB_RC, wanted $wantrc"
+  ok
+}
+# A `sweep` record 20 days old is due; one 2 days old is fresh.
+abdue due 0 sweep:20
+abdue fresh 1 sweep:2
+# No state file at all is due - the owner's rule, stated as dictated.
+command rm -f "$AB/due.state"
+AB_RC=0
+abh state due --main "$ABM" --days 14 --cache "$AB/due.state" \
+  > "$AB/due.out" 2>/dev/null || AB_RC=$?
+[[ $(cat "$AB/due.out") == due ]] && (( AB_RC == 0 )) \
+  || fail "FR-016 no state file is not due: $(cat "$AB/due.out") rc
+$AB_RC"; ok
+# Clause 2: a later advance for this checkout resets the interval. A
+# `doc` line counts, because a truncated sweep did its bounded share.
+abdue fresh 1 sweep:20 doc:2
+# An `auto` line of outcome `quota` that verified NOTHING spent
+# nothing, so it does not count and the sweep is retried.
+abdue due 0 sweep:20 auto:quota:0:2
+# The same line having verified one document counts: that sweep made a
+# cloud call and has had its interval.
+abdue fresh 1 sweep:20 auto:quota:1:2
+abdue fresh 1 sweep:20 auto:partial:3:2
+# A counting `auto` line OLDER than the interval resets nothing.
+abdue due 0 sweep:20 auto:complete:5:20
+# A state file that holds only another checkout's records is due for
+# this one: one $GSP_CACHE serves every checkout on the machine.
+printf 'sweep\t%s\tother111\t%s\n' "$AB_OTHER" \
+  "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" > "$AB/due.state"
+AB_RC=0
+abh state due --main "$ABM" --days 14 --cache "$AB/due.state" \
+  > "$AB/due.out" 2>/dev/null || AB_RC=$?
+[[ $(cat "$AB/due.out") == due ]] && (( AB_RC == 0 )) \
+  || fail "FR-016 another checkout's fresh sweep answered for this one"
+ok
+# FR-019: a `--days` that is not a positive integer is a usage error
+# (rc 2), told apart from `fresh` (rc 1) so the trigger can swallow
+# both without ever reading a bad interval as an answer.
+ab_seed "$AB/due.state" sweep:20
+for _d in 0 x -3 '' 2.5; do
+  AB_RC=0
+  abh state due --main "$ABM" --days "$_d" --cache "$AB/due.state" \
+    >/dev/null 2>&1 || AB_RC=$?
+  (( AB_RC == 2 )) \
+    || fail "FR-019 --days '$_d' exited $AB_RC, wanted 2"
+done; unset _d; ok
+
+# ---------------------------------------------------------------------
+# FR-016/FR-017's launch, measured against a stub. The copy of bin/gsp
+# below is byte-identical but for its `asbuilt)` arm, which records the
+# arguments it was given and the run id it inherited and reaches
+# nothing: what these cases assert is the TRIGGER's behaviour, and a
+# real sweep would spend cloud calls to say the same thing.
+mkdir -p "$AB/trig/bin" "$AB/trig/libexec"
+python3 - "$repo/bin/gsp" "$AB/trig/bin/gsp" <<'EOPY'
+import sys
+
+src, dst = sys.argv[1], sys.argv[2]
+lines = open(src, encoding="utf-8").read().split("\n")
+if lines.count("asbuilt)") != 1:
+    raise SystemExit("stub: the asbuilt arm is not where it was")
+start = lines.index("asbuilt)")
+end = start
+while lines[end] != "  ;;":
+    end += 1
+stub = [
+    '  printf \'%s\\trun=%s\\n\' "$*" "${GSP_RUN_ID:-none}" \\',
+    '    >> "${AB_SWEEP_CALLS:-/dev/null}"',
+    '  printf \'the stub sweep ran: %s\\n\' "$*"',
+    '  printf \'the stub sweep said this on stderr\\n\' >&2',
+    '  if [[ -n ${AB_SWEEP_SLEEP:-} ]]; then sleep "$AB_SWEEP_SLEEP"; fi',
+    '  printf \'the stub sweep finished\\n\'',
+    '  exit 0',
+    '  ;;',
+]
+lines[start + 1:end + 1] = stub
+open(dst, "w", encoding="utf-8").write("\n".join(lines))
+EOPY
+chmod 755 "$AB/trig/bin/gsp"
+for _f in "$repo"/libexec/*; do
+  # gsp-quota excepted: `gsp quota` is one of the machinery commands
+  # FR-016's case runs, and the real helper would reach a platform's
+  # usage endpoint. The fixture built above exits with a chosen code
+  # and opens no socket.
+  [[ $(basename "$_f") == gsp-quota ]] \
+    || ln -sf "$_f" "$AB/trig/libexec/$(basename "$_f")"
+done; unset _f
+ln -sf "$AB/qroot/libexec/gsp-quota" "$AB/trig/libexec/gsp-quota"
+bash -n "$AB/trig/bin/gsp" \
+  || fail "FR-016 the stubbed gsp copy does not parse"; ok
+
+ABTRIG=0; ABPROG=""
+abnewc() {   # abnewc -> $ABT, one empty cache for one trigger case
+  ABTRIG=$(( ABTRIG + 1 )); ABT="$AB/trig/c$ABTRIG"
+  mkdir -p "$ABT"; : > "$ABT/sweeps"
+}
+abtrig() {   # abtrig <args...> -> $AB_RC, $ABT/{out,err,sweeps}
+  AB_RC=0
+  ( cd "$AB" && env -i \
+      PATH="$AB/bin:/usr/bin:/bin" HOME="$AB/home" TMPDIR="$AB/tmp" \
+      GSP_CACHE="$ABT" GSP_MAIN="$ABM" GSP_NO_DRIFT_CHECK=1 \
+      GSP_QUOTA=off GSP_DASHSCOPE=0 GSP_FAVORABLE_CLOUD=off \
+      GSP_NO_FALLBACK=1 GSP_REPO=fixture/repo GSP_RUN_ID=parentrun \
+      GOOSE_RECIPE_PATH="$AB/recipes" GOOSE_SESSIONS_DB="$AB/absent.db" \
+      GOOSE_SHIM_CALLS="$ABT/goose.calls" AB_BODIES="$AB/bodies" \
+      AB_GH_CALLS="$ABT/gh.calls" AB_QUOTA_DIR="$AB/qctl" \
+      AB_SWEEP_CALLS="$ABT/sweeps" \
+      GSP_SPEC_INDEX="$repo/libexec/gsp-spec-index" \
+      ${ABENV[@]+"${ABENV[@]}"} \
+      bash "${ABPROG:-$AB/trig/bin/gsp}" "$@" ) \
+    > "$ABT/out" 2> "$ABT/err" || AB_RC=$?
+}
+# The note line FR-017 allows is printed by the PARENT, before it
+# returns, so whether a sweep was launched is a synchronous fact and no
+# case has to wait to learn it was not.
+abnote() { grep -c 'a sweep is due' "$ABT/err" 2>/dev/null || true; }
+abwaitn() {   # abwaitn <file> <lines> - the detached stub is a process
+  local f=$1 want=$2 i=0 n
+  while (( i < 200 )); do
+    n=$(wc -l < "$f" 2>/dev/null) || n=0
+    (( ${n:-0} >= want )) && return 0
+    sleep 0.1; i=$(( i + 1 ))
+  done
+  return 1
+}
+ablogs() { ls "$ABT/asbuilt"/auto-*.log 2>/dev/null | wc -l; }
+
+# FR-016: a due checkout launches exactly one sweep, for each of the
+# three commands `gsp help` presents as primary - and for no other.
+for _c in "define" "build" "build-pr --help"; do
+  abnewc
+  ab_seed "$ABT/asbuilt.state" sweep:20
+  # shellcheck disable=SC2086
+  abtrig $_c
+  [[ $(abnote) == 1 ]] \
+    || fail "FR-016 'gsp $_c' with a 20-day sweep said nothing:
+$(cat "$ABT/err")"
+  abwaitn "$ABT/sweeps" 1 \
+    || fail "FR-016 'gsp $_c' launched no sweep: $(cat "$ABT/err")"
+  [[ $(wc -l < "$ABT/sweeps") -eq 1 ]] \
+    || fail "FR-016 'gsp $_c' launched $(wc -l < "$ABT/sweeps") sweeps:
+$(cat "$ABT/sweeps")"
+  [[ $(cut -f1 "$ABT/sweeps") == '--auto --max 5' ]] \
+    || fail "FR-017 the launch is not '--auto --max 5':
+$(cut -f1 "$ABT/sweeps")"
+  # FR-017.3: not the parent's run id, so not the parent's RUN_LEDGER -
+  # the parent's retrospective counts the parent's calls and the
+  # sweep's spend is attributed to the sweep.
+  grep -q 'run=parentrun' "$ABT/sweeps" \
+    && fail "FR-017 the sweep inherited the parent's run id"
+  [[ $(ablogs) -eq 1 ]] \
+    || fail "FR-017 'gsp $_c' left $(ablogs) logs under \$GSP_CACHE"
+  ok
+done; unset _c
+
+# FR-016: every case that is NOT due launches nothing at all.
+abnone() {   # abnone <why> <seed-spec...>
+  local why=$1; shift
+  abnewc
+  if (( $# )); then ab_seed "$ABT/asbuilt.state" "$@"; fi
+  abtrig define
+  [[ $(abnote) == 0 ]] \
+    || fail "FR-016 $why launched a sweep: $(cat "$ABT/err")"
+  [[ ! -s $ABT/sweeps ]] \
+    || fail "FR-016 $why launched a sweep: $(cat "$ABT/sweeps")"
+  ok
+}
+abnone 'a 2-day sweep record' sweep:2
+abnone 'a 20-day sweep with a 2-day doc line' sweep:20 doc:2
+abnone 'a 20-day sweep with a counting auto line' \
+  sweep:20 auto:partial:3:2
+# FR-019: GSP_ASBUILT_AUTO=0 is the single off switch, and it skips the
+# block BEFORE the state file is read - so an unreadable cache cannot
+# make the switch itself fail, and nothing under $GSP_CACHE/asbuilt/ is
+# even created.
+abnewc
+ab_seed "$ABT/asbuilt.state" sweep:20
+chmod 000 "$ABT/asbuilt.state"
+ABENV=(GSP_ASBUILT_AUTO=0); abtrig define
+chmod 644 "$ABT/asbuilt.state"
+unset ABENV
+[[ $(abnote) == 0 && ! -s $ABT/sweeps ]] \
+  || fail "FR-019 GSP_ASBUILT_AUTO=0 still launched a sweep"; ok
+[[ ! -d $ABT/asbuilt ]] \
+  || fail "FR-019 GSP_ASBUILT_AUTO=0 still reached the cache"; ok
+# FR-019: an interval that is not a positive integer makes the trigger
+# do nothing - never a silent fall back to a hidden default.
+for _d in 0 x; do
+  abnewc
+  ab_seed "$ABT/asbuilt.state" sweep:20
+  ABENV=(GSP_ASBUILT_EVERY_DAYS="$_d"); abtrig define
+  [[ $(abnote) == 0 && ! -s $ABT/sweeps ]] \
+    || fail "FR-019 GSP_ASBUILT_EVERY_DAYS=$_d still launched a sweep"
+  unset ABENV
+done; unset _d; ok
+# FR-019: the interval is read, not assumed - a 2-day record is due at
+# GSP_ASBUILT_EVERY_DAYS=1.
+abnewc
+ab_seed "$ABT/asbuilt.state" sweep:2
+ABENV=(GSP_ASBUILT_EVERY_DAYS=1); abtrig define
+unset ABENV
+[[ $(abnote) == 1 ]] \
+  || fail "FR-019 GSP_ASBUILT_EVERY_DAYS=1 did not shorten the interval"
+abwaitn "$ABT/sweeps" 1 || fail "FR-019 the shortened interval launched
+nothing: $(cat "$ABT/err")"; ok
+# FR-010/FR-017: GSP_ASBUILT_MAX is the bound the trigger passes on.
+abnewc
+ab_seed "$ABT/asbuilt.state" sweep:20
+ABENV=(GSP_ASBUILT_MAX=2); abtrig define
+unset ABENV
+abwaitn "$ABT/sweeps" 1 || fail "FR-017 no sweep with GSP_ASBUILT_MAX=2"
+[[ $(cut -f1 "$ABT/sweeps") == '--auto --max 2' ]] \
+  || fail "FR-017 GSP_ASBUILT_MAX was not passed on:
+$(cut -f1 "$ABT/sweeps")"; ok
+
+# FR-016: no machinery command asks the question, and `asbuilt` itself
+# never does - that would make every sweep trigger the next one.
+for _c in "status" "quota" "asbuilt --help" "help"; do
+  abnewc
+  ab_seed "$ABT/asbuilt.state" sweep:20
+  # shellcheck disable=SC2086
+  abtrig $_c
+  [[ $(abnote) == 0 ]] \
+    || fail "FR-016 'gsp $_c' asked whether a sweep is due:
+$(cat "$ABT/err")"
+  grep -q -- '--auto' "$ABT/sweeps" \
+    && fail "FR-016 'gsp $_c' launched a sweep: $(cat "$ABT/sweeps")"
+  ok
+done; unset _c
+
+# --- FR-017: the primary command's outcome is untouched --------------
+# The same due command twice - once as it is, once with the trigger
+# off. The exit codes are equal and the two stdouts identical; stderr
+# differs by the one note line FR-017 allows, and by the pid in the
+# command-start line, which is not this unit's.
+abnorm() {   # abnorm <file> - stderr without the note or the pid line
+  sed -e '/a sweep is due/d' -e '/(pid /d' "$1"
+}
+abnewc
+AB_TRIG_ON="$ABT"
+ab_seed "$ABT/asbuilt.state" sweep:20
+abtrig build-pr --help
+AB_ON_RC=$AB_RC
+cp "$ABT/out" "$AB/on.out"; cp "$ABT/err" "$AB/on.err"
+abwaitn "$ABT/sweeps" 1 || fail "FR-017 the due command launched none"
+abnewc
+ab_seed "$ABT/asbuilt.state" sweep:20
+ABENV=(GSP_ASBUILT_AUTO=0); abtrig build-pr --help
+unset ABENV
+(( AB_RC == AB_ON_RC )) \
+  || fail "FR-017 the trigger changed the exit code: $AB_ON_RC vs
+$AB_RC"; ok
+cmp -s "$AB/on.out" "$ABT/out" \
+  || fail "FR-017 the trigger changed stdout:
+$(diff -u "$AB/on.out" "$ABT/out")"; ok
+diff -u <(abnorm "$AB/on.err") <(abnorm "$ABT/err") > "$AB/err.diff" \
+  || fail "FR-017 the trigger changed stderr beyond its one note line:
+$(cat "$AB/err.diff")"; ok
+[[ ! -d $ABT/asbuilt ]] \
+  || fail "FR-017 GSP_ASBUILT_AUTO=0 still wrote under \$GSP_CACHE"; ok
+# FR-017: the sweep's own output is in its own log and in neither of
+# the parent's streams, and the note line names that log.
+ABT="$AB_TRIG_ON"
+AB_LOG=$(ls "$ABT/asbuilt"/auto-*.log)
+[[ $(ablogs) -eq 1 ]] \
+  || fail "FR-017 wanted one auto log, got $(ablogs)"; ok
+case $(basename "$AB_LOG") in
+  auto-????-??-??-??????Z.log) ok ;;
+  *) fail "FR-017 the log is not auto-<date>-<time>Z.log: $AB_LOG" ;;
+esac
+grep -qF "$AB_LOG" "$AB/on.err" \
+  || fail "FR-017 the note line does not name the log:
+$(cat "$AB/on.err")"; ok
+grep -q 'the stub sweep ran' "$AB_LOG" \
+  || fail "FR-017 the sweep's stdout is not in its log:
+$(cat "$AB_LOG")"; ok
+grep -q 'the stub sweep said this on stderr' "$AB_LOG" \
+  || fail "FR-017 the sweep's stderr is not in its log:
+$(cat "$AB_LOG")"; ok
+grep -q 'the stub sweep' "$AB/on.out" "$AB/on.err" \
+  && fail "FR-017 the sweep wrote into the parent's streams"; ok
+
+# FR-017: it never blocks. The parent returns while a sweep that sleeps
+# is still running, so the launch is bounded work and nothing waits.
+abnewc
+ab_seed "$ABT/asbuilt.state" sweep:20
+AB_T0=$(date +%s)
+ABENV=(AB_SWEEP_SLEEP=5); abtrig define
+AB_T1=$(date +%s)
+unset ABENV
+(( AB_T1 - AB_T0 < 4 )) \
+  || fail "FR-017 the parent waited $(( AB_T1 - AB_T0 ))s for the sweep"
+ok
+abwaitn "$ABT/sweeps" 1 \
+  || fail "FR-017 the sleeping sweep never started"; ok
+grep -q 'finished' "$(ls "$ABT/asbuilt"/auto-*.log)" \
+  && fail "FR-017 the parent returned only after the sweep finished"; ok
+# Let the detached sleeper finish, so no case below shares a process
+# with it and $tmp is nobody's working directory when the suite ends.
+AB_I=0
+while (( AB_I < 200 )); do
+  grep -q 'finished' "$(ls "$ABT/asbuilt"/auto-*.log)" && break
+  sleep 0.1; AB_I=$(( AB_I + 1 ))
+done
+grep -q 'finished' "$(ls "$ABT/asbuilt"/auto-*.log)" \
+  || fail "FR-017 the detached sweep never finished"; ok
+
+# --- FR-018: one lock, and what a run that cannot take it does -------
+# The lock is held HERE, by the test itself, which is the one way to be
+# sure a second sweep meets it (FR-018's own economy means the trigger
+# usually starts no process at all).
+ABL="$AB/lockcache"; mkdir -p "$ABL/asbuilt"
+ab_seed "$ABL/asbuilt.state" sweep:20
+cp "$ABL/asbuilt.state" "$ABL/state.before"
+exec 9>"$ABL/asbuilt.lock"
+flock -n 9 || fail "FR-018 the test could not take the sweep lock"; ok
+# A due primary command launches nothing, exits with its own unchanged
+# code and prints no error: a trigger whose check fails is not an error.
+ABT="$ABL"; : > "$ABT/sweeps"
+abtrig build-pr --help
+(( AB_RC == AB_ON_RC )) \
+  || fail "FR-018 a busy lock changed the exit code: $AB_RC"; ok
+[[ ! -s $ABT/sweeps ]] \
+  || fail "FR-018 a busy lock still launched a sweep:
+$(cat "$ABT/sweeps")"; ok
+[[ $(abnote) == 0 ]] \
+  || fail "FR-018 a busy lock printed a note: $(cat "$ABT/err")"; ok
+diff -u <(abnorm "$AB/on.err") <(abnorm "$ABT/err") >/dev/null \
+  || fail "FR-018 a busy lock changed the command's stderr:
+$(diff -u <(abnorm "$AB/on.err") <(abnorm "$ABT/err"))"; ok
+# A MANUAL sweep says so on stderr and exits 4: the operator asked for
+# a sweep and must never be told one happened.
+printf 'an earlier automatic sweep\n' > "$ABL/asbuilt/auto-old.log"
+ABPROG="$AB/root/bin/gsp"; abtrig asbuilt --all --max 1
+ABPROG=""
+(( AB_RC == 4 )) \
+  || fail "FR-018 a blocked manual sweep exited $AB_RC, wanted 4:
+$(cat "$ABT/err")"; ok
+grep -qF "$ABL/asbuilt.lock" "$ABT/err" \
+  || fail "FR-018 the refusal does not name the lock:
+$(cat "$ABT/err")"; ok
+grep -qF 'auto-old.log' "$ABT/err" \
+  || fail "FR-018 the refusal does not name the newest auto log:
+$(cat "$ABT/err")"; ok
+[[ ! -s $ABT/goose.calls ]] \
+  || fail "FR-018 a blocked sweep made a model call:
+$(cat "$ABT/goose.calls")"; ok
+[[ ! -e $ABT/asbuilt/$(date -u +%Y-%m-%d).md ]] \
+  || fail "FR-018 a blocked sweep wrote a report"; ok
+cmp -s "$ABL/state.before" "$ABL/asbuilt.state" \
+  || fail "FR-018 a blocked sweep changed the state file:
+$(diff -u "$ABL/state.before" "$ABL/asbuilt.state")"; ok
+# An AUTOMATIC one is silent beyond its own log and records nothing: a
+# run that spent nothing must not consume FR-016's interval.
+ABPROG="$AB/root/bin/gsp"; abtrig asbuilt --auto --all --max 1
+ABPROG=""
+(( AB_RC == 4 )) \
+  || fail "FR-018 a blocked --auto sweep exited $AB_RC, wanted 4:
+$(cat "$ABT/err")"; ok
+[[ ! -s $ABT/out ]] \
+  || fail "FR-018 a blocked --auto sweep wrote to stdout:
+$(cat "$ABT/out")"; ok
+grep -q 'asbuilt: ' "$ABT/err" \
+  && fail "FR-018 a blocked --auto sweep said something about the sweep:
+$(cat "$ABT/err")"; ok
+grep -q $'^auto\t' "$ABL/asbuilt.state" \
+  && fail "FR-018 a blocked --auto sweep wrote an auto record"; ok
+# Released, the next due command launches exactly one sweep and the
+# next manual run completes.
+exec 9>&-
+: > "$ABT/sweeps"
+abtrig build-pr --help
+abwaitn "$ABT/sweeps" 1 \
+  || fail "FR-018 the released lock launched no sweep"; ok
+[[ $(wc -l < "$ABT/sweeps") -eq 1 ]] \
+  || fail "FR-018 the released lock launched $(wc -l < "$ABT/sweeps")"; ok
+ABPROG="$AB/root/bin/gsp"; abtrig asbuilt --all --max 1
+ABPROG=""
+(( AB_RC == 0 )) \
+  || fail "FR-018 the released manual sweep exited $AB_RC:
+$(tail -5 "$ABT/err")"; ok
+
+# FR-018: two due commands started back to back produce exactly ONE
+# sweep and exactly one `auto` record. Here the arm is the real one,
+# because the guarantee is its own `flock` and not the trigger's
+# economy: the second sweep either never starts or exits 4 having
+# spent nothing.
+ABL2="$AB/bothcache"; mkdir -p "$ABL2"
+ab_seed "$ABL2/asbuilt.state" sweep:20
+ab_settle() {   # ab_settle <cache> - no sweep holds the lock any more
+  local c=$1 i=0
+  while (( i < 400 )); do
+    if grep -q $'^auto\t' "$c/asbuilt.state" 2>/dev/null \
+       && ( exec 8>"$c/asbuilt.lock" && flock -n 8 ) 2>/dev/null; then
+      sleep 1
+      if ( exec 8>"$c/asbuilt.lock" && flock -n 8 ) 2>/dev/null; then
+        return 0
+      fi
+    fi
+    sleep 0.2; i=$(( i + 1 ))
+  done
+  return 1
+}
+ABT="$ABL2"; : > "$ABT/sweeps"
+ABPROG="$AB/root/bin/gsp"
+ABENV=(GSP_ASBUILT_MAX=1)
+abtrig build-pr --help
+AB_BOTH1=$AB_RC
+cp "$ABT/err" "$ABL2/err.1"
+abtrig define
+AB_BOTH2=$AB_RC
+cp "$ABT/err" "$ABL2/err.2"
+unset ABENV; ABPROG=""
+(( AB_BOTH1 == 0 && AB_BOTH2 == 1 )) \
+  || fail "FR-017 two due commands did not keep their own codes:
+$AB_BOTH1 and $AB_BOTH2"; ok
+ab_settle "$ABL2" || fail "FR-018 the detached sweeps never settled:
+$(ls -1 "$ABL2/asbuilt" 2>/dev/null)"; ok
+[[ $(grep -c $'^auto\t' "$ABL2/asbuilt.state") -eq 1 ]] \
+  || fail "FR-018 two due commands wrote
+$(grep -c $'^auto\t' "$ABL2/asbuilt.state") auto records:
+$(cat "$ABL2/asbuilt.state")"; ok
+AB_BOTH_REPORT="$ABL2/asbuilt/$(date -u +%Y-%m-%d).md"
+[[ $(grep -c '^## Sweep ' "$AB_BOTH_REPORT") -eq 1 ]] \
+  || fail "FR-018 two due commands wrote
+$(grep -c '^## Sweep ' "$AB_BOTH_REPORT") sweep blocks"; ok
+[[ $(grep -c '^start specs/' "$ABL2/goose.calls") -eq 1 ]] \
+  || fail "FR-018 two due commands verified
+$(grep -c '^start specs/' "$ABL2/goose.calls") documents, wanted 1"; ok
+# FR-003/FR-017: the record carries the sweep's own outcome, mapped
+# from its exit code, and the count of documents it got a verdict for.
+# One document of a seven-document selection at --max 1 is `partial`.
+grep -q $'^auto\t'"$ABM_R"$'\tpartial\t1\t' "$ABL2/asbuilt.state" \
+  || fail "FR-003 the auto record is not 'partial 1':
+$(grep $'^auto\t' "$ABL2/asbuilt.state")"; ok
+# FR-016: having spent a call, that record resets the interval - the
+# next primary command starts nothing.
+ABT="$ABL2"; : > "$ABT/sweeps"
+abtrig define
+[[ $(abnote) == 0 && ! -s $ABT/sweeps ]] \
+  || fail "FR-016 a completed sweep did not reset the interval:
+$(cat "$ABT/err")"; ok
+
+# --- FR-004: the arm itself reads no clock ---------------------------
+# The same fixture swept twice, a month apart, through a `date` shim
+# the arm cannot tell from the real one: the two reports and the two
+# state files agree once their own timestamps are elided. The clock
+# that decides WHEN a sweep starts lives in §4.7's trigger, outside
+# this arm, which is what makes `gsp asbuilt` one command and not two.
+cat > "$AB/bin/date" <<'EOF'
+#!/usr/bin/env bash
+if [[ -n ${AB_DATE_SHIFT:-} ]]; then
+  exec /usr/bin/date -d "$AB_DATE_SHIFT" "$@"
+fi
+exec /usr/bin/date "$@"
+EOF
+chmod +x "$AB/bin/date"
+abelide() {   # abelide <report> - without the timestamps it wrote
+  sed -e '/^## Sweep /d' -e '/^# As-built sweep - /d' "$1"
+}
+abgsp asbuilt --all --max 9
+AB_NOW_C="$ABC"
+(( AB_RC == 0 )) \
+  || fail "FR-004 the undated sweep exited $AB_RC:
+$(tail -5 "$ABC/err")"; ok
+ABENV=(AB_DATE_SHIFT='-31 days'); abgsp asbuilt --all --max 9
+unset ABENV
+(( AB_RC == 0 )) \
+  || fail "FR-004 the month-earlier sweep exited $AB_RC:
+$(tail -5 "$ABC/err")"; ok
+AB_THEN_REPORT=$(ls "$ABC/asbuilt"/*.md)
+[[ $(basename "$AB_THEN_REPORT") != "$(date -u +%Y-%m-%d).md" ]] \
+  || fail "FR-004 the date shim did not move the report's date"; ok
+diff -u <(abelide "$AB_NOW_C/asbuilt/$(date -u +%Y-%m-%d).md") \
+        <(abelide "$AB_THEN_REPORT") > "$AB/clock.diff" \
+  || fail "FR-004 the arm's report depends on the date:
+$(cat "$AB/clock.diff")"; ok
+abundate() {   # abundate <state> - without its ISO timestamps
+  sed -E 's/\t[0-9]{4}-[0-9]{2}-[0-9]{2}T[^\t]*$//' "$1"
+}
+diff -u <(abundate "$AB_NOW_C/asbuilt.state") \
+        <(abundate "$ABC/asbuilt.state") > "$AB/clock.state.diff" \
+  || fail "FR-004 the arm's state file depends on the date:
+$(cat "$AB/clock.state.diff")"; ok
+command rm -f "$AB/bin/date"
+
+# --- FR-010/FR-019: the usage and the two variables ------------------
+abgsp asbuilt --help
+for _w in '--all' '--max' '--auto'; do
+  grep -qF -- "$_w" "$ABC/out" \
+    || fail "FR-010 the usage does not name $_w: $(cat "$ABC/out")"
+done; unset _w; ok
+abgsp help
+grep -qF 'GSP_ASBUILT_AUTO=0' "$ABC/out" \
+  || fail "FR-019 gsp help does not name GSP_ASBUILT_AUTO=0"; ok
+grep -qF 'GSP_ASBUILT_EVERY_DAYS' "$ABC/out" \
+  || fail "FR-019 gsp help does not name GSP_ASBUILT_EVERY_DAYS"; ok
+awk '/GSP_ASBUILT_EVERY_DAYS/{f=1} f&&/default/{print; exit}' \
+  "$ABC/out" | grep -qF '14' \
+  || fail "FR-019 gsp help does not give the interval's default"; ok
+awk '/GSP_ASBUILT_AUTO/{f=1} f&&/default/{print; exit}' "$ABC/out" \
+  | grep -qF '1' \
+  || fail "FR-019 gsp help does not give the switch's default"; ok
+
 unset -f abh ab_doc ab_body abgsp abreport abspecs abcalls \
-         abdocs abmax abq
+         abdocs abmax abq ab_seed abdue abnewc abtrig abnote \
+         abwaitn ablogs abnone abnorm ab_settle abelide abundate

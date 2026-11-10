@@ -161,14 +161,17 @@ declare -A SUBCMD_USAGE=(
        --rebuild  rebuild it from the round files first (FR-002)"
   # ENS-GSP-ASBUILT-001 FR-010. Read-only over the corpus: it selects,
   # cross-checks and reports, and edits nothing.
-  [asbuilt]="usage: gsp asbuilt [--all] [--max N]   (cloud, read-only)
+  [asbuilt]="usage: gsp asbuilt [--all] [--max N] [--auto]   (cloud, read-only)
      The incremental as-built sweep: the documents whose cited code moved
      since the last completed sweep, cross-checked one at a time with
      'gsp verify', oldest-swept first. --max N bounds the cloud calls one
      run may spend (default 5, GSP_ASBUILT_MAX overrides it); --all
      ignores the swept marker and considers every candidate. One dated
      report lands in \$GSP_CACHE/asbuilt/<YYYY-MM-DD>.md. It never edits
-     a document, never opens a PR and never posts a comment."
+     a document, never opens a PR and never posts a comment.
+     --auto marks the sweep the command-start trigger detached: it records
+     its own outcome and is silent when another sweep holds the lock.
+     One sweep runs at a time, manual or automatic (FR-018)."
   [clean]="usage: gsp clean [<pr> | --locks|--states|--ledgers [--dry-run]]
      Bare: review clones for PRs that are no longer open, plus any --help
      stray. With a PR: that PR's clone, round files, locks and case file.
@@ -3779,6 +3782,83 @@ if [[ ${GSP_NO_DRIFT_CHECK:-0} != 1 ]]; then
   fi
 fi
 
+# ENS-GSP-ASBUILT-001 FR-016..FR-018 (OD-GSP-ASBUILT-001-001, accepted
+# by the owner 2026-11-10): one trigger block, beside FR-007's drift
+# banner above and with the same discipline. It asks ONE question - is
+# a sweep due for $MAIN? - and does nothing else. Every failure in here
+# is swallowed and the block then does nothing, which is what makes the
+# trigger unable to break a command that would otherwise have worked.
+#
+# Three properties the block must keep (FR-017): it never blocks - the
+# launch is resolve the helper, read the state file, start one process,
+# and there is no step that holds for the sweep; it never changes the
+# primary command's exit code, stdout or stderr beyond the one note
+# line naming the log; and it never shares the parent's streams or its
+# RUN_LEDGER, so the parent's retrospective counts the parent's calls
+# and the sweep's spend is attributed to the sweep.
+asbuilt_auto_trigger() {
+  local days=${GSP_ASBUILT_EVERY_DAYS:-14} max=${GSP_ASBUILT_MAX:-5}
+  local state="$CACHE/asbuilt.state" dir="$CACHE/asbuilt"
+  local self log stamp
+  [[ -n ${ASBUILT_LIB:-} && -r ${ASBUILT_LIB:-} ]] || return 0
+  [[ -e $MAIN/.git ]] || return 0
+  # FR-016: the answer comes from `gsp-asbuilt state due`, which owns
+  # both clauses and all of the date arithmetic (H-02); nothing here
+  # reimplements any of it. Exit 0 is due, 1 is fresh, 2 is a usage
+  # error - a GSP_ASBUILT_EVERY_DAYS that is not a positive integer -
+  # and every code but 0 leaves this block having done nothing.
+  python3 "$ASBUILT_LIB" state due --main "$MAIN" --days "$days" \
+    --cache "$state" >/dev/null 2>&1 || return 0
+  mkdir -p "$dir" 2>/dev/null || return 0
+  # FR-018's economy, and deliberately not its guarantee: the ordinary
+  # busy case starts no process at all. The probe runs in a subshell so
+  # the primary command never holds a lock the sweeping process owns;
+  # between this check and the detached sweep's own flock another sweep
+  # can still take it, and that sweep then exits 4 having spent
+  # nothing. A trigger whose check fails is not an error, prints
+  # nothing and never queues.
+  if ! ( exec 7>"$CACHE/asbuilt.lock" && flock -n 7 ) 2>/dev/null; then
+    return 0
+  fi
+  self=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || return 0
+  self="$self/$(basename "${BASH_SOURCE[0]}")"
+  stamp=$(date -u +%Y-%m-%d-%H%M%SZ)
+  log="$dir/auto-$stamp.log"
+  # FR-017: detached - its own session (setsid, falling back to nohup),
+  # stdin from /dev/null, stdout and stderr both into its own log, the
+  # parent's run id and ledger dropped, and no step that holds for it.
+  # The sweep is an ordinary `gsp asbuilt` but for --auto: FR-004's
+  # sequence and its lock, FR-005's bound and order, FR-006's report,
+  # FR-007's advance rule and FR-008's per-document quota preflight all
+  # apply unchanged, which is why the trigger needs no second path.
+  if command -v setsid >/dev/null 2>&1; then
+    setsid env -u RUN_LEDGER -u GSP_RUN_ID -u GSP_RUN_START \
+      bash "$self" asbuilt --auto --max "$max" \
+      </dev/null >"$log" 2>&1 &
+  else
+    nohup env -u RUN_LEDGER -u GSP_RUN_ID -u GSP_RUN_START \
+      bash "$self" asbuilt --auto --max "$max" \
+      </dev/null >"$log" 2>&1 &
+  fi
+  # The one line FR-017 allows. Its exit code is discarded with the
+  # process: a sweep that exits 3 at the quota preflight never turns a
+  # green `gsp build` red.
+  note "asbuilt: a sweep is due - one started in the background;" \
+       "its log is $log"
+  return 0
+}
+# FR-016: exactly the three commands `gsp help` presents as primary -
+# `define`, `build` (including `build continue`) and `build-pr`. No
+# machinery command, and never `asbuilt` itself, which would make every
+# sweep trigger the next one. FR-019: GSP_ASBUILT_AUTO=0 skips the
+# whole block BEFORE the state file is read, so an unreadable cache can
+# never make the off switch itself fail.
+if [[ ${GSP_ASBUILT_AUTO:-1} != 0 ]]; then
+  case "$cmd" in
+    define|build|build-pr) asbuilt_auto_trigger || true ;;
+  esac
+fi
+
 # FR-011. The exempt set is the one the retrospective trap already uses -
 # the commands that only read local logs - plus `ready`, which FR-013
 # requires to REFUSE while an item is queued rather than quietly clear it
@@ -5696,15 +5776,20 @@ asbuilt)
   # opened, no comment is posted, nothing is written outside $GSP_CACHE
   # and nothing is written into $MAIN at all (FR-009).
   #
-  # Manual only (OD-GSP-ASBUILT-001-001): nothing in this arm reads a
-  # clock to decide whether to run, and this repository carries no
-  # cadence entry for it. It runs when a human runs it.
+  # FR-004, scoped to the arm (OD-GSP-ASBUILT-001-001 v1.0.3): nothing
+  # in HERE reads a clock to decide whether to sweep, and §5's non-goal
+  # holds - no timer of any kind, in this arm or in the repository. The
+  # clock that decides WHEN a sweep starts is §4.7's command-start
+  # trigger, outside this arm, and `--auto` is only how a sweep is told
+  # which kind of run it is - so `gsp asbuilt` behaves identically
+  # whether a human or FR-017's detach invoked it.
   subcmd_help asbuilt "${1:-}"
   ab_usage() { echo "gsp: $*" >&2; exit 2; }
-  ab_all=0; ab_max=${GSP_ASBUILT_MAX:-5}
+  ab_all=0; ab_auto=0; ab_max=${GSP_ASBUILT_MAX:-5}
   while (( $# )); do
     case "$1" in
       --all)   ab_all=1; shift ;;
+      --auto)  ab_auto=1; shift ;;
       --max)   ab_max=${2:-}; shift; shift || true ;;
       --max=*) ab_max=${1#--max=}; shift ;;
       *) ab_usage "${SUBCMD_USAGE[asbuilt]}" ;;
@@ -5713,7 +5798,43 @@ asbuilt)
   [[ $ab_max =~ ^[0-9]+$ ]] && (( ab_max >= 1 )) \
     || ab_usage "--max takes an integer >= 1 (got '${ab_max:-}')"
   [[ -e $MAIN/.git ]] || ab_usage "GSP_MAIN ($MAIN) is not a checkout"
-  ab_dir="$CACHE/asbuilt"; ab_work="$ab_dir/.run-$$"
+  ab_dir="$CACHE/asbuilt"
+  mkdir -p "$ab_dir"
+  # FR-018, and FR-004's step 1: ONE lock for every sweep, taken before
+  # any state file is read and held for the whole run, in the form the
+  # spec loop already uses. Two concurrent sweeps would write the same
+  # $GSP_CACHE/verify-<basename>.* paths, interleave blocks inside one
+  # dated report and race each other's state advance, and those paths
+  # are 'gsp verify's own - so serialising whole sweeps is the only fix
+  # available, and there is no exemption for a run an operator started.
+  # It never blocks and never queues: a sweep is unattended work nobody
+  # is holding a terminal open for, so a refusal the operator can
+  # re-run costs less. The process doing the sweeping holds it, never
+  # the primary command that detached it.
+  exec 7>"$CACHE/asbuilt.lock" \
+    || ab_usage "cannot open the sweep lock $CACHE/asbuilt.lock"
+  if ! flock -n 7; then
+    # FR-018: an automatic sweep is silent and records nothing, because
+    # a run that spent nothing must not consume FR-016's interval. A
+    # manual one says so on stderr - the operator asked for a sweep and
+    # must never be told one happened - and names the newest automatic
+    # log when there is one, the live sweep being possibly another
+    # manual run, which writes none.
+    if (( ab_auto )); then exit 4; fi
+    ab_newest=""
+    for ab_f in "$ab_dir"/auto-*.log; do
+      if [[ -e $ab_f ]] \
+         && { [[ -z $ab_newest ]] || [[ $ab_f -nt $ab_newest ]]; }; then
+        ab_newest=$ab_f
+      fi
+    done
+    ab_msg="asbuilt: another sweep already holds"
+    ab_msg="$ab_msg $CACHE/asbuilt.lock - nothing was swept"
+    [[ -z ${ab_newest:-} ]] || ab_msg="$ab_msg; its log: $ab_newest"
+    note "$ab_msg"
+    exit 4
+  fi
+  ab_work="$ab_dir/.run-$$"
   mkdir -p "$ab_work"
   ab_state="$CACHE/asbuilt.state"
   ab_self=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -5878,6 +5999,27 @@ asbuilt)
       --docs "$ab_work/done" --cache "$ab_state" --partial
     note "asbuilt: incomplete sweep (${ab_stop:-dirty tree}) -" \
          "the swept marker is unchanged"
+  fi
+  # FR-003/FR-017: an AUTOMATIC sweep's last act is its own record, and
+  # its outcome is this run's own exit code - 0 complete or partial, 3
+  # quota, 5 no-verdict, anything else error. The parent that detached
+  # the sweep discards that code, so this line is the only place it
+  # survives, and with the count it is what FR-016's clause 2 reads.
+  # A sweep run without --auto writes none.
+  if (( ab_auto )); then
+    case "$ab_rc" in
+      0)
+        ab_outcome=complete
+        if [[ -n $ab_stop || $ab_tree == dirty ]]; then
+          ab_outcome=partial
+        fi
+        ;;
+      3) ab_outcome=quota ;;
+      5) ab_outcome=no-verdict ;;
+      *) ab_outcome=error ;;
+    esac
+    asbuilt_lib state auto --main "$MAIN" --outcome "$ab_outcome" \
+      --docs "$ab_run" --cache "$ab_state" || true
   fi
   command rm -rf "$ab_work"
   exit "$ab_rc"
@@ -7278,6 +7420,25 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            oldest-swept first, so successive bounded sweeps
                            reach the whole corpus
                            (ENS-GSP-ASBUILT-001 FR-005)
+     GSP_ASBUILT_AUTO=0    skip the command-start sweep trigger entirely
+                           (default 1). `gsp define`, `gsp build` and
+                           `gsp build-pr` each ask once whether a sweep is
+                           due for $GSP_MAIN and, when one is, detach
+                           `gsp asbuilt --auto` with its own log under
+                           $GSP_CACHE/asbuilt/. It is the single off
+                           switch, and it skips the block before the state
+                           file is read, so an unreadable cache cannot make
+                           the switch itself fail. The primary command's
+                           exit code and stdout are the same either way
+                           (ENS-GSP-ASBUILT-001 FR-016, FR-017, FR-019)
+     GSP_ASBUILT_EVERY_DAYS=<n>   how old the last completed sweep must be
+                           before the trigger above starts another
+                           (default 14; no state file at all counts as
+                           due). A value that is not a positive integer is
+                           a usage error for the due test and makes the
+                           trigger do nothing - never a silent fall back
+                           to a hidden default that disagrees with this one
+                           (ENS-GSP-ASBUILT-001 FR-016, FR-019)
      GSP_SPEC_REVIEW_PROVIDER/_MODEL    override independent delta review
      GSP_SPECLOOP_MAX=<n>      optional per-invocation author-iteration safety
                               cap; default 0 means continue until READY/failure
