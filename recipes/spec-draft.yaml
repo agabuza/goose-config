@@ -1,4 +1,4 @@
-version: 1.0.1
+version: 1.0.2
 title: Spec Drafter
 description: Author a NEW specification from an already-researched brief. Writes no code. Standard tier (Codex Terra); override with a verified Claude Sonnet-class ACP model when desired.
 extensions:
@@ -25,6 +25,10 @@ parameters:
     input_type: string
     requirement: required
     description: The research brief from spec-research, verbatim
+  - key: skeleton
+    input_type: string
+    requirement: required
+    description: The house skeleton, from recipes/templates/spec-skeleton.md
   - key: narrative
     input_type: string
     requirement: optional
@@ -93,33 +97,16 @@ instructions: |
   - Where the narrative is vague and the brief is silent, the document says the
     matter is unsettled. It does not invent a plausible rule.
 
-  THE HOUSE SKELETON. Follow the documents already in `specs/` — read two of
+  THE HOUSE SKELETON is carried in the prompt below, under
+  ---BEGIN SKELETON---. It is the one goose-owned copy,
+  `recipes/templates/spec-skeleton.md`, and the shape your document takes.
+  Follow the documents already in `specs/` for the house voice - read two of
   them before you write, `DEDICATED_BOOKING_JOURNEY_SPECIFICATION.md` and
-  `CONVERSION_TRACKING_SPECIFICATION.md`, for the shape rather than the content:
-
-      # <Title>
-
-      **Specification ID:** <ID>
-      **Status:** <see the status rule below - this line is load-bearing>
-      **Version:** 1.0.0
-      **Date:** <today>
-      **Owners:** <from the brief>
-      **Governing and related specifications:** <ENS-SDS-001 and the documents
-      the brief found>
-
-      ## 0. Document control and precedence
-      ### 0.1 Normative language      (MUST/SHOULD/MAY, per ENS-SDS-001)
-      ### 0.2 Scope of authority      (what this document owns, and what it
-                                       explicitly leaves to another document)
-      ### 0.3 Relationship to <the specs the brief found it touches>
-      ### 0.4 Adoption gate           (the named owners and their open decisions)
-      ### 0.5 Version history         (a 1.0.0 row)
-      ## 1. Executive decision
-      ## 2. Problem and evidence
-      ## 3. Research basis
-      ## 4. Scope and non-goals
-      ## 5. <architecture / model / journey - as the subject demands>
-      ## N. Functional requirements   (<ID>-FR-001 onwards)
+  `CONVERSION_TRACKING_SPECIFICATION.md`, for the shape rather than the
+  content. Its `Alternatives considered` and `Risks and failure modes`
+  sections draw only on what the brief listed under
+  "Simpler alternatives and reuse": an alternative the brief did not name is
+  not invented here.
 
   THE STATUS LINE IS THE MOST IMPORTANT LINE YOU WILL WRITE. ENS-WORKFLOW-001
   §0.3 evaluates it mechanically, and three of this repository's documents are
@@ -189,6 +176,11 @@ prompt: |
   ---BEGIN BRIEF---
   {{ brief | indent(2) }}
   ---END BRIEF---
+
+  The house skeleton - the shape the document takes, and the only copy:
+  ---BEGIN SKELETON---
+  {{ skeleton }}
+  ---END SKELETON---
 
   Write the document, register it, push it alone, and open the PR.
 

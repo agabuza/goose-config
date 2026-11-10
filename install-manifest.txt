@@ -4,8 +4,11 @@
 # Destination mapping is mechanical: bin/gsp -> ~/.local/bin/gsp,
 # libexec/<name> -> ~/.local/libexec/<name> (same subdir names both
 # sides), skills/<name>/<rest> -> ~/.claude/skills/<name>/<rest>
-# (ENS-GSP-SKILL-001 FR-016). Mode is 755 under skills/*/scripts/, 644
-# for *.md and *.json, 755 for every other listed path.
+# (ENS-GSP-SKILL-001 FR-016), recipes/<rest> ->
+# ~/.config/goose/recipes/<rest> - the installed recipe tree bin/gsp
+# itself reads (ENS-GSP-SPECQ-001 FR-007). Mode is 755 under
+# skills/*/scripts/, 644 for *.md and *.json, 755 for every other
+# listed path.
 bin/gsp
 libexec/gsp-amendment
 libexec/gsp-calibration
@@ -35,3 +38,4 @@ skills/gsp-operator/references/quota.md
 skills/gsp-operator/scripts/launch
 skills/gsp-operator/scripts/merge-gate
 skills/gsp-operator/scripts/state-regen
+recipes/templates/spec-skeleton.md

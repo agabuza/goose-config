@@ -59,12 +59,21 @@ source "$here/review-lock"
 # command-start banner.
 source "$here/install"
 
-# ENS-GSP-SKILL-001 operator-skill cases, sourced immediately after the
-# install suite: this unit extends the same manifest and INSTALL.md
-# surfaces that suite gates, and FR-017's case drives tests/install's
-# install_md_check() over a fixture pair, which that file defines and
-# this one unsets. Ahead of the corpus cases for the same reason as the
-# suites above: a red case there must not hide the drift guard.
+# ENS-GSP-SPECQ-001 spec-quality cases, sourced between install and
+# skill (FR-015): this unit extends the same manifest and INSTALL.md
+# surfaces, and its FR-008 case drives tests/install's install_md_check()
+# over a fixture pair - which tests/install defines and tests/skill
+# unsets, so specq has to run between the two. Ahead of the corpus cases
+# for the same reason as the suites above. Every case is offline.
+source "$here/specq"
+
+# ENS-GSP-SKILL-001 operator-skill cases, sourced just after the install
+# and spec-quality suites: this unit extends the same manifest and
+# INSTALL.md surfaces those suites gate, and FR-017's case drives
+# tests/install's install_md_check() over a fixture pair, which that file
+# defines and this one unsets. Ahead of the corpus cases for the same
+# reason as the suites above: a red case there must not hide the drift
+# guard.
 source "$here/skill"
 
 # ENS-GSP-LADR-001 ladder correctness cases, same placement and the same
