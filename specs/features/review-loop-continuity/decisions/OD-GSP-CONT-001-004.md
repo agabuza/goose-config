@@ -1,13 +1,16 @@
 id: OD-GSP-CONT-001-004
 title: Does an unevidenced refusal fail `gsp coverage`, or only warn?
-status: proposed
-decided_by: owner
-date: 2026-11-09
+status: accepted
+decided_by: owner (2026-11-10, in session)
+date: 2026-11-10
 scope: ENS-GSP-CONT-001 FR-018, FR-019
 supersedes: none
 enforced_by: ENS-GSP-CONT-001 FR-019
 revisit_when: two weeks of `refusal` rows carry no false positive
 ---
+**Owner decision, 2026-11-10:** accepted as proposed (the owner, in
+session, ratifying the overnight run's decisions log).
+
 **Drafted default (FR-019): warn only.** `gsp coverage` names every
 unevidenced refusal (`UNEVIDENCED REFUSAL(S): F...`) and still exits 0;
 `GSP_REFUSAL_STRICT=1` makes the same finding exit 2, exactly as an
