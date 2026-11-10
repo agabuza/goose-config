@@ -1,11 +1,11 @@
 # GSP As-Built Sweep — Incremental Drift Detection Over a Spec Corpus
 
 **Specification ID:** ENS-GSP-ASBUILT-001
-**Status:** `Proposed` — ENS-GSP-ASBUILT-001-ADOPT is `proposed`, and it
-gates the implementing PR, not this document. OD-GSP-ASBUILT-001-001 to
--003 are `proposed` at the defaults §4 is drafted to (§0.4); none of
-them gates drafting, and §0.4 states what moves if an answer changes.
-**Version:** 1.0.0
+**Status:** `Accepted` — ENS-GSP-ASBUILT-001-ADOPT is `accepted` (owner,
+2026-11-10). OD-GSP-ASBUILT-001-001 to -003 are `proposed` at the
+defaults §4 is drafted to (§0.4); the owner has changed -001 (cadence)
+and that amendment follows in its own version.
+**Version:** 1.0.1
 **Date:** 2026-11-09
 **Owners:** the repository owner (adoption, and the three delegated
 calls, all `proposed` as of 2026-11-09); no other approver.
@@ -703,4 +703,4 @@ This specification is satisfied when:
 10. `tests/install`'s FR-008 case and `tests/skill`'s FR-019 drift
     guard pass unmodified (FR-012, FR-013).
 
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.0.1
