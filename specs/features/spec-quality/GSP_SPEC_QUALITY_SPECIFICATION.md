@@ -10,7 +10,6 @@ ENS-WORKFLOW-001 §5). Nothing else in this document is open:
 delegated calls at the defaults §6 is drafted to (§0.4), gating
 nothing.
 **Version:** 1.0.1
-**History:** see specs/changes/, newest v1.0.1
 **Date:** 2026-11-10
 **Owners:** the repository owner (adoption, the two accepted records
 and the four proposed delegated calls of §0.4); no other approver.
@@ -1332,7 +1331,7 @@ and no surface gains anything else:
    `gsp paraphrase <pr|spec>`. It carries no flag, default or value of
    its own (ENS-GSP-SKILL-001 FR-003), and `SKILL.md`'s step list
    gains nothing: the command is opt-in, and a step would make it
-   procedure (§0.3).
+   procedure (§0.2).
 
 *Acceptance:* `tests/specq` asserts each of the four surfaces by
 literal; and `paraphrase` is added to `tests/prguard`'s `PG_CMDS`
@@ -1524,4 +1523,4 @@ This specification is satisfied when:
 14. This specification PR and its implementing PR are never
     self-merged (H-05, ENS-WORKFLOW-001 §5).
 
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.0.1
