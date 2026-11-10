@@ -19,3 +19,4 @@
 | #136 | feat(gsp-specq): ENS-GSP-SPECQ-001 one house skeleton, alternatives, risks, necessity | feat/gsp-spec-quality |
 | #137 | feat(gsp-specq): gsp paraphrase, the owner-facing comprehension read (FR-016..FR-021) | feat/gsp-paraphrase |
 | #138 | feat(gsp-skill): ENS-GSP-SKILL-001 FR-022 the upstream brainstorm hand-off | docs/gsp-brainstorm-handoff |
+| #139 | spec(constitution): v1.0.1 H-01 exempts gsp state write output from 80 columns | spec/constitution-h01-generated-files |
