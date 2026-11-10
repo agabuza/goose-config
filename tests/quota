@@ -385,6 +385,23 @@ QCX="$Q/cred-codex-apikey.json" qv chatgpt_codex gpt-5.6-sol
   || fail "FR-006 api-key shape: $QLINE"; ok
 [[ $(qreqs "$S1") == 0 ]] \
   || fail "FR-006 an api-key-only auth.json still called out"; ok
+# goose's own Codex login (FR-006 v1.0.4) keeps the two keys at the top
+# level; that shape is read as readily as auth.json's nested one.
+printf '%s\n' '{"access_token":"GOOSESENTINEL","refresh_token":"r",' \
+  '"account_id":"acct-goose","expires_at":"2099-01-01T00:00:00Z"}' \
+  > "$Q/cred-codex-goose.json"
+qsay "$S1" "$CODEX_OK"; qreset; : > "$S1/requests.log"
+QCX="$Q/cred-codex-goose.json" qv chatgpt_codex gpt-5.6-sol
+(( QRC == 0 )) || fail "FR-006 goose-shape credential: $QLINE"; ok
+python3 - "$S1/requests.log" <<'PY' || fail "FR-006 goose-shape headers"
+import json
+import sys
+rows = [r for r in open(sys.argv[1], encoding="utf-8").read().splitlines() if r]
+h = json.loads(rows[-1].split("\t", 1)[1])
+assert h.get("authorization") == "Bearer GOOSESENTINEL", sorted(h)
+assert h.get("chatgpt-account-id") == "acct-goose", sorted(h)
+PY
+ok
 
 # =====================================================================
 # FR-007: a provider with no adapter is unknown, and costs nothing

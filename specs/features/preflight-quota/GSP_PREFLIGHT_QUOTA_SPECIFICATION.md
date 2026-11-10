@@ -4,7 +4,7 @@
 **Status:** `Proposed` — ENS-GSP-QUOTA-001-ADOPT and
 OD-GSP-QUOTA-001-001 to -004 are `accepted` in `decisions/`; building the
 implementing PR may begin.
-**Version:** 1.0.3
+**Version:** 1.0.4
 **Date:** 2026-10-21
 **Owners:** the repository owner (adoption, and the four decisions); no
 other approver.
@@ -390,8 +390,13 @@ absent per-model window is ignored (FR-003). When
 `claudeAiOauth.expiresAt` is present and already past, the verdict is
 `unknown` / `credentials-expired` and no call is made.
 
-**FR-006.** The `chatgpt_codex` adapter reads `tokens.access_token` and
-`tokens.account_id` from `~/.codex/auth.json` at call time and issues
+**FR-006.** The `chatgpt_codex` adapter reads an access token and an
+account id at call time - first from goose's own Codex login,
+`~/.config/goose/chatgpt_codex/tokens.json` (top-level `access_token`
+and `account_id`; the login gsp's `chatgpt_codex` rungs run on and goose
+keeps refreshed), then from `~/.codex/auth.json` (`tokens.access_token`
+and `tokens.account_id`), using the first file that holds both - and
+issues
 `GET https://chatgpt.com/backend-api/wham/usage` with
 `Authorization: Bearer <token>` and
 `ChatGPT-Account-Id: <account-id>`. It reads `rate_limit.allowed` and
@@ -910,4 +915,4 @@ This specification is satisfied when:
    implementing PR body names each one's state at merge.
 10. Neither this PR nor the implementing PR is self-merged (H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.3
+**History:** see specs/changes/, newest v1.0.4

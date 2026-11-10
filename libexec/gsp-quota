@@ -77,6 +77,11 @@ REAL_CRED = {
     "codex": os.path.join(os.path.expanduser("~"), ".codex",
                           "auth.json"),
 }
+# FR-006 (v1.0.4): goose's own Codex login, the one gsp's chatgpt_codex
+# rungs actually run on and keep refreshed. Codex CLI's auth.json is the
+# fallback; read alone it went stale and every check came back http-401.
+GOOSE_CODEX_CRED = os.path.join(os.path.expanduser("~"), ".config",
+                                "goose", "chatgpt_codex", "tokens.json")
 # FR-008: the one test seam, per adapter, and loopback-only.
 BASE_ENV = {
     "claude": "GSP_QUOTA_BASE_CLAUDE",
@@ -380,13 +385,34 @@ def adapter_claude(model: str, now: float) -> tuple:
     return windows, False, None
 
 
+def _codex_tokens(cred: str) -> tuple:
+    """-> (access_token, account_id), or (None, None). FR-006.
+
+    The real credential is goose's own login first, then Codex CLI's
+    auth.json; a test seam path is read alone. goose keeps the two keys
+    at the top level, auth.json under `tokens`.
+    """
+    paths = [cred]
+    if cred == REAL_CRED["codex"]:
+        paths = [GOOSE_CODEX_CRED, cred]
+    for path in paths:
+        data = _cred_json(path)
+        if not data:
+            continue
+        tokens = data.get("tokens")
+        if not isinstance(tokens, dict):
+            tokens = data
+        token = _token_of(tokens, "access_token")
+        account = _token_of(tokens, "account_id")
+        if token is not None and account is not None:
+            return token, account
+    return None, None
+
+
 def adapter_codex(model: str, now: float) -> tuple:
     """-> (windows, platform_hard, reason). FR-006."""
     base, cred = endpoint("codex")
-    data = _cred_json(cred)
-    tokens = data.get("tokens") if data else None
-    token = _token_of(tokens, "access_token")
-    account = _token_of(tokens, "account_id")
+    token, account = _codex_tokens(cred)
     # The API-key-only auth.json shape (§2) has neither; it is not a
     # subscription this can ask about, and it costs no call to say so.
     if token is None or account is None:
