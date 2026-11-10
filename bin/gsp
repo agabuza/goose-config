@@ -1767,18 +1767,29 @@ goose_run() {
       # FR-010: the context limit is an EXPORT, not a flag - goose reads
       # it from the environment - so the whole invocation goes through
       # `env` rather than a prefix assignment.
-      local -a run_env=(GOOSE_MODE=auto)
-      if [[ -n $ctx ]]; then run_env+=("GOOSE_CONTEXT_LIMIT=$ctx"); fi
       # A claude-acp rung is Claude Code, whose Bash tool moves a long
       # command (`bash tests/run`, ~5 min) into the background; the agent
       # then ends its turn waiting on it, leaving no commit and no verdict
       # (2026-11-10: four writers, two reviewers). Keep its Bash in the
       # foreground, with a wall clock longer than the gate.
+      # fix-140 (F1): every OTHER provider has the three UNSET, not
+      # merely unassigned. gsp itself normally runs inside a claude-acp
+      # rung that exports them, and `env` passes that inheritance
+      # straight through - so a non-acp rung would silently run with
+      # Claude Code's Bash settings. The `-u` flags come first because
+      # `env` stops reading options at the first NAME=VALUE.
+      local -a run_env=()
       if [[ ${prov:-$r0_p} == claude-acp ]]; then
         run_env+=(CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
                   BASH_DEFAULT_TIMEOUT_MS=900000
                   BASH_MAX_TIMEOUT_MS=1800000)
+      else
+        run_env+=(-u CLAUDE_CODE_DISABLE_BACKGROUND_TASKS
+                  -u BASH_DEFAULT_TIMEOUT_MS
+                  -u BASH_MAX_TIMEOUT_MS)
       fi
+      run_env+=(GOOSE_MODE=auto)
+      if [[ -n $ctx ]]; then run_env+=("GOOSE_CONTEXT_LIMIT=$ctx"); fi
       # FR-005: every `goose run` carries a wall clock. --kill-after
       # covers the stream that ignores SIGTERM, which is exactly the
       # hung-socket case this exists for.
