@@ -4393,9 +4393,18 @@ review)
     note "creating review clone $REVIEW"
     git clone --quiet --no-hardlinks "$MAIN" "$REVIEW" >&2
     git -C "$REVIEW" remote set-url origin "$(git -C "$MAIN" remote get-url origin)"
-  elif [[ -n $(git -C "$REVIEW" status --porcelain) && ${GSP_FORCE:-0} != 1 ]]; then
-    git -C "$REVIEW" status --short >&2
-    die "review clone $REVIEW has uncommitted changes (above). Clear them, or GSP_FORCE=1 to discard."
+  else
+    # The clone is gsp's own and read-only, so an untracked file in it is
+    # a reviewer's scratch (its gate logs: 2026-11-10, #130's round 2 was
+    # refused over three of them), never work. It goes; a TRACKED edit
+    # is still refused below.
+    git -C "$REVIEW" clean -fdq
+    if [[ -n $(git -C "$REVIEW" status --porcelain) \
+          && ${GSP_FORCE:-0} != 1 ]]; then
+      git -C "$REVIEW" status --short >&2
+      die "review clone $REVIEW has uncommitted changes (above)." \
+          "Clear them, or GSP_FORCE=1 to discard."
+    fi
   fi
   # A reviewer that cannot push is a reviewer that cannot accidentally rewrite
   # the branch it is judging.
