@@ -1,13 +1,16 @@
 id: OD-GSP-INDEP-001-006
 title: Does the author ledger get swept, and with what retention?
-status: proposed
-decided_by: owner
-date: none
+status: accepted
+decided_by: owner (2026-11-10, in session)
+date: 2026-11-10
 scope: ENS-GSP-INDEP-001 FR-003, FR-006, §5
 supersedes: none
 enforced_by: none
 revisit_when: $GSP_CACHE/authors/ is large enough to notice, or a branch …
 ---
+**Owner decision, 2026-11-10:** accepted as proposed (the owner, in
+session, ratifying the overnight run's decisions log).
+
 **revisit_when:** `$GSP_CACHE/authors/` is large enough to notice, or a
 branch slug collision is observed to have dropped a reviewer that need
 not have been dropped

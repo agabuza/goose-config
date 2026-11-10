@@ -1,13 +1,16 @@
 id: OD-GSP-INDEP-001-002
 title: What may review when nothing outside the author families is left?
-status: proposed
-decided_by: owner (delegated; drafted here for ratification)
-date: none
+status: accepted
+decided_by: owner (2026-11-10, in session)
+date: 2026-11-10
 scope: ENS-GSP-INDEP-001 FR-010, FR-011, FR-014
 supersedes: none
 enforced_by: tests/independence (§7 item 1 cases 3, 4 and 5)
 revisit_when: a same-vendor fallback round posts a READY that an …
 ---
+**Owner decision, 2026-11-10:** accepted as proposed (the owner, in
+session, ratifying the overnight run's decisions log).
+
 **revisit_when:** a same-vendor fallback round posts a READY that an
 independent round then reopens, which would be direct evidence that the
 degraded gate is not a gate

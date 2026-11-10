@@ -1,13 +1,18 @@
 id: OD-GSP-INDEP-001-008
 title: How is H-01 reconciled with the generated `specs/state/*.md` rows?
-status: proposed
-decided_by: owner
-date: none
+status: accepted
+decided_by: owner (2026-11-10, in session)
+date: 2026-11-10
 scope: ENS-GSP-INDEP-001 §7 item 4 and §5; the constitution's H-01 …
 supersedes: none
 enforced_by: none
 revisit_when: a constitutional carve-out for generator-written …
 ---
+**Owner decision, 2026-11-10:** files carrying the `gsp state write`
+generator header (`specs/state/*.md`) are exempt from H-01's 80-column
+rule; the constitution is amended to say so in its own PR. Hand-written
+lines stay inside 80 columns.
+
 **scope:** ENS-GSP-INDEP-001 §7 item 4 and §5; the constitution's H-01
 and P-01; ENS-GSP-CORPUS-001 FR-002 (the constitution's text) and
 FR-007 (the state generator)

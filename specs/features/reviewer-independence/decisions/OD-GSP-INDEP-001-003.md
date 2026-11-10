@@ -1,13 +1,16 @@
 id: OD-GSP-INDEP-001-003
 title: Is there any override that permits identical-model self-review?
-status: proposed
-decided_by: owner (delegated; drafted here for ratification)
-date: none
+status: accepted
+decided_by: owner (2026-11-10, in session)
+date: 2026-11-10
 scope: ENS-GSP-INDEP-001 FR-009, FR-011, FR-016
 supersedes: none
 enforced_by: tests/independence (§7 item 1 case 5, GSP_FORCE and …
 revisit_when: never, by construction — reversing this is an amendment to …
 ---
+**Owner decision, 2026-11-10:** accepted as proposed (the owner, in
+session, ratifying the overnight run's decisions log).
+
 **enforced_by:** tests/independence (§7 item 1 case 5, `GSP_FORCE=1` and
 `GSP_NO_FALLBACK=1` each still refusing an identical-only ladder)
 
