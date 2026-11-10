@@ -1,16 +1,13 @@
 # GSP Operator Skill — One Carried Procedure for Claude Code Sessions
 
 **Specification ID:** ENS-GSP-SKILL-001
-**Status:** `Proposed` — ENS-GSP-SKILL-001-ADOPT and all six of
-OD-GSP-SKILL-001-001 to -006 are `accepted` in `decisions/`; §0.4
-records the two the owner settled last. One delegated call is open:
-OD-GSP-SKILL-001-007 (`proposed`, §0.6), which refines the owner's
-2026-11-09 answer on an exhausted reviewer vendor and is the only
-sentence of FR-005's reviewer-selection rule that may still move.
-Building the implementing PR may begin — §0.6 states why the open call
-does not gate it.
-**Version:** 1.0.2
-**Date:** 2026-11-09
+**Status:** `Proposed` — ENS-GSP-SKILL-001-ADOPT and all seven of
+OD-GSP-SKILL-001-001 to -007 are `accepted` in `decisions/`; -007, which
+refines the owner's 2026-11-09 answer on an exhausted reviewer vendor
+(a different Claude model, never the identical one), was accepted by the
+owner on 2026-11-10. Building the implementing PR may begin.
+**Version:** 1.0.4
+**Date:** 2026-11-10
 **Owners:** the repository owner (adoption, and the six decisions, all
 accepted 2026-10-22; the two-vendor operating mode of §0.6, decided
 2026-11-09); no other approver.
@@ -348,8 +345,11 @@ live subscriptions.** Same host, this worktree's `HEAD` (`8383dd3`).
   Codex seat alone. The committed profiles pin reviewers explicitly, so
   the rotation is bypassed either way (`bin/gsp:1525`) — but the root
   `README.md`'s "two seats … alternating round-robin" sentence
-  (`README.md:13-15`) and its `Peer` tier row (`:38`) are now false,
-  which is what FR-021 corrects.
+  (`README.md:13-15`) is now false, which is what FR-021 corrects. The
+  `Peer` tier row (`:38`) is false for the same reason, but it sits in
+  a lower dated layer of the file, below the `# Goose setup` heading;
+  FR-021 supersedes it from the top rather than editing it, and says
+  why.
 
 ## 3. Scope
 
@@ -372,8 +372,9 @@ amendment to ENS-GSP-HYG-001 FR-004's acceptance with its change file
 
 Out of scope: `bin/gsp`, every helper under `libexec/`, `config.yaml`,
 `permission.yaml`, every recipe and every recipe key FR-020 does not
-name, every part of the root `README.md` outside FR-021's note,
-`GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`, the export direction of
+name, every part of the root `README.md` outside FR-021's note —
+including the `Peer` tier row at `:38`, which FR-021 supersedes without
+editing — `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`, the export direction of
 `sync-goose-config` (the no-flag and `--push` modes), and every
 specification other than ENS-GSP-INSTALL-001 and ENS-GSP-HYG-001.
 
@@ -910,6 +911,7 @@ Every obligation this document places on the implementing PR's body:
 | §4.13 FR-020 | The recipe-lint result over the real `recipes/`. |
 | §4.13 FR-020 | The ENS-GSP-HYG-001 v1.0.5 amendment and its change file. |
 | §4.13 FR-021 | The README note, and that no historic section moved. |
+| §4.13 FR-021 | That the superseded `Peer` tier row is left standing. |
 | §0.6 | OD-GSP-SKILL-001-007's status when the PR opens. |
 
 ### 4.13 The committed routing defaults
@@ -966,17 +968,33 @@ readable as such.
 
 This is the one root-`README.md` edit this unit makes, and
 ENS-GSP-CORPUS-001 §0.3's own rule allows it: the section's "two seats
-… alternating round-robin" sentence and its `Peer` tier row are lines
-this same change falsifies, and correcting such a line "is not the
-phase-2 split". Splitting or rewriting the file stays a non-goal (§5).
+… alternating round-robin" sentence (`README.md:13-15`) is a line this
+same change falsifies, it is inside the section the note heads, and
+correcting such a line "is not the phase-2 split". Splitting or
+rewriting the file stays a non-goal (§5).
+
+**One falsified line is left standing, deliberately.** The `Peer` tier
+row (`README.md:38`) is falsified by the same change, and FR-021 does
+*not* correct it. That row sits under the `# Goose setup` heading, in a
+dated layer below the section this note heads, and the root
+`README.md` is a stack of dated layers with the newest on top — the
+`2026-09-23` section already supersedes the `2026-08-27` one the same
+way. The note therefore supersedes the `Peer` row where a reader meets
+it first, and the row stays readable as the record of what routing was
+before. Editing it would mean editing a historic section, which this
+unit's own non-goal and ENS-GSP-CORPUS-001 §0.3's phase-2 reservation
+both forbid; correcting every line the two-vendor mode falsifies
+*below* the top section is that phase's work, not this unit's.
 *Acceptance:* `tests/skill` asserts that above `README.md`'s
 `# Goose setup` heading there appear a `2026-11-09` date, the words
 `claude-acp` and `chatgpt_codex`, and both profile paths
 (`skills/gsp-operator/references/env-goose-config.md` and
-`env-storefront.md`); and that the two README headings FR-003 points at
+`env-storefront.md`); that the two README headings FR-003 points at
 — "The fallback ladder (automatic, 2026-09-02)" and "Running reviews in
 parallel" — are still present, so the note cannot be delivered by
-deleting what the skill points at.
+deleting what the skill points at; and that the `Peer` tier row's
+`DashScope` cell is still present below the `# Goose setup` heading, so
+the superseded row is left standing rather than quietly corrected.
 
 ## 5. Non-goals
 
@@ -996,7 +1014,9 @@ deleting what the skill points at.
 - Splitting or rewriting the root `README.md` (ENS-GSP-CORPUS-001 §0.3
   reserves that for its own phase). FR-021's dated note at the top of
   the model-routing section is §0.3's correction case, not the split,
-  and no historic section is edited.
+  and no historic section is edited — including the `Peer` tier row at
+  `README.md:38`, which this mode falsifies and FR-021 supersedes from
+  the top instead of correcting in place.
 - A fourth script, or any script that can merge (§0.5).
 - Teaching `sync-goose-config`'s export direction about `skills/`: the
   skill is authored in the repository and the installed copy is the
@@ -1079,4 +1099,4 @@ This specification is satisfied when:
 12. FR-021's note is the only change to the root `README.md`, and both
     README headings FR-003 points at still resolve.
 
-**History:** see specs/changes/, newest v1.0.2
+**History:** see specs/changes/, newest v1.0.4
