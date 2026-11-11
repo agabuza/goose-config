@@ -5,7 +5,7 @@
 2026-11-10), and so is OD-GSP-ASBUILT-001-001 (owner, 2026-11-10: the
 sweep runs automatically when it is due, §4.7). OD-GSP-ASBUILT-001-002
 and -003 remain `proposed` at the defaults §4 is drafted to (§0.4).
-**Version:** 1.0.3
+**Version:** 1.0.4
 **Date:** 2026-11-10
 **Owners:** the repository owner (adoption and -001, both `accepted`
 2026-11-10; -002 and -003 still `proposed`); no other approver.
@@ -802,11 +802,12 @@ implementing PR may not ship:
 2. **It never changes the outcome.** The primary command's exit code,
    stdout and stderr are identical to the same command run with
    `GSP_ASBUILT_AUTO=0`, except for at most one `note` line naming the
-   log path. The detached sweep's own exit code is carried by its
-   `auto` record's `<outcome>` (FR-003: `0` -> `complete` or `partial`,
-   `3` -> `quota`, `5` -> `no-verdict`, anything else -> `error`) and is
-   discarded by the parent, so a sweep that exits 3 at the quota
-   preflight never turns a green `gsp build` red.
+   log path. The parent discards the detached sweep's exit code. Its
+   `auto` record keeps only the outcome *category* (FR-003: `0` ->
+   `complete` or `partial`, `3` -> `quota`, `5` -> `no-verdict`,
+   anything else -> `error`); the exact code is not recoverable from
+   the record and is read from that run's `auto-*.log`. So a sweep that
+   exits 3 at the quota preflight never turns a green `gsp build` red.
 3. **It never shares the parent's streams or ledger.** The sweep writes
    only under `$GSP_CACHE` (FR-009) and does not inherit the parent's
    `RUN_LEDGER`, so the parent's retrospective counts the parent's
@@ -1022,4 +1023,4 @@ This specification is satisfied when:
     `$GSP_CACHE/asbuilt.lock` for its whole life, and one that cannot
     take it verifies nothing and exits 4 (FR-004, FR-018).
 
-**History:** see specs/changes/, newest v1.0.3
+**History:** see specs/changes/, newest v1.0.4
