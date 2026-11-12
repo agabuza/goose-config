@@ -1,14 +1,16 @@
 # GSP Operator Skill — One Carried Procedure for Claude Code Sessions
 
 **Specification ID:** ENS-GSP-SKILL-001
-**Status:** `Proposed` — ENS-GSP-SKILL-001-ADOPT and all six of
-OD-GSP-SKILL-001-001 to -006 are `accepted` in `decisions/`; §0.4
-records the two the owner settled last. Nothing in this document is
-open. Building the implementing PR may begin.
-**Version:** 1.0.1
-**Date:** 2026-10-22
+**Status:** `Proposed` — ENS-GSP-SKILL-001-ADOPT and all seven of
+OD-GSP-SKILL-001-001 to -007 are `accepted` in `decisions/`; -007, which
+refines the owner's 2026-11-09 answer on an exhausted reviewer vendor
+(a different Claude model, never the identical one), was accepted by the
+owner on 2026-11-10. Building the implementing PR may begin.
+**Version:** 1.0.4
+**Date:** 2026-11-10
 **Owners:** the repository owner (adoption, and the six decisions, all
-accepted 2026-10-22); no other approver.
+accepted 2026-10-22; the two-vendor operating mode of §0.6, decided
+2026-11-09); no other approver.
 **Related specifications:** ENS-GSP-INSTALL-001 (FR-001 the manifest and
 its destination mapping, FR-005 the drift surface, FR-007 the banner,
 FR-008 INSTALL.md agreement — this unit amends FR-001 and FR-008, §4.6),
@@ -16,21 +18,36 @@ ENS-GSP-QUOTA-001 (FR-001 the four verdicts, OD-GSP-QUOTA-001-001 the
 soft/hard rule the skill restates as procedure), ENS-GSP-CONT-001 (the
 per-PR round cap and FR-015's override flags), ENS-GSP-GATES-001
 (§4.6, the env-documentation rule this follows), ENS-GSP-CORPUS-001
-(this corpus's layout), and the constitution's H-01, H-02, H-04 and
-H-05.
+(this corpus's layout, and §0.3's rule that correcting a root
+`README.md` line the same change falsifies is not the reserved phase-2
+split — FR-021 rests on it), ENS-GSP-HYG-001 (FR-004 the
+description/escalation lint and FR-005 the registry check, both of
+which FR-020's new recipe pins must still pass — this unit obliges the
+implementing PR to amend FR-004's acceptance sentence, §4.13), and the
+constitution's H-01, H-02, H-03, H-04, H-05 and H-06.
 
 ## 0. Scope notes and open questions
 
 ### 0.1 This unit writes an operating procedure, not a feature
 
-Nothing here changes what `gsp` does. No line of `bin/gsp`, no helper
-under `libexec/`, no recipe and no model call is touched (§5). What it
-adds is a Claude Code skill — a directory of text and three bash
-scripts — that an agent session loads instead of re-deriving the
-procedure from a 1,734-line README, 362 lines of `gsp help` and the
-leftover lane scripts of the last run. A reviewer who finds this unit
-changing orchestrator behaviour has found a defect in the implementing
-change, not a design choice.
+Nothing here changes what `gsp` *does*. No line of `bin/gsp` and no
+helper under `libexec/` is touched (§5). What it adds is a Claude Code
+skill — a directory of text and three bash scripts — that an agent
+session loads instead of re-deriving the procedure from a 1,734-line
+README, 362 lines of `gsp help` and the leftover lane scripts of the
+last run. A reviewer who finds this unit changing orchestrator *logic*
+has found a defect in the implementing change, not a design choice.
+
+**One bounded exception, from v1.0.2.** The two-vendor mode of §0.6
+makes three recipes' rung-0 pins and one root-`README.md` note agree
+with the operator rule FR-005 states, so that a lane run without a
+profile routes the way one run with it does (FR-020, FR-021). That is
+a routing *default*, not logic: the only recipe keys that move are
+`settings.goose_provider`, `settings.goose_model`, the one
+`description:` sentence naming the pin, and `version:` (H-03). No
+recipe's `instructions:`, `prompt:`, `parameters:` or `extensions:`
+block changes, and no `GSP_*` knob is added. §3, §5 and §7 are amended
+to that width and no wider.
 
 The skill is therefore judged on two things and no others: that every
 pointer in it resolves against the code at the commit under review
@@ -89,6 +106,61 @@ printed command line, and §4.10 FR-013 states that as a prohibition,
 not a preference, because the one thing an operator skill must never
 grow is a way to merge on its own authority (H-05,
 OD-GSP-SKILL-001-003).
+
+### 0.6 Two-vendor operating mode (owner, 2026-11-09)
+
+Since 2026-11-09 two subscriptions are live: Claude (`claude-acp`) and
+Codex (`chatgpt_codex`). The DashScope platform (DeepSeek, Qwen, GLM)
+is gone, and with it every rung and every pin this unit's two env
+profiles and three of their sibling recipes still name (§2, measured
+2026-11-09). The owner's decisions, binding, and recorded here because
+FR-005's profiles are where an operator reads them:
+
+1. **Claude writes, Codex reviews** — one rule for both lanes. Writers
+   (`spec-research`, `impl`, `spec-write`, `spec-draft`, `spec-author`,
+   `pr-fix`, `docs`) run on `claude-acp`; checkers (`spec-review`,
+   `spec-verify`, `pr-review` and the post-READY amendment round) run
+   on `chatgpt_codex`/`gpt-5.6-terra`. The goose-config lane's writers
+   keep Opus (`claude-opus-5[1m]`), the storefront lane's keep Sonnet
+   (`claude-sonnet-5[1m]`).
+2. **Both profiles set `GSP_DASHSCOPE=0`.**
+3. **A spent Codex reviewer falls back to Claude, not to a wait.** The
+   owner answered this on 2026-11-09, in their own register's `E00-1`
+   entry. This document does not reproduce that id with its `OD-`
+   prefix: the id resolves to no record in *this* corpus, and an
+   unresolvable decision id is a `gsp index check` warning
+   (ENS-GSP-CORPUS-001 FR-008, §7 item 8).
+4. **The committed defaults follow the same rule** — three recipe pins
+   (FR-020) and a dated note in the root `README.md` (FR-021).
+
+Pinning every checker to `gpt-5.6-terra` moves the storefront lane's
+`pr-review` off its designed frontier seat (`gpt-5.6-sol`,
+`reviewer_pair` at `bin/gsp:481`) onto the standard tier. That is the
+owner's decision, stated as a consequence and not re-argued here; the
+goose-config profile has pinned Terra for `pr-review` since it was
+written.
+
+The one part of point 3 that is not the owner's own words is *which*
+Claude model reviews when Codex is spent. That refinement — a
+different Claude model from the writer, never the identical one, and
+the round labelled a same-vendor fallback — is drafted in FR-005 and
+recorded as OD-GSP-SKILL-001-007, `proposed`. It does not gate the
+implementing PR: FR-005 is satisfied by writing the drafted prose, and
+if the owner amends the refinement the prose moves with it and nothing
+in §4 is restructured.
+
+The guard that would *enforce* non-identical review inside `gsp` is
+not in this unit. It is named ENS-GSP-INDEP-001, and it is neither
+written nor registered in this corpus. Until it lands, point 3's
+refinement is an operator rule two profiles state and a human follows
+— which is what §0.1 says this unit is for.
+
+**H-06.** This stays inside the boundary. Which vendor reviews a
+storefront PR is how `gsp` runs ENS-WORKFLOW-001, not what
+ENS-WORKFLOW-001 says: the workflow's steps, its verdict vocabulary
+and its merge gate are untouched, and neither this PR nor its
+implementing PR edits `agabuza/ensans-storefront` or its corpus. The
+storefront env profile is a file in *this* repository.
 
 ## 1. Purpose
 
@@ -220,6 +292,65 @@ expected `INSTALL.md` command block from the manifest using those same
 two rules. Those three places, and nothing else, are what a new
 destination family touches.
 
+**Measured 2026-11-09: the profiles and the pins now contradict the
+live subscriptions.** Same host, this worktree's `HEAD` (`8383dd3`).
+
+- **`GSP_DASHSCOPE=1` in both committed profiles**
+  (`references/env-goose-config.md:27`, `env-storefront.md:32`).
+  `dashscope_configured()` (`bin/gsp:410`) returns true on that value
+  alone, before any key check, so `bin/gsp:669`'s "drop a DashScope
+  rung that has no key" filter never fires and every dead DashScope
+  rung stays in every ladder and in rung 0.
+- **The storefront profile pins all three checker roles to DashScope**
+  (`env-storefront.md:47-54`, `dashscope/deepseek-v4-pro-0813`) and
+  pins no writer for `spec-author` or `spec-draft` at all. With
+  `spec-author`'s ladder (`bin/gsp:622`) led by
+  `dashscope deepseek-v4.1-flash` and its recipe pinning
+  `dashscope/glm-5.2`, an amendment round spends two dead calls per
+  role and then lands writer *and* checker on
+  `chatgpt_codex/gpt-5.6-terra` — Terra reviewing Terra's own changes.
+- **The goose-config profile cannot author at all.** It sets
+  `GSP_NO_FALLBACK=1` and `GSP_ON_LIMIT=wait` and pins no
+  `GSP_SPEC_AUTHOR_*`, so `spec-author`'s only rung is its recipe pin
+  `dashscope/glm-5.2`: every author round fails or parks. `gsp specnew`
+  drafts with `spec-draft`, whose recipe pins
+  `chatgpt_codex/gpt-5.6-terra` — the reviewer's own model.
+- **`docs` has no env override to pin.** The provider overrides
+  `bin/gsp` reads are `GSP_SPEC_RESEARCH_*`, `GSP_SPEC_DRAFT_*`,
+  `GSP_SPEC_AUTHOR_*`, `GSP_SPEC_VERIFY_*`, `GSP_SPEC_WRITE_*`,
+  `GSP_IMPL_*`, `GSP_FIX_*`, `GSP_REVIEW_*`, `GSP_SPEC_REVIEW_*`,
+  `GSP_AMEND_*`, `GSP_INTAKE_*` and `GSP_ROUTE_*`; there is no
+  `GSP_DOCS_PROVIDER`. `docs.yaml`'s own pin is the only committed
+  place that role can be routed from, which is why FR-020 reaches
+  recipes and not profiles alone.
+- **The ladder's own fallback breaks the rule point 3 states.** With
+  `GSP_DASHSCOPE=0` the `spec-review` ladder (`bin/gsp:614`) is
+  `chatgpt_codex gpt-5.6-terra` then `claude-acp claude-sonnet-5[1m]`.
+  In the storefront lane the writers are `claude-sonnet-5[1m]`, so an
+  unattended fallback puts the checker on the writer's *identical*
+  model; in the goose-config lane `GSP_NO_FALLBACK=1` means there is
+  no fallback and the lane parks. Neither is the owner's answer, which
+  is why FR-005 makes the Claude fallback an explicit pin switch.
+- **Changing a pin alone fails the recipe lint.** Measured by running
+  `libexec/gsp-recipe-lint` over a copy of `recipes/` with only the
+  three `settings` pairs FR-020 names changed: five failures, all
+  ENS-GSP-HYG-001 FR-004 — `spec-author.yaml` and `docs.yaml` for
+  `DashScope` and `GLM-5.2`, `spec-draft.yaml` for `Terra`. Each names
+  its old pin as its own tier, which the lint's self-pin exemption
+  stops covering the moment the pin moves. `recipes/` as committed is
+  clean (`29 recipe(s) clean`).
+- **Review rotation collapses to one seat, correctly.**
+  `balanced_rungs` (`bin/gsp:478`) adds the DashScope seat only when
+  `dashscope_configured` (`:483`), so `GSP_DASHSCOPE=0` leaves the
+  Codex seat alone. The committed profiles pin reviewers explicitly, so
+  the rotation is bypassed either way (`bin/gsp:1525`) — but the root
+  `README.md`'s "two seats … alternating round-robin" sentence
+  (`README.md:13-15`) is now false, which is what FR-021 corrects. The
+  `Peer` tier row (`:38`) is false for the same reason, but it sits in
+  a lower dated layer of the file, below the `# Goose setup` heading;
+  FR-021 supersedes it from the top rather than editing it, and says
+  why.
+
 ## 3. Scope
 
 In scope: a new directory `skills/gsp-operator/` (`SKILL.md`,
@@ -231,11 +362,21 @@ manifest checker in `tests/install` (§4.6 FR-017); and a one-paragraph
 amendment to ENS-GSP-INSTALL-001 FR-001 and FR-008 with its change file
 (§4.6 FR-016).
 
-Out of scope: `bin/gsp`, every helper under `libexec/`, `recipes/`,
-`config.yaml`, `permission.yaml`, the root `README.md`,
-`GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`, the export direction of
+Also in scope, from v1.0.2 and bounded by §0.1: the `settings` pin
+pair, the one `description:` sentence naming it, and the `version:`
+line of `recipes/spec-author.yaml`, `recipes/spec-draft.yaml` and
+`recipes/docs.yaml` (§4.13 FR-020); a dated note at the top of the root
+`README.md`'s model-routing section (FR-021); and a one-sentence
+amendment to ENS-GSP-HYG-001 FR-004's acceptance with its change file
+(FR-020).
+
+Out of scope: `bin/gsp`, every helper under `libexec/`, `config.yaml`,
+`permission.yaml`, every recipe and every recipe key FR-020 does not
+name, every part of the root `README.md` outside FR-021's note —
+including the `Peer` tier row at `:38`, which FR-021 supersedes without
+editing — `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`, the export direction of
 `sync-goose-config` (the no-flag and `--push` modes), and every
-specification other than ENS-GSP-INSTALL-001.
+specification other than ENS-GSP-INSTALL-001 and ENS-GSP-HYG-001.
 
 ## 4. Requirements
 
@@ -357,7 +498,7 @@ makes a renamed subcommand fail the gate).
 
 | ID | Requirement |
 |---|---|
-| **FR-005** | One readable env profile file per target repository. |
+| **FR-005** | One flat env profile per repository, two-vendor pins. |
 | **FR-006** | Quota verdicts are handled per ENS-GSP-QUOTA-001. |
 
 **FR-005.** `skills/gsp-operator/references/` holds one env profile per
@@ -366,25 +507,64 @@ and `env-goose-config.md` for `agabuza/goose-config` — each a single
 block an operator sources or copies, with one comment line per
 assignment saying why that value. Each profile sets, at minimum, the
 repository selectors (`GSP_REPO`, `GSP_MAIN`, `GSP_REVIEWS`,
-`GSP_CACHE`, `GSP_SPEC_BASE`, `GSP_BASELINE_REF`), the writer and
-reviewer pins for the roles the profile covers, `GSP_DASHSCOPE`,
-`GSP_ON_LIMIT` and `GSP_NO_FALLBACK`, and states the reviewer
-alternation rule in prose — which vendor alternates with which, and
-that a vendor whose circuit is cooling or whose quota is spent is
-skipped for the other.
+`GSP_CACHE`, `GSP_SPEC_BASE`, `GSP_BASELINE_REF`), `GSP_DASHSCOPE`,
+`GSP_ON_LIMIT`, `GSP_NO_FALLBACK`, and both the `_PROVIDER` and the
+`_MODEL` pin for every writer and checker role that has an override
+`bin/gsp` reads:
+
+- **writers, on `claude-acp`:** `GSP_SPEC_RESEARCH_*`,
+  `GSP_SPEC_DRAFT_*`, `GSP_SPEC_AUTHOR_*`, `GSP_SPEC_WRITE_*`,
+  `GSP_IMPL_*`, `GSP_FIX_*`. The model is `claude-opus-5[1m]` in
+  `env-goose-config.md` and `claude-sonnet-5[1m]` in
+  `env-storefront.md` (§0.6 point 1).
+- **checkers, on `chatgpt_codex`/`gpt-5.6-terra` in both profiles:**
+  `GSP_SPEC_REVIEW_*`, `GSP_SPEC_VERIFY_*`, `GSP_REVIEW_*`,
+  `GSP_AMEND_*`.
+
+`GSP_DASHSCOPE` is `0` in both profiles (§0.6 point 2). `docs` is a
+writer with no override variable of its own, so it is pinned in its
+recipe and not here (FR-020, §2).
+
+Each profile states, in prose beside the block, the **reviewer
+selection** rule. It replaces the reviewer *alternation* rule earlier
+versions required, which two live vendors cannot satisfy: alternating
+puts the checker on the writer's vendor half the time (§0.6).
+
+1. The reviewer is the vendor the writer is not — Claude writes, Codex
+   reviews.
+2. If the Codex circuit is cooling or its quota verdict is `hard`
+   (FR-006), the reviewer becomes the *other model of the writer's own
+   vendor* — Opus-written work reviewed by Sonnet, Sonnet-written work
+   by Opus — rather than waiting, and the round is labelled a
+   same-vendor fallback where the run is recorded.
+3. The reviewer is never the writer's identical model.
+
+Rules 2 and 3 are OD-GSP-SKILL-001-007 (`proposed`, §0.6): the owner
+answered "fall back to Claude rather than wait"; which Claude model,
+and the label, are the delegated refinement. The guard that enforces
+rule 3 in code is ENS-GSP-INDEP-001, a separate unit; here it is an
+operator rule the profile states.
 
 A profile is flat: one assignment per variable, each appearing once,
 with no dated override stacked on an earlier value and no inline shell
 function. That is the property `gc.env` lost (§2) and the reason the
 profiles replace it: the current reviewer must be readable by eye, and
-`D32`'s turn-counter function means `gc.env`'s is not. The alternation
-is therefore written as a procedure the operator (or a lane script the
-skill tells it to write) performs, not as code inside the profile.
+`D32`'s turn-counter function means `gc.env`'s is not. The selection
+rule is therefore written as a procedure the operator (or a lane script
+the skill tells it to write) performs, not as code inside the profile.
+A rule-2 fallback is performed by editing the *lane's* copy of the
+block; the committed profile's steady state is rule 1, which is what
+the acceptance below checks and why a profile committed in its fallback
+state fails the gate.
 *Acceptance:* `tests/skill` asserts both files exist; that each names
-every variable listed above; that no `GSP_*` name is assigned twice in
-one file; that neither file contains a line matching `^\s*[a-z_]+\(\)`
-(no shell function); and that every `GSP_*` name assigned in either file
-is read somewhere in `bin/gsp` or `libexec/` (check 2 of §4.11).
+every variable listed above; that each assigns `GSP_DASHSCOPE=0`; that
+within each file no writer pin's `_PROVIDER` value equals any checker
+pin's `_PROVIDER` value; that each file carries the words `reviewer
+selection` and `same-vendor fallback` and carries no `alternat`-rooted
+word; that no `GSP_*` name is assigned twice in one file; that neither
+file contains a line matching `^\s*[a-z_]+\(\)` (no shell function);
+and that every `GSP_*` name assigned in either file is read somewhere
+in `bin/gsp` or `libexec/` (check 2 of §4.11).
 
 **FR-006.** The skill's quota procedure is ENS-GSP-QUOTA-001's, named
 and not restated: it points at `gsp quota` for the current rows and at
@@ -726,11 +906,105 @@ Every obligation this document places on the implementing PR's body:
 | §4.11 FR-019 | The `tests/skill` check count, and that `tests/run` exits 0. |
 | §6 metric | The `wc -l` figure for `SKILL.md` and the per-file list. |
 | §4.10 | That no script merges: the grep §4.10 FR-013 names, and its result. |
+| §4.4 FR-005 | Both profiles' diff, and their `GSP_DASHSCOPE` line. |
+| §4.13 FR-020 | The three `version:` values, before and after. |
+| §4.13 FR-020 | The recipe-lint result over the real `recipes/`. |
+| §4.13 FR-020 | The ENS-GSP-HYG-001 v1.0.5 amendment and its change file. |
+| §4.13 FR-021 | The README note, and that no historic section moved. |
+| §4.13 FR-021 | That the superseded `Peer` tier row is left standing. |
+| §0.6 | OD-GSP-SKILL-001-007's status when the PR opens. |
+
+### 4.13 The committed routing defaults
+
+| ID | Requirement |
+|---|---|
+| **FR-020** | Three recipes' rung-0 pins match the FR-005 rule. |
+| **FR-021** | The root `README.md` says the mode changed, and when. |
+
+FR-020 and FR-021 are this document's one bounded step outside
+`skills/` (§0.1). They exist because FR-005 binds an operator who
+*sources a profile*, while a lane run without one is routed by the
+recipe pin alone — which today sends two of the three writer recipes
+to a dead platform and the third to the reviewer's own model (§2).
+
+**FR-020.** `recipes/spec-author.yaml`, `recipes/spec-draft.yaml` and
+`recipes/docs.yaml` each pin `settings.goose_provider: claude-acp` and
+`settings.goose_model: claude-sonnet-5[1m]`, so a run with no profile
+routes the way a run with the storefront profile does (§0.6 point 1).
+Sonnet and not Opus is the committed default because a profile-less run
+is the less-known case and Sonnet is the tier both lanes can afford;
+the goose-config lane raises it to Opus through its profile (FR-005).
+Each of the three bumps its own `version:` (H-03), and no other file
+under `recipes/` is touched.
+
+Each of the three also has the one `description:` sentence naming its
+old tier rewritten to name the new one. That is not cosmetic:
+ENS-GSP-HYG-001 FR-004's lint fails a description that names a
+provider or model other than the recipe's own pin without an
+escalation word earlier in the same sentence, and all three
+descriptions name their *old* pin — measured, five lint failures from
+changing the `settings` pairs alone (§2). Because ENS-GSP-HYG-001
+FR-004's acceptance paragraph states as a fact that `spec-author.yaml`
+passes by the self-pin exemption for "DashScope", the implementing PR
+amends that one sentence, bumps that document to v1.0.5 and adds its
+change file under `specs/changes/`. It adds no requirement there and
+changes no other sentence.
+*Acceptance:* `tests/skill` asserts each of the three recipes pins
+`goose_provider: claude-acp` and a `goose_model` beginning `claude-`,
+and that each pinned `<provider>/<model>` pair is a
+`served_on_plan: true` key of `libexec/models.json`; `bash tests/run`
+passes, which runs ENS-GSP-HYG-001 FR-008's lint over the real
+`recipes/` through `tests/hygiene`; and the implementing PR's body
+states the three `version:` values before and after.
+
+**FR-021.** The root `README.md`'s model-routing section — the one that
+opens the file, above the `# Goose setup` heading — gains a short note
+at its top, headed with the date, stating that two subscriptions are
+live, that Claude writes and Codex reviews, and that the current pins
+are the two profiles FR-005 names, *by path* rather than by copying
+their values (FR-003). The historic sections below it are not edited,
+moved or deleted: they are dated records of earlier routing and stay
+readable as such.
+
+This is the one root-`README.md` edit this unit makes, and
+ENS-GSP-CORPUS-001 §0.3's own rule allows it: the section's "two seats
+… alternating round-robin" sentence (`README.md:13-15`) is a line this
+same change falsifies, it is inside the section the note heads, and
+correcting such a line "is not the phase-2 split". Splitting or
+rewriting the file stays a non-goal (§5).
+
+**One falsified line is left standing, deliberately.** The `Peer` tier
+row (`README.md:38`) is falsified by the same change, and FR-021 does
+*not* correct it. That row sits under the `# Goose setup` heading, in a
+dated layer below the section this note heads, and the root
+`README.md` is a stack of dated layers with the newest on top — the
+`2026-09-23` section already supersedes the `2026-08-27` one the same
+way. The note therefore supersedes the `Peer` row where a reader meets
+it first, and the row stays readable as the record of what routing was
+before. Editing it would mean editing a historic section, which this
+unit's own non-goal and ENS-GSP-CORPUS-001 §0.3's phase-2 reservation
+both forbid; correcting every line the two-vendor mode falsifies
+*below* the top section is that phase's work, not this unit's.
+*Acceptance:* `tests/skill` asserts that above `README.md`'s
+`# Goose setup` heading there appear a `2026-11-09` date, the words
+`claude-acp` and `chatgpt_codex`, and both profile paths
+(`skills/gsp-operator/references/env-goose-config.md` and
+`env-storefront.md`); that the two README headings FR-003 points at
+— "The fallback ladder (automatic, 2026-09-02)" and "Running reviews in
+parallel" — are still present, so the note cannot be delivered by
+deleting what the skill points at; and that the `Peer` tier row's
+`DashScope` cell is still present below the `# Goose setup` heading, so
+the superseded row is left standing rather than quietly corrected.
 
 ## 5. Non-goals
 
-- Any change to `gsp`'s behaviour: `bin/gsp`, `libexec/`, `recipes/`,
-  `config.yaml`, `permission.yaml` (§0.1, §3).
+- Any change to `gsp`'s logic: `bin/gsp`, `libexec/`, `config.yaml`,
+  `permission.yaml` (§0.1, §3) — and, under `recipes/`, every key but
+  the three `settings` pins, their one `description:` sentence and
+  their `version:` lines that FR-020 names.
+- Enforcing the reviewer-selection rule in code. That guard is
+  ENS-GSP-INDEP-001 (§0.6); here the rule is operator prose.
+- Editing `agabuza/ensans-storefront` or its corpus (H-06, §0.6).
 - A skill for the `goose-run` writers or reviewers. They see recipes,
   not Claude skills, and every writer rule stays in its recipe (§0.3).
 - Storefront product knowledge of any kind.
@@ -738,7 +1012,11 @@ Every obligation this document places on the implementing PR's body:
   per-run, and the skill points at `specs/state/queue.md` and
   `gsp status` instead (FR-003).
 - Splitting or rewriting the root `README.md` (ENS-GSP-CORPUS-001 §0.3
-  reserves that for its own phase).
+  reserves that for its own phase). FR-021's dated note at the top of
+  the model-routing section is §0.3's correction case, not the split,
+  and no historic section is edited — including the `Peer` tier row at
+  `README.md:38`, which this mode falsifies and FR-021 supersedes from
+  the top instead of correcting in place.
 - A fourth script, or any script that can merge (§0.5).
 - Teaching `sync-goose-config`'s export direction about `skills/`: the
   skill is authored in the repository and the installed copy is the
@@ -762,6 +1040,15 @@ stated in its body:
   (FR-005).
 - **Pointers in the skill that no gate verifies.** Before: all of them,
   which is how the auto-memory went stale (§2). Target: 0 (FR-019).
+- **Dead rungs a role probes before it reaches a live one.** Before: 2
+  for storefront `spec-author` (the recipe pin `dashscope/glm-5.2`,
+  then `dashscope deepseek-v4.1-flash`), and all of them for
+  goose-config `spec-author`, whose only rung is that dead pin under
+  `GSP_NO_FALLBACK=1` (§2). Target: 0 in both lanes (FR-005, FR-020).
+- **Rounds whose checker is the writer's own model.** Before: every
+  storefront amendment round after round 1, where writer and checker
+  both land on `chatgpt_codex/gpt-5.6-terra` (§2). Target: 0, with a
+  same-vendor fallback round labelled as one (FR-005 rules 2 and 3).
 
 The second and third are exact and are asserted by `tests/skill`. The
 first is a reading-load target, not a claim that the README and
@@ -784,14 +1071,18 @@ This specification is satisfied when:
    `tests/run` the way `install` and `corpus` are, running offline — no
    network, no model call, every `gh` and `goose` shimmed to fail.
 2. `env -i HOME=<home> PATH=<path> bash tests/run` exits 0.
-3. Every recipe under `recipes/` still parses as YAML (none is touched).
+3. Every recipe under `recipes/` still parses as YAML, and each of the
+   three FR-020 touches has bumped its own `version:` (H-03).
 4. No line added or modified exceeds 80 columns, `SKILL.md` and every
    `references/` file included (H-01, FR-002).
 5. The only execute-mode additions are the three `scripts/` entries of
    §4.10, each a new executable script (H-01); `tests/skill` is added
    644, like the other suites `tests/run` sources.
-6. No recipe's `version:` needs bumping: no file under `recipes/`
-   changes (H-03).
+6. `libexec/gsp-recipe-lint` passes over the real `recipes/` through
+   `tests/hygiene`, with FR-020's three rewritten descriptions; no
+   recipe outside those three changes, and in those three no key but
+   `settings.goose_provider`, `settings.goose_model`, the one
+   `description:` sentence and `version:` changes.
 7. The PR carries no secret, key or token; the env profiles of FR-005
    name credential *variables* and never a value (H-04). `.gitignore` is
    unchanged or only extended.
@@ -802,5 +1093,10 @@ This specification is satisfied when:
    FR-001's mapping and mode lists and FR-008's covered destinations.
 10. This specification PR and its implementing PR are never self-merged
     (H-05, FR-010).
+11. The ENS-GSP-HYG-001 FR-004 acceptance amendment FR-020 obliges is
+    in the same PR, with its change file, and changes no other sentence
+    of that document.
+12. FR-021's note is the only change to the root `README.md`, and both
+    README headings FR-003 points at still resolve.
 
-**History:** see specs/changes/, newest v1.0.1
+**History:** see specs/changes/, newest v1.0.4
