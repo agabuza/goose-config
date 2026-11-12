@@ -6,11 +6,12 @@ OD-GSP-SKILL-001-001 to -007 are `accepted` in `decisions/`; -007, which
 refines the owner's 2026-11-09 answer on an exhausted reviewer vendor
 (a different Claude model, never the identical one), was accepted by the
 owner on 2026-11-10. Building the implementing PR may begin.
-**Version:** 1.0.4
+**Version:** 1.0.5
 **Date:** 2026-11-10
 **Owners:** the repository owner (adoption, and the six decisions, all
 accepted 2026-10-22; the two-vendor operating mode of §0.6, decided
-2026-11-09); no other approver.
+2026-11-09; the upstream brainstorm hand-off of §0.7, requested
+2026-11-10); no other approver.
 **Related specifications:** ENS-GSP-INSTALL-001 (FR-001 the manifest and
 its destination mapping, FR-005 the drift surface, FR-007 the banner,
 FR-008 INSTALL.md agreement — this unit amends FR-001 and FR-008, §4.6),
@@ -161,6 +162,37 @@ ENS-WORKFLOW-001 says: the workflow's steps, its verdict vocabulary
 and its merge gate are untouched, and neither this PR nor its
 implementing PR edits `agabuza/ensans-storefront` or its corpus. The
 storefront env profile is a file in *this* repository.
+
+### 0.7 The upstream brainstorm is a hand-off, not a dependency
+
+Owner request, 2026-11-10. For a large or unclear feature there is no
+interactive, adversarial challenge before drafting: `gsp define` writes
+the document from the problem statement it is handed, and the first
+objection arrives from a reviewer after the PR already exists.
+google/elephant-goldfish-model's `egm-brainstorm` skill performs exactly
+that challenge and already runs in Claude Code, so this unit adds no
+`gsp` code and no new orchestrator behaviour — only a documented
+hand-off from that skill's output into `gsp define` (§4.14 FR-022).
+
+Three boundaries keep it a hand-off and not a dependency:
+
+- **Optional and upstream.** No entry point requires it, no lane calls
+  it, and a session that skips it is still operating this skill
+  correctly. The step is reachable from one Step 1 row and one
+  reference file, and from nowhere else.
+- **Installed by the operator, not by this repository.** EGM is a
+  Claude Code plugin the operator installs once; it is not a line in
+  `install-manifest.txt`, so FR-016's mapping, FR-018's drift surface
+  and hard rule 5 are all untouched (§5).
+- **Its output is scratch, never a tracked file.** The brief is an
+  input to `gsp define`, not a document this corpus carries, and
+  `gsp define` still writes the specification.
+
+**H-06.** Documenting an optional step a human takes *before*
+`gsp define` changes nothing ENS-WORKFLOW-001 says and nothing the
+storefront workflow can observe: no verdict, no round, no gate and no
+merge policy moves, and neither this PR nor its implementing PR edits
+`agabuza/ensans-storefront` or its corpus.
 
 ## 1. Purpose
 
@@ -351,6 +383,48 @@ live subscriptions.** Same host, this worktree's `HEAD` (`8383dd3`).
   FR-021 supersedes it from the top rather than editing it, and says
   why.
 
+**Measured 2026-11-10: the brief mixes owner decisions with reviewer
+objections, and the writer roles cannot tell the two apart.** EGM's
+`skills/egm-brainstorm/SKILL.md`, read from its own `main` on
+2026-11-10; an upstream file can move, which is why §4.12 obliges the
+implementing PR to re-read it and date the reading.
+
+- **The brief's required headings, in the order that file gives them:**
+  `## Overview`, `## Analysis`, `## Goals vs. Non-Goals`,
+  `## Alternatives Weighed`, `## Key Decisions & Staging for Next
+  Steps`, under a `# [Feature Name]` title with `Author` and `Date`
+  metadata lines. `## Analysis` is *second* — the objections are read
+  before the decisions and written in the same voice. (The owner's
+  request names the last section "Key Decisions"; the heading above is
+  its full upstream form.)
+- **Its destination is the working directory.** EGM writes
+  `concepts_brief.md` "in the working directory or the harness's
+  artifact directory", and the target repository is where a brainstorm
+  has the context to be adversarial. A run inside a checkout therefore
+  leaves an untracked file at that checkout's root, and this
+  repository's `.gitignore` names neither the file nor a directory
+  holding it.
+- **Both writer roles treat a stated decision as binding.**
+  `gsp define` runs `spec-write` (`bin/gsp:5192`), whose narrative rule
+  reads "A preference they stated is an ANSWER, not an open question …
+  Record it as a §2.6 record, `status: accepted`, `decided_by: owner`"
+  (`recipes/spec-write.yaml:61-65`). `spec-draft`, which `gsp specnew`
+  runs, carries the same rule at `recipes/spec-draft.yaml:71-76`:
+  "The narrative is intent, and its decisions bind … Putting a settled
+  decision in the adoption gate is as much a failure as answering an
+  open one."
+- **So the whole brief is the wrong input.** Handed the brief entire as
+  `gsp define @<brief>`, a writer that obeys those rules records every
+  objection under `## Analysis` as an accepted owner decision. The
+  failure is silent: the document is well-formed, and a reviewer
+  objection carried as the owner's own words is indistinguishable from
+  one.
+- **A bare brief filename would also fail the gate.** `tests/skill`'s
+  FR-019 check 3 resolves every backticked bare `*.md` name in a skill
+  file against this repository and fails when no such file exists, so
+  the reference must name the brief with a directory prefix or without
+  backticks (FR-022).
+
 ## 3. Scope
 
 In scope: a new directory `skills/gsp-operator/` (`SKILL.md`,
@@ -369,6 +443,14 @@ line of `recipes/spec-author.yaml`, `recipes/spec-draft.yaml` and
 `README.md`'s model-routing section (FR-021); and a one-sentence
 amendment to ENS-GSP-HYG-001 FR-004's acceptance with its change file
 (FR-020).
+
+Also in scope, from v1.0.5 and bounded by §0.7: one new
+`skills/gsp-operator/references/` file documenting the upstream
+brainstorm hand-off, and one row in `SKILL.md`'s Step 1 that reaches it
+(§4.14 FR-022). That reference is an ordinary skill file: it takes its
+`install-manifest.txt` line under FR-016's existing rule like any
+other, and needs no new install rule, no `gsp` code and no recipe
+change.
 
 Out of scope: `bin/gsp`, every helper under `libexec/`, `config.yaml`,
 `permission.yaml`, every recipe and every recipe key FR-020 does not
@@ -414,7 +496,7 @@ has 45 members with `help` (§2).
 
 **FR-001.** The repository gains `skills/gsp-operator/` containing
 exactly `SKILL.md`, a `references/` directory of one `*.md` file per
-subject §4.2–§4.5 and §4.8 name, and a `scripts/` directory holding the
+subject §4.2–§4.5, §4.8 and §4.14 name, and a `scripts/` directory holding the
 three scripts of §4.10 and nothing else. `references/` and `scripts/`
 each hold at least one file; no other directory is added under
 `skills/`.
@@ -489,6 +571,12 @@ owner handed me a problem statement" or "a spec PR is merged and needs
 building" finds the entry point without reading all eleven rows. Each
 row names its command; it does not restate the command's arguments
 (FR-003), which `gsp help` holds.
+
+The tree carries one row that is not an entry point: the situation
+where the problem is not yet clear enough to state, whose answer is the
+upstream brainstorm of §4.14 and then `define`. It names no twelfth
+`gsp` command, and the eleven above are unchanged — which is why the
+acceptance below still counts eleven.
 *Acceptance:* `tests/skill` asserts each of the eleven names appears in
 `SKILL.md`, and that each is a command name of `bin/gsp help` as §4
 defines it at the commit under test (check 1 of §4.11, which is what
@@ -913,6 +1001,9 @@ Every obligation this document places on the implementing PR's body:
 | §4.13 FR-021 | The README note, and that no historic section moved. |
 | §4.13 FR-021 | That the superseded `Peer` tier row is left standing. |
 | §0.6 | OD-GSP-SKILL-001-007's status when the PR opens. |
+| §4.14 FR-022 | The reference's `wc -l`, and the Step 1 row that reaches it. |
+| §4.14 FR-022 | EGM's install lines and headings, re-read upstream, dated. |
+| §4.14 FR-022 | That no brief is committed; `.gitignore` unchanged. |
 
 ### 4.13 The committed routing defaults
 
@@ -996,6 +1087,67 @@ deleting what the skill points at; and that the `Peer` tier row's
 `DashScope` cell is still present below the `# Goose setup` heading, so
 the superseded row is left standing rather than quietly corrected.
 
+### 4.14 The upstream brainstorm hand-off
+
+| ID | Requirement |
+|---|---|
+| **FR-022** | One reference for the hand-off, and the row that reaches it. |
+
+**FR-022.** `skills/gsp-operator/references/upstream-brainstorm.md` is
+added, and `SKILL.md` reaches it from two places and no others: the
+file list at the top of `SKILL.md`, and the one Step 1 row FR-004 names
+— the problem is not yet clear enough to state → the upstream
+brainstorm, then `define`. The reference states procedure and nothing
+more (FR-003): it names EGM's facts, points at EGM's own
+`skills/egm-brainstorm/SKILL.md` for that skill's own rules, and does
+not restate them. Four steps, and no fifth:
+
+1. **Install, once, in Claude Code** —
+   `claude plugin marketplace add google/elephant-goldfish-model`, then
+   `claude plugin install egm@egm`. The operator runs these;
+   `sync-goose-config` does not, and EGM is not an
+   `install-manifest.txt` line (§0.7, hard rule 5).
+2. **Brainstorm in the target repository** — `/egm:egm-brainstorm
+   <idea>`, run there so the challenge has that code in front of it.
+3. **Keep the brief out of every commit.** EGM writes its brief to the
+   working directory (§2), so the reference names a scratch location
+   outside `GSP_MAIN` and outside every worktree a lane reads, states
+   that the brief is written or moved there before step 4, and states
+   that it is never staged. No `.gitignore` entry is added: the file
+   lives outside the repository, which is why §7 item 7 stays true.
+4. **Build the `define` input from the owner's sections only** —
+   `## Overview`, `## Goals vs. Non-Goals`, `## Alternatives Weighed`
+   and `## Key Decisions & Staging for Next Steps`. The brief's
+   `## Analysis` section is reviewer objections, not owner decisions:
+   it is either left out of that input, or carried in it under a
+   heading reading exactly `Reviewer objections (not decisions)`. Then
+   `gsp define @<that file>`.
+
+Step 4 is the whole reason this is a reference file and not a sentence
+reading "brainstorm first". A writer role obeys its recipe: handed the
+brief entire, `spec-write` records every objection under `## Analysis`
+as an accepted owner decision, because its narrative rule says a
+stated preference *is* an answer (`recipes/spec-write.yaml:61-65`, §2).
+The split is performed by the operator, in the file they hand over —
+not by `gsp`, which gains no flag for it (§5), and not by the writer,
+which has no way to tell the two voices apart.
+
+The reference names the brief with a directory prefix or without
+backticks, never as a bare `*.md` name on its own, because FR-019
+check 3 resolves such a name against this repository and would fail the
+gate over a file that is deliberately not here (§2).
+*Acceptance:* `tests/skill` asserts
+`references/upstream-brainstorm.md` exists and that `SKILL.md` names it
+by path, so it is reachable; that the reference contains
+`claude plugin marketplace add google/elephant-goldfish-model`,
+`claude plugin install egm@egm`, `/egm:egm-brainstorm`, `gsp define`,
+each of the four step-4 headings and the exact heading
+`Reviewer objections (not decisions)`; that applying FR-019 check 3's
+own pattern to the reference yields no name absent from this repository
+— the brief in particular is not matched by it; and that the real
+`skills/gsp-operator/` still passes all five FR-019 checks with the new
+file present (§4.11's final case).
+
 ## 5. Non-goals
 
 - Any change to `gsp`'s logic: `bin/gsp`, `libexec/`, `config.yaml`,
@@ -1022,6 +1174,19 @@ the superseded row is left standing rather than quietly corrected.
   skill is authored in the repository and the installed copy is the
   derivative, so the no-flag and `--push` modes stay as they are (§3).
 - An allow-list or suppression mechanism for FR-019 (§4.11).
+- `gsp define --brief <file>` performing §4.14 step 4's split in code.
+  The split is the operator's, in the file they hand over; a flag that
+  parsed another project's headings would make EGM's artifact an input
+  format `gsp` must keep working. A later unit may take it if the owner
+  wants it.
+- Installing, vendoring or version-pinning EGM from this repository. It
+  is a Claude Code plugin the operator installs (§0.7), and no
+  `install-manifest.txt` line names it.
+- Publishing the brief as an RFC. EGM's own publish route is EGM's;
+  here the brief is scratch and the document is what `gsp define`
+  writes (§4.14 step 3).
+- Requiring the brainstorm before any entry point. It is optional and
+  upstream (§0.7), and FR-004's eleven entry points are unchanged.
 - Automating the install after a merge: ENS-GSP-INSTALL-001 §0.4 holds
   that question, and FR-009 rule 5 keeps it the owner's.
 
@@ -1098,5 +1263,9 @@ This specification is satisfied when:
     of that document.
 12. FR-021's note is the only change to the root `README.md`, and both
     README headings FR-003 points at still resolve.
+13. `references/upstream-brainstorm.md` is reachable from `SKILL.md`,
+    `tests/skill` passes with it present including FR-019's five
+    checks, no `concepts_brief.md` is committed, and `.gitignore` is
+    unchanged (§4.14 FR-022).
 
-**History:** see specs/changes/, newest v1.0.4
+**History:** see specs/changes/, newest v1.0.5
