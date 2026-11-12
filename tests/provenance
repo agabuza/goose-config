@@ -507,8 +507,11 @@ GH_SHIM_CALLS="$c/calls" prov "$c" clean --locks --states \
 
 # --- FR-012: ledgers archive rows then go, only when pid is dead ------
 c="$P/c-fr012"; mkdir -p "$c/retro"
+# The row's own date must stay inside GSP_RETRO_LEDGER_DAYS (30) of
+# today, or the archive's rolling prune drops it and the test rots.
+r_iso=$(date -Iseconds -d '-2 days'); r_ep=$(date -d "$r_iso" +%s)
 dead="$c/run-20260101-000000-999999.ledger"
-printf '2026-10-06T03:00:00+02:00\trec\trung\tok\t0\t5\n' > "$dead"
+printf '%s\trec\trung\tok\t0\t5\n' "$r_iso" > "$dead"
 touch -d '-72 hours' "$dead"
 # a dead pid but only 1 hour old: kept (too new)
 printf '2026-10-06T03:00:00+02:00\tnew\trung\tok\t0\t5\n' \
@@ -524,7 +527,7 @@ prov "$c" clean --ledgers >"$c/out" 2>"$c/err" \
 [[ ! -e $dead ]] || fail "FR-012 dead stale ledger kept"; ok
 grep -q 'stale+dead-pid 999999' "$c/err" \
   || fail "FR-012 dead-pid note missing"; ok
-archived="1791248400	clean-sweep	2026-10-06T03:00:00+02:00	rec"
+archived="$r_ep	clean-sweep	$r_iso	rec"
 grep -q "^$archived" "$c/retro/ledger.tsv" \
   || fail "FR-012 ledger not archived: $(cat "$c/retro/ledger.tsv")"; ok
 [[ -e "$c/run-20260101-000000-999998.ledger" ]] \
