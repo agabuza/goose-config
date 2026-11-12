@@ -67,6 +67,8 @@ install -Dm755 skills/gsp-operator/scripts/merge-gate \
   ~/.claude/skills/gsp-operator/scripts/merge-gate
 install -Dm755 skills/gsp-operator/scripts/state-regen \
   ~/.claude/skills/gsp-operator/scripts/state-regen
+install -Dm644 recipes/templates/spec-skeleton.md \
+  ~/.config/goose/recipes/templates/spec-skeleton.md
 ```
 
 The `skills/gsp-operator/*` lines install the Claude Code operator
@@ -78,6 +80,16 @@ other manifest path (FR-018), and `--install` is the only thing that
 writes there. A destination too long for 80 columns is written as a
 shell continuation; the generated block and the manifest still have to
 agree line for line.
+
+The one `recipes/` line installs the house skeleton every drafting
+recipe is handed (ENS-GSP-SPECQ-001 FR-007). It is the fourth and only
+destination family rooted at `~/.config/goose` rather than at
+`~/.local` or `~/.claude`, because `bin/gsp` resolves the skeleton from
+the installed recipe directory `GOOSE_RECIPE_PATH` selects, and the
+installed `gsp` has no repository beside it. `--check` reports a
+missing or hand-edited installed skeleton as a drift row like any other
+manifest path; the export direction still copies `*.yaml` only, so the
+installed copy can never overwrite the authored one.
 
 `gsp-spec-index` is the deterministic spec index (2026-09-23): `gsp index`,
 `gsp spec get`, `gsp decision status` and the resolved `reading` a review round

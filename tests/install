@@ -451,13 +451,17 @@ man, inst = sys.argv[1], sys.argv[2]
 
 
 def dest(rel):
-    # FR-001's two families, unchanged, plus ENS-GSP-SKILL-001 FR-016's.
+    # FR-001's two families, unchanged, plus ENS-GSP-SKILL-001 FR-016's
+    # and ENS-GSP-SPECQ-001 FR-007's - the one family rooted at the
+    # Goose configuration directory rather than at $install_home.
     if rel == "bin/gsp":
         return "~/.local/bin/gsp"
     if rel.startswith("libexec/"):
         return "~/.local/libexec/" + rel[len("libexec/"):]
     if rel.startswith("skills/"):
         return "~/.claude/skills/" + rel[len("skills/"):]
+    if rel.startswith("recipes/"):
+        return "~/.config/goose/recipes/" + rel[len("recipes/"):]
     raise SystemExit("unmapped manifest line: %r" % rel)
 
 

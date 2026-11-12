@@ -2743,6 +2743,27 @@ constitution_text() {
   elif [[ -r $MAIN/specs/README.md ]]; then spec_section "$MAIN/specs/README.md" 3
   else echo "not supplied - read specs/README.md section 3 yourself."; fi
 }
+# ENS-GSP-SPECQ-001 FR-003: the house skeleton a drafting recipe is handed,
+# read from `templates/spec-skeleton.md` inside the recipe directory
+# GOOSE_RECIPE_PATH selects - so the one override that selects a recipe
+# directory selects its skeleton too.
+#
+# No fallback and no default, deliberately (ENS-GSP-SPECQ-001 §4): a built-in
+# string here would be the second copy of the skeleton this unit exists to
+# remove, and an empty default would let a lane draft a shapeless document.
+# Callers resolve it ONCE, before the worktree and before any network call,
+# the ordering ENS-GSP-QUOTA-001 FR-010 gives the quota gate and for the same
+# reason - a lane that cannot hand the drafter a shape must not pay for setup
+# it cannot use.
+skeleton_text() {
+  local f=$RECIPES/templates/spec-skeleton.md
+  local p=${GOOSE_RECIPE_PATH:-}
+  [[ -n $p ]] || p="(unset - defaulting to \$HOME/.config/goose/recipes)"
+  [[ -r $f ]] || die "no house skeleton at $f
+     GOOSE_RECIPE_PATH=$p
+     Install it with:  sync-goose-config --install"
+  cat "$f"
+}
 # reading_for_body <body-file> -> the clauses the PR body names, resolved from
 # the index and capped (GSP_READING_BUDGET bytes). Nothing when GSP_READING=recipe
 # (the recipe's own default list applies) or when the body names nothing.
@@ -5700,6 +5721,10 @@ define)
   Then STOPS for you to merge by hand."
   problem=$(read_arg "$1"); max=${2:-3}
   [[ -n ${problem//[[:space:]]/} ]] || die "the problem statement is empty"
+  # ENS-GSP-SPECQ-001 FR-003/FR-004: resolve the house skeleton once, here -
+  # before the quota gate, the clone and the worktree. A lane that cannot
+  # hand the writer a shape halts naming the path and how to install it.
+  skel=$(skeleton_text)
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
   quota_lane_gate spec-write "${SPEC_WRITE_OVERRIDE[@]}"
@@ -5728,6 +5753,7 @@ define)
   ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
       goose_run spec-write "${SPEC_WRITE_OVERRIDE[@]}" \
       --params problem="$problem" --params branch="$br" \
+      --params skeleton="$skel" \
       --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) 2>&1 | tee -a "$LOG"
   pr=$(gh pr list --repo "$REPO" --head "$br" --state open --json number -q '.[0].number' 2>/dev/null) || true
   [[ -n ${pr:-} ]] || halt "$(no_open_pr "$br" "writer" "$wt")"
@@ -6186,6 +6212,11 @@ specnew)
     die "$path already exists on origin/${GSP_SPEC_BASE:-dev}.
      Amending an existing document is 'gsp specpr', not 'gsp specnew'."
   fi
+  # ENS-GSP-SPECQ-001 FR-003/FR-004: the house skeleton, resolved once and
+  # here - before the log, the intake call, the research call and the
+  # worktree. No fallback: a drafter handed no shape is the failure this
+  # unit exists to remove, so the lane halts instead of drafting.
+  skel=$(skeleton_text)
   slug=$(printf '%s' "$id" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-*//;s/-*$//')
   br="spec/$slug"
   LOG="$CACHE/specnew-$slug.log"; : > "$LOG"
@@ -6253,6 +6284,7 @@ specnew)
   ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
       goose_run spec-draft "${SPEC_DRAFT_OVERRIDE[@]}" \
       --params title="$title" --params id="$id" --params path="$path" \
+      --params skeleton="$skel" \
       --params brief="$(cat "$brief")" --params narrative="$intent" --params branch="$br" \
       --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) 2>&1 | tee -a "$LOG"
   [[ -s "$wt/$path" ]] || halt "the drafter wrote no document at $path"

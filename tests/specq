@@ -1,0 +1,788 @@
+# ENS-GSP-SPECQ-001: one case per FR row, sourced by tests/run.
+#
+# Sourced BETWEEN tests/install and tests/skill. FR-008 extends the same
+# INSTALL.md checker tests/install defines and tests/skill unsets, so
+# this suite has to run while install_md_check() still exists. Ahead of
+# the corpus cases for the reason every suite above it is: tests/run
+# stops at its first failure, and the one skeleton, the two new sections
+# and the necessity check must not sit behind an unrelated red case.
+#
+# Every case is local and offline (FR-015): a throw-away $GSP_CACHE, a
+# fixture bare `origin` and its clone, `gh`/`goose`/`rtk` shims on a
+# PATH set per invocation, and $HOME, $GOOSE_CONFIG_DIR and
+# $GSP_INSTALL_HOME all pointed into $tmp. No network, no model call, no
+# read or write of the real ~/.local, ~/.config/goose or ~/.claude. The
+# real tree is only ever read; every injected fault runs on a copy.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run, and
+# install_md_check() from tests/install.
+
+Q="$tmp/specq"; mkdir -p "$Q/bin"
+QSK="$repo/recipes/templates/spec-skeleton.md"
+
+# ---------------------------------------------------------------------
+# FR-015's six rows, as one script driven over a repository ROOT: the
+# real tree (which must pass) and throw-away copies carrying exactly one
+# injected fault each (which must each fail). The base-commit values the
+# rows compare against are LITERAL tables here - a version floor per
+# recipe (FR-006) and a sha256 per block FR-014 freezes - so an edit
+# that moves one reds this suite instead of redefining the baseline.
+# ---------------------------------------------------------------------
+cat > "$Q/check.py" <<'EOPY'
+import hashlib
+import os
+import re
+import sys
+
+import yaml
+
+# ENS-GSP-SPECQ-001's base commit, 8383dd3 (FR-006 acceptance).
+BASE_VERSION = {
+    "spec-draft.yaml": "1.0.1",
+    "spec-write.yaml": "1.0.2",
+    "spec-research.yaml": "1.0.1",
+    "spec-review.yaml": "2.4.0",
+}
+# sha256 of each region of recipes/spec-review.yaml this unit must not
+# move, at that same base commit (FR-011, FR-014).
+FROZEN = {
+    "response":
+        "24671f063d99aea020cbc484bb7238b4336079362775d553082d3131624429ad",
+    "checks-a-e":
+        "5ee6c8dd483e8fdf1d49da84ea0f79bf37f36fb3d1297bece6a191737c162c16",
+    "length-budget":
+        "37bf3c02541ac5963813b9b0fe5078f27ee47c4ea34f1269086dfb555dde016f",
+    "bundling":
+        "3efe8843aa947f4a5744d651f10bba0a924494c362bbfe265f685a14a3da3b48",
+    "round-budget":
+        "846e89108a8ad134d2e5c99d38602b68e16f306d0f9527b24db02649967bd23b",
+}
+SKEL_REL = "recipes/templates/spec-skeleton.md"
+
+root = sys.argv[1]
+bad = []
+
+
+def add(row, msg):
+    bad.append("row %d: %s" % (row, msg))
+
+
+def read(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def ver(text):
+    return tuple(int(p) for p in re.findall(r"\d+", text))
+
+
+def top_block(text, key):
+    """The whole `<key>:` top-level block, its own first line included."""
+    out = []
+    inb = False
+    for line in text.splitlines(keepends=True):
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*:", line):
+            inb = line.startswith(key + ":")
+            if inb:
+                out.append(line)
+                continue
+            if out:
+                break
+        if inb:
+            out.append(line)
+    return "".join(out)
+
+
+def sha(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+rec = os.path.join(root, "recipes")
+skel = os.path.join(root, SKEL_REL)
+man = os.path.join(root, "install-manifest.txt")
+
+# --- row 1: the skeleton exists, is a manifest line, and every
+# `recipes/` manifest line names a file that exists.
+if not os.path.isfile(skel):
+    add(1, "no skeleton at %s" % SKEL_REL)
+rels = []
+if os.path.isfile(man):
+    for raw in read(man).splitlines():
+        line = raw.strip()
+        if line and not line.startswith("#"):
+            rels.append(line)
+if SKEL_REL not in rels:
+    add(1, "%s is not a line of install-manifest.txt" % SKEL_REL)
+for rel in rels:
+    if rel.startswith("recipes/") \
+       and not os.path.isfile(os.path.join(root, rel)):
+        add(1, "manifest line names a missing file: %r" % rel)
+
+# --- row 5 first, because rows 2-4 read what it parses.
+docs = {}
+for name in sorted(BASE_VERSION):
+    path = os.path.join(rec, name)
+    try:
+        docs[name] = yaml.safe_load(read(path))
+    except Exception as exc:                       # noqa: BLE001
+        add(5, "%s does not parse as YAML: %s" % (name, exc))
+        continue
+    got = str(docs[name].get("version", ""))
+    if not got or ver(got) <= ver(BASE_VERSION[name]):
+        add(5, "%s did not bump version: %r (base %s)"
+               % (name, got, BASE_VERSION[name]))
+
+# --- row 2: both drafting recipes declare `skeleton` required,
+# interpolate it in `prompt:` and nowhere else, and embed no skeleton.
+for name in ("spec-draft.yaml", "spec-write.yaml"):
+    doc = docs.get(name)
+    if doc is None:
+        continue
+    params = {p.get("key"): p for p in (doc.get("parameters") or [])}
+    par = params.get("skeleton")
+    if par is None or par.get("requirement") != "required":
+        add(2, "%s: no `skeleton` parameter declared required" % name)
+    if "## 0. Document control" in read(os.path.join(rec, name)):
+        add(2, "%s still embeds a skeleton" % name)
+    if "THE HOUSE SKELETON" in (doc.get("instructions") or "") \
+       and "## 1. Executive decision" in (doc.get("instructions") or ""):
+        add(2, "%s still embeds a document outline" % name)
+    if "{{ skeleton }}" not in (doc.get("prompt") or ""):
+        add(2, "%s: `prompt:` does not interpolate the skeleton" % name)
+    if "{{ skeleton }}" in (doc.get("instructions") or ""):
+        add(2, "%s: `instructions:` interpolates the skeleton" % name)
+
+# --- row 3: the research brief's new heading, in `prompt:`.
+doc = docs.get("spec-research.yaml")
+if doc is not None:
+    head = "## Simpler alternatives and reuse"
+    if head not in (doc.get("prompt") or ""):
+        add(3, "spec-research.yaml: `prompt:` lacks %r" % head)
+    if head in (doc.get("instructions") or ""):
+        add(3, "spec-research.yaml: the heading is in `instructions:`")
+    instr = doc.get("instructions") or ""
+    if "do-nothing" not in instr:
+        add(3, "spec-research.yaml: `instructions:` omits do-nothing")
+    if "consumer" not in instr and "observer" not in instr:
+        add(3, "spec-research.yaml: no consumer/observer paragraph")
+    if "lists; it does not decide" not in instr:
+        add(3, "spec-research.yaml: `lists; it does not decide` absent")
+
+# --- row 4: check f, and the frozen regions of spec-review.yaml.
+doc = docs.get("spec-review.yaml")
+if doc is not None:
+    instr = doc.get("instructions") or ""
+    if not any(ln.startswith("f. NECESSITY AND REUSE")
+               for ln in instr.splitlines()):
+        add(4, "spec-review.yaml: no `f. NECESSITY AND REUSE` line")
+    raw = read(os.path.join(rec, "spec-review.yaml"))
+    if sha(top_block(raw, "response")) != FROZEN["response"]:
+        add(4, "spec-review.yaml: the `response:` block moved")
+    body = top_block(raw, "instructions")
+    regions = {
+        "checks-a-e": r"^  a\. SATISFIABILITY.*?(?=^(?:  f\. |\n))",
+        "length-budget": r"^  LENGTH BUDGET:.*?(?=^\n)",
+        "bundling": r"^  BUNDLING \(FR-004b\):.*?(?=^\n)",
+        "round-budget": r"^  ROUND BUDGET:.*?(?=^\n)",
+    }
+    for key, pat in regions.items():
+        found = re.search(pat, body, re.S | re.M)
+        if found is None or sha(found.group(0)) != FROZEN[key]:
+            add(4, "spec-review.yaml: the %s region moved" % key)
+
+# --- row 6: H-01 over the skeleton.
+if os.path.isfile(skel):
+    for num, line in enumerate(read(skel).splitlines(), 1):
+        if len(line) > 80:
+            add(6, "%s:%d is %d columns" % (SKEL_REL, num, len(line)))
+
+if bad:
+    for msg in bad:
+        sys.stderr.write(msg + "\n")
+    raise SystemExit(1)
+EOPY
+
+# specq_check <root> : non-zero, with the tripped rows on stderr, when
+# any FR-015 row holds for <root>.
+specq_check() { python3 "$Q/check.py" "$1"; }
+
+# qroot <name> : a throw-away repository root - recipes/, the manifest
+# and INSTALL.md - for exactly one injected fault. The real tree is
+# never written to.
+qroot() {
+  local d="$Q/$1"
+  rm -rf "$d"; mkdir -p "$d"
+  cp -r "$repo/recipes" "$d/recipes"
+  cp "$repo/install-manifest.txt" "$d/install-manifest.txt"
+  cp "$repo/INSTALL.md" "$d/INSTALL.md"
+  printf '%s\n' "$d"
+}
+
+# --- FR-001: one skeleton file, and what it has to say ----------------
+[[ -f $QSK ]] || fail "FR-001 no recipes/templates/spec-skeleton.md"; ok
+[[ $(find "$repo/recipes/templates" -type f | wc -l) == 1 ]] \
+  || fail "FR-001 recipes/templates/ holds more than the skeleton"; ok
+[[ $(stat -c '%a' "$QSK") == 644 ]] \
+  || fail "FR-001/H-01 the skeleton is not mode 644"; ok
+python3 - "$QSK" <<'PY' || fail "FR-001 the skeleton's content"
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+assert "## 3. Current implementation assessment" in text, "no §3 heading"
+assert "## 3. Research basis" not in text, "the drafter's §3 survived"
+assert "Research basis" not in text, "`Research basis` survived"
+assert "Alternatives considered" in text, "no Alternatives section"
+assert "Risks and failure modes" in text, "no Risks section"
+# FR-002.3: Alternatives after the architecture row, Risks before the
+# requirements row.
+arch = text.index("## 5. <architecture")
+alt = text.index("## N. Alternatives considered")
+risk = text.index("## N. Risks and failure modes")
+reqs = text.index("## N. Functional requirements")
+assert arch < alt < risk < reqs, (arch, alt, risk, reqs)
+# FR-002: who rejected it, and the one-line escape.
+assert "Rejected by owner" in text, "no owner attribution"
+assert "Rejected by drafter (proposed)" in text, "no delegated form"
+assert "none credible" in text, "no `none credible` escape"
+# OD-GSP-SPECQ-001-003: the stale row is carried through, not corrected.
+assert "### 0.5 Version history" in text, "the -003 row was rewritten"
+PY
+ok
+long=$(awk 'length > 80 { print FILENAME ":" FNR " is " length " columns" }' \
+         "$QSK")
+[[ -z $long ]] || fail "FR-001/H-01 over 80 columns: $long"; ok
+
+# --- FR-005/FR-006: both recipes declare it and carry no copy ---------
+python3 - "$repo/recipes" <<'PY' || fail "FR-005/FR-006 the two recipes"
+import os, sys, yaml
+rec = sys.argv[1]
+for name, want in (("spec-draft.yaml", "1.0.2"), ("spec-write.yaml", "1.0.3")):
+    path = os.path.join(rec, name)
+    raw = open(path, encoding="utf-8").read()
+    doc = yaml.safe_load(raw)
+    assert str(doc["version"]) == want, (name, doc["version"], want)
+    par = {p["key"]: p for p in doc["parameters"]}["skeleton"]
+    assert par["input_type"] == "string", (name, par)
+    assert par["requirement"] == "required", (name, par)
+    assert "spec-skeleton.md" in par["description"], (name, par)
+    assert "{{ skeleton }}" in doc["prompt"], name
+    assert "{{ skeleton }}" not in doc["instructions"], name
+    assert "## 0. Document control" not in raw, name
+PY
+ok
+for r in spec-research.yaml spec-review.yaml; do
+  python3 -c 'import yaml,sys; yaml.safe_load(open(sys.argv[1]))' \
+    "$repo/recipes/$r" || fail "FR-010/FR-011 $r does not parse"
+done; ok
+python3 libexec/gsp-recipe-lint --recipes "$repo/recipes" \
+  --registry "$repo/libexec/models.json" > "$Q/lint.out" 2>&1 \
+  || fail "FR-005 gsp-recipe-lint failed: $(cat "$Q/lint.out")"; ok
+grep -qE 'spec-(draft|write)\.yaml' "$Q/lint.out" \
+  && fail "FR-005 the lint named a drafting recipe: $(cat "$Q/lint.out")"; ok
+
+# --- FR-010: the brief lists the simpler alternatives and the reuse ---
+python3 - "$repo/recipes/spec-research.yaml" <<'PY' || fail "FR-010"
+import sys, yaml
+doc = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+assert str(doc["version"]) == "1.0.2", doc["version"]
+head = "## Simpler alternatives and reuse"
+assert head in doc["prompt"], "the heading is not in prompt:"
+assert head not in doc["instructions"], "the heading is in instructions:"
+instr = doc["instructions"]
+assert "do-nothing" in instr, "no do-nothing option"
+assert "consumer" in instr or "observer" in instr, "no consumer/observer"
+assert "lists; it does not decide" in instr, "no lists-not-decides rule"
+# FR-010: it is the only source the Alternatives section draws on.
+assert "only source" in instr, "the brief is not named as the only source"
+PY
+ok
+
+# --- FR-011/FR-012/FR-013/FR-014: check f ------------------------------
+python3 - "$repo/recipes/spec-review.yaml" <<'PY' || fail "FR-011..FR-014"
+import re, sys, yaml
+raw = open(sys.argv[1], encoding="utf-8").read()
+doc = yaml.safe_load(raw)
+assert str(doc["version"]) == "2.5.0", doc["version"]
+instr = doc["instructions"]
+lines = instr.splitlines()
+MARK = "f. NECESSITY AND REUSE"
+first = [i for i, l in enumerate(lines) if l.startswith(MARK)]
+assert first, "no `%s` line" % MARK
+# f. sits after e. (FR-011)
+e_at = [i for i, l in enumerate(lines) if l.startswith("e. RECORD")]
+assert e_at and e_at[0] < first[0], (e_at, first)
+# the block runs to the first blank line after it
+end = first[0] + 1
+while end < len(lines) and lines[end].strip():
+    end += 1
+bl = lines[first[0]:end]
+
+
+def flat(seq):
+    """Whitespace-normalised prose: FR-012 asserts per ROW, never per
+    line - where a row's prose wraps is the implementer's."""
+    return re.sub(r"\s+", " ", " ".join(seq)).strip()
+
+
+block = flat(bl)
+for want in ("MINOR", "remove", "check b", "OWNER", "decisions[]",
+             "at most one", "research brief", "never graded",
+             "OD-GSP-SPECQ-001-001"):
+    assert want in block, "check f does not name %r" % want
+# FR-013: the distinction is stated.
+assert "CREATES" in block or "PR creates" in block, block
+assert "already existed" in block, block
+# FR-012: split at the three row markers, and at the trailing OWNER
+# paragraph. Rows 1 and 3 and the OWNER sentences name neither BLOCKER
+# nor MAJOR; row 2 - the one blocking route - names check b.
+marks = [i for i, l in enumerate(bl) if re.match(r"^   [123]\. ", l)]
+assert len(marks) == 3, marks
+tail = [i for i, l in enumerate(bl)
+        if i > marks[2] and re.match(r"^   [A-Z]", l)]
+assert tail, bl[marks[2]:]
+rows = [flat(bl[marks[0]:marks[1]]), flat(bl[marks[1]:marks[2]]),
+        flat(bl[marks[2]:tail[0]])]
+owner = flat(bl[tail[0]:])
+for name, text in (("row 1", rows[0]), ("row 3", rows[2]),
+                   ("the OWNER sentences", owner)):
+    for forbidden in ("BLOCKER", "MAJOR"):
+        assert forbidden not in text, "%s grades %s: %s" % (
+            name, forbidden, text)
+assert "check b" in rows[1], rows[1]
+assert "MINOR" in rows[0] and "remove" in rows[0], rows[0]
+assert "OD-GSP-SPECQ-001-001" in rows[2], rows[2]
+assert "OWNER" in owner and "decisions[]" in owner, owner
+assert "at most one" in owner and "research brief" in owner, owner
+# every sentence naming OWNER also says it is never graded (FR-012)
+for sent in re.split(r"(?<=\.)\s", owner):
+    if "OWNER" in sent:
+        assert "never graded" in sent, sent
+# FR-014: no severity class added - the schema's enum is untouched, and
+# check f never reached the response block.
+resp = raw.split("\nparameters:")[0].split("\nresponse:")[1]
+assert "- BLOCKER" in resp, "the severity enum vanished"
+assert "NECESSITY" not in resp, "check f leaked into the response block"
+PY
+ok
+# FR-014: the response: block still matches the schema tests/verdicts
+# checks structurally, and the four frozen regions have not moved. Both
+# are rows of the FR-015 checker, driven over the real tree below.
+[[ -r $repo/recipes/schemas/review-response.schema.json ]] \
+  || fail "FR-014 the review response schema is missing"; ok
+
+# --- FR-007/FR-008: the manifest, the install and the drift row -------
+grep -qx 'recipes/templates/spec-skeleton.md' "$repo/install-manifest.txt" \
+  || fail "FR-007 the skeleton is not a manifest line"; ok
+# the four families' destinations and modes, as literals. Only the
+# `recipes/` row is new; the other three must read exactly as they do
+# today, which is what "no other installed file moved" means (FR-007).
+while IFS='|' read -r rel wdest wmode; do
+  [[ -n $rel ]] || continue
+  got=$(install_home="$Q/home" source_dir="$Q/cfg" bash -c '
+      eval "$(sed -n "/^manifest_dest() {/,/^}/p" "$1")"
+      eval "$(sed -n "/^manifest_mode() {/,/^}/p" "$1")"
+      printf "%s|%s\n" "$(manifest_dest "$2")" "$(manifest_mode "$2")"' \
+      _ "$repo/sync-goose-config" "$rel")
+  [[ $got == "$wdest|$wmode" ]] \
+    || fail "FR-007 $rel mapped to $got, want $wdest|$wmode"
+done <<MAP
+bin/gsp|$Q/home/.local/bin/gsp|755
+libexec/gsp-drift|$Q/home/.local/libexec/gsp-drift|755
+libexec/models.json|$Q/home/.local/libexec/models.json|644
+skills/x/SKILL.md|$Q/home/.claude/skills/x/SKILL.md|644
+skills/x/scripts/y|$Q/home/.claude/skills/x/scripts/y|755
+recipes/templates/x.md|$Q/cfg/recipes/templates/x.md|644
+MAP
+ok
+# an unmapped line still returns non-zero, so nothing new is silently
+# installed to a destination this mapping does not name.
+install_home="$Q/home" source_dir="$Q/cfg" bash -c '
+    eval "$(sed -n "/^manifest_dest() {/,/^}/p" "$1")"
+    manifest_dest "$2"' _ "$repo/sync-goose-config" doc/thing.md \
+  >/dev/null 2>&1 \
+  && fail "FR-007 an unmapped manifest family was accepted"; ok
+
+# the behaviour, end to end, on a fixture repository
+QI="$Q/inst"
+mkdir -p "$QI/repo/bin" "$QI/repo/libexec" "$QI/repo/recipes/templates" \
+         "$QI/config/recipes/templates" "$QI/config/custom_providers" \
+         "$QI/bin"
+git init -q -b main "$QI/repo"
+git -C "$QI/repo" config user.email t@example.invalid
+git -C "$QI/repo" config user.name tester
+cp "$repo/sync-goose-config" "$QI/repo/sync-goose-config"
+cp "$repo/libexec/gsp-drift" "$QI/repo/libexec/gsp-drift"
+printf '#!/bin/sh\necho fixture gsp\n' > "$QI/repo/bin/gsp"
+printf 'version: 1.0.0\ntitle: r\n' > "$QI/repo/recipes/r.yaml"
+printf 'version: 1.0.0\ntitle: r\n' > "$QI/config/recipes/r.yaml"
+printf '# fixture skeleton\n' > "$QI/repo/recipes/templates/x.md"
+printf 'bin/gsp\nrecipes/templates/x.md\n' > "$QI/repo/install-manifest.txt"
+git -C "$QI/repo" add -A; git -C "$QI/repo" commit -qm fixture
+# the top-level Goose configuration the export direction requires
+printf '# r\n' > "$QI/config/README.md"
+printf 'a: 1\n' > "$QI/config/config.yaml"
+printf 'b: 2\n' > "$QI/config/permission.yaml"
+printf '{}\n' > "$QI/config/custom_providers/dashscope.json"
+# `rtk` is the token-filtering proxy the export direction calls; this
+# stands in for it so the case never depends on a host having it.
+printf '#!/usr/bin/env bash\nexec "$@"\n' > "$QI/bin/rtk"
+chmod +x "$QI/bin/rtk"
+qsync() {   # qsync <flag...> : the fixture sync, fully sandboxed
+  env PATH="$QI/bin:$PATH" HOME="$QI/home" \
+      GOOSE_CONFIG_DIR="$QI/config" GSP_INSTALL_HOME="$QI/home" \
+      GSP_RECIPE_SYNC="$repo/libexec/gsp-recipe-sync" \
+      bash "$QI/repo/sync-goose-config" "$@"
+}
+qsync --install > "$QI/install.out" 2>&1 \
+  || fail "FR-007 --install failed: $(cat "$QI/install.out")"; ok
+QX="$QI/config/recipes/templates/x.md"
+[[ -f $QX ]] || fail "FR-007 the recipes/ line was not installed to \
+\$GOOSE_CONFIG_DIR"; ok
+[[ $(stat -c '%a' "$QX") == 644 ]] \
+  || fail "FR-007 installed mode $(stat -c '%a' "$QX"), want 644"; ok
+cmp -s "$QI/repo/recipes/templates/x.md" "$QX" \
+  || fail "FR-007 the installed copy differs from the repository's"; ok
+# no other family moved: bin/gsp is still 755 under ~/.local
+[[ $(stat -c '%a' "$QI/home/.local/bin/gsp") == 755 ]] \
+  || fail "FR-007 bin/gsp's installed mode moved"; ok
+# the provenance stamp records the skeleton like any other path (FR-007)
+python3 - "$QI/home/.local/libexec/gsp-installed.json" <<'PY' \
+  || fail "FR-007 the stamp omits the recipes/ path"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+assert "recipes/templates/x.md" in s["files"], s["files"]
+PY
+ok
+# a hand-edited installed copy is a drift row, and --check is non-zero
+printf '# hand-edited\n' >> "$QX"
+rc=0; out=$(qsync --check 2>/dev/null) || rc=$?
+(( rc != 0 )) || fail "FR-007 an edited skeleton left --check at 0"; ok
+grep -qxF $'recipes/templates/x.md\tcontent-differs' <<<"$out" \
+  || fail "FR-007 no drift row for the installed skeleton: $out"; ok
+rm -f "$QX"
+rc=0; out=$(qsync --check 2>/dev/null) || rc=$?
+(( rc != 0 )) || fail "FR-007 a missing skeleton left --check at 0"; ok
+grep -qxF $'recipes/templates/x.md\tmissing' <<<"$out" \
+  || fail "FR-007 no missing row for the installed skeleton: $out"; ok
+# and a plain export sync stages nothing for that path (FR-009 there)
+qsync --install >/dev/null 2>&1 || fail "FR-007 re-install failed"; ok
+qsync > "$QI/export.out" 2>&1 \
+  || fail "FR-007 export sync failed: $(cat "$QI/export.out")"; ok
+git -C "$QI/repo" diff --cached --name-only > "$QI/staged"
+grep -q 'recipes/templates/' "$QI/staged" \
+  && fail "FR-007 the export staged a templates/ path: $(cat "$QI/staged")"
+ok
+
+# FR-008: the generated INSTALL.md block and the manifest agree, and the
+# checker still rejects a `recipes/` line whose destination is wrong.
+install_md_check "$repo/install-manifest.txt" "$repo/INSTALL.md" \
+  || fail "FR-008 INSTALL.md does not match the manifest"; ok
+QM="$Q/fr008"; mkdir -p "$QM"
+printf 'recipes/templates/x.md\n' > "$QM/manifest.txt"
+cat > "$QM/good.md" <<'EOM'
+```bash
+install -Dm644 recipes/templates/x.md \
+  ~/.config/goose/recipes/templates/x.md
+```
+EOM
+install_md_check "$QM/manifest.txt" "$QM/good.md" \
+  || fail "FR-008 a correct recipes/ fixture block was rejected"; ok
+cat > "$QM/bad.md" <<'EOM'
+```bash
+install -Dm644 recipes/templates/x.md \
+  ~/.local/recipes/templates/x.md
+```
+EOM
+install_md_check "$QM/manifest.txt" "$QM/bad.md" 2>/dev/null \
+  && fail "FR-008 a recipes/ line with the wrong destination passed"; ok
+cat > "$QM/mode.md" <<'EOM'
+```bash
+install -Dm755 recipes/templates/x.md \
+  ~/.config/goose/recipes/templates/x.md
+```
+EOM
+install_md_check "$QM/manifest.txt" "$QM/mode.md" 2>/dev/null \
+  && fail "FR-008 a recipes/ line with the wrong mode passed"; ok
+
+# --- FR-003/FR-004: the lanes resolve it, or halt --------------------
+# A `goose` that records its whole argv as one JSON line - `--params`
+# and `key=value` arrive as two words and a value carries newlines, so
+# a line-oriented log could not be read back. It also writes the
+# research brief its own `outfile=` names, which is what carries
+# `gsp specnew` as far as the drafter's invocation offline.
+cat > "$Q/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == run && $2 == --help ]]; then
+  printf -- '--output-format <FORMAT>\n'; exit 0
+fi
+if [[ -n ${GOOSE_ARGV:-} ]]; then
+  python3 -c 'import json,sys;print(json.dumps(sys.argv[1:]))' "$@" \
+    >> "$GOOSE_ARGV"
+fi
+if [[ ${GOOSE_SHIM_FAIL:-0} == 1 ]]; then
+  echo "fixture goose: refused" >&2; exit 1
+fi
+out=""
+for a in "$@"; do case $a in outfile=*) out=${a#outfile=} ;; esac; done
+[[ -n $out ]] && printf '## Current state\nfixture brief.\n' > "$out"
+echo "goose is ready"
+printf '## Asks\n- A1 the ask\n'
+exit 0
+EOF
+# `gh` fails at everything: FR-003's halt must be reached without it,
+# and FR-004's assertion is about the argv, not about a PR.
+printf '#!/usr/bin/env bash\necho "fixture gh: offline" >&2\nexit 1\n' \
+  > "$Q/bin/gh"
+chmod +x "$Q/bin/goose" "$Q/bin/gh"
+
+QF="$Q/fx"; mkdir -p "$QF"
+git init -q --bare "$QF/origin"
+git init -q -b dev "$QF/seed"
+git -C "$QF/seed" config user.email t@example.invalid
+git -C "$QF/seed" config user.name tester
+mkdir -p "$QF/seed/specs"
+printf '# Fixture\n\n## 3. House rules\n\n- one rule.\n' \
+  > "$QF/seed/specs/README.md"
+git -C "$QF/seed" add -A
+git -C "$QF/seed" commit -qm base
+git -C "$QF/seed" remote add origin "$QF/origin"
+git -C "$QF/seed" push -q origin dev
+git -C "$QF/origin" symbolic-ref HEAD refs/heads/dev
+git clone -q -b dev "$QF/origin" "$QF/main"
+git -C "$QF/main" config user.email t@example.invalid
+git -C "$QF/main" config user.name tester
+
+# a GOOSE_RECIPE_PATH that holds every recipe but no templates/
+QNO="$Q/recipes-noskel"
+rm -rf "$QNO"; cp -r "$repo/recipes" "$QNO"; rm -rf "$QNO/templates"
+
+# qgsp <cache> <recipe-path> <args...> : gsp in the fixture, offline.
+qgsp() {
+  local cache=$1 rpath=$2; shift 2
+  mkdir -p "$cache"
+  env PATH="$Q/bin:$PATH" HOME="$Q/home" \
+      GSP_CACHE="$cache" GSP_MAIN="$QF/main" GSP_WORKTREES="$cache/wt" \
+      GSP_REPO=fixture/repo GSP_SPEC_BASE=dev GSP_QUOTA=off \
+      GSP_NO_DRIFT_CHECK=1 GSP_NO_FALLBACK=1 GSP_TRANSPARENT=1 \
+      GSP_NO_POST=1 GOOSE_RECIPE_PATH="$rpath" \
+      GOOSE_ARGV="$cache/goose.argv" \
+      bash "$repo/bin/gsp" "$@"
+}
+QPATH='specs/features/zz-specq-fixture/ZZ_SPECIFICATION.md'
+
+# FR-003: with templates/ absent, both lanes halt non-zero, naming the
+# resolved path, GOOSE_RECIPE_PATH and how to install it - and neither
+# has created a worktree.
+rc=0
+qgsp "$Q/c-define-halt" "$QNO" define "a fixture problem statement" \
+  > "$Q/define-halt.out" 2> "$Q/define-halt.err" || rc=$?
+(( rc != 0 )) || fail "FR-003 gsp define drafted without a skeleton"; ok
+grep -qF "$QNO/templates/spec-skeleton.md" "$Q/define-halt.err" \
+  || fail "FR-003 define did not print the resolved path:
+$(cat "$Q/define-halt.err")"; ok
+grep -qF "GOOSE_RECIPE_PATH=$QNO" "$Q/define-halt.err" \
+  || fail "FR-003 define did not print GOOSE_RECIPE_PATH"; ok
+grep -qF 'sync-goose-config --install' "$Q/define-halt.err" \
+  || fail "FR-003 define did not say how to install it"; ok
+[[ ! -d $Q/c-define-halt/wt ]] \
+  || fail "FR-003 define created a worktree before halting"; ok
+[[ ! -f $Q/c-define-halt/goose.argv ]] \
+  || fail "FR-003 define called goose before halting"; ok
+rc=0
+qgsp "$Q/c-specnew-halt" "$QNO" specnew ENS-ZZSPECQ-001 "$QPATH" \
+  "a fixture subject" > "$Q/specnew-halt.out" 2> "$Q/specnew-halt.err" \
+  || rc=$?
+(( rc != 0 )) || fail "FR-003 gsp specnew drafted without a skeleton"; ok
+grep -qF "$QNO/templates/spec-skeleton.md" "$Q/specnew-halt.err" \
+  || fail "FR-003 specnew did not print the resolved path:
+$(cat "$Q/specnew-halt.err")"; ok
+grep -qF 'sync-goose-config --install' "$Q/specnew-halt.err" \
+  || fail "FR-003 specnew did not say how to install it"; ok
+[[ ! -d $Q/c-specnew-halt/wt ]] \
+  || fail "FR-003 specnew created a worktree before halting"; ok
+[[ ! -f $Q/c-specnew-halt/goose.argv ]] \
+  || fail "FR-003 specnew called goose before halting"; ok
+
+# FR-003/FR-004: with the file present neither lane halts at that gate,
+# and each invokes its recipe with a `skeleton` parameter carrying the
+# merged §3 heading. Both lanes still halt later - on the shimmed `gh`
+# and the absent document - which is not this gate.
+rc=0
+qgsp "$Q/c-define-ok" "$repo/recipes" define "a fixture problem statement" \
+  > "$Q/define-ok.out" 2> "$Q/define-ok.err" || rc=$?
+grep -qF 'no house skeleton' "$Q/define-ok.err" \
+  && fail "FR-003 define halted at the skeleton gate with the file present"
+ok
+rc=0
+qgsp "$Q/c-specnew-ok" "$repo/recipes" specnew ENS-ZZSPECQ-001 "$QPATH" \
+  "a fixture subject" > "$Q/specnew-ok.out" 2> "$Q/specnew-ok.err" || rc=$?
+grep -qF 'no house skeleton' "$Q/specnew-ok.err" \
+  && fail "FR-003 specnew halted at the skeleton gate with the file present"
+ok
+python3 - "$Q/c-define-ok/goose.argv" spec-write <<'PY' \
+  || fail "FR-004 gsp define passed no skeleton to spec-write"
+import json, sys
+want = sys.argv[2] + ".yaml"
+seen = False
+for line in open(sys.argv[1], encoding="utf-8"):
+    argv = json.loads(line)
+    if not any(a.endswith(want) for a in argv):
+        continue
+    for i, a in enumerate(argv):
+        if a == "--params" and i + 1 < len(argv) \
+           and argv[i + 1].startswith("skeleton="):
+            value = argv[i + 1][len("skeleton="):]
+            assert "## 3. Current implementation assessment" in value, value
+            seen = True
+assert seen, "no --params skeleton= on the %s invocation" % sys.argv[2]
+PY
+ok
+python3 - "$Q/c-specnew-ok/goose.argv" spec-draft <<'PY' \
+  || fail "FR-004 gsp specnew passed no skeleton to spec-draft"
+import json, sys
+want = sys.argv[2] + ".yaml"
+seen = False
+for line in open(sys.argv[1], encoding="utf-8"):
+    argv = json.loads(line)
+    if not any(a.endswith(want) for a in argv):
+        continue
+    for i, a in enumerate(argv):
+        if a == "--params" and i + 1 < len(argv) \
+           and argv[i + 1].startswith("skeleton="):
+            value = argv[i + 1][len("skeleton="):]
+            assert "## 3. Current implementation assessment" in value, value
+            seen = True
+assert seen, "no --params skeleton= on the %s invocation" % sys.argv[2]
+PY
+ok
+# FR-004: and no other recipe invocation in either lane carries it.
+python3 - "$Q/c-specnew-ok/goose.argv" <<'PY' \
+  || fail "FR-004 a recipe other than spec-draft was handed the skeleton"
+import json, sys
+for line in open(sys.argv[1], encoding="utf-8"):
+    argv = json.loads(line)
+    has = any(a == "--params" and i + 1 < len(argv)
+              and argv[i + 1].startswith("skeleton=")
+              for i, a in enumerate(argv))
+    if not has:
+        continue
+    assert any(a.endswith("spec-draft.yaml") for a in argv), argv[:4]
+PY
+ok
+# the fixture worktrees are registered in the fixture clone only; prune
+# them so the suites after this one see no stray administrative files.
+git -C "$QF/main" worktree prune 2>/dev/null || true
+
+# --- FR-015: the real tree passes, and one fault at a time fails ------
+specq_check "$repo" 2> "$Q/real.err" \
+  || fail "FR-015 the real tree fails its own checks:
+$(cat "$Q/real.err")"; ok
+# 1. a deleted skeleton
+d=$(qroot f1); rm -f "$d/recipes/templates/spec-skeleton.md"
+specq_check "$d" 2>/dev/null && fail "FR-015 a deleted skeleton passed"; ok
+# 2. the skeleton missing from the manifest
+d=$(qroot f2)
+grep -v '^recipes/templates/spec-skeleton.md$' \
+  "$repo/install-manifest.txt" > "$d/install-manifest.txt"
+specq_check "$d" 2>/dev/null \
+  && fail "FR-015 an unlisted skeleton passed"; ok
+# 3. a manifest line naming a file that does not exist
+d=$(qroot f3)
+printf 'recipes/templates/absent.md\n' >> "$d/install-manifest.txt"
+specq_check "$d" 2>/dev/null \
+  && fail "FR-015 a manifest line naming a missing file passed"; ok
+# 4. a `skeleton` parameter marked optional
+d=$(qroot f4)
+python3 - "$d/recipes/spec-draft.yaml" <<'PY'
+import sys
+p = sys.argv[1]
+t = open(p, encoding="utf-8").read()
+t = t.replace("""  - key: skeleton
+    input_type: string
+    requirement: required
+""", """  - key: skeleton
+    input_type: string
+    requirement: optional
+    default: ""
+""", 1)
+open(p, "w", encoding="utf-8").write(t)
+PY
+specq_check "$d" 2>/dev/null \
+  && fail "FR-015 an optional skeleton parameter passed"; ok
+# 5. a re-embedded skeleton block
+d=$(qroot f5)
+python3 - "$d/recipes/spec-write.yaml" <<'PY'
+import sys
+p = sys.argv[1]
+t = open(p, encoding="utf-8").read()
+t = t.replace("  THE HOUSE SKELETON is carried in the prompt below,",
+              "  THE HOUSE SKELETON:\n\n"
+              "      ## 0. Document control and precedence\n"
+              "      ## 1. Executive decision\n\n"
+              "  It is also carried in the prompt below,", 1)
+open(p, "w", encoding="utf-8").write(t)
+PY
+specq_check "$d" 2>/dev/null \
+  && fail "FR-015 a re-embedded skeleton passed"; ok
+# 6. the research heading removed from prompt:
+d=$(qroot f6)
+sed -i 's|^  ## Simpler alternatives and reuse$|  ## Reuse|' \
+  "$d/recipes/spec-research.yaml"
+specq_check "$d" 2>/dev/null \
+  && fail "FR-015 a missing research heading passed"; ok
+# 7. check f removed from instructions:
+d=$(qroot f7)
+python3 - "$d/recipes/spec-review.yaml" <<'PY'
+import re, sys
+p = sys.argv[1]
+t = open(p, encoding="utf-8").read()
+t = re.sub(r"\n  f\. NECESSITY AND REUSE.*?(?=\n\n  SEVERITY)", "", t,
+           flags=re.S)
+open(p, "w", encoding="utf-8").write(t)
+PY
+specq_check "$d" 2>/dev/null && fail "FR-015 a missing check f passed"; ok
+# 8. the response: block moved
+d=$(qroot f8)
+python3 - "$d/recipes/spec-review.yaml" <<'PY'
+import sys
+p = sys.argv[1]
+t = open(p, encoding="utf-8").read()
+t = t.replace("            - BLOCKER\n",
+              "            - BLOCKER\n            - UNNECESSARY\n", 1)
+open(p, "w", encoding="utf-8").write(t)
+PY
+specq_check "$d" 2>/dev/null \
+  && fail "FR-015 an edited response: block passed"; ok
+# 9. an unbumped version:
+d=$(qroot f9)
+sed -i '1s/.*/version: 1.0.1/' "$d/recipes/spec-draft.yaml"
+specq_check "$d" 2>/dev/null && fail "FR-015 an unbumped version passed"; ok
+# 10. an 81-column line in the skeleton
+d=$(qroot f10)
+python3 -c 'import sys; open(sys.argv[1], "a", encoding="utf-8").write(
+    "x" * 81 + "\n")' "$d/recipes/templates/spec-skeleton.md"
+specq_check "$d" 2>/dev/null \
+  && fail "FR-015 an 81-column skeleton line passed"; ok
+# 11. a recipe that no longer parses as YAML
+d=$(qroot f11)
+printf '\n: : :\n' >> "$d/recipes/spec-research.yaml"
+specq_check "$d" 2>/dev/null \
+  && fail "FR-015 an unparsable recipe passed"; ok
+# 12. the skeleton interpolation moved into instructions:
+d=$(qroot f12)
+python3 - "$d/recipes/spec-draft.yaml" <<'PY'
+import sys
+p = sys.argv[1]
+t = open(p, encoding="utf-8").read()
+t = t.replace("  THE HOUSE SKELETON is carried in the prompt below,",
+              "  {{ skeleton }}\n"
+              "  THE HOUSE SKELETON is carried in the prompt below,", 1)
+open(p, "w", encoding="utf-8").write(t)
+PY
+specq_check "$d" 2>/dev/null \
+  && fail "FR-015 an instructions: interpolation passed"; ok
+
+# §9.3: every recipe still parses, and the lint still reports all clean
+grep -qE '^29 recipe\(s\) clean$' "$Q/lint.out" \
+  || fail "§9.3 gsp-recipe-lint: $(cat "$Q/lint.out")"; ok
+
+unset -f specq_check qroot qsync qgsp

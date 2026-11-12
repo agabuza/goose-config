@@ -1,4 +1,4 @@
-version: 1.0.2
+version: 1.0.3
 title: Spec Writer
 description: Turn a problem statement into a new specification and open the PR carrying it alone. Researches, verifies the requester's claims, drafts, registers. Writes no code. Standard tier (Claude ACP Sonnet, 1M context); escalates to Opus on demand.
 extensions:
@@ -15,6 +15,10 @@ settings:
   goose_model: claude-sonnet-5[1m]
   temperature: 0.15
 parameters:
+  - key: skeleton
+    input_type: string
+    requirement: required
+    description: The house skeleton, from recipes/templates/spec-skeleton.md
   - key: problem
     input_type: string
     requirement: required
@@ -147,30 +151,14 @@ instructions: |
   a `ENS-<AREA>-NNN` id and a `SCREAMING_SNAKE_SPECIFICATION.md` filename under
   `specs/`. Check the id is not taken.
 
-  THE HOUSE SKELETON - read `DEDICATED_BOOKING_JOURNEY_SPECIFICATION.md` and
-  `CONVERSION_TRACKING_SPECIFICATION.md` for shape, not content:
-
-      # <Title>
-
-      **Specification ID:** <ID>
-      **Status:** <see the rule below - this line is load-bearing>
-      **Version:** 1.0.0
-      **Date:** <today>
-      **Owners:** <who must approve>
-      **Governing and related specifications:** ENS-SDS-001, plus what you found
-
-      ## 0. Document control and precedence
-      ### 0.1 Normative language     (MUST/SHOULD/MAY, per ENS-SDS-001)
-      ### 0.2 Scope of authority     (what this owns; what it leaves to others)
-      ### 0.3 Relationship to <the documents it touches>
-      ### 0.4 Adoption gate          (named owners + their open decisions)
-      ### 0.5 Version history        (a 1.0.0 row)
-      ## 1. Executive decision
-      ## 2. Problem and evidence
-      ## 3. Current implementation assessment
-      ## 4. Scope and non-goals
-      ## 5. <architecture / model / journey - as the subject demands>
-      ## N. Functional requirements  (<ID>-FR-001 onwards)
+  THE HOUSE SKELETON is carried in the prompt below, under
+  ---BEGIN SKELETON---. It is the one goose-owned copy,
+  `recipes/templates/spec-skeleton.md`, and the shape your document takes.
+  Read `DEDICATED_BOOKING_JOURNEY_SPECIFICATION.md` and
+  `CONVERSION_TRACKING_SPECIFICATION.md` for the house voice, not content.
+  Its `Alternatives considered` and `Risks and failure modes` sections draw
+  only on the alternatives and reuse your own research actually found: an
+  option you did not look at is not written down as rejected.
 
   THE STATUS LINE IS THE MOST IMPORTANT LINE YOU WILL WRITE. ENS-WORKFLOW-001
   §0.3 evaluates it mechanically, and documents here are already defective for
@@ -207,6 +195,11 @@ prompt: |
   ---BEGIN PROBLEM---
   {{ problem | indent(2) }}
   ---END PROBLEM---
+
+  The house skeleton - the shape the document takes, and the only copy:
+  ---BEGIN SKELETON---
+  {{ skeleton }}
+  ---END SKELETON---
 
   Write the specification, register it, push it alone, and open the PR.
   Write no code. Do not merge.
