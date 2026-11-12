@@ -384,7 +384,11 @@ grep -q '{{ gates' "$PRR" \
 mainver=$(git -C "$repo" show main:recipes/pr-review.yaml 2>/dev/null \
   | sed -n 's/^version: //p' | head -1)
 nowver=$(sed -n 's/^version: //p' "$PRR" | head -1)
-if [[ -n $mainver ]]; then
+# H-03 binds a change that touches the recipe; once that change is on
+# main the two files match and there is nothing left to bump.
+if [[ -n $mainver ]] \
+   && ! git -C "$repo" show main:recipes/pr-review.yaml 2>/dev/null \
+        | cmp -s - "$PRR"; then
   [[ $nowver != "$mainver" ]] \
     || fail "FR-015 version: was not bumped (still $nowver)"; ok
   python3 - "$mainver" "$nowver" <<'PY' \
