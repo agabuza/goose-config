@@ -7,7 +7,6 @@
 | #124 | spec(gsp-cont): v1.0.3 — a refusal cites evidence (FR-016..FR-019) | spec/cont-evidence-bound-refusals |
 | #125 | spec(gsp-skill): v1.0.3 two-vendor mode - Claude writes, Codex reviews | spec/skill-two-vendor-mode |
 | #127 | spec(gsp-asbuilt): ENS-GSP-ASBUILT-001 v1.0.3 incremental as-built drift sweep, automatic when due | spec/incremental-as-built-drift-sweep-gsp-asb |
-| #128 | spec(gsp-indep): ENS-GSP-INDEP-001 v1.0.0 reviewer-independence guard | spec/reviewer-independence-guard-enforced-in- |
 | #129 | feat(gsp-skill): ENS-GSP-SKILL-001 two-vendor mode in profiles and pins | fix/gsp-two-vendor-mode |
 | #131 | feat(gsp-indep): ENS-GSP-INDEP-001 reviewer independence is a check in code | feat/gsp-reviewer-independence |
 | #132 | spec(gsp-skill): v1.0.5 upstream brainstorm hand-off (FR-022) | spec/skill-brainstorm-handoff |
@@ -17,3 +16,4 @@
 | #136 | feat(gsp-specq): ENS-GSP-SPECQ-001 one house skeleton, alternatives, risks, necessity | feat/gsp-spec-quality |
 | #137 | feat(gsp-specq): gsp paraphrase, the owner-facing comprehension read (FR-016..FR-021) | feat/gsp-paraphrase |
 | #138 | feat(gsp-skill): ENS-GSP-SKILL-001 FR-022 the upstream brainstorm hand-off | docs/gsp-brainstorm-handoff |
+| #145 | fix(tests): the FR-002 failing gate fails on every machine | fix/tests-gates-portable-failing-gate |
