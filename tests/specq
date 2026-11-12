@@ -781,9 +781,14 @@ PY
 specq_check "$d" 2>/dev/null \
   && fail "FR-015 an instructions: interpolation passed"; ok
 
-# §9.3: every recipe still parses, and the lint still reports all clean
-grep -qE '^29 recipe\(s\) clean$' "$Q/lint.out" \
-  || fail "§9.3 gsp-recipe-lint: $(cat "$Q/lint.out")"; ok
+# §9.3: every recipe still parses, and the lint still reports all clean.
+# The count is the tree's own (the lint's rule: regular *.yaml under
+# recipes/, *.bak* skipped), not a literal: another unit's new recipe
+# must not red this case (29 here broke on #137's spec-paraphrase).
+nrec=$(find "$repo/recipes" -type f -name '*.yaml' ! -iname '*.bak*' \
+       | wc -l | tr -d ' ')
+grep -qx "$nrec recipe(s) clean" "$Q/lint.out" \
+  || fail "§9.3 gsp-recipe-lint: $(cat "$Q/lint.out"), want $nrec"; ok
 
 unset -f specq_check qroot qsync qgsp
 
@@ -1073,8 +1078,8 @@ grep -n 'spec-paraphrase' "$repo/tests/run" >/dev/null 2>&1 \
 python3 "$repo/libexec/gsp-recipe-lint" --recipes "$repo/recipes" \
   --registry "$repo/libexec/models.json" > "$PQ/lint.out" 2>"$PQ/lint.err" \
   || { cat "$PQ/lint.err" >&2; fail "FR-016 the recipe tree fails the lint"; }
-grep -q '^30 recipe(s) clean$' "$PQ/lint.out" \
-  || fail "FR-016 lint says '$(cat "$PQ/lint.out")', want 30 recipe(s) clean"
+grep -qx "$nrec recipe(s) clean" "$PQ/lint.out" \
+  || fail "FR-016 lint says '$(cat "$PQ/lint.out")', want $nrec clean"
 ok
 
 # --- FR-021: one injected fault per throw-away copy, each must fail ---
