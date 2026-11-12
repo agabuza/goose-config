@@ -30,6 +30,7 @@ libexec/gsp-spec-index
 libexec/gsp-usage
 libexec/gsp-verdict
 libexec/models.json
+recipes/templates/spec-skeleton.md
 skills/gsp-operator/SKILL.md
 skills/gsp-operator/references/env-goose-config.md
 skills/gsp-operator/references/env-storefront.md
@@ -41,4 +42,3 @@ skills/gsp-operator/references/upstream-brainstorm.md
 skills/gsp-operator/scripts/launch
 skills/gsp-operator/scripts/merge-gate
 skills/gsp-operator/scripts/state-regen
-recipes/templates/spec-skeleton.md
