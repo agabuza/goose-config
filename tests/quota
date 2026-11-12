@@ -51,6 +51,10 @@ done; unset _r
 # rung of its own so rung 0 is asked about too.
 printf '%s\n' 'version: 9.9.9' 'goose_provider: claude-acp' \
   'goose_model: claude-opus-5[1m]' > "$Q/recipes/lanefix.yaml"
+# `pr-review` by name, because `reviewer_pair` answers for that name and
+# nothing else: the gate has to see the pair goose_run orders in front
+# of this pin. Pinned to the same spent Claude rung as lanefix.
+cp "$Q/recipes/lanefix.yaml" "$Q/recipes/pr-review.yaml"
 
 # ---------------------------------------------------------------------
 # The loopback stub. One process per "host", driven by files in its own
@@ -385,6 +389,54 @@ QCX="$Q/cred-codex-apikey.json" qv chatgpt_codex gpt-5.6-sol
   || fail "FR-006 api-key shape: $QLINE"; ok
 [[ $(qreqs "$S1") == 0 ]] \
   || fail "FR-006 an api-key-only auth.json still called out"; ok
+# goose's own Codex login (FR-006 v1.0.4) keeps the two keys at the top
+# level; that shape is read as readily as auth.json's nested one.
+printf '%s\n' '{"access_token":"GOOSESENTINEL","refresh_token":"r",' \
+  '"account_id":"acct-goose","expires_at":"2099-01-01T00:00:00Z"}' \
+  > "$Q/cred-codex-goose.json"
+qsay "$S1" "$CODEX_OK"; qreset; : > "$S1/requests.log"
+QCX="$Q/cred-codex-goose.json" qv chatgpt_codex gpt-5.6-sol
+(( QRC == 0 )) || fail "FR-006 goose-shape credential: $QLINE"; ok
+python3 - "$S1/requests.log" <<'PY' || fail "FR-006 goose-shape headers"
+import json
+import sys
+rows = [r for r in open(sys.argv[1], encoding="utf-8").read().splitlines() if r]
+h = json.loads(rows[-1].split("\t", 1)[1])
+assert h.get("authorization") == "Bearer GOOSESENTINEL", sorted(h)
+assert h.get("chatgpt-account-id") == "acct-goose", sorted(h)
+PY
+ok
+# The real path (no seam): goose's login wins over auth.json, and a
+# goose file missing either key falls back to auth.json. The real path
+# only runs against the real host, so the lookup is called directly,
+# under a scratch $HOME, and nothing is sent anywhere.
+QG="$Q/realpath"; mkdir -p "$QG/.config/goose/chatgpt_codex" "$QG/.codex"
+printf '%s\n' '{"tokens":{"access_token":"CLITOKEN",' \
+  '"account_id":"acct-cli"}}' > "$QG/.codex/auth.json"
+qreal() {   # qreal <goose tokens.json body|-> -> "token account"
+  local g="$QG/.config/goose/chatgpt_codex/tokens.json"
+  command rm -f "$g"; [[ $1 == - ]] || printf '%s\n' "$1" > "$g"
+  env -i PATH="$PATH" HOME="$QG" python3 -I - "$QH" <<'PY'
+import importlib.machinery
+import importlib.util
+import sys
+loader = importlib.machinery.SourceFileLoader("gq", sys.argv[1])
+spec = importlib.util.spec_from_loader("gq", loader)
+m = importlib.util.module_from_spec(spec)
+loader.exec_module(m)
+print(*m._codex_tokens(m.REAL_CRED["codex"]))
+PY
+}
+[[ $(qreal '{"access_token":"GT","account_id":"acct-g"}') \
+  == "GT acct-g" ]] || fail "FR-006 real path: goose login not first"; ok
+[[ $(qreal '{"access_token":"GT"}') == "CLITOKEN acct-cli" ]] \
+  || fail "FR-006 real path: goose without account_id blocked fallback"
+ok
+[[ $(qreal '{"account_id":"acct-g"}') == "CLITOKEN acct-cli" ]] \
+  || fail "FR-006 real path: goose without a token blocked fallback"; ok
+[[ $(qreal -) == "CLITOKEN acct-cli" ]] \
+  || fail "FR-006 real path: no goose file blocked fallback"; ok
+unset -f qreal; unset QG
 
 # =====================================================================
 # FR-007: a provider with no adapter is unknown, and costs nothing
@@ -918,6 +970,70 @@ qsay "$S1" "$HARD_CLAUDE"; qsay "$S3" "$HARD_CODEX"
 QSEED="$Q/seed-parked.json" qrun "$Q/s-gate.sh"
 grep -q 'claude-acp/claude-opus-5\[1m\] parked until' "$QC/err" \
   || fail "FR-010 a parked rung was not named as parked"; ok
+
+# Rung 0 is the caller's role override, not the recipe pin: a Claude
+# pin at a hard limit does not halt a lane whose role is pinned to an
+# ok Codex rung; and GSP_NO_FALLBACK=1 leaves the ladder out entirely.
+cat > "$Q/s-gate-ovr.sh" <<'EOF'
+quota_lane_gate lanefix --provider chatgpt_codex --model gpt-5.6-luna \
+  && echo "GATE_RC=0" || echo "GATE_RC=$?"
+EOF
+qsay "$S1" "$HARD_CLAUDE"; qsay "$S3" "$OK_CODEX"
+qrun "$Q/s-gate-ovr.sh" GSP_NO_FALLBACK=1
+grep -q 'GATE_RC=0' "$QC/out" \
+  || fail "gate checked the recipe pin, not the override: $(cat "$QC/err")"
+ok
+qsay "$S1" "$HARD_CLAUDE"; qsay "$S3" "$OK_CODEX"
+qrun "$Q/s-gate.sh" GSP_NO_FALLBACK=1
+(( QRUN_RC == 3 )) \
+  || fail "NO_FALLBACK gate let a hard pinned rung through ($QRUN_RC)"; ok
+grep -q 'chatgpt_codex' "$QC/err" \
+  && fail "NO_FALLBACK gate still consulted the ladder: $(cat "$QC/err")"
+ok
+
+# A rung this lane may hand goose_run is a rung of this lane, even when
+# the recipe does not pin it: the halt is only correct when NONE of them
+# can run.
+# The balanced pair goose_run orders in FRONT of rung 0 for a checking
+# role (bin/gsp:1538) - so a spent `pr-review` pin must not halt a round
+# whose Codex seat has quota, under GSP_NO_FALLBACK=1 too.
+cat > "$Q/s-gate-pair.sh" <<'EOF'
+quota_lane_gate pr-review && echo "GATE_RC=0" || echo "GATE_RC=$?"
+EOF
+qsay "$S1" "$HARD_CLAUDE"; qsay "$S3" "$OK_CODEX"
+qrun "$Q/s-gate-pair.sh" GSP_NO_FALLBACK=1
+grep -q 'GATE_RC=0' "$QC/out" \
+  || fail "the gate halted a round its pair could run: $(cat "$QC/err")"
+ok
+# and asking never advances the counter that decides who leads the run
+[[ -e "$QC/rr-pr-review.count" ]] \
+  && fail "the gate advanced the balanced-pair counter"; ok
+# A tier this arm selects AFTER the gate (the amendment and autotier
+# rungs, chosen past the clone) is named with --also, and survives
+# GSP_NO_FALLBACK=1 because goose_run is handed it as a pin.
+cat > "$Q/s-gate-also.sh" <<'EOF'
+quota_lane_gate lanefix --also chatgpt_codex gpt-5.6-terra \
+  && echo "GATE_RC=0" || echo "GATE_RC=$?"
+EOF
+qsay "$S1" "$HARD_CLAUDE"; qsay "$S3" "$OK_CODEX"
+qrun "$Q/s-gate-also.sh" GSP_NO_FALLBACK=1
+grep -q 'GATE_RC=0' "$QC/out" \
+  || fail "the gate ignored the deferred rung: $(cat "$QC/err")"; ok
+# it is a rung, not a bypass: with no quota left it halts like any other
+qsay "$S1" "$HARD_CLAUDE"; qsay "$S3" "$HARD_CODEX"
+qrun "$Q/s-gate-also.sh" GSP_NO_FALLBACK=1
+(( QRUN_RC == 3 )) \
+  || fail "every rung hard and the gate passed anyway ($QRUN_RC)"; ok
+grep -q 'chatgpt_codex/gpt-5.6-terra hard until' "$QC/err" \
+  || fail "the gate did not name the deferred rung: $(cat "$QC/err")"; ok
+# Static: the review arm offers the gate both tiers it may select later.
+awk '/^review\)$/            { inarm = 1; next }
+     inarm && /^[a-z][a-z-]*\)$/      { exit }
+     inarm && /REVIEW_ALSO\+=\(--also/ { also++ }
+     inarm && /quota_lane_gate/        { gate = 1; next }
+     inarm && gate && /REVIEW_ALSO\[@\]/ { passed = 1 }
+     END { exit (also == 2 && passed) ? 0 : 1 }' "$repo/bin/gsp" \
+  || fail "review does not offer its two deferred tiers to the gate"; ok
 
 # --- FR-013/FR-014: the park polls the check, not a probe -----------
 cat > "$Q/s-park.sh" <<'EOF'

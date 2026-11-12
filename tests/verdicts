@@ -235,6 +235,34 @@ printf '\n' >> "$V/trailing-blank.raw"
 gv extract "$V/trailing-blank.raw" >/dev/null \
   || fail "FR-010 extract: trailing-blank-line fixture"
 ok
+# A rung without response.json_schema (claude-acp) prints the envelope
+# pretty-printed in a ```json fence; goose's text mode may shorten a
+# long block and spill it to a file behind a "... (N more lines -> f)"
+# marker. Both shapes extract; an invalid fenced object still does not.
+pretty_envelope() {   # pretty_envelope <verdict> -> indented JSON
+  python3 -c '
+import json, sys
+print(json.dumps({"schema_version": "1.0", "verdict": sys.argv[1],
+                  "blocking_count": 0, "findings": [], "decisions": [],
+                  "coverage": []}, indent=2))' "$1"
+}
+{ printf 'narration\n```json\n'; pretty_envelope READY; printf '```\n'; } \
+  > "$V/fenced.raw"
+gv extract "$V/fenced.raw" | grep -q '"verdict": "READY"' \
+  || fail "FR-010 extract: pretty-printed fenced envelope"
+ok
+pretty_envelope READY > "$V/spill.txt"
+{ printf '```json\n{\n  "schema_version": "1.0",\n'
+  printf '... (5 more lines \xe2\x86\x92 %s)\n```\n' "$V/spill.txt"
+} > "$V/spilled.raw"
+gv extract "$V/spilled.raw" | grep -q '"verdict": "READY"' \
+  || fail "FR-010 extract: fenced envelope spilled to a goose temp file"
+ok
+printf '```json\n{\n  "verdict": "READY"\n}\n```\n' > "$V/fenced-bad.raw"
+if gv extract "$V/fenced-bad.raw" >/dev/null 2>&1; then
+  fail "FR-011: an invalid fenced object must not extract as valid"
+fi
+ok
 
 # FR-011's exact failure shape: a "## Verdict" heading with a blank body.
 printf '## Verdict\n\n## Findings\n' > "$V/empty-verdict.raw"
