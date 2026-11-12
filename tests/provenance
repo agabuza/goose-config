@@ -506,33 +506,28 @@ GH_SHIM_CALLS="$c/calls" prov "$c" clean --locks --states \
 [[ ! -e "$c/specloop-pr6.lock" ]] || fail "FR-011c state's lock not swept"; ok
 
 # --- FR-012: ledgers archive rows then go, only when pid is dead ------
-# The row's timestamp is relative, not a literal date: `archive` keys the
-# archived row on the row's OWN epoch and then prunes the rolling ledger
-# to GSP_RETRO_LEDGER_DAYS (30), so a fixed date eventually falls out of
-# the window and the archive assertion below would fail on the calendar
-# rather than on the code. 3 days back is inside the window and still
-# far enough from `now` to prove the row was not re-stamped.
 c="$P/c-fr012"; mkdir -p "$c/retro"
-row_ep=$(( $(date +%s) - 3 * 86400 ))
-row_iso=$(date -Iseconds -d "@$row_ep")
+# The row's own date must stay inside GSP_RETRO_LEDGER_DAYS (30) of
+# today, or the archive's rolling prune drops it and the test rots.
+r_iso=$(date -Iseconds -d '-2 days'); r_ep=$(date -d "$r_iso" +%s)
 dead="$c/run-20260101-000000-999999.ledger"
-printf '%s\trec\trung\tok\t0\t5\n' "$row_iso" > "$dead"
+printf '%s\trec\trung\tok\t0\t5\n' "$r_iso" > "$dead"
 touch -d '-72 hours' "$dead"
 # a dead pid but only 1 hour old: kept (too new)
-printf '%s\tnew\trung\tok\t0\t5\n' "$row_iso" \
+printf '2026-10-06T03:00:00+02:00\tnew\trung\tok\t0\t5\n' \
   > "$c/run-20260101-000000-999998.ledger"
 # a live pid (a real background sleep), 72h old: kept
 sleep 300 &
 live=$!
 livef="$c/run-20260101-000000-$live.ledger"
-printf '%s\tlive\trung\tok\t0\t5\n' "$row_iso" > "$livef"
+printf '2026-10-06T03:00:00+02:00\tlive\trung\tok\t0\t5\n' > "$livef"
 touch -d '-72 hours' "$livef"
 prov "$c" clean --ledgers >"$c/out" 2>"$c/err" \
   || { cat "$c/err" >&2; fail "FR-012 --ledgers failed"; }
 [[ ! -e $dead ]] || fail "FR-012 dead stale ledger kept"; ok
 grep -q 'stale+dead-pid 999999' "$c/err" \
   || fail "FR-012 dead-pid note missing"; ok
-archived="$row_ep	clean-sweep	$row_iso	rec"
+archived="$r_ep	clean-sweep	$r_iso	rec"
 grep -q "^$archived" "$c/retro/ledger.tsv" \
   || fail "FR-012 ledger not archived: $(cat "$c/retro/ledger.tsv")"; ok
 [[ -e "$c/run-20260101-000000-999998.ledger" ]] \

@@ -381,30 +381,22 @@ ok
 grep -qi 'pnpm' "$PRR" && fail "FR-015 the recipe still names pnpm"; ok
 grep -q '{{ gates' "$PRR" \
   || fail "FR-015 the instructions never render the gates block"; ok
-# H-03 binds a change that TOUCHES the recipe, so the strict bump is
-# asserted only while this tree's recipe actually differs from main's.
-# Unconditionally demanding "greater than main" could not survive the
-# FR-015 change landing: main then carries the bumped version too, and
-# the gate would fail on the merge history rather than on the code.
-# Untouched, the durable property is only that the version never drops
-# below main's.
 mainver=$(git -C "$repo" show main:recipes/pr-review.yaml 2>/dev/null \
   | sed -n 's/^version: //p' | head -1)
 nowver=$(sed -n 's/^version: //p' "$PRR" | head -1)
-touched=no
-git -C "$repo" diff --quiet main -- recipes/pr-review.yaml 2>/dev/null \
-  || touched=yes
-if [[ -n $mainver ]]; then
-  if [[ $touched == yes ]]; then
-    [[ $nowver != "$mainver" ]] \
-      || fail "FR-015 version: was not bumped (still $nowver)"; ok
-  fi
-  python3 - "$mainver" "$nowver" "$touched" <<'PY' \
-    || fail "FR-015 version: $nowver is behind main's $mainver"
+# H-03 binds a change that touches the recipe; once that change is on
+# main the two files match and there is nothing left to bump.
+if [[ -n $mainver ]] \
+   && ! git -C "$repo" show main:recipes/pr-review.yaml 2>/dev/null \
+        | cmp -s - "$PRR"; then
+  [[ $nowver != "$mainver" ]] \
+    || fail "FR-015 version: was not bumped (still $nowver)"; ok
+  python3 - "$mainver" "$nowver" <<'PY' \
+    || fail "FR-015 version: $nowver is not greater than main's $mainver"
 import sys
 a = [int(x) for x in sys.argv[1].split(".")]
 b = [int(x) for x in sys.argv[2].split(".")]
-assert b > a if sys.argv[3] == "yes" else b >= a, (a, b)
+assert b > a, (a, b)
 PY
   ok
 fi
