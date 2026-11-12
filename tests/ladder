@@ -130,6 +130,41 @@ GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
   || fail "FR-002 expected exactly 2 goose calls, not a wasted retry"
 ok
 
+# A claude-acp rung runs with Claude Code's background tasks off, so a
+# long gate stays in the foreground; no other provider gets the setting.
+# fix-140 (F1): the three variables are EXPORTED here, because gsp
+# normally runs inside a claude-acp rung that exports them - so the
+# rung1 assertion proves an explicit unset, not a mere absence.
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf 'bg=%s dt=%s mt=%s %s\n' \
+  "${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:-unset}" \
+  "${BASH_DEFAULT_TIMEOUT_MS:-unset}" \
+  "${BASH_MAX_TIMEOUT_MS:-unset}" "$*" \
+  >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "goose is ready"
+EOF
+chmod +x "$L/bin/goose"
+c="$L/c-acpfg"; mkdir -p "$c"
+cat > "$L/s-acpfg.sh" <<'EOF'
+goose_run impl --provider claude-acp --model 'claude-opus-5[1m]'
+goose_run impl --provider rung1 --model m1
+EOF
+export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 \
+       BASH_DEFAULT_TIMEOUT_MS=111 BASH_MAX_TIMEOUT_MS=222
+GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  GSP_QUOTA=off GOOSE_SHIM_CALLS="$c/goose.calls" \
+  ladder "$L/s-acpfg.sh" || fail "acp foreground: goose_run failed"
+unset CLAUDE_CODE_DISABLE_BACKGROUND_TASKS BASH_DEFAULT_TIMEOUT_MS \
+      BASH_MAX_TIMEOUT_MS
+grep -q '^bg=1 dt=900000 mt=1800000 .*--provider claude-acp' \
+  "$c/goose.calls" \
+  || fail "claude-acp rung ran without Claude Code's foreground Bash env"
+grep -q '^bg=unset dt=unset mt=unset .*--provider rung1' \
+  "$c/goose.calls" \
+  || fail "a non-claude-acp rung got CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"
+ok
+
 # --- FR-003: post_condition_for maps recipe -> verdict|push|none -------
 cat > "$L/s-fr003.sh" <<'EOF'
 for r in pr-review spec-review spec-verify review-dashscope \
