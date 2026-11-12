@@ -1,5 +1,18 @@
 # Model routing — Codex tiers replace Muse (2026-09-23)
 
+**Two vendors, since 2026-11-09 — Claude writes, Codex reviews.** Two
+subscriptions are live: Claude (`claude-acp`) and Codex
+(`chatgpt_codex`); the DashScope platform is gone. Writers run on
+Claude, checkers on Codex, and a spent Codex reviewer falls back to the
+other Claude model rather than waiting — the round is then recorded as
+a same-vendor fallback. The current pins live in the two env profiles,
+not in this file: `skills/gsp-operator/references/env-goose-config.md`
+(Opus writers) and `skills/gsp-operator/references/env-storefront.md`
+(Sonnet writers). The committed recipe defaults for `spec-author`,
+`spec-draft` and `docs` follow the same rule. Everything below this
+note is a dated record of earlier routing — including the two-seat
+round-robin rotation and the Peer tier it names, both now history.
+
 Muse was removed on 2026-09-23 (subscription ended): no Muse provider, rung,
 review seat, credential loader or provenance bookkeeping remains in `gsp`, the
 recipes or `config.yaml`. Codex fills the positions Muse held, by tier:
