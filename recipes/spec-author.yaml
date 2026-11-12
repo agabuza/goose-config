@@ -1,4 +1,4 @@
-version: 1.1.4
+version: 1.2.1
 title: Spec Author
 description: >-
   ENS-WORKFLOW-001 steps 1-2 - bounded specification refinement after research,
@@ -159,6 +159,28 @@ instructions: |
     work, else `accepted` with one reason; OWNER - never settle it: keep the
     document's default, add the question as a row in `specs/README.md` §8 if
     none exists, and write `owner - <question> - default kept`.
+  - A refusal carries evidence the next reviewer can open: a `path:line`, a
+    requirement id (`ENS-WORKFLOW-001 FR-004a`, or a bare `FR-nnn`), a
+    decision id (`OD-...`, `DEC-...`), or a section reference (`§x.y`). A
+    refusal that cannot carry one is written
+    `F<n> - owner - <question> - default kept` instead - the disposition
+    that already exists for a question you may not settle - never as an
+    unevidenced `refused`, and never as silence. Five rules hold:
+    1. A refusal must be checkable. "It was intentional" is not evidence.
+       Cite a file and clause, or a recorded decision. Where the evidence is
+       real but lives outside every file the reviewer can open, that is an
+       `owner` line, not a refusal.
+    2. You wrote the document under review. A wish to refuse is not
+       evidence that the reviewer is wrong.
+    3. Do not refuse a comprehension gap. If a fresh reader could not follow
+       the document, what is missing is context, and the finding is taken.
+    4. Do not change a severity by refusing. A refusal disposes of a finding
+       at the severity the reviewer gave it; re-grading a BLOCKER as advisory
+       is not a refusal. Only the next reviewer's acceptance moves a
+       BLOCKER/MAJOR to `wontfix`.
+    5. Do not add context only to satisfy a reviewer. Add it when a human
+       reader needs it; where only a zero-context reviewer would, record an
+       `owner` line, not a document edit.
   - Post the round comment with `gh pr comment`: heading
     `## Round <n> addressed — <short-sha>`, then ONE line per finding in
     finding order (`F<n> - taken|refused|accepted|owner - <one clause>`), and

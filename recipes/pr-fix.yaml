@@ -1,4 +1,4 @@
-version: 1.2.0
+version: 1.3.0
 title: PR Fixer
 description: Address reviewer findings on a PR branch, run the gates, push, and report. Never merges. Standard tier (Claude ACP Sonnet, 1M context); escalates to Opus on demand.
 extensions:
@@ -148,6 +148,29 @@ instructions: |
          one reason. Advisory findings never justify a round of their own.
        - OWNER: never "fix" it. Keep the PR's default, and in the round comment
          write `owner - <question> - default kept`. The owner batches these.
+     A refusal carries evidence the next reviewer can open: a `path:line`,
+     a requirement id (`ENS-WORKFLOW-001 FR-004a`, or a bare `FR-nnn`), a
+     decision id (`OD-...`, `DEC-...`), or a section reference (`§x.y`).
+     A refusal that cannot carry one is written
+     `F<n> - owner - <question> - default kept` instead - the disposition
+     that already exists for a question you may not settle - never as an
+     unevidenced `refused`, and never as silence. Five rules hold:
+       1. A refusal must be checkable. "It was intentional" is not
+          evidence. Cite a file and symbol, or a recorded decision. Where
+          the evidence is real but lives outside every file the reviewer
+          can open, that is an `owner` line, not a refusal.
+       2. You wrote the code under review. A wish to refuse is not
+          evidence that the reviewer is wrong.
+       3. Do not refuse a comprehension gap. If a fresh reader could not
+          follow the code, what is missing is context, and the finding is
+          taken.
+       4. Do not change a severity by refusing. A refusal disposes of a
+          finding at the severity the reviewer gave it; re-grading a
+          BLOCKER as advisory is not a refusal. Only the next reviewer's
+          acceptance moves a BLOCKER/MAJOR to `wontfix`.
+       5. Do not add code only to satisfy a reviewer. Add it when a reader
+          or a caller needs it; where only a zero-context reviewer would,
+          record an `owner` line, not a change.
   2. Keep the change minimal and inside the finding. Do not refactor adjacent
      code, do not fix things nobody asked about, do not reformat.
   3. Run the gates to a file and read only the failure lines - a streamed
@@ -168,7 +191,7 @@ instructions: |
      `## Round <n> addressed - <short-sha>`, then ONE line per finding, in
      finding order, and nothing else:
        `F<n> - taken - <what changed> - <path:line>`
-       `F<n> - refused - <one-sentence reason>`
+       `F<n> - refused - <one-sentence reason, carrying its evidence>`
        `F<n> - accepted - <one-sentence reason>`      (advisory, left as is)
        `F<n> - owner - <question> - default kept`
      and a final line `Gates: check <ok|fail>, test <passed>/<failed> (<baseline

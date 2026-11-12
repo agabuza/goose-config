@@ -60,7 +60,14 @@ if [[ $1 == pr && $2 == view ]]; then
   done
   case "$want" in
     comments)
-      if (( jq )); then echo "${GH_ROUNDS_DONE:-0}"
+      # `gsp coverage` is the one caller that asks this endpoint for ONE
+      # round comment's BODY through --jq; every other --jq read of it
+      # here is the rounds-done count. GH_COVERAGE_BODY, set only by
+      # FR-019's cases, is that body.
+      if (( jq )); then
+        if [[ -r ${GH_COVERAGE_BODY:-/nonexistent} ]]; then
+          cat "$GH_COVERAGE_BODY"
+        else echo "${GH_ROUNDS_DONE:-0}"; fi
       else cat "${GH_COMMENTS_JSON:-/dev/null}"; fi; exit 0 ;;
     reviews)     echo "${GH_REVIEWS:-0}"; exit 0 ;;
     headRefName) printf '%s\n' "${GH_BRANCH:-feat/fixture}"; exit 0 ;;
@@ -1594,6 +1601,292 @@ GSP_CASE_ROUND_CAP=6 GSP_CASE_ROUND_CAP_REASON="   " \
 [[ $(capcount "$c15h") -eq 0 ]] \
   || fail "FR-015 a whitespace-only reason was logged as an override"; ok
 
+# --- FR-016/FR-017/FR-018/FR-019: a refusal cites evidence (v1.0.3) --
+# FR-018: one round comment in, the refused ids out, split by whether
+# their reason cites something the next reviewer can open. No PR and no
+# cache: the command reads the text it is handed and writes nothing.
+kr() { python3 "$KC" refusals "$@"; }
+r18="$K/r18"; mkdir -p "$r18"
+cat > "$r18/four.md" <<'EOF'
+## Round 2 addressed - abc1234
+F1 - refused - already handled at bin/gsp:2503
+F2 - refused - FR-004a reads the comment, not the commit
+F3 - refused - settled by OD-GSP-CONT-001-002
+F4 - refused - §2.3 budgets three rounds
+F5 - refused - this was intentional and the reviewer misread it
+Gates: check ok, test 0/17 (baseline set identical)
+EOF
+r18out=$(kr "$r18/four.md") || fail "FR-018 refusals exited non-zero"
+[[ $(sed -n 's/^evidenced: //p' <<<"$r18out") == "F1 F2 F3 F4" ]] \
+  || fail "FR-018 the evidenced set is wrong: $r18out"; ok
+[[ $(sed -n 's/^unevidenced: //p' <<<"$r18out") == "F5" ]] \
+  || fail "FR-018 the unevidenced set is wrong: $r18out"; ok
+# The same comment from a file and from stdin: identical output.
+[[ $(kr - <"$r18/four.md") == "$r18out" ]] \
+  || fail "FR-018 stdin and file disagree"; ok
+# Each form of FR-018's table ALONE, so no row passes on another's
+# citation.
+while IFS='|' read -r form reason; do
+  printf 'F1 - refused - %s\n' "$reason" > "$r18/one.md"
+  [[ $(kr "$r18/one.md" | sed -n 's/^evidenced: //p') == F1 ]] \
+    || fail "FR-018 the $form form was not read as evidence: $reason"
+done <<'EOF'
+path:line|already handled at libexec/gsp-case:70
+requirement id|ENS-WORKFLOW-001 FR-004a reads the comment
+decision id|settled by DEC-0042
+section ref|ENS-GSP-CONT-001 §4.2 budgets three rounds
+EOF
+ok
+# taken/accepted/owner are never examined and never reported - and a
+# `taken` line's own `path:line` records where a fix landed, not an
+# argument, so it is not evidence of anything here.
+cat > "$r18/none.md" <<'EOF'
+## Round 3 addressed - abc1234
+F1 - taken - the fetch moved - libexec/gsp-review-io:70
+F2 - accepted - advisory, left as it is for now
+F3 - owner - which default stands - default kept
+EOF
+r18none=$(kr "$r18/none.md") || fail "FR-018 refusals exited non-zero"
+grep -qx 'evidenced: none' <<<"$r18none" \
+  && grep -qx 'unevidenced: none' <<<"$r18none" \
+  || fail "FR-018 both sets should be empty: $r18none"; ok
+grep -qE 'F[0-9]' <<<"$r18none" \
+  && fail "FR-018 a non-refused id was reported: $r18none"; ok
+# A refusal answered twice in one comment: the last line is the one that
+# stands, exactly as `dispositions` already reads it.
+printf 'F1 - refused - it was intentional\nF1 - refused - FR-004a\n' \
+  > "$r18/twice.md"
+[[ $(kr "$r18/twice.md" | sed -n 's/^unevidenced: //p') == none ]] \
+  || fail "FR-018 the first of two lines for one id governed"; ok
+# A source that cannot be read is the only error here: the policy choice
+# belongs to FR-019's caller (OD-GSP-CONT-001-004), not to this command.
+rc=0; kr "$r18/nothing-here.md" >/dev/null 2>&1 || rc=$?
+[[ $rc -eq 1 ]] || fail "FR-018 an unreadable file exited $rc, want 1"; ok
+
+# FR-019: `gsp coverage` names them. Warn and exit 0 by default; exit 2
+# under GSP_REFUSAL_STRICT=1; one incidents.log row either way.
+# refcount <cache> <warn|strict> : refusal rows of that result.
+refcount() {
+  [[ -r "$1/incidents.log" ]] || { echo 0; return; }
+  awk -F'\t' -v r="$2" '$3 == "refusal" && $5 == r' "$1/incidents.log" \
+    | grep -c . || true
+}
+c19="$K/c-fr019"; newcache "$c19"
+round "$c19" 7 1 <<'EOF'
+## Verdict
+`ISSUES: 2`
+
+## Findings
+
+### F1 - BLOCKER - a finding the fixer took
+- **Where:** `bin/gsp:1`
+- **Rule:** FR-019
+- **What:** taken, with the line it landed on.
+
+### F2 - MAJOR - a finding the fixer refused with prose alone
+- **Where:** `bin/gsp:2`
+- **Rule:** FR-019
+- **What:** refused, citing nothing an opener could follow.
+EOF
+cat > "$c19/comment.txt" <<'EOF'
+## Round 1 addressed - abc1234
+F1 - taken - the call moved - bin/gsp:1
+F2 - refused - this was intentional and the reviewer misread it
+Gates: check ok, test 0/17 (baseline set identical)
+EOF
+GH_COVERAGE_BODY="$c19/comment.txt" gspq "$c19" coverage 7 1 \
+  >"$c19/warn" 2>&1 \
+  || fail "FR-019 coverage failed by default: $(cat "$c19/warn")"; ok
+grep -q 'UNEVIDENCED REFUSAL(S): F2' "$c19/warn" \
+  || fail "FR-019 no unevidenced report: $(cat "$c19/warn")"; ok
+grep -q 'ENS-WORKFLOW-001 FR-004a' "$c19/warn" \
+  || fail "FR-019 the report does not name FR-004a"; ok
+grep -q 'add evidence the next reviewer' "$c19/warn" \
+  || fail "FR-019 the report offers no way out"; ok
+grep -q 'owner - <question> - default kept' "$c19/warn" \
+  || fail "FR-019 the report does not name the owner line"; ok
+grep -q 'every finding raised is accounted for' "$c19/warn" \
+  || fail "FR-019 the default changed what coverage concludes"; ok
+[[ $(refcount "$c19" warn) -eq 1 ]] \
+  || fail "FR-019 want exactly 1 refusal/warn row, got $(refcount \
+"$c19" warn)"; ok
+awk -F'\t' '$3 == "refusal"' "$c19/incidents.log" > "$c19/row"
+grep -q 'pr#7 round 1' "$c19/row" \
+  || fail "FR-019 the row's subject lacks the PR and the round: \
+$(cat "$c19/row")"; ok
+grep -qw 'F2' "$c19/row" \
+  || fail "FR-019 the row does not name the ids: $(cat "$c19/row")"; ok
+# Strict: the same message, exit 2, and a `strict` row.
+rc=0
+GSP_REFUSAL_STRICT=1 GH_COVERAGE_BODY="$c19/comment.txt" \
+  gspq "$c19" coverage 7 1 >"$c19/strict" 2>&1 || rc=$?
+[[ $rc -eq 2 ]] || fail "FR-019 strict exit was $rc, want 2"; ok
+grep -q 'UNEVIDENCED REFUSAL(S): F2' "$c19/strict" \
+  || fail "FR-019 strict changed the message"; ok
+[[ $(refcount "$c19" strict) -eq 1 ]] \
+  || fail "FR-019 want 1 refusal/strict row, got $(refcount "$c19" \
+strict)"; ok
+[[ $(refcount "$c19" warn) -eq 1 ]] \
+  || fail "FR-019 the strict run wrote a second warn row"; ok
+# Any value other than 1 leaves the default in force.
+GSP_REFUSAL_STRICT=0 GH_COVERAGE_BODY="$c19/comment.txt" \
+  gspq "$c19" coverage 7 1 >"$c19/zero" 2>&1 \
+  || fail "FR-019 GSP_REFUSAL_STRICT=0 was read as strict"; ok
+
+# A comment whose every refusal is evidenced: no line, no row, exit 0
+# under both settings.
+c19b="$K/c-fr019b"; newcache "$c19b"
+round "$c19b" 7 1 <<'EOF'
+## Verdict
+`ISSUES: 2`
+
+## Findings
+
+### F1 - BLOCKER - a finding refused with a line of code
+- **Where:** `bin/gsp:1`
+- **Rule:** FR-019
+- **What:** refused, citing the line that already handles it.
+
+### F2 - MAJOR - a finding refused by a recorded decision
+- **Where:** `bin/gsp:2`
+- **Rule:** FR-019
+- **What:** refused, citing the record that settled it.
+EOF
+cat > "$c19b/comment.txt" <<'EOF'
+## Round 1 addressed - abc1234
+F1 - refused - already handled at bin/gsp:2503
+F2 - refused - settled by OD-GSP-CONT-001-002
+Gates: check ok, test 0/17 (baseline set identical)
+EOF
+for strict in 0 1; do
+  GSP_REFUSAL_STRICT=$strict GH_COVERAGE_BODY="$c19b/comment.txt" \
+    gspq "$c19b" coverage 7 1 >"$c19b/out$strict" 2>&1 \
+    || fail "FR-019 an evidenced comment failed at strict=$strict: \
+$(cat "$c19b/out$strict")"
+  grep -q 'UNEVIDENCED' "$c19b/out$strict" \
+    && fail "FR-019 an evidenced refusal was reported at strict=$strict"
+done
+ok
+[[ $(refcount "$c19b" warn) -eq 0 && $(refcount "$c19b" strict) -eq 0 ]] \
+  || fail "FR-019 an evidenced comment wrote an incident row"; ok
+
+# Both failures at once: the unaccounted-finding check keeps its exit,
+# and both are reported.
+c19c="$K/c-fr019c"; newcache "$c19c"
+round "$c19c" 7 1 <<'EOF'
+## Verdict
+`ISSUES: 2`
+
+## Findings
+
+### F1 - BLOCKER - a finding refused with prose alone
+- **Where:** `bin/gsp:1`
+- **Rule:** FR-019
+- **What:** refused, citing nothing.
+
+### F2 - MAJOR - a finding the comment never mentions
+- **Where:** `bin/gsp:2`
+- **Rule:** FR-019
+- **What:** unanswered.
+EOF
+cat > "$c19c/comment.txt" <<'EOF'
+## Round 1 addressed - abc1234
+F1 - refused - this was intentional and the reviewer misread it
+Gates: check ok, test 0/17 (baseline set identical)
+EOF
+rc=0
+GH_COVERAGE_BODY="$c19c/comment.txt" gspq "$c19c" coverage 7 1 \
+  >"$c19c/both" 2>&1 || rc=$?
+[[ $rc -eq 2 ]] \
+  || fail "FR-019 a comment missing a finding exited $rc, want 2"; ok
+grep -q 'UNACCOUNTED FINDING(S): F2' "$c19c/both" \
+  || fail "FR-019 the unaccounted message is gone: $(cat "$c19c/both")"; ok
+grep -q 'UNEVIDENCED REFUSAL(S): F1' "$c19c/both" \
+  || fail "FR-019 the refusal report is missing: $(cat "$c19c/both")"; ok
+
+# FR-016: the fixer's and the author's instructions carry the evidence
+# condition, the owner fallback, and all five rules.
+for r in pr-fix spec-author; do
+  f="$repo/recipes/$r.yaml"
+  grep -q 'refusal carries evidence the next reviewer can open' "$f" \
+    || fail "FR-016 recipes/$r.yaml states no evidence condition"
+  grep -q 'decision id (`OD-...`, `DEC-...`)' "$f" \
+    || fail "FR-016 recipes/$r.yaml does not name the four forms"
+  grep -q 'F<n> - owner - <question> - default kept` instead' "$f" \
+    || fail "FR-016 recipes/$r.yaml offers no owner fallback"
+  grep -q 'never as silence' "$f" \
+    || fail "FR-016 recipes/$r.yaml does not rule out silence"
+  grep -q 'A refusal must be checkable' "$f" \
+    || fail "FR-016 recipes/$r.yaml is missing rule 1"
+  grep -q 'evidence that the reviewer is wrong' "$f" \
+    || fail "FR-016 recipes/$r.yaml is missing rule 2"
+  grep -q 'Do not refuse a comprehension gap' "$f" \
+    || fail "FR-016 recipes/$r.yaml is missing rule 3"
+  grep -q 'Do not change a severity by refusing' "$f" \
+    || fail "FR-016 recipes/$r.yaml is missing rule 4"
+  grep -q 'only to satisfy a reviewer' "$f" \
+    || fail "FR-016 recipes/$r.yaml is missing rule 5"
+done
+ok
+# Instructions only: no disposition word is added, and the round comment
+# still carries exactly the four ENS-WORKFLOW-001 §3.2 grammar allows.
+grep -qE '^\s+`F<n> - (taken|refused|accepted|owner)' \
+  "$repo/recipes/pr-fix.yaml" \
+  || fail "FR-016 pr-fix.yaml's line shapes are gone"; ok
+python3 - "$repo/recipes/pr-fix.yaml" "$repo/recipes/spec-author.yaml" \
+  <<'PY' || fail "FR-016 a fifth disposition word reached a recipe"
+import re, sys
+for p in sys.argv[1:]:
+    text = open(p, encoding="utf-8").read()
+    got = set(re.findall(r"F<n> - ([a-z]+)", text))
+    assert got <= {"taken", "refused", "accepted", "owner"}, (p, got)
+PY
+ok
+
+# FR-017: both reviewer recipes carry the FR-004a sentence and the
+# reopen-once limit - and their embedded verdict schema is untouched.
+for r in pr-review spec-review; do
+  f="$repo/recipes/$r.yaml"
+  grep -q 'is not "rejected with evidence" in' "$f" \
+    || fail "FR-017 recipes/$r.yaml has no FR-004a sentence"
+  grep -q "ENS-WORKFLOW-001 FR-004a's sense" "$f" \
+    || fail "FR-017 recipes/$r.yaml does not name the clause"
+  grep -q 'reopen such a finding ONCE' "$f" \
+    || fail "FR-017 recipes/$r.yaml does not permit the reopen"
+  grep -q 'a second time on this ground is not permitted' "$f" \
+    || fail "FR-017 recipes/$r.yaml has no reopen-once limit"
+  grep -q 'nothing outside' "$f" \
+    || fail "FR-017 recipes/$r.yaml does not keep the finding in findings[]"
+done
+ok
+# §7.13: the schema block is byte-identical to main's (ENS-GSP-VERD-001
+# is untouched). Skipped where `main` is not in this checkout, exactly
+# as tests/gates skips its own version comparison.
+if git -C "$repo" rev-parse --verify -q main >/dev/null; then
+  python3 - "$repo" <<'PY' || fail "§7.13 a reviewer schema moved"
+import subprocess, sys
+repo = sys.argv[1]
+def block(text):
+    out, on = [], False
+    for line in text.splitlines(keepends=True):
+        if line.startswith("  json_schema:"):
+            on = True
+        elif on and line.strip() and not line.startswith("   "):
+            break
+        if on:
+            out.append(line)
+    return "".join(out)
+for r in ("pr-review", "spec-review"):
+    p = "recipes/%s.yaml" % r
+    now = open("%s/%s" % (repo, p), encoding="utf-8").read()
+    old = subprocess.run(["git", "-C", repo, "show", "main:%s" % p],
+                         capture_output=True, text=True).stdout
+    a, b = block(now), block(old)
+    assert a and a == b, (p, len(a), len(b))
+PY
+  ok
+fi
+
 # --- `gsp case <pr>`: the read command (§3) --------------------------
 cse=$(gspq "$c10b" case 7 2>/dev/null) || fail "gsp case 7 failed"
 grep -q 'F-fedcba' <<<"$cse" || fail "gsp case does not list ids: $cse"; ok
@@ -1606,12 +1899,27 @@ gspq "$c10b" case 7 --nonsense >/dev/null 2>&1 \
   && fail "gsp case accepted an unknown option"; ok
 
 # --- the acceptance conditions this suite can check itself (§7) ------
-# 6. both recipes' versions moved off main's values.
-for pair in "pr-review 2.1.2" "pr-fix 1.1.1"; do
-  set -- $pair
-  v=$(sed -n '1s/^version: //p' "$repo/recipes/$1.yaml")
-  [[ -n $v && $v != "$2" ]] \
-    || fail "§7.6 recipes/$1.yaml version is still $v"
+# 6. every recipe this unit touches moved its version off main's value
+#    (H-03) - the two §4.1 touched, and the two more §4.5 added. Read
+#    from `main` rather than from a literal, so the assertion cannot go
+#    stale the next time one of them is bumped for another reason.
+#    Skipped where `main` is not in this checkout, exactly as
+#    tests/gates skips its own comparison.
+for r in pr-review pr-fix spec-author spec-review; do
+  v=$(sed -n '1s/^version: //p' "$repo/recipes/$r.yaml")
+  [[ -n $v ]] || fail "§7.6 recipes/$r.yaml has no version: on line 1"
+  mv=$(git -C "$repo" show "main:recipes/$r.yaml" 2>/dev/null \
+    | sed -n '1s/^version: //p') || true
+  [[ -n $mv ]] || continue
+  [[ $v != "$mv" ]] \
+    || fail "§7.6 recipes/$r.yaml version is still main's $mv"
+  python3 - "$mv" "$v" <<'PY' \
+    || fail "§7.6 recipes/$r.yaml $v is not above main's $mv"
+import sys
+a = [int(x) for x in sys.argv[1].split(".")]
+b = [int(x) for x in sys.argv[2].split(".")]
+assert b > a, (a, b)
+PY
 done
 ok
 # 5. libexec/gsp-case is the one new executable, and it is a module with
