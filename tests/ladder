@@ -99,6 +99,45 @@ GSP_CACHE="$L/c-fr001c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
   ladder "$L/s-fr001c.sh" \
   || fail "FR-001 negative control turned a real result into a failure"; ok
 
+# A spent Codex window: goose prints its error block, THEN the
+# action-limit question. That is quota (wait), not action_limit (step).
+cat > "$L/s-fr001d.sh" <<'EOF'
+t=$'goose is ready\n'\
+$'Ran into this error: Rate limit exceeded: The usage limit has been'\
+$' reached.\n\nPlease retry if you think this is a transient error.\n'\
+$"I've reached the maximum number of actions I can do without user"\
+$' input. Would you like me to continue?'
+got=$(classify_out "$t" 0)
+[[ $got == quota ]] \
+  || { echo "spent-window fixture classified $got, want quota"; exit 1; }
+t=$'goose is ready\nsome work\n'\
+$"I've reached the maximum number of actions I can do without user"\
+$' input. Would you like me to continue?'
+got=$(classify_out "$t" 0)
+[[ $got == action_limit ]] \
+  || { echo "plain action limit classified $got"; exit 1; }
+EOF
+GSP_CACHE="$L/c-fr001d" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  ladder "$L/s-fr001d.sh" \
+  || fail "FR-001 spent Codex window filed as action_limit"; ok
+
+# A clean exit whose closing summary mentions a status number or the
+# word "authentication" in prose stays ok; a real refusal phrase in the
+# same position is still caught.
+cat > "$L/s-fr001e.sh" <<'EOF'
+t=$'goose is ready\nwork\n## Outstanding\n'\
+$'- The live preflight returned unknown (http-401, no codex credential).'\
+$'\n- The authentication step is the owner\'s; 502 rows checked.'
+got=$(classify_out "$t" 0)
+[[ $got == ok ]] || { echo "prose summary classified $got"; exit 1; }
+t=$'goose is ready\nwork\nUnauthorized: invalid_api_key'
+got=$(classify_out "$t" 0)
+[[ $got == auth ]] || { echo "plain refusal classified $got"; exit 1; }
+EOF
+GSP_CACHE="$L/c-fr001e" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  ladder "$L/s-fr001e.sh" \
+  || fail "FR-001 a clean run's prose summary was filed as a failure"; ok
+
 # --- FR-002: no second mechanism - the existing quota/transient switch -
 # already drives the fallback once FR-001 reclassifies an error-only ok.
 # Recipe "impl" carries no post-condition (FR-003), so this case is
@@ -128,6 +167,41 @@ GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
   || fail "FR-002 rung 2 not classified ok: $(sed -n '2p' "$c/fallback.log")"
 [[ $(grep -c . "$c/goose.calls") -eq 2 ]] \
   || fail "FR-002 expected exactly 2 goose calls, not a wasted retry"
+ok
+
+# A claude-acp rung runs with Claude Code's background tasks off, so a
+# long gate stays in the foreground; no other provider gets the setting.
+# fix-140 (F1): the three variables are EXPORTED here, because gsp
+# normally runs inside a claude-acp rung that exports them - so the
+# rung1 assertion proves an explicit unset, not a mere absence.
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf 'bg=%s dt=%s mt=%s %s\n' \
+  "${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:-unset}" \
+  "${BASH_DEFAULT_TIMEOUT_MS:-unset}" \
+  "${BASH_MAX_TIMEOUT_MS:-unset}" "$*" \
+  >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "goose is ready"
+EOF
+chmod +x "$L/bin/goose"
+c="$L/c-acpfg"; mkdir -p "$c"
+cat > "$L/s-acpfg.sh" <<'EOF'
+goose_run impl --provider claude-acp --model 'claude-opus-5[1m]'
+goose_run impl --provider rung1 --model m1
+EOF
+export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 \
+       BASH_DEFAULT_TIMEOUT_MS=111 BASH_MAX_TIMEOUT_MS=222
+GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  GSP_QUOTA=off GOOSE_SHIM_CALLS="$c/goose.calls" \
+  ladder "$L/s-acpfg.sh" || fail "acp foreground: goose_run failed"
+unset CLAUDE_CODE_DISABLE_BACKGROUND_TASKS BASH_DEFAULT_TIMEOUT_MS \
+      BASH_MAX_TIMEOUT_MS
+grep -q '^bg=1 dt=900000 mt=1800000 .*--provider claude-acp' \
+  "$c/goose.calls" \
+  || fail "claude-acp rung ran without Claude Code's foreground Bash env"
+grep -q '^bg=unset dt=unset mt=unset .*--provider rung1' \
+  "$c/goose.calls" \
+  || fail "a non-claude-acp rung got CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"
 ok
 
 # --- FR-003: post_condition_for maps recipe -> verdict|push|none -------

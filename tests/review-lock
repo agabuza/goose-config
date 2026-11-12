@@ -109,3 +109,26 @@ grep -q 'must be a non-negative number of seconds' "$lw4/out" \
   || fail "no usable message for 5m: $(cat "$lw4/out")"; ok
 [[ ! -e "$lw4/goose.argv" ]] \
   || fail "a model call was made on a bad budget"; ok
+
+# The review clone's guard: an untracked file (a reviewer's own gate log)
+# is scratch and is cleaned; a tracked edit still refuses the round. The
+# block is lifted from `review)` itself and run against a scratch clone.
+RC="$tmp/rclone"; mkdir -p "$RC"
+awk '/^  if \[\[ ! -d \$REVIEW\/\.git \]\]; then$/{p=1}
+     p{print} p&&/^  fi$/{exit}' "$repo/bin/gsp" > "$RC/guard.sh"
+grep -q 'clean -fdq' "$RC/guard.sh" \
+  || fail "review clone guard no longer cleans reviewer scratch"; ok
+git init -q "$RC/clone" && git -C "$RC/clone" commit -q --allow-empty -m 0
+printf 'x\n' > "$RC/clone/tracked" && git -C "$RC/clone" add tracked \
+  && git -C "$RC/clone" commit -q -m 1
+rguard() { REVIEW="$RC/clone" MAIN="$RC/clone" bash -c \
+  'die() { echo "DIE $*" >&2; exit 7; }; note() { :; }; source "$1"' \
+  _ "$RC/guard.sh"; }
+printf 'log\n' > "$RC/clone/gates-review-pr1.log"
+rguard 2>"$RC/err" || fail "untracked scratch refused: $(cat "$RC/err")"
+[[ ! -e $RC/clone/gates-review-pr1.log ]] \
+  || fail "reviewer scratch left in the review clone"; ok
+printf 'y\n' >> "$RC/clone/tracked"
+if rguard 2>"$RC/err"; then fail "a tracked edit was not refused"; fi
+grep -q 'DIE review clone' "$RC/err" \
+  || fail "tracked edit refused for the wrong reason: $(cat "$RC/err")"; ok
