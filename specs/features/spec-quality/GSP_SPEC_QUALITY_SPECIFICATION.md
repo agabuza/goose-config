@@ -4,13 +4,13 @@
 **Status:** `Accepted` — `ENS-GSP-SPECQ-001-ADOPT` is `accepted` (owner,
 2026-11-10), so the implementing PR may be built; merging it is the
 owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
-`OD-GSP-SPECQ-001-001` and `-002` are `accepted`; `-003` and `-004` are
-`proposed` delegated calls at the defaults §6 is drafted to (§0.4),
-gating nothing.
-**Version:** 1.0.1
-**History:** see specs/changes/, newest v1.0.1
-**Date:** 2026-11-09
-**Owners:** the repository owner (adoption, the one accepted record
+`OD-GSP-SPECQ-001-001`, `-002` and `OD-E06-1` are `accepted`; `-003`,
+`-004` and `-005` are `proposed` delegated calls at the defaults §6 is
+drafted to (§0.4), gating nothing.
+**Version:** 1.0.2
+**History:** see specs/changes/, newest v1.0.2
+**Date:** 2026-11-10
+**Owners:** the repository owner (adoption, the three accepted records
 and the three proposed delegated calls of §0.4); no other approver.
 **Related specifications:** ENS-GSP-HYG-001 (FR-006, the static
 `instructions:` rule that decides where the skeleton is interpolated,
@@ -23,10 +23,13 @@ the operator skill), ENS-GSP-CORPUS-001 (FR-003 the `**History:**` line,
 FR-006, which deleted this corpus's §8 register — FR-012),
 ENS-GSP-VERD-001 (FR-001, the review response schema this unit does not
 change), ENS-GSP-QUOTA-001 (FR-010, the halt-before-setup ordering
-FR-003 follows), ENS-WORKFLOW-001 §2.4,
-FR-004c, FR-013, FR-014, FR-018 and FR-020 (the review budget and the
-owner-decision rules this unit works inside), and the constitution's
-H-01, H-02, H-03, H-05 and H-06.
+FR-003 follows), ENS-GSP-INDEP-001 (FR-008's closed checking-role list
+and FR-009's rung filter — FR-019 uses them when that unit is present
+and names the one sentence it disagrees with until then),
+ENS-WORKFLOW-001 §2.4, FR-004c, FR-012 (what makes a round a round,
+which this unit's FR-018 stays outside of), FR-013, FR-014, FR-018 and
+FR-020 (the review budget and the owner-decision rules this unit works
+inside), and the constitution's H-01, H-02, H-03, H-05 and H-06.
 
 ## 0. Scope notes and open questions
 
@@ -38,16 +41,29 @@ sentence outside §6 creates an obligation §6 does not repeat. Inside
 this document a requirement is abbreviated `FR-nnn` and addressed in
 full as `ENS-GSP-SPECQ-001-FR-nnn`.
 
-### 0.2 This unit changes what a drafter is handed, not what `gsp` does
+### 0.2 What a drafter is handed, plus one command that posts nothing
 
 No lane gains a step, no verdict gains a value, no severity class is
 added and no report changes shape. What changes is the text four
-recipes carry, and one new file `bin/gsp` reads and passes in — exactly
-as it already reads and passes `specs/constitution.md`
+recipes carry, and one new file — the skeleton — that `bin/gsp` reads
+and passes in, exactly as it already reads and passes
+`specs/constitution.md`
 (`bin/gsp:2316`, `constitution_text()`). A reviewer who finds this unit
 changing how a round is counted, how a verdict is computed, or what a
 report looks like has found a defect in the implementing change, not a
 design choice.
+
+The one addition that is not drafter-facing text is `gsp paraphrase`
+(§6.8): a new top-level command, opt-in and manual, whose whole output
+is one file under `$GSP_CACHE` and that file's path on stdout. It is
+not a step of any lane, nothing in `bin/gsp` calls it, and it writes
+nothing to GitHub. A round becomes a round when `post_review`
+publishes a review carrying `gsp:review` (`bin/gsp:2080`, `:2115`), and
+rounds are counted from what is on the PR (`bin/gsp:2068-2072`,
+`:2094-2097`); a command that makes no GitHub write can therefore no
+more add a round than `gsp verify` can (FR-018). The paragraph above
+still holds in full: after this unit `gsp` answers one more question
+and decides nothing new.
 
 ### 0.3 The lens targets unowned MUSTs and duplication
 
@@ -83,10 +99,17 @@ feature has produced an opinion, not a review.
   severity class and no report-shape change, the lens never grading
   whether a feature should exist, and H-06 in scope. Each is carried as
   a requirement in §6 and none is reopened here.
+- **OD-E06-1** — "implement all proposed changes" (owner, 2026-11-09).
+  The owner-facing comprehension paraphrase is built, and built as an
+  opt-in, off-PR command: a read-only recipe handed the document and
+  nothing else, an economy rung on the checking vendor, one file under
+  `$GSP_CACHE`, and never a PR comment. §6.8's FR-016..FR-021 carry it;
+  what the call accepted and what it knowingly left weak is in the
+  record, not restated here (ENS-WORKFLOW-001 FR-019).
 
 **Delegated, recorded `proposed`, awaiting the owner's acceptance
 (ENS-WORKFLOW-001 FR-020).** Each is a call taken at the default §6 is
-drafted to, so accepting any of the three moves no requirement; none
+drafted to, so accepting any of the four moves no requirement; none
 blocks adoption or the implementing PR.
 
 - **OD-GSP-SPECQ-001-001** — the storefront corpus's `specs/README.md`
@@ -114,15 +137,25 @@ blocks adoption or the implementing PR.
   in one recipe and has no counterpart in the other, so merging the
   skeleton does not reach it. The call taken is to leave it and name it
   here; correcting it is a separate unit.
+- **OD-GSP-SPECQ-001-005 — `paraphrase-<id>.md` is keyed to the
+  document, not to the PR.** `<id>` is the document's own
+  `**Specification ID:**`, slugged, so a PR argument and a path
+  argument naming the same document write the same file (FR-017
+  item 2). What the call costs is in §5: two PRs amending one document
+  overwrite each other's paraphrase, and a second read of the same
+  document overwrites the first. Keying it to `pr<N>` instead is a
+  one-line change the owner may direct.
 
 **Open, needing a fact, an account or a sign-off only the owner holds:
 none.** Every question this unit raised is either a requirement in §6 or
-one of the four records above.
+one of the six records above.
 
 ### 0.5 What the implementing PR may not quietly widen
 
-- One new file under `recipes/`, and it is the skeleton. No second
-  template, no `templates/` sibling, no shared-fragment mechanism.
+- One new file under `recipes/templates/`, and it is the skeleton. No
+  second template, no `templates/` sibling, no shared-fragment
+  mechanism. The unit's only other new file under `recipes/` is the one
+  recipe FR-016 adds, `recipes/spec-paraphrase.yaml`.
 - No change to `recipes/spec-author.yaml` (the amendment writer), which
   carries no skeleton and is not in scope (§3).
 - No change to the review response schema
@@ -132,6 +165,13 @@ one of the four records above.
 - No change to `sync-goose-config`'s export direction. The skeleton is
   authored in this repository and the installed copy is the derivative,
   the same asymmetry ENS-GSP-SKILL-001 §3 states for `skills/`.
+- No posting path and no new GitHub write. `gsp paraphrase` reads and
+  writes one local file; `libexec/gsp-review-io` gains nothing and is
+  not touched, and no round is created or counted (FR-018).
+- No new step in `gsp define`, `gsp specnew`, `gsp specreview`,
+  `gsp specloop`, `gsp feature` or `gsp loop`, and no new `gsp ready`
+  condition. The operator runs `gsp paraphrase`, or no one does
+  (FR-017 item 5).
 
 ## 1. Purpose
 
@@ -157,6 +197,32 @@ requirements and tells the author to search the codebase rather than
 reinvent. That repository is not vendored here, and §2 cites it as
 evidence about nothing.
 
+**A fourth ask, carried here by amendment (v1.0.2).** On the same day
+the owner asked that something read the finished document the way they
+read it before merging — once, in plain language, with no reading pack
+and no context beyond the document — and say back what it requires.
+The decision is one line, `OD-E06-1`, "implement all proposed
+changes", and it bounded the feature in the same breath: opt-in,
+manual, and never posted to the PR.
+
+It belongs in this unit rather than in its own because it is the same
+complaint from the other end. §6.1's two sections ask the drafter to
+write down what they rejected and what they fear; §6.8 asks a reader
+who knows software and does not know this project whether the result
+can be restated at all. A list of undefined terms does not find a
+document whose terms are all defined but whose parts do not connect;
+the paraphrase does, and a section that cannot be paraphrased is
+itself the finding.
+
+That technique is borrowed from the same repository as the other three
+— `agents/comprehension.md` and `egm-review`'s Stage 6: paraphrase
+first, read the document alone, and, since "you do not know this
+project, you do know software", flag only the terms specific to the
+project. The value lands on the *owner's* merge read rather than on an
+agent's, because agents already get reading packs (`bin/gsp:4618`,
+`:4649`) and a pack is exactly the context this read is defined by not
+having.
+
 ## 2. Evidence
 
 Measured 2026-11-09 against this worktree's base commit (`8383dd3`), the
@@ -164,7 +230,9 @@ installed `~/.config/goose` on this host, and the newest storefront
 corpus copy available offline (its
 `specs/platform/DELIVERY_WORKFLOW_SPECIFICATION.md` reads v1.6.0).
 Figures the problem statement stated and this section corrects are
-marked.
+marked. The paragraphs v1.0.2 adds for §6.8 are measured 2026-11-10
+against the same base commit; one of them reads a branch rather than
+this corpus, and says so.
 
 **The skeleton exists twice, and the copies already differ in ten of
 their twenty-one rows.** `recipes/spec-draft.yaml:96-122` and
@@ -289,6 +357,112 @@ new specification and its records do not red them. `gsp index check`
 reports `ok: 18 docs, 42 records, 0 register rows, 0 warning(s)` at the
 base commit.
 
+**Nothing in the sequence asks whether a document says what the owner
+meant; every recipe that reads one compares it against something
+else.** `recipes/spec-review.yaml` is handed nine parameters
+(`recipes/spec-review.yaml:124-167`) — the constitution, the reading
+pack, the decisions register, the prior findings — and judges the
+document against them. `recipes/spec-verify.yaml` takes two
+(`recipes/spec-verify.yaml:124-131`) and checks the document's factual
+claims against the code. `recipes/crosscheck.yaml` checks claims
+against a source of truth. Each is a comparison. None asks for the
+document restated in the reader's own words.
+
+**The word `paraphrase` is already in four recipes, and in every one it
+is forbidden.** `grep -rin paraphrase recipes/` matches five lines:
+`recipes/intake.yaml:65`, `recipes/prbody.yaml:66` and `:76`,
+`recipes/spec-research.yaml:73`, `recipes/specscan.yaml:30`. Each tells
+its role *not* to paraphrase — "quoted, not paraphrased", "Never
+paraphrase it", "quote the document, do not paraphrase a regulation
+from memory". Those rules are right, govern roles that must carry a
+clause through verbatim, and this unit touches none of them. What
+follows is that the corpus's only use for the word today is a
+prohibition, so there is no existing rule a comprehension read could be
+added to by widening: §6.8 is a separate role or it does not exist.
+
+**Every checking role is handed a reading pack, which is the one piece
+of context this read must not have.** `reading` is a parameter of
+`recipes/spec-review.yaml:138`, `recipes/pr-review.yaml:138` and
+`recipes/spec-review-amendment.yaml:34`; the lane resolves it at
+`bin/gsp:4618` and passes it at `bin/gsp:4649`. `tests/run:636-640`
+asserts that seven *named* recipes each cite `gsp reading pack` —
+`pr-review`, `spec-review`, `pr-fix`, `impl`, `spec-author`,
+`spec-write`, `spec-verify` — as a closed literal list, so a recipe
+that is deliberately packless neither joins that list nor contradicts
+it.
+
+**A cloud command whose whole output is one cache file and its path is
+an existing shape, twice over.** `gsp research` writes
+`$CACHE/brief-<slug>.md` and prints the path before and after the run
+(`bin/gsp:5572-5578`), slugging its own name at `bin/gsp:5570-5571`.
+`gsp verify` runs a read-only recipe and captures to
+`$CACHE/verify-<doc>.md` (`bin/gsp:5581-5600`). `CACHE` is
+`${GSP_CACHE:-$HOME/.cache/gsp}` (`bin/gsp:16`). Neither command posts
+anything, and neither appears on any round or posting path.
+
+**Only one route makes a round, and it is a GitHub write.**
+`post_review` (`bin/gsp:2099-2122`) publishes through
+`libexec/gsp-review-io` at `bin/gsp:2115`, stamped `GSP_MARK`
+(`bin/gsp:2080`); `review_rounds_posted` counts reviews carrying that
+mark (`bin/gsp:2094-2097`) and `rounds_done` counts
+`## Round <n> addressed` comments (`bin/gsp:2068-2072`). The three
+`gh pr comment` writes in `bin/gsp` are `:531` (the fixer's round
+comment) and `:6424`/`:6596` (the two `--reopen` notices). A command
+that calls none of these cannot be counted as a round by any of them.
+
+**`_verdict_schema_recipe` is a closed list, so a new recipe is read as
+prose.** `bin/gsp:1419-1424` names `pr-review`, `spec-review`,
+`spec-verify` and `ready` and nothing else, so a recipe this unit adds
+reaches none of ENS-GSP-VERD-001's extraction path and no verdict is
+expected of it (FR-014).
+
+**The economy rung on the checking vendor exists and is served.**
+`libexec/models.json:20-28` carries `chatgpt_codex/gpt-5.6-luna` with
+`"tier": "ECONOMY"` and `"served_on_plan": true`, which is what
+`libexec/gsp-recipe-lint:234-246` (ENS-GSP-HYG-001 FR-005) requires of
+a pin. `recipes/crosscheck.yaml:8` and `recipes/specscan.yaml:8` are
+the two precedents for `extensions: []` — a recipe with no tools at
+all, which is the strongest available form of "the document and
+nothing else".
+
+**Two existing gate checks constrain a new recipe before it is
+written.** `tests/run:641` fails the gate on any recipe matching
+`Open the exact range with`, `read line RANGES not whole files` or
+`Read the specification end to end` — the third is the natural way to
+word a comprehension read's own instruction, so FR-016 names it. And
+`tests/run:644` fails any of six named recipes that interpolates a
+multi-line parameter without `| indent(2)`, because goose renders
+parameters into the recipe before parsing it as YAML; the list does not
+reach a new recipe, but the failure mode does.
+
+**`tests/prguard`'s command list is itself the completeness check.**
+`tests/prguard:40-43` enumerates every PR-taking subcommand, and the
+comment above it states that a missing one is the defect rather than an
+omission in a test. A new command taking `<pr|spec>` therefore joins
+it, and the suite's two assertions — `-h`/`--help` prints
+`usage: gsp <cmd>`, and nothing is written under `$GSP_CACHE` — are
+satisfiable by a command that validates its argument before it writes.
+
+**ENS-GSP-INDEP-001 is not in this corpus.** `grep -rn INDEP specs/`
+matches nothing at the base commit; the document exists on the branch
+`feat/gsp-reviewer-independence` (read there 2026-11-10) and is not
+merged. Its FR-008 names five checking roles — `spec-review`,
+`spec-verify`, `pr-review`, `spec-review-amendment`,
+`pr-review-amendment` — as a **closed** list, and requires that for any
+other recipe the rung filter be a no-op with no ledger or registry
+lookup at all. That is the sentence FR-019 disagrees with, and FR-019
+says so rather than assuming the list is open.
+
+**The recipe count moves by one.** 29 `*.yaml` under `recipes/` at the
+base commit, 30 after this unit. The YAML-parse sweep at
+`tests/hardening:935-938` and
+`gsp-recipe-lint --recipes recipes --registry libexec/models.json`
+both iterate the directory, so the new recipe is covered by both with
+no change to either. It needs no manifest line either:
+`libexec/gsp-recipe-sync:86` installs every `*.yaml` under `recipes/`
+and `sync-goose-config:206`/`:213` export them, which is exactly why
+only the non-YAML skeleton needs the manifest route (FR-007).
+
 ## 3. Scope
 
 In scope: one new file `recipes/templates/spec-skeleton.md`; in
@@ -304,6 +478,15 @@ paragraph and its `version:` bump; in `recipes/spec-review.yaml`, check
 `tests/specq` suite sourced by `tests/run`; and a one-paragraph
 amendment to ENS-GSP-INSTALL-001 FR-001 and FR-008 with its change file.
 
+Also in scope, from v1.0.2: one new file `recipes/spec-paraphrase.yaml`;
+in `bin/gsp`, the `paraphrase` subcommand, its `SUBCMD_USAGE` row and
+its `gsp help` row; one line in `README.md`'s `## Commands` block; one
+row in `skills/gsp-operator/references/pointers.md`; `paraphrase` added
+to `tests/prguard`'s `PG_CMDS` list; the paraphrase cases in
+`tests/specq`; and, only if ENS-GSP-INDEP-001 is merged first, the
+one-line amendment to its FR-008 list that FR-019 orders, with its
+change file.
+
 Out of scope: `recipes/spec-author.yaml`,
 `recipes/spec-review-amendment.yaml`, `recipes/spec-verify.yaml`,
 `recipes/intake.yaml` and every other recipe; the review response schema
@@ -311,7 +494,14 @@ and every recipe's copy of it; `libexec/gsp-recipe-sync`;
 `libexec/gsp-recipe-lint` and its exception list; the export direction
 of `sync-goose-config`; the storefront repository's `specs/README.md`
 (OD-GSP-SPECQ-001-001); every document that already exists in either
-corpus; and every specification other than ENS-GSP-INSTALL-001.
+corpus; and every specification other than ENS-GSP-INSTALL-001 and the
+one conditional amendment FR-019 names.
+
+Also out of scope, from v1.0.2: any posting path for the paraphrase and
+any change to `libexec/gsp-review-io`; ENS-WORKFLOW-001 FR-012 and
+FR-013; `recipes/spec-review.yaml`'s and `recipes/spec-verify.yaml`'s
+parameters; `SKILL.md`'s step list; and testing
+ENS-GSP-INDEP-001's rung filter, which is that unit's own gate.
 
 ## 4. Alternatives considered
 
@@ -356,6 +546,42 @@ reverse (ENS-WORKFLOW-001 FR-020).
 - **Fix the skeleton's stale `### 0.5 Version history` row here.** Not
   asked for, and it changes what documents in another repository's
   corpus look like; recorded as OD-GSP-SPECQ-001-003 (§0.4).
+  *Rejected by drafter (proposed).*
+
+The rows below belong to §6.8, added by v1.0.2.
+
+- **Post the paraphrase to the PR as a comment.** It would be a review
+  round in everything but name — a model's reading of the document,
+  published on the review surface — so ENS-WORKFLOW-001 FR-012's round
+  budget and FR-013's report shape would both have to move to admit it,
+  and this unit changes neither (FR-014). *Rejected by owner*
+  (OD-E06-1: off-PR, opt-in, manual).
+- **Fold it into `spec-review` as a check g.** The reading pack is
+  precisely what this read must not have, and
+  `recipes/spec-review.yaml:138` declares it — a reviewer handed a pack
+  cannot un-read it. It would also spend the eight-finding budget on
+  prose that grades nothing. *Rejected by owner.*
+- **Make it a step of `gsp specloop`.** Every round would pay for a
+  paraphrase nobody asked for, and the owner's merge read happens once.
+  *Rejected by owner* (OD-E06-1: opt-in and manual only).
+- **Run it on a frontier rung.** A comprehension read is not a
+  judgement, and a frontier rung spent here is a rung not spent on a
+  review round. *Rejected by owner* (OD-E06-1 names the economy tier
+  on the checking vendor).
+- **Give the recipe the developer extension and an `outfile`
+  parameter, the shape `gsp research` uses (`bin/gsp:5576`).** It would
+  let the paraphraser read the repository, which is the one thing this
+  read is defined by not doing, and it would give a read-only role a
+  write capability. The wrapper writes the file instead (FR-017
+  item 3). *Rejected by drafter (proposed).*
+- **Hard-depend on ENS-GSP-INDEP-001's rung filter.** That unit is not
+  in this corpus (§2), so a hard dependency would make this one
+  unbuildable until it lands. FR-019 states the conditional and names
+  the sentence it disagrees with instead.
+  *Rejected by drafter (proposed).*
+- **Key the output file to the PR number.** Recorded as
+  OD-GSP-SPECQ-001-005 (§0.4); the call taken keys it to the document,
+  so one document has one paraphrase.
   *Rejected by drafter (proposed).*
 
 ## 5. Risks and failure modes
@@ -415,6 +641,45 @@ the owner decision accepting the risk.
   apart again, somewhere new.** Noticed by: nothing today. Mitigated:
   FR-015 asserts the §3 heading and the research heading as literals in
   `tests/specq`, so a one-sided edit reds the gate.
+
+The rows below belong to §6.8, added by v1.0.2.
+
+- **The paraphrase is never run, because nothing runs it.** Noticed
+  by: nobody — an opt-in command that is never called leaves no trace.
+  **Accepted** — OD-E06-1 made it opt-in and manual, and §8's fourth
+  figure counts that the read exists, not that the owner used it. A
+  mandatory paraphrase is the alternative §4 records as rejected.
+- **A later edit gives `gsp paraphrase` a posting path, and it becomes
+  an unbudgeted review round.** Noticed by: `bash tests/run`, at once
+  — FR-021 case 4 fails on any shimmed `gh` call other than
+  `pr view`. Mitigated.
+- **Until ENS-GSP-INDEP-001 lands, the paraphraser may be a sibling of
+  the model that wrote the document.** Noticed by: nobody; the output
+  carries no provenance line of its own. **Accepted, and bounded** —
+  FR-019 applies the filter the moment that unit is present, and the
+  paraphrase grades nothing (FR-018), so a self-read yields a weak
+  paragraph rather than a wrong verdict. A provenance line for the
+  paraphrase is ENS-GSP-INDEP-001 FR-014's surface, not this unit's.
+- **The economy rung restates a dense document wrongly, and the owner
+  reads the restatement as a finding.** Noticed by: the owner, who is
+  holding the document the paraphrase is of. **Accepted** — nothing
+  consumes the file, and no test can grade a paraphrase's fidelity
+  (§8).
+- **The file is overwritten, so an earlier read is lost.** Noticed by:
+  the owner, finding one file where two reads happened. **Accepted** —
+  OD-GSP-SPECQ-001-005 keys the file to the document and states this
+  cost; keying it to `pr<N>` loses the property that one document has
+  one paraphrase.
+- **`recipes/spec-paraphrase.yaml` is written saying "Read the
+  specification end to end" and reds the gate.** Noticed by:
+  `bash tests/run`, at once — `tests/run:641` greps every recipe for
+  that literal. Mitigated: FR-016 item 7 names all three forbidden
+  phrases before the recipe is written.
+- **The whole document is interpolated into one parameter and exceeds
+  the pin's context.** Noticed by: the lane, as a context failure
+  through the existing ladder classification. Mitigated: FR-017 item 4
+  makes that halt non-zero and write no file, so a truncated
+  paraphrase is never mistaken for a complete one.
 
 ## 6. Requirements
 
@@ -844,7 +1109,10 @@ when any of these is true:
    `version:`;
 6. any line of `recipes/templates/spec-skeleton.md` exceeds 80 columns
    (H-01) — the same sweep `tests/skill` already applies to the
-   operator skill's files.
+   operator skill's files;
+7. any of FR-021's six conditions holds. §6.8's cases live in this same
+   suite and under this same offline rule; FR-021 lists them rather
+   than restating them here.
 
 A false positive has one escape hatch and it is not a suppression list:
 the recipe or the skeleton is rewritten so it no longer carries the
@@ -858,7 +1126,251 @@ removed, an `instructions:` with check f removed, an unbumped
 `version:`, an 81-column line — and each asserted to fail; plus one case
 asserting the real `recipes/` tree passes every check.
 
-### 6.8 Implementing-PR hand-off
+### 6.8 The owner-facing comprehension paraphrase
+
+| ID | Requirement |
+|---|---|
+| **FR-016** | One recipe: the document alone, no tools, economy rung. |
+| **FR-017** | `gsp paraphrase <pr\|spec>` writes one file, prints it. |
+| **FR-018** | It makes no GitHub write, so it is never a round. |
+| **FR-019** | The checking-role rung filter applies once it exists. |
+| **FR-020** | Four discovery surfaces carry the command, one row each. |
+| **FR-021** | `tests/specq` proves it packless, written and silent. |
+
+**FR-016.** `recipes/spec-paraphrase.yaml` is added at `version: 1.0.0`,
+and it is the only recipe this unit adds. These properties are
+requirements; the recipe's prose is the implementer's
+(ENS-WORKFLOW-001 §2.4).
+
+1. **The document and nothing else.** Exactly one parameter,
+   `document`, `input_type: string`, `requirement: required`, carrying
+   the whole text of the document untruncated. It is interpolated in
+   `prompt:` as `{{ document | indent(2) }}` and never in
+   `instructions:` (ENS-GSP-HYG-001 FR-006; the indent because goose
+   renders parameters before parsing the YAML, §2). The recipe declares
+   no `reading` parameter, no `constitution`, no `decisions`, no
+   `brief` and no `pr`; it does not cite `gsp reading pack`; and it is
+   not added to `tests/run:636-640`'s closed list of recipes that must.
+2. **No tools.** `extensions: []`, the form `recipes/crosscheck.yaml:8`
+   and `recipes/specscan.yaml:8` already take. A paraphraser that can
+   read the repository is no longer reading the document alone, and one
+   that can write is not read-only; the empty list removes both
+   capabilities instead of forbidding them in prose. A top-level
+   `extensions:` key is present either way, which ENS-GSP-HYG-001
+   FR-003 requires of every recipe.
+3. **Economy tier on the checking vendor.**
+   `goose_provider: chatgpt_codex`, `goose_model: gpt-5.6-luna`,
+   `temperature: 0.0` — `"tier": "ECONOMY"` and
+   `"served_on_plan": true` at `libexec/models.json:20-28`, which is
+   what `libexec/gsp-recipe-lint:234-246` requires of a pin. The
+   `description:` names no model or provider other than this pin
+   (ENS-GSP-HYG-001 FR-004).
+4. **Four output headings, in this order, and no verdict.**
+   `What this requires`, `What it says exists today`,
+   `Sections I could not paraphrase`, `Undefined project-specific
+   terms`. The recipe carries no `response:` block: `bin/gsp:1419-1424`
+   is a closed list of the four recipes whose output is parsed as
+   verdict JSON, this is not one of them, and so the output is prose
+   that reaches none of ENS-GSP-VERD-001's extraction path (FR-014).
+5. **A section that cannot be paraphrased is the finding.** The third
+   heading is not an apology. The recipe states that a section the
+   reader cannot restate is reported there rather than skipped or
+   guessed at, and that an empty heading is written as one line saying
+   so rather than omitted — the same rule FR-010 gives the research
+   brief, for the same reason: an omitted heading and an empty one are
+   different facts.
+6. **Only project-specific terms.** The recipe states that the reader
+   knows software and does not know this project, so a term belongs
+   under the fourth heading only when it is specific to this project —
+   a document id, a path, a command, a role name, a repository noun —
+   and never because it is a term of art the reader could look up.
+7. **Three phrases it may not contain.** `tests/run:641` fails the gate
+   on any recipe matching `Open the exact range with`,
+   `read line RANGES not whole files` or
+   `Read the specification end to end`. The third is the natural way to
+   word this recipe's own instruction, so it is named here: the
+   instruction is worded some other way.
+
+The recipe needs no `install-manifest.txt` line. It is a `*.yaml` under
+`recipes/`, so `libexec/gsp-recipe-sync:86` plans it and
+`sync-goose-config:206`/`:213` export it, exactly as they do the other
+29 (§2) — which is why only the non-YAML skeleton needs the manifest
+route FR-007 builds.
+*Acceptance:* `tests/specq` asserts the file parses as YAML; that
+`parameters[]` holds exactly one entry, `key: document` with
+`requirement: required`; that the file contains neither `key: reading`
+nor a `response:` key; that `extensions:` is the empty list; that
+`goose_provider` and `goose_model` read `chatgpt_codex` and
+`gpt-5.6-luna`; that `{{ document | indent(2) }}` appears in the
+`prompt:` value and `{{` appears nowhere in the `instructions:` value;
+that the four headings of item 4 appear in the stated order; that the
+file matches none of item 7's three phrases; that
+`gsp-recipe-lint --recipes recipes --registry libexec/models.json`
+exits 0 reporting 30 clean recipes; and that no line exceeds 80 columns
+(H-01).
+
+**FR-017.** `gsp paraphrase <pr|spec>` is a new top-level command of
+`bin/gsp`, and the following are requirements of it.
+
+1. **It resolves exactly one document.** A numeric argument is a PR:
+   the document is `gh pr view <pr> --json files` filtered through
+   `governing_specs` (`bin/gsp:2995-3000`), first match — the same
+   resolution `bin/gsp:3994` and `:5197` already perform. A
+   non-numeric argument is a path or a document id, resolved by
+   `resolve_spec` (`bin/gsp:3081`). A PR whose diff touches no
+   specification, and an argument that resolves to nothing, each exit
+   non-zero saying which, before anything is written.
+2. **It writes `$GSP_CACHE/paraphrase-<id>.md` and prints that path.**
+   `<id>` is the document's own `**Specification ID:**` as
+   `spec_id_of` reads it (`bin/gsp:3002-3007`), lower-cased with every
+   run of non-alphanumerics collapsed to a single `-` — the slug rule
+   `bin/gsp:5570-5571` already uses — so the same document reached
+   through its PR and through its path writes one file
+   (OD-GSP-SPECQ-001-005). A document that states no id falls back to
+   `pr<N>` for the PR form and to the file's base name for the other.
+   `CACHE` is `${GSP_CACHE:-$HOME/.cache/gsp}` (`bin/gsp:16`).
+3. **The wrapper writes the file; the agent cannot.** The lane captures
+   the run's output to that path, the way `gsp verify` captures to
+   `$CACHE/verify-<doc>.md` (`bin/gsp:5588`). The recipe has no tools
+   (FR-016 item 2) and therefore no `outfile` parameter: `gsp
+   research`'s shape, where the model writes its own file
+   (`bin/gsp:5576`), is neither available here nor wanted (§4). This is
+   the house asymmetry `bin/gsp:2077-2079` already states for reviews
+   — the agent reports, the wrapper writes.
+4. **A run that produces nothing fails loudly.** An empty or missing
+   file exits non-zero naming the path, the way `bin/gsp:5577` already
+   does for the research brief. A document too large for the pin's
+   context fails as a context failure through the existing ladder
+   classification and writes no file, so a truncated paraphrase is
+   never left behind looking complete.
+5. **Opt-in and manual.** Nothing in `bin/gsp` calls it. It is not a
+   step of `define`, `specnew`, `specreview`, `specloop`, `feature`,
+   `review` or `loop`; it is not a `gsp ready` condition; and no gate
+   runs it.
+
+*Acceptance:* `tests/specq` asserts, with `goose` replaced by a shim
+that records its argv and answers with fixture prose and `gh` replaced
+by a shim that logs every call, that `gsp paraphrase <spec>` on a
+fixture document writes `$GSP_CACHE/paraphrase-<id>.md`, prints that
+path on stdout, and passes `document` as a parameter whose value
+contains a line of that document; that `gsp paraphrase <pr>` resolves
+the same document from a shimmed `--json files` list and writes the
+same path; that a PR whose file list names no specification exits
+non-zero and writes nothing; and that an empty shim answer exits
+non-zero naming the path.
+
+**FR-018.** `gsp paraphrase` makes no GitHub write. It calls no
+`gh pr comment`, no `gh pr review`, no writing `gh api`, and no
+`libexec/gsp-review-io post`; the only `gh` call it may make at all is
+FR-017 item 1's read-only `gh pr view --json files`.
+
+It is therefore not a review round. A round is published by
+`post_review` through `bin/gsp:2115` under `GSP_MARK` (`bin/gsp:2080`)
+and counted from the PR by `review_rounds_posted`
+(`bin/gsp:2094-2097`) and `rounds_done` (`bin/gsp:2068-2072`); a
+command that writes nothing to the PR is invisible to all three.
+ENS-WORKFLOW-001 FR-012's round budget is unchanged, FR-013's report
+shape is unchanged, and no `findings[]`, `decisions[]`, severity or
+verdict is produced (FR-014). The paraphrase is advice the owner reads
+before merging: it grades nothing, it cannot make a PR `NOT READY`,
+and nothing reads it back. This is also why the unit stays inside
+H-06 — a command that never touches the review surface adds no
+behaviour visible to ENS-WORKFLOW-001 and redefines none of it.
+*Acceptance:* `tests/specq` asserts, with `gh` shimmed to log every
+call (the `GH_CALLS` shape `tests/continuity:33-37` uses), that a
+`gsp paraphrase` run logs no `gh` call other than `pr view`, and in
+particular no `pr comment`, no `pr review` and no `api`; that the run
+leaves no round file, case file or outbox entry under `$GSP_CACHE`,
+only the paraphrase file; and that the document-argument form still
+writes its file with `gh` made to fail entirely.
+
+**FR-019.** Once ENS-GSP-INDEP-001 is present in this repository,
+`spec-paraphrase` is one of its FR-008 checking roles, so FR-009's rung
+filter applies to it and the paraphraser is never a model of the family
+that authored the branch under work. Until that unit is merged,
+`gsp paraphrase` runs on its recipe pin (FR-016 item 3) and no filter
+is applied.
+
+That conditional is stated rather than assumed, because the two
+documents disagree today: ENS-GSP-INDEP-001 FR-008's checking-role list
+is **closed**, does not name `spec-paraphrase`, and requires that for
+any other recipe the filter be a no-op with no ledger or registry
+lookup at all (§2). The reconciliation is ordered rather than argued —
+whichever of the two implementing PRs lands second carries the one-line
+amendment adding `spec-paraphrase` to that list, with its change file
+and that document's own version bump. If ENS-GSP-INDEP-001 is not
+merged when this unit's implementing PR is built, that PR carries no
+such amendment, FR-019's first paragraph's second sentence is the whole
+behaviour, and the disagreement is recorded here rather than resolved.
+No other sentence of either document moves.
+*Acceptance:* `tests/specq` asserts the conditional and never the
+filter: that `gsp paraphrase` completes on its recipe pin, with no
+ledger or registry lookup, in a tree whose `bin/gsp` carries no
+checking-role filter. The implementing PR's body states which of the
+two cases applied and links the amendment when one was owed. The
+filter's own behaviour is ENS-GSP-INDEP-001's to test
+(its FR-008..FR-011) and is never re-tested here.
+
+**FR-020.** The command is discoverable on four surfaces, one row each,
+and no surface gains anything else:
+
+1. **`bin/gsp`'s usage table.** `SUBCMD_USAGE[paraphrase]`
+   (`bin/gsp:120`), its first line beginning `usage: gsp paraphrase`,
+   and `subcmd_help paraphrase "${1:-}"` as the subcommand's first
+   statement — before any cache write, `gh` call or model call
+   (`bin/gsp:167-174`).
+2. **`gsp help`.** One row beside `gsp verify`'s (`bin/gsp:6731`),
+   naming the `<pr|spec>` argument form, that the output is a file
+   under `$GSP_CACHE`, and that nothing is posted.
+3. **`README.md`.** One line in the `## Commands` block beside
+   `gsp verify`'s (`README.md:450`).
+4. **The operator skill.** One row in
+   `skills/gsp-operator/references/pointers.md`'s "Read it from"
+   table, pointing the owner's plain-language read of a document at
+   `gsp paraphrase <pr|spec>`. It carries no flag, default or value of
+   its own (ENS-GSP-SKILL-001 FR-003), and `SKILL.md`'s step list
+   gains nothing: the command is opt-in, and a step would make it
+   procedure (§0.2).
+
+*Acceptance:* `tests/specq` asserts each of the four surfaces by
+literal; and `paraphrase` is added to `tests/prguard`'s `PG_CMDS`
+(`tests/prguard:40-43`), whose own comment makes the list the
+completeness check for a PR-taking subcommand — so `-h`/`--help`
+printing `usage: gsp paraphrase` with nothing written under
+`$GSP_CACHE`, and a non-numeric argument exiting non-zero having
+written nothing, are both gated there. The non-numeric case passes
+because FR-017 item 1 resolves the argument, and fails to, before
+anything is written.
+
+**FR-021.** `tests/specq` carries the paraphrase cases under the same
+rule FR-015 sets for the rest of the suite: offline, no network request
+and no model call, the same result with `gh` and `goose` made to fail.
+It fails when any of these is true:
+
+1. `recipes/spec-paraphrase.yaml` is absent; declares a `reading`
+   parameter; declares any parameter other than `document`; carries a
+   non-empty `extensions:`; carries a `response:` block; or pins
+   anything other than `chatgpt_codex`/`gpt-5.6-luna`;
+2. a `gsp paraphrase` run passes any `--params` other than `document`,
+   or passes a `document` value that is not the resolved document's own
+   text;
+3. that run writes no file at `$GSP_CACHE/paraphrase-<id>.md`, or does
+   not print that path;
+4. that run's shimmed `gh` log carries any call other than `pr view` —
+   in particular any `pr comment`, `pr review` or `api` call;
+5. `recipes/spec-paraphrase.yaml` matches one of `tests/run:641`'s
+   three forbidden phrases, or any of its lines exceeds 80 columns;
+6. any of FR-020's four surfaces lacks its row.
+
+*Acceptance:* the cases above, each driven by a throwaway copy of
+`recipes/` and a throwaway `$GSP_CACHE` carrying exactly one injected
+fault and leaving the real tree unmodified — a deleted recipe, an added
+`reading` parameter, a non-empty `extensions:`, a `response:` block, a
+foreign pin, a shim that records a `gh pr comment`, a usage table with
+the row removed, an 81-column line — and each asserted to fail; plus
+one case asserting the real tree passes every check.
+
+### 6.9 Implementing-PR hand-off
 
 Every obligation this document places on the implementing PR's body:
 
@@ -874,7 +1386,13 @@ Every obligation this document places on the implementing PR's body:
 | §6.6 FR-014 | The `cmp` result for the `response:` block. |
 | §6.6 FR-014 | The `cmp` result for the three budget paragraphs. |
 | §6.7 FR-015 | The `tests/specq` check count; `tests/run` exits 0. |
-| §8 | The three success figures, measured on the PR's head. |
+| §6.8 FR-016 | The lint line, reading 30 recipe(s) clean. |
+| §6.8 FR-017 | The printed path, and the file's four headings. |
+| §6.8 FR-018 | The shimmed `gh` log for a paraphrase run. |
+| §6.8 FR-019 | Which of the two cases applied; the amendment if owed. |
+| §6.8 FR-020 | The four discovery rows, quoted. |
+| §6.8 FR-021 | The `tests/specq` paraphrase case count. |
+| §8 | The four success figures, measured on the PR's head. |
 
 ## 7. Non-goals
 
@@ -903,10 +1421,20 @@ Every obligation this document places on the implementing PR's body:
   severity (§0.3, FR-012).
 - Any change to `libexec/gsp-recipe-lint` or its FR-006 exception list.
   FR-005 works inside the existing rule rather than widening it.
+- Posting the paraphrase anywhere, or reading it back. It is never a
+  review round, never a finding, never a `decisions[]` entry and never
+  a verdict input (FR-018; ENS-WORKFLOW-001 FR-012, FR-013).
+- Making the paraphrase mandatory: no lane step, no `gsp ready`
+  condition, no gate that runs it (FR-017 item 5, §4).
+- Amending ENS-GSP-INDEP-001 unconditionally, or testing its rung
+  filter here. FR-019 states a conditional and an order, and nothing
+  else (§3).
+- Grading a paraphrase's fidelity, or deriving any number from it
+  beyond §8's fourth figure, which counts that the read exists.
 
 ## 8. Success metric
 
-Three countable figures, each measured on the implementing PR's head and
+Four countable figures, each measured on the implementing PR's head and
 stated in its body:
 
 - **Copies of the skeleton in the repository.** Before: 2
@@ -922,17 +1450,27 @@ stated in its body:
   anything saying so.** Before: all of them; the reviewer is told not to
   look (`recipes/spec-review.yaml:252-254`). Target: 0, via one line in
   the record finding check e already produces (FR-011 row 3).
+- **Steps in the sequence that read a finished document with no reading
+  pack and no context beyond the document.** Before: 0 — every recipe
+  that reads a document compares it against something else, and every
+  checking role is handed a pack (§2). Target: 1, asserted by
+  `tests/specq` as a recipe with exactly one `document` parameter, no
+  `reading` parameter and `extensions: []` (FR-016, FR-021).
 
-The first and third are exact and asserted by `tests/specq`. The second
-counts prompts, not sincerity.
+The first, third and fourth are exact and asserted by `tests/specq`.
+The second counts prompts, not sincerity.
 
 Deliberately not a metric: whether the alternatives a document records
 are the real ones, and whether the risks it names are the ones that
 materialise. A one-line `Alternatives considered: none credible - <why>`
 is permitted by FR-002 and no test can grade whether it was earned (§5).
+Nor is a paraphrase's fidelity a metric: the fourth figure counts that
+the read exists, never that its restatement was right, and nothing
+consumes the file to check (FR-018, §5).
 The honest statement is that the gate measures whether the question was
 *asked*; only a later retro — reading rounds in which a reviewer cited
-an alternative the brief listed — can measure whether it was answered.
+an alternative the brief listed, and merges the owner made after
+reading a paraphrase — can measure whether it was answered.
 
 ## 9. Acceptance
 
@@ -945,13 +1483,18 @@ This specification is satisfied when:
 2. `env -i HOME=<home> PATH=<path> bash tests/run` exits 0.
 3. Every recipe under `recipes/` still parses as YAML, and
    `gsp-recipe-lint --recipes recipes --registry libexec/models.json`
-   still reports every recipe clean (29 today, §2).
+   still reports every recipe clean — 30 after this unit, 29 today
+   (§2).
 4. No line added or modified exceeds 80 columns,
-   `recipes/templates/spec-skeleton.md` included (H-01, FR-015).
+   `recipes/templates/spec-skeleton.md` and
+   `recipes/spec-paraphrase.yaml` included (H-01, FR-015, FR-021).
 5. No file's execute mode changes: this unit adds no executable script,
-   and `recipes/templates/spec-skeleton.md` is added 644 (H-01).
+   and `recipes/templates/spec-skeleton.md` and
+   `recipes/spec-paraphrase.yaml` are each added 644 (H-01).
 6. All four recipes this unit touches have bumped `version:` (H-03;
-   FR-006, FR-010, FR-011).
+   FR-006, FR-010, FR-011), and the fifth —
+   `recipes/spec-paraphrase.yaml` — is added at `version: 1.0.0`
+   (FR-016).
 7. The PR carries no secret, key or token (H-04); `.gitignore` is
    unchanged or only extended.
 8. `gsp index check` reports `ok` with 0 warnings and resolves
@@ -964,7 +1507,19 @@ This specification is satisfied when:
 10. `sync-goose-config --check` reports a drift row for a hand-edited
     installed skeleton, and a plain export sync after `--install`
     stages nothing for that path (FR-007).
-11. This specification PR and its implementing PR are never
+11. `gsp paraphrase` resolves a document from either a PR number or a
+    path, writes `$GSP_CACHE/paraphrase-<id>.md`, prints that path, and
+    makes no GitHub write other than `gh pr view --json files` —
+    asserted offline with `gh` and `goose` shimmed (FR-017, FR-018,
+    FR-021).
+12. `recipes/spec-paraphrase.yaml` declares one `document` parameter,
+    no `reading` parameter, `extensions: []` and no `response:` block,
+    and pins `chatgpt_codex`/`gpt-5.6-luna`; and each of FR-020's four
+    discovery surfaces carries its row (FR-016, FR-020).
+13. The implementing PR states which of FR-019's two cases applied, and
+    carries the ENS-GSP-INDEP-001 FR-008 amendment with its change file
+    if and only if that unit was merged first (FR-019).
+14. This specification PR and its implementing PR are never
     self-merged (H-05, ENS-WORKFLOW-001 §5).
 
-**History:** see specs/changes/, newest v1.0.1
+**History:** see specs/changes/, newest v1.0.2
