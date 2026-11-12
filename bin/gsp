@@ -1607,7 +1607,7 @@ fi
 # FR-008: the checking roles, closed and in ONE place. Any other recipe
 # takes the no-op path, where no ledger and no registry read is made.
 INDEP_CHECKING_ROLES="spec-review spec-verify pr-review
-spec-review-amendment pr-review-amendment"
+spec-review-amendment pr-review-amendment spec-paraphrase"
 # FR-007: the author roles, likewise. A role outside this list records
 # nothing - the ledger holds work that landed, by a writer.
 INDEP_AUTHOR_ROLES="impl pr-fix spec-draft spec-write spec-author docs"
@@ -7627,7 +7627,8 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            is read and nothing else, so no value of it lets a
                            model review its own work.
                            A checking role (spec-review, spec-verify,
-                           pr-review and the two -amendment recipes) drops
+                           pr-review, the two -amendment recipes and
+                           spec-paraphrase) drops
                            every rung whose model family wrote this branch -
                            caller pins included - keeps same-vendor
                            non-identical rungs as a last-resort tail, logs

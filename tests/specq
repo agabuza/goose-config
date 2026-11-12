@@ -1167,13 +1167,22 @@ pq_extra=$(find "$PQ_CACHE1" \( -name '*round*' -o -name '*findings*' \
             -o -path '*case*' -o -path '*outbox*' \) -print 2>/dev/null)
 [[ -z $pq_extra ]] || fail "FR-018 the run left round/case/outbox state:
 $pq_extra"; ok
-# FR-019, second case: ENS-GSP-INDEP-001 is not present in this tree, so
-# the run is on the recipe's own pin and no filter is applied. No
-# checking-role filter exists to look a ledger or a registry up with,
-# and `spec-paraphrase` is in no reviewer pair, so no balanced-pair
-# counter was written either.
-grep -q 'checking_role\|independence_filter' "$repo/bin/gsp" \
-  && fail "FR-019 bin/gsp carries a checking-role filter"; ok
+# FR-019 asserts the conditional, never the filter (INDEP-001 tests
+# that). Without ENS-GSP-INDEP-001 the tree carries no checking-role
+# filter at all; with it - this tree, since both units are merged -
+# `spec-paraphrase` is on INDEP-001 FR-008's closed list (the one-line
+# amendment FR-019 orders of whichever unit lands second). Either way
+# `spec-paraphrase` is in no reviewer pair, so no balanced-pair counter
+# was written.
+if grep -q '^INDEP_CHECKING_ROLES=' "$repo/bin/gsp"; then
+  pq_roles=$(sed -n '/^INDEP_CHECKING_ROLES="/,/"$/p' "$repo/bin/gsp")
+  grep -qw 'spec-paraphrase' <<<"$pq_roles" \
+    || fail "FR-019 INDEP-001 is merged but spec-paraphrase is not a" \
+            "checking role: $pq_roles"
+else
+  grep -q 'checking_role\|independence_filter' "$repo/bin/gsp" \
+    && fail "FR-019 bin/gsp carries a checking-role filter"
+fi; ok
 [[ ! -e "$PQ_CACHE1/rr-spec-paraphrase.count" ]] \
   || fail "FR-019 the run made a balanced-pair ledger lookup"; ok
 

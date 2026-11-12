@@ -7,7 +7,7 @@ to it. OD-GSP-INDEP-001-001, -002, -003, -006, -007 and -008 are
 `accepted` (owner, 2026-11-10); -004 and -005 stay `proposed` at the
 defaults §4 already makes binding. -008 is settled by exempting generated
 `specs/state/*.md` files from H-01's 80-column rule in the constitution.
-**Version:** 1.0.3
+**Version:** 1.0.4
 **Date:** 2026-11-10
 **Owners:** the repository owner (adoption, OD-E00-1, and the three
 open calls); no other approver.
@@ -27,7 +27,7 @@ ENS-GSP-CORPUS-001 (FR-004/FR-006 for registration, FR-007 for the
 generated `specs/state/` files, and FR-002 for the constitution's own
 text — the H-01 breach §7 item 4 declares is reconcilable only there),
 and the constitution's H-01, H-02, H-05, H-06 and P-01.
-**History:** see specs/changes/, newest v1.0.3
+**History:** see specs/changes/, newest v1.0.4
 
 ## 0. Scope notes and open questions
 
@@ -687,7 +687,13 @@ none; `GSP_SERVED_PROVIDER`/`_MODEL` read back as the served rung.
 ```text
 spec-review  spec-verify  pr-review
 spec-review-amendment  pr-review-amendment
+spec-paraphrase
 ```
+
+`spec-paraphrase` was added in v1.0.4 by the reconciliation
+ENS-GSP-SPECQ-001 FR-019 orders: whichever of the two implementing PRs
+lands second carries it. The paraphraser checks a spec for its owner,
+so it must not be a model of the family that authored the branch.
 
 The list is closed and lives in one place in `bin/gsp`. For any other
 recipe, rung selection MUST behave byte-identically to today: the filter
