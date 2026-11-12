@@ -99,6 +99,28 @@ GSP_CACHE="$L/c-fr001c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
   ladder "$L/s-fr001c.sh" \
   || fail "FR-001 negative control turned a real result into a failure"; ok
 
+# A spent Codex window: goose prints its error block, THEN the
+# action-limit question. That is quota (wait), not action_limit (step).
+cat > "$L/s-fr001d.sh" <<'EOF'
+t=$'goose is ready\n'\
+$'Ran into this error: Rate limit exceeded: The usage limit has been'\
+$' reached.\n\nPlease retry if you think this is a transient error.\n'\
+$"I've reached the maximum number of actions I can do without user"\
+$' input. Would you like me to continue?'
+got=$(classify_out "$t" 0)
+[[ $got == quota ]] \
+  || { echo "spent-window fixture classified $got, want quota"; exit 1; }
+t=$'goose is ready\nsome work\n'\
+$"I've reached the maximum number of actions I can do without user"\
+$' input. Would you like me to continue?'
+got=$(classify_out "$t" 0)
+[[ $got == action_limit ]] \
+  || { echo "plain action limit classified $got"; exit 1; }
+EOF
+GSP_CACHE="$L/c-fr001d" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  ladder "$L/s-fr001d.sh" \
+  || fail "FR-001 spent Codex window filed as action_limit"; ok
+
 # --- FR-002: no second mechanism - the existing quota/transient switch -
 # already drives the fallback once FR-001 reclassifies an error-only ok.
 # Recipe "impl" carries no post-condition (FR-003), so this case is
