@@ -153,6 +153,14 @@ declare -A SUBCMD_USAGE=(
   [integrate]='usage: gsp integrate <pr>'
   [worktree]='usage: gsp worktree <pr>'
   [ready]='usage: gsp ready <pr> [gate-label]   (local, free)'
+  # ENS-GSP-SPECQ-001 FR-020 item 1. `paraphrase` takes a PR number OR a
+  # document, so its guard is `reading`'s shape - help first, then
+  # need_pr on the numeric branch only. The row is here because this map
+  # is the single source for both messages.
+  [paraphrase]='usage: gsp paraphrase <pr|spec>   (cloud, read-only)
+     The document in plain language, for the owner, under four headings.
+     Writes $GSP_CACHE/paraphrase-<id>.md and prints that path. It posts
+     nothing to the PR and it is never a review round.'
   [build-pr]='usage: gsp build-pr <merged-spec-pr> ["focus"] [max-rounds]
      [--round-cap <n> --round-cap-reason "<text>"]'
   [case]="usage: gsp case <pr> [--json] [--prior] [--rebuild]
@@ -6186,6 +6194,71 @@ verify)
   note "report -> $out"
   ;;
 
+paraphrase)
+  subcmd_help paraphrase "${1:-}"
+  # ENS-GSP-SPECQ-001 §6.8. The owner's plain-language read of ONE
+  # document, before they decide whether it says what they meant.
+  #
+  # It grades nothing and it posts nothing (FR-018): no `gh pr comment`,
+  # no `gh pr review`, no writing `gh api`, no gsp-review-io - the only
+  # `gh` call it makes at all is the read-only `pr view --json files`
+  # below. So it is invisible to post_review, review_rounds_posted and
+  # rounds_done, and the round budget is untouched. It is also opt-in
+  # and manual (FR-017 item 5): nothing in this file calls it, it is no
+  # step of define/specnew/specreview/specloop/feature/review/loop, it
+  # is not a `gsp ready` condition, and no gate runs it.
+  [[ $# -ge 1 ]] || die "${SUBCMD_USAGE[paraphrase]}"
+  # FR-017 item 1: exactly one document is resolved, and the failure to
+  # resolve one happens BEFORE anything is written. A numeric argument
+  # is a PR, whose document is the first governing spec in its diff -
+  # the resolution `receipts` and `define` already perform. `need_pr` runs
+  # on that branch only, the way `reading`'s does, because here a
+  # non-numeric argument is a path or a document id, not a mistake.
+  if [[ ${1:-} =~ ^[0-9]+$ ]]; then
+    need_pr "$1" paraphrase
+    prel=$(gh pr view "$1" --repo "$REPO" --json files \
+             --jq '.files[].path' 2>/dev/null | governing_specs | head -1) \
+      || true
+    [[ -n ${prel:-} ]] \
+      || die "PR #$1 changes no specification - nothing to paraphrase"
+    pf=$(resolve_spec "$prel"); pfall="pr$1"
+  else
+    pf=$(resolve_spec "$1"); pfall=$(basename "${pf%.md}")
+  fi
+  pdoc=$(cat "$pf")
+  [[ -n ${pdoc//[[:space:]]/} ]] || die "$pf is empty - nothing to read"
+  # FR-017 item 2: the file is keyed to the DOCUMENT, by its own stated
+  # id slugged the way `research` slugs a subject, so the same document
+  # reached through its PR and through its path writes one file
+  # (OD-GSP-SPECQ-001-005). A document that states no id falls back to
+  # `pr<N>` for the PR form and to the file's base name for the other.
+  pdocid=$(printf '%s\n' "$pdoc" | spec_id_of)
+  pslug=$(printf '%s' "${pdocid:-$pfall}" | tr '[:upper:]' '[:lower:]' \
+          | tr -cs 'a-z0-9' '-' | sed 's/^-*//;s/-*$//' | cut -c1-40)
+  pout="$CACHE/paraphrase-$pslug.md"
+  note "paraphrase: $pf${pdocid:+ ($pdocid)} -> $pout"
+  # FR-017 item 3: the WRAPPER writes the file, the agent cannot. The
+  # recipe has no tools and therefore no `outfile` parameter, so this is
+  # the capture `gsp verify` makes to $CACHE/verify-<doc>.md, not
+  # `gsp research`'s shape where the model writes its own file. The
+  # house asymmetry above: the agent reports, the wrapper writes.
+  #
+  # FR-017 item 4: captured beside the stream and moved into place only
+  # once it is non-empty, so a run that produced nothing fails loudly
+  # naming the path, and a truncated or failed run - a context failure
+  # on an oversized document included, classified by the existing
+  # ladder - leaves no file behind looking complete.
+  praw=$(mktemp "${TMPDIR:-/tmp}/gsp-paraphrase.XXXXXX")
+  goose_run spec-paraphrase --params document="$pdoc" | tee "$praw"
+  if [[ ! -s $praw ]]; then
+    command rm -f "$praw"
+    die "the paraphraser produced nothing - no file written at $pout"
+  fi
+  mv "$praw" "$pout"
+  note "paraphrase -> $pout ($(wc -l < "$pout") lines)"
+  printf '%s\n' "$pout"
+  ;;
+
 specnew)
   # A NEW specification, end to end: research -> draft -> as-built cross-check
   # -> spec PR -> review rounds. It STOPS AT STEP 3, because a spec-only unit
@@ -7331,6 +7404,10 @@ rather than fighting the shell over quotes.
                                 ENS-X-001:§3.4, OD-…, a unique bare id, a doc id alone
                                 (header block) [--budget N] [--depth 0|1] (local, free)
   gsp verify   <spec> [sections]  the spec's factual claims vs the code (cloud)
+  gsp paraphrase <pr|spec>        the document in plain language, for the owner:
+                                  writes $GSP_CACHE/paraphrase-<id>.md and
+                                  prints that path. Nothing is posted to the PR
+                                  and it is never a review round (cloud)
   gsp route    <spec|none> "<unit>"   which entry point (local, free)
   gsp intake   <text|@file|->   break a narrative into asks/decisions/facts/gaps
   gsp crosscheck <pr> [label]   PR claims vs diff or gate log (local, free)

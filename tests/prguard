@@ -37,10 +37,14 @@ pg_files() {   # pg_files <cache-dir> -> number of files written
 # `reading`, which was in neither the guard nor this list and so still wrote
 # pr--help.body - this list IS the completeness check, so a PR-taking
 # subcommand missing from it is the defect, not an omission in a test.
+# ENS-GSP-SPECQ-001 FR-020 adds `paraphrase`, whose argument is a PR number
+# OR a document. Its `--help` case is the same; its non-numeric case passes
+# because FR-017 item 1 resolves the argument - and fails to - before
+# anything is written, not because need_pr refused it.
 PG_CMDS=(review fix loop specloop specreview body decide coverage rounds
          post
          checkout findings wfcheck crosscheck integrate case ready worktree
-         build-pr clean reading)
+         build-pr clean reading paraphrase)
 
 for pg_c in "${PG_CMDS[@]}"; do
   # --- -h and --help: usage on stdout, exit 0, nothing written -------

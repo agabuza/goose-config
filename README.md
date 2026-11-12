@@ -502,6 +502,9 @@ recipe rather than in the prompt, that merging belongs to the user
     gsp specnew <ID> <path> "<subject>"       a NEW spec, end to end
     gsp research "<subject>" [scope]         the evidence base -> a brief
     gsp verify   <spec> [sections]           factual claims vs the code
+    gsp paraphrase <pr|spec>                 the document in plain language ->
+                                             $GSP_CACHE/paraphrase-<id>.md;
+                                             nothing is posted to the PR
     gsp feature <spec> "<what>" [br] [rounds]  the whole sequence, unattended
     gsp route <spec|none> "<unit>"   step 0: where does this enter? (local, free)
     gsp specpr <spec> <br> "<change>" steps 1-2: amend spec, open spec-only PR

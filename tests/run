@@ -122,6 +122,7 @@ source "$here/gates"
 # ahead of the corpus cases, so an unrelated red case cannot hide them.
 source "$here/prguard"
 
+
 # ENS-GSP-VERD-001 structured-verdict cases, same placement and the same
 # reason: ahead of the corpus cases, so the schema-identity check, the
 # extract/render/mismatch helpers and the JSON-first call sites are
