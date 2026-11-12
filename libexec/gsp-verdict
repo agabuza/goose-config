@@ -36,6 +36,7 @@ unit's schema fixes (recipes/schemas/review-response.schema.json).
 """
 import json
 import os
+import re
 import sys
 
 SCHEMA_VERSION = "1.0"
@@ -153,13 +154,54 @@ def _scan_whole_document(text, accept):
     return None
 
 
+# goose's text mode shortens a long fenced block on screen and spills
+# the whole block to a temp file, leaving one marker line in its place:
+#   ... (70 more lines → /tmp/goose-gxAsUp.txt)
+RE_SPILL = re.compile(r"^\.\.\. \(\d+ more lines \u2192 (\S+)\)$")
+
+
+def _scan_fenced(text, accept):
+    """A rung run without response.json_schema (claude-acp, VERD-001
+    §4.3) prints the envelope pretty-printed inside a ```json fence,
+    which neither scan above can read: it is not one line and not a
+    `--output-format json` document. The last fenced block that parses
+    wins; a block goose shortened is read back from its spill file."""
+    blocks, cur = [], None
+    for line in text.splitlines():
+        mark = line.strip()
+        if cur is None:
+            if mark.startswith("```"):
+                cur = []
+        elif mark == "```":
+            blocks.append(cur)
+            cur = None
+        else:
+            cur.append(line)
+    for block in reversed(blocks):
+        body = "\n".join(block)
+        for line in block:
+            m = RE_SPILL.match(line.strip())
+            if m and os.path.isfile(m.group(1)):
+                with open(m.group(1), encoding="utf-8",
+                          errors="replace") as fh:
+                    body = fh.read()
+                break
+        obj = _try_parse(body)
+        if accept(obj):
+            return obj
+    return None
+
+
 def _extract(raw_path, accept):
     with open(raw_path, encoding="utf-8", errors="replace") as fh:
         text = fh.read()
     found = _scan_whole_document(text, accept)
     if found is not None:
         return found
-    return _scan_lines(text, accept)
+    found = _scan_lines(text, accept)
+    if found is not None:
+        return found
+    return _scan_fenced(text, accept)
 
 
 def extract_envelope(raw_path):
