@@ -158,11 +158,14 @@ for pg_c in "${PG_CMDS[@]}"; do
   ok
   # And need_pr must be in the arm at all - subcmd_help alone only answers
   # -h/--help; it is need_pr that refuses every other non-number.
+  # grep reads to the end (no -q): with -q it exits on the first match,
+  # awk dies of SIGPIPE mid-arm, and under pipefail the case failed at
+  # random once the arm grew (1 run in 20 on the merged review arm).
   awk -v c="$pg_c" '
     $0 == c")" { inblk = 1; next }
     inblk && /^[a-z]/ { exit }
     inblk { print }
-  ' "$repo/bin/gsp" | grep -q "need_pr .* $pg_c\$" \
+  ' "$repo/bin/gsp" | grep "need_pr .* $pg_c\$" >/dev/null \
     || fail "$pg_c never calls need_pr"
   ok
 done
