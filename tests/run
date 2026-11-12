@@ -19,6 +19,13 @@ while read -r v; do unset "$v"; done < <(compgen -e | grep '^GSP_' || true)
 # the unset loop above so an inherited value cannot survive it;
 # tests/quota sets its own loopback seam explicitly (FR-008).
 export GSP_QUOTA=off
+# ENS-GSP-ASBUILT-001 FR-016/FR-019: the command-start sweep trigger is
+# ON by default, so every suite that runs `gsp define`, `gsp build` or
+# `gsp build-pr` would detach a real sweep against its own fixture
+# checkout. Off for all of them, after the unset loop above so an
+# inherited value cannot survive it; tests/asbuilt drives the trigger
+# itself with its own env, exactly as tests/quota does for GSP_QUOTA.
+export GSP_ASBUILT_AUTO=0
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); repo=$(dirname "$here")
 IX="$repo/libexec/gsp-spec-index"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/gsp-index-test.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
@@ -75,6 +82,17 @@ source "$here/specq"
 # reason as the suites above: a red case there must not hide the drift
 # guard.
 source "$here/skill"
+
+# ENS-GSP-ASBUILT-001 as-built sweep cases, sourced immediately after
+# the skill suite: this unit extends the same three surfaces those two
+# gate - install-manifest.txt, INSTALL.md and the operator skill's
+# pointers - and its FR-012 case reads the row it adds there. Ahead of
+# the corpus cases for the reason every suite above it is (FR-015): a
+# red case elsewhere must not hide this gate. Every case is offline -
+# the corpus is a throw-away git repository in $tmp, `goose` and `gh`
+# are shims, `gsp-quota` is a fixture that exits with a chosen code,
+# and no case reads the live corpus or the live cache.
+source "$here/asbuilt"
 
 # ENS-GSP-LADR-001 ladder correctness cases, same placement and the same
 # reason: classify_out's tail-phrase check, the post-condition registry

@@ -505,6 +505,7 @@ recipe rather than in the prompt, that merging belongs to the user
     gsp paraphrase <pr|spec>                 the document in plain language ->
                                              $GSP_CACHE/paraphrase-<id>.md;
                                              nothing is posted to the PR
+    gsp asbuilt [--all] [--max N]            the as-built sweep, bounded
     gsp feature <spec> "<what>" [br] [rounds]  the whole sequence, unattended
     gsp route <spec|none> "<unit>"   step 0: where does this enter? (local, free)
     gsp specpr <spec> <br> "<change>" steps 1-2: amend spec, open spec-only PR
@@ -537,6 +538,69 @@ recipe rather than in the prompt, that merging belongs to the user
 Findings and gate logs land in `~/.cache/gsp/`, one file per round
 (`pr51-round5.md`), so a round is re-readable and re-runnable without paying
 for the review twice.
+
+## The as-built sweep: `gsp asbuilt` (documents, not the install)
+
+`gsp verify` cross-checks one document's factual claims against the code, on
+demand, and nothing remembers that it ran — so the corpus gets checked where
+someone happens to look. `gsp asbuilt` is that check made incremental and
+bounded (ENS-GSP-ASBUILT-001).
+
+**What it selects.** Every specification the index lists, less `specs/README.md`
+and `specs/constitution.md` and anything superseded or deprecated, whose
+*cited* code moved since the last completed sweep. A cited path is a
+single-backtick token in the document that resolves to an existing file —
+`bin/gsp:1574` anchors the document to `bin/gsp`. The window is
+`<last swept sha>..HEAD` of `$GSP_MAIN`; `--all` ignores the marker.
+
+**`--max` is the cost bound, not the selection.** A 7-day window selects four
+fifths of a 39-document corpus, so the selection is not what makes a sweep
+cheap. One run spends at most `--max` cloud calls (default 5, `GSP_ASBUILT_MAX`
+sets that default) whatever the window says. Documents are taken
+oldest-swept-first, and a truncated run does not advance the swept marker, so
+successive bounded sweeps reach the whole corpus instead of re-checking the
+same first five for ever.
+
+**It reports; it never edits, opens or posts.** No document is amended, no
+commit is made, no PR or comment is created, and nothing is written outside
+`$GSP_CACHE`. A cross-checker that repairs the document it is checking has
+destroyed the independence that made it worth running. What a drifted claim
+becomes — an ENS-WORKFLOW-001 §4.3 unit or a `gsp specpr` amendment — is a
+judgement about which side is stale, and the report deliberately does not
+make it.
+
+**Where the report lands.** `$GSP_CACHE/asbuilt/<YYYY-MM-DD>.md`, one `## Sweep
+<HH:MM:SSZ>` block appended per run, never truncated. Each block carries the
+header counts, then **only the differences** — the `DRIFTED`, `UNSUPPORTED` and
+`UNCHECKABLE` claims, with their evidence, read from the verdict JSON rather
+than from the model's prose. A document with no drift reads `No drift
+detected.`; one that did not run at all is listed under `Not swept` with its
+reason, so the report can never imply a check that did not happen. Documents
+citing no resolvable path are listed too, because a sweep cannot select what a
+document never links to.
+
+This is **not** install drift. `sync-goose-config --check` and the command-start
+banner use that word for the gap between an installed `~/.local/bin/gsp` and
+`origin/main`; see "Install drift: the post-merge step" below.
+
+Before each document the `spec-verify` lane must still have quota, and the rule
+here is stricter than elsewhere on purpose: a sweep stops when every rung is
+`soft`, `hard` or parked, because nobody is holding for it and the review loop
+that someone *is* holding for should get the window at the cap.
+
+**It starts itself when it is due.** `gsp define`, `gsp build` and `gsp
+build-pr` each ask once, at command start, whether the last completed sweep for
+`$GSP_MAIN` is older than `GSP_ASBUILT_EVERY_DAYS` (default 14; no state file
+at all counts as due) and, when one is, detach `gsp asbuilt --auto` with its
+own log under `$GSP_CACHE/asbuilt/`. The command you ran is unaffected: the
+same exit code, the same output but for one line naming that log, and no step
+that holds for the sweep. One sweep runs at a time, manual or automatic, behind
+`$GSP_CACHE/asbuilt.lock`; a run that cannot take the lock sweeps nothing and
+says so. `GSP_ASBUILT_AUTO=0` is the single off switch.
+
+There is still no scheduler — no cron entry and no timer. The only clock is
+that one question at the start of a command you were running anyway
+(OD-GSP-ASBUILT-001-001; ENS-GSP-ASBUILT-001 FR-016 to FR-019).
 
 ## Fire and forget: `gsp feature`
 

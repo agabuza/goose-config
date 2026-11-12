@@ -11,6 +11,7 @@
 # listed path.
 bin/gsp
 libexec/gsp-amendment
+libexec/gsp-asbuilt
 libexec/gsp-authors
 libexec/gsp-calibration
 libexec/gsp-case

@@ -15,6 +15,7 @@ one bounded exception, because their content *is* assignments.
 | a PR loop's decisions | `gsp case <pr>` |
 | the open owner findings | `gsp decide <pr>` |
 | a document in plain language | `gsp paraphrase <pr\|spec>` |
+| what has drifted since the last sweep | `gsp asbuilt`'s newest report |
 | the queue | `specs/state/queue.md` |
 | the decisions register | `specs/state/decisions.md` |
 | the house rules | `specs/constitution.md` |
@@ -36,6 +37,10 @@ value:
   from `gsp help`.
 - the quota ceiling — `GSP_QUOTA_MAX_PCT`, owned by
   ENS-GSP-QUOTA-001; see `quota.md`.
+- the sweep's cost bound — `GSP_ASBUILT_MAX`, owned by
+  ENS-GSP-ASBUILT-001, overridden by `--max N`; the sweep writes its
+  report under `$GSP_CACHE/asbuilt/`, one file per date. Current value
+  from `gsp help`.
 
 Resolve any document by id rather than by remembered path:
 `gsp spec path <id>`. Check the corpus with `gsp index check`.
