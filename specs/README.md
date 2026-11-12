@@ -81,6 +81,9 @@ its directory's `decisions/`; its history is in `changes/`.
   research and review, and `gsp paraphrase` — an opt-in, off-PR
   comprehension read for the owner. Read it before changing a
   `spec-*` recipe.
+- **ENS-GSP-ASBUILT-001** (Accepted) — `features/asbuilt-sweep/`
+  `GSP_ASBUILT_SWEEP_SPECIFICATION.md`: An incremental, bounded
+  as-built drift sweep over a spec corpus; `gsp asbuilt`, report only.
 
 ## 3. House rules
 
