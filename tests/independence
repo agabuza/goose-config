@@ -1,0 +1,845 @@
+# ENS-GSP-INDEP-001: one case per FR row, sourced by tests/run.
+#
+# Sourced early, ahead of the corpus cases, for the same reason
+# tests/ladder and tests/quota are: tests/run stops at its first failure,
+# and a case placed behind an unrelated red one would never run.
+#
+# Every case is local, exactly as §7 item 1 requires: a `goose` shim on
+# PATH, a throw-away $GSP_CACHE per case, a fixture git repository with a
+# real bare `origin` for the trailer cases, and no network, no model call
+# and no read of the real ~/.cache/gsp. The suite reaches goose_run
+# through the library split tests/ladder already uses, so no command arm
+# runs.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+I="$tmp/indep"; mkdir -p "$I/bin" "$I/recipes" "$I/main" "$I/home"
+
+AUTH="$repo/libexec/gsp-authors"
+MODL="$repo/libexec/gsp-models"
+MREG="$repo/libexec/models.json"
+
+# The fixture $RECIPES has to hold every recipe these cases drive: goose
+# is handed "$RECIPES/<name>.yaml" and a name $RECIPES does not hold
+# fails the invocation before any rung. They carry no version: or title:,
+# so every other resolution these cases make reads what it would read
+# with no fixture at all.
+for _r in impl pr-review spec-review spec-verify pr-fix \
+          spec-review-amendment; do
+  printf '# independence fixture: %s\n' "$_r" > "$I/recipes/$_r.yaml"
+done; unset _r
+
+# The library half of bin/gsp - everything up to `cmd=${1:-}` - so a case
+# can call goose_run, indep_provenance_line, insert_amendment_note and
+# verdict_is_ready directly without inventing an argument to reach them.
+ILIB="$I/gsp-lib.sh"
+awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$ILIB"
+for _f in goose_run indep_checking_role indep_author_role \
+          indep_provenance_line indep_log_drop indep_in_set \
+          indep_families_of indep_author_families indep_author_models \
+          insert_amendment_note verdict_is_ready; do
+  grep -q "^$_f() {" "$ILIB" || fail "gsp library split lost $_f"
+done; unset _f; ok
+
+# A `goose` that records its whole argv and emits a verdict, because
+# every checking role carries the `verdict` post-condition: a shim with
+# no "## Verdict" would be classified `transient` and walk the ladder
+# for a reason that has nothing to do with independence.
+cat > "$I/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "goose is ready"
+echo "## Verdict"
+echo "READY"
+exit "${GOOSE_SHIM_EXIT:-0}"
+EOF
+chmod +x "$I/bin/goose"
+
+# iseed <cache-dir> <branch> <provider/model> [recipe] : one ledger row.
+iseed() {
+  python3 "$AUTH" --cache "$1" --registry "$MREG" record "$2" "$3" \
+    --recipe "${4:-impl}" >/dev/null 2>&1 \
+    || fail "could not seed the author ledger with $3"
+}
+
+ICASE=0
+# irun <snippet> [KEY=VAL ...] : run <snippet> with the library loaded,
+# in this case's own cache. Sets $IC (the cache dir) and $IRC (the exit
+# status, KEPT rather than letting `set -e` end the suite on a refusal -
+# several cases below exist to produce one), and leaves the streams in
+# $IC/out and $IC/err.
+#
+# $ISEED_AUTHOR ("<branch> <provider/model> [recipe]") seeds the ledger
+# in that cache before the run, because the helper reads $GSP_CACHE and
+# the ledger therefore has to live in the case's OWN cache. $ISEED names
+# a providers.json to pre-load, so a case can say "the breaker already
+# parked this rung" before the first rung is tried.
+#
+# `env -i` rather than `env`: the operator shells that run this gate
+# export GSP_NO_FALLBACK, GSP_REVIEW_PROVIDER and friends, and an
+# inherited one-rung ladder would make several of these cases pass for
+# the wrong reason. tests/run already unsets GSP_*; this keeps the rest
+# of the environment out too.
+irun() {
+  local snip=$1; shift
+  ICASE=$(( ICASE + 1 )); IC="$I/run$ICASE"; mkdir -p "$IC"
+  [[ -n ${ISEED:-} ]] && cp "$ISEED" "$IC/providers.json"
+  # shellcheck disable=SC2086
+  [[ -n ${ISEED_AUTHOR:-} ]] && iseed "$IC" $ISEED_AUTHOR
+  IRC=0
+  env -i PATH="$I/bin:/usr/bin:/bin" HOME="$I/home" \
+      TMPDIR="${TMPDIR:-/tmp}" \
+      GSP_CACHE="$IC" GSP_MAIN="${IMAIN:-$I/main}" \
+      GOOSE_RECIPE_PATH="$I/recipes" \
+      GOOSE_SESSIONS_DB="$I/absent.db" \
+      GOOSE_SHIM_CALLS="$IC/goose.calls" \
+      GSP_QUOTA=off GSP_DASHSCOPE=0 GSP_FAVORABLE_CLOUD=off \
+      GSP_AUTHORS_LIB="${IAUTH:-$AUTH}" GSP_MODELS_LIB="${IMODL:-$MODL}" \
+      GSP_MODELS_REGISTRY="$MREG" \
+      GSP_CIRCUIT="$repo/libexec/gsp-circuit" \
+      "$@" \
+      bash -euo pipefail -c 'source "$1"; source "$2"' _ "$ILIB" "$snip" \
+      > "$IC/out" 2> "$IC/err" || IRC=$?
+}
+icalls() { [[ -r "$IC/goose.calls" ]] \
+  && wc -l < "$IC/goose.calls" | tr -d ' ' || echo 0; }
+# Rows in this case's fallback.log with <result> in column 4.
+irows() { [[ -r "$IC/fallback.log" ]] \
+  && awk -F'\t' -v w="$1" '$4==w' "$IC/fallback.log" | wc -l | tr -d ' ' \
+  || echo 0; }
+# The provider/model column of this case's rows with <result>.
+irungs() { [[ -r "$IC/fallback.log" ]] \
+  && awk -F'\t' -v w="$1" '$4==w{print $3}' "$IC/fallback.log" || true; }
+
+# A fixture repository with a real bare `origin`, for FR-005's trailer
+# ranges. Four branches off `dev`: a Claude trailer (the only kind this
+# repository's own history carries), a FIXTURE OpenAI one (§0.5 item 6 -
+# there is no real instance to drive it from), an unrecognised one, and
+# one with no trailer at all.
+IFIX="$I/fixture"; IBARE="$I/fixture-origin.git"
+git init -q -b dev "$IFIX" 2>/dev/null || fail "fixture git init"
+igit() { git -C "$IFIX" -c user.email=t@t.invalid -c user.name=t "$@"; }
+igit commit -q --allow-empty -m "base" || fail "fixture base commit"
+git init -q --bare "$IBARE" >/dev/null 2>&1 || fail "fixture bare init"
+git -C "$IFIX" remote add origin "$IBARE" || fail "fixture remote"
+igit push -q origin dev >/dev/null 2>&1 || fail "fixture push"
+ibranch() {   # ibranch <name> [trailer-line]
+  igit checkout -q -b "$1" dev || fail "fixture branch $1"
+  # Two -m flags, so git separates subject from body with a blank line
+  # and the trailer lands in the body where a real one does.
+  igit commit -q --allow-empty -m "work" ${2:+-m "$2"} \
+    || fail "fixture commit on $1"
+}
+ibranch trail/claude \
+  "Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>"
+ibranch trail/openai "Co-Authored-By: Codex <noreply@openai.com>"
+ibranch trail/other "Co-Authored-By: A Person <someone@example.invalid>"
+ibranch trail/none
+igit checkout -q dev || fail "fixture back to dev"
+
+# --- FR-001: every entry carries a family, and the 25 are the table ---
+python3 - "$MREG" <<'PY' || fail "FR-001 the family table"
+import json, sys
+WANT = {
+    "chatgpt_codex/gpt-5.6-sol": "openai",
+    "chatgpt_codex/gpt-5.6-terra": "openai",
+    "chatgpt_codex/gpt-5.6-luna": "openai",
+    "claude-acp/claude-opus-5[1m]": "anthropic",
+    "claude-acp/claude-sonnet-5[1m]": "anthropic",
+    "claude-acp/claude-sonnet-5": "anthropic",
+    "dashscope/qwen3.8-max": "alibaba",
+    "dashscope/qwen3.8-flash": "alibaba",
+    "dashscope/qwen3.7-max": "alibaba",
+    "dashscope/qwen3.7-plus": "alibaba",
+    "dashscope/qwen3.6-flash": "alibaba",
+    "dashscope/qwen3-coder-plus": "alibaba",
+    "dashscope/qwen3-coder-flash": "alibaba",
+    "dashscope/glm-5.2": "zhipu",
+    "dashscope/deepseek-v4-pro": "deepseek",
+    "dashscope/deepseek-v4-pro-0813": "deepseek",
+    "dashscope/deepseek-v4.1-flash": "deepseek",
+    "dashscope/deepseek-v4-flash-0731": "deepseek",
+    "dashscope/deepseek-v4-flash": "deepseek",
+    "ollama/granite-agent": "ibm",
+    "ollama/granite-agent:latest": "ibm",
+    "ollama/granite4.1:8b": "ibm",
+    "ollama/qwen2.5-coder:14b": "alibaba",
+    "ollama/qwen3.5:9b": "alibaba",
+    # Fails CLOSED: this name matches no vendor rule in the owner's
+    # list, so its family is its own provider/model string - the same
+    # answer an unregistered model gets, and the reason no model is ever
+    # silently grouped with weights it does not share.
+    "ollama/ornith:9b": "ollama/ornith:9b",
+}
+reg = json.load(open(sys.argv[1], encoding="utf-8"))
+assert len(reg) == 25, len(reg)
+got = {k: e.get("family") for k, e in reg.items()}
+assert got == WANT, sorted(set(got.items()) ^ set(WANT.items()))
+for k, e in reg.items():
+    assert isinstance(e["family"], str) and e["family"].strip(), k
+PY
+ok
+
+# --- FR-002: the lint takes eight fields and rejects a bad family -----
+ilint=$(python3 "$MODL" --registry "$MREG" lint) \
+  || fail "FR-002 the committed registry failed lint"
+[[ $ilint == *"all eight fields present and consistent"* ]] \
+  || fail "FR-002 lint summary reads: $ilint"; ok
+
+for _bad in missing empty nonstring; do
+  python3 - "$MREG" "$I/bad-$_bad.json" "$_bad" <<'PY' \
+    || fail "FR-002 fixture registry"
+import json, sys
+reg = json.load(open(sys.argv[1], encoding="utf-8"))
+key = "chatgpt_codex/gpt-5.6-sol"
+if sys.argv[3] == "missing":
+    del reg[key]["family"]
+elif sys.argv[3] == "empty":
+    reg[key]["family"] = "   "
+else:
+    reg[key]["family"] = 7
+json.dump(reg, open(sys.argv[2], "w", encoding="utf-8"))
+PY
+  if python3 "$MODL" --registry "$I/bad-$_bad.json" lint \
+       > "$I/bad-$_bad.out" 2>&1; then
+    fail "FR-002 lint accepted a $_bad family"
+  fi
+  grep -q 'gpt-5.6-sol' "$I/bad-$_bad.out" \
+    || fail "FR-002 the $_bad family error does not name the key"
+  grep -qi 'family' "$I/bad-$_bad.out" \
+    || fail "FR-002 the $_bad family error does not name the field"
+  ok
+done; unset _bad
+
+# FR-002's `families` reader, including FR-001's absent-key rule.
+ifam=$(printf '%s\n' 'claude-acp/claude-sonnet-5[1m]' 'ollama/ornith:9b' \
+         'nowhere/nothing' \
+       | python3 "$MODL" --registry "$MREG" families)
+[[ $ifam == 'claude-acp/claude-sonnet-5[1m]	anthropic
+ollama/ornith:9b	ollama/ornith:9b
+nowhere/nothing	nowhere/nothing' ]] \
+  || fail "FR-002 families printed: $ifam"; ok
+
+# --- FR-003/FR-004: record, then families and models ------------------
+AC="$I/authcache"
+iseed "$AC" spec/foo 'claude-acp/claude-sonnet-5[1m]' impl
+[[ -r "$AC/authors/spec-foo.tsv" ]] \
+  || fail "FR-003 the slug for spec/foo is not spec-foo"; ok
+[[ $(stat -c '%a' "$AC/authors") == 700 ]] \
+  || fail "FR-003 the ledger directory is not mode 700"; ok
+arow=$(head -1 "$AC/authors/spec-foo.tsv")
+[[ $(awk -F'\t' '{print NF}' <<<"$arow") == 4 ]] \
+  || fail "FR-003 the row is not four fields: $arow"; ok
+[[ $(awk -F'\t' '{print $2"|"$3"|"$4}' <<<"$arow") \
+   == 'claude-acp/claude-sonnet-5[1m]|anthropic|impl' ]] \
+  || fail "FR-003 the row reads: $arow"; ok
+grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:' <<<"$arow" \
+  || fail "FR-003 column 1 is not an ISO8601 timestamp: $arow"; ok
+# A row with no --recipe carries "-" in the fourth column.
+python3 "$AUTH" --cache "$AC" --registry "$MREG" record spec/foo \
+  'claude-acp/claude-sonnet-5' >/dev/null || fail "FR-003 bare record"
+[[ $(awk -F'\t' 'NR==2{print $4}' "$AC/authors/spec-foo.tsv") == "-" ]] \
+  || fail "FR-003 a recipe-less row does not carry -"; ok
+# Append-only: the first row survives the second write verbatim.
+[[ $(head -1 "$AC/authors/spec-foo.tsv") == "$arow" ]] \
+  || fail "FR-003 the second record rewrote the first row"; ok
+
+# Two models of ONE family collapse to one families line; models keeps
+# both strings. That pair is what FR-009 and FR-010 need: families says
+# who may not review, models says which rung is the identical one.
+afams=$(python3 "$AUTH" --cache "$AC" --registry "$MREG" families \
+          spec/foo --repo-dir "$I/nonexistent" --base dev)
+[[ $afams == anthropic ]] \
+  || fail "FR-004 two models of one family printed: $afams"; ok
+amods=$(python3 "$AUTH" --cache "$AC" --registry "$MREG" models spec/foo)
+[[ $amods == 'claude-acp/claude-sonnet-5
+claude-acp/claude-sonnet-5[1m]' ]] \
+  || fail "FR-004 models printed: $amods"; ok
+
+# --- §7.7/FR-005: the trailer arm, from the fixture repository --------
+atr() {   # atr <branch> -> the families for that fixture branch
+  python3 "$AUTH" --cache "$I/emptycache" --registry "$MREG" families \
+    "$1" --repo-dir "$IFIX" --base dev
+}
+[[ $(atr trail/claude) == anthropic ]] \
+  || fail "FR-005 a Claude trailer did not yield anthropic"; ok
+[[ $(atr trail/openai) == openai ]] \
+  || fail "FR-005 an OpenAI trailer did not yield openai"; ok
+# An unrecognised trailer contributes NOTHING - not an error, and not a
+# family. Guessing a vendor from a name nobody mapped is how a wrong
+# family gets a correct reviewer dropped.
+[[ $(atr trail/other) == unknown ]] \
+  || fail "FR-005 an unrecognised trailer yielded a family"; ok
+[[ $(atr trail/none) == unknown ]] \
+  || fail "FR-006 a branch with neither record nor trailer is not unknown"
+ok
+# A git invocation that cannot answer contributes nothing and is not an
+# error: families answers from whatever sources it has.
+abad=$(python3 "$AUTH" --cache "$I/emptycache" --registry "$MREG" \
+         families trail/claude --repo-dir "$I/not-a-repo" --base dev) \
+  || fail "FR-005 an unusable --repo-dir was an error"
+[[ $abad == unknown ]] \
+  || fail "FR-005 an unusable --repo-dir yielded: $abad"; ok
+# The ledger and the trailers UNION, and a trailer never contributes a
+# model - which is why `models` reads one source where `families` reads
+# two.
+TC="$I/trailcache"
+iseed "$TC" trail/claude chatgpt_codex/gpt-5.6-terra spec-draft
+aboth=$(python3 "$AUTH" --cache "$TC" --registry "$MREG" families \
+          trail/claude --repo-dir "$IFIX" --base dev)
+[[ $aboth == 'anthropic
+openai' ]] || fail "FR-004/FR-005 the union printed: $aboth"; ok
+[[ $(python3 "$AUTH" --cache "$TC" --registry "$MREG" models \
+       trail/claude) == chatgpt_codex/gpt-5.6-terra ]] \
+  || fail "FR-004 a trailer contributed a model"; ok
+
+# --- FR-006: nothing known is `unknown`, exit 0, and models is empty --
+[[ $(python3 "$AUTH" --cache "$I/emptycache" --registry "$MREG" \
+       families never-seen --repo-dir "$I/nope" --base dev) == unknown ]] \
+  || fail "FR-006 an unknown branch is not unknown"; ok
+amodempty=$(python3 "$AUTH" --cache "$I/emptycache" --registry "$MREG" \
+              models never-seen) || fail "FR-006 models exited non-zero"
+[[ -z $amodempty ]] || fail "FR-006 models printed: $amodempty"; ok
+
+# --- FR-003: an unwritable cache exits 0 and changes nothing ----------
+RO="$I/readonly"; mkdir -p "$RO"; chmod 500 "$RO"
+python3 "$AUTH" --cache "$RO" --registry "$MREG" record b x/y \
+  >/dev/null 2>&1 || fail "FR-003 an unwritable cache exited non-zero"
+[[ -z $(ls -A "$RO") ]] || fail "FR-003 an unwritable cache was written"
+chmod 700 "$RO"; ok
+
+# ---------------------------------------------------------------------
+# The rung-selection cases. Two snippets drive them all: one that
+# expects the round to RUN and reports what served, one that expects it
+# to be REFUSED and reports the status.
+# ---------------------------------------------------------------------
+cat > "$I/s-serve.sh" <<'EOF'
+goose_run "$IRECIPE" ${IPIN:+--provider} ${IPIN:+$IPIN} \
+  ${IMODEL:+--model} ${IMODEL:+$IMODEL} >/dev/null
+printf 'served=%s/%s\n' "$GSP_SERVED_PROVIDER" "$GSP_SERVED_MODEL"
+printf 'line=%s\n' "$(indep_provenance_line)"
+printf 'families=%s\n' "${INDEP_FAMILIES:-unset}"
+EOF
+cat > "$I/s-refuse.sh" <<'EOF'
+rc=0
+goose_run "$IRECIPE" ${IPIN:+--provider} ${IPIN:+$IPIN} \
+  ${IMODEL:+--model} ${IMODEL:+$IMODEL} >/dev/null || rc=$?
+printf 'rc=%s\n' "$rc"
+EOF
+
+# --- §7.1: cross-vendor over author-family ----------------------------
+# Author families {openai}; spec-review's rungs are Terra (openai),
+# Sonnet (anthropic) and DeepSeek-pro (dashscope, dropped for the absent
+# key). The shim must be asked for Sonnet, and Terra never invoked.
+ISEED_AUTHOR="feat/x chatgpt_codex/gpt-5.6-terra impl"
+irun "$I/s-serve.sh" GSP_REVIEW_BRANCH=feat/x IRECIPE=spec-review
+ISEED_AUTHOR=""
+(( IRC == 0 )) || { cat "$IC/err"; fail "§7.1 the round did not run"; }
+grep -q 'served=claude-acp/claude-sonnet-5\[1m\]' "$IC/out" \
+  || { cat "$IC/out"; fail "§7.1 the served rung is not the Claude one"; }
+ok
+grep -q 'gpt-5.6-terra' "$IC/goose.calls" \
+  && fail "§7.1 Terra was invoked after all"; ok
+[[ $(irows skip-independence) == 1 ]] \
+  || fail "FR-012 §7.1 logged $(irows skip-independence) drop row(s)"; ok
+[[ $(irungs skip-independence) == chatgpt_codex/gpt-5.6-terra ]] \
+  || fail "FR-012 the drop row names $(irungs skip-independence)"; ok
+[[ $(awk -F'\t' '$4=="skip-independence"{print NF"|"$5}' \
+       "$IC/fallback.log") == '6|0' ]] \
+  || fail "FR-012 the drop row is not six columns with 0 in column 5"; ok
+grep -q 'independence: verified' "$IC/out" \
+  || { cat "$IC/out"; fail "FR-014 §7.1 is not verified"; }; ok
+# FR-012: a drop is not a failure, so the circuit carries no record for
+# the dropped rung - no record_quota, no circuit_record, no cooldown. A
+# rung parked for a cooldown it never earned would then be unavailable
+# to the author roles that may legitimately use it. (The file itself may
+# exist: the rung that SUCCEEDED runs circuit_reset, exactly as before.)
+if [[ -r "$IC/providers.json" ]]; then
+  python3 -c 'import json, sys
+j = json.load(open(sys.argv[1], encoding="utf-8"))
+sys.exit(1 if "chatgpt_codex/gpt-5.6-terra" in j else 0)' \
+    "$IC/providers.json" \
+    || fail "FR-012 a dropped rung wrote the circuit"
+fi
+ok
+
+# --- §7.2: a caller pin of the author family is dropped ---------------
+# The pin carries no exemption: rung 0 is partitioned by the same rule
+# as every other rung. The ladder names Terra too, and the filter runs
+# BEFORE the same-model collapse, so FR-012's "one row per dropped rung"
+# is two rows here - both naming the pin's model, which is the point.
+ISEED_AUTHOR="feat/x chatgpt_codex/gpt-5.6-terra impl"
+irun "$I/s-serve.sh" GSP_REVIEW_BRANCH=feat/x IRECIPE=spec-review \
+  IPIN=chatgpt_codex IMODEL=gpt-5.6-terra
+ISEED_AUTHOR=""
+(( IRC == 0 )) || { cat "$IC/err"; fail "§7.2 the round did not run"; }
+grep -q 'served=claude-acp/claude-sonnet-5\[1m\]' "$IC/out" \
+  || { cat "$IC/out"; fail "§7.2 an independent rung did not serve"; }; ok
+grep -q 'gpt-5.6-terra' "$IC/goose.calls" \
+  && fail "§7.2 the pinned author model ran"; ok
+(( $(irows skip-independence) >= 1 )) \
+  || fail "FR-012 §7.2 logged no drop row"; ok
+irungs skip-independence | grep -q '^chatgpt_codex/gpt-5.6-terra$' \
+  || fail "FR-012 no drop row names the pin"; ok
+
+# --- §7.3: the same-vendor fallback -----------------------------------
+# Author families {anthropic}, recorded as claude-sonnet-5 (no [1m]).
+# spec-review's rungs are Terra (openai, independent) and
+# claude-sonnet-5[1m] (anthropic, same family, NOT the recorded model),
+# so the tail is reached only once Terra is unavailable - which a seeded
+# cooldown makes true. The served rung is then a DIFFERENT Claude model
+# than the recorded one, and the line says so. No prediction was made at
+# selection time: the existing loop walked to the tail by itself.
+python3 "$repo/libexec/gsp-circuit" --file "$I/cool-codex.json" record \
+  --provider chatgpt_codex --model gpt-5.6-terra \
+  --text "resets in 3 hours" >/dev/null \
+  || fail "§7.3 could not seed the circuit"
+ISEED="$I/cool-codex.json"
+ISEED_AUTHOR="feat/y claude-acp/claude-sonnet-5 impl"
+irun "$I/s-serve.sh" GSP_REVIEW_BRANCH=feat/y IRECIPE=spec-review
+ISEED=""; ISEED_AUTHOR=""
+(( IRC == 0 )) || { cat "$IC/err"; fail "§7.3 the round did not run"; }
+grep -q 'served=claude-acp/claude-sonnet-5\[1m\]' "$IC/out" \
+  || { cat "$IC/out"; fail "§7.3 the tail rung did not serve"; }; ok
+grep -q 'independence: same-vendor fallback' "$IC/out" \
+  || { cat "$IC/out"; fail "FR-014 §7.3 is not a same-vendor fallback"; }
+ok
+# The ladder's own skip rows keep their shape: six columns, 0 in the
+# status column, `skip-cooldown` untouched by this unit.
+[[ $(irows skip-cooldown) == 1 ]] \
+  || fail "§7.3 logged $(irows skip-cooldown) skip-cooldown row(s)"; ok
+[[ $(awk -F'\t' '$4=="skip-cooldown"{print NF"|"$5}' \
+       "$IC/fallback.log") == '6|0' ]] \
+  || fail "§7.3 the skip-cooldown row changed shape"; ok
+[[ $(irows skip-independence) == 0 ]] \
+  || fail "§7.3 a same-family non-identical rung was dropped"; ok
+
+# --- §7.4: only the identical model is left ---------------------------
+# GSP_NO_FALLBACK=1 makes `rungs` rung 0 alone, so a pin of the recorded
+# model is the whole ladder. Zero goose calls, non-zero return, one
+# `independence` incident, no findings file - the one-rung version of the
+# same rule, and not an edge case to soften.
+irefusal() {   # irefusal <label> [KEY=VAL ...]
+  local label=$1; shift
+  ISEED_AUTHOR="feat/z claude-acp/claude-sonnet-5[1m] impl"
+  irun "$I/s-refuse.sh" GSP_REVIEW_BRANCH=feat/z IRECIPE=spec-review \
+    IPIN=claude-acp 'IMODEL=claude-sonnet-5[1m]' "$@"
+  ISEED_AUTHOR=""
+  grep -qE '^rc=[1-9]' "$IC/out" \
+    || { cat "$IC/out" "$IC/err"; fail "$label returned zero"; }
+  [[ $(icalls) == 0 ]] || fail "$label made $(icalls) goose call(s)"
+  [[ -r "$IC/incidents.log" ]] || fail "$label filed no incident"
+  awk -F'\t' '$3=="independence"' "$IC/incidents.log" | grep -q . \
+    || fail "$label filed no independence incident"
+  grep -q 'feat/z' "$IC/incidents.log" \
+    || fail "$label's incident does not name the branch"
+  grep -q 'anthropic' "$IC/incidents.log" \
+    || fail "$label's incident does not name the author families"
+  grep -q 'every rung is a model that wrote feat/z' "$IC/err" \
+    || fail "$label printed no refusal note"
+  # Nothing ran at all here, so the circuit must be untouched outright.
+  [[ ! -r "$IC/providers.json" ]] || fail "$label wrote the circuit"
+}
+irefusal "§7.4" GSP_NO_FALLBACK=1; ok
+[[ $(irows skip-independence) == 1 ]] \
+  || fail "§7.4 logged $(irows skip-independence) drop row(s)"; ok
+
+# --- §7.5/FR-016: no variable restores the identical rung -------------
+irefusal "FR-016 GSP_FORCE=1" GSP_NO_FALLBACK=1 GSP_FORCE=1; ok
+irefusal "FR-016 GSP_NO_FALLBACK=1" GSP_NO_FALLBACK=1; ok
+# A FULL ladder of nothing but the author's own models refuses too, so
+# the refusal is not an artefact of the one-rung case: with both of
+# spec-review's reachable rungs recorded, there is nothing independent
+# and nothing same-family-non-identical left.
+ISEED_AUTHOR="feat/w chatgpt_codex/gpt-5.6-terra impl"
+irun "$I/s-refuse.sh" GSP_REVIEW_BRANCH=feat/w IRECIPE=spec-review
+ISEED_AUTHOR=""
+iseed "$IC" feat/w 'claude-acp/claude-sonnet-5[1m]' impl
+irun2_ic=$IC
+ISEED_AUTHOR=""
+cp -a "$irun2_ic/authors" "$I/full-authors"
+ICASE=$(( ICASE + 1 )); IC="$I/run$ICASE"; mkdir -p "$IC"
+cp -a "$I/full-authors" "$IC/authors"
+IRC=0
+env -i PATH="$I/bin:/usr/bin:/bin" HOME="$I/home" \
+    TMPDIR="${TMPDIR:-/tmp}" GSP_CACHE="$IC" GSP_MAIN="$I/main" \
+    GOOSE_RECIPE_PATH="$I/recipes" GOOSE_SESSIONS_DB="$I/absent.db" \
+    GOOSE_SHIM_CALLS="$IC/goose.calls" GSP_QUOTA=off GSP_DASHSCOPE=0 \
+    GSP_FAVORABLE_CLOUD=off GSP_AUTHORS_LIB="$AUTH" \
+    GSP_MODELS_LIB="$MODL" GSP_MODELS_REGISTRY="$MREG" \
+    GSP_CIRCUIT="$repo/libexec/gsp-circuit" \
+    GSP_REVIEW_BRANCH=feat/w IRECIPE=spec-review GSP_FORCE=1 \
+    bash -euo pipefail -c 'source "$1"; source "$2"' _ "$ILIB" \
+      "$I/s-refuse.sh" > "$IC/out" 2> "$IC/err" || IRC=$?
+grep -qE '^rc=[1-9]' "$IC/out" \
+  || { cat "$IC/out" "$IC/err"
+       fail "FR-016 a full author-only ladder ran anyway"; }; ok
+[[ $(icalls) == 0 ]] \
+  || fail "FR-016 a full author-only ladder made $(icalls) call(s)"; ok
+[[ $(irows skip-independence) == 2 ]] \
+  || fail "FR-012 a two-rung refusal logged $(irows skip-independence)"\
+          "row(s)"; ok
+
+# --- §7.6: no record, no trailer - the round runs, unverified ---------
+# $IMAIN is read by irun itself (it becomes $GSP_MAIN), so it is a shell
+# variable here rather than one of the KEY=VAL arguments.
+IMAIN="$IFIX"
+irun "$I/s-serve.sh" GSP_REVIEW_BRANCH=feat/none IRECIPE=spec-review
+IMAIN=""
+(( IRC == 0 )) || { cat "$IC/err"; fail "§7.6 an unknown author halted"; }
+grep -q 'families=unknown' "$IC/out" \
+  || { cat "$IC/out"; fail "§7.6 the families are not unknown"; }; ok
+grep -q 'independence: unverified' "$IC/out" \
+  || { cat "$IC/out"; fail "FR-015 §7.6 is not unverified"; }; ok
+[[ $(irows skip-independence) == 0 ]] \
+  || fail "FR-009 an unknown author dropped a rung"; ok
+# Every rung eligible means the ladder's own leader served, unchanged.
+grep -q 'served=chatgpt_codex/gpt-5.6-terra' "$IC/out" \
+  || { cat "$IC/out"; fail "§7.6 the ladder's leader did not serve"; }; ok
+
+# --- §7.7: trailer-only inference drives a real round -----------------
+# No ledger row at all; the family comes from the fixture repository's
+# Claude trailer, so the Claude rung is dropped - but as a FAMILY, never
+# as a model, because no rung is recorded as having served.
+IMAIN="$IFIX"
+irun "$I/s-serve.sh" GSP_REVIEW_BRANCH=trail/claude IRECIPE=spec-review
+IMAIN=""
+(( IRC == 0 )) || { cat "$IC/err"; fail "§7.7 the round did not run"; }
+grep -q 'families=anthropic' "$IC/out" \
+  || { cat "$IC/out"; fail "§7.7 the trailer yielded no family"; }; ok
+grep -q 'served=chatgpt_codex/gpt-5.6-terra' "$IC/out" \
+  || { cat "$IC/out"; fail "§7.7 the independent rung did not serve"; }; ok
+[[ $(irows skip-independence) == 0 ]] \
+  || fail "§7.7 a trailer-only family dropped a rung as identical"; ok
+
+# --- §7.8: an unregistered model is its own family --------------------
+# Eligible against any REGISTERED author family, and refused against
+# itself - both consequences of FR-001's fail-closed rule, and both
+# intended.
+ISEED_AUTHOR="feat/u chatgpt_codex/gpt-5.6-terra impl"
+irun "$I/s-serve.sh" GSP_REVIEW_BRANCH=feat/u IRECIPE=spec-review \
+  IPIN=madeup IMODEL=model-9 GSP_NO_FALLBACK=1
+ISEED_AUTHOR=""
+(( IRC == 0 )) || { cat "$IC/err"
+  fail "§7.8 an unregistered rung was refused against a registered family"; }
+grep -q 'served=madeup/model-9' "$IC/out" \
+  || { cat "$IC/out"; fail "§7.8 the unregistered rung did not serve"; }
+ok
+grep -qF 'line=Reviewer: madeup/model-9 (madeup/model-9)' "$IC/out" \
+  || { cat "$IC/out"; fail "§7.8 the family is not the key itself"; }; ok
+# The same rung recorded as the author is refused as its own reviewer.
+ISEED_AUTHOR="feat/u2 madeup/model-9 impl"
+irun "$I/s-refuse.sh" GSP_REVIEW_BRANCH=feat/u2 IRECIPE=spec-review \
+  IPIN=madeup IMODEL=model-9 GSP_NO_FALLBACK=1
+ISEED_AUTHOR=""
+grep -qE '^rc=[1-9]' "$IC/out" \
+  || { cat "$IC/out"; fail "§7.8 an unregistered rung reviewed itself"; }
+[[ $(icalls) == 0 ]] \
+  || fail "§7.8 the self-review cost $(icalls) goose call(s)"; ok
+
+# --- §7.9/FR-008: a non-checking role is untouched --------------------
+cat > "$I/s-ladder.sh" <<'EOF'
+goose_run impl >/dev/null
+printf 'served=%s/%s\n' "$GSP_SERVED_PROVIDER" "$GSP_SERVED_MODEL"
+EOF
+irun "$I/s-ladder.sh" GSP_REVIEW_BRANCH=feat/i
+(( IRC == 0 )) || { cat "$IC/err"; fail "FR-008 impl failed outright"; }
+impl_plain=$(cat "$IC/goose.calls")
+ISEED_AUTHOR="feat/i chatgpt_codex/gpt-5.6-terra impl"
+irun "$I/s-ladder.sh" GSP_REVIEW_BRANCH=feat/i
+ISEED_AUTHOR=""
+[[ $(cat "$IC/goose.calls") == "$impl_plain" ]] \
+  || fail "FR-008 impl's rung order moved with a recorded author"; ok
+[[ $(irows skip-independence) == 0 ]] \
+  || fail "FR-008 a non-checking role dropped a rung"; ok
+
+# FR-008: and no ledger or registry lookup is made at all. Both helpers
+# are replaced by tripwires that touch a marker and fail; with no
+# GSP_REVIEW_BRANCH set, FR-007's own (legitimate) record is not reached
+# either, so a marker here could only have come from rung selection.
+mkdir -p "$I/trip" "$I/tripmarks"
+cat > "$I/trip/gsp-authors" <<'EOF'
+import os, sys
+open(os.environ["ITRIP"] + "/authors.touched", "a").close()
+sys.exit(1)
+EOF
+cat > "$I/trip/gsp-models" <<'EOF'
+import os, sys
+open(os.environ["ITRIP"] + "/models.touched", "a").close()
+sys.exit(1)
+EOF
+IAUTH="$I/trip/gsp-authors"; IMODL="$I/trip/gsp-models"
+irun "$I/s-ladder.sh" ITRIP="$I/tripmarks"
+IAUTH=""; IMODL=""
+(( IRC == 0 )) || { cat "$IC/err"; fail "FR-008 impl failed on tripwires"; }
+[[ ! -e "$I/tripmarks/authors.touched" ]] \
+  || fail "FR-008 a non-checking role read the ledger"; ok
+[[ ! -e "$I/tripmarks/models.touched" ]] \
+  || fail "FR-008 a non-checking role read the registry"; ok
+
+# --- FR-007: the author roles record, and only on `ok` ----------------
+cat > "$I/s-author.sh" <<'EOF'
+rc=0
+goose_run "$IRECIPE" >/dev/null 2>&1 || rc=$?
+printf 'rc=%s served=%s/%s\n' "$rc" "${GSP_SERVED_PROVIDER:-}" \
+  "${GSP_SERVED_MODEL:-}"
+EOF
+irun "$I/s-author.sh" GSP_REVIEW_BRANCH=b IRECIPE=impl
+[[ -r "$IC/authors/b.tsv" ]] \
+  || { cat "$IC/err"; fail "FR-007 an impl round left no ledger row"; }
+[[ $(wc -l < "$IC/authors/b.tsv") == 1 ]] \
+  || fail "FR-007 an impl round left $(wc -l < "$IC/authors/b.tsv") rows"
+ok
+[[ $(awk -F'\t' '{print $4}' "$IC/authors/b.tsv") == impl ]] \
+  || fail "FR-007 the row's recipe is not impl"; ok
+# The rung recorded is the one that SERVED, which is exactly what the
+# fallback.log row beside it reports.
+[[ $(awk -F'\t' '{print $2}' "$IC/authors/b.tsv") \
+   == $(awk -F'\t' '$4=="ok"{print $3}' "$IC/fallback.log") ]] \
+  || fail "FR-007 the row names a rung that did not serve"; ok
+grep -qF "served=$(awk -F'\t' '{print $2}' "$IC/authors/b.tsv")" \
+  "$IC/out" || fail "FR-007 GSP_SERVED_* is not the recorded rung"; ok
+
+# A CHECKING role records nothing: the ledger holds work that landed, by
+# a writer.
+irun "$I/s-author.sh" GSP_REVIEW_BRANCH=b IRECIPE=pr-review
+[[ ! -e "$IC/authors/b.tsv" ]] \
+  || fail "FR-007 a checking role wrote the author ledger"; ok
+# A failing shim records nothing either.
+irun "$I/s-author.sh" GSP_REVIEW_BRANCH=b IRECIPE=impl GOOSE_SHIM_EXIT=7
+[[ ! -e "$IC/authors/b.tsv" ]] \
+  || fail "FR-007 a failed round was recorded"; ok
+# And no GSP_REVIEW_BRANCH records nothing, with no error.
+irun "$I/s-author.sh" IRECIPE=impl
+(( IRC == 0 )) || { cat "$IC/err"; fail "FR-007 a branchless impl failed"; }
+[[ ! -d "$IC/authors" ]] \
+  || fail "FR-007 a branchless round created the ledger"; ok
+
+# --- §7.11/FR-013: every arm names the branch, per invocation ---------
+# A static read of bin/gsp (the arms themselves all need `gh`, so none
+# can be driven here). v1.0.0 set the variable in five checking arms
+# only, so no author round ever recorded, every branch read `unknown`
+# and FR-009's partition was a permanent no-op - this case is what makes
+# FR-007 reachable, paired with §4.3's own.
+#
+# iarm <arm> : the text of one `<arm>)` case arm, up to the next one.
+# Always captured into a variable before grepping, never piped: under
+# `pipefail` a `grep -q` that matches early exits first, awk takes the
+# SIGPIPE, and the pipeline's status is 141 even though the assertion
+# passed.
+iarm() {
+  awk -v a="$1)" '
+    $0 == a           { inside = 1; next }
+    inside && /^[a-z][a-z-]*\)$/ { exit }
+    inside            { print }
+  ' "$repo/bin/gsp"
+}
+# Each arm must carry the variable on an INVOCATION - a prefix on the
+# goose_run call, or on the `"$0" <arm>` child that runs the role - and
+# never one `export` at arm scope.
+for _a in review fix define build verify specnew impl feature specpr \
+          specloop loop; do
+  _at=$(iarm "$_a")
+  grep -q 'GSP_REVIEW_BRANCH=' <<<"$_at" \
+    || fail "FR-013 the $_a arm never names GSP_REVIEW_BRANCH"
+  grep -q 'export GSP_REVIEW_BRANCH' <<<"$_at" \
+    && fail "FR-013 the $_a arm exports it at arm scope"
+  ok
+done; unset _a _at
+# Not one `export` anywhere: nothing may reach a child arm that has to
+# compute its own value, which is what makes `review`'s documented
+# operator fallback safe.
+grep -q 'export GSP_REVIEW_BRANCH' "$repo/bin/gsp" \
+  && fail "FR-013 GSP_REVIEW_BRANCH is exported at arm scope somewhere"; ok
+# specreview reaches `review` by exec, so it inherits rather than
+# computing a second answer - the one row in either table with no
+# assignment of its own.
+_at=$(iarm specreview)
+grep -q 'exec "\$0" review' <<<"$_at" \
+  || fail "FR-013 specreview no longer execs review"; ok
+
+# `review` is the ONE documented operator fallback: a bare `gsp review`
+# has no parent arm to inherit from.
+grep -qF 'review_branch=${GSP_REVIEW_BRANCH:-$(pr_branch "$pr"' \
+  "$repo/bin/gsp" \
+  || fail "FR-013 review does not read the operator fallback"; ok
+_at=$(iarm review)
+grep -qF 'GSP_REVIEW_BRANCH="$review_branch"' <<<"$_at" \
+  || fail "FR-013 review's goose_run carries no prefix"; ok
+
+# `feature` is WHY the setting is per invocation and not per arm: it
+# authors `spec/$slug` with spec-author and `$br` with impl in one arm,
+# so a single arm-wide value would name the wrong branch for one of the
+# two - and a wrong branch reads another branch's ledger, which can
+# ADMIT a rung FR-009 should have dropped.
+_at=$(iarm feature)
+grep -qF 'GSP_REVIEW_BRANCH="spec/$slug"' <<<"$_at" \
+  || fail "FR-013 feature's spec-author does not name spec/\$slug"; ok
+grep -qF 'GSP_REVIEW_BRANCH="$br"' <<<"$_at" \
+  || fail "FR-013 feature's impl does not name \$br"; ok
+[[ $(grep -c 'GSP_REVIEW_BRANCH=' <<<"$_at") == 2 ]] \
+  || fail "FR-013 feature carries"\
+          "$(grep -c 'GSP_REVIEW_BRANCH=' <<<"$_at") settings, want 2"
+ok
+
+# `specnew` runs spec-verify ITSELF rather than through `"$0" verify`,
+# so that checking role needs its own prefix - and on the default path
+# it is the first thing that checks the draft it just wrote.
+_at=$(iarm specnew)
+grep -qF 'GOOSE_SUBAGENT_MAX_TURNS=4 GSP_REVIEW_BRANCH="$br"' <<<"$_at" \
+  || fail "FR-013 specnew's own spec-verify does not name \$br"; ok
+# ...and its two author roles as well: spec-draft and spec-author.
+[[ $(grep -c 'GSP_REVIEW_BRANCH=' <<<"$_at") == 3 ]] \
+  || fail "FR-013 specnew carries"\
+          "$(grep -c 'GSP_REVIEW_BRANCH=' <<<"$_at") settings, want 3"
+ok
+
+# `fix` resolves the branch once and spends it twice - the post-condition
+# ref and the recorded branch are the same branch.
+_at=$(iarm fix)
+grep -qF 'fix_branch=$(pr_branch "$pr")' <<<"$_at" \
+  || fail "FR-013 fix does not resolve its branch once"; ok
+grep -qF -e '--post-ref "$fix_branch"' <<<"$_at" \
+  || fail "FR-013 fix's post-ref is not the resolved branch"; ok
+
+# goose_run reads the variable and derives nothing from a working tree:
+# the reviewer's clone is detached, so a tree-derived answer is HEAD.
+sed -n "/^indep_author_families() {/,/^}/p" "$repo/bin/gsp" \
+  | grep -q 'rev-parse' \
+  && fail "FR-013 goose_run derives the branch from a working tree"; ok
+grep -q 'GSP_REVIEW_BRANCH=<branch>' "$repo/bin/gsp" \
+  || fail "FR-013 GSP_REVIEW_BRANCH is not in the Env: block"; ok
+
+# --- FR-014/FR-015: the line's shape, and where it sits ---------------
+# One line, strictly BELOW the verdict value, so verdict_is_ready still
+# reads the verdict - the one thing this line must never be able to
+# break.
+cat > "$I/s-prov.sh" <<'EOF'
+export GSP_SERVED_PROVIDER=$IP GSP_SERVED_MODEL=$IM
+export INDEP_FAMILIES=$IF INDEP_TAIL_KEYS="${ITK:-}"
+f="$GSP_CACHE/findings.md"
+printf '%s\n' '# Round 1' '' '## Verdict' '' 'READY' '' \
+  '## Findings' 'none' > "$f"
+insert_amendment_note "$f" "$(indep_provenance_line)"
+printf 'verdict_value=%s\n' "$(awk '/^## Verdict/{f=1;next}
+  f&&/[^[:space:]]/{print;exit}' "$f")"
+printf 'next_line=%s\n' "$(awk '/^## Verdict/{f=1;next}
+  f&&/[^[:space:]]/{n++} n==2{print;exit}' "$f")"
+if verdict_is_ready "$f"; then printf 'ready=yes\n'
+else printf 'ready=no\n'; fi
+printf 'lines=%s\n' "$(grep -c 'independence: ' "$f")"
+EOF
+iprov() {   # iprov <provider> <model> <families> <tail-keys> <want-word>
+  irun "$I/s-prov.sh" IP="$1" IM="$2" IF="$3" ITK="$4"
+  (( IRC == 0 )) || { cat "$IC/err"; fail "FR-014 $5 run failed"; }
+  grep -q '^verdict_value=READY$' "$IC/out" \
+    || { cat "$IC/out"; fail "FR-014 $5 overwrote the verdict value"; }
+  grep -qF "next_line=Reviewer: $1/$2 " "$IC/out" \
+    || { cat "$IC/out"; fail "FR-014 $5 is not immediately below it"; }
+  grep -q "independence: $5\$" "$IC/out" \
+    || { cat "$IC/out"; fail "FR-014 $5 is not the status word"; }
+  grep -q '^ready=yes$' "$IC/out" \
+    || fail "FR-014 $5 broke verdict_is_ready"
+  grep -q '^lines=1$' "$IC/out" \
+    || fail "FR-014 $5 wrote more than one provenance line"
+  ok
+}
+iprov chatgpt_codex gpt-5.6-terra anthropic "" verified
+iprov claude-acp 'claude-sonnet-5[1m]' anthropic \
+  'claude-acp/claude-sonnet-5[1m]' "same-vendor fallback"
+iprov chatgpt_codex gpt-5.6-terra unknown "" unverified
+# The exact separator and the absent full stop, so the line is one grep
+# away in a log, a file or a PR.
+grep -q 'Reviewer: .* (.*) · author families: .* · independence: ' \
+  "$IC/out" || { cat "$IC/out"; fail "FR-014 the separator shape"; }; ok
+grep -q 'independence: unverified\.' "$IC/out" \
+  && fail "FR-014 the line carries a trailing full stop"; ok
+# The review arm inserts it on EVERY round, not only an amendment one,
+# and after mark_verdict_partial.
+awk '/mark_verdict_partial "\$out"/{f=1}
+     f&&/insert_amendment_note "\$out" "\$\(indep_provenance_line\)"/{
+       print; exit}' "$repo/bin/gsp" | grep -q indep_provenance_line \
+  || fail "FR-014 the review arm does not insert the line after \
+mark_verdict_partial"; ok
+
+# --- FR-014 across a subshell: the round record ----------------------
+# `review)` runs its goose_run inside `( cd "$REVIEW" && ... )`, so the
+# three facts the `ok` arm exports cannot reach the scope that writes the
+# provenance line. $GSP_ROUND_RECORD is how they get there, and this case
+# drives exactly that shape: the round in a subshell, the line in the
+# parent.
+cat > "$I/s-subshell.sh" <<'EOF'
+export GSP_ROUND_RECORD="$GSP_CACHE/round.served"
+( goose_run spec-review >/dev/null ) >/dev/null
+printf 'served_env=[%s]\n' "${GSP_SERVED_PROVIDER:-}"
+printf 'record=%s\n' "$(cat "$GSP_ROUND_RECORD")"
+printf 'line=%s\n' "$(indep_provenance_line)"
+EOF
+ISEED_AUTHOR="feat/s chatgpt_codex/gpt-5.6-terra impl"
+irun "$I/s-subshell.sh" GSP_REVIEW_BRANCH=feat/s
+ISEED_AUTHOR=""
+(( IRC == 0 )) || { cat "$IC/err"; fail "FR-014 the subshell round failed"; }
+# The export really is lost - which is why the record exists.
+grep -q '^served_env=\[\]$' "$IC/out" \
+  || { cat "$IC/out"; fail "FR-014 the subshell export survived, so this"\
+       "case no longer tests what it was written for"; }; ok
+grep -qF 'line=Reviewer: claude-acp/claude-sonnet-5[1m] (anthropic)' \
+  "$IC/out" \
+  || { cat "$IC/out"; fail "FR-014 the line does not name the served rung"; }
+ok
+grep -q 'independence: verified' "$IC/out" \
+  || { cat "$IC/out"; fail "FR-014 the subshell round is not verified"; }; ok
+# The record itself is three tab-separated fields.
+[[ $(awk -F'\t' 'NR==1{print NF"|"$2}' "$IC/round.served") \
+   == '3|openai' ]] \
+  || fail "FR-014 the round record reads: $(cat "$IC/round.served")"; ok
+# It is written ONLY when a caller names the path, so nothing is left
+# behind for `gsp clean` to find in the ordinary case.
+irun "$I/s-serve.sh" GSP_REVIEW_BRANCH=feat/s2 IRECIPE=spec-review
+ls -A "$IC" | grep -q '^round\.served$' \
+  && fail "FR-014 a round record was written with no caller asking"; ok
+# And the review arm both names it and removes it once the line is in.
+grep -q 'export GSP_ROUND_RECORD="\$CACHE/pr\$pr-round\$r.served"' \
+  "$repo/bin/gsp" || fail "FR-014 the review arm names no round record"; ok
+grep -q 'rm -f "\$GSP_ROUND_RECORD"; unset GSP_ROUND_RECORD' \
+  "$repo/bin/gsp" || fail "FR-014 the review arm leaves the record behind"
+ok
+
+# --- FR-017/FR-018: the documentation says what the guard does --------
+grep -q 'the reviewer must never be the model that wrote the' \
+  "$repo/README.md" || fail "FR-017 the rule's own sentence is gone"; ok
+grep -q 'Open gap, found 2026-09-15' "$repo/README.md" \
+  && fail "FR-017 the Open gap box survives"; ok
+grep -q 'GSP_NO_FALLBACK=1 gsp specreview' "$repo/README.md" \
+  && fail "FR-017 the removed pin workaround survives"; ok
+for _w in 'rung selection' 'skip-independence' 'unverified' \
+          'independence: '; do
+  grep -qF "$_w" "$repo/README.md" \
+    || fail "FR-017 the README's guard box does not mention: $_w"
+  ok
+done; unset _w
+grep -qi 'independence incident' \
+  "$repo/skills/gsp-operator/references/gotchas.md" \
+  || fail "FR-018 gotchas.md gained no independence row"; ok
+grep -q '^8\. ' "$repo/skills/gsp-operator/references/gotchas.md" \
+  || fail "FR-018 the new gotcha is not numbered 8"; ok
+
+# --- FR-019: the pair counter's drift, where the counter is read ------
+sed -n "1,$(grep -n '^balanced_rungs()' "$repo/bin/gsp" | cut -d: -f1)p" \
+  "$repo/bin/gsp" | tail -20 | grep -q 'FR-019' \
+  || fail "FR-019 the drift is not documented at balanced_rungs"; ok
+grep -qF 'printf '"'"'%s\n'"'"' "$((n+1))" > "$f"' "$repo/bin/gsp" \
+  || fail "FR-019 the pair counter's increment moved"; ok
+
+# --- ENS-GSP-INSTALL-001 FR-001 parity for the new helper -------------
+grep -qx 'libexec/gsp-authors' "$repo/install-manifest.txt" \
+  || fail "the manifest does not carry libexec/gsp-authors"; ok
+grep -q 'install -Dm755 libexec/gsp-authors ~/.local/libexec/gsp-authors' \
+  "$repo/INSTALL.md" || fail "INSTALL.md does not carry gsp-authors"; ok
+[[ -x "$AUTH" ]] || fail "libexec/gsp-authors is not executable"; ok
+
+unset -f irun iseed icalls irows irungs iprov irefusal atr igit ibranch iarm
+unset _at
+unset I IC IRC ICASE ISEED ISEED_AUTHOR IAUTH IMODL IMAIN \
+      AUTH MODL MREG ILIB IFIX IBARE AC TC RO ilint ifam afams amods \
+      aboth abad amodempty arow impl_plain irun2_ic

@@ -475,6 +475,16 @@ reviewer_pair() {   # <recipe> -> codex rung on line 1, dashscope rung on line 2
 }
 
 # Which vendor leads THIS invocation, and which follows it.
+#
+# ENS-GSP-INDEP-001 FR-019: this counter is incremented while COMPOSING
+# the rung list, which is before the independence filter in goose_run, so
+# a seat that filter drops has already been counted and the measured
+# 50/50 parity of README.md:60-72 drifts by one tick per filtered seat.
+# The risk is ACCEPTED and the increment deliberately does not move:
+# putting it behind the filter would couple a parity counter to a ledger
+# lookup inside this flock, and parity is a reporting property while
+# independence is a correctness one. Re-reading the counter's meaning is
+# the cheaper fix if the drift ever matters.
 balanced_rungs() {   # Equal scheduled turns across eligible review models.
   local recipe=$1 pair n f lock i offset line
   local -a seats=()
@@ -1533,6 +1543,203 @@ _strip_response_recipe() {
 # before AND captured, so a caller's own `tee`/grep still sees everything; where
 # a caller greps for the last marker (the reviewer's "## Verdict"), a retry's
 # output simply supersedes the failed attempt's.
+# ============================================================================
+# Reviewer independence (ENS-GSP-INDEP-001 FR-002..FR-014)
+#
+# The rule was written down twice and enforced zero times. README.md:412
+# states it - "the reviewer must never be the model that wrote the code in
+# that PR" - and the comment above goose_run's rung-selection loop claims
+# to be the check, over a loop that computed the candidate's provider and
+# model and then used neither. Independence was a CONFIGURATION convention,
+# so the fallback ladder could collapse it silently and nothing in the log
+# or the PR would have said so.
+#
+# This end is a filter at rung selection, by model FAMILY - the weight
+# vendor, from libexec/models.json's eighth field. The ledger lookup, the
+# trailer inference and the family resolution are data-structure work and
+# live in libexec/gsp-authors and libexec/gsp-models (house rule 2); this
+# end is the partition, the refusal and the provenance line.
+#
+# Three properties the code below is shaped to keep:
+#   - a CALLER PIN carries no exemption (FR-009). An operator's
+#     --provider/--model, GSP_REVIEW_PROVIDER/_MODEL and the pin gsp
+#     synthesises for an amendment round are rung 0 like any other rung.
+#   - a dropped rung is NEVER a failed rung (FR-012). No record_quota, no
+#     circuit_record, no cooldown - a rung parked for a cooldown it never
+#     earned would then be unavailable to the author roles that may
+#     legitimately use it.
+#   - nothing turns it off (FR-016). The reversal is an edit to the
+#     specification, not a variable, because the guard's value is that it
+#     cannot be turned off in a hurry at 02:00.
+AUTHORS_LIB=${GSP_AUTHORS_LIB:-}
+if [[ -z $AUTHORS_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-authors" \
+            "$HOME/.local/libexec/gsp-authors"; do
+    if [[ -r $_k ]]; then AUTHORS_LIB=$_k; break; fi
+  done
+fi
+MODELS_LIB=${GSP_MODELS_LIB:-}
+if [[ -z $MODELS_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-models" \
+            "$HOME/.local/libexec/gsp-models"; do
+    if [[ -r $_k ]]; then MODELS_LIB=$_k; break; fi
+  done
+fi
+MODELS_REGISTRY=${GSP_MODELS_REGISTRY:-}
+if [[ -z $MODELS_REGISTRY ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/models.json" \
+            "$HOME/.local/libexec/models.json"; do
+    if [[ -r $_k ]]; then MODELS_REGISTRY=$_k; break; fi
+  done
+fi
+
+# FR-008: the checking roles, closed and in ONE place. Any other recipe
+# takes the no-op path, where no ledger and no registry read is made.
+INDEP_CHECKING_ROLES="spec-review spec-verify pr-review
+spec-review-amendment pr-review-amendment"
+# FR-007: the author roles, likewise. A role outside this list records
+# nothing - the ledger holds work that landed, by a writer.
+INDEP_AUTHOR_ROLES="impl pr-fix spec-draft spec-write spec-author docs"
+
+indep_checking_role() {
+  [[ " ${INDEP_CHECKING_ROLES//$'\n'/ } " == *" $1 "* ]]
+}
+indep_author_role() { [[ " $INDEP_AUTHOR_ROLES " == *" $1 "* ]]; }
+
+# Best-effort exactly as `circuit` and `gsp_case` are: a missing helper
+# degrades to the behaviour before this unit existed (every rung
+# eligible, every round `unverified`) and never stops a round.
+authors() {   # authors <subcommand> [args...]
+  [[ -n ${AUTHORS_LIB:-} && -r ${AUTHORS_LIB:-} ]] || return 1
+  python3 "$AUTHORS_LIB" --cache "$CACHE" "$@"
+}
+
+# FR-002's family reader, and the ONLY one: "<provider>/<model>" lines in,
+# "<key>\t<family>" lines out, an unregistered key resolving to itself. One
+# call per rung list rather than one per rung - the registry is loaded and
+# validated per invocation, and a ladder is at most a handful of rungs.
+indep_families_of() {   # indep_families_of <key>... -> "<key>\t<family>"
+  local k
+  if [[ -z ${MODELS_LIB:-} || ! -r ${MODELS_LIB:-} \
+        || -z ${MODELS_REGISTRY:-} || ! -r ${MODELS_REGISTRY:-} ]]; then
+    # Fail closed, the same direction FR-001 fails an unregistered model:
+    # every key is its own family, so no rung is dropped as a family it
+    # has no part in and every rung is still refused as its own reviewer.
+    for k in "$@"; do printf '%s\t%s\n' "$k" "$k"; done
+    return 0
+  fi
+  printf '%s\n' "$@" \
+    | python3 "$MODELS_LIB" --registry "$MODELS_REGISTRY" families \
+        2>/dev/null \
+    || for k in "$@"; do printf '%s\t%s\n' "$k" "$k"; done
+}
+
+# FR-004: the branch's author families, newline-separated, or `unknown`.
+# $GSP_REVIEW_BRANCH is the subject selector (FR-013) and is never derived
+# from the working tree here: the reviewer's clone is detached by
+# construction, so a tree-derived answer is `HEAD` and not a branch.
+indep_author_families() {
+  local br=${GSP_REVIEW_BRANCH:-}
+  [[ -n $br ]] || { printf 'unknown\n'; return 0; }
+  authors families "$br" --repo-dir "$MAIN" \
+    --base "${GSP_SPEC_BASE:-dev}" 2>/dev/null || printf 'unknown\n'
+}
+
+# FR-004: the exact rungs recorded for the branch, from the LEDGER only -
+# a trailer names a vendor, never a rung. This is what makes a rung the
+# IDENTICAL one rather than merely a same-family one.
+indep_author_models() {
+  local br=${GSP_REVIEW_BRANCH:-}
+  [[ -n $br ]] || return 0
+  authors models "$br" 2>/dev/null || true
+}
+
+# Newline-separated set membership. Written out rather than reached for
+# with a glob because a model name carries `[`, `]`, `.` and `:`, every
+# one of which a pattern match would read as syntax.
+indep_in_set() {   # indep_in_set <needle> <newline-separated-haystack>
+  local needle=$1 line
+  while IFS= read -r line; do
+    [[ -n $line && $line == "$needle" ]] && return 0
+  done <<< "${2:-}"
+  return 1
+}
+
+# FR-012: one row per dropped rung, in the six-column shape
+# `skip-cooldown` already uses, with `skip-independence` in the result
+# column and 0 in the status column - so a shortened ladder is readable
+# afterwards rather than silent. `gsp ladder` tallies column 4
+# generically, so the new word needs no change there. Best-effort like
+# every other fallback.log row, and deliberately NOT a circuit write.
+indep_log_drop() {   # indep_log_drop <recipe> <provider/model> <version>
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$1" "$2" \
+    skip-independence 0 "$3" >> "$CACHE/fallback.log" 2>/dev/null || true
+}
+
+# FR-014: the one provenance line every findings file and every posted
+# review body carries. Independence becomes a READABLE FACT about a
+# round rather than an assumption about a configuration - which is the
+# whole point: a reader can tell a round that was checked from one that
+# merely was not contradicted.
+#
+# A `·` separator and no trailing full stop, so the line is one `grep`
+# away in a log, a file or a PR.
+#
+# The status word, from the three facts the round already established:
+#   verified              the families are known and the served rung's
+#                         is not among them
+#   same-vendor fallback  the served rung came from FR-010's tail, so
+#                         nothing independent was available
+#   unverified            the families read `unknown` (FR-015) - a
+#                         human-authored PR has no ledger row and may
+#                         have no recognised trailer, and refusing it
+#                         would refuse the normal case
+indep_provenance_line() {
+  local key fam status fams tails rf
+  key="${GSP_SERVED_PROVIDER:-}/${GSP_SERVED_MODEL:-}"
+  fams=${INDEP_FAMILIES:-}
+  tails=${INDEP_TAIL_KEYS:-}
+  # The ONE caller that cannot inherit the `ok` arm's exports: `review)`
+  # runs its goose_run inside `( cd "$REVIEW" && ... )`, so three
+  # variables set there die with that subshell - and this line is
+  # written by the parent. The round record (FR-007) is the same three
+  # facts on disk, read here only when the exports are not in scope.
+  rf=${GSP_ROUND_RECORD:-}
+  if [[ -z ${GSP_SERVED_PROVIDER:-} && -n $rf && -r $rf ]]; then
+    IFS=$'\t' read -r key fams tails < "$rf" || true
+    tails=${tails//,/$'\n'}
+  fi
+  [[ -n $fams ]] || fams=unknown
+  fam=$(indep_families_of "$key"); fam=${fam#*$'\t'}
+  if [[ $fams == unknown ]]; then
+    status=unverified
+  elif indep_in_set "$key" "$tails"; then
+    status="same-vendor fallback"
+  else
+    status=verified
+  fi
+  printf 'Reviewer: %s (%s) · author families: %s · independence: %s\n' \
+    "$key" "$fam" "$fams" "$status"
+}
+
+# FR-007/FR-014: the round record - the rung that served, the author
+# families it was checked against, and the same-family tail it may have
+# come from. Three tab-separated fields, the tail comma-joined because a
+# model name never carries a comma.
+#
+# OPT-IN, and written nowhere unless a caller names the path in
+# $GSP_ROUND_RECORD. That keeps `gsp clean` out of it entirely: the one
+# caller that needs the file is `review)`, whose path is round-scoped
+# beside the round's other temporaries and which removes it once the
+# line is written, so this unit leaves no file for a sweep to find.
+# Best-effort like every other record here.
+indep_round_write() {   # indep_round_write <provider/model>
+  [[ -n ${GSP_ROUND_RECORD:-} ]] || return 0
+  printf '%s\t%s\t%s\n' "$1" "${INDEP_FAMILIES:-unknown}" \
+    "$(printf '%s' "${INDEP_TAIL_KEYS:-}" | tr '\n' ',')" \
+    > "$GSP_ROUND_RECORD" 2>/dev/null || true
+}
+
 goose_run() {
   local recipe=$1; shift
   local -a args=() ; local pin_p="" pin_m="" post_ref=""
@@ -1599,13 +1806,123 @@ goose_run() {
   fi
 
   # Caller pins cannot bypass Contributor eligibility or self-review checks.
+  #
+  # ENS-GSP-INDEP-001 FR-009/FR-010: and now they cannot. This loop
+  # computed `cp` and `cm` and used neither, so the check its comment
+  # describes was a no-op with its operands already in scope. For a
+  # CHECKING role (FR-008) the rungs are partitioned by model family
+  # against the author families of $GSP_REVIEW_BRANCH, preserving ladder
+  # order within each part:
+  #   independent              family NOT in the author families
+  #   same-family non-identical  family in them, this exact rung not
+  #                              recorded as having served
+  #   identical                this exact provider/model is recorded
+  # `rungs` becomes the independent part followed by the same-family
+  # part, and every identical rung is DROPPED - never restored, by any
+  # flag, pin or fallback (FR-016).
+  #
+  # FR-010: the tail is not reached by a prediction made here. The
+  # existing attempt loop steps to it only after every independent rung
+  # ahead of it was skipped as cooling, skipped or deferred by the
+  # pre-flight quota check, or attempted and failed - which IS the
+  # condition "nothing outside the author families is available",
+  # evaluated by the code that already evaluates it, with no second
+  # circuit read and no extra quota probe. Predicting it here would
+  # duplicate two checks and spend a quota probe on rungs that may never
+  # be reached.
+  #
+  # When the author families read `unknown` (FR-006) every rung is
+  # independent by construction, the partition is a no-op, and the round
+  # runs with FR-015's `unverified` label. For any recipe that is not a
+  # checking role the loop is byte-identical to what it was, and no
+  # ledger or registry read is made at all.
   local candidate cp cm
   local -a eligible=()
+  local -a indep_tail=() indep_refused=()
+  local indep_on=0 indep_fams="" indep_models="" indep_rver=""
+  local indep_map="" cfam
+  # FR-010 retains the index of the first same-family rung. The KEYS of
+  # that part are retained beside it because the index alone does not
+  # survive what runs next: the DashScope rung-0 drop shifts the list by
+  # one and the same-model collapse can remove entries from it. FR-014
+  # therefore asks "did the rung that served come from the tail?" by
+  # membership, which no later reordering can make wrong.
+  INDEP_TAIL_AT=-1
+  INDEP_TAIL_KEYS=""
+  # FR-014's <set>: the author families as read, or `unknown`. Reset on
+  # every call, so a checking round can never inherit the answer a
+  # previous one got for a different branch.
+  INDEP_FAMILIES=unknown
+  if indep_checking_role "$recipe"; then
+    indep_fams=$(indep_author_families)
+    [[ $indep_fams == unknown ]] && indep_fams=""
+    [[ -z $indep_fams ]] \
+      || INDEP_FAMILIES=$(printf '%s' "${indep_fams//$'\n'/,}")
+    if [[ -n $indep_fams ]]; then
+      indep_on=1
+      indep_models=$(indep_author_models)
+      # One registry load for the whole ladder, rung 0's "|" sentinel
+      # already resolved, so the map below is keyed by what will actually
+      # be asked for.
+      local -a indep_keys=()
+      for candidate in "${rungs[@]}"; do
+        cp=${candidate%%|*}; cm=${candidate#*|}
+        [[ $candidate == "|" ]] && { cp=$r0_p; cm=$r0_m; }
+        indep_keys+=("$cp/$cm")
+      done
+      indep_map=$(indep_families_of "${indep_keys[@]}")
+    fi
+  fi
   for candidate in "${rungs[@]}"; do
     cp=${candidate%%|*}; cm=${candidate#*|}
     [[ $candidate == "|" ]] && { cp=$r0_p; cm=$r0_m; }
+    if (( indep_on )); then
+      cfam=$(printf '%s\n' "$indep_map" \
+               | awk -F'\t' -v k="$cp/$cm" '$1==k{print $2; exit}')
+      [[ -n $cfam ]] || cfam="$cp/$cm"
+      if ! indep_in_set "$cfam" "$indep_fams"; then
+        eligible+=("$candidate")
+      elif indep_in_set "$cp/$cm" "$indep_models"; then
+        # FR-012: the row, and nothing else. No circuit write - an
+        # independence drop is not a provider failure.
+        [[ -n $indep_rver ]] || indep_rver=$(recipe_version "$recipe")
+        indep_log_drop "$recipe" "$cp/$cm" "$indep_rver"
+        indep_refused+=("$cp/$cm")
+      else
+        indep_tail+=("$candidate")
+        INDEP_TAIL_KEYS+="$cp/$cm"$'\n'
+      fi
+      continue
+    fi
     eligible+=("$candidate")
   done
+  if (( indep_on )) && (( ${#indep_tail[@]} )); then
+    INDEP_TAIL_AT=${#eligible[@]}
+    eligible+=("${indep_tail[@]}")
+    note "$recipe: $INDEP_TAIL_AT independent rung(s), then" \
+         "${#indep_tail[@]} same-vendor rung(s) as a last resort" \
+         "(ENS-GSP-INDEP-001 FR-010)"
+  fi
+  # FR-011: both parts empty - every rung was the identical model. Refuse
+  # BEFORE any `goose run`, so zero calls are made and zero tokens are
+  # spent, and return non-zero so the caller halts the round exactly as
+  # it halts on a reviewer failure. GSP_NO_FALLBACK=1 reaches this arm by
+  # construction: `rungs` is then rung 0 alone, so a pin of the identical
+  # model is the whole ladder. That is correct and is not an edge case to
+  # soften - it is the one-rung version of the same rule.
+  if (( indep_on )) && (( ! ${#eligible[@]} )); then
+    local indep_det="author families: ${indep_fams//$'\n'/,}"
+    indep_det+=" refused: ${indep_refused[*]-}"
+    incident independence "$recipe ${GSP_REVIEW_BRANCH:-?}" refused \
+      "$indep_det"
+    note "$recipe: every rung is a model that wrote ${GSP_REVIEW_BRANCH:-?}"
+    note "  author families: ${indep_fams//$'\n'/, }"
+    note "  refused: ${indep_refused[*]-}"
+    note "  No round was run. Give the ladder a rung outside those" \
+         "families; a pin of one is filtered too (ENS-GSP-INDEP-001" \
+         "FR-011/FR-016)."
+    return 1
+  fi
   (( ${#eligible[@]} )) || { note "$recipe: no eligible model rungs"; return 1; }
   rungs=("${eligible[@]}")
   [[ ${rungs[0]} != "|" ]] && { r0_p=${rungs[0]%%|*}; r0_m=${rungs[0]#*|}; }
@@ -2017,6 +2334,29 @@ goose_run() {
       case "$cls" in
         ok)
           circuit_reset "${prov:-$r0_p}" "${mdl:-$r0_m}"
+          # ENS-GSP-INDEP-001 FR-007: the rung that SERVED, named to the
+          # caller. Nothing in goose_run reported its chosen rung to its
+          # caller before this, and FR-014's provenance line has no
+          # other way to name the reviewer.
+          export GSP_SERVED_PROVIDER="${prov:-$r0_p}"
+          export GSP_SERVED_MODEL="${mdl:-$r0_m}"
+          # ...and on disk as well, for the caller that runs this
+          # function in a subshell and so inherits no export at all.
+          indep_round_write "${prov:-$r0_p}/${mdl:-$r0_m}"
+          # FR-007: an AUTHOR role whose round landed is recorded against
+          # the branch it wrote. The rung recorded is the one the
+          # fallback.log row above reports - the model that served, never
+          # the pin that was asked for. A role outside the list records
+          # nothing, and a classification other than `ok` never reaches
+          # here: the ledger holds work that landed. Best-effort by
+          # contract (FR-003), so a ledger that cannot be written leaves
+          # this round exactly as successful as it already is.
+          if indep_author_role "$recipe" \
+             && [[ -n ${GSP_REVIEW_BRANCH:-} ]]; then
+            authors record "$GSP_REVIEW_BRANCH" \
+              "${prov:-$r0_p}/${mdl:-$r0_m}" --recipe "$recipe" \
+              >/dev/null 2>&1 || true
+          fi
           return 0 ;;
         transient)
           if (( attempt <= tries )); then
@@ -4470,6 +4810,20 @@ review)
   fi
   quota_lane_gate "${GSP_REVIEW_RECIPE:-pr-review}" "${REVIEW_OVERRIDE[@]}" \
     "${REVIEW_ALSO[@]}"
+  # ENS-GSP-INDEP-001 FR-013 (v1.0.1): the branch under review, for the
+  # independence guard. Resolved HERE and handed to goose_run as a
+  # per-invocation prefix below - never exported at arm scope, so no
+  # value of this arm's can reach a child arm that must compute its own.
+  # It cannot be derived inside goose_run either: the reviewer's clone is
+  # detached by construction below, so a tree-derived answer there is
+  # `HEAD` and not a branch.
+  #
+  # `${GSP_REVIEW_BRANCH:-...}` is the one documented operator fallback
+  # in either table: a bare `gsp review` has no parent arm to inherit
+  # from, so an operator may name the subject itself. A `pr_branch` that
+  # cannot answer leaves it empty, which FR-006 and FR-015 turn into an
+  # `unverified` round rather than into a halt.
+  review_branch=${GSP_REVIEW_BRANCH:-$(pr_branch "$pr" 2>/dev/null || true)}
   REVIEW="$REVIEWS/review-pr$pr"
   mkdir -p "$REVIEWS"
   # One reviewer per PR at a time. Two runs sharing a checkout would yank the
@@ -4754,7 +5108,15 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   CAP_PRERESOLVED=$(max_turns_resolve "$review_recipe")
   review_cap=${CAP_PRERESOLVED%%	*}
   cap_since=$(date +%s)
+  # ENS-GSP-INDEP-001 FR-014: goose_run runs in the subshell below, so
+  # the three facts it exports on its `ok` arm cannot reach this scope.
+  # This names the file it writes them to instead - round-scoped, beside
+  # this round's other temporaries, and removed once the provenance line
+  # has been written.
+  export GSP_ROUND_RECORD="$CACHE/pr$pr-round$r.served"
+  rm -f "$GSP_ROUND_RECORD"
   ( cd "$REVIEW" && GOOSE_SUBAGENT_MAX_TURNS=4 \
+      GSP_REVIEW_BRANCH="$review_branch" \
       goose_run "$review_recipe" "${REVIEW_OVERRIDE[@]}" \
       --params pr="$pr" --params repo="$REPO" --params round="$r" \
       --params previous_reviewed_sha="${prev_sha:-none}" --params case_file="$case_file" \
@@ -4843,6 +5205,17 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
     amend_note+=" conformance, contradictions, gates)."
     insert_amendment_note "$out" "$amend_note"
   fi
+  # ENS-GSP-INDEP-001 FR-014. Every round, not only an amendment one.
+  # insert_amendment_note is a single-line inserter despite its name -
+  # one line strictly BELOW the `## Verdict` value - and it is reused
+  # verbatim so this line can never occupy or overwrite the line
+  # verdict_is_ready reads. AFTER mark_verdict_partial and after the
+  # amendment note above, which is what gives this line the slot
+  # immediately below the verdict value. post_review posts the findings
+  # file as written, so the posted body carries the line with no change
+  # to the posting helper.
+  insert_amendment_note "$out" "$(indep_provenance_line)"
+  rm -f "$GSP_ROUND_RECORD"; unset GSP_ROUND_RECORD
   # The offline path reads this file, not GitHub, so it needs the same fact.
   if rh=$(current_head "$pr") && [[ -n $rh ]]; then
     printf '\n<!-- gsp:reviewed round=%s head=%s -->\n' "$r" "$rh" >> "$out"
@@ -5068,8 +5441,13 @@ fix)
   # CONTRACT instruction block depending on it - since v1.0, and this call has
   # never passed it. Filled exactly the way the reviewer call fills it.
   case_file=$(case_param "$pr")
-  ( cd "$wt" && goose_run pr-fix "${FIX_OVERRIDE[@]}" "${CL[@]}" \
-      --post-ref "$(pr_branch "$pr")" \
+  # FR-013: resolved once and used twice - the post-condition ref and the
+  # branch this author round is recorded against are the same branch, and
+  # two `gh` calls for one answer is one more than the arm needs.
+  fix_branch=$(pr_branch "$pr")
+  ( cd "$wt" && GSP_REVIEW_BRANCH="$fix_branch" \
+      goose_run pr-fix "${FIX_OVERRIDE[@]}" "${CL[@]}" \
+      --post-ref "$fix_branch" \
       --params pr="$pr" --params round="$r" --params constitution="$(constitution_text)" \
       --params repo="$REPO" --params case_file="$case_file" \
       --params findings="$(cat "$ff")" )
@@ -5304,7 +5682,8 @@ define)
   fi
 
   say ""; say "--- writing the specification (cloud) ---"
-  ( cd "$wt" && goose_run spec-write "${SPEC_WRITE_OVERRIDE[@]}" \
+  ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+      goose_run spec-write "${SPEC_WRITE_OVERRIDE[@]}" \
       --params problem="$problem" --params branch="$br" \
       --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) 2>&1 | tee -a "$LOG"
   pr=$(gh pr list --repo "$REPO" --head "$br" --state open --json number -q '.[0].number' 2>/dev/null) || true
@@ -5338,7 +5717,8 @@ define)
     (( i == max )) && halt "not clean after $max rounds. Read $CACHE/pr$pr-round*.md, then either raise the cap or fix it yourself."
     say "--- addressing findings ---"
     before=$(head_of "$br")
-    ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+    ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+        goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
         --post-ref "$br" \
         --params spec="${spec:-specs/}" --params change="$problem" --params branch="$br" \
         --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" \
@@ -5565,7 +5945,8 @@ build)
     ran_impl=1
     provenance=""
     [[ -z $source_pr ]] || provenance=" This implementation is the follow-up to merged specification PR #$source_pr ($source_url), merge $source_merge_sha. Link that PR explicitly in the implementation PR body."
-    ( cd "$wt" && goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
+    ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+        goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
         --params unit="Implement ${id:-$rel}.${focus:+ Focus: $focus}$provenance" \
         --params spec="$rel" --params entry="step 5 - the specification is merged and agreed" \
         --params source_spec_pr="${source_pr:-none}" \
@@ -5705,7 +6086,19 @@ verify)
   vraw="${out%.md}.raw.log"
   root=$(git -C "$(dirname "$f")" rev-parse --show-toplevel 2>/dev/null) || root=$MAIN
   rel=${f#"$root"/}
-  ( cd "$root" && GOOSE_SUBAGENT_MAX_TURNS=4 goose_run spec-verify "${SPEC_VERIFY_OVERRIDE[@]}" \
+  # ENS-GSP-INDEP-001 FR-013: spec-verify is a CHECKING role (FR-008),
+  # and on the default specnew path the thing it checks was drafted on
+  # the same tier - so this is the arm where the guard earns its keep.
+  # $root is a real worktree on a real branch here (unlike the
+  # reviewer's detached clone), so the branch is read from it; a
+  # detached HEAD leaves it empty, which FR-015 turns into an
+  # `unverified` round rather than a halt.
+  verify_branch=$(git -C "$root" rev-parse --abbrev-ref HEAD \
+    2>/dev/null || true)
+  [[ $verify_branch == HEAD ]] && verify_branch=""
+  ( cd "$root" && GOOSE_SUBAGENT_MAX_TURNS=4 \
+      GSP_REVIEW_BRANCH="$verify_branch" \
+      goose_run spec-verify "${SPEC_VERIFY_OVERRIDE[@]}" \
       --params spec="$rel" --params sections="$sec" ) \
     | tee "$vraw"
   # ENS-GSP-VERD-001 FR-010/FR-011/FR-013: the schema'd JSON replaces
@@ -5814,7 +6207,8 @@ specnew)
     git -C "$MAIN" worktree add -b "$br" "$wt" "origin/${GSP_SPEC_BASE:-dev}" >>"$LOG" 2>&1 \
       || halt "could not create the worktree"
   fi
-  ( cd "$wt" && goose_run spec-draft "${SPEC_DRAFT_OVERRIDE[@]}" \
+  ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+      goose_run spec-draft "${SPEC_DRAFT_OVERRIDE[@]}" \
       --params title="$title" --params id="$id" --params path="$path" \
       --params brief="$(cat "$brief")" --params narrative="$intent" --params branch="$br" \
       --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) 2>&1 | tee -a "$LOG"
@@ -5828,7 +6222,11 @@ specnew)
   verify_raw="$CACHE/verify-$slug.raw.log"
   verify_md="$CACHE/verify-$slug.md"
   verify_json="$CACHE/verify-$slug.json"
-  ( cd "$wt" && GOOSE_SUBAGENT_MAX_TURNS=4 goose_run spec-verify "${SPEC_VERIFY_OVERRIDE[@]}" \
+  # FR-013: specnew runs spec-verify ITSELF rather than through
+  # `"$0" verify`, so this checking role needs its own prefix - and on
+  # the default path it is the first thing that checks the draft.
+  ( cd "$wt" && GOOSE_SUBAGENT_MAX_TURNS=4 GSP_REVIEW_BRANCH="$br" \
+      goose_run spec-verify "${SPEC_VERIFY_OVERRIDE[@]}" \
       --params spec="$path" ) 2>&1 \
     | tee -a "$LOG" "$verify_raw"
   # ENS-GSP-VERD-001 FR-010/FR-011/FR-013: the schema'd JSON replaces
@@ -5874,7 +6272,8 @@ specnew)
     (( i == max )) && halt "the spec round did not clear in $max rounds. Read $CACHE/pr$pr-round*.md and decide."
     say "--- back to step 1: addressing findings ---"
     xt=""; [[ -s "$CACHE/verify-$slug.md" ]] && xt=$(printf '\n\nAs-built cross-check report:\n%s' "$(cat "$CACHE/verify-$slug.md")")
-    ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+    ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+        goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
         --post-ref "$br" \
         --params spec="$path" --params change="$subj" --params branch="$br" \
         --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" \
@@ -5907,7 +6306,8 @@ impl)
     [[ -r $GSP_CHECKLIST ]] || die "GSP_CHECKLIST not readable: $GSP_CHECKLIST"
     CL=(--params checklist="$(cat "$GSP_CHECKLIST")"); note "checklist: $GSP_CHECKLIST"
   fi
-  ( cd "$wt" && goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
+  ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+      goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
       --params constitution="$(constitution_text)" \
       --params unit="$unit" --params spec="$rel" --params entry="$entry" \
       --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" )
@@ -6010,7 +6410,8 @@ feature)
       (( i == max )) && halt "the spec round did not clear in $max rounds. Read $CACHE/pr$pr-round*.md and decide."
       say "--- back to step 1: addressing spec findings ---"
       wt=$(worktree_for_pr "$pr") || halt "no worktree for the spec PR"
-      ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+      ( cd "$wt" && GSP_REVIEW_BRANCH="spec/$slug" \
+          goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
           --post-ref "spec/$slug" \
           --params spec="$rel" --params change="$unit" --params branch="spec/$slug" \
           --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" \
@@ -6055,7 +6456,8 @@ feature)
     CL=(--params checklist="$cl"); say "checklist -> $CACHE/checklist-$slug.md"
   fi
   impl_out="$CACHE/feature-$slug-impl.log"
-  ( cd "$wt" && goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
+  ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+      goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
       --params unit="$unit" --params spec="$rel" --params entry="$enters" \
       --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) \
     2>&1 | tee "$impl_out" | tee -a "$LOG"
@@ -6167,7 +6569,8 @@ specpr)
     note "creating worktree $wt on new branch $br from origin/${GSP_SPEC_BASE:-dev}"
     git -C "$MAIN" worktree add -b "$br" "$wt" "origin/${GSP_SPEC_BASE:-dev}" >&2
   fi
-  ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+  ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+      goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
       --post-ref "$br" \
       --params constitution="$(constitution_text)" \
       --params spec="$rel" --params change="$change" \
@@ -6178,7 +6581,11 @@ specpr)
 specreview)
   # Step 3. Same read-only apparatus as `gsp review` - separate clone, detached
   # HEAD, push disabled - with the recipe that reviews a document rather than a
-  # diff. The reviewer is never the model that wrote the spec.
+  # diff. The reviewer is never the model that wrote the spec - and since
+  # ENS-GSP-INDEP-001 that is a check in code, not a hope: this arm's
+  # GSP_REVIEW_BRANCH (FR-013) is whatever the exec'd `review` resolves,
+  # and the two provider pins below are partitioned by FR-009 like any
+  # other rung, so neither can restore the author's own model.
   subcmd_help specreview "${1:-}"
   need_pr "${1:-}" specreview
   # FR-010: before any clone or worktree - a lane whose every rung
@@ -6600,7 +7007,7 @@ specloop)
       else
         say "RDR decision: author work is already pushed; skip author and continue with review."
       fi
-      "$0" specreview "$pr" \
+      GSP_REVIEW_BRANCH="$br" "$0" specreview "$pr" \
         || halt "the reviewer died mid-run. Author fixes remain pushed; the checkpoint remains at review. Re-run 'gsp specloop $pr'."
       r=$(posted_round "$pr"); r=${r:-$saved_round}
       checkpoint author "$r" "$(head_of "$br")" "$iteration"
@@ -6653,7 +7060,8 @@ specloop)
     say "--- author iteration $iteration: addressing round ${r:-?} findings (cloud) ---"
     say "RDR decision: findings are not READY; invoke the spec author against the displayed evidence."
     before=$(head_of "$br")
-    ( cd "$wt" && goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+    ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
+        goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
         --post-ref "$br" \
         --params constitution="$(constitution_text)" \
         --params spec="$spec" --params change="Address the reviewer's findings on #$pr." \
@@ -6731,7 +7139,7 @@ loop)
     # read from the case file, so the SECOND invocation refuses where the
     # first left off instead of granting $max fresh rounds.
     case_round_cap "$pr" || exit 4
-    "$0" review "$pr"
+    GSP_REVIEW_BRANCH="$lp_br" "$0" review "$pr"
     f=$(latest_findings "$pr")
     if verdict_is_ready_or_decide "$f"; then
       # FR-014: the verdict is about ONE tree; record which.
@@ -7049,7 +7457,33 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
 
      GSP_SPEC_BASE=<branch>  base for new branches (default dev)
      GSP_NO_RTK=1          bypass the rtk output filter (raw command output)
-     GSP_REVIEW_PROVIDER/_MODEL   reviewer (default codex sol / terra)
+     GSP_REVIEW_PROVIDER/_MODEL   reviewer (default codex sol / terra).
+                           Subject to the independence filter below: a pin of
+                           the author's own model is DROPPED, never honoured
+     GSP_REVIEW_BRANCH=<branch>   which branch is being reviewed OR
+                           authored, for the reviewer-independence guard
+                           (ENS-GSP-INDEP-001 FR-013). Set per invocation by
+                           the twelve arms that run a checking or an author
+                           role - review, specreview, specloop, loop, verify,
+                           specnew, fix, define, build, impl, feature and
+                           specpr - never exported at arm scope, so no arm's
+                           value can reach another's. Set it by hand only for
+                           a bare `gsp review` off a branch gsp cannot
+                           resolve: that is the one arm with no parent to
+                           inherit from. It is a SUBJECT selector, never an
+                           override - it picks which branch's author ledger
+                           is read and nothing else, so no value of it lets a
+                           model review its own work.
+                           A checking role (spec-review, spec-verify,
+                           pr-review and the two -amendment recipes) drops
+                           every rung whose model family wrote this branch -
+                           caller pins included - keeps same-vendor
+                           non-identical rungs as a last-resort tail, logs
+                           each drop as skip-independence in fallback.log,
+                           and REFUSES the round (non-zero, zero model calls)
+                           when only the identical model is left. With no
+                           recorded author the round runs and is labelled
+                           `unverified`. Nothing turns this off
      GSP_READING=auto|recipe   auto (default): gsp resolves the clauses a PR body
                            names through the spec index and passes them as the
                            reviewer's `reading`; recipe: the recipe's own default list

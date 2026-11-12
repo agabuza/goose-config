@@ -72,6 +72,15 @@ source "$here/skill"
 # and gsp probe's concurrency must not sit behind an unrelated failure.
 source "$here/ladder"
 
+# ENS-GSP-INDEP-001 reviewer-independence cases, sourced immediately
+# after the ladder suite: this unit filters and reorders the very rung
+# list that suite gates, and reaches goose_run through the same library
+# split. Ahead of the corpus cases for the same reason as the suites
+# above - and ahead of tests/provenance and tests/gates in particular,
+# because this file stops at its first failure and a red case there
+# would hide the whole guard.
+source "$here/independence"
+
 # ENS-GSP-HYG-001 recipe hygiene lint, same placement and the same reason:
 # ahead of the corpus cases, so a dead fork or a static-region interpolation
 # is never hidden behind an unrelated failure.
