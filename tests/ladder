@@ -121,6 +121,23 @@ GSP_CACHE="$L/c-fr001d" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
   ladder "$L/s-fr001d.sh" \
   || fail "FR-001 spent Codex window filed as action_limit"; ok
 
+# A clean exit whose closing summary mentions a status number or the
+# word "authentication" in prose stays ok; a real refusal phrase in the
+# same position is still caught.
+cat > "$L/s-fr001e.sh" <<'EOF'
+t=$'goose is ready\nwork\n## Outstanding\n'\
+$'- The live preflight returned unknown (http-401, no codex credential).'\
+$'\n- The authentication step is the owner\'s; 502 rows checked.'
+got=$(classify_out "$t" 0)
+[[ $got == ok ]] || { echo "prose summary classified $got"; exit 1; }
+t=$'goose is ready\nwork\nUnauthorized: invalid_api_key'
+got=$(classify_out "$t" 0)
+[[ $got == auth ]] || { echo "plain refusal classified $got"; exit 1; }
+EOF
+GSP_CACHE="$L/c-fr001e" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  ladder "$L/s-fr001e.sh" \
+  || fail "FR-001 a clean run's prose summary was filed as a failure"; ok
+
 # --- FR-002: no second mechanism - the existing quota/transient switch -
 # already drives the fallback once FR-001 reclassifies an error-only ok.
 # Recipe "impl" carries no post-condition (FR-003), so this case is

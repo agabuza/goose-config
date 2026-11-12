@@ -1315,6 +1315,12 @@ classify_out() {
               | tail -n4 | tr '\n' ' ')
       err=$tail4
       allow_ok=1
+      # Those last lines are usually the agent's own closing summary,
+      # where a status number or the word itself is prose, not an error
+      # ("returned unknown (http-401 ...)" filed a pushed, PR-opened
+      # impl as `auth` on 2026-11-10). On a clean exit only phrases
+      # count: bare three-digit codes and "authentication" are dropped.
+      err=$(printf '%s' "$err" | sed -E 's/[0-9]{3}//g; s/[Aa]uthentication//g')
     else
       err=$t   # died without the marker: the whole tail is all we have
     fi
