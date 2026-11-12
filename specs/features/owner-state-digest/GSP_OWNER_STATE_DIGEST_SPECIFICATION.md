@@ -5,8 +5,8 @@
 until both OD-GSP-OWNER-001-001 and ENS-GSP-OWNER-001-ADOPT are accepted
 (§0.4); both are `proposed` today. Merging any PR remains the owner's,
 constitution H-05.
-**Version:** 1.0.1
-**History:** see specs/changes/, newest v1.0.1
+**Version:** 1.0.2
+**History:** see specs/changes/, newest v1.0.2
 **Owners:** agabuza (both §0.6 decisions; the merge gate)
 **Governing and related specifications:** constitution H-01, H-02, H-05,
 H-06; ENS-GSP-CORPUS-001 §4.1, §4.4, §4.6; ENS-GSP-CONT-001 FR-006;
@@ -63,6 +63,12 @@ in `decisions/OD-GSP-OWNER-001-001.md`:
 
 `decisions/ENS-GSP-OWNER-001-ADOPT.md` is the adoption gate itself.
 Neither silence, nor a label appearing, nor digest output is acceptance.
+
+**Proposed answers, 2026-10-20.** At the owner's request the record now
+carries one drafted answer per question, under its "Proposed answers
+(pending owner acceptance)" heading. They are proposals only: both §0.6
+records stay `proposed`, nothing above or in §7 changes, and merging the
+PR that adds them is what would accept them.
 
 ### 0.5 History
 
@@ -443,3 +449,8 @@ no agreed clock for it, and §2.1 could not check the retrospective it
 comes from. Asserting it as a success measure here would be inventing a
 measurement. It is OD-GSP-OWNER-001-001 question 5; once the owner fixes
 its cohort, clock and source, an amendment can make it normative.
+
+OD-GSP-OWNER-001-001 now carries a proposed answer for it (A5): report it
+as an informational metric with a named cohort, start, end and source,
+and no normative gate. It is a proposal pending the owner's acceptance;
+this section's refusal stands until then.
