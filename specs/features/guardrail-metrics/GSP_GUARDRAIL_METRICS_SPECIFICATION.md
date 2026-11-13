@@ -3,10 +3,10 @@
 **Specification ID:** ENS-GSP-METRICS-001
 **Status:** `Proposed` — binds nothing until ENS-GSP-METRICS-001-ADOPT is
 `accepted` in `specs/features/guardrail-metrics/decisions/` and rendered
-into `specs/state/decisions.md`. This corpus deleted `specs/README.md`
-§8 (ENS-GSP-CORPUS-001 FR-006), so a record file is this corpus's
-register row (FR-004). Implementation MUST NOT begin before then.
-**Version:** 1.0.2
+into `specs/state/decisions.md`. This corpus has no README register
+(ENS-GSP-CORPUS-001 FR-006), so a record file is this corpus's register
+row (FR-004). Implementation MUST NOT begin before then.
+**Version:** 1.0.3
 **Date:** 2026-11-13
 **Owners:** the repository owner — adoption, the ratification of §5.6's
 initial thresholds after two weekly snapshots, and the three open
@@ -37,7 +37,7 @@ ENS-GSP-SKILL-001 (FR-019, the drift guard a new command and a new
 `**History:**` pointer, FR-004 and FR-006 registration, FR-007 the
 generated `specs/state/` files); and the constitution's H-01, H-02,
 H-03, H-05, H-06 and P-01.
-**History:** see specs/changes/, newest v1.0.2
+**History:** see specs/changes/, newest v1.0.3
 
 ## 0. Document control and precedence
 
@@ -184,14 +184,6 @@ anything, and a different answer moves the clause named, nothing else.
   prints. This row closes when the owner edits the file in a reviewed
   PR; nothing waits on it, because an unratified threshold still
   breaches and still writes its incident.
-
-### 0.5 Version history
-
-| Version | Date | Change |
-|---|---|---|
-| 1.0.0 | 2026-11-13 | Initial specification. |
-| 1.0.1 | 2026-11-13 | FR-030/FR-031 the addressing model; FR-003 six keys. |
-| 1.0.2 | 2026-11-13 | FR-018 names its incident kind; §0.2 exempts it. |
 
 ## 1. Executive decision
 
@@ -1426,4 +1418,4 @@ MUST pass with the new names present.
    snapshot (FR-026).
 10. This specification PR is never self-merged (H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.2
+**History:** see specs/changes/, newest v1.0.3
