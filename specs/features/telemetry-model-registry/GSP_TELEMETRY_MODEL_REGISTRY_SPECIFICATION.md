@@ -11,8 +11,10 @@ amendment changes (a run ledger is archived whatever `GSP_RETRO` says),
 recorded for owner ratification and gating nothing. v1.0.6 answers round
 1: FR-017 now states a rule rather than a closed list of commands, so it
 can no longer disagree with FR-015, and §2 enumerates the cap record's
-keys in full.
-**Version:** 1.0.6
+keys in full. v1.0.7 answers round 2: FR-017's third bullet no longer
+claims a delegating command writes no row under its own name, which
+contradicted its own acceptance case and the tree.
+**Version:** 1.0.7
 
 ## 1. Purpose
 
@@ -558,16 +560,17 @@ pre-change row reports its PR as unknown, and that the post-change row
 reports its PR. A reader given only pre-change rows produces the same
 six rendered cells it produces for a post-change row's first six.
 
-**FR-017.** PR, round and session are governed by a rule, not by a
-list of commands: at the moment an invocation calls `goose_run`, the
-row written carries each of the three the invocation already holds, and
-`-` for each one it does not. The value is the one that invocation
-already resolved — never re-derived for the log and never fetched from
-GitHub again. The rule is stated this way because a closed list of
-commands cannot stay true as commands are added, and a list that
-disagrees with the tree would contradict FR-015's guarantee that a row
-carries the PR whenever its invocation has one. Three consequences
-follow; each was checked against the tree at v1.0.6.
+**FR-017.** PR, round and session are governed by a rule, not by a list
+of commands: at the moment an invocation writes a telemetry row — at a
+`goose_run` call, or at an `incident()` that is not one — the row
+carries each of the three the invocation already holds, and `-` for
+each one it does not. The value is the one that invocation already
+resolved — never re-derived for the log and never fetched from GitHub
+again. The rule is stated this way because a closed list of commands
+cannot stay true as commands are added, and a list that disagrees with
+the tree would contradict FR-015's guarantee that a row carries the PR
+whenever its invocation has one. Three consequences follow; each was
+checked against the tree at v1.0.7.
 
 - **The direct call sites that hold a resolved `$pr`** are `review)`
   (bin/gsp:5001, its `goose_run` at :5347, including the amendment
@@ -586,19 +589,34 @@ follow; each was checked against the tree at v1.0.6.
   its `source_spec_pr` is the merged specification PR it builds from,
   which is provenance for the unit and not the PR the row belongs to,
   and it is not written to the PR column.
-- **A delegating command writes no row under its own name.**
+- **Delegation moves no row and suppresses none: a row is written under
+  the name of the command whose process made the call.** The two
+  delegation shapes differ, and only one of them suppresses a name.
   `build-pr)` execs `build` (:6026) and `specreview)` execs `review`
-  (:7165), so the row carries the command the process became; `loop)`
-  runs `"$0" review` (:7706) and `"$0" fix` (:7718) as subprocesses,
-  and `build)`, `define)`, `specnew)`, `feature)` and `specloop)` run
-  `"$0" review` or `"$0" specreview` the same way (:6224, :6254,
-  :5930, :6822, :6966, :7574). Each child is a separate top-level
-  invocation and mints its own run id: `GSP_RUN_ID` honours an
-  inherited value but `bin/gsp` never exports it (:91), which is
-  exactly what the comment at :88 means by one id per top-level
-  invocation. The PR column is therefore what joins a driver's children
-  to one another — the join FR-015 exists to make possible — and it is
-  available because every child named here is a first-bullet call site.
+  (:7165): the process *becomes* the other command, so no row is ever
+  written under `build-pr` or `specreview`, and the row carries the
+  command the process became. The rest delegate by subprocess — `loop)`
+  runs `"$0" review` (:7706) and `"$0" fix` (:7718), and `build)`,
+  `define)`, `specnew)`, `feature)` and `specloop)` run `"$0" review`
+  or `"$0" specreview` the same way (:6224, :6254, :5930, :6822, :6966,
+  :7574). A subprocess driver writes a row for each `goose_run` call of
+  its own and none for its child's, so it does appear under its own
+  name whenever it makes one: `specloop)` (:7628), `define)` (:5953),
+  `specnew)` (:6840) and `feature)` (:6978) by the first bullet,
+  carrying their `$pr`, and `build)` (:6181) by the second, carrying
+  `-`. `loop)` is the one driver that calls `goose_run` nowhere, so it
+  alone contributes no `fallback.log`, run-ledger or
+  `cap-invocations.jsonl` row under its own name — which does not
+  silence it in `incidents.log`, whose rows are not model calls:
+  `case_round_cap` files `incident round-cap "${cmd:-gsp} pr#$pr"`
+  under `$cmd` (:3244), and that is `loop` when `loop)` drove the
+  rounds. Each child is a separate top-level invocation and mints its
+  own run id: `GSP_RUN_ID` honours an inherited value but `bin/gsp`
+  never exports it (:91), which is exactly what the comment at :88
+  means by one id per top-level invocation. The PR column is therefore
+  what joins a driver's own rows to its children's — the join FR-015
+  exists to make possible — and it is available because every call site
+  named here is a first- or second-bullet one.
 
 The round written is the one the invocation already has on hand, by the
 single idiom already in the tree. `review)` has `next_round`'s return
@@ -627,11 +645,20 @@ column, and that the `incidents.log` row the same run files carries the
 same run id as both. A second fixture run asserts the second bullet on
 a command the first bullet excludes — `impl`, which resolves no PR —
 and finds `-` in the PR and round columns of its rows with a non-`-`
-run id and command in the same rows. A third asserts the rule on a
-driver rather than a leaf: a stubbed `specloop` on PR 7 whose newest
-findings file is `pr7-round2.md` writes a `specloop` row carrying `7`
-and `2`, and the `specreview` child it spawns writes its own row
-carrying `7` under a different run id.
+run id and command in the same rows. A third asserts the third bullet
+on a driver rather than a leaf, in both its shapes: a stubbed
+`specloop` on PR 7 whose newest findings file is `pr7-round2.md` writes
+one row under `specloop` for its own spec-author call (:7628), carrying
+`7` and `2`; the `specreview` child it spawns writes its own row,
+carrying `7` under a different run id and — because `specreview)` execs
+`review` — under the command name `review`, with no row anywhere under
+`specreview`. A fourth asserts the one driver that makes no model call:
+a stubbed `loop` on PR 7 adds no `fallback.log`, run-ledger or
+`cap-invocations.jsonl` row under the command `loop`, while the
+`review` and `fix` children it spawns each add their own; raising
+`GSP_CASE_ROUND_CAP` with a reason in that same run asserts the
+exception, one `incidents.log` row of kind `round-cap` under `loop`
+carrying `7`.
 
 ### 4.5 A retention window for the three unbounded logs
 
@@ -954,5 +981,10 @@ This specification is satisfied when:
     PR opens, and that PR's body names it as a changed default awaiting
     owner ratification. Merging stays the owner's act (constitution
     H-05); the record gates nothing.
+14. A test proves FR-017's third bullet in both shapes: a driver that
+    makes its own `goose_run` call appears under its own name beside
+    its child's separately-run-id'd row, and a command reached by
+    `exec` appears only under the name its process became — nothing
+    under `build-pr` or `specreview`.
 
-**History:** see specs/changes/, newest v1.0.6
+**History:** see specs/changes/, newest v1.0.7
