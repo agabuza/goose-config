@@ -87,6 +87,11 @@ manifest_mode() {   # manifest_mode <repo-relative-path>
     skills/*/scripts/*) printf '755\n' ;;
     *.md) printf '644\n' ;;
     *.json) printf '644\n' ;;
+    # ENS-GSP-METRICS-001 FR-021 amends ENS-GSP-INSTALL-001 FR-001's
+    # mode rule by one word-class: a checked-in data file must not
+    # install executable, and libexec/metrics-thresholds.yaml is the
+    # first of them.
+    *.yaml) printf '644\n' ;;
     *) printf '755\n' ;;
   esac
 }
