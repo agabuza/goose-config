@@ -26,6 +26,22 @@ export GSP_QUOTA=off
 # inherited value cannot survive it; tests/asbuilt drives the trigger
 # itself with its own env, exactly as tests/quota does for GSP_QUOTA.
 export GSP_ASBUILT_AUTO=0
+# ENS-GSP-GATES-001 FR-029: `git init` names the initial branch from
+# `init.defaultBranch`, which is `main` on the owner's host and unset -
+# so `master` - on a GitHub ubuntu-latest runner. Several fixtures
+# build a bare origin with a plain `git init --bare`, push `main` to
+# it and clone it back; where the bare repo's HEAD is `master` that
+# clone resolves to a ref nobody pushed ("remote HEAD refers to
+# nonexistent ref, unable to checkout"), leaving an empty working tree
+# and failing a case minutes later for a reason that names neither git
+# nor the host (tests/calibration:423 was the first). Pinned here, for
+# the suite and for every `bin/gsp` it drives, so the runner and the
+# laptop agree - the same reason the GSP_* loop above exists. Set
+# through GIT_CONFIG_* rather than a `git config` write: it touches no
+# file, and the gate must not mutate the host it runs on.
+export GIT_CONFIG_COUNT=1
+export GIT_CONFIG_KEY_0=init.defaultBranch
+export GIT_CONFIG_VALUE_0=main
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); repo=$(dirname "$here")
 IX="$repo/libexec/gsp-spec-index"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/gsp-index-test.XXXXXX"); trap 'rm -rf "$tmp"' EXIT

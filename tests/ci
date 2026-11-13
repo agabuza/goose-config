@@ -636,6 +636,26 @@ for name in sorted(os.listdir(sys.argv[1])):
 assert not bad, "unguarded main:-relative read(s): %s" % bad
 PY
 ok
+# FR-029: and tests/run pins init.defaultBranch, so a fixture that
+# builds a bare origin with a plain `git init --bare` and clones it
+# back resolves the same ref on the runner as on the owner's host.
+# Unpinned, the bare HEAD is `master` there and `main` here, the clone
+# checks out nothing, and a case fails minutes later naming neither
+# git nor the host. Read from the environment the suite is running
+# under, not from the file, so the pin has to be in effect and not
+# merely written down.
+[[ ${GIT_CONFIG_COUNT:-0} -ge 1 ]] \
+  || fail "FR-029 tests/run does not pin any git config"; ok
+cfgmain=0
+for ((i = 0; i < GIT_CONFIG_COUNT; i++)); do
+  k="GIT_CONFIG_KEY_$i"; v="GIT_CONFIG_VALUE_$i"
+  [[ ${!k-} == init.defaultBranch && ${!v-} == main ]] && cfgmain=1
+done
+[[ $cfgmain -eq 1 ]] \
+  || fail "FR-029 init.defaultBranch is not pinned to main"; ok
+[[ $(git config --get init.defaultBranch) == main ]] \
+  || fail "FR-029 the pin is not what git actually reads"; ok
+unset cfgmain k v i
 
 rm -rf "$CI"/f-*
 unset -f cck cifault
