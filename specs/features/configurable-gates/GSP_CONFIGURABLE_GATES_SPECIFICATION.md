@@ -5,15 +5,17 @@
 `decisions/`, so implementation may begin once this specification
 merges. OD-GSP-GATES-001-001 to -004 are `accepted`, each at the
 interim default §0.4 records; no default changed.
-**Version:** 1.0.3
-**Date:** 2026-10-20
+**Version:** 1.0.4
+**Date:** 2026-11-13
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
 approver.
 **Related specifications:** ENS-GSP-HARD-001 (FR-005/FR-006 wall clocks,
 FR-018/FR-019 gate incidents), ENS-GSP-PROV-001 (FR-010 to FR-013
-`gsp clean`), ENS-GSP-CORPUS-001 (this corpus's layout), and the
-constitution's H-01.
+`gsp clean`), ENS-GSP-CORPUS-001 (this corpus's layout, and FR-008's
+"no CI in this repository" premise — §0.6), ENS-GSP-ASBUILT-001 (§0.5,
+the same premise), ENS-GSP-CONT-001 (whose §7.6 case FR-029 guards),
+and the constitution's H-01, whose gate §4.9 puts on a machine.
 
 ## 0. Scope notes and open questions
 
@@ -51,6 +53,15 @@ and how the run ended, or a cached gate log can be read as a verdict
 about a tree it never saw. It adds three header lines to the gate log and
 changes no arithmetic.
 
+A fourth addition, §4.9 (FR-022 to FR-029), arrived in v1.0.4 from the
+guardrail-metrics assessment of 2026-11-13, item P0.4. It changes
+nothing in `run_gates`. Every other section of this document is about
+the gate `gsp` runs against some other repository; §4.9 is about this
+repository's own gate — the constitution's H-01 `bash tests/run` — being
+run by something that cannot forget to run it. The workflow never calls
+`run_gates`: it invokes `bash tests/run` directly, which is why §4.9 is
+a section of its own and changes no requirement above it.
+
 ### 0.2 Normative language
 
 MUST, MUST NOT, SHOULD and MAY carry their ENS-SDS-001 meanings. Every
@@ -67,6 +78,13 @@ no model call, no provider ladder rung and no review-round arithmetic —
 and, specifically, not the gate summaries `gsp body` and `gsp ready`
 build (`bin/gsp:4511-4518`, `:4571`), which ENS-GSP-PROV-001 FR-001
 reaches and §5 names as a gap this unit leaves open.
+
+From v1.0.4 it also owns `.github/workflows/gate.yml` and the `tests/ci`
+suite that holds that file to §4.9 — the only two paths §4.9 adds — and
+`tests/continuity`'s `main:`-relative version comparison to the extent
+FR-029 names, which is its guard condition and nothing else. It owns no
+branch-protection rule, no required-check list and no other repository
+setting: those live in GitHub, not in this tree (§0.4, §5).
 
 Per the constitution's P-01, an accepted decision record outranks this
 document. Registration here follows ENS-GSP-CORPUS-001 FR-004 and FR-006,
@@ -102,10 +120,19 @@ and the one-line background for it. What was accepted:
 - **OD-GSP-GATES-001-004** — a gate failure with an empty vitest delta
   reads `fail`, not `baseline`.
 
-**What only the owner can supply:** nothing this unit needs. The 900 s
+**What only the owner can supply:** one thing, added by v1.0.4 —
+marking FR-026's job name a required check on this repository. That is a
+branch-protection setting, so it is the owner's alone (H-05, M-01).
+Nothing in this tree waits on it: the workflow runs, reports and fails
+on its own, and no requirement here is unmet while the check is only
+advisory. It is named here rather than written as a decision record
+because no document and no requirement depends on which way it goes.
+Everything else this unit needs is settled. The 900 s
 per-gate budget, the `;` separator, the one-day prune and the
-`bash tests/run` default are the problem statement's own numbers and are
-treated as settled, not open. OD-GSP-HARD-001-001 is `accepted` (owner,
+`bash tests/run` default are the problem statement's own numbers; §4.9's
+30-minute job budget, its `ubuntu-latest` runner and its tool list are
+read from the suite and from the local gate's own wall clock (§2).
+OD-GSP-HARD-001-001 is `accepted` (owner,
 2026-10-20) on `goose_run`'s per-role timeouts; it does not govern
 `GSP_GATE_TIMEOUT`, which is a new budget over a gate process, not over
 a model call.
@@ -138,6 +165,30 @@ Each is re-stated with its evidence in §2; none changes what §4 requires.
    mechanism is confirmed, the inode counts are not reproducible from
    anything this repository keeps (§2, last two rows), and the remedy is
    unaffected either way.
+
+### 0.6 Two documents v1.0.4 contradicts, and one it does not
+
+§4.9 makes the sentence "this repository has no CI" false, and two
+documents in this corpus say it. Neither is amended here — this PR
+amends one document — so both are named:
+
+- **ENS-GSP-ASBUILT-001 §0.5**: "This repository has no Python test
+  runner, no pytest and no CI." Its point survives untouched (a Python
+  helper is unit-tested by driving its CLI from a bash suite); the last
+  clause of that list goes stale, and it goes stale on the implementing
+  merge, not on this one. Unreconciled.
+- **ENS-GSP-CORPUS-001 FR-008**: `specs/index.json` is not committed,
+  "with no CI in this repository to rebuild it". The ruling stands —
+  OD-GSP-CORPUS-001-002 outranks the sentence that motivates it (P-01),
+  and §5 keeps index-building out of the workflow, so the committed copy
+  that would go stale is still never written. What v1.0.4 contradicts is
+  the rationale clause, not the rule. Unreconciled.
+
+The constitution is not contradicted. H-01 says the gate is
+`bash tests/run`, and that `gsp gates` — which targets pnpm in the
+separate `GSP_MAIN` checkout — does not apply to this repo. §4.9 runs
+exactly that command, adds no gate, no house rule and no exemption, and
+leaves `gsp gates` pointed where H-01 leaves it.
 
 ## 1. Purpose
 
@@ -219,17 +270,81 @@ Read on `main` at `6f8c3ab` and from `$GSP_CACHE` on the owner's host,
   no gates row. The tmpfs inode cap above makes 282k dimensionally
   plausible (27% of it); that is as far as this corpus can check it.
 
+Read on `main` at `5f8dce8` on 2026-11-13, for §4.9:
+
+- The repository has no `.github/` directory, and no CI of any kind —
+  `git ls-files '.github/*'` is empty.
+- `bash tests/run` exits 1 on `main` at `5f8dce8`, before any change of
+  this amendment's: `FAIL: §7.6 recipes/pr-review.yaml version is still
+  main's 2.6.0`. The check (`tests/continuity:1902-1923`) compares the
+  tracked recipe against `main:`'s copy and skips only when `main` is
+  not a ref, so once the unit it gates has merged the two are equal and
+  it fails on every host that has a `main` ref.
+- `tests/gates:388-395` makes the same comparison and guards it with a
+  `cmp` against `main:`'s file, so it passes on the same tree. The two
+  checks differ by that one condition — and `tests/continuity:1906`
+  says it skips "exactly as tests/gates skips its own comparison",
+  which is the belief the defect lives in.
+- The same commit in a `--single-branch` clone — the ref state
+  `actions/checkout` leaves on a `pull_request` run — has no `main`
+  ref: `git show main:recipes/pr-review.yaml` is fatal there, so both
+  comparisons take their skip path, the suite runs fewer checks than it
+  runs in a checkout that has the ref, and it prints the same
+  `ok: <N> checks passed` shape either way.
+- Three regressions were green on the branch that introduced them and
+  red once merged, each fixed on the 2026-11-12 integration branch and
+  on no PR before it: `75dcba2` (a SIGPIPE race in `tests/prguard`,
+  surfaced once the merged review arm grew), `3e36f6c` (two suites
+  asserting 29 and 30 recipes, each true on its own branch), `a01681b`
+  (an `install-manifest.txt` whose order only another PR's case
+  checked). A fourth, `11a0aea`, was a round-1 finding on the
+  consolidation PR itself: a change row naming a decision id the index
+  cannot resolve.
+- `b81b606` (#145) is the host-dependent case: `tests/gates`'s FR-002
+  gate failed on any machine with pnpm installed, so `main` was red for
+  weeks there and green on the owner's host.
+- The suite executes `bash`, `git`, `python3`, `flock`, `timeout`,
+  `mktemp`, `stat`, `date`, `find`, `xargs`, `grep`, `sed` and `awk`,
+  and imports `yaml` besides the standard library's `sqlite3` and
+  `fcntl` — `libexec/gsp-recipe-lint:31`, `tests/hardening:936`, and a
+  `git grep` over `tests/` and `libexec/`.
+- It executes no `jq` (`tests/verdicts:26` and `tests/continuity:22`
+  each say why), no `curl`, no `node`, no `npm` and no `pnpm`;
+  `setsid` appears only as a string two suites grep for
+  (`tests/skill:521`, `tests/asbuilt:626`).
+- `gh`, `goose` and `codex` are reached only through shims the suites
+  put on `PATH`; the one socket opened is a loopback `http.server` —
+  `tests/quota:123`.
+- `tests/run` closes with `echo "ok: $pass checks passed"` —
+  `tests/run:1061` — and stops at its first failure, printing
+  `FAIL: <what>` — `tests/run:33`.
+- `tests/run` unsets every `GSP_*` and pins `GSP_QUOTA=off` and
+  `GSP_ASBUILT_AUTO=0` before sourcing any suite — `tests/run:15-28`.
+- **Reported, not read here:** EGM (`google/elephant-goldfish-model`)
+  runs its offline suite in CI and tests the CI itself — every job
+  declares `timeout-minutes` (`tests/unit/test_ci_workflow.py`), its
+  `CI` job fails when any job failed, was cancelled or was skipped, and
+  a newer push cancels older runs of the same PR. The source is the
+  guardrail-metrics assessment of 2026-11-13; that repository was not
+  read while drafting this, so FR-025 and FR-026 state the rule this
+  corpus adopts, not a quotation.
+
 ## 3. Scope
 
 In scope: `run_gates` and `failing_set` in `bin/gsp`; the `gates`,
 `baseline` and `clean` dispatch arms; the `review` arm's parameter
 assembly (`bin/gsp:3210`), its `gates=` argument only; `libexec/gsp-clean`;
 `recipes/pr-review.yaml`; `gsp --help`'s env block; one new `tests/gates`
-suite sourced by `tests/run`.
+suite sourced by `tests/run`. From v1.0.4, also: one new
+`.github/workflows/gate.yml`, one new `tests/ci` suite sourced the same
+way, and the guard condition on `tests/continuity`'s `main:`-relative
+version comparison (FR-029), that line and nothing else in that file.
 
 Out of scope: `bin/gsp` outside those arms, every other recipe, the root
 `README.md` (ENS-GSP-CORPUS-001 §0.3 holds it for a later unit), and the
-storefront's own CI.
+storefront's own CI. This repository's own CI was out of scope until
+v1.0.4; it is now §4.9's, bounded to the two files and the one condition
+named above, and to nothing in GitHub's own settings (§0.4).
 
 ## 4. Requirements
 
@@ -573,13 +688,231 @@ exits 1 against a case-local git work tree and asserts the log carries
 `GSP_GATES_LOG` and asserts the `commit:` line is unchanged and that one
 `### result:` line remains.
 
+### 4.9 The repository's own gate runs in CI
+
+| ID | Requirement |
+|---|---|
+| **FR-022** | A workflow runs `bash tests/run` on every PR and on main. |
+| **FR-023** | It installs what the suite needs, named entry by entry. |
+| **FR-024** | No secret, no token, no network beyond those two steps. |
+| **FR-025** | Every job declares `timeout-minutes`; a newer push wins. |
+| **FR-026** | One job name reports the outcome of every job. |
+| **FR-027** | The step summary carries the gate's own `ok: N` line. |
+| **FR-028** | `tests/ci` asserts each of these, so the workflow cannot rot. |
+| **FR-029** | The gate is green on the runner, and skips nothing silently. |
+
+**FR-022.** `.github/workflows/gate.yml` MUST run `bash tests/run` from
+the repository root on `ubuntu-latest`. Its `on:` block MUST carry
+`pull_request` with no `branches:` filter — so a PR onto `main`, onto a
+shared feature branch such as `feat/guardrail-metrics`, and onto a
+stacked `spec/*` branch are each gated, which is how this corpus's PRs
+are actually opened (`specs/state/queue.md`) — and `push` restricted to
+`main`. It MUST NOT carry a `paths:` or `paths-ignore:` filter: a
+specification file is a gate input here, because `tests/corpus` reads
+the corpus itself, so a doc-only PR can turn the gate red exactly as a
+change to `bin/gsp` can. The gate's exit status MUST reach the step's:
+the step MUST declare `shell: bash`, which GitHub runs with
+`-eo pipefail`, and MUST carry no `|| true`, no `continue-on-error:`
+and nothing else that reads the status and decides for itself — the job
+fails on the first failing check, with the suite's own `FAIL: <what>`
+on stderr (`tests/run:33`). The run MUST gate the merge result, the ref
+`pull_request` checks out by default, because three of the four
+regressions in §2 were green on the branch that introduced them and red
+only on the merge.
+*Acceptance:* `tests/ci` parses the workflow and asserts `pull_request`
+is present with no `branches:`, `paths:` or `paths-ignore:` key, that
+`push` names `main` and nothing else, and that one step declares
+`shell: bash` and a `run:` holding `bash tests/run`.
+
+**FR-023.** The job MUST install exactly the tools the suite executes
+and no others, and the workflow MUST name, beside each entry, what
+needs it. The list, read from the suite (§2): `bash`, `git`, `python3`
+with `PyYAML`, `flock` (util-linux), `timeout`, `mktemp`, `stat`,
+`date` (coreutils), `find`, `xargs` (findutils), and `grep`, `sed`,
+`awk`. Of those only `PyYAML` is not certain on a GitHub
+`ubuntu-latest` image, and a missing one surfaces minutes in as a
+recipe that "does not parse". So the job MUST carry one preflight step,
+before the gate, that checks every entry — each command on `PATH`,
+`yaml` importable by the `python3` the gate will use — and fails naming
+the entry it could not find; and MUST install a package only for an
+entry that preflight found missing. It MUST NOT install Node, pnpm,
+`goose`, any model CLI, any linter or any formatter: the suite executes
+none of them (§2) and shims the three it drives. It MUST NOT remove
+Node or pnpm from the image either — the gate has tolerated both since
+#145 (`b81b606`), and uninstalling them would be a second thing to keep
+true.
+*Acceptance:* `tests/ci` asserts the preflight step names each of
+`bash`, `git`, `python3`, `yaml`, `flock`, `timeout`, `find`, `xargs`,
+`grep`, `sed` and `awk`; that the workflow installs no package outside
+the set `tests/ci` states (`python3-yaml` today); and that no step in
+the workflow names `pnpm`, `npm`, `node`, `goose` or `codex`.
+
+**FR-024.** The workflow MUST reference no secret: no `${{ secrets.* }}`
+anywhere, no `env:` entry whose name ends `TOKEN` or `KEY`, and no step
+that writes one. Its top-level `permissions:` MUST be `contents: read`,
+and no job may widen it. It MUST NOT trigger on `pull_request_target`,
+which would run a fork's PR with this repository's credentials. It MUST
+NOT call `gh`, post a comment, set a label, push a ref or open a PR,
+and MUST NOT reach a model provider. Its network use is the checkout
+and FR-023's install and nothing else: the suite is offline by
+construction (§7 item 1), its one socket is a loopback `http.server`
+(`tests/quota:123`), and a credential in the gate's environment would
+be sitting beside the shims the suite drives.
+*Acceptance:* `tests/ci` asserts no file under `.github/workflows/`
+matches `secrets\.` or `pull_request_target`, that top-level
+`permissions:` is exactly `contents: read`, that no job declares its
+own `permissions:`, and that no step names `gh ` or an `env:` key
+ending `TOKEN` or `KEY`.
+
+**FR-025.** Every job in every file under `.github/workflows/` MUST
+declare `timeout-minutes` — the rule EGM enforces in
+`tests/unit/test_ci_workflow.py`, as the assessment reports it (§2,
+not read here). The gate job's value MUST be `30`: the suite takes
+about ten minutes on the owner's host, a runner is slower than that
+laptop, and a case that hangs must cost half an hour rather than the
+six-hour default. The file MUST carry a `concurrency:` block grouping
+by workflow and `github.ref`, which MUST cancel a superseded run of the
+same PR and MUST NOT cancel a `push` run on `main`: a PR's older run is
+noise, while `main`'s history keeps one result per commit.
+*Acceptance:* `tests/ci` asserts every job in every workflow file
+declares an integer `timeout-minutes` no greater than 30; that
+`concurrency.group` names both the workflow and `github.ref`; and that
+`cancel-in-progress` is not the bare literal `true` but an expression
+naming `pull_request`.
+
+**FR-026.** The workflow MUST carry one job whose id is stable and
+whose result is the result of every other job in the file. It MUST
+declare `if: always()`, MUST list every other job id in `needs:`, and
+MUST fail unless every needed result is `success` — a job that failed,
+was cancelled or was **skipped** MUST make it fail, which `success()`
+alone does not do for a skipped job. This is the one name the owner can
+later mark required (§0.4), and it is what stops a second job added to
+this workflow from making a required check green by not running.
+*Acceptance:* `tests/ci` asserts exactly one job declares
+`if: always()`; that its `needs:` equals the set of every other job id
+in the file; and that its step compares the needed `result` values
+against `success` rather than calling `success()`. A copy of the
+workflow with a second job absent from that `needs:` MUST make the case
+fail.
+
+**FR-027.** The gate step MUST append to `$GITHUB_STEP_SUMMARY`, on
+every run, the sha it gated and the gate's own closing line,
+`ok: <N> checks passed` (`tests/run:1061`), copied out of the gate's
+captured output and never recomputed. The capture MUST NOT change the
+job's result: under FR-022's `shell: bash` the step runs with
+`-eo pipefail`, so a `tee` is safe, while a capture that swallows the
+status — or a `head` that closes the pipe early — is the defect
+`75dcba2` cost this repository once already. When the gate fails there
+is no `ok:` line: the summary MUST then carry the suite's `FAIL:` line
+instead and MUST NOT print a count, because the suite stops at its
+first failure and has no total to report.
+*Acceptance:* `tests/ci` asserts the gate step writes to
+`GITHUB_STEP_SUMMARY`, that what it writes is matched out of the
+captured output rather than written as a literal, and that the step
+declares `shell: bash`; and it drives the workflow's summary snippet
+over two captured fixtures — one ending `ok: 3 checks passed`, one
+ending in a `FAIL:` line — asserting the green and the red shape
+without running the gate.
+
+**FR-028.** `tests/ci` MUST hold at least one case per requirement in
+this section and MUST be sourced by `tests/run` the way the other
+suites are. It MUST parse every file under `.github/workflows/` with
+`python3` and `yaml`, the form `tests/hardening:936` and
+`tests/amendment:188` already use for recipes, and MUST assert on the
+parsed structure wherever a key is what is being checked, so that a
+reindentation cannot pass a check the structure no longer satisfies.
+Constitution H-02 is met by the parsing being Python; the logic has no
+caller outside the gate, so it stays a heredoc inside `tests/ci` rather
+than a `libexec/` entry point, exactly as `tests/amendment:188` does.
+Every case MUST run offline, with no network, no model call and no
+`gh`, and MUST pass whether or not the host carries Node, pnpm or a
+`main` ref. FR-024's and FR-025's cases MUST iterate the workflows
+directory rather than name one file, so a workflow added later is
+covered without a change here.
+*Acceptance:* `tests/ci` passes under `bash tests/run` on the owner's
+host and on a GitHub `ubuntu-latest` runner; and each of FR-022 to
+FR-027 has a case that fails against an injected fault — a removed
+`timeout-minutes`, a `secrets.` reference, a `|| true` on the gate
+step, a job missing from the reporting job's `needs:` — applied to a
+copy of the workflow in a temp directory, leaving the real file
+untouched.
+
+**FR-029.** `bash tests/run` MUST exit 0 on the runner for the
+implementing PR, and MUST NOT reach green by skipping. Two checks
+compare a tracked `version:` against `main:`'s copy.
+`tests/gates:388-395` guards itself with a `cmp` against `main:`'s file
+and so passes once the change it gates has merged;
+`tests/continuity:1902-1923` has no such guard and fails on any
+checkout holding a `main` ref at or after that merge — which is why
+`bash tests/run` exits 1 on `main` at `5f8dce8` today (§2). Both skip
+in silence where no `main` ref exists, which is the state
+`actions/checkout` leaves on a `pull_request` run, so a runner can
+print `ok: <N>` for a suite that ran fewer checks than the same commit
+runs on a laptop; on a `push` to `main`, where the checkout does create
+the ref, the unguarded one fails on every commit. Therefore the
+implementing PR MUST give `tests/continuity`'s comparison the guard
+`tests/gates`'s already has — a change to that one condition, which
+moves no requirement of ENS-GSP-CONT-001 and bumps no recipe — and MUST
+state in its body the `ok: <N>` figure its own head prints in each of
+the two ref states, accounting for any difference check by check.
+*Acceptance:* at the implementing PR's head, `bash tests/run` exits 0
+in a checkout whose `main` ref equals that head's recipe versions and
+in a `--single-branch` clone of the same commit, which has no `main`
+ref; the PR body carries both `ok: <N>` lines and the workflow run URL
+for that head (§4.10).
+
+### 4.10 Implementing-PR hand-off
+
+Every obligation this document places on an implementing PR's body.
+Items 6 and 7 bind the PR that implements §4.1 to §4.8; every other row
+binds the PR that implements §4.9, which is a later and separate PR.
+
+| Requirement | PR-body evidence |
+|---|---|
+| §7 item 6 | The `tests/hardening` replay command and its result. |
+| §7 item 7 | The byte-identical headers, and the four added log lines. |
+| §7 item 8 | That `.gitignore` is unchanged or only extended. |
+| §7 item 10 | The workflow run URL for the PR's own head. |
+| §7 item 12 | That `install-manifest.txt` is unchanged. |
+| §7 item 13 | That no branch-protection or repository setting moved. |
+| §4.9 FR-022 | The sha the run gated, and that it was the merge ref. |
+| §4.9 FR-023 | The preflight output: every entry, found or installed. |
+| §4.9 FR-025 | The `timeout-minutes` value and the run's wall clock. |
+| §4.9 FR-026 | The reporting job's name, for the owner to mark required. |
+| §4.9 FR-027 | The `ok: N checks passed` line the summary printed. |
+| §4.9 FR-029 | The two `ok: N` figures, runner and local, reconciled. |
+| §4.9 FR-029 | The `tests/continuity` guard diff; that no FR moved. |
+
 ## 5. Non-goals
 
 - Profiles and targets (retrospective candidate C37). FR-003 hard-codes
   one repository name; generalising that is a separate unit.
 - `format` and `api-bundle` gates (C10). This unit changes which gates
   can run, never which ones should.
-- The storefront's or this repository's product CI.
+- The storefront's CI, and any product CI here: §4.9 runs the gate this
+  repository already has, and adds no build, no publish and no deploy.
+- Branch protection, required checks, auto-merge, a merge queue, or any
+  other repository setting (H-05, M-01, §0.4). The workflow reports;
+  what the report gates is the owner's call.
+- A check-count trend. FR-027 prints `ok: N checks passed` for each
+  run; "N never drops" is the assessment's later metric, and nothing in
+  this tree stores a previous N for it to be measured against.
+- Mechanical 80-column, execute-mode and recipe-`version:` checks in
+  CI. §7 items 3 to 5 bind the PR author, the suite does not check them
+  today, and teaching it to is its own (P2) unit.
+- Rebuilding or committing `specs/index.json`, `specs/state/*` or any
+  other generated file from the workflow (OD-GSP-CORPUS-001-002, §0.6).
+- Any live model call, `gh` call or network fetch in CI beyond the
+  checkout and FR-023's install.
+- A matrix over runners, bash versions or Python versions. One
+  `ubuntu-latest` job is the gate; a second axis costs time with no
+  stated question behind it.
+- Caching anything between runs: the suite installs nothing and builds
+  nothing, so a cache would only be a second thing to invalidate.
+- Every suite's own `main:`-relative assumption beyond FR-029's one
+  guard. `tests/continuity`'s §7.6 block is ENS-GSP-CONT-001's; FR-029
+  fixes the condition that makes the gate unrunnable and moves no
+  requirement of that unit.
 - Reading the gate list out of a constitution (OD-GSP-GATES-001-001).
 - Fixing `gsp crosscheck`'s body-claim fallback, which still greps for
   `pnpm ` (`bin/gsp:3570`). A PR body with a `## Gates` section takes
@@ -603,8 +936,8 @@ exits 1 against a case-local git work tree and asserts the log carries
 
 ## 6. Success metric
 
-Both figures come from the problem statement and are measured, not
-estimated:
+The first two figures come from the problem statement and are measured,
+not estimated:
 
 1. **Every goose-config PR has a gsp review round whose gate log shows
    `bash tests/run`**, within 7 days of the implementing merge. Read as
@@ -624,13 +957,25 @@ again. The first target also needs the baseline cached once per repo
 `gatefail-baseline.txt` is written by; until that exists, a gate failure
 reads `fail` with its reason stated, which is the intended answer.
 
+v1.0.4 adds a third, over §4.9:
+
+3. **Every pull request opened after the implementing merge carries a
+   completed gate run, and nothing merges onto a red one**, for the 14
+   days after that merge. Read as `gh run list --workflow gate.yml
+   --json conclusion,headSha,event` against the PRs
+   `gh pr list --state all` reports for the same window. The `ok: N`
+   each run prints (FR-027) is read from the run, not tracked across
+   runs: the trend is a non-goal (§5).
+
 ## 7. Acceptance
 
 This specification is satisfied when:
 
-1. Every requirement in §4 has a case in a new `tests/gates`, sourced by
-   `tests/run` the way `hardening` and `install` are, running offline
-   with no pnpm, no network and no model call.
+1. Every requirement in §4.1 to §4.8 has a case in a new `tests/gates`,
+   and every requirement in §4.9 has one in a new `tests/ci`, each
+   sourced by `tests/run` the way `hardening` and `install` are, and
+   each running offline with no pnpm, no network and no model call
+   (FR-028).
 2. `bash tests/run` exits 0.
 3. Every recipe under `recipes/` parses as YAML, and
    `recipes/pr-review.yaml` carries a bumped `version:` (H-03).
@@ -648,5 +993,16 @@ This specification is satisfied when:
 8. The PR carries no secret, key or token; `.gitignore` is unchanged or
    only extended (H-04).
 9. Neither this PR nor the implementing PR is self-merged (H-05, M-01).
+10. The workflow's run on the implementing PR's own head is green, and
+    its URL and the `ok: N checks passed` line it printed are in the PR
+    body beside the figure that commit prints locally (FR-029).
+11. `tests/ci` is added 644, like every other suite (item 5), and
+    `.github/workflows/gate.yml` is added 644: it is data, not a
+    script, so H-01's mode clause gives it no exemption.
+12. `install-manifest.txt` is unchanged — nothing §4.9 adds is
+    installed anywhere (ENS-GSP-INSTALL-001 FR-001).
+13. No branch-protection rule, required-check list or other repository
+    setting is changed by the implementing PR, and its body says so
+    (§0.4, §5, H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.3
+**History:** see specs/changes/, newest v1.0.4
