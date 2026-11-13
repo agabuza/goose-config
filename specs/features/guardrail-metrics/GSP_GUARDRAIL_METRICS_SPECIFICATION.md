@@ -6,7 +6,7 @@
 into `specs/state/decisions.md`. This corpus deleted `specs/README.md`
 §8 (ENS-GSP-CORPUS-001 FR-006), so a record file is this corpus's
 register row (FR-004). Implementation MUST NOT begin before then.
-**Version:** 1.0.1
+**Version:** 1.0.2
 **Date:** 2026-11-13
 **Owners:** the repository owner — adoption, the ratification of §5.6's
 initial thresholds after two weekly snapshots, and the three open
@@ -37,7 +37,7 @@ ENS-GSP-SKILL-001 (FR-019, the drift guard a new command and a new
 `**History:**` pointer, FR-004 and FR-006 registration, FR-007 the
 generated `specs/state/` files); and the constitution's H-01, H-02,
 H-03, H-05, H-06 and P-01.
-**History:** see specs/changes/, newest v1.0.1
+**History:** see specs/changes/, newest v1.0.2
 
 ## 0. Document control and precedence
 
@@ -73,21 +73,25 @@ and `gsp incidents` print byte-identically after this change; a reviewer
 who finds one of their output lines moved has found a defect in the
 implementing change, not a design choice. It defines no record of its
 own beyond the snapshot and widens none that exists: no record on disk
-today gains a field or a column because of this unit.
+today gains a field or a column because of this unit, and none gains a
+row either, save the one exception named next.
 
 **The one append, stated as an exception rather than left to be
 found.** `check` appends one row per breach to
-`$GSP_CACHE/incidents.log` (FR-007). That is an existing file gaining a
-row, and it is the single deliberate exception to the paragraph above —
-expressly exempted here so that §0.2 and FR-007 say the same thing. It
-is an exception that costs nothing, because the row is written through
-the existing `incident` helper (`bin/gsp:218`), in the existing format,
-with no new column and no new kind vocabulary beyond the one kind
-FR-007 names, so `gsp incidents` reads it without changing.
+`$GSP_CACHE/incidents.log`, for both of the two things this unit calls
+a breach: a breached threshold (FR-007) and a family at zero coverage
+(FR-018). That is an existing file gaining rows, and it is the one
+deliberate exception to the paragraph above — expressly exempted here
+so that §0.2, FR-007 and FR-018 all say the same thing.
+It is an exception that costs nothing, because every such row is
+written through the existing `incident` helper (`bin/gsp:218`), in the
+existing format, with no new column and no new kind vocabulary beyond
+the one kind `metrics` that FR-007 and FR-018 share, so `gsp incidents`
+reads it without changing.
 
 Everything else is read-only. This unit writes in exactly two places:
 `$GSP_CACHE/metrics/`, which is its own and which nothing else writes,
-and that one appended row.
+and those appended rows.
 
 H-06 holds. Nothing here is visible to the storefront workflow: this
 unit measures how `gsp` ran, never what a round was asked to do. A
@@ -187,6 +191,7 @@ anything, and a different answer moves the clause named, nothing else.
 |---|---|---|
 | 1.0.0 | 2026-11-13 | Initial specification. |
 | 1.0.1 | 2026-11-13 | FR-030/FR-031 the addressing model; FR-003 six keys. |
+| 1.0.2 | 2026-11-13 | FR-018 names its incident kind; §0.2 exempts it. |
 
 ## 1. Executive decision
 
@@ -826,7 +831,10 @@ actually computes:
 
 Each row is one entry in the file, written in the fields above; no row
 addresses two scalars, and the two limited shares of `A3` are two rows
-because they are two addresses.
+because they are two addresses. A `—` in the `select` column means no
+component: the field is absent or `null`. Every `limit` is written here
+as the file carries it, so `B5`'s is the number `-10` — an ASCII sign,
+because a typographic minus would parse as a string and compare as one.
 
 | Metric | scope | select | op | limit |
 |---|---|---|---|---|
@@ -836,7 +844,7 @@ because they are two addresses.
 | `A3` independence mix | overall | `unverified` | max | 0.00 |
 | `B1` capped rate | per-role | — | max | 0.10 |
 | `B3` tokens per role | per-role | — | max_delta_pct | 30 |
-| `B5` cache-read share | overall | — | min_delta_pct | −10 |
+| `B5` cache-read share | overall | — | min_delta_pct | -10 |
 | `B6` compactions | per-role | `p90` | max | 1 |
 | `C1` rounds to READY | overall | `p50` | max | 2 |
 | `C2` findings decay | overall | `max_ratio` | max | 1.0 |
@@ -1211,10 +1219,15 @@ computed over its siblings.
 
 **FR-018.** `coverage` reports the count of computed and `null` records
 and the percentage, overall and per family. A family whose coverage is
-0% is a breach in its own right: `check` exits non-zero and writes its
-incident for that family even when no other threshold breached, and that
-rule is not subject to the ratification of §5.6. It is not a row of the
-thresholds file (FR-019) and carries no `id`, `scope` or `select`.
+0% is a breach in its own right: `check` exits non-zero and writes
+**one** `incidents.log` row for that family even when no other
+threshold breached — through the same `incident` helper and under the
+same kind `metrics` FR-007 uses, naming the family as its subject. That
+row is an append to an existing record, and it is covered by §0.2's
+express exception alongside FR-007's; it is the only other row this
+unit appends. The rule is not subject to the ratification of §5.6, is
+not a row of the thresholds file (FR-019), and carries no `id`, `scope`
+or `select`.
 
 **FR-030.** Every record in `metrics` declares `shape`, one of §5.3's
 six words — `scalar`, `distribution`, `group:role`, `group:vendor`,
@@ -1402,8 +1415,9 @@ MUST pass with the new names present.
    --check` reports no drift after `--install`.
 7. No file outside `$GSP_CACHE/metrics/` and `$GSP_CACHE/incidents.log`
    is written by any `gsp metrics` path (FR-008), and the only existing
-   record appended to is `incidents.log`, one row per breach (§0.2,
-   FR-007).
+   record appended to is `incidents.log`, one row per breach — per
+   breached threshold and per zero-coverage family alike, all under kind
+   `metrics` (§0.2, FR-007, FR-018).
 8. Every row of the shipped `libexec/metrics-thresholds.yaml` resolves
    to exactly one scalar of a full snapshot — `id`, `scope` against the
    declared `shape`, and `select` where the shape carries a
@@ -1412,4 +1426,4 @@ MUST pass with the new names present.
    snapshot (FR-026).
 10. This specification PR is never self-merged (H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.1
+**History:** see specs/changes/, newest v1.0.2
