@@ -6,7 +6,7 @@
 into `specs/state/decisions.md`. This corpus deleted `specs/README.md`
 §8 (ENS-GSP-CORPUS-001 FR-006), so a record file is this corpus's
 register row (FR-004). Implementation MUST NOT begin before then.
-**Version:** 1.0.0
+**Version:** 1.0.1
 **Date:** 2026-11-13
 **Owners:** the repository owner — adoption, the ratification of §5.6's
 initial thresholds after two weekly snapshots, and the three open
@@ -37,7 +37,7 @@ ENS-GSP-SKILL-001 (FR-019, the drift guard a new command and a new
 `**History:**` pointer, FR-004 and FR-006 registration, FR-007 the
 generated `specs/state/` files); and the constitution's H-01, H-02,
 H-03, H-05, H-06 and P-01.
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.0.1
 
 ## 0. Document control and precedence
 
@@ -48,6 +48,12 @@ MUST in this document is numbered `ENS-GSP-METRICS-001-FR-nnn` in §8 and
 written there as a bare `FR-nnn`. A sentence in §0 to §7 describes,
 motivates or measures; it binds nothing on its own. Where §5 and §8
 disagree, §8 governs.
+
+FR numbers are **append-only**: a requirement added by an amendment
+takes the next free number and is placed in the subsection it belongs
+to, so the numbers are not in document order. FR-030 and FR-031 sit in
+§8.3 and §8.4 for that reason. A number is never reused and never
+renumbered, because a decision record or a PR body may already cite it.
 
 ### 0.2 Scope of authority
 
@@ -65,14 +71,23 @@ new files need.
 It owns no existing report. `gsp usage`, `gsp retro`, `gsp fallbacks`
 and `gsp incidents` print byte-identically after this change; a reviewer
 who finds one of their output lines moved has found a defect in the
-implementing change, not a design choice. It owns no writer: no record
-that exists today gains a field, a column or a row because of this unit.
+implementing change, not a design choice. It defines no record of its
+own beyond the snapshot and widens none that exists: no record on disk
+today gains a field or a column because of this unit.
 
-It is read-only over everything it measures and writes in exactly two
-places of its own: `$GSP_CACHE/metrics/` and — from `check` alone —
-`$GSP_CACHE/incidents.log`, through the existing `incident` helper
-(`bin/gsp:218`), with no new kind vocabulary beyond the one kind FR-007
-names.
+**The one append, stated as an exception rather than left to be
+found.** `check` appends one row per breach to
+`$GSP_CACHE/incidents.log` (FR-007). That is an existing file gaining a
+row, and it is the single deliberate exception to the paragraph above —
+expressly exempted here so that §0.2 and FR-007 say the same thing. It
+is an exception that costs nothing, because the row is written through
+the existing `incident` helper (`bin/gsp:218`), in the existing format,
+with no new column and no new kind vocabulary beyond the one kind
+FR-007 names, so `gsp incidents` reads it without changing.
+
+Everything else is read-only. This unit writes in exactly two places:
+`$GSP_CACHE/metrics/`, which is its own and which nothing else writes,
+and that one appended row.
 
 H-06 holds. Nothing here is visible to the storefront workflow: this
 unit measures how `gsp` ran, never what a round was asked to do. A
@@ -171,6 +186,7 @@ anything, and a different answer moves the clause named, nothing else.
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-11-13 | Initial specification. |
+| 1.0.1 | 2026-11-13 | FR-030/FR-031 the addressing model; FR-003 six keys. |
 
 ## 1. Executive decision
 
@@ -468,12 +484,28 @@ snapshot and a re-run is idempotent over the same window.
   "schema": 1,
   "generated_at": "<iso8601>",
   "window": {"days": 7, "start": "<iso8601>", "end": "<iso8601>"},
-  "corpus_sha": "<sha of the thresholds file>",
-  "coverage": {"computed": 31, "null": 6, "pct": 83.8,
-               "by_family": {"A": 100.0, "B": 80.0, ...}},
+  "thresholds_sha": "<sha256 of the thresholds file, or null>",
+  "coverage": {"computed": 20, "null": 5, "pct": 80.0,
+               "by_family": {"A": 80.0, "B": 75.0,
+                             "C": 87.5, "D": 75.0}},
   "metrics": { "<id>": <metric record>, ... }
 }
 ```
+
+The `coverage` numbers above are illustrative but they add up, and they
+have to: `metrics` holds exactly the 25 records FR-013..FR-016 fix
+(`A1`..`A5`, `B1`..`B8`, `C1`..`C8`, `D1`..`D4`), so `computed` plus
+`null` is 25 in every snapshot and `pct` is the first over that total.
+
+Six top-level keys, exactly these and no others: `schema`,
+`generated_at`, `window`, `thresholds_sha`, `coverage` and `metrics`
+(FR-003). `thresholds_sha` records *which* thresholds file was on disk
+when the snapshot was taken — the sha256 of its bytes — so a later
+`check` or `diff` can say whether the rules moved underneath it. It is
+`null`, and the snapshot is still valid, when the file is absent: a
+snapshot needs no thresholds, only `check` does (FR-020). The name is
+`thresholds_sha` and not `corpus_sha` because it is the sha of one
+file, not of the specification corpus.
 
 `--days N` moves the window's length and nothing else; the file is still
 named for the week its window ends in.
@@ -518,6 +550,8 @@ Every entry in `metrics` is an object, never a bare number:
 
 ```
 {"value": <number|object|null>,
+ "shape": "<scalar | distribution | group:role | group:vendor |
+            group:role/distribution | group:vendor/distribution>",
  "source": "<path or query this came from>",
  "basis": "<the unit, and for tokens the TELE-001 basis name>",
  "n": <the sample size behind the value>,
@@ -532,6 +566,32 @@ Every entry in `metrics` is an object, never a bare number:
 `value` is `null` **only** with a `null_reason`, and a `null` is never
 rendered as `0`, never omitted from the object and never silently
 dropped from an average (FR-017).
+
+**`shape` is what makes a metric addressable**, by a reader and by a
+threshold alike (FR-030). It is one of six words:
+
+- `scalar` — `value` is a number. Addressed by `id` alone.
+- `distribution` — `value` is an object whose keys are the **fixed
+  component names §5.4 gives that metric**, each a number. Addressed by
+  `id` plus one component name.
+- `group:role`, `group:vendor` — `value` is an object keyed by §5.2's
+  `role` or `vendor`, each member a number. Addressed by `id` plus one
+  group key.
+- `group:role/distribution`, `group:vendor/distribution` — the same,
+  each member itself an object over that metric's component names.
+  Addressed by `id`, a group key, and a component name.
+
+The component names are fixed per metric by §5.4 and are part of this
+specification, not an implementer's choice: a snapshot that invents,
+renames or omits one is a defect in the implementing change, because a
+checked-in threshold addresses them by name.
+
+A `null` metric still declares the `shape` it would have had, and is
+`null` whole: `value` is `null`, never an object of `null`s. A group
+member with no data is a member absent from the object, never a member
+set to `0`; §5.5 counts whole records, so member-level absence is read
+from the record's `n` and from `check`'s own output, not from
+`coverage`.
 
 ### 5.4 The first metric set
 
@@ -565,6 +625,19 @@ round files whose mtime falls in the window.
 
 `A5` is `null`, reason: `providers.json keeps current state only
 (libexec/gsp-circuit:259-265)`.
+
+**Shapes and components.** `A1` is `group:role`, a share per role. `A2`
+is `distribution` over `rung_1`, `rung_2`, `rung_3_plus` and
+`rung_2_plus`, four shares of the (run, role) groups in the window;
+`rung_2_plus` is the sum of the two components before it and is carried
+as a component of its own so that a threshold can address "did not
+finish on the first rung" without arithmetic in the thresholds file.
+`A3` is `distribution` over `verified`, `same_vendor` and `unverified`
+— the three ENS-GSP-INDEP-001 FR-014 status words, snake-cased, as
+shares of the round files in the window, so the mix's two limited
+shares are two distinct addresses and not one ambiguous id. `A4` is
+`group:vendor`, a count per vendor. `A5` declares `group:vendor` and is
+`null`.
 
 **Family B — token and turn efficiency.** Source: `sessions.db`, opened
 read-only; `cap-invocations.jsonl`; `--capped-rate`.
@@ -600,6 +673,15 @@ measurements*, and §5.5 treats it as such.
 `B8` is `null`, reason: `no correlation key` (§2.5, FR-012). It becomes
 computable, unchanged in definition, the day the key appears.
 
+**Shapes and components.** `B1` is `group:role`, a share per role. `B2`
+is `group:role/distribution` over `turns_p50`, `turns_p90` and
+`cap_p50`, the last being the median of the `effective_cap` those same
+rows recorded, so the pair is comparable without a second lookup. `B3`
+is `group:role` and `B4` is `group:vendor`, both token counts on the
+basis FR-013 names. `B5` is `scalar`, one share over the window. `B6`
+is `group:role/distribution` over `p50` and `p90`, compactions per
+session. `B7` is `scalar`. `B8` declares `scalar` and is `null`.
+
 **Family C — review efficiency.** Source: `case/pr<N>.json`, the round
 files, `incidents.log`, `case/pr<N>-escalation.md`.
 
@@ -625,6 +707,16 @@ call`. `C6` counts `incidents.log` rows with kind `round-cap` and result
 and `verdict-inconsistent` (`bin/gsp:5370`, `5382`), each over the count
 of round files in the window.
 
+**Shapes and components.** `C1` is `distribution` over `p50`, `p90` and
+`max`, in rounds. `C2` is `distribution` over `r2_over_r1`,
+`r3_plus_over_prev` and `max_ratio`, where the first two are the mean
+ratio at that step across the window's PRs and `max_ratio` is the
+largest single per-round ratio seen; `max_ratio` is the component a
+threshold addresses, because one PR whose findings grew is the signal
+and a mean would absorb it. `C3`, `C7` and `C8` are `scalar` shares;
+`C5` and `C6` are `scalar` counts. `C4` declares `scalar` and is
+`null`.
+
 **Family D — abuse and misuse.** Source: `incidents.log`, the round
 files, the command logs.
 
@@ -642,6 +734,10 @@ source. `D2` counts kind `independence`, result `refused`
 (`bin/gsp:1982`). `D4` matches the `=== HALTED:` line containing
 `made no commit` in `$GSP_CACHE/{define,build,feature}-*.log`; §7
 carries its brittleness and FR-017 carries its `null`.
+
+**Shapes and components.** `D1`, `D2` and `D4` are `scalar` counts.
+`D3` is a `scalar`: the largest number of round files any single PR
+gained on any single day in the window.
 
 ### 5.5 Coverage is a metric
 
@@ -664,45 +760,106 @@ not a side effect of where the file sits.
 ```yaml
 version: 1
 thresholds:
-  - id: A1
-    scope: per-role
+  - id: A1             # the metric record
+    scope: per-role    # how its shape is walked
+    select: null       # no component: A1's members are numbers
     op: min            # breach when value < limit
     limit: 0.85
     ratified: false
     why: assessment 2026-11-13 §4.2 C, proposed
+  - id: A3             # a distribution: two of its shares are limited
+    scope: overall
+    select: unverified # the component addressed, by its §5.4 name
+    op: max
+    limit: 0.00
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C, proposed
 ```
+
+**Every threshold addresses exactly one scalar** (FR-031), by the path
+§5.3 defines, written in three fields:
+
+- `id` — the metric record. A threshold naming an id the snapshot has
+  no record for is a file error, not a silent no-op (FR-020).
+- `scope` — `overall` when that metric's declared shape is `scalar` or
+  `distribution`; `per-role` or `per-vendor` when it is the matching
+  group shape. `scope` MUST agree with the shape the snapshot declares
+  for the id; a `per-vendor` threshold on a `group:role` metric, or an
+  `overall` threshold on a group, is a file error (FR-020).
+- `select` — the component name, from the names §5.4 fixes for that
+  metric. It is required exactly when the addressed value is a
+  distribution (shape `distribution`, or a group of distributions), and
+  MUST be `null` or absent otherwise. A `select` naming a component the
+  metric does not declare, a missing `select` where one is required, or
+  a `select` where none is allowed, is a file error (FR-020).
+
+A fourth, optional field narrows a group: `only`, a list of group keys
+the threshold applies to, allowed on group scopes alone. Absent means
+every member. A key in `only` that the snapshot has no member for is
+not a breach: `check` prints that key as not present on the
+threshold's line, and goes on. No threshold in the first set can
+require a member to *exist* — a membership expectation is a second kind
+of rule this unit does not define, and §7 carries the gap it leaves.
+
+**Group aggregation is `each`, and `each` is the only mode.** A
+`per-role` or `per-vendor` threshold is evaluated once per group member
+present in the snapshot (restricted by `only` when it is given): every
+member is compared against the same `limit`, and every breaching member
+writes its own incident naming itself (FR-007, FR-031). There is no
+mean, no max-of-members and no fraction-of-members rule, because each of
+them would let one bad role hide behind the rest. A group with no
+members at all is not a breach of that threshold — FR-018's coverage
+rule is what catches the empty group.
 
 `op` is one of `min` (breach when the value is below `limit`), `max`
 (breach when above), `min_delta_pct` and `max_delta_pct` (breach when
 the change from the previous snapshot falls below or rises above
 `limit`), and `max_delta_pct_baseline` (the same, against the stored
-baseline). A threshold naming a metric id the snapshot has no record
-for is a file error, not a silent no-op (FR-020).
+baseline). A delta op compares the *same addressed scalar* on both
+sides — same `id`, same group key, same `select`. Where one side has no
+such scalar, the pair is incomparable: `check` prints it as such and it
+is not a breach, the rule FR-005 already states for `diff`.
 
 **The initial values, every one a proposal** (OD-GSP-METRICS-001-003).
 They are the assessment's suggestions, narrowed to metrics this unit
 actually computes:
 
-| Metric | op | limit |
-|---|---|---|
-| `A1` first-rung success, per role | min | 0.85 |
-| `A2` share ending on rung 2+ | max | 0.05 |
-| `A3` same-vendor fallback share | max | 0.20 |
-| `A3` unverified share | max | 0.00 |
-| `B1` capped rate, per role | max | 0.10 |
-| `B3` tokens per role | max_delta_pct | 30 |
-| `B5` cache-read share | min_delta_pct | −10 |
-| `B6` compactions p90, review roles | max | 1 |
-| `C1` rounds to READY, p50 | max | 2 |
-| `C2` findings decay | max | 1.0 |
-| `C3` re-raise proxy | max | 0.10 |
-| `C6` overrides per week | max | 1 |
-| `C7` verdict-invalid rate | max | 0.02 |
-| `C8` verdict-inconsistent rate | max | 0.00 |
-| `D2` independence refusals | max | 0 |
-| `D3` reviews per PR per day | max | 4 |
-| `D4` loops stopped, no commit | max | 1 |
-| any family's coverage | min | > 0 |
+Each row is one entry in the file, written in the fields above; no row
+addresses two scalars, and the two limited shares of `A3` are two rows
+because they are two addresses.
+
+| Metric | scope | select | op | limit |
+|---|---|---|---|---|
+| `A1` first-rung success | per-role | — | min | 0.85 |
+| `A2` fallback depth | overall | `rung_2_plus` | max | 0.05 |
+| `A3` independence mix | overall | `same_vendor` | max | 0.20 |
+| `A3` independence mix | overall | `unverified` | max | 0.00 |
+| `B1` capped rate | per-role | — | max | 0.10 |
+| `B3` tokens per role | per-role | — | max_delta_pct | 30 |
+| `B5` cache-read share | overall | — | min_delta_pct | −10 |
+| `B6` compactions | per-role | `p90` | max | 1 |
+| `C1` rounds to READY | overall | `p50` | max | 2 |
+| `C2` findings decay | overall | `max_ratio` | max | 1.0 |
+| `C3` re-raise proxy | overall | — | max | 0.10 |
+| `C6` overrides per week | overall | — | max | 1 |
+| `C7` verdict-invalid rate | overall | — | max | 0.02 |
+| `C8` verdict-inconsistent | overall | — | max | 0.00 |
+| `D2` independence refusals | overall | — | max | 0 |
+| `D3` reviews per PR per day | overall | — | max | 4 |
+| `D4` loops stopped, no commit | overall | — | max | 1 |
+
+`B6`'s row is the only one carrying `only`:
+`[pr-review, spec-review, pr-review-amendment,
+spec-review-amendment]` — a compaction on a writer role is expected
+work, on a review role it means the reviewer ran out of context, and the
+limit is meaningless applied to both. `B3`'s row is `per-role`, so a
+30% week-on-week rise in one role breaches for that role rather than
+being averaged away across the others.
+
+**Coverage is not a row in this file.** "A family at zero coverage
+breaches" is built into `check` (FR-018), carries no `id`, `scope` or
+`select`, and is not subject to the ratification below — which is why
+it is stated as a requirement and not as a line someone could edit.
 
 Until the owner ratifies, every row carries `ratified: false` and
 `check` says so on the line it prints (FR-022). An unratified threshold
@@ -880,6 +1037,20 @@ name in the printed table.
 (§5.2, FR-010). Dropping it would move tokens out of the total
 silently, which is the failure this unit exists to prevent.
 
+**A role or a vendor stops appearing entirely, and every `per-role`
+threshold over it passes by having nothing to compare.**
+*Noticed by:* the `check` line, which prints the key as not present —
+and by nobody, if nobody reads it. A group with no members is not a
+breach (§5.6), and `coverage` counts records, not members, so a role
+that vanished looks exactly like a role that had a quiet week.
+*Accepted, and bounded to this unit's first set.* The rule that would
+catch it is a membership expectation — "these roles MUST appear" —
+which is a second kind of threshold, needs its own ratified list, and
+would fire on every legitimately quiet week until that list is right.
+`diff` is the partial mitigation: a key present last week and absent
+this week is printed as incomparable, naming the side it is missing
+from (FR-005).
+
 **The correlation key lands with a different shape than `B8` assumes.**
 *Noticed by:* the implementing PR of that amendment, which would find
 `B8` still `null`.
@@ -896,7 +1067,7 @@ until then rather than wrong.
 |---|---|
 | **FR-001** | All computation is Python in `libexec/gsp-metrics`. |
 | **FR-002** | `gsp metrics [--days N]` writes the week's snapshot. |
-| **FR-003** | The snapshot carries §5.1's five top-level keys. |
+| **FR-003** | The snapshot carries §5.1's six top-level keys. |
 | **FR-004** | Every metric is §5.3's record, never a bare number. |
 | **FR-005** | `gsp metrics diff [<a> <b>]` compares two snapshots. |
 | **FR-006** | `gsp metrics baseline [<snapshot>]` sets or prints it. |
@@ -915,20 +1086,29 @@ helper prints the table.
 `$GSP_CACHE/metrics/<%G-W%V>.json` and prints a compact table to stdout.
 A second run in the same week overwrites that week's file.
 
-**FR-003.** The object carries `schema`, `generated_at`, `window`,
-`coverage` and `metrics`, as §5.1 shows. `schema` is an integer and is
+**FR-003.** The object carries exactly six top-level keys —
+`schema`, `generated_at`, `window`, `thresholds_sha`, `coverage` and
+`metrics` — as §5.1 shows, and no others. `schema` is an integer and is
 `1`; a reader that finds a higher number MUST say so rather than parse
-on.
+on. `thresholds_sha` is the sha256 of `libexec/metrics-thresholds.yaml`
+as it stood when the snapshot was written, or `null` when that file was
+absent; its absence never fails a snapshot.
 
-**FR-004.** Each value in `metrics` is an object with `value`, `source`,
-`basis` and `n`, plus `null_reason` exactly when `value` is `null`. A
-bare number is a defect in the implementing change.
+**FR-004.** Each value in `metrics` is an object with `value`, `shape`,
+`source`, `basis` and `n`, plus `null_reason` exactly when `value` is
+`null`. A bare number is a defect in the implementing change. `shape`
+is one of §5.3's six words and is present on every record, including a
+`null` one, because it is the declaration a threshold's address is
+checked against (FR-030, FR-031).
 
 **FR-005.** `gsp metrics diff` with no argument prints **two**
 comparisons: latest against previous, and latest against the stored
 baseline. With two arguments it compares those two snapshots and prints
 one. A comparison where either side is `null` is printed as `null` with
-both reasons, never as a delta of zero.
+both reasons, never as a delta of zero. The two sides are matched by the
+address FR-031 defines — same `id`, same group key, same component — and
+an address present on one side only is printed as incomparable, naming
+the side it is missing from; it is likewise never a delta of zero.
 
 **FR-006.** `gsp metrics baseline <snapshot>` records that snapshot's
 name as the baseline; with no argument it prints the current one.
@@ -943,6 +1123,14 @@ through the existing `incident` helper with kind `metrics`, and exits
 non-zero when at least one threshold breached. It exits 0 when none did.
 A threshold whose metric is `null` is **not** a breach of that
 threshold; the coverage rule in FR-018 is what catches a hole.
+
+A group-scoped threshold breaches **per member**: one line and, on
+breach, one row per breaching group key, each naming the key (`A1`,
+role `pr-fix`), so a file with one `per-role` row can write several
+rows in one run. Appending these rows is the one write to an existing
+record this unit makes, expressly exempted from §0.2's "no new rows" by
+§0.2 itself; the row's format and its kind vocabulary are the existing
+helper's, unchanged.
 
 **FR-008.** Every source named in §5.4 is opened for reading only.
 `sessions.db` is opened `sqlite3.connect("file:%s?mode=ro", uri=True)`,
@@ -990,6 +1178,7 @@ be present, and this unit never writes it.
 | **FR-016** | Family D: `D1`..`D4`. |
 | **FR-017** | A metric with no data is `null` with a reason. |
 | **FR-018** | Coverage is reported; a family at zero is a breach. |
+| **FR-030** | Every record declares a shape; §5.4 fixes the names. |
 
 **FR-013.** The snapshot carries `A1`..`A5` as §5.4 defines them. A
 `defer-quota`, `skip-quota` or `skip-independence` row is excluded from
@@ -1024,7 +1213,20 @@ computed over its siblings.
 and the percentage, overall and per family. A family whose coverage is
 0% is a breach in its own right: `check` exits non-zero and writes its
 incident for that family even when no other threshold breached, and that
-rule is not subject to the ratification of §5.6.
+rule is not subject to the ratification of §5.6. It is not a row of the
+thresholds file (FR-019) and carries no `id`, `scope` or `select`.
+
+**FR-030.** Every record in `metrics` declares `shape`, one of §5.3's
+six words — `scalar`, `distribution`, `group:role`, `group:vendor`,
+`group:role/distribution`, `group:vendor/distribution` — and its
+`value` has that structure. The shape of each metric, and the component
+names of every metric whose shape carries a distribution, are the ones
+§5.4 fixes per family; an implementation MUST NOT invent, rename, drop
+or reorder a component name, because a checked-in threshold addresses
+them by name (FR-031). A `null` record declares the shape it would have
+had and sets `value` to `null` whole, never to an object of `null`s. A
+group member with no data is absent from the object and is counted by
+FR-018, never reported as `0`.
 
 ### 8.4 Thresholds
 
@@ -1034,20 +1236,37 @@ rule is not subject to the ratification of §5.6.
 | **FR-020** | A missing or unparseable file halts `check`. |
 | **FR-021** | ENS-GSP-INSTALL-001 FR-001's 644 class gains `*.yaml`. |
 | **FR-022** | Unratified thresholds are marked on every `check` line. |
+| **FR-031** | A threshold addresses exactly one scalar; groups walk each. |
 
 **FR-019.** The thresholds live in `libexec/metrics-thresholds.yaml`,
 checked in to this repository and listed in `install-manifest.txt`, so
 that changing a limit is a reviewed PR. The file's shape is §5.6's:
-`version`, then `thresholds`, a list of `{id, scope, op, limit,
-ratified, why}`, with `op` one of the five §5.6 defines. No environment
-variable overrides a limit: an override would defeat the one thing the
-file is for.
+`version`, then `thresholds`, a list of
+`{id, scope, select, op, limit, ratified, why}` plus the optional
+`only`, with `scope` one of `overall`, `per-role`, `per-vendor` and `op`
+one of the five §5.6 defines. No environment variable overrides a limit:
+an override would defeat the one thing the file is for. No row of this
+file carries the coverage rule: FR-018 is not a threshold.
 
 **FR-020.** `gsp metrics check` with a missing, unreadable or
-unparseable thresholds file, or a threshold naming an `id` the snapshot
-has no record for, prints the error and exits non-zero. It MUST NOT exit
-0: a check that passes because its rules could not be read is worse than
-no check.
+unparseable thresholds file prints the error and exits non-zero. It MUST
+NOT exit 0: a check that passes because its rules could not be read is
+worse than no check. The same applies to a threshold that does not
+address exactly one scalar, which is a file error and not a skipped row:
+
+- an `id` the snapshot has no record for;
+- a `scope` that disagrees with the shape that record declares;
+- a `select` naming a component the metric does not declare, a missing
+  `select` where the addressed value is a distribution, or a `select`
+  given where the addressed value is already a number;
+- an `only` on a non-group scope.
+
+Each is named on the line that reports it, with the offending `id`, so
+the fix is a one-line edit to a reviewed file. A group key or an `only`
+key with no member in the snapshot is *not* an error and *not* a
+breach: it is absent data, printed as not present on that threshold's
+line and left to the reader, because no threshold in this unit asserts
+that a member exists.
 
 **FR-021.** ENS-GSP-INSTALL-001 FR-001's mode rule is amended so that
 `*.yaml` installs 644 alongside `*.md` and `*.json`, and
@@ -1060,6 +1279,29 @@ needs no amendment, because no new destination family is added.
 `check` with that fact on its line. An unratified threshold is evaluated
 and breaches normally; `ratified` changes what is printed, never what is
 enforced.
+
+**FR-031.** A threshold entry addresses exactly one scalar in the
+snapshot, by `id`, then `scope`, then `select`, against the `shape`
+FR-030 declares:
+
+- `scope: overall` addresses the metric's own `value` (shape `scalar`)
+  or one of its components (shape `distribution`, `select` required).
+- `scope: per-role` and `scope: per-vendor` address a group metric and
+  are evaluated **once per group member present** — each member against
+  the same `limit`, each breaching member writing its own incident
+  naming the member (FR-007). `each` is the only aggregation this unit
+  defines: no mean, no max-of-members, no fraction-of-members. The
+  optional `only` list restricts which members are walked and is
+  allowed on these two scopes alone.
+- `select` is required exactly when the addressed value is a
+  distribution, and MUST be absent or `null` otherwise.
+
+A delta `op` compares the same address on both sides — same `id`, same
+group key, same `select` — and an address present on one side only is
+reported as incomparable, never as a breach and never as a delta of
+zero. Any entry that does not resolve to exactly one scalar is a file
+error under FR-020, so no row of a reviewed thresholds file can be
+silently ignored.
 
 ### 8.5 The weekly run
 
@@ -1124,6 +1366,16 @@ breach and 0 otherwise; a missing thresholds file exits non-zero;
 `diff` prints both comparisons; retention keeps 26 plus the baseline;
 and the trigger is silent under `GSP_METRICS_AUTO=0`.
 
+It also asserts the addressing model (FR-030, FR-031): every record
+declares a shape and, where that shape carries a distribution, exactly
+the component names §5.4 fixes; every row of the shipped
+`libexec/metrics-thresholds.yaml` resolves to exactly one scalar
+against a full fixture snapshot; a row with an unknown `id`, a `scope`
+that disagrees with the record's shape, a missing or unknown `select`,
+or an `only` on `scope: overall` exits non-zero with that row named;
+and a `per-role` row over a group with two breaching roles writes two
+incidents, each naming its role.
+
 **FR-029.** The new command and the new `GSP_*` names appear on the five
 surfaces ENS-GSP-SKILL-001 FR-019's drift guard checks: `gsp --help`'s
 command list, its env block (`GSP_METRICS_AUTO`,
@@ -1149,9 +1401,15 @@ MUST pass with the new names present.
    ENS-GSP-INSTALL-001 and says so in its body; `sync-goose-config
    --check` reports no drift after `--install`.
 7. No file outside `$GSP_CACHE/metrics/` and `$GSP_CACHE/incidents.log`
-   is written by any `gsp metrics` path (FR-008).
-8. `GSP_METRICS_AUTO=0` is set in `tests/run`, and no suite detaches a
+   is written by any `gsp metrics` path (FR-008), and the only existing
+   record appended to is `incidents.log`, one row per breach (§0.2,
+   FR-007).
+8. Every row of the shipped `libexec/metrics-thresholds.yaml` resolves
+   to exactly one scalar of a full snapshot — `id`, `scope` against the
+   declared `shape`, and `select` where the shape carries a
+   distribution — and `tests/metrics` asserts it (FR-030, FR-031).
+9. `GSP_METRICS_AUTO=0` is set in `tests/run`, and no suite detaches a
    snapshot (FR-026).
-9. This specification PR is never self-merged (H-05, M-01).
+10. This specification PR is never self-merged (H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.0.1
