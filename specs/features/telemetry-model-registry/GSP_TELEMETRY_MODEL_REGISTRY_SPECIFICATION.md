@@ -8,8 +8,11 @@ OD-GSP-TELE-001-001 is accepted; merge of the implementing PR is no longer
 blocked by it. v1.0.5 adds §4.4-§4.9, the telemetry foundations §1's second
 paragraph names; OD-GSP-TELE-001-002 is `proposed` — the one default this
 amendment changes (a run ledger is archived whatever `GSP_RETRO` says),
-recorded for owner ratification and gating nothing.
-**Version:** 1.0.5
+recorded for owner ratification and gating nothing. v1.0.6 answers round
+1: FR-017 now states a rule rather than a closed list of commands, so it
+can no longer disagree with FR-015, and §2 enumerates the cap record's
+keys in full.
+**Version:** 1.0.6
 
 ## 1. Purpose
 
@@ -122,9 +125,11 @@ things and nothing else.
   `run-<id>.ledger` row is the same six with seconds in place of the
   version (:2348); `incidents.log` is timestamp, pid, kind, a free-text
   subject, result and detail (`incident()`, :218);
-  `cap-invocations.jsonl`'s last record carries `session_id`, `recipe`,
-  `title`, `effective_cap`, `source`, `turns`, `working_dir` and
-  `recorded_at` (libexec/gsp-calibration:722). Not one of them carries a
+  `cap-invocations.jsonl`'s last record carries ten keys — `session_id`,
+  `recipe`, `title`, `effective_cap`, `source`, `provider`, `status`,
+  `turns`, `working_dir` and `recorded_at` — every one of them written
+  by the `append_history` call at libexec/gsp-calibration:722. Not one
+  of the four carries a
   PR number, a round number or a run id, and Goose's own `usage_ledger`
   — the only token data there is — is keyed by session alone. Cost per
   PR, per round or per command is therefore not computable from what is
@@ -512,8 +517,9 @@ columns and in this order, exactly the facts it does not already hold:
   and no recipe among them, appends: 7 run id, 8 command, 9 recipe,
   10 PR, 11 round, 12 session.
 - `$CACHE/cap-invocations.jsonl` (libexec/gsp-calibration:722), a JSON
-  object already carrying `session_id`, `recipe` and `title`, gains the
-  keys `run_id`, `cmd`, `pr` and `round`.
+  object already carrying the ten keys §2 enumerates — among them
+  `session_id`, `recipe` and `title` — gains the keys `run_id`, `cmd`,
+  `pr` and `round`.
 
 The run ledger carries the run id in its rows as well as in its file
 name, so an archived row (FR-019) still names its run once the file is
@@ -552,32 +558,80 @@ pre-change row reports its PR as unknown, and that the post-change row
 reports its PR. A reader given only pre-change rows produces the same
 six rendered cells it produces for a post-change row's first six.
 
-**FR-017.** PR and round are recorded by the invocations that have
-them, and only by those: `review)` (bin/gsp:5001, including the
-amendment rounds it runs at :5209 — ENS-GSP-AMEND-001's
-`pr-review-amendment` and `spec-review-amendment`), `fix)` (:5634),
-`loop)` (:7655), `specreview)` (:7145), `specloop)` (:7427), `specpr)`
-(:7113), `build-pr)` (:5974) and `impl)` (:6849). The value written is
-the one that invocation already resolved — its `$pr`, and the round
-`next_round` returned (:2906) — never re-derived for the log and never
-fetched from GitHub again. An invocation with no PR writes `-`; a round
-not yet resolved writes `-`. The session id is the one
-`cap_history_write` resolved for that attempt (:1143, ENS-GSP-CALIB-001
-FR-005), `-` when it resolved none; nothing new is queried from
-`sessions.db` to fill it, so a telemetry write still costs no database
-read. The facts reach `goose_run` as exported variables, one per fact,
-because `review)` runs its `goose_run` inside a subshell (:5338-5347)
-that inherits exported values and cannot export back. Every write stays
-best-effort exactly as it is today (`2>/dev/null || true`): a
-correlation field that cannot be resolved changes no classification, no
-return code and no path.
+**FR-017.** PR, round and session are governed by a rule, not by a
+list of commands: at the moment an invocation calls `goose_run`, the
+row written carries each of the three the invocation already holds, and
+`-` for each one it does not. The value is the one that invocation
+already resolved — never re-derived for the log and never fetched from
+GitHub again. The rule is stated this way because a closed list of
+commands cannot stay true as commands are added, and a list that
+disagrees with the tree would contradict FR-015's guarantee that a row
+carries the PR whenever its invocation has one. Three consequences
+follow; each was checked against the tree at v1.0.6.
+
+- **The direct call sites that hold a resolved `$pr`** are `review)`
+  (bin/gsp:5001, its `goose_run` at :5347, including the amendment
+  rounds it runs at :5209 — ENS-GSP-AMEND-001's `pr-review-amendment`
+  and `spec-review-amendment`), `fix)` (:5634, call at :5676),
+  `wfcheck)` (:5626, :5631), `define)` (:5867, :5953), `specnew)`
+  (:6678, :6840), `feature)` (:6880, :6978), `specloop)` (:7427,
+  :7628) and `ready)` (:7235, :7281). Every one already passes that
+  `$pr` to the recipe as `--params pr=`, so the fact is in scope at the
+  call and costs nothing to log.
+- **The direct call sites that hold no PR** write `-` for PR and round.
+  `specpr)`'s author call (:7137) and `impl)`'s implementer call
+  (:6874) take a spec path and a branch and never resolve a PR number —
+  `specpr)` is the command whose author run opens the PR. `build)`'s
+  implementer call (:6181) runs before the implementation PR exists;
+  its `source_spec_pr` is the merged specification PR it builds from,
+  which is provenance for the unit and not the PR the row belongs to,
+  and it is not written to the PR column.
+- **A delegating command writes no row under its own name.**
+  `build-pr)` execs `build` (:6026) and `specreview)` execs `review`
+  (:7165), so the row carries the command the process became; `loop)`
+  runs `"$0" review` (:7706) and `"$0" fix` (:7718) as subprocesses,
+  and `build)`, `define)`, `specnew)`, `feature)` and `specloop)` run
+  `"$0" review` or `"$0" specreview` the same way (:6224, :6254,
+  :5930, :6822, :6966, :7574). Each child is a separate top-level
+  invocation and mints its own run id: `GSP_RUN_ID` honours an
+  inherited value but `bin/gsp` never exports it (:91), which is
+  exactly what the comment at :88 means by one id per top-level
+  invocation. The PR column is therefore what joins a driver's children
+  to one another — the join FR-015 exists to make possible — and it is
+  available because every child named here is a first-bullet call site.
+
+The round written is the one the invocation already has on hand, by the
+single idiom already in the tree. `review)` has `next_round`'s return
+(:2906), which is also the number in the findings filename it writes
+(:5271). Any command that has just read a findings file takes the round
+out of that name, as `fix)` already does at :5658
+(`r=$(basename "$ff" .md); r=${r##*round}`): that is the round the
+reviewer posted, and it is deliberately not the driver's own loop
+counter `$i`, which can differ from it on a PR that already carried
+rounds before the driver started. `wfcheck)` and `ready)` hold no
+findings file and no round, and write `-` for it while still writing
+their PR. The session id is the one `cap_history_write` resolved for
+that attempt (:1144, ENS-GSP-CALIB-001 FR-005), `-` when it resolved
+none; nothing new is queried from `sessions.db` to fill it, so a
+telemetry write still costs no database read. The facts reach
+`goose_run` as exported variables, one per fact, because the call runs
+inside a subshell that inherits exported values and cannot export back
+— `review)` at :5338-5347, and the same shape at :5953, :6840, :6978,
+:7628, :7137 and :6874. Every write stays best-effort exactly as it is
+today (`2>/dev/null || true`): a correlation field that cannot be
+resolved changes no classification, no return code and no path.
 *Acceptance:* a fixture `review` run on PR 7 at round 2, with `gh`
 stubbed and `goose` shimmed: assert the `fallback.log` row and the
 run-ledger row both carry `7` in the PR column and `2` in the round
 column, and that the `incidents.log` row the same run files carries the
-same run id as both. A second fixture run of a `goose_run` command that
-has no PR asserts `-` in the PR and round columns of its rows, and a
-non-`-` run id and command in the same rows.
+same run id as both. A second fixture run asserts the second bullet on
+a command the first bullet excludes — `impl`, which resolves no PR —
+and finds `-` in the PR and round columns of its rows with a non-`-`
+run id and command in the same rows. A third asserts the rule on a
+driver rather than a leaf: a stubbed `specloop` on PR 7 whose newest
+findings file is `pr7-round2.md` writes a `specloop` row carrying `7`
+and `2`, and the `specreview` child it spawns writes its own row
+carrying `7` under a different run id.
 
 ### 4.5 A retention window for the three unbounded logs
 
@@ -766,7 +820,7 @@ Every obligation this document places on the implementing PR's body:
 |---|---|
 | §4.4 FR-015 | One row from each of the four files, fields numbered. |
 | §4.4 FR-016 | A pre-change 6-field row as `gsp fallbacks` renders it. |
-| §4.4 FR-017 | A `review` row showing its PR and round columns. |
+| §4.4 FR-017 | A `review` row's PR and round; a driver row and its child's. |
 | §4.5 FR-018 | Row counts before and after a prune, and the stamp file. |
 | §4.6 FR-019 | `retro/ledger.tsv` gaining a row with `GSP_RETRO` unset. |
 | §4.7 FR-020 | Both `gsp fallbacks` tally headers: windowed and `--all`. |
@@ -901,4 +955,4 @@ This specification is satisfied when:
     owner ratification. Merging stays the owner's act (constitution
     H-05); the record gates nothing.
 
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.6
