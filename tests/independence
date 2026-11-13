@@ -1083,12 +1083,31 @@ awk -F'\t' '$3=="independence"' "$IC/incidents.log" | grep -q . \
 # Not one of FR-007's six author roles has a _FALLBACK_ variable at all,
 # which is the strongest form of "no _FALLBACK_ variable is read on that
 # path": there is no name for that path to read.
-for _ar in impl pr-fix spec-draft spec-write spec-author docs; do
-  indep_checking_role "$_ar" \
-    && fail "FR-020 $_ar is a checking role"
-  indep_fallback_vars "$_ar" >/dev/null 2>&1 \
-    && fail "FR-020 the author role $_ar has a fallback variable"
-done; unset _ar; ok
+# Driven through irun, not called here: these two helpers live in the
+# library half of bin/gsp, which only the snippet's shell has sourced.
+# Called from the suite shell they are `command not found`, and a
+# not-found command on the left of `&&` is exempt from set -e - so the
+# assertion would pass while testing nothing. The positive control on
+# spec-review is what proves the snippet can tell the two apart.
+cat > "$I/s-roles.sh" <<'EOF'
+if ! indep_checking_role spec-review; then
+  echo "NOT-CHECKING spec-review"; exit 1
+fi
+if ! indep_fallback_vars spec-review >/dev/null; then
+  echo "NO-VAR spec-review"; exit 1
+fi
+for r in impl pr-fix spec-draft spec-write spec-author docs; do
+  if indep_checking_role "$r"; then echo "CHECKING $r"; exit 1; fi
+  if indep_fallback_vars "$r" >/dev/null 2>&1; then
+    echo "HAS-VAR $r"; exit 1
+  fi
+done
+echo roles-ok
+EOF
+irun "$I/s-roles.sh"
+grep -qx roles-ok "$IC/out" \
+  || { cat "$IC/out" "$IC/err"; fail "FR-020 the role table admits an" \
+       "author role"; }; ok
 # and every call site of the resolver is reached only through the role
 # test, so no later edit can reach it from a writer's path. Read over a
 # two-line window, not a line: the guard is `if indep_checking_role
