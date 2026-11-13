@@ -39,9 +39,21 @@ export GSP_ASBUILT_AUTO=0
 # laptop agree - the same reason the GSP_* loop above exists. Set
 # through GIT_CONFIG_* rather than a `git config` write: it touches no
 # file, and the gate must not mutate the host it runs on.
-export GIT_CONFIG_COUNT=1
+#
+# The identity is pinned for the same reason: several fixtures commit
+# without setting one (tests/review-lock:121 inits a repo and commits
+# into it with no `git config user.*` at all), which works only on a
+# host that has a global identity. A runner has none, and git stops
+# with "empty ident name" and exit 128 - no `FAIL:` line, because no
+# case failed. Nothing in the suite asserts on an author or committer
+# name, so one fixture identity for all of them is the honest fix.
+export GIT_CONFIG_COUNT=3
 export GIT_CONFIG_KEY_0=init.defaultBranch
 export GIT_CONFIG_VALUE_0=main
+export GIT_CONFIG_KEY_1=user.name
+export GIT_CONFIG_VALUE_1='gsp test fixture'
+export GIT_CONFIG_KEY_2=user.email
+export GIT_CONFIG_VALUE_2=fixture@gsp.invalid
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); repo=$(dirname "$here")
 IX="$repo/libexec/gsp-spec-index"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/gsp-index-test.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
