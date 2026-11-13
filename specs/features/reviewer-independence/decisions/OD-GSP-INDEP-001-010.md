@@ -41,21 +41,38 @@ OD-GSP-INDEP-001-002 bounds how far that may go — a non-identical rung
 of the author family, never the identical model — and this record
 names the rung inside that bound.
 
-**Why the other tier and not the other window of the same tier.** The
-registry also holds `claude-acp/claude-sonnet-5`, which is a different
-`provider/model` string from `claude-sonnet-5[1m]` and would therefore
-pass FR-009 as non-identical. It is rejected for the storefront: it is
-the same weights with a smaller context window, so it is a reviewer
-carrying the writer's blind spots *and* holding less of the branch —
-strictly worse than Opus at no saving that lane needs, because the
-fallback serves only while Codex is spent. The same reasoning picks
-`claude-sonnet-5[1m]` over `claude-sonnet-5` for goose-config.
+## Alternatives considered
 
-**Why the storefront takes Opus despite pinning Sonnet for cost.** That
-lane's writer tier is a budget decision for work that runs constantly;
-its reviewer fallback runs only in a spent-vendor window. Buying the
-weaker gate there would save little and would spend the one thing the
-fallback exists to preserve.
+Four options, each rejected by the drafter as a delegated call the
+owner may reverse (ENS-WORKFLOW-001 FR-020).
+
+1. **A vendor other than the writers'.** There is none. Both profiles
+   force `GSP_DASHSCOPE=0` and `ollama` never serves a checking role,
+   so a rule naming a third vendor would name nothing this lane can
+   resolve. *Rejected by drafter (proposed) — not available.*
+2. **The other context window of the same tier —
+   `claude-acp/claude-sonnet-5` for the storefront.** It is a
+   different `provider/model` string from `claude-sonnet-5[1m]` and
+   would pass FR-009 as non-identical, so it is admissible. It is
+   rejected anyway: the same weights with a smaller window is a
+   reviewer carrying the writer's blind spots *and* holding less of
+   the branch — strictly worse than Opus at no saving that lane
+   needs, because the fallback serves only while Codex is spent. The
+   same reasoning picks `claude-sonnet-5[1m]` over `claude-sonnet-5`
+   for goose-config. *Rejected by drafter (proposed).*
+3. **A cheaper fallback for the storefront, matching the budget logic
+   of its writer pins.** That lane's writer tier is a budget decision
+   for work that runs constantly; its reviewer fallback runs only in a
+   spent-vendor window. Buying the weaker gate there would save
+   little and would spend the one thing the fallback exists to
+   preserve. *Rejected by drafter (proposed).*
+4. **Leave the profiles alone and let the rule stay one a human
+   follows.** That is the state this record ends. Both profiles
+   already say in prose that the reviewer falls back to the other
+   Claude model rather than waiting, `README.md:3-14` says it a third
+   time, and no committed setting produces it. Three statements and no
+   mechanism is worse than none, because a reader trusts the prose.
+   *Rejected by drafter (proposed).*
 
 **Why this is a recorded touch on ENS-GSP-SKILL-001.** Those two
 profiles and their drift guard are that document's (its FR-005). This
@@ -66,9 +83,28 @@ OD-GSP-INDEP-001-005. Nothing else in either profile moves:
 `GSP_NO_FALLBACK` and `GSP_ON_LIMIT` keep their committed values,
 because the writers' behaviour is not what this changes.
 
-**The rejected alternative — leave the profiles alone and let the rule
-stay one a human follows.** That is the state this record ends. Both
-profiles already say in prose that the reviewer falls back to the other
-Claude model rather than waiting, and `README.md:3-14` says it a third
-time, and no committed setting produces it. Three statements and no
-mechanism is worse than none, because a reader trusts the prose.
+## Risks and failure modes
+
+- **Every pair this record names is same-vendor, so a round the
+  fallback serves is reviewed by a sibling of the model that wrote the
+  branch.** Noticed by: FR-014's provenance line, which reads
+  `same-vendor fallback` rather than `verified` on each such round.
+  **Accepted** — OD-E00-1 took this cost knowingly and
+  OD-GSP-INDEP-001-002 bounds it to a non-identical rung of an author
+  family.
+- **A later edit moves a writer pin to the model named as that
+  profile's fallback, so the pair becomes identical and the lane
+  loses its fallback without anyone noticing.** Noticed by:
+  `tests/skill`, through FR-025's new within-profile assertion.
+  Mitigated: that assertion is the clause that would have caught this
+  drift sooner.
+- **`profile_vendors`' "a writer and a checker share a vendor" fault
+  fires on a fallback pair, which shares the writers' vendor by
+  design.** Noticed by: `bash tests/skill` going red on a correct
+  profile. Mitigated: FR-025 makes that exclusion explicit, where
+  today it holds only by accident of the regex.
+- **A lane pins a writer whose vendor offers no second tier at the
+  same context window, so the rule above names nothing.** Noticed by:
+  whoever writes that profile, at the moment there is no value to
+  fill in. **Not mitigated here** — this record's `revisit_when`
+  returns the choice to the owner.

@@ -8,10 +8,10 @@ to it. OD-GSP-INDEP-001-001, -002, -003, -006, -007 and -008 are
 `proposed` at the defaults §4 already makes binding. -008 is settled by
 exempting generated `specs/state/*.md` files from H-01's 80-column rule
 in the constitution.
-**Version:** 1.0.5
+**Version:** 1.0.6
 **Date:** 2026-11-13
 **Owners:** the repository owner (adoption, OD-E00-1, and the three
-open calls); no other approver.
+owner-only calls, all accepted 2026-11-10); no other approver.
 **Related specifications:** ENS-GSP-TELE-001 (FR-001 the model registry
 — this unit adds its eighth field and amends its lint and test, §4.1,
 OD-GSP-INDEP-001-005), ENS-GSP-LADR-001 (FR-001/FR-011 `classify_out`
@@ -29,9 +29,10 @@ OD-GSP-INDEP-001-010), ENS-GSP-GATES-001 (§4.6's rule that a read
 variable is documented in `gsp --help`'s `Env:` block),
 ENS-GSP-CORPUS-001 (FR-004/FR-006 for registration, FR-007 for the
 generated `specs/state/` files, and FR-002 for the constitution's own
-text — the H-01 breach §7 item 4 declares is reconcilable only there),
+text — where H-01's carve-out for generator-written state files
+lives, which §7 item 4 relies on),
 and the constitution's H-01, H-02, H-05, H-06 and P-01.
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.6
 
 ## 0. Scope notes and open questions
 
@@ -98,7 +99,8 @@ and no quota adapter. Registration follows ENS-GSP-CORPUS-001 FR-004 and
 FR-006: this unit's twelve records live in
 `specs/features/reviewer-independence/decisions/`, and the generated
 rows in `specs/state/decisions.md` are where their state is read from —
-rows that are themselves the H-01 breach §7 item 4 declares.
+rows H-01's generator-header carve-out exempts from its 80-column
+clause (§7 item 4).
 
 H-06 (boundary) holds, and is the reason this unit is in scope at all:
 it hardens *how* `gsp` picks the model that runs an ENS-WORKFLOW-001
@@ -107,9 +109,12 @@ vocabulary and the storefront's merge gate are untouched. A storefront
 round that was already independent by configuration runs byte-identically
 after this change; one that was not now says so, or does not run.
 
-### 0.4 The three open questions, and the five delegated defaults
+### 0.4 The three owner-only questions, and the seven delegated
+defaults
 
-**Open, and owner-only. None gates building.**
+**Owner-only, and all three accepted as drafted (owner, 2026-11-10).
+What each carries forward is its record's `revisit_when`, not an open
+call. None gated building.**
 
 - **OD-GSP-INDEP-001-006 — does the author ledger get swept, and with
   what retention?** `gsp clean` (ENS-GSP-PROV-001) sweeps locks, states,
@@ -132,15 +137,19 @@ after this change; one that was not now says so, or does not run.
   trusted, a `gsp`-authored branch reading `unverified` should halt
   instead is an owner call that needs data this unit exists to produce.
 - **OD-GSP-INDEP-001-008 — how is H-01 reconciled with the generated
-  `specs/state/*.md` rows?** This is the one open question that is not
-  about this unit's behaviour, and the one that gates an acceptance
-  item rather than nothing: §7 item 4. `bash tests/run` compels a
+  `specs/state/*.md` rows?** This is the one question that is not about
+  this unit's behaviour, and the one that reached an acceptance item
+  rather than nothing: §7 item 4. `bash tests/run` compels a
   `gsp state write` after any specification edit and that generator
   emits rows far past 80 columns, so H-01's gate clause and its
-  80-column clause cannot both hold for any specification PR here. The
-  owner either amends H-01 to carve out generator-written
-  `specs/state/*.md` (ENS-GSP-CORPUS-001 FR-002) or has FR-007's
-  generator wrap. Nothing in §4 waits on the answer; §7 item 4 does.
+  80-column clause could not both hold for any specification PR here.
+  The owner took the first of the two routes rather than the second:
+  H-01 now exempts a file carrying the `gsp state write` generator
+  header from its 80-column clause (`specs/constitution.md:12-17`,
+  ENS-GSP-CORPUS-001 FR-002), hand-written lines stay inside 80
+  columns, and FR-007's generator is left unwrapped. §7 item 4 is
+  written to that carve-out and closes by building; nothing in §4 ever
+  waited on it.
 
 **Delegated, recorded `proposed` for ratification, and already binding
 on §4.** Each was dictated in the problem statement or is the one
@@ -1429,12 +1438,11 @@ variable; and the existing writer/checker overlap fixture
 - Any `gsp usage` or cost behaviour from the new registry field.
 - Backfilling the ledger from history. The trailer inference of FR-005
   is the only retrospective source, and it is deliberately partial.
-- Reconciling H-01's 80-column rule with `gsp state write`'s row
-  format. The constitution's text (ENS-GSP-CORPUS-001 FR-002) and the
-  generator (FR-007) both belong to that document, and only a change to
-  one of them can close it — a specification cannot, under P-01. This
-  unit declares the breach and reports it, and cures nothing
-  (§7 item 4, OD-GSP-INDEP-001-008).
+- Wrapping `gsp state write`'s rows, or touching H-01's text. H-01's
+  carve-out for files carrying the generator header already settles
+  what this unit tripped over (OD-GSP-INDEP-001-008, §7 item 4); the
+  constitution's text (ENS-GSP-CORPUS-001 FR-002) and the generator
+  (FR-007) stay that document's, and this unit changes neither.
 - Any change in `agabuza/ensans-storefront` (H-06). FR-024 edits
   `env-storefront.md`, a reference file in *this* repository that
   describes that lane; the storefront repository itself is not read,
@@ -1452,10 +1460,6 @@ variable; and the existing writer/checker overlap fixture
 - The independence-mix metric itself. FR-023 makes the explicit
   fallback countable; counting it, and any telemetry key or CI job
   that reports it, belongs to the later metrics unit.
-- Reconciling §7 item 4 with the H-01 carve-out the constitution now
-  carries. That item predates the carve-out and is left as it stands
-  here; closing it is OD-GSP-INDEP-001-008's own reconciliation, not
-  this amendment's.
 
 ## 6. Success metric
 
@@ -1600,38 +1604,40 @@ This specification is satisfied when:
    checks (gotcha 1 of §4.8's file).
 3. Every recipe under `recipes/` still parses as YAML. None is touched,
    so no `version:` is bumped (H-03).
-4. H-01's 80-column rule holds here without exemption, and this
-   document claims none. Every line this unit writes by hand is inside
-   80 columns — the specification, the ten records, `bin/gsp`,
+4. H-01's 80-column rule holds here, and this document claims no
+   exemption of its own. Every line this unit writes by hand is inside
+   80 columns — the specification, the twelve records, `bin/gsp`,
    `libexec/gsp-authors`, `tests/independence`, `README.md`,
    `libexec/models.json`, `install-manifest.txt`, `sync-goose-config` —
    and the implementing PR shows that measurement (§4.9).
 
-   `specs/state/*.md` is the exception, and it is not optional and not
-   hand-written. `tests/corpus:129-139` asserts that both committed
-   state files carry the generator header stamped with the *current*
-   corpus sha, so `bash tests/run` — H-01's own gate, item 2 above —
-   fails until `gsp state write` has rewritten them after any
-   specification edit, and that generator emits rows of 129 to 184
-   columns. H-01's gate clause and its 80-column clause therefore
-   cannot both hold for any specification PR in this corpus. The rows
-   this unit's registration adds at `specs/state/decisions.md:14-22`
-   and `:52` are one instance of a condition that predates it: 42 such
-   rows are already committed.
+   The generated `specs/state/*.md` rows are the only lines past 80
+   columns, and H-01 exempts them in its own text: a file carrying the
+   `gsp state write` generator header ("generated by gsp state write at
+   <sha>; do not edit") is outside the 80-column clause, while every
+   hand-written line stays within it (`specs/constitution.md:12-17`,
+   owner 2026-11-10). The exemption is constitutional, so P-01 is
+   satisfied — it is H-01 carving itself, not a specification claiming
+   a licence it cannot grant. ENS-GSP-CORPUS-001 §7 item 4 —
+   "`specs/state/*.md` is generated (FR-007) and exempt" — is not what
+   this item rests on, and does not need to be.
 
-   ENS-GSP-CORPUS-001 §7 item 4 — "`specs/state/*.md` is generated
-   (FR-007) and exempt" — does not settle it and is not relied on
-   here. P-01 ranks the constitution above the governing
-   specification, so no specification can exempt a line from H-01.
+   The condition the carve-out answers is still the one this unit
+   tripped over, and is unchanged. `tests/corpus:129-139` asserts that
+   both committed state files carry the generator header stamped with
+   the *current* corpus sha, so `bash tests/run` — H-01's own gate,
+   item 2 above — fails until `gsp state write` has rewritten them
+   after any specification edit, and that generator emits rows of 129
+   to 184 columns. The rows this unit's registration adds at
+   `specs/state/decisions.md:14-22` and `:52` are exempt on the same
+   terms as the 42 such rows already committed.
 
-   This item is therefore **open, not satisfied**, and it is the one
-   acceptance item building cannot close. It closes when H-01 itself
-   carries a carve-out for generator-written `specs/state/*.md`
-   (ENS-GSP-CORPUS-001 FR-002 owns that text) or when FR-007's
-   generator wraps; OD-GSP-INDEP-001-008 puts the choice to the owner.
-   Until one lands, this specification PR and its implementing PR stand
-   in declared breach of H-01 in `specs/state/*.md` and nowhere else —
-   declared and reported in the PR body (§4.9), not licensed.
+   This item is therefore **satisfied by building**, and its evidence
+   is the §4.9 measurement: `awk 'length>80'` over the implementing
+   PR's diff reports lines inside `specs/state/*.md` and nowhere else.
+   Neither this specification PR nor its implementing PR stands in
+   breach of H-01, and neither declares one
+   (OD-GSP-INDEP-001-008, accepted).
 5. No file's execute mode changes; `tests/independence` is added 644,
    like every other suite `tests/run` sources.
 6. `libexec/gsp-authors` is added with mode 755, the one new executable
