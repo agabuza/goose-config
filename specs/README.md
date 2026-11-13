@@ -32,7 +32,9 @@ its directory's `decisions/`; its history is in `changes/`.
   replay, install sync.
 - **ENS-GSP-TELE-001** (Proposed) — `features/telemetry-model-registry/`
   `GSP_TELEMETRY_MODEL_REGISTRY_SPECIFICATION.md`: `libexec/models.json`
-  registry and a decision-grade `gsp usage`.
+  registry, a decision-grade `gsp usage`, and the telemetry foundations
+  under it — one correlation record per row, bounded logs, an archive
+  that does not depend on `GSP_RETRO`.
 - **ENS-GSP-CALIB-001** (Proposed) — `features/calibrated-turn-caps/`
   `GSP_CALIBRATED_TURN_CAPS_SPECIFICATION.md`: Per-role `--max-turns` caps from
   recent traffic; PARTIAL rounds.
