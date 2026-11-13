@@ -420,6 +420,12 @@ AB_DRIFT='[{"claim":"it reads src/moved.txt","verdict":"MATCHES",
              "evidence":"no code states a cadence"}]'
 
 ABCASE=0
+# ENS-GSP-METRICS-001 FR-024: every driver here passes
+# GSP_METRICS_AUTO=0 as well. tests/run exports it for the whole gate
+# (FR-026), but `env -i` does not carry it across, and this unit's
+# fixture `gsp` copies resolve a real libexec/gsp-metrics - so without
+# it the metrics trigger would detach a snapshot inside this suite's
+# caches and add its own note line to the stderr FR-017's case compares.
 abgsp() {   # abgsp <args...> -> $ABC (this case's cache), $AB_RC
   ABCASE=$(( ABCASE + 1 )); ABC="$AB/run$ABCASE"
   mkdir -p "$ABC"
@@ -429,6 +435,7 @@ abgsp() {   # abgsp <args...> -> $ABC (this case's cache), $AB_RC
       TMPDIR="$AB/tmp" \
       GSP_CACHE="$ABC" GSP_MAIN="${ABMAIN:-$ABM}" \
       GSP_NO_DRIFT_CHECK=1 GSP_QUOTA="${ABQUOTA:-off}" \
+      GSP_METRICS_AUTO=0 \
       GSP_DASHSCOPE=0 GSP_FAVORABLE_CLOUD=off GSP_NO_FALLBACK=1 \
       GSP_REPO=fixture/repo \
       GOOSE_RECIPE_PATH="$AB/recipes" \
@@ -640,6 +647,7 @@ AB_RC=0
 ( cd "$AB" && env -i \
     PATH="$AB/bin:/usr/bin:/bin" HOME="$AB/home" TMPDIR="$AB/tmp" \
     GSP_CACHE="$AB_KEEP" GSP_MAIN="$ABM" GSP_NO_DRIFT_CHECK=1 \
+    GSP_METRICS_AUTO=0 \
     GSP_QUOTA=off GSP_DASHSCOPE=0 GSP_FAVORABLE_CLOUD=off \
     GSP_NO_FALLBACK=1 GSP_REPO=fixture/repo \
     GOOSE_RECIPE_PATH="$AB/recipes" GOOSE_SESSIONS_DB="$AB/absent.db" \
@@ -666,6 +674,7 @@ abmax() {   # abmax <args...> into one persistent cache
   ( cd "$AB" && env -i \
       PATH="$AB/bin:/usr/bin:/bin" HOME="$AB/home" TMPDIR="$AB/tmp" \
       GSP_CACHE="$ABMAX_CACHE" GSP_MAIN="$ABM" GSP_NO_DRIFT_CHECK=1 \
+      GSP_METRICS_AUTO=0 \
       GSP_QUOTA=off GSP_DASHSCOPE=0 GSP_FAVORABLE_CLOUD=off \
       GSP_NO_FALLBACK=1 GSP_REPO=fixture/repo \
       GOOSE_RECIPE_PATH="$AB/recipes" \
@@ -795,6 +804,7 @@ abq() {   # abq <quota-ctl-setting>... ; then the arm
   ( cd "$AB" && env -i \
       PATH="$AB/bin:/usr/bin:/bin" HOME="$AB/home" TMPDIR="$AB/tmp" \
       GSP_CACHE="$ABC" GSP_MAIN="$ABM" GSP_NO_DRIFT_CHECK=1 \
+      GSP_METRICS_AUTO=0 \
       GSP_QUOTA="${ABQUOTA:-on}" GSP_DASHSCOPE=0 \
       GSP_FAVORABLE_CLOUD=off GSP_NO_FALLBACK=1 GSP_REPO=fixture/repo \
       GOOSE_RECIPE_PATH="$AB/recipes" GOOSE_SESSIONS_DB="$AB/absent.db" \
@@ -1156,6 +1166,7 @@ abtrig() {   # abtrig <args...> -> $AB_RC, $ABT/{out,err,sweeps}
   ( cd "$AB" && env -i \
       PATH="$AB/bin:/usr/bin:/bin" HOME="$AB/home" TMPDIR="$AB/tmp" \
       GSP_CACHE="$ABT" GSP_MAIN="$ABM" GSP_NO_DRIFT_CHECK=1 \
+      GSP_METRICS_AUTO=0 \
       GSP_QUOTA=off GSP_DASHSCOPE=0 GSP_FAVORABLE_CLOUD=off \
       GSP_NO_FALLBACK=1 GSP_REPO=fixture/repo GSP_RUN_ID=parentrun \
       GOOSE_RECIPE_PATH="$AB/recipes" GOOSE_SESSIONS_DB="$AB/absent.db" \

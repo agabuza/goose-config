@@ -26,6 +26,14 @@ export GSP_QUOTA=off
 # inherited value cannot survive it; tests/asbuilt drives the trigger
 # itself with its own env, exactly as tests/quota does for GSP_QUOTA.
 export GSP_ASBUILT_AUTO=0
+# ENS-GSP-METRICS-001 FR-024/FR-026: the weekly guardrail-snapshot
+# trigger is ON by default too, so every suite that runs `gsp define`,
+# `gsp build` or `gsp build-pr` would detach a real snapshot against its
+# own fixture cache. Off for all of them, after the unset loop above so
+# an inherited value cannot survive it; tests/metrics drives the trigger
+# itself with its own env, exactly as tests/asbuilt does for
+# GSP_ASBUILT_AUTO.
+export GSP_METRICS_AUTO=0
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); repo=$(dirname "$here")
 IX="$repo/libexec/gsp-spec-index"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/gsp-index-test.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
@@ -93,6 +101,15 @@ source "$here/skill"
 # are shims, `gsp-quota` is a fixture that exits with a chosen code,
 # and no case reads the live corpus or the live cache.
 source "$here/asbuilt"
+
+# ENS-GSP-METRICS-001 guardrail-metrics cases, sourced immediately after
+# the as-built suite: this unit copies that unit's command-start trigger
+# and extends the same manifest, INSTALL.md and operator-skill surfaces
+# the three suites above gate. Ahead of the corpus cases for the reason
+# every suite above it is: a red case there must not hide the snapshot,
+# the thresholds file or the weekly run. Every case is offline, makes no
+# model call and reaches no network (FR-009, FR-028).
+source "$here/metrics"
 
 # ENS-GSP-LADR-001 ladder correctness cases, same placement and the same
 # reason: classify_out's tail-phrase check, the post-condition registry
