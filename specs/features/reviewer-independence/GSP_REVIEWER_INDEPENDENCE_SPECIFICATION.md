@@ -8,7 +8,7 @@ to it. OD-GSP-INDEP-001-001, -002, -003, -006, -007 and -008 are
 `proposed` at the defaults §4 already makes binding. -008 is settled by
 exempting generated `specs/state/*.md` files from H-01's 80-column rule
 in the constitution.
-**Version:** 1.0.6
+**Version:** 1.0.7
 **Date:** 2026-11-13
 **Owners:** the repository owner (adoption, OD-E00-1, and the three
 owner-only calls, all accepted 2026-11-10); no other approver.
@@ -32,7 +32,7 @@ generated `specs/state/` files, and FR-002 for the constitution's own
 text — where H-01's carve-out for generator-written state files
 lives, which §7 item 4 relies on),
 and the constitution's H-01, H-02, H-05, H-06 and P-01.
-**History:** see specs/changes/, newest v1.0.6
+**History:** see specs/changes/, newest v1.0.7
 
 ## 0. Scope notes and open questions
 
@@ -109,8 +109,7 @@ vocabulary and the storefront's merge gate are untouched. A storefront
 round that was already independent by configuration runs byte-identically
 after this change; one that was not now says so, or does not run.
 
-### 0.4 The three owner-only questions, and the seven delegated
-defaults
+### 0.4 The three owner-only questions, and the seven delegated defaults
 
 **Owner-only, and all three accepted as drafted (owner, 2026-11-10).
 What each carries forward is its record's `revisit_when`, not an open
@@ -1047,7 +1046,8 @@ MUST say `unverified`. A human-authored PR has no ledger row and may
 have no recognised trailer; refusing it would refuse the normal case.
 The label is the deliverable: a reader can tell a round that was checked
 from one that merely was not contradicted. Whether this ever becomes a
-halt is OD-GSP-INDEP-001-007, open and owner-only (§0.4).
+halt is OD-GSP-INDEP-001-007, accepted as drafted and revisited only
+per its own `revisit_when` (§0.4).
 
 *Acceptance (FR-014–FR-015):* `tests/independence` asserts the line's
 exact shape in a findings file for each of the three status words, that
