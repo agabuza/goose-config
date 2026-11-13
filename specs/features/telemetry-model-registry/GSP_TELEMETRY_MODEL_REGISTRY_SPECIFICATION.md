@@ -209,11 +209,26 @@ Python module for §4.5's retention, with a test under `tests/`
 (constitution H-02); the exit-path archive of `gsp_exit_retro`
 (§4.6); `gsp fallbacks`'s tally window (§4.7); and `gsp usage`'s
 cache-read reporting and token basis (§4.8). Out of scope, added at
-v1.0.5: the metrics snapshot and threshold command, which is a separate
-unit not yet drafted (ENS-GSP-METRICS-001) — §4.4 makes the join
-possible and computes nothing from it; CI; model routing; and Goose
-itself — `usage_ledger` and `sessions` are read, never written, and no
+v1.0.5: the metrics snapshot and threshold command, which is
+ENS-GSP-METRICS-001, drafted in PR #149 against this same base — §4.4
+makes the join possible and computes nothing from it; CI; model routing;
+and Goose itself — `usage_ledger` and `sessions` are read, never written, and no
 column of either is added, so nothing here depends on a Goose change.
+
+**The sibling unit and this one agree, checked.**
+ENS-GSP-METRICS-001 (PR #149) was written while this amendment did not
+exist and says so: its §2.5 records that the correlation key "is not
+here yet", specifies it as used when present and never required
+(FR-012), and states that if this amendment lands naming the token
+basis `total_incl_cache`, its stamped basis string follows
+ENS-GSP-TELE-001. §4.4 FR-015 supplies that key and §4.8 FR-022 names
+that basis, so neither document needs a change to the other. Its
+FR-027 bounds `$GSP_CACHE/metrics/`, the files it writes itself, and
+its own open retention record leaves the retention of files it did not
+write — this amendment's §4.5 — outside its scope. (That record is
+named in PR #149 and not cited by id here: its file is not in this
+corpus until that PR merges, and an unresolvable id is a corpus
+warning.) The two retention rules touch no file in common.
 
 **One disagreement, named rather than resolved here.**
 ENS-GSP-HARD-001 FR-021's acceptance sentence reads "run a stubbed
@@ -599,6 +614,12 @@ properties bound it:
   exempts), and is non-fatal: a prune that cannot run leaves every file
   untouched and changes no exit status.
 
+Those three files are the whole list. Nothing else under `$GSP_CACHE`
+is pruned by this requirement — in particular the round files
+`$CACHE/pr<N>-round<R>.md`, which ENS-GSP-METRICS-001's family C reads
+(§3) and which no rule here protects or sweeps; widening the window to
+reach them is a change to that unit's inputs and belongs with it.
+
 The row logic is Python under `libexec/`, with a test under `tests/`
 (constitution H-02). This prunes ROWS INSIDE three files; `gsp clean`
 (ENS-GSP-PROV-001 FR-011..FR-013) sweeps whole files — locks, states,
@@ -712,7 +733,8 @@ row's cache reads, which are recorded separately in `cache_read_tokens`
 (15,489,792 of them over the 14 days §2 measures), while a
 `total_incl_cache` figure is the vendor's own total, which for
 `claude-acp` is about 127 times its row's input plus output and is the
-only place that row's cached input is counted at all.
+only place that row's cached input is counted at all. These are the two
+basis names ENS-GSP-METRICS-001 §2.5 says its own snapshot will stamp.
 *Acceptance:* FR-013's three fixtures, re-asserted: each `claude-acp`
 row carries `"token_basis": "total_incl_cache"` with
 `tokens_from_total_tokens` `true`; the non-`claude-acp` row carries
@@ -775,7 +797,7 @@ ENS-WORKFLOW-001, or `agabuza/ensans-storefront`.
 
 Added at v1.0.5: no cost per PR, per round or per command is computed
 here — §4.4 makes the join possible and stops there; the unit that
-consumes it is ENS-GSP-METRICS-001 (§3). No snapshot, threshold or
+consumes it is ENS-GSP-METRICS-001, PR #149 (§3). No snapshot, threshold or
 alert command. No new telemetry file and no new row: §4.4 adds fields
 to rows that already exist. No backfill — a row written before the
 implementing change carries no correlation record and never gains one,
