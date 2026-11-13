@@ -48,6 +48,22 @@ MARKER = "*"
 # "no model recorded" cell (FR-005) - the three mean different things and
 # can appear in the same report.
 CAP_PARTIAL = "!"
+# ENS-GSP-TELE-001 FR-022: FR-013's two branches, named. `io` excludes
+# the row's cache reads, which `cache_read_tokens` records separately;
+# `total_incl_cache` is the vendor's own total and the only place a
+# `claude-acp` row's cached input is counted at all.
+BASIS_IO = "io"
+BASIS_TOTAL = "total_incl_cache"
+BASIS_MIXED = "mixed"
+# FR-021: a partial cache-read figure is marked. Not MARKER (a token
+# figure read from total_tokens) and not CAP_PARTIAL (incomplete cap
+# history): three different facts that can appear in one report.
+CACHE_PARTIAL = "~"
+# FR-016: the correlation keys a cap record gained, and the marker
+# `bin/gsp` writes into one it could not resolve. Both read back as None
+# so a pre-change record reports unknown rather than empty-string data.
+CORR_KEYS = ("run_id", "cmd", "pr", "round")
+CORR_UNKNOWN = "-"
 
 
 def _load_models_module():
@@ -112,6 +128,23 @@ def pct(num: float, den: float, places: int = 0) -> float:
         return 0.0
     q = 10 ** places
     return round_half_up(100.0 * num / den * q) / float(q)
+
+
+def basis_of(by_basis) -> str:
+    """One of `io`, `total_incl_cache` or `mixed` (FR-023).
+
+    A basis is "present" when a row carried it, not when its subtotal is
+    non-zero: a row of 0 effective tokens still has a basis, and a
+    window of two bases is mixed whichever of them happens to sum to 0.
+    An empty window has no basis to mix, and reports `io` - the basis
+    every row would have carried had there been one.
+    """
+    present = sorted(by_basis or {})
+    if len(present) == 1:
+        return present[0]
+    if not present:
+        return BASIS_IO
+    return BASIS_MIXED
 
 
 def effective_tokens(inp, out, total) -> tuple:
@@ -209,6 +242,14 @@ def collect(conn, days: int, registry: dict, caps: dict = None,
     role_turns = collections.defaultdict(collections.Counter)
     role_compactions = collections.Counter()
     role_cache = collections.defaultdict(list)
+    # FR-021: the two counts that make a cache-read figure honest - the
+    # rows that CARRIED cache_read_tokens and the rows that did not.
+    # `float(cache_read or 0) / total` counted a NULL as a measured
+    # zero, which printed `0%` for six roles whose every row was NULL.
+    role_cache_unknown = collections.Counter()
+    # FR-023: one subtotal per token basis present, accumulated per
+    # LEDGER ROW so the subtotals sum to the grand total exactly.
+    tokens_by_basis = collections.Counter()
     for (model, inp, out, total, cache_read, cost, is_comp, sid,
          joined_id, provider, recipe_json) in conn.execute(LEDGER_SQL,
                                                            (cut,)):
@@ -225,6 +266,7 @@ def collect(conn, days: int, registry: dict, caps: dict = None,
         g.output_tokens += out or 0
         g.tokens += eff
         g.from_total = g.from_total or from_total
+        tokens_by_basis[BASIS_TOTAL if from_total else BASIS_IO] += eff
         if cost is not None:
             g.cost_known_calls += 1
             g.tokens_known += eff
@@ -235,7 +277,12 @@ def collect(conn, days: int, registry: dict, caps: dict = None,
         if is_comp:
             role_compactions[role] += 1
         if total:                      # FR-012: 0 / NULL excluded
-            role_cache[role].append(float(cache_read or 0) / float(total))
+            # FR-021: and a NULL cache_read is excluded too. The
+            # provider reported no figure; `0%` means MEASURED zero.
+            if cache_read is None:
+                role_cache_unknown[role] += 1
+            else:
+                role_cache[role].append(float(cache_read) / float(total))
 
     rows = sorted(groups.values(),
                   key=lambda g: (-g.cost, -g.calls, g.provider, g.model))
@@ -279,9 +326,14 @@ def collect(conn, days: int, registry: dict, caps: dict = None,
             "turns_p50": round_half_up(percentile(counts, 50)),
             "turns_p90": round_half_up(percentile(counts, 90)),
             "compactions": role_compactions[role],
+            # FR-021: the median over the rows that CARRIED the
+            # field, `null` when none did, beside the two counts that
+            # say how much of the population it speaks for.
             "cache_read_share_pct":
                 round_half_up(percentile(ratios, 50) * 100)
                 if ratios else None,
+            "cache_read_rows": len(ratios),
+            "cache_read_unknown_rows": role_cache_unknown[role],
             "effective_cap": cap_entry.get("effective"),
             "capped_sessions": capped,
             "cap_recorded_sessions": recorded,
@@ -311,13 +363,23 @@ def collect(conn, days: int, registry: dict, caps: dict = None,
             "output_tokens": g.output_tokens,
             "effective_tokens": g.tokens,
             "tokens_from_total_tokens": g.from_total,
+            # FR-022: the same fact, named. The boolean stays, so
+            # FR-013's reader and its test keep working unchanged.
+            "token_basis": BASIS_TOTAL if g.from_total else BASIS_IO,
             "cost": g.cost if g.cost_known_calls else None,
             "cost_known_calls": g.cost_known_calls,
             "pct_cost": (None if withheld or not g.cost_known_calls
                          else pct(g.cost, cost_all)),
         } for g in rows],
         "totals": {"calls": calls_all, "effective_tokens": tokens_all,
-                   "cost": cost_all if known_calls else None},
+                   "cost": cost_all if known_calls else None,
+                   # FR-023: a figure that adds effective counts across
+                   # rows of different bases SAYS SO, and carries the
+                   # subtotals it is the sum of. Nothing is suppressed:
+                   # a labelled sum is more useful than a missing one,
+                   # and FR-009's withholding is about cost, not tokens.
+                   "token_basis": basis_of(tokens_by_basis),
+                   "tokens_by_basis": dict(tokens_by_basis)},
         "cost_coverage": {
             "calls": {"known": known_calls, "total": calls_all,
                       "pct": pct(known_calls, calls_all, 1)},
@@ -414,6 +476,14 @@ def table(headers: list, aligns: str, rows: list) -> list:
     return out
 
 
+def basis_subtotals(totals: dict) -> str:
+    """`tokens_by_basis` as one line, for FR-023's two statements."""
+    by = totals.get("tokens_by_basis") or {}
+    parts = ["{} {:,}".format(k, by[k]) for k in sorted(by)]
+    return "{} (sum {:,})".format(", ".join(parts),
+                                  totals["effective_tokens"])
+
+
 def render(rep: dict) -> list:
     days = rep["window_days"]
     lines = ["== model usage, last %d day(s) ==" % days]
@@ -448,11 +518,27 @@ def render(rep: dict) -> list:
     lines.append("total: {:,} call(s), {:,} token(s), cost {}".format(
         t["calls"], t["effective_tokens"],
         "unknown" if t["cost"] is None else "%.2f" % t["cost"]))
+    # FR-023: the total line NAMES a mixed basis and prints the
+    # subtotals as well as their sum, because the two bases do not
+    # measure the same thing (§2: 23:1 over the last 14 days).
+    if t["token_basis"] == BASIS_MIXED:
+        lines.append("  token basis: mixed - %s" % basis_subtotals(t))
+    else:
+        lines.append("  token basis: %s" % t["token_basis"])
     if any(r["tokens_from_total_tokens"] for r in rep["rows"]):
         lines.append("%s tokens read from usage_ledger.total_tokens, which "
                      "exceeds input+output for" % MARKER)
         lines.append("  these rows; input+output alone under-reports them "
                      "(FR-013).")
+        # FR-022: the marker IS the basis, so the legend names both and
+        # what each leaves out. No column is added to the table.
+        lines.append("  marked rows are basis %s: the vendor's own"
+                     % BASIS_TOTAL)
+        lines.append("  total, the only place that row's cached input is "
+                     "counted at all.")
+        lines.append("  Unmarked rows are basis %s, which excludes the "
+                     "cache reads" % BASIS_IO)
+        lines.append("  recorded beside them in cache_read_tokens.")
 
     cov = rep["cost_coverage"]
     lines.append("")
@@ -464,6 +550,12 @@ def render(rep: dict) -> list:
                      "%.1f" % cov["tokens"]["pct"]))
     lines.append("  known cost means Goose recorded one; no rate is ever "
                  "multiplied out (FR-014).")
+    # FR-023: the token share is a share of that same mixed total, so it
+    # carries the same statement rather than reading as one quantity.
+    if rep["totals"]["token_basis"] == BASIS_MIXED:
+        lines.append("  the token share above is over a MIXED token "
+                     "basis:")
+        lines.append("  %s" % basis_subtotals(rep["totals"]))
     u = cov["unregistered"]
     if u["calls"] or u["no_provider_calls"]:
         lines.append("  unregistered: {:,} call(s) across {:,} "
@@ -497,21 +589,51 @@ def render(rep: dict) -> list:
         rheaders = ["role", "sessions", "turns", "p50", "p90",
                     "compaction", "cache-read", "cap", "capped"]
         rrows, partial = [], False
+        # FR-021: `cache_part` is true once any role's figure speaks for
+        # only part of its rows, which is what the legend line below
+        # exists to say out loud.
+        cache_part = cache_rows = cache_unknown = 0
         for r in rep["roles"]:
             rec = r["cap_recorded_sessions"]
             short = rec < r["sessions"]
             partial = partial or short
+            # FR-021: `-` for a role with no figure at all, and a marker
+            # on a partial one. No role prints `0%` over a population
+            # that reported nothing: `0%` means measured zero.
+            unknown = r["cache_read_unknown_rows"]
+            cache_rows += r["cache_read_rows"]
+            cache_unknown += unknown
+            if r["cache_read_share_pct"] is None:
+                cache_cell = "-"
+            else:
+                cache_cell = "%d%%" % r["cache_read_share_pct"]
+                if unknown:
+                    cache_cell += CACHE_PARTIAL
+                    cache_part += 1
             rrows.append([
                 r["role"], "{:,}".format(r["sessions"]),
                 "{:,}".format(r["turns"]), "%d" % r["turns_p50"],
                 "%d" % r["turns_p90"], "{:,}".format(r["compactions"]),
-                "-" if r["cache_read_share_pct"] is None
-                else "%d%%" % r["cache_read_share_pct"],
+                cache_cell,
                 "-" if r["effective_cap"] is None
                 else "%d" % r["effective_cap"],
                 "%d/%d%s" % (r["capped_sessions"], rec,
                              CAP_PARTIAL if short else "")])
         lines += table(rheaders, "lrrrrrrrr", rrows)
+        # FR-021: one legend line naming the two counts, whichever of
+        # the two cells it produced appears - `~` on a partial figure,
+        # `-` on a role that has none at all. `0%` would be a false
+        # figure over a population that reported nothing, not an
+        # unknown one, so neither cell ever prints it.
+        if cache_unknown:
+            lines.append("cache-read: %d turn(s) carried "
+                         "cache_read_tokens, %d reported none."
+                         % (cache_rows, cache_unknown))
+            lines.append("  A turn with no figure is excluded from the "
+                         "median, never counted as 0%;")
+            lines.append("  %s marks a role whose figure covers only "
+                         "part of its turns, and -" % CACHE_PARTIAL)
+            lines.append("  a role with no figure at all (FR-021).")
         lines.append("cap is the effective --max-turns for the role now; "
                      "capped is sessions at or")
         lines.append("  above the cap THEIR OWN run applied / sessions "
@@ -568,9 +690,17 @@ def main(argv: list) -> int:
                 # hole in coverage, which the `!` marker already renders -
                 # not a reason to take the whole report down.
                 try:
-                    history.append(json.loads(line))
+                    rec = json.loads(line)
                 except ValueError:
                     continue
+                # FR-016: a record written before the correlation keys
+                # existed stays valid input, and each key it does not
+                # carry reads back as None - unknown, never empty data.
+                if isinstance(rec, dict):
+                    for key in CORR_KEYS:
+                        if rec.get(key) in (None, CORR_UNKNOWN, ""):
+                            rec[key] = None
+                history.append(rec)
     conn = sqlite3.connect("file:%s?mode=ro" % args.db, uri=True)
     rep = collect(conn, args.days, registry, caps, history)
     if args.as_json:

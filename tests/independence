@@ -344,9 +344,15 @@ grep -q 'gpt-5.6-terra' "$IC/goose.calls" \
   || fail "FR-012 §7.1 logged $(irows skip-independence) drop row(s)"; ok
 [[ $(irungs skip-independence) == chatgpt_codex/gpt-5.6-terra ]] \
   || fail "FR-012 the drop row names $(irungs skip-independence)"; ok
+# ENS-GSP-TELE-001 FR-015 appends the five-field correlation record
+# after the six columns this row has always had, so the width is 11.
+# FR-016 is what this case still gates: columns 1-6 keep the meaning and
+# the position they had, which is why column 5 is still the status.
 [[ $(awk -F'\t' '$4=="skip-independence"{print NF"|"$5}' \
-       "$IC/fallback.log") == '6|0' ]] \
-  || fail "FR-012 the drop row is not six columns with 0 in column 5"; ok
+       "$IC/fallback.log") == '11|0' ]] \
+  || fail "FR-012 the drop row is not eleven columns with 0 in column 5:
+$(awk -F'\t' '$4=="skip-independence"{print NF"|"$5}' "$IC/fallback.log")"
+ok
 grep -q 'independence: verified' "$IC/out" \
   || { cat "$IC/out"; fail "FR-014 §7.1 is not verified"; }; ok
 # FR-012: a drop is not a failure, so the circuit carries no record for
@@ -404,13 +410,18 @@ grep -q 'served=claude-acp/claude-sonnet-5\[1m\]' "$IC/out" \
 grep -q 'independence: same-vendor fallback' "$IC/out" \
   || { cat "$IC/out"; fail "FR-014 §7.3 is not a same-vendor fallback"; }
 ok
-# The ladder's own skip rows keep their shape: six columns, 0 in the
-# status column, `skip-cooldown` untouched by this unit.
+# The ladder's own skip rows keep their shape: 0 in the status column,
+# `skip-cooldown` untouched by this unit. ENS-GSP-TELE-001 FR-015 widened
+# every fallback.log row to 11 columns by APPENDING the correlation
+# record; columns 1-6 are where they were (FR-016), which is what keeps
+# column 5 the status here.
 [[ $(irows skip-cooldown) == 1 ]] \
   || fail "§7.3 logged $(irows skip-cooldown) skip-cooldown row(s)"; ok
 [[ $(awk -F'\t' '$4=="skip-cooldown"{print NF"|"$5}' \
-       "$IC/fallback.log") == '6|0' ]] \
-  || fail "§7.3 the skip-cooldown row changed shape"; ok
+       "$IC/fallback.log") == '11|0' ]] \
+  || fail "§7.3 the skip-cooldown row changed shape:
+$(awk -F'\t' '$4=="skip-cooldown"{print NF"|"$5}' "$IC/fallback.log")"
+ok
 [[ $(irows skip-independence) == 0 ]] \
   || fail "§7.3 a same-family non-identical rung was dropped"; ok
 
