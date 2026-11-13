@@ -595,6 +595,47 @@ assert block.index("cmp -s") < block.index("version is still main's"), \
     "the cmp guard comes after the failure it has to prevent"
 PY
 ok
+# FR-029: and no `main:`-relative read may abort the suite where no
+# `main` ref exists, which is the state actions/checkout leaves on a
+# pull_request run. `git show main:...` exits 128 there, and in a bare
+# assignment that status is the assignment's under `set -e`, so the
+# gate died with no `FAIL:` line at all - green by crashing, the one
+# way FR-029 forbids reaching it. Every such read must either carry
+# `|| true` or have its status consumed by a conditional.
+python3 - "$repo/tests" <<'PY' \
+  || fail "FR-029 a main:-relative read can abort the suite"
+import os
+import re
+import sys
+
+bad = []
+for name in sorted(os.listdir(sys.argv[1])):
+    path = os.path.join(sys.argv[1], name)
+    if not os.path.isfile(path) or name == "ci":
+        continue
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        lines = fh.read().splitlines()
+    for i, line in enumerate(lines):
+        if not re.search(r"git\s+-C[^\n]*show\s+\"?main:", line):
+            continue
+        # the whole command, continuation lines folded in
+        whole = line
+        j = i
+        while whole.rstrip().endswith("\\") and j + 1 < len(lines):
+            j += 1
+            whole = whole.rstrip()[:-1] + lines[j]
+        stripped = whole.strip()
+        if stripped.startswith("#"):
+            continue
+        # a read whose status a conditional consumes is already safe
+        if re.match(r"(if|while|until|\[\[|&&|\|\|)\b", stripped):
+            continue
+        if re.search(r"^\s*\w+=\$\(", whole) \
+                and "|| true" not in whole:
+            bad.append("%s:%d %s" % (name, i + 1, stripped))
+assert not bad, "unguarded main:-relative read(s): %s" % bad
+PY
+ok
 
 rm -rf "$CI"/f-*
 unset -f cck cifault

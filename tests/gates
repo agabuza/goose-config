@@ -385,8 +385,13 @@ ok
 grep -qi 'pnpm' "$PRR" && fail "FR-015 the recipe still names pnpm"; ok
 grep -q '{{ gates' "$PRR" \
   || fail "FR-015 the instructions never render the gates block"; ok
+# `|| true`: where no `main` ref exists - the state actions/checkout
+# leaves on a pull_request run (FR-029) - `git show main:...` exits 128,
+# and under this suite's `set -e` that status is the assignment's, so
+# the whole gate died here with no `FAIL:` line to name it. The empty
+# $mainver is already the "no main ref" case the guard below reads.
 mainver=$(git -C "$repo" show main:recipes/pr-review.yaml 2>/dev/null \
-  | sed -n 's/^version: //p' | head -1)
+  | sed -n 's/^version: //p' | head -1) || true
 nowver=$(sed -n 's/^version: //p' "$PRR" | head -1)
 # H-03 binds a change that touches the recipe; once that change is on
 # main the two files match and there is nothing left to bump.
