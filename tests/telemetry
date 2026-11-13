@@ -77,8 +77,12 @@ python3 "$MODELS" --registry "$REG" lint >/dev/null \
 ok
 python3 - "$REG" <<'PY' || fail "FR-001 field set / types"
 import json, sys
+# ENS-GSP-INDEP-001 FR-002: the eighth field. This suite owns the
+# registry's shape, so it keeps owning it - the type and the
+# non-emptiness are asserted here as well as in the lint.
 FIELDS = {"tier", "rate_known", "cost_per_1m_input", "cost_per_1m_output",
-          "cost_per_1m_cache_read", "served_on_plan", "cost_source"}
+          "cost_per_1m_cache_read", "served_on_plan", "cost_source",
+          "family"}
 TIERS = {"FRONTIER", "HEAVY", "STANDARD", "ECONOMY", "LOCAL"}
 reg = json.load(open(sys.argv[1], encoding="utf-8"))
 assert reg, "registry is empty"
@@ -97,6 +101,7 @@ for key, e in reg.items():
     src = e["cost_source"]
     assert (src is None) == (not e["rate_known"]), key
     assert src is None or (isinstance(src, str) and src.strip()), key
+    assert isinstance(e["family"], str) and e["family"].strip(), key
 PY
 ok
 # FR-001: every model custom_providers/dashscope.json serves must be a
@@ -118,7 +123,8 @@ ok
 cat > "$T/reg-bad-true.json" <<'EOF'
 {"p/m": {"tier": "STANDARD", "rate_known": true, "cost_per_1m_input": null,
   "cost_per_1m_output": 1, "cost_per_1m_cache_read": 1,
-  "served_on_plan": true, "cost_source": "vendor page 2026-10-01"}}
+  "served_on_plan": true, "family": "fx",
+  "cost_source": "vendor page 2026-10-01"}}
 EOF
 python3 "$MODELS" --registry "$T/reg-bad-true.json" lint >/dev/null 2>"$T/e1" \
   && fail "FR-001 accepted rate_known: true with a null cost"
@@ -128,7 +134,7 @@ grep -q 'rate_known is true but cost_per_1m_input is null' "$T/e1" \
 cat > "$T/reg-bad-false.json" <<'EOF'
 {"p/m": {"tier": "STANDARD", "rate_known": false, "cost_per_1m_input": 3,
   "cost_per_1m_output": null, "cost_per_1m_cache_read": null,
-  "served_on_plan": true, "cost_source": null}}
+  "served_on_plan": true, "cost_source": null, "family": "fx"}}
 EOF
 python3 "$MODELS" --registry "$T/reg-bad-false.json" lint >/dev/null 2>"$T/e2" \
   && fail "FR-001 accepted rate_known: false with a cost"
@@ -153,11 +159,11 @@ cat > "$T/reg-fr002.json" <<'EOF'
   "dashscope/qwen3.8-max": {"tier": "FRONTIER", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
-    "cost_source": null},
+    "cost_source": null, "family": "fx"},
   "ollama/qwen2.5-coder:14b": {"tier": "LOCAL", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
-    "cost_source": null}
+    "cost_source": null, "family": "fx"}
 }
 EOF
 cat > "$T/spec-fr002.json" <<'EOF'
@@ -187,11 +193,11 @@ cat > "$T/reg-shared.json" <<'EOF'
   "provider-a/shared-model": {"tier": "FRONTIER", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
-    "cost_source": null},
+    "cost_source": null, "family": "fx"},
   "provider-b/shared-model": {"tier": "ECONOMY", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
-    "cost_source": null}
+    "cost_source": null, "family": "fx"}
 }
 EOF
 cat > "$T/spec-shared.json" <<'EOF'
@@ -300,7 +306,7 @@ cat > "$T/reg-fr005.json" <<'EOF'
 {"known-provider/known-model": {"tier": "HEAVY", "rate_known": true,
   "cost_per_1m_input": 1, "cost_per_1m_output": 2,
   "cost_per_1m_cache_read": 0, "served_on_plan": true,
-  "cost_source": "vendor pricing page, 2026-10-01"}}
+  "cost_source": "vendor pricing page, 2026-10-01", "family": "fx"}}
 EOF
 cat > "$T/spec-fr005.json" <<'EOF'
 {"sessions": [
@@ -384,11 +390,11 @@ cat > "$T/reg-wide.json" <<'EOF'
   "known-provider/wide-model": {"tier": "FRONTIER", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
-    "cost_source": null},
+    "cost_source": null, "family": "fx"},
   "known-provider/small-model": {"tier": "ECONOMY", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
-    "cost_source": null}
+    "cost_source": null, "family": "fx"}
 }
 EOF
 # 1,422,680,511,757 tokens: thirteen digits, which the old
@@ -613,15 +619,15 @@ cat > "$T/reg-acp.json" <<'EOF'
   "claude-acp/claude-sonnet-5[1m]": {"tier": "STANDARD",
     "rate_known": true, "cost_per_1m_input": 0, "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0, "served_on_plan": true,
-    "cost_source": "subscription"},
+    "cost_source": "subscription", "family": "fx"},
   "claude-acp/claude-opus-5[1m]": {"tier": "FRONTIER",
     "rate_known": true, "cost_per_1m_input": 0, "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0, "served_on_plan": true,
-    "cost_source": "subscription"},
+    "cost_source": "subscription", "family": "fx"},
   "chatgpt_codex/gpt-5.6-terra": {"tier": "STANDARD", "rate_known": true,
     "cost_per_1m_input": 0, "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0, "served_on_plan": true,
-    "cost_source": "subscription"}
+    "cost_source": "subscription", "family": "fx"}
 }
 EOF
 cat > "$T/spec-acp.json" <<'EOF'

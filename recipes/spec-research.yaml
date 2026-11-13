@@ -1,4 +1,4 @@
-version: 1.0.1
+version: 1.0.2
 title: Spec Research
 description: Build the evidence base for a NEW specification - current implementation, prior art in specs/, constraints, open decisions. Writes one brief, no spec. Heavy tier (Claude ACP, 1M context).
 extensions:
@@ -77,6 +77,24 @@ instructions: |
      right is what keeps the draft from inventing an owner's answer.
   5. **WHAT A SPECIFICATION HERE CANNOT SETTLE.** Anything that is a product or
      commercial decision (ENS-SDS-001 §7.5-style Type D work).
+  6. **SIMPLER ALTERNATIVES AND REUSE.** Three lists, and no verdict. First,
+     existing components, specifications or libraries that would carry most
+     of the ask, each with a `path:line` or a document id and the part of the
+     ask it would carry - this is the "search the codebase rather than
+     reinvent" step, done once, with evidence, where the evidence is already
+     being gathered. Second, the do-nothing option and its cost: what happens
+     if nothing is built, stated as the cost currently being paid, not as an
+     argument. Third, asks that name no consumer or observer - each ask for
+     which you found no user, caller, test, report or reader that would notice
+     the result; listing one is not a recommendation to drop it.
+
+     The heading **lists; it does not decide.** You do not recommend an
+     alternative, you do not rank the three lists, and you do not reopen a
+     decision the requester stated. Where a list is empty, say so in one line
+     rather than omitting it: an omitted heading and an empty one are
+     different facts and the drafter has to tell them apart. This heading is
+     the only source the specification's `Alternatives considered` section
+     draws on.
 
   WHERE A NARRATIVE IS SUPPLIED, it is the requester's own words and it changes
   what you go and look for:
@@ -134,6 +152,14 @@ prompt: |
 
   ## Constraints
   Non-negotiables that bear on this subject, each with its source.
+
+  ## Simpler alternatives and reuse
+  Three lists and no verdict: existing components, specifications or
+  libraries that would carry most of the ask (each with `path:line` or a
+  document id, and the part it would carry); the do-nothing option and the
+  cost currently being paid; and asks that name no consumer or observer.
+  Where a list is empty say so in one line; do not omit the heading. This
+  lists; it does not decide.
 
   ## Open decisions
   The questions a drafting agent must NOT answer for itself. One line each,

@@ -4,10 +4,15 @@
 # Destination mapping is mechanical: bin/gsp -> ~/.local/bin/gsp,
 # libexec/<name> -> ~/.local/libexec/<name> (same subdir names both
 # sides), skills/<name>/<rest> -> ~/.claude/skills/<name>/<rest>
-# (ENS-GSP-SKILL-001 FR-016). Mode is 755 under skills/*/scripts/, 644
-# for *.md and *.json, 755 for every other listed path.
+# (ENS-GSP-SKILL-001 FR-016), recipes/<rest> ->
+# ~/.config/goose/recipes/<rest> - the installed recipe tree bin/gsp
+# itself reads (ENS-GSP-SPECQ-001 FR-007). Mode is 755 under
+# skills/*/scripts/, 644 for *.md and *.json, 755 for every other
+# listed path.
 bin/gsp
 libexec/gsp-amendment
+libexec/gsp-asbuilt
+libexec/gsp-authors
 libexec/gsp-calibration
 libexec/gsp-case
 libexec/gsp-circuit
@@ -25,6 +30,7 @@ libexec/gsp-spec-index
 libexec/gsp-usage
 libexec/gsp-verdict
 libexec/models.json
+recipes/templates/spec-skeleton.md
 skills/gsp-operator/SKILL.md
 skills/gsp-operator/references/env-goose-config.md
 skills/gsp-operator/references/env-storefront.md
@@ -32,6 +38,7 @@ skills/gsp-operator/references/gotchas.md
 skills/gsp-operator/references/launch-and-wait.md
 skills/gsp-operator/references/pointers.md
 skills/gsp-operator/references/quota.md
+skills/gsp-operator/references/upstream-brainstorm.md
 skills/gsp-operator/scripts/launch
 skills/gsp-operator/scripts/merge-gate
 skills/gsp-operator/scripts/state-regen

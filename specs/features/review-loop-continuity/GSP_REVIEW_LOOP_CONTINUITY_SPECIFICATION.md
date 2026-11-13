@@ -2,16 +2,20 @@
 
 **Specification ID:** ENS-GSP-CONT-001
 **Status:** `Proposed` — binds drafting nothing; owner-directed.
-OD-GSP-CONT-001-001, OD-GSP-CONT-001-002 and OD-GSP-CONT-001-003 are
-accepted, so no open decision blocks merging the implementing PR.
-**Version:** 1.0.2
+OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
+owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
+(FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
+obligation remains outstanding.
+**Version:** 1.0.4
 
 ## 0. Decisions
 
-Three policy choices this unit depends on are the owner's call, not the
+Four policy choices this unit depends on are the owner's call, not the
 spec author's. The first two carried an interim default so drafting and
-building were not blocked; the third fixes the round cap itself. All
-three are accepted, and each is registered as a decision record.
+building were not blocked; the third fixes the round cap itself; the
+fourth fixes how hard an unevidenced refusal fails. The first three are
+accepted; the fourth is proposed at a drafted default that blocks
+nothing. Each is registered as a decision record.
 
 ### 0.1 Does a new-scope finding count toward the round cap?
 
@@ -24,6 +28,10 @@ Recorded in `decisions/OD-GSP-CONT-001-002.md`.
 ### 0.3 What is the default round cap, and when may it be raised?
 
 Recorded in `decisions/OD-GSP-CONT-001-003.md`.
+
+### 0.4 Does an unevidenced refusal fail `gsp coverage`, or only warn?
+
+Recorded in `decisions/OD-GSP-CONT-001-004.md`.
 
 ## 1. Purpose
 
@@ -39,6 +47,15 @@ more than 3 rounds (one needing 7); this unit's job is to give the loop a
 single, stable, locally-computed record of what has already been decided, so
 a later round scopes itself to what changed, and a loop that cannot converge
 says so instead of running again.
+
+v1.0.3 adds the other half of that record. A round comment already says
+what was taken and what was refused; what it does not say is why anyone
+should believe a refusal. ENS-WORKFLOW-001 FR-004a closes a finding only
+when it was "explicitly rejected with evidence", so a refusal that cites
+nothing leaves the next reviewer with no way to tell a settled finding
+from an asserted one — and the rounds that ambiguity costs are the rounds
+§4.2's cap is there to ration. §4.5 makes a refusal cite something the
+next reviewer can open, and routes the one it cannot to the owner.
 
 ## 2. Evidence
 
@@ -122,6 +139,54 @@ says so instead of running again.
   GitHub (`gh pr view --json comments`) and checks every `F<n>` is
   *mentioned*, but it never extracts *which* disposition word a finding
   got — the information exists on the PR, nothing local persists it.
+- **A refusal's reason is unconstrained prose, and the next reviewer is
+  told to read it as settled.** `recipes/pr-fix.yaml:171` accepts
+  `F<n> - refused - <one-sentence reason>` with no further condition on
+  the reason, and `recipes/spec-author.yaml:160`'s one-line form
+  (`F<n> - taken|refused|accepted|owner - <one clause>`) accepts the
+  same. Both recipes do ask for evidence one step earlier, in prose —
+  pr-fix.yaml:145 ("BLOCKER / MAJOR: fix, or refuse with evidence"),
+  spec-author.yaml:153-154 ("BLOCKER/MAJOR - take or refuse with
+  evidence") — and nothing anywhere checks that the posted line
+  delivered any. The reviewer side then reads the word alone as a
+  closed finding: `recipes/pr-review.yaml:239-240` ("A finding already
+  answered, or refused with evidence, is not a new finding. Reopening
+  one requires naming the round and why its answer fails") and
+  `recipes/spec-review.yaml:205-206` ("Answered or
+  refused-with-evidence findings are closed"). Neither says what an
+  *unevidenced* refusal is, so a reviewer who cannot find the evidence
+  chooses between re-raising a finding the rules may call closed and
+  dropping one nobody answered — and the rounds that choice costs are
+  the rounds §4.2's cap exists to ration. ENS-WORKFLOW-001 FR-004a is
+  the clause both reviewer sentences implement, and it conditions
+  closure on evidence, not on the word.
+- **Both readers of a disposition stop at the word.** `gsp coverage`,
+  now at bin/gsp:3814-3870 (the bullet above cites its
+  pre-implementation location), extracts ids with
+  `grep -oE '\bF[0-9]+\b'` (bin/gsp:3840) and checks only that each
+  raised id appears; its own failure note already says "Each must be
+  taken or refused WITH A REASON" (bin/gsp:3861) while the code reads
+  no reason at all. `libexec/gsp-case`'s `RE_DISPOSITION`
+  (libexec/gsp-case:86-88) captures the id and the disposition word and
+  discards the rest of the line; `apply_dispositions`
+  (libexec/gsp-case:450-465) turns `refused` into `status: "refused"`
+  on that word alone. `unsettled()` (libexec/gsp-case:583-588) then
+  keeps every status but `wontfix`, so a refused id is handed to the
+  next round's reviewer (FR-008) and escalated at the cap (FR-011)
+  carrying no record of why it was refused. The machinery this unit
+  already shipped widens the gap this amendment closes.
+- **A checkable form for this exists, in use outside this repository.**
+  The EGM corpus's `skills/egm-resolve/SKILL.md` Step 2 conditions a
+  contest on evidence the reviewer could read ("A contest must be
+  checkable. 'This was intentional' is not evidence"), routes the
+  uncheckable case to the user rather than to a fix, and carries four
+  further rules FR-016 borrows: "You wrote the document under review. A
+  wish to contest is not evidence that the reviewer is wrong", "Do not
+  contest a comprehension gap", "Do not change a severity", "Do not add
+  context only to satisfy a reviewer". That corpus is not installed
+  here and is not a dependency of anything in it; only the technique
+  travels, into `recipes/` instruction text, with this workflow's
+  `owner` disposition in the role EGM's ESCALATE category plays.
 - **Baseline, verified live against `$GSP_CACHE/pr*-round*.md` file mtimes**
   (2026-10-01, window 2026-09-23 00:00 to 2026-09-30 00:00 +02:00, the same
   files and window issue #33's baseline cites): 89 distinct PRs, mean 1.989
@@ -147,6 +212,19 @@ command. Out of scope is listed in full in §5. The gate is `bash tests/run`
 (constitution H-01); new matching-algorithm logic is Python under
 `libexec/` with tests under `tests/`, following `tests/hardening` and
 `tests/telemetry`'s pattern (e.g. `tests/continuity`).
+
+Also in scope, added by v1.0.3 (§4.5): a `refusals` subcommand on
+`libexec/gsp-case`, the `coverage)` case block in `bin/gsp` that calls
+it, and the refusal instructions in `recipes/pr-fix.yaml`,
+`recipes/spec-author.yaml`, `recipes/pr-review.yaml` and
+`recipes/spec-review.yaml`. The clause applied is ENS-WORKFLOW-001
+FR-004a, which already conditions a finding's closure on evidence; its
+§3.2 round-comment grammar (`F<n> - taken|refused|accepted|owner`) is
+unchanged, no fifth disposition word is added, and no obligation of
+ENS-WORKFLOW-001 is redefined — H-06 holds and no amendment to that
+document is proposed here. The embedded verdict schema
+(ENS-GSP-VERD-001) is untouched in both reviewer recipes, and the case
+file's FR-001 schema gains no field.
 
 ## 4. Requirements
 
@@ -474,6 +552,172 @@ the round is governed by 2 and no row is written. The flag pair asserts
 identically to the environment pair, and the two together assert the
 flag's value is the one logged.
 
+### 4.5 A refusal cites evidence (v1.0.3)
+
+| ID | Requirement |
+|---|---|
+| **FR-016** | A refused line carries evidence, or it is an `owner` line. |
+| **FR-017** | An unevidenced refusal reopens once, naming the round. |
+| **FR-018** | `gsp-case refusals` splits refused ids by evidence. |
+| **FR-019** | `gsp coverage` names them: warn by default, strict on ask. |
+
+**FR-016.** `recipes/pr-fix.yaml` (METHOD step 1's severity
+instructions, lines 141-150, and step 6's line shapes, lines 167-177)
+and `recipes/spec-author.yaml` (the round >= 2 block, lines 148-161)
+MUST instruct that a `refused` line's reason carries at least one piece
+of evidence the next reviewer can open, in one of FR-018's four forms: a
+`path:line`, a requirement id (`<DOC-ID> FR-nnn` or a bare `FR-nnn`), a
+decision id (`OD-...`, `DEC-...`), or a section reference
+(`<doc-id> §x.y`, or a bare `§x.y` in the document the PR body names).
+A refusal that cannot carry one MUST be written as
+`F<n> - owner - <question> - default kept` instead — the disposition
+that already exists for a question neither role may settle
+(pr-fix.yaml:149-150, spec-author.yaml:155-157) — never as an
+unevidenced `refused`, and never as silence.
+
+Five rules borrowed from EGM's `egm-resolve` Step 2 (§2) are added as
+instructions to both recipes, in the fixer's and the author's own terms:
+
+1. A refusal must be checkable. "It was intentional" is not evidence.
+   Cite a file and symbol, or a recorded decision. Where the evidence is
+   real but lives outside every file the reviewer can open, that is an
+   `owner` line, not a refusal.
+2. You wrote the work under review. A wish to refuse is not evidence
+   that the reviewer is wrong.
+3. Do not refuse a comprehension gap. If a fresh reader could not follow
+   the document or the code, what is missing is context, and the finding
+   is taken.
+4. Do not change a severity by refusing. A refusal disposes of a finding
+   at the severity the reviewer gave it; re-grading a BLOCKER as
+   advisory is not a refusal. How a BLOCKER/MAJOR reaches `wontfix` is
+   OD-GSP-CONT-001-002's answer (§0.2) and only the next reviewer's
+   acceptance does it.
+5. Do not add context only to satisfy a reviewer. Add it when a human
+   reader needs it; where only a zero-context reviewer would, record an
+   `owner` line, not a document edit.
+
+Instructions only: no recipe parameter is added or removed, no schema
+field changes, no disposition word is added, and both recipes bump their
+`version:` (H-03).
+*Acceptance:* a `tests/continuity` case greps both recipes for the
+evidence condition, for the `owner`-instead-of-refusal fallback, and for
+all five rules, and asserts both files' `version:` differs from the
+value on `main`.
+
+**FR-017.** `recipes/pr-review.yaml:239-240` and
+`recipes/spec-review.yaml:205-206` — the two places a reviewer is told a
+refused finding is closed — MUST add that a refusal with no evidence is
+not "rejected with evidence" in ENS-WORKFLOW-001 FR-004a's sense, and
+that the reviewer MAY reopen it once, naming the round it was refused in
+and the fact that the refusal cited nothing openable. A reopened finding
+is an ordinary finding of the same severity in that round's output: no
+new severity, no new field, no entry outside `findings[]`, and FR-003's
+matcher reuses its existing stable id as it does for any re-raise.
+Reopening the same id a second time on this ground is not permitted — a
+refusal answered the second time with evidence is closed, and one
+answered again without it is what FR-019's strict mode, FR-011's
+escalation and the owner are for, not a third round of the same
+argument.
+
+The embedded verdict schema (ENS-GSP-VERD-001) is untouched: a reopened
+finding travels in the `findings[]` array that schema already defines,
+with the clause and location every finding already carries.
+*Acceptance:* a `tests/continuity` case greps both reviewer recipes for
+the FR-004a sentence and the reopen-once limit, asserts each file's
+`version:` moved off the value on `main`, and asserts each file's
+`response.json_schema` block is byte-identical to the one on `main`.
+
+**FR-018.** `libexec/gsp-case refusals <file|->` reads one round comment
+(a path, or `-` for stdin), parses its disposition lines with the
+`RE_DISPOSITION` pattern the module already carries
+(libexec/gsp-case:86-88), and prints every `refused` id split into two
+sets: the ids whose line carries evidence, and the ids whose line does
+not. H-02: the detection is Python, in the module that already parses
+this comment; `bin/gsp` plumbs the text in and reads the ids out.
+
+A refused line carries evidence when the text after its disposition word
+matches at least one of:
+
+| Form | Example |
+|---|---|
+| `path:line` | `bin/gsp:2503`, `libexec/gsp-case:70` |
+| requirement id | `FR-004a`, `ENS-WORKFLOW-001 FR-004a` |
+| decision id | `OD-GSP-CONT-001-002`, any `DEC-<id>` |
+| section ref | `§2.3`, `ENS-GSP-CONT-001 §4.2` |
+
+A `path:line` is a path bearing a `/` or a dotted extension, then `:`
+and a line number — the exact shape `pr-review.yaml`'s own "anything
+without a `path:line`" rule (recipes/pr-review.yaml:309) already makes
+every finding carry, so a refusal is held to the standard the finding it
+answers was. A requirement id is `FR-` and digits with an optional
+trailing letter, so FR-004a matches. A decision id is `OD-` or `DEC-`
+followed by the record's own characters. A section reference is `§` and
+a digit, with or without a preceding document id, because a round
+comment sits on a PR whose body already names the document under review.
+
+Lines whose disposition is `taken`, `accepted` or `owner` are never
+examined and never reported: a `taken` line's `path:line` records where
+the fix landed rather than an argument, `accepted` is already terminal
+for advisory findings (FR-004), and `owner` is precisely the outcome
+FR-016 directs an unevidenced refusal to. Output is one line per set,
+ids in ascending numeric order; the exit status is 0 whenever the
+comment parsed at all, so the policy choice stays with FR-019's caller
+and OD-GSP-CONT-001-004, not with this command.
+
+The check is syntactic, and that is why FR-019's default warns rather
+than fails: this command can tell that a refusal cites something
+openable, never that the citation supports the refusal. Judging that
+stays the next reviewer's job (FR-017).
+*Acceptance:* one case per row of the table above asserts the id lands
+in the evidenced set — `F1 - refused - already handled at
+bin/gsp:2503`, `F2 - refused - FR-004a reads the comment, not the
+commit`, `F3 - refused - settled by OD-GSP-CONT-001-002`,
+`F4 - refused - §2.3 budgets three rounds`. A prose-only line
+(`F5 - refused - this was intentional and the reviewer misread it`)
+asserts the id lands in the unevidenced set. A comment whose lines are
+all `taken`, `accepted` or `owner` asserts both sets are empty, and a
+`taken` line carrying a `path:line` asserts it is not reported at all.
+Reading the same comment from a file and from stdin asserts identical
+output.
+
+**FR-019.** `gsp coverage <pr> [round]` (bin/gsp:3814-3870), which
+already holds the round comment in `$body`, pipes it to FR-018's command
+and, when any refused id comes back unevidenced, prints
+`UNEVIDENCED REFUSAL(S): F<n> ...` followed by one line naming
+ENS-WORKFLOW-001 FR-004a and the two ways out: add evidence, or change
+the line to `owner`. The existing unaccounted-finding check runs first
+and keeps its exit 2 (bin/gsp:3854-3863) — a finding nobody answered at
+all is the more serious failure — and a comment that fails both reports
+both but exits for the first.
+
+By default, which is OD-GSP-CONT-001-004's drafted default (§0.4), the
+report is a warning and `gsp coverage` still exits 0, so no loop, gate,
+recipe or operator wrapper changes behaviour on the day this ships. With
+`GSP_REFUSAL_STRICT=1`, an unevidenced refusal exits 2 exactly as an
+unaccounted finding does; the message is the same either way. The
+variable is read once, in `coverage)`, and any value other than `1`
+leaves the default in force.
+
+Every invocation that reports at least one unevidenced refusal writes
+exactly one `incidents.log` row through the existing `incident()` helper
+(bin/gsp:194-199): `incident refusal "pr#<pr> round <r>" <warn|strict>
+"F<n> F<n> ..."`. Kind `refusal` joins `review` (ENS-GSP-CALIB-001
+FR-009) and `round-cap` (FR-015) as a kind a later unit added of its
+own, and bin/gsp:191-193's comment naming that set is extended with it.
+Without that row OD-GSP-CONT-001-004's revisit condition — two weeks of
+real round comments with no false positive — has nothing to read; with
+it the owner reads `gsp incidents`, and flips the default or does not
+(§6).
+*Acceptance:* a fixture round file and a fixture `gh` round comment
+whose `F2` is refused with prose only: `gsp coverage` prints
+`UNEVIDENCED REFUSAL(S): F2`, exits 0, and leaves exactly one
+`refusal`/`warn` row in `$CACHE/incidents.log` naming `F2`. The same
+fixture with `GSP_REFUSAL_STRICT=1` exits 2 and writes a `strict` row. A
+fixture whose every refusal is evidenced prints no such line, writes no
+row, and exits 0 under both settings. A fixture that is both missing a
+finding and carrying an unevidenced refusal exits 2 with the
+unaccounted-finding message present.
+
 ## 5. Non-goals
 
 No named Goose sessions and no `--resume` — every round stays
@@ -485,8 +729,15 @@ that full machine is issue #26, deliberately out of scope here; this unit
 only tracks and surfaces them. No automatic rebase, merge, or history
 rewrite when FR-014's commits-behind check fails — it fails fast and hints,
 nothing more. No change to `gsp coverage`'s existing text-reparsing
-behaviour — it keeps working exactly as today; a future unit may point it
-at the case file instead, this one does not require it. No change to
+*approach* — it still reads the findings file and the posted round
+comment as text, never the case file, and a future unit may point it at
+the case file instead; this one does not require it. **Narrowed in
+v1.0.3:** this sentence read "it keeps working exactly as today" until
+FR-019 added one check to that same text (does a refused line cite
+evidence) and one `incidents.log` row. The id-accounting check, its
+message and its exit 2 are untouched, the case file is still not read,
+and the default exit code for every comment that accounts for its
+findings is still 0 (OD-GSP-CONT-001-004). No change to
 ENS-WORKFLOW-001 §2.3's round-3 `DECIDE` tag, to `stop_if_repeats`'s
 existing "nothing new" aggregate check, or to any ENS-GSP-HARD-001 budget
 (turn/wall-clock/circuit breaker) — FR-010's cap, now 3, coincides with
@@ -502,6 +753,26 @@ implementation review/fix loop only. No change to `ladder_for`, model
 routing, `config.yaml`, `custom_providers/dashscope.json`,
 ENS-GSP-TELE-001, or `agabuza/ensans-storefront`'s own workflow definition
 (specs/README.md §1, constitution H-06).
+
+Added by v1.0.3, for §4.5: no change to ENS-WORKFLOW-001 §3.2's
+round-comment grammar and no fifth disposition word — a refusal that
+cannot cite evidence becomes an `owner` line, which that grammar
+already has (FR-016). No amendment to ENS-WORKFLOW-001 itself: FR-004a
+is cited as the clause applied, never restated or widened, and H-06
+puts any change to it out of this corpus's reach. No change to the
+shared verdict schema (ENS-GSP-VERD-001) and no new case-file field
+(FR-001) — FR-017's reopened finding is an ordinary `findings[]` entry,
+and FR-018's two sets are printed, never persisted. No judgement of
+whether a cited piece of evidence actually supports the refusal: the
+check is syntactic and the next reviewer keeps that call (FR-018). No
+automatic reopening, no automatic re-grading, and no label — the
+reviewer reopens or does not. No new status: an unevidenced refusal is
+still `refused` in the case file, not a severity downgrade and not a
+silent `open`. No strict mode by default, and no change to `gsp
+coverage`'s exit code for anything but an unevidenced refusal with
+`GSP_REFUSAL_STRICT=1` set (OD-GSP-CONT-001-004). No evidence check on
+`taken`, `accepted` or `owner` lines, and none on the findings file
+itself — this unit reads the round comment only.
 
 ## 6. Success metric
 
@@ -552,6 +823,25 @@ Run with no argument (or `2026-09-23`) against the live cache on this host,
 this reproduces 89 PRs, mean 1.99, 6/89 (6.7%) exactly, confirming the
 source and window before relying on it for the target comparison.
 
+**Secondary observation, for OD-GSP-CONT-001-004 only** (v1.0.3): the
+`refusal` rows FR-019 writes over the 14 days after §4.5 ships are the
+record the owner reads before flipping FR-019's default to strict. It is
+not a success metric for this unit — nothing in §4.5 targets a number of
+refusals, and a round comment that cites evidence every time is the
+outcome, not a count to drive down:
+
+    gsp incidents summary 14
+    gsp incidents recent 200 | grep -w refusal
+
+`summary` groups the window by kind and result (the `refusal`/`warn`
+count is the whole measure); `recent` lists the rows themselves, with
+the PR, the round and the ids FR-019 recorded, so a suspected false
+positive is read back against its own round comment.
+
+A row the owner judges a false positive — a refusal whose reason an
+opener could follow but FR-018's grammar did not match — is the reason
+to amend FR-018's forms rather than to flip the default.
+
 ## 7. Acceptance
 
 This specification is satisfied when:
@@ -567,8 +857,9 @@ This specification is satisfied when:
    columns.
 5. No file's execute mode changes relative to `main` except where a
    requirement explicitly adds a new executable script (`libexec/gsp-case`).
-6. `recipes/pr-review.yaml` and `recipes/pr-fix.yaml` have their `version:`
-   bumped from the value on `main`.
+6. `recipes/pr-review.yaml`, `recipes/pr-fix.yaml` and — from v1.0.3 —
+   `recipes/spec-author.yaml` and `recipes/spec-review.yaml` have their
+   `version:` bumped from the value on `main` (H-03).
 7. The PR carries no secret, key or token, and `.gitignore` is unchanged or
    only extended, never narrowed.
 8. `$GSP_CACHE/case/pr<N>.json` validates against FR-001's schema for every
@@ -578,14 +869,28 @@ This specification is satisfied when:
    the same PR (FR-010's second acceptance test) — the cap is per-PR state,
    never per-invocation.
 10. The owner has reviewed and accepted, changed, or rejected
-    OD-GSP-CONT-001-001, OD-GSP-CONT-001-002 and OD-GSP-CONT-001-003
-    before the implementing PR is merged (§0); the PR MAY be opened and
-    iterated on beforehand. This specification PR itself is never
-    self-merged.
+    OD-GSP-CONT-001-001, OD-GSP-CONT-001-002, OD-GSP-CONT-001-003 and
+    OD-GSP-CONT-001-004 before the implementing PR is merged (§0); the
+    PR MAY be opened and iterated on beforehand. This specification PR
+    itself is never self-merged.
 11. A cap raised without a reason is refused before any `goose_run`
     call, with a message naming ENS-WORKFLOW-001 §2.3, and every
     accepted raise leaves exactly one `round-cap`/`override` row in
     `$CACHE/incidents.log` carrying the role, the PR, the cap and the
     reason as given (FR-015).
+12. Every refusal-evidence form in FR-018's table is exercised by a
+    `tests/continuity` case, a prose-only refusal is reported as
+    unevidenced, no `taken`/`accepted`/`owner` line is ever reported,
+    `gsp coverage` warns and exits 0 by default, and exits 2 under
+    `GSP_REFUSAL_STRICT=1` (FR-018, FR-019, OD-GSP-CONT-001-004).
+13. Each of the four recipes §4.5 touches carries whichever of
+    FR-016's or FR-017's instructions applies to it: `recipes/pr-fix.yaml`
+    and `recipes/spec-author.yaml` carry FR-016's, and
+    `recipes/pr-review.yaml` and `recipes/spec-review.yaml` carry
+    FR-017's. Both reviewer recipes' `response.json_schema` blocks are
+    byte-identical to `main`'s (ENS-GSP-VERD-001 is untouched).
+14. ENS-WORKFLOW-001 is unchanged: no file under
+    `agabuza/ensans-storefront` is touched by the implementing PR, and
+    its §3.2 grammar is cited, never edited (H-06).
 
-**History:** see specs/changes/, newest v1.0.2
+**History:** see specs/changes/, newest v1.0.4

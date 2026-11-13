@@ -782,6 +782,13 @@ print(json.dumps(obj))
 python3 "$repo/libexec/gsp-verdict" render "$C/review-ready.txt" \
   --recipe pr-review > "$C/review-rendered.md"
 tail -n +3 "$C/review-rendered.md" > "$C/review-body.txt"
+# ENS-GSP-INDEP-001 FR-014 adds exactly ONE line to every findings file a
+# checking role produces, immediately below the verdict value. These two
+# comparisons are about what FR-010 may and may not rewrite, so they
+# compare the round against the renderer's output with that one line
+# removed - never with the comparison loosened, which would stop them
+# catching a body FR-010 did rewrite.
+nodeprov() { grep -v '^Reviewer: .* independence: ' "$1"; }
 
 review_cal() {   # review_cal <cache> <pr> <db> [extra env assignments...]
   local cache=$1 pr=$2 db=$3; shift 3
@@ -828,7 +835,12 @@ head -2 "$FOUND" | grep -q 'PARTIAL' \
   || { head -4 "$FOUND" >&2; fail "FR-010 no PARTIAL verdict"; }; ok
 sed -n '2p' "$FOUND" | grep -q 'turns=5 cap=5' \
   || fail "FR-010 the PARTIAL verdict omits turns or cap"; ok
-tail -n +3 "$FOUND" > "$C/capped-body.txt"
+# FR-014's line sits between the verdict value and the body, so it is
+# dropped here along with the two verdict lines above it.
+tail -n +3 "$FOUND" | grep -v '^Reviewer: .* independence: ' \
+  > "$C/capped-body.txt"
+grep -c '^Reviewer: .* independence: ' "$FOUND" | grep -qx 1 \
+  || fail "FR-014 a capped round carries no single provenance line"; ok
 cmp -s "$C/capped-body.txt" "$C/review-body.txt" \
   || { diff "$C/review-body.txt" "$C/capped-body.txt" >&2
        fail "FR-010 the findings body was not preserved verbatim"; }; ok
@@ -847,8 +859,12 @@ review_cal "$C/c-uncapped" 2 "$C/round.db" > "$C/uncapped.out" \
 awk -F'\t' '$3=="review" && $5=="capped"' \
   "$C/c-uncapped/incidents.log" 2>/dev/null | grep -q . \
   && fail "FR-009 a round below its cap was recorded capped"; ok
-cmp -s "$C/c-uncapped/pr2-round1.md" "$C/review-rendered.md" \
-  || { diff "$C/review-rendered.md" "$C/c-uncapped/pr2-round1.md" >&2
+grep -c '^Reviewer: .* independence: ' "$C/c-uncapped/pr2-round1.md" \
+  | grep -qx 1 \
+  || fail "FR-014 an uncapped round carries no single provenance line"; ok
+nodeprov "$C/c-uncapped/pr2-round1.md" > "$C/uncapped-nodeprov.md"
+cmp -s "$C/uncapped-nodeprov.md" "$C/review-rendered.md" \
+  || { diff "$C/review-rendered.md" "$C/uncapped-nodeprov.md" >&2
        fail "FR-010 an uncapped round's verdict was rewritten"; }; ok
 grep -qE '^[[:space:]]*`?READY' "$C/c-uncapped/pr2-round1.md" \
   || fail "FR-010 an uncapped READY stopped reading as READY"; ok

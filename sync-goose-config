@@ -57,8 +57,22 @@ manifest="$repo_dir/install-manifest.txt"
 # skills/*/scripts/ and 644 for a listed *.md; the two existing rules
 # keep their current effect on every path they already cover, so no
 # bin/ or libexec/ entry changes mode.
+# ENS-GSP-SPECQ-001 FR-007 adds the fourth and last family, and the only
+# one rooted at the Goose configuration directory rather than at
+# $install_home: a manifest line under `recipes/` installs to
+# $GOOSE_CONFIG_DIR/<the same relative path>, every intervening
+# directory created. That is the same installed tree bin/gsp resolves
+# the house skeleton from, which is why the skeleton cannot stay a
+# repository-only file. It is tested before the case below, not as a
+# fifth arm of it, so no line of this function carries the pattern
+# tests/install:213 inserts its sixth export item against. No existing
+# family moves: the *.md mode rule already yields the 644 this one
+# wants.
 manifest_dest() {   # manifest_dest <repo-relative-path>
   local rel=$1
+  if [[ $rel == recipes/* ]]; then
+    printf '%s/%s\n' "$source_dir" "$rel"; return 0
+  fi
   case "$rel" in
     bin/gsp) printf '%s/.local/bin/gsp\n' "$install_home" ;;
     libexec/*)

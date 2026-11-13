@@ -1,14 +1,18 @@
-version: 1.0.0
+version: 1.0.1
 title: Documentation Writer
-description: Write or refresh documentation from real code, verified against the source. Peer tier (DashScope GLM-5.2) - documentation is written FROM verified source, not judged, and the frontier reviewer never sees it; escalate per-run with --model gpt-5.6-sol if a document turns out to need it.
+description: >-
+  Write or refresh documentation from real code, verified against the source.
+  Standard tier (Claude Sonnet) - documentation is written FROM verified source,
+  not judged, and the frontier reviewer never sees it; escalate per-run with
+  --model gpt-5.6-sol if a document turns out to need it.
 extensions:
   - type: builtin
     name: developer
   - type: platform
     name: summon
 settings:
-  goose_provider: dashscope
-  goose_model: glm-5.2
+  goose_provider: claude-acp
+  goose_model: claude-sonnet-5[1m]
   temperature: 0.3
 parameters:
   - key: target

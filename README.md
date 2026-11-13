@@ -1,5 +1,18 @@
 # Model routing — Codex tiers replace Muse (2026-09-23)
 
+**Two vendors, since 2026-11-09 — Claude writes, Codex reviews.** Two
+subscriptions are live: Claude (`claude-acp`) and Codex
+(`chatgpt_codex`); the DashScope platform is gone. Writers run on
+Claude, checkers on Codex, and a spent Codex reviewer falls back to the
+other Claude model rather than waiting — the round is then recorded as
+a same-vendor fallback. The current pins live in the two env profiles,
+not in this file: `skills/gsp-operator/references/env-goose-config.md`
+(Opus writers) and `skills/gsp-operator/references/env-storefront.md`
+(Sonnet writers). The committed recipe defaults for `spec-author`,
+`spec-draft` and `docs` follow the same rule. Everything below this
+note is a dated record of earlier routing — including the two-seat
+round-robin rotation and the Peer tier it names, both now history.
+
 Muse was removed on 2026-09-23 (subscription ended): no Muse provider, rung,
 review seat, credential loader or provenance bookkeeping remains in `gsp`, the
 recipes or `config.yaml`. Codex fills the positions Muse held, by tier:
@@ -414,25 +427,66 @@ What is NOT a preference: **the reviewer must never be the model that wrote the
 code in that PR.** Direction is taste; sameness is the defect. If one tier is
 unavailable, skip the round rather than let one model review its own branch.
 
-> **Open gap, found 2026-09-15: nothing enforces that rule at runtime.**
-> Independence is a *configuration* convention — different default providers per
-> role — not an invariant `gsp` checks. The fallback ladder can therefore
-> collapse it silently, and did: authoring PR #98, `spec-author` hit three
-> transient errors on `chatgpt_codex/gpt-5.6-luna` and fell to
-> `claude-acp/claude-sonnet-5[1m]`. Had the reviewer's ladder fallen the same
-> way, Sonnet would have reviewed its own text and the round would have been
-> posted as independent. Nothing in the log or the PR would have said so.
+> **The guard, ENS-GSP-INDEP-001: this is enforced at rung selection, by
+> model family.** Until 2026-11 it was a *configuration* convention —
+> different default providers per role — and the fallback ladder could
+> collapse it silently. It did come close: authoring PR #98, `spec-author`
+> hit three transient errors on `chatgpt_codex/gpt-5.6-luna` and fell to
+> `claude-acp/claude-sonnet-5[1m]`. Had the reviewer's ladder fallen the
+> same way, Sonnet would have reviewed its own text and the round would
+> have been posted as independent, with nothing in the log or the PR
+> saying so.
 >
-> Until a guard exists, pin the reviewer away from whatever actually served the
-> author — read the rung from `$GSP_CACHE/fallback.log`, then:
+> Now `gsp` checks it. Every successful author round (`impl`, `pr-fix`,
+> `spec-draft`, `spec-write`, `spec-author`, `docs`) records the rung that
+> actually served against the branch it wrote, in
+> `$GSP_CACHE/authors/<branch>.tsv` — every arm that runs one names that
+> branch on the invocation, which is what fills the ledger the check then
+> reads;
+> `Co-Authored-By:` trailers are a second, partial source for the PRs a
+> human authored by hand. When a **checking role** (`spec-review`,
+> `spec-verify`, `pr-review` and the two `-amendment` recipes) picks its
+> rungs, each candidate's **weight vendor** — `libexec/models.json`'s
+> `family` field, who trained the weights rather than who serves them — is
+> compared against that branch's author families:
 >
->     GSP_SPEC_REVIEW_PROVIDER=chatgpt_codex GSP_SPEC_REVIEW_MODEL=gpt-5.6-terra \
->     GSP_NO_FALLBACK=1 gsp specreview <pr>
+> - rungs outside the author families go first, in ladder order;
+> - rungs of an author family but a *different* model follow as a
+>   last-resort tail, reached only once every independent rung was
+>   cooling, out of quota or failed;
+> - the **identical** model is dropped outright, and one
+>   `skip-independence` row per dropped rung lands in
+>   `$GSP_CACHE/fallback.log`. Dropping a rung never writes the circuit —
+>   an independence drop is not a provider failure.
 >
-> `GSP_NO_FALLBACK=1` is the load-bearing half: without it a spent Terra window
-> re-opens the same hole the pin was closing. Failing the round loudly is the
-> behaviour this section already asks for — "skip the round" — so one rung is
-> correct here rather than merely cautious.
+> **A caller pin is filtered too.** An explicit `--provider/--model`,
+> `GSP_REVIEW_PROVIDER`/`_MODEL`, `GSP_SPEC_REVIEW_PROVIDER`/`_MODEL` and
+> the pin `gsp` synthesises for an amendment round are all rung 0 and all
+> partitioned by the same rule. `GSP_NO_FALLBACK=1` and `GSP_FORCE=1` are
+> not escape hatches either. There is no variable that permits a model to
+> review its own work; the reversal is an edit to the specification.
+>
+> **A round with nothing independent left refuses** rather than running:
+> non-zero exit, zero model calls, one `independence` incident, no
+> findings file, nothing posted, and the loop halts exactly as it halts on
+> a reviewer failure. That is this section's own "skip the round" rule,
+> now in code.
+>
+> **A round with no known author runs, and says so.** A human-authored PR
+> has no ledger row and may have no recognised trailer; refusing it would
+> refuse the normal case. Every findings file and every posted review body
+> therefore carries one provenance line:
+>
+>     Reviewer: <provider/model> (<family>) · author families: <set> ·
+>     independence: verified|same-vendor fallback|unverified
+>
+> — one line, wrapped here only to fit this page.
+>
+> The status word is `verified`, `same-vendor fallback` or `unverified`, so
+> independence is a readable fact about a round rather than an assumption
+> about a configuration — `grep -c 'independence: '` over the posted
+> bodies, and `grep -c skip-independence $GSP_CACHE/fallback.log` over the
+> ladder.
 
 Separation is not decoration. The reviewer runs in a **different clone**, on a
 **detached HEAD**, with `remote.origin.pushurl` set to `DISABLED-BY-GSP`, so it
@@ -448,6 +502,10 @@ recipe rather than in the prompt, that merging belongs to the user
     gsp specnew <ID> <path> "<subject>"       a NEW spec, end to end
     gsp research "<subject>" [scope]         the evidence base -> a brief
     gsp verify   <spec> [sections]           factual claims vs the code
+    gsp paraphrase <pr|spec>                 the document in plain language ->
+                                             $GSP_CACHE/paraphrase-<id>.md;
+                                             nothing is posted to the PR
+    gsp asbuilt [--all] [--max N]            the as-built sweep, bounded
     gsp feature <spec> "<what>" [br] [rounds]  the whole sequence, unattended
     gsp route <spec|none> "<unit>"   step 0: where does this enter? (local, free)
     gsp specpr <spec> <br> "<change>" steps 1-2: amend spec, open spec-only PR
@@ -480,6 +538,69 @@ recipe rather than in the prompt, that merging belongs to the user
 Findings and gate logs land in `~/.cache/gsp/`, one file per round
 (`pr51-round5.md`), so a round is re-readable and re-runnable without paying
 for the review twice.
+
+## The as-built sweep: `gsp asbuilt` (documents, not the install)
+
+`gsp verify` cross-checks one document's factual claims against the code, on
+demand, and nothing remembers that it ran — so the corpus gets checked where
+someone happens to look. `gsp asbuilt` is that check made incremental and
+bounded (ENS-GSP-ASBUILT-001).
+
+**What it selects.** Every specification the index lists, less `specs/README.md`
+and `specs/constitution.md` and anything superseded or deprecated, whose
+*cited* code moved since the last completed sweep. A cited path is a
+single-backtick token in the document that resolves to an existing file —
+`bin/gsp:1574` anchors the document to `bin/gsp`. The window is
+`<last swept sha>..HEAD` of `$GSP_MAIN`; `--all` ignores the marker.
+
+**`--max` is the cost bound, not the selection.** A 7-day window selects four
+fifths of a 39-document corpus, so the selection is not what makes a sweep
+cheap. One run spends at most `--max` cloud calls (default 5, `GSP_ASBUILT_MAX`
+sets that default) whatever the window says. Documents are taken
+oldest-swept-first, and a truncated run does not advance the swept marker, so
+successive bounded sweeps reach the whole corpus instead of re-checking the
+same first five for ever.
+
+**It reports; it never edits, opens or posts.** No document is amended, no
+commit is made, no PR or comment is created, and nothing is written outside
+`$GSP_CACHE`. A cross-checker that repairs the document it is checking has
+destroyed the independence that made it worth running. What a drifted claim
+becomes — an ENS-WORKFLOW-001 §4.3 unit or a `gsp specpr` amendment — is a
+judgement about which side is stale, and the report deliberately does not
+make it.
+
+**Where the report lands.** `$GSP_CACHE/asbuilt/<YYYY-MM-DD>.md`, one `## Sweep
+<HH:MM:SSZ>` block appended per run, never truncated. Each block carries the
+header counts, then **only the differences** — the `DRIFTED`, `UNSUPPORTED` and
+`UNCHECKABLE` claims, with their evidence, read from the verdict JSON rather
+than from the model's prose. A document with no drift reads `No drift
+detected.`; one that did not run at all is listed under `Not swept` with its
+reason, so the report can never imply a check that did not happen. Documents
+citing no resolvable path are listed too, because a sweep cannot select what a
+document never links to.
+
+This is **not** install drift. `sync-goose-config --check` and the command-start
+banner use that word for the gap between an installed `~/.local/bin/gsp` and
+`origin/main`; see "Install drift: the post-merge step" below.
+
+Before each document the `spec-verify` lane must still have quota, and the rule
+here is stricter than elsewhere on purpose: a sweep stops when every rung is
+`soft`, `hard` or parked, because nobody is holding for it and the review loop
+that someone *is* holding for should get the window at the cap.
+
+**It starts itself when it is due.** `gsp define`, `gsp build` and `gsp
+build-pr` each ask once, at command start, whether the last completed sweep for
+`$GSP_MAIN` is older than `GSP_ASBUILT_EVERY_DAYS` (default 14; no state file
+at all counts as due) and, when one is, detach `gsp asbuilt --auto` with its
+own log under `$GSP_CACHE/asbuilt/`. The command you ran is unaffected: the
+same exit code, the same output but for one line naming that log, and no step
+that holds for the sweep. One sweep runs at a time, manual or automatic, behind
+`$GSP_CACHE/asbuilt.lock`; a run that cannot take the lock sweeps nothing and
+says so. `GSP_ASBUILT_AUTO=0` is the single off switch.
+
+There is still no scheduler — no cron entry and no timer. The only clock is
+that one question at the start of a command you were running anyway
+(OD-GSP-ASBUILT-001-001; ENS-GSP-ASBUILT-001 FR-016 to FR-019).
 
 ## Fire and forget: `gsp feature`
 
@@ -804,6 +925,33 @@ value at or below 3 needs none. Every accepted raise leaves exactly one
 role, the PR, the cap and the reason as given — once per invocation, not
 once per round — so a PR whose cap is raised again and again shows up as
 a group in `gsp incidents summary` instead of as lost scrollback.
+
+A refusal cites evidence (2026-11-10, FR-016..FR-019). The round
+comment already says what was taken and what was refused; what it did
+not say is why anyone should believe a refusal. `pr-fix` and
+`spec-author` are now told that a `refused` line carries at least one
+thing the next reviewer can open — a `path:line`, an `FR-nnn`, an
+`OD-`/`DEC-` id, or a `§x.y` — and that a refusal which cannot carry
+one is written `F<n> - owner - <question> - default kept` instead,
+never as an unevidenced `refused` and never as silence. `pr-review` and
+`spec-review` are told the matching half: a refusal citing nothing
+openable is not "rejected with evidence" in ENS-WORKFLOW-001 FR-004a's
+sense, so the reviewer MAY reopen that finding **once**, naming the
+round it was refused in.
+
+`gsp coverage` reads it for you. `libexec/gsp-case refusals <file|->`
+splits a round comment's refused ids by whether their reason cites one
+of those four forms (`taken`, `accepted` and `owner` lines are never
+examined), and `gsp coverage` prints `UNEVIDENCED REFUSAL(S): F…` with
+the two ways out. By default that is a **warning** and the exit stays 0,
+so nothing changes behaviour on the day it ships; `GSP_REFUSAL_STRICT=1`
+makes it exit 2 exactly as an unaccounted finding does. The check is
+syntactic — it can tell that a refusal cites something openable, never
+that the citation supports the refusal, which is why it warns first.
+Every reporting invocation leaves one `refusal`/`warn`|`strict` row in
+`$GSP_CACHE/incidents.log`, so the two weeks before the default is
+flipped are read with `gsp incidents summary 14`, not from memory
+(OD-GSP-CONT-001-004).
 
 `GSP_REVIEW_BEHIND_LIMIT` (default 20, `0` no limit)
 refuses to review a branch further behind its base than that, with the

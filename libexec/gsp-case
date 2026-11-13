@@ -44,6 +44,7 @@ Subcommands:
     cap       FR-010's round-cap comparison (exit 4 when reached)
     capcheck  FR-015's reasoned-raise check (exit 1 when unreasoned)
     escalate  FR-011's local escalation summary
+    refusals  FR-018's refused ids, split by whether they cite evidence
 """
 from __future__ import annotations
 
@@ -87,6 +88,32 @@ RE_DISPOSITION = re.compile(
     r"^\s*[-*]?\s*\*{0,2}`?F(\d+)`?\*{0,2}\s*[-–—]\s*"
     r"(taken|refused|accepted|owner)\b", re.I)
 RE_ROUND_COMMENT = re.compile(r"^##\s*Round\s+(\d+)\s+addressed", re.I)
+# FR-018 (v1.0.3): the four forms a refused line's reason may cite, any
+# one of which makes the refusal openable by the next reviewer. The
+# check is SYNTACTIC on purpose - it can tell that a reason cites
+# something, never that the citation supports the refusal, which is why
+# FR-019's default warns (OD-GSP-CONT-001-004).
+#
+# A path bearing a `/` or a dotted extension, then `:` and a line: the
+# exact shape pr-review.yaml's own "anything without a `path:line`" rule
+# (recipes/pr-review.yaml) already makes every finding carry, so a
+# refusal is held to the standard the finding it answers was.
+RE_EV_PATHLINE = re.compile(
+    r"(?:[^\s:]*/[^\s:]*|[^\s:]+\.[A-Za-z0-9]+):\d+")
+# `FR-` and digits with an optional trailing letter, so FR-004a matches,
+# with or without the document id in front of it.
+RE_EV_REQ = re.compile(r"\bFR-\d+[a-z]?\b", re.I)
+RE_EV_DECISION = re.compile(r"\b(?:OD|DEC)-[A-Za-z0-9][A-Za-z0-9._-]*\b")
+# `§` and a digit, with or without a preceding document id: a round
+# comment sits on a PR whose body already names the document.
+RE_EV_SECTION = re.compile(r"§\s?\d")
+EVIDENCE_FORMS = (RE_EV_PATHLINE, RE_EV_REQ, RE_EV_DECISION,
+                  RE_EV_SECTION)
+# FR-018: only `refused` is ever examined. A `taken` line's `path:line`
+# records where the fix landed rather than an argument, `accepted` is
+# already terminal for an advisory finding (FR-004), and `owner` is
+# precisely the outcome FR-016 directs an unevidenced refusal to.
+EXAMINED_DISPOSITION = "refused"
 # The round >= 2 reviewer's account of the ids FR-008 handed it
 # (recipes/pr-review.yaml "## Prior findings").
 RE_PRIOR = re.compile(
@@ -265,6 +292,35 @@ def dispositions(repo: str, pr: int) -> dict[int, dict[int, str]]:
         if got:
             out[rnd] = got
     return out
+
+
+def has_evidence(reason: str) -> bool:
+    """FR-018: does a refused line's reason cite something openable?"""
+    return any(rx.search(reason) for rx in EVIDENCE_FORMS)
+
+
+def split_refusals(text: str) -> tuple[list[int], list[int]]:
+    """FR-018: ({evidenced F<n>}, {unevidenced F<n>}) of ONE comment.
+
+    Reads the same disposition lines `dispositions` reads, with the
+    same last-line-wins rule for an id answered twice, and examines
+    only `refused`. Everything after the disposition word is the
+    reason; a line whose reason matches none of EVIDENCE_FORMS is the
+    unevidenced half FR-019 reports.
+    """
+    seen: dict[int, tuple[str, str]] = {}
+    for line in text.splitlines():
+        m = RE_DISPOSITION.match(line)
+        if m:
+            seen[int(m.group(1))] = (m.group(2).lower(),
+                                     line[m.end():])
+    good, bad = [], []
+    for n in sorted(seen):
+        word, reason = seen[n]
+        if word != EXAMINED_DISPOSITION:
+            continue
+        (good if has_evidence(reason) else bad).append(n)
+    return good, bad
 
 
 # ------------------------------------------------------------------ build
@@ -776,10 +832,40 @@ def cmd_escalate(args) -> int:
     return 0
 
 
+def cmd_refusals(args) -> int:
+    """FR-018: one round comment in, two id sets out.
+
+    Exit 0 whenever the comment parsed at all - the policy choice of
+    what an unevidenced refusal costs stays with FR-019's caller and
+    OD-GSP-CONT-001-004, never with this command. Only an unreadable
+    source is an error here.
+    """
+    if args.file == "-":
+        text = sys.stdin.read()
+    else:
+        try:
+            with open(args.file, encoding="utf-8") as fh:
+                text = fh.read()
+        except OSError as exc:
+            sys.stderr.write("gsp-case: cannot read %s: %s\n"
+                             % (args.file, exc))
+            return 1
+    good, bad = split_refusals(text)
+    for label, ids in (("evidenced", good), ("unevidenced", bad)):
+        print("%s: %s" % (label,
+                          " ".join("F%d" % n for n in ids) or "none"))
+    return 0
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="gsp-case", description=__doc__)
-    ap.add_argument("--cache", required=True, help="$GSP_CACHE")
-    ap.add_argument("--pr", required=True, type=int)
+    # Required for every subcommand that touches the case file, which is
+    # every one but FR-018's `refusals`: that reads one comment handed to
+    # it and writes nothing, so it has no PR and no cache to be given.
+    # Enforced below rather than by argparse, so a missing pair is still
+    # one error message from one place.
+    ap.add_argument("--cache", default=None, help="$GSP_CACHE")
+    ap.add_argument("--pr", default=None, type=int)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     b = sub.add_parser("build", help="rebuild the case file")
@@ -809,7 +895,13 @@ def main(argv: list[str]) -> int:
     e.add_argument("--cap", default=None)
     e.set_defaults(func=cmd_escalate)
 
+    r = sub.add_parser("refusals", help="FR-018's refused-id split")
+    r.add_argument("file", help="a round comment, or - for stdin")
+    r.set_defaults(func=cmd_refusals)
+
     args = ap.parse_args(argv)
+    if args.cmd != "refusals" and (args.cache is None or args.pr is None):
+        ap.error("--cache and --pr are required for '%s'" % args.cmd)
     return args.func(args)
 
 

@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""The per-branch author ledger (ENS-GSP-INDEP-001 FR-003..FR-006).
+
+`gsp` chose a reviewer by configuration and hoped. The rule it hoped
+for - the reviewer is never the model that wrote the code in that PR -
+could not even be CHECKED, because nothing in $GSP_CACHE answered "which
+model wrote this branch": a fallback.log row has no PR column and no
+branch column. This file is that answer, and the only one.
+
+Three commands:
+
+    record <branch> <provider/model> [--recipe R]
+                            append one row for an author round that
+                            landed (FR-003)
+    families <branch> [--repo-dir D] [--base B]
+                            who may NOT review this branch (FR-004,
+                            FR-005)
+    models <branch>         which rung is the IDENTICAL one (FR-004)
+
+The ledger is one append-only TSV per branch under $GSP_CACHE/authors/,
+four tab-separated fields - ISO8601 timestamp, the `provider/model`
+verbatim, the resolved family, and the recipe ("-" when none was
+named). Nothing here rewrites or truncates a row.
+
+Every write is best-effort in exactly the sense fallback.log's rows
+are: a ledger that cannot be written MUST NOT change a classification,
+a return code or a path (FR-003). `record` therefore exits 0 on an
+unwritable cache, and the missing row later reads as `unverified`
+(FR-015), which is the honest degradation and never a false `verified`.
+
+The branch SLUG replaces every character outside [A-Za-z0-9._-] with
+"-", which maps `spec/foo` to `spec-foo`. Two distinct branches can
+collide onto one slug, and that is stated rather than engineered away: a
+collision can only ADD author families to a branch's set, so it can drop
+a reviewer that need not have been dropped - never admit one that should
+have been. Erring toward more independence is the right direction here,
+which is why no hash disambiguator exists.
+
+Families come from TWO sources, and `models` from only the first:
+
+  1. the ledger, which names the exact rung that served;
+  2. the `Co-Authored-By:` trailers of origin/<base>..<head>, which name
+     a vendor and never a rung (FR-005) - so a trailer can contribute a
+     family and can never contribute a model.
+
+The second source catches the Claude Code sessions that author PRs by
+hand, which is exactly the population the ledger cannot see. A trailer
+matching neither vendor rule contributes NOTHING: it is not an error and
+it is not `unknown`, because guessing a vendor from an unrecognised name
+is how a wrong family gets a correct reviewer dropped. A git invocation
+that fails - no such ref, no remote, not a repository - contributes
+nothing either; `families` answers from whatever sources it has.
+
+With nothing known at all the answer is exactly `unknown`, exit 0
+(FR-006). `unknown` is a VALUE, not an error: the round runs and is
+labelled, because a human-authored PR has no ledger row and may have no
+recognised trailer, and refusing it would refuse the normal case.
+
+The family of a `provider/model` is resolved through
+libexec/gsp-models' `families` reader and nowhere else (FR-002): there
+is no second family table in this repository, so a family cannot drift
+between the registry and the guard.
+"""
+from __future__ import annotations
+import argparse
+import datetime
+import importlib.machinery
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+
+# FR-005's two vendor rules, matched case-insensitively against the
+# trailer's WHOLE value. Deliberately short: this is a recogniser, not a
+# vendor directory, and an unrecognised name must fall through to
+# "contributes nothing" rather than to a guess.
+TRAILER_RULES = (
+    (("claude", "anthropic.com"), "anthropic"),
+    (("codex", "chatgpt", "gpt", "openai.com"), "openai"),
+)
+UNKNOWN = "unknown"
+SLUG_RE = re.compile(r"[^A-Za-z0-9._-]")
+TRAILER_RE = re.compile(r"^\s*co-authored-by:\s*(.+?)\s*$", re.I)
+
+
+def slug_of(branch: str) -> str:
+    """The ledger filename stem for a branch (FR-003)."""
+    return SLUG_RE.sub("-", branch or "")
+
+
+def _here(name: str) -> str | None:
+    """Resolve a sibling helper, then the installed one.
+
+    The same two-location convention bin/gsp uses for every libexec
+    helper, so a worktree under test reads its own copy and an installed
+    gsp reads ~/.local/libexec.
+    """
+    for cand in (os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              name),
+                 os.path.expanduser("~/.local/libexec/" + name)):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def _models_module():
+    """Load libexec/gsp-models as a module, or None.
+
+    It has no `.py` suffix - every helper in libexec is an executable
+    with a bare name - so a plain import cannot reach it.
+    """
+    path = os.environ.get("GSP_MODELS_LIB") or _here("gsp-models")
+    if not path:
+        return None
+    try:
+        spec = importlib.util.spec_from_loader(
+            "gsp_models", importlib.machinery.SourceFileLoader(
+                "gsp_models", path))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception:
+        return None
+    return mod
+
+
+class Families:
+    """FR-002's family reader, resolved once per process.
+
+    A registry that is missing or invalid degrades to "every key is its
+    own family", which is the same fail-closed answer FR-001 gives an
+    unregistered model: such a key matches no registered family, so it
+    is never dropped as an author family it has no part in, and it
+    matches itself, so it is still refused as its own reviewer.
+    """
+
+    def __init__(self, registry_path: str | None = None):
+        self._reg: dict = {}
+        self._mod = _models_module()
+        path = registry_path or os.environ.get("GSP_MODELS_REGISTRY") \
+            or _here("models.json")
+        if self._mod is not None and path:
+            try:
+                self._reg = self._mod.load(path)
+            except Exception:
+                self._reg = {}
+
+    def of(self, key: str) -> str:
+        if self._mod is None:
+            return key
+        return self._mod.family_of(self._reg, key)
+
+
+def ledger_path(cache: str, branch: str) -> str:
+    return os.path.join(cache, "authors", slug_of(branch) + ".tsv")
+
+
+def read_rows(cache: str, branch: str) -> list:
+    """Every row recorded for this branch, as (model, family, recipe).
+
+    An unreadable or absent ledger is an EMPTY ledger, never an error:
+    FR-006 turns "nothing known" into `unknown`, and a cache this
+    process cannot read is one of the ways nothing is known.
+    """
+    rows = []
+    try:
+        with open(ledger_path(cache, branch), encoding="utf-8") as fh:
+            for raw in fh:
+                parts = raw.rstrip("\n").split("\t")
+                if len(parts) < 3 or not parts[1].strip():
+                    continue
+                rows.append((parts[1], parts[2],
+                             parts[3] if len(parts) > 3 else "-"))
+    except OSError:
+        return []
+    return rows
+
+
+def trailer_families(repo_dir: str, base: str, branch: str) -> list:
+    """FR-005: the families the `Co-Authored-By:` trailers name.
+
+    Never raises and never reports: a git invocation that cannot answer
+    contributes nothing, exactly as an absent ledger does.
+    """
+    if not repo_dir or not os.path.isdir(repo_dir):
+        return []
+    head = branch if _resolves(repo_dir, branch) else "HEAD"
+    rng = "origin/%s..%s" % (base, head)
+    # %B, the whole message, not %b: a trailer belongs in the body and
+    # that is where every real one sits, but a message written with a
+    # single -m puts it on the subject's own paragraph, where %b cannot
+    # see it. Scanning the whole message costs nothing - the recogniser
+    # anchors on the trailer key - and misses nothing.
+    body = _git(repo_dir, ["log", "--format=%B", rng])
+    if body is None:
+        return []
+    found = []
+    for line in body.splitlines():
+        m = TRAILER_RE.match(line)
+        if not m:
+            continue
+        value = m.group(1).lower()
+        for needles, family in TRAILER_RULES:
+            if any(n in value for n in needles):
+                if family not in found:
+                    found.append(family)
+                break
+    return found
+
+
+def _git(repo_dir: str, args: list) -> str | None:
+    try:
+        out = subprocess.run(["git", "-C", repo_dir] + args,
+                             stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL,
+                             check=False)
+    except OSError:
+        return None
+    if out.returncode != 0:
+        return None
+    return out.stdout.decode("utf-8", "replace")
+
+
+def _resolves(repo_dir: str, ref: str) -> bool:
+    if not ref:
+        return False
+    return _git(repo_dir, ["rev-parse", "--verify", "--quiet",
+                           ref + "^{commit}"]) is not None
+
+
+def cmd_record(args: argparse.Namespace) -> int:
+    """FR-003: one row, append-only, best-effort by contract."""
+    fam = Families(args.registry).of(args.model)
+    row = "%s\t%s\t%s\t%s\n" % (
+        datetime.datetime.now().astimezone().replace(
+            microsecond=0).isoformat(),
+        args.model, fam, args.recipe or "-")
+    path = ledger_path(args.cache, args.branch)
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(row)
+    except OSError as exc:
+        # FR-003: never a non-zero exit. The caller is goose_run's `ok`
+        # arm, and a ledger write that fails must not turn a round that
+        # succeeded into one that did not.
+        print("gsp-authors: could not record %s for %s: %s"
+              % (args.model, args.branch, exc), file=sys.stderr)
+    return 0
+
+
+def cmd_families(args: argparse.Namespace) -> int:
+    """FR-004/FR-005/FR-006: who may not review this branch."""
+    fams = []
+    for _model, fam, _recipe in read_rows(args.cache, args.branch):
+        if fam.strip() and fam not in fams:
+            fams.append(fam)
+    for fam in trailer_families(args.repo_dir, args.base, args.branch):
+        if fam not in fams:
+            fams.append(fam)
+    if not fams:
+        print(UNKNOWN)
+        return 0
+    for fam in sorted(fams):
+        print(fam)
+    return 0
+
+
+def cmd_models(args: argparse.Namespace) -> int:
+    """FR-004: the exact rungs recorded, from the LEDGER only.
+
+    A trailer names a vendor, never a rung, so it can contribute a
+    family and never a model - which is why this command reads one
+    source where `families` reads two.
+    """
+    seen = []
+    for model, _fam, _recipe in read_rows(args.cache, args.branch):
+        if model not in seen:
+            seen.append(model)
+    for model in sorted(seen):
+        print(model)
+    return 0
+
+
+def main(argv: list) -> int:
+    ap = argparse.ArgumentParser(
+        prog="gsp-authors", description=__doc__.splitlines()[0])
+    ap.add_argument("--cache",
+                    default=os.environ.get("GSP_CACHE")
+                    or os.path.expanduser("~/.cache/gsp"),
+                    help="$GSP_CACHE (the ledger lives in its authors/)")
+    ap.add_argument("--registry", default=None,
+                    help="models.json; defaults to $GSP_MODELS_REGISTRY"
+                         " then the sibling copy")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    r = sub.add_parser("record", help="append one author round (FR-003)")
+    r.add_argument("branch")
+    r.add_argument("model", metavar="provider/model")
+    r.add_argument("--recipe", default="")
+
+    f = sub.add_parser("families",
+                       help="the branch's author families (FR-004)")
+    f.add_argument("branch")
+    f.add_argument("--repo-dir",
+                   default=os.environ.get("GSP_MAIN", ""),
+                   help="repository the trailers are read from")
+    f.add_argument("--base",
+                   default=os.environ.get("GSP_SPEC_BASE") or "dev",
+                   help="the base branch origin/<base> of the range")
+
+    m = sub.add_parser("models",
+                       help="the branch's recorded rungs (FR-004)")
+    m.add_argument("branch")
+
+    args = ap.parse_args(argv)
+    return {"record": cmd_record, "families": cmd_families,
+            "models": cmd_models}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

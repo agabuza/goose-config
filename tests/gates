@@ -119,10 +119,14 @@ grep -qx '### gates: echo one;;  echo two  ' "$G/c-fr001/gates-one.log" \
 $(head -8 "$G/c-fr001/gates-one.log")"; ok
 
 # --- FR-002/FR-010: a failing gate names its whole label --------------
+# `false install`, not `pnpm install`: the entry must fail on every
+# machine. With pnpm on PATH (nvm, corepack) `pnpm install` in the empty
+# fixture exits 0, no gate fails, and the case tested nothing. Two words
+# keep the old truncation (`install`) distinguishable from the label.
 c="$G/c-fr002"; t="$G/t-fr002"
-GSP_GATES='pnpm install' gg "$c" "$t" gates "$G/src" lbl >/dev/null 2>&1 \
+GSP_GATES='false install' gg "$c" "$t" gates "$G/src" lbl >/dev/null 2>&1 \
   || fail "FR-002 label run failed"
-grep -qx 'GATE FAILED: pnpm install' "$c/gates-lbl.log" \
+grep -qx 'GATE FAILED: false install' "$c/gates-lbl.log" \
   || fail "FR-002 the failure line is not the whole label (OD-002):
 $(grep GATE "$c/gates-lbl.log")"; ok
 grep -qx 'GATE FAILED: install' "$c/gates-lbl.log" \

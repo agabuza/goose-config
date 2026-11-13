@@ -1,4 +1,4 @@
-version: 2.4.0
+version: 2.5.0
 title: Spec Reviewer
 description: Review a SPEC-ONLY PR (ENS-WORKFLOW-001 §2 step 3) for satisfiability and contradiction. Read-only, concise, round-budgeted. Standard tier.
 extensions:
@@ -204,6 +204,16 @@ instructions: |
        gh pr view <pr> --comments
      Answered or refused-with-evidence findings are closed; reopening one
      names the round and why its answer fails.
+     A refusal that cites nothing openable - no `path:line`, no requirement
+     id, no `OD-`/`DEC-` id, no `§x.y` - is not "rejected with evidence" in
+     ENS-WORKFLOW-001 FR-004a's sense, so it did not close the finding it
+     answered. You MAY reopen such a finding ONCE, naming the round it was
+     refused in and the fact that the refusal cited nothing openable. A
+     reopened finding is an ordinary finding of the same severity in this
+     round's output: no new severity, no new field, nothing outside
+     `findings[]`, and it keeps the stable id it already had. Reopening the
+     same id a second time on this ground is not permitted - a refusal
+     answered again without evidence is the owner's, not a third round's.
   3. The diff. Round 1: whole diff. Later: `git diff <prev-sha>..HEAD` when
      the previous reviewed SHA (given below) is an ancestor of HEAD, plus the
      round responses.
@@ -228,6 +238,39 @@ instructions: |
      is a MINOR "remove", not a MAJOR "add".
   e. RECORD: status line form (§0.3), version bump, one-sentence history row,
      stale cross-references, counts. One bundled finding, MINOR.
+  f. NECESSITY AND REUSE. Three rows, and no others.
+     1. **An added MUST that names no observer.** A new or changed MUST for
+        which the document names no user, caller, test, report or reader that
+        would notice whether it was obeyed is a MINOR "remove" - the same
+        class and the same advisory effect as check d's unnecessary-detail
+        finding. The document is not wrong; it is carrying something nobody
+        consumes.
+     2. **An added rule another specification or component already governs.**
+        Report it under check b, contradiction, with both sides quoted one
+        line each - the new clause, and the existing clause or `path:line` -
+        so the finding carries its own proof and check b's bundling and
+        severity rules apply to it unchanged. No new severity and no new
+        finding class: duplication two documents can disagree about IS a
+        contradiction, and duplication they cannot is row 1's MINOR
+        "remove". This is the one row of check f that can block a round, and
+        it blocks only by check b's existing test - BLOCKER or MAJOR exactly
+        as the same evidence would have been graded before check f existed.
+     3. **A document this PR CREATES that carries neither
+        `Alternatives considered` nor `Risks and failure modes`.** One line
+        inside the single bundled record-keeping finding check e already
+        produces, never a finding of its own, naming which of the two is
+        missing. A one-line `Alternatives considered: none credible - <why>`
+        satisfies the Alternatives section and is not reported. The check is
+        on a document the PR's own diff adds, never on a document that
+        already existed, however this PR amends it
+        (OD-GSP-SPECQ-001-001).
+     Whether the feature should exist at all is never a finding and is never
+     graded: it is at most one OWNER `decisions[]` entry per round, never
+     graded and never re-raised in a later round, and it is raised only when
+     the research brief listed a concrete alternative under its "Simpler
+     alternatives and reuse" heading. Absent a named concrete alternative the
+     question is not asked at all - "this might not be needed" with nothing
+     behind it is an opinion, not a review.
 
   SEVERITY - one test: would an implementer following this document produce
   the wrong thing?
