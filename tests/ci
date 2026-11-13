@@ -1,0 +1,601 @@
+# ENS-GSP-GATES-001 §4.9: one case per FR row, sourced by tests/run.
+#
+# §4.9 is the only section of that specification about this repository's
+# own gate: the constitution's H-01 `bash tests/run`, run by something
+# that cannot forget to run it. These cases hold
+# .github/workflows/gate.yml to FR-022 to FR-027 so the workflow cannot
+# rot (FR-028), and hold tests/continuity's `main:`-relative comparison
+# to the guard FR-029 names.
+#
+# Every case is offline and local: the workflow is parsed with python3
+# and yaml (the form tests/hardening:936 and tests/amendment:188 use for
+# recipes), the assertions are made on the parsed structure wherever a
+# key is what is being checked, and nothing here runs the gate, reaches
+# a network, calls a model or needs a `main` ref. The checker below is a
+# heredoc rather than a libexec/ entry point because it has no caller
+# outside this suite (FR-028, constitution H-02).
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+CI="$tmp/ci"; mkdir -p "$CI"
+WFD="$repo/.github/workflows"
+WF="$WFD/gate.yml"
+CK="$CI/check.py"
+
+[[ -d $WFD ]] || fail "FR-022 $WFD does not exist"
+[[ -r $WF ]] || fail "FR-022 $WF does not exist"; ok
+# the snapshot FR-028's last case compares against: no fault
+# below may reach the tracked file
+cp "$WF" "$CI/gate.yml.orig"
+
+cat > "$CK" <<'PY'
+"""One requirement of ENS-GSP-GATES-001 §4.9 per mode.
+
+    check.py <FR-0nn|parse|snippet> <workflows-dir>
+
+Exits 0 when the directory satisfies that requirement, and 1 with the
+reason on stdout when it does not. The directory is an argument so a
+case can drive the same check over a faulted copy of the workflow in a
+temporary directory, leaving the tracked file untouched (FR-028).
+"""
+import os
+import re
+import sys
+
+import yaml
+
+MODE = sys.argv[1]
+WD = sys.argv[2]
+GATE = os.path.join(WD, "gate.yml")
+
+# FR-023: the suite executes none of these and shims the three CLIs it
+# drives, so no step may name one.
+BAD_TOOLS = ("pnpm", "npm", "node", "goose", "codex")
+# FR-023: the one package the preflight may install. PyYAML is the only
+# entry that is not certain on a GitHub ubuntu-latest image.
+PACKAGES = ("python3-yaml",)
+# FR-023: every tool the suite executes, plus the module it imports.
+ENTRIES = ("bash", "git", "python3", "yaml", "flock", "timeout",
+           "mktemp", "stat", "date", "find", "xargs", "grep", "sed",
+           "awk")
+
+
+def die(msg):
+    print("%s %s" % (MODE, msg))
+    sys.exit(1)
+
+
+def files():
+    out = []
+    for n in sorted(os.listdir(WD)):
+        if n.endswith(".yml") or n.endswith(".yaml"):
+            out.append(os.path.join(WD, n))
+    if not out:
+        die("no workflow file under %s" % WD)
+    return out
+
+
+def raw(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def load(path):
+    try:
+        return yaml.safe_load(raw(path)) or {}
+    except Exception as exc:                     # noqa: BLE001
+        die("%s does not parse as YAML: %s" % (os.path.basename(path),
+                                               exc))
+
+
+def on_of(doc):
+    # PyYAML reads a bare `on:` key as the boolean True, so both keys
+    # have to be looked for.
+    for key in (True, "on"):
+        if key in doc:
+            return doc[key] or {}
+    die("the workflow carries no on: block")
+
+
+def jobs_of(doc, name="the workflow"):
+    got = doc.get("jobs")
+    if not isinstance(got, dict) or not got:
+        die("%s carries no jobs:" % name)
+    return got
+
+
+def steps_of(job):
+    return job.get("steps") or []
+
+
+def step_text(step):
+    parts = [str(step.get(k) or "")
+             for k in ("name", "run", "uses", "shell")]
+    for key, val in (step.get("env") or {}).items():
+        parts.append("%s %s" % (key, val))
+    return "\n".join(parts)
+
+
+def bad_env(env, where):
+    for key in (env or {}):
+        up = str(key).upper()
+        if up.endswith("TOKEN") or up.endswith("KEY"):
+            die("%s declares the env key %s" % (where, key))
+
+
+def gate_step():
+    """The gate job and the one step that runs the suite.
+
+    A `bash tests/run` line that is not inside a shell comment, so the
+    command named in a comment elsewhere in the file does not read as a
+    second gate step.
+    """
+    doc = load(GATE)
+    job = jobs_of(doc).get("gate")
+    if not isinstance(job, dict):
+        die("the workflow carries no `gate` job")
+    found = []
+    for step in steps_of(job):
+        for line in (step.get("run") or "").splitlines():
+            text = line.strip()
+            if text.startswith("#"):
+                continue
+            if re.match(r"bash tests/run(\s|$)", text):
+                found.append(step)
+                break
+    if len(found) != 1:
+        die("%d steps in the gate job run `bash tests/run`" % len(found))
+    return doc, job, found[0]
+
+
+def word(needle, haystack):
+    return re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(needle),
+                     haystack) is not None
+
+
+def fr022():
+    doc, job, step = gate_step()
+    trig = on_of(doc)
+    if "pull_request" not in trig:
+        die("on: carries no pull_request trigger")
+    pull = trig["pull_request"] or {}
+    if not isinstance(pull, dict):
+        die("pull_request: is neither empty nor a mapping")
+    for key in ("branches", "branches-ignore", "paths", "paths-ignore"):
+        if key in pull:
+            die("pull_request carries a %s: filter" % key)
+    for key in ("paths", "paths-ignore"):
+        if key in trig:
+            die("on: carries a top-level %s: filter" % key)
+    push = trig.get("push")
+    if not isinstance(push, dict):
+        die("on: carries no push trigger")
+    if push.get("branches") != ["main"]:
+        die("push.branches is %r, not ['main']" % (push.get("branches"),))
+    extra = sorted(set(push) - {"branches"})
+    if extra:
+        die("push carries more than branches: %s" % extra)
+    if job.get("runs-on") != "ubuntu-latest":
+        die("the gate job runs on %r" % (job.get("runs-on"),))
+    if step.get("shell") != "bash":
+        die("the gate step does not declare shell: bash")
+    run = step.get("run") or ""
+    if "|| true" in run:
+        die("the gate step carries || true")
+    if re.search(r"(?<![\w-])head(?![\w-])", run):
+        die("the gate step pipes its capture through head")
+    for jid, other in jobs_of(load(GATE)).items():
+        if "continue-on-error" in other:
+            die("job %s declares continue-on-error" % jid)
+        for item in steps_of(other):
+            if "continue-on-error" in item:
+                die("a step of job %s declares continue-on-error" % jid)
+    if "status=$?" in run and 'exit "$status"' not in run:
+        die("the gate step records the status and never re-raises it")
+    for item in steps_of(job):
+        if "actions/checkout" in str(item.get("uses") or ""):
+            if (item.get("with") or {}).get("ref"):
+                die("the checkout pins a ref, not the merge result")
+
+
+def fr023():
+    doc, job, step = gate_step()
+    steps = steps_of(job)
+    pre = "\n".join((s.get("run") or "")
+                    for s in steps[:steps.index(step)])
+    if not pre.strip():
+        die("no preflight step runs before the gate")
+    for entry in ENTRIES:
+        if not word(entry, pre):
+            die("the preflight step never names %s" % entry)
+    for match in re.finditer(r"apt-get\s+install[^\n]*", raw(GATE)):
+        for token in match.group(0).split():
+            if token.startswith("-") or token in ("apt-get", "install"):
+                continue
+            if token not in PACKAGES:
+                die("installs a package outside %s: %s"
+                    % (list(PACKAGES), token))
+    for path in files():
+        base = os.path.basename(path)
+        for jid, other in jobs_of(load(path), base).items():
+            for item in steps_of(other):
+                low = step_text(item).lower()
+                for bad in BAD_TOOLS:
+                    if bad in low:
+                        die("%s job %s names %s in a step"
+                            % (base, jid, bad))
+
+
+def fr024():
+    for path in files():
+        base = os.path.basename(path)
+        text = raw(path)
+        if re.search(r"secrets\s*\.", text):
+            die("%s references secrets." % base)
+        if "pull_request_target" in text:
+            die("%s names pull_request_target" % base)
+        doc = load(path)
+        perms = doc.get("permissions")
+        if perms != {"contents": "read"}:
+            die("%s top-level permissions is %r, not {contents: read}"
+                % (base, perms))
+        bad_env(doc.get("env"), "%s top level" % base)
+        for jid, job in jobs_of(doc, base).items():
+            if "permissions" in job:
+                die("%s job %s declares its own permissions"
+                    % (base, jid))
+            bad_env(job.get("env"), "%s job %s" % (base, jid))
+            for step in steps_of(job):
+                bad_env(step.get("env"),
+                        "%s job %s step" % (base, jid))
+                if re.search(r"\bgh\s", step.get("run") or ""):
+                    die("%s job %s runs gh" % (base, jid))
+
+
+def fr025():
+    for path in files():
+        base = os.path.basename(path)
+        doc = load(path)
+        for jid, job in jobs_of(doc, base).items():
+            budget = job.get("timeout-minutes")
+            if isinstance(budget, bool) or not isinstance(budget, int):
+                die("%s job %s declares timeout-minutes %r"
+                    % (base, jid, budget))
+            if budget > 30:
+                die("%s job %s allows %d minutes" % (base, jid, budget))
+        conc = doc.get("concurrency")
+        if not isinstance(conc, dict):
+            die("%s carries no concurrency: block" % base)
+        group = str(conc.get("group") or "")
+        for key in ("github.workflow", "github.ref"):
+            if key not in group:
+                die("%s concurrency.group does not name %s"
+                    % (base, key))
+        cancel = conc.get("cancel-in-progress")
+        if cancel is True:
+            die("%s cancel-in-progress is the bare literal true" % base)
+        if "pull_request" not in str(cancel):
+            die("%s cancel-in-progress %r does not name pull_request"
+                % (base, cancel))
+    if jobs_of(load(GATE))["gate"].get("timeout-minutes") != 30:
+        die("the gate job's budget is not 30 minutes")
+
+
+def fr026():
+    doc = load(GATE)
+    jobs = jobs_of(doc)
+    always = [jid for jid, job in jobs.items()
+              if re.sub(r"[${}\s]", "", str(job.get("if") or ""))
+              == "always()"]
+    if len(always) != 1:
+        die("%d jobs declare if: always() - %s" % (len(always), always))
+    rid = always[0]
+    rep = jobs[rid]
+    if rep.get("name") is not None and rep["name"] != rid:
+        die("the reporting job's name %r is not its id %r"
+            % (rep["name"], rid))
+    needs = rep.get("needs")
+    if isinstance(needs, str):
+        needs = [needs]
+    needs = set(needs or [])
+    other = set(jobs) - {rid}
+    if needs != other:
+        die("%s needs: %s, not every other job id %s"
+            % (rid, sorted(needs), sorted(other)))
+    blob = "\n".join(step_text(s) for s in steps_of(rep))
+    if "success()" in blob:
+        die("%s calls success() instead of comparing results" % rid)
+    if "result" not in blob:
+        die("%s never reads the needed results" % rid)
+    if not word("success", blob):
+        die("%s never compares a result against success" % rid)
+
+
+def fr027():
+    doc, job, step = gate_step()
+    run = step.get("run") or ""
+    if step.get("shell") != "bash":
+        die("the gate step does not declare shell: bash")
+    if '>> "$GITHUB_STEP_SUMMARY"' not in run:
+        die("the gate step never appends to GITHUB_STEP_SUMMARY")
+    if "GITHUB_SHA" not in run:
+        die("the summary never names the sha it gated")
+    if "tee " not in run:
+        die("the gate step never captures the gate's output")
+    if re.search(r"ok: [0-9]+ checks passed", run):
+        die("the ok: line is a literal, not matched out of the capture")
+    if "ok: [0-9]" not in run:
+        die("the ok: line is not matched out of the captured output")
+    if "FAIL: " not in run:
+        die("the summary carries no FAIL: branch for a red gate")
+    if "|| true" in run:
+        die("the capture swallows the gate's status")
+    if re.search(r"(?<![\w-])head(?![\w-])", run):
+        die("the capture closes the pipe early with head")
+    bounds(run)
+
+
+def bounds(run):
+    lines = run.splitlines()
+    begin = [i for i, l in enumerate(lines)
+             if "--- gate summary begin" in l]
+    end = [i for i, l in enumerate(lines)
+           if "--- gate summary end" in l]
+    if len(begin) != 1 or len(end) != 1 or end[0] <= begin[0]:
+        die("the summary block is not delimited for tests/ci to drive")
+    return lines, begin[0], end[0]
+
+
+def snippet():
+    _doc, _job, step = gate_step()
+    lines, begin, end = bounds(step.get("run") or "")
+    sys.stdout.write("\n".join(lines[begin + 1:end]) + "\n")
+
+
+def parse():
+    for path in files():
+        doc = load(path)
+        if not isinstance(doc, dict):
+            die("%s is not a mapping" % os.path.basename(path))
+        jobs_of(doc, os.path.basename(path))
+
+
+MODES = {"FR-022": fr022, "FR-023": fr023, "FR-024": fr024,
+         "FR-025": fr025, "FR-026": fr026, "FR-027": fr027,
+         "parse": parse, "snippet": snippet}
+if MODE not in MODES:
+    die("is not a mode this checker knows")
+MODES[MODE]()
+PY
+
+# cck <mode> [dir]: one checker run against the real workflows
+# directory unless another is named.
+cck() { python3 "$CK" "$1" "${2:-$WFD}"; }
+
+# cifault <name> [sed args...]: a workflows directory under $tmp
+# holding a copy of the tracked gate.yml with a fault injected. The
+# tracked file is never written (FR-028).
+cifault() {
+  local n=$1; shift
+  local d="$CI/f-$n"
+  rm -rf "$d"; mkdir -p "$d"
+  if [[ $# -gt 0 ]]; then sed "$@" "$WF" > "$d/gate.yml"
+  else cp "$WF" "$d/gate.yml"; fi
+  printf '%s\n' "$d"
+}
+
+# --- FR-028: every file under .github/workflows/ parses -------------
+cck parse || fail "FR-028 a workflow file does not parse"; ok
+
+# --- FR-022: the trigger, the runner and the gate step -------------
+cck FR-022 || fail "FR-022 $(cck FR-022)"; ok
+# a branches: filter on pull_request would ungate a PR onto a shared
+# feature branch or a stacked spec/* branch
+d=$(cifault fr022a \
+      -e 's#^  pull_request:$#  pull_request:\n    branches: [main]#')
+cck FR-022 "$d" >/dev/null 2>&1 \
+  && fail "FR-022 accepts a branches: filter on pull_request"; ok
+# the injected fault FR-028 names: a `|| true` on the gate step
+d=$(cifault fr022b -e 's#tee "$log"#tee "$log" || true#')
+cck FR-022 "$d" >/dev/null 2>&1 \
+  && fail "FR-022 accepts || true on the gate step"; ok
+# and a paths: filter, which a doc-only PR would slip through
+d=$(cifault fr022c \
+      -e 's#^  pull_request:$#  pull_request:\n    paths: ["bin/**"]#')
+cck FR-022 "$d" >/dev/null 2>&1 \
+  && fail "FR-022 accepts a paths: filter"; ok
+
+# --- FR-023: the preflight, the package set, the absent toolchain ---
+cck FR-023 || fail "FR-023 $(cck FR-023)"; ok
+# an entry dropped from the preflight list
+d=$(cifault fr023a -e '/"flock|/d')
+cck FR-023 "$d" >/dev/null 2>&1 \
+  && fail "FR-023 accepts a preflight missing flock"; ok
+# a package outside the one set the preflight may install
+d=$(cifault fr023b \
+      -e 's#recommends python3-yaml#recommends python3-yaml jq#')
+cck FR-023 "$d" >/dev/null 2>&1 \
+  && fail "FR-023 accepts an extra package"; ok
+# a step naming a toolchain the suite never executes. Written as a
+# second file in the directory, because FR-023's scan iterates the
+# directory rather than naming one file.
+d=$(cifault fr023c)
+cat > "$d/toolchain.yml" <<'YML'
+name: toolchain
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: pnpm install
+        shell: bash
+YML
+cck FR-023 "$d" >/dev/null 2>&1 \
+  && fail "FR-023 accepts a step driving a toolchain"; ok
+
+# --- FR-024: no secret, no token, no widened permission ------------
+cck FR-024 || fail "FR-024 $(cck FR-024)"; ok
+# the injected fault FR-028 names: a secrets. reference, in a workflow
+# added beside the gate
+d=$(cifault fr024a)
+sed -e 's#^name: toolchain$#name: leak#' \
+    -e 's#      - run: pnpm install#      - run: echo hello#' \
+    "$CI/f-fr023c/toolchain.yml" > "$d/leak.yml"
+cat >> "$d/leak.yml" <<'YML'
+        env:
+          A: ${{ secrets.ANY }}
+YML
+cck FR-024 "$d" >/dev/null 2>&1 \
+  && fail "FR-024 accepts a secrets. reference"; ok
+# an env key ending TOKEN
+d=$(cifault fr024b -e 's#          RESULTS: #          GSP_TOKEN: #')
+cck FR-024 "$d" >/dev/null 2>&1 \
+  && fail "FR-024 accepts an env key ending TOKEN"; ok
+# a job widening the top-level permission
+d=$(cifault fr024c -e 's#^    runs-on: ubuntu-latest$#\
+    permissions:\n      contents: write\n    runs-on: ubuntu-latest#')
+cck FR-024 "$d" >/dev/null 2>&1 \
+  && fail "FR-024 accepts a job-level permissions block"; ok
+# the top-level block itself widened
+d=$(cifault fr024d -e 's#^  contents: read$#  contents: write#')
+cck FR-024 "$d" >/dev/null 2>&1 \
+  && fail "FR-024 accepts contents: write"; ok
+
+# --- FR-025: the budget and the concurrency rule -------------------
+cck FR-025 || fail "FR-025 $(cck FR-025)"; ok
+# the injected fault FR-028 names: a removed timeout-minutes
+d=$(cifault fr025a -e '/^    timeout-minutes:/d')
+cck FR-025 "$d" >/dev/null 2>&1 \
+  && fail "FR-025 accepts a job with no timeout-minutes"; ok
+# a budget above the half hour the gate is allowed
+d=$(cifault fr025b -e 's#^    timeout-minutes: 30$#    timeout-minutes: 360#')
+cck FR-025 "$d" >/dev/null 2>&1 \
+  && fail "FR-025 accepts a budget above 30 minutes"; ok
+# a bare `true`, which would cancel a push run on main too
+d=$(cifault fr025c \
+      -e 's#^  cancel-in-progress: .*$#  cancel-in-progress: true#')
+cck FR-025 "$d" >/dev/null 2>&1 \
+  && fail "FR-025 accepts a bare cancel-in-progress: true"; ok
+# a group that does not name the ref, so two PRs would share one group
+d=$(cifault fr025d -e 's#^  group: .*$#  group: ${{ github.workflow }}#')
+cck FR-025 "$d" >/dev/null 2>&1 \
+  && fail "FR-025 accepts a group that does not name github.ref"; ok
+
+# --- FR-026: one name reports every job ----------------------------
+cck FR-026 || fail "FR-026 $(cck FR-026)"; ok
+# the injected fault FR-028 names: a second job absent from needs:
+d=$(cifault fr026a)
+cat >> "$d/gate.yml" <<'YML'
+
+  extra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo extra
+        shell: bash
+YML
+cck FR-026 "$d" >/dev/null 2>&1 \
+  && fail "FR-026 accepts a job absent from the reporting needs:"; ok
+# success(), which passes for a skipped needed job
+d=$(cifault fr026b \
+      -e 's#\[ "\$r" != success \]#${{ success() }}#')
+cck FR-026 "$d" >/dev/null 2>&1 \
+  && fail "FR-026 accepts a reporting step calling success()"; ok
+# the reporting job dropped altogether
+d=$(cifault fr026c -e '/^    if: always()$/d')
+cck FR-026 "$d" >/dev/null 2>&1 \
+  && fail "FR-026 accepts a workflow with no always() job"; ok
+
+# --- FR-027: the step summary carries the gate's own line ----------
+cck FR-027 || fail "FR-027 $(cck FR-027)"; ok
+# the count written as a literal instead of matched out of the capture
+d=$(cifault fr027a -e 's#ok=\$(sed.*#ok="ok: 3 checks passed"#' \
+                    -e '/"\$log" | tail -n 1)/d')
+cck FR-027 "$d" >/dev/null 2>&1 \
+  && fail "FR-027 accepts a literal ok: line"; ok
+# the summary dropped
+d=$(cifault fr027b -e 's#} >> "\$GITHUB_STEP_SUMMARY"#} >/dev/null#')
+cck FR-027 "$d" >/dev/null 2>&1 \
+  && fail "FR-027 accepts a gate step that writes no summary"; ok
+# the capture piped through head, the defect 75dcba2 cost once already
+d=$(cifault fr027c -e 's#tee "\$log"#tee "$log" | head -5#')
+cck FR-027 "$d" >/dev/null 2>&1 \
+  && fail "FR-027 accepts a head on the capture"; ok
+
+# FR-027: the workflow's own summary block, driven over two captured
+# fixtures - one green, one red - without running the gate.
+cck snippet > "$CI/summary.sh" || fail "FR-027 no summary block to drive"
+printf 'ok: 1 checks passed\n' > "$CI/unused.log"
+printf 'a check\nok: 3 checks passed\n' > "$CI/green.log"
+printf 'a check\nFAIL: §7.6 recipes/pr-review.yaml version\n' \
+  > "$CI/red.log"
+log="$CI/green.log" GITHUB_SHA=0ddba11 \
+  GITHUB_STEP_SUMMARY="$CI/green.md" bash -eo pipefail "$CI/summary.sh" \
+  || fail "FR-027 the summary block failed on a green capture"
+grep -qF 'ok: 3 checks passed' "$CI/green.md" \
+  || fail "FR-027 the green summary carries no ok: line:
+$(cat "$CI/green.md")"; ok
+grep -qF '0ddba11' "$CI/green.md" \
+  || fail "FR-027 the green summary names no sha"; ok
+log="$CI/red.log" GITHUB_SHA=0ddba11 \
+  GITHUB_STEP_SUMMARY="$CI/red.md" bash -eo pipefail "$CI/summary.sh" \
+  || fail "FR-027 the summary block failed on a red capture"
+grep -qF 'FAIL: §7.6 recipes/pr-review.yaml version' "$CI/red.md" \
+  || fail "FR-027 the red summary carries no FAIL: line:
+$(cat "$CI/red.md")"; ok
+grep -qE 'ok: [0-9]+ checks passed' "$CI/red.md" \
+  && fail "FR-027 the red summary printed a count"; ok
+
+# --- FR-028: this suite is sourced the way the others are ----------
+grep -q '^source "$here/ci"$' "$repo/tests/run" \
+  || fail "FR-028 tests/run does not source tests/ci"; ok
+# the checker knows one mode per requirement in §4.9 and refuses any
+# other, so a requirement cannot quietly lose its case
+for f in FR-022 FR-023 FR-024 FR-025 FR-026 FR-027; do
+  cck "$f" >/dev/null || fail "FR-028 no case for $f"
+done; ok
+cck FR-030 >/dev/null 2>&1 \
+  && fail "FR-028 the checker accepted an unknown mode"; ok
+# every fault above was applied to a copy under $tmp: the tracked file
+# is byte-identical to the snapshot taken before the first case
+cmp -s "$WF" "$CI/gate.yml.orig" \
+  || fail "FR-028 a fault case wrote the tracked workflow"; ok
+
+# --- §7.11: the two files §4.9 adds are data, mode 644 -------------
+m=$(stat -c '%a' "$repo/tests/ci")
+[[ $m == 644 ]] || fail "§7.11 tests/ci is mode $m, not 644"; ok
+m=$(stat -c '%a' "$WF")
+[[ $m == 644 ]] || fail "§7.11 gate.yml is mode $m, not 644"; ok
+
+# --- FR-029: the gate skips nothing silently -----------------------
+# The one condition FR-029 names: tests/continuity's §7.6 comparison
+# carries the `cmp` guard tests/gates:388-395 already had, so a
+# checkout whose `main` ref is at or after the merge it gates does not
+# fail on every commit. No `main` ref is needed to read it.
+python3 - "$repo/tests/continuity" <<'PY' \
+  || fail "FR-029 the §7.6 comparison has no cmp guard"
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"for r in pr-review pr-fix[^\n]*\n.*?\ndone\n",
+              text, re.S)
+assert m, "the §7.6 version loop is gone"
+block = m.group(0)
+assert "cmp -s" in block, "no cmp guard in the §7.6 loop"
+assert block.index("cmp -s") < block.index("version is still main's"), \
+    "the cmp guard comes after the failure it has to prevent"
+PY
+ok
+
+rm -rf "$CI"/f-*
+unset -f cck cifault
+unset CI WFD WF CK d m

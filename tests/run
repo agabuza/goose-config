@@ -134,6 +134,18 @@ source "$here/provenance"
 # unrelated failure. Every case is offline - no pnpm, no network, no
 # model call.
 source "$here/gates"
+
+# ENS-GSP-GATES-001 §4.9 CI cases, sourced immediately after the gates
+# suite: §4.9 is about this repository's own gate - the command this
+# very file is - being run by something that cannot forget to run it,
+# so the two belong together. Same placement and the same reason as the
+# suites above: ahead of the corpus cases, so the workflow's trigger,
+# its preflight, its budget, its one reporting name and its step
+# summary are never hidden behind an unrelated failure. Every case is
+# offline: the workflow files are parsed with python3 and yaml, every
+# injected fault is applied to a copy under $tmp, and no case runs the
+# gate, reaches a network or needs a `main` ref (FR-028).
+source "$here/ci"
 # ENS-WORKFLOW-001 §4.3 live-defect cases (retro 2026-10-18): a PR
 # argument must be a number and -h/--help must print help, both before any
 # lock, log, cache write or gh call. Same placement and the same reason:
