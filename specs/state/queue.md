@@ -17,3 +17,4 @@
 | #137 | feat(gsp-specq): gsp paraphrase, the owner-facing comprehension read (FR-016..FR-021) | feat/gsp-paraphrase |
 | #138 | feat(gsp-skill): ENS-GSP-SKILL-001 FR-022 the upstream brainstorm hand-off | docs/gsp-brainstorm-handoff |
 | #145 | fix(tests): the FR-002 failing gate fails on every machine | fix/tests-gates-portable-failing-gate |
+| #146 | integration: every open PR consolidated (INDEP, SKILL two-vendor, CONT, SPECQ + paraphrase, ASBUILT, #116, #145) | integration/2026-11-12-egm-gsp |
