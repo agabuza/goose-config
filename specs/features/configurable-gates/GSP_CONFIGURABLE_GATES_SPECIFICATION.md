@@ -291,6 +291,15 @@ Read on `main` at `5f8dce8` on 2026-11-13, for §4.9:
   comparisons take their skip path, the suite runs fewer checks than it
   runs in a checkout that has the ref, and it prints the same
   `ok: <N> checks passed` shape either way.
+- A fresh `--single-branch` clone of `5f8dce8` on the owner's host did
+  not reach green either, and not at the same place twice: two runs
+  stopped inside `tests/ladder`'s FR-009 case with status 128 and no
+  `FAIL:` line, while a third, slowed by an xtrace fd, got past it and
+  failed `tests/gates` FR-006's post-`TERM` cleanup wait instead (ten
+  0.2 s polls over the `t-fr006b` root). Neither cause is isolated
+  here. What the three runs establish is the weaker and sufficient
+  fact: nothing today says whether this suite passes anywhere but a
+  checkout the owner has been running it in.
 - Three regressions were green on the branch that introduced them and
   red once merged, each fixed on the 2026-11-12 integration branch and
   on no PR before it: `75dcba2` (a SIGPIPE race in `tests/prguard`,
@@ -854,7 +863,14 @@ implementing PR MUST give `tests/continuity`'s comparison the guard
 `tests/gates`'s already has — a change to that one condition, which
 moves no requirement of ENS-GSP-CONT-001 and bumps no recipe — and MUST
 state in its body the `ok: <N>` figure its own head prints in each of
-the two ref states, accounting for any difference check by check.
+the two ref states, accounting for any difference check by check. That
+guard is necessary and is not known to be sufficient: a fresh
+`--single-branch` clone of `5f8dce8` fails in two further places across
+three runs (§2), neither diagnosed. So the implementing PR MUST reach
+green on the runner and MUST name, case by case, every change that took
+— and MUST NOT reach it by widening a wait, a budget or a tolerance
+without saying in its body what was slow and why widening it is the
+right fix rather than a hidden flake.
 *Acceptance:* at the implementing PR's head, `bash tests/run` exits 0
 in a checkout whose `main` ref equals that head's recipe versions and
 in a `--single-branch` clone of the same commit, which has no `main`
