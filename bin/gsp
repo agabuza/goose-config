@@ -182,6 +182,24 @@ declare -A SUBCMD_USAGE=(
      --auto marks the sweep the command-start trigger detached: it records
      its own outcome and is silent when another sweep holds the lock.
      One sweep runs at a time, manual or automatic (FR-018)."
+  # ENS-GSP-METRICS-001 FR-002/FR-005/FR-006/FR-007. Local and free:
+  # no model call, no network call, and no cost computed from a
+  # registry rate (FR-009).
+  [metrics]="usage: gsp metrics [--days N] | diff [<a> <b>] | baseline
+     [<snapshot>] | check   (local, free)
+     The weekly guardrail snapshot: one JSON object per ISO week under
+     \$GSP_CACHE/metrics/, a compact table on stdout, and every metric
+     naming its source and its basis - a metric with no data is null
+     with a reason, never a zero (FR-017).
+       (bare)     take this week's snapshot over the last N days
+                  (default 7) and overwrite that week's file
+       diff       latest vs previous AND latest vs the stored baseline;
+                  with two snapshot names, just those two
+       baseline   set or print \$GSP_CACHE/metrics/baseline
+       check      every row of libexec/metrics-thresholds.yaml against
+                  the newest snapshot: one line each, one incidents.log
+                  row per breach, non-zero when any breached. A missing
+                  or unparseable thresholds file halts it (FR-020)."
   [clean]="usage: gsp clean [<pr> | --locks|--states|--ledgers [--dry-run]]
      Bare: review clones for PRs that are no longer open, plus any --help
      stray. With a PR: that PR's clone, round files, locks and case file.
@@ -3126,6 +3144,31 @@ if [[ -z $RETRO_LEDGER_LIB ]]; then
     if [[ -r $_k ]]; then RETRO_LEDGER_LIB=$_k; break; fi
   done
 fi
+# ENS-GSP-METRICS-001 FR-001: every figure in a guardrail snapshot is a
+# window, a grouping or a percentile over files already on disk, so all
+# of it is Python in libexec/gsp-metrics (H-02) and none of it is here.
+# This end resolves the helper and the checked-in thresholds file and
+# names the paths the helper reads; the helper prints the table.
+#
+# The thresholds file is resolved BESIDE the helper that reads it -
+# the manifest installs both into the same libexec directory - and NOT
+# through an override of its own: FR-019 says no environment variable
+# overrides a limit, because a local export would defeat the one thing
+# a checked-in, reviewed file is for. A missing file is not resolved
+# away either: `check` is handed the path it should have been at and
+# halts naming it (FR-020).
+METRICS_LIB=${GSP_METRICS_LIB:-}
+if [[ -z $METRICS_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-metrics" \
+            "$HOME/.local/libexec/gsp-metrics"; do
+    if [[ -r $_k ]]; then METRICS_LIB=$_k; break; fi
+  done
+fi
+METRICS_THRESHOLDS=""
+if [[ -n ${METRICS_LIB:-} ]]; then
+  METRICS_THRESHOLDS="${METRICS_LIB%/*}/metrics-thresholds.yaml"
+fi
+
 # ENS-GSP-ASBUILT-001 FR-001/FR-013: the as-built sweep's selection, its
 # anchoring rule, its swept markers and one run's report block are data
 # structure work and live in libexec/gsp-asbuilt (H-02). Resolved the
@@ -4310,6 +4353,73 @@ asbuilt_auto_trigger() {
 if [[ ${GSP_ASBUILT_AUTO:-1} != 0 ]]; then
   case "$cmd" in
     define|build|build-pr) asbuilt_auto_trigger || true ;;
+  esac
+fi
+
+# ENS-GSP-METRICS-001 §5.7, FR-023..FR-025: the weekly snapshot's
+# trigger, beside the as-built one above and with its three properties -
+# it never blocks, it never changes the primary command's exit code,
+# stdout or stderr beyond one note line naming its log, and it never
+# shares the parent's streams or its RUN_LEDGER, so the parent's
+# retrospective counts the parent's calls.
+#
+# It drops the one thing that block needs and this one does not: the
+# quota preflight. A snapshot makes no model call, so there is no
+# window for it to spend (FR-009), and a preflight would itself be this
+# unit's only network call.
+metrics_auto_trigger() {
+  local days=${GSP_METRICS_EVERY_DAYS:-7}
+  local dir="$CACHE/metrics" log stamp self
+  [[ -n ${METRICS_LIB:-} && -r ${METRICS_LIB:-} ]] || return 0
+  # FR-023: the answer comes from `gsp-metrics due`, which owns the
+  # whole of the date arithmetic (H-02); nothing here reimplements any
+  # of it. Exit 0 is due, 1 is fresh, 2 is a usage error - a
+  # GSP_METRICS_EVERY_DAYS that is not a positive integer - and every
+  # code but 0 leaves this block having done nothing.
+  python3 "$METRICS_LIB" --cache "$CACHE" --days "$days" due \
+    >/dev/null 2>&1 || return 0
+  mkdir -p "$dir" 2>/dev/null || return 0
+  # FR-023: a non-blocking flock, exactly as the sweep's trigger takes
+  # one, so two gsp invocations cannot race on the same week's file.
+  # The loser does nothing and prints nothing - it neither queues nor
+  # waits, because a snapshot nobody is holding a terminal open for is
+  # better skipped than serialised.
+  if ! ( exec 8>"$CACHE/metrics.lock" && flock -n 8 ) 2>/dev/null; then
+    return 0
+  fi
+  self=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || return 0
+  self="$self/$(basename "${BASH_SOURCE[0]}")"
+  stamp=$(date -u +%Y-%m-%d-%H%M%SZ)
+  log="$dir/auto-$stamp.log"
+  # FR-025: detached - its own session (setsid, falling back to nohup),
+  # stdin from /dev/null, both streams into its own log, and the
+  # parent's run id and ledger dropped. OD-GSP-METRICS-001-010: it
+  # takes the snapshot and THEN checks it, so a breach reaches
+  # incidents.log, which is where `gsp incidents` already looks. The
+  # check's exit code dies with the detached process: a breach never
+  # turns a green `gsp build` red.
+  if command -v setsid >/dev/null 2>&1; then
+    setsid env -u RUN_LEDGER -u GSP_RUN_ID -u GSP_RUN_START \
+      bash -c 'bash "$0" metrics && bash "$0" metrics check' "$self" \
+      </dev/null >"$log" 2>&1 &
+  else
+    nohup env -u RUN_LEDGER -u GSP_RUN_ID -u GSP_RUN_START \
+      bash -c 'bash "$0" metrics && bash "$0" metrics check' "$self" \
+      </dev/null >"$log" 2>&1 &
+  fi
+  # The one line FR-025 allows.
+  note "metrics: a weekly snapshot is due - one started in the" \
+       "background; its log is $log"
+  return 0
+}
+# FR-023: the same three primary commands the sweep's trigger uses, and
+# never `metrics` itself, which would make every snapshot trigger the
+# next one. FR-024: GSP_METRICS_AUTO=0 skips the whole block BEFORE the
+# metrics directory is read, so an unreadable cache can never make the
+# off switch itself fail.
+if [[ ${GSP_METRICS_AUTO:-1} != 0 ]]; then
+  case "$cmd" in
+    define|build|build-pr) metrics_auto_trigger || true ;;
   esac
 fi
 
@@ -6675,6 +6785,81 @@ asbuilt)
   exit "$ab_rc"
   ;;
 
+metrics)
+  # ENS-GSP-METRICS-001 FR-001..FR-009: the weekly guardrail snapshot,
+  # its two comparisons, its baseline and its check. Every figure, every
+  # window and every percentile is the helper's (H-02); this arm
+  # resolves paths, dispatches, and turns the breaches the helper
+  # reports back into incidents.log rows through the existing `incident`
+  # helper - the one and only existing record this unit appends to
+  # (§0.2, FR-007, FR-018).
+  #
+  # Local and free (FR-009): no model call, no network call, no `gh`,
+  # and no cost multiplied out of a registry rate. The one subprocess
+  # the helper may start is `libexec/gsp-calibration --capped-rate`,
+  # which is local too - CALLED, never reimplemented, so this
+  # repository keeps exactly one capped-rate arithmetic (§0.3).
+  subcmd_help metrics "${1:-}"
+  [[ -n ${METRICS_LIB:-} && -r ${METRICS_LIB:-} ]] \
+    || die "libexec/gsp-metrics is not installed - run
+     'sync-goose-config --install' (INSTALL.md)"
+  mt_sub=snapshot
+  case "${1:-}" in
+    snapshot|diff|baseline|check) mt_sub=$1; shift ;;
+  esac
+  mt_days=7; mt_pos=()
+  while (( $# )); do
+    case "$1" in
+      --days)   mt_days=${2:-}; shift; shift || true ;;
+      --days=*) mt_days=${1#--days=}; shift ;;
+      -*) die "${SUBCMD_USAGE[metrics]}" ;;
+      *)  mt_pos+=("$1"); shift ;;
+    esac
+  done
+  [[ $mt_days =~ ^[0-9]+$ ]] && (( mt_days >= 1 )) \
+    || die "gsp metrics: --days takes an integer >= 1 (got '$mt_days')"
+  # The four paths the helper reads, named HERE so the snapshot and the
+  # rest of gsp cannot disagree about where any of them is. All four are
+  # read-only to this command (FR-008); a missing one costs a `null`
+  # with a reason, never a failed snapshot.
+  mt_args=(--cache "$CACHE" --db "$SESSIONS_DB" --recipes "$RECIPES"
+           --days "$mt_days")
+  # Both are optional, and an absent one is a `null` with a reason
+  # (FR-017), never a failed snapshot: an uninstalled gsp-calibration
+  # costs B1 its rate and nothing else, and an absent thresholds file
+  # costs the snapshot its sha and halts `check` alone (FR-003,
+  # FR-020). Written as `if` blocks rather than `&&` lists so the
+  # optional case reads as optional under `set -e`.
+  if [[ -n ${CALIBRATION:-} ]]; then
+    mt_args+=(--calibration "$CALIBRATION")
+  fi
+  if [[ -n ${METRICS_THRESHOLDS:-} ]]; then
+    mt_args+=(--thresholds "$METRICS_THRESHOLDS")
+  fi
+  if [[ $mt_sub != check ]]; then
+    python3 "$METRICS_LIB" "${mt_args[@]}" "$mt_sub" \
+      "${mt_pos[@]+"${mt_pos[@]}"}"
+    exit $?
+  fi
+  # FR-007: one incidents.log row per breach, written by the helper
+  # bin/gsp:218 already owns, in the existing six-column format, under
+  # the one kind `metrics` FR-007 and FR-018 share - so `gsp incidents`
+  # reads them without changing. The helper reports the breaches over a
+  # temporary file rather than appending them itself, because the row's
+  # format belongs to this file and a second writer of it would be a
+  # second format waiting to drift.
+  mt_breaches=$(mktemp "${TMPDIR:-/tmp}/gsp-metrics-breach.XXXXXX")
+  mt_rc=0
+  python3 "$METRICS_LIB" "${mt_args[@]}" check \
+    --breach-out "$mt_breaches" || mt_rc=$?
+  while IFS=$'\t' read -r mt_subj mt_res mt_det; do
+    [[ -n ${mt_subj:-} ]] || continue
+    incident metrics "$mt_subj" "$mt_res" "$mt_det"
+  done < "$mt_breaches"
+  command rm -f "$mt_breaches"
+  exit "$mt_rc"
+  ;;
+
 specnew)
   # A NEW specification, end to end: research -> draft -> as-built cross-check
   # -> spec PR -> review rounds. It STOPS AT STEP 3, because a spec-only unit
@@ -7833,6 +8018,16 @@ rather than fighting the shell over quotes.
                                 $GSP_CACHE/asbuilt/. It never edits a document,
                                 opens a PR or posts a comment
                                 (cloud, read-only)
+  gsp metrics  [--days N]       the weekly guardrail snapshot: one JSON object
+                                per ISO week under $GSP_CACHE/metrics/, every
+                                metric naming its source and its basis, a
+                                metric with no data null with a reason
+  gsp metrics  diff [<a> <b>]   latest vs previous AND vs the baseline
+  gsp metrics  baseline [<s>]   set or print the baseline snapshot
+  gsp metrics  check            libexec/metrics-thresholds.yaml against the
+                                newest snapshot: one incidents.log row per
+                                breach, non-zero when any breached
+                                (local, free)
   gsp route    <spec|none> "<unit>"   which entry point (local, free)
   gsp intake   <text|@file|->   break a narrative into asks/decisions/facts/gaps
   gsp crosscheck <pr> [label]   PR claims vs diff or gate log (local, free)
@@ -8145,6 +8340,32 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            trigger do nothing - never a silent fall back
                            to a hidden default that disagrees with this one
                            (ENS-GSP-ASBUILT-001 FR-016, FR-019)
+     GSP_METRICS_AUTO=0    skip the weekly guardrail-snapshot trigger
+                           entirely (default 1). `gsp define`, `gsp build`
+                           and `gsp build-pr` each ask once whether a
+                           snapshot is due and, when one is, detach
+                           `gsp metrics` and then `gsp metrics check` with
+                           their own log under $GSP_CACHE/metrics/. It is
+                           the single off switch, and it skips the block
+                           before the metrics directory is read, so an
+                           unreadable cache cannot make the switch itself
+                           fail. The primary command's exit code and
+                           stdout are the same either way; a breach
+                           reaches incidents.log and never the exit code
+                           (ENS-GSP-METRICS-001 FR-023, FR-024, FR-025)
+     GSP_METRICS_EVERY_DAYS=<n>   how old the newest file under
+                           $GSP_CACHE/metrics/ must be before the trigger
+                           above takes another snapshot (default 7; an
+                           empty directory counts as due). A value that is
+                           not a positive integer makes the trigger do
+                           nothing - never a silent fall back to a hidden
+                           default that disagrees with this one
+                           (ENS-GSP-METRICS-001 FR-023)
+     GSP_METRICS_LIB=<path>    the guardrail-metrics helper (default
+                           ~/.local/libexec/gsp-metrics). The thresholds
+                           file beside it has no override of its own:
+                           FR-019 says no environment variable moves a
+                           limit, because that review is the mechanism
      GSP_SPEC_REVIEW_PROVIDER/_MODEL    override independent delta review
      GSP_SPECLOOP_MAX=<n>      optional per-invocation author-iteration safety
                               cap; default 0 means continue until READY/failure
