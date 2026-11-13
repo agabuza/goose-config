@@ -1,4 +1,4 @@
-version: 1.0.2
+version: 1.0.3
 title: Spec Drafter
 description: >-
   Author a NEW specification from an already-researched brief. Writes no code.
@@ -182,7 +182,7 @@ prompt: |
 
   The house skeleton - the shape the document takes, and the only copy:
   ---BEGIN SKELETON---
-  {{ skeleton }}
+  {{ skeleton | indent(2) }}
   ---END SKELETON---
 
   Write the document, register it, push it alone, and open the PR.
