@@ -43,6 +43,16 @@ jobs:
       # only on the merge.
       - uses: actions/checkout@v4
 
+      # Several suites drive gsp under `env -i` with a fixture HOME, which
+      # drops tests/run's GIT_CONFIG_* pin; git then derives an identity
+      # from the account, which works on a workstation and fails on a
+      # runner ("empty ident name"). The system file survives `env -i`.
+      - name: git identity for fixture commits
+        shell: bash
+        run: |
+          sudo git config --system user.name 'gsp ci fixture'
+          sudo git config --system user.email fixture@gsp.invalid
+
       - name: preflight - every tool the suite executes
         shell: bash
         run: |
