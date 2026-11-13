@@ -655,7 +655,27 @@ done
   || fail "FR-029 init.defaultBranch is not pinned to main"; ok
 [[ $(git config --get init.defaultBranch) == main ]] \
   || fail "FR-029 the pin is not what git actually reads"; ok
-unset cfgmain k v i
+# FR-029: and it pins an author identity, for the same reason. Several
+# fixtures commit without setting one (tests/review-lock:121 inits a
+# repo and commits into it with no `git config user.*`), which works
+# only on a host that has a global identity. A runner has none, so git
+# stops with "empty ident name" and exit 128 - and because no case
+# failed there is no `FAIL:` line to read it from. Asserted on the
+# value git resolves, not on the keys alone, so the pin has to win
+# over whatever the host's own config says.
+cfgid=0; cfgmail=
+for ((i = 0; i < GIT_CONFIG_COUNT; i++)); do
+  k="GIT_CONFIG_KEY_$i"; v="GIT_CONFIG_VALUE_$i"
+  [[ ${!k-} == user.name ]] && cfgid=$((cfgid + 1))
+  [[ ${!k-} == user.email ]] && { cfgid=$((cfgid + 1)); cfgmail=${!v-}; }
+done
+[[ $cfgid -eq 2 ]] \
+  || fail "FR-029 tests/run pins no fixture user.name and user.email"; ok
+ident=$(git var GIT_AUTHOR_IDENT 2>&1) \
+  || fail "FR-029 git resolves no author identity: $ident"; ok
+[[ $(git config --get user.email) == "$cfgmail" ]] \
+  || fail "FR-029 the identity pin is not what git actually reads"; ok
+unset cfgmain cfgid cfgmail ident k v i
 
 rm -rf "$CI"/f-*
 unset -f cck cifault
