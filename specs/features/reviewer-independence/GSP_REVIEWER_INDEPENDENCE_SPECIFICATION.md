@@ -4,11 +4,12 @@
 **Status:** `Accepted` — ENS-GSP-INDEP-001-ADOPT is `accepted` (owner,
 2026-11-10). OD-E00-1 is `accepted` (owner, 2026-11-09) and §4 is written
 to it. OD-GSP-INDEP-001-001, -002, -003, -006, -007 and -008 are
-`accepted` (owner, 2026-11-10); -004 and -005 stay `proposed` at the
-defaults §4 already makes binding. -008 is settled by exempting generated
-`specs/state/*.md` files from H-01's 80-column rule in the constitution.
-**Version:** 1.0.4
-**Date:** 2026-11-10
+`accepted` (owner, 2026-11-10); -004, -005, -009 and -010 stay
+`proposed` at the defaults §4 already makes binding. -008 is settled by
+exempting generated `specs/state/*.md` files from H-01's 80-column rule
+in the constitution.
+**Version:** 1.0.5
+**Date:** 2026-11-13
 **Owners:** the repository owner (adoption, OD-E00-1, and the three
 open calls); no other approver.
 **Related specifications:** ENS-GSP-TELE-001 (FR-001 the model registry
@@ -22,12 +23,15 @@ ENS-GSP-AMEND-001 (FR-004–FR-007, the amendment recipes and the
 synthesised reviewer pin §4.4 must be able to drop), ENS-GSP-VERD-001
 (FR-010/FR-011 the rendered findings file §4.6 adds a line to),
 ENS-GSP-PROV-001 (`gsp clean`, which does not sweep this unit's ledger
-— OD-GSP-INDEP-001-006), ENS-GSP-SKILL-001 (§4.8's gotcha row),
+— OD-GSP-INDEP-001-006), ENS-GSP-SKILL-001 (§4.8's gotcha row, and
+FR-005's two env profiles and their drift guard, which §4.11 amends —
+OD-GSP-INDEP-001-010), ENS-GSP-GATES-001 (§4.6's rule that a read
+variable is documented in `gsp --help`'s `Env:` block),
 ENS-GSP-CORPUS-001 (FR-004/FR-006 for registration, FR-007 for the
 generated `specs/state/` files, and FR-002 for the constitution's own
 text — the H-01 breach §7 item 4 declares is reconcilable only there),
 and the constitution's H-01, H-02, H-05, H-06 and P-01.
-**History:** see specs/changes/, newest v1.0.4
+**History:** see specs/changes/, newest v1.0.5
 
 ## 0. Scope notes and open questions
 
@@ -43,12 +47,18 @@ place in `bin/gsp` whose own comment already claims to be that check.
 What it must not change: the ladder's composition and order
 (`ladder_for`), `classify_out`'s classes, the circuit's JSON schema, the
 quota verdicts, the recipes' prompts, or what any role is asked to do. A
-checking role's rung list is *filtered and reordered* by this unit;
-nothing is added to it, and no new provider, model or recipe appears.
+checking role's rung list is *filtered and reordered* by this unit, and
+from v1.0.5 it may also gain **exactly one** rung: the explicit reviewer
+fallback the operator names in the environment (§4.10, FR-020). No new
+provider, model or recipe appears — the added rung is one an operator
+wrote down, resolved through the same registry and partitioned by the
+same FR-009 rule as every rung the ladder produced.
 
 A reviewer who finds a new ladder rung, a changed `classify_out` class,
 a reordered `ladder_for` case or an edited prompt has found a defect in
-the implementing change, not a design choice.
+the implementing change, not a design choice. FR-020's rung is the one
+addition this document licenses, it is bounded to the checking roles,
+and it carries no exemption from anything in §4.4.
 
 ### 0.2 Normative language
 
@@ -69,9 +79,23 @@ line written beside `bin/gsp:4729`, and the `gsp --help` env block. It owns
 the `family` field it adds to `libexec/models.json` and the two
 validators that would otherwise reject it (§4.1).
 
+From v1.0.5 it additionally owns, in `bin/gsp`, the explicit reviewer
+fallback rung: the role-to-variable table FR-020 names, the append that
+puts that rung last in `rungs`, the clause FR-022 adds to
+`quota_lane_gate`'s rung set, and the `used-fallback-rung` row FR-023
+writes. It owns the five `GSP_*_FALLBACK_PROVIDER`/`_MODEL` assignments
+FR-024 adds to each of the two env profiles under
+`skills/gsp-operator/references/`, and the three clauses FR-025 adds to
+their drift guard in `tests/skill`. Those three files are
+ENS-GSP-SKILL-001's (its FR-005), so §4.11 is a recorded touch on that
+document exactly as §4.1 is a recorded touch on ENS-GSP-TELE-001's
+(OD-GSP-INDEP-001-010, OD-GSP-INDEP-001-005). It owns no other byte of
+either profile: the writer pins, `GSP_ON_LIMIT` and `GSP_NO_FALLBACK`
+keep the values they carry today.
+
 It owns no recipe, no ladder, no verdict arithmetic, no circuit record
 and no quota adapter. Registration follows ENS-GSP-CORPUS-001 FR-004 and
-FR-006: this unit's ten records live in
+FR-006: this unit's twelve records live in
 `specs/features/reviewer-independence/decisions/`, and the generated
 rows in `specs/state/decisions.md` are where their state is read from —
 rows that are themselves the H-01 breach §7 item 4 declares.
@@ -140,11 +164,26 @@ of answer is an amendment to this document, not a redraft.
   understates what is required: both validators reject an unknown field
   today, so the touch is a gate failure unless they are amended in the
   same change (§0.5 item 1).
+- **OD-GSP-INDEP-001-009 — the explicit reviewer fallback is a
+  per-role environment rung, not an exemption from
+  `GSP_NO_FALLBACK`.** The alternative — make `GSP_NO_FALLBACK=1` mean
+  "pinned only, except for checking roles, which also get their ladder"
+  — was rejected: it silently changes what one variable means for half
+  the roles, and it hands the reviewer every ladder rung rather than
+  the one rung an operator chose and can read back. §4.10 is written to
+  the env pair (§0.5 item 7).
+- **OD-GSP-INDEP-001-010 — the profile's reviewer fallback is the
+  other Claude tier at the same context window.** Opus writers get a
+  Sonnet fallback, Sonnet writers an Opus one; §4.11 states the rule
+  and both profiles, and it is a recorded touch on
+  ENS-GSP-SKILL-001 FR-005.
 
-### 0.5 Six corrections to the problem statement
+### 0.5 Seven corrections to the problem statement
 
 Recorded here because a false premise that reaches §4 becomes invisible.
-Each is re-stated with its evidence in §2. Only item 4 changes what §4
+Items 1 to 6 correct the v1.0.0 problem statement; item 7 corrects this
+document's own v1.0.0–v1.0.4 premise and is why v1.0.5 exists. Each is
+re-stated with its evidence in §2. Items 4 and 7 change what §4
 requires; the rest make the case larger, not smaller.
 
 1. **Adding `family` to `models.json` fails the gate today, in two
@@ -209,12 +248,38 @@ requires; the rest make the case larger, not smaller.
    against this repository's history, and the trailer path is a
    *secondary* source: it catches the Claude Code sessions that author
    PRs by hand, which is exactly the population the ledger cannot see.
+7. **FR-010's tail is unreachable in the lane it was written for.**
+   Up to v1.0.4 this document assumed the same-vendor tail is composed
+   from rungs the ladder already produced. In the lane that governs
+   this repository it produces none: the committed profile
+   (`skills/gsp-operator/references/env-goose-config.md`) exports
+   `GSP_NO_FALLBACK=1`, and `bin/gsp:1842-1847` then skips `ladder_for`
+   entirely, so a checking role's `rungs` is rung 0 — the pinned Codex
+   reviewer — alone. When Codex is spent there is nothing behind it to
+   partition: FR-009 finds one rung, FR-010's tail is empty, and the
+   round parks on `wait_for_provider` under `GSP_ON_LIMIT=wait`. That
+   is the behaviour OD-E00-1 rejected on the owner's own authority,
+   reached not by any rule in §4 but by a configuration §4 never
+   reached. §4.10 closes it by giving the checking roles one rung that
+   `GSP_NO_FALLBACK` does not cut, and §4.11 sets it in both profiles.
+   The author roles keep `GSP_NO_FALLBACK`'s meaning exactly:
+   park/wait is the right answer for a writer, because a writer that
+   swaps vendor silently is the defect `README.md:421-425` records.
 
 ### 0.6 What the implementing PR may not quietly widen
 
 - No new provider, model or recipe. The filter removes and reorders
   rungs that `ladder_for`, `reviewer_pair` and the caller already
-  produced; it never invents one.
+  produced; it never invents one. The one rung it *appends* is
+  FR-020's, and that rung is not invented either: an operator wrote its
+  `provider/model` into the environment, and it is dropped like any
+  other if FR-009 finds it identical.
+- No widening of FR-020 past the checking roles. The six author roles
+  of FR-007 read no `_FALLBACK_` variable, and `GSP_NO_FALLBACK=1`
+  leaves their `rungs` rung 0 alone, byte for byte as today. An
+  implementing change that gives a writer a silent vendor swap has
+  broken the thing `README.md:421-425` records, not implemented
+  FR-020.
 - No write to the circuit. A rung dropped for independence is not a
   rung that failed, and FR-012 states that as a prohibition: no
   `record_quota`, no `circuit_record`, no cooldown, ever, from this
@@ -294,6 +359,23 @@ the ladder has nowhere else to go.
 
 This unit makes the guard real, and makes the one case it cannot fix —
 a branch with no recorded author — say so instead of passing silently.
+
+**And a fourth path, which v1.0.5 adds: the pinned-only lane, where
+the reviewer does not fall back at all.** The guard above decides *who*
+may review. It says nothing about whether anyone is left to ask, and in
+this repository's own lane nobody is: the committed profile exports
+`GSP_NO_FALLBACK=1`, which cuts every checking role to its pinned Codex
+rung, and `GSP_ON_LIMIT=wait`, which parks that rung when its window is
+spent. OD-E00-1 settled on the owner's own authority that review
+degrades rather than waits; the profile does the opposite, and FR-010's
+same-vendor tail — written for exactly this case — is unreachable
+because there is no second rung for it to be composed from (§0.5 item
+7, §2). The overnight runs only finished because a hand-written night
+env outside the repository re-pinned the reviewer to Claude Sonnet
+while the Codex circuit cooled. A profile whose stated rule needs an
+out-of-repo workaround to hold is not a profile that states the rule.
+§4.10 gives the checking roles one fallback rung that `GSP_NO_FALLBACK`
+does not cut, and §4.11 commits it.
 
 ## 2. Evidence
 
@@ -397,6 +479,41 @@ immediately below the `## Verdict` value of a findings file, after
 `mark_verdict_partial` has rewritten that value, and is called at
 `bin/gsp:4729`. FR-014 reuses its shape and its call site.
 
+**The committed profile cannot reach FR-010's tail.** Added for
+v1.0.5, measured 2026-11-13 against this worktree's `HEAD`.
+`skills/gsp-operator/references/env-goose-config.md` exports
+`GSP_NO_FALLBACK=1` and `GSP_ON_LIMIT=wait`. In `bin/gsp` those two
+values have these consequences, in this order:
+
+- `bin/gsp:1842-1847` — `GSP_NO_FALLBACK=1` skips `ladder_for`, so
+  `rungs` is rung 0 alone.
+- `bin/gsp:1022` — the same value drops the ladder from
+  `quota_lane_gate`'s rung set.
+- `bin/gsp:1039-1044` — `GSP_ON_LIMIT=wait` then parks that one rung
+  on `wait_for_provider`.
+
+So for `spec-review`, `spec-verify`, `pr-review`, the two `-amendment`
+recipes and `spec-paraphrase`, the whole rung list in this lane is the
+pinned `chatgpt_codex/gpt-5.6-terra`. FR-009's partition over a
+one-element list is a no-op, FR-010's tail is empty by construction,
+and a spent Codex window parks the round rather than degrading it —
+the outcome OD-E00-1 names and rejects.
+
+The profile's own prose says the opposite in three places, which is the
+drift this amendment closes: its rule 2 ("the reviewer becomes the
+other model of the writer's own vendor … rather than waiting"), the
+same rule in `env-storefront.md`, and `README.md:3-14` ("a spent Codex
+reviewer falls back to the other Claude model rather than waiting").
+Three statements of a behaviour no committed setting produces.
+
+**The workaround lives outside the repository.** The overnight runs
+set reviewer pins to Claude Sonnet from a hand-written night env
+(`~/work/night-*/gc.env`, its `_rv_cool` arm) while the Codex circuit
+was cooling. Nothing in this repository records that, nothing tests it,
+and a lane started without it parks. FR-024 replaces it with five
+committed assignments per profile, which the drift guard then holds in
+place (FR-025).
+
 **The balanced-pair counter advances before any filter could run.**
 `balanced_rungs` increments `$CACHE/rr-<recipe>.count` under `flock`
 while *composing* the rung list (`bin/gsp:488-493`), which is before
@@ -418,6 +535,17 @@ rung-selection loop at `1543-1552`, the `ok` arm at `1939-1941`, the
 insertion beside `4729`, and the `Env:` block at `6775`. In
 `README.md`, the "Open gap" block quote at `417-434`. In
 `skills/gsp-operator/references/gotchas.md`, one new numbered row.
+
+Added in v1.0.5. In `bin/gsp`: the checking-role-to-variable table and
+the append that puts FR-020's rung last in `rungs`, the matching clause
+in `quota_lane_gate` (`bin/gsp:973-1049`), FR-023's `used-fallback-rung`
+row, and the five new names in the `Env:` block. In
+`skills/gsp-operator/references/env-goose-config.md` and
+`env-storefront.md`, ten new assignments each and the prose that reads
+them back. In `tests/skill`, FR-005's required-variable list, its
+`profile_vendors` helper and one new assertion. In `README.md`, the
+two-vendor note at `3-14` and the two tail bullets of the box FR-017
+already owns. In `tests/independence`, three new cases.
 
 **Out of scope.** `ladder_for` and `reviewer_pair`'s contents.
 `classify_out`. `libexec/gsp-circuit` and every circuit record.
@@ -451,6 +579,12 @@ posting mechanics. `gsp clean` and the ledger's retention
 | **FR-017** | The README's "Open gap" box describes the guard. |
 | **FR-018** | The operator skill's gotchas gain the matching row. |
 | **FR-019** | The pair counter's drift is documented where it is read. |
+| **FR-020** | A checking role gets one env-named fallback rung, last. |
+| **FR-021** | That rung is partitioned and refused like any other. |
+| **FR-022** | The lane gate counts it, so `wait` parks only if it is spent. |
+| **FR-023** | A `used-fallback-rung` row counts each time it serves. |
+| **FR-024** | Both env profiles set it to the other Claude tier. |
+| **FR-025** | The profiles' drift guard holds FR-024 in place. |
 
 ### 4.1 The family registry
 
@@ -762,9 +896,14 @@ are spent. This is the behaviour `README.md:413-414` already asks for —
 EGM's "fail loudly, never degrade silently" (§0.7).
 
 `GSP_NO_FALLBACK=1` reaches this arm by construction: `rungs` is then
-rung 0 alone, so a pin of the identical model is the whole ladder and
-the round refuses. That is correct and is not an edge case to soften —
-it is the one-rung version of the same rule.
+rung 0 plus, from v1.0.5, FR-020's fallback rung when the operator named
+one. With no fallback named, a pin of the identical model is the whole
+ladder and the round refuses; with one named, the ladder is two rungs
+and refuses only if *both* are identical. That is correct and is not an
+edge case to soften — it is the one- or two-rung version of the same
+rule, and an operator who names the author's exact model as the
+fallback gets the refusal rather than a self-review (§7 item 1 case
+13).
 
 **FR-012.** Each dropped rung MUST append exactly one row to
 `$CACHE/fallback.log`, in the six-column shape `skip-cooldown` already
@@ -914,12 +1053,20 @@ MUST permit a model to review its own work
 (OD-GSP-INDEP-001-003). Specifically: `GSP_NO_FALLBACK`,
 `GSP_FORCE`, `GSP_REVIEW_PROVIDER`/`_MODEL`,
 `GSP_SPEC_REVIEW_PROVIDER`/`_MODEL`, `GSP_AMEND_PROVIDER`/`_MODEL`,
-`GSP_REVIEW_AUTOTIER`, `GSP_REVIEW_RECIPE` and an explicit
+`GSP_REVIEW_AUTOTIER`, `GSP_REVIEW_RECIPE`, the five
+`GSP_*_FALLBACK_PROVIDER`/`_MODEL` pairs FR-020 adds, and an explicit
 `--provider/--model` are all subject to FR-009's partition, and none
 restores an identical rung. The implementing change MUST NOT add a
 variable that does, and `tests/independence` MUST assert that
 `GSP_FORCE=1` and `GSP_NO_FALLBACK=1` each still refuse an
 identical-only ladder.
+
+FR-020's pair is named here deliberately rather than left to the
+general rule. It is the one variable this unit adds that *lengthens* a
+checking role's rung list, so it is the one most likely to be mistaken
+for an escape hatch. It is not one: it names a rung, the rung is
+partitioned, and a rung FR-009 calls identical is dropped with a
+`skip-independence` row whether a ladder or an operator supplied it.
 
 The reversal, if the owner ever wants one, is to edit this requirement
 and its record — not to set a variable. That asymmetry is the point:
@@ -939,6 +1086,25 @@ is dropped and the pin is no longer the mechanism.
 
 The two surrounding sentences at `README.md:412-414` stay word for word:
 they state the rule, and this unit does not change the rule.
+
+**v1.0.5 adds two obligations to the same box, and one outside it.**
+The box MUST say that the last-resort tail is composed from the
+ladder's own same-family rungs *and* from the role's explicit fallback
+rung (FR-020), naming the `GSP_<ROLE>_FALLBACK_PROVIDER`/`_MODEL` pair,
+and MUST say that `GSP_NO_FALLBACK=1` cuts the ladder but not that
+rung — so a pinned-only lane still degrades rather than parking. The
+sentence it must not leave standing is the current bullet's "reached
+only once every independent rung was cooling, out of quota or failed",
+read in a lane where the ladder supplies no rung to reach.
+
+Outside the box, `README.md:3-14`'s two-vendor note already says "a
+spent Codex reviewer falls back to the other Claude model rather than
+waiting". That sentence MUST gain the mechanism — the fallback pair,
+set in the two env profiles FR-024 names — so the claim is traceable
+to a committed setting. Today it is traceable only to an env file that
+is not in this repository (§2), which is the whole defect v1.0.5
+closes. The two-vendor note is otherwise untouched, and the rest of
+`README.md` stays out of scope (§3).
 
 **FR-018.** `skills/gsp-operator/references/gotchas.md` MUST gain one
 numbered row in that file's own three-part shape — the mistake, the
@@ -975,9 +1141,274 @@ Every obligation this document places on the implementing PR's body:
 | §4.4 FR-012 | A `fallback.log` excerpt with a `skip-independence` row. |
 | §4.5 FR-013 | `git grep -n GSP_REVIEW_BRANCH bin/gsp`, one hit per arm. |
 | §4.6 FR-014 | One real provenance line per status word. |
-| §6 | The two counted figures, from the commands §6 names. |
+| §6 | The three counted figures, from the commands §6 names. |
 | §7 item 2 | `bash tests/run` exit status, from a fresh checkout. |
 | §7 item 4 | `awk 'length>80'` over the diff: only `specs/state/*`. |
+| §4.10 FR-020 | `git grep -n _FALLBACK_PROVIDER bin/gsp`, the role table. |
+| §4.10 FR-023 | A `fallback.log` excerpt with a `used-fallback-rung` row. |
+| §4.11 FR-024 | Both profiles' five pairs, and the writer pin each avoids. |
+| §4.11 FR-025 | `bash tests/skill` exit status with the guard's new clauses. |
+
+### 4.10 The explicit reviewer fallback rung
+
+**FR-020.** For a **checking role** (FR-008), `goose_run` MUST append
+one further rung to `rungs`, after the ladder block at
+`bin/gsp:1842-1847` and after the balanced-pair reordering at
+`bin/gsp:1856-1870`, so that it is the **last** entry of the list. The
+rung is `$<prefix>PROVIDER/$<prefix>MODEL` for that role's prefix, and
+the role-to-prefix table is closed and lives in one place in `bin/gsp`,
+beside `INDEP_CHECKING_ROLES`:
+
+| Checking role | Variable prefix |
+|---|---|
+| `pr-review` | `GSP_REVIEW_FALLBACK_` |
+| `spec-review` | `GSP_SPEC_REVIEW_FALLBACK_` |
+| `spec-verify` | `GSP_SPEC_VERIFY_FALLBACK_` |
+| `spec-review-amendment` | `GSP_AMEND_FALLBACK_` |
+| `pr-review-amendment` | `GSP_AMEND_FALLBACK_` |
+| `spec-paraphrase` | `GSP_PARAPHRASE_FALLBACK_` |
+
+The prefixes mirror the steady-state pin each role already reads
+(`GSP_REVIEW_*`, `GSP_SPEC_REVIEW_*`, `GSP_SPEC_VERIFY_*`,
+`GSP_AMEND_*`), so a profile reads as a pin and its fallback on
+adjacent lines. The two amendment recipes share `GSP_AMEND_FALLBACK_`
+exactly as they share `GSP_AMEND_PROVIDER`/`_MODEL` today.
+`spec-paraphrase` has no steady-state pin and gains a fallback prefix
+anyway: it is a checking role under FR-008, so a lane that parks it is
+the same defect §0.5 item 7 names.
+
+Four clauses bound the append:
+
+- **Both halves, or nothing.** The rung is appended only when both
+  `_PROVIDER` and `_MODEL` are set and non-empty. A pair with one half
+  set MUST be ignored and MUST emit one `note` naming the variable
+  that is missing — never a half-resolved rung, and never a silent
+  drop. A fallback rung has to be an exact `provider/model` because
+  FR-009's identical test is on that exact string; this is also why
+  `spec-verify` carries both halves here while its steady-state pin is
+  provider-only (§4.11).
+- **`GSP_NO_FALLBACK` does not cut it.** The append happens whether or
+  not `GSP_NO_FALLBACK=1`. That variable's meaning is unchanged —
+  "the *ladder* does not run" — and FR-020's rung is not a ladder
+  rung; it is one rung an operator named, for one role, in writing
+  (OD-GSP-INDEP-001-009).
+- **No duplicate.** If the resolved `provider/model` already appears in
+  `rungs`, nothing is appended. In a lane with the ladder live this is
+  the normal case, and FR-020 is then a no-op.
+- **Checking roles only.** For every other recipe, including each of
+  FR-007's six author roles, no `_FALLBACK_` variable is read and
+  `rungs` is composed byte-identically to today. An author role under
+  `GSP_NO_FALLBACK=1` still has rung 0 alone and still parks under
+  `GSP_ON_LIMIT=wait`; that is the decided behaviour for a writer and
+  this requirement does not touch it (§0.6).
+
+Each of the ten variable names MUST appear in `gsp --help`'s `Env:`
+block beside `GSP_NO_FALLBACK`, per ENS-GSP-GATES-001 §4.6's rule that
+a variable the code reads is a variable the help documents, and the
+block MUST state that the pair applies to checking roles only.
+
+*Acceptance:* `tests/independence` drives `goose_run spec-review` with
+`GSP_NO_FALLBACK=1` and the pair set, and asserts the resolved rung is
+the last entry of `rungs`; with only `_PROVIDER` set, that no rung is
+appended and the note names `_MODEL`; with the pair naming a rung
+already present, that `rungs` is unchanged in length; and with
+`goose_run impl` under the same environment, that `rungs` is rung 0
+alone (§7 item 1 case 14).
+
+**FR-021.** FR-020's rung MUST pass through §4.4 unchanged and carries
+no exemption from any clause of it. Concretely, it is partitioned by
+FR-009 on its family exactly as every other candidate is:
+
+- family not in the author families — it joins the **independent**
+  part, in last place, and serves only after every rung ahead of it
+  was cooling, out of quota or failed;
+- family in the author families, exact `provider/model` not in FR-004's
+  `models` list — it joins FR-010's **tail**, and when it serves the
+  provenance line reads `same-vendor fallback` (FR-014), which is the
+  case §4.11 configures the profiles for;
+- exact `provider/model` in that list — it is **identical**, and it is
+  dropped outright with one `skip-independence` row (FR-012), never
+  restored by any flag or pin (FR-016).
+
+If the partition leaves nothing, FR-011's refusal applies unchanged:
+non-zero exit, zero `goose run` calls, one `independence` incident,
+nothing posted, the loop halting as on a reviewer failure. An operator
+who names the branch's own author model as the fallback therefore gets
+a refusal, not a self-review — which is the one outcome
+OD-GSP-INDEP-001-003 forbids and the reason FR-020 appends a rung
+rather than bypassing the filter.
+
+*Acceptance:* §7 item 1 cases 12 and 13.
+
+**FR-022.** `quota_lane_gate` (`bin/gsp:973-1049`) MUST include
+FR-020's rung in the set it checks, under the same four clauses. That
+function's own contract is "every rung THIS lane may hand `goose_run`,
+not the recipe's pin alone" (`bin/gsp:968-972`), and from v1.0.5 the
+fallback rung is one of those. Without this clause the amendment does
+not reach the behaviour it exists to fix: the lane halts or parks at
+`bin/gsp:1034-1048` before `goose_run` is ever called, so the rung
+appended at `bin/gsp:1870` is never consulted.
+
+The consequence is the intended one and MUST be stated where the gate
+is read: under `GSP_ON_LIMIT=wait`, a checking role parks only when the
+pinned reviewer **and** its fallback rung are both spent or parked.
+`GSP_ON_LIMIT=wait` therefore keeps its meaning and stops being the
+thing that costs a night's budget to one spent vendor
+(ENS-GSP-QUOTA-001 §2, quoted in OD-E00-1).
+
+*Acceptance:* `tests/independence` seeds a circuit in which the pinned
+Codex rung is parked and the fallback Claude rung is not, drives
+`quota_lane_gate spec-review` with `GSP_NO_FALLBACK=1` and
+`GSP_ON_LIMIT=wait`, and asserts it returns 0 without calling
+`wait_for_provider`; with both rungs parked, that it parks exactly as
+it does today.
+
+**FR-023.** Each invocation in which FR-020's rung is the rung that
+**served** MUST append exactly one row to `$CACHE/fallback.log`, in the
+same six-column shape every other row uses, with `used-fallback-rung`
+in the result column and `0` in the status column, written on the `ok`
+arm immediately after the attempt row at `bin/gsp:2341-2343`.
+
+"Served" is decided by **membership, not by index**: the resolved
+`provider/model` of FR-020's rung MUST be retained in a variable beside
+`INDEP_TAIL_KEYS` (`bin/gsp:1916-1917`) and compared against
+`${prov:-$r0_p}/${mdl:-$r0_m}`, the rung the attempt row reports. The
+reason is the one FR-010's own comment already gives for retaining keys
+rather than an index: the DashScope rung-0 drop shifts the list by one
+and the same-model collapse can remove entries from it, so a position
+recorded at selection does not survive what runs next.
+
+A separate row rather than a changed one, for two reasons §0.6 already
+fixes: `fallback.log`'s existing rows keep their shapes exactly, and
+column 4 of an attempt row is `classify_out`'s class, which this unit
+does not own. `gsp ladder` tallies column 4 generically
+(`bin/gsp:4798`), so the new word needs no change there, and the row is
+best-effort exactly as FR-012's is — a ledger that cannot be written
+changes no classification, return code or path.
+
+What the row buys, and why it is not redundant with what exists: the
+provenance line says `same-vendor fallback` for *any* tail rung, and a
+`skip-independence` row counts rungs that were **dropped**. Neither
+distinguishes the rung an operator named from a rung the ladder
+happened to supply. `grep -c used-fallback-rung` counts exactly the
+rounds the explicit fallback carried, which is the quantity the later
+metrics unit's independence-mix metric needs. Rows for a fallback rung
+that was attempted and failed are **not** required: the attempt row at
+`:2341` already records that, and "served" is the countable event.
+
+*Acceptance:* `tests/independence` asserts one `used-fallback-rung` row
+after a round the fallback rung served, naming that rung; zero rows
+after a round an independent ladder rung served; zero rows after a
+round in which the fallback rung was dropped as identical, which
+instead leaves the `skip-independence` row FR-012 requires.
+
+### 4.11 The lane profiles and their guard
+
+**FR-024.** Both env profiles under `skills/gsp-operator/references/`
+MUST assign all five of FR-020's pairs — ten assignments each, one per
+line, in the one flat block, in the file's existing shape (each
+variable exactly once, no stacked dated override, no inline function).
+
+The rule, stated once and applied to both files: **the reviewer
+fallback is the writers' own vendor and the other tier of it, at the
+same context window.** This is OD-GSP-INDEP-001-002's "non-identical
+rung of an author family" made concrete for a two-vendor lane, and
+OD-GSP-INDEP-001-010 records it. The committed values are:
+
+Every `_FALLBACK_PROVIDER` in both profiles is `claude-acp`; the
+`_FALLBACK_MODEL` values are:
+
+| Profile | Writer `_MODEL` pins | Every `_FALLBACK_MODEL` |
+|---|---|---|
+| `env-goose-config` | `claude-opus-5[1m]` | `claude-sonnet-5[1m]` |
+| `env-storefront` | `claude-sonnet-5[1m]` | `claude-opus-5[1m]` |
+
+Three choices in that table are deliberate and are recorded rather than
+left to a reader:
+
+1. **The writers' vendor, not a third one.** There is no third vendor
+   (§2); `dashscope` is forced out in both profiles and `ollama` never
+   serves a checking role. Claude is the only place the reviewer can
+   go when Codex is spent, which is what makes this a `same-vendor
+   fallback` round under FR-014 rather than an independent one. The
+   cost is the one OD-E00-1 took knowingly: a sibling of the authoring
+   model shares its blind spots. FR-014 says so on every round it
+   applies to, and §6 counts them.
+2. **The other tier, not the other window of the same tier.** The
+   registry also holds `claude-acp/claude-sonnet-5`, which is
+   non-identical to `claude-sonnet-5[1m]` and would therefore pass
+   FR-009. It is rejected: it is the same weights with a smaller
+   context window, so it is a reviewer with the writer's blind spots
+   *and* less of the branch in view — strictly worse than the other
+   tier at no saving this lane needs. Opus is the storefront's
+   fallback even though that lane pins Sonnet for cost, because the
+   fallback serves only when Codex is spent and a weaker gate is not
+   the economy to make.
+3. **Never the writers' own model.** Neither table row names a model
+   that appears as a writer `_MODEL` pin in the same profile. If one
+   ever did, FR-009 would call it identical, FR-012 would log a
+   `skip-independence` row and FR-011 would refuse the round — the
+   guard holds either way, but a profile that configures its own
+   refusal is a profile that lies about its steady state, which is
+   why FR-025 makes it a gate failure instead.
+
+`GSP_NO_FALLBACK=1` and `GSP_ON_LIMIT=wait` MUST keep their current
+values in `env-goose-config.md`, and `GSP_NO_FALLBACK=0` /
+`GSP_ON_LIMIT=swap` theirs in `env-storefront.md`. The goose-config
+lane stays pinned-only for its writers — no silent vendor swap for an
+author role — and `wait` keeps its meaning, now bounded by FR-022: the
+lane parks only when the pinned reviewer *and* its fallback are both
+spent. Each profile's prose MUST read that back, and its "Reviewer
+selection" rule 2 MUST name the variables that now implement it, so the
+rule stops being one "a human follows" for the fallback half. Rule 3 —
+never the writer's identical model — remains ENS-GSP-INDEP-001's to
+enforce in code, and the prose MUST keep saying so.
+
+Editing `env-storefront.md` is not a change in `agabuza/ensans-storefront`
+and does not touch H-06: the file is a reference under `skills/` in
+*this* repository, describing that lane's environment. Nothing in the
+storefront repository is read, written or required to change (§5).
+
+*Acceptance:* `tests/skill` asserts the ten assignments per profile and
+the values above (FR-025); `tests/independence` asserts that loading
+either profile's block and driving `goose_run spec-review` for a branch
+whose recorded author is that profile's writer pin yields the
+profile's fallback rung in FR-010's tail, with the provenance line
+reading `same-vendor fallback`.
+
+**FR-025.** `tests/skill`'s FR-005 drift guard MUST be amended in three
+places, so that FR-024 is held in place by the gate rather than by
+prose:
+
+- its required-variable list (`tests/skill:404-412`) gains the ten
+  names, for both profiles, so a profile that drops a pair fails;
+- `profile_vendors`' `WRITERS` and `CHECKERS` tuples MUST explicitly
+  exclude any key containing `_FALLBACK`, with a comment saying why: a
+  fallback pair shares the writers' vendor **by design**, which is the
+  one case that check's "a writer and a checker share a vendor" fault
+  must not fire on. Today the exclusion is accidental — its regex
+  captures `REVIEW_FALLBACK` as a role name that matches neither tuple
+  — and an accidental exemption is one a later edit removes without
+  noticing;
+- one new assertion: within a profile, no `_FALLBACK_MODEL` value may
+  equal any writer `_MODEL` value in that same profile. This is
+  FR-024's point 3 as data, and it is the clause that would have caught
+  the drift this amendment exists to close had it existed sooner.
+
+The guard MUST keep every clause it has today, including the one that
+rejects a profile assigning a `GSP_*` variable that no code reads
+(`tests/skill:432-436`). FR-020's role table puts all ten names
+literally in `bin/gsp`, so that clause passes on the names themselves
+rather than on a prefix the code builds at run time — which is the
+reason the table is literal and not constructed from the role name the
+way `role_override` constructs its own (`bin/gsp:38-48`).
+
+*Acceptance:* `bash tests/skill` is green against both committed
+profiles; a fixture profile with one `_FALLBACK_MODEL` moved onto the
+writer's pinned model fails, naming the variable and the profile; a
+fixture profile with one pair deleted fails, naming the missing
+variable; and the existing writer/checker overlap fixture
+(`tests/skill:482-490`) still fails for its own reason, unchanged.
 
 ## 5. Non-goals
 
@@ -1004,17 +1435,39 @@ Every obligation this document places on the implementing PR's body:
   one of them can close it — a specification cannot, under P-01. This
   unit declares the breach and reports it, and cures nothing
   (§7 item 4, OD-GSP-INDEP-001-008).
-- Any change in `agabuza/ensans-storefront` (H-06).
+- Any change in `agabuza/ensans-storefront` (H-06). FR-024 edits
+  `env-storefront.md`, a reference file in *this* repository that
+  describes that lane; the storefront repository itself is not read,
+  written or required to change.
+- Changing what `GSP_NO_FALLBACK` or `GSP_ON_LIMIT` mean. FR-020 adds
+  a rung those variables do not reach; it does not redefine either,
+  and both keep their committed values in both profiles (FR-024).
+- Giving the author roles a fallback rung. FR-020 is bounded to the
+  checking roles, and a writer that swaps vendor silently stays the
+  defect `README.md:421-425` records (§0.6).
+- A second fallback rung, or a fallback ladder. FR-020 appends exactly
+  one rung per checking role; an operator who wants more sets
+  `GSP_NO_FALLBACK=0` and gets the ladder, which is what that variable
+  is for.
+- The independence-mix metric itself. FR-023 makes the explicit
+  fallback countable; counting it, and any telemetry key or CI job
+  that reports it, belongs to the later metrics unit.
+- Reconciling §7 item 4 with the H-01 carve-out the constitution now
+  carries. That item predates the carve-out and is left as it stands
+  here; closing it is OD-GSP-INDEP-001-008's own reconciliation, not
+  this amendment's.
 
 ## 6. Success metric
 
-Two counted figures, both measurable from one week of real rounds after
-the implementing PR merges, and both reported rather than estimated:
+Three counted figures, all measurable from one week of real rounds
+after the implementing PR merges, and all reported rather than
+estimated:
 
 | Metric | Before | Target |
 |---|---|---|
 | Reviewer family is an author family | unmeasurable | 0 |
 | Posted rounds with a provenance line | 0 | every one |
+| Checking rounds parked on a spent vendor | the whole lane | 0 |
 
 The first is *unmeasurable before*, not zero: that is the finding. With
 no per-branch author record (§2) the question cannot be asked of the
@@ -1024,14 +1477,30 @@ for the collapse is a near miss reconstructed by hand
 is a `grep` over `fallback.log` for `skip-independence` and over posted
 bodies for `independence: `.
 
-A third figure is reported and not targeted: the share of rounds reading
-`unverified`. It should be high at first — every human PR is one — and
-its trend is the data OD-GSP-INDEP-001-007 needs.
+The third is new in v1.0.5 and is the one §0.5 item 7 asks for. Its
+"before" is not a number either: with `GSP_NO_FALLBACK=1` and
+`GSP_ON_LIMIT=wait` committed, *every* checking round in this lane
+parks when Codex is spent, and the only rounds that did not were the
+ones a night env outside the repository rescued (§2). Its target is
+0 — not "fewer", because after FR-020 and FR-022 a park requires both
+the pinned reviewer and its named fallback to be spent at once, which
+on two live subscriptions is the vendor-outage case and not the
+quota-window case.
+
+Two further figures are reported and not targeted: the share of rounds
+reading `unverified` — high at first, every human PR is one, and its
+trend is the data OD-GSP-INDEP-001-007 needs — and the share of
+checking rounds the explicit fallback rung carried, which FR-023 makes
+countable and the later metrics unit's independence-mix metric
+consumes. A rising share of the second is not a regression; it is the
+price of the first being 0, made visible instead of assumed.
 
 Commands, stated so the figures are reproducible:
-`grep -c skip-independence $GSP_CACHE/fallback.log`, and
+`grep -c skip-independence $GSP_CACHE/fallback.log`,
 `gh pr view <n> --json reviews -q '.reviews[].body' | grep -c
-'independence: '`.
+'independence: '`, `grep -c used-fallback-rung
+$GSP_CACHE/fallback.log`, and, for the park count,
+`grep -c wait_for_provider` over the lane's run log.
 
 ## 7. Acceptance
 
@@ -1090,6 +1559,41 @@ This specification is satisfied when:
        carries `$br`. Paired with case 1 of §4.3's acceptance, this is
        what makes FR-007 reachable: a recorded author round requires
        both the clause and the variable.
+   12. **Codex parked, the named fallback serves** (FR-020, FR-021,
+       FR-022, FR-023, FR-014). The committed goose-config profile's
+       values: `GSP_NO_FALLBACK=1`, `GSP_ON_LIMIT=wait`, the
+       `spec-review` pin on `chatgpt_codex/gpt-5.6-terra` and
+       `GSP_SPEC_REVIEW_FALLBACK_PROVIDER=claude-acp` /
+       `_MODEL=claude-sonnet-5[1m]`. Author families `{anthropic}`
+       with `claude-acp/claude-opus-5[1m]` recorded for the branch,
+       and the Codex rung parked in a seeded circuit. Assert: `rungs`
+       is two entries, the fallback last; `quota_lane_gate` returns
+       without calling `wait_for_provider`; the shim is asked for
+       `claude-acp/claude-sonnet-5[1m]` and for nothing else; the
+       provenance line reads `independence: same-vendor fallback`; and
+       `fallback.log` carries one `used-fallback-rung` row naming that
+       rung. With the Codex rung *not* parked, the same environment
+       serves Terra, the provenance line reads `verified`, and there
+       is no `used-fallback-rung` row.
+   13. **The author's own model as the fallback is refused** (FR-021,
+       FR-011, FR-016). The same branch and the same recorded author,
+       with `GSP_SPEC_REVIEW_FALLBACK_MODEL=claude-opus-5[1m]` — the
+       exact model that wrote it — and the Codex rung parked:
+       non-zero exit, **zero** `goose` shim invocations, one
+       `independence` incident, one `skip-independence` row naming the
+       fallback rung, no `used-fallback-rung` row, no findings file,
+       nothing posted. Repeated with `GSP_FORCE=1` and with
+       `GSP_NO_FALLBACK=1` set alongside: the same refusal each time.
+   14. **An author role under `GSP_NO_FALLBACK=1` still parks**
+       (FR-020's fourth clause, §0.6). With every `_FALLBACK_` pair of
+       case 12 exported and `GSP_NO_FALLBACK=1`, driving `goose_run
+       impl` leaves `rungs` as rung 0 alone — byte-identical to the
+       same drive with no `_FALLBACK_` variable set — and no
+       `_FALLBACK_` variable is read on that path. With
+       `GSP_ON_LIMIT=wait` and that one rung spent,
+       `quota_lane_gate impl` parks exactly as it does today. The
+       same assertion for `pr-fix`, `spec-draft`, `spec-write` and
+       `spec-author`.
 2. `bash tests/run` exits 0, run from a **fresh checkout** of the head
    commit — not from the worktree — because `core.fileMode` is `false`
    here and `tests/independence` is a new file whose mode the gate
@@ -1136,7 +1640,7 @@ This specification is satisfied when:
    `libexec/gsp-quota` (ENS-GSP-INSTALL-001 FR-001).
 7. `python3 libexec/gsp-spec-index --root . check` reports `ok` with 0
    warnings, and resolves `ENS-GSP-INDEP-001` to this file and each of
-   this unit's ten decision ids to a record.
+   this unit's twelve decision ids to a record.
 8. The PR carries no secret, key or token; `.gitignore` is unchanged or
    only extended (H-04).
 9. This specification PR and its implementing PR are never self-merged
