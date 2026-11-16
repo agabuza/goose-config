@@ -3,9 +3,9 @@
 **Specification ID:** ENS-GSP-METRICS-001
 **Status:** `Proposed` — binds nothing until ENS-GSP-METRICS-001-ADOPT is
 `accepted` in `specs/features/guardrail-metrics/decisions/` and rendered
-into `specs/state/decisions.md`. This corpus deleted `specs/README.md`
-§8 (ENS-GSP-CORPUS-001 FR-006), so a record file is this corpus's
-register row (FR-004). Implementation MUST NOT begin before then.
+into `specs/state/decisions.md`. The README no longer holds a
+register (ENS-GSP-CORPUS-001 FR-006), so a record file is this
+corpus's register row (FR-004). Implementation MUST NOT begin before then.
 **Version:** 1.0.2
 **Date:** 2026-11-13
 **Owners:** the repository owner — adoption, the ratification of §5.6's
