@@ -25,7 +25,7 @@ MREG="$repo/libexec/models.json"
 # so every other resolution these cases make reads what it would read
 # with no fixture at all.
 for _r in impl pr-review spec-review spec-verify pr-fix \
-          spec-review-amendment; do
+          spec-review-amendment spec-draft spec-write spec-author; do
   printf '# independence fixture: %s\n' "$_r" > "$I/recipes/$_r.yaml"
 done; unset _r
 
@@ -37,6 +37,7 @@ awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$ILIB"
 for _f in goose_run indep_checking_role indep_author_role \
           indep_provenance_line indep_log_drop indep_in_set \
           indep_families_of indep_author_families indep_author_models \
+          indep_fallback_vars indep_fallback_rung quota_lane_gate \
           insert_amendment_note verdict_is_ready; do
   grep -q "^$_f() {" "$ILIB" || fail "gsp library split lost $_f"
 done; unset _f; ok
@@ -830,6 +831,371 @@ sed -n "1,$(grep -n '^balanced_rungs()' "$repo/bin/gsp" | cut -d: -f1)p" \
   || fail "FR-019 the drift is not documented at balanced_rungs"; ok
 grep -qF 'printf '"'"'%s\n'"'"' "$((n+1))" > "$f"' "$repo/bin/gsp" \
   || fail "FR-019 the pair counter's increment moved"; ok
+
+# =====================================================================
+# v1.0.5, FR-020..FR-025: the explicit reviewer fallback rung. The lane
+# these cases live in is this repository's own: GSP_NO_FALLBACK=1 cuts
+# the ladder, so a checking role's rung list was the pinned Codex
+# reviewer ALONE and a spent Codex window PARKED the round instead of
+# degrading it. FR-020's rung is what there is to fall to.
+# =====================================================================
+
+# The whole rung list, read back from the one place goose_run already
+# prints it: the "every rung failed" note names `${rungs[*]}` with its
+# separator rewritten. Driven with a shim that exits non-zero so every
+# rung is attempted and the note is reached.
+iladder() { sed -n 's/.*Ladder was: //p' "$IC/err" | tail -1; }
+
+# Model calls in this case's shim log. Not the same count as icalls():
+# the first thing an ATTEMPT does is `goose run --help`, the
+# output-format probe at bin/gsp:1555-1561, which is a shim line that
+# called no model. A refusing case has neither, so icalls() stays right
+# there; a case that asserts "this rung and nothing else" counts the
+# lines that name a recipe.
+imodelcalls() { [[ -r "$IC/goose.calls" ]] \
+  && awk '/ --recipe /{n++} END{print n+0}' "$IC/goose.calls" || echo 0; }
+
+# --- §7.12/FR-020/FR-021/FR-022/FR-023: Codex parked, the named -------
+# --- fallback serves --------------------------------------------------
+# The committed goose-config profile's values: GSP_NO_FALLBACK=1,
+# GSP_ON_LIMIT=wait, the spec-review pin on chatgpt_codex/gpt-5.6-terra
+# and the fallback pair on claude-acp/claude-sonnet-5[1m]. The branch's
+# recorded author is claude-acp/claude-opus-5[1m], so the fallback is of
+# an author family and is NOT the author's model: FR-010's tail.
+I12=(GSP_REVIEW_BRANCH=feat/fb IRECIPE=spec-review
+     GSP_NO_FALLBACK=1 GSP_ON_LIMIT=wait
+     IPIN=chatgpt_codex IMODEL=gpt-5.6-terra
+     GSP_SPEC_REVIEW_FALLBACK_PROVIDER=claude-acp
+     'GSP_SPEC_REVIEW_FALLBACK_MODEL=claude-sonnet-5[1m]')
+I12SEED="feat/fb claude-acp/claude-opus-5[1m] impl"
+
+# First: the rung list itself - two entries, the fallback LAST. Nothing
+# is parked here, so both rungs are attempted and the ladder note names
+# them in order.
+ISEED_AUTHOR=$I12SEED
+irun "$I/s-refuse.sh" "${I12[@]}" GOOSE_SHIM_EXIT=7
+ISEED_AUTHOR=""
+[[ $(iladder) == \
+   'chatgpt_codex/gpt-5.6-terra claude-acp/claude-sonnet-5[1m]' ]] \
+  || { cat "$IC/err"; fail "FR-020 rungs read '$(iladder)'"; }; ok
+grep -q 'is this role.s named fallback rung - appended last' "$IC/err" \
+  || fail "FR-020 the append said nothing"; ok
+
+# Then the round the amendment exists for: the Codex rung parked in a
+# seeded circuit, so the named rung is what serves.
+ISEED="$I/cool-codex.json"; ISEED_AUTHOR=$I12SEED
+irun "$I/s-serve.sh" "${I12[@]}"
+ISEED=""; ISEED_AUTHOR=""
+(( IRC == 0 )) || { cat "$IC/err"; fail "§7.12 the round did not run"; }
+grep -q 'served=claude-acp/claude-sonnet-5\[1m\]' "$IC/out" \
+  || { cat "$IC/out"; fail "§7.12 the named fallback did not serve"; }; ok
+[[ $(imodelcalls) == 1 ]] \
+  || fail "§7.12 made $(imodelcalls) model call(s), wanted 1"; ok
+grep -q 'gpt-5.6-terra' "$IC/goose.calls" \
+  && fail "§7.12 the parked Codex rung was invoked"; ok
+grep -q 'independence: same-vendor fallback' "$IC/out" \
+  || { cat "$IC/out"; fail "FR-014 §7.12 is not a same-vendor fallback"; }
+ok
+[[ $(irows used-fallback-rung) == 1 ]] \
+  || fail "FR-023 §7.12 logged $(irows used-fallback-rung) row(s)"; ok
+[[ $(irungs used-fallback-rung) == 'claude-acp/claude-sonnet-5[1m]' ]] \
+  || fail "FR-023 the row names $(irungs used-fallback-rung)"; ok
+[[ $(awk -F'\t' '$4=="used-fallback-rung"{print NF"|"$5}' \
+       "$IC/fallback.log") == '6|0' ]] \
+  || fail "FR-023 the row is not six columns with 0 in column 5"; ok
+
+# FR-022: the lane gate counts the named rung, so `wait` no longer parks
+# a lane that has somewhere to go. The pinned Codex rung is parked and
+# the fallback Claude rung is not: the gate returns 0 and never asks
+# wait_for_provider. Shadowing that function is how "never asked" is
+# observed - it is the one call this clause exists to prevent.
+cat > "$I/s-gate.sh" <<'EOF'
+wait_for_provider() { printf 'WAITED %s/%s\n' "$1" "$2"; return 0; }
+rc=0
+quota_lane_gate "$IRECIPE" --provider "$IPIN" --model "$IMODEL" || rc=$?
+printf 'gate_rc=%s\n' "$rc"
+EOF
+ISEED="$I/cool-codex.json"
+irun "$I/s-gate.sh" "${I12[@]}" GSP_QUOTA=on GSP_WAIT_MAX=10
+ISEED=""
+grep -q '^gate_rc=0$' "$IC/out" \
+  || { cat "$IC/out" "$IC/err"; fail "FR-022 the gate did not pass"; }; ok
+grep -q '^WAITED' "$IC/out" \
+  && { cat "$IC/out"; fail "FR-022 the gate parked on a spent vendor"; }; ok
+# and with BOTH rungs parked it parks exactly as it does today.
+python3 "$repo/libexec/gsp-circuit" --file "$I/cool-both.json" record \
+  --provider chatgpt_codex --model gpt-5.6-terra \
+  --text "resets in 3 hours" >/dev/null \
+  && python3 "$repo/libexec/gsp-circuit" --file "$I/cool-both.json" \
+       record --provider claude-acp --model 'claude-sonnet-5[1m]' \
+       --text "resets in 3 hours" >/dev/null \
+  || fail "FR-022 could not seed the two-rung circuit"
+ISEED="$I/cool-both.json"
+irun "$I/s-gate.sh" "${I12[@]}" GSP_QUOTA=on GSP_WAIT_MAX=10
+ISEED=""
+grep -q '^WAITED chatgpt_codex/gpt-5.6-terra$' "$IC/out" \
+  || { cat "$IC/out" "$IC/err"; fail "FR-022 both rungs spent and the" \
+       "lane did not park"; }; ok
+
+# FR-023: zero rows when an independent ladder rung served instead -
+# nothing parked, so the pinned Codex rung carries the round and the
+# named fallback is counted nowhere.
+ISEED_AUTHOR=$I12SEED
+irun "$I/s-serve.sh" "${I12[@]}"
+ISEED_AUTHOR=""
+(( IRC == 0 )) || { cat "$IC/err"; fail "§7.12b the round did not run"; }
+grep -q 'served=chatgpt_codex/gpt-5.6-terra' "$IC/out" \
+  || { cat "$IC/out"; fail "§7.12b the pinned reviewer did not serve"; }; ok
+grep -q 'independence: verified' "$IC/out" \
+  || { cat "$IC/out"; fail "§7.12b is not verified"; }; ok
+[[ $(irows used-fallback-rung) == 0 ]] \
+  || fail "FR-023 counted a round the fallback did not carry"; ok
+
+# --- FR-020's four clauses -------------------------------------------
+# Both halves or nothing: a pair with one half set appends no rung and
+# names the half that is missing. Never a half-resolved rung, because
+# FR-009's identical test is on the exact provider/model string.
+ISEED_AUTHOR=$I12SEED
+irun "$I/s-refuse.sh" GSP_REVIEW_BRANCH=feat/fb IRECIPE=spec-review \
+  GSP_NO_FALLBACK=1 IPIN=chatgpt_codex IMODEL=gpt-5.6-terra \
+  GSP_SPEC_REVIEW_FALLBACK_PROVIDER=claude-acp GOOSE_SHIM_EXIT=7
+ISEED_AUTHOR=""
+[[ $(iladder) == 'chatgpt_codex/gpt-5.6-terra' ]] \
+  || fail "FR-020 a half-written pair appended '$(iladder)'"; ok
+grep -q 'GSP_SPEC_REVIEW_FALLBACK_MODEL is not' "$IC/err" \
+  || { cat "$IC/err"; fail "FR-020 the note does not name _MODEL"; }; ok
+# the mirror image, so neither half is privileged
+ISEED_AUTHOR=$I12SEED
+irun "$I/s-refuse.sh" GSP_REVIEW_BRANCH=feat/fb IRECIPE=spec-review \
+  GSP_NO_FALLBACK=1 IPIN=chatgpt_codex IMODEL=gpt-5.6-terra \
+  'GSP_SPEC_REVIEW_FALLBACK_MODEL=claude-sonnet-5[1m]' GOOSE_SHIM_EXIT=7
+ISEED_AUTHOR=""
+grep -q 'GSP_SPEC_REVIEW_FALLBACK_PROVIDER is not' "$IC/err" \
+  || { cat "$IC/err"; fail "FR-020 the note does not name _PROVIDER"; }; ok
+
+# No duplicate: with the ladder live the named rung is usually already
+# in the list, and FR-020 is then a no-op - same length, and nothing
+# counted as an explicit fallback when that rung serves.
+irun "$I/s-refuse.sh" IRECIPE=spec-review GOOSE_SHIM_EXIT=7
+ifb_plain=$(iladder)
+irun "$I/s-refuse.sh" IRECIPE=spec-review GOOSE_SHIM_EXIT=7 \
+  GSP_SPEC_REVIEW_FALLBACK_PROVIDER=claude-acp \
+  'GSP_SPEC_REVIEW_FALLBACK_MODEL=claude-sonnet-5[1m]'
+[[ $(iladder) == "$ifb_plain" ]] \
+  || fail "FR-020 a duplicate rung was appended: $(iladder)"; ok
+grep -q 'named fallback rung - appended last' "$IC/err" \
+  && fail "FR-020 the duplicate case still claimed an append"; ok
+irun "$I/s-serve.sh" IRECIPE=spec-review \
+  GSP_SPEC_REVIEW_FALLBACK_PROVIDER=chatgpt_codex \
+  'GSP_SPEC_REVIEW_FALLBACK_MODEL=gpt-5.6-terra'
+[[ $(irows used-fallback-rung) == 0 ]] \
+  || fail "FR-023 a no-op append was counted as an explicit fallback"; ok
+
+# FR-020: all ten names are in the Env: block, each written out in full
+# - ENS-GSP-GATES-001 §4.6's rule, and the same read tests/gates makes
+# of its own five. A `/_MODEL` shorthand would leave five of them
+# findable by no name an operator actually exports.
+ihelp=$(awk '/^Env: /,/^$/' "$repo/bin/gsp"; \
+        sed -n '/the named reviewer fallback rung/,/GSP_PROBE_TIMEOUT/p' \
+          "$repo/bin/gsp")
+for _hv in pr-review:GSP_REVIEW spec-review:GSP_SPEC_REVIEW \
+           spec-verify:GSP_SPEC_VERIFY amendment:GSP_AMEND \
+           paraphrase:GSP_PARAPHRASE; do
+  for _hh in PROVIDER MODEL; do
+    grep -qF "${_hv#*:}_FALLBACK_$_hh" <<<"$ihelp" \
+      || fail "FR-020 --help never names ${_hv#*:}_FALLBACK_$_hh"
+  done
+  grep -qF "${_hv%%:*}" <<<"$ihelp" \
+    || fail "FR-020 the help block does not name ${_hv%%:*}"
+done; unset _hv _hh
+grep -qi 'checking roles only' <<<"$ihelp" \
+  || fail "FR-020 the help block does not say checking roles only"; ok
+unset ihelp
+
+# --- §7.13/FR-021/FR-011/FR-016: the author's own model as the --------
+# --- fallback is refused ----------------------------------------------
+# The exact model that wrote the branch, named as the fallback, with the
+# Codex rung parked. The rung is DROPPED as identical with one
+# skip-independence row, nothing is counted as a fallback that served,
+# zero goose calls are made and the round returns non-zero - an operator
+# who names the author's own model gets the refusal, not a self-review.
+#
+# No `independence` incident is filed on THIS path, and that is not a
+# gap: FR-009's partition still leaves the (parked) independent pin, so
+# the arm reached is the ladder's own "every rung failed" exit rather
+# than FR-011's refusal. The FR-011 arm, incident and all, is driven
+# below where the partition really does leave nothing.
+I13=(GSP_REVIEW_BRANCH=feat/fb IRECIPE=spec-review
+     GSP_ON_LIMIT=wait IPIN=chatgpt_codex IMODEL=gpt-5.6-terra
+     GSP_SPEC_REVIEW_FALLBACK_PROVIDER=claude-acp
+     'GSP_SPEC_REVIEW_FALLBACK_MODEL=claude-opus-5[1m]')
+i13() {   # i13 <label> [KEY=VAL ...]
+  local label=$1; shift
+  ISEED="$I/cool-codex.json"; ISEED_AUTHOR=$I12SEED
+  irun "$I/s-refuse.sh" "${I13[@]}" "$@"
+  ISEED=""; ISEED_AUTHOR=""
+  grep -qE '^rc=[1-9]' "$IC/out" \
+    || { cat "$IC/out" "$IC/err"; fail "$label returned zero"; }
+  [[ $(icalls) == 0 ]] || fail "$label made $(icalls) goose call(s)"
+  irungs skip-independence | grep -qxF 'claude-acp/claude-opus-5[1m]' \
+    || fail "$label logged no skip-independence row for the fallback"
+  [[ $(irows used-fallback-rung) == 0 ]] \
+    || fail "$label counted a dropped rung as one that served"
+  [[ ! -e "$IC/findings.md" ]] || fail "$label wrote a findings file"
+}
+i13 "§7.13" GSP_NO_FALLBACK=1; ok
+i13 "§7.13 GSP_FORCE=1" GSP_NO_FALLBACK=1 GSP_FORCE=1; ok
+# With the LADDER live the same pair is dropped on the same terms, and
+# the difference is only in what is left: the ladder's own
+# claude-sonnet-5[1m] is a same-family non-identical rung, so FR-010's
+# tail carries the round instead of it ending. The drop is what FR-021
+# guarantees and it is asserted here too - no flag and no live ladder
+# restores a rung FR-009 called identical, and the author's own model is
+# never what serves.
+ISEED="$I/cool-codex.json"; ISEED_AUTHOR=$I12SEED
+irun "$I/s-serve.sh" "${I13[@]}"
+ISEED=""; ISEED_AUTHOR=""
+(( IRC == 0 )) || { cat "$IC/err"; fail "§7.13c the round did not run"; }
+irungs skip-independence | grep -qxF 'claude-acp/claude-opus-5[1m]' \
+  || fail "§7.13c the identical fallback rung was not dropped"; ok
+grep -q 'served=claude-acp/claude-opus-5\[1m\]' "$IC/out" \
+  && { cat "$IC/out"; fail "§7.13c the author's own model served"; }; ok
+[[ $(irows used-fallback-rung) == 0 ]] \
+  || fail "§7.13c counted a dropped rung as one that served"; ok
+# And the FR-011 arm itself: the pin is the author's model too, so the
+# partition leaves NOTHING and the round refuses with an incident.
+ISEED_AUTHOR=$I12SEED
+irun "$I/s-refuse.sh" GSP_REVIEW_BRANCH=feat/fb IRECIPE=spec-review \
+  GSP_NO_FALLBACK=1 IPIN=claude-acp 'IMODEL=claude-opus-5[1m]' \
+  GSP_FORCE=1 GSP_SPEC_REVIEW_FALLBACK_PROVIDER=claude-acp \
+  'GSP_SPEC_REVIEW_FALLBACK_MODEL=claude-opus-5[1m]'
+ISEED_AUTHOR=""
+grep -qE '^rc=[1-9]' "$IC/out" \
+  || { cat "$IC/out" "$IC/err"; fail "FR-021 an all-identical ladder ran"; }
+ok
+[[ $(icalls) == 0 ]] || fail "FR-021 made $(icalls) goose call(s)"; ok
+awk -F'\t' '$3=="independence"' "$IC/incidents.log" | grep -q . \
+  || fail "FR-021 filed no independence incident"; ok
+[[ $(irows used-fallback-rung) == 0 ]] \
+  || fail "FR-021 counted a refused round as a served fallback"; ok
+
+# --- §7.14/FR-020 clause 4: an author role reads none of this ---------
+# Not one of FR-007's six author roles has a _FALLBACK_ variable at all,
+# which is the strongest form of "no _FALLBACK_ variable is read on that
+# path": there is no name for that path to read.
+# Driven through irun, not called here: these two helpers live in the
+# library half of bin/gsp, which only the snippet's shell has sourced.
+# Called from the suite shell they are `command not found`, and a
+# not-found command on the left of `&&` is exempt from set -e - so the
+# assertion would pass while testing nothing. The positive control on
+# spec-review is what proves the snippet can tell the two apart.
+cat > "$I/s-roles.sh" <<'EOF'
+if ! indep_checking_role spec-review; then
+  echo "NOT-CHECKING spec-review"; exit 1
+fi
+if ! indep_fallback_vars spec-review >/dev/null; then
+  echo "NO-VAR spec-review"; exit 1
+fi
+for r in impl pr-fix spec-draft spec-write spec-author docs; do
+  if indep_checking_role "$r"; then echo "CHECKING $r"; exit 1; fi
+  if indep_fallback_vars "$r" >/dev/null 2>&1; then
+    echo "HAS-VAR $r"; exit 1
+  fi
+done
+echo roles-ok
+EOF
+irun "$I/s-roles.sh"
+grep -qx roles-ok "$IC/out" \
+  || { cat "$IC/out" "$IC/err"; fail "FR-020 the role table admits an" \
+       "author role"; }; ok
+# and every call site of the resolver is reached only through the role
+# test, so no later edit can reach it from a writer's path. Read over a
+# two-line window, not a line: the guard is `if indep_checking_role
+# "$recipe" \` with the resolver on the continuation beneath it, because
+# the two do not fit in 80 columns together (H-01).
+icallsites=$(grep -c 'indep_fallback_rung "' "$repo/bin/gsp")
+(( icallsites >= 1 )) \
+  || fail "FR-020 nothing calls indep_fallback_rung"; ok
+[[ $icallsites == $(grep -B1 'indep_fallback_rung "' "$repo/bin/gsp" \
+                     | grep -c indep_checking_role) ]] \
+  || fail "FR-020 a call to indep_fallback_rung is not role-guarded"; ok
+unset icallsites
+
+# Behaviourally: under GSP_NO_FALLBACK=1 and with every pair of §7.12
+# exported, an author role's rungs are rung 0 alone - byte-identical to
+# the same drive with no _FALLBACK_ variable set. (pr-fix and
+# spec-author are `push` recipes and refuse invocation without a
+# --post-ref, which this offline harness has no real ref for; the table
+# assertion above is what covers those two.)
+I14=(GSP_NO_FALLBACK=1
+     GSP_REVIEW_FALLBACK_PROVIDER=claude-acp
+     'GSP_REVIEW_FALLBACK_MODEL=claude-sonnet-5[1m]'
+     GSP_SPEC_REVIEW_FALLBACK_PROVIDER=claude-acp
+     'GSP_SPEC_REVIEW_FALLBACK_MODEL=claude-sonnet-5[1m]'
+     GSP_SPEC_VERIFY_FALLBACK_PROVIDER=claude-acp
+     'GSP_SPEC_VERIFY_FALLBACK_MODEL=claude-sonnet-5[1m]'
+     GSP_AMEND_FALLBACK_PROVIDER=claude-acp
+     'GSP_AMEND_FALLBACK_MODEL=claude-sonnet-5[1m]'
+     GSP_PARAPHRASE_FALLBACK_PROVIDER=claude-acp
+     'GSP_PARAPHRASE_FALLBACK_MODEL=claude-sonnet-5[1m]')
+for _ar in impl spec-draft spec-write; do
+  irun "$I/s-refuse.sh" IRECIPE="$_ar" GSP_NO_FALLBACK=1 \
+    GOOSE_SHIM_EXIT=7
+  _arplain=$(iladder); _arcalls=$(cat "$IC/goose.calls")
+  irun "$I/s-refuse.sh" IRECIPE="$_ar" GOOSE_SHIM_EXIT=7 "${I14[@]}"
+  [[ $(iladder) == "$_arplain" ]] \
+    || fail "FR-020 $_ar's rungs moved with the pairs set: $(iladder)"
+  [[ $(cat "$IC/goose.calls") == "$_arcalls" ]] \
+    || fail "FR-020 $_ar's calls moved with the pairs set"
+  grep -q 'claude-sonnet-5\[1m\]' "$IC/goose.calls" \
+    && fail "FR-020 $_ar was handed a reviewer fallback rung"
+done; unset _ar _arplain _arcalls; ok
+# ...and with GSP_ON_LIMIT=wait and that one rung spent, the lane gate
+# parks for an author role exactly as it does today, while the same
+# drive for a checking role passes on its named fallback (FR-022).
+ISEED="$I/cool-codex.json"
+irun "$I/s-gate.sh" IRECIPE=impl IPIN=chatgpt_codex IMODEL=gpt-5.6-terra \
+  GSP_QUOTA=on GSP_ON_LIMIT=wait GSP_WAIT_MAX=10 "${I14[@]}"
+ISEED=""
+grep -q '^WAITED chatgpt_codex/gpt-5.6-terra$' "$IC/out" \
+  || { cat "$IC/out" "$IC/err"; fail "FR-020 an author role stopped" \
+       "parking on a spent rung"; }; ok
+
+# --- FR-024: both committed profiles, driven -------------------------
+# The acceptance is behavioural, not a grep: load a profile's own
+# fallback pair and writer pin, record that writer as the branch's
+# author, park the Codex rung, and the profile's fallback model must be
+# what serves - in FR-010's tail, labelled `same-vendor fallback`.
+# (tests/skill holds the ten assignments themselves in place, FR-025.)
+iprof() {   # iprof <profile.md> <VAR> -> value, quotes stripped
+  sed -n "s/^export $2=//p" "$1" | tr -d "'" | head -1
+}
+for _p in env-goose-config env-storefront; do
+  _pf="$repo/skills/gsp-operator/references/$_p.md"
+  _pw=$(iprof "$_pf" GSP_IMPL_MODEL)
+  _pfp=$(iprof "$_pf" GSP_SPEC_REVIEW_FALLBACK_PROVIDER)
+  _pfm=$(iprof "$_pf" GSP_SPEC_REVIEW_FALLBACK_MODEL)
+  _pnf=$(iprof "$_pf" GSP_NO_FALLBACK)
+  [[ -n $_pw && -n $_pfp && -n $_pfm && -n $_pnf ]] \
+    || fail "FR-024 $_p.md does not read back its own pins"
+  [[ $_pfm != "$_pw" ]] \
+    || fail "FR-024 $_p.md's fallback is the writer's own model"
+  ISEED="$I/cool-codex.json"
+  ISEED_AUTHOR="feat/$_p claude-acp/$_pw impl"
+  irun "$I/s-serve.sh" "GSP_REVIEW_BRANCH=feat/$_p" IRECIPE=spec-review \
+    "GSP_NO_FALLBACK=$_pnf" IPIN=chatgpt_codex IMODEL=gpt-5.6-terra \
+    "GSP_SPEC_REVIEW_FALLBACK_PROVIDER=$_pfp" \
+    "GSP_SPEC_REVIEW_FALLBACK_MODEL=$_pfm"
+  ISEED=""; ISEED_AUTHOR=""
+  (( IRC == 0 )) || { cat "$IC/err"; fail "FR-024 $_p's round failed"; }
+  grep -qF "served=$_pfp/$_pfm" "$IC/out" \
+    || { cat "$IC/out"; fail "FR-024 $_p's fallback did not serve"; }
+  grep -q 'independence: same-vendor fallback' "$IC/out" \
+    || { cat "$IC/out"; fail "FR-024 $_p's round is not a fallback"; }
+  [[ $(irows used-fallback-rung) == 1 ]] \
+    || fail "FR-024 $_p left $(irows used-fallback-rung) FR-023 row(s)"
+  ok
+done; unset _p _pf _pw _pfp _pfm _pnf
 
 # --- ENS-GSP-INSTALL-001 FR-001 parity for the new helper -------------
 grep -qx 'libexec/gsp-authors' "$repo/install-manifest.txt" \

@@ -5,7 +5,11 @@ subscriptions are live: Claude (`claude-acp`) and Codex
 (`chatgpt_codex`); the DashScope platform is gone. Writers run on
 Claude, checkers on Codex, and a spent Codex reviewer falls back to the
 other Claude model rather than waiting — the round is then recorded as
-a same-vendor fallback. The current pins live in the two env profiles,
+a same-vendor fallback. The mechanism is one named rung per checking
+role, `GSP_<ROLE>_FALLBACK_PROVIDER`/`_MODEL`, set in the two env
+profiles below (ENS-GSP-INDEP-001 FR-020/FR-024), so the claim is
+traceable to a committed setting rather than to an operator's hand-
+written night env. The current pins live in the two env profiles,
 not in this file: `skills/gsp-operator/references/env-goose-config.md`
 (Opus writers) and `skills/gsp-operator/references/env-storefront.md`
 (Sonnet writers). The committed recipe defaults for `spec-author`,
@@ -452,8 +456,10 @@ unavailable, skip the round rather than let one model review its own branch.
 >
 > - rungs outside the author families go first, in ladder order;
 > - rungs of an author family but a *different* model follow as a
->   last-resort tail, reached only once every independent rung was
->   cooling, out of quota or failed;
+>   last-resort tail. The tail is composed from the ladder's own
+>   same-family rungs **and** from the role's explicit fallback rung
+>   (below), and the attempt loop steps into it only after every
+>   independent rung ahead of it was cooling, out of quota or failed;
 > - the **identical** model is dropped outright, and one
 >   `skip-independence` row per dropped rung lands in
 >   `$GSP_CACHE/fallback.log`. Dropping a rung never writes the circuit —
@@ -487,6 +493,26 @@ unavailable, skip the round rather than let one model review its own branch.
 > about a configuration — `grep -c 'independence: '` over the posted
 > bodies, and `grep -c skip-independence $GSP_CACHE/fallback.log` over the
 > ladder.
+>
+> - **A checking role has one named fallback rung, and
+>   `GSP_NO_FALLBACK=1` does not cut it.** Each of `pr-review`,
+>   `spec-review`, `spec-verify`, the two `-amendment` recipes and
+>   `spec-paraphrase` reads a `GSP_<ROLE>_FALLBACK_PROVIDER`/`_MODEL`
+>   pair and appends that one rung **last**. `GSP_NO_FALLBACK=1` still
+>   means "the ladder does not run" — but this is not a ladder rung, it
+>   is one rung an operator wrote down — so a pinned-only lane still
+>   degrades rather than parking. The lane gate counts it too, so
+>   `GSP_ON_LIMIT=wait` parks a checking round only when the pinned
+>   reviewer *and* its named fallback are both spent. The two env
+>   profiles set all five pairs; the author roles read none of them and
+>   a writer still parks rather than swapping vendor silently.
+> - **The named rung is not an escape hatch, and it is counted.** It is
+>   partitioned by the family rule above like any other candidate: an
+>   operator who names the branch's own author model gets the
+>   `skip-independence` row and the refusal, not a self-review. When it
+>   is the rung that served, one `used-fallback-rung` row lands in
+>   `$GSP_CACHE/fallback.log`, so `grep -c used-fallback-rung` counts
+>   exactly the rounds the explicit fallback carried.
 
 Separation is not decoration. The reviewer runs in a **different clone**, on a
 **detached HEAD**, with `remote.origin.pushurl` set to `DISABLED-BY-GSP`, so it
