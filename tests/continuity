@@ -1911,6 +1911,11 @@ for r in pr-review pr-fix spec-author spec-review; do
   mv=$(git -C "$repo" show "main:recipes/$r.yaml" 2>/dev/null \
     | sed -n '1s/^version: //p') || true
   [[ -n $mv ]] || continue
+  # H-03 binds a change that touches the recipe; once that change is on
+  # main the two files match and there is nothing left to bump (the same
+  # rule tests/gates applies to FR-015).
+  git -C "$repo" show "main:recipes/$r.yaml" 2>/dev/null \
+    | cmp -s - "$repo/recipes/$r.yaml" && continue
   [[ $v != "$mv" ]] \
     || fail "§7.6 recipes/$r.yaml version is still main's $mv"
   python3 - "$mv" "$v" <<'PY' \

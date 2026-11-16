@@ -1,4 +1,4 @@
-version: 1.0.3
+version: 1.0.4
 title: Spec Writer
 description: Turn a problem statement into a new specification and open the PR carrying it alone. Researches, verifies the requester's claims, drafts, registers. Writes no code. Standard tier (Claude ACP Sonnet, 1M context); escalates to Opus on demand.
 extensions:
@@ -198,7 +198,7 @@ prompt: |
 
   The house skeleton - the shape the document takes, and the only copy:
   ---BEGIN SKELETON---
-  {{ skeleton }}
+  {{ skeleton | indent(2) }}
   ---END SKELETON---
 
   Write the specification, register it, push it alone, and open the PR.
