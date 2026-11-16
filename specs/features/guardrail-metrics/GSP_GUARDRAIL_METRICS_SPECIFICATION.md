@@ -185,14 +185,6 @@ anything, and a different answer moves the clause named, nothing else.
   PR; nothing waits on it, because an unratified threshold still
   breaches and still writes its incident.
 
-### 0.5 Version history
-
-| Version | Date | Change |
-|---|---|---|
-| 1.0.0 | 2026-11-13 | Initial specification. |
-| 1.0.1 | 2026-11-13 | FR-030/FR-031 the addressing model; FR-003 six keys. |
-| 1.0.2 | 2026-11-13 | FR-018 names its incident kind; §0.2 exempts it. |
-
 ## 1. Executive decision
 
 `gsp metrics` is added: one command, three subcommands, one Python
