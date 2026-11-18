@@ -966,9 +966,10 @@ PYEOF
 ok
 
 # FR-007/FR-018: the breaching cache, through `bin/gsp`, writes one row
-# per breach - in the existing six-column format, under the one kind
-# `metrics`, naming the member - and `gsp incidents` reads them without
-# changing.
+# per breach - in the existing format (six columns, then the correlation
+# record ENS-GSP-TELE-001 FR-015 appends to every row), under the one
+# kind `metrics`, naming the member - and `gsp incidents` reads them
+# without changing.
 MTAB="$MT/armbreach"
 mkfix "$MTAB" "$MT/armbreach.db" breach
 MT_DB="$MT/armbreach.db" mtgsp "$MTAB" metrics
@@ -978,10 +979,10 @@ MT_DB="$MT/armbreach.db" mtgsp "$MTAB" metrics check
 (( MT_RC != 0 )) || fail "FR-007: gsp metrics check exited 0 on a
 breach"; ok
 awk -F'\t' -v before="$MTAB_BEFORE" '
-  NR > before { n++; if (NF != 6 || $3 != "metrics") bad++ }
+  NR > before { n++; if (NF < 6 || $3 != "metrics") bad++ }
   END { exit (n == 2 && bad == 0) ? 0 : 1 }' "$MTAB/incidents.log" \
-  || fail "FR-007: the appended rows are not two six-column `metrics`
-rows:
+  || fail "FR-007: the appended rows are not two 'metrics' rows of six
+or more columns:
 $(tail -3 "$MTAB/incidents.log")"; ok
 awk -F'\t' '$3 == "metrics" { print $4 }' "$MTAB/incidents.log" \
   | grep -q 'A1, role pr-fix' \

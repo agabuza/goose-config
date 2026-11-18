@@ -2,5 +2,4 @@
 
 | # | Title | Branch |
 |---|---|---|
-| #151 | spec(gsp-tele): v1.0.5 telemetry foundations - one correlation key, bounded logs, honest claude-acp figures | spec/tele-telemetry-foundations |
 | #154 | feat(gsp-tele): telemetry foundations - one correlation record, bounded logs, honest claude-acp figures (FR-015..FR-023) | feat/gsp-telemetry-foundations |

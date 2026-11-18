@@ -96,6 +96,17 @@ source "$here/continuity"
 # red case either.
 source "$here/review-lock"
 
+# ENS-GSP-TELE-001 §4.4-§4.8 (FR-015..FR-023), the telemetry
+# foundations. Sourced here rather than beside tests/telemetry because
+# the FR-017 cases drive a real `gsp review`, `gsp loop`, `gsp specloop`
+# and `gsp specreview` over tests/continuity's fixture repository,
+# shims and `gspq`/`newcache` helpers - which command name a row lands
+# under cannot be seen from a library-split seam. Ahead of the corpus
+# cases for the reason every suite above it is: this file stops at its
+# first failure, and a red case elsewhere must not hide the correlation
+# record, the retention window or the archive.
+source "$here/telemetry-foundations"
+
 # ENS-GSP-INSTALL-001 install-drift cases, same placement and the same
 # reason: ahead of the corpus cases, so a red case above cannot hide the
 # manifest, the provenance stamp, --check's second drift surface, or the

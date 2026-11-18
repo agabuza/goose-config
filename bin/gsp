@@ -93,6 +93,62 @@ GSP_RUN_START=${GSP_RUN_START:-$(date +%s)}
 RUN_LEDGER="$CACHE/run-$GSP_RUN_ID.ledger"
 mkdir -p "$RETRO_DIR"
 
+# ============================================================================
+# The correlation record (ENS-GSP-TELE-001 FR-015, FR-016, FR-017)
+#
+# gsp recorded a great deal and could join none of it to the work it paid
+# for: no row it wrote carried a run id, a command, a PR or a round, so
+# cost per PR, per round or per command was not computable from anything
+# on disk. Every telemetry row now carries the same six facts - run id,
+# top-level command, role/recipe, PR, round, Goose session id - appended
+# AFTER the columns each file already had (FR-016), so a row written
+# before this change stays valid input for every reader.
+#
+# One unknown marker for all six, in every file and every reader, so
+# "not resolved" is never confused with empty-string data.
+CORR_UNKNOWN=-
+# PR and round are exported because goose_run runs inside a subshell
+# that inherits exported values and cannot export back (FR-017). They
+# start at the marker and are NOT inherited: a PR a parent command
+# resolved is this invocation's only by coincidence, and FR-017 wants
+# the value the invocation itself already holds.
+export GSP_CORR_PR=$CORR_UNKNOWN GSP_CORR_ROUND=$CORR_UNKNOWN
+# The recipe and the session id are per-attempt, resolved inside
+# goose_run, so they are plain shell variables: bash scopes a `local`
+# dynamically, which is exactly how incident() and cap_history_write
+# see the attempt's own values without a second lookup.
+_CORR_RECIPE=$CORR_UNKNOWN
+_CORR_SESSION=$CORR_UNKNOWN
+
+corr_pr_round() {   # corr_pr_round <pr> <round>
+  export GSP_CORR_PR="${1:-$CORR_UNKNOWN}"
+  export GSP_CORR_ROUND="${2:-$CORR_UNKNOWN}"
+}
+
+# FR-017: the round a findings FILENAME carries, which is the round the
+# reviewer posted - deliberately not a driver's own loop counter, which
+# differs from it on a PR that already carried rounds before the driver
+# started. The idiom is `fix)`'s own (bin/gsp:5658), named once here so
+# every driver takes the round from the same place.
+corr_round_of() {   # corr_round_of <findings-path>
+  local b=${1:-}
+  if [[ -n $b ]]; then
+    b=$(basename "$b" .md); b=${b##*round}
+    if [[ $b =~ ^[0-9]+$ ]]; then printf '%s' "$b"; return 0; fi
+  fi
+  printf '%s' "$CORR_UNKNOWN"
+}
+
+# FR-015: the five fields a `fallback.log` or `run-<id>.ledger` row
+# appends after its existing six, in the order FR-015 fixes: run id,
+# command, PR, round, session. One helper, so the four writers cannot
+# drift apart from each other or from the readers.
+corr_fields() {
+  printf '%s\t%s\t%s\t%s\t%s' "${GSP_RUN_ID:-$CORR_UNKNOWN}" \
+    "${cmd:-$CORR_UNKNOWN}" "${GSP_CORR_PR:-$CORR_UNKNOWN}" \
+    "${GSP_CORR_ROUND:-$CORR_UNKNOWN}" "${_CORR_SESSION:-$CORR_UNKNOWN}"
+}
+
 # gh resolves a repository from git context even when --repo is given, so run
 # from the main checkout. $ORIGPWD keeps the caller's directory for `gsp gates`.
 ORIGPWD=$PWD
@@ -229,13 +285,22 @@ need_pr() {
 #
 # Tab-separated, one line per event, deliberately greppable:
 #   when  pid  kind  subject  result  detail
+# ENS-GSP-TELE-001 FR-015 appends six more, in this order:
+#   run-id  cmd  recipe  pr  round  session
+# This file has no recipe among its own columns, so unlike fallback.log
+# it carries one (column 9). Columns 1-6 keep the meaning and the
+# position they always had (FR-016).
 # kind is model|gh|gate|git|halt, plus the kinds later units added of
 # their own: review (ENS-GSP-CALIB-001 FR-009), round-cap
 # (ENS-GSP-CONT-001 FR-015) and refusal (ENS-GSP-CONT-001 FR-019).
 # Read it with `gsp incidents`.
 incident() {   # incident <kind> <subject> <result> [detail]
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$$" "$1" "$2" "$3" \
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$(date -Iseconds)" "$$" "$1" "$2" "$3" \
     "$(printf '%s' "${4:-}" | tr '\n\t' '  ' | cut -c1-400)" \
+    "${GSP_RUN_ID:-$CORR_UNKNOWN}" "${cmd:-$CORR_UNKNOWN}" \
+    "${_CORR_RECIPE:-$CORR_UNKNOWN}" "${GSP_CORR_PR:-$CORR_UNKNOWN}" \
+    "${GSP_CORR_ROUND:-$CORR_UNKNOWN}" "${_CORR_SESSION:-$CORR_UNKNOWN}" \
     >> "$CACHE/incidents.log" 2>/dev/null || true
 }
 
@@ -949,9 +1014,13 @@ quota_record_hard() {   # quota_record_hard <provider> <model> [reset]
 # FR-012: two new result words in the ladder log, so neither is ever
 # counted as a refusal the platform made and a ladder that skipped or
 # reordered a rung is readable afterwards rather than silent.
+#
+# ENS-GSP-TELE-001 FR-015: column 7 is the five-field correlation
+# record, appended after the six this row always had.
 quota_log() {   # quota_log <recipe> <provider/model> <result> <version>
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$1" \
-    "$2" "$3" 0 "${4:-}" >> "$CACHE/fallback.log" 2>/dev/null || true
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$1" \
+    "$2" "$3" 0 "${4:-}" "$(corr_fields)" \
+    >> "$CACHE/fallback.log" 2>/dev/null || true
 }
 
 # FR-014: seconds from now until a stated reset, or empty. A reset
@@ -1180,11 +1249,25 @@ calibration() {
 # left no record at all (§0.5). A non-`ok` session is recorded WITH the
 # cap it ran under, because this record is the only place the cap a
 # stopped run hit is ever written down.
+#
+# ENS-GSP-TELE-001 FR-015: the cap record gains `run_id`, `cmd`, `pr` and
+# `round`, so the one telemetry file that already held a session id can be
+# joined to the PR and the round that spent it. FR-017: the session id
+# this helper RESOLVES is also the one `fallback.log` and the run ledger
+# carry, so its stdout - discarded until now - is kept in $_CORR_SESSION
+# rather than queried a second time. A resolution that fails leaves the
+# marker in place and changes no classification, return code or path.
 cap_history_write() {   # <recipe> <title> <cap> <source> <since> <prov> <st>
-  calibration --record-cap --cap-history "$CAP_HISTORY" \
+  local sid
+  sid=$(calibration --record-cap --cap-history "$CAP_HISTORY" \
     --working-dir "$PWD" --since "$5" --recipe "$1" --title "$2" \
     --effective-cap "$3" --source "$4" --provider "${6:-}" \
-    --status "${7:-}" >/dev/null 2>&1 || true
+    --status "${7:-}" --run-id "${GSP_RUN_ID:-$CORR_UNKNOWN}" \
+    --cmd "${cmd:-$CORR_UNKNOWN}" --pr "${GSP_CORR_PR:-$CORR_UNKNOWN}" \
+    --round "${GSP_CORR_ROUND:-$CORR_UNKNOWN}" 2>/dev/null) || sid=""
+  # `--record-cap` prints the session id it attributed, or the literal
+  # `unknown` when it could attribute none and wrote no record.
+  if [[ -n $sid && $sid != unknown ]]; then _CORR_SESSION=$sid; fi
   return 0
 }
 
@@ -1843,8 +1926,9 @@ indep_in_set() {   # indep_in_set <needle> <newline-separated-haystack>
 # generically, so the new word needs no change there. Best-effort like
 # every other fallback.log row, and deliberately NOT a circuit write.
 indep_log_drop() {   # indep_log_drop <recipe> <provider/model> <version>
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$1" "$2" \
-    skip-independence 0 "$3" >> "$CACHE/fallback.log" 2>/dev/null || true
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$1" "$2" \
+    skip-independence 0 "$3" "$(corr_fields)" \
+    >> "$CACHE/fallback.log" 2>/dev/null || true
 }
 
 # FR-014: the one provenance line every findings file and every posted
@@ -1913,6 +1997,13 @@ indep_round_write() {   # indep_round_write <provider/model>
 
 goose_run() {
   local recipe=$1; shift
+  # ENS-GSP-TELE-001 FR-015/FR-017: the two per-attempt facts of the
+  # correlation record. `local` is dynamically scoped in bash, so
+  # incident() and cap_history_write - called from here and from nowhere
+  # else that could see a different attempt - read and write these
+  # without a global, and the marker is restored when this call returns.
+  local _CORR_RECIPE=$recipe
+  local _CORR_SESSION=$CORR_UNKNOWN
   local -a args=() ; local pin_p="" pin_m="" post_ref=""
   while (( $# )); do
     case "$1" in
@@ -2297,8 +2388,9 @@ goose_run() {
       local until_at=${cool%%	*}
       note "$recipe: ${prov:-$r0_p}/${mdl:-$r0_m} is cooling down"
       note "  until $until_at - skipping it (gsp probe clear overrides)"
-      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
         "${prov:-$r0_p}/${mdl:-$r0_m}" skip-cooldown 0 "$rver" \
+        "$(corr_fields)" \
         >> "$CACHE/fallback.log" 2>/dev/null || true
       continue
     fi
@@ -2497,16 +2589,32 @@ goose_run() {
           return 1
         fi
       fi
+      # ENS-GSP-TELE-001 FR-017: the session id this attempt ran under is
+      # the one cap_history_write resolves, so the resolution is hoisted
+      # ABOVE the three rows that carry it - the two below and every
+      # `incident model` row this attempt files. Its arguments are the
+      # ones it always took and $cls is already final here (FR-004's
+      # post-condition override included), so the record it writes is
+      # byte-identical to the one written from further down; only its
+      # answer is now kept rather than discarded. Nothing new is queried
+      # from sessions.db: one helper call, once per attempt, as before.
+      cap_history_write "$recipe" "$mt_title" "$mturns" "$mt_source" \
+        "$_sess_since" "${prov:-$r0_p}" "$cls"
       # FR-026: the sixth column is the recipe's own `version:`.
-      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
+      # FR-015: the seventh is the correlation record's five fields.
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
         "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$rver" \
+        "$(corr_fields)" \
         >> "$CACHE/fallback.log" 2>/dev/null || true
       # Same facts, keyed to THIS gsp invocation, so the retrospective can see
       # one command's whole shape - including the rungs it burned getting there.
       # FR-011: $_dur is the value computed above, before classify_out, so
       # this row and the classification agree by construction.
-      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
+      # FR-015: the run id is in the ROW as well as in the file name, so
+      # an archived row (FR-019) still names its run once the file is gone.
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
         "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$_dur" \
+        "$(corr_fields)" \
         >> "$RUN_LEDGER" 2>/dev/null || true
       # FR-009: $cls is final here - FR-004's post-condition override
       # included - so the evidence is kept under the class it is filed
@@ -2555,8 +2663,11 @@ goose_run() {
       # rung's own attempt records its own provider and status (a
       # laddered invocation leaves one record per attributable rung,
       # never one standing for several).
-      cap_history_write "$recipe" "$mt_title" "$mturns" "$mt_source" \
-        "$_sess_since" "${prov:-$r0_p}" "$cls"
+      #
+      # ENS-GSP-TELE-001 FR-017 hoisted that call above the fallback.log
+      # and run-ledger rows, which now carry the session id it resolves;
+      # it still runs exactly once per attempt, before this dispatch,
+      # for every one of the reasons above.
       case "$cls" in
         ok)
           circuit_reset "${prov:-$r0_p}" "${mdl:-$r0_m}"
@@ -3315,6 +3426,31 @@ if [[ -z $RETRO_LEDGER_LIB ]]; then
     if [[ -r $_k ]]; then RETRO_LEDGER_LIB=$_k; break; fi
   done
 fi
+# ENS-GSP-TELE-001 FR-018/FR-020: pruning rows out of three files by a
+# timestamp window, and tallying `fallback.log` inside one, is parsing
+# and comparison rather than string plumbing, so it lives in Python
+# under libexec/ (H-02). Resolved the way gsp-retro-ledger is.
+TELEMETRY_LIB=${GSP_TELEMETRY_LIB:-}
+if [[ -z $TELEMETRY_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-telemetry" \
+            "$HOME/.local/libexec/gsp-telemetry"; do
+    if [[ -r $_k ]]; then TELEMETRY_LIB=$_k; break; fi
+  done
+fi
+
+# FR-018: the retention sweep, from the exit path. Best-effort by
+# contract: a missing helper, an unwritable cache or a lock held by
+# another invocation leaves every file untouched and every exit status
+# alone - exactly as `circuit` and `gsp_case` degrade around a missing
+# module. The day-stamp and the flock live inside the helper, so two
+# concurrent `gsp` invocations prune once between them.
+telemetry_retain() {
+  [[ -n ${TELEMETRY_LIB:-} && -r ${TELEMETRY_LIB:-} ]] || return 0
+  python3 "$TELEMETRY_LIB" prune --cache "$CACHE" \
+    >/dev/null 2>&1 || true
+  return 0
+}
+
 # ENS-GSP-METRICS-001 FR-001: every figure in a guardrail snapshot is a
 # window, a grouping or a percentile over files already on disk, so all
 # of it is Python in libexec/gsp-metrics (H-02) and none of it is here.
@@ -4385,10 +4521,23 @@ retro_ledger_append() {   # retro_ledger_append <ledger> <cmd> <run-ledger>
   days=${GSP_RETRO_LEDGER_DAYS:-30}
   [[ $days =~ ^[0-9]+$ ]] || days=30
   cut=$(( $(date +%s) - days * 86400 ))
+  # ENS-GSP-TELE-001 FR-015/FR-019: all ELEVEN of a run-ledger row's
+  # columns are archived, so an archived row still carries the run id,
+  # the command, the PR, the round and the session once the per-run file
+  # is gone. A pre-change six-field row has no columns 7-11; each is
+  # written as the unknown marker, never as an empty cell (FR-016).
+  # FR-019: the append's own success is the condition the caller removes
+  # the per-run file on, so an archive that cannot land returns non-zero
+  # instead of reporting success and losing the rows.
+  # The group takes the redirection, so a `$ledger` that cannot be
+  # appended to reports through the return code rather than through the
+  # caller's stderr - this runs from an EXIT trap.
   if [[ -r $run ]]; then
-    awk -v c="$what" -F'\t' 'BEGIN{OFS="\t"}
-      {print systime(), c, $1, $2, $3, $4, $5, $6}' \
-      "$run" >> "$ledger" 2>/dev/null || true
+    { awk -v c="$what" -F'\t' 'BEGIN{OFS="\t"}
+        { for (i = 7; i <= 11; i++) if ($i == "") $i = "-"
+          print systime(), c, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+                $11 }' \
+        "$run" >> "$ledger"; } 2>/dev/null || return 1
   fi
   [[ -r $ledger ]] || return 0
   tmp="$ledger.tmp.$$"
@@ -4622,18 +4771,40 @@ gsp_exit_retro() {
   local st=$?
   trap - EXIT
   [[ ${GSP_IN_RETRO:-0} == 1 ]] && exit $st
-  # FR-021. This fired 113 times a week and wrote nothing anyone read
-  # (#23). An automatic cost is only worth paying when it is asked for,
-  # so the default is now off: GSP_RETRO=1 opts in.
-  [[ ${GSP_RETRO:-0} == 1 ]] || exit $st
+  # The read-only reporting commands are exempt from everything below:
+  # none of them spends a model call, and a report must not rewrite the
+  # files it is reporting on (ENS-GSP-TELE-001 FR-018).
+  case "$cmd" in
+    retro|probe|usage|status|fallbacks|incidents|outbox) exit $st ;;
+  esac
+  # ENS-GSP-TELE-001 FR-018: the retention window for the three logs
+  # nothing pruned. At most once a day, under its own flock, and
+  # non-fatal by contract - a prune that cannot run leaves every file
+  # untouched and changes no exit status.
+  telemetry_retain || true
   [[ -s ${RUN_LEDGER:-} ]] || exit $st
-  case "$cmd" in retro|probe|usage|status|fallbacks|incidents|outbox) exit $st ;; esac
-  do_retro "${cmd}-${GSP_RUN_ID}" "$GSP_RUN_START" "$RUN_LEDGER" || true
+  # ENS-GSP-HARD-001 FR-021. The retro fired 113 times a week and wrote
+  # nothing anyone read (#23), so the MODEL CALL is opt-in: GSP_RETRO=1.
+  # ENS-GSP-TELE-001 FR-019/OD-GSP-TELE-001-002: what stops being
+  # opt-in is KEEPING THE ROWS, which cost no call, no token and no
+  # network in the first place. The two were coupled only by where the
+  # code put them, which is why `$CACHE/retro/ledger.tsv` had not been
+  # written in five weeks while 737 orphan run ledgers piled up.
+  if [[ ${GSP_RETRO:-0} == 1 ]]; then
+    do_retro "${cmd}-${GSP_RUN_ID}" "$GSP_RUN_START" "$RUN_LEDGER" || true
+  fi
   # Keep the rows before dropping the per-run file, so a later `gsp retro
   # <hours>` can still attribute tokens per recipe. Without this the window
   # retro sees only its own row - the first retro caught exactly that.
-  retro_ledger_append "$RETRO_DIR/ledger.tsv" "$cmd" "$RUN_LEDGER"
-  command rm -f "$RUN_LEDGER"
+  # FR-019: removed only once the archive returns 0, so no row is
+  # archived twice and none is lost. A failed archive leaves the per-run
+  # file for ENS-GSP-PROV-001 FR-012's janitor to sweep.
+  if retro_ledger_append "$RETRO_DIR/ledger.tsv" "$cmd" "$RUN_LEDGER"
+  then
+    command rm -f "$RUN_LEDGER"
+  else
+    note "retro archive failed - keeping $RUN_LEDGER"
+  fi
   exit $st
 }
 [[ -n $cmd ]] && trap gsp_exit_retro EXIT
@@ -5066,20 +5237,48 @@ quota)
 # What the ladder has actually been doing. One row per model call, so a run of
 # 'quota' rows on one provider is the signal to retier rather than keep swapping.
 fallbacks)
-  n=${1:-40}
-  [[ -r $CACHE/fallback.log ]] || die "no ladder history yet at $CACHE/fallback.log"
-  printf '%-22s %-14s %-30s %-12s %s\n' WHEN RECIPE RUNG RESULT RECIPE-VER
-  tail -n "$n" "$CACHE/fallback.log" \
-    | while IFS=$'\t' read -r ts rec rung cls st ver; do
-    printf '%-22s %-14s %-30s %-12s %s\n' \
-      "${ts:0:19}" "$rec" "$rung" "$cls" "${ver:--}"
+  # ENS-GSP-TELE-001 FR-020: `[n]` keeps its tail semantics exactly;
+  # what changes is the two tallies, which counted the whole file and so
+  # reported dead regimes as today's rate (§2: `chatgpt_codex` read 60%
+  # `ok` all-time against 41% over the last 30 days). They are now
+  # windowed, 30 days by default, and each names its window and the row
+  # count it covers above itself. `--all` restores the all-time count.
+  fb_days=${GSP_FALLBACK_DAYS:-30}; fb_all=0; fb_n=""
+  fb_usage="usage: gsp fallbacks [n] [--days D | --all]   (local, free)"
+  while (( $# )); do
+    case "$1" in
+      --all)  fb_all=1; shift ;;
+      --days) [[ ${2:-} =~ ^[0-9]+$ ]] || die "$fb_usage"
+              fb_days=$2; shift 2 ;;
+      *)      [[ $1 =~ ^[0-9]+$ ]] || die "$fb_usage"
+              fb_n=$1; shift ;;
+    esac
+  done
+  n=${fb_n:-40}
+  FB_LOG="$CACHE/fallback.log"
+  [[ -r $FB_LOG ]] || die "no ladder history yet at $FB_LOG"
+  # FR-016: one variable per column this listing reads, plus a trailing
+  # catch-all it ignores. `read -r ts rec rung cls st ver` assigned every
+  # trailing field to `ver`, so the version cell would have rendered
+  # `2.3.0<TAB>...` the moment column 7 existed. A pre-change six-field
+  # row leaves PR and ROUND empty, and both render as the unknown marker.
+  fb_cols=(ts rec rung cls st ver rid rcmd pr rnd sess xtra)
+  printf '%-20s %-13s %-27s %-11s %-10s %-5s %s\n' \
+    WHEN RECIPE RUNG RESULT RECIPE-VER PR ROUND
+  tail -n "$n" "$FB_LOG" \
+    | while IFS=$'\t' read -r "${fb_cols[@]}"; do
+    printf '%-20s %-13s %-27s %-11s %-10s %-5s %s\n' \
+      "${ts:0:19}" "$rec" "$rung" "$cls" "${ver:--}" \
+      "${pr:--}" "${rnd:--}"
   done
   echo
-  echo "-- by result --"
-  awk -F'\t' '{c[$4]++} END{for(k in c) printf "  %-10s %d\n", k, c[k]}' "$CACHE/fallback.log"
-  echo "-- by rung --"
-  awk -F'\t' '{c[$3"\t"$4]++} END{for(k in c){split(k,a,"\t"); printf "  %-30s %-10s %d\n", a[1], a[2], c[k]}}' \
-    "$CACHE/fallback.log" | sort
+  [[ -n ${TELEMETRY_LIB:-} && -r ${TELEMETRY_LIB:-} ]] \
+    || die "no telemetry helper at \$GSP_LIBEXEC_DIR/gsp-telemetry -
+     run sync-goose-config --install"
+  fb_args=(fallbacks-tally --log "$FB_LOG")
+  if (( fb_all )); then fb_args+=(--all)
+  else fb_args+=(--days "$fb_days"); fi
+  python3 "$TELEMETRY_LIB" "${fb_args[@]}"
   ;;
 
 # Block until a provider's window reopens. The manual form of what goose_run
@@ -5139,9 +5338,17 @@ incidents)
   case "${1:-recent}" in
     recent)
       n=${2:-30}
-      printf '%-20s %-6s %-34s %-10s %s\n' WHEN KIND SUBJECT RESULT DETAIL
-      tail -n "$n" "$LOGF" | while IFS=$'\t' read -r ts pid kind subj res det; do
-        printf '%-20s %-6s %-34s %-10s %s\n' "${ts:0:19}" "$kind" "${subj:0:34}" "$res" "${det:0:60}"
+      # ENS-GSP-TELE-001 FR-016: one variable per column this listing
+      # reads plus a trailing catch-all it ignores, so column 7 onward
+      # cannot be swept into `det`. A pre-change six-field row leaves
+      # PR empty and it renders as the unknown marker, never as data.
+      ic_cols=(ts pid kind subj res det rid rcmd rcp pr rnd sess xtra)
+      printf '%-20s %-6s %-30s %-10s %-5s %s\n' \
+        WHEN KIND SUBJECT RESULT PR DETAIL
+      tail -n "$n" "$LOGF" | while IFS=$'\t' read -r "${ic_cols[@]}"; do
+        printf '%-20s %-6s %-30s %-10s %-5s %s\n' \
+          "${ts:0:19}" "$kind" "${subj:0:30}" "$res" "${pr:--}" \
+          "${det:0:52}"
       done ;;
     summary)
       days=${2:-7}
@@ -5287,6 +5494,11 @@ review)
   round_cap_args "$@"; set -- "${ROUND_CAP_REST[@]+"${ROUND_CAP_REST[@]}"}"
   need_pr "${1:-}" review
   pr=$1; focus=${2:-}
+  # ENS-GSP-TELE-001 FR-017: the PR is in scope from here, so every row
+  # this invocation writes carries it - including the round-cap incident
+  # `case_round_cap` files below, which fires long before a round number
+  # exists. The round is filled in once `next_round` has resolved it.
+  corr_pr_round "$pr" "$CORR_UNKNOWN"
   # FR-010/FR-011, first thing: the cap is per-PR state, so a MANUAL review
   # is checked exactly like one a loop drove. Nothing is cloned, installed or
   # paid for past this point once the cap is spent.
@@ -5453,6 +5665,11 @@ review)
       || die "review dependencies were prepared but vitest is still unavailable in $REVIEW"
   fi
   r=$(next_round "$pr")
+  # FR-017: `next_round`'s return is the number in the findings filename
+  # this round writes, so it is the round every row of this invocation
+  # carries - the amendment rounds below included, which reach the same
+  # `goose_run` call site.
+  corr_pr_round "$pr" "$r"
   review_recipe=${GSP_REVIEW_RECIPE:-pr-review}
 
   # ENS-GSP-AMEND-001 FR-004/FR-005/FR-006/FR-007. A round reviewing a tree
@@ -5909,6 +6126,9 @@ wfcheck)
   need_pr "${1:-}" wfcheck
   body=$(gh pr view "$1" --repo "$REPO" --json body -q .body)
   [[ -n $body ]] || die "PR #$1 has an empty body - that is itself a section 3.2 failure"
+  # FR-017: `wfcheck` holds a PR and no findings file, so it writes its
+  # PR and the unknown marker for the round.
+  corr_pr_round "$1" "$CORR_UNKNOWN"
   goose_run wfcheck --params pr="$1" --params body="$body"
   ;;
 
@@ -5916,6 +6136,9 @@ fix)
   subcmd_help fix "${1:-}"
   need_pr "${1:-}" fix
   pr=$1
+  # ENS-GSP-TELE-001 FR-017: the PR first, the round once the findings
+  # file this run is addressing has been resolved.
+  corr_pr_round "$pr" "$CORR_UNKNOWN"
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
   quota_lane_gate pr-fix "${FIX_OVERRIDE[@]}"
@@ -5937,6 +6160,7 @@ fix)
   wt=$(worktree_for_pr "$pr" 2>/dev/null) \
     || die "no worktree on this machine for #$pr - run: gsp checkout $pr"
   r=$(basename "$ff" .md); r=${r##*round}
+  corr_pr_round "$pr" "$r"
   note "fixing round $r in $wt from $ff"
   grep -q '## Verdict' "$ff" || die "'$ff' has no verdict - it is not a completed review"
   # An obligations checklist from `gsp spec` (local, free) rides along if one is
@@ -6210,6 +6434,10 @@ define)
     say ""; say "--- round $i/$max on #$pr ---"
     "$0" specreview "$pr" 2>&1 | tee -a "$LOG" || halt "the spec reviewer failed"
     ff=$(latest_findings "$pr") || halt "the reviewer produced no findings file"
+    # ENS-GSP-TELE-001 FR-017: the round is the one the reviewer posted,
+    # taken out of the findings filename - never this driver's own $i,
+    # which differs from it on a PR that already carried rounds.
+    corr_pr_round "$pr" "$(corr_round_of "$ff")"
     stop_if_repeats "$ff" "$pr" "$i" && break
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
     if verdict_is_ready "$ff"; then
@@ -6476,6 +6704,11 @@ build)
   fi
   pr=$(gh pr list --repo "$REPO" --head "$br" --state open --json number -q '.[0].number' 2>/dev/null) || true
   [[ -n ${pr:-} ]] || halt "$(no_open_pr "$br" "implementer" "$wt")"
+  # ENS-GSP-TELE-001 FR-017, second bullet: the implementer call above
+  # ran BEFORE this PR existed, so its rows carry `-` and keep it. From
+  # here the invocation does hold a PR, so the rows it writes from here
+  # - the round-cap incident of the loop below among them - carry it.
+  corr_pr_round "$pr" "$CORR_UNKNOWN"
   say "implementation PR: #$pr"
   if [[ -n $source_pr ]]; then
     receipt="$CACHE/build-pr${source_pr}.receipt"
@@ -7177,6 +7410,8 @@ specnew)
     say ""; say "--- step 3: spec review, round $i/$max (PR #$pr) ---"
     "$0" specreview "$pr" 2>&1 | tee -a "$LOG" || halt "the spec reviewer failed"
     ff=$(latest_findings "$pr") || halt "the spec reviewer produced no findings file"
+    # FR-017: the round the reviewer posted, from the findings filename.
+    corr_pr_round "$pr" "$(corr_round_of "$ff")"
     stop_if_repeats "$ff" "$pr" "$i" && break
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
     if verdict_is_ready "$ff"; then
@@ -7321,6 +7556,8 @@ feature)
       say ""; say "--- step 3: spec review, round $i/$max (PR #$pr) ---"
       "$0" specreview "$pr" 2>&1 | tee -a "$LOG" || halt "the spec reviewer failed"
       ff=$(latest_findings "$pr") || halt "the spec reviewer produced no findings file"
+      # FR-017: the round the reviewer posted, from the findings name.
+      corr_pr_round "$pr" "$(corr_round_of "$ff")"
       stop_if_repeats "$ff" "$pr" "$i" && break
     stop_if_repeats "$ff" "$pr" "$i" && break
       if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
@@ -7593,6 +7830,9 @@ ready)
   subcmd_help ready "${1:-}"
   need_pr "${1:-}" ready
   pr=$1; label=${2:-}
+  # ENS-GSP-TELE-001 FR-017: `ready` holds a PR and no findings file of
+  # its own round, so it writes its PR and `-` for the round.
+  corr_pr_round "$pr" "$CORR_UNKNOWN"
   # FR-013. Before ANY model call or GitHub read: a queued round is a
   # review this PR has not seen yet, so every verdict `ready` could give
   # is about a tree the reviewer already superseded. Refuse, and say
@@ -7944,6 +8184,9 @@ specloop)
       r=$(basename "$ff" .md); r=${r##*round}
       say ""; say "--- round ${r:-?} findings from local mirror $ff ---"
     fi
+    # ENS-GSP-TELE-001 FR-017: both arms above resolved the round the
+    # reviewer posted, so the author call below carries it and the PR.
+    corr_pr_round "$pr" "$(corr_round_of "$ff")"
     say "RDR evidence: begin complete findings"
     sed 's/^/| /' "$ff"
     say "RDR evidence: end complete findings"
@@ -8033,6 +8276,12 @@ loop)
   need_pr "${1:-}" loop
   [[ $# -ge 1 ]] || die "usage: gsp loop <pr> [max-rounds] [--reopen \"<r>\"]"
   pr=$1; max=${2:-3}
+  # FR-017, third bullet: `loop` calls goose_run nowhere, so it writes
+  # no fallback.log, run-ledger or cap-invocations row under its own
+  # name - which does not silence it in incidents.log, whose rows are
+  # not model calls. `case_round_cap` files one under `loop`, and it
+  # carries this PR because the invocation holds it here.
+  corr_pr_round "$pr" "$CORR_UNKNOWN"
   review_publication_ready "$pr" || die "review publication is incomplete; fixing stopped before any model call"
   # FR-015/016/017, before the first review is paid for.
   lp_br=$(pr_branch "$pr"); lp_head=$(head_of "$lp_br")
@@ -8224,13 +8473,19 @@ rather than fighting the shell over quotes.
   gsp retro [hours]         token-efficiency retrospective over a window.
                             The automatic per-command one is OPT-IN: set
                             GSP_RETRO=1. Summaries land in
-                            $GSP_CACHE/retro/*.md.
+                            $GSP_CACHE/retro/*.md. The ROWS are archived
+                            to retro/ledger.tsv on every exit whatever
+                            GSP_RETRO says - they cost no model call
+                            (OD-GSP-TELE-001-002).
   gsp outbox [flush [pr]]   reviews that completed but could not be posted
   gsp incidents [recent|summary|digest|improve]
                             the action log: every model, GitHub and gate
                             failure. digest is deterministic; improve hands it
                             to a cloud tier for remediation proposals
-  gsp fallbacks [n]         what the ladder did: rung, result, per-rung tally
+  gsp fallbacks [n] [--days D | --all]
+                            what the ladder did: rung, result, per-rung
+                            tally over the last D days (default 30);
+                            --all restores the all-time count
   gsp wait <provider> [model] [min]   block until a spent window reopens
   gsp usage [days] [--json] real per-MODEL spend, cost coverage,
                             per-role turns and delegation health
@@ -8269,6 +8524,14 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_RETRO=1           run the per-command retrospective (off by default)
      GSP_RETRO_LEDGER_DAYS=<n>     window for $GSP_CACHE/retro/ledger.tsv
                            (default 30); older rows are dropped on append
+     GSP_TELEMETRY_RETAIN_DAYS=<n> retention window for fallback.log,
+                           incidents.log and cap-invocations.jsonl
+                           (default 90). Pruned at most once a day from
+                           the exit path; a cap record inside
+                           GSP_CAL_WINDOW_DAYS is kept whatever this says,
+                           and an undatable row is never dropped
+     GSP_FALLBACK_DAYS=<n> default window for `gsp fallbacks`' tallies
+                           (default 30); --all overrides it per run
      GSP_GATES_LOG=<file>  re-classify an existing gate log instead of
                            re-running the gates
      GSP_GATES=<list>      the `;`-separated gate list. Each entry runs as

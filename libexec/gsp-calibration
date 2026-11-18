@@ -72,6 +72,15 @@ MIN_SESSIONS = 8
 PERCENTILE = 95.0
 HEADROOM = 1.2
 UNKNOWN = "unknown"
+# ENS-GSP-TELE-001 FR-015: the correlation keys the cap record gained,
+# beside the `session_id`, `recipe` and `title` it always carried. FR-016
+# normalises every one of them to None on READ, so a record written
+# before that change reports each as unknown rather than as absent.
+CORR_KEYS = ("run_id", "cmd", "pr", "round")
+# The one unknown marker `bin/gsp` writes into a telemetry field it could
+# not resolve. Read back as None, so JSON says `null` and no consumer has
+# to know the shell's spelling of "unknown".
+CORR_UNKNOWN = "-"
 # FR-014. The one provider whose `usage_ledger` row count is not a turn
 # count: all 19 in-window `claude-acp` impl sessions logged exactly one
 # row, for 1.1M to 44.5M tokens each (§2).
@@ -436,6 +445,20 @@ def now_stamp() -> str:
         timespec="seconds")
 
 
+def normalise_corr(rec: dict) -> dict:
+    """FR-016's unknown marker, applied on read.
+
+    `bin/gsp` writes `-` for a correlation field it could not resolve,
+    and a pre-change record carries no such key at all. Both read back
+    as None, so every consumer - and `--json` - says `null` once.
+    """
+    for key in CORR_KEYS:
+        value = rec.get(key)
+        if value is None or value == CORR_UNKNOWN or value == "":
+            rec[key] = None
+    return rec
+
+
 def load_history(path: str, strict: bool = True) -> list:
     """FR-005's cap-history records, newest last. Absent is empty.
 
@@ -471,7 +494,11 @@ def load_history(path: str, strict: bool = True) -> list:
                     continue
                 raise SystemExit(
                     "cap history %s line %d is not an object" % (path, n))
-            out.append(rec)
+            # ENS-GSP-TELE-001 FR-016: a record written before the
+            # correlation keys existed stays valid input here, and each
+            # key it does not carry reads back as None - unknown, never
+            # as empty-string data and never as a parse failure.
+            out.append(normalise_corr(rec))
     return out
 
 
@@ -730,6 +757,13 @@ def _record_cap(args) -> int:
         "turns": turns,
         "working_dir": args.working_dir,
         "recorded_at": now_stamp(),
+        # ENS-GSP-TELE-001 FR-015/FR-016: appended keys. Every key
+        # FR-005 writes keeps its name and its meaning, so a reader
+        # written against FR-005 still works unchanged.
+        "run_id": args.run_id or CORR_UNKNOWN,
+        "cmd": args.cmd or CORR_UNKNOWN,
+        "pr": args.pr or CORR_UNKNOWN,
+        "round": args.round or CORR_UNKNOWN,
     })
     print(sid)
     return 0
@@ -790,6 +824,13 @@ def main(argv: list) -> int:
     # returned for that attempt, recorded on every outcome.
     p.add_argument("--provider")
     p.add_argument("--status")
+    # ENS-GSP-TELE-001 FR-015: the correlation record's four new keys.
+    # All optional - an invocation that resolved none of them writes the
+    # unknown marker, exactly as the TSV logs do.
+    p.add_argument("--run-id")
+    p.add_argument("--cmd")
+    p.add_argument("--pr")
+    p.add_argument("--round")
     p.add_argument("--start", type=int)
     p.add_argument("--end", type=int)
     p.add_argument("--json", action="store_true", dest="as_json")
