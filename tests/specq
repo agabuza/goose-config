@@ -147,9 +147,9 @@ for name in ("spec-draft.yaml", "spec-write.yaml"):
     if "THE HOUSE SKELETON" in (doc.get("instructions") or "") \
        and "## 1. Executive decision" in (doc.get("instructions") or ""):
         add(2, "%s still embeds a document outline" % name)
-    if "{{ skeleton }}" not in (doc.get("prompt") or ""):
+    if "{{ skeleton" not in (doc.get("prompt") or ""):
         add(2, "%s: `prompt:` does not interpolate the skeleton" % name)
-    if "{{ skeleton }}" in (doc.get("instructions") or ""):
+    if "{{ skeleton" in (doc.get("instructions") or ""):
         add(2, "%s: `instructions:` interpolates the skeleton" % name)
 
 # --- row 3: the research brief's new heading, in `prompt:`.
@@ -255,7 +255,7 @@ long=$(awk 'length > 80 { print FILENAME ":" FNR " is " length " columns" }' \
 python3 - "$repo/recipes" <<'PY' || fail "FR-005/FR-006 the two recipes"
 import os, sys, yaml
 rec = sys.argv[1]
-for name, want in (("spec-draft.yaml", "1.0.2"), ("spec-write.yaml", "1.0.3")):
+for name, want in (("spec-draft.yaml", "1.0.3"), ("spec-write.yaml", "1.0.4")):
     path = os.path.join(rec, name)
     raw = open(path, encoding="utf-8").read()
     doc = yaml.safe_load(raw)
@@ -264,8 +264,10 @@ for name, want in (("spec-draft.yaml", "1.0.2"), ("spec-write.yaml", "1.0.3")):
     assert par["input_type"] == "string", (name, par)
     assert par["requirement"] == "required", (name, par)
     assert "spec-skeleton.md" in par["description"], (name, par)
-    assert "{{ skeleton }}" in doc["prompt"], name
-    assert "{{ skeleton }}" not in doc["instructions"], name
+    # Rendered with an indent filter: it is multi-line (see the render
+    # check at the end of this suite).
+    assert "{{ skeleton | indent(2) }}" in doc["prompt"], name
+    assert "{{ skeleton" not in doc["instructions"], name
     assert "## 0. Document control" not in raw, name
 PY
 ok
@@ -1295,3 +1297,37 @@ $pq_callers"; ok
 awk '$0 == "ready)" { inblk = 1; next } inblk && /^[a-z]/ { exit }
      inblk { print }' "$repo/bin/gsp" | grep -q paraphrase \
   && fail "FR-017 item 5: the ready arm names paraphrase"; ok
+
+# --- FR-003/FR-004: the skeleton reaches the writer as valid YAML ------
+# A multi-line parameter standing alone on its line inside a block
+# scalar must carry an indent filter, or every line after its first
+# lands in column 0 and Goose rejects the rendered recipe ("could not
+# find expected ':'"). That broke `gsp define` and `gsp specnew` from
+# e18b2d1 on. Render every recipe with a three-line value for each
+# placeholder (inline ones get one line) and parse the result. A
+# standalone placeholder may skip the filter only when it is named in
+# SINGLE below: a value that is one line by construction (a SHA).
+python3 - "$repo/recipes" <<'PY' || fail "FR-003/FR-004 rendered recipe"
+import pathlib, re, sys, yaml
+bad = []
+SINGLE = {"previous_reviewed_sha"}
+ph = re.compile(r"\{\{\s*(\w+)\s*(\|\s*indent\((\d+)\))?\s*\}\}")
+for f in sorted(pathlib.Path(sys.argv[1]).glob("*.yaml")):
+    out = []
+    for line in f.read_text(encoding="utf-8").splitlines():
+        line = re.sub(r"\{%.*?%\}", "", line)
+        alone = re.fullmatch(r"\s*\{\{[^}]*\}\}\s*", line)
+        def sub(m):
+            if not alone or (m.group(1) in SINGLE and not m.group(2)):
+                return "v"
+            n = int(m.group(3) or 0)
+            return "v1" + "".join("\n" + " " * n + "v" for _ in "23")
+        out.append(ph.sub(sub, line))
+    try:
+        yaml.safe_load("\n".join(out))
+    except yaml.YAMLError as e:
+        bad.append(f"{f.name}: {str(e).splitlines()[0]}")
+if bad:
+    sys.exit("multi-line parameter breaks YAML:\n" + "\n".join(bad))
+PY
+ok
