@@ -32,7 +32,9 @@ its directory's `decisions/`; its history is in `changes/`.
   replay, install sync.
 - **ENS-GSP-TELE-001** (Proposed) — `features/telemetry-model-registry/`
   `GSP_TELEMETRY_MODEL_REGISTRY_SPECIFICATION.md`: `libexec/models.json`
-  registry and a decision-grade `gsp usage`.
+  registry, a decision-grade `gsp usage`, and the telemetry foundations
+  under it — one correlation record per row, bounded logs, an archive
+  that does not depend on `GSP_RETRO`.
 - **ENS-GSP-CALIB-001** (Proposed) — `features/calibrated-turn-caps/`
   `GSP_CALIBRATED_TURN_CAPS_SPECIFICATION.md`: Per-role `--max-turns` caps from
   recent traffic; PARTIAL rounds.
@@ -65,7 +67,8 @@ its directory's `decisions/`; its history is in `changes/`.
   countable recipe checks; models only for judgement (#37).
 - **ENS-GSP-GATES-001** (Proposed) — `features/configurable-gates/`
   `GSP_CONFIGURABLE_GATES_SPECIFICATION.md`: A configurable gate list, a
-  disk-backed trapped work dir, a per-gate wall clock.
+  disk-backed trapped work dir, a per-gate wall clock, and this
+  repository's own H-01 gate run in CI (§4.9).
 - **ENS-GSP-QUOTA-001** (Proposed) — `features/preflight-quota/`
   `GSP_PREFLIGHT_QUOTA_SPECIFICATION.md`: A per-platform quota check
   before every agent iteration; `gsp quota`.
@@ -81,6 +84,11 @@ its directory's `decisions/`; its history is in `changes/`.
   research and review, and `gsp paraphrase` — an opt-in, off-PR
   comprehension read for the owner. Read it before changing a
   `spec-*` recipe.
+- **ENS-GSP-METRICS-001** (Proposed) — `features/guardrail-metrics/`
+  `GSP_GUARDRAIL_METRICS_SPECIFICATION.md`: A weekly `gsp metrics`
+  snapshot with checked-in thresholds, a diff against last week and a
+  baseline, and a `check` that writes one incident per breach. Read it
+  before adding a metric, a threshold or a report over `$GSP_CACHE`.
 - **ENS-GSP-ASBUILT-001** (Accepted) — `features/asbuilt-sweep/`
   `GSP_ASBUILT_SWEEP_SPECIFICATION.md`: An incremental, bounded
   as-built drift sweep over a spec corpus; `gsp asbuilt`, report only.

@@ -57,3 +57,20 @@ row here and a change file, not a new reference file.
    model family, so an identical-model rung is dropped and an
    identical-only ladder refuses before any model call
    (ENS-GSP-INDEP-001 §2, `README.md:417-425`).
+
+9. **A guardrail metric that reads `0` is taken for a good week.** Fix:
+   read the value, not the shape — `gsp metrics` reports a metric with
+   no data as `null` with a reason naming the source that was missing,
+   so a real `0` and a hole are different answers, and a family at 0%
+   coverage breaches on its own. Evidence: the snapshot carries
+   `coverage` as a metric precisely because the failure mode is a
+   source moving and the table still looking fine
+   (ENS-GSP-METRICS-001 §5.5, FR-017, FR-018).
+
+10. **A breaching threshold is loosened locally to get on with it.**
+    Fix: no `GSP_*` name overrides a limit — `libexec/metrics-thresholds.yaml`
+    is checked in, and that review is the mechanism. A limit still
+    carrying `ratified: false` is a proposal awaiting the owner, and it
+    breaches and writes its incident anyway, because a proposal that
+    did nothing for two weeks would leave nothing to ratify from
+    (ENS-GSP-METRICS-001 FR-019, FR-022).

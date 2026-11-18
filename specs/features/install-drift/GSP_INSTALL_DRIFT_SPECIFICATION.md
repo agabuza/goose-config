@@ -3,7 +3,7 @@
 **Specification ID:** ENS-GSP-INSTALL-001
 **Status:** Proposed — OD-GSP-INSTALL-001-001 is accepted; the
 implementing PR (#78) is merged. v1.0.5 adds FR-009, not yet built.
-**Version:** 1.0.8
+**Version:** 1.0.9
 
 ## 0. Scope notes and open questions
 
@@ -170,7 +170,9 @@ intervening directory preserved and the only family rooted at the Goose
 configuration directory rather than at `$HOME` (v1.0.8,
 ENS-GSP-SPECQ-001 FR-007).
 Mode is 755 for every listed path under `skills/*/scripts/`, 644 for
-every `*.md` and every `*.json` entry, 755 for every other listed path.
+every `*.md`, every `*.json` and every `*.yaml` entry (v1.0.9,
+ENS-GSP-METRICS-001 FR-021 — a checked-in data file must not install
+executable), 755 for every other listed path.
 This file is read by `sync-goose-config` (§4.3, §4.4), and its content
 is what `INSTALL.md` must match (§4.6) and what tests check for
 completeness against.
@@ -516,4 +518,4 @@ This specification is satisfied when:
 11. FR-009: a plain sync after `--install` stages nothing for any file
     in the shared export/install list.
 
-**History:** see specs/changes/, newest v1.0.8
+**History:** see specs/changes/, newest v1.0.9

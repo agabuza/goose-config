@@ -1,0 +1,401 @@
+#!/usr/bin/env python3
+"""Telemetry retention and windowed tallies (ENS-GSP-TELE-001 §4.5, §4.7).
+
+Two jobs, both pure data shaping over files `bin/gsp` already writes. No
+network, no model call, no dependence on the live `$GSP_CACHE` - every
+path is an argument.
+
+    prune             drop rows older than the retention window out of
+                      `fallback.log`, `incidents.log` and
+                      `cap-invocations.jsonl` (FR-018)
+    fallbacks-tally   the "by result" and "by rung" tallies of
+                      `fallback.log`, over a window (FR-020)
+
+Why Python and not awk (constitution H-02): both jobs parse an
+offset-aware ISO8601 timestamp, compare it against a cut, and have to
+tell "older than the window" apart from "not datable at all". That is
+parsing and comparison, not string plumbing.
+
+FR-018's five properties, each implemented once below:
+
+  * At most once per day, under `flock`, with the stamp written inside
+    the lock - so two concurrent `gsp` invocations prune once between
+    them.
+  * Never inside the calibration window: a `cap-invocations.jsonl`
+    record newer than `GSP_CAL_WINDOW_DAYS` days is kept whatever the
+    retention window says, so lowering retention cannot starve
+    ENS-GSP-CALIB-001's sample.
+  * An undatable row is kept. A prune never destroys what it cannot
+    date.
+  * Atomic: each file is rewritten to a sibling temporary and renamed
+    over the original inside the lock.
+  * Non-fatal: every failure path leaves the files untouched and exits
+    0, because this runs from `gsp`'s exit path and must not change an
+    exit status.
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import datetime
+import errno
+import fcntl
+import json
+import os
+import sys
+import tempfile
+
+# FR-018's own defaults, and ENS-GSP-CALIB-001's window as the floor the
+# cap history is never pruned inside (libexec/gsp-calibration:70).
+RETAIN_DAYS = 90
+CAL_WINDOW_DAYS = 14
+# FR-020's default window. `--all` is the only way past it.
+FALLBACK_DAYS = 30
+
+STAMP = "telemetry-prune.stamp"
+LOCK = "telemetry-prune.lock"
+# The whole list. Nothing else under $GSP_CACHE is pruned by FR-018 - in
+# particular not the round files $CACHE/pr<N>-round<R>.md, which
+# ENS-GSP-METRICS-001 reads and which no rule here protects or sweeps.
+TSV_LOGS = ("fallback.log", "incidents.log")
+CAP_LOG = "cap-invocations.jsonl"
+
+
+def parse_epoch(text) -> float | None:
+    """An offset-aware `date -Iseconds` column -> epoch, else None.
+
+    None is "undatable", which every caller reads as "keep" (FR-018) or
+    "count only under --all" (FR-020). It is never read as "old".
+    """
+    if not isinstance(text, str):
+        return None
+    ts = text.strip()
+    if not ts:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(ts).timestamp()
+    except ValueError:
+        return None
+
+
+def env_days(name: str, default: int) -> int:
+    """A day count from the environment, falling back on anything that
+    is not a non-negative integer - a misspelt window must not silently
+    become 0 days and prune everything."""
+    raw = (os.environ.get(name) or "").strip()
+    if raw.isdigit():
+        return int(raw)
+    return default
+
+
+def now() -> float:
+    return datetime.datetime.now().astimezone().timestamp()
+
+
+def today_str() -> str:
+    return datetime.date.today().isoformat()
+
+
+# -------------------------------------------------------------- the prune
+def read_lines(path: str) -> list | None:
+    """Every line of a file, or None when it cannot be read at all."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            return fh.read().splitlines()
+    except OSError:
+        return None
+
+
+def replace_atomically(path: str, lines: list) -> bool:
+    """Rewrite `path` through a sibling temporary and rename over it.
+
+    A reader therefore sees the whole old file or the whole new one. An
+    append that lands between the read and the rename is lost - the same
+    best-effort contract every write to these files already has (FR-017,
+    FR-018), stated rather than engineered away.
+    """
+    folder = os.path.dirname(os.path.abspath(path))
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".telemetry-", dir=folder)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            for line in lines:
+                fh.write(line + "\n")
+        # Keep the mode the original carried: `incidents.log` and
+        # `fallback.log` are created by a shell redirect under the
+        # caller's umask, and mkstemp's 0600 would narrow them.
+        try:
+            os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        if tmp and os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        return False
+
+
+def prune_tsv(path: str, cut: float) -> dict:
+    """Drop TSV rows whose column-1 timestamp is older than `cut`."""
+    rows = read_lines(path)
+    if rows is None:
+        return {"file": os.path.basename(path), "present": False,
+                "before": 0, "after": 0, "dropped": 0, "undated": 0}
+    keep, undated = [], 0
+    for row in rows:
+        ep = parse_epoch(row.split("\t", 1)[0])
+        if ep is None:
+            undated += 1
+            keep.append(row)
+        elif ep >= cut:
+            keep.append(row)
+    rep = {"file": os.path.basename(path), "present": True,
+           "before": len(rows), "after": len(keep),
+           "dropped": len(rows) - len(keep), "undated": undated}
+    if rep["dropped"] and not replace_atomically(path, keep):
+        rep["after"] = rep["before"]
+        rep["dropped"] = 0
+        rep["failed"] = True
+    return rep
+
+
+def prune_cap(path: str, cut: float, cal_cut: float) -> dict:
+    """Drop `cap-invocations.jsonl` records older than `cal_cut`.
+
+    FR-018's second bullet governs this file: a record newer than
+    `GSP_CAL_WINDOW_DAYS` is retained whatever the retention window
+    says, so a retention window SHORTER than the calibration window
+    cannot starve ENS-GSP-CALIB-001's sample. Its acceptance fixes the
+    other direction too - at `GSP_TELEMETRY_RETAIN_DAYS=90` the 20-day
+    cap record is expected gone while the 5-day one remains - so the
+    calibration window is this file's window in both directions, and
+    `cut` is passed only to keep the caller's two cuts symmetrical and
+    to keep this reading auditable at the one call site. ENS-GSP-CALIB-
+    001 reads this file over no wider window than its own, so nothing
+    loses a record it would have used.
+
+    A line that is not JSON, or an object with no parseable
+    `recorded_at`, is undatable and kept (FR-018).
+    """
+    del cut
+    rows = read_lines(path)
+    if rows is None:
+        return {"file": os.path.basename(path), "present": False,
+                "before": 0, "after": 0, "dropped": 0, "undated": 0}
+    keep, undated = [], 0
+    for row in rows:
+        if not row.strip():
+            keep.append(row)
+            continue
+        ep = None
+        try:
+            rec = json.loads(row)
+        except ValueError:
+            rec = None
+        if isinstance(rec, dict):
+            ep = parse_epoch(rec.get("recorded_at"))
+        if ep is None:
+            undated += 1
+            keep.append(row)
+        elif ep >= cal_cut:
+            keep.append(row)
+    rep = {"file": os.path.basename(path), "present": True,
+           "before": len(rows), "after": len(keep),
+           "dropped": len(rows) - len(keep), "undated": undated}
+    if rep["dropped"] and not replace_atomically(path, keep):
+        rep["after"] = rep["before"]
+        rep["dropped"] = 0
+        rep["failed"] = True
+    return rep
+
+
+def stamp_is_today(path: str) -> bool:
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return fh.read().strip() == today_str()
+    except OSError:
+        return False
+
+
+def cmd_prune(args) -> int:
+    cache = args.cache
+    if not os.path.isdir(cache):
+        print("no cache directory at %s - nothing pruned" % cache)
+        return 0
+    retain = args.retain_days
+    if retain is None:
+        retain = env_days("GSP_TELEMETRY_RETAIN_DAYS", RETAIN_DAYS)
+    cal = args.cal_window_days
+    if cal is None:
+        cal = env_days("GSP_CAL_WINDOW_DAYS", CAL_WINDOW_DAYS)
+    stamp = os.path.join(cache, STAMP)
+    lock = os.path.join(cache, LOCK)
+
+    # With none of the three files present there is nothing to prune, and
+    # a prune with nothing to prune writes NOTHING - not the lock, not
+    # the stamp. ENS-GSP-SPECQ-001 FR-017 and the `gsp <cmd> --help`
+    # guard (tests/prguard) both require a command that refused before
+    # doing anything to leave $GSP_CACHE with no file in it at all, and
+    # this runs from the exit path of those refusals too.
+    present = [name for name in TSV_LOGS + (CAP_LOG,)
+               if os.path.exists(os.path.join(cache, name))]
+    if not present:
+        print("none of the three logs exists under %s - nothing pruned"
+              % cache)
+        return 0
+
+    # The stamp is read once here to skip the lock on the common path,
+    # and AGAIN inside the lock, which is the check that decides: two
+    # invocations that both pass this one still prune only once.
+    if not args.force and stamp_is_today(stamp):
+        print("already pruned today (%s) - nothing to do" % stamp)
+        return 0
+    try:
+        fh = open(lock, "a+")
+    except OSError as exc:
+        print("cannot open %s (%s) - nothing pruned" % (lock, exc))
+        return 0
+    with fh:
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno not in (errno.EAGAIN, errno.EACCES):
+                raise
+            print("another invocation holds %s - nothing pruned" % lock)
+            return 0
+        if not args.force and stamp_is_today(stamp):
+            print("already pruned today (%s) - nothing to do" % stamp)
+            return 0
+        t = now()
+        cut = t - retain * 86400
+        cal_cut = t - cal * 86400
+        reports = [prune_tsv(os.path.join(cache, name), cut)
+                   for name in TSV_LOGS]
+        reports.append(prune_cap(os.path.join(cache, CAP_LOG), cut,
+                                 cal_cut))
+        # Inside the lock, so a crash before this leaves the day open
+        # and the next invocation retries rather than skipping a day.
+        try:
+            with open(stamp, "w", encoding="utf-8") as sfh:
+                sfh.write(today_str() + "\n")
+        except OSError as exc:
+            print("cannot write %s (%s)" % (stamp, exc))
+    print("retention: %d day(s); calibration floor %d day(s)"
+          % (retain, cal))
+    for rep in reports:
+        if not rep["present"]:
+            print("  %-24s (absent)" % rep["file"])
+            continue
+        print("  %-24s %d -> %d row(s), %d dropped, %d undated kept%s"
+              % (rep["file"], rep["before"], rep["after"],
+                 rep["dropped"], rep["undated"],
+                 " [rewrite failed]" if rep.get("failed") else ""))
+    print("  stamp %s" % stamp)
+    return 0
+
+
+# ------------------------------------------------------------- the tally
+def tally(path: str, days, show_all: bool) -> dict:
+    """FR-020's two tallies, over the window or over everything.
+
+    An undated row is counted under `--all` only, and reported once as a
+    count of undated rows - never guessed into the window.
+    """
+    rows = read_lines(path) or []
+    cut = None if show_all else now() - int(days) * 86400
+    by_result = collections.Counter()
+    by_rung = collections.Counter()
+    counted = undated = 0
+    for row in rows:
+        if not row.strip():
+            continue
+        fields = row.split("\t")
+        ep = parse_epoch(fields[0])
+        if ep is None:
+            undated += 1
+            if not show_all:
+                continue
+        elif cut is not None and ep < cut:
+            continue
+        rung = fields[2] if len(fields) > 2 else "?"
+        result = fields[3] if len(fields) > 3 else "?"
+        by_result[result] += 1
+        by_rung[(rung, result)] += 1
+        counted += 1
+    return {"rows": len([r for r in rows if r.strip()]),
+            "counted": counted, "undated": undated,
+            "all": bool(show_all),
+            "days": None if show_all else int(days),
+            "by_result": by_result, "by_rung": by_rung}
+
+
+def window_label(rep: dict) -> str:
+    if rep["all"]:
+        return "all time, {:,} row(s)".format(rep["counted"])
+    return "last {} day(s), {:,} of {:,} rows".format(
+        rep["days"], rep["counted"], rep["rows"])
+
+
+def render_tally(rep: dict) -> list:
+    """Each tally names its window and the row count it covers ABOVE
+    itself, so a reader can never mistake one for the other."""
+    label = window_label(rep)
+    out = ["-- by result (%s) --" % label]
+    for key in sorted(rep["by_result"]):
+        out.append("  %-10s %d" % (key, rep["by_result"][key]))
+    if not rep["by_result"]:
+        out.append("  (no rows in this window)")
+    out.append("-- by rung (%s) --" % label)
+    for rung, result in sorted(rep["by_rung"]):
+        out.append("  %-30s %-10s %d"
+                   % (rung, result, rep["by_rung"][(rung, result)]))
+    if not rep["by_rung"]:
+        out.append("  (no rows in this window)")
+    if rep["undated"] and not rep["all"]:
+        out.append("%d row(s) carry no parseable timestamp and are "
+                   "counted under --all only." % rep["undated"])
+    elif rep["undated"]:
+        out.append("%d of the rows above carry no parseable timestamp."
+                   % rep["undated"])
+    return out
+
+
+def cmd_tally(args) -> int:
+    days = args.days
+    if days is None:
+        days = env_days("GSP_FALLBACK_DAYS", FALLBACK_DAYS)
+    rep = tally(args.log, days, args.show_all)
+    for line in render_tally(rep):
+        print(line)
+    return 0
+
+
+def main(argv: list) -> int:
+    ap = argparse.ArgumentParser(prog="gsp-telemetry",
+                                 description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("prune", help="FR-018's retention window")
+    p.add_argument("--cache", required=True, help="the $GSP_CACHE dir")
+    p.add_argument("--retain-days", type=int)
+    p.add_argument("--cal-window-days", type=int)
+    p.add_argument("--force", action="store_true",
+                   help="ignore the day stamp (tests and operators)")
+    p.set_defaults(func=cmd_prune)
+
+    t = sub.add_parser("fallbacks-tally", help="FR-020's two tallies")
+    t.add_argument("--log", required=True, help="fallback.log path")
+    t.add_argument("--days", type=int)
+    t.add_argument("--all", action="store_true", dest="show_all")
+    t.set_defaults(func=cmd_tally)
+
+    args = ap.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

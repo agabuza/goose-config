@@ -1,0 +1,1045 @@
+# ENS-GSP-TELE-001 §4.4-§4.8 (FR-015..FR-023), sourced by tests/run.
+#
+# The telemetry FOUNDATIONS: one correlation record on every row `gsp`
+# writes, a retention window for the three unbounded logs, an archive no
+# longer gated behind GSP_RETRO, a windowed `gsp fallbacks`, and a
+# `gsp usage` that says unknown and says which token basis.
+#
+# Sourced after tests/continuity and tests/review-lock, whose fixture
+# bare repository, `gh`/`goose` shims and `gspq`/`newcache` helpers the
+# FR-017 cases reuse - a real `gsp review`, `gsp loop` and
+# `gsp specreview` run is the only honest way to prove which command
+# name a row lands under. By then the fixture's `dev` is 25 commits past
+# the PR head, so every call goes through `gspq` (FR-014's behind-limit
+# off), exactly as the continuity cases below that point do.
+#
+# Every case is local: shims on a per-invocation PATH, a throw-away
+# $GSP_CACHE per case, fixture sessions.db files built here. No network,
+# no model call, no read of the real ~/.cache/gsp or the real
+# sessions.db.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run, and $K, $FR, gspq()
+# and newcache() from tests/continuity.
+
+TF="$tmp/telefound"; mkdir -p "$TF/bin" "$TF/py"
+TEL="$repo/libexec/gsp-telemetry"
+[[ -x $TEL ]] || fail "libexec/gsp-telemetry is missing or not executable"
+ok
+# FR-018/FR-020 put the row logic in Python under libexec/ (H-02), and
+# the manifest is what installs it; a helper bin/gsp resolves but
+# sync-goose-config never copies is a drift the install gate catches
+# later and this one catches here.
+grep -qx 'libexec/gsp-telemetry' "$repo/install-manifest.txt" \
+  || fail "FR-018 libexec/gsp-telemetry is not in install-manifest.txt"
+ok
+
+# tf_iso <days-ago> : an offset-aware ISO8601 stamp, N days back.
+tf_iso() { python3 - "$1" <<'PY'
+import datetime, sys
+print((datetime.datetime.now().astimezone()
+       - datetime.timedelta(days=float(sys.argv[1]))).isoformat())
+PY
+}
+
+# tf_fields <file> <line-number> : that line's tab-separated field count.
+tf_fields() { awk -F'\t' -v n="$2" 'NR==n {print NF}' "$1"; }
+
+# tf_col <file> <line-number> <column> : one field, verbatim.
+tf_col() { awk -F'\t' -v n="$2" -v c="$3" 'NR==n {print $c}' "$1"; }
+
+# bin/gsp is a library followed by a dispatcher; everything up to
+# `cmd=${1:-}` is the library. FR-015's case drives the real goose_run
+# through it, so the per-run ledger it writes is still on disk to be
+# counted - the exit trap that archives it (FR-019) lives past the split.
+TFLIB="$TF/gsp-lib.sh"
+awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$TFLIB"
+grep -q '^corr_fields() {' "$TFLIB" \
+  || fail "FR-015 library split lost corr_fields"
+grep -q '^corr_pr_round() {' "$TFLIB" \
+  || fail "FR-017 library split lost corr_pr_round"; ok
+
+# A `goose` that reaches no model and fails on demand, so one run can
+# write all four files: a non-`ok` attempt is what files an incident.
+cat > "$TF/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == run && $2 == --help ]]; then
+  printf -- '--output-format <FORMAT>\n'; exit 0
+fi
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "goose is ready"
+# A retro call writes the file do_retro names, because a retro that
+# exits 0 and writes nothing is ENS-GSP-HARD-001 FR-022's own failure
+# and would mask what FR-019's second case is actually asserting.
+_out=""; _prev=""
+for _a in "$@"; do
+  [[ $_prev == --params && $_a == out=* ]] && _out=${_a#out=}
+  _prev=$_a
+done
+[[ -n $_out ]] && printf '# fixture retro\n' > "$_out"
+exit "${GOOSE_SHIM_EXIT:-0}"
+EOF
+chmod +x "$TF/bin/goose"
+
+# A fixture sessions.db in the shape cap attribution reads: one session
+# per working directory, created at a known moment, with one
+# usage_ledger row per turn (ENS-GSP-CALIB-001 FR-005).
+cat > "$TF/py/mkdb.py" <<'PYEOF'
+import json, sqlite3, sys, time
+out, spec_path = sys.argv[1], sys.argv[2]
+spec = json.load(open(spec_path, encoding="utf-8"))
+now = int(time.time())
+c = sqlite3.connect(out)
+c.executescript("""
+create table sessions (id text primary key, name text not null default '',
+  working_dir text not null, created_at timestamp, recipe_json text,
+  provider_name text, parent_session_id text);
+create table usage_ledger (id integer primary key autoincrement,
+  session_id text not null, created_timestamp integer not null, model text,
+  input_tokens integer, output_tokens integer, total_tokens integer,
+  cache_read_tokens integer, cache_write_tokens integer, cost real,
+  cost_source text, is_compaction integer);
+create table messages (id integer primary key autoincrement,
+  session_id text not null, role text not null default 'user',
+  content_json text not null, created_timestamp integer not null);
+""")
+for s in spec["sessions"]:
+    ts = now - int(s.get("age", 3600))
+    c.execute("insert into sessions (id,name,working_dir,created_at,"
+              "recipe_json,provider_name,parent_session_id) values "
+              "(?,?,?,datetime(?,'unixepoch'),?,?,?)",
+              (s["id"], s["id"], s["working_dir"], ts,
+               json.dumps({"title": s["title"]}) if s.get("title")
+               else None, s.get("provider"), None))
+    for _ in range(int(s.get("turns", 1))):
+        c.execute("insert into usage_ledger (session_id,"
+                  "created_timestamp,model,input_tokens,output_tokens,"
+                  "total_tokens,cost,is_compaction) values "
+                  "(?,?,?,?,?,?,?,?)",
+                  (s["id"], ts, "fixture-model", 100, 10, 110, 0.01, 0))
+c.commit()
+PYEOF
+tf_mkdb() { python3 "$TF/py/mkdb.py" "$1" "$2" || fail "fixture db $1"; }
+
+# ---- FR-015: one correlation record on every row gsp writes ----------
+# One library-split run writes all four files: a failing attempt files an
+# `incident model` row beside the fallback.log row, the run-ledger row
+# and the cap-invocations record.
+mkdir -p "$TF/recipes" "$TF/r15" "$TF/c15"
+printf '# telemetry-foundations fixture\n' > "$TF/recipes/faker.yaml"
+cat > "$TF/spec15.json" <<EOF
+{"sessions": [{"id": "s15", "title": "Implementer (first push)",
+               "working_dir": "$TF/r15", "turns": 4, "age": -600}]}
+EOF
+tf_mkdb "$TF/fr015.db" "$TF/spec15.json"
+cat > "$TF/s15.sh" <<'EOF'
+ladder_for() { :; }
+cmd=review
+corr_pr_round 7 2
+cd "$RUN_DIR"
+GSP_NO_FALLBACK=1 goose_run faker --params x=1 >/dev/null 2>&1 || true
+EOF
+env PATH="$TF/bin:$PATH" GSP_CACHE="$TF/c15" GSP_MAIN="$TF/absent" \
+    GOOSE_RECIPE_PATH="$TF/recipes" GOOSE_SESSIONS_DB="$TF/fr015.db" \
+    GSP_CALIBRATION="$repo/libexec/gsp-calibration" \
+    GSP_CIRCUIT="$TF/absent-circuit" GSP_WAIT_MAX=0 GSP_RETRIES=0 \
+    GSP_TRANSPARENT=1 GOOSE_SHIM_EXIT=1 RUN_DIR="$TF/r15" \
+    GSP_RUN_ID=tf-run-15 GSP_QUOTA=off \
+    bash -euo pipefail -c 'source "$1"; source "$2"' _ "$TFLIB" \
+      "$TF/s15.sh" >/dev/null 2>&1 \
+  || fail "FR-015 the fixture run died"
+[[ -s "$TF/c15/fallback.log" ]] || fail "FR-015 no fallback.log row"
+[[ -s "$TF/c15/incidents.log" ]] || fail "FR-015 no incidents.log row"
+[[ -s "$TF/c15/cap-invocations.jsonl" ]] || fail "FR-015 no cap record"
+TF_RL=$(echo "$TF/c15"/run-*.ledger)
+[[ -s $TF_RL ]] || fail "FR-015 no run-<id>.ledger row"; ok
+# FR-015's own counts: 11, 11 and 12 tab-separated fields.
+[[ $(tf_fields "$TF/c15/fallback.log" 1) == 11 ]] \
+  || fail "FR-015 fallback.log has $(tf_fields "$TF/c15/fallback.log" 1) \
+fields, not 11"
+[[ $(tf_fields "$TF_RL" 1) == 11 ]] \
+  || fail "FR-015 run ledger has $(tf_fields "$TF_RL" 1) fields, not 11"
+[[ $(tf_fields "$TF/c15/incidents.log" 1) == 12 ]] \
+  || fail "FR-015 incidents.log has \
+$(tf_fields "$TF/c15/incidents.log" 1) fields, not 12"; ok
+# The run id in each equals $GSP_RUN_ID for that run, and the command
+# column holds the top-level command.
+[[ $(tf_col "$TF/c15/fallback.log" 1 7) == tf-run-15 ]] \
+  || fail "FR-015 fallback.log column 7 is not the run id"
+[[ $(tf_col "$TF/c15/fallback.log" 1 8) == review ]] \
+  || fail "FR-015 fallback.log column 8 is not the command"
+[[ $(tf_col "$TF_RL" 1 7) == tf-run-15 ]] \
+  || fail "FR-015 the run ledger row does not name its run"
+[[ $(tf_col "$TF_RL" 1 8) == review ]] \
+  || fail "FR-015 the run ledger row does not name the command"
+[[ $(tf_col "$TF/c15/incidents.log" 1 7) == tf-run-15 ]] \
+  || fail "FR-015 incidents.log column 7 is not the run id"
+[[ $(tf_col "$TF/c15/incidents.log" 1 8) == review ]] \
+  || fail "FR-015 incidents.log column 8 is not the command"; ok
+# incidents.log has no recipe among its own columns, so FR-015 gives it
+# one: column 9, the recipe the attempt that filed it was running.
+[[ $(tf_col "$TF/c15/incidents.log" 1 9) == faker ]] \
+  || fail "FR-015 incidents.log column 9 is not the recipe: \
+$(tf_col "$TF/c15/incidents.log" 1 9)"; ok
+# The session id is the one cap_history_write resolved - the same id its
+# own record carries, never a second database read.
+TF_SID=$(tf_col "$TF/c15/fallback.log" 1 11)
+[[ $TF_SID == s15 ]] \
+  || fail "FR-015 fallback.log column 11 is not the session: $TF_SID"
+[[ $(tf_col "$TF_RL" 1 11) == s15 ]] \
+  || fail "FR-015 the run ledger row carries no session id"
+[[ $(tf_col "$TF/c15/incidents.log" 1 12) == s15 ]] \
+  || fail "FR-015 incidents.log column 12 is not the session"; ok
+python3 - "$TF/c15/cap-invocations.jsonl" <<'PY' \
+  || fail "FR-015 the cap record's four new keys"
+import json, sys
+recs = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8")
+        if l.strip()]
+assert len(recs) == 1, recs
+r = recs[0]
+for key in ("run_id", "cmd", "pr", "round"):
+    assert key in r, (key, sorted(r))
+assert r["run_id"] == "tf-run-15", r
+assert r["cmd"] == "review", r
+assert r["pr"] == "7" and r["round"] == "2", r
+# FR-016: every key ENS-GSP-CALIB-001 FR-005 writes is still there.
+for key in ("session_id", "recipe", "title", "effective_cap", "source",
+            "provider", "status", "turns", "working_dir",
+            "recorded_at"):
+    assert key in r, (key, sorted(r))
+assert r["session_id"] == "s15", r
+PY
+ok
+# No new telemetry file, and no new row: §4.4 adds fields to rows that
+# already exist, so the cache holds nothing this run invented.
+[[ $(wc -l < "$TF/c15/fallback.log") == 1 ]] \
+  || fail "FR-015 more than one fallback.log row for one attempt"
+[[ $(wc -l < "$TF_RL") == 1 ]] \
+  || fail "FR-015 more than one run-ledger row for one attempt"; ok
+
+# ---- FR-016: a pre-change row stays valid input for every reader -----
+# One fixture of each file holding a pre-change row and a post-change
+# row, read by every reader §4.4 names.
+F16="$TF/c16"; mkdir -p "$F16"
+{ printf '%s\tpr-review\tp/m\tok\t0\t2.3.0\n' "$(tf_iso 1)"
+  printf '%s\tpr-review\tp/m\tok\t0\t2.4.0\trun-b\treview\t7\t2\tsess-b\n' \
+    "$(tf_iso 0)"
+} > "$F16/fallback.log"
+{ printf '%s\t111\tmodel\told subject\tfail\tolder detail\n' "$(tf_iso 1)"
+  printf '%s\t222\tmodel\tnew subject\tfail\tdetail\trun-b\treview\t' \
+    "$(tf_iso 0)"
+  printf 'pr-review\t7\t2\tsess-b\n'
+} > "$F16/incidents.log"
+python3 - "$F16/cap-invocations.jsonl" "$(tf_iso 1)" "$(tf_iso 0)" <<'PY'
+import json, sys
+old = {"session_id": "sess-a", "recipe": "pr-review",
+       "title": "PR Reviewer", "effective_cap": 25, "source": "floor",
+       "provider": "p", "status": "ok", "turns": 3,
+       "working_dir": "/w", "recorded_at": sys.argv[2]}
+new = dict(old, session_id="sess-b", recorded_at=sys.argv[3],
+           run_id="run-b", cmd="review", pr="7", round="2")
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    for rec in (old, new):
+        fh.write(json.dumps(rec) + "\n")
+PY
+tf_gsp() {   # tf_gsp <cache> <args...> : bin/gsp over a fixture cache
+  local cache=$1; shift
+  env GSP_CACHE="$cache" GSP_MAIN="$TF/absent" GSP_REPO=fixture/repo \
+      GOOSE_RECIPE_PATH="$TF/recipes" GSP_QUOTA=off \
+      GOOSE_SESSIONS_DB="${GOOSE_SESSIONS_DB:-$TF/absent.db}" \
+      GSP_MODELS_REGISTRY="${GSP_MODELS_REGISTRY:-$repo/libexec/models.json}" \
+      bash "$repo/bin/gsp" "$@"
+}
+tf_gsp "$F16" fallbacks --all > "$F16/fb.txt" 2>"$F16/fb.err" \
+  || { cat "$F16/fb.err" >&2; fail "FR-016 gsp fallbacks did not exit 0"; }
+ok
+python3 - "$F16/fb.txt" <<'PY' || fail "FR-016 gsp fallbacks rendering"
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+head = next(i for i, l in enumerate(lines) if l.split()[:1] == ["WHEN"])
+cols = lines[head].split()
+assert cols[-2:] == ["PR", "ROUND"], cols
+rows = [l.split() for l in lines[head + 1:] if l.startswith("20")]
+assert len(rows) == 2, rows
+old, new = rows
+# The pre-change row's version cell is a BARE version string, not a
+# tab-joined one - the trap FR-016 names by hand.
+assert "2.3.0" in old, old
+assert not any("\t" in c for c in old), old
+assert old[-2:] == ["-", "-"], old        # PR and round report unknown
+assert "2.4.0" in new, new
+assert new[-2:] == ["7", "2"], new        # the post-change row reports
+PY
+ok
+# A reader given ONLY pre-change rows produces the same rendered cells
+# it produces for a post-change row's first six.
+P16="$TF/c16-pre"; mkdir -p "$P16"
+head -1 "$F16/fallback.log" > "$P16/fallback.log"
+tf_gsp "$P16" fallbacks --all > "$P16/fb.txt" 2>/dev/null \
+  || fail "FR-016 gsp fallbacks over pre-change rows alone"
+python3 - "$F16/fb.txt" "$P16/fb.txt" <<'PY' \
+  || fail "FR-016 pre-change-only rendering differs"
+import sys
+def row(path):
+    lines = open(path, encoding="utf-8").read().splitlines()
+    return next(l.split() for l in lines if l.startswith("20"))
+mixed, alone = row(sys.argv[1]), row(sys.argv[2])
+assert mixed == alone, (mixed, alone)
+PY
+ok
+tf_gsp "$F16" incidents recent > "$F16/ic.txt" 2>"$F16/ic.err" \
+  || { cat "$F16/ic.err" >&2; fail "FR-016 gsp incidents did not exit 0"; }
+python3 - "$F16/ic.txt" <<'PY' || fail "FR-016 gsp incidents rendering"
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+head = next(i for i, l in enumerate(lines) if l.split()[:1] == ["WHEN"])
+rows = [l for l in lines[head + 1:] if l.startswith("20")]
+assert len(rows) == 2, rows
+old, new = rows
+# The detail column is intact on both - column 7 was not swept into it.
+assert "older detail" in old and "run-b" not in old, old
+assert "detail" in new and "run-b" not in new, new
+assert " - " in old, old                  # the pre-change row's PR cell
+assert " 7 " in new, new                  # the post-change row's PR
+PY
+ok
+tf_gsp "$F16" incidents summary > "$F16/ics.txt" 2>/dev/null \
+  || fail "FR-016 gsp incidents summary did not exit 0"; ok
+# The calibration reader: both records load, and every correlation key
+# the pre-change one does not carry reads back as null.
+python3 - "$repo/libexec/gsp-calibration" \
+         "$F16/cap-invocations.jsonl" <<'PY' \
+  || fail "FR-016 the calibration reader"
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("cal", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+loader.exec_module(mod)
+recs = mod.load_history(sys.argv[2])
+assert len(recs) == 2, recs
+old, new = recs
+for key in ("run_id", "cmd", "pr", "round"):
+    assert old[key] is None, (key, old)
+assert new["run_id"] == "run-b" and new["pr"] == "7", new
+# FR-005's own fields are untouched on both.
+assert old["effective_cap"] == 25 and new["effective_cap"] == 25, recs
+PY
+ok
+# The usage reader: the same mixed history over a fixture database.
+cat > "$TF/spec16.json" <<EOF
+{"sessions": [{"id": "sess-b", "title": "PR Reviewer",
+               "working_dir": "$F16", "turns": 3, "age": 60,
+               "provider": "known-provider"}]}
+EOF
+tf_mkdb "$TF/fr016.db" "$TF/spec16.json"
+cat > "$TF/reg16.json" <<'EOF'
+{"known-provider/fixture-model": {"tier": "STANDARD",
+  "rate_known": false, "cost_per_1m_input": null,
+  "cost_per_1m_output": null, "cost_per_1m_cache_read": null,
+  "served_on_plan": true, "cost_source": null, "family": "fx"}}
+EOF
+GOOSE_SESSIONS_DB="$TF/fr016.db" GSP_MODELS_REGISTRY="$TF/reg16.json" \
+  GSP_CALIBRATION="$repo/libexec/gsp-calibration" \
+  tf_gsp "$F16" usage --json > "$F16/usage.json" 2>"$F16/usage.err" \
+  || { cat "$F16/usage.err" >&2; fail "FR-016 gsp usage over a mixed \
+cap history did not exit 0"; }
+python3 -c 'import json,sys; json.load(open(sys.argv[1]))' \
+  "$F16/usage.json" || fail "FR-016 gsp usage produced no JSON"; ok
+
+# ---- FR-018: a retention window for the three unbounded logs ---------
+# A fixture cache holding all three files, each with a 200-day row and a
+# current one, plus cap records at 20 and 5 days. No case reads the real
+# $GSP_CACHE: every path below is under $tmp.
+tf_seed18() {   # tf_seed18 <cache>
+  local c=$1; mkdir -p "$c"
+  { printf '%s\tr\tp/m\tok\t0\t1.0\n' "$(tf_iso 200)"
+    printf '%s\tr\tp/m\tok\t0\t1.0\n' "$(tf_iso 5)"
+    printf '%s\tr\tp/m\tok\t0\t1.0\n' "$(tf_iso 0)"
+    printf 'not-a-timestamp\tr\tp/m\tok\t0\t1.0\n'
+  } > "$c/fallback.log"
+  { printf '%s\t1\tmodel\ts\tfail\td\n' "$(tf_iso 200)"
+    printf '%s\t1\tmodel\ts\tfail\td\n' "$(tf_iso 0)"
+    printf 'undatable\t1\tmodel\ts\tfail\td\n'
+  } > "$c/incidents.log"
+  python3 - "$c/cap-invocations.jsonl" "$(tf_iso 200)" "$(tf_iso 20)" \
+           "$(tf_iso 5)" "$(tf_iso 0)" <<'PY'
+import json, sys
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    for i, stamp in enumerate(sys.argv[2:]):
+        fh.write(json.dumps({"session_id": "s%d" % i,
+                             "effective_cap": 25,
+                             "recorded_at": stamp}) + "\n")
+    fh.write('{"session_id": "sx", "recorded_at": "undatable"}\n')
+PY
+}
+# tf_caps <cache> : the cap records' session ids, space separated.
+tf_caps() { python3 - "$1/cap-invocations.jsonl" <<'PY'
+import json, sys
+out = []
+for line in open(sys.argv[1], encoding="utf-8"):
+    if line.strip():
+        out.append(json.loads(line)["session_id"])
+print(" ".join(out))
+PY
+}
+P18="$TF/c18"; tf_seed18 "$P18"
+GSP_TELEMETRY_RETAIN_DAYS=90 python3 "$TEL" prune --cache "$P18" \
+  > "$P18/run1.txt" 2>&1 || fail "FR-018 the prune did not exit 0"
+# Every 200-day row gone, every current row kept, the undatable row kept.
+[[ $(wc -l < "$P18/fallback.log") == 3 ]] \
+  || fail "FR-018 fallback.log: $(cat "$P18/fallback.log")"
+[[ $(wc -l < "$P18/incidents.log") == 2 ]] \
+  || fail "FR-018 incidents.log: $(cat "$P18/incidents.log")"
+grep -q 'not-a-timestamp' "$P18/fallback.log" \
+  || fail "FR-018 an undatable fallback.log row was destroyed"
+grep -q 'undatable' "$P18/incidents.log" \
+  || fail "FR-018 an undatable incidents.log row was destroyed"; ok
+# The 20-day cap record is gone and the 5-day one remains; the
+# undatable record survives every window.
+[[ $(tf_caps "$P18") == "s2 s3 sx" ]] \
+  || fail "FR-018 cap records after the prune: $(tf_caps "$P18")"; ok
+# The report names the counts and the stamp, which is FR-018's own
+# PR-body evidence.
+grep -q 'stamp' "$P18/run1.txt" \
+  || { cat "$P18/run1.txt" >&2; fail "FR-018 the report names no stamp"; }
+[[ -s "$P18/telemetry-prune.stamp" ]] \
+  || fail "FR-018 no $P18/telemetry-prune.stamp was written"
+[[ $(cat "$P18/telemetry-prune.stamp") == "$(date +%F)" ]] \
+  || fail "FR-018 the stamp does not name today"; ok
+# At most once per day: a second run immediately after changes nothing.
+cp "$P18/fallback.log" "$P18/fallback.before"
+printf '%s\tr\tp/m\tok\t0\t1.0\n' "$(tf_iso 200)" >> "$P18/fallback.log"
+GSP_TELEMETRY_RETAIN_DAYS=90 python3 "$TEL" prune --cache "$P18" \
+  > "$P18/run2.txt" 2>&1 || fail "FR-018 the second prune did not exit 0"
+[[ $(wc -l < "$P18/fallback.log") == 4 ]] \
+  || fail "FR-018 the stamp did not suppress the second prune"
+grep -q 'already pruned today' "$P18/run2.txt" \
+  || { cat "$P18/run2.txt" >&2; fail "FR-018 no stamp-suppressed note"; }
+ok
+# Never inside the calibration window: at a retention of 3 days the
+# 5-day cap record survives while a 5-day fallback.log row does not.
+P18B="$TF/c18b"; tf_seed18 "$P18B"
+GSP_TELEMETRY_RETAIN_DAYS=3 python3 "$TEL" prune --cache "$P18B" \
+  >/dev/null 2>&1 || fail "FR-018 the retain=3 prune did not exit 0"
+[[ $(tf_caps "$P18B") == "s2 s3 sx" ]] \
+  || fail "FR-018 the calibration window did not win: $(tf_caps "$P18B")"
+[[ $(wc -l < "$P18B/fallback.log") == 2 ]] \
+  || fail "FR-018 the 5-day fallback.log row survived retain=3: \
+$(cat "$P18B/fallback.log")"
+grep -q 'not-a-timestamp' "$P18B/fallback.log" \
+  || fail "FR-018 the undatable row did not survive retain=3"; ok
+# The prune is wired into the EXIT path, and runs on no read-only
+# reporting command.
+grep -q 'telemetry_retain || true' "$repo/bin/gsp" \
+  || fail "FR-018 the prune is not called from gsp_exit_retro"; ok
+R18="$TF/c18r"; tf_seed18 "$R18"
+tf_gsp "$R18" fallbacks --all >/dev/null 2>&1 \
+  || fail "FR-018 gsp fallbacks failed"
+[[ -e "$R18/telemetry-prune.stamp" ]] \
+  && fail "FR-018 a read-only reporting command pruned"; ok
+
+# ---- FR-019: archiving no longer depends on GSP_RETRO ----------------
+# One real command whose whole job is a single goose_run, so the exit
+# path runs for real: `gsp wfcheck <pr>` over a `gh` shim.
+cat > "$TF/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GH_CALLS:-/dev/null}"
+if [[ $1 == api ]]; then echo '[]'; exit 0; fi
+if [[ $1 == pr && $2 == view ]]; then
+  for a in "$@"; do
+    case "$a" in
+      body) printf 'fixture body with a 3.2 block\n'; exit 0 ;;
+      state) echo OPEN; exit 0 ;;
+      headRefName) echo feat/fixture; exit 0 ;;
+    esac
+  done
+  echo '{}'; exit 0
+fi
+echo '{}'
+EOF
+chmod +x "$TF/bin/gh"
+tf_wfcheck() {   # tf_wfcheck <cache> [extra env assignments...]
+  local cache=$1; shift
+  mkdir -p "$cache"
+  env PATH="$TF/bin:$PATH" GSP_CACHE="$cache" GSP_MAIN="$TF/absent" \
+      GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$repo/recipes" \
+      GOOSE_SESSIONS_DB="$TF/absent.db" GSP_CIRCUIT="$TF/absent-circuit" \
+      GSP_QUOTA=off GSP_WAIT_MAX=0 GSP_RETRIES=0 GSP_NO_FALLBACK=1 \
+      GSP_TRANSPARENT=1 GOOSE_SHIM_CALLS="$cache/goose.calls" \
+      GH_CALLS="$cache/gh.calls" "$@" \
+      bash "$repo/bin/gsp" wfcheck 7
+}
+# GSP_RETRO unset: the rows are archived anyway, under the command that
+# spent them, and no retrospective is written or paid for.
+A19="$TF/c19"; mkdir -p "$A19"
+tf_wfcheck "$A19" >"$A19/out" 2>&1 \
+  || fail "FR-019 gsp wfcheck failed: $(tail -20 "$A19/out")"
+[[ -s "$A19/retro/ledger.tsv" ]] \
+  || fail "FR-019 retro/ledger.tsv gained no row with GSP_RETRO unset"
+ok
+[[ $(tf_col "$A19/retro/ledger.tsv" 1 2) == wfcheck ]] \
+  || fail "FR-019 the archived row's command column is \
+'$(tf_col "$A19/retro/ledger.tsv" 1 2)', not the command that spent it"
+ok
+# The archived row carries the correlation fields FR-015 appends: the
+# run-ledger's eleven columns sit at 3..13, so the run id is column 9.
+[[ $(tf_fields "$A19/retro/ledger.tsv" 1) == 13 ]] \
+  || fail "FR-019 the archived row has \
+$(tf_fields "$A19/retro/ledger.tsv" 1) fields, not 13"
+[[ -n $(tf_col "$A19/retro/ledger.tsv" 1 9) ]] \
+  || fail "FR-019 the archived row carries no run id"
+[[ $(tf_col "$A19/retro/ledger.tsv" 1 9) != - ]] \
+  || fail "FR-019 the archived row's run id is the unknown marker"
+[[ $(tf_col "$A19/retro/ledger.tsv" 1 10) == wfcheck ]] \
+  || fail "FR-019 the archived row's own command field is \
+'$(tf_col "$A19/retro/ledger.tsv" 1 10)'"; ok
+# The per-run file is gone, and no retrospective ran: ENS-GSP-HARD-001
+# FR-021's substance, asserted again here.
+compgen -G "$A19/run-*.ledger" >/dev/null \
+  && fail "FR-019 the per-run ledger was not removed after archiving"
+compgen -G "$A19/retro/*.md" >/dev/null \
+  && fail "FR-019 a retro report was written with GSP_RETRO unset"
+grep -q 'retro' "$A19/goose.calls" \
+  && fail "FR-019 the goose shim was asked for a retro recipe: \
+$(cat "$A19/goose.calls")"; ok
+# GSP_RETRO=1: the archive row AND the retro report.
+B19="$TF/c19b"; mkdir -p "$B19"
+tf_wfcheck "$B19" GSP_RETRO=1 >"$B19/out" 2>&1 \
+  || fail "FR-019 gsp wfcheck with GSP_RETRO=1 failed: $(tail -20 "$B19/out")"
+[[ -s "$B19/retro/ledger.tsv" ]] \
+  || fail "FR-019 GSP_RETRO=1 wrote no archive row"
+compgen -G "$B19/retro/*.md" >/dev/null \
+  || fail "FR-019 GSP_RETRO=1 wrote no retro report"
+grep -q 'retro' "$B19/goose.calls" \
+  || fail "FR-019 GSP_RETRO=1 made no retro call"; ok
+# The archive helper made to fail leaves the run ledger in place.
+C19="$TF/c19c"; mkdir -p "$C19/retro/ledger.tsv"
+tf_wfcheck "$C19" >"$C19/out" 2>&1 \
+  || fail "FR-019 gsp wfcheck with a broken archive failed: \
+$(tail -20 "$C19/out")"
+compgen -G "$C19/run-*.ledger" >/dev/null \
+  || fail "FR-019 a failed archive still removed the run ledger"; ok
+
+# ---- FR-020: gsp fallbacks totals over a window ----------------------
+# Three `fail` rows 60 days old and two `ok` rows from today.
+W20="$TF/c20"; mkdir -p "$W20"
+{ for _i in 1 2 3; do
+    printf '%s\tr\trung-a/m\tfail\t1\t1.0\n' "$(tf_iso 60)"
+  done
+  for _i in 1 2; do
+    printf '%s\tr\trung-a/m\tok\t0\t1.0\n' "$(tf_iso 0)"
+  done
+  printf 'undated\tr\trung-a/m\tquota\t1\t1.0\n'
+} > "$W20/fallback.log"
+tf_gsp "$W20" fallbacks > "$W20/win.txt" 2>"$W20/win.err" \
+  || { cat "$W20/win.err" >&2; fail "FR-020 gsp fallbacks did not exit 0"; }
+grep -qE '^  ok +2$' "$W20/win.txt" \
+  || { cat "$W20/win.txt" >&2; fail "FR-020 the window did not print ok 2"; }
+grep -qE '^  fail ' "$W20/win.txt" \
+  && { cat "$W20/win.txt" >&2; fail "FR-020 a 60-day fail row was counted \
+inside the 30-day window"; }
+grep -q 'by result (last 30 day(s), 2 of 6 rows)' "$W20/win.txt" \
+  || { cat "$W20/win.txt" >&2; fail "FR-020 the tally names no window"; }
+grep -q 'by rung (last 30 day(s), 2 of 6 rows)' "$W20/win.txt" \
+  || fail "FR-020 the by-rung tally names no window"; ok
+grep -q 'counted under --all only' "$W20/win.txt" \
+  || fail "FR-020 the undated row is not reported once"; ok
+tf_gsp "$W20" fallbacks --all > "$W20/all.txt" 2>/dev/null \
+  || fail "FR-020 gsp fallbacks --all did not exit 0"
+grep -qE '^  fail +3$' "$W20/all.txt" \
+  || { cat "$W20/all.txt" >&2; fail "FR-020 --all did not print fail 3"; }
+grep -qE '^  ok +2$' "$W20/all.txt" \
+  || fail "FR-020 --all did not print ok 2"
+grep -q 'by result (all time' "$W20/all.txt" \
+  || fail "FR-020 --all names no all-time window"; ok
+tf_gsp "$W20" fallbacks --days 90 > "$W20/d90.txt" 2>/dev/null \
+  || fail "FR-020 gsp fallbacks --days 90 did not exit 0"
+grep -qE '^  fail +3$' "$W20/d90.txt" \
+  || fail "FR-020 --days 90 did not print fail 3"
+grep -qE '^  ok +2$' "$W20/d90.txt" \
+  || fail "FR-020 --days 90 did not print ok 2"; ok
+# The row listing keeps its [n] tail semantics unchanged.
+tf_gsp "$W20" fallbacks 1 > "$W20/one.txt" 2>/dev/null \
+  || fail "FR-020 gsp fallbacks 1 did not exit 0"
+[[ $(grep -c '^undated\|^20' "$W20/one.txt") == 1 ]] \
+  || { cat "$W20/one.txt" >&2; fail "FR-020 'fallbacks 1' listed more \
+than one row"; }; ok
+# A non-numeric positional and a non-numeric --days are refused.
+tf_gsp "$W20" fallbacks nonsense >/dev/null 2>&1 \
+  && fail "FR-020 'gsp fallbacks nonsense' should exit non-zero"
+tf_gsp "$W20" fallbacks --days x >/dev/null 2>&1 \
+  && fail "FR-020 'gsp fallbacks --days x' should exit non-zero"; ok
+
+# ---- FR-021 / FR-022 / FR-023: unknown, and which basis -------------
+# A second fixture builder: the columns gsp usage reads, in the live
+# schema's shape, with the usage_ledger -> sessions join FR-005 needs.
+cat > "$TF/py/mkusage.py" <<'PYEOF'
+import json, sqlite3, sys, time
+out, spec_path = sys.argv[1], sys.argv[2]
+spec = json.load(open(spec_path, encoding="utf-8"))
+now = int(time.time())
+c = sqlite3.connect(out)
+c.executescript("""
+create table sessions (id text primary key, name text not null default '',
+  recipe_json text, provider_name text);
+create table usage_ledger (id integer primary key autoincrement,
+  session_id text not null, created_timestamp integer not null, model text,
+  input_tokens integer, output_tokens integer, total_tokens integer,
+  cache_read_tokens integer, cache_write_tokens integer, cost real,
+  cost_source text, is_compaction integer);
+create table messages (id integer primary key autoincrement,
+  session_id text not null, role text not null default 'user',
+  content_json text not null, created_timestamp integer not null);
+""")
+for s in spec.get("sessions", []):
+    c.execute("insert into sessions (id,name,recipe_json,provider_name)"
+              " values (?,?,?,?)",
+              (s["id"], s["id"],
+               json.dumps({"title": s["title"]}) if s.get("title")
+               else None, s.get("provider_name")))
+for r in spec.get("ledger", []):
+    for _ in range(int(r.get("repeat", 1))):
+        c.execute(
+            "insert into usage_ledger (session_id,created_timestamp,"
+            "model,input_tokens,output_tokens,total_tokens,"
+            "cache_read_tokens,cost,is_compaction) values "
+            "(?,?,?,?,?,?,?,?,?)",
+            (r["session_id"], now - int(r.get("age", 60)), r.get("model"),
+             r.get("input_tokens"), r.get("output_tokens"),
+             r.get("total_tokens"), r.get("cache_read_tokens"),
+             r.get("cost"), int(r.get("is_compaction", 0))))
+c.commit()
+PYEOF
+tf_usagedb() { python3 "$TF/py/mkusage.py" "$1" "$2" || fail "db $1"; }
+tf_usage() {   # tf_usage <db> <registry> [args...]
+  local db=$1 reg=$2; shift 2
+  env GOOSE_SESSIONS_DB="$db" GSP_MODELS_REGISTRY="$reg" \
+      GSP_CACHE="$TF/u-cache" GSP_MAIN="$TF/absent" GSP_QUOTA=off \
+      bash "$repo/bin/gsp" usage "$@" 2>"$TF/u.err"
+}
+cat > "$TF/reg21.json" <<'EOF'
+{"kp/km": {"tier": "STANDARD", "rate_known": false,
+  "cost_per_1m_input": null, "cost_per_1m_output": null,
+  "cost_per_1m_cache_read": null, "served_on_plan": true,
+  "cost_source": null, "family": "fx"}}
+EOF
+# FR-021: a role whose every row has a NULL cache read reports unknown,
+# never 0%; a role with two measured rows and one NULL reports the
+# median over the two and is marked partial.
+cat > "$TF/spec21.json" <<'EOF'
+{"sessions": [
+   {"id": "n1", "provider_name": "kp", "title": "PR Fixer"},
+   {"id": "n2", "provider_name": "kp", "title": "Spec Reviewer"}],
+ "ledger": [
+   {"session_id": "n1", "model": "km", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 100, "cost": 1.0, "repeat": 3},
+   {"session_id": "n2", "model": "km", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 100, "cache_read_tokens": 40,
+    "cost": 1.0},
+   {"session_id": "n2", "model": "km", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 100, "cache_read_tokens": 90,
+    "cost": 1.0},
+   {"session_id": "n2", "model": "km", "input_tokens": 1,
+    "output_tokens": 1, "total_tokens": 100, "cost": 1.0}]}
+EOF
+tf_usagedb "$TF/fr021.db" "$TF/spec21.json"
+tf_usage "$TF/fr021.db" "$TF/reg21.json" --json > "$TF/fr021.json" \
+  || { cat "$TF/u.err" >&2; fail "FR-021 gsp usage --json failed"; }
+python3 - "$TF/fr021.json" <<'PY' || fail "FR-021 cache-read reporting"
+import json, sys
+roles = {r["role"]: r
+         for r in json.load(open(sys.argv[1], encoding="utf-8"))["roles"]}
+a = roles["PR Fixer"]
+assert a["cache_read_share_pct"] is None, a
+assert a["cache_read_rows"] == 0, a
+assert a["cache_read_unknown_rows"] == 3, a
+b = roles["Spec Reviewer"]
+# the median over the TWO rows that have the figure: (40+90)/2 = 65%
+assert b["cache_read_share_pct"] == 65, b
+assert b["cache_read_rows"] == 2, b
+assert b["cache_read_unknown_rows"] == 1, b
+PY
+ok
+tf_usage "$TF/fr021.db" "$TF/reg21.json" > "$TF/fr021.txt" \
+  || fail "FR-021 text render failed"
+python3 - "$TF/fr021.txt" <<'PY' || fail "FR-021 text cells"
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+head = next(i for i, l in enumerate(lines) if l.split()[:1] == ["role"])
+cols = lines[head].split()
+def cells(role):
+    row = next(l for l in lines[head + 1:] if l.startswith(role))
+    return dict(zip(cols[1:], row[len(role):].split()))
+fixer = cells("PR Fixer")
+assert fixer["cache-read"] == "-", fixer
+reviewer = cells("Spec Reviewer")
+assert reviewer["cache-read"].startswith("65%"), reviewer
+assert reviewer["cache-read"] != "65%", reviewer      # marked partial
+# `0%` appears nowhere in the role with no figure at all.
+row = next(l for l in lines[head + 1:] if l.startswith("PR Fixer"))
+assert "0%" not in row, row
+text = "\n".join(lines)
+assert "carried cache_read_tokens" in text, "no legend names the counts"
+assert "reported none" in text, "the legend names only one count"
+PY
+ok
+# FR-022/FR-023: one `io` row and one `total_incl_cache` row.
+cat > "$TF/reg22.json" <<'EOF'
+{"claude-acp/acp-model": {"tier": "FRONTIER", "rate_known": false,
+   "cost_per_1m_input": null, "cost_per_1m_output": null,
+   "cost_per_1m_cache_read": null, "served_on_plan": true,
+   "cost_source": null, "family": "fx"},
+ "chatgpt_codex/io-model": {"tier": "STANDARD", "rate_known": false,
+   "cost_per_1m_input": null, "cost_per_1m_output": null,
+   "cost_per_1m_cache_read": null, "served_on_plan": true,
+   "cost_source": null, "family": "fx"}}
+EOF
+cat > "$TF/spec22.json" <<'EOF'
+{"sessions": [{"id": "ac", "provider_name": "claude-acp"},
+              {"id": "cx", "provider_name": "chatgpt_codex"}],
+ "ledger": [
+   {"session_id": "ac", "model": "acp-model", "input_tokens": 1000000,
+    "output_tokens": 1000000, "total_tokens": 300000000,
+    "cache_read_tokens": 5, "cost": 1.0},
+   {"session_id": "cx", "model": "io-model", "input_tokens": 100,
+    "output_tokens": 50, "total_tokens": 150,
+    "cache_read_tokens": 10, "cost": 1.0}]}
+EOF
+tf_usagedb "$TF/fr022.db" "$TF/spec22.json"
+tf_usage "$TF/fr022.db" "$TF/reg22.json" --json > "$TF/fr022.json" \
+  || { cat "$TF/u.err" >&2; fail "FR-022 gsp usage --json failed"; }
+python3 - "$TF/fr022.json" <<'PY' || fail "FR-022/FR-023 token basis"
+import json, sys
+rep = json.load(open(sys.argv[1], encoding="utf-8"))
+rows = {r["model"]: r for r in rep["rows"]}
+a = rows["acp-model"]
+assert a["token_basis"] == "total_incl_cache", a
+assert a["tokens_from_total_tokens"] is True, a
+b = rows["io-model"]
+assert b["token_basis"] == "io", b
+assert b["tokens_from_total_tokens"] is False, b
+# FR-022: the two are the same fact, named - never out of step.
+for r in rep["rows"]:
+    want = "total_incl_cache" if r["tokens_from_total_tokens"] else "io"
+    assert r["token_basis"] == want, r
+t = rep["totals"]
+assert t["token_basis"] == "mixed", t
+by = t["tokens_by_basis"]
+assert by == {"io": 150, "total_incl_cache": 300000000}, by
+assert sum(by.values()) == t["effective_tokens"], (by, t)
+PY
+ok
+tf_usage "$TF/fr022.db" "$TF/reg22.json" > "$TF/fr022.txt" \
+  || fail "FR-023 text render failed"
+python3 - "$TF/fr022.txt" <<'PY' || fail "FR-023 the mixed-basis lines"
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+assert "token basis: mixed" in text, text
+assert "io 150" in text and "total_incl_cache 300,000,000" in text, text
+assert "(sum 300,000,150)" in text, text
+assert "MIXED token basis" in text, "the token-coverage line is silent"
+# FR-022's legend names both bases and what each leaves out.
+assert "cache_read_tokens" in text, text
+assert "the vendor's own" in text, text
+PY
+ok
+# A window whose rows are all `io` says so, and prints no mixed line.
+cat > "$TF/spec23.json" <<'EOF'
+{"sessions": [{"id": "cx", "provider_name": "chatgpt_codex"}],
+ "ledger": [
+   {"session_id": "cx", "model": "io-model", "input_tokens": 100,
+    "output_tokens": 50, "total_tokens": 150,
+    "cache_read_tokens": 10, "cost": 1.0, "repeat": 2}]}
+EOF
+tf_usagedb "$TF/fr023.db" "$TF/spec23.json"
+tf_usage "$TF/fr023.db" "$TF/reg22.json" --json > "$TF/fr023.json" \
+  || fail "FR-023 single-basis render failed"
+python3 - "$TF/fr023.json" <<'PY' || fail "FR-023 single-basis totals"
+import json, sys
+t = json.load(open(sys.argv[1], encoding="utf-8"))["totals"]
+assert t["token_basis"] == "io", t
+assert t["tokens_by_basis"] == {"io": 300}, t
+PY
+tf_usage "$TF/fr023.db" "$TF/reg22.json" > "$TF/fr023.txt" \
+  || fail "FR-023 single-basis text render failed"
+grep -q 'mixed' "$TF/fr023.txt" \
+  && { cat "$TF/fr023.txt" >&2; fail "FR-023 a mixed-basis line printed \
+over a single-basis window"; }
+grep -q 'token basis: io' "$TF/fr023.txt" \
+  || fail "FR-023 the single basis is not named"; ok
+
+# ---- FR-017: PR, round and session when the invocation has them ------
+# These four cases drive the REAL commands over tests/continuity's
+# fixture: which command name a row lands under, and which PR and round
+# it carries, is a property of the dispatcher and cannot be seen from a
+# library-split seam. `gspq` keeps FR-014's behind-limit off, as every
+# continuity case past that point does.
+#
+# tf_rows <cache> <file> : the rows of a telemetry file, or nothing.
+tf_rows() { [[ -r "$1/$2" ]] && cat "$1/$2" || true; }
+# tf_under <cache> <file> <cmd-column> <command> : rows whose command
+# column names <command>.
+tf_under() {
+  [[ -r "$1/$2" ]] || return 0
+  awk -F'\t' -v c="$3" -v want="$4" '$c == want' "$1/$2"
+}
+
+# (1) A `review` run on PR 7 at round 2: both rows carry 7 and 2, and
+# the incident the same run files carries the same run id.
+R17="$K/tf-fr017-review"; newcache "$R17"
+printf '## Verdict\n`ISSUES: 1`\n' > "$R17/pr7-round1.md"
+gspq "$R17" review 7 --round-cap 5 --round-cap-reason "FR-017 fixture" \
+  >"$R17/out" 2>&1 || fail "FR-017 gsp review failed: $(tail -20 "$R17/out")"
+[[ -s "$R17/fallback.log" ]] \
+  || fail "FR-017 the review run wrote no fallback.log row"; ok
+TF_R=$(tf_col "$R17/fallback.log" 1 10)
+[[ $(tf_col "$R17/fallback.log" 1 9) == 7 ]] \
+  || fail "FR-017 the review row's PR column is \
+'$(tf_col "$R17/fallback.log" 1 9)', not 7"
+[[ $TF_R == 2 ]] \
+  || fail "FR-017 the review row's round column is '$TF_R', not 2"
+[[ $(tf_col "$R17/fallback.log" 1 8) == review ]] \
+  || fail "FR-017 the review row's command column is \
+'$(tf_col "$R17/fallback.log" 1 8)'"; ok
+# The findings file this round wrote is pr7-round2.md, so the round in
+# the row is the round the reviewer posted, not a loop counter.
+[[ -e "$R17/pr7-round2.md" ]] \
+  || fail "FR-017 the round-2 findings file was not written"; ok
+# The run-ledger row - archived by FR-019 - carries the same PR and
+# round at columns 11 and 12 of the archived row.
+[[ -s "$R17/retro/ledger.tsv" ]] \
+  || fail "FR-017 no archived run-ledger row"
+[[ $(tf_col "$R17/retro/ledger.tsv" 1 11) == 7 ]] \
+  || fail "FR-017 the archived run-ledger row carries no PR"
+[[ $(tf_col "$R17/retro/ledger.tsv" 1 12) == 2 ]] \
+  || fail "FR-017 the archived run-ledger row carries no round"; ok
+# One incidents.log row of kind round-cap, under `review`, with the same
+# run id as the fallback.log row.
+TF_RUN=$(tf_col "$R17/fallback.log" 1 7)
+[[ -n $TF_RUN && $TF_RUN != - ]] \
+  || fail "FR-017 the review row carries no run id"
+python3 - "$R17/incidents.log" "$TF_RUN" <<'PY' \
+  || fail "FR-017 the round-cap incident"
+import sys
+rows = [l.rstrip("\n").split("\t")
+        for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
+caps = [r for r in rows if r[2] == "round-cap"]
+assert len(caps) == 1, caps
+r = caps[0]
+assert r[7] == "review", r
+assert r[9] == "7", r
+assert r[6] == sys.argv[2], (r[6], sys.argv[2])
+PY
+ok
+
+# (2) The second bullet, on a command the first excludes: `impl`
+# resolves no PR and no round, so its rows carry the unknown marker in
+# both columns - with a run id and a command in the same rows.
+I17="$K/tf-fr017-impl"; newcache "$I17"
+gspq "$I17" impl specs/README.md "a fixture unit" feat/tf-impl \
+  >"$I17/out" 2>&1 || fail "FR-017 gsp impl failed: $(tail -20 "$I17/out")"
+[[ -s "$I17/fallback.log" ]] \
+  || fail "FR-017 the impl run wrote no fallback.log row"
+[[ $(tf_col "$I17/fallback.log" 1 9) == - ]] \
+  || fail "FR-017 impl wrote a PR it never resolved: \
+$(tf_col "$I17/fallback.log" 1 9)"
+[[ $(tf_col "$I17/fallback.log" 1 10) == - ]] \
+  || fail "FR-017 impl wrote a round it never resolved"
+[[ $(tf_col "$I17/fallback.log" 1 8) == impl ]] \
+  || fail "FR-017 the impl row's command column is \
+'$(tf_col "$I17/fallback.log" 1 8)'"
+[[ $(tf_col "$I17/fallback.log" 1 7) != - ]] \
+  || fail "FR-017 the impl row carries no run id"; ok
+
+# `gspr` hardcodes $K/verdict.txt and $K/verdict-json.txt as the goose
+# shim's answer, and both say READY. The driver cases below need a round
+# that is NOT ready, or the driver stops before it spends anything. The
+# two files are swapped for the duration of one call and restored
+# afterwards, so every suite sourced after this one sees the fixture it
+# has always seen.
+printf 'goose is ready\n## Verdict\n`NOT READY`\n\n## Findings\n\n' \
+  > "$TF/verdict-issues.txt"
+cat >> "$TF/verdict-issues.txt" <<'EOF'
+### F1 - MAJOR - a finding so the round is not clean
+- **Where:** `bin/gsp:1`
+- **Rule:** FR-017
+- **What:** one finding, so the driver has something to address.
+EOF
+printf '%s\n' "goose is ready" > "$TF/verdict-issues-json.txt"
+python3 -c '
+import json
+print(json.dumps({"schema_version": "1.0", "verdict": "NOT READY",
+                  "blocking_count": 1,
+                  "findings": [{"id": "F1", "severity": "MAJOR",
+                                "where": "bin/gsp:1", "clause": "FR-017",
+                                "what": "one finding", "fix": "fix it"}],
+                  "decisions": [], "coverage": []}))
+' >> "$TF/verdict-issues-json.txt"
+tf_issues() {   # tf_issues <gspq args...> : one call, round not ready
+  local rc=0
+  cp "$K/verdict.txt" "$TF/v.keep"
+  cp "$K/verdict-json.txt" "$TF/vj.keep"
+  cp "$TF/verdict-issues.txt" "$K/verdict.txt"
+  cp "$TF/verdict-issues-json.txt" "$K/verdict-json.txt"
+  gspq "$@" || rc=$?
+  cp "$TF/v.keep" "$K/verdict.txt"
+  cp "$TF/vj.keep" "$K/verdict-json.txt"
+  return $rc
+}
+
+# (3a) The third bullet's `exec` shape: `specreview` BECOMES `review`,
+# so the row carries the command the process became and nothing is ever
+# written under `specreview`.
+S17="$K/tf-fr017-specreview"; newcache "$S17"
+gspq "$S17" specreview 7 >"$S17/out" 2>&1 \
+  || fail "FR-017 gsp specreview failed: $(tail -20 "$S17/out")"
+[[ -s "$S17/fallback.log" ]] \
+  || fail "FR-017 the specreview run wrote no fallback.log row"
+[[ -z $(tf_under "$S17" fallback.log 8 specreview) ]] \
+  || fail "FR-017 a fallback.log row was written under 'specreview'"
+[[ -n $(tf_under "$S17" fallback.log 8 review) ]] \
+  || fail "FR-017 no fallback.log row under the command the process \
+became: $(cat "$S17/fallback.log")"
+[[ $(tf_col "$S17/fallback.log" 1 9) == 7 ]] \
+  || fail "FR-017 the exec'd review row carries no PR"; ok
+[[ -z $(tf_under "$S17" retro/ledger.tsv 10 specreview) ]] \
+  || fail "FR-017 an archived run-ledger row names 'specreview'"
+[[ -z $(tf_under "$S17" incidents.log 8 specreview) ]] \
+  || fail "FR-017 an incidents.log row was written under 'specreview'"
+ok
+# `build-pr` is the same shape: its arm ends by exec'ing `build`, so no
+# row can ever be written under its name either.
+grep -q 'exec "\$0" build "\$rel"' "$repo/bin/gsp" \
+  || fail "FR-017 build-pr no longer execs build - the third bullet's \
+first shape has moved and this case no longer proves it"; ok
+
+# (3b) The third bullet's subprocess shape, driver side: `specloop`
+# makes a spec-author call of its OWN, so it appears under its own name,
+# carrying the PR and the round the reviewer posted - which it takes out
+# of the newest findings file's name, not out of a loop counter.
+L17="$K/tf-fr017-specloop"; newcache "$L17"
+mkdir -p "$L17/wt"
+git -C "$FR/main" worktree add -q "$L17/wt/pr7" feat/fixture 2>/dev/null \
+  || git -C "$FR/main" worktree add -q "$L17/wt/pr7" -b feat/fixture \
+       origin/feat/fixture 2>/dev/null || true
+cat > "$L17/pr7-round2.md" <<'EOF'
+## Verdict
+`ISSUES: 1`
+
+## Findings
+
+### F1 - MAJOR - a finding for the spec author to address
+- **Where:** `specs/README.md:1`
+- **Rule:** FR-017
+- **What:** one finding.
+EOF
+# The spec document the PR touches, read through the `gh` shim's
+# `files` answer. Exported because gspr's own env list does not carry
+# it, and unset again immediately so no later suite inherits it.
+export GH_FILES=specs/FIXTURE_SPECIFICATION.md
+export GSP_SPECLOOP_MAX=1
+# One attempt per rung: the author call is going to fail its `push`
+# post-condition by construction, and a gate has no business paying for
+# two 30-second transient backoffs to learn that twice.
+export GSP_RETRIES=0
+rc=0
+gspq "$L17" specloop 7 >"$L17/out" 2>&1 || rc=$?
+unset GH_FILES GSP_SPECLOOP_MAX GSP_RETRIES
+# The shim is not a fixer, so the author pushes nothing and the call
+# fails its `push` post-condition on every rung. specloop then stops -
+# exit 1 from the exhausted ladder, or 2 from its own halt - AFTER the
+# rows this case is about have been written. Which of the two it is is
+# not this requirement's business; that a row was written under
+# `specloop`, carrying its PR and the reviewer's round, is.
+[[ $rc -eq 0 || $rc -eq 1 || $rc -eq 2 ]] \
+  || fail "FR-017 gsp specloop exited $rc: $(tail -25 "$L17/out")"
+[[ -s "$L17/fallback.log" ]] \
+  || fail "FR-017 specloop wrote no fallback.log row: $(tail -25 "$L17/out")"
+ok
+TF_SL=$(tf_under "$L17" fallback.log 8 specloop)
+[[ -n $TF_SL ]] \
+  || fail "FR-017 no fallback.log row under 'specloop' for its own call: \
+$(cat "$L17/fallback.log")"
+[[ $(printf '%s' "$TF_SL" | awk -F'\t' 'NR==1 {print $9}') == 7 ]] \
+  || fail "FR-017 the specloop row carries no PR: $TF_SL"
+[[ $(printf '%s' "$TF_SL" | awk -F'\t' 'NR==1 {print $10}') == 2 ]] \
+  || fail "FR-017 the specloop row's round is not the reviewer's \
+round 2: $TF_SL"; ok
+
+# (4) The one driver that calls goose_run nowhere: `loop` contributes no
+# fallback.log, run-ledger or cap-invocations row under its own name,
+# while the `review` and `fix` children it spawns each add their own
+# under a run id of their own. The exception is incidents.log, whose
+# rows are not model calls.
+P17="$K/tf-fr017-loop"; newcache "$P17"
+mkdir -p "$P17/wt"
+git -C "$FR/main" worktree add -q "$P17/wt/pr7" feat/fixture 2>/dev/null \
+  || true
+rc=0
+export GSP_RETRIES=0
+tf_issues "$P17" loop 7 1 --round-cap 5 --round-cap-reason "FR-017" \
+  >"$P17/out" 2>&1 || rc=$?
+unset GSP_RETRIES
+[[ -s "$P17/fallback.log" ]] \
+  || fail "FR-017 the loop run wrote no fallback.log row (exit $rc): \
+$(tail -25 "$P17/out")"; ok
+[[ -z $(tf_under "$P17" fallback.log 8 loop) ]] \
+  || fail "FR-017 a fallback.log row was written under 'loop', which \
+calls goose_run nowhere: $(tf_under "$P17" fallback.log 8 loop)"
+[[ -z $(tf_under "$P17" retro/ledger.tsv 10 loop) ]] \
+  || fail "FR-017 an archived run-ledger row names 'loop'"
+python3 - "$P17/cap-invocations.jsonl" <<'PY' \
+  || fail "FR-017 a cap-invocations record was written under 'loop'"
+import json, os, sys
+if not os.path.exists(sys.argv[1]):
+    raise SystemExit(0)
+for line in open(sys.argv[1], encoding="utf-8"):
+    if line.strip():
+        assert json.loads(line).get("cmd") != "loop", line
+PY
+ok
+# Each child is a separate top-level invocation and mints its own run
+# id; the PR column is what joins them - the join FR-015 exists to make
+# possible.
+python3 - "$P17/fallback.log" "$P17/incidents.log" <<'PY' \
+  || fail "FR-017 the children's rows, run ids and PR"
+import sys
+rows = [l.rstrip("\n").split("\t")
+        for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
+assert all(len(r) == 11 for r in rows), rows
+by_cmd = {}
+for r in rows:
+    by_cmd.setdefault(r[7], set()).add(r[6])
+assert "review" in by_cmd, sorted(by_cmd)
+assert "fix" in by_cmd, sorted(by_cmd)
+assert "loop" not in by_cmd, sorted(by_cmd)
+# distinct run ids per child invocation, and every row carries PR 7
+assert by_cmd["review"].isdisjoint(by_cmd["fix"]), by_cmd
+for r in rows:
+    assert r[8] == "7", r
+# The exception: one round-cap incident under `loop`, carrying 7, under
+# a run id of the driver's own.
+inc = [l.rstrip("\n").split("\t")
+       for l in open(sys.argv[2], encoding="utf-8") if l.strip()]
+caps = [r for r in inc if r[2] == "round-cap" and r[7] == "loop"]
+assert len(caps) == 1, [r[:8] for r in inc]
+assert caps[0][9] == "7", caps
+loop_run = caps[0][6]
+assert loop_run not in by_cmd["review"], (loop_run, by_cmd)
+assert loop_run not in by_cmd["fix"], (loop_run, by_cmd)
+PY
+ok
+
+# FR-018 is non-fatal and writes NOTHING when there is nothing to
+# prune: ENS-GSP-SPECQ-001 FR-017 and tests/prguard both require a
+# command that refused before doing anything to leave $GSP_CACHE with
+# no file in it at all, and the prune runs from the exit path of those
+# refusals too.
+E18="$TF/c18-empty"; mkdir -p "$E18"
+python3 "$TEL" prune --cache "$E18" >/dev/null 2>&1 \
+  || fail "FR-018 the prune failed over a cache with no logs"
+[[ -z $(find "$E18" -type f 2>/dev/null) ]] \
+  || fail "FR-018 the prune wrote a file into a cache with nothing to \
+prune: $(find "$E18" -type f)"; ok
+python3 "$TEL" prune --cache "$TF/no-such-cache" >/dev/null 2>&1 \
+  || fail "FR-018 the prune failed over a cache that does not exist"; ok

@@ -75,8 +75,15 @@ def cmd_archive(args) -> int:
             # fall back to "now" rather than invent a timestamp of our own.
             if ep is None:
                 ep = datetime.datetime.now().astimezone().timestamp()
-            # column 2 is `clean-sweep`, the six original fields follow.
-            rest = fields[:6]
+            # column 2 is `clean-sweep`, the ELEVEN run-ledger fields
+            # follow. ENS-GSP-TELE-001 FR-015 appended five correlation
+            # fields to a run-ledger row; taking only the first six here
+            # would archive a row that can no longer name its run, its
+            # command, its PR or its round. A pre-change six-field row
+            # has none of them: each missing column is written as the
+            # unknown marker, never as an empty cell (FR-016).
+            rest = (fields[:11] + [""] * 11)[:11]
+            rest = rest[:6] + [f or "-" for f in rest[6:]]
             appended.append("\t".join([str(int(ep)), "clean-sweep", *rest]))
 
     if appended:

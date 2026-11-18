@@ -1,0 +1,1223 @@
+# ENS-GSP-METRICS-001: one case per FR row, sourced by tests/run.
+#
+# Sourced immediately after tests/asbuilt: this unit extends the three
+# surfaces that suite extends - install-manifest.txt, INSTALL.md and
+# skills/gsp-operator/references/ - and copies its command-start
+# trigger, so a red case there must not hide this gate either.
+#
+# Every case is OFFLINE (FR-028). The cache is a throw-away fixture
+# built in $tmp, the sessions database is a fixture file in the live
+# schema's shape, `gsp-calibration` is THIS repository's helper reading
+# that fixture, and no case reads the live corpus, the live cache,
+# ~/.local, ~/.config/goose or ~/.claude. Nothing here makes a model
+# call, opens a socket or invokes `gh` (FR-009).
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+MT="$tmp/metrics"; MHL="$repo/libexec/gsp-metrics"
+MYL="$repo/libexec/metrics-thresholds.yaml"
+mkdir -p "$MT/tmp" "$MT/recipes" "$MT/bin" "$MT/home"
+
+# --- FR-001/FR-019: the two files exist, in the modes H-01 fixes -----
+[[ -x $MHL ]] || fail "libexec/gsp-metrics is missing or not executable"
+ok
+[[ $(stat -c '%a' "$MHL") == 755 ]] \
+  || fail "libexec/gsp-metrics is mode $(stat -c '%a' "$MHL"), wanted 755"
+ok
+[[ -f $MYL ]] || fail "FR-019: libexec/metrics-thresholds.yaml is missing"
+ok
+# FR-021: the thresholds are DATA. A 755 data file is the defect that
+# clause exists to prevent, and the repository copy carries the mode the
+# manifest installs.
+[[ $(stat -c '%a' "$MYL") == 644 ]] \
+  || fail "FR-021: metrics-thresholds.yaml is mode $(stat -c '%a' "$MYL")"
+ok
+[[ $(stat -c '%a' "$repo/tests/metrics") == 644 ]] \
+  || fail "tests/metrics is mode $(stat -c '%a' "$repo/tests/metrics")"
+ok
+python3 -c 'import py_compile,sys
+py_compile.compile(sys.argv[1], cfile=sys.argv[2], doraise=True)' \
+  "$MHL" "$MT/metrics.pyc" \
+  || fail "FR-001 libexec/gsp-metrics does not parse under py_compile"
+ok
+# H-01: neither new file carries a line past 80 columns.
+for _f in "$MHL" "$MYL" "$repo/tests/metrics"; do
+  [[ $(awk 'length > 80' "$_f" | wc -l) -eq 0 ]] \
+    || fail "H-01: ${_f#$repo/} has a line over 80 columns"
+done; unset _f; ok
+
+# ---------------------------------------------------------------------
+# The fixture recipe tree. §5.2/FR-010: the recipe tree is the one place
+# a recipe's human `title` and its stem appear together, so the map from
+# one to the other is read from here and never guessed.
+printf 'version: 1.0.0\ntitle: PR Review\n' > "$MT/recipes/pr-review.yaml"
+printf 'version: 1.0.0\ntitle: PR Fix\n' > "$MT/recipes/pr-fix.yaml"
+printf 'version: 1.0.0\ntitle: Implementer\n' > "$MT/recipes/impl.yaml"
+
+# The fixture cache builder. One python script rather than twenty shell
+# lines, because every timestamp here has to land inside the window the
+# case asks for and `touch -d` arithmetic in bash is exactly the work
+# H-02 keeps out of it.
+cat > "$MT/mkfix.py" <<'PYEOF'
+"""Build a fixture $GSP_CACHE and a fixture sessions.db.
+
+The shapes are the live ones: `fallback.log` and `incidents.log` are
+bin/gsp:2340 and bin/gsp:218's six tab-separated columns, the run
+ledger is bin/gsp:2348's, `cap-invocations.jsonl` is
+libexec/gsp-calibration:722-732's, the case file is
+libexec/gsp-case:19-21's, and the database carries the columns
+`gsp usage` and `--capped-rate` actually read.
+"""
+import datetime
+import json
+import os
+import sqlite3
+import sys
+import time
+
+cache, recipes, db, flavour = sys.argv[1:5]
+corr = sys.argv[5] if len(sys.argv) > 5 else ""
+now = time.time()
+within = now - 86400.0            # one day ago: inside every window here
+
+
+def stamp(epoch):
+    return datetime.datetime.fromtimestamp(epoch).astimezone().isoformat()
+
+
+def write(rel, text, mt=within):
+    path = os.path.join(cache, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.utime(path, (mt, mt))
+
+
+def rows(rel, lines, mt=within):
+    write(rel, "".join("\t".join(r) + "\n" for r in lines), mt)
+
+
+os.makedirs(cache, exist_ok=True)
+
+# fallback.log: the park and quota events A4 counts per vendor. The
+# three result words FR-013 takes out of A1 and A2 are counted here.
+rows("fallback.log", [
+    [stamp(within), "pr-review", "claude-acp/sonnet", "quota", "spent", "1"],
+    [stamp(within), "pr-review", "claude-acp/sonnet", "defer-quota",
+     "deferred", "1"],
+    [stamp(within), "pr-fix", "chatgpt_codex/gpt", "skip-quota", "skipped",
+     "1"],
+    [stamp(within), "pr-review", "chatgpt_codex/gpt", "ok", "done", "1"],
+])
+
+# Twenty (run, role) groups for one role: nineteen answered on the first
+# rung, one on the second. A1 = 0.95, A2.rung_2_plus = 0.05 - both
+# inside the shipped limits, so the clean cache passes `check`.
+for i in range(20):
+    led = [[stamp(within), "pr-review", "chatgpt_codex/gpt", "ok", "done",
+            "4"]]
+    if i == 19:
+        led = [[stamp(within), "pr-review", "claude-acp/sonnet",
+                "transient", "failed", "2"],
+               [stamp(within), "pr-review", "chatgpt_codex/gpt", "ok",
+                "done", "4"]]
+    rows("run-r%02d.ledger" % i, led)
+
+if flavour == "breach":
+    # Two more roles, each answering on no rung at all: A1 is 0.0 for
+    # both, which is two breaching members of ONE per-role threshold.
+    for role in ("pr-fix", "impl"):
+        rows("run-x-%s.ledger" % role,
+             [[stamp(within), role, "chatgpt_codex/gpt", "fail", "failed",
+               "9"]])
+
+# The round files: ENS-GSP-INDEP-001 FR-014's provenance line (§2.3's
+# only surviving source for the mix) and ENS-GSP-VERD-001's verdict.
+PROV = ("Reviewer: chatgpt_codex/gpt (openai) · author families: "
+        "anthropic · independence: %s\n")
+for pr, last in ((100, 3), (101, 2)):
+    for r in range(1, last + 1):
+        verdict = "READY" if r == 2 else "CHANGES REQUESTED"
+        write("pr%d-round%d.md" % (pr, r),
+              "# round %d\n\n%s\n## Verdict\n\n`%s`\n"
+              % (r, PROV % "verified", verdict))
+
+# The case file ENS-GSP-CONT-001 owns and this unit only reads.
+write("case/pr100.json", json.dumps({
+    "pr": 100, "last_reviewed_sha": "abc1234",
+    "findings": [
+        {"id": "F-00%d" % i, "severity": "MAJOR", "status": "fixed",
+         "first_round": 1, "last_seen": 1, "new_scope": False,
+         "clause": "FR-001", "where": "bin/gsp:1", "what": "x"}
+        for i in range(4)
+    ] + [
+        {"id": "F-10%d" % i, "severity": "MINOR", "status": "fixed",
+         "first_round": 2, "last_seen": 2, "new_scope": False,
+         "clause": "FR-002", "where": "bin/gsp:2", "what": "y"}
+        for i in range(2)
+    ],
+    "decisions": []}, indent=2) + "\n")
+write("case/pr100-escalation.md", "# round cap reached\n")
+
+# incidents.log: one reasoned round-cap raise (C6/D1), and in the
+# breaching flavour nothing else - so the only breaches that run writes
+# are A1's two members.
+inc = [[stamp(within), "4242", "round-cap", "pr100", "override",
+        "raised to 6: the reviewer asked"]]
+rows("incidents.log", inc)
+
+# A command log with no halt line: D4 is a measured 0, not a null.
+write("define-fixture.log", "=== define: started ===\nall fine\n")
+
+# cap-invocations.jsonl: one record per eligible session, which is what
+# --capped-rate requires before it will report a rate at all.
+hist = []
+for i in range(4):
+    hist.append(json.dumps({
+        "session_id": "s%d" % i, "recipe": "pr-review",
+        "title": "PR Review", "effective_cap": 25, "source": "calibrated",
+        "provider": "chatgpt_codex", "status": "ok", "turns": 5,
+        "working_dir": "/tmp/fixture-work", "recorded_at": stamp(within)}))
+write("cap-invocations.jsonl", "\n".join(hist) + "\n")
+
+# The sessions database, in the live schema's shape.
+if os.path.exists(db):
+    os.remove(db)
+conn = sqlite3.connect(db)
+conn.executescript("""
+create table sessions (id text primary key, name text not null default '',
+  working_dir text not null, created_at timestamp, recipe_json text,
+  provider_name text, parent_session_id text);
+create table usage_ledger (id integer primary key autoincrement,
+  session_id text not null, created_timestamp integer not null, model text,
+  input_tokens integer, output_tokens integer, total_tokens integer,
+  cache_read_tokens integer, cache_write_tokens integer, cost real,
+  cost_source text, is_compaction integer);
+""")
+if corr:
+    conn.execute("alter table usage_ledger add column %s text" % corr)
+for i in range(4):
+    conn.execute(
+        "insert into sessions (id,name,working_dir,recipe_json,"
+        "provider_name,parent_session_id) values (?,?,?,?,?,NULL)",
+        ("s%d" % i, "s%d" % i, "/tmp/fixture-work",
+         json.dumps({"title": "PR Review"}), "chatgpt_codex"))
+    cols = ("session_id,created_timestamp,model,input_tokens,"
+            "output_tokens,total_tokens,cache_read_tokens,cost,"
+            "cost_source,is_compaction")
+    vals = ["s%d" % i, int(within), "gpt", 100, 50, 120, 30, 0.01,
+            "ledger", 0]
+    if corr:
+        cols += "," + corr
+        vals.append("pr100")
+    conn.execute("insert into usage_ledger (%s) values (%s)"
+                 % (cols, ",".join("?" * len(vals))), vals)
+conn.commit()
+conn.close()
+print(cache)
+PYEOF
+
+# mkfix <cache> <db> [flavour] [correlation-column]
+mkfix() {
+  rm -rf "$1"; mkdir -p "$1"
+  python3 "$MT/mkfix.py" "$1" "$MT/recipes" "$2" "${3:-clean}" "${4:-}" \
+    > /dev/null || fail "FR-028: the fixture cache $1 did not build"
+}
+
+# mth <cache> <args...> : the helper, exactly as bin/gsp's arm calls it.
+# -> $MT_RC and $MT/out, $MT/err
+mth() {
+  local cache=$1; shift
+  MT_RC=0
+  env -i PATH=/usr/bin:/bin HOME="$MT/home" TMPDIR="$MT/tmp" \
+    python3 "$MHL" --cache "$cache" --db "$MT/sessions.db" \
+    --recipes "$MT/recipes" --calibration "$repo/libexec/gsp-calibration" \
+    --thresholds "${MT_YAML:-$MYL}" "$@" \
+    > "$MT/out" 2> "$MT/err" || MT_RC=$?
+}
+
+# ---------------------------------------------------------------------
+# FR-002/FR-003: the snapshot, its name, and its six top-level keys.
+MTC="$MT/clean"
+mkfix "$MTC" "$MT/sessions.db"
+mth "$MTC" snapshot
+(( MT_RC == 0 )) || fail "FR-002: the snapshot failed:
+$(cat "$MT/err")"; ok
+MTWEEK=$(date +%G-W%V)
+MTSNAP="$MTC/metrics/$MTWEEK.json"
+[[ -f $MTSNAP ]] \
+  || fail "FR-002: no snapshot at \$GSP_CACHE/metrics/$MTWEEK.json"; ok
+# §5.1: a second run in the same week overwrites that week's file, so a
+# week has one snapshot and a re-run over the same window is idempotent.
+mth "$MTC" snapshot
+(( MT_RC == 0 )) || fail "FR-002: the second snapshot failed"; ok
+[[ $(ls "$MTC/metrics"/*.json | wc -l) -eq 1 ]] \
+  || fail "FR-002: a second run in one week wrote a second file"; ok
+
+# mtpy <script> : one python assertion over the snapshot just written.
+mtpy() {
+  python3 - "$MTSNAP" "$MYL" "$MT/out" <<PYEOF || fail "$2"
+import json, sys
+snap = json.load(open(sys.argv[1], encoding="utf-8"))
+out = open(sys.argv[3], encoding="utf-8").read()
+$1
+PYEOF
+  ok
+}
+
+mtpy 'assert sorted(snap) == ["coverage", "generated_at", "metrics",
+                              "schema", "thresholds_sha", "window"], \
+          sorted(snap)
+assert snap["schema"] == 1, snap["schema"]
+assert set(snap["window"]) == {"days", "start", "end"}, snap["window"]
+assert snap["window"]["days"] == 7, snap["window"]' \
+  "FR-003: the snapshot does not carry exactly the six top-level keys"
+
+# FR-003: thresholds_sha is the sha256 of the file's own bytes, so a
+# later check or diff can say whether the rules moved underneath it.
+mtpy 'import hashlib
+want = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()
+assert snap["thresholds_sha"] == want, snap["thresholds_sha"]' \
+  "FR-003: thresholds_sha is not the sha256 of the thresholds file"
+
+# FR-013..FR-016, FR-030: all 25 ids, each a record and never a bare
+# number, each declaring one of §5.3's six shapes - and, where that
+# shape carries a distribution, EXACTLY the component names §5.4 fixes.
+mtpy 'IDS = (["A%d" % i for i in range(1, 6)]
+            + ["B%d" % i for i in range(1, 9)]
+            + ["C%d" % i for i in range(1, 9)]
+            + ["D%d" % i for i in range(1, 5)])
+assert sorted(snap["metrics"]) == sorted(IDS), sorted(snap["metrics"])
+SHAPES = {
+    "A2": ("rung_1", "rung_2", "rung_3_plus", "rung_2_plus"),
+    "A3": ("verified", "same_vendor", "unverified"),
+    "B2": ("turns_p50", "turns_p90", "cap_p50"),
+    "B6": ("p50", "p90"),
+    "C1": ("p50", "p90", "max"),
+    "C2": ("r2_over_r1", "r3_plus_over_prev", "max_ratio"),
+}
+WORDS = {"scalar", "distribution", "group:role", "group:vendor",
+         "group:role/distribution", "group:vendor/distribution"}
+for mid, rec in sorted(snap["metrics"].items()):
+    assert isinstance(rec, dict), (mid, rec)
+    assert set(rec) >= {"value", "shape", "source", "basis", "n"}, (mid, rec)
+    assert rec["shape"] in WORDS, (mid, rec["shape"])
+    assert ("null_reason" in rec) == (rec["value"] is None), (mid, rec)
+    if rec["value"] is None:
+        assert rec["null_reason"].strip(), mid
+        continue
+    if rec["shape"] == "distribution":
+        assert tuple(sorted(rec["value"])) == tuple(sorted(SHAPES[mid])), \
+            (mid, sorted(rec["value"]))
+    if rec["shape"].endswith("/distribution"):
+        for key, member in rec["value"].items():
+            assert tuple(sorted(member)) == tuple(sorted(SHAPES[mid])), \
+                (mid, key, sorted(member))' \
+  "FR-004/FR-030: a record, a shape or a component name is wrong"
+
+# FR-004: every record names its source and its basis, and the token
+# figures name the ENS-GSP-TELE-001 FR-013 basis rather than one of
+# this unit's own definition (§0.3).
+mtpy 'for mid, rec in sorted(snap["metrics"].items()):
+    assert rec["source"].strip(), mid
+    assert rec["basis"].strip(), mid
+for mid in ("B3", "B4", "B8"):
+    assert "TELE-001 FR-013" in snap["metrics"][mid]["basis"], \
+        (mid, snap["metrics"][mid]["basis"])
+assert "PROXY" in snap["metrics"]["C3"]["basis"], \
+    snap["metrics"]["C3"]["basis"]' \
+  "FR-004/FR-014/FR-015: a source, a basis or the proxy label is absent"
+
+# FR-013..FR-016: the values the fixture was built to produce. Written
+# out rather than recomputed, so a change to an arithmetic is a red
+# case and not a quietly moved number.
+mtpy 'm = snap["metrics"]
+assert m["A1"]["value"] == {"pr-review": 0.95}, m["A1"]
+assert m["A2"]["value"] == {"rung_1": 0.95, "rung_2": 0.05,
+                            "rung_3_plus": 0.0,
+                            "rung_2_plus": 0.05}, m["A2"]
+assert m["A3"]["value"] == {"verified": 1.0, "same_vendor": 0.0,
+                            "unverified": 0.0}, m["A3"]
+assert m["A4"]["value"] == {"chatgpt_codex": 1, "claude-acp": 2}, m["A4"]
+assert m["B2"]["value"] == {"pr-review": {"turns_p50": 5, "turns_p90": 5,
+                                          "cap_p50": 25}}, m["B2"]
+assert m["B3"]["value"] == {"pr-review": 600}, m["B3"]
+assert m["B4"]["value"] == {"chatgpt_codex": 600}, m["B4"]
+assert m["B5"]["value"] == 0.2, m["B5"]
+assert m["B6"]["value"] == {"pr-review": {"p50": 0, "p90": 0}}, m["B6"]
+assert m["B7"]["value"] == 1.0, m["B7"]
+assert m["C1"]["value"] == {"p50": 2, "p90": 2, "max": 2}, m["C1"]
+assert m["C2"]["value"]["max_ratio"] == 0.5, m["C2"]
+assert m["C3"]["value"] == 0.0, m["C3"]
+assert m["C5"]["value"] == 1, m["C5"]
+assert m["C6"]["value"] == 1 and m["D1"]["value"] == 1, (m["C6"], m["D1"])
+assert m["C7"]["value"] == 0.0 and m["C8"]["value"] == 0.0, m["C7"]
+assert m["D2"]["value"] == 0, m["D2"]
+assert m["D3"]["value"] == 3, m["D3"]
+assert m["D4"]["value"] == 0, m["D4"]' \
+  "FR-013..FR-016: a metric does not hold the fixture's own figure"
+
+# FR-013/FR-014/FR-015/FR-012: the four rows §3.3 shows are not
+# computable are `null` WITH the reason that clause gives - listed, so
+# they are known holes and not blind spots.
+mtpy 'm = snap["metrics"]
+assert m["A5"]["value"] is None, m["A5"]
+assert "current state only" in m["A5"]["null_reason"], m["A5"]
+assert m["B8"]["value"] is None, m["B8"]
+assert m["B8"]["null_reason"] == "no correlation key", m["B8"]
+assert m["C4"]["value"] is None, m["C4"]
+assert "replayed, not stored" in m["C4"]["null_reason"], m["C4"]
+assert m["A5"]["shape"] == "group:vendor", m["A5"]
+assert m["B8"]["shape"] == "scalar" and m["C4"]["shape"] == "scalar"' \
+  "FR-017/FR-030: a known hole is not null with its reason and shape"
+
+# FR-018/§5.5: coverage counts whole records, overall and per family,
+# and computed plus null is 25 in every snapshot.
+mtpy 'cov = snap["coverage"]
+vals = [r["value"] for r in snap["metrics"].values()]
+assert cov["computed"] == sum(1 for v in vals if v is not None), cov
+assert cov["null"] == sum(1 for v in vals if v is None), cov
+assert cov["computed"] + cov["null"] == 25, cov
+assert abs(cov["pct"] - 100.0 * cov["computed"] / 25) < 0.05, cov
+assert sorted(cov["by_family"]) == ["A", "B", "C", "D"], cov
+assert cov["by_family"]["D"] == 100.0, cov
+assert cov["by_family"]["A"] == 80.0, cov' \
+  "FR-018: the coverage counts do not match the records"
+
+# FR-014/§0.3: B1 is the CALLED `--capped-rate`, not a second
+# arithmetic. The figure, its n and its source name that arm.
+mtpy 'b1 = snap["metrics"]["B1"]
+assert b1["source"] == "libexec/gsp-calibration --capped-rate --json", b1
+assert b1["value"] == {"pr-review": 0.0}, b1
+assert b1["n"] == 4, b1' \
+  "FR-014: B1 is not the capped rate libexec/gsp-calibration computes"
+
+# FR-014: a non-zero exit from that arm becomes B1's null_reason
+# carrying its own message, not a swallowed error. The arm refuses when
+# cap-history coverage is incomplete (gsp-calibration:761-766), which a
+# truncated history reproduces exactly.
+MTB1="$MT/b1"
+mkfix "$MTB1" "$MT/b1.db"
+: > "$MTB1/cap-invocations.jsonl"
+mth "$MTB1" --db "$MT/b1.db" snapshot
+(( MT_RC == 0 )) || fail "FR-014: a refused capped rate failed the snapshot"
+ok
+python3 - "$MTB1/metrics/$MTWEEK.json" <<'PYEOF' \
+  || fail "FR-014: a refused capped rate is not B1's null_reason"
+import json, sys
+b1 = json.load(open(sys.argv[1], encoding="utf-8"))["metrics"]["B1"]
+assert b1["value"] is None, b1
+assert "cap history" in b1["null_reason"] \
+    or "cap-history" in b1["null_reason"], b1
+PYEOF
+ok
+# FR-014: every claude-acp role is null with ENS-GSP-CALIB-001 FR-014's
+# own reason, because sessions_between() drops those sessions before
+# grouping - a rate over a hole would be worse than no rate.
+MTACP="$MT/acp"
+mkfix "$MTACP" "$MT/acp.db"
+python3 - "$MTACP" "$MT/acp.db" <<'PYEOF' || fail "FR-014 acp fixture"
+import json, os, sqlite3, sys
+cache, db = sys.argv[1], sys.argv[2]
+conn = sqlite3.connect(db)
+conn.execute("update sessions set provider_name = 'claude-acp'")
+conn.commit(); conn.close()
+path = os.path.join(cache, "cap-invocations.jsonl")
+out = []
+for line in open(path, encoding="utf-8"):
+    if not line.strip():
+        continue
+    row = json.loads(line)
+    row["provider"] = "claude-acp"
+    out.append(json.dumps(row))
+with open(path, "w", encoding="utf-8") as fh:
+    fh.write("\n".join(out) + "\n")
+PYEOF
+mth "$MTACP" --db "$MT/acp.db" snapshot
+(( MT_RC == 0 )) || fail "FR-014: the acp-only snapshot failed"; ok
+python3 - "$MTACP/metrics/$MTWEEK.json" <<'PYEOF' \
+  || fail "FR-014: an acp-only role is not excluded with that reason"
+import json, sys
+b1 = json.load(open(sys.argv[1], encoding="utf-8"))["metrics"]["B1"]
+assert b1["value"] is None, b1
+assert b1["null_reason"] == "excluded by ENS-GSP-CALIB-001 FR-014", b1
+PYEOF
+ok
+
+# ---------------------------------------------------------------------
+# FR-012/OD-GSP-METRICS-001-007: the correlation key is used when
+# present and never required, and BOTH shapes are fixtures here - the
+# repository has no such key today (§2.5), so the no-key shape is the
+# ordinary one and the with-key shape is the day the parallel
+# ENS-GSP-TELE-001 amendment lands.
+MTK="$MT/corr"
+mkfix "$MTK" "$MT/corr.db" clean correlation_key
+mth "$MTK" --db "$MT/corr.db" snapshot
+(( MT_RC == 0 )) || fail "FR-012: the with-key snapshot failed:
+$(cat "$MT/err")"; ok
+python3 - "$MTK/metrics/$MTWEEK.json" <<'PYEOF' \
+  || fail "FR-012: a present correlation key is not used"
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))["metrics"]
+assert m["B8"]["value"] == 600.0, m["B8"]
+assert "correlation_key" in m["B8"]["source"], m["B8"]
+PYEOF
+ok
+# The same cache without the column: null with the stated reason, and
+# every other metric unchanged - no metric may REQUIRE the key.
+mtpy 'assert snap["metrics"]["B8"]["null_reason"] == "no correlation key"
+assert snap["coverage"]["computed"] == 22, snap["coverage"]' \
+  "FR-012: the absent key is not a null with its reason"
+
+# ---------------------------------------------------------------------
+# FR-017: a missing source is `null` with a reason naming WHICH source,
+# never a 0 and never an omitted record. Acceptance item 4: a cache
+# with no case directory, no round files and no database still produces
+# a valid snapshot.
+MTE="$MT/empty"
+rm -rf "$MTE"; mkdir -p "$MTE"
+mth "$MTE" --db "$MT/absent.db" snapshot
+(( MT_RC == 0 )) \
+  || fail "FR-017: an empty cache did not produce a snapshot:
+$(cat "$MT/err")"; ok
+python3 - "$MTE/metrics/$MTWEEK.json" <<'PYEOF' \
+  || fail "FR-017: an empty cache did not yield 25 nulls with reasons"
+import json, sys
+snap = json.load(open(sys.argv[1], encoding="utf-8"))
+assert len(snap["metrics"]) == 25, len(snap["metrics"])
+for mid, rec in sorted(snap["metrics"].items()):
+    assert rec["value"] is None, (mid, rec)
+    assert rec["value"] != 0, mid
+    assert rec["null_reason"].strip(), mid
+    assert rec["shape"], mid
+cov = snap["coverage"]
+assert cov == {"computed": 0, "null": 25, "pct": 0.0,
+               "by_family": {"A": 0.0, "B": 0.0, "C": 0.0,
+                             "D": 0.0}}, cov
+PYEOF
+ok
+# FR-003: a snapshot needs no thresholds file; only `check` does. The
+# sha is null and the snapshot is still valid.
+MT_YAML="$MT/absent.yaml" mth "$MTE" --db "$MT/absent.db" snapshot
+(( MT_RC == 0 )) || fail "FR-003: an absent thresholds file failed a
+snapshot"; ok
+python3 - "$MTE/metrics/$MTWEEK.json" <<'PYEOF' \
+  || fail "FR-003: thresholds_sha is not null when the file is absent"
+import json, sys
+assert json.load(open(sys.argv[1], encoding="utf-8"))["thresholds_sha"] \
+    is None
+PYEOF
+ok
+
+# ---------------------------------------------------------------------
+# FR-007/FR-020/FR-022/FR-031: `check`.
+#
+# The clean fixture was built to satisfy every one of the seventeen
+# shipped rows, so this case is also acceptance item 8: a row that did
+# not resolve to exactly one scalar would be a Fault and a non-zero
+# exit, not a silently skipped line.
+mth "$MTC" check
+(( MT_RC == 0 )) || fail "FR-007: check on the clean fixture exited
+$MT_RC:
+$(cat "$MT/out")
+$(cat "$MT/err")"; ok
+grep -q 'no threshold breached, and no family at zero coverage' \
+  "$MT/out" || fail "FR-007: check printed no clean verdict"; ok
+# FR-022: every line carries `ratified: false`, because every shipped
+# limit is a proposal until the owner ratifies
+# (OD-GSP-METRICS-001-003, OD-GSP-METRICS-001-013).
+python3 - "$MT/out" "$MYL" <<'PYEOF' \
+  || fail "FR-022/FR-031: a threshold line is unmarked or unaddressed"
+import re, sys
+import yaml
+lines = [l for l in open(sys.argv[1], encoding="utf-8").read().splitlines()
+         if l.strip() and not l.startswith("==")
+         and not l.startswith("no threshold")]
+assert lines, "check printed no threshold line"
+for l in lines:
+    assert "[UNRATIFIED]" in l, l
+rows = yaml.safe_load(open(sys.argv[2], encoding="utf-8"))["thresholds"]
+assert len(rows) == 17, len(rows)
+for row in rows:
+    addr = row["id"] + ("." + row["select"] if row.get("select") else "")
+    pat = re.escape(row["id"]) + r"(\[[^]]+\])?"
+    if row.get("select"):
+        pat += re.escape("." + row["select"])
+    assert any(re.match(r"\s*" + pat + r"\s", l) for l in lines), addr
+PYEOF
+ok
+# FR-007: a threshold whose metric is `null` is NOT a breach of that
+# threshold - FR-018's coverage rule is what catches a hole - and a
+# group key an `only` list names but the snapshot has no member for is
+# printed as not present rather than breaching.
+grep -q 'not present in this snapshot' "$MT/out" \
+  || fail "FR-020: an absent `only` key is not printed as absent"; ok
+grep -q 'spec-review' "$MT/out" \
+  || fail "FR-020: the absent key is not named on its own line"; ok
+
+# FR-007/FR-031: a per-role row over a group with TWO breaching members
+# writes one incident each, naming the member. The breaching fixture
+# adds two roles whose first rung answered nothing, so A1 is 0.0 for
+# both against `min 0.85`.
+MTBR="$MT/breach"
+mkfix "$MTBR" "$MT/breach.db" breach
+mth "$MTBR" --db "$MT/breach.db" snapshot
+(( MT_RC == 0 )) || fail "FR-013: the breaching snapshot failed"; ok
+mth "$MTBR" --db "$MT/breach.db" check --breach-out "$MT/breaches.tsv"
+(( MT_RC != 0 )) || fail "FR-007: a breach exited 0"; ok
+[[ $(wc -l < "$MT/breaches.tsv") -eq 2 ]] \
+  || fail "FR-031: $(wc -l < "$MT/breaches.tsv") breach rows, wanted 2:
+$(cat "$MT/breaches.tsv")"; ok
+grep -q 'A1, role pr-fix' "$MT/breaches.tsv" \
+  || fail "FR-007: the pr-fix breach does not name its role"; ok
+grep -q 'A1, role impl' "$MT/breaches.tsv" \
+  || fail "FR-007: the impl breach does not name its role"; ok
+# FR-022: an unratified threshold still breaches, and says so.
+grep -q 'unratified' "$MT/breaches.tsv" \
+  || fail "FR-022: the breach row does not carry the unratified fact"; ok
+grep -q 'BREACH' "$MT/out" \
+  || fail "FR-007: the breaching line does not say BREACH"; ok
+
+# FR-018: a family at zero coverage is a breach in its own right, even
+# when no other threshold breached - one row per family, under the same
+# kind, carrying no id, scope or select. The empty cache is four.
+mth "$MTE" --db "$MT/absent.db" check --breach-out "$MT/zero.tsv"
+(( MT_RC != 0 )) \
+  || fail "FR-018: a snapshot with four empty families exited 0"; ok
+[[ $(wc -l < "$MT/zero.tsv") -eq 4 ]] \
+  || fail "FR-018: $(wc -l < "$MT/zero.tsv") rows, wanted four families:
+$(cat "$MT/zero.tsv")"; ok
+for _f in A B C D; do
+  grep -q "coverage family $_f" "$MT/zero.tsv" \
+    || fail "FR-018: family $_f at zero coverage wrote no row"
+done; unset _f; ok
+# FR-007: and not one of those four is a threshold breach - every
+# threshold's metric is null, which FR-007 says is not a breach of it.
+grep -c 'BREACH' "$MT/out" | grep -qx 4 \
+  || fail "FR-007: a null metric breached its own threshold"; ok
+
+# FR-020: a missing, unreadable or unparseable thresholds file halts
+# `check`. A check that passes because its rules could not be read is
+# worse than no check.
+MT_YAML="$MT/absent.yaml" mth "$MTC" check
+(( MT_RC != 0 )) || fail "FR-020: a missing thresholds file exited 0"; ok
+grep -q 'FR-020' "$MT/err" \
+  || fail "FR-020: the halt does not name the rule"; ok
+printf 'version: 1\nthresholds: [[[\n' > "$MT/bad.yaml"
+MT_YAML="$MT/bad.yaml" mth "$MTC" check
+(( MT_RC != 0 )) || fail "FR-020: an unparseable file exited 0"; ok
+printf 'version: 2\nthresholds: []\n' > "$MT/v2.yaml"
+MT_YAML="$MT/v2.yaml" mth "$MTC" check
+(( MT_RC != 0 )) || fail "FR-020: a future file version exited 0"; ok
+
+# FR-020/FR-031: the four file errors, each named with its offending id
+# and each a non-zero exit rather than a skipped row.
+mtbadrow() {   # mtbadrow <label> <row-yaml> <expect-in-stderr>
+  { printf 'version: 1\nthresholds:\n'; printf '%s\n' "$2"; } \
+    > "$MT/row.yaml"
+  MT_YAML="$MT/row.yaml" mth "$MTC" check
+  (( MT_RC != 0 )) || fail "FR-020: $1 exited 0"
+  grep -q -- "$3" "$MT/err" \
+    || fail "FR-020: $1 did not name '$3':
+$(cat "$MT/err")"
+  ok
+}
+mtbadrow 'an unknown id' \
+  '  - {id: Z9, scope: overall, op: max, limit: 1, ratified: true}' 'Z9'
+mtbadrow 'a scope that disagrees with the shape' \
+  '  - {id: A1, scope: per-vendor, op: min, limit: 1, ratified: true}' \
+  'disagrees with the shape'
+mtbadrow 'an overall scope on a group' \
+  '  - {id: A1, scope: overall, op: min, limit: 1, ratified: true}' \
+  'not one scalar'
+mtbadrow 'a missing select on a distribution' \
+  '  - {id: A2, scope: overall, op: max, limit: 1, ratified: true}' \
+  'select is required'
+mtbadrow 'an unknown select' \
+  '  - {id: A2, scope: overall, select: rung_9, op: max, limit: 1,
+         ratified: true}' 'not a component'
+mtbadrow 'a select where the value is already a number' \
+  '  - {id: C3, scope: overall, select: p50, op: max, limit: 1,
+         ratified: true}' 'already a number'
+mtbadrow 'an only on scope overall' \
+  '  - {id: C3, scope: overall, op: max, limit: 1, ratified: true,
+         only: [x]}' 'only is allowed on a group scope alone'
+mtbadrow 'an unknown op' \
+  '  - {id: C3, scope: overall, op: average, limit: 1, ratified: true}' \
+  'average'
+mtbadrow 'a limit that is not a number' \
+  '  - {id: C3, scope: overall, op: max, limit: "1", ratified: true}' \
+  'is not a number'
+
+# ---------------------------------------------------------------------
+# FR-005/FR-006: diff and baseline.
+MTD="$MT/diff"
+mkfix "$MTD" "$MT/diff.db"
+mth "$MTD" --db "$MT/diff.db" snapshot
+(( MT_RC == 0 )) || fail "FR-005: the diff fixture's snapshot failed"; ok
+# FR-006: no baseline is set by default, and `diff` with none says so
+# instead of inventing one.
+mth "$MTD" baseline
+(( MT_RC == 0 )) || fail "FR-006: baseline with no argument failed"; ok
+grep -q 'none set' "$MT/out" \
+  || fail "FR-006: an unset baseline is not reported as unset"; ok
+mth "$MTD" diff
+(( MT_RC == 0 )) || fail "FR-005: diff failed"; ok
+grep -q '== previous: none ==' "$MT/out" \
+  || fail "FR-005: diff did not name the missing previous snapshot"; ok
+grep -q '== baseline: none set ==' "$MT/out" \
+  || fail "FR-005: diff did not name the unset baseline"; ok
+# A second, older snapshot, so both comparisons have a side. Written by
+# hand from the first, which is also how the delta ops get a prior
+# value to compare the SAME address against.
+python3 - "$MTD/metrics" "$MTWEEK" <<'PYEOF' || fail "FR-005 fixture"
+import json, os, sys
+d, week = sys.argv[1], sys.argv[2]
+snap = json.load(open(os.path.join(d, week + ".json"), encoding="utf-8"))
+snap["metrics"]["B3"]["value"] = {"pr-review": 100}
+snap["metrics"]["B5"]["value"] = 0.5
+# An address on the old side alone: a member that vanished.
+snap["metrics"]["A1"]["value"] = {"pr-review": 0.95, "gone-role": 0.9}
+with open(os.path.join(d, "2001-W01.json"), "w", encoding="utf-8") as fh:
+    json.dump(snap, fh, indent=2, sort_keys=True)
+PYEOF
+mth "$MTD" baseline 2001-W01
+(( MT_RC == 0 )) || fail "FR-006: baseline <snapshot> failed"; ok
+[[ $(cat "$MTD/metrics/baseline") == 2001-W01.json ]] \
+  || fail "FR-006: the baseline file is not one line naming the
+snapshot"; ok
+mth "$MTD" baseline
+grep -q '2001-W01.json' "$MT/out" \
+  || fail "FR-006: baseline does not print the stored name"; ok
+mth "$MTD" baseline 1999-W99
+(( MT_RC != 0 )) \
+  || fail "FR-006: a baseline naming no snapshot on disk exited 0"; ok
+# FR-005: with no argument, BOTH comparisons, every time.
+mth "$MTD" diff
+(( MT_RC == 0 )) || fail "FR-005: the two-sided diff failed"; ok
+grep -q '== previous: 2001-W01.json ->' "$MT/out" \
+  || fail "FR-005: diff printed no previous comparison"; ok
+grep -q '== baseline: 2001-W01.json ->' "$MT/out" \
+  || fail "FR-005: diff printed no baseline comparison"; ok
+# FR-005: a side that is null prints as null with BOTH reasons, never
+# as a delta of zero; an address present on one side only prints as
+# incomparable naming the side it is missing from.
+grep -q 'A5   null:' "$MT/out" \
+  || fail "FR-005: a null-both-sides metric is not printed as null"; ok
+grep -q 'incomparable: missing from' "$MT/out" \
+  || fail "FR-005: a one-sided address is not printed as incomparable"
+ok
+grep -q 'A1\[gone-role\] incomparable' "$MT/out" \
+  || fail "FR-005: the vanished member is not named"; ok
+# FR-005: a comparable address prints both values and the change.
+grep -qF 'B5   B5 0.5 -> 0.2  -60.00%' "$MT/out" \
+  || fail "FR-005: B5's two sides and their change are not printed:
+$(grep 'B5' "$MT/out")"; ok
+# FR-005: two names compare those two and print ONE comparison.
+mth "$MTD" diff 2001-W01 "$MTWEEK"
+(( MT_RC == 0 )) || fail "FR-005: a two-argument diff failed"; ok
+[[ $(grep -c '^== ' "$MT/out") -eq 1 ]] \
+  || fail "FR-005: a two-argument diff printed more than one
+comparison"; ok
+mth "$MTD" diff 2001-W01
+(( MT_RC != 0 )) || fail "FR-005: diff with ONE argument exited 0"; ok
+# FR-031: a delta op compares the same address on both sides. B3's
+# per-role row is a 500% rise on `pr-review` against the older
+# snapshot, which is above its limit of 30.
+mth "$MTD" --db "$MT/diff.db" check --breach-out "$MT/delta.tsv"
+(( MT_RC != 0 )) || fail "FR-031: a 500% per-role rise did not breach"
+ok
+grep -q 'B3, role pr-review' "$MT/delta.tsv" \
+  || fail "FR-031: the delta breach does not name the role:
+$(cat "$MT/delta.tsv")"; ok
+# FR-031: the same two sides under `min_delta_pct`, which is a
+# breach in the other direction - a cache-read share that fell 60%.
+awk -F'\t' '$1 == "B5" && $2 == "breach" \
+  && $3 ~ /^-60.00% vs 2001-W01.json < -10/' "$MT/delta.tsv" \
+  | grep -q . \
+  || fail "FR-031: B5's min_delta_pct breach is not recorded:
+$(cat "$MT/delta.tsv")"; ok
+[[ $(wc -l < "$MT/delta.tsv") -eq 2 ]] \
+  || fail "FR-031: $(wc -l < "$MT/delta.tsv") delta breaches, wanted 2"
+ok
+
+# ---------------------------------------------------------------------
+# FR-027/§5.8: retention keeps the newest 26 snapshots plus the file the
+# baseline names, whatever its age, and prunes only after a successful
+# write - so a `diff` can never delete the snapshot it is reading.
+MTR="$MT/retain"
+mkfix "$MTR" "$MT/retain.db"
+python3 - "$MTR" "$MTWEEK" <<'PYEOF' || fail "FR-027 fixture"
+import json, os, sys
+cache, week = sys.argv[1], sys.argv[2]
+d = os.path.join(cache, "metrics")
+os.makedirs(d, exist_ok=True)
+body = {"schema": 1, "generated_at": "x",
+        "window": {"days": 7, "start": "a", "end": "b"},
+        "thresholds_sha": None,
+        "coverage": {"computed": 0, "null": 25, "pct": 0.0,
+                     "by_family": {"A": 0.0, "B": 0.0, "C": 0.0,
+                                   "D": 0.0}},
+        "metrics": {}}
+# Thirty older weeks, plus a very old one the baseline will name.
+names = ["20%02d-W%02d.json" % (10 + i // 52, 1 + i % 52)
+         for i in range(30)]
+names.append("1999-W01.json")
+for n in names:
+    if n == week + ".json":
+        continue
+    with open(os.path.join(d, n), "w", encoding="utf-8") as fh:
+        json.dump(body, fh)
+with open(os.path.join(d, "baseline"), "w", encoding="utf-8") as fh:
+    fh.write("1999-W01.json\n")
+PYEOF
+MTR_BEFORE=$(ls "$MTR/metrics"/*.json | wc -l)
+(( MTR_BEFORE == 31 )) || fail "FR-027: the fixture has $MTR_BEFORE
+snapshots, wanted 31"; ok
+mth "$MTR" --db "$MT/retain.db" snapshot
+(( MT_RC == 0 )) || fail "FR-027: the pruning snapshot failed:
+$(cat "$MT/err")"; ok
+[[ $(ls "$MTR/metrics"/*.json | wc -l) -eq 27 ]] \
+  || fail "FR-027: $(ls "$MTR/metrics"/*.json | wc -l) snapshots kept,
+wanted 26 plus the baseline"; ok
+[[ -f $MTR/metrics/1999-W01.json ]] \
+  || fail "FR-027: the baseline's own snapshot was pruned by age"; ok
+[[ -f $MTR/metrics/baseline ]] \
+  || fail "FR-027: the baseline file was counted as a snapshot"; ok
+grep -q 'retention: pruned' "$MT/out" \
+  || fail "FR-027: the prune is not reported"; ok
+# FR-027: a read never prunes. Thirty-one again, and `diff` and `check`
+# leave every one of them alone.
+rm -f "$MTR/metrics/$MTWEEK.json"
+python3 - "$MTR" "$MTWEEK" <<'PYEOF' || fail "FR-027 refill"
+import json, os, sys
+d = os.path.join(sys.argv[1], "metrics")
+body = json.load(open(os.path.join(d, "1999-W01.json"), encoding="utf-8"))
+for i in range(5):
+    with open(os.path.join(d, "2009-W%02d.json" % (i + 1)), "w",
+              encoding="utf-8") as fh:
+        json.dump(body, fh)
+PYEOF
+MTR_N=$(ls "$MTR/metrics"/*.json | wc -l)
+mth "$MTR" diff >/dev/null 2>&1 || true
+[[ $(ls "$MTR/metrics"/*.json | wc -l) -eq $MTR_N ]] \
+  || fail "FR-027: a read-time path pruned a snapshot"; ok
+
+# ---------------------------------------------------------------------
+# FR-008/FR-009: every source is read-only, and nothing outside
+# $GSP_CACHE/metrics/ and incidents.log is written by any path -
+# `check` and the error paths included (acceptance item 7).
+#
+# The database is opened `mode=ro` through a URI, the form
+# libexec/gsp-usage:574 and libexec/gsp-calibration:184 already use.
+grep -q 'sqlite3.connect("file:%s?mode=ro" % db, uri=True)' "$MHL" \
+  || fail "FR-008: sessions.db is not opened mode=ro"; ok
+# FR-009: no model call, no socket, no `gh` and no registry rate
+# multiplied against a token count - read off the module's own imports
+# and its one subprocess, rather than grepped out of its prose.
+python3 - "$MHL" <<'PYEOF' || fail "FR-009: a forbidden reach"
+import ast, re, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+tree = ast.parse(src)
+mods = set()
+for node in ast.walk(tree):
+    if isinstance(node, ast.Import):
+        mods |= {a.name.split(".")[0] for a in node.names}
+    elif isinstance(node, ast.ImportFrom) and node.module:
+        mods.add(node.module.split(".")[0])
+allowed = {"__future__", "argparse", "collections", "datetime", "glob",
+           "hashlib", "json", "os", "re", "sqlite3", "subprocess", "sys",
+           "yaml"}
+assert mods <= allowed, sorted(mods - allowed)
+# The one subprocess §0.3 allows, and nothing else: no `gh`, no curl,
+# no second helper.
+calls = sorted(set(re.findall(r"subprocess\.\w+", src)))
+assert calls == ["subprocess.SubprocessError", "subprocess.run"], calls
+assert '"--capped-rate", "--json"' in src, "the one call is not the arm"
+argv = [n for n in ast.walk(tree)
+        if isinstance(n, ast.Constant) and isinstance(n.value, str)
+        and n.value in ("gh", "curl", "wget", "goose")]
+assert not argv, "a network or model binary is named as an argument"
+# No registry rate is multiplied against a token count: the registry is
+# never even opened (ENS-GSP-TELE-001 FR-014, inherited by FR-009).
+assert "models.json" not in src, "the registry is read"
+PYEOF
+ok
+# mtstate <cache> : path, size and mtime of every file EXCEPT this
+# unit's own two writes, as one sorted blob.
+mtstate() {
+  ( cd "$1" && find . -type f \
+      ! -path './metrics/*' ! -name incidents.log -printf '%p %s %T@\n' \
+    | sort )
+}
+MTRO="$MT/readonly"
+mkfix "$MTRO" "$MT/ro.db"
+mtstate "$MTRO" > "$MT/ro.before"
+cp "$MT/ro.db" "$MT/ro.db.before"
+mth "$MTRO" --db "$MT/ro.db" snapshot
+mth "$MTRO" --db "$MT/ro.db" check
+mth "$MTRO" --db "$MT/ro.db" diff
+MT_YAML="$MT/absent.yaml" mth "$MTRO" --db "$MT/ro.db" check
+mth "$MTRO" --db "$MT/ro.db" baseline "$MTWEEK"
+mtstate "$MTRO" > "$MT/ro.after"
+cmp -s "$MT/ro.before" "$MT/ro.after" \
+  || fail "FR-008: a file outside metrics/ changed:
+$(diff "$MT/ro.before" "$MT/ro.after" || true)"; ok
+cmp -s "$MT/ro.db.before" "$MT/ro.db" \
+  || fail "FR-008: the sessions database was written"; ok
+
+# ---------------------------------------------------------------------
+# FR-001/FR-007: `bin/gsp`'s own arm. It resolves the helper the way
+# every other helper is resolved, formats nothing, and turns the
+# breaches the helper reports into incidents.log rows through the
+# existing `incident` helper - the one existing record this unit
+# appends to (§0.2).
+mkdir -p "$MT/main"
+mtgsp() {   # mtgsp <cache> <args...> -> $MT_RC, $MT/out, $MT/err
+  local cache=$1; shift
+  MT_RC=0
+  ( cd "$MT" && env -i PATH="/usr/bin:/bin" HOME="$MT/home" \
+      TMPDIR="$MT/tmp" GSP_CACHE="$cache" GSP_MAIN="$MT/main" \
+      GSP_NO_DRIFT_CHECK=1 GSP_QUOTA=off GSP_DASHSCOPE=0 \
+      GSP_ASBUILT_AUTO=0 GSP_METRICS_AUTO="${MT_AUTO:-0}" \
+      GSP_LIBEXEC_DIR="$repo/libexec" \
+      GOOSE_RECIPE_PATH="$MT/recipes" \
+      GOOSE_SESSIONS_DB="${MT_DB:-$MT/sessions.db}" \
+      GSP_SPEC_INDEX="$repo/libexec/gsp-spec-index" \
+      ${MTENV[@]+"${MTENV[@]}"} \
+      bash "${MTPROG:-$repo/bin/gsp}" "$@" ) \
+    > "$MT/out" 2> "$MT/err" || MT_RC=$?
+}
+MTA="$MT/arm"
+mkfix "$MTA" "$MT/arm.db"
+MT_DB="$MT/arm.db" mtgsp "$MTA" metrics
+(( MT_RC == 0 )) || fail "FR-001: gsp metrics exited $MT_RC:
+$(cat "$MT/err")"; ok
+[[ -f $MTA/metrics/$MTWEEK.json ]] \
+  || fail "FR-001: gsp metrics wrote no snapshot"; ok
+grep -q '^== gsp metrics' "$MT/out" \
+  || fail "FR-002: gsp metrics printed no table"; ok
+grep -q 'A1' "$MT/out" || fail "FR-002: the table has no metric row"; ok
+# FR-002: --days moves the window's length and nothing else; the file is
+# still named for the week its window ends in.
+MT_DB="$MT/arm.db" mtgsp "$MTA" metrics --days 30
+(( MT_RC == 0 )) || fail "FR-002: --days 30 failed: $(cat "$MT/err")"; ok
+python3 - "$MTA/metrics/$MTWEEK.json" <<'PYEOF' \
+  || fail "FR-002: --days did not move the window"
+import json, sys
+w = json.load(open(sys.argv[1], encoding="utf-8"))["window"]
+assert w["days"] == 30, w
+PYEOF
+ok
+[[ $(ls "$MTA/metrics"/*.json | wc -l) -eq 1 ]] \
+  || fail "FR-002: --days changed the file's name"; ok
+MT_DB="$MT/arm.db" mtgsp "$MTA" metrics --days 0
+(( MT_RC != 0 )) || fail "FR-002: --days 0 exited 0"; ok
+# The subcommand help is the first thing the arm does, before it reads
+# or writes anything.
+MT_DB="$MT/arm.db" mtgsp "$MTA" metrics --help
+(( MT_RC == 0 )) || fail "FR-002: gsp metrics --help exited $MT_RC"; ok
+grep -q 'usage: gsp metrics' "$MT/out" \
+  || fail "FR-002: gsp metrics --help prints no usage"; ok
+# The other three subcommands reach the helper, not a second
+# implementation in Bash.
+MT_DB="$MT/arm.db" mtgsp "$MTA" metrics baseline "$MTWEEK"
+(( MT_RC == 0 )) || fail "FR-006: gsp metrics baseline failed:
+$(cat "$MT/err")"; ok
+MT_DB="$MT/arm.db" mtgsp "$MTA" metrics diff
+(( MT_RC == 0 )) || fail "FR-005: gsp metrics diff failed:
+$(cat "$MT/err")"; ok
+grep -q '== baseline:' "$MT/out" \
+  || fail "FR-005: gsp metrics diff printed no baseline comparison"; ok
+MT_DB="$MT/arm.db" mtgsp "$MTA" metrics check
+(( MT_RC == 0 )) || fail "FR-007: gsp metrics check on a clean cache
+exited $MT_RC:
+$(cat "$MT/out")"; ok
+[[ $(grep -c 'metrics' "$MTA/incidents.log") -eq 0 ]] \
+  || fail "FR-007: a clean check wrote an incident row"; ok
+
+# FR-017: an uninstalled gsp-calibration costs B1 a `null` with a
+# reason and costs the snapshot nothing else. The fixture is a `gsp`
+# whose own libexec holds this unit's two files and nothing besides,
+# which is also how the installed layout resolves them: the thresholds
+# sit beside the helper that reads them, found through neither an
+# override nor a second search path.
+mkdir -p "$MT/lonely/bin" "$MT/lonely/libexec"
+ln -sf "$repo/bin/gsp" "$MT/lonely/bin/gsp"
+ln -sf "$MHL" "$MT/lonely/libexec/gsp-metrics"
+ln -sf "$MYL" "$MT/lonely/libexec/metrics-thresholds.yaml"
+MTA2="$MT/lonely-cache"
+mkfix "$MTA2" "$MT/lonely.db"
+MTPROG="$MT/lonely/bin/gsp" MT_DB="$MT/lonely.db" mtgsp "$MTA2" metrics
+(( MT_RC == 0 )) \
+  || fail "FR-017: gsp metrics without gsp-calibration exited $MT_RC:
+$(cat "$MT/err")"; ok
+python3 - "$MTA2/metrics/$MTWEEK.json" <<'PYEOF' \
+  || fail "FR-017: B1 is not null with the uninstalled reason"
+import json, sys
+snap = json.load(open(sys.argv[1], encoding="utf-8"))
+b1 = snap["metrics"]["B1"]
+assert b1["value"] is None, b1
+assert "not installed" in b1["null_reason"], b1
+# FR-003: the thresholds beside the helper were still found, so the
+# snapshot carries their sha rather than a null.
+assert snap["thresholds_sha"], snap["thresholds_sha"]
+PYEOF
+ok
+
+# FR-007/FR-018: the breaching cache, through `bin/gsp`, writes one row
+# per breach - in the existing format (six columns, then the correlation
+# record ENS-GSP-TELE-001 FR-015 appends to every row), under the one
+# kind `metrics`, naming the member - and `gsp incidents` reads them
+# without changing.
+MTAB="$MT/armbreach"
+mkfix "$MTAB" "$MT/armbreach.db" breach
+MT_DB="$MT/armbreach.db" mtgsp "$MTAB" metrics
+(( MT_RC == 0 )) || fail "FR-002: the breaching snapshot failed"; ok
+MTAB_BEFORE=$(wc -l < "$MTAB/incidents.log")
+MT_DB="$MT/armbreach.db" mtgsp "$MTAB" metrics check
+(( MT_RC != 0 )) || fail "FR-007: gsp metrics check exited 0 on a
+breach"; ok
+awk -F'\t' -v before="$MTAB_BEFORE" '
+  NR > before { n++; if (NF < 6 || $3 != "metrics") bad++ }
+  END { exit (n == 2 && bad == 0) ? 0 : 1 }' "$MTAB/incidents.log" \
+  || fail "FR-007: the appended rows are not two 'metrics' rows of six
+or more columns:
+$(tail -3 "$MTAB/incidents.log")"; ok
+awk -F'\t' '$3 == "metrics" { print $4 }' "$MTAB/incidents.log" \
+  | grep -q 'A1, role pr-fix' \
+  || fail "FR-007: no incident names the breaching role"; ok
+MT_DB="$MT/armbreach.db" mtgsp "$MTAB" incidents
+(( MT_RC == 0 )) || fail "§0.2: gsp incidents failed to read the rows:
+$(cat "$MT/err")"; ok
+grep -q 'metrics' "$MT/out" \
+  || fail "§0.2: gsp incidents does not show the metrics rows"; ok
+
+# ---------------------------------------------------------------------
+# FR-023..FR-026: the weekly run.
+#
+# The trigger is driven here end to end rather than stubbed: a snapshot
+# is local and free (FR-009), so the detached process can simply be
+# allowed to run against a fixture cache and its effects asserted.
+mtwait() {   # mtwait <path> - the detached process is a process
+  local i=0
+  while (( i < 300 )); do
+    [[ -e $1 ]] && return 0
+    sleep 0.1; i=$(( i + 1 ))
+  done
+  return 1
+}
+mtnote() { grep -c 'a weekly snapshot is due' "$MT/err" || true; }
+
+# FR-023: due for each of the three primary commands, and for no other.
+# `build-pr --help` is the cheap form - the trigger runs before the arm
+# does anything at all, which is what makes it assertable without a
+# model call.
+for _c in define build build-pr; do
+  MTT="$MT/trig-$_c"
+  rm -rf "$MTT"; mkdir -p "$MTT"
+  MT_AUTO=1 MT_DB="$MT/absent.db" mtgsp "$MTT" "$_c" --help
+  [[ $(mtnote) == 1 ]] \
+    || fail "FR-023: 'gsp $_c' with no snapshot said nothing:
+$(cat "$MT/err")"
+  mtwait "$MTT/metrics/$MTWEEK.json" \
+    || fail "FR-023: 'gsp $_c' detached no snapshot:
+$(cat "$MTT/metrics"/auto-*.log 2>/dev/null)"
+  [[ $(ls "$MTT/metrics"/auto-*.log | wc -l) -eq 1 ]] \
+    || fail "FR-025: 'gsp $_c' left no single log under \$GSP_CACHE"
+  ok
+done; unset _c
+# OD-GSP-METRICS-001-010: it takes the snapshot and THEN checks it, so a
+# breach reaches incidents.log - which is where `gsp incidents` already
+# looks - while the check's exit code dies with the detached process.
+# The cache above is empty and its database absent, so all four
+# families are at zero coverage and FR-018 writes one row each.
+MTT="$MT/trig-build-pr"
+mtwait "$MTT/incidents.log" \
+  || fail "FR-023: the detached run wrote no incident row"; ok
+_i=0
+while (( _i < 300 )); do
+  [[ $(awk -F'\t' '$3 == "metrics"' "$MTT/incidents.log" | wc -l) -ge 4 ]] \
+    && break
+  sleep 0.1; _i=$(( _i + 1 ))
+done; unset _i
+[[ $(awk -F'\t' '$3 == "metrics"' "$MTT/incidents.log" | wc -l) -eq 4 ]] \
+  || fail "OD-GSP-METRICS-001-010: the weekly run did not check:
+$(cat "$MTT/incidents.log")"; ok
+# FR-025: the detached process does not share the parent's run ledger
+# or run id, so the parent's retrospective counts the parent's calls.
+grep -q 'GSP_RUN_ID\|RUN_LEDGER' "$MTT/metrics"/auto-*.log \
+  && fail "FR-025: the detached run named the parent's ledger"; ok
+
+# FR-023: not due - a snapshot taken this week - launches nothing.
+MTT="$MT/trig-fresh"
+rm -rf "$MTT"; mkdir -p "$MTT/metrics"
+printf '{}\n' > "$MTT/metrics/$MTWEEK.json"
+MT_AUTO=1 mtgsp "$MTT" define --help
+[[ $(mtnote) == 0 ]] \
+  || fail "FR-023: a fresh snapshot still launched one:
+$(cat "$MT/err")"; ok
+# FR-023: the interval is read, not assumed.
+MTENV=(GSP_METRICS_EVERY_DAYS=0); MT_AUTO=1 mtgsp "$MTT" define --help
+unset MTENV
+[[ $(mtnote) == 0 ]] \
+  || fail "FR-023: GSP_METRICS_EVERY_DAYS=0 launched a snapshot"; ok
+for _d in x -3; do
+  MTENV=(GSP_METRICS_EVERY_DAYS="$_d"); MT_AUTO=1 mtgsp "$MTT" define --help
+  unset MTENV
+  [[ $(mtnote) == 0 ]] \
+    || fail "FR-023: GSP_METRICS_EVERY_DAYS=$_d launched a snapshot"
+done; unset _d; ok
+# A one-day interval against a snapshot older than that IS due.
+touch -d '3 days ago' "$MTT/metrics/$MTWEEK.json"
+MTENV=(GSP_METRICS_EVERY_DAYS=1); MT_AUTO=1 mtgsp "$MTT" define --help
+unset MTENV
+[[ $(mtnote) == 1 ]] \
+  || fail "FR-023: a 3-day-old snapshot is not due at 1 day:
+$(cat "$MT/err")"; ok
+
+# FR-024: GSP_METRICS_AUTO=0 skips the whole block BEFORE the metrics
+# directory is read, so an unreadable cache cannot make the off switch
+# itself fail - and nothing under $GSP_CACHE/metrics/ is even created.
+MTT="$MT/trig-off"
+rm -rf "$MTT"; mkdir -p "$MTT"
+MT_AUTO=0 mtgsp "$MTT" define --help
+[[ $(mtnote) == 0 ]] \
+  || fail "FR-024: GSP_METRICS_AUTO=0 still launched a snapshot"; ok
+[[ ! -d $MTT/metrics ]] \
+  || fail "FR-024: GSP_METRICS_AUTO=0 still reached the cache"; ok
+[[ ! -e $MTT/metrics.lock ]] \
+  || fail "FR-024: GSP_METRICS_AUTO=0 still took the lock"; ok
+
+# FR-023: no machinery command asks the question, and `metrics` itself
+# never does - that would make every snapshot trigger the next one.
+for _c in status "metrics --help" help "asbuilt --help"; do
+  MTT="$MT/trig-no"
+  rm -rf "$MTT"; mkdir -p "$MTT"
+  # shellcheck disable=SC2086
+  MT_AUTO=1 mtgsp "$MTT" $_c
+  [[ $(mtnote) == 0 ]] \
+    || fail "FR-023: 'gsp $_c' asked whether a snapshot is due:
+$(cat "$MT/err")"
+  [[ ! -d $MTT/metrics ]] \
+    || fail "FR-023: 'gsp $_c' detached a snapshot"
+  ok
+done; unset _c
+
+# FR-025: the primary command's outcome is untouched. The same command
+# twice - once due, once with the trigger off: equal exit codes,
+# identical stdout, and a stderr that differs by the one note line.
+MTT="$MT/trig-same"
+rm -rf "$MTT"; mkdir -p "$MTT"
+MT_AUTO=1 mtgsp "$MTT" build-pr --help
+MT_ON_RC=$MT_RC
+cp "$MT/out" "$MT/on.out"; cp "$MT/err" "$MT/on.err"
+rm -rf "$MTT"; mkdir -p "$MTT"
+MT_AUTO=0 mtgsp "$MTT" build-pr --help
+(( MT_RC == MT_ON_RC )) \
+  || fail "FR-025: the trigger changed the exit code: $MT_ON_RC vs
+$MT_RC"; ok
+cmp -s "$MT/on.out" "$MT/out" \
+  || fail "FR-025: the trigger changed stdout:
+$(diff "$MT/on.out" "$MT/out" || true)"; ok
+sed -e '/a weekly snapshot is due/d' -e '/(pid /d' "$MT/on.err" \
+  > "$MT/on.err.norm"
+sed -e '/(pid /d' "$MT/err" > "$MT/off.err.norm"
+cmp -s "$MT/on.err.norm" "$MT/off.err.norm" \
+  || fail "FR-025: the trigger changed stderr beyond its one note line:
+$(diff "$MT/on.err.norm" "$MT/off.err.norm" || true)"; ok
+
+# FR-023: the lock. A held lock makes the trigger do nothing and print
+# nothing - it neither queues nor waits.
+MTT="$MT/trig-lock"
+rm -rf "$MTT"; mkdir -p "$MTT"
+( exec 9>"$MTT/metrics.lock" && flock -n 9 \
+  && MT_AUTO=1 mtgsp "$MTT" define --help )
+[[ $(mtnote) == 0 ]] \
+  || fail "FR-023: the trigger ran while another held the lock:
+$(cat "$MT/err")"; ok
+[[ ! -f $MTT/metrics/$MTWEEK.json ]] \
+  || fail "FR-023: the lock loser still wrote this week's snapshot"; ok
+
+# FR-026: tests/run turns the trigger off for the whole gate, after the
+# GSP_* unset loop so no inherited value survives it, exactly as it
+# already does for GSP_ASBUILT_AUTO.
+grep -qx 'export GSP_METRICS_AUTO=0' "$repo/tests/run" \
+  || fail "FR-026: tests/run does not export GSP_METRICS_AUTO=0"; ok
+python3 - "$repo/tests/run" <<'PYEOF' \
+  || fail "FR-026: GSP_METRICS_AUTO=0 is not after the GSP_* unset loop"
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+unset = next(i for i, l in enumerate(lines) if "compgen -e" in l)
+auto = next(i for i, l in enumerate(lines)
+            if l == "export GSP_METRICS_AUTO=0")
+assert auto > unset, (unset, auto)
+PYEOF
+ok
+[[ ${GSP_METRICS_AUTO:-unset} == 0 ]] \
+  || fail "FR-026: GSP_METRICS_AUTO is ${GSP_METRICS_AUTO:-unset} in the
+gate's own environment"; ok
+
+# ---------------------------------------------------------------------
+# FR-029: the five surfaces ENS-GSP-SKILL-001 FR-019's drift guard
+# checks carry the new command and the new GSP_* names.
+MT_DB="$MT/absent.db" mtgsp "$MTE" help
+(( MT_RC == 0 )) || fail "FR-029: gsp help failed"; ok
+grep -q 'gsp metrics' "$MT/out" \
+  || fail "FR-029: gsp help's command list omits gsp metrics"; ok
+for _v in GSP_METRICS_AUTO GSP_METRICS_EVERY_DAYS; do
+  grep -qF "$_v" "$MT/out" \
+    || fail "FR-029: gsp help's env block omits $_v"
+done; unset _v; ok
+awk '/GSP_METRICS_EVERY_DAYS/{f=1} f&&/default/{print; exit}' "$MT/out" \
+  | grep -qF '7' \
+  || fail "FR-029: gsp help does not give the cadence's default"; ok
+awk '/GSP_METRICS_AUTO/{f=1} f&&/default/{print; exit}' "$MT/out" \
+  | grep -qF '1' \
+  || fail "FR-029: gsp help does not give the switch's default"; ok
+# FR-019/FR-029: both new files are manifest lines, and the manifest
+# stays sorted - which is also what INSTALL.md is generated from.
+for _l in libexec/gsp-metrics libexec/metrics-thresholds.yaml; do
+  grep -qx "$_l" "$repo/install-manifest.txt" \
+    || fail "FR-019/FR-029: $_l is not a manifest line"
+done; unset _l; ok
+grep -v '^#' "$repo/install-manifest.txt" | sort -c \
+  || fail "FR-029: install-manifest.txt is no longer sorted"; ok
+# FR-021: INSTALL.md installs the thresholds 644 and the helper 755.
+grep -qF 'install -Dm755 libexec/gsp-metrics' "$repo/INSTALL.md" \
+  || fail "FR-029: INSTALL.md does not install libexec/gsp-metrics 755"
+ok
+grep -qF 'install -Dm644 libexec/metrics-thresholds.yaml' \
+  "$repo/INSTALL.md" \
+  || fail "FR-021: INSTALL.md does not install the thresholds 644"; ok
+# FR-021: the mode rule itself, read through sync-goose-config's own
+# function rather than described - a *.yaml data file installs 644.
+MT_MODE=$(install_home="$MT/home" source_dir="$MT/cfg" bash -c '
+    eval "$(sed -n "/^manifest_mode() {/,/^}/p" "$1")"
+    manifest_mode "$2"' _ "$repo/sync-goose-config" \
+    libexec/metrics-thresholds.yaml)
+[[ $MT_MODE == 644 ]] \
+  || fail "FR-021: manifest_mode says $MT_MODE for a *.yaml entry"; ok
+MT_DEST=$(install_home="$MT/home" source_dir="$MT/cfg" bash -c '
+    eval "$(sed -n "/^manifest_dest() {/,/^}/p" "$1")"
+    manifest_dest "$2"' _ "$repo/sync-goose-config" \
+    libexec/metrics-thresholds.yaml)
+[[ $MT_DEST == "$MT/home/.local/libexec/metrics-thresholds.yaml" ]] \
+  || fail "FR-021: the thresholds landed at $MT_DEST, not beside the
+helpers - no new destination family is needed"; ok
+# FR-029: README.md and the operator skill's two references.
+grep -qF 'gsp metrics' "$repo/README.md" \
+  || fail "FR-029: README.md does not name gsp metrics"; ok
+for _v in GSP_METRICS_AUTO GSP_METRICS_EVERY_DAYS \
+          libexec/metrics-thresholds.yaml; do
+  grep -qF "$_v" "$repo/README.md" \
+    || fail "FR-029: README.md does not name $_v"
+done; unset _v; ok
+grep -qF 'gsp metrics' "$repo/skills/gsp-operator/references/pointers.md" \
+  || fail "FR-029: the skill's pointers do not name gsp metrics"; ok
+grep -qF 'metrics-thresholds.yaml' \
+  "$repo/skills/gsp-operator/references/gotchas.md" \
+  || fail "FR-029: the skill's gotchas do not name the thresholds"; ok
+
+unset -f mkfix mth mtgsp mtpy mtstate mtbadrow mtwait mtnote
+unset MT_YAML MT_AUTO MT_DB MTENV MT_MODE MT_DEST MTPROG

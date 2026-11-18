@@ -35,6 +35,7 @@ install -Dm755 libexec/gsp-circuit ~/.local/libexec/gsp-circuit
 install -Dm755 libexec/gsp-clean ~/.local/libexec/gsp-clean
 install -Dm755 libexec/gsp-decide ~/.local/libexec/gsp-decide
 install -Dm755 libexec/gsp-drift ~/.local/libexec/gsp-drift
+install -Dm755 libexec/gsp-metrics ~/.local/libexec/gsp-metrics
 install -Dm755 libexec/gsp-models ~/.local/libexec/gsp-models
 install -Dm755 libexec/gsp-quota ~/.local/libexec/gsp-quota
 install -Dm755 libexec/gsp-receipts ~/.local/libexec/gsp-receipts
@@ -43,8 +44,11 @@ install -Dm755 libexec/gsp-recipe-sync ~/.local/libexec/gsp-recipe-sync
 install -Dm755 libexec/gsp-retro-ledger ~/.local/libexec/gsp-retro-ledger
 install -Dm755 libexec/gsp-review-io ~/.local/libexec/gsp-review-io
 install -Dm755 libexec/gsp-spec-index ~/.local/libexec/gsp-spec-index  # py3.9+
+install -Dm755 libexec/gsp-telemetry ~/.local/libexec/gsp-telemetry
 install -Dm755 libexec/gsp-usage ~/.local/libexec/gsp-usage
 install -Dm755 libexec/gsp-verdict ~/.local/libexec/gsp-verdict
+install -Dm644 libexec/metrics-thresholds.yaml \
+  ~/.local/libexec/metrics-thresholds.yaml
 install -Dm644 libexec/models.json ~/.local/libexec/models.json
 install -Dm644 skills/gsp-operator/SKILL.md \
   ~/.claude/skills/gsp-operator/SKILL.md
@@ -91,6 +95,15 @@ installed `gsp` has no repository beside it. `--check` reports a
 missing or hand-edited installed skeleton as a drift row like any other
 manifest path; the export direction still copies `*.yaml` only, so the
 installed copy can never overwrite the authored one.
+
+The one `*.yaml` line installs the checked-in guardrail thresholds
+(ENS-GSP-METRICS-001 FR-019). It is data, not a script, so it installs
+644: FR-021 adds `*.yaml` to the mode rule's 644 class alongside `*.md`
+and `*.json`, which is a one-clause amendment to ENS-GSP-INSTALL-001
+FR-001 and adds no destination family, because `libexec/<name>` already
+reaches it. `gsp metrics check` reads the installed copy and refuses to
+exit 0 when it is missing, so a forgotten manifest line is a loud
+failure rather than a check that passes with no rules.
 
 `gsp-spec-index` is the deterministic spec index (2026-09-23): `gsp index`,
 `gsp spec get`, `gsp decision status` and the resolved `reading` a review round

@@ -399,6 +399,13 @@ ok
 # pins; the four it builds from the role name at run time
 # (`role_override`, bin/gsp:39) carry the _PROVIDER only, because a
 # _MODEL pin for them would be a GSP_* name check 2 reads nowhere.
+#
+# ENS-GSP-INDEP-001 FR-025: and the five reviewer-fallback pairs, ten
+# names, both halves each - GSP_SPEC_VERIFY_FALLBACK_MODEL included,
+# where the steady-state pin is provider-only, because a fallback rung
+# has to be an exact provider/model for the identical test to be on
+# that exact string. `indep_fallback_vars` names all ten literally in
+# bin/gsp, so check 2 above reads them.
 for p in env-storefront env-goose-config; do
   f=$SK/references/$p.md
   for v in GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_SPEC_BASE \
@@ -409,7 +416,15 @@ for p in env-storefront env-goose-config; do
            GSP_FIX_PROVIDER GSP_FIX_MODEL GSP_SPEC_REVIEW_PROVIDER \
            GSP_SPEC_REVIEW_MODEL GSP_SPEC_VERIFY_PROVIDER \
            GSP_REVIEW_PROVIDER GSP_REVIEW_MODEL GSP_AMEND_PROVIDER \
-           GSP_AMEND_MODEL; do
+           GSP_AMEND_MODEL \
+           GSP_REVIEW_FALLBACK_PROVIDER GSP_REVIEW_FALLBACK_MODEL \
+           GSP_SPEC_REVIEW_FALLBACK_PROVIDER \
+           GSP_SPEC_REVIEW_FALLBACK_MODEL \
+           GSP_SPEC_VERIFY_FALLBACK_PROVIDER \
+           GSP_SPEC_VERIFY_FALLBACK_MODEL \
+           GSP_AMEND_FALLBACK_PROVIDER GSP_AMEND_FALLBACK_MODEL \
+           GSP_PARAPHRASE_FALLBACK_PROVIDER \
+           GSP_PARAPHRASE_FALLBACK_MODEL; do
     grep -qE "^[[:space:]]*(export[[:space:]]+)?$v=" "$f" \
       || fail "FR-005: $p.md does not assign $v"
   done
@@ -450,25 +465,61 @@ import sys
 WRITERS = ("SPEC_RESEARCH", "SPEC_DRAFT", "SPEC_AUTHOR", "SPEC_WRITE",
            "IMPL", "FIX")
 CHECKERS = ("SPEC_REVIEW", "SPEC_VERIFY", "REVIEW", "AMEND")
+# ENS-GSP-INDEP-001 FR-025: a role key carrying _FALLBACK is NEITHER a
+# writer nor a checker here, stated rather than left to the regex. A
+# reviewer fallback pair shares the writers' vendor BY DESIGN - that is
+# OD-GSP-INDEP-001-002's same-vendor rung, the whole content of FR-024 -
+# so it is the one case the "a writer and a checker share a vendor"
+# fault must not fire on. Until this line the exclusion was accidental:
+# `GSP_SPEC_REVIEW_FALLBACK_PROVIDER` captures as the role name
+# `SPEC_REVIEW_FALLBACK`, which matches neither tuple by luck. An
+# accidental exemption is one a later edit removes without noticing.
+FALLBACK = "_FALLBACK"
+# The five fallback pairs, by the role key each resolves to above.
+FALLBACKS = ("REVIEW_FALLBACK", "SPEC_REVIEW_FALLBACK",
+             "SPEC_VERIFY_FALLBACK", "AMEND_FALLBACK",
+             "PARAPHRASE_FALLBACK")
 ASSIGN = re.compile(r"^\s*(?:export\s+)?GSP_([A-Z0-9_]+)_PROVIDER="
                     r"['\"]?([^'\"\s#]+)")
+MODEL = re.compile(r"^\s*(?:export\s+)?GSP_([A-Z0-9_]+)_MODEL="
+                   r"['\"]?([^'\"\s#]+)")
 faults = []
 for path in sys.argv[1:]:
     pinned = {}
+    models = {}
     with open(path, encoding="utf-8") as fh:
         for line in fh:
             m = ASSIGN.match(line)
             if m:
                 pinned[m.group(1)] = m.group(2)
-    missing = [r for r in WRITERS + CHECKERS if r not in pinned]
+            m = MODEL.match(line)
+            if m:
+                models[m.group(1)] = m.group(2)
+    roles = [r for r in WRITERS + CHECKERS if FALLBACK not in r]
+    missing = [r for r in roles if r not in pinned]
+    missing += ["GSP_%s_PROVIDER" % r for r in FALLBACKS
+                if r not in pinned]
+    missing += ["GSP_%s_MODEL" % r for r in FALLBACKS if r not in models]
     if missing:
-        faults.append("%s: no provider pin for %s"
-                      % (path, ", ".join(missing)))
-    shared = ({pinned[r] for r in WRITERS if r in pinned}
-              & {pinned[r] for r in CHECKERS if r in pinned})
+        faults.append("%s: no pin for %s" % (path, ", ".join(missing)))
+    shared = ({pinned[r] for r in WRITERS
+               if r in pinned and FALLBACK not in r}
+              & {pinned[r] for r in CHECKERS
+                 if r in pinned and FALLBACK not in r})
     if shared:
         faults.append("%s: a writer and a checker share %s"
                       % (path, ", ".join(sorted(shared))))
+    # FR-024 point 3 as data, and the clause that would have caught the
+    # drift this amendment closes had it existed sooner: within one
+    # profile no _FALLBACK_MODEL may equal any writer _MODEL. The guard
+    # in code would call such a rung identical, drop it and refuse the
+    # round - but a profile that configures its own refusal is a profile
+    # that lies about its steady state, so it is a gate failure here.
+    writer_models = {models[r] for r in WRITERS if r in models}
+    for r in FALLBACKS:
+        if r in models and models[r] in writer_models:
+            faults.append("%s: GSP_%s_MODEL is a writer's own model (%s)"
+                          % (path, r, models[r]))
 for f in faults:
     print(f, file=sys.stderr)
 raise SystemExit(1 if faults else 0)
@@ -496,6 +547,75 @@ profile_vendors "$PV/missing.md" 2>"$PV/missing.err" \
   && fail "FR-005: a profile missing a role pin passed"; ok
 grep -q 'SPEC_VERIFY' "$PV/missing.err" \
   || fail "FR-005: the missing-role fault names no role"; ok
+
+# ENS-GSP-INDEP-001 FR-025: the two fixtures for the amendment's own
+# clauses. A _FALLBACK_MODEL moved onto the writer's pinned model is the
+# drift FR-024 point 3 forbids, and a deleted pair is a profile that
+# drops a reviewer fallback - both must fail, naming the variable and
+# the profile.
+sed "s/^export GSP_SPEC_REVIEW_FALLBACK_MODEL=.*/export \
+GSP_SPEC_REVIEW_FALLBACK_MODEL='claude-opus-5[1m]'/" \
+  "$SK/references/env-goose-config.md" > "$PV/selffb.md"
+grep -qF "GSP_SPEC_REVIEW_FALLBACK_MODEL='claude-opus-5[1m]'" \
+  "$PV/selffb.md" \
+  || fail "FR-025 fixture: the writer's own model was not injected"; ok
+profile_vendors "$PV/selffb.md" 2>"$PV/selffb.err" \
+  && fail "FR-025: a fallback on the writer's own model passed"; ok
+grep -q 'GSP_SPEC_REVIEW_FALLBACK_MODEL is a writer' "$PV/selffb.err" \
+  || fail "FR-025: the fault names no fallback variable"; ok
+grep -q 'selffb.md' "$PV/selffb.err" \
+  || fail "FR-025: the fault names no profile"; ok
+sed '/^export GSP_AMEND_FALLBACK_\(PROVIDER\|MODEL\)=/d' \
+  "$SK/references/env-storefront.md" > "$PV/nofb.md"
+profile_vendors "$PV/nofb.md" 2>"$PV/nofb.err" \
+  && fail "FR-025: a profile missing a fallback pair passed"; ok
+grep -q 'GSP_AMEND_FALLBACK_PROVIDER' "$PV/nofb.err" \
+  || fail "FR-025: the missing-pair fault names no variable"; ok
+grep -q 'GSP_AMEND_FALLBACK_MODEL' "$PV/nofb.err" \
+  || fail "FR-025: the missing-pair fault names only one half"; ok
+# and the committed profiles are the case none of that bites on: every
+# _FALLBACK_PROVIDER is claude-acp, and each _FALLBACK_MODEL is the
+# other Claude tier at the same context window (FR-024,
+# OD-GSP-INDEP-001-010) - never claude-sonnet-5, the same weights with
+# less of the branch in view.
+for _fbv in GSP_REVIEW_FALLBACK GSP_SPEC_REVIEW_FALLBACK \
+            GSP_SPEC_VERIFY_FALLBACK GSP_AMEND_FALLBACK \
+            GSP_PARAPHRASE_FALLBACK; do
+  grep -qE "^export ${_fbv}_PROVIDER=claude-acp\$" \
+    "$SK/references/env-goose-config.md" \
+    || fail "FR-024: env-goose-config ${_fbv}_PROVIDER is not claude-acp"
+  grep -qE "^export ${_fbv}_PROVIDER=claude-acp\$" \
+    "$SK/references/env-storefront.md" \
+    || fail "FR-024: env-storefront ${_fbv}_PROVIDER is not claude-acp"
+  grep -qF "export ${_fbv}_MODEL='claude-sonnet-5[1m]'" \
+    "$SK/references/env-goose-config.md" \
+    || fail "FR-024: env-goose-config ${_fbv}_MODEL is not Sonnet 1M"
+  grep -qF "export ${_fbv}_MODEL='claude-opus-5[1m]'" \
+    "$SK/references/env-storefront.md" \
+    || fail "FR-024: env-storefront ${_fbv}_MODEL is not Opus 1M"
+done; unset _fbv; ok
+# FR-024: and the two variables the amendment does NOT touch keep the
+# values they carry today, in both profiles.
+grep -qE '^export GSP_NO_FALLBACK=1$' \
+  "$SK/references/env-goose-config.md" \
+  || fail "FR-024: env-goose-config no longer sets GSP_NO_FALLBACK=1"
+grep -qE '^export GSP_ON_LIMIT=wait$' \
+  "$SK/references/env-goose-config.md" \
+  || fail "FR-024: env-goose-config no longer sets GSP_ON_LIMIT=wait"
+grep -qE '^export GSP_NO_FALLBACK=0$' "$SK/references/env-storefront.md" \
+  || fail "FR-024: env-storefront no longer sets GSP_NO_FALLBACK=0"
+grep -qE '^export GSP_ON_LIMIT=swap$' "$SK/references/env-storefront.md" \
+  || fail "FR-024: env-storefront no longer sets GSP_ON_LIMIT=swap"; ok
+# FR-024: each profile's prose reads the mechanism back, so rule 2 stops
+# being one a human follows for the fallback half.
+for _p in env-goose-config env-storefront; do
+  grep -qF '_FALLBACK_PROVIDER' "$SK/references/$_p.md" \
+    || fail "FR-024: $_p.md's prose names no fallback variable"
+  grep -qF 'FR-020' "$SK/references/$_p.md" \
+    || fail "FR-024: $_p.md's prose does not cite FR-020"
+  grep -qi 'identical model' "$SK/references/$_p.md" \
+    || fail "FR-024: $_p.md stopped saying rule 3 is enforced in code"
+done; unset _p; ok
 # H-04: a profile names credential variables, never a value
 grep -qE 'DASHSCOPE_API_KEY[[:space:]]*=' "$SK"/references/env-*.md \
   && fail "H-04: an env profile assigns DASHSCOPE_API_KEY"; ok
