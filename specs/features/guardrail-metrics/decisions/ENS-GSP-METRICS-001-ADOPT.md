@@ -1,13 +1,21 @@
 id: ENS-GSP-METRICS-001-ADOPT
 title: Does the owner adopt ENS-GSP-METRICS-001 as drafted?
-status: proposed
-decided_by: owner
+status: accepted
+decided_by: owner (2026-11-18, in session)
 date: 2026-11-13
 scope: ENS-GSP-METRICS-001 (the whole document)
 supersedes: none
 enforced_by: tests/metrics (every FR row) once the unit is built
 revisit_when: two weekly snapshots have been read and neither …
 ---
+**Owner decision, 2026-11-18: accepted as proposed** (the owner, in
+session, before the implementing PR #152 merged). This status
+supersedes the drafting text below: where it calls this record
+`proposed` or awaiting the owner, it records how the record was
+drafted, not its standing now. Adoption does not ratify §5.6's
+thresholds: OD-GSP-METRICS-001-013 stays `proposed`, and every
+threshold keeps `ratified: false` until the owner edits the file.
+
 **scope:** ENS-GSP-METRICS-001 (the whole document)
 
 **revisit_when:** two weekly snapshots have been read and neither
