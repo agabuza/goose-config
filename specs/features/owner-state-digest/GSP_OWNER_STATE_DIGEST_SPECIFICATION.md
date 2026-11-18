@@ -1,12 +1,11 @@
 # GSP Owner State and the `gsp waiting` Digest
 
 **Specification ID:** ENS-GSP-OWNER-001
-**Status:** `Proposed` — binds nothing yet. Implementation MUST NOT begin
-until both OD-GSP-OWNER-001-001 and ENS-GSP-OWNER-001-ADOPT are accepted
-(§0.4); both are `proposed` today. Merging any PR remains the owner's,
-constitution H-05.
-**Version:** 1.0.2
-**History:** see specs/changes/, newest v1.0.2
+**Status:** `Deprecated` — retired by the owner on 2026-11-18 without
+being adopted (§0.7). It binds nothing and MUST NOT be implemented.
+ENS-GSP-OWNER-001-ADOPT and OD-GSP-OWNER-001-001 are both `deprecated`.
+**Version:** 1.0.3
+**History:** see specs/changes/, newest v1.0.3
 **Owners:** agabuza (both §0.6 decisions; the merge gate)
 **Governing and related specifications:** constitution H-01, H-02, H-05,
 H-06; ENS-GSP-CORPUS-001 §4.1, §4.4, §4.6; ENS-GSP-CONT-001 FR-006;
@@ -79,8 +78,30 @@ Kept as one file per version under `specs/changes/`
 
 | Record | Status | Decided by |
 |---|---|---|
-| OD-GSP-OWNER-001-001 | proposed | owner |
-| ENS-GSP-OWNER-001-ADOPT | proposed | owner |
+| OD-GSP-OWNER-001-001 | deprecated | owner |
+| ENS-GSP-OWNER-001-ADOPT | deprecated | owner |
+
+### 0.7 Retirement
+
+The owner retired this document on 2026-11-18, in session, without
+adopting it. The reasons recorded with that decision:
+
+- The waiting this unit was written for (issue #26, the 2026-09-23..30
+  retrospective) is no longer the observed bottleneck in this
+  repository: it had no open PR on 2026-11-18, work runs a handful of
+  PRs at a time, and `gsp status`, `gsp decide <pr>` and the review
+  verdicts already show what needs the owner at that scale.
+- The unit is scoped to this repository only (§2.3), while the
+  repository with the larger open-PR queue is the storefront.
+- Its cost, a managed label set with its own GitHub writes, a new
+  command, a new suite and an amendment to ENS-GSP-CORPUS-001, is not
+  justified by evidence; §2.1 already records the premise as unmeasured.
+
+Nothing below is amended: the text is kept as written so it can be
+revived. A revival would be a new, smaller specification - a read-only
+`gsp waiting` across both repositories with no labels - with its own
+adoption record, not a reactivation of this one. The proposed answers
+in OD-GSP-OWNER-001-001 stay on record as input to it.
 
 ## 1. Executive decision
 

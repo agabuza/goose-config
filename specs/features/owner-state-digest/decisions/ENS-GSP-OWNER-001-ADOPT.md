@@ -1,13 +1,18 @@
 id: ENS-GSP-OWNER-001-ADOPT
 title: Adopt ENS-GSP-OWNER-001 (owner state and the gsp waiting digest)
-status: proposed
-decided_by: owner
+status: deprecated
+decided_by: owner (2026-11-18, in session)
 date: 2026-10-09
 scope: ENS-GSP-OWNER-001 §0.4, §9
 supersedes: none
 enforced_by: ENS-GSP-OWNER-001 §9 item 1 (implementation start)
 revisit_when: OD-GSP-OWNER-001-001 is settled and the owner rules on this
 ---
+**Owner decision, 2026-11-18: deprecated, not adopted.** The owner
+retired ENS-GSP-OWNER-001 (its §0.7 records why). This status
+supersedes the text below, which records how the record was drafted,
+not its standing now.
+
 The adoption gate for ENS-GSP-OWNER-001. While this record is `proposed`
 the specification binds nothing and implementation MUST NOT begin.
 
