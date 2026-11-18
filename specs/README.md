@@ -59,7 +59,7 @@ its directory's `decisions/`; its history is in `changes/`.
 - **ENS-GSP-AMEND-001** (Proposed) — `features/post-ready-amendment-rounds/`
   `GSP_POST_READY_AMENDMENT_ROUNDS_SPECIFICATION.md`: Light AMENDMENT rounds
   after READY; `gsp decide`.
-- **ENS-GSP-OWNER-001** (Proposed) — `features/owner-state-digest/`
+- **ENS-GSP-OWNER-001** (Deprecated) — `features/owner-state-digest/`
   `GSP_OWNER_STATE_DIGEST_SPECIFICATION.md`: Derived owner states, gsp-managed
   PR labels, and the cross-PR `gsp waiting` digest.
 - **ENS-GSP-CHECK-001** (Proposed) — `features/recipe-check-classification/`

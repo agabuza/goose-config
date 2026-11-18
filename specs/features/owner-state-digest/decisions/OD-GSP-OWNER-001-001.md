@@ -1,13 +1,18 @@
 id: OD-GSP-OWNER-001-001
 title: The owner-state table, label names, wait clock and failure policy
-status: proposed
-decided_by: owner
+status: deprecated
+decided_by: owner (2026-11-18, in session)
 date: 2026-10-09
 scope: ENS-GSP-OWNER-001 §0.4, §5, §6, §9
 supersedes: none
 enforced_by: ENS-GSP-OWNER-001 FR-001, FR-006, FR-009
 revisit_when: the owner answers, amends or rejects any of the six questions
 ---
+**Owner decision, 2026-11-18: deprecated, left unanswered.** The owner
+retired ENS-GSP-OWNER-001 (its §0.7 records why). This status
+supersedes the text below, which records how the record was drafted,
+not its standing now.
+
 Issue #26 gives examples ("e.g. running / waiting-on-owner /
 ready-to-merge"), not a settled policy. Six choices belong to the owner and
 are deliberately unanswered in ENS-GSP-OWNER-001. Implementation is blocked
