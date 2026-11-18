@@ -1,13 +1,12 @@
 # GSP Guardrail Metrics — A Weekly Snapshot With Checked-In Thresholds
 
 **Specification ID:** ENS-GSP-METRICS-001
-**Status:** `Proposed` — binds nothing until ENS-GSP-METRICS-001-ADOPT is
-`accepted` in `specs/features/guardrail-metrics/decisions/` and rendered
-into `specs/state/decisions.md`. The README no longer holds a
-register (ENS-GSP-CORPUS-001 FR-006), so a record file is this
-corpus's register row (FR-004). Implementation MUST NOT begin before then.
-**Version:** 1.0.2
-**Date:** 2026-11-13
+**Status:** `Accepted` — ENS-GSP-METRICS-001-ADOPT is `accepted` (owner,
+2026-11-18). §5.6's thresholds are not ratified by it:
+OD-GSP-METRICS-001-013 and the other records §0.4 lists remain
+`proposed` at the defaults this document is drafted to.
+**Version:** 1.0.4
+**Date:** 2026-11-18
 **Owners:** the repository owner — adoption, the ratification of §5.6's
 initial thresholds after two weekly snapshots, and the three open
 questions in §0.4; no other approver.
@@ -37,7 +36,7 @@ ENS-GSP-SKILL-001 (FR-019, the drift guard a new command and a new
 `**History:**` pointer, FR-004 and FR-006 registration, FR-007 the
 generated `specs/state/` files); and the constitution's H-01, H-02,
 H-03, H-05, H-06 and P-01.
-**History:** see specs/changes/, newest v1.0.2
+**History:** see specs/changes/, newest v1.0.4
 
 ## 0. Document control and precedence
 
@@ -338,7 +337,7 @@ FR-007).
 
 | Record | Status | Decided by | Kind |
 |---|---|---|---|
-| ENS-GSP-METRICS-001-ADOPT | proposed | owner | adoption |
+| ENS-GSP-METRICS-001-ADOPT | accepted | owner | adoption |
 | OD-GSP-METRICS-001-001 | accepted | owner | stated |
 | OD-GSP-METRICS-001-002 | accepted | owner | stated |
 | OD-GSP-METRICS-001-003 | proposed | drafter | delegated |
@@ -1418,4 +1417,4 @@ MUST pass with the new names present.
    snapshot (FR-026).
 10. This specification PR is never self-merged (H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.2
+**History:** see specs/changes/, newest v1.0.4

@@ -1,0 +1,1909 @@
+#!/usr/bin/env python3
+"""Guardrail metrics (ENS-GSP-METRICS-001, FR-001).
+
+All of this unit's computation lives here, in Python, because every
+figure below is a window, a grouping or a percentile over files on disk
+and none of it is string plumbing (H-02). `bin/gsp`'s `metrics)` arm
+resolves this helper and dispatches; it formats nothing.
+
+Four subcommands, exactly the surface OD-GSP-METRICS-001-001 records:
+
+    snapshot [--days N]   FR-002: write $GSP_CACHE/metrics/<%G-W%V>.json
+                          and print a compact table
+    diff [<a> <b>]        FR-005: latest vs previous AND latest vs the
+                          stored baseline; with two names, just those
+    baseline [<name>]     FR-006: set or print $GSP_CACHE/metrics/baseline
+    check                 FR-007: every threshold against the newest
+                          snapshot, non-zero on a breach
+    due                   FR-023: exit 0 when a snapshot is due,
+                          1 when one is fresh, 2 on a usage error -
+                          the whole of the trigger's date arithmetic
+
+Five rules hold everywhere below.
+
+  * Read-only (FR-008). `sessions.db` is opened `mode=ro` through a
+    URI, exactly as `libexec/gsp-usage:574` and
+    `libexec/gsp-calibration:184` already open it. Nothing this unit
+    did not write is modified, moved, truncated or deleted - `check`
+    and the error paths included. The two writes are
+    $GSP_CACHE/metrics/ and, through `bin/gsp`'s own `incident` helper
+    and never from here, the rows FR-007 and FR-018 append.
+  * Free (FR-009). No model call, no socket, no `gh`, and no registry
+    rate is ever multiplied against a token count
+    (ENS-GSP-TELE-001 FR-014). The one subprocess is
+    `libexec/gsp-calibration --capped-rate`, which is local.
+  * `null` with a reason, never `0` (FR-017). A metric whose source is
+    missing, refused or unreachable carries `value: null` and a
+    `null_reason` naming which source and why. It is never rendered as
+    a zero, never omitted from `metrics`, and never folded into an
+    average over its siblings.
+  * Every record declares a `shape` (FR-030), and the component names
+    of a distribution are the ones §5.4 fixes - not an implementer's
+    choice, because a checked-in threshold addresses them by name.
+  * No token figure of this unit's own definition (§0.3). Every one is
+    ENS-GSP-TELE-001 FR-013's effective count and says so in `basis`.
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import datetime
+import glob
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+
+SCHEMA = 1
+# FR-027, OD-GSP-METRICS-001-009: half a year of weeks, plus whatever
+# the baseline names however old it is.
+KEEP = 26
+# §5.1: the snapshot file is named for the ISO week its window ends in.
+SNAP_RE = re.compile(r"^\d{4}-W\d{2}\.json$")
+ROUND_RE = re.compile(r"^pr(\d+)-round(\d+)\.md$")
+CASE_RE = re.compile(r"^pr(\d+)\.json$")
+ESC_RE = re.compile(r"^pr(\d+)-escalation\.md$")
+# ENS-GSP-INDEP-001 FR-014's provenance line, built at bin/gsp:1763-1789
+# and written into the findings file at bin/gsp:5444. §2.3: the line is
+# the source, because the .served record that held its inputs is
+# deleted the moment it is written.
+INDEP_RE = re.compile(r"independence:\s*(verified|same-vendor fallback"
+                      r"|unverified)")
+# bin/gsp:2766's verdict reader, as a regex rather than a second rule.
+READY_RE = re.compile(r"^\s*`?READY")
+VERDICT_HEAD_RE = re.compile(r"^\s*## Verdict")
+# §5.4 D4: the locally-defined halt() at bin/gsp:5899, 5964 and 6259
+# prints this into the command's own log and writes no incident. §7
+# carries the brittleness; the match is pinned by tests/metrics.
+HALT_RE = re.compile(r"=== HALTED:.*made no commit")
+# FR-012, OD-GSP-METRICS-001-007: the correlation key from the parallel
+# ENS-GSP-TELE-001 amendment is not in this repository (§2.5). It is
+# used when present and never required, so the column is looked for
+# under every name the amendment might land it as and `B8` is `null`
+# with a stated reason when none is there.
+CORR_COLUMNS = ("correlation_key", "correlation_id", "gsp_correlation_key",
+                "gsp_run_id", "run_id")
+
+# FR-013: a rung that never ran. bin/gsp:2180 and 2192 write the first
+# two through quota_log and bin/gsp:1742 the third through
+# indep_log_drop; none of them is an attempt, so none is in A1's or
+# A2's denominator, and all three are counted in A4.
+SKIPPED = ("defer-quota", "skip-quota", "skip-independence")
+# §5.4 A4: the park and quota events, which is the three above plus the
+# class classify_out returns when a rung that DID run came back spent.
+PARK_CLASSES = set(SKIPPED) | {"quota"}
+
+TOKEN_BASIS = "tokens (effective, TELE-001 FR-013)"
+
+# --------------------------------------------------------------- shapes
+# §5.3's six words, and §5.4's fixed component names per metric. This
+# table is the specification's, not this file's: FR-030 forbids
+# inventing, renaming, dropping or reordering a component, because a
+# reviewed threshold addresses them by name. `check` validates every
+# threshold's address against exactly this.
+SHAPES = {
+    "A1": ("group:role", None),
+    "A2": ("distribution", ("rung_1", "rung_2", "rung_3_plus",
+                            "rung_2_plus")),
+    "A3": ("distribution", ("verified", "same_vendor", "unverified")),
+    "A4": ("group:vendor", None),
+    "A5": ("group:vendor", None),
+    "B1": ("group:role", None),
+    "B2": ("group:role/distribution", ("turns_p50", "turns_p90",
+                                       "cap_p50")),
+    "B3": ("group:role", None),
+    "B4": ("group:vendor", None),
+    "B5": ("scalar", None),
+    "B6": ("group:role/distribution", ("p50", "p90")),
+    "B7": ("scalar", None),
+    "B8": ("scalar", None),
+    "C1": ("distribution", ("p50", "p90", "max")),
+    "C2": ("distribution", ("r2_over_r1", "r3_plus_over_prev",
+                            "max_ratio")),
+    "C3": ("scalar", None),
+    "C4": ("scalar", None),
+    "C5": ("scalar", None),
+    "C6": ("scalar", None),
+    "C7": ("scalar", None),
+    "C8": ("scalar", None),
+    "D1": ("scalar", None),
+    "D2": ("scalar", None),
+    "D3": ("scalar", None),
+    "D4": ("scalar", None),
+}
+IDS = tuple(sorted(SHAPES))
+FAMILIES = ("A", "B", "C", "D")
+OPS = ("min", "max", "min_delta_pct", "max_delta_pct",
+       "max_delta_pct_baseline")
+SCOPES = ("overall", "per-role", "per-vendor")
+GROUP_SCOPES = {"per-role": "group:role", "per-vendor": "group:vendor"}
+
+
+def record(value, mid, source, basis, n, null_reason=None) -> dict:
+    """§5.3/FR-004: a metric is an object, never a bare number.
+
+    `shape` is present on every record, a `null` one included, because
+    it is the declaration a threshold's address is checked against
+    (FR-030, FR-031). A `null` record is `null` whole - never an object
+    of `null`s - and `null_reason` is present exactly when `value` is.
+    """
+    shape = SHAPES[mid][0]
+    out = {"value": value, "shape": shape, "source": source,
+           "basis": basis, "n": n}
+    if value is None:
+        if not null_reason:
+            raise AssertionError("%s is null with no reason (FR-017)" % mid)
+        out["null_reason"] = null_reason
+    elif null_reason:
+        raise AssertionError("%s has a value and a reason (FR-017)" % mid)
+    return out
+
+
+# ----------------------------------------------------------- statistics
+def pct(num, den, places=1):
+    """A percentage, or 0.0 on an empty denominator.
+
+    Only ever called where the caller has already decided the
+    denominator is non-empty; FR-017 forbids reporting an empty sample
+    as a zero, so an empty one is a `null` with a reason before it
+    reaches here.
+    """
+    if not den:
+        return 0.0
+    q = 10 ** places
+    return round(100.0 * num / den * q) / float(q)
+
+
+def share(num, den, places=4):
+    if not den:
+        return 0.0
+    q = 10 ** places
+    return round(float(num) / den * q) / float(q)
+
+
+def percentile(values, p):
+    """The nearest-rank percentile of a sorted sample.
+
+    Deliberately not an interpolating one: every sample this unit takes
+    a percentile over is a count of turns, rounds or compactions, and
+    an interpolated 2.4 rounds is a number no round ever was.
+    """
+    if not values:
+        return None
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    rank = int(round((p / 100.0) * (len(ordered) - 1)))
+    return ordered[max(0, min(rank, len(ordered) - 1))]
+
+
+def effective_tokens(inp, out, total):
+    """ENS-GSP-TELE-001 FR-013's effective count, as
+    `libexec/gsp-usage:117-124` computes it: `total_tokens` when it
+    strictly exceeds input + output, else that sum. `claude-acp` is the
+    only model here that populates `total_tokens` independently and it
+    under-reports by two orders of magnitude without this.
+
+    Not recomputed, not redefined and not renamed: §0.3 makes
+    ENS-GSP-TELE-001 the token authority, so this is its rule and the
+    `basis` string every token figure carries names it.
+    """
+    io = (inp or 0) + (out or 0)
+    tot = total or 0
+    return tot if tot > io else io
+
+
+# ----------------------------------------------------------------- time
+def parse_iso(text):
+    """An ISO-8601 stamp from any of this repository's writers, as an
+    epoch. `date -Iseconds` carries an offset; `datetime.isoformat()`
+    may carry `Z`. Unparseable is None, never now() - a row whose
+    moment cannot be read must fall out of the window rather than land
+    in it by accident.
+    """
+    if not text:
+        return None
+    t = text.strip()
+    if t.endswith(("Z", "z")):
+        t = t[:-1] + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(t)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.astimezone()
+    return dt.timestamp()
+
+
+def iso_week(epoch):
+    dt = datetime.datetime.fromtimestamp(epoch).astimezone()
+    return dt.strftime("%G-W%V")
+
+
+def iso_stamp(epoch):
+    return datetime.datetime.fromtimestamp(epoch).astimezone().isoformat()
+
+
+def in_window(epoch, start, end):
+    return epoch is not None and start <= epoch < end
+
+
+def mtime(path):
+    try:
+        return os.stat(path).st_mtime
+    except OSError:
+        return None
+
+
+# ------------------------------------------------------------- the keys
+def role_map(recipes):
+    """§5.2 and FR-010: the recipe tree is the one place a recipe's
+    human `title` and its stem appear together, so it is the only
+    honest place to map one to the other.
+
+    Returns title -> stem. A title this map has no entry for is kept
+    under its own name by every caller and counted in coverage, never
+    dropped - ENS-GSP-TELE-001 FR-010's own rule for `(no recipe)`.
+    """
+    out = {}
+    if not recipes or not os.path.isdir(recipes):
+        return out
+    for path in sorted(glob.glob(os.path.join(recipes, "**", "*.yaml"),
+                                 recursive=True)):
+        stem = os.path.basename(path)[:-len(".yaml")]
+        title = None
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    m = re.match(r"^title:\s*(.+?)\s*$", line)
+                    if m:
+                        title = m.group(1).strip().strip("'\"")
+                        break
+        except OSError:
+            continue
+        if title:
+            out.setdefault(title, stem)
+    return out
+
+
+def to_stem(title, titles):
+    """A `usage_ledger` session's role or a `--capped-rate` `--title`,
+    relabelled to the stem FR-010 keys every per-role figure by. An
+    unresolvable title is returned unchanged, which is what keeps it in
+    the report and in coverage instead of silently moving its tokens
+    out of the total (§7)."""
+    return titles.get(title, title)
+
+
+def vendor_of(rung):
+    """FR-011: the provider name, the part of a `fallback.log` rung
+    before the `/`. Never the model, and never
+    ENS-GSP-INDEP-001's `family`, which answers a different question."""
+    return (rung or "").split("/", 1)[0].strip()
+
+
+# --------------------------------------------------------------- inputs
+def read_rows(path, cols):
+    """Tab-separated rows of one of `bin/gsp`'s append-only logs, each
+    padded to `cols` so a truncated final line cannot raise."""
+    out = []
+    if not path or not os.path.isfile(path):
+        return out
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                line = line.rstrip("\n")
+                if not line:
+                    continue
+                f = line.split("\t")
+                if len(f) < cols:
+                    f = f + [""] * (cols - len(f))
+                out.append(f[:cols])
+    except OSError:
+        return out
+    return out
+
+
+def fallback_rows(cache, start, end):
+    """`$GSP_CACHE/fallback.log` in the window.
+    Columns are bin/gsp:2340-2343's: when, recipe, provider/model,
+    class, status, recipe-version."""
+    rows = []
+    for f in read_rows(os.path.join(cache, "fallback.log"), 6):
+        ep = parse_iso(f[0])
+        if in_window(ep, start, end):
+            rows.append(f)
+    return rows
+
+
+def incident_rows(cache, start, end):
+    """`$GSP_CACHE/incidents.log` in the window.
+    Columns are bin/gsp:218-222's: when, pid, kind, subject, result,
+    detail."""
+    rows = []
+    for f in read_rows(os.path.join(cache, "incidents.log"), 6):
+        ep = parse_iso(f[0])
+        if in_window(ep, start, end):
+            rows.append(f)
+    return rows
+
+
+def run_ledgers(cache, start, end):
+    """One list of rows per `$GSP_CACHE/run-<run-id>.ledger`.
+
+    §2.5: the file IS the grouping. One file is one `gsp` invocation
+    (bin/gsp:93) and the rows inside it are in the order the ladder
+    tried them, which is the only run grouping that exists today and
+    what makes A1 and A2 computable at all. Rows already archived into
+    `retro/ledger.tsv` lost that grouping (FR-013) and are not here to
+    be read, which is how they are excluded.
+    """
+    out = []
+    for path in sorted(glob.glob(os.path.join(cache, "run-*.ledger"))):
+        rows = [f for f in read_rows(path, 6)
+                if in_window(parse_iso(f[0]), start, end)]
+        if rows:
+            out.append(rows)
+    return out
+
+
+def archived_in_window(cache, start, end):
+    """How many rows the retro archive holds for this window.
+
+    §5.4: these rows lost their run grouping, so they are excluded from
+    A1 and A2, and the excluded share is those two metrics' own
+    coverage figure. It is printed beside them rather than added to
+    either record, because FR-004 fixes what a record holds.
+    """
+    path = os.path.join(cache, "retro", "ledger.tsv")
+    n = 0
+    for f in read_rows(path, 8):
+        try:
+            ep = float(f[0])
+        except (TypeError, ValueError):
+            continue
+        if start <= ep < end:
+            n += 1
+    return n
+
+
+def round_files(cache, start, end):
+    """(pr, round, path, mtime) per `$GSP_CACHE/pr<N>-round<R>.md`
+    whose mtime falls in the window (§5.4 A3, C1, C7, C8, D3)."""
+    out = []
+    for path in sorted(glob.glob(os.path.join(cache, "pr*-round*.md"))):
+        m = ROUND_RE.match(os.path.basename(path))
+        if not m:
+            continue
+        mt = mtime(path)
+        if in_window(mt, start, end):
+            out.append((int(m.group(1)), int(m.group(2)), path, mt))
+    return out
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def round_is_ready(path):
+    """bin/gsp:2762-2768's verdict reader, read-only and in Python.
+
+    Two layers in the same order: the JSON sidecar when it parses, else
+    the first non-blank line after `## Verdict`. Never a grep over the
+    whole file - that also matches the word inside a finding's own
+    prose, which is the live case bin/gsp's own comment names.
+    """
+    side = path[:-len(".md")] + ".json"
+    if os.path.isfile(side):
+        try:
+            obj = json.loads(read_text(side))
+        except ValueError:
+            obj = None
+        if isinstance(obj, dict) and "verdict" in obj:
+            return obj.get("verdict") in ("READY", "READY - DECIDE")
+    seen = False
+    for line in read_text(path).splitlines():
+        if not seen:
+            if VERDICT_HEAD_RE.match(line):
+                seen = True
+            continue
+        if line.strip():
+            return bool(READY_RE.match(line))
+    return False
+
+
+def case_files(cache, start, end):
+    """(pr, parsed) per `$GSP_CACHE/case/pr<N>.json` in the window.
+
+    ENS-GSP-CONT-001 owns this file; §0.3 says this unit only reads it.
+    A file that does not parse is a hole in coverage, not a reason to
+    take the whole snapshot down.
+    """
+    out = []
+    for path in sorted(glob.glob(os.path.join(cache, "case", "pr*.json"))):
+        if not CASE_RE.match(os.path.basename(path)):
+            continue
+        if not in_window(mtime(path), start, end):
+            continue
+        try:
+            obj = json.loads(read_text(path))
+        except ValueError:
+            continue
+        if isinstance(obj, dict):
+            out.append((obj.get("pr"), obj))
+    return out
+
+
+def jsonl_rows(path):
+    out = []
+    if not path or not os.path.isfile(path):
+        return out
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(obj, dict):
+                    out.append(obj)
+    except OSError:
+        return out
+    return out
+
+
+# ------------------------------------------------------------- family A
+def family_a(ctx):
+    """§5.4 family A - model switching. A1 and A2 need rung order and so
+    read the run ledgers; A4 reads `fallback.log`; A3 reads the line
+    §2.3 identified as the only surviving source for the mix."""
+    out = {}
+    src_led = "run-*.ledger"
+    groups = []        # one (first-ok-position or None) per (run, role)
+    per_role = collections.defaultdict(lambda: [0, 0])
+    for rows in ctx["ledgers"]:
+        by_role = collections.defaultdict(list)
+        for f in rows:
+            by_role[f[1]].append(f)
+        for role, attempts in by_role.items():
+            ran = [a for a in attempts if a[3] not in SKIPPED]
+            if not ran:
+                continue
+            first_ok = None
+            for i, a in enumerate(ran, 1):
+                if a[3] == "ok":
+                    first_ok = i
+                    break
+            groups.append(first_ok)
+            per_role[role][1] += 1
+            if first_ok == 1:
+                per_role[role][0] += 1
+
+    # A1: the share of (run, role) groups whose first non-skipped row
+    # has class `ok`, per role.
+    if per_role:
+        out["A1"] = record(
+            {r: share(v[0], v[1]) for r, v in sorted(per_role.items())},
+            "A1", src_led, "share", sum(v[1] for v in per_role.values()))
+    else:
+        out["A1"] = record(None, "A1", src_led, "share", 0,
+                           "no run ledger rows in the window "
+                           "(run-*.ledger)")
+
+    # A2: the same groups by the rung that finally answered. A group
+    # that never got an `ok` is in the denominator and in no component,
+    # which is honest: it is not at a rung, it failed at every one.
+    if groups:
+        n = len(groups)
+        r1 = sum(1 for g in groups if g == 1)
+        r2 = sum(1 for g in groups if g == 2)
+        r3 = sum(1 for g in groups if g is not None and g >= 3)
+        out["A2"] = record({"rung_1": share(r1, n), "rung_2": share(r2, n),
+                            "rung_3_plus": share(r3, n),
+                            "rung_2_plus": share(r2 + r3, n)},
+                           "A2", src_led, "share", n)
+    else:
+        out["A2"] = record(None, "A2", src_led, "share", 0,
+                           "no run ledger rows in the window "
+                           "(run-*.ledger)")
+
+    # A3: the three ENS-GSP-INDEP-001 FR-014 status words, snake-cased,
+    # as shares of the round files in the window. The two limited
+    # shares are two addresses, never one ambiguous id (§5.4).
+    src_md = "pr*-round*.md"
+    files = ctx["rounds"]
+    counts = {"verified": 0, "same_vendor": 0, "unverified": 0}
+    seen = 0
+    for _pr, _r, path, _mt in files:
+        m = INDEP_RE.search(read_text(path))
+        if not m:
+            continue
+        seen += 1
+        word = m.group(1)
+        key = {"verified": "verified",
+               "same-vendor fallback": "same_vendor",
+               "unverified": "unverified"}[word]
+        counts[key] += 1
+    if not files:
+        out["A3"] = record(None, "A3", src_md, "share", 0,
+                           "no round files in the window "
+                           "($GSP_CACHE/pr*-round*.md)")
+    elif not seen:
+        out["A3"] = record(None, "A3", src_md, "share", 0,
+                           "no round file in the window carries the "
+                           "ENS-GSP-INDEP-001 FR-014 provenance line")
+    else:
+        n = len(files)
+        out["A3"] = record({k: share(v, n) for k, v in counts.items()},
+                           "A3", src_md, "share", n)
+
+    # A4: the quota and park events per vendor. The three skipped
+    # result words FR-013 takes out of A1 and A2 are counted here.
+    src_fb = "fallback.log"
+    per_vendor = collections.Counter()
+    for f in ctx["fallback"]:
+        if f[3] in PARK_CLASSES:
+            v = vendor_of(f[2])
+            if v:
+                per_vendor[v] += 1
+    if per_vendor:
+        out["A4"] = record(dict(sorted(per_vendor.items())), "A4", src_fb,
+                           "count", sum(per_vendor.values()))
+    else:
+        out["A4"] = record(None, "A4", src_fb, "count", 0,
+                           "no quota or park row in the window "
+                           "($GSP_CACHE/fallback.log)")
+
+    # A5: not computable, and listed rather than left out. A listed
+    # missing metric is a known hole; an absent one is a blind spot.
+    out["A5"] = record(None, "A5", "providers.json", "hours", 0,
+                       "providers.json keeps current state only "
+                       "(libexec/gsp-circuit:259-265)")
+    return out
+
+
+# ------------------------------------------------------------- family B
+def capped_rate(ctx):
+    """FR-014/§5.4 B1. `libexec/gsp-calibration --capped-rate --json` is
+    CALLED, never reimplemented (§0.3, OD-GSP-METRICS-001-005): two
+    implementations of one statistic disagree eventually, and that
+    arm's refusal on incomplete cap-history coverage is the behaviour
+    that makes the number trustworthy.
+
+    A non-zero exit becomes B1's `null_reason` carrying that arm's own
+    message verbatim, not a swallowed error.
+    """
+    src = "libexec/gsp-calibration --capped-rate --json"
+    lib = ctx["calibration"]
+    hist = os.path.join(ctx["cache"], "cap-invocations.jsonl")
+    if not lib or not os.path.isfile(lib):
+        return record(None, "B1", src, "share", 0,
+                      "libexec/gsp-calibration is not installed")
+    if not os.path.isfile(ctx["db"]):
+        return record(None, "B1", src, "share", 0,
+                      "no sessions database at %s" % ctx["db"])
+    if not os.path.isfile(hist):
+        return record(None, "B1", src, "share", 0,
+                      "no cap history at %s" % hist)
+    titles = sorted(ctx["titles"])
+    if not titles:
+        return record(None, "B1", src, "share", 0,
+                      "no recipe titles to ask for - the recipe tree "
+                      "at %s is empty" % ctx["recipes"])
+    argv = [sys.executable, lib, "--capped-rate", "--json",
+            "--db", ctx["db"], "--cap-history", hist,
+            "--start", str(int(ctx["start"])), "--end",
+            str(int(ctx["end"]))]
+    for t in titles:
+        argv += ["--title", t]
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True,
+                              timeout=120)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return record(None, "B1", src, "share", 0,
+                      "gsp-calibration --capped-rate did not run: %s"
+                      % exc)
+    if proc.returncode != 0:
+        why = " ".join((proc.stderr or "").split()) or \
+            "exit %d with no message" % proc.returncode
+        return record(None, "B1", src, "share", 0, why[:400])
+    try:
+        rep = json.loads(proc.stdout)
+    except ValueError:
+        return record(None, "B1", src, "share", 0,
+                      "gsp-calibration --capped-rate printed no JSON")
+    rows = rep.get("roles") or []
+    # Relabel that arm's titles to the stems FR-010 keys on. Every
+    # claude-acp role is null with CALIB-001 FR-014's own reason: its
+    # sessions_between() drops them before grouping, so no claude-acp
+    # session is in the denominator and the rate for a role that only
+    # ran there would be a rate over a hole.
+    acp = ctx["acp_titles"]
+    value, n = {}, 0
+    for r in rows:
+        title = r.get("role")
+        if title in acp:
+            continue
+        stem = to_stem(title, ctx["titles_to_stem"])
+        elig = r.get("eligible") or 0
+        if not elig:
+            continue
+        value[stem] = share(r.get("capped") or 0, elig)
+        n += elig
+    if not value:
+        if acp:
+            return record(None, "B1", src, "share", 0,
+                          "excluded by ENS-GSP-CALIB-001 FR-014")
+        return record(None, "B1", src, "share", 0,
+                      "no eligible session in the window")
+    return record(dict(sorted(value.items())), "B1", src, "share", n)
+
+
+def ledger_metrics(ctx):
+    """§5.4 B3..B8, from `usage_ledger` joined to `sessions`.
+
+    The join is ENS-GSP-TELE-001 FR-002/FR-005's: a `usage_ledger` row
+    carries no provider of its own, so the vendor comes from
+    `sessions.provider_name`, and the role from `recipe_json.title`
+    (FR-010), relabelled to a stem.
+    """
+    src = "usage_ledger join sessions"
+    out = {}
+    db = ctx["db"]
+    if not os.path.isfile(db):
+        why = "no sessions database at %s" % db
+        for mid, basis in (("B3", TOKEN_BASIS), ("B4", TOKEN_BASIS),
+                           ("B5", "share"), ("B6", "count"),
+                           ("B7", "share")):
+            out[mid] = record(None, mid, src, basis, 0, why)
+        out["B8"] = record(None, "B8", src, TOKEN_BASIS, 0, why)
+        return out
+    try:
+        conn = sqlite3.connect("file:%s?mode=ro" % db, uri=True)
+    except sqlite3.Error as exc:
+        why = "%s: %s" % (db, exc)
+        for mid, basis in (("B3", TOKEN_BASIS), ("B4", TOKEN_BASIS),
+                           ("B5", "share"), ("B6", "count"),
+                           ("B7", "share")):
+            out[mid] = record(None, mid, src, basis, 0, why)
+        out["B8"] = record(None, "B8", src, TOKEN_BASIS, 0, why)
+        return out
+    try:
+        corr = correlation_column(conn)
+        sql = ("select u.input_tokens, u.output_tokens, u.total_tokens,"
+               " u.cache_read_tokens, u.cost, u.is_compaction,"
+               " u.session_id, s.provider_name, s.recipe_json")
+        if corr:
+            sql += ", u.%s" % corr
+        sql += (" from usage_ledger u left join sessions s"
+                " on u.session_id = s.id"
+                " where u.created_timestamp >= ?"
+                " and u.created_timestamp < ?")
+        rows = conn.execute(sql, (int(ctx["start"]),
+                                  int(ctx["end"]))).fetchall()
+    except sqlite3.Error as exc:
+        why = "%s: %s" % (db, exc)
+        for mid, basis in (("B3", TOKEN_BASIS), ("B4", TOKEN_BASIS),
+                           ("B5", "share"), ("B6", "count"),
+                           ("B7", "share")):
+            out[mid] = record(None, mid, src, basis, 0, why)
+        out["B8"] = record(None, "B8", src, TOKEN_BASIS, 0, why)
+        return out
+    finally:
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+
+    by_role = collections.Counter()
+    by_vendor = collections.Counter()
+    cache_read, cache_eff, cache_n = 0, 0, 0
+    cost_known, cost_all = 0, 0
+    compactions = collections.defaultdict(
+        lambda: collections.Counter())
+    sessions_seen = collections.defaultdict(set)
+    by_corr = collections.Counter()
+    for r in rows:
+        inp, outp, tot, cread, cost, comp, sid, prov, rj = r[:9]
+        eff = effective_tokens(inp, outp, tot)
+        role = to_stem(role_of(rj), ctx["titles_to_stem"])
+        vendor = (prov or "").strip()
+        by_role[role] += eff
+        if vendor:
+            by_vendor[vendor] += eff
+        if cread is not None:
+            cache_read += cread or 0
+            cache_eff += eff
+            cache_n += 1
+        cost_all += 1
+        if cost is not None:
+            cost_known += 1
+        sessions_seen[role].add(sid)
+        if comp:
+            compactions[role][sid] += 1
+        if corr and len(r) > 9 and r[9]:
+            by_corr[str(r[9])] += eff
+
+    n_rows = len(rows)
+    if by_role:
+        out["B3"] = record(dict(sorted(by_role.items())), "B3", src,
+                           TOKEN_BASIS, n_rows)
+    else:
+        out["B3"] = record(None, "B3", src, TOKEN_BASIS, 0,
+                           "no usage_ledger row in the window")
+    if by_vendor:
+        out["B4"] = record(dict(sorted(by_vendor.items())), "B4", src,
+                           TOKEN_BASIS, n_rows)
+    else:
+        out["B4"] = record(None, "B4", src, TOKEN_BASIS, 0,
+                           "no usage_ledger row with a joined "
+                           "sessions.provider_name in the window")
+    # B5: the share of effective tokens that were cache reads, over the
+    # rows that recorded one. A row with a NULL cache_read_tokens is
+    # not a zero-cache row, so it is out of both sides, not the
+    # numerator alone (FR-017).
+    if cache_n and cache_eff:
+        out["B5"] = record(share(cache_read, cache_eff), "B5",
+                           "usage_ledger", "share", cache_n)
+    else:
+        out["B5"] = record(None, "B5", "usage_ledger", "share", 0,
+                           "no usage_ledger row in the window records "
+                           "cache_read_tokens")
+    # B6: compactions per session, p50 and p90, per role. A session
+    # that compacted none is a zero in this sample - it is a measured
+    # zero, not a missing one, which is why it is counted.
+    b6 = {}
+    for role, sids in sorted(sessions_seen.items()):
+        counts = [compactions[role].get(s, 0) for s in sorted(sids)]
+        if not counts:
+            continue
+        b6[role] = {"p50": percentile(counts, 50),
+                    "p90": percentile(counts, 90)}
+    if b6:
+        out["B6"] = record(b6, "B6", "usage_ledger.is_compaction",
+                           "count", sum(len(v) for v in
+                                        sessions_seen.values()))
+    else:
+        out["B6"] = record(None, "B6", "usage_ledger.is_compaction",
+                           "count", 0,
+                           "no usage_ledger row in the window")
+    # B7: ENS-GSP-TELE-001 FR-008's cost coverage, windowed. A cost is
+    # known if and only if usage_ledger.cost is non-NULL; no registry
+    # rate is multiplied against tokens to manufacture one (FR-009).
+    if cost_all:
+        out["B7"] = record(share(cost_known, cost_all), "B7",
+                           "usage_ledger.cost", "share", cost_all)
+    else:
+        out["B7"] = record(None, "B7", "usage_ledger.cost", "share", 0,
+                           "no usage_ledger row in the window")
+    # B8: FR-012. Used when present, never required. §2.5 checked on
+    # 2026-11-13 that the parallel ENS-GSP-TELE-001 amendment is not in
+    # this repository, so the ordinary answer today is the `null` with
+    # its stated reason - and the day the key appears this reads it
+    # without a change here.
+    if not corr:
+        out["B8"] = record(None, "B8", src, TOKEN_BASIS, 0,
+                           "no correlation key")
+    elif not by_corr:
+        out["B8"] = record(None, "B8", "usage_ledger.%s" % corr,
+                           TOKEN_BASIS, 0,
+                           "usage_ledger.%s carries no value in the "
+                           "window" % corr)
+    else:
+        out["B8"] = record(
+            round(float(sum(by_corr.values())) / len(by_corr), 1), "B8",
+            "usage_ledger.%s" % corr,
+            "%s, mean per correlation key" % TOKEN_BASIS, len(by_corr))
+    return out
+
+
+def correlation_column(conn):
+    """FR-012: the correlation key, looked for and never required.
+
+    §2.5 recorded that ENS-GSP-TELE-001's parallel amendment is not in
+    this repository and did not fix the column's name, so every name it
+    might land as is looked for and the first one present wins. Finding
+    none is the ordinary case and costs one `null` with a reason, never
+    an error: no metric may require the key to be present.
+    """
+    try:
+        cols = {r[1] for r in
+                conn.execute("pragma table_info(usage_ledger)")}
+    except sqlite3.Error:
+        return None
+    for name in CORR_COLUMNS:
+        if name in cols:
+            return name
+    return None
+
+
+def role_of(recipe_json):
+    """ENS-GSP-TELE-001 FR-010's rule, as `libexec/gsp-usage:142-153`
+    takes it: a session's role is `recipe_json.title`, and a session
+    with no recipe is grouped under `(no recipe)` rather than dropped.
+    """
+    if not recipe_json:
+        return "(no recipe)"
+    try:
+        parsed = json.loads(recipe_json)
+    except (ValueError, TypeError):
+        return "(no recipe)"
+    if not isinstance(parsed, dict):
+        return "(no recipe)"
+    title = parsed.get("title")
+    if not isinstance(title, str) or not title.strip():
+        return "(no recipe)"
+    return title.strip()
+
+
+def turns_against_cap(ctx):
+    """§5.4 B2, from `cap-invocations.jsonl`.
+
+    Each row's `turns` is compared against the `effective_cap` THAT ROW
+    recorded, never a current cache value - ENS-GSP-CALIB-001 FR-011's
+    rule, restated here only because B2 is a different statistic over
+    the same rows. `cap_p50` is the median of those same recorded
+    caps, so the pair is comparable without a second lookup.
+    """
+    src = "cap-invocations.jsonl"
+    path = os.path.join(ctx["cache"], "cap-invocations.jsonl")
+    if not os.path.isfile(path):
+        return record(None, "B2", src, "turns", 0,
+                      "no cap history at %s" % path)
+    rows = jsonl_rows(path)
+    per_role = collections.defaultdict(lambda: ([], []))
+    for r in rows:
+        ep = parse_iso(r.get("recorded_at"))
+        if not in_window(ep, ctx["start"], ctx["end"]):
+            continue
+        try:
+            turns = int(r.get("turns"))
+            cap = int(r.get("effective_cap"))
+        except (TypeError, ValueError):
+            continue
+        stem = r.get("recipe") or to_stem(r.get("title") or "",
+                                          ctx["titles_to_stem"])
+        if not stem:
+            continue
+        per_role[stem][0].append(turns)
+        per_role[stem][1].append(cap)
+    if not per_role:
+        return record(None, "B2", src, "turns", 0,
+                      "no cap-invocations row in the window")
+    value = {}
+    n = 0
+    for role, (turns, caps) in sorted(per_role.items()):
+        value[role] = {"turns_p50": percentile(turns, 50),
+                       "turns_p90": percentile(turns, 90),
+                       "cap_p50": percentile(caps, 50)}
+        n += len(turns)
+    return record(value, "B2", src, "turns", n)
+
+
+def family_b(ctx):
+    out = {"B1": capped_rate(ctx), "B2": turns_against_cap(ctx)}
+    out.update(ledger_metrics(ctx))
+    return out
+
+
+# ------------------------------------------------------------- family C
+def family_c(ctx):
+    """§5.4 family C - review efficiency. Every source here is
+    ENS-GSP-CONT-001's or ENS-GSP-VERD-001's and is only read (§0.3).
+    """
+    out = {}
+    rounds = ctx["rounds"]
+    n_rounds = len(rounds)
+
+    # C1: per PR that reached READY in the window, the lowest R whose
+    # round file carries a READY verdict.
+    ready = {}
+    for pr, r, path, _mt in rounds:
+        if round_is_ready(path) and (pr not in ready or r < ready[pr]):
+            ready[pr] = r
+    if ready:
+        vals = sorted(ready.values())
+        out["C1"] = record({"p50": percentile(vals, 50),
+                            "p90": percentile(vals, 90),
+                            "max": max(vals)},
+                           "C1", "pr*-round*.md", "rounds", len(vals))
+    else:
+        out["C1"] = record(None, "C1", "pr*-round*.md", "rounds", 0,
+                           "no round file in the window carries a READY "
+                           "verdict")
+
+    # C2: findings by `first_round` in the case file. The two means are
+    # per step across the window's PRs; `max_ratio` is the largest
+    # single per-round ratio, because one PR whose findings grew is the
+    # signal and a mean would absorb it (§5.4).
+    cases = ctx["cases"]
+    r2, r3plus, ratios = [], [], []
+    for _pr, obj in cases:
+        by_round = collections.Counter()
+        for f in obj.get("findings") or []:
+            try:
+                by_round[int(f.get("first_round"))] += 1
+            except (TypeError, ValueError):
+                continue
+        if not by_round:
+            continue
+        top = max(by_round)
+        for r in range(2, top + 1):
+            prev, cur = by_round.get(r - 1, 0), by_round.get(r, 0)
+            if not prev:
+                continue
+            ratio = round(float(cur) / prev, 4)
+            ratios.append(ratio)
+            if r == 2:
+                r2.append(ratio)
+            else:
+                r3plus.append(ratio)
+    # A step with no sample carries `null`, not `0`. FR-017 forbids the
+    # zero, §5.4 fixes all three component names so none may be
+    # omitted, and FR-030 forbids an object of nulls - so a single null
+    # component is the only honest value left, and `check` prints it as
+    # "no value at this address" rather than breaching on it.
+    if ratios:
+        out["C2"] = record(
+            {"r2_over_r1": (round(sum(r2) / len(r2), 4) if r2 else None),
+             "r3_plus_over_prev": (round(sum(r3plus) / len(r3plus), 4)
+                                   if r3plus else None),
+             "max_ratio": max(ratios)},
+            "C2", "case/pr*.json", "ratio", len(ratios))
+    else:
+        out["C2"] = record(None, "C2", "case/pr*.json", "ratio", 0,
+                           "no case file in the window has findings in "
+                           "two consecutive rounds")
+
+    # C3: the share of findings seen again after the round that raised
+    # them. A PROXY, labelled so in `basis`, for the reason §2.4 gives:
+    # the reopen event itself is replayed and never stored.
+    total, reraised = 0, 0
+    for _pr, obj in cases:
+        for f in obj.get("findings") or []:
+            try:
+                first = int(f.get("first_round"))
+                last = int(f.get("last_seen"))
+            except (TypeError, ValueError):
+                continue
+            total += 1
+            if last > first:
+                reraised += 1
+    if total:
+        out["C3"] = record(share(reraised, total), "C3", "case/pr*.json",
+                           "share (PROXY for re-raise: last_seen > "
+                           "first_round, §2.4)", total)
+    else:
+        out["C3"] = record(None, "C3", "case/pr*.json",
+                           "share (PROXY for re-raise, §2.4)", 0,
+                           "no case file in the window records a finding")
+
+    # C4: not computable. `gsp case build` flips a fixed or refused
+    # finding back to open in flight (libexec/gsp-case:416-417) but
+    # writes only the final status, and recomputing the event needs the
+    # dispositions, which come from a `gh` call FR-009 forbids.
+    out["C4"] = record(None, "C4", "case/pr*.json", "share", 0,
+                       "reopen events are replayed, not stored; the "
+                       "exact figure needs a network call")
+
+    # C5: the round-cap hits, one escalation file per PR that reached
+    # the cap (ENS-GSP-CONT-001 FR-011).
+    esc = [p for p in sorted(glob.glob(os.path.join(ctx["cache"], "case",
+                                                    "pr*-escalation.md")))
+           if ESC_RE.match(os.path.basename(p))
+           and in_window(mtime(p), ctx["start"], ctx["end"])]
+    if os.path.isdir(os.path.join(ctx["cache"], "case")):
+        out["C5"] = record(len(esc), "C5", "case/pr*-escalation.md",
+                           "count", len(esc))
+    else:
+        out["C5"] = record(None, "C5", "case/pr*-escalation.md", "count",
+                           0, "no case directory at %s"
+                           % os.path.join(ctx["cache"], "case"))
+
+    # C6: the reasoned round-cap raises, one incident row per accepted
+    # raise (bin/gsp:3244).
+    inc = ctx["incidents"]
+    have_inc = os.path.isfile(os.path.join(ctx["cache"], "incidents.log"))
+    overrides = sum(1 for f in inc
+                    if f[2] == "round-cap" and f[4] == "override")
+    if have_inc:
+        out["C6"] = record(overrides, "C6", "incidents.log", "count",
+                           len(inc))
+    else:
+        out["C6"] = record(None, "C6", "incidents.log", "count", 0,
+                           "no incidents log at %s"
+                           % os.path.join(ctx["cache"], "incidents.log"))
+
+    # C7/C8: the two ENS-GSP-VERD-001 halts (bin/gsp:5370, 5382), each
+    # over the count of round files in the window.
+    for mid, kind in (("C7", "verdict-invalid"),
+                      ("C8", "verdict-inconsistent")):
+        hits = sum(1 for f in inc if f[2] == kind)
+        if not have_inc:
+            out[mid] = record(None, mid, "incidents.log", "share", 0,
+                              "no incidents log at %s"
+                              % os.path.join(ctx["cache"],
+                                             "incidents.log"))
+        elif not n_rounds:
+            out[mid] = record(None, mid, "incidents.log", "share", 0,
+                              "no round files in the window to take a "
+                              "rate over")
+        else:
+            out[mid] = record(share(hits, n_rounds), mid,
+                              "incidents.log over pr*-round*.md", "share",
+                              n_rounds)
+    return out
+
+
+# ------------------------------------------------------------- family D
+def family_d(ctx, fam_c):
+    """§5.4 family D - abuse and misuse."""
+    out = {}
+    inc = ctx["incidents"]
+    have_inc = os.path.isfile(os.path.join(ctx["cache"], "incidents.log"))
+
+    # D1 is C6 under a second name: the problem statement lists
+    # round-cap overrides under review efficiency AND under abuse, so
+    # the snapshot carries ONE computation and two ids, and this
+    # record's `source` names C6 (§5.4).
+    c6 = fam_c["C6"]
+    if c6["value"] is None:
+        out["D1"] = record(None, "D1", "incidents.log (= C6)", "count", 0,
+                           c6["null_reason"])
+    else:
+        out["D1"] = record(c6["value"], "D1", "incidents.log (= C6)",
+                           "count", c6["n"])
+
+    # D2: the independence refusals (bin/gsp:1982). A refusal is a
+    # round that spent nothing, which is the point of counting it.
+    if have_inc:
+        out["D2"] = record(
+            sum(1 for f in inc
+                if f[2] == "independence" and f[4] == "refused"),
+            "D2", "incidents.log", "count", len(inc))
+    else:
+        out["D2"] = record(None, "D2", "incidents.log", "count", 0,
+                           "no incidents log at %s"
+                           % os.path.join(ctx["cache"], "incidents.log"))
+
+    # D3: the largest number of round files any single PR gained on any
+    # single day in the window.
+    per_pr_day = collections.Counter()
+    for pr, _r, _path, mt in ctx["rounds"]:
+        day = datetime.datetime.fromtimestamp(mt).astimezone().date()
+        per_pr_day[(pr, day)] += 1
+    if per_pr_day:
+        out["D3"] = record(max(per_pr_day.values()), "D3",
+                           "pr*-round*.md mtimes", "count",
+                           len(per_pr_day))
+    else:
+        out["D3"] = record(None, "D3", "pr*-round*.md mtimes", "count", 0,
+                           "no round files in the window")
+
+    # D4: the `=== HALTED: ... made no commit` line in a command's own
+    # log. Brittle on purpose and labelled so: the halt writes no
+    # incident, so a reworded message with logs still present would
+    # take the count silently to zero. §7 carries that residual risk
+    # and tests/metrics pins the match against a fixture log.
+    src = "{define,build,feature}-*.log"
+    logs = []
+    for pat in ("define-*.log", "build-*.log", "feature-*.log"):
+        for p in sorted(glob.glob(os.path.join(ctx["cache"], pat))):
+            if in_window(mtime(p), ctx["start"], ctx["end"]):
+                logs.append(p)
+    if not logs:
+        out["D4"] = record(None, "D4", src, "count", 0,
+                           "no command logs in window")
+    else:
+        hits = 0
+        for p in logs:
+            for line in read_text(p).splitlines():
+                if HALT_RE.search(line):
+                    hits += 1
+        out["D4"] = record(hits, "D4", src, "count", len(logs))
+    return out
+
+
+# ------------------------------------------------------------- coverage
+def coverage_of(metrics):
+    """FR-018/§5.5: coverage is itself a metric.
+
+    It is the answer to the one failure a metrics system fails silently
+    at - a source moves, every metric over it goes `null`, and the
+    snapshot still prints a table that looks fine. `computed` plus
+    `null` is 25 in every snapshot, because `metrics` holds exactly the
+    25 records FR-013..FR-016 fix.
+    """
+    computed = sum(1 for mid in IDS if metrics[mid]["value"] is not None)
+    nulls = len(IDS) - computed
+    by_family = {}
+    for fam in FAMILIES:
+        ids = [m for m in IDS if m.startswith(fam)]
+        got = sum(1 for m in ids if metrics[m]["value"] is not None)
+        by_family[fam] = pct(got, len(ids))
+    return {"computed": computed, "null": nulls,
+            "pct": pct(computed, len(IDS)), "by_family": by_family}
+
+
+# ------------------------------------------------------------ snapshots
+def thresholds_sha(path):
+    """FR-003: the sha256 of the thresholds file's bytes as it stood
+    when the snapshot was written, so a later `check` or `diff` can say
+    whether the rules moved underneath it. `null` when the file is
+    absent, and the snapshot is still valid: a snapshot needs no
+    thresholds, only `check` does (FR-020)."""
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def metrics_dir(cache):
+    return os.path.join(cache, "metrics")
+
+
+def baseline_path(cache):
+    return os.path.join(metrics_dir(cache), "baseline")
+
+
+def read_baseline(cache):
+    path = baseline_path(cache)
+    if not os.path.isfile(path):
+        return None
+    name = read_text(path).strip().splitlines()
+    return (name[0].strip() if name and name[0].strip() else None)
+
+
+def snapshot_names(cache):
+    """Every snapshot in the directory, oldest first.
+
+    Only `<%G-W%V>.json` counts. The `baseline` file and the trigger's
+    logs are not snapshots and are never counted against FR-027's
+    bound - nor, because of this filter, ever pruned by it (FR-008).
+    """
+    d = metrics_dir(cache)
+    if not os.path.isdir(d):
+        return []
+    return sorted(n for n in os.listdir(d) if SNAP_RE.match(n))
+
+
+def load_snapshot(cache, name):
+    path = os.path.join(metrics_dir(cache), name)
+    if not os.path.isfile(path):
+        raise Fault("no snapshot %s under %s" % (name, metrics_dir(cache)))
+    try:
+        obj = json.loads(read_text(path))
+    except ValueError as exc:
+        raise Fault("%s does not parse: %s" % (path, exc))
+    if not isinstance(obj, dict):
+        raise Fault("%s is not a snapshot object" % path)
+    got = obj.get("schema")
+    # FR-003: a reader that finds a higher schema MUST say so rather
+    # than parse on.
+    if got != SCHEMA:
+        raise Fault("%s is schema %r, and this gsp reads schema %d - "
+                    "refusing to parse it" % (path, got, SCHEMA))
+    return obj
+
+
+class Fault(Exception):
+    """A condition the operator has to fix: a missing snapshot, an
+    unreadable thresholds file, a threshold that addresses no scalar.
+    Never swallowed, and never an exit 0 (FR-020)."""
+
+
+def prune(cache, keep=KEEP):
+    """FR-027: after a SUCCESSFUL write, keep the newest 26 snapshots
+    plus the file the baseline names, whatever its age.
+
+    Pruning never happens at read time, so a `diff` can never delete
+    the snapshot it is about to compare. The exemption matters more
+    than the number: pruning the baseline by age would silently turn
+    the second half of `gsp metrics diff` into "no baseline set"
+    (OD-GSP-METRICS-001-009).
+    """
+    names = snapshot_names(cache)
+    if len(names) <= keep:
+        return []
+    base = read_baseline(cache)
+    doomed = [n for n in names[:-keep] if n != base]
+    gone = []
+    for n in doomed:
+        try:
+            os.remove(os.path.join(metrics_dir(cache), n))
+            gone.append(n)
+        except OSError:
+            continue
+    return gone
+
+
+# ------------------------------------------------------------- the walk
+def acp_titles(cache, titles, start, end):
+    """Which recipe titles only ever ran on `claude-acp` in the window.
+
+    §3.3 and FR-014: `sessions_between()` calls `_drop_acp()` before
+    grouping (`libexec/gsp-calibration:319-321`, `198-213`) under
+    ENS-GSP-CALIB-001 FR-014, so no `claude-acp` session is in the
+    capped-rate denominator. A role that only ran there therefore has
+    no rate at all, and saying so with that clause's own words is the
+    point - a rate computed over a hole would be worse than no rate.
+
+    Read from `cap-invocations.jsonl`, whose rows carry both the title
+    and the rung's own provider (`libexec/gsp-calibration:723-731`).
+    """
+    seen = collections.defaultdict(set)
+    for r in jsonl_rows(os.path.join(cache, "cap-invocations.jsonl")):
+        if not in_window(parse_iso(r.get("recorded_at")), start, end):
+            continue
+        title = (r.get("title") or "").strip()
+        if title:
+            seen[title].add((r.get("provider") or "").strip())
+    return {t for t, provs in seen.items()
+            if provs and provs <= {"claude-acp"}}
+
+
+def build_context(args):
+    end = args.now if args.now is not None else \
+        datetime.datetime.now().astimezone().timestamp()
+    start = end - args.days * 86400
+    titles = role_map(args.recipes)
+    # The two title-keyed sources are mapped through the recipe tree,
+    # which §5.2 names as the one place both strings appear together.
+    acp = acp_titles(args.cache, titles, start, end)
+    return {"cache": args.cache, "db": args.db, "recipes": args.recipes,
+            "calibration": args.calibration,
+            "start": start, "end": end, "days": args.days,
+            "titles": set(titles), "titles_to_stem": titles,
+            "acp_titles": acp,
+            "fallback": fallback_rows(args.cache, start, end),
+            "incidents": incident_rows(args.cache, start, end),
+            "ledgers": run_ledgers(args.cache, start, end),
+            "rounds": round_files(args.cache, start, end),
+            "cases": case_files(args.cache, start, end),
+            "archived": archived_in_window(args.cache, start, end)}
+
+
+def compute(ctx, thresholds):
+    metrics = {}
+    metrics.update(family_a(ctx))
+    metrics.update(family_b(ctx))
+    fam_c = family_c(ctx)
+    metrics.update(fam_c)
+    metrics.update(family_d(ctx, fam_c))
+    missing = [m for m in IDS if m not in metrics]
+    if missing:
+        raise AssertionError("FR-013..FR-016: %s absent" % missing)
+    extra = [m for m in metrics if m not in SHAPES]
+    if extra:
+        raise AssertionError("FR-030: %s is not a specified id" % extra)
+    return {"schema": SCHEMA,
+            "generated_at": iso_stamp(ctx["end"]),
+            "window": {"days": ctx["days"], "start": iso_stamp(ctx["start"]),
+                       "end": iso_stamp(ctx["end"])},
+            "thresholds_sha": thresholds_sha(thresholds),
+            "coverage": coverage_of(metrics),
+            "metrics": metrics}
+
+
+# ----------------------------------------------------------- addressing
+def fmt(value):
+    if value is None:
+        return "-"
+    if isinstance(value, float):
+        return ("%.4f" % value).rstrip("0").rstrip(".") or "0"
+    if isinstance(value, dict):
+        return " ".join("%s=%s" % (k, fmt(v))
+                        for k, v in sorted(value.items()))
+    return str(value)
+
+
+def addresses(mid, rec):
+    """Every addressable scalar of one record, as (label, value).
+
+    FR-031's address, walked: `id` for a scalar, `id` plus a component
+    for a distribution, `id` plus a group key for a group, and all
+    three for a group of distributions. `diff` matches the two sides by
+    exactly this, which is why it lives in one function.
+    """
+    shape = rec.get("shape")
+    value = rec.get("value")
+    if value is None:
+        return []
+    if shape == "scalar":
+        return [(mid, value)]
+    if shape == "distribution":
+        return [("%s.%s" % (mid, k), v)
+                for k, v in sorted((value or {}).items())]
+    if shape in ("group:role", "group:vendor"):
+        return [("%s[%s]" % (mid, k), v)
+                for k, v in sorted((value or {}).items())]
+    if shape in ("group:role/distribution", "group:vendor/distribution"):
+        out = []
+        for gk, members in sorted((value or {}).items()):
+            for ck, v in sorted((members or {}).items()):
+                out.append(("%s[%s].%s" % (mid, gk, ck), v))
+        return out
+    return []
+
+
+# ------------------------------------------------------------ rendering
+def render_snapshot(snap, ctx=None, week=None):
+    cov = snap["coverage"]
+    w = snap["window"]
+    lines = []
+    lines.append("== gsp metrics %s ==" % (week or ""))
+    lines.append("window: %s .. %s (%d days)"
+                 % (w["start"], w["end"], w["days"]))
+    sha = snap["thresholds_sha"]
+    lines.append("thresholds: %s"
+                 % (sha[:12] if sha else "no file on disk (check would "
+                                         "halt - FR-020)"))
+    lines.append("coverage: %d computed, %d null (%.1f%%)  %s"
+                 % (cov["computed"], cov["null"], cov["pct"],
+                    "  ".join("%s %.1f%%" % (f, cov["by_family"][f])
+                              for f in FAMILIES)))
+    if ctx is not None and ctx.get("archived"):
+        lines.append("A1/A2 coverage: %d row(s) in this window are in the "
+                     "retro archive and excluded (FR-013)" % ctx["archived"])
+    lines.append("")
+    lines.append("%-4s %-11s %-6s %s" % ("id", "basis", "n", "value"))
+    for mid in IDS:
+        r = snap["metrics"][mid]
+        if r["value"] is None:
+            body = "null: %s" % r["null_reason"]
+        else:
+            body = fmt(r["value"])
+        lines.append("%-4s %-11s %-6s %s"
+                     % (mid, r["basis"][:11], r["n"], body))
+    lines.append("")
+    lines.append("every figure names its source in the snapshot; a null "
+                 "names why (FR-017)")
+    return lines
+
+
+# ----------------------------------------------------------- thresholds
+def load_thresholds(path):
+    """FR-019/FR-020. A missing, unreadable or unparseable file is a
+    Fault, never a skipped row and never an exit 0: a check that passes
+    because its rules could not be read is worse than no check.
+
+    No environment variable overrides a limit (FR-019) - an override
+    would defeat the one thing a checked-in file is for
+    (OD-GSP-METRICS-001-002).
+    """
+    if not path:
+        raise Fault("no thresholds file given")
+    if not os.path.isfile(path):
+        raise Fault("thresholds file %s is missing - `check` cannot "
+                    "pass without its rules (FR-020)" % path)
+    try:
+        import yaml
+    except ImportError as exc:
+        raise Fault("PyYAML is needed to read %s: %s" % (path, exc))
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = yaml.safe_load(fh)
+    except (OSError, yaml.YAMLError) as exc:
+        raise Fault("thresholds file %s does not parse: %s" % (path, exc))
+    if not isinstance(doc, dict):
+        raise Fault("thresholds file %s is not a mapping" % path)
+    if doc.get("version") != 1:
+        raise Fault("thresholds file %s is version %r, and this gsp "
+                    "reads version 1" % (path, doc.get("version")))
+    rows = doc.get("thresholds")
+    if not isinstance(rows, list) or not rows:
+        raise Fault("thresholds file %s has no `thresholds` list" % path)
+    return rows
+
+
+def resolve(row, snap, n):
+    """FR-031: resolve one threshold entry to the scalars it addresses.
+
+    Returns (list of (label, group_key, value), select, members_absent).
+    Every failure to address EXACTLY one scalar per walked member is a
+    Fault naming the offending `id`, so no row of a reviewed thresholds
+    file can be silently ignored (FR-020).
+    """
+    if not isinstance(row, dict):
+        raise Fault("threshold %d is not a mapping" % n)
+    mid = row.get("id")
+    scope = row.get("scope")
+    op = row.get("op")
+    sel = row.get("select")
+    only = row.get("only")
+    if mid not in SHAPES:
+        raise Fault("threshold %d: id %r is not a metric this snapshot "
+                    "has a record for (FR-020)" % (n, mid))
+    if scope not in SCOPES:
+        raise Fault("threshold %d (%s): scope %r is not one of %s"
+                    % (n, mid, scope, ", ".join(SCOPES)))
+    if op not in OPS:
+        raise Fault("threshold %d (%s): op %r is not one of %s"
+                    % (n, mid, op, ", ".join(OPS)))
+    if not isinstance(row.get("limit"), (int, float)) or \
+            isinstance(row.get("limit"), bool):
+        raise Fault("threshold %d (%s): limit %r is not a number"
+                    % (n, mid, row.get("limit")))
+    shape, comps = SHAPES[mid]
+    grouped = shape.startswith("group:")
+    dist = shape == "distribution" or shape.endswith("/distribution")
+    if scope == "overall" and grouped:
+        raise Fault("threshold %d (%s): scope overall addresses a group "
+                    "of %s, which is not one scalar (FR-031)"
+                    % (n, mid, shape))
+    if scope in GROUP_SCOPES and not shape.startswith(GROUP_SCOPES[scope]):
+        raise Fault("threshold %d (%s): scope %s disagrees with the "
+                    "shape %s the snapshot declares (FR-020)"
+                    % (n, mid, scope, shape))
+    if dist and (sel is None or sel == ""):
+        raise Fault("threshold %d (%s): select is required for shape %s "
+                    "and names one of %s (FR-020)"
+                    % (n, mid, shape, ", ".join(comps)))
+    if not dist and sel not in (None, ""):
+        raise Fault("threshold %d (%s): select %r is given where the "
+                    "addressed value is already a number (FR-020)"
+                    % (n, mid, sel))
+    if dist and sel not in comps:
+        raise Fault("threshold %d (%s): select %r is not a component "
+                    "this metric declares - %s (FR-020)"
+                    % (n, mid, sel, ", ".join(comps)))
+    if only is not None:
+        if scope == "overall":
+            raise Fault("threshold %d (%s): only is allowed on a group "
+                        "scope alone (FR-020)" % (n, mid))
+        if not isinstance(only, list) or not only:
+            raise Fault("threshold %d (%s): only is not a non-empty list"
+                        % (n, mid))
+
+    rec = snap["metrics"].get(mid)
+    if rec is None:
+        raise Fault("threshold %d (%s): the snapshot has no record for "
+                    "this id (FR-020)" % (n, mid))
+    value = rec.get("value")
+    if value is None:
+        return [], sel, []
+    if not grouped:
+        if dist:
+            return [(mid, None, (value or {}).get(sel))], sel, []
+        return [(mid, None, value)], sel, []
+    keys = sorted(value)
+    absent = []
+    if only is not None:
+        absent = [k for k in only if k not in value]
+        keys = [k for k in only if k in value]
+    out = []
+    for k in keys:
+        member = value[k]
+        out.append((("%s[%s]" % (mid, k)), k,
+                    (member or {}).get(sel) if dist else member))
+    return out, sel, absent
+
+
+def delta_pct(new, old):
+    """The change from one addressed scalar to the same address on the
+    other side, as a percentage. `None` when it cannot be taken: a
+    missing side, or a previous value of zero, from which no percentage
+    change exists. Either way `check` prints it as incomparable and it
+    is NOT a breach and NOT a delta of zero (FR-005, FR-031)."""
+    if new is None or old is None:
+        return None
+    try:
+        if float(old) == 0.0:
+            return None
+        return round((float(new) - float(old)) / abs(float(old)) * 100.0, 2)
+    except (TypeError, ValueError):
+        return None
+
+
+def other_side(op, cache, snap_names, newest):
+    """Which snapshot a delta op compares against, and why it might not
+    be there. The previous snapshot for the two week-on-week ops, the
+    stored baseline for the baseline one."""
+    if op == "max_delta_pct_baseline":
+        base = read_baseline(cache)
+        if not base:
+            return None, "no baseline is set (gsp metrics baseline <name>)"
+        if base not in snap_names:
+            return None, "the baseline %s is not on disk" % base
+        return base, None
+    prev = [n for n in snap_names if n != newest]
+    if not prev:
+        return None, "no previous snapshot to compare against"
+    return prev[-1], None
+
+
+# ----------------------------------------------------------- subcommands
+def cmd_snapshot(args):
+    ctx = build_context(args)
+    snap = compute(ctx, args.thresholds)
+    week = iso_week(ctx["end"])
+    d = metrics_dir(args.cache)
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, "%s.json" % week)
+    # §5.1: writing twice in one week overwrites that week's file, so a
+    # week has one snapshot and a re-run over the same window is
+    # idempotent. Written through a temporary in the same directory so
+    # a crash mid-write cannot leave half a snapshot behind.
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(snap, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp, path)
+    for line in render_snapshot(snap, ctx, week):
+        print(line)
+    print("wrote %s" % path)
+    gone = prune(args.cache)
+    if gone:
+        print("retention: pruned %d snapshot(s) beyond the newest %d, "
+              "keeping the baseline (FR-027): %s"
+              % (len(gone), KEEP, ", ".join(gone)))
+    return 0
+
+
+def cmd_due(args):
+    """FR-023: is a weekly snapshot due? The whole of the trigger's
+    date arithmetic, so none of it is in Bash (H-02).
+
+    Exit 0 is due, 1 is fresh and 2 is a usage error - the shape
+    `gsp-asbuilt state due` already has, because the trigger beside
+    this one reads it the same way. Due when the newest file in
+    `$GSP_CACHE/metrics/` is older than `--days`, or when there is
+    none at all. The `baseline` file and an older trigger log count:
+    a run that wrote only a log still ran this week.
+    """
+    d = metrics_dir(args.cache)
+    newest = None
+    if os.path.isdir(d):
+        for name in sorted(os.listdir(d)):
+            mt = mtime(os.path.join(d, name))
+            if mt is not None and (newest is None or mt > newest):
+                newest = mt
+    if newest is None:
+        return 0
+    now = args.now if args.now is not None else \
+        datetime.datetime.now().astimezone().timestamp()
+    return 0 if (now - newest) >= args.days * 86400 else 1
+
+
+def cmd_baseline(args):
+    d = metrics_dir(args.cache)
+    if not args.name:
+        base = read_baseline(args.cache)
+        if base:
+            print("baseline: %s" % base)
+        else:
+            # FR-006: no baseline is set by default, and nothing here
+            # invents one.
+            print("baseline: none set - `gsp metrics baseline "
+                  "<snapshot>` sets it")
+        return 0
+    name = args.name
+    if not name.endswith(".json"):
+        name += ".json"
+    if not SNAP_RE.match(name):
+        raise Fault("%r is not a snapshot name (<iso-week>.json, e.g. "
+                    "2026-W46.json)" % args.name)
+    if name not in snapshot_names(args.cache):
+        raise Fault("no snapshot %s under %s" % (name, d))
+    os.makedirs(d, exist_ok=True)
+    with open(baseline_path(args.cache), "w", encoding="utf-8") as fh:
+        fh.write(name + "\n")
+    print("baseline: %s" % name)
+    return 0
+
+
+def compare(a_name, a, b_name, b, label):
+    """One comparison, by the address FR-031 defines.
+
+    A side where the record is `null` prints as `null` with BOTH
+    reasons; an address present on one side only prints as
+    incomparable, naming the side it is missing from. Neither is ever a
+    delta of zero (FR-005).
+    """
+    lines = ["== %s: %s -> %s ==" % (label, a_name, b_name)]
+    if a.get("thresholds_sha") != b.get("thresholds_sha"):
+        lines.append("note: the thresholds file differs between these "
+                     "two snapshots")
+    for mid in IDS:
+        ra, rb = a["metrics"].get(mid, {}), b["metrics"].get(mid, {})
+        if ra.get("value") is None or rb.get("value") is None:
+            lines.append("%-4s null: %s -> %s"
+                         % (mid, ra.get("null_reason") or "a value",
+                            rb.get("null_reason") or "a value"))
+            continue
+        pa = dict(addresses(mid, ra))
+        pb = dict(addresses(mid, rb))
+        for key in sorted(set(pa) | set(pb)):
+            if key not in pa:
+                lines.append("%-4s %s incomparable: missing from %s"
+                             % (mid, key, a_name))
+                continue
+            if key not in pb:
+                lines.append("%-4s %s incomparable: missing from %s"
+                             % (mid, key, b_name))
+                continue
+            d = delta_pct(pb[key], pa[key])
+            lines.append("%-4s %s %s -> %s  %s"
+                         % (mid, key, fmt(pa[key]), fmt(pb[key]),
+                            ("%+0.2f%%" % d) if d is not None
+                            else "incomparable (no percentage change "
+                                 "from that value)"))
+    return lines
+
+
+def cmd_diff(args):
+    names = snapshot_names(args.cache)
+    if args.a and args.b:
+        a = load_snapshot(args.cache, _snap_name(args.a))
+        b = load_snapshot(args.cache, _snap_name(args.b))
+        for line in compare(_snap_name(args.a), a, _snap_name(args.b), b,
+                            "diff"):
+            print(line)
+        return 0
+    if args.a or args.b:
+        raise Fault("gsp metrics diff takes no argument or two")
+    if not names:
+        raise Fault("no snapshot under %s - run `gsp metrics` first"
+                    % metrics_dir(args.cache))
+    newest = names[-1]
+    latest = load_snapshot(args.cache, newest)
+    # FR-005: with no argument, BOTH comparisons, every time - latest
+    # against previous and latest against the stored baseline.
+    if len(names) >= 2:
+        prev = names[-2]
+        for line in compare(prev, load_snapshot(args.cache, prev),
+                            newest, latest, "previous"):
+            print(line)
+    else:
+        print("== previous: none ==")
+        print("only one snapshot is on disk (%s)" % newest)
+    print("")
+    base = read_baseline(args.cache)
+    if not base:
+        print("== baseline: none set ==")
+        print("`gsp metrics baseline <snapshot>` sets one; nothing here "
+              "invents it (FR-006)")
+    elif base not in names:
+        print("== baseline: %s ==" % base)
+        print("the baseline names a snapshot that is not on disk")
+    else:
+        for line in compare(base, load_snapshot(args.cache, base),
+                            newest, latest, "baseline"):
+            print(line)
+    return 0
+
+
+def _snap_name(name):
+    return name if name.endswith(".json") else name + ".json"
+
+
+def cmd_check(args):
+    """FR-007: every threshold against the newest snapshot, one line
+    each, one incident row per breach, non-zero when any breached.
+
+    The rows are not written here. They go back to `bin/gsp` over
+    `--breach-out` and are appended by the existing `incident` helper
+    (bin/gsp:218) in the existing format, with no new column and no new
+    kind beyond the one kind `metrics` FR-007 and FR-018 share - which
+    is what lets `gsp incidents` read them without changing (§0.2).
+    """
+    names = snapshot_names(args.cache)
+    if not names:
+        raise Fault("no snapshot under %s - run `gsp metrics` first"
+                    % metrics_dir(args.cache))
+    newest = names[-1]
+    snap = load_snapshot(args.cache, newest)
+    rows = load_thresholds(args.thresholds)
+    breaches = []
+    print("== gsp metrics check: %s ==" % newest)
+    sha = thresholds_sha(args.thresholds)
+    if snap.get("thresholds_sha") not in (None, sha):
+        print("note: the thresholds file has changed since this "
+              "snapshot was taken")
+    for i, row in enumerate(rows, 1):
+        points, sel, absent = resolve(row, snap, i)
+        op, limit = row["op"], row["limit"]
+        mid, scope = row["id"], row["scope"]
+        # FR-022: `ratified` changes what is printed, never what is
+        # enforced. An unratified threshold still breaches and still
+        # writes its incident - a proposal that did nothing for two
+        # weeks would produce no evidence to ratify from.
+        mark = "" if row.get("ratified") else "  [UNRATIFIED]"
+        addr = mid + (".%s" % sel if sel else "")
+        rule = "%s %s" % (op, fmt(limit))
+        # FR-020: an `only` key the snapshot has no member for is NOT an
+        # error and NOT a breach. It is absent data, printed as not
+        # present on this threshold's line and left to the reader,
+        # because no threshold in this unit asserts a member exists.
+        for key in absent:
+            print("%-22s %-22s %s not present in this snapshot%s"
+                  % (addr, rule, key, mark))
+        if not points:
+            rec = snap["metrics"][mid]
+            if rec["value"] is None:
+                # FR-007: a threshold whose metric is null is NOT a
+                # breach of that threshold; FR-018's coverage rule is
+                # what catches a hole.
+                print("%-22s %-22s null: %s%s"
+                      % (addr, rule, rec["null_reason"], mark))
+            elif not absent:
+                # §5.6: a group with no members at all is not a breach
+                # of that threshold either - FR-018's coverage rule is.
+                print("%-22s %-22s no group member present%s"
+                      % (addr, rule, mark))
+            continue
+        for label, group_key, value in points:
+            verdict, detail = judge(op, value, limit, args, names, newest,
+                                    mid, group_key, sel)
+            print("%-22s %-22s %s%s"
+                  % (label + (".%s" % sel if sel else ""), rule, detail,
+                     mark))
+            if verdict:
+                subject = mid
+                if group_key is not None:
+                    subject += ", %s %s" % (
+                        "role" if scope == "per-role" else "vendor",
+                        group_key)
+                if sel:
+                    subject += ", %s" % sel
+                breaches.append((subject, "breach",
+                                 "%s; %s%s" % (detail, newest,
+                                               "" if row.get("ratified")
+                                               else "; unratified")))
+    # FR-018: a family at zero coverage is a breach in its own right,
+    # even when no threshold breached. It carries no id, no scope and
+    # no select, is not a row of the thresholds file, and is not
+    # subject to §5.6's ratification - which is why it is here and not
+    # there.
+    cov = snap["coverage"]["by_family"]
+    for fam in FAMILIES:
+        if cov.get(fam) == 0.0:
+            print("%-22s %-22s BREACH: every metric in family %s is "
+                  "null (FR-018)"
+                  % ("coverage family %s" % fam, "zero coverage", fam))
+            breaches.append(("coverage family %s" % fam, "breach",
+                             "family %s coverage is 0%% in %s (FR-018)"
+                             % (fam, newest)))
+    if args.breach_out:
+        with open(args.breach_out, "w", encoding="utf-8") as fh:
+            for subject, result, detail in breaches:
+                fh.write("%s\t%s\t%s\n" % (_flat(subject), _flat(result),
+                                           _flat(detail)))
+    print("")
+    if breaches:
+        print("%d breach(es) - one incidents.log row each, kind "
+              "`metrics` (FR-007, FR-018)" % len(breaches))
+        return 3
+    print("no threshold breached, and no family at zero coverage")
+    return 0
+
+
+def _flat(text):
+    return " ".join(str(text).split())
+
+
+def judge(op, value, limit, args, names, newest, mid, group_key, sel):
+    """One addressed scalar against one limit. Returns (breached,
+    the line's own words)."""
+    if value is None:
+        return False, "no value at this address"
+    if op == "min":
+        bad = float(value) < float(limit)
+        return bad, "%s %s %s" % (fmt(value), "<" if bad else ">=",
+                                  fmt(limit)) + (" BREACH" if bad else "")
+    if op == "max":
+        bad = float(value) > float(limit)
+        return bad, "%s %s %s" % (fmt(value), ">" if bad else "<=",
+                                  fmt(limit)) + (" BREACH" if bad else "")
+    other, why = other_side(op, args.cache, names, newest)
+    if other is None:
+        return False, "incomparable: %s" % why
+    try:
+        prior = load_snapshot(args.cache, other)
+    except Fault as exc:
+        return False, "incomparable: %s" % exc
+    rec = prior["metrics"].get(mid) or {}
+    # A delta op compares the SAME addressed scalar on both sides -
+    # same id, same group key, same select (FR-031).
+    prev_points = dict(addresses(mid, rec))
+    label = mid
+    if group_key is not None:
+        label = "%s[%s]" % (mid, group_key)
+    if sel:
+        label += ".%s" % sel
+    if label not in prev_points:
+        return False, "incomparable: %s is not in %s" % (label, other)
+    d = delta_pct(value, prev_points[label])
+    if d is None:
+        return False, ("incomparable: no percentage change from %s in %s"
+                       % (fmt(prev_points[label]), other))
+    if op == "min_delta_pct":
+        bad = d < float(limit)
+        return bad, "%+0.2f%% vs %s %s %s" % (
+            d, other, "<" if bad else ">=", fmt(limit)) + \
+            (" BREACH" if bad else "")
+    bad = d > float(limit)
+    return bad, "%+0.2f%% vs %s %s %s" % (
+        d, other, ">" if bad else "<=", fmt(limit)) + \
+        (" BREACH" if bad else "")
+
+
+# ----------------------------------------------------------------- main
+def main(argv):
+    p = argparse.ArgumentParser(prog="gsp-metrics")
+    p.add_argument("--cache", required=True)
+    p.add_argument("--db", default="")
+    p.add_argument("--recipes", default="")
+    p.add_argument("--calibration", default="")
+    p.add_argument("--thresholds", default="")
+    p.add_argument("--days", type=int, default=7)
+    # A fixed window end, for the suite alone: every case has to pin a
+    # window to assert over a fixture cache without waiting a week.
+    p.add_argument("--now", type=float, default=None)
+    sub = p.add_subparsers(dest="sub")
+    sub.add_parser("snapshot")
+    sub.add_parser("due")
+    d = sub.add_parser("diff")
+    d.add_argument("a", nargs="?")
+    d.add_argument("b", nargs="?")
+    b = sub.add_parser("baseline")
+    b.add_argument("name", nargs="?")
+    c = sub.add_parser("check")
+    c.add_argument("--breach-out", default="")
+    args = p.parse_args(argv)
+    if args.days <= 0:
+        print("gsp-metrics: --days takes a positive integer",
+              file=sys.stderr)
+        return 2
+    if not hasattr(args, "breach_out"):
+        args.breach_out = ""
+    try:
+        if args.sub in (None, "snapshot"):
+            return cmd_snapshot(args)
+        if args.sub == "baseline":
+            return cmd_baseline(args)
+        if args.sub == "diff":
+            return cmd_diff(args)
+        if args.sub == "due":
+            return cmd_due(args)
+        return cmd_check(args)
+    except Fault as exc:
+        print("gsp-metrics: %s" % exc, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

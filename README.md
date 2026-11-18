@@ -532,6 +532,8 @@ recipe rather than in the prompt, that merging belongs to the user
                                              $GSP_CACHE/paraphrase-<id>.md;
                                              nothing is posted to the PR
     gsp asbuilt [--all] [--max N]            the as-built sweep, bounded
+    gsp metrics [--days N]                   the weekly guardrail snapshot
+    gsp metrics diff|baseline|check          compare it, pin it, check it
     gsp feature <spec> "<what>" [br] [rounds]  the whole sequence, unattended
     gsp route <spec|none> "<unit>"   step 0: where does this enter? (local, free)
     gsp specpr <spec> <br> "<change>" steps 1-2: amend spec, open spec-only PR
@@ -627,6 +629,51 @@ says so. `GSP_ASBUILT_AUTO=0` is the single off switch.
 There is still no scheduler — no cron entry and no timer. The only clock is
 that one question at the start of a command you were running anyway
 (OD-GSP-ASBUILT-001-001; ENS-GSP-ASBUILT-001 FR-016 to FR-019).
+
+## The weekly guardrail snapshot: `gsp metrics`
+
+Every other report here is one window. `gsp metrics` is the one that keeps a
+*second* one: it writes one JSON object per ISO week to
+`$GSP_CACHE/metrics/<iso-week>.json`, prints a compact table, and can compare
+that snapshot with last week's and with a baseline you pinned
+(ENS-GSP-METRICS-001).
+
+    gsp metrics                    this week's snapshot (last 7 days)
+    gsp metrics --days 30          the same, over a longer window
+    gsp metrics diff               latest vs previous AND vs the baseline
+    gsp metrics baseline 2026-W46  pin the snapshot every diff compares to
+    gsp metrics check              the thresholds, one line each
+
+Twenty-five metrics in four families — model switching, token and turn
+efficiency, review efficiency, abuse — each naming the source it was read
+from and the unit it is in. A metric with no data is `null` with a reason
+that names *which* source was missing and why; it is never a `0`, because a
+zero is indistinguishable from a measurement. Coverage of the snapshot is
+itself reported, and a family at 0% is a breach in its own right — the one
+failure a metrics system otherwise fails silently at.
+
+The limits live in `libexec/metrics-thresholds.yaml`, checked in and
+installed, so loosening a guardrail costs a reviewed PR. `gsp metrics check`
+prints one line per threshold, appends one `incidents.log` row per breach
+under the kind `metrics`, and exits non-zero when anything breached. A
+missing or unparseable thresholds file halts it rather than passing: a check
+that passes because its rules could not be read is worse than no check.
+Every shipped limit is a proposal until the owner ratifies it, and `check`
+says `[UNRATIFIED]` on every line until then.
+
+**It starts itself when it is due.** `gsp define`, `gsp build` and `gsp
+build-pr` each ask once, at command start, whether the newest file under
+`$GSP_CACHE/metrics/` is older than `GSP_METRICS_EVERY_DAYS` (default 7; an
+empty directory counts as due) and, when one is, detach a snapshot and then a
+check with their own log under `$GSP_CACHE/metrics/`. The command you ran is
+unaffected: the same exit code, the same output but for one line naming that
+log, and no step that holds for it. A breach reaches `incidents.log` and
+never the exit code. One run at a time, behind `$GSP_CACHE/metrics.lock`;
+`GSP_METRICS_AUTO=0` is the single off switch.
+
+It is local and free: no model call, no network call, no `gh`, and no cost
+figure manufactured from a registry rate. The directory keeps the newest 26
+snapshots plus whatever the baseline names, however old.
 
 ## Fire and forget: `gsp feature`
 
