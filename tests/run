@@ -34,6 +34,34 @@ export GSP_ASBUILT_AUTO=0
 # itself with its own env, exactly as tests/asbuilt does for
 # GSP_ASBUILT_AUTO.
 export GSP_METRICS_AUTO=0
+# ENS-GSP-GATES-001 FR-029: `git init` names the initial branch from
+# `init.defaultBranch`, which is `main` on the owner's host and unset -
+# so `master` - on a GitHub ubuntu-latest runner. Several fixtures
+# build a bare origin with a plain `git init --bare`, push `main` to
+# it and clone it back; where the bare repo's HEAD is `master` that
+# clone resolves to a ref nobody pushed ("remote HEAD refers to
+# nonexistent ref, unable to checkout"), leaving an empty working tree
+# and failing a case minutes later for a reason that names neither git
+# nor the host (tests/calibration:423 was the first). Pinned here, for
+# the suite and for every `bin/gsp` it drives, so the runner and the
+# laptop agree - the same reason the GSP_* loop above exists. Set
+# through GIT_CONFIG_* rather than a `git config` write: it touches no
+# file, and the gate must not mutate the host it runs on.
+#
+# The identity is pinned for the same reason: several fixtures commit
+# without setting one (tests/review-lock:121 inits a repo and commits
+# into it with no `git config user.*` at all), which works only on a
+# host that has a global identity. A runner has none, and git stops
+# with "empty ident name" and exit 128 - no `FAIL:` line, because no
+# case failed. Nothing in the suite asserts on an author or committer
+# name, so one fixture identity for all of them is the honest fix.
+export GIT_CONFIG_COUNT=3
+export GIT_CONFIG_KEY_0=init.defaultBranch
+export GIT_CONFIG_VALUE_0=main
+export GIT_CONFIG_KEY_1=user.name
+export GIT_CONFIG_VALUE_1='gsp test fixture'
+export GIT_CONFIG_KEY_2=user.email
+export GIT_CONFIG_VALUE_2=fixture@gsp.invalid
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); repo=$(dirname "$here")
 IX="$repo/libexec/gsp-spec-index"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/gsp-index-test.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
@@ -151,6 +179,18 @@ source "$here/provenance"
 # unrelated failure. Every case is offline - no pnpm, no network, no
 # model call.
 source "$here/gates"
+
+# ENS-GSP-GATES-001 §4.9 CI cases, sourced immediately after the gates
+# suite: §4.9 is about this repository's own gate - the command this
+# very file is - being run by something that cannot forget to run it,
+# so the two belong together. Same placement and the same reason as the
+# suites above: ahead of the corpus cases, so the workflow's trigger,
+# its preflight, its budget, its one reporting name and its step
+# summary are never hidden behind an unrelated failure. Every case is
+# offline: the workflow files are parsed with python3 and yaml, every
+# injected fault is applied to a copy under $tmp, and no case runs the
+# gate, reaches a network or needs a `main` ref (FR-028).
+source "$here/ci"
 # ENS-WORKFLOW-001 §4.3 live-defect cases (retro 2026-10-18): a PR
 # argument must be a number and -h/--help must print help, both before any
 # lock, log, cache write or gh call. Same placement and the same reason:

@@ -990,7 +990,7 @@ PY
 # halted over a rung it was never going to call.
 quota_lane_gate() {   # quota_lane_gate <recipe> [--provider P] [--model M]
                       #                 [--also P M]...
-  local recipe=$1 rung p m qrc line r0p r0m pair pinned=0
+  local recipe=$1 rung p m qrc line r0p r0m pair pinned=0 fbr
   shift
   quota_on || return 0
   # Rung 0 is what goose_run will actually call: the caller's role
@@ -1037,6 +1037,28 @@ quota_lane_gate() {   # quota_lane_gate <recipe> [--provider P] [--model M]
              fi
            fi
            if (( ${#also[@]} )); then printf '%s\n' "${also[@]}"; fi
+           # ENS-GSP-INDEP-001 FR-022: and the checking role's named
+           # fallback rung (FR-020), under the same four clauses - it is
+           # one of the rungs THIS lane may hand goose_run, which is
+           # this function's own contract above. Without it the
+           # amendment does not reach the behaviour it exists to fix:
+           # the lane halts or parks below, before goose_run is ever
+           # called, so the rung appended at selection is never
+           # consulted.
+           #
+           # The consequence, stated where the gate is read: under
+           # GSP_ON_LIMIT=wait a checking role parks only when the
+           # pinned reviewer AND its fallback rung are both spent or
+           # parked. `wait` therefore keeps its meaning and stops being
+           # the thing that costs a night's budget to one spent vendor.
+           # Not a ladder rung, so GSP_NO_FALLBACK=1 does not drop it
+           # here either. Resolved `quiet`: goose_run notes a
+           # half-written pair once, from the invocation that would
+           # have used it.
+           if indep_checking_role "$recipe" \
+              && fbr=$(indep_fallback_rung "$recipe" quiet); then
+             printf '%s %s\n' "${fbr%%|*}" "${fbr#*|}"
+           fi
            [[ ${GSP_NO_FALLBACK:-0} == 1 ]] || ladder_for "$recipe")
   (( ${#seen[@]} )) || return 0
   for rung in "${seen[@]}"; do
@@ -1690,6 +1712,71 @@ indep_checking_role() {
 }
 indep_author_role() { [[ " $INDEP_AUTHOR_ROLES " == *" $1 "* ]]; }
 
+# FR-020: the checking-role-to-variable table, closed and in ONE place
+# beside the role list above. The prefixes mirror the steady-state pin
+# each role already reads, so a profile reads as a pin and its fallback
+# on adjacent lines; the two -amendment recipes share GSP_AMEND_FALLBACK_
+# exactly as they share GSP_AMEND_PROVIDER/_MODEL today, and
+# spec-paraphrase gets a prefix despite having no steady-state pin -
+# it is a checking role under FR-008, so a lane that parks it is the
+# same defect.
+#
+# Both names are written out IN FULL rather than assembled from the role
+# name the way role_override assembles its own (bin/gsp:38-48). FR-025 is
+# the reason: tests/skill rejects a profile that assigns a GSP_* name no
+# code reads, and a prefix built at run time is a name that guard cannot
+# find. All ten literals live here.
+indep_fallback_vars() {   # indep_fallback_vars <recipe> -> "<PROV> <MODEL>"
+  case $1 in
+    pr-review)
+      printf '%s %s' GSP_REVIEW_FALLBACK_PROVIDER \
+                     GSP_REVIEW_FALLBACK_MODEL ;;
+    spec-review)
+      printf '%s %s' GSP_SPEC_REVIEW_FALLBACK_PROVIDER \
+                     GSP_SPEC_REVIEW_FALLBACK_MODEL ;;
+    spec-verify)
+      printf '%s %s' GSP_SPEC_VERIFY_FALLBACK_PROVIDER \
+                     GSP_SPEC_VERIFY_FALLBACK_MODEL ;;
+    spec-review-amendment|pr-review-amendment)
+      printf '%s %s' GSP_AMEND_FALLBACK_PROVIDER \
+                     GSP_AMEND_FALLBACK_MODEL ;;
+    spec-paraphrase)
+      printf '%s %s' GSP_PARAPHRASE_FALLBACK_PROVIDER \
+                     GSP_PARAPHRASE_FALLBACK_MODEL ;;
+    *) return 1 ;;
+  esac
+}
+
+# FR-020: the one rung an operator named, for one role, in writing -
+# resolved to "<provider>|<model>", or nothing at all.
+#
+# BOTH HALVES, OR NOTHING. A fallback rung has to be an exact
+# provider/model because FR-009's identical test is on that exact string,
+# so a pair with one half set is ignored and says which half is missing -
+# never a half-resolved rung, and never a silent drop. `quiet` is for the
+# lane gate, which resolves the same rung one call earlier: the operator
+# gets the note once, from the invocation that would have used it.
+indep_fallback_rung() {   # indep_fallback_rung <recipe> [quiet] -> "p|m"
+  local vars pv mv p m
+  vars=$(indep_fallback_vars "$1") || return 1
+  pv=${vars%% *}; mv=${vars#* }
+  p=${!pv:-}; m=${!mv:-}
+  if [[ -n $p && -z $m ]]; then
+    [[ ${2:-} == quiet ]] \
+      || note "$1: $pv is set but $mv is not - no fallback rung" \
+              "(ENS-GSP-INDEP-001 FR-020)"
+    return 1
+  fi
+  if [[ -z $p && -n $m ]]; then
+    [[ ${2:-} == quiet ]] \
+      || note "$1: $mv is set but $pv is not - no fallback rung" \
+              "(ENS-GSP-INDEP-001 FR-020)"
+    return 1
+  fi
+  [[ -n $p && -n $m ]] || return 1
+  printf '%s|%s' "$p" "$m"
+}
+
 # Best-effort exactly as `circuit` and `gsp_case` are: a missing helper
 # degrades to the behaviour before this unit existed (every rung
 # eligible, every round `unverified`) and never stops a round.
@@ -1887,6 +1974,61 @@ goose_run() {
     done
     rungs=("${bal_rungs[@]}")
     r0_p=${rungs[0]%%|*}; r0_m=${rungs[0]#*|}
+  fi
+
+  # ENS-GSP-INDEP-001 FR-020: the explicit reviewer fallback rung, and
+  # the amendment's whole point. In this repository's own lane the
+  # committed profile exports GSP_NO_FALLBACK=1, which skips the ladder
+  # block above, so a checking role's rung list was the pinned Codex
+  # reviewer ALONE: FR-009's partition over one element is a no-op,
+  # FR-010's same-vendor tail is empty by construction, and a spent
+  # Codex window parked the round under GSP_ON_LIMIT=wait rather than
+  # degrading it - the outcome OD-E00-1 rejected on the owner's own
+  # authority. The overnight runs only finished because a hand-written
+  # night env outside this repository re-pinned the reviewer.
+  #
+  # So a checking role gets ONE further rung, LAST, named per role in
+  # the environment (indep_fallback_vars above). Four clauses bound it:
+  #   - both halves or nothing, with a note naming the missing one;
+  #   - GSP_NO_FALLBACK does not cut it. That variable still means "the
+  #     LADDER does not run", unchanged, and this is not a ladder rung;
+  #     it is one rung an operator wrote down, for one role
+  #     (OD-GSP-INDEP-001-009);
+  #   - no duplicate: with the ladder live this is the normal case and
+  #     the append is a no-op;
+  #   - checking roles only. An author role reads no _FALLBACK_
+  #     variable, keeps rung 0 alone under GSP_NO_FALLBACK=1 and still
+  #     parks under GSP_ON_LIMIT=wait - a writer that swaps vendor
+  #     silently is the defect README.md:421-425 records, not this.
+  #
+  # It is appended HERE - after the ladder and after the balanced-pair
+  # reordering - so it is the last entry, and it then passes through
+  # FR-009's partition like any other candidate (FR-021). A fallback
+  # rung FR-009 calls identical is dropped with a `skip-independence`
+  # row and never restored, so naming the author's own model gets the
+  # refusal rather than a self-review.
+  #
+  # FR-023: the resolved key is retained for the `ok` arm, which asks
+  # "did the rung an operator NAMED serve?" by MEMBERSHIP and not by
+  # index - the same reason FR-010 retains keys rather than a position.
+  # Empty when nothing was appended, including the duplicate case, so
+  # the no-op append counts nothing.
+  INDEP_FALLBACK_KEY=""
+  local fbrung fbk _fbr _fbk
+  if indep_checking_role "$recipe" \
+     && fbrung=$(indep_fallback_rung "$recipe"); then
+    fbk="${fbrung%%|*}/${fbrung#*|}"
+    for _fbr in "${rungs[@]}"; do
+      _fbk="${_fbr%%|*}/${_fbr#*|}"
+      [[ $_fbr == "|" ]] && _fbk="$r0_p/$r0_m"
+      [[ $_fbk == "$fbk" ]] && { fbrung=""; break; }
+    done
+    if [[ -n $fbrung ]]; then
+      rungs+=("$fbrung")
+      INDEP_FALLBACK_KEY=$fbk
+      note "$recipe: $fbk is this role's named fallback rung - appended" \
+           "last, and filtered like any other (ENS-GSP-INDEP-001 FR-020)"
+    fi
   fi
 
   # Caller pins cannot bypass Contributor eligibility or self-review checks.
@@ -2418,6 +2560,35 @@ goose_run() {
       case "$cls" in
         ok)
           circuit_reset "${prov:-$r0_p}" "${mdl:-$r0_m}"
+          # ENS-GSP-INDEP-001 FR-023: one row each time the rung an
+          # operator NAMED is the rung that served, in the same
+          # six-column shape every other row uses. Decided by
+          # MEMBERSHIP against the key retained at selection, not by an
+          # index: the DashScope rung-0 drop shifts the list by one and
+          # the same-model collapse can remove entries from it, so a
+          # position recorded at selection does not survive what runs
+          # next.
+          #
+          # A separate row rather than a changed one: column 4 of the
+          # attempt row above is classify_out's class, which this unit
+          # does not own, and `gsp ladder` tallies column 4 generically
+          # so the new word needs no change there. It is not redundant
+          # with what exists either - the provenance line says
+          # `same-vendor fallback` for ANY tail rung and a
+          # `skip-independence` row counts rungs that were DROPPED, so
+          # neither distinguishes the rung an operator named from one
+          # the ladder happened to supply. Best-effort exactly as
+          # FR-012's row is. A fallback rung that was ATTEMPTED and
+          # failed needs no row: the attempt row already records that,
+          # and "served" is the countable event.
+          if [[ -n ${INDEP_FALLBACK_KEY:-} \
+                && ${prov:-$r0_p}/${mdl:-$r0_m} == "$INDEP_FALLBACK_KEY" ]]
+          then
+            printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" \
+              "$recipe" "${prov:-$r0_p}/${mdl:-$r0_m}" \
+              used-fallback-rung 0 "$rver" \
+              >> "$CACHE/fallback.log" 2>/dev/null || true
+          fi
           # ENS-GSP-INDEP-001 FR-007: the rung that SERVED, named to the
           # caller. Nothing in goose_run reported its chosen rung to its
           # caller before this, and FR-014's provenance line has no
@@ -8140,7 +8311,34 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_RETRIES=<n>       attempts per rung on a TRANSIENT error (default 2,
                            so 3 tries) with 15s/30s backoff.
      GSP_NO_FALLBACK=1     one rung only - the recipe's own model. Use when you
-                           are measuring a specific model, not shipping.
+                           are measuring a specific model, not shipping. It
+                           cuts the LADDER; it does not cut the named reviewer
+                           fallback rung below
+     --- the named reviewer fallback rung (ENS-GSP-INDEP-001 FR-020) ---
+     CHECKING ROLES ONLY. Each pair names ONE extra rung, appended LAST to
+     that role's rung list, so a pinned-only lane degrades instead of parking:
+     GSP_NO_FALLBACK=1 does not cut it, and GSP_ON_LIMIT=wait then parks a
+     checking role only when the pinned reviewer AND this rung are both spent.
+     Both halves or nothing: a pair with one half set is ignored and says so.
+     The rung is filtered like any other - it is partitioned by the
+     independence rule below, and a pair naming the author's own model is
+     DROPPED and the round refused, never honoured. No author role reads any
+     of these, and none of them is an escape hatch.
+     Each name is written out in full, not as <name>/_MODEL: FR-020 wants
+     every one of the ten findable by the name an operator exports.
+     GSP_REVIEW_FALLBACK_PROVIDER         pr-review
+     GSP_REVIEW_FALLBACK_MODEL
+     GSP_SPEC_REVIEW_FALLBACK_PROVIDER    spec-review
+     GSP_SPEC_REVIEW_FALLBACK_MODEL
+     GSP_SPEC_VERIFY_FALLBACK_PROVIDER    spec-verify
+     GSP_SPEC_VERIFY_FALLBACK_MODEL
+     GSP_AMEND_FALLBACK_PROVIDER          both -amendment recipes
+     GSP_AMEND_FALLBACK_MODEL
+     GSP_PARAPHRASE_FALLBACK_PROVIDER     spec-paraphrase
+     GSP_PARAPHRASE_FALLBACK_MODEL
+                           A round the named rung carried leaves one
+                           used-fallback-rung row in fallback.log, which is
+                           how often the explicit fallback was what served.
      GSP_PROBE_TIMEOUT=<s> per-probe timeout (default 120)
 
      --- pre-flight quota (ENS-GSP-QUOTA-001) ---

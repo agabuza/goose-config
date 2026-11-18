@@ -231,18 +231,18 @@ while IFS= read -r -d '' destination_recipe; do
   fi
 done < <(find "$repo_dir/recipes" -type f -name '*.yaml' -print0)
 
-rtk git -C "$repo_dir" add "${goose_config_paths[@]}" sync-goose-config
-rtk git -C "$repo_dir" add -u recipes
+git -C "$repo_dir" add "${goose_config_paths[@]}" sync-goose-config
+git -C "$repo_dir" add -u recipes
 
-if rtk git -C "$repo_dir" diff --cached --quiet; then
+if git -C "$repo_dir" diff --cached --quiet; then
   printf 'Goose configuration is already up to date.\n'
   exit 0
 fi
 
-rtk git -C "$repo_dir" diff --cached --check
-rtk git -C "$repo_dir" diff --cached --stat
+git -C "$repo_dir" diff --cached --check
+git -C "$repo_dir" diff --cached --stat
 
 if "$push_changes"; then
-  rtk git -C "$repo_dir" commit -m 'chore: sync Goose configuration'
-  rtk git -C "$repo_dir" push
+  git -C "$repo_dir" commit -m 'chore: sync Goose configuration'
+  git -C "$repo_dir" push
 fi

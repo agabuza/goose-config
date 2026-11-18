@@ -1,0 +1,167 @@
+# ENS-GSP-GATES-001 §4.9: the constitution's H-01 gate, on a machine.
+# Runs `bash tests/run` on every pull request (any base) and on every
+# push to main. Offline by construction (FR-024): the checkout and
+# FR-023's one conditional install are the only network use, and this
+# workflow reaches no secret, no model provider, no repository setting
+# and no API of any kind. It never calls `run_gates`; it invokes the
+# suite directly, which is what H-01 names.
+name: gate
+
+on:
+  # FR-022: no `branches:` filter. A PR onto main, onto a shared
+  # feature branch such as feat/guardrail-metrics, and onto a stacked
+  # spec/* branch are each gated, which is how this corpus's PRs are
+  # actually opened (specs/state/queue.md). No `paths:` filter either:
+  # tests/corpus reads the corpus itself, so a doc-only PR can turn
+  # this red exactly as a change to bin/gsp can.
+  pull_request:
+  push:
+    branches: [main]
+
+# FR-024: read the tree, nothing more. No job may widen this.
+permissions:
+  contents: read
+
+# FR-025: a superseded run of the same pull request is noise, so it is
+# cancelled. A push run on main is not: main's history keeps one
+# result per commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    # FR-025: the suite takes about ten minutes on the owner's host, a
+    # runner is slower than that laptop, and a case that hangs must
+    # cost half an hour rather than the six-hour default.
+    timeout-minutes: 30
+    steps:
+      # The default ref on a pull_request run is the merge result,
+      # which is the ref FR-022 gates: three of the four regressions
+      # in §2 were green on the branch that introduced them and red
+      # only on the merge.
+      - uses: actions/checkout@v4
+
+      # Several suites drive gsp under `env -i` with a fixture HOME, which
+      # drops tests/run's GIT_CONFIG_* pin; git then derives an identity
+      # from the account, which works on a workstation and fails on a
+      # runner ("empty ident name"). The system file survives `env -i`.
+      - name: git identity for fixture commits
+        shell: bash
+        run: |
+          sudo git config --system user.name 'gsp ci fixture'
+          sudo git config --system user.email fixture@gsp.invalid
+
+      - name: preflight - every tool the suite executes
+        shell: bash
+        run: |
+          # FR-023: one entry per tool `bash tests/run` executes, with
+          # what needs it beside it. The suite is offline and shims the
+          # three CLIs it drives, so a missing entry surfaces minutes
+          # in as a recipe that "does not parse" rather than as an
+          # error naming the tool. Checked here instead.
+          entries=(
+            "bash|tests/run itself and every suite it sources"
+            "git|the fixture repositories tests/continuity builds"
+            "python3|every libexec/ helper and every parse case"
+            "flock|the review lock, and tests/review-lock"
+            "timeout|the per-gate wall clock tests/hardening drives"
+            "mktemp|every suite's throw-away tree, under TMPDIR"
+            "stat|the file-mode assertions each suite makes"
+            "date|the log stamps tests/provenance reads back"
+            "find|the cache sweeps tests/provenance drives"
+            "xargs|those same sweeps, in libexec/gsp-clean"
+            "grep|an assertion in very nearly every case"
+            "sed|the version and header reads across the suites"
+            "awk|the library split tests/gates and tests/hardening take"
+          )
+          missing=()
+          for e in "${entries[@]}"; do
+            tool=${e%%|*}; needs=${e#*|}
+            if command -v "$tool" >/dev/null 2>&1; then
+              echo "found    $tool - $needs"
+            else
+              echo "MISSING  $tool - $needs"
+              missing+=("$tool")
+            fi
+          done
+          # The one entry that is not certain on this image: PyYAML,
+          # imported by libexec/gsp-recipe-lint and by the parse cases
+          # in tests/hardening, tests/amendment and tests/ci. It must
+          # be importable by the very python3 the gate will use.
+          if python3 -c 'import yaml' 2>/dev/null; then
+            echo "found    yaml - recipe and workflow parsing (PyYAML)"
+          else
+            echo "MISSING  yaml - recipe and workflow parsing (PyYAML)"
+            echo "installing the one package this preflight may install"
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends python3-yaml
+            python3 -c 'import yaml' \
+              || { echo "preflight: yaml is still not importable" >&2
+                   exit 1; }
+            echo "installed yaml - recipe and workflow parsing (PyYAML)"
+          fi
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "preflight: entry not found: ${missing[*]}" >&2
+            exit 1
+          fi
+          echo "preflight: every entry accounted for"
+
+      - name: bash tests/run
+        shell: bash
+        run: |
+          # FR-022: the suite's status is the step's. The capture below
+          # records it and re-raises it unchanged at the end; nothing
+          # here reads it and decides for itself, and there is no
+          # continue-on-error anywhere in this file.
+          set -o pipefail
+          log="$RUNNER_TEMP/gate.log"
+          status=0
+          bash tests/run 2>&1 | tee "$log" || status=$?
+          # FR-027: tests/ci extracts the block between the two
+          # markers below and drives it over captured fixtures, so the
+          # block reads only $log, $GITHUB_SHA and
+          # $GITHUB_STEP_SUMMARY - never $status.
+          # --- gate summary begin
+          {
+            echo "### gate"
+            echo
+            echo "- commit: \`$GITHUB_SHA\`"
+            ok=$(sed -n 's/^\(ok: [0-9]\+ checks passed\)$/\1/p' \
+                   "$log" | tail -n 1)
+            if [ -n "$ok" ]; then
+              echo "- \`$ok\`"
+            else
+              bad=$(sed -n 's/^\(FAIL: .*\)$/\1/p' "$log" | tail -n 1)
+              echo "- \`${bad:-FAIL: the gate printed no closing line}\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          # --- gate summary end
+          exit "$status"
+
+  gate-result:
+    # FR-026: one stable name for this workflow's outcome, and the one
+    # name the owner can later mark a required check (§0.4). It fails
+    # unless every other job in this file reported success - a job that
+    # failed, was cancelled or was skipped makes it fail, which
+    # success() alone does not do for a skipped job.
+    name: gate-result
+    needs: [gate]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every needed job must have reported success
+        shell: bash
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "needed results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != success ]; then
+              echo "a needed job reported '$r', not success" >&2
+              exit 1
+            fi
+          done
+          echo "every needed job reported success"
