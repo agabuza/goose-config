@@ -7,8 +7,9 @@
 # (ENS-GSP-SKILL-001 FR-016), recipes/<rest> ->
 # ~/.config/goose/recipes/<rest> - the installed recipe tree bin/gsp
 # itself reads (ENS-GSP-SPECQ-001 FR-007). Mode is 755 under
-# skills/*/scripts/, 644 for *.md and *.json, 755 for every other
-# listed path.
+# skills/*/scripts/, 644 for *.md, *.json and *.yaml, 755 for every
+# other listed path (*.yaml added by ENS-GSP-METRICS-001 FR-021, so a
+# checked-in data file does not install executable).
 bin/gsp
 libexec/gsp-amendment
 libexec/gsp-asbuilt
@@ -19,6 +20,7 @@ libexec/gsp-circuit
 libexec/gsp-clean
 libexec/gsp-decide
 libexec/gsp-drift
+libexec/gsp-metrics
 libexec/gsp-models
 libexec/gsp-quota
 libexec/gsp-receipts
@@ -30,6 +32,7 @@ libexec/gsp-spec-index
 libexec/gsp-telemetry
 libexec/gsp-usage
 libexec/gsp-verdict
+libexec/metrics-thresholds.yaml
 libexec/models.json
 recipes/templates/spec-skeleton.md
 skills/gsp-operator/SKILL.md

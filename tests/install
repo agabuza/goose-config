@@ -468,7 +468,9 @@ def dest(rel):
 def mode(rel):
     if rel.startswith("skills/") and "/scripts/" in rel:
         return "755"
-    if rel.endswith(".md") or rel.endswith(".json"):
+    # ENS-GSP-METRICS-001 FR-021 adds *.yaml to the 644 class: a
+    # checked-in data file must not install executable.
+    if rel.endswith((".md", ".json", ".yaml")):
         return "644"
     return "755"
 

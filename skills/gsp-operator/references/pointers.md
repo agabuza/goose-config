@@ -16,6 +16,8 @@ one bounded exception, because their content *is* assignments.
 | the open owner findings | `gsp decide <pr>` |
 | a document in plain language | `gsp paraphrase <pr\|spec>` |
 | what has drifted since the last sweep | `gsp asbuilt`'s newest report |
+| whether a guardrail moved this week | `gsp metrics diff` |
+| which guardrail limit breached | `gsp metrics check` |
 | the queue | `specs/state/queue.md` |
 | the decisions register | `specs/state/decisions.md` |
 | the house rules | `specs/constitution.md` |
@@ -41,6 +43,13 @@ value:
   ENS-GSP-ASBUILT-001, overridden by `--max N`; the sweep writes its
   report under `$GSP_CACHE/asbuilt/`, one file per date. Current value
   from `gsp help`.
+- the guardrail limits — `libexec/metrics-thresholds.yaml`, owned by
+  ENS-GSP-METRICS-001, and deliberately NOT overridable by any
+  `GSP_*` name: changing a limit is a reviewed PR, which is the whole
+  mechanism. The weekly snapshot's cadence is
+  `GSP_METRICS_EVERY_DAYS` and its off switch is `GSP_METRICS_AUTO`;
+  both current values from `gsp help`. Snapshots land under
+  `$GSP_CACHE/metrics/`, one file per ISO week.
 
 Resolve any document by id rather than by remembered path:
 `gsp spec path <id>`. Check the corpus with `gsp index check`.

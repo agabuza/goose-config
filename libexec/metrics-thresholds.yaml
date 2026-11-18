@@ -1,0 +1,206 @@
+# The guardrail-metric limits (ENS-GSP-METRICS-001 FR-019, §5.6).
+#
+# Checked in and installed by install-manifest.txt, so changing a limit
+# is a reviewed PR. That review IS the mechanism, not a side effect of
+# where the file sits (OD-GSP-METRICS-001-002): no environment variable
+# overrides a limit, and `gsp metrics check` refuses to exit 0 when this
+# file is missing or does not parse (FR-020) - a check that passes
+# because its rules could not be read is worse than no check.
+#
+# Every row addresses EXACTLY ONE scalar of a snapshot (FR-031), in
+# three fields:
+#   id      - the metric record
+#   scope   - overall | per-role | per-vendor, and it MUST agree with
+#             the `shape` the snapshot declares for that id
+#   select  - the component name, from the names §5.4 fixes for that
+#             metric; required exactly when the addressed value is a
+#             distribution, and null or absent otherwise
+# A fourth, optional `only` narrows a group to a list of its keys and is
+# allowed on a group scope alone. Any row that does not resolve to one
+# scalar is a file error naming that row, never a silently skipped one.
+#
+# A per-role or per-vendor row is evaluated once per group member
+# present: every member against this same limit, every breaching member
+# writing its own incident naming itself. `each` is the only
+# aggregation this unit defines - no mean, no max-of-members, no
+# fraction-of-members, because each of those lets one bad role hide
+# behind the rest.
+#
+# `op` is min (breach below), max (breach above), min_delta_pct and
+# max_delta_pct (against the previous snapshot) or
+# max_delta_pct_baseline (against the stored baseline).
+#
+# The coverage rule is NOT a row here. "A family at zero coverage
+# breaches" is FR-018: it carries no id, scope or select, it is not
+# subject to the ratification below, and it is stated as a requirement
+# precisely so that it is not a line somebody could edit.
+#
+# Every limit below is a PROPOSAL (OD-GSP-METRICS-001-003), carried at
+# `ratified: false` until the owner ratifies after two weekly snapshots
+# (OD-GSP-METRICS-001-013). `check` says so on every line it prints
+# (FR-022). An unratified threshold still breaches and still writes its
+# incident - a proposal that did nothing for two weeks would produce no
+# evidence to ratify from.
+version: 1
+thresholds:
+  - id: A1
+    scope: per-role
+    select: null
+    op: min
+    limit: 0.85
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C, proposed - the first rung should
+      answer for 85% of a role's runs
+
+  - id: A2
+    scope: overall
+    select: rung_2_plus
+    op: max
+    limit: 0.05
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C, proposed - carried as its own
+      component so this row needs no arithmetic
+
+  - id: A3
+    scope: overall
+    select: same_vendor
+    op: max
+    limit: 0.20
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C, proposed - a same-vendor
+      fallback is a last resort, not a fifth of all reviews
+
+  - id: A3
+    scope: overall
+    select: unverified
+    op: max
+    limit: 0.00
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C read literally ("unverified >0");
+      two rows because A3's two limited shares are two addresses
+
+  - id: B1
+    scope: per-role
+    select: null
+    op: max
+    limit: 0.10
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C, proposed - a role hitting its
+      cap in a tenth of its sessions means the cap is too tight
+
+  - id: B3
+    scope: per-role
+    select: null
+    op: max_delta_pct
+    limit: 30
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C, proposed. per-role on purpose,
+      so a 30% rise in one role breaches for that role rather than
+      being averaged away across the others
+
+  - id: B5
+    scope: overall
+    select: null
+    op: min_delta_pct
+    limit: -10
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C, proposed. An ASCII sign - a
+      typographic minus would parse as a string and compare as one
+
+  - id: B6
+    scope: per-role
+    select: p90
+    op: max
+    limit: 1
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C, proposed. `only` because a
+      compaction on a writer role is expected work and on a review
+      role means the reviewer ran out of context; the limit is
+      meaningless applied to both
+    only: [pr-review, spec-review, pr-review-amendment,
+           spec-review-amendment]
+
+  - id: C1
+    scope: overall
+    select: p50
+    op: max
+    limit: 2
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C ("p50 >2") with the
+      cap-equals-p90 clause dropped - the round cap is per-PR and
+      overridable, so a threshold against it would move under its own
+      subject (OD-GSP-METRICS-001-003)
+
+  - id: C2
+    scope: overall
+    select: max_ratio
+    op: max
+    limit: 1.0
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C, proposed. max_ratio and not a
+      mean, because one PR whose findings grew is the signal and a
+      mean would absorb it
+
+  - id: C3
+    scope: overall
+    select: null
+    op: max
+    limit: 0.10
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C, proposed. A PROXY for re-raise,
+      labelled so in the metric's own basis (§2.4)
+
+  - id: C6
+    scope: overall
+    select: null
+    op: max
+    limit: 1
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C, proposed - more than one
+      reasoned round-cap raise a week is a pattern, not an exception
+
+  - id: C7
+    scope: overall
+    select: null
+    op: max
+    limit: 0.02
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C, proposed - an invalid verdict
+      halts a round, so even 2% is generous
+
+  - id: C8
+    scope: overall
+    select: null
+    op: max
+    limit: 0.00
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C, proposed - an inconsistent
+      verdict is a defect in the reviewer's own output
+
+  - id: D2
+    scope: overall
+    select: null
+    op: max
+    limit: 0
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C, proposed. A refusal spends
+      nothing, but it also means a round did not happen
+
+  - id: D3
+    scope: overall
+    select: null
+    op: max
+    limit: 4
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C, proposed - more than four
+      reviews of one PR in one day is a loop, not a review
+
+  - id: D4
+    scope: overall
+    select: null
+    op: max
+    limit: 1
+    ratified: false
+    why: assessment 2026-11-13 §4.2 C, proposed. Brittle by
+      construction - the halt writes no incident, so §7 carries the
+      residual risk and tests/metrics pins the match
