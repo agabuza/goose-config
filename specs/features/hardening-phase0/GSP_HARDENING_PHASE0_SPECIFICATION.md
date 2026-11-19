@@ -4,7 +4,7 @@
 **Status:** Proposed — OD-GSP-HARD-001-001 is `accepted` (owner,
 2026-10-20), so FR-027's gate is satisfied and implementation may begin
 once this specification merges. FR-005's pr-fix default is 2400.
-**Version:** 1.0.3
+**Version:** 1.0.4
 
 ## 1. Purpose
 
@@ -39,6 +39,16 @@ behaviour change.
 - #24: `sync-goose-config` only copies installed -> repo (sync-goose-config
   lines 27-56); a stale local install would revert merged PR #15 on the
   next sync.
+- #160: `gsp status` exits 1 at the first open PR with no local worktree
+  instead of listing every open PR. At bin/gsp:4856,
+  `w=$(worktree_for_pr "$n" 2>/dev/null || echo '(no worktree)')` places
+  the `|| echo` fallback *inside* the command substitution. `worktree_for_pr`
+  (bin/gsp:2846) calls `die` (bin/gsp:157) when no worktree matches, and
+  `die` calls `exit 1`, which terminates the substitution's subshell
+  outright before that subshell's own `||` can run. The assignment `w=...`
+  therefore fails with the subshell's exit 1, unguarded by any fallback,
+  and `set -e` (bin/gsp:8) ends the command there, truncating the listing
+  after the first worktree-less PR.
 
 ## 3. Scope
 
@@ -374,6 +384,24 @@ register that `§8` named before ENS-GSP-CORPUS-001 FR-006 deleted it is
 now `specs/state/decisions.md`, generated from that record. Verified
 2026-10-20: the record reads `accepted`.
 
+### 4.11 Status listing completeness
+
+| ID | Requirement |
+|---|---|
+| **FR-028** | `gsp status` lists every open PR regardless of worktree. |
+
+**FR-028.** `gsp status` lists every open PR, one block each, whether or
+not a local worktree is checked out on its branch. A PR with no worktree
+shows `worktree: (no worktree)` and the listing continues to the next
+PR; the command exits 0. The fallback that produces `(no worktree)`
+MUST guard the assignment itself, not sit inside `worktree_for_pr`'s own
+command substitution, so that `die`'s `exit 1` cannot trip `set -e`
+before the fallback runs.
+*Acceptance:* a fixture git checkout and a stubbed `gh` listing two open
+PRs, the first with no worktree and the second with one; `gsp status`
+exits 0, shows `(no worktree)` for the first and the worktree path for
+the second.
+
 ## 5. Non-goals
 
 Phase 1/2 items (#25-#47) are explicitly out of scope: GitHub receipts,
@@ -408,4 +436,4 @@ This specification is satisfied when:
 8. The owner has reviewed and merged it (ENS-WORKFLOW-001 §5); this
    specification PR itself is never self-merged.
 
-**History:** see specs/changes/, newest v1.0.3
+**History:** see specs/changes/, newest v1.0.4
