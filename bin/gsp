@@ -4853,7 +4853,12 @@ status)
     -q '.[] | [.number, .headRefName, (if .isDraft then "draft" else .mergeable end), .title] | @tsv' \
   | while IFS=$'\t' read -r n branch state title; do
       r=$(rounds_done "$n" 2>/dev/null || echo '?')
-      w=$(worktree_for_pr "$n" 2>/dev/null || echo '(no worktree)')
+      # The fallback sits OUTSIDE the substitution: worktree_for_pr
+      # dies when no worktree is checked out, and that exit ends the
+      # substitution's own subshell before an inner `|| echo` can run,
+      # so the failed assignment tripped `set -e` and ended `gsp status`
+      # at the first PR with no local worktree (issue #160).
+      w=$(worktree_for_pr "$n" 2>/dev/null) || w='(no worktree)'
       printf '#%s  %s\n    branch:   %s\n    rounds:   %s answered\n    worktree: %s\n    title:    %s\n\n' \
         "$n" "$state" "$branch" "$r" "$w" "$title"
     done
