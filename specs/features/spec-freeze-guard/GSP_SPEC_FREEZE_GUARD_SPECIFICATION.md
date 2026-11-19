@@ -604,11 +604,15 @@ implementation.
 |---|---|---|
 | `mixed` | one commit touches a frozen and a non-`specs/` path | one push |
 | `late` | a commit at or after the boundary touches a frozen path | re-amend |
-| `evil-merge` | a merge commit's own diff against its first parent touches a frozen path neither parent independently contributes | a spec edit smuggled in on a merge |
+| `evil-merge` | a merge's own diff touches a frozen path | smuggled merge |
 
 `mixed` is reported wherever it occurs in the range, including before
 the boundary: a single commit carrying both is the combination FR-002
-forbids and §2.2 is the only thing that permits. `evil-merge` is
+forbids and §2.2 is the only thing that permits. `evil-merge`'s rule in
+full: a merge commit's own diff against its first parent touches a
+frozen path that neither parent independently contributes to the
+merge — a specification edit smuggled in on the merge commit itself,
+rather than carried in by either parent's own history. `evil-merge` is
 reported against the merge commit itself, which the range never walks,
 so it is always printed as its own line rather than folded into a
 boundary position.
@@ -625,8 +629,15 @@ decided without a judgement call:
 | goose-config #163 | code only | clean |
 | goose-config #154 | `specs/state/queue.md` only | clean (§5.2) |
 | the §2 step 5 shape | spec commits, then code | clean |
-| a `Merge origin/<base>` alone, carrying nothing of its own | every commit it brings in is already reachable from the base | clean |
-| a feature-to-feature merge whose non-first parent carries a `specs/` edit | the edit reaches head only through the merge's second parent | `late`, naming that parent's commit |
+| `Merge origin/<base>` alone | nothing of its own | clean |
+| a feature-to-feature merge | `specs/` edit, 2nd parent | `late` |
+
+The two merge rows above, in full: a `Merge origin/<base>` commit that
+carries nothing of its own is clean because every commit it brings in
+is already reachable from the base. A feature-to-feature merge whose
+non-first parent carries a `specs/` edit is `late`, naming that
+parent's commit, because the edit reaches head only through the
+merge's second parent.
 
 ### 5.2 Guard 1: the allowed exceptions, named exactly
 
