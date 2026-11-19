@@ -7,9 +7,9 @@ owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
 `OD-GSP-SPECQ-001-001`, `-002` and `OD-E06-1` are `accepted`; `-003`,
 `-004` and `-005` are `proposed` delegated calls at the defaults §6 is
 drafted to (§0.4), gating nothing.
-**Version:** 1.0.2
-**History:** see specs/changes/, newest v1.0.2
-**Date:** 2026-11-10
+**Version:** 1.0.3
+**History:** see specs/changes/, newest v1.0.3
+**Date:** 2026-11-19
 **Owners:** the repository owner (adoption, the three accepted records
 and the three proposed delegated calls of §0.4); no other approver.
 **Related specifications:** ENS-GSP-HYG-001 (FR-006, the static
@@ -443,6 +443,44 @@ it, and the suite's two assertions — `-h`/`--help` prints
 `usage: gsp <cmd>`, and nothing is written under `$GSP_CACHE` — are
 satisfiable by a command that validates its argument before it writes.
 
+**The paragraphs below, added for §6.9, are measured 2026-11-19 against
+this worktree's base commit (`24c4fc9`).**
+
+**`resolve_spec`'s worktree loop matches a literal path, never a
+document id.** `resolve_spec` (`bin/gsp:3957-3997`) resolves an
+`ENS-…` id through `spec_index path` (`:3966-3973`), which reads
+$MAIN's own prebuilt index and nothing else, then falls through to a
+loop over `git -C "$MAIN" worktree list --porcelain` (`:3981-3986`)
+that tests `[[ -r $wt/$1 ]]` — the id joined to the worktree root as if
+it were a relative path. An id is never a relative path, so that test
+fails in every worktree, every time, and the loop finds nothing a
+header match (`spec_id_of`, `:3877-3883`) would have. The final failure
+message (`:3995-3996`) is unconditional on the argument's shape —
+`tried it as given, under $ORIGPWD, under $MAIN$idx_tried, and every
+registered worktree` prints whether the argument was an id or a path,
+so a reader cannot tell which attempts were ever real. Where
+`$ORIGPWD` equals `$MAIN` — the common case for a lane run from $MAIN
+itself — the message still names them as two places, because the two
+strings differ even when the directory does not.
+
+**`gsp specpr` holds the branch before it resolves the spec, and does
+not pass it on.** `bin/gsp:7717-7722`: `br=$2` is bound two lines
+before `f=$(resolve_spec "$spec")`, so the one call site that already
+knows which branch's worktree is the right one to check first passes
+`resolve_spec` nothing about it. Evidence, 2026-11-19: `gsp specpr
+ENS-GSP-FREEZE-001 spec/spec-freeze-guard-for-gsp-goose-config-i…` died
+with "cannot read spec … tried … every registered worktree" although
+the document was committed in that branch's own, already-registered
+worktree.
+
+**No incident is written when `resolve_spec` dies.** Neither `die`
+call inside it (`:3989-3994`, `:3995-3996`) is preceded by a call to
+`incident()` (`bin/gsp:297-305`), unlike every other failure class the
+comment at `bin/gsp:293-295` lists, or the three kinds later units
+added to it (`round-cap`, `refusal`, `review`). A resolution failure is
+therefore invisible to `gsp incidents` and to retro, however many times
+it recurs.
+
 **ENS-GSP-INDEP-001 is not in this corpus.** `grep -rn INDEP specs/`
 matches nothing at the base commit; the document exists on the branch
 `feat/gsp-reviewer-independence` (read there 2026-11-10) and is not
@@ -487,6 +525,13 @@ to `tests/prguard`'s `PG_CMDS` list; the paraphrase cases in
 one-line amendment to its FR-008 list that FR-019 orders, with its
 change file.
 
+Also in scope, from v1.0.3: in `bin/gsp`, `resolve_spec`'s id
+resolution across every registered worktree's own documents, its
+optional branch-priority argument, the one call site (`gsp specpr`)
+that passes it, the corrected failure message and the new
+`incidents.log` row on a resolution failure (§6.9); and the
+corresponding cases in `tests/specq`.
+
 Out of scope: `recipes/spec-author.yaml`,
 `recipes/spec-review-amendment.yaml`, `recipes/spec-verify.yaml`,
 `recipes/intake.yaml` and every other recipe; the review response schema
@@ -502,6 +547,11 @@ any change to `libexec/gsp-review-io`; ENS-WORKFLOW-001 FR-012 and
 FR-013; `recipes/spec-review.yaml`'s and `recipes/spec-verify.yaml`'s
 parameters; `SKILL.md`'s step list; and testing
 ENS-GSP-INDEP-001's rung filter, which is that unit's own gate.
+
+Also out of scope, from v1.0.3: `resolve_spec`'s path-argument search
+order, which is unchanged (§6.9 FR-023); passing a branch argument from
+any call site other than `gsp specpr`; and the index drift risk
+`spec_index` already owns, which §6.9 does not touch.
 
 ## 4. Alternatives considered
 
@@ -582,6 +632,27 @@ The rows below belong to §6.8, added by v1.0.2.
 - **Key the output file to the PR number.** Recorded as
   OD-GSP-SPECQ-001-005 (§0.4); the call taken keys it to the document,
   so one document has one paraphrase.
+  *Rejected by drafter (proposed).*
+
+The rows below belong to §6.9, added by v1.0.3.
+
+- **Give every `resolve_spec` caller a branch argument, not only `gsp
+  specpr`.** Issue #166's evidence names one call site; `gsp spec`,
+  `gsp verify`, `gsp paraphrase`, `gsp body`, `gsp build` and `gsp
+  feature` resolve from $MAIN or from a worktree they already picked by
+  another route, and widening all of them is a separate unit with its
+  own evidence. *Rejected by drafter (proposed).*
+- **Keep `spec_index` as the only id lookup and treat the worktree
+  header scan as a fallback tried after it.** The index is built from
+  $MAIN alone and does not learn an unmerged worktree's documents, so
+  whether an id resolved would then depend on whether $MAIN's index
+  happened to be stale — a fact the caller cannot see — rather than on
+  the stated, deterministic order FR-022 gives it.
+  *Rejected by drafter (proposed).*
+- **Write one `incidents.log` row per place tried, not one per failed
+  call.** It would turn a single unresolvable argument into a burst of
+  rows proportional to the number of registered worktrees, drowning
+  `gsp incidents summary`'s count for every other failure class.
   *Rejected by drafter (proposed).*
 
 ## 5. Risks and failure modes
@@ -680,6 +751,26 @@ The rows below belong to §6.8, added by v1.0.2.
   through the existing ladder classification. Mitigated: FR-017 item 4
   makes that halt non-zero and write no file, so a truncated
   paraphrase is never mistaken for a complete one.
+
+The rows below belong to §6.9, added by v1.0.3.
+
+- **Scanning every registered worktree's documents by header on every
+  id lookup is slower than the stale $MAIN-only index.** Noticed by:
+  nobody in the normal case; an operator with many registered
+  worktrees, if a lookup feels slow. **Accepted** — correctness beats
+  the index's speed here, and §2's evidence is a handful of registered
+  worktrees on one contributor's machine, not hundreds.
+- **A misspelled branch argument silently loses its priority instead
+  of erroring.** Noticed by: nobody — a branch with no registered
+  worktree simply contributes nothing to try first. **Accepted** — the
+  general order (FR-022) is itself deterministic, so a wrong `$br`
+  still finds the id if it exists in exactly one place, and resolves
+  to the same place every other caller already would.
+- **A new incident kind, `spec`, is not yet named in the comment at
+  `bin/gsp:293-295`.** Noticed by: a reader of that comment, until it
+  is extended. **Accepted** — the comment already says "plus the kinds
+  later units added of their own" and names three; `tests/specq` is the
+  gate on FR-025's row, not that comment.
 
 ## 6. Requirements
 
@@ -1370,7 +1461,117 @@ foreign pin, a shim that records a `gh pr comment`, a usage table with
 the row removed, an 81-column line — and each asserted to fail; plus
 one case asserting the real tree passes every check.
 
-### 6.9 Implementing-PR hand-off
+### 6.9 `resolve_spec` finds an id across every worktree, honestly
+
+| ID | Requirement |
+|---|---|
+| **FR-022** | An id is found by header in every worktree; branch first. |
+| **FR-023** | A path's search order is unchanged; branch affects ids only. |
+| **FR-024** | The failure message names only places searched, each once. |
+| **FR-025** | A resolution failure writes exactly one `incidents.log` row. |
+
+**FR-022.** `resolve_spec` takes an optional second argument, a branch
+name: `resolve_spec <path|id> [branch]`. When the first argument is a
+document id — the same shape the existing index lookup already tests,
+`${1,,} == ens-*` (`bin/gsp:3966`) — resolution is no longer limited to
+$MAIN's prebuilt index. For every git worktree `$MAIN` has registered
+(`git -C "$MAIN" worktree list --porcelain`, which already lists $MAIN
+itself as its own first entry), `resolve_spec` finds the specification
+document under that worktree whose own header states the id — the
+same header `spec_id_of` (`bin/gsp:3878`) already reads,
+`**Specification ID:**` or `**Document ID:**` — and returns the first
+such match in this order:
+
+1. If a branch was named and a worktree is registered on it, that
+   worktree is searched first.
+2. Then every other registered worktree, in the order `git worktree
+   list` reports them (which places $MAIN first, unless a named
+   branch's worktree already took that slot).
+
+The first id match in that order wins, deterministically: an id
+present in two or more registered worktrees resolves to the same one
+for the same arguments, every time. `gsp specpr <spec> <branch>
+"<change>"` (`bin/gsp:7713-7722`) is the one call site that passes a
+branch: it already binds `br=$2` before it resolves the spec, so it
+passes that value straight through — `resolve_spec "$spec" "$br"` in
+place of today's `resolve_spec "$spec"`. Every other call site (`gsp
+spec`, `spec get`, `spec path`, `verify`, `paraphrase`, `body`,
+`build`, `feature`) passes no second argument, and its resolution,
+whether by id or by path, is unaffected (§4, "give every caller a
+branch argument" rejected).
+*Acceptance:* `tests/specq` asserts, against a fixture whose `$MAIN`
+checkout holds no document stating a given id and whose one other
+registered worktree does, that `resolve_spec <id>` with no branch
+argument returns that worktree's path; against a second fixture where
+two registered worktrees both hold a document stating the same id,
+that `resolve_spec <id> <branch-of-the-second>` returns the second
+worktree's path though `git worktree list` reports the first one
+first, and that the same call with no branch argument returns the
+first worktree's path on a repeated run.
+
+**FR-023.** A path argument's search order is unchanged: as given,
+under `$ORIGPWD`, under `$MAIN`, then every registered worktree joined
+to the same relative path (`bin/gsp:3959-3961`, `:3982-3986`) — the
+order FR-022 does not touch. A branch argument passed to
+`resolve_spec` has no effect on a path argument's resolution or order;
+it is consulted only when the first argument is read as a document id
+(FR-022).
+*Acceptance:* `tests/specq` asserts, against a fixture where
+`$ORIGPWD`, `$MAIN` and a registered worktree each hold a different
+file at the same relative path, that `resolve_spec <path>` returns the
+`$ORIGPWD` copy both with and without a trailing branch argument.
+
+**FR-024.** `resolve_spec`'s failure message names each place it
+actually searched exactly once, and states whether the argument was
+read as a document id or as a path, before the `it is not on
+origin/$base either` observation it already carries (`bin/gsp:3989-3996`):
+
+- For a path argument, the places are "as given", `$ORIGPWD`, `$MAIN`
+  and "every registered worktree" — `$ORIGPWD` and `$MAIN` named once
+  each even where they are the same directory, because they are one
+  place searched, not two, when the operator runs from $MAIN itself.
+  The index is never tried for a path and is never named.
+- For a document id, the places are the named branch's worktree, when
+  one was given, then every registered worktree's own documents, in
+  FR-022's order. "As given", `$ORIGPWD` and `$MAIN`-as-a-literal-path
+  are never named, because they are never tried for an id.
+
+Today's message names "as given, under $ORIGPWD, under $MAIN … and
+every registered worktree" unconditionally on the argument's shape
+(§2); that is the misreport this item corrects.
+*Acceptance:* `tests/specq` asserts, against a fixture run with
+`$ORIGPWD` equal to `$MAIN`, that an unresolvable path argument's
+message never names both "$ORIGPWD" and "$MAIN" as separate places;
+that an unresolvable id argument's message states it was read as a
+document id and never claims "as given" or "$ORIGPWD" were tried; and
+that an unresolvable path argument's message states it was read as a
+path and never claims the id-only places were tried.
+
+**FR-025.** Every exit `resolve_spec` takes through `die` — the
+"exists on origin/$base but in no checkout" branch and the final
+"cannot read spec" branch (`bin/gsp:3989-3996`) — first writes exactly
+one row to `incidents.log` through the existing `incident()` helper
+(`bin/gsp:297-305`), the same tab-separated shape every other incident
+uses: kind `spec`, subject the argument as given (with the branch name
+appended when one was named), result `unresolved`, and a detail
+carrying the same places FR-024's message names and whether the
+argument was read as an id or a path. Exactly one row per failing
+`resolve_spec` invocation, never one per place tried (§4), so a caller
+that retries the same unresolvable argument is not disguised as a
+storm of distinct incidents. The row is written before `die`'s own
+`exit 1` (`bin/gsp:157`) ends the process.
+
+This makes an unresolved spec a visible incident to `gsp incidents`
+and to retro and metrics, the way a quota halt, a gate failure or a
+round-cap override already are (§2), rather than a message only the
+operator who triggered it ever reads.
+*Acceptance:* `tests/specq` asserts, against a fixture call to
+`resolve_spec` with an argument that resolves nowhere, that
+`incidents.log` gains exactly one new row with kind `spec` and result
+`unresolved`, that the row's detail distinguishes the id and the path
+case per FR-024, and that the command's own exit status is non-zero.
+
+### 6.10 Implementing-PR hand-off
 
 Every obligation this document places on the implementing PR's body:
 
@@ -1392,7 +1593,11 @@ Every obligation this document places on the implementing PR's body:
 | §6.8 FR-019 | Which of the two cases applied; the amendment if owed. |
 | §6.8 FR-020 | The four discovery rows, quoted. |
 | §6.8 FR-021 | The `tests/specq` paraphrase case count. |
-| §8 | The four success figures, measured on the PR's head. |
+| §6.9 FR-022 | The fixture proving the named branch's worktree wins. |
+| §6.9 FR-023 | That a branch argument leaves a path resolution unchanged. |
+| §6.9 FR-024 | The id-case and path-case failure messages, quoted. |
+| §6.9 FR-025 | The new `incidents.log` row, quoted. |
+| §8 | The five success figures, measured on the PR's head. |
 
 ## 7. Non-goals
 
@@ -1431,10 +1636,13 @@ Every obligation this document places on the implementing PR's body:
   else (§3).
 - Grading a paraphrase's fidelity, or deriving any number from it
   beyond §8's fourth figure, which counts that the read exists.
+- Any change to `resolve_spec`'s behaviour for a path argument, or a
+  branch argument on any call site other than `gsp specpr` (§6.9,
+  FR-022, FR-023).
 
 ## 8. Success metric
 
-Four countable figures, each measured on the implementing PR's head and
+Five countable figures, each measured on the implementing PR's head and
 stated in its body:
 
 - **Copies of the skeleton in the repository.** Before: 2
@@ -1456,9 +1664,14 @@ stated in its body:
   checking role is handed a pack (§2). Target: 1, asserted by
   `tests/specq` as a recipe with exactly one `document` parameter, no
   `reading` parameter and `extensions: []` (FR-016, FR-021).
+- **`resolve_spec` calls on a document id that exists only inside an
+  unmerged, registered worktree.** Before: 0 resolve, because the
+  worktree loop tests a literal path and an id never is one (§2).
+  Target: resolves in FR-022's deterministic order, every time,
+  asserted by `tests/specq`'s fixtures (FR-022, FR-025).
 
-The first, third and fourth are exact and asserted by `tests/specq`.
-The second counts prompts, not sincerity.
+The first, third, fourth and fifth are exact and asserted by
+`tests/specq`. The second counts prompts, not sincerity.
 
 Deliberately not a metric: whether the alternatives a document records
 are the real ones, and whether the risks it names are the ones that
@@ -1521,5 +1734,13 @@ This specification is satisfied when:
     if and only if that unit was merged first (FR-019).
 14. This specification PR and its implementing PR are never
     self-merged (H-05, ENS-WORKFLOW-001 §5).
+15. `resolve_spec` resolves a document id through every registered
+    worktree's own documents, preferring a named branch's worktree
+    first, in a deterministic order; a path argument's order and a
+    branch argument's effect on it are unchanged; an unresolvable
+    argument's message names each place searched once and states
+    whether it was read as an id or a path; and exactly one
+    `incidents.log` row is written before `resolve_spec` exits
+    non-zero (FR-022, FR-023, FR-024, FR-025).
 
-**History:** see specs/changes/, newest v1.0.2
+**History:** see specs/changes/, newest v1.0.3
