@@ -1,13 +1,15 @@
 # GSP Spec Freeze Guard — Two Mechanical Stops, No Model Judgement
 
 **Specification ID:** ENS-GSP-FREEZE-001
-**Status:** `Proposed` — `ENS-GSP-FREEZE-001-ADOPT` is `proposed`, so
-building the implementing PR MUST NOT begin until the owner accepts that
-record (§0.4); merging it is the owner's act alone (constitution H-05,
-ENS-WORKFLOW-001 §5). The eight delegated records, `-001` to `-008`, are
+**Status:** `Accepted` — `ENS-GSP-FREEZE-001-ADOPT` is `accepted`
+(owner, 2026-11-19, in session), so the implementing PR MAY begin;
+merging it is the owner's act alone (constitution H-05,
+ENS-WORKFLOW-001 §5). `OD-GSP-FREEZE-001-001` is also `accepted`,
+reversed from its drafted form (§5.1). Accepting ADOPT does not ratify
+the other seven delegated records, `-002` to `-008`, which stay
 `proposed` calls at the defaults §5 is drafted to
-(ENS-WORKFLOW-001 FR-020); none of them gates anything.
-**Version:** 1.0.0
+(ENS-WORKFLOW-001 FR-020) and gate nothing.
+**Version:** 1.0.1
 **Date:** 2026-11-19
 **Owners:** the repository owner — adoption, and the eight delegated
 calls of §0.4 should they wish to reverse any; no other approver.
@@ -26,7 +28,7 @@ runs beside); ENS-GSP-CONT-001 (FR-006 the per-PR case file that holds
 the single-use override marker); ENS-GSP-SKILL-001 (FR-003 and FR-019,
 the operator skill and its drift guard); ENS-GSP-METRICS-001 (§5.6, the
 threshold surface §9 hands its metric to).
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.0.1
 
 ## 0. Document control and precedence
 
@@ -123,8 +125,8 @@ failure PR agabuza/ensans-storefront#71 actually exhibits (§2.1).
 
 | Record | Status | Decided by | Kind |
 |---|---|---|---|
-| ENS-GSP-FREEZE-001-ADOPT | proposed | owner | adoption |
-| OD-GSP-FREEZE-001-001 | proposed | drafter | delegated |
+| ENS-GSP-FREEZE-001-ADOPT | accepted | owner | adoption |
+| OD-GSP-FREEZE-001-001 | accepted | owner | delegated |
 | OD-GSP-FREEZE-001-002 | proposed | drafter | delegated |
 | OD-GSP-FREEZE-001-003 | proposed | drafter | delegated |
 | OD-GSP-FREEZE-001-004 | proposed | drafter | delegated |
@@ -134,22 +136,28 @@ failure PR agabuza/ensans-storefront#71 actually exhibits (§2.1).
 | OD-GSP-FREEZE-001-008 | proposed | drafter | delegated |
 
 **The one thing the owner alone can supply.**
-`ENS-GSP-FREEZE-001-ADOPT` gates implementation. It is `proposed`, and
-until the owner accepts it this document's own `Status:` line refuses a
-build — including a build by the guard this document specifies, which
-is the intended symmetry and not an accident (§5.5 scores this
-document in its own table; OD-GSP-FREEZE-001-007 records why the house
-default "once this specification merges" was not used instead).
+`ENS-GSP-FREEZE-001-ADOPT` gates implementation. It is now `accepted`
+(owner, 2026-11-19, in session), so this document's own `Status:` line
+now lets the guard it specifies build it — the intended symmetry and
+not an accident (§5.5 scores this document in its own table;
+OD-GSP-FREEZE-001-007 records why the house default "once this
+specification merges" was not used instead).
 
 **The eight delegated calls.** Each is a call the drafter made on the
 owner's standing instruction (ENS-WORKFLOW-001 FR-020), recorded
 `proposed` so the owner may reverse it, and each names in its record
 the one-line change that reverses it. §5 is drafted to all eight, so
-none of them blocks drafting, review or — once ADOPT is accepted —
-building. They are, in one line each:
+none of them blocks drafting, review or — now that ADOPT is accepted —
+building. The owner has already exercised this for one of the eight:
+`-001` is `accepted`, reversed from its drafted form (§5.1); the
+remaining seven stay `proposed`. They are, in one line each:
 
-- **-001** the implementation boundary is the first non-merge commit
-  on the branch that touches a path outside `specs/`;
+- **-001** *(accepted, reversed, owner, 2026-11-19, in session)* the
+  range is every non-merge commit reachable from head and not
+  reachable from `origin/<base>` — not first-parent-only — so a
+  feature-to-feature merge's own commits are classified too, and a
+  merge commit's own diff against its first parent is checked
+  separately for an evil merge;
 - **-002** the allowed area under `specs/` is the generated
   `specs/state/**`, an *added* decision record, and `specs/**/qa/**`;
 - **-003** this unit creates no as-built notes area under `specs/`;
@@ -201,7 +209,9 @@ was built from four days ago through #162 → #163. Two fail, correctly:
 `ENS-GSP-CHECK-001` (its ADOPT record is `proposed` and its own line
 says building MUST NOT begin until it is accepted) and
 `ENS-GSP-OWNER-001` (`Deprecated`, "MUST NOT be implemented"). This
-document makes a third until its own ADOPT record is accepted.
+document was a third until the owner accepted its own ADOPT record on
+2026-11-19, in session (§0.4); it now passes alongside the other
+eighteen.
 
 **Both overrides are recorded, never inferred.** Guard 1's is
 ENS-WORKFLOW-001 §2.2's operator direction, supplied in
@@ -516,18 +526,40 @@ amendment and the code are two reviewed pushes, never one" — from the
 shape it forbids. #71 proves the net diff is also a liar about volume:
 one file at +22/−16 was six commits (§2.1).
 
-The range is the branch's own non-merge commits, in commit order:
+The range is every non-merge commit reachable from `<head>` and not
+reachable from `origin/<base>`, in commit order
+(OD-GSP-FREEZE-001-001, reversed from its drafted first-parent form on
+2026-11-19, in session):
 
 ```text
-git -C <main> log --first-parent --no-merges --reverse \
-    --format=%H --name-only <merge-base>..<head>
+git -C <main> rev-list --no-merges --reverse origin/<base>..<head>
 ```
 
-where `<merge-base>` is `git merge-base origin/<base> <head>`.
-`--no-merges` is what keeps a `Merge origin/dev` commit from being read
-as this branch amending a specification: whatever it brings in was
-reviewed and merged on the base. `--first-parent` keeps the branch's
-own line of development when a side branch was merged into it.
+`--no-merges` drops merge commits from this list; what a merge commit
+itself carries is judged separately, below. The range is deliberately
+**not** `--first-parent`: a commit reachable only through a
+feature-to-feature merge's second parent — the side branch — is still
+"reachable from head and not reachable from origin/<base>", so it is
+classified exactly like any other commit the branch introduces. A
+`Merge origin/<base>` commit adds nothing to this list either way,
+because every commit it carries is, by definition, already reachable
+from `origin/<base>` and so excluded by the two-dot range — the same
+outcome the drafted `--first-parent` form gave, by a simpler rule that
+also catches the case `--first-parent` missed: a specification edit
+smuggled in on a feature-to-feature merge's non-first parent.
+
+**Evil merges.** A merge commit is never a member of the range above,
+so the `mixed`/`late` classification below never fires on one — but a
+merge commit can still introduce a frozen-path change that neither
+parent's own diff carries. Guard 1 therefore also diffs every merge
+commit reachable from `<head>` and not from `origin/<base>` — `git
+rev-list --merges --reverse origin/<base>..<head>` — against its
+first parent and refuses it, as a third class, **`evil-merge`**, where
+that diff touches a
+frozen path that is not already present in the diff either parent
+independently contributes to the merge. An ordinary merge — one that
+only combines its parents' own work — produces no such path and
+passes.
 
 **The frozen set.** A changed path is **frozen** when it is any of:
 
@@ -566,16 +598,20 @@ at least one path outside `specs/`**. Before it, the branch is still
 doing steps 1–2. At and after it, the branch has pushed
 implementation.
 
-**The two violation classes.**
+**The three violation classes.**
 
 | Class | Rule | Catches |
 |---|---|---|
 | `mixed` | one commit touches a frozen and a non-`specs/` path | one push |
 | `late` | a commit at or after the boundary touches a frozen path | re-amend |
+| `evil-merge` | a merge commit's own diff against its first parent touches a frozen path neither parent independently contributes | a spec edit smuggled in on a merge |
 
 `mixed` is reported wherever it occurs in the range, including before
 the boundary: a single commit carrying both is the combination FR-002
-forbids and §2.2 is the only thing that permits.
+forbids and §2.2 is the only thing that permits. `evil-merge` is
+reported against the merge commit itself, which the range never walks,
+so it is always printed as its own line rather than folded into a
+boundary position.
 
 **What the rule does to the real branches.** Every shape in §2 is
 decided without a judgement call:
@@ -589,6 +625,8 @@ decided without a judgement call:
 | goose-config #163 | code only | clean |
 | goose-config #154 | `specs/state/queue.md` only | clean (§5.2) |
 | the §2 step 5 shape | spec commits, then code | clean |
+| a `Merge origin/<base>` alone, carrying nothing of its own | every commit it brings in is already reachable from the base | clean |
+| a feature-to-feature merge whose non-first parent carries a `specs/` edit | the edit reaches head only through the merge's second parent | `late`, naming that parent's commit |
 
 ### 5.2 Guard 1: the allowed exceptions, named exactly
 
@@ -831,12 +869,19 @@ record statuses in `specs/state/decisions.md`.
 | ENS-GSP-CORPUS-001 | Proposed | none | AGREED |
 | ENS-GSP-CHECK-001 | Proposed | ADOPT, `proposed` | **NOT — blocked** |
 | ENS-GSP-OWNER-001 | Deprecated | — | **NOT — retired** |
-| ENS-GSP-FREEZE-001 | Proposed | ADOPT, `proposed` | **NOT — blocked** |
+| ENS-GSP-FREEZE-001 | Accepted | ADOPT, `accepted` | AGREED |
 
-**Eighteen of twenty pass.** `ENS-GSP-HARD-001` passes, which the
+**Nineteen of twenty pass.** `ENS-GSP-HARD-001` passes, which the
 problem statement required: it was built from through #162 → #163 on
 2026-11-19, and its line — "implementation may begin once this
 specification merges" — is resolved by step 3's first row.
+`ENS-GSP-FREEZE-001` itself now passes too: the owner accepted
+`ENS-GSP-FREEZE-001-ADOPT` on 2026-11-19, in session (§0.4), so its own
+`Status:` line reads `Accepted` with no unresolved blocker, and step
+4's `adopted` row applies — the guard this document specifies now
+agrees it may be built, which is the intended symmetry
+(OD-GSP-FREEZE-001-007 records why the house default "once this
+specification merges" was not used instead).
 
 **The two refusals are both correct.** ENS-GSP-CHECK-001's own line
 says "building the implementing PR MUST NOT begin until
@@ -844,9 +889,6 @@ says "building the implementing PR MUST NOT begin until
 `proposed` (`specs/state/decisions.md`). ENS-GSP-OWNER-001 reads
 "`Deprecated` — retired by the owner on 2026-11-18 without being
 adopted … It binds nothing and MUST NOT be implemented."
-
-**This document is the third**, by its own §0.4, until the owner
-accepts `ENS-GSP-FREEZE-001-ADOPT` (OD-GSP-FREEZE-001-007).
 
 **The storefront, for the rule's other half.** §0.3 defines "agreed"
 and this corpus cannot exercise every shape it names. Measured on
@@ -946,8 +988,13 @@ columns and a three-column table of reasons cannot hold one.
 `Rejected by owner` is used only where the problem statement itself
 states the call, which is an accepted record;
 `Rejected by drafter (proposed)` is a delegated call the owner may
-reverse (ENS-WORKFLOW-001 FR-020). No rejection here is attributed to
-a named person or to a maintainer.
+still reverse (ENS-WORKFLOW-001 FR-020);
+`Rejected by drafter, accepted by owner` marks a conclusion reached
+under a delegated call the owner has since reviewed and left standing,
+named by the record's id and its `accepted` date — distinct from
+`Rejected by owner`, which names a call the problem statement made
+directly. No rejection here is attributed to a named person or to a
+maintainer.
 
 **Ask a model whether the PR amends a specification.**
 *Rejected by owner* — the problem statement asks for "two mechanical
@@ -963,7 +1010,9 @@ model call today, escalated to the cloud tier because an 8B model gets
 (§2.4).
 
 **Decide guard 1 from the pull request's net file list.**
-*Rejected by drafter (proposed)* — OD-GSP-FREEZE-001-001. The net list
+*Rejected by drafter, accepted by owner* — OD-GSP-FREEZE-001-001,
+`accepted` 2026-11-19, in session; the owner's reversal changed how the
+range is walked (§5.1), not this conclusion. The net list
 cannot tell ENS-WORKFLOW-001 §2 step 5's legal two-push shape from
 FR-002's illegal one-push shape, because both show `specs/` in the
 list. It also understates volume: #71's single changed specification
@@ -971,7 +1020,9 @@ at +22/−16 was six commits (§2.1).
 
 **Decide the boundary from commit message prefixes — `spec(` against
 `feat(`.**
-*Rejected by drafter (proposed)* — OD-GSP-FREEZE-001-001. A prefix is
+*Rejected by drafter, accepted by owner* — OD-GSP-FREEZE-001-001,
+`accepted` 2026-11-19, in session; unaffected by the owner's reversal
+of the range (§5.1). A prefix is
 a convention, not a fact about the tree. #71's
 `8e9c7dd2a00c refine reviews rail visual experience` amended a
 specification under no prefix at all.
@@ -1003,9 +1054,9 @@ implementation PR writing one is the defect.
 **Require "agreed" to mean `Adopted` and nothing else.**
 *Rejected by owner* — the problem statement requires a rule that "must
 NOT break the current corpus" and names the `Proposed — … may begin
-once this specification merges` form explicitly. Fourteen of this
-corpus's eighteen agreed documents are `Proposed` or `Accepted`, not
-`Adopted` (§5.5).
+once this specification merges` form explicitly. Fifteen of this
+corpus's nineteen agreed documents — including this one, now `Accepted`
+— are `Proposed` or `Accepted`, not `Adopted` (§5.5).
 
 **Treat "once this specification merges" as an unresolved blocker.**
 *Rejected by owner* — OD-GSP-FREEZE-001-008. The problem statement
@@ -1120,8 +1171,12 @@ fetch — never a silent pass.
 a lockfile bump or a `.gitignore` line.**
 *Noticed by:* the operator, at a refusal naming a specification commit
 that was legitimately part of a step-1 push.
-*Mitigation:* OD-GSP-FREEZE-001-001 records the rule and the one-line
-change that replaces it; §5.6's override is the route until then.
+*Mitigation:* `OD-GSP-FREEZE-001-001` (`accepted`, 2026-11-19, in
+session) names this exact shape — a revert, a lockfile bump or a
+`.gitignore` line as the first commit outside `specs/` — as its own
+`revisit_when`; the 2026-11-19 reversal settled the range's merge
+handling and left this trigger open. §5.6's override is the route
+until it fires.
 
 **A hand-edited `specs/state/*.md` passes because its generator header
 was left in place.**
@@ -1218,23 +1273,30 @@ the standard library, and that a full run with `gh` and `goose` shimmed
 to append-and-fail leaves both shim logs empty.
 
 **FR-002.** `gsp-freeze diff --main <dir> --base <ref> --head <ref>`
-computes the range of §5.1 — `git log --first-parent --no-merges
---reverse --format=%H --name-status <merge-base>..<head>`, where the
-merge base is `git merge-base <base> <head>` — and prints one
-tab-separated line per violation:
+computes the range of §5.1 — `git rev-list --no-merges --reverse
+origin/<base>..<head>`, with each commit's changed paths read by
+`git show --name-status --format=` or an equivalent per-commit call —
+and separately diffs every merge commit reachable from `<head>` and
+not from `origin/<base>` — found with `git rev-list --merges --reverse
+origin/<base>..<head>` — against its first parent for an evil merge,
+then prints one tab-separated line per violation:
 
 ```text
 <class>\t<commit>\t<path>
 ```
 
-`<class>` is `mixed` or `late` exactly as §5.1 defines them. A
-`boundary\t<commit>` line is printed before the violations, or
+`<class>` is `mixed`, `late` or `evil-merge` exactly as §5.1 defines
+them. A `boundary\t<commit>` line is printed before the violations, or
 `boundary\tnone` where no commit in the range touches a path outside
-`specs/`. Order is commit order, then path order inside a commit.
-*Acceptance:* `tests/freeze` builds the seven branch shapes §5.1's last
+`specs/`. Order is commit order, then path order inside a commit, with
+every `evil-merge` line printed last, after the range's own
+violations, because it names a commit the range itself excludes.
+*Acceptance:* `tests/freeze` builds the eight branch shapes §5.1's last
 table names as fixture repositories and asserts the exact line set for
-each, including that the merge-carrying shape yields none and that the
-spec-then-code shape yields none.
+each, including that a `Merge origin/<base>` carrying nothing of its
+own yields none, that the spec-then-code shape yields none, and that a
+feature-to-feature merge whose non-first parent carries a `specs/`
+edit yields exactly one `late` line naming that parent's commit.
 
 **FR-003.** The frozen set and the allowed area are **declared data at
 the top of the helper**, one entry per rule, not expressions buried in
@@ -1270,8 +1332,8 @@ to its file under `<spec dir>/decisions/` first and then anywhere under
 *Acceptance:* `tests/freeze` drives `agreed` over a fixture corpus
 carrying all twenty-one goose-config status blocks of §5.5 verbatim
 and the five storefront shapes, with the matching record files, and
-asserts the verdict and the class of every one. The eighteen AGREED
-rows and the three NOT rows are asserted individually, by id, so a
+asserts the verdict and the class of every one. The nineteen AGREED
+rows and the two NOT rows are asserted individually, by id, so a
 later corpus change cannot silently flip one.
 
 **FR-005.** The implementation markers, the merge/deploy exclusions,
@@ -1419,10 +1481,11 @@ refusal does not offer a reading.
 **FR-015.** One case in `tests/freeze` is a **corpus regression**: it
 runs `gsp-freeze agreed` over this repository's own `specs/` at `HEAD`
 for every governing document `governing_specs()` yields, and asserts
-the verdict set is exactly §5.5's first table — eighteen `agreed`, and
-`not-agreed` for `ENS-GSP-CHECK-001`, `ENS-GSP-OWNER-001` and
-`ENS-GSP-FREEZE-001`. It reads the repository, not a fixture, in the
-way `tests/corpus` does.
+the verdict set is exactly §5.5's first table — nineteen `agreed`,
+including `ENS-GSP-FREEZE-001` itself now that its own ADOPT record is
+`accepted`, and `not-agreed` for `ENS-GSP-CHECK-001` and
+`ENS-GSP-OWNER-001` only. It reads the repository, not a fixture, in
+the way `tests/corpus` does.
 *Acceptance:* the case fails if any document's verdict moves, which
 makes a status-line amendment that changes a document's agreed-ness a
 visible, reviewed change rather than a silent one. A document added to
@@ -1565,15 +1628,17 @@ the suite's own first lines state the offline contract the way
 **FR-025.** The fixture corpus is **this corpus and the storefront's,
 as measured**, not invented text:
 
-- the seven branch shapes of §5.1's last table, built as real git
+- the eight branch shapes of §5.1's last table, built as real git
   histories with the real commit orders — code-then-spec, spec-then-
-  code, interleaved, merge-carrying, state-only, qa-only and clean;
+  code, interleaved, merge-from-base-alone, feature-to-feature-merge-
+  carrying-a-spec-edit, state-only, qa-only and clean;
 - all twenty-one status blocks of §5.5's first table, verbatim, with
   the record files whose `status:` they depend on;
 - the five storefront shapes of §5.5's second table, verbatim;
 - one `mixed` commit, one added record, one modified record, one
-  header-stripped state file, one `qa/` addition and one `mocks/`
-  addition.
+  header-stripped state file, one `qa/` addition, one `mocks/`
+  addition, and one evil-merge commit whose own diff against its first
+  parent touches a frozen path neither parent independently carries.
 
 *Acceptance:* `tests/freeze` carries each fixture as literal text in
 the suite, so the file itself is the record of what was measured, and
@@ -1631,9 +1696,10 @@ its source; proposing a row is a later unit (§4).
 1. `bash tests/run` is green, including the new `tests/freeze`, with
    no network and no model call (FR-024).
 2. `tests/freeze`'s corpus regression case reproduces §5.5's first
-   table exactly: eighteen `agreed`, three `not-agreed`, each by id
+   table exactly: nineteen `agreed`, two `not-agreed`, each by id
    (FR-015).
-3. `ENS-GSP-HARD-001` scores `agreed` and `ENS-GSP-CHECK-001` scores
+3. `ENS-GSP-HARD-001` scores `agreed`, `ENS-GSP-FREEZE-001` itself now
+   scores `agreed` too, and `ENS-GSP-CHECK-001` scores
    `not-agreed / blocked`, which is the problem statement's
    must-not-break test and its must-refuse test in one case (§5.5).
 4. Each of the seven guarded arms refuses a violating fixture at exit
