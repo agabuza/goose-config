@@ -925,6 +925,69 @@ grep -qF 'ghost: no recipe at' <<<"$apout" \
 rm -f "$H/recipes/pr-review.yaml" "$H/recipes/probe.yaml"
 unset apst apout
 
+# --- FR-028: gsp status lists every open PR, worktree or not ----------
+# The regression: `w=$(worktree_for_pr "$n" || echo '(no worktree)')`
+# put the fallback INSIDE the command substitution, and
+# worktree_for_pr ends in `die`. die's `exit 1` leaves the
+# substitution's subshell before the inner `echo` runs, so the
+# assignment failed, set -e killed the `while`, and one PR without a
+# local checkout truncated the listing and made `gsp status` exit 1.
+FS="$H/fr028"; mkdir -p "$FS"
+git init -q -b main "$FS/main"
+git -C "$FS/main" config user.email t@example.invalid
+git -C "$FS/main" config user.name tester
+printf 'fixture\n' > "$FS/main/README"
+git -C "$FS/main" add -A
+git -C "$FS/main" commit -qm "fixture"
+# only the SECOND PR's branch gets a worktree; the first has none.
+git -C "$FS/main" branch -q hard/fr028-two
+git -C "$FS/main" worktree add -q "$FS/wt-two" hard/fr028-two
+
+cat > "$H/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == api ]]; then echo 5000; exit 0; fi
+if [[ $1 == pr && $2 == list ]]; then
+  printf '1\thard/fr028-one\tMERGEABLE\tfirst open pr\n'
+  printf '2\thard/fr028-two\tMERGEABLE\tsecond open pr\n'
+  exit 0
+fi
+if [[ $1 == pr && $2 == view ]]; then
+  for a in "$@"; do
+    case "$a" in
+      headRefName)
+        case "$3" in
+          1) echo hard/fr028-one ;;
+          *) echo hard/fr028-two ;;
+        esac
+        exit 0 ;;
+      comments) echo 0; exit 0 ;;
+      state) echo OPEN; exit 0 ;;
+    esac
+  done
+  echo '{}'; exit 0
+fi
+echo '{}'
+EOF
+chmod +x "$H/bin/gh"
+
+c="$H/c-fr028"; mkdir -p "$c"
+f28=0
+st28=$(GSP_CACHE="$c" GSP_MAIN="$FS/main" GSP_CIRCUIT="$CIRC" \
+  GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
+  bash "$repo/bin/gsp" status 2>/dev/null) || f28=$?
+(( f28 == 0 )) || fail "FR-028 gsp status exited $f28, not 0:
+$st28"; ok
+grep -q '^#1 ' <<<"$st28" \
+  || fail "FR-028 the worktree-less PR is missing: $st28"; ok
+grep -q '^#2 ' <<<"$st28" \
+  || fail "FR-028 the listing stopped before the second PR: $st28"; ok
+# the block for #1 names (no worktree); the block for #2 names a path
+grep -A4 '^#1 ' <<<"$st28" | grep -q 'worktree: (no worktree)' \
+  || fail "FR-028 #1 did not show (no worktree): $st28"; ok
+grep -A4 '^#2 ' <<<"$st28" | grep -qF "worktree: $FS/wt-two" \
+  || fail "FR-028 #2 did not show its worktree path: $st28"; ok
+unset f28 st28
+
 # --- the house rules this change is bound by --------------------------
 bash -n "$repo/bin/gsp" || fail "bin/gsp syntax"; ok
 bash -n "$repo/sync-goose-config" || fail "sync-goose-config syntax"; ok
