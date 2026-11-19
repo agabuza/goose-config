@@ -4853,7 +4853,14 @@ status)
     -q '.[] | [.number, .headRefName, (if .isDraft then "draft" else .mergeable end), .title] | @tsv' \
   | while IFS=$'\t' read -r n branch state title; do
       r=$(rounds_done "$n" 2>/dev/null || echo '?')
-      w=$(worktree_for_pr "$n" 2>/dev/null || echo '(no worktree)')
+      # FR-028: the fallback guards the ASSIGNMENT, not the inside of
+      # the substitution. worktree_for_pr ends in `die`, and die's
+      # `exit 1` leaves the command substitution's own subshell before
+      # an inner `|| echo` can ever run - so `w` came back empty with
+      # status 1, set -e killed this while loop, and a single PR with
+      # no local checkout truncated the whole listing and exited 1.
+      w=$(worktree_for_pr "$n" 2>/dev/null) || w='(no worktree)'
+      [[ -n $w ]] || w='(no worktree)'
       printf '#%s  %s\n    branch:   %s\n    rounds:   %s answered\n    worktree: %s\n    title:    %s\n\n' \
         "$n" "$state" "$branch" "$r" "$w" "$title"
     done
