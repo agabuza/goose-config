@@ -649,12 +649,42 @@ def unsettled(data: dict) -> tuple[list[dict], list[dict]]:
 
 def cmd_build(args) -> int:
     data = build(args.cache, args.pr, args.repo or "", args.sha or "")
+    # ENS-GSP-FREEZE-001 FR-017: the spec-freeze override's spend is a
+    # fact about this PR, not about a round, so a rebuild from the round
+    # files must carry it over rather than erase it.
+    prior = load(args.cache, args.pr) or {}
+    if prior.get(FREEZE_KEY) is not None:
+        data[FREEZE_KEY] = prior[FREEZE_KEY]
     path = save(args.cache, args.pr, data)
     fs, ds = unsettled(data)
     print("case #%d: %d finding(s), %d unsettled, %d decision(s) -> %s"
           % (args.pr, len(data["findings"]), len(fs), len(ds), path),
           file=sys.stderr)
     print(path)
+    return 0
+
+
+# ENS-GSP-FREEZE-001 FR-017. The operator direction that waives guard 1
+# is spent against ONE head sha, and the spend has to outlive the
+# terminal it was typed in - agabuza/ensans-storefront#71 is the PR
+# where one sentence in a body licensed six amendments across four
+# rounds. The per-PR case file (FR-006) is where it lands.
+FREEZE_KEY = "spec_freeze_override"
+
+
+def cmd_freeze_get(args) -> int:
+    rec = (load(args.cache, args.pr) or {}).get(FREEZE_KEY) or {}
+    print("%s\t%s" % (rec.get("head", ""), rec.get("value", "")))
+    return 0
+
+
+def cmd_freeze_set(args) -> int:
+    data = load(args.cache, args.pr)
+    if data is None:
+        data = {"pr": args.pr, "last_reviewed_sha": "",
+                "findings": [], "decisions": []}
+    data[FREEZE_KEY] = {"head": args.head, "value": args.value}
+    print(save(args.cache, args.pr, data))
     return 0
 
 
@@ -894,6 +924,16 @@ def main(argv: list[str]) -> int:
     e.add_argument("--rounds-done", required=True, type=int)
     e.add_argument("--cap", default=None)
     e.set_defaults(func=cmd_escalate)
+
+    fg = sub.add_parser("freeze-get",
+                        help="ENS-GSP-FREEZE-001 FR-017's recorded spend")
+    fg.set_defaults(func=cmd_freeze_get)
+
+    fs = sub.add_parser("freeze-set",
+                        help="record FR-017's (head sha, value) pair")
+    fs.add_argument("--head", required=True)
+    fs.add_argument("--value", required=True)
+    fs.set_defaults(func=cmd_freeze_set)
 
     r = sub.add_parser("refusals", help="FR-018's refused-id split")
     r.add_argument("file", help="a round comment, or - for stdin")

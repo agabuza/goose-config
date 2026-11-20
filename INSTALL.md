@@ -35,6 +35,7 @@ install -Dm755 libexec/gsp-circuit ~/.local/libexec/gsp-circuit
 install -Dm755 libexec/gsp-clean ~/.local/libexec/gsp-clean
 install -Dm755 libexec/gsp-decide ~/.local/libexec/gsp-decide
 install -Dm755 libexec/gsp-drift ~/.local/libexec/gsp-drift
+install -Dm755 libexec/gsp-freeze ~/.local/libexec/gsp-freeze
 install -Dm755 libexec/gsp-metrics ~/.local/libexec/gsp-metrics
 install -Dm755 libexec/gsp-models ~/.local/libexec/gsp-models
 install -Dm755 libexec/gsp-quota ~/.local/libexec/gsp-quota
