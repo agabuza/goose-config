@@ -19,8 +19,27 @@
 #
 # Uses $tmp, $repo, fail() and ok() from tests/run.
 
-FZ="$tmp/freeze"; mkdir -p "$FZ/bin" "$FZ/armbin"
+FZ="$tmp/freeze"; mkdir -p "$FZ/bin" "$FZ/armbin" "$FZ/recipes"
 FZB="$repo/libexec/gsp-freeze"
+
+# FR-024: every case is local. `gsp` resolves a recipe out of
+# GOOSE_RECIPE_PATH and dies where the file is absent, and that path
+# defaults to the OPERATOR's ~/.config/goose/recipes - which exists on a
+# workstation that has run sync-goose-config and does not exist on a
+# runner. Almost every case here refuses before `goose_run` and so never
+# looks, but FR-011's `impl` case must reach it and come back, and it
+# failed on the runner only ("no recipe at /home/runner/.config/goose/
+# recipes/impl.yaml") while passing on the laptop. One fixture recipe
+# per name the repository carries, the way tests/hardening:14 does it:
+# `goose` is shimmed in every case, so only the file's existence is
+# read, never its content. Pinned in fzgsp() for the suite, so no case
+# can reach the operator's own recipes.
+for _r in "$repo"/recipes/*.yaml; do
+  printf '# freeze fixture: %s\n' "$(basename "$_r")" \
+    > "$FZ/recipes/$(basename "$_r")"
+done; unset _r
+[[ -f $FZ/recipes/impl.yaml ]] \
+  || fail "FR-024: the fixture recipe directory has no impl.yaml"; ok
 
 # ---- FR-001: one new libexec helper, 755, stdlib only ---------------
 [[ -f $FZB ]] || fail "FR-001: libexec/gsp-freeze is missing"; ok
@@ -1091,6 +1110,8 @@ fzgsp() {
       GSP_REVIEWS="$cache/reviews" GSP_WORKTREES="$cache/wt" \
       GSP_REPO=fixture/repo GSP_NO_DRIFT_CHECK=1 GSP_QUOTA=off \
       GSP_ASBUILT_AUTO=0 GSP_METRICS_AUTO=0 GSP_SPEC_BASE=main \
+      GOOSE_RECIPE_PATH="$FZ/recipes" \
+      GOOSE_SESSIONS_DB="${GOOSE_SESSIONS_DB:-$FZ/absent.db}" \
       GSP_FREEZE_LIB="${FZ_LIB:-$FZB}" GSP_WAIT_MAX=0 \
       FZ_GH_CALLS="$cache/gh.calls" \
       FZ_GOOSE_LOG="$cache/goose.calls" \
