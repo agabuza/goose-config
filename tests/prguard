@@ -24,8 +24,19 @@ pg_run() {   # pg_run <cache-dir> <args...> -> exit status of bin/gsp
     GSP_REPO=fixture/repo GSP_NO_DRIFT_CHECK=1 \
     bash "$repo/bin/gsp" "$@"
 }
+# ENS-GSP-SPECQ-001 FR-025 (v1.0.3): the one write a refusal may now
+# make is the row `resolve_spec` files when it resolves nothing -
+# `gsp paraphrase <document>` is the one command in this list that
+# reaches it. `incidents.log` is the orchestrator's own audit log, not
+# the per-PR state this suite exists to keep out of the cache, so it is
+# excluded from the count here and its SHAPE is asserted below instead.
+# `telemetry-prune.*` goes with it: ENS-GSP-TELE-001 FR-018's retention
+# sweep runs from every exit path and writes its day-stamp and lock once
+# a log exists at all, so it is a consequence of the row, not a second
+# thing the refusal decided to write.
 pg_files() {   # pg_files <cache-dir> -> number of files written
-  find "$1" -type f 2>/dev/null | wc -l | tr -d ' '
+  find "$1" -type f ! -name incidents.log ! -name 'telemetry-prune.*' \
+    2>/dev/null | wc -l | tr -d ' '
 }
 
 # Every subcommand that takes a PR number. Round 1 F1: the first ten were
@@ -59,6 +70,11 @@ for pg_c in "${PG_CMDS[@]}"; do
     [[ $(pg_files "$pg_cache") == 0 ]] \
       || fail "$pg_c $pg_flag wrote $(pg_files "$pg_cache") cache file(s)"
     ok
+    # `--help` resolves nothing, so it reaches no incident either.
+    [[ ! -e $pg_cache/incidents.log ]] \
+      || fail "$pg_c $pg_flag filed an incident:
+$(cat "$pg_cache/incidents.log")"
+    ok
   done
 
   # --- a non-numeric PR: non-zero, nothing written ------------------
@@ -75,6 +91,13 @@ for pg_c in "${PG_CMDS[@]}"; do
   [[ $(pg_files "$pg_cache") == 0 ]] \
     || fail "$pg_c on a bad PR wrote $(pg_files "$pg_cache") cache file(s)"
   ok
+  if [[ -e $pg_cache/incidents.log ]]; then
+    [[ -z $(awk -F'\t' '$3 != "spec" || $5 != "unresolved"' \
+              "$pg_cache/incidents.log") ]] \
+      || fail "$pg_c on a bad PR filed an incident that is not FR-025's:
+$(cat "$pg_cache/incidents.log")"
+    ok
+  fi
 done
 
 # Round 1 F1, the worst case on its own: `gsp checkout --help` ran

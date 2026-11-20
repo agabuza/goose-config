@@ -3954,46 +3954,154 @@ remote_head_or_die() {   # remote_head_or_die <branch> <when>
      Fix connectivity and re-run - findings on disk are untouched."
 }
 
-resolve_spec() {  # resolve_spec <path|ENS-id> -> readable path: as given / $ORIGPWD / $MAIN / index / any worktree
-  local cand idx_tried=""
-  for cand in "$1" "$ORIGPWD/$1" "$MAIN/$1"; do
-    [[ -r $cand ]] && { echo "$cand"; return 0; }
-  done
-  # An ENS id resolves through the index, which names the document's CURRENT
-  # path, so a moved file is not orphaned by its id. Exact identity only: the
-  # index's resolver prefers the document whose own header states the id, so
-  # ENS-AVAIL-001 does not swallow a brief that merely cites it in its header.
-  if [[ ${1,,} == ens-* ]]; then
-    local rel
-    rel=$(spec_index path "$1" 2>/dev/null) || true
-    idx_tried=", the spec index ($SPEC_INDEX)"
-    if [[ -n ${rel:-} && -r $MAIN/$rel ]]; then
-      echo "$MAIN/$rel"; return 0
-    fi
-  fi
-  # $MAIN's checkout sits on whatever branch it was last left on, so a spec
-  # merged after that branch diverged is invisible here even though it is on
-  # origin/<base>. `build` never hits this - it reads the document out of
-  # origin/<base> and deliberately ignores the caller's checkout - but specpr,
-  # verify and feature resolve from the filesystem and used to die claiming the
-  # document could not be read. Look through the registered worktrees first;
-  # one of them is usually current.
-  local wt base=${GSP_SPEC_BASE:-dev}
+# ENS-GSP-SPECQ-001 §6.9 (FR-022..FR-025). An id used to resolve through
+# $MAIN's prebuilt index and nothing else, and the worktree loop below
+# tested `$wt/$1` - the id joined to a worktree root as if it were a
+# relative path, which an id never is. So a document committed only
+# inside another registered worktree was unreachable by its id however
+# many worktrees were registered, and `gsp specpr <id> <branch>` died
+# claiming it had looked (§2). An id is now matched by the document's own
+# header, in every registered worktree, the named branch's first.
+
+# resolve_spec_branch_tree <branch> -> the registered worktree checked out
+# on it, or nothing. The same awk `gsp specpr` already uses to find the
+# worktree it may reuse.
+resolve_spec_branch_tree() {
+  local wt
+  wt=$(git -C "$MAIN" worktree list --porcelain 2>/dev/null \
+        | awk -v want="refs/heads/$1" \
+              '/^worktree /{p=$2} /^branch /{if($2==want) print p}' \
+        | head -1) || true
+  [[ -n ${wt:-} ]] && fixpath "$wt"
+  return 0
+}
+
+# resolve_spec_trees [branch] -> every tree to search, one per line, in
+# FR-022's order: the worktree on <branch> when one is registered on it,
+# then $MAIN, then every other registered worktree in `git worktree list`
+# order. $MAIN is named explicitly rather than left to that listing: the
+# listing reports the MAIN CHECKOUT first, and $MAIN is often a linked
+# worktree instead (every lane runs from one), so taking the listing's
+# word for it would search some other checkout ahead of the caller's own.
+# $MAIN is also the fallback when git cannot answer at all, so the list is
+# never empty.
+resolve_spec_trees() {   # resolve_spec_trees [branch]
+  local br=${1:-} first="" wt main
+  main=$(fixpath "$MAIN")
+  [[ -n $br ]] && first=$(resolve_spec_branch_tree "$br")
+  [[ -n $first ]] && printf '%s\n' "$first"
+  [[ $main != "$first" ]] && printf '%s\n' "$main"
   while read -r wt; do
     [[ -n $wt ]] || continue
     wt=$(fixpath "$wt")
-    [[ -r $wt/$1 ]] && { echo "$wt/$1"; return 0; }
-  done < <(git -C "$MAIN" worktree list --porcelain 2>/dev/null | awk '/^worktree /{print $2}')
-  # Still nothing on disk. If it is on the integration branch, the problem is a
-  # stale checkout, not a missing document - say which, and how to fix it.
-  if git -C "$MAIN" cat-file -e "origin/$base:$1" 2>/dev/null; then
-    die "'$1' exists on origin/$base but in no checkout on disk.
-     $MAIN is on '$(git -C "$MAIN" rev-parse --abbrev-ref HEAD 2>/dev/null)', which predates it.
+    [[ $wt == "$first" || $wt == "$main" ]] && continue
+    printf '%s\n' "$wt"
+  done < <(git -C "$MAIN" worktree list --porcelain 2>/dev/null \
+            | awk '/^worktree /{print $2}')
+  return 0
+}
+
+# resolve_spec_by_id <tree> <id> -> the document under <tree> whose own
+# header states <id>. The same header `spec_id_of` reads, and exact
+# identity only, so ENS-AVAIL-001 does not swallow a document that merely
+# cites it. Sorted, first match wins, so two documents under one tree
+# stating one id resolve to the same one every time.
+resolve_spec_by_id() {   # resolve_spec_by_id <tree> <id>
+  local tree=$1 want=${2,,} p id
+  while IFS= read -r p; do
+    [[ -n $p && -r $tree/$p ]] || continue
+    id=$(spec_id_of < "$tree/$p")
+    [[ -n $id && ${id,,} == "$want" ]] || continue
+    printf '%s\n' "$tree/$p"; return 0
+  done < <(cd "$tree" 2>/dev/null \
+            && grep -rlE '^\*\*(Specification|Document) ID:\*\*' \
+                 --include='*.md' specs 2>/dev/null \
+               | governing_specs | LC_ALL=C sort)
+  return 1
+}
+
+# resolve_spec_on_base <arg> <id|path> -> true when the integration branch
+# carries it. The "stale checkout, not a missing document" observation
+# resolve_spec already made for a path, asked of an id by the same header
+# `find_spec_in_ref` reads (it dies when nothing matches, hence the
+# command substitution, whose subshell absorbs the exit).
+resolve_spec_on_base() {   # resolve_spec_on_base <arg> <id|path>
+  local base=${GSP_SPEC_BASE:-dev}
+  if [[ $2 == id ]]; then
+    [[ -n $(find_spec_in_ref "$1" "origin/$base" 2>/dev/null) ]]
+  else
+    git -C "$MAIN" cat-file -e "origin/$base:$1" 2>/dev/null
+  fi
+}
+
+# FR-024/FR-025: the one exit resolve_spec takes when it resolved nothing.
+# The message names each place it ACTUALLY searched, exactly once, and
+# says which of the two things the argument was read as - today's message
+# named "as given, under $ORIGPWD, under $MAIN … and every registered
+# worktree" whatever the argument was, so a reader could not tell which
+# attempts were ever real. One incident row is written first, before
+# `die`'s own exit: a resolution failure was invisible to `gsp incidents`
+# and to retro however often it recurred (§2). Exactly one row per failing
+# invocation, never one per place tried.
+resolve_spec_die() {   # resolve_spec_die <arg> <id|path> [branch]
+  local want=$1 kind=$2 br=${3:-} base=${GSP_SPEC_BASE:-dev} places wt
+  if [[ $kind == id ]]; then
+    places="read as a document id; searched "
+    wt=$(resolve_spec_branch_tree "$br")
+    if [[ -n $br && -n $wt ]]; then
+      places+="the worktree on branch '$br' ($wt) first, then every"
+      places+=" other registered worktree's own documents"
+    elif [[ -n $br ]]; then
+      places+="every registered worktree's own documents (no registered"
+      places+=" worktree is on branch '$br')"
+    else
+      places+="every registered worktree's own documents"
+    fi
+  else
+    # $ORIGPWD and $MAIN are two places only when they differ; run from
+    # $MAIN itself they are one directory, so one label is named.
+    places="read as a path; tried it as given"
+    [[ $ORIGPWD != "$MAIN" ]] && places+=", under $ORIGPWD"
+    places+=", under $MAIN, and every registered worktree"
+  fi
+  incident spec "$want${br:+ ($br)}" unresolved "$places"
+  if resolve_spec_on_base "$want" "$kind"; then
+    die "'$want' exists on origin/$base but in no checkout on disk
+     ($places).
      Run this from a worktree at origin/$base, or make one:
        git -C $MAIN worktree add --detach <path> origin/$base"
   fi
-  die "cannot read spec '$1' (tried it as given, under $ORIGPWD, under $MAIN$idx_tried,
-     and every registered worktree; it is not on origin/$base either)"
+  die "cannot read spec '$want' ($places;
+     it is not on origin/$base either)"
+}
+
+resolve_spec() {  # resolve_spec <path|ENS-id> [branch] -> readable path
+  local want=$1 br=${2:-} cand wt hit
+  if [[ ${want,,} == ens-* ]]; then
+    # FR-022, the id case. "As given", $ORIGPWD and $MAIN-as-a-literal-
+    # path are not tried, because an id is none of them (FR-024).
+    while read -r wt; do
+      hit=$(resolve_spec_by_id "$wt" "$want") || continue
+      [[ -n $hit ]] && { echo "$hit"; return 0; }
+    done < <(resolve_spec_trees "$br")
+    resolve_spec_die "$want" id "$br"
+  fi
+  # FR-023: a path's search order is unchanged - as given, under $ORIGPWD,
+  # under $MAIN, then every registered worktree joined to the same
+  # relative path. $MAIN's checkout sits on whatever branch it was last
+  # left on, so a spec merged after that branch diverged is invisible
+  # there even though it is on origin/<base>. `build` never hits this - it
+  # reads the document out of origin/<base> and deliberately ignores the
+  # caller's checkout - but specpr, verify and feature resolve from the
+  # filesystem and used to die claiming the document could not be read.
+  # A branch argument has no effect on any of this (FR-023).
+  for cand in "$want" "$ORIGPWD/$want" "$MAIN/$want"; do
+    [[ -r $cand ]] && { echo "$cand"; return 0; }
+  done
+  while read -r wt; do
+    [[ -r $wt/$want ]] && { echo "$wt/$want"; return 0; }
+  done < <(resolve_spec_trees)
+  resolve_spec_die "$want" path "$br"
 }
 
 # ============================================================================
@@ -7719,7 +7827,10 @@ specpr)
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
   quota_lane_gate spec-author "${SPEC_AUTHOR_OVERRIDE[@]}"
-  f=$(resolve_spec "$spec")
+  # FR-022: the one call site that already knows which branch's worktree
+  # is the right one to look in passes it on, so an id committed only in
+  # that worktree resolves there first.
+  f=$(resolve_spec "$spec" "$br")
   # The path handed to the recipe must be repo-relative - it runs inside a tree.
   rel=${f#"$MAIN"/}; rel=${rel#"$ORIGPWD"/}
   if wt=$(git -C "$MAIN" worktree list --porcelain \
