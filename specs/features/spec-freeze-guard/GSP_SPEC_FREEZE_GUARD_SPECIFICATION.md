@@ -604,7 +604,7 @@ implementation.
 |---|---|---|
 | `mixed` | one commit touches a frozen and a non-`specs/` path | one push |
 | `late` | a commit at or after the boundary touches a frozen path | re-amend |
-| `evil-merge` | a merge's own diff touches a frozen path | smuggled merge |
+| `evil-merge` | merge diff has frozen path no parent brought | smuggled merge |
 
 `mixed` is reported wherever it occurs in the range, including before
 the boundary: a single commit carrying both is the combination FR-002
