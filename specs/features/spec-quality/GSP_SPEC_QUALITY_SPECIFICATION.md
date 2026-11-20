@@ -1527,9 +1527,10 @@ read as a document id or as a path, before the `it is not on
 origin/$base either` observation it already carries (`bin/gsp:3989-3996`):
 
 - For a path argument, the places are "as given", `$ORIGPWD`, `$MAIN`
-  and "every registered worktree" — `$ORIGPWD` and `$MAIN` named once
-  each even where they are the same directory, because they are one
-  place searched, not two, when the operator runs from $MAIN itself.
+  and "every registered worktree". `$ORIGPWD` and `$MAIN` are two
+  places and both are named, each once, when they differ; when the
+  operator runs from $MAIN itself they are the same directory, one
+  place searched, not two, so only one of the two labels is named.
   The index is never tried for a path and is never named.
 - For a document id, the places are the named branch's worktree, when
   one was given, then every registered worktree's own documents, in
