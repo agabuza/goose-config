@@ -50,6 +50,10 @@ SPEC_RESEARCH_OVERRIDE=(); role_override SPEC_RESEARCH SPEC_RESEARCH_OVERRIDE
 SPEC_DRAFT_OVERRIDE=(); role_override SPEC_DRAFT SPEC_DRAFT_OVERRIDE
 SPEC_AUTHOR_OVERRIDE=(); role_override SPEC_AUTHOR SPEC_AUTHOR_OVERRIDE
 SPEC_VERIFY_OVERRIDE=(); role_override SPEC_VERIFY SPEC_VERIFY_OVERRIDE
+# ENS-GSP-SKEPTIC-001 FR-024: the Skeptic's steady-state pin, built here
+# beside SPEC_VERIFY_OVERRIDE because it is read in exactly the same two
+# places - the lane's quota gate and the lane's one model call.
+SKEPTIC_OVERRIDE=(); role_override SKEPTIC SKEPTIC_OVERRIDE
 # `gsp route` runs local and free, and the local tier is reliable on the
 # mechanical half (find the document, extract the words) and NOT reliable on the
 # judgement half: asked whether a status line naming an unresolved blocker means
@@ -200,6 +204,7 @@ declare -A SUBCMD_USAGE=(
   # prguard completeness test, so it kept reading "--help" as the PR and
   # writing pr--help.body. It is twenty-one, not twenty. tests/prguard's
   # PG_CMDS is the list that keeps the two counts from drifting again.
+  # ENS-GSP-SKEPTIC-001 FR-001 makes it twenty-two: `skeptic` is in both.
   [checkout]='usage: gsp checkout <pr>'
   [findings]='usage: gsp findings <pr>'
   [reading]='usage: gsp reading <pr> | gsp reading pack <ref>...
@@ -209,6 +214,16 @@ declare -A SUBCMD_USAGE=(
   [integrate]='usage: gsp integrate <pr>'
   [worktree]='usage: gsp worktree <pr>'
   [ready]='usage: gsp ready <pr> [gate-label]   (local, free)'
+  # ENS-GSP-SKEPTIC-001 FR-001/FR-028 item 1. One bounded run, safe to
+  # re-run: a second invocation at the same head prints the record and
+  # exits 0 with no model call and no second comment.
+  [skeptic]='usage: gsp skeptic <pr>   (cloud, read-only)
+     One blocking push-back on a PR that already reached READY: does the
+     change make sense here, and is there a slimmer way? Posts exactly
+     one comment and writes one record per head. A SLIMMER or RECONSIDER
+     verdict keeps the PR from READY until you answer it with
+     "gsp decide <pr> --skeptic proceed|slimmer" (exit 7).
+     GSP_FORCE=1 spends a second call on a head already judged.'
   # ENS-GSP-SPECQ-001 FR-020 item 1. `paraphrase` takes a PR number OR a
   # document, so its guard is `reading`'s shape - help first, then
   # need_pr on the numeric branch only. The row is here because this map
@@ -1328,6 +1343,10 @@ timeout_for() {   # timeout_for <recipe> -> seconds
     # 200-line amendment delta.
     pr-review-amendment)                printf 1500 ;;
     spec-review-amendment)              printf 1500 ;;
+    # ENS-GSP-SKEPTIC-001 FR-025: a reviewer's wall clock, for the same
+    # reason FR-008 above gives - the catch-all's 600s is not enough time
+    # for a role whose whole job is to read a repository it has not seen.
+    skeptic)                            printf 1500 ;;
     *)                                  printf 600  ;;
   esac
 }
@@ -1354,6 +1373,9 @@ max_turns_floor() {   # max_turns_floor <recipe> -> the static floor
     # catch-all's floor of 8, which a 200-line delta can exceed easily.
     pr-review-amendment)                printf 25 ;;
     spec-review-amendment)              printf 25 ;;
+    # ENS-GSP-SKEPTIC-001 FR-025: the reviewer floor. A repository read
+    # needs it, and the catch-all's 8 turns cannot reach one.
+    skeptic)                            printf 25 ;;
     *)                                  printf 8  ;;
   esac
 }
@@ -1430,7 +1452,10 @@ context_limit_for() {   # context_limit_for <recipe> -> limit, or empty
   if [[ -n $v ]]; then printf '%s' "$v"; return 0; fi
   case "$1" in
     spec-author|pr-fix|spec-write)             printf 96000  ;;
-    spec-review|spec-verify|pr-review|impl)    printf 160000 ;;
+    # ENS-GSP-SKEPTIC-001 FR-025: the review group's window - the
+    # Skeptic reads a diff, a specification and a tree, like a reviewer.
+    spec-review|spec-verify|pr-review|impl|\
+    skeptic)                                   printf 160000 ;;
   esac
 }
 
@@ -1826,6 +1851,16 @@ indep_fallback_vars() {   # indep_fallback_vars <recipe> -> "<PROV> <MODEL>"
     spec-paraphrase)
       printf '%s %s' GSP_PARAPHRASE_FALLBACK_PROVIDER \
                      GSP_PARAPHRASE_FALLBACK_MODEL ;;
+    # ENS-GSP-SKEPTIC-001 FR-024: the Skeptic's one named fallback rung,
+    # written out in full here for the same reason the ten above are -
+    # tests/skill rejects a profile assigning a GSP_* name no code reads,
+    # and a prefix built at run time is a name that guard cannot find.
+    # The row ENS-GSP-INDEP-001 FR-020's own table is owed by FR-031's
+    # first amendment; until that merges this row is the only one, and
+    # `skeptic` is not in INDEP_CHECKING_ROLES, so no filter consults it.
+    skeptic)
+      printf '%s %s' GSP_SKEPTIC_FALLBACK_PROVIDER \
+                     GSP_SKEPTIC_FALLBACK_MODEL ;;
     *) return 1 ;;
   esac
 }
@@ -3400,6 +3435,176 @@ if [[ -z $DECIDE_LIB ]]; then
   done
 fi
 
+# ENS-GSP-SKEPTIC-001 FR-013: the Skeptic's parse/filter/render/record
+# helper, resolved by the same convention and invoked the same way -
+# `python3 "$SKEPTIC_LIB" <subcommand> ...`, never a bare path.
+#
+# A missing helper is not a degrade-quietly case (FR-021): the lane's
+# whole output is a filtered envelope and a record, and a run that
+# skipped the filter would post an unfiltered push-back and call a PR
+# answered. `require_skeptic_lib` dies loudly instead, the shape
+# `require_verdict_lib` already set.
+SKEPTIC_LIB=${GSP_SKEPTIC_LIB:-}
+if [[ -z $SKEPTIC_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-skeptic" \
+            "$HOME/.local/libexec/gsp-skeptic"; do
+    if [[ -r $_k ]]; then SKEPTIC_LIB=$_k; break; fi
+  done
+fi
+require_skeptic_lib() {
+  [[ -n $SKEPTIC_LIB && -r $SKEPTIC_LIB ]] \
+    || die "libexec/gsp-skeptic is missing (ENS-GSP-SKEPTIC-001) -" \
+           "cannot filter or record a Skeptic verdict"
+}
+skeptic_rec() {   # skeptic_rec <op> <pr> [head] [flags...]
+  require_skeptic_lib
+  python3 "$SKEPTIC_LIB" record "$@" --cache "$CACHE"
+}
+# FR-032: `GSP_SKEPTIC=on|off`, with GSP_QUOTA's exact semantics - on by
+# default including when unset or empty, `off` disables the lane
+# outright, and any other value reads as `on` and warns ONCE so a typo
+# cannot quietly disable the one step that can stop a merge.
+_SKEPTIC_STATE=""
+skeptic_on() {
+  if [[ -z $_SKEPTIC_STATE ]]; then
+    case "${GSP_SKEPTIC-on}" in
+      ""|on) _SKEPTIC_STATE=on ;;
+      off)   _SKEPTIC_STATE=off ;;
+      *)     _SKEPTIC_STATE=on
+             note "GSP_SKEPTIC=$GSP_SKEPTIC is not on or off -" \
+                  "treating it as on" ;;
+    esac
+  fi
+  [[ $_SKEPTIC_STATE == on ]]
+}
+# FR-032: every command that skips the step because the seam is off
+# leaves one row naming the arm and the PR, so a window with no Skeptic
+# verdicts can always say why (§9 counts this against ready acks).
+skeptic_skip_row() {   # skeptic_skip_row <arm> <pr> [detail]
+  incident skeptic-skipped "${1:-?} pr#${2:-?}" skipped \
+    "${3:-GSP_SKEPTIC=off}"
+}
+# FR-011: the one comment, posted with `gh pr comment` and never with
+# `gh pr review` and never through `post_review`. Its first line is
+# §5.6's marker, on one physical line; its body is FR-011's order. The
+# body MUST carry neither `gsp:review round=` nor `gsp:reviewed round=`
+# - both are counted as rounds by `posted_round` and by `post_review`'s
+# duplicate guard, and a Skeptic comment counted as a round would spend
+# a round of ENS-WORKFLOW-001 §2.3's budget on something that is not a
+# review.
+skeptic_post() {   # skeptic_post <pr> <head>
+  local pr=$1 head=$2 body f v
+  f=$(mktemp "${TMPDIR:-/tmp}/gsp-skeptic-comment.XXXXXX")
+  python3 "$SKEPTIC_LIB" marker \
+    "$(skeptic_rec path "$pr" "$head")" > "$f"
+  python3 "$SKEPTIC_LIB" render \
+    "$(skeptic_rec path "$pr" "$head")" --pr "$pr" >> "$f"
+  if grep -q 'gsp:review round=\|gsp:reviewed round=' "$f"; then
+    command rm -f "$f"
+    die "refusing to post a Skeptic comment carrying a ROUND marker" \
+        "(FR-011) - it would spend a review round of the budget"
+  fi
+  v=$(skeptic_rec verdict "$pr" "$head" 2>/dev/null || true)
+  if ! gh pr comment "$pr" --repo "$REPO" --body-file "$f" >/dev/null; then
+    command rm -f "$f"
+    incident skeptic-unavailable "skeptic pr#$pr" failed \
+      "gh pr comment failed"
+    die5 "the Skeptic verdict ($v) could not be posted on #$pr - the
+     record at $(skeptic_rec path "$pr" "$head") is complete, so
+     re-running 'gsp skeptic $pr' posts it with no second model call.
+     #$pr is NOT ready until it is posted and answered (FR-021)."
+  fi
+  command rm -f "$f"
+  skeptic_rec posted "$pr" "$head" >/dev/null
+  incident skeptic-verdict "skeptic pr#$pr" "$v" "head=${head:0:12}"
+  note "skeptic: posted $v on #$pr (${head:0:12})"
+  if skeptic_answered "$pr" "$head"; then
+    note "skeptic: $v needs no separate owner action - the owner's merge" \
+         "is the decision (OD-GSP-SKEPTIC-001-007)"
+  else
+    note "skeptic: $v is BLOCKING until answered -" \
+         "gsp decide $pr --skeptic proceed|slimmer"
+  fi
+}
+# FR-001/FR-012/FR-019: a second invocation at the same head. No model
+# call and no second comment - unless the first run's comment never
+# landed, in which case this is what posts it from the record.
+skeptic_replay() {   # skeptic_replay <pr> <head>
+  local pr=$1 head=$2
+  if ! skeptic_rec is-posted "$pr" "$head" >/dev/null 2>&1; then
+    note "skeptic: #$pr already has a record at ${head:0:12} whose" \
+         "comment never landed - posting it, with no model call"
+    skeptic_post "$pr" "$head"
+    return 0
+  fi
+  note "skeptic: #$pr was already judged at ${head:0:12} -" \
+       "no model call, no second comment (GSP_FORCE=1 overrides)"
+  python3 "$SKEPTIC_LIB" render \
+    "$(skeptic_rec path "$pr" "$head")" --pr "$pr"
+  return 0
+}
+# FR-022: the seven arms' call site, in ONE function so all seven run
+# the same step in the same place - after the READY acknowledgement,
+# before the block that hands the PR to the owner.
+#
+# `|| true` on the invocation is deliberate: the lane's own failures are
+# its own rows and its own non-zero exit (FR-021), and what matters HERE
+# is the record. A lane that could not produce a verdict has no answered
+# record either, so the stop below fires for it too - an unavailable
+# Skeptic never passes.
+#
+# The READY acknowledgement is NOT cleared by a refusal: review did
+# reach READY, the push-back is a separate fact, and clearing the ack
+# would make the next invocation pay for a re-review of a tree that
+# already passed (§5.9).
+skeptic_gate() {   # skeptic_gate <arm> <pr>
+  local arm=$1 pr=$2 head
+  if ! skeptic_on; then
+    skeptic_skip_row "$arm" "$pr"
+    return 0
+  fi
+  "$0" skeptic "$pr" || true
+  head=$(current_head "$pr" 2>/dev/null || true)
+  [[ -n $head ]] || head=$(ready_ack_sha "$pr" || true)
+  skeptic_answered "$pr" "$head" || skeptic_stop "$arm" "$pr" "$head"
+  return 0
+}
+# FR-014/FR-017/FR-018/FR-022: the one question every stop asks. Exit 0
+# when the PR's CURRENT head carries an answered Skeptic record.
+skeptic_answered() {   # skeptic_answered <pr> <head>
+  [[ -n ${2:-} ]] || return 1
+  skeptic_rec answered "$1" "$2" >/dev/null 2>&1
+}
+# The refusal text all three stops print, and the only text that names
+# the command that clears them. Exit 7 is this unit's (6 stays reserved
+# for ENS-GSP-FREEZE-001, OD-GSP-SKEPTIC-001-013).
+skeptic_stop() {   # skeptic_stop <arm> <pr> <head>
+  local arm=$1 pr=$2 head=$3 v=""
+  v=$(skeptic_rec verdict "$pr" "$head" 2>/dev/null) || v=""
+  echo "gsp: #$pr carries an unanswered Skeptic verdict" \
+       "(${v:-none recorded yet}) at ${head:0:12}." >&2
+  if [[ -n $v ]]; then
+    python3 "$SKEPTIC_LIB" record show "$pr" "$head" --cache "$CACHE" \
+      2>/dev/null | python3 -c 'import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    raise SystemExit(0)
+for i, p in enumerate(d.get("envelope", {}).get("points") or [], 1):
+    print("     %d. %s" % (i, p.get("what", "")))
+    print("        instead: %s" % p.get("alternative", ""))' >&2 || true
+  else
+    echo "     Run it first:  gsp skeptic $pr" >&2
+  fi
+  echo "     The two outcomes are: proceed as specified, or go slimmer." >&2
+  echo "     Answer it:  gsp decide $pr --skeptic proceed" >&2
+  echo "             or: gsp decide $pr --skeptic slimmer" >&2
+  echo "     A specification that is not yet 'agreed' is a SEPARATE" \
+       "refusal (ENS-GSP-FREEZE-001, exit 6)." >&2
+  incident skeptic-stop "$arm pr#$pr" refused "${v:-no-record}"
+  exit 7
+}
+
 # ENS-GSP-PROV-001: the three helpers that re-derive receipts from GitHub,
 # sweep coordination litter, and parse offset-aware ledger times. Resolved
 # and invoked exactly like gsp-case/gsp-usage - a $GSP_LIBEXEC_DIR ->
@@ -3874,6 +4079,68 @@ governing_specs() {
     | grep -vE '^specs/(changes|state)/|/decisions/' \
     || true
 }
+# ENS-GSP-SKEPTIC-001 FR-018: the specification PR that produced a thing,
+# resolved in three ordered steps and in ONE place - `gsp build`'s
+# Skeptic stop, `gsp build-pr`'s, and §5.3's code-mode governing-spec
+# lookup all call this rather than each carrying a copy.
+#
+#   1. $GSP_SOURCE_SPEC_PR - what `gsp build-pr` exported for this run;
+#   2. the receipts ledger - a receipt naming this document, or naming
+#      this implementation PR;
+#   3. the `Merge pull request #<n>` subject of the merge commit that
+#      last touched the document on the base.
+#
+# All three fail for a PR `gsp build-pr` did not itself produce, which
+# §5.3 records as the ORDINARY case and not a degraded one: a
+# hand-written code PR has no exported variable, no receipt and no known
+# document path to search for. The caller decides what that means -
+# `build` notes and continues (OD-GSP-SKEPTIC-001-015), the Skeptic
+# states "no governing specification was found" as a fact (FR-005).
+#
+# `SOURCE_SPEC_PATH` is set beside the answer when the document is known,
+# so a caller reads the text out of a tree it already has rather than
+# paying for a second `gh` call.
+SOURCE_SPEC_PATH=""
+resolve_source_spec_pr() {   # <doc-path|''> [<impl-pr>] [<base>]
+  local doc=${1:-} ipr=${2:-} base=${3:-${GSP_SPEC_BASE:-dev}}
+  local pr="" f subj
+  SOURCE_SPEC_PATH=""
+  pr=${GSP_SOURCE_SPEC_PR:-}
+  if [[ -z $pr ]]; then
+    for f in "$CACHE"/build-pr*.receipt; do
+      [[ -r $f ]] || continue
+      if [[ -n $ipr ]] \
+         && [[ $(grep -m1 '^implementation_pr=' "$f" | cut -d= -f2-) \
+               == "$ipr" ]]; then
+        pr=$(grep -m1 '^source_pr=' "$f" | cut -d= -f2-); break
+      fi
+      if [[ -n $doc ]] \
+         && [[ $(grep -m1 '^spec=' "$f" | cut -d= -f2-) == "$doc" ]]; then
+        pr=$(grep -m1 '^source_pr=' "$f" | cut -d= -f2-); break
+      fi
+    done
+  fi
+  if [[ -z $pr && -n $doc ]]; then
+    # `--full-history`: without it git simplifies the merge commit away
+    # for a path whose result matches a parent, which is exactly the
+    # shape every `Merge pull request` commit has - so the lookup found
+    # nothing for the one case it exists to answer.
+    subj=$(git -C "$MAIN" log --merges --full-history -1 --format=%s \
+             "origin/$base" -- "$doc" 2>/dev/null || true)
+    [[ $subj =~ Merge\ pull\ request\ \#([0-9]+) ]] \
+      && pr=${BASH_REMATCH[1]}
+  fi
+  [[ $pr =~ ^[0-9]+$ ]] || return 1
+  if [[ -n $doc ]]; then
+    SOURCE_SPEC_PATH=$doc
+  elif [[ -r "$CACHE/build-pr$pr.receipt" ]]; then
+    SOURCE_SPEC_PATH=$(grep -m1 '^spec=' "$CACHE/build-pr$pr.receipt" \
+                         | cut -d= -f2-)
+    [[ $SOURCE_SPEC_PATH == unknown ]] && SOURCE_SPEC_PATH=""
+  fi
+  printf '%s\n' "$pr"
+}
+
 # spec_id_of: stdin = a specification -> its stated id, trailing space trimmed
 spec_id_of() {
   local id
@@ -4572,6 +4839,124 @@ do_retro() {   # do_retro <label> <since-epoch> <ledger>
     incident retro "$label" fail "the retro recipe did not complete"
   fi
   command rm -f "$rpt"
+}
+
+# ENS-GSP-SKEPTIC-001 FR-007: the lock-clone-clean-detach block,
+# extracted unchanged out of `review)` so a second read-only role can
+# take the same clone under the same lock instead of taking a clone of
+# its own (OD-GSP-SKEPTIC-001-010). After this extraction `bin/gsp`
+# holds exactly one no-hardlinks clone, one disabled push URL and one
+# behind-limit check - the three strings FR-007 names, each asserted
+# unique by tests/skeptic. The literals are below, once, and nowhere
+# else in this file (this comment deliberately does not repeat them).
+#
+# `pr` is the one argument. `REVIEW` and `base_branch` are deliberately
+# NOT local: both are read by `review)` after the call, exactly as they
+# were when this was inline. The `pnpm` bootstrap that followed it
+# stays in `review)` - the Skeptic runs no gate.
+review_clone_sync() {   # review_clone_sync <pr>
+  local pr=$1
+  REVIEW="$REVIEWS/review-pr$pr"
+  mkdir -p "$REVIEWS"
+  # One reviewer per PR at a time. Two runs sharing a checkout would yank the
+  # tree out from under each other mid-read.
+  exec 9>"$CACHE/review-pr$pr.lock"
+  review_lock_wait=${GSP_REVIEW_LOCK_WAIT:-1800}
+  [[ $review_lock_wait =~ ^[0-9]+$ ]] \
+    || die "GSP_REVIEW_LOCK_WAIT must be a non-negative number of seconds"
+  review_lock_started=$SECONDS
+  review_lock_next_notice=0
+  while ! flock -n 9; do
+    review_lock_elapsed=$((SECONDS - review_lock_started))
+    if (( review_lock_elapsed >= review_lock_wait )); then
+      # Wrapped onto three `die` arguments, which `die` joins with a
+      # single space: the emitted sentence is byte-identical (and
+      # tests/review-lock greps it), and H-01's 80-column rule holds on
+      # a line this unit moved (P-01 - the constitution outranks
+      # FR-007's "verbatim", and only the wrapping changed).
+      die "review #$pr remained busy for ${review_lock_wait}s; giving up" \
+          "(lock: $CACHE/review-pr$pr.lock). Re-run the same command to" \
+          "continue."
+    fi
+    if (( review_lock_elapsed >= review_lock_next_notice )); then
+      review_lock_remaining=$((review_lock_wait - review_lock_elapsed))
+      note "review #$pr is already running; waiting for its lock" \
+           "(${review_lock_remaining}s before timeout)"
+      review_lock_next_notice=$((review_lock_elapsed + 15))
+    fi
+    sleep 5
+  done
+  if (( SECONDS > review_lock_started )); then
+    note "review #$pr lock released; continuing automatically"
+  fi
+  if [[ ! -d $REVIEW/.git ]]; then
+    note "creating review clone $REVIEW"
+    git clone --quiet --no-hardlinks "$MAIN" "$REVIEW" >&2
+    git -C "$REVIEW" remote set-url origin \
+      "$(git -C "$MAIN" remote get-url origin)"
+  else
+    # The clone is gsp's own and read-only, so an untracked file in it is
+    # a reviewer's scratch (its gate logs: 2026-11-10, #130's round 2 was
+    # refused over three of them), never work. It goes; a TRACKED edit
+    # is still refused below.
+    git -C "$REVIEW" clean -fdq
+    if [[ -n $(git -C "$REVIEW" status --porcelain) \
+          && ${GSP_FORCE:-0} != 1 ]]; then
+      git -C "$REVIEW" status --short >&2
+      die "review clone $REVIEW has uncommitted changes (above)." \
+          "Clear them, or GSP_FORCE=1 to discard."
+    fi
+  fi
+  # A reviewer that cannot push is a reviewer that cannot accidentally rewrite
+  # the branch it is judging.
+  git -C "$REVIEW" remote set-url --push origin DISABLED-BY-GSP
+  # FR-013: the base ref comes from the REAL remote on every round, not from
+  # whatever $MAIN happened to hold when this clone was first made. Before
+  # this, `$REVIEW`'s own origin/<base> was written once at clone time and
+  # never again, so a reviewer flagged already-merged work and missed sibling
+  # changes - issue #38 (R29), which cost rounds.
+  #
+  # One fetch, two refs, with explicit destinations. The spec names the
+  # two-ref fetch; the destinations are this implementation's, because a
+  # two-ref fetch makes FETCH_HEAD ambiguous and the checkout below must land
+  # on the PR head, never on the base branch.
+  # FR-014: this PR's own base, not whatever $BASELINE_REF defaults to -
+  # a stacked PR's base differs from the default, and naming the wrong
+  # branch here sends the author rebase advice they cannot act on.
+  # `|| true`: under set -e a failed lookup would exit here instead of
+  # reaching the BASELINE_REF fallback below.
+  base_branch=$(gh pr view "$pr" --repo "$REPO" --json baseRefName \
+                  -q .baseRefName 2>/dev/null) || true
+  [[ -n $base_branch ]] || base_branch=${BASELINE_REF#*/}
+  note "syncing $REVIEW to pull/$pr/head and origin/$base_branch"
+  if ! git -C "$REVIEW" fetch --quiet --force origin \
+         "+refs/heads/$base_branch:refs/remotes/origin/$base_branch" \
+         "+refs/pull/$pr/head:refs/gsp/pr$pr" >&2; then
+    note "could not fetch origin/$base_branch - syncing the PR head alone"
+    git -C "$REVIEW" fetch --quiet --force origin \
+      "+refs/pull/$pr/head:refs/gsp/pr$pr" >&2
+  fi
+  # Detached HEAD: there is no branch here for the reviewer to commit onto.
+  git -C "$REVIEW" checkout -f --detach "refs/gsp/pr$pr" >&2
+  # FR-014: a branch far behind its base makes a reviewer judge a tree nobody
+  # will ever merge. Fail fast, before the dependency bootstrap and before any
+  # model call, and hand the author the two commands - in their OWN worktree,
+  # because $REVIEW cannot push. No automatic rebase: rewriting someone's
+  # history unasked is not this tool's call.
+  behind_limit=${GSP_REVIEW_BEHIND_LIMIT:-20}
+  [[ $behind_limit =~ ^[0-9]+$ ]] \
+    || die "GSP_REVIEW_BEHIND_LIMIT must be a non-negative integer"
+  behind=$(git -C "$REVIEW" rev-list --count \
+             "HEAD..refs/remotes/origin/$base_branch" 2>/dev/null || echo 0)
+  if (( behind_limit > 0 && behind > behind_limit )); then
+    die "#$pr is $behind commits behind origin/$base_branch
+     (limit $behind_limit).
+     A review of a tree this stale flags already-merged work and misses
+     sibling changes. Rebase in the PR's own worktree - 'gsp checkout $pr' -
+     never in the review clone:
+       git fetch origin $base_branch && git rebase origin/$base_branch
+     Then re-run. GSP_REVIEW_BEHIND_LIMIT=<n> raises the limit."
+  fi
 }
 
 cmd=${1:-}; shift || true
@@ -5551,98 +5936,7 @@ review)
   # cannot answer leaves it empty, which FR-006 and FR-015 turn into an
   # `unverified` round rather than into a halt.
   review_branch=${GSP_REVIEW_BRANCH:-$(pr_branch "$pr" 2>/dev/null || true)}
-  REVIEW="$REVIEWS/review-pr$pr"
-  mkdir -p "$REVIEWS"
-  # One reviewer per PR at a time. Two runs sharing a checkout would yank the
-  # tree out from under each other mid-read.
-  exec 9>"$CACHE/review-pr$pr.lock"
-  review_lock_wait=${GSP_REVIEW_LOCK_WAIT:-1800}
-  [[ $review_lock_wait =~ ^[0-9]+$ ]] \
-    || die "GSP_REVIEW_LOCK_WAIT must be a non-negative number of seconds"
-  review_lock_started=$SECONDS
-  review_lock_next_notice=0
-  while ! flock -n 9; do
-    review_lock_elapsed=$((SECONDS - review_lock_started))
-    if (( review_lock_elapsed >= review_lock_wait )); then
-      die "review #$pr remained busy for ${review_lock_wait}s; giving up (lock: $CACHE/review-pr$pr.lock). Re-run the same command to continue."
-    fi
-    if (( review_lock_elapsed >= review_lock_next_notice )); then
-      review_lock_remaining=$((review_lock_wait - review_lock_elapsed))
-      note "review #$pr is already running; waiting for its lock (${review_lock_remaining}s before timeout)"
-      review_lock_next_notice=$((review_lock_elapsed + 15))
-    fi
-    sleep 5
-  done
-  if (( SECONDS > review_lock_started )); then
-    note "review #$pr lock released; continuing automatically"
-  fi
-  if [[ ! -d $REVIEW/.git ]]; then
-    note "creating review clone $REVIEW"
-    git clone --quiet --no-hardlinks "$MAIN" "$REVIEW" >&2
-    git -C "$REVIEW" remote set-url origin "$(git -C "$MAIN" remote get-url origin)"
-  else
-    # The clone is gsp's own and read-only, so an untracked file in it is
-    # a reviewer's scratch (its gate logs: 2026-11-10, #130's round 2 was
-    # refused over three of them), never work. It goes; a TRACKED edit
-    # is still refused below.
-    git -C "$REVIEW" clean -fdq
-    if [[ -n $(git -C "$REVIEW" status --porcelain) \
-          && ${GSP_FORCE:-0} != 1 ]]; then
-      git -C "$REVIEW" status --short >&2
-      die "review clone $REVIEW has uncommitted changes (above)." \
-          "Clear them, or GSP_FORCE=1 to discard."
-    fi
-  fi
-  # A reviewer that cannot push is a reviewer that cannot accidentally rewrite
-  # the branch it is judging.
-  git -C "$REVIEW" remote set-url --push origin DISABLED-BY-GSP
-  # FR-013: the base ref comes from the REAL remote on every round, not from
-  # whatever $MAIN happened to hold when this clone was first made. Before
-  # this, `$REVIEW`'s own origin/<base> was written once at clone time and
-  # never again, so a reviewer flagged already-merged work and missed sibling
-  # changes - issue #38 (R29), which cost rounds.
-  #
-  # One fetch, two refs, with explicit destinations. The spec names the
-  # two-ref fetch; the destinations are this implementation's, because a
-  # two-ref fetch makes FETCH_HEAD ambiguous and the checkout below must land
-  # on the PR head, never on the base branch.
-  # FR-014: this PR's own base, not whatever $BASELINE_REF defaults to -
-  # a stacked PR's base differs from the default, and naming the wrong
-  # branch here sends the author rebase advice they cannot act on.
-  # `|| true`: under set -e a failed lookup would exit here instead of
-  # reaching the BASELINE_REF fallback below.
-  base_branch=$(gh pr view "$pr" --repo "$REPO" --json baseRefName \
-                  -q .baseRefName 2>/dev/null) || true
-  [[ -n $base_branch ]] || base_branch=${BASELINE_REF#*/}
-  note "syncing $REVIEW to pull/$pr/head and origin/$base_branch"
-  if ! git -C "$REVIEW" fetch --quiet --force origin \
-         "+refs/heads/$base_branch:refs/remotes/origin/$base_branch" \
-         "+refs/pull/$pr/head:refs/gsp/pr$pr" >&2; then
-    note "could not fetch origin/$base_branch - syncing the PR head alone"
-    git -C "$REVIEW" fetch --quiet --force origin \
-      "+refs/pull/$pr/head:refs/gsp/pr$pr" >&2
-  fi
-  # Detached HEAD: there is no branch here for the reviewer to commit onto.
-  git -C "$REVIEW" checkout -f --detach "refs/gsp/pr$pr" >&2
-  # FR-014: a branch far behind its base makes a reviewer judge a tree nobody
-  # will ever merge. Fail fast, before the dependency bootstrap and before any
-  # model call, and hand the author the two commands - in their OWN worktree,
-  # because $REVIEW cannot push. No automatic rebase: rewriting someone's
-  # history unasked is not this tool's call.
-  behind_limit=${GSP_REVIEW_BEHIND_LIMIT:-20}
-  [[ $behind_limit =~ ^[0-9]+$ ]] \
-    || die "GSP_REVIEW_BEHIND_LIMIT must be a non-negative integer"
-  behind=$(git -C "$REVIEW" rev-list --count \
-             "HEAD..refs/remotes/origin/$base_branch" 2>/dev/null || echo 0)
-  if (( behind_limit > 0 && behind > behind_limit )); then
-    die "#$pr is $behind commits behind origin/$base_branch
-     (limit $behind_limit).
-     A review of a tree this stale flags already-merged work and misses
-     sibling changes. Rebase in the PR's own worktree - 'gsp checkout $pr' -
-     never in the review clone:
-       git fetch origin $base_branch && git rebase origin/$base_branch
-     Then re-run. GSP_REVIEW_BEHIND_LIMIT=<n> raises the limit."
-  fi
+  review_clone_sync "$pr"
   # The independent review clone does not inherit node_modules. Reuse a
   # dependency tree only when it was installed for the exact same lockfile;
   # otherwise bootstrap this clone explicitly. A missing vitest must never turn
@@ -6017,13 +6311,79 @@ decide)
   # `goose run`, no write to the PR itself.
   subcmd_help decide "${1:-}"
   need_pr "${1:-}" decide
-  pr=$1
+  pr=$1; shift
+  # ENS-GSP-SKEPTIC-001 FR-015: the owner's one recorded answer to the
+  # Skeptic's one question. The two flags are mutually exclusive and
+  # never combine with any other `gsp decide` argument - this arm is
+  # otherwise read-only, and a write mixed into a read is how an owner
+  # records a decision they did not mean to make.
+  #
+  # An agent MUST NOT run this (§5.7). No recipe in this repository
+  # names the flag, and tests/skeptic asserts that stays true. The
+  # recorded `by=<login>` is the GitHub account the `gh` token belongs
+  # to - the same trust model the merge button has, and `gsp` does not
+  # pretend to more.
+  if [[ ${1:-} == --skeptic ]]; then
+    sk_outcome=${2:-}
+    case "$sk_outcome" in
+      proceed|slimmer) ;;
+      *) die "usage: gsp decide <pr> --skeptic proceed|slimmer" ;;
+    esac
+    (( $# == 2 )) \
+      || die "gsp decide <pr> --skeptic $sk_outcome takes no other
+     argument (got: ${*:3}). The flag never combines."
+    require_skeptic_lib
+    sk_head=$(current_head "$pr" 2>/dev/null || true)
+    [[ -n $sk_head ]] || die "cannot read #$pr's current head from $REPO"
+    skeptic_rec show "$pr" "$sk_head" >/dev/null 2>&1 \
+      || die "no Skeptic record for #$pr at ${sk_head:0:12}.
+     Run it first:  gsp skeptic $pr"
+    sk_login=$(gh api user -q .login 2>/dev/null || true)
+    [[ -n $sk_login ]] || die "cannot read the gh account - 'gh auth login'"
+    sk_at=$(date -Iseconds)
+    sk_mode=$(python3 -c 'import json, sys
+print(json.load(sys.stdin).get("mode") or "")' \
+      <<<"$(skeptic_rec show "$pr" "$sk_head")")
+    sk_cf=$(mktemp "${TMPDIR:-/tmp}/gsp-skeptic-decision.XXXXXX")
+    {
+      printf '<!-- gsp:skeptic-decision head=%s outcome=%s by=%s at=%s -->\n' \
+        "$sk_head" "$sk_outcome" "$sk_login" "$sk_at"
+      printf '\n## Skeptic decision: %s\n\n' "$sk_outcome"
+      printf 'The owner answered the Skeptic question on head %s.\n' \
+        "${sk_head:0:12}"
+    } > "$sk_cf"
+    gh pr comment "$pr" --repo "$REPO" --body-file "$sk_cf" >/dev/null \
+      || { command rm -f "$sk_cf"
+           die "could not post the decision on #$pr - nothing recorded"; }
+    command rm -f "$sk_cf"
+    skeptic_rec decide "$pr" "$sk_head" --outcome "$sk_outcome" \
+      --by "$sk_login" --at "$sk_at" >/dev/null
+    note "recorded '$sk_outcome' on #$pr at ${sk_head:0:12}" \
+         "(by $sk_login) - on the PR and in the per-head record"
+    if [[ $sk_outcome == slimmer ]]; then
+      if [[ $sk_mode == spec ]]; then
+        echo "Next:  gsp specpr <spec> <branch> \"<the slimmer scope>\""
+      else
+        echo "Next:  gsp fix $pr"
+      fi
+    fi
+    exit 0
+  fi
+  [[ $# -eq 0 ]] || die "usage: gsp decide <pr> [--skeptic proceed|slimmer]
+     (got: $*)"
   [[ -n ${DECIDE_LIB:-} && -r ${DECIDE_LIB:-} ]] \
     || die "libexec/gsp-decide is missing"
   decide_json=$(python3 "$DECIDE_LIB" --repo "$REPO" --pr "$pr" \
                   --cache "$CACHE") || die "gsp decide: gathering failed"
   owner_count=$(python3 -c 'import json, sys
 print(len(json.load(sys.stdin)["owner"]))' <<<"$decide_json")
+  # ENS-GSP-SKEPTIC-001 FR-016: the Skeptic's own section. It is counted
+  # separately from the owner findings above and from the named
+  # decisions below - a PR whose ONLY open item is an unanswered Skeptic
+  # verdict must not print "nothing open", because that verdict is
+  # exactly what is keeping it from READY.
+  skeptic_count=$(python3 -c 'import json, sys
+print(len(json.load(sys.stdin).get("skeptic") or []))' <<<"$decide_json")
   # FR-011/FR-012: every OD-*/DEC-* id this PR's own body names, each with
   # its current registered state, so the owner sees settled items next to
   # the open ones rather than a list that silently drops them. "Open" is
@@ -6083,11 +6443,49 @@ print(len(json.load(sys.stdin)["owner"]))' <<<"$decide_json")
     done <<<"$(decisions_for_body "$decide_body" 2>/dev/null || true)"
   fi
   SPEC_ROOT=""
-  if [[ $owner_count -eq 0 && $decide_open -eq 0 ]]; then
+  if [[ $owner_count -eq 0 && $decide_open -eq 0 \
+        && $skeptic_count -eq 0 ]]; then
     echo "nothing open for #$pr"
     exit 0
   fi
   echo "=== Open items for #$pr ($REPO) ==="
+  if [[ $skeptic_count -gt 0 ]]; then
+    echo "-- Skeptic verdict (blocking until answered) --"
+    while IFS=$'\t' read -r sk_id sk_v sk_h sk_m sk_q sk_d; do
+      [[ -n $sk_id ]] || continue
+      if skeptic_answered "$pr" "$sk_h"; then sk_a=yes; else sk_a=no; fi
+      echo "  $sk_id  verdict: $sk_v  head: ${sk_h:0:12}" \
+           " mode: $sk_m  answered: $sk_a"
+      [[ -z $sk_q ]] || echo "    question: $sk_q"
+      [[ -z $sk_d ]] || echo "    decided: $sk_d"
+      # The surviving points come out of the per-head record when this
+      # host has one; a comment read on another machine still shows the
+      # verdict, the head, the mode and the answer.
+      if skeptic_rec show "$pr" "$sk_h" >/dev/null 2>&1; then
+        python3 -c 'import json, sys
+d = json.load(sys.stdin)
+for i, p in enumerate(d.get("envelope", {}).get("points") or [], 1):
+    print("    %d. %s" % (i, p.get("what", "")))
+    print("       instead: %s  [%s]"
+          % (p.get("alternative", ""), p.get("evidence", "")))' \
+          <<<"$(skeptic_rec show "$pr" "$sk_h")"
+      else
+        echo "    (no local record on this host - the points are on the" \
+             "PR comment)"
+      fi
+      [[ $sk_a == no ]] \
+        && echo "    answer it: gsp decide $pr --skeptic proceed|slimmer"
+      true
+    done < <(python3 -c 'import json, sys
+for it in json.load(sys.stdin).get("skeptic") or []:
+    dec = it.get("decision") or {}
+    print("\t".join([
+        it["id"], it["verdict"], it["head"], it["mode"],
+        it.get("title") or "",
+        ("%s by %s at %s" % (dec.get("outcome"), dec.get("by"),
+                             dec.get("at"))) if dec else "",
+    ]))' <<<"$decide_json")
+  fi
   if [[ $owner_count -gt 0 ]]; then
     echo "-- Owner findings (records: $CACHE/decisions/pr$pr-round*.md) --"
     python3 -c 'import json, sys
@@ -6448,6 +6846,10 @@ define)
     stop_if_repeats "$ff" "$pr" "$i" && break
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
     if verdict_is_ready "$ff"; then
+      # ENS-GSP-SKEPTIC-001 FR-022: between the READY acknowledgement
+      # and the hand-off block. An unanswered verdict stops the lane at
+      # exit 7 and the hand-off below is never printed.
+      skeptic_gate define "$pr"
       say ""
       say "=================================================================="
       say " Spec PR #$pr is clean after $i round(s)."
@@ -6535,6 +6937,21 @@ and states no Specification ID to follow."
     note "$rel moved to $moved since PR #$source_pr (followed by $moved_id)"
     rel=$moved
   fi
+  # ENS-GSP-SKEPTIC-001 FR-018: the specification PR's own head must
+  # carry an ANSWERED Skeptic record before anything is built from it -
+  # checked here, before the `exec` into `build` and before any clone.
+  # ENS-GSP-FREEZE-001's guard 2 asks a different question of a
+  # different subject (the merged document's text, exit 6) and goes
+  # AHEAD of this one where it is present: §0.3's rule is that a refusal
+  # that is free precedes one that costs a `gh` call.
+  if skeptic_on; then
+    bpr_head=$(gh pr view "$source_pr" --repo "$REPO" --json headRefOid \
+                 -q .headRefOid 2>/dev/null || true)
+    skeptic_answered "$source_pr" "$bpr_head" \
+      || skeptic_stop build-pr "$source_pr" "$bpr_head"
+  else
+    skeptic_skip_row build-pr "$source_pr"
+  fi
   export GSP_SOURCE_SPEC_PR="$source_pr"
   export GSP_SOURCE_SPEC_PR_URL="$source_url"
   export GSP_SOURCE_SPEC_MERGE_SHA="$merge_sha"
@@ -6587,6 +7004,35 @@ build)
   source_url=${GSP_SOURCE_SPEC_PR_URL:-}
   source_merge_sha=${GSP_SOURCE_SPEC_MERGE_SHA:-}
   source_merged_at=${GSP_SOURCE_SPEC_MERGED_AT:-}
+  # ENS-GSP-SKEPTIC-001 FR-018: the document's own specification PR, in
+  # the three ordered steps `resolve_source_spec_pr` is the ONE
+  # implementation of, and an exit-7 refusal when its head carries an
+  # unanswered Skeptic record. Here, before the worktree and before any
+  # model call; where ENS-GSP-FREEZE-001's guard 2 is present it goes
+  # ahead of this (§5.10).
+  #
+  # All three steps failing is NOT a refusal (OD-GSP-SKEPTIC-001-015):
+  # a document merged before this lane existed, or built on another
+  # machine, has no exported variable, no receipt and no merge-commit
+  # subject to read. Refusing every such build would stop the whole
+  # corpus over a lookup, so this notes it loudly, leaves one row, and
+  # continues.
+  if ! skeptic_on; then
+    skeptic_skip_row build "${source_pr:-?}"
+  elif bld_spr=$(resolve_source_spec_pr "$rel" "" "$base") \
+       && [[ -n $bld_spr ]]; then
+    bld_head=$(gh pr view "$bld_spr" --repo "$REPO" --json headRefOid \
+                 -q .headRefOid 2>/dev/null || true)
+    skeptic_answered "$bld_spr" "$bld_head" \
+      || skeptic_stop build "$bld_spr" "$bld_head"
+  else
+    incident skeptic-skipped "build pr#${source_pr:-none}" skipped \
+      skeptic-unresolved-spec-pr
+    note "skeptic: could not resolve the specification PR for $rel" \
+         "(no \$GSP_SOURCE_SPEC_PR, no receipt, no merge-commit" \
+         "subject) - BUILDING ANYWAY, unchecked by the Skeptic" \
+         "(ENS-GSP-SKEPTIC-001 FR-018, OD-GSP-SKEPTIC-001-015)."
+  fi
   [[ -z $source_pr ]] || slug="${slug}-pr${source_pr}"
   br="feat/$slug"
   LOG="$CACHE/build-$slug.log"; [[ $mode == fresh ]] && : > "$LOG" || touch "$LOG"
@@ -6747,6 +7193,11 @@ build)
     stop_if_repeats "$ff" "$pr" "$i" && break
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
     if verdict_is_ready "$ff"; then
+      # FR-022: in the three `build`-shaped arms the Skeptic runs
+      # BEFORE `gsp ready`, so §3.3's conditions are checked on a PR
+      # whose Skeptic question already exists
+      # (OD-GSP-SKEPTIC-001-018).
+      skeptic_gate build "$pr"
       say ""; say "--- step 7: the section 3.3 conditions ---"
       "$0" ready "$pr" 2>&1 | tee -a "$LOG" || true
       say ""
@@ -7422,6 +7873,8 @@ specnew)
     stop_if_repeats "$ff" "$pr" "$i" && break
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
     if verdict_is_ready "$ff"; then
+      # FR-022: before the block that hands the spec PR to the owner.
+      skeptic_gate specnew "$pr"
       say ""
       say "=== done. Spec PR #$pr, round clear on round $i. ==="
       say "This is a spec-only unit: it LEAVES AT STEP 3 (section 2.1). Steps 4-6"
@@ -7657,6 +8110,9 @@ feature)
   done
 
   # ---- step 7: report ready -----------------------------------------------
+  # FR-022: a `build`-shaped arm, so the Skeptic runs before `gsp ready`
+  # and stops the lane before step 7 on an unanswered verdict.
+  skeptic_gate feature "$ipr"
   say ""; say "--- step 7: the section 3.3 conditions ---"
   "$0" ready "$ipr" 2>&1 | tee -a "$LOG" || true
   say ""
@@ -7832,6 +8288,247 @@ body)
   printf '%s\n\nSpec-PR: #%s\nSpec: %s@%s\n' "$text" "$spec_pr" "$rel" "$sha"
   ;;
 
+skeptic)
+  # ENS-GSP-SKEPTIC-001 §5.1. One blocking push-back per PR head, from
+  # fresh eyes: at most one model call, at most one comment, one record,
+  # and nothing else. It grades nothing, it is not a round, and it is
+  # never counted by `posted_round` or `next_round` (§5.12).
+  #
+  # The ten ordered steps of §5.1 are this arm's order, cheapest refusal
+  # first. Two notes on where GitHub enters:
+  #   - §5.1 puts the per-head record read at step 4, ahead of the quota
+  #     gate. The head that KEYS that record is GitHub's, so step 4 reads
+  #     `ready_ack_sha` - free, and at a READY head (FR-022) it is the
+  #     same sha - and only the head that read cannot name is left to the
+  #     one `gh pr view` below.
+  #   - FR-026 requires the quota gate before the clone AND before the
+  #     mode's `gh` call, and its acceptance asserts a halted lane makes
+  #     no `gh pr view` call at all. So there is exactly one `gh pr view`
+  #     in this arm, after the gate, and it carries the head, the file
+  #     list, the title and the body together.
+  subcmd_help skeptic "${1:-}"
+  need_pr "${1:-}" skeptic
+  pr=$1
+  # FR-027: the first telemetry act. The PR is in scope and there is no
+  # round, which is `ready)`'s own shape - every row this arm writes
+  # carries the PR and `-` for the round.
+  corr_pr_round "$pr" "$CORR_UNKNOWN"
+  require_skeptic_lib
+  # --- step 2: the off seam (FR-032), free, and a skip rather than a
+  # refusal. Every skip leaves a row, so a window with no verdicts can
+  # always say why.
+  if ! skeptic_on; then
+    skeptic_skip_row skeptic "$pr"
+    note "GSP_SKEPTIC=off - the Skeptic lane is disabled; #$pr is not" \
+         "gated by it"
+    exit 0
+  fi
+  # --- step 3: the per-PR run cap (FR-019), free, one record read.
+  # Reaching the cap ENDS the exchange and never unblocks the PR: no
+  # further model call, and the last verdict and its decision still
+  # govern, so `gsp ready` keeps refusing an unanswered one.
+  sk_max=${GSP_SKEPTIC_MAX_RUNS:-3}
+  [[ $sk_max =~ ^[0-9]+$ ]] \
+    || die "GSP_SKEPTIC_MAX_RUNS must be a non-negative integer"
+  sk_runs=$(skeptic_rec runs "$pr")
+  if (( sk_max > 0 && sk_runs >= sk_max )); then
+    incident skeptic-stop "skeptic pr#$pr" refused skeptic-run-cap
+    note "#$pr has reached GSP_SKEPTIC_MAX_RUNS=$sk_max Skeptic runs -" \
+         "no further model call. The last verdict and its decision still" \
+         "govern; answer it with 'gsp decide $pr --skeptic …'."
+    exit 0
+  fi
+  # --- step 4: the per-head record (FR-012/FR-019), free where the head
+  # is already known locally. A run that finds a record for the current
+  # head makes NO model call: it prints it, posts it if the earlier run's
+  # comment never landed, and exits 0.
+  sk_head=$(ready_ack_sha "$pr" 2>/dev/null || true)
+  if [[ -n $sk_head && ${GSP_FORCE:-0} != 1 ]] \
+     && skeptic_rec show "$pr" "$sk_head" >/dev/null 2>&1; then
+    skeptic_replay "$pr" "$sk_head" && exit 0
+  fi
+  # --- step 5: quota, before the clone and before the mode's gh call,
+  # in the position ENS-GSP-QUOTA-001 FR-010 requires. No `--also` rung:
+  # this arm selects no later tier.
+  quota_lane_gate skeptic "${SKEPTIC_OVERRIDE[@]}"
+  # --- step 6: the one GitHub read, and the mode decided by code.
+  # ONE `gh pr view`, carrying all four facts. FR-003 names the file
+  # list as coming from one such call; the head keys the record, and the
+  # title and the body are two of §5.3's six inputs. Splitting them into
+  # four calls would make the mode's call the fourth and not the one.
+  sk_meta="$CACHE/skeptic-pr$pr.json"
+  mkdir -p "$CACHE/skeptic"
+  if ! gh pr view "$pr" --repo "$REPO" \
+         --json headRefOid,files,title,body > "$sk_meta" 2>/dev/null \
+     || [[ ! -s $sk_meta ]]; then
+    command rm -f "$sk_meta"
+    incident skeptic-unavailable "skeptic pr#$pr" failed "gh pr view failed"
+    die5 "cannot read #$pr from $REPO - no Skeptic verdict, so #$pr is
+     NOT ready (FR-021). Fix the GitHub read and re-run 'gsp skeptic $pr'."
+  fi
+  sk_files="$CACHE/skeptic-pr$pr.files"
+  python3 -c 'import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+with open(sys.argv[2], "w", encoding="utf-8") as fh:
+    for f in d.get("files") or []:
+        fh.write("%s\n" % f.get("path", ""))
+sys.stdout.write("%s\n%s\n" % (
+    d.get("headRefOid") or "",
+    " ".join((d.get("title") or "").split())))' \
+    "$sk_meta" "$sk_files" > "$CACHE/skeptic-pr$pr.ht" 2>/dev/null \
+    || { incident skeptic-unavailable "skeptic pr#$pr" failed \
+           "unreadable gh pr view payload"
+         die5 "#$pr's GitHub payload would not parse - #$pr is NOT ready
+     (FR-021)."; }
+  # Two lines, not two tab-separated fields: a tab in IFS is still IFS
+  # WHITESPACE, so `read` collapses a leading one and a PR with no head
+  # sha read its title as the sha.
+  sk_head=$(sed -n 1p "$CACHE/skeptic-pr$pr.ht")
+  sk_title=$(sed -n 2p "$CACHE/skeptic-pr$pr.ht")
+  sk_body=$(python3 -c 'import json, sys
+sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
+                 or "")' "$sk_meta")
+  [[ -n $sk_head ]] || { incident skeptic-unavailable "skeptic pr#$pr" \
+                           failed "no head sha"
+                         die5 "#$pr names no head sha - NOT ready (FR-021)."; }
+  if ! sk_mode=$(python3 "$SKEPTIC_LIB" mode "$sk_files"); then
+    incident skeptic-unavailable "skeptic pr#$pr" failed "empty file list"
+    die5 "#$pr changes no files - there is no mode to resolve (FR-003)."
+  fi
+  note "skeptic: #$pr at ${sk_head:0:12} resolves to $sk_mode mode"
+  # The record read again, now against the authoritative head - the sha
+  # `ready_ack_sha` could not name above.
+  if [[ ${GSP_FORCE:-0} != 1 ]] \
+     && skeptic_rec show "$pr" "$sk_head" >/dev/null 2>&1; then
+    skeptic_replay "$pr" "$sk_head" && exit 0
+  fi
+  # --- step 7: the clone and the detach (FR-007), under the review
+  # lock, so a Skeptic run and a review round on the same PR serialise
+  # rather than yanking the tree out from under each other.
+  if ! review_clone_sync "$pr"; then
+    incident skeptic-unavailable "skeptic pr#$pr" failed "clone sync failed"
+    die5 "could not sync the review clone for #$pr - no Skeptic verdict,
+     so #$pr is NOT ready (FR-021)."
+  fi
+  sk_mb=$(git -C "$REVIEW" merge-base HEAD \
+            "refs/remotes/origin/$base_branch" 2>/dev/null || true)
+  [[ -n $sk_mb ]] || sk_mb=$(git -C "$REVIEW" rev-parse HEAD)
+  sk_diff=$(git -C "$REVIEW" diff "$sk_mb..HEAD" 2>/dev/null || true)
+  sk_digest=$(printf '%s' "$sk_diff" | sha256sum | cut -d' ' -f1)
+  # FR-020: the head moved and the diff against the merge base did not.
+  # A rebase, an amend, a force-push with no content change. The record
+  # AND the owner's decision carry forward; no comment, no model call.
+  if [[ ${GSP_FORCE:-0} != 1 ]] \
+     && sk_from=$(skeptic_rec match-digest "$pr" "$sk_head" \
+                    --digest "$sk_digest" 2>/dev/null) \
+     && [[ -n $sk_from ]]; then
+    skeptic_rec carry "$pr" "$sk_head" --from-head "$sk_from" >/dev/null
+    note "skeptic: #$pr's diff against its merge base is unchanged since" \
+         "${sk_from:0:12} - the verdict and any decision carry forward," \
+         "with no model call and no second comment (FR-020)"
+    skeptic_rec posted "$pr" "$sk_head" >/dev/null
+    exit 0
+  fi
+  # FR-020, the different case: an earlier decision does NOT stand, but
+  # the owner is not asked from zero either - it rides into the new
+  # record and the new comment as `prior_decision`.
+  sk_prior=$(skeptic_rec last-decision "$pr" "$sk_head" 2>/dev/null) \
+    || sk_prior=""
+  # §5.3/FR-005: the governing specification, by mode. In spec mode the
+  # document is among the PR's own changed files. In code mode it is
+  # OPTIONAL - `resolve_source_spec_pr`'s three steps serve a PR that
+  # `gsp build-pr` produced, and a standalone code PR has none of them
+  # by construction, which is the ordinary case and not a degraded one.
+  # Either way it is read out of the clone we already have, never a
+  # second `gh` call and never a second clone.
+  # One physical line, assembled: the sentence is read back out of the
+  # rendered prompt by tests/skeptic, and a wrapped one would not grep.
+  sk_spec_text="none was found - this PR resolves to no governing "
+  sk_spec_text+="specification, which is stated here as a fact and not "
+  sk_spec_text+="inferred as an absence (ENS-GSP-SKEPTIC-001 §5.3)."
+  sk_spec_rel=""
+  if [[ $sk_mode == spec ]]; then
+    sk_spec_rel=$(governing_specs < "$sk_files" | head -1)
+  else
+    # Not `$(...)`: the function sets `SOURCE_SPEC_PATH` beside the
+    # answer it prints, and a command substitution would run it in a
+    # subshell where that assignment dies with the subshell.
+    sk_spr=""
+    if resolve_source_spec_pr "" "$pr" > "$CACHE/skeptic-pr$pr.spr"; then
+      sk_spr=$(cat "$CACHE/skeptic-pr$pr.spr")
+    fi
+    if [[ -n $sk_spr ]]; then
+      sk_spec_rel=$SOURCE_SPEC_PATH
+      note "skeptic: #$pr's governing specification resolves through" \
+           "specification PR #$sk_spr${sk_spec_rel:+ ($sk_spec_rel)}"
+    else
+      incident skeptic-skipped "skeptic pr#$pr" skipped \
+        skeptic-unresolved-spec-pr
+      note "skeptic: no governing specification resolves for #$pr -" \
+           "the prompt states that as a fact and the run continues" \
+           "(§5.3; this is the ordinary case for a standalone code PR)"
+    fi
+  fi
+  if [[ -n $sk_spec_rel && -r "$REVIEW/$sk_spec_rel" ]]; then
+    sk_spec_text=$(cat "$REVIEW/$sk_spec_rel")
+  fi
+  # --- step 8: the one model call. FR-006: no `findings`, `prior`,
+  # `case_file`, `coverage`, `round`, `focus` or `previous_reviewed_sha`
+  # parameter is passed, and no path into $GSP_CACHE is named.
+  sk_runs=$(skeptic_rec bump "$pr")
+  sk_raw="$CACHE/skeptic/pr$pr-${sk_head:0:12}.raw.log"
+  if ! ( cd "$REVIEW" && goose_run skeptic "${SKEPTIC_OVERRIDE[@]}" \
+         --params mode="$sk_mode" --params pr="$pr" \
+         --params repo="$REPO" --params head="$sk_head" \
+         --params title="$sk_title" --params body="${sk_body:-none}" \
+         --params diff="$sk_diff" \
+         --params constitution="$(constitution_text)" \
+         --params governing_spec="$sk_spec_text" ) | tee "$sk_raw" >&2
+  then
+    incident skeptic-unavailable "skeptic pr#$pr" failed \
+      "every rung spent or failed"
+    skeptic_rec write "$pr" "$sk_head" --mode "$sk_mode" \
+      --run "$sk_runs" --digest "$sk_digest" --unavailable >/dev/null
+    die5 "the Skeptic produced no verdict on #$pr (every rung spent or
+     failed) - #$pr is NOT ready (FR-021). Trace: $sk_raw"
+  fi
+  # --- step 9: the envelope, the budget and the evidence filter.
+  # Deliberately not `*.json`: FR-012 fixes
+  # `$GSP_CACHE/skeptic/pr<N>-<head12>.json` as THE record path, and a
+  # sibling capture that also matched that glob would read as a second
+  # record to anything globbing the directory.
+  sk_parsed="$CACHE/skeptic/pr$pr-${sk_head:0:12}.parsed"
+  if ! python3 "$SKEPTIC_LIB" parse "$sk_raw" --head "$sk_head" \
+         --tree "$REVIEW" --mode "$sk_mode" > "$sk_parsed" \
+       || [[ ! -s $sk_parsed ]]; then
+    rm -f "$sk_parsed"
+    incident skeptic-unavailable "skeptic pr#$pr" invalid \
+      "no valid Skeptic envelope in the capture"
+    skeptic_rec write "$pr" "$sk_head" --mode "$sk_mode" \
+      --run "$sk_runs" --digest "$sk_digest" --unavailable >/dev/null
+    die5 "the Skeptic produced no valid envelope on #$pr - #$pr is NOT
+     ready (FR-021). Trace: $sk_raw"
+  fi
+  # §5.5: a verdict that disagrees with its own points after the filter
+  # is corrected DOWN by code and never up, and the rewrite is a row.
+  if [[ $(python3 -c 'import json,sys
+print("1" if json.load(open(sys.argv[1]))["verdict_rewritten"] else "0")' \
+          "$sk_parsed") == 1 ]]; then
+    incident skeptic-points-dropped "skeptic pr#$pr" rewritten \
+      "$(python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+print("%s -> PROCEED, every point dropped" % d["model_verdict"])' \
+        "$sk_parsed")"
+  fi
+  # --- step 10: the record FIRST (FR-012), then the one comment
+  # (FR-011). The order is what lets a run whose `gh pr comment` failed
+  # be re-run without a second model call.
+  skeptic_rec write "$pr" "$sk_head" --parsed "$sk_parsed" \
+    --mode "$sk_mode" --run "$sk_runs" --digest "$sk_digest" \
+    ${sk_prior:+--prior-decision "$sk_prior"} >/dev/null
+  skeptic_post "$pr" "$sk_head"
+  ;;
+
 ready)
   # Section 3.3, before you report a unit ready. Reported - never merged.
   subcmd_help ready "${1:-}"
@@ -7855,6 +8552,18 @@ ready)
   # superseded head cannot answer that in either direction, so refuse rather
   # than return a confident verdict built on it.
   [[ ${GSP_STALE_OK:-0} == 1 ]] || stale_review_guard "$pr" hard
+  # ENS-GSP-SKEPTIC-001 FR-017: an unanswered Skeptic verdict refuses at
+  # exit 7, AFTER review_publication_ready and stale_review_guard and
+  # BEFORE `goose_run ready`, so a refused PR costs no model call. The
+  # message names the verdict, the two outcomes and the exact command.
+  if skeptic_on; then
+    ready_head=$(current_head "$pr" 2>/dev/null || true)
+    [[ -n $ready_head ]] || ready_head=$(ready_ack_sha "$pr" || true)
+    skeptic_answered "$pr" "$ready_head" \
+      || skeptic_stop ready "$pr" "$ready_head"
+  else
+    skeptic_skip_row ready "$pr"
+  fi
   if body=$(fetch_findings "$pr") && [[ -n $body ]]; then
     findings=$body; note "using the newest review posted on $REPO#$pr"
   else
@@ -7992,6 +8701,12 @@ clean)
     # Inert caches of a tree git still has, so removing them costs one
     # `git archive` on the next round.
     rm -rf "$CACHE"/headroot-pr"$1"-*
+    # ENS-GSP-SKEPTIC-001 FR-012: the Skeptic's per-head records, its
+    # per-PR run counter and its captures. Not round artefacts and never
+    # read by a review recipe, but they are this PR's state, and leaving
+    # the run counter behind would hand the next lane a spent cap.
+    rm -f "$CACHE/skeptic"/pr"$1"-* "$CACHE/skeptic/pr$1.runs" \
+          "$CACHE/skeptic-pr$1".*
   else
     for d in "$REVIEWS"/review-pr*; do
       [[ -d $d ]] || continue
@@ -8213,6 +8928,8 @@ specloop)
     fi
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
     if (( sl_ready )); then
+      # FR-022: after ready_ack_write above, before the hand-off block.
+      skeptic_gate specloop "$pr"
       say ""
       say "=================================================================="
       say " Spec PR #$pr is clean. Document: $spec"
@@ -8320,6 +9037,9 @@ loop)
     if verdict_is_ready_or_decide "$f"; then
       # FR-014: the verdict is about ONE tree; record which.
       ready_ack_write "$pr" READY "$(head_of "$lp_br")"
+      # FR-022: after the acknowledgement, and instead of printing
+      # READY when the verdict is unanswered.
+      skeptic_gate loop "$pr"
       echo "gsp: reviewer returned READY. Stopping - report it ready; merging is the user's call."
       exit 0
     fi
@@ -8404,6 +9124,14 @@ rather than fighting the shell over quotes.
                                 (cloud); same READY acknowledgement as above
   gsp specpr   <spec> <branch> "<change>"   amend an existing spec (cloud)
   gsp ready    <pr> [label]     the section 3.3 conditions (local, free)
+  gsp skeptic  <pr>             one blocking push-back on a PR that already
+                                reached READY - does the change make sense
+                                here, and is there a slimmer way? Posts ONE
+                                comment per head and writes one record; an
+                                unanswered SLIMMER or RECONSIDER keeps the PR
+                                from READY (exit 7). Answer it with
+                                'gsp decide <pr> --skeptic proceed|slimmer'
+                                (cloud, read-only)
   gsp body     <spec> "<what>" <spec-pr> [label] [entry]
                                 the 3.2 PR body + provenance lines (local, free)
   gsp wfcheck  <pr>             PR body vs section 3.2 (local, free)
@@ -8606,6 +9334,8 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_AMEND_FALLBACK_MODEL
      GSP_PARAPHRASE_FALLBACK_PROVIDER     spec-paraphrase
      GSP_PARAPHRASE_FALLBACK_MODEL
+     GSP_SKEPTIC_FALLBACK_PROVIDER        skeptic
+     GSP_SKEPTIC_FALLBACK_MODEL
                            A round the named rung carried leaves one
                            used-fallback-rung row in fallback.log, which is
                            how often the explicit fallback was what served.
@@ -8779,6 +9509,38 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_SPEC_DRAFT_PROVIDER/_MODEL     override standard new-spec drafting
      GSP_SPEC_AUTHOR_PROVIDER/_MODEL    override economy refinement
      GSP_SPEC_VERIFY_PROVIDER/_MODEL    override standard as-built verification
+     --- the Skeptic lane (ENS-GSP-SKEPTIC-001) ---
+     One blocking push-back per PR head, from fresh eyes, on every PR
+     `gsp` drives to READY. A SLIMMER or RECONSIDER verdict the owner has
+     not answered is a refusal at EXIT 7 in `gsp ready`, `gsp build` and
+     `gsp build-pr`, and in the seven arms that reach READY; exit 6 stays
+     reserved for ENS-GSP-FREEZE-001's "agreed" stop, which is a
+     different question about a different subject. Answer it with
+     `gsp decide <pr> --skeptic proceed|slimmer`; a PROCEED verdict needs
+     no separate action, the owner's merge being the decision.
+     GSP_SKEPTIC=on|off    on by default, including when the variable is
+                           unset or empty - GSP_QUOTA's exact semantics.
+                           'off' disables the lane outright: no model
+                           call, no clone, no comment, no record. Any
+                           OTHER value reads as 'on' and warns once, so a
+                           typo cannot quietly disable the one step that
+                           can stop a merge. Every skipped command leaves
+                           one `skeptic-skipped` incident row naming the
+                           arm and the PR. There is no per-PR,
+                           per-repository or per-label exemption.
+     GSP_SKEPTIC_MAX_RUNS=<n>  how many Skeptic runs one PR may spend
+                           (default 3). Reaching the cap writes one
+                           incident row, makes no further model call and
+                           leaves the last verdict and its decision
+                           governing - it ends the exchange and never
+                           unblocks the PR.
+     Both names are written out in full, not as <name>/_MODEL, for the
+     reason FR-020's own table gives: tests/skill rejects a profile that
+     assigns a GSP_* name no code reads, and `role_override` assembles
+     these two at run time, so a name spelled only as a suffix here is a
+     name that guard cannot find.
+     GSP_SKEPTIC_PROVIDER  the Skeptic's steady-state provider pin
+     GSP_SKEPTIC_MODEL     and its model, over the recipe's frontier pin
      GSP_ASBUILT_MAX=<n>   how many documents one `gsp asbuilt` sweep may
                            cross-check, i.e. the cloud calls it may spend
                            (default 5; `--max N` is the per-run equivalent and
