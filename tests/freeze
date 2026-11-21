@@ -852,9 +852,13 @@ mkdir -p "$FC/specs/features/conv" "$FC/specs/features/pdp" \
          "$FC/specs/features/rev" "$FC/specs/features/bkg" \
          "$FC/specs/features/bk2/decisions"
 # They are kept in tests/freeze-fixture-storefront.md rather than
-# inline: they are VERBATIM captures whose own lines run past 80
-# columns, and wrapping them would destroy the only property FR-025
-# asks of them. Same shape as tests/verdicts' real-goose captures.
+# inline, the same shape as tests/verdicts' real-goose captures. A
+# captured line whose own length runs past 80 columns is carried
+# there as several source lines, each but the last ending in a
+# single backslash, and joined back here with nothing between them:
+# the bytes stay the measured ones and every source line stays
+# inside H-01, which this repository exempts for the `gsp state
+# write` header alone (OD-GSP-INDEP-001-008), never for a fixture.
 python3 - "$here/freeze-fixture-storefront.md" "$FC" <<'PY' \
   || fail "FR-025: the storefront capture did not unpack"
 import pathlib, sys
@@ -865,7 +869,19 @@ def flush():
         dest = root / cur
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text("\n".join(buf).strip("\n") + "\n", encoding="utf-8")
-for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").split("\n"):
+def joined(text):
+    out, pend = [], ""
+    for line in text.split("\n"):
+        line = pend + line
+        if line.endswith("\\"):
+            pend = line[:-1]
+            continue
+        pend = ""
+        out.append(line)
+    if pend:
+        out.append(pend)
+    return out
+for line in joined(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")):
     if line.startswith("=== "):
         flush(); cur, buf = line[4:].strip(), []
     elif cur is not None:
@@ -873,6 +889,19 @@ for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").split("\n"):
 flush()
 PY
 ok
+# H-01 over the capture itself, so the continuation convention above
+# cannot silently rot back into a 670-column source line (round 1 F1).
+# python3, not awk: the capture carries em dashes and `\u00a7`, and a
+# byte-counting awk would read those as columns they do not occupy.
+FZ_WIDE=$(python3 -c 'import io,sys
+for n, line in enumerate(io.open(sys.argv[1], encoding="utf-8"), 1):
+    w = len(line.rstrip("\n"))
+    if w > 80: print("%d: %d columns" % (n, w))' \
+  "$here/freeze-fixture-storefront.md")
+[[ -z $FZ_WIDE ]] \
+  || fail "H-01: the storefront capture has a source line past 80:
+$FZ_WIDE"; ok
+unset FZ_WIDE
 printf '# Specs\n' > "$FC/specs/README.md"
 git -C "$FC" add -A
 fzci "$FC" 'the measured fixture corpus'
