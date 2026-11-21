@@ -44,7 +44,11 @@ pg_files() {   # pg_files <cache-dir> -> number of files written
 PG_CMDS=(review fix loop specloop specreview body decide coverage rounds
          post
          checkout findings wfcheck crosscheck integrate case ready worktree
-         build-pr clean reading paraphrase)
+         build-pr clean reading paraphrase
+         # ENS-GSP-SKEPTIC-001 FR-001: `skeptic)` answers --help and
+         # refuses a non-numeric PR before any cache write, gh call,
+         # clone or model call, like the twenty-one before it.
+         skeptic)
 
 for pg_c in "${PG_CMDS[@]}"; do
   # --- -h and --help: usage on stdout, exit 0, nothing written -------

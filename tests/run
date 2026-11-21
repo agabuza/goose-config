@@ -34,6 +34,16 @@ export GSP_ASBUILT_AUTO=0
 # itself with its own env, exactly as tests/asbuilt does for
 # GSP_ASBUILT_AUTO.
 export GSP_METRICS_AUTO=0
+# ENS-GSP-SKEPTIC-001 FR-032: the Skeptic lane is ON by default, so
+# every suite that drives `gsp define`, `gsp specloop`, `gsp build`,
+# `gsp build-pr`, `gsp loop` or `gsp feature` would reach its READY
+# branch and run a cloud call against its own fixture PR - and then
+# refuse the arm at exit 7 over a verdict no fixture produced. Off for
+# all of them, after the unset loop above so an inherited value cannot
+# survive it; tests/skeptic drives the seam itself with its own env,
+# exactly as tests/quota does for GSP_QUOTA. Every skip leaves one
+# `skeptic-skipped` incident row, so an off seam is never silent.
+export GSP_SKEPTIC=off
 # ENS-GSP-GATES-001 FR-029: `git init` names the initial branch from
 # `init.defaultBranch`, which is `main` on the owner's host and unset -
 # so `master` - on a GitHub ubuntu-latest runner. Several fixtures
@@ -163,6 +173,15 @@ source "$here/ladder"
 # because this file stops at its first failure and a red case there
 # would hide the whole guard.
 source "$here/independence"
+
+# ENS-GSP-SKEPTIC-001 FR-030: the Skeptic lane cases, sourced AFTER
+# tests/independence and BEFORE tests/corpus, where that FR places them.
+# After independence because FR-023's conditional is stated against that
+# suite's own closed checking-role list; ahead of the corpus cases for
+# the reason every suite above is - this file stops at its first
+# failure, and a lane that can stop a merge must not have its gate
+# hidden behind an unrelated red case.
+source "$here/skeptic"
 
 # ENS-GSP-HYG-001 recipe hygiene lint, same placement and the same reason:
 # ahead of the corpus cases, so a dead fork or a static-region interpolation
