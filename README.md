@@ -961,9 +961,10 @@ caller's working tree - joined to the `status:` of every decision record
 the block names. The verdict classes are `adopted`, `authorised`,
 `blocked`, `unresolvable`, `contradictory`, `bare`, `retired` and
 `undefined`. It runs in `build`, `build-pr`, `impl` and `feature`, and
-its result becomes the `Entry:` line the implementer is handed, so
-ENS-WORKFLOW-001 §3.2's claim is generated from a checked fact rather
-than asserted.
+its result becomes the `Entry:` line the implementer is handed - the
+document, the `Version:` read with it on the base branch, the class and
+the clause - so ENS-WORKFLOW-001 §3.2's claim is generated from a
+checked fact rather than asserted.
 
 **Both refuse with exit 6**, distinct from `die`'s 1, `halt`'s 2, a
 DECIDE packet's 3, a spent round cap's 4 and an invalid verdict's 5, and

@@ -1692,6 +1692,13 @@ grep -qF 'ENS-GSP-ASBUILT-001-ADOPT is `accepted`' "$FZ/fr016.args" \
   && fail "FR-016 unexpected: the clause should be backtick-free"; ok
 grep -q 'entry=.*ENS-GSP-ASBUILT-001-ADOPT is accepted' "$FZ/fr016.args" \
   || fail "FR-016: the entry line does not quote the clause"; ok
+# ENS-WORKFLOW-001 §3.2 asks for the version beside the document, so
+# the built line carries the `Version:` the guard read on the base
+# branch - 1.0.5 for this fixture (round 1 F2).
+grep -qF 'GSPASBUILT001_SPECIFICATION.md v1.0.5 is agreed on origin/main' \
+  "$FZ/fr016.args" \
+  || fail "FR-016: the entry line carries no version:
+$(tr ' ' '\n' < "$FZ/fr016.args" | grep '^entry=' | head -1)"; ok
 # `impl` with an explicit fourth argument keeps the caller's wording.
 set +e
 FZ_BIN="$FZ/pushbin" FZ_GOOSE_PUSH=0 FZ_PR="" \

@@ -4078,9 +4078,14 @@ spec_agreed_guard() {   # spec_agreed_guard <repo-relative-spec> <base>
   id=${id%"${id##*[![:space:]]}"}
   ver=$(git -C "$MAIN" show "origin/$base:$rel" 2>/dev/null \
         | sed -n -E 's/^\*\*Version:\*\*[[:space:]]*//p' | head -1) || true
+  ver=${ver%"${ver##*[![:space:]]}"}
+  # ENS-WORKFLOW-001 §3.2 asks the body for the specification AND its
+  # version, so the generated `Entry:` line carries the version this
+  # guard actually read on the base branch - the same checked fact the
+  # class and the clause come from, not one a reader looks up later.
   if (( rc == 0 )); then
-    SPEC_AGREED_ENTRY="step 5 - $rel is agreed on origin/$base:"
-    SPEC_AGREED_ENTRY+=" $cls - \"$clause\""
+    SPEC_AGREED_ENTRY="step 5 - $rel${ver:+ v$ver} is agreed"
+    SPEC_AGREED_ENTRY+=" on origin/$base: $cls - \"$clause\""
     return 0
   fi
   # FR-018: the override names a MERGED, accepted, owner-decided record
@@ -4090,8 +4095,9 @@ spec_agreed_guard() {   # spec_agreed_guard <repo-relative-spec> <base>
   rid=$(agreed_override_record)
   if [[ -n $rid ]]; then
     agreed_override_or_die "$rid" "$base" "${id:-$rel}"
-    SPEC_AGREED_ENTRY="step 5 - $rel scores $cls, and the owner's"
-    SPEC_AGREED_ENTRY+=" merged record $rid ($AGREED_OVERRIDE_DATE)"
+    SPEC_AGREED_ENTRY="step 5 - $rel${ver:+ v$ver} scores $cls, and"
+    SPEC_AGREED_ENTRY+=" the owner's merged record $rid"
+    SPEC_AGREED_ENTRY+=" ($AGREED_OVERRIDE_DATE)"
     SPEC_AGREED_ENTRY+=" directs it anyway: ENS-WORKFLOW-001 §4.5"
     incident refusal "spec-agreed-override" waived \
       "spec=$rel id=${id:-unknown} class=$cls record=$rid"
