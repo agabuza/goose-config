@@ -28,6 +28,7 @@ libexec/gsp-recipe-lint
 libexec/gsp-recipe-sync
 libexec/gsp-retro-ledger
 libexec/gsp-review-io
+libexec/gsp-skeptic
 libexec/gsp-spec-index
 libexec/gsp-telemetry
 libexec/gsp-usage
