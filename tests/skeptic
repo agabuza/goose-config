@@ -2102,29 +2102,105 @@ skready "$_SKCN" "$SK_BARE_HEAD"
 # override, then the closest remote-tracking ancestor of HEAD, which is
 # the tip of whatever branch this one was cut from. Its own branch's
 # ref is skipped, and so is any ref at HEAD: either would make the
-# comparison vacuous rather than wrong. Where none resolves - a shallow
-# clone with no base ref - the comparison is against the working tree,
-# which still catches an uncommitted edit.
-SKBASE=""
-for _b in "${GITHUB_BASE_REF:+origin/$GITHUB_BASE_REF}" \
-          "${GSP_SKEPTIC_TEST_BASE:-}"; do
-  [[ -n $_b ]] || continue
-  if git -C "$repo" rev-parse --verify --quiet "$_b" > /dev/null; then
-    SKBASE=$_b; break
+# comparison vacuous rather than wrong. Where none resolves the
+# comparison is against the working tree, which still catches an
+# uncommitted edit - and that is not a hypothetical shallow clone, it
+# is every `pull_request` run of .github/workflows/gate.yml:
+# actions/checkout fetches `--depth=1` into `refs/remotes/pull/N/merge`
+# and checks that out detached, so `origin/$GITHUB_BASE_REF` does not
+# exist, the repository's one remote-tracking ref IS HEAD, and no base
+# can be resolved at all.
+#
+# Round 3 F1: that shape used to abort the whole gate. The resolution
+# below was a pipeline whose `while` body ended on
+# `(( _n > 0 )) && printf`; with the runner's single candidate ref at
+# HEAD, `_n` is 0, so the body's status - and therefore the loop's, and
+# under `pipefail` the pipeline's - was 1, and `set -e` killed
+# `bash tests/run` on the assignment. Silently: no case had failed, so
+# there was no `FAIL:` line, and the last thing in the log was an
+# unrelated fixture from tests/ladder 2,000 lines earlier. No clone on
+# the owner's host has that ref shape, which is why it was green here
+# and red there.
+#
+# So the resolution is a function now - the fixture cases below drive
+# it over the runner's shape directly, and assert its exit status - and
+# it cannot end on a non-zero: there is no pipeline inside the loop, every
+# skip is an `if` whose untaken branch is a 0, `rev-list` cannot abort
+# the caller, and the one surviving `sort` is read to EOF by `awk`
+# rather than closed early by `head`.
+skbase() {   # skbase <repo> -> the base ref to diff against, or nothing
+  local r=$1 b here ref n cand=""
+  for b in "${GITHUB_BASE_REF:+origin/$GITHUB_BASE_REF}" \
+           "${GSP_SKEPTIC_TEST_BASE:-}"; do
+    [[ -n $b ]] || continue
+    if git -C "$r" rev-parse --verify --quiet "$b" > /dev/null; then
+      printf '%s\n' "$b"; return 0
+    fi
+  done
+  here=$(git -C "$r" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+  # A detached HEAD - the runner's checkout - reports the literal
+  # "HEAD", which is no branch name and must not be skipped as one.
+  if [[ $here == HEAD ]]; then here=""; fi
+  while read -r ref; do
+    [[ -n $ref ]] || continue
+    # `<remote>/HEAD` is a symbolic alias, not a branch, and a name
+    # with no slash in it is not a remote-tracking ref at all.
+    if [[ $ref == */HEAD || $ref != */* ]]; then continue; fi
+    if [[ -n $here && $ref == */$here ]]; then continue; fi
+    n=$(git -C "$r" rev-list --count "$ref..HEAD" 2>/dev/null || echo 0)
+    if [[ $n =~ ^[0-9]+$ ]] && (( n > 0 )); then
+      cand+="$n $ref"$'\n'
+    fi
+  done < <(git -C "$r" for-each-ref --merged HEAD \
+             --format='%(refname:short)' 'refs/remotes/**' 2>/dev/null \
+           || true)
+  if [[ -n $cand ]]; then
+    printf '%s' "$cand" | sort -n | awk 'NR==1{print $2}'
   fi
-done; unset _b
-if [[ -z $SKBASE ]]; then
-  _skhere=$(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-  SKBASE=$(git -C "$repo" for-each-ref --merged HEAD \
-             --format='%(refname:short)' 'refs/remotes/**' \
-           | while read -r _r; do
-               [[ $_r == */HEAD || $_r != */* ]] && continue
-               [[ -n $_skhere && $_r == */$_skhere ]] && continue
-               _n=$(git -C "$repo" rev-list --count "$_r..HEAD")
-               (( _n > 0 )) && printf '%s %s\n' "$_n" "$_r"
-             done | sort -n | head -1 | cut -d' ' -f2)
-  unset _skhere
-fi
+}
+# The runner's own shape, as a fixture, because that is the shape the
+# round-3 abort needed and no clone here has: one remote-tracking ref,
+# and it is HEAD. The exit status is asserted explicitly - a non-zero
+# here is the regression, and asserting it is the only way this case
+# fails loudly instead of taking `tests/run` down with it.
+_SKB="$SK/fix/skbase"; mkdir -p "$_SKB"
+git -C "$_SKB" init -q
+git -C "$_SKB" commit -q --allow-empty -m c1
+_skb_c1=$(git -C "$_SKB" rev-parse HEAD)
+git -C "$_SKB" commit -q --allow-empty -m c2
+_skb_c2=$(git -C "$_SKB" rev-parse HEAD)
+git -C "$_SKB" commit -q --allow-empty -m c3
+_skb_c3=$(git -C "$_SKB" rev-parse HEAD)
+git -C "$_SKB" update-ref refs/remotes/pull/9/merge "$_skb_c3"
+git -C "$_SKB" checkout -q --detach "$_skb_c3"
+_skrc=0
+_skgot=$(GITHUB_BASE_REF="" GSP_SKEPTIC_TEST_BASE="" skbase "$_SKB") \
+  || _skrc=$?
+[[ $_skrc -eq 0 ]] \
+  || fail "FR-031 base resolution exited $_skrc on a runner-shaped
+checkout - bash tests/run aborts there with no FAIL line"; ok
+[[ -z $_skgot ]] \
+  || fail "FR-031 base resolution chose '$_skgot' where the only
+remote-tracking ref is HEAD; that comparison is vacuous, not a base"; ok
+# With a real base ref present it is chosen, and the CLOSEST one is:
+# `origin/c1` is also an ancestor, and diffing against it would report
+# commits this branch inherited rather than made.
+git -C "$_SKB" update-ref refs/remotes/origin/c1 "$_skb_c1"
+git -C "$_SKB" update-ref refs/remotes/origin/c2 "$_skb_c2"
+_skgot=$(GITHUB_BASE_REF="" GSP_SKEPTIC_TEST_BASE="" skbase "$_SKB")
+[[ $_skgot == origin/c2 ]] \
+  || fail "FR-031 base resolution chose '$_skgot', not the closest
+remote-tracking ancestor origin/c2"; ok
+# And the two overrides outrank it, in FR-031's stated order.
+_skgot=$(GITHUB_BASE_REF=c1 GSP_SKEPTIC_TEST_BASE="" skbase "$_SKB")
+[[ $_skgot == origin/c1 ]] \
+  || fail "FR-031 GITHUB_BASE_REF=c1 resolved '$_skgot', not origin/c1"; ok
+_skgot=$(GITHUB_BASE_REF="" GSP_SKEPTIC_TEST_BASE=origin/c1 skbase "$_SKB")
+[[ $_skgot == origin/c1 ]] \
+  || fail "FR-031 GSP_SKEPTIC_TEST_BASE resolved '$_skgot', not origin/c1"
+ok
+unset _SKB _skrc _skgot _skb_c1 _skb_c2 _skb_c3
+SKBASE=$(skbase "$repo")
 # FR-031 asserts this of "the Skeptic's own implementing PR" - the one
 # that adds the lane - so the diff half is asked only where this branch
 # is that PR. On any later branch the two documents are other PRs' to
@@ -2144,6 +2220,15 @@ $(git -C "$repo" status --porcelain -- "$_d")"
 $(printf '%s\n' "$SKMINE" | grep -F "$_d/")"
   done; unset _d
 elif [[ -z $SKBASE ]]; then
+  # No base is in the repository, so the byte-identity half cannot be
+  # asked and the working-tree half is all there is. Said out loud,
+  # once: on a `pull_request` runner this is the branch that always
+  # runs, and a reader of that log is entitled to know that the diff
+  # assertion did not arm rather than read the `ok` as proof it did.
+  # Resolving it properly would need a fetch of the base ref, and
+  # FR-024 keeps this suite offline.
+  echo "tests/skeptic: FR-031 has no base ref in this checkout -" \
+       "asserting the working tree only, not the base-branch diff"
   for _d in specs/features/reviewer-independence \
             specs/features/spec-quality; do
     [[ -z $(git -C "$repo" status --porcelain -- "$_d") ]] \
