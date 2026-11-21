@@ -10,7 +10,7 @@ on 2026-11-20 in issue #171 and in this unit's problem statement — and
 they are not reopened here. The thirteen records `-006` to `-018` are
 delegated calls recorded `proposed` at the defaults §5 is drafted to
 (ENS-WORKFLOW-001 FR-020); none of them gates anything.
-**Version:** 1.0.1
+**Version:** 1.0.2
 **Date:** 2026-11-21
 **Owners:** the repository owner — adoption, and any of the thirteen
 delegated calls of §0.4 they wish to reverse; no other approver.
@@ -40,7 +40,7 @@ joins); ENS-GSP-TELE-001 (FR-017 the correlation record);
 ENS-GSP-SKILL-001 (FR-003 and FR-019, the operator skill and its drift
 guard); ENS-GSP-INSTALL-001 (FR-001/FR-008 the install manifest);
 ENS-GSP-METRICS-001 (§5.6, where §9's metric's threshold row belongs).
-**History:** see specs/changes/, newest v1.0.1
+**History:** see specs/changes/, newest v1.0.2
 
 ## 0. Document control and precedence
 
@@ -244,9 +244,10 @@ against one PR head, run automatically as the **last** step of every
 review loop `gsp` drives, after the loop reaches READY and before the
 PR is reported ready.
 
-It is given the PR diff, the governing specification and the repository
-— and **not** the review thread, the round findings or the case file,
-so it is not anchored on the rounds that argued the PR to READY. It
+It is given the PR diff, the repository, and its governing
+specification when one resolves — and **not** the review thread, the
+round findings or the case file, so it is not anchored on the rounds
+that argued the PR to READY. It
 answers one of two fixed question sets, chosen by code from the PR's own
 file list: holistic for a specification PR (does this change make sense
 here; is there a slimmer alternative; what does doing nothing cost),
@@ -634,11 +635,22 @@ function FR-018 defines for `build`/`build-pr` — `$GSP_SOURCE_SPEC_PR`,
 then the receipts ledger, then the `Merge pull request #<n>` subject of
 the merge commit that last touched the document on the base — and
 reads that PR's `governing_specs()`-filtered file from the repository
-tree already given to the Skeptic, never a second clone or `gh` call. When
-all three steps fail, the prompt states that **no governing
-specification was found**, as a fact, which is how FR-005's "subject is
-the implementation and its governing specification" stays true even
-then.
+tree already given to the Skeptic, never a second clone or `gh` call.
+
+The governing specification is **optional**, not mandatory, in code
+mode: `resolve_source_spec_pr`'s three steps exist to serve a PR that
+`gsp build-pr` itself produced in this same run or cache, and a normal
+standalone code PR — hand-written, built on another machine, or simply
+never routed through `gsp build-pr` — has none of the three by
+construction. No operator set `$GSP_SOURCE_SPEC_PR` for it; no receipt
+names it; and there is no known document path for the merge-commit step
+to search for, because finding that path *is* the unresolved question.
+That is not a degraded case the resolution is expected to repair; it is
+the ordinary case for most of the PRs `gsp skeptic` will ever see, and
+FR-005's prompt renders it exactly as it renders a resolved one — by
+stating, as a fact, that **no governing specification was found**. A
+code-mode run that renders that sentence has fully satisfied FR-005;
+nothing further is owed.
 
 **Denied, by construction:**
 
@@ -1210,6 +1222,22 @@ unavailable Skeptic (all rungs spent/failed) must fail visibly, not
 silently pass." FR-021 makes it a stop with an incident row, openable
 only by an explicit recorded owner decision.
 
+**Invent a new, persisted code-PR-to-specification provenance
+mechanism — a PR-body `Specification:` line, or a commit trailer,
+written by every entry point that opens an implementation PR and read
+back by the Skeptic.**
+*Rejected by drafter (proposed)* — no entry point writes such a line
+today, so this would be a writer-side change to `gsp impl`, `gsp
+build` and `gsp build-pr` as well as a reader-side change here, each
+landing on its own release schedule, for a fact §5.3's three-step
+resolution already recovers wherever `gsp` itself produced the PR
+traceably. The PRs that resolution cannot reach — hand-written ones,
+or ones from before this mechanism existed — would still resolve to
+nothing, so the new machinery would narrow the no-provenance case
+without removing it. Making the specification optional in FR-005
+removes the need to reach for a wider mechanism at all: the no-spec
+sentence is a complete answer, not a gap one more input could close.
+
 ## 7. Risks and failure modes
 
 One block per risk: what breaks, who or what notices it, and either the
@@ -1438,19 +1466,23 @@ mode, and that a spec-mode envelope missing it fails validation.
 approach have been better; is anything out of line with this
 repository's conventions; is anything completely new where something
 existing should have been used; is anything redundant. The prompt states
-that the subject is the implementation **and** its governing
-specification (OD-GSP-SKEPTIC-001-004), resolved by
-`resolve_source_spec_pr` (FR-018) — `$GSP_SOURCE_SPEC_PR`, then the
-receipts ledger, then the merge-commit subject — and read from the
-repository tree already in the clone, never a second `gh` call; when
-all three steps fail, the prompt states that no governing
-specification was found, as a fact (§5.3).
+that the subject is the implementation, together with its governing
+specification **when one resolves** (OD-GSP-SKEPTIC-001-004); the
+specification is **optional** in this subject, not mandatory.
+Resolution is attempted through `resolve_source_spec_pr` (FR-018) —
+`$GSP_SOURCE_SPEC_PR`, then the receipts ledger, then the merge-commit
+subject — and read from the repository tree already in the clone,
+never a second `gh` call. When all three steps fail — the expected
+outcome for a PR `gsp build-pr` did not itself produce — the prompt
+states that no governing specification was found, as a fact (§5.3),
+and that sentence alone discharges this requirement.
 *Acceptance:* `tests/skeptic` asserts the recipe's code-mode block names
-all four and names the specification as part of the subject; and, over
-one code-only fixture whose PR resolves to a specification and one that
-resolves to none, that the rendered prompt carries that document's text
-in the first case and the no-specification sentence in the second, with
-no second `gh pr view` call either way.
+all four and names the specification as an optional part of the
+subject; and, over one code-only fixture whose PR resolves to a
+specification and one that resolves to none, that the rendered prompt
+carries that document's text in the first case and the
+no-specification sentence in the second, with no second `gh pr view`
+call either way and no assertion failure in the unresolved case.
 
 **FR-006.** `recipes/skeptic.yaml` MUST NOT declare a `findings`,
 `prior`, `case_file`, `coverage`, `round`, `focus` or
