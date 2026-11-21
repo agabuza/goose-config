@@ -52,6 +52,20 @@ value:
   both current values from `gsp help`. Snapshots land under
   `$GSP_CACHE/metrics/`, one file per ISO week.
 
+- a lane that stopped at exit 6 - one of the two spec-freeze stops,
+  owned by ENS-GSP-FREEZE-001. Guard 1 says the implementation PR's own
+  commits amend a specification; guard 2 says the document is not
+  agreed on the base branch. Neither is a coding problem and neither is
+  retried: route the amendment with `gsp specpr`, or take
+  ENS-WORKFLOW-001 section 4.3 where the code disagrees with a clause
+  the document already carries. The refusal names the class, the
+  commits and the paths; `gsp incidents` keeps the row. The two
+  recorded overrides are GSP_SPEC_FREEZE_OVERRIDE (an operator
+  direction carrying a date, spent on one head sha) and
+  GSP_SPEC_AGREED_OVERRIDE (the id of a merged, owner-accepted decision
+  record whose scope names the specification); neither has a default
+  and gsp sets neither.
+
 Resolve any document by id rather than by remembered path:
 `gsp spec path <id>`. Check the corpus with `gsp index check`.
 Regenerate `specs/state/` with `scripts/state-regen`; a state file is

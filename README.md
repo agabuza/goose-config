@@ -972,6 +972,68 @@ The workflow step -> command mapping that ENS-WORKFLOW-001 §2 now cites:
 | 6 implementation review -> fix (max 3) | `gsp review <pr>` · `gsp fix <pr>` · `gsp loop <pr>` |
 | 7 ready check, report | `gsp ready <pr>` · `gsp wfcheck <pr>` · `gsp coverage <pr> <round>` |
 | round budget spent | the loop prints `decide_packet`; the owner decides |
+| the two spec-freeze stops (exit 6) | a property of steps 5-7, not a command |
+
+## The two spec-freeze stops (ENS-GSP-FREEZE-001, 2026-11-20)
+
+Two refusals decided by code, neither by a model, both before the first
+model call of the arm they sit in. The arithmetic is
+`libexec/gsp-freeze` (python3, stdlib only, zero model calls); `bin/gsp`
+runs it and spends the verdict.
+
+**Guard 1 - an implementation PR does not amend a specification.** It
+computes the branch's own commits (`git rev-list --no-merges
+origin/<base>..<head>`, never the PR's net file list) and refuses when
+any commit at or after the **implementation boundary** - the first
+commit touching a path outside `specs/` - touches a **frozen** path, or
+when one commit touches a frozen path and a non-`specs/` path together,
+or when a merge commit's own diff carries a frozen path neither parent
+brought (`late`, `mixed`, `evil-merge`). Frozen is: any governing
+document, `specs/README.md`, `specs/constitution.md`,
+`specs/changes/**`, and an `M` or `D` under `specs/**/decisions/`. The
+allowed exceptions are exactly three: the generated `specs/state/**`
+(while the file still carries its `gsp state write` header), an **added**
+decision record, and `specs/**/qa/**`. It runs in `review`, `fix`,
+`loop`, `ready`, `wfcheck`, and in `build` and `impl` on the branch the
+implementer just pushed - never in `specpr`, `specreview`, `specloop`,
+`define`, `crosscheck`, `verify`, `asbuilt` or `paraphrase`, where
+editing `specs/` is the point.
+
+**Guard 2 - a build needs an agreed specification.** "Agreed" is
+ENS-WORKFLOW-001 §0.3, read as a clause-level score of the document's
+`Status:` block **as it stands on the base branch** - never from the
+caller's working tree - joined to the `status:` of every decision record
+the block names. The verdict classes are `adopted`, `authorised`,
+`blocked`, `unresolvable`, `contradictory`, `bare`, `retired` and
+`undefined`. It runs in `build`, `build-pr`, `impl` and `feature`, and
+its result becomes the `Entry:` line the implementer is handed - the
+document, the `Version:` read with it on the base branch, the class and
+the clause - so ENS-WORKFLOW-001 §3.2's claim is generated from a
+checked fact rather than asserted.
+
+**Both refuse with exit 6**, distinct from `die`'s 1, `halt`'s 2, a
+DECIDE packet's 3, a spent round cap's 4 and an invalid verdict's 5, and
+each writes one `incidents.log` row (`spec-freeze-stop`,
+`spec-agreed-stop`). A guard-1 refusal prints exactly two routes -
+`gsp specpr <spec> <branch> "<change>"` for the amendment, or
+ENS-WORKFLOW-001 §4.3 where the code disagrees with a clause the
+document already carries - and no third.
+
+**Both overrides are recorded, never inferred.** `gsp` sets neither
+variable in any arm or profile, and `gate_env_mode()`'s `clean` mode
+strips both before a gate runs.
+
+- `GSP_SPEC_FREEZE_OVERRIDE="<direction>, <YYYY-MM-DD>"` is
+  ENS-WORKFLOW-001 §2.2's operator direction. A value with no date is
+  refused. It is spent against one head sha, recorded in the PR's case
+  file and in one `spec-freeze-override` incident row, and must be given
+  again after the next push. No default.
+- `GSP_SPEC_AGREED_OVERRIDE=<record-id>` is ENS-WORKFLOW-001 §4.5's
+  owner direction. It names a decision record that must resolve on
+  `origin/<base>`, be `status: accepted`, be `decided_by: owner` and
+  carry a `scope:` naming the specification's id - so forging it means
+  having the owner merge it, which is the approval it represents. No
+  default.
 
 ## The spec index: shell fetches, model digests (2026-09-23)
 
