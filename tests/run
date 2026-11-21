@@ -96,8 +96,17 @@ pass=0; ok() { pass=$((pass+1)); }
 # in a sourced file aborts; inherited into functions and subshells it
 # would also fire inside the many fixture subshells whose whole purpose
 # is to fail, and those are guarded and must stay silent.
+#
+# The `$-` test is the same rule for the other way a case guards a
+# command it expects to fail: an ERR trap fires whether or not
+# `errexit` is on, so a `set +e` region - tests/freeze drives nineteen
+# refusals that way, each asserting its own exit code right after -
+# would otherwise print a `FAIL:` line per deliberate non-zero and
+# claim an abort that never happened. With `errexit` off nothing
+# aborts, so there is nothing for this trap to report.
 aborted() {
   local rc=$?
+  [[ $- == *e* ]] || return 0
   echo "FAIL: ${BASH_SOURCE[1]:-tests/run}:${BASH_LINENO[0]} aborted with" \
        "exit $rc after $pass checks - an unguarded command, not a failed" \
        "case" >&2
