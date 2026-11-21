@@ -10,7 +10,7 @@ on 2026-11-20 in issue #171 and in this unit's problem statement — and
 they are not reopened here. The thirteen records `-006` to `-018` are
 delegated calls recorded `proposed` at the defaults §5 is drafted to
 (ENS-WORKFLOW-001 FR-020); none of them gates anything.
-**Version:** 1.0.0
+**Version:** 1.0.1
 **Date:** 2026-11-21
 **Owners:** the repository owner — adoption, and any of the thirteen
 delegated calls of §0.4 they wish to reverse; no other approver.
@@ -40,7 +40,7 @@ joins); ENS-GSP-TELE-001 (FR-017 the correlation record);
 ENS-GSP-SKILL-001 (FR-003 and FR-019, the operator skill and its drift
 guard); ENS-GSP-INSTALL-001 (FR-001/FR-008 the install manifest);
 ENS-GSP-METRICS-001 (§5.6, where §9's metric's threshold row belongs).
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.0.1
 
 ## 0. Document control and precedence
 
@@ -620,10 +620,25 @@ specification" stated as a fact rather than inferred as an absence.
 |---|---|
 | the PR diff against its merge base | the detached clone |
 | the repository tree, read-only | the detached clone |
-| the governing specification(s) | `governing_specs()` on the diff |
+| the governing specification(s) | mode-dependent — see below |
 | the house rules | `constitution_text()` |
 | the PR title and body | one `gh pr view` call |
 | the mode, and its question set | §5.2, decided by code |
+
+**Resolving the governing specification, by mode.** In spec mode the
+document being written is among the PR's own changed files, so
+`governing_specs()` on the diff is enough (§5.2). In code mode the diff
+carries no `specs/*.md` path by construction, so that same call returns
+nothing; the arm instead calls `resolve_source_spec_pr`, the one
+function FR-018 defines for `build`/`build-pr` — `$GSP_SOURCE_SPEC_PR`,
+then the receipts ledger, then the `Merge pull request #<n>` subject of
+the merge commit that last touched the document on the base — and
+reads that PR's `governing_specs()`-filtered file from the repository
+tree already given to the Skeptic, never a second clone or `gh` call. When
+all three steps fail, the prompt states that **no governing
+specification was found**, as a fact, which is how FR-005's "subject is
+the implementation and its governing specification" stays true even
+then.
 
 **Denied, by construction:**
 
@@ -636,11 +651,11 @@ specification" stated as a fact rather than inferred as an absence.
 
 The denial is a property of the **recipe's declared parameters**, not of
 its prose: `recipes/skeptic.yaml` declares no `findings`, `prior`,
-`case_file`, `coverage`, `round` or `focus` key, and the arm passes
-none. A prompt that merely asks a model not to look is not a denial —
-the model is running in a clone on the same host as `$GSP_CACHE`. What
-makes this honest is that the arm never names a path into it and the
-test asserts the parameter list (FR-006).
+`case_file`, `coverage`, `round`, `focus` or `previous_reviewed_sha`
+key, and the arm passes none. A prompt that merely asks a model not to
+look is not a denial — the model is running in a clone on the same
+host as `$GSP_CACHE`. What makes this honest is that the arm never
+names a path into it and the test asserts the parameter list (FR-006).
 
 The one honest residual: a Skeptic that chooses to read the PR's own
 comment thread over `gh` has read the review. The recipe's extension
@@ -724,8 +739,9 @@ push-back and does not reach the owner.
 
 **The budget is small and fixed** (OD-GSP-SKEPTIC-001-009): at most
 **3** points; at most **60** words in a point's `what` and 60 in its
-`alternative`; at most **400** words in the whole rendered comment. A
-fourth point is dropped. A point over its word cap is dropped whole —
+`alternative`; at most **400** words in the rendered comment, excluding
+the marker and the owner block (FR-009). A fourth point is dropped. A
+point over its word cap is dropped whole —
 never truncated, because half a cited argument is a misquotation.
 Every drop is named in the posted comment by its reason, so a dropped
 point is visible and not silent.
@@ -1292,7 +1308,7 @@ anchored after all.**
 *Noticed by:* nobody. A model that chose to look leaves no trace the
 arm can see.
 *Mitigation, partial:* the arm passes no path into `$GSP_CACHE` and the
-recipe declares none of the six denied parameters (FR-006), so the
+recipe declares none of the seven denied parameters (FR-006), so the
 anchoring context is not handed over; the prompt instructs the role not
 to read the PR's reviews. That last clause is prose and is recorded
 here as prose. A stronger guarantee would need a sandbox the
@@ -1423,23 +1439,33 @@ approach have been better; is anything out of line with this
 repository's conventions; is anything completely new where something
 existing should have been used; is anything redundant. The prompt states
 that the subject is the implementation **and** its governing
-specification (OD-GSP-SKEPTIC-001-004).
+specification (OD-GSP-SKEPTIC-001-004), resolved by
+`resolve_source_spec_pr` (FR-018) — `$GSP_SOURCE_SPEC_PR`, then the
+receipts ledger, then the merge-commit subject — and read from the
+repository tree already in the clone, never a second `gh` call; when
+all three steps fail, the prompt states that no governing
+specification was found, as a fact (§5.3).
 *Acceptance:* `tests/skeptic` asserts the recipe's code-mode block names
-all four and names the specification as part of the subject.
+all four and names the specification as part of the subject; and, over
+one code-only fixture whose PR resolves to a specification and one that
+resolves to none, that the rendered prompt carries that document's text
+in the first case and the no-specification sentence in the second, with
+no second `gh pr view` call either way.
 
 **FR-006.** `recipes/skeptic.yaml` MUST NOT declare a `findings`,
-`prior`, `case_file`, `coverage`, `round` or `focus` parameter, and the
-`skeptic)` arm MUST NOT pass one. The arm MUST NOT read, name or pass
-any path matching `pr*-round*.md`, the case file, the ready report or
-the research brief. The prompt MUST instruct the role not to read the
-PR's reviews or review comments.
+`prior`, `case_file`, `coverage`, `round`, `focus` or
+`previous_reviewed_sha` parameter, and the `skeptic)` arm MUST NOT pass
+one. The arm MUST NOT read, name or pass any path matching
+`pr*-round*.md`, the case file, the ready report or the research brief.
+The prompt MUST instruct the role not to read the PR's reviews or
+review comments.
 *Acceptance:* `tests/skeptic` asserts, over the real recipe, that none
-of the six keys appears in its `parameters:` block; that the `skeptic)`
-arm's text names no `round`, `case`, `prior`, `findings` or `brief`
-path; and that a run over the fixture repository completes with a
-`$GSP_CACHE` containing round files and a case file for that PR, none
-of which is opened — proved by making those files unreadable (mode 000)
-for the duration of the run.
+of the seven keys appears in its `parameters:` block; that the
+`skeptic)` arm's text names no `round`, `case`, `prior`, `findings`,
+`brief` or `previous_reviewed_sha` path; and that a run over the
+fixture repository completes with a `$GSP_CACHE` containing round files
+and a case file for that PR, none of which is opened — proved by making
+those files unreadable (mode 000) for the duration of the run.
 
 **FR-007.** The lock-clone-clean-detach block of `review)`
 (`bin/gsp:5558-5645`) is extracted verbatim into one function,
@@ -1625,19 +1651,23 @@ with the model call made for a `PROCEED` record and for an answered
 **FR-018.** `gsp build-pr <spec-pr>` refuses with exit 7 when that PR's
 merge head has no answered Skeptic record, before the `exec` into
 `build` and before any clone. `gsp build <spec>` resolves the
-specification's own PR in three steps — `$GSP_SOURCE_SPEC_PR`, then the
-receipts ledger, then the `Merge pull request #<n>` subject of the
-merge commit that last touched the document on the base — and refuses
-with exit 7 on an unanswered record; when all three steps fail it emits
-one loud note and one `skeptic-unresolved-spec-pr` incident row and
-continues (OD-GSP-SKEPTIC-001-015). Both checks run **after**
-ENS-GSP-FREEZE-001's guard 2 where that guard is present, per §5.10's
-order, and before any model call either way.
+specification's own PR with one new function, `resolve_source_spec_pr`,
+in three steps — `$GSP_SOURCE_SPEC_PR`, then the receipts ledger, then
+the `Merge pull request #<n>` subject of the merge commit that last
+touched the document on the base — and refuses with exit 7 on an
+unanswered record; when all three steps fail it emits one loud note and
+one `skeptic-unresolved-spec-pr` incident row and continues
+(OD-GSP-SKEPTIC-001-015). `resolve_source_spec_pr` is the one
+implementation of those three steps; §5.3/FR-005's code-mode resolution
+calls the same function rather than a second copy. Both checks run
+**after** ENS-GSP-FREEZE-001's guard 2 where that guard is present, per
+§5.10's order, and before any model call either way.
 *Acceptance:* `tests/skeptic` asserts exit 7 for `build-pr` on an
 unanswered fixture with no clone created; the three resolution steps for
 `build`, one fixture each; the note-and-continue path with its incident
-row; and that in a tree carrying guard 2 the agreed refusal is the one
-reported when both conditions fail.
+row; that in a tree carrying guard 2 the agreed refusal is the one
+reported when both conditions fail; and that
+`grep -c 'resolve_source_spec_pr()' bin/gsp` is 1.
 
 **FR-019.** The Skeptic produces exactly one owner question per PR head
 and never re-raises one for a head it has judged: a run finding a
