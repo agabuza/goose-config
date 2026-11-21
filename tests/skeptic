@@ -2089,28 +2089,68 @@ skready "$_SKCN" "$SK_BARE_HEAD"
 # =====================================================================
 # FR-031: the two owed amendments are their own specification PRs
 # ---------------------------------------------------------------------
-# Neither target may be touched by this implementing PR. The base is
-# whatever this PR is stacked on; where none resolves - a shallow clone
-# with no base ref - the comparison is against the working tree, which
-# still catches an uncommitted edit.
+# Neither target may be touched by this implementing PR. FR-031 names
+# the BASE-BRANCH state, not `main`, and the distinction is the whole
+# correctness of this case: this PR is stacked on #172's branch, so a
+# comparison against `origin/main` reports every commit inherited from
+# the base as a change made here. A clone whose `origin/main` predates
+# a merge this branch already contains - which is any clone that has
+# not fetched lately - then fails this case over
+# `specs/features/spec-quality/`, a file this PR does not touch.
+#
+# Resolution order: what CI states the base is, then an explicit
+# override, then the closest remote-tracking ancestor of HEAD, which is
+# the tip of whatever branch this one was cut from. Its own branch's
+# ref is skipped, and so is any ref at HEAD: either would make the
+# comparison vacuous rather than wrong. Where none resolves - a shallow
+# clone with no base ref - the comparison is against the working tree,
+# which still catches an uncommitted edit.
 SKBASE=""
 for _b in "${GITHUB_BASE_REF:+origin/$GITHUB_BASE_REF}" \
-          "${GSP_SKEPTIC_TEST_BASE:-}" origin/main main; do
+          "${GSP_SKEPTIC_TEST_BASE:-}"; do
   [[ -n $_b ]] || continue
   if git -C "$repo" rev-parse --verify --quiet "$_b" > /dev/null; then
     SKBASE=$_b; break
   fi
 done; unset _b
-for _d in specs/features/reviewer-independence specs/features/spec-quality; do
-  [[ -z $(git -C "$repo" status --porcelain -- "$_d") ]] \
-    || fail "FR-031 $_d has uncommitted changes in this PR:
+if [[ -z $SKBASE ]]; then
+  _skhere=$(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+  SKBASE=$(git -C "$repo" for-each-ref --merged HEAD \
+             --format='%(refname:short)' 'refs/remotes/**' \
+           | while read -r _r; do
+               [[ $_r == */HEAD || $_r != */* ]] && continue
+               [[ -n $_skhere && $_r == */$_skhere ]] && continue
+               _n=$(git -C "$repo" rev-list --count "$_r..HEAD")
+               (( _n > 0 )) && printf '%s %s\n' "$_n" "$_r"
+             done | sort -n | head -1 | cut -d' ' -f2)
+  unset _skhere
+fi
+# FR-031 asserts this of "the Skeptic's own implementing PR" - the one
+# that adds the lane - so the diff half is asked only where this branch
+# is that PR. On any later branch the two documents are other PRs' to
+# amend, the second of them by the very specpr FR-031 owes, and a
+# standing refusal here would be this unit blocking its own follow-up.
+SKMINE=""
+[[ -n $SKBASE ]] \
+  && SKMINE=$(git -C "$repo" diff --name-only "$SKBASE...HEAD")
+if printf '%s\n' "$SKMINE" | grep -Fxq libexec/gsp-skeptic; then
+  for _d in specs/features/reviewer-independence \
+            specs/features/spec-quality; do
+    [[ -z $(git -C "$repo" status --porcelain -- "$_d") ]] \
+      || fail "FR-031 $_d has uncommitted changes in this PR:
 $(git -C "$repo" status --porcelain -- "$_d")"
-  if [[ -n $SKBASE ]]; then
-    [[ -z $(git -C "$repo" diff --name-only "$SKBASE...HEAD" -- "$_d") ]] \
+    [[ -z $(printf '%s\n' "$SKMINE" | grep -F "$_d/" || true) ]] \
       || fail "FR-031 $_d is not byte-identical to its $SKBASE state:
-$(git -C "$repo" diff --name-only "$SKBASE...HEAD" -- "$_d")"
-  fi
-done; unset _d
+$(printf '%s\n' "$SKMINE" | grep -F "$_d/")"
+  done; unset _d
+elif [[ -z $SKBASE ]]; then
+  for _d in specs/features/reviewer-independence \
+            specs/features/spec-quality; do
+    [[ -z $(git -C "$repo" status --porcelain -- "$_d") ]] \
+      || fail "FR-031 $_d has uncommitted changes in this PR:
+$(git -C "$repo" status --porcelain -- "$_d")"
+  done; unset _d
+fi
 ok
 # And nothing in this repository attempts the third, noted-not-owed
 # follow-up: no document of agabuza/ensans-storefront is touched (H-06).
