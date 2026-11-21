@@ -69,6 +69,32 @@ mkdir -p "$tmp/specs/features/thing/decisions"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass=0; ok() { pass=$((pass+1)); }
 
+# ENS-GSP-FREEZE-001 FR-009: guard 1 runs in every PR-driving arm -
+# `review`, `fix`, `loop`, `ready`, `wfcheck` - before any clone,
+# worktree, lane gate or model call, and it reads
+# origin/<base>..origin/<branch> out of $GSP_MAIN. A fixture that drives
+# one of those arms therefore needs a $GSP_MAIN that is a real git
+# repository with those two refs; a bare directory makes every such
+# case fail on the guard rather than on the thing it tests. One builder
+# here rather than one copy per suite. The range it makes is CLEAN, so
+# the guard passes and the case under test is the only thing that can
+# fail; tests/freeze is where the violating shapes live.
+freeze_main() {   # freeze_main <dir> <base> <branch>...
+  local d=$1 base=$2 b; shift 2
+  rm -rf "$d" "$d.origin.git"
+  git init -q --bare "$d.origin.git"
+  git init -q "$d"
+  git -C "$d" remote add origin "$d.origin.git"
+  printf 'fixture\n' > "$d/README.md"
+  git -C "$d" add -A
+  git -C "$d" commit -qm 'freeze fixture base'
+  git -C "$d" push -q origin "HEAD:refs/heads/$base"
+  for b in "$@"; do
+    git -C "$d" push -q origin "HEAD:refs/heads/$b"
+  done
+  git -C "$d" fetch -q origin
+}
+
 # ENS-GSP-HARD-001 Phase 0. Sourced HERE, ahead of the corpus cases,
 # because this file stops at its first failure and the hardening cases
 # must not be hidden behind an unrelated one.
@@ -221,6 +247,17 @@ source "$here/verdicts"
 # behind an unrelated failure. Every case is offline - every HTTP call
 # goes to a loopback stub this suite starts, and `goose` is a shim.
 source "$here/quota"
+
+# ENS-GSP-FREEZE-001 spec-freeze-guard cases, sourced last among the
+# fixture suites and immediately before the corpus ones: FR-015's case
+# reads this repository's own specs/ the way tests/corpus does, while
+# every other case is a throw-away git repository under $tmp with its
+# own bare origin. Ahead of the corpus cases for the reason every suite
+# above it is: this file stops at its first failure, and a red case
+# there must not hide the two guards. Offline by contract - `gh`
+# answers only the two read-only lookups the guards make, `goose` logs
+# and fails, and the suite asserts both shim logs at its end (FR-024).
+source "$here/freeze"
 
 # ENS-GSP-CORPUS-001 corpus-layout cases. Unlike the suites above they
 # read the repository's own specs/, the layout being what they test.

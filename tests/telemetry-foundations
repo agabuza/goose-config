@@ -451,6 +451,8 @@ if [[ $1 == pr && $2 == view ]]; then
       body) printf 'fixture body with a 3.2 block\n'; exit 0 ;;
       state) echo OPEN; exit 0 ;;
       headRefName) echo feat/fixture; exit 0 ;;
+      # ENS-GSP-FREEZE-001 FR-008: guard 1 asks for both in one call.
+      headRefName,baseRefName) printf 'feat/fixture\tdev\n'; exit 0 ;;
     esac
   done
   echo '{}'; exit 0
@@ -458,10 +460,14 @@ fi
 echo '{}'
 EOF
 chmod +x "$TF/bin/gh"
+# ENS-GSP-FREEZE-001 FR-009: `wfcheck` now classifies the PR's branch
+# before it fetches the body, so $GSP_MAIN has to be a real repository
+# with origin/dev and origin/feat/fixture (tests/run's freeze_main).
+freeze_main "$TF/main" dev feat/fixture
 tf_wfcheck() {   # tf_wfcheck <cache> [extra env assignments...]
   local cache=$1; shift
   mkdir -p "$cache"
-  env PATH="$TF/bin:$PATH" GSP_CACHE="$cache" GSP_MAIN="$TF/absent" \
+  env PATH="$TF/bin:$PATH" GSP_CACHE="$cache" GSP_MAIN="$TF/main" \
       GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$repo/recipes" \
       GOOSE_SESSIONS_DB="$TF/absent.db" GSP_CIRCUIT="$TF/absent-circuit" \
       GSP_QUOTA=off GSP_WAIT_MAX=0 GSP_RETRIES=0 GSP_NO_FALLBACK=1 \
@@ -836,7 +842,10 @@ ok
 # resolves no PR and no round, so its rows carry the unknown marker in
 # both columns - with a run id and a command in the same rows.
 I17="$K/tf-fr017-impl"; newcache "$I17"
-gspq "$I17" impl specs/README.md "a fixture unit" feat/tf-impl \
+# ENS-GSP-FREEZE-001 FR-013: `impl` now scores the document on
+# origin/dev before it builds, so the unit names the fixture's agreed
+# specification rather than specs/README.md, which carries no status.
+gspq "$I17" impl specs/FIXTURE_SPECIFICATION.md "a fixture unit" feat/tf-impl \
   >"$I17/out" 2>&1 || fail "FR-017 gsp impl failed: $(tail -20 "$I17/out")"
 [[ -s "$I17/fallback.log" ]] \
   || fail "FR-017 the impl run wrote no fallback.log row"

@@ -1,0 +1,2075 @@
+# ENS-GSP-FREEZE-001: one case per FR row, sourced by tests/run.
+#
+# THE OFFLINE CONTRACT, the way tests/prguard and tests/corpus state
+# theirs. Every case here is local:
+#   - a throw-away $GSP_CACHE per invocation of bin/gsp;
+#   - every fixture is a real git repository built under $tmp, with its
+#     own bare origin, so the ranges the guard reads are real history;
+#   - `goose` is a shim that logs its argv and FAILS, and reaching it is
+#     a test failure, not a model call;
+#   - `gh` is a shim that answers ONLY the two read-only lookups the two
+#     guards make (`pr view --json headRefName,baseRefName` and
+#     `pr list --head`), logs every call, and fails everything else;
+#   - the `$FZ/bin` pair is the stricter form - both log and fail - and
+#     the helper-only cases run with it on PATH, so a helper that
+#     reached either would be caught (FR-001);
+#   - no case reads the operator's real cache and no case touches a
+#     network.
+# The two shim logs are asserted at the end of the suite (FR-024).
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+FZ="$tmp/freeze"; mkdir -p "$FZ/bin" "$FZ/armbin" "$FZ/recipes"
+FZB="$repo/libexec/gsp-freeze"
+
+# FR-024: every case is local. `gsp` resolves a recipe out of
+# GOOSE_RECIPE_PATH and dies where the file is absent, and that path
+# defaults to the OPERATOR's ~/.config/goose/recipes - which exists on a
+# workstation that has run sync-goose-config and does not exist on a
+# runner. Almost every case here refuses before `goose_run` and so never
+# looks, but FR-011's `impl` case must reach it and come back, and it
+# failed on the runner only ("no recipe at /home/runner/.config/goose/
+# recipes/impl.yaml") while passing on the laptop. One fixture recipe
+# per name the repository carries, the way tests/hardening:14 does it:
+# `goose` is shimmed in every case, so only the file's existence is
+# read, never its content. Pinned in fzgsp() for the suite, so no case
+# can reach the operator's own recipes.
+for _r in "$repo"/recipes/*.yaml; do
+  printf '# freeze fixture: %s\n' "$(basename "$_r")" \
+    > "$FZ/recipes/$(basename "$_r")"
+done; unset _r
+[[ -f $FZ/recipes/impl.yaml ]] \
+  || fail "FR-024: the fixture recipe directory has no impl.yaml"; ok
+
+# ---- FR-001: one new libexec helper, 755, stdlib only ---------------
+[[ -f $FZB ]] || fail "FR-001: libexec/gsp-freeze is missing"; ok
+[[ $(stat -c '%a' "$FZB") == 755 ]] \
+  || fail "FR-001: libexec/gsp-freeze is $(stat -c '%a' "$FZB"), not 755"; ok
+head -1 "$FZB" | grep -q '^#!/usr/bin/env python3' \
+  || fail "FR-001: the helper is not directly runnable as python3"; ok
+# Its whole import list, and nothing in it outside the standard library
+# (`gsp-spec-index` is loaded by path, not imported as a package).
+python3 - "$FZB" <<'PY' || fail "FR-001: a non-stdlib import"
+import ast, sys, pathlib
+names = set()
+for n in ast.walk(ast.parse(pathlib.Path(sys.argv[1]).read_text())):
+    if isinstance(n, ast.Import):
+        names.update(a.name.split('.')[0] for a in n.names)
+    elif isinstance(n, ast.ImportFrom) and n.module:
+        names.add(n.module.split('.')[0])
+assert names <= set(sys.stdlib_module_names), sorted(
+    names - set(sys.stdlib_module_names))
+PY
+ok
+grep -qE '(^|[^a-z-])(gh|goose) ' "$FZB" \
+  && fail "FR-001: the helper names gh or goose"; ok
+
+# ---- the shims ------------------------------------------------------
+# The strict pair: log and fail. A case that reaches either has failed.
+cat > "$FZ/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf 'gh %s\n' "$*" >> "${FZ_GH_LOG:-/dev/null}"
+echo "tests/freeze: gh must not be reached here" >&2
+exit 97
+EOF
+cat > "$FZ/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf 'goose %s\n' "$*" >> "${FZ_GOOSE_LOG:-/dev/null}"
+echo "tests/freeze: goose must not be reached here" >&2
+exit 97
+EOF
+chmod +x "$FZ/bin/gh" "$FZ/bin/goose"
+# The arm pair: `gh` answers the two guard lookups and nothing else;
+# `goose` still logs and fails, because no case here may reach a model.
+cat > "$FZ/armbin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf 'gh %s\n' "$*" >> "${FZ_GH_CALLS:-/dev/null}"
+[[ ${FZ_GH_FAIL:-0} == 1 ]] && exit 7
+if [[ $1 == pr && $2 == view ]]; then
+  for a in "$@"; do
+    case "$a" in
+      headRefName,baseRefName)
+        printf '%s\t%s\n' "${FZ_BRANCH:-feat/fixture}" \
+                          "${FZ_BASE:-main}"; exit 0 ;;
+      state,baseRefName,url,mergedAt,mergeCommit)
+        printf '%s\t%s\t%s\t%s\t%s\n' "${FZ_PR_STATE:-MERGED}" \
+          '2026-11-20T00:00:00Z' "${FZ_MERGE_SHA:-}" \
+          'https://example.invalid/pr/1' "${FZ_BASE:-main}"; exit 0 ;;
+      files) printf '%s\n' "${FZ_FILES:-}"; exit 0 ;;
+      headRefName) printf '%s\n' "${FZ_BRANCH:-feat/fixture}"; exit 0 ;;
+      baseRefName) printf '%s\n' "${FZ_BASE:-main}"; exit 0 ;;
+      body) printf '%s\n' "${FZ_BODY:-fixture body}"; exit 0 ;;
+      state) echo OPEN; exit 0 ;;
+    esac
+  done
+  echo '{}'; exit 0
+fi
+if [[ $1 == pr && $2 == list ]]; then
+  printf '%s\n' "${FZ_PR:-}"; exit 0
+fi
+# `gsp build-pr`'s immutable merged-PR read, and its changed file list.
+if [[ $1 == pr && $2 == view ]]; then :; fi
+if [[ $1 == api ]]; then echo '[]'; exit 0; fi
+echo "tests/freeze: gh $* is not answered here" >&2
+exit 97
+EOF
+cp "$FZ/bin/goose" "$FZ/armbin/goose"
+chmod +x "$FZ/armbin/gh" "$FZ/armbin/goose"
+export FZ_GH_LOG="$FZ/strict-gh.log" FZ_GOOSE_LOG="$FZ/strict-goose.log"
+: > "$FZ_GH_LOG"; : > "$FZ_GOOSE_LOG"
+
+# fzh <args...> : the helper, on the strict PATH. It does NOT touch
+# errexit - a caller that wants the status says so itself - so a case
+# inside its own `set +e` block keeps it.
+fzh() {
+  PATH="$FZ/bin:$PATH" FZ_GH_LOG="$FZ_GH_LOG" \
+    FZ_GOOSE_LOG="$FZ_GOOSE_LOG" "$FZB" "$@"
+}
+
+# ---- the fixture repository, and the eight branch shapes ------------
+# fzrepo <dir> : a repo with a bare origin, one governing document, a
+# generated state file, a hand-written state file, one decision record,
+# the two house files and one code path.
+fzrepo() {
+  local d=$1 b
+  rm -rf "$d" "$d.origin.git"
+  git init -q --bare "$d.origin.git"
+  git init -q -b main "$d"
+  git -C "$d" remote add origin "$d.origin.git"
+  mkdir -p "$d/specs/features/f/decisions" "$d/specs/state" "$d/bin"
+  printf '# F\n\n**Specification ID:** ENS-F-001\n**Status:** Accepted\n' \
+    > "$d/specs/features/f/F_SPECIFICATION.md"
+  printf '%s\n' \
+    '<!-- generated by gsp state write at abc123def456; do not edit -->' \
+    > "$d/specs/state/queue.md"
+  printf 'a|b\n' > "$d/specs/state/queue.columns"
+  printf '# Specs\n' > "$d/specs/README.md"
+  printf '# C\n' > "$d/specs/constitution.md"
+  printf 'id: OD-F-001\nstatus: proposed\n' \
+    > "$d/specs/features/f/decisions/OD-F-001.md"
+  printf 'code\n' > "$d/bin/thing"
+  git -C "$d" add -A
+  fzci "$d" 'base'
+  git -C "$d" push -q origin main
+  git -C "$d" fetch -q origin
+}
+# fzci <dir> <message> : a commit with a MONOTONIC date, so
+# `git rev-list --reverse`'s order is the fixture's order and not the
+# clock's resolution.
+FZ_N=0
+fzci() {
+  FZ_N=$((FZ_N+1))
+  local when
+  when=$(printf '2026-11-20T%02d:%02d:00' $((10+FZ_N/60)) $((FZ_N%60)))
+  GIT_AUTHOR_DATE="$when" GIT_COMMITTER_DATE="$when" \
+    git -C "$1" commit -qm "$2"
+}
+
+# The eight branch shapes of §5.1's last table, built as real histories
+# with the real commit orders. Each is pushed, so the guard's
+# origin/<base>..origin/<branch> range resolves.
+FR="$FZ/fx"
+fzrepo "$FR"
+fzbr() {   # fzbr <branch> : start a branch at origin/main
+  git -C "$FR" checkout -q -B "$1" origin/main
+}
+fzpush() { git -C "$FR" push -q -f origin "$1"; git -C "$FR" fetch -q origin; }
+fzcode() { printf 'c%s\n' "$FZ_N" >> "$FR/bin/thing"; git -C "$FR" add -A
+           fzci "$FR" "feat: code"; }
+fzspec() { printf 's%s\n' "$FZ_N" \
+             >> "$FR/specs/features/f/F_SPECIFICATION.md"
+           git -C "$FR" add -A; fzci "$FR" "spec: amend"; }
+
+# 1. storefront #71: code first, then the specification amendment.
+fzbr code-then-spec; fzcode; S71=$(git -C "$FR" rev-parse HEAD)
+fzspec; S71_LATE=$(git -C "$FR" rev-parse HEAD); fzpush code-then-spec
+# 2. the §2 step 5 shape: the amendment first, then the code.
+fzbr spec-then-code; fzspec; fzcode; fzpush spec-then-code
+# 3. one commit carrying both - FR-002's `mixed`.
+fzbr mixed-one
+printf 'cm\n' >> "$FR/bin/thing"
+printf 'sm\n' >> "$FR/specs/features/f/F_SPECIFICATION.md"
+git -C "$FR" add -A; fzci "$FR" 'feat+spec'
+MIXED=$(git -C "$FR" rev-parse HEAD); fzpush mixed-one
+# 4. goose-config #154: the generated state file only.
+fzbr state-only
+printf '%s\nrow\n' \
+  '<!-- generated by gsp state write at deadbeef0000; do not edit -->' \
+  > "$FR/specs/state/queue.md"
+git -C "$FR" add -A; fzci "$FR" 'state: regen'; fzcode
+fzpush state-only
+# 5. a hand-edited state file: the header is gone, so it is frozen.
+fzbr state-hand; fzcode
+printf 'hand written\n' > "$FR/specs/state/queue.md"
+git -C "$FR" add -A; fzci "$FR" 'state: by hand'
+HAND=$(git -C "$FR" rev-parse HEAD); fzpush state-hand
+# 6. the storefront's 4869aceed540 shape: screenshots under specs/**/qa/.
+fzbr qa-only; fzcode
+mkdir -p "$FR/specs/features/f/qa/2026-11-20"
+printf 'png\n' > "$FR/specs/features/f/qa/2026-11-20/a.png"
+git -C "$FR" add -A; fzci "$FR" 'qa: 600px and 375px evidence'
+fzpush qa-only
+# 7. an ADDED decision record (allowed) and a MODIFIED one (frozen).
+fzbr rec-add; fzcode
+printf 'id: OD-F-002\nstatus: proposed\n' \
+  > "$FR/specs/features/f/decisions/OD-F-002.md"
+git -C "$FR" add -A; fzci "$FR" 'record: a new proposed call'
+fzpush rec-add
+fzbr rec-mod; fzcode
+printf 'id: OD-F-001\nstatus: accepted\n' \
+  > "$FR/specs/features/f/decisions/OD-F-001.md"
+git -C "$FR" add -A; fzci "$FR" 'record: flip it to accepted'
+RECMOD=$(git -C "$FR" rev-parse HEAD); fzpush rec-mod
+# 8. goose-config #163: code only.
+fzbr clean-code; fzcode; fzpush clean-code
+# a mock, which §5.2 deliberately does NOT exempt.
+fzbr mocks; fzcode
+mkdir -p "$FR/specs/features/f/mocks"
+printf '<html>\n' > "$FR/specs/features/f/mocks/m.html"
+git -C "$FR" add -A; fzci "$FR" 'mock: v3'
+MOCK=$(git -C "$FR" rev-parse HEAD); fzpush mocks
+# `Merge origin/<base>` alone, carrying nothing of its own.
+git -C "$FR" checkout -q main; printf 'base moves\n' >> "$FR/bin/thing"
+git -C "$FR" add -A; fzci "$FR" 'base moves on'
+git -C "$FR" push -q origin main; git -C "$FR" fetch -q origin
+fzbr merge-base-only
+git -C "$FR" reset -q --hard origin/main~1
+printf 'own\n' > "$FR/bin/other"; git -C "$FR" add -A; fzci "$FR" 'feat: own'
+git -C "$FR" -c user.name=t -c user.email=t@t \
+  merge -q --no-ff -m 'Merge origin/main' origin/main
+fzpush merge-base-only
+# a feature-to-feature merge whose NON-FIRST parent carries a specs/
+# edit: the edit reaches head only through parent 2.
+fzbr f2f; fzcode
+git -C "$FR" checkout -q -B side origin/main
+fzspec; F2F_SIDE=$(git -C "$FR" rev-parse HEAD)
+git -C "$FR" checkout -q f2f
+git -C "$FR" -c user.name=t -c user.email=t@t \
+  merge -q --no-ff -m 'Merge side' side
+fzpush f2f
+# an evil merge: the merge's own diff carries a frozen path that neither
+# parent independently contributes.
+fzbr left; printf 'l\n' > "$FR/bin/left"; git -C "$FR" add -A
+fzci "$FR" 'feat: left'; fzpush left
+fzbr right; printf 'r\n' > "$FR/bin/right"; git -C "$FR" add -A
+fzci "$FR" 'feat: right'; fzpush right
+git -C "$FR" checkout -q -B evil left
+git -C "$FR" -c user.name=t -c user.email=t@t \
+  merge -q --no-ff --no-commit right >/dev/null 2>&1 || true
+printf 'evil\n' >> "$FR/specs/features/f/F_SPECIFICATION.md"
+git -C "$FR" add -A
+fzci "$FR" 'Merge right'
+EVIL=$(git -C "$FR" rev-parse HEAD); fzpush evil
+# and an ORDINARY merge, which only combines its parents' own work.
+git -C "$FR" checkout -q -B plain left
+git -C "$FR" -c user.name=t -c user.email=t@t \
+  merge -q --no-ff -m 'Merge right' right
+fzpush plain
+git -C "$FR" checkout -q main
+
+# ---- FR-002/FR-006: the exact line set per shape --------------------
+# fzdiff <branch> : the helper's output; FZ_RC carries its exit status.
+fzdiff() {
+  set +e
+  FZ_OUT=$(fzh diff --main "$FR" --base origin/main --head "origin/$1" \
+             2>"$FZ/diff.err")
+  FZ_RC=$?; set -e
+}
+fzlines() { printf '%s\n' "$FZ_OUT" | awk -F'\t' 'NF==3'; }
+fzclean() {   # fzclean <branch> <why>
+  fzdiff "$1"
+  (( FZ_RC == 0 )) \
+    || fail "FR-002 $1 ($2) should be clean, got: $(fzlines)"
+  [[ -z $(fzlines) ]] \
+    || fail "FR-002 $1 ($2) printed a violation: $(fzlines)"
+  printf '%s\n' "$FZ_OUT" | head -1 | grep -q '^boundary' \
+    || fail "FR-002 $1 printed no boundary line: $FZ_OUT"
+  ok
+}
+fzone() {   # fzone <branch> <class> <commit> <path> <why>
+  fzdiff "$1"
+  (( FZ_RC == 2 )) || fail "FR-002 $1 ($5) did not refuse: $FZ_OUT"
+  [[ $(fzlines) == "$2	$3	$4" ]] \
+    || fail "FR-002 $1 ($5) gave '$(fzlines)', wanted '$2 $3 $4'"
+  ok
+}
+fzone code-then-spec late "$S71_LATE" \
+  specs/features/f/F_SPECIFICATION.md 'storefront #71, 6 x late'
+fzclean spec-then-code 'the §2 step 5 shape'
+fzone mixed-one mixed "$MIXED" \
+  specs/features/f/F_SPECIFICATION.md 'one push carrying both'
+fzclean state-only 'goose-config #154, specs/state/** only'
+fzone state-hand late "$HAND" specs/state/queue.md \
+  'a state file whose generator header is gone'
+fzclean qa-only 'the storefront 4869aceed540 screenshot shape'
+fzclean rec-add 'an A under specs/**/decisions/'
+fzone rec-mod late "$RECMOD" \
+  specs/features/f/decisions/OD-F-001.md 'goose-config #152, an M record'
+fzclean clean-code 'goose-config #163, code only'
+fzone mocks late "$MOCK" specs/features/f/mocks/m.html \
+  'specs/**/mocks/** is deliberately not exempt'
+fzclean merge-base-only 'a Merge origin/<base> carrying nothing'
+fzone f2f late "$F2F_SIDE" specs/features/f/F_SPECIFICATION.md \
+  'a feature-to-feature merge, the edit on parent 2'
+fzone evil evil-merge "$EVIL" specs/features/f/F_SPECIFICATION.md \
+  'the merge commit itself carries a frozen path'
+fzclean plain 'an ordinary merge, only its parents own work'
+# `boundary none` where no commit in the range leaves specs/.
+fzdiff spec-then-code
+printf '%s\n' "$FZ_OUT" | head -1 | grep -q '^boundary	[0-9a-f]' \
+  || fail "FR-002 spec-then-code printed no boundary commit"; ok
+git -C "$FR" checkout -q -B specs-only origin/main
+printf 'only\n' >> "$FR/specs/features/f/F_SPECIFICATION.md"
+git -C "$FR" add -A; fzci "$FR" 'spec: alone'; fzpush specs-only
+git -C "$FR" checkout -q main
+fzdiff specs-only
+FZ_B1=$(printf '%s\n' "$FZ_OUT" | head -1)
+[[ $FZ_B1 == 'boundary	none' ]] \
+  || fail "FR-002 a specs-only range printed '$FZ_B1'"
+ok
+(( FZ_RC == 0 )) \
+  || fail "FR-002 a specs-only range before the boundary refused"; ok
+# Every evil-merge line last, after the range's own violations.
+git -C "$FR" checkout -q -B both evil
+printf 'more\n' >> "$FR/specs/features/f/F_SPECIFICATION.md"
+git -C "$FR" add -A; fzci "$FR" 'spec: after the merge too'
+fzpush both; git -C "$FR" checkout -q main
+fzdiff both
+[[ $(fzlines | tail -1 | cut -f1) == evil-merge ]] \
+  || fail "FR-002 the evil-merge line is not last: $(fzlines)"; ok
+
+# ---- FR-003: the frozen set and the allowed area are declared data --
+# The suite READS them, which is the test that they are data and not
+# expressions buried in a function.
+python3 - "$FZB" <<'PY' || fail "FR-003: the rules are not reachable data"
+import ast, pathlib, sys
+tree = ast.parse(pathlib.Path(sys.argv[1]).read_text())
+top = {t.id for n in tree.body if isinstance(n, ast.Assign)
+       for t in n.targets if isinstance(t, ast.Name)}
+for want in ('GOVERNING_RULES', 'FROZEN_RULES', 'ALLOWED_AREAS'):
+    assert want in top, (want, sorted(top))
+PY
+ok
+# The four expressions of governing_specs() are not varied: extract the
+# function from bin/gsp with sed, the way tests/corpus already does, and
+# run both it and the helper's classifier over ONE shared path list.
+FG="$FZ/gs"; mkdir -p "$FG"
+sed -n '/^governing_specs() {/,/^}/p' "$repo/bin/gsp" > "$FG/fns.sh"
+grep -q 'grep -E' "$FG/fns.sh" \
+  || fail "FR-003: governing_specs did not extract from bin/gsp"; ok
+cat > "$FG/paths" <<'EOF'
+specs/README.md
+specs/constitution.md
+specs/changes/2026-11-19-ens-gsp-freeze-001-v1.0.0.md
+specs/state/queue.md
+specs/state/queue.columns
+specs/state/decisions.md
+specs/features/f/F_SPECIFICATION.md
+specs/features/f/decisions/OD-F-001.md
+specs/features/f/qa/2026-11-20/a.png
+specs/features/f/mocks/m.html
+specs/platform/GSP_CORPUS_LAYOUT_SPECIFICATION.md
+specs/platform/decisions/OD-GSP-CORPUS-001-001.md
+specs/features/spec-freeze-guard/GSP_SPEC_FREEZE_GUARD_SPECIFICATION.md
+specs/features/spec-freeze-guard/decisions/ENS-GSP-FREEZE-001-ADOPT.md
+specs/GOOGLE_REVIEWS_SPECIFICATION.md
+specs/features/f/notes.txt
+specs/features/f/F_BRIEF.md
+specs/index.json
+bin/gsp
+libexec/gsp-freeze
+tests/freeze
+README.md
+INSTALL.md
+install-manifest.txt
+recipes/impl.yaml
+skills/gsp-operator/SKILL.md
+config.yaml
+.github/workflows/gate.yml
+specs/features/f/qa/README.md
+specs/changes/a.md
+EOF
+[[ $(grep -c . "$FG/paths") -ge 30 ]] \
+  || fail "FR-003: the shared path list is under 30 paths"; ok
+bash -c 'source "$1"; governing_specs' _ "$FG/fns.sh" < "$FG/paths" \
+  | sort > "$FG/from-gsp"
+python3 - "$FZB" "$FG/paths" > "$FG/from-helper" <<'PY'
+import importlib.machinery, importlib.util, sys
+ldr = importlib.machinery.SourceFileLoader('f', sys.argv[1])
+spec = importlib.util.spec_from_loader(ldr.name, ldr)
+mod = importlib.util.module_from_spec(spec); ldr.exec_module(mod)
+for line in open(sys.argv[2], encoding='utf-8'):
+    p = line.strip()
+    if p and mod.governing(p):
+        print(p)
+PY
+sort -o "$FG/from-helper" "$FG/from-helper"
+diff -u "$FG/from-gsp" "$FG/from-helper" >/dev/null \
+  || fail "FR-003: bin/gsp and the helper disagree:
+$(diff -u "$FG/from-gsp" "$FG/from-helper")"; ok
+# And the named path-by-path verdicts of FR-003's acceptance.
+# fzfroz <branch> <path> : the frozen verdict for <path> in <branch>'s
+# tip commit, through the helper's own classifier.
+fzclass() {   # fzclass <letter> <path> [state-body]
+  python3 - "$FZB" "$1" "$2" "${3:-}" <<'PY'
+import importlib.machinery, importlib.util, sys
+ldr = importlib.machinery.SourceFileLoader('f', sys.argv[1])
+spec = importlib.util.spec_from_loader(ldr.name, ldr)
+mod = importlib.util.module_from_spec(spec); ldr.exec_module(mod)
+mod.state_header_ok = lambda main, c, p: sys.argv[4] == 'header'
+print(mod.frozen('.', 'HEAD', sys.argv[2], sys.argv[3]) or 'allowed')
+PY
+}
+[[ $(fzclass M specs/state/queue.columns) != allowed ]] \
+  || fail "FR-003: specs/state/queue.columns is not frozen"; ok
+[[ $(fzclass M specs/state/queue.md header) == allowed ]] \
+  || fail "FR-003: a state file WITH its header is not allowed"; ok
+[[ $(fzclass M specs/state/queue.md gone) != allowed ]] \
+  || fail "FR-003: a header-stripped state file is not frozen"; ok
+[[ $(fzclass A specs/features/f/decisions/OD-F-002.md) == allowed ]] \
+  || fail "FR-003: an A under decisions/ is not allowed"; ok
+[[ $(fzclass M specs/features/f/decisions/OD-F-001.md) == record-edit ]] \
+  || fail "FR-003: an M under decisions/ is not record-edit"; ok
+[[ $(fzclass D specs/features/f/decisions/OD-F-001.md) == record-edit ]] \
+  || fail "FR-003: a D under decisions/ is not record-edit"; ok
+[[ $(fzclass A specs/x/qa/d/a.png) == allowed ]] \
+  || fail "FR-003: specs/x/qa/d/a.png is not allowed"; ok
+[[ $(fzclass A specs/x/mocks/m.html) != allowed ]] \
+  || fail "FR-003: specs/x/mocks/m.html is not frozen"; ok
+[[ $(fzclass M specs/README.md) == house ]] \
+  || fail "FR-003: specs/README.md is not the house class"; ok
+[[ $(fzclass A specs/changes/a.md) == history ]] \
+  || fail "FR-003: specs/changes/** is not the history class"; ok
+[[ $(fzclass M bin/gsp) == allowed ]] \
+  || fail "FR-003: a path outside specs/ is frozen"; ok
+
+# ---- FR-005: the clause markers are ONE declared table --------------
+# The suite reads it and iterates it, which is the test.
+FZ_MARKERS="$FZ/markers.txt"
+python3 - "$FZB" > "$FZ_MARKERS" <<'PY' \
+  || fail "FR-005: CLAUSE_MARKERS is not reachable as data"
+import importlib.machinery, importlib.util, sys
+ldr = importlib.machinery.SourceFileLoader('f', sys.argv[1])
+spec = importlib.util.spec_from_loader(ldr.name, ldr)
+mod = importlib.util.module_from_spec(spec); ldr.exec_module(mod)
+for marker, cls in mod.CLAUSE_MARKERS:
+    print('%s\t%s' % (marker, cls))
+PY
+ok
+[[ $(grep -c . "$FZ_MARKERS") -ge 25 ]] \
+  || fail "FR-005: the marker table has $(grep -c . "$FZ_MARKERS") rows"; ok
+# Every marker §5.4 steps 2 and 3 name appears in it, by name.
+for _m in implement 'implementing pr' building 'be built' begin binds \
+          implementation-ready merg activation deploy production release \
+          draft 'must not' 'may not' 'not implementation-ready' \
+          'only after' until once before blocked outstanding awaiting \
+          pending; do
+  cut -f1 "$FZ_MARKERS" | grep -qxF "$_m" \
+    || fail "FR-005: §5.4 names '$_m' and the table has no such row"
+done; unset _m; ok
+
+# ---- FR-004/FR-025: the agreed verdict over the measured corpora ----
+# The fixture corpus is THIS corpus's twenty-one status blocks and the
+# storefront's five, verbatim, with the record files whose `status:`
+# their own clauses depend on.
+FC="$FZ/corpus"
+rm -rf "$FC" "$FC.origin.git"
+git init -q --bare "$FC.origin.git"
+git init -q -b main "$FC"
+git -C "$FC" remote add origin "$FC.origin.git"
+
+FC_DIRS="gspasbuilt001 gspcalib001 gspgates001 gspmetrics001 gsphard001"
+FC_DIRS+=" gspinstall001 gspladr001 gspskill001 gspowner001 gspamend001"
+FC_DIRS+=" gspquota001 gspprov001 gspcheck001 gsphyg001 gspcont001"
+FC_DIRS+=" gspindep001 gspfreeze001 gspspecq001 gspverd001 gsptele001"
+FC_DIRS+=" gspcorpus001"
+for _d in $FC_DIRS; do
+  mkdir -p "$FC/specs/features/$_d/decisions"
+done; unset _d
+# --- FR-004/FR-025: the twenty-one goose-config status blocks of
+# --- §5.5's first table, VERBATIM, each with the record files its
+# --- own clause depends on. Measured on main at 3df39a3.
+cat > "$FC/specs/features/gspasbuilt001/GSPASBUILT001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-ASBUILT-001
+
+**Specification ID:** ENS-GSP-ASBUILT-001
+**Status:** `Accepted` — ENS-GSP-ASBUILT-001-ADOPT is `accepted` (owner,
+2026-11-10), and so is OD-GSP-ASBUILT-001-001 (owner, 2026-11-10: the
+sweep runs automatically when it is due, §4.7). OD-GSP-ASBUILT-001-002
+and -003 remain `proposed` at the defaults §4 is drafted to (§0.4).
+**Version:** 1.0.5
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gspcalib001/GSPCALIB001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-CALIB-001
+
+**Specification ID:** ENS-GSP-CALIB-001
+**Status:** Proposed — binds drafting nothing. OD-GSP-CALIB-001-001 is
+accepted, so no open decision blocks merging the implementing PR.
+**Version:** 1.0.3
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gspgates001/GSPGATES001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-GATES-001
+
+**Specification ID:** ENS-GSP-GATES-001
+**Status:** `Proposed` — ENS-GSP-GATES-001-ADOPT is accepted in
+`decisions/`, so implementation may begin once this specification
+merges. OD-GSP-GATES-001-001 to -004 are `accepted`, each at the
+interim default §0.4 records; no default changed.
+**Version:** 1.0.4
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gspmetrics001/GSPMETRICS001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-METRICS-001
+
+**Specification ID:** ENS-GSP-METRICS-001
+**Status:** `Accepted` — ENS-GSP-METRICS-001-ADOPT is `accepted` (owner,
+2026-11-18). §5.6's thresholds are not ratified by it:
+OD-GSP-METRICS-001-013 and the other records §0.4 lists remain
+`proposed` at the defaults this document is drafted to.
+**Version:** 1.0.4
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gsphard001/GSPHARD001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-HARD-001
+
+**Specification ID:** ENS-GSP-HARD-001
+**Status:** Proposed — OD-GSP-HARD-001-001 is `accepted` (owner,
+2026-10-20), so FR-027's gate is satisfied and implementation may begin
+once this specification merges. FR-005's pr-fix default is 2400.
+**Version:** 1.0.4
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gspinstall001/GSPINSTALL001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-INSTALL-001
+
+**Specification ID:** ENS-GSP-INSTALL-001
+**Status:** Proposed — OD-GSP-INSTALL-001-001 is accepted; the
+implementing PR (#78) is merged. v1.0.5 adds FR-009, not yet built.
+**Version:** 1.0.9
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gspladr001/GSPLADR001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-LADR-001
+
+**Specification ID:** ENS-GSP-LADR-001
+**Status:** `Proposed` — ENS-GSP-LADR-001-ADOPT is accepted, so
+implementation may begin once this specification merges.
+**Version:** 1.0.4
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gspskill001/GSPSKILL001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-SKILL-001
+
+**Specification ID:** ENS-GSP-SKILL-001
+**Status:** `Proposed` — ENS-GSP-SKILL-001-ADOPT and all seven of
+OD-GSP-SKILL-001-001 to -007 are `accepted` in `decisions/`; -007, which
+refines the owner's 2026-11-09 answer on an exhausted reviewer vendor
+(a different Claude model, never the identical one), was accepted by the
+owner on 2026-11-10. Building the implementing PR may begin.
+**Version:** 1.0.5
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gspowner001/GSPOWNER001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-OWNER-001
+
+**Specification ID:** ENS-GSP-OWNER-001
+**Status:** `Deprecated` — retired by the owner on 2026-11-18 without
+being adopted (§0.7). It binds nothing and MUST NOT be implemented.
+ENS-GSP-OWNER-001-ADOPT and OD-GSP-OWNER-001-001 are both `deprecated`.
+**Version:** 1.0.3
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gspamend001/GSPAMEND001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-AMEND-001
+
+**Specification ID:** ENS-GSP-AMEND-001
+**Status:** Proposed — binds drafting nothing: building the implementing PR
+MAY begin once this specification reaches Ready, per the owner's standing
+2026-10-01/2026-10-05 instructions not to wait on merge for the high-impact
+backlog. This unit opens no owner decision (§0.6) — the single thing that
+still blocks MERGE of the implementing PR is the universal one, constitution
+H-05 (nothing merges without the owner).
+**Version:** 1.0.4
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gspquota001/GSPQUOTA001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-QUOTA-001
+
+**Specification ID:** ENS-GSP-QUOTA-001
+**Status:** `Proposed` — ENS-GSP-QUOTA-001-ADOPT and
+OD-GSP-QUOTA-001-001 to -004 are `accepted` in `decisions/`; building the
+implementing PR may begin.
+**Version:** 1.0.4
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gspprov001/GSPPROV001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-PROV-001
+
+**Specification ID:** ENS-GSP-PROV-001
+**Status:** `Proposed` — OD-GSP-PROV-001-001 is accepted; the
+implementing PR (#77) is merged.
+**Version:** 1.0.4
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gspcheck001/GSPCHECK001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-CHECK-001
+
+**Specification ID:** ENS-GSP-CHECK-001
+**Status:** `Proposed` — drafting is complete; building the implementing PR
+MUST NOT begin until `ENS-GSP-CHECK-001-ADOPT` is accepted by the owner, and
+merging it is the owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
+**Version:** 1.0.0
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gsphyg001/GSPHYG001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-HYG-001
+
+**Specification ID:** ENS-GSP-HYG-001
+**Status:** `Proposed` — OD-GSP-HYG-001-001 through OD-GSP-HYG-001-004
+are accepted; the implementing PR (#76) is merged.
+**Version:** 1.0.5
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gspcont001/GSPCONT001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-CONT-001
+
+**Specification ID:** ENS-GSP-CONT-001
+**Status:** `Proposed` — binds drafting nothing; owner-directed.
+OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
+owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
+(FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
+obligation remains outstanding.
+**Version:** 1.0.4
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gspindep001/GSPINDEP001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-INDEP-001
+
+**Specification ID:** ENS-GSP-INDEP-001
+**Status:** `Accepted` — ENS-GSP-INDEP-001-ADOPT is `accepted` (owner,
+2026-11-10). OD-E00-1 is `accepted` (owner, 2026-11-09) and §4 is written
+to it. OD-GSP-INDEP-001-001, -002, -003, -006, -007 and -008 are
+`accepted` (owner, 2026-11-10); -004, -005, -009 and -010 stay
+`proposed` at the defaults §4 already makes binding. -008 is settled by
+exempting generated `specs/state/*.md` files from H-01's 80-column rule
+in the constitution.
+**Version:** 1.0.7
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gspfreeze001/GSPFREEZE001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-FREEZE-001
+
+**Specification ID:** ENS-GSP-FREEZE-001
+**Status:** `Accepted` — `ENS-GSP-FREEZE-001-ADOPT` is `accepted`
+(owner, 2026-11-19, in session), so the implementing PR MAY begin;
+merging it is the owner's act alone (constitution H-05,
+ENS-WORKFLOW-001 §5). `OD-GSP-FREEZE-001-001` is also `accepted`,
+reversed from its drafted form (§5.1). Accepting ADOPT does not ratify
+the other seven delegated records, `-002` to `-008`, which stay
+`proposed` calls at the defaults §5 is drafted to
+(ENS-WORKFLOW-001 FR-020) and gate nothing.
+**Version:** 1.0.1
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gspspecq001/GSPSPECQ001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-SPECQ-001
+
+**Specification ID:** ENS-GSP-SPECQ-001
+**Status:** `Accepted` — `ENS-GSP-SPECQ-001-ADOPT` is `accepted` (owner,
+2026-11-10), so the implementing PR may be built; merging it is the
+owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
+`OD-GSP-SPECQ-001-001`, `-002` and `OD-E06-1` are `accepted`; `-003`,
+`-004` and `-005` are `proposed` delegated calls at the defaults §6 is
+drafted to (§0.4), gating nothing.
+**Version:** 1.0.2
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gspverd001/GSPVERD001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-VERD-001
+
+**Specification ID:** ENS-GSP-VERD-001
+**Status:** `Proposed` — binds drafting nothing: building the implementing PR
+MAY begin once this specification reaches Ready, per the owner's standing
+2026-10-01 instruction not to wait on merge for the high-impact backlog.
+OD-GSP-VERD-001-001 was accepted on 2026-10-19 and no longer holds merge of
+that PR; merge itself remains the owner's under constitution H-05.
+**Version:** 1.0.5
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gsptele001/GSPTELE001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-TELE-001
+
+**Specification ID:** ENS-GSP-TELE-001
+**Status:** `Proposed` — binds drafting nothing: building the implementing PR
+MAY begin once this specification reaches Ready, per the owner's standing
+2026-10-01 instruction not to wait on merge for the high-impact backlog.
+OD-GSP-TELE-001-001 is accepted; merge of the implementing PR is no longer
+blocked by it. v1.0.5 adds §4.4-§4.9, the telemetry foundations §1's second
+paragraph names; OD-GSP-TELE-001-002 is `proposed` — the one default this
+amendment changes (a run ledger is archived whatever `GSP_RETRO` says),
+recorded for owner ratification and gating nothing. v1.0.6 answers round
+1: FR-017 now states a rule rather than a closed list of commands, so it
+can no longer disagree with FR-015, and §2 enumerates the cap record's
+keys in full. v1.0.7 answers round 2: FR-017's third bullet no longer
+claims a delegating command writes no row under its own name, which
+contradicted its own acceptance case and the tree.
+**Version:** 1.0.7
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+cat > "$FC/specs/features/gspcorpus001/GSPCORPUS001_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-CORPUS-001
+
+**Specification ID:** ENS-GSP-CORPUS-001
+**Status:** Proposed — owner-directed (2026-10-07);
+OD-GSP-CORPUS-001-001 and OD-GSP-CORPUS-001-002 are `accepted`; neither
+gates anything.
+**Version:** 1.0.7
+
+## 1. Scope
+
+Fixture: the status block above is the measured text.
+EOF
+
+FC_EXPECT=$(cat <<'EOF'
+gspasbuilt001	ENS-GSP-ASBUILT-001	agreed	adopted
+gspcalib001	ENS-GSP-CALIB-001	agreed	authorised
+gspgates001	ENS-GSP-GATES-001	agreed	authorised
+gspmetrics001	ENS-GSP-METRICS-001	agreed	adopted
+gsphard001	ENS-GSP-HARD-001	agreed	authorised
+gspinstall001	ENS-GSP-INSTALL-001	agreed	authorised
+gspladr001	ENS-GSP-LADR-001	agreed	authorised
+gspskill001	ENS-GSP-SKILL-001	agreed	authorised
+gspowner001	ENS-GSP-OWNER-001	not-agreed	retired
+gspamend001	ENS-GSP-AMEND-001	agreed	authorised
+gspquota001	ENS-GSP-QUOTA-001	agreed	authorised
+gspprov001	ENS-GSP-PROV-001	agreed	authorised
+gspcheck001	ENS-GSP-CHECK-001	not-agreed	blocked
+gsphyg001	ENS-GSP-HYG-001	agreed	authorised
+gspcont001	ENS-GSP-CONT-001	agreed	authorised
+gspindep001	ENS-GSP-INDEP-001	agreed	adopted
+gspfreeze001	ENS-GSP-FREEZE-001	agreed	adopted
+gspspecq001	ENS-GSP-SPECQ-001	agreed	adopted
+gspverd001	ENS-GSP-VERD-001	agreed	authorised
+gsptele001	ENS-GSP-TELE-001	agreed	authorised
+gspcorpus001	ENS-GSP-CORPUS-001	agreed	authorised
+EOF
+)
+
+
+# The four record files the clauses above actually resolve through.
+# ENS-GSP-CHECK-001's is `proposed`, which is why that document - and
+# only that document, beside the Deprecated one - is refused (§5.5).
+fzrec_at() {   # fzrec_at <dir> <id> <status>
+  cat > "$FC/specs/features/$1/decisions/$2.md" <<EOF
+id: $2
+title: fixture record
+status: $3
+decided_by: owner
+date: 2026-11-10
+scope: fixture
+supersedes: none
+enforced_by: tests/freeze
+revisit_when: never
+---
+A fixture record: only its \`status:\` is read (§5.4 step 3).
+EOF
+}
+fzrec_at gspgates001  ENS-GSP-GATES-001-ADOPT accepted
+fzrec_at gsphard001   OD-GSP-HARD-001-001     accepted
+fzrec_at gspladr001   ENS-GSP-LADR-001-ADOPT  accepted
+fzrec_at gspcheck001  ENS-GSP-CHECK-001-ADOPT proposed
+
+# The five storefront shapes of §5.5's second table, verbatim, measured
+# on agabuza/ensans-storefront `dev`. The ENS-BKG-001 row of that table
+# is the line ENS-BOOKING-002 carries on dev today ("authorised after
+# review and merge"); the ENS-BOOKING-002 row is the shape §0.3's own
+# table quotes for it ("'implementation-ready' AND 'adoption required
+# before implementation', in one line"), which that document no longer
+# carries. Both are kept, because the two readings are what §5.5 scores.
+mkdir -p "$FC/specs/features/conv" "$FC/specs/features/pdp" \
+         "$FC/specs/features/rev" "$FC/specs/features/bkg" \
+         "$FC/specs/features/bk2/decisions"
+# They are kept in tests/freeze-fixture-storefront.md rather than
+# inline, the same shape as tests/verdicts' real-goose captures. A
+# captured line whose own length runs past 80 columns is carried
+# there as several source lines, each but the last ending in a
+# single backslash, and joined back here with nothing between them:
+# the bytes stay the measured ones and every source line stays
+# inside H-01, which this repository exempts for the `gsp state
+# write` header alone (OD-GSP-INDEP-001-008), never for a fixture.
+python3 - "$here/freeze-fixture-storefront.md" "$FC" <<'PY' \
+  || fail "FR-025: the storefront capture did not unpack"
+import pathlib, sys
+root = pathlib.Path(sys.argv[2])
+cur, buf = None, []
+def flush():
+    if cur:
+        dest = root / cur
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text("\n".join(buf).strip("\n") + "\n", encoding="utf-8")
+def joined(text):
+    out, pend = [], ""
+    for line in text.split("\n"):
+        line = pend + line
+        if line.endswith("\\"):
+            pend = line[:-1]
+            continue
+        pend = ""
+        out.append(line)
+    if pend:
+        out.append(pend)
+    return out
+for line in joined(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")):
+    if line.startswith("=== "):
+        flush(); cur, buf = line[4:].strip(), []
+    elif cur is not None:
+        buf.append(line)
+flush()
+PY
+ok
+# H-01 over the capture itself, so the continuation convention above
+# cannot silently rot back into a 670-column source line (round 1 F1).
+# python3, not awk: the capture carries em dashes and `\u00a7`, and a
+# byte-counting awk would read those as columns they do not occupy.
+FZ_WIDE=$(python3 -c 'import io,sys
+for n, line in enumerate(io.open(sys.argv[1], encoding="utf-8"), 1):
+    w = len(line.rstrip("\n"))
+    if w > 80: print("%d: %d columns" % (n, w))' \
+  "$here/freeze-fixture-storefront.md")
+[[ -z $FZ_WIDE ]] \
+  || fail "H-01: the storefront capture has a source line past 80:
+$FZ_WIDE"; ok
+unset FZ_WIDE
+printf '# Specs\n' > "$FC/specs/README.md"
+git -C "$FC" add -A
+fzci "$FC" 'the measured fixture corpus'
+git -C "$FC" push -q origin main
+git -C "$FC" fetch -q origin
+
+# fzagreed <spec> : the first line of the helper's verdict; FZ_RC too.
+fzagreed() {
+  set +e
+  FZ_OUT=$(fzh agreed --main "$FC" --base origin/main --spec "$1" \
+             2>"$FZ/agreed.err")
+  FZ_RC=$?; set -e
+  FZ_LINE=$(printf '%s\n' "$FZ_OUT" | head -1)
+}
+# The twenty-one goose-config rows, asserted INDIVIDUALLY by id, so a
+# later corpus change cannot silently flip one.
+while IFS=$'\t' read -r _d _id _v _c; do
+  [[ -n $_d ]] || continue
+  fzagreed "specs/features/$_d/${_d^^}_SPECIFICATION.md"
+  [[ $(printf '%s' "$FZ_LINE" | cut -f1) == "$_v" ]] \
+    || fail "FR-004 $_id: verdict $(printf '%s' "$FZ_LINE" | cut -f1), want $_v"
+  [[ $(printf '%s' "$FZ_LINE" | cut -f2) == "$_c" ]] \
+    || fail "FR-004 $_id: class $(printf '%s' "$FZ_LINE" | cut -f2), want $_c"
+  if [[ $_v == agreed ]]; then
+    (( FZ_RC == 0 )) || fail "FR-004 $_id: agreed but exit $FZ_RC"
+  else
+    (( FZ_RC == 2 )) || fail "FR-004 $_id: not-agreed but exit $FZ_RC"
+  fi
+done <<<"$FC_EXPECT"
+unset _d _id _v _c; ok
+# §10 item 3's must-not-break and must-refuse test, in one place.
+fzagreed specs/features/gsphard001/GSPHARD001_SPECIFICATION.md
+[[ $(printf '%s' "$FZ_LINE" | cut -f1) == agreed ]] \
+  || fail "FR-004 ENS-GSP-HARD-001 must not break: $FZ_LINE"; ok
+fzagreed specs/features/gspfreeze001/GSPFREEZE001_SPECIFICATION.md
+[[ $(printf '%s' "$FZ_LINE" | cut -f2) == adopted ]] \
+  || fail "FR-004 ENS-GSP-FREEZE-001 does not score adopted: $FZ_LINE"; ok
+fzagreed specs/features/gspcheck001/GSPCHECK001_SPECIFICATION.md
+[[ $FZ_LINE == not-agreed$'\t'blocked* ]] \
+  || fail "FR-004 ENS-GSP-CHECK-001 is not blocked: $FZ_LINE"; ok
+# The five storefront shapes, each by id.
+while IFS=$'\t' read -r _p _id _v _c; do
+  [[ -n $_p ]] || continue
+  fzagreed "$_p"
+  [[ $(printf '%s' "$FZ_LINE" | cut -f1) == "$_v" ]] \
+    || fail "FR-004 $_id: verdict $(printf '%s' "$FZ_LINE" | cut -f1), want $_v"
+  [[ $(printf '%s' "$FZ_LINE" | cut -f2) == "$_c" ]] \
+    || fail "FR-004 $_id: class $(printf '%s' "$FZ_LINE" | cut -f2), want $_c"
+done <<'EOF'
+specs/features/conv/CONV_SPECIFICATION.md	ENS-CONV-001	not-agreed	blocked
+specs/features/pdp/PDP_SPECIFICATION.md	ENS-PDP-001	not-agreed	unresolvable
+specs/features/rev/REV_SPECIFICATION.md	ENS-REVIEWS-001	agreed	adopted
+specs/features/bkg/BKG_SPECIFICATION.md	ENS-BKG-001	agreed	authorised
+specs/features/bk2/BK2_SPECIFICATION.md	ENS-BOOKING-002	not-agreed	contradictory
+EOF
+unset _p _id _v _c; ok
+# The two classes the corpora do not exhibit: `bare` and `undefined`.
+mkdir -p "$FC/specs/features/bare" "$FC/specs/features/undef"
+printf '# B\n\n**Specification ID:** ENS-BARE-001\n**Status:** Proposed\n' \
+  > "$FC/specs/features/bare/BARE_SPECIFICATION.md"
+printf '# U\n\n**Specification ID:** ENS-U-001\n**Status:** a sentence\n' \
+  > "$FC/specs/features/undef/UNDEF_SPECIFICATION.md"
+git -C "$FC" add -A; fzci "$FC" 'the two classes the corpora lack'
+git -C "$FC" push -q origin main; git -C "$FC" fetch -q origin
+fzagreed specs/features/bare/BARE_SPECIFICATION.md
+[[ $FZ_LINE == not-agreed$'\t'bare* ]] \
+  || fail "FR-004 a bare Proposed is not \`bare\`: $FZ_LINE"; ok
+fzagreed specs/features/undef/UNDEF_SPECIFICATION.md
+[[ $FZ_LINE == not-agreed$'\t'undefined* ]] \
+  || fail "FR-004 free-form prose is not \`undefined\`: $FZ_LINE"; ok
+# One PROBE document per marker, written so that exactly that marker
+# decides the verdict - the corpora exercise `implement`, `merg`,
+# `draft`, `not implementation-ready`, `only after`, `once`, `before`
+# and `must not`, and nothing in either corpus makes `activation`,
+# `deploy`, `production`, `release`, `awaiting` or `pending` decisive.
+# Each probe is two lines: `<slug>|<record>|<record status>` and then
+# the `Status:` line itself, so neither runs past 80 columns (H-01).
+while IFS='|' read -r _s _r _rs; do
+  [[ -n $_s ]] || continue
+  IFS= read -r _line
+  mkdir -p "$FC/specs/features/$_s/decisions"
+  { printf '# %s\n\n**Specification ID:** ENS-%s-001\n' \
+      "$_s" "${_s^^}"
+    printf '**Status:** %s\n**Version:** 1.0.0\n' "$_line"
+  } > "$FC/specs/features/$_s/${_s^^}_SPEC.md"
+  [[ $_r == none ]] || fzrec_at "$_s" "$_r" "$_rs"
+done <<'EOF'
+mbuilding|OD-P1|proposed
+Proposed — building MUST NOT start until OD-P1 is accepted.
+mbebuilt|OD-Q1|proposed
+Proposed — the unit may not be built, per OD-Q1.
+mbegin|OD-R1|proposed
+Proposed — work may begin only after OD-R1 is accepted.
+mbinds|OD-S1|proposed
+Proposed — this binds until OD-S1 is accepted.
+mmerge|OD-T1|proposed
+Proposed — merging the implementing PR is blocked by OD-T1.
+mactivation|OD-U1|proposed
+Proposed — implementation activation is blocked by OD-U1.
+mdeploy|OD-V1|proposed
+Proposed — implementation deployment is blocked by OD-V1.
+mproduction|OD-W1|proposed
+Proposed — implementation in production is blocked by OD-W1.
+mrelease|OD-X1|proposed
+Proposed — implementation release is blocked by OD-X1.
+mdraft|OD-Y1|proposed
+Proposed — drafting binds nothing until OD-Y1 is accepted.
+mmustnot|OD-Z1|proposed
+Proposed — implementation MUST NOT start (OD-Z1).
+muntil|OD-A1|proposed
+Proposed — implementation waits until OD-A1 is accepted.
+monce|OD-B1|proposed
+Proposed — implementation may begin once OD-B1 is accepted.
+mblocked|OD-C1|proposed
+Proposed — implementation is blocked by OD-C1.
+moutstanding|OD-D1|proposed
+Proposed — implementation is outstanding on OD-D1.
+mawaiting|OD-E1|proposed
+Proposed — implementation is awaiting OD-E1.
+mpending|OD-F1|proposed
+Proposed — implementation is pending OD-F1.
+mselfmerge|none|-
+Proposed — implementation may begin once this specification merges.
+mselfready|none|-
+Proposed — implementation may begin once this specification reaches Ready.
+EOF
+unset _s _r _rs _line
+git -C "$FC" add -A; fzci "$FC" 'one probe per §5.4 marker'
+git -C "$FC" push -q origin main; git -C "$FC" fetch -q origin
+ok
+
+# No row is dead: removing any ONE marker row that another row of the
+# same class does not already subsume changes at least one fixture
+# verdict. Driven in one process, with the git reads memoised, because
+# the table x the corpus is otherwise thousands of subprocesses.
+python3 - "$FZB" "$FC" "$FZ/dead.txt" <<'PY' \
+  || fail "FR-005: $(cat "$FZ/dead.txt")"
+import importlib.machinery, importlib.util, pathlib, subprocess, sys
+ldr = importlib.machinery.SourceFileLoader('f', sys.argv[1])
+spec = importlib.util.spec_from_loader(ldr.name, ldr)
+mod = importlib.util.module_from_spec(spec); ldr.exec_module(mod)
+main, out = pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+raw, cache = mod.git, {}
+def memo(m, *a):
+    key = (str(m),) + a
+    if key not in cache:
+        cache[key] = raw(m, *a)
+    return cache[key]
+mod.git = memo
+docs = [p for p in memo(main, 'ls-tree', '-r', '--name-only',
+                        'origin/main', '--', 'specs').split()
+        if mod.governing(p)]
+assert len(docs) >= 45, len(docs)
+def score():
+    got = {}
+    for d in docs:
+        try:
+            v, c, _clause, _r = mod.agreed(main, 'origin/main', d)
+        except mod.Env as exc:
+            v, c = 'env', str(exc)
+        got[d] = (v, c)
+    return got
+base, rows = score(), list(mod.CLAUSE_MARKERS)
+# A row another row of the SAME class is a substring of can never be
+# decisive on its own - any text matching it already matches that
+# shorter row. §5.4 names both `implement` and `implementing PR`, and
+# both `implement` and `implementation-ready`, so the table has to carry
+# them (FR-005's first clause) and this is the exact, pinned set.
+SUBSUMED = {('implementing pr', 'in-scope'),
+            ('implementation-ready', 'in-scope')}
+got = set()
+for marker, cls in rows:
+    for other, ocls in rows:
+        if (other, ocls) != (marker, cls) and ocls == cls and other in marker:
+            got.add((marker, cls))
+if got != SUBSUMED:
+    out.write_text('the subsumed set moved: %r' % (sorted(got),),
+                   encoding='utf-8')
+    sys.exit(1)
+dead = []
+for i, row in enumerate(rows):
+    if row in SUBSUMED:
+        continue
+    mod.CLAUSE_MARKERS = tuple(rows[:i] + rows[i + 1:])
+    if score() == base:
+        dead.append(row)
+mod.CLAUSE_MARKERS = tuple(rows)
+if dead:
+    out.write_text('dead marker row(s): %r' % (dead,), encoding='utf-8')
+    sys.exit(1)
+PY
+ok
+
+# ---- FR-006: 0 when clean, 2 when there is something to refuse, 1 ---
+# ---- for a usage or environment error, and nothing on stdout then ---
+fzh diff --main "$FR" --base origin/main --head origin/clean-code \
+  >/dev/null 2>&1 \
+  || fail "FR-006: a clean range did not exit 0"; ok
+set +e
+fzh diff --main "$FR" --base origin/main --head origin/code-then-spec \
+  >/dev/null 2>&1; _rc=$?; set -e
+(( _rc == 2 )) || fail "FR-006: a violating range exited $_rc, not 2"; ok
+# one case per exit-1 shape, each asserting stdout is EMPTY
+fz1() {   # fz1 <why> <args...>
+  local why=$1; shift
+  set +e
+  local o; o=$(fzh "$@" 2>/dev/null); local rc=$?
+  set -e
+  (( rc == 1 )) || fail "FR-006 $why: exit $rc, not 1"
+  [[ -z $o ]] || fail "FR-006 $why: stdout was not empty: $o"
+  ok
+}
+fz1 'an unreadable --main' diff --main "$FZ/nowhere" \
+    --base origin/main --head origin/clean-code
+fz1 'a base that does not resolve' diff --main "$FR" \
+    --base origin/no-such-base --head origin/clean-code
+fz1 'a head that does not resolve' diff --main "$FR" \
+    --base origin/main --head origin/no-such-head
+fz1 'a --spec absent at the base' agreed --main "$FC" \
+    --base origin/main --spec specs/features/nope/NOPE.md
+set +e
+fzh diff --main "$FR" --base origin/main --head origin/clean-code \
+  --nonsense >/dev/null 2>&1; _rc=$?; set -e
+(( _rc == 2 )) && fail "FR-006: a bad flag was accepted"; ok
+unset _rc
+
+# ---- the guarded arms, driven for real over the fixture repository --
+# fzgsp <cache> <main> <args...> : bin/gsp on the arm PATH. `goose` is
+# still the log-and-fail shim, so reaching a model is a failure.
+fzgsp() {
+  local cache=$1 main=$2; shift 2
+  mkdir -p "$cache"
+  env PATH="${FZ_BIN:-$FZ/armbin}:$PATH" GSP_CACHE="$cache" \
+      GSP_MAIN="$main" \
+      GSP_REVIEWS="$cache/reviews" GSP_WORKTREES="$cache/wt" \
+      GSP_REPO=fixture/repo GSP_NO_DRIFT_CHECK=1 GSP_QUOTA=off \
+      GSP_ASBUILT_AUTO=0 GSP_METRICS_AUTO=0 GSP_SPEC_BASE=main \
+      GOOSE_RECIPE_PATH="$FZ/recipes" \
+      GOOSE_SESSIONS_DB="${GOOSE_SESSIONS_DB:-$FZ/absent.db}" \
+      GSP_FREEZE_LIB="${FZ_LIB:-$FZB}" GSP_WAIT_MAX=0 \
+      FZ_GH_CALLS="$cache/gh.calls" \
+      FZ_GOOSE_LOG="$cache/goose.calls" \
+      FZ_BRANCH="${FZ_BRANCH:-code-then-spec}" FZ_BASE=main \
+      FZ_PR="${FZ_PR:-}" FZ_GH_FAIL="${FZ_GH_FAIL:-0}" \
+      FZ_BODY="${FZ_BODY:-fixture body}" \
+      bash "$repo/bin/gsp" "$@"
+}
+# fzfiles <cache> : the files an invocation wrote, minus the three that
+# are not the arm doing work: FR-010's own incident row, this suite's
+# `gh` call log, and ENS-GSP-TELE-001 FR-018's retention stamp and lock,
+# which the EXIT path writes after the refusal has already happened.
+fzfiles() {
+  find "$1" -type f ! -name incidents.log ! -name 'gh.calls' \
+    ! -name 'goose.calls' ! -name 'telemetry-prune.*' 2>/dev/null \
+    | wc -l | tr -d ' '
+}
+
+# ---- FR-009: the seven guarded arms, and the eight that must not ----
+# This array IS the completeness check, the way tests/prguard's PG_CMDS
+# is: a PR-driving arm missing from it is the defect, not an omission
+# in the test.
+FZ_ARMS=(review fix loop ready wfcheck build impl)
+FZ_SPEC_ARMS=(specpr specreview specloop define crosscheck verify
+              asbuilt paraphrase)
+(( ${#FZ_ARMS[@]} == 7 )) || fail "FR-009: the arm list is not seven"; ok
+(( ${#FZ_SPEC_ARMS[@]} == 8 )) \
+  || fail "FR-009: the specification-side list is not eight"; ok
+# Static: every arm in the first list calls the guard inside its own
+# block; no arm in the second list does.
+fzarm_calls() {   # fzarm_calls <arm> <needle>
+  awk -v a="$1" '
+    $0 == a")" { inblk = 1; next }
+    inblk && /^[a-z][a-z-]*\)$/ { exit }
+    inblk { print }
+  ' "$repo/bin/gsp" | grep "$2" >/dev/null
+}
+for _a in "${FZ_ARMS[@]}"; do
+  fzarm_calls "$_a" 'spec_freeze_guard' \
+    || fail "FR-009: $_a does not call spec_freeze_guard"
+done; ok
+for _a in "${FZ_SPEC_ARMS[@]}"; do
+  fzarm_calls "$_a" 'spec_freeze_guard' \
+    && fail "FR-009: $_a calls spec_freeze_guard and must not"
+done; unset _a; ok
+# `loop` calls it ONCE, before iteration 1, not once per iteration: the
+# call sits above the `for` that drives the rounds.
+awk '$0 == "loop)" { inblk = 1 }
+     inblk && /spec_freeze_guard/ { guard = 1 }
+     inblk && /^  for / { exit }
+     END { exit guard ? 0 : 1 }' "$repo/bin/gsp" \
+  || fail "FR-009: loop does not call the guard before its loop"; ok
+# Behavioural: each of the five PR-driving arms refuses a violating
+# fixture at exit 6, before anything but FR-010's incident row is
+# written and before the `goose` shim is reached.
+for _a in review fix loop ready wfcheck; do
+  _c="$FZ/arm-$_a"
+  set +e
+  fzgsp "$_c" "$FR" "$_a" 1 >"$FZ/arm-$_a.out" 2>&1
+  _rc=$?
+  set -e
+  (( _rc == 6 )) \
+    || fail "FR-009 $_a: exit $_rc, not 6: $(tail -5 "$FZ/arm-$_a.out")"
+  [[ $(fzfiles "$_c") == 0 ]] \
+    || fail "FR-009 $_a: wrote $(fzfiles "$_c") file(s) before refusing:
+$(find "$_c" -type f)"
+  [[ -s $_c/goose.calls ]] && fail "FR-009 $_a: reached the goose shim"
+  [[ ! -d $_c/reviews/review-pr1 ]] \
+    || fail "FR-009 $_a: made a review clone before refusing"
+  [[ -z $(ls -A "$_c/wt" 2>/dev/null) ]] \
+    || fail "FR-009 $_a: made a worktree before refusing"
+done; unset _a _c _rc; ok
+# ...and the same fixture through a CLEAN branch passes the guard, so
+# the refusals above are the guard's verdict and not the arm failing.
+set +e
+FZ_BRANCH=clean-code fzgsp "$FZ/arm-clean" "$FR" wfcheck 1 \
+  >"$FZ/arm-clean.out" 2>&1
+_rc=$?
+set -e
+(( _rc != 6 )) \
+  || fail "FR-009: a clean branch still refused: $(tail -5 "$FZ/arm-clean.out")"
+ok
+unset _rc
+
+# ---- FR-010: exit 6, the two routes, and one incident row -----------
+_c="$FZ/fr010"
+set +e
+fzgsp "$_c" "$FR" ready 1 >"$FZ/fr010.out" 2>&1
+_rc=$?
+set -e
+for _bad in 1 2 3 4 5; do
+  (( _rc == _bad )) && fail "FR-010: the refusal exited $_bad, not 6"
+done; unset _bad
+(( _rc == 6 )) || fail "FR-010: exit $_rc, not 6"; ok
+grep -q 'late  *[0-9a-f]\{12\}  *specs/' "$FZ/fr010.out" \
+  || fail "FR-010: no '<class>  <short sha>  <path>' line:
+$(cat "$FZ/fr010.out")"; ok
+grep -q 'implementation boundary is' "$FZ/fr010.out" \
+  || fail "FR-010: the message does not name the boundary commit"; ok
+grep -q 'FR-002' "$FZ/fr010.out" \
+  || fail "FR-010: the message does not name FR-002"; ok
+grep -q 'gsp specpr' "$FZ/fr010.out" \
+  || fail "FR-010: the message does not name gsp specpr"; ok
+grep -q 'section 4.3' "$FZ/fr010.out" \
+  || fail "FR-010: the message does not name ENS-WORKFLOW-001 §4.3"; ok
+grep -q 'GSP_SPEC_FREEZE_OVERRIDE' "$FZ/fr010.out" \
+  || fail "FR-010: the message does not name the override"; ok
+# exactly two routes, and no third: the only route lines are specpr and
+# §4.3, and nothing suggests editing the document in place or rerunning.
+grep -qiE 'edit (the )?spec|amend it here|try again|--force' \
+  "$FZ/fr010.out" && fail "FR-010: the message offers a third route"; ok
+[[ $(grep -c 'spec-freeze-stop' "$_c/incidents.log") == 1 ]] \
+  || fail "FR-010: $(grep -c 'spec-freeze-stop' "$_c/incidents.log") \
+spec-freeze-stop row(s), wanted 1"; ok
+awk -F'\t' '$3=="refusal" && $4=="spec-freeze-stop" {print $10}' \
+  "$_c/incidents.log" | grep -qx 1 \
+  || fail "FR-010: the row's correlation PR column is not 1:
+$(cat "$_c/incidents.log")"; ok
+unset _c _rc
+
+# ---- FR-007: a helper that cannot read its rules REFUSES ------------
+# Three shapes - missing, present but not executable, and present and
+# exiting 1 - over each of the five PR-driving arms, and all three
+# refuse, name the install step, make no clone and reach no model.
+mkdir -p "$FZ/badlib"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$FZ/badlib/exits1"
+chmod +x "$FZ/badlib/exits1"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$FZ/badlib/notexec"
+chmod -x "$FZ/badlib/notexec"
+for _lib in "$FZ/badlib/absent" "$FZ/badlib/notexec" "$FZ/badlib/exits1"; do
+  for _a in review fix loop ready wfcheck; do
+    _c="$FZ/fr007-$(basename "$_lib")-$_a"
+    set +e
+    FZ_LIB="$_lib" fzgsp "$_c" "$FR" "$_a" 1 >"$_c.out" 2>&1
+    _rc=$?
+    set -e
+    (( _rc == 6 )) \
+      || fail "FR-007 $(basename "$_lib") $_a: exit $_rc, not 6:
+$(tail -5 "$_c.out")"
+    grep -qE 'INSTALL\.md|sync-goose-config' "$_c.out" \
+      || fail "FR-007 $(basename "$_lib") $_a: the message names no
+install step: $(cat "$_c.out")"
+    [[ ! -d $_c/reviews/review-pr1 ]] \
+      || fail "FR-007 $(basename "$_lib") $_a: made a review clone"
+    [[ -s $_c/goose.calls ]] \
+      && fail "FR-007 $(basename "$_lib") $_a: reached the goose shim"
+  done
+done
+unset _lib _a _c _rc; ok
+# An `exits1` helper is a refusal and not a pass: the arm that would
+# have passed with the real helper refuses with the broken one.
+set +e
+FZ_BRANCH=clean-code FZ_LIB="$FZ/badlib/exits1" \
+  fzgsp "$FZ/fr007-clean" "$FR" wfcheck 1 >"$FZ/fr007-clean.out" 2>&1
+_rc=$?
+set -e
+(( _rc == 6 )) || fail "FR-007: a broken helper passed a clean branch"; ok
+unset _rc
+
+# ---- FR-008: one gh call, and fail-SAFE on gh and on the fetch ------
+_c="$FZ/fr008"
+set +e
+FZ_BRANCH=clean-code fzgsp "$_c" "$FR" wfcheck 1 >/dev/null 2>&1
+set -e
+# One call for the branch AND the base, not two: the guard's own read
+# is the only `pr view` that asks for either field. (`wfcheck`'s body
+# fetch below it is the arm's, and is not the guard's second call.)
+[[ $(grep -c 'headRefName' "$_c/gh.calls") == 1 ]] \
+  || fail "FR-008: $(grep -c 'headRefName' "$_c/gh.calls") branch reads,
+not 1: $(cat "$_c/gh.calls")"; ok
+[[ $(grep -c 'baseRefName' "$_c/gh.calls") == 1 ]] \
+  || fail "FR-008: $(grep -c 'baseRefName' "$_c/gh.calls") base reads,
+not 1: $(cat "$_c/gh.calls")"; ok
+grep -q 'headRefName,baseRefName' "$_c/gh.calls" \
+  || fail "FR-008: the guard did not ask for both fields at once"; ok
+set +e
+FZ_GH_FAIL=1 fzgsp "$FZ/fr008-gh" "$FR" ready 1 >"$FZ/fr008-gh.out" 2>&1
+_rc=$?
+set -e
+(( _rc == 6 )) \
+  || fail "FR-008: a gh that cannot answer did not refuse (exit $_rc)"; ok
+grep -q 'cannot read #1' "$FZ/fr008-gh.out" \
+  || fail "FR-008: the gh refusal does not name what failed"; ok
+# a $MAIN with no remote at all: the fetch cannot succeed
+mkdir -p "$FZ/noremote"; git init -q "$FZ/noremote"
+set +e
+fzgsp "$FZ/fr008-fetch" "$FZ/noremote" ready 1 >"$FZ/fr008-fetch.out" 2>&1
+_rc=$?
+set -e
+(( _rc == 6 )) \
+  || fail "FR-008: a failed fetch did not refuse (exit $_rc)"; ok
+grep -q 'could not fetch' "$FZ/fr008-fetch.out" \
+  || fail "FR-008: the fetch refusal does not name what failed"; ok
+unset _c _rc
+
+# ---- FR-011: build and impl, on the branch just pushed --------------
+mkdir -p "$FZ/pushbin"
+cp "$FZ/armbin/gh" "$FZ/pushbin/gh"
+cat > "$FZ/pushbin/goose" <<'EOF'
+#!/usr/bin/env bash
+# A `goose` that behaves like an implementer which edited specs/ despite
+# recipes/impl.yaml:76 - it commits the edit and pushes, which is the
+# shape FR-011's position exists to catch.
+printf 'goose %s\n' "$*" >> "${FZ_GOOSE_LOG:-/dev/null}"
+printf '%s\n' "$*" >> "${FZ_GOOSE_ARGS:-/dev/null}"
+echo "goose is ready"
+[[ ${FZ_GOOSE_PUSH:-0} == 1 ]] || exit 0
+printf 'impl\n' >> ./impl.txt
+printf 'implementer edit\n' \
+  >> ./specs/features/gspasbuilt001/GSPASBUILT001_SPECIFICATION.md
+git add -A
+git -c user.name=t -c user.email=t@t commit -qm 'feat+spec from the shim'
+git push -q origin HEAD 2>/dev/null
+exit 0
+EOF
+chmod +x "$FZ/pushbin/goose"
+
+# `impl` with a shim that pushes nothing: the note is printed and the
+# arm exits 0, because an implementation push that produced no PR has
+# nothing to classify.
+_c="$FZ/fr011-impl"
+set +e
+FZ_BIN="$FZ/pushbin" FZ_GOOSE_PUSH=0 FZ_PR="" fzgsp "$_c" "$FC" impl \
+  specs/features/gspasbuilt001/GSPASBUILT001_SPECIFICATION.md \
+  "a unit" feat/fr011 >"$FZ/fr011-impl.out" 2>&1
+_rc=$?
+set -e
+grep -q 'guard 1 skipped' "$FZ/fr011-impl.out" \
+  || fail "FR-011: impl printed no skip note: $(tail -8 "$FZ/fr011-impl.out")"
+ok
+# `build`: the branch the implementer pushed carries a specification
+# edit, and guard 1's FR-011 position catches it BEFORE the first review
+# round is paid for. Driven through `build continue`, whose implementer
+# is skipped because the PR already exists - so the case is about the
+# guard's position and reaches no model at all.
+git -C "$FC" checkout -q -B feat/gspasbuilt001 origin/main
+printf 'impl\n' > "$FC/impl.txt"
+printf 'implementer edit\n' \
+  >> "$FC/specs/features/gspasbuilt001/GSPASBUILT001_SPECIFICATION.md"
+git -C "$FC" add -A
+fzci "$FC" 'feat+spec: the implementer edited specs/ anyway'
+git -C "$FC" push -q -f origin feat/gspasbuilt001
+git -C "$FC" fetch -q origin
+git -C "$FC" checkout -q main
+_c="$FZ/fr011-build"
+mkdir -p "$_c/wt"
+git -C "$FC" worktree add -q "$_c/wt/corpus-feat-gspasbuilt001" \
+  feat/gspasbuilt001
+set +e
+FZ_PR=1 FZ_BRANCH=feat/gspasbuilt001 \
+  fzgsp "$_c" "$FC" build continue ENS-GSP-ASBUILT-001 \
+  >"$FZ/fr011-build.out" 2>&1
+_rc=$?
+set -e
+(( _rc == 6 )) \
+  || fail "FR-011: build did not halt at exit 6 (exit $_rc):
+$(tail -20 "$FZ/fr011-build.out")"; ok
+[[ ! -d $_c/reviews/review-pr1 ]] \
+  || fail "FR-011: build made the review clone before refusing"; ok
+grep -q 'amends a specification inside an implementation PR' \
+  "$FZ/fr011-build.out" \
+  || fail "FR-011: build's halt is not guard 1's refusal:
+$(tail -20 "$FZ/fr011-build.out")"; ok
+# `gsp build` asks `gsp spec` for the obligations checklist before the
+# implementer, and that is a local call of its own; what must NOT have
+# happened is a REVIEW round, which is what FR-011's position buys.
+grep -q 'pr-review' "$_c/goose.calls" 2>/dev/null \
+  && fail "FR-011: build paid for a review round before refusing"; ok
+git -C "$FC" worktree remove --force "$_c/wt/corpus-feat-gspasbuilt001"
+unset _c _rc
+
+# ---- FR-012: the REF is the subject, never the working tree ---------
+# A fixture whose working copy is agreed and whose origin/main copy is
+# not must refuse; the reverse must pass. Same document, same path.
+FT="$FZ/treeref"
+rm -rf "$FT" "$FT.origin.git"
+git init -q --bare "$FT.origin.git"
+git init -q -b main "$FT"
+git -C "$FT" remote add origin "$FT.origin.git"
+mkdir -p "$FT/specs/features/t"
+printf '# T\n\n**Specification ID:** ENS-T-001\n**Status:** Proposed\n' \
+  > "$FT/specs/features/t/T_SPECIFICATION.md"
+printf '# Specs\n' > "$FT/specs/README.md"
+git -C "$FT" add -A; fzci "$FT" 'a bare Proposed on the base'
+git -C "$FT" push -q origin main; git -C "$FT" fetch -q origin
+# the working tree now says Accepted; the base still says Proposed
+printf '# T\n\n**Specification ID:** ENS-T-001\n**Status:** Accepted\n' \
+  > "$FT/specs/features/t/T_SPECIFICATION.md"
+set +e
+FZ_BIN="$FZ/pushbin" FZ_GOOSE_PUSH=0 fzgsp "$FZ/fr012-a" "$FT" impl \
+  specs/features/t/T_SPECIFICATION.md "a unit" feat/fr012a \
+  >"$FZ/fr012-a.out" 2>&1
+_rc=$?
+set -e
+(( _rc == 6 )) \
+  || fail "FR-012: a tree that says Accepted authored its own permission
+(exit $_rc): $(tail -6 "$FZ/fr012-a.out")"; ok
+grep -q 'read from origin/main, not your tree' "$FZ/fr012-a.out" \
+  || fail "FR-012: the refusal does not say which ref it read"; ok
+# now the reverse: the base says Accepted, the tree says Proposed
+git -C "$FT" add -A; fzci "$FT" 'Accepted on the base now'
+git -C "$FT" push -q origin main; git -C "$FT" fetch -q origin
+printf '# T\n\n**Specification ID:** ENS-T-001\n**Status:** Proposed\n' \
+  > "$FT/specs/features/t/T_SPECIFICATION.md"
+set +e
+FZ_BIN="$FZ/pushbin" FZ_GOOSE_PUSH=0 FZ_PR="" \
+  fzgsp "$FZ/fr012-b" "$FT" impl \
+  specs/features/t/T_SPECIFICATION.md "a unit" feat/fr012b \
+  >"$FZ/fr012-b.out" 2>&1
+_rc=$?
+set -e
+(( _rc != 6 )) \
+  || fail "FR-012: the base said Accepted and the guard read the tree:
+$(tail -6 "$FZ/fr012-b.out")"; ok
+unset _rc
+
+# ---- FR-013: the four guard-2 arms ---------------------------------
+for _a in build impl feature; do
+  fzarm_calls "$_a" 'spec_agreed_guard' \
+    || fail "FR-013: $_a does not call spec_agreed_guard"
+done
+fzarm_calls build-pr 'spec_agreed_guard' \
+  || fail "FR-013: build-pr does not call spec_agreed_guard"
+ok
+# Static: in `build` the call sits after find_spec_in_ref and before
+# the lane gate, the worktree and goose_run.
+awk '$0 == "build)" { inblk = 1; next }
+     inblk && /^[a-z][a-z-]*\)$/ { exit }
+     inblk && /^[[:space:]]*#/ { next }
+     inblk && /find_spec_in_ref/ { resolved = 1 }
+     inblk && /spec_agreed_guard/ { if (resolved && !later) guard = 1 }
+     inblk && /quota_lane_gate|worktree add|goose_run/ { later = 1 }
+     END { exit guard ? 0 : 1 }' "$repo/bin/gsp" \
+  || fail "FR-013: build does not gate between \$rel and the lane"; ok
+# Static: in `build-pr` the call sits after the merge-ancestor check and
+# before the exec, so a non-merged source PR keeps its own message.
+awk '$0 == "build-pr)" { inblk = 1; next }
+     inblk && /^[a-z][a-z-]*\)$/ { exit }
+     inblk && /^[[:space:]]*#/ { next }
+     inblk && /is-ancestor/ { checked = 1 }
+     inblk && /spec_agreed_guard/ { if (checked && !execd) guard = 1 }
+     inblk && /exec / { execd = 1 }
+     END { if (guard && execd) exit 0; exit 1 }' "$repo/bin/gsp" \
+  || fail "FR-013: build-pr does not gate after its merged-PR checks"; ok
+# Behavioural: a non-agreed fixture refuses in each of the four arms,
+# with no worktree, nothing but the incident row under the cache, and
+# the goose shim never reached.
+FZ_NOTAGREED=specs/features/gspcheck001/GSPCHECK001_SPECIFICATION.md
+for _a in impl feature; do
+  _c="$FZ/fr013-$_a"
+  set +e
+  fzgsp "$_c" "$FC" "$_a" "$FZ_NOTAGREED" "a unit" "feat/fr013-$_a" \
+    >"$_c.out" 2>&1
+  _rc=$?
+  set -e
+  (( _rc == 6 )) || fail "FR-013 $_a: exit $_rc, not 6: $(tail -6 "$_c.out")"
+  [[ -z $(ls -A "$_c/wt" 2>/dev/null) ]] \
+    || fail "FR-013 $_a: made a worktree before refusing"
+  [[ -s $_c/goose.calls ]] && fail "FR-013 $_a: reached the goose shim"
+done
+_c="$FZ/fr013-build"
+set +e
+fzgsp "$_c" "$FC" build ENS-GSP-CHECK-001 >"$_c.out" 2>&1
+_rc=$?
+set -e
+(( _rc == 6 )) || fail "FR-013 build: exit $_rc, not 6: $(tail -6 "$_c.out")"
+[[ -z $(ls -A "$_c/wt" 2>/dev/null) ]] \
+  || fail "FR-013 build: made a worktree before refusing"
+_c="$FZ/fr013-buildpr"
+set +e
+FZ_FILES="$FZ_NOTAGREED" FZ_MERGE_SHA=$(git -C "$FC" rev-parse origin/main) \
+  fzgsp "$_c" "$FC" build-pr 1 >"$_c.out" 2>&1
+_rc=$?
+set -e
+(( _rc == 6 )) \
+  || fail "FR-013 build-pr: exit $_rc, not 6: $(tail -8 "$_c.out")"
+[[ -z $(ls -A "$_c/wt" 2>/dev/null) ]] \
+  || fail "FR-013 build-pr: made a worktree before refusing"
+[[ -s $_c/goose.calls ]] \
+  && fail "FR-013: a guard-2 refusal reached goose"
+ok
+# ...and build-pr's refusal comes AFTER its merged-PR checks, so a
+# source PR that is not merged still gets the older, more specific one.
+set +e
+FZ_PR_STATE=OPEN FZ_FILES="$FZ_NOTAGREED" \
+  fzgsp "$FZ/fr013-open" "$FC" build-pr 1 >"$FZ/fr013-open.out" 2>&1
+_rc=$?
+set -e
+grep -q 'is OPEN, not merged' "$FZ/fr013-open.out" \
+  || fail "FR-013: a non-merged source PR lost its own message:
+$(tail -5 "$FZ/fr013-open.out")"; ok
+(( _rc == 1 )) \
+  || fail "FR-013: a non-merged source PR exited $_rc, not die's 1"; ok
+unset _a _c _rc
+
+# ---- FR-014: the guard-2 refusal, and what it carries ---------------
+# The clause is quoted VERBATIM, so this fixture's status line is one
+# line and the quote is a byte-for-byte substring of it.
+mkdir -p "$FT/specs/features/v"
+FZ_V_LINE='Proposed — implementation MUST NOT begin until OD-V1 is accepted.'
+{ printf '# V\n\n**Specification ID:** ENS-V-001\n'
+  printf '**Status:** %s\n**Version:** 2.3.4\n' "$FZ_V_LINE"
+} > "$FT/specs/features/v/V_SPECIFICATION.md"
+mkdir -p "$FT/specs/features/v/decisions"
+cat > "$FT/specs/features/v/decisions/OD-V1.md" <<'EOF'
+id: OD-V1
+title: fixture gate
+status: proposed
+decided_by: owner
+date: 2026-11-20
+scope: ENS-V-001 §0.4
+supersedes: none
+enforced_by: tests/freeze
+revisit_when: the owner accepts
+---
+Gates implementation.
+EOF
+git -C "$FT" add -A; fzci "$FT" 'a one-line blocked status'
+git -C "$FT" push -q origin main; git -C "$FT" fetch -q origin
+_c="$FZ/fr014"
+set +e
+FZ_BIN="$FZ/pushbin" FZ_GOOSE_PUSH=0 fzgsp "$_c" "$FT" impl \
+  specs/features/v/V_SPECIFICATION.md "a unit" feat/fr014 \
+  >"$FZ/fr014.out" 2>&1
+_rc=$?
+set -e
+(( _rc == 6 )) || fail "FR-014: exit $_rc, not 6"; ok
+grep -qF 'ENS-V-001' "$FZ/fr014.out" \
+  || fail "FR-014: the refusal does not name the document's id"; ok
+grep -qF '2.3.4' "$FZ/fr014.out" \
+  || fail "FR-014: the refusal does not name the version"; ok
+grep -qF 'not-agreed / blocked' "$FZ/fr014.out" \
+  || fail "FR-014: the refusal does not name the verdict class"; ok
+grep -qF 'implementation MUST NOT begin until OD-V1 is accepted.' \
+  "$FZ/fr014.out" \
+  || fail "FR-014: the clause is not quoted verbatim:
+$(cat "$FZ/fr014.out")"; ok
+grep -qF 'OD-V1: proposed' "$FZ/fr014.out" \
+  || fail "FR-014: a blocked refusal names neither the record nor its
+word: $(cat "$FZ/fr014.out")"; ok
+grep -qF 'GSP_SPEC_AGREED_OVERRIDE' "$FZ/fr014.out" \
+  || fail "FR-014: the refusal does not name the override"; ok
+for _f in 'status: accepted' 'decided_by: owner' 'scope:' 'origin/main'; do
+  grep -qF "$_f" "$FZ/fr014.out" \
+    || fail "FR-014: the refusal omits the override condition '$_f'"
+done; unset _f; ok
+[[ $(grep -c 'spec-agreed-stop' "$_c/incidents.log") == 1 ]] \
+  || fail "FR-014: not exactly one spec-agreed-stop row"; ok
+grep 'spec-agreed-stop' "$_c/incidents.log" | grep -q 'OD-V1' \
+  || fail "FR-014: the incident row carries no record id"; ok
+# `contradictory` states the line is a defect and offers NO reading.
+_c="$FZ/fr014-contra"
+set +e
+FZ_BIN="$FZ/pushbin" FZ_GOOSE_PUSH=0 fzgsp "$_c" "$FC" impl \
+  specs/features/bk2/BK2_SPECIFICATION.md "a unit" feat/fr014c \
+  >"$FZ/fr014c.out" 2>&1
+_rc=$?
+set -e
+(( _rc == 6 )) || fail "FR-014: a contradictory line did not refuse"; ok
+grep -q 'not-agreed / contradictory' "$FZ/fr014c.out" \
+  || fail "FR-014: the class is not contradictory"; ok
+grep -q "defect in that document and its" "$FZ/fr014c.out" \
+  || fail "FR-014: a contradictory refusal does not name the defect"; ok
+grep -qiE 'reading is|we read it as|taking it as|assume' "$FZ/fr014c.out" \
+  && fail "FR-014: a contradictory refusal offers a reading"; ok
+unset _c _rc
+
+# ---- FR-015: the corpus regression, over THIS repository -----------
+# It reads the repository and not a fixture, the way tests/corpus does.
+# A document added to the corpus is a new row this case must gain: the
+# count is asserted, so a twenty-second document fails here rather than
+# passing silently.
+FZ_CORPUS_EXPECT=$(cat <<'EOF'
+ENS-GSP-ASBUILT-001	agreed	adopted
+ENS-GSP-CALIB-001	agreed	authorised
+ENS-GSP-GATES-001	agreed	authorised
+ENS-GSP-METRICS-001	agreed	adopted
+ENS-GSP-HARD-001	agreed	authorised
+ENS-GSP-INSTALL-001	agreed	authorised
+ENS-GSP-LADR-001	agreed	authorised
+ENS-GSP-SKILL-001	agreed	authorised
+ENS-GSP-OWNER-001	not-agreed	retired
+ENS-GSP-AMEND-001	agreed	authorised
+ENS-GSP-QUOTA-001	agreed	authorised
+ENS-GSP-PROV-001	agreed	authorised
+ENS-GSP-CHECK-001	not-agreed	blocked
+ENS-GSP-HYG-001	agreed	authorised
+ENS-GSP-CONT-001	agreed	authorised
+ENS-GSP-INDEP-001	agreed	adopted
+ENS-GSP-FREEZE-001	agreed	adopted
+ENS-GSP-SPECQ-001	agreed	adopted
+ENS-GSP-VERD-001	agreed	authorised
+ENS-GSP-TELE-001	agreed	authorised
+ENS-GSP-CORPUS-001	agreed	authorised
+EOF
+)
+FZ_GOT="$FZ/corpus-got.txt"
+: > "$FZ_GOT"
+while IFS= read -r _p; do
+  [[ -n $_p ]] || continue
+  _id=$(sed -n -E \
+    's/^\*\*(Specification|Document) ID:\*\*[[:space:]]*//p' \
+    "$repo/$_p" | head -1)
+  _id=${_id%%[[:space:]]*}
+  set +e
+  _o=$(fzh agreed --main "$repo" --base HEAD --spec "$_p" 2>/dev/null \
+         | head -1)
+  set -e
+  printf '%s\t%s\t%s\n' "$_id" "$(printf '%s' "$_o" | cut -f1)" \
+    "$(printf '%s' "$_o" | cut -f2)" >> "$FZ_GOT"
+done < <(git -C "$repo" ls-tree -r --name-only HEAD -- specs \
+           | bash -c 'source "$1"; governing_specs' _ "$FG/fns.sh")
+[[ $(grep -c . "$FZ_GOT") == 21 ]] \
+  || fail "FR-015: the corpus has $(grep -c . "$FZ_GOT") governing
+documents, not 21 - this case needs the new row"; ok
+[[ $(grep -c 'agreed' "$FZ_GOT") -ge 19 ]] \
+  || fail "FR-015: fewer than nineteen agreed:
+$(cat "$FZ_GOT")"; ok
+[[ $(grep -c 'not-agreed' "$FZ_GOT") == 2 ]] \
+  || fail "FR-015: $(grep -c 'not-agreed' "$FZ_GOT") not-agreed, not 2:
+$(grep 'not-agreed' "$FZ_GOT")"; ok
+# every row, by id, so a status-line amendment that flips one is visible
+while IFS=$'\t' read -r _id _v _c; do
+  [[ -n $_id ]] || continue
+  grep -qxF "$_id	$_v	$_c" "$FZ_GOT" \
+    || fail "FR-015: $_id is '$(grep "^$_id	" "$FZ_GOT")', wanted
+'$_id	$_v	$_c'"
+done <<<"$FZ_CORPUS_EXPECT"
+unset _id _v _c _p _o; ok
+
+# ---- FR-016: the `entry` parameter is BUILT, not asserted ----------
+grep -qF 'step 5 - the specification is merged and agreed' "$repo/bin/gsp" \
+  && fail "FR-016: bin/gsp still carries the asserted entry constant"; ok
+_c="$FZ/fr016"
+set +e
+FZ_BIN="$FZ/pushbin" FZ_GOOSE_PUSH=0 FZ_PR="" \
+  FZ_GOOSE_ARGS="$FZ/fr016.args" fzgsp "$_c" "$FC" impl \
+  specs/features/gspasbuilt001/GSPASBUILT001_SPECIFICATION.md \
+  "a unit" feat/fr016 >"$FZ/fr016.out" 2>&1
+set -e
+[[ -s $FZ/fr016.args ]] \
+  || fail "FR-016: the goose shim recorded no arguments:
+$(tail -8 "$FZ/fr016.out")"; ok
+grep -q 'entry=step 5 - .*is agreed on origin/main: adopted' \
+  "$FZ/fr016.args" \
+  || fail "FR-016: the entry line names no class:
+$(tr ' ' '\n' < "$FZ/fr016.args" | grep '^entry=' | head -1)"; ok
+grep -qF 'ENS-GSP-ASBUILT-001-ADOPT is `accepted`' "$FZ/fr016.args" \
+  && fail "FR-016 unexpected: the clause should be backtick-free"; ok
+grep -q 'entry=.*ENS-GSP-ASBUILT-001-ADOPT is accepted' "$FZ/fr016.args" \
+  || fail "FR-016: the entry line does not quote the clause"; ok
+# ENS-WORKFLOW-001 §3.2 asks for the version beside the document, so
+# the built line carries the `Version:` the guard read on the base
+# branch - 1.0.5 for this fixture (round 1 F2).
+grep -qF 'GSPASBUILT001_SPECIFICATION.md v1.0.5 is agreed on origin/main' \
+  "$FZ/fr016.args" \
+  || fail "FR-016: the entry line carries no version:
+$(tr ' ' '\n' < "$FZ/fr016.args" | grep '^entry=' | head -1)"; ok
+# `impl` with an explicit fourth argument keeps the caller's wording.
+set +e
+FZ_BIN="$FZ/pushbin" FZ_GOOSE_PUSH=0 FZ_PR="" \
+  FZ_GOOSE_ARGS="$FZ/fr016b.args" fzgsp "$FZ/fr016b" "$FC" impl \
+  specs/features/gspasbuilt001/GSPASBUILT001_SPECIFICATION.md \
+  "a unit" feat/fr016b "step 5 - routed by hand" >/dev/null 2>&1
+set -e
+grep -q 'entry=step 5 - routed by hand' "$FZ/fr016b.args" \
+  || fail "FR-016: an explicit fourth argument was overwritten"; ok
+unset _c
+
+# ---- FR-017: the guard-1 override, dated and spent on one head -----
+_c="$FZ/fr017"
+set +e
+GSP_SPEC_FREEZE_OVERRIDE='the operator said so' \
+  fzgsp "$_c" "$FR" ready 1 >"$FZ/fr017-nodate.out" 2>&1
+_rc=$?
+set -e
+(( _rc == 6 )) || fail "FR-017: a dateless override permitted (exit $_rc)"; ok
+grep -q 'no YYYY-MM-DD date' "$FZ/fr017-nodate.out" \
+  || fail "FR-017: the dateless refusal does not say why"; ok
+grep -qE '(section|§)[[:space:]]*2\.2' "$FZ/fr017-nodate.out" \
+  || fail "FR-017: the dateless refusal does not name §2.2"; ok
+FZ_OVR='the operator directed it in session, 2026-11-20'
+set +e
+GSP_SPEC_FREEZE_OVERRIDE="$FZ_OVR" \
+  fzgsp "$_c" "$FR" wfcheck 1 >"$FZ/fr017-a.out" 2>&1
+_rc=$?
+set -e
+(( _rc != 6 )) \
+  || fail "FR-017: a dated override still refused:
+$(tail -6 "$FZ/fr017-a.out")"; ok
+[[ -r $_c/case/pr1.json ]] \
+  || fail "FR-017: no case file pair was written"; ok
+grep -q "$FZ_OVR" "$_c/case/pr1.json" \
+  || fail "FR-017: the case file does not carry the value"; ok
+_head=$(git -C "$FR" rev-parse origin/code-then-spec)
+grep -q "$_head" "$_c/case/pr1.json" \
+  || fail "FR-017: the case file does not carry the head sha"; ok
+[[ $(grep -c 'spec-freeze-override' "$_c/incidents.log") == 1 ]] \
+  || fail "FR-017: not exactly one spec-freeze-override row"; ok
+grep 'spec-freeze-override' "$_c/incidents.log" \
+  | grep -q 'specs/features/f/F_SPECIFICATION.md' \
+  || fail "FR-017: the override row names no path it let through"; ok
+# a second run at the SAME head permits without a second incident
+set +e
+GSP_SPEC_FREEZE_OVERRIDE="$FZ_OVR" \
+  fzgsp "$_c" "$FR" wfcheck 1 >/dev/null 2>&1
+_rc=$?
+set -e
+(( _rc != 6 )) || fail "FR-017: the same head refused on a second run"; ok
+[[ $(grep -c 'spec-freeze-override' "$_c/incidents.log") == 1 ]] \
+  || fail "FR-017: a second run wrote a second override row"; ok
+# a run after a NEW commit refuses again, with the same value
+git -C "$FR" checkout -q code-then-spec
+printf 'more\n' >> "$FR/specs/features/f/F_SPECIFICATION.md"
+git -C "$FR" add -A; fzci "$FR" 'spec: amend again'
+fzpush code-then-spec
+git -C "$FR" checkout -q main
+set +e
+GSP_SPEC_FREEZE_OVERRIDE="$FZ_OVR" \
+  fzgsp "$_c" "$FR" wfcheck 1 >"$FZ/fr017-b.out" 2>&1
+_rc=$?
+set -e
+(( _rc == 6 )) \
+  || fail "FR-017: a spent override survived the next push (exit $_rc)"; ok
+grep -q 'spent against one' "$FZ/fr017-b.out" \
+  || fail "FR-017: the re-refusal does not say the spend is per head:
+$(cat "$FZ/fr017-b.out")"; ok
+# no value of it waives guard 2
+set +e
+GSP_SPEC_FREEZE_OVERRIDE="$FZ_OVR" FZ_BIN="$FZ/pushbin" FZ_GOOSE_PUSH=0 \
+  fzgsp "$FZ/fr017-g2" "$FT" impl specs/features/v/V_SPECIFICATION.md \
+  "a unit" feat/fr017g2 >"$FZ/fr017-g2.out" 2>&1
+_rc=$?
+set -e
+(( _rc == 6 )) \
+  || fail "FR-017: the guard-1 override waived guard 2 (exit $_rc)"; ok
+unset _c _rc _head
+
+# ---- FR-018: the guard-2 override names a MERGED owner record ------
+# One case per condition, each refusing with its own message.
+mkdir -p "$FT/specs/features/v/decisions"
+fzov() {   # fzov <id> <status> <decided_by> <scope>
+  cat > "$FT/specs/features/v/decisions/$1.md" <<EOF
+id: $1
+title: the owner's §4.5 direction
+status: $2
+decided_by: $3
+date: 2026-11-20
+scope: $4
+supersedes: none
+enforced_by: tests/freeze
+revisit_when: never
+---
+ENS-WORKFLOW-001 §4.5: the owner directs this unit past the gate.
+EOF
+}
+fzov OD-OV-OK       accepted owner    'ENS-V-001 §0.4'
+fzov OD-OV-PROPOSED proposed owner    'ENS-V-001 §0.4'
+fzov OD-OV-DRAFTER  accepted drafter  'ENS-V-001 §0.4'
+fzov OD-OV-SCOPE    accepted owner    'ENS-OTHER-001 §0.4'
+git -C "$FT" add -A; fzci "$FT" 'the four override records'
+git -C "$FT" push -q origin main; git -C "$FT" fetch -q origin
+fzov2() {   # fzov2 <record-id> <needle> <why>
+  local c="$FZ/fr018-$1" rc
+  set +e
+  GSP_SPEC_AGREED_OVERRIDE="$1" FZ_BIN="$FZ/pushbin" FZ_GOOSE_PUSH=0 \
+    FZ_PR="" FZ_GOOSE_ARGS="$FZ/fr018-$1.args" \
+    fzgsp "$c" "$FT" impl specs/features/v/V_SPECIFICATION.md \
+    "a unit" "feat/fr018-$1" >"$FZ/fr018-$1.out" 2>&1
+  rc=$?
+  set -e
+  if [[ $2 == PERMIT ]]; then
+    (( rc != 6 )) \
+      || fail "FR-018 $3: the all-conditions record still refused:
+$(tail -8 "$FZ/fr018-$1.out")"
+  else
+    (( rc == 6 )) || fail "FR-018 $3: exit $rc, not 6"
+    grep -q "$2" "$FZ/fr018-$1.out" \
+      || fail "FR-018 $3: the refusal does not name the failed
+condition: $(tail -8 "$FZ/fr018-$1.out")"
+  fi
+  ok
+}
+fzov2 OD-OV-ABSENT   'does not resolve on' 'a record absent at the base'
+fzov2 OD-OV-PROPOSED 'not'                 'a proposed record'
+fzov2 OD-OV-DRAFTER  'decided_by'          'decided_by: drafter'
+fzov2 OD-OV-SCOPE    'scope'               'a scope naming another id'
+fzov2 OD-OV-OK       PERMIT                'all four conditions'
+# The accepted record's id and date go into FR-016's entry line.
+grep -q 'entry=.*OD-OV-OK (2026-11-20)' "$FZ/fr018-OD-OV-OK.args" \
+  || fail "FR-018: the entry line carries neither the id nor the date:
+$(tr ' ' '\n' < "$FZ/fr018-OD-OV-OK.args" | grep '^entry=' | head -1)"; ok
+[[ $(grep -c 'spec-agreed-override' \
+       "$FZ/fr018-OD-OV-OK/incidents.log") == 1 ]] \
+  || fail "FR-018: not exactly one spec-agreed-override row"; ok
+# no value of it waives guard 1
+set +e
+GSP_SPEC_AGREED_OVERRIDE=OD-OV-OK fzgsp "$FZ/fr018-g1" "$FR" ready 1 \
+  >"$FZ/fr018-g1.out" 2>&1
+_rc=$?
+set -e
+(( _rc == 6 )) \
+  || fail "FR-018: the guard-2 override waived guard 1 (exit $_rc)"; ok
+unset _rc
+
+# ---- FR-019: gsp sets neither variable, and gates see neither ------
+# Statically: no assignment and no export, anywhere. Both names DO
+# appear in bin/gsp - read by the two guards, and printed in the
+# refusals and in `gsp help` as the FORM an operator types - so the scan
+# accepts only lines whose value is a placeholder (`<direction>`,
+# `<YYYY-MM-DD>`, `<record-id>`, `$(date ...)`) and fails any line that
+# assigns a real value. The behavioural case below is the other half.
+for _v in GSP_SPEC_FREEZE_OVERRIDE GSP_SPEC_AGREED_OVERRIDE; do
+  grep -q "$_v" "$repo/bin/gsp" \
+    || fail "FR-019: $_v is read nowhere in bin/gsp"
+  while IFS= read -r _l; do
+    [[ -n $_l ]] || continue
+    printf '%s\n' "$_l" | grep -qE '=.*(<[a-zA-Z-]+>|\$\(date)' \
+      || fail "FR-019: bin/gsp assigns $_v: $_l"
+  done < <(grep -E "^[[:space:]]*(export[[:space:]]+)?$_v=" \
+             "$repo/bin/gsp" || true)
+  _hits=$(grep -rlE "^[[:space:]]*(export[[:space:]]+)?$_v=" \
+            "$repo/recipes" "$repo/skills" 2>/dev/null || true)
+  [[ -z $_hits ]] \
+    || fail "FR-019: $_v is assigned under recipes/ or skills/: $_hits"
+done; unset _v _l _hits; ok
+# Behaviourally: a model call made with neither variable set sees
+# neither in its own environment.
+mkdir -p "$FZ/envbin"; cp "$FZ/armbin/gh" "$FZ/envbin/gh"
+cat > "$FZ/envbin/goose" <<'EOF'
+#!/usr/bin/env bash
+env | grep -E '^GSP_SPEC_(FREEZE|AGREED)_OVERRIDE=' \
+  >> "${FZ_ENV_LOG:-/dev/null}" || true
+echo "goose is ready"
+exit 0
+EOF
+chmod +x "$FZ/envbin/goose"
+: > "$FZ/env.log"
+set +e
+FZ_BIN="$FZ/envbin" FZ_PR="" FZ_ENV_LOG="$FZ/env.log" \
+  fzgsp "$FZ/fr019-env" "$FC" impl \
+  specs/features/gspasbuilt001/GSPASBUILT001_SPECIFICATION.md \
+  "a unit" feat/fr019env >/dev/null 2>&1
+set -e
+[[ -s $FZ/env.log ]] \
+  && fail "FR-019: a model call saw an override: $(cat "$FZ/env.log")"; ok
+# `clean` mode strips every GSP_* before a gate runs, which is already
+# how both variables are kept out of a gate's environment.
+_c="$FZ/fr019"; mkdir -p "$_c" "$FZ/gsrc"
+git init -q "$FZ/gsrc"
+printf 'x\n' > "$FZ/gsrc/f"; git -C "$FZ/gsrc" add -A
+fzci "$FZ/gsrc" 'gate fixture'
+set +e
+GSP_SPEC_FREEZE_OVERRIDE='x, 2026-11-20' GSP_SPEC_AGREED_OVERRIDE=OD-X \
+  GSP_GATES_ENV=clean GSP_GATES='env' GSP_GATES_TMP="$FZ/gtmp" \
+  fzgsp "$_c" "$FZ/gsrc" gates "$FZ/gsrc" fr019 >/dev/null 2>&1
+set -e
+grep -q 'GSP_SPEC_FREEZE_OVERRIDE' "$_c/gates-fr019.log" \
+  && fail "FR-019: the gate saw GSP_SPEC_FREEZE_OVERRIDE"; ok
+grep -q 'GSP_SPEC_AGREED_OVERRIDE' "$_c/gates-fr019.log" \
+  && fail "FR-019: the gate saw GSP_SPEC_AGREED_OVERRIDE"; ok
+unset _c
+
+# ---- FR-020: two gsp help env lines, and no new command row --------
+FZ_HELP="$FZ/help.txt"
+PATH="$FZ/armbin:$PATH" GSP_NO_DRIFT_CHECK=1 GSP_REPO=fixture/repo \
+  GSP_CACHE="$FZ/help-cache" GSP_MAIN="$FR" \
+  bash "$repo/bin/gsp" --help > "$FZ_HELP" 2>&1 || true
+for _v in GSP_SPEC_FREEZE_OVERRIDE GSP_SPEC_AGREED_OVERRIDE; do
+  grep -q "$_v" "$FZ_HELP" || fail "FR-020: gsp help omits $_v"
+done; unset _v; ok
+grep -qi 'no default' "$FZ_HELP" \
+  || fail "FR-020: gsp help does not state 'no default'"; ok
+# ...once beside each of the two, and once for the pair.
+[[ $(grep -ci 'no default\|has a default' "$FZ_HELP") -ge 3 ]] \
+  || fail "FR-020: 'no default' is not stated beside each variable:
+$(grep -in 'default' "$FZ_HELP")"; ok
+# No new command row: the `gsp <word>` rows of the help block are the
+# same set origin/main's bin/gsp prints. Skipped where origin/main is
+# not fetched (a shallow CI checkout), and said so.
+if git -C "$repo" rev-parse --verify -q origin/main >/dev/null; then
+  git -C "$repo" show origin/main:bin/gsp > "$FZ/gsp-main" 2>/dev/null
+  fzcmds() {   # fzcmds <bin/gsp path> : its command-table rows
+    awk '/^    gsp /{print $2}' "$1" | sort -u
+  }
+  diff <(fzcmds "$FZ/gsp-main") <(fzcmds "$repo/bin/gsp") >/dev/null \
+    || fail "FR-020/FR-026: the gsp help command table gained or lost a
+row: $(diff <(fzcmds "$FZ/gsp-main") <(fzcmds "$repo/bin/gsp"))"
+  ok
+else
+  echo "tests/freeze: origin/main is not fetched - the command-table" \
+       "and README-heading comparisons are skipped" >&2
+fi
+
+# ---- FR-021: one README section, one table row, nothing else -------
+grep -qx '## The two spec-freeze stops (ENS-GSP-FREEZE-001, 2026-11-20)' \
+  "$repo/README.md" \
+  || fail "FR-021: README.md has no spec-freeze section"; ok
+FZ_SEC=$(awk '/^## The two spec-freeze stops/{p=1} p{print}
+              p&&/^## /&&!/spec-freeze stops/{exit}' "$repo/README.md")
+for _n in GSP_SPEC_FREEZE_OVERRIDE GSP_SPEC_AGREED_OVERRIDE 'exit 6' \
+          'gsp specpr' 'specs/state/' 'specs/**/qa/**'; do
+  printf '%s\n' "$FZ_SEC" | grep -qF "$_n" \
+    || fail "FR-021: the README section does not name '$_n'"
+done; unset _n; ok
+printf '%s\n' "$FZ_SEC" | grep -qF 'late' \
+  || fail "FR-021: the section names none of the violation classes"; ok
+# One row in the command table that already carries `gsp review`, and
+# no heading of README.md other than the new one is touched.
+grep -qF '| the two spec-freeze stops (exit 6) |' "$repo/README.md" \
+  || fail "FR-021: no row in the step -> command table"; ok
+if git -C "$repo" rev-parse --verify -q origin/main >/dev/null; then
+  diff <(git -C "$repo" show origin/main:README.md | grep '^#') \
+       <(grep '^#' "$repo/README.md") > "$FZ/readme-headings.diff" || true
+  [[ $(grep -c '^[<>]' "$FZ/readme-headings.diff") == 1 ]] \
+    || fail "FR-021: the README diff touches more than one heading:
+$(cat "$FZ/readme-headings.diff")"
+  grep -q '^> ## The two spec-freeze stops' "$FZ/readme-headings.diff" \
+    || fail "FR-021: the one heading changed is not the new section"
+  ok
+fi
+
+# ---- FR-022: the manifest, INSTALL.md, and the resolution order ----
+grep -qx 'libexec/gsp-freeze' "$repo/install-manifest.txt" \
+  || fail "FR-022: install-manifest.txt does not list the helper"; ok
+# in its sorted position among the libexec/ entries
+diff <(grep '^libexec/' "$repo/install-manifest.txt") \
+     <(grep '^libexec/' "$repo/install-manifest.txt" | LC_ALL=C sort) \
+  >/dev/null || fail "FR-022: the libexec/ block is not sorted"; ok
+grep -qx 'install -Dm755 libexec/gsp-freeze ~/.local/libexec/gsp-freeze' \
+  "$repo/INSTALL.md" \
+  || fail "FR-022: INSTALL.md has no matching install line"; ok
+# FR-007's order: $GSP_FREEZE_LIB, then $GSP_LIBEXEC_DIR, then
+# ~/.local/libexec, then the repository's own libexec/.
+awk '/^FREEZE_LIB=/{p=1} p{print} p&&/^fi$/{exit}' "$repo/bin/gsp" \
+  > "$FZ/resolve.txt"
+grep -q 'GSP_FREEZE_LIB' "$FZ/resolve.txt" \
+  || fail "FR-022: the helper has no per-helper override"; ok
+grep -oE 'GSP_LIBEXEC_DIR|\.local/libexec|MAIN.*libexec' \
+  "$FZ/resolve.txt" > "$FZ/resolve-order.txt"
+cat > "$FZ/resolve-want.txt" <<'EOF'
+GSP_LIBEXEC_DIR
+.local/libexec
+MAIN:-/nonexistent}/libexec
+EOF
+if ! diff "$FZ/resolve-want.txt" "$FZ/resolve-order.txt" >/dev/null; then
+  fail "FR-022: the resolution order is not the one FR-007 fixes:
+$(cat "$FZ/resolve.txt")"
+fi
+ok
+# An installed copy resolves, with no GSP_FREEZE_LIB set at all.
+mkdir -p "$FZ/inst/libexec"
+install -m 755 "$FZB" "$FZ/inst/libexec/gsp-freeze"
+set +e
+FZ_BRANCH=clean-code env PATH="$FZ/armbin:$PATH" \
+  GSP_CACHE="$FZ/fr022" GSP_MAIN="$FR" GSP_REVIEWS="$FZ/fr022/reviews" \
+  GSP_WORKTREES="$FZ/fr022/wt" GSP_REPO=fixture/repo \
+  GSP_NO_DRIFT_CHECK=1 GSP_QUOTA=off GSP_SPEC_BASE=main \
+  GSP_LIBEXEC_DIR="$FZ/inst/libexec" FZ_BASE=main \
+  FZ_GH_CALLS="$FZ/fr022.calls" FZ_BRANCH=clean-code \
+  FZ_GOOSE_LOG="$FZ/fr022-goose.calls" \
+  bash "$repo/bin/gsp" wfcheck 1 >"$FZ/fr022.out" 2>&1
+_rc=$?
+set -e
+(( _rc != 6 )) \
+  || fail "FR-022: the installed helper did not resolve:
+$(tail -5 "$FZ/fr022.out")"; ok
+unset _rc
+
+# ---- FR-023: one operator-skill pointer row ------------------------
+FZ_PTR="$repo/skills/gsp-operator/references/pointers.md"
+grep -q 'exit 6' "$FZ_PTR" \
+  || fail "FR-023: pointers.md does not name exit 6"; ok
+for _n in GSP_SPEC_FREEZE_OVERRIDE GSP_SPEC_AGREED_OVERRIDE \
+          'ENS-GSP-FREEZE-001' 'gsp specpr'; do
+  grep -qF "$_n" "$FZ_PTR" \
+    || fail "FR-023: pointers.md does not name '$_n'"
+done; unset _n; ok
+grep -q 'section 4.3' "$FZ_PTR" \
+  || fail "FR-023: pointers.md names only one route"; ok
+# ...and it carries no default value and no flag list (FR-003 of
+# ENS-GSP-SKILL-001 forbids exactly that), and no number but the code.
+FZ_ROW=$(awk '/- a lane that stopped at exit 6/{p=1} p{print}
+              p&&/^$/{exit}' "$FZ_PTR")
+printf '%s\n' "$FZ_ROW" | grep -qE '(^|[[:space:]])--[a-z]' \
+  && fail "FR-023: the row carries a flag list"; ok
+# ENS-GSP-SKILL-001 FR-003 forbids a skill carrying a default value:
+# the row may name the two variables and the clauses it points at, and
+# must not give either a value. The numbers it does carry are the exit
+# code, the two guards and the two clause references - never a default.
+printf '%s\n' "$FZ_ROW" | grep -qE 'GSP_[A-Z_]+[[:space:]]*=' \
+  && fail "FR-023: the row gives a variable a value"; ok
+printf '%s\n' "$FZ_ROW" | grep -qiE 'defaults to|default is|\(default' \
+  && fail "FR-023: the row states a default value"; ok
+printf '%s\n' "$FZ_ROW" | grep -qi 'neither has a default' \
+  || fail "FR-023: the row does not say the two have no default"; ok
+
+# ---- FR-026: what the implementing PR must not widen ---------------
+if git -C "$repo" rev-parse --verify -q origin/main >/dev/null; then
+  git -C "$repo" diff --name-only origin/main...HEAD > "$FZ/changed.txt" \
+    2>/dev/null || : > "$FZ/changed.txt"
+  grep -E '^recipes/' "$FZ/changed.txt" \
+    && fail "FR-026: the branch touches a file under recipes/"; ok
+  grep -E '^\.github/' "$FZ/changed.txt" \
+    && fail "FR-026: the branch touches a file under .github/"; ok
+fi
+# No third override, and exactly one new exit code.
+[[ $(grep -c 'GSP_SPEC_.*_OVERRIDE' "$repo/libexec/gsp-freeze") == 0 ]] \
+  || fail "FR-026: the helper reads an override itself"; ok
+grep -qE '^die[0-9]+\(\)' "$repo/bin/gsp" \
+  || fail "FR-026: no distinct exit-code helper"; ok
+[[ $(grep -cE '^die[0-9]+\(\) \{' "$repo/bin/gsp") == 2 ]] \
+  || fail "FR-026: $(grep -cE '^die[0-9]+\(\) \{' "$repo/bin/gsp") \
+dieN helpers, wanted die5 and die6"; ok
+
+# ---- FR-024: the offline contract held -----------------------------
+# The strict pair logs and FAILS, and it is what every helper-only case
+# ran with: an empty log is the proof that libexec/gsp-freeze reaches
+# neither `gh` nor `goose` (FR-001). The arm cases run with the arm
+# pair, whose own logs each case asserts for itself above.
+[[ ! -s $FZ_GH_LOG ]] \
+  || fail "FR-024: the helper reached gh: $(cat "$FZ_GH_LOG")"; ok
+[[ ! -s $FZ_GOOSE_LOG ]] \
+  || fail "FR-024: the helper reached goose: $(cat "$FZ_GOOSE_LOG")"; ok
+# ...and no arm case reached a REVIEW round: the shim fails every call
+# it receives, so a `pr-review`, `pr-fix` or `spec-author` line in any
+# arm log would mean a case paid for a round it should not have.
+while IFS= read -r _f; do
+  grep -qE 'recipes/(pr-review|pr-fix|spec-author)' "$_f" \
+    && fail "FR-024: $_f names a round recipe"
+done < <(find "$FZ" -name goose.calls -size +0 2>/dev/null)
+unset _f; ok
