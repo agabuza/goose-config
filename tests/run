@@ -78,6 +78,31 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/gsp-index-test.XXXXXX"); trap 'rm -rf "$tmp"' E
 mkdir -p "$tmp/specs/features/thing/decisions"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass=0; ok() { pass=$((pass+1)); }
+# Not every red run is a failed case, and until now only a failed case
+# said so. `set -e` aborts this file on any unguarded non-zero - the
+# identity-less `git` the block above describes, or a `$(...)`
+# assignment whose pipeline returns 1 under `pipefail`
+# (tests/skeptic:2110 was the first of those, and it was reachable only
+# on a runner) - and the abort prints nothing at all. The gate step then
+# reports "Process completed with exit code 1" over a log whose last
+# line belongs to whichever case last wrote to stdout, which is not the
+# case that stopped, and the step summary falls back to "the gate
+# printed no closing line". Below, an abort names its own file, its own
+# line and the check count it reached, in the one shape FR-027's
+# summary already looks for.
+#
+# `errtrace` is deliberately NOT set. This trap belongs to the shell
+# that sources the suites, which is exactly where an unguarded command
+# in a sourced file aborts; inherited into functions and subshells it
+# would also fire inside the many fixture subshells whose whole purpose
+# is to fail, and those are guarded and must stay silent.
+aborted() {
+  local rc=$?
+  echo "FAIL: ${BASH_SOURCE[1]:-tests/run}:${BASH_LINENO[0]} aborted with" \
+       "exit $rc after $pass checks - an unguarded command, not a failed" \
+       "case" >&2
+}
+trap aborted ERR
 
 # ENS-GSP-HARD-001 Phase 0. Sourced HERE, ahead of the corpus cases,
 # because this file stops at its first failure and the hardening cases
