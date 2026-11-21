@@ -160,6 +160,11 @@ die() { echo "gsp: $*" >&2; exit 1; }
 # caller can tell "the reviewer produced no valid verdict JSON" apart
 # from every other failure class without parsing stderr text.
 die5() { echo "gsp: $*" >&2; exit 5; }
+# ENS-GSP-FREEZE-001 FR-010/FR-014: a spec-freeze refusal is a new,
+# distinct code, so a caller can tell it from `die`'s 1, `halt`'s 2, a
+# DECIDE packet's 3, a spent round cap's 4 and an invalid verdict's 5
+# without parsing stderr.
+die6() { echo "gsp: $*" >&2; exit 6; }
 note() { echo "gsp: $*" >&2; }
 
 # ============================================================================
@@ -3437,6 +3442,19 @@ if [[ -z $TELEMETRY_LIB ]]; then
     if [[ -r $_k ]]; then TELEMETRY_LIB=$_k; break; fi
   done
 fi
+# ENS-GSP-FREEZE-001 FR-001/FR-007: the two mechanical stops. The
+# commit-order arithmetic of §5.1 and the clause parsing of §5.4 are
+# data-structure work and live in libexec/gsp-freeze (H-02); this end
+# resolves it the way gsp-quota is resolved, and adds the repository's
+# own libexec/ as a third place so a checkout runs its own helper.
+FREEZE_LIB=${GSP_FREEZE_LIB:-}
+if [[ -z $FREEZE_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-freeze" \
+            "$HOME/.local/libexec/gsp-freeze" \
+            "${MAIN:-/nonexistent}/libexec/gsp-freeze"; do
+    if [[ -r $_k ]]; then FREEZE_LIB=$_k; break; fi
+  done
+fi
 
 # FR-018: the retention sweep, from the exit path. Best-effort by
 # contract: a missing helper, an unwritable cache or a lock held by
@@ -3906,6 +3924,259 @@ $(printf '%s\n' "$hits" | sed 's/^/     /')"
   printf '%s\n' "$hits"
 }
 
+# ============================================================================
+# ENS-GSP-FREEZE-001: two mechanical stops, no model judgement
+#
+# Guard 1 (§5.1-§5.3) refuses an implementation PR whose own commits
+# amend a specification. Guard 2 (§5.4-§5.5) refuses to build against a
+# specification that is not agreed. Both are pure functions of git
+# state, the corpus and two environment variables; neither calls a
+# model, neither edits a document, neither merges anything (§5.7).
+#
+# Both sit in each arm where ENS-GSP-QUOTA-001 FR-010's lane gate sits,
+# for the same reason: a refusal that is free comes before one that
+# costs a `gh` call, and both come before any clone, worktree or model
+# call (§0.3).
+
+# FR-007: a helper that is missing, not executable or exits 1 is a
+# REFUSAL, never a pass. The message names the install step.
+freeze_helper() {   # freeze_helper <which guard> -> the helper path
+  if [[ -n ${FREEZE_LIB:-} && -f ${FREEZE_LIB:-} && -x ${FREEZE_LIB:-} ]]
+  then printf '%s' "$FREEZE_LIB"; return 0; fi
+  die6 "$1 cannot run: libexec/gsp-freeze is missing or not executable
+     at '${FREEZE_LIB:-<unresolved>}'.
+     Install it - see INSTALL.md - or run: sync-goose-config --install
+     A guard that cannot read its own rules refuses (FR-007); it never
+     passes, because a silent pass is the failure this unit exists to
+     stop."
+}
+
+# FR-017. The override is the operator's, never an agent's
+# (ENS-WORKFLOW-001 §2.2: "An agent MUST NOT invoke this override, infer
+# it, or act as though it had been given"). `gsp` reads it and sets it
+# nowhere, in any arm or any profile it writes (FR-019).
+freeze_override_value() { printf '%s' "${GSP_SPEC_FREEZE_OVERRIDE:-}"; }
+agreed_override_record() { printf '%s' "${GSP_SPEC_AGREED_OVERRIDE:-}"; }
+
+# FR-008/FR-010/FR-017. One `gh` call, one fetch, one helper run.
+spec_freeze_guard() {   # spec_freeze_guard <pr>
+  local pr=$1 lib meta branch base out rc head ovr spent sh sv
+  local boundary paths first n
+  lib=$(freeze_helper "guard 1 (the spec-freeze stop)")
+  # FR-008: one call, not two. A `gh` that cannot answer is a refusal,
+  # not a pass - the fail-SAFE rule this file's GitHub section states.
+  meta=$(gh_try "pr view #$pr" pr view "$pr" --repo "$REPO" \
+           --json headRefName,baseRefName \
+           -q '[.headRefName, .baseRefName] | @tsv') \
+    || die6 "guard 1 cannot read #$pr from $REPO - refusing rather than
+     passing a PR it could not classify (FR-008)."
+  IFS=$'\t' read -r branch base <<<"$meta"
+  [[ -n $branch && -n $base ]] \
+    || die6 "guard 1 got no branch/base for #$pr from $REPO (FR-008)."
+  git -C "$MAIN" fetch -q origin "$base" "$branch" >/dev/null 2>&1 \
+    || die6 "guard 1 could not fetch origin $base and $branch into
+     $MAIN - refusing rather than classifying a stale range (FR-008)."
+  head=$(git -C "$MAIN" rev-parse "origin/$branch" 2>/dev/null) || head=""
+  out=$("$lib" diff --main "$MAIN" --base "origin/$base" \
+          --head "origin/$branch" 2>/dev/null) && rc=0 || rc=$?
+  (( rc == 0 || rc == 2 )) \
+    || die6 "guard 1's helper could not read its rules (exit $rc).
+     See INSTALL.md, or run: sync-goose-config --install"
+  boundary=$(printf '%s\n' "$out" | awk -F'\t' '$1=="boundary"{print $2}')
+  paths=$(printf '%s\n' "$out" | awk -F'\t' 'NF==3')
+  (( rc == 0 )) && return 0
+  n=$(printf '%s\n' "$paths" | grep -c . || true)
+  first=$(printf '%s\n' "$paths" | head -1 | cut -f3)
+  # FR-017, the override - and nothing else waives guard 1.
+  ovr=$(freeze_override_value)
+  if [[ -n $ovr ]]; then
+    [[ $ovr =~ [0-9]{4}-[0-9]{2}-[0-9]{2} ]] \
+      || die6 "GSP_SPEC_FREEZE_OVERRIDE carries no YYYY-MM-DD date.
+     ENS-WORKFLOW-001 §2.2 requires the record to state that the
+     operator directed it, AND the date; a variable that cannot carry
+     the date cannot carry the record. Give it as:
+       GSP_SPEC_FREEZE_OVERRIDE=\"<direction>, $(date +%F)\""
+    spent=$(gsp_case "$pr" freeze-get 2>/dev/null) || spent=""
+    IFS=$'\t' read -r sh sv <<<"${spent:-$'\t'}"
+    if [[ -n $sh && $sh != "$head" && $sv == "$ovr" ]]; then
+      die6 "the operator direction in GSP_SPEC_FREEZE_OVERRIDE was spent
+     on ${sh:0:12}; #$pr is now at ${head:0:12}. It is spent against one
+     head sha and must be given again after the next push (§5.6):
+       GSP_SPEC_FREEZE_OVERRIDE=\"<direction>, $(date +%F)\"
+     $n frozen path(s) are still in the range, first: $first"
+    fi
+    if [[ $sh != "$head" || $sv != "$ovr" ]]; then
+      gsp_case "$pr" freeze-set --head "$head" --value "$ovr" \
+        >/dev/null 2>&1 || true
+      local detail
+      detail="pr=$pr branch=$branch boundary=${boundary:-none}"
+      detail+=" value=$ovr paths="
+      detail+=$(printf '%s\n' "$paths" | cut -f3 | tr '\n' ' ')
+      incident refusal "spec-freeze-override" waived "$detail"
+    fi
+    note "guard 1 waived for #$pr by operator direction at ${head:0:12}"
+    return 0
+  fi
+  local counts
+  counts=$(printf '%s\n' "$paths" | cut -f1 | sort | uniq -c \
+             | tr -s ' \n' ' ')
+  incident refusal "spec-freeze-stop" refused \
+    "pr=$pr branch=$branch classes=$counts first=$first"
+  die6 "#$pr amends a specification inside an implementation PR.
+$(printf '%s\n' "$paths" \
+    | awk -F'\t' '{printf "     %-11s %s  %s\n", $1, substr($2,1,12), $3}')
+     The implementation boundary is ${boundary:-none} (the first commit
+     touching a path outside specs/).
+     ENS-WORKFLOW-001 FR-002: a spec change never travels with its
+     implementation. Route it instead:
+       gsp specpr <spec> <branch> \"<the amendment required>\"   (step 1)
+       or ENS-WORKFLOW-001 section 4.3 if the code disagrees with a
+       clause the document already carries.
+     Only the operator may waive FR-002 (section 2.2):
+       GSP_SPEC_FREEZE_OVERRIDE=\"<direction>, <YYYY-MM-DD>\"
+     It is spent against one head sha and must be given again after
+     the next push."
+}
+
+# FR-011. `impl` has nothing to classify until a PR exists, and an
+# `impl` that pushed nothing has none: say so and carry on.
+spec_freeze_guard_if_pr() {   # spec_freeze_guard_if_pr <branch>
+  local fp
+  fp=$(gh pr list --repo "$REPO" --head "$1" --state open \
+         --json number -q '.[0].number' 2>/dev/null) || fp=""
+  if [[ -z $fp ]]; then
+    note "guard 1 skipped: no open PR on $1 yet - an implementation" \
+         "push that produced no PR has no commits to classify (FR-011)"
+    return 0
+  fi
+  spec_freeze_guard "$fp"
+}
+
+# FR-012/FR-014/FR-016/FR-018. The subject is the document as it stands
+# on the base branch, never the caller's working tree: reading the
+# working copy is how a branch could author its own permission (§5.4).
+# On a pass these three carry FR-016's `entry` line.
+SPEC_AGREED_CLASS=""
+SPEC_AGREED_CLAUSE=""
+SPEC_AGREED_ENTRY=""
+spec_agreed_guard() {   # spec_agreed_guard <repo-relative-spec> <base>
+  local rel=$1 base=$2 lib out rc verdict cls clause recs id rid ver
+  lib=$(freeze_helper "guard 2 (the not-agreed stop)")
+  out=$("$lib" agreed --main "$MAIN" --base "origin/$base" \
+          --spec "$rel" 2>/dev/null) && rc=0 || rc=$?
+  (( rc == 0 || rc == 2 )) \
+    || die6 "guard 2 cannot read $rel at origin/$base (helper exit $rc).
+     See INSTALL.md, or run: sync-goose-config --install"
+  IFS=$'\t' read -r verdict cls clause \
+    <<<"$(printf '%s\n' "$out" | head -1)"
+  recs=$(printf '%s\n' "$out" | awk -F'\t' '$1=="record"{print $2": "$3}')
+  SPEC_AGREED_CLASS=$cls
+  SPEC_AGREED_CLAUSE=$clause
+  id=$(git -C "$MAIN" show "origin/$base:$rel" 2>/dev/null \
+       | sed -n -E 's/^\*\*(Specification|Document) ID:\*\*[[:space:]]*//p' \
+       | head -1) || true
+  id=${id%"${id##*[![:space:]]}"}
+  ver=$(git -C "$MAIN" show "origin/$base:$rel" 2>/dev/null \
+        | sed -n -E 's/^\*\*Version:\*\*[[:space:]]*//p' | head -1) || true
+  ver=${ver%"${ver##*[![:space:]]}"}
+  # ENS-WORKFLOW-001 §3.2 asks the body for the specification AND its
+  # version, so the generated `Entry:` line carries the version this
+  # guard actually read on the base branch - the same checked fact the
+  # class and the clause come from, not one a reader looks up later.
+  if (( rc == 0 )); then
+    SPEC_AGREED_ENTRY="step 5 - $rel${ver:+ v$ver} is agreed"
+    SPEC_AGREED_ENTRY+=" on origin/$base: $cls - \"$clause\""
+    return 0
+  fi
+  # FR-018: the override names a MERGED, accepted, owner-decided record
+  # whose scope names this specification. An agent cannot forge one -
+  # forging it means having the owner merge it, which is the approval
+  # the override represents (H-05).
+  rid=$(agreed_override_record)
+  if [[ -n $rid ]]; then
+    agreed_override_or_die "$rid" "$base" "${id:-$rel}"
+    SPEC_AGREED_ENTRY="step 5 - $rel${ver:+ v$ver} scores $cls, and"
+    SPEC_AGREED_ENTRY+=" the owner's merged record $rid"
+    SPEC_AGREED_ENTRY+=" ($AGREED_OVERRIDE_DATE)"
+    SPEC_AGREED_ENTRY+=" directs it anyway: ENS-WORKFLOW-001 §4.5"
+    incident refusal "spec-agreed-override" waived \
+      "spec=$rel id=${id:-unknown} class=$cls record=$rid"
+    note "guard 2 waived for $rel by $rid ($AGREED_OVERRIDE_DATE)"
+    return 0
+  fi
+  local recline
+  recline=$(printf '%s' "$recs" | tr '\n' ' ')
+  incident refusal "spec-agreed-stop" refused \
+    "spec=$rel id=${id:-unknown} class=$cls records=$recline"
+  die6 "$rel is not agreed - refusing to build against it.
+     document: $rel${id:+   ($id)}   version: $ver
+     verdict:  not-agreed / $cls   (read from origin/$base, not your tree)
+     clause:   \"$clause\"
+$(freeze_agreed_remedy "$cls" "$recs")
+     ENS-WORKFLOW-001 §4.5 lets the owner direct a unit past a gate.
+     The direction is a MERGED decision record, named here:
+       GSP_SPEC_AGREED_OVERRIDE=<record-id>
+     and the record must be on origin/$base, \`status: accepted\`,
+     \`decided_by: owner\`, and its \`scope:\` must name
+     ${id:-the specification}."
+}
+
+# FR-014. What would resolve it - and for `contradictory` and `bare`,
+# that the line is a defect in that document and its owner's to resolve
+# (§0.3's instruction, not a reading of it).
+freeze_agreed_remedy() {   # freeze_agreed_remedy <class> <records>
+  local body
+  case "$1" in
+    blocked)
+      body="the record(s) the clause names must be accepted by the owner
+$(printf '%s\n' "$2" | sed 's/^/  /')" ;;
+    unresolvable)
+      body="the clause names a condition gsp cannot read - a section
+  reference is not a record. Amend the line so it names one:
+  gsp specpr <spec> <branch> \"<the amendment required>\"" ;;
+    contradictory|bare)
+      body="the Status: line is a defect in that document and its
+  owner's to resolve - gsp picks no reading between the two:
+  gsp specpr <spec> <branch> \"<the amendment required>\"" ;;
+    retired)
+      body="the document is retired and binds nothing - build nothing
+  against it. A successor document is its own unit." ;;
+    *)
+      body="the Status: line is free-form prose rather than a status
+  (ENS-WORKFLOW-001 §0.3's \`undefined\`) - amend it:
+  gsp specpr <spec> <branch> \"<the amendment required>\"" ;;
+  esac
+  printf '%s\n' "$body" | sed '1s/^/     resolve:  /;2,$s/^/     /'
+}
+
+# FR-018's four conditions, each a distinct refusal naming which failed.
+AGREED_OVERRIDE_DATE=""
+agreed_override_or_die() {  # <record-id> <base> <spec-id>
+  local rid=$1 base=$2 sid=$3 p text st by sc
+  p=$(git -C "$MAIN" ls-tree -r --name-only "origin/$base" -- specs \
+        2>/dev/null | grep -E "/${rid}\.md$" | head -1) || true
+  [[ -n $p ]] \
+    || die6 "GSP_SPEC_AGREED_OVERRIDE=$rid does not resolve on
+     origin/$base. The direction has to be a record the OWNER merged
+     (H-05); an unmerged file is not one (FR-018)."
+  text=$(git -C "$MAIN" show "origin/$base:$p" 2>/dev/null) || text=""
+  st=$(printf '%s\n' "$text" | sed -n -E 's/^status:[[:space:]]*//p' | head -1)
+  by=$(printf '%s\n' "$text" \
+         | sed -n -E 's/^decided_by:[[:space:]]*//p' | head -1)
+  sc=$(printf '%s\n' "$text" | sed -n -E 's/^scope:[[:space:]]*//p' | head -1)
+  AGREED_OVERRIDE_DATE=$(printf '%s\n' "$text" \
+    | sed -n -E 's/^date:[[:space:]]*//p' | head -1)
+  [[ ${st,,} == accepted ]] \
+    || die6 "GSP_SPEC_AGREED_OVERRIDE=$rid is \`status: ${st:-none}\`, not
+     \`accepted\` ($p on origin/$base) (FR-018)."
+  [[ ${by,,} == owner* ]] \
+    || die6 "GSP_SPEC_AGREED_OVERRIDE=$rid is \`decided_by: ${by:-none}\`,
+     which does not begin with \`owner\` ($p on origin/$base) (FR-018)."
+  [[ $sc == *"$sid"* ]] \
+    || die6 "GSP_SPEC_AGREED_OVERRIDE=$rid has \`scope: ${sc:-none}\`, which
+     does not name $sid ($p on origin/$base) (FR-018)."
+}
+
 read_arg() {      # read_arg <string|@file|-> -> the text
   case "$1" in
     @*) local f=${1#@}
@@ -3954,46 +4225,154 @@ remote_head_or_die() {   # remote_head_or_die <branch> <when>
      Fix connectivity and re-run - findings on disk are untouched."
 }
 
-resolve_spec() {  # resolve_spec <path|ENS-id> -> readable path: as given / $ORIGPWD / $MAIN / index / any worktree
-  local cand idx_tried=""
-  for cand in "$1" "$ORIGPWD/$1" "$MAIN/$1"; do
-    [[ -r $cand ]] && { echo "$cand"; return 0; }
-  done
-  # An ENS id resolves through the index, which names the document's CURRENT
-  # path, so a moved file is not orphaned by its id. Exact identity only: the
-  # index's resolver prefers the document whose own header states the id, so
-  # ENS-AVAIL-001 does not swallow a brief that merely cites it in its header.
-  if [[ ${1,,} == ens-* ]]; then
-    local rel
-    rel=$(spec_index path "$1" 2>/dev/null) || true
-    idx_tried=", the spec index ($SPEC_INDEX)"
-    if [[ -n ${rel:-} && -r $MAIN/$rel ]]; then
-      echo "$MAIN/$rel"; return 0
-    fi
-  fi
-  # $MAIN's checkout sits on whatever branch it was last left on, so a spec
-  # merged after that branch diverged is invisible here even though it is on
-  # origin/<base>. `build` never hits this - it reads the document out of
-  # origin/<base> and deliberately ignores the caller's checkout - but specpr,
-  # verify and feature resolve from the filesystem and used to die claiming the
-  # document could not be read. Look through the registered worktrees first;
-  # one of them is usually current.
-  local wt base=${GSP_SPEC_BASE:-dev}
+# ENS-GSP-SPECQ-001 §6.9 (FR-022..FR-025). An id used to resolve through
+# $MAIN's prebuilt index and nothing else, and the worktree loop below
+# tested `$wt/$1` - the id joined to a worktree root as if it were a
+# relative path, which an id never is. So a document committed only
+# inside another registered worktree was unreachable by its id however
+# many worktrees were registered, and `gsp specpr <id> <branch>` died
+# claiming it had looked (§2). An id is now matched by the document's own
+# header, in every registered worktree, the named branch's first.
+
+# resolve_spec_branch_tree <branch> -> the registered worktree checked out
+# on it, or nothing. The same awk `gsp specpr` already uses to find the
+# worktree it may reuse.
+resolve_spec_branch_tree() {
+  local wt
+  wt=$(git -C "$MAIN" worktree list --porcelain 2>/dev/null \
+        | awk -v want="refs/heads/$1" \
+              '/^worktree /{p=$2} /^branch /{if($2==want) print p}' \
+        | head -1) || true
+  [[ -n ${wt:-} ]] && fixpath "$wt"
+  return 0
+}
+
+# resolve_spec_trees [branch] -> every tree to search, one per line, in
+# FR-022's order: the worktree on <branch> when one is registered on it,
+# then $MAIN, then every other registered worktree in `git worktree list`
+# order. $MAIN is named explicitly rather than left to that listing: the
+# listing reports the MAIN CHECKOUT first, and $MAIN is often a linked
+# worktree instead (every lane runs from one), so taking the listing's
+# word for it would search some other checkout ahead of the caller's own.
+# $MAIN is also the fallback when git cannot answer at all, so the list is
+# never empty.
+resolve_spec_trees() {   # resolve_spec_trees [branch]
+  local br=${1:-} first="" wt main
+  main=$(fixpath "$MAIN")
+  [[ -n $br ]] && first=$(resolve_spec_branch_tree "$br")
+  [[ -n $first ]] && printf '%s\n' "$first"
+  [[ $main != "$first" ]] && printf '%s\n' "$main"
   while read -r wt; do
     [[ -n $wt ]] || continue
     wt=$(fixpath "$wt")
-    [[ -r $wt/$1 ]] && { echo "$wt/$1"; return 0; }
-  done < <(git -C "$MAIN" worktree list --porcelain 2>/dev/null | awk '/^worktree /{print $2}')
-  # Still nothing on disk. If it is on the integration branch, the problem is a
-  # stale checkout, not a missing document - say which, and how to fix it.
-  if git -C "$MAIN" cat-file -e "origin/$base:$1" 2>/dev/null; then
-    die "'$1' exists on origin/$base but in no checkout on disk.
-     $MAIN is on '$(git -C "$MAIN" rev-parse --abbrev-ref HEAD 2>/dev/null)', which predates it.
+    [[ $wt == "$first" || $wt == "$main" ]] && continue
+    printf '%s\n' "$wt"
+  done < <(git -C "$MAIN" worktree list --porcelain 2>/dev/null \
+            | awk '/^worktree /{print $2}')
+  return 0
+}
+
+# resolve_spec_by_id <tree> <id> -> the document under <tree> whose own
+# header states <id>. The same header `spec_id_of` reads, and exact
+# identity only, so ENS-AVAIL-001 does not swallow a document that merely
+# cites it. Sorted, first match wins, so two documents under one tree
+# stating one id resolve to the same one every time.
+resolve_spec_by_id() {   # resolve_spec_by_id <tree> <id>
+  local tree=$1 want=${2,,} p id
+  while IFS= read -r p; do
+    [[ -n $p && -r $tree/$p ]] || continue
+    id=$(spec_id_of < "$tree/$p")
+    [[ -n $id && ${id,,} == "$want" ]] || continue
+    printf '%s\n' "$tree/$p"; return 0
+  done < <(cd "$tree" 2>/dev/null \
+            && grep -rlE '^\*\*(Specification|Document) ID:\*\*' \
+                 --include='*.md' specs 2>/dev/null \
+               | governing_specs | LC_ALL=C sort)
+  return 1
+}
+
+# resolve_spec_on_base <arg> <id|path> -> true when the integration branch
+# carries it. The "stale checkout, not a missing document" observation
+# resolve_spec already made for a path, asked of an id by the same header
+# `find_spec_in_ref` reads (it dies when nothing matches, hence the
+# command substitution, whose subshell absorbs the exit).
+resolve_spec_on_base() {   # resolve_spec_on_base <arg> <id|path>
+  local base=${GSP_SPEC_BASE:-dev}
+  if [[ $2 == id ]]; then
+    [[ -n $(find_spec_in_ref "$1" "origin/$base" 2>/dev/null) ]]
+  else
+    git -C "$MAIN" cat-file -e "origin/$base:$1" 2>/dev/null
+  fi
+}
+
+# FR-024/FR-025: the one exit resolve_spec takes when it resolved nothing.
+# The message names each place it ACTUALLY searched, exactly once, and
+# says which of the two things the argument was read as - today's message
+# named "as given, under $ORIGPWD, under $MAIN … and every registered
+# worktree" whatever the argument was, so a reader could not tell which
+# attempts were ever real. One incident row is written first, before
+# `die`'s own exit: a resolution failure was invisible to `gsp incidents`
+# and to retro however often it recurred (§2). Exactly one row per failing
+# invocation, never one per place tried.
+resolve_spec_die() {   # resolve_spec_die <arg> <id|path> [branch]
+  local want=$1 kind=$2 br=${3:-} base=${GSP_SPEC_BASE:-dev} places wt
+  if [[ $kind == id ]]; then
+    places="read as a document id; searched "
+    wt=$(resolve_spec_branch_tree "$br")
+    if [[ -n $br && -n $wt ]]; then
+      places+="the worktree on branch '$br' ($wt) first, then every"
+      places+=" other registered worktree's own documents"
+    elif [[ -n $br ]]; then
+      places+="every registered worktree's own documents (no registered"
+      places+=" worktree is on branch '$br')"
+    else
+      places+="every registered worktree's own documents"
+    fi
+  else
+    # $ORIGPWD and $MAIN are two places only when they differ; run from
+    # $MAIN itself they are one directory, so one label is named.
+    places="read as a path; tried it as given"
+    [[ $ORIGPWD != "$MAIN" ]] && places+=", under $ORIGPWD"
+    places+=", under $MAIN, and every registered worktree"
+  fi
+  incident spec "$want${br:+ ($br)}" unresolved "$places"
+  if resolve_spec_on_base "$want" "$kind"; then
+    die "'$want' exists on origin/$base but in no checkout on disk
+     ($places).
      Run this from a worktree at origin/$base, or make one:
        git -C $MAIN worktree add --detach <path> origin/$base"
   fi
-  die "cannot read spec '$1' (tried it as given, under $ORIGPWD, under $MAIN$idx_tried,
-     and every registered worktree; it is not on origin/$base either)"
+  die "cannot read spec '$want' ($places;
+     it is not on origin/$base either)"
+}
+
+resolve_spec() {  # resolve_spec <path|ENS-id> [branch] -> readable path
+  local want=$1 br=${2:-} cand wt hit
+  if [[ ${want,,} == ens-* ]]; then
+    # FR-022, the id case. "As given", $ORIGPWD and $MAIN-as-a-literal-
+    # path are not tried, because an id is none of them (FR-024).
+    while read -r wt; do
+      hit=$(resolve_spec_by_id "$wt" "$want") || continue
+      [[ -n $hit ]] && { echo "$hit"; return 0; }
+    done < <(resolve_spec_trees "$br")
+    resolve_spec_die "$want" id "$br"
+  fi
+  # FR-023: a path's search order is unchanged - as given, under $ORIGPWD,
+  # under $MAIN, then every registered worktree joined to the same
+  # relative path. $MAIN's checkout sits on whatever branch it was last
+  # left on, so a spec merged after that branch diverged is invisible
+  # there even though it is on origin/<base>. `build` never hits this - it
+  # reads the document out of origin/<base> and deliberately ignores the
+  # caller's checkout - but specpr, verify and feature resolve from the
+  # filesystem and used to die claiming the document could not be read.
+  # A branch argument has no effect on any of this (FR-023).
+  for cand in "$want" "$ORIGPWD/$want" "$MAIN/$want"; do
+    [[ -r $cand ]] && { echo "$cand"; return 0; }
+  done
+  while read -r wt; do
+    [[ -r $wt/$want ]] && { echo "$wt/$want"; return 0; }
+  done < <(resolve_spec_trees)
+  resolve_spec_die "$want" path "$br"
 }
 
 # ============================================================================
@@ -5506,6 +5885,10 @@ review)
   # `case_round_cap` files below, which fires long before a round number
   # exists. The round is filled in once `next_round` has resolved it.
   corr_pr_round "$pr" "$CORR_UNKNOWN"
+  # ENS-GSP-FREEZE-001 FR-009: guard 1, this arm's first model-free
+  # statement after its need_pr guard and before any clone, worktree,
+  # quota lane gate, body fetch or model call.
+  spec_freeze_guard "$pr"
   # FR-010/FR-011, first thing: the cap is per-PR state, so a MANUAL review
   # is checked exactly like one a loop drove. Nothing is cloned, installed or
   # paid for past this point once the cap is spent.
@@ -6131,6 +6514,11 @@ checkout)
 wfcheck)
   subcmd_help wfcheck "${1:-}"
   need_pr "${1:-}" wfcheck
+  pr=$1
+  # ENS-GSP-FREEZE-001 FR-009: guard 1, this arm's first model-free
+  # statement after its need_pr guard and before any clone, worktree,
+  # quota lane gate, body fetch or model call.
+  spec_freeze_guard "$pr"
   body=$(gh pr view "$1" --repo "$REPO" --json body -q .body)
   [[ -n $body ]] || die "PR #$1 has an empty body - that is itself a section 3.2 failure"
   # FR-017: `wfcheck` holds a PR and no findings file, so it writes its
@@ -6146,6 +6534,10 @@ fix)
   # ENS-GSP-TELE-001 FR-017: the PR first, the round once the findings
   # file this run is addressing has been resolved.
   corr_pr_round "$pr" "$CORR_UNKNOWN"
+  # ENS-GSP-FREEZE-001 FR-009: guard 1, this arm's first model-free
+  # statement after its need_pr guard and before any clone, worktree,
+  # quota lane gate, body fetch or model call.
+  spec_freeze_guard "$pr"
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
   quota_lane_gate pr-fix "${FIX_OVERRIDE[@]}"
@@ -6535,6 +6927,11 @@ and states no Specification ID to follow."
     note "$rel moved to $moved since PR #$source_pr (followed by $moved_id)"
     rel=$moved
   fi
+  # ENS-GSP-FREEZE-001 FR-013: guard 2, AFTER the merged-PR checks above
+  # - so a non-merged source PR still gets the older, more specific
+  # message - and before `exec "$0" build`, so a refusal costs one `gh`
+  # call and no worktree.
+  spec_agreed_guard "$rel" "$base"
   export GSP_SOURCE_SPEC_PR="$source_pr"
   export GSP_SOURCE_SPEC_PR_URL="$source_url"
   export GSP_SOURCE_SPEC_MERGE_SHA="$merge_sha"
@@ -6566,15 +6963,22 @@ build)
   if [[ $1 == continue ]]; then mode=continue; shift; fi
   [[ $# -ge 1 ]] || die "usage: gsp build $([[ $mode == continue ]] && echo continue )<spec> [\"focus\"] [max-rounds]"
   want=$1; focus=${2:-}; max=${3:-3}; base=${GSP_SPEC_BASE:-dev}
-  # FR-010: before any clone or worktree - a lane whose every rung
-  # is spent must not pay for setup it cannot use.
-  quota_lane_gate spec-author "${SPEC_AUTHOR_OVERRIDE[@]}"
 
   # Resolve the specification from the fetched integration snapshot. The
   # caller's checkout and current branch are deliberately not consulted.
   note "fetching origin/$base before resolving the specification"
   git -C "$MAIN" fetch origin "$base" >&2
   rel=$(find_spec_in_ref "$want" "origin/$base") || exit 1
+  # ENS-GSP-FREEZE-001 FR-013: guard 2, immediately after $rel resolves
+  # and before the lane gate, the worktree, `gsp spec` and `goose_run
+  # impl`. A build against a specification nobody agreed stops here,
+  # before any model call (§5.4).
+  spec_agreed_guard "$rel" "$base"
+  # ENS-GSP-QUOTA-001 FR-010: before any clone or worktree - a lane
+  # whose every rung is spent must not pay for setup it cannot use. It
+  # sits below guard 2 because a free refusal comes before one that
+  # costs a platform call (ENS-GSP-FREEZE-001 §0.3).
+  quota_lane_gate spec-author "${SPEC_AUTHOR_OVERRIDE[@]}"
   id=$(git -C "$MAIN" show "origin/$base:$rel" \
        | sed -n -E 's/^\*\*(Specification|Document) ID:\*\*[[:space:]]*//p' | head -1) || true
   # The sed above strips leading but not trailing space, and several live specs
@@ -6696,7 +7100,7 @@ build)
     ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
         goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
         --params unit="Implement ${id:-$rel}.${focus:+ Focus: $focus}$provenance" \
-        --params spec="$rel" --params entry="step 5 - the specification is merged and agreed" \
+        --params spec="$rel" --params entry="$SPEC_AGREED_ENTRY" \
         --params source_spec_pr="${source_pr:-none}" \
         --params source_spec_pr_url="${source_url:-none}" \
         --params source_spec_merge_sha="${source_merge_sha:-none}" \
@@ -6733,6 +7137,13 @@ build)
     } > "$receipt"
     say "receipt: $receipt"
   fi
+
+  # ENS-GSP-FREEZE-001 FR-011: the implementer has pushed and the PR
+  # number is resolved, so classify the branch it pushed BEFORE the
+  # first review round is paid for. This is the position that catches an
+  # implementer which edited specs/ despite recipes/impl.yaml:76 - the
+  # whole reason a code check is added to an instruction that says so.
+  spec_freeze_guard "$pr"
 
   say ""; say "--- steps 6: review -> fix, up to $max rounds ---"
   for i in $(seq 1 "$max"); do
@@ -7448,11 +7859,23 @@ impl)
   # Step 5 from a cold start, on its own. `gsp feature` calls this; use it
   # directly when you have already routed the unit yourself.
   [[ $# -ge 3 ]] || die "usage: gsp impl <spec-file> \"<what to build>\" <branch> [entry-point]   (cloud)"
-  spec=$1; unit=$2; br=$3; entry=${4:-"step 5 (section 4.1) - asserted by the caller, not routed"}
+  spec=$1; unit=$2; br=$3; entry=${4:-}
+  f=$(resolve_spec "$spec"); rel=${f#"$MAIN"/}; rel=${rel#"$ORIGPWD"/}
+  # ENS-GSP-FREEZE-001 FR-013 (OD-GSP-FREEZE-001-004): guard 2 runs here
+  # too, after resolve_spec and before the lane gate, the worktree and
+  # the model call.
+  spec_agreed_guard "$rel" "${GSP_SPEC_BASE:-dev}"
+  # FR-016: an explicit fourth argument keeps its "asserted by the
+  # caller, not routed" wording; otherwise the entry line is BUILT from
+  # what guard 2 actually checked.
+  if [[ -z $entry ]]; then
+    entry=${SPEC_AGREED_ENTRY:-}
+    [[ -n $entry ]] \
+      || entry="step 5 (section 4.1) - asserted by the caller, not routed"
+  fi
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
   quota_lane_gate impl "${IMPL_OVERRIDE[@]}"
-  f=$(resolve_spec "$spec"); rel=${f#"$MAIN"/}; rel=${rel#"$ORIGPWD"/}
   if wt=$(git -C "$MAIN" worktree list --porcelain \
           | awk -v want="refs/heads/$br" '/^worktree /{p=$2} /^branch /{if($2==want) print p}' | head -1) \
      && [[ -n $wt ]]; then
@@ -7473,6 +7896,11 @@ impl)
       --params constitution="$(constitution_text)" \
       --params unit="$unit" --params spec="$rel" --params entry="$entry" \
       --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" )
+  # ENS-GSP-FREEZE-001 FR-011: guard 1 against the branch this arm was
+  # given, after the implementer returns. Skipped with a printed note
+  # where no PR exists yet - an `impl` that pushed nothing has nothing
+  # to classify.
+  spec_freeze_guard_if_pr "$br"
   ;;
 
 feature)
@@ -7508,6 +7936,10 @@ feature)
   br=${3:-feat/$slug}; max=${4:-3}
   f=$(resolve_spec "$spec")
   rel=${f#"$MAIN"/}; rel=${rel#"$ORIGPWD"/}
+  # ENS-GSP-FREEZE-001 FR-013 (OD-GSP-FREEZE-001-004): guard 2 before
+  # the router. An unattended run that would route, spec-round and
+  # implement against a document nobody agreed stops here instead.
+  spec_agreed_guard "$rel" "${GSP_SPEC_BASE:-dev}"
   LOG="$CACHE/feature-$slug.log"
   : > "$LOG"
   say() { printf '%s\n' "$*" | tee -a "$LOG" >&2; }
@@ -7719,7 +8151,10 @@ specpr)
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
   quota_lane_gate spec-author "${SPEC_AUTHOR_OVERRIDE[@]}"
-  f=$(resolve_spec "$spec")
+  # FR-022: the one call site that already knows which branch's worktree
+  # is the right one to look in passes it on, so an id committed only in
+  # that worktree resolves there first.
+  f=$(resolve_spec "$spec" "$br")
   # The path handed to the recipe must be repo-relative - it runs inside a tree.
   rel=${f#"$MAIN"/}; rel=${rel#"$ORIGPWD"/}
   if wt=$(git -C "$MAIN" worktree list --porcelain \
@@ -7840,6 +8275,10 @@ ready)
   # ENS-GSP-TELE-001 FR-017: `ready` holds a PR and no findings file of
   # its own round, so it writes its PR and `-` for the round.
   corr_pr_round "$pr" "$CORR_UNKNOWN"
+  # ENS-GSP-FREEZE-001 FR-009: guard 1, this arm's first model-free
+  # statement after its need_pr guard and before any clone, worktree,
+  # quota lane gate, body fetch or model call.
+  spec_freeze_guard "$pr"
   # FR-013. Before ANY model call or GitHub read: a queued round is a
   # review this PR has not seen yet, so every verdict `ready` could give
   # is about a tree the reviewer already superseded. Refuse, and say
@@ -8289,6 +8728,11 @@ loop)
   # not model calls. `case_round_cap` files one under `loop`, and it
   # carries this PR because the invocation holds it here.
   corr_pr_round "$pr" "$CORR_UNKNOWN"
+  # FR-009: once, before iteration 1 - never once per iteration.
+  # ENS-GSP-FREEZE-001 FR-009: guard 1, this arm's first model-free
+  # statement after its need_pr guard and before any clone, worktree,
+  # quota lane gate, body fetch or model call.
+  spec_freeze_guard "$pr"
   review_publication_ready "$pr" || die "review publication is incomplete; fixing stopped before any model call"
   # FR-015/016/017, before the first review is paid for.
   lp_br=$(pr_branch "$pr"); lp_head=$(head_of "$lp_br")
@@ -8849,6 +9293,34 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_NO_POST=1         review locally without posting to the PR
      GSP_WORKTREES=<dir>   where `gsp checkout`/`gsp specpr` put worktrees
      GSP_SPEC_BASE=<branch>  base for a `gsp specpr` branch (default dev)
+     --- the two spec-freeze stops (ENS-GSP-FREEZE-001) ---
+     Guard 1 refuses an implementation PR whose own commits amend a
+     specification; guard 2 refuses to build against a specification
+     that is not agreed. Both exit 6, both run before any clone,
+     worktree, lane gate or model call, and NEITHER has a default:
+     gsp sets neither variable in any arm or profile, because a default
+     would be gsp granting itself the gate.
+     GSP_SPEC_FREEZE_OVERRIDE="<direction>, <YYYY-MM-DD>"
+                           ENS-WORKFLOW-001 section 2.2's operator
+                           direction, waiving guard 1 for ONE head sha.
+                           The value must contain a YYYY-MM-DD date; a
+                           dateless value is refused. The spend is
+                           recorded in the PR's case file and in one
+                           `spec-freeze-override` incident row, and it
+                           must be given again after the next push.
+                           No default - only the operator may set it,
+                           and no value of it waives guard 2
+     GSP_SPEC_AGREED_OVERRIDE=<record-id>
+                           ENS-WORKFLOW-001 section 4.5's owner
+                           direction, waiving guard 2. It names a
+                           decision record, which MUST resolve on
+                           origin/<base>, be `status: accepted`, be
+                           `decided_by: owner`, and carry a `scope:`
+                           naming the specification's id. Its id and
+                           date then go into the `Entry:` line the
+                           implementer is handed.
+                           No default - only the owner can have merged
+                           the record, and no value of it waives guard 1
      GSP_REVIEW_RECIPE=<name>  which reviewer recipe `gsp review` runs
                                (pr-review by default; spec-review via specreview)
 USAGE

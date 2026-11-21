@@ -92,6 +92,12 @@ its directory's `decisions/`; its history is in `changes/`.
 - **ENS-GSP-ASBUILT-001** (Accepted) — `features/asbuilt-sweep/`
   `GSP_ASBUILT_SWEEP_SPECIFICATION.md`: An incremental, bounded
   as-built drift sweep over a spec corpus; `gsp asbuilt`, report only.
+- **ENS-GSP-SKEPTIC-001** (Proposed) — `features/skeptic-lane/`
+  `GSP_SKEPTIC_LANE_SPECIFICATION.md`: A blocking last-gate push-back on
+  every PR `gsp` drives — `gsp skeptic <pr>`, one bounded run on fresh
+  context, a PROCEED/SLIMMER/RECONSIDER verdict, and one owner question
+  per PR head answered through `gsp decide`. Read it before changing
+  what a lane does after its review loop reaches READY.
 - **ENS-GSP-FREEZE-001** (Proposed) — `features/spec-freeze-guard/`
   `GSP_SPEC_FREEZE_GUARD_SPECIFICATION.md`: Two mechanical stops — an
   implementation PR may not amend a specification, and a build refuses

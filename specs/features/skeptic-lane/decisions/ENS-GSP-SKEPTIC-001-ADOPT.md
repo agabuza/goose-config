@@ -1,0 +1,36 @@
+id: ENS-GSP-SKEPTIC-001-ADOPT
+title: Does the owner adopt ENS-GSP-SKEPTIC-001 as drafted?
+status: proposed
+decided_by: owner
+date: 2026-11-21
+scope: ENS-GSP-SKEPTIC-001 §0.4, and the whole document
+supersedes: none
+enforced_by: none
+revisit_when: a future amendment changes what §5 specifies
+---
+**The question.** This document adds one cloud model call to **every**
+pull request `gsp` drives, and a refusal that can stop an unattended
+lane at exit 7 waiting on a human answer. Adoption is the owner's.
+
+**The answer.** Not yet given. Drafting, spec review and the merge of
+this specification PR may proceed without it (constitution H-05 makes
+that merge the owner's act alone whatever this record says);
+**implementation MUST NOT begin** until this record is `accepted`.
+
+**What accepting it costs.** One `goose run` per READY head on every
+PR, in both repositories `gsp` drives, bounded by §7's three limits.
+Three `bin/gsp` arms gain an exit-7 refusal (`ready`, `build`,
+`build-pr`) and seven lanes gain a stop. A PR whose Skeptic verdict is
+`SLIMMER` or `RECONSIDER` cannot be reported ready until the owner
+answers it, which means an overnight lane can end holding a question
+rather than a ready PR. That is the intended effect of
+`OD-GSP-SKEPTIC-001-001`, not a side effect.
+
+**What accepting it does not do.** It does not ratify the thirteen
+delegated records `-006` to `-018`, which stay `proposed` calls at the
+defaults §5 is drafted to (ENS-WORKFLOW-001 FR-020) and gate nothing.
+It does not reopen `-001` to `-005`, which the owner already stated. It
+does not gate this document's own merge.
+
+`enforced_by` is `none` because an adoption is not a testable property
+of the tree; the `revisit_when` above is the whole trigger.

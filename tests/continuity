@@ -55,6 +55,8 @@ if [[ $1 == pr && $2 == view ]]; then
     case "$a" in
       comments|reviews|headRefName|headRefOid|body|files|state|baseRefName)
         want=$a ;;
+      # ENS-GSP-FREEZE-001 FR-008: guard 1 asks for both fields at once.
+      headRefName,baseRefName) want=$a ;;
       -q|--jq) jq=1 ;;
     esac
   done
@@ -82,6 +84,9 @@ if [[ $1 == pr && $2 == view ]]; then
       done
       echo OPEN; exit 0 ;;
     baseRefName) printf '%s\n' "${GH_BASE_REF:-dev}"; exit 0 ;;
+    headRefName,baseRefName)
+      printf '%s\t%s\n' "${GH_BRANCH:-feat/fixture}" \
+                         "${GH_BASE_REF:-dev}"; exit 0 ;;
   esac
   echo '{}'; exit 0
 fi
@@ -800,6 +805,22 @@ git init -q -b dev "$FR/seed"
 git -C "$FR/seed" config user.email t@example.invalid
 git -C "$FR/seed" config user.name tester
 mkdir -p "$FR/seed/specs"
+# ENS-GSP-FREEZE-001 FR-013: guard 2 reads the document's Status: block
+# off origin/<base>, so a fixture that drives `impl`, `build`,
+# `build-pr` or `feature` needs one document there that scores AGREED.
+# A bare `Accepted` is §5.4 step 4's `adopted` row with no blocker.
+cat > "$FR/seed/specs/FIXTURE_SPECIFICATION.md" <<'EOF'
+# Fixture Specification
+
+**Specification ID:** ENS-FIXTURE-001
+**Status:** Accepted
+**Version:** 1.0.0
+
+## 1. Scope
+
+A document guard 2 scores AGREED, so a case about something else can
+reach the thing it tests.
+EOF
 printf '# Fixture\n\n## 3. House rules\n\n- one rule.\n' \
   > "$FR/seed/specs/README.md"
 git -C "$FR/seed" add -A
@@ -885,9 +906,18 @@ gspr "$c13" review 7 >"$c13/r2.out" 2>&1 \
   || fail "FR-013 round 2 reused the base ref from clone time"; ok
 [[ $(git -C "$RV" rev-parse HEAD) == "$PR_HEAD" ]] \
   || fail "FR-013 round 2 moved HEAD off the PR head"; ok
-# and it never went through $MAIN, whose own origin/dev is still stale
-[[ $(git -C "$FR/main" rev-parse refs/remotes/origin/dev) == "$DEV0" ]] \
-  || fail "FR-013 the fixture no longer proves independence from \$MAIN"; ok
+# ...and it went to the REMOTE, not through $MAIN. ENS-GSP-FREEZE-001
+# FR-008 moved this line's premise: guard 1 now fetches origin/<base>
+# and origin/<branch> into $MAIN before the review clone is made, so
+# $MAIN's own origin/dev is deliberately no longer stale and cannot
+# carry the claim. What carries it is the clone's own remote - set to
+# $MAIN's origin URL, never to $MAIN - plus the two assertions above,
+# which show the clone's ref advanced on round 2 with HEAD unmoved.
+[[ $(git -C "$RV" remote get-url origin) \
+   == $(git -C "$FR/main" remote get-url origin) ]] \
+  || fail "FR-013 the review clone does not fetch from the remote"; ok
+[[ $(git -C "$RV" remote get-url origin) != "$FR/main" ]] \
+  || fail "FR-013 the review clone fetches through \$MAIN"; ok
 
 # --- FR-014: too far behind fails fast, with the rebase command ------
 c14="$K/c-fr014"; newcache "$c14"
@@ -1049,8 +1079,14 @@ git -C "$FR/seed" push -q origin "HEAD:refs/pull/11/head"
 git -C "$FR/seed" push -q origin feat/nospecs
 git -C "$FR/seed" checkout -q dev
 c43b="$K/c-headroot-fallback"; newcache "$c43b"
+# This head deliberately DELETES specs/ wholesale, which is exactly what
+# ENS-GSP-FREEZE-001's guard 1 refuses (a `D` on a governing document,
+# beside a non-specs/ path, is its `mixed` class). The case is about the
+# reading-pack fallback, not about the freeze stop, so it carries §2.2's
+# recorded operator direction rather than weakening the guard.
 GH_BRANCH=feat/nospecs GH_HEAD_OID="$PR11_HEAD" IO_HEAD="$PR11_HEAD" \
   GH_BODY="Decisions: OD-MAINONLY-001" GSP_READING=auto \
+  GSP_SPEC_FREEZE_OVERRIDE="fixture deletes specs/ on purpose, 2026-11-20" \
   gspq "$c43b" review 11 >"$c43b/out" 2>&1 \
   || fail "§4.3 fallback review failed: $(tail -20 "$c43b/out")"
 grep -q 'resolving the brief against' "$c43b/out" \

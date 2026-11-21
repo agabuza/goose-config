@@ -20,6 +20,7 @@ libexec/gsp-circuit
 libexec/gsp-clean
 libexec/gsp-decide
 libexec/gsp-drift
+libexec/gsp-freeze
 libexec/gsp-metrics
 libexec/gsp-models
 libexec/gsp-quota

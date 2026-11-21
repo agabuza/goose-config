@@ -50,6 +50,10 @@ for a in "$@"; do
   prev=$a
 done
 case "$want" in
+  # ENS-GSP-FREEZE-001 FR-008: guard 1 asks for both fields in ONE call.
+  headRefName,baseRefName)
+    printf '%s\t%s\n' "${GH_SHIM_BRANCH:-spec/thing}" \
+                       "${GH_SHIM_BASE:-dev}" ;;
   headRefName) printf '%s\n' "${GH_SHIM_BRANCH:-spec/thing}" ;;
   files)       printf '%s\n' "${GH_SHIM_FILES:-specs/THING_SPEC.md}" ;;
   headRefOid)  ;;   # head unknown: the review marker is skipped

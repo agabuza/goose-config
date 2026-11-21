@@ -1274,8 +1274,20 @@ if pq_run "$PQ_CACHE7" "$repo/recipes" paraphrase no-such-document.md \
      >/dev/null 2>"$PQ/nodoc.err"; then
   fail "FR-017 an unresolvable document should exit non-zero"
 fi; ok
-[[ -z $(find "$PQ_CACHE7" -type f 2>/dev/null) ]] \
+# FR-025 (v1.0.3) makes `resolve_spec`'s own failure an incident, so a
+# refusal now leaves `incidents.log` - the orchestrator's audit log, not
+# the paraphrase FR-017 forbids - and, because a log now exists at all,
+# the day-stamp and lock ENS-GSP-TELE-001 FR-018's retention sweep
+# writes from the exit path. Neither is per-document state. The incident
+# row is asserted rather than tolerated, which is also FR-025 proven
+# through a real command and not only through the sourced function.
+[[ -z $(find "$PQ_CACHE7" -type f ! -name incidents.log \
+          ! -name 'telemetry-prune.*' 2>/dev/null) ]] \
   || fail "FR-017 the unresolvable-document refusal wrote a file"; ok
+[[ $(awk -F'\t' '$3 == "spec" && $5 == "unresolved"' \
+       "$PQ_CACHE7/incidents.log" | wc -l) == 1 ]] \
+  || fail "FR-025 gsp paraphrase filed no unresolved-spec incident:
+$(cat "$PQ_CACHE7/incidents.log" 2>/dev/null)"; ok
 
 # --- FR-017 item 5: opt-in and manual - nothing calls it -------------
 # Every lane in bin/gsp runs its steps as `"$0" <cmd>`, so one grep
@@ -1331,3 +1343,245 @@ if bad:
     sys.exit("multi-line parameter breaks YAML:\n" + "\n".join(bad))
 PY
 ok
+
+# =====================================================================
+# §6.9 (FR-022..FR-025): `resolve_spec` finds an id across every
+# registered worktree, honestly, and files an incident when it finds
+# nothing.
+#
+# The REAL function, sourced from bin/gsp's own library half - the awk
+# split tests/amendment:146 uses - never a hand-written copy of the same
+# search order, which could drift from the one every lane calls.
+#
+# Offline like the rest of the suite (FR-015): local git fixtures, no
+# network, no model call, and GSP_SPEC_INDEX pointed at a path that does
+# not exist - which is itself the assertion that an id no longer
+# resolves through $MAIN's prebuilt index (FR-022, FR-024).
+# =====================================================================
+RS="$tmp/specq-resolve"; mkdir -p "$RS/home"
+RSLIB="$RS/gsp-lib.sh"
+awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$RSLIB"
+for _f in resolve_spec resolve_spec_trees resolve_spec_by_id \
+          resolve_spec_branch_tree resolve_spec_die; do
+  grep -q "^$_f() {" "$RSLIB" \
+    || fail "FR-022 bin/gsp's library half lost $_f"
+done; unset _f; ok
+
+# rs_doc <path> <id>: a governing document stating its own id in the
+# header FR-022 matches on, and nothing else.
+rs_doc() {
+  mkdir -p "$(dirname "$1")"
+  printf '# %s\n\n**Specification ID:** %s\n**Version:** 1.0.0\n' \
+    "${1##*/}" "$2" > "$1"
+}
+
+# The one snippet every case drives. $RS_BR decides whether the branch
+# argument is passed at all, so "no branch" is an absent argument rather
+# than an empty one - the shape every call site but `gsp specpr` uses.
+# RS_HERE=1 restores the caller's directory, which bin/gsp:155 leaves
+# for $MAIN because `gh` resolves a repository from git context.
+cat > "$RS/resolve.sh" <<'EOF'
+[[ ${RS_HERE:-0} == 1 ]] && cd "$ORIGPWD"
+if [[ -n ${RS_BR:-} ]]; then resolve_spec "$RS_ARG" "$RS_BR"
+else resolve_spec "$RS_ARG"; fi
+EOF
+
+# rs_run <main> <cwd> <cache> <arg> [branch] : resolve_spec called the
+# way bin/gsp calls it, with a throw-away cache per invocation so
+# FR-025's row count is the row count of ONE failing call.
+rs_run() {
+  local main=$1 cwd=$2 cache=$3; mkdir -p "$cache"
+  env PATH="$PATH" HOME="$RS/home" \
+    GSP_MAIN="$main" GSP_CACHE="$cache" GSP_REPO=fixture/repo \
+    GSP_NO_DRIFT_CHECK=1 GSP_SPEC_INDEX="$RS/no-such-index" \
+    RS_HERE="${RS_HERE:-0}" RS_ARG="${4:-}" RS_BR="${5:-}" \
+    bash -euo pipefail -c 'cd "$3"; source "$1"; source "$2"' \
+      _ "$RSLIB" "$RS/resolve.sh" "$cwd"
+}
+
+# rs_rows <cache> : the incident rows FR-025 asks for, and only those.
+rs_rows() {
+  awk -F'\t' '$3 == "spec" && $5 == "unresolved"' \
+    "$1/incidents.log" 2>/dev/null | wc -l | tr -d ' '
+}
+
+# --- FR-022: an id inside another registered worktree resolves --------
+# $MAIN holds a different document; the one other registered worktree
+# holds the id, uncommitted, because resolve_spec reads the worktree's
+# own files and not its index.
+RS1="$RS/one"; mkdir -p "$RS1"
+git init -q "$RS1/main"
+rs_doc "$RS1/main/specs/features/other/OTHER_SPECIFICATION.md" \
+  ENS-RS-OTHER-001
+git -C "$RS1/main" add -A >/dev/null
+git -C "$RS1/main" commit -qm "fixture" >/dev/null
+git -C "$RS1/main" worktree add -q -b feat/rs-only "$RS1/only" HEAD
+RS1_WANT="$RS1/only/specs/features/only/ONLY_SPECIFICATION.md"
+rs_doc "$RS1_WANT" ENS-RS-ONLY-001
+rs_got=$(rs_run "$RS1/main" "$RS1/main" "$RS1/c1" ENS-RS-ONLY-001) \
+  || fail "FR-022 an id in a registered worktree did not resolve"
+[[ $rs_got == "$RS1_WANT" ]] \
+  || fail "FR-022 resolved '$rs_got', want '$RS1_WANT'"; ok
+# and $MAIN's own document still wins when $MAIN carries the id - the
+# place the prebuilt index used to be the only route to.
+rs_got=$(rs_run "$RS1/main" "$RS1/main" "$RS1/c2" ENS-RS-OTHER-001) \
+  || fail "FR-022 an id in \$MAIN did not resolve"
+[[ $rs_got == "$RS1/main/specs/features/other/OTHER_SPECIFICATION.md" ]] \
+  || fail "FR-022 \$MAIN's own document resolved to '$rs_got'"; ok
+
+# --- FR-022: a named branch's worktree is searched first -------------
+# Two registered worktrees carry one id. `git worktree list` reports
+# $MAIN first (asserted, not assumed), so the branch argument is the
+# only thing that can move the answer.
+RS2="$RS/two"; mkdir -p "$RS2"
+git init -q "$RS2/main"
+rs_doc "$RS2/main/specs/features/dup/DUP_SPECIFICATION.md" ENS-RS-DUP-001
+git -C "$RS2/main" add -A >/dev/null
+git -C "$RS2/main" commit -qm "fixture" >/dev/null
+git -C "$RS2/main" worktree add -q -b feat/rs-dup "$RS2/dup" HEAD
+rs_doc "$RS2/dup/specs/features/dup/DUP_SPECIFICATION.md" ENS-RS-DUP-001
+[[ $(git -C "$RS2/main" worktree list --porcelain \
+       | awk '/^worktree /{print $2; exit}') == "$RS2/main" ]] \
+  || fail "FR-022 fixture: git worktree list does not report \$MAIN first"
+ok
+rs_got=$(rs_run "$RS2/main" "$RS2/main" "$RS2/c1" ENS-RS-DUP-001 \
+           feat/rs-dup) || fail "FR-022 the branch form did not resolve"
+[[ $rs_got == "$RS2/dup/specs/features/dup/DUP_SPECIFICATION.md" ]] \
+  || fail "FR-022 the named branch's worktree did not win: '$rs_got'"; ok
+# Deterministic: with no branch argument the first registered worktree
+# wins, and wins again on a repeated run.
+for _n in 1 2; do
+  rs_got=$(rs_run "$RS2/main" "$RS2/main" "$RS2/c-$_n" ENS-RS-DUP-001) \
+    || fail "FR-022 run $_n did not resolve"
+  [[ $rs_got == "$RS2/main/specs/features/dup/DUP_SPECIFICATION.md" ]] \
+    || fail "FR-022 run $_n resolved '$rs_got', not \$MAIN's copy"
+done; unset _n; ok
+
+# --- FR-023: a path's order is unchanged, branch or no branch ---------
+# $ORIGPWD, $MAIN and a registered worktree each hold a DIFFERENT file
+# at the same relative path, so which copy comes back names which place
+# was searched first.
+RS3="$RS/three"; mkdir -p "$RS3/orig/specs" "$RS3/main/specs"
+git init -q "$RS3/main"
+printf 'main copy\n' > "$RS3/main/specs/RS_PATH.md"
+git -C "$RS3/main" add -A >/dev/null
+git -C "$RS3/main" commit -qm "fixture" >/dev/null
+git -C "$RS3/main" worktree add -q -b feat/rs-path "$RS3/wt" HEAD
+printf 'origpwd copy\n' > "$RS3/orig/specs/RS_PATH.md"
+printf 'worktree copy\n' > "$RS3/wt/specs/RS_PATH.md"
+for _br in "" feat/rs-path; do
+  rs_got=$(RS_HERE=1 rs_run "$RS3/main" "$RS3/orig" "$RS3/c" \
+             specs/RS_PATH.md "$_br") \
+    || fail "FR-023 a path with branch '$_br' did not resolve"
+  [[ $(cd "$RS3/orig" && cat "$rs_got") == "origpwd copy" ]] \
+    || fail "FR-023 branch '$_br' moved a path resolution: '$rs_got'"
+done; unset _br; ok
+# And from $MAIN itself, where "as given" misses: $ORIGPWD is still
+# tried before any registered worktree, with and without a branch.
+rm -f "$RS3/main/specs/RS_PATH.md"
+for _br in "" feat/rs-path; do
+  rs_got=$(rs_run "$RS3/main" "$RS3/orig" "$RS3/c" \
+             specs/RS_PATH.md "$_br") \
+    || fail "FR-023 \$ORIGPWD's copy did not resolve (branch '$_br')"
+  [[ $(cat "$rs_got") == "origpwd copy" ]] \
+    || fail "FR-023 a registered worktree beat \$ORIGPWD: '$rs_got'"
+done; unset _br; ok
+
+# --- FR-024: the message names only what was searched, each once -----
+# Run with $ORIGPWD equal to $MAIN, where today's message named the same
+# directory twice as two places (§2).
+RS_PERR="$RS/path.err"
+if rs_run "$RS2/main" "$RS2/main" "$RS/c-perr" specs/NOPE.md \
+     >/dev/null 2>"$RS_PERR"; then
+  fail "FR-024 an unresolvable path argument exited 0"
+fi; ok
+grep -q 'read as a path' "$RS_PERR" \
+  || fail "FR-024 the path message does not say it was read as a path:
+$(cat "$RS_PERR")"; ok
+[[ $(grep -o "$RS2/main" "$RS_PERR" | wc -l) == 1 ]] \
+  || fail "FR-024 \$ORIGPWD and \$MAIN are named as two places:
+$(cat "$RS_PERR")"; ok
+grep -q 'document id' "$RS_PERR" \
+  && fail "FR-024 the path message claims an id lookup:
+$(cat "$RS_PERR")"; ok
+RS_IERR="$RS/id.err"
+if rs_run "$RS2/main" "$RS2/main" "$RS/c-ierr" ENS-RS-ABSENT-001 \
+     >/dev/null 2>"$RS_IERR"; then
+  fail "FR-024 an unresolvable id argument exited 0"
+fi; ok
+grep -q 'read as a document id' "$RS_IERR" \
+  || fail "FR-024 the id message does not say it was read as an id:
+$(cat "$RS_IERR")"; ok
+for _s in 'as given' "$RS2/main" "$RS/no-such-index"; do
+  grep -qF -- "$_s" "$RS_IERR" \
+    && fail "FR-024 the id message claims '$_s' was tried:
+$(cat "$RS_IERR")"
+done; unset _s; ok
+# A branch nothing is registered on is not reported as a place searched.
+RS_BERR="$RS/id-br.err"
+if rs_run "$RS2/main" "$RS2/main" "$RS/c-berr" ENS-RS-ABSENT-001 \
+     feat/rs-nowhere >/dev/null 2>"$RS_BERR"; then
+  fail "FR-024 an unresolvable id with a branch exited 0"
+fi; ok
+grep -q "no registered worktree is on branch 'feat/rs-nowhere'" \
+  "$RS_BERR" || fail "FR-024 an unregistered branch is misreported:
+$(cat "$RS_BERR")"; ok
+if rs_run "$RS2/main" "$RS2/main" "$RS/c-bdup" ENS-RS-ABSENT-001 \
+     feat/rs-dup >/dev/null 2>"$RS/id-dup.err"; then
+  fail "FR-024 an unresolvable id on a registered branch exited 0"
+fi
+grep -qF "the worktree on branch 'feat/rs-dup' ($RS2/dup)" \
+  "$RS/id-dup.err" \
+  || fail "FR-024 the branch's worktree is not named as searched:
+$(cat "$RS/id-dup.err")"; ok
+
+# --- FR-025: exactly one incident row per failing invocation ---------
+# One row, not one per place tried, so a caller that retries the same
+# unresolvable argument is not disguised as a storm of incidents.
+[[ $(rs_rows "$RS/c-perr") == 1 ]] \
+  || fail "FR-025 the path failure wrote $(rs_rows "$RS/c-perr") rows"; ok
+[[ $(rs_rows "$RS/c-ierr") == 1 ]] \
+  || fail "FR-025 the id failure wrote $(rs_rows "$RS/c-ierr") rows"; ok
+awk -F'\t' '$3 == "spec" && $5 == "unresolved" { print $4 "|" $6 }' \
+  "$RS/c-perr/incidents.log" | grep -q '^specs/NOPE.md|read as a path' \
+  || fail "FR-025 the path row's subject or detail is wrong:
+$(cat "$RS/c-perr/incidents.log")"; ok
+awk -F'\t' '$3 == "spec" && $5 == "unresolved" { print $4 "|" $6 }' \
+  "$RS/c-ierr/incidents.log" \
+  | grep -q '^ENS-RS-ABSENT-001|read as a document id' \
+  || fail "FR-025 the id row's subject or detail is wrong:
+$(cat "$RS/c-ierr/incidents.log")"; ok
+# The branch a caller named is part of the subject, so two calls on one
+# id are told apart in the log.
+awk -F'\t' '$3 == "spec" && $5 == "unresolved" { print $4 }' \
+  "$RS/c-bdup/incidents.log" \
+  | grep -qF 'ENS-RS-ABSENT-001 (feat/rs-dup)' \
+  || fail "FR-025 the branch is not in the row's subject:
+$(cat "$RS/c-bdup/incidents.log")"; ok
+# A resolution that SUCCEEDS files nothing.
+[[ $(rs_rows "$RS1/c1") == 0 ]] \
+  || fail "FR-025 a successful resolution filed an incident"; ok
+
+# --- FR-022/FR-025: the call site, and no exit around the incident ---
+# `gsp specpr` is the one call site that passes a branch; every other
+# passes one argument, so no other lane's resolution moves.
+[[ $(grep -c 'resolve_spec "[^"]*" "[^"]*"' "$repo/bin/gsp") == 1 ]] \
+  || fail "FR-022 more than one call site passes a branch:
+$(grep -n 'resolve_spec "[^"]*" "[^"]*"' "$repo/bin/gsp")"; ok
+grep -q 'resolve_spec "\$spec" "\$br"' "$repo/bin/gsp" \
+  || fail "FR-022 gsp specpr does not pass its branch to resolve_spec"; ok
+# Every failing exit goes through resolve_spec_die, so FR-025's row
+# cannot be bypassed by a later edit adding a `die` of its own.
+rs_body=$(awk '/^resolve_spec\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+            "$repo/bin/gsp")
+grep -qE '^ +die ' <<<"$rs_body" \
+  && fail "FR-025 resolve_spec dies without filing an incident:
+$rs_body"; ok
+rs_dbody=$(awk '/^resolve_spec_die\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
+             "$repo/bin/gsp")
+[[ $(grep -n 'incident spec ' <<<"$rs_dbody" | cut -d: -f1 | head -1) \
+   -lt $(grep -nE '^ +die ' <<<"$rs_dbody" | cut -d: -f1 | head -1) ]] \
+  || fail "FR-025 the incident row is not written before the first die"
+ok
+unset rs_body rs_dbody rs_got
+unset -f rs_doc rs_run rs_rows
