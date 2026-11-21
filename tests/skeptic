@@ -90,6 +90,15 @@ json.dump({"headRefOid": head, "title": title, "body": body,
         "${SK_MERGED_AT:-2026-11-20T00:00:00Z}" \
         "${SK_MERGE_SHA:-0000000000000000000000000000000000000000}" \
         "https://example.invalid/pr/1" "${SK_BASE:-main}" ;;
+    # ENS-GSP-FREEZE-001 FR-008: guard 1 asks for the head branch and
+    # the base in ONE call, as a two-field @tsv, and it runs ahead of
+    # this lane's own stop in `ready`. A shim that answered it with one
+    # field would stop every `ready` case at exit 6 before the thing
+    # under test. Ahead of `*baseRefName*)`, which answers the
+    # single-field lookup FR-005 makes.
+    *headRefName*baseRefName*)
+      printf '%s\t%s\n' "${SK_BRANCH:-feat/fixture}" \
+                         "${SK_BASE:-main}" ;;
     *headRefOid*) printf '%s\n' "${SK_HEAD:-}" ;;
     *files*) [[ -r ${SK_FILES:-} ]] && cat "$SK_FILES" || true ;;
     *body*) printf '%s\n' "${SK_BODY:-fixture body}" ;;
@@ -137,6 +146,16 @@ done; unset _r
 # that ref and detaches on it.
 #
 # skfix <name> <kind>: builds $SK/fix/<name> and $SK/fix/<name>.git.
+# The head branch name guard 1 is told the fixture PR is on. Named
+# once here and used by skfix below; the `gh` shim's heredoc is quoted
+# and cannot interpolate, so it carries the same literal as its
+# default and the case below asserts the two have not drifted apart.
+SK_FIX_BRANCH=feat/fixture
+grep -qF "SK_BRANCH:-$SK_FIX_BRANCH" "$SK/bin/gh" \
+  || fail "FR-030 the gh shim answers guard 1 with a branch that is not
+$SK_FIX_BRANCH, so the fixture's clean range would not be the one it
+classifies"; ok
+
 skfix() {
   local name=$1 kind=$2 w="$SK/fix/$1" b="$SK/fix/$1.git"
   rm -rf "$w" "$b"
@@ -146,8 +165,16 @@ skfix() {
     mkdir -p "$w/specs/features/thing" "$w/bin"
     printf 'H-01 eighty columns.\nH-05 the owner merges.\n' \
       > "$w/specs/constitution.md"
-    printf '**Specification ID:** ENS-FIX-001\n\n**FR-001.** a row.\n' \
+    # ENS-GSP-FREEZE-001 FR-012: guard 2 scores the `Status:` block of
+    # the document a build is run against, and `build-pr` reaches it
+    # before this lane's stop. `Accepted` with no clause after it is
+    # the `adopted` row - agreed - so guard 2 passes and FR-018's
+    # refusal below is the only one left. tests/freeze is where the
+    # not-agreed shapes live.
+    printf '**Specification ID:** ENS-FIX-001\n**Status:** Accepted\n' \
       > "$w/specs/features/thing/FIX_SPECIFICATION.md"
+    printf '\n**FR-001.** a row.\n' \
+      >> "$w/specs/features/thing/FIX_SPECIFICATION.md"
     printf '#!/usr/bin/env bash\necho fixture\n' > "$w/bin/tool"
   else
     mkdir -p "$w/src"
@@ -168,6 +195,21 @@ skfix() {
   git -C "$w" add -A
   git -C "$w" commit -qm "the change under review"
   git -C "$w" push -q origin HEAD:refs/pull/1/head
+  # ENS-GSP-FREEZE-001 FR-009: guard 1 runs in `ready` ahead of this
+  # lane's stop, fetches origin/<base> and origin/<branch> out of
+  # $GSP_MAIN and classifies every commit between them. The arm under
+  # test here is this suite's, so the fixture hands it a CLEAN range -
+  # one commit off the base, no path under specs/ - and the guard
+  # passes to the case below it. Built off HEAD~1, not HEAD, so the
+  # spec change that IS the PR stays on refs/pull/1/head where the
+  # Skeptic cases read it, and the working tree is left back on main
+  # at that same PR commit for the cases that commit on top of it.
+  git -C "$w" checkout -q -b "$SK_FIX_BRANCH" HEAD~1
+  printf 'export const clean = 3;\n' > "$w/clean.ts"
+  git -C "$w" add -A
+  git -C "$w" commit -qm "a clean implementation commit, no specs/ path"
+  git -C "$w" push -q origin "HEAD:refs/heads/$SK_FIX_BRANCH"
+  git -C "$w" checkout -q main
   git -C "$w" rev-parse HEAD
 }
 SK_CORPUS_HEAD=$(skfix corpus corpus) || fail "FR-030 corpus fixture"
@@ -1222,6 +1264,7 @@ skready() {   # skready <cache> <head>
       GSP_WORKTREES="$1/wt" GOOSE_RECIPE_PATH="$SK/recipes" \
       GOOSE_SESSIONS_DB="$1/absent.db" \
       GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_VERDICT_LIB="$SKVERD" \
+      GSP_FREEZE_LIB="$repo/libexec/gsp-freeze" \
       GSP_QUOTA=off GSP_RETRO=0 GSP_NO_FALLBACK=1 GSP_STALE_OK=1 \
       SK_HEAD="$2" SK_GH_CALLS="$1/gh.calls" \
       SK_GOOSE_CALLS="$1/goose.calls" \
@@ -1364,6 +1407,7 @@ env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" TMPDIR="${TMPDIR:-/tmp}" \
     GSP_REVIEWS="$_SKCA/reviews" GSP_WORKTREES="$_SKCA/wt" \
     GOOSE_RECIPE_PATH="$SK/recipes" GOOSE_SESSIONS_DB="$_SKCA/absent.db" \
     GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_QUOTA=off GSP_RETRO=0 \
+    GSP_FREEZE_LIB="$repo/libexec/gsp-freeze" \
     GSP_ASBUILT_AUTO=0 GSP_METRICS_AUTO=0 GSP_SPEC_BASE=main \
     SK_HEAD=444444444444 SK_GH_CALLS="$_SKCA/gh.calls" \
     SK_GOOSE_CALLS="$_SKCA/goose.calls" SK_STATE=MERGED \
