@@ -7,9 +7,9 @@ owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
 `OD-GSP-SPECQ-001-001`, `-002` and `OD-E06-1` are `accepted`; `-003`,
 `-004` and `-005` are `proposed` delegated calls at the defaults §6 is
 drafted to (§0.4), gating nothing.
-**Version:** 1.0.3
-**History:** see specs/changes/, newest v1.0.3
-**Date:** 2026-11-19
+**Version:** 1.0.4
+**History:** see specs/changes/, newest v1.0.4
+**Date:** 2026-11-22
 **Owners:** the repository owner (adoption, the three accepted records
 and the three proposed delegated calls of §0.4); no other approver.
 **Related specifications:** ENS-GSP-HYG-001 (FR-006, the static
@@ -26,6 +26,8 @@ change), ENS-GSP-QUOTA-001 (FR-010, the halt-before-setup ordering
 FR-003 follows), ENS-GSP-INDEP-001 (FR-008's closed checking-role list
 and FR-009's rung filter — FR-019 uses them when that unit is present
 and names the one sentence it disagrees with until then),
+ENS-GSP-SKEPTIC-001 (FR-031 item 2, naming this unit's FR-012 as the
+one follow-up specpr that moves the existence question to it),
 ENS-WORKFLOW-001 §2.4, FR-004c, FR-012 (what makes a round a round,
 which this unit's FR-018 stays outside of), FR-013, FR-014, FR-018 and
 FR-020 (the review budget and the owner-decision rules this unit works
@@ -83,10 +85,11 @@ the two new sections. Of the three, only the second can block a round,
 and only because it is an ordinary contradiction graded by the rule
 that already grades contradictions — no new blocking route is created
 (FR-011 row 2, FR-014). Whether the feature should exist at all is
-never a graded finding; it is at most one OWNER `decisions[]` entry per
-round, and only when the research brief has already named a concrete
-alternative (FR-012). A round that argues the owner out of their own
-feature has produced an opinion, not a review.
+never a graded finding, and since FR-012's amendment `spec-review`
+raises it in no form at all — not even as an OWNER `decisions[]`
+entry — because that question now belongs to ENS-GSP-SKEPTIC-001. A
+round that argues the owner out of their own feature has produced an
+opinion, not a review.
 
 ### 0.4 What is decided, and what awaits the owner's acceptance
 
@@ -532,6 +535,12 @@ that passes it, the corrected failure message and the new
 `incidents.log` row on a resolution failure (§6.9); and the
 corresponding cases in `tests/specq`.
 
+Also in scope, from v1.0.4: in `recipes/spec-review.yaml`'s check f,
+dropping the retired OWNER-routing sentences that follow row 3
+(FR-012), keeping the "never a finding, never graded" boundary
+sentence word for word; and the corresponding case in `tests/specq`.
+That edit is the implementing PR's, not this one's (below).
+
 Out of scope: `recipes/spec-author.yaml`,
 `recipes/spec-review-amendment.yaml`, `recipes/spec-verify.yaml`,
 `recipes/intake.yaml` and every other recipe; the review response schema
@@ -552,6 +561,12 @@ Also out of scope, from v1.0.3: `resolve_spec`'s path-argument search
 order, which is unchanged (§6.9 FR-023); passing a branch argument from
 any call site other than `gsp specpr`; and the index drift risk
 `spec_index` already owns, which §6.9 does not touch.
+
+Also out of scope, from v1.0.4: editing `recipes/spec-review.yaml`
+itself. ENS-GSP-FREEZE-001 guard 1 refuses an implementing PR that
+writes under `specs/`, so the recipe edit FR-012 now owes is a
+follow-up implementing PR, built after this document merges, never a
+line in this specification PR.
 
 ## 4. Alternatives considered
 
@@ -674,8 +689,8 @@ the owner decision accepting the risk.
   misses a satisfiability defect.** Noticed by: the owner, reading a
   round that found nothing load-bearing. Mitigated: FR-013 folds the
   two-section check into check e's existing bundled record finding,
-  FR-012 caps the OWNER question at one per round, FR-014 forbids any
-  budget or shape change.
+  FR-012 removes the OWNER question from check f entirely (since
+  v1.0.4), and FR-014 forbids any budget or shape change.
 - **Check f's duplication row blocks rounds over duplication that was
   not worth blocking.** Noticed by: the drafter, on a `NOT READY`
   round whose only blocking finding is row 2. **Accepted** — row 2 is
@@ -688,9 +703,10 @@ the owner decision accepting the risk.
   row 1.
 - **The lens becomes "should this feature exist", re-argued across
   rounds.** Noticed by: the owner, re-deciding a settled call in rounds
-  2 and 3. Mitigated: FR-012 — never graded, at most one `decisions[]`
-  entry, and only when the research brief already names a concrete
-  alternative (ENS-WORKFLOW-001 FR-014, FR-018).
+  2 and 3. Mitigated, since v1.0.4: FR-012 removes the route rather
+  than bounding it — `spec-review` raises the question in no form,
+  OWNER entry included; it is ENS-GSP-SKEPTIC-001's, asked once per PR
+  head and never re-raised for it (ENS-WORKFLOW-001 FR-014, FR-018).
 - **`Alternatives considered: none credible - <why>` becomes the
   universal answer, so the section prompts nothing.** Noticed by: no
   test can grade sincerity; only the owner, in review. **Accepted** —
@@ -1057,7 +1073,7 @@ the `prompt:` block and not `instructions:`.
 | ID | Requirement |
 |---|---|
 | **FR-011** | A new check **f**, after check e, with three rows. |
-| **FR-012** | "Should this exist" is at most one OWNER entry per round. |
+| **FR-012** | "Should this exist" is not spec-review's to raise at all. |
 | **FR-013** | The two sections are checked only on documents a PR adds. |
 | **FR-014** | No new severity class, no budget change, no shape change. |
 
@@ -1104,34 +1120,41 @@ the block names `MINOR`, `remove` and `check b`; that checks `a.`
 through `e.` are each still present with their text byte-identical to
 this specification's base commit; and that `version:` reads `2.5.0`.
 
-**FR-012.** Whether the feature should exist at all is reported as at
-most **one** OWNER `decisions[]` entry per round, and only when the
-research brief named a concrete alternative under §6.5's heading. It is
-never a `findings[]` entry, never graded, and never re-raised in a later
-round. Its `options` name the concrete alternative the brief named and
-the PR's own approach; its `default_taken` is the PR's approach; its
-`where` points at the brief heading. Absent a named concrete
-alternative the question is not asked at all — "this might not be
-needed" with nothing behind it is the opinion §0.3 exists to keep out.
+**FR-012.** Whether the feature should exist at all is no longer
+`spec-review`'s to raise, in any form: not a `findings[]` entry, and —
+this amendment's change — no longer an OWNER `decisions[]` entry
+either. That question now belongs to ENS-GSP-SKEPTIC-001, the role run
+once per PR head with the whole repository in view and none of the
+review thread, so it is asked by a role not already persuaded by the
+rounds that argued the PR to READY (ENS-GSP-SKEPTIC-001 §1, §2.3,
+§5.3). Check f asks it no more.
 
-This is the existing OWNER route, not a new one:
-`recipes/spec-review.yaml:238-240` already defines OWNER as never
-graded and never blocking, and the prompt already routes an OWNER item
-to `decisions[]` rather than `findings[]`
-(`recipes/spec-review.yaml:280-281` and `:287-289`).
-ENS-WORKFLOW-001 FR-014 requires
-such an item to be recorded where the owner answers the register, which
-in this corpus is `specs/state/decisions.md` — this corpus's
-`specs/README.md` has no §8, ENS-GSP-CORPUS-001 FR-006 having deleted
-it — and in the storefront corpus is that repository's own register.
-*Acceptance:* `tests/specq` asserts the check-f block names `OWNER`,
-`decisions[]`, `at most one` and `research brief`; that the sentences
-naming `OWNER` also name `never graded`; and that, splitting the block
-at its three row markers, rows 1 and 3 and the OWNER sentences name
-neither `BLOCKER` nor `MAJOR`, while row 2 names `check b` — so the
-only blocking route check f has is row 2's, and a later edit that grades
-the OWNER question or row 1 reds the gate. The assertion is per row and
-not per line: where a row's prose wraps is the implementer's.
+**Before this amendment**, check f routed the question to at most one
+OWNER `decisions[]` entry per round, conditioned on the research brief
+having named a concrete alternative under §6.5's heading
+(`recipes/spec-review.yaml:267-273`, the paragraph following row 3 at
+this document's v1.0.3). **After it**, the implementing PR that carries
+this amendment drops that routing — the `decisions[]` entry, the "at
+most one per round" cap and the research-brief condition — from check
+f entirely. It keeps, word for word, the one sentence every reader of
+check f still needs: "Whether the feature should exist at all is never
+a finding and is never graded." That sentence stays true on both sides
+of the amendment — ENS-GSP-SKEPTIC-001 does not grade it either
+(ENS-GSP-SKEPTIC-001 §5.12) — so it is the one clause this amendment
+leaves standing rather than deletes.
+
+Rows 1 through 3 of FR-011 are untouched by this amendment, and checks
+a through e are untouched. This is a specification PR: it states what
+the implementing PR drops; it does not itself edit
+`recipes/spec-review.yaml` (ENS-GSP-FREEZE-001 guard 1).
+*Acceptance:* `tests/specq` asserts that check f's block contains the
+sentence "is never a finding and is never graded" (its exact wrap is
+the implementer's) and contains none of `OWNER`, `decisions[]`,
+`at most one` or `research brief` anywhere inside check f's own block;
+that FR-011's three rows read byte-identical to this specification's
+base commit; and that checks `a.` through `e.` are each still present
+with their text byte-identical to this specification's base commit
+(FR-011's existing assertion, unchanged).
 
 **FR-013.** FR-011 row 3 applies to a document the PR under review
 **creates** — a file the PR's own diff adds — and to no other. A
@@ -1153,10 +1176,11 @@ five lines each and 450 words still bound the round; the BUNDLING rule
 is unchanged; and the ROUND BUDGET `- DECIDE` rule is unchanged.
 
 What check f cannot do is introduce a *new* way for a finding to block.
-Rows 1 and 3 and the FR-012 OWNER entry can never change a verdict:
-row 1 is MINOR and row 3 rides check e's record finding, both of which
-ENS-WORKFLOW-001 FR-004c keeps advisory, and an OWNER `decisions[]`
-entry is never graded. Row 2 can change a verdict, because it is an
+Rows 1 and 3 can never change a verdict: row 1 is MINOR and row 3 rides
+check e's record finding, both of which ENS-WORKFLOW-001 FR-004c keeps
+advisory. Since FR-012's amendment check f produces no OWNER entry of
+its own at all, so rows 1 through 3 are the whole of what it can
+surface. Row 2 can change a verdict, because it is an
 ordinary check-b contradiction and check b's severity rules are
 untouched (FR-011 row 2) — the verdict rule that grades it is the
 existing one, applied to evidence check f told the reviewer to look
