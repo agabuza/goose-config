@@ -2,11 +2,11 @@
 
 **Specification ID:** ENS-GSP-HARD-001
 **Status:** Proposed — OD-GSP-HARD-001-001 is `accepted` (owner,
-2026-10-20), so FR-027's gate is satisfied for every default it covers
-and implementation may begin once this specification merges. FR-005's
-pr-fix default is 2400. OD-GSP-HARD-001-002 proposes FR-005's spec-write
-default at 2400; it is `proposed`, so FR-027 blocks implementing that
-one default until the owner accepts it.
+2026-10-20) and OD-GSP-HARD-001-002 is `accepted` (owner, 2026-11-22),
+so FR-027's gate is satisfied for every default both records cover and
+implementation may begin once this specification merges. FR-005's
+pr-fix default is 2400 and its spec-write default is 2400, confirmed
+by both records.
 **Version:** 1.0.5
 
 ## 1. Purpose
@@ -141,16 +141,16 @@ presented as a dictated constant. The owner confirmed them on
 `specs/state/decisions.md`), changing pr-fix alone from 1800 to 2400:
 on 2026-10-19 two Opus pr-fix runs were killed at 1800 s while still
 working, and the night run used `GSP_TIMEOUT_PR_FIX=2400` without a
-timeout. The seconds above are now binding defaults, except spec-write
-(below).
+timeout. The seconds above are now binding defaults, including
+spec-write's (below).
 
 spec-write's 2400 default is new in this version and is not covered by
-OD-GSP-HARD-001-001. It is proposed in
-`decisions/OD-GSP-HARD-001-002.md` (status `proposed`), on evidence
-dated 2026-11-19 (#165): `gsp define` for issue #45 was killed at 600s
-with nothing written; with `GSP_TIMEOUT_SPEC_WRITE=2400` set, the writer
-finished, committed and opened PR #164. Implementing this one default
-MUST NOT begin until the owner accepts that record — the same FR-027
+OD-GSP-HARD-001-001. It is confirmed in
+`decisions/OD-GSP-HARD-001-002.md` (status `accepted`, owner,
+2026-11-22), on evidence dated 2026-11-19 (#165): `gsp define` for
+issue #45 was killed at 600s with nothing written; with
+`GSP_TIMEOUT_SPEC_WRITE=2400` set, the writer finished, committed and
+opened PR #164. Implementing this one default passed the same FR-027
 gate OD-GSP-HARD-001-001 passed through, applied again to this single
 value.
 
@@ -410,20 +410,20 @@ that event. That event has happened: the owner accepted the record on
 2400. This gate is satisfied for every default OD-GSP-HARD-001-001
 covers and no longer blocks implementing them.
 
-OD-GSP-HARD-001-002 proposes FR-005's spec-write default at 2400,
+OD-GSP-HARD-001-002 confirmed FR-005's spec-write default at 2400,
 superseding OD-GSP-HARD-001-001 for that one value alone. The same gate
-applies to it on its own: implementation of spec-write's 2400 default
-MUST NOT begin until the owner accepts OD-GSP-HARD-001-002. It is
-`proposed`, so that one default stays blocked even though every other
-FR-005 default is clear to implement.
+applied to it on its own: implementation of spec-write's 2400 default
+MUST NOT begin until the owner accepts OD-GSP-HARD-001-002. The owner
+accepted it on 2026-11-22, so that default is now clear to implement,
+same as every other FR-005 default.
 *Acceptance:* before implementation begins, its author verifies that
 `decisions/OD-GSP-HARD-001-001.md` reads `status: accepted` — the
 register that `§8` named before ENS-GSP-CORPUS-001 FR-006 deleted it is
 now `specs/state/decisions.md`, generated from that record. Verified
 2026-10-20: the record reads `accepted`. Before implementing
 spec-write's default specifically, the author also verifies
-`decisions/OD-GSP-HARD-001-002.md` reads `status: accepted`; as of this
-version it reads `proposed`, and that one step stays blocked.
+`decisions/OD-GSP-HARD-001-002.md` reads `status: accepted`. Verified
+2026-11-22: the record reads `accepted`, so that step is clear too.
 
 ### 4.11 Status listing completeness
 

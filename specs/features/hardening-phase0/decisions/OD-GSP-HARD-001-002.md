@@ -1,13 +1,18 @@
 id: OD-GSP-HARD-001-002
 title: Confirm spec-write's FR-005 timeout default
-status: proposed
-decided_by: owner
+status: accepted
+decided_by: owner (2026-11-22, operator session)
 date: 2026-11-19
 scope: ENS-GSP-HARD-001 FR-005
 supersedes: OD-GSP-HARD-001-001 (spec-write value only)
 enforced_by: tests/run (FR-005's spec-write resolution case)
 revisit_when: spec-write is killed at 2400s while still working
 ---
+**Owner decision, 2026-11-22: accepted as proposed** (the owner, in
+the operator session). This status supersedes the drafting text
+below: where it calls this record `proposed` or blocked by FR-027, it
+records how the record was drafted, not its standing now.
+
 **Proposed: spec-write's FR-005 default becomes 2400.** `spec-write`
 (behind `gsp define`) had no named FR-005 default and fell to "every
 other recipe" 600.
@@ -33,3 +38,15 @@ role has evidence of its own.
 If the owner answers otherwise, FR-005's spec-write default takes the
 owner's number instead of 2400, and FR-005's acceptance test is
 written against that number.
+
+## Alternatives considered
+
+A different spec-write value, or keeping the 600-second catch-all,
+were the only other options; both lacked evidence of their own, where
+2400 had #165.
+
+## Risks and failure modes
+
+#165 is one data point for one run; a future spec-write attempt could
+still be killed working past 2400s, the same way pr-fix was at 1800s.
+Scope: this record sets one recipe's one default, nothing else.

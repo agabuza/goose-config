@@ -1621,7 +1621,7 @@ ENS-GSP-ASBUILT-001	agreed	adopted
 ENS-GSP-CALIB-001	agreed	authorised
 ENS-GSP-GATES-001	agreed	authorised
 ENS-GSP-METRICS-001	agreed	adopted
-ENS-GSP-HARD-001	not-agreed	unresolvable
+ENS-GSP-HARD-001	agreed	authorised
 ENS-GSP-INSTALL-001	agreed	authorised
 ENS-GSP-LADR-001	agreed	authorised
 ENS-GSP-SKILL-001	agreed	authorised
@@ -1663,8 +1663,8 @@ documents, not 22 - this case needs the new row"; ok
 [[ $(grep -c 'agreed' "$FZ_GOT") -ge 19 ]] \
   || fail "FR-015: fewer than nineteen agreed:
 $(cat "$FZ_GOT")"; ok
-[[ $(grep -c 'not-agreed' "$FZ_GOT") == 3 ]] \
-  || fail "FR-015: $(grep -c 'not-agreed' "$FZ_GOT") not-agreed, not 3:
+[[ $(grep -c 'not-agreed' "$FZ_GOT") == 2 ]] \
+  || fail "FR-015: $(grep -c 'not-agreed' "$FZ_GOT") not-agreed, not 2:
 $(grep 'not-agreed' "$FZ_GOT")"; ok
 # every row, by id, so a status-line amendment that flips one is visible
 while IFS=$'\t' read -r _id _v _c; do
