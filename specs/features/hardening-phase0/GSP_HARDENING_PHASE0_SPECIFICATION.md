@@ -2,9 +2,12 @@
 
 **Specification ID:** ENS-GSP-HARD-001
 **Status:** Proposed — OD-GSP-HARD-001-001 is `accepted` (owner,
-2026-10-20), so FR-027's gate is satisfied and implementation may begin
-once this specification merges. FR-005's pr-fix default is 2400.
-**Version:** 1.0.4
+2026-10-20) and OD-GSP-HARD-001-002 is `accepted` (owner, 2026-11-22),
+so FR-027's gate is satisfied for every default both records cover and
+implementation may begin once this specification merges. FR-005's
+pr-fix default is 2400 and its spec-write default is 2400, confirmed
+by both records.
+**Version:** 1.0.5
 
 ## 1. Purpose
 
@@ -49,6 +52,12 @@ behaviour change.
   therefore fails with the subshell's exit 1, unguarded by any fallback,
   and `set -e` (bin/gsp:8) ends the command there, truncating the listing
   after the first worktree-less PR.
+- #165: `gsp define` for issue #45 was killed at 600s with nothing
+  written, because `spec-write` had no FR-005 default of its own and
+  fell to the "every other recipe" 600; with
+  `GSP_TIMEOUT_SPEC_WRITE=2400` set, the writer finished, committed and
+  opened PR #164, then was reported as hung (see the note under
+  FR-005/FR-006).
 
 ## 3. Scope
 
@@ -121,7 +130,7 @@ or absent.
 loop is wrapped in `timeout <seconds>`, where `<seconds>` is
 `GSP_TIMEOUT_<ROLE>` if set, else a per-role default: spec-author 1200;
 spec-review, spec-verify and spec-draft 1500; pr-review 1500; pr-fix
-2400; impl 5400; every other recipe 600.
+and spec-write 2400; impl 5400; every other recipe 600.
 
 Note: the problem statement fixes the turn budgets (§4.3) and context
 limits (§4.4) by number but leaves the wall-clock minutes themselves to
@@ -132,15 +141,36 @@ presented as a dictated constant. The owner confirmed them on
 `specs/state/decisions.md`), changing pr-fix alone from 1800 to 2400:
 on 2026-10-19 two Opus pr-fix runs were killed at 1800 s while still
 working, and the night run used `GSP_TIMEOUT_PR_FIX=2400` without a
-timeout. The seconds above are now binding defaults.
+timeout. The seconds above are now binding defaults, including
+spec-write's (below).
+
+spec-write's 2400 default is new in this version and is not covered by
+OD-GSP-HARD-001-001. It is confirmed in
+`decisions/OD-GSP-HARD-001-002.md` (status `accepted`, owner,
+2026-11-22), on evidence dated 2026-11-19 (#165): `gsp define` for
+issue #45 was killed at 600s with nothing written; with
+`GSP_TIMEOUT_SPEC_WRITE=2400` set, the writer finished, committed and
+opened PR #164. Implementing this one default passed the same FR-027
+gate OD-GSP-HARD-001-001 passed through, applied again to this single
+value.
+
+Note (FR-005/FR-006): the same run that validated 2400 was then
+reported as hung, because its `goose run` stream had finished its work
+— committed, pushed, opened the PR — without closing its pipe; a caller
+watching only for the stream to close cannot tell that apart from one
+still running. `timeout` bounds wall-clock running time, not stream
+closure, and this is a true gap between the two. This change makes no
+behaviour change for it.
 
 *Acceptance:* a unit test resolves the timeout budget for each named
 recipe and for an unnamed one, asserting the seconds above —
-1200/1500/1500/1500/1500/2400/5400/600 for spec-author, spec-review,
-spec-verify, spec-draft, pr-review, pr-fix, impl and an unnamed recipe
-respectively; a second assertion sets `GSP_TIMEOUT_IMPL=99` and confirms
-it overrides impl's default. The resolver is a pure function of recipe
-name and environment.
+1200/1500/1500/1500/1500/2400/2400/5400/600 for spec-author,
+spec-review, spec-verify, spec-draft, pr-review, pr-fix, spec-write,
+impl and an unnamed recipe respectively; a second assertion sets
+`GSP_TIMEOUT_IMPL=99` and confirms it overrides impl's default; a third
+sets `GSP_TIMEOUT_SPEC_WRITE=99` and confirms it overrides spec-write's
+default. The resolver is a pure function of recipe name and
+environment.
 
 **FR-006.** Exit 124 or 137 from that `timeout` is classified `timeout`
 (new, distinct from `transient`/`fail`/`context`/`quota`/`auth`), is
@@ -377,12 +407,23 @@ owner accepts OD-GSP-HARD-001-001, confirming, changing, or rejecting the
 FR-005 timeout defaults; its proposed status blocks implementation until
 that event. That event has happened: the owner accepted the record on
 2026-10-20, keeping every proposed default except pr-fix, which becomes
-2400. This gate is satisfied and no longer blocks implementation.
+2400. This gate is satisfied for every default OD-GSP-HARD-001-001
+covers and no longer blocks implementing them.
+
+OD-GSP-HARD-001-002 confirmed FR-005's spec-write default at 2400,
+superseding OD-GSP-HARD-001-001 for that one value alone. The same gate
+applied to it on its own: implementation of spec-write's 2400 default
+MUST NOT begin until the owner accepts OD-GSP-HARD-001-002. The owner
+accepted it on 2026-11-22, so that default is now clear to implement,
+same as every other FR-005 default.
 *Acceptance:* before implementation begins, its author verifies that
 `decisions/OD-GSP-HARD-001-001.md` reads `status: accepted` — the
 register that `§8` named before ENS-GSP-CORPUS-001 FR-006 deleted it is
 now `specs/state/decisions.md`, generated from that record. Verified
-2026-10-20: the record reads `accepted`.
+2026-10-20: the record reads `accepted`. Before implementing
+spec-write's default specifically, the author also verifies
+`decisions/OD-GSP-HARD-001-002.md` reads `status: accepted`. Verified
+2026-11-22: the record reads `accepted`, so that step is clear too.
 
 ### 4.11 Status listing completeness
 
@@ -436,4 +477,4 @@ This specification is satisfied when:
 8. The owner has reviewed and merged it (ENS-WORKFLOW-001 §5); this
    specification PR itself is never self-merged.
 
-**History:** see specs/changes/, newest v1.0.4
+**History:** see specs/changes/, newest v1.0.5
