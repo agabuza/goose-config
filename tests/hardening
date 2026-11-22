@@ -323,9 +323,11 @@ ok
 
 # --- FR-005: the wall-clock budget, per role, env-overridable ---------
 cat > "$H/s-fr005.sh" <<'EOF'
+# ENS-GSP-SKEPTIC-001 FR-025 adds the `skeptic 1500` row: a named arm,
+# never the 600s catch-all.
 for pair in "spec-author 1200" "spec-review 1500" "spec-verify 1500" \
             "spec-draft 1500" "pr-review 1500" "pr-fix 1800" \
-            "impl 5400" "probe 600" "retro 600"; do
+            "impl 5400" "probe 600" "retro 600" "skeptic 1500"; do
   set -- $pair
   got=$(timeout_for "$1")
   [[ $got == "$2" ]] || { echo "timeout_for $1 = $got, want $2"; exit 1; }
@@ -422,9 +424,10 @@ grep -q 'GOOSE_MAX_TURNS: 150' "$repo/config.yaml" \
 
 # --- FR-010: per-role GOOSE_CONTEXT_LIMIT -----------------------------
 cat > "$H/s-fr010.sh" <<'EOF'
+# ENS-GSP-SKEPTIC-001 FR-025 adds the `skeptic 160000` row.
 for pair in "spec-author 96000" "pr-fix 96000" "spec-write 96000" \
             "spec-review 160000" "spec-verify 160000" \
-            "pr-review 160000" "impl 160000"; do
+            "pr-review 160000" "impl 160000" "skeptic 160000"; do
   set -- $pair
   got=$(context_limit_for "$1")
   [[ $got == "$2" ]] || { echo "context_limit_for $1 = $got"; exit 1; }

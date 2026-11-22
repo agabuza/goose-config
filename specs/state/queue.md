@@ -3,6 +3,4 @@
 | # | Title | Branch |
 |---|---|---|
 | #168 | spec(gsp-hard): v1.0.5 FR-005 gives spec-write its own 2400s timeout | spec/hard-spec-write-timeout |
-| #169 | feat(gsp-specq): resolve_spec finds an id across every worktree (ENS-GSP-SPECQ-001 FR-022..FR-025) | feat/gsp-spec-quality-pr167 |
-| #170 | feat(gsp-freeze): ENS-GSP-FREEZE-001 two mechanical spec-freeze stops | feat/gsp-spec-freeze-guard-pr164 |
-| #172 | spec(gsp-skeptic): ENS-GSP-SKEPTIC-001 a blocking Skeptic lane on every PR | spec/you-are-the-spec-author-for-this-change- |
+| #173 | feat(gsp-skeptic): implement ENS-GSP-SKEPTIC-001 — a blocking Skeptic lane on every PR | feat/gsp-skeptic-lane-pr172 |

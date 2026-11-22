@@ -1,0 +1,2396 @@
+# ENS-GSP-SKEPTIC-001: one case per FR row, sourced by tests/run after
+# tests/independence and before tests/corpus (FR-030).
+#
+# Sourced there for the reason tests/independence and tests/ladder are:
+# tests/run stops at its first failure, and a case placed behind an
+# unrelated red one would never run.
+#
+# Every case is offline. `gh` and `goose` are shims on PATH, every run
+# gets a throw-away $GSP_CACHE of its own, and nothing reads the live
+# ~/.cache/gsp or the live corpus. Two fixture repositories are built
+# (FR-030): one shaped like this corpus - a specs/ tree, a constitution,
+# a bin/ - and one shaped like nothing here - src/, package.json and NO
+# specs/ directory. The second is what proves the lane carries no
+# per-repository code (OD-GSP-SKEPTIC-001-005).
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+SK="$tmp/skeptic"
+mkdir -p "$SK/bin" "$SK/home" "$SK/recipes" "$SK/fix"
+SKLIB_SRC="$repo/libexec/gsp-skeptic"
+SKVERD="$repo/libexec/gsp-verdict"
+
+[[ -x $SKLIB_SRC ]] || fail "FR-013 libexec/gsp-skeptic is not executable"
+ok
+
+# ---------------------------------------------------------------------
+# The shims
+#
+# `gh`: every call is logged argv-first, so a case can count calls by
+# kind. Each answer comes out of a file or a variable the case sets, so
+# no case needs a second shim.
+cat > "$SK/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${SK_GH_CALLS:-/dev/null}"
+if [[ $1 == api ]]; then
+  case "${2:-}" in
+    user) printf '%s\n' "${SK_LOGIN:-fixture-owner}" ;;
+    *)    echo '[]' ;;
+  esac
+  exit 0
+fi
+if [[ $1 == pr && $2 == comment ]]; then
+  if [[ -n ${SK_COMMENT_FAIL:-} ]]; then
+    echo "gh: shimmed comment failure" >&2
+    exit 1
+  fi
+  for a in "$@"; do
+    [[ -n ${_next:-} ]] && { cat "$a" >> "${SK_POSTED:-/dev/null}"
+                             printf '\n--- end comment ---\n' \
+                               >> "${SK_POSTED:-/dev/null}"; break; }
+    [[ $a == --body-file ]] && _next=1
+  done
+  exit 0
+fi
+if [[ $1 == pr && $2 == review ]]; then
+  printf 'pr review\n' >> "${SK_PR_REVIEWS:-/dev/null}"
+  exit 0
+fi
+if [[ $1 == pr && $2 == view ]]; then
+  for a in "$@"; do
+    [[ $a == --comments ]] && {
+      cat "${SK_COMMENTS:-/dev/null}" 2>/dev/null || true; exit 0; }
+  done
+  _json=""; _q=""; _prev=""
+  for a in "$@"; do
+    case "$_prev" in
+      --json) _json=$a ;;
+      -q|--jq) _q=$a ;;
+    esac
+    _prev=$a
+  done
+  # The arm's own read is one `pr view --json headRefOid,files,title,body`
+  # with NO -q, so this answers it as the JSON object gh would print.
+  if [[ -z $_q && $_json == *files* ]]; then
+    python3 -c 'import json, os, sys
+head, title, body, flist = sys.argv[1:5]
+paths = []
+if os.path.isfile(flist):
+    paths = [{"path": p.strip()} for p in open(flist) if p.strip()]
+json.dump({"headRefOid": head, "title": title, "body": body,
+           "files": paths}, sys.stdout)' \
+      "${SK_HEAD:-}" "${SK_TITLE:-fixture title}" \
+      "${SK_BODY:-fixture body}" "${SK_FILES:-/dev/null}"
+    exit 0
+  fi
+  case "$_json" in
+    # `build-pr`'s own metadata read, whose -q is a five-field @tsv.
+    *mergeCommit*)
+      printf '%s\t%s\t%s\t%s\t%s\n' "${SK_STATE:-MERGED}" \
+        "${SK_MERGED_AT:-2026-11-20T00:00:00Z}" \
+        "${SK_MERGE_SHA:-0000000000000000000000000000000000000000}" \
+        "https://example.invalid/pr/1" "${SK_BASE:-main}" ;;
+    # ENS-GSP-FREEZE-001 FR-008: guard 1 asks for the head branch and
+    # the base in ONE call, as a two-field @tsv, and it runs ahead of
+    # this lane's own stop in `ready`. A shim that answered it with one
+    # field would stop every `ready` case at exit 6 before the thing
+    # under test. Ahead of `*baseRefName*)`, which answers the
+    # single-field lookup FR-005 makes.
+    *headRefName*baseRefName*)
+      printf '%s\t%s\n' "${SK_BRANCH:-feat/fixture}" \
+                         "${SK_BASE:-main}" ;;
+    *headRefOid*) printf '%s\n' "${SK_HEAD:-}" ;;
+    *files*) [[ -r ${SK_FILES:-} ]] && cat "$SK_FILES" || true ;;
+    *body*) printf '%s\n' "${SK_BODY:-fixture body}" ;;
+    *baseRefName*) printf '%s\n' "${SK_BASE:-main}" ;;
+    *state*) printf '%s\n' "${SK_STATE:-OPEN}" ;;
+    *) echo '{}' ;;
+  esac
+  exit 0
+fi
+echo '{}'
+EOF
+
+# `goose`: records its whole argv, prints the envelope the case chose as
+# the final line of a capture that also carries narration - the shape
+# `extract_candidate` has to scan past.
+cat > "$SK/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${SK_GOOSE_CALLS:-/dev/null}"
+if [[ -n ${SK_GOOSE_ARGV:-} ]]; then
+  for a in "$@"; do printf '%s\n' "$a" >> "$SK_GOOSE_ARGV"; done
+fi
+# `goose is ready` is the banner classify_out reads to tell a local
+# failure from a provider one; a shim without it is filed `local` and
+# the ladder stops before the capture is ever parsed.
+echo "goose is ready"
+echo "reading the diff"
+if [[ -n ${SK_ENVELOPE:-} && -r ${SK_ENVELOPE:-} ]]; then
+  cat "$SK_ENVELOPE"
+fi
+exit "${SK_GOOSE_EXIT:-0}"
+EOF
+chmod +x "$SK/bin/gh" "$SK/bin/goose"
+
+# The recipe directory every run is pointed at: the real skeptic recipe
+# (the cases that assert on the prompt need the real one) plus stubs for
+# anything a driven arm might resolve.
+cp "$repo/recipes/skeptic.yaml" "$SK/recipes/skeptic.yaml"
+for _r in pr-review spec-review ready pr-fix impl spec-author; do
+  printf '# skeptic fixture: %s\n' "$_r" > "$SK/recipes/$_r.yaml"
+done; unset _r
+
+# ---------------------------------------------------------------------
+# FR-030: the two fixture repositories, each with a real bare origin and
+# a real `refs/pull/<n>/head`, because `review_clone_sync` clones, fetches
+# that ref and detaches on it.
+#
+# skfix <name> <kind>: builds $SK/fix/<name> and $SK/fix/<name>.git.
+# The head branch name guard 1 is told the fixture PR is on. Named
+# once here and used by skfix below; the `gh` shim's heredoc is quoted
+# and cannot interpolate, so it carries the same literal as its
+# default and the case below asserts the two have not drifted apart.
+SK_FIX_BRANCH=feat/fixture
+grep -qF "SK_BRANCH:-$SK_FIX_BRANCH" "$SK/bin/gh" \
+  || fail "FR-030 the gh shim answers guard 1 with a branch that is not
+$SK_FIX_BRANCH, so the fixture's clean range would not be the one it
+classifies"; ok
+
+skfix() {
+  local name=$1 kind=$2 w="$SK/fix/$1" b="$SK/fix/$1.git"
+  rm -rf "$w" "$b"
+  git init -q --bare "$b"
+  git init -q "$w"
+  if [[ $kind == corpus ]]; then
+    mkdir -p "$w/specs/features/thing" "$w/bin"
+    printf 'H-01 eighty columns.\nH-05 the owner merges.\n' \
+      > "$w/specs/constitution.md"
+    # ENS-GSP-FREEZE-001 FR-012: guard 2 scores the `Status:` block of
+    # the document a build is run against, and `build-pr` reaches it
+    # before this lane's stop. `Accepted` with no clause after it is
+    # the `adopted` row - agreed - so guard 2 passes and FR-018's
+    # refusal below is the only one left. tests/freeze is where the
+    # not-agreed shapes live.
+    printf '**Specification ID:** ENS-FIX-001\n**Status:** Accepted\n' \
+      > "$w/specs/features/thing/FIX_SPECIFICATION.md"
+    printf '\n**FR-001.** a row.\n' \
+      >> "$w/specs/features/thing/FIX_SPECIFICATION.md"
+    printf '#!/usr/bin/env bash\necho fixture\n' > "$w/bin/tool"
+  else
+    mkdir -p "$w/src"
+    printf '{"name":"bare-fixture","private":true}\n' > "$w/package.json"
+    printf 'export const a = 1;\n' > "$w/src/a.ts"
+  fi
+  git -C "$w" add -A
+  git -C "$w" commit -qm "fixture base"
+  git -C "$w" remote add origin "$b"
+  git -C "$w" push -q origin HEAD:refs/heads/main
+  # one change on top, which is the PR
+  if [[ $kind == corpus ]]; then
+    printf '\n**FR-002.** a second row.\n' \
+      >> "$w/specs/features/thing/FIX_SPECIFICATION.md"
+  else
+    printf 'export const b = 2;\n' >> "$w/src/a.ts"
+  fi
+  git -C "$w" add -A
+  git -C "$w" commit -qm "the change under review"
+  git -C "$w" push -q origin HEAD:refs/pull/1/head
+  # ENS-GSP-FREEZE-001 FR-009: guard 1 runs in `ready` ahead of this
+  # lane's stop, fetches origin/<base> and origin/<branch> out of
+  # $GSP_MAIN and classifies every commit between them. The arm under
+  # test here is this suite's, so the fixture hands it a CLEAN range -
+  # one commit off the base, no path under specs/ - and the guard
+  # passes to the case below it. Built off HEAD~1, not HEAD, so the
+  # spec change that IS the PR stays on refs/pull/1/head where the
+  # Skeptic cases read it, and the working tree is left back on main
+  # at that same PR commit for the cases that commit on top of it.
+  git -C "$w" checkout -q -b "$SK_FIX_BRANCH" HEAD~1
+  printf 'export const clean = 3;\n' > "$w/clean.ts"
+  git -C "$w" add -A
+  git -C "$w" commit -qm "a clean implementation commit, no specs/ path"
+  git -C "$w" push -q origin "HEAD:refs/heads/$SK_FIX_BRANCH"
+  git -C "$w" checkout -q main
+  git -C "$w" rev-parse HEAD
+}
+SK_CORPUS_HEAD=$(skfix corpus corpus) || fail "FR-030 corpus fixture"
+SK_BARE_HEAD=$(skfix bare bare) || fail "FR-030 bare fixture"
+ok
+
+# envelope <file> <mode> <verdict> <head> <json-points> [costs]
+skenv() {
+  python3 - "$@" <<'PY'
+import json, sys
+path, mode, verdict, head, points = sys.argv[1:6]
+costs = sys.argv[6] if len(sys.argv) > 6 else "a round a week"
+json.dump({"schema_version": "1.0", "mode": mode, "verdict": verdict,
+           "head": head, "points": json.loads(points),
+           "doing_nothing_costs": costs}, open(path, "w"))
+PY
+}
+# Two point lists, assembled rather than written on one line: H-01's
+# 80-column rule applies to every hand-written line in this repository,
+# JSON literals included.
+SKPT='[{"what":"the lane rebuilds the clone",'
+SKPT+='"alternative":"reuse review_clone_sync",'
+SKPT+='"evidence":"bin/tool:1"}]'
+SKPT_SPEC='[{"what":"the scope is wider than the problem",'
+SKPT_SPEC+='"alternative":"one arm, not seven",'
+SKPT_SPEC+='"evidence":"ENS-FIX-001 FR-001"}]'
+
+# skrun <case> <fixture> <args...> : one `gsp <args>` in its own cache.
+# Sets $SKC (the cache), $SKRC (the kept exit status) and leaves the
+# streams in $SKC/out and $SKC/err. Every SK_* the shims read is taken
+# from this shell, so a case sets them before calling.
+SKN=0
+skrun() {
+  local case=$1 fixture=$2; shift 2
+  SKN=$(( SKN + 1 )); SKC="$SK/run-$case-$SKN"; mkdir -p "$SKC"
+  SKRC=0
+  env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" \
+      TMPDIR="${TMPDIR:-/tmp}" \
+      GIT_CONFIG_COUNT="${GIT_CONFIG_COUNT:-}" \
+      GIT_CONFIG_KEY_0="${GIT_CONFIG_KEY_0:-}" \
+      GIT_CONFIG_VALUE_0="${GIT_CONFIG_VALUE_0:-}" \
+      GIT_CONFIG_KEY_1="${GIT_CONFIG_KEY_1:-}" \
+      GIT_CONFIG_VALUE_1="${GIT_CONFIG_VALUE_1:-}" \
+      GIT_CONFIG_KEY_2="${GIT_CONFIG_KEY_2:-}" \
+      GIT_CONFIG_VALUE_2="${GIT_CONFIG_VALUE_2:-}" \
+      GSP_REPO=fixture/skeptic GSP_CACHE="$SKC" \
+      GSP_MAIN="$SK/fix/$fixture" GSP_REVIEWS="$SKC/reviews" \
+      GSP_WORKTREES="$SKC/wt" \
+      GOOSE_RECIPE_PATH="$SK/recipes" GOOSE_SESSIONS_DB="$SKC/absent.db" \
+      GSP_SKEPTIC_LIB="${SK_LIB_OVERRIDE:-$SKLIB_SRC}" \
+      GSP_VERDICT_LIB="${SK_VERD_OVERRIDE:-$SKVERD}" \
+      GSP_DECIDE_LIB="$repo/libexec/gsp-decide" \
+      GSP_CASE_LIB="$repo/libexec/gsp-case" \
+      GSP_SPEC_INDEX="$repo/libexec/gsp-spec-index" \
+      GSP_QUOTA="${SK_QUOTA:-off}" GSP_ASBUILT_AUTO=0 GSP_METRICS_AUTO=0 \
+      GSP_NO_FALLBACK=1 GSP_DASHSCOPE=0 GSP_RETRO=0 \
+      GSP_SKEPTIC="${SK_SEAM:-on}" \
+      GSP_SKEPTIC_MAX_RUNS="${SK_MAX_RUNS:-3}" \
+      GSP_FORCE="${SK_FORCE:-0}" \
+      GSP_TIMEOUT_SKEPTIC="${SK_TMO:-}" \
+      GSP_SKEPTIC_FALLBACK_PROVIDER="${SK_FBP:-}" \
+      GSP_SKEPTIC_FALLBACK_MODEL="${SK_FBM:-}" \
+      SK_HEAD="${SK_HEAD:-}" SK_TITLE="${SK_TITLE:-fixture title}" \
+      SK_BODY="${SK_BODY:-fixture body}" SK_BASE="${SK_BASE:-main}" \
+      SK_FILES="${SK_FILES:-}" SK_COMMENTS="${SK_COMMENTS:-}" \
+      SK_ENVELOPE="${SK_ENVELOPE:-}" SK_GOOSE_EXIT="${SK_GOOSE_EXIT:-0}" \
+      SK_COMMENT_FAIL="${SK_COMMENT_FAIL:-}" SK_LOGIN="${SK_LOGIN:-}" \
+      SK_GH_CALLS="$SKC/gh.calls" SK_GOOSE_CALLS="$SKC/goose.calls" \
+      SK_GOOSE_ARGV="$SKC/goose.argv" SK_POSTED="$SKC/posted" \
+      SK_PR_REVIEWS="$SKC/pr-reviews" \
+      bash "$repo/bin/gsp" "$@" > "$SKC/out" 2> "$SKC/err" || SKRC=$?
+}
+# `grep -c` prints 0 AND exits 1 on no match, so every counter here
+# goes through one helper that reads the count and drops the status -
+# an `|| echo 0` fallback would print a SECOND zero and break `[[ ]]`.
+sknum() {   # sknum <file> <pattern> -> the match count, always one line
+  local f=$1 p=$2 n
+  [[ -r $f ]] || { echo 0; return 0; }
+  n=$(grep -c -- "$p" "$f" || true)
+  echo "${n:-0}"
+}
+skcount() { sknum "$SKC/$1" "${2:-.}"; }
+# gh calls by kind: `pr view`, `pr comment`, `api user`, ...
+skgh() { sknum "$SKC/gh.calls" "^$1"; }
+# One invocation, not one line: the argv carries a multi-line diff, so
+# the count is of argv records and never of lines.
+skgoose() { sknum "$SKC/goose.calls" '^run --no-session'; }
+skposts() { sknum "$SKC/posted" '^--- end comment ---$'; }
+skincident() {   # skincident <kind> -> row count
+  [[ -r "$SKC/incidents.log" ]] || { echo 0; return 0; }
+  awk -F'\t' -v k="$1" '$3==k' "$SKC/incidents.log" | wc -l | tr -d ' '
+}
+# A file list fixture.
+skfiles() { local f="$SK/files-$1"; shift; printf '%s\n' "$@" > "$f"
+            printf '%s' "$f"; }
+
+# =====================================================================
+# FR-001: the command, the guard, one bounded run
+# ---------------------------------------------------------------------
+SK_HEAD=$SK_CORPUS_HEAD
+SK_FILES=$(skfiles spec specs/features/thing/FIX_SPECIFICATION.md)
+SK_ENVELOPE="$SK/env-spec-slimmer.json"
+skenv "$SK_ENVELOPE" spec SLIMMER "$SK_CORPUS_HEAD" "$SKPT_SPEC"
+
+skrun fr001-help corpus skeptic --help
+[[ $SKRC -eq 0 ]] || fail "FR-001 gsp skeptic --help exited $SKRC"; ok
+head -1 "$SKC/out" | grep -q '^usage: gsp skeptic <pr>' \
+  || fail "FR-001 --help printed no usage line: $(head -1 "$SKC/out")"; ok
+# What the guard must not do is leave a FILE behind - the same thing
+# tests/prguard counts, and for the same reason: $GSP_CACHE itself is
+# made unconditionally at the top of bin/gsp, and the retro directory is
+# the exit trap's, not the arm's.
+[[ $(find "$SKC" -type f -not -name out -not -name err \
+       -not -name gh.calls -not -name goose.calls -not -name goose.argv \
+       -not -name posted -not -name pr-reviews | wc -l) -eq 0 ]] \
+  || fail "FR-001 --help wrote cache state:
+$(find "$SKC" -type f)"; ok
+[[ $(skcount gh.calls) -eq 0 ]] || fail "FR-001 --help made a gh call"; ok
+
+skrun fr001-nonnum corpus skeptic notanumber
+[[ $SKRC -ne 0 ]] || fail "FR-001 'gsp skeptic notanumber' exited 0"; ok
+grep -q 'usage: gsp skeptic <pr>' "$SKC/err" \
+  || fail "FR-001 a non-numeric PR did not die on need_pr"; ok
+[[ $(skcount gh.calls) -eq 0 ]] \
+  || fail "FR-001 a non-numeric PR reached gh"; ok
+
+[[ $(grep -c 'goose_run skeptic' "$repo/bin/gsp") -eq 1 ]] \
+  || fail "FR-001 bin/gsp has $(grep -c 'goose_run skeptic' "$repo/bin/gsp") \
+'goose_run skeptic' occurrences, want exactly 1"; ok
+
+# One bounded run: one model call, one comment, one record.
+skrun fr001-run corpus skeptic 1
+[[ $SKRC -eq 0 ]] || fail "FR-001 a clean run exited $SKRC: $(cat "$SKC/err")"
+ok
+[[ $(skgoose) -eq 1 ]] \
+  || fail "FR-001 the run made $(skgoose) goose calls, want 1"; ok
+[[ $(skposts) -eq 1 ]] \
+  || fail "FR-001 the run posted $(skposts) comments, want 1"; ok
+[[ $(ls "$SKC/skeptic"/pr1-*.json | wc -l) -eq 1 ]] \
+  || fail "FR-001 the run wrote $(ls "$SKC/skeptic" | wc -l) records"; ok
+SK_FIRST_CACHE=$SKC
+
+# A second invocation at the same head: no model call, no second
+# comment. GSP_FORCE=1 spends exactly one of each.
+# A fresh cache seeded with the first run's record, so the re-run meets
+# exactly one piece of prior state and nothing else.
+_SKC2="$SK/run-fr001-again"; mkdir -p "$_SKC2"
+cp -r "$SK_FIRST_CACHE/skeptic" "$_SKC2/skeptic"
+env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" TMPDIR="${TMPDIR:-/tmp}" \
+    GSP_REPO=fixture/skeptic GSP_CACHE="$_SKC2" GSP_MAIN="$SK/fix/corpus" \
+    GSP_REVIEWS="$_SKC2/reviews" GSP_WORKTREES="$_SKC2/wt" \
+    GOOSE_RECIPE_PATH="$SK/recipes" GOOSE_SESSIONS_DB="$_SKC2/absent.db" \
+    GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_VERDICT_LIB="$SKVERD" \
+    GSP_QUOTA=off GSP_RETRO=0 GSP_NO_FALLBACK=1 \
+    SK_HEAD="$SK_CORPUS_HEAD" SK_FILES="$SK_FILES" \
+    SK_ENVELOPE="$SK_ENVELOPE" \
+    SK_GH_CALLS="$_SKC2/gh2.calls" SK_GOOSE_CALLS="$_SKC2/goose2.calls" \
+    SK_POSTED="$_SKC2/posted2" \
+    bash "$repo/bin/gsp" skeptic 1 > "$_SKC2/out2" 2> "$_SKC2/err2" \
+  || fail "FR-001 the second invocation exited non-zero"
+ok
+[[ ! -r "$_SKC2/goose2.calls" ]] \
+  || fail "FR-001 the second invocation at the same head called goose"; ok
+[[ ! -r "$_SKC2/posted2" ]] \
+  || fail "FR-001 the second invocation posted a second comment"; ok
+env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" TMPDIR="${TMPDIR:-/tmp}" \
+    GSP_REPO=fixture/skeptic GSP_CACHE="$_SKC2" GSP_MAIN="$SK/fix/corpus" \
+    GSP_REVIEWS="$_SKC2/reviews" GSP_WORKTREES="$_SKC2/wt" \
+    GOOSE_RECIPE_PATH="$SK/recipes" GOOSE_SESSIONS_DB="$_SKC2/absent.db" \
+    GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_VERDICT_LIB="$SKVERD" \
+    GSP_QUOTA=off GSP_RETRO=0 GSP_NO_FALLBACK=1 GSP_FORCE=1 \
+    SK_HEAD="$SK_CORPUS_HEAD" SK_FILES="$SK_FILES" \
+    SK_ENVELOPE="$SK_ENVELOPE" \
+    SK_GH_CALLS="$_SKC2/gh3.calls" SK_GOOSE_CALLS="$_SKC2/goose3.calls" \
+    SK_POSTED="$_SKC2/posted3" \
+    bash "$repo/bin/gsp" skeptic 1 > "$_SKC2/out3" 2> "$_SKC2/err3" \
+  || fail "FR-001 GSP_FORCE=1 exited non-zero: $(tail -3 "$_SKC2/err3")"
+ok
+[[ $(grep -c '^run --no-session' "$_SKC2/goose3.calls") -eq 1 ]] \
+  || fail "FR-001 GSP_FORCE=1 made more than one model call"; ok
+[[ $(grep -c '^--- end comment ---$' "$_SKC2/posted3") -eq 1 ]] \
+  || fail "FR-001 GSP_FORCE=1 posted more than one comment"; ok
+grep -q 'skeptic' <<<"$(sed -n '/^PG_CMDS=(/,/)$/p' "$repo/tests/prguard")" \
+  || fail "FR-001 tests/prguard's PG_CMDS does not name skeptic"; ok
+
+# =====================================================================
+# FR-002: the recipe
+# ---------------------------------------------------------------------
+python3 - "$repo/recipes/skeptic.yaml" <<'PY' || fail "FR-002 recipe"
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+assert isinstance(d, dict), "not a mapping"
+assert d["version"] == "1.0.0", d["version"]
+assert d["title"] == "Skeptic", d["title"]
+keys = [p["key"] for p in d["parameters"]]
+assert "mode" in keys, keys
+schema = d["response"]["json_schema"]
+assert schema["properties"]["verdict"]["enum"] == \
+    ["PROCEED", "SLIMMER", "RECONSIDER"], schema["properties"]["verdict"]
+assert schema["properties"]["mode"]["enum"] == ["spec", "code"]
+PY
+ok
+# There is no second Skeptic recipe (OD-GSP-SKEPTIC-001-006).
+[[ $(compgen -G "$repo/recipes/skeptic-*.yaml" | wc -l) -eq 0 ]] \
+  || fail "FR-002 a second Skeptic recipe exists"; ok
+python3 "$repo/libexec/gsp-recipe-lint" --recipes "$repo/recipes" \
+  --registry "$repo/libexec/models.json" > "$SK/lint.out" 2>&1 \
+  || fail "FR-002 gsp-recipe-lint rejects the recipe: $(cat "$SK/lint.out")"
+ok
+
+# =====================================================================
+# FR-003: the mode, decided by code
+# ---------------------------------------------------------------------
+# Five fixture file lists, with `goose` shimmed to fail if it is called.
+skmode() {   # skmode <expect> <path>...
+  local want=$1; shift
+  local f="$SK/mode-list"; printf '%s\n' "$@" > "$f"
+  local got
+  got=$(SK_GOOSE_EXIT=9 python3 "$SKLIB_SRC" mode "$f") \
+    || fail "FR-003 the classifier refused $*"
+  [[ $got == "$want" ]] \
+    || fail "FR-003 $* classified $got, want $want"
+}
+skmode spec specs/features/thing/FIX_SPECIFICATION.md specs/README.md
+skmode code src/a.ts package.json
+skmode code specs/features/thing/FIX_SPECIFICATION.md src/a.ts
+skmode spec specs/state/queue.md specs/state/decisions.md
+skmode code src/a.ts
+ok
+# An empty list is a refusal naming the PR's list, not a mode.
+: > "$SK/mode-empty"
+python3 "$SKLIB_SRC" mode "$SK/mode-empty" > "$SK/mode-empty.out" \
+  2> "$SK/mode-empty.err" && fail "FR-003 an empty file list yielded a mode"
+grep -q 'empty' "$SK/mode-empty.err" \
+  || fail "FR-003 the empty-list refusal does not say so"; ok
+# A code-mode run on the repository shaped like nothing here resolves to
+# code with no `specs/` directory anywhere (FR-030's second fixture).
+SK_HEAD=$SK_BARE_HEAD
+SK_FILES=$(skfiles bare src/a.ts package.json)
+SK_ENVELOPE="$SK/env-code-proceed.json"
+skenv "$SK_ENVELOPE" code PROCEED "$SK_BARE_HEAD" '[]' "zero today"
+skrun fr003-bare bare skeptic 1
+[[ $SKRC -eq 0 ]] || fail "FR-003 the bare fixture run exited $SKRC:
+$(tail -5 "$SKC/err")"; ok
+grep -q 'resolves to code mode' "$SKC/err" \
+  || fail "FR-003 the bare fixture did not resolve to code mode"; ok
+# The mode is written into the marker and into the record.
+grep -q 'mode=code' "$SKC/posted" \
+  || fail "FR-003 the marker carries no mode=code"; ok
+grep -q '"mode": "code"' "$SKC/skeptic"/pr1-*.json \
+  || fail "FR-003 the record carries no code mode"; ok
+
+# =====================================================================
+# FR-004 / FR-005: the two question sets
+# ---------------------------------------------------------------------
+SKRCP="$repo/recipes/skeptic.yaml"
+SKINST=$(python3 -c '
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+sys.stdout.write(d["instructions"])' "$SKRCP")
+for _w in 'make sense for THIS repository' \
+          'more efficient, streamlined or slimmer alternative' \
+          'What does doing nothing cost'; do
+  grep -qF -- "$_w" <<<"$SKINST" \
+    || fail "FR-004 the spec-mode block never says '$_w'"
+done; unset _w; ok
+for _w in 'different implementation approach' \
+          "out of line with this repository's conventions" \
+          'completely new where something existing should' \
+          'redundant'; do
+  grep -qF -- "$_w" <<<"$SKINST" \
+    || fail "FR-005 the code-mode block never says '$_w'"
+done; unset _w; ok
+grep -qF 'OPTIONAL part of this subject' <<<"$SKINST" \
+  || fail "FR-005 the recipe does not name the specification as optional"
+ok
+# `doing_nothing_costs` is required by the schema, and a spec-mode
+# envelope missing it fails validation.
+python3 - "$SKRCP" <<'PY' || fail "FR-004 schema does not require it"
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+assert "doing_nothing_costs" in d["response"]["json_schema"]["required"]
+PY
+ok
+skenv "$SK/raw-nocost.json" spec PROCEED abc '[]' ''
+python3 -c 'import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+del d["doing_nothing_costs"]
+print(json.dumps(d))' "$SK/raw-nocost.json" > "$SK/raw-nocost"
+python3 "$SKLIB_SRC" parse "$SK/raw-nocost" --mode spec \
+  > /dev/null 2> "$SK/raw-nocost.err" \
+  && fail "FR-004 a spec envelope with no doing_nothing_costs validated"
+grep -q 'doing_nothing_costs' "$SK/raw-nocost.err" \
+  || fail "FR-004 the refusal does not name doing_nothing_costs"; ok
+
+# FR-005: the rendered prompt carries the document's text when one
+# resolves, and the no-specification sentence when none does - with no
+# second `gh pr view` either way.
+SK_HEAD=$SK_BARE_HEAD
+SK_FILES=$(skfiles bare2 src/a.ts)
+SK_ENVELOPE="$SK/env-code-proceed.json"
+skrun fr005-unresolved bare skeptic 1
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-005 the unresolved case failed: $(tail -3 "$SKC/err")"; ok
+grep -q 'no governing specification' "$SKC/goose.argv" \
+  || fail "FR-005 the unresolved prompt carries no such sentence"; ok
+grep -q 'resolves to no governing' "$SKC/goose.argv" \
+  || fail "FR-005 the unresolved prompt does not state it as a fact"; ok
+# One `gh pr view` per JSON field, and never a second lookup of the
+# specification: the arm reads it out of the clone.
+# Exactly two: the arm's own one-call read, and review_clone_sync's
+# baseRefName lookup. Never a second lookup of the specification.
+[[ $(skgh 'pr view') -eq 2 ]] \
+  || fail "FR-005 the arm made $(skgh 'pr view') pr view calls, want 2:
+$(grep '^pr view' "$SKC/gh.calls")"; ok
+# Resolved: a receipt names this implementation PR and its document, and
+# the document is read out of the clone.
+SK_HEAD=$SK_CORPUS_HEAD
+SK_FILES=$(skfiles code bin/tool)
+SK_ENVELOPE="$SK/env-code-slimmer.json"
+skenv "$SK_ENVELOPE" code SLIMMER "$SK_CORPUS_HEAD" "$SKPT"
+SKC="$SK/run-fr005-resolved"; mkdir -p "$SKC"
+{ printf 'source_pr=9\n'
+  printf 'spec=specs/features/thing/FIX_SPECIFICATION.md\n'
+  printf 'implementation_pr=1\nstatus=reviewing\n'
+} > "$SKC/build-pr9.receipt"
+env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" TMPDIR="${TMPDIR:-/tmp}" \
+    GSP_REPO=fixture/skeptic GSP_CACHE="$SKC" GSP_MAIN="$SK/fix/corpus" \
+    GSP_REVIEWS="$SKC/reviews" GSP_WORKTREES="$SKC/wt" \
+    GOOSE_RECIPE_PATH="$SK/recipes" GOOSE_SESSIONS_DB="$SKC/absent.db" \
+    GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_VERDICT_LIB="$SKVERD" \
+    GSP_QUOTA=off GSP_RETRO=0 GSP_NO_FALLBACK=1 \
+    SK_HEAD="$SK_CORPUS_HEAD" SK_FILES="$SK_FILES" \
+    SK_ENVELOPE="$SK_ENVELOPE" SK_GH_CALLS="$SKC/gh.calls" \
+    SK_GOOSE_CALLS="$SKC/goose.calls" SK_GOOSE_ARGV="$SKC/goose.argv" \
+    SK_POSTED="$SKC/posted" \
+    bash "$repo/bin/gsp" skeptic 1 > "$SKC/out" 2> "$SKC/err" \
+  || fail "FR-005 the resolved case failed: $(tail -3 "$SKC/err")"
+ok
+grep -q 'specification PR #9' "$SKC/err" \
+  || fail "FR-005 the receipts step did not resolve the spec PR"; ok
+grep -q 'Specification ID:\*\* ENS-FIX-001' "$SKC/goose.argv" \
+  || fail "FR-005 the resolved prompt carries no document text"; ok
+grep -q 'no governing specification' "$SKC/goose.argv" \
+  && fail "FR-005 the resolved prompt still says none was found"; ok
+
+# =====================================================================
+# FR-006: the denied inputs
+# ---------------------------------------------------------------------
+for _k in findings prior case_file coverage round focus \
+          previous_reviewed_sha; do
+  python3 - "$SKRCP" "$_k" <<'PY' || fail "FR-006 recipe declares $_k"
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+assert sys.argv[2] not in [p["key"] for p in d["parameters"]]
+PY
+done; unset _k; ok
+# The arm's own text names no path into the denied state.
+# The arm's CODE, with its comment lines stripped: the comment above
+# the model call states the seven keys FR-006 forbids by name, which is
+# how a reader knows the omission is deliberate rather than an
+# oversight. What must name no denied path is what runs.
+awk '/^skeptic\)$/{p=1} p{print} p && /^  ;;$/{exit}' "$repo/bin/gsp" \
+  | grep -v '^[[:space:]]*#' > "$SK/arm.txt"
+[[ -s $SK/arm.txt ]] || fail "FR-006 could not slice the skeptic) arm"; ok
+# `--prior-decision` is FR-020's own flag and not the review recipe's
+# `--prior`, so the pattern is anchored on the boundary.
+for _b in 'round=' 'pr\$pr-round' 'case_path' '--prior ' '--prior=' \
+          'prior_findings' 'params findings' 'params case_file' \
+          'params focus' 'params coverage' \
+          'previous_reviewed_sha' 'ready-ack' 'research-brief'; do
+  grep -q -- "$_b" "$SK/arm.txt" \
+    && fail "FR-006 the skeptic) arm names '$_b'"
+done; unset _b; ok
+# A run whose cache HOLDS round files and a case file opens none of
+# them - proved by making those files unreadable for the run.
+SK_HEAD=$SK_CORPUS_HEAD
+SK_FILES=$(skfiles spec2 specs/features/thing/FIX_SPECIFICATION.md)
+SK_ENVELOPE="$SK/env-spec-slimmer.json"
+SKC="$SK/run-fr006"; mkdir -p "$SKC/case"
+printf '# round 1 findings\nF1 BLOCKER something\n' > "$SKC/pr1-round1.md"
+printf '# the case file\n' > "$SKC/case/pr1.md"
+chmod 000 "$SKC/pr1-round1.md" "$SKC/case/pr1.md"
+env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" TMPDIR="${TMPDIR:-/tmp}" \
+    GSP_REPO=fixture/skeptic GSP_CACHE="$SKC" GSP_MAIN="$SK/fix/corpus" \
+    GSP_REVIEWS="$SKC/reviews" GSP_WORKTREES="$SKC/wt" \
+    GOOSE_RECIPE_PATH="$SK/recipes" GOOSE_SESSIONS_DB="$SKC/absent.db" \
+    GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_VERDICT_LIB="$SKVERD" \
+    GSP_QUOTA=off GSP_RETRO=0 GSP_NO_FALLBACK=1 \
+    SK_HEAD="$SK_CORPUS_HEAD" SK_FILES="$SK_FILES" \
+    SK_ENVELOPE="$SK_ENVELOPE" SK_GH_CALLS="$SKC/gh.calls" \
+    SK_GOOSE_CALLS="$SKC/goose.calls" SK_GOOSE_ARGV="$SKC/goose.argv" \
+    SK_POSTED="$SKC/posted" \
+    bash "$repo/bin/gsp" skeptic 1 > "$SKC/out" 2> "$SKC/err"
+_rc=$?
+chmod 644 "$SKC/pr1-round1.md" "$SKC/case/pr1.md"
+[[ $_rc -eq 0 ]] \
+  || fail "FR-006 a run beside unreadable round state failed ($_rc):
+$(tail -5 "$SKC/err")"; ok
+grep -q 'BLOCKER something' "$SKC/goose.argv" \
+  && fail "FR-006 the prompt carries a round's findings"; ok
+# The prompt instructs the role not to read the PR's reviews.
+grep -qF 'Do not read the PR' <<<"$SKINST" \
+  || fail "FR-006 the prompt does not forbid reading the reviews"; ok
+
+# =====================================================================
+# FR-007: one clone, one lock, one behind-limit check
+# ---------------------------------------------------------------------
+for _s in -- '--no-hardlinks' 'DISABLED-BY-GSP' 'behind_limit='; do
+  [[ $_s == -- ]] && continue
+  [[ $(grep -c -- "$_s" "$repo/bin/gsp") -eq 1 ]] \
+    || fail "FR-007 '$_s' appears $(grep -c -- "$_s" "$repo/bin/gsp") \
+times in bin/gsp, want exactly 1"
+done; unset _s; ok
+grep -q '^review_clone_sync() {' "$repo/bin/gsp" \
+  || fail "FR-007 there is no review_clone_sync function"; ok
+[[ $(grep -c 'review_clone_sync "\$pr"' "$repo/bin/gsp") -eq 2 ]] \
+  || fail "FR-007 review_clone_sync is called by \
+$(grep -c 'review_clone_sync "\$pr"' "$repo/bin/gsp") sites, want 2"; ok
+# The pnpm bootstrap stayed in review): it is not in the function.
+awk '/^review_clone_sync\(\) \{/{p=1} p{print} p && /^\}$/{exit}' \
+  "$repo/bin/gsp" > "$SK/clonefn.txt"
+grep -q 'pnpm' "$SK/clonefn.txt" \
+  && fail "FR-007 the pnpm bootstrap moved into review_clone_sync"; ok
+# A Skeptic run takes the review lock, so it serialises with a round
+# rather than racing it.
+[[ -r "$SK/run-fr006/review-pr1.lock" ]] \
+  || fail "FR-007 a Skeptic run did not take \$GSP_CACHE/review-pr1.lock"
+ok
+
+# =====================================================================
+# FR-008 / FR-009 / FR-010: the envelope, the budget, the evidence rule
+# ---------------------------------------------------------------------
+SKTREE="$SK/tree"; mkdir -p "$SKTREE/bin"; : > "$SKTREE/bin/gsp"
+# skparse <raw-body> [extra args...] -> $SKP (the parsed JSON path),
+# $SKPRC (the kept exit status), $SK/parse.err
+skparse() {
+  local body=$1; shift
+  printf 'narration\n%s\n' "$body" > "$SK/parse.raw"
+  SKP="$SK/parse.json"; SKPRC=0
+  GSP_VERDICT_LIB="$SKVERD" python3 "$SKLIB_SRC" parse "$SK/parse.raw" \
+    --tree "$SKTREE" "$@" > "$SKP" 2> "$SK/parse.err" || SKPRC=$?
+}
+skfield() { python3 -c 'import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+k = sys.argv[2]
+v = d["envelope"].get(k) if k in d["envelope"] else d.get(k)
+print(json.dumps(v) if not isinstance(v, str) else v)' "$SKP" "$1"; }
+skdrops() { python3 -c 'import json, sys
+for d in json.load(open(sys.argv[1], encoding="utf-8"))["dropped"]:
+    print("%s\t%s" % (d["point"], d["reason"]))' "$SKP"; }
+
+PTOK='{"what":"a","alternative":"b","evidence":"bin/gsp:1"}'
+# skmk <mode> <verdict> <points-json> [costs] : build one envelope and
+# drive `parse` over it. Keeps every fixture inside 80 columns.
+skmk() {
+  local mode=$1 verdict=$2 pts=$3 costs=${4-x}; shift 3
+  [[ $# -eq 0 ]] || shift
+  skenv "$SK/mk.json" "$mode" "$verdict" h "$pts" "$costs"
+  skparse "$(cat "$SK/mk.json")" "$@"
+}
+# One valid envelope of each verdict.
+for _v in PROCEED SLIMMER RECONSIDER; do
+  if [[ $_v == PROCEED ]]; then _pts='[]'; else _pts="[$PTOK]"; fi
+  skmk code "$_v" "$_pts"
+  [[ $SKPRC -eq 0 ]] || fail "FR-008 a valid $_v envelope was refused:
+$(cat "$SK/parse.err")"
+  [[ $(skfield verdict) == "$_v" ]] \
+    || fail "FR-008 $_v came back as $(skfield verdict)"
+done; unset _v _pts; ok
+# A capture with no JSON at all.
+skparse 'there is no envelope here'
+[[ $SKPRC -ne 0 ]] || fail "FR-008 a capture with no JSON validated"; ok
+# Each required key missing in turn.
+for _k in schema_version mode verdict head points; do
+  python3 - "$SK/one.json" "$_k" <<'EOPY'
+import json, sys
+d = {"schema_version": "1.0", "mode": "code", "verdict": "PROCEED",
+     "head": "h", "points": [], "doing_nothing_costs": "x"}
+del d[sys.argv[2]]
+open(sys.argv[1], "w", encoding="utf-8").write(json.dumps(d))
+EOPY
+  skparse "$(cat "$SK/one.json")"
+  [[ $SKPRC -ne 0 ]] \
+    || fail "FR-008 an envelope with no '$_k' validated"
+  grep -q "$_k" "$SK/parse.err" \
+    || fail "FR-008 the refusal does not name the missing '$_k'"
+done; unset _k; ok
+# A verdict outside the enum.
+skmk code 'NOT READY' '[]'
+[[ $SKPRC -ne 0 ]] || fail "FR-008 a verdict outside the enum validated"; ok
+grep -q 'PROCEED, SLIMMER, RECONSIDER' "$SK/parse.err" \
+  || fail "FR-008 the enum refusal does not name the three values"; ok
+# A SLIMMER whose only point is unsupported is rewritten DOWN.
+_prose='[{"what":"a","alternative":"b",'
+_prose+='"evidence":"probably somewhere in bin/gsp"}]'
+skmk code SLIMMER "$_prose"
+[[ $SKPRC -eq 0 ]] || fail "FR-008 the rewrite case was refused"; ok
+[[ $(skfield verdict) == PROCEED ]] \
+  || fail "FR-008 a SLIMMER with no surviving point stayed \
+$(skfield verdict)"; ok
+[[ $(skfield verdict_rewritten) == true ]] \
+  || fail "FR-008 the rewrite is not reported to the caller"; ok
+# Nothing is ever corrected UPWARD: a PROCEED carrying three good points
+# is still a PROCEED, because code cannot invent a verdict either.
+skmk code PROCEED "[$PTOK,$PTOK,$PTOK]"
+[[ $(skfield verdict) == PROCEED ]] \
+  || fail "FR-008 a verdict was corrected upward to $(skfield verdict)"; ok
+
+# FR-009: at most three points, 60 words each, 400 words a comment.
+skmk code SLIMMER "[$PTOK,$PTOK,$PTOK,$PTOK]"
+[[ $(python3 -c 'import json,sys
+print(len(json.load(open(sys.argv[1]))["envelope"]["points"]))' "$SKP") \
+   -eq 3 ]] || fail "FR-009 a four-point envelope kept more than three"; ok
+skdrops | grep -qx "4	over the point budget" \
+  || fail "FR-009 the fourth point is not dropped by the point budget:
+$(skdrops)"; ok
+python3 "$SKLIB_SRC" render "$SKP" --pr 1 > "$SK/r4.md"
+grep -q 'over the point budget' "$SK/r4.md" \
+  || fail "FR-009 the comment does not name the drop reason"; ok
+# A 61-word `what` is dropped whole and named, never truncated.
+_w61=$(python3 -c 'print(" ".join("word%d" % i for i in range(61)))')
+_long='[{"what":"'"$_w61"'","alternative":"b",'
+_long+='"evidence":"bin/gsp:1"}]'
+skmk code SLIMMER "$_long"
+skdrops | grep -qx "1	over the word budget" \
+  || fail "FR-009 a 61-word what was not dropped: $(skdrops)"; ok
+python3 "$SKLIB_SRC" render "$SKP" --pr 1 > "$SK/r61.md"
+grep -q 'word60' "$SK/r61.md" \
+  && fail "FR-009 a dropped point was truncated into the comment"; ok
+# The worst case: three maximal points, a long doing-nothing and four
+# drops. The body, excluding the marker and the owner block, is at or
+# under 400 words.
+python3 - "$SK/worst.json" <<'EOPY'
+import json, sys
+long60 = " ".join("w%d" % i for i in range(60))
+pt = {"what": long60, "alternative": long60, "evidence": "bin/gsp:1"}
+bad = {"what": "x", "alternative": "", "evidence": "bin/gsp:1"}
+json.dump({"schema_version": "1.0", "mode": "spec", "verdict": "SLIMMER",
+           "head": "h" * 40, "points": [pt, pt, pt, bad, bad, bad, bad],
+           "doing_nothing_costs": " ".join(["cost"] * 300)},
+          open(sys.argv[1], "w", encoding="utf-8"))
+EOPY
+skparse "$(cat "$SK/worst.json")" --mode spec
+[[ $SKPRC -eq 0 ]] || fail "FR-009 the worst-case envelope was refused"; ok
+python3 "$SKLIB_SRC" render "$SKP" --pr 1 > "$SK/worst.md"
+_cnt=$(awk '/^### F1 - OWNER/{exit} {print}' "$SK/worst.md" | wc -w)
+[[ $_cnt -le 400 ]] \
+  || fail "FR-009 the worst-case comment body is $_cnt words, cap 400"; ok
+grep -q 'Dropped: 4 point(s) - over the point budget' "$SK/worst.md" \
+  || fail "FR-009 the collapsed drop list names no reason:
+$(grep Dropped "$SK/worst.md")"; ok
+# The collapse keeps EVERY distinct reason, so no drop becomes silent:
+# a body that does not need the collapse carries one line per drop, and
+# one that does carries all the reasons on one line.
+python3 - "$SK/manyreasons.json" <<'EOPY'
+import json, sys
+long60 = " ".join("w%d" % i for i in range(60))
+json.dump({"schema_version": "1.0", "mode": "spec", "verdict": "SLIMMER",
+           "head": "h" * 40,
+           "points": [{"what": long60, "alternative": long60,
+                       "evidence": "bin/gsp:1"},
+                      {"what": long60, "alternative": long60,
+                       "evidence": "bin/gsp:1"},
+                      {"what": "x", "alternative": "",
+                       "evidence": "bin/gsp:1"},
+                      {"what": "y", "alternative": "z",
+                       "evidence": "nope/missing.ts:3"}],
+           "doing_nothing_costs": " ".join(["cost"] * 300)},
+          open(sys.argv[1], "w", encoding="utf-8"))
+EOPY
+skparse "$(cat "$SK/manyreasons.json")" --mode spec
+python3 "$SKLIB_SRC" render "$SKP" --pr 1 > "$SK/manyreasons.md"
+for _r in 'no alternative named' 'over the point budget'; do
+  grep -qF -- "$_r" "$SK/manyreasons.md" \
+    || fail "FR-009 the collapsed list lost the reason '$_r':
+$(cat "$SK/manyreasons.md")"
+done; unset _r; ok
+[[ $(awk '/^### F1 - OWNER/{exit} {print}' "$SK/manyreasons.md" | wc -w) \
+   -le 400 ]] || fail "FR-009 the many-reason body is over the cap"; ok
+unset _w61 _cnt
+
+# FR-010: every point names an alternative and cites evidence.
+skdrop1() {   # skdrop1 <alternative> <evidence> -> the drop reason, or ''
+  local pts='[{"what":"a","alternative":'"$1"',"evidence":'"$2"'}]'
+  skmk code SLIMMER "$pts"
+  skdrops | awk -F'\t' '{print $2}'
+}
+[[ $(skdrop1 '""' '"bin/gsp:1"') == 'no alternative named' ]] \
+  || fail "FR-010 an empty alternative was kept"; ok
+[[ $(skdrop1 '"b"' '"does/not/exist.ts:4"') \
+   == 'evidence not found in the tree' ]] \
+  || fail "FR-010 a path the clone does not hold was kept"; ok
+[[ -z $(skdrop1 '"b"' '"ENS-GSP-INDEP-001 FR-009"') ]] \
+  || fail "FR-010 a document id was dropped"; ok
+[[ -z $(skdrop1 '"b"' '"§5.4"') ]] \
+  || fail "FR-010 a section reference was dropped"; ok
+[[ -z $(skdrop1 '"b"' '"FR-012"') ]] \
+  || fail "FR-010 an FR-nnn reference was dropped"; ok
+[[ -z $(skdrop1 '"b"' '"bin/gsp:1-20"') ]] \
+  || fail "FR-010 a path with a line RANGE was dropped"; ok
+[[ $(skdrop1 '"b"' '"probably somewhere in bin/gsp"') \
+   == 'no evidence cited' ]] || fail "FR-010 prose was accepted as evidence"
+ok
+# A dropped point is never reported as a weaker one: it is absent from
+# the surviving list entirely.
+_weak='[{"what":"the dropped claim","alternative":"",'
+_weak+='"evidence":"bin/gsp:1"}]'
+skmk code SLIMMER "$_weak"
+python3 "$SKLIB_SRC" render "$SKP" --pr 1 > "$SK/weak.md"
+grep -q 'the dropped claim' "$SK/weak.md" \
+  && fail "FR-010 a dropped point was reported anyway"; ok
+
+# =====================================================================
+# FR-011: one issue comment, with the marker, never a round
+# ---------------------------------------------------------------------
+SK_HEAD=$SK_CORPUS_HEAD
+SK_FILES=$(skfiles spec3 specs/features/thing/FIX_SPECIFICATION.md)
+SK_ENVELOPE="$SK/env-spec-slimmer.json"
+skrun fr011 corpus skeptic 1
+[[ $SKRC -eq 0 ]] || fail "FR-011 the run failed: $(tail -3 "$SKC/err")"; ok
+[[ $(skgh 'pr comment') -eq 1 ]] \
+  || fail "FR-011 the arm made $(skgh 'pr comment') pr comment calls"; ok
+[[ $(skgh 'pr review') -eq 0 ]] \
+  || fail "FR-011 the arm made a pr review call"; ok
+[[ ! -r "$SKC/pr-reviews" ]] || fail "FR-011 a review was submitted"; ok
+_mk='^<!-- gsp:skeptic head=[0-9a-f]{40} '
+_mk+='verdict=(PROCEED|SLIMMER|RECONSIDER) mode=(spec|code) '
+_mk+='points=[0-9]+ dropped=[0-9]+ run=[0-9]+ -->$'
+head -1 "$SKC/posted" | grep -qE "$_mk" \
+  || fail "FR-011 the first line is not the marker: $(head -1 "$SKC/posted")"
+unset _mk
+ok
+grep -q 'gsp:review round=' "$SKC/posted" \
+  && fail "FR-011 the comment carries a posted-review round marker"; ok
+grep -q 'gsp:reviewed round=' "$SKC/posted" \
+  && fail "FR-011 the comment carries a reviewed round marker"; ok
+# The body's order: verdict heading, points, drops, cost, owner block.
+python3 - "$SKC/posted" <<'EOPY' || fail "FR-011 the body is out of order"
+import re, sys
+b = open(sys.argv[1], encoding="utf-8").read()
+order = ["## Skeptic verdict:", "1. ", "Cost of doing nothing:",
+         "### F1 - OWNER - "]
+at = -1
+for token in order:
+    i = b.find(token)
+    assert i > at, "%r out of order at %d" % (token, i)
+    at = i
+assert len(re.findall(r'^### F1 - OWNER - ', b, re.M)) == 1, "not one block"
+assert "Options:" in b and "Default taken:" in b
+EOPY
+ok
+# `gsp decide`'s own gatherer finds exactly one OWNER block in the body.
+python3 - "$repo/libexec/gsp-decide" "$SKC/posted" <<'EOPY' \
+  || fail "FR-011 owner_findings_in does not find exactly one block"
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("gsp_decide", sys.argv[1])
+spec = importlib.util.spec_from_loader("gsp_decide", loader)
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+blocks = m.owner_findings_in(open(sys.argv[2], encoding="utf-8").read())
+assert len(blocks) == 1, blocks
+EOPY
+ok
+# `posted_round` and `next_round` are unchanged by the comment: the
+# Skeptic is not a round, and spends none of the round budget.
+SK_COMMENTS="$SK/comments-with-skeptic"
+cp "$SKC/posted" "$SK_COMMENTS"
+skrun fr011-rounds corpus rounds 1 || true
+_before=$(grep -c . "$SKC/out" || true)
+SK_COMMENTS=""
+skrun fr011-rounds2 corpus rounds 1 || true
+_after=$(grep -c . "$SKC/out" || true)
+[[ $_before == "$_after" ]] \
+  || fail "FR-011 a Skeptic comment changed what gsp rounds reports"; ok
+unset _before _after
+
+# =====================================================================
+# FR-012: one record per head, written before the comment
+# ---------------------------------------------------------------------
+SK_COMMENT_FAIL=1
+skrun fr012-postfail corpus skeptic 1
+SK_COMMENT_FAIL=""
+[[ $SKRC -ne 0 ]] || fail "FR-012 a failed comment post exited 0"; ok
+_rec=$(ls "$SKC/skeptic"/pr1-*.json 2>/dev/null | head -1)
+[[ -n $_rec ]] || fail "FR-012 no record after a failed comment post"; ok
+python3 - "$_rec" <<'EOPY' || fail "FR-012 the record does not validate"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+for k in ("schema_version", "pr", "head", "mode", "verdict", "run",
+          "diff_digest", "envelope", "dropped", "posted"):
+    assert k in d, k
+assert d["posted"] is False, d["posted"]
+assert "decision" not in d, "a decision exists before anyone decided"
+assert len(d["diff_digest"]) == 64, d["diff_digest"]
+EOPY
+ok
+[[ $(cat "$SKC/skeptic/pr1.runs") == 1 ]] \
+  || fail "FR-012 the run counter is $(cat "$SKC/skeptic/pr1.runs")"; ok
+# A re-run posts FROM the record, with no model call.
+_SKC3="$SK/run-fr012-replay"; mkdir -p "$_SKC3"
+cp -r "$SKC/skeptic" "$_SKC3/skeptic"
+env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" TMPDIR="${TMPDIR:-/tmp}" \
+    GSP_REPO=fixture/skeptic GSP_CACHE="$_SKC3" GSP_MAIN="$SK/fix/corpus" \
+    GSP_REVIEWS="$_SKC3/reviews" GSP_WORKTREES="$_SKC3/wt" \
+    GOOSE_RECIPE_PATH="$SK/recipes" GOOSE_SESSIONS_DB="$_SKC3/absent.db" \
+    GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_VERDICT_LIB="$SKVERD" \
+    GSP_QUOTA=off GSP_RETRO=0 GSP_NO_FALLBACK=1 \
+    SK_HEAD="$SK_CORPUS_HEAD" SK_FILES="$SK_FILES" \
+    SK_ENVELOPE="$SK_ENVELOPE" SK_GH_CALLS="$_SKC3/gh.calls" \
+    SK_GOOSE_CALLS="$_SKC3/goose.calls" SK_POSTED="$_SKC3/posted" \
+    bash "$repo/bin/gsp" skeptic 1 > "$_SKC3/out" 2> "$_SKC3/err" \
+  || fail "FR-012 the replay failed: $(tail -3 "$_SKC3/err")"
+ok
+[[ ! -r "$_SKC3/goose.calls" ]] \
+  || fail "FR-012 the replay spent a model call"; ok
+[[ $(grep -c '^--- end comment ---$' "$_SKC3/posted") -eq 1 ]] \
+  || fail "FR-012 the replay did not post exactly one comment"; ok
+# `gsp clean <pr>` removes the record and the run counter.
+skrun fr012-clean corpus clean 1 || true
+cp -r "$_SKC3/skeptic" "$SKC/skeptic" 2>/dev/null || true
+skrun fr012-clean2 corpus clean 1
+[[ $SKRC -eq 0 ]] || fail "FR-012 gsp clean 1 failed"; ok
+_SKC4="$SK/run-fr012-clean3"; mkdir -p "$_SKC4"
+cp -r "$_SKC3/skeptic" "$_SKC4/skeptic"
+env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" TMPDIR="${TMPDIR:-/tmp}" \
+    GSP_REPO=fixture/skeptic GSP_CACHE="$_SKC4" GSP_MAIN="$SK/fix/corpus" \
+    GSP_REVIEWS="$_SKC4/reviews" GSP_WORKTREES="$_SKC4/wt" \
+    GOOSE_RECIPE_PATH="$SK/recipes" GSP_QUOTA=off GSP_RETRO=0 \
+    GSP_SKEPTIC_LIB="$SKLIB_SRC" \
+    bash "$repo/bin/gsp" clean 1 > "$_SKC4/out" 2> "$_SKC4/err" \
+  || fail "FR-012 gsp clean 1 failed: $(tail -3 "$_SKC4/err")"
+ok
+[[ $(compgen -G "$_SKC4/skeptic/pr1-*.json" | wc -l) -eq 0 ]] \
+  || fail "FR-012 gsp clean left the per-head record behind"; ok
+[[ ! -r "$_SKC4/skeptic/pr1.runs" ]] \
+  || fail "FR-012 gsp clean left the run counter behind"; ok
+
+# A Skeptic run leaves the case file untouched: `gsp case <pr> --rebuild`
+# produces the same bytes before and after.
+_SKC5="$SK/run-fr012-case"; mkdir -p "$_SKC5"
+skcase() {   # skcase <cache> -> the rebuilt case file, or ''
+  env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" \
+      TMPDIR="${TMPDIR:-/tmp}" GSP_REPO=fixture/skeptic GSP_CACHE="$1" \
+      GSP_MAIN="$SK/fix/corpus" GSP_REVIEWS="$1/reviews" \
+      GSP_WORKTREES="$1/wt" GSP_CASE_LIB="$repo/libexec/gsp-case" \
+      GSP_QUOTA=off GSP_RETRO=0 \
+      bash "$repo/bin/gsp" case 1 --rebuild > /dev/null 2>&1 || true
+  [[ -r "$1/case/pr1.md" ]] && cat "$1/case/pr1.md" || true
+}
+_case_before=$(skcase "$_SKC5")
+cp -r "$SK/run-fr012-replay/skeptic" "$_SKC5/skeptic"
+_case_after=$(skcase "$_SKC5")
+[[ $_case_before == "$_case_after" ]] \
+  || fail "FR-012 a Skeptic record changed the rebuilt case file"; ok
+unset _case_before _case_after
+
+# =====================================================================
+# FR-013: libexec/gsp-skeptic - Python, stdlib, 755, no network
+# ---------------------------------------------------------------------
+[[ $(stat -c '%a' "$SKLIB_SRC") == 755 ]] \
+  || fail "FR-013 libexec/gsp-skeptic is mode $(stat -c '%a' "$SKLIB_SRC")"
+ok
+head -1 "$SKLIB_SRC" | grep -q '^#!/usr/bin/env python3$' \
+  || fail "FR-013 the helper is not a python3 script"; ok
+# Nothing outside the standard library, plus the one sibling load.
+python3 - "$SKLIB_SRC" <<'EOPY' || fail "FR-013 a non-stdlib import"
+import ast, sys
+allowed = {"argparse", "importlib", "json", "os", "re", "sys"}
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+for node in ast.walk(tree):
+    if isinstance(node, ast.Import):
+        for a in node.names:
+            assert a.name.split(".")[0] in allowed, a.name
+    elif isinstance(node, ast.ImportFrom):
+        assert (node.module or "").split(".")[0] in allowed, node.module
+EOPY
+ok
+# Its five subcommands exist and are the only ones.
+for _s in parse render marker record mode; do
+  python3 "$SKLIB_SRC" "$_s" --help > /dev/null 2>&1 \
+    || fail "FR-013 the helper has no '$_s' subcommand"
+done; unset _s; ok
+# A helper-only run reaches neither `gh` nor `goose`: both shims are
+# append-and-fail here, and both logs stay empty.
+: > "$SK/fr013-gh.log"; : > "$SK/fr013-goose.log"
+env PATH="$SK/bin:$PATH" SK_GH_CALLS="$SK/fr013-gh.log" \
+    SK_GOOSE_CALLS="$SK/fr013-goose.log" GSP_VERDICT_LIB="$SKVERD" \
+    python3 "$SKLIB_SRC" parse "$SK/parse.raw" --tree "$SKTREE" \
+    > /dev/null 2>&1 || true
+env PATH="$SK/bin:$PATH" SK_GH_CALLS="$SK/fr013-gh.log" \
+    SK_GOOSE_CALLS="$SK/fr013-goose.log" \
+    python3 "$SKLIB_SRC" record runs 1 --cache "$SK/fr013-cache" \
+    > /dev/null 2>&1 || true
+[[ ! -s "$SK/fr013-gh.log" && ! -s "$SK/fr013-goose.log" ]] \
+  || fail "FR-013 the helper reached gh or goose"; ok
+# An unreadable sibling is a refusal, never a verdict.
+cp "$SKVERD" "$SK/verd-unreadable"; chmod 000 "$SK/verd-unreadable"
+GSP_VERDICT_LIB="$SK/verd-unreadable" python3 "$SKLIB_SRC" parse \
+  "$SK/parse.raw" --tree "$SKTREE" > "$SK/fr013.out" 2> "$SK/fr013.err" \
+  && fail "FR-013 an unreadable gsp-verdict still produced a verdict"
+chmod 644 "$SK/verd-unreadable"
+grep -q 'gsp-verdict' "$SK/fr013.err" \
+  || fail "FR-013 the refusal does not name libexec/gsp-verdict"; ok
+[[ ! -s "$SK/fr013.out" ]] \
+  || fail "FR-013 the refusal still printed an envelope"; ok
+# And in the arm: a missing helper dies loudly rather than degrading.
+SK_LIB_OVERRIDE="$SK/absent-helper"
+skrun fr013-nolib corpus skeptic 1
+SK_LIB_OVERRIDE=""
+[[ $SKRC -ne 0 ]] || fail "FR-013 a missing helper did not stop the arm"; ok
+grep -q 'libexec/gsp-skeptic is missing' "$SKC/err" \
+  || fail "FR-013 the arm's refusal does not name the helper"; ok
+[[ $(skgoose) -eq 0 ]] \
+  || fail "FR-013 a missing helper still spent a model call"; ok
+
+# =====================================================================
+# FR-014: what `record answered` treats as answered
+# ---------------------------------------------------------------------
+SKA="$SK/answered"; mkdir -p "$SKA"
+skseed() {   # skseed <cache> <head> <verdict> [outcome]
+  local c=$1 h=$2 v=$3 o=${4:-} pts='[]'
+  [[ $v == PROCEED ]] \
+    || pts='[{"what":"a","alternative":"b","evidence":"bin/gsp:1"}]'
+  mkdir -p "$c"
+  skenv "$c/env.json" code "$v" "$h" "$pts"
+  python3 "$SKLIB_SRC" record write 1 "$h" --cache "$c" \
+    --parsed "$c/env.json" --mode code --run 1 --digest "d$h" > /dev/null
+  [[ -z $o ]] || python3 "$SKLIB_SRC" record decide 1 "$h" --cache "$c" \
+    --outcome "$o" --by tester --at 2026-11-21T00:00:00+01:00 > /dev/null
+}
+skans() { python3 "$SKLIB_SRC" record answered 1 "$1" --cache "$2"; }
+skseed "$SKA/a" aaaaaaaaaaaa PROCEED
+skans aaaaaaaaaaaa "$SKA/a" \
+  || fail "FR-014 a PROCEED record is not answered"; ok
+skseed "$SKA/b" bbbbbbbbbbbb SLIMMER
+skans bbbbbbbbbbbb "$SKA/b" \
+  && fail "FR-014 a SLIMMER with no decision is answered"; ok
+skseed "$SKA/c" cccccccccccc SLIMMER proceed
+skans cccccccccccc "$SKA/c" \
+  || fail "FR-014 a SLIMMER answered 'proceed' is not answered"; ok
+skseed "$SKA/d" dddddddddddd SLIMMER slimmer
+skans dddddddddddd "$SKA/d" \
+  || fail "FR-014 a SLIMMER answered 'slimmer' is not answered"; ok
+# A PROCEED record is written `answered: implicit`, and its comment says
+# the owner's merge is the decision (OD-GSP-SKEPTIC-001-007).
+grep -q '"answered": "implicit"' "$SKA/a/skeptic"/pr1-aaaaaaaaaaaa.json \
+  || fail "FR-014 a PROCEED record is not answered: implicit"; ok
+python3 "$SKLIB_SRC" render "$SKA/a/skeptic/pr1-aaaaaaaaaaaa.json" --pr 1 \
+  | grep -q 'satisfied by your merge' \
+  || fail "FR-014 the PROCEED comment does not name the merge as the
+decision"; ok
+# The reversal of OD-GSP-SKEPTIC-001-007 is ONE function: drop the
+# PROCEED clause from `answered()` and exactly one of the four cases
+# reds, which is what makes the record's "one-line change" true.
+sed 's/^    return env.get("verdict") == "PROCEED"$/    return False/' \
+  "$SKLIB_SRC" > "$SK/helper-reversed"
+chmod 755 "$SK/helper-reversed"
+cmp -s "$SKLIB_SRC" "$SK/helper-reversed" \
+  && fail "FR-014 the reversal patch matched nothing - answered() moved"; ok
+_reds=0
+python3 "$SK/helper-reversed" record answered 1 aaaaaaaaaaaa \
+  --cache "$SKA/a" || _reds=$(( _reds + 1 ))
+python3 "$SK/helper-reversed" record answered 1 bbbbbbbbbbbb \
+  --cache "$SKA/b" || true
+python3 "$SK/helper-reversed" record answered 1 cccccccccccc \
+  --cache "$SKA/c" || _reds=$(( _reds + 1 ))
+python3 "$SK/helper-reversed" record answered 1 dddddddddddd \
+  --cache "$SKA/d" || _reds=$(( _reds + 1 ))
+[[ $_reds -eq 1 ]] \
+  || fail "FR-014 the single-function reversal reds $_reds cases, want 1"; ok
+unset _reds
+
+# =====================================================================
+# FR-015: `gsp decide <pr> --skeptic proceed|slimmer`
+# ---------------------------------------------------------------------
+# No record for the current head: a refusal naming `gsp skeptic <pr>`.
+SK_HEAD=eeeeeeeeeeee
+skrun fr015-norecord corpus decide 1 --skeptic proceed
+[[ $SKRC -ne 0 ]] || fail "FR-015 a decision with no record exited 0"; ok
+grep -q 'gsp skeptic 1' "$SKC/err" \
+  || fail "FR-015 the refusal does not name 'gsp skeptic 1'"; ok
+[[ $(skgh 'pr comment') -eq 0 ]] \
+  || fail "FR-015 the refusal still posted a comment"; ok
+# The two flags do not combine, and never combine with another argument.
+skrun fr015-both corpus decide 1 --skeptic proceed --skeptic slimmer
+[[ $SKRC -ne 0 ]] || fail "FR-015 the two flags combined"; ok
+skrun fr015-extra corpus decide 1 --skeptic proceed extra
+[[ $SKRC -ne 0 ]] || fail "FR-015 --skeptic combined with another arg"; ok
+skrun fr015-bad corpus decide 1 --skeptic maybe
+[[ $SKRC -ne 0 ]] || fail "FR-015 an outcome outside the two was taken"; ok
+# A code-mode record answered `slimmer` prints the `gsp fix` route.
+_SKC6="$SK/run-fr015-code"; mkdir -p "$_SKC6"
+skseed "$_SKC6" ffffffffffff SLIMMER
+SK_HEAD=ffffffffffff
+skdecide() {   # skdecide <cache> <outcome>
+  SKC=$1; SKRC=0
+  env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" \
+      TMPDIR="${TMPDIR:-/tmp}" GSP_REPO=fixture/skeptic GSP_CACHE="$1" \
+      GSP_MAIN="$SK/fix/corpus" GSP_REVIEWS="$1/reviews" \
+      GSP_WORKTREES="$1/wt" GSP_SKEPTIC_LIB="$SKLIB_SRC" \
+      GSP_DECIDE_LIB="$repo/libexec/gsp-decide" \
+      GSP_SPEC_INDEX="$repo/libexec/gsp-spec-index" \
+      GSP_QUOTA=off GSP_RETRO=0 \
+      SK_HEAD="$SK_HEAD" SK_LOGIN="${SK_LOGIN:-fixture-owner}" \
+      SK_GH_CALLS="$1/gh.calls" SK_POSTED="$1/posted" \
+      SK_COMMENTS="${SK_COMMENTS:-}" \
+      bash "$repo/bin/gsp" decide 1 --skeptic "$2" \
+      > "$1/out" 2> "$1/err" || SKRC=$?
+}
+skdecide "$_SKC6" slimmer
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-015 the code-mode decision failed: $(tail -3 "$_SKC6/err")"; ok
+grep -q 'gsp fix 1' "$_SKC6/out" \
+  || fail "FR-015 a code-mode 'slimmer' does not print the gsp fix route:
+$(cat "$_SKC6/out")"; ok
+[[ $(skposts) -eq 1 ]] \
+  || fail "FR-015 the decision posted $(skposts) comments, want 1"; ok
+_dm='^<!-- gsp:skeptic-decision head=ffffffffffff outcome=slimmer '
+_dm+='by=fixture-owner at=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:+-]+ -->$'
+grep -qE "$_dm" "$_SKC6/posted" \
+  || fail "FR-015 the decision marker is wrong:
+$(head -1 "$_SKC6/posted")"; ok
+python3 - "$_SKC6/skeptic/pr1-ffffffffffff.json" <<'EOPY' \
+  || fail "FR-015 the record's decision object is wrong"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["decision"]["outcome"] == "slimmer", d
+assert d["decision"]["by"] == "fixture-owner", d
+assert d["decision"]["at"], d
+EOPY
+ok
+# And a spec-mode record answered `slimmer` prints the `gsp specpr` one.
+_SKC7="$SK/run-fr015-spec"; mkdir -p "$_SKC7"
+skenv "$_SKC7/env.json" spec SLIMMER 111111111111 "$SKPT_SPEC"
+python3 "$SKLIB_SRC" record write 1 111111111111 --cache "$_SKC7" \
+  --parsed "$_SKC7/env.json" --mode spec --run 1 --digest d1 > /dev/null
+SK_HEAD=111111111111
+skdecide "$_SKC7" slimmer
+[[ $SKRC -eq 0 ]] || fail "FR-015 the spec-mode decision failed"; ok
+grep -q 'gsp specpr' "$_SKC7/out" \
+  || fail "FR-015 a spec-mode 'slimmer' does not print the specpr route:
+$(cat "$_SKC7/out")"; ok
+# A `proceed` answer prints no route at all.
+_SKC8="$SK/run-fr015-proceed"; mkdir -p "$_SKC8"
+skseed "$_SKC8" 222222222222 RECONSIDER
+SK_HEAD=222222222222
+skdecide "$_SKC8" proceed
+[[ $SKRC -eq 0 ]] || fail "FR-015 the proceed decision failed"; ok
+grep -q 'Next:' "$_SKC8/out" \
+  && fail "FR-015 a 'proceed' answer printed a route"; ok
+# No recipe in this repository names the flag (§5.7).
+[[ -z $(grep -rl -- '--skeptic' "$repo/recipes/" || true) ]] \
+  || fail "FR-015 a recipe names --skeptic:
+$(grep -rl -- '--skeptic' "$repo/recipes/")"; ok
+
+# =====================================================================
+# FR-016: `gsp decide <pr>` lists the Skeptic question
+# ---------------------------------------------------------------------
+# One comment view per case, built from the real renderer, so the
+# section is driven by the bytes the lane actually posts.
+skcomment() {   # skcomment <out> <cache> <head>
+  { printf 'author: fixture\nassociation: OWNER\nedited: false\nstatus:\n--\n'
+    python3 "$SKLIB_SRC" marker "$2/skeptic/pr1-$3.json"
+    python3 "$SKLIB_SRC" render "$2/skeptic/pr1-$3.json" --pr 1
+    if python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+raise SystemExit(0 if (d.get("decision") or {}).get("outcome") else 1)' \
+        "$2/skeptic/pr1-$3.json"; then
+      printf 'author: fixture\nassociation: OWNER\nedited: false\nstatus:\n--\n'
+      python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))["decision"]
+print("<!-- gsp:skeptic-decision head=%s outcome=%s by=%s at=%s -->"
+      % (sys.argv[2], d["outcome"], d["by"], d["at"]))' \
+        "$2/skeptic/pr1-$3.json" "$3"
+    fi
+  } > "$1"
+}
+skdec() {   # skdec <cache> <head> -> `gsp decide <pr>` output in $SKC/out
+  SKC=$1
+  skcomment "$1/comments" "$1" "$2"
+  SKRC=0
+  env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" \
+      TMPDIR="${TMPDIR:-/tmp}" GSP_REPO=fixture/skeptic GSP_CACHE="$1" \
+      GSP_MAIN="$SK/fix/corpus" GSP_REVIEWS="$1/reviews" \
+      GSP_WORKTREES="$1/wt" GSP_SKEPTIC_LIB="$SKLIB_SRC" \
+      GSP_DECIDE_LIB="$repo/libexec/gsp-decide" \
+      GSP_SPEC_INDEX="$repo/libexec/gsp-spec-index" \
+      GSP_QUOTA=off GSP_RETRO=0 \
+      SK_HEAD="$2" SK_COMMENTS="$1/comments" \
+      SK_GH_CALLS="$1/gh.calls" \
+      bash "$repo/bin/gsp" decide 1 > "$1/out" 2> "$1/err" || SKRC=$?
+}
+# The four FR-014 combinations, each with the right `answered` value.
+skdec "$SKA/a" aaaaaaaaaaaa
+grep -q -- '-- Skeptic verdict (blocking until answered) --' "$SKA/a/out" \
+  || fail "FR-016 gsp decide prints no Skeptic section:
+$(cat "$SKA/a/out") $(tail -3 "$SKA/a/err")"; ok
+grep -q 'SK-aaaaaaaaaaaa  verdict: PROCEED' "$SKA/a/out" \
+  || fail "FR-016 the stable id or the verdict is missing:
+$(cat "$SKA/a/out")"; ok
+grep -q 'answered: yes' "$SKA/a/out" \
+  || fail "FR-016 a PROCEED is not reported answered"; ok
+grep -q 'mode: code' "$SKA/a/out" \
+  || fail "FR-016 the mode is missing"; ok
+skdec "$SKA/b" bbbbbbbbbbbb
+grep -q 'answered: no' "$SKA/b/out" \
+  || fail "FR-016 an unanswered SLIMMER is not reported unanswered"; ok
+grep -q 'gsp decide 1 --skeptic proceed|slimmer' "$SKA/b/out" \
+  || fail "FR-016 the unanswered section prints no command"; ok
+grep -q 'instead: b' "$SKA/b/out" \
+  || fail "FR-016 the surviving points are not printed:
+$(cat "$SKA/b/out")"; ok
+skdec "$SKA/c" cccccccccccc
+grep -q 'answered: yes' "$SKA/c/out" \
+  || fail "FR-016 a SLIMMER answered 'proceed' reads unanswered"; ok
+grep -q 'decided: proceed by tester' "$SKA/c/out" \
+  || fail "FR-016 the recorded decision is not shown"; ok
+skdec "$SKA/d" dddddddddddd
+grep -q 'answered: yes' "$SKA/d/out" \
+  || fail "FR-016 a SLIMMER answered 'slimmer' reads unanswered"; ok
+# A Skeptic comment never acquires a round, and is never merged into the
+# owner findings: the gatherer yields it under its own key.
+python3 - "$repo/libexec/gsp-decide" "$SKA/b/comments" <<'EOPY' \
+  || fail "FR-016 the gatherer merged the Skeptic block into owner"
+import importlib.machinery, importlib.util, re, sys
+loader = importlib.machinery.SourceFileLoader("gsp_decide", sys.argv[1])
+spec = importlib.util.spec_from_loader("gsp_decide", loader)
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+body = open(sys.argv[2], encoding="utf-8").read()
+assert m.SKEPTIC_RE.search(body), "the marker does not parse"
+# No round marker anywhere, so none of the three original sources can
+# see it: each maps a block to a round and skips one with none.
+assert not m.ROUND_RE.search(body), "a Skeptic comment carries a round"
+EOPY
+ok
+
+# =====================================================================
+# FR-017: `gsp ready` refuses at exit 7, before any model call
+# ---------------------------------------------------------------------
+skready() {   # skready <cache> <head>
+  SKC=$1; SKRC=0
+  # `ready)` needs a round to judge; the Skeptic stop sits after the
+  # publication and staleness guards and before the model call, so the
+  # fixture has to get that far for the stop to be the thing under test.
+  [[ -r "$1/pr1-round1.md" ]] || printf '## Verdict\nREADY\n' \
+    > "$1/pr1-round1.md"
+  env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" \
+      TMPDIR="${TMPDIR:-/tmp}" GSP_REPO=fixture/skeptic GSP_CACHE="$1" \
+      GSP_MAIN="$SK/fix/corpus" GSP_REVIEWS="$1/reviews" \
+      GSP_WORKTREES="$1/wt" GOOSE_RECIPE_PATH="$SK/recipes" \
+      GOOSE_SESSIONS_DB="$1/absent.db" \
+      GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_VERDICT_LIB="$SKVERD" \
+      GSP_FREEZE_LIB="$repo/libexec/gsp-freeze" \
+      GSP_QUOTA=off GSP_RETRO=0 GSP_NO_FALLBACK=1 GSP_STALE_OK=1 \
+      SK_HEAD="$2" SK_GH_CALLS="$1/gh.calls" \
+      SK_GOOSE_CALLS="$1/goose.calls" \
+      bash "$repo/bin/gsp" ready 1 > "$1/ready.out" 2> "$1/ready.err" \
+      || SKRC=$?
+}
+_SKC9="$SK/run-fr017-norec"; mkdir -p "$_SKC9"
+skready "$_SKC9" 333333333333
+[[ $SKRC -eq 7 ]] \
+  || fail "FR-017 no record exited $SKRC, want 7:
+$(tail -5 "$_SKC9/ready.err")"; ok
+[[ $(skgoose) -eq 0 ]] \
+  || fail "FR-017 a refused gsp ready still spent a model call"; ok
+grep -q 'gsp skeptic 1' "$_SKC9/ready.err" \
+  || fail "FR-017 the refusal does not name the command that runs it"; ok
+skready "$SKA/b" bbbbbbbbbbbb
+[[ $SKRC -eq 7 ]] \
+  || fail "FR-017 an unanswered SLIMMER exited $SKRC, want 7"; ok
+[[ $(skgoose) -eq 0 ]] \
+  || fail "FR-017 an unanswered SLIMMER still spent a model call"; ok
+grep -q 'proceed as specified, or go slimmer' "$SKA/b/ready.err" \
+  || fail "FR-017 the refusal does not name the two outcomes"; ok
+grep -q 'gsp decide 1 --skeptic proceed' "$SKA/b/ready.err" \
+  || fail "FR-017 the refusal does not name the exact command"; ok
+grep -q 'ENS-GSP-FREEZE-001, exit 6' "$SKA/b/ready.err" \
+  || fail "FR-017 the refusal does not name the other stop's existence"; ok
+# A PROCEED record and an answered SLIMMER both pass, and the model call
+# is made.
+skready "$SKA/a" aaaaaaaaaaaa
+[[ $SKRC -ne 7 ]] \
+  || fail "FR-017 a PROCEED record was refused at exit 7"; ok
+[[ $(skgoose) -eq 1 ]] \
+  || fail "FR-017 a passing gsp ready made $(skgoose) model calls"; ok
+skready "$SKA/c" cccccccccccc
+[[ $SKRC -ne 7 ]] \
+  || fail "FR-017 an answered SLIMMER was refused at exit 7"; ok
+[[ $(skgoose) -eq 1 ]] \
+  || fail "FR-017 an answered SLIMMER made $(skgoose) model calls"; ok
+
+# =====================================================================
+# FR-018: `build` and `build-pr` refuse one, and the three-step lookup
+# ---------------------------------------------------------------------
+[[ $(grep -c 'resolve_source_spec_pr()' "$repo/bin/gsp") -eq 1 ]] \
+  || fail "FR-018 resolve_source_spec_pr is defined \
+$(grep -c 'resolve_source_spec_pr()' "$repo/bin/gsp") times, want 1"; ok
+# The library half of bin/gsp, so the three steps can be driven without
+# an arm - the shape tests/independence and tests/ladder already use.
+SKLIBSH="$SK/gsp-lib.sh"
+awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$SKLIBSH"
+for _f in resolve_source_spec_pr skeptic_answered skeptic_stop \
+          skeptic_gate skeptic_on skeptic_skip_row review_clone_sync \
+          indep_fallback_vars indep_fallback_rung; do
+  grep -q "^$_f() {" "$SKLIBSH" \
+    || fail "FR-018 the gsp library split lost $_f"
+done; unset _f; ok
+sklib() {   # sklib <snippet> [KEY=VAL...] : run with the library loaded
+  local snip=$1; shift
+  SKC="$SK/lib-$((SKN += 1))"; mkdir -p "$SKC"; SKRC=0
+  env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" \
+      TMPDIR="${TMPDIR:-/tmp}" GSP_REPO=fixture/skeptic GSP_CACHE="$SKC" \
+      GSP_MAIN="$SK/fix/corpus" GSP_REVIEWS="$SKC/reviews" \
+      GSP_WORKTREES="$SKC/wt" GOOSE_RECIPE_PATH="$SK/recipes" \
+      GOOSE_SESSIONS_DB="$SKC/absent.db" \
+      GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_VERDICT_LIB="$SKVERD" \
+      GSP_QUOTA=off GSP_RETRO=0 GSP_NO_FALLBACK=1 \
+      SK_GH_CALLS="$SKC/gh.calls" SK_GOOSE_CALLS="$SKC/goose.calls" \
+      SK_POSTED="$SKC/posted" \
+      "$@" \
+      bash -euo pipefail -c 'source "$1"; source "$2"' _ "$SKLIBSH" "$snip" \
+      > "$SKC/out" 2> "$SKC/err" || SKRC=$?
+}
+# Step 1: $GSP_SOURCE_SPEC_PR.
+cat > "$SK/snip-step1.sh" <<'EOF'
+resolve_source_spec_pr "specs/x.md" "" main > "$GSP_CACHE/answer"
+EOF
+sklib "$SK/snip-step1.sh" GSP_SOURCE_SPEC_PR=77
+[[ $(cat "$SKC/answer") == 77 ]] \
+  || fail "FR-018 step 1 did not read \$GSP_SOURCE_SPEC_PR"; ok
+# Step 2: the receipts ledger, by document and by implementation PR.
+cat > "$SK/snip-step2.sh" <<'EOF'
+printf 'source_pr=88\nspec=specs/x.md\nimplementation_pr=5\n' \
+  > "$GSP_CACHE/build-pr88.receipt"
+resolve_source_spec_pr "specs/x.md" "" main > "$GSP_CACHE/by-doc"
+printf '%s\n' "$SOURCE_SPEC_PATH" >> "$GSP_CACHE/by-doc"
+resolve_source_spec_pr "" 5 main > "$GSP_CACHE/by-impl"
+printf '%s\n' "$SOURCE_SPEC_PATH" >> "$GSP_CACHE/by-impl"
+EOF
+sklib "$SK/snip-step2.sh"
+[[ $(head -1 "$SKC/by-doc") == 88 ]] \
+  || fail "FR-018 step 2 did not resolve by document"; ok
+[[ $(head -1 "$SKC/by-impl") == 88 && $(sed -n 2p "$SKC/by-impl") \
+   == specs/x.md ]] \
+  || fail "FR-018 step 2 did not resolve by implementation PR with its
+document: $(cat "$SKC/by-impl")"; ok
+# Step 3: the `Merge pull request #<n>` subject of the merge commit that
+# last touched the document on the base.
+SKMG="$SK/mergefix"; rm -rf "$SKMG"
+git init -q "$SKMG"
+mkdir -p "$SKMG/specs"
+printf 'base\n' > "$SKMG/specs/x.md"
+git -C "$SKMG" add -A && git -C "$SKMG" commit -qm base
+git -C "$SKMG" checkout -q -b side
+printf 'the change\n' >> "$SKMG/specs/x.md"
+git -C "$SKMG" add -A && git -C "$SKMG" commit -qm "spec: a change"
+git -C "$SKMG" checkout -q main
+git -C "$SKMG" merge -q --no-ff side -m "Merge pull request #99 from a/b"
+git -C "$SKMG" update-ref refs/remotes/origin/main refs/heads/main
+cat > "$SK/snip-step3.sh" <<'EOF'
+resolve_source_spec_pr "specs/x.md" "" main > "$GSP_CACHE/by-merge"
+EOF
+sklib "$SK/snip-step3.sh" GSP_MAIN="$SKMG"
+[[ $(cat "$SKC/by-merge") == 99 ]] \
+  || fail "FR-018 step 3 did not read the merge-commit subject:
+$(cat "$SKC/by-merge") $(tail -3 "$SKC/err")"; ok
+# All three failing is a non-zero return, which is what lets `build`
+# note and continue (OD-GSP-SKEPTIC-001-015).
+cat > "$SK/snip-step0.sh" <<'EOF'
+if resolve_source_spec_pr "" "" main > "$GSP_CACHE/none"; then
+  echo resolved > "$GSP_CACHE/verdict"
+else
+  echo unresolved > "$GSP_CACHE/verdict"
+fi
+EOF
+sklib "$SK/snip-step0.sh"
+[[ $(cat "$SKC/verdict") == unresolved ]] \
+  || fail "FR-018 a lookup with nothing to go on claimed a PR"; ok
+# `gsp build-pr` refuses at exit 7 before the exec into build, and
+# before any clone.
+# `build-pr` validates the merged specification PR before it reaches the
+# Skeptic stop - the state, the single governing specification, the
+# merge commit's containment - so the fixture satisfies all three and
+# the stop is the only thing left to refuse it.
+SK_STATE=MERGED
+SK_MERGE_SHA=$(git -C "$SK/fix/corpus" rev-parse HEAD~1)
+SK_FILES=$(skfiles buildpr specs/features/thing/FIX_SPECIFICATION.md)
+_SKCA="$SK/run-fr018-buildpr"; mkdir -p "$_SKCA"
+SKC=$_SKCA; SKRC=0
+env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" TMPDIR="${TMPDIR:-/tmp}" \
+    GSP_REPO=fixture/skeptic GSP_CACHE="$_SKCA" GSP_MAIN="$SK/fix/corpus" \
+    GSP_REVIEWS="$_SKCA/reviews" GSP_WORKTREES="$_SKCA/wt" \
+    GOOSE_RECIPE_PATH="$SK/recipes" GOOSE_SESSIONS_DB="$_SKCA/absent.db" \
+    GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_QUOTA=off GSP_RETRO=0 \
+    GSP_FREEZE_LIB="$repo/libexec/gsp-freeze" \
+    GSP_ASBUILT_AUTO=0 GSP_METRICS_AUTO=0 GSP_SPEC_BASE=main \
+    SK_HEAD=444444444444 SK_GH_CALLS="$_SKCA/gh.calls" \
+    SK_GOOSE_CALLS="$_SKCA/goose.calls" SK_STATE=MERGED \
+    SK_MERGE_SHA="$SK_MERGE_SHA" SK_FILES="$SK_FILES" SK_BASE=main \
+    bash "$repo/bin/gsp" build-pr 1 > "$_SKCA/out" 2> "$_SKCA/err" || SKRC=$?
+[[ $SKRC -eq 7 ]] \
+  || fail "FR-018 build-pr on an unanswered PR exited $SKRC, want 7:
+$(tail -5 "$_SKCA/err")"; ok
+[[ ! -d "$_SKCA/reviews/review-pr1" ]] \
+  || fail "FR-018 build-pr created a clone before refusing"; ok
+[[ $(skgoose) -eq 0 ]] \
+  || fail "FR-018 build-pr spent a model call before refusing"; ok
+grep -q 'gsp decide 1 --skeptic' "$_SKCA/err" \
+  || fail "FR-018 the build-pr refusal prints no answer command"; ok
+SK_STATE=""; SK_MERGE_SHA=""
+# `build`'s own stop and its note-and-continue, driven through the
+# library so the whole build pipeline is not a precondition.
+cat > "$SK/snip-build-stop.sh" <<'EOF'
+rel=specs/x.md; base=main
+printf 'source_pr=55\nspec=specs/x.md\nimplementation_pr=9\n' \
+  > "$GSP_CACHE/build-pr55.receipt"
+if bld_spr=$(resolve_source_spec_pr "$rel" "" "$base") \
+   && [[ -n $bld_spr ]]; then
+  bld_head=$(gh pr view "$bld_spr" --repo "$GSP_REPO" --json headRefOid \
+               -q .headRefOid 2>/dev/null || true)
+  skeptic_answered "$bld_spr" "$bld_head" \
+    || skeptic_stop build "$bld_spr" "$bld_head"
+fi
+echo continued > "$GSP_CACHE/verdict"
+EOF
+sklib "$SK/snip-build-stop.sh" SK_HEAD=555555555555
+[[ $SKRC -eq 7 ]] \
+  || fail "FR-018 build's own stop exited $SKRC, want 7"; ok
+[[ ! -r "$SKC/verdict" ]] || fail "FR-018 build continued past the stop"; ok
+cat > "$SK/snip-build-note.sh" <<'EOF'
+rel=specs/nothing-resolves.md; base=main; source_pr=""
+if bld_spr=$(resolve_source_spec_pr "$rel" "" "$base") \
+   && [[ -n $bld_spr ]]; then
+  echo resolved > "$GSP_CACHE/verdict"
+else
+  incident skeptic-skipped "build pr#none" skipped \
+    skeptic-unresolved-spec-pr
+  echo continued > "$GSP_CACHE/verdict"
+fi
+EOF
+sklib "$SK/snip-build-note.sh"
+[[ $(cat "$SKC/verdict") == continued ]] \
+  || fail "FR-018 an unresolved lookup did not note and continue"; ok
+[[ $(skincident skeptic-skipped) -eq 1 ]] \
+  || fail "FR-018 the note-and-continue path writes no incident row"; ok
+awk -F'\t' '$3=="skeptic-skipped"{print $6}' "$SKC/incidents.log" \
+  | grep -q 'skeptic-unresolved-spec-pr' \
+  || fail "FR-018 the row's detail is not skeptic-unresolved-spec-pr"; ok
+# §5.10: both checks run after FREEZE's guard 2 where it is present, and
+# a refusal that is free precedes one that costs a gh call. Guard 2 does
+# not exist in this tree, so what is asserted here is this stop's own
+# behaviour and never guard 2's - plus that exit 6 is left alone.
+awk '/^skeptic_stop\(\) \{/{p=1} p{print} p && /^\}$/{exit}' \
+  "$repo/bin/gsp" > "$SK/stopfn.txt"
+grep -q 'exit 7' "$SK/stopfn.txt" \
+  || fail "FR-018 the stop does not exit 7"; ok
+# The function NAMES exit 6 in one line, because §5.10 wants an operator
+# who clears one stop not to be surprised by the other - what it must
+# never do is TAKE it.
+grep -q 'ENS-GSP-FREEZE-001' "$SK/stopfn.txt" \
+  || fail "FR-018 the stop does not name the other refusal's existence"
+grep -qE '^[[:space:]]*exit 6$' "$SK/stopfn.txt" \
+  && fail "FR-018 the Skeptic stop takes exit 6, which FREEZE reserves"
+ok
+
+# =====================================================================
+# FR-019: one question per head, no re-raise, a per-PR run cap
+# ---------------------------------------------------------------------
+# The run counter increments once per NEW head, and a run that finds a
+# record for the current head makes no model call (asserted under
+# FR-001 and FR-012 too; here it is the counter that is under test).
+_SKCB="$SK/run-fr019"; mkdir -p "$_SKCB"
+skarm() {   # skarm <cache> <head> <files> <envelope> [KEY=VAL...]
+  SKC=$1; SKRC=0
+  local c=$1 h=$2 f=$3 e=$4; shift 4
+  env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" \
+      TMPDIR="${TMPDIR:-/tmp}" GSP_REPO=fixture/skeptic GSP_CACHE="$c" \
+      GSP_MAIN="${SKARM_MAIN:-$SK/fix/corpus}" GSP_REVIEWS="$c/reviews" \
+      GSP_WORKTREES="$c/wt" GOOSE_RECIPE_PATH="$SK/recipes" \
+      GOOSE_SESSIONS_DB="$c/absent.db" \
+      GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_VERDICT_LIB="$SKVERD" \
+      GSP_QUOTA=off GSP_RETRO=0 GSP_NO_FALLBACK=1 \
+      SK_HEAD="$h" SK_FILES="$f" SK_ENVELOPE="$e" \
+      SK_GH_CALLS="$c/gh.calls" SK_GOOSE_CALLS="$c/goose.calls" \
+      SK_GOOSE_ARGV="$c/goose.argv" SK_POSTED="$c/posted" \
+      "$@" \
+      bash "$repo/bin/gsp" skeptic 1 >> "$c/out" 2>> "$c/err" || SKRC=$?
+}
+SK_FILES=$(skfiles fr019 specs/features/thing/FIX_SPECIFICATION.md)
+skarm "$_SKCB" "$SK_CORPUS_HEAD" "$SK_FILES" "$SK/env-spec-slimmer.json"
+[[ $(cat "$_SKCB/skeptic/pr1.runs") == 1 ]] \
+  || fail "FR-019 the counter is $(cat "$_SKCB/skeptic/pr1.runs") after
+one run"; ok
+# A second head, with a different diff, is a second run.
+git -C "$SK/fix/corpus" commit -q --allow-empty-message --allow-empty \
+  -m "" 2>/dev/null || true
+printf '\n**FR-003.** a third row.\n' \
+  >> "$SK/fix/corpus/specs/features/thing/FIX_SPECIFICATION.md"
+git -C "$SK/fix/corpus" add -A
+git -C "$SK/fix/corpus" commit -qm "a content change"
+git -C "$SK/fix/corpus" push -q --force origin HEAD:refs/pull/1/head
+SK_HEAD2=$(git -C "$SK/fix/corpus" rev-parse HEAD)
+skenv "$SK/env-spec2.json" spec SLIMMER "$SK_HEAD2" "$SKPT_SPEC"
+skarm "$_SKCB" "$SK_HEAD2" "$SK_FILES" "$SK/env-spec2.json"
+[[ $(cat "$_SKCB/skeptic/pr1.runs") == 2 ]] \
+  || fail "FR-019 a new head did not increment the counter:
+$(cat "$_SKCB/skeptic/pr1.runs")"; ok
+# A third head, then a fourth run: the cap stops the model call, writes
+# one row, and leaves the PR refused.
+printf '\n**FR-004.** a fourth row.\n' \
+  >> "$SK/fix/corpus/specs/features/thing/FIX_SPECIFICATION.md"
+git -C "$SK/fix/corpus" add -A
+git -C "$SK/fix/corpus" commit -qm "a second content change"
+git -C "$SK/fix/corpus" push -q --force origin HEAD:refs/pull/1/head
+SK_HEAD3=$(git -C "$SK/fix/corpus" rev-parse HEAD)
+skenv "$SK/env-spec3.json" spec SLIMMER "$SK_HEAD3" "$SKPT_SPEC"
+skarm "$_SKCB" "$SK_HEAD3" "$SK_FILES" "$SK/env-spec3.json"
+[[ $(cat "$_SKCB/skeptic/pr1.runs") == 3 ]] \
+  || fail "FR-019 the third head did not reach run 3"; ok
+printf '\n**FR-005.** a fifth row.\n' \
+  >> "$SK/fix/corpus/specs/features/thing/FIX_SPECIFICATION.md"
+git -C "$SK/fix/corpus" add -A
+git -C "$SK/fix/corpus" commit -qm "a third content change"
+git -C "$SK/fix/corpus" push -q --force origin HEAD:refs/pull/1/head
+SK_HEAD4=$(git -C "$SK/fix/corpus" rev-parse HEAD)
+_goose_before=$(skgoose)
+skarm "$_SKCB" "$SK_HEAD4" "$SK_FILES" "$SK/env-spec3.json"
+[[ $(skgoose) -eq $_goose_before ]] \
+  || fail "FR-019 run 4 spent a model call past the cap"; ok
+[[ $(skincident skeptic-stop) -ge 1 ]] \
+  || fail "FR-019 reaching the cap wrote no incident row"; ok
+awk -F'\t' '$3=="skeptic-stop"{print $6}' "$_SKCB/incidents.log" \
+  | grep -q 'skeptic-run-cap' \
+  || fail "FR-019 no skeptic-run-cap detail on the stop row"; ok
+# And the cap never unblocks the PR: run 3's unanswered SLIMMER still
+# refuses `gsp ready` at exit 7.
+skready "$_SKCB" "$SK_HEAD3"
+[[ $SKRC -eq 7 ]] \
+  || fail "FR-019 the run cap unblocked the PR (gsp ready exited $SKRC)"; ok
+unset _goose_before
+# The arm never calls the round machinery.
+for _f in case_build next_round ready_ack_write ready_ack_clear \
+          post_review; do
+  grep -q "$_f" "$SK/arm.txt" \
+    && fail "FR-019 the skeptic) arm calls $_f"
+done; unset _f; ok
+
+# =====================================================================
+# FR-020: when the head moves
+# ---------------------------------------------------------------------
+# equal diff: the record AND the owner's decision carry forward, with no
+# comment and no model call.
+SKMV="$SK/fix/move"; SKMVB="$SK/fix/move.git"
+rm -rf "$SKMV" "$SKMVB"
+git init -q --bare "$SKMVB"; git init -q "$SKMV"
+mkdir -p "$SKMV/specs/features/thing"
+printf '**Specification ID:** ENS-MOVE-001\n' \
+  > "$SKMV/specs/features/thing/MOVE_SPECIFICATION.md"
+git -C "$SKMV" add -A; git -C "$SKMV" commit -qm base
+git -C "$SKMV" remote add origin "$SKMVB"
+git -C "$SKMV" push -q origin HEAD:refs/heads/main
+printf '\n**FR-001.** a row.\n' \
+  >> "$SKMV/specs/features/thing/MOVE_SPECIFICATION.md"
+git -C "$SKMV" add -A; git -C "$SKMV" commit -qm "the change"
+git -C "$SKMV" push -q origin HEAD:refs/pull/1/head
+SKMV_H1=$(git -C "$SKMV" rev-parse HEAD)
+SKMV_FILES=$(skfiles move specs/features/thing/MOVE_SPECIFICATION.md)
+skenv "$SK/env-move1.json" spec SLIMMER "$SKMV_H1" "$SKPT_SPEC"
+_SKCC="$SK/run-fr020-equal"; mkdir -p "$_SKCC"
+SKARM_MAIN=$SKMV
+skarm "$_SKCC" "$SKMV_H1" "$SKMV_FILES" "$SK/env-move1.json"
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-020 the first run failed: $(tail -3 "$_SKCC/err")"; ok
+# the owner answers it
+python3 "$SKLIB_SRC" record decide 1 "$SKMV_H1" --cache "$_SKCC" \
+  --outcome proceed --by tester --at 2026-11-21T00:00:00+01:00 > /dev/null
+# amend: the same tree, a new sha, so the diff digest is identical
+git -C "$SKMV" commit -q --amend -m "the change, reworded"
+git -C "$SKMV" push -q --force origin HEAD:refs/pull/1/head
+SKMV_H2=$(git -C "$SKMV" rev-parse HEAD)
+[[ $SKMV_H1 != "$SKMV_H2" ]] || fail "FR-020 the amend did not move HEAD"; ok
+_g=$(SKC=$_SKCC; skgoose); _p=$(SKC=$_SKCC; skposts)
+skarm "$_SKCC" "$SKMV_H2" "$SKMV_FILES" "$SK/env-move1.json"
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-020 the carry-forward run failed: $(tail -3 "$_SKCC/err")"; ok
+[[ $(skgoose) -eq $_g ]] \
+  || fail "FR-020 an unchanged diff still spent a model call"; ok
+[[ $(skposts) -eq $_p ]] \
+  || fail "FR-020 an unchanged diff posted a second comment"; ok
+python3 - "$_SKCC/skeptic/pr1-${SKMV_H2:0:12}.json" "${SKMV_H1:0:12}" \
+  <<'EOPY' || fail "FR-020 the carried record is wrong"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["carried_from"] == sys.argv[2], d.get("carried_from")
+assert d["decision"]["outcome"] == "proceed", d.get("decision")
+EOPY
+ok
+# and the earlier decision STANDS: the new head is answered.
+python3 "$SKLIB_SRC" record answered 1 "$SKMV_H2" --cache "$_SKCC" \
+  || fail "FR-020 the earlier decision did not carry forward"; ok
+# different diff: a new question, carrying prior_decision, and the
+# earlier decision does NOT stand.
+printf '\n**FR-002.** a second row.\n' \
+  >> "$SKMV/specs/features/thing/MOVE_SPECIFICATION.md"
+git -C "$SKMV" add -A; git -C "$SKMV" commit -qm "a real change"
+git -C "$SKMV" push -q --force origin HEAD:refs/pull/1/head
+SKMV_H3=$(git -C "$SKMV" rev-parse HEAD)
+skenv "$SK/env-move3.json" spec SLIMMER "$SKMV_H3" "$SKPT_SPEC"
+skarm "$_SKCC" "$SKMV_H3" "$SKMV_FILES" "$SK/env-move3.json"
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-020 the new-question run failed: $(tail -3 "$_SKCC/err")"; ok
+python3 - "$_SKCC/skeptic/pr1-${SKMV_H3:0:12}.json" <<'EOPY' \
+  || fail "FR-020 the new record carries no prior_decision"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d.get("prior_decision", "").startswith("proceed at"), d
+assert "decision" not in d, "the earlier decision was carried as current"
+EOPY
+ok
+python3 "$SKLIB_SRC" record answered 1 "$SKMV_H3" --cache "$_SKCC" \
+  && fail "FR-020 a changed diff kept the earlier decision standing"; ok
+grep -q 'Prior decision: proceed at' "$_SKCC/posted" \
+  || fail "FR-020 the new comment does not print the prior decision"; ok
+SKARM_MAIN=""
+# A head move with no READY verdict triggers nothing: the lane runs only
+# at a READY head, so nothing in the arm reacts to a push and no record
+# appears for a head nobody ran it on.
+_SKCD="$SK/run-fr020-noready"; mkdir -p "$_SKCD"
+[[ $(compgen -G "$_SKCD/skeptic/pr1-*.json" | wc -l) -eq 0 ]] \
+  || fail "FR-020 a record exists for a head the lane never ran on"; ok
+grep -q 'ready_ack_sha' "$SK/arm.txt" \
+  || fail "FR-020 the arm does not key on the READY head at all"; ok
+unset _g _p
+
+# =====================================================================
+# FR-021: every path that cannot produce a verdict fails visibly
+# ---------------------------------------------------------------------
+SK_FILES=$(skfiles fr021 specs/features/thing/FIX_SPECIFICATION.md)
+skenv "$SK/env-fr021.json" spec SLIMMER "$SK_HEAD4" "$SKPT_SPEC"
+# 1. every rung spent or failed
+_SKCE="$SK/run-fr021-rungs"; mkdir -p "$_SKCE"
+skarm "$_SKCE" "$SK_HEAD4" "$SK_FILES" "$SK/env-fr021.json" SK_GOOSE_EXIT=1
+[[ $SKRC -ne 0 ]] || fail "FR-021 a spent ladder exited 0"; ok
+[[ $(skincident skeptic-unavailable) -ge 1 ]] \
+  || fail "FR-021 a spent ladder wrote no skeptic-unavailable row"; ok
+grep -q '"verdict": "unavailable"' "$_SKCE/skeptic"/pr1-*.json \
+  || fail "FR-021 the record does not carry verdict: unavailable"; ok
+python3 "$SKLIB_SRC" record answered 1 "$SK_HEAD4" --cache "$_SKCE" \
+  && fail "FR-021 an 'unavailable' record reads as answered"; ok
+skready "$_SKCE" "$SK_HEAD4"
+[[ $SKRC -eq 7 ]] \
+  || fail "FR-021 gsp ready did not refuse after a spent ladder"; ok
+# 2. an envelope that cannot be extracted
+_SKCF="$SK/run-fr021-noenv"; mkdir -p "$_SKCF"
+: > "$SK/env-empty.json"
+skarm "$_SKCF" "$SK_HEAD4" "$SK_FILES" "$SK/env-empty.json"
+[[ $SKRC -ne 0 ]] || fail "FR-021 a capture with no envelope exited 0"; ok
+[[ $(skincident skeptic-unavailable) -ge 1 ]] \
+  || fail "FR-021 an invalid envelope wrote no row"; ok
+skready "$_SKCF" "$SK_HEAD4"
+[[ $SKRC -eq 7 ]] \
+  || fail "FR-021 gsp ready did not refuse after an invalid envelope"; ok
+# 3. a `gh` call that fails
+_SKCG="$SK/run-fr021-gh"; mkdir -p "$_SKCG"
+skarm "$_SKCG" "" "$SK_FILES" "$SK/env-fr021.json"
+[[ $SKRC -ne 0 ]] || fail "FR-021 a PR with no head sha exited 0"; ok
+[[ $(skincident skeptic-unavailable) -ge 1 ]] \
+  || fail "FR-021 a failed gh read wrote no row"; ok
+# 4. a clone that cannot be synced
+_SKCH="$SK/run-fr021-clone"; mkdir -p "$_SKCH/reviews"
+: > "$SK/absent-origin"
+SKARM_MAIN="$SK/absent-origin"
+skarm "$_SKCH" "$SK_HEAD4" "$SK_FILES" "$SK/env-fr021.json"
+SKARM_MAIN=""
+[[ $SKRC -ne 0 ]] || fail "FR-021 an unsyncable clone exited 0"; ok
+[[ $(skgoose) -eq 0 ]] \
+  || fail "FR-021 an unsyncable clone still spent a model call"; ok
+# The only escape is an explicit recorded owner decision, visible on the
+# PR: it clears the stop, and `gsp ready` then passes.
+SK_HEAD=$SK_HEAD4
+skdecide "$_SKCE" proceed
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-021 the owner could not answer an unavailable verdict:
+$(tail -3 "$_SKCE/err")"; ok
+skready "$_SKCE" "$SK_HEAD4"
+[[ $SKRC -ne 7 ]] \
+  || fail "FR-021 a recorded owner decision did not clear the stop"; ok
+
+# =====================================================================
+# FR-022: where the lane runs automatically
+# ---------------------------------------------------------------------
+# All seven call sites, each inside its own arm's READY branch. `build`
+# carries the seventh through its `exec` into it from `build-pr`.
+for _pair in 'define:define' 'specloop:specloop' 'specnew:specnew' \
+             'build:build' 'loop:loop' 'feature:feature'; do
+  _arm=${_pair%%:*}
+  grep -q "skeptic_gate $_arm " "$repo/bin/gsp" \
+    || fail "FR-022 no skeptic_gate call for the $_arm arm"
+done; unset _pair _arm; ok
+[[ $(grep -c '^ *skeptic_gate ' "$repo/bin/gsp") -eq 6 ]] \
+  || fail "FR-022 there are $(grep -c '^ *skeptic_gate ' "$repo/bin/gsp") \
+skeptic_gate call sites, want 6 (build-pr reaches the seventh by exec)"; ok
+grep -q 'exec "\$0" build "\$rel"' "$repo/bin/gsp" \
+  || fail "FR-022 build-pr no longer execs into build"; ok
+# `specpr` and `impl` invoke it not at all.
+for _a in specpr impl; do
+  awk -v a="$_a" '$0=="  "a")" || $0==a")"{p=1} p{print} p && /^  ;;$/{exit}' \
+    "$repo/bin/gsp" > "$SK/arm-$_a.txt"
+  grep -q 'skeptic' "$SK/arm-$_a.txt" \
+    && fail "FR-022 the $_a arm names the Skeptic"
+done; unset _a; ok
+# The gate's own behaviour: exit 7 and the printed command on an
+# unanswered SLIMMER, the hand-off untouched on a PROCEED, and the READY
+# acknowledgement unchanged by the refusal.
+cat > "$SK/snip-gate.sh" <<'EOF'
+ready_ack_write 1 READY "$SK_HEAD"
+skeptic_gate "${GATE_ARM:-define}" 1
+echo "the hand-off block" > "$GSP_CACHE/handoff"
+EOF
+_SKCI="$SK/run-fr022-blocked"; mkdir -p "$_SKCI"
+cp -r "$SKA/b/skeptic" "$_SKCI/skeptic"
+SKC=$_SKCI; SKRC=0
+env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" TMPDIR="${TMPDIR:-/tmp}" \
+    GSP_REPO=fixture/skeptic GSP_CACHE="$_SKCI" GSP_MAIN="$SK/fix/corpus" \
+    GSP_REVIEWS="$_SKCI/reviews" GSP_WORKTREES="$_SKCI/wt" \
+    GOOSE_RECIPE_PATH="$SK/recipes" GOOSE_SESSIONS_DB="$_SKCI/absent.db" \
+    GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_VERDICT_LIB="$SKVERD" \
+    GSP_QUOTA=off GSP_RETRO=0 GSP_NO_FALLBACK=1 GATE_ARM=define \
+    SK_HEAD=bbbbbbbbbbbb SK_GH_CALLS="$_SKCI/gh.calls" \
+    SK_GOOSE_CALLS="$_SKCI/goose.calls" SK_POSTED="$_SKCI/posted" \
+    SK_FILES="$SK_FILES" SK_ENVELOPE="$SK/env-fr021.json" \
+    bash -euo pipefail -c 'source "$1"; source "$2"' _ "$SKLIBSH" \
+    "$SK/snip-gate.sh" > "$_SKCI/out" 2> "$_SKCI/err" || SKRC=$?
+[[ $SKRC -eq 7 ]] \
+  || fail "FR-022 a blocked arm exited $SKRC, want 7:
+$(tail -5 "$_SKCI/err")"; ok
+[[ ! -r "$_SKCI/handoff" ]] \
+  || fail "FR-022 the hand-off block ran past the stop"; ok
+grep -q 'gsp decide 1 --skeptic proceed' "$_SKCI/err" \
+  || fail "FR-022 the blocked arm printed no answer command"; ok
+grep -q '^sha=bbbbbbbbbbbb$' "$_SKCI/ready-ack-pr1" \
+  || fail "FR-022 the refusal cleared or moved the READY ack:
+$(cat "$_SKCI/ready-ack-pr1" 2>/dev/null)"; ok
+[[ $(skincident skeptic-stop) -eq 1 ]] \
+  || fail "FR-022 a blocked arm wrote no skeptic-stop row"; ok
+awk -F'\t' '$3=="skeptic-stop"{print $4}' "$_SKCI/incidents.log" \
+  | grep -q '^define pr#1$' \
+  || fail "FR-022 the skeptic-stop row does not name the arm"; ok
+# PROCEED: the gate returns and the hand-off runs unchanged.
+_SKCJ="$SK/run-fr022-proceed"; mkdir -p "$_SKCJ"
+cp -r "$SKA/a/skeptic" "$_SKCJ/skeptic"
+SKC=$_SKCJ; SKRC=0
+env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" TMPDIR="${TMPDIR:-/tmp}" \
+    GSP_REPO=fixture/skeptic GSP_CACHE="$_SKCJ" GSP_MAIN="$SK/fix/corpus" \
+    GSP_REVIEWS="$_SKCJ/reviews" GSP_WORKTREES="$_SKCJ/wt" \
+    GOOSE_RECIPE_PATH="$SK/recipes" GOOSE_SESSIONS_DB="$_SKCJ/absent.db" \
+    GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_VERDICT_LIB="$SKVERD" \
+    GSP_QUOTA=off GSP_RETRO=0 GSP_NO_FALLBACK=1 GATE_ARM=build \
+    SK_HEAD=aaaaaaaaaaaa SK_GH_CALLS="$_SKCJ/gh.calls" \
+    SK_GOOSE_CALLS="$_SKCJ/goose.calls" SK_POSTED="$_SKCJ/posted" \
+    SK_FILES="$SK_FILES" SK_ENVELOPE="$SK/env-fr021.json" \
+    bash -euo pipefail -c 'source "$1"; source "$2"' _ "$SKLIBSH" \
+    "$SK/snip-gate.sh" > "$_SKCJ/out" 2> "$_SKCJ/err" || SKRC=$?
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-022 a PROCEED blocked the arm ($SKRC):
+$(tail -5 "$_SKCJ/err")"; ok
+[[ -r "$_SKCJ/handoff" ]] \
+  || fail "FR-022 a PROCEED still skipped the hand-off block"; ok
+
+# =====================================================================
+# FR-023: the checking-role conditional, stated and not assumed
+# ---------------------------------------------------------------------
+# This asserts THE CONDITIONAL and never the filter: FR-031's first
+# amendment is what adds `skeptic` to ENS-GSP-INDEP-001 FR-008's closed
+# list, and until it merges the lane runs on its recipe pin with no
+# filter, no author-ledger read and no registry read - exactly as that
+# document requires of any recipe outside its list. The filter's own
+# behaviour is that document's to test (the shape ENS-GSP-SPECQ-001
+# FR-019 set).
+if grep -q '^INDEP_CHECKING_ROLES=.*skeptic\|^skeptic ' <<<"$(
+     awk '/^INDEP_CHECKING_ROLES=/{p=1} p{print} p && /"$/{exit}' \
+       "$repo/bin/gsp")"; then
+  # The amendment merged first: the role IS in the list, so the filter
+  # applies and this suite still does not test it.
+  SK_INDEP_CASE=listed
+else
+  SK_INDEP_CASE=unlisted
+fi
+if [[ $SK_INDEP_CASE == unlisted ]]; then
+  _SKCK="$SK/run-fr023"; mkdir -p "$_SKCK"
+  SK_FILES=$(skfiles fr023 specs/features/thing/FIX_SPECIFICATION.md)
+  skenv "$SK/env-fr023.json" spec PROCEED "$SK_HEAD4" '[]'
+  skarm "$_SKCK" "$SK_HEAD4" "$SK_FILES" "$SK/env-fr023.json"
+  [[ $SKRC -eq 0 ]] \
+    || fail "FR-023 the lane does not complete on its own recipe pin:
+$(tail -5 "$_SKCK/err")"; ok
+  [[ ! -r "$_SKCK/authors.tsv" && ! -d "$_SKCK/authors" ]] \
+    || fail "FR-023 the lane read or wrote the author ledger"; ok
+  grep -q 'skip-independence\|independence' "$_SKCK/err" \
+    && fail "FR-023 an unlisted recipe reached the independence filter"
+  ok
+  # The pin it ran on is the recipe's own.
+  grep -q -- '--provider chatgpt_codex --model gpt-5.6-sol' \
+    "$_SKCK/goose.calls" \
+    || fail "FR-023 the run did not use the recipe's frontier pin:
+$(head -1 "$_SKCK/goose.calls")"; ok
+else
+  ok; ok; ok; ok
+fi
+
+# =====================================================================
+# FR-024: the four GSP_SKEPTIC_* names, and no pair seat
+# ---------------------------------------------------------------------
+for _n in GSP_SKEPTIC_PROVIDER GSP_SKEPTIC_MODEL \
+          GSP_SKEPTIC_FALLBACK_PROVIDER GSP_SKEPTIC_FALLBACK_MODEL; do
+  grep -qF "$_n" "$repo/bin/gsp" \
+    || fail "FR-024 bin/gsp does not name $_n verbatim"
+done; unset _n; ok
+# `role_override SKEPTIC` builds SKEPTIC_OVERRIDE beside the others.
+grep -q 'role_override SKEPTIC SKEPTIC_OVERRIDE' "$repo/bin/gsp" \
+  || fail "FR-024 SKEPTIC_OVERRIDE is not built by role_override"; ok
+# The named fallback rung resolves under the FR-020 table's prefix, and
+# a pair with ONE half set is ignored with a note naming the missing
+# half - the both-halves-or-nothing rule, applied to this row.
+cat > "$SK/snip-fb.sh" <<'EOF'
+indep_fallback_vars skeptic > "$GSP_CACHE/vars"
+if indep_fallback_rung skeptic > "$GSP_CACHE/rung" 2>"$GSP_CACHE/note"
+then echo resolved > "$GSP_CACHE/fb"; else echo ignored > "$GSP_CACHE/fb"; fi
+EOF
+sklib "$SK/snip-fb.sh"
+[[ $(cat "$SKC/vars") == \
+   'GSP_SKEPTIC_FALLBACK_PROVIDER GSP_SKEPTIC_FALLBACK_MODEL' ]] \
+  || fail "FR-024 the table row is wrong: $(cat "$SKC/vars")"; ok
+sklib "$SK/snip-fb.sh" GSP_SKEPTIC_FALLBACK_PROVIDER=dashscope \
+  GSP_SKEPTIC_FALLBACK_MODEL=qwen3.8-max
+[[ $(cat "$SKC/rung") == 'dashscope|qwen3.8-max' ]] \
+  || fail "FR-024 a full pair did not resolve: $(cat "$SKC/rung")"; ok
+sklib "$SK/snip-fb.sh" GSP_SKEPTIC_FALLBACK_PROVIDER=dashscope
+[[ $(cat "$SKC/fb") == ignored ]] \
+  || fail "FR-024 a half-set pair was honoured"; ok
+grep -q 'GSP_SKEPTIC_FALLBACK_MODEL is not' "$SKC/note" \
+  || fail "FR-024 the note does not name the missing half:
+$(cat "$SKC/note")"; ok
+# No balanced-pair seat: `rr-skeptic.count` is never created by any run.
+for _d in "$SK"/run-* "$SK"/lib-*; do
+  [[ -e "$_d/rr-skeptic.count" ]] \
+    && fail "FR-024 a run created $_d/rr-skeptic.count"
+done; unset _d; ok
+awk '/^reviewer_pair\(\) \{/{p=1} p{print} p && /^\}$/{exit}' \
+  "$repo/bin/gsp" | grep -q skeptic \
+  && fail "FR-024 reviewer_pair gained a skeptic seat"; ok
+# tests/skill's guard: every GSP_* an env profile assigns is read by the
+# code. These four are read here, so a profile may name them.
+for _n in GSP_SKEPTIC GSP_SKEPTIC_MAX_RUNS GSP_SKEPTIC_PROVIDER \
+          GSP_SKEPTIC_MODEL GSP_SKEPTIC_FALLBACK_PROVIDER \
+          GSP_SKEPTIC_FALLBACK_MODEL; do
+  grep -qF "$_n" "$repo/bin/gsp" \
+    || fail "FR-024 $_n is assignable but unread"
+done; unset _n; ok
+
+# =====================================================================
+# FR-025: the three budget tables name the arm
+# ---------------------------------------------------------------------
+cat > "$SK/snip-budgets.sh" <<'EOF'
+{ timeout_for skeptic; echo
+  max_turns_floor skeptic; echo
+  context_limit_for skeptic; echo; } > "$GSP_CACHE/budgets"
+EOF
+sklib "$SK/snip-budgets.sh"
+[[ $(sed -n 1p "$SKC/budgets") == 1500 ]] \
+  || fail "FR-025 timeout_for skeptic = $(sed -n 1p "$SKC/budgets")"; ok
+[[ $(sed -n 2p "$SKC/budgets") == 25 ]] \
+  || fail "FR-025 max_turns_floor skeptic = $(sed -n 2p "$SKC/budgets")"; ok
+[[ $(sed -n 3p "$SKC/budgets") == 160000 ]] \
+  || fail "FR-025 context_limit_for skeptic = $(sed -n 3p "$SKC/budgets")"
+ok
+# None of the three falls through to the catch-all.
+[[ $(sed -n 1p "$SKC/budgets") != 600 && $(sed -n 2p "$SKC/budgets") != 8 ]] \
+  || fail "FR-025 a budget fell through to the catch-all"; ok
+# Each override wins over its default, through the existing role_env
+# convention and with no new code.
+sklib "$SK/snip-budgets.sh" GSP_TIMEOUT_SKEPTIC=42 \
+  GSP_MAX_TURNS_SKEPTIC=7 GSP_CONTEXT_LIMIT_SKEPTIC=1234
+[[ $(sed -n 1p "$SKC/budgets") == 42 ]] \
+  || fail "FR-025 GSP_TIMEOUT_SKEPTIC did not override"; ok
+[[ $(sed -n 3p "$SKC/budgets") == 1234 ]] \
+  || fail "FR-025 GSP_CONTEXT_LIMIT_SKEPTIC did not override"; ok
+
+# =====================================================================
+# FR-026: quota, before the clone and before the mode's gh call
+# ---------------------------------------------------------------------
+grep -q 'quota_lane_gate skeptic "\${SKEPTIC_OVERRIDE\[@\]}"' \
+  "$repo/bin/gsp" \
+  || fail "FR-026 the arm does not call quota_lane_gate skeptic"; ok
+# No `--also` rung is passed: the arm selects no later tier.
+grep -q 'quota_lane_gate skeptic.*--also' "$repo/bin/gsp" \
+  && fail "FR-026 the arm passes an --also rung"; ok
+# Every rung spent: the arm halts with no clone created and no
+# `gh pr view` call. The seam is the circuit breaker's own parked-rung
+# file rather than a loopback HTTP quota endpoint - `quota_lane_gate`
+# treats a parked rung and a `hard` rung identically (bin/gsp's own
+# `blocked+=` on both branches), and a parked rung needs no server.
+_SKCL="$SK/run-fr026"; mkdir -p "$_SKCL"
+python3 - "$_SKCL/providers.json" <<'EOPY'
+import json, sys, time
+from datetime import datetime, timedelta, timezone
+until = (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat()
+json.dump({"chatgpt_codex/gpt-5.6-sol": {
+    "until": until, "source": "reset", "consecutive": 3,
+    "recorded": datetime.now(timezone.utc).isoformat()}},
+    open(sys.argv[1], "w", encoding="utf-8"))
+EOPY
+SKC=$_SKCL; SKRC=0
+env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" TMPDIR="${TMPDIR:-/tmp}" \
+    GSP_REPO=fixture/skeptic GSP_CACHE="$_SKCL" GSP_MAIN="$SK/fix/corpus" \
+    GSP_REVIEWS="$_SKCL/reviews" GSP_WORKTREES="$_SKCL/wt" \
+    GOOSE_RECIPE_PATH="$SK/recipes" GOOSE_SESSIONS_DB="$_SKCL/absent.db" \
+    GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_VERDICT_LIB="$SKVERD" \
+    GSP_CIRCUIT="$repo/libexec/gsp-circuit" \
+    GSP_QUOTA=on GSP_QUOTA_LIB="$SK/absent-quota" GSP_WAIT_MAX=0 \
+    GSP_ON_LIMIT=step GSP_RETRO=0 GSP_NO_FALLBACK=1 \
+    SK_HEAD="$SK_HEAD4" SK_FILES="$SK_FILES" \
+    SK_ENVELOPE="$SK/env-fr023.json" SK_GH_CALLS="$_SKCL/gh.calls" \
+    SK_GOOSE_CALLS="$_SKCL/goose.calls" \
+    bash "$repo/bin/gsp" skeptic 1 > "$_SKCL/out" 2> "$_SKCL/err" || SKRC=$?
+[[ $SKRC -ne 0 ]] \
+  || fail "FR-026 a lane whose every rung is spent exited 0:
+$(tail -5 "$_SKCL/err")"; ok
+grep -q 'not building setup' "$_SKCL/err" \
+  || fail "FR-026 the lane gate did not halt the lane:
+$(tail -5 "$_SKCL/err")"; ok
+[[ ! -d "$_SKCL/reviews/review-pr1" ]] \
+  || fail "FR-026 the halted lane created a clone"; ok
+[[ $(skgh 'pr view') -eq 0 ]] \
+  || fail "FR-026 the halted lane made a gh pr view call:
+$(cat "$_SKCL/gh.calls" 2>/dev/null)"; ok
+[[ $(skgoose) -eq 0 ]] \
+  || fail "FR-026 the halted lane spent a model call"; ok
+# And the gate sits ahead of both in the arm's own order.
+_qline=$(grep -n 'quota_lane_gate skeptic' "$SK/arm.txt" | cut -d: -f1)
+_ghline=$(grep -n 'gh pr view' "$SK/arm.txt" | head -1 | cut -d: -f1)
+_clline=$(grep -n 'review_clone_sync' "$SK/arm.txt" | head -1 | cut -d: -f1)
+[[ $_qline -lt $_ghline && $_qline -lt $_clline ]] \
+  || fail "FR-026 the quota gate is not ahead of the gh call and the
+clone ($_qline vs $_ghline, $_clline)"; ok
+unset _qline _ghline _clline
+
+# =====================================================================
+# FR-027: the correlation record and the five incident kinds
+# ---------------------------------------------------------------------
+grep -q 'corr_pr_round "\$pr" "\$CORR_UNKNOWN"' "$SK/arm.txt" \
+  || fail "FR-027 the arm does not set the correlation record"; ok
+# Five kinds, and no others.
+for _k in skeptic-verdict skeptic-stop skeptic-unavailable \
+          skeptic-points-dropped skeptic-skipped; do
+  grep -q "incident $_k" "$repo/bin/gsp" \
+    || fail "FR-027 nothing ever writes a $_k row"
+done; unset _k; ok
+[[ $(grep -o 'incident skeptic-[a-z-]*' "$repo/bin/gsp" | sort -u \
+     | wc -l) -eq 5 ]] \
+  || fail "FR-027 there are more than five skeptic incident kinds:
+$(grep -o 'incident skeptic-[a-z-]*' "$repo/bin/gsp" | sort -u)"; ok
+# `skeptic-run-cap` and `skeptic-unresolved-spec-pr` are DETAIL values,
+# never kinds of their own.
+grep -q 'incident skeptic-run-cap\|incident skeptic-unresolved' \
+  "$repo/bin/gsp" \
+  && fail "FR-027 a detail value became an incident kind of its own"; ok
+# One row of each kind, under its trigger, with a twelve-field
+# correlation record carrying the PR and `-` for the round.
+skrow() {   # skrow <cache> <kind> -> the first such row, or ''
+  [[ -r "$1/incidents.log" ]] || return 0
+  awk -F'\t' -v k="$2" '$3==k{print; exit}' "$1/incidents.log" || true
+}
+skfields() { awk -F'\t' '{print NF; exit}' <<<"$1"; }
+# skeptic-verdict, from whichever posting run wrote the first one: the
+# cache name of a `skrun` case is its ordinal, so the row is looked up
+# by kind across this suite's caches rather than by a fixed path.
+_r=""
+for _c in "$SK"/run-*; do
+  [[ -d $_c ]] || continue
+  _r=$(skrow "$_c" skeptic-verdict)
+  [[ -n $_r ]] && break
+done
+[[ -n $_r ]] || fail "FR-027 no skeptic-verdict row was ever written"; ok
+[[ $(skfields "$_r") -eq 12 ]] \
+  || fail "FR-027 the row has $(skfields "$_r") fields, want 12: $_r"; ok
+[[ $(cut -f10 <<<"$_r") == 1 ]] \
+  || fail "FR-027 the row's PR column is '$(cut -f10 <<<"$_r")', want 1"; ok
+[[ $(cut -f11 <<<"$_r") == '-' ]] \
+  || fail "FR-027 the row's round column is \
+'$(cut -f11 <<<"$_r")', want '-'"; ok
+[[ $(cut -f5 <<<"$_r") == SLIMMER ]] \
+  || fail "FR-027 the verdict row does not carry the verdict value"; ok
+# skeptic-points-dropped, under FR-008's rewrite.
+_SKCM="$SK/run-fr027-dropped"; mkdir -p "$_SKCM"
+skenv "$SK/env-allbad.json" spec SLIMMER "$SK_HEAD4" \
+  '[{"what":"a","alternative":"b","evidence":"vague prose only"}]'
+skarm "$_SKCM" "$SK_HEAD4" "$SK_FILES" "$SK/env-allbad.json"
+[[ $(skincident skeptic-points-dropped) -eq 1 ]] \
+  || fail "FR-027 the rewrite wrote no skeptic-points-dropped row"; ok
+grep -q 'verdict=PROCEED' "$_SKCM/posted" \
+  || fail "FR-027 the rewritten verdict was not posted as PROCEED"; ok
+_r=$(skrow "$_SKCM" skeptic-points-dropped)
+[[ $(skfields "$_r") -eq 12 && $(cut -f10 <<<"$_r") == 1 \
+   && $(cut -f11 <<<"$_r") == '-' ]] \
+  || fail "FR-027 the points-dropped row's correlation is wrong: $_r"; ok
+unset _r
+
+# =====================================================================
+# FR-028: five surfaces, one row each
+# ---------------------------------------------------------------------
+# 1. SUBCMD_USAGE[skeptic].
+grep -q '^  \[skeptic\]=.usage: gsp skeptic <pr>' "$repo/bin/gsp" \
+  || fail "FR-028 item 1: no SUBCMD_USAGE[skeptic] row"; ok
+# 2. `gsp help`'s command table, beside `gsp ready`'s.
+_help=$(GSP_NO_DRIFT_CHECK=1 GSP_CACHE="$SK/helpcache" \
+          GSP_MAIN="$SK/fix/corpus" GSP_REPO=fixture/skeptic \
+          bash "$repo/bin/gsp" --help 2>/dev/null || true)
+grep -q '^  gsp skeptic  <pr> ' <<<"$_help" \
+  || fail "FR-028 item 2: gsp help's command table has no skeptic row"; ok
+grep -q 'cloud, read-only' <<<"$(grep -A8 '^  gsp skeptic' <<<"$_help")" \
+  || fail "FR-028 item 2: the row does not say it is a cloud read-only
+call"; ok
+grep -qi 'posts one\|posts ONE' \
+  <<<"$(grep -A8 '^  gsp skeptic' <<<"$_help")" \
+  || fail "FR-028 item 2: the row does not say it posts one comment"; ok
+# 3. `gsp help`'s environment block.
+for _n in 'GSP_SKEPTIC=on|off' GSP_SKEPTIC_MAX_RUNS GSP_SKEPTIC_PROVIDER \
+          GSP_SKEPTIC_MODEL GSP_SKEPTIC_FALLBACK_PROVIDER \
+          GSP_SKEPTIC_FALLBACK_MODEL; do
+  grep -qF -- "$_n" <<<"$_help" \
+    || fail "FR-028 item 3: gsp help's environment block omits $_n"
+done; unset _n; ok
+grep -qF 'EXIT 7' <<<"$_help" \
+  || fail "FR-028 item 3: the environment block never names exit 7"; ok
+grep -qF 'GSP_PARAPHRASE_FALLBACK_MODEL' <<<"$_help" \
+  || fail "FR-028 item 3: the FR-020 fallback list went missing"; ok
+unset _help
+# 4. README.md: one row in the Commands block, one short section.
+grep -q '^    gsp skeptic <pr> ' "$repo/README.md" \
+  || fail "FR-028 item 4: README.md's Commands block has no skeptic row"; ok
+grep -q '^## .*`gsp skeptic`' "$repo/README.md" \
+  || fail "FR-028 item 4: README.md has no gsp skeptic section"; ok
+awk '/^## .*`gsp skeptic`/{p=1;next} /^## /{p=0} p' "$repo/README.md" \
+  > "$SK/readme-sec"
+for _w in PROCEED SLIMMER RECONSIDER 'proceed as specified' 'go slimmer' \
+          'exit 7'; do
+  grep -qF -- "$_w" "$SK/readme-sec" \
+    || fail "FR-028 item 4: the README section never states '$_w'"
+done; unset _w; ok
+# 5. The operator skill's pointer table.
+_pt="$repo/skills/gsp-operator/references/pointers.md"
+grep -q '^| whether the owner has answered the Skeptic | `gsp decide <pr>` |$' \
+  "$_pt" || fail "FR-028 item 5: no pointer row for the Skeptic answer"; ok
+# It carries no flag, default or value of its own (ENS-GSP-SKILL-001
+# FR-003).
+grep -q 'GSP_SKEPTIC\|--skeptic\|SLIMMER\|RECONSIDER' "$_pt" \
+  && fail "FR-028 item 5: the pointer row carries a value of its own"; ok
+unset _pt
+
+# =====================================================================
+# FR-029: the helper installs, and is drift-checked
+# ---------------------------------------------------------------------
+grep -qx 'libexec/gsp-skeptic' "$repo/install-manifest.txt" \
+  || fail "FR-029 install-manifest.txt has no libexec/gsp-skeptic line"; ok
+grep -qx 'install -Dm755 libexec/gsp-skeptic ~/.local/libexec/gsp-skeptic' \
+  "$repo/INSTALL.md" \
+  || fail "FR-029 INSTALL.md has no partner line for the helper"; ok
+# The recipe needs no manifest line: sync-goose-config syncs the recipe
+# tree wholesale.
+grep -q 'recipes/skeptic.yaml' "$repo/install-manifest.txt" \
+  && fail "FR-029 the recipe gained a manifest line it does not need"; ok
+grep -q 'recipes' "$repo/sync-goose-config" \
+  || fail "FR-029 sync-goose-config no longer syncs the recipe tree"; ok
+
+# =====================================================================
+# FR-030: this suite, and the two fixture repositories
+# ---------------------------------------------------------------------
+grep -q '^source "\$here/skeptic"$' "$repo/tests/run" \
+  || fail "FR-030 tests/run does not source tests/skeptic"; ok
+python3 - "$repo/tests/run" <<'EOPY' || fail "FR-030 wrong source order"
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+order = [l.split("/")[-1].strip('"') for l in lines
+         if l.startswith('source "$here/')]
+assert "skeptic" in order, order
+i = order.index("skeptic")
+assert i > order.index("independence"), order
+assert i < order.index("corpus"), order
+EOPY
+ok
+# The second fixture is shaped like nothing here, and the lane runs in
+# it with no per-repository code (OD-GSP-SKEPTIC-001-005).
+[[ -r "$SK/fix/bare/package.json" && -d "$SK/fix/bare/src" ]] \
+  || fail "FR-030 the bare fixture is not shaped as FR-030 requires"; ok
+[[ ! -d "$SK/fix/bare/specs" ]] \
+  || fail "FR-030 the bare fixture has a specs/ directory"; ok
+_SKCN="$SK/run-fr030-bare"; mkdir -p "$_SKCN"
+SK_BARE_FILES=$(skfiles bare3 src/a.ts package.json)
+_bpt='[{"what":"a second entry point","alternative":"one module",'
+_bpt+='"evidence":"src/a.ts:1"}]'
+skenv "$SK/env-bare.json" code SLIMMER "$SK_BARE_HEAD" "$_bpt"
+SKARM_MAIN="$SK/fix/bare"
+skarm "$_SKCN" "$SK_BARE_HEAD" "$SK_BARE_FILES" "$SK/env-bare.json"
+SKARM_MAIN=""
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-030 the bare fixture's run failed: $(tail -5 "$_SKCN/err")"; ok
+grep -q 'verdict=SLIMMER mode=code' "$_SKCN/posted" \
+  || fail "FR-030 the bare fixture posted no code-mode verdict:
+$(head -1 "$_SKCN/posted")"; ok
+grep -q 'no governing specification' "$_SKCN/goose.argv" \
+  || fail "FR-030 the bare fixture's prompt does not state the absence as
+a fact"; ok
+skready "$_SKCN" "$SK_BARE_HEAD"
+[[ $SKRC -eq 7 ]] \
+  || fail "FR-030 the bare fixture's PR was not stopped at exit 7"; ok
+
+# =====================================================================
+# FR-031: the two owed amendments are their own specification PRs
+# ---------------------------------------------------------------------
+# Neither target may be touched by this implementing PR. FR-031 names
+# the BASE-BRANCH state, not `main`, and the distinction is the whole
+# correctness of this case: this PR is stacked on #172's branch, so a
+# comparison against `origin/main` reports every commit inherited from
+# the base as a change made here. A clone whose `origin/main` predates
+# a merge this branch already contains - which is any clone that has
+# not fetched lately - then fails this case over
+# `specs/features/spec-quality/`, a file this PR does not touch.
+#
+# Resolution order: what CI states the base is, then an explicit
+# override, then the closest remote-tracking ancestor of HEAD, which is
+# the tip of whatever branch this one was cut from. Its own branch's
+# ref is skipped, and so is any ref at HEAD: either would make the
+# comparison vacuous rather than wrong. Where none resolves the
+# comparison is against the working tree, which still catches an
+# uncommitted edit - and that is not a hypothetical shallow clone, it
+# is every `pull_request` run of .github/workflows/gate.yml:
+# actions/checkout fetches `--depth=1` into `refs/remotes/pull/N/merge`
+# and checks that out detached, so `origin/$GITHUB_BASE_REF` does not
+# exist, the repository's one remote-tracking ref IS HEAD, and no base
+# can be resolved at all.
+#
+# Round 3 F1: that shape used to abort the whole gate. The resolution
+# below was a pipeline whose `while` body ended on
+# `(( _n > 0 )) && printf`; with the runner's single candidate ref at
+# HEAD, `_n` is 0, so the body's status - and therefore the loop's, and
+# under `pipefail` the pipeline's - was 1, and `set -e` killed
+# `bash tests/run` on the assignment. Silently: no case had failed, so
+# there was no `FAIL:` line, and the last thing in the log was an
+# unrelated fixture from tests/ladder 2,000 lines earlier. No clone on
+# the owner's host has that ref shape, which is why it was green here
+# and red there.
+#
+# So the resolution is a function now - the fixture cases below drive
+# it over the runner's shape directly, and assert its exit status - and
+# it cannot end on a non-zero: there is no pipeline inside the loop, every
+# skip is an `if` whose untaken branch is a 0, `rev-list` cannot abort
+# the caller, and the one surviving `sort` is read to EOF by `awk`
+# rather than closed early by `head`.
+skbase() {   # skbase <repo> -> the base ref to diff against, or nothing
+  local r=$1 b here ref n cand=""
+  for b in "${GITHUB_BASE_REF:+origin/$GITHUB_BASE_REF}" \
+           "${GSP_SKEPTIC_TEST_BASE:-}"; do
+    [[ -n $b ]] || continue
+    if git -C "$r" rev-parse --verify --quiet "$b" > /dev/null; then
+      printf '%s\n' "$b"; return 0
+    fi
+  done
+  here=$(git -C "$r" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+  # A detached HEAD - the runner's checkout - reports the literal
+  # "HEAD", which is no branch name and must not be skipped as one.
+  if [[ $here == HEAD ]]; then here=""; fi
+  while read -r ref; do
+    [[ -n $ref ]] || continue
+    # `<remote>/HEAD` is a symbolic alias, not a branch, and a name
+    # with no slash in it is not a remote-tracking ref at all.
+    if [[ $ref == */HEAD || $ref != */* ]]; then continue; fi
+    if [[ -n $here && $ref == */$here ]]; then continue; fi
+    n=$(git -C "$r" rev-list --count "$ref..HEAD" 2>/dev/null || echo 0)
+    if [[ $n =~ ^[0-9]+$ ]] && (( n > 0 )); then
+      cand+="$n $ref"$'\n'
+    fi
+  done < <(git -C "$r" for-each-ref --merged HEAD \
+             --format='%(refname:short)' 'refs/remotes/**' 2>/dev/null \
+           || true)
+  if [[ -n $cand ]]; then
+    printf '%s' "$cand" | sort -n | awk 'NR==1{print $2}'
+  fi
+}
+# The runner's own shape, as a fixture, because that is the shape the
+# round-3 abort needed and no clone here has: one remote-tracking ref,
+# and it is HEAD. The exit status is asserted explicitly - a non-zero
+# here is the regression, and asserting it is the only way this case
+# fails loudly instead of taking `tests/run` down with it.
+_SKB="$SK/fix/skbase"; mkdir -p "$_SKB"
+git -C "$_SKB" init -q
+git -C "$_SKB" commit -q --allow-empty -m c1
+_skb_c1=$(git -C "$_SKB" rev-parse HEAD)
+git -C "$_SKB" commit -q --allow-empty -m c2
+_skb_c2=$(git -C "$_SKB" rev-parse HEAD)
+git -C "$_SKB" commit -q --allow-empty -m c3
+_skb_c3=$(git -C "$_SKB" rev-parse HEAD)
+git -C "$_SKB" update-ref refs/remotes/pull/9/merge "$_skb_c3"
+git -C "$_SKB" checkout -q --detach "$_skb_c3"
+_skrc=0
+_skgot=$(GITHUB_BASE_REF="" GSP_SKEPTIC_TEST_BASE="" skbase "$_SKB") \
+  || _skrc=$?
+[[ $_skrc -eq 0 ]] \
+  || fail "FR-031 base resolution exited $_skrc on a runner-shaped
+checkout - bash tests/run aborts there with no FAIL line"; ok
+[[ -z $_skgot ]] \
+  || fail "FR-031 base resolution chose '$_skgot' where the only
+remote-tracking ref is HEAD; that comparison is vacuous, not a base"; ok
+# With a real base ref present it is chosen, and the CLOSEST one is:
+# `origin/c1` is also an ancestor, and diffing against it would report
+# commits this branch inherited rather than made.
+git -C "$_SKB" update-ref refs/remotes/origin/c1 "$_skb_c1"
+git -C "$_SKB" update-ref refs/remotes/origin/c2 "$_skb_c2"
+_skgot=$(GITHUB_BASE_REF="" GSP_SKEPTIC_TEST_BASE="" skbase "$_SKB")
+[[ $_skgot == origin/c2 ]] \
+  || fail "FR-031 base resolution chose '$_skgot', not the closest
+remote-tracking ancestor origin/c2"; ok
+# And the two overrides outrank it, in FR-031's stated order.
+_skgot=$(GITHUB_BASE_REF=c1 GSP_SKEPTIC_TEST_BASE="" skbase "$_SKB")
+[[ $_skgot == origin/c1 ]] \
+  || fail "FR-031 GITHUB_BASE_REF=c1 resolved '$_skgot', not origin/c1"; ok
+_skgot=$(GITHUB_BASE_REF="" GSP_SKEPTIC_TEST_BASE=origin/c1 skbase "$_SKB")
+[[ $_skgot == origin/c1 ]] \
+  || fail "FR-031 GSP_SKEPTIC_TEST_BASE resolved '$_skgot', not origin/c1"
+ok
+unset _SKB _skrc _skgot _skb_c1 _skb_c2 _skb_c3
+SKBASE=$(skbase "$repo")
+# FR-031 asserts this of "the Skeptic's own implementing PR" - the one
+# that adds the lane - so the diff half is asked only where this branch
+# is that PR. On any later branch the two documents are other PRs' to
+# amend, the second of them by the very specpr FR-031 owes, and a
+# standing refusal here would be this unit blocking its own follow-up.
+SKMINE=""
+[[ -n $SKBASE ]] \
+  && SKMINE=$(git -C "$repo" diff --name-only "$SKBASE...HEAD")
+if printf '%s\n' "$SKMINE" | grep -Fxq libexec/gsp-skeptic; then
+  for _d in specs/features/reviewer-independence \
+            specs/features/spec-quality; do
+    [[ -z $(git -C "$repo" status --porcelain -- "$_d") ]] \
+      || fail "FR-031 $_d has uncommitted changes in this PR:
+$(git -C "$repo" status --porcelain -- "$_d")"
+    [[ -z $(printf '%s\n' "$SKMINE" | grep -F "$_d/" || true) ]] \
+      || fail "FR-031 $_d is not byte-identical to its $SKBASE state:
+$(printf '%s\n' "$SKMINE" | grep -F "$_d/")"
+  done; unset _d
+elif [[ -z $SKBASE ]]; then
+  # No base is in the repository, so the byte-identity half cannot be
+  # asked and the working-tree half is all there is. Said out loud,
+  # once: on a `pull_request` runner this is the branch that always
+  # runs, and a reader of that log is entitled to know that the diff
+  # assertion did not arm rather than read the `ok` as proof it did.
+  # Resolving it properly would need a fetch of the base ref, and
+  # FR-024 keeps this suite offline.
+  echo "tests/skeptic: FR-031 has no base ref in this checkout -" \
+       "asserting the working tree only, not the base-branch diff"
+  for _d in specs/features/reviewer-independence \
+            specs/features/spec-quality; do
+    [[ -z $(git -C "$repo" status --porcelain -- "$_d") ]] \
+      || fail "FR-031 $_d has uncommitted changes in this PR:
+$(git -C "$repo" status --porcelain -- "$_d")"
+  done; unset _d
+fi
+ok
+# And nothing in this repository attempts the third, noted-not-owed
+# follow-up: no document of agabuza/ensans-storefront is touched (H-06).
+[[ -z $(git -C "$repo" diff --name-only HEAD -- '*ensans-storefront*' \
+          2>/dev/null || true) ]] \
+  || fail "FR-031 a storefront document was touched from here"; ok
+
+# =====================================================================
+# FR-032: the off seam, and one row per skip
+# ---------------------------------------------------------------------
+# Three value classes: on by default (unset and empty), off, and
+# anything else reading as on with one warning.
+SK_FILES=$(skfiles fr032 specs/features/thing/FIX_SPECIFICATION.md)
+skenv "$SK/env-fr032.json" spec PROCEED "$SK_HEAD4" '[]'
+_SKCO="$SK/run-fr032-unset"; mkdir -p "$_SKCO"
+skarm "$_SKCO" "$SK_HEAD4" "$SK_FILES" "$SK/env-fr032.json"
+[[ $(skgoose) -eq 1 ]] \
+  || fail "FR-032 the lane did not run with GSP_SKEPTIC unset"; ok
+_SKCP="$SK/run-fr032-empty"; mkdir -p "$_SKCP"
+skarm "$_SKCP" "$SK_HEAD4" "$SK_FILES" "$SK/env-fr032.json" GSP_SKEPTIC=
+[[ $(skgoose) -eq 1 ]] \
+  || fail "FR-032 an empty GSP_SKEPTIC did not read as on"; ok
+_SKCQ="$SK/run-fr032-off"; mkdir -p "$_SKCQ"
+skarm "$_SKCQ" "$SK_HEAD4" "$SK_FILES" "$SK/env-fr032.json" GSP_SKEPTIC=off
+[[ $SKRC -eq 0 ]] || fail "FR-032 GSP_SKEPTIC=off exited non-zero"; ok
+[[ $(skgoose) -eq 0 ]] \
+  || fail "FR-032 GSP_SKEPTIC=off still spent a model call"; ok
+[[ ! -d "$_SKCQ/reviews/review-pr1" ]] \
+  || fail "FR-032 GSP_SKEPTIC=off still took a clone"; ok
+[[ $(skposts) -eq 0 ]] \
+  || fail "FR-032 GSP_SKEPTIC=off still posted a comment"; ok
+[[ $(compgen -G "$_SKCQ/skeptic/pr1-*.json" | wc -l) -eq 0 ]] \
+  || fail "FR-032 GSP_SKEPTIC=off still wrote a record"; ok
+[[ $(skincident skeptic-skipped) -eq 1 ]] \
+  || fail "FR-032 a skipped command wrote no incident row"; ok
+awk -F'\t' '$3=="skeptic-skipped"{print $4}' "$_SKCQ/incidents.log" \
+  | grep -q '^skeptic pr#1$' \
+  || fail "FR-032 the skipped row does not name the arm and the PR"; ok
+_SKCR="$SK/run-fr032-typo"; mkdir -p "$_SKCR"
+skarm "$_SKCR" "$SK_HEAD4" "$SK_FILES" "$SK/env-fr032.json" GSP_SKEPTIC=oft
+[[ $(skgoose) -eq 1 ]] \
+  || fail "FR-032 a typo'd GSP_SKEPTIC quietly disabled the lane"; ok
+[[ $(grep -c 'is not on or off' "$_SKCR/err") -eq 1 ]] \
+  || fail "FR-032 the typo warning is not printed exactly once:
+$(grep -c 'is not on or off' "$_SKCR/err")"; ok
+# The three stops skip with a row too, rather than refusing, when the
+# seam is off - which is what lets tests/run's other suites drive
+# `gsp define`, `gsp build` and `gsp build-pr` with no model call.
+_SKCS="$SK/run-fr032-ready-off"; mkdir -p "$_SKCS"
+printf '## Verdict\nREADY\n' > "$_SKCS/pr1-round1.md"
+SKC=$_SKCS; SKRC=0
+env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" TMPDIR="${TMPDIR:-/tmp}" \
+    GSP_REPO=fixture/skeptic GSP_CACHE="$_SKCS" GSP_MAIN="$SK/fix/corpus" \
+    GSP_REVIEWS="$_SKCS/reviews" GSP_WORKTREES="$_SKCS/wt" \
+    GOOSE_RECIPE_PATH="$SK/recipes" GOOSE_SESSIONS_DB="$_SKCS/absent.db" \
+    GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_VERDICT_LIB="$SKVERD" \
+    GSP_QUOTA=off GSP_RETRO=0 GSP_NO_FALLBACK=1 GSP_STALE_OK=1 \
+    GSP_SKEPTIC=off \
+    SK_HEAD="$SK_HEAD4" SK_GH_CALLS="$_SKCS/gh.calls" \
+    SK_GOOSE_CALLS="$_SKCS/goose.calls" \
+    bash "$repo/bin/gsp" ready 1 > "$_SKCS/out" 2> "$_SKCS/err" || SKRC=$?
+[[ $SKRC -ne 7 ]] \
+  || fail "FR-032 GSP_SKEPTIC=off still refused gsp ready at exit 7"; ok
+[[ $(skincident skeptic-skipped) -eq 1 ]] \
+  || fail "FR-032 the skipped gsp ready wrote no incident row"; ok
+awk -F'\t' '$3=="skeptic-skipped"{print $4}' "$_SKCS/incidents.log" \
+  | grep -q '^ready pr#1$' \
+  || fail "FR-032 the skipped ready row does not name the arm"; ok
+# No per-PR, per-repository or per-label exemption exists.
+grep -q 'GSP_SKEPTIC_EXEMPT\|skeptic-exempt\|skip-skeptic' "$repo/bin/gsp" \
+  && fail "FR-032 an exemption seam exists"; ok
+
+# =====================================================================
+# H-01 / H-03: the house rules, on what this unit added
+# ---------------------------------------------------------------------
+# Every hand-written line this unit added is within 80 columns. Checked
+# over the files it owns outright; bin/gsp and README.md carry pre-
+# existing long lines, so for those the check is on the added lines of
+# this branch's diff where a base resolves.
+for _f in libexec/gsp-skeptic recipes/skeptic.yaml tests/skeptic; do
+  [[ $(awk 'length>80' "$repo/$_f" | wc -l) -eq 0 ]] \
+    || fail "H-01 $_f has lines over 80 columns:
+$(awk 'length>80{print FILENAME":"FNR}' "$repo/$_f")"
+done; unset _f; ok
+if [[ -n $SKBASE ]]; then
+  [[ $(git -C "$repo" diff -U0 "$SKBASE...HEAD" -- bin/gsp libexec README.md \
+        INSTALL.md install-manifest.txt tests skills recipes \
+       | grep '^+[^+]' | sed 's/^+//' | awk 'length>80' | wc -l) -eq 0 ]] \
+    || fail "H-01 this branch added lines over 80 columns:
+$(git -C "$repo" diff -U0 "$SKBASE...HEAD" | grep '^+[^+]' | sed 's/^+//' \
+   | awk 'length>80{print}' | head -5)"
+fi
+ok
+# No file's mode changed except the new helper's 755.
+if [[ -n $SKBASE ]]; then
+  [[ -z $(git -C "$repo" diff "$SKBASE...HEAD" | grep '^old mode\|^new mode' \
+          || true) ]] \
+    || fail "H-01 a file's mode changed in this branch"
+fi
+ok
+# Every recipe still parses as YAML, and the new one carries its own
+# version (H-03).
+python3 - "$repo/recipes" <<'EOPY' || fail "H-03 a recipe does not parse"
+import os, sys, yaml
+for name in sorted(os.listdir(sys.argv[1])):
+    if not name.endswith(".yaml"):
+        continue
+    d = yaml.safe_load(open(os.path.join(sys.argv[1], name),
+                            encoding="utf-8"))
+    assert isinstance(d, dict), name
+    if name == "skeptic.yaml":
+        assert d.get("version"), name
+EOPY
+ok

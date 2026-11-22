@@ -34,6 +34,16 @@ export GSP_ASBUILT_AUTO=0
 # itself with its own env, exactly as tests/asbuilt does for
 # GSP_ASBUILT_AUTO.
 export GSP_METRICS_AUTO=0
+# ENS-GSP-SKEPTIC-001 FR-032: the Skeptic lane is ON by default, so
+# every suite that drives `gsp define`, `gsp specloop`, `gsp build`,
+# `gsp build-pr`, `gsp loop` or `gsp feature` would reach its READY
+# branch and run a cloud call against its own fixture PR - and then
+# refuse the arm at exit 7 over a verdict no fixture produced. Off for
+# all of them, after the unset loop above so an inherited value cannot
+# survive it; tests/skeptic drives the seam itself with its own env,
+# exactly as tests/quota does for GSP_QUOTA. Every skip leaves one
+# `skeptic-skipped` incident row, so an off seam is never silent.
+export GSP_SKEPTIC=off
 # ENS-GSP-GATES-001 FR-029: `git init` names the initial branch from
 # `init.defaultBranch`, which is `main` on the owner's host and unset -
 # so `master` - on a GitHub ubuntu-latest runner. Several fixtures
@@ -68,6 +78,40 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/gsp-index-test.XXXXXX"); trap 'rm -rf "$tmp"' E
 mkdir -p "$tmp/specs/features/thing/decisions"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass=0; ok() { pass=$((pass+1)); }
+# Not every red run is a failed case, and until now only a failed case
+# said so. `set -e` aborts this file on any unguarded non-zero - the
+# identity-less `git` the block above describes, or a `$(...)`
+# assignment whose pipeline returns 1 under `pipefail`
+# (tests/skeptic:2110 was the first of those, and it was reachable only
+# on a runner) - and the abort prints nothing at all. The gate step then
+# reports "Process completed with exit code 1" over a log whose last
+# line belongs to whichever case last wrote to stdout, which is not the
+# case that stopped, and the step summary falls back to "the gate
+# printed no closing line". Below, an abort names its own file, its own
+# line and the check count it reached, in the one shape FR-027's
+# summary already looks for.
+#
+# `errtrace` is deliberately NOT set. This trap belongs to the shell
+# that sources the suites, which is exactly where an unguarded command
+# in a sourced file aborts; inherited into functions and subshells it
+# would also fire inside the many fixture subshells whose whole purpose
+# is to fail, and those are guarded and must stay silent.
+#
+# The `$-` test is the same rule for the other way a case guards a
+# command it expects to fail: an ERR trap fires whether or not
+# `errexit` is on, so a `set +e` region - tests/freeze drives nineteen
+# refusals that way, each asserting its own exit code right after -
+# would otherwise print a `FAIL:` line per deliberate non-zero and
+# claim an abort that never happened. With `errexit` off nothing
+# aborts, so there is nothing for this trap to report.
+aborted() {
+  local rc=$?
+  [[ $- == *e* ]] || return 0
+  echo "FAIL: ${BASH_SOURCE[1]:-tests/run}:${BASH_LINENO[0]} aborted with" \
+       "exit $rc after $pass checks - an unguarded command, not a failed" \
+       "case" >&2
+}
+trap aborted ERR
 
 # ENS-GSP-FREEZE-001 FR-009: guard 1 runs in every PR-driving arm -
 # `review`, `fix`, `loop`, `ready`, `wfcheck` - before any clone,
@@ -189,6 +233,15 @@ source "$here/ladder"
 # because this file stops at its first failure and a red case there
 # would hide the whole guard.
 source "$here/independence"
+
+# ENS-GSP-SKEPTIC-001 FR-030: the Skeptic lane cases, sourced AFTER
+# tests/independence and BEFORE tests/corpus, where that FR places them.
+# After independence because FR-023's conditional is stated against that
+# suite's own closed checking-role list; ahead of the corpus cases for
+# the reason every suite above is - this file stops at its first
+# failure, and a lane that can stop a merge must not have its gate
+# hidden behind an unrelated red case.
+source "$here/skeptic"
 
 # ENS-GSP-HYG-001 recipe hygiene lint, same placement and the same reason:
 # ahead of the corpus cases, so a dead fork or a static-region interpolation
