@@ -8,8 +8,8 @@ to it. OD-GSP-INDEP-001-001, -002, -003, -006, -007 and -008 are
 `proposed` at the defaults §4 already makes binding. -008 is settled by
 exempting generated `specs/state/*.md` files from H-01's 80-column rule
 in the constitution.
-**Version:** 1.0.7
-**Date:** 2026-11-13
+**Version:** 1.0.8
+**Date:** 2026-11-22
 **Owners:** the repository owner (adoption, OD-E00-1, and the three
 owner-only calls, all accepted 2026-11-10); no other approver.
 **Related specifications:** ENS-GSP-TELE-001 (FR-001 the model registry
@@ -31,8 +31,11 @@ ENS-GSP-CORPUS-001 (FR-004/FR-006 for registration, FR-007 for the
 generated `specs/state/` files, and FR-002 for the constitution's own
 text — where H-01's carve-out for generator-written state files
 lives, which §7 item 4 relies on),
+ENS-GSP-SKEPTIC-001 (FR-031 item 1, the follow-up amendment this
+document fulfils, and FR-023, the interval clause it retires —
+OD-GSP-SKEPTIC-001-016),
 and the constitution's H-01, H-02, H-05, H-06 and P-01.
-**History:** see specs/changes/, newest v1.0.7
+**History:** see specs/changes/, newest v1.0.8
 
 ## 0. Scope notes and open questions
 
@@ -555,6 +558,14 @@ them back. In `tests/skill`, FR-005's required-variable list, its
 two-vendor note at `3-14` and the two tail bullets of the box FR-017
 already owns. In `tests/independence`, three new cases.
 
+Added in v1.0.8. `skeptic` in FR-008's list and the
+`GSP_SKEPTIC_FALLBACK_` row of FR-020's table
+(ENS-GSP-SKEPTIC-001 FR-031 item 1, OD-GSP-SKEPTIC-001-016). No other
+clause of this document changes. The matching edit to
+`INDEP_CHECKING_ROLES` and `indep_fallback_vars` in `bin/gsp` is the
+Skeptic's own implementing PR, built from this spec after it merges;
+this PR writes no code.
+
 **Out of scope.** `ladder_for` and `reviewer_pair`'s contents.
 `classify_out`. `libexec/gsp-circuit` and every circuit record.
 `libexec/gsp-quota` and every adapter. Every recipe under `recipes/`
@@ -829,13 +840,21 @@ none; `GSP_SERVED_PROVIDER`/`_MODEL` read back as the served rung.
 ```text
 spec-review  spec-verify  pr-review
 spec-review-amendment  pr-review-amendment
-spec-paraphrase
+spec-paraphrase  skeptic
 ```
 
 `spec-paraphrase` was added in v1.0.4 by the reconciliation
 ENS-GSP-SPECQ-001 FR-019 orders: whichever of the two implementing PRs
 lands second carries it. The paraphraser checks a spec for its owner,
 so it must not be a model of the family that authored the branch.
+
+`skeptic` was added in v1.0.8 by ENS-GSP-SKEPTIC-001 FR-031 item 1
+(OD-GSP-SKEPTIC-001-016), the follow-up amendment that document's §4
+owes this one. The Skeptic checks a branch for its own recorded
+author, so it must not be a model of the family that wrote it either.
+This amendment states the requirement only; the matching edit to
+`INDEP_CHECKING_ROLES` in `bin/gsp` is a separate implementing PR
+built from this spec (ENS-GSP-SKEPTIC-001 FR-023).
 
 The list is closed and lives in one place in `bin/gsp`. For any other
 recipe, rung selection MUST behave byte-identically to today: the filter
@@ -1176,15 +1195,25 @@ beside `INDEP_CHECKING_ROLES`:
 | `spec-review-amendment` | `GSP_AMEND_FALLBACK_` |
 | `pr-review-amendment` | `GSP_AMEND_FALLBACK_` |
 | `spec-paraphrase` | `GSP_PARAPHRASE_FALLBACK_` |
+| `skeptic` | `GSP_SKEPTIC_FALLBACK_` |
 
 The prefixes mirror the steady-state pin each role already reads
 (`GSP_REVIEW_*`, `GSP_SPEC_REVIEW_*`, `GSP_SPEC_VERIFY_*`,
-`GSP_AMEND_*`), so a profile reads as a pin and its fallback on
-adjacent lines. The two amendment recipes share `GSP_AMEND_FALLBACK_`
-exactly as they share `GSP_AMEND_PROVIDER`/`_MODEL` today.
+`GSP_AMEND_*`, `GSP_SKEPTIC_*`), so a profile reads as a pin and its
+fallback on adjacent lines. The two amendment recipes share
+`GSP_AMEND_FALLBACK_` exactly as they share
+`GSP_AMEND_PROVIDER`/`_MODEL` today.
 `spec-paraphrase` has no steady-state pin and gains a fallback prefix
 anyway: it is a checking role under FR-008, so a lane that parks it is
 the same defect §0.5 item 7 names.
+
+`skeptic`'s row is added in v1.0.8 by the same amendment that adds it
+to FR-008 (ENS-GSP-SKEPTIC-001 FR-031 item 1, OD-GSP-SKEPTIC-001-016).
+Its prefix mirrors `GSP_SKEPTIC_PROVIDER`/`_MODEL`, the steady-state
+pin ENS-GSP-SKEPTIC-001 FR-024 already names, so no special case is
+needed the way `spec-paraphrase`'s absent pin required one. The code
+that reads the row — `indep_fallback_vars`'s table in `bin/gsp` — is
+that document's implementing PR to write, not this one's.
 
 Four clauses bound the append:
 
@@ -1460,6 +1489,11 @@ variable; and the existing writer/checker overlap fixture
 - The independence-mix metric itself. FR-023 makes the explicit
   fallback countable; counting it, and any telemetry key or CI job
   that reports it, belongs to the later metrics unit.
+- Implementing `skeptic`'s entries in `bin/gsp`. FR-008 and FR-020
+  name it normatively in v1.0.8; `INDEP_CHECKING_ROLES` and
+  `indep_fallback_vars` are edited by ENS-GSP-SKEPTIC-001's own
+  implementing PR (FR-031 item 1, OD-GSP-SKEPTIC-001-016), not by
+  this document's.
 
 ## 6. Success metric
 
