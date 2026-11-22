@@ -531,6 +531,11 @@ recipe rather than in the prompt, that merging belongs to the user
     gsp paraphrase <pr|spec>                 the document in plain language ->
                                              $GSP_CACHE/paraphrase-<id>.md;
                                              nothing is posted to the PR
+    gsp skeptic <pr>                         one blocking push-back at READY
+                                             -> one comment per head; an
+                                             unanswered verdict keeps the PR
+                                             from READY (exit 7), answered
+                                             with `gsp decide <pr> --skeptic`
     gsp asbuilt [--all] [--max N]            the as-built sweep, bounded
     gsp metrics [--days N]                   the weekly guardrail snapshot
     gsp metrics diff|baseline|check          compare it, pin it, check it
@@ -566,6 +571,46 @@ recipe rather than in the prompt, that merging belongs to the user
 Findings and gate logs land in `~/.cache/gsp/`, one file per round
 (`pr51-round5.md`), so a round is re-readable and re-runnable without paying
 for the review twice.
+
+## The Skeptic lane: `gsp skeptic` (one blocking push-back, every PR)
+
+Every role in `gsp` checks whether a change was built *correctly*. None of
+them is allowed to say the change was not worth making. `gsp skeptic` is that
+one role (ENS-GSP-SKEPTIC-001): it runs once per PR head, after review reaches
+READY and before the PR is handed to its owner, on fresh context — it is
+given the diff, the tree, the governing specification and the house rules, and
+is denied the review thread, every round's findings, the case file and the
+ready report, because a second opinion that has read the first is not one.
+
+**The verdict vocabulary is three values.** `PROCEED` — the change makes sense
+as scoped, and no push-back survived. `SLIMMER` — a concrete slimmer
+alternative exists, and it is named. `RECONSIDER` — the change itself does not
+make sense here. A verdict is corrected *down* by code and never up: a
+`SLIMMER` whose every point was dropped by the budget or the evidence rule is
+posted as `PROCEED`, because code cannot invent a point.
+
+**The two outcomes are the owner's, and only the owner's.** A `PROCEED` needs
+nothing — the owner's merge *is* the decision, and the comment and the record
+both say so. A `SLIMMER` or `RECONSIDER` needs an explicit recorded answer, and
+until one exists the PR is **not ready**: `gsp ready`, `gsp build` and
+`gsp build-pr` each refuse at **exit 7**, and the lane that ran the Skeptic
+stops and prints the command. The two outcomes are *proceed as specified* and
+*go slimmer*:
+
+    gsp decide <pr>                          lists the question and the points
+    gsp decide <pr> --skeptic proceed        proceed as specified
+    gsp decide <pr> --skeptic slimmer        go slimmer (prints the route)
+
+An agent must never run `gsp decide --skeptic`. No recipe in this repository
+names the flag, and the gate asserts that stays true.
+
+**It never grades and it never merges.** No severity, no `findings[]`, no round
+— it is not counted by `posted_round` or `next_round` and spends no round of
+the review budget. Every push-back is at most three points, 60 words each, and
+every point must name a concrete alternative and cite a `path:line` that exists
+or a specification id; a point that cannot is dropped, named by its reason, and
+never reported as a weaker point. `GSP_SKEPTIC=off` disables the lane
+outright, and every skip leaves one incident row.
 
 ## The as-built sweep: `gsp asbuilt` (documents, not the install)
 

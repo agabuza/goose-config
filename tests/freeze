@@ -1611,8 +1611,11 @@ unset _c _rc
 # ---- FR-015: the corpus regression, over THIS repository -----------
 # It reads the repository and not a fixture, the way tests/corpus does.
 # A document added to the corpus is a new row this case must gain: the
-# count is asserted, so a twenty-second document fails here rather than
-# passing silently.
+# count is asserted, so a twenty-third document fails here rather than
+# passing silently. ENS-GSP-SKEPTIC-001 is the twenty-second, merged
+# into main by goose-config#172 after this case was written; the
+# fixture corpus above is a frozen measurement and keeps its
+# twenty-one.
 FZ_CORPUS_EXPECT=$(cat <<'EOF'
 ENS-GSP-ASBUILT-001	agreed	adopted
 ENS-GSP-CALIB-001	agreed	authorised
@@ -1954,13 +1957,35 @@ printf '%s\n' "$FZ_SEC" | grep -qF 'late' \
 grep -qF '| the two spec-freeze stops (exit 6) |' "$repo/README.md" \
   || fail "FR-021: no row in the step -> command table"; ok
 if git -C "$repo" rev-parse --verify -q origin/main >/dev/null; then
-  diff <(git -C "$repo" show origin/main:README.md | grep '^#') \
+  # Materialised rather than piped straight into `grep`: under
+  # `pipefail` a `grep -q` that matches early leaves `git` with a
+  # SIGPIPE, and the pipeline then reports 141 - which would read as
+  # "origin/main does not carry the section" below and take the wrong
+  # branch of the test.
+  git -C "$repo" show origin/main:README.md > "$FZ/readme-main.md"
+  diff <(grep '^#' "$FZ/readme-main.md") \
        <(grep '^#' "$repo/README.md") > "$FZ/readme-headings.diff" || true
-  [[ $(grep -c '^[<>]' "$FZ/readme-headings.diff") == 1 ]] \
-    || fail "FR-021: the README diff touches more than one heading:
+  # The "exactly one new heading" claim is a claim about THIS unit's own
+  # branch against the main it was written on. Once the unit is merged,
+  # origin/main carries the section too, the diff can no longer show it,
+  # and the only heading the diff can show belongs to whatever branch is
+  # being measured now - which is not FR-021's business. So the claim is
+  # asserted while it is still measurable, and after the merge it
+  # narrows to the half that survives: the section is still a heading of
+  # README.md (asserted above, by name) and no heading was removed.
+  if grep -qx \
+       '## The two spec-freeze stops (ENS-GSP-FREEZE-001, 2026-11-20)' \
+       "$FZ/readme-main.md"; then
+    [[ $(grep -c '^<' "$FZ/readme-headings.diff") == 0 ]] \
+      || fail "FR-021: a README heading present on origin/main is gone:
 $(cat "$FZ/readme-headings.diff")"
-  grep -q '^> ## The two spec-freeze stops' "$FZ/readme-headings.diff" \
-    || fail "FR-021: the one heading changed is not the new section"
+  else
+    [[ $(grep -c '^[<>]' "$FZ/readme-headings.diff") == 1 ]] \
+      || fail "FR-021: the README diff touches more than one heading:
+$(cat "$FZ/readme-headings.diff")"
+    grep -q '^> ## The two spec-freeze stops' "$FZ/readme-headings.diff" \
+      || fail "FR-021: the one heading changed is not the new section"
+  fi
   ok
 fi
 
@@ -2040,7 +2065,17 @@ printf '%s\n' "$FZ_ROW" | grep -qi 'neither has a default' \
   || fail "FR-023: the row does not say the two have no default"; ok
 
 # ---- FR-026: what the implementing PR must not widen ---------------
-if git -C "$repo" rev-parse --verify -q origin/main >/dev/null; then
+# `origin/main...HEAD` measures THIS unit's own implementing branch
+# only while that branch is unmerged. Once it is on main the same range
+# is whatever branch happens to be checked out, and this case would
+# then forbid every later unit from touching recipes/ or .github/ - a
+# scope FR-026 never claimed, and one ENS-GSP-SKEPTIC-001's own
+# recipes/skeptic.yaml was the first to trip. Asserted while it is
+# still measurable; `libexec/gsp-freeze` on origin/main is the test of
+# that, being the file the unit is.
+if git -C "$repo" rev-parse --verify -q origin/main >/dev/null \
+   && ! git -C "$repo" cat-file -e origin/main:libexec/gsp-freeze \
+        2>/dev/null; then
   git -C "$repo" diff --name-only origin/main...HEAD > "$FZ/changed.txt" \
     2>/dev/null || : > "$FZ/changed.txt"
   grep -E '^recipes/' "$FZ/changed.txt" \

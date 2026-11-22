@@ -14,6 +14,7 @@ one bounded exception, because their content *is* assignments.
 | what each rung has left | `gsp quota` |
 | a PR loop's decisions | `gsp case <pr>` |
 | the open owner findings | `gsp decide <pr>` |
+| whether the owner has answered the Skeptic | `gsp decide <pr>` |
 | a document in plain language | `gsp paraphrase <pr\|spec>` |
 | what has drifted since the last sweep | `gsp asbuilt`'s newest report |
 | whether a guardrail moved this week | `gsp metrics diff` |

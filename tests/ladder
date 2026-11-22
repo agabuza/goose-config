@@ -447,11 +447,24 @@ statuses=$(awk 'NR>1{print $3}' <<<"$out")
 ok
 
 # --- FR-008: an overall cap; a still-running rung reports TIMEOUT -------
+# The hung rung sleeps WELL past the cap, and past nothing else: 25s is
+# under GSP_PROBE_TIMEOUT=30 below, so a run that is bound by FR-006's
+# per-rung timeout or its 10-second kill grace cannot end before 25s
+# either, and only the overall cap can return the command sooner. That
+# is what the bound below has to separate - not the fixed cost of
+# starting bin/gsp and forking nine probes, which on a loaded host is
+# seconds on its own and has nothing to do with whether the cap bound.
+# A bound just above the 3-second cap measures that overhead instead of
+# the cap and goes red on a busy machine while the cap works perfectly
+# (observed: 4.0-4.7s idle against the old 8s bound). 20s keeps the
+# whole discrimination - 20 is below the 25s sleep and far below the
+# 30s timeout - and is the bound FR-006's case above already uses
+# against its own 120s sleep for the same reason.
 cat > "$L/bin/goose" <<'EOF'
 #!/usr/bin/env bash
 for a in "$@"; do
   if [[ $a == granite-agent ]]; then
-    sleep 10
+    sleep 25
     echo "goose is ready"
     exit 0
   fi
@@ -467,7 +480,7 @@ if ! out=$(GSP_CACHE="$L/c-fr008" GSP_MAIN="$L/main" GSP_REPO=fixture/repo \
   fail "FR-008: gsp probe should exit 0 even with a hung rung"
 fi
 t1=$(date +%s); elapsed=$(( t1 - t0 ))
-(( elapsed <= 8 )) \
+(( elapsed <= 20 )) \
   || fail "FR-008: gsp probe took ${elapsed}s - the overall cap did not bind"
 [[ $(awk '$1=="ollama"{print $3}' <<<"$out") == TIMEOUT ]] \
   || fail "FR-008: the hung rung did not report TIMEOUT: $out"

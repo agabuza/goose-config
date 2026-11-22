@@ -25,7 +25,14 @@ run`, no write to the PR itself).
 prints one JSON object to stdout:
 
     {"owner": [{"round": N, "id": "F1", "title": "...", "default": "..."}],
+     "skeptic": [{"id": "SK-<head12>", "verdict": "SLIMMER", ...}],
      "records_written": ["<cache>/decisions/pr<N>-round<R>-F<n>.md", ...]}
+
+ENS-GSP-SKEPTIC-001 FR-016 adds the `skeptic` key and nothing else: one
+entry per Skeptic verdict posted on the PR, read from the issue-comment
+view by its own marker, with no round number and no decision record of
+its own. It is listed beside the owner findings and never merged into
+them.
 """
 import argparse
 import json
@@ -36,6 +43,22 @@ import sys
 from datetime import date
 
 OWNER_RE = re.compile(r'^### (F\d+) - OWNER - (.*)$', re.M)
+# ENS-GSP-SKEPTIC-001 FR-016: the ONE source this module gains. A
+# Skeptic comment carries its own marker and NO round number, so it is
+# invisible to ROUND_RE and to every round-mapped source above - which
+# is why it has to be read here explicitly, and why it is yielded under
+# a stable id of its own (`SK-<head12>`) and listed BESIDE the owner
+# findings rather than merged into them. The three original sources and
+# their round mapping are untouched.
+SKEPTIC_RE = re.compile(
+    r'<!--\s*gsp:skeptic\s+head=(?P<head>[0-9a-f]+)\s+'
+    r'verdict=(?P<verdict>\S+)\s+mode=(?P<mode>\S+)\s+'
+    r'points=(?P<points>\d+)\s+dropped=(?P<dropped>\d+)\s+'
+    r'run=(?P<run>\S+)\s*-->')
+SKEPTIC_DECISION_RE = re.compile(
+    r'<!--\s*gsp:skeptic-decision\s+head=(?P<head>[0-9a-f]+)\s+'
+    r'outcome=(?P<outcome>\S+)\s+by=(?P<by>\S+)\s+'
+    r'at=(?P<at>\S+)\s*-->')
 BLOCK_SPLIT_RE = re.compile(r'^(?=### F\d+ )', re.M)
 ROUND_RE = re.compile(r'gsp:review round=(\d+)')
 DEFAULT_RE = re.compile(r'(?im)^[-*\s]*(?:\*\*)?default(?:\*\*)?:?\s*(.+)$')
@@ -142,6 +165,46 @@ def gather(repo, pr):
     return items
 
 
+def gather_skeptic(repo, pr):
+    """FR-016 -> [{id, head, verdict, mode, points, run, answered,
+    title, default}], newest run last. One entry per judged head, and
+    never a round: a Skeptic comment that acquired a round number would
+    spend a round of ENS-WORKFLOW-001 §2.3's budget on something that is
+    not a review."""
+    out = []
+    decided = {}
+    raw = gh("pr", "view", str(pr), "--repo", repo, "--comments") or ""
+    for block in COMMENT_HEADER_RE.split(raw):
+        for m in SKEPTIC_DECISION_RE.finditer(block):
+            decided[m.group("head")] = {
+                "outcome": m.group("outcome"), "by": m.group("by"),
+                "at": m.group("at"),
+            }
+    for block in COMMENT_HEADER_RE.split(raw):
+        m = SKEPTIC_RE.search(block)
+        if not m:
+            continue
+        head = m.group("head")
+        title, default = "", ""
+        for _label, t, fblock in owner_findings_in(block):
+            title, default = t, extract_default(fblock)
+            break
+        out.append({
+            "id": "SK-%s" % head[:12],
+            "head": head,
+            "verdict": m.group("verdict"),
+            "mode": m.group("mode"),
+            "points": int(m.group("points")),
+            "dropped": int(m.group("dropped")),
+            "run": m.group("run"),
+            "title": title,
+            "default": default,
+            "decision": decided.get(head) or {},
+        })
+    out.sort(key=lambda it: it["run"])
+    return out
+
+
 def write_records(cache, repo, pr, items):
     out_dir = os.path.join(cache, "decisions")
     os.makedirs(out_dir, exist_ok=True)
@@ -180,6 +243,8 @@ def main():
             {"round": rnd, "id": label, "title": title, "default": dflt}
             for rnd, label, title, dflt in items
         ],
+        # FR-016: beside the owner findings, never inside them.
+        "skeptic": gather_skeptic(a.repo, a.pr),
         "records_written": written,
     }, sys.stdout)
 

@@ -1,0 +1,644 @@
+#!/usr/bin/env python3
+"""ENS-GSP-SKEPTIC-001: the Skeptic lane's data structure work.
+
+One blocking push-back per PR head, from fresh eyes. `bin/gsp`'s
+`skeptic)` arm owns the orchestration - the lock, the clone, the model
+call, the `gh` call - and this module owns everything that is parsing,
+filtering, rendering or record keeping (constitution H-02).
+
+Subcommands (FR-013):
+
+  gsp-skeptic mode <file-list>
+      FR-003's classifier. One changed path per line. Every path under
+      `specs/` is `spec`; any path outside it is `code`; an empty list
+      is a refusal, never a mode.
+
+  gsp-skeptic parse <raw> --head <sha> --tree <dir> [--mode M]
+      FR-008 to FR-010. Pulls the envelope out of a captured run with
+      `libexec/gsp-verdict`'s own `extract_candidate` (never a second
+      copy of that scan, OD-GSP-SKEPTIC-001-017), validates it against
+      this unit's envelope, drops every point that is over a budget or
+      cites nothing checkable, and prints
+
+        {"envelope": {...}, "dropped": [{"point": n, "reason": "..."}]}
+
+      Exits 1 and prints the reasons on stderr when no valid envelope
+      is there - a counted failure for the caller (FR-021), never a
+      pass.
+
+  gsp-skeptic render <json>
+      FR-011's comment body, without the marker line.
+
+  gsp-skeptic marker <json>
+      The one physical marker line of §5.6.
+
+  gsp-skeptic record <op> ...
+      The per-head record of FR-012, its run counter, the `answered`
+      test of FR-014, the owner's decision of FR-015 and the head-move
+      comparison of FR-020.
+
+No network, no `gh`, no `goose`, standard library only plus the one
+sibling load above.
+"""
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import sys
+
+SCHEMA_VERSION = "1.0"
+VERDICT_ENUM = ("PROCEED", "SLIMMER", "RECONSIDER")
+MODES = ("spec", "code")
+REQUIRED_TOP = (
+    "schema_version", "mode", "verdict", "head", "points",
+)
+# §5.5's budget, OD-GSP-SKEPTIC-001-009. Three numbers, in one place.
+MAX_POINTS = 3
+MAX_POINT_WORDS = 60
+MAX_COMMENT_WORDS = 400
+
+# FR-009's closed list of drop reasons. A drop the comment cannot name
+# is a silent drop, which is the thing this unit exists not to do.
+R_POINTS = "over the point budget"
+R_WORDS = "over the word budget"
+R_NO_ALT = "no alternative named"
+R_NO_EV = "no evidence cited"
+R_EV_GONE = "evidence not found in the tree"
+
+# FR-010's two admissible citations. A `<path>:<n>` or `<path>:<n>-<m>`
+# whose path the clone actually carries, or a specification identifier -
+# a document id, a `§` section, or an `FR-nnn`.
+RE_PATH_LINE = re.compile(
+    r"(?<![\w/.-])([A-Za-z0-9_][\w./-]*\.[A-Za-z0-9_]+|[\w./-]*/[\w.-]+)"
+    r":(\d+)(?:-(\d+))?(?![\w-])"
+)
+RE_SPEC_ID = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,}\b")
+RE_SECTION = re.compile(r"§\s*\d")
+RE_FR = re.compile(r"\bFR-\d{3}\b")
+
+
+def die(msg, code=1):
+    sys.stderr.write("gsp-skeptic: %s\n" % msg)
+    raise SystemExit(code)
+
+
+# ---------------------------------------------------------------------------
+# The sibling load
+#
+# FR-013: the capture scan is ENS-GSP-VERD-001's and stays there. A
+# helper that cannot load its sibling REFUSES - it never falls back to a
+# scan of its own, because a second copy of that scan is exactly what
+# OD-GSP-SKEPTIC-001-017 declined to write.
+def verdict_module():
+    path = os.environ.get("GSP_VERDICT_LIB") or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "gsp-verdict")
+    if not os.access(path, os.R_OK):
+        die("cannot read libexec/gsp-verdict at %s - refusing rather "
+            "than reporting a verdict (FR-013)" % path)
+    spec = importlib.util.spec_from_loader(
+        "gsp_verdict", importlib.machinery.SourceFileLoader(
+            "gsp_verdict", path))
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+    except Exception as exc:                        # pragma: no cover
+        die("libexec/gsp-verdict at %s would not load (%s)" % (path, exc))
+    if not hasattr(mod, "extract_candidate"):
+        die("libexec/gsp-verdict at %s has no extract_candidate" % path)
+    return mod
+
+
+# ---------------------------------------------------------------------------
+# FR-003: the mode
+def classify(paths):
+    """-> 'spec' | 'code' | None for an empty list."""
+    seen = [p.strip() for p in paths if p.strip()]
+    if not seen:
+        return None
+    for p in seen:
+        if not p.startswith("specs/"):
+            return "code"
+    return "spec"
+
+
+# ---------------------------------------------------------------------------
+# FR-008: the envelope
+def envelope_problems(obj, mode=None):
+    """Every reason `obj` is not a valid Skeptic envelope, or []."""
+    if not isinstance(obj, dict):
+        return ["not a JSON object"]
+    bad = []
+    for key in REQUIRED_TOP:
+        if key not in obj:
+            bad.append("missing required key '%s'" % key)
+    if obj.get("schema_version") not in (SCHEMA_VERSION, None):
+        bad.append("schema_version is not %r" % SCHEMA_VERSION)
+    if "verdict" in obj and obj.get("verdict") not in VERDICT_ENUM:
+        bad.append("verdict %r is not one of %s"
+                   % (obj.get("verdict"), ", ".join(VERDICT_ENUM)))
+    if "mode" in obj and obj.get("mode") not in MODES:
+        bad.append("mode %r is not spec or code" % (obj.get("mode"),))
+    if "points" in obj and not isinstance(obj.get("points"), list):
+        bad.append("points is not an array")
+    # FR-004: the third spec-mode question is answered in its own field,
+    # so it cannot be silently skipped.
+    want = mode or obj.get("mode")
+    if want == "spec" and not str(obj.get("doing_nothing_costs") or
+                                  "").strip():
+        bad.append("doing_nothing_costs is required in spec mode")
+    for i, pt in enumerate(obj.get("points") or [], 1):
+        if not isinstance(pt, dict):
+            bad.append("point %d is not an object" % i)
+            continue
+        for key in ("what", "alternative", "evidence"):
+            if key not in pt:
+                bad.append("point %d has no '%s'" % (i, key))
+    return bad
+
+
+def words(text):
+    return len(str(text or "").split())
+
+
+def evidence_reason(evidence, tree):
+    """FR-010 -> a drop reason, or '' when the citation is admissible."""
+    text = str(evidence or "").strip()
+    if not text:
+        return R_NO_EV
+    hits = RE_PATH_LINE.findall(text)
+    if hits:
+        for path, _l1, _l2 in hits:
+            if tree and os.path.exists(os.path.join(tree, path)):
+                return ""
+            if not tree:
+                return ""
+        return R_EV_GONE
+    if (RE_SPEC_ID.search(text) or RE_SECTION.search(text)
+            or RE_FR.search(text)):
+        return ""
+    return R_NO_EV
+
+
+def filter_points(points, tree):
+    """-> (kept, dropped). Positional: a point beyond the third is over
+    the point budget wherever the three before it ended up, because a
+    promotion would re-order an argument the model did not."""
+    kept, dropped = [], []
+    for i, pt in enumerate(points or [], 1):
+        if i > MAX_POINTS:
+            dropped.append({"point": i, "reason": R_POINTS})
+            continue
+        if (words(pt.get("what")) > MAX_POINT_WORDS
+                or words(pt.get("alternative")) > MAX_POINT_WORDS):
+            dropped.append({"point": i, "reason": R_WORDS})
+            continue
+        if not str(pt.get("alternative") or "").strip():
+            dropped.append({"point": i, "reason": R_NO_ALT})
+            continue
+        why = evidence_reason(pt.get("evidence"), tree)
+        if why:
+            dropped.append({"point": i, "reason": why})
+            continue
+        kept.append(pt)
+    return kept, dropped
+
+
+def cmd_parse(a):
+    mod = verdict_module()
+    obj = mod.extract_candidate(a.raw)
+    bad = envelope_problems(obj, a.mode)
+    if bad:
+        for line in bad:
+            sys.stderr.write("gsp-skeptic: %s\n" % line)
+        raise SystemExit(1)
+    kept, dropped = filter_points(obj.get("points"), a.tree)
+    verdict = obj.get("verdict")
+    rewritten = False
+    # §5.5: a verdict is corrected DOWN by code and never up, because
+    # code cannot invent a point. A SLIMMER whose every point was
+    # dropped is a PROCEED with a `skeptic-points-dropped` row.
+    if verdict in ("SLIMMER", "RECONSIDER") and not kept:
+        verdict = "PROCEED"
+        rewritten = True
+    env = {
+        "schema_version": SCHEMA_VERSION,
+        "mode": a.mode or obj.get("mode"),
+        "verdict": verdict,
+        "head": a.head or obj.get("head") or "",
+        "points": kept,
+        "doing_nothing_costs": obj.get("doing_nothing_costs") or "",
+    }
+    json.dump({"envelope": env, "dropped": dropped,
+               "verdict_rewritten": rewritten,
+               "model_verdict": obj.get("verdict")},
+              sys.stdout, sort_keys=True)
+    sys.stdout.write("\n")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# FR-011: the marker and the comment
+def _load(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _parts(doc):
+    """A record, or a `parse` result, or a bare envelope - one shape."""
+    env = doc.get("envelope") if isinstance(doc, dict) else None
+    if env is None:
+        env = doc
+    return env or {}, (doc.get("dropped") or []) if isinstance(doc, dict) \
+        else []
+
+
+def cmd_marker(a):
+    doc = _load(a.json)
+    env, dropped = _parts(doc)
+    run = doc.get("run") if isinstance(doc, dict) else None
+    sys.stdout.write(
+        "<!-- gsp:skeptic head=%s verdict=%s mode=%s points=%d "
+        "dropped=%d run=%s -->\n"
+        % (env.get("head") or "", env.get("verdict") or "",
+           env.get("mode") or "", len(env.get("points") or []),
+           len(dropped), run if run is not None else 1))
+    return 0
+
+
+VERDICT_SENTENCE = {
+    "PROCEED": "The change makes sense as scoped; no push-back survived "
+               "the evidence filter.",
+    "SLIMMER": "A concrete slimmer alternative exists, and is named "
+               "below.",
+    "RECONSIDER": "The change itself may not make sense here.",
+}
+
+OWNER_QUESTION = "Proceed as specified, or go slimmer?"
+DEFAULT_PROCEED = ("proceed as specified - satisfied by your merge, with "
+                   "no separate action")
+
+
+def render_body(doc, pr=None):
+    env, dropped = _parts(doc)
+    verdict = env.get("verdict") or ""
+    mode = env.get("mode") or ""
+    head = env.get("head") or ""
+    prior = doc.get("prior_decision") if isinstance(doc, dict) else None
+    carried = doc.get("carried_from") if isinstance(doc, dict) else None
+    out = ["## Skeptic verdict: %s" % verdict, "",
+           VERDICT_SENTENCE.get(verdict, ""), ""]
+    for i, pt in enumerate(env.get("points") or [], 1):
+        out.append("%d. %s" % (i, str(pt.get("what") or "").strip()))
+        out.append("   Instead: %s"
+                   % str(pt.get("alternative") or "").strip())
+        out.append("   Evidence: `%s`"
+                   % str(pt.get("evidence") or "").strip())
+        out.append("")
+    drop_lines = ["- point %s: %s" % (d.get("point"), d.get("reason"))
+                  for d in dropped]
+    if drop_lines:
+        out.append("Dropped:")
+        out.extend(drop_lines)
+        out.append("")
+    if mode == "spec":
+        out.append("Cost of doing nothing: %s"
+                   % (str(env.get("doing_nothing_costs") or "").strip()
+                      or "none stated"))
+        out.append("")
+    if prior:
+        out.append("Prior decision: %s" % prior)
+        out.append("")
+    if carried:
+        out.append("Carried forward from %s - the diff against the merge "
+                   "base did not change." % carried)
+        out.append("")
+    body = _fit(out, drop_lines, dropped)
+    # The owner block is excluded from the 400-word budget and is
+    # appended after it, in `gsp decide`'s own shape (FR-011).
+    if verdict == "PROCEED":
+        default = DEFAULT_PROCEED
+    else:
+        default = ("none - #%s is not ready until you answer: "
+                   "`gsp decide %s --skeptic proceed|slimmer`"
+                   % (pr or "this PR", pr or "<pr>"))
+    body += [
+        "### F1 - OWNER - %s" % OWNER_QUESTION,
+        "- **Where:** `%s` (head %s)" % (
+            "the specification under review" if mode == "spec"
+            else "the implementation under review", head[:12]),
+        "Options: proceed as specified, go slimmer",
+        "Default taken: %s" % default,
+    ]
+    return "\n".join(body).rstrip() + "\n"
+
+
+def _fit(out, drop_lines, dropped):
+    """FR-009's 400-word comment cap, enforced and not hoped for.
+
+    Three maximal points are ~382 words on their own, so the only
+    blocks that can push a comment over the cap are the drop list and
+    the cost-of-doing-nothing prose. The list collapses to one line
+    that still names every reason - no drop becomes silent - and the
+    prose is trimmed last, with the trim stated."""
+    if words("\n".join(out)) <= MAX_COMMENT_WORDS:
+        return out
+    if drop_lines:
+        reasons = []
+        for d in dropped:
+            if d.get("reason") not in reasons:
+                reasons.append(d.get("reason"))
+        collapsed = ["Dropped: %d point(s) - %s"
+                     % (len(dropped), "; ".join(reasons)), ""]
+        head = out[:out.index("Dropped:")]
+        tail = out[out.index("Dropped:") + len(drop_lines) + 2:]
+        out = head + collapsed + tail
+        if words("\n".join(out)) <= MAX_COMMENT_WORDS:
+            return out
+    trimmed = []
+    budget = MAX_COMMENT_WORDS
+    note = "... (trimmed to the 400-word budget)"
+    cost = words(note)
+    for line in out:
+        n = words(line)
+        if n <= budget:
+            trimmed.append(line)
+            budget -= n
+            continue
+        # The note itself costs words, so the slice leaves room for it
+        # and the whole body lands AT the cap rather than just over it.
+        if budget > cost:
+            trimmed.append(" ".join(line.split()[:budget - cost])
+                           + " " + note)
+        budget = 0
+        break
+    return trimmed
+
+
+def cmd_render(a):
+    sys.stdout.write(render_body(_load(a.json), a.pr))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# FR-012/FR-014/FR-015/FR-020: the per-head record
+def rec_dir(cache):
+    return os.path.join(cache, "skeptic")
+
+
+def rec_path(cache, pr, head):
+    return os.path.join(rec_dir(cache), "pr%s-%s.json" % (pr, head[:12]))
+
+
+def runs_path(cache, pr):
+    return os.path.join(rec_dir(cache), "pr%s.runs" % pr)
+
+
+def rec_read(cache, pr, head):
+    p = rec_path(cache, pr, head)
+    if not os.access(p, os.R_OK):
+        return None
+    try:
+        return _load(p)
+    except Exception:
+        return None
+
+
+def rec_all(cache, pr):
+    out = []
+    d = rec_dir(cache)
+    if not os.path.isdir(d):
+        return out
+    for name in sorted(os.listdir(d)):
+        if not name.startswith("pr%s-" % pr) or not name.endswith(".json"):
+            continue
+        try:
+            out.append((name, _load(os.path.join(d, name))))
+        except Exception:
+            continue
+    return out
+
+
+def rec_write(cache, pr, head, doc):
+    os.makedirs(rec_dir(cache), exist_ok=True)
+    p = rec_path(cache, pr, head)
+    tmp = "%s.tmp.%d" % (p, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=1, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp, p)
+    return p
+
+
+def answered(doc):
+    """FR-014, and the ONE function a reversal of
+    OD-GSP-SKEPTIC-001-007 changes: drop the `PROCEED` clause and a
+    `PROCEED` stops being sufficient."""
+    if not isinstance(doc, dict):
+        return False
+    env, _ = _parts(doc)
+    outcome = (doc.get("decision") or {}).get("outcome")
+    if outcome in ("proceed", "slimmer"):
+        return True
+    return env.get("verdict") == "PROCEED"
+
+
+def cmd_record(a):
+    cache = a.cache
+    if a.op == "path":
+        print(rec_path(cache, a.pr, a.head))
+        return 0
+    if a.op == "show":
+        doc = rec_read(cache, a.pr, a.head)
+        if doc is None:
+            return 1
+        json.dump(doc, sys.stdout, sort_keys=True)
+        sys.stdout.write("\n")
+        return 0
+    if a.op == "answered":
+        return 0 if answered(rec_read(cache, a.pr, a.head)) else 1
+    if a.op == "verdict":
+        doc = rec_read(cache, a.pr, a.head)
+        if doc is None:
+            return 1
+        env, _ = _parts(doc)
+        print(env.get("verdict") or "")
+        return 0
+    if a.op == "runs":
+        p = runs_path(cache, a.pr)
+        n = 0
+        if os.access(p, os.R_OK):
+            try:
+                n = int(open(p, encoding="utf-8").read().strip() or 0)
+            except ValueError:
+                n = 0
+        print(n)
+        return 0
+    if a.op == "bump":
+        os.makedirs(rec_dir(cache), exist_ok=True)
+        p = runs_path(cache, a.pr)
+        n = 0
+        if os.access(p, os.R_OK):
+            try:
+                n = int(open(p, encoding="utf-8").read().strip() or 0)
+            except ValueError:
+                n = 0
+        n += 1
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write("%d\n" % n)
+        print(n)
+        return 0
+    if a.op == "write":
+        doc = _load(a.parsed) if a.parsed else {}
+        env, dropped = _parts(doc)
+        if a.mode:
+            env["mode"] = a.mode
+        if a.head:
+            env["head"] = a.head
+        out = {
+            "schema_version": SCHEMA_VERSION,
+            "pr": int(a.pr),
+            "head": a.head,
+            "mode": env.get("mode") or "",
+            "verdict": env.get("verdict") or "",
+            "run": int(a.run or 1),
+            "diff_digest": a.digest or "",
+            "envelope": env,
+            "dropped": dropped,
+            "posted": False,
+        }
+        if env.get("verdict") == "PROCEED":
+            out["answered"] = "implicit"
+        if a.carried_from:
+            out["carried_from"] = a.carried_from
+        if a.prior_decision:
+            out["prior_decision"] = a.prior_decision
+        if a.unavailable:
+            out["verdict"] = "unavailable"
+            out["envelope"] = {"verdict": "unavailable",
+                               "head": a.head, "mode": env.get("mode")
+                               or "", "points": []}
+            out.pop("answered", None)
+        print(rec_write(cache, a.pr, a.head, out))
+        return 0
+    if a.op == "posted":
+        # FR-012: the record is written BEFORE the comment, so a run
+        # whose `gh pr comment` failed leaves a complete record with
+        # this flag still false - and the next invocation posts from it
+        # rather than spending a second model call to re-derive it.
+        doc = rec_read(cache, a.pr, a.head)
+        if doc is None:
+            return 1
+        doc["posted"] = True
+        print(rec_write(cache, a.pr, a.head, doc))
+        return 0
+    if a.op == "is-posted":
+        doc = rec_read(cache, a.pr, a.head)
+        return 0 if (doc or {}).get("posted") else 1
+    if a.op == "decide":
+        doc = rec_read(cache, a.pr, a.head)
+        if doc is None:
+            return 1
+        doc["decision"] = {"outcome": a.outcome, "by": a.by or "",
+                           "at": a.at or ""}
+        print(rec_write(cache, a.pr, a.head, doc))
+        return 0
+    if a.op == "carry":
+        # FR-020, the equal case: the record - and the owner's decision
+        # inside it - is copied forward untouched but for its head.
+        src = rec_read(cache, a.pr, a.from_head)
+        if src is None:
+            return 1
+        doc = json.loads(json.dumps(src))
+        doc["head"] = a.head
+        env, _ = _parts(doc)
+        env["head"] = a.head
+        doc["carried_from"] = a.from_head[:12]
+        print(rec_write(cache, a.pr, a.head, doc))
+        return 0
+    if a.op == "match-digest":
+        # FR-020: which judged head, if any, carries this exact diff.
+        for _name, doc in rec_all(cache, a.pr):
+            if a.digest and doc.get("diff_digest") == a.digest \
+                    and doc.get("head") != a.head:
+                print(doc.get("head") or "")
+                return 0
+        return 1
+    if a.op == "last-decision":
+        # FR-020, the different case: the newest recorded outcome, to
+        # carry into the new head's record as `prior_decision`.
+        best = None
+        for _name, doc in rec_all(cache, a.pr):
+            if doc.get("head") == a.head:
+                continue
+            out = (doc.get("decision") or {}).get("outcome")
+            if out and (best is None or int(doc.get("run") or 0)
+                        >= int(best[1] or 0)):
+                best = ("%s at %s" % (out, str(doc.get("head"))[:12]),
+                        doc.get("run") or 0)
+        if best is None:
+            return 1
+        print(best[0])
+        return 0
+    die("unknown record op %r" % a.op)
+
+
+def cmd_mode(a):
+    with open(a.file_list, encoding="utf-8") as fh:
+        mode = classify(fh.read().splitlines())
+    if mode is None:
+        die("the PR's changed-file list is empty - no mode to resolve "
+            "(FR-003)")
+    print(mode)
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="gsp-skeptic")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("mode")
+    p.add_argument("file_list")
+    p.set_defaults(fn=cmd_mode)
+
+    p = sub.add_parser("parse")
+    p.add_argument("raw")
+    p.add_argument("--head", default="")
+    p.add_argument("--tree", default="")
+    p.add_argument("--mode", default="", choices=("", "spec", "code"))
+    p.set_defaults(fn=cmd_parse)
+
+    p = sub.add_parser("render")
+    p.add_argument("json")
+    p.add_argument("--pr", default="")
+    p.set_defaults(fn=cmd_render)
+
+    p = sub.add_parser("marker")
+    p.add_argument("json")
+    p.set_defaults(fn=cmd_marker)
+
+    p = sub.add_parser("record")
+    p.add_argument("op")
+    p.add_argument("pr")
+    p.add_argument("head", nargs="?", default="")
+    p.add_argument("--cache", required=True)
+    p.add_argument("--parsed", default="")
+    p.add_argument("--mode", default="")
+    p.add_argument("--run", default="")
+    p.add_argument("--digest", default="")
+    p.add_argument("--carried-from", dest="carried_from", default="")
+    p.add_argument("--prior-decision", dest="prior_decision", default="")
+    p.add_argument("--from-head", dest="from_head", default="")
+    p.add_argument("--outcome", default="")
+    p.add_argument("--by", default="")
+    p.add_argument("--at", default="")
+    p.add_argument("--unavailable", action="store_true")
+    p.set_defaults(fn=cmd_record)
+
+    a = ap.parse_args()
+    raise SystemExit(a.fn(a))
+
+
+if __name__ == "__main__":
+    main()
