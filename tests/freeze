@@ -1618,7 +1618,7 @@ ENS-GSP-ASBUILT-001	agreed	adopted
 ENS-GSP-CALIB-001	agreed	authorised
 ENS-GSP-GATES-001	agreed	authorised
 ENS-GSP-METRICS-001	agreed	adopted
-ENS-GSP-HARD-001	agreed	authorised
+ENS-GSP-HARD-001	not-agreed	unresolvable
 ENS-GSP-INSTALL-001	agreed	authorised
 ENS-GSP-LADR-001	agreed	authorised
 ENS-GSP-SKILL-001	agreed	authorised
@@ -1635,6 +1635,7 @@ ENS-GSP-SPECQ-001	agreed	adopted
 ENS-GSP-VERD-001	agreed	authorised
 ENS-GSP-TELE-001	agreed	authorised
 ENS-GSP-CORPUS-001	agreed	authorised
+ENS-GSP-SKEPTIC-001	agreed	authorised
 EOF
 )
 FZ_GOT="$FZ/corpus-got.txt"
@@ -1653,14 +1654,14 @@ while IFS= read -r _p; do
     "$(printf '%s' "$_o" | cut -f2)" >> "$FZ_GOT"
 done < <(git -C "$repo" ls-tree -r --name-only HEAD -- specs \
            | bash -c 'source "$1"; governing_specs' _ "$FG/fns.sh")
-[[ $(grep -c . "$FZ_GOT") == 21 ]] \
+[[ $(grep -c . "$FZ_GOT") == 22 ]] \
   || fail "FR-015: the corpus has $(grep -c . "$FZ_GOT") governing
-documents, not 21 - this case needs the new row"; ok
+documents, not 22 - this case needs the new row"; ok
 [[ $(grep -c 'agreed' "$FZ_GOT") -ge 19 ]] \
   || fail "FR-015: fewer than nineteen agreed:
 $(cat "$FZ_GOT")"; ok
-[[ $(grep -c 'not-agreed' "$FZ_GOT") == 2 ]] \
-  || fail "FR-015: $(grep -c 'not-agreed' "$FZ_GOT") not-agreed, not 2:
+[[ $(grep -c 'not-agreed' "$FZ_GOT") == 3 ]] \
+  || fail "FR-015: $(grep -c 'not-agreed' "$FZ_GOT") not-agreed, not 3:
 $(grep 'not-agreed' "$FZ_GOT")"; ok
 # every row, by id, so a status-line amendment that flips one is visible
 while IFS=$'\t' read -r _id _v _c; do
