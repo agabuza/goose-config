@@ -1,13 +1,18 @@
 id: OD-GSP-SKEPTIC-001-016
 title: Are the two owed amendments edits here, or follow-up specprs?
-status: proposed
-decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
+status: accepted
+decided_by: owner
 date: 2026-11-21
 scope: ENS-GSP-SKEPTIC-001 §0.2, §4, §5.11, FR-023, FR-031
 supersedes: none
 enforced_by: tests/skeptic, FR-031's "byte-identical to base" case
 revisit_when: the owner would rather read one PR than three, and
 ---
+**Owner decision, 2026-11-22: accepted as drafted** (the owner, in
+the operator session), confirming the call taken below — two
+separate, ordered follow-up specification PRs — as the governing
+answer, with #190 as item 1 and #189 as item 2.
+
 **revisit_when:** the owner would rather read one PR than three, and
 accepts a specification PR that amends three documents at once.
 

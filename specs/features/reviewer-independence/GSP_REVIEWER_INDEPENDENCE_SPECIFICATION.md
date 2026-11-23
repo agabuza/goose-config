@@ -87,7 +87,7 @@ From v1.0.5 it additionally owns, in `bin/gsp`, the explicit reviewer
 fallback rung: the role-to-variable table FR-020 names, the append that
 puts that rung last in `rungs`, the clause FR-022 adds to
 `quota_lane_gate`'s rung set, and the `used-fallback-rung` row FR-023
-writes. It owns the five `GSP_*_FALLBACK_PROVIDER`/`_MODEL` assignments
+writes. It owns the six `GSP_*_FALLBACK_PROVIDER`/`_MODEL` assignments
 FR-024 adds to each of the two env profiles under
 `skills/gsp-operator/references/`, and the three clauses FR-025 adds to
 their drift guard in `tests/skill`. Those three files are
@@ -521,7 +521,7 @@ Three statements of a behaviour no committed setting produces.
 set reviewer pins to Claude Sonnet from a hand-written night env
 (`~/work/night-*/gc.env`, its `_rv_cool` arm) while the Codex circuit
 was cooling. Nothing in this repository records that, nothing tests it,
-and a lane started without it parks. FR-024 replaces it with five
+and a lane started without it parks. FR-024 replaces it with six
 committed assignments per profile, which the drift guard then holds in
 place (FR-025).
 
@@ -1081,7 +1081,7 @@ MUST permit a model to review its own work
 (OD-GSP-INDEP-001-003). Specifically: `GSP_NO_FALLBACK`,
 `GSP_FORCE`, `GSP_REVIEW_PROVIDER`/`_MODEL`,
 `GSP_SPEC_REVIEW_PROVIDER`/`_MODEL`, `GSP_AMEND_PROVIDER`/`_MODEL`,
-`GSP_REVIEW_AUTOTIER`, `GSP_REVIEW_RECIPE`, the five
+`GSP_REVIEW_AUTOTIER`, `GSP_REVIEW_RECIPE`, the six
 `GSP_*_FALLBACK_PROVIDER`/`_MODEL` pairs FR-020 adds, and an explicit
 `--provider/--model` are all subject to FR-009's partition, and none
 restores an identical rung. The implementing change MUST NOT add a
@@ -1174,7 +1174,7 @@ Every obligation this document places on the implementing PR's body:
 | §7 item 4 | `awk 'length>80'` over the diff: only `specs/state/*`. |
 | §4.10 FR-020 | `git grep -n _FALLBACK_PROVIDER bin/gsp`, the role table. |
 | §4.10 FR-023 | A `fallback.log` excerpt with a `used-fallback-rung` row. |
-| §4.11 FR-024 | Both profiles' five pairs, and the writer pin each avoids. |
+| §4.11 FR-024 | Both profiles' six pairs, and the writer pin each avoids. |
 | §4.11 FR-025 | `bash tests/skill` exit status with the guard's new clauses. |
 
 ### 4.10 The explicit reviewer fallback rung
@@ -1240,7 +1240,7 @@ Four clauses bound the append:
   `GSP_ON_LIMIT=wait`; that is the decided behaviour for a writer and
   this requirement does not touch it (§0.6).
 
-Each of the ten variable names MUST appear in `gsp --help`'s `Env:`
+Each of the twelve variable names MUST appear in `gsp --help`'s `Env:`
 block beside `GSP_NO_FALLBACK`, per ENS-GSP-GATES-001 §4.6's rule that
 a variable the code reads is a variable the help documents, and the
 block MUST state that the pair applies to checking roles only.
@@ -1343,7 +1343,7 @@ instead leaves the `skip-independence` row FR-012 requires.
 ### 4.11 The lane profiles and their guard
 
 **FR-024.** Both env profiles under `skills/gsp-operator/references/`
-MUST assign all five of FR-020's pairs — ten assignments each, one per
+MUST assign all six of FR-020's pairs — twelve assignments each, one per
 line, in the one flat block, in the file's existing shape (each
 variable exactly once, no stacked dated override, no inline function).
 
@@ -1407,7 +1407,7 @@ and does not touch H-06: the file is a reference under `skills/` in
 *this* repository, describing that lane's environment. Nothing in the
 storefront repository is read, written or required to change (§5).
 
-*Acceptance:* `tests/skill` asserts the ten assignments per profile and
+*Acceptance:* `tests/skill` asserts the twelve assignments per profile and
 the values above (FR-025); `tests/independence` asserts that loading
 either profile's block and driving `goose_run spec-review` for a branch
 whose recorded author is that profile's writer pin yields the
@@ -1418,7 +1418,7 @@ reading `same-vendor fallback`.
 places, so that FR-024 is held in place by the gate rather than by
 prose:
 
-- its required-variable list (`tests/skill:404-412`) gains the ten
+- its required-variable list (`tests/skill:404-412`) gains the twelve
   names, for both profiles, so a profile that drops a pair fails;
 - `profile_vendors`' `WRITERS` and `CHECKERS` tuples MUST explicitly
   exclude any key containing `_FALLBACK`, with a comment saying why: a
@@ -1435,7 +1435,7 @@ prose:
 
 The guard MUST keep every clause it has today, including the one that
 rejects a profile assigning a `GSP_*` variable that no code reads
-(`tests/skill:432-436`). FR-020's role table puts all ten names
+(`tests/skill:432-436`). FR-020's role table puts all twelve names
 literally in `bin/gsp`, so that clause passes on the names themselves
 rather than on a prefix the code builds at run time — which is the
 reason the table is literal and not constructed from the role name the
