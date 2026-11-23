@@ -560,8 +560,12 @@ already owns. In `tests/independence`, three new cases.
 
 Added in v1.0.8. `skeptic` in FR-008's list and the
 `GSP_SKEPTIC_FALLBACK_` row of FR-020's table
-(ENS-GSP-SKEPTIC-001 FR-031 item 1, OD-GSP-SKEPTIC-001-016). No other
-clause of this document changes. The matching edit to
+(ENS-GSP-SKEPTIC-001 FR-031 item 1, OD-GSP-SKEPTIC-001-016). Round 1
+corrected FR-020's Env:-block clause, FR-024, FR-025 and FR-025's
+Acceptance line to match: each had read five pairs/ten assignments/
+ten names before skeptic's seventh role made FR-020's table six
+pairs/twelve, and each now reads six/twelve. No other clause of this
+document changes beyond that correction. The matching edit to
 `INDEP_CHECKING_ROLES` and `indep_fallback_vars` in `bin/gsp` is the
 Skeptic's own implementing PR, built from this spec after it merges;
 this PR writes no code.
