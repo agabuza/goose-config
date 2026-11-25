@@ -2,13 +2,12 @@
 
 **Specification ID:** ENS-GSP-SKILL-001
 **Status:** `Proposed` — ENS-GSP-SKILL-001-ADOPT and all eight of
-OD-GSP-SKILL-001-001 to -008 are `accepted` in `decisions/`; -007,
-which refines the owner's 2026-11-09 answer on an exhausted reviewer
-vendor (a different Claude model, never the identical one), was
-accepted by the owner on 2026-11-10; -008, which makes Claude the
-committed default checker for every checking role in both profiles
-and Codex an operator-chosen re-pin, was accepted by the owner on
-2026-11-25. Building the implementing PR may begin.
+OD-GSP-SKILL-001-001 to -008 are `accepted` in `decisions/` (-007
+refines which Claude model reviews when Codex is spent, never the
+identical one; -008 makes Claude the committed default checker for
+every checking role in both profiles and Codex an operator-chosen
+re-pin — see each record's own `date:` field). Building the
+implementing PR may begin.
 **Version:** 1.1.0
 **Date:** 2026-11-25
 **Owners:** the repository owner (adoption, and the six decisions, all
