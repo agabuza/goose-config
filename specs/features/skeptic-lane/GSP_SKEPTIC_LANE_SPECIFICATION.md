@@ -1850,9 +1850,9 @@ weakest case the Skeptic can reach is a different model of the author's
 family, labelled as such on the PR. The residual is accepted for the
 same reason `OD-E00-1` accepted it for review: a Skeptic that parks
 until a vendor recovers is a lane that stops overnight.
-*And:* FR-031's INDEP amendment has merged — ENS-GSP-INDEP-001 v1.0.8,
-#190, 2026-11-25 — so the filter above is the steady-state shape
-(FR-023), not an interval one.
+*And:* FR-031's INDEP amendment has merged as a document —
+ENS-GSP-INDEP-001 v1.0.8, #190, 2026-11-25; FR-023 states what this
+means for `gsp skeptic` at the implementing PR's own time.
 
 **A Skeptic that always says `PROCEED`.**
 *Noticed by:* §9's verdict mix, which is the metric this unit exists to
@@ -2579,8 +2579,9 @@ in its three allowed areas (OD-GSP-SKEPTIC-001-016):
    checking-role list and a `skeptic → GSP_SKEPTIC_FALLBACK_` row to
    FR-020's table, with that document's change file and version bump.
    This one is **ordered before** the Skeptic's implementing PR, and
-   has merged — ENS-GSP-INDEP-001 v1.0.8, #190, 2026-11-25; FR-023
-   states the behaviour for the interval had it not.
+   has merged as a document — ENS-GSP-INDEP-001 v1.0.8, #190,
+   2026-11-25; FR-023 states what this means for `gsp skeptic` at the
+   implementing PR's own time.
 2. **ENS-GSP-SPECQ-001** — amend FR-012 so the existence question is no
    longer `spec-review`'s to raise even as an OWNER entry, naming this
    document as where it lives. Checks a to f are otherwise untouched,
