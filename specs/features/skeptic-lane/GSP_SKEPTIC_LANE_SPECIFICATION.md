@@ -83,13 +83,14 @@ It leaves to others, explicitly:
   severity and no round. It never grades (§5.12).
 - **What the spec reviewer checks.** That is ENS-GSP-SPECQ-001. This
   unit does not widen, narrow or re-grade checks a to f. The one
-  sentence of FR-012 that becomes redundant is named as a follow-up
-  specpr (FR-031) and is not edited here.
+  sentence of FR-012 that was redundant was retired by a follow-up
+  specpr (FR-031), merged as ENS-GSP-SPECQ-001 v1.0.4, #189,
+  2026-11-25, and not edited here.
 - **The checking-role list and the fallback-rung table.** Those are
   ENS-GSP-INDEP-001 FR-008 and FR-020, both closed. Adding `skeptic`
-  to them is an amendment to that document, ordered as the second
-  follow-up specpr (FR-031), with the conditional §5.11 states for the
-  interval before it lands.
+  to them was an amendment to that document, ordered as the second
+  follow-up specpr (FR-031), merged as ENS-GSP-INDEP-001 v1.0.8,
+  #190, 2026-11-25; §5.11 states what that means here.
 - **What "agreed" means, and the stop built on it.** That is
   ENS-WORKFLOW-001 §0.3 as mechanised by ENS-GSP-FREEZE-001 §5.4.
   §5.10 states how the two stops compose and their order; it adds no
@@ -118,15 +119,17 @@ It leaves to others, explicitly:
 
 ### 0.3 Relationship to the documents this touches
 
-**ENS-GSP-SPECQ-001.** FR-012 is the narrowed form in which this
-corpus adopted EGM's zoom-out push-back: the existence question is "at
-most one OWNER `decisions[]` entry per round, and only when the
-research brief named a concrete alternative under §6.5's heading". §2.2
-shows that condition cannot be established from the spec reviewer's own
-inputs under any entry point, because `recipes/spec-review.yaml` has no
-`brief` parameter at all. This unit does not repair FR-012; it moves
-the question to a role that is given the whole repository and asks it
-once per head. FR-012's "never graded, never a finding" boundary is
+**ENS-GSP-SPECQ-001.** FR-012, before FR-031's second follow-up
+merged, was the narrowed form in which this corpus adopted EGM's
+zoom-out push-back: the existence question was "at most one OWNER
+`decisions[]` entry per round, and only when the research brief named
+a concrete alternative under §6.5's heading". §2.2 shows that
+condition could never be established from the spec reviewer's own
+inputs under any entry point, because `recipes/spec-review.yaml` has
+no `brief` parameter at all. This unit did not repair FR-012; the
+follow-up specpr did, merged as ENS-GSP-SPECQ-001 v1.0.4, #189,
+2026-11-25, moving the question to this document to ask once per
+head instead. FR-012's "never graded, never a finding" boundary is
 kept word for word — the Skeptic grades nothing either (§5.12).
 
 **ENS-GSP-INDEP-001.** §0.7 records that this corpus deliberately did
@@ -437,10 +440,12 @@ change makes sense and whether a slimmer one would do.
 
 ### 2.2 check f's one OWNER question cannot be asked
 
-ENS-GSP-SPECQ-001 FR-012 does leave one route: the existence question
-"is reported as at most **one** OWNER `decisions[]` entry per round,
-and only when the research brief named a concrete alternative under
-§6.5's heading". Two facts close that route in practice.
+Before FR-031's second follow-up merged, ENS-GSP-SPECQ-001 FR-012 left
+one route: the existence question "is reported as at most **one**
+OWNER `decisions[]` entry per round, and only when the research brief
+named a concrete alternative under §6.5's heading". Two facts closed
+that route in practice even then, and the merged follow-up has since
+foreclosed it outright — ENS-GSP-SPECQ-001 v1.0.4, #189, 2026-11-25.
 
 **The heading only exists under two entry points.** `spec-research` is
 run from exactly two call sites: `gsp research` (`bin/gsp:6823`) and
@@ -461,12 +466,15 @@ the path the brief is written to (`$GSP_CACHE/brief-<slug>.md`,
 `bin/gsp:6821`). So even under `specnew` the reviewer cannot establish
 the condition from its own inputs.
 
-The conclusion is stronger than "effectively never asked": the one
-OWNER question check f allows is one the spec reviewer has no input that
-could license it. That is a defect in FR-012's plumbing, and repairing
-that plumbing is **not** this unit (§4) — the question belongs to a role
-that is given the repository, not to one given a document and nine
-parameters.
+The conclusion was stronger than "effectively never asked": the one
+OWNER question check f ever allowed was one the spec reviewer had no
+input that could license. That was a defect in FR-012's plumbing, and
+repairing FR-012 itself was **not** this unit (§4) but the merged
+follow-up's — the question belongs to a role that is given the
+repository, not to one given a document and nine parameters. The
+routing sentences in `recipes/spec-review.yaml` check f that the
+amendment leaves retired-but-present are the implementing PR's to drop
+(FR-031 item 2).
 
 ### 2.3 The review loop is built to anchor its reviewer
 
@@ -1842,9 +1850,9 @@ weakest case the Skeptic can reach is a different model of the author's
 family, labelled as such on the PR. The residual is accepted for the
 same reason `OD-E00-1` accepted it for review: a Skeptic that parks
 until a vendor recovers is a lane that stops overnight.
-*And:* until FR-031's INDEP amendment merges, there is **no** filter at
-all (§5.11) — stated, not hidden, and the interval is bounded by that
-one-line specpr.
+*And:* FR-031's INDEP amendment has merged — ENS-GSP-INDEP-001 v1.0.8,
+#190, 2026-11-25 — so the filter above is the steady-state shape
+(FR-023), not an interval one.
 
 **A Skeptic that always says `PROCEED`.**
 *Noticed by:* §9's verdict mix, which is the metric this unit exists to
@@ -2575,12 +2583,12 @@ in its three allowed areas (OD-GSP-SKEPTIC-001-016):
    states the behaviour for the interval had it not.
 2. **ENS-GSP-SPECQ-001** — amend FR-012 so the existence question is no
    longer `spec-review`'s to raise even as an OWNER entry, naming this
-   document as where it lives, and drop the corresponding sentences
-   from `recipes/spec-review.yaml` check f. Checks a to f are otherwise
-   untouched, and the boundary "never a finding, never graded" is kept
-   word for word. This one is **not** a precondition: until it merges,
-   check f's OWNER route remains as written and unaskable (§2.2), and
-   the two questions do not conflict because check f's cannot fire.
+   document as where it lives. Checks a to f are otherwise untouched,
+   and the boundary "never a finding, never graded" is kept word for
+   word. This one was **not** a precondition, and has merged —
+   ENS-GSP-SPECQ-001 v1.0.4, #189, 2026-11-25; the one thing it left
+   for the implementing PR is dropping the now-retired routing
+   sentences from `recipes/spec-review.yaml` check f (§2.2).
 3. **ENS-GSP-PROV-001** (v1.1.0, ask mode) — amend FR-003 to append a
    third literal line, `Skeptic-Ask: <ask-id>`, and FR-005's body grep
    to carry it into the receipt, with that document's change file and
