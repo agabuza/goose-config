@@ -8,8 +8,8 @@ to it. OD-GSP-INDEP-001-001, -002, -003, -006, -007 and -008 are
 `proposed` at the defaults §4 already makes binding. -008 is settled by
 exempting generated `specs/state/*.md` files from H-01's 80-column rule
 in the constitution.
-**Version:** 1.0.7
-**Date:** 2026-11-13
+**Version:** 1.0.8
+**Date:** 2026-11-22
 **Owners:** the repository owner (adoption, OD-E00-1, and the three
 owner-only calls, all accepted 2026-11-10); no other approver.
 **Related specifications:** ENS-GSP-TELE-001 (FR-001 the model registry
@@ -31,8 +31,11 @@ ENS-GSP-CORPUS-001 (FR-004/FR-006 for registration, FR-007 for the
 generated `specs/state/` files, and FR-002 for the constitution's own
 text — where H-01's carve-out for generator-written state files
 lives, which §7 item 4 relies on),
+ENS-GSP-SKEPTIC-001 (FR-031 item 1, the follow-up amendment this
+document fulfils, and FR-023, the interval clause it retires —
+OD-GSP-SKEPTIC-001-016),
 and the constitution's H-01, H-02, H-05, H-06 and P-01.
-**History:** see specs/changes/, newest v1.0.7
+**History:** see specs/changes/, newest v1.0.8
 
 ## 0. Scope notes and open questions
 
@@ -84,7 +87,7 @@ From v1.0.5 it additionally owns, in `bin/gsp`, the explicit reviewer
 fallback rung: the role-to-variable table FR-020 names, the append that
 puts that rung last in `rungs`, the clause FR-022 adds to
 `quota_lane_gate`'s rung set, and the `used-fallback-rung` row FR-023
-writes. It owns the five `GSP_*_FALLBACK_PROVIDER`/`_MODEL` assignments
+writes. It owns the six `GSP_*_FALLBACK_PROVIDER`/`_MODEL` assignments
 FR-024 adds to each of the two env profiles under
 `skills/gsp-operator/references/`, and the three clauses FR-025 adds to
 their drift guard in `tests/skill`. Those three files are
@@ -518,7 +521,7 @@ Three statements of a behaviour no committed setting produces.
 set reviewer pins to Claude Sonnet from a hand-written night env
 (`~/work/night-*/gc.env`, its `_rv_cool` arm) while the Codex circuit
 was cooling. Nothing in this repository records that, nothing tests it,
-and a lane started without it parks. FR-024 replaces it with five
+and a lane started without it parks. FR-024 replaces it with six
 committed assignments per profile, which the drift guard then holds in
 place (FR-025).
 
@@ -554,6 +557,18 @@ them back. In `tests/skill`, FR-005's required-variable list, its
 `profile_vendors` helper and one new assertion. In `README.md`, the
 two-vendor note at `3-14` and the two tail bullets of the box FR-017
 already owns. In `tests/independence`, three new cases.
+
+Added in v1.0.8. `skeptic` in FR-008's list and the
+`GSP_SKEPTIC_FALLBACK_` row of FR-020's table
+(ENS-GSP-SKEPTIC-001 FR-031 item 1, OD-GSP-SKEPTIC-001-016). Round 1
+corrected FR-020's Env:-block clause, FR-024, FR-025 and FR-025's
+Acceptance line to match: each had read five pairs/ten assignments/
+ten names before skeptic's seventh role made FR-020's table six
+pairs/twelve, and each now reads six/twelve. No other clause of this
+document changes beyond that correction. The matching edit to
+`INDEP_CHECKING_ROLES` and `indep_fallback_vars` in `bin/gsp` is the
+Skeptic's own implementing PR, built from this spec after it merges;
+this PR writes no code.
 
 **Out of scope.** `ladder_for` and `reviewer_pair`'s contents.
 `classify_out`. `libexec/gsp-circuit` and every circuit record.
@@ -829,13 +844,21 @@ none; `GSP_SERVED_PROVIDER`/`_MODEL` read back as the served rung.
 ```text
 spec-review  spec-verify  pr-review
 spec-review-amendment  pr-review-amendment
-spec-paraphrase
+spec-paraphrase  skeptic
 ```
 
 `spec-paraphrase` was added in v1.0.4 by the reconciliation
 ENS-GSP-SPECQ-001 FR-019 orders: whichever of the two implementing PRs
 lands second carries it. The paraphraser checks a spec for its owner,
 so it must not be a model of the family that authored the branch.
+
+`skeptic` was added in v1.0.8 by ENS-GSP-SKEPTIC-001 FR-031 item 1
+(OD-GSP-SKEPTIC-001-016), the follow-up amendment that document's §4
+owes this one. The Skeptic checks a branch for its own recorded
+author, so it must not be a model of the family that wrote it either.
+This amendment states the requirement only; the matching edit to
+`INDEP_CHECKING_ROLES` in `bin/gsp` is a separate implementing PR
+built from this spec (ENS-GSP-SKEPTIC-001 FR-023).
 
 The list is closed and lives in one place in `bin/gsp`. For any other
 recipe, rung selection MUST behave byte-identically to today: the filter
@@ -1062,7 +1085,7 @@ MUST permit a model to review its own work
 (OD-GSP-INDEP-001-003). Specifically: `GSP_NO_FALLBACK`,
 `GSP_FORCE`, `GSP_REVIEW_PROVIDER`/`_MODEL`,
 `GSP_SPEC_REVIEW_PROVIDER`/`_MODEL`, `GSP_AMEND_PROVIDER`/`_MODEL`,
-`GSP_REVIEW_AUTOTIER`, `GSP_REVIEW_RECIPE`, the five
+`GSP_REVIEW_AUTOTIER`, `GSP_REVIEW_RECIPE`, the six
 `GSP_*_FALLBACK_PROVIDER`/`_MODEL` pairs FR-020 adds, and an explicit
 `--provider/--model` are all subject to FR-009's partition, and none
 restores an identical rung. The implementing change MUST NOT add a
@@ -1155,7 +1178,7 @@ Every obligation this document places on the implementing PR's body:
 | §7 item 4 | `awk 'length>80'` over the diff: only `specs/state/*`. |
 | §4.10 FR-020 | `git grep -n _FALLBACK_PROVIDER bin/gsp`, the role table. |
 | §4.10 FR-023 | A `fallback.log` excerpt with a `used-fallback-rung` row. |
-| §4.11 FR-024 | Both profiles' five pairs, and the writer pin each avoids. |
+| §4.11 FR-024 | Both profiles' six pairs, and the writer pin each avoids. |
 | §4.11 FR-025 | `bash tests/skill` exit status with the guard's new clauses. |
 
 ### 4.10 The explicit reviewer fallback rung
@@ -1176,15 +1199,25 @@ beside `INDEP_CHECKING_ROLES`:
 | `spec-review-amendment` | `GSP_AMEND_FALLBACK_` |
 | `pr-review-amendment` | `GSP_AMEND_FALLBACK_` |
 | `spec-paraphrase` | `GSP_PARAPHRASE_FALLBACK_` |
+| `skeptic` | `GSP_SKEPTIC_FALLBACK_` |
 
 The prefixes mirror the steady-state pin each role already reads
 (`GSP_REVIEW_*`, `GSP_SPEC_REVIEW_*`, `GSP_SPEC_VERIFY_*`,
-`GSP_AMEND_*`), so a profile reads as a pin and its fallback on
-adjacent lines. The two amendment recipes share `GSP_AMEND_FALLBACK_`
-exactly as they share `GSP_AMEND_PROVIDER`/`_MODEL` today.
+`GSP_AMEND_*`, `GSP_SKEPTIC_*`), so a profile reads as a pin and its
+fallback on adjacent lines. The two amendment recipes share
+`GSP_AMEND_FALLBACK_` exactly as they share
+`GSP_AMEND_PROVIDER`/`_MODEL` today.
 `spec-paraphrase` has no steady-state pin and gains a fallback prefix
 anyway: it is a checking role under FR-008, so a lane that parks it is
 the same defect §0.5 item 7 names.
+
+`skeptic`'s row is added in v1.0.8 by the same amendment that adds it
+to FR-008 (ENS-GSP-SKEPTIC-001 FR-031 item 1, OD-GSP-SKEPTIC-001-016).
+Its prefix mirrors `GSP_SKEPTIC_PROVIDER`/`_MODEL`, the steady-state
+pin ENS-GSP-SKEPTIC-001 FR-024 already names, so no special case is
+needed the way `spec-paraphrase`'s absent pin required one. The code
+that reads the row — `indep_fallback_vars`'s table in `bin/gsp` — is
+that document's implementing PR to write, not this one's.
 
 Four clauses bound the append:
 
@@ -1211,7 +1244,7 @@ Four clauses bound the append:
   `GSP_ON_LIMIT=wait`; that is the decided behaviour for a writer and
   this requirement does not touch it (§0.6).
 
-Each of the ten variable names MUST appear in `gsp --help`'s `Env:`
+Each of the twelve variable names MUST appear in `gsp --help`'s `Env:`
 block beside `GSP_NO_FALLBACK`, per ENS-GSP-GATES-001 §4.6's rule that
 a variable the code reads is a variable the help documents, and the
 block MUST state that the pair applies to checking roles only.
@@ -1314,7 +1347,7 @@ instead leaves the `skip-independence` row FR-012 requires.
 ### 4.11 The lane profiles and their guard
 
 **FR-024.** Both env profiles under `skills/gsp-operator/references/`
-MUST assign all five of FR-020's pairs — ten assignments each, one per
+MUST assign all six of FR-020's pairs — twelve assignments each, one per
 line, in the one flat block, in the file's existing shape (each
 variable exactly once, no stacked dated override, no inline function).
 
@@ -1378,7 +1411,7 @@ and does not touch H-06: the file is a reference under `skills/` in
 *this* repository, describing that lane's environment. Nothing in the
 storefront repository is read, written or required to change (§5).
 
-*Acceptance:* `tests/skill` asserts the ten assignments per profile and
+*Acceptance:* `tests/skill` asserts the twelve assignments per profile and
 the values above (FR-025); `tests/independence` asserts that loading
 either profile's block and driving `goose_run spec-review` for a branch
 whose recorded author is that profile's writer pin yields the
@@ -1389,7 +1422,7 @@ reading `same-vendor fallback`.
 places, so that FR-024 is held in place by the gate rather than by
 prose:
 
-- its required-variable list (`tests/skill:404-412`) gains the ten
+- its required-variable list (`tests/skill:404-412`) gains the twelve
   names, for both profiles, so a profile that drops a pair fails;
 - `profile_vendors`' `WRITERS` and `CHECKERS` tuples MUST explicitly
   exclude any key containing `_FALLBACK`, with a comment saying why: a
@@ -1406,7 +1439,7 @@ prose:
 
 The guard MUST keep every clause it has today, including the one that
 rejects a profile assigning a `GSP_*` variable that no code reads
-(`tests/skill:432-436`). FR-020's role table puts all ten names
+(`tests/skill:432-436`). FR-020's role table puts all twelve names
 literally in `bin/gsp`, so that clause passes on the names themselves
 rather than on a prefix the code builds at run time — which is the
 reason the table is literal and not constructed from the role name the
@@ -1460,6 +1493,11 @@ variable; and the existing writer/checker overlap fixture
 - The independence-mix metric itself. FR-023 makes the explicit
   fallback countable; counting it, and any telemetry key or CI job
   that reports it, belongs to the later metrics unit.
+- Implementing `skeptic`'s entries in `bin/gsp`. FR-008 and FR-020
+  name it normatively in v1.0.8; `INDEP_CHECKING_ROLES` and
+  `indep_fallback_vars` are edited by ENS-GSP-SKEPTIC-001's own
+  implementing PR (FR-031 item 1, OD-GSP-SKEPTIC-001-016), not by
+  this document's.
 
 ## 6. Success metric
 
