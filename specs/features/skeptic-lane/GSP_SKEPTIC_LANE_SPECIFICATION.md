@@ -7,11 +7,13 @@ drafting, review and the merge of this specification PR may proceed but
 merge is the owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
 The five records `-001` to `-005` are `accepted` — the owner stated them
 on 2026-11-20 in issue #171 and in this unit's problem statement — and
-they are not reopened here. The twenty-one records `-006` to `-026` are
-delegated calls recorded `proposed` at the defaults §5 is drafted to
-(ENS-WORKFLOW-001 FR-020); none of them gates anything. The owner's
-three binding requirements of 2026-11-25 are quoted where they bind
-(§0.4, §5.13) and are not delegated calls.
+they are not reopened here. `OD-GSP-SKEPTIC-001-016` is also `accepted`,
+as drafted (owner, 2026-11-22; #190 merged 2026-11-25). The other twenty
+records, `-006` to `-015` and `-017` to `-026`, are delegated calls
+recorded `proposed` at the defaults §5 is drafted to (ENS-WORKFLOW-001
+FR-020); none of them gates anything. The owner's three binding
+requirements of 2026-11-25 are quoted where they bind (§0.4, §5.13) and
+are not delegated calls.
 **Version:** 1.1.0
 **Date:** 2026-11-25
 **Owners:** the repository owner — adoption, and any of the twenty-one
@@ -221,7 +223,7 @@ H-01's gate is `bash tests/run`, which FR-030 extends with one suite.
 | OD-GSP-SKEPTIC-001-013 | proposed | drafter | delegated |
 | OD-GSP-SKEPTIC-001-014 | proposed | drafter | delegated |
 | OD-GSP-SKEPTIC-001-015 | proposed | drafter | delegated |
-| OD-GSP-SKEPTIC-001-016 | proposed | drafter | delegated |
+| OD-GSP-SKEPTIC-001-016 | accepted | owner | delegated |
 | OD-GSP-SKEPTIC-001-017 | proposed | drafter | delegated |
 | OD-GSP-SKEPTIC-001-018 | proposed | drafter | delegated |
 | OD-GSP-SKEPTIC-001-019 | proposed | drafter | delegated |
@@ -278,7 +280,9 @@ the owner's standing instruction (ENS-WORKFLOW-001 FR-020), recorded
 `proposed` so the owner may reverse it, and each names in its record
 the one-line change that reverses it. §5 is drafted to all twenty-one,
 so none of them blocks drafting, review or — once ADOPT is accepted —
-building. In one line each:
+building. The owner has already exercised this for one of the
+twenty-one: `-016` is `accepted`, as drafted (2026-11-22; #190 merged
+2026-11-25); the remaining twenty stay `proposed`. In one line each:
 
 - **-006** one recipe with a `mode` parameter, not two recipes;
 - **-007** a `PROCEED` verdict needs no separate owner action, the
@@ -300,8 +304,9 @@ building. In one line each:
   when the diff against the merge base is byte-identical;
 - **-015** `gsp build` notes and continues when it cannot resolve the
   specification's own PR, rather than refusing every build;
-- **-016** both ordered amendments are follow-up specprs, not edits in
-  this PR or in the implementing one;
+- **-016** *(accepted, as drafted, 2026-11-22)* both ordered amendments
+  are follow-up specprs, not edits in this PR or in the implementing
+  one;
 - **-017** `libexec/gsp-skeptic` calls `gsp-verdict`'s
   `extract_candidate` rather than duplicating the scan or amending
   ENS-GSP-VERD-001;
@@ -539,7 +544,9 @@ mode (`-019` to `-026`).
 (§0.4). `OD-GSP-SKEPTIC-001-001` to `-005` are `accepted` because the
 owner stated each of them outright, dated 2026-11-20, in issue #171 and
 in this unit's problem statement; each record quotes the owner's own
-words and states what reopening it would cost. The twenty-one remaining
+words and states what reopening it would cost.
+`OD-GSP-SKEPTIC-001-016` is also `accepted`, as drafted (owner,
+2026-11-22; #190 merged 2026-11-25). The other twenty remaining
 records are calls the drafter made under FR-020, recorded `proposed`
 rather than left open, because a question the drafter answered is a
 record the owner may reverse and not a question put back to them. Each
@@ -547,12 +554,12 @@ names the one-line change that reverses it and carries either an
 `enforced_by` test or a `revisit_when` trigger, as
 ENS-GSP-CORPUS-001 FR-004 requires.
 
-No other record here is `accepted`. Nothing in §5 beyond the five was
-stated by the owner as a settled call about mechanism: the problem
-statement sets the goal and the five bindings and says "the author
-decides details", and every other choice below is the drafter's.
-Attributing one of them to the owner would be manufacturing a record,
-which §6's attribution rule forbids.
+No other record here is `accepted` besides `-016` above. Nothing in §5
+beyond the five was stated by the owner as a settled call about
+mechanism: the problem statement sets the goal and the five bindings
+and says "the author decides details", and every other choice below is
+the drafter's. Attributing one of them to the owner would be
+manufacturing a record, which §6's attribution rule forbids.
 
 The same rule is why v1.1.0 adds eight `proposed` records and no new
 `accepted` one. The owner's 2026-11-25 request states three
@@ -1237,15 +1244,14 @@ to it: a rung whose model family is one of the branch's author families
 is moved behind the independent rungs, and a rung identical to the
 author's own model is dropped and the run refused.
 
-ENS-GSP-INDEP-001 FR-008's list is **closed** and does not name
-`skeptic`; its FR-020 table is closed too. The reconciliation is
-**ordered, not argued**, in the shape ENS-GSP-SPECQ-001 FR-019 already
-established for `spec-paraphrase`: a follow-up specification PR amends
-that document's FR-008 list and FR-020 table to add `skeptic` and
-`GSP_SKEPTIC_FALLBACK_`, with its own change file and version bump
-(FR-031). Until that amendment merges, `gsp skeptic` runs on its recipe
-pin and its own `GSP_SKEPTIC_*` pins with **no** filter applied, and
-that is stated here rather than assumed.
+ENS-GSP-INDEP-001 FR-008's list is **closed** and now names `skeptic`;
+its FR-020 table carries the `GSP_SKEPTIC_FALLBACK_` row too. The
+reconciliation was **ordered, not argued**, in the shape
+ENS-GSP-SPECQ-001 FR-019 already established for `spec-paraphrase`:
+FR-031's follow-up specification PR amended that document's FR-008
+list and FR-020 table, with its own change file and version bump,
+merging as ENS-GSP-INDEP-001 v1.0.8 (#190, 2026-11-25). FR-023 states
+what this means for `gsp skeptic` at the implementing PR's own time.
 
 **Its own pins.** `GSP_SKEPTIC_PROVIDER` and `GSP_SKEPTIC_MODEL` are the
 steady-state override, read by `role_override SKEPTIC` exactly as
@@ -1534,8 +1540,13 @@ columns and a three-column table of reasons cannot hold one.
 `Rejected by owner` is used only where the problem statement or issue
 #171 states the call, which is an accepted record;
 `Rejected by drafter (proposed)` is a delegated call the owner may
-still reverse (ENS-WORKFLOW-001 FR-020). No rejection here is
-attributed to a named person or to a maintainer.
+still reverse (ENS-WORKFLOW-001 FR-020);
+`Rejected by drafter, accepted by owner` marks a conclusion reached
+under a delegated call the owner has since reviewed and left standing,
+named by the record's id and its `accepted` date — distinct from
+`Rejected by owner`, which names a call the problem statement made
+directly. No rejection here is attributed to a named person or to a
+maintainer.
 
 **Widen `spec-review` check f so the reviewer asks the question.**
 *Rejected by owner* — issue #171 asks for "a new built-in gsp lane"
@@ -1548,7 +1559,8 @@ route has no input that could license it.
 
 **Fix ENS-GSP-SPECQ-001 FR-012 instead — hand `spec-review` the
 brief.**
-*Rejected by drafter (proposed)* — OD-GSP-SKEPTIC-001-016. It would
+*Rejected by drafter, accepted by owner* — OD-GSP-SKEPTIC-001-016,
+`accepted` 2026-11-22. It would
 make check f's question askable under `specnew` and `research` only, and
 `define` and `specpr` — the two entry points this corpus actually uses
 — still have no brief to hand over. It is also the wrong role: a brief
@@ -2558,8 +2570,9 @@ in its three allowed areas (OD-GSP-SKEPTIC-001-016):
 1. **ENS-GSP-INDEP-001** — add `skeptic` to FR-008's closed
    checking-role list and a `skeptic → GSP_SKEPTIC_FALLBACK_` row to
    FR-020's table, with that document's change file and version bump.
-   This one is **ordered before** the Skeptic's implementing PR;
-   FR-023 states the behaviour for the interval if it is not.
+   This one is **ordered before** the Skeptic's implementing PR, and
+   has merged — ENS-GSP-INDEP-001 v1.0.8, #190, 2026-11-25; FR-023
+   states the behaviour for the interval had it not.
 2. **ENS-GSP-SPECQ-001** — amend FR-012 so the existence question is no
    longer `spec-review`'s to raise even as an OWNER entry, naming this
    document as where it lives, and drop the corresponding sentences
