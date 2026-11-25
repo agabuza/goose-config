@@ -6,12 +6,13 @@ OD-GSP-SKILL-001-001 to -007 are `accepted` in `decisions/`; -007, which
 refines the owner's 2026-11-09 answer on an exhausted reviewer vendor
 (a different Claude model, never the identical one), was accepted by the
 owner on 2026-11-10. Building the implementing PR may begin.
-**Version:** 1.0.5
-**Date:** 2026-11-10
+**Version:** 1.1.0
+**Date:** 2026-11-25
 **Owners:** the repository owner (adoption, and the six decisions, all
 accepted 2026-10-22; the two-vendor operating mode of §0.6, decided
-2026-11-09; the upstream brainstorm hand-off of §0.7, requested
-2026-11-10); no other approver.
+2026-11-09; the interactive brainstorm companion of §0.7, requested
+2026-11-10 and narrowed by their request of 2026-11-25); no other
+approver.
 **Related specifications:** ENS-GSP-INSTALL-001 (FR-001 the manifest and
 its destination mapping, FR-005 the drift surface, FR-007 the banner,
 FR-008 INSTALL.md agreement — this unit amends FR-001 and FR-008, §4.6),
@@ -24,7 +25,11 @@ per-PR round cap and FR-015's override flags), ENS-GSP-GATES-001
 split — FR-021 rests on it), ENS-GSP-HYG-001 (FR-004 the
 description/escalation lint and FR-005 the registry check, both of
 which FR-020's new recipe pins must still pass — this unit obliges the
-implementing PR to amend FR-004's acceptance sentence, §4.13), and the
+implementing PR to amend FR-004's acceptance sentence, §4.13),
+ENS-GSP-SKEPTIC-001 (§5.13 ask mode and its FR-033/FR-034 — the
+mandatory pre-drafting step `gsp` itself runs, which is why §0.7 and
+§4.14 no longer call the EGM brainstorm the upstream step; that
+document's v1.1.0 and this one are the same specification PR), and the
 constitution's H-01, H-02, H-03, H-04, H-05 and H-06.
 
 ## 0. Scope notes and open questions
@@ -163,23 +168,41 @@ and its merge gate are untouched, and neither this PR nor its
 implementing PR edits `agabuza/ensans-storefront` or its corpus. The
 storefront env profile is a file in *this* repository.
 
-### 0.7 The upstream brainstorm is a hand-off, not a dependency
+### 0.7 The interactive brainstorm is an optional companion
 
-Owner request, 2026-11-10. For a large or unclear feature there is no
-interactive, adversarial challenge before drafting: `gsp define` writes
-the document from the problem statement it is handed, and the first
-objection arrives from a reviewer after the PR already exists.
-google/elephant-goldfish-model's `egm-brainstorm` skill performs exactly
-that challenge and already runs in Claude Code, so this unit adds no
-`gsp` code and no new orchestrator behaviour — only a documented
-hand-off from that skill's output into `gsp define` (§4.14 FR-022).
+Owner request, 2026-11-10, **narrowed by their request of 2026-11-25.**
+As of 2026-11-10 there was no adversarial challenge before drafting at
+all: `gsp define` wrote the document from the problem statement it was
+handed, and the first objection arrived from a reviewer after the PR
+already existed. google/elephant-goldfish-model's `egm-brainstorm`
+skill performs an interactive version of that challenge and already
+runs in Claude Code, so this unit adds no `gsp` code and no new
+orchestrator behaviour — only a documented hand-off from that skill's
+output into `gsp define` (§4.14 FR-022).
 
-Three boundaries keep it a hand-off and not a dependency:
+**What changed on 2026-11-25.** The owner asked for the challenge to be
+a step `gsp` itself runs and that no entry point can skip, and
+ENS-GSP-SKEPTIC-001 §5.13 is that step: **ask mode**, a skeptic read of
+the owner's own request over five fixed areas, run as the mandatory
+first step of `define`, `specnew`, `specpr`, `feature` and two
+conditional arms, stopping the lane at exit 7 before it drafts
+(ENS-GSP-SKEPTIC-001 FR-033, FR-034). So the hand-off below is **no
+longer "the upstream step"**: the mandatory upstream step is ask mode,
+and the brainstorm is an **optional interactive companion** an operator
+may run before writing the brief. It is kept, not retired, because it
+does what ask mode cannot — converse with the operator while the brief
+is still being formed, in their own session — and it cannot be the
+mandatory step, because it is a plugin invoked by hand and an
+unattended lane cannot run it (OD-GSP-SKEPTIC-001-024).
 
-- **Optional and upstream.** No entry point requires it, no lane calls
-  it, and a session that skips it is still operating this skill
-  correctly. The step is reachable from one Step 1 row and one
-  reference file, and from nowhere else.
+Three boundaries keep it a companion and not a dependency:
+
+- **Optional, and upstream of the brief rather than of the lane.** No
+  entry point requires it; a session that skips it is still operating
+  this skill correctly, and the step a session may **not** skip is
+  `gsp`'s own ask mode, which the lane runs for it. The companion is
+  reachable from one Step 1 row and one reference file, and from
+  nowhere else.
 - **Installed by the operator, not by this repository.** EGM is a
   Claude Code plugin the operator installs once; it is not a line in
   `install-manifest.txt`, so FR-016's mapping, FR-018's drift surface
@@ -192,7 +215,10 @@ Three boundaries keep it a hand-off and not a dependency:
 `gsp define` changes nothing ENS-WORKFLOW-001 says and nothing the
 storefront workflow can observe: no verdict, no round, no gate and no
 merge policy moves, and neither this PR nor its implementing PR edits
-`agabuza/ensans-storefront` or its corpus.
+`agabuza/ensans-storefront` or its corpus. The same holds for the
+2026-11-25 narrowing: ask mode's own gate is
+ENS-GSP-SKEPTIC-001's to specify and `gsp`'s to run, and all this
+document does is stop claiming a step that document now owns.
 
 ## 1. Purpose
 
@@ -445,12 +471,21 @@ amendment to ENS-GSP-HYG-001 FR-004's acceptance with its change file
 (FR-020).
 
 Also in scope, from v1.0.5 and bounded by §0.7: one new
-`skills/gsp-operator/references/` file documenting the upstream
-brainstorm hand-off, and one row in `SKILL.md`'s Step 1 that reaches it
+`skills/gsp-operator/references/` file documenting the brainstorm
+hand-off, and one row in `SKILL.md`'s Step 1 that reaches it
 (§4.14 FR-022). That reference is an ordinary skill file: it takes its
 `install-manifest.txt` line under FR-016's existing rule like any
 other, and needs no new install rule, no `gsp` code and no recipe
 change.
+
+Also in scope, from v1.1.0 and bounded by §0.7's 2026-11-25
+narrowing: the wording of §0.7 and of §4.14 FR-022 that called the
+brainstorm *the* upstream step or said no lane calls it, which
+ENS-GSP-SKEPTIC-001 §5.13 falsifies. This is a wording reconciliation
+and nothing more — no requirement of this document is added, removed
+or renumbered, FR-022's brief hygiene is unchanged in substance, and
+no file under `skills/` gains a rule it did not have. ENS-GSP-SKEPTIC-001
+owns ask mode itself; this document only stops claiming it.
 
 Out of scope: `bin/gsp`, every helper under `libexec/`, `config.yaml`,
 `permission.yaml`, every recipe and every recipe key FR-020 does not
@@ -574,9 +609,12 @@ row names its command; it does not restate the command's arguments
 
 The tree carries one row that is not an entry point: the situation
 where the problem is not yet clear enough to state, whose answer is the
-upstream brainstorm of §4.14 and then `define`. It names no twelfth
-`gsp` command, and the eleven above are unchanged — which is why the
-acceptance below still counts eleven.
+optional interactive brainstorm of §4.14 and then `define`. It names no
+twelfth `gsp` command, and the eleven above are unchanged — which is
+why the acceptance below still counts eleven. That row is a companion
+and not a gate: every one of the eleven that starts new work from a
+brief runs ENS-GSP-SKEPTIC-001's ask mode itself, first, whether or not
+the operator took the companion step (§0.7).
 *Acceptance:* `tests/skill` asserts each of the eleven names appears in
 `SKILL.md`, and that each is a command name of `bin/gsp help` as §4
 defines it at the commit under test (check 1 of §4.11, which is what
@@ -1004,6 +1042,7 @@ Every obligation this document places on the implementing PR's body:
 | §4.14 FR-022 | The reference's `wc -l`, and the Step 1 row that reaches it. |
 | §4.14 FR-022 | EGM's install lines and headings, re-read upstream, dated. |
 | §4.14 FR-022 | That no brief is committed; `.gitignore` unchanged. |
+| §0.7, §4.14 | That no skill file calls the brainstorm the upstream step. |
 
 ### 4.13 The committed routing defaults
 
@@ -1087,7 +1126,7 @@ deleting what the skill points at; and that the `Peer` tier row's
 `DashScope` cell is still present below the `# Goose setup` heading, so
 the superseded row is left standing rather than quietly corrected.
 
-### 4.14 The upstream brainstorm hand-off
+### 4.14 The interactive brainstorm hand-off
 
 | ID | Requirement |
 |---|---|
@@ -1096,11 +1135,24 @@ the superseded row is left standing rather than quietly corrected.
 **FR-022.** `skills/gsp-operator/references/upstream-brainstorm.md` is
 added, and `SKILL.md` reaches it from two places and no others: the
 file list at the top of `SKILL.md`, and the one Step 1 row FR-004 names
-— the problem is not yet clear enough to state → the upstream
+— the problem is not yet clear enough to state → the interactive
 brainstorm, then `define`. The reference states procedure and nothing
 more (FR-003): it names EGM's facts, points at EGM's own
 `skills/egm-brainstorm/SKILL.md` for that skill's own rules, and does
-not restate them. Four steps, and no fifth:
+not restate them.
+
+**v1.1.0, and the one sentence this requirement may not carry.** The
+reference and that Step 1 row MUST NOT present the brainstorm as
+mandatory, as a precondition of any entry point, or as the only
+adversarial step before drafting: `gsp`'s ask mode is the mandatory
+step and the lane runs it (§0.7, ENS-GSP-SKEPTIC-001 §5.13). The
+reference names ask mode in one line — that the lane will ask anyway,
+so the companion is for forming the brief, not for passing a gate —
+and carries no flag, default or value of ask mode's own (FR-003).
+Everything below is unchanged in substance; only the words "the
+upstream step" leave it.
+
+Four steps, and no fifth:
 
 1. **Install, once, in Claude Code** —
    `claude plugin marketplace add google/elephant-goldfish-model`, then
@@ -1138,7 +1190,11 @@ check 3 resolves such a name against this repository and would fail the
 gate over a file that is deliberately not here (§2).
 *Acceptance:* `tests/skill` asserts
 `references/upstream-brainstorm.md` exists and that `SKILL.md` names it
-by path, so it is reachable; that the reference contains
+by path, so it is reachable; that no file under `skills/` calls the
+brainstorm mandatory, a precondition, or the upstream step, and that
+the reference names ask mode in one line
+(ENS-GSP-SKEPTIC-001 FR-034's second clause); that the reference
+contains
 `claude plugin marketplace add google/elephant-goldfish-model`,
 `claude plugin install egm@egm`, `/egm:egm-brainstorm`, `gsp define`,
 each of the four step-4 headings and the exact heading
@@ -1185,8 +1241,12 @@ file present (§4.11's final case).
 - Publishing the brief as an RFC. EGM's own publish route is EGM's;
   here the brief is scratch and the document is what `gsp define`
   writes (§4.14 step 3).
-- Requiring the brainstorm before any entry point. It is optional and
-  upstream (§0.7), and FR-004's eleven entry points are unchanged.
+- Requiring the brainstorm before any entry point. It is an optional
+  interactive companion (§0.7), and FR-004's eleven entry points are
+  unchanged. The mandatory pre-drafting step is ENS-GSP-SKEPTIC-001
+  §5.13's ask mode, which `gsp` runs inside the lane; specifying it,
+  gating it or documenting its flags is that document's, not this
+  one's (FR-003).
 - Automating the install after a merge: ENS-GSP-INSTALL-001 §0.4 holds
   that question, and FR-009 rule 5 keeps it the owner's.
 
@@ -1267,5 +1327,9 @@ This specification is satisfied when:
     `tests/skill` passes with it present including FR-019's five
     checks, no `concepts_brief.md` is committed, and `.gitignore` is
     unchanged (§4.14 FR-022).
+14. No file under `skills/` calls the brainstorm mandatory, a
+    precondition or the upstream step, the reference names ask mode in
+    one line, and FR-022's brief hygiene is unchanged in substance
+    (§0.7, §4.14 FR-022, ENS-GSP-SKEPTIC-001 FR-034).
 
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.1.0
