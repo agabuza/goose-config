@@ -188,8 +188,15 @@ is no longer only a fallback's shape, because rule 1 above makes it
 the steady state's shape too. The guard that enforces "never the
 identical model" in code is ENS-GSP-INDEP-001 FR-016, which — unlike
 when OD-GSP-SKILL-001-007 was drafted — is now written and accepted
-(v1.0.7) and already read by `bin/gsp` for every role this document
-names, the Skeptic included, ahead of the follow-up amendment below.
+(v1.0.7) and already read by `bin/gsp` for every checking role FR-008
+closes its list over — `spec-review`, `pr-review`, `spec-verify`, the
+two `-amendment` recipes and `spec-paraphrase`. The Skeptic is not
+among them: FR-008's `INDEP_CHECKING_ROLES` does not yet name
+`skeptic` (`bin/gsp:1817-1821`), so `indep_checking_role("skeptic")`
+returns false and the family-partition/identical-drop block the guard
+runs (`bin/gsp:2165-2270`) never consults a Skeptic pin. An identical
+Skeptic pin is therefore not yet refused by code; see the follow-up
+paragraph below.
 
 Pinning every checker to `gpt-5.6-terra` moved the storefront lane's
 `pr-review` off its designed frontier seat (`gpt-5.6-sol`,
@@ -198,16 +205,29 @@ was the default checker; with Claude now the default, that consequence
 no longer applies to the committed profile, only to a round an
 operator re-pins under point 3.
 
-**Follow-up, not attempted here.** ENS-GSP-INDEP-001 FR-020 appends
-exactly one named fallback rung per checking role and its own §5 names
-"a second fallback rung, or a fallback ladder" a non-goal. Under rule
-1 a role whose checker tier and whose fallback tier are both spent has
-nowhere further to go within this document's means: letting a
-checking role swap `claude-sonnet-5[1m]`<->`claude-opus-5[1m]` more
-than once needs its own ENS-GSP-INDEP-001 FR-020 amendment, which is
-not this one. `PR #190` is open against that document and adds the
-Skeptic's row to FR-020/FR-024 (ENS-GSP-SKEPTIC-001 FR-031 item 1); it
-does not add a second rung, and neither does this unit.
+**Follow-up, not attempted here.** Two gaps are left for `PR #190`,
+open against ENS-GSP-INDEP-001, rather than closed by this unit:
+
+- FR-008's closed `INDEP_CHECKING_ROLES` list does not yet name
+  `skeptic` (as of v1.0.7), so FR-016's identical-rung drop does not
+  yet run for the Skeptic — an identical `GSP_SKEPTIC_PROVIDER`/
+  `_MODEL` pin is not refused by code today, even though rule 1 above
+  states it never should be one. Closing this gap is adding `skeptic`
+  to FR-008's list, which is FR-016/FR-008's enforcement reaching the
+  Skeptic, not a new rule.
+- ENS-GSP-INDEP-001 FR-020 appends exactly one named fallback rung per
+  checking role and its own §5 names "a second fallback rung, or a
+  fallback ladder" a non-goal. Under rule 1 a role whose checker tier
+  and whose fallback tier are both spent has nowhere further to go
+  within this document's means: letting a checking role swap
+  `claude-sonnet-5[1m]`<->`claude-opus-5[1m]` more than once needs its
+  own ENS-GSP-INDEP-001 FR-020 amendment, which is not this one.
+
+`PR #190` adds the Skeptic's row to FR-020/FR-024 (ENS-GSP-SKEPTIC-001
+FR-031 item 1); whether it also closes the first gap by adding
+`skeptic` to FR-008's list is that PR's scope to settle, not this
+one's to assume. Neither gap adds a second fallback rung, and neither
+does this unit.
 
 **H-06.** This stays inside the boundary. Which vendor checks a
 storefront PR is how `gsp` runs ENS-WORKFLOW-001, not what
@@ -706,7 +726,12 @@ stalled every checking role whenever Codex session capacity ran out
 2. The fallback is the writer's own model, which serves only a PR a
    different model wrote — never the branch's own writer, which
    ENS-GSP-INDEP-001 FR-016 drops as an identical rung regardless of
-   which half of the pair names it.
+   which half of the pair names it, for every checking role FR-008's
+   closed list covers. The Skeptic is the one named exception: FR-008
+   does not yet list `skeptic` (v1.0.7), so this drop does not yet run
+   for `GSP_SKEPTIC_PROVIDER`/`_MODEL` — an operator still follows rule
+   2 by hand there until `PR #190` closes the gap (§0.6's follow-up
+   paragraph).
 3. Codex is never the default. An operator MAY re-pin a checking
    role's `_PROVIDER`/`_MODEL` pair to `chatgpt_codex` for one run,
    but only after `gsp quota` shows that exact rung `ok`
