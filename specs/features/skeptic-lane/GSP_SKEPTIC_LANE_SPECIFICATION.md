@@ -691,8 +691,9 @@ driving by hand meets the same gate as an unattended lane.
 **In scope.** One new `libexec/gsp-skeptic` (Python, standard library
 only, mode 755); one new `recipes/skeptic.yaml`; one new `gsp skeptic`
 subcommand; one new `--skeptic` flag pair on `gsp decide`; one
-extracted clone function and seven call sites in `bin/gsp`; three
-mechanical stops; one new exit code; one new role in `timeout_for`,
+extracted clone function and seven call sites in `bin/gsp`; the three
+mechanical stops of §5.7 and §5.10; one new exit code; one new role in
+`timeout_for`,
 `max_turns_floor`, `context_limit_for` and `quota_lane_gate`; five new
 incident kinds; six new environment variables; one new source in
 `libexec/gsp-decide`; one new `tests/skeptic` suite sourced by
@@ -902,7 +903,7 @@ needs, and FR-006's test asserts the prompt instructs the role not to
 read the PR's reviews. That is prose, and it is recorded as prose in
 §7's risk table rather than claimed as a guarantee.
 
-### 5.4 The two question sets
+### 5.4 The two PR-point question sets
 
 **Spec mode — holistic, the owner's `-003`:**
 
