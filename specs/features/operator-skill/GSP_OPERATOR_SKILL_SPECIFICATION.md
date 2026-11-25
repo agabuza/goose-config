@@ -31,10 +31,13 @@ implementing PR to amend FR-004's acceptance sentence, §4.13),
 ENS-GSP-INDEP-001 (FR-016 the identical-rung drop the swap rule of
 §0.6/FR-005 leans on, FR-020/FR-024 the named fallback rung and the
 two profiles' pairs it owns, FR-014 the `same-vendor fallback`
-provenance label — PR #190, open, adds the Skeptic's row to both),
+provenance label — `PR #190`, merged as v1.0.8, added the Skeptic's
+row to both at the spec level; the matching `bin/gsp` edit stays a
+separate implementing PR, per that document's own §4.4),
 ENS-GSP-SKEPTIC-001 (FR-024 the Skeptic's own
 `GSP_SKEPTIC_PROVIDER`/`_MODEL` steady pin this unit names in a
-profile for the first time, FR-031 the follow-up PR #190 fulfils),
+profile for the first time, FR-031's item 1 the merged `PR #190`
+fulfils),
 and the constitution's H-01, H-02, H-03, H-04, H-05 and H-06.
 
 ## 0. Scope notes and open questions
@@ -205,16 +208,19 @@ was the default checker; with Claude now the default, that consequence
 no longer applies to the committed profile, only to a round an
 operator re-pins under point 3.
 
-**Follow-up, not attempted here.** Two gaps are left for `PR #190`,
-open against ENS-GSP-INDEP-001, rather than closed by this unit:
+**Follow-up, not attempted here.** Two gaps were left for `PR #190`,
+merged into ENS-GSP-INDEP-001 as v1.0.8, rather than closed by this
+unit:
 
-- FR-008's closed `INDEP_CHECKING_ROLES` list does not yet name
-  `skeptic` (as of v1.0.7), so FR-016's identical-rung drop does not
-  yet run for the Skeptic — an identical `GSP_SKEPTIC_PROVIDER`/
-  `_MODEL` pin is not refused by code today, even though rule 1 above
-  states it never should be one. Closing this gap is adding `skeptic`
-  to FR-008's list, which is FR-016/FR-008's enforcement reaching the
-  Skeptic, not a new rule.
+- FR-008 now names `skeptic` (v1.0.8), closing this gap at the spec
+  level; its code counterpart, the `INDEP_CHECKING_ROLES` list, does
+  not yet (a separate implementing PR, per that document's own §4.4),
+  so FR-016's identical-rung drop does not yet run for the Skeptic —
+  an identical `GSP_SKEPTIC_PROVIDER`/`_MODEL` pin is not refused by
+  code today, even though rule 1 above states it never should be one.
+  Closing the remaining gap is landing that implementing PR, which is
+  FR-016/FR-008's enforcement reaching the Skeptic in code, not a new
+  rule.
 - ENS-GSP-INDEP-001 FR-020 appends exactly one named fallback rung per
   checking role and its own §5 names "a second fallback rung, or a
   fallback ladder" a non-goal. Under rule 1 a role whose checker tier
@@ -223,10 +229,11 @@ open against ENS-GSP-INDEP-001, rather than closed by this unit:
   `claude-sonnet-5[1m]`<->`claude-opus-5[1m]` more than once needs its
   own ENS-GSP-INDEP-001 FR-020 amendment, which is not this one.
 
-`PR #190` adds the Skeptic's row to FR-020/FR-024 (ENS-GSP-SKEPTIC-001
-FR-031 item 1); whether it also closes the first gap by adding
-`skeptic` to FR-008's list is that PR's scope to settle, not this
-one's to assume. Neither gap adds a second fallback rung, and neither
+`PR #190`, merged, added the Skeptic's row to FR-020/FR-024
+(ENS-GSP-SKEPTIC-001 FR-031 item 1) and closed the first gap above by
+adding `skeptic` to FR-008's list — at the spec level; the matching
+`bin/gsp` edit is the separate implementing PR that document's §4.4
+defers. Neither gap adds a second fallback rung, and neither
 does this unit.
 
 **H-06.** This stays inside the boundary. Which vendor checks a
@@ -728,10 +735,12 @@ stalled every checking role whenever Codex session capacity ran out
    ENS-GSP-INDEP-001 FR-016 drops as an identical rung regardless of
    which half of the pair names it, for every checking role FR-008's
    closed list covers. The Skeptic is the one named exception: FR-008
-   does not yet list `skeptic` (v1.0.7), so this drop does not yet run
-   for `GSP_SKEPTIC_PROVIDER`/`_MODEL` — an operator still follows rule
-   2 by hand there until `PR #190` closes the gap (§0.6's follow-up
-   paragraph).
+   now lists `skeptic` (v1.0.8, `PR #190` merged), but its code
+   counterpart, the `INDEP_CHECKING_ROLES` list, does not yet (a
+   separate implementing PR, per that document's §4.4) — so this drop
+   does not yet run for `GSP_SKEPTIC_PROVIDER`/`_MODEL` and an operator
+   still follows rule 2 by hand there until that implementing PR lands
+   (§0.6's follow-up paragraph).
 3. Codex is never the default. An operator MAY re-pin a checking
    role's `_PROVIDER`/`_MODEL` pair to `chatgpt_codex` for one run,
    but only after `gsp quota` shows that exact rung `ok`
