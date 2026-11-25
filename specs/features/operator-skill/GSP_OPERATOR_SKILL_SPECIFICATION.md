@@ -1,17 +1,21 @@
 # GSP Operator Skill — One Carried Procedure for Claude Code Sessions
 
 **Specification ID:** ENS-GSP-SKILL-001
-**Status:** `Proposed` — ENS-GSP-SKILL-001-ADOPT and all seven of
-OD-GSP-SKILL-001-001 to -007 are `accepted` in `decisions/`; -007, which
-refines the owner's 2026-11-09 answer on an exhausted reviewer vendor
-(a different Claude model, never the identical one), was accepted by the
-owner on 2026-11-10. Building the implementing PR may begin.
-**Version:** 1.0.5
-**Date:** 2026-11-10
+**Status:** `Proposed` — ENS-GSP-SKILL-001-ADOPT and all eight of
+OD-GSP-SKILL-001-001 to -008 are `accepted` in `decisions/`; -007,
+which refines the owner's 2026-11-09 answer on an exhausted reviewer
+vendor (a different Claude model, never the identical one), was
+accepted by the owner on 2026-11-10; -008, which makes Claude the
+committed default checker for every checking role in both profiles
+and Codex an operator-chosen re-pin, was accepted by the owner on
+2026-11-25. Building the implementing PR may begin.
+**Version:** 1.1.0
+**Date:** 2026-11-25
 **Owners:** the repository owner (adoption, and the six decisions, all
 accepted 2026-10-22; the two-vendor operating mode of §0.6, decided
 2026-11-09; the upstream brainstorm hand-off of §0.7, requested
-2026-11-10); no other approver.
+2026-11-10; the Claude-first checking mode of §0.6, decided 2026-11-22
+and 2026-11-25); no other approver.
 **Related specifications:** ENS-GSP-INSTALL-001 (FR-001 the manifest and
 its destination mapping, FR-005 the drift surface, FR-007 the banner,
 FR-008 INSTALL.md agreement — this unit amends FR-001 and FR-008, §4.6),
@@ -24,8 +28,15 @@ per-PR round cap and FR-015's override flags), ENS-GSP-GATES-001
 split — FR-021 rests on it), ENS-GSP-HYG-001 (FR-004 the
 description/escalation lint and FR-005 the registry check, both of
 which FR-020's new recipe pins must still pass — this unit obliges the
-implementing PR to amend FR-004's acceptance sentence, §4.13), and the
-constitution's H-01, H-02, H-03, H-04, H-05 and H-06.
+implementing PR to amend FR-004's acceptance sentence, §4.13),
+ENS-GSP-INDEP-001 (FR-016 the identical-rung drop the swap rule of
+§0.6/FR-005 leans on, FR-020/FR-024 the named fallback rung and the
+two profiles' pairs it owns, FR-014 the `same-vendor fallback`
+provenance label — PR #190, open, adds the Skeptic's row to both),
+ENS-GSP-SKEPTIC-001 (FR-024 the Skeptic's own
+`GSP_SKEPTIC_PROVIDER`/`_MODEL` steady pin this unit names in a
+profile for the first time, FR-031 the follow-up PR #190 fulfils),
+and the constitution's H-01, H-02, H-03, H-04, H-05 and H-06.
 
 ## 0. Scope notes and open questions
 
@@ -108,55 +119,98 @@ not a preference, because the one thing an operator skill must never
 grow is a way to merge on its own authority (H-05,
 OD-GSP-SKILL-001-003).
 
-### 0.6 Two-vendor operating mode (owner, 2026-11-09)
+### 0.6 Two-vendor mode, Claude-first (owner, 2026-11-09/22/25)
 
 Since 2026-11-09 two subscriptions are live: Claude (`claude-acp`) and
 Codex (`chatgpt_codex`). The DashScope platform (DeepSeek, Qwen, GLM)
 is gone, and with it every rung and every pin this unit's two env
 profiles and three of their sibling recipes still name (§2, measured
-2026-11-09). The owner's decisions, binding, and recorded here because
-FR-005's profiles are where an operator reads them:
+2026-11-09). Codex session capacity has since been the repeated
+bottleneck, and the owner moved every checking role onto Claude by
+default (OD-GSP-SKILL-001-008, `accepted`, 2026-11-25):
 
-1. **Claude writes, Codex reviews** — one rule for both lanes. Writers
-   (`spec-research`, `impl`, `spec-write`, `spec-draft`, `spec-author`,
-   `pr-fix`, `docs`) run on `claude-acp`; checkers (`spec-review`,
-   `spec-verify`, `pr-review` and the post-READY amendment round) run
-   on `chatgpt_codex`/`gpt-5.6-terra`. The goose-config lane's writers
-   keep Opus (`claude-opus-5[1m]`), the storefront lane's keep Sonnet
-   (`claude-sonnet-5[1m]`).
-2. **Both profiles set `GSP_DASHSCOPE=0`.**
-3. **A spent Codex reviewer falls back to Claude, not to a wait.** The
-   owner answered this on 2026-11-09, in their own register's `E00-1`
-   entry. This document does not reproduce that id with its `OD-`
-   prefix: the id resolves to no record in *this* corpus, and an
-   unresolvable decision id is a `gsp index check` warning
-   (ENS-GSP-CORPUS-001 FR-008, §7 item 8).
-4. **The committed defaults follow the same rule** — three recipe pins
-   (FR-020) and a dated note in the root `README.md` (FR-021).
+> 2026-11-22: "Make sure we're not stuck with Codex reviewers because
+> there's no session capacity on Codex. Everything should run purely
+> on Claude, swapping between Opus and Sonnet for reviews."
+>
+> 2026-11-25: "If we run out of Codex capacity, switch between the
+> available Claude-based models to unblock yourself." — extended on
+> the same date to apply to this skill and to the storefront profile.
 
-Pinning every checker to `gpt-5.6-terra` moves the storefront lane's
+The owner's decisions, binding, and recorded here because FR-005's
+profiles are where an operator reads them:
+
+1. **Claude checks first, for every checking role, in both profiles.**
+   Writers (`spec-research`, `impl`, `spec-write`, `spec-draft`,
+   `spec-author`, `pr-fix`, `docs`) keep running on `claude-acp` as
+   before — the goose-config lane's on Opus (`claude-opus-5[1m]`), the
+   storefront lane's on Sonnet (`claude-sonnet-5[1m]`). The six
+   checking roles — `spec-review`, `pr-review`, `spec-verify`, the
+   post-READY amendment round, the paraphrase check and, named in a
+   profile for the first time by this amendment, the Skeptic
+   (`GSP_SKEPTIC_PROVIDER`/`_MODEL`,
+   `GSP_SKEPTIC_FALLBACK_PROVIDER`/`_MODEL`; ENS-GSP-SKEPTIC-001
+   FR-024) — follow one rule, stated once rather than as two
+   per-profile lists because the rule is the same rule in each: *the
+   checker is the other Claude model from the writer, and the
+   fallback is the writer's own model, which serves only a PR another
+   model wrote.* So: goose-config's writers are Opus, its checkers
+   are Sonnet with a named Opus fallback; the storefront's writers
+   are Sonnet, its checkers are Opus with a named Sonnet fallback.
+   `spec-verify` and `spec-paraphrase` cannot follow this rule and are
+   named as exceptions, not left for a reader to find a gap — FR-005
+   states why and what each keeps instead.
+2. **Both profiles set `GSP_DASHSCOPE=0`.** Unchanged since 2026-11-09.
+3. **Codex is optional, never a default.** An operator MAY re-pin a
+   checking role's provider/model pair to `chatgpt_codex` for one run,
+   in the *lane's* own copy of the profile, but only after `gsp quota`
+   shows that exact rung `ok` (`quota.md`'s re-pin procedure, FR-006).
+   This replaces the 2026-11-09 rule that a spent Codex reviewer falls
+   back to Claude: Codex is no longer the steady state a round falls
+   back *from*, so nothing falls back to it either — an operator
+   reaches for it by choice, never by default, and the named Claude
+   fallback pair stays committed either way.
+4. **The committed recipe defaults follow the same rule** — three
+   recipe pins (FR-020) and a dated note in the root `README.md`
+   (FR-021), both from v1.0.2 and both already on `claude-acp`;
+   neither is reopened by this amendment (§3).
+
+Pinning every checker to Claude costs cross-vendor independence,
+accepted as a cost and recorded in OD-GSP-SKILL-001-008: a checking
+round is same-vendor by construction now, not only on a deviation from
+a cross-vendor steady state, and ENS-GSP-INDEP-001 FR-014's provenance
+line labels every such round `same-vendor fallback` whether the rung
+that served was the committed checker pin or its named fallback.
+
+OD-GSP-SKILL-001-007 (`accepted`, 2026-11-10) answered the narrower
+question this amendment generalises: which Claude model serves, and
+that it is never the identical one. That answer does not change; it
+is no longer only a fallback's shape, because rule 1 above makes it
+the steady state's shape too. The guard that enforces "never the
+identical model" in code is ENS-GSP-INDEP-001 FR-016, which — unlike
+when OD-GSP-SKILL-001-007 was drafted — is now written and accepted
+(v1.0.7) and already read by `bin/gsp` for every role this document
+names, the Skeptic included, ahead of the follow-up amendment below.
+
+Pinning every checker to `gpt-5.6-terra` moved the storefront lane's
 `pr-review` off its designed frontier seat (`gpt-5.6-sol`,
-`reviewer_pair` at `bin/gsp:481`) onto the standard tier. That is the
-owner's decision, stated as a consequence and not re-argued here; the
-goose-config profile has pinned Terra for `pr-review` since it was
-written.
+`reviewer_pair` at `bin/gsp:481`) onto the standard tier while Codex
+was the default checker; with Claude now the default, that consequence
+no longer applies to the committed profile, only to a round an
+operator re-pins under point 3.
 
-The one part of point 3 that is not the owner's own words is *which*
-Claude model reviews when Codex is spent. That refinement — a
-different Claude model from the writer, never the identical one, and
-the round labelled a same-vendor fallback — is drafted in FR-005 and
-recorded as OD-GSP-SKILL-001-007, `proposed`. It does not gate the
-implementing PR: FR-005 is satisfied by writing the drafted prose, and
-if the owner amends the refinement the prose moves with it and nothing
-in §4 is restructured.
+**Follow-up, not attempted here.** ENS-GSP-INDEP-001 FR-020 appends
+exactly one named fallback rung per checking role and its own §5 names
+"a second fallback rung, or a fallback ladder" a non-goal. Under rule
+1 a role whose checker tier and whose fallback tier are both spent has
+nowhere further to go within this document's means: letting a
+checking role swap `claude-sonnet-5[1m]`<->`claude-opus-5[1m]` more
+than once needs its own ENS-GSP-INDEP-001 FR-020 amendment, which is
+not this one. `PR #190` is open against that document and adds the
+Skeptic's row to FR-020/FR-024 (ENS-GSP-SKEPTIC-001 FR-031 item 1); it
+does not add a second rung, and neither does this unit.
 
-The guard that would *enforce* non-identical review inside `gsp` is
-not in this unit. It is named ENS-GSP-INDEP-001, and it is neither
-written nor registered in this corpus. Until it lands, point 3's
-refinement is an operator rule two profiles state and a human follows
-— which is what §0.1 says this unit is for.
-
-**H-06.** This stays inside the boundary. Which vendor reviews a
+**H-06.** This stays inside the boundary. Which vendor checks a
 storefront PR is how `gsp` runs ENS-WORKFLOW-001, not what
 ENS-WORKFLOW-001 says: the workflow's steps, its verdict vocabulary
 and its merge gate are untouched, and neither this PR nor its
@@ -604,10 +658,37 @@ repository selectors (`GSP_REPO`, `GSP_MAIN`, `GSP_REVIEWS`,
   `GSP_SPEC_DRAFT_*`, `GSP_SPEC_AUTHOR_*`, `GSP_SPEC_WRITE_*`,
   `GSP_IMPL_*`, `GSP_FIX_*`. The model is `claude-opus-5[1m]` in
   `env-goose-config.md` and `claude-sonnet-5[1m]` in
-  `env-storefront.md` (§0.6 point 1).
-- **checkers, on `chatgpt_codex`/`gpt-5.6-terra` in both profiles:**
-  `GSP_SPEC_REVIEW_*`, `GSP_SPEC_VERIFY_*`, `GSP_REVIEW_*`,
-  `GSP_AMEND_*`.
+  `env-storefront.md` — unchanged by this amendment.
+- **checkers, on `claude-acp` by default, in both profiles:**
+  `GSP_SPEC_REVIEW_*`, `GSP_REVIEW_*`, `GSP_AMEND_*` and, named in a
+  profile for the first time here, `GSP_SKEPTIC_*`. Each pins the
+  *other* Claude model from the profile's own writer pin above —
+  `claude-sonnet-5[1m]` in `env-goose-config.md`,
+  `claude-opus-5[1m]` in `env-storefront.md` — and each carries a
+  `GSP_<ROLE>_FALLBACK_PROVIDER`/`_MODEL` pair naming the writer's own
+  model, which serves only a PR a different model wrote (rule 1
+  below; ENS-GSP-INDEP-001 FR-020/FR-024, and FR-031 item 1 for the
+  Skeptic's row, fulfilled by `PR #190`).
+- **`GSP_SPEC_VERIFY_*` and `GSP_PARAPHRASE_*` do not follow that
+  rule — named here as exceptions rather than left for a reader to
+  find a gap (§0.6 point 1).** `spec-verify` keeps its provider-only
+  pin on `chatgpt_codex`, matching its own recipe's pin, because a
+  provider override that disagrees with the recipe's own provider
+  asks `goose run` for a `provider/model` pair absent from
+  `libexec/models.json` (recipe_model() reads the recipe's model
+  field literally, regardless of a provider override); only its
+  already-committed `GSP_SPEC_VERIFY_FALLBACK_*` pair is Claude, and
+  moving rung 0 itself needs the recipe's own pin moved too, which
+  §0.1 and §3 keep outside this unit. `spec-paraphrase` has no
+  env-settable pin of either kind at all — `gsp paraphrase` calls it
+  with no override, so rung 0 is always the recipe's
+  `chatgpt_codex`/`gpt-5.6-luna`; only its `GSP_PARAPHRASE_FALLBACK_*`
+  pair is Claude, and it keeps its pre-amendment swapped-tier value
+  rather than the writer's-own-model value rule 1 states for the
+  other five roles, because the branch `spec-paraphrase` checks is
+  normally the writer's own — a writer's-own-model fallback here
+  would usually be the identical rung ENS-GSP-INDEP-001 FR-016 drops,
+  leaving the role with no working fallback at all.
 
 `GSP_DASHSCOPE` is `0` in both profiles (§0.6 point 2). `docs` is a
 writer with no override variable of its own, so it is pinned in its
@@ -616,38 +697,52 @@ recipe and not here (FR-020, §2).
 Each profile states, in prose beside the block, the **reviewer
 selection** rule. It replaces the reviewer *alternation* rule earlier
 versions required, which two live vendors cannot satisfy: alternating
-puts the checker on the writer's vendor half the time (§0.6).
+puts the checker on the writer's vendor half the time (§0.6). It also
+replaces the *Claude-writes-Codex-checks* rule v1.0.5 stated, which
+stalled every checking role whenever Codex session capacity ran out
+(§0.6, OD-GSP-SKILL-001-008).
 
-1. The reviewer is the vendor the writer is not — Claude writes, Codex
-   reviews.
-2. If the Codex circuit is cooling or its quota verdict is `hard`
-   (FR-006), the reviewer becomes the *other model of the writer's own
-   vendor* — Opus-written work reviewed by Sonnet, Sonnet-written work
-   by Opus — rather than waiting, and the round is labelled a
-   same-vendor fallback where the run is recorded.
-3. The reviewer is never the writer's identical model.
+1. The checker is the other Claude model from the writer: Opus-written
+   work is checked by Sonnet, Sonnet-written work by Opus.
+2. The fallback is the writer's own model, which serves only a PR a
+   different model wrote — never the branch's own writer, which
+   ENS-GSP-INDEP-001 FR-016 drops as an identical rung regardless of
+   which half of the pair names it.
+3. Codex is never the default. An operator MAY re-pin a checking
+   role's `_PROVIDER`/`_MODEL` pair to `chatgpt_codex` for one run,
+   but only after `gsp quota` shows that exact rung `ok`
+   (`quota.md`'s re-pin procedure, FR-006), and only in the *lane's*
+   own copy of this block.
 
-Rules 2 and 3 are OD-GSP-SKILL-001-007 (`proposed`, §0.6): the owner
-answered "fall back to Claude rather than wait"; which Claude model,
-and the label, are the delegated refinement. The guard that enforces
-rule 3 in code is ENS-GSP-INDEP-001, a separate unit; here it is an
-operator rule the profile states.
+Rules 1-3 are OD-GSP-SKILL-001-008 (`accepted`, 2026-11-25, §0.6),
+which folds in OD-GSP-SKILL-001-007's earlier answer (`accepted`,
+2026-11-10) on which Claude model serves and that it is never the
+identical one — that answer is now the steady state's shape, not only
+a fallback's. The guard that enforces "never the identical model" in
+code is ENS-GSP-INDEP-001 FR-016, written and accepted (v1.0.7); here
+it is additionally an operator rule the profile states, because the
+code guards the model call and the profile is what an operator reads
+before making one.
 
 A profile is flat: one assignment per variable, each appearing once,
 with no dated override stacked on an earlier value and no inline shell
 function. That is the property `gc.env` lost (§2) and the reason the
-profiles replace it: the current reviewer must be readable by eye, and
+profiles replace it: the current checker must be readable by eye, and
 `D32`'s turn-counter function means `gc.env`'s is not. The selection
 rule is therefore written as a procedure the operator (or a lane script
 the skill tells it to write) performs, not as code inside the profile.
-A rule-2 fallback is performed by editing the *lane's* copy of the
+A rule-3 Codex re-pin is performed by editing the *lane's* copy of the
 block; the committed profile's steady state is rule 1, which is what
-the acceptance below checks and why a profile committed in its fallback
-state fails the gate.
+the acceptance below checks and why a profile committed pinned to
+Codex fails the gate.
 *Acceptance:* `tests/skill` asserts both files exist; that each names
-every variable listed above; that each assigns `GSP_DASHSCOPE=0`; that
-within each file no writer pin's `_PROVIDER` value equals any checker
-pin's `_PROVIDER` value; that each file carries the words `reviewer
+every variable listed above, `GSP_SKEPTIC_*` included; that each
+assigns `GSP_DASHSCOPE=0`; that within each file every checker pin
+naming a `_PROVIDER` is `claude-acp`, `GSP_SPEC_VERIFY_PROVIDER`
+excepted (`chatgpt_codex`, §0.6 point 1); that no writer pin's
+`_MODEL` value equals any checker pin's `_MODEL` value, among the
+roles that name one on each side; that each file carries the words
+`reviewer
 selection` and `same-vendor fallback` and carries no `alternat`-rooted
 word; that no `GSP_*` name is assigned twice in one file; that neither
 file contains a line matching `^\s*[a-z_]+\(\)` (no shell function);
@@ -666,10 +761,21 @@ and wait only when no other rung does. The skill states that `unknown`
 is fail-open and changes nothing. It does not restate the exit-code
 numbers, the threshold's value or the endpoint shapes
 (FR-003).
+
+`quota.md` additionally carries the one piece of operator guidance
+FR-005 rule 3 depends on: a checking role's provider/model pair may
+be re-pinned to `chatgpt_codex` for one run only after `gsp quota`
+shows that exact rung `ok`, and the re-pin is made in the *lane's*
+own copy of the profile — the committed profile and its named Claude
+fallback pair are unchanged by a re-pin (§0.6 point 3). This is
+procedure stated once here rather than once per profile, which both
+profiles then point at instead of restating.
 *Acceptance:* `tests/skill` asserts a `references/` file names
 `gsp quota`, `GSP_QUOTA_MAX_PCT`, `GSP_ON_LIMIT` and
 `ENS-GSP-QUOTA-001`, and that it contains the words `soft` and `hard`;
-and that `ENS-GSP-QUOTA-001` resolves through `gsp spec path`.
+that `ENS-GSP-QUOTA-001` resolves through `gsp spec path`; and that
+the same file names `chatgpt_codex` and `re-pin` beside `ok`, so the
+re-pin procedure is reachable from the one place FR-005 points at it.
 
 ### 4.5 Launch and wait, never poll
 
@@ -995,12 +1101,15 @@ Every obligation this document places on the implementing PR's body:
 | §6 metric | The `wc -l` figure for `SKILL.md` and the per-file list. |
 | §4.10 | That no script merges: the grep §4.10 FR-013 names, and its result. |
 | §4.4 FR-005 | Both profiles' diff, and their `GSP_DASHSCOPE` line. |
+| §0.6/§4.4 FR-005 | The six checker pins now `claude-acp`; its exceptions. |
+| §4.4 FR-006 | `quota.md`'s re-pin wording, naming `chatgpt_codex` and `ok`. |
 | §4.13 FR-020 | The three `version:` values, before and after. |
 | §4.13 FR-020 | The recipe-lint result over the real `recipes/`. |
 | §4.13 FR-020 | The ENS-GSP-HYG-001 v1.0.5 amendment and its change file. |
 | §4.13 FR-021 | The README note, and that no historic section moved. |
 | §4.13 FR-021 | That the superseded `Peer` tier row is left standing. |
 | §0.6 | OD-GSP-SKILL-001-007's status when the PR opens. |
+| §0.6 | OD-GSP-SKILL-001-008's status when the PR opens. |
 | §4.14 FR-022 | The reference's `wc -l`, and the Step 1 row that reaches it. |
 | §4.14 FR-022 | EGM's install lines and headings, re-read upstream, dated. |
 | §4.14 FR-022 | That no brief is committed; `.gitignore` unchanged. |
@@ -1268,4 +1377,4 @@ This specification is satisfied when:
     checks, no `concepts_brief.md` is committed, and `.gitignore` is
     unchanged (§4.14 FR-022).
 
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.1.0
