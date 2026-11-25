@@ -79,6 +79,9 @@ export GSP_AMEND_FALLBACK_MODEL='claude-opus-5[1m]'
 # reviewer fallback - the owner-facing paraphrase check
 export GSP_PARAPHRASE_FALLBACK_PROVIDER=claude-acp
 export GSP_PARAPHRASE_FALLBACK_MODEL='claude-opus-5[1m]'
+# reviewer fallback - the Skeptic's one push-back round
+export GSP_SKEPTIC_FALLBACK_PROVIDER=claude-acp
+export GSP_SKEPTIC_FALLBACK_MODEL='claude-opus-5[1m]'
 # the retro is wanted here, unlike in goose-config
 export GSP_RETRO=1
 ```
@@ -94,12 +97,15 @@ full, so the drift guard that keeps this profile honest cannot credit
 it as read, and a pin written here would fail the gate. Those four take
 their model from the recipe, which is already this lane's own tier.
 
-The five `_FALLBACK_` pairs are the exception, and carry **both** halves
+The six `_FALLBACK_` pairs are the exception, and carry **both** halves
 each — `GSP_SPEC_VERIFY_FALLBACK_MODEL` included, where the steady-state
 pin above is provider-only. A fallback rung has to be an exact
 `provider/model` because the guard's identical test is on that exact
-string, and `bin/gsp` names all ten literally
+string, and `bin/gsp` names all twelve literally
 (`indep_fallback_vars`), so the drift guard does credit them as read.
+`GSP_SKEPTIC_FALLBACK_*` is the sixth, added with the Skeptic's row in
+ENS-GSP-INDEP-001 FR-020/FR-024 v1.0.8: the Skeptic is a checking role,
+so a lane that parks it is the same defect the other five close.
 
 ## Reviewer selection
 
@@ -113,7 +119,7 @@ edits the *lane's* copy when a round has to deviate:
    (see `quota.md`), the reviewer becomes the other model of the
    writer's own vendor — here Sonnet writes, so Opus reviews — rather
    than waiting, and the round is labelled a same-vendor fallback
-   where the run is recorded. The five `GSP_*_FALLBACK_PROVIDER`/
+   where the run is recorded. The six `GSP_*_FALLBACK_PROVIDER`/
    `_MODEL` pairs in the block above are what implement this
    (ENS-GSP-INDEP-001 FR-020/FR-024): each names one extra rung,
    appended last to that checking role's rung list. This lane keeps
@@ -131,7 +137,7 @@ tier at the same context window, so the fallback is
 Opus is the fallback even though this lane pins Sonnet for cost,
 because the fallback serves only when Codex is spent and a weaker gate
 is not the economy to make. Rule 3 remains ENS-GSP-INDEP-001's to
-enforce in code, and none of these five pairs is an exemption from it:
+enforce in code, and none of these six pairs is an exemption from it:
 each is partitioned by the same family rule as every other rung, so a
 pair naming a writer's own model is dropped and the round refuses.
 

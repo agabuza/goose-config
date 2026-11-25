@@ -25,7 +25,8 @@ MREG="$repo/libexec/models.json"
 # so every other resolution these cases make reads what it would read
 # with no fixture at all.
 for _r in impl pr-review spec-review spec-verify pr-fix \
-          spec-review-amendment spec-draft spec-write spec-author; do
+          spec-review-amendment spec-draft spec-write spec-author \
+          skeptic; do
   printf '# independence fixture: %s\n' "$_r" > "$I/recipes/$_r.yaml"
 done; unset _r
 
@@ -627,6 +628,42 @@ irun "$I/s-author.sh" IRECIPE=impl
 [[ ! -d "$IC/authors" ]] \
   || fail "FR-007 a branchless round created the ledger"; ok
 
+# --- FR-008: the list is closed, and it is exactly FR-008's ----------
+# A static read of the assignment itself, because the list is the one
+# place the filter's reach is decided: a role missing from it is a role
+# the guard never consults, and a role wrongly on it makes a writer
+# read the ledger. `skeptic` is the seventh, added by v1.0.8 (PR #190,
+# the amendment ENS-GSP-SKEPTIC-001 FR-031 item 1 ordered).
+iroles=$(sed -n '/^INDEP_CHECKING_ROLES="/,/"$/p' "$repo/bin/gsp" \
+         | sed 's/^INDEP_CHECKING_ROLES="//; s/"$//' | tr -s ' \n' '\n' \
+         | grep -v '^$' | sort | tr '\n' ' ')
+iwant='pr-review pr-review-amendment skeptic spec-paraphrase '
+iwant+='spec-review spec-review-amendment spec-verify '
+[[ $iroles == "$iwant" ]] \
+  || fail "FR-008 the checking roles are not FR-008's seven: $iroles"; ok
+unset iroles iwant
+# ...and the predicate agrees with the assignment, both ways, through
+# the library half rather than from this shell (where an undefined
+# function on the left of `&&` is exempt from set -e and the assertion
+# would pass having tested nothing).
+cat > "$I/s-closed.sh" <<'EOF'
+for r in spec-review spec-verify pr-review spec-review-amendment \
+         pr-review-amendment spec-paraphrase skeptic; do
+  if ! indep_checking_role "$r"; then echo "NOT-CHECKING $r"; exit 1; fi
+  if ! indep_fallback_vars "$r" >/dev/null; then
+    echo "NO-VAR $r"; exit 1
+  fi
+done
+for r in retro prbody skeptical spec-reviewer; do
+  if indep_checking_role "$r"; then echo "CHECKING $r"; exit 1; fi
+done
+echo closed-ok
+EOF
+irun "$I/s-closed.sh"
+grep -qx closed-ok "$IC/out" \
+  || { cat "$IC/out" "$IC/err"; fail "FR-008 the closed list and the" \
+       "predicate disagree"; }; ok
+
 # --- §7.11/FR-013: every arm names the branch, per invocation ---------
 # A static read of bin/gsp (the arms themselves all need `gh`, so none
 # can be driven here). v1.0.0 set the variable in five checking arms
@@ -650,7 +687,7 @@ iarm() {
 # goose_run call, or on the `"$0" <arm>` child that runs the role - and
 # never one `export` at arm scope.
 for _a in review fix define build verify specnew impl feature specpr \
-          specloop loop; do
+          specloop loop skeptic; do
   _at=$(iarm "$_a")
   grep -q 'GSP_REVIEW_BRANCH=' <<<"$_at" \
     || fail "FR-013 the $_a arm never names GSP_REVIEW_BRANCH"
@@ -713,6 +750,22 @@ grep -qF 'fix_branch=$(pr_branch "$pr")' <<<"$_at" \
   || fail "FR-013 fix does not resolve its branch once"; ok
 grep -qF -e '--post-ref "$fix_branch"' <<<"$_at" \
   || fail "FR-013 fix's post-ref is not the resolved branch"; ok
+
+# `skeptic` runs a checking role from v1.0.8, so its own invocation
+# carries the branch. The value rides along on the arm's single
+# `gh pr view` - FR-026 allows exactly one, so a `pr_branch` call of its
+# own would have been a second - and it is read from the PR rather than
+# from the tree, which FR-007's clone leaves detached.
+_at=$(iarm skeptic)
+grep -qF 'GSP_REVIEW_BRANCH="$sk_branch"' <<<"$_at" \
+  || fail "FR-013 skeptic's goose_run carries no prefix"; ok
+grep -qF -- '--json headRefName,headRefOid,files,title,body' <<<"$_at" \
+  || fail "FR-013 skeptic's one gh read does not ask for the branch"; ok
+_atg=$(grep -c '^[^#]*gh pr view "\$pr"' <<<"$_at")
+[[ $_atg == 1 ]] \
+  || fail "FR-013 skeptic now makes $_atg own gh pr view calls, want 1"
+ok
+unset _atg
 
 # goose_run reads the variable and derives nothing from a working tree:
 # the reviewer's clone is detached, so a tree-derived answer is HEAD.
@@ -1002,16 +1055,16 @@ irun "$I/s-serve.sh" IRECIPE=spec-review \
 [[ $(irows used-fallback-rung) == 0 ]] \
   || fail "FR-023 a no-op append was counted as an explicit fallback"; ok
 
-# FR-020: all ten names are in the Env: block, each written out in full
-# - ENS-GSP-GATES-001 §4.6's rule, and the same read tests/gates makes
-# of its own five. A `/_MODEL` shorthand would leave five of them
+# FR-020: all twelve names are in the Env: block, each written out in
+# full - ENS-GSP-GATES-001 §4.6's rule, and the same read tests/gates
+# makes of its own five. A `/_MODEL` shorthand would leave six of them
 # findable by no name an operator actually exports.
 ihelp=$(awk '/^Env: /,/^$/' "$repo/bin/gsp"; \
         sed -n '/the named reviewer fallback rung/,/GSP_PROBE_TIMEOUT/p' \
           "$repo/bin/gsp")
 for _hv in pr-review:GSP_REVIEW spec-review:GSP_SPEC_REVIEW \
            spec-verify:GSP_SPEC_VERIFY amendment:GSP_AMEND \
-           paraphrase:GSP_PARAPHRASE; do
+           paraphrase:GSP_PARAPHRASE skeptic:GSP_SKEPTIC; do
   for _hh in PROVIDER MODEL; do
     grep -qF "${_hv#*:}_FALLBACK_$_hh" <<<"$ihelp" \
       || fail "FR-020 --help never names ${_hv#*:}_FALLBACK_$_hh"
@@ -1148,7 +1201,9 @@ I14=(GSP_NO_FALLBACK=1
      GSP_AMEND_FALLBACK_PROVIDER=claude-acp
      'GSP_AMEND_FALLBACK_MODEL=claude-sonnet-5[1m]'
      GSP_PARAPHRASE_FALLBACK_PROVIDER=claude-acp
-     'GSP_PARAPHRASE_FALLBACK_MODEL=claude-sonnet-5[1m]')
+     'GSP_PARAPHRASE_FALLBACK_MODEL=claude-sonnet-5[1m]'
+     GSP_SKEPTIC_FALLBACK_PROVIDER=claude-acp
+     'GSP_SKEPTIC_FALLBACK_MODEL=claude-sonnet-5[1m]')
 for _ar in impl spec-draft spec-write; do
   irun "$I/s-refuse.sh" IRECIPE="$_ar" GSP_NO_FALLBACK=1 \
     GOOSE_SHIM_EXIT=7
@@ -1171,6 +1226,69 @@ ISEED=""
 grep -q '^WAITED chatgpt_codex/gpt-5.6-terra$' "$IC/out" \
   || { cat "$IC/out" "$IC/err"; fail "FR-020 an author role stopped" \
        "parking on a spent rung"; }; ok
+
+# --- FR-008/FR-009/FR-011/FR-020 for `skeptic` -----------------------
+# The role v1.0.8 added to FR-008's list, driven rather than read. Until
+# it was on the list the Skeptic ran on its pins with no filter
+# (ENS-GSP-SKEPTIC-001 FR-023's interval), so an identical
+# GSP_SKEPTIC_PROVIDER/_MODEL pin was not refused by code. These three
+# cases are that interval closing.
+#
+# `skeptic` has no reviewer_pair seat and falls to ladder_for's catch-all
+# (luna, then the DashScope flash rung GSP_DASHSCOPE=0 drops), so its
+# rung list here is the pin plus luna - both openai, which is what makes
+# the same-family tail and the refusal reachable from one seed.
+ISK="feat/sk chatgpt_codex/gpt-5.6-sol impl"
+# (a) the identical pin alone: refused, before any model call.
+ISEED_AUTHOR=$ISK
+irun "$I/s-refuse.sh" GSP_REVIEW_BRANCH=feat/sk IRECIPE=skeptic \
+  GSP_NO_FALLBACK=1 IPIN=chatgpt_codex IMODEL=gpt-5.6-sol
+ISEED_AUTHOR=""
+grep -qE '^rc=[1-9]' "$IC/out" \
+  || { cat "$IC/out" "$IC/err"; fail "FR-011 a Skeptic self-review ran"; }
+ok
+[[ $(icalls) == 0 ]] \
+  || fail "FR-011 the Skeptic made $(icalls) goose call(s)"; ok
+awk -F'\t' '$3=="independence"' "$IC/incidents.log" | grep -q . \
+  || fail "FR-011 the Skeptic filed no independence incident"; ok
+irungs skip-independence | grep -qxF 'chatgpt_codex/gpt-5.6-sol' \
+  || fail "FR-012 no drop row names the Skeptic's pin"; ok
+# (b) the ladder live: the pin is dropped as identical and FR-010's tail
+# carries the round on luna, the same family and a different model.
+ISEED_AUTHOR=$ISK
+irun "$I/s-serve.sh" GSP_REVIEW_BRANCH=feat/sk IRECIPE=skeptic \
+  IPIN=chatgpt_codex IMODEL=gpt-5.6-sol
+ISEED_AUTHOR=""
+(( IRC == 0 )) || { cat "$IC/err"; fail "FR-010 the Skeptic's tail did" \
+  "not carry the round"; }
+grep -q 'served=chatgpt_codex/gpt-5.6-luna' "$IC/out" \
+  || { cat "$IC/out"; fail "FR-010 the Skeptic's tail rung did not" \
+       "serve: $(grep '^served=' "$IC/out")"; }; ok
+grep -q 'independence: same-vendor fallback' "$IC/out" \
+  || { cat "$IC/out"; fail "FR-014 the Skeptic's tail round is not a" \
+       "same-vendor fallback"; }; ok
+grep -q 'gpt-5.6-sol' "$IC/goose.calls" \
+  && fail "FR-009 the Skeptic ran the model that wrote the branch"; ok
+# (c) FR-020's rung reaches the Skeptic too, last and filtered: with the
+# ladder cut and the pin identical, the named fallback is the only rung
+# left and it serves, counted by one used-fallback-rung row.
+ISEED_AUTHOR=$ISK
+irun "$I/s-serve.sh" GSP_REVIEW_BRANCH=feat/sk IRECIPE=skeptic \
+  GSP_NO_FALLBACK=1 IPIN=chatgpt_codex IMODEL=gpt-5.6-sol \
+  GSP_SKEPTIC_FALLBACK_PROVIDER=claude-acp \
+  'GSP_SKEPTIC_FALLBACK_MODEL=claude-sonnet-5[1m]'
+ISEED_AUTHOR=""
+(( IRC == 0 )) || { cat "$IC/err"; fail "FR-020 the Skeptic's named" \
+  "fallback did not run"; }
+grep -q 'served=claude-acp/claude-sonnet-5\[1m\]' "$IC/out" \
+  || { cat "$IC/out"; fail "FR-020 the Skeptic's fallback did not serve"; }
+ok
+grep -q 'independence: verified' "$IC/out" \
+  || { cat "$IC/out"; fail "FR-014 the Skeptic's fallback round is not" \
+       "verified"; }; ok
+[[ $(irows used-fallback-rung) == 1 ]] \
+  || fail "FR-023 the Skeptic left $(irows used-fallback-rung) row(s)"; ok
+unset ISK
 
 # --- FR-024: both committed profiles, driven -------------------------
 # The acceptance is behavioural, not a grep: load a profile's own
