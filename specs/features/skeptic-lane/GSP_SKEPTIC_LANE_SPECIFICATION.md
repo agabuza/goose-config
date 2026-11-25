@@ -141,7 +141,7 @@ not as a replacement for any clause of ENS-GSP-INDEP-001.
 specification that is not agreed. This unit's stop refuses to build
 from a specification PR whose head carries no answered Skeptic verdict.
 Two different facts, two different refusals, in a fixed order (§5.10).
-Guard 1 is why both of FR-031's amendments are specification PRs: an
+Guard 1 is why all three of FR-031's amendments are specification PRs: an
 implementing PR may not amend a specification, and neither
 ENS-GSP-INDEP-001's FR-008 list nor ENS-GSP-SPECQ-001's FR-012 falls in
 any of guard 1's three allowed areas.
@@ -2490,7 +2490,7 @@ no change.
 | **FR-028** | Five documentation surfaces, one row each. |
 | **FR-029** | The helper installs and is drift-checked. |
 | **FR-030** | `tests/skeptic`, sourced by `tests/run`, one case per FR. |
-| **FR-031** | Two ordered follow-up amendment specification PRs. |
+| **FR-031** | Three ordered follow-up amendment specification PRs. |
 | **FR-032** | `GSP_SKEPTIC=on\|off`, and every skip leaves a row. |
 
 **FR-028.** The lane is discoverable on five surfaces, one row each, and
