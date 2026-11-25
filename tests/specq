@@ -299,11 +299,19 @@ PY
 ok
 
 # --- FR-011/FR-012/FR-013/FR-014: check f ------------------------------
-python3 - "$repo/recipes/spec-review.yaml" <<'PY' || fail "FR-011..FR-014"
-import re, sys, yaml
+# One script over one recipe path, so FR-012's prose rules are asserted
+# both on the real tree and on a throwaway copy carrying the one fault
+# they exist to catch: the retired OWNER routing paragraph, re-added.
+cat > "$Q/checkf.py" <<'PY'
+import hashlib, re, sys, yaml
 raw = open(sys.argv[1], encoding="utf-8").read()
 doc = yaml.safe_load(raw)
-assert str(doc["version"]) == "2.5.0", doc["version"]
+assert str(doc["version"]) == "2.6.0", doc["version"]
+# sha256 of check f's three rows, newline-joined with a trailing
+# newline, as they read at ENS-GSP-SPECQ-001 v1.0.4's base commit
+# (7e207e3). FR-012 amends only the paragraph that follows them, so a
+# diff here reds the suite rather than redefining the baseline.
+ROWS_SHA = "5e106110564deb0fc92c664341141fcb7ae642f7231996600c75dba1c24eddf2"
 instr = doc["instructions"]
 lines = instr.splitlines()
 MARK = "f. NECESSITY AND REUSE"
@@ -326,15 +334,23 @@ def flat(seq):
 
 
 block = flat(bl)
-for want in ("MINOR", "remove", "check b", "OWNER", "decisions[]",
-             "at most one", "research brief", "never graded",
+for want in ("MINOR", "remove", "check b", "never graded",
              "OD-GSP-SPECQ-001-001"):
     assert want in block, "check f does not name %r" % want
+# FR-012: the existence question is not check f's to raise in ANY form,
+# so the whole routing vocabulary is gone from check f's own block. An
+# OWNER `decisions[]` entry is "never graded" under the SEVERITY block
+# too, so "never graded" alone would have readmitted it.
+for gone in ("OWNER", "decisions[]", "at most one", "research brief"):
+    assert gone not in block, "check f still routes %r" % gone
+# FR-012: the one sentence the amendment keeps, word for word.
+assert ("Whether the feature should exist at all is never a finding and "
+        "is never graded." in block), block
 # FR-013: the distinction is stated.
 assert "CREATES" in block or "PR creates" in block, block
 assert "already existed" in block, block
-# FR-012: split at the three row markers, and at the trailing OWNER
-# paragraph. Rows 1 and 3 and the OWNER sentences name neither BLOCKER
+# FR-012: split at the three row markers, and at the trailing boundary
+# paragraph. Rows 1 and 3 and the boundary sentence name neither BLOCKER
 # nor MAJOR; row 2 - the one blocking route - names check b.
 marks = [i for i, l in enumerate(bl) if re.match(r"^   [123]\. ", l)]
 assert len(marks) == 3, marks
@@ -343,28 +359,45 @@ tail = [i for i, l in enumerate(bl)
 assert tail, bl[marks[2]:]
 rows = [flat(bl[marks[0]:marks[1]]), flat(bl[marks[1]:marks[2]]),
         flat(bl[marks[2]:tail[0]])]
-owner = flat(bl[tail[0]:])
+boundary = flat(bl[tail[0]:])
 for name, text in (("row 1", rows[0]), ("row 3", rows[2]),
-                   ("the OWNER sentences", owner)):
+                   ("the boundary sentence", boundary)):
     for forbidden in ("BLOCKER", "MAJOR"):
         assert forbidden not in text, "%s grades %s: %s" % (
             name, forbidden, text)
 assert "check b" in rows[1], rows[1]
 assert "MINOR" in rows[0] and "remove" in rows[0], rows[0]
 assert "OD-GSP-SPECQ-001-001" in rows[2], rows[2]
-assert "OWNER" in owner and "decisions[]" in owner, owner
-assert "at most one" in owner and "research brief" in owner, owner
-# every sentence naming OWNER also says it is never graded (FR-012)
-for sent in re.split(r"(?<=\.)\s", owner):
-    if "OWNER" in sent:
-        assert "never graded" in sent, sent
+# FR-012: rows 1 through 3 are byte-identical to the base commit's -
+# this amendment drops the paragraph after them and nothing else.
+rows_raw = "\n".join(bl[marks[0]:tail[0]]) + "\n"
+got = hashlib.sha256(rows_raw.encode("utf-8")).hexdigest()
+assert got == ROWS_SHA, "check f's three rows moved: %s" % got
 # FR-014: no severity class added - the schema's enum is untouched, and
 # check f never reached the response block.
 resp = raw.split("\nparameters:")[0].split("\nresponse:")[1]
 assert "- BLOCKER" in resp, "the severity enum vanished"
 assert "NECESSITY" not in resp, "check f leaked into the response block"
 PY
-ok
+python3 "$Q/checkf.py" "$repo/recipes/spec-review.yaml" \
+  || fail "FR-011..FR-014 check f fails its own rules"; ok
+# FR-012 (v1.0.4): the retired routing paragraph, put back in a copy.
+# The real tree's check f must reject it - otherwise the drop is
+# unguarded and a later edit could restore it unnoticed.
+mkdir -p "$Q/f13"
+python3 - "$repo/recipes/spec-review.yaml" "$Q/f13/spec-review.yaml" <<'PY'
+import sys
+t = open(sys.argv[1], encoding="utf-8").read()
+kept = ("     Whether the feature should exist at all is never a"
+        " finding and is never\n     graded.")
+assert kept in t, "the kept sentence moved"
+t = t.replace(kept, kept[:-1] + """: it is at most one OWNER `decisions[]`
+     entry per round, never graded, and only when the research brief named
+     a concrete alternative.""", 1)
+open(sys.argv[2], "w", encoding="utf-8").write(t)
+PY
+python3 "$Q/checkf.py" "$Q/f13/spec-review.yaml" 2>/dev/null \
+  && fail "FR-012 a re-added OWNER routing paragraph passed"; ok
 # FR-014: the response: block still matches the schema tests/verdicts
 # checks structurally, and the four frozen regions have not moved. Both
 # are rows of the FR-015 checker, driven over the real tree below.
