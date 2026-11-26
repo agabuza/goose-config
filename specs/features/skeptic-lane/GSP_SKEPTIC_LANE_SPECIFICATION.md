@@ -24,10 +24,11 @@ the constitution's H-01, H-02, H-03, H-05, H-06 and P-01;
 ENS-GSP-CORPUS-001 (FR-004 records, FR-006 registration, FR-007 the
 generated `specs/state/` files, and `governing_specs()`, whose path
 filter §5.2 reuses); ENS-GSP-SPECQ-001 (FR-012 check f's OWNER route,
-§6.5's research-brief heading — the boundary §5.10 amends by the one
-follow-up specpr FR-031 names); ENS-GSP-INDEP-001 (FR-008 the closed
+§6.5's research-brief heading — the boundary FR-031 item 2 amended, as
+that document's v1.0.4); ENS-GSP-INDEP-001 (FR-008 the closed
 checking-role list, FR-009 the family partition, FR-020 the named
-fallback rung — extended by the second follow-up specpr FR-031 names);
+fallback rung — all three extended to name `skeptic` by FR-031 item 1,
+as that document's v1.0.8);
 ENS-GSP-FREEZE-001 (§5.4 the "agreed" stop this composes with, §5.1's
 frozen set, which is why both amendments are specprs and not edits in
 an implementing PR); ENS-GSP-VERD-001 (FR-010's capture scan, reused
@@ -72,13 +73,13 @@ It leaves to others, explicitly:
   severity and no round. It never grades (§5.12).
 - **What the spec reviewer checks.** That is ENS-GSP-SPECQ-001. This
   unit does not widen, narrow or re-grade checks a to f. The one
-  sentence of FR-012 that becomes redundant is named as a follow-up
-  specpr (FR-031) and is not edited here.
+  sentence of FR-012 that became redundant was amended there by
+  FR-031 item 2 (that document's v1.0.4) and is not edited here.
 - **The checking-role list and the fallback-rung table.** Those are
-  ENS-GSP-INDEP-001 FR-008 and FR-020, both closed. Adding `skeptic`
-  to them is an amendment to that document, ordered as the second
-  follow-up specpr (FR-031), with the conditional §5.11 states for the
-  interval before it lands.
+  ENS-GSP-INDEP-001 FR-008 and FR-020, both closed. `skeptic` was
+  added to them by FR-031 item 1, that document's v1.0.8, and the
+  conditional §5.11 still states is the code's — `bin/gsp` does not
+  yet name `skeptic` in `INDEP_CHECKING_ROLES`.
 - **What "agreed" means, and the stop built on it.** That is
   ENS-WORKFLOW-001 §0.3 as mechanised by ENS-GSP-FREEZE-001 §5.4.
   §5.10 states how the two stops compose and their order; it adds no
@@ -121,10 +122,12 @@ not as a replacement for any clause of ENS-GSP-INDEP-001.
 specification that is not agreed. This unit's stop refuses to build
 from a specification PR whose head carries no answered Skeptic verdict.
 Two different facts, two different refusals, in a fixed order (§5.10).
-Guard 1 is why both of FR-031's amendments are specification PRs: an
-implementing PR may not amend a specification, and neither
-ENS-GSP-INDEP-001's FR-008 list nor ENS-GSP-SPECQ-001's FR-012 falls in
-any of guard 1's three allowed areas.
+Guard 1 is why both of FR-031's amendments were specification PRs, and
+not lines in an implementing PR: an implementing PR may not amend a
+specification, and neither ENS-GSP-INDEP-001's FR-008 list nor
+ENS-GSP-SPECQ-001's FR-012 falls in any of guard 1's three allowed
+areas. It is also why each left its code half — `bin/gsp`'s role lists,
+`recipes/spec-review.yaml` check f — to an implementing PR.
 
 **ENS-GSP-AMEND-001.** `gsp decide` is the owner's decision surface for
 a PR and `decide_packet` already writes one proposed record per OWNER
@@ -449,7 +452,8 @@ owner stated each of them outright, dated 2026-11-20, in issue #171 and
 in this unit's problem statement; each record quotes the owner's own
 words and states what reopening it would cost. `-019` is `accepted`
 for the same reason, dated 2026-11-26 (§2.7): it quotes the owner's own
-words and supersedes `-007` to the extent §6 states. The remaining
+words, narrows `-001`'s blocking clause (§0.4, §5.7), and supersedes
+`-007` to the extent §6 states. The remaining
 seventeen records are calls the drafter made under FR-020, recorded
 `proposed` rather than left open, because a question the drafter
 answered is a record the owner may reverse and not a question put back
@@ -604,12 +608,14 @@ regenerated `specs/state/` files.
 - **Repairing ENS-GSP-SPECQ-001 FR-012's plumbing.** §2.2 shows the
   check-f OWNER route cannot fire. Handing `spec-review` a `brief`
   parameter would be a change to that document's own FR and to its
-  recipe, and the question is moving out of `spec-review` anyway
-  (FR-031). Named as a follow-up, not attempted here.
+  recipe, and the question has moved out of `spec-review` anyway
+  (FR-031 item 2, merged as that document's v1.0.4). Named as a
+  follow-up, not attempted here.
 - **Editing a second specification in this PR.** Both amendments
-  FR-031 names are follow-up specification PRs
+  FR-031 names were their own specification PRs and both have merged
   (OD-GSP-SKEPTIC-001-016). ENS-GSP-FREEZE-001 guard 1 is why they
-  cannot ride in the implementing PR either.
+  could not ride in an implementing PR either, and nothing here
+  reopens them.
 - **Any amendment to ENS-WORKFLOW-001.** H-06. If the storefront's
   process text should name the Skeptic step, that is a specification PR
   in `agabuza/ensans-storefront` and MUST NOT be attempted from here.
@@ -888,7 +894,11 @@ own resolution below produces a new head to judge (§5.8).
 `OD-GSP-SKEPTIC-001-019` (§2.7) extends §5's founding principle — "the
 owner's merge IS the decision" — from `PROCEED` alone to every verdict:
 `gsp` resolves each one by the rule below, and the owner's only
-remaining act is the merge.
+remaining act is the merge. This narrows, without reopening,
+`OD-GSP-SKEPTIC-001-001`'s blocking clause: the verdict stays blocking,
+but the "owner's final recorded decision" it quotes is now the
+resolution `gsp` itself produces by the rules below, with an owner
+command kept only as an optional override (FR-015).
 
 **`PROCEED`** — unchanged from `OD-GSP-SKEPTIC-001-007`. The question
 is posted with `Default taken: proceed as specified — satisfied by
@@ -1088,15 +1098,24 @@ to it: a rung whose model family is one of the branch's author families
 is moved behind the independent rungs, and a rung identical to the
 author's own model is dropped and the run refused.
 
-ENS-GSP-INDEP-001 FR-008's list is **closed** and does not name
-`skeptic`; its FR-020 table is closed too. The reconciliation is
-**ordered, not argued**, in the shape ENS-GSP-SPECQ-001 FR-019 already
-established for `spec-paraphrase`: a follow-up specification PR amends
-that document's FR-008 list and FR-020 table to add `skeptic` and
-`GSP_SKEPTIC_FALLBACK_`, with its own change file and version bump
-(FR-031). Until that amendment merges, `gsp skeptic` runs on its recipe
-pin and its own `GSP_SKEPTIC_*` pins with **no** filter applied, and
-that is stated here rather than assumed.
+ENS-GSP-INDEP-001 FR-008's list and FR-020's table are both **closed**,
+and the reconciliation was **ordered, not argued**, in the shape
+ENS-GSP-SPECQ-001 FR-019 established for `spec-paraphrase`: a follow-up
+specification PR added `skeptic` to that document's FR-008 list and a
+`skeptic` → `GSP_SKEPTIC_FALLBACK_` row to its FR-020 table, with its
+own change file and version bump (FR-031 item 1). **That amendment has
+merged** — ENS-GSP-INDEP-001 v1.0.8, 2026-11-22 — so the partition
+above is normative text now, not a pending one.
+
+What is still owed is the **code**, and ENS-GSP-INDEP-001 v1.0.8 says
+so itself: adding `skeptic` to `bin/gsp`'s `INDEP_CHECKING_ROLES` and
+`indep_fallback_vars` is an edit for this document's implementing PR,
+never that amendment's (ENS-GSP-INDEP-001 §5, last non-goal). The
+running `bin/gsp` does not yet name it in either place, so until that
+edit lands `gsp skeptic` runs on its recipe pin and its own
+`GSP_SKEPTIC_*` pins with **no** filter applied. That interval is
+stated here rather than assumed, and it closes inside this unit's own
+implementing PR rather than waiting on another document.
 
 **Its own pins.** `GSP_SKEPTIC_PROVIDER` and `GSP_SKEPTIC_MODEL` are the
 steady-state override, read by `role_override SKEPTIC` exactly as
@@ -1414,9 +1433,11 @@ weakest case the Skeptic can reach is a different model of the author's
 family, labelled as such on the PR. The residual is accepted for the
 same reason `OD-E00-1` accepted it for review: a Skeptic that parks
 until a vendor recovers is a lane that stops overnight.
-*And:* until FR-031's INDEP amendment merges, there is **no** filter at
-all (§5.11) — stated, not hidden, and the interval is bounded by that
-one-line specpr.
+*And:* FR-031's INDEP amendment has merged (v1.0.8, 2026-11-22), so
+the partition is normative; but until this unit's implementing PR adds
+`skeptic` to `bin/gsp`'s `INDEP_CHECKING_ROLES` there is **no** filter
+at all in the running code (§5.11) — stated, not hidden, and the
+interval closes inside this unit's own implementing PR.
 
 **A Skeptic that always says `PROCEED`.**
 *Noticed by:* §9's verdict mix, which is the metric this unit exists to
@@ -2098,21 +2119,27 @@ all.
 | **FR-026** | `quota_lane_gate skeptic` before the clone. |
 | **FR-027** | The correlation record and the five incident kinds. |
 
-**FR-023.** Once ENS-GSP-INDEP-001's FR-008 list names `skeptic`, the
-Skeptic is a checking role and FR-009's family partition applies to it:
-a rung identical to the author's model is dropped and the run refused,
-and a same-family rung runs only when nothing independent is left.
-Until FR-031's amendment merges, `gsp skeptic` runs on its recipe pin
-and its `GSP_SKEPTIC_*` pins with **no** filter and no ledger or
-registry lookup, exactly as ENS-GSP-INDEP-001 FR-008 requires of any
-recipe outside its list. The conditional is stated here; the filter's
-own behaviour is that document's to test and is never re-tested here
-(the shape ENS-GSP-SPECQ-001 FR-019 set).
+**FR-023.** ENS-GSP-INDEP-001's FR-008 list names `skeptic` as of
+v1.0.8 (2026-11-22, FR-031 item 1), so the Skeptic **is** a checking
+role and FR-009's family partition applies to it: a rung identical to
+the author's model is dropped and the run refused, and a same-family
+rung runs only when nothing independent is left. The conditional that
+remains is the code's, not the amendment's — `INDEP_CHECKING_ROLES`
+and `indep_fallback_vars` are this unit's implementing PR to edit, not
+that document's (ENS-GSP-INDEP-001 §5) — and while the running
+`bin/gsp` does not name `skeptic` in them, `gsp skeptic` runs on its
+recipe pin and its `GSP_SKEPTIC_*` pins with **no** filter and no
+ledger or registry lookup, exactly as ENS-GSP-INDEP-001 FR-008
+requires of any recipe that list omits. The conditional is stated
+here; the filter's own behaviour stays that document's to test and is
+never re-tested here (the shape ENS-GSP-SPECQ-001 FR-019 set).
 *Acceptance:* `tests/skeptic` asserts the conditional and never the
 filter: that `gsp skeptic` completes on its recipe pin, with no author
 ledger and no registry read, in a tree whose `bin/gsp` does not name
-`skeptic` in `INDEP_CHECKING_ROLES`. The implementing PR's body states
-which case applied and links the amendment when one was owed.
+`skeptic` in `INDEP_CHECKING_ROLES`. The implementing PR that adds
+both names states so in its body and links the merged v1.0.8
+amendment; the filtered behaviour it switches on is asserted by
+`tests/independence`, never duplicated into `tests/skeptic`.
 
 **FR-024.** `GSP_SKEPTIC_PROVIDER` and `GSP_SKEPTIC_MODEL` are the
 role's steady-state override, built by `role_override SKEPTIC` into
@@ -2173,7 +2200,7 @@ no change.
 | **FR-028** | Five documentation surfaces, one row each. |
 | **FR-029** | The helper installs and is drift-checked. |
 | **FR-030** | `tests/skeptic`, sourced by `tests/run`, one case per FR. |
-| **FR-031** | Two ordered follow-up amendment specification PRs. |
+| **FR-031** | Two ordered amendment specification PRs, both merged. |
 | **FR-032** | `GSP_SKEPTIC=on\|off`, and every skip leaves a row. |
 
 **FR-028.** The lane is discoverable on five surfaces, one row each, and
@@ -2235,35 +2262,42 @@ non-`goose-config` fixture's run posts a verdict and reaches its own
 resolution with no per-repository branch in the code that does it; and
 no case reaches the network or a model.
 
-**FR-031.** Two amendments are owed to other documents, and each is a
-**follow-up specification PR**, never an edit in this PR and never an
-edit in the implementing PR — ENS-GSP-FREEZE-001 guard 1 refuses an
+**FR-031.** Two amendments were owed to other documents, and each was
+a **follow-up specification PR**, never an edit in this PR and never an
+edit in an implementing PR — ENS-GSP-FREEZE-001 guard 1 refuses an
 implementation PR that writes under `specs/`, and neither target falls
-in its three allowed areas (OD-GSP-SKEPTIC-001-016):
+in its three allowed areas (OD-GSP-SKEPTIC-001-016). **Both have
+merged**, each with its own change file and version bump:
 
-1. **ENS-GSP-INDEP-001** — add `skeptic` to FR-008's closed
-   checking-role list and a `skeptic → GSP_SKEPTIC_FALLBACK_` row to
-   FR-020's table, with that document's change file and version bump.
-   This one is **ordered before** the Skeptic's implementing PR;
-   FR-023 states the behaviour for the interval if it is not.
-2. **ENS-GSP-SPECQ-001** — amend FR-012 so the existence question is no
-   longer `spec-review`'s to raise even as an OWNER entry, naming this
-   document as where it lives, and drop the corresponding sentences
-   from `recipes/spec-review.yaml` check f. Checks a to f are otherwise
-   untouched, and the boundary "never a finding, never graded" is kept
-   word for word. This one is **not** a precondition: until it merges,
-   check f's OWNER route remains as written and unaskable (§2.2), and
-   the two questions do not conflict because check f's cannot fire.
+1. **ENS-GSP-INDEP-001 v1.0.8** (2026-11-22) — `skeptic` added to
+   FR-008's closed checking-role list and a `skeptic` →
+   `GSP_SKEPTIC_FALLBACK_` row added to FR-020's table. This one was
+   **ordered before** the Skeptic's implementing PR; what it
+   deliberately did not do is edit `bin/gsp`, which it names as this
+   document's implementing PR's work (its §5), so FR-023's conditional
+   is still live and is now about the code and not about the
+   amendment.
+2. **ENS-GSP-SPECQ-001 v1.0.4** (2026-11-22) — FR-012 amended so the
+   existence question is no longer `spec-review`'s to raise even as an
+   OWNER entry, naming this document as where it lives. Checks a to f
+   are otherwise untouched and the boundary "never a finding, never
+   graded" is kept word for word. The matching deletion of the routing
+   sentences from `recipes/spec-review.yaml` check f is **still owed**,
+   as a follow-up *implementing* PR against that document (its §3's
+   v1.0.4 out-of-scope note); until it lands, check f's OWNER route
+   remains as written and unaskable (§2.2), and the two questions do
+   not conflict because check f's cannot fire.
 
 A third follow-up is **noted, not owed**: process wording in
 `agabuza/ensans-storefront` naming the Skeptic step. That is a
 specification PR in that repository and MUST NOT be attempted from here
 (H-06).
-*Acceptance:* the implementing PR's body names both amendments, states
-which had merged, and links them. `tests/skeptic` asserts that this
-repository's `specs/features/reviewer-independence/` and
+*Acceptance:* the implementing PR's body names both amendments with
+the versions that carried them and links them. `tests/skeptic` asserts
+that this repository's `specs/features/reviewer-independence/` and
 `specs/features/spec-quality/` are byte-identical to their base-branch
-state in the Skeptic's own implementing PR.
+state in the Skeptic's own implementing PR — the amendments merged as
+their own specification PRs and nothing here reopens them.
 
 **FR-032.** `GSP_SKEPTIC=on|off` is read with `GSP_QUOTA`'s exact
 semantics: `on` by default including when unset or empty; `off`
@@ -2385,8 +2419,8 @@ quantities and their sources; proposing a row is a later unit (§4).
     code that performs it (FR-030).
 17. No file under `specs/features/reviewer-independence/` or
     `specs/features/spec-quality/` is touched by this specification PR
-    or by its implementing PR; both amendments are their own
-    specification PRs (FR-031).
+    or by its implementing PR; both amendments merged as their own
+    specification PRs — v1.0.8 and v1.0.4, 2026-11-22 (FR-031).
 18. No document in `agabuza/ensans-storefront` is touched (H-06).
 19. Every hand-written line added is within 80 columns, every recipe
     still parses as YAML, `recipes/skeptic.yaml` carries its own

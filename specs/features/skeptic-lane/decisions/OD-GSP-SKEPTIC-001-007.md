@@ -16,6 +16,12 @@ record away.
 separate owner action. The owner's merge is the decision. `SLIMMER` and
 `RECONSIDER` block until an explicit recorded owner decision exists.
 
+**That third sentence is superseded** by `OD-GSP-SKEPTIC-001-019`
+(owner, 2026-11-26): `SLIMMER` and `RECONSIDER` wait on no owner
+command — `gsp` resolves them by its own rules (FR-033-FR-036). The
+first two sentences stand, and -019 extends their principle from
+`PROCEED` to every verdict.
+
 **Why.** On the expected distribution most verdicts are `PROCEED`, so
 requiring a recorded click there would add a step to the common case,
 and a step taken on every PR is a step taken without reading. Under

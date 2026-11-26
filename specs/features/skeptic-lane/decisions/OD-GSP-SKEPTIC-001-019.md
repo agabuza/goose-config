@@ -34,6 +34,14 @@ separate owner action, the owner's merge is the decision — is
 untouched; this record narrows that principle's reach rather than
 replacing it, extending it from `PROCEED` to every verdict.
 
+**This also narrows `OD-GSP-SKEPTIC-001-001`.** Its accepted text — "the
+PR waits for the owner's final recorded decision before it can
+proceed" — is the source this record's blocking rule traces to for
+`SLIMMER` and `RECONSIDER`, not only `-007`'s text. `-001` is not
+reopened: the verdict stays blocking. What narrows is which act counts
+as the "final recorded decision" — now the resolution `gsp` itself
+produces by the rules below, rather than only an owner command.
+
 **Why.** The owner's standing instruction is now explicit and general:
 no `gsp` workflow step waits on an owner command. The owner's only
 remaining act, everywhere, is the merge — or, for a parked PR, the
