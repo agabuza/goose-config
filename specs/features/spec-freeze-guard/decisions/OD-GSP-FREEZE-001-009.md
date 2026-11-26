@@ -54,7 +54,23 @@ commit introduced a given line — the review gap guard 1 exists to
 close is an *implementation* PR that never opens such a round, and a
 spec-only PR always does.
 
-**What this changes.** §5.1 (the "Evil merges" paragraph and the
-violation-class table), the "what the rule does to the real branches"
-table (a new #192 row), FR-002 (the command and its acceptance), and
-the §0.4 table and `Status:` line counts.
+**Blocked on owner ratification (round 1 F1, 2026-11-26).** This call
+narrows `OD-GSP-FREEZE-001-001`, which is `accepted` — a `proposed`
+delegated record does not silently override an `accepted` one
+(ENS-WORKFLOW-001 FR-018). The specification body does not apply this
+narrowing: `-001`'s unconditional `evil-merge` rule stands in §5.1 and
+FR-002, and a spec-only PR's merge-from-main under the #192 shape is
+still refused `evil-merge`, routed through §5.6's per-head override.
+This record stays open for the owner to either ratify it — recording
+it `decided_by: owner` and setting `supersedes: OD-GSP-FREEZE-001-001`
+— or close it in favour of keeping the per-head override for this
+shape too.
+
+**What this changes.** Nothing in the specification body yet. The
+edits originally made against §5.1 (the "Evil merges" paragraph and
+the violation-class table), the "what the rule does to the real
+branches" table (a #192 row), FR-002 (the command and its acceptance),
+and the §0.4 table and `Status:` line counts were reverted in this
+record's round-1 amendment (2026-11-26) because they applied this
+call's narrowing as if it were already decided, contradicting `-001`.
+They apply only once the owner ratifies this record.
