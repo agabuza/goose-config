@@ -10126,11 +10126,14 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            `gsp specreview <pr>` tells the `review` arm
                            it `exec`s that this entry is the
                            specification side, where guard 1 does not
-                           run (ENS-GSP-FREEZE-001 section 5.3). Setting
-                           it by hand waives nothing: `review` also
-                           requires GSP_REVIEW_RECIPE=spec-review AND
-                           the marker to name the PR under review, and
-                           waiving guard 1 on an implementation PR is
+                           run (ENS-GSP-FREEZE-001 section 5.3).
+                           Setting it alone waives nothing: `review`
+                           honours it only together with
+                           GSP_REVIEW_RECIPE=spec-review AND only when
+                           it names the PR under review, so no stray
+                           export of either disarms guard 1. It is not
+                           the waiver route - waiving guard 1 on an
+                           implementation PR is
                            GSP_SPEC_FREEZE_OVERRIDE's job, above
 USAGE
   ;;
