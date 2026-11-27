@@ -2785,14 +2785,22 @@ is stated here; the filter's own behaviour stays that document's to
 test and is never re-tested here (the shape ENS-GSP-SPECQ-001 FR-019
 set).
 *Acceptance:* `tests/skeptic` asserts the conditional and never the
-filter: that in this tree `bin/gsp` names `skeptic` in both
-`INDEP_CHECKING_ROLES` and `indep_fallback_vars`, so `gsp skeptic`
-already reads the author ledger and the model registry and FR-009's
-partition already applies to it, matching PR #195 (merged ahead of
-this unit's own implementing PR). The implementing PR's body links
-that merged amendment; the filtered behaviour itself — the drop, the
-refusal, the same-family fallback — is asserted by
-`tests/independence`, never duplicated into `tests/skeptic`.
+filter, and only half of it is that suite's own: its FR-023 block
+(`tests/skeptic:1807-1809`) greps `bin/gsp` for `skeptic` in
+`INDEP_CHECKING_ROLES` to pick which branch to run; on this tree's
+`listed` branch (`tests/skeptic:1834-1836`) that grep is the only
+check made, not an assertion carried further. The other half — that
+`bin/gsp`'s `indep_fallback_vars` also names `skeptic`, so `gsp
+skeptic` already reads the author ledger and the model registry and
+FR-009's drop-or-refuse rule already applies to it, matching PR #195
+(merged ahead of this unit's own implementing PR) — is asserted by
+`tests/independence`'s FR-008/FR-009 cases: statically at
+`tests/independence:637-663`, and by driving the refusal, the
+same-family fallback and the named fallback rung at
+`tests/independence:1230-1280`. The implementing PR's body links the
+merged amendment this partition rests on; the filtered behaviour
+itself stays `tests/independence`'s to assert, never duplicated into
+`tests/skeptic`.
 
 **FR-024.** `GSP_SKEPTIC_PROVIDER` and `GSP_SKEPTIC_MODEL` are the
 role's steady-state override, built by `role_override SKEPTIC` into
