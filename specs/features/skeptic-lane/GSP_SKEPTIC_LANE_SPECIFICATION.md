@@ -2774,22 +2774,24 @@ sites.
 v1.0.8 (2026-11-22, FR-031 item 1), so the Skeptic **is** a checking
 role and FR-009's family partition applies to it: a rung identical to
 the author's model is dropped and the run refused, and a same-family
-rung runs only when nothing independent is left. The conditional that
-remains is the code's, not the amendment's — `INDEP_CHECKING_ROLES`
-and `indep_fallback_vars` are this unit's implementing PR to edit, not
-that document's (ENS-GSP-INDEP-001 §5) — and while the running
-`bin/gsp` does not name `skeptic` in them, `gsp skeptic` runs on its
-recipe pin and its `GSP_SKEPTIC_*` pins with **no** filter and no
-ledger or registry lookup, exactly as ENS-GSP-INDEP-001 FR-008
-requires of any recipe that list omits. The conditional is stated
-here; the filter's own behaviour stays that document's to test and is
-never re-tested here (the shape ENS-GSP-SPECQ-001 FR-019 set).
+rung runs only when nothing independent is left. `INDEP_CHECKING_ROLES`
+and `indep_fallback_vars` are this unit's implementing PR's own to
+state, not that document's (ENS-GSP-INDEP-001 §5, last non-goal) — and
+`bin/gsp` already names `skeptic` in both (PR #195, merged ahead of
+this unit's own implementing PR), so that partition already applies to
+every `gsp skeptic` run: the ledger and registry lookup happen, and
+FR-009's drop-or-refuse rule is live now, not pending. The conditional
+is stated here; the filter's own behaviour stays that document's to
+test and is never re-tested here (the shape ENS-GSP-SPECQ-001 FR-019
+set).
 *Acceptance:* `tests/skeptic` asserts the conditional and never the
-filter: that `gsp skeptic` completes on its recipe pin, with no author
-ledger and no registry read, in a tree whose `bin/gsp` does not name
-`skeptic` in `INDEP_CHECKING_ROLES`. The implementing PR that adds
-both names states so in its body and links the merged v1.0.8
-amendment; the filtered behaviour it switches on is asserted by
+filter: that in this tree `bin/gsp` names `skeptic` in both
+`INDEP_CHECKING_ROLES` and `indep_fallback_vars`, so `gsp skeptic`
+already reads the author ledger and the model registry and FR-009's
+partition already applies to it, matching PR #195 (merged ahead of
+this unit's own implementing PR). The implementing PR's body links
+that merged amendment; the filtered behaviour itself — the drop, the
+refusal, the same-family fallback — is asserted by
 `tests/independence`, never duplicated into `tests/skeptic`.
 
 **FR-024.** `GSP_SKEPTIC_PROVIDER` and `GSP_SKEPTIC_MODEL` are the
