@@ -1225,6 +1225,139 @@ set -e
 ok
 unset _rc
 
+# ---- FR-009/§5.3: the specification side, driven for real (#197) ----
+# §5.3 says guard 1 "does not run in specpr, specreview, specloop,
+# define" - but `specreview` does not CALL the guard, it `exec`s the
+# `review` arm, which does. Issue #197 is the gap that left: `gsp
+# specreview 192` refused a specification-ONLY PR at exit 6 over the
+# merge of main it needed to resolve a `specs/changes/` conflict. The
+# static arm lists above cannot see it, because the arm they read is
+# clean; only driving the arm can.
+#
+# Its own fixture repository, so moving this base cannot shift the
+# origin/main the shape cases above are ranged against.
+F192="$FZ/fx192"
+fzrepo "$F192"
+# The #192 shape: a branch whose every commit is under specs/, which
+# then has to merge the base because another spec PR landed a change
+# note under the same name, and whose merge commit therefore carries
+# the hand resolution - here the renumbering that took ours to v1.2.0,
+# a path neither parent contributes. That is an `evil-merge` by §5.1
+# on a range whose implementation boundary is `none`.
+git -C "$F192" checkout -q -B spec-only-merge origin/main
+mkdir -p "$F192/specs/changes"
+printf '# v1.1.0 (ours)\n' \
+  > "$F192/specs/changes/2026-11-26-f-v1.1.0.md"
+git -C "$F192" add -A; fzci "$F192" 'spec: our v1.1.0 change note'
+git -C "$F192" checkout -q -B main origin/main
+mkdir -p "$F192/specs/changes"
+printf '# v1.1.0 (theirs)\n' \
+  > "$F192/specs/changes/2026-11-26-f-v1.1.0.md"
+git -C "$F192" add -A; fzci "$F192" 'spec: their v1.1.0 change note'
+git -C "$F192" push -q origin main; git -C "$F192" fetch -q origin
+git -C "$F192" checkout -q spec-only-merge
+git -C "$F192" -c user.name=t -c user.email=t@t \
+  merge -q --no-ff --no-commit origin/main >/dev/null 2>&1 || true
+printf '# v1.1.0 (theirs)\n' \
+  > "$F192/specs/changes/2026-11-26-f-v1.1.0.md"
+printf '# v1.2.0 (ours, renumbered by the resolution)\n' \
+  > "$F192/specs/changes/2026-11-27-f-v1.2.0.md"
+git -C "$F192" add -A; fzci "$F192" 'Merge origin/main'
+git -C "$F192" push -q -f origin spec-only-merge
+# ...and, in the same repository, the shape guard 1 exists for: code
+# first, then a late amendment travelling with it.
+git -C "$F192" checkout -q -B impl-late origin/main
+printf 'more\n' >> "$F192/bin/thing"
+git -C "$F192" add -A; fzci "$F192" 'feat: code'
+printf 'late\n' >> "$F192/specs/features/f/F_SPECIFICATION.md"
+git -C "$F192" add -A; fzci "$F192" 'spec: amend, late'
+git -C "$F192" push -q -f origin impl-late
+git -C "$F192" checkout -q main; git -C "$F192" fetch -q origin
+# The fixture is only worth driving if the helper really does classify
+# it the way #197 reports, so prove that first.
+set +e
+FZ_OUT=$(fzh diff --main "$F192" --base origin/main \
+           --head origin/spec-only-merge 2>/dev/null)
+FZ_RC=$?
+set -e
+(( FZ_RC == 2 )) \
+  || fail "#197: the #192 shape is not a violation at all, so the arm
+cases below would prove nothing: $FZ_OUT"; ok
+[[ $(printf '%s\n' "$FZ_OUT" | head -1) == $'boundary\tnone' ]] \
+  || fail "#197: the #192 shape's boundary is not none: $FZ_OUT"; ok
+printf '%s\n' "$FZ_OUT" | awk -F'\t' 'NF==3' \
+  | grep -q '^evil-merge.*specs/changes/' \
+  || fail "#197: the #192 shape is not an evil-merge under
+specs/changes/: $FZ_OUT"; ok
+unset FZ_RC
+
+# (a) `gsp specreview` on that branch is NOT refused by guard 1.
+_c="$FZ/sr192"
+set +e
+FZ_BRANCH=spec-only-merge fzgsp "$_c" "$F192" specreview 1 \
+  >"$_c.out" 2>&1
+_rc=$?
+set -e
+(( _rc != 6 )) \
+  || fail "§5.3/#197: gsp specreview refused a specification-only PR:
+$(tail -8 "$_c.out")"; ok
+grep -q 'amends a specification inside an implementation PR' "$_c.out" \
+  && fail "§5.3/#197: specreview printed guard 1's refusal:
+$(tail -8 "$_c.out")"; ok
+grep -q 'spec-freeze-stop' "$_c/incidents.log" 2>/dev/null \
+  && fail "§5.3/#197: specreview filed a spec-freeze-stop incident row"
+ok
+# (b) a DIRECT `gsp review` on the same branch still runs guard 1 - the
+# exemption travels with the specreview arm's marker, not with the PR.
+_c="$FZ/rv192"
+set +e
+FZ_BRANCH=spec-only-merge fzgsp "$_c" "$F192" review 1 >"$_c.out" 2>&1
+_rc=$?
+set -e
+(( _rc == 6 )) \
+  || fail "§5.3/#197: gsp review on the #192 branch exited $_rc, not 6:
+$(tail -8 "$_c.out")"; ok
+grep -q '^ *evil-merge  *[0-9a-f]\{12\}  *specs/changes/' "$_c.out" \
+  || fail "FR-010: gsp review's refusal does not name the evil merge:
+$(cat "$_c.out")"; ok
+# (c) ...and an implementation branch with a late spec edit is still
+# refused through `gsp review`, which is the defect the guard is for.
+_c="$FZ/rv-late"
+set +e
+FZ_BRANCH=impl-late fzgsp "$_c" "$F192" review 1 >"$_c.out" 2>&1
+_rc=$?
+set -e
+(( _rc == 6 )) \
+  || fail "FR-009: gsp review on a late amendment exited $_rc, not 6:
+$(tail -8 "$_c.out")"; ok
+grep -q '^ *late  *[0-9a-f]\{12\}  *specs/' "$_c.out" \
+  || fail "FR-010: gsp review's refusal does not name the late edit:
+$(cat "$_c.out")"; ok
+# The marker is internal, and BOTH halves are required: the recipe name
+# alone is an operator knob (`gsp --help` documents GSP_REVIEW_RECIPE),
+# so no hand-set value of it may disarm guard 1 on that same branch,
+# and a marker naming another PR may not either.
+# fzforge <cache> <why> : `gsp review` on impl-late, which MUST still
+# refuse whatever the caller put in the environment.
+fzforge() {
+  local _c=$1 _why=$2 _rc
+  set +e
+  FZ_BRANCH=impl-late fzgsp "$_c" "$F192" review 1 >"$_c.out" 2>&1
+  _rc=$?
+  set -e
+  (( _rc == 6 )) \
+    || fail "#197: $_why disarmed guard 1 on an implementation branch -
+exit $_rc, not 6: $(tail -8 "$_c.out")"
+  ok
+}
+GSP_REVIEW_RECIPE=spec-review \
+  fzforge "$FZ/rv-forge1" 'a hand-set GSP_REVIEW_RECIPE=spec-review'
+GSP_SPEC_SIDE_REVIEW=specreview:1 \
+  fzforge "$FZ/rv-forge2" 'the marker without the spec-review recipe'
+GSP_SPEC_SIDE_REVIEW=specreview:2 GSP_REVIEW_RECIPE=spec-review \
+  fzforge "$FZ/rv-forge3" "a marker naming another PR"
+unset _c _rc
+
 # ---- FR-010: exit 6, the two routes, and one incident row -----------
 _c="$FZ/fr010"
 set +e

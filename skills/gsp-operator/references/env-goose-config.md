@@ -74,6 +74,9 @@ export GSP_AMEND_FALLBACK_MODEL='claude-sonnet-5[1m]'
 # reviewer fallback - the owner-facing paraphrase check
 export GSP_PARAPHRASE_FALLBACK_PROVIDER=claude-acp
 export GSP_PARAPHRASE_FALLBACK_MODEL='claude-sonnet-5[1m]'
+# reviewer fallback - the Skeptic's one push-back round
+export GSP_SKEPTIC_FALLBACK_PROVIDER=claude-acp
+export GSP_SKEPTIC_FALLBACK_MODEL='claude-sonnet-5[1m]'
 # the retro writes nothing in this repository (goose-config#23)
 export GSP_RETRO=0
 ```
@@ -87,12 +90,15 @@ their model from the recipe, which is Sonnet for the Claude writers and
 Terra for the Codex checker — the vendor rule still holds for all four,
 and it is the vendor rule that buys the independence.
 
-The five `_FALLBACK_` pairs are the exception, and carry **both** halves
+The six `_FALLBACK_` pairs are the exception, and carry **both** halves
 each — `GSP_SPEC_VERIFY_FALLBACK_MODEL` included, where the steady-state
 pin above is provider-only. A fallback rung has to be an exact
 `provider/model` because the guard's identical test is on that exact
-string, and `bin/gsp` names all ten literally
+string, and `bin/gsp` names all twelve literally
 (`indep_fallback_vars`), so the drift guard does credit them as read.
+`GSP_SKEPTIC_FALLBACK_*` is the sixth, added with the Skeptic's row in
+ENS-GSP-INDEP-001 FR-020/FR-024 v1.0.8: the Skeptic is a checking role,
+so a lane that parks it is the same defect the other five close.
 
 ## Reviewer selection
 
@@ -106,11 +112,11 @@ edits the *lane's* copy when a round has to deviate:
    (see `quota.md`), the reviewer becomes the other model of the
    writer's own vendor — here Opus writes, so Sonnet reviews — rather
    than waiting, and the round is labelled a same-vendor fallback
-   where the run is recorded. The five `GSP_*_FALLBACK_PROVIDER`/
+   where the run is recorded. The six `GSP_*_FALLBACK_PROVIDER`/
    `_MODEL` pairs in the block above are what implement this
    (ENS-GSP-INDEP-001 FR-020/FR-024): each names one extra rung,
    appended last to that checking role's rung list.
-   `GSP_NO_FALLBACK=1` cuts the ladder and does **not** cut those five
+   `GSP_NO_FALLBACK=1` cuts the ladder and does **not** cut those six
    rungs, and the lane gate counts them, so `GSP_ON_LIMIT=wait` parks
    a checking round only when the pinned Codex reviewer *and* its
    named Claude fallback are both spent (FR-022). This half of the
@@ -124,7 +130,7 @@ tier at the same context window, so the fallback is
 `claude-sonnet-5[1m]` against this lane's `claude-opus-5[1m]` writers
 and never `claude-sonnet-5`, which would be the same weights with less
 of the branch in view. Rule 3 remains ENS-GSP-INDEP-001's to enforce in
-code, and none of these five pairs is an exemption from it: each is
+code, and none of these six pairs is an exemption from it: each is
 partitioned by the same family rule as every other rung, so a pair
 naming a writer's own model is dropped and the round refuses.
 
