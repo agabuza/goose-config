@@ -1814,7 +1814,16 @@ fi
 
 # FR-008: the checking roles, closed and in ONE place. Any other recipe
 # takes the no-op path, where no ledger and no registry read is made.
-INDEP_CHECKING_ROLES="spec-review spec-verify pr-review
+#
+# `skeptic` joined the list in ENS-GSP-INDEP-001 v1.0.8 (PR #190, the
+# amendment ENS-GSP-SKEPTIC-001 FR-031 item 1 ordered): the Skeptic
+# checks a branch for its own recorded author, so it must not be a model
+# of the family that wrote it either. Until this line it was outside the
+# list and ENS-GSP-SKEPTIC-001 FR-023's interval held - the lane ran on
+# its recipe pin with no filter, no ledger read and no registry read.
+# It is last on the first line rather than beside spec-paraphrase so the
+# name is findable on the assignment itself.
+INDEP_CHECKING_ROLES="spec-review spec-verify pr-review skeptic
 spec-review-amendment pr-review-amendment spec-paraphrase"
 # FR-007: the author roles, likewise. A role outside this list records
 # nothing - the ledger holds work that landed, by a writer.
@@ -1838,7 +1847,7 @@ indep_author_role() { [[ " $INDEP_AUTHOR_ROLES " == *" $1 "* ]]; }
 # name the way role_override assembles its own (bin/gsp:38-48). FR-025 is
 # the reason: tests/skill rejects a profile that assigns a GSP_* name no
 # code reads, and a prefix built at run time is a name that guard cannot
-# find. All ten literals live here.
+# find. All twelve literals live here.
 indep_fallback_vars() {   # indep_fallback_vars <recipe> -> "<PROV> <MODEL>"
   case $1 in
     pr-review)
@@ -1856,13 +1865,13 @@ indep_fallback_vars() {   # indep_fallback_vars <recipe> -> "<PROV> <MODEL>"
     spec-paraphrase)
       printf '%s %s' GSP_PARAPHRASE_FALLBACK_PROVIDER \
                      GSP_PARAPHRASE_FALLBACK_MODEL ;;
-    # ENS-GSP-SKEPTIC-001 FR-024: the Skeptic's one named fallback rung,
-    # written out in full here for the same reason the ten above are -
-    # tests/skill rejects a profile assigning a GSP_* name no code reads,
-    # and a prefix built at run time is a name that guard cannot find.
-    # The row ENS-GSP-INDEP-001 FR-020's own table is owed by FR-031's
-    # first amendment; until that merges this row is the only one, and
-    # `skeptic` is not in INDEP_CHECKING_ROLES, so no filter consults it.
+    # ENS-GSP-INDEP-001 FR-020 (v1.0.8) and ENS-GSP-SKEPTIC-001 FR-024:
+    # the Skeptic's one named fallback rung, written out in full here for
+    # the same reason the ten above are - tests/skill rejects a profile
+    # assigning a GSP_* name no code reads, and a prefix built at run
+    # time is a name that guard cannot find. FR-020's own table carries
+    # this row from v1.0.8, and INDEP_CHECKING_ROLES above now names
+    # `skeptic`, so the append and the partition read it like the rest.
     skeptic)
       printf '%s %s' GSP_SKEPTIC_FALLBACK_PROVIDER \
                      GSP_SKEPTIC_FALLBACK_MODEL ;;
@@ -8835,14 +8844,22 @@ skeptic)
   # this arm selects no later tier.
   quota_lane_gate skeptic "${SKEPTIC_OVERRIDE[@]}"
   # --- step 6: the one GitHub read, and the mode decided by code.
-  # ONE `gh pr view`, carrying all four facts. FR-003 names the file
-  # list as coming from one such call; the head keys the record, and the
-  # title and the body are two of §5.3's six inputs. Splitting them into
-  # four calls would make the mode's call the fourth and not the one.
+  # ONE `gh pr view`, carrying all five facts. FR-003 names the file
+  # list as coming from one such call; the head keys the record, the
+  # title and the body are two of §5.3's six inputs, and the head
+  # branch is ENS-GSP-INDEP-001 FR-013's value for this arm. Splitting
+  # them into five calls would make the mode's call the fifth and not
+  # the one.
+  # ENS-GSP-INDEP-001 FR-013: `headRefName` rides along on this one
+  # read rather than costing a `pr_branch` call of its own. The Skeptic
+  # is a checking role from v1.0.8, so its `goose_run` below must name
+  # the branch under work - and FR-013 forbids deriving it from the
+  # tree, which is detached here by construction (FR-007's clone).
   sk_meta="$CACHE/skeptic-pr$pr.json"
   mkdir -p "$CACHE/skeptic"
   if ! gh pr view "$pr" --repo "$REPO" \
-         --json headRefOid,files,title,body > "$sk_meta" 2>/dev/null \
+         --json headRefName,headRefOid,files,title,body \
+         > "$sk_meta" 2>/dev/null \
      || [[ ! -s $sk_meta ]]; then
     command rm -f "$sk_meta"
     incident skeptic-unavailable "skeptic pr#$pr" failed "gh pr view failed"
@@ -8855,9 +8872,10 @@ d = json.load(open(sys.argv[1], encoding="utf-8"))
 with open(sys.argv[2], "w", encoding="utf-8") as fh:
     for f in d.get("files") or []:
         fh.write("%s\n" % f.get("path", ""))
-sys.stdout.write("%s\n%s\n" % (
+sys.stdout.write("%s\n%s\n%s\n" % (
     d.get("headRefOid") or "",
-    " ".join((d.get("title") or "").split())))' \
+    " ".join((d.get("title") or "").split()),
+    d.get("headRefName") or ""))' \
     "$sk_meta" "$sk_files" > "$CACHE/skeptic-pr$pr.ht" 2>/dev/null \
     || { incident skeptic-unavailable "skeptic pr#$pr" failed \
            "unreadable gh pr view payload"
@@ -8868,6 +8886,10 @@ sys.stdout.write("%s\n%s\n" % (
   # sha read its title as the sha.
   sk_head=$(sed -n 1p "$CACHE/skeptic-pr$pr.ht")
   sk_title=$(sed -n 2p "$CACHE/skeptic-pr$pr.ht")
+  # FR-013's value for this arm. A read that cannot name the branch
+  # leaves it empty, which FR-006 and FR-015 turn into an `unverified`
+  # round rather than into a halt - never into a false `verified`.
+  sk_branch=$(sed -n 3p "$CACHE/skeptic-pr$pr.ht")
   sk_body=$(python3 -c 'import json, sys
 sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
                  or "")' "$sk_meta")
@@ -8977,8 +8999,11 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
   else
     sk_rest_spec="No file was resolved for it."
   fi
+  # FR-013: per invocation, never one `export` at arm scope, so no value
+  # of this arm's can reach a child that must compute its own.
   sk_rc=0
-  ( cd "$REVIEW" && goose_run skeptic "${SKEPTIC_OVERRIDE[@]}" \
+  ( cd "$REVIEW" && GSP_REVIEW_BRANCH="$sk_branch" \
+      goose_run skeptic "${SKEPTIC_OVERRIDE[@]}" \
       --params mode="$sk_mode" --params pr="$pr" \
       --params repo="$REPO" --params head="$sk_head" \
       --params title="$sk_title" \
@@ -9859,7 +9884,7 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      DROPPED and the round refused, never honoured. No author role reads any
      of these, and none of them is an escape hatch.
      Each name is written out in full, not as <name>/_MODEL: FR-020 wants
-     every one of the ten findable by the name an operator exports.
+     every one of the twelve findable by the name an operator exports.
      GSP_REVIEW_FALLBACK_PROVIDER         pr-review
      GSP_REVIEW_FALLBACK_MODEL
      GSP_SPEC_REVIEW_FALLBACK_PROVIDER    spec-review

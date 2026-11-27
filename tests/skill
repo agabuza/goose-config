@@ -400,12 +400,13 @@ ok
 # (`role_override`, bin/gsp:39) carry the _PROVIDER only, because a
 # _MODEL pin for them would be a GSP_* name check 2 reads nowhere.
 #
-# ENS-GSP-INDEP-001 FR-025: and the five reviewer-fallback pairs, ten
+# ENS-GSP-INDEP-001 FR-025: and the six reviewer-fallback pairs, twelve
 # names, both halves each - GSP_SPEC_VERIFY_FALLBACK_MODEL included,
 # where the steady-state pin is provider-only, because a fallback rung
 # has to be an exact provider/model for the identical test to be on
-# that exact string. `indep_fallback_vars` names all ten literally in
-# bin/gsp, so check 2 above reads them.
+# that exact string. `indep_fallback_vars` names all twelve literally in
+# bin/gsp, so check 2 above reads them. GSP_SKEPTIC_FALLBACK_* is the
+# sixth pair, added with `skeptic`'s row in FR-020's table (v1.0.8).
 for p in env-storefront env-goose-config; do
   f=$SK/references/$p.md
   for v in GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_SPEC_BASE \
@@ -424,7 +425,9 @@ for p in env-storefront env-goose-config; do
            GSP_SPEC_VERIFY_FALLBACK_MODEL \
            GSP_AMEND_FALLBACK_PROVIDER GSP_AMEND_FALLBACK_MODEL \
            GSP_PARAPHRASE_FALLBACK_PROVIDER \
-           GSP_PARAPHRASE_FALLBACK_MODEL; do
+           GSP_PARAPHRASE_FALLBACK_MODEL \
+           GSP_SKEPTIC_FALLBACK_PROVIDER \
+           GSP_SKEPTIC_FALLBACK_MODEL; do
     grep -qE "^[[:space:]]*(export[[:space:]]+)?$v=" "$f" \
       || fail "FR-005: $p.md does not assign $v"
   done
@@ -475,10 +478,10 @@ CHECKERS = ("SPEC_REVIEW", "SPEC_VERIFY", "REVIEW", "AMEND")
 # `SPEC_REVIEW_FALLBACK`, which matches neither tuple by luck. An
 # accidental exemption is one a later edit removes without noticing.
 FALLBACK = "_FALLBACK"
-# The five fallback pairs, by the role key each resolves to above.
+# The six fallback pairs, by the role key each resolves to above.
 FALLBACKS = ("REVIEW_FALLBACK", "SPEC_REVIEW_FALLBACK",
              "SPEC_VERIFY_FALLBACK", "AMEND_FALLBACK",
-             "PARAPHRASE_FALLBACK")
+             "PARAPHRASE_FALLBACK", "SKEPTIC_FALLBACK")
 ASSIGN = re.compile(r"^\s*(?:export\s+)?GSP_([A-Z0-9_]+)_PROVIDER="
                     r"['\"]?([^'\"\s#]+)")
 MODEL = re.compile(r"^\s*(?:export\s+)?GSP_([A-Z0-9_]+)_MODEL="
@@ -580,7 +583,7 @@ grep -q 'GSP_AMEND_FALLBACK_MODEL' "$PV/nofb.err" \
 # less of the branch in view.
 for _fbv in GSP_REVIEW_FALLBACK GSP_SPEC_REVIEW_FALLBACK \
             GSP_SPEC_VERIFY_FALLBACK GSP_AMEND_FALLBACK \
-            GSP_PARAPHRASE_FALLBACK; do
+            GSP_PARAPHRASE_FALLBACK GSP_SKEPTIC_FALLBACK; do
   grep -qE "^export ${_fbv}_PROVIDER=claude-acp\$" \
     "$SK/references/env-goose-config.md" \
     || fail "FR-024: env-goose-config ${_fbv}_PROVIDER is not claude-acp"

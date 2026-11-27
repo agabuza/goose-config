@@ -69,18 +69,23 @@ if [[ $1 == pr && $2 == view ]]; then
     esac
     _prev=$a
   done
-  # The arm's own read is one `pr view --json headRefOid,files,title,body`
-  # with NO -q, so this answers it as the JSON object gh would print.
+  # The arm's own read is one `pr view --json
+  # headRefName,headRefOid,files,title,body` with NO -q, so this answers
+  # it as the JSON object gh would print. `headRefName` joined that one
+  # read for ENS-GSP-INDEP-001 FR-013 (v1.0.8): the Skeptic is a
+  # checking role, so its `goose_run` names the branch under work and
+  # the arm takes it from here rather than from a second `gh` call.
   if [[ -z $_q && $_json == *files* ]]; then
     python3 -c 'import json, os, sys
-head, title, body, flist = sys.argv[1:5]
+head, title, body, flist, branch = sys.argv[1:6]
 paths = []
 if os.path.isfile(flist):
     paths = [{"path": p.strip()} for p in open(flist) if p.strip()]
 json.dump({"headRefOid": head, "title": title, "body": body,
-           "files": paths}, sys.stdout)' \
+           "files": paths, "headRefName": branch}, sys.stdout)' \
       "${SK_HEAD:-}" "${SK_TITLE:-fixture title}" \
-      "${SK_BODY:-fixture body}" "${SK_FILES:-/dev/null}"
+      "${SK_BODY:-fixture body}" "${SK_FILES:-/dev/null}" \
+      "${SK_BRANCH:-feat/fixture}"
     exit 0
   fi
   case "$_json" in

@@ -449,7 +449,8 @@ unavailable, skip the round rather than let one model review its own branch.
 > reads;
 > `Co-Authored-By:` trailers are a second, partial source for the PRs a
 > human authored by hand. When a **checking role** (`spec-review`,
-> `spec-verify`, `pr-review` and the two `-amendment` recipes) picks its
+> `spec-verify`, `pr-review`, the two `-amendment` recipes,
+> `spec-paraphrase` and `skeptic`) picks its
 > rungs, each candidate's **weight vendor** — `libexec/models.json`'s
 > `family` field, who trained the weights rather than who serves them — is
 > compared against that branch's author families:
@@ -496,15 +497,16 @@ unavailable, skip the round rather than let one model review its own branch.
 >
 > - **A checking role has one named fallback rung, and
 >   `GSP_NO_FALLBACK=1` does not cut it.** Each of `pr-review`,
->   `spec-review`, `spec-verify`, the two `-amendment` recipes and
->   `spec-paraphrase` reads a `GSP_<ROLE>_FALLBACK_PROVIDER`/`_MODEL`
+>   `spec-review`, `spec-verify`, the two `-amendment` recipes,
+>   `spec-paraphrase` and `skeptic` reads a
+>   `GSP_<ROLE>_FALLBACK_PROVIDER`/`_MODEL`
 >   pair and appends that one rung **last**. `GSP_NO_FALLBACK=1` still
 >   means "the ladder does not run" — but this is not a ladder rung, it
 >   is one rung an operator wrote down — so a pinned-only lane still
 >   degrades rather than parking. The lane gate counts it too, so
 >   `GSP_ON_LIMIT=wait` parks a checking round only when the pinned
 >   reviewer *and* its named fallback are both spent. The two env
->   profiles set all five pairs; the author roles read none of them and
+>   profiles set all six pairs; the author roles read none of them and
 >   a writer still parks rather than swapping vendor silently.
 > - **The named rung is not an escape hatch, and it is counted.** It is
 >   partitioned by the family rule above like any other candidate: an
