@@ -1720,6 +1720,30 @@ Every rung of those walks was charged a loss no provider caused, moving
 five rungs' ok-rates by up to four points. One `local` row replaces each
 such walk.
 
+### One argument is capped at 128 KB, whatever `ARG_MAX` says (2026-11-27)
+
+`--params key=<value>` is ONE argv string, and Linux caps a *single* argv
+string at `MAX_ARG_STRLEN` = 131072 bytes however much room the 2 MB
+`ARG_MAX` leaves. A larger value does not truncate and does not warn:
+`execve` refuses it with `E2BIG`, the shell prints
+`/usr/bin/env: Argument list too long`, and the attempt is classified
+`local` by the rule above. Issue #201 — a 134,777-byte PR diff made
+`gsp skeptic` fail before Goose started on every large PR, recorded the
+verdict `unavailable`, and spent one of `GSP_SKEPTIC_MAX_RUNS` doing it.
+
+Every value a caller knows can be large now goes through `param_bound`,
+which keeps at most `GSP_PARAM_MAX_BYTES` (default 100000) bytes of it
+and, where it cuts, ends the value with one explicit line naming the
+original byte size and the way to read the rest — for the Skeptic's diff
+that is `git diff <merge-base>..HEAD` in the review clone the run
+already stands in. The parameter list is unchanged: no path is handed to
+a role in place of the text it asked for.
+
+And a `local` failure no longer costs the Skeptic a run. No rung was
+asked, so `skeptic)` charges `GSP_SKEPTIC_MAX_RUNS` only once Goose has
+started, writes no `unavailable` record against a head nothing judged,
+and still stops loudly with one `skeptic-unavailable` row (FR-021).
+
 ### Every non-`ok` attempt's output now outlives the attempt
 
 Each attempt's capture used to be a `mktemp` file deleted by `goose_run`'s
