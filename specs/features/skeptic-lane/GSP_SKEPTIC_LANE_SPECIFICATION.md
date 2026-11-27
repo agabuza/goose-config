@@ -459,7 +459,9 @@ seventeen records are calls the drafter made under FR-020, recorded
 answered is a record the owner may reverse and not a question put back
 to them. Each names the one-line change that reverses it and carries
 either an `enforced_by` test or a `revisit_when` trigger, as
-ENS-GSP-CORPUS-001 FR-004 requires.
+ENS-GSP-CORPUS-001 FR-004 requires. A future record here that
+supersedes or narrows an accepted one is accepted on the owner's merge
+of the PR that records it, per constitution H-07.
 
 No other record here is `accepted`. Nothing in §5 beyond the six was
 stated by the owner as a settled call about mechanism: the problem

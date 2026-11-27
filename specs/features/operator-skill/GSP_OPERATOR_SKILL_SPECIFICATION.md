@@ -112,7 +112,9 @@ requirement in §4 moves. What was accepted:
 Nothing in this document is open. All six delegated calls — the home
 repository, the pointers-not-copies rule, the merge policy, the
 agents-may-iterate grant, the name and the install level — are
-`accepted` (§2.6).
+`accepted` (§2.6). A future delegated record here that supersedes or
+narrows an accepted one is accepted on the owner's merge of the PR
+that records it, per constitution H-07.
 
 ### 0.5 What the implementing PR may not quietly widen
 

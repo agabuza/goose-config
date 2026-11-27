@@ -16,10 +16,12 @@
 | | | to match; §2.7 cites #168/#193/#196/#191/#192 as evidence. |
 | | | Round 1 F1 fix: `OD-...-014` renamed `prior_decision` to |
 | | | `prior_resolution`, matching §5.8/FR-020. Round 1 F2 fix: |
-| | | `OD-...-001`'s accepted text stays untouched; §2.6, §0.4 |
-| | | and §5.7 each carry a pointer that `-019` narrows `-001`'s |
-| | | blocking clause, and `-019` itself now says it narrows |
-| | | `-001` as well as `-007`. Round 1 F3 fix: §5.11, §7, FR-023 |
+| | | `OD-...-001`'s accepted call is not reversed; §0.4, §2.6 and |
+| | | §5.7 each carry a pointer that `-019` narrows `-001`'s |
+| | | blocking clause, `-019` itself now says it narrows `-001` as |
+| | | well as `-007`, and `-001` and `-007` each carry the same |
+| | | pointer so neither reads alone as live owner-command text. |
+| | | Round 1 F3 fix: §5.11, §7, FR-023 |
 | | | and FR-031 state that both FR-031 amendments merged on |
 | | | 2026-11-22 (INDEP v1.0.8, SPECQ v1.0.4) and that the |
 | | | interval left is the code's - `bin/gsp` does not yet name |
