@@ -2044,6 +2044,17 @@ indep_round_write() {   # indep_round_write <provider/model>
     > "$GSP_ROUND_RECORD" 2>/dev/null || true
 }
 
+# ENS-GSP-LADR-001 FR-012's `local` class, made visible to the CALLER.
+# A caller that charges a budget for a model call has to be able to tell
+# "every rung was asked and refused" from "no rung was ever asked,
+# because gsp could not start one" - the second is gsp's own bug and
+# must cost nothing (#201). goose_run returns this in place of 1 on that
+# one path, so no caller has to re-classify a capture it does not own.
+# Every other caller tests `if ! goose_run`, which any non-zero value
+# satisfies identically. 126 is the shell's own "found it, could not
+# execute it", which is exactly what happened.
+GOOSE_LOCAL_RC=126
+
 goose_run() {
   local recipe=$1; shift
   # ENS-GSP-TELE-001 FR-015/FR-017: the two per-attempt facts of the
@@ -2822,7 +2833,7 @@ goose_run() {
           if [[ -n $_alog ]]; then
             note "  the attempt's own output: $_alog"
           fi
-          return 1 ;;
+          return "$GOOSE_LOCAL_RC" ;;
         timeout)
           # FR-006. No same-rung retry: the budget already gave this one
           # a full wall clock, and a second attempt just spends it twice.
@@ -3155,6 +3166,41 @@ constitution_text() {
   elif [[ -r $MAIN/specs/README.md ]]; then spec_section "$MAIN/specs/README.md" 3
   else echo "not supplied - read specs/README.md section 3 yourself."; fi
 }
+
+# One `--params key=<value>` is ONE argv string, and Linux caps a single
+# argv string at MAX_ARG_STRLEN = 131072 bytes whatever the 2 MB ARG_MAX
+# says. So a value over 128 KB does not truncate, does not warn and does
+# not reach a provider: `execve` itself refuses with E2BIG, /usr/bin/env
+# prints "Argument list too long", and the attempt is classified `local`
+# - gsp's own failure before Goose was ready (#201: a 134,777-byte diff
+# made every Skeptic run on that PR unavailable and spent a run of its
+# budget doing it).
+#
+# Every value a caller knows can be large therefore comes through here
+# first. The cap is deliberately well under the kernel's: the marker,
+# the `key=` prefix, the other parameters and the whole environment
+# share the one exec.
+#
+# The value arrives on stdin, not in argv - `printf` is a builtin, so no
+# exec happens between the caller and the bound, which is the point. The
+# slice is decoded with errors="ignore" so a cut that lands mid-rune
+# drops the partial character rather than handing a recipe invalid UTF-8.
+param_bound() {   # param_bound <label> <how-to-read-the-rest> <value>
+  printf '%s' "$3" | python3 -c '
+import sys
+label, hint, cap = sys.argv[1], sys.argv[2], int(sys.argv[3])
+raw = sys.stdin.buffer.read()
+if len(raw) <= cap:
+    sys.stdout.buffer.write(raw)
+    sys.exit(0)
+sys.stdout.write(raw[:cap].decode("utf-8", "ignore"))
+sys.stdout.write(
+    "\n\n[gsp: TRUNCATED - this %s was cut after %d of %d bytes to stay "
+    "under the kernel limit of 131072 bytes on one argument. %s]\n"
+    % (label, cap, len(raw), hint))
+' "$1" "$2" "${GSP_PARAM_MAX_BYTES:-100000}"
+}
+
 # ENS-GSP-SPECQ-001 FR-003: the house skeleton a drafting recipe is handed,
 # read from `templates/spec-skeleton.md` inside the recipe directory
 # GOOSE_RECIPE_PATH selects - so the one override that selects a recipe
@@ -8801,8 +8847,9 @@ skeptic)
   # ONE `gh pr view`, carrying all five facts. FR-003 names the file
   # list as coming from one such call; the head keys the record, the
   # title and the body are two of §5.3's six inputs, and the head
-  # branch is ENS-GSP-INDEP-001 FR-013's value for this arm. Splitting them into
-  # four calls would make the mode's call the fourth and not the one.
+  # branch is ENS-GSP-INDEP-001 FR-013's value for this arm. Splitting
+  # them into five calls would make the mode's call the fifth and not
+  # the one.
   # ENS-GSP-INDEP-001 FR-013: `headRefName` rides along on this one
   # read rather than costing a `pr_branch` call of its own. The Skeptic
   # is a checking role from v1.0.8, so its `goose_run` below must name
@@ -8933,19 +8980,63 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
   # --- step 8: the one model call. FR-006: no `findings`, `prior`,
   # `case_file`, `coverage`, `round`, `focus` or `previous_reviewed_sha`
   # parameter is passed, and no path into $GSP_CACHE is named.
-  sk_runs=$(skeptic_rec bump "$pr")
   sk_raw="$CACHE/skeptic/pr$pr-${sk_head:0:12}.raw.log"
+  # #201: four of these values can be larger than the 131072 bytes Linux
+  # allows ONE argv string, and a diff over that made every Skeptic run
+  # on such a PR unavailable. Each goes through `param_bound`, which
+  # keeps the parameter list FR-006 fixes unchanged - no new key, and no
+  # path into $GSP_CACHE handed to the role in place of the text. The way
+  # back to the whole of each one is a command or a tracked file in THIS
+  # clone, which is the run's working directory and which the recipe's
+  # developer extension can already read.
+  sk_rest_diff="Re-read any part of it with"
+  sk_rest_diff+=" 'git diff $sk_mb..HEAD' in this directory,"
+  sk_rest_diff+=" which is this PR's own checkout."
+  sk_rest_body="The whole body is on #$pr itself."
+  sk_rest_con="The whole text is specs/constitution.md in this directory."
+  if [[ -n $sk_spec_rel ]]; then
+    sk_rest_spec="The whole document is $sk_spec_rel in this directory."
+  else
+    sk_rest_spec="No file was resolved for it."
+  fi
   # FR-013: per invocation, never one `export` at arm scope, so no value
   # of this arm's can reach a child that must compute its own.
-  if ! ( cd "$REVIEW" && GSP_REVIEW_BRANCH="$sk_branch" \
-         goose_run skeptic "${SKEPTIC_OVERRIDE[@]}" \
-         --params mode="$sk_mode" --params pr="$pr" \
-         --params repo="$REPO" --params head="$sk_head" \
-         --params title="$sk_title" --params body="${sk_body:-none}" \
-         --params diff="$sk_diff" \
-         --params constitution="$(constitution_text)" \
-         --params governing_spec="$sk_spec_text" ) | tee "$sk_raw" >&2
-  then
+  sk_rc=0
+  ( cd "$REVIEW" && GSP_REVIEW_BRANCH="$sk_branch" \
+      goose_run skeptic "${SKEPTIC_OVERRIDE[@]}" \
+      --params mode="$sk_mode" --params pr="$pr" \
+      --params repo="$REPO" --params head="$sk_head" \
+      --params title="$sk_title" \
+      --params body="$(param_bound "PR body" "$sk_rest_body" \
+                         "${sk_body:-none}")" \
+      --params diff="$(param_bound "PR diff" "$sk_rest_diff" \
+                         "$sk_diff")" \
+      --params constitution="$(param_bound constitution "$sk_rest_con" \
+                                 "$(constitution_text)")" \
+      --params governing_spec="$(param_bound "governing specification" \
+                                   "$sk_rest_spec" "$sk_spec_text")" \
+  ) | tee "$sk_raw" >&2 || sk_rc=$?
+  # ENS-GSP-LADR-001 FR-012's `local` class: no rung was ever asked,
+  # because gsp could not start one - "gsp's own failure, not the
+  # provider's", as the ladder already says when it stops. So it is NOT
+  # "every rung spent or failed": it charges no run of FR-019's budget
+  # and writes no `unavailable` record against a head nothing judged,
+  # because the next run after the fix needs its full budget and an
+  # owner must not be asked to answer a verdict that was never produced.
+  # It is still loud and still counted (FR-021: non-zero, one row).
+  if (( sk_rc == GOOSE_LOCAL_RC )); then
+    incident skeptic-unavailable "skeptic pr#$pr" local \
+      "failed locally before Goose was ready - no run charged"
+    die5 "the Skeptic could not be STARTED on #$pr - gsp failed locally
+     before Goose was ready (see the reason just above). No run of
+     GSP_SKEPTIC_MAX_RUNS was spent and no verdict was recorded, so
+     re-run 'gsp skeptic $pr' once that is fixed. #$pr is NOT ready
+     (FR-021). Trace: $sk_raw"
+  fi
+  # FR-019: the run is charged here, where Goose has demonstrably
+  # started - never ahead of an exec that may never happen.
+  sk_runs=$(skeptic_rec bump "$pr")
+  if (( sk_rc != 0 )); then
     incident skeptic-unavailable "skeptic pr#$pr" failed \
       "every rung spent or failed"
     skeptic_rec write "$pr" "$sk_head" --mode "$sk_mode" \

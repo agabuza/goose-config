@@ -125,6 +125,13 @@ printf '%s\n' "$*" >> "${SK_GOOSE_CALLS:-/dev/null}"
 if [[ -n ${SK_GOOSE_ARGV:-} ]]; then
   for a in "$@"; do printf '%s\n' "$a" >> "$SK_GOOSE_ARGV"; done
 fi
+# #201: the newline-joined record above cannot say how big ONE argv
+# string was - a diff carries newlines of its own. This record is
+# NUL-separated, so a case can measure each argument on its own against
+# the kernel's 131072-byte cap on a single one.
+if [[ -n ${SK_GOOSE_ARGV0:-} ]]; then
+  for a in "$@"; do printf '%s\0' "$a" >> "$SK_GOOSE_ARGV0"; done
+fi
 # `goose is ready` is the banner classify_out reads to tell a local
 # failure from a provider one; a shim without it is filed `local` and
 # the ladder stops before the capture is ever parsed.
@@ -2356,6 +2363,125 @@ awk -F'\t' '$3=="skeptic-skipped"{print $4}' "$_SKCS/incidents.log" \
 # No per-PR, per-repository or per-label exemption exists.
 grep -q 'GSP_SKEPTIC_EXEMPT\|skeptic-exempt\|skip-skeptic' "$repo/bin/gsp" \
   && fail "FR-032 an exemption seam exists"; ok
+
+# =====================================================================
+# #201: one argv string is capped at 131072 bytes, whatever ARG_MAX says
+# ---------------------------------------------------------------------
+# Linux caps ONE argument at MAX_ARG_STRLEN = 131072 bytes however much
+# room the 2 MB ARG_MAX leaves, so a PR whose diff was larger failed the
+# exec itself - "/usr/bin/env: Argument list too long", exit 126 - which
+# recorded the Skeptic `unavailable` on every large PR and spent one of
+# GSP_SKEPTIC_MAX_RUNS doing it. Placed last because it force-pushes a
+# very large head onto the corpus fixture's refs/pull/1/head.
+SK201_DOC="$SK/fix/corpus/specs/features/thing/FIX_SPECIFICATION.md"
+python3 - "$SK201_DOC" <<'PY'
+import sys
+with open(sys.argv[1], "a", encoding="utf-8") as fh:
+    for i in range(4000):
+        fh.write("**FR-2%03d.** a row that exists only to make this "
+                 "diff larger than one argv string may be.\n" % i)
+PY
+git -C "$SK/fix/corpus" add -A
+git -C "$SK/fix/corpus" commit -qm "a change far over MAX_ARG_STRLEN"
+git -C "$SK/fix/corpus" push -q --force origin HEAD:refs/pull/1/head
+SK_HEAD5=$(git -C "$SK/fix/corpus" rev-parse HEAD)
+# The arm diffs the head against its merge base with origin/main, which
+# in this fixture is the root commit - origin/main is still the first
+# commit skfix pushed.
+_sk201_root=$(git -C "$SK/fix/corpus" rev-list --max-parents=0 HEAD)
+_sk201_bytes=$(git -C "$SK/fix/corpus" diff "$_sk201_root..HEAD" | wc -c)
+_sk201_bytes=${_sk201_bytes// /}
+[[ $_sk201_bytes -gt 131072 ]] \
+  || fail "#201 the fixture diff is $_sk201_bytes bytes, which is not
+over MAX_ARG_STRLEN and so would not reproduce the failure"; ok
+
+# (a) the bound: the oversized diff reaches the role, cut, with a marker
+# that names its original size and how to read the rest - and the run
+# succeeds, with the parameter list FR-006 fixes unchanged.
+SK_FILES=$(skfiles sk201 specs/features/thing/FIX_SPECIFICATION.md)
+skenv "$SK/env-sk201.json" spec SLIMMER "$SK_HEAD5" "$SKPT_SPEC"
+_SKCX="$SK/run-201-bound"; mkdir -p "$_SKCX"
+skarm "$_SKCX" "$SK_HEAD5" "$SK_FILES" "$SK/env-sk201.json" \
+  SK_GOOSE_ARGV0="$_SKCX/goose.argv0"
+[[ $SKRC -eq 0 ]] \
+  || fail "#201 a PR whose diff is over MAX_ARG_STRLEN exited $SKRC:
+$(tail -5 "$_SKCX/err")"; ok
+[[ $(skgoose) -eq 1 ]] \
+  || fail "#201 the oversized PR made no model call"; ok
+python3 - "$_SKCX/goose.argv0" "$_sk201_bytes" <<'PY' \
+  || fail "#201 the bounded parameter list is wrong (see the line above)"
+import re, sys
+args = open(sys.argv[1], "rb").read().split(b"\0")[:-1]
+orig = int(sys.argv[2])
+over = [len(a) for a in args if len(a) > 131072]
+assert not over, "an argv string of %d bytes still reached execve" % (
+    max(over))
+diff = [a for a in args if a.startswith(b"diff=")]
+assert len(diff) == 1, "the diff parameter is not passed exactly once"
+d = diff[0].decode("utf-8", "replace")
+assert "[gsp: TRUNCATED" in d, "the cut diff carries no marker"
+assert "git diff" in d, "the marker does not say how to read the rest"
+m = re.search(r"cut after (\d+) of (\d+) bytes", d)
+assert m, "the marker names no sizes: %s" % d[-300:]
+cut, said = int(m.group(1)), int(m.group(2))
+assert cut < 131072, "the marker says it cut at %d bytes" % cut
+# Within a byte of `wc -c`: the arm's `$(git diff ...)` drops the
+# trailing newline that `wc -c` counts.
+assert abs(said - orig) <= 1, \
+    "the marker says %d bytes where the diff is %d" % (said, orig)
+# FR-006: the same keys as before, and no new path parameter.
+keys = sorted(a.split(b"=", 1)[0].decode()
+              for a in args if b"=" in a and not a.startswith(b"-"))
+assert keys == ["body", "constitution", "diff", "governing_spec", "head",
+                "mode", "pr", "repo", "title"], keys
+PY
+ok
+grep -q '"verdict": "SLIMMER"' "$_SKCX/skeptic"/pr1-*.json \
+  || fail "#201 the oversized PR produced no verdict record"; ok
+[[ $(cat "$_SKCX/skeptic/pr1.runs") == 1 ]] \
+  || fail "#201 the successful run did not charge exactly one run:
+$(cat "$_SKCX/skeptic/pr1.runs")"; ok
+
+# (b) the local exec failure costs nothing. GSP_PARAM_MAX_BYTES above the
+# kernel's own cap puts the whole diff back into one argv string, so this
+# is #201's REAL failure - execve refusing with E2BIG before anything
+# started - and not a stub standing in for it.
+printf 'export const sk201 = 1;\n' > "$SK/fix/corpus/sk201.ts"
+git -C "$SK/fix/corpus" add -A
+git -C "$SK/fix/corpus" commit -qm "a second head over MAX_ARG_STRLEN"
+git -C "$SK/fix/corpus" push -q --force origin HEAD:refs/pull/1/head
+SK_HEAD6=$(git -C "$SK/fix/corpus" rev-parse HEAD)
+skenv "$SK/env-sk201b.json" spec SLIMMER "$SK_HEAD6" "$SKPT_SPEC"
+_sk201_runs=$(cat "$_SKCX/skeptic/pr1.runs")
+_sk201_recs=$(md5sum "$_SKCX/skeptic"/pr1-*.json | md5sum)
+_sk201_calls=$(skgoose)
+skarm "$_SKCX" "$SK_HEAD6" "$SK_FILES" "$SK/env-sk201b.json" \
+  GSP_PARAM_MAX_BYTES=900000
+[[ $SKRC -ne 0 ]] || fail "#201 a local exec failure exited 0"; ok
+grep -q 'Argument list too long' "$_SKCX/err" \
+  || fail "#201 the forced failure is not the E2BIG one:
+$(tail -5 "$_SKCX/err")"; ok
+grep -q 'could not be STARTED' "$_SKCX/err" \
+  || fail "#201 the stop does not say the Skeptic never started:
+$(tail -5 "$_SKCX/err")"; ok
+[[ $(skgoose) -eq $_sk201_calls ]] \
+  || fail "#201 goose ran after an exec that could not happen"; ok
+[[ $(cat "$_SKCX/skeptic/pr1.runs") == "$_sk201_runs" ]] \
+  || fail "#201 a local exec failure charged a Skeptic run: $_sk201_runs
+-> $(cat "$_SKCX/skeptic/pr1.runs")"; ok
+[[ ! -e "$_SKCX/skeptic/pr1-${SK_HEAD6:0:12}.json" ]] \
+  || fail "#201 a local exec failure wrote an 'unavailable' record"; ok
+[[ $(md5sum "$_SKCX/skeptic"/pr1-*.json | md5sum) == "$_sk201_recs" ]] \
+  || fail "#201 a local exec failure changed the per-head records"; ok
+[[ $(skincident skeptic-unavailable) -eq 1 ]] \
+  || fail "#201 the local failure wrote $(skincident skeptic-unavailable)
+skeptic-unavailable rows, want exactly 1 (FR-021)"; ok
+awk -F'\t' '$3=="skeptic-unavailable"{print $5}' "$_SKCX/incidents.log" \
+  | grep -qx local \
+  || fail "#201 the row's result is not 'local':
+$(awk -F'\t' '$3=="skeptic-unavailable"{print $5}' "$_SKCX/incidents.log")"
+ok
+unset _sk201_root _sk201_bytes _sk201_runs _sk201_recs _sk201_calls
 
 # =====================================================================
 # H-01 / H-03: the house rules, on what this unit added
