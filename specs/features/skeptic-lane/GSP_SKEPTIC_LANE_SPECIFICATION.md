@@ -1,19 +1,18 @@
 # GSP Skeptic Lane — One Blocking Push-Back, Fresh Eyes, Every PR
 
 **Specification ID:** ENS-GSP-SKEPTIC-001
-**Status:** `Proposed` — `ENS-GSP-SKEPTIC-001-ADOPT` is `proposed`, so
-drafting, review and the merge of this specification PR may proceed but
-**implementation MUST NOT begin** until that record is `accepted`; the
-merge is the owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
-The six records `-001` to `-005` and `-019` are `accepted` — `-001` to
-`-005` were stated by the owner on 2026-11-20 in issue #171 and in this
-unit's problem statement, `-019` was stated by the owner on 2026-11-26
-(§2.7) — and none of the six is reopened here. The seventeen records
-`-006` to `-018` and `-020` to `-023` are delegated calls recorded
-`proposed` at the defaults §5 is drafted to (ENS-WORKFLOW-001 FR-020);
-none of them gates anything.
-**Version:** 1.1.0
-**Date:** 2026-11-26
+**Status:** `Proposed` — `ENS-GSP-SKEPTIC-001-ADOPT` is `accepted`
+(2026-11-27, `decisions/`); implementation may begin. The merge of
+this specification PR remains the owner's act alone (constitution
+H-05, ENS-WORKFLOW-001 §5). The six records `-001` to `-005` and
+`-019` are `accepted` — `-001` to `-005` were stated by the owner on
+2026-11-20 in issue #171 and in this unit's problem statement, `-019`
+was stated by the owner on 2026-11-26 (§2.7) — and none of the six is
+reopened here. The seventeen records `-006` to `-018` and `-020` to
+`-023` are delegated calls recorded `proposed` at the defaults §5 is
+drafted to (ENS-WORKFLOW-001 FR-020); none of them gates anything.
+**Version:** 1.1.1
+**Date:** 2026-11-27
 **Owners:** the repository owner — adoption, and any of the thirteen
 delegated calls of §0.4 they wish to reverse; no other approver.
 **Governing and related specifications:** ENS-SDS-001 (normative
@@ -43,7 +42,7 @@ joins); ENS-GSP-TELE-001 (FR-017 the correlation record);
 ENS-GSP-SKILL-001 (FR-003 and FR-019, the operator skill and its drift
 guard); ENS-GSP-INSTALL-001 (FR-001/FR-008 the install manifest);
 ENS-GSP-METRICS-001 (§5.6, where §9's metric's threshold row belongs).
-**History:** see specs/changes/, newest v1.1.0
+**History:** see specs/changes/, newest v1.1.1
 
 ## 0. Document control and precedence
 
@@ -162,7 +161,7 @@ H-01's gate is `bash tests/run`, which FR-030 extends with one suite.
 
 | Record | Status | Decided by | Kind |
 |---|---|---|---|
-| ENS-GSP-SKEPTIC-001-ADOPT | proposed | owner | adoption |
+| ENS-GSP-SKEPTIC-001-ADOPT | accepted | owner | adoption |
 | OD-GSP-SKEPTIC-001-001 | accepted | owner | stated |
 | OD-GSP-SKEPTIC-001-002 | accepted | owner | stated |
 | OD-GSP-SKEPTIC-001-003 | accepted | owner | stated |
