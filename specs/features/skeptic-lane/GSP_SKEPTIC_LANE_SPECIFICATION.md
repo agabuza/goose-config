@@ -88,9 +88,10 @@ It leaves to others, explicitly:
   FR-031 item 2 (that document's v1.0.4) and is not edited here.
 - **The checking-role list and the fallback-rung table.** Those are
   ENS-GSP-INDEP-001 FR-008 and FR-020, both closed. `skeptic` was
-  added to them by FR-031 item 1, that document's v1.0.8, and the
-  conditional §5.11 still states is the code's — `bin/gsp` does not
-  yet name `skeptic` in `INDEP_CHECKING_ROLES`.
+  added to them by FR-031 item 1, that document's v1.0.8, and
+  `bin/gsp` already names `skeptic` in both `INDEP_CHECKING_ROLES`
+  and `indep_fallback_vars` (PR #195, merged ahead of this unit's own
+  implementing PR); FR-023 states what that means for `gsp skeptic`.
 - **What "agreed" means, and the stop built on it.** That is
   ENS-WORKFLOW-001 §0.3 as mechanised by ENS-GSP-FREEZE-001 §5.4.
   §5.10 states how the two stops compose and their order; it adds no
@@ -1385,15 +1386,12 @@ own change file and version bump (FR-031 item 1). **That amendment has
 merged** — ENS-GSP-INDEP-001 v1.0.8, 2026-11-22 — so the partition
 above is normative text now, not a pending one.
 
-What is still owed is the **code**, and ENS-GSP-INDEP-001 v1.0.8 says
-so itself: adding `skeptic` to `bin/gsp`'s `INDEP_CHECKING_ROLES` and
-`indep_fallback_vars` is an edit for this document's implementing PR,
-never that amendment's (ENS-GSP-INDEP-001 §5, last non-goal). The
-running `bin/gsp` does not yet name it in either place, so until that
-edit lands `gsp skeptic` runs on its recipe pin and its own
-`GSP_SKEPTIC_*` pins with **no** filter applied. That interval is
-stated here rather than assumed, and it closes inside this unit's own
-implementing PR rather than waiting on another document.
+The **code** half, ENS-GSP-INDEP-001 v1.0.8 named as this document's
+implementing PR's own work, never that amendment's (ENS-GSP-INDEP-001
+§5, last non-goal) — and `bin/gsp` already names `skeptic` in both
+`INDEP_CHECKING_ROLES` and `indep_fallback_vars` (PR #195, merged
+ahead of this unit's own implementing PR). FR-023 states what that
+means for `gsp skeptic` at the implementing PR's own time.
 
 **Its own pins.** `GSP_SKEPTIC_PROVIDER` and `GSP_SKEPTIC_MODEL` are the
 steady-state override, read by `role_override SKEPTIC` exactly as
@@ -2020,10 +2018,10 @@ family, labelled as such on the PR. The residual is accepted for the
 same reason `OD-E00-1` accepted it for review: a Skeptic that parks
 until a vendor recovers is a lane that stops overnight.
 *And:* FR-031's INDEP amendment has merged (v1.0.8, 2026-11-22), so
-the partition is normative; but until this unit's implementing PR adds
-`skeptic` to `bin/gsp`'s `INDEP_CHECKING_ROLES` there is **no** filter
-at all in the running code (§5.11) — stated, not hidden, and the
-interval closes inside this unit's own implementing PR.
+the partition is normative, and `bin/gsp` already names `skeptic` in
+`INDEP_CHECKING_ROLES` (PR #195, merged ahead of this unit's own
+implementing PR) — FR-023 states what that means for `gsp skeptic`
+at the implementing PR's own time (§5.11).
 
 **A Skeptic that always says `PROCEED`.**
 *Noticed by:* §9's verdict mix, which is the metric this unit exists to
@@ -2947,11 +2945,12 @@ each with its own change file and version bump; the third has not:
 1. **ENS-GSP-INDEP-001 v1.0.8** (2026-11-22) — `skeptic` added to
    FR-008's closed checking-role list and a `skeptic` →
    `GSP_SKEPTIC_FALLBACK_` row added to FR-020's table. This one was
-   **ordered before** the Skeptic's implementing PR; what it
-   deliberately did not do is edit `bin/gsp`, which it names as this
-   document's implementing PR's work (its §5), so FR-023's conditional
-   is still live and is now about the code and not about the
-   amendment.
+   **ordered before** the Skeptic's implementing PR; it deliberately
+   did not edit `bin/gsp`, naming that as this document's implementing
+   PR's own work (its §5) — and `bin/gsp` already names `skeptic` in
+   both places (PR #195, merged ahead of this unit's own implementing
+   PR). FR-023 states what that means for `gsp skeptic` at the
+   implementing PR's own time.
 2. **ENS-GSP-SPECQ-001 v1.0.4** (2026-11-22) — FR-012 amended so the
    existence question is no longer `spec-review`'s to raise even as an
    OWNER entry, naming this document as where it lives. Checks a to f
