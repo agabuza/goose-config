@@ -4,13 +4,15 @@
 **Status:** `Accepted` — `ENS-GSP-FREEZE-001-ADOPT` is `accepted`
 (owner, 2026-11-19, in session), so the implementing PR MAY begin;
 merging it is the owner's act alone (constitution H-05,
-ENS-WORKFLOW-001 §5). `OD-GSP-FREEZE-001-001` is also `accepted`,
-reversed from its drafted form (§5.1). Accepting ADOPT does not ratify
-the other eight delegated records, `-002` to `-009`, which stay
-`proposed` calls at the defaults §5 is drafted to
-(ENS-WORKFLOW-001 FR-020) and gate nothing.
-**Version:** 1.1.1
-**Date:** 2026-11-26
+ENS-WORKFLOW-001 §5). `OD-GSP-FREEZE-001-001` is `superseded` by
+`OD-GSP-FREEZE-001-009`, which is `accepted` (owner, 2026-11-27, in
+session) and carries `-001`'s whole call — the range, the boundary,
+the three violation classes — with the `evil-merge` clause narrowed
+(§5.1). Accepting ADOPT does not ratify the remaining seven delegated
+records, `-002` to `-008`, which stay `proposed` calls at the defaults
+§5 is drafted to (ENS-WORKFLOW-001 FR-020) and gate nothing.
+**Version:** 1.1.0
+**Date:** 2026-11-27
 **Owners:** the repository owner — adoption, and the nine delegated
 calls of §0.4 should they wish to reverse any; no other approver.
 **Governing and related specifications:** ENS-SDS-001 (normative
@@ -28,7 +30,7 @@ runs beside); ENS-GSP-CONT-001 (FR-006 the per-PR case file that holds
 the single-use override marker); ENS-GSP-SKILL-001 (FR-003 and FR-019,
 the operator skill and its drift guard); ENS-GSP-METRICS-001 (§5.6, the
 threshold surface §9 hands its metric to).
-**History:** see specs/changes/, newest v1.1.1
+**History:** see specs/changes/, newest v1.1.0
 
 ## 0. Document control and precedence
 
@@ -126,7 +128,7 @@ failure PR agabuza/ensans-storefront#71 actually exhibits (§2.1).
 | Record | Status | Decided by | Kind |
 |---|---|---|---|
 | ENS-GSP-FREEZE-001-ADOPT | accepted | owner | adoption |
-| OD-GSP-FREEZE-001-001 | accepted | owner | delegated |
+| OD-GSP-FREEZE-001-001 | superseded | owner | delegated |
 | OD-GSP-FREEZE-001-002 | proposed | drafter | delegated |
 | OD-GSP-FREEZE-001-003 | proposed | drafter | delegated |
 | OD-GSP-FREEZE-001-004 | proposed | drafter | delegated |
@@ -134,7 +136,7 @@ failure PR agabuza/ensans-storefront#71 actually exhibits (§2.1).
 | OD-GSP-FREEZE-001-006 | proposed | drafter | delegated |
 | OD-GSP-FREEZE-001-007 | proposed | drafter | delegated |
 | OD-GSP-FREEZE-001-008 | proposed | drafter | delegated |
-| OD-GSP-FREEZE-001-009 | proposed | drafter | delegated |
+| OD-GSP-FREEZE-001-009 | accepted | owner | delegated |
 
 **The one thing the owner alone can supply.**
 `ENS-GSP-FREEZE-001-ADOPT` gates implementation. It is now `accepted`
@@ -149,16 +151,19 @@ owner's standing instruction (ENS-WORKFLOW-001 FR-020), recorded
 `proposed` so the owner may reverse it, and each names in its record
 the one-line change that reverses it. §5 is drafted to all nine, so
 none of them blocks drafting, review or — now that ADOPT is accepted —
-building. The owner has already exercised this for one of the nine:
-`-001` is `accepted`, reversed from its drafted form (§5.1); the
-remaining eight stay `proposed`. They are, in one line each:
+building. The owner has already exercised this for two of the nine:
+`-001` is `superseded` by `-009` (§5.1), and `-009` itself is
+`accepted`, carrying `-001`'s whole call with its `evil-merge` clause
+narrowed; the remaining seven stay `proposed`. They are, in one line
+each:
 
-- **-001** *(accepted, reversed, owner, 2026-11-19, in session)* the
-  range is every non-merge commit reachable from head and not
-  reachable from `origin/<base>` — not first-parent-only — so a
-  feature-to-feature merge's own commits are classified too, and a
+- **-001** *(superseded by -009, owner, 2026-11-19 → 2026-11-27, in
+  session)* the range is every non-merge commit reachable from head
+  and not reachable from `origin/<base>` — not first-parent-only — so
+  a feature-to-feature merge's own commits are classified too, and a
   merge commit's own diff against its first parent is checked
-  separately for an evil merge;
+  separately for an evil merge; carried forward verbatim into `-009`,
+  which narrows only the evil-merge clause;
 - **-002** the allowed area under `specs/` is the generated
   `specs/state/**`, an *added* decision record, and `specs/**/qa/**`;
 - **-003** this unit creates no as-built notes area under `specs/`;
@@ -172,14 +177,15 @@ remaining eight stay `proposed`. They are, in one line each:
   record rather than on its merge;
 - **-008** a blocker whose condition is this document's own merge, or
   its reaching Ready, is resolved by its presence on the base branch;
-- **-009** *(proposed, drafter, 2026-11-26, answering issue #197; not
-  applied below — it would narrow `-001`, which is `accepted`, and a
-  proposed call does not silently override an accepted one,
-  ENS-WORKFLOW-001 FR-018)* proposes that `evil-merge` be reported only
-  when the range has an implementation boundary, exempting a boundary
-  of `none`. Until the owner rules, `-001`'s unconditional rule stands
-  in §5.1/FR-002 and a spec-only PR's merge-from-main under the #192
-  shape is still `evil-merge`, routed through §5.6's override.
+- **-009** *(accepted, owner, 2026-11-27, in session, answering issue
+  #197, superseding `-001`)* carries `-001`'s whole call (above) and
+  narrows it on one clause: `evil-merge` is reported only when the
+  range has an implementation boundary, exempting a boundary of
+  `none`. A spec-only PR's merge-from-main under the #192 shape is
+  clean, needing no override. It also closes the review gap the
+  exemption leaves: FR-027 has the next spec review round read the
+  PR's net diff against its base whenever the commits since the last
+  reviewed head include a merge commit.
 
 ### 0.5 Where the version history lives
 
@@ -537,8 +543,9 @@ one file at +22/−16 was six commits (§2.1).
 
 The range is every non-merge commit reachable from `<head>` and not
 reachable from `origin/<base>`, in commit order
-(OD-GSP-FREEZE-001-001, reversed from its drafted first-parent form on
-2026-11-19, in session):
+(OD-GSP-FREEZE-001-009, carrying OD-GSP-FREEZE-001-001's call,
+reversed from its drafted first-parent form on 2026-11-19, in
+session):
 
 ```text
 git -C <main> rev-list --no-merges --reverse origin/<base>..<head>
@@ -568,17 +575,24 @@ that diff touches a
 frozen path that is not already present in the diff either parent
 independently contributes to the merge. An ordinary merge — one that
 only combines its parents' own work — produces no such path and
-passes. `evil-merge` fires unconditionally (OD-GSP-FREEZE-001-001,
-accepted): it does not depend on whether the range has an
-implementation boundary. OD-GSP-FREEZE-001-009 (proposed, drafter,
-issue #197) proposes exempting a boundary of `none` — no commit in the
-range touches a path outside `specs/` — on the reasoning that a
-specification-only branch has no implementation for an amendment to
-travel with. That exemption would narrow `-001`'s accepted rule and is
-not applied here: it stands as an open proposal, and a spec-only PR's
-merge-from-main that hand-resolves a conflict under a frozen path is
-still refused `evil-merge`, through §5.6's per-head override, until the
-owner rules on it.
+passes. `evil-merge` fires only when the range has an implementation
+boundary (OD-GSP-FREEZE-001-009, accepted, owner, 2026-11-27,
+superseding OD-GSP-FREEZE-001-001). Where the boundary is `none` — no
+commit in the range touches a path outside `specs/` — guard 1 reports
+no `evil-merge` on any merge commit the range excludes: FR-002 exists
+to stop a specification change travelling with its implementation, and
+a specification-only branch has no implementation for an amendment to
+travel with. A spec-only PR's merge-from-main that hand-resolves a
+conflict under a frozen path — the #192 shape — therefore passes
+clean, with no override needed. Where the range does have an
+implementation boundary, `evil-merge` fires exactly as `-001`
+specified it, routed through §5.6's per-head override where it fires.
+The residual review gap this narrowing leaves — a hand resolution
+under a frozen path is never diffed by guard 1 once the boundary is
+`none` — is closed one level up, not here: FR-027 (§8.8) has the next
+spec review round read the PR's net diff against its base whenever the
+commits since the last reviewed head include a merge commit, so the
+resolution is still read, line by line, in the round that follows.
 
 **The frozen set.** A changed path is **frozen** when it is any of:
 
@@ -611,7 +625,8 @@ frozen, whatever the record says. Reading the field instead would make
 the guard's verdict depend on the very value the offending commit is
 changing.
 
-**The implementation boundary** (OD-GSP-FREEZE-001-001). Walking the
+**The implementation boundary** (OD-GSP-FREEZE-001-009, carrying
+OD-GSP-FREEZE-001-001's call). Walking the
 range in commit order, the boundary is the **first commit that touches
 at least one path outside `specs/`**. Before it, the branch is still
 doing steps 1–2. At and after it, the branch has pushed
@@ -631,10 +646,13 @@ forbids and §2.2 is the only thing that permits. `evil-merge`'s rule in
 full: a merge commit's own diff against its first parent touches a
 frozen path that neither parent independently contributes to the
 merge — a specification edit smuggled in on the merge commit itself,
-rather than carried in by either parent's own history. `evil-merge` is
-reported against the merge commit itself, which the range never walks,
-so it is always printed as its own line rather than folded into a
-boundary position.
+rather than carried in by either parent's own history — **and the
+range has an implementation boundary** (OD-GSP-FREEZE-001-009); a
+boundary of `none` reports no `evil-merge` line at all, whatever the
+merge commit's own diff carries. `evil-merge` is reported against the
+merge commit itself, which the range never walks, so where it is
+reported it is always printed as its own line rather than folded into
+a boundary position.
 
 **What the rule does to the real branches.** Every shape in §2 is
 decided without a judgement call:
@@ -650,7 +668,7 @@ decided without a judgement call:
 | the §2 step 5 shape | spec commits, then code | clean |
 | `Merge origin/<base>` alone | nothing of its own | clean |
 | a feature-to-feature merge | `specs/` edit, 2nd parent | `late` |
-| #192: spec-only PR | merge, hand resolution under specs/ | `evil-merge` |
+| #192: spec-only PR | Merge origin/main, hand resolution under specs/ | clean |
 
 The three merge rows above, in full: a `Merge origin/<base>` commit
 that carries nothing of its own is clean because every commit it
@@ -659,11 +677,10 @@ merge whose non-first parent carries a `specs/` edit is `late`, naming
 that parent's commit, because the edit reaches head only through the
 merge's second parent. #192's merge carries its own conflict
 resolution against a frozen path — `specs/changes/` — in its diff
-against its first parent, so it is `evil-merge` under `-001`'s
-unconditional rule, needing §5.6's per-head override; OD-GSP-FREEZE-001-009
-(proposed, drafter) proposes exempting this shape when the range's
-boundary is `none`, but that narrows an accepted record and stands
-open for the owner (issue #197).
+against its first parent, but every one of #192's own commits is
+under `specs/`, so its boundary is `none`, and OD-GSP-FREEZE-001-009
+(accepted, owner, superseding `-001`) exempts this shape: no
+`evil-merge`, no override needed (issue #197, resolved).
 
 ### 5.2 Guard 1: the allowed exceptions, named exactly
 
@@ -1208,11 +1225,12 @@ fetch — never a silent pass.
 a lockfile bump or a `.gitignore` line.**
 *Noticed by:* the operator, at a refusal naming a specification commit
 that was legitimately part of a step-1 push.
-*Mitigation:* `OD-GSP-FREEZE-001-001` (`accepted`, 2026-11-19, in
-session) names this exact shape — a revert, a lockfile bump or a
-`.gitignore` line as the first commit outside `specs/` — as its own
-`revisit_when`; the 2026-11-19 reversal settled the range's merge
-handling and left this trigger open. §5.6's override is the route
+*Mitigation:* `OD-GSP-FREEZE-001-009` (carrying
+`OD-GSP-FREEZE-001-001`'s call, `accepted`, 2026-11-19 reversal,
+2026-11-27 ratification, in session) names this exact shape — a
+revert, a lockfile bump or a `.gitignore` line as the first commit
+outside `specs/` — as its own `revisit_when`, carried forward
+unaffected by either round. §5.6's override is the route
 until it fires.
 
 **A hand-edited `specs/state/*.md` passes because its generator header
@@ -1284,17 +1302,19 @@ the exact form it requires. A refusal that does not say what to do
 next is a refusal that gets worked around.
 
 **A spec-only PR's routine merge-from-main hand-resolves a conflict
-under a frozen path and is refused `evil-merge`, making the owner a
-step in every such merge (issue #197).**
-*Noticed by:* the operator, at exit 6, on every spec PR's
-merge-from-main that touches `specs/changes/` or another frozen path
-in its own conflict resolution.
-*Open:* OD-GSP-FREEZE-001-009 (proposed, drafter) proposes exempting
-this shape when the range's implementation boundary is `none`, but
-that would narrow `-001`'s accepted, unconditional rule, which a
-proposed delegated call may not do silently. Until the owner rules,
-§5.6's per-head override is the route, spent once per head as it
-already is for a real guard-1 refusal.
+under a frozen path, and guard 1's merge-diff check can no longer see
+the resolution to refuse or pass it (issue #197, resolved).**
+*Noticed by:* the operator, originally at exit 6 on every spec PR's
+merge-from-main that touched `specs/changes/` or another frozen path
+in its own conflict resolution, before OD-GSP-FREEZE-001-009.
+*Mitigation:* `-009` (accepted, owner, 2026-11-27) exempts `evil-merge`
+where the range's implementation boundary is `none`, so a spec-only
+PR's merge-from-main is clean and needs no override. The resolution it
+stops diffing is still read: FR-027 (§8.8) has the next spec review
+round read the PR's net diff against its base whenever the commits
+since the last reviewed head include a merge commit, so a spec-only
+PR's own review rounds — which always run, unlike an implementation
+PR's — still see the resolution line by line.
 
 ## 8. Functional requirements
 
@@ -1326,10 +1346,11 @@ to append-and-fail leaves both shim logs empty.
 computes the range of §5.1 — `git rev-list --no-merges --reverse
 origin/<base>..<head>`, with each commit's changed paths read by
 `git show --name-status --format=` or an equivalent per-commit call —
-and separately diffs every merge commit reachable from `<head>` and
-not from `origin/<base>` — found with `git rev-list --merges --reverse
-origin/<base>..<head>` — against its first parent for an evil merge,
-then prints one tab-separated line per violation:
+and, only where that range's boundary is not `none`
+(OD-GSP-FREEZE-001-009), separately diffs every merge commit reachable
+from `<head>` and not from `origin/<base>` — found with `git rev-list
+--merges --reverse origin/<base>..<head>` — against its first parent
+for an evil merge, then prints one tab-separated line per violation:
 
 ```text
 <class>\t<commit>\t<path>
@@ -1338,15 +1359,24 @@ then prints one tab-separated line per violation:
 `<class>` is `mixed`, `late` or `evil-merge` exactly as §5.1 defines
 them. A `boundary\t<commit>` line is printed before the violations, or
 `boundary\tnone` where no commit in the range touches a path outside
-`specs/`. Order is commit order, then path order inside a commit, with
-every `evil-merge` line printed last, after the range's own
-violations, because it names a commit the range itself excludes.
+`specs/`. A `boundary\tnone` range reports no `evil-merge` line at
+all, whatever a merge commit's own diff against its first parent
+carries — a specification-only branch has no implementation for an
+amendment to travel with, so FR-002 does not run the merge-diff check.
+Order is commit order, then path order inside a commit, with every
+`evil-merge` line printed last, after the range's own violations,
+because it names a commit the range itself excludes.
 *Acceptance:* `tests/freeze` builds the eight branch shapes §5.1's last
 table names as fixture repositories and asserts the exact line set for
 each, including that a `Merge origin/<base>` carrying nothing of its
 own yields none, that the spec-then-code shape yields none, and that a
 feature-to-feature merge whose non-first parent carries a `specs/`
-edit yields exactly one `late` line naming that parent's commit.
+edit yields exactly one `late` line naming that parent's commit. It
+also asserts the #192 shape: a spec-only branch (boundary `none`)
+whose merge carries a hand resolution under `specs/changes/` yields no
+violation lines at all, and the same shape with one commit added
+outside `specs/` (boundary present) yields exactly one `evil-merge`
+line naming the merge commit and the frozen path.
 
 **FR-003.** The frozen set and the allowed area are **declared data at
 the top of the helper**, one entry per rule, not expressions buried in
@@ -1712,6 +1742,42 @@ unit returns to step 1.
 origin/main...HEAD` on the implementing branch touches no path under
 `recipes/` and no file under `.github/`, and that `gsp help`'s command
 table is byte-identical to `origin/main`'s.
+
+### 8.8 The review gap OD-GSP-FREEZE-001-009 leaves open
+
+| ID | Requirement |
+|---|---|
+| **FR-027** | A merge in the unreviewed range reads the PR's net diff. |
+
+**FR-027.** `-009`'s boundary-gated `evil-merge` exemption (§5.1)
+stops guard 1 diffing a spec-only PR's merge commit, which is correct
+only because that merge's own lines are still read in the PR's next
+spec review round. `recipes/spec-review.yaml` step 3
+(`recipes/spec-review.yaml:217-219`) narrows round ≥ 2 to `git diff
+<prev-sha>..HEAD`, computed against the previous reviewed head — a
+range that, by itself, does not reliably carry a merge commit's own
+conflict-resolution lines apart from whatever the base independently
+changed since `<prev-sha>`. When the commits since the last reviewed
+head include a merge commit, the next spec review round MUST instead
+read the PR's **net diff against its base** — `git diff
+origin/<base>...HEAD` — in place of `git diff <prev-sha>..HEAD`, so
+the round sees the merge's resolution without the base's own changes
+mixed into the same line set. Round 1 (no previous reviewed head) is
+unaffected: it already reads the whole diff. This requirement, and
+its implementing site, are not this unit's: `recipes/spec-review.yaml`
+is the implementing site, and FR-026 forbids the guard-1/guard-2
+implementing PR for this document from touching any file under
+`recipes/`, so a later, separate implementing PR carries it.
+`GSP_SKEPTIC_LANE_SPECIFICATION.md:348` cites the same recipe step,
+for an unrelated reason (anchoring the Skeptic's denial of prior-round
+context); that document is not amended by this change.
+*Acceptance:* a fixture PR whose commits since `previous_reviewed_sha`
+include one merge commit is reviewed against `git diff
+origin/<base>...HEAD`, and an otherwise-identical fixture with no
+merge commit in that range is reviewed against `git diff
+<prev-sha>..HEAD` as before; asserted by the spec-review recipe's own
+test coverage when it is written, not by `tests/freeze` (§8.7,
+FR-026).
 
 ## 9. Success metric
 

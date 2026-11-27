@@ -1,6 +1,6 @@
 id: OD-GSP-FREEZE-001-001
 title: Where is the implementation boundary on a branch?
-status: accepted
+status: superseded
 decided_by: owner (2026-11-19, in session)
 date: 2026-11-19
 scope: ENS-GSP-FREEZE-001 §5.1, FR-002, FR-003, FR-025
