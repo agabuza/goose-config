@@ -1814,7 +1814,16 @@ fi
 
 # FR-008: the checking roles, closed and in ONE place. Any other recipe
 # takes the no-op path, where no ledger and no registry read is made.
-INDEP_CHECKING_ROLES="spec-review spec-verify pr-review
+#
+# `skeptic` joined the list in ENS-GSP-INDEP-001 v1.0.8 (PR #190, the
+# amendment ENS-GSP-SKEPTIC-001 FR-031 item 1 ordered): the Skeptic
+# checks a branch for its own recorded author, so it must not be a model
+# of the family that wrote it either. Until this line it was outside the
+# list and ENS-GSP-SKEPTIC-001 FR-023's interval held - the lane ran on
+# its recipe pin with no filter, no ledger read and no registry read.
+# It is last on the first line rather than beside spec-paraphrase so the
+# name is findable on the assignment itself.
+INDEP_CHECKING_ROLES="spec-review spec-verify pr-review skeptic
 spec-review-amendment pr-review-amendment spec-paraphrase"
 # FR-007: the author roles, likewise. A role outside this list records
 # nothing - the ledger holds work that landed, by a writer.
@@ -1838,7 +1847,7 @@ indep_author_role() { [[ " $INDEP_AUTHOR_ROLES " == *" $1 "* ]]; }
 # name the way role_override assembles its own (bin/gsp:38-48). FR-025 is
 # the reason: tests/skill rejects a profile that assigns a GSP_* name no
 # code reads, and a prefix built at run time is a name that guard cannot
-# find. All ten literals live here.
+# find. All twelve literals live here.
 indep_fallback_vars() {   # indep_fallback_vars <recipe> -> "<PROV> <MODEL>"
   case $1 in
     pr-review)
@@ -1856,13 +1865,13 @@ indep_fallback_vars() {   # indep_fallback_vars <recipe> -> "<PROV> <MODEL>"
     spec-paraphrase)
       printf '%s %s' GSP_PARAPHRASE_FALLBACK_PROVIDER \
                      GSP_PARAPHRASE_FALLBACK_MODEL ;;
-    # ENS-GSP-SKEPTIC-001 FR-024: the Skeptic's one named fallback rung,
-    # written out in full here for the same reason the ten above are -
-    # tests/skill rejects a profile assigning a GSP_* name no code reads,
-    # and a prefix built at run time is a name that guard cannot find.
-    # The row ENS-GSP-INDEP-001 FR-020's own table is owed by FR-031's
-    # first amendment; until that merges this row is the only one, and
-    # `skeptic` is not in INDEP_CHECKING_ROLES, so no filter consults it.
+    # ENS-GSP-INDEP-001 FR-020 (v1.0.8) and ENS-GSP-SKEPTIC-001 FR-024:
+    # the Skeptic's one named fallback rung, written out in full here for
+    # the same reason the ten above are - tests/skill rejects a profile
+    # assigning a GSP_* name no code reads, and a prefix built at run
+    # time is a name that guard cannot find. FR-020's own table carries
+    # this row from v1.0.8, and INDEP_CHECKING_ROLES above now names
+    # `skeptic`, so the append and the partition read it like the rest.
     skeptic)
       printf '%s %s' GSP_SKEPTIC_FALLBACK_PROVIDER \
                      GSP_SKEPTIC_FALLBACK_MODEL ;;
@@ -2034,6 +2043,17 @@ indep_round_write() {   # indep_round_write <provider/model>
     "$(printf '%s' "${INDEP_TAIL_KEYS:-}" | tr '\n' ',')" \
     > "$GSP_ROUND_RECORD" 2>/dev/null || true
 }
+
+# ENS-GSP-LADR-001 FR-012's `local` class, made visible to the CALLER.
+# A caller that charges a budget for a model call has to be able to tell
+# "every rung was asked and refused" from "no rung was ever asked,
+# because gsp could not start one" - the second is gsp's own bug and
+# must cost nothing (#201). goose_run returns this in place of 1 on that
+# one path, so no caller has to re-classify a capture it does not own.
+# Every other caller tests `if ! goose_run`, which any non-zero value
+# satisfies identically. 126 is the shell's own "found it, could not
+# execute it", which is exactly what happened.
+GOOSE_LOCAL_RC=126
 
 goose_run() {
   local recipe=$1; shift
@@ -2813,7 +2833,7 @@ goose_run() {
           if [[ -n $_alog ]]; then
             note "  the attempt's own output: $_alog"
           fi
-          return 1 ;;
+          return "$GOOSE_LOCAL_RC" ;;
         timeout)
           # FR-006. No same-rung retry: the budget already gave this one
           # a full wall clock, and a second attempt just spends it twice.
@@ -3146,6 +3166,41 @@ constitution_text() {
   elif [[ -r $MAIN/specs/README.md ]]; then spec_section "$MAIN/specs/README.md" 3
   else echo "not supplied - read specs/README.md section 3 yourself."; fi
 }
+
+# One `--params key=<value>` is ONE argv string, and Linux caps a single
+# argv string at MAX_ARG_STRLEN = 131072 bytes whatever the 2 MB ARG_MAX
+# says. So a value over 128 KB does not truncate, does not warn and does
+# not reach a provider: `execve` itself refuses with E2BIG, /usr/bin/env
+# prints "Argument list too long", and the attempt is classified `local`
+# - gsp's own failure before Goose was ready (#201: a 134,777-byte diff
+# made every Skeptic run on that PR unavailable and spent a run of its
+# budget doing it).
+#
+# Every value a caller knows can be large therefore comes through here
+# first. The cap is deliberately well under the kernel's: the marker,
+# the `key=` prefix, the other parameters and the whole environment
+# share the one exec.
+#
+# The value arrives on stdin, not in argv - `printf` is a builtin, so no
+# exec happens between the caller and the bound, which is the point. The
+# slice is decoded with errors="ignore" so a cut that lands mid-rune
+# drops the partial character rather than handing a recipe invalid UTF-8.
+param_bound() {   # param_bound <label> <how-to-read-the-rest> <value>
+  printf '%s' "$3" | python3 -c '
+import sys
+label, hint, cap = sys.argv[1], sys.argv[2], int(sys.argv[3])
+raw = sys.stdin.buffer.read()
+if len(raw) <= cap:
+    sys.stdout.buffer.write(raw)
+    sys.exit(0)
+sys.stdout.write(raw[:cap].decode("utf-8", "ignore"))
+sys.stdout.write(
+    "\n\n[gsp: TRUNCATED - this %s was cut after %d of %d bytes to stay "
+    "under the kernel limit of 131072 bytes on one argument. %s]\n"
+    % (label, cap, len(raw), hint))
+' "$1" "$2" "${GSP_PARAM_MAX_BYTES:-100000}"
+}
+
 # ENS-GSP-SPECQ-001 FR-003: the house skeleton a drafting recipe is handed,
 # read from `templates/spec-skeleton.md` inside the recipe directory
 # GOOSE_RECIPE_PATH selects - so the one override that selects a recipe
@@ -6273,7 +6328,31 @@ review)
   # ENS-GSP-FREEZE-001 FR-009: guard 1, this arm's first model-free
   # statement after its need_pr guard and before any clone, worktree,
   # quota lane gate, body fetch or model call.
-  spec_freeze_guard "$pr"
+  #
+  # ENS-GSP-FREEZE-001 §5.3/§5.7: guard 1 does NOT run on the
+  # specification side, and `specreview` - with `specloop`, `define`
+  # and `feature` reaching it through that arm - enters here by `exec`,
+  # not by calling this arm's code. So this arm cannot tell a spec-side
+  # entry from a bare `gsp review <pr>` unless it is told: the
+  # specreview arm passes GSP_SPEC_SIDE_REVIEW across that exec, bound
+  # to the PR number it was handed. Issue #197 is what happens without
+  # it - `gsp specreview 192` refused a specification-ONLY PR at exit 6
+  # over its own merge of the base.
+  #
+  # The recipe name alone will not do. GSP_REVIEW_RECIPE is a
+  # documented operator knob (`gsp --help`), so a profile or a shell
+  # exporting `spec-review` would disarm guard 1 on an implementation
+  # PR - the one thing the guard exists for. Both halves are required,
+  # and the marker must name THIS PR, so neither a stale export nor a
+  # hand-set recipe can waive FR-002. Waiving it stays
+  # GSP_SPEC_FREEZE_OVERRIDE's job, and the operator's (§5.6).
+  if [[ ${GSP_SPEC_SIDE_REVIEW:-} == "specreview:$pr" \
+        && ${GSP_REVIEW_RECIPE:-} == spec-review ]]; then
+    note "guard 1 not run on #$pr: this is the specification side," \
+         "entered through specreview (ENS-GSP-FREEZE-001 §5.3)"
+  else
+    spec_freeze_guard "$pr"
+  fi
   # FR-010/FR-011, first thing: the cap is per-PR state, so a MANUAL review
   # is checked exactly like one a loop drove. Nothing is cloned, installed or
   # paid for past this point once the cap is spent.
@@ -8652,7 +8731,17 @@ specreview)
   [[ -n ${GSP_SPEC_REVIEW_MODEL:-${GSP_REVIEW_MODEL:-}} ]] \
     && _sr+=(--model "${GSP_SPEC_REVIEW_MODEL:-$GSP_REVIEW_MODEL}")
   quota_lane_gate spec-review "${_sr[@]}"
-  GSP_REVIEW_RECIPE=spec-review \
+  # ENS-GSP-FREEZE-001 §5.3: the specification side, where editing
+  # `specs/` is the point, so guard 1 does not run here. This arm owns
+  # no guard call to omit - it `exec`s the `review` arm, which does own
+  # one - so the exemption has to travel with the exec. This marker is
+  # it: internal, not an operator knob, and bound to the PR number this
+  # invocation was given, so it exempts exactly the review it hands off
+  # and no later one. `review` additionally requires the recipe below
+  # to be `spec-review`; see its own comment for why neither half is
+  # enough alone (issue #197).
+  GSP_SPEC_SIDE_REVIEW="specreview:$1" \
+    GSP_REVIEW_RECIPE=spec-review \
     GSP_REVIEW_PROVIDER=${GSP_SPEC_REVIEW_PROVIDER:-${GSP_REVIEW_PROVIDER:-}} \
     GSP_REVIEW_MODEL=${GSP_SPEC_REVIEW_MODEL:-${GSP_REVIEW_MODEL:-}} \
     exec "$0" review "$@"
@@ -8789,14 +8878,22 @@ skeptic)
   # this arm selects no later tier.
   quota_lane_gate skeptic "${SKEPTIC_OVERRIDE[@]}"
   # --- step 6: the one GitHub read, and the mode decided by code.
-  # ONE `gh pr view`, carrying all four facts. FR-003 names the file
-  # list as coming from one such call; the head keys the record, and the
-  # title and the body are two of §5.3's six inputs. Splitting them into
-  # four calls would make the mode's call the fourth and not the one.
+  # ONE `gh pr view`, carrying all five facts. FR-003 names the file
+  # list as coming from one such call; the head keys the record, the
+  # title and the body are two of §5.3's six inputs, and the head
+  # branch is ENS-GSP-INDEP-001 FR-013's value for this arm. Splitting
+  # them into five calls would make the mode's call the fifth and not
+  # the one.
+  # ENS-GSP-INDEP-001 FR-013: `headRefName` rides along on this one
+  # read rather than costing a `pr_branch` call of its own. The Skeptic
+  # is a checking role from v1.0.8, so its `goose_run` below must name
+  # the branch under work - and FR-013 forbids deriving it from the
+  # tree, which is detached here by construction (FR-007's clone).
   sk_meta="$CACHE/skeptic-pr$pr.json"
   mkdir -p "$CACHE/skeptic"
   if ! gh pr view "$pr" --repo "$REPO" \
-         --json headRefOid,files,title,body > "$sk_meta" 2>/dev/null \
+         --json headRefName,headRefOid,files,title,body \
+         > "$sk_meta" 2>/dev/null \
      || [[ ! -s $sk_meta ]]; then
     command rm -f "$sk_meta"
     incident skeptic-unavailable "skeptic pr#$pr" failed "gh pr view failed"
@@ -8809,9 +8906,10 @@ d = json.load(open(sys.argv[1], encoding="utf-8"))
 with open(sys.argv[2], "w", encoding="utf-8") as fh:
     for f in d.get("files") or []:
         fh.write("%s\n" % f.get("path", ""))
-sys.stdout.write("%s\n%s\n" % (
+sys.stdout.write("%s\n%s\n%s\n" % (
     d.get("headRefOid") or "",
-    " ".join((d.get("title") or "").split())))' \
+    " ".join((d.get("title") or "").split()),
+    d.get("headRefName") or ""))' \
     "$sk_meta" "$sk_files" > "$CACHE/skeptic-pr$pr.ht" 2>/dev/null \
     || { incident skeptic-unavailable "skeptic pr#$pr" failed \
            "unreadable gh pr view payload"
@@ -8822,6 +8920,10 @@ sys.stdout.write("%s\n%s\n" % (
   # sha read its title as the sha.
   sk_head=$(sed -n 1p "$CACHE/skeptic-pr$pr.ht")
   sk_title=$(sed -n 2p "$CACHE/skeptic-pr$pr.ht")
+  # FR-013's value for this arm. A read that cannot name the branch
+  # leaves it empty, which FR-006 and FR-015 turn into an `unverified`
+  # round rather than into a halt - never into a false `verified`.
+  sk_branch=$(sed -n 3p "$CACHE/skeptic-pr$pr.ht")
   sk_body=$(python3 -c 'import json, sys
 sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
                  or "")' "$sk_meta")
@@ -8912,16 +9014,63 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
   # --- step 8: the one model call. FR-006: no `findings`, `prior`,
   # `case_file`, `coverage`, `round`, `focus` or `previous_reviewed_sha`
   # parameter is passed, and no path into $GSP_CACHE is named.
-  sk_runs=$(skeptic_rec bump "$pr")
   sk_raw="$CACHE/skeptic/pr$pr-${sk_head:0:12}.raw.log"
-  if ! ( cd "$REVIEW" && goose_run skeptic "${SKEPTIC_OVERRIDE[@]}" \
-         --params mode="$sk_mode" --params pr="$pr" \
-         --params repo="$REPO" --params head="$sk_head" \
-         --params title="$sk_title" --params body="${sk_body:-none}" \
-         --params diff="$sk_diff" \
-         --params constitution="$(constitution_text)" \
-         --params governing_spec="$sk_spec_text" ) | tee "$sk_raw" >&2
-  then
+  # #201: four of these values can be larger than the 131072 bytes Linux
+  # allows ONE argv string, and a diff over that made every Skeptic run
+  # on such a PR unavailable. Each goes through `param_bound`, which
+  # keeps the parameter list FR-006 fixes unchanged - no new key, and no
+  # path into $GSP_CACHE handed to the role in place of the text. The way
+  # back to the whole of each one is a command or a tracked file in THIS
+  # clone, which is the run's working directory and which the recipe's
+  # developer extension can already read.
+  sk_rest_diff="Re-read any part of it with"
+  sk_rest_diff+=" 'git diff $sk_mb..HEAD' in this directory,"
+  sk_rest_diff+=" which is this PR's own checkout."
+  sk_rest_body="The whole body is on #$pr itself."
+  sk_rest_con="The whole text is specs/constitution.md in this directory."
+  if [[ -n $sk_spec_rel ]]; then
+    sk_rest_spec="The whole document is $sk_spec_rel in this directory."
+  else
+    sk_rest_spec="No file was resolved for it."
+  fi
+  # FR-013: per invocation, never one `export` at arm scope, so no value
+  # of this arm's can reach a child that must compute its own.
+  sk_rc=0
+  ( cd "$REVIEW" && GSP_REVIEW_BRANCH="$sk_branch" \
+      goose_run skeptic "${SKEPTIC_OVERRIDE[@]}" \
+      --params mode="$sk_mode" --params pr="$pr" \
+      --params repo="$REPO" --params head="$sk_head" \
+      --params title="$sk_title" \
+      --params body="$(param_bound "PR body" "$sk_rest_body" \
+                         "${sk_body:-none}")" \
+      --params diff="$(param_bound "PR diff" "$sk_rest_diff" \
+                         "$sk_diff")" \
+      --params constitution="$(param_bound constitution "$sk_rest_con" \
+                                 "$(constitution_text)")" \
+      --params governing_spec="$(param_bound "governing specification" \
+                                   "$sk_rest_spec" "$sk_spec_text")" \
+  ) | tee "$sk_raw" >&2 || sk_rc=$?
+  # ENS-GSP-LADR-001 FR-012's `local` class: no rung was ever asked,
+  # because gsp could not start one - "gsp's own failure, not the
+  # provider's", as the ladder already says when it stops. So it is NOT
+  # "every rung spent or failed": it charges no run of FR-019's budget
+  # and writes no `unavailable` record against a head nothing judged,
+  # because the next run after the fix needs its full budget and an
+  # owner must not be asked to answer a verdict that was never produced.
+  # It is still loud and still counted (FR-021: non-zero, one row).
+  if (( sk_rc == GOOSE_LOCAL_RC )); then
+    incident skeptic-unavailable "skeptic pr#$pr" local \
+      "failed locally before Goose was ready - no run charged"
+    die5 "the Skeptic could not be STARTED on #$pr - gsp failed locally
+     before Goose was ready (see the reason just above). No run of
+     GSP_SKEPTIC_MAX_RUNS was spent and no verdict was recorded, so
+     re-run 'gsp skeptic $pr' once that is fixed. #$pr is NOT ready
+     (FR-021). Trace: $sk_raw"
+  fi
+  # FR-019: the run is charged here, where Goose has demonstrably
+  # started - never ahead of an exec that may never happen.
+  sk_runs=$(skeptic_rec bump "$pr")
+  if (( sk_rc != 0 )); then
     incident skeptic-unavailable "skeptic pr#$pr" failed \
       "every rung spent or failed"
     skeptic_rec write "$pr" "$sk_head" --mode "$sk_mode" \
@@ -9769,7 +9918,7 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      DROPPED and the round refused, never honoured. No author role reads any
      of these, and none of them is an escape hatch.
      Each name is written out in full, not as <name>/_MODEL: FR-020 wants
-     every one of the ten findable by the name an operator exports.
+     every one of the twelve findable by the name an operator exports.
      GSP_REVIEW_FALLBACK_PROVIDER         pr-review
      GSP_REVIEW_FALLBACK_MODEL
      GSP_SPEC_REVIEW_FALLBACK_PROVIDER    spec-review
@@ -10087,6 +10236,20 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            the record, and no value of it waives guard 1
      GSP_REVIEW_RECIPE=<name>  which reviewer recipe `gsp review` runs
                                (pr-review by default; spec-review via specreview)
+     GSP_SPEC_SIDE_REVIEW=specreview:<pr>
+                           INTERNAL MARKER, not an operator knob: how
+                           `gsp specreview <pr>` tells the `review` arm
+                           it `exec`s that this entry is the
+                           specification side, where guard 1 does not
+                           run (ENS-GSP-FREEZE-001 section 5.3).
+                           Setting it alone waives nothing: `review`
+                           honours it only together with
+                           GSP_REVIEW_RECIPE=spec-review AND only when
+                           it names the PR under review, so no stray
+                           export of either disarms guard 1. It is not
+                           the waiver route - waiving guard 1 on an
+                           implementation PR is
+                           GSP_SPEC_FREEZE_OVERRIDE's job, above
 USAGE
   ;;
 *) die "unknown command '$cmd' (try: gsp --help)" ;;
