@@ -6328,7 +6328,31 @@ review)
   # ENS-GSP-FREEZE-001 FR-009: guard 1, this arm's first model-free
   # statement after its need_pr guard and before any clone, worktree,
   # quota lane gate, body fetch or model call.
-  spec_freeze_guard "$pr"
+  #
+  # ENS-GSP-FREEZE-001 §5.3/§5.7: guard 1 does NOT run on the
+  # specification side, and `specreview` - with `specloop`, `define`
+  # and `feature` reaching it through that arm - enters here by `exec`,
+  # not by calling this arm's code. So this arm cannot tell a spec-side
+  # entry from a bare `gsp review <pr>` unless it is told: the
+  # specreview arm passes GSP_SPEC_SIDE_REVIEW across that exec, bound
+  # to the PR number it was handed. Issue #197 is what happens without
+  # it - `gsp specreview 192` refused a specification-ONLY PR at exit 6
+  # over its own merge of the base.
+  #
+  # The recipe name alone will not do. GSP_REVIEW_RECIPE is a
+  # documented operator knob (`gsp --help`), so a profile or a shell
+  # exporting `spec-review` would disarm guard 1 on an implementation
+  # PR - the one thing the guard exists for. Both halves are required,
+  # and the marker must name THIS PR, so neither a stale export nor a
+  # hand-set recipe can waive FR-002. Waiving it stays
+  # GSP_SPEC_FREEZE_OVERRIDE's job, and the operator's (§5.6).
+  if [[ ${GSP_SPEC_SIDE_REVIEW:-} == "specreview:$pr" \
+        && ${GSP_REVIEW_RECIPE:-} == spec-review ]]; then
+    note "guard 1 not run on #$pr: this is the specification side," \
+         "entered through specreview (ENS-GSP-FREEZE-001 §5.3)"
+  else
+    spec_freeze_guard "$pr"
+  fi
   # FR-010/FR-011, first thing: the cap is per-PR state, so a MANUAL review
   # is checked exactly like one a loop drove. Nothing is cloned, installed or
   # paid for past this point once the cap is spent.
@@ -8707,7 +8731,17 @@ specreview)
   [[ -n ${GSP_SPEC_REVIEW_MODEL:-${GSP_REVIEW_MODEL:-}} ]] \
     && _sr+=(--model "${GSP_SPEC_REVIEW_MODEL:-$GSP_REVIEW_MODEL}")
   quota_lane_gate spec-review "${_sr[@]}"
-  GSP_REVIEW_RECIPE=spec-review \
+  # ENS-GSP-FREEZE-001 §5.3: the specification side, where editing
+  # `specs/` is the point, so guard 1 does not run here. This arm owns
+  # no guard call to omit - it `exec`s the `review` arm, which does own
+  # one - so the exemption has to travel with the exec. This marker is
+  # it: internal, not an operator knob, and bound to the PR number this
+  # invocation was given, so it exempts exactly the review it hands off
+  # and no later one. `review` additionally requires the recipe below
+  # to be `spec-review`; see its own comment for why neither half is
+  # enough alone (issue #197).
+  GSP_SPEC_SIDE_REVIEW="specreview:$1" \
+    GSP_REVIEW_RECIPE=spec-review \
     GSP_REVIEW_PROVIDER=${GSP_SPEC_REVIEW_PROVIDER:-${GSP_REVIEW_PROVIDER:-}} \
     GSP_REVIEW_MODEL=${GSP_SPEC_REVIEW_MODEL:-${GSP_REVIEW_MODEL:-}} \
     exec "$0" review "$@"
@@ -10202,6 +10236,20 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            the record, and no value of it waives guard 1
      GSP_REVIEW_RECIPE=<name>  which reviewer recipe `gsp review` runs
                                (pr-review by default; spec-review via specreview)
+     GSP_SPEC_SIDE_REVIEW=specreview:<pr>
+                           INTERNAL MARKER, not an operator knob: how
+                           `gsp specreview <pr>` tells the `review` arm
+                           it `exec`s that this entry is the
+                           specification side, where guard 1 does not
+                           run (ENS-GSP-FREEZE-001 section 5.3).
+                           Setting it alone waives nothing: `review`
+                           honours it only together with
+                           GSP_REVIEW_RECIPE=spec-review AND only when
+                           it names the PR under review, so no stray
+                           export of either disarms guard 1. It is not
+                           the waiver route - waiving guard 1 on an
+                           implementation PR is
+                           GSP_SPEC_FREEZE_OVERRIDE's job, above
 USAGE
   ;;
 *) die "unknown command '$cmd' (try: gsp --help)" ;;
