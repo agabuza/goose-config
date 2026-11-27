@@ -57,6 +57,20 @@ FROZEN = {
     "round-budget":
         "846e89108a8ad134d2e5c99d38602b68e16f306d0f9527b24db02649967bd23b",
 }
+# recipes/spec-review.yaml's version: as FR-011 set it and FR-012's
+# amendment bumped it (H-03). Exact, not a floor like BASE_VERSION's
+# rows: the amendment names the number, so an edit that moves it reds
+# this suite rather than redefining the record.
+REVIEW_VERSION = "2.6.0"
+# sha256 of check f's three rows, newline-joined with a trailing
+# newline, as they read at ENS-GSP-SPECQ-001 v1.0.4's base commit
+# (7e207e3). FR-012 amends only the paragraph that follows them.
+ROWS_SHA = \
+    "5e106110564deb0fc92c664341141fcb7ae642f7231996600c75dba1c24eddf2"
+# FR-012: the one sentence the amendment keeps, word for word. Where it
+# wraps is the implementer's, so it is matched whitespace-normalised.
+KEPT = ("Whether the feature should exist at all is never a finding and"
+        " is never graded.")
 SKEL_REL = "recipes/templates/spec-skeleton.md"
 
 root = sys.argv[1]
@@ -95,6 +109,12 @@ def top_block(text, key):
 
 def sha(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def flat(seq):
+    """Whitespace-normalised prose: FR-012 asserts per ROW, never per
+    line - where a row's prose wraps is the implementer's."""
+    return re.sub(r"\s+", " ", " ".join(seq)).strip()
 
 
 rec = os.path.join(root, "recipes")
@@ -168,14 +188,95 @@ if doc is not None:
     if "lists; it does not decide" not in instr:
         add(3, "spec-research.yaml: `lists; it does not decide` absent")
 
-# --- row 4: check f, and the frozen regions of spec-review.yaml.
+# --- row 4: check f - FR-011's three rows, FR-012's boundary, FR-013's
+# distinction - and the frozen regions of spec-review.yaml.
 doc = docs.get("spec-review.yaml")
 if doc is not None:
+    got = str(doc.get("version", ""))
+    if got != REVIEW_VERSION:
+        add(4, "spec-review.yaml: version is %r, want %s"
+               % (got, REVIEW_VERSION))
     instr = doc.get("instructions") or ""
-    if not any(ln.startswith("f. NECESSITY AND REUSE")
-               for ln in instr.splitlines()):
+    lines = instr.splitlines()
+    MARK = "f. NECESSITY AND REUSE"
+    first = [i for i, ln in enumerate(lines) if ln.startswith(MARK)]
+    if not first:
         add(4, "spec-review.yaml: no `f. NECESSITY AND REUSE` line")
+    else:
+        # f. sits after e. (FR-011)
+        e_at = [i for i, ln in enumerate(lines)
+                if ln.startswith("e. RECORD")]
+        if not e_at or e_at[0] > first[0]:
+            add(4, "spec-review.yaml: check f does not follow check e")
+        # the block runs to the first blank line after it
+        end = first[0] + 1
+        while end < len(lines) and lines[end].strip():
+            end += 1
+        bl = lines[first[0]:end]
+        block = flat(bl)
+        for want in ("MINOR", "remove", "check b", "never graded",
+                     "OD-GSP-SPECQ-001-001"):
+            if want not in block:
+                add(4, "check f does not name %r" % want)
+        # FR-012: the existence question is not check f's to raise in
+        # ANY form, so the whole routing vocabulary is gone from check
+        # f's own block. An OWNER `decisions[]` entry is "never graded"
+        # under the SEVERITY block too, so "never graded" alone would
+        # have readmitted the entry FR-012 removes.
+        for gone in ("OWNER", "decisions[]", "at most one",
+                     "research brief"):
+            if gone in block:
+                add(4, "check f still routes %r" % gone)
+        # FR-012: the one sentence the amendment keeps, word for word.
+        if KEPT not in block:
+            add(4, "check f dropped the kept sentence: %s" % block)
+        # FR-013: the distinction is stated.
+        if "CREATES" not in block and "PR creates" not in block:
+            add(4, "check f does not say the PR creates it: %s" % block)
+        if "already existed" not in block:
+            add(4, "check f omits `already existed`: %s" % block)
+        # FR-012: split at the three row markers, and at the trailing
+        # boundary paragraph. Rows 1 and 3 and the boundary sentence
+        # name neither BLOCKER nor MAJOR; row 2 - the one blocking
+        # route - names check b.
+        marks = [i for i, ln in enumerate(bl)
+                 if re.match(r"^   [123]\. ", ln)]
+        tail = [i for i, ln in enumerate(bl)
+                if marks and i > marks[-1] and re.match(r"^   [A-Z]", ln)]
+        if len(marks) != 3 or not tail:
+            add(4, "check f is not three rows and a boundary: %r"
+                   % (marks + tail))
+        else:
+            rows = [flat(bl[marks[0]:marks[1]]),
+                    flat(bl[marks[1]:marks[2]]),
+                    flat(bl[marks[2]:tail[0]])]
+            boundary = flat(bl[tail[0]:])
+            for name, text in (("row 1", rows[0]), ("row 3", rows[2]),
+                               ("the boundary sentence", boundary)):
+                for grade in ("BLOCKER", "MAJOR"):
+                    if grade in text:
+                        add(4, "%s grades %s: %s" % (name, grade, text))
+            if "check b" not in rows[1]:
+                add(4, "check f row 2 omits check b: %s" % rows[1])
+            if "MINOR" not in rows[0] or "remove" not in rows[0]:
+                add(4, "check f row 1 is not MINOR/remove: %s" % rows[0])
+            if "OD-GSP-SPECQ-001-001" not in rows[2]:
+                add(4, "check f row 3 omits the OD: %s" % rows[2])
+            # FR-012: rows 1 through 3 are byte-identical to the base
+            # commit's - this amendment drops the paragraph after them
+            # and nothing else.
+            rows_sha = sha("\n".join(bl[marks[0]:tail[0]]) + "\n")
+            if rows_sha != ROWS_SHA:
+                add(4, "check f's three rows moved: %s" % rows_sha)
     raw = read(os.path.join(rec, "spec-review.yaml"))
+    # FR-014: no severity class added, and check f never reached the
+    # response block. Both are implied by its frozen sha below; named
+    # here too, so the failure says which way the block went wrong.
+    resp = raw.split("\nparameters:")[0].split("\nresponse:")[1]
+    if "- BLOCKER" not in resp:
+        add(4, "spec-review.yaml: the severity enum vanished")
+    if "NECESSITY" in resp:
+        add(4, "spec-review.yaml: check f leaked into `response:`")
     if sha(top_block(raw, "response")) != FROZEN["response"]:
         add(4, "spec-review.yaml: the `response:` block moved")
     body = top_block(raw, "instructions")
@@ -299,108 +400,12 @@ PY
 ok
 
 # --- FR-011/FR-012/FR-013/FR-014: check f ------------------------------
-# One script over one recipe path, so FR-012's prose rules are asserted
-# both on the real tree and on a throwaway copy carrying the one fault
-# they exist to catch: the retired OWNER routing paragraph, re-added.
-cat > "$Q/checkf.py" <<'PY'
-import hashlib, re, sys, yaml
-raw = open(sys.argv[1], encoding="utf-8").read()
-doc = yaml.safe_load(raw)
-assert str(doc["version"]) == "2.6.0", doc["version"]
-# sha256 of check f's three rows, newline-joined with a trailing
-# newline, as they read at ENS-GSP-SPECQ-001 v1.0.4's base commit
-# (7e207e3). FR-012 amends only the paragraph that follows them, so a
-# diff here reds the suite rather than redefining the baseline.
-ROWS_SHA = "5e106110564deb0fc92c664341141fcb7ae642f7231996600c75dba1c24eddf2"
-instr = doc["instructions"]
-lines = instr.splitlines()
-MARK = "f. NECESSITY AND REUSE"
-first = [i for i, l in enumerate(lines) if l.startswith(MARK)]
-assert first, "no `%s` line" % MARK
-# f. sits after e. (FR-011)
-e_at = [i for i, l in enumerate(lines) if l.startswith("e. RECORD")]
-assert e_at and e_at[0] < first[0], (e_at, first)
-# the block runs to the first blank line after it
-end = first[0] + 1
-while end < len(lines) and lines[end].strip():
-    end += 1
-bl = lines[first[0]:end]
-
-
-def flat(seq):
-    """Whitespace-normalised prose: FR-012 asserts per ROW, never per
-    line - where a row's prose wraps is the implementer's."""
-    return re.sub(r"\s+", " ", " ".join(seq)).strip()
-
-
-block = flat(bl)
-for want in ("MINOR", "remove", "check b", "never graded",
-             "OD-GSP-SPECQ-001-001"):
-    assert want in block, "check f does not name %r" % want
-# FR-012: the existence question is not check f's to raise in ANY form,
-# so the whole routing vocabulary is gone from check f's own block. An
-# OWNER `decisions[]` entry is "never graded" under the SEVERITY block
-# too, so "never graded" alone would have readmitted it.
-for gone in ("OWNER", "decisions[]", "at most one", "research brief"):
-    assert gone not in block, "check f still routes %r" % gone
-# FR-012: the one sentence the amendment keeps, word for word.
-assert ("Whether the feature should exist at all is never a finding and "
-        "is never graded." in block), block
-# FR-013: the distinction is stated.
-assert "CREATES" in block or "PR creates" in block, block
-assert "already existed" in block, block
-# FR-012: split at the three row markers, and at the trailing boundary
-# paragraph. Rows 1 and 3 and the boundary sentence name neither BLOCKER
-# nor MAJOR; row 2 - the one blocking route - names check b.
-marks = [i for i, l in enumerate(bl) if re.match(r"^   [123]\. ", l)]
-assert len(marks) == 3, marks
-tail = [i for i, l in enumerate(bl)
-        if i > marks[2] and re.match(r"^   [A-Z]", l)]
-assert tail, bl[marks[2]:]
-rows = [flat(bl[marks[0]:marks[1]]), flat(bl[marks[1]:marks[2]]),
-        flat(bl[marks[2]:tail[0]])]
-boundary = flat(bl[tail[0]:])
-for name, text in (("row 1", rows[0]), ("row 3", rows[2]),
-                   ("the boundary sentence", boundary)):
-    for forbidden in ("BLOCKER", "MAJOR"):
-        assert forbidden not in text, "%s grades %s: %s" % (
-            name, forbidden, text)
-assert "check b" in rows[1], rows[1]
-assert "MINOR" in rows[0] and "remove" in rows[0], rows[0]
-assert "OD-GSP-SPECQ-001-001" in rows[2], rows[2]
-# FR-012: rows 1 through 3 are byte-identical to the base commit's -
-# this amendment drops the paragraph after them and nothing else.
-rows_raw = "\n".join(bl[marks[0]:tail[0]]) + "\n"
-got = hashlib.sha256(rows_raw.encode("utf-8")).hexdigest()
-assert got == ROWS_SHA, "check f's three rows moved: %s" % got
-# FR-014: no severity class added - the schema's enum is untouched, and
-# check f never reached the response block.
-resp = raw.split("\nparameters:")[0].split("\nresponse:")[1]
-assert "- BLOCKER" in resp, "the severity enum vanished"
-assert "NECESSITY" not in resp, "check f leaked into the response block"
-PY
-python3 "$Q/checkf.py" "$repo/recipes/spec-review.yaml" \
-  || fail "FR-011..FR-014 check f fails its own rules"; ok
-# FR-012 (v1.0.4): the retired routing paragraph, put back in a copy.
-# The real tree's check f must reject it - otherwise the drop is
-# unguarded and a later edit could restore it unnoticed.
-mkdir -p "$Q/f13"
-python3 - "$repo/recipes/spec-review.yaml" "$Q/f13/spec-review.yaml" <<'PY'
-import sys
-t = open(sys.argv[1], encoding="utf-8").read()
-kept = ("     Whether the feature should exist at all is never a"
-        " finding and is never\n     graded.")
-assert kept in t, "the kept sentence moved"
-t = t.replace(kept, kept[:-1] + """: it is at most one OWNER `decisions[]`
-     entry per round, never graded, and only when the research brief named
-     a concrete alternative.""", 1)
-open(sys.argv[2], "w", encoding="utf-8").write(t)
-PY
-python3 "$Q/checkf.py" "$Q/f13/spec-review.yaml" 2>/dev/null \
-  && fail "FR-012 a re-added OWNER routing paragraph passed"; ok
-# FR-014: the response: block still matches the schema tests/verdicts
-# checks structurally, and the four frozen regions have not moved. Both
-# are rows of the FR-015 checker, driven over the real tree below.
+# Every prose rule of check f - FR-011's three rows, FR-012's dropped
+# routing vocabulary and kept sentence, FR-013's distinction, FR-014's
+# untouched response: block - is a row of the FR-015 checker, driven
+# over the real tree and over one fault-carrying copy per rule below.
+# The schema the response: block must keep matching is read here,
+# because tests/verdicts, not this suite, checks it structurally.
 [[ -r $repo/recipes/schemas/review-response.schema.json ]] \
   || fail "FR-014 the review response schema is missing"; ok
 
@@ -815,6 +820,23 @@ open(p, "w", encoding="utf-8").write(t)
 PY
 specq_check "$d" 2>/dev/null \
   && fail "FR-015 an instructions: interpolation passed"; ok
+# 13. FR-012's retired OWNER routing paragraph, re-added to check f.
+# The drop has to be guarded, or a later edit could restore it unseen.
+d=$(qroot f13)
+python3 - "$d/recipes/spec-review.yaml" <<'PY'
+import sys
+p = sys.argv[1]
+t = open(p, encoding="utf-8").read()
+kept = ("     Whether the feature should exist at all is never a"
+        " finding and is never\n     graded.")
+assert kept in t, "the kept sentence moved"
+t = t.replace(kept, kept[:-1] + """: it is at most one OWNER `decisions[]`
+     entry per round, never graded, and only when the research brief named
+     a concrete alternative.""", 1)
+open(p, "w", encoding="utf-8").write(t)
+PY
+specq_check "$d" 2>/dev/null \
+  && fail "FR-012 a re-added OWNER routing paragraph passed"; ok
 
 # §9.3: every recipe still parses, and the lint still reports all clean.
 # The count is the tree's own (the lint's rule: regular *.yaml under
