@@ -1,71 +1,78 @@
 id: OD-GSP-SKEPTIC-001-026
-title: How is ask mode proved, and which of its risks is accepted?
+title: What does an ask verdict do, and how does the owner answer it?
 status: proposed
 decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
 date: 2026-11-25
-scope: ENS-GSP-SKEPTIC-001 §7, §9, FR-035, FR-040
+scope: ENS-GSP-SKEPTIC-001 §5.5, §5.7, §5.13, FR-040
 supersedes: none
-enforced_by: tests/skeptic, FR-040's three named cases
-revisit_when: §9's ask mix is all PROCEED-by-drop over a window
+enforced_by: tests/skeptic, FR-040's no-wait-before-drafting case
+revisit_when: an owner answers `proceed` on every ask over a window
 ---
-**enforced_by:** `tests/skeptic`, FR-040's three named cases — the
-`SLIMMER` fixture whose shim log holds exactly one `goose` call, the
-`PROCEED` fixture that continues to the arm's drafting call, and the
-recipe-content check over the ask question set.
+**enforced_by:** `tests/skeptic`, FR-040's case asserting that a
+`SLIMMER` ask leaves exactly one `goose` call in the shim log — the ask
+itself — no branch, no commit and no PR, and that
+`gsp decide --ask <id> --skeptic proceed` then lets a later re-run of
+the same brief continue.
 
-**revisit_when:** §9's ask mix is all `PROCEED` with every point
-dropped over a window, which is the evidence an exemption from the
-mandatory gate would need — and the one thing that would reopen
-`OD-GSP-SKEPTIC-001-019`'s table or `-002`'s refusal of thresholds.
+**revisit_when:** §9's answered-outcome mix shows `proceed` on every
+ask over a window, which would mean the question is being cleared
+rather than read.
 
-**The call taken: three fixtures carry the owner's requirement, and
-one risk block carries its cost.** The requirement "mandatory first
-step before any implementation starts" is provable in exactly one way
-— by showing that nothing was drafted — so the cases are named in
-FR-040 rather than left to the implementer's judgement:
+**The call taken: §5.5's vocabulary, and a stop before any drafting
+that never waits.** `PROCEED`, `SLIMMER`, `RECONSIDER`, at most three
+points, each naming one of the five areas and a concrete alternative.
+`PROCEED` continues the lane with no owner action and the record says
+the answer was implicit. `SLIMMER` and `RECONSIDER` stop the arm
+before any drafting call, print the points, and then **exit 0** and
+move on — the same no-wait rule `OD-GSP-SKEPTIC-001-019` states for a
+PR head. Two things can happen next, neither of them required: a
+revised brief is re-run as a new ask, or the owner records
+`gsp decide --ask <ask-id> --skeptic proceed` so a later re-run of the
+*same* brief continues with no second model call.
 
-1. a `SLIMMER` ask fixture under which the arm makes **no** `goose`
-   call after the ask, and creates no branch, commit or PR;
-2. a `PROCEED` ask fixture under which the arm continues to its
-   drafting call;
-3. a recipe-content check that the ask question set names exactly the
-   five areas and carries the no-deeper sentence, failing when a sixth
-   area or a line-level instruction appears.
+**Why the same three verdicts and not a new vocabulary.** The question
+is the same question one level earlier, the owner reads both, and a
+second enum would mean a second mapping in `record answered`, a second
+set of §9 counts and two ways to say "go slimmer". One vocabulary, one
+stop, one answered rule.
 
-**Why a shim log and not a prose assertion.** §3.2's lesson is this
-unit's own: a denial that lives in a prompt is a request. "Stops before
-drafting" is only a fact if a `goose` shim that records its argv shows
-one call, so that is what the case asserts — the same shape FR-003's
-"shimmed to fail if it is called" already uses.
+**Why exit 0 and not an exit-7 wait.** `OD-GSP-SKEPTIC-001-019` is the
+owner's 2026-11-26 request that no step in this lane waits on a typed
+command: the arm that already made no `goose_run` call beyond the ask
+itself has nothing left to block on, so it reports the verdict and its
+points and moves on to other work, exactly as a PR-head `RECONSIDER`
+parks its PR and exits 0 rather than stopping. The arms that run ask
+mode run unattended overnight, and an arm that waited at exit 7 for a
+human to type a command would be exactly the pattern `-019` reverses.
 
-**Why the recipe-content check names a count and a negative.** Five
-areas is the owner's number, and a sixth area is the failure mode that
-would arrive quietly — one more bullet in a prompt, added in good
-faith by a later change. A check that counts and that rejects a
-line-level instruction fails that change at the H-01 gate rather than
-in a review a year later.
+**Why two paths forward and not one.** A `SLIMMER` the owner agrees
+with needs a revised brief, and a `SLIMMER` the owner disagrees with
+needs to be overruled on the record. Removing either would make the
+other compulsory: one path would either force a rewrite the owner
+rejects or leave an objection with no route to overrule it. Neither
+path is a wait, because the arm has already exited by the time either
+is taken.
 
-**The risk this record accepts, in one block (§7).** A mandatory gate
-adds latency to every piece of new work, including an ask that is only
-a wording tweak. Both halves are accepted and neither is mitigated by
-an exemption: the owner made the step mandatory in terms, and
-`OD-GSP-SKEPTIC-001-002` already refused size thresholds for the PR
-points on the ground that a threshold is the easiest thing in the
-world to sit just under. What the wording tweak does get is the
-cheapest possible `PROCEED`: the five areas have nothing to say about
-it, every point is dropped as `outside the five areas`, and the
-corrected-down verdict needs no owner action at all.
+**Why an agent may never take the override path.** It is the owner's
+decision surface, so `gsp decide --skeptic` in either form is the
+owner's alone (§5.7). No recipe in this repository names `--skeptic` or
+`--ask`, and `tests/skeptic` asserts that, which is an enforced
+boundary on this corpus's own roles and an honest limit elsewhere — the
+`gh` token's trust model, which is the merge button's too.
 
-**Alternatives considered.** A fourth fixture asserting the five areas
-in the *model's output* — rejected: that asserts a model's compliance,
-which §7's "a Skeptic that always says PROCEED" block already records
-as unmitigable by code. A `GSP_SKEPTIC_ASK_MIN_WORDS` threshold to
-skip tiny briefs — rejected: it is a size threshold under another name,
-and the first thing a brief under time pressure would be trimmed to sit
-under. A separate `tests/ask` suite — rejected: one lane, one suite
-(FR-030), and a second file would need its own fixtures of the same
-two repositories.
+**Alternatives considered.** Advisory ask mode — rejected by the owner
+on "mandatory", and `OD-GSP-SKEPTIC-001-001`'s own argument. A fourth
+verdict for "the brief is too vague to judge" — rejected: that is a
+`RECONSIDER` whose point names the user-experience or architecture area
+and whose alternative is "state the goal", and a fourth value would
+need its own stop, count and answer rule. Letting the Skeptic rewrite
+the brief — rejected: a checking role that writes has destroyed the
+independence that made it worth running (§6). Keeping the exit-7 wait
+and the owner's override as the only way past it, as first drafted —
+superseded by `OD-GSP-SKEPTIC-001-019`'s 2026-11-26 request before this
+record was accepted.
 
-**What reversing it changes.** The three cases become implementer's
-choice and §7 loses one block; nothing in §5.13 moves, which is why
-this record gates nothing.
+**What reversing it changes.** One branch in the arm: `SLIMMER` and
+`RECONSIDER` stop printing and exiting 0, and instead stop at exit 7
+until an owner command clears them. FR-040's no-wait case reds, and
+the gate returns to the shape `OD-GSP-SKEPTIC-001-019` reversed.

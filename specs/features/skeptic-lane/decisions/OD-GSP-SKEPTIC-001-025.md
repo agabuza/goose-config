@@ -1,71 +1,64 @@
 id: OD-GSP-SKEPTIC-001-025
-title: Does ask mode get its own role, seam and budget?
+title: What is ask mode given, and what is it denied?
 status: proposed
 decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
 date: 2026-11-25
-scope: ENS-GSP-SKEPTIC-001 §5.11, §5.13, FR-025, FR-032, FR-039
+scope: ENS-GSP-SKEPTIC-001 §5.3, §5.13, FR-037, FR-039
 supersedes: none
-enforced_by: tests/skeptic, FR-039's seam, quota and turn-cap cases
-revisit_when: ask-mode runs are truncated at the 12-turn cap often
+enforced_by: tests/skeptic, FR-039's map cases and FR-006's parameter
+revisit_when: a point is dropped as evidence-not-in-the-map often
 ---
-**enforced_by:** `tests/skeptic`, FR-039's cases: `GSP_SKEPTIC=off`
-makes an ask arm draft with no model call and one `skeptic-skipped`
-row, a loopback quota seam returning `hard` halts the arm before the
-map is read, and an ask run is launched with a 12-turn cap that
-`GSP_MAX_TURNS_SKEPTIC_ASK` overrides.
+**enforced_by:** `tests/skeptic`, FR-039's drop cases over a fixture
+map — a path the map does not list, a line-level citation — together
+with FR-006's existing assertion over the recipe's declared parameters,
+which ask mode adds none of the denied seven to.
 
-**revisit_when:** ask runs are truncated at the 12-turn cap often
-enough to show the cap is the binding constraint rather than the map's
-size — ENS-GSP-CALIB-001 FR-005's sample is where that shows up.
+**revisit_when:** points are dropped as `evidence not found in the map`
+often enough to suggest the map is too thin to answer the five areas,
+rather than the points being unsupported.
 
-**The call taken: no new role. One smaller turn cap and nothing else.**
-`GSP_SKEPTIC=off` disables ask mode exactly as it disables the PR
-points, and every skip writes one `skeptic-skipped` row through the
-existing `skeptic_skip_row`, naming the arm and the ask id in place of
-a PR. The role's pins (`GSP_SKEPTIC_PROVIDER`/`_MODEL`), its one named
-fallback rung, its `quota_lane_gate skeptic` call, its five incident
-kinds, its wall clock and its context window are the ones §5.11 and
-FR-027 already define. The only difference is the turn cap: **12**, not
-25, with `GSP_MAX_TURNS_SKEPTIC_ASK` as its override.
+**The call taken: the brief plus a high-level map, and nothing else.**
+The inputs are the owner's brief text (the `<change>`/brief argument),
+the target repository's top-level tree, the spec index's ids and titles
+(`gsp index`'s own output), the README's headings — the headings, not
+the bodies — and `constitution_text()`. No source file in full, no test
+file, no diff, no review history, no case file, no round file, no
+`$GSP_CACHE` path of any kind.
 
-**Why 12.** The subject is a brief and a map of a few hundred lines,
-not a repository and a diff. The reviewer floor of 25 exists because
-"a repo read needs it" (§5.11); a map read does not, and a cap that is
-twice what the work needs is a cap that pays for a model's wandering.
-It is a floor for one mode, not a new table arm: `max_turns_floor
-skeptic` still prints 25 for the PR points.
+**Why that map and not more.** The five areas the owner fixed are
+architecture, components, interactions, user experience and overlap
+with existing functionality. A tree answers components; a tree plus the
+spec index answers architecture and overlap; headings answer
+interactions and the user-facing surface. Nothing in the five needs a
+function body, and a role given function bodies will review them —
+which is the depth the same sentence of the owner's request excludes.
 
-**Why one seam and not an ask-only one.** Two seams would mean a host
-where ask mode is off and the PR points are on, which is a
-configuration nobody asked for and a second thing to forget.
-`OD-GSP-SKEPTIC-001-012` already accepted the single seam's honest
-residual — an operator who exports it in a profile — and the same
-`skeptic-skipped` count finds an ask skipped that way.
+**Why the review history is denied in particular.** §2.3's argument
+applies harder here than at a PR head: a model shown the rounds that
+argued an earlier version of this work into existence has been argued
+into the new brief before it reads it. Fresh context is the property
+the whole unit exists to create.
 
-**Why no new role name.** A role is five table arms, an
-`INDEP_CHECKING_ROLES` entry, an `indep_fallback_vars` row, a quota
-gate, a calibration cohort and two pin names. Ask mode differs from the
-PR points by one question set and one cap, which is exactly the
-difference `mode` already carries between `spec` and `code`
-(`OD-GSP-SKEPTIC-001-006`). It also keeps FR-031's first follow-up at
-one line: adding `skeptic` to ENS-GSP-INDEP-001's list covers all three
-modes at once.
+**What this buys besides depth discipline.** Cost. The map is a few
+hundred lines, so ask mode is the cheapest of the three Skeptic points
+even though it runs most often — which is what makes a mandatory gate
+affordable at all (§7).
 
-**One honest consequence.** The calibration cohort now mixes three
-modes, not two, under one `recipe_title`. `-006`'s own `revisit_when`
-already names a cohort that fits no mode as the trigger to split the
-recipe, and ask mode makes that trigger more likely rather than less.
-It is recorded, not hidden.
+**The residual, stated.** A map cannot see that two components with
+unrelated names do the same thing inside. Ask mode will therefore miss
+some overlaps that a full read would catch, and §7 carries that as the
+price of the depth the owner set rather than as a defect to repair by
+widening the input.
 
-**Alternatives considered.** A separate `ask` role and recipe —
-rejected: doubles six tables for one question set. A cheaper provider
-pin for ask mode — rejected: it is the one Skeptic read where a weak
-model is most expensive, because its verdict decides whether anything
-gets written at all; and a second pin pair is a second thing for a
-profile to set. No cap change at all — rejected: it pays reviewer
-turns for a map read on every piece of new work.
+**Alternatives considered.** The whole tree, read-only, as the PR
+points get — rejected: buys excluded depth at review cost on every
+piece of new work. The brief alone, with no map — rejected: four of the
+five areas are unanswerable without one, and a point with no citation
+is dropped by FR-010 anyway, so the verdict would be `PROCEED` by
+construction. A per-repository map file — rejected:
+`OD-GSP-SKEPTIC-001-005` forbids per-repository code, and a checked-in
+map is the first thing to go stale.
 
-**What reversing it changes.** One number in the arm, or — for the
-no-new-role half — a role name added to five tables, two pin names and
-one `INDEP_CHECKING_ROLES` entry, which is a larger change than this
-record.
+**What reversing it changes.** One input list in the arm and one row in
+§5.13's input table; the five-area filter and the question set do not
+move.

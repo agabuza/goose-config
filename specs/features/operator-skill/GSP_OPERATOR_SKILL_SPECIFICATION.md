@@ -1,21 +1,23 @@
 # GSP Operator Skill — One Carried Procedure for Claude Code Sessions
 
 **Specification ID:** ENS-GSP-SKILL-001
-**Status:** `Proposed` — ENS-GSP-SKILL-001-ADOPT and all eight of
-OD-GSP-SKILL-001-001 to -008 are `accepted` in `decisions/` (-007
+**Status:** `Proposed` — ENS-GSP-SKILL-001-ADOPT and all nine of
+OD-GSP-SKILL-001-001 to -009 are `accepted` in `decisions/` (-007
 refines which Claude model reviews when Codex is spent, never the
 identical one; -008 makes Claude the committed default checker for
 every checking role in both profiles and Codex an operator-chosen
-re-pin — see each record's own `date:` field). Building the
-implementing PR may begin.
-**Version:** 1.2.0
-**Date:** 2026-11-26
+re-pin; -009 makes the operator agent run the live install itself and
+removes every wait on an owner command from the procedure — see each
+record's own `date:` field). Building the implementing PR may begin.
+**Version:** 1.3.0
+**Date:** 2026-11-27
 **Owners:** the repository owner (adoption, and the six decisions, all
 accepted 2026-10-22; the two-vendor operating mode of §0.6, decided
 2026-11-09; the interactive brainstorm companion of §0.7, requested
 2026-11-10 and narrowed by their request of 2026-11-25; the
-Claude-first checking mode of §0.6, decided 2026-11-22 and 2026-11-25);
-no other approver.
+Claude-first checking mode of §0.6, decided 2026-11-22 and 2026-11-25;
+the no-owner-command procedure of §0.8, requested 2026-11-26); no
+other approver.
 **Related specifications:** ENS-GSP-INSTALL-001 (FR-001 the manifest and
 its destination mapping, FR-005 the drift surface, FR-007 the banner,
 FR-008 INSTALL.md agreement — this unit amends FR-001 and FR-008, §4.6),
@@ -38,10 +40,10 @@ separate implementing PR, per that document's own §4.4),
 ENS-GSP-SKEPTIC-001 (FR-024 the Skeptic's own
 `GSP_SKEPTIC_PROVIDER`/`_MODEL` steady pin this unit names in a
 profile for the first time, FR-031's item 1 the merged `PR #190`
-fulfils; §5.13 ask mode and its FR-033/FR-034 — the mandatory
+fulfils; §5.13 ask mode and its FR-037/FR-038 — the mandatory
 pre-drafting step `gsp` itself runs, which is why §0.7 and §4.14 no
 longer call the EGM brainstorm the upstream step; that document's
-v1.1.0 and this unit's v1.2.0 are the same specification PR),
+v1.2.0 and this unit's v1.3.0 are the same specification PR),
 and the constitution's H-01, H-02, H-03, H-04, H-05 and H-06.
 
 ## 0. Scope notes and open questions
@@ -114,7 +116,9 @@ requirement in §4 moves. What was accepted:
 Nothing in this document is open. All six delegated calls — the home
 repository, the pointers-not-copies rule, the merge policy, the
 agents-may-iterate grant, the name and the install level — are
-`accepted` (§2.6).
+`accepted` (§2.6). A future delegated record here that supersedes or
+narrows an accepted one is accepted on the owner's merge of the PR
+that records it, per constitution H-07.
 
 ### 0.5 What the implementing PR may not quietly widen
 
@@ -265,7 +269,7 @@ ENS-GSP-SKEPTIC-001 §5.13 is that step: **ask mode**, a skeptic read of
 the owner's own request over five fixed areas, run as the mandatory
 first step of `define`, `specnew`, `specpr`, `feature` and two
 conditional arms, stopping the lane at exit 7 before it drafts
-(ENS-GSP-SKEPTIC-001 FR-033, FR-034). So the hand-off below is **no
+(ENS-GSP-SKEPTIC-001 FR-037, FR-038). So the hand-off below is **no
 longer "the upstream step"**: the mandatory upstream step is ask mode,
 and the brainstorm is an **optional interactive companion** an operator
 may run before writing the brief. It is kept, not retired, because it
@@ -298,6 +302,49 @@ merge policy moves, and neither this PR nor its implementing PR edits
 2026-11-25 narrowing: ask mode's own gate is
 ENS-GSP-SKEPTIC-001's to specify and `gsp`'s to run, and all this
 document does is stop claiming a step that document now owns.
+
+### 0.8 No step waits on an owner command (owner, 2026-11-26)
+
+Overnight 2026-11-26, the live install was stale until the owner ran
+`sync-goose-config --install` by hand (#191), and separate overnight
+PRs sat on `gsp decide <pr> --skeptic …` and on a per-head freeze
+waiver (#192/#197 — a separate ENS-GSP-FREEZE-001 amendment, cited
+here as evidence and not duplicated). The owner, verbatim:
+
+> Regarding the commands, I should not have to be involved in the
+> workflow at all. It should be fully organized and orchestrated by
+> the agent running it (you) or within the GSP functionalities
+> themselves.
+
+This is `OD-GSP-SKILL-001-009` (`accepted`, 2026-11-26). It changes
+two things this skill carries and adds one procedure row:
+
+1. **Hard rule 5 (§4.7 FR-009) is no longer "the owner runs the
+   install."** The operator agent runs `sync-goose-config --install`
+   itself, from a clean checkout of `origin/main`, whenever the drift
+   banner FR-012 names reports the live install is behind. The
+   owner's merge to `main` is the approval of *what* gets installed;
+   running the already-approved install is no longer withheld from
+   the agent. No lane writes the live install any other way — that
+   half of the rule is unchanged.
+2. **Hard rule 1 (§4.7 FR-009) keeps its cap, and adds what happens at
+   it.** The round cap itself is still the owner's to raise (unchanged
+   substance); reaching it with a `BLOCKER` or `MAJOR` still open is
+   now something the operator records in its report and moves past,
+   onto other work, rather than a point where the session waits.
+3. **One new hard rule (§4.7 FR-009, a seventh).** "A verdict or gate
+   is resolved by `gsp`'s own rules; the operator reports, it does not
+   wait." This generalises rules 1 and 5 above and covers every other
+   gate this skill names — the Skeptic's verdict
+   (ENS-GSP-SKEPTIC-001 §5.7, `OD-GSP-SKEPTIC-001-019`) foremost among
+   them, since that document's own resolution rules are what a
+   session operating this skill meets most often.
+
+**What it does not do.** It does not let the operator merge on its
+own authority (H-05, FR-010, hard rule unchanged); it does not let the
+operator touch the live install any way other than
+`sync-goose-config --install` from a clean `origin/main` checkout; and
+it does not reopen any of `OD-GSP-SKILL-001-001` to `-008`.
 
 ## 1. Purpose
 
@@ -557,7 +604,7 @@ hand-off, and one row in `SKILL.md`'s Step 1 that reaches it
 other, and needs no new install rule, no `gsp` code and no recipe
 change.
 
-Also in scope, from v1.2.0 and bounded by §0.7's 2026-11-25
+Also in scope, from v1.3.0 and bounded by §0.7's 2026-11-25
 narrowing: the wording of §0.7 and of §4.14 FR-022 that called the
 brainstorm *the* upstream step or said no lane calls it, which
 ENS-GSP-SKEPTIC-001 §5.13 falsifies. This is a wording reconciliation
@@ -945,21 +992,24 @@ naming that `skills/...` path and exits non-zero.
 
 | ID | Requirement |
 |---|---|
-| **FR-009** | Six hard rules, stated as prohibitions. |
+| **FR-009** | Seven hard rules, stated as prohibitions. |
 | **FR-010** | The merge policy, stated as the skill's own binding text. |
 
-**FR-009.** `SKILL.md` carries these six, each in one or two lines, each
-phrased as what must not happen rather than as advice:
+**FR-009.** `SKILL.md` carries these seven, each in one or two lines,
+each phrased as what must not happen rather than as advice:
 
-1. At the per-PR round cap the owner decides. The cap is the code's —
-   `bin/gsp`'s `CASE_ROUND_CAP_DEFAULT`, which ENS-GSP-CONT-001 owns
-   and ENS-WORKFLOW-001 §2.3's round rule fixes, raised through
-   `GSP_CASE_ROUND_CAP` or the equivalent `--round-cap <n>` /
-   `--round-cap-reason "<why>"` pair (ENS-GSP-CONT-001 FR-015) — so
-   `SKILL.md` names the default's variable, both overrides and
-   `gsp help` as where to read the current value, and states no number
-   (FR-003). The cap is not raised by an agent; a round past it is an
-   owner instruction, recorded as one.
+1. At the per-PR round cap the owner decides whether to raise it. The
+   cap is the code's — `bin/gsp`'s `CASE_ROUND_CAP_DEFAULT`, which
+   ENS-GSP-CONT-001 owns and ENS-WORKFLOW-001 §2.3's round rule fixes,
+   raised through `GSP_CASE_ROUND_CAP` or the equivalent
+   `--round-cap <n>` / `--round-cap-reason "<why>"` pair
+   (ENS-GSP-CONT-001 FR-015) — so `SKILL.md` names the default's
+   variable, both overrides and `gsp help` as where to read the
+   current value, and states no number (FR-003). The cap is not
+   raised by an agent; raising it past the default is an owner
+   instruction, recorded as one. Reaching the cap with a `BLOCKER` or
+   `MAJOR` still open is not a wait: the operator records it in its
+   report and moves on to other work (`OD-GSP-SKILL-001-009`, §0.8).
 2. A PR is merged only on an explicit READY at the *current* head. A
    READY acknowledged against an earlier head is not a READY
    (`bin/gsp:6606` loops again when the head moves past the ack).
@@ -970,9 +1020,21 @@ phrased as what must not happen rather than as advice:
    `git checkout` there.
 5. The live install (`~/.local`, `~/.config/goose`,
    `~/.claude/skills`) is never written except by
-   `sync-goose-config --install`, run by the owner.
+   `sync-goose-config --install`, run only from a clean checkout of
+   `origin/main`. The operator agent runs that command itself whenever
+   the drift banner (FR-012) reports the installed copy is behind
+   `origin/main` — the owner's merge to `main` is the approval of what
+   gets installed, not a second approval this rule still withholds
+   (`OD-GSP-SKILL-001-009`, §0.8). No lane writes the live install any
+   other way.
 6. Another session's lanes, logs, status files and worktrees are never
    touched — not killed, not cleaned, not read-and-acted-on.
+7. A verdict or a gate is resolved by `gsp`'s own rules; the operator
+   reports, it does not wait. This covers every gate this skill
+   names, the Skeptic's verdict foremost
+   (ENS-GSP-SKEPTIC-001 §5.7, `OD-GSP-SKEPTIC-001-019`) — the one an
+   operating session meets most often — and generalises rules 1 and 5
+   above (`OD-GSP-SKILL-001-009`, §0.8).
 
 **FR-010.** `SKILL.md` carries the merge policy as its own binding text,
 not as a pointer, because it is the one rule an agent must not have to
@@ -992,8 +1054,11 @@ resolve a reference to obey (OD-GSP-SKILL-001-003):
 *Acceptance:* `tests/skill` asserts `SKILL.md` names
 `agabuza/ensans-storefront` and `agabuza/goose-config` in its merge
 section, contains the words `never` and `merge authority`, names
-`scripts/merge-gate`, and names `sync-goose-config --install`; and that
-it names `BLOCKER`, `MAJOR` and `READY`.
+`scripts/merge-gate`, and names `sync-goose-config --install`; that it
+names `BLOCKER`, `MAJOR` and `READY`; that hard rule 5's text names
+`origin/main` and does not say the owner alone runs the install; and
+that a seventh hard rule's text contains the words `resolved` and
+`does not wait`.
 
 ### 4.8 The gotchas reference
 
@@ -1035,22 +1100,28 @@ in it.
 
 | ID | Requirement |
 |---|---|
-| **FR-012** | Step one: compare the installed `gsp` with `origin/main`. |
+| **FR-012** | Step one: if behind `origin/main`, self-install, don't wait. |
 
 **FR-012.** `SKILL.md`'s first instruction, before any entry point is
 chosen, is to establish which `gsp` is in play: read the drift banner
 `gsp` already prints at command start
 (`libexec/gsp-drift:155`, `bin/gsp:3695`) and, if it says the installed
-copy is behind `origin/main`, say so in the session before relying on
-any behaviour this skill describes. The skill states the two
-consequences explicitly: a behaviour the skill names may not exist in
-the installed copy, and a lane must then be run from a checkout's own
-`bin/gsp` rather than the installed one. It does not tell the agent to
-run `sync-goose-config --install` itself (FR-009 rule 5).
-*Acceptance:* `tests/skill` asserts `SKILL.md` names
-`origin/main`, `sync-goose-config --install` and `gsp-drift` or the
-banner's own wording, and that the banner's format string
-`installed %s is behind origin/main %s` is still present in
+copy is behind `origin/main`, run `sync-goose-config --install` itself
+from a clean checkout of `origin/main`, before relying on any
+behaviour this skill describes — hard rule 5 (FR-009) is what commits
+the agent to doing this itself rather than waiting on the owner
+(`OD-GSP-SKILL-001-009`, §0.8). A worktree the agent already holds
+that is not itself a clean `origin/main` checkout is not used for the
+install; the skill names taking a fresh one for it, and states that
+the *current* lane may still proceed from that other checkout's own
+`bin/gsp` while the install runs, so the work in front of the agent is
+never blocked on the install completing first.
+*Acceptance:* `tests/skill` asserts `SKILL.md` names `origin/main`,
+`sync-goose-config --install` and `gsp-drift` or the banner's own
+wording; that it instructs the agent to run the install itself rather
+than wait for the owner; that it names a clean `origin/main` checkout
+as the install's own precondition; and that the banner's format
+string `installed %s is behind origin/main %s` is still present in
 `libexec/gsp-drift` at the commit under test.
 
 ### 4.10 The three scripts
@@ -1180,6 +1251,8 @@ Every obligation this document places on the implementing PR's body:
 | §4.13 FR-021 | That the superseded `Peer` tier row is left standing. |
 | §0.6 | OD-GSP-SKILL-001-007's status when the PR opens. |
 | §0.6 | OD-GSP-SKILL-001-008's status when the PR opens. |
+| §0.8 FR-009 | OD-GSP-SKILL-001-009's status; hard rules 1, 5, 7 text. |
+| §0.8 FR-012 | `SKILL.md`'s self-install step, naming `origin/main`. |
 | §4.14 FR-022 | The reference's `wc -l`, and the Step 1 row that reaches it. |
 | §4.14 FR-022 | EGM's install lines and headings, re-read upstream, dated. |
 | §4.14 FR-022 | That no brief is committed; `.gitignore` unchanged. |
@@ -1282,7 +1355,7 @@ more (FR-003): it names EGM's facts, points at EGM's own
 `skills/egm-brainstorm/SKILL.md` for that skill's own rules, and does
 not restate them.
 
-**v1.2.0, and the one sentence this requirement may not carry.** The
+**v1.3.0, and the one sentence this requirement may not carry.** The
 reference and that Step 1 row MUST NOT present the brainstorm as
 mandatory, as a precondition of any entry point, or as the only
 adversarial step before drafting: `gsp`'s ask mode is the mandatory
@@ -1334,7 +1407,7 @@ gate over a file that is deliberately not here (§2).
 by path, so it is reachable; that no file under `skills/` calls the
 brainstorm mandatory, a precondition, or the upstream step, and that
 the reference names ask mode in one line
-(ENS-GSP-SKEPTIC-001 FR-034's second clause); that the reference
+(ENS-GSP-SKEPTIC-001 FR-038's second clause); that the reference
 contains
 `claude plugin marketplace add google/elephant-goldfish-model`,
 `claude plugin install egm@egm`, `/egm:egm-brainstorm`, `gsp define`,
@@ -1388,8 +1461,12 @@ file present (§4.11's final case).
   §5.13's ask mode, which `gsp` runs inside the lane; specifying it,
   gating it or documenting its flags is that document's, not this
   one's (FR-003).
-- Automating the install after a merge: ENS-GSP-INSTALL-001 §0.4 holds
-  that question, and FR-009 rule 5 keeps it the owner's.
+- Automating the install via a merge hook or CI, with no session in
+  the loop at all: ENS-GSP-INSTALL-001 §0.4 holds that question as its
+  own stated non-goal, unamended here. FR-009 rule 5 (§0.8) is
+  narrower and different — an operator agent that notices the drift
+  banner runs the install itself, on the owner's already-given merge
+  approval, which is not an unattended trigger on every merge.
 
 ## 6. Success metric
 
@@ -1471,6 +1548,6 @@ This specification is satisfied when:
 14. No file under `skills/` calls the brainstorm mandatory, a
     precondition or the upstream step, the reference names ask mode in
     one line, and FR-022's brief hygiene is unchanged in substance
-    (§0.7, §4.14 FR-022, ENS-GSP-SKEPTIC-001 FR-034).
+    (§0.7, §4.14 FR-022, ENS-GSP-SKEPTIC-001 FR-038).
 
-**History:** see specs/changes/, newest v1.2.0
+**History:** see specs/changes/, newest v1.3.0

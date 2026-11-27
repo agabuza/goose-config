@@ -1,6 +1,6 @@
 # goose-config Constitution
 
-**Version:** 1.0.1
+**Version:** 1.0.2
 **Status:** Proposed — ENS-GSP-CORPUS-001 FR-002.
 **Load:** every role `gsp` runs in this repository loads this file first.
 
@@ -34,9 +34,21 @@
    (ENS-WORKFLOW-001, in `agabuza/ensans-storefront`) is out of scope
    for specifications in this repository. A change here may harden how
    `gsp` runs that workflow; it may not redefine the workflow itself.
-7. **P-01 Precedence.** This constitution > an accepted decision record >
+7. **H-07 Delegated ratification.** In this repository, a delegated
+   decision record that supersedes or narrows an accepted record is
+   written `status: accepted`, `decided_by: owner (by merge of PR
+   #<n>)`, with the supersession recorded per ENS-WORKFLOW-001 §2.6,
+   and it takes effect when the owner merges that PR. Until the merge
+   it is visible in the PR body's Decisions line as "accepted on
+   merge". A spec reviewer grades such a record on its substance,
+   like any other change, and never raises "needs owner ratification"
+   against it. This does not redefine the storefront workflow (H-06);
+   it only names how this repository's own records take effect (owner,
+   2026-11-27, in session: "yes, and for future I'm accepting this
+   recommendation").
+8. **P-01 Precedence.** This constitution > an accepted decision record >
    the governing specification > `specs/README.md`.
-8. **M-01 Merging.** See H-05 and ENS-WORKFLOW-001 §5 — never merge or
+9. **M-01 Merging.** See H-05 and ENS-WORKFLOW-001 §5 — never merge or
    enable auto-merge.
 
-**History:** see specs/changes/, newest v1.0.1
+**History:** see specs/changes/, newest v1.0.2

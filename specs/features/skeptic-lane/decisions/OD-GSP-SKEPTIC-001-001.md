@@ -30,5 +30,13 @@ separate owner action; the owner's merge is the decision
 and which the owner may flip). The stops refuse `gsp` commands only —
 nothing here gates the merge button (H-05, M-01).
 
+**Narrowed, not reopened, by `OD-GSP-SKEPTIC-001-019`** (owner,
+2026-11-26, ENS-GSP-SKEPTIC-001 §2.7, §5.7). The verdict stays
+blocking and this record's call is not reversed. What narrows is what
+the quoted "final recorded decision" counts as: `gsp` now produces
+that resolution itself (FR-033-FR-036), and `gsp decide <pr>
+--skeptic` is an optional override (FR-015) rather than the only way
+through. A reader of this record alone should read `-019` beside it.
+
 **Not reopened here.** §5 is written to this record. The advisory
 alternative is listed in §6 as *Rejected by owner*.

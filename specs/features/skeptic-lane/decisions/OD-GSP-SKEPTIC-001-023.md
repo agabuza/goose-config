@@ -1,59 +1,48 @@
 id: OD-GSP-SKEPTIC-001-023
-title: Does ask mode replace either of the two PR-point Skeptics?
+title: How does a RECONSIDER verdict resolve without an owner command?
 status: proposed
 decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
-date: 2026-11-25
-scope: ENS-GSP-SKEPTIC-001 §1, §5.9, §5.13, FR-022, FR-038
+date: 2026-11-26
+scope: ENS-GSP-SKEPTIC-001 §5.7, §8.3 FR-036
 supersedes: none
-enforced_by: tests/skeptic, FR-038's three-record lineage case
-revisit_when: a window shows every spec-PR verdict agreeing with the
+enforced_by: tests/skeptic (FR-036's fixtures)
+revisit_when: a parked PR is found to sit unnoticed in the operator's
 ---
-**enforced_by:** `tests/skeptic`, FR-038's cases: an answered ask does
-not make `gsp ready` pass for a PR with no per-head record, a
-`PROCEED` per-head record does not answer an open ask, and a full
-fixture lineage produces three records with one owner question each.
+**revisit_when:** a parked PR is found to sit unnoticed in the
+operator's report often enough that parking alone is not sufficient
+visibility.
 
-**revisit_when:** a window shows every spec-PR verdict repeating its
-ask verdict, which would be evidence the second point is paying for
-information the first already bought.
+**The call taken.** `RECONSIDER` parks the PR — a GitHub draft, a
+`gsp:reconsider` label, one comment carrying the Skeptic's points —
+and the lane exits 0 and moves to other work. The owner's merge (of
+the un-drafted PR) or close is the decision; no `gsp decide` step is
+required to keep other work moving.
 
-**The call taken: no. Three points, in a fixed order, none replacing
-another.** Ask first, on the request; then the specification PR at
-READY; then the implementation PR at READY. FR-022's seven PR-point
-call sites are unchanged by v1.1.0 — not their position, not their
-arms, not their stop, not their message.
+**Why park rather than stop the lane.** `RECONSIDER` means the change
+itself does not make sense as scoped (§5.4) — there is no alternative
+to take automatically, unlike `SLIMMER`. Stopping the whole lane on a
+PR nothing can move automatically would waste every other PR the lane
+could otherwise work on overnight, which is the exact failure the
+owner's 2026-11-26 request names.
 
-**Why they do not collapse into one.** They ask different questions
-about different artefacts. "Should this be built, and is there a
-slimmer way" is answerable from a brief and a map; "is this document
-the right change for this repository" needs the document; "was this
-built the way this repository builds things" needs the diff. A
-`PROCEED` on a brief says nothing about the document the brief
-produced, which is §5.8's own argument one level up: a verdict is bound
-to the thing it judged.
+**Why a draft and not merely a comment.** A plain comment is what the
+problem statement's rejected "advisory only" alternative already is
+(§6); drafting the PR is a mechanical fact a reader of the PR list
+sees immediately, without having to read every comment on every PR to
+find the one the Skeptic parked.
 
-**Why the order is fixed and cheapest-first.** Ask mode is one model
-call against a map; the PR points are one call each against a tree and
-a diff. Putting the cheapest refusal first is `ENS-GSP-FREEZE-001`
-§0.3's rule, which §5.10 already applies to the two stops in a build
-arm, and it means the expensive reads are only ever paid for work an
-ask licensed.
+## Alternatives considered
 
-**What this costs, stated.** Up to three Skeptic calls across the life
-of one piece of work, and up to three owner questions. §7 carries the
-latency of the third one — the new one — and §9 counts all three so the
-cost is a number rather than an impression.
+Leave the PR open and merely comment — rejected; see "advisory only"
+in §6, and the draft is what makes the park visible without a read.
+Close the PR outright — rejected: closing is the owner's act (merge
+or close, per the call above), and a drafter-delegated record closing
+a PR on the owner's behalf would be the write a checking role must
+never make (§6, "Let the Skeptic open the slimmer PR itself").
 
-**Alternatives considered.** Ask mode replaces the spec-PR point —
-rejected: the document is the artefact the owner merges, and the point
-that reads it is the owner's `-003`, an accepted record this drafter
-may not reverse. Ask mode replaces both PR points — rejected for the
-same reason twice over, and it would make the whole gate depend on a
-brief rather than on what was built. One record covering all three —
-rejected: `-014` already settled that a verdict is bound to one
-artefact, and a shared record would license the change it objected to.
+## Risks and failure modes
 
-**What reversing it changes.** Nothing in §5.9 — a reversal here is a
-reversal of `-003` or `-004`, which are the owner's accepted records,
-not this one. What this record can be reversed to is a narrower order:
-dropping the ask point, which is `-019`'s table emptied.
+A parked PR is forgotten because the operator's report is long.
+*Mitigation, partial:* the `gsp:reconsider` label makes it findable by
+`gh pr list --label gsp:reconsider` independent of any one report
+(§9).

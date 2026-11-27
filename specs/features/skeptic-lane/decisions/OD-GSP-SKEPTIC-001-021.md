@@ -1,65 +1,60 @@
 id: OD-GSP-SKEPTIC-001-021
-title: What does an ask verdict do, and how does the owner answer it?
+title: How does a code-mode SLIMMER resolve without an owner command?
 status: proposed
 decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
-date: 2026-11-25
-scope: ENS-GSP-SKEPTIC-001 §5.5, §5.7, §5.13, FR-036
+date: 2026-11-26
+scope: ENS-GSP-SKEPTIC-001 §5.7, §5.8, §8.3 FR-034
 supersedes: none
-enforced_by: tests/skeptic, FR-036's exit-7-before-drafting case
-revisit_when: an owner answers `proceed` on every ask over a window
+enforced_by: tests/skeptic (FR-034's fixtures)
+revisit_when: the acceptance-criterion exception is found to fire on
 ---
-**enforced_by:** `tests/skeptic`, FR-036's case asserting that a
-`SLIMMER` ask leaves exactly one `goose` call in the shim log — the ask
-itself — no branch, no commit and no PR, and that
-`gsp decide --ask <id> --skeptic proceed` then lets the arm continue.
+**revisit_when:** the acceptance-criterion exception is found to fire
+on nearly every `SLIMMER`, which would mean the exception is really
+the common case and the rule should invert.
 
-**revisit_when:** §9's answered-outcome mix shows `proceed` on every
-ask over a window, which would mean the question is being cleared
-rather than read.
+**The call taken.** The lane runs one `gsp fix` round whose brief is
+the Skeptic's own named alternative, through the writer role that
+already exists for exactly this (`pr-fix`), rather than inventing a
+second writer. **Exception:** when `pr-fix` finds the alternative
+would break an acceptance criterion of the governing specification —
+the merged specification being the owner's own prior decision, which
+this unit does not reopen — it makes no change and the record is
+`auto-proceed`, naming the criterion.
 
-**The call taken: §5.5's vocabulary, and a stop before any drafting.**
-`PROCEED`, `SLIMMER`, `RECONSIDER`, at most three points, each naming
-one of the five areas and a concrete alternative. `PROCEED` continues
-the lane with no owner action and the record says the answer was
-implicit. `SLIMMER` and `RECONSIDER` stop the arm at **exit 7** before
-any drafting call, print the points, and name two ways out: re-run with
-a revised brief, or record
-`gsp decide --ask <ask-id> --skeptic proceed` and continue as asked.
+**Why `gsp fix` and not a new mechanism.** `gsp fix <pr>` is already
+the bounded, round-capped way this corpus turns a named critique into
+a diff; ENS-GSP-CONT-001 already owns its round machinery. Building a
+second writer for the Skeptic's own alternative would duplicate it for
+no capability, the same reasoning `OD-GSP-SKEPTIC-001-017` already
+gives for not duplicating the capture scan.
 
-**Why the same three verdicts and not a new vocabulary.** The question
-is the same question one level earlier, the owner reads both, and a
-second enum would mean a second mapping in `record answered`, a second
-set of §9 counts and two ways to say "go slimmer". One vocabulary, one
-`exit 7`, one answered rule.
+**Why the acceptance-criterion exception, and why the fix writer
+decides it.** A merged specification is the owner's own standing
+decision (H-05); an automatic slimmer that silently broke one of its
+criteria would be reopening that decision without telling anyone. The
+fix writer is the component already reading the specification to make
+the change, so it is the component that notices the conflict first;
+the next review round — which already checks acceptance criteria — is
+the component that checks the claim, rather than trusting it blindly.
 
-**Why exit 7 and not a prompt.** The arms that run ask mode run
-unattended overnight. A lane that waits on a terminal answer has
-parked without saying so; a lane that exits 7 with the command printed
-has left a decision on the floor for a human to pick up, which is what
-`OD-GSP-SKEPTIC-001-001` and `-013` already settled for a PR head.
+**What reversing it changes.** Dropping the automatic round entirely
+would mean a code-mode `SLIMMER` resolves the same way `unavailable`
+does — `auto-proceed` always, naming no criterion — a one-line change
+to FR-034 if the fix round is found to cost more than the push-back
+is worth.
 
-**Why two ways out and not one.** A `SLIMMER` the owner agrees with
-needs a revised brief, and a `SLIMMER` the owner disagrees with needs
-to be overruled on the record. Removing either would make the other
-compulsory: one way out would either force a rewrite the owner rejects
-or leave an objection with no route to overrule it.
+## Alternatives considered
 
-**Why an agent may never take the second way out.** It is the owner's
-decision surface, so `gsp decide --skeptic` in either form is the
-owner's alone (§5.7). No recipe in this repository names `--skeptic` or
-`--ask`, and `tests/skeptic` asserts that, which is an enforced
-boundary on this corpus's own roles and an honest limit elsewhere — the
-`gh` token's trust model, which is the merge button's too.
+Let the Skeptic open the fix PR itself — rejected for the same reason
+§6 rejects letting it open a slimmer spec PR: a checking role that
+writes has destroyed the independence that made it worth running.
+Always `auto-proceed`, never fix — rejected: it would make every
+code-mode `SLIMMER` identical to "the Skeptic can't actually change
+anything", which the owner's `-001` ("the PR waits...") never asked
+to be narrowed to.
 
-**Alternatives considered.** Advisory ask mode — rejected by the owner
-on "mandatory", and `OD-GSP-SKEPTIC-001-001`'s own argument. A fourth
-verdict for "the brief is too vague to judge" — rejected: that is a
-`RECONSIDER` whose point names the user-experience or architecture area
-and whose alternative is "state the goal", and a fourth value would
-need its own stop, count and answer rule. Letting the Skeptic rewrite
-the brief — rejected: a checking role that writes has destroyed the
-independence that made it worth running (§6).
+## Risks and failure modes
 
-**What reversing it changes.** One branch in the arm: `SLIMMER` stops
-printing exit 7 and returns 0. FR-036's first case reds, and the gate
-becomes advisory — which is the owner's call to make, not a drafter's.
+See ENS-GSP-SKEPTIC-001 §7, "An automatic slimmer trims something the
+owner wanted" and "Round churn" — both carry this record's own
+residual risk and its mitigation.
