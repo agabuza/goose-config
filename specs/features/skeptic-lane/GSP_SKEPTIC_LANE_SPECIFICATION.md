@@ -1,7 +1,7 @@
 # GSP Skeptic Lane — One Blocking Push-Back, Fresh Eyes, Every PR
 
 **Specification ID:** ENS-GSP-SKEPTIC-001
-**Status:** `Proposed` — `ENS-GSP-SKEPTIC-001-ADOPT` is `accepted`
+**Status:** `Accepted` — `ENS-GSP-SKEPTIC-001-ADOPT` is `accepted`
 (2026-11-27, `decisions/`); implementation may begin. The merge of
 this specification PR remains the owner's act alone (constitution
 H-05, ENS-WORKFLOW-001 §5). The six records `-001` to `-005` and
