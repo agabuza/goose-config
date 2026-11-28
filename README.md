@@ -608,7 +608,9 @@ would break an acceptance criterion of the governing specification. A spec-mode
 `SLIMMER` is settled by the owner's merge of that specification PR with the
 verdict already visible on it (`merge`). A `RECONSIDER` **parks** the PR — a
 draft, a `gsp:reconsider` label, one comment with the points — and the lane
-exits 0, reports the parked PR and moves on to other work.
+exits 0, reports the parked PR and moves on to other work. The record reads
+`parked` only once all three have landed on GitHub; if one of them fails the
+park is left pending, nothing is claimed, and the next run retries it.
 
 **An exit 7 means one thing: a resolution did not finish in this run.** It is
 transient, it is not a wait on a human, and the next run of the same lane

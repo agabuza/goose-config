@@ -32,6 +32,15 @@ ok
 cat > "$SK/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${SK_GH_CALLS:-/dev/null}"
+# A case fails one KIND of call by setting SK_GH_FAIL to an ERE matched
+# against the whole argv - `pr ready`, `pr edit`, `pr comment`. The
+# message is deliberately not one of `gh_try`'s retryable patterns, so
+# the failure is immediate and no case pays a backoff sleep for it.
+if [[ -n ${SK_GH_FAIL:-} ]] \
+   && printf '%s' "$*" | grep -qE "$SK_GH_FAIL"; then
+  echo "gh: shimmed failure of a '$SK_GH_FAIL' call" >&2
+  exit 1
+fi
 if [[ $1 == api ]]; then
   case "${2:-}" in
     user) printf '%s\n' "${SK_LOGIN:-fixture-owner}" ;;
@@ -2249,6 +2258,72 @@ $(cat "$_SKR7/res.out")"; ok
 skres "$_SKR7" cafe00000006 loop
 [[ $SKRC -eq 0 ]] \
   || fail "FR-036 a second pass over a parked PR exited $SKRC, want 0"; ok
+
+# FR-036/FR-022: a park whose GitHub side did not happen is NOT a park.
+# All three mutations go through `gh_try`, and `answered: parked` is
+# written only once the draft, the label and the comment have all
+# landed. Any of them failing is §5.9's transient stop - exit 7, the
+# record left pending, nothing claimed to the operator - and the next
+# run of the same lane completes the park, because the plan for a
+# pending RECONSIDER still reads `park parked`.
+#
+# The shape this guards against: a record written `parked` whichever of
+# the three failed. `parked` plans `report-parked` for ever after, so
+# nothing would retry it, and the PR would sit open, unlabelled and
+# carrying no explanation behind a record saying otherwise.
+_n=0
+for _case in 'draft:pr ready' 'label:pr edit' 'comment:pr comment'; do
+  _w=${_case%%:*}; _p=${_case#*:}
+  _n=$(( _n + 1 )); _h=$(printf 'cafe0000007%d' "$_n")
+  _c="$SK/run-fr036-parkfail-$_w"; mkdir -p "$_c"
+  skseedm "$_c" "$_h" RECONSIDER code
+  skres "$_c" "$_h" loop SK_GH_FAIL="$_p"
+  [[ $SKRC -eq 7 ]] \
+    || fail "FR-022 a park whose $_w call failed exited $SKRC, want 7 -
+an arm that cannot finish its own resolution stops, and the next run
+resumes it: $(tail -5 "$_c/res.err")"
+  grep -q '"answered": "parked"' "$_c/skeptic/pr1-$_h.json" \
+    && fail "FR-036 a park whose $_w call failed was still recorded
+parked - the record claims a park whose effects never happened:
+$(cat "$_c/skeptic/pr1-$_h.json")"
+  [[ $(python3 "$SKLIB_SRC" record resolution 1 "$_h" --cache "$_c") \
+       == pending ]] \
+    || fail "FR-016 a park whose $_w call failed left the record
+resolved '$(python3 "$SKLIB_SRC" record resolution 1 "$_h" \
+--cache "$_c")', want pending"
+  [[ $(python3 "$SKLIB_SRC" record plan 1 "$_h" --cache "$_c") \
+       == 'park parked' ]] \
+    || fail "FR-036 after a failed $_w call the plan reads
+'$(python3 "$SKLIB_SRC" record plan 1 "$_h" --cache "$_c")', so the
+next run would not retry the park"
+  [[ $(skincident skeptic-parked) -eq 0 ]] \
+    || fail "FR-036 a park whose $_w call failed still wrote a
+skeptic-parked row"
+  [[ $(skincident skeptic-stop) -eq 1 ]] \
+    || fail "FR-027 a park whose $_w call failed wrote
+$(skincident skeptic-stop) skeptic-stop rows, want exactly 1"
+  grep -q 'parked: #1' "$_c/res.out" \
+    && fail "FR-036 the arm reported #1 as parked after its $_w call
+failed: $(cat "$_c/res.out")"
+  grep -q 'NOT parked' "$_c/res.err" \
+    || fail "FR-036 the arm does not say the PR is NOT parked after its
+$_w call failed: $(tail -5 "$_c/res.err")"
+  # ... and the next run of the same lane, with GitHub answering again,
+  # completes the park it left pending.
+  skres "$_c" "$_h" loop
+  [[ $SKRC -eq 0 ]] \
+    || fail "FR-036 the run after a failed $_w call exited $SKRC, want
+0: $(tail -5 "$_c/res.err")"
+  grep -q '"answered": "parked"' "$_c/skeptic/pr1-$_h.json" \
+    || fail "FR-036 the park left pending by a failed $_w call was
+never completed by the next run: $(cat "$_c/skeptic/pr1-$_h.json")"
+  grep -q 'parked: #1' "$_c/res.out" \
+    || fail "FR-036 the completing run does not report the parked PR by
+number: $(cat "$_c/res.out")"
+  [[ $(skincident skeptic-parked) -eq 1 ]] \
+    || fail "FR-036 the completing run wrote
+$(skincident skeptic-parked) skeptic-parked rows, want exactly 1"
+done; unset _case _w _p _c _h _n; ok
 
 # --- FR-014: all six `answered` cases, with no decision object ------
 # §5.7's six resolutions, asserted together so the set is visible as a

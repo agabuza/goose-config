@@ -3890,14 +3890,33 @@ skeptic_specpr_round() {   # skeptic_specpr_round <arm> <pr> <head>
 # sense because nothing routes it back through `gsp ready` to ask: a
 # draft PR has no merge button for `gsp ready` to clear a path to, so
 # the exclusion is GitHub's own and not a second exit-7 case.
+#
+# All three mutations go through `gh_try` - this repository's one GitHub
+# boundary, with its retry classification and its own `gh` incident row
+# - and `answered: parked` is written only once all three have landed. A
+# record that claimed a park whose draft, label or comment never
+# happened would be the worst of both: `report-parked` every run after
+# it, so nothing ever retries, over a PR that is still open, unlabelled
+# and carrying no explanation. A park that cannot finish in this run is
+# exactly §5.9's transient stop - exit 7, the record left pending, and
+# the next run of the same lane resumes it over a plan that still reads
+# `park parked` (FR-022, FR-036).
 skeptic_park() {   # skeptic_park <arm> <pr> <head>
   local arm=$1 pr=$2 head=$3 f
-  gh pr ready "$pr" --repo "$REPO" --undo >/dev/null 2>&1 \
-    || note "skeptic: could not make #$pr a draft - parking it anyway"
-  gh pr edit "$pr" --repo "$REPO" --add-label gsp:reconsider \
-    >/dev/null 2>&1 \
-    || note "skeptic: could not label #$pr gsp:reconsider - parking it" \
-            "anyway"
+  if ! gh_try "skeptic park draft #$pr" \
+       pr ready "$pr" --repo "$REPO" --undo >/dev/null; then
+    note "skeptic: #$pr could not be made a draft, so it is NOT parked" \
+         "- the record stays pending and the next run retries the park"
+    skeptic_stop "$arm" "$pr" "$head"
+  fi
+  if ! gh_try "skeptic park label #$pr" \
+       pr edit "$pr" --repo "$REPO" --add-label gsp:reconsider \
+       >/dev/null; then
+    note "skeptic: #$pr could not be labelled gsp:reconsider, so it is" \
+         "NOT parked - the record stays pending and the next run" \
+         "retries the park"
+    skeptic_stop "$arm" "$pr" "$head"
+  fi
   f=$(mktemp "${TMPDIR:-/tmp}/gsp-skeptic-park.XXXXXX")
   {
     # FR-036: the heading itself states that the PR is parked pending
@@ -3918,9 +3937,14 @@ for i, p in enumerate(d.get("envelope", {}).get("points") or [], 1):
     print("   Instead: %s" % p.get("alternative", ""))
     print("   Evidence: `%s`" % p.get("evidence", ""))' || true
   } > "$f"
-  gh pr comment "$pr" --repo "$REPO" --body-file "$f" >/dev/null \
-    || note "skeptic: could not post #$pr's park comment - the verdict" \
-            "comment already carries the points"
+  if ! gh_try "skeptic park comment #$pr" \
+       pr comment "$pr" --repo "$REPO" --body-file "$f" >/dev/null; then
+    command rm -f "$f"
+    note "skeptic: #$pr's park comment could not be posted, so it is" \
+         "NOT parked - the record stays pending and the next run" \
+         "retries the park"
+    skeptic_stop "$arm" "$pr" "$head"
+  fi
   command rm -f "$f"
   skeptic_rec resolve "$pr" "$head" --answered parked \
     --detail "parked by $arm at ${head:0:12}" >/dev/null
