@@ -157,11 +157,11 @@ there would be the identical rung FR-016 drops.
 
 Rule 1 is never the writer's identical model, and rule 3 is the only
 way a Codex rung enters a committed round. Enforcing "never the
-identical model" in code remains ENS-GSP-INDEP-001 FR-016's, for every
-checking role FR-008's closed list covers; the Skeptic is the one
-exception, because `INDEP_CHECKING_ROLES` in `bin/gsp` does not yet
-name `skeptic` (a separate implementing PR), so rule 2 is followed by
-hand there until it does.
+identical model" in code remains ENS-GSP-INDEP-001 FR-016's, and it
+reaches every checking role FR-008's closed list covers — the Skeptic
+included, because `INDEP_CHECKING_ROLES` in `bin/gsp` names `skeptic`
+(`bin/gsp:1826`; the implementing PR that document's §4.4 deferred
+landed on 2026-11-26). No checking role's rule 2 is followed by hand.
 
 Record each deviation where the run is recorded, not by stacking
 another assignment onto this file. A profile committed with a checking
