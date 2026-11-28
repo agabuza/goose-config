@@ -2171,6 +2171,32 @@ is parked pending the owner's merge or close:
 $(cat "$_SKR7/posted")"; ok
 grep -q 'one arm, not seven' "$_SKR7/posted" \
   || fail "FR-036 the park comment does not carry the points"; ok
+# FR-011/FR-036: the verdict comment's own OWNER block offers the
+# owner "merge, close" and nothing else. The `gsp decide --skeptic
+# proceed|slimmer` override line is appended on every OTHER non-PROCEED
+# verdict, but never here: on a parked PR §5.7's override IS the merge
+# or the close that `Default taken:` already names, so printing the flag
+# would contradict the `Options:` line two lines above it and offer an
+# outcome this block does not.
+_SKP7=$(python3 "$SKLIB_SRC" record path 1 cafe00000006 --cache "$_SKR7")
+python3 "$SKLIB_SRC" render "$_SKP7" --pr 1 > "$_SKR7/rendered.md"
+grep -q '^Options: merge, close$' "$_SKR7/rendered.md" \
+  || fail "FR-011 a RECONSIDER block does not offer merge, close:
+$(cat "$_SKR7/rendered.md")"; ok
+grep -q -- '--skeptic proceed|slimmer' "$_SKR7/rendered.md" \
+  && fail "FR-036 a RECONSIDER block offers proceed|slimmer, which
+contradicts its own 'Options: merge, close' line and points the owner
+at an outcome the block does not offer:
+$(cat "$_SKR7/rendered.md")"; ok
+# ... and the same exclusion did not silently drop the line everywhere:
+# a code-mode SLIMMER, which §5.7's override is genuinely for, keeps it.
+skseedm "$SK/run-fr036-slimline" cafe00000066 SLIMMER code
+_SKP7B=$(python3 "$SKLIB_SRC" record path 1 cafe00000066 \
+           --cache "$SK/run-fr036-slimline")
+python3 "$SKLIB_SRC" render "$_SKP7B" --pr 1 \
+  | grep -q -- '--skeptic proceed|slimmer' \
+  || fail "FR-015 a SLIMMER block lost the owner's override line"; ok
+unset _SKP7 _SKP7B
 grep -q '"answered": "parked"' "$_SKR7/skeptic/pr1-cafe00000006.json" \
   || fail "FR-036 the record does not read answered: parked"; ok
 [[ $(skincident skeptic-parked) -eq 1 ]] \

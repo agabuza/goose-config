@@ -404,7 +404,13 @@ def render_body(doc, pr=None):
         "Default taken: %s"
         % RESOLUTION_DEFAULT.get(plan, RESOLUTION_DEFAULT[A_PENDING]),
     ]
-    if verdict != "PROCEED":
+    # Never on a RECONSIDER. The `Options:` line directly above reads
+    # "merge, close", and `--skeptic proceed|slimmer` is neither of
+    # those: on a parked PR §5.7's override IS the owner's merge or
+    # close, which `Default taken:` already names. Printing the flag
+    # here would contradict the line above it and offer an outcome
+    # this block does not (FR-011, FR-036).
+    if verdict not in ("PROCEED", "RECONSIDER"):
         body.append(
             "Your override, never a required step: "
             "`gsp decide %s --skeptic proceed|slimmer` (§5.7, FR-015)."
