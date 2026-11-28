@@ -464,15 +464,19 @@ ok
 # the reason on stderr means a profile is in a state the committed
 # steady state forbids.
 #
-# The policy itself - the role tables, the vendor rule and the
-# cross-field model comparison - lives in `libexec/gsp-profile-lint`,
-# because constitution H-02 keeps parsing and comparison out of shell.
-# What is left here is the fixture table that drives it.
+# The policy itself - the role tables, the vendor rule, the cross-field
+# model comparison and the per-profile expected matrix (`PROFILES`,
+# one row per profile) - lives in `libexec/gsp-profile-lint`, because
+# constitution H-02 keeps parsing and comparison out of shell. What is
+# left here is the fixture table that drives it, and the textual and
+# shape checks that are not that policy. The helper is repository-only
+# and is run with `python3`, not installed: no lane, command or recipe
+# reaches it, so it is not a line of install-manifest.txt.
 PLINT="$repo/libexec/gsp-profile-lint"
 [[ -r $PLINT ]] || fail "libexec/gsp-profile-lint is missing"; ok
 # FR-025 names this helper `profile_vendors`: its WRITERS and CHECKERS
 # tuples, and the _FALLBACK exclusion, live in `libexec/gsp-profile-lint`.
-profile_vendors() {   # profile_vendors <profile.md..>
+profile_vendors() {   # profile_vendors [--as <row>] <profile.md..>
   python3 "$PLINT" "$@" >/dev/null
 }
 PV="$SKL/vendors"; mkdir -p "$PV"
@@ -482,7 +486,7 @@ PV="$SKL/vendors"; mkdir -p "$PV"
 # must carry. Each edit is verified in the fixture before the lint runs,
 # so a fixture that silently failed to bite cannot pass as a check.
 pv_case() {   # pv_case <name> <gc|sf> <edit..> -- <expect..>
-  local name=$1 which=$2 src ed var val want f e
+  local name=$1 which=$2 src row ed var val want f e
   local -a edits=() expects=()
   shift 2
   case $which in
@@ -490,6 +494,9 @@ pv_case() {   # pv_case <name> <gc|sf> <edit..> -- <expect..>
     sf) src="$SK/references/env-storefront.md" ;;
     *)  fail "FR-005 fixture: $name names no profile" ;;
   esac
+  # the copy carries the fixture's own name, so `--as` is what holds it
+  # to the PROFILES row of the profile it was copied from.
+  row=${src##*/}
   while (( $# )) && [[ $1 != -- ]]; do edits+=("$1"); shift; done
   [[ ${1:-} == -- ]] || fail "FR-005 fixture: $name has no -- marker"
   shift; expects=("$@")
@@ -511,7 +518,7 @@ pv_case() {   # pv_case <name> <gc|sf> <edit..> -- <expect..>
     fi
     ok
   done
-  profile_vendors "$f" 2>"$e" \
+  profile_vendors --as "$row" "$f" 2>"$e" \
     && fail "FR-005: the $name fixture passed"
   ok
   for want in "${expects[@]}"; do
@@ -547,54 +554,67 @@ pv_case notwriter gc "GSP_SPEC_REVIEW_FALLBACK_MODEL='claude-sonnet-5[1m]'" \
   -- 'GSP_SPEC_REVIEW_FALLBACK_MODEL is claude-sonnet-5' 'notwriter.md'
 pv_case nofb sf -GSP_AMEND_FALLBACK_PROVIDER -GSP_AMEND_FALLBACK_MODEL \
   -- 'GSP_AMEND_FALLBACK_PROVIDER' 'GSP_AMEND_FALLBACK_MODEL'
-# and the committed profiles are the case none of that bites on: every
-# _FALLBACK_PROVIDER is claude-acp; the four rule-1 pairs name the
-# profile's own writer tier, and the two §4.4 exceptions keep the
-# swapped tier they carried before the amendment.
-for _fbv in GSP_REVIEW_FALLBACK GSP_SPEC_REVIEW_FALLBACK \
-            GSP_AMEND_FALLBACK GSP_SKEPTIC_FALLBACK; do
-  grep -qE "^export ${_fbv}_PROVIDER=claude-acp\$" \
-    "$SK/references/env-goose-config.md" \
-    || fail "FR-005: env-goose-config ${_fbv}_PROVIDER is not claude-acp"
-  grep -qE "^export ${_fbv}_PROVIDER=claude-acp\$" \
-    "$SK/references/env-storefront.md" \
-    || fail "FR-005: env-storefront ${_fbv}_PROVIDER is not claude-acp"
-  grep -qF "export ${_fbv}_MODEL='claude-opus-5[1m]'" \
-    "$SK/references/env-goose-config.md" \
-    || fail "FR-005: env-goose-config ${_fbv}_MODEL is not Opus 1M"
-  grep -qF "export ${_fbv}_MODEL='claude-sonnet-5[1m]'" \
-    "$SK/references/env-storefront.md" \
-    || fail "FR-005: env-storefront ${_fbv}_MODEL is not Sonnet 1M"
-done; unset _fbv; ok
-for _fbv in GSP_SPEC_VERIFY_FALLBACK GSP_PARAPHRASE_FALLBACK; do
-  grep -qE "^export ${_fbv}_PROVIDER=claude-acp\$" \
-    "$SK/references/env-goose-config.md" \
-    || fail "FR-005: env-goose-config ${_fbv}_PROVIDER is not claude-acp"
-  grep -qE "^export ${_fbv}_PROVIDER=claude-acp\$" \
-    "$SK/references/env-storefront.md" \
-    || fail "FR-005: env-storefront ${_fbv}_PROVIDER is not claude-acp"
-  grep -qF "export ${_fbv}_MODEL='claude-sonnet-5[1m]'" \
-    "$SK/references/env-goose-config.md" \
-    || fail "FR-005: env-goose-config ${_fbv}_MODEL is not Sonnet 1M"
-  grep -qF "export ${_fbv}_MODEL='claude-opus-5[1m]'" \
-    "$SK/references/env-storefront.md" \
-    || fail "FR-005: env-storefront ${_fbv}_MODEL is not Opus 1M"
-done; unset _fbv; ok
-# FR-005: the six checker pins, as the amendment's own hand-off row
-# asks for them - five on claude-acp and spec-verify's named exception.
-for _cv in GSP_SPEC_REVIEW GSP_REVIEW GSP_AMEND GSP_SKEPTIC; do
-  grep -qE "^export ${_cv}_PROVIDER=claude-acp\$" \
-    "$SK/references/env-goose-config.md" \
-    || fail "FR-005: env-goose-config ${_cv}_PROVIDER is not claude-acp"
-  grep -qE "^export ${_cv}_PROVIDER=claude-acp\$" \
-    "$SK/references/env-storefront.md" \
-    || fail "FR-005: env-storefront ${_cv}_PROVIDER is not claude-acp"
-done; unset _cv; ok
+# FR-005 rule 2 as the helper's matrix: one fixture per side of a
+# PROFILES row - a writer, a checker, a rule-1 fallback (`notwriter`
+# above) and a §4.4 exception - each moved off the tier its row names.
+# No expected value is repeated here: the fixture names the role it
+# moves and the fault names the tier the table holds it to.
+pv_case writertier gc "GSP_IMPL_MODEL='claude-sonnet-5[1m]'" \
+  -- 'writer GSP_IMPL_MODEL is claude-sonnet-5'
+pv_case checkertier sf "GSP_SKEPTIC_MODEL='claude-haiku-4-5'" \
+  -- 'checker GSP_SKEPTIC_MODEL is claude-haiku-4-5'
+pv_case exctier gc "GSP_PARAPHRASE_FALLBACK_MODEL='claude-opus-5[1m]'" \
+  -- 'exception GSP_PARAPHRASE_FALLBACK_MODEL is claude-opus-5'
+# the two provider rules the removed greps covered, each now known to
+# bite: a fallback rung moved off claude-acp, and spec-verify's §0.6
+# point 1 exception moved ONTO it - the one checker whose rung 0 stays
+# Codex, so a profile that "fixes" it to claude-acp must fail.
+pv_case fbvendor sf GSP_SKEPTIC_FALLBACK_PROVIDER=chatgpt_codex \
+  -- 'GSP_SKEPTIC_FALLBACK_PROVIDER is chatgpt_codex'
+pv_case verifyclaude gc GSP_SPEC_VERIFY_PROVIDER=claude-acp \
+  -- 'GSP_SPEC_VERIFY_PROVIDER is claude-acp, not chatgpt_codex'
+# and the table has one row per profile, the two being each other's
+# swap: holding either committed profile to the OTHER's row must fail,
+# or a single global expectation would have passed both.
+profile_vendors --as env-storefront.md \
+  "$SK/references/env-goose-config.md" 2>/dev/null \
+  && fail "FR-005: env-goose-config passed as the storefront row"; ok
+profile_vendors --as env-goose-config.md \
+  "$SK/references/env-storefront.md" 2>/dev/null \
+  && fail "FR-005: env-storefront passed as the goose-config row"; ok
+# A path no row covers is exit 2, not a fault and never 0: a fixture
+# whose matrix check was silently skipped must not read as clean.
+pvrc=0
+profile_vendors "$PV/codex.md" 2>"$PV/norow.err" || pvrc=$?
+[[ $pvrc == 2 ]] || fail "FR-005: an unrowed profile exited $pvrc, not 2"; ok
+grep -qF 'no matrix row' "$PV/norow.err" \
+  || fail "FR-005: the unrowed exit does not say which path"; ok
+pvrc=0
+profile_vendors --as nope.md "$SK/references/env-goose-config.md" \
+  2>/dev/null || pvrc=$?
+[[ $pvrc == 2 ]] || fail "FR-005: an unknown row exited $pvrc, not 2"; ok
+unset pvrc
+# The values those fixtures bite on - every _FALLBACK_PROVIDER on
+# claude-acp, the checker providers, spec-verify's Codex exception, the
+# four rule-1 pairs on the profile's own writer tier and the two §4.4
+# exceptions on its checker tier - are the helper's `PROFILES` row and
+# its vendor rule, driven by the clean run and the fixtures above. They
+# were a second encoding here as per-profile greps, which an amendment
+# had to move in step with the helper; what stays in shell is the shape
+# that is not policy: every pin is an `export` line, a provider bare
+# and a model single-quoted, for every pin in the file rather than for
+# the handful a grep list happened to name.
 for _p in env-goose-config env-storefront; do
-  grep -qE '^export GSP_SPEC_VERIFY_PROVIDER=chatgpt_codex$' \
-    "$SK/references/$_p.md" \
-    || fail "FR-005: $_p.md's spec-verify exception is not Codex"
-done; unset _p; ok
+  _pf=$SK/references/$_p.md
+  _pa=$(grep -cE \
+    '^[[:space:]]*(export[[:space:]]+)?GSP_[A-Z0-9_]+_(PROVIDER|MODEL)=' \
+    "$_pf")
+  _po=$(grep -cE \
+    "^export GSP_[A-Z0-9_]+_(PROVIDER=[a-z0-9_-]+|MODEL='[^']+')\$" "$_pf")
+  (( _pa > 0 )) || fail "FR-005: $_p.md pins nothing"
+  [[ $_pa == "$_po" ]] \
+    || fail "FR-005: $_p.md has $((_pa - _po)) pin(s) of the wrong shape"
+done; unset _p _pf _pa _po; ok
 # FR-024: and the two variables the amendment does NOT touch keep the
 # values they carry today, in both profiles.
 grep -qE '^export GSP_NO_FALLBACK=1$' \

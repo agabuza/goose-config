@@ -23,7 +23,6 @@ libexec/gsp-drift
 libexec/gsp-freeze
 libexec/gsp-metrics
 libexec/gsp-models
-libexec/gsp-profile-lint
 libexec/gsp-quota
 libexec/gsp-receipts
 libexec/gsp-recipe-lint
