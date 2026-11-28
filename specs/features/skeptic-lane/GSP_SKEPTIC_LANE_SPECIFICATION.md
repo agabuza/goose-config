@@ -5,19 +5,22 @@
 (2026-11-27, `decisions/`); implementation may begin. The merge of
 this specification PR remains the owner's act alone (constitution
 H-05, ENS-WORKFLOW-001 §5).
-The eight records `-001` to `-005`, `-016`, `-019` and `-024` are
-`accepted` — `-001` to `-005` were stated by the owner on 2026-11-20 in
-issue #171 and in this unit's problem statement, `-016` was accepted by
-the owner on 2026-11-22, `-019` was stated by the owner on 2026-11-26
-(§2.7), and `-024` was accepted by the owner's merge of this PR on
-2026-11-28 (§5.13) — and none of the eight is reopened here. The
-twenty-three records `-006` to `-015`, `-017`, `-018`, `-020` to `-023`
-and `-025` to `-031` are delegated calls recorded `proposed` at the
-defaults §5 is drafted to (ENS-WORKFLOW-001 FR-020); none of the
-twenty-three gates anything, unlike `-016` (FR-031) and `-024`
-(FR-038), which do. The owner's three binding requirements of
-2026-11-25 are quoted where they bind (§0.4, §5.13) and are not
-delegated calls.
+The nine records `-001` to `-005`, `-016`, `-019`, `-024` and `-026`
+are `accepted` — `-001` to `-005` were stated by the owner on
+2026-11-20 in issue #171 and in this unit's problem statement, `-016`
+was accepted by the owner on 2026-11-22, `-019` was stated by the
+owner on 2026-11-26 (§2.7), and `-024` and `-026` were each narrowed
+and accepted by the owner on 2026-11-28 (§5.13) — `-024` by the
+owner's posted "go slimmer" answer and `-026` by the owner's own
+written instruction to this PR, both taking effect on this PR's merge
+(constitution H-07) — and none of the nine is reopened further here.
+The twenty-two records `-006` to `-015`, `-017`, `-018`, `-020` to
+`-023`, `-025` and `-027` to `-031` are delegated calls recorded
+`proposed` at the defaults §5 is drafted to (ENS-WORKFLOW-001 FR-020);
+none of the twenty-two gates anything, unlike `-016` (FR-031), `-024`
+(FR-038) and `-026` (FR-040), which do. The owner's three binding
+requirements of 2026-11-25 are quoted where they bind (§0.4, §5.13)
+and are not delegated calls.
 **Version:** 1.2.0
 **Date:** 2026-11-27
 **Owners:** the repository owner — adoption, and any of the twenty-five
@@ -245,7 +248,7 @@ H-01's gate is `bash tests/run`, which FR-030 extends with one suite.
 | OD-GSP-SKEPTIC-001-023 | proposed | drafter | delegated |
 | OD-GSP-SKEPTIC-001-024 | accepted | owner | delegated |
 | OD-GSP-SKEPTIC-001-025 | proposed | drafter | delegated |
-| OD-GSP-SKEPTIC-001-026 | proposed | drafter | delegated |
+| OD-GSP-SKEPTIC-001-026 | accepted | owner | delegated |
 | OD-GSP-SKEPTIC-001-027 | proposed | drafter | delegated |
 | OD-GSP-SKEPTIC-001-028 | proposed | drafter | delegated |
 | OD-GSP-SKEPTIC-001-029 | proposed | drafter | delegated |
@@ -354,10 +357,10 @@ building. In one line each:
 **The eight ask-mode delegated calls.** Added by v1.2.0 for the
 owner's 2026-11-25 request (§2.6): the same standing instruction
 (ENS-WORKFLOW-001 FR-020) delegates where ask mode runs, what it
-reads, how its verdict is recorded, and what it costs. Seven are
-recorded `proposed`; `-024` is `accepted`, narrowed on this PR's own
-merge (§5.13), and is the one of the eight that gates anything
-(FR-038). In one line each:
+reads, how its verdict is recorded, and what it costs. Six are
+recorded `proposed`; `-024` and `-026` are `accepted`, both narrowed on
+this PR's own merge (§5.13), and are the two of the eight that gate
+anything (FR-038, FR-040). In one line each:
 
 - **-024** *(narrowed and accepted, 2026-11-28)* ask mode's call sites
   are the five arms of §5.13's table and the eight that never run
@@ -366,9 +369,11 @@ merge (§5.13), and is the one of the eight that gates anything
 - **-025** ask mode is given the brief plus a high-level map of the
   repository — the tree, the spec index, the README headings — and no
   source file and no review history;
-- **-026** ask mode reuses §5.5's three verdicts; a `SLIMMER` or
-  `RECONSIDER` stops the arm before any drafting and exits 0, the same
-  no-wait rule `-019` states for a PR head;
+- **-026** *(narrowed and accepted, 2026-11-28)* ask mode reuses
+  §5.5's three verdicts; `RECONSIDER` alone stops the arm before any
+  drafting and exits 0, the same no-wait rule `-019` states for a PR
+  head, while `SLIMMER`'s surviving points pass into the drafting
+  call as an advisory input the writer must dispose of one by one;
 - **-027** the ask record is keyed by an ask id, a digest of repository
   and brief, and its verdict is carried into the PR body the lane later
   opens;
@@ -406,9 +411,9 @@ owner's brief and a high-level map of the target repository, run as the
 — `define`, `specnew`, `specpr`, `feature`, and `impl` when it has a
 brief and no governing specification. It runs before any model call
 that drafts or researches, reviews exactly five areas and goes no
-deeper,
-and a `SLIMMER` or `RECONSIDER` stops the arm at exit 7 **before** a
-line is drafted (§5.13).
+deeper, and a `RECONSIDER` stops the arm and exits 0 **before** a
+line is drafted; a `SLIMMER` does not stop — its points fold into the
+drafting call that follows as an advisory input (§5.13).
 
 The second and third are the PR points, unchanged since v1.0.0:
 `gsp skeptic <pr>`, one bounded model run against one PR head, run
@@ -633,16 +638,20 @@ all, and every other choice below is the drafter's. Attributing one of
 them to the owner would be manufacturing a record, which §6's
 attribution rule forbids.
 
-The same rule is why v1.2.0 adds seven more `proposed` records and one
-new `accepted` one, `-024` — narrowed and accepted on this PR's own
-merge (§0.4, §5.13). The owner's 2026-11-25 request states three
-requirements — what ask mode is for, that it stops at five areas, and
-that it is mandatory — and those are quoted verbatim where they bind
-(§0.4, §5.13), which is the artefact. A record restating a quotation
-adds a file and no fact. Everything the same request left to the
-drafter — the call sites, the input, the verdict route, the record, the
-ordering against the two PR points, the EGM reconciliation, the cost
-seams and the fixtures — is one record each, `-024` to `-031`.
+The same rule is why v1.2.0 adds six more `proposed` records and two
+new `accepted` ones — `-024`, narrowed and accepted on this PR's own
+merge via the owner's posted "go slimmer" answer, and `-026`, narrowed
+and accepted the same way via the owner's own written instruction of
+2026-11-28, quoted where it binds (§0.4, §5.13). The owner's 2026-11-25
+request states three requirements — what ask mode is for, that it
+stops at five areas, and that it is mandatory — and those are quoted
+verbatim where they bind (§0.4, §5.13), which is the artefact. A record
+restating a quotation adds a file and no fact. Everything the same
+request left to the drafter — the call sites, the input, the verdict
+route, the record, the ordering against the two PR points, the EGM
+reconciliation, the cost seams and the fixtures — is one record each,
+`-024` to `-031`; two of those eight, `-024` and `-026`, have since
+been narrowed by the owner within this same PR.
 
 ### 2.7 The owner's 2026-11-26 request: no step waits on a command
 
@@ -1534,9 +1543,11 @@ before any implementation starts."
 | impl PR | at READY, before hand-off | the code PR's head | `code` |
 
 The stops differ as the subjects do, but neither waits on an owner
-command (§2.7): an unanswered ask holds the arm only **while the model
-call is in flight** (FR-040), and an unanswered PR verdict holds a PR
-from being reported ready only until the Skeptic has run at all (§5.7).
+command (§2.7): an unanswered `RECONSIDER` ask holds the arm only
+**while the model call is in flight** (FR-040) — a `SLIMMER` ask holds
+nothing, its points instead folding into the drafting call that
+follows — and an unanswered PR verdict holds a PR from being reported
+ready only until the Skeptic has run at all (§5.7).
 
 Ask mode is the earliest and the cheapest of the three: at most one
 model call per ask, against a brief and a map rather than a tree. It
@@ -1634,53 +1645,80 @@ the review over `gh` — does not exist here; there is nothing yet to
 read.
 
 **The verdict, and why neither further step waits on a command**
-(OD-GSP-SKEPTIC-001-026). The vocabulary is §5.5's, unchanged:
-`PROCEED`, `SLIMMER`, `RECONSIDER`, at most three points, each naming
-one of the five areas and a concrete alternative.
+(OD-GSP-SKEPTIC-001-026, narrowed 2026-11-28). The vocabulary is
+§5.5's, unchanged: `PROCEED`, `SLIMMER`, `RECONSIDER`, at most three
+points, each naming one of the five areas and a concrete alternative.
 
 - **`PROCEED`** — the lane continues, with no owner action. The record
   is written `answered: implicit` and says the answer was implicit,
   exactly as §5.7 does for a `PROCEED` at a PR head.
-- **`SLIMMER`** or **`RECONSIDER`** — the lane **stops before any
-  drafting**, prints the verdict and its points, and the arm exits
-  **0** and moves on to other work — exactly as a PR-head `RECONSIDER`
-  parks its PR rather than stopping (§5.7, `OD-GSP-SKEPTIC-001-019`).
-  Nothing was drafted, so the stop is free to take unattended and the
-  owner is never blocked waiting on it. Two things can happen next,
-  neither of them a wait:
+- **`SLIMMER`** — the lane **does not stop**. The surviving points —
+  their areas and alternatives — pass into the arm's own drafting call
+  as one additional, advisory input, and the record is written
+  `answered: auto-slimmer`. The owner's own preferences, already
+  stated in the brief, stay binding and win over any point: a point is
+  advisory, not an instruction, and the writer never overrides
+  something the owner stated in order to take one. For each point the
+  writer's own output records a disposition — `taken`, or
+  `taken: false` with a one-sentence reason — which the PR the arm
+  later opens makes visible (FR-041). No owner action is needed to
+  reach this: the question was asked and the answer folded into the
+  one call that was already going to run.
+- **`RECONSIDER`** — the lane **stops before any drafting**, prints
+  the verdict and its points, and the arm exits **0** and moves on to
+  other work — exactly as a PR-head `RECONSIDER` parks its PR rather
+  than stopping (§5.7, `OD-GSP-SKEPTIC-001-019`). Nothing was drafted,
+  so the stop is free to take unattended and the owner is never
+  blocked waiting on it. Two things can happen next, neither of them a
+  wait:
   1. a revised brief is re-run — a new ask, because the id is a digest
      of the brief;
   2. the owner records `gsp decide --ask <ask-id> --skeptic proceed` as
      an optional override, which a later re-run of the *same* brief
      then honours with no second model call.
 
-No third way out exists, and neither way out is available to an agent:
-`gsp decide --skeptic` is the owner's in both its forms (§5.7), no
-recipe names it, and `tests/skeptic` asserts that (FR-040).
+That override exists for `RECONSIDER` only: a `PROCEED` or `SLIMMER`
+record never stopped, so there is nothing on either to override, and
+`gsp decide --ask … --skeptic proceed` against one refuses, naming the
+verdict. No third way out of a `RECONSIDER` exists, and the override is
+not available to an agent: `gsp decide --skeptic` is the owner's in
+both its forms (§5.7), no recipe names it, and `tests/skeptic` asserts
+that (FR-040).
 
-**What the stop costs when it fires.** Nothing drafted, nothing pushed,
-no PR opened, no round spent. That is the whole value of moving the
-question earlier: the v1.0.0 stop fires after a document exists and
-three rounds have argued it; this one fires while the cheapest change
-is still free.
+**What the stop costs when it fires.** Only `RECONSIDER` stops now
+(R4, OD-GSP-SKEPTIC-001-026). When it does: nothing drafted, nothing
+pushed, no PR opened, no round spent. That is the whole value of
+moving the question earlier: the v1.0.0 stop fires after a document
+exists and three rounds have argued it; this one fires while the
+cheapest change is still free. A `SLIMMER` costs less still — its
+points ride along inside the drafting call that was already going to
+run, so moving the question earlier buys a cheaper correction, not a
+stop, for the case the owner judged worth taking as an input rather
+than a wait (§0.4, `-026`).
 
 **The record, and what the PR later shows**
 (OD-GSP-SKEPTIC-001-027). One file per ask,
 `$GSP_CACHE/skeptic/ask-<askid12>.json`, in §5.6's format with
 `mode: ask`, holding the filtered envelope, the verdict, the five-area
-drops with reasons, `brief_digest` and a
-`decision` object absent until the owner writes one. When the lane that
-ran the ask later opens its PR, four hand-offs follow — three of them
-this unit's — each with a named producer and a named consumer (FR-041):
+drops with reasons, `brief_digest`, a `decision` object absent until
+the owner writes one on a `RECONSIDER`, and — on a `SLIMMER` — a
+`dispositions` object the drafting call fills in, one entry per
+surviving point: `taken: true`, or `taken: false` with a one-sentence
+`reason`. A point the writer's own output never mentions is rendered
+`no disposition recorded`, which is not a validation failure and not a
+new gate (R1, R2, OD-GSP-SKEPTIC-001-026). When the lane that ran the
+ask later opens its PR, five hand-offs follow — four of them this
+unit's — each with a named producer and a named consumer (FR-041):
 
 | Hand-off | Produced by | Consumed by |
 |---|---|---|
 | the ask block in the PR body | the arm that opens the PR | the owner |
+| point dispositions in the ask block | the arm's drafting call | the owner |
 | `ask_id` in the per-head record | `gsp skeptic <pr>` | `gsp-skeptic record` |
 | the `prior ask verdict` line | `gsp skeptic <pr>` | the owner |
 | `Skeptic-Ask:` in the receipt | FR-031's third follow-up | `gsp receipts` |
 
-The fourth row is the one this unit does not write: the receipt's own
+The fifth row is the one this unit does not write: the receipt's own
 fields are ENS-GSP-PROV-001's (§0.3), so until that follow-up merges
 the ask id is reachable from a receipt only by reading the PR body it
 names, and FR-041 says so rather than claiming a link that is not
@@ -1704,9 +1742,10 @@ fixes for the PR point:
    refusal, not an ask;
 2. the ask id;
 3. the `GSP_SKEPTIC=off` seam — free, a skip and not a refusal;
-4. the ask record — free: an answered record exits 0 with no model
-   call, and an unanswered `SLIMMER` or `RECONSIDER` also exits 0 with
-   none either, reprinting the same verdict;
+4. the ask record — free: an existing record of any verdict exits 0
+   with no model call, reprinting it; what the calling arm then does
+   with a `SLIMMER` or `RECONSIDER` verdict is FR-040's rule, not this
+   step's;
 5. `quota_lane_gate skeptic`;
 6. the map;
 7. the model call;
@@ -1979,12 +2018,17 @@ new one before it reads the brief. Fresh context is the property the
 whole unit exists to create (§5.3).
 
 **Advisory ask mode: print the push-back and draft anyway.**
-*Rejected by owner* — the 2026-11-25 request makes it "a mandatory
-first step before any implementation starts", and
-`OD-GSP-SKEPTIC-001-001` already settled that a Skeptic verdict waits
-for the owner. An advisory line printed a second before a drafting call
-is a line nobody reads, and the document it did not stop is the
-expensive artefact (OD-GSP-SKEPTIC-001-026).
+*Rejected by owner, narrowed 2026-11-28* — the 2026-11-25 request makes
+the call itself "a mandatory first step before any implementation
+starts", and that stays true in full: nothing skips the ask, and
+`RECONSIDER` still stops the arm before any drafting
+(`OD-GSP-SKEPTIC-001-026`). What the 2026-11-28 narrowing changes is
+`SLIMMER` only, and not into the alternative rejected here: its
+surviving points are not a line nobody reads, they are a required,
+disposed input the writer must account for one point at a time, and
+the ask block in the PR body makes every disposition visible (§5.13,
+FR-040, FR-041) — a world apart from printing a verdict nothing
+downstream is bound to look at.
 
 **A new `ask` role with its own recipe, pins and budget arms.**
 *Rejected by drafter (proposed)* — OD-GSP-SKEPTIC-001-030. It is the
@@ -2216,8 +2260,9 @@ on `-006` names exactly that trigger.
 every piece of new work, including an ask that is only a wording
 tweak.**
 *Noticed by:* the operator, who waits for it before anything is
-drafted; and §9's ask counts, which separate asks that stopped a lane
-from asks that passed.
+drafted on a `RECONSIDER`; and §9's ask counts, which separate asks
+that stopped a lane (`RECONSIDER`) from asks that passed or were
+folded into drafting (`PROCEED`, `SLIMMER`).
 *Mitigation, partial:* ask mode is the cheapest of the three points by
 construction — one model call, a 12-turn cap (§5.11), a map rather
 than a tree, and an output capped at three points — and an answered
@@ -3063,8 +3108,8 @@ that
 | **FR-037** | `gsp skeptic --ask <brief>`: one bounded run per ask id. |
 | **FR-038** | The five ask call sites, the eight that never run it. |
 | **FR-039** | Exactly five areas, enforced in code, and no deeper. |
-| **FR-040** | The stop before drafting, and why it never waits. |
-| **FR-041** | The ask record, and its carry into the PR body. |
+| **FR-040** | `RECONSIDER`'s stop; `SLIMMER`'s points feed drafting. |
+| **FR-041** | The ask record, its dispositions, and the PR-body carry. |
 | **FR-042** | Three points in a fixed order; none replaces another. |
 | **FR-043** | The off seam, the quota gate, the role and the cap. |
 | **FR-044** | `tests/skeptic`'s ask cases and the five surfaces. |
@@ -3141,48 +3186,91 @@ that a point citing `ENS-GSP-INDEP-001 FR-009` is kept, and that an
 all-dropped `SLIMMER` is reported as `PROCEED` with its incident row.
 
 **FR-040.** On `PROCEED` the arm exits 0, writes
-`answered: implicit`, and the calling arm continues with no owner
-action. On `SLIMMER` or `RECONSIDER` with no `decision` in the ask
-record, the calling arm **stops before any drafting**, having made no
-`goose_run` call other than the ask itself, prints in this order the
-verdict and the surviving points with their areas and alternatives,
-and then **exits 0** and moves on — never a wait on an owner command.
-Two things can happen next, neither of them required: a revised brief
-is re-run as a new ask, or the owner records
-`gsp decide --ask <ask-id> --skeptic proceed` so that a later re-run of
-the *same* brief continues with no second model call. `gsp decide
---ask <ask-id> --skeptic proceed|slimmer` writes `decision` into the
-ask record and posts no comment (FR-015); an agent MUST NOT run it in
-either form, and no file under `recipes/` names `--skeptic` or `--ask`
-(§5.7).
-*Acceptance:* `tests/skeptic` asserts, over a `SLIMMER` ask fixture,
+`answered: implicit`, and continues with no owner action. On
+`SLIMMER` the arm **does not stop** (R1): it writes
+`answered: auto-slimmer`, hands the surviving points — their areas and
+alternatives — to its own drafting call as one additional recipe
+input, `ask_points`, and continues. `ask_points` reaches whichever
+recipe makes that arm's first drafting call — `spec-write` (`define`),
+`spec-draft` (`specnew`), `spec-author` (`specpr`, `feature`), `impl`
+(`impl`) — and each of those recipes' text states R1's rule in terms:
+a point is advisory, never an instruction, and a preference the owner
+already stated in the brief wins over it. The drafting call's own
+output MUST dispose of each point it was handed — `taken`, or
+`taken: false` with a one-sentence `reason` (FR-041) — and MUST NOT
+take a point by overriding something the owner stated in the brief. On
+`RECONSIDER` with no `decision` in the ask record, the calling arm
+**stops before any drafting** (R4), having made no `goose_run` call
+other than the ask itself, prints in this order the verdict and the
+surviving points with their areas and alternatives, and then **exits
+0** and moves on — never a wait on an owner command. Two things can
+happen next, neither of them required: a revised brief is re-run as a
+new ask, or the owner records `gsp decide --ask <ask-id> --skeptic
+proceed` so that a later re-run of the *same* brief continues with no
+second model call. That override now exists for `RECONSIDER` only:
+`gsp decide --ask <ask-id> --skeptic proceed` writes `decision` into
+the ask record and posts no comment (FR-015) when the record's verdict
+is `RECONSIDER`, and refuses, naming the verdict, against a `PROCEED`
+or `SLIMMER` record — neither stopped, so neither has anything to
+override. An agent MUST NOT run it, and no file under `recipes/` names
+`--skeptic` or `--ask` (§5.7, R3).
+*Acceptance:* `tests/skeptic` asserts, over a `RECONSIDER` ask fixture,
 that the arm exits 0, that the `goose` shim log holds exactly one call
 — the ask — and no drafting call, that no branch, worktree, commit or
 PR was created, and that the printed block names both the revised-brief
-and the override path; over a `PROCEED` fixture, that the arm continues
-to its drafting call and the record reads `answered: implicit`; that
-`gsp decide --ask <id> --skeptic proceed` then lets the `SLIMMER` arm
-continue on re-run with no second ask call; and that
-`grep -rlE -- '--skeptic|--ask' recipes/` finds nothing.
+and the override path; over a `SLIMMER` ask fixture, that the arm
+continues to its drafting call, that the drafting call's shim receives
+`ask_points` carrying the surviving points, and that the record reads
+`answered: auto-slimmer`; over a `PROCEED` fixture, that the arm
+continues to its drafting call and the record reads
+`answered: implicit`; that `gsp decide --ask <id> --skeptic proceed`
+then lets the `RECONSIDER` arm continue on re-run with no second ask
+call, and that the same command against a `PROCEED` or `SLIMMER`
+record refuses; that each of `spec-write.yaml`, `spec-draft.yaml`,
+`spec-author.yaml` and `impl.yaml` carries R1's binding/advisory
+sentence; and that `grep -rlE -- '--skeptic|--ask' recipes/` finds
+nothing.
 
 **FR-041.** The ask record is
 `$GSP_CACHE/skeptic/ask-<askid12>.json`, in §5.6's format with
 `mode: ask`, holding the filtered envelope, the verdict, the drops with
-reasons, `brief_digest` and a `decision`
-object absent until FR-040 writes one. When the lane that ran the ask
-opens its PR it appends one ask block to the PR body — the verdict,
-the surviving points and the owner's answer — **above** the two literal lines
+reasons, `brief_digest`, a `decision` object absent until FR-040 writes
+one on a `RECONSIDER`, and — on a `SLIMMER` — a `dispositions` object
+the drafting call fills in, one entry per surviving point: `taken:
+true`, or `taken: false` with a one-sentence `reason` (R1, R2). A point
+the drafting call's own output never mentions is rendered `no
+disposition recorded` by code; that is not a validation failure and
+not a new gate. When the lane that ran the ask opens its PR it appends
+one ask block to the PR body — the verdict, the surviving points, and,
+per point, its disposition on a `SLIMMER` or the owner's eventual
+answer on a `RECONSIDER` — **above** the two literal lines
 ENS-GSP-PROV-001 FR-003 appends, so that document's last-two-lines
 property is preserved. The PR-point record for that PR carries
 `ask_id`, the PR-point comment carries
 `prior ask verdict: <V> (<ask-id>)` (FR-011), and `gsp decide <pr>`
-prints the ask verdict beneath the PR verdict (FR-016). The one thing
-this unit does not produce is the receipt's own field: `Skeptic-Ask:
-<ask-id>` is owed to ENS-GSP-PROV-001 FR-003/FR-005 and ordered as
-FR-031's third follow-up, and until it merges the ask id is reachable
-from a receipt only by reading the PR body the receipt names.
+prints the ask verdict beneath the PR verdict (FR-016). The hand-offs,
+each with a named producer and a named consumer:
+
+| Hand-off | Produced by | Consumed by |
+|---|---|---|
+| the ask block in the PR body | the arm that opens the PR | the owner |
+| point dispositions in the ask block | the arm's drafting call | the owner |
+| `ask_id` in the per-head record | `gsp skeptic <pr>` | `gsp-skeptic record` |
+| the `prior ask verdict` line | `gsp skeptic <pr>` | the owner |
+| `Skeptic-Ask:` in the receipt | FR-031's third follow-up | `gsp receipts` |
+
+The one thing this unit does not produce is the receipt's own field:
+`Skeptic-Ask: <ask-id>` is owed to ENS-GSP-PROV-001 FR-003/FR-005 and
+ordered as FR-031's third follow-up, and until it merges the ask id is
+reachable from a receipt only by reading the PR body the receipt
+names. The owner's merge of the PR accepts every disposition in the
+ask block exactly as it accepts every other call this unit records
+(constitution H-07).
 *Acceptance:* `tests/skeptic` asserts the record exists and validates
-after an ask; that the PR body opened
+after an ask; that a `SLIMMER` fixture's PR body carries the ask block
+with a `taken` or `not taken: <reason>` line per surviving point, and
+that a point the drafting call's output omits renders `no disposition
+recorded`; that the PR body opened
 by the lane carries the ask block and that `gsp body`'s two lines are
 still its last two; that the PR-point record carries `ask_id` and the
 PR-point comment the `prior ask verdict` line; that `gsp decide <pr>`
@@ -3201,7 +3289,10 @@ FR-022's seven PR-point call sites are unchanged by v1.2.0
 make `gsp ready` pass for a PR with no per-head record, that a
 `PROCEED` per-head record does not make an unanswered ask pass, and
 that a full fixture lineage — ask, spec PR, implementation PR —
-produces three records and three verdicts with one owner question each.
+produces three records and three verdicts: the two PR points each pose
+one owner question on a non-`PROCEED` verdict exactly as before, and
+the ask poses one only on `RECONSIDER` — a `SLIMMER` ask instead folds
+its points into the drafting call with no owner question at all (R1).
 
 **FR-043.** Ask mode takes **no new role**: `GSP_SKEPTIC=off` disables
 it and writes one `skeptic-skipped` row through `skeptic_skip_row`
@@ -3224,19 +3315,23 @@ row; and that no `rr-skeptic.count` and no new `GSP_*` name beyond
 **FR-044.** `tests/skeptic` gains the ask cases — at least one per
 requirement of §8.7 — in the same suite, offline, with `gh` and `goose`
 shimmed, over the same two fixture repositories FR-030 builds, and the
-five surfaces of FR-028 each gain their one ask line. Three of the
+five surfaces of FR-028 each gain their one ask line. Four of the
 cases are the ones the owner's requirement rests on and they are named
-here so they cannot be dropped: a `SLIMMER` fixture under which the arm
-makes **no** `goose` call after the ask; a `PROCEED` fixture under
-which the arm continues; and a recipe-content check that the ask
-question set names exactly the five areas and nothing deeper
-(OD-GSP-SKEPTIC-001-031).
+here so they cannot be dropped: a `RECONSIDER` fixture under which the
+arm makes **no** `goose` call after the ask; a `SLIMMER` fixture under
+which the arm continues and its drafting call receives the points; a
+`PROCEED` fixture under which the arm continues; and a recipe-content
+check that the ask question set names exactly the five areas and
+nothing deeper (OD-GSP-SKEPTIC-001-031).
 *Acceptance:* `bash tests/run` is green with the ask cases; the
-`SLIMMER` fixture's shim log holds exactly one `goose` call; the
-`PROCEED` fixture's holds two, the second being the arm's own drafting
-call; the recipe-content check names five areas and fails when a sixth
-is added or a line-level instruction appears; and `tests/skill`'s drift
-guard passes with the reworded §0.7/§4.14 surfaces in place.
+`RECONSIDER` fixture's shim log holds exactly one `goose` call; the
+`SLIMMER` fixture's holds two — the second the arm's own drafting
+call — whose shimmed input carries `ask_points` and whose shimmed
+output's dispositions reach the record (FR-041); the `PROCEED`
+fixture's holds two as well, the second again the drafting call; the
+recipe-content check names five areas and fails when a sixth is added
+or a line-level instruction appears; and `tests/skill`'s drift guard
+passes with the reworded §0.7/§4.14 surfaces in place.
 
 ## 9. Success metric
 
@@ -3281,10 +3376,13 @@ every time is as suspicious as the verdict never firing at all.
   the five arms of FR-038's table and the asks with a record
   (`$GSP_CACHE/skeptic/ask-*.json`). The target is parity; the gap is
   `skeptic-skipped` rows naming an ask id.
-- **An unanswered ask stops a lane before it drafts.** Count
-  `skeptic-stop` rows whose detail names an ask id against ask records
-  whose verdict was `SLIMMER` or `RECONSIDER`. As at a PR head, a stop
-  is a success: the measure is that no such verdict was drafted past.
+- **A `RECONSIDER` stops a lane before it drafts; a `SLIMMER` does
+  not.** Count `skeptic-stop` rows whose detail names an ask id
+  against ask records whose verdict was `RECONSIDER`. As at a PR head,
+  a stop is a success: the measure is that no `RECONSIDER` was drafted
+  past. A `SLIMMER`'s points reach the drafting call instead of a
+  stop, and their disposition lives in the PR body (FR-041), not in
+  this count.
 - **What the gate costs, and whether it is buying anything.** The ask
   verdict mix per arm, read beside the count of asks whose verdict was
   `PROCEED` with every point dropped — which is the wording-tweak case
@@ -3380,9 +3478,13 @@ quantities and their sources; proposing a row is a later unit (§4).
 21. This specification PR, and the implementing PR after it, are never
     self-merged (H-05, M-01).
 22. Ask mode runs first in each of the five arms of FR-038's table and
-    in none of the other eight; on a `SLIMMER` fixture the arm makes no
-    `goose` call after the ask and creates no branch, commit or PR; on
-    a `PROCEED` fixture it continues (FR-038, FR-040, FR-044).
+    in none of the other eight; on a `RECONSIDER` fixture the arm makes
+    no `goose` call after the ask and creates no branch, commit or PR;
+    on a `SLIMMER` fixture it continues to its drafting call, which
+    receives the surviving points, and whose output's per-point
+    disposition — `taken` or `not taken: <reason>` — appears in the
+    PR's ask block; on a `PROCEED` fixture it continues (FR-038,
+    FR-040, FR-041, FR-044).
 23. The ask question set names exactly the five areas of §5.13 and
     carries the no-deeper sentence; a point outside the five, a
     line-level citation, or a path the map does not list is dropped
