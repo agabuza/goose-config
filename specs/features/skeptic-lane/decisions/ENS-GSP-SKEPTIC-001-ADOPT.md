@@ -28,8 +28,15 @@ answers it, which means an overnight lane can end holding a question
 rather than a ready PR. That is the intended effect of
 `OD-GSP-SKEPTIC-001-001`, not a side effect.
 
-**What accepting it does not do.** It does not ratify the thirteen
-delegated records `-006` to `-018`, which stay `proposed` calls at the
+**What v1.1.0 adds to that cost.** One further `goose run` per ask, at
+the front of every arm that starts new work from an owner brief, and a
+stop that can end an overnight lane **before it drafts** anything
+(§5.13). That is the intended effect of the owner's 2026-11-25 request,
+which makes the step mandatory in terms; §7 carries its latency and §9
+counts it.
+
+**What accepting it does not do.** It does not ratify the twenty-one
+delegated records `-006` to `-026`, which stay `proposed` calls at the
 defaults §5 is drafted to (ENS-WORKFLOW-001 FR-020) and gate nothing.
 It does not reopen `-001` to `-005`, which the owner already stated. It
 does not gate this document's own merge.
