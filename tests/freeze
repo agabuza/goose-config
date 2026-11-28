@@ -1771,7 +1771,7 @@ ENS-GSP-SPECQ-001	agreed	adopted
 ENS-GSP-VERD-001	agreed	authorised
 ENS-GSP-TELE-001	agreed	authorised
 ENS-GSP-CORPUS-001	agreed	authorised
-ENS-GSP-SKEPTIC-001	agreed	authorised
+ENS-GSP-SKEPTIC-001	agreed	adopted
 EOF
 )
 FZ_GOT="$FZ/corpus-got.txt"
