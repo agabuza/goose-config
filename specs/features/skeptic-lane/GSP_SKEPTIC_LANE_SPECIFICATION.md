@@ -4,19 +4,20 @@
 **Status:** `Accepted` — `ENS-GSP-SKEPTIC-001-ADOPT` is `accepted`
 (2026-11-27, `decisions/`); implementation may begin. The merge of
 this specification PR remains the owner's act alone (constitution
-H-05, ENS-WORKFLOW-001 §5). The eight records `-001` to `-005`,
-`-016`, `-019` and `-024` are `accepted` — `-001` to `-005` were
-stated by the owner on 2026-11-20 in issue #171 and in this unit's
-problem statement, `-016` was accepted by the owner on 2026-11-22,
-`-019` was stated by the owner on 2026-11-26 (§2.7), and `-024` was
-accepted by the owner's merge of this PR on 2026-11-28 (§5.13) — and
-none of the eight is reopened here. The twenty-three records `-006`
-to `-015`, `-017`, `-018`, `-020` to `-023` and `-025` to `-031` are
-delegated calls recorded `proposed` at the defaults §5 is drafted to
-(ENS-WORKFLOW-001 FR-020); none of the twenty-three gates anything,
-unlike `-016` (FR-031) and `-024` (FR-038), which do. The owner's
-three binding requirements of 2026-11-25 are quoted where they bind
-(§0.4, §5.13) and are not delegated calls.
+H-05, ENS-WORKFLOW-001 §5).
+The eight records `-001` to `-005`, `-016`, `-019` and `-024` are
+`accepted` — `-001` to `-005` were stated by the owner on 2026-11-20 in
+issue #171 and in this unit's problem statement, `-016` was accepted by
+the owner on 2026-11-22, `-019` was stated by the owner on 2026-11-26
+(§2.7), and `-024` was accepted by the owner's merge of this PR on
+2026-11-28 (§5.13) — and none of the eight is reopened here. The
+twenty-three records `-006` to `-015`, `-017`, `-018`, `-020` to `-023`
+and `-025` to `-031` are delegated calls recorded `proposed` at the
+defaults §5 is drafted to (ENS-WORKFLOW-001 FR-020); none of the
+twenty-three gates anything, unlike `-016` (FR-031) and `-024`
+(FR-038), which do. The owner's three binding requirements of
+2026-11-25 are quoted where they bind (§0.4, §5.13) and are not
+delegated calls.
 **Version:** 1.2.0
 **Date:** 2026-11-27
 **Owners:** the repository owner — adoption, and any of the twenty-five
