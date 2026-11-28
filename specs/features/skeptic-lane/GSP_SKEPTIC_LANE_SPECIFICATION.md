@@ -172,7 +172,7 @@ adversarial challenge an operator runs in Claude Code before writing
 the brief, documented as a hand-off into `gsp define` (its FR-022).
 Two of its sentences — that the brainstorm is "optional and upstream"
 as *the* upstream step, and that "no lane calls it" — are falsified by
-ask mode, which is mandatory and is called by six arms (§5.13). The
+ask mode, which is mandatory and is called by five arms (§5.13). The
 owner's 2026-11-25 request is what falsifies them, so this PR amends
 that document's §0.7 and §4.14 to the narrower true statement: the
 brainstorm stays available as an **optional interactive companion**
@@ -239,7 +239,7 @@ H-01's gate is `bash tests/run`, which FR-030 extends with one suite.
 | OD-GSP-SKEPTIC-001-021 | proposed | drafter | delegated |
 | OD-GSP-SKEPTIC-001-022 | proposed | drafter | delegated |
 | OD-GSP-SKEPTIC-001-023 | proposed | drafter | delegated |
-| OD-GSP-SKEPTIC-001-024 | proposed | drafter | delegated |
+| OD-GSP-SKEPTIC-001-024 | accepted | owner | delegated |
 | OD-GSP-SKEPTIC-001-025 | proposed | drafter | delegated |
 | OD-GSP-SKEPTIC-001-026 | proposed | drafter | delegated |
 | OD-GSP-SKEPTIC-001-027 | proposed | drafter | delegated |
@@ -344,8 +344,10 @@ building. In one line each:
   `specpr` round may apply the slimmer scope first;
 - **-023** `RECONSIDER` parks the PR (draft, a label, a comment) and
   the lane exits 0 and moves to other work, rather than stopping;
-- **-024** ask mode's call sites are the six arms of §5.13's table and
-  the six that never run it, with `impl` conditional on its brief;
+- **-024** *(narrowed and accepted, 2026-11-28)* ask mode's call sites
+  are the five arms of §5.13's table and the seven that never run
+  it — `build`/`build-pr` among the seven, on the owner's own
+  "go slimmer" answer — with `impl` conditional on its brief;
 - **-025** ask mode is given the brief plus a high-level map of the
   repository — the tree, the spec index, the README headings — and no
   source file and no review history;
@@ -386,10 +388,10 @@ The first is **ask mode**, added in v1.2.0 on the owner's 2026-11-25
 request: `gsp skeptic --ask <brief>`, one bounded model run against the
 owner's brief and a high-level map of the target repository, run as the
 **mandatory first step** of every arm that starts new work from a brief
-— `define`, `specnew`, `specpr`, `feature`, `impl` when it has a brief
-and no governing specification, and `build`/`build-pr` only where no
-ask record exists for the lineage. It runs before any model call that
-drafts or researches, reviews exactly five areas and goes no deeper,
+— `define`, `specnew`, `specpr`, `feature`, and `impl` when it has a
+brief and no governing specification. It runs before any model call
+that drafts or researches, reviews exactly five areas and goes no
+deeper,
 and a `SLIMMER` or `RECONSIDER` stops the arm at exit 7 **before** a
 line is drafted (§5.13).
 
@@ -795,7 +797,7 @@ thirty-two decision records; two change files; one `specs/README.md`
 **Also in scope, from v1.2.0 and bounded by §5.13.** One `--ask`
 invocation form on `gsp skeptic` and a third permitted value, `ask`, of
 the recipe's existing `mode` parameter (FR-002, FR-037); one closed
-ask-mode question set naming exactly five areas (FR-039); the six
+ask-mode question set naming exactly five areas (FR-039); the five
 ask-mode call sites and the pre-drafting stop (FR-038); one ask record
 keyed by an ask id, and the ask block the lane carries into the PR body
 it later opens (FR-041); one `--ask <ask-id>` selector on `gsp decide`
@@ -1549,8 +1551,8 @@ line; it is the key everything about the ask is filed under
 (OD-GSP-SKEPTIC-001-027). A revised brief is a different digest and so
 a different ask, which is why nothing re-asks and nothing re-raises.
 
-**Where it runs** (OD-GSP-SKEPTIC-001-024). First in the arm, before
-any `goose_run` that drafts or researches:
+**Where it runs** (OD-GSP-SKEPTIC-001-024, narrowed 2026-11-28). First
+in the arm, before any `goose_run` that drafts or researches:
 
 | Arm | Ask mode | Why |
 |---|---|---|
@@ -1559,33 +1561,36 @@ any `goose_run` that drafts or researches:
 | `specpr` | always, first | an amendment is new work too |
 | `feature` | always, first | starts new work from an owner brief |
 | `impl` | only with a brief and no governing spec | otherwise asked upstream |
-| `build` | only with no ask record for the lineage | pre-landing work |
-| `build-pr` | the same, via its `exec` into `build` | the same |
 | `specloop` | never | continues an existing document's review |
 | `loop` | never | continues an existing implementation's review |
 | `fix` | never | acts on findings that already exist |
 | `review` | never | reads a PR; starts nothing |
 | `specreview` | never | reads a PR; starts nothing |
 | `ready` | never | checks a PR that has been reviewed |
+| `build` | never | the spec-PR Skeptic verdict already asked |
+| `build-pr` | never, via its `exec` into `build` | the same |
 
-The six non-brief arms are listed to make the absence a decision rather
-than an omission: each of them continues work an ask already licensed,
-and asking again mid-loop would spend a call to re-litigate a question
-the owner answered.
+The seven non-brief arms are listed to make the absence a decision
+rather than an omission. `specloop`, `loop`, `fix`, `review`,
+`specreview` and `ready` each continue work an ask already licensed,
+so asking again mid-loop would spend a call to re-litigate a question
+the owner answered. `build` and `build-pr` are listed for a different
+reason: they take no brief at all, building instead from a merged
+specification whose own Skeptic verdict — §5.9's PR point — already
+asked the existence and slimmer-alternative questions on that
+document. A retrofitted ask against them would substitute that
+document's `## 1. Executive decision` section for an owner brief that
+was never written, which is not a pre-drafting challenge and duplicates
+the spec-PR point for every legacy lineage; the owner rejected exactly
+that design on 2026-11-28, answering "go slimmer" to the Skeptic's own
+verdict on this PR's head (OD-GSP-SKEPTIC-001-024). No build is gated
+on a missing ask, and no backfill command is added: nothing is blocked
+for a backfill to unblock.
 
-**The two conditional arms, precisely.** `impl` is a call site only
+**The one conditional arm, precisely.** `impl` is a call site only
 where it is given a brief and `governing_specs()` on its argument
 resolves nothing — a brief with a governing specification has been
-through `define` or `specpr`, which asked. `build` and `build-pr` run
-ask mode only where **no** ask record names the lineage, which is the
-pre-landing case and empties as asks accumulate; there the brief
-argument is the specification's own `## 1. Executive decision` section,
-named in the record as `brief_source: spec` so a stand-in is never
-mistaken for the owner's words. The **lineage** is the `$GSP_MAIN`-
-relative path of the specification the ask produced, written into the
-ask record when the lane resolves it, and it is the only key
-`build`/`build-pr` can look an ask up by: they are never handed the
-brief the ask was made from.
+through `define` or `specpr`, which asked.
 
 **What it reads** (OD-GSP-SKEPTIC-001-025):
 
@@ -1644,7 +1649,7 @@ is still free.
 (OD-GSP-SKEPTIC-001-027). One file per ask,
 `$GSP_CACHE/skeptic/ask-<askid12>.json`, in §5.6's format with
 `mode: ask`, holding the filtered envelope, the verdict, the five-area
-drops with reasons, `brief_digest`, `brief_source`, `lineage` and a
+drops with reasons, `brief_digest` and a
 `decision` object absent until the owner writes one. When the lane that
 ran the ask later opens its PR, four hand-offs follow — three of them
 this unit's — each with a named producer and a named consumer (FR-041):
@@ -1920,7 +1925,23 @@ continue work an ask already licensed, so a second ask would re-ask a
 question the owner answered, spend a call per round, and make the
 answer depend on which arm the operator happened to type. The arms that
 *start* work from a brief are the ones a brief can be challenged in,
-and they are the six in §5.13's table.
+and they are the five in §5.13's table.
+
+**Retrofit ask mode onto `build` and `build-pr`, keyed by a lineage
+lookup, for lineages missing an ask.**
+*Rejected by owner, 2026-11-28* — this PR's own round-8 head
+(`f2a310139ccac27d48478941235ace9668cb5450`) carried exactly this
+design; the Skeptic's verdict on it named the defect: substituting the
+specification's `## 1. Executive decision` section for the owner's
+brief is not a pre-drafting challenge, it duplicates the spec-PR
+Skeptic point for every legacy lineage, and the `lineage`/`brief_source`
+fields it needs exist for no other call site. The owner answered the
+posted `go slimmer` option (`gsp decide 192 --skeptic slimmer`,
+2026-11-28T00:21:53+01:00), narrowing `OD-GSP-SKEPTIC-001-024` to the
+five arms that receive an actual owner brief before drafting
+(constitution H-07). `build` and `build-pr` instead rely on the
+specification-PR Skeptic verdict they already carry (§5.9); no build is
+gated on a missing ask, so no backfill command is added either.
 
 **Give ask mode the repository, not a map.**
 *Rejected by drafter (proposed)* — OD-GSP-SKEPTIC-001-025. The five
@@ -3021,7 +3042,7 @@ that
 | ID | Requirement |
 |---|---|
 | **FR-037** | `gsp skeptic --ask <brief>`: one bounded run per ask id. |
-| **FR-038** | The six ask call sites, the six that never run it. |
+| **FR-038** | The five ask call sites, the seven that never run it. |
 | **FR-039** | Exactly five areas, enforced in code, and no deeper. |
 | **FR-040** | The stop before drafting, and why it never waits. |
 | **FR-041** | The ask record, and its carry into the PR body. |
@@ -3053,27 +3074,26 @@ missing `area` on a point, or missing `ask_id`, fails validation.
 
 **FR-038.** Ask mode runs as the **first** step — before any
 `goose_run` that drafts or researches, and before any `git` write — in
-each of: `define`, `specnew`, `specpr`, `feature`; `impl` when it is
+each of: `define`, `specnew`, `specpr`, `feature`; and `impl` when it is
 handed a brief and `governing_specs()` resolves no specification for
-it; and `build`/`build-pr` when no ask record names the lineage, with
-the specification's own `## 1. Executive decision` section as the brief
-and `brief_source: spec` in the record. It MUST NOT run in `specloop`,
-`loop`, `fix`, `review`, `specreview` or `ready`
-(OD-GSP-SKEPTIC-001-024). In the same PR, ENS-GSP-SKILL-001 §0.7 and
+it. It MUST NOT run in `specloop`, `loop`, `fix`, `review`,
+`specreview`, `ready`, `build` or `build-pr` — the last two rely on the
+specification-PR Skeptic verdict already recorded for the lineage they
+build, never a retrofitted ask against it (OD-GSP-SKEPTIC-001-024,
+narrowed 2026-11-28). In the same PR, ENS-GSP-SKILL-001 §0.7 and
 §4.14 are reworded so that document no longer calls the EGM brainstorm
 *the* upstream step or states that no lane calls it: it is an
 **optional interactive companion** before the brief is written, the
 mandatory upstream step is ask mode, and FR-022's brief hygiene — the
 brief is never committed, only the owner's sections reach `gsp define`
 — is unchanged in substance (OD-GSP-SKEPTIC-001-029).
-*Acceptance:* `tests/skeptic` drives all six ask-mode arms over the
+*Acceptance:* `tests/skeptic` drives all five ask-mode arms over the
 fixture repositories with `goose` shimmed to emit a fixture envelope
 and asserts, for each, exactly one ask invocation and that it precedes
 every other `goose_run` call in the arm's shim log; that each of the
-six non-brief arms makes none; that `impl` with a governing
-specification makes none and `impl` with a bare brief makes one; that
-`build` with an ask record for the lineage makes none and `build`
-without one makes exactly one; and `tests/skill` asserts that
+seven non-brief arms, `build` and `build-pr` included, makes none; that
+`impl` with a governing specification makes none and `impl` with a
+bare brief makes one; and `tests/skill` asserts that
 `skills/gsp-operator/references/upstream-brainstorm.md` and `SKILL.md`
 carry no sentence calling the brainstorm mandatory or the only upstream
 step, with FR-022's existing checks passing unchanged.
@@ -3129,13 +3149,10 @@ continue on re-run with no second ask call; and that
 **FR-041.** The ask record is
 `$GSP_CACHE/skeptic/ask-<askid12>.json`, in §5.6's format with
 `mode: ask`, holding the filtered envelope, the verdict, the drops with
-reasons, `brief_digest`, `brief_source`, `lineage` and a `decision`
-object absent until FR-040 writes one. `lineage` is the
-`$GSP_MAIN`-relative path of the specification the ask produced,
-written when the lane resolves it, and is the key `build`/`build-pr`
-look an ask up by (FR-038). When the lane that ran the ask opens its
-PR it appends one ask block to the PR body — the verdict, the surviving
-points and the owner's answer — **above** the two literal lines
+reasons, `brief_digest` and a `decision`
+object absent until FR-040 writes one. When the lane that ran the ask
+opens its PR it appends one ask block to the PR body — the verdict,
+the surviving points and the owner's answer — **above** the two literal lines
 ENS-GSP-PROV-001 FR-003 appends, so that document's last-two-lines
 property is preserved. The PR-point record for that PR carries
 `ask_id`, the PR-point comment carries
@@ -3146,8 +3163,7 @@ this unit does not produce is the receipt's own field: `Skeptic-Ask:
 FR-031's third follow-up, and until it merges the ask id is reachable
 from a receipt only by reading the PR body the receipt names.
 *Acceptance:* `tests/skeptic` asserts the record exists and validates
-after an ask; that `lineage` is written when the lane resolves the
-document and that `build` finds the ask by it; that the PR body opened
+after an ask; that the PR body opened
 by the lane carries the ask block and that `gsp body`'s two lines are
 still its last two; that the PR-point record carries `ask_id` and the
 PR-point comment the `prior ask verdict` line; that `gsp decide <pr>`
@@ -3243,7 +3259,7 @@ every time is as suspicious as the verdict never firing at all.
 **Ask mode adds three counts, from the same artefacts** (v1.2.0).
 
 - **The step runs before every piece of new work.** Count the runs of
-  the six arms of FR-038's table and the asks with a record
+  the five arms of FR-038's table and the asks with a record
   (`$GSP_CACHE/skeptic/ask-*.json`). The target is parity; the gap is
   `skeptic-skipped` rows naming an ask id.
 - **An unanswered ask stops a lane before it drafts.** Count
@@ -3344,8 +3360,8 @@ quantities and their sources; proposing a row is a later unit (§4).
     `tests/install` and `tests/skill` pass (FR-029).
 21. This specification PR, and the implementing PR after it, are never
     self-merged (H-05, M-01).
-19. Ask mode runs first in each of the six arms of FR-038's table and
-    in none of the other six; on a `SLIMMER` fixture the arm makes no
+19. Ask mode runs first in each of the five arms of FR-038's table and
+    in none of the other seven; on a `SLIMMER` fixture the arm makes no
     `goose` call after the ask and creates no branch, commit or PR; on
     a `PROCEED` fixture it continues (FR-038, FR-040, FR-044).
 20. The ask question set names exactly the five areas of §5.13 and

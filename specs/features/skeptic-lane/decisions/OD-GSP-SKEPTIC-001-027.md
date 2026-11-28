@@ -5,18 +5,15 @@ decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
 date: 2026-11-25
 scope: ENS-GSP-SKEPTIC-001 §5.6, §5.13, FR-041
 supersedes: none
-enforced_by: tests/skeptic, FR-041's record, lineage and PR-body cases
-revisit_when: two asks collide on one digest, or a lineage resolves to
+enforced_by: tests/skeptic, FR-041's record and PR-body cases
+revisit_when: two different briefs collide on one digest
 ---
 **enforced_by:** `tests/skeptic`, FR-041's cases — the record validates
-after an ask, `lineage` is written when the lane resolves the document,
-`build` finds the ask by it, the PR body carries the ask block above
-`gsp body`'s two lines, and the PR-point comment carries the
-`prior ask verdict` line.
+after an ask, the PR body carries the ask block above `gsp body`'s two
+lines, and the PR-point comment carries the `prior ask verdict` line.
 
-**revisit_when:** two different briefs collide on one digest, or a
-lineage resolves to two documents, either of which would mean the key
-is not identifying what it claims to.
+**revisit_when:** two different briefs collide on one digest, which
+would mean the key is not identifying what it claims to.
 
 **The call taken: an ask id, a digest of repository and brief.** At ask
 time there is no PR, no branch and usually no document path, so the

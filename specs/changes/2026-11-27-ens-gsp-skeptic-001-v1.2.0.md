@@ -12,3 +12,12 @@
 | | | top of main's v1.1.0 (#199): the owner's no-wait request, |
 | | | which this unit's ask-mode stop also follows — `SLIMMER` and |
 | | | `RECONSIDER` exit 0 and move on, never an exit-7 wait. |
+| | | Owner's "go slimmer" answer, 2026-11-28, to the Skeptic's own |
+| | | verdict on this PR's head (f2a3101, run 2): `build`/`build-pr` |
+| | | dropped from ask mode's call sites, five arms run it and |
+| | | seven never do — `OD-...-024` narrowed, `status: accepted`, |
+| | | `decided_by: owner (by merge of PR #192)` per H-07. The ask |
+| | | record's `lineage` and `brief_source` fields, kept only to |
+| | | serve the retired `build`/`build-pr` lookup, are removed from |
+| | | FR-041. No backfill command is added: no build is ever gated |
+| | | on a missing ask under the narrowed table. |
