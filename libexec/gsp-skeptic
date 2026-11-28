@@ -34,8 +34,11 @@ Subcommands (FR-013):
 
   gsp-skeptic record <op> ...
       The per-head record of FR-012, its run counter, the `answered`
-      test of FR-014, the owner's decision of FR-015 and the head-move
-      comparison of FR-020.
+      test of FR-014, the resolutions of FR-033 to FR-036, the owner's
+      optional override of FR-015 and the head-move comparison of
+      FR-020. `resolve` writes a resolution, `resolution` prints the
+      one word FR-016 reports, and `alternative` prints the text
+      FR-034's one automatic fix round is briefed from.
 
 No network, no `gh`, no `goose`, standard library only plus the one
 sibling load above.
@@ -58,6 +61,24 @@ REQUIRED_TOP = (
 MAX_POINTS = 3
 MAX_POINT_WORDS = 60
 MAX_COMMENT_WORDS = 400
+
+# FR-014's resolution vocabulary, and the one place it is written out.
+# `OD-GSP-SKEPTIC-001-019` (§2.7) is why there are six and not one: no
+# verdict's resolution waits on an owner command, so every verdict ends
+# at one of these rather than at "blocked until answered".
+#
+# `implicit` is deliberately NOT in this tuple. It is the PROCEED case,
+# and FR-014 keeps it byte-for-byte as v1.0.2 had it - driven by the
+# verdict clause at the end of `answered()`, so the one-line reversal
+# of `OD-GSP-SKEPTIC-001-007` that record names is still one line.
+RESOLVED_ANSWERED = (
+    "implicit-unavailable", "auto-slimmer", "auto-proceed", "merge",
+)
+# `parked` is a resolution (FR-036) and is never "answered": nothing
+# routes a draft PR back through `gsp ready` to ask, because a draft PR
+# has no merge button for `gsp ready` to clear a path to.
+A_PARKED = "parked"
+A_PENDING = "pending"
 
 # FR-009's closed list of drop reasons. A drop the comment cannot name
 # is a silent drop, which is the thing this unit exists not to do.
@@ -273,11 +294,52 @@ VERDICT_SENTENCE = {
     "SLIMMER": "A concrete slimmer alternative exists, and is named "
                "below.",
     "RECONSIDER": "The change itself may not make sense here.",
+    # FR-021/FR-033: the one verdict no model wrote.
+    "unavailable": "The Skeptic produced no verdict on this head.",
 }
 
 OWNER_QUESTION = "Proceed as specified, or go slimmer?"
+# §5.6: the title and the `Options:` line are rendered per verdict, and
+# the block's SHAPE stays the one `gsp decide`'s `owner_findings_in`
+# already parses - so a RECONSIDER block is listed there as any other.
+OWNER_QUESTION_RECONSIDER = "Merge the parked PR as drafted, or close it?"
+OPTIONS = "proceed as specified, go slimmer"
+OPTIONS_RECONSIDER = "merge, close"
 DEFAULT_PROCEED = ("proceed as specified - satisfied by your merge, with "
                    "no separate action")
+
+# FR-011's `Default taken:` line, one per resolution FR-014 names plus
+# the two mid-flight states §5.6 item 6 has to be able to render. Every
+# one of them is a statement that the owner need do nothing but merge
+# (`OD-GSP-SKEPTIC-001-019`, §2.7); none of them asks for a command.
+RESOLUTION_DEFAULT = {
+    "implicit": DEFAULT_PROCEED,
+    "unavailable-retry": ("none yet - the Skeptic could not run on its "
+                          "first rung and gsp is retrying once on its "
+                          "one named fallback rung (FR-033)"),
+    "implicit-unavailable": ("proceed as specified - the Skeptic could "
+                             "not run on either rung, so your merge is "
+                             "the decision (FR-033)"),
+    "auto-slimmer-pending": ("go slimmer - gsp is running one automatic "
+                             "fix round on the alternative above, and "
+                             "review continues over its head (FR-034)"),
+    "auto-slimmer": ("go slimmer - gsp ran one automatic fix round on "
+                     "the alternative above (FR-034)"),
+    "auto-proceed": ("proceed as specified - taking the alternative "
+                     "would break a governing acceptance criterion, so "
+                     "gsp did not take it (FR-034)"),
+    "merge": ("proceed as written - your merge of this specification "
+              "PR, with this verdict visible on it, is the decision "
+              "(FR-035)"),
+    A_PARKED: ("none - this PR is parked as a draft, and your merge or "
+               "close of it is the decision (FR-036)"),
+    "proceed": ("proceed as specified - recorded by you with "
+                "`gsp decide --skeptic proceed`"),
+    "slimmer": ("go slimmer - recorded by you with "
+                "`gsp decide --skeptic slimmer`"),
+    A_PENDING: ("none yet - gsp is still resolving this verdict by its "
+                "own rules, and it needs no command from you (§5.7)"),
+}
 
 
 def render_body(doc, pr=None):
@@ -285,10 +347,17 @@ def render_body(doc, pr=None):
     verdict = env.get("verdict") or ""
     mode = env.get("mode") or ""
     head = env.get("head") or ""
-    prior = doc.get("prior_decision") if isinstance(doc, dict) else None
+    prior = doc.get("prior_resolution") if isinstance(doc, dict) else None
     carried = doc.get("carried_from") if isinstance(doc, dict) else None
+    plan = planned_resolution(doc if isinstance(doc, dict) else {})
     out = ["## Skeptic verdict: %s" % verdict, "",
            VERDICT_SENTENCE.get(verdict, ""), ""]
+    # FR-033: the comment on a retried-and-still-unavailable head says
+    # so in its own words, not only in the `Default taken:` line.
+    if plan == "implicit-unavailable":
+        out += ["The Skeptic could not run on either rung - rung 0 or "
+                "its one named fallback. No verdict was produced, so "
+                "the owner's merge decides (FR-033).", ""]
     for i, pt in enumerate(env.get("points") or [], 1):
         out.append("%d. %s" % (i, str(pt.get("what") or "").strip()))
         out.append("   Instead: %s"
@@ -308,7 +377,9 @@ def render_body(doc, pr=None):
                       or "none stated"))
         out.append("")
     if prior:
-        out.append("Prior decision: %s" % prior)
+        # FR-020's different case: the reader is not shown the question
+        # from zero, but a new verdict WAS produced all the same.
+        out.append("Prior resolution: %s" % prior)
         out.append("")
     if carried:
         out.append("Carried forward from %s - the diff against the merge "
@@ -316,21 +387,28 @@ def render_body(doc, pr=None):
         out.append("")
     body = _fit(out, drop_lines, dropped)
     # The owner block is excluded from the 400-word budget and is
-    # appended after it, in `gsp decide`'s own shape (FR-011).
-    if verdict == "PROCEED":
-        default = DEFAULT_PROCEED
+    # appended after it, in `gsp decide`'s own shape (FR-011). Exactly
+    # one block, and it is INFORMATIONAL: it names the resolution gsp
+    # already took or is taking, and the owner's optional override -
+    # never a step the lane is waiting on (§5.6 item 6, §5.7).
+    if verdict == "RECONSIDER":
+        question, options = OWNER_QUESTION_RECONSIDER, OPTIONS_RECONSIDER
     else:
-        default = ("none - #%s is not ready until you answer: "
-                   "`gsp decide %s --skeptic proceed|slimmer`"
-                   % (pr or "this PR", pr or "<pr>"))
+        question, options = OWNER_QUESTION, OPTIONS
     body += [
-        "### F1 - OWNER - %s" % OWNER_QUESTION,
+        "### F1 - OWNER - %s" % question,
         "- **Where:** `%s` (head %s)" % (
             "the specification under review" if mode == "spec"
             else "the implementation under review", head[:12]),
-        "Options: proceed as specified, go slimmer",
-        "Default taken: %s" % default,
+        "Options: %s" % options,
+        "Default taken: %s"
+        % RESOLUTION_DEFAULT.get(plan, RESOLUTION_DEFAULT[A_PENDING]),
     ]
+    if verdict != "PROCEED":
+        body.append(
+            "Your override, never a required step: "
+            "`gsp decide %s --skeptic proceed|slimmer` (§5.7, FR-015)."
+            % (pr or "<pr>"))
     return "\n".join(body).rstrip() + "\n"
 
 
@@ -431,15 +509,75 @@ def rec_write(cache, pr, head, doc):
     return p
 
 
+def resolution(doc):
+    """FR-016's one word for how this head's verdict was resolved.
+
+    `OD-GSP-SKEPTIC-001-019`'s order: the owner's own explicit override
+    first, because it is the only one a human typed; then whatever
+    resolution `gsp` recorded for itself; then `implicit`, which a
+    PROCEED record carries by construction; then `pending`, which is
+    the transient window while a retry, a fix round or a specpr round
+    is still running."""
+    if not isinstance(doc, dict):
+        return A_PENDING
+    outcome = (doc.get("decision") or {}).get("outcome")
+    if outcome in ("proceed", "slimmer"):
+        return outcome
+    if doc.get("answered"):
+        return str(doc.get("answered"))
+    env, _ = _parts(doc)
+    if env.get("verdict") == "PROCEED":
+        return "implicit"
+    return A_PENDING
+
+
+def planned_resolution(doc):
+    """What §5.7's rules have already done, or are about to do.
+
+    §5.6 item 6 asks the posted comment to name "the resolution `gsp`
+    already took or is taking", and the comment is posted before the
+    retry, the fix round or the merge that finishes the job. So an
+    unresolved record renders the resolution its own verdict and mode
+    SELECT, not the word `pending` - which would read to an owner as a
+    step waiting on them, the one thing `-019` exists to remove."""
+    now = resolution(doc)
+    if now != A_PENDING:
+        return now
+    env, _ = _parts(doc)
+    verdict, mode = env.get("verdict"), env.get("mode")
+    if verdict == "unavailable":
+        return "implicit-unavailable" if doc.get("retried") \
+            else "unavailable-retry"
+    if verdict == "RECONSIDER":
+        return A_PARKED
+    if verdict == "SLIMMER":
+        # FR-035: on a specification PR the merge IS the resolution, so
+        # that is what the comment names from the moment it is posted.
+        # FR-034: on an implementation PR one fix round follows.
+        return "merge" if mode == "spec" else "auto-slimmer-pending"
+    return A_PENDING
+
+
 def answered(doc):
-    """FR-014, and the ONE function a reversal of
-    OD-GSP-SKEPTIC-001-007 changes: drop the `PROCEED` clause and a
-    `PROCEED` stops being sufficient."""
+    """FR-014: is this head's verdict resolved, by `gsp`'s own rules or
+    by the owner's optional override?
+
+    `OD-GSP-SKEPTIC-001-019` (§2.7) widened this from the PROCEED
+    clause alone to all six of FR-014's cases: no resolution waits on
+    an owner command, so `implicit-unavailable`, `auto-slimmer`,
+    `auto-proceed` and `merge` each report answered with no `decision`
+    object present. `parked` never does (FR-036).
+
+    The `PROCEED` clause stays last and stays alone, so the one-line
+    reversal of OD-GSP-SKEPTIC-001-007 that record names is still one
+    line: drop it and a `PROCEED` stops being sufficient."""
     if not isinstance(doc, dict):
         return False
     env, _ = _parts(doc)
     outcome = (doc.get("decision") or {}).get("outcome")
     if outcome in ("proceed", "slimmer"):
+        return True
+    if doc.get("answered") in RESOLVED_ANSWERED:
         return True
     return env.get("verdict") == "PROCEED"
 
@@ -458,6 +596,56 @@ def cmd_record(a):
         return 0
     if a.op == "answered":
         return 0 if answered(rec_read(cache, a.pr, a.head)) else 1
+    if a.op == "resolution":
+        # FR-016: the one word, for the section `gsp decide` prints and
+        # for the arm that has to decide which resolution to run.
+        doc = rec_read(cache, a.pr, a.head)
+        if doc is None:
+            return 1
+        print(resolution(doc))
+        return 0
+    if a.op == "resolve":
+        # FR-033 to FR-036: gsp recording the resolution it just took.
+        # The owner's own `decision` object is never touched here - an
+        # override they typed outranks a rule the lane applied (§5.7).
+        doc = rec_read(cache, a.pr, a.head)
+        if doc is None:
+            return 1
+        want = a.answered
+        if want not in RESOLVED_ANSWERED + ("implicit", A_PARKED):
+            die("not a resolution FR-014 names: %r" % want)
+        doc["answered"] = want
+        if a.detail:
+            doc["resolution_detail"] = a.detail
+        print(rec_write(cache, a.pr, a.head, doc))
+        return 0
+    if a.op == "retried":
+        # FR-033: the one retry has been spent. Until this is set, an
+        # `unavailable` record is NOT answered (FR-014), which is the
+        # transient window `gsp ready` refuses at exit 7.
+        doc = rec_read(cache, a.pr, a.head)
+        if doc is None:
+            return 1
+        doc["retried"] = True
+        print(rec_write(cache, a.pr, a.head, doc))
+        return 0
+    if a.op == "is-retried":
+        return 0 if (rec_read(cache, a.pr, a.head) or {}).get("retried") \
+            else 1
+    if a.op == "alternative":
+        # FR-034: the text the one automatic `gsp fix` round's brief is
+        # rendered from - the first SURVIVING point's, never a dropped
+        # one, because a dropped point never reached the owner either.
+        doc = rec_read(cache, a.pr, a.head)
+        if doc is None:
+            return 1
+        env, _ = _parts(doc)
+        for pt in env.get("points") or []:
+            alt = str((pt or {}).get("alternative") or "").strip()
+            if alt:
+                print(alt)
+                return 0
+        return 1
     if a.op == "verdict":
         doc = rec_read(cache, a.pr, a.head)
         if doc is None:
@@ -512,8 +700,8 @@ def cmd_record(a):
             out["answered"] = "implicit"
         if a.carried_from:
             out["carried_from"] = a.carried_from
-        if a.prior_decision:
-            out["prior_decision"] = a.prior_decision
+        if a.prior_resolution:
+            out["prior_resolution"] = a.prior_resolution
         if a.unavailable:
             out["verdict"] = "unavailable"
             out["envelope"] = {"verdict": "unavailable",
@@ -565,16 +753,22 @@ def cmd_record(a):
                 print(doc.get("head") or "")
                 return 0
         return 1
-    if a.op == "last-decision":
-        # FR-020, the different case: the newest recorded outcome, to
-        # carry into the new head's record as `prior_decision`.
+    if a.op == "last-resolution":
+        # FR-020, the different case: the newest RESOLUTION on any other
+        # head, to carry into the new head's record and comment as
+        # `prior_resolution`. `OD-GSP-SKEPTIC-001-019` is why this reads
+        # `resolution()` and not only the `decision` object - most heads
+        # are now resolved by gsp's own rules and carry no decision at
+        # all, and a reader shown nothing for those would be shown the
+        # question from zero, which FR-020 exists to prevent.
         best = None
         for _name, doc in rec_all(cache, a.pr):
             if doc.get("head") == a.head:
                 continue
-            out = (doc.get("decision") or {}).get("outcome")
-            if out and (best is None or int(doc.get("run") or 0)
-                        >= int(best[1] or 0)):
+            out = resolution(doc)
+            if out == A_PENDING:
+                continue
+            if best is None or int(doc.get("run") or 0) >= int(best[1]):
                 best = ("%s at %s" % (out, str(doc.get("head"))[:12]),
                         doc.get("run") or 0)
         if best is None:
@@ -628,12 +822,18 @@ def main():
     p.add_argument("--run", default="")
     p.add_argument("--digest", default="")
     p.add_argument("--carried-from", dest="carried_from", default="")
-    p.add_argument("--prior-decision", dest="prior_decision", default="")
+    p.add_argument("--prior-resolution", dest="prior_resolution",
+                   default="")
     p.add_argument("--from-head", dest="from_head", default="")
     p.add_argument("--outcome", default="")
     p.add_argument("--by", default="")
     p.add_argument("--at", default="")
     p.add_argument("--unavailable", action="store_true")
+    # FR-033 to FR-036: the resolution gsp took, and its detail - the
+    # criterion an `auto-proceed` names, the head an `auto-slimmer`
+    # landed on, the arm a `parked` was parked by.
+    p.add_argument("--answered", default="")
+    p.add_argument("--detail", default="")
     p.set_defaults(fn=cmd_record)
 
     a = ap.parse_args()

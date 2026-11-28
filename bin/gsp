@@ -225,9 +225,14 @@ declare -A SUBCMD_USAGE=(
   [skeptic]='usage: gsp skeptic <pr>   (cloud, read-only)
      One blocking push-back on a PR that already reached READY: does the
      change make sense here, and is there a slimmer way? Posts exactly
-     one comment and writes one record per head. A SLIMMER or RECONSIDER
-     verdict keeps the PR from READY until you answer it with
-     "gsp decide <pr> --skeptic proceed|slimmer" (exit 7).
+     one comment and writes one record per head. Every verdict is
+     resolved by gsp itself (OD-GSP-SKEPTIC-001-019) - unavailable
+     retries once then proceeds, a code-mode SLIMMER runs one automatic
+     fix round, a spec-mode one is settled by your merge, RECONSIDER
+     parks the PR - and your only act is the merge. Exit 7 means a
+     resolution did not finish in this run; re-running clears it.
+     "gsp decide <pr> --skeptic proceed|slimmer" is an optional
+     override, never a required step.
      GSP_FORCE=1 spends a second call on a head already judged.'
   # ENS-GSP-SPECQ-001 FR-020 item 1. `paraphrase` takes a PR number OR a
   # document, so its guard is `reading`'s shape - help first, then
@@ -3578,13 +3583,67 @@ skeptic_post() {   # skeptic_post <pr> <head>
   skeptic_rec posted "$pr" "$head" >/dev/null
   incident skeptic-verdict "skeptic pr#$pr" "$v" "head=${head:0:12}"
   note "skeptic: posted $v on #$pr (${head:0:12})"
+  # OD-GSP-SKEPTIC-001-019, §2.7: no verdict's resolution waits on an
+  # owner command. Either this head is resolved already, or `gsp` is
+  # about to resolve it by §5.7's rules - and the note says which,
+  # rather than telling an operator the PR is blocked on a human.
   if skeptic_answered "$pr" "$head"; then
-    note "skeptic: $v needs no separate owner action - the owner's merge" \
-         "is the decision (OD-GSP-SKEPTIC-001-007)"
+    note "skeptic: $v is resolved ($(skeptic_resolution "$pr" "$head"))" \
+         "- the owner's merge is the decision and no separate command" \
+         "is needed (OD-GSP-SKEPTIC-001-019)"
   else
-    note "skeptic: $v is BLOCKING until answered -" \
-         "gsp decide $pr --skeptic proceed|slimmer"
+    note "skeptic: $v is resolved by gsp's own rules (§5.7) - no owner" \
+         "command is required; 'gsp decide $pr --skeptic proceed|slimmer'" \
+         "is an optional override only"
   fi
+}
+# FR-016: the one word for how this head's verdict was resolved, or
+# `pending` while an automatic retry, fix round or specpr round runs.
+skeptic_resolution() {   # skeptic_resolution <pr> <head>
+  skeptic_rec resolution "$1" "$2" 2>/dev/null || echo pending
+}
+# FR-035: on a specification PR the owner's merge of that PR, with the
+# verdict already posted on it, IS the resolution - so the record is
+# written `answered: merge` the first time any `gsp` command reads a
+# record whose PR the `gh` API reports merged.
+#
+# The `gh` call is made only when it can change the answer: a spec-mode
+# record that is not resolved yet. A PROCEED, an already-resolved head
+# and every code-mode record cost nothing, which is what keeps §0.3's
+# "a free refusal precedes a costly one" true of the stops below.
+skeptic_try_merge() {   # skeptic_try_merge <pr> <head>
+  local pr=$1 head=$2 mode state
+  [[ -n $head ]] || return 1
+  skeptic_rec show "$pr" "$head" >/dev/null 2>&1 || return 1
+  [[ $(skeptic_resolution "$pr" "$head") == pending ]] || return 1
+  mode=$(python3 -c 'import json, sys
+print(json.load(sys.stdin).get("mode") or "")' \
+    <<<"$(skeptic_rec show "$pr" "$head")" 2>/dev/null) || return 1
+  [[ $mode == spec ]] || return 1
+  state=$(gh pr view "$pr" --repo "$REPO" --json state -q .state \
+            2>/dev/null) || return 1
+  [[ $state == MERGED ]] || return 1
+  skeptic_rec resolve "$pr" "$head" --answered merge \
+    --detail "the owner merged #$pr with the verdict posted on it" \
+    >/dev/null
+  incident skeptic-merge-resolved "skeptic pr#$pr" merge \
+    "head=${head:0:12}"
+  note "skeptic: #$pr has merged with its verdict visible on it - that" \
+       "merge IS the decision, recorded 'answered: merge' (FR-035)"
+  return 0
+}
+# FR-014/FR-017/FR-018/FR-022: the one question every stop asks. Exit 0
+# when the PR's CURRENT head carries a RESOLVED Skeptic record - by
+# `gsp`'s own rules (FR-033 to FR-036) or by the owner's optional
+# override (FR-015). Never a wait on an owner command.
+skeptic_answered() {   # skeptic_answered <pr> <head>
+  [[ -n ${2:-} ]] || return 1
+  skeptic_rec answered "$1" "$2" >/dev/null 2>&1 && return 0
+  # FR-035's resolution is the only one another process can have
+  # produced since the record was written, so it is retried here
+  # before the caller concludes the head is still mid-resolution.
+  skeptic_try_merge "$1" "$2" >/dev/null 2>&1 || return 1
+  skeptic_rec answered "$1" "$2" >/dev/null 2>&1
 }
 # FR-001/FR-012/FR-019: a second invocation at the same head. No model
 # call and no second comment - unless the first run's comment never
@@ -3626,23 +3685,246 @@ skeptic_gate() {   # skeptic_gate <arm> <pr>
   "$0" skeptic "$pr" || true
   head=$(current_head "$pr" 2>/dev/null || true)
   [[ -n $head ]] || head=$(ready_ack_sha "$pr" || true)
-  skeptic_answered "$pr" "$head" || skeptic_stop "$arm" "$pr" "$head"
+  skeptic_resolve "$arm" "$pr" "$head"
   return 0
 }
-# FR-014/FR-017/FR-018/FR-022: the one question every stop asks. Exit 0
-# when the PR's CURRENT head carries an answered Skeptic record.
-skeptic_answered() {   # skeptic_answered <pr> <head>
-  [[ -n ${2:-} ]] || return 1
-  skeptic_rec answered "$1" "$2" >/dev/null 2>&1
+# FR-022/FR-033 to FR-036: the arm resolves whatever verdict came back,
+# by §5.7's rules, and the owner's only remaining act is the merge
+# (OD-GSP-SKEPTIC-001-019, §2.7).
+#
+# One function for all seven arms, because the rule is the verdict's and
+# the mode's and never the arm's: §5.9's table differs only in which
+# mode each arm will see, which is exactly what the record already says.
+# That is also what OD-GSP-SKEPTIC-001-005 means by no per-repository
+# code - the bare fixture repository reaches `auto-slimmer` and `parked`
+# through these same lines.
+#
+# It exits 7 only where §5.9 says: an arm that cannot FINISH its own
+# resolution within this run. A verdict left for the owner's merge
+# (FR-035) is a finished resolution, not a stop.
+skeptic_resolve() {   # skeptic_resolve <arm> <pr> <head>
+  local arm=$1 pr=$2 head=$3 v r mode
+  # No head and no record at all: the lane could not even start, so
+  # there is nothing to resolve and the next run has to produce one.
+  [[ -n $head ]] && skeptic_rec show "$pr" "$head" >/dev/null 2>&1 \
+    || skeptic_stop "$arm" "$pr" "$head"
+  v=$(skeptic_rec verdict "$pr" "$head" 2>/dev/null || true)
+  skeptic_try_merge "$pr" "$head" >/dev/null 2>&1 || true
+  r=$(skeptic_resolution "$pr" "$head")
+  if [[ $r != pending ]]; then
+    # PROCEED and implicit-unavailable fall straight through, and so
+    # does a resolution an earlier run of this same lane completed.
+    [[ $r == parked ]] && skeptic_parked_report "$arm" "$pr" "$head"
+    note "skeptic: #$pr's $v verdict is resolved ($r) - handing the PR" \
+         "to the owner, whose merge is the decision (§5.7)"
+    return 0
+  fi
+  mode=$(python3 -c 'import json, sys
+print(json.load(sys.stdin).get("mode") or "")' \
+    <<<"$(skeptic_rec show "$pr" "$head")" 2>/dev/null) || mode=""
+  case "$v" in
+    SLIMMER)
+      # §5.9's table: the three spec arms resolve a spec-mode SLIMMER,
+      # the four code-shaped arms a code-mode one. The MODE decides,
+      # so a mixed PR routed to the wrong arm still gets the right rule.
+      if [[ $mode == spec ]]; then
+        skeptic_specpr_round "$arm" "$pr" "$head"
+      else
+        skeptic_fix_round "$arm" "$pr" "$head"
+      fi
+      ;;
+    RECONSIDER) skeptic_park "$arm" "$pr" "$head" ;;
+    *)
+      # `unavailable` with its retry still unspent, or a verdict whose
+      # own resolution step died inside the arm above. Transient, and
+      # the next run of the same lane resumes it (§5.9).
+      skeptic_stop "$arm" "$pr" "$head" ;;
+  esac
+  return 0
 }
-# The refusal text all three stops print, and the only text that names
-# the command that clears them. Exit 7 is this unit's (6 stays reserved
-# for ENS-GSP-FREEZE-001, OD-GSP-SKEPTIC-001-013).
+# FR-034: a code-mode SLIMMER. `gsp` takes the alternative itself - one
+# `gsp fix` round briefed from the Skeptic's own named alternative, and
+# review then continues as usual over that round's head (§5.8 case 2).
+#
+# The EXCEPTION is the fix writer's call, not this function's: when
+# taking the alternative would break an acceptance criterion of the
+# governing specification - the merged specification being the owner's
+# own prior decision, which this unit does not reopen - it makes no
+# change and says so with the one marker below, and the record is
+# written `answered: auto-proceed` naming the criterion. The next review
+# round's `pr-review` is what checks that claim.
+SKEPTIC_EXC_MARKER='SKEPTIC-ACCEPTANCE-EXCEPTION:'
+skeptic_fix_round() {   # skeptic_fix_round <arm> <pr> <head>
+  local arm=$1 pr=$2 head=$3 alt brief log crit
+  alt=$(skeptic_rec alternative "$pr" "$head" 2>/dev/null) || alt=""
+  if [[ -z $alt ]]; then
+    # A SLIMMER with no surviving alternative cannot be taken, and code
+    # never invents one (§5.5). It is a PROCEED the filter already
+    # rewrote, so there is nothing here to resolve.
+    note "skeptic: #$pr's SLIMMER names no surviving alternative -" \
+         "nothing to take, so the PR proceeds as scoped (FR-034)"
+    skeptic_rec resolve "$pr" "$head" --answered auto-proceed \
+      --detail "no surviving alternative to take" >/dev/null
+    incident skeptic-auto-proceed "$arm pr#$pr" auto-proceed \
+      "no surviving alternative"
+    return 0
+  fi
+  # Not a round artefact (FR-019): it lives under `skeptic/`, it is
+  # never named `$CACHE/pr<N>-round<R>.md`, and `posted_round` and
+  # `next_round` cannot see it. The `round0` suffix is only so `fix`'s
+  # own basename arithmetic resolves a correlation round rather than a
+  # filename.
+  brief="$CACHE/skeptic/pr$pr-${head:0:12}.skeptic-round0.md"
+  mkdir -p "$CACHE/skeptic"
+  {
+    printf '# The Skeptic named a slimmer alternative\n\n'
+    printf 'Take it. This is one bounded fix round, briefed from the\n'
+    printf 'Skeptic verdict on head %s (ENS-GSP-SKEPTIC-001 FR-034).\n\n' \
+      "${head:0:12}"
+    printf '### F1 - MAJOR - Take the slimmer alternative\n'
+    printf -- '- **What:** %s\n' "$alt"
+    printf -- '- **Where:** the implementation on this PR\n\n'
+    printf 'If taking it would break an acceptance criterion of this\n'
+    printf "PR's governing specification, make NO change and print\n"
+    printf '`%s <criterion-id>` instead.\n' "$SKEPTIC_EXC_MARKER"
+    printf 'The merged specification is the owner'"'"'s own prior\n'
+    printf 'decision and is not reopened here.\n'
+  } > "$brief"
+  log="$CACHE/skeptic/pr$pr-${head:0:12}.fix.log"
+  note "skeptic: taking #$pr's slimmer alternative in one automatic fix" \
+       "round (FR-034): $alt"
+  if ! "$0" fix "$pr" "$brief" 2>&1 | tee "$log" >&2; then
+    # §5.9: the resolution step itself did not complete. Transient, and
+    # the next run of the same lane resumes it. The row is
+    # `skeptic_stop`'s own - one `skeptic-stop` per exit-7 refusal
+    # (FR-027), never two for the one refusal.
+    skeptic_stop "$arm" "$pr" "$head"
+  fi
+  local sk_exc="s/.*$SKEPTIC_EXC_MARKER[[:space:]]*([^[:space:]]+).*/\1/p"
+  if crit=$(sed -nE "$sk_exc" "$log" | head -1) && [[ -n $crit ]]; then
+    skeptic_rec resolve "$pr" "$head" --answered auto-proceed \
+      --detail "would break acceptance criterion $crit" >/dev/null
+    incident skeptic-auto-proceed "$arm pr#$pr" auto-proceed \
+      "criterion=$crit"
+    note "skeptic: taking #$pr's alternative would break acceptance" \
+         "criterion $crit, so it was not taken - the PR proceeds as" \
+         "specified and the next review round checks $crit (FR-034)"
+    return 0
+  fi
+  skeptic_rec resolve "$pr" "$head" --answered auto-slimmer \
+    --detail "one automatic fix round, head $(current_head "$pr" \
+      2>/dev/null || echo unknown)" >/dev/null
+  incident skeptic-auto-slimmer "$arm pr#$pr" auto-slimmer \
+    "head=${head:0:12}"
+  note "skeptic: #$pr's slimmer alternative was taken in one fix round" \
+       "- review continues over its head (FR-034, §5.8 case 2)"
+  return 0
+}
+# FR-035: a spec-mode SLIMMER. No automatic action is REQUIRED for the
+# PR to proceed - the verdict is posted before the owner can merge, so
+# the merge itself, with the verdict already visible on the PR being
+# merged, is the resolution. `gsp build` and `gsp build-pr` therefore
+# never refuse a merged specification PR on a SLIMMER of its own PR.
+#
+# The one `gsp specpr` round is a MAY, and this arm declines it, for a
+# reason FR-035 itself supplies. The round is permitted "only when the
+# alternative does not contradict a requirement the owner's own brief
+# stated"; when it does contradict, OR when no brief is available to
+# check against, "the arm takes no action and the PR proceeds as
+# drafted, pending the owner's merge".
+#
+# No brief is available. §2.2 is the finding: no entry point hands this
+# lane a brief - `recipes/spec-review.yaml` has no `brief` parameter at
+# all - and §5.3 denies the Skeptic the research brief by construction.
+# So the second branch is not a degraded case here, it is the only
+# reachable one, and it is a branch FR-035 states the behaviour for.
+#
+# Deciding "contradicts a requirement the brief stated" is a judgement,
+# and this arm is shell with no model call of its own to make it with.
+# Guessing it from a substring test over a brief would be a false
+# positive dressed as a check, so nothing here pretends to make that
+# call: the verdict is posted, the merge resolves it, and the owner sees
+# both before deciding. That is FR-035's own resolution path, not a
+# shortcut around it.
+skeptic_specpr_round() {   # skeptic_specpr_round <arm> <pr> <head>
+  local arm=$1 pr=$2 head=$3
+  note "skeptic: #$pr's spec-mode SLIMMER is resolved by your merge of" \
+       "this PR, with the verdict already visible on it (FR-035)." \
+       "The optional specpr round is not taken: no brief reaches this" \
+       "lane to check the alternative against (§2.2, §5.3), which is" \
+       "the branch FR-035 resolves by proceeding as drafted."
+  return 0
+}
+# FR-036: RECONSIDER. The PR is not built further. The lane parks it -
+# draft, a label, one comment carrying the points - and then exits 0 and
+# moves to other work. A parked record is never "answered" in FR-014's
+# sense because nothing routes it back through `gsp ready` to ask: a
+# draft PR has no merge button for `gsp ready` to clear a path to, so
+# the exclusion is GitHub's own and not a second exit-7 case.
+skeptic_park() {   # skeptic_park <arm> <pr> <head>
+  local arm=$1 pr=$2 head=$3 f
+  gh pr ready "$pr" --repo "$REPO" --undo >/dev/null 2>&1 \
+    || note "skeptic: could not make #$pr a draft - parking it anyway"
+  gh pr edit "$pr" --repo "$REPO" --add-label gsp:reconsider \
+    >/dev/null 2>&1 \
+    || note "skeptic: could not label #$pr gsp:reconsider - parking it" \
+            "anyway"
+  f=$(mktemp "${TMPDIR:-/tmp}/gsp-skeptic-park.XXXXXX")
+  {
+    # FR-036: the heading itself states that the PR is parked pending
+    # the owner's merge or close - a reader who sees only the heading in
+    # a notification digest has the whole fact.
+    printf '## Parked pending your merge or close: RECONSIDER\n\n'
+    printf 'The Skeptic says this change may not make sense here, so\n'
+    printf 'this PR is parked as a draft and no further build runs\n'
+    printf 'against it (FR-036). Your merge or close of it is the\n'
+    printf 'decision. The points:\n\n'
+    skeptic_rec show "$pr" "$head" 2>/dev/null | python3 -c 'import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    raise SystemExit(0)
+for i, p in enumerate(d.get("envelope", {}).get("points") or [], 1):
+    print("%d. %s" % (i, p.get("what", "")))
+    print("   Instead: %s" % p.get("alternative", ""))
+    print("   Evidence: `%s`" % p.get("evidence", ""))' || true
+  } > "$f"
+  gh pr comment "$pr" --repo "$REPO" --body-file "$f" >/dev/null \
+    || note "skeptic: could not post #$pr's park comment - the verdict" \
+            "comment already carries the points"
+  command rm -f "$f"
+  skeptic_rec resolve "$pr" "$head" --answered parked \
+    --detail "parked by $arm at ${head:0:12}" >/dev/null
+  incident skeptic-parked "$arm pr#$pr" parked "head=${head:0:12}"
+  skeptic_parked_report "$arm" "$pr" "$head"
+}
+# FR-036: the operator-facing report, which lists every parked PR by
+# number. The arm exits 0 here - it does not call `gsp ready` and it
+# does not stop the lane that invoked it.
+skeptic_parked_report() {   # skeptic_parked_report <arm> <pr> <head>
+  echo "=== parked: #$2 (RECONSIDER at ${3:0:12}) ==="
+  echo "  The Skeptic says this change may not make sense here, so $1"
+  echo "  parked #$2 as a draft labelled gsp:reconsider and moved on."
+  echo "  Your merge or close of #$2 is the decision; no gsp command is"
+  echo "  required to keep other work moving (FR-036, §5.7)."
+  exit 0
+}
+# The refusal text all three stops print. It names what `gsp` attempted
+# and the command that RESUMES it - never a command the lane is waiting
+# on. Exit 7 is this unit's (6 stays reserved for ENS-GSP-FREEZE-001,
+# OD-GSP-SKEPTIC-001-013).
+#
+# OD-GSP-SKEPTIC-001-019, §2.7: this is a transient mid-resolution
+# state, not a wait on an owner command. The next run of the same lane
+# resumes and clears it, which is what the message has to say - an
+# operator told to fetch the owner would stop an unattended lane for
+# no reason.
 skeptic_stop() {   # skeptic_stop <arm> <pr> <head>
-  local arm=$1 pr=$2 head=$3 v=""
+  local arm=$1 pr=$2 head=$3 v="" r=""
   v=$(skeptic_rec verdict "$pr" "$head" 2>/dev/null) || v=""
-  echo "gsp: #$pr carries an unanswered Skeptic verdict" \
-       "(${v:-none recorded yet}) at ${head:0:12}." >&2
+  [[ -z $v ]] || r=$(skeptic_resolution "$pr" "$head")
+  echo "gsp: #$pr's Skeptic verdict (${v:-none recorded yet}) at" \
+       "${head:0:12} is still mid-resolution (${r:-no record})." >&2
   if [[ -n $v ]]; then
     python3 "$SKEPTIC_LIB" record show "$pr" "$head" --cache "$CACHE" \
       2>/dev/null | python3 -c 'import json, sys
@@ -3653,10 +3935,15 @@ except Exception:
 for i, p in enumerate(d.get("envelope", {}).get("points") or [], 1):
     print("     %d. %s" % (i, p.get("what", "")))
     print("        instead: %s" % p.get("alternative", ""))' >&2 || true
+    echo "     gsp was resolving it by its own rules (§5.7) and the" \
+         "step did not finish in this run." >&2
   else
     echo "     Run it first:  gsp skeptic $pr" >&2
   fi
+  echo "     This does NOT wait on you. Resume it:  gsp skeptic $pr" >&2
   echo "     The two outcomes are: proceed as specified, or go slimmer." >&2
+  echo "     To skip ahead of gsp's own resolution, and only if you" \
+       "want to:" >&2
   echo "     Answer it:  gsp decide $pr --skeptic proceed" >&2
   echo "             or: gsp decide $pr --skeptic slimmer" >&2
   echo "     A specification that is not yet 'agreed' is a SEPARATE" \
@@ -6912,12 +7199,17 @@ print(len(json.load(sys.stdin).get("skeptic") or []))' <<<"$decide_json")
   fi
   echo "=== Open items for #$pr ($REPO) ==="
   if [[ $skeptic_count -gt 0 ]]; then
-    echo "-- Skeptic verdict (blocking until answered) --"
+    echo "-- Skeptic verdict (resolved by gsp's own rules, §5.7) --"
     while IFS=$'\t' read -r sk_id sk_v sk_h sk_m sk_q sk_d; do
       [[ -n $sk_id ]] || continue
       if skeptic_answered "$pr" "$sk_h"; then sk_a=yes; else sk_a=no; fi
+      # FR-016: HOW it was resolved, not only whether. One of FR-014's
+      # six, `parked` (FR-036), an explicit `decision.outcome`
+      # (FR-015), or `pending` while an automatic retry, fix round or
+      # specpr round is still running.
+      sk_r=$(skeptic_resolution "$pr" "$sk_h")
       echo "  $sk_id  verdict: $sk_v  head: ${sk_h:0:12}" \
-           " mode: $sk_m  answered: $sk_a"
+           " mode: $sk_m  answered: $sk_a  resolved: $sk_r"
       [[ -z $sk_q ]] || echo "    question: $sk_q"
       [[ -z $sk_d ]] || echo "    decided: $sk_d"
       # The surviving points come out of the per-head record when this
@@ -6935,8 +7227,15 @@ for i, p in enumerate(d.get("envelope", {}).get("points") or [], 1):
         echo "    (no local record on this host - the points are on the" \
              "PR comment)"
       fi
-      [[ $sk_a == no ]] \
-        && echo "    answer it: gsp decide $pr --skeptic proceed|slimmer"
+      # OD-GSP-SKEPTIC-001-019, §2.7: never "answer it". A pending
+      # resolution is gsp's own to finish, and the only command named
+      # is the one that RESUMES the lane - the override stays visible
+      # as an option the owner may take, never as a step owed.
+      if [[ $sk_a == no && $sk_r == pending ]]; then
+        echo "    gsp is still resolving this - resume it: gsp skeptic $pr"
+        echo "    your optional override: gsp decide $pr --skeptic" \
+             "proceed|slimmer"
+      fi
       true
     done < <(python3 -c 'import json, sys
 for it in json.load(sys.stdin).get("skeptic") or []:
@@ -8860,8 +9159,30 @@ skeptic)
   if (( sk_max > 0 && sk_runs >= sk_max )); then
     incident skeptic-stop "skeptic pr#$pr" refused skeptic-run-cap
     note "#$pr has reached GSP_SKEPTIC_MAX_RUNS=$sk_max Skeptic runs -" \
-         "no further model call. The last verdict and its decision still" \
-         "govern; answer it with 'gsp decide $pr --skeptic …'."
+         "no further model call (FR-019)."
+    # FR-019: the cap ENDS the exchange on the cap's own terms and never
+    # leaves the PR permanently stuck on it. A code-mode SLIMMER still
+    # open at the cap is resolved `auto-proceed` (§7) - the exchange is
+    # over, so the alternative will not be taken; a spec-mode one needs
+    # nothing from the cap, because §5.7 already resolves it by the
+    # owner's merge.
+    sk_head=$(ready_ack_sha "$pr" 2>/dev/null || true)
+    if [[ -n $sk_head ]] \
+       && [[ $(skeptic_resolution "$pr" "$sk_head") == pending ]] \
+       && [[ $(skeptic_rec verdict "$pr" "$sk_head" 2>/dev/null \
+                 || true) == SLIMMER ]] \
+       && [[ $(python3 -c 'import json, sys
+print(json.load(sys.stdin).get("mode") or "")' \
+                 <<<"$(skeptic_rec show "$pr" "$sk_head")") == code ]]
+    then
+      skeptic_rec resolve "$pr" "$sk_head" --answered auto-proceed \
+        --detail "GSP_SKEPTIC_MAX_RUNS=$sk_max reached" >/dev/null
+      incident skeptic-auto-proceed "skeptic pr#$pr" auto-proceed \
+        "run cap reached"
+      note "#$pr's open code-mode SLIMMER is resolved 'auto-proceed' by" \
+           "the cap's own terms - the exchange is over and the owner's" \
+           "merge is the decision (FR-019, §7)."
+    fi
     exit 0
   fi
   # --- step 4: the per-head record (FR-012/FR-019), free where the head
@@ -8968,10 +9289,10 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
     skeptic_rec posted "$pr" "$sk_head" >/dev/null
     exit 0
   fi
-  # FR-020, the different case: an earlier decision does NOT stand, but
-  # the owner is not asked from zero either - it rides into the new
-  # record and the new comment as `prior_decision`.
-  sk_prior=$(skeptic_rec last-decision "$pr" "$sk_head" 2>/dev/null) \
+  # FR-020, the different case: an earlier RESOLUTION does NOT stand,
+  # but the owner is not shown the question from zero either - it rides
+  # into the new record and the new comment as `prior_resolution`.
+  sk_prior=$(skeptic_rec last-resolution "$pr" "$sk_head" 2>/dev/null) \
     || sk_prior=""
   # §5.3/FR-005: the governing specification, by mode. In spec mode the
   # document is among the PR's own changed files. In code mode it is
@@ -9033,11 +9354,55 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
   else
     sk_rest_spec="No file was resolved for it."
   fi
+  # --- FR-033: the model call, and the ONE retry.
+  #
+  # "Rung 0 plus the one named fallback", and never a third rung. Which
+  # of the two spends it depends on HOW the first attempt failed, and
+  # the distinction is `goose_run`'s:
+  #
+  #   - a RUNG failure - the provider refused, the ladder walked down -
+  #     is already retried on the named fallback rung INSIDE one
+  #     `goose_run` call, because `skeptic` is in INDEP_CHECKING_ROLES
+  #     and `indep_fallback_vars` appends `GSP_SKEPTIC_FALLBACK_*` last
+  #     (FR-024, ENS-GSP-INDEP-001 FR-020). A non-zero `goose_run` is
+  #     therefore "every rung spent or failed" already, and a second
+  #     attempt here would be the third rung FR-033 forbids.
+  #
+  #   - an ENVELOPE failure - `goose_run` exited 0 and the capture
+  #     carries no valid envelope - asked no rung a second time, because
+  #     the Skeptic is deliberately NOT in `post_condition_for` or
+  #     `_verdict_schema_recipe` (those are ENS-GSP-VERD-001's lists and
+  #     OD-GSP-SKEPTIC-001-017 left them alone). That is the one case
+  #     with a retry still owed, and the loop below spends it - once, on
+  #     the named rung, and then never again.
+  #
+  # Each attempt charges one run of FR-019's cap, because each is a run
+  # the provider was asked for.
+  sk_fb=$(indep_fallback_rung skeptic quiet 2>/dev/null) || sk_fb=""
+  sk_ok=0
+  sk_parsed="$CACHE/skeptic/pr$pr-${sk_head:0:12}.parsed"
+  # The loop body is deliberately NOT re-indented: every line of it was
+  # already here, unchanged, and a re-indent would hide a two-attempt
+  # retry inside a sixty-line whitespace diff. `for`/`done` and the two
+  # `continue`s are the only new control flow.
+  for sk_try in 1 2; do
+  if (( sk_try == 1 )); then
+    sk_ov=("${SKEPTIC_OVERRIDE[@]+"${SKEPTIC_OVERRIDE[@]}"}")
+  else
+    # No named fallback rung to spend: the retry has nowhere to go, so
+    # FR-033's resolution is reached with one attempt rather than two.
+    [[ -n $sk_fb ]] || { note "skeptic: #$pr has no named fallback rung" \
+                              "(GSP_SKEPTIC_FALLBACK_PROVIDER/_MODEL)" \
+                              "- no retry to run (FR-033)"; break; }
+    sk_ov=(--provider "${sk_fb%%|*}" --model "${sk_fb#*|}")
+    note "skeptic: retrying #$pr once on its named fallback rung" \
+         "${sk_fb%%|*}/${sk_fb#*|} (FR-033) - the only retry there is"
+  fi
   # FR-013: per invocation, never one `export` at arm scope, so no value
   # of this arm's can reach a child that must compute its own.
   sk_rc=0
   ( cd "$REVIEW" && GSP_REVIEW_BRANCH="$sk_branch" \
-      goose_run skeptic "${SKEPTIC_OVERRIDE[@]}" \
+      goose_run skeptic "${sk_ov[@]+"${sk_ov[@]}"}" \
       --params mode="$sk_mode" --params pr="$pr" \
       --params repo="$REPO" --params head="$sk_head" \
       --params title="$sk_title" \
@@ -9071,29 +9436,56 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
   # started - never ahead of an exec that may never happen.
   sk_runs=$(skeptic_rec bump "$pr")
   if (( sk_rc != 0 )); then
+    # Every rung is spent, the named fallback included - `goose_run`
+    # walked it inside this one call. No retry is owed and a second
+    # attempt would be the third rung (FR-033), so this breaks to the
+    # resolution rather than continuing round the loop.
     incident skeptic-unavailable "skeptic pr#$pr" failed \
       "every rung spent or failed"
     skeptic_rec write "$pr" "$sk_head" --mode "$sk_mode" \
       --run "$sk_runs" --digest "$sk_digest" --unavailable >/dev/null
-    die5 "the Skeptic produced no verdict on #$pr (every rung spent or
-     failed) - #$pr is NOT ready (FR-021). Trace: $sk_raw"
+    break
   fi
   # --- step 9: the envelope, the budget and the evidence filter.
   # Deliberately not `*.json`: FR-012 fixes
   # `$GSP_CACHE/skeptic/pr<N>-<head12>.json` as THE record path, and a
   # sibling capture that also matched that glob would read as a second
   # record to anything globbing the directory.
-  sk_parsed="$CACHE/skeptic/pr$pr-${sk_head:0:12}.parsed"
   if ! python3 "$SKEPTIC_LIB" parse "$sk_raw" --head "$sk_head" \
          --tree "$REVIEW" --mode "$sk_mode" > "$sk_parsed" \
        || [[ ! -s $sk_parsed ]]; then
     rm -f "$sk_parsed"
     incident skeptic-unavailable "skeptic pr#$pr" invalid \
-      "no valid Skeptic envelope in the capture"
+      "no valid Skeptic envelope in the capture (attempt $sk_try)"
     skeptic_rec write "$pr" "$sk_head" --mode "$sk_mode" \
       --run "$sk_runs" --digest "$sk_digest" --unavailable >/dev/null
-    die5 "the Skeptic produced no valid envelope on #$pr - #$pr is NOT
-     ready (FR-021). Trace: $sk_raw"
+    continue
+  fi
+  sk_ok=1
+  break
+  done
+  # FR-033: the retry has been spent, or there was no fallback rung to
+  # spend it on. The record is written `answered: implicit-unavailable`
+  # with no further model call, the posted comment states that the
+  # Skeptic could not run on either rung and that the owner's merge
+  # decides, and the PR is READY either way - this resolution adds no
+  # refusal of its own (§5.7, §2.7).
+  #
+  # The arm still exits non-zero, because the arm DID fail to produce a
+  # verdict and FR-021 counts that failure. What FR-033 removes is the
+  # BLOCK: `skeptic_answered` now reports this head resolved, so
+  # `gsp ready`, `gsp build` and `gsp build-pr` all pass, and the
+  # calling lane's `|| true` carries it straight on.
+  if (( sk_ok == 0 )); then
+    skeptic_rec retried "$pr" "$sk_head" >/dev/null
+    skeptic_rec resolve "$pr" "$sk_head" \
+      --answered implicit-unavailable \
+      --detail "neither rung produced a valid envelope" >/dev/null
+    skeptic_post "$pr" "$sk_head" || true
+    die5 "the Skeptic produced no verdict on #$pr on either rung - its
+     one retry (FR-033) is spent, so the record reads
+     'answered: implicit-unavailable' and #$pr is READY regardless:
+     the owner's merge is the decision (§5.7). Trace: $sk_raw"
   fi
   # §5.5: a verdict that disagrees with its own points after the filter
   # is corrected DOWN by code and never up, and the rewrite is a row.
@@ -9111,7 +9503,7 @@ print("%s -> PROCEED, every point dropped" % d["model_verdict"])' \
   # be re-run without a second model call.
   skeptic_rec write "$pr" "$sk_head" --parsed "$sk_parsed" \
     --mode "$sk_mode" --run "$sk_runs" --digest "$sk_digest" \
-    ${sk_prior:+--prior-decision "$sk_prior"} >/dev/null
+    ${sk_prior:+--prior-resolution "$sk_prior"} >/dev/null
   skeptic_post "$pr" "$sk_head"
   ;;
 
@@ -9722,10 +10114,11 @@ rather than fighting the shell over quotes.
   gsp skeptic  <pr>             one blocking push-back on a PR that already
                                 reached READY - does the change make sense
                                 here, and is there a slimmer way? Posts ONE
-                                comment per head and writes one record; an
-                                unanswered SLIMMER or RECONSIDER keeps the PR
-                                from READY (exit 7). Answer it with
-                                'gsp decide <pr> --skeptic proceed|slimmer'
+                                comment per head and writes one record. gsp
+                                resolves every verdict by its own rules and
+                                your only act is the merge; exit 7 means a
+                                resolution did not finish this run, and
+                                're-run gsp skeptic <pr>' clears it
                                 (cloud, read-only)
   gsp body     <spec> "<what>" <spec-pr> [label] [entry]
                                 the 3.2 PR body + provenance lines (local, free)
@@ -10106,13 +10499,25 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_SPEC_VERIFY_PROVIDER/_MODEL    override standard as-built verification
      --- the Skeptic lane (ENS-GSP-SKEPTIC-001) ---
      One blocking push-back per PR head, from fresh eyes, on every PR
-     `gsp` drives to READY. A SLIMMER or RECONSIDER verdict the owner has
-     not answered is a refusal at EXIT 7 in `gsp ready`, `gsp build` and
-     `gsp build-pr`, and in the seven arms that reach READY; exit 6 stays
-     reserved for ENS-GSP-FREEZE-001's "agreed" stop, which is a
-     different question about a different subject. Answer it with
-     `gsp decide <pr> --skeptic proceed|slimmer`; a PROCEED verdict needs
-     no separate action, the owner's merge being the decision.
+     `gsp` drives to READY. NO step waits on a command from you
+     (OD-GSP-SKEPTIC-001-019): `gsp` resolves every verdict by §5.7's
+     rules - a PROCEED needs nothing, an `unavailable` retries once on
+     the named fallback rung and then proceeds, a code-mode SLIMMER
+     runs one automatic `gsp fix` round on the named alternative (or
+     records `auto-proceed` when taking it would break a governing
+     acceptance criterion), a spec-mode SLIMMER is settled by your merge
+     of the specification PR with the verdict visible on it, and a
+     RECONSIDER parks the PR as a draft and the lane moves on. Your only
+     act is the merge.
+     EXIT 7 in `gsp ready`, `gsp build`, `gsp build-pr` and the seven
+     arms that reach READY means one thing only: a resolution step did
+     not finish in this run. It is transient, it does not wait on you,
+     and the next run of the same lane clears it - `gsp skeptic <pr>`
+     resumes it. Exit 6 stays reserved for ENS-GSP-FREEZE-001's "agreed"
+     stop, a different question about a different subject.
+     `gsp decide <pr> --skeptic proceed|slimmer` is an OPTIONAL override
+     that lets you skip ahead of a resolution the lane would otherwise
+     perform itself. No recipe calls it and no agent must run it.
      GSP_SKEPTIC=on|off    on by default, including when the variable is
                            unset or empty - GSP_QUOTA's exact semantics.
                            'off' disables the lane outright: no model
@@ -10124,11 +10529,14 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            arm and the PR. There is no per-PR,
                            per-repository or per-label exemption.
      GSP_SKEPTIC_MAX_RUNS=<n>  how many Skeptic runs one PR may spend
-                           (default 3). Reaching the cap writes one
-                           incident row, makes no further model call and
-                           leaves the last verdict and its decision
-                           governing - it ends the exchange and never
-                           unblocks the PR.
+                           (default 3), counting the first judgment of a
+                           head and every automatic retry, fix round or
+                           specpr round together. Reaching the cap writes
+                           one incident row and makes no further model
+                           call; an open code-mode SLIMMER is resolved
+                           `auto-proceed` on the cap's own terms, so the
+                           cap ends the exchange and never leaves the PR
+                           permanently stuck on it.
      Both names are written out in full, not as <name>/_MODEL, for the
      reason FR-020's own table gives: tests/skill rejects a profile that
      assigns a GSP_* name no code reads, and `role_override` assembles

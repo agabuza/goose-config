@@ -534,10 +534,10 @@ recipe rather than in the prompt, that merging belongs to the user
                                              $GSP_CACHE/paraphrase-<id>.md;
                                              nothing is posted to the PR
     gsp skeptic <pr>                         one blocking push-back at READY
-                                             -> one comment per head; an
-                                             unanswered verdict keeps the PR
-                                             from READY (exit 7), answered
-                                             with `gsp decide <pr> --skeptic`
+                                             -> one comment per head; gsp
+                                             resolves every verdict itself and
+                                             your only act is the merge (exit
+                                             7 = a resolution to resume)
     gsp asbuilt [--all] [--max N]            the as-built sweep, bounded
     gsp metrics [--days N]                   the weekly guardrail snapshot
     gsp metrics diff|baseline|check          compare it, pin it, check it
@@ -591,20 +591,34 @@ make sense here. A verdict is corrected *down* by code and never up: a
 `SLIMMER` whose every point was dropped by the budget or the evidence rule is
 posted as `PROCEED`, because code cannot invent a point.
 
-**The two outcomes are the owner's, and only the owner's.** A `PROCEED` needs
-nothing — the owner's merge *is* the decision, and the comment and the record
-both say so. A `SLIMMER` or `RECONSIDER` needs an explicit recorded answer, and
-until one exists the PR is **not ready**: `gsp ready`, `gsp build` and
-`gsp build-pr` each refuse at **exit 7**, and the lane that ran the Skeptic
-stops and prints the command. The two outcomes are *proceed as specified* and
-*go slimmer*:
+**No step waits on a command from you.** `gsp` resolves every verdict by its
+own rules (`OD-GSP-SKEPTIC-001-019`), and the owner's only remaining act is the
+merge. A `PROCEED` needs nothing — the merge *is* the decision. An
+`unavailable` Skeptic retries once on its one named fallback rung and then
+proceeds on `implicit-unavailable`. A code-mode `SLIMMER` runs **one**
+automatic `gsp fix` round briefed from the Skeptic's own named alternative, or
+records `auto-proceed` when the fix writer finds that taking the alternative
+would break an acceptance criterion of the governing specification. A spec-mode
+`SLIMMER` is settled by the owner's merge of that specification PR with the
+verdict already visible on it (`merge`). A `RECONSIDER` **parks** the PR — a
+draft, a `gsp:reconsider` label, one comment with the points — and the lane
+exits 0, reports the parked PR and moves on to other work.
 
-    gsp decide <pr>                          lists the question and the points
-    gsp decide <pr> --skeptic proceed        proceed as specified
-    gsp decide <pr> --skeptic slimmer        go slimmer (prints the route)
+**An exit 7 means one thing: a resolution did not finish in this run.** It is
+transient, it is not a wait on a human, and the next run of the same lane
+clears it — `gsp skeptic <pr>` resumes it. It never retracts the READY
+acknowledgement.
 
-An agent must never run `gsp decide --skeptic`. No recipe in this repository
-names the flag, and the gate asserts that stays true.
+    gsp decide <pr>                          lists the verdict and how it was
+                                             resolved
+    gsp decide <pr> --skeptic proceed        optional: proceed as specified
+    gsp decide <pr> --skeptic slimmer        optional: go slimmer (prints the
+                                             route)
+
+`gsp decide --skeptic` is an **optional override** — it lets the owner skip
+ahead of a resolution the lane would otherwise perform itself, and it is never
+a required step. An agent must never run it. No recipe in this repository names
+the flag, and the gate asserts that stays true.
 
 **It never grades and it never merges.** No severity, no `findings[]`, no round
 — it is not counted by `posted_round` or `next_round` and spends no round of
