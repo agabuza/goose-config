@@ -540,6 +540,8 @@ recipe rather than in the prompt, that merging belongs to the user
                                              $GSP_CACHE/paraphrase-<id>.md;
                                              nothing is posted to the PR
     gsp skeptic <pr>                         one blocking push-back at READY
+    gsp skeptic --ask "<brief>"               the same question, of your brief,
+                                             before anything is drafted
                                              -> one comment per head; gsp
                                              resolves every verdict itself and
                                              your only act is the merge (exit
@@ -627,6 +629,40 @@ acknowledgement.
 ahead of a resolution the lane would otherwise perform itself, and it is never
 a required step. An agent must never run it. No recipe in this repository names
 the flag, and the gate asserts that stays true.
+
+**Ask mode: the same question, asked before anything is drafted.**
+`gsp skeptic --ask "<brief>"` is the lane's earliest and cheapest point,
+and it is the **mandatory first step** of every entry point that starts
+new work from an owner brief - `gsp define`, `gsp specnew`,
+`gsp specpr`, `gsp feature`, and `gsp impl` where it is handed a brief
+with no governing document. It is given the brief and a *map* of the
+repository - the top-level names, the specification index and the
+README's headings - and nothing else: no source file, no test, no diff,
+no review. It asks two questions, the owner's own: does this request
+make sense, and is there a slimmer, easier or lower-effort way to the
+same goal?
+
+**It goes exactly five areas deep and no deeper:** overall architecture,
+components, interactions, user experience, and
+general overlaps with other existing functionality. There is no
+line-level, code-level, test-level or wording review in this mode; a
+point outside the five is dropped by code with its reason, and so is a
+point that cites a line number or a path the map does not list.
+
+**The two ways out of an ask, and neither is a wait.** A `PROCEED`
+continues with no action from you. A `SLIMMER` does **not** stop: its
+surviving points ride into the drafting call that was already going to
+run, as advisory input your own stated preferences outrank, and the
+writer records a disposition per point which the PR body then shows you.
+A `RECONSIDER` **stops before any drafting** - nothing written, nothing
+pushed, no PR, no round - and the arm exits 0 and moves on. From there
+you may revise the brief and re-run it, which is a new ask because the
+ask id is a digest of the brief; or record
+`gsp decide --ask <ask-id> --skeptic proceed`, the one ask override
+there is, which a later re-run of the *same* brief then honours with no
+second model call. `GSP_MAX_TURNS_SKEPTIC_ASK` is ask mode's own turn
+cap (default 12) and the only name it adds; `GSP_SKEPTIC=off` disables
+ask mode and the two PR points together.
 
 **It never grades and it never merges.** No severity, no `findings[]`, no round
 — it is not counted by `posted_round` or `next_round` and spends no round of

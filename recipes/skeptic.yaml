@@ -1,9 +1,10 @@
-version: 1.0.0
+version: 1.1.0
 title: Skeptic
 description: >-
-  One blocking push-back on a PR that already reached READY - does the
-  change make sense here, and is there a slimmer way? Fresh context, with
-  no round findings, no case file and no prior review. Frontier tier.
+  One blocking push-back - does the change make sense here, and is there a
+  slimmer way? Asked of an owner's brief before any drafting, and of a PR
+  that already reached READY. Fresh context, with no round findings, no
+  case file and no prior review. Frontier tier.
 extensions:
   - type: builtin
     name: developer
@@ -18,11 +19,15 @@ settings:
 response:
   json_schema:
     type: object
+    # FR-037: `head` and `ask_id` are each required in the modes that
+    # HAVE one, and neither can be required here - a schema cannot
+    # make a key conditional on another's value, and an ask has no
+    # head at all. `libexec/gsp-skeptic` is what enforces both, and
+    # FR-039 puts `area` in the same place for the same reason.
     required:
     - schema_version
     - mode
     - verdict
-    - head
     - points
     - doing_nothing_costs
     properties:
@@ -34,6 +39,7 @@ response:
         enum:
         - spec
         - code
+        - ask
       verdict:
         type: string
         enum:
@@ -41,6 +47,8 @@ response:
         - SLIMMER
         - RECONSIDER
       head:
+        type: string
+      ask_id:
         type: string
       points:
         type: array
@@ -63,6 +71,14 @@ response:
             type: string
           evidence:
             type: string
+          area:
+            type: string
+            enum:
+            - overall architecture
+            - components
+            - interactions
+            - user experience
+            - general overlaps with other existing functionality
 # FR-006: the denial is a property of THIS list. There is no `findings`,
 # `prior`, `case_file`, `coverage`, `round`, `focus` or
 # `previous_reviewed_sha` key here, and the arm passes none - a prompt
@@ -72,29 +88,39 @@ parameters:
     input_type: string
     requirement: required
     description: Which question set is yours - exactly `spec` or `code`
+  # FR-037: the six PR-point inputs below are `optional` because ask
+  # mode HAS none of them - there is no PR, no head, no title, no body,
+  # no diff and no governing document at the point the ask is asked.
+  # Each default is the one sentence saying so, never a blank: a role
+  # handed an empty string cannot tell "absent" from "empty".
   - key: pr
     input_type: string
-    requirement: required
-    description: The PR number under review
+    requirement: optional
+    default: "none - this is an ask, before any PR exists"
+    description: The PR number under review, in the two PR-point modes
   - key: repo
     input_type: string
     requirement: required
     description: owner/name of the repository under review
   - key: head
     input_type: string
-    requirement: required
+    requirement: optional
+    default: "none - this is an ask, before any head exists"
     description: The 40-character head sha this verdict is about
   - key: title
     input_type: string
-    requirement: required
+    requirement: optional
+    default: "none - this is an ask, before any PR exists"
     description: The PR title
   - key: body
     input_type: string
-    requirement: required
+    requirement: optional
+    default: "none - this is an ask, before any PR exists"
     description: The PR body, untruncated
   - key: diff
     input_type: string
-    requirement: required
+    requirement: optional
+    default: "none - this is an ask, and ask mode is denied every diff"
     description: The PR's diff against its merge base
   - key: constitution
     input_type: string
@@ -102,11 +128,33 @@ parameters:
     description: The house rules, as text
   - key: governing_spec
     input_type: string
-    requirement: required
+    requirement: optional
+    default: "none - this is an ask, before any document exists"
     description: >-
       The governing specification's text, or the one sentence stating
       that none was found. In code mode the specification is OPTIONAL
       (OD-GSP-SKEPTIC-001-004) and the sentence is the ordinary case.
+  # FR-037/§5.13: ask mode's own three. Each is `optional` for the
+  # mirror-image reason - the two PR points have none of them.
+  - key: ask_id
+    input_type: string
+    requirement: optional
+    default: "none - this is a PR point, not an ask"
+    description: >-
+      The twelve-character ask id, copied back verbatim into `ask_id`.
+  - key: brief
+    input_type: string
+    requirement: optional
+    default: "none - this is a PR point, not an ask"
+    description: The owner's brief, in their own words, verbatim
+  - key: map
+    input_type: string
+    requirement: optional
+    default: "none - this is a PR point, not an ask"
+    description: >-
+      The MAP of the repository ask mode is given in place of a tree:
+      the top-level names, the specification index and the README's
+      headings. It is the whole of what may be cited in ask mode.
 instructions: |
   You are the Skeptic. One PR has already passed review and is about to
   be handed to its owner. You are the last thing between a change that
@@ -126,8 +174,8 @@ instructions: |
   been anchored by them; a Skeptic who reads the review has thrown away
   the only thing it was hired for.
 
-  THE TWO QUESTION SETS. The `mode` parameter says which one is yours.
-  Ask yours, in order, and never the other.
+  THE THREE QUESTION SETS. The `mode` parameter says which one is yours.
+  Ask yours, in order, and never another.
 
   mode `spec` - the subject is a specification PR. Three questions, no
   fourth:
@@ -154,6 +202,47 @@ instructions: |
        been used? Cite the existing thing by `path:line`.
     4. Is anything redundant - built twice, or built and unused?
 
+  mode `ask` - the subject is the OWNER'S OWN REQUEST, before anything
+  has been drafted. You are given their brief and a MAP of the
+  repository - its top-level names, its specification index and its
+  README's headings - and nothing else: no source file, no test, no
+  diff, no review. Two questions, the owner's own, and no third:
+    1. Does this request make sense?
+    2. Is there a slimmer, easier or lower-effort way to reach the same
+       goal? Name it concretely, or say there is none.
+
+  HOW DEEP ASK MODE GOES, AND NO DEEPER. Exactly five areas, and there
+  is no sixth:
+    1. overall architecture
+    2. components
+    3. interactions
+    4. user experience
+    5. general overlaps with other existing functionality
+
+  There is NO line-level review, NO code-level review, NO test-level
+  review and NO wording review in this mode. A point about any of those
+  is out of scope here - not a weaker point, out of scope - and the
+  wrapper drops it. Every point you write in ask mode MUST carry an
+  `area` key holding one of the five strings above, spelled exactly as
+  they are spelled above; a point whose `area` is absent or outside the
+  five is dropped whole with its reason.
+
+  Ask-mode evidence is what the MAP carries, and nothing else: a path
+  the map lists, or a specification identifier - a document id, a `§`
+  section, or an `FR-nnn`. A citation carrying a LINE NUMBER is dropped
+  in this mode, because a point that has reached a line has left the
+  five areas. Cite nothing you cannot see in the map; you are not
+  standing in the tree here.
+
+  `ask_id` is the twelve-character id you were given, copied back
+  verbatim. There is no `head` in ask mode and you must not invent one.
+
+  What the owner does with your ask-mode verdict is already settled and
+  needs nothing from you: PROCEED continues, SLIMMER hands your
+  surviving points to the drafting call that was already going to run as
+  ADVISORY input, and RECONSIDER stops the lane before anything is
+  drafted. None of the three waits on a command.
+
   THE BUDGET, AND WHAT SURVIVES IT
   At most THREE points. At most 60 words in a point's `what` and 60 in
   its `alternative`. A point over either cap is dropped whole by the
@@ -177,11 +266,13 @@ instructions: |
   one. If you cannot support a point with an alternative and a citation,
   the honest verdict is PROCEED - say so rather than padding.
 
-  `doing_nothing_costs` is answered in both modes and is required in
-  spec mode: it is question 3 of the spec set, in its own field, so it
-  cannot be silently skipped.
+  `doing_nothing_costs` is answered in every mode and is required in
+  `spec` and in `ask`: it is question 3 of the spec set, in its own
+  field, so it cannot be silently skipped.
 
-  `head` is the 40-character sha you were given, copied back verbatim.
+  `head` is the 40-character sha you were given, copied back verbatim -
+  in the two PR-point modes. In `ask` mode there is no head, and
+  `ask_id` is what you copy back instead.
 
   You are read-only. You run in a detached clone whose push URL is
   disabled. Do not edit, stage, commit or push anything, and do not post
@@ -192,8 +283,19 @@ prompt: |
   field.
 
   ## This run
-  PR #{{ pr }} in {{ repo }}, at head {{ head }}.
-  Your question set: mode `{{ mode }}`.
+  Repository {{ repo }}. Your question set: mode `{{ mode }}`.
+  PR #{{ pr }}, at head {{ head }}. Ask id {{ ask_id }}.
+
+  In mode `ask` the two blocks below this line are your whole subject,
+  and every block after them reads `none` by design - there is no PR,
+  no head, no body, no document and no diff yet. In the two PR-point
+  modes it is the other way round.
+
+  THE OWNER'S BRIEF, verbatim:
+  {{ brief | indent(2) }}
+
+  THE MAP - the whole of what ask mode may cite:
+  {{ map | indent(2) }}
 
   TITLE: {{ title }}
 

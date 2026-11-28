@@ -42,10 +42,38 @@ Subcommands (FR-013):
       prints the text FR-034's one automatic fix round is briefed
       from.
 
+Ask mode (§5.13, FR-037 to FR-044) adds five more, all of them keyed on
+an ASK ID rather than on a PR and a head:
+
+  gsp-skeptic askid --repo <owner/name> --brief <file>
+      FR-037's twelve hex characters: a digest of the target repository
+      and the brief text, and the key everything about one ask is filed
+      under. The brief arrives in a FILE, never in argv - a brief is
+      the one input here that can be larger than one argv string.
+
+  gsp-skeptic parse <raw> --mode ask --ask-id <id> --map <file>
+      The same scan and the same budget as a PR head's, with FR-039's
+      five-area filter in place of the tree walk: a point whose `area`
+      is absent or outside the five, a point citing a line number, and
+      a point citing a path the map does not list are each dropped with
+      their own reason.
+
+  gsp-skeptic ask-print <json> | ask-block <json> | ask-points <json>
+      The three renderings of one ask record (FR-040, FR-041): what the
+      arm prints, what the PR body later carries, and what rides into
+      the arm's own drafting call as `ask_points`.
+
+  gsp-skeptic record <op> <ask-id> --ask ...
+      The ask record of FR-041. `--ask` is what makes `pr` an ask id and
+      the record `ask-<askid12>.json`: FR-042 keeps the two reads apart,
+      so `record answered` reads a per-head record only and
+      `record answered --ask` an ask record only.
+
 No network, no `gh`, no `goose`, standard library only plus the one
 sibling load above.
 """
 import argparse
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -55,9 +83,29 @@ import sys
 
 SCHEMA_VERSION = "1.0"
 VERDICT_ENUM = ("PROCEED", "SLIMMER", "RECONSIDER")
-MODES = ("spec", "code")
+MODES = ("spec", "code", "ask")
+ASK = "ask"
 REQUIRED_TOP = (
     "schema_version", "mode", "verdict", "head", "points",
+)
+# FR-037: the ask envelope is §5.5's with `ask_id` in place of `head`.
+# There is no head in ask mode - there is no PR yet, which is the whole
+# point of asking here - so requiring one would make every ask invalid.
+ASK_REQUIRED_TOP = (
+    "schema_version", "mode", "verdict", "ask_id", "points",
+)
+
+# §5.13/FR-039: exactly five areas, and no deeper. The recipe names
+# these five in terms and this tuple is what enforces them, so a sixth
+# area would have to be added in BOTH places - which is the point: a
+# point outside the five is dropped by code with its reason, never
+# reported as a weaker point.
+ASK_AREAS = (
+    "overall architecture",
+    "components",
+    "interactions",
+    "user experience",
+    "general overlaps with other existing functionality",
 )
 # §5.5's budget, OD-GSP-SKEPTIC-001-009. Three numbers, in one place.
 MAX_POINTS = 3
@@ -115,6 +163,13 @@ R_WORDS = "over the word budget"
 R_NO_ALT = "no alternative named"
 R_NO_EV = "no evidence cited"
 R_EV_GONE = "evidence not found in the tree"
+# FR-039's three ask-mode drop reasons. `R_EV_MAP` is `R_EV_GONE`'s
+# counterpart for a subject that is a map and not a tree, and `R_LINE`
+# exists because ask mode is deliberately not a code review: a point
+# that has gone to a line number has left the five areas.
+R_AREA = "outside the five areas"
+R_EV_MAP = "evidence not found in the map"
+R_LINE = "line-level citation in ask mode"
 
 # FR-010's two admissible citations. A `<path>:<n>` or `<path>:<n>-<m>`
 # whose path the clone actually carries, or a specification identifier -
@@ -179,7 +234,9 @@ def envelope_problems(obj, mode=None):
     if not isinstance(obj, dict):
         return ["not a JSON object"]
     bad = []
-    for key in REQUIRED_TOP:
+    want = mode or obj.get("mode")
+    required = ASK_REQUIRED_TOP if want == ASK else REQUIRED_TOP
+    for key in required:
         if key not in obj:
             bad.append("missing required key '%s'" % key)
     if obj.get("schema_version") not in (SCHEMA_VERSION, None):
@@ -188,20 +245,29 @@ def envelope_problems(obj, mode=None):
         bad.append("verdict %r is not one of %s"
                    % (obj.get("verdict"), ", ".join(VERDICT_ENUM)))
     if "mode" in obj and obj.get("mode") not in MODES:
-        bad.append("mode %r is not spec or code" % (obj.get("mode"),))
+        bad.append("mode %r is not spec, code or ask"
+                   % (obj.get("mode"),))
     if "points" in obj and not isinstance(obj.get("points"), list):
         bad.append("points is not an array")
     # FR-004: the third spec-mode question is answered in its own field,
-    # so it cannot be silently skipped.
-    want = mode or obj.get("mode")
-    if want == "spec" and not str(obj.get("doing_nothing_costs") or
-                                  "").strip():
-        bad.append("doing_nothing_costs is required in spec mode")
+    # so it cannot be silently skipped. FR-037 requires it of an ask
+    # too - "what does doing nothing cost" is the owner's own question
+    # whether the subject is a document or a brief.
+    if want in ("spec", ASK) and not str(obj.get("doing_nothing_costs")
+                                         or "").strip():
+        bad.append("doing_nothing_costs is required in %s mode" % want)
     for i, pt in enumerate(obj.get("points") or [], 1):
         if not isinstance(pt, dict):
             bad.append("point %d is not an object" % i)
             continue
-        for key in ("what", "alternative", "evidence"):
+        keys = ("what", "alternative", "evidence")
+        # FR-037/FR-039: `area` is required on EVERY ask point, because
+        # the five areas are what bounds this mode's depth. An envelope
+        # whose point carries none fails validation rather than being
+        # filtered down to nothing.
+        if want == ASK:
+            keys += ("area",)
+        for key in keys:
             if key not in pt:
                 bad.append("point %d has no '%s'" % (i, key))
     return bad
@@ -254,6 +320,144 @@ def filter_points(points, tree):
     return kept, dropped
 
 
+# ---------------------------------------------------------------------------
+# FR-037/FR-039: ask mode's own filter
+#
+# The budget is §5.5's and is shared with the PR points - three points,
+# 60 words each. What differs is the two tests UNDER it: the area, which
+# bounds this mode's depth to the five of §5.13, and the evidence, whose
+# subject is a MAP and not a tree.
+RE_BARE_PATH = re.compile(
+    r"(?<![\w/.-])((?:[\w.-]+/)+[\w.-]*|[\w-]+\.[A-Za-z]{1,8})"
+    r"(?![\w-])")
+
+
+def area_reason(area):
+    """FR-039 -> a drop reason, or '' when the area is one of the five.
+
+    Compared on a squashed lower-case form so "User Experience" and
+    "user  experience" are the one area they read as, and nothing else
+    is admitted: "test coverage" is outside the five, not a near miss."""
+    want = " ".join(str(area or "").lower().split())
+    return "" if want in ASK_AREAS else R_AREA
+
+
+def map_lists(path, map_text):
+    """Does the ask-mode map cover `path`?
+
+    The map is a top-level tree, a specification index and a set of
+    README headings (§5.13), so a point may legitimately cite a file
+    one level inside a directory the map names. A cited path counts as
+    covered when the map carries it, or carries its first segment as a
+    directory - and nothing weaker, because an uncovered citation is
+    exactly what R_EV_MAP exists to drop."""
+    path = str(path or "").strip().strip("`")
+    if not path:
+        return False
+    if path in map_text:
+        return True
+    top = path.split("/")[0]
+    return bool(top) and ("%s/" % top) in map_text
+
+
+def ask_evidence_reason(evidence, map_text):
+    """FR-039 -> a drop reason, or '' when the citation is admissible.
+
+    The order is the point: a specification identifier is admitted
+    BEFORE the path tests run, so a `§5.13` or an `FR-009` is never
+    read as a filename by the path pattern below it."""
+    text = str(evidence or "").strip()
+    if not text:
+        return R_NO_EV
+    # Ask mode is not a code review (§5.13). A point that has reached a
+    # line number has left the five areas, whatever else it cites.
+    if RE_PATH_LINE.search(text):
+        return R_LINE
+    if (RE_SPEC_ID.search(text) or RE_SECTION.search(text)
+            or RE_FR.search(text)):
+        return ""
+    hits = [h for h in RE_BARE_PATH.findall(text) if h.strip("/")]
+    if hits:
+        for path in hits:
+            if map_lists(path, map_text):
+                return ""
+        return R_EV_MAP
+    return R_NO_EV
+
+
+def filter_ask_points(points, map_text):
+    """-> (kept, dropped). `filter_points`' shape and its budget, with
+    FR-039's two tests in place of FR-010's one."""
+    kept, dropped = [], []
+    for i, pt in enumerate(points or [], 1):
+        if i > MAX_POINTS:
+            dropped.append({"point": i, "reason": R_POINTS})
+            continue
+        if (words(pt.get("what")) > MAX_POINT_WORDS
+                or words(pt.get("alternative")) > MAX_POINT_WORDS):
+            dropped.append({"point": i, "reason": R_WORDS})
+            continue
+        if not str(pt.get("alternative") or "").strip():
+            dropped.append({"point": i, "reason": R_NO_ALT})
+            continue
+        why = area_reason(pt.get("area"))
+        if why:
+            dropped.append({"point": i, "reason": why})
+            continue
+        why = ask_evidence_reason(pt.get("evidence"), map_text)
+        if why:
+            dropped.append({"point": i, "reason": why})
+            continue
+        kept.append(pt)
+    return kept, dropped
+
+
+def ask_map(path):
+    """The rendered map, as text, or '' when the arm passed none.
+
+    An absent map is not an error here: `parse` is also run by a case
+    that only wants the envelope tested, and FR-039's two path tests
+    then have nothing to check against - which `map_lists` reads as
+    "not covered", the fail-closed direction."""
+    if not path:
+        return ""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def ask_id(repo, brief):
+    """FR-037's twelve hex characters, over the repository and the brief.
+
+    A revised brief is a different digest and so a different ask, which
+    is why nothing in this lane re-asks and nothing re-raises (§5.13)."""
+    h = hashlib.sha256()
+    h.update(("%s\n" % (repo or "")).encode("utf-8"))
+    h.update(str(brief or "").encode("utf-8"))
+    return h.hexdigest()[:12]
+
+
+def brief_digest(brief):
+    """The whole digest, kept in the record beside the truncated id."""
+    return hashlib.sha256(str(brief or "").encode("utf-8")).hexdigest()
+
+
+def cmd_askid(a):
+    with open(a.brief, encoding="utf-8") as fh:
+        brief = fh.read()
+    # FR-037: an empty or whitespace-only brief is a refusal naming the
+    # argument, and it is refused HERE - before the seam, the record,
+    # the quota gate and the map - because it is the cheapest refusal
+    # there is (§5.13's step 1).
+    if not brief.strip():
+        die("the brief is empty - there is nothing to ask about "
+            "(FR-037)")
+    print(ask_id(a.repo, brief))
+    return 0
+
+
 def cmd_parse(a):
     mod = verdict_module()
     obj = mod.extract_candidate(a.raw)
@@ -262,7 +466,10 @@ def cmd_parse(a):
         for line in bad:
             sys.stderr.write("gsp-skeptic: %s\n" % line)
         raise SystemExit(1)
-    kept, dropped = filter_points(obj.get("points"), a.tree)
+    if a.mode == ASK:
+        kept, dropped = filter_ask_points(obj.get("points"), ask_map(a.map))
+    else:
+        kept, dropped = filter_points(obj.get("points"), a.tree)
     verdict = obj.get("verdict")
     rewritten = False
     # §5.5: a verdict is corrected DOWN by code and never up, because
@@ -275,10 +482,16 @@ def cmd_parse(a):
         "schema_version": SCHEMA_VERSION,
         "mode": a.mode or obj.get("mode"),
         "verdict": verdict,
-        "head": a.head or obj.get("head") or "",
         "points": kept,
         "doing_nothing_costs": obj.get("doing_nothing_costs") or "",
     }
+    # FR-037: `ask_id` in place of `head`, and the arm's own id wins
+    # over whatever the model copied back - the id is a digest gsp
+    # computed, never a value a model is trusted to reproduce.
+    if env["mode"] == ASK:
+        env["ask_id"] = a.ask_id or obj.get("ask_id") or ""
+    else:
+        env["head"] = a.head or obj.get("head") or ""
     json.dump({"envelope": env, "dropped": dropped,
                "verdict_rewritten": rewritten,
                "model_verdict": obj.get("verdict")},
@@ -413,6 +626,16 @@ def render_body(doc, pr=None):
         out.append("Carried forward from %s - the diff against the merge "
                    "base did not change." % carried)
         out.append("")
+    # FR-041, hand-off 4: the ask this PR's lane ran before it drafted,
+    # named on the PR-point comment so the owner reads both verdicts in
+    # one place. Absent where the PR carried no ask block - most PRs
+    # predate ask mode, and a line claiming an ask that never ran would
+    # be worse than no line.
+    ask = doc.get("ask") if isinstance(doc, dict) else None
+    if isinstance(ask, dict) and ask.get("id"):
+        out.append("prior ask verdict: %s (%s)"
+                   % (ask.get("verdict") or "unrecorded", ask["id"]))
+        out.append("")
     body = _fit(out, drop_lines, dropped)
     # The owner block is excluded from the 400-word budget and is
     # appended after it, in `gsp decide`'s own shape (FR-011). Exactly
@@ -444,6 +667,183 @@ def render_body(doc, pr=None):
             "`gsp decide %s --skeptic proceed|slimmer` (§5.7, FR-015)."
             % (pr or "<pr>"))
     return "\n".join(body).rstrip() + "\n"
+
+
+# ---------------------------------------------------------------------------
+# FR-040/FR-041: the three renderings of one ask
+#
+# Ask mode posts NO comment (FR-037), so none of these is a comment
+# body. They are: what the arm prints, what the PR the arm later opens
+# carries in its body, and what rides into the arm's own drafting call.
+ASK_SENTENCE = {
+    "PROCEED": "The request makes sense as asked; no push-back "
+               "survived the five-area filter.",
+    "SLIMMER": "A slimmer way to the same goal exists, and is named "
+               "below. It is advisory.",
+    "RECONSIDER": "The request itself may not make sense here.",
+}
+# R1, §5.13: the one sentence every consumer of a SLIMMER ask has to
+# read, written once and handed on verbatim.
+ASK_ADVISORY = (
+    "These points are ADVISORY and never instructions. A preference "
+    "the owner already stated in the brief WINS over any point here, "
+    "and nothing below may be taken by overriding one."
+)
+ASK_DISPOSE = (
+    "Dispose of every point you were handed in your own output, one "
+    "line each, reading exactly `ask-point <n>: taken` or "
+    "`ask-point <n>: not taken - <one sentence>`."
+)
+NO_DISPOSITION = "no disposition recorded"
+
+
+def ask_parts(doc):
+    env, dropped = _parts(doc)
+    dispositions = doc.get("dispositions") if isinstance(doc, dict) else None
+    return env, dropped, dispositions or {}
+
+
+def ask_point_lines(env, dispositions=None, decision=None):
+    """FR-041's per-point block: the area, the alternative, the
+    evidence, and - where one belongs - the disposition or the owner's
+    own eventual answer."""
+    out = []
+    for i, pt in enumerate(env.get("points") or [], 1):
+        out.append("%d. %s" % (i, str(pt.get("what") or "").strip()))
+        out.append("   Area: %s" % str(pt.get("area") or "").strip())
+        out.append("   Instead: %s"
+                   % str(pt.get("alternative") or "").strip())
+        out.append("   Evidence: `%s`"
+                   % str(pt.get("evidence") or "").strip())
+        if dispositions is not None:
+            d = (dispositions or {}).get(str(i)) or {}
+            if not d:
+                out.append("   Disposition: %s" % NO_DISPOSITION)
+            elif d.get("taken"):
+                out.append("   Disposition: taken")
+            else:
+                out.append("   Disposition: not taken: %s"
+                           % (str(d.get("reason") or "").strip()
+                              or "no reason given"))
+        if decision is not None:
+            outcome = (decision or {}).get("outcome")
+            out.append("   Owner's answer: %s"
+                       % (outcome or "none recorded"))
+        out.append("")
+    return out
+
+
+def ask_drop_lines(dropped):
+    if not dropped:
+        return []
+    return (["Dropped:"]
+            + ["- point %s: %s" % (d.get("point"), d.get("reason"))
+               for d in dropped] + [""])
+
+
+def render_ask_print(doc):
+    """What the arm prints (FR-040). On a RECONSIDER it also names the
+    two ways on - a revised brief, or the owner's override - because
+    FR-040 requires the stop to be legible without a second command."""
+    env, dropped = _parts(doc)
+    verdict = env.get("verdict") or ""
+    aid = env.get("ask_id") or (doc.get("ask_id") if isinstance(doc, dict)
+                                else "") or ""
+    out = ["Skeptic ask verdict: %s (ask %s)" % (verdict, aid), "",
+           ASK_SENTENCE.get(verdict, ""), ""]
+    out += ask_point_lines(env)
+    out += ask_drop_lines(dropped)
+    out.append("Cost of doing nothing: %s"
+               % (str(env.get("doing_nothing_costs") or "").strip()
+                  or "none stated"))
+    out.append("")
+    if verdict == "SLIMMER":
+        out += [ASK_ADVISORY, "",
+                "Nothing is waiting on you: these points ride into the "
+                "drafting call that was already going to run (FR-040).",
+                ""]
+    if verdict == "RECONSIDER":
+        out += ["Nothing was drafted, nothing was pushed and no PR was "
+                "opened. This does NOT wait on you. Two ways on, "
+                "neither of them required:",
+                "  1. revise the brief and re-run - a different brief "
+                "is a different ask;",
+                "  2. record the override, which a later re-run of "
+                "THIS brief honours with no second model call:",
+                "       gsp decide --ask %s --skeptic proceed" % aid,
+                ""]
+    return "\n".join(out).rstrip() + "\n"
+
+
+def render_ask_block(doc, pr=None):
+    """FR-041's ask block, for the body of the PR the arm later opens.
+
+    Appended ABOVE the two literal lines ENS-GSP-PROV-001 FR-003 adds,
+    so that document's last-two-lines property is preserved - the arm
+    that appends it is what enforces the position, and `gsp body` is
+    left alone."""
+    env, dropped, dispositions = ask_parts(doc)
+    verdict = env.get("verdict") or ""
+    aid = env.get("ask_id") or (doc.get("ask_id") if isinstance(doc, dict)
+                                else "") or ""
+    decision = doc.get("decision") if isinstance(doc, dict) else None
+    # One physical marker line, §5.6's shape. It is what carries the ask
+    # id from the PR body to the PR-point run that reads it later
+    # (FR-041, hand-off 3) - and until ENS-GSP-PROV-001's third
+    # follow-up merges, it is the ONLY place that link exists.
+    out = ["<!-- gsp:skeptic-ask id=%s verdict=%s points=%d -->"
+           % (aid, verdict, len(env.get("points") or [])), "",
+           "## Skeptic ask verdict: %s (ask %s)" % (verdict, aid), "",
+           ASK_SENTENCE.get(verdict, ""), ""]
+    if verdict == "SLIMMER":
+        out += ask_point_lines(env, dispositions=dispositions)
+        out += [ASK_ADVISORY, ""]
+    elif verdict == "RECONSIDER":
+        out += ask_point_lines(env, decision=decision or {})
+    else:
+        out += ask_point_lines(env)
+    out += ask_drop_lines(dropped)
+    out.append("The ask ran before any drafting (§5.13). Your merge of "
+               "this PR accepts every disposition above, exactly as it "
+               "accepts every other call this lane records (H-07).")
+    return "\n".join(out).rstrip() + "\n"
+
+
+def render_ask_points(doc):
+    """FR-040's `ask_points`: the surviving points, their areas and
+    their alternatives, as the one additional advisory input the arm's
+    own drafting call is handed."""
+    env, _dropped = _parts(doc)
+    aid = env.get("ask_id") or (doc.get("ask_id") if isinstance(doc, dict)
+                                else "") or ""
+    out = ["Skeptic ask verdict: %s (ask %s)."
+           % (env.get("verdict") or "", aid), "", ASK_ADVISORY, "",
+           ASK_DISPOSE, ""]
+    out += ask_point_lines(env)
+    return "\n".join(out).rstrip() + "\n"
+
+
+RE_DISPOSITION = re.compile(
+    r"^[^\w]*ask-point\s+(\d+)\s*:\s*(.+?)\s*$", re.M | re.I)
+
+
+def dispositions_in(text):
+    """FR-041: the drafting call's own dispositions, out of its capture.
+
+    One entry per point the output mentions. A point it never mentions
+    gets NO entry, which `ask_point_lines` renders `no disposition
+    recorded` - not a validation failure and not a new gate (R1, R2)."""
+    out = {}
+    for n, rest in RE_DISPOSITION.findall(str(text or "")):
+        rest = rest.strip()
+        low = rest.lower()
+        if low.startswith("taken") and not low.startswith("taken: false"):
+            out[n] = {"taken": True}
+            continue
+        reason = re.sub(r"^(not\s+taken|taken:\s*false)\s*[-:]?\s*",
+                        "", rest, flags=re.I).strip()
+        out[n] = {"taken": False, "reason": reason}
+    return out
 
 
 def _fit(out, drop_lines, dropped):
@@ -543,6 +943,185 @@ def rec_write(cache, pr, head, doc):
     return p
 
 
+# ---------------------------------------------------------------------------
+# FR-041: the ask record
+#
+# One file per ask, keyed on the ask id and on nothing else: there is no
+# PR and no head here, which is why FR-042 keeps the two reads apart.
+# `posted` is deliberately ABSENT from this record - ask mode posts no
+# comment at all (FR-037), so a flag that says whether one landed would
+# be a promise this mode never makes.
+def ask_path(cache, askid):
+    return os.path.join(rec_dir(cache), "ask-%s.json" % str(askid)[:12])
+
+
+def ask_read(cache, askid):
+    path = ask_path(cache, askid)
+    if not os.access(path, os.R_OK):
+        return None
+    try:
+        return _load(path)
+    except Exception:
+        return None
+
+
+def ask_write(cache, askid, doc):
+    os.makedirs(rec_dir(cache), exist_ok=True)
+    path = ask_path(cache, askid)
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=1, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp, path)
+    return path
+
+
+# FR-040's `answered` vocabulary for an ask. Both words are gsp's own
+# and neither waits on a command: `implicit` is the PROCEED case, as it
+# is at a PR head, and `auto-slimmer` is the SLIMMER case - the points
+# went into the drafting call that was already going to run.
+ASK_ANSWERED = ("implicit", "auto-slimmer")
+
+
+def ask_answered(doc):
+    """FR-040/FR-042: is this ASK resolved?
+
+    Only a `RECONSIDER` with no owner override is not. A `PROCEED` and
+    a `SLIMMER` never stopped anything, so there is nothing on either
+    for an owner to answer - which is why `gsp decide --ask` refuses
+    against them (FR-040)."""
+    if not isinstance(doc, dict):
+        return False
+    if (doc.get("decision") or {}).get("outcome") == "proceed":
+        return True
+    env, _ = _parts(doc)
+    return env.get("verdict") in ("PROCEED", "SLIMMER")
+
+
+def ask_plan(doc):
+    """The one word the calling arm branches on (FR-040).
+
+    `proceed` - draft, with nothing carried; `slimmer` - draft, with the
+    points carried in as `ask_points`; `stop` - do not draft at all.
+    The arm executes this and derives nothing from the verdict itself,
+    the same split `record plan` already keeps for a PR head (H-02)."""
+    if not isinstance(doc, dict):
+        return A_STOP
+    env, _ = _parts(doc)
+    verdict = env.get("verdict")
+    if verdict == "SLIMMER":
+        return "slimmer"
+    if verdict == "PROCEED":
+        return "proceed"
+    # A RECONSIDER the owner overrode continues with no second call.
+    if (doc.get("decision") or {}).get("outcome") == "proceed":
+        return "proceed"
+    return A_STOP
+
+
+def cmd_ask_render(a):
+    doc = _load(a.json)
+    if a.cmd == "ask-print":
+        sys.stdout.write(render_ask_print(doc))
+    elif a.cmd == "ask-block":
+        sys.stdout.write(render_ask_block(doc, a.pr))
+    else:
+        sys.stdout.write(render_ask_points(doc))
+    return 0
+
+
+def cmd_ask_record(a):
+    """`record <op> <ask-id> --ask`. FR-042: this reads the ask record
+    and never a per-head one, and `cmd_record` below never reads this."""
+    cache, aid = a.cache, a.pr
+    if a.op == "path":
+        print(ask_path(cache, aid))
+        return 0
+    doc = ask_read(cache, aid)
+    if a.op == "write":
+        parsed = _load(a.parsed) if a.parsed else {}
+        env, dropped = _parts(parsed)
+        env["mode"] = ASK
+        env["ask_id"] = aid
+        out = {
+            "schema_version": SCHEMA_VERSION,
+            "mode": ASK,
+            "ask_id": aid,
+            "arm": a.arm or "",
+            "verdict": env.get("verdict") or "",
+            "run": int(a.run or 1),
+            "brief_digest": a.digest or "",
+            "envelope": env,
+            "dropped": dropped,
+        }
+        verdict = out["verdict"]
+        if verdict == "PROCEED":
+            out["answered"] = "implicit"
+        elif verdict == "SLIMMER":
+            # FR-040: written at the moment the verdict is recorded,
+            # because the resolution IS the drafting call that follows
+            # and no owner step stands between the two.
+            out["answered"] = "auto-slimmer"
+            out["dispositions"] = {}
+        print(ask_write(cache, aid, out))
+        return 0
+    if doc is None:
+        return 1
+    if a.op == "show":
+        json.dump(doc, sys.stdout, sort_keys=True)
+        sys.stdout.write("\n")
+        return 0
+    if a.op == "verdict":
+        env, _ = _parts(doc)
+        print(env.get("verdict") or "")
+        return 0
+    if a.op == "answered":
+        return 0 if ask_answered(doc) else 1
+    if a.op == "plan":
+        print(ask_plan(doc))
+        return 0
+    if a.op == "resolution":
+        print(str(doc.get("answered") or A_PENDING))
+        return 0
+    if a.op == "points":
+        sys.stdout.write(render_ask_points(doc))
+        return 0
+    if a.op == "decide":
+        # FR-040: the override exists for a RECONSIDER and for nothing
+        # else. A PROCEED or a SLIMMER never stopped, so there is
+        # nothing on either to override - and the refusal NAMES the
+        # verdict rather than failing silently.
+        env, _ = _parts(doc)
+        verdict = env.get("verdict") or ""
+        if verdict != "RECONSIDER":
+            die("ask %s is %s, not RECONSIDER - it never stopped "
+                "anything, so there is nothing on it to override "
+                "(FR-040)" % (str(aid)[:12], verdict or "unrecorded"),
+                2)
+        if a.outcome != "proceed":
+            die("the only ask override is 'proceed' (FR-040)")
+        doc["decision"] = {"outcome": a.outcome, "by": a.by or "",
+                           "at": a.at or ""}
+        print(ask_write(cache, aid, doc))
+        return 0
+    if a.op == "disposition":
+        # FR-041: one entry per point the drafting call's own output
+        # mentions, merged in rather than replacing - a second round of
+        # the same call must not erase the first's answers.
+        text = ""
+        if a.parsed:
+            try:
+                with open(a.parsed, encoding="utf-8") as fh:
+                    text = fh.read()
+            except OSError:
+                text = ""
+        found = dispositions_in(text)
+        doc.setdefault("dispositions", {}).update(found)
+        print(ask_write(cache, aid, doc))
+        return 0
+    die("unknown ask record op %r" % a.op)
+
+
 def resolution(doc):
     """FR-016's one word for how this head's verdict was resolved.
 
@@ -637,6 +1216,10 @@ def answered(doc):
 
 
 def cmd_record(a):
+    # FR-042: `--ask` is the whole of the split. Without it this reads a
+    # per-head record and never an ask's; with it, the other way round.
+    if a.ask:
+        return cmd_ask_record(a)
     cache = a.cache
     if a.op == "path":
         print(rec_path(cache, a.pr, a.head))
@@ -762,6 +1345,12 @@ def cmd_record(a):
         }
         if env.get("verdict") == "PROCEED":
             out["answered"] = "implicit"
+        # FR-041, hand-off 3: `ask_id` in the per-head record, produced
+        # by `gsp skeptic <pr>` out of the ask block in the PR body and
+        # consumed by this helper's own renderer above.
+        if a.ask_id:
+            out["ask_id"] = a.ask_id
+            out["ask"] = {"id": a.ask_id, "verdict": a.ask_verdict or ""}
         if a.carried_from:
             out["carried_from"] = a.carried_from
         if a.prior_resolution:
@@ -864,8 +1453,26 @@ def main():
     p.add_argument("raw")
     p.add_argument("--head", default="")
     p.add_argument("--tree", default="")
-    p.add_argument("--mode", default="", choices=("", "spec", "code"))
+    p.add_argument("--mode", default="",
+                   choices=("", "spec", "code", ASK))
+    # FR-037/FR-039: ask mode's two of its own - the id the arm
+    # computed, and the map the evidence rule is checked against.
+    p.add_argument("--ask-id", dest="ask_id", default="")
+    p.add_argument("--map", default="")
     p.set_defaults(fn=cmd_parse)
+
+    # FR-037: the ask id. The brief arrives in a FILE, never in argv.
+    p = sub.add_parser("askid")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--brief", required=True)
+    p.set_defaults(fn=cmd_askid)
+
+    # FR-040/FR-041: the three ask renderings.
+    for _name in ("ask-print", "ask-block", "ask-points"):
+        p = sub.add_parser(_name)
+        p.add_argument("json")
+        p.add_argument("--pr", default="")
+        p.set_defaults(fn=cmd_ask_render, cmd=_name)
 
     p = sub.add_parser("render")
     p.add_argument("json")
@@ -898,6 +1505,15 @@ def main():
     # landed on, the arm a `parked` was parked by.
     p.add_argument("--answered", default="")
     p.add_argument("--detail", default="")
+    # FR-041/FR-042: the ask form. `pr` then holds the ask id, and
+    # `--arm` is the lane the ask ran in, which the incident rows and
+    # the record both name.
+    p.add_argument("--ask", action="store_true")
+    p.add_argument("--arm", default="")
+    # FR-041: the ask id and verdict a PR-point record carries, read off
+    # the ask block in the PR's own body by the arm.
+    p.add_argument("--ask-id", dest="ask_id", default="")
+    p.add_argument("--ask-verdict", dest="ask_verdict", default="")
     p.set_defaults(fn=cmd_record)
 
     a = ap.parse_args()
