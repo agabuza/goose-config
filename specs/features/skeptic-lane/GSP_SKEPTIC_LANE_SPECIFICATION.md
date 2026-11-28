@@ -301,11 +301,13 @@ one itself, by the rules `-020` to `-023` state, and the owner's only
 act stays the merge. `-019` supersedes `OD-GSP-SKEPTIC-001-007` (§6);
 it does not reopen `-001` to `-005`.
 
-**The seventeen delegated calls.** Each is a call the drafter made on
+**The sixteen delegated calls.** Each is a call the drafter made on
 the owner's standing instruction (ENS-WORKFLOW-001 FR-020), recorded
 `proposed` so the owner may reverse it, and each names in its record
-the one-line change that reverses it. §5 is drafted to all seventeen,
-so none of them blocks drafting, review or — once ADOPT is accepted —
+the one-line change that reverses it — `-016`, below, was one such
+call until the owner accepted it on 2026-11-22, and its bullet stays
+in this list marked `accepted`. §5 is drafted to all sixteen, so none
+of them blocks drafting, review or — once ADOPT is accepted —
 building. In one line each:
 
 - **-006** one recipe with a `mode` parameter, not two recipes;
