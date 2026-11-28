@@ -6,7 +6,7 @@
 this specification PR remains the owner's act alone (constitution
 H-05, ENS-WORKFLOW-001 §5). `OD-GSP-PROSE-001-001` to `-003` stay
 delegated, `proposed` at their drafted defaults, not reopened here.
-**Version:** 1.0.3
+**Version:** 1.0.4
 **Date:** 2026-11-28
 **Owners:** the repository owner — adoption, and §0.4's three
 delegated calls should they wish to reverse any; no other approver.
@@ -19,7 +19,7 @@ FR-009 narrows); ENS-GSP-SPECQ-001 (§3, §0.3's duplication lens);
 ENS-GSP-HYG-001 (FR-003 the recipe lint, FR-010's home);
 ENS-GSP-AMEND-001 (`GSP_AMEND_MAX_LINES`, not FR-003's budget);
 ENS-GSP-CORPUS-001 (FR-003 to FR-006); ENS-GSP-SKEPTIC-001 (§4).
-**History:** see specs/changes/, newest v1.0.3
+**History:** see specs/changes/, newest v1.0.4
 
 ## 0. Document control and precedence
 
@@ -51,15 +51,8 @@ the scopes overlap without colliding.
 
 ### 0.4 Adoption gate
 
-| Row | Owner | Open question |
-|---|---|---|
-| `ENS-GSP-PROSE-001-ADOPT` | owner | Adopt this drafting? |
-| `OD-GSP-PROSE-001-001` | owner | Warn, never halt, on a long summary? |
-| `OD-GSP-PROSE-001-002` | owner | These three line ceilings? |
-| `OD-GSP-PROSE-001-003` | owner | Amend VERD before dropping a field? |
-
-The owner decided the six changes themselves (§1). Open is this
-drafting of them and the three delegated calls; no fact is missing.
+Adoption is accepted (header, above). `OD-GSP-PROSE-001-001` to `-003`
+stay delegated and open.
 
 ### 0.5 Where the version history lives
 

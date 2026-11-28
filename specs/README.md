@@ -107,7 +107,7 @@ its directory's `decisions/`; its history is in `changes/`.
   a specification that is not agreed. Read it before changing what
   `build`, `build-pr`, `impl`, `loop`, `fix`, `ready` or `wfcheck`
   does before its first model call.
-- **ENS-GSP-PROSE-001** (Proposed) — `features/prose-economy/`
+- **ENS-GSP-PROSE-001** (Accepted) — `features/prose-economy/`
   `GSP_PROSE_ECONOMY_SPECIFICATION.md`: How much text a writing role
   produces and what shape a review finding takes — the prose rule, the
   spec size caps, the writer rule, the MAJOR bar, the finding format,
