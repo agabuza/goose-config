@@ -5,13 +5,17 @@
 drafting, review and the merge of this specification PR may proceed but
 **implementation MUST NOT begin** until that record is `accepted`; the
 merge is the owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
-The six records `-001` to `-005` and `-019` are `accepted` — `-001` to
-`-005` were stated by the owner on 2026-11-20 in issue #171 and in this
-unit's problem statement, `-019` was stated by the owner on 2026-11-26
-(§2.7) — and none of the six is reopened here. The twenty-five records
-`-006` to `-018` and `-020` to `-031` are delegated calls recorded
-`proposed` at the defaults §5 is drafted to (ENS-WORKFLOW-001 FR-020);
-none of them gates anything. The owner's three binding requirements of
+The eight records `-001` to `-005`, `-016`, `-019` and `-024` are
+`accepted` — `-001` to `-005` were stated by the owner on 2026-11-20 in
+issue #171 and in this unit's problem statement, `-016` was accepted by
+the owner on 2026-11-22, `-019` was stated by the owner on 2026-11-26
+(§2.7), and `-024` was accepted by the owner's merge of this PR on
+2026-11-28 (§5.13) — and none of the eight is reopened here. The
+twenty-three records `-006` to `-015`, `-017`, `-018`, `-020` to `-023`
+and `-025` to `-031` are delegated calls recorded `proposed` at the
+defaults §5 is drafted to (ENS-WORKFLOW-001 FR-020); none of the
+twenty-three gates anything, unlike `-016` (FR-031) and `-024`
+(FR-038), which do. The owner's three binding requirements of
 2026-11-25 are quoted where they bind (§0.4, §5.13) and are not
 delegated calls.
 **Version:** 1.2.0
@@ -345,8 +349,8 @@ building. In one line each:
 - **-023** `RECONSIDER` parks the PR (draft, a label, a comment) and
   the lane exits 0 and moves to other work, rather than stopping;
 - **-024** *(narrowed and accepted, 2026-11-28)* ask mode's call sites
-  are the five arms of §5.13's table and the seven that never run
-  it — `build`/`build-pr` among the seven, on the owner's own
+  are the five arms of §5.13's table and the eight that never run
+  it — `build`/`build-pr` among the eight, on the owner's own
   "go slimmer" answer — with `impl` conditional on its brief;
 - **-025** ask mode is given the brief plus a high-level map of the
   repository — the tree, the spec index, the README headings — and no
@@ -596,27 +600,31 @@ in this unit's problem statement; each record quotes the owner's own
 words and states what reopening it would cost. `-019` is `accepted`
 for the same reason, dated 2026-11-26 (§2.7): it quotes the owner's own
 words, narrows `-001`'s blocking clause (§0.4, §5.7), and supersedes
-`-007` to the extent §6 states. The remaining
-seventeen records are calls the drafter made under FR-020, recorded
-`proposed` rather than left open, because a question the drafter
-answered is a record the owner may reverse and not a question put back
-to them. Each names the one-line change that reverses it and carries
-either an `enforced_by` test or a `revisit_when` trigger, as
-ENS-GSP-CORPUS-001 FR-004 requires. A future record here that
-supersedes or narrows an accepted one is accepted on the owner's merge
-of the PR that records it, per constitution H-07.
+`-007` to the extent §6 states. `-016` is `accepted` for a different
+reason: the owner confirmed it as drafted on 2026-11-22, in the
+operator session (§0.4). The remaining sixteen records of v1.0.0 and
+v1.1.0 are calls the drafter made under FR-020, recorded `proposed`
+rather than left open, because a question the drafter answered is a
+record the owner may reverse and not a question put back to them. Each
+names the one-line change that reverses it and carries either an
+`enforced_by` test or a `revisit_when` trigger, as ENS-GSP-CORPUS-001
+FR-004 requires. A future record here that supersedes or narrows an
+accepted one is accepted on the owner's merge of the PR that records
+it, per constitution H-07.
 
-No other record here is `accepted`. Nothing in §5 beyond the six was
-stated by the owner as a settled call about mechanism: the problem
-statement sets the goal and the five bindings and says "the author
-decides details", the 2026-11-26 request sets the sixth and says the
-owner should not have to be involved in the workflow at all, and every
-other choice below is the drafter's. Attributing one of them to the
-owner would be manufacturing a record, which §6's attribution rule
-forbids.
+Besides `-016` (above), no other record of v1.0.0 or v1.1.0 is
+`accepted`. Nothing in §5 beyond the six — `-001` to `-005` and
+`-019` — was stated by the owner as a settled call about mechanism:
+the problem statement sets the goal and the five bindings and says
+"the author decides details", the 2026-11-26 request sets the sixth
+and says the owner should not have to be involved in the workflow at
+all, and every other choice below is the drafter's. Attributing one of
+them to the owner would be manufacturing a record, which §6's
+attribution rule forbids.
 
-The same rule is why v1.2.0 adds eight more `proposed` records and no
-new `accepted` one. The owner's 2026-11-25 request states three
+The same rule is why v1.2.0 adds seven more `proposed` records and one
+new `accepted` one, `-024` — narrowed and accepted on this PR's own
+merge (§0.4, §5.13). The owner's 2026-11-25 request states three
 requirements — what ask mode is for, that it stops at five areas, and
 that it is mandatory — and those are quoted verbatim where they bind
 (§0.4, §5.13), which is the artefact. A record restating a quotation
@@ -1570,7 +1578,7 @@ in the arm, before any `goose_run` that drafts or researches:
 | `build` | never | the spec-PR Skeptic verdict already asked |
 | `build-pr` | never, via its `exec` into `build` | the same |
 
-The seven non-brief arms are listed to make the absence a decision
+The eight non-brief arms are listed to make the absence a decision
 rather than an omission. `specloop`, `loop`, `fix`, `review`,
 `specreview` and `ready` each continue work an ask already licensed,
 so asking again mid-loop would spend a call to re-litigate a question
@@ -3042,7 +3050,7 @@ that
 | ID | Requirement |
 |---|---|
 | **FR-037** | `gsp skeptic --ask <brief>`: one bounded run per ask id. |
-| **FR-038** | The five ask call sites, the seven that never run it. |
+| **FR-038** | The five ask call sites, the eight that never run it. |
 | **FR-039** | Exactly five areas, enforced in code, and no deeper. |
 | **FR-040** | The stop before drafting, and why it never waits. |
 | **FR-041** | The ask record, and its carry into the PR body. |
@@ -3091,7 +3099,7 @@ brief is never committed, only the owner's sections reach `gsp define`
 fixture repositories with `goose` shimmed to emit a fixture envelope
 and asserts, for each, exactly one ask invocation and that it precedes
 every other `goose_run` call in the arm's shim log; that each of the
-seven non-brief arms, `build` and `build-pr` included, makes none; that
+eight non-brief arms, `build` and `build-pr` included, makes none; that
 `impl` with a governing specification makes none and `impl` with a
 bare brief makes one; and `tests/skill` asserts that
 `skills/gsp-operator/references/upstream-brainstorm.md` and `SKILL.md`
@@ -3361,7 +3369,7 @@ quantities and their sources; proposing a row is a later unit (§4).
 21. This specification PR, and the implementing PR after it, are never
     self-merged (H-05, M-01).
 19. Ask mode runs first in each of the five arms of FR-038's table and
-    in none of the other seven; on a `SLIMMER` fixture the arm makes no
+    in none of the other eight; on a `SLIMMER` fixture the arm makes no
     `goose` call after the ask and creates no branch, commit or PR; on
     a `PROCEED` fixture it continues (FR-038, FR-040, FR-044).
 20. The ask question set names exactly the five areas of §5.13 and

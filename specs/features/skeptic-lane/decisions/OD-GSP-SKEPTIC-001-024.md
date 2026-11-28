@@ -5,19 +5,19 @@ decided_by: owner (by merge of PR #192)
 date: 2026-11-28
 scope: ENS-GSP-SKEPTIC-001 §3.3, §5.13, FR-037, FR-038
 supersedes: none
-enforced_by: tests/skeptic, FR-038's five-arm case and its seven-never
+enforced_by: tests/skeptic, FR-038's five-arm case and its eight-never
 revisit_when: §9's ask counts show an arm whose asks are all PROCEED
 ---
 **enforced_by:** `tests/skeptic`, FR-038's case over the five ask-mode
 arms — one ask each, and the ask preceding every other `goose_run`
 call in the arm's shim log — and its companion case asserting the
-seven non-brief arms, `build` and `build-pr` included, make none.
+eight non-brief arms, `build` and `build-pr` included, make none.
 
 **revisit_when:** §9's ask counts show one arm whose asks are all
 `PROCEED` with every point dropped over a window, which is the
 evidence dropping that arm from the table would need.
 
-**The call taken, narrowed 2026-11-28: five arms run it, seven never
+**The call taken, narrowed 2026-11-28: five arms run it, eight never
 do.** Ask mode runs first in `define`, `specnew`, `specpr` and
 `feature` unconditionally, and in `impl` when it is handed a brief and
 `governing_specs()` resolves no specification for it. It never runs in
@@ -77,7 +77,7 @@ narrowed table, there is nothing for a backfill to unblock. One MAY be
 proposed later if a reporting need for pre-ask-mode lineages arises,
 but none is owed by this record.
 
-**Why seven arms are listed as never.** An absence that is not written
+**Why eight arms are listed as never.** An absence that is not written
 down is an omission a later reader repairs by guessing. `specloop`,
 `loop`, `fix`, `review`, `specreview` and `ready` each continue work an
 ask already licensed, so asking again would spend a call per round to
@@ -92,7 +92,7 @@ draft, including for a brief that is only a wording tweak. §7 carries
 that risk in full and accepts it on the owner's "mandatory" and on
 `OD-GSP-SKEPTIC-001-002`'s refusal of size thresholds.
 
-**Alternatives considered.** Every arm, including the seven —
+**Alternatives considered.** Every arm, including the eight —
 rejected: re-asks an answered question and makes the gate
 arm-dependent. Only `define` — rejected: leaves `specnew`, `specpr`
 and `feature` open for whoever types them, which is
