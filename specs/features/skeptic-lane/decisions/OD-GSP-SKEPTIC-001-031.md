@@ -5,11 +5,12 @@ decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
 date: 2026-11-25
 scope: ENS-GSP-SKEPTIC-001 §7, §9, FR-039, FR-044
 supersedes: none
-enforced_by: tests/skeptic, FR-044's three named cases
+enforced_by: tests/skeptic, FR-044's four named cases
 revisit_when: §9's ask mix is all PROCEED-by-drop over a window
 ---
-**enforced_by:** `tests/skeptic`, FR-044's three named cases — the
-`SLIMMER` fixture whose shim log holds exactly one `goose` call, the
+**enforced_by:** `tests/skeptic`, FR-044's four named cases — the
+`RECONSIDER` fixture whose shim log holds exactly one `goose` call,
+the `SLIMMER` fixture whose drafting call receives the points, the
 `PROCEED` fixture that continues to the arm's drafting call, and the
 recipe-content check over the ask question set.
 
@@ -18,17 +19,22 @@ dropped over a window, which is the evidence an exemption from the
 mandatory gate would need — and the one thing that would reopen
 `OD-GSP-SKEPTIC-001-024`'s table or `-002`'s refusal of thresholds.
 
-**The call taken: three fixtures carry the owner's requirement, and
+**The call taken: four fixtures carry the owner's requirement, and
 one risk block carries its cost.** The requirement "mandatory first
-step before any implementation starts" is provable in exactly one way
-— by showing that nothing was drafted — so the cases are named in
-FR-044 rather than left to the implementer's judgement:
+step before any implementation starts" needs two proofs after the
+2026-11-28 narrowing (`OD-GSP-SKEPTIC-001-026`) — that a `RECONSIDER`
+drafts nothing, and that a `SLIMMER`'s points reach the drafting call
+rather than being skipped — so the cases are named in FR-044 rather
+than left to the implementer's judgement:
 
-1. a `SLIMMER` ask fixture under which the arm makes **no** `goose`
+1. a `RECONSIDER` ask fixture under which the arm makes **no** `goose`
    call after the ask, and creates no branch, commit or PR;
-2. a `PROCEED` ask fixture under which the arm continues to its
+2. a `SLIMMER` ask fixture under which the arm continues to its
+   drafting call, which receives `ask_points` and whose dispositions
+   reach the record;
+3. a `PROCEED` ask fixture under which the arm continues to its
    drafting call;
-3. a recipe-content check that the ask question set names exactly the
+4. a recipe-content check that the ask question set names exactly the
    five areas and carries the no-deeper sentence, failing when a sixth
    area or a line-level instruction appears.
 
@@ -66,6 +72,6 @@ under. A separate `tests/ask` suite — rejected: one lane, one suite
 (FR-030), and a second file would need its own fixtures of the same
 two repositories.
 
-**What reversing it changes.** The three cases become implementer's
+**What reversing it changes.** The four cases become implementer's
 choice and §7 loses one block; nothing in §5.13 moves, which is why
 this record gates nothing.

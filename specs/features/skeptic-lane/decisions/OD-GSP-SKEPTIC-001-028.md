@@ -11,7 +11,9 @@ revisit_when: a window shows every spec-PR verdict agreeing with the
 **enforced_by:** `tests/skeptic`, FR-042's cases: an answered ask does
 not make `gsp ready` pass for a PR with no per-head record, a
 `PROCEED` per-head record does not answer an open ask, and a full
-fixture lineage produces three records with one owner question each.
+fixture lineage produces three records and three verdicts — the two
+PR points each pose one owner question on a non-`PROCEED` verdict,
+and the ask poses one only on `RECONSIDER`.
 
 **revisit_when:** a window shows every spec-PR verdict repeating its
 ask verdict, which would be evidence the second point is paying for

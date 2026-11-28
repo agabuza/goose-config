@@ -35,3 +35,10 @@
 | | | `SLIMMER` record. §5.13, FR-040 to FR-042, FR-044 and §10 |
 | | | items 22-23 are rewritten to R1-R4; the five areas, the five |
 | | | call sites, the two PR points and `PROCEED` are unchanged. |
+| | | Round 13 (F1): item 24 had missed the R1-R4 rewrite and still |
+| | | said one owner question per record; reworded to match FR-042 |
+| | | — the two PR points pose one each on a non-`PROCEED` verdict, |
+| | | the ask poses one only on `RECONSIDER`. `OD-...-028` and |
+| | | `OD-...-031` corrected to match: no fixture or lineage case |
+| | | describes a `SLIMMER` ask as stopping the arm or skipping its |
+| | | drafting call. |

@@ -3492,7 +3492,9 @@ quantities and their sources; proposing a row is a later unit (§4).
     with its reason (FR-039).
 24. An ask verdict and a PR-point verdict satisfy only their own
     records, and a full lineage produces three records and three
-    verdicts with one owner question each (FR-042).
+    verdicts: the two PR points each pose one owner question on a
+    non-`PROCEED` verdict, and the ask poses one only on `RECONSIDER`
+    (FR-042).
 25. `GSP_SKEPTIC=off` disables ask mode with one `skeptic-skipped`
     row, ask mode adds no role, no sixth incident kind and no new
     `GSP_*` name beyond `GSP_MAX_TURNS_SKEPTIC_ASK` (FR-043).
