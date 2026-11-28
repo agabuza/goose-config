@@ -93,7 +93,7 @@ its directory's `decisions/`; its history is in `changes/`.
 - **ENS-GSP-ASBUILT-001** (Accepted) — `features/asbuilt-sweep/`
   `GSP_ASBUILT_SWEEP_SPECIFICATION.md`: An incremental, bounded
   as-built drift sweep over a spec corpus; `gsp asbuilt`, report only.
-- **ENS-GSP-SKEPTIC-001** (Proposed) — `features/skeptic-lane/`
+- **ENS-GSP-SKEPTIC-001** (Accepted) — `features/skeptic-lane/`
   `GSP_SKEPTIC_LANE_SPECIFICATION.md`: A blocking push-back at three
   points — ask mode against the owner's brief before any drafting, then
   the specification PR and the implementation PR at READY. One bounded

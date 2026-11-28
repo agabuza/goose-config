@@ -22,7 +22,7 @@ information the first already bought.
 **The call taken: no. Three points, in a fixed order, none replacing
 another.** Ask first, on the request; then the specification PR at
 READY; then the implementation PR at READY. FR-022's seven PR-point
-call sites are unchanged by v1.1.0 — not their position, not their
+call sites are unchanged by v1.2.0 — not their position, not their
 arms, not their stop, not their message.
 
 **Why they do not collapse into one.** They ask different questions
