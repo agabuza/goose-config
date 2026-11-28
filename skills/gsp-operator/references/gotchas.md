@@ -50,12 +50,15 @@ row here and a change file, not a new reference file.
    (§2).
 
 8. **A round that refuses with an independence incident is read as a
-   broken reviewer.** Fix: give the ladder a rung outside the author's
-   family (or get the owner's call on a third vendor) — never re-run
-   with a pin, which is filtered exactly like every other rung.
-   Evidence: `gsp` enforces reviewer independence at rung selection by
-   model family, so an identical-model rung is dropped and an
-   identical-only ladder refuses before any model call
+   broken reviewer.** Fix: give the role a rung of the same family that
+   is not the branch's own model — the other Claude tier, which is what
+   the profiles already pin — and never re-run with a pin, which is
+   filtered exactly like every other rung. Since
+   `OD-GSP-SKILL-001-008` there is no checker rung outside the writers'
+   family to reach for, so the non-identical sibling tier is the whole
+   remedy. Evidence: `gsp` enforces reviewer independence at rung
+   selection by model family, so an identical-model rung is dropped and
+   an identical-only ladder refuses before any model call
    (ENS-GSP-INDEP-001 §2, `README.md:417-425`).
 
 9. **A guardrail metric that reads `0` is taken for a good week.** Fix:
