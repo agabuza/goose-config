@@ -1,10 +1,12 @@
 # GSP Prose Economy — Say Each Fact Once, in Every Writing Role
 
 **Specification ID:** ENS-GSP-PROSE-001
-**Status:** `Proposed` — binds nothing until
-`ENS-GSP-PROSE-001-ADOPT` is `accepted` (`gsp decision status
-ENS-GSP-PROSE-001-ADOPT`). Implementation MUST NOT begin before then.
-**Version:** 1.0.2
+**Status:** `Accepted` — `ENS-GSP-PROSE-001-ADOPT` is `accepted`
+(2026-11-28, `decisions/`); implementation may begin. The merge of
+this specification PR remains the owner's act alone (constitution
+H-05, ENS-WORKFLOW-001 §5). `OD-GSP-PROSE-001-001` to `-003` stay
+delegated, `proposed` at their drafted defaults, not reopened here.
+**Version:** 1.0.3
 **Date:** 2026-11-28
 **Owners:** the repository owner — adoption, and §0.4's three
 delegated calls should they wish to reverse any; no other approver.
@@ -17,7 +19,7 @@ FR-009 narrows); ENS-GSP-SPECQ-001 (§3, §0.3's duplication lens);
 ENS-GSP-HYG-001 (FR-003 the recipe lint, FR-010's home);
 ENS-GSP-AMEND-001 (`GSP_AMEND_MAX_LINES`, not FR-003's budget);
 ENS-GSP-CORPUS-001 (FR-003 to FR-006); ENS-GSP-SKEPTIC-001 (§4).
-**History:** see specs/changes/, newest v1.0.2
+**History:** see specs/changes/, newest v1.0.3
 
 ## 0. Document control and precedence
 
