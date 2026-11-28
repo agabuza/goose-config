@@ -3703,41 +3703,44 @@ skeptic_gate() {   # skeptic_gate <arm> <pr>
 # resolution within this run. A verdict left for the owner's merge
 # (FR-035) is a finished resolution, not a stop.
 skeptic_resolve() {   # skeptic_resolve <arm> <pr> <head>
-  local arm=$1 pr=$2 head=$3 v r mode
+  local arm=$1 pr=$2 head=$3 v plan action r
   # No head and no record at all: the lane could not even start, so
   # there is nothing to resolve and the next run has to produce one.
   [[ -n $head ]] && skeptic_rec show "$pr" "$head" >/dev/null 2>&1 \
     || skeptic_stop "$arm" "$pr" "$head"
+  # The verdict is read for the hand-off note below and for nothing
+  # else: no branch here is taken on it (H-02).
   v=$(skeptic_rec verdict "$pr" "$head" 2>/dev/null || true)
+  # FR-035's resolution is the one only `gh` can discover, so the one
+  # GitHub call this arm owns is made BEFORE the plan is read - that
+  # way `record plan` sees the merge this run just recorded.
   skeptic_try_merge "$pr" "$head" >/dev/null 2>&1 || true
-  r=$(skeptic_resolution "$pr" "$head")
-  if [[ $r != pending ]]; then
-    # PROCEED and implicit-unavailable fall straight through, and so
-    # does a resolution an earlier run of this same lane completed.
-    [[ $r == parked ]] && skeptic_parked_report "$arm" "$pr" "$head"
-    note "skeptic: #$pr's $v verdict is resolved ($r) - handing the PR" \
-         "to the owner, whose merge is the decision (§5.7)"
-    return 0
-  fi
-  mode=$(python3 -c 'import json, sys
-print(json.load(sys.stdin).get("mode") or "")' \
-    <<<"$(skeptic_rec show "$pr" "$head")" 2>/dev/null) || mode=""
-  case "$v" in
-    SLIMMER)
-      # §5.9's table: the three spec arms resolve a spec-mode SLIMMER,
-      # the four code-shaped arms a code-mode one. The MODE decides,
-      # so a mixed PR routed to the wrong arm still gets the right rule.
-      if [[ $mode == spec ]]; then
-        skeptic_specpr_round "$arm" "$pr" "$head"
-      else
-        skeptic_fix_round "$arm" "$pr" "$head"
-      fi
-      ;;
-    RECONSIDER) skeptic_park "$arm" "$pr" "$head" ;;
+  # §5.9, H-02: the verdict/mode state machine is `gsp-skeptic`'s
+  # `PLAN_ACTION` plus `planned_resolution()`, and `record plan` prints
+  # its one decision as `<action> <resolution>`. Everything below this
+  # line is orchestration - `gh`, `"$0" fix`, `"$0" specpr`, the note -
+  # and re-derives no part of that mapping.
+  plan=$(skeptic_rec plan "$pr" "$head" 2>/dev/null) || plan=""
+  [[ -n $plan ]] || plan="stop pending"
+  action=${plan%% *}
+  r=${plan#* }
+  case "$action" in
+    done)
+      # PROCEED and implicit-unavailable fall straight through, and so
+      # does a resolution an earlier run of this same lane completed.
+      note "skeptic: #$pr's $v verdict is resolved ($r) - handing the" \
+           "PR to the owner, whose merge is the decision (§5.7)"
+      return 0 ;;
+    # FR-036: a head already parked still owes the operator its report
+    # every time an arm meets it. The report exits 0 from inside.
+    report-parked) skeptic_parked_report "$arm" "$pr" "$head" ;;
+    fix-round)     skeptic_fix_round "$arm" "$pr" "$head" ;;
+    specpr-round)  skeptic_specpr_round "$arm" "$pr" "$head" ;;
+    park)          skeptic_park "$arm" "$pr" "$head" ;;
     *)
-      # `unavailable` with its retry still unspent, or a verdict whose
-      # own resolution step died inside the arm above. Transient, and
-      # the next run of the same lane resumes it (§5.9).
+      # `stop`: `unavailable` with its retry still unspent, or a
+      # verdict whose own resolution step died inside an earlier run.
+      # Transient, and the next run of the same lane resumes it (§5.9).
       skeptic_stop "$arm" "$pr" "$head" ;;
   esac
   return 0

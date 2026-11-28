@@ -2267,6 +2267,106 @@ python3 "$SKLIB_SRC" record resolve 1 beef00000001 --cache "$_SKR9" \
   --answered whatever > /dev/null 2>&1 \
   && fail "FR-014 the helper accepted a resolution FR-014 never names"; ok
 
+# --- FR-033 to FR-036 / H-02: `record plan`, the one state machine ---
+# The verdict-and-mode mapping FR-033 to FR-036 define is encoded ONCE,
+# in `gsp-skeptic`, and `record plan` is how the arm reads it: one line,
+# `<action> <resolution>`. These cases drive every verdict against every
+# mode, plus every resolved record, so a second copy of the mapping
+# cannot be introduced in shell without one of them going red.
+#
+# `skplan <cache> <head>` : the line `record plan` prints.
+skplan() {
+  python3 "$SKLIB_SRC" record plan 1 "$2" --cache "$1"
+}
+_SKPL="$SK/run-plan"; mkdir -p "$_SKPL"
+_n=0
+# <verdict>:<mode>:<action> <resolution>, for an UNRESOLVED record -
+# what §5.9 still asks the arm to run.
+for _case in 'PROCEED:spec:done implicit' \
+             'PROCEED:code:done implicit' \
+             'SLIMMER:spec:specpr-round merge' \
+             'SLIMMER:code:fix-round auto-slimmer-pending' \
+             'RECONSIDER:spec:park parked' \
+             'RECONSIDER:code:park parked'; do
+  _v=${_case%%:*}; _rest=${_case#*:}; _m=${_rest%%:*}; _w=${_rest#*:}
+  _n=$(( _n + 1 )); _h=$(printf 'd00d0000000%d' "$_n")
+  skseedm "$_SKPL/$_n" "$_h" "$_v" "$_m"
+  [[ $(skplan "$_SKPL/$_n" "$_h") == "$_w" ]] \
+    || fail "FR-033-FR-036 a $_m-mode $_v plans
+'$(skplan "$_SKPL/$_n" "$_h")', want '$_w'"
+done; unset _case _v _rest _m _w; ok
+# `unavailable` has no mode of its own in the enum, and its plan turns
+# on the ONE retry rather than on the mode: unspent is a stop the next
+# run of the same lane resumes, and spent is the resolution FR-033
+# names. Both modes are driven, because the record carries one.
+for _m in spec code; do
+  _n=$(( _n + 1 )); _h=$(printf 'd00d0000000%d' "$_n")
+  mkdir -p "$_SKPL/$_n"
+  python3 "$SKLIB_SRC" record write 1 "$_h" --cache "$_SKPL/$_n" \
+    --mode "$_m" --run 1 --digest "d$_h" --unavailable > /dev/null
+  [[ $(skplan "$_SKPL/$_n" "$_h") == 'stop unavailable-retry' ]] \
+    || fail "FR-033 a $_m-mode unavailable with its retry unspent plans
+'$(skplan "$_SKPL/$_n" "$_h")', want 'stop unavailable-retry'"
+  # The retry spent but the resolution not yet written: the step died
+  # mid-way, so this is §5.9's transient stop and never a fall-through.
+  python3 "$SKLIB_SRC" record retried 1 "$_h" --cache "$_SKPL/$_n" \
+    > /dev/null
+  [[ $(skplan "$_SKPL/$_n" "$_h") == 'stop implicit-unavailable' ]] \
+    || fail "FR-033 a $_m-mode unavailable whose retry is spent but
+whose resolution was never written plans
+'$(skplan "$_SKPL/$_n" "$_h")', want 'stop implicit-unavailable'"
+done; unset _m
+# Every RESOLVED record: nothing left to run. `parked` is the single
+# exception - it owes the operator its report every time (FR-036).
+for _case in 'implicit-unavailable:done' 'auto-slimmer:done' \
+             'auto-proceed:done' 'merge:done' \
+             'parked:report-parked'; do
+  _a=${_case%%:*}; _act=${_case#*:}
+  _n=$(( _n + 1 )); _h=$(printf 'd00d0000000%d' "$_n")
+  skseedm "$_SKPL/$_n" "$_h" SLIMMER code
+  python3 "$SKLIB_SRC" record resolve 1 "$_h" --cache "$_SKPL/$_n" \
+    --answered "$_a" > /dev/null
+  [[ $(skplan "$_SKPL/$_n" "$_h") == "$_act $_a" ]] \
+    || fail "FR-033-FR-036 a record resolved '$_a' plans
+'$(skplan "$_SKPL/$_n" "$_h")', want '$_act $_a'"
+done; unset _case _a _act
+# FR-015: the owner's own override outranks every rule above it, and it
+# too leaves the arm nothing to run.
+for _o in proceed slimmer; do
+  _n=$(( _n + 1 )); _h=$(printf 'd00d0000000%d' "$_n")
+  skseedm "$_SKPL/$_n" "$_h" SLIMMER code
+  python3 "$SKLIB_SRC" record decide 1 "$_h" --cache "$_SKPL/$_n" \
+    --outcome "$_o" --by fixture-owner > /dev/null
+  [[ $(skplan "$_SKPL/$_n" "$_h") == "done $_o" ]] \
+    || fail "FR-015 an owner override '$_o' plans
+'$(skplan "$_SKPL/$_n" "$_h")', want 'done $_o'"
+done; unset _o _n _h
+# No record at all is exit 1 and no plan - the arm's own no-record stop
+# is what handles that, and `record plan` never invents one.
+python3 "$SKLIB_SRC" record plan 1 d00dffffffff --cache "$_SKPL" \
+  > /dev/null 2>&1 \
+  && fail "FR-033-FR-036 record plan answered for a head with no
+record"; ok
+# H-02, the finding this subcommand exists for: `skeptic_resolve` in
+# bin/gsp EXECUTES the plan and encodes no part of the mapping itself.
+# No verdict name and no mode name appears in its body - if one comes
+# back, the state machine is encoded twice again.
+_SKPLFN=$(awk '/^skeptic_resolve\(\) \{/{p=1} p{print} p && /^\}$/{exit}' \
+            "$repo/bin/gsp")
+[[ -n $_SKPLFN ]] \
+  || fail "H-02 skeptic_resolve was not found in bin/gsp"; ok
+grep -q 'record plan\|skeptic_rec plan' <<<"$_SKPLFN" \
+  || fail "H-02 skeptic_resolve does not read its action from
+gsp-skeptic's own 'record plan':
+$_SKPLFN"; ok
+for _tok in SLIMMER RECONSIDER PROCEED 'mode == spec' 'mode == code'; do
+  grep -q "$_tok" <<<"$(grep -v '^ *#' <<<"$_SKPLFN")" \
+    && fail "H-02 skeptic_resolve still branches on '$_tok' - the
+verdict-resolution policy of FR-033 to FR-036 is encoded a second time
+in shell, and gsp-skeptic's planned_resolution() already owns it:
+$_SKPLFN"
+done; unset _tok _SKPLFN; ok
+
 # --- FR-022: the hand-off block names the resolution ----------------
 # FR-022: "once a resolution completes the arm prints its normal
 # hand-off block, naming which resolution fired". Asserted for all four

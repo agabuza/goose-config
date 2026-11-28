@@ -37,8 +37,10 @@ Subcommands (FR-013):
       test of FR-014, the resolutions of FR-033 to FR-036, the owner's
       optional override of FR-015 and the head-move comparison of
       FR-020. `resolve` writes a resolution, `resolution` prints the
-      one word FR-016 reports, and `alternative` prints the text
-      FR-034's one automatic fix round is briefed from.
+      one word FR-016 reports, `plan` prints the one action FR-033 to
+      FR-036 still ask of the arm plus that word, and `alternative`
+      prints the text FR-034's one automatic fix round is briefed
+      from.
 
 No network, no `gh`, no `goose`, standard library only plus the one
 sibling load above.
@@ -79,6 +81,32 @@ RESOLVED_ANSWERED = (
 # has no merge button for `gsp ready` to clear a path to.
 A_PARKED = "parked"
 A_PENDING = "pending"
+
+# FR-033 to FR-036, §5.9: the one ACTION each planned resolution still
+# needs run for it. Three of them name a step; every other outcome
+# `planned_resolution()` can reach is either already finished or still
+# mid-resolution, and `resolution_plan()` below maps those to `done`,
+# `report-parked` and `stop`.
+#
+# This table and `planned_resolution()` are the whole verdict/mode
+# state machine (constitution H-02). `skeptic_resolve` in `bin/gsp`
+# EXECUTES the line `record plan` prints and derives nothing from the
+# verdict or the mode itself - a second copy of these rules in shell is
+# exactly what `OD-GSP-SKEPTIC-001-005`'s "no per-repository code"
+# clause and H-02 both forbid.
+A_DONE = "done"
+A_REPORT_PARKED = "report-parked"
+A_STOP = "stop"
+PLAN_ACTION = {
+    # FR-034: a code-mode SLIMMER. One automatic `gsp fix` round,
+    # briefed from the Skeptic's own named alternative.
+    "auto-slimmer-pending": "fix-round",
+    # FR-035: a spec-mode SLIMMER. The owner's merge decides; the one
+    # `gsp specpr` round is the MAY that arm declines, with its reason.
+    "merge": "specpr-round",
+    # FR-036: RECONSIDER. Draft, label, comment, report, move on.
+    A_PARKED: "park",
+}
 
 # FR-009's closed list of drop reasons. A drop the comment cannot name
 # is a silent drop, which is the thing this unit exists not to do.
@@ -564,6 +592,26 @@ def planned_resolution(doc):
     return A_PENDING
 
 
+def resolution_plan(doc):
+    """FR-033 to FR-036's action for this head, and its resolution.
+
+    Returns `(action, resolution)` - the step this arm has to run now,
+    and the one word FR-016 names its outcome by. `bin/gsp` prints the
+    second into its hand-off note and branches on the first; it reads
+    neither the verdict nor the mode to decide which (H-02).
+
+    An already-resolved record is `done`: the resolution an earlier run
+    of the same lane, or the owner's own override, already completed.
+    The single exception is `parked`, which owes the operator its
+    report EVERY time an arm meets it, because that report is how a
+    parked PR stays visible while other work moves on (FR-036)."""
+    now = resolution(doc)
+    if now != A_PENDING:
+        return (A_REPORT_PARKED if now == A_PARKED else A_DONE), now
+    plan = planned_resolution(doc)
+    return PLAN_ACTION.get(plan, A_STOP), plan
+
+
 def answered(doc):
     """FR-014: is this head's verdict resolved, by `gsp`'s own rules or
     by the owner's optional override?
@@ -609,6 +657,16 @@ def cmd_record(a):
         if doc is None:
             return 1
         print(resolution(doc))
+        return 0
+    if a.op == "plan":
+        # FR-033 to FR-036, §5.9: one line, `<action> <resolution>`.
+        # The arm in `bin/gsp` executes the action and reports the
+        # resolution; the mapping behind both lives in `PLAN_ACTION`
+        # and `planned_resolution()` and nowhere else (H-02).
+        doc = rec_read(cache, a.pr, a.head)
+        if doc is None:
+            return 1
+        print("%s %s" % resolution_plan(doc))
         return 0
     if a.op == "resolve":
         # FR-033 to FR-036: gsp recording the resolution it just took.
