@@ -1,8 +1,8 @@
 id: ENS-GSP-SKEPTIC-001-ADOPT
 title: Does the owner adopt ENS-GSP-SKEPTIC-001 as drafted?
-status: proposed
+status: accepted
 decided_by: owner
-date: 2026-11-21
+date: 2026-11-27
 scope: ENS-GSP-SKEPTIC-001 §0.4, and the whole document
 supersedes: none
 enforced_by: none
@@ -12,10 +12,12 @@ revisit_when: a future amendment changes what §5 specifies
 pull request `gsp` drives, and a refusal that can stop an unattended
 lane at exit 7 waiting on a human answer. Adoption is the owner's.
 
-**The answer.** Not yet given. Drafting, spec review and the merge of
-this specification PR may proceed without it (constitution H-05 makes
-that merge the owner's act alone whatever this record says);
-**implementation MUST NOT begin** until this record is `accepted`.
+**The answer.** The owner, verbatim, 2026-11-27, in the operator
+session: "yes, adopt ENS-GSP-SKEPTIC-001". Adopted as the document
+stands at v1.1.0 — including `OD-GSP-SKEPTIC-001-019`, under which no
+step waits on an owner command — which supersedes the cost paragraph's
+own text below about a lane ending at exit 7 waiting on a human
+answer.
 
 **What accepting it costs.** One `goose run` per READY head on every
 PR, in both repositories `gsp` drives, bounded by §7's three limits.

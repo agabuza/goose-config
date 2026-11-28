@@ -1,23 +1,22 @@
 # GSP Skeptic Lane — One Blocking Push-Back, Fresh Eyes, Every PR
 
 **Specification ID:** ENS-GSP-SKEPTIC-001
-**Status:** `Proposed` — `ENS-GSP-SKEPTIC-001-ADOPT` is `proposed`, so
-drafting, review and the merge of this specification PR may proceed but
-**implementation MUST NOT begin** until that record is `accepted`; the
-merge is the owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
-The eight records `-001` to `-005`, `-016`, `-019` and `-024` are
-`accepted` — `-001` to `-005` were stated by the owner on 2026-11-20 in
-issue #171 and in this unit's problem statement, `-016` was accepted by
-the owner on 2026-11-22, `-019` was stated by the owner on 2026-11-26
-(§2.7), and `-024` was accepted by the owner's merge of this PR on
-2026-11-28 (§5.13) — and none of the eight is reopened here. The
-twenty-three records `-006` to `-015`, `-017`, `-018`, `-020` to `-023`
-and `-025` to `-031` are delegated calls recorded `proposed` at the
-defaults §5 is drafted to (ENS-WORKFLOW-001 FR-020); none of the
-twenty-three gates anything, unlike `-016` (FR-031) and `-024`
-(FR-038), which do. The owner's three binding requirements of
-2026-11-25 are quoted where they bind (§0.4, §5.13) and are not
-delegated calls.
+**Status:** `Accepted` — `ENS-GSP-SKEPTIC-001-ADOPT` is `accepted`
+(2026-11-27, `decisions/`); implementation may begin. The merge of
+this specification PR remains the owner's act alone (constitution
+H-05, ENS-WORKFLOW-001 §5). The eight records `-001` to `-005`,
+`-016`, `-019` and `-024` are `accepted` — `-001` to `-005` were
+stated by the owner on 2026-11-20 in issue #171 and in this unit's
+problem statement, `-016` was accepted by the owner on 2026-11-22,
+`-019` was stated by the owner on 2026-11-26 (§2.7), and `-024` was
+accepted by the owner's merge of this PR on 2026-11-28 (§5.13) — and
+none of the eight is reopened here. The twenty-three records `-006`
+to `-015`, `-017`, `-018`, `-020` to `-023` and `-025` to `-031` are
+delegated calls recorded `proposed` at the defaults §5 is drafted to
+(ENS-WORKFLOW-001 FR-020); none of the twenty-three gates anything,
+unlike `-016` (FR-031) and `-024` (FR-038), which do. The owner's
+three binding requirements of 2026-11-25 are quoted where they bind
+(§0.4, §5.13) and are not delegated calls.
 **Version:** 1.2.0
 **Date:** 2026-11-27
 **Owners:** the repository owner — adoption, and any of the twenty-five
@@ -219,7 +218,7 @@ H-01's gate is `bash tests/run`, which FR-030 extends with one suite.
 
 | Record | Status | Decided by | Kind |
 |---|---|---|---|
-| ENS-GSP-SKEPTIC-001-ADOPT | proposed | owner | adoption |
+| ENS-GSP-SKEPTIC-001-ADOPT | accepted | owner | adoption |
 | OD-GSP-SKEPTIC-001-001 | accepted | owner | stated |
 | OD-GSP-SKEPTIC-001-002 | accepted | owner | stated |
 | OD-GSP-SKEPTIC-001-003 | accepted | owner | stated |
@@ -349,7 +348,16 @@ building. In one line each:
   or `build-pr` — and, while the PR is still open, at most one
   `specpr` round may apply the slimmer scope first;
 - **-023** `RECONSIDER` parks the PR (draft, a label, a comment) and
-  the lane exits 0 and moves to other work, rather than stopping;
+  the lane exits 0 and moves to other work, rather than stopping.
+
+**The eight ask-mode delegated calls.** Added by v1.2.0 for the
+owner's 2026-11-25 request (§2.6): the same standing instruction
+(ENS-WORKFLOW-001 FR-020) delegates where ask mode runs, what it
+reads, how its verdict is recorded, and what it costs. Seven are
+recorded `proposed`; `-024` is `accepted`, narrowed on this PR's own
+merge (§5.13), and is the one of the eight that gates anything
+(FR-038). In one line each:
+
 - **-024** *(narrowed and accepted, 2026-11-28)* ask mode's call sites
   are the five arms of §5.13's table and the eight that never run
   it — `build`/`build-pr` among the eight, on the owner's own
@@ -3370,21 +3378,21 @@ quantities and their sources; proposing a row is a later unit (§4).
     `tests/install` and `tests/skill` pass (FR-029).
 21. This specification PR, and the implementing PR after it, are never
     self-merged (H-05, M-01).
-19. Ask mode runs first in each of the five arms of FR-038's table and
+22. Ask mode runs first in each of the five arms of FR-038's table and
     in none of the other eight; on a `SLIMMER` fixture the arm makes no
     `goose` call after the ask and creates no branch, commit or PR; on
     a `PROCEED` fixture it continues (FR-038, FR-040, FR-044).
-20. The ask question set names exactly the five areas of §5.13 and
+23. The ask question set names exactly the five areas of §5.13 and
     carries the no-deeper sentence; a point outside the five, a
     line-level citation, or a path the map does not list is dropped
     with its reason (FR-039).
-21. An ask verdict and a PR-point verdict satisfy only their own
+24. An ask verdict and a PR-point verdict satisfy only their own
     records, and a full lineage produces three records and three
     verdicts with one owner question each (FR-042).
-22. `GSP_SKEPTIC=off` disables ask mode with one `skeptic-skipped`
+25. `GSP_SKEPTIC=off` disables ask mode with one `skeptic-skipped`
     row, ask mode adds no role, no sixth incident kind and no new
     `GSP_*` name beyond `GSP_MAX_TURNS_SKEPTIC_ASK` (FR-043).
-23. ENS-GSP-SKILL-001 §0.7 and §4.14 no longer call the EGM brainstorm
+26. ENS-GSP-SKILL-001 §0.7 and §4.14 no longer call the EGM brainstorm
     the upstream step or say no lane calls it, FR-022's brief hygiene
     is unchanged in substance, and that document is bumped to v1.3.0
     with its change file in this same PR (FR-038).
