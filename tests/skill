@@ -470,7 +470,9 @@ ok
 # What is left here is the fixture table that drives it.
 PLINT="$repo/libexec/gsp-profile-lint"
 [[ -r $PLINT ]] || fail "libexec/gsp-profile-lint is missing"; ok
-profile_lint() {   # profile_lint <profile.md..>
+# FR-025 names this helper `profile_vendors`: its WRITERS and CHECKERS
+# tuples, and the _FALLBACK exclusion, live in `libexec/gsp-profile-lint`.
+profile_vendors() {   # profile_vendors <profile.md..>
   python3 "$PLINT" "$@" >/dev/null
 }
 PV="$SKL/vendors"; mkdir -p "$PV"
@@ -509,7 +511,8 @@ pv_case() {   # pv_case <name> <gc|sf> <edit..> -- <expect..>
     fi
     ok
   done
-  profile_lint "$f" 2>"$e" && fail "FR-005: the $name fixture passed"
+  profile_vendors "$f" 2>"$e" \
+    && fail "FR-005: the $name fixture passed"
   ok
   for want in "${expects[@]}"; do
     grep -qF -- "$want" "$e" \
@@ -517,8 +520,8 @@ pv_case() {   # pv_case <name> <gc|sf> <edit..> -- <expect..>
     ok
   done
 }
-profile_lint "$SK/references/env-goose-config.md" \
-             "$SK/references/env-storefront.md" \
+profile_vendors "$SK/references/env-goose-config.md" \
+                "$SK/references/env-storefront.md" \
   || fail "FR-005: a committed profile is not the Claude-first state"; ok
 # a code-review pin moved back to Codex - the state
 # OD-GSP-SKILL-001-008 removed - so the check is known to bite.
@@ -1208,4 +1211,4 @@ ok
 bash -n "$repo/sync-goose-config" || fail "§7: sync-goose-config syntax"; ok
 
 unset -f skill_guard fixture_skill mk_sr mk_sync_fixture sync_install \
-  install_md_check profile_lint pv_case
+  install_md_check profile_vendors pv_case
