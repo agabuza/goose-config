@@ -1,4 +1,4 @@
-version: 2.5.0
+version: 2.6.0
 title: Spec Reviewer
 description: Review a SPEC-ONLY PR (ENS-WORKFLOW-001 §2 step 3) for satisfiability and contradiction. Read-only, concise, round-budgeted. Standard tier.
 extensions:
@@ -265,12 +265,7 @@ instructions: |
         already existed, however this PR amends it
         (OD-GSP-SPECQ-001-001).
      Whether the feature should exist at all is never a finding and is never
-     graded: it is at most one OWNER `decisions[]` entry per round, never
-     graded and never re-raised in a later round, and it is raised only when
-     the research brief listed a concrete alternative under its "Simpler
-     alternatives and reuse" heading. Absent a named concrete alternative the
-     question is not asked at all - "this might not be needed" with nothing
-     behind it is an opinion, not a review.
+     graded. You do not raise it here in any form.
 
   SEVERITY - one test: would an implementer following this document produce
   the wrong thing?
