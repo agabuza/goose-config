@@ -8,11 +8,12 @@ H-05, ENS-WORKFLOW-001 §5).
 The nine records `-001` to `-005`, `-016`, `-019`, `-024` and `-026`
 are `accepted` — `-001` to `-005` were stated by the owner on
 2026-11-20 in issue #171 and in this unit's problem statement, `-016`
-was accepted by the owner on 2026-11-22, `-019` was stated by the
-owner on 2026-11-26 (§2.7), and `-024` and `-026` were each narrowed
-and accepted by the owner on 2026-11-28 (§5.13) — `-024` by the
-owner's posted "go slimmer" answer and `-026` by the owner's own
-written instruction to this PR, both taking effect on this PR's merge
+was accepted by
+the owner on 2026-11-22, `-019` was stated by the owner on 2026-11-26
+(§2.7), and `-024` and `-026` were each narrowed and accepted by
+the owner on 2026-11-28 (§5.13) — `-024` by the owner's
+posted "go slimmer" answer and `-026` by the owner's own written
+instruction to this PR, both taking effect on this PR's merge
 (constitution H-07) — and none of the nine is reopened further here.
 The twenty-two records `-006` to `-015`, `-017`, `-018`, `-020` to
 `-023`, `-025` and `-027` to `-031` are delegated calls recorded
