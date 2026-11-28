@@ -1863,7 +1863,13 @@ $(tail -5 "$_SKCJ/err")"; ok
 cat > "$SK/bin/gsp-shim" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${SK_SELF_CALLS:-/dev/null}"
-[[ -z ${SK_FIX_EXC:-} ]] || echo "SKEPTIC-ACCEPTANCE-EXCEPTION: $SK_FIX_EXC"
+# The brief this resolution writes shows the marker backtick-quoted, so
+# a writer that copies that line verbatim wraps the id too. A case asks
+# for either shape through SK_FIX_EXC_WRAP.
+if [[ -n ${SK_FIX_EXC:-} ]]; then
+  _w=${SK_FIX_EXC_WRAP:-}
+  echo "${_w}SKEPTIC-ACCEPTANCE-EXCEPTION: $SK_FIX_EXC$_w"
+fi
 # The brief the resolution wrote, kept so a case can read it back.
 if [[ $1 == fix && -n ${2:-} && -n ${3:-} && -r $3 ]]; then
   cat "$3" >> "${SK_FIX_BRIEF:-/dev/null}"
@@ -2075,6 +2081,27 @@ awk -F'\t' '$3=="skeptic-auto-proceed"{print $6}' \
   || fail "FR-034 the incident row does not name the criterion"; ok
 python3 "$SKLIB_SRC" record answered 1 cafe00000002 --cache "$_SKR3" \
   || fail "FR-034 an auto-proceed record is not answered (FR-014)"; ok
+# ... and the same exception written the way the brief's own example
+# shows it: backtick-quoted. The id must reach the record, the incident
+# row and the operator note with no stray punctuation attached, or the
+# criterion the next review round is told to check does not exist.
+_SKR3B="$SK/run-fr034-exc-ticked"; mkdir -p "$_SKR3B"
+skseedm "$_SKR3B" cafe0000002b SLIMMER code
+skres "$_SKR3B" cafe0000002b build SK_FIX_EXC=FR-008 SK_FIX_EXC_WRAP='`'
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-034 the quoted exception exited $SKRC, want 0:
+$(tail -5 "$_SKR3B/res.err")"; ok
+_SKJ3B="$_SKR3B/skeptic/pr1-cafe0000002b.json"
+grep -q '"answered": "auto-proceed"' "$_SKJ3B" \
+  || fail "FR-034 the quoted exception did not record auto-proceed"; ok
+grep -q 'acceptance criterion FR-008"' "$_SKJ3B" \
+  || fail "FR-034 the quoted criterion id reached the record unclean:
+$(cat "$_SKJ3B")"; ok
+awk -F'\t' '$3=="skeptic-auto-proceed"{print $6}' \
+  "$_SKR3B/incidents.log" | grep -qx 'criterion=FR-008' \
+  || fail "FR-034 the quoted criterion id reached the incident row
+unclean: $(awk -F'\t' '$3=="skeptic-auto-proceed"{print $6}' \
+  "$_SKR3B/incidents.log")"; ok
 # §5.9: a resolution step that does NOT complete is the ONLY exit 7, and
 # it leaves the READY acknowledgement exactly where it was.
 _SKR4="$SK/run-fr034-failed"; mkdir -p "$_SKR4"

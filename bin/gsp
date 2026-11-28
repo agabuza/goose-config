@@ -3820,8 +3820,17 @@ skeptic_fix_round() {   # skeptic_fix_round <arm> <pr> <head>
     # (FR-027), never two for the one refusal.
     skeptic_stop "$arm" "$pr" "$head"
   fi
+  # The capture is whitespace-delimited, and the brief above shows the
+  # marker backtick-quoted, so a writer that copies that line verbatim
+  # leaves the closing tick stuck to the id - as would a full stop or a
+  # bracket. Strip whatever non-alphanumeric run bookends the capture:
+  # a criterion id ("FR-012", "H-01") begins and ends alphanumeric, so
+  # nothing an id itself carries is lost, and `$crit` reaches the
+  # record, the incident row and the next review round clean (FR-034).
   local sk_exc="s/.*$SKEPTIC_EXC_MARKER[[:space:]]*([^[:space:]]+).*/\1/p"
-  if crit=$(sed -nE "$sk_exc" "$log" | head -1) && [[ -n $crit ]]; then
+  local sk_trim='s/^[^[:alnum:]]+//; s/[^[:alnum:]]+$//'
+  if crit=$(sed -nE "$sk_exc" "$log" | head -1 | sed -E "$sk_trim") \
+     && [[ -n $crit ]]; then
     skeptic_rec resolve "$pr" "$head" --answered auto-proceed \
       --detail "would break acceptance criterion $crit" >/dev/null
     incident skeptic-auto-proceed "$arm pr#$pr" auto-proceed \
