@@ -31,15 +31,19 @@ Before any entry point is chosen, read the drift banner the
 orchestrator prints at command start (`libexec/gsp-drift`, emitted
 from `bin/gsp` unless `GSP_NO_DRIFT_CHECK` is set). When it reads
 `installed … is behind origin/main …; run sync-goose-config --install`,
-say so in the session before relying on anything this skill describes,
-because two things follow:
+run that install yourself rather than reporting the drift and waiting
+for the owner (hard rule 5, `OD-GSP-SKILL-001-009`). Until it
+completes, two things follow:
 
 - a behaviour named here may not exist in the installed copy; and
 - a lane must then be run from a checkout's own `bin/gsp` by absolute
   path, not from the installed one.
 
-Do not run `sync-goose-config --install` to resolve it. That is the
-owner's command (hard rule 5).
+The install has one precondition of its own: it runs from a **clean
+checkout of `origin/main`**. A worktree already in hand that is not
+one is not used for it — take a fresh checkout. The lane in front of
+you still proceeds from that other checkout's own `bin/gsp` while the
+install runs, so no work waits on the install finishing first.
 
 ## Step 1 — the entry point, found from the situation
 
@@ -101,9 +105,10 @@ shell function. Read the current reviewer by eye.
 - `agabuza/ensans-storefront` → `references/env-storefront.md`
 
 Reviewer selection is a procedure the operator performs, not code
-inside the profile: Claude writes, Codex reviews, and each profile
-states the rule and its same-vendor fallback. Check quota before a
-lane starts: see `references/quota.md`.
+inside the profile: Claude checks first for every checking role, the
+checker being the other Claude model from the writer, and each profile
+states that rule, its same-vendor fallback and the one-run Codex
+re-pin `references/quota.md` gates on `gsp quota`.
 
 ## Step 3 — launch, then wait once
 
@@ -128,7 +133,9 @@ preference. Details: `references/launch-and-wait.md`.
    `GSP_CASE_ROUND_CAP` or the equivalent `--round-cap <n>` /
    `--round-cap-reason "<why>"` pair. Read the current value from
    `gsp help`. At the cap the owner decides; a round past it is an
-   owner instruction, recorded as one.
+   owner instruction, recorded as one. Reaching the cap with a
+   `BLOCKER` or `MAJOR` still open is not a wait: record it in the
+   report and move on to other work.
 2. **A PR is merged only on an explicit READY at the current head.** A
    READY acknowledged against an earlier head is not a READY — the
    loop runs again when the head moves past the acknowledgement.
@@ -138,12 +145,22 @@ preference. Details: `references/launch-and-wait.md`.
    checkout another lane reads `bin/gsp` from, and no lane runs
    `git checkout` there.
 5. **The live install is never written except by
-   `sync-goose-config --install`, run by the owner.** That covers
-   `~/.local`, `~/.config/goose` and `~/.claude/skills`.
+   `sync-goose-config --install`, run from a clean checkout of
+   `origin/main`.** That covers `~/.local`, `~/.config/goose` and
+   `~/.claude/skills`. The operator agent runs that command itself
+   whenever the drift banner says the installed copy is behind: the
+   owner's merge to `main` is the approval of what gets installed, and
+   no second approval is withheld here. No lane writes the live
+   install any other way.
 6. **Another session's lanes, logs, status files and worktrees are
    never touched** — not killed, not cleaned, not read-and-acted-on.
    Two lanes that both run `impl` against one `GSP_MAIN` are
    staggered: the second starts only after the first worktree exists.
+7. **A verdict or a gate is resolved by `gsp`'s own rules; the
+   operator reports, it does not wait.** That covers every gate this
+   skill names, the Skeptic's verdict foremost
+   (ENS-GSP-SKEPTIC-001 §5.7, `OD-GSP-SKEPTIC-001-019`) — the gate an
+   operating session meets most often — and generalises rules 1 and 5.
 
 ## Merge policy — this skill's own binding text
 

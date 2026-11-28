@@ -1335,9 +1335,15 @@ role_env() {   # role_env <kind> <recipe> -> the override, or empty
 }
 
 # FR-005. A quota-killed `goose run` stream hangs with no wall clock at
-# all - #17 lost ~3h to one. The seconds below are OD-GSP-HARD-001-001's
-# PROPOSED defaults, carried here as overridable values while that
-# decision is still open; changing one is an env var, not a patch.
+# all - #17 lost ~3h to one. The seconds below are now BINDING defaults,
+# not a proposal: the owner accepted OD-GSP-HARD-001-001 on 2026-10-20,
+# keeping every value except pr-fix, which it raised from 1800 to 2400
+# (two Opus pr-fix runs were killed at 1800 s on 2026-10-19 while still
+# working). Changing one is still an env var, not a patch.
+#
+# spec-write's 2400 is OD-GSP-HARD-001-002 (accepted, owner, 2026-11-22)
+# on #165: `gsp define` for issue #45 was killed at the catch-all 600 s
+# with nothing written, and finished under GSP_TIMEOUT_SPEC_WRITE=2400.
 timeout_for() {   # timeout_for <recipe> -> seconds
   local v; v=$(role_env TIMEOUT "$1")
   if [[ -n $v ]]; then printf '%s' "$v"; return 0; fi
@@ -1345,7 +1351,7 @@ timeout_for() {   # timeout_for <recipe> -> seconds
     spec-author)                        printf 1200 ;;
     spec-review|spec-verify|spec-draft) printf 1500 ;;
     pr-review)                          printf 1500 ;;
-    pr-fix)                             printf 1800 ;;
+    pr-fix|spec-write)                  printf 2400 ;;
     impl)                               printf 5400 ;;
     # ENS-GSP-AMEND-001 FR-008: the same timeout as each recipe's full
     # counterpart - a brand-new recipe name with no arm here would fall
@@ -1377,6 +1383,17 @@ max_turns_floor() {   # max_turns_floor <recipe> -> the static floor
     pr-review)                          printf 25 ;;
     pr-fix)                             printf 30 ;;
     impl)                               printf 60 ;;
+    # ENS-GSP-HARD-001 FR-007 (v1.0.2): the two authoring floors. Both
+    # roles read the corpus and the code before writing anything and
+    # fell to the catch-all 8: on 2026-10-08 every non-hanging rung of
+    # two `gsp define` runs hit Goose's action limit while still
+    # reading, so the command could not produce a specification at all.
+    # 40 is impl's 60 scaled to a single document; 30 matches pr-fix,
+    # the nearest read-then-write role. ENS-GSP-CALIB-001 cannot lift a
+    # role it has no history for, and a role that never completes
+    # builds none - so these are floors it may raise, not caps.
+    spec-write)                         printf 40 ;;
+    spec-research)                      printf 30 ;;
     # ENS-GSP-AMEND-001 FR-008: same floor as each full counterpart, used
     # as the small-sample fallback until each amendment recipe name has
     # its own calibrated cohort (ENS-GSP-CALIB-001 FR-002) - never the
@@ -10238,11 +10255,13 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            behaviour.
      GSP_TIMEOUT_<ROLE>=<secs>     wall clock per goose run. Defaults:
                            spec-author 1200; spec-review/verify/draft 1500;
-                           pr-review 1500; pr-fix 1800; impl 5400; else 600.
-                           OD-GSP-HARD-001-001 is still open on these numbers
+                           pr-review 1500; pr-fix 2400; spec-write 2400;
+                           impl 5400; else 600. Binding, per
+                           OD-GSP-HARD-001-001 and -002 (both accepted)
      GSP_MAX_TURNS_<ROLE>=<n>      turns per goose run. Defaults: spec-author
                            20; spec-review/verify/draft 25; pr-review 25;
-                           pr-fix 30; impl 60; else 8
+                           pr-fix 30; impl 60; spec-write 40;
+                           spec-research 30; else 8
      GSP_MAX_TOOL_REPETITIONS=<n>  identical tool calls allowed (default 3)
      GSP_CONTEXT_LIMIT_<ROLE>=<n>  GOOSE_CONTEXT_LIMIT export. Defaults:
                            96000 for spec-author/pr-fix/spec-write, 160000 for

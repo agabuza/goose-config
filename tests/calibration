@@ -319,10 +319,12 @@ cat > "$C/s-floors.sh" <<'EOF'
 # ENS-GSP-SKEPTIC-001 FR-025 adds the `skeptic 25` row - the reviewer
 # floor, never the catch-all's 8. The floor table is tested HERE and not
 # in tests/hardening, which is where FR-025 names it: the row belongs
-# with the case that already drives `max_turns_floor`.
+# with the case that already drives `max_turns_floor`. The same applies
+# to ENS-GSP-HARD-001 v1.0.2's two authoring floors, spec-write 40 and
+# spec-research 30 - floors this specification may raise, never lower.
 for pair in "spec-author 20" "spec-review 25" "spec-verify 25" \
             "spec-draft 25" "pr-review 25" "pr-fix 30" "impl 60" \
-            "probe 8" "skeptic 25"; do
+            "spec-write 40" "spec-research 30" "probe 8" "skeptic 25"; do
   set -- $pair
   got=$(max_turns_floor "$1")
   [[ $got == "$2" ]] || { echo "max_turns_floor $1 = $got"; exit 1; }

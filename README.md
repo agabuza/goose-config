@@ -1,18 +1,24 @@
 # Model routing — Codex tiers replace Muse (2026-09-23)
 
-**Two vendors, since 2026-11-09 — Claude writes, Codex reviews.** Two
-subscriptions are live: Claude (`claude-acp`) and Codex
-(`chatgpt_codex`); the DashScope platform is gone. Writers run on
-Claude, checkers on Codex, and a spent Codex reviewer falls back to the
-other Claude model rather than waiting — the round is then recorded as
-a same-vendor fallback. The mechanism is one named rung per checking
-role, `GSP_<ROLE>_FALLBACK_PROVIDER`/`_MODEL`, set in the two env
-profiles below (ENS-GSP-INDEP-001 FR-020/FR-024), so the claim is
-traceable to a committed setting rather than to an operator's hand-
+**Two vendors, since 2026-11-09 — and Claude checks first for every
+checking role, since 2026-11-25.** Two subscriptions are live: Claude
+(`claude-acp`) and Codex (`chatgpt_codex`); the DashScope platform is
+gone. Writers and checkers both run on Claude, the checker being the
+other Claude model from the writer, so a checking round is same-vendor
+by construction and is recorded as a same-vendor fallback either way
+(`OD-GSP-SKILL-001-008` — Codex session capacity was the repeated
+bottleneck). `chatgpt_codex` stays reachable two ways and neither is a
+default: `spec-verify`'s rung 0, pinned in that recipe, and an
+operator's one-run re-pin of one checking role, gated on `gsp quota`
+showing that exact rung `ok`. The fallback mechanism is one named rung
+per checking role, `GSP_<ROLE>_FALLBACK_PROVIDER`/`_MODEL`, set in the
+two env profiles below (ENS-GSP-INDEP-001 FR-020/FR-024), so the claim
+is traceable to a committed setting rather than to an operator's hand-
 written night env. The current pins live in the two env profiles,
 not in this file: `skills/gsp-operator/references/env-goose-config.md`
-(Opus writers) and `skills/gsp-operator/references/env-storefront.md`
-(Sonnet writers). The committed recipe defaults for `spec-author`,
+(Opus writers, Sonnet checkers) and
+`skills/gsp-operator/references/env-storefront.md` (Sonnet writers,
+Opus checkers). The committed recipe defaults for `spec-author`,
 `spec-draft` and `docs` follow the same rule. Everything below this
 note is a dated record of earlier routing — including the two-seat
 round-robin rotation and the Peer tier it names, both now history.

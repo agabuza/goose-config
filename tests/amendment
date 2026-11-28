@@ -164,14 +164,20 @@ EOF
 amsh "$AMC/s-new.sh" || fail "FR-008 new arms"; ok
 
 cat > "$AMC/s-regress.sh" <<'EOF'
+# ENS-GSP-HARD-001 v1.0.2/v1.0.3/v1.0.5: the authoring floors
+# (spec-write 40, spec-research 30) and the two accepted timeout
+# decisions (pr-fix 2400, spec-write 2400) are part of the table this
+# case guards, so adding an amendment arm must not disturb them either.
 for pair in "spec-author 20" "spec-review 25" "spec-verify 25" \
-            "spec-draft 25" "pr-review 25" "pr-fix 30" "impl 60"; do
+            "spec-draft 25" "pr-review 25" "pr-fix 30" "impl 60" \
+            "spec-write 40" "spec-research 30"; do
   set -- $pair
   got=$(max_turns_floor "$1")
   [[ $got == "$2" ]] || { echo "floor $1 = $got"; exit 1; }
 done
 for pair in "spec-author 1200" "spec-review 1500" "spec-verify 1500" \
-            "spec-draft 1500" "pr-review 1500" "pr-fix 1800" "impl 5400"; do
+            "spec-draft 1500" "pr-review 1500" "pr-fix 2400" \
+            "spec-write 2400" "impl 5400"; do
   set -- $pair
   got=$(timeout_for "$1")
   [[ $got == "$2" ]] || { echo "timeout $1 = $got"; exit 1; }

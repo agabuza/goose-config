@@ -25,5 +25,26 @@ switch the pin if the verdict sends you elsewhere, then launch. Do not
 re-check in a loop while a lane runs — that is the polling mistake
 (`gotchas.md`, row 6).
 
+## Re-pinning a checking role to Codex, for one run
+
+Both profiles pin Claude for every checking role
+(`OD-GSP-SKILL-001-008`); `chatgpt_codex` is an operator's deliberate
+choice and never a default, and nothing falls back to it. The
+procedure, stated once here rather than once per profile:
+
+1. Run `gsp quota` and read the row for the exact rung you want —
+   provider *and* model, not the vendor. Re-pin only when that row
+   says `ok`. A `soft` or `hard` row is the answer to the question:
+   leave the committed Claude pin alone.
+2. Make the re-pin in the *lane's* own copy of the profile block, as
+   the role's `_PROVIDER` and `_MODEL` pair together. The committed
+   profile and its named Claude fallback pair are unchanged by a
+   re-pin, and the re-pin lasts one run.
+3. Record the re-pin where the run is recorded, not by stacking
+   another assignment onto the committed profile.
+
+`spec-verify` needs none of this: its rung 0 is already Codex, pinned
+in its own recipe, and the profiles name it as the exception.
+
 The specification resolves by id, not by remembered path:
 `gsp spec path ENS-GSP-QUOTA-001`.
