@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Env-profile policy lint (ENS-GSP-SKILL-001 FR-005).
+
+Reads one or more operator env profiles under
+`skills/gsp-operator/references/` and checks the committed steady state
+FR-005 states, as data rather than as prose:
+
+  rule 1  every writer pin is `claude-acp`, and so is every checker
+          pin but spec-verify's, whose rung 0 stays on Codex (§0.6
+          point 1); and no writer model equals any checker model, which
+          is what "never the identical model" looks like now that both
+          sides share one vendor;
+  rule 2  each rule-1 fallback pair is the writer's OWN model, serving
+          only a PR a different model wrote, and the two §4.4
+          exceptions (spec-verify, spec-paraphrase) keep their
+          pre-amendment swapped tier instead - read off `PROFILES`,
+          the one table holding what each profile pins each side to;
+  shape   every writer and checker role names a pin, and every
+          fallback role names both halves of its pair.
+
+Since OD-GSP-SKILL-001-008 (accepted 2026-11-25) Claude checks first
+for every checking role, so the earlier clause "no writer and checker
+may share a vendor" is exactly inverted: they share `claude-acp` by
+decision, spec-verify's provider excepted, and what must stay disjoint
+is the MODEL on each side.
+
+Every path is held to a `PROFILES` row, its own basename by default or
+the one `--as` names - which is how a fixture copied from a committed
+profile is still held to that profile's row.
+
+Exit 0 when every profile is clean, 1 with one fault per line on
+stderr, 2 on a path that cannot be read or that no row covers. This
+helper is the policy parser constitution H-02 keeps out of shell, and
+it is repository-only: no lane, command or recipe reaches it, so it is
+not an installed file. `tests/skill` drives it over the two committed
+profiles and over one fixture per fault.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import sys
+
+WRITERS = ("SPEC_RESEARCH", "SPEC_DRAFT", "SPEC_AUTHOR", "SPEC_WRITE",
+           "IMPL", "FIX")
+# ENS-GSP-SKILL-001 FR-005: `skeptic` joins the checkers here - it is
+# the one checking role named in a profile for the first time by the
+# 2026-11-25 amendment, and `role_override` builds both halves of its
+# pin from the role name the same way it does SPEC_VERIFY's.
+CHECKERS = ("SPEC_REVIEW", "SPEC_VERIFY", "REVIEW", "AMEND", "SKEPTIC")
+# A role key carrying _FALLBACK is NEITHER a writer nor a checker here,
+# stated rather than left to the regex: a fallback pair is held to its
+# own rule below, and an accidental exemption is one a later edit
+# removes without noticing.
+FALLBACK = "_FALLBACK"
+FALLBACKS = ("REVIEW_FALLBACK", "SPEC_REVIEW_FALLBACK",
+             "SPEC_VERIFY_FALLBACK", "AMEND_FALLBACK",
+             "PARAPHRASE_FALLBACK", "SKEPTIC_FALLBACK")
+# FR-005 rule 2: the fallback is the writer's OWN model, serving only a
+# PR a different model wrote. Two pairs are named exceptions in §4.4
+# and keep their pre-amendment swapped tier instead, because the rung 0
+# each sits behind is still Codex (spec-verify) or unsettable at all
+# (spec-paraphrase).
+RULE1_FALLBACKS = ("REVIEW_FALLBACK", "SPEC_REVIEW_FALLBACK",
+                   "AMEND_FALLBACK", "SKEPTIC_FALLBACK")
+EXEMPT_FALLBACKS = ("SPEC_VERIFY_FALLBACK", "PARAPHRASE_FALLBACK")
+# §0.6 point 1: spec-verify is the one checker whose rung 0 stays on
+# Codex, because its recipe's own model pin cannot move in this unit.
+CODEX_CHECKER = "SPEC_VERIFY"
+VENDOR = "claude-acp"
+CODEX_VENDOR = "chatgpt_codex"
+# FR-005's committed matrix, one row per env profile: the model tier
+# each side is pinned to, writer first. This is the only place that
+# profile-specific expectation is written down. `tests/skill` used to
+# carry it a second time as per-profile greps, so an amendment had to
+# move two encodings in step; the fixture cases there now drive this
+# table through `--as` instead. The four reads in `lint_profile` are
+# rule 2 itself, parameterised by the row: a writer and a rule-1
+# fallback are the row's writer tier, a checker and a §4.4 exception
+# its checker tier - and because the two rows are each other's swap,
+# holding one profile to the other's row cannot pass.
+PROFILES = {
+    "env-goose-config.md": ("claude-opus-5[1m]", "claude-sonnet-5[1m]"),
+    "env-storefront.md": ("claude-sonnet-5[1m]", "claude-opus-5[1m]"),
+}
+ASSIGN = re.compile(r"^\s*(?:export\s+)?GSP_([A-Z0-9_]+)_PROVIDER="
+                    r"['\"]?([^'\"\s#]+)")
+MODEL = re.compile(r"^\s*(?:export\s+)?GSP_([A-Z0-9_]+)_MODEL="
+                   r"['\"]?([^'\"\s#]+)")
+
+
+class NoRow(Exception):
+    """A path no `PROFILES` row covers, and no `--as` naming one.
+
+    Distinct from a fault: a profile whose row was silently skipped
+    would read as clean, which is the one failure a drift guard must
+    never have.
+    """
+
+
+def read_pins(path):
+    """-> (provider pins, model pins), both role -> value."""
+    pinned = {}
+    models = {}
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            m = ASSIGN.match(line)
+            if m:
+                pinned[m.group(1)] = m.group(2)
+            m = MODEL.match(line)
+            if m:
+                models[m.group(1)] = m.group(2)
+    return pinned, models
+
+
+def lint_profile(path, row=None):
+    """-> a list of fault lines, each naming the profile first.
+
+    `row` names the `PROFILES` row to hold `path` to, defaulting to the
+    path's own basename - which is what the two committed profiles are
+    linted as.
+    """
+    row = row or os.path.basename(path)
+    if row not in PROFILES:
+        raise NoRow(row)
+    writer_tier, checker_tier = PROFILES[row]
+    pinned, models = read_pins(path)
+    faults = []
+    roles = [r for r in WRITERS + CHECKERS if FALLBACK not in r]
+    missing = [r for r in roles if r not in pinned]
+    missing += ["GSP_%s_PROVIDER" % r for r in FALLBACKS
+                if r not in pinned]
+    missing += ["GSP_%s_MODEL" % r for r in FALLBACKS if r not in models]
+    if missing:
+        faults.append("%s: no pin for %s" % (path, ", ".join(missing)))
+    # FR-005: every writer pin is claude-acp, and so is every checker
+    # pin but spec-verify's. A committed Codex checker is the state
+    # OD-GSP-SKILL-001-008 removed, so it is a gate failure.
+    for r in WRITERS:
+        if pinned.get(r, VENDOR) != VENDOR:
+            faults.append("%s: writer GSP_%s_PROVIDER is %s, not "
+                          "claude-acp" % (path, r, pinned[r]))
+    for r in CHECKERS:
+        want = CODEX_VENDOR if r == CODEX_CHECKER else VENDOR
+        if pinned.get(r, want) != want:
+            faults.append("%s: checker GSP_%s_PROVIDER is %s, not %s"
+                          % (path, r, pinned[r], want))
+    for r in FALLBACKS:
+        if pinned.get(r, VENDOR) != VENDOR:
+            faults.append("%s: GSP_%s_PROVIDER is %s, not claude-acp"
+                          % (path, r, pinned[r]))
+    # FR-005: the checker is the OTHER Claude model from the writer, so
+    # within one profile no writer _MODEL may equal any checker _MODEL.
+    # This is what "never the identical model" looks like as data now
+    # that both sides share one vendor.
+    writer_models = {models[r] for r in WRITERS if r in models}
+    checker_models = {models[r] for r in CHECKERS if r in models}
+    shared = writer_models & checker_models
+    if shared:
+        faults.append("%s: a writer and a checker share the model %s"
+                      % (path, ", ".join(sorted(shared))))
+    # FR-005 rule 2 as data, read off the row rather than relative to
+    # whatever the profile happens to pin: each rule-1 fallback IS the
+    # profile's own writer tier - serving only a PR a different model
+    # wrote - and each §4.4 exception keeps the checker tier it carried
+    # before the amendment. The writer and checker reads come from the
+    # same table, so a tier that drifts on both sides at once, which a
+    # relative comparison cannot see, is a fault here.
+    for label, roles, tier in (("writer", WRITERS, writer_tier),
+                               ("checker", CHECKERS, checker_tier),
+                               ("fallback", RULE1_FALLBACKS, writer_tier),
+                               ("exception", EXEMPT_FALLBACKS,
+                                checker_tier)):
+        for r in roles:
+            if r in models and models[r] != tier:
+                faults.append("%s: %s GSP_%s_MODEL is %s, not %s"
+                              % (path, label, r, models[r], tier))
+    return faults
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(
+        description="lint an operator env profile against "
+                    "ENS-GSP-SKILL-001 FR-005")
+    ap.add_argument("profile", nargs="+",
+                    help="path to an env profile (*.md)")
+    ap.add_argument("--as", dest="row", metavar="NAME",
+                    help="hold every profile to the PROFILES row NAME "
+                         "(a committed profile's basename) instead of "
+                         "to its own basename")
+    args = ap.parse_args(argv)
+
+    faults = []
+    for path in args.profile:
+        try:
+            faults += lint_profile(path, args.row)
+        except OSError as exc:
+            print("cannot read %s: %s" % (path, exc), file=sys.stderr)
+            return 2
+        except NoRow as exc:
+            print("no matrix row for %s (%s); pass --as one of: %s"
+                  % (path, exc, ", ".join(sorted(PROFILES))),
+                  file=sys.stderr)
+            return 2
+    if faults:
+        for f in faults:
+            print(f, file=sys.stderr)
+        return 1
+    print("%d profile(s) clean" % len(args.profile))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

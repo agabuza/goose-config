@@ -417,7 +417,7 @@ for p in env-storefront env-goose-config; do
            GSP_FIX_PROVIDER GSP_FIX_MODEL GSP_SPEC_REVIEW_PROVIDER \
            GSP_SPEC_REVIEW_MODEL GSP_SPEC_VERIFY_PROVIDER \
            GSP_REVIEW_PROVIDER GSP_REVIEW_MODEL GSP_AMEND_PROVIDER \
-           GSP_AMEND_MODEL \
+           GSP_AMEND_MODEL GSP_SKEPTIC_PROVIDER GSP_SKEPTIC_MODEL \
            GSP_REVIEW_FALLBACK_PROVIDER GSP_REVIEW_FALLBACK_MODEL \
            GSP_SPEC_REVIEW_FALLBACK_PROVIDER \
            GSP_SPEC_REVIEW_FALLBACK_MODEL \
@@ -455,148 +455,166 @@ for p in env-storefront env-goose-config; do
 done
 ok
 
-# FR-005: within one profile, no writer pin's _PROVIDER value equals any
-# checker pin's _PROVIDER value - the whole content of "Claude writes,
-# Codex reviews" (§0.6 point 1), checked as data rather than by reading
-# the prose. Non-zero with the reason on stderr means a profile is in a
-# state the committed steady state forbids.
-profile_vendors() {   # profile_vendors <profile.md..>
-  python3 - "$@" <<'EOPY'
-import re
-import sys
-
-WRITERS = ("SPEC_RESEARCH", "SPEC_DRAFT", "SPEC_AUTHOR", "SPEC_WRITE",
-           "IMPL", "FIX")
-CHECKERS = ("SPEC_REVIEW", "SPEC_VERIFY", "REVIEW", "AMEND")
-# ENS-GSP-INDEP-001 FR-025: a role key carrying _FALLBACK is NEITHER a
-# writer nor a checker here, stated rather than left to the regex. A
-# reviewer fallback pair shares the writers' vendor BY DESIGN - that is
-# OD-GSP-INDEP-001-002's same-vendor rung, the whole content of FR-024 -
-# so it is the one case the "a writer and a checker share a vendor"
-# fault must not fire on. Until this line the exclusion was accidental:
-# `GSP_SPEC_REVIEW_FALLBACK_PROVIDER` captures as the role name
-# `SPEC_REVIEW_FALLBACK`, which matches neither tuple by luck. An
-# accidental exemption is one a later edit removes without noticing.
-FALLBACK = "_FALLBACK"
-# The six fallback pairs, by the role key each resolves to above.
-FALLBACKS = ("REVIEW_FALLBACK", "SPEC_REVIEW_FALLBACK",
-             "SPEC_VERIFY_FALLBACK", "AMEND_FALLBACK",
-             "PARAPHRASE_FALLBACK", "SKEPTIC_FALLBACK")
-ASSIGN = re.compile(r"^\s*(?:export\s+)?GSP_([A-Z0-9_]+)_PROVIDER="
-                    r"['\"]?([^'\"\s#]+)")
-MODEL = re.compile(r"^\s*(?:export\s+)?GSP_([A-Z0-9_]+)_MODEL="
-                   r"['\"]?([^'\"\s#]+)")
-faults = []
-for path in sys.argv[1:]:
-    pinned = {}
-    models = {}
-    with open(path, encoding="utf-8") as fh:
-        for line in fh:
-            m = ASSIGN.match(line)
-            if m:
-                pinned[m.group(1)] = m.group(2)
-            m = MODEL.match(line)
-            if m:
-                models[m.group(1)] = m.group(2)
-    roles = [r for r in WRITERS + CHECKERS if FALLBACK not in r]
-    missing = [r for r in roles if r not in pinned]
-    missing += ["GSP_%s_PROVIDER" % r for r in FALLBACKS
-                if r not in pinned]
-    missing += ["GSP_%s_MODEL" % r for r in FALLBACKS if r not in models]
-    if missing:
-        faults.append("%s: no pin for %s" % (path, ", ".join(missing)))
-    shared = ({pinned[r] for r in WRITERS
-               if r in pinned and FALLBACK not in r}
-              & {pinned[r] for r in CHECKERS
-                 if r in pinned and FALLBACK not in r})
-    if shared:
-        faults.append("%s: a writer and a checker share %s"
-                      % (path, ", ".join(sorted(shared))))
-    # FR-024 point 3 as data, and the clause that would have caught the
-    # drift this amendment closes had it existed sooner: within one
-    # profile no _FALLBACK_MODEL may equal any writer _MODEL. The guard
-    # in code would call such a rung identical, drop it and refuse the
-    # round - but a profile that configures its own refusal is a profile
-    # that lies about its steady state, so it is a gate failure here.
-    writer_models = {models[r] for r in WRITERS if r in models}
-    for r in FALLBACKS:
-        if r in models and models[r] in writer_models:
-            faults.append("%s: GSP_%s_MODEL is a writer's own model (%s)"
-                          % (path, r, models[r]))
-for f in faults:
-    print(f, file=sys.stderr)
-raise SystemExit(1 if faults else 0)
-EOPY
+# FR-005: the committed steady state as DATA, not as prose. Since
+# OD-GSP-SKILL-001-008 (accepted 2026-11-25) Claude checks first for
+# every checking role, so the clause this block used to carry - "no
+# writer and checker may share a vendor" - is exactly inverted: they
+# share `claude-acp` by decision, `GSP_SPEC_VERIFY_PROVIDER` excepted,
+# and what must stay disjoint is the MODEL on each side. Non-zero with
+# the reason on stderr means a profile is in a state the committed
+# steady state forbids.
+#
+# The policy itself - the role tables, the vendor rule, the cross-field
+# model comparison and the per-profile expected matrix (`PROFILES`,
+# one row per profile) - lives in `libexec/gsp-profile-lint`, because
+# constitution H-02 keeps parsing and comparison out of shell. What is
+# left here is the fixture table that drives it, and the textual and
+# shape checks that are not that policy. The helper is repository-only
+# and is run with `python3`, not installed: no lane, command or recipe
+# reaches it, so it is not a line of install-manifest.txt.
+PLINT="$repo/libexec/gsp-profile-lint"
+[[ -r $PLINT ]] || fail "libexec/gsp-profile-lint is missing"; ok
+# FR-025 names this helper `profile_vendors`: its WRITERS and CHECKERS
+# tuples, and the _FALLBACK exclusion, live in `libexec/gsp-profile-lint`.
+profile_vendors() {   # profile_vendors [--as <row>] <profile.md..>
+  python3 "$PLINT" "$@" >/dev/null
+}
+PV="$SKL/vendors"; mkdir -p "$PV"
+# One fixture per fault the lint must raise. A fixture is the committed
+# profile named by `gc`/`sf` with one edit per `VAR=value` (re-pin) or
+# `-VAR` (delete) argument; after `--` comes every substring the fault
+# must carry. Each edit is verified in the fixture before the lint runs,
+# so a fixture that silently failed to bite cannot pass as a check.
+pv_case() {   # pv_case <name> <gc|sf> <edit..> -- <expect..>
+  local name=$1 which=$2 src row ed var val want f e
+  local -a edits=() expects=()
+  shift 2
+  case $which in
+    gc) src="$SK/references/env-goose-config.md" ;;
+    sf) src="$SK/references/env-storefront.md" ;;
+    *)  fail "FR-005 fixture: $name names no profile" ;;
+  esac
+  # the copy carries the fixture's own name, so `--as` is what holds it
+  # to the PROFILES row of the profile it was copied from.
+  row=${src##*/}
+  while (( $# )) && [[ $1 != -- ]]; do edits+=("$1"); shift; done
+  [[ ${1:-} == -- ]] || fail "FR-005 fixture: $name has no -- marker"
+  shift; expects=("$@")
+  (( ${#edits[@]} )) || fail "FR-005 fixture: $name edits nothing"
+  (( ${#expects[@]} )) || fail "FR-005 fixture: $name expects nothing"
+  f="$PV/$name.md"; e="$PV/$name.err"
+  cp "$src" "$f"
+  for ed in "${edits[@]}"; do
+    if [[ $ed == -* ]]; then
+      var=${ed#-}
+      sed -i "/^export $var=/d" "$f"
+      grep -q "^export $var=" "$f" \
+        && fail "FR-005 fixture: $name still assigns $var"
+    else
+      var=${ed%%=*}; val=${ed#*=}
+      sed -i "s|^export $var=.*|export $var=$val|" "$f"
+      grep -qxF "export $var=$val" "$f" \
+        || fail "FR-005 fixture: $name did not inject $var"
+    fi
+    ok
+  done
+  profile_vendors --as "$row" "$f" 2>"$e" \
+    && fail "FR-005: the $name fixture passed"
+  ok
+  for want in "${expects[@]}"; do
+    grep -qF -- "$want" "$e" \
+      || fail "FR-005: the $name fault lacks '$want'"
+    ok
+  done
 }
 profile_vendors "$SK/references/env-goose-config.md" \
                 "$SK/references/env-storefront.md" \
-  || fail "FR-005: a profile's writer and checker share a vendor"; ok
-# the same check over a fixture in which one reviewer pin has been
-# moved onto the writer's vendor, so the check is known to bite.
-PV="$SKL/vendors"; mkdir -p "$PV"
-sed 's/^export GSP_REVIEW_PROVIDER=.*/export GSP_REVIEW_PROVIDER=claude-acp/' \
-  "$SK/references/env-goose-config.md" > "$PV/overlap.md"
-grep -q 'GSP_REVIEW_PROVIDER=claude-acp' "$PV/overlap.md" \
-  || fail "FR-005 fixture: the overlap was not injected"; ok
-profile_vendors "$PV/overlap.md" 2>"$PV/overlap.err" \
-  && fail "FR-005: a writer/checker vendor overlap passed"; ok
-grep -q 'share claude-acp' "$PV/overlap.err" \
-  || fail "FR-005: the overlap fault names no shared vendor"; ok
-# and over a fixture with a checker pin deleted, so an absent role
-# cannot silently empty the comparison.
-sed '/^export GSP_SPEC_VERIFY_PROVIDER=/d' \
-  "$SK/references/env-goose-config.md" > "$PV/missing.md"
-profile_vendors "$PV/missing.md" 2>"$PV/missing.err" \
-  && fail "FR-005: a profile missing a role pin passed"; ok
-grep -q 'SPEC_VERIFY' "$PV/missing.err" \
-  || fail "FR-005: the missing-role fault names no role"; ok
-
-# ENS-GSP-INDEP-001 FR-025: the two fixtures for the amendment's own
-# clauses. A _FALLBACK_MODEL moved onto the writer's pinned model is the
-# drift FR-024 point 3 forbids, and a deleted pair is a profile that
-# drops a reviewer fallback - both must fail, naming the variable and
+  || fail "FR-005: a committed profile is not the Claude-first state"; ok
+# a code-review pin moved back to Codex - the state
+# OD-GSP-SKILL-001-008 removed - so the check is known to bite.
+pv_case codex gc GSP_REVIEW_PROVIDER=chatgpt_codex \
+  -- 'checker GSP_REVIEW_PROVIDER is chatgpt_codex'
+# a checker model that is the writers' own, the identical rung rule 1
+# forbids.
+pv_case samemodel gc "GSP_REVIEW_MODEL='claude-opus-5[1m]'" \
+  -- 'share the model claude-opus-5'
+# a checker pin deleted, so an absent role cannot silently empty the
+# comparison.
+pv_case missing gc -GSP_SPEC_VERIFY_PROVIDER \
+  -- 'SPEC_VERIFY'
+# the Skeptic pin deleted: the Skeptic is a checking role here for the
+# first time, so dropping it must fail.
+pv_case noskeptic sf -GSP_SKEPTIC_PROVIDER \
+  -- 'no pin for SKEPTIC'
+# FR-005 rule 2: a rule-1 fallback moved OFF the writer's own model is
+# the drift this amendment closes, and a deleted pair is a profile that
+# drops a checker fallback - both must fail, naming the variable and
 # the profile.
-sed "s/^export GSP_SPEC_REVIEW_FALLBACK_MODEL=.*/export \
-GSP_SPEC_REVIEW_FALLBACK_MODEL='claude-opus-5[1m]'/" \
-  "$SK/references/env-goose-config.md" > "$PV/selffb.md"
-grep -qF "GSP_SPEC_REVIEW_FALLBACK_MODEL='claude-opus-5[1m]'" \
-  "$PV/selffb.md" \
-  || fail "FR-025 fixture: the writer's own model was not injected"; ok
-profile_vendors "$PV/selffb.md" 2>"$PV/selffb.err" \
-  && fail "FR-025: a fallback on the writer's own model passed"; ok
-grep -q 'GSP_SPEC_REVIEW_FALLBACK_MODEL is a writer' "$PV/selffb.err" \
-  || fail "FR-025: the fault names no fallback variable"; ok
-grep -q 'selffb.md' "$PV/selffb.err" \
-  || fail "FR-025: the fault names no profile"; ok
-sed '/^export GSP_AMEND_FALLBACK_\(PROVIDER\|MODEL\)=/d' \
-  "$SK/references/env-storefront.md" > "$PV/nofb.md"
-profile_vendors "$PV/nofb.md" 2>"$PV/nofb.err" \
-  && fail "FR-025: a profile missing a fallback pair passed"; ok
-grep -q 'GSP_AMEND_FALLBACK_PROVIDER' "$PV/nofb.err" \
-  || fail "FR-025: the missing-pair fault names no variable"; ok
-grep -q 'GSP_AMEND_FALLBACK_MODEL' "$PV/nofb.err" \
-  || fail "FR-025: the missing-pair fault names only one half"; ok
-# and the committed profiles are the case none of that bites on: every
-# _FALLBACK_PROVIDER is claude-acp, and each _FALLBACK_MODEL is the
-# other Claude tier at the same context window (FR-024,
-# OD-GSP-INDEP-001-010) - never claude-sonnet-5, the same weights with
-# less of the branch in view.
-for _fbv in GSP_REVIEW_FALLBACK GSP_SPEC_REVIEW_FALLBACK \
-            GSP_SPEC_VERIFY_FALLBACK GSP_AMEND_FALLBACK \
-            GSP_PARAPHRASE_FALLBACK GSP_SKEPTIC_FALLBACK; do
-  grep -qE "^export ${_fbv}_PROVIDER=claude-acp\$" \
-    "$SK/references/env-goose-config.md" \
-    || fail "FR-024: env-goose-config ${_fbv}_PROVIDER is not claude-acp"
-  grep -qE "^export ${_fbv}_PROVIDER=claude-acp\$" \
-    "$SK/references/env-storefront.md" \
-    || fail "FR-024: env-storefront ${_fbv}_PROVIDER is not claude-acp"
-  grep -qF "export ${_fbv}_MODEL='claude-sonnet-5[1m]'" \
-    "$SK/references/env-goose-config.md" \
-    || fail "FR-024: env-goose-config ${_fbv}_MODEL is not Sonnet 1M"
-  grep -qF "export ${_fbv}_MODEL='claude-opus-5[1m]'" \
-    "$SK/references/env-storefront.md" \
-    || fail "FR-024: env-storefront ${_fbv}_MODEL is not Opus 1M"
-done; unset _fbv; ok
+pv_case notwriter gc "GSP_SPEC_REVIEW_FALLBACK_MODEL='claude-sonnet-5[1m]'" \
+  -- 'GSP_SPEC_REVIEW_FALLBACK_MODEL is claude-sonnet-5' 'notwriter.md'
+pv_case nofb sf -GSP_AMEND_FALLBACK_PROVIDER -GSP_AMEND_FALLBACK_MODEL \
+  -- 'GSP_AMEND_FALLBACK_PROVIDER' 'GSP_AMEND_FALLBACK_MODEL'
+# FR-005 rule 2 as the helper's matrix: one fixture per side of a
+# PROFILES row - a writer, a checker, a rule-1 fallback (`notwriter`
+# above) and a §4.4 exception - each moved off the tier its row names.
+# No expected value is repeated here: the fixture names the role it
+# moves and the fault names the tier the table holds it to.
+pv_case writertier gc "GSP_IMPL_MODEL='claude-sonnet-5[1m]'" \
+  -- 'writer GSP_IMPL_MODEL is claude-sonnet-5'
+pv_case checkertier sf "GSP_SKEPTIC_MODEL='claude-haiku-4-5'" \
+  -- 'checker GSP_SKEPTIC_MODEL is claude-haiku-4-5'
+pv_case exctier gc "GSP_PARAPHRASE_FALLBACK_MODEL='claude-opus-5[1m]'" \
+  -- 'exception GSP_PARAPHRASE_FALLBACK_MODEL is claude-opus-5'
+# the two provider rules the removed greps covered, each now known to
+# bite: a fallback rung moved off claude-acp, and spec-verify's §0.6
+# point 1 exception moved ONTO it - the one checker whose rung 0 stays
+# Codex, so a profile that "fixes" it to claude-acp must fail.
+pv_case fbvendor sf GSP_SKEPTIC_FALLBACK_PROVIDER=chatgpt_codex \
+  -- 'GSP_SKEPTIC_FALLBACK_PROVIDER is chatgpt_codex'
+pv_case verifyclaude gc GSP_SPEC_VERIFY_PROVIDER=claude-acp \
+  -- 'GSP_SPEC_VERIFY_PROVIDER is claude-acp, not chatgpt_codex'
+# and the table has one row per profile, the two being each other's
+# swap: holding either committed profile to the OTHER's row must fail,
+# or a single global expectation would have passed both.
+profile_vendors --as env-storefront.md \
+  "$SK/references/env-goose-config.md" 2>/dev/null \
+  && fail "FR-005: env-goose-config passed as the storefront row"; ok
+profile_vendors --as env-goose-config.md \
+  "$SK/references/env-storefront.md" 2>/dev/null \
+  && fail "FR-005: env-storefront passed as the goose-config row"; ok
+# A path no row covers is exit 2, not a fault and never 0: a fixture
+# whose matrix check was silently skipped must not read as clean.
+pvrc=0
+profile_vendors "$PV/codex.md" 2>"$PV/norow.err" || pvrc=$?
+[[ $pvrc == 2 ]] || fail "FR-005: an unrowed profile exited $pvrc, not 2"; ok
+grep -qF 'no matrix row' "$PV/norow.err" \
+  || fail "FR-005: the unrowed exit does not say which path"; ok
+pvrc=0
+profile_vendors --as nope.md "$SK/references/env-goose-config.md" \
+  2>/dev/null || pvrc=$?
+[[ $pvrc == 2 ]] || fail "FR-005: an unknown row exited $pvrc, not 2"; ok
+unset pvrc
+# The values those fixtures bite on - every _FALLBACK_PROVIDER on
+# claude-acp, the checker providers, spec-verify's Codex exception, the
+# four rule-1 pairs on the profile's own writer tier and the two §4.4
+# exceptions on its checker tier - are the helper's `PROFILES` row and
+# its vendor rule, driven by the clean run and the fixtures above. They
+# were a second encoding here as per-profile greps, which an amendment
+# had to move in step with the helper; what stays in shell is the shape
+# that is not policy: every pin is an `export` line, a provider bare
+# and a model single-quoted, for every pin in the file rather than for
+# the handful a grep list happened to name.
+for _p in env-goose-config env-storefront; do
+  _pf=$SK/references/$_p.md
+  _pa=$(grep -cE \
+    '^[[:space:]]*(export[[:space:]]+)?GSP_[A-Z0-9_]+_(PROVIDER|MODEL)=' \
+    "$_pf")
+  _po=$(grep -cE \
+    "^export GSP_[A-Z0-9_]+_(PROVIDER=[a-z0-9_-]+|MODEL='[^']+')\$" "$_pf")
+  (( _pa > 0 )) || fail "FR-005: $_p.md pins nothing"
+  [[ $_pa == "$_po" ]] \
+    || fail "FR-005: $_p.md has $((_pa - _po)) pin(s) of the wrong shape"
+done; unset _p _pf _pa _po; ok
 # FR-024: and the two variables the amendment does NOT touch keep the
 # values they carry today, in both profiles.
 grep -qE '^export GSP_NO_FALLBACK=1$' \
@@ -630,6 +648,19 @@ for s in 'gsp quota' GSP_QUOTA_MAX_PCT GSP_ON_LIMIT ENS-GSP-QUOTA-001 \
          soft hard unknown; do
   grep -qF -- "$s" "$qf" || fail "FR-006: quota.md does not name $s"
 done
+ok
+# FR-006/FR-005 rule 3: the one-run Codex re-pin lives here, once,
+# rather than once per profile - and it is gated on `ok`, so the three
+# words have to be in the same file an operator is pointed at.
+for s in chatgpt_codex re-pin ok; do
+  grep -qF -- "$s" "$qf" \
+    || fail "FR-006: quota.md's re-pin procedure omits '$s'"
+done
+ok
+grep -qF 'gsp quota' "$SK/references/env-goose-config.md" \
+  || fail "FR-005 rule 3: env-goose-config.md does not gate on gsp quota"
+grep -qF 'gsp quota' "$SK/references/env-storefront.md" \
+  || fail "FR-005 rule 3: env-storefront.md does not gate on gsp quota"
 ok
 sp=$(env -i HOME="$SKL/home" PATH="$SKL/bin:/usr/bin:/bin" \
        GSP_NO_DRIFT_CHECK=1 GSP_QUOTA=off GSP_MAIN="$repo" \
@@ -667,6 +698,42 @@ for s in '~/.local' '~/.config/goose' '~/.claude/skills'; do
   grep -qF -- "$s" "$sm" || fail "FR-009 rule 5 does not name $s"
 done
 ok
+# FR-009/§0.8 (`OD-GSP-SKILL-001-009`): seven rules, not six, and the
+# three the amendment moves are read as TEXT, one rule at a time, so a
+# rule that still reserves the install to the owner fails even while
+# the words `sync-goose-config --install` are present somewhere else.
+hard_rule() {   # hard_rule <n> -> that rule's own lines
+  awk -v n="$1" '
+    /^## Hard rules/ { inr = 1; next }
+    inr && /^## / { exit }
+    inr && /^[0-9]+\. / {
+      on = ($0 ~ "^" n "\\. ") ; print_me = on }
+    inr && print_me { print }' "$sm"
+}
+(( $(hard_rule 7 | grep -c .) > 0 )) \
+  || fail "FR-009: SKILL.md carries no seventh hard rule"; ok
+[[ -z $(hard_rule 8) ]] || fail "FR-009: SKILL.md carries an eighth"; ok
+r1=$(hard_rule 1); r5=$(hard_rule 5); r7=$(hard_rule 7)
+for s in BLOCKER MAJOR; do
+  grep -qF -- "$s" <<<"$r1" \
+    || fail "FR-009 rule 1 does not name $s at the cap"
+done
+grep -qiE 'not a wait|moves? on|other work' <<<"$r1" \
+  || fail "FR-009 rule 1 does not say the cap is not a wait"; ok
+grep -qF 'origin/main' <<<"$r5" \
+  || fail "FR-009 rule 5 does not name origin/main"; ok
+grep -qiE 'run by the owner|the owner runs|owner.s command' <<<"$r5" \
+  && fail "FR-009 rule 5 still reserves the install to the owner"; ok
+grep -qiE 'operator agent runs|runs that command itself|runs it itself' \
+  <<<"$r5" || fail "FR-009 rule 5 does not run the install itself"; ok
+for s in resolved 'does not wait'; do
+  grep -qF -- "$s" <<<"$r7" \
+    || fail "FR-009 rule 7 does not say '$s'"
+done
+ok
+grep -qF 'ENS-GSP-SKEPTIC-001' <<<"$r7" \
+  || fail "FR-009 rule 7 does not name the Skeptic's own gate"; ok
+unset r1 r5 r7
 
 # --- FR-011: the gotchas reference -------------------------------------
 gf=$SK/references/gotchas.md
@@ -686,6 +753,23 @@ done
 ok
 grep -qF 'installed %s is behind origin/main %s' "$KDRIFT" \
   || fail "FR-012: gsp-drift no longer prints that banner"; ok
+# FR-012/§0.8: step 0 runs the install itself and names the install's
+# own precondition - a clean origin/main checkout - rather than telling
+# the operator to report the drift and stop.
+s0=$(awk '/^## Step 0/ { inr = 1 } inr && /^## Step 1/ { exit }
+          inr { print }' "$sm")
+[[ -n $s0 ]] || fail "FR-012: SKILL.md has no Step 0"; ok
+grep -qiE 'run that install yourself|run the install yourself' <<<"$s0" \
+  || fail "FR-012: Step 0 does not run the install itself"; ok
+grep -qiE 'do not run .*sync-goose-config|owner.s command' <<<"$s0" \
+  && fail "FR-012: Step 0 still withholds the install from the agent"; ok
+grep -qiF 'clean' <<<"$s0" \
+  || fail "FR-012: Step 0 names no clean checkout"; ok
+grep -qF 'origin/main' <<<"$s0" \
+  || fail "FR-012: Step 0 does not name origin/main"; ok
+grep -qiE 'no work waits|still proceeds|does not wait' <<<"$s0" \
+  || fail "FR-012: Step 0 does not unblock the lane in hand"; ok
+unset s0
 
 # --- FR-013: merge-gate gates and prints; it never merges --------------
 MG="$SKL/mg"; mkdir -p "$MG/bin"
@@ -1147,4 +1231,4 @@ ok
 bash -n "$repo/sync-goose-config" || fail "§7: sync-goose-config syntax"; ok
 
 unset -f skill_guard fixture_skill mk_sr mk_sync_fixture sync_install \
-  install_md_check profile_vendors
+  install_md_check profile_vendors pv_case

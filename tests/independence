@@ -1292,25 +1292,38 @@ unset ISK
 
 # --- FR-024: both committed profiles, driven -------------------------
 # The acceptance is behavioural, not a grep: load a profile's own
-# fallback pair and writer pin, record that writer as the branch's
-# author, park the Codex rung, and the profile's fallback model must be
-# what serves - in FR-010's tail, labelled `same-vendor fallback`.
-# (tests/skill holds the ten assignments themselves in place, FR-025.)
+# fallback pair, park the Codex rung, and the profile's fallback model
+# must be what serves - in FR-010's tail, labelled
+# `same-vendor fallback`. (tests/skill holds the assignments themselves
+# in place, FR-025.)
+#
+# ENS-GSP-SKILL-001 FR-005 / `OD-GSP-SKILL-001-008` (accepted
+# 2026-11-25, and under P-01 ahead of FR-024's own value table, which
+# `OD-GSP-INDEP-001-010` still carries as `status: proposed`): the
+# committed fallback IS the writers' own model now, and it serves only
+# a PR a DIFFERENT model wrote. So the branch's recorded author here is
+# the profile's own CHECKER tier - the case the pair exists for - and
+# not its writer tier, against which the rung is identical and FR-016
+# drops it. The identical-drop half is what the refusal cases above
+# already drive; this case is the serving half.
 iprof() {   # iprof <profile.md> <VAR> -> value, quotes stripped
   sed -n "s/^export $2=//p" "$1" | tr -d "'" | head -1
 }
 for _p in env-goose-config env-storefront; do
   _pf="$repo/skills/gsp-operator/references/$_p.md"
   _pw=$(iprof "$_pf" GSP_IMPL_MODEL)
+  _pc=$(iprof "$_pf" GSP_SPEC_REVIEW_MODEL)
   _pfp=$(iprof "$_pf" GSP_SPEC_REVIEW_FALLBACK_PROVIDER)
   _pfm=$(iprof "$_pf" GSP_SPEC_REVIEW_FALLBACK_MODEL)
   _pnf=$(iprof "$_pf" GSP_NO_FALLBACK)
-  [[ -n $_pw && -n $_pfp && -n $_pfm && -n $_pnf ]] \
+  [[ -n $_pw && -n $_pc && -n $_pfp && -n $_pfm && -n $_pnf ]] \
     || fail "FR-024 $_p.md does not read back its own pins"
-  [[ $_pfm != "$_pw" ]] \
-    || fail "FR-024 $_p.md's fallback is the writer's own model"
+  [[ $_pfm == "$_pw" ]] \
+    || fail "FR-024 $_p.md's fallback is not the writer's own model"
+  [[ $_pc != "$_pw" ]] \
+    || fail "FR-024 $_p.md's checker is the writer's own model"
   ISEED="$I/cool-codex.json"
-  ISEED_AUTHOR="feat/$_p claude-acp/$_pw impl"
+  ISEED_AUTHOR="feat/$_p claude-acp/$_pc impl"
   irun "$I/s-serve.sh" "GSP_REVIEW_BRANCH=feat/$_p" IRECIPE=spec-review \
     "GSP_NO_FALLBACK=$_pnf" IPIN=chatgpt_codex IMODEL=gpt-5.6-terra \
     "GSP_SPEC_REVIEW_FALLBACK_PROVIDER=$_pfp" \
@@ -1321,10 +1334,25 @@ for _p in env-goose-config env-storefront; do
     || { cat "$IC/out"; fail "FR-024 $_p's fallback did not serve"; }
   grep -q 'independence: same-vendor fallback' "$IC/out" \
     || { cat "$IC/out"; fail "FR-024 $_p's round is not a fallback"; }
-  [[ $(irows used-fallback-rung) == 1 ]] \
-    || fail "FR-024 $_p left $(irows used-fallback-rung) FR-023 row(s)"
+  # FR-023 counts the NAMED rung, and `OD-GSP-SKILL-001-008` made one
+  # profile's named rung coincide with a rung its own ladder already
+  # holds: the storefront fallback is now `claude-sonnet-5[1m]`, which
+  # is also spec-review's ladder rung 2 under GSP_DASHSCOPE=0, and that
+  # lane runs with GSP_NO_FALLBACK=0. `bin/gsp` refuses the duplicate
+  # append by design ("the no-op append counts nothing", :2165), so the
+  # expected row count is 1 exactly when the append happened and 0 when
+  # it was the documented no-op - read from the orchestrator's own note
+  # rather than guessed per profile.
+  if grep -q 'named fallback rung - appended' "$IC/err"; then
+    _pr=1
+  else
+    _pr=0
+  fi
+  [[ $(irows used-fallback-rung) == "$_pr" ]] \
+    || fail "FR-024 $_p left $(irows used-fallback-rung) FR-023 row(s)," \
+            "expected $_pr"
   ok
-done; unset _p _pf _pw _pfp _pfm _pnf
+done; unset _p _pf _pw _pc _pfp _pfm _pnf _pr
 
 # --- ENS-GSP-INSTALL-001 FR-001 parity for the new helper -------------
 grep -qx 'libexec/gsp-authors' "$repo/install-manifest.txt" \
