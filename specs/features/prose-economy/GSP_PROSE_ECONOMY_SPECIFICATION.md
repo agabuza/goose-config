@@ -4,7 +4,7 @@
 **Status:** `Proposed` — binds nothing until
 `ENS-GSP-PROSE-001-ADOPT` is `accepted` (`gsp decision status
 ENS-GSP-PROSE-001-ADOPT`). Implementation MUST NOT begin before then.
-**Version:** 1.0.0
+**Version:** 1.0.1
 **Date:** 2026-11-28
 **Owners:** the repository owner — adoption, and §0.4's three
 delegated calls should they wish to reverse any; no other approver.
@@ -13,11 +13,11 @@ language, §0.1); ENS-WORKFLOW-001 (§2.6 records, §3.2 the PR body, §5
 the merge gate, FR-020 delegated calls) — applied, never redefined;
 the constitution's H-01, H-02, H-03, H-05, H-06, P-01;
 ENS-GSP-VERD-001 (FR-001 the schema left whole, FR-002 the shape
-FR-008 narrows); ENS-GSP-SPECQ-001 (§3, §0.3's duplication lens);
+FR-009 narrows); ENS-GSP-SPECQ-001 (§3, §0.3's duplication lens);
 ENS-GSP-HYG-001 (FR-003 the recipe lint, FR-010's home);
 ENS-GSP-AMEND-001 (`GSP_AMEND_MAX_LINES`, not FR-003's budget);
 ENS-GSP-CORPUS-001 (FR-003 to FR-006); ENS-GSP-SKEPTIC-001 (§4).
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.0.1
 
 ## 0. Document control and precedence
 
@@ -38,14 +38,14 @@ merge gate (H-05) and all the storefront sees (H-06).
 
 ### 0.3 Relationship to the documents this touches
 
-ENS-GSP-VERD-001 FR-002's acceptance text fixes the rendered finding
-at five fields, `**What:**` among them. FR-008 removes that field, so
-FR-008 MUST NOT be implemented before that text is amended; FR-009
-orders the amendment (OD-GSP-PROSE-001-003). ENS-GSP-SPECQ-001 §3
-holds `recipes/spec-write.yaml` and `recipes/spec-review.yaml` in
-scope for the skeleton parameter and check **f**; this document adds
-prose to both and touches neither mechanism, so the scopes overlap
-without colliding.
+ENS-GSP-VERD-001 FR-002's acceptance text fixed the rendered finding at
+five fields, `**What:**` among them; FR-010 amends that text in this PR,
+to the four-field shape (ENS-GSP-VERD-001 v1.0.6) — already done, so
+FR-009 MUST NOT be implemented before now (OD-GSP-PROSE-001-003).
+ENS-GSP-SPECQ-001 §3 holds `recipes/spec-write.yaml` and
+`recipes/spec-review.yaml` in scope for the skeleton parameter and check
+**f**; this document adds prose to both and touches neither mechanism, so
+the scopes overlap without colliding.
 
 ### 0.4 Adoption gate
 
@@ -91,20 +91,19 @@ Two corrections, neither changing a rule below: the comment over
 `skeptic_gate` is 14 lines over a 12-line function, not 13 over 10
 (`bin/gsp:3682-3695`, `:3696-3707`); and the ~150-word finding cited as "#192
 round 12 F2" is round 6 F1 (round 12 carried one, F3, of 55 words). PR #211
-has since replaced the `skeptic_answered` branch with `skeptic_resolve`, so
-§5's example keeps the owner's shape and names the condition now in the code.
+replaced `skeptic_answered` with `skeptic_resolve`, so §5's example keeps
+the owner's shape and names the condition now in the code.
 
 ## 3. Current implementation assessment
 
 - No recipe states a prose rule. `recipes/prbody.yaml:78` requires the
   opposite ("not silent omission"); `spec-author.yaml:238-253` wants a §0.4
-  gate table in every spec PR body, then five lines of narrative about three
-  PRs that once omitted it.
+  gate table, then five narrative lines about three PRs that once omitted it.
 - `recipes/impl.yaml:125` and `recipes/pr-fix.yaml:141` reach the gates
   through a `METHOD` block and state no minimality rule.
-- `recipes/pr-review.yaml:284` already tests severity by what an implementer
-  would build; `spec-review.yaml:273` grades MAJOR "yes under the natural
-  reading; a sentence fixes it". Neither calls a clean round good.
+- `recipes/pr-review.yaml:284` tests severity by what an implementer would
+  build; `spec-review.yaml:273` grades MAJOR "yes under the natural reading;
+  a sentence fixes it". Neither calls a clean round good.
 - `libexec/gsp-verdict:244-254` renders `summary` twice (`:246`, `:250`); only
   `**Where:**` is parsed downstream (`gsp-review-io:101`, `gsp-case:138`),
   `**What:**` surviving in fixtures alone (`tests/verdicts:586`).
@@ -118,14 +117,16 @@ In scope: a `PROSE` block in §5's ten recipes, each with its `version:` bump
 `libexec/gsp-verdict`, `libexec/gsp-amendment` and `libexec/gsp-recipe-lint`;
 the fixtures the dropped field touches; a new `tests/prose` suite sourced by
 `tests/run`; the 23rd row and count `tests/freeze` FR-015 owes a new
-document (its own comment names that tripwire); and FR-009's one-paragraph
-ENS-GSP-VERD-001 amendment with its change file.
+document (its own comment names that tripwire); and the PR-body obligation
+FR-004 and FR-010 add — `spec-author.yaml`'s five kept items, FR-004's
+`Why:` line among them — carried into every spec-amendment PR body, not
+only into the recipe text.
 
-Out of scope: the verdict vocabulary and the schema's required keys; the house
-skeleton; every recipe not named in §5; `_render_decision`'s own repeat of
-`question` (`gsp-verdict:258`, `:260`), the owner having named the finding
-renderer and `gsp-case` round-tripping that shape; the Skeptic's own criteria;
-the storefront workflow (H-06); and every specification but ENS-GSP-VERD-001.
+Out of scope: the verdict vocabulary and the schema's required keys; the
+house skeleton; every recipe not named in §5; `_render_decision`'s repeat of
+`question` (`gsp-verdict:258`, `:260` — the owner named the renderer,
+`gsp-case` round-trips that shape); the Skeptic's own criteria; the
+storefront workflow (H-06); and every specification but ENS-GSP-VERD-001.
 
 ## 5. The model: one rule set, two carriers
 
@@ -154,9 +155,9 @@ FR-011.
   re-open whether to do them"; out of scope. Rejected by owner.
 - Recipe text only, no Python — a mechanical check is preferred wherever one
   line does it. Rejected by owner.
-- `maxLength` on `summary` in the schema, or a fatal check in
-  `envelope_problems` — the schema is inlined by every recipe, and a wording
-  cap must not fail a round. Rejected by drafter (proposed).
+- `maxLength` on `summary` in the schema, or a fatal check instead of a
+  warning — the schema is inlined by every recipe, and a wording cap must
+  not fail a round. Rejected by drafter (proposed).
 
 ## 7. Risks and failure modes
 
@@ -166,12 +167,10 @@ FR-011.
 - A real mismatch merges because it is now MINOR. Nobody notices until a later
   reader hits it — accepted by the owner, whose test is what an implementer
   would build.
-- Dropping `**What:**` breaks a reader of the rendered text. Noticed by
-  `tests/verdicts`; FR-009 waits on FR-010 and only `**Where:**` is parsed
-  (§3).
+- Dropping `**What:**` breaks a reader of the rendered text; `tests/verdicts`
+  catches it, and FR-009 waits on FR-010 (§3).
 - The 60-word cap pushes content into an Acceptance, or this 250-line cap
-  hides a clause. Noticed by the spec reviewer; FR-003's one-place rule limits
-  it, residual accepted.
+  hides a clause. FR-003's one-place rule limits it; residual accepted.
 
 ## 8. Functional requirements
 
@@ -189,16 +188,16 @@ and `skeptic_gate()`'s comment is three lines citing an FR.
 
 **FR-003.** `recipes/spec-write.yaml` and `recipes/spec-author.yaml` MUST
 state that a requirement is at most 60 words and its Acceptance at most 40,
-and that a count or a list lives in one place and is referenced elsewhere. In
-`spec-author.yaml` both sit in its "WHAT MAKES A GOOD AMENDMENT" block.
+and that a count or a list lives in one place and is referenced elsewhere.
 *Acceptance:* `tests/prose` asserts both numbers and the one-place rule in
 both.
 
-**FR-004.** A spec amendment adding more than 150 lines MUST say why in its PR
-body. `libexec/gsp-amendment` gains a warning naming the count when the body
-carries no reason; it never stops a lane and it is not `GSP_AMEND_MAX_LINES`.
-*Acceptance:* a 151-line delta with no reason warns and exits 0; 150 is
-silent.
+**FR-004.** A spec amendment adding more than 150 lines MUST carry a line
+starting `Why:` in its PR body, the reason filling the rest of that line.
+A warning naming the count fires when the body carries no such line; it
+never stops a lane and it is not `GSP_AMEND_MAX_LINES`.
+*Acceptance:* a 151-line delta with no `Why:` line warns and exits 0; one
+anywhere in the body silences it; 150 lines is silent either way.
 
 **FR-005.** `recipes/impl.yaml` and `recipes/pr-fix.yaml` MUST each carry a
 three-line writer rule: the minimum code that meets the acceptance criteria;
@@ -206,12 +205,14 @@ touch only what the task needs; no new state, record, flag or option the
 specification does not require.
 *Acceptance:* `tests/prose` asserts all three clauses and a risen `version:`.
 
-**FR-006.** Both review recipes MUST grade MAJOR only when an implementer
-would build the wrong thing, MUST grade a mismatch between two sentences that
-changes nothing built as MINOR, and MUST state that zero findings is a valid,
-good result.
-*Acceptance:* `tests/prose` asserts the "natural reading" wording is gone and
-both recipes carry the new test and the sentence.
+**FR-006.** `recipes/spec-review.yaml` MUST grade MAJOR only when an
+implementer would build the wrong thing, grade a sentence mismatch that
+changes nothing built as MINOR, and state that zero findings is a valid,
+good result. `recipes/pr-review.yaml` already carries the first test (§3)
+and stays untouched: it is also the storefront's own review recipe, and a
+severity change there is ENS-WORKFLOW-001's to make (H-06).
+*Acceptance:* `tests/prose` asserts the wording change in `spec-review.yaml`
+alone; `pr-review.yaml`'s text is asserted unchanged.
 
 **FR-007.** The two review recipes and the two amendment review recipes MUST
 state that `fix` is the exact replacement text or the exact change, never a
@@ -220,25 +221,25 @@ required for BLOCKER only.
 *Acceptance:* `tests/prose` asserts the BLOCKER-only wording in all four.
 
 **FR-008.** `libexec/gsp-verdict` MUST warn on stderr when a finding's
-`summary` exceeds 15 words, naming its id and the count, without changing the
-verdict, the exit status or `envelope_problems`' result. A RECORD finding's
-enumeration belongs in `fix`, which is not counted.
+`summary` exceeds 15 words, naming its id and the count, without changing
+the verdict or the exit status. A RECORD finding's enumeration belongs in
+`fix`, which is not counted.
 *Acceptance:* `tests/verdicts` asserts 16 words warn, exit 0; 15 are silent.
 
-**FR-009.** `_render_finding` MUST NOT render `summary` twice: the `**What:**`
-line goes and the heading keeps it. The other four fields and the `### F<n> -
-SEVERITY - summary` heading are unchanged.
+**FR-009.** A rendered finding MUST NOT show `summary` twice: the
+`**What:**` line goes and the heading keeps it. The other four fields and
+the `### F<n> - SEVERITY - summary` heading are unchanged.
 *Acceptance:* `tests/verdicts` asserts a rendered finding has no `**What:**`
 line and that `gsp-review-io` still reads its `**Where:**`.
 
-**FR-010.** `recipes/prbody.yaml` and `recipes/spec-author.yaml` MUST require
-a PR body of what changed, the gate result, the decisions made and the receipt
-lines, and MUST NOT require a section true of every PR — including
-`prbody.yaml`'s "not silent omission" line and the narrative under
-`spec-author.yaml`'s gate table. The same change amends ENS-GSP-VERD-001
-FR-002's acceptance text to FR-009's shape.
-*Acceptance:* `tests/prose` asserts the "not silent omission" rule is gone,
-the four kept items named, the gate table intact, its narrative gone.
+**FR-010.** `recipes/spec-author.yaml` MUST require a PR body of what
+changed, the gate result, the decisions made, the receipt lines and FR-004's
+`Why:` marker, and MUST NOT require a section true of every PR — including
+the narrative under its own gate table. `recipes/prbody.yaml` stays
+untouched for the same H-06 reason as FR-006: it is the storefront's own
+PR-body recipe (ENS-WORKFLOW-001's to change, not this document's).
+*Acceptance:* `tests/prose` asserts the five kept items, gate table intact,
+narrative gone in `spec-author.yaml`; `prbody.yaml` is unchanged.
 
 **FR-011.** `libexec/gsp-recipe-lint` MUST fail a recipe over its ceiling:
 `pr-review.yaml` under 300 lines, `spec-review.yaml` under 300,

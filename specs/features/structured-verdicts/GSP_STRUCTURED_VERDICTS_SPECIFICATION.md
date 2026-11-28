@@ -6,7 +6,7 @@ MAY begin once this specification reaches Ready, per the owner's standing
 2026-10-01 instruction not to wait on merge for the high-impact backlog.
 OD-GSP-VERD-001-001 was accepted on 2026-10-19 and no longer holds merge of
 that PR; merge itself remains the owner's under constitution H-05.
-**Version:** 1.0.5
+**Version:** 1.0.6
 
 ## 0. Open questions
 
@@ -253,9 +253,10 @@ downstream, unchanged, from this per-round label.
 *Acceptance:* a fixture pr-review JSON response with one BLOCKER and one
 RECORD finding; a unit test asserts both round-trip through
 `libexec/gsp-verdict render` (FR-013) into the same `### F<n> - SEVERITY -
-title` / `**Where:** path:line` / `**Rule:**` / `**What:**` / `**Fix:**`
-shape a human reader sees today, byte-for-byte compatible with how
-`libexec/gsp-case`'s `parse_round()` already reads that shape back out.
+title` / `**Where:** path:line` / `**Rule:**` / `**Fix:**` shape — four
+fields, `**What:**` dropped per ENS-GSP-PROSE-001 FR-009 — byte-for-byte
+compatible with how `libexec/gsp-case`'s `parse_round()` already reads that
+shape back out.
 
 **FR-003.** A `decisions[]` item:
 
@@ -718,4 +719,4 @@ This specification is satisfied when:
     no longer holds merge of the implementing PR. This specification PR
     itself is never self-merged.
 
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.6
