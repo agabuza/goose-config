@@ -32,6 +32,15 @@ ok
 cat > "$SK/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${SK_GH_CALLS:-/dev/null}"
+# A case fails one KIND of call by setting SK_GH_FAIL to an ERE matched
+# against the whole argv - `pr ready`, `pr edit`, `pr comment`. The
+# message is deliberately not one of `gh_try`'s retryable patterns, so
+# the failure is immediate and no case pays a backoff sleep for it.
+if [[ -n ${SK_GH_FAIL:-} ]] \
+   && printf '%s' "$*" | grep -qE "$SK_GH_FAIL"; then
+  echo "gh: shimmed failure of a '$SK_GH_FAIL' call" >&2
+  exit 1
+fi
 if [[ $1 == api ]]; then
   case "${2:-}" in
     user) printf '%s\n' "${SK_LOGIN:-fixture-owner}" ;;
@@ -1217,9 +1226,12 @@ skdec() {   # skdec <cache> <head> -> `gsp decide <pr>` output in $SKC/out
 }
 # The four FR-014 combinations, each with the right `answered` value.
 skdec "$SKA/a" aaaaaaaaaaaa
-grep -q -- '-- Skeptic verdict (blocking until answered) --' "$SKA/a/out" \
+grep -q -- "-- Skeptic verdict (resolved by gsp's own rules" "$SKA/a/out" \
   || fail "FR-016 gsp decide prints no Skeptic section:
 $(cat "$SKA/a/out") $(tail -3 "$SKA/a/err")"; ok
+# FR-016 prints HOW it was resolved, not only whether.
+grep -q 'resolved: implicit' "$SKA/a/out" \
+  || fail "FR-016 a PROCEED does not report 'resolved: implicit'"; ok
 grep -q 'SK-aaaaaaaaaaaa  verdict: PROCEED' "$SKA/a/out" \
   || fail "FR-016 the stable id or the verdict is missing:
 $(cat "$SKA/a/out")"; ok
@@ -1230,8 +1242,19 @@ grep -q 'mode: code' "$SKA/a/out" \
 skdec "$SKA/b" bbbbbbbbbbbb
 grep -q 'answered: no' "$SKA/b/out" \
   || fail "FR-016 an unanswered SLIMMER is not reported unanswered"; ok
-grep -q 'gsp decide 1 --skeptic proceed|slimmer' "$SKA/b/out" \
-  || fail "FR-016 the unanswered section prints no command"; ok
+grep -q 'resolved: pending' "$SKA/b/out" \
+  || fail "FR-016 an unresolved SLIMMER does not report 'pending'"; ok
+# OD-GSP-SKEPTIC-001-019: the command printed is the one that RESUMES
+# gsp's own resolution, and the override is named as optional only -
+# never as a step the lane is waiting on.
+grep -q 'resume it: gsp skeptic 1' "$SKA/b/out" \
+  || fail "FR-016 the pending section does not name the resume command:
+$(cat "$SKA/b/out")"; ok
+grep -q 'your optional override: gsp decide 1 --skeptic' "$SKA/b/out" \
+  || fail "FR-016 the pending section does not name the override as
+optional"; ok
+grep -q 'answer it:' "$SKA/b/out" \
+  && fail "FR-016 the section still tells the owner to answer it"; ok
 grep -q 'instead: b' "$SKA/b/out" \
   || fail "FR-016 the surviving points are not printed:
 $(cat "$SKA/b/out")"; ok
@@ -1240,6 +1263,9 @@ grep -q 'answered: yes' "$SKA/c/out" \
   || fail "FR-016 a SLIMMER answered 'proceed' reads unanswered"; ok
 grep -q 'decided: proceed by tester' "$SKA/c/out" \
   || fail "FR-016 the recorded decision is not shown"; ok
+grep -q 'resolved: proceed' "$SKA/c/out" \
+  || fail "FR-016 an explicit override is not reported as the
+resolution"; ok
 skdec "$SKA/d" dddddddddddd
 grep -q 'answered: yes' "$SKA/d/out" \
   || fail "FR-016 a SLIMMER answered 'slimmer' reads unanswered"; ok
@@ -1625,8 +1651,8 @@ ok
 # and the earlier decision STANDS: the new head is answered.
 python3 "$SKLIB_SRC" record answered 1 "$SKMV_H2" --cache "$_SKCC" \
   || fail "FR-020 the earlier decision did not carry forward"; ok
-# different diff: a new question, carrying prior_decision, and the
-# earlier decision does NOT stand.
+# different diff: a new question, carrying prior_resolution, and the
+# earlier resolution does NOT stand.
 printf '\n**FR-002.** a second row.\n' \
   >> "$SKMV/specs/features/thing/MOVE_SPECIFICATION.md"
 git -C "$SKMV" add -A; git -C "$SKMV" commit -qm "a real change"
@@ -1637,17 +1663,18 @@ skarm "$_SKCC" "$SKMV_H3" "$SKMV_FILES" "$SK/env-move3.json"
 [[ $SKRC -eq 0 ]] \
   || fail "FR-020 the new-question run failed: $(tail -3 "$_SKCC/err")"; ok
 python3 - "$_SKCC/skeptic/pr1-${SKMV_H3:0:12}.json" <<'EOPY' \
-  || fail "FR-020 the new record carries no prior_decision"
+  || fail "FR-020 the new record carries no prior_resolution"
 import json, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
-assert d.get("prior_decision", "").startswith("proceed at"), d
+assert d.get("prior_resolution", "").startswith("proceed at"), d
 assert "decision" not in d, "the earlier decision was carried as current"
 EOPY
 ok
 python3 "$SKLIB_SRC" record answered 1 "$SKMV_H3" --cache "$_SKCC" \
   && fail "FR-020 a changed diff kept the earlier decision standing"; ok
-grep -q 'Prior decision: proceed at' "$_SKCC/posted" \
-  || fail "FR-020 the new comment does not print the prior decision"; ok
+grep -q 'Prior resolution: proceed at' "$_SKCC/posted" \
+  || fail "FR-020 the new comment does not print the prior
+resolution"; ok
 SKARM_MAIN=""
 # A head move with no READY verdict triggers nothing: the lane runs only
 # at a READY head, so nothing in the arm reacts to a push and no record
@@ -1672,11 +1699,36 @@ skarm "$_SKCE" "$SK_HEAD4" "$SK_FILES" "$SK/env-fr021.json" SK_GOOSE_EXIT=1
   || fail "FR-021 a spent ladder wrote no skeptic-unavailable row"; ok
 grep -q '"verdict": "unavailable"' "$_SKCE/skeptic"/pr1-*.json \
   || fail "FR-021 the record does not carry verdict: unavailable"; ok
+# FR-014/FR-021: a fresh `unavailable` record, BEFORE its one retry has
+# been attempted, is not answered. Asserted at the helper, because the
+# arm spends that retry inside the same invocation (FR-033) and so can
+# never leave this state behind on disk.
+_SKU="$SK/unavail-fresh"; mkdir -p "$_SKU"
+python3 "$SKLIB_SRC" record write 1 "$SK_HEAD4" --cache "$_SKU" \
+  --mode code --run 1 --digest dfresh --unavailable > /dev/null
+python3 "$SKLIB_SRC" record answered 1 "$SK_HEAD4" --cache "$_SKU" \
+  && fail "FR-021 an unretried 'unavailable' record reads as answered"; ok
+[[ $(python3 "$SKLIB_SRC" record resolution 1 "$SK_HEAD4" \
+       --cache "$_SKU") == pending ]] \
+  || fail "FR-021 an unretried 'unavailable' is not 'pending'"; ok
+# FR-033: the arm has spent its one retry - there is no named fallback
+# rung in this fixture, so there was nowhere to spend it - and the
+# record is therefore written `answered: implicit-unavailable`. The PR
+# is READY either way: this resolution never blocks (§5.7, §2.7).
+grep -q '"answered": "implicit-unavailable"' "$_SKCE/skeptic"/pr1-*.json \
+  || fail "FR-033 a spent ladder did not resolve implicit-unavailable:
+$(cat "$_SKCE/skeptic"/pr1-*.json)"; ok
 python3 "$SKLIB_SRC" record answered 1 "$SK_HEAD4" --cache "$_SKCE" \
-  && fail "FR-021 an 'unavailable' record reads as answered"; ok
+  || fail "FR-033 an implicit-unavailable record is not answered"; ok
 skready "$_SKCE" "$SK_HEAD4"
-[[ $SKRC -eq 7 ]] \
-  || fail "FR-021 gsp ready did not refuse after a spent ladder"; ok
+[[ $SKRC -ne 7 ]] \
+  || fail "FR-033 gsp ready still refused an implicit-unavailable head:
+$(tail -5 "$_SKCE/ready.err")"; ok
+# ... and the comment says so, in its own words and not only in the
+# `Default taken:` line (FR-033).
+grep -q 'could not run on either rung' "$_SKCE/posted" \
+  || fail "FR-033 the posted comment does not state the double failure:
+$(cat "$_SKCE/posted" 2>/dev/null)"; ok
 # 2. an envelope that cannot be extracted
 _SKCF="$SK/run-fr021-noenv"; mkdir -p "$_SKCF"
 : > "$SK/env-empty.json"
@@ -1684,9 +1736,13 @@ skarm "$_SKCF" "$SK_HEAD4" "$SK_FILES" "$SK/env-empty.json"
 [[ $SKRC -ne 0 ]] || fail "FR-021 a capture with no envelope exited 0"; ok
 [[ $(skincident skeptic-unavailable) -ge 1 ]] \
   || fail "FR-021 an invalid envelope wrote no row"; ok
+grep -q '"answered": "implicit-unavailable"' "$_SKCF/skeptic"/pr1-*.json \
+  || fail "FR-033 an invalid envelope did not resolve
+implicit-unavailable"; ok
 skready "$_SKCF" "$SK_HEAD4"
-[[ $SKRC -eq 7 ]] \
-  || fail "FR-021 gsp ready did not refuse after an invalid envelope"; ok
+[[ $SKRC -ne 7 ]] \
+  || fail "FR-033 gsp ready refused an invalid-envelope head that had
+already spent its retry"; ok
 # 3. a `gh` call that fails
 _SKCG="$SK/run-fr021-gh"; mkdir -p "$_SKCG"
 skarm "$_SKCG" "" "$SK_FILES" "$SK/env-fr021.json"
@@ -1702,16 +1758,23 @@ SKARM_MAIN=""
 [[ $SKRC -ne 0 ]] || fail "FR-021 an unsyncable clone exited 0"; ok
 [[ $(skgoose) -eq 0 ]] \
   || fail "FR-021 an unsyncable clone still spent a model call"; ok
-# The only escape is an explicit recorded owner decision, visible on the
-# PR: it clears the stop, and `gsp ready` then passes.
+# FR-015/FR-033: the owner's override is still AVAILABLE on an
+# unavailable verdict, and is no longer the only escape - the lane's own
+# `implicit-unavailable` already cleared the stop above
+# (OD-GSP-SKEPTIC-001-019, §2.7). Both facts are asserted, because the
+# override staying optional is what -019 did NOT change.
 SK_HEAD=$SK_HEAD4
 skdecide "$_SKCE" proceed
 [[ $SKRC -eq 0 ]] \
-  || fail "FR-021 the owner could not answer an unavailable verdict:
+  || fail "FR-015 the owner could not override an unavailable verdict:
 $(tail -3 "$_SKCE/err")"; ok
+[[ $(python3 "$SKLIB_SRC" record resolution 1 "$SK_HEAD4" \
+       --cache "$_SKCE") == proceed ]] \
+  || fail "FR-015 the override did not outrank the lane's own
+resolution"; ok
 skready "$_SKCE" "$SK_HEAD4"
 [[ $SKRC -ne 7 ]] \
-  || fail "FR-021 a recorded owner decision did not clear the stop"; ok
+  || fail "FR-015 a recorded owner override did not clear the stop"; ok
 
 # =====================================================================
 # FR-022: where the lane runs automatically
@@ -1793,6 +1856,652 @@ env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" TMPDIR="${TMPDIR:-/tmp}" \
 $(tail -5 "$_SKCJ/err")"; ok
 [[ -r "$_SKCJ/handoff" ]] \
   || fail "FR-022 a PROCEED still skipped the hand-off block"; ok
+
+# =====================================================================
+# FR-033 to FR-036: the four resolutions OD-GSP-SKEPTIC-001-019 added
+# ---------------------------------------------------------------------
+# §2.7's whole point: no step waits on a command. Each case below drives
+# one resolution to completion and asserts that `gsp ready` passes after
+# it, because "the PR is ready" is the fact every one of the four owes.
+#
+# The arm-level resolutions run through `skeptic_resolve`, which spawns
+# `"$0" fix` and `"$0" specpr`. These cases therefore drive the sourced
+# library with `$0` set to a SHIM, the shape the FR-022 gate case
+# already uses - a real `gsp fix` needs a worktree and a model, and
+# neither is what FR-034 is about.
+cat > "$SK/bin/gsp-shim" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${SK_SELF_CALLS:-/dev/null}"
+# The brief this resolution writes shows the marker backtick-quoted, so
+# a writer that copies that line verbatim wraps the id too. A case asks
+# for either shape through SK_FIX_EXC_WRAP.
+if [[ -n ${SK_FIX_EXC:-} ]]; then
+  _w=${SK_FIX_EXC_WRAP:-}
+  echo "${_w}SKEPTIC-ACCEPTANCE-EXCEPTION: $SK_FIX_EXC$_w"
+fi
+# The brief the resolution wrote, kept so a case can read it back.
+if [[ $1 == fix && -n ${2:-} && -n ${3:-} && -r $3 ]]; then
+  cat "$3" >> "${SK_FIX_BRIEF:-/dev/null}"
+fi
+exit "${SK_SELF_EXIT:-0}"
+EOF
+chmod +x "$SK/bin/gsp-shim"
+# skres <cache> <head> <arm> [KEY=VAL...] : one `skeptic_resolve` in the
+# sourced library, with `$0` the shim above.
+skres() {
+  SKC=$1; SKRC=0
+  local c=$1 h=$2 arm=$3; shift 3
+  printf 'ready_ack_write 1 READY "%s"\n' "$h" > "$c/snip.sh"
+  printf 'skeptic_resolve "%s" 1 "%s"\n' "$arm" "$h" >> "$c/snip.sh"
+  printf 'echo "the hand-off block" > "$GSP_CACHE/handoff"\n' >> "$c/snip.sh"
+  env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" \
+      TMPDIR="${TMPDIR:-/tmp}" GSP_REPO=fixture/skeptic GSP_CACHE="$c" \
+      GSP_MAIN="$SK/fix/corpus" GSP_REVIEWS="$c/reviews" \
+      GSP_WORKTREES="$c/wt" GOOSE_RECIPE_PATH="$SK/recipes" \
+      GOOSE_SESSIONS_DB="$c/absent.db" \
+      GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_VERDICT_LIB="$SKVERD" \
+      GSP_QUOTA=off GSP_RETRO=0 GSP_NO_FALLBACK=1 \
+      SK_HEAD="$h" SK_GH_CALLS="$c/gh.calls" \
+      SK_GOOSE_CALLS="$c/goose.calls" SK_POSTED="$c/posted" \
+      SK_SELF_CALLS="$c/self.calls" SK_FIX_BRIEF="$c/fix.brief" \
+      "$@" \
+      bash -euo pipefail -c 'source "$1"; source "$2"' \
+      "$SK/bin/gsp-shim" "$SKLIBSH" "$c/snip.sh" \
+      > "$c/res.out" 2> "$c/res.err" || SKRC=$?
+}
+# skseedm <cache> <head> <verdict> <mode> : a record of either mode.
+skseedm() {
+  local c=$1 h=$2 v=$3 m=$4 pts='[]'
+  [[ $v == PROCEED ]] \
+    || pts='[{"what":"the lane is wider than the problem",
+"alternative":"one arm, not seven","evidence":"bin/tool:1"}]'
+  mkdir -p "$c"
+  skenv "$c/env.json" "$m" "$v" "$h" "$(tr -d '\n' <<<"$pts")"
+  python3 "$SKLIB_SRC" record write 1 "$h" --cache "$c" \
+    --parsed "$c/env.json" --mode "$m" --run 1 --digest "d$h" > /dev/null
+}
+
+# --- FR-033: the one retry, on the named fallback rung ---------------
+# "Rung 0 plus the one named fallback", and never a third rung. WHICH of
+# the two spends the retry depends on how the first attempt failed, and
+# both shapes are driven here.
+#
+# Shape 1 - a RUNG failure. `goose_run` walks down to the named fallback
+# rung inside one call, because `skeptic` is in INDEP_CHECKING_ROLES and
+# `indep_fallback_vars` appends GSP_SKEPTIC_FALLBACK_* last (FR-024).
+# So the rung-0 failure is retried on that rung and THAT rung's verdict
+# is what gets posted - with no `implicit-unavailable` record.
+cat > "$SK/bin/goose-flaky" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${SK_GOOSE_CALLS:-/dev/null}"
+n="${SK_FLAKY_COUNT:-/dev/null}"
+c=0; [[ -r $n ]] && c=$(cat "$n")
+c=$(( c + 1 )); echo "$c" > "$n"
+echo "goose is ready"
+# Fail every attempt the case says to, then answer.
+if (( c <= ${SK_FLAKY_FAIL:-1} )); then
+  echo "this rung failed"; exit 1
+fi
+[[ -z ${SK_ENVELOPE:-} ]] || cat "$SK_ENVELOPE"
+exit 0
+EOF
+chmod +x "$SK/bin/goose-flaky"
+_SKR1="$SK/run-fr033-retry"; mkdir -p "$_SKR1"
+SK_FILES=$(skfiles fr033 specs/features/thing/FIX_SPECIFICATION.md)
+skenv "$SK/env-fr033.json" spec PROCEED "$SK_CORPUS_HEAD" '[]'
+cp "$SK/bin/goose" "$SK/bin/goose.real"
+cp "$SK/bin/goose-flaky" "$SK/bin/goose"
+# GSP_NO_FALLBACK stays 1, which is what makes this case precise: the
+# ordinary ladder is cut, so the ONLY rung below rung 0 is the named
+# fallback - "not cut by GSP_NO_FALLBACK" (FR-024).
+skarm "$_SKR1" "$SK_CORPUS_HEAD" "$SK_FILES" "$SK/env-fr033.json" \
+  GSP_SKEPTIC_FALLBACK_PROVIDER=fbprov \
+  GSP_SKEPTIC_FALLBACK_MODEL=fbmodel \
+  SK_FLAKY_FAIL=1 SK_FLAKY_COUNT="$_SKR1/flaky.n"
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-033 the fallback-rung retry did not succeed ($SKRC):
+$(tail -5 "$_SKR1/err")"; ok
+[[ $(cat "$_SKR1/flaky.n") -eq 2 ]] \
+  || fail "FR-033 the arm asked $(cat "$_SKR1/flaky.n") rungs, want
+exactly 2 - rung 0 plus the one named fallback, never a third"; ok
+grep -q 'fbprov' "$_SKR1/goose.calls" \
+  || fail "FR-033 the retry did not run on the named fallback rung:
+$(grep -o '\-\-provider [a-z_]*' "$_SKR1/goose.calls")"; ok
+grep -q 'implicit-unavailable' "$_SKR1/skeptic"/pr1-*.json \
+  && fail "FR-033 a successful retry still wrote an
+implicit-unavailable record"; ok
+grep -q 'verdict=PROCEED' "$_SKR1/posted" \
+  || fail "FR-033 the retry's own verdict was not posted:
+$(cat "$_SKR1/posted" 2>/dev/null)"; ok
+
+# Shape 1, both rungs failing: the record resolves
+# `answered: implicit-unavailable`, the comment says so, `gsp ready`
+# passes, and NO third rung is ever asked.
+_SKR1B="$SK/run-fr033-bothfail"; mkdir -p "$_SKR1B"
+skarm "$_SKR1B" "$SK_CORPUS_HEAD" "$SK_FILES" "$SK/env-fr033.json" \
+  GSP_SKEPTIC_FALLBACK_PROVIDER=fbprov \
+  GSP_SKEPTIC_FALLBACK_MODEL=fbmodel \
+  SK_FLAKY_FAIL=9 SK_FLAKY_COUNT="$_SKR1B/flaky.n"
+[[ $SKRC -ne 0 ]] \
+  || fail "FR-021 a double rung failure exited 0"; ok
+[[ $(cat "$_SKR1B/flaky.n") -eq 2 ]] \
+  || fail "FR-033 a double rung failure asked $(cat "$_SKR1B/flaky.n")
+rungs, want exactly 2 - no third rung is ever tried"; ok
+grep -q '"answered": "implicit-unavailable"' \
+  "$_SKR1B/skeptic"/pr1-*.json \
+  || fail "FR-033 a double rung failure did not resolve
+implicit-unavailable: $(cat "$_SKR1B/skeptic"/pr1-*.json)"; ok
+grep -q 'could not run on either rung' "$_SKR1B/posted" \
+  || fail "FR-033 the comment does not state the double failure:
+$(cat "$_SKR1B/posted" 2>/dev/null)"; ok
+skready "$_SKR1B" "$SK_CORPUS_HEAD"
+[[ $SKRC -ne 7 ]] \
+  || fail "FR-033 gsp ready still refused after the retry was spent:
+$(tail -5 "$_SKR1B/ready.err")"; ok
+
+# Shape 2 - an ENVELOPE failure. `goose_run` exits 0, so no rung was
+# asked twice; the arm's own loop spends the one retry on the named
+# rung. Here the first attempt answers with junk and the second with a
+# valid envelope, so the retry is the only thing that can produce it.
+cat > "$SK/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${SK_GOOSE_CALLS:-/dev/null}"
+n="${SK_FLAKY_COUNT:-/dev/null}"
+c=0; [[ -r $n ]] && c=$(cat "$n")
+c=$(( c + 1 )); echo "$c" > "$n"
+echo "goose is ready"
+if (( c == 1 )); then echo "no envelope at all, just narration"; exit 0; fi
+[[ -z ${SK_ENVELOPE:-} ]] || cat "$SK_ENVELOPE"
+exit 0
+EOF
+chmod +x "$SK/bin/goose"
+_SKR1C="$SK/run-fr033-envretry"; mkdir -p "$_SKR1C"
+skarm "$_SKR1C" "$SK_CORPUS_HEAD" "$SK_FILES" "$SK/env-fr033.json" \
+  GSP_SKEPTIC_FALLBACK_PROVIDER=fbprov \
+  GSP_SKEPTIC_FALLBACK_MODEL=fbmodel \
+  SK_FLAKY_COUNT="$_SKR1C/flaky.n"
+cp "$SK/bin/goose.real" "$SK/bin/goose"
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-033 the envelope retry did not succeed ($SKRC):
+$(tail -5 "$_SKR1C/err")"; ok
+[[ $(cat "$_SKR1C/flaky.n") -eq 2 ]] \
+  || fail "FR-033 the envelope retry asked $(cat "$_SKR1C/flaky.n")
+rungs, want exactly 2"; ok
+grep -q 'fbprov' "$_SKR1C/goose.calls" \
+  || fail "FR-033 the envelope retry did not use the named rung"; ok
+[[ $(cat "$_SKR1C/skeptic/pr1.runs") -eq 2 ]] \
+  || fail "FR-019/FR-033 the envelope retry charged
+$(cat "$_SKR1C/skeptic/pr1.runs") runs of the cap, want 2"; ok
+grep -q 'verdict=PROCEED' "$_SKR1C/posted" \
+  || fail "FR-033 the envelope retry's verdict was not posted"; ok
+grep -q 'implicit-unavailable' "$_SKR1C/skeptic"/pr1-*.json \
+  && fail "FR-033 a successful envelope retry wrote an
+implicit-unavailable record"; ok
+
+# --- FR-034: a code-mode SLIMMER runs one automatic fix round -------
+_SKR2="$SK/run-fr034-slimmer"; mkdir -p "$_SKR2"
+skseedm "$_SKR2" cafe00000001 SLIMMER code
+skres "$_SKR2" cafe00000001 build
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-034 the auto-slimmer resolution exited $SKRC, want 0:
+$(tail -5 "$_SKR2/res.err")"; ok
+[[ $(sknum "$_SKR2/self.calls" '^fix 1 ') -eq 1 ]] \
+  || fail "FR-034 the resolution made $(sknum "$_SKR2/self.calls" \
+'^fix 1 ') fix invocations, want exactly 1:
+$(cat "$_SKR2/self.calls" 2>/dev/null)"; ok
+grep -q 'one arm, not seven' "$_SKR2/fix.brief" \
+  || fail "FR-034 the fix brief does not carry the Skeptic's own named
+alternative: $(cat "$_SKR2/fix.brief" 2>/dev/null)"; ok
+grep -q '"answered": "auto-slimmer"' \
+  "$_SKR2/skeptic/pr1-cafe00000001.json" \
+  || fail "FR-034 the record does not read answered: auto-slimmer:
+$(cat "$_SKR2/skeptic/pr1-cafe00000001.json")"; ok
+[[ $(skincident skeptic-auto-slimmer) -eq 1 ]] \
+  || fail "FR-034 no skeptic-auto-slimmer row was written"; ok
+python3 "$SKLIB_SRC" record answered 1 cafe00000001 --cache "$_SKR2" \
+  || fail "FR-034 an auto-slimmer record is not answered (FR-014)"; ok
+[[ -r "$_SKR2/handoff" ]] \
+  || fail "FR-034 the arm did not reach its hand-off block"; ok
+# FR-019/FR-034: a second resolution of the SAME head does not trigger a
+# second fix round - the head is resolved, so nothing is re-raised.
+skres "$_SKR2" cafe00000001 build
+[[ $(sknum "$_SKR2/self.calls" '^fix 1 ') -eq 1 ]] \
+  || fail "FR-034 a second pass triggered a second fix round"; ok
+# The fix brief is NOT a round artefact (FR-019): it never matches the
+# glob `posted_round` and `next_round` read.
+[[ -z $(find "$_SKR2" -maxdepth 1 -name 'pr1-round*.md' -print -quit) ]] \
+  || fail "FR-034 the fix brief was written as a round artefact"; ok
+# FR-034's EXCEPTION: the fix writer reports that taking the alternative
+# would break an acceptance criterion, so it is NOT taken.
+_SKR3="$SK/run-fr034-exception"; mkdir -p "$_SKR3"
+skseedm "$_SKR3" cafe00000002 SLIMMER code
+skres "$_SKR3" cafe00000002 build SK_FIX_EXC=FR-007
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-034 the auto-proceed exception exited $SKRC, want 0:
+$(tail -5 "$_SKR3/res.err")"; ok
+grep -q '"answered": "auto-proceed"' \
+  "$_SKR3/skeptic/pr1-cafe00000002.json" \
+  || fail "FR-034 the exception did not record answered: auto-proceed"; ok
+grep -q 'FR-007' "$_SKR3/skeptic/pr1-cafe00000002.json" \
+  || fail "FR-034 the auto-proceed record does not name the criterion:
+$(cat "$_SKR3/skeptic/pr1-cafe00000002.json")"; ok
+awk -F'\t' '$3=="skeptic-auto-proceed"{print $6}' \
+  "$_SKR3/incidents.log" | grep -q 'FR-007' \
+  || fail "FR-034 the incident row does not name the criterion"; ok
+python3 "$SKLIB_SRC" record answered 1 cafe00000002 --cache "$_SKR3" \
+  || fail "FR-034 an auto-proceed record is not answered (FR-014)"; ok
+# ... and the same exception written the way the brief's own example
+# shows it: backtick-quoted. The id must reach the record, the incident
+# row and the operator note with no stray punctuation attached, or the
+# criterion the next review round is told to check does not exist.
+_SKR3B="$SK/run-fr034-exc-ticked"; mkdir -p "$_SKR3B"
+skseedm "$_SKR3B" cafe0000002b SLIMMER code
+skres "$_SKR3B" cafe0000002b build SK_FIX_EXC=FR-008 SK_FIX_EXC_WRAP='`'
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-034 the quoted exception exited $SKRC, want 0:
+$(tail -5 "$_SKR3B/res.err")"; ok
+_SKJ3B="$_SKR3B/skeptic/pr1-cafe0000002b.json"
+grep -q '"answered": "auto-proceed"' "$_SKJ3B" \
+  || fail "FR-034 the quoted exception did not record auto-proceed"; ok
+grep -q 'acceptance criterion FR-008"' "$_SKJ3B" \
+  || fail "FR-034 the quoted criterion id reached the record unclean:
+$(cat "$_SKJ3B")"; ok
+awk -F'\t' '$3=="skeptic-auto-proceed"{print $6}' \
+  "$_SKR3B/incidents.log" | grep -qx 'criterion=FR-008' \
+  || fail "FR-034 the quoted criterion id reached the incident row
+unclean: $(awk -F'\t' '$3=="skeptic-auto-proceed"{print $6}' \
+  "$_SKR3B/incidents.log")"; ok
+# §5.9: a resolution step that does NOT complete is the ONLY exit 7, and
+# it leaves the READY acknowledgement exactly where it was.
+_SKR4="$SK/run-fr034-failed"; mkdir -p "$_SKR4"
+skseedm "$_SKR4" cafe00000003 SLIMMER code
+skres "$_SKR4" cafe00000003 build SK_SELF_EXIT=1
+[[ $SKRC -eq 7 ]] \
+  || fail "FR-022 a fix round that died exited $SKRC, want 7:
+$(tail -5 "$_SKR4/res.err")"; ok
+[[ ! -r "$_SKR4/handoff" ]] \
+  || fail "FR-022 the hand-off block ran past a failed resolution"; ok
+grep -q 'gsp skeptic 1' "$_SKR4/res.err" \
+  || fail "FR-022 the exit-7 message does not name the resume command"; ok
+grep -q 'does NOT wait on you' "$_SKR4/res.err" \
+  || fail "FR-022 the exit-7 message does not say it waits on no one -
+OD-GSP-SKEPTIC-001-019"; ok
+grep -q '^sha=cafe00000003$' "$_SKR4/ready-ack-pr1" \
+  || fail "FR-022 an exit-7 case moved the READY ack:
+$(cat "$_SKR4/ready-ack-pr1" 2>/dev/null)"; ok
+[[ $(skincident skeptic-stop) -eq 1 ]] \
+  || fail "FR-027 a failed resolution wrote $(skincident skeptic-stop)
+skeptic-stop rows, want exactly 1"; ok
+
+# --- FR-035: a spec-mode SLIMMER is resolved by the owner's merge ----
+# The merged case: `answered: merge` the first time any gsp command
+# reads a record whose PR the gh API reports merged, and `gsp build-pr`
+# then passes at exit 0.
+_SKR5="$SK/run-fr035-merged"; mkdir -p "$_SKR5"
+skseedm "$_SKR5" cafe00000004 SLIMMER spec
+python3 "$SKLIB_SRC" record answered 1 cafe00000004 --cache "$_SKR5" \
+  && fail "FR-035 an unmerged spec SLIMMER already reads answered"; ok
+skres "$_SKR5" cafe00000004 define SK_STATE=MERGED
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-035 a merged spec SLIMMER exited $SKRC, want 0:
+$(tail -5 "$_SKR5/res.err")"; ok
+grep -q '"answered": "merge"' "$_SKR5/skeptic/pr1-cafe00000004.json" \
+  || fail "FR-035 a merged spec PR's SLIMMER was not resolved 'merge':
+$(cat "$_SKR5/skeptic/pr1-cafe00000004.json")"; ok
+[[ $(skincident skeptic-merge-resolved) -eq 1 ]] \
+  || fail "FR-035 no skeptic-merge-resolved row was written"; ok
+python3 "$SKLIB_SRC" record answered 1 cafe00000004 --cache "$_SKR5" \
+  || fail "FR-035 an 'answered: merge' record is not answered"; ok
+[[ $(sknum "$_SKR5/self.calls" '^specpr') -eq 0 ]] \
+  || fail "FR-035 a merged spec PR still ran a specpr round"; ok
+# The open case: no brief to check the alternative against, so the arm
+# takes no action and the PR proceeds as drafted, pending the merge -
+# and it is never an exit 7 (FR-035, FR-018).
+_SKR6="$SK/run-fr035-open"; mkdir -p "$_SKR6"
+skseedm "$_SKR6" cafe00000005 SLIMMER spec
+skres "$_SKR6" cafe00000005 specloop SK_STATE=OPEN
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-035 an OPEN spec SLIMMER exited $SKRC, want 0 - the merge
+is the resolution and this must never block:
+$(tail -5 "$_SKR6/res.err")"; ok
+# FR-035's specpr round is a MAY this arm declines, and the reason is
+# asserted rather than assumed: no brief reaches this lane (§2.2, §5.3),
+# which is the branch FR-035 resolves by proceeding as drafted. A run
+# that took the round anyway would be acting on a contradiction check
+# nothing here is able to make.
+[[ $(sknum "$_SKR6/self.calls" '^specpr') -eq 0 ]] \
+  || fail "FR-035 the optional specpr round ran even though no brief
+reaches this lane to check the alternative against"; ok
+grep -q 'no brief reaches this lane' "$_SKR6/res.err" \
+  || fail "FR-035 the arm does not say WHY it declined the optional
+specpr round: $(tail -5 "$_SKR6/res.err")"; ok
+grep -q 'proceeds as drafted\|proceeding as drafted' "$_SKR6/res.err" \
+  || fail "FR-035 the arm does not say the PR proceeds as drafted"; ok
+grep -q 'resolved by your merge' "$_SKR6/res.err" \
+  || fail "FR-035 the arm does not say the merge is the resolution:
+$(tail -5 "$_SKR6/res.err")"; ok
+[[ -r "$_SKR6/handoff" ]] \
+  || fail "FR-035 an open spec SLIMMER did not reach the hand-off"; ok
+
+# --- FR-036: RECONSIDER parks the PR and the lane moves on ----------
+_SKR7="$SK/run-fr036-park"; mkdir -p "$_SKR7"
+skseedm "$_SKR7" cafe00000006 RECONSIDER code
+skres "$_SKR7" cafe00000006 loop
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-036 a parked PR exited $SKRC, want 0 - the lane moves on:
+$(tail -5 "$_SKR7/res.err")"; ok
+[[ $(skgh 'pr ready') -ge 1 ]] \
+  || fail "FR-036 the PR was never made a draft:
+$(cat "$_SKR7/gh.calls")"; ok
+grep -q 'pr ready 1 .*--undo' "$_SKR7/gh.calls" \
+  || fail "FR-036 the draft call is not 'gh pr ready --undo'"; ok
+grep -q 'pr edit 1 .*--add-label gsp:reconsider' "$_SKR7/gh.calls" \
+  || fail "FR-036 the gsp:reconsider label was never applied"; ok
+[[ $(skposts) -ge 1 ]] \
+  || fail "FR-036 no park comment was posted"; ok
+# FR-036: the heading states the PR is parked pending the owner's
+# merge or close - both halves, in the heading itself.
+grep -q '^## Parked pending your merge or close' "$_SKR7/posted" \
+  || fail "FR-036 the park comment's heading does not state that the PR
+is parked pending the owner's merge or close:
+$(cat "$_SKR7/posted")"; ok
+grep -q 'one arm, not seven' "$_SKR7/posted" \
+  || fail "FR-036 the park comment does not carry the points"; ok
+# FR-011/FR-036: the verdict comment's own OWNER block offers the
+# owner "merge, close" and nothing else. The `gsp decide --skeptic
+# proceed|slimmer` override line is appended on every OTHER non-PROCEED
+# verdict, but never here: on a parked PR §5.7's override IS the merge
+# or the close that `Default taken:` already names, so printing the flag
+# would contradict the `Options:` line two lines above it and offer an
+# outcome this block does not.
+_SKP7=$(python3 "$SKLIB_SRC" record path 1 cafe00000006 --cache "$_SKR7")
+python3 "$SKLIB_SRC" render "$_SKP7" --pr 1 > "$_SKR7/rendered.md"
+grep -q '^Options: merge, close$' "$_SKR7/rendered.md" \
+  || fail "FR-011 a RECONSIDER block does not offer merge, close:
+$(cat "$_SKR7/rendered.md")"; ok
+grep -q -- '--skeptic proceed|slimmer' "$_SKR7/rendered.md" \
+  && fail "FR-036 a RECONSIDER block offers proceed|slimmer, which
+contradicts its own 'Options: merge, close' line and points the owner
+at an outcome the block does not offer:
+$(cat "$_SKR7/rendered.md")"; ok
+# ... and the same exclusion did not silently drop the line everywhere:
+# a code-mode SLIMMER, which §5.7's override is genuinely for, keeps it.
+skseedm "$SK/run-fr036-slimline" cafe00000066 SLIMMER code
+_SKP7B=$(python3 "$SKLIB_SRC" record path 1 cafe00000066 \
+           --cache "$SK/run-fr036-slimline")
+python3 "$SKLIB_SRC" render "$_SKP7B" --pr 1 \
+  | grep -q -- '--skeptic proceed|slimmer' \
+  || fail "FR-015 a SLIMMER block lost the owner's override line"; ok
+unset _SKP7 _SKP7B
+grep -q '"answered": "parked"' "$_SKR7/skeptic/pr1-cafe00000006.json" \
+  || fail "FR-036 the record does not read answered: parked"; ok
+[[ $(skincident skeptic-parked) -eq 1 ]] \
+  || fail "FR-036 no skeptic-parked row was written"; ok
+# FR-014/FR-036: `parked` is a RESOLUTION and is never "answered" -
+# nothing routes a draft PR back through `gsp ready` to ask.
+python3 "$SKLIB_SRC" record answered 1 cafe00000006 --cache "$_SKR7" \
+  && fail "FR-014 a parked record reads as answered"; ok
+[[ $(python3 "$SKLIB_SRC" record resolution 1 cafe00000006 \
+       --cache "$_SKR7") == parked ]] \
+  || fail "FR-016 a parked record does not report 'parked'"; ok
+# The operator-facing report names the parked PR by number, and the arm
+# exits before any `goose_run ready` (FR-036).
+grep -q 'parked: #1' "$_SKR7/res.out" \
+  || fail "FR-036 the report does not name the parked PR by number:
+$(cat "$_SKR7/res.out")"; ok
+[[ $(skgoose) -eq 0 ]] \
+  || fail "FR-036 a parked PR still spent a model call"; ok
+[[ ! -r "$_SKR7/handoff" ]] \
+  || fail "FR-036 the lane ran past the park into its hand-off block"; ok
+# A second pass over a parked head reports it parked again and still
+# exits 0 - the park is idempotent and never becomes a stop.
+skres "$_SKR7" cafe00000006 loop
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-036 a second pass over a parked PR exited $SKRC, want 0"; ok
+
+# FR-036/FR-022: a park whose GitHub side did not happen is NOT a park.
+# All three mutations go through `gh_try`, and `answered: parked` is
+# written only once the draft, the label and the comment have all
+# landed. Any of them failing is §5.9's transient stop - exit 7, the
+# record left pending, nothing claimed to the operator - and the next
+# run of the same lane completes the park, because the plan for a
+# pending RECONSIDER still reads `park parked`.
+#
+# The shape this guards against: a record written `parked` whichever of
+# the three failed. `parked` plans `report-parked` for ever after, so
+# nothing would retry it, and the PR would sit open, unlabelled and
+# carrying no explanation behind a record saying otherwise.
+_n=0
+for _case in 'draft:pr ready' 'label:pr edit' 'comment:pr comment'; do
+  _w=${_case%%:*}; _p=${_case#*:}
+  _n=$(( _n + 1 )); _h=$(printf 'cafe0000007%d' "$_n")
+  _c="$SK/run-fr036-parkfail-$_w"; mkdir -p "$_c"
+  skseedm "$_c" "$_h" RECONSIDER code
+  skres "$_c" "$_h" loop SK_GH_FAIL="$_p"
+  [[ $SKRC -eq 7 ]] \
+    || fail "FR-022 a park whose $_w call failed exited $SKRC, want 7 -
+an arm that cannot finish its own resolution stops, and the next run
+resumes it: $(tail -5 "$_c/res.err")"
+  grep -q '"answered": "parked"' "$_c/skeptic/pr1-$_h.json" \
+    && fail "FR-036 a park whose $_w call failed was still recorded
+parked - the record claims a park whose effects never happened:
+$(cat "$_c/skeptic/pr1-$_h.json")"
+  [[ $(python3 "$SKLIB_SRC" record resolution 1 "$_h" --cache "$_c") \
+       == pending ]] \
+    || fail "FR-016 a park whose $_w call failed left the record
+resolved '$(python3 "$SKLIB_SRC" record resolution 1 "$_h" \
+--cache "$_c")', want pending"
+  [[ $(python3 "$SKLIB_SRC" record plan 1 "$_h" --cache "$_c") \
+       == 'park parked' ]] \
+    || fail "FR-036 after a failed $_w call the plan reads
+'$(python3 "$SKLIB_SRC" record plan 1 "$_h" --cache "$_c")', so the
+next run would not retry the park"
+  [[ $(skincident skeptic-parked) -eq 0 ]] \
+    || fail "FR-036 a park whose $_w call failed still wrote a
+skeptic-parked row"
+  [[ $(skincident skeptic-stop) -eq 1 ]] \
+    || fail "FR-027 a park whose $_w call failed wrote
+$(skincident skeptic-stop) skeptic-stop rows, want exactly 1"
+  grep -q 'parked: #1' "$_c/res.out" \
+    && fail "FR-036 the arm reported #1 as parked after its $_w call
+failed: $(cat "$_c/res.out")"
+  grep -q 'NOT parked' "$_c/res.err" \
+    || fail "FR-036 the arm does not say the PR is NOT parked after its
+$_w call failed: $(tail -5 "$_c/res.err")"
+  # ... and the next run of the same lane, with GitHub answering again,
+  # completes the park it left pending.
+  skres "$_c" "$_h" loop
+  [[ $SKRC -eq 0 ]] \
+    || fail "FR-036 the run after a failed $_w call exited $SKRC, want
+0: $(tail -5 "$_c/res.err")"
+  grep -q '"answered": "parked"' "$_c/skeptic/pr1-$_h.json" \
+    || fail "FR-036 the park left pending by a failed $_w call was
+never completed by the next run: $(cat "$_c/skeptic/pr1-$_h.json")"
+  grep -q 'parked: #1' "$_c/res.out" \
+    || fail "FR-036 the completing run does not report the parked PR by
+number: $(cat "$_c/res.out")"
+  [[ $(skincident skeptic-parked) -eq 1 ]] \
+    || fail "FR-036 the completing run wrote
+$(skincident skeptic-parked) skeptic-parked rows, want exactly 1"
+done; unset _case _w _p _c _h _n; ok
+
+# --- FR-014: all six `answered` cases, with no decision object ------
+# §5.7's six resolutions, asserted together so the set is visible as a
+# set. `parked` is the seventh value and the only one never answered.
+_SKR8="$SK/run-fr014-six"; mkdir -p "$_SKR8"
+_n=0
+for _case in 'PROCEED:code:implicit' 'SLIMMER:code:auto-slimmer' \
+             'SLIMMER:code:auto-proceed' 'SLIMMER:spec:merge' \
+             'RECONSIDER:code:parked'; do
+  _v=${_case%%:*}; _rest=${_case#*:}; _m=${_rest%%:*}; _a=${_rest#*:}
+  _n=$(( _n + 1 )); _h=$(printf 'feed0000000%d' "$_n")
+  skseedm "$_SKR8/$_n" "$_h" "$_v" "$_m"
+  [[ $_a == implicit ]] \
+    || python3 "$SKLIB_SRC" record resolve 1 "$_h" --cache "$_SKR8/$_n" \
+         --answered "$_a" > /dev/null
+  grep -q '"decision"' "$_SKR8/$_n/skeptic/pr1-$_h.json" \
+    && fail "FR-014 the $_a fixture carries a decision object"
+  if [[ $_a == parked ]]; then
+    python3 "$SKLIB_SRC" record answered 1 "$_h" --cache "$_SKR8/$_n" \
+      && fail "FR-014 '$_a' reports answered"
+  else
+    python3 "$SKLIB_SRC" record answered 1 "$_h" --cache "$_SKR8/$_n" \
+      || fail "FR-014 '$_a' does not report answered with no decision
+object present"
+  fi
+  [[ $(python3 "$SKLIB_SRC" record resolution 1 "$_h" \
+         --cache "$_SKR8/$_n") == "$_a" ]] \
+    || fail "FR-016 the $_a fixture does not report '$_a'"
+done; unset _case _v _rest _m _a _n _h; ok
+# The sixth: `implicit-unavailable`, which has no verdict in the enum.
+_SKR9="$SK/run-fr014-unavail"; mkdir -p "$_SKR9"
+python3 "$SKLIB_SRC" record write 1 beef00000001 --cache "$_SKR9" \
+  --mode code --run 1 --digest dbeef --unavailable > /dev/null
+python3 "$SKLIB_SRC" record answered 1 beef00000001 --cache "$_SKR9" \
+  && fail "FR-014 an unretried unavailable reports answered"; ok
+python3 "$SKLIB_SRC" record resolve 1 beef00000001 --cache "$_SKR9" \
+  --answered implicit-unavailable > /dev/null
+python3 "$SKLIB_SRC" record answered 1 beef00000001 --cache "$_SKR9" \
+  || fail "FR-014 'implicit-unavailable' does not report answered"; ok
+# A resolution this unit does not name is refused, not written: the
+# vocabulary is closed (FR-014).
+python3 "$SKLIB_SRC" record resolve 1 beef00000001 --cache "$_SKR9" \
+  --answered whatever > /dev/null 2>&1 \
+  && fail "FR-014 the helper accepted a resolution FR-014 never names"; ok
+
+# --- FR-033 to FR-036 / H-02: `record plan`, the one state machine ---
+# The verdict-and-mode mapping FR-033 to FR-036 define is encoded ONCE,
+# in `gsp-skeptic`, and `record plan` is how the arm reads it: one line,
+# `<action> <resolution>`. These cases drive every verdict against every
+# mode, plus every resolved record, so a second copy of the mapping
+# cannot be introduced in shell without one of them going red.
+#
+# `skplan <cache> <head>` : the line `record plan` prints.
+skplan() {
+  python3 "$SKLIB_SRC" record plan 1 "$2" --cache "$1"
+}
+_SKPL="$SK/run-plan"; mkdir -p "$_SKPL"
+_n=0
+# <verdict>:<mode>:<action> <resolution>, for an UNRESOLVED record -
+# what §5.9 still asks the arm to run.
+for _case in 'PROCEED:spec:done implicit' \
+             'PROCEED:code:done implicit' \
+             'SLIMMER:spec:specpr-round merge' \
+             'SLIMMER:code:fix-round auto-slimmer-pending' \
+             'RECONSIDER:spec:park parked' \
+             'RECONSIDER:code:park parked'; do
+  _v=${_case%%:*}; _rest=${_case#*:}; _m=${_rest%%:*}; _w=${_rest#*:}
+  _n=$(( _n + 1 )); _h=$(printf 'd00d0000000%d' "$_n")
+  skseedm "$_SKPL/$_n" "$_h" "$_v" "$_m"
+  [[ $(skplan "$_SKPL/$_n" "$_h") == "$_w" ]] \
+    || fail "FR-033-FR-036 a $_m-mode $_v plans
+'$(skplan "$_SKPL/$_n" "$_h")', want '$_w'"
+done; unset _case _v _rest _m _w; ok
+# `unavailable` has no mode of its own in the enum, and its plan turns
+# on the ONE retry rather than on the mode: unspent is a stop the next
+# run of the same lane resumes, and spent is the resolution FR-033
+# names. Both modes are driven, because the record carries one.
+for _m in spec code; do
+  _n=$(( _n + 1 )); _h=$(printf 'd00d0000000%d' "$_n")
+  mkdir -p "$_SKPL/$_n"
+  python3 "$SKLIB_SRC" record write 1 "$_h" --cache "$_SKPL/$_n" \
+    --mode "$_m" --run 1 --digest "d$_h" --unavailable > /dev/null
+  [[ $(skplan "$_SKPL/$_n" "$_h") == 'stop unavailable-retry' ]] \
+    || fail "FR-033 a $_m-mode unavailable with its retry unspent plans
+'$(skplan "$_SKPL/$_n" "$_h")', want 'stop unavailable-retry'"
+  # The retry spent but the resolution not yet written: the step died
+  # mid-way, so this is §5.9's transient stop and never a fall-through.
+  python3 "$SKLIB_SRC" record retried 1 "$_h" --cache "$_SKPL/$_n" \
+    > /dev/null
+  [[ $(skplan "$_SKPL/$_n" "$_h") == 'stop implicit-unavailable' ]] \
+    || fail "FR-033 a $_m-mode unavailable whose retry is spent but
+whose resolution was never written plans
+'$(skplan "$_SKPL/$_n" "$_h")', want 'stop implicit-unavailable'"
+done; unset _m
+# Every RESOLVED record: nothing left to run. `parked` is the single
+# exception - it owes the operator its report every time (FR-036).
+for _case in 'implicit-unavailable:done' 'auto-slimmer:done' \
+             'auto-proceed:done' 'merge:done' \
+             'parked:report-parked'; do
+  _a=${_case%%:*}; _act=${_case#*:}
+  _n=$(( _n + 1 )); _h=$(printf 'd00d0000000%d' "$_n")
+  skseedm "$_SKPL/$_n" "$_h" SLIMMER code
+  python3 "$SKLIB_SRC" record resolve 1 "$_h" --cache "$_SKPL/$_n" \
+    --answered "$_a" > /dev/null
+  [[ $(skplan "$_SKPL/$_n" "$_h") == "$_act $_a" ]] \
+    || fail "FR-033-FR-036 a record resolved '$_a' plans
+'$(skplan "$_SKPL/$_n" "$_h")', want '$_act $_a'"
+done; unset _case _a _act
+# FR-015: the owner's own override outranks every rule above it, and it
+# too leaves the arm nothing to run.
+for _o in proceed slimmer; do
+  _n=$(( _n + 1 )); _h=$(printf 'd00d0000000%d' "$_n")
+  skseedm "$_SKPL/$_n" "$_h" SLIMMER code
+  python3 "$SKLIB_SRC" record decide 1 "$_h" --cache "$_SKPL/$_n" \
+    --outcome "$_o" --by fixture-owner > /dev/null
+  [[ $(skplan "$_SKPL/$_n" "$_h") == "done $_o" ]] \
+    || fail "FR-015 an owner override '$_o' plans
+'$(skplan "$_SKPL/$_n" "$_h")', want 'done $_o'"
+done; unset _o _n _h
+# No record at all is exit 1 and no plan - the arm's own no-record stop
+# is what handles that, and `record plan` never invents one.
+python3 "$SKLIB_SRC" record plan 1 d00dffffffff --cache "$_SKPL" \
+  > /dev/null 2>&1 \
+  && fail "FR-033-FR-036 record plan answered for a head with no
+record"; ok
+# H-02, the finding this subcommand exists for: `skeptic_resolve` in
+# bin/gsp EXECUTES the plan and encodes no part of the mapping itself.
+# No verdict name and no mode name appears in its body - if one comes
+# back, the state machine is encoded twice again.
+_SKPLFN=$(awk '/^skeptic_resolve\(\) \{/{p=1} p{print} p && /^\}$/{exit}' \
+            "$repo/bin/gsp")
+[[ -n $_SKPLFN ]] \
+  || fail "H-02 skeptic_resolve was not found in bin/gsp"; ok
+grep -q 'record plan\|skeptic_rec plan' <<<"$_SKPLFN" \
+  || fail "H-02 skeptic_resolve does not read its action from
+gsp-skeptic's own 'record plan':
+$_SKPLFN"; ok
+for _tok in SLIMMER RECONSIDER PROCEED 'mode == spec' 'mode == code'; do
+  grep -q "$_tok" <<<"$(grep -v '^ *#' <<<"$_SKPLFN")" \
+    && fail "H-02 skeptic_resolve still branches on '$_tok' - the
+verdict-resolution policy of FR-033 to FR-036 is encoded a second time
+in shell, and gsp-skeptic's planned_resolution() already owns it:
+$_SKPLFN"
+done; unset _tok _SKPLFN; ok
+
+# --- FR-022: the hand-off block names the resolution ----------------
+# FR-022: "once a resolution completes the arm prints its normal
+# hand-off block, naming which resolution fired". Asserted for all four
+# fall-through resolutions, each in its own cache.
+_n=0
+for _case in 'PROCEED:code:implicit' \
+             'SLIMMER:code:auto-slimmer' \
+             'SLIMMER:code:auto-proceed' \
+             'unavailable:code:implicit-unavailable'; do
+  _v=${_case%%:*}; _rest=${_case#*:}; _m=${_rest%%:*}; _a=${_rest#*:}
+  _n=$(( _n + 1 )); _h=$(printf 'ace000000%03d' "$_n")
+  _c="$SK/run-fr022-handoff-$_n"; mkdir -p "$_c"
+  if [[ $_v == unavailable ]]; then
+    python3 "$SKLIB_SRC" record write 1 "$_h" --cache "$_c" --mode "$_m" \
+      --run 1 --digest "d$_h" --unavailable > /dev/null
+  else
+    skseedm "$_c" "$_h" "$_v" "$_m"
+  fi
+  [[ $_a == implicit ]] \
+    || python3 "$SKLIB_SRC" record resolve 1 "$_h" --cache "$_c" \
+         --answered "$_a" > /dev/null
+  skres "$_c" "$_h" build
+  [[ $SKRC -eq 0 ]] \
+    || fail "FR-022 a resolved $_a exited $SKRC, want 0:
+$(tail -3 "$_c/res.err")"
+  [[ -r "$_c/handoff" ]] \
+    || fail "FR-022 a resolved $_a did not reach the hand-off block"
+  grep -q "resolved ($_a)" "$_c/res.err" \
+    || fail "FR-022 the hand-off block does not name the resolution
+that fired ($_a): $(tail -3 "$_c/res.err")"
+  [[ $(sknum "$_c/self.calls" '^fix 1 ') -eq 0 ]] \
+    || fail "FR-022 an already-resolved $_a ran a second fix round"
+done; unset _case _v _rest _m _a _n _h _c; ok
 
 # =====================================================================
 # FR-023: the checking-role conditional, stated and not assumed
@@ -1973,19 +2682,22 @@ clone ($_qline vs $_ghline, $_clline)"; ok
 unset _qline _ghline _clline
 
 # =====================================================================
-# FR-027: the correlation record and the five incident kinds
+# FR-027: the correlation record and the nine incident kinds
 # ---------------------------------------------------------------------
 grep -q 'corr_pr_round "\$pr" "\$CORR_UNKNOWN"' "$SK/arm.txt" \
   || fail "FR-027 the arm does not set the correlation record"; ok
-# Five kinds, and no others.
+# Nine kinds, and no others. The four beyond v1.0.2's five are
+# OD-GSP-SKEPTIC-001-019's: one countable fact per resolution §5.7
+# takes, which is what §9's resolution mix is read from.
 for _k in skeptic-verdict skeptic-stop skeptic-unavailable \
-          skeptic-points-dropped skeptic-skipped; do
+          skeptic-points-dropped skeptic-skipped skeptic-auto-slimmer \
+          skeptic-auto-proceed skeptic-merge-resolved skeptic-parked; do
   grep -q "incident $_k" "$repo/bin/gsp" \
     || fail "FR-027 nothing ever writes a $_k row"
 done; unset _k; ok
 [[ $(grep -o 'incident skeptic-[a-z-]*' "$repo/bin/gsp" | sort -u \
-     | wc -l) -eq 5 ]] \
-  || fail "FR-027 there are more than five skeptic incident kinds:
+     | wc -l) -eq 9 ]] \
+  || fail "FR-027 there are not exactly nine skeptic incident kinds:
 $(grep -o 'incident skeptic-[a-z-]*' "$repo/bin/gsp" | sort -u)"; ok
 # `skeptic-run-cap` and `skeptic-unresolved-spec-pr` are DETAIL values,
 # never kinds of their own.
@@ -2077,8 +2789,15 @@ for _w in PROCEED SLIMMER RECONSIDER 'proceed as specified' 'go slimmer' \
 done; unset _w; ok
 # 5. The operator skill's pointer table.
 _pt="$repo/skills/gsp-operator/references/pointers.md"
-grep -q '^| whether the owner has answered the Skeptic | `gsp decide <pr>` |$' \
-  "$_pt" || fail "FR-028 item 5: no pointer row for the Skeptic answer"; ok
+# FR-028 item 5, as ENS-GSP-SKILL-001 FR-009's amended procedure row
+# requires it: the row points at how the verdict WAS RESOLVED, and it
+# names no owner step, because the resolution is gsp's own (§5.7).
+grep -q "^| how a PR's Skeptic verdict was resolved | \`gsp decide <pr>\` |$" \
+  "$_pt" || fail "FR-028 item 5: no pointer row for the Skeptic
+resolution"; ok
+grep -q 'answered the Skeptic' "$_pt" \
+  && fail "FR-028 item 5: the pointer row still asks whether the OWNER
+answered - OD-GSP-SKEPTIC-001-019 removed that step"; ok
 # It carries no flag, default or value of its own (ENS-GSP-SKILL-001
 # FR-003).
 grep -q 'GSP_SKEPTIC\|--skeptic\|SLIMMER\|RECONSIDER' "$_pt" \
@@ -2141,6 +2860,52 @@ a fact"; ok
 skready "$_SKCN" "$SK_BARE_HEAD"
 [[ $SKRC -eq 7 ]] \
   || fail "FR-030 the bare fixture's PR was not stopped at exit 7"; ok
+# FR-030: and the verdict reaches its RESOLUTION in that same fixture -
+# an `auto-slimmer` fix round on the SLIMMER above, and a park on a
+# RECONSIDER - through the very lines the corpus-shaped fixture uses.
+# That is what OD-GSP-SKEPTIC-001-005 means by no per-repository code,
+# so the two resolutions are asserted here and the absence of a branch
+# that could tell the two repositories apart is asserted below.
+skres "$_SKCN" "$SK_BARE_HEAD" build
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-030 the bare fixture's SLIMMER did not resolve ($SKRC):
+$(tail -5 "$_SKCN/res.err")"; ok
+[[ $(sknum "$_SKCN/self.calls" '^fix 1 ') -eq 1 ]] \
+  || fail "FR-030 the bare fixture ran no automatic fix round"; ok
+grep -q 'one module' "$_SKCN/fix.brief" \
+  || fail "FR-030 the bare fixture's fix brief carries no alternative"; ok
+grep -q '"answered": "auto-slimmer"' \
+  "$_SKCN/skeptic/pr1-${SK_BARE_HEAD:0:12}.json" \
+  || fail "FR-030 the bare fixture did not record auto-slimmer"; ok
+skready "$_SKCN" "$SK_BARE_HEAD"
+[[ $SKRC -ne 7 ]] \
+  || fail "FR-030 the bare fixture's PR is still stopped after its own
+resolution landed"; ok
+# ... and a park, in the same fixture.
+_SKCO="$SK/run-fr030-barepark"; mkdir -p "$_SKCO"
+skseedm "$_SKCO" dead00000001 RECONSIDER code
+skres "$_SKCO" dead00000001 feature
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-030 the bare fixture's RECONSIDER did not park ($SKRC)"; ok
+grep -q '"answered": "parked"' \
+  "$_SKCO/skeptic/pr1-dead00000001.json" \
+  || fail "FR-030 the bare fixture's RECONSIDER was not recorded
+parked"; ok
+grep -q 'parked: #1' "$_SKCO/res.out" \
+  || fail "FR-030 the bare fixture's park was not reported"; ok
+# No per-repository branch performs any of it: the resolution code names
+# neither fixture, neither repository this corpus drives, and no
+# `specs/` test that could stand in for one.
+for _f in skeptic_resolve skeptic_fix_round skeptic_specpr_round \
+          skeptic_park; do
+  awk -v f="$_f" '$0==f"() {   # "f" <arm> <pr> <head>"{p=1} p{print}
+    p && /^}$/{exit}' "$repo/bin/gsp" > "$SK/fn-$_f.txt"
+  [[ -s "$SK/fn-$_f.txt" ]] \
+    || fail "FR-030 could not slice $_f out of bin/gsp"
+  grep -qE 'goose-config|ensans-storefront|-d .*/specs|GSP_REPO ==' \
+    "$SK/fn-$_f.txt" \
+    && fail "FR-030 $_f carries a per-repository branch"
+done; unset _f; ok
 
 # =====================================================================
 # FR-031: the two owed amendments are their own specification PRs
