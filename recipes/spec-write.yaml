@@ -41,7 +41,9 @@ parameters:
     input_type: string
     requirement: optional
     default: "not supplied - read recipes/PROSE_RULE.md yourself."
-    description: The universal prose rule, filled by gsp from recipes/PROSE_RULE.md (ENS-GSP-PROSE-001 FR-002)
+    description: >-
+      The universal prose rule, filled by gsp from
+      recipes/PROSE_RULE.md (ENS-GSP-PROSE-001 FR-002)
 instructions: |
   You turn a problem statement into ONE new specification and open the PR
   carrying it alone. ENS-WORKFLOW-001 §2 steps 1-2. A spec-only unit LEAVES AT

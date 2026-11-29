@@ -216,7 +216,8 @@ python3 "$AMEND" --plan --repo-dir "$PW/repo" --base "$PW_BASE" \
   || fail "FR-004 --plan broke"
 python3 -c 'import json,sys
 d = json.load(open(sys.argv[1]))
-assert set(("ancestor", "lines", "new_files", "decision", "reason")) <= set(d), d' \
+want = ("ancestor", "lines", "new_files", "decision", "reason")
+assert set(want) <= set(d), d' \
   "$PW/plan.json" || fail "FR-004 --plan's JSON shape changed"; ok
 # bin/gsp actually calls it, on the spec-review side only.
 grep -qF '"$AMEND_LIB" --why --repo-dir "$REVIEW"' "$repo/bin/gsp" \
@@ -276,8 +277,8 @@ def severity(path):
 
 
 was, now = severity(sys.argv[1]), severity(sys.argv[2])
-assert was == now, "pr-review.yaml SEVERITY changed:\n--- was\n%s\n--- now\n%s" \
-    % (was, now)
+assert was == now, \
+    "pr-review.yaml SEVERITY changed:\n--- was\n%s\n--- now\n%s" % (was, now)
 PY
   ok
   ! grep -q 'ZERO FINDINGS IS A VALID AND GOOD RESULT' \
@@ -410,7 +411,8 @@ grep -q '261 lines' "$PL/err" \
 grep -q '260-line ceiling' "$PL/err" \
   || fail "FR-011 the warning does not name the ceiling: $(cat "$PL/err")"; ok
 grep -q 'recipe(s) clean' "$PL/out" \
-  || fail "FR-011 a ceiling warning turned the lint's own result: $(cat "$PL/out")"
+  || fail "FR-011 a ceiling warning turned the lint's own result:
+$(cat "$PL/out")"
 ok
 # One line UNDER the ceiling is silent.
 python3 - "$PL/spec-author.yaml" <<'PY'
