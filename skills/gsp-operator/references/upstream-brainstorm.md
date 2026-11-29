@@ -3,9 +3,15 @@
 Optional, and upstream of every entry point. It answers one situation:
 the problem is not yet clear enough to state. An adversarial,
 interactive challenge runs first, and `define` is handed what that
-challenge settled. No entry point requires this, no lane calls it, and
-a session that skips it is still operating this skill correctly
+challenge settled. No entry point requires this, and a session that
+skips it is still operating this skill correctly
 (ENS-GSP-SKILL-001 §0.7).
+
+It is a companion and not a gate: `gsp` runs its own adversarial step
+either way - ask mode (`gsp skeptic --ask`, ENS-GSP-SKEPTIC-001 §5.13)
+is the mandatory pre-drafting question and the lane asks it from
+`define`, `specnew`, `specpr`, `feature` and a brief-only `impl`. So
+this is for FORMING the brief, never for passing a check.
 
 The challenge is google/elephant-goldfish-model's `egm-brainstorm`
 skill, a Claude Code plugin. Its rules, its lenses and the structure of
