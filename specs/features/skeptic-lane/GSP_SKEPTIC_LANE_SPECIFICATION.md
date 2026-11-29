@@ -5,8 +5,8 @@
 (2026-11-27, `decisions/`); implementation may begin. The merge of
 this specification PR remains the owner's act alone (constitution
 H-05, ENS-WORKFLOW-001 §5).
-The nine records `-001` to `-005`, `-016`, `-019`, `-024` and `-026`
-are `accepted` — `-001` to `-005` were stated by the owner on
+The ten records `-001` to `-005`, `-016`, `-019`, `-024`, `-026` and
+`-032` are `accepted` — `-001` to `-005` were stated by the owner on
 2026-11-20 in issue #171 and in this unit's problem statement, `-016`
 was accepted by
 the owner on 2026-11-22, `-019` was stated by the owner on 2026-11-26
@@ -14,16 +14,18 @@ the owner on 2026-11-22, `-019` was stated by the owner on 2026-11-26
 the owner on 2026-11-28 (§5.13) — `-024` by the owner's
 posted "go slimmer" answer and `-026` by the owner's own written
 instruction to this PR, both taking effect on this PR's merge
-(constitution H-07) — and none of the nine is reopened further here.
+(constitution H-07) — and `-032` was accepted by the owner's issue
+#216 request (2026-11-29), effective on this PR's merge (H-07) — and
+none of the ten is reopened further here.
 The twenty-two records `-006` to `-015`, `-017`, `-018`, `-020` to
 `-023`, `-025` and `-027` to `-031` are delegated calls recorded
 `proposed` at the defaults §5 is drafted to (ENS-WORKFLOW-001 FR-020);
 none of the twenty-two gates anything, unlike `-016` (FR-031), `-024`
-(FR-038) and `-026` (FR-040), which do. The owner's three binding
-requirements of 2026-11-25 are quoted where they bind (§0.4, §5.13)
-and are not delegated calls.
-**Version:** 1.2.0
-**Date:** 2026-11-27
+(FR-038), `-026` (FR-040) and `-032` (FR-019, FR-033), which do. The
+owner's three binding requirements of 2026-11-25 are quoted where
+they bind (§0.4, §5.13) and are not delegated calls.
+**Version:** 1.3.0
+**Date:** 2026-11-29
 **Owners:** the repository owner — adoption, and any of the twenty-five
 delegated calls of §0.4 they wish to reverse; no other approver.
 **Governing and related specifications:** ENS-SDS-001 (normative
@@ -58,7 +60,7 @@ ENS-GSP-PROV-001 (FR-003's two shell-appended PR-body lines and FR-005's
 body grep — the one amendment ask mode owes, ordered as FR-031's third
 follow-up, never edited here);
 ENS-GSP-METRICS-001 (§5.6, where §9's metric's threshold row belongs).
-**History:** see specs/changes/, newest v1.2.0
+**History:** see specs/changes/, newest v1.3.0
 
 ## 0. Document control and precedence
 
@@ -1430,7 +1432,11 @@ steady-state override, read by `role_override SKEPTIC` exactly as
 `GSP_SKEPTIC_FALLBACK_PROVIDER` and `GSP_SKEPTIC_FALLBACK_MODEL` are the
 one named fallback rung FR-020 gives a checking role: appended last,
 both halves or nothing, not cut by `GSP_NO_FALLBACK`, and partitioned
-by FR-009 like any other rung.
+by FR-009 like any other rung. When FR-021's condition holds, FR-033's
+resolution walk reaches past this one named fallback to every other
+checking role's pinned and fallback pair the profile lists, in the
+same order, still partitioned by FR-009 and still not cut by
+`GSP_NO_FALLBACK`.
 
 **No balanced-pair seat** (OD-GSP-SKEPTIC-001-011). `reviewer_pair`
 (`bin/gsp:576-582`) names `pr-review`, `spec-review` and
@@ -2529,7 +2535,8 @@ it, rather than reporting a verdict.
 | **FR-019** | One verdict per head, a per-PR run cap. |
 | **FR-020** | What a head move re-runs, and when a resolution stands. |
 | **FR-021** | A first-run failure is `unavailable`; FR-033 resolves it. |
-| **FR-033** | `unavailable`: one retry, then `implicit-unavailable`. |
+| **FR-033** | `unavailable`: walk every checking rung once, then |
+|  | `implicit-unavailable`. |
 | **FR-034** | code-mode `SLIMMER`: one automatic `gsp fix` round. |
 | **FR-035** | spec-mode `SLIMMER`: the merge is the decision. |
 | **FR-036** | `RECONSIDER`: park, report, move on, exit 0. |
@@ -2662,19 +2669,26 @@ fail; and that `grep -c 'resolve_source_spec_pr()' bin/gsp` is 1.
 never re-raises one for a head it has already resolved: a run finding
 a resolved record for the current head makes no model call. Per PR it
 runs at most `GSP_SKEPTIC_MAX_RUNS` times (default 3,
-OD-GSP-SKEPTIC-001-008), counting both the first judgment of a head
-and any automatic retry, fix round or specpr round FR-033–FR-035
-spend; reaching the cap writes one `skeptic-run-cap` incident row,
-makes no further model call, and resolves whatever is still open as
-the cap's own terms state — a code-mode `SLIMMER` as `auto-proceed`
+OD-GSP-SKEPTIC-001-008), counting a run only once it writes a verdict
+— `PROCEED`, `SLIMMER` or `RECONSIDER` — across the first judgment of
+a head and any automatic retry, fix round or specpr round FR-033–FR-035
+spend; a run resolved `unavailable` (FR-021, FR-033) writes no verdict
+and is not counted (owner, issue #216, 2026-11-29). FR-033's one
+resolution walk per invocation, itself called once per READY branch
+(FR-022), is what still bounds repeated `unavailable` runs — no new
+counter is added. Reaching the cap writes one `skeptic-run-cap`
+incident row, makes no further model call, and resolves whatever is
+still open as the cap's own terms state — a code-mode `SLIMMER` as
+`auto-proceed`
 (§7), a spec-mode one as still pending the owner's merge (§5.7, which
 needed nothing from the cap) — so the cap ends the exchange and never
 leaves the PR permanently stuck on it. The Skeptic writes no
 `findings[]` entry, no severity, no round file, and never calls
 `case_build`, `next_round` or `ready_ack_write`.
 *Acceptance:* `tests/skeptic` asserts the run counter increments once
-per new head and once per automatic round FR-034 spends; that run 4
-makes no `goose_run` call, writes the incident row, and resolves run
+per new head and once per automatic round FR-034 spends, and stays
+unchanged across a run resolved `unavailable`; that run 4 makes no
+`goose_run` call, writes the incident row, and resolves run
 3's code-mode `SLIMMER` as `auto-proceed`; and that the strings
 `case_build`, `next_round` and `ready_ack_write` do not appear inside
 the `skeptic)` arm.
@@ -2709,34 +2723,42 @@ spent or failed, an envelope that cannot be extracted or validated, a
 `gh` call that fails, or a clone that cannot be synced — writes the
 per-head record `verdict: unavailable` and one incident row, and the
 arm exits non-zero (`die5`, a counted failure). This is the condition
-FR-033 resolves: the one retry it runs, and, failing that, the
-`implicit-unavailable` resolution that lets the PR proceed regardless
-(§5.7, §2.7). `verdict: unavailable` with no retry attempted yet is
-what `record answered` treats as not-answered (FR-014); it is never a
-permanent stop.
+FR-033 resolves: the walk it runs through every other rung, and,
+failing that, the `implicit-unavailable` resolution that lets the PR
+proceed regardless (§5.7, §2.7). `verdict: unavailable` with no walk
+attempted yet is what `record answered` treats as not-answered
+(FR-014); it is never a permanent stop.
 *Acceptance:* `tests/skeptic` asserts, for each of the four failure
 injections on the first run, a non-zero exit and the incident row;
-that `gsp ready` refuses at exit 7 only until the retry runs; and that
-with the retry shimmed to also fail, the record reads
+that `gsp ready` refuses at exit 7 only until the walk runs; and that
+with the walk shimmed to also fail on every rung, the record reads
 `answered: implicit-unavailable` and `gsp ready` then passes.
 
 **FR-033.** `unavailable` resolution. When FR-021's condition holds on
-the first run, the arm retries **once**, on the Skeptic's named
-fallback rung (rung 0 plus ENS-GSP-INDEP-001 FR-020's one fallback,
-§5.11) — the same rung FR-024 already names, spent here rather than
-left idle. If the retry also cannot produce a valid envelope, the
+the first run, the arm steps once through every other available
+checking-role rung the profile lists — its own named fallback
+(ENS-GSP-INDEP-001 FR-020, §5.11) first, then each other checking
+role's pinned and fallback `_PROVIDER`/`_MODEL` pair, in profile
+order — skipping a rung `gsp quota` or the circuit already marks
+unavailable and continuing past a failure to the next, never asking
+one rung twice, even when `GSP_SKEPTIC_PROVIDER`/`_MODEL` pin the
+first rung. No attempt in that walk is charged against FR-019's cap.
+ENS-GSP-INDEP-001 FR-009's partition still applies to each rung
+tried; when only the writer's own vendor remains, it serves this walk
+as the same-vendor last resort §7 and ENS-GSP-INDEP-001 FR-016
+already allow, not a new exception. If
+every rung in the walk also cannot produce a valid envelope, the
 per-head record is written `answered: implicit-unavailable` with no
 further model call, one `skeptic-unavailable` incident row is kept
 (the first run's), and the posted comment states that the Skeptic
-could not run on either rung and that the owner's merge decides. The
+could not run on any rung and that the owner's merge decides. The
 PR is ready either way: this resolution never exits non-zero on its
-own account once the retry itself has run.
-*Acceptance:* `tests/skeptic` asserts a first-run failure followed by
-a fallback-rung success posts that rung's verdict with no
-`implicit-unavailable` record; a first-run failure followed by a
-fallback-rung failure writes `answered: implicit-unavailable`, posts
-the stated comment, and leaves `gsp ready` passing; and that no third
-rung is ever tried.
+own account once the walk itself has run.
+*Acceptance:* `tests/skeptic` asserts a skipped first rung reaching
+the next available rung records that rung's verdict with no
+`implicit-unavailable` record; that every rung in the walk failing
+writes `answered: implicit-unavailable`, posts the stated comment,
+and leaves `gsp ready` passing; and that no rung is ever asked twice.
 
 **FR-034.** code-mode `SLIMMER` resolution. On an implementation PR,
 the arm that owns the resolution (one of `build`, `build-pr`'s `exec`
