@@ -27,7 +27,7 @@ none of the twenty-two gates anything, unlike `-016` (FR-031), `-024`
 (FR-033, FR-043), which do. The
 owner's three binding requirements of 2026-11-25 are quoted where
 they bind (§0.4, §5.13) and are not delegated calls.
-**Version:** 1.3.1
+**Version:** 1.3.2
 **Date:** 2026-11-29
 **Owners:** the repository owner — adoption, and any of the twenty-five
 delegated calls of §0.4 they wish to reverse; no other approver.
@@ -63,7 +63,7 @@ ENS-GSP-PROV-001 (FR-003's two shell-appended PR-body lines and FR-005's
 body grep — the one amendment ask mode owes, ordered as FR-031's third
 follow-up, never edited here);
 ENS-GSP-METRICS-001 (§5.6, where §9's metric's threshold row belongs).
-**History:** see specs/changes/, newest v1.3.1
+**History:** see specs/changes/, newest v1.3.2
 
 ## 0. Document control and precedence
 
@@ -347,9 +347,10 @@ building. In one line each:
   ENS-GSP-VERD-001;
 - **-018** the lane runs in seven arms, `specnew` and `feature`
   included, which the problem statement does not name;
-- **-020** an unavailable Skeptic retries once on the named fallback
-  rung, then the PR is ready on `answered: implicit-unavailable`
-  rather than blocked;
+- **-020** *(narrowed by `-032`, 2026-11-29)* an unavailable Skeptic
+  walks every other available checking-role rung the profile lists,
+  then the PR is ready on `answered: implicit-unavailable` rather than
+  blocked;
 - **-021** a code-mode `SLIMMER` runs one automatic `gsp fix` round on
   the named alternative, unless that would break a governing
   acceptance criterion, in which case it is `auto-proceed`;
@@ -461,9 +462,10 @@ The verdict is never silent, and no step of it waits on an owner
 command. It produces exactly one record per PR head, posted as one
 comment, and `gsp` resolves it by its own rules (§5.7): a `PROCEED`
 verdict needs no action — the owner's merge is the decision; an
-`unavailable` verdict retries once on the named fallback rung and the
-PR is then ready either way; a `SLIMMER` on an implementation PR runs
-one automatic `gsp fix` round on the Skeptic's own named alternative;
+`unavailable` verdict walks every other checking-role rung the
+profile lists and the PR is then ready either way; a `SLIMMER` on an
+implementation PR runs one automatic `gsp fix` round on the Skeptic's
+own named alternative;
 a `SLIMMER` on a specification PR is resolved by the owner's merge of
 that PR with the verdict already posted on it; and a `RECONSIDER`
 parks the PR — draft, a label, a comment — and the lane moves to other
@@ -476,10 +478,10 @@ It never grades, never loops, and is never re-raised for a head it has
 already judged — except where its own automatic resolution produces a
 new head, which is then judged on its own terms (§5.8). Every
 mechanical part — the verdict parse, the per-head record, the
-resolution itself — is code, bounded to the one retry or the one fix
-or `specpr` round each path allows, with no model call beyond that
-bound. An unavailable Skeptic is reported, never hidden, and after its
-one retry it never stops a PR.
+resolution itself — is code, bounded to the one resolution walk or the
+one fix or `specpr` round each path allows, with no model call beyond
+that bound. An unavailable Skeptic is reported, never hidden, and
+after its resolution walk it never stops a PR.
 
 ## 2. Problem and evidence
 
@@ -1213,13 +1215,15 @@ your merge, with no separate action`, the record is written
 `answered: implicit`, and the PR is ready (FR-014).
 
 **`unavailable`** — no verdict could be extracted or validated on the
-first run (FR-021). The lane retries **once**, on the Skeptic's
-fallback rung — rung 0 plus the one named fallback
-ENS-GSP-INDEP-001 FR-020 gives a checking role (§5.11). If the retry
-also fails, the record is written `answered: implicit-unavailable`,
-the posted comment says the Skeptic could not run on either rung and
-that the owner's merge decides, and the PR is ready. It never blocks
-(FR-033).
+first run (FR-021). The lane walks every other available
+checking-role rung the profile lists — its own named fallback
+(ENS-GSP-INDEP-001 FR-020, §5.11) first, then each other checking
+role's pinned and fallback pair, in profile order — skipping a rung
+already marked unavailable and never asking one rung twice. If every
+rung in the walk also fails, the record is written `answered:
+implicit-unavailable`, the posted comment says the Skeptic could not
+run on any rung and that the owner's merge decides, and the PR is
+ready. It never blocks (FR-033).
 
 **`SLIMMER` on an implementation PR** — `gsp` takes the slimmer
 alternative itself: the lane runs **one** `gsp fix` round whose brief
@@ -1945,12 +1949,13 @@ drift rather than repairing it. *Go slimmer* routes to `gsp specpr` or
 *Rejected by owner* — the problem statement: "An escape for an
 unavailable Skeptic (all rungs spent/failed) must fail visibly, not
 silently pass." FR-021 makes it a stop with an incident row.
-*Narrowed 2026-11-26* (`OD-GSP-SKEPTIC-001-020`, §2.7, §5.7): after one
-retry on the named fallback rung, an unavailable Skeptic no longer
-stops the PR — but it still fails **visibly**, with the incident row
-and a posted comment stating the Skeptic could not run, never a
-silent pass. The original rejection stands for a silent pass; it does
-not stand for a visible, non-blocking one.
+*Narrowed 2026-11-26* (`OD-GSP-SKEPTIC-001-020`, §2.7, §5.7) *and
+widened 2026-11-29* (`OD-GSP-SKEPTIC-001-032`): after a walk through
+every other available checking-role rung, an unavailable Skeptic no
+longer stops the PR — but it still fails **visibly**, with the
+incident row and a posted comment stating the Skeptic could not run,
+never a silent pass. The original rejection stands for a silent pass;
+it does not stand for a visible, non-blocking one.
 
 **Invent a new, persisted code-PR-to-specification provenance
 mechanism — a PR-body `Specification:` line, or a commit trailer,
@@ -2551,8 +2556,8 @@ it, rather than reporting a verdict.
 
 **FR-014.** `libexec/gsp-skeptic record answered <pr> <head>` exits 0
 when the head's record carries any of: a `PROCEED` verdict
-(`answered: implicit`); an `unavailable` verdict whose one retry (rung
-0 plus the named fallback) also failed (`answered:
+(`answered: implicit`); an `unavailable` verdict whose walk through
+every other available checking-role rung also failed (`answered:
 implicit-unavailable`, FR-033); a code-mode `SLIMMER` whose automatic
 fix round has landed (`answered: auto-slimmer`) or whose acceptance
 exception fired (`answered: auto-proceed`, FR-034); a spec-mode
@@ -3066,7 +3071,7 @@ fixture, a park on a `RECONSIDER` one) in the second, which is what
 proves the lane carries no per-repository code
 (OD-GSP-SKEPTIC-001-005). It also covers the four fixtures
 §7/§10 require across either fixture repository: an `unavailable` run
-ending ready after its one fallback attempt (FR-033); a code-mode
+ending ready after its resolution walk (FR-033); a code-mode
 `SLIMMER` run triggering exactly one `fix` round (FR-034); a
 merged-spec-PR `SLIMMER` fixture that does not block `gsp build-pr`
 (FR-035); and a `RECONSIDER` fixture that parks its PR and exits 0
@@ -3409,7 +3414,8 @@ FR-014's non-`implicit` `answered` values (`implicit-unavailable`,
 parity: every such verdict ends in a resolution of its own, never left
 open with nothing acting on it (`OD-GSP-SKEPTIC-001-019`, §2.7).
 
-**No resolution sits mid-run longer than its one retry or one round.**
+**No resolution sits mid-run longer than its one resolution walk or
+one round.**
 Count `skeptic-stop` rows — a resolution step that did not complete —
 against `skeptic-verdict` rows whose verdict was not `PROCEED`. A
 `skeptic-stop` is the lane noticing its own resolution needs resuming,
@@ -3493,8 +3499,8 @@ quantities and their sources; proposing a row is a later unit (§4).
    `tests/amendment` pass unchanged, proving `gsp decide`'s three
    original sources did not move.
 9. An `unavailable` fixture exits non-zero on its first run, writes its
-   incident row, and then ends `gsp ready` at exit 0 after exactly one
-   retry on the named fallback rung, recorded
+   incident row, and then ends `gsp ready` at exit 0 after its walk
+   through every other available checking-role rung, recorded
    `answered: implicit-unavailable` (FR-021, FR-033).
 10. A code-mode `SLIMMER` fixture triggers exactly one `gsp fix` round
     on the Skeptic's own named alternative, or, on the acceptance-
