@@ -1,7 +1,7 @@
 id: OD-GSP-SKEPTIC-001-032
 title: Does an unavailable run spend the cap, and does the ladder widen?
 status: accepted
-decided_by: owner (by merge of PR #__PR_NUMBER__)
+decided_by: owner (by merge of PR #217)
 date: 2026-11-29
 scope: ENS-GSP-SKEPTIC-001 FR-019, FR-033, §5.11
 supersedes: none
