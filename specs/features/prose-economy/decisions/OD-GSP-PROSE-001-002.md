@@ -5,7 +5,7 @@ decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
 date: 2026-11-28
 scope: ENS-GSP-PROSE-001 FR-011
 supersedes: none
-enforced_by: tests/prose, FR-011's three ceilings and its over-by-one
+enforced_by: tests/prose, FR-011's three ceilings and its warn-not-fail case
 revisit_when: a ceiling blocks a change the specification requires
 ---
 **revisit_when:** a required rule cannot be added to a recipe without
@@ -18,5 +18,11 @@ owner's named target, from 409), `spec-review.yaml` under 300 (from
 writing recipes get the prose rule and no ceiling: they are already
 smaller than the three the owner measured, and a ceiling on a file
 nobody has trimmed is a number with no evidence behind it.
+
+**Warn, not fail (owner, 2026-11-29):** a ceiling over count never
+fails a PR; `gsp-recipe-lint` names the file and count and exits 0.
+This record's own numbers are unchanged; only FR-011's enforcement
+moved, answering the Skeptic's SLIMMER that a hard LOC gate was
+brittle.
 
 Reversing it is one table in `gsp-recipe-lint`.
