@@ -58,9 +58,13 @@ FROZEN = {
         "846e89108a8ad134d2e5c99d38602b68e16f306d0f9527b24db02649967bd23b",
 }
 # recipes/spec-review.yaml's version: as FR-011 set it and FR-012's
-# amendment bumped it (H-03). Exact, not a floor like BASE_VERSION's
-# rows: the amendment names the number, so an edit that moves it reds
-# this suite rather than redefining the record.
+# amendment bumped it (H-03). A FLOOR, the way BASE_VERSION's rows are
+# and for the same reason main gave them one: another unit has since
+# amended this recipe - ENS-GSP-PROSE-001 FR-006/FR-007 moved its MAJOR
+# bar and its `fix` rule - and H-03 made it bump. The record FR-011 and
+# FR-012 name is the number this recipe must never drop BELOW; what
+# this row guards is check f and the frozen regions below, not a
+# literal that reds on every later amendment to a recipe it shares.
 REVIEW_VERSION = "2.6.0"
 # sha256 of check f's three rows, newline-joined with a trailing
 # newline, as they read at ENS-GSP-SPECQ-001 v1.0.4's base commit
@@ -193,8 +197,8 @@ if doc is not None:
 doc = docs.get("spec-review.yaml")
 if doc is not None:
     got = str(doc.get("version", ""))
-    if got != REVIEW_VERSION:
-        add(4, "spec-review.yaml: version is %r, want %s"
+    if not got or ver(got) < ver(REVIEW_VERSION):
+        add(4, "spec-review.yaml: version is %r, below %s"
                % (got, REVIEW_VERSION))
     instr = doc.get("instructions") or ""
     lines = instr.splitlines()
@@ -356,11 +360,24 @@ long=$(awk 'length > 80 { print FILENAME ":" FNR " is " length " columns" }' \
 python3 - "$repo/recipes" <<'PY' || fail "FR-005/FR-006 the two recipes"
 import os, sys, yaml
 rec = sys.argv[1]
+# The versions these two carried when ENS-GSP-SPECQ-001 FR-005/FR-006
+# landed were 1.0.3 and 1.0.4. Both recipes have been amended since by
+# another unit - ENS-GSP-SKEPTIC-001 FR-040 added their `ask_points`
+# parameter - and H-03 made each bump its own version for it. What this
+# case is about is the SKELETON parameter below, not the version, so
+# the version is asserted as a SemVer string at or above the one this
+# requirement shipped with rather than as a literal that reds on every
+# later amendment to a recipe FR-005 does not own.
+def ge(got, floor):
+    pair = tuple(int(x) for x in got.split("."))
+    return pair >= tuple(int(x) for x in floor.split("."))
+
+
 for name, want in (("spec-draft.yaml", "1.0.3"), ("spec-write.yaml", "1.0.4")):
     path = os.path.join(rec, name)
     raw = open(path, encoding="utf-8").read()
     doc = yaml.safe_load(raw)
-    assert str(doc["version"]) == want, (name, doc["version"], want)
+    assert ge(str(doc["version"]), want), (name, doc["version"], want)
     par = {p["key"]: p for p in doc["parameters"]}["skeleton"]
     assert par["input_type"] == "string", (name, par)
     assert par["requirement"] == "required", (name, par)

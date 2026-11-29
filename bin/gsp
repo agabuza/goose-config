@@ -3244,6 +3244,15 @@ skeleton_text() {
      Install it with:  sync-goose-config --install"
   cat "$f"
 }
+
+# ENS-GSP-PROSE-001 FR-002: the prose rule a writing role is handed,
+# from the recipe directory GOOSE_RECIPE_PATH selects (skeleton_text's
+# pattern). Never fatal, and FR-001's file is the only copy of the text.
+prose_rule_text() {
+  local f=$RECIPES/PROSE_RULE.md
+  if [[ -r $f ]]; then cat "$f"
+  else echo "not supplied - read recipes/PROSE_RULE.md yourself."; fi
+}
 # reading_for_body <body-file> -> the clauses the PR body names, resolved from
 # the index and capped (GSP_READING_BUDGET bytes). Nothing when GSP_READING=recipe
 # (the recipe's own default list applies) or when the body names nothing.
@@ -3679,20 +3688,9 @@ skeptic_replay() {   # skeptic_replay <pr> <head>
     "$(skeptic_rec path "$pr" "$head")" --pr "$pr"
   return 0
 }
-# FR-022: the seven arms' call site, in ONE function so all seven run
-# the same step in the same place - after the READY acknowledgement,
-# before the block that hands the PR to the owner.
-#
-# `|| true` on the invocation is deliberate: the lane's own failures are
-# its own rows and its own non-zero exit (FR-021), and what matters HERE
-# is the record. A lane that could not produce a verdict has no answered
-# record either, so the stop below fires for it too - an unavailable
-# Skeptic never passes.
-#
-# The READY acknowledgement is NOT cleared by a refusal: review did
-# reach READY, the push-back is a separate fact, and clearing the ack
-# would make the next invocation pay for a re-review of a tree that
-# already passed (§5.9).
+# FR-022: one call site for all seven arms, after the READY ack. A run
+# that produced no record leaves nothing to resolve, so the stop fires
+# too. A refusal does not clear the ack (§5.9).
 skeptic_gate() {   # skeptic_gate <arm> <pr>
   local arm=$1 pr=$2 head
   if ! skeptic_on; then
@@ -6915,6 +6913,15 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   reading=$(reading_for_body "$body_f" 2>/dev/null || true)
   decisions=$(decisions_for_body "$body_f" 2>/dev/null || true)
   SPEC_ROOT=""
+  # ENS-GSP-PROSE-001 FR-004: a big spec amendment owes its body a
+  # `Why:` line. Warned, never halted, and not GSP_AMEND_MAX_LINES;
+  # here because the body and the head are both already resolved.
+  if [[ $review_recipe == spec-review* && -n $head_sha \
+        && -n ${AMEND_LIB:-} && -r ${AMEND_LIB:-} ]]; then
+    python3 "$AMEND_LIB" --why --repo-dir "$REVIEW" \
+      --base "refs/remotes/origin/$base_branch" --head-sha "$head_sha" \
+      --body-file "$body_f" || true
+  fi
   # The brief says which tree it was resolved against, so a reviewer never
   # has to guess whether an "unknown" id is really unknown.
   [[ -n $reading ]] && reading="$resolved_at"$'\n'"$reading"
@@ -6949,6 +6956,7 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
       --params pr="$pr" --params repo="$REPO" --params round="$r" \
       --params previous_reviewed_sha="${prev_sha:-none}" --params case_file="$case_file" \
       --params constitution="$constitution" \
+      --params prose_rule="$(prose_rule_text)" \
       --params gates="$gates_blk" \
       ${prior:+--params prior_findings="$prior"} \
       ${reading:+--params reading="$reading"} ${decisions:+--params decisions="$decisions"} \
@@ -7409,6 +7417,7 @@ fix)
       goose_run pr-fix "${FIX_OVERRIDE[@]}" "${CL[@]}" \
       --post-ref "$fix_branch" \
       --params pr="$pr" --params round="$r" --params constitution="$(constitution_text)" \
+      --params prose_rule="$(prose_rule_text)" \
       --params repo="$REPO" --params case_file="$case_file" \
       --params findings="$(cat "$ff")" )
   # FR-002: the fixer has posted its round comment, so the dispositions it
@@ -7648,6 +7657,7 @@ define)
   say ""; say "--- writing the specification (cloud) ---"
   ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
       goose_run spec-write "${SPEC_WRITE_OVERRIDE[@]}" \
+      --params prose_rule="$(prose_rule_text)" \
       --params problem="$problem" --params branch="$br" \
       --params skeleton="$skel" \
       --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) 2>&1 | tee -a "$LOG"
@@ -7693,6 +7703,7 @@ define)
     ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
         goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
         --post-ref "$br" \
+        --params prose_rule="$(prose_rule_text)" \
         --params spec="${spec:-specs/}" --params change="$problem" --params branch="$br" \
         --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" \
         --params pr="$pr" --params findings="$(cat "$ff")" ) 2>&1 | tee -a "$LOG"
@@ -7978,6 +7989,7 @@ build)
     [[ -z $source_pr ]] || provenance=" This implementation is the follow-up to merged specification PR #$source_pr ($source_url), merge $source_merge_sha. Link that PR explicitly in the implementation PR body."
     ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
         goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
+        --params prose_rule="$(prose_rule_text)" \
         --params unit="Implement ${id:-$rel}.${focus:+ Focus: $focus}$provenance" \
         --params spec="$rel" --params entry="$SPEC_AGREED_ENTRY" \
         --params source_spec_pr="${source_pr:-none}" \
@@ -8663,6 +8675,7 @@ specnew)
   fi
   ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
       goose_run spec-draft "${SPEC_DRAFT_OVERRIDE[@]}" \
+      --params prose_rule="$(prose_rule_text)" \
       --params title="$title" --params id="$id" --params path="$path" \
       --params skeleton="$skel" \
       --params brief="$(cat "$brief")" --params narrative="$intent" --params branch="$br" \
@@ -8734,6 +8747,7 @@ specnew)
     ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
         goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
         --post-ref "$br" \
+        --params prose_rule="$(prose_rule_text)" \
         --params spec="$path" --params change="$subj" --params branch="$br" \
         --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" \
         --params pr="$pr" --params findings="$(cat "$ff")$xt" ) 2>&1 | tee -a "$LOG"
@@ -8780,6 +8794,7 @@ impl)
   ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
       goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
       --params constitution="$(constitution_text)" \
+      --params prose_rule="$(prose_rule_text)" \
       --params unit="$unit" --params spec="$rel" --params entry="$entry" \
       --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" )
   # ENS-GSP-FREEZE-001 FR-011: guard 1 against the branch this arm was
@@ -8895,6 +8910,7 @@ feature)
       ( cd "$wt" && GSP_REVIEW_BRANCH="spec/$slug" \
           goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
           --post-ref "spec/$slug" \
+          --params prose_rule="$(prose_rule_text)" \
           --params spec="$rel" --params change="$unit" --params branch="spec/$slug" \
           --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" \
           --params pr="$pr" --params findings="$(cat "$ff")" ) 2>&1 | tee -a "$LOG"
@@ -8940,6 +8956,7 @@ feature)
   impl_out="$CACHE/feature-$slug-impl.log"
   ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
       goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
+      --params prose_rule="$(prose_rule_text)" \
       --params unit="$unit" --params spec="$rel" --params entry="$enters" \
       --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) \
     2>&1 | tee "$impl_out" | tee -a "$LOG"
@@ -9061,6 +9078,7 @@ specpr)
       goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
       --post-ref "$br" \
       --params constitution="$(constitution_text)" \
+      --params prose_rule="$(prose_rule_text)" \
       --params spec="$rel" --params change="$change" \
       --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" )
   note "step 2 done. Step 3 is 'gsp specreview <pr>'. Do not implement until it is clear (FR-003)."
@@ -9155,6 +9173,7 @@ body)
     fi
   fi
   text=$(goose_run prbody --params summary="$summary" \
+    --params prose_rule="$(prose_rule_text)" \
     --params spec="$(basename "$f") ${id:+($id) }${ver:+v$ver}" \
     --params status="$(status_line "$f")" \
     --params gate="$(gate_section "$f")" \
@@ -9986,6 +10005,7 @@ specloop)
         goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
         --post-ref "$br" \
         --params constitution="$(constitution_text)" \
+        --params prose_rule="$(prose_rule_text)" \
         --params spec="$spec" --params change="Address the reviewer's findings on #$pr." \
         --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" \
         --params repo="$REPO" --params pr="$pr" --params findings="$(cat "$ff")" )

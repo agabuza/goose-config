@@ -135,6 +135,111 @@ grep -qF -- '- did not run e2e' "$V/pr-review.out1" \
 ok
 
 # =====================================================================
+# ENS-GSP-PROSE-001 FR-009: a rendered finding does NOT show `summary`
+# twice. The `**What:**` line goes; the heading keeps it, and the other
+# four fields and the heading itself are unchanged (ENS-GSP-VERD-001
+# FR-002 as amended, v1.0.6).
+# =====================================================================
+! grep -qF -- '- **What:**' "$V/pr-review.out1" \
+  || fail "FR-009 the rendered finding still carries a **What:** line"; ok
+grep -qF -- '### F1 - BLOCKER - wrong thing' "$V/pr-review.out1" \
+  || fail "FR-009 the heading must still carry the summary"; ok
+[[ $(grep -cF 'wrong thing' "$V/pr-review.out1") == 1 ]] \
+  || fail "FR-009 the summary is still rendered twice: $(
+       grep -nF 'wrong thing' "$V/pr-review.out1")"; ok
+for _f in 'Where:' 'Rule:' 'Fix:'; do
+  grep -qF -- "- **$_f**" "$V/pr-review.out1" \
+    || fail "FR-009 dropped **$_f** along with **What:**"
+done; ok
+unset _f
+# And `gsp-review-io` still reads the `**Where:**` it parses - the one
+# field §3 found anything downstream depends on.
+python3 - "$repo/libexec/gsp-review-io" "$V/pr-review.json" <<'PYIO' \
+  || fail "FR-009 gsp-review-io can no longer read a rendered Where:"
+import importlib.machinery, importlib.util, json, sys
+loader = importlib.machinery.SourceFileLoader("rio", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+obj = json.load(open(sys.argv[2], encoding="utf-8"))
+_v, findings, _t = mod.split_findings_json(obj)
+assert findings, "no findings parsed back"
+title, body, path, line = findings[0]
+assert (path, line) == ("bin/gsp", 2503), (path, line)
+assert "**What:**" not in body, body
+PYIO
+ok
+
+# =====================================================================
+# ENS-GSP-PROSE-001 FR-008: a finding whose `summary` runs past 15
+# words warns on stderr, naming its id and the count - and changes
+# neither the verdict nor the exit status (OD-GSP-PROSE-001-001).
+# =====================================================================
+# A fixture whose `fix` is deliberately 17 words: FR-008 reads `summary`
+# alone, so the 15-word case below proves `fix` is not counted.
+pw_json() {   # pw_json <file> <summary>
+  python3 - "$1" "$2" <<'PYW'
+import json, sys
+json.dump({"schema_version": "1.0", "verdict": "NOT READY",
+           "blocking_count": 1,
+           "findings": [{"id": "F1", "severity": "BLOCKER",
+                         "clause": "FR-008", "file": "bin/gsp", "line": 1,
+                         "summary": sys.argv[2],
+                         "fix": "one two three four five six seven eight "
+                                "nine ten eleven twelve thirteen fourteen "
+                                "fifteen sixteen seventeen"}],
+           "decisions": [], "coverage": []},
+          open(sys.argv[1], "w", encoding="utf-8"))
+PYW
+}
+V16="one two three four five six seven eight nine ten eleven twelve"
+V16="$V16 thirteen fourteen fifteen sixteen"
+V15="one two three four five six seven eight nine ten eleven twelve"
+V15="$V15 thirteen fourteen fifteen"
+pw_json "$V/w16.json" "$V16"
+pw_json "$V/w15.json" "$V15"
+
+gv render "$V/w16.json" --recipe pr-review >"$V/w16.out" 2>"$V/w16.err" \
+  || fail "FR-008 a 16-word summary changed the exit status"; ok
+grep -q 'F1' "$V/w16.err" \
+  || fail "FR-008 the warning does not name the id: $(cat "$V/w16.err")"
+grep -q '16' "$V/w16.err" \
+  || fail "FR-008 the warning does not name the count: $(cat "$V/w16.err")"; ok
+grep -q '^ISSUES: 1$' "$V/w16.out" \
+  || fail "FR-008 the warning changed the rendered verdict"; ok
+gv render "$V/w15.json" --recipe pr-review >"$V/w15.out" 2>"$V/w15.err" \
+  || fail "FR-008 a 15-word summary exited non-zero"
+[[ ! -s $V/w15.err ]] \
+  || fail "FR-008 15 words warned: $(cat "$V/w15.err")"; ok
+python3 - "$VL" "$V/w15.json" <<'PYF' || fail "FR-008 counts fix, not summary"
+import importlib.machinery, importlib.util, json, sys
+loader = importlib.machinery.SourceFileLoader("gv", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+obj = json.load(open(sys.argv[2], encoding="utf-8"))
+assert len(obj["findings"][0]["fix"].split()) > mod.SUMMARY_WORD_CAP
+assert mod.long_summaries(obj) == [], mod.long_summaries(obj)
+PYF
+ok
+# `envelope_problems` is untouched: a long summary is still a VALID
+# envelope, so the round exists and nothing is lost - the halt
+# OD-GSP-PROSE-001-001 refused.
+python3 - "$VL" "$V/w16.json" <<'PYE' || fail "FR-008 turned a round invalid"
+import importlib.machinery, importlib.util, json, sys
+loader = importlib.machinery.SourceFileLoader("gv", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+obj = json.load(open(sys.argv[2], encoding="utf-8"))
+assert mod.envelope_problems(obj) == [], mod.envelope_problems(obj)
+assert mod.long_summaries(obj) == [("F1", 16)], mod.long_summaries(obj)
+PYE
+ok
+unset -f pw_json
+unset V16 V15
+
+# =====================================================================
 # FR-004/FR-007: spec-verify's shared-enum mapping (OD-GSP-VERD-001-001)
 # - a DRIFTED claim forces NOT READY; all-MATCHES forces READY; the
 # per-claim vocabulary survives unchanged inside coverage[].

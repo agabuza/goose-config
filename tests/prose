@@ -1,0 +1,449 @@
+# ENS-GSP-PROSE-001 prose economy: one case per FR row, sourced by
+# tests/run.
+#
+# Sourced ahead of the corpus cases for the reason every suite above it
+# is: tests/run stops at its first failure, and the prose rule's single
+# carrier, the two mechanical warnings and the dropped render field must
+# never sit behind an unrelated red one.
+#
+# Every case is local: the recipe files and the three libexec helpers are
+# read or called directly, and FR-004's case builds its own throw-away
+# git repository under $tmp. No goose, no model call, no network.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+P="$tmp/prose"; mkdir -p "$P"
+RULE="$repo/recipes/PROSE_RULE.md"
+AMEND="$repo/libexec/gsp-amendment"
+RLINT="$repo/libexec/gsp-recipe-lint"
+PREG="$repo/libexec/models.json"
+# §5's ten recipes, in the document's own order.
+PROSE_RECIPES=(spec-write spec-draft spec-author pr-review spec-review
+               pr-review-amendment spec-review-amendment impl pr-fix
+               prbody)
+
+# pflat <recipe> : the recipe's instructions and prompt as ONE line,
+# every run of whitespace collapsed - so an assertion is about the
+# sentence a model reads and not about where the file wraps it.
+pflat() { python3 -c 'import sys, yaml
+d = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+t = (d.get("instructions") or "") + " " + (d.get("prompt") or "")
+print(" ".join(t.split()))' "$repo/recipes/$1.yaml"; }
+
+# pmain <path> : the same file on `main`, or nothing when this checkout
+# has no main ref (the skip tests/continuity §7.6 takes).
+pmain() { git -C "$repo" show "main:$1" 2>/dev/null || true; }
+
+# =====================================================================
+# FR-001: the rule's four clauses and the worked example live ONCE, in
+# recipes/PROSE_RULE.md, and are copied into no recipe.
+# =====================================================================
+[[ -r $RULE ]] || fail "FR-001 recipes/PROSE_RULE.md is missing"; ok
+PROSE_CLAUSES=(
+  "Each fact once."
+  "No history of the text."
+  "No restating a rule for every PR."
+  "A comment runs to at most three lines and cites one FR id."
+)
+PROSE_EXAMPLE="one call site for all seven arms, after the READY ack"
+for _c in "${PROSE_CLAUSES[@]}" "$PROSE_EXAMPLE"; do
+  _n=$(grep -cF -- "$_c" "$RULE")
+  [[ $_n == 1 ]] \
+    || fail "FR-001 PROSE_RULE.md carries '$_c' $_n times, not once"
+done; ok
+# Copied nowhere: no recipe restates a clause or the example.
+for _c in "${PROSE_CLAUSES[@]}" "$PROSE_EXAMPLE"; do
+  _hit=$(grep -lF -- "$_c" "$repo"/recipes/*.yaml 2>/dev/null || true)
+  [[ -z $_hit ]] \
+    || fail "FR-001 '$_c' is duplicated in a recipe: $_hit"
+done; ok
+unset _c _n _hit
+
+# =====================================================================
+# FR-002: prose_rule_text() hands that one file to §5's ten recipes,
+# constitution's pattern; each declares and uses `prose_rule`; and the
+# worked example is applied at bin/gsp's skeptic_gate().
+# =====================================================================
+grep -q '^prose_rule_text() {' "$repo/bin/gsp" \
+  || fail "FR-002 bin/gsp has no prose_rule_text()"; ok
+grep -qF 'local f=$RECIPES/PROSE_RULE.md' "$repo/bin/gsp" \
+  || fail "FR-002 prose_rule_text() does not read recipes/PROSE_RULE.md"; ok
+for _r in "${PROSE_RECIPES[@]}"; do
+  python3 - "$repo/recipes/$_r.yaml" <<'PY' || fail "FR-002 $_r.yaml"
+import sys, yaml
+path = sys.argv[1]
+d = yaml.safe_load(open(path, encoding="utf-8"))
+keys = [p["key"] for p in d.get("parameters") or []]
+assert "prose_rule" in keys, "%s declares no prose_rule parameter" % path
+decl = [p for p in d["parameters"] if p["key"] == "prose_rule"][0]
+assert decl.get("requirement") == "optional", \
+    "%s: prose_rule must be optional, like constitution" % path
+assert decl.get("default"), "%s: prose_rule has no default" % path
+used = "{{ prose_rule" in (d.get("instructions") or "") \
+    or "{{ prose_rule" in (d.get("prompt") or "")
+assert used, "%s declares prose_rule and never uses it" % path
+PY
+done; ok
+# Every call site of those ten hands it over, the way `constitution` is
+# handed over - the parameter is useless if the caller never fills it.
+python3 - "$repo/bin/gsp" "${PROSE_RECIPES[@]}" <<'PY' \
+  || fail "FR-002 a call site of a §5 recipe hands no prose_rule"
+import re, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+recipes = set(sys.argv[2:])
+# A call site is `goose_run <recipe>` plus every backslash-continued
+# line under it - the one argv list that invocation builds.
+calls = 0
+lines = src.split("\n")
+# `goose_run "$review_recipe"` is the one call site §5's four review
+# recipes share, so its own variable name counts as all four.
+VARIABLE_SITES = {'$review_recipe'}
+for i, line in enumerate(lines):
+    m = re.search(r'goose_run "?(\$?[a-z_-]+)', line)
+    if not m:
+        continue
+    name = m.group(1)
+    if name not in recipes and name not in VARIABLE_SITES:
+        continue
+    calls += 1
+    block, j = line, i
+    while lines[j].rstrip().endswith("\\"):
+        j += 1
+        block += "\n" + lines[j]
+    assert "--params prose_rule=" in block, \
+        "%s call at bin/gsp:%d hands no prose_rule:\n%s" % (
+            name, i + 1, block)
+assert calls >= len(recipes), "found only %d call sites" % calls
+assert any('goose_run "$review_recipe"' in l for l in lines), \
+    "the shared review call site is gone - this check no longer covers it"
+print("ok %d call sites" % calls)
+PY
+ok
+# The example, applied: skeptic_gate()'s comment is three lines and
+# cites an FR id (§2 measured fourteen over a twelve-line function).
+python3 - "$repo/bin/gsp" <<'PY' || fail "FR-002 skeptic_gate() comment"
+import re, sys
+lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
+at = next(i for i, l in enumerate(lines) if l.startswith("skeptic_gate() {"))
+comment = []
+i = at - 1
+while i >= 0 and lines[i].lstrip().startswith("#"):
+    comment.insert(0, lines[i])
+    i -= 1
+assert comment, "skeptic_gate() has no comment at all"
+assert len(comment) <= 3, \
+    "skeptic_gate()'s comment is %d lines, over three" % len(comment)
+assert re.search(r"\bFR-\d+", "\n".join(comment)), \
+    "skeptic_gate()'s comment cites no FR id: %r" % comment
+PY
+ok
+
+# =====================================================================
+# FR-003: the two spec size caps and the one-place rule, in both
+# drafting recipes.
+# =====================================================================
+for _r in spec-write spec-author; do
+  _t=$(pflat "$_r")
+  grep -q '60 WORDS' <<<"$_t" \
+    || fail "FR-003 $_r.yaml does not cap a requirement at 60 words"
+  grep -q 'Acceptance at most 40' <<<"$_t" \
+    || fail "FR-003 $_r.yaml does not cap an Acceptance at 40 words"
+  grep -q 'ONE PLACE and is referenced' <<<"$_t" \
+    || fail "FR-003 $_r.yaml states no one-place rule"
+done; ok
+unset _r _t
+
+# =====================================================================
+# FR-004: a spec amendment over 150 lines owes its PR body a `Why:`
+# line. A warning naming the count, exit 0 either way, and never
+# GSP_AMEND_MAX_LINES.
+# =====================================================================
+[[ -r $AMEND ]] || fail "FR-004 libexec/gsp-amendment is missing"; ok
+PW="$P/why"; mkdir -p "$PW"
+git init -q -b main "$PW/repo"
+git -C "$PW/repo" config user.email t@example.invalid
+git -C "$PW/repo" config user.name tester
+mkdir -p "$PW/repo/specs"
+printf 'base\n' > "$PW/repo/specs/DOC.md"
+git -C "$PW/repo" add specs/DOC.md
+git -C "$PW/repo" commit -qm base
+PW_BASE=$(git -C "$PW/repo" rev-parse HEAD)
+# 150 added lines: the boundary, silent either way.
+{ cat "$PW/repo/specs/DOC.md"; seq 1 150; } > "$PW/doc150"
+cp "$PW/doc150" "$PW/repo/specs/DOC.md"
+git -C "$PW/repo" commit -qam at150
+PW_150=$(git -C "$PW/repo" rev-parse HEAD)
+# and one more line: over it.
+printf '151\n' >> "$PW/repo/specs/DOC.md"
+git -C "$PW/repo" commit -qam at151
+PW_151=$(git -C "$PW/repo" rev-parse HEAD)
+
+pwhy() {   # pwhy <head-sha> <body-file> -> stderr, and asserts exit 0
+  python3 "$AMEND" --why --repo-dir "$PW/repo" --base "$PW_BASE" \
+    --head-sha "$1" --body-file "$2" 2>"$PW/err" \
+    || fail "FR-004 --why exited non-zero - it is a warning, not a gate"
+  cat "$PW/err"
+}
+printf 'A body with no reason in it at all.\n' > "$PW/body-bare"
+printf 'Changed the thing.\n\nWhy: the gate owners were missing.\n' \
+  > "$PW/body-why"
+printf 'Why:\n' > "$PW/body-empty-why"
+
+out=$(pwhy "$PW_151" "$PW/body-bare")
+grep -q '151' <<<"$out" \
+  || fail "FR-004 a 151-line delta with no Why: did not name the count: $out"
+grep -qF 'Why:' <<<"$out" \
+  || fail "FR-004 the warning does not name the Why: line: $out"; ok
+out=$(pwhy "$PW_151" "$PW/body-why")
+[[ -z $out ]] || fail "FR-004 a Why: line in the body did not silence it: $out"
+ok
+out=$(pwhy "$PW_150" "$PW/body-bare")
+[[ -z $out ]] || fail "FR-004 150 lines must be silent: $out"; ok
+out=$(pwhy "$PW_150" "$PW/body-why")
+[[ -z $out ]] || fail "FR-004 150 lines with a Why: must be silent: $out"; ok
+# `Why:` with nothing after it is not a reason (FR-004: "the reason
+# filling the rest of that line").
+out=$(pwhy "$PW_151" "$PW/body-empty-why")
+[[ -n $out ]] || fail "FR-004 a bare 'Why:' with no reason silenced the warning"
+ok
+# It is NOT the amendment budget: GSP_AMEND_MAX_LINES moves nothing here.
+out=$(GSP_AMEND_MAX_LINES=10000 pwhy "$PW_151" "$PW/body-bare")
+[[ -n $out ]] \
+  || fail "FR-004 GSP_AMEND_MAX_LINES silenced the Why: warning"; ok
+# `--plan`'s own contract is untouched by the new mode.
+python3 "$AMEND" --plan --repo-dir "$PW/repo" --base "$PW_BASE" \
+  --ready-sha "$PW_150" --head-sha "$PW_151" >"$PW/plan.json" \
+  || fail "FR-004 --plan broke"
+python3 -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+assert set(("ancestor", "lines", "new_files", "decision", "reason")) <= set(d), d' \
+  "$PW/plan.json" || fail "FR-004 --plan's JSON shape changed"; ok
+# bin/gsp actually calls it, on the spec-review side only.
+grep -qF '"$AMEND_LIB" --why --repo-dir "$REVIEW"' "$repo/bin/gsp" \
+  || fail "FR-004 bin/gsp never invokes --why"; ok
+
+# =====================================================================
+# FR-005: the three-line writer rule, in both code recipes, each with a
+# risen version:.
+# =====================================================================
+for _r in impl pr-fix; do
+  _t=$(pflat "$_r")
+  grep -qi 'MINIMUM CODE THAT MEETS THE ACCEPTANCE CRITERIA' <<<"$_t" \
+    || fail "FR-005 $_r.yaml: no minimum-code clause"
+  grep -qi 'TOUCH ONLY WHAT THE TASK NEEDS' <<<"$_t" \
+    || fail "FR-005 $_r.yaml: no touch-only clause"
+  grep -qi 'NO NEW STATE, RECORD, FLAG OR OPTION THE SPECIFICATION DOES NOT' \
+    <<<"$_t" || fail "FR-005 $_r.yaml: no no-new-state clause"
+  _v=$(sed -n '1s/^version: //p' "$repo/recipes/$_r.yaml")
+  _m=$(pmain "recipes/$_r.yaml" | sed -n '1s/^version: //p')
+  if [[ -n $_m ]]; then
+    python3 -c 'import sys
+a = [int(x) for x in sys.argv[1].split(".")]
+b = [int(x) for x in sys.argv[2].split(".")]
+assert b > a, (a, b)' "$_m" "$_v" \
+      || fail "FR-005 recipes/$_r.yaml $_v is not above main's $_m (H-03)"
+  fi
+done; ok
+unset _r _t _v _m
+
+# =====================================================================
+# FR-006: the MAJOR bar moves in spec-review.yaml ALONE. pr-review.yaml
+# is the storefront's own review recipe and a severity change there is
+# ENS-WORKFLOW-001's to make (H-06).
+# =====================================================================
+_sr=$(pflat spec-review)
+grep -q 'BUILD THE WRONG THING' <<<"$_sr" \
+  || fail "FR-006 spec-review.yaml does not grade on building the wrong thing"
+grep -q 'NOTHING AN IMPLEMENTER WOULD BUILD IS MINOR' <<<"$_sr" \
+  || fail "FR-006 spec-review.yaml does not grade a harmless mismatch MINOR"
+grep -q 'ZERO FINDINGS IS A VALID AND GOOD RESULT' <<<"$_sr" \
+  || fail "FR-006 spec-review.yaml does not call a clean round good"; ok
+# pr-review.yaml's severity text is unchanged - byte-for-byte against
+# main, the same comparison tests/continuity §7.6 trusts.
+_prm=$(pmain recipes/pr-review.yaml)
+if [[ -n $_prm ]]; then
+  printf '%s' "$_prm" > "$P/pr-review-main.yaml"
+  python3 - "$P/pr-review-main.yaml" "$repo/recipes/pr-review.yaml" <<'PY' \
+    || fail "FR-006 pr-review.yaml's severity text is not unchanged"
+import re, sys, yaml
+
+
+def severity(path):
+    text = yaml.safe_load(open(path, encoding="utf-8"))["instructions"]
+    m = re.search(r"^SEVERITY.*?(?=\nBUNDLING)", text, re.S | re.M)
+    assert m, "%s: no SEVERITY block found" % path
+    return m.group(0)
+
+
+was, now = severity(sys.argv[1]), severity(sys.argv[2])
+assert was == now, "pr-review.yaml SEVERITY changed:\n--- was\n%s\n--- now\n%s" \
+    % (was, now)
+PY
+  ok
+  ! grep -q 'ZERO FINDINGS IS A VALID AND GOOD RESULT' \
+    <<<"$(pflat pr-review)" \
+    || fail "FR-006 pr-review.yaml took spec-review's wording (H-06)"; ok
+else
+  echo "skip: no main ref - pr-review.yaml unchanged-check not run" >&2
+fi
+unset _sr _prm
+
+# =====================================================================
+# FR-007: `fix` is the exact replacement text, and the required
+# "Cannot be obeyed when:" / "Fails when:" sentence keeps BOTH
+# severities each recipe already required it for.
+# =====================================================================
+for _r in pr-review spec-review pr-review-amendment spec-review-amendment; do
+  _t=$(pflat "$_r")
+  grep -q 'EXACT REPLACEMENT TEXT' <<<"$_t" \
+    || fail "FR-007 $_r.yaml does not call fix the exact replacement text"
+  grep -q 'never a scenario' <<<"$_t" \
+    || fail "FR-007 $_r.yaml does not forbid a scenario in fix"
+  grep -q 'For a BLOCKER AND for a MAJOR' <<<"$_t" \
+    || fail "FR-007 $_r.yaml does not keep BOTH BLOCKER and MAJOR"
+  case $_r in
+    pr-review|pr-review-amendment) _s='Fails when:' ;;
+    *)                             _s='Cannot be obeyed when:' ;;
+  esac
+  grep -qF "$_s" <<<"$_t" \
+    || fail "FR-007 $_r.yaml dropped its '$_s' sentence"
+done; ok
+unset _r _t _s
+
+# =====================================================================
+# FR-010: spec-author.yaml's PR body is five items; the §0.4 gate table
+# survives intact; the narrative under it is gone. prbody.yaml's own
+# section list is untouched (H-06, as FR-006).
+# =====================================================================
+_sa=$(pflat spec-author)
+grep -q 'FIVE ITEMS' <<<"$_sa" \
+  || fail "FR-010 spec-author.yaml does not require five body items"; ok
+for _i in 'WHAT CHANGED' 'THE GATE RESULT' 'THE DECISIONS MADE' \
+          'THE RECEIPT LINES' 'Why: <the reason>'; do
+  grep -qF -- "$_i" <<<"$_sa" \
+    || fail "FR-010 spec-author.yaml drops the '$_i' item"
+done; ok
+grep -qF '| Row | Owner | State after this PR | Effect |' <<<"$_sa" \
+  || fail "FR-010 spec-author.yaml lost the §0.4 gate table"; ok
+grep -q 'DOES NOT ARISE' <<<"$_sa" \
+  || fail "FR-010 spec-author.yaml lost the gate table's State vocabulary"; ok
+# The narrative: three consecutive PRs, and the sentences true of every
+# PR that rode with it.
+! grep -q 'single most-repeated review finding' <<<"$_sa" \
+  || fail "FR-010 the narrative under the gate table is still there"; ok
+! grep -q 'three consecutive spec PRs' <<<"$_sa" \
+  || fail "FR-010 the three-consecutive-PRs narrative survives"; ok
+! grep -q 'a wasted round' <<<"$_sa" \
+  || fail "FR-010 a section true of every PR survives in step 7"; ok
+# prbody.yaml: FR-002 adds its prose_rule parameter and nothing else -
+# its obligations, rules and output headings are byte-identical to main.
+_pbm=$(pmain recipes/prbody.yaml)
+if [[ -n $_pbm ]]; then
+  printf '%s' "$_pbm" > "$P/prbody-main.yaml"
+  python3 - "$P/prbody-main.yaml" "$repo/recipes/prbody.yaml" <<'PY' \
+    || fail "FR-010 prbody.yaml's own PR-body rules changed"
+import sys, yaml
+
+was = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+now = yaml.safe_load(open(sys.argv[2], encoding="utf-8"))
+assert was["instructions"] == now["instructions"], \
+    "prbody.yaml instructions: changed"
+# The prompt gains FR-002's block and keeps every heading it emitted.
+for line in was["prompt"].split("\n"):
+    if line.startswith("  ## "):
+        assert line in now["prompt"], "prbody.yaml dropped %r" % line
+assert "FIVE ITEMS" not in now["prompt"], \
+    "prbody.yaml took spec-author's five-item list (H-06)"
+PY
+  ok
+else
+  echo "skip: no main ref - prbody.yaml unchanged-check not run" >&2
+fi
+unset _sa _i _pbm
+
+# =====================================================================
+# FR-011: the three ceilings, warned and never fatal, and no schema
+# change (OD-GSP-PROSE-001-002).
+# =====================================================================
+[[ -r $RLINT ]] || fail "FR-011 libexec/gsp-recipe-lint is missing"; ok
+python3 - "$RLINT" <<'PY' || fail "FR-011 the three ceilings"
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("rl", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+assert mod.LINE_CEILINGS == {
+    "pr-review.yaml": 300, "spec-review.yaml": 300,
+    "spec-author.yaml": 260}, mod.LINE_CEILINGS
+PY
+ok
+# A fixture ONE LINE over its ceiling warns, names the file and the
+# count, and exits 0.
+PL="$P/lint"; mkdir -p "$PL"
+python3 - "$PL/spec-author.yaml" <<'PY'
+import sys
+head = """version: 9.9.9
+title: ceiling fixture
+description: local tier
+extensions: []
+settings:
+  goose_provider: ollama
+  goose_model: granite-agent
+instructions: |
+  Nothing interpolated here.
+prompt: |
+"""
+body = head.split("\n")
+pad = 261 - len(body) + 1
+out = head + "".join("  line %d\n" % i for i in range(1, pad + 1))
+open(sys.argv[1], "w", encoding="utf-8").write(out)
+assert len(out.splitlines()) == 261, len(out.splitlines())
+PY
+python3 "$RLINT" --recipes "$PL" --registry "$PREG" \
+  >"$PL/out" 2>"$PL/err" \
+  || fail "FR-011 a recipe over its ceiling FAILED the lint: $(cat "$PL/err")"
+ok
+grep -q 'spec-author.yaml' "$PL/err" \
+  || fail "FR-011 the warning does not name the file: $(cat "$PL/err")"; ok
+grep -q '261 lines' "$PL/err" \
+  || fail "FR-011 the warning does not name the count: $(cat "$PL/err")"; ok
+grep -q '260-line ceiling' "$PL/err" \
+  || fail "FR-011 the warning does not name the ceiling: $(cat "$PL/err")"; ok
+grep -q 'recipe(s) clean' "$PL/out" \
+  || fail "FR-011 a ceiling warning turned the lint's own result: $(cat "$PL/out")"
+ok
+# One line UNDER the ceiling is silent.
+python3 - "$PL/spec-author.yaml" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read().splitlines()
+open(sys.argv[1], "w", encoding="utf-8").write(
+    "\n".join(text[:260]) + "\n")
+PY
+python3 "$RLINT" --recipes "$PL" --registry "$PREG" \
+  >"$PL/out2" 2>"$PL/err2" || fail "FR-011 the at-ceiling fixture failed"
+! grep -q 'ceiling' "$PL/err2" \
+  || fail "FR-011 260 lines warned: $(cat "$PL/err2")"; ok
+# This repository's own recipes still lint clean - a ceiling never fails
+# a PR, so the three files the owner measured warn and exit 0.
+python3 "$RLINT" --recipes "$repo/recipes" --registry "$PREG" \
+  >"$PL/repo.out" 2>"$PL/repo.err" \
+  || fail "FR-011 recipes/ failed the lint: $(cat "$PL/repo.err")"; ok
+# And the schema this unit must not touch is byte-identical to main's.
+_schm=$(pmain recipes/schemas/review-response.schema.json)
+if [[ -n $_schm ]]; then
+  printf '%s\n' "$_schm" > "$P/schema-main.json"
+  python3 -c 'import json,sys
+a = json.load(open(sys.argv[1], encoding="utf-8"))
+b = json.load(open(sys.argv[2], encoding="utf-8"))
+assert a == b, "review-response.schema.json changed"' \
+    "$P/schema-main.json" \
+    "$repo/recipes/schemas/review-response.schema.json" \
+    || fail "FR-011 the canonical schema was changed"; ok
+else
+  echo "skip: no main ref - schema unchanged-check not run" >&2
+fi
+unset _schm
+
+unset -f pflat pmain pwhy
+unset P RULE AMEND RLINT PREG PROSE_RECIPES PROSE_CLAUSES PROSE_EXAMPLE
+unset PW PW_BASE PW_150 PW_151 PL

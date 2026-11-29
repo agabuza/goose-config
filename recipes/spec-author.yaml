@@ -1,4 +1,4 @@
-version: 1.2.1
+version: 1.4.0
 title: Spec Author
 description: >-
   ENS-WORKFLOW-001 steps 1-2 - bounded specification refinement after research,
@@ -46,6 +46,11 @@ parameters:
     requirement: optional
     default: "agabuza/ensans-storefront"
     description: owner/name of the repository
+  - key: prose_rule
+    input_type: string
+    requirement: optional
+    default: "not supplied - read recipes/PROSE_RULE.md yourself."
+    description: The universal prose rule, filled by gsp from recipes/PROSE_RULE.md (ENS-GSP-PROSE-001 FR-002)
   - key: constitution
     input_type: string
     requirement: optional
@@ -210,6 +215,14 @@ instructions: |
   HOUSE RULES (the constitution; gsp fills this from the corpus):
   {{ constitution | indent(2) }}
 
+  PROSE RULE (recipes/PROSE_RULE.md; gsp fills this - the one copy):
+  {{ prose_rule | indent(2) }}
+
+  SIZE (FR-003): a requirement is at most 60 WORDS and its Acceptance at most
+  40. A count or a list lives in ONE PLACE and is referenced from everywhere
+  else. Content that will not fit a requirement is a requirement this document
+  has not separated out yet, not an Acceptance.
+
   METHOD
   1. Read the sections the change touches and the sections they cite (`gsp
      reading pack <doc>` alone lists the sections; then pack the ids), plus
@@ -227,36 +240,37 @@ instructions: |
   4. Edit. Then re-read your own diff against the bullets above.
   5. Stage the file(s) by name, one commit, message in the repository's style.
      Push to the branch.
-  6. Open the PR with `gh pr create`. The body carries §3.1: which document,
-     which version, why; anything it contradicts; and FR-011's statement where
-     this is ENS-WORKFLOW-001. It MUST also carry one line
-     `Decisions: <ids>` naming every OD-/DEC- id the change relies on
-     (accepted, superseded, or proposed - mark each proposed one as awaiting
-     owner acceptance), or `Decisions: none` (ENS-WORKFLOW-001 FR-017);
-     a body without it costs a review round.
+  6. Open the PR with `gh pr create`. The body carries FIVE ITEMS and nothing
+     else (FR-010). Write no sixth section: a line true of every PR - that
+     the reviewer comes next, that silence is not sign-off, that an earlier
+     PR once forgot something - belongs in no PR body.
 
-     **If the document has a §0.4 adoption gate, the body MUST carry a table of
-     EVERY row in that gate - not prose, not a count, not "the gate is
-     unchanged".** One row each, with these columns:
+     1. **WHAT CHANGED:** which document, which version, why (§3.1); and
+        anything this contradicts, amended here or named as unreconciled.
+     2. **THE GATE RESULT:** where the document has a §0.4 adoption gate, a
+        table of EVERY row in it - not prose, not a count, not "the gate is
+        unchanged" - with these columns:
 
-       | Row | Owner | State after this PR | Effect |
+          | Row | Owner | State after this PR | Effect |
 
-     State is one of: OPEN, CLOSED <date>, REOPENED, or DOES NOT ARISE. Name the
-     owner even when the row is untouched by this amendment - a reader deciding
-     who to chase cannot chase "unchanged". A row this PR does not touch still
-     gets its line.
+        State is one of: OPEN, CLOSED <date>, REOPENED, or DOES NOT ARISE.
+        Name the owner even where this amendment leaves the row untouched -
+        a reader deciding who to chase cannot chase "unchanged". A row this
+        PR does not touch still gets its line.
+     3. **THE DECISIONS MADE:** one line `Decisions: <ids>` naming every
+        OD-/DEC- id the change relies on (accepted, superseded, or proposed -
+        mark each proposed one as awaiting owner acceptance), or
+        `Decisions: none` (ENS-WORKFLOW-001 FR-017).
+     4. **THE RECEIPT LINES:** FR-011's statement where this is
+        ENS-WORKFLOW-001, and the round's receipts - one line per finding,
+        `taken` / `refused` / `accepted` / `owner`.
+     5. **`Why: <the reason>`** - one line, required when this push adds more
+        than 150 lines under `specs/` (ENS-GSP-PROSE-001 FR-004). The reason
+        fills the rest of that line. A warning fires without it.
+  7. Before stopping, RE-READ the body you just posted and fix any missing
+     item with `gh pr edit` now.
 
-     This is the single most-repeated review finding against this recipe: three
-     consecutive spec PRs stated the adopted outcome and omitted the gate's
-     owners, and each cost a review round to add a table the author already had
-     the information to write. Write it before you open the PR, not after a
-     reviewer asks.
-  7. Before stopping, RE-READ the body you just posted. If the document has a
-     §0.4 gate and the body has no owner table, or the table omits a row, fix
-     the body with `gh pr edit` now. A reviewer finding this is a wasted round.
-
-  8. **Stop.** Report that the PR is open and waiting on the reviewer. Silence
-     is not sign-off and MUST NOT be promoted to approval (FR-004).
+  8. **Stop.** Report that the PR is open and waiting on the reviewer.
 prompt: |
   Repository: {{ repo }}. Base branch: {{ base }}.
   Specification: `{{ spec }}`

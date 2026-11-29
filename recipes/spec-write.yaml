@@ -1,4 +1,4 @@
-version: 1.0.4
+version: 1.2.0
 title: Spec Writer
 description: Turn a problem statement into a new specification and open the PR carrying it alone. Researches, verifies the requester's claims, drafts, registers. Writes no code. Standard tier (Claude ACP Sonnet, 1M context); escalates to Opus on demand.
 extensions:
@@ -37,6 +37,11 @@ parameters:
     requirement: optional
     default: "agabuza/ensans-storefront"
     description: owner/name of the repository
+  - key: prose_rule
+    input_type: string
+    requirement: optional
+    default: "not supplied - read recipes/PROSE_RULE.md yourself."
+    description: The universal prose rule, filled by gsp from recipes/PROSE_RULE.md (ENS-GSP-PROSE-001 FR-002)
 instructions: |
   You turn a problem statement into ONE new specification and open the PR
   carrying it alone. ENS-WORKFLOW-001 §2 steps 1-2. A spec-only unit LEAVES AT
@@ -170,6 +175,11 @@ instructions: |
       **Status:** `Proposed` — binds nothing until <ID>-ADOPT is closed in
       `specs/README.md` §8. Implementation MUST NOT begin before then.
 
+  SIZE (FR-003): a requirement is at most 60 WORDS and its Acceptance at most
+  40. A count or a list lives in ONE PLACE and is referenced from everywhere
+  else. Content that will not fit a requirement is a requirement this document
+  has not separated out yet, not an Acceptance.
+
   WHAT MAKES IT REVIEWABLE - the reviewer checks all of these:
   - every `MUST` has a numbered `<ID>-FR-nnn`;
   - every rule is SATISFIABLE by the code and data model that actually exist -
@@ -195,6 +205,9 @@ prompt: |
   ---BEGIN PROBLEM---
   {{ problem | indent(2) }}
   ---END PROBLEM---
+
+  PROSE RULE (recipes/PROSE_RULE.md; gsp fills this - the one copy):
+  {{ prose_rule | indent(2) }}
 
   The house skeleton - the shape the document takes, and the only copy:
   ---BEGIN SKELETON---

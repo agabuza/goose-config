@@ -36,6 +36,7 @@ libexec/gsp-usage
 libexec/gsp-verdict
 libexec/metrics-thresholds.yaml
 libexec/models.json
+recipes/PROSE_RULE.md
 recipes/templates/spec-skeleton.md
 skills/gsp-operator/SKILL.md
 skills/gsp-operator/references/env-goose-config.md

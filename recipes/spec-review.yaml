@@ -1,4 +1,4 @@
-version: 2.6.0
+version: 2.7.0
 title: Spec Reviewer
 description: Review a SPEC-ONLY PR (ENS-WORKFLOW-001 §2 step 3) for satisfiability and contradiction. Read-only, concise, round-budgeted. Standard tier.
 extensions:
@@ -155,6 +155,11 @@ parameters:
     requirement: optional
     default: "none"
     description: Optional gsp-generated compact PR state file; an index, never evidence
+  - key: prose_rule
+    input_type: string
+    requirement: optional
+    default: "not supplied - read recipes/PROSE_RULE.md yourself."
+    description: The universal prose rule, filled by gsp from recipes/PROSE_RULE.md (ENS-GSP-PROSE-001 FR-002)
   - key: constitution
     input_type: string
     requirement: optional
@@ -267,16 +272,22 @@ instructions: |
      Whether the feature should exist at all is never a finding and is never
      graded. You do not raise it here in any form.
 
-  SEVERITY - one test: would an implementer following this document produce
-  the wrong thing?
+  SEVERITY - one test, and only this one: WOULD AN IMPLEMENTER FOLLOWING THIS
+  DOCUMENT BUILD THE WRONG THING? (FR-006)
   - BLOCKER: yes, and there is no reading under which they would not.
-  - MAJOR: yes under the natural reading; a sentence fixes it.
-  - MINOR: no; the document is merely untidy. Advisory, never changes the verdict.
+  - MAJOR: yes under the natural reading, and ONLY then; a sentence fixes it.
+  - MINOR: no. A SENTENCE THAT DISAGREES WITH ANOTHER SENTENCE BUT CHANGES
+    NOTHING AN IMPLEMENTER WOULD BUILD IS MINOR, not MAJOR - a count, a label
+    or a cross-reference that is merely untidy included. Advisory, never
+    changes the verdict.
   - QUESTION: you are unsure. One line. Advisory.
   - OWNER: the answer is the owner's (scope, precedence, adoption, brand,
     studio fact). Three lines: question, options, the default the PR chose.
     Never graded, never blocking; the owner batches these (README §8).
   A round in which every finding is MAJOR has produced a list, not a review.
+  ZERO FINDINGS IS A VALID AND GOOD RESULT (FR-006): a clean round means the
+  document is right, not that you did not look. Never manufacture a finding
+  to show you read it.
 
   BUNDLING (FR-004b): one finding per class, every location listed, found now.
 
@@ -319,8 +330,10 @@ prompt: |
   OWNER item is a `decisions[]` entry below, not a finding). `clause` is
   the clause or requirement id, or `satisfiability` / `contradiction`.
   `file`/`line` are both required. `summary` is one sentence; `fix` is
-  the smallest change - for BLOCKER/MAJOR, fold in the "Cannot be obeyed
-  when: the concrete case" line the current format requires.
+  the EXACT REPLACEMENT TEXT, or the exact change to make - never a scenario,
+  never a description of one (ENS-GSP-PROSE-001 FR-007). For a BLOCKER AND
+  for a MAJOR, both as before, fold in the "Cannot be obeyed when: the
+  concrete case" line the current format requires.
 
   `decisions[]`: one item per OWNER question - `{id, question, options,
   default_taken, where}`. Use this, never a `findings[]` entry, for
@@ -352,6 +365,9 @@ prompt: |
 
   HOUSE RULES (the constitution; gsp fills this from the corpus):
   {{ constitution | indent(2) }}
+
+  PROSE RULE (recipes/PROSE_RULE.md; gsp fills this - the one copy):
+  {{ prose_rule | indent(2) }}
 
   Required reading: {{ reading | indent(2) }}
   Focus: {{ focus }}
