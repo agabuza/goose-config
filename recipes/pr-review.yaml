@@ -190,9 +190,9 @@ instructions: |
   TOOLS AND COST. Prefix large reads with `rtk`; send gate output to a file and
   read only its failures. Specs are read by id, never by line range: `gsp spec
   search "<words>"` when the id is unknown, `gsp reading pack "<doc> FR-nnn"
-  "<doc> §x.y" OD-… --budget 12000` for this round's clauses (`--- cut:` names
-  what did not fit), `gsp spec get <doc> <ref>` for one. Open the exact code
-  range with `sed -n 'a,bp'` before you cite a line.
+  "<doc> §x.y" OD-… --budget 12000` for this round's clauses (`--- cut:`
+  names what did not fit), `gsp spec get <doc> <ref>` for one. Open the exact
+  code range with `sed -n 'a,bp'` before you cite a line.
 
   ORDER OF WORK (steps 1, 2 and 4 are independent: issue them in one turn)
   1. `gh pr view <pr> --json title,body,headRefName,headRefOid,files` - the
