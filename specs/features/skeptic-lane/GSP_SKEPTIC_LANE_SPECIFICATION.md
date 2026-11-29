@@ -5,26 +5,29 @@
 (2026-11-27, `decisions/`); implementation may begin. The merge of
 this specification PR remains the owner's act alone (constitution
 H-05, ENS-WORKFLOW-001 §5).
-The ten records `-001` to `-005`, `-016`, `-019`, `-024`, `-026` and
-`-032` are `accepted` — `-001` to `-005` were stated by the owner on
-2026-11-20 in issue #171 and in this unit's problem statement, `-016`
-was accepted by
+The eleven records `-001` to `-005`, `-016`, `-019`, `-024`, `-026`,
+`-032` and `-033` are `accepted` — `-001` to `-005` were stated by the
+owner on 2026-11-20 in issue #171 and in this unit's problem
+statement, `-016` was accepted by
 the owner on 2026-11-22, `-019` was stated by the owner on 2026-11-26
 (§2.7), and `-024` and `-026` were each narrowed and accepted by
 the owner on 2026-11-28 (§5.13) — `-024` by the owner's
 posted "go slimmer" answer and `-026` by the owner's own written
 instruction to this PR, both taking effect on this PR's merge
-(constitution H-07) — and `-032` was accepted by the owner's issue
-#216 request (2026-11-29), effective on this PR's merge (H-07) — and
-none of the ten is reopened further here.
+(constitution H-07) — `-032` was accepted by the owner's issue
+#216 request (2026-11-29), effective on this PR's merge (H-07) —
+and `-033` was accepted by the owner's issue #215 request
+(2026-11-29), same PR, same merge (H-07) — and none of the eleven
+is reopened further here.
 The twenty-two records `-006` to `-015`, `-017`, `-018`, `-020` to
 `-023`, `-025` and `-027` to `-031` are delegated calls recorded
 `proposed` at the defaults §5 is drafted to (ENS-WORKFLOW-001 FR-020);
 none of the twenty-two gates anything, unlike `-016` (FR-031), `-024`
-(FR-038), `-026` (FR-040) and `-032` (FR-019, FR-033), which do. The
+(FR-038), `-026` (FR-040), `-032` (FR-019, FR-033) and `-033`
+(FR-033, FR-043), which do. The
 owner's three binding requirements of 2026-11-25 are quoted where
 they bind (§0.4, §5.13) and are not delegated calls.
-**Version:** 1.3.0
+**Version:** 1.3.1
 **Date:** 2026-11-29
 **Owners:** the repository owner — adoption, and any of the twenty-five
 delegated calls of §0.4 they wish to reverse; no other approver.
@@ -60,7 +63,7 @@ ENS-GSP-PROV-001 (FR-003's two shell-appended PR-body lines and FR-005's
 body grep — the one amendment ask mode owes, ordered as FR-031's third
 follow-up, never edited here);
 ENS-GSP-METRICS-001 (§5.6, where §9's metric's threshold row belongs).
-**History:** see specs/changes/, newest v1.3.0
+**History:** see specs/changes/, newest v1.3.1
 
 ## 0. Document control and precedence
 
@@ -860,6 +863,9 @@ with its own change file (FR-038).
   ENS-GSP-INSTALL-001 and ENS-GSP-HYG-001 the same way — and leaving a
   false sentence standing for the length of a follow-up is the worse of
   the two options (FR-038, OD-GSP-SKEPTIC-001-029).
+- **`gsp-freeze`'s `status_block` reading only the first paragraph.**
+  Issue #215's related note; `ENS-GSP-FREEZE-001` owns `status_block`
+  and its one-paragraph rule, not this unit.
 - **Any amendment to ENS-WORKFLOW-001.** H-06. If the storefront's
   process text should name the Skeptic step, that is a specification PR
   in `agabuza/ensans-storefront` and MUST NOT be attempted from here.
@@ -1436,7 +1442,9 @@ by FR-009 like any other rung. When FR-021's condition holds, FR-033's
 resolution walk reaches past this one named fallback to every other
 checking role's pinned and fallback pair the profile lists, in the
 same order, still partitioned by FR-009 and still not cut by
-`GSP_NO_FALLBACK`.
+`GSP_NO_FALLBACK`. A `claude-acp` rung anywhere in this ladder answers
+under FR-033's named schema strip, not silently dead whenever Codex is
+the one rung spent (issue #215 item 1, OD-GSP-SKEPTIC-001-033).
 
 **No balanced-pair seat** (OD-GSP-SKEPTIC-001-011). `reviewer_pair`
 (`bin/gsp:576-582`) names `pr-review`, `spec-review` and
@@ -2754,11 +2762,27 @@ further model call, one `skeptic-unavailable` incident row is kept
 could not run on any rung and that the owner's merge decides. The
 PR is ready either way: this resolution never exits non-zero on its
 own account once the walk itself has run.
+`implicit-unavailable` exhausts this attempt's walk, not the head: a
+later `gsp skeptic <pr>` re-enters it and may return a real verdict
+once a rung is available, with no `GSP_FORCE` needed (item 5). Every
+`claude-acp` rung this walk reaches runs `recipes/skeptic.yaml` with
+`response.json_schema` stripped, named beside `_verdict_schema_recipe`
+rather than inside it (OD-GSP-SKEPTIC-001-033, item 1); the shape is
+then stated once, in the recipe's own prompt as one fenced `json`
+block naming FR-008's keys (item 2). Ask mode runs this same walk
+with no `$pr`: its retry notes name the ask id instead, so `set -u`
+raises nothing (item 3, FR-043).
 *Acceptance:* `tests/skeptic` asserts a skipped first rung reaching
 the next available rung records that rung's verdict with no
 `implicit-unavailable` record; that every rung in the walk failing
 writes `answered: implicit-unavailable`, posts the stated comment,
-and leaves `gsp ready` passing; and that no rung is ever asked twice.
+and leaves `gsp ready` passing; that no rung is ever asked twice;
+that a second call on an `implicit-unavailable` head, with a rung
+then shimmed available, returns a real verdict with no `GSP_FORCE`;
+that a `claude-acp` rung posts a valid envelope with the schema
+stripped and the shape read from `recipes/skeptic.yaml`'s own fenced
+`json` block; and that the walk's retry notes carry the ask id, never
+`$pr`, under `set -u`.
 
 **FR-034.** code-mode `SLIMMER` resolution. On an implementation PR,
 the arm that owns the resolution (one of `build`, `build-pr`'s `exec`
@@ -3328,12 +3352,21 @@ is 12, overridden by `GSP_MAX_TURNS_SKEPTIC_ASK` (FR-025). Every path
 that cannot produce an ask verdict — a spent ladder, an invalid
 envelope, a map that cannot be read — leaves the lane **not** drafting,
 writes one `skeptic-unavailable` row and exits non-zero (FR-021).
+A spent ladder here runs FR-033's same widened walk, whose own notes
+name the ask id, never `$pr`, so `set -u` raises nothing (item 3).
+The shared `skeptic_ask_gate` every brief arm calls (`define`,
+`specnew`, `specpr`, `feature`, `impl`) computes the ask id from the
+brief **after** `@file` expansion, the same content `gsp skeptic
+--ask` hashes, so one brief files one id in every arm (item 4).
 *Acceptance:* `tests/skeptic` asserts `GSP_SKEPTIC=off` makes an ask
 arm draft with no model call and one row; that a loopback quota seam
 returning `hard` halts the arm before the map is read; that the three
 unavailability injections each leave the arm not drafting with their
-row; and that no `rr-skeptic.count` and no new `GSP_*` name beyond
-`GSP_MAX_TURNS_SKEPTIC_ASK` is introduced.
+row; that no `rr-skeptic.count` and no new `GSP_*` name beyond
+`GSP_MAX_TURNS_SKEPTIC_ASK` is introduced; that the walk runs under
+`set -u` with no `$pr` reference; and that each brief arm computes
+the same ask id `gsp skeptic --ask` does for an identical `@file`
+brief, with no `FileNotFoundError` on lookup.
 
 **FR-044.** `tests/skeptic` gains the ask cases — at least one per
 requirement of §8.7 — in the same suite, offline, with `gh` and `goose`
