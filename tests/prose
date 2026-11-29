@@ -430,6 +430,37 @@ python3 "$RLINT" --recipes "$PL" --registry "$PREG" \
 python3 "$RLINT" --recipes "$repo/recipes" --registry "$PREG" \
   >"$PL/repo.out" 2>"$PL/repo.err" \
   || fail "FR-011 recipes/ failed the lint: $(cat "$PL/repo.err")"; ok
+# The trim itself, so it cannot regress silently: each measured recipe is
+# at or under the cap this row carries. pr-review.yaml and
+# spec-author.yaml carry FR-011's own ceiling. spec-review.yaml carries a
+# RATCHET of 320, not FR-011's 300, because 300 is below that file's
+# floor: its inlined schema (106 lines) and five instruction regions -
+# checks a-e, check f's three rows, BUNDLING, ROUND BUDGET, LENGTH BUDGET
+# - are pinned byte-for-byte by tests/specq's own sha256 rows, and what
+# is left is grading rules FR-011 forbids a trim to touch. Whether to
+# move FR-011's number or tests/specq's pins is the owner's call; until
+# one moves, this row forbids growth and nothing else.
+for _row in pr-review.yaml:300 spec-author.yaml:260 spec-review.yaml:320; do
+  _f=${_row%:*}; _cap=${_row#*:}
+  _n=$(wc -l < "$repo/recipes/$_f")
+  [[ $_n -le $_cap ]] \
+    || fail "FR-011 recipes/$_f is $_n lines, over its $_cap-line cap"
+done; ok
+# ...and the lint's own stderr agrees: neither file under FR-011's ceiling
+# warns at this head.
+for _f in pr-review.yaml spec-author.yaml; do
+  grep -q "$_f.*ceiling" "$PL/repo.err" \
+    && fail "FR-011 $_f warns at this head: $(cat "$PL/repo.err")"
+done; ok
+# spec-review.yaml is the one that does warn, and the lint still exits 0
+# above - a ceiling never fails a PR (OD-GSP-PROSE-001-002). When its
+# pinned regions are freed and it goes under 300, this line fails and the
+# ratchet above becomes FR-011's own 300 again.
+grep -q 'spec-review.yaml.*ceiling' "$PL/repo.err" \
+  || fail "FR-011 spec-review.yaml no longer warns - put its 300-line
+ceiling back in the row above"
+ok
+unset _row _f _cap _n
 # And the schema this unit must not touch is byte-identical to main's.
 _schm=$(pmain recipes/schemas/review-response.schema.json)
 if [[ -n $_schm ]]; then
