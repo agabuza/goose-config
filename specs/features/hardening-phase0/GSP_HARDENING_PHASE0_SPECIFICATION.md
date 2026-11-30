@@ -7,7 +7,7 @@ so FR-027's gate is satisfied for every default both records cover and
 implementation may begin once this specification merges. FR-005's
 pr-fix default is 2400 and its spec-write default is 2400, confirmed
 by both records.
-**Version:** 1.0.5
+**Version:** 1.0.6
 
 ## 1. Purpose
 
@@ -58,6 +58,14 @@ behaviour change.
   `GSP_TIMEOUT_SPEC_WRITE=2400` set, the writer finished, committed and
   opened PR #164, then was reported as hung (see the note under
   FR-005/FR-006).
+- #175, #209 item 2: a finished writer whose stream stayed open was
+  reported hung and re-run on the next rung; a real timeout's own
+  message named only the configured budget, not what was measured, so
+  an early exit 137 read the same as a full-budget one.
+- #180: `specloop` after a manual `specpr` re-fixed findings already
+  fixed, because nothing compared the branch head against the last
+  reviewed head. (#179, `specloop`'s missing `--round-cap` pair, is
+  ENS-GSP-CONT-001's to fix — FR-015 names it there.)
 
 ## 3. Scope
 
@@ -124,7 +132,7 @@ or absent.
 | ID | Requirement |
 |---|---|
 | **FR-005** | Wrap every `goose run` call in `timeout <budget>`. |
-| **FR-006** | Classify exit 124/137 as `timeout`; step to next rung. |
+| **FR-006** | Classify exit 124/137 as `timeout`, unless already finished. |
 
 **FR-005.** Every `goose run` invocation inside `goose_run`'s attempt
 loop is wrapped in `timeout <seconds>`, where `<seconds>` is
@@ -159,8 +167,9 @@ reported as hung, because its `goose run` stream had finished its work
 — committed, pushed, opened the PR — without closing its pipe; a caller
 watching only for the stream to close cannot tell that apart from one
 still running. `timeout` bounds wall-clock running time, not stream
-closure, and this is a true gap between the two. This change makes no
-behaviour change for it.
+closure, and this is a true gap between the two. FR-006's push
+post-condition override (below) closes it: such a run now classifies
+`ok`, "finished, stream left open", not `timeout` (issue #175).
 
 *Acceptance:* a unit test resolves the timeout budget for each named
 recipe and for an unnamed one, asserting the seconds above —
@@ -175,12 +184,14 @@ environment.
 **FR-006.** Exit 124 or 137 from that `timeout` is classified `timeout`
 (new, distinct from `transient`/`fail`/`context`/`quota`/`auth`), is
 recorded via `incident model ... timeout`, and moves `goose_run` to the
-next rung without a same-rung retry.
-*Acceptance:* call the classification function with `st=124` and empty
-output; assert the result is `timeout`. Drive `goose_run`'s loop with a
-`goose` shim that exits 124 on rung 1 and 0 on rung 2; assert rung 2 is
-reached with no repeated attempt on rung 1, and `incidents.log` gained a
-`timeout` row.
+next rung without a same-rung retry. Exit 137 classifies `fail`,
+naming the seconds measured, if over 5s early (#209 item 2); `push`
+already met classifies `ok`, "finished, stream left open", no rung
+step (#175).
+*Acceptance:* A `goose` shim exits 124 then 0: rung 2 reached, no
+retry, a `timeout` row logged. `st=137` at 2s of a 600s budget:
+`fail`, naming 2s. `push` already at the writer's commit: `ok`,
+"stream left open", no rung step.
 
 ### 4.3 Turn and tool-repetition budgets
 
@@ -274,7 +285,7 @@ is exempt from FR-011's automatic replay.
 | **FR-014** | Write a `ready_ack` (verdict + head sha) on READY. |
 | **FR-015** | Same head re-entry exits 0 "already READY". |
 | **FR-016** | `--reopen "<reason>"` clears it and posts the reason. |
-| **FR-017** | A new head reopens the loop automatically. |
+| **FR-017** | A new head reopens the loop automatically, with a review. |
 
 **FR-014.** On a READY verdict, `specloop`/`loop` persist a `ready_ack`
 record — verdict and the branch head sha at that moment — instead of
@@ -299,10 +310,15 @@ gone and the stub recorded a call whose body contains "regression
 found".
 
 **FR-017.** If the branch head has moved past the `ready_ack`'s recorded
-sha, looping resumes automatically without `--reopen`.
-*Acceptance:* seed a `ready_ack` with an old sha; stub the head lookup
-to return a different sha; run `specloop`; assert it proceeds into the
-review/author flow instead of reporting "already READY".
+sha, looping resumes automatically without `--reopen`. Resuming — with
+or without a `ready_ack` — starts with a review, not old findings and
+the author, when the PR's current head differs from the sha in the
+last `<!-- gsp:reviewed round=... head=... -->` marker posted on it
+(bin/gsp:7215; issue #180).
+*Acceptance:* seed a `ready_ack` at an old sha, head moved: `specloop`
+reviews, not "already READY". A PR whose head differs from its
+`gsp:reviewed` marker, no `ready_ack`: review runs before any author
+call. A matching marker: author runs, no prior review.
 
 ### 4.7 Gate-incident accuracy
 
@@ -477,4 +493,4 @@ This specification is satisfied when:
 8. The owner has reviewed and merged it (ENS-WORKFLOW-001 §5); this
    specification PR itself is never self-merged.
 
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.6
