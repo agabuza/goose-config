@@ -1946,12 +1946,12 @@ drift rather than repairing it. *Go slimmer* routes to `gsp specpr` or
 problem statement: "An escape for an unavailable Skeptic (all rungs
 spent/failed) must fail visibly, not silently pass." FR-021 makes it a stop
 with an incident row. *Narrowed, now stated directly in FR-021* (the
-superseded `OD-GSP-SKEPTIC-001-020` drew this line; `OD-GSP-SKEPTIC-001-032`
-only widened the ladder): once `goose_run`'s own ladder has failed on every
-rung, an unavailable Skeptic no longer stops the PR — but it still fails
-**visibly**, with the incident row and a posted comment stating the Skeptic
-could not run, never a silent pass. The original rejection stands for a silent
-pass; it does not stand for a visible, non-blocking one.
+superseded `-020` drew this line; `OD-GSP-SKEPTIC-001-032` only widened the
+ladder): once `goose_run`'s own ladder has failed on every rung, an
+unavailable Skeptic no longer stops the PR — but it still fails **visibly**,
+with the incident row and a posted comment stating the Skeptic could not run,
+never a silent pass. The original rejection stands for a silent pass; it does
+not stand for a visible, non-blocking one.
 
 **Invent a new, persisted code-PR-to-specification provenance
 mechanism — a PR-body `Specification:` line, or a commit trailer,
