@@ -339,6 +339,10 @@ out=$(python3 "$DRIFT" check --repo "$D/repo" --stamp "$D/stamp.json" \
   || fail "FR-006c not one line"; ok
 [[ $out == *${A:0:7}* && $out == *${B:0:7}* ]] \
   || fail "FR-006c missing shas"; ok
+# v1.0.10: the ABSOLUTE path of sync-goose-config inside --repo, never
+# the bare command name, which issue #191 found is absent from PATH.
+[[ $out == *"$D/repo/sync-goose-config --install"* ]] \
+  || fail "FR-006c banner does not name the absolute path: $out"; ok
 python3 - "$D/cache.json" "$B" <<'PY' || fail "FR-006c cache not origin_sha=B"
 import json, sys
 c = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -416,7 +420,8 @@ run_inc() {
 }
 run_inc >"$D/out" 2>"$D/err"
 grep -qF "starting command 'incidents'" "$D/err" || fail "FR-007 start note"; ok
-[[ $(grep -cF '; run sync-goose-config --install' "$D/err" || true) == 1 ]] \
+[[ $(grep -cF "; run $D/repo/sync-goose-config --install" "$D/err" \
+  || true) == 1 ]] \
   || fail "FR-007 drift line count: $(cat "$D/err")"; ok
 grep -qF "${A:0:7}" "$D/err" && grep -qF "${B:0:7}" "$D/err" \
   || fail "FR-007 banner missing shas: $(cat "$D/err")"; ok
@@ -430,13 +435,13 @@ marker="$D/marker"; rm -f "$marker"
 GSP_NO_DRIFT_CHECK=1 GSP_DRIFT="$D/gsp-drift-marker" DRIFT_MARKER="$marker" \
   run_inc >"$D/out2" 2>"$D/err2"
 [[ -e "$marker" ]] && fail "FR-007 helper called despite opt-out"; ok
-grep -qF '; run sync-goose-config --install' "$D/err2" \
+grep -qF '/sync-goose-config --install' "$D/err2" \
   && fail "FR-007 opt-out printed drift"; ok
 # in sync (stamp sha == origin/main): no drift line
 write_stamp "$D/stamp.json" "$B"
 rm -f "$D/cache/drift-check.json"
 run_inc >"$D/out3" 2>"$D/err3"
-grep -qF '; run sync-goose-config --install' "$D/err3" \
+grep -qF '/sync-goose-config --install' "$D/err3" \
   && fail "FR-007 in-sync printed drift: $(cat "$D/err3")"; ok
 
 # --- FR-008: INSTALL.md matches the manifest; docs state the step ------
@@ -524,10 +529,187 @@ PY
   ok
 done
 
-# the module and the two scripts still parse / keep verifying
+# --- FR-010: gsp status reports a merged PR that never landed ----------
+# The fixture is wholly local: a git repo standing in for $MAIN whose
+# `origin/main` is a remote-tracking ref written by `update-ref` (no
+# network, and `merge-base --is-ancestor` reads it exactly as it would
+# after a fetch), plus a `gh` stub that answers the ONE broadened
+# `pr list` call and logs it, so a second call is visible as a failure.
+D="$I/fr010"; rm -rf "$D"; mkdir -p "$D/bin" "$D/cache" "$D/home" "$D/rec"
+git init -q -b main "$D/main"
+git -C "$D/main" config user.email t@example.invalid
+git -C "$D/main" config user.name tester
+printf 'landed\n' > "$D/main/f"
+git -C "$D/main" add -A; git -C "$D/main" commit -qm landed
+LANDED=$(git -C "$D/main" rev-parse HEAD)
+git -C "$D/main" update-ref refs/remotes/origin/main "$LANDED"
+# a commit on a side branch origin/main never reached - issue #210's
+# stacked PR, merged into its sibling base rather than into main.
+git -C "$D/main" checkout -q -b stranded
+printf 'stranded\n' > "$D/main/g"
+git -C "$D/main" add -A; git -C "$D/main" commit -qm stranded
+STRANDED=$(git -C "$D/main" rev-parse HEAD)
+git -C "$D/main" checkout -q main
+recent=$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)
+stale=$(date -u -d '8 days ago' +%Y-%m-%dT%H:%M:%SZ)
+python3 - "$D/prs.json" "$recent" "$stale" "$STRANDED" "$LANDED" <<'PY'
+import json, sys
+out, recent, stale, stranded, landed = sys.argv[1:6]
+common = {"mergeable": "MERGEABLE", "isDraft": False}
+rows = [
+    dict(common, number=11, title="an open pr", state="OPEN",
+         headRefName="feat/open", baseRefName="main",
+         mergedAt=None, mergeCommit=None),
+    dict(common, number=12, title="merged into a sibling",
+         state="MERGED", headRefName="feat/stacked",
+         baseRefName="feat/base", mergedAt=recent,
+         mergeCommit={"oid": stranded}),
+    dict(common, number=13, title="merged eight days ago",
+         state="MERGED", headRefName="feat/stale",
+         baseRefName="feat/base", mergedAt=stale,
+         mergeCommit={"oid": stranded}),
+    dict(common, number=14, title="merged and landed", state="MERGED",
+         headRefName="feat/landed", baseRefName="main",
+         mergedAt=recent, mergeCommit={"oid": landed}),
+]
+json.dump(rows, open(out, "w"))
+PY
+cat > "$D/bin/gh" <<EOF
+#!/usr/bin/env bash
+if [[ \$1 == api ]]; then echo 5000; exit 0; fi
+if [[ \$1 == pr && \$2 == list ]]; then
+  echo 'pr list' >> "$D/gh.calls"
+  cat "$D/prs.json"
+  exit 0
+fi
+if [[ \$1 == pr && \$2 == view ]]; then
+  for a in "\$@"; do
+    case "\$a" in
+      comments) echo 0; exit 0 ;;
+      state) echo OPEN; exit 0 ;;
+      headRefName) echo feat/open; exit 0 ;;
+    esac
+  done
+  echo '{}'; exit 0
+fi
+echo '{}'
+EOF
+chmod +x "$D/bin/gh"
+# GSP_NO_DRIFT_CHECK=1 is deliberate: FR-010 says it governs FR-007's
+# banner only and has no effect here, so the rows below must still
+# print with the banner switched off.
+status_run() {
+  GSP_CACHE="$D/cache" GSP_MAIN="$D/main" GSP_REPO=fixture/repo \
+    GSP_NO_DRIFT_CHECK=1 GOOSE_RECIPE_PATH="$D/rec" \
+    HOME="$D/home" PATH="$D/bin:$PATH" \
+    bash "$repo/bin/gsp" status 2>/dev/null
+}
+: > "$D/gh.calls"
+st10=0; out10=$(status_run) || st10=$?
+(( st10 == 0 )) || fail "FR-010 gsp status exited $st10:
+$out10"; ok
+[[ $(grep -c '^MERGED BUT NOT LANDED: ' <<<"$out10" || true) == 1 ]] \
+  || fail "FR-010 not exactly one not-landed row:
+$out10"; ok
+want10='MERGED BUT NOT LANDED: #12 went into feat/base,'
+want10="$want10 which is not on origin/main"
+grep -qxF "$want10" <<<"$out10" || fail "FR-010 row text:
+$out10"; ok
+# the 8-day-old entry and the one whose merge commit IS an ancestor are
+# both excluded; neither PR number appears anywhere in the output.
+grep -q '#13' <<<"$out10" && fail "FR-010 the 8-day-old PR was named"; ok
+grep -q '#14' <<<"$out10" && fail "FR-010 the landed PR was named"; ok
+# v1.0.14 (F1): the row prints BEFORE the open-PR listing - not as
+# stdout's first line, which is the outbox summary status already
+# printed unconditionally ahead of everything.
+ln_nl=$(grep -n '^MERGED BUT NOT LANDED: ' <<<"$out10" | cut -d: -f1)
+ln_pr=$(grep -n '^#11 ' <<<"$out10" | cut -d: -f1)
+[[ -n $ln_nl && -n $ln_pr ]] || fail "FR-010 a row is missing:
+$out10"; ok
+(( ln_nl < ln_pr )) || fail "FR-010 row not before the listing:
+$out10"; ok
+head -1 <<<"$out10" | grep -q '^outbox: ' \
+  || fail "FR-010 the outbox summary no longer prints first:
+$out10"; ok
+# the existing open-PR listing is unchanged in format
+grep -qx '#11  MERGEABLE' <<<"$out10" \
+  || fail "FR-010 open-PR header line changed:
+$out10"; ok
+grep -A4 '^#11 ' <<<"$out10" | grep -qx '    branch:   feat/open' \
+  || fail "FR-010 open-PR branch line changed:
+$out10"; ok
+grep -A4 '^#11 ' <<<"$out10" | grep -qx '    title:    an open pr' \
+  || fail "FR-010 open-PR title line changed:
+$out10"; ok
+# one `gh pr list` call for both renders: no second call, no cache
+[[ $(grep -c 'pr list' "$D/gh.calls") == 1 ]] \
+  || fail "FR-010 status made $(grep -c 'pr list' "$D/gh.calls") \
+pr list calls"; ok
+# H-02: the parsing, the 7-day window and the origin/main ancestry
+# comparison all live in libexec/gsp-status-prs now, so they are
+# asserted directly as well - against the same fixture the arm above
+# drives, one `warn` line ahead of one `pr` record.
+tags10=$(python3 "$repo/libexec/gsp-status-prs" render \
+  --main "$D/main" --cutoff-days 7 < "$D/prs.json")
+[[ $(grep -c '^warn' <<<"$tags10" || true) == 1 ]] \
+  || fail "FR-010 helper warn count:
+$tags10"; ok
+grep -qxF "$(printf 'warn\t%s' "$want10")" <<<"$tags10" \
+  || fail "FR-010 helper warn text:
+$tags10"; ok
+grep -qxF "$(printf 'pr\t11\tfeat/open\tMERGEABLE\tan open pr')" \
+  <<<"$tags10" || fail "FR-010 helper open record:
+$tags10"; ok
+hw=$(grep -n '^warn' <<<"$tags10" | head -1 | cut -d: -f1)
+hp=$(grep -n '^pr' <<<"$tags10" | head -1 | cut -d: -f1)
+(( hw < hp )) || fail "FR-010 helper put a record before a warning:
+$tags10"; ok
+# the window drops the 8-day-old merge and the ancestry check drops the
+# one that did land, so neither PR number is emitted at all.
+grep -qE '#13|#14' <<<"$tags10" \
+  && fail "FR-010 helper named an excluded PR:
+$tags10"; ok
+unset tags10 hw hp
+
+# zero merged entries: no row, listing and exit code unaffected
+python3 - "$D/prs.json" <<'PY'
+import json, sys
+rows = [r for r in json.load(open(sys.argv[1])) if r["state"] == "OPEN"]
+json.dump(rows, open(sys.argv[1], "w"))
+PY
+: > "$D/gh.calls"
+st10b=0; out10b=$(status_run) || st10b=$?
+(( st10b == 0 )) || fail "FR-010 open-only status exited $st10b:
+$out10b"; ok
+grep -q 'MERGED BUT NOT LANDED' <<<"$out10b" \
+  && fail "FR-010 a row printed with no merged entry:
+$out10b"; ok
+grep -qx '#11  MERGEABLE' <<<"$out10b" \
+  || fail "FR-010 open-PR listing lost when no PR is merged:
+$out10b"; ok
+# H-02 resolution, and round 2 (F1): gsp-status-prs is found through
+# the two locations every helper above it uses, and through NO new
+# `GSP_*` override - ENS-GSP-SKEPTIC-001 FR-043's acceptance freezes
+# that namespace corpus-wide, so a reintroduced `GSP_STATUS_PRS_LIB`
+# would red `tests/skeptic` instead of this arm.
+grep -q 'GSP_STATUS_PRS_LIB' "$repo/bin/gsp" \
+  && fail "FR-010 bin/gsp reintroduced a GSP_STATUS_PRS_LIB override -
+FR-043 freezes the GSP_* namespace"; ok
+sed -n '/^STATUS_PRS_LIB=/,/^done$/p' "$repo/bin/gsp" \
+  | grep -c 'gsp-status-prs' | grep -qx 2 \
+  || fail "FR-010 the gsp-status-prs lookup is no longer the
+two-location form:
+$(sed -n '/^STATUS_PRS_LIB=/,/^done$/p' "$repo/bin/gsp")"; ok
+
+unset want10 ln_nl ln_pr st10 st10b out10 out10b recent stale
+unset LANDED STRANDED
+
+# the modules and the two scripts still parse / keep verifying
 python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' \
   "$repo/libexec/gsp-drift" || fail "gsp-drift syntax"; ok
+python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' \
+  "$repo/libexec/gsp-status-prs" || fail "gsp-status-prs syntax"; ok
 bash -n "$repo/sync-goose-config" || fail "sync-goose-config syntax"; ok
 
 unset -f write_stamp mk_install_fixture install_run ck_run mk_check_fixture \
-  mk_git_pair run_inc
+  mk_git_pair run_inc status_run

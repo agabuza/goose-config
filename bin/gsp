@@ -4311,6 +4311,20 @@ if [[ -z $RETRO_LEDGER_LIB ]]; then
     if [[ -r $_k ]]; then RETRO_LEDGER_LIB=$_k; break; fi
   done
 fi
+# ENS-GSP-INSTALL-001 FR-010: `status` parses its one `gh pr list`
+# capture through gsp-status-prs (house rule H-02), resolved the same
+# two-location way as every helper above it, minus the per-helper
+# `GSP_*_LIB` first rung. Two reasons: ENS-GSP-SKEPTIC-001 FR-043's
+# acceptance freezes the `GSP_*` namespace against every diff in this
+# corpus (tests/skeptic), and the rung would be dead weight anyway -
+# GSP_LIBEXEC_DIR is computed from bin/gsp's own path (line 887), so a
+# checkout already resolves to its own libexec/gsp-status-prs. H-02
+# asks for Python under libexec/ with a test, not for an override.
+STATUS_PRS_LIB=
+for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-status-prs" \
+          "$HOME/.local/libexec/gsp-status-prs"; do
+  if [[ -r $_k ]]; then STATUS_PRS_LIB=$_k; break; fi
+done
 # ENS-GSP-TELE-001 FR-018/FR-020: pruning rows out of three files by a
 # timestamp window, and tallying `fallback.log` inside one, is parsing
 # and comparison rather than string plumbing, so it lives in Python
@@ -6331,9 +6345,33 @@ status)
     printf 'outbox: 0 items held\n'
   fi
   echo
-  gh pr list --repo "$REPO" --state open --json number,title,headRefName,mergeable,isDraft \
-    -q '.[] | [.number, .headRefName, (if .isDraft then "draft" else .mergeable end), .title] | @tsv' \
-  | while IFS=$'\t' read -r n branch state title; do
+  # FR-010 (ENS-GSP-INSTALL-001 v1.0.13): `status` keeps exactly ONE
+  # `gh pr list` call, broadened to `--state all --limit 50` so a single
+  # captured JSON answers two questions - the merged-but-not-landed scan
+  # printed ahead of it, and the open-PR listing it always rendered,
+  # which reads the same JSON's `state == "OPEN"` rows and is unchanged
+  # in format. No second call, no cache, no dependency on `gsp-drift`:
+  # GSP_NO_DRIFT_CHECK governs FR-007's banner only, not this.
+  pr_fields=number,title,headRefName,mergeable,isDraft,state
+  pr_fields=$pr_fields,baseRefName,mergedAt,mergeCommit
+  pr_json=$(gh pr list --repo "$REPO" --state all --limit 50 \
+    --json "$pr_fields")
+  # House rule H-02: the capture is parsed ONCE, in gsp-status-prs, and
+  # the 7-day look-back and the `origin/main` ancestry comparison live
+  # there with it. A PR merged inside that window whose merge commit is
+  # not an ancestor of origin/main went into a base that never landed -
+  # issue #210's failure, where a stacked PR merges into its sibling
+  # feature branch and the work silently never reaches main. The helper
+  # emits every `warn` line ahead of every `pr` record, so the matches
+  # print before the listing, one per match, in PR number order; no
+  # match emits no `warn` and so prints nothing.
+  [[ -n ${STATUS_PRS_LIB:-} && -r ${STATUS_PRS_LIB:-} ]] \
+    || die "no status helper at \$GSP_LIBEXEC_DIR/gsp-status-prs -
+     run sync-goose-config --install"
+  python3 "$STATUS_PRS_LIB" render --main "$MAIN" --cutoff-days 7 \
+    <<<"$pr_json" \
+  | while IFS=$'\t' read -r tag n branch state title; do
+      if [[ $tag == warn ]]; then printf '%s\n' "$n"; continue; fi
       r=$(rounds_done "$n" 2>/dev/null || echo '?')
       # FR-028: the fallback guards the ASSIGNMENT, not the inside of
       # the substitution. worktree_for_pr ends in `die`, and die's
