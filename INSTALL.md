@@ -46,6 +46,7 @@ install -Dm755 libexec/gsp-retro-ledger ~/.local/libexec/gsp-retro-ledger
 install -Dm755 libexec/gsp-review-io ~/.local/libexec/gsp-review-io
 install -Dm755 libexec/gsp-skeptic ~/.local/libexec/gsp-skeptic
 install -Dm755 libexec/gsp-spec-index ~/.local/libexec/gsp-spec-index  # py3.9+
+install -Dm755 libexec/gsp-status-prs ~/.local/libexec/gsp-status-prs
 install -Dm755 libexec/gsp-telemetry ~/.local/libexec/gsp-telemetry
 install -Dm755 libexec/gsp-usage ~/.local/libexec/gsp-usage
 install -Dm755 libexec/gsp-verdict ~/.local/libexec/gsp-verdict

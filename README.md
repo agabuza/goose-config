@@ -602,8 +602,11 @@ posted as `PROCEED`, because code cannot invent a point.
 **No step waits on a command from you.** `gsp` resolves every verdict by its
 own rules (`OD-GSP-SKEPTIC-001-019`), and the owner's only remaining act is the
 merge. A `PROCEED` needs nothing — the merge *is* the decision. An
-`unavailable` Skeptic retries once on its one named fallback rung and then
-proceeds on `implicit-unavailable`. A code-mode `SLIMMER` runs **one**
+`unavailable` Skeptic is one whose single run found no rung that could
+answer — its own pin, the shared checking-role ladder it joins, then
+its named fallback, all walked inside that one call — and it then
+proceeds on `implicit-unavailable`, which is terminal for that head. A
+code-mode `SLIMMER` runs **one**
 automatic `gsp fix` round briefed from the Skeptic's own named alternative, or
 records `auto-proceed` when the fix writer finds that taking the alternative
 would break an acceptance criterion of the governing specification. A spec-mode
@@ -1790,6 +1793,8 @@ string at `MAX_ARG_STRLEN` = 131072 bytes however much room the 2 MB
 `local` by the rule above. Issue #201 — a 134,777-byte PR diff made
 `gsp skeptic` fail before Goose started on every large PR, recorded the
 verdict `unavailable`, and spent one of `GSP_SKEPTIC_MAX_RUNS` doing it.
+(Since v1.3.0 an `unavailable` run charges nothing either way — the cap
+counts verdicts, not attempts, issue #216.)
 
 Every value a caller knows can be large now goes through `param_bound`,
 which keeps at most `GSP_PARAM_MAX_BYTES` (default 100000) bytes of it
@@ -1800,9 +1805,11 @@ already stands in. The parameter list is unchanged: no path is handed to
 a role in place of the text it asked for.
 
 And a `local` failure no longer costs the Skeptic a run. No rung was
-asked, so `skeptic)` charges `GSP_SKEPTIC_MAX_RUNS` only once Goose has
-started, writes no `unavailable` record against a head nothing judged,
-and still stops loudly with one `skeptic-unavailable` row (FR-021).
+asked, so it writes no `unavailable` record against a head nothing
+judged, and still stops loudly with one `skeptic-unavailable` row
+(FR-021). Since v1.3.0 `skeptic)` charges `GSP_SKEPTIC_MAX_RUNS` only
+once a valid envelope is in hand, so no failure of any class costs a
+run of the cap.
 
 ### Every non-`ok` attempt's output now outlives the attempt
 

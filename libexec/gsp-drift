@@ -151,9 +151,14 @@ def cmd_check(args: argparse.Namespace) -> int:
         ["merge-base", "--is-ancestor", "origin/main", stamp_sha], args.repo
     ):
         return 0
+    # FR-006 (v1.0.10): name the ABSOLUTE path of `sync-goose-config`
+    # inside --repo, never the bare command name - issue #191 found the
+    # bare name is not on PATH, so the banner sent its reader looking
+    # for a command that does not resolve.
+    sync = os.path.join(os.path.abspath(args.repo), "sync-goose-config")
     print(
-        "installed %s is behind origin/main %s; run "
-        "sync-goose-config --install" % (stamp_sha[:7], origin_sha[:7])
+        "installed %s is behind origin/main %s; run %s --install"
+        % (stamp_sha[:7], origin_sha[:7], sync)
     )
     return 0
 
