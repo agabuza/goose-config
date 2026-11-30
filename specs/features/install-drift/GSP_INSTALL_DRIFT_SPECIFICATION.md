@@ -4,7 +4,7 @@
 **Status:** Proposed — OD-GSP-INSTALL-001-001 is accepted; the
 implementing PR (#78) is merged. v1.0.5 adds FR-009, not yet built.
 v1.0.10 amends FR-006/FR-007 and adds FR-010/FR-011, not yet built.
-**Version:** 1.0.10
+**Version:** 1.0.11
 
 ## 0. Scope notes and open questions
 
@@ -344,15 +344,17 @@ signal must never be able to fail a caller). Behaviour:
    applies to every `gsp` command that invokes this check, including
    local-only ones; that cost is accepted to keep the command-start
    signal uniform.
-5. Also attempt a bounded `gh pr list --state merged --json
-   number,baseRefName,mergedAt,mergeCommit --limit 50`, run from `--repo`
-   and bounded by `--fetch-timeout` the same way item 3's fetch is. For
-   each entry merged within the last 7 days (this unit's one look-back
-   bound, issue #210) whose `mergeCommit` is not an ancestor of
-   `origin/main` in `--repo`, print `MERGED BUT NOT LANDED: #<n> went
-   into <baseRefName>, which is not on origin/main`. A `gh` failure,
-   timeout, or no matching entry is a silent no-op, this check's own
-   best-effort contract (§2).
+5. Gate the merged-PR lookup on item 3's own staleness test: read `--cache`'s
+   `merged_entries`/`merged_checked_at`; when the latter is absent or stale
+   (same `--max-age-hours` bound), attempt a bounded `gh pr list --state merged
+   --json number,baseRefName,mergedAt,mergeCommit --limit 50`, bounded by
+   `--fetch-timeout` like item 3, and rewrite both fields, keeping any existing
+   `merged_entries` on failure. Otherwise reuse the cache, no `gh` call. For
+   each entry in `merged_entries` merged within the last 7 days (this unit's one
+   look-back bound, issue #210) whose `mergeCommit` is not an ancestor of
+   `origin/main` in `--repo`, print `MERGED BUT NOT LANDED: #<n> went into
+   <baseRefName>, which is not on origin/main`. No entries, or no match, is a
+   silent no-op, this check's own best-effort contract (§2).
 *Acceptance (no network, no stubbed `git` — real local fixture repos):*
 build a bare "origin" repo and a clone "repo" of it with one commit A.
 (a) Stamp sha = A, empty cache: run `check`; assert no output and the
@@ -368,13 +370,14 @@ fixture `--repo` pointing at a directory with a non-routable `origin`
 remote (`10.255.255.1`) and `--fetch-timeout 1`; assert `check` returns
 within a few seconds (proving the bound, not the OS's own multi-minute
 TCP timeout), prints nothing (no prior cache), and exits 0. (f) `--repo`
-pointing at a non-existent directory, and separately a missing `--stamp`:
-both print nothing and exit 0. (g) A stubbed `gh` on `PATH` returning
-one PR merged 1 hour ago whose `mergeCommit` is a fixture commit NOT an
-ancestor of the fixture `origin/main`: assert `check` prints the exact
-`MERGED BUT NOT LANDED` line. A second stubbed entry merged 8 days ago
-is excluded; a third, an ancestor, is excluded. A failing or missing
-`gh` stub leaves `check`'s other output and exit 0 unaffected.
+pointing at a non-existent directory, and separately a missing `--stamp`: both
+print nothing and exit 0. (g) A stubbed `gh` on `PATH` returning one PR merged 1
+hour ago whose `mergeCommit` is a fixture commit NOT an ancestor of the fixture
+`origin/main`: assert `check` prints the exact `MERGED BUT NOT LANDED` line; a
+second entry merged 8 days ago, and a third, an ancestor, are excluded; a
+failing or missing `gh` stub leaves `check`'s other output and exit 0
+unaffected. An immediate same-window re-run, with `gh` stubbed to fail the test
+if invoked, still prints the identical line from the cached `merged_entries`.
 
 **FR-007.** Immediately after `bin/gsp:2141`'s existing
 `note "starting command '$cmd' (pid $$)"`, when
@@ -389,10 +392,7 @@ result is passed to `note` verbatim, exactly once. Any failure — missing
 helper, non-zero exit, any stderr — is swallowed (`|| true` on the whole
 call) and produces no banner line; `GSP_NO_DRIFT_CHECK=1` skips the
 resolution and the call entirely (zero cost, not merely zero output).
-Neither path changes `$cmd`'s own exit code. The identical
-resolve-and-call sequence also runs once at the start of `gsp status`
-(`bin/gsp:6168`), before its PR listing, printing any non-empty result
-the same way (issue #210); `GSP_NO_DRIFT_CHECK=1` skips it there too.
+Neither path changes `$cmd`'s own exit code.
 *Acceptance:* fixture `HOME`, fixture goose-config repo (real git, two
 commits reachable as `origin/main` vs. the fixture stamp's recorded
 sha), `goose`/`gh` stubbed to fail the test if invoked (the banner must
@@ -476,10 +476,10 @@ implementation defines it, and assert `--install` then writes it too.
 | **FR-011** | `gsp ready` refuses a stacked PR once its base PR has merged. |
 
 **FR-010.** When a lane opens a PR whose base is not `main` (or
-`$GSP_SPEC_BASE`) and that base itself has an open PR, the composer
-appends: `STACKED on #<base-pr>: merge that first; this PR must target
-<integration-branch> before it is merged`. No open base PR, no line; a
-PR based on the integration branch is unaffected.
+`$GSP_SPEC_BASE`) and `gh pr list --head <base> --state open --json number`
+finds an open PR for that base, the composer appends: `STACKED on #<base-pr>:
+merge that first; this PR must target <integration-branch> before it is merged`.
+No open base PR, no line; a PR based on the integration branch is unaffected.
 *Acceptance:* fixture: open a PR with base `notmain`, itself the head
 of open PR #5; assert the new PR's body contains the exact line naming
 `#5` and `main`. A PR based on `main` carries no such line.
@@ -575,4 +575,4 @@ This specification is satisfied when:
 11. FR-009: a plain sync after `--install` stages nothing for any file
     in the shared export/install list.
 
-**History:** see specs/changes/, newest v1.0.10
+**History:** see specs/changes/, newest v1.0.11
