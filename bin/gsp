@@ -6174,8 +6174,63 @@ status)
     printf 'outbox: 0 items held\n'
   fi
   echo
-  gh pr list --repo "$REPO" --state open --json number,title,headRefName,mergeable,isDraft \
-    -q '.[] | [.number, .headRefName, (if .isDraft then "draft" else .mergeable end), .title] | @tsv' \
+  # FR-010 (ENS-GSP-INSTALL-001 v1.0.13): `status` keeps exactly ONE
+  # `gh pr list` call, broadened to `--state all --limit 50` so a single
+  # captured JSON answers two questions - the merged-but-not-landed scan
+  # printed ahead of it, and the open-PR listing it always rendered,
+  # which reads the same JSON's `state == "OPEN"` rows and is unchanged
+  # in format. No second call, no cache, no dependency on `gsp-drift`:
+  # GSP_NO_DRIFT_CHECK governs FR-007's banner only, not this.
+  pr_fields=number,title,headRefName,mergeable,isDraft,state
+  pr_fields=$pr_fields,baseRefName,mergedAt,mergeCommit
+  pr_json=$(gh pr list --repo "$REPO" --state all --limit 50 \
+    --json "$pr_fields")
+  # A PR merged inside the 7-day look-back whose merge commit is not an
+  # ancestor of origin/main went into a base that never landed - issue
+  # #210's failure, where a stacked PR merges into its sibling feature
+  # branch and the work silently never reaches main. One line per match,
+  # in PR number order; no match prints nothing.
+  while IFS=$'\t' read -r mn mbase moid; do
+    [[ -n $mn && -n $moid ]] || continue
+    git -C "$MAIN" merge-base --is-ancestor "$moid" origin/main \
+      2>/dev/null && continue
+    printf 'MERGED BUT NOT LANDED: #%s went into %s, %s\n' \
+      "$mn" "$mbase" 'which is not on origin/main'
+  done < <(python3 -c 'import json, sys
+from datetime import datetime
+cut = int(sys.argv[1])
+try:
+    rows = json.load(sys.stdin)
+except ValueError:
+    rows = []
+out = []
+for r in rows:
+    if r.get("state") != "MERGED":
+        continue
+    raw = (r.get("mergedAt") or "").replace("Z", "+00:00")
+    try:
+        when = datetime.fromisoformat(raw).timestamp()
+    except ValueError:
+        continue
+    oid = (r.get("mergeCommit") or {}).get("oid") or ""
+    if when >= cut and oid:
+        out.append((r["number"], r.get("baseRefName") or "", oid))
+for num, base, oid in sorted(out):
+    print("%s\t%s\t%s" % (num, base, oid))' \
+    "$(( $(date +%s) - 7 * 86400 ))" <<<"$pr_json")
+  python3 -c 'import json, sys
+try:
+    rows = json.load(sys.stdin)
+except ValueError:
+    rows = []
+for r in rows:
+    if r.get("state") != "OPEN":
+        continue
+    st = "draft" if r.get("isDraft") else (r.get("mergeable") or "")
+    cells = [str(r["number"]), r.get("headRefName") or "", st,
+             r.get("title") or ""]
+    print("\t".join(c.replace("\t", " ").replace("\n", " ")
+                    for c in cells))' <<<"$pr_json" \
   | while IFS=$'\t' read -r n branch state title; do
       r=$(rounds_done "$n" 2>/dev/null || echo '?')
       # FR-028: the fallback guards the ASSIGNMENT, not the inside of
