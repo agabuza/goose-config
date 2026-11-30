@@ -3,7 +3,7 @@ title: How does gsp-skeptic get the JSON out of a goose capture?
 status: proposed
 decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
 date: 2026-11-21
-scope: ENS-GSP-SKEPTIC-001 §0.3, §3.1, FR-008, FR-013
+scope: ENS-GSP-SKEPTIC-001 §0.3, §3.1, FR-008, FR-013, FR-033
 supersedes: none
 enforced_by: tests/skeptic, FR-013's unreadable-sibling case
 revisit_when: a capture shape appears that extract_candidate's four
@@ -33,6 +33,17 @@ that, maintained twice, is exactly the defect this unit's own code-mode
 question 3 is there to catch; a lane that asks "is anything completely
 new where something existing should have been used" cannot ship as the
 answer to its own question.
+
+**Why this did not, by itself, let a `claude-acp` rung answer.**
+Keeping the Skeptic's envelope out of `VERDICT_ENUM` also kept
+`skeptic` out of `_verdict_schema_recipe`'s four-recipe list, so
+`goose_run` never named it at the `response.json_schema` strip for
+`claude-acp` — inherited, never argued (issue #215 item 1,
+OD-GSP-SKEPTIC-001-033). The fix names `skeptic` explicitly beside
+that list rather than inside it, and states the envelope's shape
+once, in the recipe's own prompt, for the run that has no schema
+tool to enforce it (item 2); this amends this record's scope to
+FR-033, not its call.
 
 **Why a sibling load is acceptable and not a smell.** The two files
 live in one directory, install together from one manifest
