@@ -1,13 +1,13 @@
 # GSP Install Drift Detection
 
 **Specification ID:** ENS-GSP-INSTALL-001
-**Status:** Proposed — OD-GSP-INSTALL-001-001 is accepted; the
-implementing PR (#78) is merged. v1.0.5 adds FR-009, not yet built.
-v1.0.10 amends FR-006/FR-007, not yet built. v1.0.12 drops FR-010/FR-011,
-deferred to a separate amendment (§5). v1.0.13 moves merged-but-not-landed
-detection out of FR-006 into `gsp status` as new FR-010 (unrelated to the
-FR-010 dropped in v1.0.12), not yet built.
-**Version:** 1.0.13
+**Status:** Proposed — OD-GSP-INSTALL-001-001 is accepted; the implementing PR
+(#78) is merged. v1.0.5 adds FR-009, not yet built. v1.0.10 amends
+FR-006/FR-007, not yet built. v1.0.12 drops FR-010/FR-011, deferred to a
+separate amendment (§5). v1.0.13 moves merged-but-not-landed detection out of
+FR-006 into `gsp status` as new FR-010 (unrelated to the FR-010 dropped in
+v1.0.12), not yet built. v1.0.14 fixes FR-010's acceptance text (PR #221, F1).
+**Version:** 1.0.14
 
 ## 0. Scope notes and open questions
 
@@ -478,11 +478,11 @@ dependency on `gsp-drift` or the command-start hook (§3) —
 *Acceptance:* a stubbed `gh pr list --state all ...` returning one open
 PR (existing shape, unaffected) and one PR merged 1 hour ago whose
 `mergeCommit` is a fixture commit NOT an ancestor of the fixture
-`origin/main`: assert `status`'s stdout begins with the exact `MERGED
-BUT NOT LANDED` line, printed before the existing open-PR listing, and
-that the existing open-PR line still renders in its current format. A
-second merged entry 8 days ago, and a third whose `mergeCommit` IS an
-ancestor, are both excluded. A stub returning zero merged entries prints
+`origin/main`: assert the `MERGED BUT NOT LANDED` line(s) print before
+the existing open-PR listing, and that the existing open-PR line still
+renders in its current format. A second merged entry 8 days ago, and a
+third whose `mergeCommit` IS an ancestor, are both excluded. A stub
+returning zero merged entries prints
 no `MERGED BUT NOT LANDED` line and leaves the open-PR listing and exit
 code unaffected.
 
@@ -569,4 +569,4 @@ This specification is satisfied when:
 11. FR-009: a plain sync after `--install` stages nothing for any file
     in the shared export/install list.
 
-**History:** see specs/changes/, newest v1.0.13
+**History:** see specs/changes/, newest v1.0.14
