@@ -20,6 +20,14 @@ where `lines` is the PR's OWN delta - its contribution against its own
 merge-base then, against its own merge-base now - so a base-sync merge
 measures 0 and not the thousands of lines the base moved (see plan()).
 
+    python3 libexec/gsp-amendment --why --repo-dir <path> --base <ref> \
+        --head-sha <sha> --body-file <path>
+
+prints nothing on stdout and, when this head adds more than 150 lines
+under `specs/` and the body carries no line starting `Why:`, one
+warning on stderr (ENS-GSP-PROSE-001 FR-004). It always exits 0: the
+line is owed, and a missing one never stops a lane.
+
 and nothing else. No network call, no write of any kind - a read-only
 query over an already-checked-out tree. A non-zero exit and a message
 on stderr on any failure (not a git repo, an unresolvable ref); never
@@ -225,15 +233,62 @@ def decide(the_plan, max_lines):   # FR-002
     return {"decision": "amendment", "reason": ""}
 
 
+# ENS-GSP-PROSE-001 FR-004: the `Why:` threshold. NOT the amendment
+# budget above (GSP_AMEND_MAX_LINES, which picks a round's recipe) -
+# this one only asks a growing document's body to say why.
+WHY_MIN_LINES = 150
+WHY_PREFIX = "specs/"
+
+
+def spec_lines_added(repo_dir, base, head_sha):   # FR-004
+    """Lines this head ADDS under `specs/`, against its own merge-base
+    with `base`. Additions only: a document that trades 200 lines for
+    200 has not given a reader 400 more to read."""
+    mb = _git(repo_dir, "merge-base", base, head_sha).strip()
+    out = _git(repo_dir, "-c", "core.quotePath=false", "diff", "--numstat",
+               "--no-renames", f"{mb}..{head_sha}")
+    total = 0
+    for line in out.splitlines():
+        cols = line.split("\t")
+        # `-` in the added column is a binary file: no lines to count.
+        if len(cols) != 3 or cols[0] == "-":
+            continue
+        if _unquote(cols[2]).startswith(WHY_PREFIX):
+            total += int(cols[0])
+    return total
+
+
+def why_warning(lines, body):   # FR-004
+    """The one stderr line a too-big spec amendment with no `Why:` owes,
+    or None. A `Why:` anywhere in the body silences it; the reason must
+    fill the rest of that line, which is the whole point of it."""
+    if lines <= WHY_MIN_LINES:
+        return None
+    for raw in (body or "").splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("Why:") and stripped[len("Why:"):].strip():
+            return None
+    return ("gsp-amendment: this head adds %d lines under %s (over %d) and "
+            "its PR body carries no line starting `Why:` (ENS-GSP-PROSE-001 "
+            "FR-004)" % (lines, WHY_PREFIX, WHY_MIN_LINES))
+
+
 def main():
     ap = argparse.ArgumentParser(add_help=True)
-    ap.add_argument("--plan", action="store_true", required=True)
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--plan", action="store_true")
+    mode.add_argument("--why", action="store_true")
     ap.add_argument("--repo-dir", required=True)
     ap.add_argument("--base", required=True)
-    ap.add_argument("--ready-sha", required=True)
+    ap.add_argument("--ready-sha", default=None)
     ap.add_argument("--head-sha", required=True)
+    ap.add_argument("--body-file", default=None)
     ap.add_argument("--max-lines", type=int, default=None)
     a = ap.parse_args()
+    if a.plan and a.ready_sha is None:
+        ap.error("--plan requires --ready-sha")
+    if a.why and a.body_file is None:
+        ap.error("--why requires --body-file")
 
     # FR-003: --max-lines itself defaults to GSP_AMEND_MAX_LINES:-200 when
     # the flag is omitted - never a bare argparse default of 200, which
@@ -248,6 +303,20 @@ def main():
                 ["git", "-C", a.repo_dir, "rev-parse", "--git-dir"],
                 capture_output=True).returncode:
             sys.exit(f"gsp-amendment: {a.repo_dir} is not a git repository")
+        if a.why:
+            # FR-004: a warning only, so an unreadable body is silence,
+            # not a failure - the lane never turns on this check.
+            try:
+                with open(a.body_file, encoding="utf-8",
+                           errors="replace") as fh:
+                    body = fh.read()
+            except OSError:
+                return
+            warning = why_warning(
+                spec_lines_added(a.repo_dir, a.base, a.head_sha), body)
+            if warning:
+                print(warning, file=sys.stderr)
+            return
         the_plan = plan(a.repo_dir, a.base, a.ready_sha, a.head_sha)
         result = {**the_plan, **decide(the_plan, max_lines)}
     except RuntimeError as e:

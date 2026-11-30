@@ -1,4 +1,4 @@
-version: 1.2.0
+version: 1.4.0
 title: Implementer (first push)
 description: ENS-WORKFLOW-001 step 5 from a cold start - implement a unit against an agreed specification, run the gates, open the PR. Never merges. Heavy tier (Claude ACP, 1M context).
 extensions:
@@ -62,6 +62,13 @@ parameters:
     requirement: optional
     default: "- Never invent a fact. Absence beats a guess. Unknown is recorded as unknown. - No prices anywhere. `scripts/assert-no-prices.mjs` is a build gate. - i18n is all-or-nothing: a new key goes in `TranslationKeys` and all three locale maps (pl, en, de) or `tsc` fails. Default locale is pl. - Never hand-edit `api/index.js`; it is a build artifact. Edit `server/vercel-entry.ts` and rebuild. - Path aliases live in `tsconfig.json`, `vite.config.ts` and `vitest.config.ts`. Change one, change all three. - A client test in a `.tsx` file never runs - `vitest.config.ts` includes `.test.ts` only. Put it under `lib/` or `features/` as `.ts`. - Business facts come from `client/src/lib/business/facts.ts`; route metadata from `client/src/lib/seo/routeMeta.ts`. Never re-declare either elsewhere. - Structured data may not exceed what the page visibly shows."
     description: The house rules, filled by gsp from specs/constitution.md (or README §3 until it exists); the default is the list this recipe carried before
+  - key: prose_rule
+    input_type: string
+    requirement: optional
+    default: "not supplied - read recipes/PROSE_RULE.md yourself."
+    description: >-
+      The universal prose rule, filled by gsp from
+      recipes/PROSE_RULE.md (ENS-GSP-PROSE-001 FR-002)
   # ENS-GSP-SKEPTIC-001 FR-040: ask mode's surviving points, handed to
   # this call as ONE ADDITIONAL ADVISORY INPUT. Empty by default,
   # because most runs of this recipe have no ask behind them.
@@ -103,6 +110,15 @@ instructions: |
 
   HOUSE RULES (the constitution; gsp fills this from the corpus):
   {{ constitution | indent(2) }}
+
+  PROSE RULE (recipes/PROSE_RULE.md; gsp fills this - the one copy):
+  {{ prose_rule | indent(2) }}
+
+  WRITER RULE (FR-005), three lines and no more:
+  - Write the MINIMUM CODE THAT MEETS THE ACCEPTANCE CRITERIA.
+  - TOUCH ONLY WHAT THE TASK NEEDS.
+  - Add NO NEW STATE, RECORD, FLAG OR OPTION THE SPECIFICATION DOES NOT
+    REQUIRE.
 
   TOOLS AND COST (shared rules)
   - Prefix large reads with `rtk` (`rtk gh pr diff`, `rtk git diff`, `rtk rg`,

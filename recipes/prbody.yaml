@@ -1,4 +1,4 @@
-version: 1.1.1
+version: 1.2.0
 title: PR Body Composer
 description: Draft the ENS-WORKFLOW-001 section 3.2 block of a PR body from supplied facts, inventing nothing. Local tier (granite-agent, free, tool-free).
 settings:
@@ -46,6 +46,13 @@ parameters:
     requirement: optional
     default: "none"
     description: Decision ids (OD-…/DEC-…) this unit relies on, accepts or supersedes; "none" when it touches no recorded decision
+  - key: prose_rule
+    input_type: string
+    requirement: optional
+    default: "not supplied - read recipes/PROSE_RULE.md yourself."
+    description: >-
+      The universal prose rule, filled by gsp from
+      recipes/PROSE_RULE.md (ENS-GSP-PROSE-001 FR-002)
 instructions: |
   You compose the part of a PR body that ENS-WORKFLOW-001 section 3.2 requires.
   You are a composer, not a researcher and not an author of facts.
@@ -82,6 +89,9 @@ instructions: |
     You are known to miscount; copy, never tally.
   - Be terse. Markdown headings and bullets. No preamble, no closing summary.
 prompt: |
+  PROSE RULE (recipes/PROSE_RULE.md; gsp fills this - the one copy):
+  {{ prose_rule | indent(2) }}
+
   Unit: {{ summary }}
   Specification: {{ spec }}
   Entry point: {{ route }}

@@ -20,7 +20,9 @@ Subcommands:
       incident or halt).
   gsp-verdict render <json-file> --recipe <kind>
       FR-013. <kind> is one of pr-review, spec-review, spec-verify,
-      ready. Prints the human-readable markdown on stdout.
+      ready. Prints the human-readable markdown on stdout, and
+      ENS-GSP-PROSE-001 FR-008's over-long-summary warnings on stderr.
+      Neither the verdict nor the exit status is affected by one.
   gsp-verdict mismatch <json-file>
       FR-012. Exits 0 and prints "1" when `verdict` is READY but a
       BLOCKER/MAJOR finding survives (the DECIDE forms are exempt by
@@ -76,6 +78,36 @@ def envelope_problems(obj):
 
 def is_valid_envelope(obj):
     return not envelope_problems(obj)
+
+
+# ENS-GSP-PROSE-001 FR-008 (OD-GSP-PROSE-001-001): warn, never halt.
+# Deliberately NOT a row of envelope_problems above - that function
+# decides whether a round exists at all, and a long sentence must not
+# cost one.
+SUMMARY_WORD_CAP = 15
+
+
+def long_summaries(obj, cap=SUMMARY_WORD_CAP):
+    """FR-008: (id, word count) per finding whose `summary` runs past
+    `cap`. Only `summary` is counted: a RECORD finding's enumeration
+    belongs in `fix`, which this never reads."""
+    out = []
+    for f in obj.get("findings") or []:
+        if not isinstance(f, dict):
+            continue
+        count = len((f.get("summary") or "").split())
+        if count > cap:
+            out.append((f.get("id") or "?", count))
+    return out
+
+
+def warn_long_summaries(obj, stream=sys.stderr):
+    """FR-008: one stderr line per over-long summary, naming the id and
+    the count. Returns nothing and changes nothing."""
+    for fid, count in long_summaries(obj):
+        print("gsp-verdict: finding %s has a %d-word summary, over %d - "
+              "shorten it (ENS-GSP-PROSE-001 FR-008)"
+              % (fid, count, SUMMARY_WORD_CAP), file=stream)
 
 
 def _try_parse(text):
@@ -242,12 +274,14 @@ def _human_verdict_line(obj):
 
 
 def _render_finding(f, n):
+    """ENS-GSP-PROSE-001 FR-009: four fields, not five - the heading
+    already carries `summary`, so the `**What:**` line that repeated it
+    is gone (ENS-GSP-VERD-001 FR-002, v1.0.6)."""
     lines = [
         "### F%d - %s - %s" % (n, f.get("severity", ""), f.get("summary",
                                                                 "")),
         "- **Where:** `%s:%s`" % (f.get("file", ""), f.get("line", "")),
         "- **Rule:** %s" % f.get("clause", ""),
-        "- **What:** %s" % f.get("summary", ""),
         "- **Fix:** %s" % f.get("fix", ""),
     ]
     return "\n".join(lines)
@@ -426,6 +460,9 @@ def main(argv):
             _die("usage: gsp-verdict render <json-file> --recipe <kind>")
         with open(argv[1], encoding="utf-8") as fh:
             obj = json.load(fh)
+        # FR-008 fires here: once per round, on a stderr bin/gsp keeps
+        # (its `extract` call discards stderr).
+        warn_long_summaries(obj)
         sys.stdout.write(render(obj, argv[3]))
         return 0
     _die(__doc__)

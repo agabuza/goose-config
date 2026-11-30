@@ -1,4 +1,4 @@
-version: 1.1.0
+version: 1.3.0
 title: Spec Drafter
 description: >-
   Author a NEW specification from an already-researched brief. Writes no code.
@@ -51,6 +51,13 @@ parameters:
     requirement: optional
     default: "agabuza/ensans-storefront"
     description: owner/name of the repository
+  - key: prose_rule
+    input_type: string
+    requirement: optional
+    default: "not supplied - read recipes/PROSE_RULE.md yourself."
+    description: >-
+      The universal prose rule, filled by gsp from
+      recipes/PROSE_RULE.md (ENS-GSP-PROSE-001 FR-002)
   # ENS-GSP-SKEPTIC-001 FR-040: ask mode's surviving points, handed to
   # this call as ONE ADDITIONAL ADVISORY INPUT. Empty by default,
   # because most runs of this recipe have no ask behind them.
@@ -219,6 +226,9 @@ prompt: |
   ---BEGIN BRIEF---
   {{ brief | indent(2) }}
   ---END BRIEF---
+
+  PROSE RULE (recipes/PROSE_RULE.md; gsp fills this - the one copy):
+  {{ prose_rule | indent(2) }}
 
   The house skeleton - the shape the document takes, and the only copy:
   ---BEGIN SKELETON---

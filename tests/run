@@ -294,6 +294,14 @@ source "$here/prguard"
 # never hidden behind an unrelated failure.
 source "$here/verdicts"
 
+# ENS-GSP-PROSE-001 prose-economy cases, sourced immediately after the
+# structured-verdict suite: FR-008 and FR-009 land in that suite's own
+# helper, so the two belong together. Ahead of the corpus cases for the
+# reason every suite above it is - this file stops at its first failure,
+# and the one carrier of the prose rule must not be hidden behind an
+# unrelated red. Every case is offline.
+source "$here/prose"
+
 # ENS-GSP-QUOTA-001 pre-flight quota cases, same placement and the same
 # reason: ahead of the corpus cases, so the four verdicts, the two
 # adapters, the lane gate, the park and the cache are never hidden
