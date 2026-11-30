@@ -72,8 +72,8 @@ to that width and no wider.
 **A second bounded exception, from v1.4.0.** FR-023's refusal to nest
 a lane touches `bin/gsp` at exactly two points: `goose_run()`'s
 exported marker and the one refusal check every lane-starting arm
-shares — never a role's provider, model, ladder or verdict logic. §3
-and §5 are amended to that width and no wider.
+shares — never a role's provider, model, ladder or verdict logic. §3,
+§5 and §7 are amended to that width and no wider.
 
 The skill is therefore judged on two things and no others: that every
 pointer in it resolves against the code at the commit under review
@@ -624,11 +624,12 @@ two `bin/gsp` points FR-023 names, `scripts/launch`'s signal-safe
 completion (FR-014), and two new rows in
 `skills/gsp-operator/references/gotchas.md` (FR-011).
 
-Out of scope: `bin/gsp`, every helper under `libexec/`, `config.yaml`,
-`permission.yaml`, every recipe and every recipe key FR-020 does not
-name, every part of the root `README.md` outside FR-021's note —
-including the `Peer` tier row at `:38`, which FR-021 supersedes without
-editing — `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`, the export direction of
+Out of scope: `bin/gsp` except the two points FR-023 names, every
+helper under `libexec/`, `config.yaml`, `permission.yaml`, every
+recipe and every recipe key FR-020 does not name, every part of the
+root `README.md` outside FR-021's note — including the `Peer` tier row
+at `:38`, which FR-021 supersedes without editing —
+`GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`, the export direction of
 `sync-goose-config` (the no-flag and `--push` modes), and every
 specification other than ENS-GSP-INSTALL-001 and ENS-GSP-HYG-001.
 
