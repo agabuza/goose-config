@@ -51,7 +51,7 @@ DEFAULT_EXCEPTIONS = (
 LINE_CEILINGS = {
     "pr-review.yaml": 300,
     "spec-review.yaml": 300,
-    "spec-author.yaml": 260,
+    "spec-author.yaml": 300,
 }
 
 

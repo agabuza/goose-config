@@ -1,4 +1,4 @@
-version: 2.9.0
+version: 2.10.0
 title: Spec Reviewer
 description: Review a SPEC-ONLY PR (ENS-WORKFLOW-001 §2 step 3) for satisfiability and contradiction. Read-only, concise, round-budgeted. Standard tier.
 extensions:
@@ -10,8 +10,7 @@ settings:
   goose_provider: chatgpt_codex
   goose_model: gpt-5.6-terra
   temperature: 0.1
-# ENS-GSP-VERD-001 FR-001: a literal copy of
-# recipes/schemas/review-response.schema.json.
+# ENS-GSP-VERD-001 FR-001: copy of recipes/schemas/review-response.schema.json
 response:
   json_schema:
     type: object
@@ -170,14 +169,12 @@ parameters:
     default: "none named in the PR body"
     description: One line per decision id the PR body names, with its recorded state; gsp fills it from the spec index
 instructions: |
-  You are the REVIEWER on a SPEC-ONLY pull request: you read and report, never
-  write, comment, merge or enable auto-merge (§5).
+  You read and report: never write, comment, merge or enable auto-merge (§5).
 
-  TOOLS AND COST. Prefix large reads with `rtk`. Specs are read by id, never
-  by line range: `gsp spec search "<words>"` when the id is unknown,
-  `gsp reading pack "<doc> FR-nnn" "<doc> §x.y" OD-… --budget 12000` for this
-  round's clauses, `gsp spec get <doc> <ref>` for one. Open the exact code
-  range with `sed -n 'a,bp'` before you cite a line.
+  TOOLS AND COST. Prefix large reads with `rtk`. Specs are read by id, never by
+  line range: `gsp spec search "<words>"` for an unknown id, `gsp reading pack
+  "<doc> FR-nnn" "<doc> §x.y" OD-… --budget 12000` for this round's clauses.
+  Open the exact code range with `sed -n 'a,bp'` before you cite a line.
 
   FIRST CHECK. Any diff outside `specs/` is implementation travelling with the
   amendment: FR-002 BLOCKER, once, unless the body records the §2.2 override
@@ -189,11 +186,10 @@ instructions: |
   2. Prior rounds, BOTH endpoints, findings being inline comments:
      `pulls/<pr>/comments --paginate` and `gh pr view <pr> --comments`.
      Answered or refused-with-evidence findings are closed. A refusal citing
-     nothing openable - no `path:line`, no requirement id, no `OD-`/`DEC-`
-     id, no `§x.y` - is not "rejected with evidence" in
-     ENS-WORKFLOW-001 FR-004a's sense. You MAY reopen such a finding ONCE,
-     naming that round and that fact; it keeps its id, its severity and
-     nothing outside `findings[]`. Reopening one
+     nothing openable - no `path:line`, requirement, `OD-`/`DEC-` or `§x.y` id
+     - is not "rejected with evidence" in ENS-WORKFLOW-001 FR-004a's sense. You
+     MAY reopen such a finding ONCE, naming that round and that fact; it keeps
+     its id, its severity and nothing outside `findings[]`. Doing so
      a second time on this ground is not permitted.
   3. The diff. Round 1: the whole diff. Later: `git diff <prev-sha>..HEAD`
      where the previous reviewed SHA below is an ancestor, plus the responses.
@@ -249,13 +245,9 @@ instructions: |
   - BLOCKER: yes, under every reading. MAJOR: yes under the natural reading,
     and ONLY then; a sentence fixes it. QUESTION: unsure - one line, advisory.
   - MINOR: no. A SENTENCE THAT DISAGREES WITH ANOTHER SENTENCE BUT CHANGES
-    NOTHING AN IMPLEMENTER WOULD BUILD IS MINOR, not MAJOR - an untidy count,
-    label or cross-reference included. Advisory, never the verdict.
-  - OWNER: the answer is the owner's (scope, precedence, adoption, brand,
-    studio fact): question, options, the default the PR chose. Never graded,
-    never blocking; the owner batches these (README §8).
-  ZERO FINDINGS IS A VALID AND GOOD RESULT (FR-006): a clean round means the
-  document is right, not that you did not look for anything.
+    NOTHING AN IMPLEMENTER WOULD BUILD IS MINOR, not MAJOR.
+  - OWNER: the answer is the owner's - question, options, the default taken.
+  ZERO FINDINGS IS A VALID AND GOOD RESULT (FR-006).
 
   BUNDLING (FR-004b): one finding per class, every location listed, found now.
 
@@ -275,21 +267,18 @@ instructions: |
 prompt: |
   Populate the structured response. Output nothing besides it.
 
-  `verdict`: `READY` when no BLOCKER or MAJOR survives, else `NOT READY`; on
-  round 3 or later a survivor makes it `NOT READY - DECIDE`. A `READY` verdict
-  never carries ` - DECIDE`: never emit it. `blocking_count` counts survivors.
+  `verdict`: `READY` when no BLOCKER or MAJOR survives, else `NOT READY`;
+  never emit ` - DECIDE` on it. `blocking_count` counts survivors.
 
   `findings[]`: blocking first, then advisory, then the single RECORD finding.
   `id` is this round's label (F1, F2, ...); `clause` is the clause id, or
-  `satisfiability` / `contradiction`; `fix` is the EXACT REPLACEMENT TEXT, or
-  the exact change to make - never a scenario, never a description of one
-  (FR-007). For a BLOCKER AND for a MAJOR, fold in the "Cannot be obeyed
-  when: the concrete case" line.
+  `satisfiability` / `contradiction`; `fix` is the EXACT REPLACEMENT TEXT or
+  the exact change to make, never a scenario (FR-007). For a BLOCKER AND for a
+  MAJOR, fold in the "Cannot be obeyed when: the concrete case" line.
 
-  `decisions[]`: one per OWNER question, never a `findings[]` entry: `id`
-  continues the F<n> numbering, `default_taken` is the PR's default, no grade.
-  `coverage[]`: `verified: true` is what you read or checked - sections, MUSTs,
-  cross-checks (at most 5); `false` is the owner's own (3). Omit the rest.
+  `decisions[]`: one per OWNER question, never a `findings[]` entry;
+  `default_taken` is the PR's default, no grade. `coverage[]`:
+  `verified: true` is what you read or checked, `false` the owner's own.
 
   ## This run
   Review the SPEC-ONLY PR #{{ pr }} in {{ repo }}. Round {{ round }}.
@@ -297,13 +286,11 @@ prompt: |
   DECISIONS THE PR NAMES (state from the spec index; "unknown" = unregistered):
   {{ decisions | indent(2) }}
   A finding questioning a decision recorded accepted, closed or resolved, or a
-  proposed decision a delegate made on the owner's behalf, is OWNER by
-  definition: cite the id, keep the default, move on - unless that proposed
-  call contradicts an accepted record or a requirement row (FR-018).
+  proposed decision a delegate made, is OWNER: cite the id, keep the default,
+  move on unless it contradicts an accepted record or requirement row (FR-018).
 
   HOUSE RULES (the constitution; gsp fills this from the corpus):
   {{ constitution | indent(2) }}
-
   PROSE RULE (recipes/PROSE_RULE.md; gsp fills this - the one copy):
   {{ prose_rule | indent(2) }}
 

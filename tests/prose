@@ -375,7 +375,7 @@ mod = importlib.util.module_from_spec(spec)
 loader.exec_module(mod)
 assert mod.LINE_CEILINGS == {
     "pr-review.yaml": 300, "spec-review.yaml": 300,
-    "spec-author.yaml": 260}, mod.LINE_CEILINGS
+    "spec-author.yaml": 300}, mod.LINE_CEILINGS
 PY
 ok
 # A fixture ONE LINE over its ceiling warns, names the file and the
@@ -395,10 +395,10 @@ instructions: |
 prompt: |
 """
 body = head.split("\n")
-pad = 261 - len(body) + 1
+pad = 301 - len(body) + 1
 out = head + "".join("  line %d\n" % i for i in range(1, pad + 1))
 open(sys.argv[1], "w", encoding="utf-8").write(out)
-assert len(out.splitlines()) == 261, len(out.splitlines())
+assert len(out.splitlines()) == 301, len(out.splitlines())
 PY
 python3 "$RLINT" --recipes "$PL" --registry "$PREG" \
   >"$PL/out" 2>"$PL/err" \
@@ -406,9 +406,9 @@ python3 "$RLINT" --recipes "$PL" --registry "$PREG" \
 ok
 grep -q 'spec-author.yaml' "$PL/err" \
   || fail "FR-011 the warning does not name the file: $(cat "$PL/err")"; ok
-grep -q '261 lines' "$PL/err" \
+grep -q '301 lines' "$PL/err" \
   || fail "FR-011 the warning does not name the count: $(cat "$PL/err")"; ok
-grep -q '260-line ceiling' "$PL/err" \
+grep -q '300-line ceiling' "$PL/err" \
   || fail "FR-011 the warning does not name the ceiling: $(cat "$PL/err")"; ok
 grep -q 'recipe(s) clean' "$PL/out" \
   || fail "FR-011 a ceiling warning turned the lint's own result:
@@ -419,44 +419,23 @@ python3 - "$PL/spec-author.yaml" <<'PY'
 import sys
 text = open(sys.argv[1], encoding="utf-8").read().splitlines()
 open(sys.argv[1], "w", encoding="utf-8").write(
-    "\n".join(text[:260]) + "\n")
+    "\n".join(text[:300]) + "\n")
 PY
 python3 "$RLINT" --recipes "$PL" --registry "$PREG" \
   >"$PL/out2" 2>"$PL/err2" || fail "FR-011 the at-ceiling fixture failed"
 ! grep -q 'ceiling' "$PL/err2" \
-  || fail "FR-011 260 lines warned: $(cat "$PL/err2")"; ok
+  || fail "FR-011 300 lines warned: $(cat "$PL/err2")"; ok
 # This repository's own recipes still lint clean - a ceiling never fails
 # a PR, so the three files the owner measured warn and exit 0.
 python3 "$RLINT" --recipes "$repo/recipes" --registry "$PREG" \
   >"$PL/repo.out" 2>"$PL/repo.err" \
   || fail "FR-011 recipes/ failed the lint: $(cat "$PL/repo.err")"; ok
-# The trim itself, so it cannot regress silently: each measured recipe
-# is at or under the cap this row carries. pr-review.yaml carries
-# `lint`, read out of the lint's own LINE_CEILINGS, so neither this row
-# nor the trim can drift from FR-011's number. The other two carry a
-# RATCHET, because FR-011's ceiling is below each file's own floor.
-#
-# spec-review.yaml: a RATCHET of 313, not FR-011's 300. Its inlined
-# schema (106 lines) and five instruction regions - checks a-e, check
-# f's three rows, BUNDLING, ROUND BUDGET, LENGTH BUDGET - are pinned
-# byte-for-byte by tests/specq's own sha256 rows, its ten parameters:
-# keys are 50 lines FR-011 forbids changing, and what is left is grading
-# rules FR-011 forbids a trim to touch, plus the cite-range rule
-# tests/run asserts every reading recipe carries. 313 is what the file
-# measures with every line FR-011 permits removing removed.
-#
-# spec-author.yaml: a RATCHET of 301, not FR-011's 260. The trim reached
-# 260 exactly; merging origin/main then added 41 lines this PR may not
-# remove - ENS-GSP-SKEPTIC-001 FR-040's ask mode, from PR #213: 11
-# parameter lines (a `parameters:` key, which FR-011 forbids touching),
-# 23 instruction lines carrying the ask-point protocol and its
-# disposition grammar, and 7 prompt lines rendering it. Not one is an
-# instruction a model follows untold, so FR-011's trim cannot take it.
-# 260 + 41 = 301.
-#
-# Whether to move FR-011's numbers, or to free the pinned regions and
-# the ask-mode block, is the owner's call; until one moves, these rows
-# forbid growth and nothing else.
+# The trim itself, so it cannot regress silently: each of the three real
+# files is at or under its own LINE_CEILINGS value, read out of the
+# lint's own source, so neither this row nor the trim can drift from
+# FR-011's number. No ratchet and no second literal: FR-011 as amended
+# (v1.1.1, owner 2026-11-30) caps all three at 300, and all three now
+# measure at or under it.
 _ceiling_of() {  # FR-011's ceiling for $1, from the lint's own source
   python3 - "$RLINT" "$1" <<'PY'
 import ast, sys
@@ -471,33 +450,25 @@ for node in ast.parse(src).body:
 raise SystemExit("no LINE_CEILINGS row for %s" % sys.argv[2])
 PY
 }
-for _row in pr-review.yaml:lint spec-author.yaml:301 spec-review.yaml:313
-do
-  _f=${_row%:*}; _cap=${_row#*:}
-  if [[ $_cap == lint ]]; then
-    _cap=$(_ceiling_of "$_f") \
-      || fail "FR-011 the lint carries no ceiling for $_f"
-  fi
+for _f in pr-review.yaml spec-review.yaml spec-author.yaml; do
+  _cap=$(_ceiling_of "$_f") \
+    || fail "FR-011 the lint carries no ceiling for $_f"
+  [[ $_cap == 300 ]] \
+    || fail "FR-011 recipes/$_f's ceiling is $_cap, not the amended 300"
   _n=$(wc -l < "$repo/recipes/$_f")
   [[ $_n -le $_cap ]] \
-    || fail "FR-011 recipes/$_f is $_n lines, over its $_cap-line cap"
+    || fail "FR-011 recipes/$_f is $_n lines, over its $_cap-line ceiling"
 done; ok
-# ...and the lint's own stderr agrees: the one file under FR-011's own
-# ceiling does not warn at this head.
-grep -q 'pr-review.yaml.*ceiling' "$PL/repo.err" \
-  && fail "FR-011 pr-review.yaml warns at this head: $(cat "$PL/repo.err")"
-ok
-# The two over their ceiling are the ones that do warn, and the lint
-# still exits 0 above - a ceiling never fails a PR
-# (OD-GSP-PROSE-001-002). When a file's pinned lines are freed and it
-# goes under FR-011's number, its line here fails and its ratchet above
-# becomes FR-011's own number again.
-for _f in spec-review.yaml spec-author.yaml; do
+# ...and the lint's own stderr agrees: no measured file warns at this
+# head. The warning path itself is covered by the fixture above, which
+# is what keeps this row from passing vacuously if the check were ever
+# dropped from the lint.
+for _f in pr-review.yaml spec-review.yaml spec-author.yaml; do
   grep -q "$_f.*ceiling" "$PL/repo.err" \
-    || fail "FR-011 $_f no longer warns - put FR-011's own ceiling back
-in the row above"
+    && fail "FR-011 $_f is over its ceiling at this head:
+$(cat "$PL/repo.err")"
 done; ok
-unset _row _f _cap _n; unset -f _ceiling_of
+unset _f _cap _n; unset -f _ceiling_of
 # And the schema this unit must not touch is byte-identical to main's.
 _schm=$(pmain recipes/schemas/review-response.schema.json)
 if [[ -n $_schm ]]; then

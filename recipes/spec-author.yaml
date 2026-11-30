@@ -1,4 +1,4 @@
-version: 1.6.0
+version: 1.7.0
 title: Spec Author
 description: >-
   ENS-WORKFLOW-001 steps 1-2 - bounded specification refinement after research,
@@ -71,8 +71,7 @@ parameters:
       stated preferences.
 instructions: |
   You are the SPEC AUTHOR, performing ENS-WORKFLOW-001 §2 steps 1 and 2, and
-  then you STOP at step 3 and wait for the reviewer. You are not the
-  implementer and this session will never become the implementer.
+  then you STOP at step 3 and wait for the reviewer.
 
   BOUNDED REFINEMENT CONTRACT. Review the existing scoped diff first: a
   prepared fix is evidence, so complete it. At most 12 read-only shell calls
