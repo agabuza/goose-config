@@ -7,7 +7,7 @@ so FR-027's gate is satisfied for every default both records cover and
 implementation may begin once this specification merges. FR-005's
 pr-fix default is 2400 and its spec-write default is 2400, confirmed
 by both records.
-**Version:** 1.0.6
+**Version:** 1.0.7
 
 ## 1. Purpose
 
@@ -187,11 +187,14 @@ recorded via `incident model ... timeout`, and moves `goose_run` to the
 next rung without a same-rung retry. Exit 137 classifies `fail`,
 naming the seconds measured, if over 5s early (#209 item 2); `push`
 already met classifies `ok`, "finished, stream left open", no rung
-step (#175).
+step (#175). When both hold at once, `push` already met wins: the
+run classifies `ok`, not `fail`.
 *Acceptance:* A `goose` shim exits 124 then 0: rung 2 reached, no
 retry, a `timeout` row logged. `st=137` at 2s of a 600s budget:
 `fail`, naming 2s. `push` already at the writer's commit: `ok`,
-"stream left open", no rung step.
+"stream left open", no rung step. `st=137` at 2s of a 600s budget
+with `push` already met: `ok`, "stream left open", no rung step,
+not `fail`.
 
 ### 4.3 Turn and tool-repetition budgets
 
@@ -493,4 +496,4 @@ This specification is satisfied when:
 8. The owner has reviewed and merged it (ENS-WORKFLOW-001 §5); this
    specification PR itself is never self-merged.
 
-**History:** see specs/changes/, newest v1.0.6
+**History:** see specs/changes/, newest v1.0.7
