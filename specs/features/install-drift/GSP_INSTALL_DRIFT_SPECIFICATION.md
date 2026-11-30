@@ -3,8 +3,9 @@
 **Specification ID:** ENS-GSP-INSTALL-001
 **Status:** Proposed — OD-GSP-INSTALL-001-001 is accepted; the
 implementing PR (#78) is merged. v1.0.5 adds FR-009, not yet built.
-v1.0.10 amends FR-006/FR-007 and adds FR-010/FR-011, not yet built.
-**Version:** 1.0.11
+v1.0.10 amends FR-006/FR-007, not yet built. v1.0.12 drops FR-010/FR-011,
+deferred to a separate amendment (§5).
+**Version:** 1.0.12
 
 ## 0. Scope notes and open questions
 
@@ -137,8 +138,8 @@ hook (`bin/gsp:2140-2141`) and its existing two-location libexec
 resolution convention; `README.md` and `INSTALL.md`'s documentation of
 the post-merge step; a new `tests/install`, sourced by `tests/run`
 alongside `hardening`, `telemetry` and `calibration`. v1.0.10 adds
-`gsp-drift`'s own bounded `gh pr list` call, `bin/gsp`'s `status`
-command and PR-open body composer, and `gsp ready` (issues #210, #191).
+`gsp-drift`'s own bounded `gh pr list` call and covers `bin/gsp`'s
+`status` command (issues #210, #191).
 
 Out of scope: FR-024's recipe version-comparison algorithm and exit
 semantics (§0.1, untouched); FR-025's existing recipe/`config.yaml`/
@@ -468,31 +469,6 @@ either file and each differing previous copy was backed up. Add a sixth
 top-level file to the fixture's `~/.config/goose` export set the way the
 implementation defines it, and assert `--install` then writes it too.
 
-### 4.8 Stacked-PR marking and `ready` refusal (v1.0.10)
-
-| ID | Requirement |
-|---|---|
-| **FR-010** | A PR opened against a non-integration base says so in its body. |
-| **FR-011** | `gsp ready` refuses a stacked PR once its base PR has merged. |
-
-**FR-010.** When a lane opens a PR whose base is not `main` (or
-`$GSP_SPEC_BASE`) and `gh pr list --head <base> --state open --json number`
-finds an open PR for that base, the composer appends: `STACKED on #<base-pr>:
-merge that first; this PR must target <integration-branch> before it is merged`.
-No open base PR, no line; a PR based on the integration branch is unaffected.
-*Acceptance:* fixture: open a PR with base `notmain`, itself the head
-of open PR #5; assert the new PR's body contains the exact line naming
-`#5` and `main`. A PR based on `main` carries no such line.
-
-**FR-011.** `gsp ready <pr>` additionally refuses, exit 7, when `<pr>`'s
-base is not the integration branch and that base's own PR has merged,
-printing exactly `gh pr edit <pr> --base <integration-branch>` as the
-fix. This reuses FR-010's own base-PR lookup; no new state is stored.
-*Acceptance:* fixture: PR #7 based on `notmain`, whose own PR #5 is
-`MERGED`; run `gsp ready 7`; assert exit 7 and stderr contains exactly
-`gh pr edit 7 --base main`. A fixture where #5 is open leaves `ready 7`
-unaffected.
-
 ## 5. Non-goals
 
 No auto-install on merge or on any `gsp` invocation — the banner (FR-007)
@@ -509,11 +485,10 @@ code already required. No TTL/refresh machinery beyond the one 24-hour
 cached fetch FR-006 defines — no background daemon, no second cache
 layer. No network call beyond the one bounded `git fetch` and, since
 v1.0.10, the one bounded `gh pr list`. No change to
-`agabuza/ensans-storefront` or ENS-WORKFLOW-001 (constitution H-06). No
-PR state, label, or refusal condition beyond FR-011's one case; FR-010
-touches only the body text a lane's own composer writes, never a
-hand-opened PR or any other PR-lifecycle policy (Skeptic ask
-c0e2fbe6e534, point 1: narrowed, not deferred — OD-GSP-INSTALL-001-002).
+`agabuza/ensans-storefront` or ENS-WORKFLOW-001 (constitution H-06).
+Stacked-PR body marking and `gsp ready` refusing a stacked PR whose
+base PR has merged are deferred to a separate amendment; issue #210
+stays open for them.
 
 ## 6. Success metric
 
@@ -575,4 +550,4 @@ This specification is satisfied when:
 11. FR-009: a plain sync after `--install` stages nothing for any file
     in the shared export/install list.
 
-**History:** see specs/changes/, newest v1.0.11
+**History:** see specs/changes/, newest v1.0.12
