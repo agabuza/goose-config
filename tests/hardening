@@ -502,7 +502,9 @@ grep -q 'finished, stream left open' "$c/err" \
   || fail "FR-006 a finished writer stepped to the next rung"; ok
 
 # ...and when both hold at once - killed early AND the push already
-# met - `push` already met wins, by the order the two arms sit in.
+# met - `push` already met wins, by the precedence the one push
+# post-condition block states (round pr222 F1: it used to be carried
+# by the order two blocks sat in).
 c="$H/c-fr006f"; mkdir -p "$c"
 fr006_push "$c" 137 >/dev/null 2>"$c/err" \
   || fail "FR-006 tiebreak did not succeed: $(cat "$c/err")"
@@ -826,7 +828,7 @@ grep -q 'the newest posted review saw' "$c/out" "$c3/out" "$c4/out" \
 # checkpoint's phase is what used to decide alone - so on 2026-11-28
 # the author spent a whole round re-fixing findings the pushed commit
 # had already fixed. The marker is compared against the PR's own head,
-# the pair `stale_review_guard` already asks the question of.
+# the pair `stale_review_state` answers for `stale_review_guard` too.
 c5="$H/c-fr017b"; mkdir -p "$c5"
 printf 'phase=author\nround=1\nsha=%s\niteration=1\nupdated=seed\n' \
   "$FX_HEAD" > "$c5/specloop-pr7.state"
@@ -859,6 +861,39 @@ grep -q 'the newest posted review saw' "$c6/out" \
   && fail "FR-017 a current review was called stale: $(cat "$c6/out")"; ok
 grep -q 'resume phase: review' "$c6/out" \
   && fail "FR-017 a matching marker still paid for a review"; ok
+
+# ...and both callers ask the SAME question. `stale_review_state` is the
+# one predicate `stale_review_guard` and `specloop` share now (round
+# pr222 F2); the two used to compare the pair themselves, and a
+# drift between those copies - one comparison, or one unknown-head rule,
+# changing without the other - is invisible from either caller alone.
+# So the predicate's three returns are asserted here directly.
+cat > "$H/s-fr017d.sh" <<'EOF'
+rc=0; out=$(stale_review_state 7) || rc=$?
+printf '%s|%s\n' "$rc" "$out"
+EOF
+mkdir -p "$H/c-fr017d"
+srs() {   # srs <marker-head> <pr-head> -> "<rc>|<reviewed> <current>"
+  GSP_CACHE="$H/c-fr017d" GSP_MAIN="$FX/main" GSP_REPO=fixture/repo \
+    GOOSE_RECIPE_PATH="$H/recipes" GSP_IO="$H/bin/io" \
+    IO_HEAD="$1" GH_HEAD_OID="$2" hard "$H/s-fr017d.sh"
+}
+ZERO=0000000000000000000000000000000000000000
+[[ $(srs "$FX_HEAD" "$FX_HEAD") == "1|$FX_HEAD $FX_HEAD" ]] \
+  || fail "FR-017 a current review is not rc 1 with both heads:
+$(srs "$FX_HEAD" "$FX_HEAD")"; ok
+[[ $(srs "$ZERO" "$FX_HEAD") == "0|$ZERO $FX_HEAD" ]] \
+  || fail "FR-017 a moved head is not rc 0 STALE with both heads:
+$(srs "$ZERO" "$FX_HEAD")"; ok
+# Both unknowns are rc 2 and print nothing: not staleness, and nothing
+# for a caller to mistake for a head.
+[[ $(srs "" "$FX_HEAD") == '2|' ]] \
+  || fail "FR-017 an absent marker is not rc 2 unknown:
+$(srs "" "$FX_HEAD")"; ok
+[[ $(srs "$FX_HEAD" "") == '2|' ]] \
+  || fail "FR-017 an unanswerable PR head is not rc 2 unknown:
+$(srs "$FX_HEAD" "")"; ok
+unset ZERO
 
 # --- FR-018/FR-019: the gate incident follows the baseline diff -------
 gate_log() {   # gate_log <path> <failing test name...>
