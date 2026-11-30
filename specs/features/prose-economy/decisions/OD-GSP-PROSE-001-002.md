@@ -1,8 +1,8 @@
 id: OD-GSP-PROSE-001-002
 title: Which line ceilings does the recipe lint enforce?
-status: proposed
-decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
-date: 2026-11-28
+status: accepted
+decided_by: owner
+date: 2026-11-30
 scope: ENS-GSP-PROSE-001 FR-011
 supersedes: none
 enforced_by: tests/prose, FR-011's three ceilings and its warn-not-fail case
@@ -14,10 +14,16 @@ is the thing to move.
 
 **Three ceilings only:** `pr-review.yaml` under 300 lines (the
 owner's named target, from 409), `spec-review.yaml` under 300 (from
-359) and `spec-author.yaml` under 260 (from 306). The other seven
+359) and `spec-author.yaml` under 300 (from 306). The other seven
 writing recipes get the prose rule and no ceiling: they are already
 smaller than the three the owner measured, and a ceiling on a file
 nobody has trimmed is a number with no evidence behind it.
+
+**Owner, 2026-11-30, "go ahead with your recommended proposal":**
+`spec-author.yaml`'s ceiling rises from 260 to 300 because the 260
+figure predated PR #213 (ask mode), whose instructions landed in that
+recipe after the figure was measured; the other two ceilings are
+unchanged.
 
 **Warn, not fail (owner, 2026-11-29):** a ceiling over count never
 fails a PR; `gsp-recipe-lint` names the file and count and exits 0.

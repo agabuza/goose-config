@@ -2579,6 +2579,15 @@ goose_run() {
                   -u BASH_MAX_TIMEOUT_MS)
       fi
       run_env+=(GOOSE_MODE=auto)
+      # ENS-GSP-SKILL-001 FR-023, point 1 of two (#178, #200): the
+      # in-lane marker. Every recipe run is a lane, and the shell the
+      # recipe's model is handed inherits this, so the refusal below
+      # the dispatch can tell "the operator ran gsp" from "a writer
+      # inside a lane ran gsp" without guessing from a pid, a tty or a
+      # worktree name. It is an export and not a flag for the same
+      # reason GOOSE_CONTEXT_LIMIT above is: the only thing that has to
+      # see it is a process further down.
+      run_env+=(GSP_LANE=1)
       if [[ -n $ctx ]]; then run_env+=("GOOSE_CONTEXT_LIMIT=$ctx"); fi
       # FR-005: every `goose run` carries a wall clock. --kill-after
       # covers the stream that ignores SIGTERM, which is exactly the
@@ -5915,6 +5924,49 @@ review_clone_sync() {   # review_clone_sync <pr>
 }
 
 cmd=${1:-}; shift || true
+
+# ENS-GSP-SKILL-001 FR-023, point 2 of two (#178, #200): a lane never
+# starts another lane. One check, shared by every lane-starting arm,
+# placed before the drift banner and before the two auto-triggers below
+# it, so a refusal starts no process and writes no cache file.
+#
+# The set below is the arms that run a writer or a checker - the "cloud"
+# rows of `gsp help` plus the three primary commands they compose into,
+# and `incidents improve`, the one lane-starting arm that hides behind a
+# subcommand rather than owning a row of its own.
+# Everything else is untouched BY DESIGN and not by omission: a recipe
+# running inside a lane legitimately calls `gsp spec`, `gsp reading`,
+# `gsp case`, `gsp coverage`, `gsp gates`, `gsp ready`, `gsp post`,
+# `gsp findings`, `gsp wfcheck`, `gsp crosscheck`, `gsp index`,
+# `gsp state`, `gsp status`, `gsp quota` and the three read-only
+# `gsp incidents` digests, and refusing those would break every role
+# rather than the nesting this guards. The test is written against
+# `$cmd` AND its subcommand for that reason: `incidents improve`'s whole
+# body is a cloud-tier goose_run, while `incidents recent`, `summary`
+# and `digest` only read the ledger a lane is busy writing.
+#
+# Why a marker and not a heuristic: the nesting this stops is a writer
+# that shells out to `gsp build` or a reviewer that shells out to
+# `gsp loop`, which spends a second ladder inside the first one's wall
+# clock, takes the same per-PR locks the outer lane already holds, and
+# leaves the outer lane's status file claiming the inner lane's exit
+# (#174's sibling). goose_run exports GSP_LANE=1 into exactly those
+# shells, so the test here is a fact and not an inference.
+lane_nest=""
+case "$cmd" in
+  define|build|build-pr|impl|specnew|specpr|specreview|specloop\
+|review|fix|loop|feature|skeptic|verify|paraphrase|research|asbuilt)
+    lane_nest=$cmd ;;
+  incidents)
+    if [[ ${1:-} == improve ]]; then lane_nest="incidents improve"; fi ;;
+esac
+if [[ -n $lane_nest && -n ${GSP_LANE:-} ]]; then
+  printf 'gsp: GSP_LANE is set - %s would nest a lane inside a %s\n' \
+    "'$lane_nest'" 'lane; end this lane and run it from the operator' >&2
+  exit 9
+fi
+unset lane_nest
+
 [[ -n $cmd ]] && note "starting command '$cmd' (pid $$)"
 
 # FR-007 (ENS-GSP-INSTALL-001): one best-effort drift banner at command

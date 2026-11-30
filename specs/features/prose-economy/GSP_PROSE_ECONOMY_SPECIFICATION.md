@@ -4,10 +4,11 @@
 **Status:** `Accepted` — `ENS-GSP-PROSE-001-ADOPT` is `accepted`
 (2026-11-28, `decisions/`); implementation may begin. The merge of
 this specification PR remains the owner's act alone (constitution
-H-05, ENS-WORKFLOW-001 §5). `OD-GSP-PROSE-001-001` to `-003` stay
-delegated, `proposed` at their drafted defaults, not reopened here.
-**Version:** 1.1.0
-**Date:** 2026-11-29
+H-05, ENS-WORKFLOW-001 §5). `OD-GSP-PROSE-001-001` and `-003` stay
+delegated, `proposed` at their drafted defaults, not reopened here;
+`-002` is now `accepted` (owner, 2026-11-30, its own record).
+**Version:** 1.1.1
+**Date:** 2026-11-30
 **Owners:** the repository owner — adoption, and §0.4's three
 delegated calls should they wish to reverse any; no other approver.
 **Governing and related specifications:** ENS-SDS-001 (normative
@@ -19,7 +20,7 @@ FR-009 narrows); ENS-GSP-SPECQ-001 (§3, §0.3's duplication lens);
 ENS-GSP-HYG-001 (FR-003 the recipe lint, FR-010's home);
 ENS-GSP-AMEND-001 (`GSP_AMEND_MAX_LINES`, not FR-003's budget);
 ENS-GSP-CORPUS-001 (FR-003 to FR-006); ENS-GSP-SKEPTIC-001 (§4).
-**History:** see specs/changes/, newest v1.1.0
+**History:** see specs/changes/, newest v1.1.1
 
 ## 0. Document control and precedence
 
@@ -50,8 +51,9 @@ neither mechanism, so the scopes overlap without colliding.
 
 ### 0.4 Adoption gate
 
-Adoption is accepted (header, above). `OD-GSP-PROSE-001-001` to `-003`
-stay delegated and open.
+Adoption is accepted (header, above). `OD-GSP-PROSE-001-001` and
+`-003` stay delegated and open; `-002` is `accepted` (owner,
+2026-11-30, its own record).
 
 ### 0.5 Where the version history lives
 
@@ -169,8 +171,9 @@ finding format, FR-007 to FR-009; the PR body, FR-010; the recipe trim, FR-011.
 ## 8. Functional requirements
 
 **FR-001.** The universal prose rule — each fact once; no history of the text;
-no restating a rule for every PR; a ≤3-line comment cites one FR id — and the
-worked example (§5) MUST live once, in `recipes/PROSE_RULE.md`, copied nowhere.
+no restating a rule for every PR; a ≤3-line comment cites one FR id — and
+the worked example (§5) MUST live once, in `recipes/PROSE_RULE.md`, copied
+nowhere.
 *Acceptance:* `tests/prose` asserts the rule's four clauses and example
 exist once there, duplicated in no `recipes/*.yaml`.
 
@@ -238,9 +241,9 @@ PR-body recipe (ENS-WORKFLOW-001's to change, not this document's).
 narrative gone in `spec-author.yaml`; `prbody.yaml` is unchanged.
 
 **FR-011.** `libexec/gsp-recipe-lint` MUST warn, naming the file and
-count, when `pr-review.yaml`/`spec-review.yaml` (300) or
-`spec-author.yaml` (260) is over its ceiling, and MUST exit 0 — the
-ceiling never fails a PR. Trimming removes only instructions a model
-follows untold, changing no schema, verdict rule or `parameters:` key.
+count, when `pr-review.yaml`, `spec-review.yaml` or `spec-author.yaml`
+(all three 300) is over its ceiling, and MUST exit 0 — the ceiling
+never fails a PR. Trimming removes only instructions a model follows
+untold, changing no schema, verdict rule or `parameters:` key.
 *Acceptance:* `tests/prose` asserts the three ceilings, a fixture one
 line over warns and exits 0, and the schema file is unchanged.
