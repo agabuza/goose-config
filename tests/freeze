@@ -1848,7 +1848,15 @@ $_o"; ok
 # ---- FR-015 bound: no document count in the suite's text -----------
 # The assertion lives OUTSIDE the region it scans, so its own pattern
 # list cannot satisfy it. The region is this case plus the two
-# functions above that do its work; what must not appear there is a
+# functions above that do its work, and covering it takes a range per
+# function: the first `^}` below the prose header closes
+# fzindexdocs(), so one range from the header would stop at line 145
+# and never reach fzclassifyall()'s body at all (round 1 F1). The two
+# reach-assertions below pin each range's far end on that function's
+# last body line, so renaming either function fails loudly here
+# instead of quietly emptying its range.
+#
+# What must not appear in the region is a
 # count of the enumeration or a comparison against one, in any of the
 # forms the pinned version actually used - `grep -c` and `wc -l` to
 # take the count, and `-eq`, `-ge`, `-gt`, `-le`, `-lt` or `== <n>` to
@@ -1859,10 +1867,18 @@ $_o"; ok
 # `rc != 0` inside fzclassifyall() is an exit status and not a count,
 # which is why `!=` is not in the list.
 FZ15_SEEN=$(sed -n '/^# FR-015.s two halves/,/^}/p;
+                    /^fzclassifyall() {/,/^}/p;
                     /^# ---- FR-015:/,/^# ---- FR-015 bound:/p' \
               "$here/freeze")
 [[ -n $FZ15_SEEN ]] \
   || fail "FR-015: the no-count scan found no text to scan"; ok
+printf '%s\n' "$FZ15_SEEN" \
+  | grep -qF "governing_specs' _" \
+  || fail "FR-015: the no-count scan does not reach the end of
+fzindexdocs(), so the bound does not cover it"; ok
+printf '%s\n' "$FZ15_SEEN" | grep -qF 'done < <(fzindexdocs "$1")' \
+  || fail "FR-015: the no-count scan does not reach the end of
+fzclassifyall(), so the bound does not cover it"; ok
 printf '%s\n' "$FZ15_SEEN" \
   | grep -nE 'grep -c|wc -l|-eq |-ne |-ge |-gt |-le |-lt |== *"?[0-9]' \
   && fail "FR-015: the case takes or pins a document count, which is
@@ -1919,6 +1935,12 @@ unset _c
 # Five fixtures, and four of them change class against the pre-FR-027
 # helper, so none is a restatement of what already passed. The fifth
 # (`fr027header`) is the bound: it must NOT change.
+#
+# `OD-FR027-A`/`-B`/`-C` below are fixture-only ids, written into the
+# fixture repository by `fzrec_at` and read back from there. They
+# stand in for a record a document under review would cite; they are
+# not decisions of this repository and have no register row by design
+# (round 1 F2).
 mkdir -p "$FC/specs/features/fr027auth/decisions" \
          "$FC/specs/features/fr027block/decisions" \
          "$FC/specs/features/fr027bound/decisions" \
