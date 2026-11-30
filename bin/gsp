@@ -4197,6 +4197,16 @@ if [[ -z $RETRO_LEDGER_LIB ]]; then
     if [[ -r $_k ]]; then RETRO_LEDGER_LIB=$_k; break; fi
   done
 fi
+# ENS-GSP-INSTALL-001 FR-010: `status` parses its one `gh pr list`
+# capture through gsp-status-prs (house rule H-02), resolved the same
+# two-location way as every helper above it.
+STATUS_PRS_LIB=${GSP_STATUS_PRS_LIB:-}
+if [[ -z $STATUS_PRS_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-status-prs" \
+            "$HOME/.local/libexec/gsp-status-prs"; do
+    if [[ -r $_k ]]; then STATUS_PRS_LIB=$_k; break; fi
+  done
+fi
 # ENS-GSP-TELE-001 FR-018/FR-020: pruning rows out of three files by a
 # timestamp window, and tallying `fallback.log` inside one, is parsing
 # and comparison rather than string plumbing, so it lives in Python
@@ -6185,53 +6195,22 @@ status)
   pr_fields=$pr_fields,baseRefName,mergedAt,mergeCommit
   pr_json=$(gh pr list --repo "$REPO" --state all --limit 50 \
     --json "$pr_fields")
-  # A PR merged inside the 7-day look-back whose merge commit is not an
-  # ancestor of origin/main went into a base that never landed - issue
-  # #210's failure, where a stacked PR merges into its sibling feature
-  # branch and the work silently never reaches main. One line per match,
-  # in PR number order; no match prints nothing.
-  while IFS=$'\t' read -r mn mbase moid; do
-    [[ -n $mn && -n $moid ]] || continue
-    git -C "$MAIN" merge-base --is-ancestor "$moid" origin/main \
-      2>/dev/null && continue
-    printf 'MERGED BUT NOT LANDED: #%s went into %s, %s\n' \
-      "$mn" "$mbase" 'which is not on origin/main'
-  done < <(python3 -c 'import json, sys
-from datetime import datetime
-cut = int(sys.argv[1])
-try:
-    rows = json.load(sys.stdin)
-except ValueError:
-    rows = []
-out = []
-for r in rows:
-    if r.get("state") != "MERGED":
-        continue
-    raw = (r.get("mergedAt") or "").replace("Z", "+00:00")
-    try:
-        when = datetime.fromisoformat(raw).timestamp()
-    except ValueError:
-        continue
-    oid = (r.get("mergeCommit") or {}).get("oid") or ""
-    if when >= cut and oid:
-        out.append((r["number"], r.get("baseRefName") or "", oid))
-for num, base, oid in sorted(out):
-    print("%s\t%s\t%s" % (num, base, oid))' \
-    "$(( $(date +%s) - 7 * 86400 ))" <<<"$pr_json")
-  python3 -c 'import json, sys
-try:
-    rows = json.load(sys.stdin)
-except ValueError:
-    rows = []
-for r in rows:
-    if r.get("state") != "OPEN":
-        continue
-    st = "draft" if r.get("isDraft") else (r.get("mergeable") or "")
-    cells = [str(r["number"]), r.get("headRefName") or "", st,
-             r.get("title") or ""]
-    print("\t".join(c.replace("\t", " ").replace("\n", " ")
-                    for c in cells))' <<<"$pr_json" \
-  | while IFS=$'\t' read -r n branch state title; do
+  # House rule H-02: the capture is parsed ONCE, in gsp-status-prs, and
+  # the 7-day look-back and the `origin/main` ancestry comparison live
+  # there with it. A PR merged inside that window whose merge commit is
+  # not an ancestor of origin/main went into a base that never landed -
+  # issue #210's failure, where a stacked PR merges into its sibling
+  # feature branch and the work silently never reaches main. The helper
+  # emits every `warn` line ahead of every `pr` record, so the matches
+  # print before the listing, one per match, in PR number order; no
+  # match emits no `warn` and so prints nothing.
+  [[ -n ${STATUS_PRS_LIB:-} && -r ${STATUS_PRS_LIB:-} ]] \
+    || die "no status helper at \$GSP_LIBEXEC_DIR/gsp-status-prs -
+     run sync-goose-config --install"
+  python3 "$STATUS_PRS_LIB" render --main "$MAIN" --cutoff-days 7 \
+    <<<"$pr_json" \
+  | while IFS=$'\t' read -r tag n branch state title; do
+      if [[ $tag == warn ]]; then printf '%s\n' "$n"; continue; fi
       r=$(rounds_done "$n" 2>/dev/null || echo '?')
       # FR-028: the fallback guards the ASSIGNMENT, not the inside of
       # the substitution. worktree_for_pr ends in `die`, and die's

@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""`gsp status`'s PR rows, out of the one `gh pr list` capture it makes.
+
+ENS-GSP-INSTALL-001 FR-010, ENS-GSP-HARD-001 FR-028. `status` makes a
+single `gh pr list --state all` call and both things it prints come out
+of that one JSON. Parsing it, windowing the merged rows by `mergedAt`,
+and asking git whether a merge commit ever reached `origin/main` are
+data-structure work, so they live here (house rule H-02) instead of in
+two inline `python3 -c` snippets that re-parsed the same capture twice.
+
+  gsp-status-prs render --main <dir> [--cutoff-days 7]
+
+The capture arrives on stdin. Output is tab-separated tagged lines,
+every warning ahead of every record, which is the order FR-010 requires
+`status` to print them in:
+
+  warn<TAB><the whole MERGED BUT NOT LANDED line>
+  pr<TAB><number><TAB><headRefName><TAB><draft|mergeable><TAB><title>
+
+`bin/gsp` keeps the `gh` call and the printing, nothing else.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+from datetime import datetime
+
+
+def is_ancestor(main: str, oid: str) -> bool:
+    """True only when `oid` is reachable from origin/main in `main`.
+    Any failure - no repo, no such object, no git - is False, which is
+    what the pre-move shell did when `merge-base` exited non-zero."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", main, "merge-base", "--is-ancestor", oid,
+             "origin/main"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0
+
+
+def merged_at(row: dict) -> float:
+    """`mergedAt` as an epoch, or -1 when it is absent or unreadable."""
+    raw = (row.get("mergedAt") or "").replace("Z", "+00:00")
+    try:
+        return datetime.fromisoformat(raw).timestamp()
+    except ValueError:
+        return -1.0
+
+
+def cell(value) -> str:
+    """One record field, flattened so a tab-separated line stays one
+    line and keeps its field count."""
+    return str(value).replace("\t", " ").replace("\n", " ")
+
+
+def not_landed(rows: list, main: str, cutoff: float) -> list:
+    """FR-010's matches: merged inside the window, with a merge commit
+    that never reached origin/main. In PR number order; may be empty."""
+    hits = []
+    for r in rows:
+        if r.get("state") != "MERGED":
+            continue
+        num = r.get("number")
+        oid = (r.get("mergeCommit") or {}).get("oid") or ""
+        if num is None or not oid or merged_at(r) < cutoff:
+            continue
+        hits.append((num, r.get("baseRefName") or "", oid))
+    out = []
+    for num, base, oid in sorted(hits):
+        if is_ancestor(main, oid):
+            continue
+        out.append(
+            "MERGED BUT NOT LANDED: #%s went into %s, %s"
+            % (num, base, "which is not on origin/main")
+        )
+    return out
+
+
+def open_records(rows: list) -> list:
+    """The open-PR records, in the capture's own order - the listing
+    `status` has always rendered, unchanged in content."""
+    out = []
+    for r in rows:
+        if r.get("state") != "OPEN":
+            continue
+        num = r.get("number")
+        if num is None:
+            continue
+        st = "draft" if r.get("isDraft") else (r.get("mergeable") or "")
+        out.append([cell(num), cell(r.get("headRefName") or ""),
+                    cell(st), cell(r.get("title") or "")])
+    return out
+
+
+def cmd_render(args: argparse.Namespace) -> int:
+    try:
+        rows = json.load(sys.stdin)
+    except ValueError:
+        rows = []
+    if not isinstance(rows, list):
+        rows = []
+    cutoff = time.time() - args.cutoff_days * 86400
+    for line in not_landed(rows, args.main, cutoff):
+        print("warn\t%s" % line)
+    for rec in open_records(rows):
+        print("pr\t%s" % "\t".join(rec))
+    return 0
+
+
+def main(argv: list) -> int:
+    ap = argparse.ArgumentParser(prog="gsp-status-prs")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("render", help="FR-010's warnings, then records")
+    p.add_argument("--main", required=True)
+    p.add_argument("--cutoff-days", type=float, default=7)
+    p.set_defaults(func=cmd_render)
+
+    args = ap.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -645,6 +645,32 @@ $out10"; ok
 [[ $(grep -c 'pr list' "$D/gh.calls") == 1 ]] \
   || fail "FR-010 status made $(grep -c 'pr list' "$D/gh.calls") \
 pr list calls"; ok
+# H-02: the parsing, the 7-day window and the origin/main ancestry
+# comparison all live in libexec/gsp-status-prs now, so they are
+# asserted directly as well - against the same fixture the arm above
+# drives, one `warn` line ahead of one `pr` record.
+tags10=$(python3 "$repo/libexec/gsp-status-prs" render \
+  --main "$D/main" --cutoff-days 7 < "$D/prs.json")
+[[ $(grep -c '^warn' <<<"$tags10" || true) == 1 ]] \
+  || fail "FR-010 helper warn count:
+$tags10"; ok
+grep -qxF "$(printf 'warn\t%s' "$want10")" <<<"$tags10" \
+  || fail "FR-010 helper warn text:
+$tags10"; ok
+grep -qxF "$(printf 'pr\t11\tfeat/open\tMERGEABLE\tan open pr')" \
+  <<<"$tags10" || fail "FR-010 helper open record:
+$tags10"; ok
+hw=$(grep -n '^warn' <<<"$tags10" | head -1 | cut -d: -f1)
+hp=$(grep -n '^pr' <<<"$tags10" | head -1 | cut -d: -f1)
+(( hw < hp )) || fail "FR-010 helper put a record before a warning:
+$tags10"; ok
+# the window drops the 8-day-old merge and the ancestry check drops the
+# one that did land, so neither PR number is emitted at all.
+grep -qE '#13|#14' <<<"$tags10" \
+  && fail "FR-010 helper named an excluded PR:
+$tags10"; ok
+unset tags10 hw hp
+
 # zero merged entries: no row, listing and exit code unaffected
 python3 - "$D/prs.json" <<'PY'
 import json, sys
@@ -664,9 +690,11 @@ $out10b"; ok
 unset want10 ln_nl ln_pr st10 st10b out10 out10b recent stale
 unset LANDED STRANDED
 
-# the module and the two scripts still parse / keep verifying
+# the modules and the two scripts still parse / keep verifying
 python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' \
   "$repo/libexec/gsp-drift" || fail "gsp-drift syntax"; ok
+python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' \
+  "$repo/libexec/gsp-status-prs" || fail "gsp-status-prs syntax"; ok
 bash -n "$repo/sync-goose-config" || fail "sync-goose-config syntax"; ok
 
 unset -f write_stamp mk_install_fixture install_run ck_run mk_check_fixture \
