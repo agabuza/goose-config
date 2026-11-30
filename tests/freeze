@@ -126,61 +126,6 @@ fzh() {
     FZ_GOOSE_LOG="$FZ_GOOSE_LOG" "$FZB" "$@"
 }
 
-# FR-015's two halves, as functions rather than inline, so the case
-# below can run both of them over two corpora without a line of its own
-# per corpus - and so the case's own text carries no number at all.
-#
-# The row source is `libexec/gsp-spec-index`'s OWN corpus index, which
-# is what OD-GSP-FREEZE-001-009 settled: a spec PR that adds a
-# governing document adds its row here by itself. The earlier form
-# pinned a literal table and an exact count, so a spec PR's own writer
-# turned main red until a later implementation PR added the row -
-# issue #182's evidence, repeating the shape issue #45 first reported.
-# `governing_specs()` then drops the README and the constitution, which
-# the index enumerates and which are never build targets (§5.4).
-fzindexdocs() {   # fzindexdocs <root> -> its governing document paths
-  python3 "$repo/libexec/gsp-spec-index" --root "$1" docs \
-    | awk 'NF{print $NF}' \
-    | bash -c 'source "$1"; governing_specs' _ "$FG/fns.sh"
-}
-# Prints one `<path>\t<why>` line per document that did NOT classify,
-# and nothing at all where every one of them did.
-#
-# "Classifies without error" is the whole assertion: a first line in
-# FR-004's shape, carrying a verdict word and one of the eight class
-# words, at FR-006's exit 0 or 2 and never its exit 1, and never a
-# traceback. WHICH verdict a document gets is not read here. FR-004's
-# fixed fixture bank (§8.1) already asserts every verdict and every
-# class by id, over text that never changes with the corpus, so an
-# assertion here would duplicate it over text that does - which is how
-# the pinned form came to fail. The index can enumerate documents; it
-# cannot independently know which are agreed, because that is exactly
-# the fact this helper computes, so a table built from the index would
-# compare the gate against itself (OD-GSP-FREEZE-001-009).
-fzclassifyall() {   # fzclassifyall <root> <base>
-  local p o rc v c
-  while IFS= read -r p; do
-    [[ -n $p ]] || continue
-    set +e
-    o=$(fzh agreed --main "$1" --base "$2" --spec "$p" 2>&1)
-    rc=$?
-    set -e
-    if (( rc != 0 && rc != 2 )); then
-      printf '%s\thelper exit %d: %s\n' "$p" "$rc" \
-        "$(printf '%s' "$o" | head -3 | tr '\n' ' ')"
-      continue
-    fi
-    IFS=$'\t' read -r v c _ <<<"$(printf '%s\n' "$o" | head -1)"
-    case "$v/$c" in
-      agreed/adopted|agreed/authorised) ;;
-      not-agreed/blocked|not-agreed/unresolvable) ;;
-      not-agreed/contradictory|not-agreed/bare) ;;
-      not-agreed/retired|not-agreed/undefined) ;;
-      *) printf '%s\tnot a verdict and a class: %s\n' "$p" "$v/$c" ;;
-    esac
-  done < <(fzindexdocs "$1")
-}
-
 # ---- the fixture repository, and the eight branch shapes ------------
 # fzrepo <dir> : a repo with a bare origin, one governing document, a
 # generated state file, a hand-written state file, one decision record,
@@ -1797,9 +1742,69 @@ grep -qiE 'reading is|we read it as|taking it as|assume' "$FZ/fr014c.out" \
 unset _c _rc
 
 # ---- FR-015: the corpus regression, over THIS repository -----------
-# Index-derived, and deliberately verdict-blind: see fzindexdocs() and
-# fzclassifyall() above for the rule and for why no document is named
-# and no count is taken (OD-GSP-FREEZE-001-009, issue #182).
+# >>> FR-015 SCAN BEGIN
+# The two helpers and the case that runs them are ONE contiguous
+# block, bracketed by this sentinel and the END one below, so the
+# no-count bound after it scans a single range (round 3 F1).
+#
+# FR-015's two halves, as functions rather than inline, so the case
+# below can run both of them over two corpora without a line of its own
+# per corpus - and so the case's own text carries no number at all.
+#
+# The row source is `libexec/gsp-spec-index`'s OWN corpus index, which
+# is what OD-GSP-FREEZE-001-009 settled: a spec PR that adds a
+# governing document adds its row here by itself. The earlier form
+# pinned a literal table and an exact count, so a spec PR's own writer
+# turned main red until a later implementation PR added the row -
+# issue #182's evidence, repeating the shape issue #45 first reported.
+# `governing_specs()` then drops the README and the constitution, which
+# the index enumerates and which are never build targets (§5.4).
+fzindexdocs() {   # fzindexdocs <root> -> its governing document paths
+  python3 "$repo/libexec/gsp-spec-index" --root "$1" docs \
+    | awk 'NF{print $NF}' \
+    | bash -c 'source "$1"; governing_specs' _ "$FG/fns.sh"
+}
+# Prints one `<path>\t<why>` line per document that did NOT classify,
+# and nothing at all where every one of them did.
+#
+# "Classifies without error" is the whole assertion: a first line in
+# FR-004's shape, carrying a verdict word and one of the eight class
+# words, at FR-006's exit 0 or 2 and never its exit 1, and never a
+# traceback. WHICH verdict a document gets is not read here. FR-004's
+# fixed fixture bank (§8.1) already asserts every verdict and every
+# class by id, over text that never changes with the corpus, so an
+# assertion here would duplicate it over text that does - which is how
+# the pinned form came to fail. The index can enumerate documents; it
+# cannot independently know which are agreed, because that is exactly
+# the fact this helper computes, so a table built from the index would
+# compare the gate against itself (OD-GSP-FREEZE-001-009).
+fzclassifyall() {   # fzclassifyall <root> <base>
+  local p o rc v c
+  while IFS= read -r p; do
+    [[ -n $p ]] || continue
+    set +e
+    o=$(fzh agreed --main "$1" --base "$2" --spec "$p" 2>&1)
+    rc=$?
+    set -e
+    if (( rc != 0 && rc != 2 )); then
+      printf '%s\thelper exit %d: %s\n' "$p" "$rc" \
+        "$(printf '%s' "$o" | head -3 | tr '\n' ' ')"
+      continue
+    fi
+    IFS=$'\t' read -r v c _ <<<"$(printf '%s\n' "$o" | head -1)"
+    case "$v/$c" in
+      agreed/adopted|agreed/authorised) ;;
+      not-agreed/blocked|not-agreed/unresolvable) ;;
+      not-agreed/contradictory|not-agreed/bare) ;;
+      not-agreed/retired|not-agreed/undefined) ;;
+      *) printf '%s\tnot a verdict and a class: %s\n' "$p" "$v/$c" ;;
+    esac
+  done < <(fzindexdocs "$1")
+}
+
+# Index-derived, and deliberately verdict-blind: the two function
+# comments above carry the rule, and why no document is named and no
+# count is taken (OD-GSP-FREEZE-001-009, issue #182).
 #
 # Every document the live index enumerates classifies, over this
 # repository's own specs/ at HEAD.
@@ -1844,41 +1849,30 @@ _o=$(fzclassifyall "$FZPLUS" HEAD)
 [[ -z $_o ]] \
   || fail "FR-015: the corpus plus one document did not pass unedited:
 $_o"; ok
+# >>> FR-015 SCAN END
 
 # ---- FR-015 bound: no document count in the suite's text -----------
 # The assertion lives OUTSIDE the region it scans, so its own pattern
-# list cannot satisfy it. The region is this case plus the two
-# functions above that do its work, and covering it takes a range per
-# function: the first `^}` below the prose header closes
-# fzindexdocs(), so one range from the header would stop at line 145
-# and never reach fzclassifyall()'s body at all (round 1 F1). The two
-# reach-assertions below pin each range's far end on that function's
-# last body line, so renaming either function fails loudly here
-# instead of quietly emptying its range.
+# list cannot satisfy it. The region is the one contiguous block the
+# sentinel comments above bracket - the two helpers and the case that
+# runs them - so a single sed range covers all of it. Renaming either
+# function no longer narrows the scan, and dropping a sentinel empties
+# it, which the emptiness check below fails on (round 3 F1).
 #
-# What must not appear in the region is a
-# count of the enumeration or a comparison against one, in any of the
-# forms the pinned version actually used - `grep -c` and `wc -l` to
-# take the count, and `-eq`, `-ge`, `-gt`, `-le`, `-lt` or `== <n>` to
-# pin it. A count is the one thing a number over this enumeration
-# could be, and pinning it is the regression OD-GSP-FREEZE-001-009
-# removed: a spec PR's own writer turned main red (issue #182).
+# What must not appear in the region is a count of the enumeration or
+# a comparison against one, in any of the forms the pinned version
+# actually used - `grep -c` and `wc -l` to take the count, and `-eq`,
+# `-ge`, `-gt`, `-le`, `-lt` or `== <n>` to pin it. A count is the one
+# thing a number over this enumeration could be, and pinning it is the
+# regression OD-GSP-FREEZE-001-009 removed: a spec PR's own writer
+# turned main red (issue #182).
 #
 # `rc != 0` inside fzclassifyall() is an exit status and not a count,
 # which is why `!=` is not in the list.
-FZ15_SEEN=$(sed -n '/^# FR-015.s two halves/,/^}/p;
-                    /^fzclassifyall() {/,/^}/p;
-                    /^# ---- FR-015:/,/^# ---- FR-015 bound:/p' \
+FZ15_SEEN=$(sed -n '/^# >>> FR-015 SCAN BEGIN/,/^# >>> FR-015 SCAN END/p' \
               "$here/freeze")
 [[ -n $FZ15_SEEN ]] \
   || fail "FR-015: the no-count scan found no text to scan"; ok
-printf '%s\n' "$FZ15_SEEN" \
-  | grep -qF "governing_specs' _" \
-  || fail "FR-015: the no-count scan does not reach the end of
-fzindexdocs(), so the bound does not cover it"; ok
-printf '%s\n' "$FZ15_SEEN" | grep -qF 'done < <(fzindexdocs "$1")' \
-  || fail "FR-015: the no-count scan does not reach the end of
-fzclassifyall(), so the bound does not cover it"; ok
 printf '%s\n' "$FZ15_SEEN" \
   | grep -nE 'grep -c|wc -l|-eq |-ne |-ge |-gt |-le |-lt |== *"?[0-9]' \
   && fail "FR-015: the case takes or pins a document count, which is
