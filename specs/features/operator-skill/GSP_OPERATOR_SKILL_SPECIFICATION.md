@@ -9,7 +9,7 @@ every checking role in both profiles and Codex an operator-chosen
 re-pin; -009 makes the operator agent run the live install itself and
 removes every wait on an owner command from the procedure — see each
 record's own `date:` field). Building the implementing PR may begin.
-**Version:** 1.4.0
+**Version:** 1.4.1
 **Date:** 2026-11-30
 **Owners:** the repository owner (adoption, and the six decisions, all
 accepted 2026-10-22; the two-vendor operating mode of §0.6, decided
@@ -624,14 +624,13 @@ two `bin/gsp` points FR-023 names, `scripts/launch`'s signal-safe
 completion (FR-014), and two new rows in
 `skills/gsp-operator/references/gotchas.md` (FR-011).
 
-Out of scope: `bin/gsp` except the two points FR-023 names, every
-helper under `libexec/`, `config.yaml`, `permission.yaml`, every
-recipe and every recipe key FR-020 does not name, every part of the
-root `README.md` outside FR-021's note — including the `Peer` tier row
-at `:38`, which FR-021 supersedes without editing —
-`GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`, the export direction of
-`sync-goose-config` (the no-flag and `--push` modes), and every
-specification other than ENS-GSP-INSTALL-001 and ENS-GSP-HYG-001.
+Out of scope: `bin/gsp` except the two points FR-023 names, every helper under
+`libexec/`, `config.yaml`, `permission.yaml`, every recipe and every recipe key
+FR-020 does not name, every part of the root `README.md` outside FR-021's note —
+including the `Peer` tier row at `:38`, which FR-021 supersedes without editing
+— `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`, the export direction of
+`sync-goose-config` (the no-flag and `--push` modes), and every specification
+other than ENS-GSP-INSTALL-001 and ENS-GSP-HYG-001.
 
 ## 4. Requirements
 
@@ -1588,4 +1587,4 @@ This specification is satisfied when:
     `scripts/launch` refuse and start nothing, while `status`,
     `quota`, `case`, `index` and `help` are unaffected (§4.5 FR-023).
 
-**History:** see specs/changes/, newest v1.4.0
+**History:** see specs/changes/, newest v1.4.1
