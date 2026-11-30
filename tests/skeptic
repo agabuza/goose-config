@@ -2624,8 +2624,24 @@ grep -q '"answered": "implicit-unavailable"' \
        --cache "$_SKR9")" \
   || fail "FR-021 the --unavailable write did not carry
 answered: implicit-unavailable by itself"; ok
-# ...and the explicit resolve is idempotent over it, which is what the
-# arm still calls to attach its one-sentence detail.
+# ...detail included. The arm passes `--detail` to THIS write and makes
+# no `record resolve` call afterwards: one record, one write, never a
+# second rewrite whose only effect is this field.
+_SKR9D="$SK/run-fr014-unavail-detail"; mkdir -p "$_SKR9D"
+python3 "$SKLIB_SRC" record write 1 beef00000002 --cache "$_SKR9D" \
+  --mode code --run 1 --digest dbeef --unavailable \
+  --detail "no rung produced a valid envelope" > /dev/null
+grep -q '"resolution_detail": "no rung produced a valid envelope"' \
+  "$(python3 "$SKLIB_SRC" record path 1 beef00000002 \
+       --cache "$_SKR9D")" \
+  || fail "FR-021 the --unavailable write did not persist --detail:
+$(cat "$(python3 "$SKLIB_SRC" record path 1 beef00000002 \
+           --cache "$_SKR9D")")"; ok
+grep -q 'skeptic_rec resolve .*implicit-unavailable' "$repo/bin/gsp" \
+  && fail "FR-021 the arm still resolves an already-resolved
+unavailable record in a second write"; ok
+# ...and the explicit resolve stays idempotent over it, for the
+# resolutions FR-034 to FR-036 attach to a record written earlier.
 python3 "$SKLIB_SRC" record resolve 1 beef00000001 --cache "$_SKR9" \
   --answered implicit-unavailable > /dev/null
 python3 "$SKLIB_SRC" record answered 1 beef00000001 --cache "$_SKR9" \

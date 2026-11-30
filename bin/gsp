@@ -10047,8 +10047,12 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
     fi
     incident skeptic-unavailable "skeptic pr#$pr" failed \
       "every rung spent or failed"
+    # One write, already resolved: `--unavailable` carries
+    # `answered: implicit-unavailable` and the detail together
+    # (FR-021, FR-033). No `record resolve` follows.
     skeptic_rec write "$pr" "$sk_head" --mode "$sk_mode" \
-      --run "$sk_runs" --digest "$sk_digest" --unavailable >/dev/null
+      --run "$sk_runs" --digest "$sk_digest" --unavailable \
+      --detail "no rung produced a valid envelope" >/dev/null
   else
   # --- step 9: the envelope, the budget and the evidence filter.
   # Deliberately not `*.json`: FR-012 fixes
@@ -10077,7 +10081,8 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
     incident skeptic-unavailable "skeptic pr#$pr" invalid \
       "no valid Skeptic envelope in the capture"
     skeptic_rec write "$pr" "$sk_head" --mode "$sk_mode" \
-      --run "$sk_runs" --digest "$sk_digest" --unavailable >/dev/null
+      --run "$sk_runs" --digest "$sk_digest" --unavailable \
+      --detail "no rung produced a valid envelope" >/dev/null
     fi
   else
     # FR-019 (v1.3.0): the run is charged HERE and nowhere else - a
@@ -10113,9 +10118,11 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
      Trace: $sk_raw"
   fi
   if (( sk_ok == 0 )); then
-    skeptic_rec resolve "$pr" "$sk_head" \
-      --answered implicit-unavailable \
-      --detail "no rung produced a valid envelope" >/dev/null
+    # The record is already written AND already resolved: the
+    # `--unavailable` write above carried `answered:
+    # implicit-unavailable` and its detail in one atomic write, so
+    # there is nothing to resolve here and no second rewrite of one
+    # record. All that is left is the comment and the exit.
     skeptic_post "$pr" "$sk_head" || true
     die5 "the Skeptic produced no verdict on #$pr on any rung - the
      ladder the Skeptic's one run walked is exhausted (FR-033), so the

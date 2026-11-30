@@ -1382,6 +1382,15 @@ def cmd_record(a):
             # that is terminal and will never be re-asked (FR-033).
             # One write, and the record is never half-resolved.
             out["answered"] = "implicit-unavailable"
+            # `--detail` lands in that SAME write. The arm used
+            # to follow this with `record resolve --answered
+            # implicit-unavailable --detail ...`, whose only effect was
+            # this one field - a second full rewrite of a record this
+            # write had already resolved. `resolve` keeps it for the
+            # resolutions that genuinely arrive later (FR-034 to
+            # FR-036, §5.9); `unavailable` is known in full here.
+            if a.detail:
+                out["resolution_detail"] = a.detail
         print(rec_write(cache, a.pr, a.head, out))
         return 0
     if a.op == "posted":
