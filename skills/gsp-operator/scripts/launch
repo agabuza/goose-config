@@ -86,15 +86,6 @@ $status or choose another tag"
   fi
 fi
 
-# FR-014's supervisor needs `setsid -w` (util-linux >= 2.24). Probed
-# here, in the foreground, because the alternative is silent: a setsid
-# that returns before the lane does would make the supervisor write
-# `exit=0`/`DONE` while the lane is still running, which is worse than
-# not launching at all.
-setsid -w true >/dev/null 2>&1 \
-  || die 2 'setsid -w is unavailable; it is what keeps the supervisor
-outside the lane process group (FR-014)'
-
 mkdir -p "$run"
 rm -f "$pidf"
 : > "$status"
@@ -103,23 +94,27 @@ rm -f "$pidf"
   printf 'launch: started=%s\n' "$(date -Iseconds)"
 } > "$log"
 
-# FR-014. Stage 1 of the lane body: it records its OWN pid - so
-# liveness is the lane's and not setsid's - and then `exec`s, which
+# FR-014. Stage 1 of the lane body: it records its OWN pid - the one
+# the refusal above tests with `kill -0` - and then `exec`s, which
 # keeps that pid the lane's for the whole run and makes it the leader
 # of the lane's own process group.
 lane_body='printf "%s\n" "$$" > "$1"; shift; exec "$@"'
 
 # Stage 2, the supervisor. It is the lane's PARENT but not a member of
 # the lane's process group, so it learns the real wait status and
-# survives the group kill that produced it. `setsid -w` is what makes
-# both true at once: it forks, puts the child in a new session, waits,
-# and exits 128+signum when a signal ended the child - the same number
-# bash would have reported for its own child.
+# survives the group kill that produced it. Plain `setsid` makes both
+# true at once HERE, without `-w`: setsid only forks when it is
+# already a process-group leader, and this one is not - it is a plain
+# child of the supervisor shell, which has no job control and so left
+# it in the supervisor's group. So it does not fork: it calls
+# setsid(2) and execs, BECOMING the lane in its own new session. The
+# supervisor is then waiting on the lane itself, and bash reports
+# 128+signum for it the way it would for any other child.
 sup_body='
   set -u
   body=$1; pidf=$2; lg=$3; st=$4; shift 4
   rc=0
-  setsid -w bash -c "$body" lane "$pidf" "$@" >>"$lg" 2>&1 || rc=$?
+  setsid bash -c "$body" lane "$pidf" "$@" >>"$lg" 2>&1 || rc=$?
   nm=""
   if (( rc > 128 && rc < 192 )); then
     nm=$(kill -l "$(( rc - 128 ))" 2>/dev/null || true)

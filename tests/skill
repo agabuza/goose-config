@@ -1104,9 +1104,36 @@ $(cat "$LN/run/t2/status")"; ok
 [[ $(wc -l < "$LN/run/t2/status") == 2 ]] \
   || fail "FR-014: the status file was appended more than once:
 $(cat "$LN/run/t2/status")"; ok
-# the supervisor is outside the group by construction, not by a trap
-grep -qF 'setsid -w' "$SK/scripts/launch" \
-  || fail "FR-014: the supervisor does not use setsid -w"; ok
+# ... and the same under SIGKILL, which runs no trap at all, so only a
+# supervisor outside the group can report it (§5 item 15).
+{ printf '#!/usr/bin/env bash\n'
+  printf 'echo "group suicide"\n'
+  printf 'g=$(ps -o pgid= -p $$ | tr -d " ")\n'
+  printf 'kill -KILL -- -"$g"\n'
+  printf 'sleep 30\n'
+} > "$LN/bin/suicide9"
+chmod +x "$LN/bin/suicide9"
+LAUNCH_GSP="$LN/bin/suicide9" LAUNCH_DIR="$LN/run" \
+  bash "$SK/scripts/launch" t3 -- loop 1 >/dev/null 2>&1 \
+  || fail "FR-014: the SIGKILL fixture lane did not start"; ok
+for _ in $(seq 1 300); do
+  if grep -qx DONE "$LN/run/t3/status" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+grep -qx DONE "$LN/run/t3/status" \
+  || fail "FR-014: a SIGKILL group kill left no DONE marker:
+$(cat "$LN/run/t3/status" 2>&1)"; ok
+grep -qE '^exit=[0-9]+ SIGKILL$' "$LN/run/t3/status" \
+  || fail "FR-014: the status line does not name SIGKILL:
+$(cat "$LN/run/t3/status")"; ok
+[[ $(wc -l < "$LN/run/t3/status") == 2 ]] \
+  || fail "FR-014: the SIGKILL status file was appended twice:
+$(cat "$LN/run/t3/status")"; ok
+
+# The supervisor is outside the lane's group by construction - it runs
+# the lane under `setsid` - and not by a trap.
+grep -qF 'setsid bash -c "$body"' "$SK/scripts/launch" \
+  || fail "FR-014: the supervisor does not run the lane under setsid"; ok
 if grep -qE '^[[:space:]]*trap ' "$SK/scripts/launch"; then
   fail "FR-014: scripts/launch writes its status from a trap"
 fi
