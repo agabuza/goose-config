@@ -9,9 +9,9 @@ owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
 written instruction to PR #223 (constitution H-07), taking effect on that PR's
 merge (§8.3). Accepting ADOPT does not ratify the other seven delegated records,
 `-002` to `-008`, which stay `proposed` calls at the defaults §5 is drafted to
-(ENS-WORKFLOW-001 FR-020) and gate nothing. v1.0.4 fixes round 2's F1:
-§5.4/FR-004 name `status_block()`, not `status_line()`, matching FR-027.
-**Version:** 1.0.4
+(ENS-WORKFLOW-001 FR-020) and gate nothing. v1.0.5 fixes round 3's F1:
+§3.2/§5.4 no longer claim `status_block()` already implements FR-027.
+**Version:** 1.0.5
 **Date:** 2026-11-19
 **Owners:** the repository owner — adoption, and the eight delegated
 calls of §0.4 should they wish to reverse any; no other approver.
@@ -30,7 +30,7 @@ runs beside); ENS-GSP-CONT-001 (FR-006 the per-PR case file that holds
 the single-use override marker); ENS-GSP-SKILL-001 (FR-003 and FR-019,
 the operator skill and its drift guard); ENS-GSP-METRICS-001 (§5.6, the
 threshold surface §9 hands its metric to).
-**History:** see specs/changes/, newest v1.0.4
+**History:** see specs/changes/, newest v1.0.5
 
 ## 0. Document control and precedence
 
@@ -433,8 +433,8 @@ against anything.
 
 ### 3.2 What already exists and is reused rather than rebuilt
 
-The guards need four things this repository already computes. None of
-them is reimplemented.
+The guards need four things this repository already computes. Three
+are unchanged; `status_block()` still owes FR-027's rule (below).
 
 - **`governing_specs()`** (`bin/gsp:3871-3876`) — stdin is a changed
   path list, stdout the governing documents among them. Its filter is
@@ -446,8 +446,8 @@ them is reimplemented.
 - **`status_line()`** (`bin/gsp:4598-4599`) — the `**Status:**` line
   plus its continuation lines, stopping at the next `**` line or the
   next blank line; it feeds the `prbody` parameter (`bin/gsp:7825`).
-  §5.4's **status block** is `status_block()`'s output
-  (`libexec/gsp-freeze:356-370`), which extends this rule per FR-027.
+  §5.4's **status block** is `status_block()`'s output, still
+  `status_line()`-bound; FR-027's crossing there is unbuilt.
 - **`state_map()` / `state_is_open()`**
   (`libexec/gsp-spec-index:62-75`) — a record or register state word
   mapped onto the §2.6 enum, with `accepted`/`superseded` counted as
@@ -747,8 +747,8 @@ gsp: #71 amends a specification inside an implementation PR.
 
 The subject is the **status block** of the document **as it stands on
 the base branch** — `status_block()`'s output
-(`libexec/gsp-freeze:356-370`), read from `git show
-origin/<base>:<path>`, never from the caller's working tree. Reading
+(`libexec/gsp-freeze:356-370`; §3.2 on what it still owes FR-027), read from
+`git show origin/<base>:<path>`, never from the caller's working tree. Reading
 the working copy is how a branch could author its own permission.
 
 **Step 0 — merged.** The document MUST resolve at
