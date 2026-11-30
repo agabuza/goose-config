@@ -5,10 +5,12 @@
 (owner, 2026-11-19, in session), so the implementing PR MAY begin;
 merging it is the owner's act alone (constitution H-05,
 ENS-WORKFLOW-001 §5). `OD-GSP-FREEZE-001-001` is also `accepted`,
-reversed from its drafted form (§5.1). Accepting ADOPT does not ratify
-the other seven delegated records, `-002` to `-008`, which stay
-`proposed` calls at the defaults §5 is drafted to
-(ENS-WORKFLOW-001 FR-020) and gate nothing.
+reversed from its drafted form (§5.1). `-009` and `-010` were each
+narrowed and accepted by the owner's own written instruction to PR
+#223 (constitution H-07), taking effect on that PR's merge (§8.3).
+Accepting ADOPT does not ratify the other seven delegated records,
+`-002` to `-008`, which stay `proposed` calls at the defaults §5 is
+drafted to (ENS-WORKFLOW-001 FR-020) and gate nothing.
 **Version:** 1.0.2
 **Date:** 2026-11-19
 **Owners:** the repository owner — adoption, and the eight delegated
@@ -134,6 +136,8 @@ failure PR agabuza/ensans-storefront#71 actually exhibits (§2.1).
 | OD-GSP-FREEZE-001-006 | proposed | drafter | delegated |
 | OD-GSP-FREEZE-001-007 | proposed | drafter | delegated |
 | OD-GSP-FREEZE-001-008 | proposed | drafter | delegated |
+| OD-GSP-FREEZE-001-009 | accepted | owner | delegated |
+| OD-GSP-FREEZE-001-010 | accepted | owner | delegated |
 
 **The one thing the owner alone can supply.**
 `ENS-GSP-FREEZE-001-ADOPT` gates implementation. It is now `accepted`
