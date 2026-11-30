@@ -430,12 +430,13 @@ python3 "$RLINT" --recipes "$PL" --registry "$PREG" \
 python3 "$RLINT" --recipes "$repo/recipes" --registry "$PREG" \
   >"$PL/repo.out" 2>"$PL/repo.err" \
   || fail "FR-011 recipes/ failed the lint: $(cat "$PL/repo.err")"; ok
-# The trim itself, so it cannot regress silently: each measured recipe is
-# at or under the cap this row carries. pr-review.yaml and
-# spec-author.yaml carry `lint`, read out of the lint's own
-# LINE_CEILINGS, so neither this row nor the trim can drift from
-# FR-011's numbers. spec-review.yaml carries a RATCHET of 312, not
-# FR-011's 300, because 300 is below that file's floor: its inlined
+# The trim itself, so it cannot regress silently: each measured recipe
+# is at or under the cap this row carries. pr-review.yaml carries
+# `lint`, read out of the lint's own LINE_CEILINGS, so neither this row
+# nor the trim can drift from FR-011's number. The other two carry a
+# RATCHET, because FR-011's ceiling is below each file's own floor.
+#
+# spec-review.yaml: a RATCHET of 313, not FR-011's 300. Its inlined
 # schema (106 lines) and five instruction regions - checks a-e, check
 # f's three rows, BUNDLING, ROUND BUDGET, LENGTH BUDGET - are pinned
 # byte-for-byte by tests/specq's own sha256 rows, its ten parameters:
@@ -443,8 +444,19 @@ python3 "$RLINT" --recipes "$repo/recipes" --registry "$PREG" \
 # rules FR-011 forbids a trim to touch, plus the cite-range rule
 # tests/run asserts every reading recipe carries. 313 is what the file
 # measures with every line FR-011 permits removing removed.
-# Whether to move FR-011's number or tests/specq's pins is the owner's
-# call; until one moves, this row forbids growth and nothing else.
+#
+# spec-author.yaml: a RATCHET of 301, not FR-011's 260. The trim reached
+# 260 exactly; merging origin/main then added 41 lines this PR may not
+# remove - ENS-GSP-SKEPTIC-001 FR-040's ask mode, from PR #213: 11
+# parameter lines (a `parameters:` key, which FR-011 forbids touching),
+# 23 instruction lines carrying the ask-point protocol and its
+# disposition grammar, and 7 prompt lines rendering it. Not one is an
+# instruction a model follows untold, so FR-011's trim cannot take it.
+# 260 + 41 = 301.
+#
+# Whether to move FR-011's numbers, or to free the pinned regions and
+# the ask-mode block, is the owner's call; until one moves, these rows
+# forbid growth and nothing else.
 _ceiling_of() {  # FR-011's ceiling for $1, from the lint's own source
   python3 - "$RLINT" "$1" <<'PY'
 import ast, sys
@@ -459,7 +471,7 @@ for node in ast.parse(src).body:
 raise SystemExit("no LINE_CEILINGS row for %s" % sys.argv[2])
 PY
 }
-for _row in pr-review.yaml:lint spec-author.yaml:lint spec-review.yaml:313
+for _row in pr-review.yaml:lint spec-author.yaml:301 spec-review.yaml:313
 do
   _f=${_row%:*}; _cap=${_row#*:}
   if [[ $_cap == lint ]]; then
@@ -470,20 +482,21 @@ do
   [[ $_n -le $_cap ]] \
     || fail "FR-011 recipes/$_f is $_n lines, over its $_cap-line cap"
 done; ok
-# ...and the lint's own stderr agrees: neither file under FR-011's ceiling
-# warns at this head.
-for _f in pr-review.yaml spec-author.yaml; do
-  grep -q "$_f.*ceiling" "$PL/repo.err" \
-    && fail "FR-011 $_f warns at this head: $(cat "$PL/repo.err")"
-done; ok
-# spec-review.yaml is the one that does warn, and the lint still exits 0
-# above - a ceiling never fails a PR (OD-GSP-PROSE-001-002). When its
-# pinned regions are freed and it goes under 300, this line fails and the
-# ratchet above becomes FR-011's own 300 again.
-grep -q 'spec-review.yaml.*ceiling' "$PL/repo.err" \
-  || fail "FR-011 spec-review.yaml no longer warns - put its 300-line
-ceiling back in the row above"
+# ...and the lint's own stderr agrees: the one file under FR-011's own
+# ceiling does not warn at this head.
+grep -q 'pr-review.yaml.*ceiling' "$PL/repo.err" \
+  && fail "FR-011 pr-review.yaml warns at this head: $(cat "$PL/repo.err")"
 ok
+# The two over their ceiling are the ones that do warn, and the lint
+# still exits 0 above - a ceiling never fails a PR
+# (OD-GSP-PROSE-001-002). When a file's pinned lines are freed and it
+# goes under FR-011's number, its line here fails and its ratchet above
+# becomes FR-011's own number again.
+for _f in spec-review.yaml spec-author.yaml; do
+  grep -q "$_f.*ceiling" "$PL/repo.err" \
+    || fail "FR-011 $_f no longer warns - put FR-011's own ceiling back
+in the row above"
+done; ok
 unset _row _f _cap _n; unset -f _ceiling_of
 # And the schema this unit must not touch is byte-identical to main's.
 _schm=$(pmain recipes/schemas/review-response.schema.json)
