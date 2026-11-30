@@ -356,11 +356,24 @@ long=$(awk 'length > 80 { print FILENAME ":" FNR " is " length " columns" }' \
 python3 - "$repo/recipes" <<'PY' || fail "FR-005/FR-006 the two recipes"
 import os, sys, yaml
 rec = sys.argv[1]
+# The versions these two carried when ENS-GSP-SPECQ-001 FR-005/FR-006
+# landed were 1.0.3 and 1.0.4. Both recipes have been amended since by
+# another unit - ENS-GSP-SKEPTIC-001 FR-040 added their `ask_points`
+# parameter - and H-03 made each bump its own version for it. What this
+# case is about is the SKELETON parameter below, not the version, so
+# the version is asserted as a SemVer string at or above the one this
+# requirement shipped with rather than as a literal that reds on every
+# later amendment to a recipe FR-005 does not own.
+def ge(got, floor):
+    pair = tuple(int(x) for x in got.split("."))
+    return pair >= tuple(int(x) for x in floor.split("."))
+
+
 for name, want in (("spec-draft.yaml", "1.0.3"), ("spec-write.yaml", "1.0.4")):
     path = os.path.join(rec, name)
     raw = open(path, encoding="utf-8").read()
     doc = yaml.safe_load(raw)
-    assert str(doc["version"]) == want, (name, doc["version"], want)
+    assert ge(str(doc["version"]), want), (name, doc["version"], want)
     par = {p["key"]: p for p in doc["parameters"]}["skeleton"]
     assert par["input_type"] == "string", (name, par)
     assert par["requirement"] == "required", (name, par)
