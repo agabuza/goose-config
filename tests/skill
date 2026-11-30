@@ -684,6 +684,138 @@ grep -qF '1,398' <<<"$lw" || fail "FR-008: the measured cost is absent"; ok
 grep -qF 'stagger' <<<"$lw" || fail "FR-008: the impl stagger is absent"; ok
 [[ -x "$SK/scripts/launch" ]] || fail "FR-008 scripts/launch not +x"; ok
 
+# --- FR-023: a lane refuses to start another lane ----------------------
+# Point 1 of two: goose_run exports the marker into every recipe run's
+# environment, which is the `run_env` array `env` is handed.
+awk '/^goose_run\(\) \{/ { inr = 1 } inr && /^}/ { exit } inr { print }' \
+  "$repo/bin/gsp" > "$SKL/goose_run.body"
+[[ -s $SKL/goose_run.body ]] || fail "FR-023: goose_run() not found"; ok
+grep -qE '^[[:space:]]*run_env\+=\(GSP_LANE=1\)' "$SKL/goose_run.body" \
+  || fail "FR-023: goose_run does not export GSP_LANE into run_env"; ok
+
+# Point 2 of two: the shared refusal. `scripts/launch` first - it must
+# refuse before it resolves anything, so no run directory appears.
+rc=0
+GSP_LANE=1 LAUNCH_DIR="$SKL/nolane" \
+  bash "$SK/scripts/launch" x -- true \
+  >"$SKL/nl.out" 2>"$SKL/nl.err" || rc=$?
+(( rc != 0 )) || fail "FR-023: launch inside a lane exited 0"; ok
+[[ $(wc -l < "$SKL/nl.err") == 1 ]] \
+  || fail "FR-023: launch's refusal is not one line:
+$(cat "$SKL/nl.err")"; ok
+grep -qF 'GSP_LANE' "$SKL/nl.err" \
+  || fail "FR-023: launch's refusal does not name GSP_LANE"; ok
+[[ ! -e $SKL/nolane ]] \
+  || fail "FR-023: a refused launch still created $SKL/nolane"; ok
+
+# Every lane-starting arm, and the five §4.5 names that are unaffected.
+# PATH holds only the failing `gh`/`goose` shims, so "started no
+# process" is asserted by their marker line being absent: every one of
+# these arms reaches `gh` or `goose` before it does any work.
+lane_arms='define build build-pr impl specnew specpr specreview specloop
+review fix loop feature skeptic verify paraphrase research asbuilt'
+for a in $lane_arms; do
+  rc=0
+  env -i HOME="$SKL/home" PATH="$SKL/bin:/usr/bin:/bin" \
+      GSP_NO_DRIFT_CHECK=1 GSP_CACHE="$SKL/cache" GSP_LANE=1 \
+      bash "$repo/bin/gsp" "$a" a b c \
+      >"$SKL/arm.out" 2>"$SKL/arm.err" || rc=$?
+  (( rc != 0 )) || fail "FR-023: 'gsp $a' inside a lane exited 0"
+  [[ $(wc -l < "$SKL/arm.err") == 1 ]] \
+    || fail "FR-023: 'gsp $a' refusal is not one line:
+$(cat "$SKL/arm.err")"
+  grep -qF 'GSP_LANE' "$SKL/arm.err" \
+    || fail "FR-023: 'gsp $a' refusal does not name GSP_LANE:
+$(cat "$SKL/arm.err")"
+  if grep -q 'must not run' "$SKL/arm.out" "$SKL/arm.err"; then
+    fail "FR-023: 'gsp $a' started a process before refusing"
+  fi
+  if [[ -s $SKL/arm.out ]]; then
+    fail "FR-023: 'gsp $a' wrote to stdout before refusing"
+  fi
+done
+ok
+# `status` still runs: it is not refused, and it reaches the `gh` the
+# suite shimmed, which is how far an unrefused arm gets here.
+rc=0
+env -i HOME="$SKL/home" PATH="$SKL/bin:/usr/bin:/bin" \
+    GSP_NO_DRIFT_CHECK=1 GSP_CACHE="$SKL/cache" GSP_LANE=1 \
+    bash "$repo/bin/gsp" status \
+    >"$SKL/st.out" 2>"$SKL/st.err" || rc=$?
+(( rc != 9 )) || fail "FR-023: 'gsp status' was refused inside a lane"; ok
+if grep -qF 'GSP_LANE is set' "$SKL/st.err"; then
+  fail "FR-023: 'gsp status' printed the lane refusal"
+fi
+grep -q 'must not run' "$SKL/st.err" \
+  || fail "FR-023: 'gsp status' never reached gh:
+$(cat "$SKL/st.out" "$SKL/st.err")"; ok
+# help, quota, case and index are unaffected too (§4.5, §7 item 15) -
+# and so is every other arm the refusal's own comment names as
+# "legitimately called inside a lane". That list is prose in bin/gsp
+# and was prose only here: four of its fourteen names were run, so a
+# stray `|` or a mistyped alternative that swept `coverage` or `post`
+# into the case pattern would have broken every role at run time and
+# passed this suite. All fourteen are run now, which is what makes the
+# comment's claim a tested one. `status` is asserted separately above,
+# where its one extra condition - that it reaches `gh` - is also read.
+# The quota adapters are pointed at a credential file that is not
+# there, which is how tests/quota keeps that arm offline too. GSP_MAIN
+# is pinned to an empty fixture for the same class of reason: `state`
+# and `coverage` resolve it, and its default is a real checkout on the
+# owner's host that this suite has no business reading or regenerating.
+mkdir -p "$SKL/unmain"
+for a in help quota case index spec reading coverage gates ready post \
+         findings wfcheck crosscheck state; do
+  rc=0
+  env -i HOME="$SKL/home" PATH="$SKL/bin:/usr/bin:/bin" \
+      GSP_NO_DRIFT_CHECK=1 GSP_CACHE="$SKL/cache" GSP_LANE=1 \
+      GSP_MAIN="$SKL/unmain" \
+      GSP_QUOTA_CRED_CLAUDE="$SKL/absent.json" \
+      GSP_QUOTA_CRED_CODEX="$SKL/absent.json" \
+      bash "$repo/bin/gsp" "$a" 1 \
+      >"$SKL/un.out" 2>"$SKL/un.err" || rc=$?
+  (( rc != 9 )) || fail "FR-023: 'gsp $a' was refused inside a lane"
+  if grep -qF 'GSP_LANE is set' "$SKL/un.err"; then
+    fail "FR-023: 'gsp $a' printed the lane refusal"
+  fi
+done
+ok
+# `incidents` is the one arm that is half each: `improve`'s whole body
+# is a cloud-tier goose_run and refuses, while the three digests only
+# read the ledger and must not. A flat `incidents)` in the case pattern
+# would pass the first of these four and fail the last three.
+rc=0
+env -i HOME="$SKL/home" PATH="$SKL/bin:/usr/bin:/bin" \
+    GSP_NO_DRIFT_CHECK=1 GSP_CACHE="$SKL/cache" GSP_LANE=1 \
+    bash "$repo/bin/gsp" incidents improve \
+    >"$SKL/inc.out" 2>"$SKL/inc.err" || rc=$?
+(( rc == 9 )) \
+  || fail "FR-023: 'gsp incidents improve' exited $rc inside a lane,
+not the refusal's 9:
+$(cat "$SKL/inc.err")"; ok
+[[ $(wc -l < "$SKL/inc.err") == 1 ]] \
+  || fail "FR-023: the incidents refusal is not one line:
+$(cat "$SKL/inc.err")"; ok
+grep -qF 'GSP_LANE' "$SKL/inc.err" \
+  || fail "FR-023: the incidents refusal does not name GSP_LANE"; ok
+[[ ! -s $SKL/inc.out ]] \
+  || fail "FR-023: 'gsp incidents improve' wrote stdout before refusing"
+ok
+for a in recent summary digest; do
+  rc=0
+  env -i HOME="$SKL/home" PATH="$SKL/bin:/usr/bin:/bin" \
+      GSP_NO_DRIFT_CHECK=1 GSP_CACHE="$SKL/cache" GSP_LANE=1 \
+      bash "$repo/bin/gsp" incidents "$a" \
+      >"$SKL/inc.out" 2>"$SKL/inc.err" || rc=$?
+  (( rc != 9 )) \
+    || fail "FR-023: 'gsp incidents $a' was refused inside a lane -
+only 'improve' starts a lane"
+  if grep -qF 'GSP_LANE is set' "$SKL/inc.err"; then
+    fail "FR-023: 'gsp incidents $a' printed the lane refusal"
+  fi
+done
+ok
+
 # --- FR-009/FR-010: the hard rules and the merge policy ----------------
 sm=$SK/SKILL.md
 for s in CASE_ROUND_CAP_DEFAULT GSP_CASE_ROUND_CAP '--round-cap' \
@@ -941,6 +1073,71 @@ ok
 LAUNCH_GSP="$LN/bin/lane" LAUNCH_DIR="$LN/run" \
   bash "$SK/scripts/launch" t -- impl again >/dev/null 2>&1 \
   || fail "FR-014: a finished tag was refused"; ok
+
+# FR-014 (#174, #209 item 1): a lane that kills its OWN process group
+# still gets its one status line, because the supervisor that writes it
+# is not in that group. This is the shape a timed-out `goose run` dies
+# in, and the shape no in-lane trap can survive.
+# The shim reads its REAL process-group id rather than assuming $$ is
+# the leader, so the case fails on a supervisor inside the group
+# instead of on a `kill` that quietly found no group to signal.
+{ printf '#!/usr/bin/env bash\n'
+  printf 'echo "group suicide"\n'
+  printf 'g=$(ps -o pgid= -p $$ | tr -d " ")\n'
+  printf 'kill -TERM -- -"$g"\n'
+  printf 'sleep 30\n'
+} > "$LN/bin/suicide"
+chmod +x "$LN/bin/suicide"
+LAUNCH_GSP="$LN/bin/suicide" LAUNCH_DIR="$LN/run" \
+  bash "$SK/scripts/launch" t2 -- loop 1 >/dev/null 2>&1 \
+  || fail "FR-014: the SIGTERM fixture lane did not start"; ok
+for _ in $(seq 1 300); do
+  if grep -qx DONE "$LN/run/t2/status" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+grep -qx DONE "$LN/run/t2/status" \
+  || fail "FR-014: a group kill left no DONE marker:
+$(cat "$LN/run/t2/status" 2>&1)"; ok
+grep -qE '^exit=[0-9]+ SIGTERM$' "$LN/run/t2/status" \
+  || fail "FR-014: the status line does not name the signal:
+$(cat "$LN/run/t2/status")"; ok
+[[ $(wc -l < "$LN/run/t2/status") == 2 ]] \
+  || fail "FR-014: the status file was appended more than once:
+$(cat "$LN/run/t2/status")"; ok
+# ... and the same under SIGKILL, which runs no trap at all, so only a
+# supervisor outside the group can report it (§5 item 15).
+{ printf '#!/usr/bin/env bash\n'
+  printf 'echo "group suicide"\n'
+  printf 'g=$(ps -o pgid= -p $$ | tr -d " ")\n'
+  printf 'kill -KILL -- -"$g"\n'
+  printf 'sleep 30\n'
+} > "$LN/bin/suicide9"
+chmod +x "$LN/bin/suicide9"
+LAUNCH_GSP="$LN/bin/suicide9" LAUNCH_DIR="$LN/run" \
+  bash "$SK/scripts/launch" t3 -- loop 1 >/dev/null 2>&1 \
+  || fail "FR-014: the SIGKILL fixture lane did not start"; ok
+for _ in $(seq 1 300); do
+  if grep -qx DONE "$LN/run/t3/status" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+grep -qx DONE "$LN/run/t3/status" \
+  || fail "FR-014: a SIGKILL group kill left no DONE marker:
+$(cat "$LN/run/t3/status" 2>&1)"; ok
+grep -qE '^exit=[0-9]+ SIGKILL$' "$LN/run/t3/status" \
+  || fail "FR-014: the status line does not name SIGKILL:
+$(cat "$LN/run/t3/status")"; ok
+[[ $(wc -l < "$LN/run/t3/status") == 2 ]] \
+  || fail "FR-014: the SIGKILL status file was appended twice:
+$(cat "$LN/run/t3/status")"; ok
+
+# The supervisor is outside the lane's group by construction - it runs
+# the lane under `setsid` - and not by a trap.
+grep -qF 'setsid bash -c "$body"' "$SK/scripts/launch" \
+  || fail "FR-014: the supervisor does not run the lane under setsid"; ok
+if grep -qE '^[[:space:]]*trap ' "$SK/scripts/launch"; then
+  fail "FR-014: scripts/launch writes its status from a trap"
+fi
+ok
 
 # --- FR-015: state-regen uses the worktree's own gsp -------------------
 SR="$SKL/sr"

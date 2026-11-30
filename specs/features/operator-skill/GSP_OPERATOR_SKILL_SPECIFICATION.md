@@ -9,8 +9,8 @@ every checking role in both profiles and Codex an operator-chosen
 re-pin; -009 makes the operator agent run the live install itself and
 removes every wait on an owner command from the procedure — see each
 record's own `date:` field). Building the implementing PR may begin.
-**Version:** 1.3.0
-**Date:** 2026-11-27
+**Version:** 1.4.1
+**Date:** 2026-11-30
 **Owners:** the repository owner (adoption, and the six decisions, all
 accepted 2026-10-22; the two-vendor operating mode of §0.6, decided
 2026-11-09; the interactive brainstorm companion of §0.7, requested
@@ -68,6 +68,12 @@ a routing *default*, not logic: the only recipe keys that move are
 recipe's `instructions:`, `prompt:`, `parameters:` or `extensions:`
 block changes, and no `GSP_*` knob is added. §3, §5 and §7 are amended
 to that width and no wider.
+
+**A second bounded exception, from v1.4.0.** FR-023's refusal to nest
+a lane touches `bin/gsp` at exactly two points: `goose_run()`'s
+exported marker and the one refusal check every lane-starting arm
+shares — never a role's provider, model, ladder or verdict logic. §3,
+§5 and §7 are amended to that width and no wider.
 
 The skill is therefore judged on two things and no others: that every
 pointer in it resolves against the code at the commit under review
@@ -613,13 +619,18 @@ or renumbered, FR-022's brief hygiene is unchanged in substance, and
 no file under `skills/` gains a rule it did not have. ENS-GSP-SKEPTIC-001
 owns ask mode itself; this document only stops claiming it.
 
-Out of scope: `bin/gsp`, every helper under `libexec/`, `config.yaml`,
-`permission.yaml`, every recipe and every recipe key FR-020 does not
-name, every part of the root `README.md` outside FR-021's note —
-including the `Peer` tier row at `:38`, which FR-021 supersedes without
-editing — `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`, the export direction of
-`sync-goose-config` (the no-flag and `--push` modes), and every
-specification other than ENS-GSP-INSTALL-001 and ENS-GSP-HYG-001.
+Also in scope, from v1.4.0 and bounded by §0.1's second exception: the
+two `bin/gsp` points FR-023 names, `scripts/launch`'s signal-safe
+completion (FR-014), and two new rows in
+`skills/gsp-operator/references/gotchas.md` (FR-011).
+
+Out of scope: `bin/gsp` except the two points FR-023 names, every helper under
+`libexec/`, `config.yaml`, `permission.yaml`, every recipe and every recipe key
+FR-020 does not name, every part of the root `README.md` outside FR-021's note —
+including the `Peer` tier row at `:38`, which FR-021 supersedes without editing
+— `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`, the export direction of
+`sync-goose-config` (the no-flag and `--push` modes), and every specification
+other than ENS-GSP-INSTALL-001 and ENS-GSP-HYG-001.
 
 ## 4. Requirements
 
@@ -900,6 +911,7 @@ re-pin procedure is reachable from the one place FR-005 points at it.
 |---|---|
 | **FR-007** | Every lane is launched through `scripts/launch`. |
 | **FR-008** | One bounded wait per lane; concurrent `impl` is staggered. |
+| **FR-023** | A lane refuses to start another lane. |
 
 **FR-007.** The skill's only sanctioned way to start a `gsp` lane is
 `scripts/launch` (§4.10 FR-014). `SKILL.md` states that a lane started
@@ -922,6 +934,17 @@ the same `$MAIN/.git/config` and `gsp`'s locks are per-PR, never per
 *Acceptance:* `tests/skill` asserts `SKILL.md` or a `references/` file
 names `scripts/launch`, the words `setsid` and `nohup`, and `GSP_MAIN`;
 and that the launch script path FR-014 names exists and is executable.
+
+**FR-023, added 2026-11-30 (#178, #200).** `goose_run()` exports one
+in-lane marker, `GSP_LANE=1`, into every recipe run's environment
+(`run_env`, `bin/gsp` ~2564-2575). `scripts/launch` and every `bin/gsp`
+arm that starts a lane refuse, with a one-line message and a non-zero
+exit, when `GSP_LANE` is already set; `help`, `status`, `quota`,
+`case` and `index` are unaffected.
+*Acceptance:* `tests/skill` asserts `goose_run` exports `GSP_LANE`;
+that `GSP_LANE=1 scripts/launch x -- true` and each lane-starting
+`bin/gsp` arm exit non-zero printing a one-line refusal and start no
+process; and that `GSP_LANE=1 bin/gsp status` still runs.
 
 ### 4.6 Installed by `sync-goose-config`, drift-checked like any path
 
@@ -1165,19 +1188,24 @@ argument, never as a command — asserted by grepping that no line invokes
 it.
 
 **FR-014. `scripts/launch <tag> -- <gsp args..>`.** It resolves
-`bin/gsp` to an absolute path (§4.8 row 3), starts it under
-`setsid nohup` so the lane outlives the shell and the session, and
-writes two files under a per-run directory keyed by `<tag>`: a log
-holding the lane's combined output, and a status file that is appended
-to exactly once when the lane ends, with a line reading `exit=<rc>`
-followed by a `DONE` marker line. It prints both paths and exits 0 as
-soon as the lane is started. A `<tag>` that is already running is
-refused rather than overwritten.
+`bin/gsp` to an absolute path (§4.8 row 3), starts it under `setsid`
+in its own process group so the lane outlives the shell and the
+session, and writes two files under a per-run directory keyed by
+`<tag>`: a log holding the lane's combined output, and a status file
+that a supervisor OUTSIDE that process group — never a trap inside it
+— appends to exactly once when the lane ends for ANY reason (a normal
+exit, a signal, or a kill of the whole group), with a line reading
+`exit=<rc>` (naming the signal, when one killed it) followed by a
+`DONE` marker line. It prints both paths and exits 0 as soon as the
+lane is started. A `<tag>` that is already running is refused rather
+than overwritten.
 *Acceptance:* `tests/skill` asserts that `launch t -- <a shim that exits
 7>` returns promptly, that the status file eventually holds `exit=7` and
 a `DONE` line, that the log holds the shim's output, that the gsp path
 in the log or status file is absolute, and that a second `launch t` for
-a live tag exits non-zero.
+a live tag exits non-zero; and that `launch t2 -- <a shim that SIGTERMs
+its own process group>` still leaves `exit=`/`DONE` in `t2`'s status
+file, naming the signal (#174, #209 item 1).
 
 **FR-015. `scripts/state-regen`.** It regenerates `specs/state/` using
 the *worktree's own* `bin/gsp` by absolute path and the env profile of
@@ -1257,6 +1285,9 @@ Every obligation this document places on the implementing PR's body:
 | §4.14 FR-022 | EGM's install lines and headings, re-read upstream, dated. |
 | §4.14 FR-022 | That no brief is committed; `.gitignore` unchanged. |
 | §0.7, §4.14 | That no skill file calls the brainstorm the upstream step. |
+| §4.10 FR-014 | The SIGTERM test: `exit=`/`DONE` written after a group kill. |
+| §4.5 FR-023 | `GSP_LANE` export in `goose_run`, and each arm's refusal test. |
+| §4.8 FR-011 | The two new gotcha rows (#174/#209, #178/#200) by row number. |
 
 ### 4.13 The committed routing defaults
 
@@ -1421,9 +1452,10 @@ file present (§4.11's final case).
 ## 5. Non-goals
 
 - Any change to `gsp`'s logic: `bin/gsp`, `libexec/`, `config.yaml`,
-  `permission.yaml` (§0.1, §3) — and, under `recipes/`, every key but
-  the three `settings` pins, their one `description:` sentence and
-  their `version:` lines that FR-020 names.
+  `permission.yaml` (§0.1, §3), except the two points FR-023 names —
+  and, under `recipes/`, every key but the three `settings` pins,
+  their one `description:` sentence and their `version:` lines that
+  FR-020 names.
 - Enforcing the reviewer-selection rule in code. That guard is
   ENS-GSP-INDEP-001 (§0.6); here the rule is operator prose.
 - Editing `agabuza/ensans-storefront` or its corpus (H-06, §0.6).
@@ -1549,5 +1581,10 @@ This specification is satisfied when:
     precondition or the upstream step, the reference names ask mode in
     one line, and FR-022's brief hygiene is unchanged in substance
     (§0.7, §4.14 FR-022, ENS-GSP-SKEPTIC-001 FR-038).
+15. A lane killed by SIGTERM or SIGKILL of its whole process group
+    still leaves `exit=`/`DONE` in its status file (§4.10 FR-014);
+    `GSP_LANE=1` makes every lane-starting `bin/gsp` arm and
+    `scripts/launch` refuse and start nothing, while `status`,
+    `quota`, `case`, `index` and `help` are unaffected (§4.5 FR-023).
 
-**History:** see specs/changes/, newest v1.3.0
+**History:** see specs/changes/, newest v1.4.1
