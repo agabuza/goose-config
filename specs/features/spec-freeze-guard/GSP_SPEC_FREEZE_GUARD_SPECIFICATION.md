@@ -1,17 +1,17 @@
 # GSP Spec Freeze Guard — Two Mechanical Stops, No Model Judgement
 
 **Specification ID:** ENS-GSP-FREEZE-001
-**Status:** `Accepted` — `ENS-GSP-FREEZE-001-ADOPT` is `accepted`
-(owner, 2026-11-19, in session), so the implementing PR MAY begin;
-merging it is the owner's act alone (constitution H-05,
-ENS-WORKFLOW-001 §5). `OD-GSP-FREEZE-001-001` is also `accepted`,
-reversed from its drafted form (§5.1). `-009` and `-010` were each
-narrowed and accepted by the owner's own written instruction to PR
-#223 (constitution H-07), taking effect on that PR's merge (§8.3).
-Accepting ADOPT does not ratify the other seven delegated records,
-`-002` to `-008`, which stay `proposed` calls at the defaults §5 is
-drafted to (ENS-WORKFLOW-001 FR-020) and gate nothing.
-**Version:** 1.0.2
+**Status:** `Accepted` — `ENS-GSP-FREEZE-001-ADOPT` is `accepted` (owner,
+2026-11-19, in session), so the implementing PR MAY begin; merging it is the
+owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
+`OD-GSP-FREEZE-001-001` is also `accepted`, reversed from its drafted form
+(§5.1). `-009` and `-010` were each narrowed and accepted by the owner's own
+written instruction to PR #223 (constitution H-07), taking effect on that PR's
+merge (§8.3). Accepting ADOPT does not ratify the other seven delegated records,
+`-002` to `-008`, which stay `proposed` calls at the defaults §5 is drafted to
+(ENS-WORKFLOW-001 FR-020) and gate nothing. v1.0.3 fixes PR #223's own round 1,
+F1 (H-01 width) and F2 (FR-027/`-010`'s scope, dropping the §5.4 claim).
+**Version:** 1.0.3
 **Date:** 2026-11-19
 **Owners:** the repository owner — adoption, and the eight delegated
 calls of §0.4 should they wish to reverse any; no other approver.
@@ -30,7 +30,7 @@ runs beside); ENS-GSP-CONT-001 (FR-006 the per-PR case file that holds
 the single-use override marker); ENS-GSP-SKILL-001 (FR-003 and FR-019,
 the operator skill and its drift guard); ENS-GSP-METRICS-001 (§5.6, the
 threshold surface §9 hands its metric to).
-**History:** see specs/changes/, newest v1.0.2
+**History:** see specs/changes/, newest v1.0.3
 
 ## 0. Document control and precedence
 
@@ -1520,10 +1520,10 @@ it too is built.
 class and quotes the clause, captured from the `goose` shim's
 arguments.
 
-**FR-027.** The status block (§5.4) includes the bullet list that
-immediately follows the Status lead sentence, even across one blank
-line, wherever it is read; a refusal under FR-014 names this rule in
-one line, so a missed-bullet `not-agreed` verdict is traceable.
+**FR-027.** `status_block` includes the bullet list that immediately
+follows the Status lead sentence, even across one blank line,
+wherever it is read; a refusal under FR-014 names this rule in one
+line, so a missed-bullet `not-agreed` verdict is traceable.
 *Acceptance:* `tests/freeze` asserts a Status written as a lead
 sentence, one blank line, then bullets classifies by its bullets'
 content, and that a resulting refusal message states the

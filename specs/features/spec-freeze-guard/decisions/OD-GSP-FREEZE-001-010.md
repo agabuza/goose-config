@@ -3,7 +3,7 @@ title: Does the status block include the bullets after the lead sentence?
 status: accepted
 decided_by: owner (2026-11-30, written instruction to PR #223)
 date: 2026-11-30
-scope: ENS-GSP-FREEZE-001 §5.4, FR-014, FR-027
+scope: ENS-GSP-FREEZE-001 FR-014, FR-027
 supersedes: none
 enforced_by: tests/freeze, FR-027's lead-sentence-blank-line-bullets case
 revisit_when: a Status block the gate reads correctly still costs a
@@ -38,10 +38,10 @@ was two round-trips to find wording that happened to avoid the shape,
 not a wrong verdict the writer could see was wrong. Naming the rule in
 the refusal turns a trial-and-error search into a one-line fix.
 
-**What this changes.** §5.4's bullet-reading rule and a new FR-027
-(§8.3), plus §10 item 9. No code changes here: `status_block` and the
-refusal text in `libexec/gsp-freeze` are amended by the implementing
-PR that follows this one (ENS-WORKFLOW-001 FR-002, H-06 unaffected).
+**What this changes.** A new FR-027 (§8.3) naming `status_block`'s bullet rule,
+plus §10 item 9; §5.4 is untouched. No code changes here: `status_block` and
+the refusal text in `libexec/gsp-freeze` are amended by the implementing PR
+that follows this one (ENS-WORKFLOW-001 FR-002, H-06 unaffected).
 
 **Alternatives considered.** Document the one-paragraph rule in `gsp
 help` and leave the reader to word around it — rejected by the
