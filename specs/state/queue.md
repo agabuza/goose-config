@@ -10,6 +10,6 @@
 | #220 | feat(gsp-skill): a lane always ends, never nests (ENS-GSP-SKILL-001 FR-014, FR-023) | feat/gsp-operator-skill-pr218 |
 | #221 | spec(gsp-install): v1.0.14 — round pr221: FR-010 acceptance/body contradiction (F1) | spec/merged-not-landed |
 | #222 | Implement ENS-GSP-HARD-001 FR-006/FR-017 (v1.0.6/v1.0.7) | feat/gsp-hardening-phase0-pr219 |
-| #223 | spec(gsp-freeze): v1.0.5 — round pr223: retract the FR-027 claim (F1) | spec/freeze-corpus-from-index |
+| #223 | spec(gsp-freeze): v1.0.6 — round pr223: retract owner-instruction claim, SLIMMER (F1) | spec/freeze-corpus-from-index |
 | #224 | feat(gsp-install): ENS-GSP-INSTALL-001 FR-010 merged-but-not-landed in gsp status, FR-006 absolute install path | feat/gsp-install-drift-pr221 |
 | #225 | feat(gsp-skeptic): ENS-GSP-SKEPTIC-001 v1.3.0-v1.3.6 - one ladder walk, verdict-only cap | feat/gsp-skeptic-lane-pr217 |
