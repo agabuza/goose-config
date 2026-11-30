@@ -10,8 +10,8 @@ revisit_when: a single-checking-role profile sees no wider ladder
 ---
 **enforced_by:** `tests/skeptic`, FR-019's case that a run resolved
 `unavailable` leaves `GSP_SKEPTIC_MAX_RUNS`'s counter unchanged, and
-FR-033's cases that `ladder_for skeptic` lists every other
-checking-role rung and that a skipped or failed one reaches the next.
+FR-033's cases that `ladder_for skeptic` matches `ladder_for
+spec-review` and that a skipped or failed one reaches the next.
 
 **revisit_when:** a profile with no second checking role's pin leaves
 the ladder no wider than before, which is expected, not a defect.
@@ -32,12 +32,12 @@ available models (Claude, Codex, or whatever else is available)."
    bounded by `implicit-unavailable` being terminal for the head
    (FR-021, FR-033) and FR-022's one call per READY branch — no new
    counter is needed.
-2. **`skeptic` widens from one fallback to every listed checking-role
-   rung via `ladder_for`, not a bespoke walk.** `skeptic` gains its own
-   `ladder_for` case naming every other checking role's pinned and
-   fallback model, and the one `goose_run skeptic` call already steps
-   through it — skipping, never repeating a rung — before its named
-   fallback, exactly as any other recipe's fallback chain does.
+2. **`skeptic` widens from one fallback to the shared checking-role
+   ladder via `ladder_for`, not a bespoke walk.** `skeptic` joins the
+   existing `spec-review|spec-verify|spec-draft` case, and the one
+   `goose_run skeptic` call already steps through it — skipping,
+   never repeating a rung — before its named fallback, exactly as any
+   other recipe's fallback chain does.
 
 **Out of scope, named by issue number.** #214 also showed the circuit
 parking Codex on a stale reset time while the free quota check read

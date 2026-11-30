@@ -29,8 +29,8 @@ skeptic --ask` hashed the file's content, filing one ask under two
 ids.
 
 1. **FR-033 names `skeptic` at the strip, explicitly.** Every
-   `claude-acp` rung the role ever runs — its pin, any rung
-   `skeptic`'s own `ladder_for` case reaches, its named fallback — runs
+   `claude-acp` rung the role ever runs — its pin, any rung the shared
+   checking-role ladder's case reaches, its named fallback — runs
    `recipes/skeptic.yaml` with `response.json_schema` stripped, named
    beside `_verdict_schema_recipe`'s list rather than folded into it.
 2. **One home for the shape: the recipe's own prompt.** A fenced

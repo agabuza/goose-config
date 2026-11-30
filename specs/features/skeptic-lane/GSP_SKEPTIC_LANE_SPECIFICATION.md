@@ -27,7 +27,7 @@ none of the twenty-one gates anything, unlike `-016` (FR-031), `-024`
 (FR-033, FR-043), which do. The
 owner's three binding requirements of 2026-11-25 are quoted where
 they bind (§0.4, §5.13) and are not delegated calls.
-**Version:** 1.3.5
+**Version:** 1.3.6
 **Date:** 2026-11-30
 **Owners:** the repository owner — adoption, and any of the twenty-five
 delegated calls of §0.4 they wish to reverse; no other approver.
@@ -63,7 +63,7 @@ ENS-GSP-PROV-001 (FR-003's two shell-appended PR-body lines and FR-005's
 body grep — the one amendment ask mode owes, ordered as FR-031's third
 follow-up, never edited here);
 ENS-GSP-METRICS-001 (§5.6, where §9's metric's threshold row belongs).
-**History:** see specs/changes/, newest v1.3.5
+**History:** see specs/changes/, newest v1.3.6
 
 ## 0. Document control and precedence
 
@@ -1210,10 +1210,10 @@ your merge, with no separate action`, the record is written
 `answered: implicit`, and the PR is ready (FR-014).
 
 **`unavailable`** — no verdict could be extracted or validated from
-any rung `goose_run skeptic` tried (FR-021, FR-033): its own pin, its
-ladder's own case naming every other checking role's model, then its
-named fallback, last — the same quota, circuit, de-duplication and
-independence logic every recipe's run already gets. The record is then
+any rung `goose_run skeptic` tried (FR-021, FR-033): its own pin, the
+shared checking-role ladder it joins, then its named fallback, last —
+the same quota, circuit, de-duplication and independence logic every
+recipe's run already gets. The record is then
 written `answered: implicit-unavailable`, the posted comment says the
 Skeptic could not run on any rung and that the owner's merge decides,
 and the PR is ready — terminal for that head until a new READY head or
@@ -1438,12 +1438,12 @@ steady-state override, read by `role_override SKEPTIC` exactly as
 one named fallback rung FR-020 gives a checking role: appended last by
 `goose_run` itself, both halves or nothing, not cut by
 `GSP_NO_FALLBACK`, and partitioned by FR-009 like any other rung.
-`skeptic`'s own `ladder_for` case (FR-033) lists every other checking
-role's pinned and fallback pair ahead of it, in the same order, so the
-one `goose_run skeptic` call already reaches all of them before this
-named fallback — no second walk. A `claude-acp` rung anywhere in that
-ladder answers under FR-033's named schema strip, not silently dead
-whenever Codex is the one rung spent (issue #215 item 1,
+`skeptic` joins `ladder_for`'s existing `spec-review|spec-verify|
+spec-draft` case (FR-033) rather than taking a case of its own, so the
+one `goose_run skeptic` call already walks that shared ladder before
+this named fallback — no second walk. A `claude-acp` rung anywhere in
+that ladder answers under FR-033's named schema strip, not silently
+dead whenever Codex is the one rung spent (issue #215 item 1,
 OD-GSP-SKEPTIC-001-033).
 
 **No balanced-pair seat** (OD-GSP-SKEPTIC-001-011). `reviewer_pair`
@@ -2544,8 +2544,8 @@ it, rather than reporting a verdict.
 | **FR-019** | One verdict per head, a per-PR run cap. |
 | **FR-020** | What a head move re-runs, and when a resolution stands. |
 | **FR-021** | A first-run failure is `implicit-unavailable`, terminal. |
-| **FR-033** | `skeptic`'s own `ladder_for` case; `goose_run` does the |
-|  | rest. |
+| **FR-033** | `skeptic` joins the shared checking-role `ladder_for` case; |
+|  | `goose_run` does the rest. |
 | **FR-034** | code-mode `SLIMMER`: one automatic `gsp fix` round. |
 | **FR-035** | spec-mode `SLIMMER`: the merge is the decision. |
 | **FR-036** | `RECONSIDER`: park, report, move on, exit 0. |
@@ -2744,11 +2744,11 @@ a rung then shimmed available, makes no `goose_run` call and reprints
 the same record.
 
 **FR-033.** `unavailable`'s ladder. `ladder_for` (`bin/gsp:703-821`)
-gains a `skeptic` case naming every other checking role's pinned and
-fallback model, in profile order; `goose_run skeptic` is then called
+joins `skeptic` to the existing `spec-review|spec-verify|spec-draft`
+case instead of a case of its own; `goose_run skeptic` is then called
 once, with fallback enabled, exactly as every other recipe's call is
 (`bin/gsp:2088-2213`). That one call already assembles the full rung
-order — the role's own pin, then `skeptic`'s ladder case, then its
+order — the role's own pin, then the shared ladder case, then its
 named fallback (ENS-GSP-INDEP-001 FR-020, §5.11) last — and already
 skips a rung `gsp quota` or the circuit marks unavailable, never asks
 one rung twice, and partitions every rung by FR-009's independence
@@ -2764,11 +2764,10 @@ its notes name the ask id instead, so `set -u` raises nothing (item 3,
 FR-043).
 *Acceptance:* `tests/skeptic` asserts a skipped or failed rung reaching
 the next available one records that rung's verdict with no
-`implicit-unavailable` record; that `ladder_for skeptic` lists every
-other checking role's pinned and fallback model before the named
-fallback; that no rung is ever asked twice; that a `claude-acp` rung
-posts a valid envelope with the schema stripped and the shape read
-from `recipes/skeptic.yaml`'s own fenced `json` block; and that the
+`implicit-unavailable` record; that `ladder_for skeptic` matches `ladder_for
+spec-review`; that no rung is ever asked twice; that a `claude-acp` rung
+posts a valid envelope with the schema stripped and the shape read from
+`recipes/skeptic.yaml`'s own fenced `json` block; and that the
 ask-mode call's notes carry the ask id, never `$pr`, under `set -u`.
 
 **FR-034.** code-mode `SLIMMER` resolution. On an implementation PR,
