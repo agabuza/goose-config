@@ -9,7 +9,7 @@ reversed from its drafted form (§5.1). Accepting ADOPT does not ratify
 the other seven delegated records, `-002` to `-008`, which stay
 `proposed` calls at the defaults §5 is drafted to
 (ENS-WORKFLOW-001 FR-020) and gate nothing.
-**Version:** 1.0.1
+**Version:** 1.0.2
 **Date:** 2026-11-19
 **Owners:** the repository owner — adoption, and the eight delegated
 calls of §0.4 should they wish to reverse any; no other approver.
@@ -28,7 +28,7 @@ runs beside); ENS-GSP-CONT-001 (FR-006 the per-PR case file that holds
 the single-use override marker); ENS-GSP-SKILL-001 (FR-003 and FR-019,
 the operator skill and its drift guard); ENS-GSP-METRICS-001 (§5.6, the
 threshold surface §9 hands its metric to).
-**History:** see specs/changes/, newest v1.0.1
+**History:** see specs/changes/, newest v1.0.2
 
 ## 0. Document control and precedence
 
@@ -1450,8 +1450,9 @@ printed and the arm exits 0.
 | **FR-012** | `spec_agreed_guard <spec> <base>` runs before the lane. |
 | **FR-013** | `build` and `build-pr` call it; `impl` and `feature` too. |
 | **FR-014** | The refusal is exit 6 and quotes the clause it read. |
-| **FR-015** | A corpus regression case pins §5.5's verdicts. |
+| **FR-015** | A corpus regression case derives its rows from the index. |
 | **FR-016** | The `entry` parameter is built, not asserted. |
+| **FR-027** | `status_block` reads the bullets after the lead sentence. |
 
 **FR-012.** A new `spec_agreed_guard <repo-relative-spec> <base>` in
 `bin/gsp` calls `gsp-freeze agreed` against `origin/<base>` and
@@ -1489,19 +1490,16 @@ quotes the clause verbatim from the fixture, that a `blocked` refusal
 names the record and the word `proposed`, and that a `contradictory`
 refusal does not offer a reading.
 
-**FR-015.** One case in `tests/freeze` is a **corpus regression**: it
-runs `gsp-freeze agreed` over this repository's own `specs/` at `HEAD`
-for every governing document `governing_specs()` yields, and asserts
-the verdict set is exactly §5.5's first table — nineteen `agreed`,
-including `ENS-GSP-FREEZE-001` itself now that its own ADOPT record is
-`accepted`, and `not-agreed` for `ENS-GSP-CHECK-001` and
-`ENS-GSP-OWNER-001` only. It reads the repository, not a fixture, in
-the way `tests/corpus` does.
-*Acceptance:* the case fails if any document's verdict moves, which
-makes a status-line amendment that changes a document's agreed-ness a
-visible, reviewed change rather than a silent one. A document added to
-the corpus is a new row the case must gain, and the case names that
-requirement in its own comment.
+**FR-015.** The corpus regression case lists governing documents from
+`libexec/gsp-spec-index`'s own index rather than a literal list or
+count, classifies each over this repository's `specs/` at `HEAD`, and
+pins only that a known-agreed and a known-not-agreed fixture document
+each classify as the gate computes; no other document's class is
+asserted. A spec PR adding a governing document needs no edit here.
+*Acceptance:* `tests/freeze` asserts a corpus with one added document
+passes unedited, that no document count appears in the suite's text,
+and that the known-agreed and known-not-agreed fixture documents
+classify `agreed` and `not-agreed` respectively.
 
 **FR-016.** The `entry` parameter `build` hands the implementer
 (`bin/gsp:6699`) is **built from the guard's result** and no longer a
@@ -1517,6 +1515,15 @@ it too is built.
 `bin/gsp`, and that a passing fixture's `entry` parameter names the
 class and quotes the clause, captured from the `goose` shim's
 arguments.
+
+**FR-027.** The status block (§5.4) includes the bullet list that
+immediately follows the Status lead sentence, even across one blank
+line, wherever it is read; a refusal under FR-014 names this rule in
+one line, so a missed-bullet `not-agreed` verdict is traceable.
+*Acceptance:* `tests/freeze` asserts a Status written as a lead
+sentence, one blank line, then bullets classifies by its bullets'
+content, and that a resulting refusal message states the
+bullet-inclusion rule in one line.
 
 ### 8.4 The two overrides, and what each records
 
@@ -1706,9 +1713,9 @@ its source; proposing a row is a later unit (§4).
 
 1. `bash tests/run` is green, including the new `tests/freeze`, with
    no network and no model call (FR-024).
-2. `tests/freeze`'s corpus regression case reproduces §5.5's first
-   table exactly: nineteen `agreed`, two `not-agreed`, each by id
-   (FR-015).
+2. `tests/freeze`'s corpus regression case lists documents from the
+   index and confirms the known-agreed and known-not-agreed fixture
+   documents classify as the gate computes (FR-015).
 3. `ENS-GSP-HARD-001` scores `agreed`, `ENS-GSP-FREEZE-001` itself now
    scores `agreed` too, and `ENS-GSP-CHECK-001` scores
    `not-agreed / blocked`, which is the problem statement's
@@ -1725,10 +1732,12 @@ its source; proposing a row is a later unit (§4).
    appears nowhere in `bin/gsp` (FR-016).
 8. No file under `recipes/`, no file under `.github/`, and no document
    in `agabuza/ensans-storefront` is touched (FR-026, H-06).
-9. Every hand-written line added is within 80 columns, every recipe
-   still parses as YAML, and no file's mode changes except the new
-   helper's 755 (H-01).
-10. `sync-goose-config --check` is clean after an install, and
+9. A Status written as lead sentence, blank line, then bullets
+   classifies by its bullets, and a refusal names the rule (FR-027).
+10. Every hand-written line added is within 80 columns, every recipe
+    still parses as YAML, and no file's mode changes except the new
+    helper's 755 (H-01).
+11. `sync-goose-config --check` is clean after an install, and
     `tests/install` and `tests/skill` pass unchanged (FR-022, FR-023).
-11. This specification PR, and the implementing PR after it, are never
+12. This specification PR, and the implementing PR after it, are never
     self-merged (H-05, M-01).
