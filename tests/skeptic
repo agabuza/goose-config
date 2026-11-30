@@ -4514,16 +4514,28 @@ for _k in skeptic-stop skeptic-auto-slimmer skeptic-auto-proceed \
     || fail "FR-043 a SLIMMER ask wrote a $_k row - ask mode writes
 only five of FR-027's nine kinds"
 done; unset _k; ok
-_new=$(git -C "$repo" diff -U0 "${SKBASE:-HEAD}...HEAD" -- bin/gsp \
-         libexec recipes 2>/dev/null | grep '^+[^+]' \
-       | grep -oE 'GSP_[A-Z0-9_]+' | sort -u \
-       | grep -v -F -f <(git -C "$repo" show \
-           "${SKBASE:-HEAD}:bin/gsp" 2>/dev/null \
-         | grep -oE 'GSP_[A-Z0-9_]+' | sort -u) || true)
-[[ -z $_new || $_new == GSP_MAX_TURNS_SKEPTIC_ASK ]] \
-  || fail "FR-043 this unit introduced GSP_* names beyond
-GSP_MAX_TURNS_SKEPTIC_ASK: $_new"; ok
-unset _new
+# Scoped the way FR-031's and FR-041's diff halves above are, and for
+# the same reason: this is an assertion about the Skeptic's OWN
+# implementing PR - the one that adds libexec/gsp-skeptic - but SKBASE
+# resolves to whatever the current branch's base is, which on any later
+# branch is that branch's own base and never this unit's. Unscoped it
+# read every later PR's new GSP_* name as an FR-043 regression: PR #220
+# added GSP_LANE, touched no Skeptic file at all, and took the whole of
+# `bash tests/run` down here on the strength of that.
+if [[ -n $SKBASE ]] && printf '%s\n' "$SKMINE" \
+     | grep -Fxq libexec/gsp-skeptic; then
+  _new=$(git -C "$repo" diff -U0 "$SKBASE...HEAD" -- bin/gsp \
+           libexec recipes 2>/dev/null | grep '^+[^+]' \
+         | grep -oE 'GSP_[A-Z0-9_]+' | sort -u \
+         | grep -v -F -f <(git -C "$repo" show \
+             "$SKBASE:bin/gsp" 2>/dev/null \
+           | grep -oE 'GSP_[A-Z0-9_]+' | sort -u) || true)
+  [[ -z $_new || $_new == GSP_MAX_TURNS_SKEPTIC_ASK ]] \
+    || fail "FR-043 this unit introduced GSP_* names beyond
+GSP_MAX_TURNS_SKEPTIC_ASK: $_new"
+  unset _new
+fi
+ok
 
 # --- FR-043 / OD-GSP-SKEPTIC-001-033 item 3: no `$pr` in ask mode ----
 # `bin/gsp` is `set -u`, and `$pr` is UNSET at ask time - there is no PR
