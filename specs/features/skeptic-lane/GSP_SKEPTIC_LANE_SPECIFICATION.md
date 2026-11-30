@@ -27,7 +27,7 @@ none of the twenty-one gates anything, unlike `-016` (FR-031), `-024`
 (FR-033, FR-043), which do. The
 owner's three binding requirements of 2026-11-25 are quoted where
 they bind (§0.4, §5.13) and are not delegated calls.
-**Version:** 1.3.4
+**Version:** 1.3.5
 **Date:** 2026-11-30
 **Owners:** the repository owner — adoption, and any of the twenty-five
 delegated calls of §0.4 they wish to reverse; no other approver.
@@ -63,7 +63,7 @@ ENS-GSP-PROV-001 (FR-003's two shell-appended PR-body lines and FR-005's
 body grep — the one amendment ask mode owes, ordered as FR-031's third
 follow-up, never edited here);
 ENS-GSP-METRICS-001 (§5.6, where §9's metric's threshold row belongs).
-**History:** see specs/changes/, newest v1.3.4
+**History:** see specs/changes/, newest v1.3.5
 
 ## 0. Document control and precedence
 
@@ -1942,16 +1942,16 @@ argument `bin/gsp:7409-7411` already makes for `spec-verify` reporting
 drift rather than repairing it. *Go slimmer* routes to `gsp specpr` or
 `gsp fix`, roles that already exist for writing.
 
-**Let an unavailable Skeptic pass the PR through.**
-*Rejected by owner* — the problem statement: "An escape for an
-unavailable Skeptic (all rungs spent/failed) must fail visibly, not
-silently pass." FR-021 makes it a stop with an incident row.
-*Narrowed* (`OD-GSP-SKEPTIC-001-032`, FR-033): once `goose_run`'s own
-ladder has failed on every rung, an unavailable Skeptic no longer stops
-the PR — but it still fails **visibly**, with the incident row and a
-posted comment stating the Skeptic could not run, never a silent pass.
-The original rejection stands for a silent pass; it does not stand for
-a visible, non-blocking one.
+**Let an unavailable Skeptic pass the PR through.** *Rejected by owner* — the
+problem statement: "An escape for an unavailable Skeptic (all rungs
+spent/failed) must fail visibly, not silently pass." FR-021 makes it a stop
+with an incident row. *Narrowed, now stated directly in FR-021* (the
+superseded `OD-GSP-SKEPTIC-001-020` drew this line; `OD-GSP-SKEPTIC-001-032`
+only widened the ladder): once `goose_run`'s own ladder has failed on every
+rung, an unavailable Skeptic no longer stops the PR — but it still fails
+**visibly**, with the incident row and a posted comment stating the Skeptic
+could not run, never a silent pass. The original rejection stands for a silent
+pass; it does not stand for a visible, non-blocking one.
 
 **Invent a new, persisted code-PR-to-specification provenance
 mechanism — a PR-body `Specification:` line, or a commit trailer,
