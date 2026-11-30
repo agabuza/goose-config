@@ -4940,6 +4940,7 @@ spec_agreed_guard() {   # spec_agreed_guard <repo-relative-spec> <base>
      document: $rel${id:+   ($id)}   version: $ver
      verdict:  not-agreed / $cls   (read from origin/$base, not your tree)
      clause:   \"$clause\"
+     read:     the Status sentence and bullets after one blank line (FR-027)
 $(freeze_agreed_remedy "$cls" "$recs")
      ENS-WORKFLOW-001 §4.5 lets the owner direct a unit past a gate.
      The direction is a MERGED decision record, named here:

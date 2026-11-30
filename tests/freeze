@@ -126,6 +126,61 @@ fzh() {
     FZ_GOOSE_LOG="$FZ_GOOSE_LOG" "$FZB" "$@"
 }
 
+# FR-015's two halves, as functions rather than inline, so the case
+# below can run both of them over two corpora without a line of its own
+# per corpus - and so the case's own text carries no number at all.
+#
+# The row source is `libexec/gsp-spec-index`'s OWN corpus index, which
+# is what OD-GSP-FREEZE-001-009 settled: a spec PR that adds a
+# governing document adds its row here by itself. The earlier form
+# pinned a literal table and an exact count, so a spec PR's own writer
+# turned main red until a later implementation PR added the row -
+# issue #182's evidence, repeating the shape issue #45 first reported.
+# `governing_specs()` then drops the README and the constitution, which
+# the index enumerates and which are never build targets (§5.4).
+fzindexdocs() {   # fzindexdocs <root> -> its governing document paths
+  python3 "$repo/libexec/gsp-spec-index" --root "$1" docs \
+    | awk 'NF{print $NF}' \
+    | bash -c 'source "$1"; governing_specs' _ "$FG/fns.sh"
+}
+# Prints one `<path>\t<why>` line per document that did NOT classify,
+# and nothing at all where every one of them did.
+#
+# "Classifies without error" is the whole assertion: a first line in
+# FR-004's shape, carrying a verdict word and one of the eight class
+# words, at FR-006's exit 0 or 2 and never its exit 1, and never a
+# traceback. WHICH verdict a document gets is not read here. FR-004's
+# fixed fixture bank (§8.1) already asserts every verdict and every
+# class by id, over text that never changes with the corpus, so an
+# assertion here would duplicate it over text that does - which is how
+# the pinned form came to fail. The index can enumerate documents; it
+# cannot independently know which are agreed, because that is exactly
+# the fact this helper computes, so a table built from the index would
+# compare the gate against itself (OD-GSP-FREEZE-001-009).
+fzclassifyall() {   # fzclassifyall <root> <base>
+  local p o rc v c
+  while IFS= read -r p; do
+    [[ -n $p ]] || continue
+    set +e
+    o=$(fzh agreed --main "$1" --base "$2" --spec "$p" 2>&1)
+    rc=$?
+    set -e
+    if (( rc != 0 && rc != 2 )); then
+      printf '%s\thelper exit %d: %s\n' "$p" "$rc" \
+        "$(printf '%s' "$o" | head -3 | tr '\n' ' ')"
+      continue
+    fi
+    IFS=$'\t' read -r v c _ <<<"$(printf '%s\n' "$o" | head -1)"
+    case "$v/$c" in
+      agreed/adopted|agreed/authorised) ;;
+      not-agreed/blocked|not-agreed/unresolvable) ;;
+      not-agreed/contradictory|not-agreed/bare) ;;
+      not-agreed/retired|not-agreed/undefined) ;;
+      *) printf '%s\tnot a verdict and a class: %s\n' "$p" "$v/$c" ;;
+    esac
+  done < <(fzindexdocs "$1")
+}
+
 # ---- the fixture repository, and the eight branch shapes ------------
 # fzrepo <dir> : a repo with a bare origin, one governing document, a
 # generated state file, a hand-written state file, one decision record,
@@ -1742,71 +1797,77 @@ grep -qiE 'reading is|we read it as|taking it as|assume' "$FZ/fr014c.out" \
 unset _c _rc
 
 # ---- FR-015: the corpus regression, over THIS repository -----------
-# It reads the repository and not a fixture, the way tests/corpus does.
-# A document added to the corpus is a new row this case must gain: the
-# count is asserted, so a twenty-third document fails here rather than
-# passing silently. ENS-GSP-SKEPTIC-001 is the twenty-second, merged
-# into main by goose-config#172 after this case was written; the
-# fixture corpus above is a frozen measurement and keeps its
-# twenty-one.
-FZ_CORPUS_EXPECT=$(cat <<'EOF'
-ENS-GSP-ASBUILT-001	agreed	adopted
-ENS-GSP-CALIB-001	agreed	authorised
-ENS-GSP-GATES-001	agreed	authorised
-ENS-GSP-METRICS-001	agreed	adopted
-ENS-GSP-HARD-001	agreed	authorised
-ENS-GSP-INSTALL-001	agreed	authorised
-ENS-GSP-LADR-001	agreed	authorised
-ENS-GSP-SKILL-001	agreed	authorised
-ENS-GSP-OWNER-001	not-agreed	retired
-ENS-GSP-AMEND-001	agreed	authorised
-ENS-GSP-QUOTA-001	agreed	authorised
-ENS-GSP-PROV-001	agreed	authorised
-ENS-GSP-CHECK-001	not-agreed	blocked
-ENS-GSP-HYG-001	agreed	authorised
-ENS-GSP-CONT-001	agreed	authorised
-ENS-GSP-INDEP-001	agreed	adopted
-ENS-GSP-FREEZE-001	agreed	adopted
-ENS-GSP-SPECQ-001	agreed	adopted
-ENS-GSP-VERD-001	agreed	authorised
-ENS-GSP-TELE-001	agreed	authorised
-ENS-GSP-CORPUS-001	agreed	authorised
-ENS-GSP-SKEPTIC-001	agreed	adopted
+# Index-derived, and deliberately verdict-blind: see fzindexdocs() and
+# fzclassifyall() above for the rule and for why no document is named
+# and no count is taken (OD-GSP-FREEZE-001-009, issue #182).
+#
+# Every document the live index enumerates classifies, over this
+# repository's own specs/ at HEAD.
+_o=$(fzindexdocs "$repo")
+[[ -n $_o ]] \
+  || fail "FR-015: the index enumerated no governing document at all,
+so this case would pass by vacuity"; ok
+_o=$(fzclassifyall "$repo" HEAD)
+[[ -z $_o ]] \
+  || fail "FR-015: an indexed document did not classify:
+$_o"; ok
+
+# And a corpus with one added governing document passes UNEDITED: the
+# same two calls, over a copy of this repository's specs/ plus one more
+# document, with no row added anywhere in this suite. This is the case
+# the pinned form failed.
+FZPLUS="$FZ/corpus-plus-one"
+rm -rf "$FZPLUS"; mkdir -p "$FZPLUS"
+cp -r "$repo/specs" "$FZPLUS/specs"
+mkdir -p "$FZPLUS/specs/features/plusone"
+cat > "$FZPLUS/specs/features/plusone/PLUSONE_SPECIFICATION.md" <<'EOF'
+# ENS-GSP-PLUSONE-001
+
+**Specification ID:** ENS-GSP-PLUSONE-001
+**Status:** Proposed — binds drafting nothing; implementation may begin
+once this specification merges.
+**Version:** 1.0.0
+
+## 1. Scope
+
+The governing document a later spec PR adds, standing in for
+ENS-GSP-PROSE-001 (goose-config#212). FR-015 must need no edit here
+when it appears.
 EOF
-)
-FZ_GOT="$FZ/corpus-got.txt"
-: > "$FZ_GOT"
-while IFS= read -r _p; do
-  [[ -n $_p ]] || continue
-  _id=$(sed -n -E \
-    's/^\*\*(Specification|Document) ID:\*\*[[:space:]]*//p' \
-    "$repo/$_p" | head -1)
-  _id=${_id%%[[:space:]]*}
-  set +e
-  _o=$(fzh agreed --main "$repo" --base HEAD --spec "$_p" 2>/dev/null \
-         | head -1)
-  set -e
-  printf '%s\t%s\t%s\n' "$_id" "$(printf '%s' "$_o" | cut -f1)" \
-    "$(printf '%s' "$_o" | cut -f2)" >> "$FZ_GOT"
-done < <(git -C "$repo" ls-tree -r --name-only HEAD -- specs \
-           | bash -c 'source "$1"; governing_specs' _ "$FG/fns.sh")
-[[ $(grep -c . "$FZ_GOT") == 22 ]] \
-  || fail "FR-015: the corpus has $(grep -c . "$FZ_GOT") governing
-documents, not 22 - this case needs the new row"; ok
-[[ $(grep -c 'agreed' "$FZ_GOT") -ge 19 ]] \
-  || fail "FR-015: fewer than nineteen agreed:
-$(cat "$FZ_GOT")"; ok
-[[ $(grep -c 'not-agreed' "$FZ_GOT") == 2 ]] \
-  || fail "FR-015: $(grep -c 'not-agreed' "$FZ_GOT") not-agreed, not 2:
-$(grep 'not-agreed' "$FZ_GOT")"; ok
-# every row, by id, so a status-line amendment that flips one is visible
-while IFS=$'\t' read -r _id _v _c; do
-  [[ -n $_id ]] || continue
-  grep -qxF "$_id	$_v	$_c" "$FZ_GOT" \
-    || fail "FR-015: $_id is '$(grep "^$_id	" "$FZ_GOT")', wanted
-'$_id	$_v	$_c'"
-done <<<"$FZ_CORPUS_EXPECT"
-unset _id _v _c _p _o; ok
+git init -q -b main "$FZPLUS"
+git -C "$FZPLUS" add -A
+git -C "$FZPLUS" commit -qm 'fixture: the corpus plus one document'
+fzindexdocs "$FZPLUS" | grep -q 'features/plusone/' \
+  || fail "FR-015: the index did not enumerate the added document:
+$(fzindexdocs "$FZPLUS" | tail -3)"; ok
+_o=$(fzclassifyall "$FZPLUS" HEAD)
+[[ -z $_o ]] \
+  || fail "FR-015: the corpus plus one document did not pass unedited:
+$_o"; ok
+
+# ---- FR-015 bound: no document count in the suite's text -----------
+# The assertion lives OUTSIDE the region it scans, so its own pattern
+# list cannot satisfy it. The region is this case plus the two
+# functions above that do its work; what must not appear there is a
+# count of the enumeration or a comparison against one, in any of the
+# forms the pinned version actually used - `grep -c` and `wc -l` to
+# take the count, and `-eq`, `-ge`, `-gt`, `-le`, `-lt` or `== <n>` to
+# pin it. A count is the one thing a number over this enumeration
+# could be, and pinning it is the regression OD-GSP-FREEZE-001-009
+# removed: a spec PR's own writer turned main red (issue #182).
+#
+# `rc != 0` inside fzclassifyall() is an exit status and not a count,
+# which is why `!=` is not in the list.
+FZ15_SEEN=$(sed -n '/^# FR-015.s two halves/,/^}/p;
+                    /^# ---- FR-015:/,/^# ---- FR-015 bound:/p' \
+              "$here/freeze")
+[[ -n $FZ15_SEEN ]] \
+  || fail "FR-015: the no-count scan found no text to scan"; ok
+printf '%s\n' "$FZ15_SEEN" \
+  | grep -nE 'grep -c|wc -l|-eq |-ne |-ge |-gt |-le |-lt |== *"?[0-9]' \
+  && fail "FR-015: the case takes or pins a document count, which is
+what OD-GSP-FREEZE-001-009 removed (the matches are listed above)"; ok
+unset _o FZPLUS FZ15_SEEN
 
 # ---- FR-016: the `entry` parameter is BUILT, not asserted ----------
 grep -qF 'step 5 - the specification is merged and agreed' "$repo/bin/gsp" \
@@ -1846,6 +1907,134 @@ set -e
 grep -q 'entry=step 5 - routed by hand' "$FZ/fr016b.args" \
   || fail "FR-016: an explicit fourth argument was overwritten"; ok
 unset _c
+
+# ---- FR-027: status_block reads the bullets after the lead sentence -
+# The shape ENS-WORKFLOW-001 §0.3 invites and ENS-REVIEWS-001 uses: a
+# lead sentence, ONE blank line, then the per-unit bullets that carry
+# the authorising or blocking clause. `status_block` stopped at that
+# blank line, so every one of these scored `bare` and the clause was
+# never seen - which cost agabuza/ensans-storefront#432 and #433 a
+# round each to word around (issue #215, OD-GSP-FREEZE-001-010).
+#
+# Five fixtures, and four of them change class against the pre-FR-027
+# helper, so none is a restatement of what already passed. The fifth
+# (`fr027header`) is the bound: it must NOT change.
+mkdir -p "$FC/specs/features/fr027auth/decisions" \
+         "$FC/specs/features/fr027block/decisions" \
+         "$FC/specs/features/fr027bound/decisions" \
+         "$FC/specs/features/fr027contra/decisions" \
+         "$FC/specs/features/fr027header/decisions"
+# 1. the bullets AUTHORISE, through a record that is accepted
+cat > "$FC/specs/features/fr027auth/FR027AUTH_SPEC.md" <<'EOF'
+# A
+
+**Specification ID:** ENS-FR027AUTH-001
+**Status:** `Proposed` — this document binds drafting nothing.
+
+- The implementing PR MAY begin once `OD-FR027-A` is `accepted`.
+- Production activation is a later gate.
+
+**Version:** 1.0.0
+EOF
+fzrec_at fr027auth OD-FR027-A accepted
+# 2. the bullets BLOCK, on a record that is still proposed
+cat > "$FC/specs/features/fr027block/FR027BLOCK_SPEC.md" <<'EOF'
+# B
+
+**Specification ID:** ENS-FR027BLOCK-001
+**Status:** `Proposed` — this document binds drafting nothing.
+
+- Implementation MUST NOT begin until `OD-FR027-B` is `accepted`.
+
+**Version:** 1.0.0
+EOF
+fzrec_at fr027block OD-FR027-B proposed
+# 3. the bound: prose past a SECOND blank line and a heading would
+#    authorise, and must not be read (OD-GSP-FREEZE-001-010)
+cat > "$FC/specs/features/fr027bound/FR027BOUND_SPEC.md" <<'EOF'
+# C
+
+**Specification ID:** ENS-FR027BOUND-001
+**Status:** `Proposed` — this document binds drafting nothing.
+
+- Implementation MUST NOT begin until `OD-FR027-C` is `accepted`.
+
+## 1. Scope
+
+Implementation may begin once this specification merges.
+EOF
+fzrec_at fr027bound OD-FR027-C proposed
+# 4. two bullets are two CLAUSES, not one sentence across two lines -
+#    an authorisation beside an unresolved blocker is `contradictory`,
+#    a class the house shape could not otherwise reach
+cat > "$FC/specs/features/fr027contra/FR027CONTRA_SPEC.md" <<'EOF'
+# D
+
+**Specification ID:** ENS-FR027CONTRA-001
+**Status:** `Proposed` — this document binds drafting nothing.
+
+- The implementing PR is authorised.
+- Implementation MUST NOT begin until `OD-FR027-D` is `accepted`.
+
+**Version:** 1.0.0
+EOF
+fzrec_at fr027contra OD-FR027-D proposed
+# 5. the crossing is a BULLET list and nothing else: a blank line
+#    followed by the next `**` header is still the end of the block
+cat > "$FC/specs/features/fr027header/FR027HEADER_SPEC.md" <<'EOF'
+# E
+
+**Specification ID:** ENS-FR027HEADER-001
+**Status:** `Proposed`
+
+**Version:** 1.0.0
+EOF
+git -C "$FC" add -A; fzci "$FC" 'FR-027 lead-sentence-blank-bullets'
+git -C "$FC" push -q origin main; git -C "$FC" fetch -q origin
+while IFS=$'\t' read -r _s _v _c; do
+  [[ -n $_s ]] || continue
+  fzagreed "specs/features/$_s/${_s^^}_SPEC.md"
+  [[ $(printf '%s' "$FZ_LINE" | cut -f1) == "$_v" ]] \
+    || fail "FR-027 $_s: verdict $(printf '%s' "$FZ_LINE" | cut -f1),
+want $_v - the bullets were not read as the status"
+  [[ $(printf '%s' "$FZ_LINE" | cut -f2) == "$_c" ]] \
+    || fail "FR-027 $_s: class $(printf '%s' "$FZ_LINE" | cut -f2),
+want $_c"
+done <<'EOF'
+fr027auth	agreed	authorised
+fr027block	not-agreed	blocked
+fr027bound	not-agreed	blocked
+fr027contra	not-agreed	contradictory
+fr027header	not-agreed	bare
+EOF
+unset _s _v _c; ok
+# The clause relied on is the BULLET's text and not the lead sentence,
+# which is what makes a wrong verdict traceable to the line that
+# produced it.
+fzagreed specs/features/fr027auth/FR027AUTH_SPEC.md
+[[ $(printf '%s' "$FZ_LINE" | cut -f3) == *'implementing PR MAY begin'* ]] \
+  || fail "FR-027: the clause is not the bullet's own text:
+$FZ_LINE"; ok
+# And the refusal names the rule, in ONE line.
+_c="$FZ/fr027"
+set +e
+FZ_BIN="$FZ/pushbin" FZ_GOOSE_PUSH=0 fzgsp "$_c" "$FC" impl \
+  specs/features/fr027block/FR027BLOCK_SPEC.md "a unit" feat/fr027 \
+  >"$FZ/fr027.out" 2>&1
+_rc=$?
+set -e
+(( _rc == 6 )) \
+  || fail "FR-027: the blocked fixture did not refuse (exit $_rc):
+$(tail -8 "$FZ/fr027.out")"; ok
+grep -qE 'Status sentence and bullets after one blank line' \
+  "$FZ/fr027.out" \
+  || fail "FR-027: the refusal does not state the bullet rule:
+$(tail -12 "$FZ/fr027.out")"; ok
+[[ $(grep -cE 'bullets after one blank line' "$FZ/fr027.out") == 1 ]] \
+  || fail "FR-027: the rule is not stated in exactly one line"; ok
+grep -q 'FR-027' "$FZ/fr027.out" \
+  || fail "FR-027: the refusal does not name the rule by id"; ok
+unset _c _rc
 
 # ---- FR-017: the guard-1 override, dated and spent on one head -----
 _c="$FZ/fr017"
