@@ -432,16 +432,40 @@ python3 "$RLINT" --recipes "$repo/recipes" --registry "$PREG" \
   || fail "FR-011 recipes/ failed the lint: $(cat "$PL/repo.err")"; ok
 # The trim itself, so it cannot regress silently: each measured recipe is
 # at or under the cap this row carries. pr-review.yaml and
-# spec-author.yaml carry FR-011's own ceiling. spec-review.yaml carries a
-# RATCHET of 320, not FR-011's 300, because 300 is below that file's
-# floor: its inlined schema (106 lines) and five instruction regions -
-# checks a-e, check f's three rows, BUNDLING, ROUND BUDGET, LENGTH BUDGET
-# - are pinned byte-for-byte by tests/specq's own sha256 rows, and what
-# is left is grading rules FR-011 forbids a trim to touch. Whether to
-# move FR-011's number or tests/specq's pins is the owner's call; until
-# one moves, this row forbids growth and nothing else.
-for _row in pr-review.yaml:300 spec-author.yaml:260 spec-review.yaml:320; do
+# spec-author.yaml carry `lint`, read out of the lint's own
+# LINE_CEILINGS, so neither this row nor the trim can drift from
+# FR-011's numbers. spec-review.yaml carries a RATCHET of 312, not
+# FR-011's 300, because 300 is below that file's floor: its inlined
+# schema (106 lines) and five instruction regions - checks a-e, check
+# f's three rows, BUNDLING, ROUND BUDGET, LENGTH BUDGET - are pinned
+# byte-for-byte by tests/specq's own sha256 rows, its ten parameters:
+# keys are 50 lines FR-011 forbids changing, and what is left is grading
+# rules FR-011 forbids a trim to touch, plus the cite-range rule
+# tests/run asserts every reading recipe carries. 313 is what the file
+# measures with every line FR-011 permits removing removed.
+# Whether to move FR-011's number or tests/specq's pins is the owner's
+# call; until one moves, this row forbids growth and nothing else.
+_ceiling_of() {  # FR-011's ceiling for $1, from the lint's own source
+  python3 - "$RLINT" "$1" <<'PY'
+import ast, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+for node in ast.parse(src).body:
+    if (isinstance(node, ast.Assign)
+            and getattr(node.targets[0], "id", "") == "LINE_CEILINGS"):
+        for key, val in zip(node.value.keys, node.value.values):
+            if key.value == sys.argv[2]:
+                print(val.value)
+                raise SystemExit(0)
+raise SystemExit("no LINE_CEILINGS row for %s" % sys.argv[2])
+PY
+}
+for _row in pr-review.yaml:lint spec-author.yaml:lint spec-review.yaml:313
+do
   _f=${_row%:*}; _cap=${_row#*:}
+  if [[ $_cap == lint ]]; then
+    _cap=$(_ceiling_of "$_f") \
+      || fail "FR-011 the lint carries no ceiling for $_f"
+  fi
   _n=$(wc -l < "$repo/recipes/$_f")
   [[ $_n -le $_cap ]] \
     || fail "FR-011 recipes/$_f is $_n lines, over its $_cap-line cap"
@@ -460,7 +484,7 @@ grep -q 'spec-review.yaml.*ceiling' "$PL/repo.err" \
   || fail "FR-011 spec-review.yaml no longer warns - put its 300-line
 ceiling back in the row above"
 ok
-unset _row _f _cap _n
+unset _row _f _cap _n; unset -f _ceiling_of
 # And the schema this unit must not touch is byte-identical to main's.
 _schm=$(pmain recipes/schemas/review-response.schema.json)
 if [[ -n $_schm ]]; then
