@@ -10,6 +10,14 @@
 # as soon as the lane is started. A tag that is still running is
 # refused rather than overwritten.
 #
+# Two processes, in two sessions, because of #174 and #209 item 1: the
+# SUPERVISOR sits outside the lane's process group and is the one that
+# writes `exit=`/`DONE`, so a `kill -- -<lane pgid>` - or the lane
+# killing its own group, which is how a timed-out `goose run` dies -
+# ends the lane without eating the only line the operator waits on. A
+# trap inside the lane cannot do this: SIGKILL runs no trap, and a
+# group kill reaches the trap's own shell.
+#
 # Seams, deliberately not GSP_*-named so the drift guard's "every GSP_*
 # the skill names is read by the code" check stays meaningful:
 #   LAUNCH_GSP   the orchestrator to run (default: $GSP_MAIN/bin/gsp,
@@ -26,6 +34,17 @@ die() { local rc=$1; shift; printf '%s: %s\n' "${0##*/}" "$*" >&2; exit "$rc"; }
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
 esac
+
+# FR-023 (#178, #200). A lane never starts another lane. First, before
+# the tag is even validated, so a refusal resolves nothing, creates no
+# run directory and starts no process. GSP_LANE is exported by
+# goose_run into every recipe run's environment, so this is set exactly
+# when `launch` is being called from inside a lane.
+if [[ -n ${GSP_LANE:-} ]]; then
+  die 9 'GSP_LANE is set - a lane cannot launch another lane;' \
+        'end this lane and launch from the operator session'
+fi
+
 tag=${1:-}
 [[ -n $tag ]] || { usage >&2; exit 2; }
 case "$tag" in
@@ -67,6 +86,15 @@ $status or choose another tag"
   fi
 fi
 
+# FR-014's supervisor needs `setsid -w` (util-linux >= 2.24). Probed
+# here, in the foreground, because the alternative is silent: a setsid
+# that returns before the lane does would make the supervisor write
+# `exit=0`/`DONE` while the lane is still running, which is worse than
+# not launching at all.
+setsid -w true >/dev/null 2>&1 \
+  || die 2 'setsid -w is unavailable; it is what keeps the supervisor
+outside the lane process group (FR-014)'
+
 mkdir -p "$run"
 rm -f "$pidf"
 : > "$status"
@@ -75,17 +103,33 @@ rm -f "$pidf"
   printf 'launch: started=%s\n' "$(date -Iseconds)"
 } > "$log"
 
-# The lane records its own pid first, so liveness is the lane's and not
-# setsid's (setsid forks, so $! would be the wrong process).
-setsid nohup bash -c '
+# FR-014. Stage 1 of the lane body: it records its OWN pid - so
+# liveness is the lane's and not setsid's - and then `exec`s, which
+# keeps that pid the lane's for the whole run and makes it the leader
+# of the lane's own process group.
+lane_body='printf "%s\n" "$$" > "$1"; shift; exec "$@"'
+
+# Stage 2, the supervisor. It is the lane's PARENT but not a member of
+# the lane's process group, so it learns the real wait status and
+# survives the group kill that produced it. `setsid -w` is what makes
+# both true at once: it forks, puts the child in a new session, waits,
+# and exits 128+signum when a signal ended the child - the same number
+# bash would have reported for its own child.
+sup_body='
   set -u
-  printf "%s\n" "$$" > "$1"
-  pidf=$1; lg=$2; st=$3; shift 3
+  body=$1; pidf=$2; lg=$3; st=$4; shift 4
   rc=0
-  "$@" >>"$lg" 2>&1 || rc=$?
-  printf "exit=%s\nDONE\n" "$rc" >> "$st"
+  setsid -w bash -c "$body" lane "$pidf" "$@" >>"$lg" 2>&1 || rc=$?
+  nm=""
+  if (( rc > 128 && rc < 192 )); then
+    nm=$(kill -l "$(( rc - 128 ))" 2>/dev/null || true)
+    [[ -n $nm ]] && nm=" SIG${nm#SIG}"
+  fi
+  printf "exit=%s%s\nDONE\n" "$rc" "$nm" >> "$st"
   rm -f "$pidf"
-' lane "$pidf" "$log" "$status" "$lane_bin" "$@" \
+'
+setsid nohup bash -c "$sup_body" sup \
+  "$lane_body" "$pidf" "$log" "$status" "$lane_bin" "$@" \
   </dev/null >>"$log" 2>&1 &
 disown || true
 
