@@ -228,7 +228,8 @@ declare -A SUBCMD_USAGE=(
      change make sense here, and is there a slimmer way? Posts exactly
      one comment and writes one record per head. Every verdict is
      resolved by gsp itself (OD-GSP-SKEPTIC-001-019) - unavailable
-     retries once then proceeds, a code-mode SLIMMER runs one automatic
+     (no rung in the ladder could answer) proceeds and is terminal for
+     that head, a code-mode SLIMMER runs one automatic
      fix round, a spec-mode one is settled by your merge, RECONSIDER
      parks the PR - and your only act is the merge. Exit 7 means a
      resolution did not finish in this run; re-running clears it.
@@ -761,7 +762,18 @@ ladder_for() {   # ladder_for <recipe> -> one "provider model" rung per line
     # Checking roles. Rung 1 is Codex so it crosses the DeepSeek-flash-led
     # spec-author below; the DashScope rung here is the frontier reasoner
     # (deepseek-v4-pro-0813), never the flash tier, because this is a gate.
-    spec-review|spec-verify|spec-draft)
+    #
+    # ENS-GSP-SKEPTIC-001 FR-033: `skeptic` JOINS this case rather than
+    # taking one of its own (OD-GSP-SKEPTIC-001-032). It is a checking
+    # role with the same shape of job - read, judge, never write - so
+    # the rung order that keeps a reviewer off the implementer's vendor
+    # keeps the Skeptic off it too, and the role's one `goose_run` call
+    # then walks this ladder before its own named fallback. Before #216
+    # the role had NO case here, so it fell to the `*)` default's two
+    # rungs: a Codex pin whose cooldown left the whole lane unavailable
+    # three runs running (#214), with the Claude rung that could have
+    # answered never in the ladder at all.
+    spec-review|spec-verify|spec-draft|skeptic)
       rungs=$(printf '%s\n' "chatgpt_codex gpt-5.6-terra" "claude-acp claude-sonnet-5[1m]" \
         "dashscope deepseek-v4-pro-0813") ;;
     # Iterative refinement against supplied findings - the flash tier's fit.
@@ -1766,6 +1778,31 @@ _verdict_schema_recipe() {
   esac
 }
 
+# ENS-GSP-SKEPTIC-001 FR-033 / OD-GSP-SKEPTIC-001-033 item 1: which
+# recipes carry a `response.json_schema` a claude-acp rung cannot
+# satisfy, and so must run stripped. That is the four above PLUS
+# `skeptic`, named HERE, beside that list rather than inside it.
+#
+# Beside, and not inside, on purpose. `_verdict_schema_recipe` is also
+# what the four `render` kinds and `post_condition_for` branch on, and
+# the Skeptic is deliberately not a fifth verdict kind
+# (OD-GSP-SKEPTIC-001-017 left those lists alone). Folding `skeptic`
+# into it would quietly enrol the lane in all three behaviours to buy
+# one; this predicate buys exactly the one.
+#
+# Issue #215, evidenced by #212/#213/#214: every Skeptic run on a
+# claude-acp rung ended `unavailable`, because the strip below was
+# gated on the four-recipe list that excludes `skeptic` while
+# recipes/skeptic.yaml does carry a schema. goose then registered
+# `final_output`, the provider never exposed it, and the run burned its
+# turns repeating "You MUST call the final_output tool NOW".
+_acp_strip_recipe() {
+  case "$1" in
+    skeptic) return 0 ;;
+    *) _verdict_schema_recipe "$1" ;;
+  esac
+}
+
 # ENS-WORKFLOW-001 §4.3 live defect (owner-directed, retro 2026-10-18),
 # against ENS-GSP-VERD-001 FR-005..FR-008 as merged in #86.
 #
@@ -2517,7 +2554,11 @@ goose_run() {
     # row below, $rver, $mt_title and every telemetry row keep the
     # original recipe's name and version, exactly as before.
     run_recipe=$rfile; acp_strip=0
-    if _verdict_schema_recipe "$recipe" \
+    # FR-033: `_acp_strip_recipe`, not `_verdict_schema_recipe` - the
+    # strip covers `skeptic` too, while the capture-mode test below
+    # still reads the four-recipe list, because the Skeptic's capture
+    # has always taken the text path and nothing here changes that.
+    if _acp_strip_recipe "$recipe" \
        && [[ ${prov:-$r0_p} == claude-acp ]]; then
       if _strip_response_recipe "$recipe" "$rcpdir/$recipe.yaml"; then
         run_recipe="$rcpdir/$recipe.yaml"; acp_strip=1
@@ -3736,9 +3777,20 @@ skeptic_ask_id() {   # skeptic_ask_id <brief-file>
 # over a sentence saying there is nothing under it.
 ASK_ID=""
 ASK_POINTS=""
-skeptic_ask_gate() {   # skeptic_ask_gate <arm> <brief>
-  local arm=$1 brief=$2 bf aid plan rec
+skeptic_ask_gate() {   # skeptic_ask_gate <arm> <brief|@file|->
+  local arm=$1 brief bf aid plan rec
   ASK_ID=""; ASK_POINTS=""
+  # FR-043 / OD-GSP-SKEPTIC-001-033 item 4: ONE ask id per brief. The
+  # argument is expanded HERE, once, and every use below - the digest,
+  # and the `gsp skeptic --ask` call itself - reads the expanded TEXT.
+  #
+  # Before #215 this hashed `$2` verbatim while `gsp skeptic --ask`
+  # hashed what `read_arg` made of it, so a `@brief.md` argument filed
+  # one ask under two ids: the gate looked up a record the ask had
+  # written under the other id, found nothing, and the arm asked again
+  # on every invocation. Expanding once also means a `-` brief reads
+  # stdin once, which a double expansion could not do at all.
+  brief=$(read_arg "$2")
   bf=$(mktemp "${TMPDIR:-/tmp}/gsp-ask-brief.XXXXXX")
   printf '%s' "$brief" > "$bf"
   # §5.13's step 1: an empty brief is a refusal and not an ask, and the
@@ -3747,11 +3799,11 @@ skeptic_ask_gate() {   # skeptic_ask_gate <arm> <brief>
     || { command rm -f "$bf"
          die "the brief handed to '$arm' is empty - there is nothing to
      ask about, and nothing to draft from either (FR-037)"; }
-  command rm -f "$bf"
   ASK_ID=$aid
   # §5.13's step 3: the off seam, free, a skip and never a refusal. One
   # row, naming the arm and the ask id in place of a PR (FR-043).
   if ! skeptic_on; then
+    command rm -f "$bf"
     skeptic_skip_row "$arm" "ask:$aid" "GSP_SKEPTIC=off"
     note "GSP_SKEPTIC=off - ask mode is disabled; '$arm' drafts" \
          "without the pre-drafting question (ask $aid)"
@@ -3760,10 +3812,18 @@ skeptic_ask_gate() {   # skeptic_ask_gate <arm> <brief>
   # §5.13's step 4: the ask itself. The arm exits non-zero only where
   # FR-043 says it must - a path that could not produce a verdict at
   # all - and `gsp skeptic --ask` reprints an existing record for free.
-  "$0" skeptic --ask "$brief" >&2 \
-    || die "the Skeptic could not ask the pre-drafting question for
+  #
+  # Handed `@$bf` - the file this gate just hashed - and never the
+  # expanded text, so `read_arg` down there re-reads the SAME bytes and
+  # the two ids agree by construction (item 4). Passing the text would
+  # re-expand a brief that happened to start with `@` or to be exactly
+  # `-`, which is the bug this fix is about, one level further in.
+  "$0" skeptic --ask "@$bf" >&2 \
+    || { command rm -f "$bf"
+         die "the Skeptic could not ask the pre-drafting question for
      '$arm' (ask $aid) - '$arm' is NOT drafting (FR-043). The reason is
-     directly above; re-run the same command once it is fixed."
+     directly above; re-run the same command once it is fixed."; }
+  command rm -f "$bf"
   plan=$(skeptic_ask_rec plan "$aid" 2>/dev/null) || plan=stop
   rec=$(skeptic_ask_rec path "$aid" 2>/dev/null) || rec=""
   case "$plan" in
@@ -10086,49 +10146,29 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
                                           "$sk_rest_spec" \
                                           "$sk_spec_text")")
   fi
-  # --- FR-033: the model call, and the ONE retry.
+  # --- FR-033: the model call. ONE call, and no retry of this arm's
+  # own (v1.3.0-v1.3.6, OD-GSP-SKEPTIC-001-032).
   #
-  # "Rung 0 plus the one named fallback", and never a third rung. Which
-  # of the two spends it depends on HOW the first attempt failed, and
-  # the distinction is `goose_run`'s:
+  # The two-attempt loop that used to sit here is gone. `goose_run`
+  # already walks the whole rung order inside its single call - the
+  # role's own pin, then the shared checking-role ladder `skeptic` now
+  # joins in `ladder_for`, then `GSP_SKEPTIC_FALLBACK_*` last
+  # (ENS-GSP-INDEP-001 FR-020, §5.11) - skipping a rung the quota or
+  # the circuit marks unavailable, never asking one twice, and
+  # partitioning each by FR-009's independence rule. A second attempt
+  # here could only re-ask a rung that call had already walked past.
   #
-  #   - a RUNG failure - the provider refused, the ladder walked down -
-  #     is already retried on the named fallback rung INSIDE one
-  #     `goose_run` call, because `skeptic` is in INDEP_CHECKING_ROLES
-  #     and `indep_fallback_vars` appends `GSP_SKEPTIC_FALLBACK_*` last
-  #     (FR-024, ENS-GSP-INDEP-001 FR-020). A non-zero `goose_run` is
-  #     therefore "every rung spent or failed" already, and a second
-  #     attempt here would be the third rung FR-033 forbids.
+  # So FR-021's `unavailable` is simply what this one call reports once
+  # none of its rungs answered, and it is TERMINAL for this head: the
+  # record written below is what the next invocation replays, with no
+  # model call, until a new READY head or GSP_FORCE=1 (FR-021, FR-033).
   #
-  #   - an ENVELOPE failure - `goose_run` exited 0 and the capture
-  #     carries no valid envelope - asked no rung a second time, because
-  #     the Skeptic is deliberately NOT in `post_condition_for` or
-  #     `_verdict_schema_recipe` (those are ENS-GSP-VERD-001's lists and
-  #     OD-GSP-SKEPTIC-001-017 left them alone). That is the one case
-  #     with a retry still owed, and the loop below spends it - once, on
-  #     the named rung, and then never again.
-  #
-  # Each attempt charges one run of FR-019's cap, because each is a run
-  # the provider was asked for.
-  sk_fb=$(indep_fallback_rung skeptic quiet 2>/dev/null) || sk_fb=""
+  # What the old loop was really buying was the claude-acp case - an
+  # envelope failure on a rung that could not call `final_output`. That
+  # is fixed at its cause now, in `_acp_strip_recipe` (issue #215),
+  # rather than paid for with a second run per head.
   sk_ok=0
-  # The loop body is deliberately NOT re-indented: every line of it was
-  # already here, unchanged, and a re-indent would hide a two-attempt
-  # retry inside a sixty-line whitespace diff. `for`/`done` and the two
-  # `continue`s are the only new control flow.
-  for sk_try in 1 2; do
-  if (( sk_try == 1 )); then
-    sk_ov=("${SKEPTIC_OVERRIDE[@]+"${SKEPTIC_OVERRIDE[@]}"}")
-  else
-    # No named fallback rung to spend: the retry has nowhere to go, so
-    # FR-033's resolution is reached with one attempt rather than two.
-    [[ -n $sk_fb ]] || { note "skeptic: #$pr has no named fallback rung" \
-                              "(GSP_SKEPTIC_FALLBACK_PROVIDER/_MODEL)" \
-                              "- no retry to run (FR-033)"; break; }
-    sk_ov=(--provider "${sk_fb%%|*}" --model "${sk_fb#*|}")
-    note "skeptic: retrying #$pr once on its named fallback rung" \
-         "${sk_fb%%|*}/${sk_fb#*|} (FR-033) - the only retry there is"
-  fi
+  sk_ov=("${SKEPTIC_OVERRIDE[@]+"${SKEPTIC_OVERRIDE[@]}"}")
   # FR-013: per invocation, never one `export` at arm scope, so no value
   # of this arm's can reach a child that must compute its own.
   sk_rc=0
@@ -10150,6 +10190,20 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
   # owner must not be asked to answer a verdict that was never produced.
   # It is still loud and still counted (FR-021: non-zero, one row).
   if (( sk_rc == GOOSE_LOCAL_RC )); then
+    # FR-043 / OD-GSP-SKEPTIC-001-033 item 3: `$pr` is UNSET in ask
+    # mode - there is no PR at the point an ask is asked - so every
+    # line of this stop names the ask id instead, or `set -u` kills the
+    # arm here with "pr: unbound variable" and buries the real reason.
+    # This is the second of the two places that read `$pr` on a path an
+    # ask can reach; the other was the retry note, now gone (FR-033).
+    if (( sk_ask )); then
+      incident skeptic-unavailable "skeptic ask#$sk_aid" local \
+        "ask=$sk_aid failed locally before Goose was ready"
+      die5 "the Skeptic could not be STARTED for ask $sk_aid - gsp
+     failed locally before Goose was ready (see the reason just above).
+     No verdict was recorded and the calling lane is NOT drafting
+     (FR-043). Trace: $sk_raw"
+    fi
     incident skeptic-unavailable "skeptic pr#$pr" local \
       "failed locally before Goose was ready - no run charged"
     die5 "the Skeptic could not be STARTED on #$pr - gsp failed locally
@@ -10158,16 +10212,23 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
      re-run 'gsp skeptic $pr' once that is fixed. #$pr is NOT ready
      (FR-021). Trace: $sk_raw"
   fi
-  # FR-019: the run is charged here, where Goose has demonstrably
-  # started - never ahead of an exec that may never happen. An ask
-  # charges nothing: FR-019's cap counts runs against ONE PR, and an
-  # ask has no PR to count them against (FR-043 adds no counter).
-  (( sk_ask )) || sk_runs=$(skeptic_rec bump "$pr")
+  # FR-019 (v1.3.0, OD-GSP-SKEPTIC-001-032): the cap counts VERDICTS,
+  # not attempts. The bump that used to sit here - charged the moment
+  # Goose started, whatever came back - is now taken once a valid
+  # envelope is in hand, further down. `$sk_runs` keeps the pre-run
+  # count read at the cap check above, which is exactly what an
+  # `unavailable` record should carry: this run charged nothing.
+  #
+  # Issue #216 is what that buys: three runs on #214 were charged
+  # against GSP_SKEPTIC_MAX_RUNS=3 and none produced a verdict, so the
+  # fourth was refused under FR-019 over a budget spent on silence.
+  # Repeated `unavailable` runs stay bounded without a counter -
+  # `implicit-unavailable` is terminal per head (FR-021) and FR-022
+  # calls the lane once per READY branch.
   if (( sk_rc != 0 )); then
     # Every rung is spent, the named fallback included - `goose_run`
-    # walked it inside this one call. No retry is owed and a second
-    # attempt would be the third rung (FR-033), so this breaks to the
-    # resolution rather than continuing round the loop.
+    # walked the whole order inside this one call (FR-033), so there is
+    # nothing left to ask and this falls straight to the resolution.
     if (( sk_ask )); then
       # FR-043: an ask that could not be answered leaves the lane NOT
       # drafting and writes no record at all. There is nothing for an
@@ -10181,15 +10242,24 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
     fi
     incident skeptic-unavailable "skeptic pr#$pr" failed \
       "every rung spent or failed"
+    # One write, already resolved: `--unavailable` carries
+    # `answered: implicit-unavailable` and the detail together
+    # (FR-021, FR-033). No `record resolve` follows.
     skeptic_rec write "$pr" "$sk_head" --mode "$sk_mode" \
-      --run "$sk_runs" --digest "$sk_digest" --unavailable >/dev/null
-    break
-  fi
+      --run "$sk_runs" --digest "$sk_digest" --unavailable \
+      --detail "no rung produced a valid envelope" >/dev/null
+  else
   # --- step 9: the envelope, the budget and the evidence filter.
   # Deliberately not `*.json`: FR-012 fixes
   # `$GSP_CACHE/skeptic/pr<N>-<head12>.json` as THE record path, and a
   # sibling capture that also matched that glob would read as a second
   # record to anything globbing the directory.
+  #
+  # This block is deliberately NOT re-indented: every line of it was
+  # already here and a re-indent would hide the removal of the
+  # two-attempt retry loop (FR-033) inside a whitespace diff. The
+  # `else` above and the `fi` below replace that loop's `for`/`done`,
+  # and the `break`/`continue` pair it needed is simply gone.
   if (( sk_ask )); then
     sk_pargs=(--mode ask --ask-id "$sk_aid" --map "$sk_map")
   else
@@ -10201,24 +10271,30 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
     rm -f "$sk_parsed"
     if (( sk_ask )); then
       incident skeptic-unavailable "skeptic ask#$sk_aid" invalid \
-        "ask=$sk_aid no valid envelope in the capture (attempt $sk_try)"
-      continue
-    fi
+        "ask=$sk_aid no valid envelope in the capture"
+    else
     incident skeptic-unavailable "skeptic pr#$pr" invalid \
-      "no valid Skeptic envelope in the capture (attempt $sk_try)"
+      "no valid Skeptic envelope in the capture"
     skeptic_rec write "$pr" "$sk_head" --mode "$sk_mode" \
-      --run "$sk_runs" --digest "$sk_digest" --unavailable >/dev/null
-    continue
+      --run "$sk_runs" --digest "$sk_digest" --unavailable \
+      --detail "no rung produced a valid envelope" >/dev/null
+    fi
+  else
+    # FR-019 (v1.3.0): the run is charged HERE and nowhere else - a
+    # valid envelope is in hand, so this run produced a verdict and is
+    # the only kind FR-019's cap counts. An ask still charges nothing:
+    # the cap counts runs against ONE PR and an ask has none.
+    (( sk_ask )) || sk_runs=$(skeptic_rec bump "$pr")
+    sk_ok=1
   fi
-  sk_ok=1
-  break
-  done
-  # FR-033: the retry has been spent, or there was no fallback rung to
-  # spend it on. The record is written `answered: implicit-unavailable`
-  # with no further model call, the posted comment states that the
-  # Skeptic could not run on either rung and that the owner's merge
-  # decides, and the PR is READY either way - this resolution adds no
-  # refusal of its own (§5.7, §2.7).
+  fi
+  # FR-021/FR-033: `goose_run`'s own ladder is exhausted. The record is
+  # written `answered: implicit-unavailable` with no further model
+  # call, the posted comment states that the Skeptic could not run on
+  # any rung and that the owner's merge decides, and the PR is READY
+  # either way - this resolution adds no refusal of its own (§5.7,
+  # §2.7). It is terminal for this head: the next plain invocation
+  # replays this record rather than walking the ladder again.
   #
   # The arm still exits non-zero, because the arm DID fail to produce a
   # verdict and FR-021 counts that failure. What FR-033 removes is the
@@ -10231,21 +10307,26 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
     # `implicit-unavailable` here and no ready PR to let through: an
     # ask that was never answered has drafted nothing to be ready.
     incident skeptic-unavailable "skeptic ask#$sk_aid" invalid \
-      "ask=$sk_aid neither rung produced a valid envelope"
-    die5 "the Skeptic produced no valid ask verdict for $sk_aid on
-     either rung - the calling lane is NOT drafting (FR-043).
+      "ask=$sk_aid no rung produced a valid envelope"
+    die5 "the Skeptic produced no valid ask verdict for $sk_aid on any
+     rung - the calling lane is NOT drafting (FR-043).
      Trace: $sk_raw"
   fi
   if (( sk_ok == 0 )); then
-    skeptic_rec retried "$pr" "$sk_head" >/dev/null
-    skeptic_rec resolve "$pr" "$sk_head" \
-      --answered implicit-unavailable \
-      --detail "neither rung produced a valid envelope" >/dev/null
+    # The record is already written AND already resolved: the
+    # `--unavailable` write above carried `answered:
+    # implicit-unavailable` and its detail in one atomic write, so
+    # there is nothing to resolve here and no second rewrite of one
+    # record. All that is left is the comment and the exit.
     skeptic_post "$pr" "$sk_head" || true
-    die5 "the Skeptic produced no verdict on #$pr on either rung - its
-     one retry (FR-033) is spent, so the record reads
-     'answered: implicit-unavailable' and #$pr is READY regardless:
-     the owner's merge is the decision (§5.7). Trace: $sk_raw"
+    die5 "the Skeptic produced no verdict on #$pr on any rung - the
+     ladder the Skeptic's one run walked is exhausted (FR-033), so the
+     record reads 'answered: implicit-unavailable' and #$pr is READY
+     regardless: the owner's merge is the decision (§5.7). This run
+     charged nothing against GSP_SKEPTIC_MAX_RUNS (FR-019), and the
+     head is settled - 'gsp skeptic $pr' replays this record rather
+     than re-asking, until a new READY head or GSP_FORCE=1.
+     Trace: $sk_raw"
   fi
   # §5.5: a verdict that disagrees with its own points after the filter
   # is corrected DOWN by code and never up, and the rewrite is a row.
@@ -11376,9 +11457,11 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            arm and the PR. There is no per-PR,
                            per-repository or per-label exemption.
      GSP_SKEPTIC_MAX_RUNS=<n>  how many Skeptic runs one PR may spend
-                           (default 3), counting the first judgment of a
-                           head and every automatic retry, fix round or
-                           specpr round together. Reaching the cap writes
+                           (default 3), counting only runs that WROTE a
+                           verdict - the first judgment of a head and
+                           every automatic fix or specpr round. A run
+                           resolved `unavailable` charges nothing
+                           (FR-019). Reaching the cap writes
                            one incident row and makes no further model
                            call; an open code-mode SLIMMER is resolved
                            `auto-proceed` on the cap's own terms, so the

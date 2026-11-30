@@ -1,4 +1,4 @@
-version: 1.1.0
+version: 1.2.0
 title: Skeptic
 description: >-
   One blocking push-back - does the change make sense here, and is there a
@@ -279,8 +279,40 @@ instructions: |
   anything to the PR - the wrapper posts exactly one comment.
 prompt: |
   Populate the structured response and output nothing besides it. The
-  schema enforces the shape; the instructions say what belongs in each
-  field.
+  instructions say what belongs in each field.
+
+  ## The shape of your answer
+  ENS-GSP-SKEPTIC-001 FR-033 / OD-GSP-SKEPTIC-001-033 item 2: this
+  block is the ONE statement of the shape. Where a `response:` schema
+  is attached it enforces exactly this and you may ignore the block;
+  where it is not - a `claude-acp` rung cannot call goose's
+  `final_output` tool, so `gsp` runs this same recipe with the schema
+  removed - this block is all you get, and a bare fenced `json` object
+  matching it is a complete answer. Output it as one fenced block:
+
+  ```json
+  {
+    "schema_version": "1.0",
+    "mode": "spec | code | ask",
+    "verdict": "PROCEED | SLIMMER | RECONSIDER",
+    "head": "the 40-char head sha, in the two PR-point modes only",
+    "ask_id": "the 12-char ask id, in mode `ask` only",
+    "points": [
+      {
+        "what": "the push-back, in one sentence",
+        "alternative": "the slimmer way, or why there is none",
+        "evidence": "a path or an id from your inputs",
+        "area": "mode `ask` only - one of the five areas, verbatim"
+      }
+    ],
+    "doing_nothing_costs": "what it costs to leave this alone"
+  }
+  ```
+
+  `points` holds at most three entries and may be empty on a
+  `PROCEED`. `schema_version` is the literal string `1.0`. Emit no
+  key this block does not name: `findings`, `severity` and `round`
+  belong to a review verdict, and a push-back is not one (FR-006).
 
   ## This run
   Repository {{ repo }}. Your question set: mode `{{ mode }}`.
