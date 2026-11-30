@@ -1,7 +1,7 @@
 id: OD-GSP-FREEZE-001-010
 title: Does the status block include the bullets after the lead sentence?
 status: accepted
-decided_by: owner (2026-11-30, written instruction to PR #223)
+decided_by: owner (by merge of PR #223)
 date: 2026-11-30
 scope: ENS-GSP-FREEZE-001 FR-014, FR-027
 supersedes: none
@@ -12,8 +12,8 @@ revisit_when: a Status block the gate reads correctly still costs a
 a spec PR a round to word around, which would mean a shape FR-027
 does not yet cover.
 
-**The call taken (accepted, owner, 2026-11-30, written instruction to
-PR #223).** `status_block` stopped at the first blank line after
+**The call taken (delegated; accepted on merge, H-07).**
+`status_block` stopped at the first blank line after
 `**Status:**`, so a lead sentence, a blank line, and the per-unit
 bullets that actually carry the authorising or blocking clause (the
 shape ENS-WORKFLOW-001 §0.3 invites and ENS-REVIEWS-001 uses)

@@ -5,13 +5,15 @@
 2026-11-19, in session), so the implementing PR MAY begin; merging it is the
 owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
 `OD-GSP-FREEZE-001-001` is also `accepted`, reversed from its drafted form
-(§5.1). `-009` and `-010` were each narrowed and accepted by the owner's own
-written instruction to PR #223 (constitution H-07), taking effect on that PR's
-merge (§8.3). Accepting ADOPT does not ratify the other seven delegated records,
-`-002` to `-008`, which stay `proposed` calls at the defaults §5 is drafted to
-(ENS-WORKFLOW-001 FR-020) and gate nothing. v1.0.5 fixes round 3's F1:
-§3.2/§5.4 no longer claim `status_block()` already implements FR-027.
-**Version:** 1.0.5
+(§5.1). `-009` and `-010` are each a narrowed, delegated call accepted on
+the owner's merge of PR #223 (constitution H-07), taking effect on that
+PR's merge (§8.3). Accepting ADOPT does not ratify the other seven
+delegated records, `-002` to `-008`, which stay `proposed` calls at the
+defaults §5 is drafted to (ENS-WORKFLOW-001 FR-020) and gate nothing.
+v1.0.6 retracts a false owner-written-instruction claim about `-009`/
+`-010`, and takes the Skeptic's SLIMMER: FR-015 drops its two-anchor
+assertion for FR-004's existing coverage (round 4's F1).
+**Version:** 1.0.6
 **Date:** 2026-11-19
 **Owners:** the repository owner — adoption, and the eight delegated
 calls of §0.4 should they wish to reverse any; no other approver.
@@ -30,7 +32,7 @@ runs beside); ENS-GSP-CONT-001 (FR-006 the per-PR case file that holds
 the single-use override marker); ENS-GSP-SKILL-001 (FR-003 and FR-019,
 the operator skill and its drift guard); ENS-GSP-METRICS-001 (§5.6, the
 threshold surface §9 hands its metric to).
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.6
 
 ## 0. Document control and precedence
 
@@ -1497,13 +1499,15 @@ refusal does not offer a reading.
 **FR-015.** The corpus regression case lists governing documents from
 `libexec/gsp-spec-index`'s own index rather than a literal list or
 count, classifies each over this repository's `specs/` at `HEAD`, and
-pins only that a known-agreed and a known-not-agreed fixture document
-each classify as the gate computes; no other document's class is
-asserted. A spec PR adding a governing document needs no edit here.
+requires only that every indexed document classifies without error —
+not which verdict or class it gets. Agreed/not-agreed branch coverage
+stays with FR-004's fixed fixture bank (§8.1), which already asserts
+every verdict and class by id; this case would only duplicate it. A
+spec PR adding a governing document needs no edit here.
 *Acceptance:* `tests/freeze` asserts a corpus with one added document
 passes unedited, that no document count appears in the suite's text,
-and that the known-agreed and known-not-agreed fixture documents
-classify `agreed` and `not-agreed` respectively.
+and that every document the live index enumerates classifies without
+raising.
 
 **FR-016.** The `entry` parameter `build` hands the implementer
 (`bin/gsp:6699`) is **built from the guard's result** and no longer a
@@ -1718,8 +1722,8 @@ its source; proposing a row is a later unit (§4).
 1. `bash tests/run` is green, including the new `tests/freeze`, with
    no network and no model call (FR-024).
 2. `tests/freeze`'s corpus regression case lists documents from the
-   index and confirms the known-agreed and known-not-agreed fixture
-   documents classify as the gate computes (FR-015).
+   index and confirms every indexed document classifies without
+   error (FR-015).
 3. `ENS-GSP-HARD-001` scores `agreed`, `ENS-GSP-FREEZE-001` itself now
    scores `agreed` too, and `ENS-GSP-CHECK-001` scores
    `not-agreed / blocked`, which is the problem statement's
