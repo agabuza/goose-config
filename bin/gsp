@@ -1509,6 +1509,7 @@ post_condition_for() {   # post_condition_for <recipe> -> kind, or empty
 }
 
 # classify_out <text> <exit-status> [<elapsed-seconds>] [<banner-seen>]
+#               [<budget-seconds>]
 #   -> ok|quota|transient|timeout|context|auth|action_limit|local|fail
 #
 # Goose does not reliably exit non-zero on an upstream refusal - the reviewer
@@ -1525,15 +1526,40 @@ post_condition_for() {   # post_condition_for <recipe> -> kind, or empty
 # and the elapsed seconds must be the same number the run ledger records.
 # Omitting either skips the `local` test entirely, which is how
 # provider_ready's two-argument call keeps its present behaviour unchanged.
+#
+# FR-006 (v1.0.6/v1.0.7). The fifth argument is the third such fact: the
+# wall-clock BUDGET this attempt ran under, which only the caller knows.
+# Omitting it keeps 137 reading exactly as it did before - `timeout` -
+# because without a budget there is nothing to measure the kill against.
 classify_out() {
-  local t=$1 st=$2 elapsed=${3:-} banner=${4:-} err tail4 allow_ok=0
+  local t=$1 st=$2 elapsed=${3:-} banner=${4:-} budget=${5:-}
+  local err tail4 allow_ok=0
   # FR-006. `timeout` sends SIGTERM (124) and SIGKILL on --kill-after
   # (137), and a stream killed mid-sentence leaves output that matches
   # nothing below - so the STATUS decides here, before any text rule.
   # This is deliberately distinct from `transient`: an overloaded server
   # is worth a same-rung retry, a rung that hung for the whole budget is
   # not. Its caller steps to the next rung instead.
-  case "$st" in 124|137) echo timeout; return ;; esac
+  #
+  # 137 is the one that needs measuring (#209 item 2). It is `timeout`'s
+  # own SIGKILL on --kill-after, but it is equally what the OOM killer
+  # and a bare `kill -9` leave behind - and the message named only the
+  # budget that was CONFIGURED, so a kill 2s into a 600s run read
+  # exactly like one that spent the whole clock. A kill arriving while
+  # the budget still has more than 5s on it did not expire that budget,
+  # so it is `fail`, not `timeout`: it steps to the next rung either
+  # way, but it stops claiming a wall clock that never ran out. The 5s
+  # slack is for `timeout`'s own SIGTERM-then-SIGKILL gap and for the
+  # second this function and the ledger share.
+  case "$st" in
+    124) echo timeout; return ;;
+    137)
+      if [[ $elapsed =~ ^[0-9]+$ && $budget =~ ^[0-9]+$ ]] \
+         && (( budget > elapsed + 5 )); then
+        echo fail; return
+      fi
+      echo timeout; return ;;
+  esac
   # Goose's action-limit stop is NOT an upstream error: it prints a question,
   # exits 0, and emits no "Ran into this error" marker - so it used to fall
   # straight through to the `ok` short-circuit below. The ladder then believed
@@ -2647,7 +2673,11 @@ goose_run() {
       # attempt took.
       _dur=$(( SECONDS - _t0 ))
       if grep -qa 'goose is ready' "$raw"; then _banner=1; else _banner=0; fi
-      cls=$(classify_out "$(tail -c 8000 "$raw")" "$st" "$_dur" "$_banner")
+      # FR-006: $tmo is the fifth fact - the budget this attempt ran
+      # under, resolved once per invocation above, so the class and the
+      # message below cannot disagree about which clock was in force.
+      cls=$(classify_out "$(tail -c 8000 "$raw")" "$st" "$_dur" "$_banner" \
+              "$tmo")
       # FR-004: an `ok` exit from a role that must leave an artifact
       # still has to prove the artifact landed - checked per rung, here,
       # before the ladder trusts it, not after goose_run has already
@@ -2677,6 +2707,34 @@ goose_run() {
         else
           note "$recipe on ${prov:-$r0_p}: cannot read origin/$post_ref"
           return 1
+        fi
+      fi
+      # FR-006 (#175). A `timeout` bounds how long a run may RUN, not
+      # when its stream closes, and the two came apart on 2026-11-19:
+      # `gsp define`'s writer committed, pushed and opened PR #164, then
+      # held its pipe open until the budget killed it - and the kill was
+      # reported as a hang and re-run on the next rung, which re-did
+      # work that had already landed. The post-condition is the fact
+      # that settles it: the ref MOVED, so the role did what it was
+      # asked. A run that left its artifact is `ok`, whatever its exit
+      # status says, and the ladder stops where it is.
+      #
+      # Placed AFTER the two `ok` arms above, deliberately: those arms
+      # may only DEMOTE an `ok`, this one only PROMOTES a kill, and
+      # keeping them in that order means neither can see the other's
+      # $post_before and reach the opposite conclusion from it. That
+      # order is also FR-006's tiebreak - a 137 that classified `fail`
+      # for being early arrives here and still promotes to `ok`, so
+      # "push already met" wins over "killed early" by construction.
+      if [[ $post_kind == push ]] \
+         && [[ $cls == timeout || $cls == fail ]] \
+         && (( st == 124 || st == 137 )); then
+        post_after=$(head_of_checked "$post_ref" 2>/dev/null) || post_after=""
+        if [[ -n $post_after && $post_after != "$post_before" ]]; then
+          note "$recipe on ${prov:-$r0_p}: finished, stream left open -" \
+               "origin/$post_ref moved to ${post_after:0:8} in ${_dur}s," \
+               "so the kill (exit $st) interrupted nothing (FR-006)"
+          cls=ok; post_before=$post_after
         fi
       fi
       # ENS-GSP-TELE-001 FR-017: the session id this attempt ran under is
@@ -2867,14 +2925,29 @@ goose_run() {
         timeout)
           # FR-006. No same-rung retry: the budget already gave this one
           # a full wall clock, and a second attempt just spends it twice.
-          note "$recipe on ${prov:-$r0_p}: no completion within ${tmo}s"
+          # The MEASURED seconds are named beside the budget, because a
+          # message carrying only the budget cannot be told apart from
+          # one carrying a kill that arrived early (#209 item 2).
+          note "$recipe on ${prov:-$r0_p}: no completion within ${tmo}s" \
+               "(ran ${_dur}s)"
           note "  the stream is hung, not slow - stepping to the next rung" ;;
         context)
           note "$recipe on ${prov:-$r0_p}: request exceeded the context window" ;;
         action_limit)
           note "$recipe on ${prov:-$r0_p}: hit Goose's action limit mid-task and stopped asking to continue - its edits are still uncommitted in the worktree. A fresh session gets a fresh budget, so stepping to the next rung to finish the round" ;;
         *)
-          note "$recipe on ${prov:-$r0_p}: failed (exit $st)" ;;
+          # FR-006 (#209 item 2). An early 137 reaches this arm rather
+          # than `timeout)`, and its message is the whole point of the
+          # distinction: it names the seconds MEASURED and how much
+          # budget was left, so a kill from outside gsp stops reading
+          # as a wall clock that expired.
+          if (( st == 137 )); then
+            note "$recipe on ${prov:-$r0_p}: killed (exit 137) after" \
+                 "${_dur}s of a ${tmo}s budget - $(( tmo - _dur ))s of it" \
+                 "unspent, so the wall clock is not what stopped it"
+          else
+            note "$recipe on ${prov:-$r0_p}: failed (exit $st)"
+          fi ;;
       esac
       break
     done
@@ -10418,6 +10491,37 @@ specloop)
     fi
     say "RDR decision: head moved past the READY ack ${ack_sha:0:8};"
     say "  resuming the loop on ${head_now:0:8} without --reopen."
+  fi
+
+  # FR-017 (issue #180). Resuming is not the same thing as continuing:
+  # the checkpoint records the phase this loop last LEFT, and a manual
+  # `gsp specpr` push between invocations moves the branch without
+  # touching it. On 2026-11-28 that resumed at `author` and spent a
+  # full authoring round re-fixing findings the pushed commit had
+  # already fixed, because nothing compared the head against the one
+  # the last posted review actually saw. The `gsp:reviewed round= head=`
+  # marker is that head, and it is already written on every posted
+  # round; this reads it back. Both unknowns stay silent - no marker,
+  # or a GitHub that cannot answer, is not evidence of staleness - and
+  # a matching marker leaves the checkpoint's own phase alone, so the
+  # author still runs where the review is current.
+  #
+  # The marker's head is compared against THE PR's head (current_head),
+  # not against $head_now: the marker is written from the same value
+  # (bin/gsp:7287) and stale_review_guard already asks the staleness
+  # question of that exact pair, so this reads a difference only where
+  # that guard would. $head_now is the branch tip as the local checkout's
+  # origin reports it, which is the same commit in production and a
+  # different one in any fixture whose PR ref and branch ref were pushed
+  # apart - a difference about refs, never about review staleness.
+  sl_rhead=$(reviewed_head "$pr" 2>/dev/null || true)
+  sl_chead=$(current_head "$pr" 2>/dev/null || true)
+  if [[ $phase != review && -n $sl_chead && -n $sl_rhead \
+        && $sl_rhead != "$sl_chead" ]]; then
+    say "RDR decision: the newest posted review saw ${sl_rhead:0:8} and the"
+    say "  head is ${sl_chead:0:8} - reviewing this tree before any author"
+    say "  call, because findings about the old one cannot describe it."
+    phase=review; saved_sha=${head_now:-$sl_chead}
   fi
 
   # The document under review: the spec file the PR touches, not README.
