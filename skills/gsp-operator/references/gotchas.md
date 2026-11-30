@@ -77,3 +77,25 @@ row here and a change file, not a new reference file.
     breaches and writes its incident anyway, because a proposal that
     did nothing for two weeks would leave nothing to ratify from
     (ENS-GSP-METRICS-001 FR-019, FR-022).
+
+11. **A lane that was killed is read as a lane still running.** Fix:
+    nothing to do by hand — `scripts/launch` runs its supervisor
+    OUTSIDE the lane's process group, so the status file gets its
+    `exit=`/`DONE` pair on a signal and on a group kill too, with the
+    signal named (`exit=143 SIGTERM`). A status file with no `DONE`
+    after the wait therefore means the supervisor died, not the lane.
+    Evidence: a trap inside the lane runs for neither SIGKILL nor a
+    `kill -- -<pgid>`, and a timed-out `goose run` dies exactly that
+    way, leaving the operator waiting on a line nobody would write
+    (#174, #209 item 1).
+
+12. **A writer or reviewer inside a lane shells out to another lane.**
+    Fix: never; end the lane and launch the next one from the operator
+    session. `goose_run` exports `GSP_LANE=1` into every recipe run,
+    and that makes `scripts/launch` and every lane-starting `bin/gsp`
+    arm refuse with a one-line message and a non-zero exit — `status`,
+    `quota`, `case`, `index` and `help` keep working, because a role
+    legitimately reads those. Evidence: a nested lane spends a second
+    ladder inside the outer one's wall clock, takes the same per-PR
+    locks the outer lane already holds, and leaves the outer status
+    file reporting the inner lane's exit (#178, #200).
