@@ -555,11 +555,14 @@ DEFAULT_PROCEED = ("proceed as specified - satisfied by your merge, with "
 # (`OD-GSP-SKEPTIC-001-019`, §2.7); none of them asks for a command.
 RESOLUTION_DEFAULT = {
     "implicit": DEFAULT_PROCEED,
-    "unavailable-retry": ("none yet - the Skeptic could not run on its "
-                          "first rung and gsp is retrying once on its "
-                          "one named fallback rung (FR-033)"),
+    # v1.3.0 (OD-GSP-SKEPTIC-001-032): the mid-retry state that used to
+    # sit here is gone. This lane runs no retry of its own - the one
+    # run walks the whole ladder inside a single call - so there is no
+    # window between a first rung failing and a second being asked for
+    # a resolution to sit in. `unavailable` resolves straight to
+    # `implicit-unavailable`, which is terminal for the head (FR-021).
     "implicit-unavailable": ("proceed as specified - the Skeptic could "
-                             "not run on either rung, so your merge is "
+                             "not run on any rung, so your merge is "
                              "the decision (FR-033)"),
     "auto-slimmer-pending": ("go slimmer - gsp is running one automatic "
                              "fix round on the alternative above, and "
@@ -593,12 +596,16 @@ def render_body(doc, pr=None):
     plan = planned_resolution(doc if isinstance(doc, dict) else {})
     out = ["## Skeptic verdict: %s" % verdict, "",
            VERDICT_SENTENCE.get(verdict, ""), ""]
-    # FR-033: the comment on a retried-and-still-unavailable head says
-    # so in its own words, not only in the `Default taken:` line.
+    # FR-033: the comment on an unavailable head says so in its own
+    # words, not only in the `Default taken:` line. "Any rung", not
+    # "either rung": the ladder `goose_run skeptic` walks is the role's
+    # pin, the shared checking-role case and the named fallback, which
+    # is more than two rungs on every profile (v1.3.0, v1.3.6).
     if plan == "implicit-unavailable":
-        out += ["The Skeptic could not run on either rung - rung 0 or "
-                "its one named fallback. No verdict was produced, so "
-                "the owner's merge decides (FR-033).", ""]
+        out += ["The Skeptic could not run on any rung of its ladder - "
+                "its own pin, the shared checking-role rungs, or its "
+                "one named fallback. No verdict was produced, so the "
+                "owner's merge decides (FR-033).", ""]
     for i, pt in enumerate(env.get("points") or [], 1):
         out.append("%d. %s" % (i, str(pt.get("what") or "").strip()))
         out.append("   Instead: %s"
@@ -1158,9 +1165,14 @@ def planned_resolution(doc):
         return now
     env, _ = _parts(doc)
     verdict, mode = env.get("verdict"), env.get("mode")
+    # FR-021/FR-033 (v1.3.0): `unavailable` IS `implicit-unavailable`,
+    # with no `retried` flag to wait on. The arm reached this verdict
+    # only after `goose_run skeptic` had walked its whole ladder, so
+    # there is nothing left for a second state to be pending on - and
+    # `record answered` reports the head resolved from the moment the
+    # record exists, which is what keeps `gsp ready` passing (FR-014).
     if verdict == "unavailable":
-        return "implicit-unavailable" if doc.get("retried") \
-            else "unavailable-retry"
+        return "implicit-unavailable"
     if verdict == "RECONSIDER":
         return A_PARKED
     if verdict == "SLIMMER":
@@ -1266,19 +1278,16 @@ def cmd_record(a):
             doc["resolution_detail"] = a.detail
         print(rec_write(cache, a.pr, a.head, doc))
         return 0
-    if a.op == "retried":
-        # FR-033: the one retry has been spent. Until this is set, an
-        # `unavailable` record is NOT answered (FR-014), which is the
-        # transient window `gsp ready` refuses at exit 7.
-        doc = rec_read(cache, a.pr, a.head)
-        if doc is None:
-            return 1
-        doc["retried"] = True
-        print(rec_write(cache, a.pr, a.head, doc))
-        return 0
-    if a.op == "is-retried":
-        return 0 if (rec_read(cache, a.pr, a.head) or {}).get("retried") \
-            else 1
+    # v1.3.0 (OD-GSP-SKEPTIC-001-032): the `retried` and `is-retried`
+    # ops are GONE, with the retry they bookkept. They existed to mark
+    # the one named-fallback attempt as spent so that an `unavailable`
+    # record read "not answered" until it had been - the transient
+    # window `gsp ready` refused at exit 7. `goose_run skeptic` walks
+    # the whole ladder inside one call now, so by the time a record
+    # says `unavailable` there is no attempt still owed and no window
+    # to hold open. Nothing writes or reads the flag; a record carrying
+    # one from before this change still resolves, because
+    # `planned_resolution` no longer looks at it.
     if a.op == "alternative":
         # FR-034: the text the one automatic `gsp fix` round's brief is
         # rendered from - the first SURVIVING point's, never a dropped
@@ -1360,7 +1369,28 @@ def cmd_record(a):
             out["envelope"] = {"verdict": "unavailable",
                                "head": a.head, "mode": env.get("mode")
                                or "", "points": []}
-            out.pop("answered", None)
+            # FR-021 (v1.3.0): the record is written
+            # `answered: implicit-unavailable` - in THIS one write, not
+            # in a second call afterwards. Before v1.3.0 this popped
+            # `answered` to open the retry window, and the arm closed
+            # it with `record retried` once the retry was spent.
+            #
+            # There is no window now, so the only thing a two-step
+            # write still bought was a crash between the steps leaving
+            # a bare `unavailable` record that reads NOT answered -
+            # which would refuse `gsp ready` at exit 7 against a head
+            # that is terminal and will never be re-asked (FR-033).
+            # One write, and the record is never half-resolved.
+            out["answered"] = "implicit-unavailable"
+            # `--detail` lands in that SAME write. The arm used
+            # to follow this with `record resolve --answered
+            # implicit-unavailable --detail ...`, whose only effect was
+            # this one field - a second full rewrite of a record this
+            # write had already resolved. `resolve` keeps it for the
+            # resolutions that genuinely arrive later (FR-034 to
+            # FR-036, §5.9); `unavailable` is known in full here.
+            if a.detail:
+                out["resolution_detail"] = a.detail
         print(rec_write(cache, a.pr, a.head, out))
         return 0
     if a.op == "posted":

@@ -30,7 +30,9 @@ read on demand:
 Before any entry point is chosen, read the drift banner the
 orchestrator prints at command start (`libexec/gsp-drift`, emitted
 from `bin/gsp` unless `GSP_NO_DRIFT_CHECK` is set). When it reads
-`installed … is behind origin/main …; run sync-goose-config --install`,
+`installed … is behind origin/main …; run <repo>/sync-goose-config
+--install` (ENS-GSP-INSTALL-001 FR-006 names that path absolutely,
+because the bare command is not on `PATH`),
 run that install yourself rather than reporting the drift and waiting
 for the owner (hard rule 5, `OD-GSP-SKILL-001-009`). Until it
 completes, two things follow:

@@ -1,9 +1,13 @@
 # GSP Install Drift Detection
 
 **Specification ID:** ENS-GSP-INSTALL-001
-**Status:** Proposed — OD-GSP-INSTALL-001-001 is accepted; the
-implementing PR (#78) is merged. v1.0.5 adds FR-009, not yet built.
-**Version:** 1.0.9
+**Status:** Proposed — OD-GSP-INSTALL-001-001 is accepted; the implementing PR
+(#78) is merged. v1.0.5 adds FR-009, not yet built. v1.0.10 amends
+FR-006/FR-007, not yet built. v1.0.12 drops FR-010/FR-011, deferred to a
+separate amendment (§5). v1.0.13 moves merged-but-not-landed detection out of
+FR-006 into `gsp status` as new FR-010 (unrelated to the FR-010 dropped in
+v1.0.12), not yet built. v1.0.14 fixes FR-010's acceptance text (PR #221, F1).
+**Version:** 1.0.14
 
 ## 0. Scope notes and open questions
 
@@ -135,7 +139,11 @@ subprocess — real logic, not string plumbing); `bin/gsp`'s command-start
 hook (`bin/gsp:2140-2141`) and its existing two-location libexec
 resolution convention; `README.md` and `INSTALL.md`'s documentation of
 the post-merge step; a new `tests/install`, sourced by `tests/run`
-alongside `hardening`, `telemetry` and `calibration`.
+alongside `hardening`, `telemetry` and `calibration`. v1.0.13
+broadens `bin/gsp`'s existing `status` command `gh pr list` query
+(`bin/gsp:6168-6177`) to detect merged-but-not-landed PRs there
+alone (issues #210, #191); `gsp-drift` and the command-start hook
+stay restricted to installed-copy drift (§4.5).
 
 Out of scope: FR-024's recipe version-comparison algorithm and exit
 semantics (§0.1, untouched); FR-025's existing recipe/`config.yaml`/
@@ -335,9 +343,12 @@ signal must never be able to fail a caller). Behaviour:
    cached). Print nothing when they are equal or when `origin/main` is an
    ancestor of the stamp (`git merge-base --is-ancestor origin/main <sha>`).
    Otherwise print exactly one line naming both as short (7-char) shas and
-   instructing `sync-goose-config --install`. The bounded fetch applies to
-   every `gsp` command that invokes this check, including local-only ones;
-   that cost is accepted to keep the command-start signal uniform.
+   instructing the absolute path of `sync-goose-config` in `--repo`
+   (e.g. `<repo>/sync-goose-config --install`), not the bare command
+   name, which issue #191 found is absent from `PATH`. The bounded fetch
+   applies to every `gsp` command that invokes this check, including
+   local-only ones; that cost is accepted to keep the command-start
+   signal uniform.
 *Acceptance (no network, no stubbed `git` — real local fixture repos):*
 build a bare "origin" repo and a clone "repo" of it with one commit A.
 (a) Stamp sha = A, empty cache: run `check`; assert no output and the
@@ -353,8 +364,8 @@ fixture `--repo` pointing at a directory with a non-routable `origin`
 remote (`10.255.255.1`) and `--fetch-timeout 1`; assert `check` returns
 within a few seconds (proving the bound, not the OS's own multi-minute
 TCP timeout), prints nothing (no prior cache), and exits 0. (f) `--repo`
-pointing at a non-existent directory, and separately a missing `--stamp`:
-both print nothing and exit 0.
+pointing at a non-existent directory, and separately a missing `--stamp`: both
+print nothing and exit 0.
 
 **FR-007.** Immediately after `bin/gsp:2141`'s existing
 `note "starting command '$cmd' (pid $$)"`, when
@@ -441,6 +452,40 @@ either file and each differing previous copy was backed up. Add a sixth
 top-level file to the fixture's `~/.config/goose` export set the way the
 implementation defines it, and assert `--install` then writes it too.
 
+### 4.8 Merged-but-not-landed detection in `gsp status` (v1.0.13)
+
+| ID | Requirement |
+|---|---|
+| **FR-010** | `gsp status` reports a merged PR whose commit never landed. |
+
+**FR-010.** `bin/gsp`'s `status` command (`bin/gsp:6168-6177`) broadens its
+existing `gh pr list --repo "$REPO" --state open --json number,title,
+headRefName,mergeable,isDraft` call to `gh pr list --repo "$REPO" --state
+all --limit 50 --json number,title,headRefName,mergeable,isDraft,state,
+baseRefName,mergedAt,mergeCommit` — one call, its JSON captured once. The
+existing per-PR listing (unchanged in format) is produced from that same
+JSON's `state == "OPEN"` rows. Before that listing, for every row with
+`state == "MERGED"`, `mergedAt` within the last 7 days of the command's
+own run time (this unit's one look-back bound, issue #210, carried over
+unchanged from `OD-GSP-INSTALL-001-002`) and whose `mergeCommit.oid` is
+not an ancestor of `origin/main` (`git -C "$MAIN" merge-base
+--is-ancestor <oid> origin/main`), `status` prints `MERGED BUT NOT
+LANDED: #<n> went into <baseRefName>, which is not on origin/main`, one
+line per match, in PR number order. No match is a silent no-op. This is
+`status`'s only `gh pr list` call: no second call, no cache, and no
+dependency on `gsp-drift` or the command-start hook (§3) —
+`GSP_NO_DRIFT_CHECK` governs FR-007's banner only and has no effect here.
+*Acceptance:* a stubbed `gh pr list --state all ...` returning one open
+PR (existing shape, unaffected) and one PR merged 1 hour ago whose
+`mergeCommit` is a fixture commit NOT an ancestor of the fixture
+`origin/main`: assert the `MERGED BUT NOT LANDED` line(s) print before
+the existing open-PR listing, and that the existing open-PR line still
+renders in its current format. A second merged entry 8 days ago, and a
+third whose `mergeCommit` IS an ancestor, are both excluded. A stub
+returning zero merged entries prints
+no `MERGED BUT NOT LANDED` line and leaves the open-PR listing and exit
+code unaffected.
+
 ## 5. Non-goals
 
 No auto-install on merge or on any `gsp` invocation — the banner (FR-007)
@@ -455,8 +500,14 @@ ENS-GSP-CALIB-001's or ENS-GSP-TELE-001's own specification text, though
 this unit's manifest now installs `gsp-calibration`, which those units'
 code already required. No TTL/refresh machinery beyond the one 24-hour
 cached fetch FR-006 defines — no background daemon, no second cache
-layer. No network call beyond the one bounded `git fetch`. No change to
+layer. No network call added to the command-start hook beyond the
+one bounded `git fetch` FR-006 already makes; `gsp status`'s own
+`gh pr list` call, broadened since v1.0.13 (§4.8), is pre-existing
+network activity, not a new path. No change to
 `agabuza/ensans-storefront` or ENS-WORKFLOW-001 (constitution H-06).
+Stacked-PR body marking and `gsp ready` refusing a stacked PR whose
+base PR has merged are deferred to a separate amendment; issue #210
+stays open for them.
 
 ## 6. Success metric
 
@@ -518,4 +569,4 @@ This specification is satisfied when:
 11. FR-009: a plain sync after `--install` stages nothing for any file
     in the shared export/install list.
 
-**History:** see specs/changes/, newest v1.0.9
+**History:** see specs/changes/, newest v1.0.14

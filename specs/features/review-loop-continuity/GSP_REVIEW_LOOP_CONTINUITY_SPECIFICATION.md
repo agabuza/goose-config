@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.4
+**Version:** 1.0.5
 
 ## 0. Decisions
 
@@ -501,10 +501,12 @@ behind (same cap) asserts the round proceeds normally.
 in the same invocation that raises it: `GSP_CASE_ROUND_CAP=<n>` together
 with a non-empty `GSP_CASE_ROUND_CAP_REASON="<text>"`, or the equivalent
 CLI pair (`--round-cap <n> --round-cap-reason "<text>"`) on a command
-that drives rounds. The two forms carry identical weight; where both are
-given the flag wins, exactly as a flag already wins over the environment
-in `libexec/gsp-case`'s own cap resolution (`args.cap if args.cap is not
-None else os.environ.get(...)`, libexec/gsp-case:604-614).
+that drives rounds — `specloop` included, through the same
+`round_cap_args` `loop`/`fix` already call (issue #179). The two forms
+carry identical weight; where both are given the flag wins, exactly as a
+flag already wins over the environment in `libexec/gsp-case`'s own cap
+resolution (`args.cap if args.cap is not None else
+os.environ.get(...)`, libexec/gsp-case:604-614).
 
 A raise given without a reason MUST be refused: the command exits
 non-zero *before* any `goose_run` call, with a message naming
@@ -550,7 +552,9 @@ asserts no second row. `GSP_CASE_ROUND_CAP=0` with no reason asserts
 the same refusal as `6`. `GSP_CASE_ROUND_CAP=2` with no reason asserts
 the round is governed by 2 and no row is written. The flag pair asserts
 identically to the environment pair, and the two together assert the
-flag's value is the one logged.
+flag's value is the one logged. `specloop --round-cap 6` with no
+`--round-cap-reason` asserts the same refusal, before any `goose_run`
+call.
 
 ### 4.5 A refusal cites evidence (v1.0.3)
 
@@ -747,9 +751,12 @@ stated reason (FR-015) — nothing in this unit decides on its own that a
 PR deserves a fourth round. No separate round budget for post-READY
 AMENDMENT rounds: FR-015's reasoned override is the only route past cap
 3 for one, and a budget of their own stays a process change against
-ENS-WORKFLOW-001 (ENS-GSP-AMEND-001 §0.4). No change to `specloop` or the
-spec-authoring loop it drives — this unit is scoped to the PR-
-implementation review/fix loop only. No change to `ladder_for`, model
+ENS-WORKFLOW-001 (ENS-GSP-AMEND-001 §0.4). No change to the
+spec-authoring loop `specloop` drives, and no change to FR-013/FR-014/
+FR-016/FR-017 for it — those stay scoped to the PR-implementation
+review/fix loop. FR-015's flag pair alone now also governs `specloop`
+(issue #179), narrowed from the blanket exclusion this sentence read
+before v1.0.5. No change to `ladder_for`, model
 routing, `config.yaml`, `custom_providers/dashscope.json`,
 ENS-GSP-TELE-001, or `agabuza/ensans-storefront`'s own workflow definition
 (specs/README.md §1, constitution H-06).
@@ -893,4 +900,4 @@ This specification is satisfied when:
     `agabuza/ensans-storefront` is touched by the implementing PR, and
     its §3.2 grammar is cited, never edited (H-06).
 
-**History:** see specs/changes/, newest v1.0.4
+**History:** see specs/changes/, newest v1.0.5

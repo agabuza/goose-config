@@ -395,6 +395,137 @@ tail -1 "$c/fallback.log" | cut -f3,4 | grep -q 'rung2/m2' \
 awk -F'\t' '$3=="model" && $5=="timeout"' "$c/incidents.log" | grep -q . \
   || fail "FR-006 no timeout row in incidents.log"; ok
 
+# --- FR-006 (v1.0.7, #209 item 2): an early 137 is not a timeout ------
+# 137 is `timeout`'s own SIGKILL on --kill-after, but it is equally the
+# OOM killer and a bare `kill -9` - and the message named only the
+# budget that was CONFIGURED, so a kill 2s into a 600s run read exactly
+# like one that spent the whole clock. The budget is the fifth fact,
+# and the only one that can tell the two apart.
+cat > "$H/s-fr006c.sh" <<'EOF'
+[[ $(classify_out "" 137 2 1 600) == fail ]] || { echo early; exit 1; }
+[[ $(classify_out "" 137 600 1 600) == timeout ]] || { echo full; exit 1; }
+# inside the SIGTERM-then-SIGKILL gap the budget really did expire.
+[[ $(classify_out "" 137 597 1 600) == timeout ]] || { echo slack; exit 1; }
+# no budget named: nothing to measure, so the old reading stands - this
+# is what keeps provider_ready's two-argument call unchanged.
+[[ $(classify_out "" 137 2 1) == timeout ]] || { echo nobudget; exit 1; }
+# 124 IS the budget expiring, whatever the clock says.
+[[ $(classify_out "" 124 2 1 600) == timeout ]] || { echo s124; exit 1; }
+EOF
+GSP_CACHE="$H/c-fr006c" GSP_MAIN="$H/main" GOOSE_RECIPE_PATH="$H/recipes" \
+  hard "$H/s-fr006c.sh" || fail "FR-006 early-137 classification"; ok
+
+c="$H/c-fr006d"; mkdir -p "$c"
+cat > "$H/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+if [[ -n ${GOOSE_SHIM_CALLS:-} ]] \
+   && [[ $(grep -c . "$GOOSE_SHIM_CALLS") -eq 1 ]]; then exit 137; fi
+echo "goose is ready"
+exit 0
+EOF
+chmod +x "$H/bin/goose"
+cat > "$H/s-fr006d.sh" <<'EOF'
+ladder_for() { printf '%s\n' "rung2 m2"; }
+goose_run faker --provider rung1 --model m1
+EOF
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GOOSE_RECIPE_PATH="$H/recipes" GOOSE_SHIM_CALLS="$c/goose.calls" \
+  hard "$H/s-fr006d.sh" >/dev/null 2>"$c/err" \
+  || fail "FR-006 goose_run (early 137) failed: $(cat "$c/err")"
+head -1 "$c/fallback.log" | cut -f4 | grep -qx fail \
+  || fail "FR-006 an early 137 was not fail: $(cut -f4 "$c/fallback.log")"; ok
+# The message is the whole point of the distinction: it names the
+# seconds MEASURED, beside the budget, and how much was left unspent.
+grep -qE 'killed \(exit 137\) after [0-9]+s of a 600s budget' "$c/err" \
+  || fail "FR-006 the message names no measured seconds: $(cat "$c/err")"; ok
+grep -q 'unspent, so the wall clock is not what stopped it' "$c/err" \
+  || fail "FR-006 the message does not say the budget survived"; ok
+# `fail` steps to the next rung without a same-rung retry, exactly as
+# `timeout` does - the classification changed, not the dispatch.
+[[ $(grep -c . "$c/goose.calls") -eq 2 ]] \
+  || fail "FR-006 early-137 rung was retried in place"; ok
+tail -1 "$c/fallback.log" | cut -f3,4 | grep -q 'rung2/m2' \
+  || fail "FR-006 early 137 did not step to rung 2"; ok
+
+# --- FR-006 (v1.0.6, #175): a finished writer is not a hang -----------
+# `timeout` bounds how long a run may RUN, not when its pipe closes.
+# On 2026-11-19 `gsp define`'s writer committed, pushed and opened PR
+# #164, then held the pipe open until the budget killed it - and the
+# kill was reported as a hang and re-run on the next rung, re-doing
+# work that had already landed. The ref it moved is the fact that
+# settles it, so these two cases need a real `origin` of their own.
+PFX="$H/pushfix"; mkdir -p "$PFX"
+git init -q --bare "$PFX/origin"
+git init -q -b main "$PFX/main"
+git -C "$PFX/main" config user.email t@example.invalid
+git -C "$PFX/main" config user.name tester
+printf 'fixture\n' > "$PFX/main/README.md"
+git -C "$PFX/main" add -A
+git -C "$PFX/main" commit -qm "push fixture"
+git -C "$PFX/main" remote add origin "$PFX/origin"
+git -C "$PFX/main" push -q origin HEAD:refs/heads/feat/push
+# `spec-author` is one of post_condition_for's two `push` recipes, so
+# the fixture $RECIPES has to hold it (§4.3).
+printf '# hardening fixture: spec-author\n' > "$H/recipes/spec-author.yaml"
+# A writer that does its whole job - commit, push - and is then killed.
+cat > "$H/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+git -C "$SHIM_PUSH_REPO" commit -q --allow-empty -m "writer round"
+git -C "$SHIM_PUSH_REPO" push -q origin HEAD:refs/heads/feat/push
+echo "goose is ready"
+exit "${GOOSE_SHIM_EXIT:-0}"
+EOF
+chmod +x "$H/bin/goose"
+cat > "$H/s-fr006e.sh" <<'EOF'
+ladder_for() { printf '%s\n' "rung2 m2"; }
+goose_run spec-author --provider rung1 --model m1 --post-ref feat/push
+EOF
+fr006_push() {   # fr006_push <cache> <goose exit status>
+  GOOSE_SESSIONS_DB="${GOOSE_SESSIONS_DB:-$H/absent.db}" \
+    GSP_CACHE="$1" GSP_MAIN="$PFX/main" GSP_CIRCUIT="$CIRC" \
+    GOOSE_RECIPE_PATH="$H/recipes" GOOSE_SHIM_CALLS="$1/goose.calls" \
+    GOOSE_SHIM_EXIT="$2" SHIM_PUSH_REPO="$PFX/main" \
+    bash -euo pipefail -c 'source "$1"; source "$2"' _ "$HLIB" \
+      "$H/s-fr006e.sh"
+}
+c="$H/c-fr006e"; mkdir -p "$c"
+fr006_push "$c" 124 >/dev/null 2>"$c/err" \
+  || fail "FR-006 a finished writer did not succeed: $(cat "$c/err")"
+head -1 "$c/fallback.log" | cut -f4 | grep -qx ok \
+  || fail "FR-006 push already met was not ok: $(cut -f4 \
+       "$c/fallback.log")"; ok
+grep -q 'finished, stream left open' "$c/err" \
+  || fail "FR-006 no 'stream left open' note: $(cat "$c/err")"; ok
+[[ $(grep -c . "$c/goose.calls") -eq 1 ]] \
+  || fail "FR-006 a finished writer stepped to the next rung"; ok
+
+# ...and when both hold at once - killed early AND the push already
+# met - `push` already met wins, by the precedence the one push
+# post-condition block states (round pr222 F1: it used to be carried
+# by the order two blocks sat in).
+c="$H/c-fr006f"; mkdir -p "$c"
+fr006_push "$c" 137 >/dev/null 2>"$c/err" \
+  || fail "FR-006 tiebreak did not succeed: $(cat "$c/err")"
+head -1 "$c/fallback.log" | cut -f4 | grep -qx ok \
+  || fail "FR-006 tiebreak: push already met must beat killed-early"; ok
+head -1 "$c/fallback.log" | cut -f4 | grep -qx fail \
+  && fail "FR-006 tiebreak classified fail"; ok
+grep -q 'finished, stream left open' "$c/err" \
+  || fail "FR-006 tiebreak note: $(cat "$c/err")"; ok
+[[ $(grep -c . "$c/goose.calls") -eq 1 ]] \
+  || fail "FR-006 tiebreak stepped to the next rung"; ok
+# Back to a plain recording shim: the two cases above are the only ones
+# with a git fixture for their shim to push into.
+cat > "$H/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "goose is ready"
+exit "${GOOSE_SHIM_EXIT:-0}"
+EOF
+chmod +x "$H/bin/goose"
+
 # --- FR-007: per-role --max-turns -------------------------------------
 cat > "$H/s-fr007.sh" <<'EOF'
 # v1.0.2 added the two authoring floors: spec-write 40 and
@@ -607,6 +738,11 @@ if [[ $1 == pr && $2 == view ]]; then
   for a in "$@"; do
     case "$a" in
       headRefName) echo feat/fixture; exit 0 ;;
+      # FR-017 (v1.0.6) asks GitHub for the PR's own head, so the shim
+      # has to answer it. `sl` below passes the fixture's head as
+      # GH_HEAD_OID, and one case overrides it to push the PR's head
+      # and the posted review's apart without touching any real ref.
+      headRefOid) echo "${GH_HEAD_OID:-}"; exit 0 ;;
       files) echo specs/FIXTURE_SPECIFICATION.md; exit 0 ;;
       reviews) echo "gsp:review round=1 sha=deadbeef"; exit 0 ;;
       body) echo "fixture body"; exit 0 ;;
@@ -636,6 +772,8 @@ sl() {   # sl <cache> <args...> -> run gsp specloop in the fixture
     GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
     GSP_IO="$H/bin/io" GSP_WORKTREES="$FX" GSP_SPECLOOP_MAX=1 \
     GOOSE_SHIM_CALLS="$cache/goose.calls" GH_COMMENTS="$cache/gh.comments" \
+    GH_HEAD_OID="${GH_HEAD_OID:-$FX_HEAD}" \
+    GSP_REVIEWS="$cache/reviews" \
     bash "$repo/bin/gsp" specloop "$@"
 }
 
@@ -678,6 +816,84 @@ grep -q 'head moved past the READY ack' "$c4/out" \
 grep -qx "sha=$FX_HEAD" "$c4/ready-ack-pr7" \
   || fail "FR-017 did not re-ack at the new head"; ok
 grep -q 'already READY' "$c4/out" && fail "FR-017 reported already READY"; ok
+# ...and the three runs above named no posted review at all (the io
+# shim's `head` answers empty), so none of them may claim staleness:
+# an unknown marker is not evidence (v1.0.6).
+grep -q 'the newest posted review saw' "$c/out" "$c3/out" "$c4/out" \
+  && fail "FR-017 an absent gsp:reviewed marker was read as stale"; ok
+
+# FR-017 (v1.0.6, issue #180): resuming starts with a REVIEW when the
+# newest posted review saw a different head. A manual `gsp specpr`
+# push moves the branch without touching the checkpoint, and the
+# checkpoint's phase is what used to decide alone - so on 2026-11-28
+# the author spent a whole round re-fixing findings the pushed commit
+# had already fixed. The marker is compared against the PR's own head,
+# the pair `stale_review_state` answers for `stale_review_guard` too.
+c5="$H/c-fr017b"; mkdir -p "$c5"
+printf 'phase=author\nround=1\nsha=%s\niteration=1\nupdated=seed\n' \
+  "$FX_HEAD" > "$c5/specloop-pr7.state"
+#
+# This fixture's reviewer cannot finish - `specreview` needs a review
+# clone and a base ref no shim here answers - so the invocation ends in
+# specloop's own halt. Which exit that is is not this requirement's
+# business (tests/telemetry-foundations takes the same view of the same
+# fixture limit); that the review was reached BEFORE any author call is.
+rc=0
+IO_HEAD=0000000000000000000000000000000000000000 \
+  sl "$c5" 7 >"$c5/out" 2>&1 || rc=$?
+grep_soon 'reviewing this tree before any author' "$c5/out" \
+  || fail "FR-017 a stale posted review did not force a review: \
+$(cat "$c5/out")"; ok
+grep -q 'resume phase: review' "$c5/out" \
+  || fail "FR-017 the review phase was not entered: $(cat "$c5/out")"; ok
+# The checkpoint said `author`; the marker is what moved it.
+grep -q -- '--- author iteration' "$c5/out" \
+  && fail "FR-017 an author iteration ran ahead of the stale review"; ok
+
+# ...and a marker that MATCHES the PR's head leaves the checkpoint's
+# own phase alone: the author still runs where the review is current.
+c6="$H/c-fr017c"; mkdir -p "$c6"
+printf 'phase=author\nround=1\nsha=%s\niteration=1\nupdated=seed\n' \
+  "$FX_HEAD" > "$c6/specloop-pr7.state"
+IO_HEAD="$FX_HEAD" sl "$c6" 7 >"$c6/out" 2>&1 \
+  || fail "FR-017 specloop failed on a current marker: $(cat "$c6/out")"
+grep -q 'the newest posted review saw' "$c6/out" \
+  && fail "FR-017 a current review was called stale: $(cat "$c6/out")"; ok
+grep -q 'resume phase: review' "$c6/out" \
+  && fail "FR-017 a matching marker still paid for a review"; ok
+
+# ...and both callers ask the SAME question. `stale_review_state` is the
+# one predicate `stale_review_guard` and `specloop` share now (round
+# pr222 F2); the two used to compare the pair themselves, and a
+# drift between those copies - one comparison, or one unknown-head rule,
+# changing without the other - is invisible from either caller alone.
+# So the predicate's three returns are asserted here directly.
+cat > "$H/s-fr017d.sh" <<'EOF'
+rc=0; out=$(stale_review_state 7) || rc=$?
+printf '%s|%s\n' "$rc" "$out"
+EOF
+mkdir -p "$H/c-fr017d"
+srs() {   # srs <marker-head> <pr-head> -> "<rc>|<reviewed> <current>"
+  GSP_CACHE="$H/c-fr017d" GSP_MAIN="$FX/main" GSP_REPO=fixture/repo \
+    GOOSE_RECIPE_PATH="$H/recipes" GSP_IO="$H/bin/io" \
+    IO_HEAD="$1" GH_HEAD_OID="$2" hard "$H/s-fr017d.sh"
+}
+ZERO=0000000000000000000000000000000000000000
+[[ $(srs "$FX_HEAD" "$FX_HEAD") == "1|$FX_HEAD $FX_HEAD" ]] \
+  || fail "FR-017 a current review is not rc 1 with both heads:
+$(srs "$FX_HEAD" "$FX_HEAD")"; ok
+[[ $(srs "$ZERO" "$FX_HEAD") == "0|$ZERO $FX_HEAD" ]] \
+  || fail "FR-017 a moved head is not rc 0 STALE with both heads:
+$(srs "$ZERO" "$FX_HEAD")"; ok
+# Both unknowns are rc 2 and print nothing: not staleness, and nothing
+# for a caller to mistake for a head.
+[[ $(srs "" "$FX_HEAD") == '2|' ]] \
+  || fail "FR-017 an absent marker is not rc 2 unknown:
+$(srs "" "$FX_HEAD")"; ok
+[[ $(srs "$FX_HEAD" "") == '2|' ]] \
+  || fail "FR-017 an unanswerable PR head is not rc 2 unknown:
+$(srs "$FX_HEAD" "")"; ok
+unset ZERO
 
 # --- FR-018/FR-019: the gate incident follows the baseline diff -------
 gate_log() {   # gate_log <path> <failing test name...>
@@ -960,8 +1176,18 @@ cat > "$H/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 if [[ $1 == api ]]; then echo 5000; exit 0; fi
 if [[ $1 == pr && $2 == list ]]; then
-  printf '1\thard/fr028-one\tMERGEABLE\tfirst open pr\n'
-  printf '2\thard/fr028-two\tMERGEABLE\tsecond open pr\n'
+  # ENS-GSP-INSTALL-001 FR-010 broadened status's one `pr list` call to
+  # `--state all --json ...` and captures the JSON, so the stub answers
+  # in that shape. What FR-028 asserts - every open PR listed, worktree
+  # or not, exit 0 - is unchanged.
+  printf '[{"number":1,"title":"first open pr","state":"OPEN",'
+  printf '"headRefName":"hard/fr028-one","mergeable":"MERGEABLE",'
+  printf '"isDraft":false,"baseRefName":"main","mergedAt":null,'
+  printf '"mergeCommit":null},'
+  printf '{"number":2,"title":"second open pr","state":"OPEN",'
+  printf '"headRefName":"hard/fr028-two","mergeable":"MERGEABLE",'
+  printf '"isDraft":false,"baseRefName":"main","mergedAt":null,'
+  printf '"mergeCommit":null}]\n'
   exit 0
 fi
 if [[ $1 == pr && $2 == view ]]; then

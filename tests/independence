@@ -1234,10 +1234,19 @@ grep -q '^WAITED chatgpt_codex/gpt-5.6-terra$' "$IC/out" \
 # GSP_SKEPTIC_PROVIDER/_MODEL pin was not refused by code. These three
 # cases are that interval closing.
 #
-# `skeptic` has no reviewer_pair seat and falls to ladder_for's catch-all
-# (luna, then the DashScope flash rung GSP_DASHSCOPE=0 drops), so its
-# rung list here is the pin plus luna - both openai, which is what makes
-# the same-family tail and the refusal reachable from one seed.
+# `skeptic` has no reviewer_pair seat, and from ENS-GSP-SKEPTIC-001
+# v1.3.0 (FR-033, OD-GSP-SKEPTIC-001-032) it no longer falls to
+# ladder_for's catch-all either: it JOINS the shared checking-role case,
+# so its rung list here is the pin plus terra, claude-sonnet-5[1m] and
+# the DashScope rung GSP_DASHSCOPE=0 drops.
+#
+# That is what case (b) below now proves, and it is the point of #216:
+# with a genuinely independent rung IN the ladder, the filter takes it
+# rather than settling for the same-vendor last resort. Under the old
+# catch-all the only tail was luna - openai, like the author - so the
+# Skeptic's fallback was always a same-vendor round. The last resort
+# itself is still driven, for the roles that still need it, at §7.3 and
+# §7.12 above and by the profile cases below.
 ISK="feat/sk chatgpt_codex/gpt-5.6-sol impl"
 # (a) the identical pin alone: refused, before any model call.
 ISEED_AUTHOR=$ISK
@@ -1254,19 +1263,26 @@ awk -F'\t' '$3=="independence"' "$IC/incidents.log" | grep -q . \
 irungs skip-independence | grep -qxF 'chatgpt_codex/gpt-5.6-sol' \
   || fail "FR-012 no drop row names the Skeptic's pin"; ok
 # (b) the ladder live: the pin is dropped as identical and FR-010's tail
-# carries the round on luna, the same family and a different model.
+# carries the round on the shared case's anthropic rung - a DIFFERENT
+# vendor from the author's, so the round is `verified` and not a
+# same-vendor last resort (FR-033, OD-GSP-SKEPTIC-001-032).
 ISEED_AUTHOR=$ISK
 irun "$I/s-serve.sh" GSP_REVIEW_BRANCH=feat/sk IRECIPE=skeptic \
   IPIN=chatgpt_codex IMODEL=gpt-5.6-sol
 ISEED_AUTHOR=""
 (( IRC == 0 )) || { cat "$IC/err"; fail "FR-010 the Skeptic's tail did" \
   "not carry the round"; }
-grep -q 'served=chatgpt_codex/gpt-5.6-luna' "$IC/out" \
-  || { cat "$IC/out"; fail "FR-010 the Skeptic's tail rung did not" \
+grep -q 'served=claude-acp/claude-sonnet-5\[1m\]' "$IC/out" \
+  || { cat "$IC/out"; fail "FR-033 the Skeptic's tail rung did not" \
        "serve: $(grep '^served=' "$IC/out")"; }; ok
-grep -q 'independence: same-vendor fallback' "$IC/out" \
-  || { cat "$IC/out"; fail "FR-014 the Skeptic's tail round is not a" \
-       "same-vendor fallback"; }; ok
+grep -q 'independence: verified' "$IC/out" \
+  || { cat "$IC/out"; fail "FR-033 the widened Skeptic ladder did not" \
+       "reach an independent rung"; }; ok
+# The whole of #216: the openai rung the old catch-all would have
+# settled for is still in the ladder, ahead of this one, and the filter
+# stepped PAST it to a vendor the author is not on.
+grep -q 'gpt-5.6-luna' "$IC/goose.calls" \
+  && fail "FR-033 the Skeptic settled for a same-vendor rung"; ok
 grep -q 'gpt-5.6-sol' "$IC/goose.calls" \
   && fail "FR-009 the Skeptic ran the model that wrote the branch"; ok
 # (c) FR-020's rung reaches the Skeptic too, last and filtered: with the

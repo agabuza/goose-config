@@ -1705,22 +1705,33 @@ skarm "$_SKCE" "$SK_HEAD4" "$SK_FILES" "$SK/env-fr021.json" SK_GOOSE_EXIT=1
   || fail "FR-021 a spent ladder wrote no skeptic-unavailable row"; ok
 grep -q '"verdict": "unavailable"' "$_SKCE/skeptic"/pr1-*.json \
   || fail "FR-021 the record does not carry verdict: unavailable"; ok
-# FR-014/FR-021: a fresh `unavailable` record, BEFORE its one retry has
-# been attempted, is not answered. Asserted at the helper, because the
-# arm spends that retry inside the same invocation (FR-033) and so can
-# never leave this state behind on disk.
+# FR-021 (v1.3.0, OD-GSP-SKEPTIC-001-032): an `unavailable` record is
+# written `answered: implicit-unavailable` by that ONE write, and reads
+# answered from the moment it exists. There is no retry window left for
+# it to sit in - the arm reached this verdict only after its one run
+# had walked the whole ladder - and no second call is needed to close
+# one. Before v1.3.0 this same write read NOT answered and `pending`,
+# which is what `gsp ready` refused at exit 7 until `record retried`
+# landed; both of those ops are gone with the retry.
 _SKU="$SK/unavail-fresh"; mkdir -p "$_SKU"
 python3 "$SKLIB_SRC" record write 1 "$SK_HEAD4" --cache "$_SKU" \
   --mode code --run 1 --digest dfresh --unavailable > /dev/null
 python3 "$SKLIB_SRC" record answered 1 "$SK_HEAD4" --cache "$_SKU" \
-  && fail "FR-021 an unretried 'unavailable' record reads as answered"; ok
+  || fail "FR-021 a fresh 'unavailable' record is not answered"; ok
 [[ $(python3 "$SKLIB_SRC" record resolution 1 "$SK_HEAD4" \
-       --cache "$_SKU") == pending ]] \
-  || fail "FR-021 an unretried 'unavailable' is not 'pending'"; ok
-# FR-033: the arm has spent its one retry - there is no named fallback
-# rung in this fixture, so there was nowhere to spend it - and the
-# record is therefore written `answered: implicit-unavailable`. The PR
-# is READY either way: this resolution never blocks (§5.7, §2.7).
+       --cache "$_SKU") == implicit-unavailable ]] \
+  || fail "FR-021 a fresh 'unavailable' does not resolve
+implicit-unavailable: $(python3 "$SKLIB_SRC" record resolution 1 \
+  "$SK_HEAD4" --cache "$_SKU")"; ok
+# The retry's own bookkeeping ops are gone with it, not merely unused.
+for _op in retried is-retried; do
+  python3 "$SKLIB_SRC" record "$_op" 1 "$SK_HEAD4" --cache "$_SKU" \
+    >/dev/null 2>&1 \
+    && fail "FR-033 'record $_op' still exists after the retry's removal"
+done; unset _op; ok
+# FR-033: the ladder the arm's one run walked is exhausted, so the
+# record is written `answered: implicit-unavailable`. The PR is READY
+# either way: this resolution never blocks (§5.7, §2.7).
 grep -q '"answered": "implicit-unavailable"' "$_SKCE/skeptic"/pr1-*.json \
   || fail "FR-033 a spent ladder did not resolve implicit-unavailable:
 $(cat "$_SKCE/skeptic"/pr1-*.json)"; ok
@@ -1731,9 +1742,11 @@ skready "$_SKCE" "$SK_HEAD4"
   || fail "FR-033 gsp ready still refused an implicit-unavailable head:
 $(tail -5 "$_SKCE/ready.err")"; ok
 # ... and the comment says so, in its own words and not only in the
-# `Default taken:` line (FR-033).
-grep -q 'could not run on either rung' "$_SKCE/posted" \
-  || fail "FR-033 the posted comment does not state the double failure:
+# `Default taken:` line (FR-033). "Any rung", not "either rung": the
+# ladder is the pin, the shared checking-role case and the named
+# fallback, which is more than two rungs on every profile (v1.3.6).
+grep -q 'could not run on any rung' "$_SKCE/posted" \
+  || fail "FR-033 the posted comment does not state the spent ladder:
 $(cat "$_SKCE/posted" 2>/dev/null)"; ok
 # 2. an envelope that cannot be extracted
 _SKCF="$SK/run-fr021-noenv"; mkdir -p "$_SKCF"
@@ -1747,8 +1760,8 @@ grep -q '"answered": "implicit-unavailable"' "$_SKCF/skeptic"/pr1-*.json \
 implicit-unavailable"; ok
 skready "$_SKCF" "$SK_HEAD4"
 [[ $SKRC -ne 7 ]] \
-  || fail "FR-033 gsp ready refused an invalid-envelope head that had
-already spent its retry"; ok
+  || fail "FR-033 gsp ready refused an invalid-envelope head whose
+ladder was already exhausted"; ok
 # 3. a `gh` call that fails
 _SKCG="$SK/run-fr021-gh"; mkdir -p "$_SKCG"
 skarm "$_SKCG" "" "$SK_FILES" "$SK/env-fr021.json"
@@ -1932,16 +1945,130 @@ skseedm() {
     --parsed "$c/env.json" --mode "$m" --run 1 --digest "d$h" > /dev/null
 }
 
-# --- FR-033: the one retry, on the named fallback rung ---------------
-# "Rung 0 plus the one named fallback", and never a third rung. WHICH of
-# the two spends the retry depends on how the first attempt failed, and
-# both shapes are driven here.
+# --- FR-033: the shared ladder, walked inside the one call -----------
+# v1.3.0 to v1.3.6 (OD-GSP-SKEPTIC-001-032, -033). The arm runs no
+# retry of its own any more: its single run walks the whole rung order
+# - the role's pin, the shared checking-role case `skeptic` now joins,
+# then GSP_SKEPTIC_FALLBACK_* last - and `unavailable` is what that one
+# call reports once none of them answered.
 #
-# Shape 1 - a RUNG failure. `goose_run` walks down to the named fallback
-# rung inside one call, because `skeptic` is in INDEP_CHECKING_ROLES and
-# `indep_fallback_vars` appends GSP_SKEPTIC_FALLBACK_* last (FR-024).
-# So the rung-0 failure is retried on that rung and THAT rung's verdict
-# is what gets posted - with no `implicit-unavailable` record.
+# `ladder_for skeptic` IS the checking-role ladder, not a case of its
+# own and not the catch-all it used to fall to. Asserted on the real
+# function, because the whole of issue #216 is which rungs exist: under
+# the catch-all a cooling-down Codex pin left the lane unavailable with
+# the Claude rung that could have answered never in the ladder at all.
+cat > "$SK/snip-ladder.sh" <<'EOF'
+for r in skeptic spec-review; do
+  ladder_for "$r" > "$GSP_CACHE/ladder-$r"
+done
+EOF
+sklib "$SK/snip-ladder.sh"
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-033 ladder_for did not run: $(tail -3 "$SKC/err")"; ok
+cmp -s "$SKC/ladder-skeptic" "$SKC/ladder-spec-review" \
+  || fail "FR-033 ladder_for skeptic does not match ladder_for
+spec-review:
+--- skeptic ---
+$(cat "$SKC/ladder-skeptic")
+--- spec-review ---
+$(cat "$SKC/ladder-spec-review")"; ok
+# ...and it is a real ladder, not two empty files comparing equal.
+[[ $(grep -c . "$SKC/ladder-skeptic") -ge 2 ]] \
+  || fail "FR-033 ladder_for skeptic has
+$(grep -c . "$SKC/ladder-skeptic") rung(s), want at least 2"; ok
+grep -q 'claude-acp' "$SKC/ladder-skeptic" \
+  || fail "FR-033 the widened ladder names no claude-acp rung - #216's
+whole point is that the rung which could answer is now in it:
+$(cat "$SKC/ladder-skeptic")"; ok
+# It is NOT the catch-all it used to fall to: that one led on luna.
+[[ $(head -1 "$SKC/ladder-skeptic") != *luna* ]] \
+  || fail "FR-033 ladder_for skeptic still leads on the catch-all's
+rung: $(head -1 "$SKC/ladder-skeptic")"; ok
+
+# --- FR-033 / OD-GSP-SKEPTIC-001-033 item 1: the claude-acp strip ----
+# Issue #215: every Skeptic run on a claude-acp rung ended
+# `unavailable`, because the strip was gated on the four-recipe
+# `_verdict_schema_recipe` list, which excludes `skeptic`, while
+# recipes/skeptic.yaml does carry a `response.json_schema`. goose then
+# registered `final_output`, the provider never exposed it to the
+# model, and the run burned its turns on the demand loop.
+#
+# `skeptic` is named BESIDE that list and not inside it, because the
+# list is also what the four `render` kinds branch on and the Skeptic is
+# deliberately not a fifth (OD-GSP-SKEPTIC-001-017). Both halves of
+# that are asserted, or "beside" could silently become "inside".
+cat > "$SK/snip-acp.sh" <<'EOF'
+_acp_strip_recipe skeptic && echo "strip=yes" || echo "strip=no"
+_verdict_schema_recipe skeptic && echo "verd=yes" || echo "verd=no"
+for r in pr-review spec-review spec-verify ready; do
+  _acp_strip_recipe "$r" && echo "strip-$r=yes" || echo "strip-$r=no"
+done
+_acp_strip_recipe impl && echo "strip-impl=yes" || echo "strip-impl=no"
+EOF
+sklib "$SK/snip-acp.sh"
+grep -qx 'strip=yes' "$SKC/out" \
+  || fail "FR-033 _acp_strip_recipe does not name skeptic:
+$(cat "$SKC/out")"; ok
+grep -qx 'verd=no' "$SKC/out" \
+  || fail "OD-GSP-SKEPTIC-001-033 skeptic was folded INTO
+_verdict_schema_recipe, not named beside it: $(cat "$SKC/out")"; ok
+for _r in pr-review spec-review spec-verify ready; do
+  grep -qx "strip-$_r=yes" "$SKC/out" \
+    || fail "FR-033 the strip lost $_r: $(cat "$SKC/out")"
+done; unset _r; ok
+grep -qx 'strip-impl=no' "$SKC/out" \
+  || fail "FR-033 the strip widened to a recipe with no schema:
+$(cat "$SKC/out")"; ok
+# The strip itself, on the REAL recipe: the `response:` block goes and
+# nothing else moves, so the copy is the same recipe minus goose's own
+# schema enforcement.
+cat > "$SK/snip-strip.sh" <<'EOF'
+_strip_response_recipe skeptic "$GSP_CACHE/stripped.yaml" || exit 1
+EOF
+sklib "$SK/snip-strip.sh"
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-033 the skeptic strip failed: $(tail -3 "$SKC/err")"; ok
+python3 - "$repo/recipes/skeptic.yaml" "$SKC/stripped.yaml" <<'PY' \
+  || fail "FR-033 skeptic.yaml's stripped copy is not the original
+minus response:"
+import sys, yaml
+orig = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+copy = yaml.safe_load(open(sys.argv[2], encoding="utf-8"))
+assert "response" in orig, "the recipe has no response: to strip"
+assert set(orig) - set(copy) == {"response"}, set(orig) - set(copy)
+assert not set(copy) - set(orig), set(copy) - set(orig)
+for key in copy:
+    assert copy[key] == orig[key], "%s moved" % key
+PY
+ok
+# FR-033 item 2: ONE home for the shape, and it is the recipe's own
+# prompt - a fenced `json` block naming FR-008's keys, which
+# `extract_candidate`'s fenced-block branch already reads. Asserted
+# against the STRIPPED copy, because that is the only run in which the
+# block is all the model gets.
+python3 - "$SKC/stripped.yaml" <<'PY' \
+  || fail "FR-033 the stripped skeptic recipe states no shape"
+import re, sys, yaml
+prompt = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))["prompt"]
+blocks = re.findall(r"```json\n(.*?)```", prompt, re.S)
+assert blocks, "no fenced json block in the prompt"
+body = "\n".join(blocks)
+for key in ("schema_version", "mode", "verdict", "points",
+            "doing_nothing_costs", "head", "ask_id"):
+    assert '"%s"' % key in body, "the block never names %s" % key
+for key in ("what", "alternative", "evidence", "area"):
+    assert '"%s"' % key in body, "a point's %s is unnamed" % key
+# FR-006: a push-back is not a review, so the review verdict's own
+# keys must not appear in the shape the model is handed.
+for key in ("findings", "severity", "coverage", "blocking_count"):
+    assert '"%s":' % key not in body, "the block names %s" % key
+PY
+ok
+# Shape 1 - a failed rung reaching the NEXT available one, inside the
+# one call. `goose_run` walks down because `skeptic` is in
+# INDEP_CHECKING_ROLES and `indep_fallback_vars` appends
+# GSP_SKEPTIC_FALLBACK_* last (FR-024). That rung's verdict is what
+# gets posted - with no `implicit-unavailable` record.
 cat > "$SK/bin/goose-flaky" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${SK_GOOSE_CALLS:-/dev/null}"
@@ -1970,50 +2097,91 @@ skarm "$_SKR1" "$SK_CORPUS_HEAD" "$SK_FILES" "$SK/env-fr033.json" \
   GSP_SKEPTIC_FALLBACK_MODEL=fbmodel \
   SK_FLAKY_FAIL=1 SK_FLAKY_COUNT="$_SKR1/flaky.n"
 [[ $SKRC -eq 0 ]] \
-  || fail "FR-033 the fallback-rung retry did not succeed ($SKRC):
+  || fail "FR-033 the next rung did not carry the run ($SKRC):
 $(tail -5 "$_SKR1/err")"; ok
 [[ $(cat "$_SKR1/flaky.n") -eq 2 ]] \
   || fail "FR-033 the arm asked $(cat "$_SKR1/flaky.n") rungs, want
-exactly 2 - rung 0 plus the one named fallback, never a third"; ok
+exactly 2 - the failed one and the next available one"; ok
 grep -q 'fbprov' "$_SKR1/goose.calls" \
-  || fail "FR-033 the retry did not run on the named fallback rung:
+  || fail "FR-033 the next rung was not the named fallback:
 $(grep -o '\-\-provider [a-z_]*' "$_SKR1/goose.calls")"; ok
+# FR-033: no rung is ever asked twice. Two rungs asked, two DISTINCT
+# provider/model pairs in the call log.
+[[ $(grep -o '\-\-provider [a-z_]* --model [a-z0-9.-]*' \
+       "$_SKR1/goose.calls" | sort -u | wc -l) -eq 2 ]] \
+  || fail "FR-033 a rung was asked twice:
+$(grep -o '\-\-provider [a-z_]* --model [a-z0-9.-]*' \
+    "$_SKR1/goose.calls")"; ok
 grep -q 'implicit-unavailable' "$_SKR1/skeptic"/pr1-*.json \
-  && fail "FR-033 a successful retry still wrote an
+  && fail "FR-033 a run the next rung answered still wrote an
 implicit-unavailable record"; ok
 grep -q 'verdict=PROCEED' "$_SKR1/posted" \
-  || fail "FR-033 the retry's own verdict was not posted:
+  || fail "FR-033 the answering rung's verdict was not posted:
 $(cat "$_SKR1/posted" 2>/dev/null)"; ok
+# FR-019: that run DID write a verdict, so it charges the cap - the
+# half of the new rule that still counts.
+[[ $(cat "$_SKR1/skeptic/pr1.runs") -eq 1 ]] \
+  || fail "FR-019 a run that wrote a verdict charged
+$(cat "$_SKR1/skeptic/pr1.runs") runs, want 1"; ok
 
-# Shape 1, both rungs failing: the record resolves
+# Shape 1, every rung failing: the record resolves
 # `answered: implicit-unavailable`, the comment says so, `gsp ready`
-# passes, and NO third rung is ever asked.
+# passes, and the run charges NOTHING against the cap (FR-019).
 _SKR1B="$SK/run-fr033-bothfail"; mkdir -p "$_SKR1B"
 skarm "$_SKR1B" "$SK_CORPUS_HEAD" "$SK_FILES" "$SK/env-fr033.json" \
   GSP_SKEPTIC_FALLBACK_PROVIDER=fbprov \
   GSP_SKEPTIC_FALLBACK_MODEL=fbmodel \
   SK_FLAKY_FAIL=9 SK_FLAKY_COUNT="$_SKR1B/flaky.n"
 [[ $SKRC -ne 0 ]] \
-  || fail "FR-021 a double rung failure exited 0"; ok
-[[ $(cat "$_SKR1B/flaky.n") -eq 2 ]] \
-  || fail "FR-033 a double rung failure asked $(cat "$_SKR1B/flaky.n")
-rungs, want exactly 2 - no third rung is ever tried"; ok
+  || fail "FR-021 a spent ladder exited 0"; ok
 grep -q '"answered": "implicit-unavailable"' \
   "$_SKR1B/skeptic"/pr1-*.json \
-  || fail "FR-033 a double rung failure did not resolve
+  || fail "FR-033 a spent ladder did not resolve
 implicit-unavailable: $(cat "$_SKR1B/skeptic"/pr1-*.json)"; ok
-grep -q 'could not run on either rung' "$_SKR1B/posted" \
-  || fail "FR-033 the comment does not state the double failure:
+grep -q 'could not run on any rung' "$_SKR1B/posted" \
+  || fail "FR-033 the comment does not state the spent ladder:
 $(cat "$_SKR1B/posted" 2>/dev/null)"; ok
 skready "$_SKR1B" "$SK_CORPUS_HEAD"
 [[ $SKRC -ne 7 ]] \
-  || fail "FR-033 gsp ready still refused after the retry was spent:
+  || fail "FR-033 gsp ready still refused an unavailable head:
 $(tail -5 "$_SKR1B/ready.err")"; ok
+# FR-019 (v1.3.0, issue #216): a run resolved `unavailable` writes no
+# verdict, so it leaves the counter UNCHANGED. This is the case the
+# owner's request rests on: before v1.3.0 three such runs spent
+# GSP_SKEPTIC_MAX_RUNS=3 and the fourth was refused over a budget
+# spent entirely on silence.
+[[ ! -r "$_SKR1B/skeptic/pr1.runs" \
+   || $(cat "$_SKR1B/skeptic/pr1.runs") -eq 0 ]] \
+  || fail "FR-019 an unavailable run charged
+$(cat "$_SKR1B/skeptic/pr1.runs") run(s) of the cap, want 0"; ok
+# FR-021: `implicit-unavailable` is TERMINAL for this head. A second
+# plain invocation - with the ladder now shimmed to answer - makes no
+# goose call at all and reprints the record it already has.
+cp "$SK/bin/goose.real" "$SK/bin/goose"
+: > "$_SKR1B/goose.calls"
+skarm "$_SKR1B" "$SK_CORPUS_HEAD" "$SK_FILES" "$SK/env-fr033.json"
+[[ ! -s "$_SKR1B/goose.calls" ]] \
+  || fail "FR-021 a re-run of a terminal unavailable head asked
+$(grep -c . "$_SKR1B/goose.calls") rung(s), want none:
+$(cat "$_SKR1B/goose.calls")"; ok
+grep -q '"answered": "implicit-unavailable"' \
+  "$_SKR1B/skeptic"/pr1-*.json \
+  || fail "FR-021 the re-run did not leave the same record standing:
+$(cat "$_SKR1B/skeptic"/pr1-*.json)"; ok
+cp "$SK/bin/goose-flaky" "$SK/bin/goose"
 
-# Shape 2 - an ENVELOPE failure. `goose_run` exits 0, so no rung was
-# asked twice; the arm's own loop spends the one retry on the named
-# rung. Here the first attempt answers with junk and the second with a
-# valid envelope, so the retry is the only thing that can produce it.
+# Shape 2 - an ENVELOPE failure. `goose_run` exits 0, so the ladder
+# never walked: one rung answered, with narration instead of an
+# envelope. That is `unavailable` now and nothing is re-asked - the
+# arm's own two-attempt loop is gone (FR-033). Before v1.3.0 this case
+# spent a second run on the named fallback rung, which is exactly the
+# second charge issue #216 objected to.
+#
+# What the old loop was really buying here was the claude-acp rung,
+# whose envelope failure was structural - no schema in the prompt, so
+# nothing named the shape. That is fixed at its cause now, in
+# `_acp_strip_recipe` and the recipe's own fenced block, and driven as
+# its own case below rather than paid for with a second run per head.
 cat > "$SK/bin/goose" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${SK_GOOSE_CALLS:-/dev/null}"
@@ -2032,23 +2200,99 @@ skarm "$_SKR1C" "$SK_CORPUS_HEAD" "$SK_FILES" "$SK/env-fr033.json" \
   GSP_SKEPTIC_FALLBACK_MODEL=fbmodel \
   SK_FLAKY_COUNT="$_SKR1C/flaky.n"
 cp "$SK/bin/goose.real" "$SK/bin/goose"
-[[ $SKRC -eq 0 ]] \
-  || fail "FR-033 the envelope retry did not succeed ($SKRC):
-$(tail -5 "$_SKR1C/err")"; ok
-[[ $(cat "$_SKR1C/flaky.n") -eq 2 ]] \
-  || fail "FR-033 the envelope retry asked $(cat "$_SKR1C/flaky.n")
-rungs, want exactly 2"; ok
+[[ $SKRC -ne 0 ]] \
+  || fail "FR-021 an envelope failure exited 0"; ok
+[[ $(cat "$_SKR1C/flaky.n") -eq 1 ]] \
+  || fail "FR-033 an envelope failure asked $(cat "$_SKR1C/flaky.n")
+rungs, want exactly 1 - the arm retries nothing of its own"; ok
 grep -q 'fbprov' "$_SKR1C/goose.calls" \
-  || fail "FR-033 the envelope retry did not use the named rung"; ok
-[[ $(cat "$_SKR1C/skeptic/pr1.runs") -eq 2 ]] \
-  || fail "FR-019/FR-033 the envelope retry charged
-$(cat "$_SKR1C/skeptic/pr1.runs") runs of the cap, want 2"; ok
-grep -q 'verdict=PROCEED' "$_SKR1C/posted" \
-  || fail "FR-033 the envelope retry's verdict was not posted"; ok
-grep -q 'implicit-unavailable' "$_SKR1C/skeptic"/pr1-*.json \
-  && fail "FR-033 a successful envelope retry wrote an
-implicit-unavailable record"; ok
+  && fail "FR-033 an envelope failure still spent the named fallback
+rung on a second attempt"; ok
+[[ $(skincident skeptic-unavailable) -ge 1 ]] \
+  || fail "FR-021 an envelope failure wrote no skeptic-unavailable
+row"; ok
+grep -q '"answered": "implicit-unavailable"' \
+  "$_SKR1C/skeptic"/pr1-*.json \
+  || fail "FR-021 an envelope failure did not resolve
+implicit-unavailable: $(cat "$_SKR1C/skeptic"/pr1-*.json)"; ok
+# FR-019: and it charged nothing, for the same reason - no verdict.
+[[ ! -r "$_SKR1C/skeptic/pr1.runs" \
+   || $(cat "$_SKR1C/skeptic/pr1.runs") -eq 0 ]] \
+  || fail "FR-019 an envelope failure charged
+$(cat "$_SKR1C/skeptic/pr1.runs") run(s) of the cap, want 0"; ok
 
+# ...and end to end: a claude-acp rung POSTS a valid envelope. The shim
+# replays the real provider's behaviour - handed a recipe that still
+# carries `response:` it fails the way review-108-REV.log did, with the
+# demand loop and no answer - so this case is red on the exact defect
+# #215 reported and green only once the strip reaches `skeptic`.
+_SKACP="$SK/run-fr033-acp"; mkdir -p "$_SKACP"
+cat > "$SK/bin/goose-acp" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${SK_GOOSE_CALLS:-/dev/null}"
+echo "goose is ready"
+rcp=""; prev=""
+for a in "$@"; do
+  [[ $prev == --recipe ]] && rcp=$a
+  prev=$a
+done
+if [[ -z $rcp || ! -r $rcp ]]; then
+  echo "no recipe argument to read"; exit 1
+fi
+# What the rung was ACTUALLY handed, recorded here: the copy lives in
+# a temp dir goose_run removes, so a later grep from the case would
+# read a path that no longer exists.
+{ printf 'recipe=%s\n' "$rcp"
+  grep -q '^response:' "$rcp" && echo "response=yes" || echo "response=no"
+  grep -q '```json' "$rcp" && echo "shape=yes" || echo "shape=no"
+} >> "${SK_ACP_RECIPE:-/dev/null}"
+# The §4.3 defect, replayed: a schema the provider cannot satisfy.
+if grep -q '^response:' "$rcp"; then
+  echo "You MUST call the \`final_output\` tool NOW"
+  echo "I've reached the maximum number of actions I can do"
+  exit 1
+fi
+# Stripped: the shape came from the prompt's own fenced block, so the
+# model answers as text - which is what FR-010 extracts in text mode.
+[[ -z ${SK_ENVELOPE:-} ]] || cat "$SK_ENVELOPE"
+exit 0
+EOF
+chmod +x "$SK/bin/goose-acp"
+cp "$SK/bin/goose-acp" "$SK/bin/goose"
+skarm "$_SKACP" "$SK_CORPUS_HEAD" "$SK_FILES" "$SK/env-fr033.json" \
+  GSP_SKEPTIC_PROVIDER=claude-acp \
+  'GSP_SKEPTIC_MODEL=claude-sonnet-5[1m]' \
+  SK_ACP_RECIPE="$_SKACP/acp.recipe"
+cp "$SK/bin/goose.real" "$SK/bin/goose"
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-033 a claude-acp rung did not answer ($SKRC):
+$(tail -8 "$_SKACP/err")"; ok
+grep -q 'verdict=PROCEED' "$_SKACP/posted" \
+  || fail "FR-033 a claude-acp rung posted no verdict:
+$(cat "$_SKACP/posted" 2>/dev/null)"; ok
+grep -q 'implicit-unavailable' "$_SKACP/skeptic"/pr1-*.json \
+  && fail "FR-033 a claude-acp rung still ended unavailable - the #215
+defect: $(cat "$_SKACP/skeptic"/pr1-*.json)"; ok
+# It ran a STRIPPED copy, not the recipe as it stands...
+[[ -r "$_SKACP/acp.recipe" ]] \
+  || fail "FR-033 the claude-acp rung read no recipe"; ok
+grep -qx 'response=no' "$_SKACP/acp.recipe" \
+  || fail "FR-033 the claude-acp rung was handed the schema:
+$(cat "$_SKACP/acp.recipe")"; ok
+grep -qx 'response=yes' "$_SKACP/acp.recipe" \
+  && fail "FR-033 some claude-acp rung was handed the schema:
+$(cat "$_SKACP/acp.recipe")"; ok
+# ...it ran a COPY, not recipes/skeptic.yaml edited in place...
+grep -q "^recipe=$SK/recipes/skeptic.yaml$" "$_SKACP/acp.recipe" \
+  && fail "FR-033 the strip ran the recipe in place:
+$(cat "$_SKACP/acp.recipe")"; ok
+grep -q '^response:' "$SK/recipes/skeptic.yaml" \
+  || fail "FR-033 the strip mutated the recipe on disk"; ok
+# ...and the copy still carried the prompt's own fenced shape block,
+# which is the only thing naming the shape on that run.
+grep -qx 'shape=yes' "$_SKACP/acp.recipe" \
+  || fail "FR-033 the stripped copy the rung ran states no shape:
+$(cat "$_SKACP/acp.recipe")"; ok
 # --- FR-034: a code-mode SLIMMER runs one automatic fix round -------
 _SKR2="$SK/run-fr034-slimmer"; mkdir -p "$_SKR2"
 skseedm "$_SKR2" cafe00000001 SLIMMER code
@@ -2365,11 +2609,39 @@ object present"
     || fail "FR-016 the $_a fixture does not report '$_a'"
 done; unset _case _v _rest _m _a _n _h; ok
 # The sixth: `implicit-unavailable`, which has no verdict in the enum.
+# v1.3.0: the `--unavailable` write carries it ITSELF, so there is no
+# not-answered state in between for FR-014 to report. The clause this
+# case used to drive - "a fresh `unavailable` record is not answered" -
+# is the one v1.3.0 removed from FR-014's acceptance along with the
+# retry window it described.
 _SKR9="$SK/run-fr014-unavail"; mkdir -p "$_SKR9"
 python3 "$SKLIB_SRC" record write 1 beef00000001 --cache "$_SKR9" \
   --mode code --run 1 --digest dbeef --unavailable > /dev/null
 python3 "$SKLIB_SRC" record answered 1 beef00000001 --cache "$_SKR9" \
-  && fail "FR-014 an unretried unavailable reports answered"; ok
+  || fail "FR-014 an unavailable record does not report answered"; ok
+grep -q '"answered": "implicit-unavailable"' \
+  "$(python3 "$SKLIB_SRC" record path 1 beef00000001 \
+       --cache "$_SKR9")" \
+  || fail "FR-021 the --unavailable write did not carry
+answered: implicit-unavailable by itself"; ok
+# ...detail included. The arm passes `--detail` to THIS write and makes
+# no `record resolve` call afterwards: one record, one write, never a
+# second rewrite whose only effect is this field.
+_SKR9D="$SK/run-fr014-unavail-detail"; mkdir -p "$_SKR9D"
+python3 "$SKLIB_SRC" record write 1 beef00000002 --cache "$_SKR9D" \
+  --mode code --run 1 --digest dbeef --unavailable \
+  --detail "no rung produced a valid envelope" > /dev/null
+grep -q '"resolution_detail": "no rung produced a valid envelope"' \
+  "$(python3 "$SKLIB_SRC" record path 1 beef00000002 \
+       --cache "$_SKR9D")" \
+  || fail "FR-021 the --unavailable write did not persist --detail:
+$(cat "$(python3 "$SKLIB_SRC" record path 1 beef00000002 \
+           --cache "$_SKR9D")")"; ok
+grep -q 'skeptic_rec resolve .*implicit-unavailable' "$repo/bin/gsp" \
+  && fail "FR-021 the arm still resolves an already-resolved
+unavailable record in a second write"; ok
+# ...and the explicit resolve stays idempotent over it, for the
+# resolutions FR-034 to FR-036 attach to a record written earlier.
 python3 "$SKLIB_SRC" record resolve 1 beef00000001 --cache "$_SKR9" \
   --answered implicit-unavailable > /dev/null
 python3 "$SKLIB_SRC" record answered 1 beef00000001 --cache "$_SKR9" \
@@ -2408,27 +2680,26 @@ for _case in 'PROCEED:spec:done implicit' \
     || fail "FR-033-FR-036 a $_m-mode $_v plans
 '$(skplan "$_SKPL/$_n" "$_h")', want '$_w'"
 done; unset _case _v _rest _m _w; ok
-# `unavailable` has no mode of its own in the enum, and its plan turns
-# on the ONE retry rather than on the mode: unspent is a stop the next
-# run of the same lane resumes, and spent is the resolution FR-033
-# names. Both modes are driven, because the record carries one.
+# `unavailable` has no mode of its own in the enum, and from v1.3.0 its
+# plan turns on NOTHING else either: there is one outcome, reached by
+# the one write. The two-state shape this case used to drive - `stop
+# unavailable-retry` until `record retried` landed, then `stop
+# implicit-unavailable` - went with the retry (FR-033). Both modes are
+# still driven, because the record carries one.
 for _m in spec code; do
   _n=$(( _n + 1 )); _h=$(printf 'd00d0000000%d' "$_n")
   mkdir -p "$_SKPL/$_n"
   python3 "$SKLIB_SRC" record write 1 "$_h" --cache "$_SKPL/$_n" \
     --mode "$_m" --run 1 --digest "d$_h" --unavailable > /dev/null
-  [[ $(skplan "$_SKPL/$_n" "$_h") == 'stop unavailable-retry' ]] \
-    || fail "FR-033 a $_m-mode unavailable with its retry unspent plans
-'$(skplan "$_SKPL/$_n" "$_h")', want 'stop unavailable-retry'"
-  # The retry spent but the resolution not yet written: the step died
-  # mid-way, so this is §5.9's transient stop and never a fall-through.
-  python3 "$SKLIB_SRC" record retried 1 "$_h" --cache "$_SKPL/$_n" \
-    > /dev/null
-  [[ $(skplan "$_SKPL/$_n" "$_h") == 'stop implicit-unavailable' ]] \
-    || fail "FR-033 a $_m-mode unavailable whose retry is spent but
-whose resolution was never written plans
-'$(skplan "$_SKPL/$_n" "$_h")', want 'stop implicit-unavailable'"
+  [[ $(skplan "$_SKPL/$_n" "$_h") == 'done implicit-unavailable' ]] \
+    || fail "FR-033 a $_m-mode unavailable plans
+'$(skplan "$_SKPL/$_n" "$_h")', want 'done implicit-unavailable'"
 done; unset _m
+# And `planned_resolution` itself knows no retry state any more: the
+# word is gone from the library, not merely unreachable through the
+# write above.
+grep -q 'unavailable-retry' "$SKLIB_SRC" \
+  && fail "FR-033 'unavailable-retry' survives in $SKLIB_SRC"; ok
 # Every RESOLVED record: nothing left to run. `parked` is the single
 # exception - it owes the operator its report every time (FR-036).
 for _case in 'implicit-unavailable:done' 'auto-slimmer:done' \
@@ -4243,16 +4514,168 @@ for _k in skeptic-stop skeptic-auto-slimmer skeptic-auto-proceed \
     || fail "FR-043 a SLIMMER ask wrote a $_k row - ask mode writes
 only five of FR-027's nine kinds"
 done; unset _k; ok
-_new=$(git -C "$repo" diff -U0 "${SKBASE:-HEAD}...HEAD" -- bin/gsp \
-         libexec recipes 2>/dev/null | grep '^+[^+]' \
-       | grep -oE 'GSP_[A-Z0-9_]+' | sort -u \
-       | grep -v -F -f <(git -C "$repo" show \
-           "${SKBASE:-HEAD}:bin/gsp" 2>/dev/null \
-         | grep -oE 'GSP_[A-Z0-9_]+' | sort -u) || true)
-[[ -z $_new || $_new == GSP_MAX_TURNS_SKEPTIC_ASK ]] \
-  || fail "FR-043 this unit introduced GSP_* names beyond
-GSP_MAX_TURNS_SKEPTIC_ASK: $_new"; ok
-unset _new
+# Scoped the way FR-031's and FR-041's diff halves above are, and for
+# the same reason: this is an assertion about the Skeptic's OWN
+# implementing PR - the one that adds libexec/gsp-skeptic - but SKBASE
+# resolves to whatever the current branch's base is, which on any later
+# branch is that branch's own base and never this unit's. Unscoped it
+# read every later PR's new GSP_* name as an FR-043 regression: PR #220
+# added GSP_LANE, touched no Skeptic file at all, and took the whole of
+# `bash tests/run` down here on the strength of that.
+if [[ -n $SKBASE ]] && printf '%s\n' "$SKMINE" \
+     | grep -Fxq libexec/gsp-skeptic; then
+  _new=$(git -C "$repo" diff -U0 "$SKBASE...HEAD" -- bin/gsp \
+           libexec recipes 2>/dev/null | grep '^+[^+]' \
+         | grep -oE 'GSP_[A-Z0-9_]+' | sort -u \
+         | grep -v -F -f <(git -C "$repo" show \
+             "$SKBASE:bin/gsp" 2>/dev/null \
+           | grep -oE 'GSP_[A-Z0-9_]+' | sort -u) || true)
+  [[ -z $_new || $_new == GSP_MAX_TURNS_SKEPTIC_ASK ]] \
+    || fail "FR-043 this unit introduced GSP_* names beyond
+GSP_MAX_TURNS_SKEPTIC_ASK: $_new"
+  unset _new
+fi
+ok
+
+# --- FR-043 / OD-GSP-SKEPTIC-001-033 item 3: no `$pr` in ask mode ----
+# `bin/gsp` is `set -u`, and `$pr` is UNSET at ask time - there is no PR
+# before the brief is drafted from. Issue #215: the ask-mode retry read
+# `$pr` in its note, so a local Goose failure during an ask died with
+# "pr: unbound variable" instead of the reason, and the arm's own stop
+# never printed. The retry is gone (FR-033); the remaining path that
+# can read `$pr` on an ask is the local-failure stop, driven here.
+#
+# A `goose` that exits non-zero WITHOUT the ready banner is classified
+# `local` (ENS-GSP-LADR-001 FR-012), which is the branch in question.
+cat > "$SK/bin/goose-nolocal" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${SK_GOOSE_CALLS:-/dev/null}"
+echo "could not start the provider" >&2
+exit 1
+EOF
+chmod +x "$SK/bin/goose-nolocal"
+cp "$SK/bin/goose" "$SK/bin/goose.keep"
+cp "$SK/bin/goose-nolocal" "$SK/bin/goose"
+skaskrun fr043-local define 'Price-sort the widget list, option five.'
+cp "$SK/bin/goose.keep" "$SK/bin/goose"
+[[ $SKRC -ne 0 ]] \
+  || fail "FR-043 a local Goose failure let the ask arm continue"; ok
+grep -qE 'unbound variable|pr: unbound' "$SKC/err" \
+  && fail "FR-043 the ask-mode stop read \$pr under set -u (#215 item
+3): $(grep -nE 'unbound' "$SKC/err" | head -3)"; ok
+# ...and it stopped for the RIGHT reason, naming the ask id, which is
+# what reading `$pr` used to hide.
+grep -q "$(skaid)" "$SKC/err" \
+  || fail "FR-043 the ask-mode local stop does not name the ask id:
+$(tail -6 "$SKC/err")"; ok
+[[ $(skrecipe spec-write) -eq 0 ]] \
+  || fail "FR-043 a local failure still drafted"; ok
+# The arm reads no `$pr` on any ask path at all, asserted on the source
+# as well as behaviourally: every `$pr` in the one call's region sits
+# under a `(( sk_ask ))` guard or in a PR-only branch, so there is no
+# second #215 waiting on an injection no case happens to drive.
+python3 - "$repo/bin/gsp" <<'PY' \
+  || fail "FR-043 an ask-reachable line reads \$pr under set -u"
+import re, sys
+src = open(sys.argv[1], encoding="utf-8").read().splitlines()
+# The region: the one `goose_run skeptic` call to the end of the
+# unavailable resolution that follows it.
+start = next(i for i, l in enumerate(src) if "goose_run skeptic" in l)
+end = next(i for i, l in enumerate(src[start:], start)
+           if "verdict_rewritten" in l)
+depth_guard = False
+for i in range(start, end):
+    line = src[i]
+    if re.search(r"\(\(\s*sk_ask\s*\)\)", line):
+        depth_guard = True
+    if "$pr" not in line or line.lstrip().startswith("#"):
+        continue
+    # Every surviving `$pr` must sit after an `(( sk_ask ))` branch
+    # that selected the PR path for it.
+    assert depth_guard, "bin/gsp:%d reads $pr with no sk_ask guard: %s" \
+        % (i + 1, line.strip())
+PY
+ok
+
+# --- FR-043 / item 4: ONE ask id per brief, after @file expansion ----
+# Issue #215: `skeptic_ask_gate` hashed the literal `@brief.md` while
+# `gsp skeptic --ask` hashed the file's CONTENT, so one brief was filed
+# under two ids - the gate then looked up a record the ask had written
+# elsewhere, found none, and the arm re-asked on every invocation.
+_SKAF="$SK/ask-file"; mkdir -p "$_SKAF"
+printf 'Price-sort the widget list, from a file.\n' > "$_SKAF/brief.md"
+# The id `gsp skeptic --ask` computes for the file, which is the one
+# every arm must agree with.
+skaskrun fr043-askid-direct skeptic --ask "@$_SKAF/brief.md"
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-043 an @file ask failed: $(tail -5 "$SKC/err")"; ok
+_SKAF_ID=$(skaid)
+[[ $_SKAF_ID =~ ^[0-9a-f]{12}$ ]] \
+  || fail "FR-043 an @file ask printed no ask id: '$_SKAF_ID'"; ok
+# ...and no arm may die looking the file up, which is the other half of
+# item 4: a gate that passed `@file` through to a python digest got a
+# FileNotFoundError, not a wrong id.
+grep -qE 'FileNotFoundError|No such file' "$SKC/err" \
+  && fail "FR-043 an @file brief raised a lookup error:
+$(grep -nE 'FileNotFoundError|No such file' "$SKC/err" | head -3)"; ok
+# `define`, end to end over the same @file brief: the record the gate
+# and the ask agree on is filed under that one id. This is the case
+# that exercises the whole hand-off - gate hashes, ask re-reads, record
+# is looked up - and not just the digest.
+skaskrun fr043-askid-define define "@$_SKAF/brief.md"
+grep -qE 'FileNotFoundError|No such file' "$SKC/err" \
+  && fail "FR-043 define's @file brief raised a lookup error:
+$(grep -nE 'FileNotFoundError|No such file' "$SKC/err" | head -3)"; ok
+[[ -r "$SKC/skeptic/ask-$_SKAF_ID.json" ]] \
+  || fail "FR-043 define filed its ask under an id other than
+$_SKAF_ID (item 4): $(ls "$SKC/skeptic"/ask-*.json 2>/dev/null \
+    | xargs -n1 basename 2>/dev/null)"; ok
+# One brief, one id - never two records for one ask, which is exactly
+# what the two-digest bug produced.
+[[ $(ls "$SKC/skeptic"/ask-*.json 2>/dev/null | wc -l) -eq 1 ]] \
+  || fail "FR-043 define filed $(ls "$SKC/skeptic"/ask-*.json | wc -l)
+ask records for one brief"; ok
+# And every brief arm agrees on it. Driven at the SHARED gate every one
+# of them calls - `skeptic_ask_gate <arm> <brief>` - because that is
+# where FR-043 puts the rule and where the five arms have exactly one
+# implementation between them. The seam is off, so each call computes
+# its id and returns without a model call, which is what isolates the
+# digest from the four arms' very different fixtures.
+cat > "$SK/snip-askid.sh" <<'EOF'
+for a in define specnew specpr feature impl; do
+  skeptic_ask_gate "$a" "$ASKF" > /dev/null 2>&1
+  printf '%s %s\n' "$a" "$ASK_ID" >> "$GSP_CACHE/ids"
+done
+EOF
+sklib "$SK/snip-askid.sh" GSP_SKEPTIC=off ASKF="@$_SKAF/brief.md"
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-043 the shared ask gate failed over an @file brief:
+$(tail -5 "$SKC/err")"; ok
+[[ $(wc -l < "$SKC/ids") -eq 5 ]] \
+  || fail "FR-043 only $(wc -l < "$SKC/ids") of the five brief arms
+computed an ask id: $(cat "$SKC/ids")"; ok
+while read -r _a _id; do
+  [[ $_id == "$_SKAF_ID" ]] \
+    || fail "FR-043 '$_a' computed ask id '$_id', want '$_SKAF_ID' -
+one brief must file one id in every arm (item 4)"
+done < "$SKC/ids"; unset _a _id
+ok
+# The same gate over the brief's TEXT computes that id too, so an arm
+# that expanded `@file` itself before calling the gate - `specnew` and
+# `specpr` both do - lands on the same record as one that did not.
+cat > "$SK/snip-asktext.sh" <<'EOF'
+skeptic_ask_gate define "$(cat "${ASKF#@}")" > /dev/null 2>&1
+printf '%s\n' "$ASK_ID" > "$GSP_CACHE/text-id"
+EOF
+sklib "$SK/snip-asktext.sh" GSP_SKEPTIC=off ASKF="@$_SKAF/brief.md"
+[[ $(cat "$SKC/text-id") == "$_SKAF_ID" ]] \
+  || fail "FR-043 the gate hashed an @file brief and its own text to
+different ids: $(cat "$SKC/text-id") vs $_SKAF_ID"; ok
+# And the gate hands the ask the file it hashed, never the raw argument
+# a second `read_arg` would expand again.
+grep -q 'skeptic --ask "@\$bf"' "$repo/bin/gsp" \
+  || fail "FR-043 skeptic_ask_gate does not hand the ask the file it
+hashed (item 4)"; ok
 grep -q 'skeptic)                            printf 1500 ;;' \
   "$repo/bin/gsp" \
   || fail "FR-043 the Skeptic's timeout row moved - ask mode must take
