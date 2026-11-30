@@ -9,9 +9,9 @@ owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
 written instruction to PR #223 (constitution H-07), taking effect on that PR's
 merge (§8.3). Accepting ADOPT does not ratify the other seven delegated records,
 `-002` to `-008`, which stay `proposed` calls at the defaults §5 is drafted to
-(ENS-WORKFLOW-001 FR-020) and gate nothing. v1.0.3 fixes PR #223's own round 1,
-F1 (H-01 width) and F2 (FR-027/`-010`'s scope, dropping the §5.4 claim).
-**Version:** 1.0.3
+(ENS-WORKFLOW-001 FR-020) and gate nothing. v1.0.4 fixes round 2's F1:
+§5.4/FR-004 name `status_block()`, not `status_line()`, matching FR-027.
+**Version:** 1.0.4
 **Date:** 2026-11-19
 **Owners:** the repository owner — adoption, and the eight delegated
 calls of §0.4 should they wish to reverse any; no other approver.
@@ -30,7 +30,7 @@ runs beside); ENS-GSP-CONT-001 (FR-006 the per-PR case file that holds
 the single-use override marker); ENS-GSP-SKILL-001 (FR-003 and FR-019,
 the operator skill and its drift guard); ENS-GSP-METRICS-001 (§5.6, the
 threshold surface §9 hands its metric to).
-**History:** see specs/changes/, newest v1.0.3
+**History:** see specs/changes/, newest v1.0.4
 
 ## 0. Document control and precedence
 
@@ -443,11 +443,11 @@ them is reimplemented.
   this rule plus the three classes it drops (README, constitution,
   change files) and minus the two it must judge differently (records,
   state).
-- **`status_line()`** (`bin/gsp:3814-3816`) — the `**Status:**` line
+- **`status_line()`** (`bin/gsp:4598-4599`) — the `**Status:**` line
   plus its continuation lines, stopping at the next `**` line or the
-  next blank line. §5.4's **status block** is defined as exactly this
-  function's output, so the guard and the `prbody` parameter
-  (`bin/gsp:7825`) can never read different text.
+  next blank line; it feeds the `prbody` parameter (`bin/gsp:7825`).
+  §5.4's **status block** is `status_block()`'s output
+  (`libexec/gsp-freeze:356-370`), which extends this rule per FR-027.
 - **`state_map()` / `state_is_open()`**
   (`libexec/gsp-spec-index:62-75`) — a record or register state word
   mapped onto the §2.6 enum, with `accepted`/`superseded` counted as
@@ -746,10 +746,10 @@ gsp: #71 amends a specification inside an implementation PR.
 ### 5.4 Guard 2: "agreed", machine-checkable
 
 The subject is the **status block** of the document **as it stands on
-the base branch** — `status_line()`'s output (`bin/gsp:3814-3816`),
-read from `git show origin/<base>:<path>`, never from the caller's
-working tree. Reading the working copy is how a branch could author its
-own permission.
+the base branch** — `status_block()`'s output
+(`libexec/gsp-freeze:356-370`), read from `git show
+origin/<base>:<path>`, never from the caller's working tree. Reading
+the working copy is how a branch could author its own permission.
 
 **Step 0 — merged.** The document MUST resolve at
 `origin/<base>:<path>`. `gsp build` already gets this for free:
@@ -1329,8 +1329,8 @@ the header removed is frozen, an `A` under `decisions/` is allowed, an
 `specs/x/mocks/m.html` is frozen.
 
 **FR-004.** `gsp-freeze agreed --main <dir> --base <ref> --spec <path>`
-reads the document at `<base>:<path>`, extracts the status block by
-`status_line()`'s rule (`bin/gsp:3814-3816`), applies §5.4's five steps
+reads the document at `<base>:<path>`, extracts the status block with
+`status_block()` (FR-027's bullet rule), applies §5.4's five steps
 including the record lookup, and prints one line:
 
 ```text
