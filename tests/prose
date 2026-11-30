@@ -84,41 +84,41 @@ used = "{{ prose_rule" in (d.get("instructions") or "") \
 assert used, "%s declares prose_rule and never uses it" % path
 PY
 done; ok
-# Every call site of those ten hands it over, the way `constitution` is
-# handed over - the parameter is useless if the caller never fills it.
-python3 - "$repo/bin/gsp" "${PROSE_RECIPES[@]}" <<'PY' \
-  || fail "FR-002 a call site of a §5 recipe hands no prose_rule"
-import re, sys
-src = open(sys.argv[1], encoding="utf-8").read()
-recipes = set(sys.argv[2:])
-# A call site is `goose_run <recipe>` plus every backslash-continued
-# line under it - the one argv list that invocation builds.
-calls = 0
-lines = src.split("\n")
-# `goose_run "$review_recipe"` is the one call site §5's four review
-# recipes share, so its own variable name counts as all four.
-VARIABLE_SITES = {'$review_recipe'}
+# The parameter is useless if nobody fills it, and thirteen call sites
+# filling it is thirteen places to forget. ONE dispatcher does it:
+# goose_run appends it for the recipes its allowlist names, and no call
+# site hands it at all.
+python3 - "$repo/bin/gsp" <<'PY' \
+  || fail "FR-002 goose_run does not hand the prose rule over"
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
+at = next(i for i, l in enumerate(lines) if l.startswith("goose_run() {"))
+end = next(i for i in range(at + 1, len(lines)) if lines[i] == "}")
+body = "\n".join(lines[at:end])
+assert 'if prose_recipe "$recipe"; then' in body, \
+    "goose_run never tests the recipe it runs against the allowlist"
+assert 'args+=(--params prose_rule="$(prose_rule_text)")' in body, \
+    "goose_run appends no prose_rule parameter"
+# By hand nowhere else: the dispatcher is the parameter's only source.
 for i, line in enumerate(lines):
-    m = re.search(r'goose_run "?(\$?[a-z_-]+)', line)
-    if not m:
+    if at <= i < end or "prose_rule=" not in line:
         continue
-    name = m.group(1)
-    if name not in recipes and name not in VARIABLE_SITES:
-        continue
-    calls += 1
-    block, j = line, i
-    while lines[j].rstrip().endswith("\\"):
-        j += 1
-        block += "\n" + lines[j]
-    assert "--params prose_rule=" in block, \
-        "%s call at bin/gsp:%d hands no prose_rule:\n%s" % (
-            name, i + 1, block)
-assert calls >= len(recipes), "found only %d call sites" % calls
-assert any('goose_run "$review_recipe"' in l for l in lines), \
-    "the shared review call site is gone - this check no longer covers it"
-print("ok %d call sites" % calls)
+    raise AssertionError(
+        "bin/gsp:%d hands prose_rule by hand: %s" % (i + 1, line.strip()))
 PY
 ok
+# And the allowlist is §5's ten, no more: the declaration and the
+# membership test as bin/gsp writes them, evaluated.
+_PRFN=$(sed -n '/^PROSE_RECIPES=(/,/^}/p' "$repo/bin/gsp")
+for _r in "${PROSE_RECIPES[@]}"; do
+  bash -c "$_PRFN"$'\n'"prose_recipe $_r" \
+    || fail "FR-002 the goose_run allowlist omits $_r"
+done; ok
+for _r in skeptic ready route intake retro wfcheck; do
+  ! bash -c "$_PRFN"$'\n'"prose_recipe $_r" \
+    || fail "FR-002 the allowlist includes $_r, which writes no prose"
+done; ok
+unset _r _PRFN
 # The example, applied: skeptic_gate()'s comment is three lines and
 # cites an FR id (§2 measured fourteen over a twelve-line function).
 python3 - "$repo/bin/gsp" <<'PY' || fail "FR-002 skeptic_gate() comment"
