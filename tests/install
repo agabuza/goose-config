@@ -687,6 +687,20 @@ $out10b"; ok
 grep -qx '#11  MERGEABLE' <<<"$out10b" \
   || fail "FR-010 open-PR listing lost when no PR is merged:
 $out10b"; ok
+# H-02 resolution, and round 2 (F1): gsp-status-prs is found through
+# the two locations every helper above it uses, and through NO new
+# `GSP_*` override - ENS-GSP-SKEPTIC-001 FR-043's acceptance freezes
+# that namespace corpus-wide, so a reintroduced `GSP_STATUS_PRS_LIB`
+# would red `tests/skeptic` instead of this arm.
+grep -q 'GSP_STATUS_PRS_LIB' "$repo/bin/gsp" \
+  && fail "FR-010 bin/gsp reintroduced a GSP_STATUS_PRS_LIB override -
+FR-043 freezes the GSP_* namespace"; ok
+sed -n '/^STATUS_PRS_LIB=/,/^done$/p' "$repo/bin/gsp" \
+  | grep -c 'gsp-status-prs' | grep -qx 2 \
+  || fail "FR-010 the gsp-status-prs lookup is no longer the
+two-location form:
+$(sed -n '/^STATUS_PRS_LIB=/,/^done$/p' "$repo/bin/gsp")"; ok
+
 unset want10 ln_nl ln_pr st10 st10b out10 out10b recent stale
 unset LANDED STRANDED
 

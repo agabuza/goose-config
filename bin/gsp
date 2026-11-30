@@ -4199,14 +4199,18 @@ if [[ -z $RETRO_LEDGER_LIB ]]; then
 fi
 # ENS-GSP-INSTALL-001 FR-010: `status` parses its one `gh pr list`
 # capture through gsp-status-prs (house rule H-02), resolved the same
-# two-location way as every helper above it.
-STATUS_PRS_LIB=${GSP_STATUS_PRS_LIB:-}
-if [[ -z $STATUS_PRS_LIB ]]; then
-  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-status-prs" \
-            "$HOME/.local/libexec/gsp-status-prs"; do
-    if [[ -r $_k ]]; then STATUS_PRS_LIB=$_k; break; fi
-  done
-fi
+# two-location way as every helper above it, minus the per-helper
+# `GSP_*_LIB` first rung. Two reasons: ENS-GSP-SKEPTIC-001 FR-043's
+# acceptance freezes the `GSP_*` namespace against every diff in this
+# corpus (tests/skeptic), and the rung would be dead weight anyway -
+# GSP_LIBEXEC_DIR is computed from bin/gsp's own path (line 887), so a
+# checkout already resolves to its own libexec/gsp-status-prs. H-02
+# asks for Python under libexec/ with a test, not for an override.
+STATUS_PRS_LIB=
+for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-status-prs" \
+          "$HOME/.local/libexec/gsp-status-prs"; do
+  if [[ -r $_k ]]; then STATUS_PRS_LIB=$_k; break; fi
+done
 # ENS-GSP-TELE-001 FR-018/FR-020: pruning rows out of three files by a
 # timestamp window, and tallying `fallback.log` inside one, is parsing
 # and comparison rather than string plumbing, so it lives in Python
