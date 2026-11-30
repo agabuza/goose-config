@@ -222,7 +222,8 @@ declare -A SUBCMD_USAGE=(
   # ENS-GSP-SKEPTIC-001 FR-001/FR-028 item 1. One bounded run, safe to
   # re-run: a second invocation at the same head prints the record and
   # exits 0 with no model call and no second comment.
-  [skeptic]='usage: gsp skeptic <pr>   (cloud, read-only)
+  [skeptic]='usage: gsp skeptic <pr> | gsp skeptic --ask <brief>
+     (cloud, read-only)
      One blocking push-back on a PR that already reached READY: does the
      change make sense here, and is there a slimmer way? Posts exactly
      one comment and writes one record per head. Every verdict is
@@ -233,7 +234,14 @@ declare -A SUBCMD_USAGE=(
      resolution did not finish in this run; re-running clears it.
      "gsp decide <pr> --skeptic proceed|slimmer" is an optional
      override, never a required step.
-     GSP_FORCE=1 spends a second call on a head already judged.'
+     GSP_FORCE=1 spends a second call on a head already judged.
+     --ask <brief> is ask mode (FR-037, §5.13): the MANDATORY first step
+     of every lane that starts new work from an owner brief, asked of
+     the brief and a map of the repository before anything is drafted.
+     It prints its ask id first, posts no comment, and resolves itself -
+     PROCEED continues, SLIMMER feeds its points to the drafting call
+     that was already going to run, RECONSIDER stops before any
+     drafting and the arm exits 0.'
   # ENS-GSP-SPECQ-001 FR-020 item 1. `paraphrase` takes a PR number OR a
   # document, so its guard is `reading`'s shape - help first, then
   # need_pr on the numeric branch only. The row is here because this map
@@ -3588,9 +3596,167 @@ skeptic_on() {
 # FR-032: every command that skips the step because the seam is off
 # leaves one row naming the arm and the PR, so a window with no Skeptic
 # verdicts can always say why (§9 counts this against ready acks).
-skeptic_skip_row() {   # skeptic_skip_row <arm> <pr> [detail]
-  incident skeptic-skipped "${1:-?} pr#${2:-?}" skipped \
-    "${3:-GSP_SKEPTIC=off}"
+# FR-043: ask mode shares this row and this function - there is no
+# ask-only seam and no second incident kind. An ask names its ASK ID in
+# place of a PR, passed as `ask:<askid>`, and every other caller keeps
+# the `pr#<n>` subject it already wrote.
+skeptic_skip_row() {   # skeptic_skip_row <arm> <pr|ask:<askid>> [detail]
+  local what=${2:-?} detail=${3:-GSP_SKEPTIC=off}
+  case "$what" in
+    ask:*) detail="ask=${what#ask:} $detail"; what="ask#${what#ask:}" ;;
+    *)     what="pr#$what" ;;
+  esac
+  incident skeptic-skipped "${1:-?} $what" skipped "$detail"
+}
+# ---------------------------------------------------------------------------
+# ENS-GSP-SKEPTIC-001 §5.13: ask mode, the Skeptic before any drafting
+#
+# The ask is keyed on an ASK ID and on nothing else - there is no PR and
+# no head at this point, which is the whole reason the question is asked
+# here (FR-037). `skeptic_ask_rec` is `skeptic_rec`'s ask twin and the
+# `--ask` flag is what keeps the two record reads apart (FR-042).
+skeptic_ask_rec() {   # skeptic_ask_rec <op> <ask-id> [flags...]
+  require_skeptic_lib
+  python3 "$SKEPTIC_LIB" record "$@" --ask --cache "$CACHE"
+}
+# FR-037: the id, over the target repository and the brief text. The
+# brief goes in through a FILE and never through argv - it is the one
+# input here that can exceed what one argv string may carry.
+skeptic_ask_id() {   # skeptic_ask_id <brief-file>
+  require_skeptic_lib
+  python3 "$SKEPTIC_LIB" askid --repo "$REPO" --brief "$1"
+}
+# FR-038/FR-040: the one gate every arm that starts new work from an
+# owner brief calls, FIRST - before any `goose_run` that drafts or
+# researches, and before any `git` write.
+#
+# It sets two variables the caller then hands to its own drafting call,
+# and it is the ONLY place either is written:
+#
+#   ASK_ID      the id this arm's ask is filed under, for the PR body
+#               block the arm appends later (FR-041);
+#   ASK_POINTS  the `ask_points` parameter - R1's advisory input - or
+#               the one sentence saying there was none.
+#
+# The three outcomes are FR-040's and no fourth exists: PROCEED and
+# SLIMMER both RETURN, so the arm drafts; a RECONSIDER with no owner
+# override prints its block and EXITS 0 without drafting. None of the
+# three waits on a command (§2.7).
+# `ASK_POINTS` is EMPTY where there are none - not the word "none".
+# Every drafting recipe guards its block on `{% if ask_points %}`, so an
+# empty value omits the block entirely rather than printing a heading
+# over a sentence saying there is nothing under it.
+ASK_ID=""
+ASK_POINTS=""
+skeptic_ask_gate() {   # skeptic_ask_gate <arm> <brief>
+  local arm=$1 brief=$2 bf aid plan rec
+  ASK_ID=""; ASK_POINTS=""
+  bf=$(mktemp "${TMPDIR:-/tmp}/gsp-ask-brief.XXXXXX")
+  printf '%s' "$brief" > "$bf"
+  # §5.13's step 1: an empty brief is a refusal and not an ask, and the
+  # helper is what refuses - this gate never invents an id for one.
+  aid=$(skeptic_ask_id "$bf") \
+    || { command rm -f "$bf"
+         die "the brief handed to '$arm' is empty - there is nothing to
+     ask about, and nothing to draft from either (FR-037)"; }
+  command rm -f "$bf"
+  ASK_ID=$aid
+  # §5.13's step 3: the off seam, free, a skip and never a refusal. One
+  # row, naming the arm and the ask id in place of a PR (FR-043).
+  if ! skeptic_on; then
+    skeptic_skip_row "$arm" "ask:$aid" "GSP_SKEPTIC=off"
+    note "GSP_SKEPTIC=off - ask mode is disabled; '$arm' drafts" \
+         "without the pre-drafting question (ask $aid)"
+    return 0
+  fi
+  # §5.13's step 4: the ask itself. The arm exits non-zero only where
+  # FR-043 says it must - a path that could not produce a verdict at
+  # all - and `gsp skeptic --ask` reprints an existing record for free.
+  "$0" skeptic --ask "$brief" >&2 \
+    || die "the Skeptic could not ask the pre-drafting question for
+     '$arm' (ask $aid) - '$arm' is NOT drafting (FR-043). The reason is
+     directly above; re-run the same command once it is fixed."
+  plan=$(skeptic_ask_rec plan "$aid" 2>/dev/null) || plan=stop
+  rec=$(skeptic_ask_rec path "$aid" 2>/dev/null) || rec=""
+  case "$plan" in
+    proceed)
+      note "skeptic: ask $aid is resolved" \
+           "($(skeptic_ask_rec resolution "$aid" 2>/dev/null \
+                || echo proceed)) - '$arm' continues with no owner" \
+           "action (FR-040)"
+      return 0 ;;
+    slimmer)
+      # R1: the lane does NOT stop. The surviving points pass into the
+      # arm's own drafting call as one additional ADVISORY input, and
+      # the record already reads `answered: auto-slimmer` (FR-041).
+      ASK_POINTS=$(python3 "$SKEPTIC_LIB" ask-points "$rec")
+      note "skeptic: ask $aid returned SLIMMER - its points ride" \
+           "into '$arm's own drafting call as advisory input, and" \
+           "nothing waits on you (FR-040)"
+      return 0 ;;
+  esac
+  # FR-040: a RECONSIDER with no owner decision. Nothing drafted,
+  # nothing pushed, no PR, no round - and the arm exits 0 and moves on,
+  # exactly as a PR-head RECONSIDER parks its PR rather than stopping.
+  incident skeptic-parked "$arm ask#$aid" parked \
+    "ask=$aid reconsider - nothing drafted"
+  printf '\n' >&2
+  python3 "$SKEPTIC_LIB" ask-print "$rec" >&2
+  note "skeptic: '$arm' stopped before any drafting on ask $aid -" \
+       "nothing was written, and this does not wait on you (FR-040)"
+  exit 0
+}
+# FR-041, hand-off 2: the dispositions, read out of the drafting call's
+# OWN capture - `taken`, or `taken: false` with its one sentence. A
+# no-op where no ask recorded points, so every arm may call it blindly.
+# A point the capture never mentions gets no entry and renders
+# `no disposition recorded`, which is not a failure and not a gate.
+skeptic_ask_dispose() {   # skeptic_ask_dispose <capture-file>
+  [[ -n $ASK_ID && -n $ASK_POINTS ]] || return 0
+  [[ -r ${1:-} ]] || return 0
+  skeptic_ask_rec disposition "$ASK_ID" --parsed "$1" >/dev/null \
+    2>&1 || true
+}
+# FR-041, hand-off 1: the ask block in the body of the PR this arm just
+# opened, ABOVE the two literal lines ENS-GSP-PROV-001 FR-003 appends -
+# so that document's last-two-lines property is preserved and nothing
+# under specs/features/provenance-cache-janitor/ has to change (§0.3).
+skeptic_ask_body() {   # skeptic_ask_body <pr>
+  local pr=$1 body blk f
+  [[ -n $ASK_ID ]] || return 0
+  skeptic_ask_rec show "$ASK_ID" >/dev/null 2>&1 || return 0
+  body=$(gh_try "body of #$pr" pr view "$pr" --repo "$REPO" \
+           --json body -q .body) || { note "skeptic: could not read" \
+    "#$pr's body, so the ask block for $ASK_ID is not on it yet -" \
+    "re-running this arm adds it (FR-041)"; return 0; }
+  # Already there: the arm was re-run, and one block is one block.
+  case "$body" in
+    *"gsp:skeptic-ask id=$ASK_ID"*) return 0 ;;
+  esac
+  blk=$(python3 "$SKEPTIC_LIB" ask-block \
+          "$(skeptic_ask_rec path "$ASK_ID")" --pr "$pr") || return 0
+  f=$(mktemp "${TMPDIR:-/tmp}/gsp-ask-body.XXXXXX")
+  printf '%s\n' "$body" | python3 -c 'import sys
+body = sys.stdin.read().rstrip("\n").split("\n")
+blk = sys.argv[1].rstrip("\n").split("\n")
+# ENS-GSP-PROV-001 FR-003 appends exactly two literal lines and that
+# property is load-bearing for its own rebuild grep, so the block goes
+# ABOVE them where they are there and at the end where they are not.
+at = len(body)
+if len(body) >= 2 and body[-2].startswith("Spec-PR:") \
+        and body[-1].startswith("Spec:"):
+    at = len(body) - 2
+out = body[:at] + [""] + blk + [""] + body[at:]
+sys.stdout.write("\n".join(out).rstrip("\n") + "\n")' "$blk" > "$f"
+  if gh_try "ask block on #$pr" pr edit "$pr" --repo "$REPO" \
+       --body-file "$f" >/dev/null; then
+    note "skeptic: the ask block for $ASK_ID is on #$pr's body," \
+         "above its two provenance lines (FR-041)"
+  else
+    note "skeptic: could not write the ask block for $ASK_ID onto" \
+         "#$pr - nothing is claimed, and re-running this arm adds it"
+  fi
+  command rm -f "$f"
 }
 # FR-011: the one comment, posted with `gh pr comment` and never with
 # `gh pr review` and never through `post_review`. Its first line is
@@ -7136,6 +7302,65 @@ decide)
   # that triggered a DECIDE escalation), in one sitting. Read-only: no
   # `goose run`, no write to the PR itself.
   subcmd_help decide "${1:-}"
+  # ENS-GSP-SKEPTIC-001 FR-040: the ask-mode override, and the ONE
+  # outcome it has. It exists for a `RECONSIDER` only - a `PROCEED` or a
+  # `SLIMMER` never stopped anything, so there is nothing on either to
+  # override, and the helper refuses naming the verdict. It takes an ASK
+  # ID and not a PR, which is why it is resolved ahead of `need_pr`: at
+  # ask time there is no PR for `need_pr` to insist on.
+  #
+  # An agent MUST NOT run it (§5.7, R3). No file under recipes/ names
+  # `--ask` or `--skeptic`, and tests/skeptic asserts that stays true.
+  if [[ ${1:-} == --ask ]]; then
+    sk_aid=${2:-}
+    [[ $sk_aid =~ ^[0-9a-f]{12}$ ]] \
+      || die "usage: gsp decide --ask <ask-id> [--skeptic proceed]
+     <ask-id> is the twelve hex characters 'gsp skeptic --ask' printed
+     as its first line (got: ${sk_aid:-nothing}). Without the flag this
+     PRINTS the ask's verdict and whether it is answered; with it, it
+     records the one override a RECONSIDER has."
+    require_skeptic_lib
+    # FR-028 item 5: the bare form is a READ, exactly as `gsp decide
+    # <pr>` is. It is what the operator skill's pointer row points at
+    # for "whether the owner has answered the ask", and it writes
+    # nothing - the override below is the only form that does.
+    if (( $# == 2 )); then
+      skeptic_ask_rec show "$sk_aid" >/dev/null 2>&1 \
+        || die "no Skeptic ask record for $sk_aid on this host.
+     Run it first:  gsp skeptic --ask \"<the brief>\""
+      echo "-- Skeptic ask $sk_aid --"
+      echo "  verdict:  $(skeptic_ask_rec verdict "$sk_aid")"
+      echo "  resolved: $(skeptic_ask_rec resolution "$sk_aid")"
+      if skeptic_ask_rec answered "$sk_aid" >/dev/null 2>&1; then
+        echo "  answered: yes - nothing is waiting on you"
+      else
+        echo "  answered: no - this ask stopped before any drafting."
+        echo "  Two ways on, neither required: revise the brief and" \
+             "re-run it, or"
+        echo "    gsp decide --ask $sk_aid --skeptic proceed"
+      fi
+      python3 "$SKEPTIC_LIB" ask-print \
+        "$(skeptic_ask_rec path "$sk_aid")"
+      exit 0
+    fi
+    [[ ${3:-} == --skeptic && ${4:-} == proceed && $# -eq 4 ]] \
+      || die "usage: gsp decide --ask <ask-id> [--skeptic proceed]
+     'proceed' is the only ask override there is (FR-040), and the flag
+     never combines with another argument (got: ${*:3})."
+    skeptic_ask_rec show "$sk_aid" >/dev/null 2>&1 \
+      || die "no Skeptic ask record for $sk_aid.
+     Run it first:  gsp skeptic --ask \"<the brief>\""
+    sk_login=$(gh api user -q .login 2>/dev/null || true)
+    [[ -n $sk_login ]] || die "cannot read the gh account - 'gh auth login'"
+    # FR-015/FR-040: no comment is posted. There is no PR at ask time to
+    # post one on, and the record is the whole of what a later re-run of
+    # the same brief reads.
+    skeptic_ask_rec decide "$sk_aid" --outcome proceed \
+      --by "$sk_login" --at "$(date -Iseconds)" >/dev/null
+    note "recorded 'proceed' on ask $sk_aid (by $sk_login) - a re-run of" \
+         "the SAME brief now continues with no second model call (FR-040)"
+    exit 0
+  fi
   need_pr "${1:-}" decide
   pr=$1; shift
   # ENS-GSP-SKEPTIC-001 FR-015: the owner's one recorded answer to the
@@ -7312,6 +7537,24 @@ for i, p in enumerate(d.get("envelope", {}).get("points") or [], 1):
         echo "    gsp is still resolving this - resume it: gsp skeptic $pr"
         echo "    your optional override: gsp decide $pr --skeptic" \
              "proceed|slimmer"
+      fi
+      # FR-041: the ASK verdict, printed beneath the PR verdict - the
+      # same PR, asked a different question at a different time, so the
+      # owner reads both in one place. The id comes out of the per-head
+      # record, which took it from the ask block in the PR body.
+      sk_ask_id=$(python3 -c 'import json, sys
+print((json.load(sys.stdin).get("ask") or {}).get("id") or "")' \
+        <<<"$(skeptic_rec show "$pr" "$sk_h" 2>/dev/null || echo {})")
+      if [[ -n $sk_ask_id ]]; then
+        if skeptic_ask_rec show "$sk_ask_id" >/dev/null 2>&1; then
+          echo "    prior ask verdict:" \
+               "$(skeptic_ask_rec verdict "$sk_ask_id")" \
+               "($sk_ask_id, resolved:" \
+               "$(skeptic_ask_rec resolution "$sk_ask_id"))"
+        else
+          echo "    prior ask verdict: $sk_ask_id - no local ask record" \
+               "on this host; it is in the ask block on the PR body"
+        fi
       fi
       true
     done < <(python3 -c 'import json, sys
@@ -7641,6 +7884,11 @@ define)
   Then STOPS for you to merge by hand."
   problem=$(read_arg "$1"); max=${2:-3}
   [[ -n ${problem//[[:space:]]/} ]] || die "the problem statement is empty"
+  # ENS-GSP-SKEPTIC-001 FR-038: ask mode, FIRST - before the skeleton,
+  # the quota gate, the worktree, any `git` write and every `goose_run`
+  # that drafts or researches. `define` starts new work from an owner
+  # brief, so §5.13 makes the question mandatory here.
+  skeptic_ask_gate define "$problem"
   # ENS-GSP-SPECQ-001 FR-003/FR-004: resolve the house skeleton once, here -
   # before the quota gate, the clone and the worktree. A lane that cannot
   # hand the writer a shape halts naming the path and how to install it.
@@ -7673,12 +7921,18 @@ define)
   ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
       goose_run spec-write "${SPEC_WRITE_OVERRIDE[@]}" \
       --params problem="$problem" --params branch="$br" \
+      --params ask_points="$ASK_POINTS" \
       --params skeleton="$skel" \
       --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) 2>&1 | tee -a "$LOG"
   pr=$(gh pr list --repo "$REPO" --head "$br" --state open --json number -q '.[0].number' 2>/dev/null) || true
   [[ -n ${pr:-} ]] || halt "$(no_open_pr "$br" "writer" "$wt")"
   spec=$(gh pr view "$pr" --repo "$REPO" --json files -q '.files[].path' \
          2>/dev/null | governing_specs | head -1) || true
+  # FR-041, hand-offs 1 and 2: the writer's own dispositions out of its
+  # capture, then one ask block in the body of the PR it just opened -
+  # above the two provenance lines, never below them.
+  skeptic_ask_dispose "$LOG"
+  skeptic_ask_body "$pr"
   say "spec PR: #$pr${spec:+   document: $spec}"
 
   say ""; say "--- review rounds (up to $max) ---"
@@ -8603,6 +8857,10 @@ specnew)
   There is no implementation: this unit leaves at step 3 (section 2.1)."
   id=$1; path=$2; narrative=$(read_arg "$3"); max=${4:-3}
   [[ -n ${narrative//[[:space:]]/} ]] || die "the subject/narrative is empty"
+  # FR-038: ask mode, FIRST - ahead of the intake call, the research
+  # call, the skeleton and the worktree. `specnew` starts new work from
+  # an owner brief, and the intake is already a `goose_run`.
+  skeptic_ask_gate specnew "$narrative"
   subj=$(first_line "$narrative")
   [[ $path == specs/* ]] || die "a specification belongs under specs/ - got '$path'"
   # The document may exist on the integration branch, in the caller's worktree,
@@ -8688,12 +8946,16 @@ specnew)
   ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
       goose_run spec-draft "${SPEC_DRAFT_OVERRIDE[@]}" \
       --params title="$title" --params id="$id" --params path="$path" \
+      --params ask_points="$ASK_POINTS" \
       --params skeleton="$skel" \
       --params brief="$(cat "$brief")" --params narrative="$intent" --params branch="$br" \
       --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) 2>&1 | tee -a "$LOG"
   [[ -s "$wt/$path" ]] || halt "the drafter wrote no document at $path"
   pr=$(gh pr list --repo "$REPO" --head "$br" --state open --json number -q '.[0].number' 2>/dev/null) || true
   [[ -n ${pr:-} ]] || halt "$(no_open_pr "$br" "drafter" "$wt")"
+  # FR-041, hand-offs 1 and 2, as in `define`.
+  skeptic_ask_dispose "$LOG"
+  skeptic_ask_body "$pr"
   say "spec PR: #$pr   document: $(wc -l < "$wt/$path") lines"
 
   # ---- as-built cross-check ------------------------------------------------
@@ -8771,6 +9033,15 @@ impl)
   [[ $# -ge 3 ]] || die "usage: gsp impl <spec-file> \"<what to build>\" <branch> [entry-point]   (cloud)"
   spec=$1; unit=$2; br=$3; entry=${4:-}
   f=$(resolve_spec "$spec"); rel=${f#"$MAIN"/}; rel=${rel#"$ORIGPWD"/}
+  # FR-038: the ONE conditional ask call site, and the condition is
+  # §5.13's exactly - `impl` asks only where it is handed a brief and
+  # `governing_specs()` on its argument resolves NOTHING. A brief with a
+  # governing specification has already been through `define` or
+  # `specpr`, and both of those asked; asking again here would spend a
+  # call to re-litigate a question the owner already answered.
+  if [[ -z $(printf '%s\n' "$rel" | governing_specs) ]]; then
+    skeptic_ask_gate impl "$unit"
+  fi
   # ENS-GSP-FREEZE-001 FR-013 (OD-GSP-FREEZE-001-004): guard 2 runs here
   # too, after resolve_spec and before the lane gate, the worktree and
   # the model call.
@@ -8801,11 +9072,17 @@ impl)
     [[ -r $GSP_CHECKLIST ]] || die "GSP_CHECKLIST not readable: $GSP_CHECKLIST"
     CL=(--params checklist="$(cat "$GSP_CHECKLIST")"); note "checklist: $GSP_CHECKLIST"
   fi
+  # The brace group keeps the long `--params` line below byte-identical.
+  {
   ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
       goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
       --params constitution="$(constitution_text)" \
+      --params ask_points="$ASK_POINTS" \
       --params unit="$unit" --params spec="$rel" --params entry="$entry" \
       --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" )
+  } 2>&1 | tee "$CACHE/impl-${br//\//-}.log"
+  # FR-041, hand-off 2: the dispositions, out of the capture just above.
+  skeptic_ask_dispose "$CACHE/impl-${br//\//-}.log"
   # ENS-GSP-FREEZE-001 FR-011: guard 1 against the branch this arm was
   # given, after the implementer returns. Skipped with a printed note
   # where no PR exists yet - an `impl` that pushed nothing has nothing
@@ -8838,6 +9115,10 @@ feature)
   would otherwise industrialise. GSP_FEATURE_LOCAL_ROUTE=1 to override."
   spec=$1; unit=$(read_arg "$2")
   [[ -n ${unit//[[:space:]]/} ]] || die "the unit description is empty"
+  # FR-038: ask mode, FIRST - before the router's own cloud call, the
+  # lane gate, the freeze guard and every worktree. `feature` starts
+  # new work from an owner brief, and the router is a `goose_run`.
+  skeptic_ask_gate feature "$unit"
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
   quota_lane_gate spec-author "${SPEC_AUTHOR_OVERRIDE[@]}"
@@ -8964,15 +9245,23 @@ feature)
   impl_out="$CACHE/feature-$slug-impl.log"
   ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
       goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
+      --params ask_points="$ASK_POINTS" \
       --params unit="$unit" --params spec="$rel" --params entry="$enters" \
       --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) \
     2>&1 | tee "$impl_out" | tee -a "$LOG"
+  # FR-041, hand-off 2: the implementer's own dispositions. `feature`
+  # asked once at its top, so one ask covers both of its drafting calls
+  # and the spec round's own `specpr` child already recorded its half.
+  skeptic_ask_dispose "$impl_out"
   if grep -q '^RETURN-TO-STEP-1:' "$impl_out"; then
     say ""; say "$(grep -m1 '^RETURN-TO-STEP-1:' "$impl_out")"
     halt "the implementer found the specification silent or wrong (FR-008). That returns the unit to step 1 and is not this command's call to make."
   fi
   ipr=$(gh pr list --repo "$REPO" --head "$br" --state open --json number -q '.[0].number' 2>/dev/null) || true
   [[ -n ${ipr:-} ]] || halt "$(no_open_pr "$br" "implementer" "$wt")"
+  # FR-041, hand-off 1: the ask block on the implementation PR too, so
+  # the owner reads the pre-drafting verdict on the PR they merge.
+  skeptic_ask_body "$ipr"
   say "implementation PR: #$ipr"
 
   # ---- steps 6: the review round ------------------------------------------
@@ -9061,6 +9350,12 @@ specpr)
   # this session may not write implementation, here or anywhere.
   [[ $# -ge 3 ]] || die "usage: gsp specpr <spec-file> <branch> \"<the amendment required>\"   (cloud)"
   spec=$1; br=$2; change=$3
+  # FR-038: ask mode, FIRST - before the lane gate, the worktree and
+  # the one `spec-author` call. An amendment is new work too (§5.13).
+  # Reached through `gsp feature`, the ask id is the same digest that
+  # arm already recorded, so the record is found and no second model
+  # call is made (FR-037).
+  skeptic_ask_gate specpr "$change"
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
   quota_lane_gate spec-author "${SPEC_AUTHOR_OVERRIDE[@]}"
@@ -9081,12 +9376,30 @@ specpr)
     note "creating worktree $wt on new branch $br from origin/${GSP_SPEC_BASE:-dev}"
     git -C "$MAIN" worktree add -b "$br" "$wt" "origin/${GSP_SPEC_BASE:-dev}" >&2
   fi
+  # FR-041: the author's capture, kept so hand-off 2 has something to
+  # read. It is the arm's only new file and it is not a round artefact.
+  spr_log="$CACHE/specpr-${br//\//-}.log"
+  # The brace group is what keeps the long `--params` line below byte-
+  # identical to the one that was already there: the capture's
+  # redirection belongs to the group, not to that line.
+  {
   ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
       goose_run spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
       --post-ref "$br" \
       --params constitution="$(constitution_text)" \
+      --params ask_points="$ASK_POINTS" \
       --params spec="$rel" --params change="$change" \
       --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" )
+  } 2>&1 | tee "$spr_log"
+  skeptic_ask_dispose "$spr_log"
+  # FR-041, hand-off 1. `specpr` opens the PR through its writer, so the
+  # number is looked up here - one `gh pr list`, and only where an ask
+  # actually recorded something to show.
+  if [[ -n $ASK_ID ]]; then
+    spr_pr=$(gh pr list --repo "$REPO" --head "$br" --state open \
+               --json number -q '.[0].number' 2>/dev/null) || spr_pr=""
+    [[ -z $spr_pr ]] || skeptic_ask_body "$spr_pr"
+  fi
   note "step 2 done. Step 3 is 'gsp specreview <pr>'. Do not implement until it is clear (FR-003)."
   ;;
 
@@ -9209,7 +9522,136 @@ skeptic)
   #     in this arm, after the gate, and it carries the head, the file
   #     list, the title and the body together.
   subcmd_help skeptic "${1:-}"
-  need_pr "${1:-}" skeptic
+  # --- FR-037/§5.13: ask mode, the Skeptic BEFORE any drafting.
+  #
+  # The mode is resolved from the INVOCATION FORM and never from a file
+  # list (FR-003): there is no PR here, so there are no changed paths to
+  # classify. The nine ordered steps of §5.13 are this branch's order,
+  # cheapest refusal first, and they share this arm's one model call,
+  # its one envelope filter and its one record helper with the two PR
+  # points below - ask mode is the same arm asked a different question,
+  # not a second lane (OD-GSP-SKEPTIC-001-006).
+  sk_ask=0
+  if [[ ${1:-} == --ask ]]; then
+    sk_ask=1; shift
+    # --- step 1: the brief. An empty one is a refusal NAMING the
+    # argument, and it is refused before the seam, the record, the
+    # quota gate and the map - nothing cheaper exists to refuse on.
+    [[ $# -ge 1 ]] || die "usage: gsp skeptic --ask <brief|@file|->
+     (cloud, read-only)
+
+     The mandatory pre-drafting question (§5.13): does the request make
+     sense, and is there a slimmer way to the same goal? Reads your
+     brief and a MAP of the repository - never a tree, never a diff,
+     never a review. Prints its ask id first, posts nothing, and writes
+     one record."
+    sk_brief=$(read_arg "$1")
+    [[ -n ${sk_brief//[[:space:]]/} ]] \
+      || die "the brief handed to 'gsp skeptic --ask' is empty - there
+     is nothing to ask about (FR-037)"
+  else
+    need_pr "${1:-}" skeptic
+  fi
+  # The two preambles. Each ends with the same five values the one model
+  # call below reads - `sk_cwd`, `sk_branch`, `sk_turns`, `sk_params`
+  # and `sk_raw` - and nothing after this point asks which question was
+  # asked except where FR-040 and FR-041 make the answers differ.
+  sk_params=()
+  if (( sk_ask )); then
+    # FR-027: at ask time there is no PR and no round, so BOTH
+    # correlation fields are `-` and every row this branch writes
+    # carries its ask id in the detail field instead.
+    corr_pr_round "$CORR_UNKNOWN" "$CORR_UNKNOWN"
+    require_skeptic_lib
+    # --- step 2: the ask id, printed as this arm's FIRST line. It is
+    # the key everything about the ask is filed under, so a caller that
+    # reads nothing else can still find the record.
+    sk_bf=$(mktemp "${TMPDIR:-/tmp}/gsp-ask-brief.XXXXXX")
+    printf '%s' "$sk_brief" > "$sk_bf"
+    sk_aid=$(skeptic_ask_id "$sk_bf") \
+      || { command rm -f "$sk_bf"; exit 1; }
+    command rm -f "$sk_bf"
+    printf '%s\n' "$sk_aid"
+    # --- step 3: the off seam (FR-043), free, a skip and never a
+    # refusal. One row, naming the arm and the ask id.
+    if ! skeptic_on; then
+      skeptic_skip_row skeptic "ask:$sk_aid"
+      note "GSP_SKEPTIC=off - ask mode is disabled; ask $sk_aid is not" \
+           "judged and the calling lane drafts without it"
+      exit 0
+    fi
+    # --- step 4: the ask record (FR-037), free. An existing record of
+    # ANY verdict exits 0 with no model call, reprinting it. What the
+    # calling arm then does with a SLIMMER or a RECONSIDER is FR-040's
+    # rule and not this step's.
+    if [[ ${GSP_FORCE:-0} != 1 ]] \
+       && skeptic_ask_rec show "$sk_aid" >/dev/null 2>&1; then
+      note "skeptic: ask $sk_aid was already judged - reprinting its" \
+           "verdict with no model call (GSP_FORCE=1 spends a second)"
+      python3 "$SKEPTIC_LIB" ask-print \
+        "$(skeptic_ask_rec path "$sk_aid")"
+      exit 0
+    fi
+    # --- step 5: quota, before the map is read (FR-043, FR-026).
+    quota_lane_gate skeptic "${SKEPTIC_OVERRIDE[@]}"
+    # --- step 6: the map. §5.13's six inputs and nothing else: the
+    # brief, a top-level tree, the specification index, the README's
+    # HEADINGS alone, the house rules, and the recipe's own five areas.
+    # Denied by construction, for §5.3's reason: no source file in full,
+    # no test file, no diff, no review history and no cache path. There
+    # is no PR here, so there is not even a review to be tempted by.
+    sk_map="$CACHE/skeptic/ask-$sk_aid.map"
+    mkdir -p "$CACHE/skeptic" 2>/dev/null || true
+    # FR-043: "a map that cannot be read" is one of the three
+    # unavailability paths, so the write is TESTED rather than assumed -
+    # an unwritable cache must leave one row and a lane that is not
+    # drafting, never an abort with no row at all.
+    if ! {
+      echo "TOP-LEVEL TREE of $REPO (names only, one level):"
+      ( cd "$MAIN" && ls -A1 2>/dev/null \
+          | sed 's/$/\//;s|\(^[^/]*\.[^/]*\)/$|\1|' ) || true
+      echo
+      echo "SPECIFICATION INDEX - every document id, version and path:"
+      spec_index docs 2>/dev/null \
+        || echo "(none - this repository carries no specs/ index)"
+      echo
+      echo "README HEADINGS - the headings alone, never the bodies:"
+      grep -E '^#{1,3} ' "$MAIN/README.md" 2>/dev/null \
+        || echo "(no README.md at the top level)"
+    } > "$sk_map" 2>/dev/null || [[ ! -s $sk_map ]]; then
+      incident skeptic-unavailable "skeptic ask#$sk_aid" failed \
+        "ask=$sk_aid the map could not be read or written"
+      die5 "could not read a map of $MAIN into $sk_map - no ask verdict,
+     so the calling lane is NOT drafting (FR-043)."
+    fi
+    # FR-043: the smaller turn cap of 12, and the one new name allowed.
+    # No new ROLE: the pins, the ladder, the fallback rung and the two
+    # other budget values are all `skeptic`'s own (FR-024, FR-025).
+    sk_turns=${GSP_MAX_TURNS_SKEPTIC_ASK:-12}
+    # ENS-GSP-INDEP-001 FR-013: there is no branch under work at ask
+    # time - the arm that asked has not created one, and inventing a
+    # name here would record a trail against a branch nothing pushed.
+    # An empty value is an `unverified` record and never a halt.
+    sk_cwd=$MAIN; sk_branch=""
+    sk_raw="$CACHE/skeptic/ask-$sk_aid.raw.log"
+    sk_parsed="$CACHE/skeptic/ask-$sk_aid.parsed"
+    sk_params=(--params mode=ask --params repo="$REPO"
+               --params ask_id="$sk_aid"
+               --params brief="$(param_bound "the brief" \
+                 "The whole brief is the argument you were handed." \
+                 "$sk_brief")"
+               --params map="$(param_bound "the map" \
+                 "The whole map is $sk_map on the machine that ran
+     this." "$(cat "$sk_map")")"
+               --params constitution="$(param_bound constitution \
+                 "The whole text is specs/constitution.md in this
+     directory." "$(constitution_text)")")
+  else
+  # The PR-point preamble below is deliberately NOT re-indented: every
+  # line of it was already here, unchanged, and a re-indent would hide
+  # the one new branch inside a two-hundred-line whitespace diff. The
+  # `else`, the `fi` after it and the three assignments it now ends with
+  # are the only new lines in it.
   pr=$1
   # FR-027: the first telemetry act. The PR is in scope and there is no
   # round, which is `ready)`'s own shape - every row this arm writes
@@ -9325,6 +9767,21 @@ sys.stdout.write("%s\n%s\n%s\n" % (
   sk_body=$(python3 -c 'import json, sys
 sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
                  or "")' "$sk_meta")
+  # FR-041, hand-off 3: the ask id, out of the ask block in the body
+  # this arm has ALREADY read - never a second `gh` call, and never a
+  # cache path. Absent on every PR no ask-mode lane opened, which is
+  # most of them and not a defect.
+  sk_askid=$(printf '%s\n' "$sk_body" \
+               | sed -n 's/.*gsp:skeptic-ask id=\([0-9a-f]\{12\}\).*/\1/p' \
+               | head -1) || sk_askid=""
+  sk_askv=""
+  if [[ -n $sk_askid ]]; then
+    sk_askv=$(printf '%s\n' "$sk_body" \
+                | sed -n "s/.*id=$sk_askid verdict=\([A-Z]*\).*/\1/p" \
+                | head -1) || sk_askv=""
+    note "skeptic: #$pr carries ask $sk_askid${sk_askv:+ ($sk_askv)} in" \
+         "its body - the PR point names it beside its own verdict"
+  fi
   [[ -n $sk_head ]] || { incident skeptic-unavailable "skeptic pr#$pr" \
                            failed "no head sha"
                          die5 "#$pr names no head sha - NOT ready (FR-021)."; }
@@ -9431,6 +9888,33 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
   else
     sk_rest_spec="No file was resolved for it."
   fi
+  sk_cwd=$REVIEW
+  # Deliberately not `*.json`: FR-012 fixes
+  # `$GSP_CACHE/skeptic/pr<N>-<head12>.json` as THE record path, and a
+  # sibling capture that also matched that glob would read as a second
+  # record to anything globbing the directory. Set HERE, with the rest
+  # of this preamble, because the ask preamble names its own.
+  sk_parsed="$CACHE/skeptic/pr$pr-${sk_head:0:12}.parsed"
+  # FR-025: the PR points keep the role's own calibrated cap. The one
+  # line below is what lets ask mode's smaller cap of 12 ride through
+  # the same invocation without a second call site for this role in
+  # this file (FR-001) - an empty value is no override at all.
+  sk_turns=${GSP_MAX_TURNS_SKEPTIC:-}
+  sk_params=(--params mode="$sk_mode" --params pr="$pr"
+             --params repo="$REPO" --params head="$sk_head"
+             --params title="$sk_title"
+             --params body="$(param_bound "PR body" "$sk_rest_body" \
+                                "${sk_body:-none}")"
+             --params diff="$(param_bound "PR diff" "$sk_rest_diff" \
+                                "$sk_diff")"
+             --params constitution="$(param_bound constitution \
+                                        "$sk_rest_con" \
+                                        "$(constitution_text)")"
+             --params governing_spec="$(param_bound \
+                                          "governing specification" \
+                                          "$sk_rest_spec" \
+                                          "$sk_spec_text")")
+  fi
   # --- FR-033: the model call, and the ONE retry.
   #
   # "Rung 0 plus the one named fallback", and never a third rung. Which
@@ -9457,7 +9941,6 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
   # the provider was asked for.
   sk_fb=$(indep_fallback_rung skeptic quiet 2>/dev/null) || sk_fb=""
   sk_ok=0
-  sk_parsed="$CACHE/skeptic/pr$pr-${sk_head:0:12}.parsed"
   # The loop body is deliberately NOT re-indented: every line of it was
   # already here, unchanged, and a re-indent would hide a two-attempt
   # retry inside a sixty-line whitespace diff. `for`/`done` and the two
@@ -9478,19 +9961,14 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
   # FR-013: per invocation, never one `export` at arm scope, so no value
   # of this arm's can reach a child that must compute its own.
   sk_rc=0
-  ( cd "$REVIEW" && GSP_REVIEW_BRANCH="$sk_branch" \
+  # THE one invocation of this role in this file (FR-001, FR-037): the
+  # three points of §5.13's first table are three parameter sets for
+  # it, never three call sites. `$sk_params` was built by whichever
+  # preamble ran above.
+  ( cd "$sk_cwd" && GSP_REVIEW_BRANCH="$sk_branch" \
+      GSP_MAX_TURNS_SKEPTIC="$sk_turns" \
       goose_run skeptic "${sk_ov[@]+"${sk_ov[@]}"}" \
-      --params mode="$sk_mode" --params pr="$pr" \
-      --params repo="$REPO" --params head="$sk_head" \
-      --params title="$sk_title" \
-      --params body="$(param_bound "PR body" "$sk_rest_body" \
-                         "${sk_body:-none}")" \
-      --params diff="$(param_bound "PR diff" "$sk_rest_diff" \
-                         "$sk_diff")" \
-      --params constitution="$(param_bound constitution "$sk_rest_con" \
-                                 "$(constitution_text)")" \
-      --params governing_spec="$(param_bound "governing specification" \
-                                   "$sk_rest_spec" "$sk_spec_text")" \
+      "${sk_params[@]}" \
   ) | tee "$sk_raw" >&2 || sk_rc=$?
   # ENS-GSP-LADR-001 FR-012's `local` class: no rung was ever asked,
   # because gsp could not start one - "gsp's own failure, not the
@@ -9510,13 +9988,26 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
      (FR-021). Trace: $sk_raw"
   fi
   # FR-019: the run is charged here, where Goose has demonstrably
-  # started - never ahead of an exec that may never happen.
-  sk_runs=$(skeptic_rec bump "$pr")
+  # started - never ahead of an exec that may never happen. An ask
+  # charges nothing: FR-019's cap counts runs against ONE PR, and an
+  # ask has no PR to count them against (FR-043 adds no counter).
+  (( sk_ask )) || sk_runs=$(skeptic_rec bump "$pr")
   if (( sk_rc != 0 )); then
     # Every rung is spent, the named fallback included - `goose_run`
     # walked it inside this one call. No retry is owed and a second
     # attempt would be the third rung (FR-033), so this breaks to the
     # resolution rather than continuing round the loop.
+    if (( sk_ask )); then
+      # FR-043: an ask that could not be answered leaves the lane NOT
+      # drafting and writes no record at all. There is nothing for an
+      # `unavailable` ask record to resolve to - the calling arm has
+      # not drafted, so the owner has nothing to merge and no verdict
+      # to be shown; the next run after the fix asks the same ask.
+      incident skeptic-unavailable "skeptic ask#$sk_aid" failed \
+        "ask=$sk_aid every rung spent or failed"
+      die5 "the Skeptic could not answer ask $sk_aid on any rung - the
+     calling lane is NOT drafting (FR-043). Trace: $sk_raw"
+    fi
     incident skeptic-unavailable "skeptic pr#$pr" failed \
       "every rung spent or failed"
     skeptic_rec write "$pr" "$sk_head" --mode "$sk_mode" \
@@ -9528,10 +10019,20 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
   # `$GSP_CACHE/skeptic/pr<N>-<head12>.json` as THE record path, and a
   # sibling capture that also matched that glob would read as a second
   # record to anything globbing the directory.
-  if ! python3 "$SKEPTIC_LIB" parse "$sk_raw" --head "$sk_head" \
-         --tree "$REVIEW" --mode "$sk_mode" > "$sk_parsed" \
+  if (( sk_ask )); then
+    sk_pargs=(--mode ask --ask-id "$sk_aid" --map "$sk_map")
+  else
+    sk_pargs=(--head "$sk_head" --tree "$REVIEW" --mode "$sk_mode")
+  fi
+  if ! python3 "$SKEPTIC_LIB" parse "$sk_raw" "${sk_pargs[@]}" \
+         > "$sk_parsed" \
        || [[ ! -s $sk_parsed ]]; then
     rm -f "$sk_parsed"
+    if (( sk_ask )); then
+      incident skeptic-unavailable "skeptic ask#$sk_aid" invalid \
+        "ask=$sk_aid no valid envelope in the capture (attempt $sk_try)"
+      continue
+    fi
     incident skeptic-unavailable "skeptic pr#$pr" invalid \
       "no valid Skeptic envelope in the capture (attempt $sk_try)"
     skeptic_rec write "$pr" "$sk_head" --mode "$sk_mode" \
@@ -9553,6 +10054,17 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
   # BLOCK: `skeptic_answered` now reports this head resolved, so
   # `gsp ready`, `gsp build` and `gsp build-pr` all pass, and the
   # calling lane's `|| true` carries it straight on.
+  if (( sk_ok == 0 )) && (( sk_ask )); then
+    # FR-043: every path that cannot produce an ask verdict leaves the
+    # lane not drafting, writes one row and exits non-zero. There is no
+    # `implicit-unavailable` here and no ready PR to let through: an
+    # ask that was never answered has drafted nothing to be ready.
+    incident skeptic-unavailable "skeptic ask#$sk_aid" invalid \
+      "ask=$sk_aid neither rung produced a valid envelope"
+    die5 "the Skeptic produced no valid ask verdict for $sk_aid on
+     either rung - the calling lane is NOT drafting (FR-043).
+     Trace: $sk_raw"
+  fi
   if (( sk_ok == 0 )); then
     skeptic_rec retried "$pr" "$sk_head" >/dev/null
     skeptic_rec resolve "$pr" "$sk_head" \
@@ -9566,7 +10078,17 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
   fi
   # §5.5: a verdict that disagrees with its own points after the filter
   # is corrected DOWN by code and never up, and the rewrite is a row.
+  # FR-039 requires exactly this of an ask whose every point fell
+  # outside the five areas: a SLIMMER with nothing left is a PROCEED.
   if [[ $(python3 -c 'import json,sys
+print("1" if json.load(open(sys.argv[1]))["verdict_rewritten"] else "0")' \
+          "$sk_parsed") == 1 ]] && (( sk_ask )); then
+    incident skeptic-points-dropped "skeptic ask#$sk_aid" rewritten \
+      "ask=$sk_aid $(python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+print("%s -> PROCEED, every point dropped" % d["model_verdict"])' \
+        "$sk_parsed")"
+  elif [[ $(python3 -c 'import json,sys
 print("1" if json.load(open(sys.argv[1]))["verdict_rewritten"] else "0")' \
           "$sk_parsed") == 1 ]]; then
     incident skeptic-points-dropped "skeptic pr#$pr" rewritten \
@@ -9575,11 +10097,31 @@ d=json.load(open(sys.argv[1]))
 print("%s -> PROCEED, every point dropped" % d["model_verdict"])' \
         "$sk_parsed")"
   fi
+  # --- step 9 of §5.13: the ask record, then the printed verdict. No
+  # comment: there is no PR to post one on, which is the point of
+  # asking here (FR-037). The record is written FIRST for FR-012's own
+  # reason - a later re-run of the same brief then reprints it rather
+  # than spending a second model call on an ask already judged.
+  if (( sk_ask )); then
+    skeptic_ask_rec write "$sk_aid" --parsed "$sk_parsed" \
+      --arm skeptic --run 1 \
+      --digest "$(printf '%s' "$sk_brief" | sha256sum | cut -d' ' -f1)" \
+      >/dev/null
+    sk_av=$(skeptic_ask_rec verdict "$sk_aid")
+    incident skeptic-verdict "skeptic ask#$sk_aid" "$sk_av" \
+      "ask=$sk_aid"
+    python3 "$SKEPTIC_LIB" ask-print "$(skeptic_ask_rec path "$sk_aid")"
+    note "skeptic: ask $sk_aid is $sk_av -" \
+         "$(skeptic_ask_rec resolution "$sk_aid")"
+    exit 0
+  fi
   # --- step 10: the record FIRST (FR-012), then the one comment
   # (FR-011). The order is what lets a run whose `gh pr comment` failed
   # be re-run without a second model call.
   skeptic_rec write "$pr" "$sk_head" --parsed "$sk_parsed" \
     --mode "$sk_mode" --run "$sk_runs" --digest "$sk_digest" \
+    ${sk_askid:+--ask-id "$sk_askid"} \
+    ${sk_askv:+--ask-verdict "$sk_askv"} \
     ${sk_prior:+--prior-resolution "$sk_prior"} >/dev/null
   skeptic_post "$pr" "$sk_head"
   ;;
@@ -10197,6 +10739,12 @@ rather than fighting the shell over quotes.
                                 resolution did not finish this run, and
                                 're-run gsp skeptic <pr>' clears it
                                 (cloud, read-only)
+  gsp skeptic  --ask "<brief>"  the MANDATORY first step before any
+                                drafting (§5.13): does the request make
+                                sense, and is there a slimmer way? Over
+                                five areas and no deeper. Asked by
+                                define, specnew, specpr, feature and a
+                                brief-only impl (cloud, read-only)
   gsp body     <spec> "<what>" <spec-pr> [label] [entry]
                                 the 3.2 PR body + provenance lines (local, free)
   gsp wfcheck  <pr>             PR body vs section 3.2 (local, free)
@@ -10597,6 +11145,23 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      `gsp decide <pr> --skeptic proceed|slimmer` is an OPTIONAL override
      that lets you skip ahead of a resolution the lane would otherwise
      perform itself. No recipe calls it and no agent must run it.
+     ASK MODE (§5.13) is the same lane asked earlier, of your BRIEF and
+     before anything is drafted: `gsp skeptic --ask "<brief>"`, run as
+     the mandatory first step of `define`, `specnew`, `specpr`,
+     `feature` and an `impl` handed a brief with no governing document.
+     It asks two questions - does this make sense, and is there a
+     slimmer way - over exactly five areas (overall architecture,
+     components, interactions, user experience, and general overlaps
+     with other existing functionality) and no deeper: no line-level,
+     code-level, test-level or wording review belongs to it.
+     A PROCEED continues. A SLIMMER does NOT stop: its points ride into
+     the drafting call that was already going to run, as advice your own
+     stated preferences outrank. A RECONSIDER stops before any drafting
+     and the arm exits 0 - nothing was written, so there are two ways on
+     and neither is a wait: revise the brief and re-run (a different
+     brief is a different ask), or record
+     `gsp decide --ask <ask-id> --skeptic proceed`, which is the ONE ask
+     override there is and exists for a RECONSIDER alone.
      GSP_SKEPTIC=on|off    on by default, including when the variable is
                            unset or empty - GSP_QUOTA's exact semantics.
                            'off' disables the lane outright: no model
@@ -10616,6 +11181,16 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            `auto-proceed` on the cap's own terms, so the
                            cap ends the exchange and never leaves the PR
                            permanently stuck on it.
+     GSP_MAX_TURNS_SKEPTIC_ASK=<n>  ask mode's own turn cap (default 12,
+                           §5.13). The one name ask mode adds: it takes
+                           no new role, so its pins, its ladder, its one
+                           named fallback rung, its timeout and its
+                           context limit are all `skeptic`'s own. There
+                           is no ask-only off seam either - GSP_SKEPTIC
+                           above disables ask mode and the two PR points
+                           together, and every skip leaves one
+                           `skeptic-skipped` row naming the arm and the
+                           ask id in place of a PR.
      Both names are written out in full, not as <name>/_MODEL, for the
      reason FR-020's own table gives: tests/skill rejects a profile that
      assigns a GSP_* name no code reads, and `role_override` assembles
