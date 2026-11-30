@@ -6,4 +6,4 @@
 | #214 | feat(gsp-prose): implement ENS-GSP-PROSE-001 — say each fact once, in every writing role | feat/gsp-prose-economy-pr212 |
 | #217 | spec(gsp-skeptic): v1.3.1 — #215 a claude-acp rung can answer, #216 unavailable runs don't spend the cap | spec/skeptic-unavailable-fallback |
 | #218 | spec(gsp-skill): v1.4.0 — a lane always ends, never nests | spec/lanes-end-never-nest |
-| #219 | spec(gsp-hard): v1.0.6 — finished writer isn't a hang; specloop reviews stale heads | spec/finished-writer-not-hang |
+| #219 | spec(gsp-hard): v1.0.7 — finished writer isn't a hang; specloop reviews stale heads | spec/finished-writer-not-hang |
