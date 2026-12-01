@@ -13,8 +13,13 @@ recorded for owner ratification and gating nothing. v1.0.6 answers round
 can no longer disagree with FR-015, and §2 enumerates the cap record's
 keys in full. v1.0.7 answers round 2: FR-017's third bullet no longer
 claims a delegating command writes no row under its own name, which
-contradicted its own acceptance case and the tree.
-**Version:** 1.0.7
+contradicted its own acceptance case and the tree. v1.0.8 answers
+issue #230 (empty retro response): FR-024 adds an `empty` outcome
+that is not retried, keeps the deterministic report on disk under
+`$RETRO_DIR`, and bounds it to what granite-agent's context window
+can read. OD-GSP-TELE-001-003 records the byte cap, accepted on
+merge (H-07).
+**Version:** 1.0.8
 
 ## 1. Purpose
 
@@ -722,6 +727,7 @@ window. No case reads the real `$GSP_CACHE`.
 | ID | Requirement |
 |---|---|
 | **FR-019** | Archive always; `GSP_RETRO` gates only the model retro. |
+| **FR-024** | Empty retro response: no retry; report bounded and kept. |
 
 **FR-019.** `gsp_exit_retro` (bin/gsp:4340-4358) archives the run
 ledger and removes it on every exit, whatever `GSP_RETRO` says. Only
@@ -749,6 +755,21 @@ names no `retro` recipe — ENS-GSP-HARD-001 FR-021's property, asserted
 again here. A second run with `GSP_RETRO=1` asserts both the archive row
 and the retro report. A third, with the archive helper made to fail,
 asserts the run ledger is left in place.
+
+**FR-024.** `do_retro`'s own call classifies Goose's literal "Please
+resend your message" as `empty`, not `transient` - no same-rung
+retry, and no further retro model call this run. Every other
+recipe's identical text still classifies `transient`
+(`classify_out`, ENS-GSP-LADR-001 FR-011, unchanged for them).
+`do_retro` always writes `retro_report`'s own output under
+`$RETRO_DIR` and prints its path, summarised or not, and the report
+handed to the model is capped at 20000 bytes - measured against
+granite-agent's `num_ctx 16384`: `gsp retro 720`'s report ran
+166228 bytes, about 50000 tokens, three times that window.
+*Acceptance:* a stubbed goose answering empty text: `do_retro` makes
+one call, classifies it `empty`, sleeps 0s, and
+`$RETRO_DIR/<label>.report` exists and is printed on that path. A
+report built past 20000 bytes is truncated before the call is made.
 
 ### 4.7 `gsp fallbacks` totals over a window
 
@@ -850,6 +871,7 @@ Every obligation this document places on the implementing PR's body:
 | §4.4 FR-017 | A `review` row's PR and round; a driver row and its child's. |
 | §4.5 FR-018 | Row counts before and after a prune, and the stamp file. |
 | §4.6 FR-019 | `retro/ledger.tsv` gaining a row with `GSP_RETRO` unset. |
+| §4.6 FR-024 | A stubbed empty response: one call, `empty`, report on disk. |
 | §4.7 FR-020 | Both `gsp fallbacks` tally headers: windowed and `--all`. |
 | §4.8 FR-021 | The role table's `-` cell for a role with no figure. |
 | §4.8 FR-022 | The `--json` `token_basis` of two rows, one per basis. |
@@ -986,5 +1008,8 @@ This specification is satisfied when:
     its child's separately-run-id'd row, and a command reached by
     `exec` appears only under the name its process became — nothing
     under `build-pr` or `specreview`.
+15. `do_retro`'s own call: an empty response classifies `empty`, not
+    `transient`, is never retried, and the deterministic report is
+    always on disk with its path printed (FR-024).
 
-**History:** see specs/changes/, newest v1.0.7
+**History:** see specs/changes/, newest v1.0.8
