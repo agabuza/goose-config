@@ -1263,17 +1263,6 @@ def cmd_record(a):
             return 1
         print("%s %s" % resolution_plan(doc))
         return 0
-    if a.op == "stop":
-        # FR-034: the reason a resolution step did not start, on the
-        # record too. NOT a `resolve` - `answered` is untouched, so the
-        # head stays mid-resolution and the next lane run resumes it.
-        doc = rec_read(cache, a.pr, a.head)
-        if doc is None:
-            return 1
-        if a.detail:
-            doc["stop_detail"] = a.detail
-        print(rec_write(cache, a.pr, a.head, doc))
-        return 0
     if a.op == "resolve":
         # FR-033 to FR-036: gsp recording the resolution it just took.
         # The owner's own `decision` object is never touched here - an

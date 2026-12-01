@@ -4351,11 +4351,6 @@ skeptic_stop() {   # skeptic_stop <arm> <pr> <head> [reason]
        "${head:0:12} is still mid-resolution (${r:-no record})." >&2
   if [[ -n $why ]]; then
     echo "     The step did not start:  $why" >&2
-    # FR-034: best effort, and never a `resolve` - `answered` stays
-    # untouched, and a record that is absent, or a write that fails,
-    # must not outrank the exit-7 refusal.
-    skeptic_rec stop "$pr" "$head" --detail "$why" >/dev/null 2>&1 \
-      || true
   fi
   if [[ -n $v ]]; then
     python3 "$SKEPTIC_LIB" record show "$pr" "$head" --cache "$CACHE" \
@@ -4380,6 +4375,9 @@ for i, p in enumerate(d.get("envelope", {}).get("points") or [], 1):
   echo "             or: gsp decide $pr --skeptic slimmer" >&2
   echo "     A specification that is not yet 'agreed' is a SEPARATE" \
        "refusal (ENS-GSP-FREEZE-001, exit 6)." >&2
+  # FR-034, FR-027: this row's detail is where a fail-to-start reason
+  # lives. The per-head record is left unresolved and unannotated, so
+  # the next run of the same lane resumes it (§5.9).
   incident skeptic-stop "$arm pr#$pr" refused \
     "${v:-no-record}${why:+ ($why)}"
   exit 7
