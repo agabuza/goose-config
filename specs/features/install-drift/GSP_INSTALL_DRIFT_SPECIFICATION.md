@@ -7,7 +7,9 @@ FR-006/FR-007, not yet built. v1.0.12 drops FR-010/FR-011, deferred to a
 separate amendment (§5). v1.0.13 moves merged-but-not-landed detection out of
 FR-006 into `gsp status` as new FR-010 (unrelated to the FR-010 dropped in
 v1.0.12), not yet built. v1.0.14 fixes FR-010's acceptance text (PR #221, F1).
-**Version:** 1.0.14
+v1.0.15 points FR-010's landed check at the run's own integration branch,
+not a literal `origin/main` (issue #229).
+**Version:** 1.0.15
 
 ## 0. Scope notes and open questions
 
@@ -468,21 +470,26 @@ JSON's `state == "OPEN"` rows. Before that listing, for every row with
 `state == "MERGED"`, `mergedAt` within the last 7 days of the command's
 own run time (this unit's one look-back bound, issue #210, carried over
 unchanged from `OD-GSP-INSTALL-001-002`) and whose `mergeCommit.oid` is
-not an ancestor of `origin/main` (`git -C "$MAIN" merge-base
---is-ancestor <oid> origin/main`), `status` prints `MERGED BUT NOT
-LANDED: #<n> went into <baseRefName>, which is not on origin/main`, one
-line per match, in PR number order. No match is a silent no-op. This is
+not an ancestor of the integration branch this run already opens PRs
+against, `origin/${GSP_SPEC_BASE:-dev}`, never a literal `origin/main`
+(`git -C "$MAIN" merge-base --is-ancestor <oid>
+origin/${GSP_SPEC_BASE:-dev}`, issue #229), `status` prints `MERGED BUT
+NOT LANDED: #<n> went into <baseRefName>, which is not on
+origin/${GSP_SPEC_BASE:-dev}`, one line per match, in PR number order.
+No match is a silent no-op. This is
 `status`'s only `gh pr list` call: no second call, no cache, and no
 dependency on `gsp-drift` or the command-start hook (§3) —
 `GSP_NO_DRIFT_CHECK` governs FR-007's banner only and has no effect here.
 *Acceptance:* a stubbed `gh pr list --state all ...` returning one open
 PR (existing shape, unaffected) and one PR merged 1 hour ago whose
-`mergeCommit` is a fixture commit NOT an ancestor of the fixture
-`origin/main`: assert the `MERGED BUT NOT LANDED` line(s) print before
-the existing open-PR listing, and that the existing open-PR line still
-renders in its current format. A second merged entry 8 days ago, and a
-third whose `mergeCommit` IS an ancestor, are both excluded. A stub
-returning zero merged entries prints
+`mergeCommit` is a fixture commit NOT an ancestor of the fixture's own
+integration branch, `origin/${GSP_SPEC_BASE:-dev}`, set to a branch
+other than `main` (issue #229): assert the `MERGED BUT NOT LANDED`
+line(s) print before the existing open-PR listing, and that the
+existing open-PR line still renders in its current format. A second
+merged entry 8 days ago, and a third whose `mergeCommit` IS an ancestor
+of that integration branch, are both excluded. A stub returning zero
+merged entries prints
 no `MERGED BUT NOT LANDED` line and leaves the open-PR listing and exit
 code unaffected.
 
@@ -569,4 +576,4 @@ This specification is satisfied when:
 11. FR-009: a plain sync after `--install` stages nothing for any file
     in the shared export/install list.
 
-**History:** see specs/changes/, newest v1.0.14
+**History:** see specs/changes/, newest v1.0.15
