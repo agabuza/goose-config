@@ -2147,6 +2147,13 @@ indep_round_write() {   # indep_round_write <provider/model>
 # satisfies identically. 126 is the shell's own "found it, could not
 # execute it", which is exactly what happened.
 GOOSE_LOCAL_RC=126
+# ENS-GSP-TELE-001 FR-024. The second such code, and the same contract:
+# the retro's own call answered nothing, which is neither a completed
+# retrospective nor a provider failure worth a second attempt. Only
+# `do_retro` reads it; every other caller's `if ! goose_run` sees a
+# non-zero value exactly as it sees 1. 125 is the one code beside 126
+# the shell does not already spend on a specific meaning.
+GOOSE_EMPTY_RC=125
 
 goose_run() {
   local recipe=$1; shift
@@ -2735,6 +2742,21 @@ goose_run() {
       # message below cannot disagree about which clock was in force.
       cls=$(classify_out "$(tail -c 8000 "$raw")" "$st" "$_dur" "$_banner" \
               "$tmo")
+      # ENS-GSP-TELE-001 FR-024. "Please resend your message" is a
+      # transient for every recipe that has work to redo, and
+      # classify_out is left saying exactly that for all of them
+      # (ENS-GSP-LADR-001 FR-011, unchanged). The retrospective is the
+      # one role with nothing to redo: its input is a table already on
+      # disk, so a resend asks the same local model the same question
+      # and gets the same silence - 17 retros walked that way in 14
+      # days. Overridden HERE rather than inside classify_out because
+      # the recipe is the discriminator and only the caller knows it,
+      # and ABOVE the rows below so fallback.log and the run ledger
+      # record the class that was actually acted on.
+      if [[ $recipe == retro && $cls == transient ]] \
+         && grep -qa 'Please resend your message' "$raw"; then
+        cls=empty
+      fi
       # FR-004: an `ok` exit from a role that must leave an artifact
       # still has to prove the artifact landed - checked per rung, here,
       # before the ladder trusts it, not after goose_run has already
@@ -2949,6 +2971,18 @@ goose_run() {
           fi
           note "$recipe on ${prov:-$r0_p}:" \
             "${post_detail:-still overloaded} after $((tries+1)) attempts" ;;
+        empty)
+          # ENS-GSP-TELE-001 FR-024. A terminal arm, the same shape as
+          # `local)` and `auth)` below: no same-rung retry, no step to
+          # the next rung, and nothing touched in the circuit - the
+          # provider answered, it simply had nothing to say. The one
+          # fallback.log and ledger row already written above record
+          # `empty` as itself, and do_retro turns this return code into
+          # the report it keeps on disk instead of a second call.
+          note "$recipe on ${prov:-$r0_p}: answered nothing and asked" \
+               "to resend - not retried, the deterministic report is" \
+               "the artefact that stands"
+          return "$GOOSE_EMPTY_RC" ;;
         quota)
           note "$recipe on ${prov:-$r0_p}: subscription limit reached"
           # FR-001/FR-002: the refusal outlives this process. Record it
@@ -5983,17 +6017,45 @@ retro_ledger_append() {   # retro_ledger_append <ledger> <cmd> <run-ledger>
 # Run the retrospective for a finished command. Never fatal: a retro that
 # cannot run must not fail the work that already succeeded.
 do_retro() {   # do_retro <label> <since-epoch> <ledger>
-  local label=$1 since=$2 ledger=$3 rpt out
-  rpt=$(mktemp "${TMPDIR:-/tmp}/gsp-retro.XXXXXX")
+  local label=$1 since=$2 ledger=$3 rpt out handed cap bytes st=0
   out="$RETRO_DIR/${label}.md"
+  # ENS-GSP-TELE-001 FR-024. retro_report costs no model call, no token
+  # and no network, so its table is the one artefact a retrospective can
+  # always leave: it is written under $RETRO_DIR beside the summary the
+  # model was asked for, kept there, and its path printed. Before this
+  # it went to a temporary that was deleted on the way out, so a retro
+  # whose model said nothing (#230) left a terminal line and no file.
+  rpt="$RETRO_DIR/${label}.report"
   retro_report "$since" "$ledger" > "$rpt" 2>/dev/null || true
+  note "retrospective report: $rpt"
   note "retrospective: $out"
+  # FR-024. granite-agent runs at num_ctx 16384 and `gsp retro 720`'s
+  # report ran 166228 bytes - about 50000 tokens, three times that
+  # window - which is what an answer of "please resend your message"
+  # looks like from the inside. So the copy that crosses the window is
+  # capped, before the call is made; the whole report stays at $rpt.
+  # The notice goes first and the pipeline is cut as a whole, so what
+  # the model receives is never more than $cap bytes in total.
+  cap=${GSP_RETRO_REPORT_BYTES:-20000}
+  [[ $cap =~ ^[0-9]+$ ]] || cap=20000
+  handed=$rpt
+  bytes=$(wc -c < "$rpt" 2>/dev/null) || bytes=0
+  [[ $bytes =~ ^[0-9]+$ ]] || bytes=0
+  if (( bytes > cap )); then
+    handed=$(mktemp "${TMPDIR:-/tmp}/gsp-retro.XXXXXX")
+    { printf 'NOTE: the first %s bytes of a %s-byte report.\n' \
+        "$cap" "$bytes"
+      printf 'The whole report is on disk at %s.\n\n' "$rpt"
+      cat "$rpt"; } 2>/dev/null | head -c "$cap" > "$handed" || true
+    note "the report is ${bytes}B; the retro is handed its first ${cap}B"
+  fi
   # The report goes by PATH, never inlined: goose renders parameters into the
   # recipe before parsing it as YAML, so a multi-line report breaks the block
   # scalar. incident-review passes a path for the same reason.
-  if GSP_IN_RETRO=1 goose_run retro \
-       --params report="$rpt" --params label="$label" \
-       --params out="$out" >&2; then
+  GSP_IN_RETRO=1 goose_run retro \
+    --params report="$handed" --params label="$label" \
+    --params out="$out" >&2 || st=$?
+  if (( st == 0 )); then
     # FR-022. A retro that exits 0 and writes nothing is the failure
     # mode #23 describes, and it was reported only to a terminal. It is
     # an incident: a paid call that produced no artefact.
@@ -6001,11 +6063,17 @@ do_retro() {   # do_retro <label> <since-epoch> <ledger>
       note "retro produced no file at $out"
       incident retro "$label" empty "no summary written to $out"
     fi
+  elif (( st == GOOSE_EMPTY_RC )); then
+    # FR-024. Not a failure of the work and not a failure of the
+    # provider: the summary is missing, the report is not, and no
+    # further retro call is made this run.
+    note "the retro model answered nothing - the report stands alone"
+    incident retro "$label" empty "empty response; report kept at $rpt"
   else
     note "retro did not complete; the work itself is unaffected"
     incident retro "$label" fail "the retro recipe did not complete"
   fi
-  command rm -f "$rpt"
+  [[ $handed == "$rpt" ]] || command rm -f "$handed"
 }
 
 # ENS-GSP-SKEPTIC-001 FR-007: the lock-clone-clean-detach block,
@@ -11148,7 +11216,11 @@ rather than fighting the shell over quotes.
   gsp retro [hours]         token-efficiency retrospective over a window.
                             The automatic per-command one is OPT-IN: set
                             GSP_RETRO=1. Summaries land in
-                            $GSP_CACHE/retro/*.md. The ROWS are archived
+                            $GSP_CACHE/retro/*.md and the deterministic
+                            report the model was given in
+                            $GSP_CACHE/retro/*.report, kept whether the
+                            model summarised it or not (FR-024). The
+                            ROWS are archived
                             to retro/ledger.tsv on every exit whatever
                             GSP_RETRO says - they cost no model call
                             (OD-GSP-TELE-001-002).
@@ -11201,6 +11273,13 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_RETRO=1           run the per-command retrospective (off by default)
      GSP_RETRO_LEDGER_DAYS=<n>     window for $GSP_CACHE/retro/ledger.tsv
                            (default 30); older rows are dropped on append
+     GSP_RETRO_REPORT_BYTES=<n>    how much of the deterministic retro
+                           report the model is handed (default 20000,
+                           against granite-agent's num_ctx 16384). The
+                           WHOLE report is always kept at
+                           $GSP_CACHE/retro/<label>.report; only the copy
+                           that crosses the context window is cut
+                           (OD-GSP-TELE-001-003)
      GSP_TELEMETRY_RETAIN_DAYS=<n> retention window for fallback.log,
                            incidents.log and cap-invocations.jsonl
                            (default 90). Pruned at most once a day from

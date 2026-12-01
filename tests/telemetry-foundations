@@ -526,6 +526,131 @@ $(tail -20 "$C19/out")"
 compgen -G "$C19/run-*.ledger" >/dev/null \
   || fail "FR-019 a failed archive still removed the run ledger"; ok
 
+# ---- FR-024: an empty retro response is not retried ------------------
+# `do_retro` driven through the library split, so its own `goose_run`
+# call is the real one and the class it records is the class the ladder
+# acted on. The shims: a `goose` that answers Goose's literal resend
+# text on the retro recipe and records the SIZE of the report it was
+# handed, and a `sleep` that records every wait instead of taking it -
+# so "no same-rung retry" is asserted rather than timed out on.
+mkdir -p "$TF/bin24"
+cat > "$TF/bin24/goose" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == run && $2 == --help ]]; then
+  printf -- '--output-format <FORMAT>\n'; exit 0
+fi
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+_rpt=""; _prev=""
+for _a in "$@"; do
+  [[ $_prev == --params && $_a == report=* ]] && _rpt=${_a#report=}
+  _prev=$_a
+done
+if [[ -n $_rpt && -n ${GOOSE_SHIM_HANDED:-} ]]; then
+  wc -c < "$_rpt" >> "$GOOSE_SHIM_HANDED"
+fi
+echo "goose is ready"
+printf 'Please resend your message to try again.\n'
+exit 0
+EOF
+chmod +x "$TF/bin24/goose"
+cat > "$TF/bin24/sleep" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${SLEEP_CALLS:-/dev/null}"
+exit 0
+EOF
+chmod +x "$TF/bin24/sleep"
+# tf_retro <cache> <label> <ledger> : one do_retro, shimmed, GSP_RETRIES
+# left at its default so a `transient` WOULD retry and sleep. The
+# fixture ladder is retro's own single rung, so a second call could only
+# be a same-rung retry.
+cat > "$TF/s24.sh" <<'EOF'
+ladder_for() { printf '%s\n' "ollama granite-agent"; }
+cmd=wfcheck
+do_retro "$TF_LABEL" "$GSP_RUN_START" "$TF_LEDGER" || true
+EOF
+tf_retro() {   # tf_retro <cache> <label> <ledger>
+  local cache=$1 label=$2 ledger=$3
+  mkdir -p "$cache"
+  env PATH="$TF/bin24:$PATH" GSP_CACHE="$cache" GSP_MAIN="$TF/absent" \
+      GOOSE_RECIPE_PATH="$repo/recipes" \
+      GOOSE_SESSIONS_DB="$TF/absent.db" GSP_CIRCUIT="$TF/absent-circuit" \
+      GSP_QUOTA=off GSP_WAIT_MAX=0 GSP_TRANSPARENT=1 \
+      GOOSE_SHIM_CALLS="$cache/goose.calls" \
+      GOOSE_SHIM_HANDED="$cache/handed.txt" \
+      SLEEP_CALLS="$cache/sleep.calls" \
+      TF_LABEL="$label" TF_LEDGER="$ledger" GSP_RUN_ID="rid-$label" \
+      bash -euo pipefail -c 'source "$1"; source "$2"' _ "$TFLIB" \
+        "$TF/s24.sh"
+}
+# tf_led <file> <rows> : a run ledger of <rows> six-column rows.
+tf_led() { python3 - "$1" "$2" <<'PY'
+import sys
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    for i in range(int(sys.argv[2])):
+        fh.write("\t".join(["2026-11-13T00:00:00", "impl",
+                            "ollama/granite-agent", "ok", "0",
+                            str(i)]) + "\n")
+PY
+}
+A24="$TF/c24"; mkdir -p "$A24"; tf_led "$TF/led24.tsv" 1
+tf_retro "$A24" tf24 "$TF/led24.tsv" > "$A24/out" 2>&1 \
+  || fail "FR-024 the do_retro fixture died: $(tail -20 "$A24/out")"
+ok
+# One call, and the class recorded is `empty` - not `transient`.
+[[ $(wc -l < "$A24/goose.calls") == 1 ]] \
+  || fail "FR-024 the retro was called $(wc -l < "$A24/goose.calls") \
+times, not once: $(cat "$A24/goose.calls")"
+[[ $(tf_col "$A24/fallback.log" 1 4) == empty ]] \
+  || fail "FR-024 the fallback.log class is \
+'$(tf_col "$A24/fallback.log" 1 4)', not empty"
+[[ $(tf_col "$A24"/run-*.ledger 1 4) == empty ]] \
+  || fail "FR-024 the run-ledger class is not empty"; ok
+# Sleeps 0s: no same-rung retry waited, because none was attempted.
+[[ ! -s "$A24/sleep.calls" ]] \
+  || fail "FR-024 the empty response slept: $(cat "$A24/sleep.calls")"
+ok
+# The deterministic report is on disk under $RETRO_DIR and its path is
+# printed, and the empty answer is filed as `empty`, never `fail`.
+[[ -s "$A24/retro/tf24.report" ]] \
+  || fail "FR-024 no $A24/retro/tf24.report was kept"
+grep -q 'retro/tf24.report' "$A24/out" \
+  || { cat "$A24/out" >&2; fail "FR-024 the report path was not printed"; }
+awk -F'\t' '$3=="retro" && $5=="empty"' "$A24/incidents.log" | grep -q . \
+  || fail "FR-024 no empty-retro incident: $(cat "$A24/incidents.log")"
+awk -F'\t' '$3=="retro" && $5=="fail"' "$A24/incidents.log" | grep -q . \
+  && fail "FR-024 an empty response was filed as a failure"; ok
+# No summary was asked for twice and none was invented: the model wrote
+# no $RETRO_DIR/<label>.md, and nothing claims it did.
+compgen -G "$A24/retro/*.md" >/dev/null \
+  && fail "FR-024 a retro summary appeared for an empty response"; ok
+# A report past the cap is truncated BEFORE the call: the whole report
+# stays on disk at its full size, the copy handed over is within 20000
+# bytes. 500 ledger rows render past 30KB through retro_report.
+B24="$TF/c24b"; mkdir -p "$B24"; tf_led "$TF/led24b.tsv" 500
+tf_retro "$B24" tf24b "$TF/led24b.tsv" > "$B24/out" 2>&1 \
+  || fail "FR-024 the oversized fixture died: $(tail -20 "$B24/out")"
+TF_FULL=$(wc -c < "$B24/retro/tf24b.report")
+(( TF_FULL > 20000 )) \
+  || fail "FR-024 the fixture report is only ${TF_FULL}B - it cannot \
+prove a 20000-byte cap"
+TF_HANDED=$(cat "$B24/handed.txt")
+(( TF_HANDED <= 20000 )) \
+  || fail "FR-024 the retro was handed ${TF_HANDED}B, over the cap"
+(( TF_HANDED < TF_FULL )) \
+  || fail "FR-024 the handed report was not truncated"; ok
+# The cap is the figure FR-024 names, in the tree, not only in a fixture.
+grep -q 'GSP_RETRO_REPORT_BYTES:-20000' "$repo/bin/gsp" \
+  || fail "FR-024 bin/gsp does not cap the retro report at 20000 bytes"
+ok
+# Every OTHER recipe's identical text still classifies `transient`:
+# classify_out is unchanged for them (ENS-GSP-LADR-001 FR-011), and the
+# recipe is what discriminates.
+TF_CLS=$(bash -euo pipefail -c 'source "$1"
+  classify_out "Please resend your message to try again." 0' _ "$TFLIB")
+[[ $TF_CLS == transient ]] \
+  || fail "FR-024 classify_out now returns '$TF_CLS' for the resend \
+text, so a recipe with work to redo lost its retry"; ok
+
 # ---- FR-020: gsp fallbacks totals over a window ----------------------
 # Three `fail` rows 60 days old and two `ok` rows from today.
 W20="$TF/c20"; mkdir -p "$W20"
