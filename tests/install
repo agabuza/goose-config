@@ -530,19 +530,6 @@ PY
 done
 
 # --- FR-010: gsp status reports a merged PR that never landed ----------
-# The fixture is wholly local: a git repo standing in for $MAIN whose
-# remote-tracking refs are written by `update-ref` (no network, and
-# `merge-base --is-ancestor` reads them exactly as it would after a
-# fetch), plus a `gh` stub that answers the ONE broadened `pr list`
-# call and logs it, so a second call is visible as a failure.
-#
-# v1.0.15 (issue #229): the integration branch is `integration`, NOT
-# `main`, and `GSP_SPEC_BASE` names it. That is the whole point of the
-# amendment - a profile that integrates elsewhere must not have every
-# normally merged PR reported as not landed. The fixture therefore
-# carries a PR (#14) that landed on `origin/integration` and is
-# deliberately ABSENT from `origin/main`, so a hardcoded `origin/main`
-# comparison reds this arm instead of passing it.
 D="$I/fr010"; rm -rf "$D"; mkdir -p "$D/bin" "$D/cache" "$D/home" "$D/rec"
 SPEC_BASE=integration
 git init -q -b main "$D/main"
@@ -621,11 +608,6 @@ fi
 echo '{}'
 EOF
 chmod +x "$D/bin/gh"
-# GSP_NO_DRIFT_CHECK=1 is deliberate: FR-010 says it governs FR-007's
-# banner only and has no effect here, so the rows below must still
-# print with the banner switched off. GSP_SPEC_BASE names the run's own
-# integration branch (v1.0.15) - the same variable every lane command
-# already reads, so FR-043's GSP_* namespace freeze is untouched.
 status_run() {
   GSP_CACHE="$D/cache" GSP_MAIN="$D/main" GSP_REPO=fixture/repo \
     GSP_NO_DRIFT_CHECK=1 GOOSE_RECIPE_PATH="$D/rec" \
@@ -649,10 +631,6 @@ $out10"; ok
 grep -q 'which is not on origin/main' <<<"$out10" \
   && fail "FR-010 the row still names a literal origin/main (#229):
 $out10"; ok
-# the 8-day-old entry and the one whose merge commit IS an ancestor of
-# the INTEGRATION branch are both excluded; neither PR number appears
-# anywhere in the output. #14 is the issue #229 regression guard: it is
-# absent from origin/main, so a hardcoded comparison names it here.
 grep -q '#13' <<<"$out10" && fail "FR-010 the 8-day-old PR was named"; ok
 grep -q '#14' <<<"$out10" && fail "FR-010 the PR that landed on
 origin/$SPEC_BASE was named - the ancestry check is still asking
@@ -684,11 +662,6 @@ $out10"; ok
 [[ $(grep -c 'pr list' "$D/gh.calls") == 1 ]] \
   || fail "FR-010 status made $(grep -c 'pr list' "$D/gh.calls") \
 pr list calls"; ok
-# H-02: the parsing, the 7-day window and the ancestry comparison all
-# live in libexec/gsp-status-prs now, so they are asserted directly as
-# well - against the same fixture the arm above drives, one `warn` line
-# ahead of one `pr` record, with `--base` carrying the integration
-# branch the way bin/gsp passes ${GSP_SPEC_BASE:-dev} (v1.0.15).
 tags10=$(python3 "$repo/libexec/gsp-status-prs" render \
   --main "$D/main" --cutoff-days 7 --base "$SPEC_BASE" \
   < "$D/prs.json")
@@ -710,10 +683,6 @@ $tags10"; ok
 grep -qE '#13|#14' <<<"$tags10" \
   && fail "FR-010 helper named an excluded PR:
 $tags10"; ok
-# v1.0.15: `--base` is load-bearing, not decoration. The SAME capture
-# rendered against `main` - the ref the helper used to hardcode - must
-# name #14, because its merge commit is absent from origin/main. If
-# both renders agree, the ancestry comparison is ignoring --base.
 tags10m=$(python3 "$repo/libexec/gsp-status-prs" render \
   --main "$D/main" --cutoff-days 7 --base main < "$D/prs.json")
 grep -q '#14' <<<"$tags10m" \
