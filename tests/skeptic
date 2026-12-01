@@ -1907,10 +1907,12 @@ fi
 if [[ $1 == fix && -n ${2:-} && -n ${3:-} && -r $3 ]]; then
   cat "$3" >> "${SK_FIX_BRIEF:-/dev/null}"
 fi
-# FR-034 (v1.3.7): a round that fails to START refuses the way the real
-# arm refuses - one `gsp: ` line through `die` - so the caller has a
-# REASON to name on both of its surfaces. A case asks for one with
-# SK_SELF_DIE, and the text is a real `fix` refusal verbatim.
+# FR-034: a round that STARTED prints the real arm's own start marker,
+# and one that refuses prints one `gsp: ` line through `die`. Cases ask
+# for either with SK_SELF_START and SK_SELF_DIE.
+if [[ -n ${SK_SELF_START:-} ]]; then
+  echo "gsp: $SK_SELF_START"
+fi
 if [[ -n ${SK_SELF_DIE:-} ]]; then
   echo "gsp: $SK_SELF_DIE" >&2
 fi
@@ -2314,15 +2316,9 @@ $(cat "$_SKR2/self.calls" 2>/dev/null)"; ok
 grep -q 'one arm, not seven' "$_SKR2/fix.brief" \
   || fail "FR-034 the fix brief does not carry the Skeptic's own named
 alternative: $(cat "$_SKR2/fix.brief" 2>/dev/null)"; ok
-# FR-034 (v1.3.7): and that brief is a findings file `"$0" fix` accepts
-# UNCHANGED. Checked against that arm's own entry guard SLICED OUT of
-# bin/gsp, never a `grep -q '## Verdict'` retyped here: a retyped copy
-# is the stub v1.3.7 stopped accepting, and it would go on passing if
-# the arm's real guard moved underneath it. #228 is what this catches -
-# the brief carried a title and one finding and NO verdict, so `fix`
-# refused all four recorded rounds (pr222, pr224, pr225, pr226) with
-# "has no verdict - it is not a completed review" before a writer ever
-# started.
+# FR-034: and that brief is a findings file `"$0" fix` accepts
+# UNCHANGED - checked against the arm's own entry guard SLICED OUT of
+# bin/gsp, so a retyped copy cannot pass while the real guard moves.
 _SKGUARD=$(awk '/^fix\)/{f=1} f && /## Verdict/{print; exit}' \
   "$repo/bin/gsp")
 [[ -n $_SKGUARD ]] \
@@ -2428,10 +2424,8 @@ $(tail -5 "$_SKR4/res.err")"; ok
   || fail "FR-022 the hand-off block ran past a failed resolution"; ok
 grep -q 'gsp skeptic 1' "$_SKR4/res.err" \
   || fail "FR-022 the exit-7 message does not name the resume command"; ok
-# FR-034 (v1.3.7): a round that fails to START names its REASON, on the
-# per-head record and on the printed refusal both - "it stopped" alone
-# left an operator with no way to tell a missing worktree from the
-# verdict-less brief of #228 without reading the fix log by hand.
+# FR-034: a round that fails to START names its REASON, on the per-head
+# record and on the printed refusal both.
 _SKR4B="$SK/run-fr034-nostart"; mkdir -p "$_SKR4B"
 skseedm "$_SKR4B" cafe00000004 SLIMMER code
 _SKWHY="'b.md' has no verdict - it is not a completed review"
@@ -2470,6 +2464,36 @@ awk -F'\t' '$3=="skeptic-stop"{print $6}' "$_SKR4B/incidents.log" \
   || fail "FR-034 the skeptic-stop row does not name the reason:
 $(awk -F'\t' '$3=="skeptic-stop"{print $6}' "$_SKR4B/incidents.log")"
 ok
+# FR-034: and a round that STARTED and then failed is NOT reported as
+# one that never started. The marker is read off bin/gsp, never retyped
+# here, so the shim and the real arm cannot drift apart.
+_SKMARK=$(sed -n "s/^FIX_START_MARKER='\(.*\)'\$/\1/p" "$repo/bin/gsp")
+[[ -n $_SKMARK ]] \
+  || fail "FR-034 bin/gsp defines no FIX_START_MARKER"; ok
+# The arm has to PRINT it, and ahead of `goose_run pr-fix`: a marker
+# nothing emits makes every failed round look like it never started.
+awk '/^fix\)/{f=1} f && /FIX_START_MARKER/{m=1}
+f && /goose_run pr-fix/{print (m ? "before" : "after"); exit}' \
+  "$repo/bin/gsp" > "$SK/mark.order"
+[[ $(cat "$SK/mark.order") == before ]] \
+  || fail "FR-034 bin/gsp's fix arm does not print \$FIX_START_MARKER
+ahead of \`goose_run pr-fix\`: $(cat "$SK/mark.order")"; ok
+_SKR4C="$SK/run-fr034-started"; mkdir -p "$_SKR4C"
+skseedm "$_SKR4C" cafe00000005 SLIMMER code
+skres "$_SKR4C" cafe00000005 build SK_SELF_EXIT=1 \
+  SK_SELF_START="$_SKMARK" SK_SELF_DIE="the writer pushed nothing"
+[[ $SKRC -eq 7 ]] \
+  || fail "FR-034 a started round that failed exited $SKRC, want 7:
+$(tail -5 "$_SKR4C/res.err")"; ok
+grep -q 'did not start' "$_SKR4C/res.err" \
+  && fail "FR-034 a round that STARTED is refused as one that never
+started: $(cat "$_SKR4C/res.err")"; ok
+grep -q 'did not finish in this run' "$_SKR4C/res.err" \
+  || fail "FR-034 a started round that failed does not say the step did
+not finish: $(cat "$_SKR4C/res.err")"; ok
+grep -q '"stop_detail"' "$_SKR4C/skeptic/pr1-cafe00000005.json" \
+  && fail "FR-034 a round that STARTED left a start reason on the
+record: $(cat "$_SKR4C/skeptic/pr1-cafe00000005.json")"; ok
 grep -q 'does NOT wait on you' "$_SKR4/res.err" \
   || fail "FR-022 the exit-7 message does not say it waits on no one -
 OD-GSP-SKEPTIC-001-019"; ok

@@ -1264,13 +1264,9 @@ def cmd_record(a):
         print("%s %s" % resolution_plan(doc))
         return 0
     if a.op == "stop":
-        # FR-034 (v1.3.7): the reason a resolution step did not
-        # complete, named on the record as well as on the refusal the
-        # arm printed. Deliberately NOT a `resolve`: `answered` is
-        # untouched, so the head stays mid-resolution and the next run
-        # of the same lane resumes it (§5.9). A record that is not
-        # there yet is not an error here - the caller is annotating a
-        # refusal, never creating one.
+        # FR-034: the reason a resolution step did not start, on the
+        # record too. NOT a `resolve` - `answered` is untouched, so the
+        # head stays mid-resolution and the next lane run resumes it.
         doc = rec_read(cache, a.pr, a.head)
         if doc is None:
             return 1
