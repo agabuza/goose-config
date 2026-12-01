@@ -7,3 +7,4 @@
 | #234 | test(gsp-prose): ENS-GSP-PROSE-001 v1.1.2 — FR-005's H-03 check skips identical recipes | feat/gsp-prose-economy-pr232 |
 | #235 | fix(gsp-skeptic): FR-034's auto-slimmer brief carries a verdict | feat/gsp-skeptic-lane-pr233 |
 | #236 | spec(gsp-install): v1.0.15 — FR-010's landed check uses the integration branch | spec/status-integration-branch |
+| #237 | feat(gsp-install): FR-010's landed check uses the run's integration branch | feat/gsp-install-drift-pr236 |

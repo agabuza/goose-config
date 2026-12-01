@@ -11,13 +11,6 @@ re-parsed the same capture twice.
 
   gsp-status-prs render --main <dir> [--cutoff-days 7] [--base dev]
 
-`--base` is the integration branch this run opens PRs against, which
-`bin/gsp` passes as `${GSP_SPEC_BASE:-dev}`; the ancestry question is
-asked of `origin/<base>`, never a literal `origin/main` (v1.0.15,
-issue #229). On a profile that integrates into a branch other than
-`main`, every normally merged PR is absent from `origin/main` and a
-hardcoded comparison called all of them MERGED BUT NOT LANDED.
-
 The capture arrives on stdin. Output is tab-separated tagged lines,
 every warning ahead of every record, which is the order FR-010 requires
 `status` to print them in:
@@ -115,9 +108,6 @@ def cmd_render(args: argparse.Namespace) -> int:
     if not isinstance(rows, list):
         rows = []
     cutoff = time.time() - args.cutoff_days * 86400
-    # v1.0.15: the ancestry question is asked of the remote-tracking ref
-    # for the run's own integration branch, so `--base dev` reads
-    # `origin/dev` and the warning names it verbatim (issue #229).
     base = "origin/%s" % args.base
     for line in not_landed(rows, args.main, cutoff, base):
         print("warn\t%s" % line)

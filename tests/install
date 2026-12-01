@@ -538,25 +538,17 @@ git -C "$D/main" config user.name tester
 printf 'base\n' > "$D/main/f"
 git -C "$D/main" add -A; git -C "$D/main" commit -qm base
 ROOT=$(git -C "$D/main" rev-parse HEAD)
-# origin/main stops at the root commit: everything below it landed on
-# the integration branch only, which is exactly issue #229's profile.
 git -C "$D/main" update-ref refs/remotes/origin/main "$ROOT"
-# the commit that DID land, on origin/integration and nowhere near
-# origin/main - the row FR-010 must stay silent about.
 git -C "$D/main" checkout -q -b "$SPEC_BASE"
 printf 'landed\n' > "$D/main/h"
 git -C "$D/main" add -A; git -C "$D/main" commit -qm landed
 LANDED=$(git -C "$D/main" rev-parse HEAD)
 git -C "$D/main" update-ref "refs/remotes/origin/$SPEC_BASE" "$LANDED"
-# a commit on a side branch the integration branch never reached -
-# issue #210's stacked PR, merged into its sibling base instead.
 git -C "$D/main" checkout -q -b stranded "$ROOT"
 printf 'stranded\n' > "$D/main/g"
 git -C "$D/main" add -A; git -C "$D/main" commit -qm stranded
 STRANDED=$(git -C "$D/main" rev-parse HEAD)
 git -C "$D/main" checkout -q main
-# the fixture's own premise, asserted rather than assumed: the landed
-# commit is on origin/integration and NOT on origin/main.
 git -C "$D/main" merge-base --is-ancestor "$LANDED" \
   "origin/$SPEC_BASE" || fail "FR-010 fixture: landed not on integration"; ok
 git -C "$D/main" merge-base --is-ancestor "$LANDED" origin/main \
@@ -622,8 +614,6 @@ $out10"; ok
 [[ $(grep -c '^MERGED BUT NOT LANDED: ' <<<"$out10" || true) == 1 ]] \
   || fail "FR-010 not exactly one not-landed row:
 $out10"; ok
-# v1.0.15: the row names the run's own integration base verbatim, so a
-# reader is told which branch the work failed to reach.
 want10='MERGED BUT NOT LANDED: #12 went into feat/base,'
 want10="$want10 which is not on origin/$SPEC_BASE"
 grep -qxF "$want10" <<<"$out10" || fail "FR-010 row text:
@@ -692,13 +682,10 @@ $tags10m"; ok
 grep -q 'which is not on origin/main' <<<"$tags10m" \
   || fail "FR-010 --base main did not name origin/main:
 $tags10m"; ok
-# and the default is the same `dev` bin/gsp falls back to, so the two
-# ends cannot drift apart silently.
 python3 "$repo/libexec/gsp-status-prs" render --main "$D/main" \
   --cutoff-days 7 < "$D/prs.json" \
   | grep -q 'which is not on origin/dev' \
   || fail "FR-010 the helper's default --base is not dev"; ok
-# bin/gsp passes the run's own integration base, never a literal ref.
 grep -q -- '--base "${GSP_SPEC_BASE:-dev}"' "$repo/bin/gsp" \
   || fail "FR-010 bin/gsp does not pass --base \${GSP_SPEC_BASE:-dev}
 to gsp-status-prs (issue #229)"; ok
