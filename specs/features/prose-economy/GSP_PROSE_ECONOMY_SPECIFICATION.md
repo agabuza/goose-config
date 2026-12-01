@@ -7,8 +7,8 @@ this specification PR remains the owner's act alone (constitution
 H-05, ENS-WORKFLOW-001 §5). `OD-GSP-PROSE-001-001` and `-003` stay
 delegated, `proposed` at their drafted defaults, not reopened here;
 `-002` is now `accepted` (owner, 2026-11-30, its own record).
-**Version:** 1.1.1
-**Date:** 2026-11-30
+**Version:** 1.1.2
+**Date:** 2026-12-01
 **Owners:** the repository owner — adoption, and §0.4's three
 delegated calls should they wish to reverse any; no other approver.
 **Governing and related specifications:** ENS-SDS-001 (normative
@@ -20,7 +20,7 @@ FR-009 narrows); ENS-GSP-SPECQ-001 (§3, §0.3's duplication lens);
 ENS-GSP-HYG-001 (FR-003 the recipe lint, FR-010's home);
 ENS-GSP-AMEND-001 (`GSP_AMEND_MAX_LINES`, not FR-003's budget);
 ENS-GSP-CORPUS-001 (FR-003 to FR-006); ENS-GSP-SKEPTIC-001 (§4).
-**History:** see specs/changes/, newest v1.1.1
+**History:** see specs/changes/, newest v1.1.2
 
 ## 0. Document control and precedence
 
@@ -200,7 +200,8 @@ anywhere in the body silences it; 150 lines is silent either way.
 three-line writer rule: the minimum code that meets the acceptance criteria;
 touch only what the task needs; no new state, record, flag or option the
 specification does not require.
-*Acceptance:* `tests/prose` asserts all three clauses and a risen `version:`.
+*Acceptance:* `tests/prose` asserts the three clauses and, only when changed
+from main's copy, a risen `version:` (H-03); identical skips, unmoved fails.
 
 **FR-006.** `recipes/spec-review.yaml` MUST grade MAJOR only when an
 implementer would build the wrong thing, grade a sentence mismatch that
