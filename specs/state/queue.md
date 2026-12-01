@@ -2,5 +2,7 @@
 
 | # | Title | Branch |
 |---|---|---|
-| #212 | spec(gsp-prose): ENS-GSP-PROSE-001 v1.0.0 — say each fact once, in every writing role | spec/problem-owner-2026-11-28-the-texts-gsp-s |
-| #214 | feat(gsp-prose): implement ENS-GSP-PROSE-001 — say each fact once, in every writing role | feat/gsp-prose-economy-pr212 |
+| #232 | spec(gsp-prose): ENS-GSP-PROSE-001 v1.1.2 — FR-005's H-03 check skips identical recipes | spec/prose-fr005-main-green |
+| #233 | spec(gsp-skeptic): ENS-GSP-SKEPTIC-001 v1.3.7 — FR-034's brief carries a verdict | spec/skeptic-autofix-brief |
+| #234 | test(gsp-prose): ENS-GSP-PROSE-001 v1.1.2 — FR-005's H-03 check skips identical recipes | feat/gsp-prose-economy-pr232 |
+| #235 | fix(gsp-skeptic): FR-034's auto-slimmer brief carries a verdict | feat/gsp-skeptic-lane-pr233 |
