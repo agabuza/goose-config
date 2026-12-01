@@ -1907,6 +1907,13 @@ fi
 if [[ $1 == fix && -n ${2:-} && -n ${3:-} && -r $3 ]]; then
   cat "$3" >> "${SK_FIX_BRIEF:-/dev/null}"
 fi
+# FR-034 (v1.3.7): a round that fails to START refuses the way the real
+# arm refuses - one `gsp: ` line through `die` - so the caller has a
+# REASON to name on both of its surfaces. A case asks for one with
+# SK_SELF_DIE, and the text is a real `fix` refusal verbatim.
+if [[ -n ${SK_SELF_DIE:-} ]]; then
+  echo "gsp: $SK_SELF_DIE" >&2
+fi
 exit "${SK_SELF_EXIT:-0}"
 EOF
 chmod +x "$SK/bin/gsp-shim"
@@ -2307,6 +2314,49 @@ $(cat "$_SKR2/self.calls" 2>/dev/null)"; ok
 grep -q 'one arm, not seven' "$_SKR2/fix.brief" \
   || fail "FR-034 the fix brief does not carry the Skeptic's own named
 alternative: $(cat "$_SKR2/fix.brief" 2>/dev/null)"; ok
+# FR-034 (v1.3.7): and that brief is a findings file `"$0" fix` accepts
+# UNCHANGED. Checked against that arm's own entry guard SLICED OUT of
+# bin/gsp, never a `grep -q '## Verdict'` retyped here: a retyped copy
+# is the stub v1.3.7 stopped accepting, and it would go on passing if
+# the arm's real guard moved underneath it. #228 is what this catches -
+# the brief carried a title and one finding and NO verdict, so `fix`
+# refused all four recorded rounds (pr222, pr224, pr225, pr226) with
+# "has no verdict - it is not a completed review" before a writer ever
+# started.
+_SKGUARD=$(awk '/^fix\)/{f=1} f && /## Verdict/{print; exit}' \
+  "$repo/bin/gsp")
+[[ -n $_SKGUARD ]] \
+  || fail "FR-034 no entry guard was found in bin/gsp's fix arm"; ok
+# The guard runs with `die` and `$ff` the only things it needs, so the
+# slice is executed rather than pattern-matched.
+skguard() {   # skguard <findings-file> : the real guard, exit 0 or 1
+  SKGRC=0
+  bash -euo pipefail -c \
+    'die() { echo "gsp: $*" >&2; exit 1; }; ff=$1
+'"$_SKGUARD" _ "$1" > "$SK/guard.out" 2> "$SK/guard.err" || SKGRC=$?
+}
+# A NEGATIVE control first, or the assertion below is vacuous: the
+# sliced guard must still REFUSE a brief with no verdict, otherwise it
+# is not the guard and passing it proves nothing.
+printf '# a brief\n\n### F1 - MAJOR - x\n' > "$SK/noverdict.md"
+skguard "$SK/noverdict.md"
+[[ $SKGRC -ne 0 ]] \
+  || fail "FR-034 the sliced entry guard accepts a verdict-less brief,
+so it is not the guard: $_SKGUARD"; ok
+# ... and it ACCEPTS the brief this resolution actually rendered.
+skguard "$_SKR2/fix.brief"
+[[ $SKGRC -eq 0 ]] \
+  || fail "FR-034 the rendered brief does not pass \`gsp fix\`'s own
+entry guard (#228): $(cat "$SK/guard.err" 2>/dev/null)
+brief: $(cat "$_SKR2/fix.brief" 2>/dev/null)"; ok
+# One MAJOR survives in that brief, so the verdict is an ISSUES count
+# and never READY - a READY brief would tell the writer there is
+# nothing to do in the very round that exists to do it.
+grep -qx 'ISSUES: 1' "$_SKR2/fix.brief" \
+  || fail "FR-034 the brief's verdict is not \`ISSUES: 1\`:
+$(cat "$_SKR2/fix.brief" 2>/dev/null)"; ok
+grep -qx 'READY' "$_SKR2/fix.brief" \
+  && fail "FR-034 the brief's verdict reads READY"; ok
 grep -q '"answered": "auto-slimmer"' \
   "$_SKR2/skeptic/pr1-cafe00000001.json" \
   || fail "FR-034 the record does not read answered: auto-slimmer:
@@ -2378,6 +2428,48 @@ $(tail -5 "$_SKR4/res.err")"; ok
   || fail "FR-022 the hand-off block ran past a failed resolution"; ok
 grep -q 'gsp skeptic 1' "$_SKR4/res.err" \
   || fail "FR-022 the exit-7 message does not name the resume command"; ok
+# FR-034 (v1.3.7): a round that fails to START names its REASON, on the
+# per-head record and on the printed refusal both - "it stopped" alone
+# left an operator with no way to tell a missing worktree from the
+# verdict-less brief of #228 without reading the fix log by hand.
+_SKR4B="$SK/run-fr034-nostart"; mkdir -p "$_SKR4B"
+skseedm "$_SKR4B" cafe00000004 SLIMMER code
+_SKWHY="'b.md' has no verdict - it is not a completed review"
+skres "$_SKR4B" cafe00000004 build SK_SELF_EXIT=1 SK_SELF_DIE="$_SKWHY"
+[[ $SKRC -eq 7 ]] \
+  || fail "FR-034 a round that failed to start exited $SKRC, want 7:
+$(tail -5 "$_SKR4B/res.err")"; ok
+# Surface 1: the printed refusal.
+grep -q 'has no verdict' "$_SKR4B/res.err" \
+  || fail "FR-034 the printed refusal does not name the reason the
+round failed to start: $(cat "$_SKR4B/res.err")"; ok
+# Surface 2: the per-head record.
+_SKJ4B="$_SKR4B/skeptic/pr1-cafe00000004.json"
+grep -q '"stop_detail"' "$_SKJ4B" \
+  || fail "FR-034 the record carries no stop_detail for a round that
+failed to start: $(cat "$_SKJ4B")"; ok
+grep -q 'has no verdict' "$_SKJ4B" \
+  || fail "FR-034 the record's stop_detail does not name the reason:
+$(cat "$_SKJ4B")"; ok
+# Naming a reason is NOT resolving it: the head stays mid-resolution so
+# the next run of the same lane resumes it (§5.9), and `gsp ready` goes
+# on refusing it at exit 7 exactly as before.
+python3 "$SKLIB_SRC" record answered 1 cafe00000004 --cache "$_SKR4B" \
+  && fail "FR-034 a round that failed to start left the record
+ANSWERED - naming a reason must not resolve the head:
+$(cat "$_SKJ4B")"; ok
+# The incident row stays ONE row for the one refusal (FR-027), with the
+# reason named on it too.
+[[ $(awk -F'\t' '$3=="skeptic-stop"' "$_SKR4B/incidents.log" \
+  | wc -l) -eq 1 ]] \
+  || fail "FR-034 a round that failed to start wrote $(awk -F'\t' \
+'$3=="skeptic-stop"' "$_SKR4B/incidents.log" | wc -l) skeptic-stop
+rows, want exactly 1"; ok
+awk -F'\t' '$3=="skeptic-stop"{print $6}' "$_SKR4B/incidents.log" \
+  | grep -q 'has no verdict' \
+  || fail "FR-034 the skeptic-stop row does not name the reason:
+$(awk -F'\t' '$3=="skeptic-stop"{print $6}' "$_SKR4B/incidents.log")"
+ok
 grep -q 'does NOT wait on you' "$_SKR4/res.err" \
   || fail "FR-022 the exit-7 message does not say it waits on no one -
 OD-GSP-SKEPTIC-001-019"; ok

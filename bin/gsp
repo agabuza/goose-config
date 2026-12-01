@@ -4156,6 +4156,16 @@ skeptic_fix_round() {   # skeptic_fix_round <arm> <pr> <head>
     printf 'Take it. This is one bounded fix round, briefed from the\n'
     printf 'Skeptic verdict on head %s (ENS-GSP-SKEPTIC-001 FR-034).\n\n' \
       "${head:0:12}"
+    # FR-034 (v1.3.7): the brief is a findings file `"$0" fix` accepts
+    # UNCHANGED, so it carries the `## Verdict` section that arm's own
+    # entry guard requires. Before this the brief had a title and one
+    # finding and no verdict, so `fix` died on "has no verdict - it is
+    # not a completed review" before a writer ever started, and all
+    # four recorded rounds (#228) died exactly there. One MAJOR
+    # survives below, so the value is `ISSUES: 1` and never `READY`;
+    # the ` - DECIDE` suffix is a round-3 affordance and not this.
+    printf '## Verdict\n\nISSUES: 1\n\n'
+    printf '## Findings\n\n'
     printf '### F1 - MAJOR - Take the slimmer alternative\n'
     printf -- '- **What:** %s\n' "$alt"
     printf -- '- **Where:** the implementation on this PR\n\n'
@@ -4173,7 +4183,16 @@ skeptic_fix_round() {   # skeptic_fix_round <arm> <pr> <head>
     # the next run of the same lane resumes it. The row is
     # `skeptic_stop`'s own - one `skeptic-stop` per exit-7 refusal
     # (FR-027), never two for the one refusal.
-    skeptic_stop "$arm" "$pr" "$head"
+    #
+    # FR-034 (v1.3.7): a round that fails to START names its REASON,
+    # in the record and in the printed refusal both, rather than only
+    # saying it stopped. `fix` refuses through `die`, which is the last
+    # `gsp: ` line it wrote before exiting, so that line IS the reason
+    # - and an operator reading either surface learns whether the
+    # round needs a worktree, a readable brief, or something else.
+    local why
+    why=$(grep '^gsp: ' "$log" | tail -1 | sed 's/^gsp: //') || why=""
+    skeptic_stop "$arm" "$pr" "$head" "$why"
   fi
   # The capture is whitespace-delimited, and the brief above shows the
   # marker backtick-quoted, so a writer that copies that line verbatim
@@ -4327,12 +4346,27 @@ skeptic_parked_report() {   # skeptic_parked_report <arm> <pr> <head>
 # resumes and clears it, which is what the message has to say - an
 # operator told to fetch the owner would stop an unattended lane for
 # no reason.
-skeptic_stop() {   # skeptic_stop <arm> <pr> <head>
-  local arm=$1 pr=$2 head=$3 v="" r=""
+# FR-034 (v1.3.7): `[reason]` is the fourth argument. When the caller
+# knows WHY the resolution step did not complete - `skeptic_fix_round`
+# reads it off the refusal `fix` printed - the reason is named on both
+# surfaces an operator reads: this refusal, and the per-head record,
+# which carries it as `stop_detail` without touching `answered` (the
+# head stays mid-resolution and resumable, which is the whole point of
+# §5.9's exit 7). Callers that do not know a reason pass nothing and
+# the refusal reads exactly as it did.
+skeptic_stop() {   # skeptic_stop <arm> <pr> <head> [reason]
+  local arm=$1 pr=$2 head=$3 why=${4:-} v="" r=""
   v=$(skeptic_rec verdict "$pr" "$head" 2>/dev/null) || v=""
   [[ -z $v ]] || r=$(skeptic_resolution "$pr" "$head")
   echo "gsp: #$pr's Skeptic verdict (${v:-none recorded yet}) at" \
        "${head:0:12} is still mid-resolution (${r:-no record})." >&2
+  if [[ -n $why ]]; then
+    echo "     The step did not start:  $why" >&2
+    # Best effort: a record that is not there yet cannot carry it, and
+    # a failure to annotate must never outrank the exit-7 refusal.
+    skeptic_rec stop "$pr" "$head" --detail "$why" >/dev/null 2>&1 \
+      || true
+  fi
   if [[ -n $v ]]; then
     python3 "$SKEPTIC_LIB" record show "$pr" "$head" --cache "$CACHE" \
       2>/dev/null | python3 -c 'import json, sys
@@ -4356,7 +4390,8 @@ for i, p in enumerate(d.get("envelope", {}).get("points") or [], 1):
   echo "             or: gsp decide $pr --skeptic slimmer" >&2
   echo "     A specification that is not yet 'agreed' is a SEPARATE" \
        "refusal (ENS-GSP-FREEZE-001, exit 6)." >&2
-  incident skeptic-stop "$arm pr#$pr" refused "${v:-no-record}"
+  incident skeptic-stop "$arm pr#$pr" refused \
+    "${v:-no-record}${why:+ ($why)}"
   exit 7
 }
 
