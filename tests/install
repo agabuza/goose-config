@@ -530,31 +530,36 @@ PY
 done
 
 # --- FR-010: gsp status reports a merged PR that never landed ----------
-# The fixture is wholly local: a git repo standing in for $MAIN whose
-# `origin/main` is a remote-tracking ref written by `update-ref` (no
-# network, and `merge-base --is-ancestor` reads it exactly as it would
-# after a fetch), plus a `gh` stub that answers the ONE broadened
-# `pr list` call and logs it, so a second call is visible as a failure.
 D="$I/fr010"; rm -rf "$D"; mkdir -p "$D/bin" "$D/cache" "$D/home" "$D/rec"
+SPEC_BASE=integration
 git init -q -b main "$D/main"
 git -C "$D/main" config user.email t@example.invalid
 git -C "$D/main" config user.name tester
-printf 'landed\n' > "$D/main/f"
+printf 'base\n' > "$D/main/f"
+git -C "$D/main" add -A; git -C "$D/main" commit -qm base
+ROOT=$(git -C "$D/main" rev-parse HEAD)
+git -C "$D/main" update-ref refs/remotes/origin/main "$ROOT"
+git -C "$D/main" checkout -q -b "$SPEC_BASE"
+printf 'landed\n' > "$D/main/h"
 git -C "$D/main" add -A; git -C "$D/main" commit -qm landed
 LANDED=$(git -C "$D/main" rev-parse HEAD)
-git -C "$D/main" update-ref refs/remotes/origin/main "$LANDED"
-# a commit on a side branch origin/main never reached - issue #210's
-# stacked PR, merged into its sibling base rather than into main.
-git -C "$D/main" checkout -q -b stranded
+git -C "$D/main" update-ref "refs/remotes/origin/$SPEC_BASE" "$LANDED"
+git -C "$D/main" checkout -q -b stranded "$ROOT"
 printf 'stranded\n' > "$D/main/g"
 git -C "$D/main" add -A; git -C "$D/main" commit -qm stranded
 STRANDED=$(git -C "$D/main" rev-parse HEAD)
 git -C "$D/main" checkout -q main
+git -C "$D/main" merge-base --is-ancestor "$LANDED" \
+  "origin/$SPEC_BASE" || fail "FR-010 fixture: landed not on integration"; ok
+git -C "$D/main" merge-base --is-ancestor "$LANDED" origin/main \
+  && fail "FR-010 fixture: landed is on origin/main, so the arm
+cannot tell a hardcoded origin/main apart from the integration base"; ok
 recent=$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)
 stale=$(date -u -d '8 days ago' +%Y-%m-%dT%H:%M:%SZ)
-python3 - "$D/prs.json" "$recent" "$stale" "$STRANDED" "$LANDED" <<'PY'
+python3 - "$D/prs.json" "$recent" "$stale" "$STRANDED" "$LANDED" \
+  "$SPEC_BASE" <<'PY'
 import json, sys
-out, recent, stale, stranded, landed = sys.argv[1:6]
+out, recent, stale, stranded, landed, spec_base = sys.argv[1:7]
 common = {"mergeable": "MERGEABLE", "isDraft": False}
 rows = [
     dict(common, number=11, title="an open pr", state="OPEN",
@@ -569,7 +574,7 @@ rows = [
          baseRefName="feat/base", mergedAt=stale,
          mergeCommit={"oid": stranded}),
     dict(common, number=14, title="merged and landed", state="MERGED",
-         headRefName="feat/landed", baseRefName="main",
+         headRefName="feat/landed", baseRefName=spec_base,
          mergedAt=recent, mergeCommit={"oid": landed}),
 ]
 json.dump(rows, open(out, "w"))
@@ -595,12 +600,10 @@ fi
 echo '{}'
 EOF
 chmod +x "$D/bin/gh"
-# GSP_NO_DRIFT_CHECK=1 is deliberate: FR-010 says it governs FR-007's
-# banner only and has no effect here, so the rows below must still
-# print with the banner switched off.
 status_run() {
   GSP_CACHE="$D/cache" GSP_MAIN="$D/main" GSP_REPO=fixture/repo \
     GSP_NO_DRIFT_CHECK=1 GOOSE_RECIPE_PATH="$D/rec" \
+    GSP_SPEC_BASE="$SPEC_BASE" \
     HOME="$D/home" PATH="$D/bin:$PATH" \
     bash "$repo/bin/gsp" status 2>/dev/null
 }
@@ -612,13 +615,17 @@ $out10"; ok
   || fail "FR-010 not exactly one not-landed row:
 $out10"; ok
 want10='MERGED BUT NOT LANDED: #12 went into feat/base,'
-want10="$want10 which is not on origin/main"
+want10="$want10 which is not on origin/$SPEC_BASE"
 grep -qxF "$want10" <<<"$out10" || fail "FR-010 row text:
 $out10"; ok
-# the 8-day-old entry and the one whose merge commit IS an ancestor are
-# both excluded; neither PR number appears anywhere in the output.
+grep -q 'which is not on origin/main' <<<"$out10" \
+  && fail "FR-010 the row still names a literal origin/main (#229):
+$out10"; ok
 grep -q '#13' <<<"$out10" && fail "FR-010 the 8-day-old PR was named"; ok
-grep -q '#14' <<<"$out10" && fail "FR-010 the landed PR was named"; ok
+grep -q '#14' <<<"$out10" && fail "FR-010 the PR that landed on
+origin/$SPEC_BASE was named - the ancestry check is still asking
+about origin/main (issue #229):
+$out10"; ok
 # v1.0.14 (F1): the row prints BEFORE the open-PR listing - not as
 # stdout's first line, which is the outbox summary status already
 # printed unconditionally ahead of everything.
@@ -645,12 +652,9 @@ $out10"; ok
 [[ $(grep -c 'pr list' "$D/gh.calls") == 1 ]] \
   || fail "FR-010 status made $(grep -c 'pr list' "$D/gh.calls") \
 pr list calls"; ok
-# H-02: the parsing, the 7-day window and the origin/main ancestry
-# comparison all live in libexec/gsp-status-prs now, so they are
-# asserted directly as well - against the same fixture the arm above
-# drives, one `warn` line ahead of one `pr` record.
 tags10=$(python3 "$repo/libexec/gsp-status-prs" render \
-  --main "$D/main" --cutoff-days 7 < "$D/prs.json")
+  --main "$D/main" --cutoff-days 7 --base "$SPEC_BASE" \
+  < "$D/prs.json")
 [[ $(grep -c '^warn' <<<"$tags10" || true) == 1 ]] \
   || fail "FR-010 helper warn count:
 $tags10"; ok
@@ -669,7 +673,26 @@ $tags10"; ok
 grep -qE '#13|#14' <<<"$tags10" \
   && fail "FR-010 helper named an excluded PR:
 $tags10"; ok
-unset tags10 hw hp
+tags10m=$(python3 "$repo/libexec/gsp-status-prs" render \
+  --main "$D/main" --cutoff-days 7 --base main < "$D/prs.json")
+grep -q '#14' <<<"$tags10m" \
+  || fail "FR-010 --base is not reaching the ancestry check: rendering
+against origin/main left #14 out too:
+$tags10m"; ok
+grep -q 'which is not on origin/main' <<<"$tags10m" \
+  || fail "FR-010 --base main did not name origin/main:
+$tags10m"; ok
+python3 "$repo/libexec/gsp-status-prs" render --main "$D/main" \
+  --cutoff-days 7 < "$D/prs.json" \
+  | grep -q 'which is not on origin/dev' \
+  || fail "FR-010 the helper's default --base is not dev"; ok
+grep -q -- '--base "${GSP_SPEC_BASE:-dev}"' "$repo/bin/gsp" \
+  || fail "FR-010 bin/gsp does not pass --base \${GSP_SPEC_BASE:-dev}
+to gsp-status-prs (issue #229)"; ok
+grep -q '"origin/main"' "$repo/libexec/gsp-status-prs" \
+  && fail "FR-010 gsp-status-prs still hardcodes an origin/main ref
+(issue #229)"; ok
+unset tags10 tags10m hw hp
 
 # zero merged entries: no row, listing and exit code unaffected
 python3 - "$D/prs.json" <<'PY'
@@ -702,7 +725,7 @@ two-location form:
 $(sed -n '/^STATUS_PRS_LIB=/,/^done$/p' "$repo/bin/gsp")"; ok
 
 unset want10 ln_nl ln_pr st10 st10b out10 out10b recent stale
-unset LANDED STRANDED
+unset LANDED STRANDED ROOT SPEC_BASE
 
 # the modules and the two scripts still parse / keep verifying
 python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' \
