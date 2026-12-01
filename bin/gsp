@@ -4129,6 +4129,10 @@ skeptic_resolve() {   # skeptic_resolve <arm> <pr> <head>
 # written `answered: auto-proceed` naming the criterion. The next review
 # round's `pr-review` is what checks that claim.
 SKEPTIC_EXC_MARKER='SKEPTIC-ACCEPTANCE-EXCEPTION:'
+# FR-034: `fix` prints this once the writer is actually running, so a
+# caller reading the log tells a round that never started from one that
+# started and then failed.
+FIX_START_MARKER='GSP-FIX-WRITER-STARTED'
 skeptic_fix_round() {   # skeptic_fix_round <arm> <pr> <head>
   local arm=$1 pr=$2 head=$3 alt brief log crit
   alt=$(skeptic_rec alternative "$pr" "$head" 2>/dev/null) || alt=""
@@ -4156,6 +4160,11 @@ skeptic_fix_round() {   # skeptic_fix_round <arm> <pr> <head>
     printf 'Take it. This is one bounded fix round, briefed from the\n'
     printf 'Skeptic verdict on head %s (ENS-GSP-SKEPTIC-001 FR-034).\n\n' \
       "${head:0:12}"
+    # FR-034: the brief is a findings file `"$0" fix` accepts unchanged,
+    # so it carries the `## Verdict` that arm's entry guard requires.
+    # One MAJOR survives below, so the value is a count, never `READY`.
+    printf '## Verdict\n\nISSUES: 1\n\n'
+    printf '## Findings\n\n'
     printf '### F1 - MAJOR - Take the slimmer alternative\n'
     printf -- '- **What:** %s\n' "$alt"
     printf -- '- **Where:** the implementation on this PR\n\n'
@@ -4173,7 +4182,14 @@ skeptic_fix_round() {   # skeptic_fix_round <arm> <pr> <head>
     # the next run of the same lane resumes it. The row is
     # `skeptic_stop`'s own - one `skeptic-stop` per exit-7 refusal
     # (FR-027), never two for the one refusal.
-    skeptic_stop "$arm" "$pr" "$head"
+    local why=""
+    # FR-034: only a round that never reached the start marker has a
+    # start reason - `fix` refuses through `die`, so its last `gsp: `
+    # line IS that reason. A started round keeps "did not finish".
+    if ! grep -qF "$FIX_START_MARKER" "$log"; then
+      why=$(grep '^gsp: ' "$log" | tail -1 | sed 's/^gsp: //') || why=""
+    fi
+    skeptic_stop "$arm" "$pr" "$head" "$why"
   fi
   # The capture is whitespace-delimited, and the brief above shows the
   # marker backtick-quoted, so a writer that copies that line verbatim
@@ -4327,12 +4343,15 @@ skeptic_parked_report() {   # skeptic_parked_report <arm> <pr> <head>
 # resumes and clears it, which is what the message has to say - an
 # operator told to fetch the owner would stop an unattended lane for
 # no reason.
-skeptic_stop() {   # skeptic_stop <arm> <pr> <head>
-  local arm=$1 pr=$2 head=$3 v="" r=""
+skeptic_stop() {   # skeptic_stop <arm> <pr> <head> [reason]
+  local arm=$1 pr=$2 head=$3 why=${4:-} v="" r=""
   v=$(skeptic_rec verdict "$pr" "$head" 2>/dev/null) || v=""
   [[ -z $v ]] || r=$(skeptic_resolution "$pr" "$head")
   echo "gsp: #$pr's Skeptic verdict (${v:-none recorded yet}) at" \
        "${head:0:12} is still mid-resolution (${r:-no record})." >&2
+  if [[ -n $why ]]; then
+    echo "     The step did not start:  $why" >&2
+  fi
   if [[ -n $v ]]; then
     python3 "$SKEPTIC_LIB" record show "$pr" "$head" --cache "$CACHE" \
       2>/dev/null | python3 -c 'import json, sys
@@ -4356,7 +4375,11 @@ for i, p in enumerate(d.get("envelope", {}).get("points") or [], 1):
   echo "             or: gsp decide $pr --skeptic slimmer" >&2
   echo "     A specification that is not yet 'agreed' is a SEPARATE" \
        "refusal (ENS-GSP-FREEZE-001, exit 6)." >&2
-  incident skeptic-stop "$arm pr#$pr" refused "${v:-no-record}"
+  # FR-034, FR-027: this row's detail is where a fail-to-start reason
+  # lives. The per-head record is left unresolved and unannotated, so
+  # the next run of the same lane resumes it (§5.9).
+  incident skeptic-stop "$arm pr#$pr" refused \
+    "${v:-no-record}${why:+ ($why)}"
   exit 7
 }
 
@@ -7928,6 +7951,9 @@ fix)
   # branch this author round is recorded against are the same branch, and
   # two `gh` calls for one answer is one more than the arm needs.
   fix_branch=$(pr_branch "$pr")
+  # FR-034: past this line the writer is running, so a nonzero exit is a
+  # round that started and then failed, never one that never started.
+  note "$FIX_START_MARKER - the fix writer is running in $wt"
   ( cd "$wt" && GSP_REVIEW_BRANCH="$fix_branch" \
       goose_run pr-fix "${FIX_OVERRIDE[@]}" "${CL[@]}" \
       --post-ref "$fix_branch" \
