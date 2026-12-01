@@ -6433,18 +6433,25 @@ status)
   pr_json=$(gh pr list --repo "$REPO" --state all --limit 50 \
     --json "$pr_fields")
   # House rule H-02: the capture is parsed ONCE, in gsp-status-prs, and
-  # the 7-day look-back and the `origin/main` ancestry comparison live
-  # there with it. A PR merged inside that window whose merge commit is
-  # not an ancestor of origin/main went into a base that never landed -
+  # the 7-day look-back and the ancestry comparison live there with it.
+  # A PR merged inside that window whose merge commit is not an ancestor
+  # of the integration branch went into a base that never landed -
   # issue #210's failure, where a stacked PR merges into its sibling
-  # feature branch and the work silently never reaches main. The helper
-  # emits every `warn` line ahead of every `pr` record, so the matches
-  # print before the listing, one per match, in PR number order; no
-  # match emits no `warn` and so prints nothing.
+  # feature branch and the work silently never reaches the branch this
+  # run builds on. v1.0.15: that branch is this run's OWN integration
+  # base, `origin/${GSP_SPEC_BASE:-dev}` - the same one `ready` and the
+  # lane commands open PRs against - never a literal `origin/main`.
+  # Under a profile integrating into `dev`, every normally merged PR is
+  # absent from `origin/main`, so the hardcoded ref reported the whole
+  # listing as MERGED BUT NOT LANDED (issue #229). The helper emits
+  # every `warn` line ahead of every `pr` record, so the matches print
+  # before the listing, one per match, in PR number order; no match
+  # emits no `warn` and so prints nothing.
   [[ -n ${STATUS_PRS_LIB:-} && -r ${STATUS_PRS_LIB:-} ]] \
     || die "no status helper at \$GSP_LIBEXEC_DIR/gsp-status-prs -
      run sync-goose-config --install"
   python3 "$STATUS_PRS_LIB" render --main "$MAIN" --cutoff-days 7 \
+    --base "${GSP_SPEC_BASE:-dev}" \
     <<<"$pr_json" \
   | while IFS=$'\t' read -r tag n branch state title; do
       if [[ $tag == warn ]]; then printf '%s\n' "$n"; continue; fi

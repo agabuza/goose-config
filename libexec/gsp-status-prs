@@ -4,11 +4,19 @@
 ENS-GSP-INSTALL-001 FR-010, ENS-GSP-HARD-001 FR-028. `status` makes a
 single `gh pr list --state all` call and both things it prints come out
 of that one JSON. Parsing it, windowing the merged rows by `mergedAt`,
-and asking git whether a merge commit ever reached `origin/main` are
-data-structure work, so they live here (house rule H-02) instead of in
-two inline `python3 -c` snippets that re-parsed the same capture twice.
+and asking git whether a merge commit ever reached the run's own
+integration branch are data-structure work, so they live here (house
+rule H-02) instead of in two inline `python3 -c` snippets that
+re-parsed the same capture twice.
 
-  gsp-status-prs render --main <dir> [--cutoff-days 7]
+  gsp-status-prs render --main <dir> [--cutoff-days 7] [--base dev]
+
+`--base` is the integration branch this run opens PRs against, which
+`bin/gsp` passes as `${GSP_SPEC_BASE:-dev}`; the ancestry question is
+asked of `origin/<base>`, never a literal `origin/main` (v1.0.15,
+issue #229). On a profile that integrates into a branch other than
+`main`, every normally merged PR is absent from `origin/main` and a
+hardcoded comparison called all of them MERGED BUT NOT LANDED.
 
 The capture arrives on stdin. Output is tab-separated tagged lines,
 every warning ahead of every record, which is the order FR-010 requires
@@ -29,14 +37,14 @@ import time
 from datetime import datetime
 
 
-def is_ancestor(main: str, oid: str) -> bool:
-    """True only when `oid` is reachable from origin/main in `main`.
-    Any failure - no repo, no such object, no git - is False, which is
+def is_ancestor(main: str, oid: str, base: str) -> bool:
+    """True only when `oid` is reachable from `base` in `main`. Any
+    failure - no repo, no such object, no git - is False, which is
     what the pre-move shell did when `merge-base` exited non-zero."""
     try:
         proc = subprocess.run(
             ["git", "-C", main, "merge-base", "--is-ancestor", oid,
-             "origin/main"],
+             base],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -60,9 +68,9 @@ def cell(value) -> str:
     return str(value).replace("\t", " ").replace("\n", " ")
 
 
-def not_landed(rows: list, main: str, cutoff: float) -> list:
+def not_landed(rows: list, main: str, cutoff: float, base: str) -> list:
     """FR-010's matches: merged inside the window, with a merge commit
-    that never reached origin/main. In PR number order; may be empty."""
+    that never reached `base`. In PR number order; may be empty."""
     hits = []
     for r in rows:
         if r.get("state") != "MERGED":
@@ -73,12 +81,12 @@ def not_landed(rows: list, main: str, cutoff: float) -> list:
             continue
         hits.append((num, r.get("baseRefName") or "", oid))
     out = []
-    for num, base, oid in sorted(hits):
-        if is_ancestor(main, oid):
+    for num, into, oid in sorted(hits):
+        if is_ancestor(main, oid, base):
             continue
         out.append(
             "MERGED BUT NOT LANDED: #%s went into %s, %s"
-            % (num, base, "which is not on origin/main")
+            % (num, into, "which is not on %s" % base)
         )
     return out
 
@@ -107,7 +115,11 @@ def cmd_render(args: argparse.Namespace) -> int:
     if not isinstance(rows, list):
         rows = []
     cutoff = time.time() - args.cutoff_days * 86400
-    for line in not_landed(rows, args.main, cutoff):
+    # v1.0.15: the ancestry question is asked of the remote-tracking ref
+    # for the run's own integration branch, so `--base dev` reads
+    # `origin/dev` and the warning names it verbatim (issue #229).
+    base = "origin/%s" % args.base
+    for line in not_landed(rows, args.main, cutoff, base):
         print("warn\t%s" % line)
     for rec in open_records(rows):
         print("pr\t%s" % "\t".join(rec))
@@ -121,6 +133,8 @@ def main(argv: list) -> int:
     p = sub.add_parser("render", help="FR-010's warnings, then records")
     p.add_argument("--main", required=True)
     p.add_argument("--cutoff-days", type=float, default=7)
+    p.add_argument("--base", default="dev",
+                   help="integration branch; compared as origin/<base>")
     p.set_defaults(func=cmd_render)
 
     args = ap.parse_args(argv)
