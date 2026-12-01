@@ -227,12 +227,9 @@ grep -qF '"$AMEND_LIB" --why --repo-dir "$REVIEW"' "$repo/bin/gsp" \
 # FR-005: the three-line writer rule, in both code recipes, each with a
 # risen version: for as long as the recipe differs from main's copy.
 # =====================================================================
-# h03_bumped <repo-dir> <relpath> : 0 when H-03 is satisfied there.
-# H-03 binds a change that touches the recipe, so two states are no
-# breach and return 0: a checkout carrying no main ref, and a file
-# already identical to main's copy, which is where this unit lands the
-# moment it merges and which has nothing left to bump. Both are the
-# rule tests/gates FR-015 and tests/continuity §7.6 already apply.
+# h03_bumped <repo-dir> <relpath>: 0 when FR-005's H-03 holds there.
+# No main ref, and a file already identical to main's copy, are no
+# breach; a differing recipe must carry a risen version:.
 h03_bumped() {
   local d=$1 p=$2 m n
   m=$(git -C "$d" show "main:$p" 2>/dev/null \
@@ -258,11 +255,10 @@ for _r in impl pr-fix; do
   h03_bumped "$repo" "recipes/$_r.yaml" \
     || fail "FR-005 recipes/$_r.yaml differs from main, version: unmoved"
 done; ok
-# The two branches of that rule, each on its own throw-away repository:
-# this checkout only ever sits on one of them, whichever the merge has
-# reached, so neither can be proved from it.
+# FR-005: the branches of that rule, each on a throw-away repository;
+# this checkout only ever sits on one of them, so it proves neither.
 H5="$P/h03"; mkdir -p "$H5"
-h03fix() {   # h03fix <name> <main-text> <worktree-text> -> the repo dir
+h03fix() {   # FR-005: <name> <main-text> <worktree-text> -> repo dir
   local d="$H5/$1"
   mkdir -p "$d/recipes"
   git init -q -b main "$d"
