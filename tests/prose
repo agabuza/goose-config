@@ -225,8 +225,28 @@ grep -qF '"$AMEND_LIB" --why --repo-dir "$REVIEW"' "$repo/bin/gsp" \
 
 # =====================================================================
 # FR-005: the three-line writer rule, in both code recipes, each with a
-# risen version:.
+# risen version: for as long as the recipe differs from main's copy.
 # =====================================================================
+# h03_bumped <repo-dir> <relpath> : 0 when H-03 is satisfied there.
+# H-03 binds a change that touches the recipe, so two states are no
+# breach and return 0: a checkout carrying no main ref, and a file
+# already identical to main's copy, which is where this unit lands the
+# moment it merges and which has nothing left to bump. Both are the
+# rule tests/gates FR-015 and tests/continuity §7.6 already apply.
+h03_bumped() {
+  local d=$1 p=$2 m n
+  m=$(git -C "$d" show "main:$p" 2>/dev/null \
+    | sed -n '1s/^version: //p') || true
+  [[ -n $m ]] || return 0
+  if git -C "$d" show "main:$p" 2>/dev/null | cmp -s - "$d/$p"; then
+    return 0
+  fi
+  n=$(sed -n '1s/^version: //p' "$d/$p")
+  python3 -c 'import sys
+a = [int(x) for x in sys.argv[1].split(".")]
+b = [int(x) for x in sys.argv[2].split(".")]
+assert b > a, (a, b)' "$m" "$n" 2>/dev/null
+}
 for _r in impl pr-fix; do
   _t=$(pflat "$_r")
   grep -qi 'MINIMUM CODE THAT MEETS THE ACCEPTANCE CRITERIA' <<<"$_t" \
@@ -235,17 +255,40 @@ for _r in impl pr-fix; do
     || fail "FR-005 $_r.yaml: no touch-only clause"
   grep -qi 'NO NEW STATE, RECORD, FLAG OR OPTION THE SPECIFICATION DOES NOT' \
     <<<"$_t" || fail "FR-005 $_r.yaml: no no-new-state clause"
-  _v=$(sed -n '1s/^version: //p' "$repo/recipes/$_r.yaml")
-  _m=$(pmain "recipes/$_r.yaml" | sed -n '1s/^version: //p')
-  if [[ -n $_m ]]; then
-    python3 -c 'import sys
-a = [int(x) for x in sys.argv[1].split(".")]
-b = [int(x) for x in sys.argv[2].split(".")]
-assert b > a, (a, b)' "$_m" "$_v" \
-      || fail "FR-005 recipes/$_r.yaml $_v is not above main's $_m (H-03)"
-  fi
+  h03_bumped "$repo" "recipes/$_r.yaml" \
+    || fail "FR-005 recipes/$_r.yaml differs from main, version: unmoved"
 done; ok
-unset _r _t _v _m
+# The two branches of that rule, each on its own throw-away repository:
+# this checkout only ever sits on one of them, whichever the merge has
+# reached, so neither can be proved from it.
+H5="$P/h03"; mkdir -p "$H5"
+h03fix() {   # h03fix <name> <main-text> <worktree-text> -> the repo dir
+  local d="$H5/$1"
+  mkdir -p "$d/recipes"
+  git init -q -b main "$d"
+  git -C "$d" config user.email t@example.invalid
+  git -C "$d" config user.name tester
+  printf '%s' "$2" > "$d/recipes/impl.yaml"
+  git -C "$d" add recipes/impl.yaml
+  git -C "$d" commit -qm base
+  printf '%s' "$3" > "$d/recipes/impl.yaml"
+  printf '%s' "$d"
+}
+H5_MAIN='version: 1.4.0
+instructions: write the minimum code
+'
+h03_bumped "$(h03fix same "$H5_MAIN" "$H5_MAIN")" recipes/impl.yaml \
+  || fail "FR-005 a recipe identical to main's copy must skip H-03"; ok
+h03_bumped "$(h03fix moved "$H5_MAIN" 'version: 1.4.1
+instructions: write the minimum code, touch only what the task needs
+')" recipes/impl.yaml \
+  || fail "FR-005 a changed recipe with a risen version: must pass"; ok
+if h03_bumped "$(h03fix stuck "$H5_MAIN" 'version: 1.4.0
+instructions: write the minimum code, touch only what the task needs
+')" recipes/impl.yaml; then
+  fail "FR-005 a changed recipe with an unmoved version: must fail H-03"
+fi; ok
+unset _r _t H5_MAIN
 
 # =====================================================================
 # FR-006: the MAJOR bar moves in spec-review.yaml ALONE. pr-review.yaml
@@ -485,6 +528,6 @@ else
 fi
 unset _schm
 
-unset -f pflat pmain pwhy
+unset -f pflat pmain pwhy h03_bumped h03fix
 unset P RULE AMEND RLINT PREG PROSE_RECIPES PROSE_CLAUSES PROSE_EXAMPLE
-unset PW PW_BASE PW_150 PW_151 PL
+unset PW PW_BASE PW_150 PW_151 PL H5
