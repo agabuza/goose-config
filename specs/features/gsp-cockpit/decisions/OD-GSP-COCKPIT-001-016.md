@@ -1,7 +1,7 @@
 id: OD-GSP-COCKPIT-001-016
 title: Is a renamed `<tag>.old.<digits>` run directory its own stream?
 status: accepted
-decided_by: owner (by merge of PR #PRNUM)
+decided_by: owner (by merge of PR #247)
 date: 2026-12-02
 scope: ENS-GSP-COCKPIT-001 §5.1, FR-002, FR-043
 supersedes: none
@@ -12,7 +12,7 @@ revisit_when: the launcher stops renaming a finished run before reuse
 2026-12-02 instruction — "keep iterating over the requirements of the
 cockpit until it is fully ready for me to merge" and "unblock yourself
 by making decisions rather than waiting on me" — delegates this call,
-effective on merge of PR #PRNUM. A directory named `<tag>.old.<digits>`
+effective on merge of PR #247. A directory named `<tag>.old.<digits>`
 is an earlier attempt of stream `<tag>`, hidden until `<tag>` is
 expanded like any attempt, and is never shown as a stream of its own.
 

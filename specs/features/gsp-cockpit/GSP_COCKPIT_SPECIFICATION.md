@@ -339,7 +339,7 @@ health and progress — three facts no existing report holds.
 | OD-GSP-COCKPIT-001-013 | accepted | owner (merge of PR #241) |
 | OD-GSP-COCKPIT-001-014 | accepted | owner (merge of PR #241) |
 | OD-GSP-COCKPIT-001-015 | accepted | owner (merge of PR #241) |
-| OD-GSP-COCKPIT-001-016 | accepted | owner (merge of PR #PRNUM) |
+| OD-GSP-COCKPIT-001-016 | accepted | owner (merge of PR #247) |
 
 ## 3. Current implementation assessment
 
