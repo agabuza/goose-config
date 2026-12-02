@@ -470,6 +470,13 @@ def health_of(lifecycle, pid, started_epoch, gsp_path):
     Returns (health, grade, pgrp, basis) - `basis` naming the first
     corroboration that failed, so the row can state its own evidence.
     """
+    if lifecycle is None:
+        # FR-015: the lifecycle's own source could not be read, so
+        # health moves no further than it did. `dead` would be an
+        # inferred failure over absent evidence, which is the one
+        # thing this clause forbids.
+        return (UNKNOWN, UNKNOWN, None,
+                "a required source cannot be read")
     if lifecycle in ("finished", "needs-owner", "failed"):
         return ("not-applicable", INFERRED, None, "terminal lifecycle")
     if pid is None:
@@ -872,32 +879,69 @@ def read_headers(log_text):
 
 
 def read_pid(run_dir):
-    text = read_text(os.path.join(run_dir, "pid"))
+    """FR-015: (pid, unreadable) - because `absent` and `unreadable`
+    are different answers here, and only one of them is a stale
+    source.
+
+    An ABSENT pid file is the normal shape twice over: before the lane
+    has written its own pid, and after the supervisor removed it. So
+    absence stays the evidence FR-008 reads `starting` and `finished`
+    from. A file that EXISTS and cannot be read, or that holds
+    something that is not a pid, is a source this stream has lost.
+    """
+    path = os.path.join(run_dir, "pid")
+    text = read_text(path)
     if text is None:
-        return None
+        return None, os.path.exists(path)
     text = text.strip()
-    return int(text) if text.isdigit() else None
+    if text.isdigit():
+        return int(text), False
+    return None, bool(text)
 
 
-def build_stream(root, tag, now):
+def build_stream(root, tag, now, jumps=()):
     """One lane tag (FR-006) resolved to the facts §5.3 to §5.8 name.
 
     Returns the stream node plus the (repo, cache) pair FR-005 groups
     it by; a single unreadable lane directory makes THIS stream stale
     and leaves every other stream alone (FR-015).
+
+    `jumps` is FR-013's observed wall-clock jumps, `(boundary,
+    seconds)` pairs from `clock_continuity`, subtracted from the
+    progress age so a clock that moved cannot be read as a lane that
+    stopped.
     """
     run_dir = os.path.join(root, tag)
     bad = []
     record = read_record(run_dir, bad)
     log_path = os.path.join(run_dir, "log")
+    status_path = os.path.join(run_dir, "status")
     log_text = read_text(log_path, LOG_TAIL)
-    if log_text is None and not os.path.isdir(run_dir):
+    status_text = read_text(status_path)
+    pid, pid_unreadable = read_pid(run_dir)
+    # FR-015: `launch` writes the log and the status file before it
+    # starts the lane, so for a directory that is here both of them
+    # are REQUIRED sources - an unreadable one is this stream's own
+    # staleness, named by the file that could not be read, and never a
+    # value synthesised to fill the hole. A directory that itself
+    # cannot be entered is one reason rather than one per file in it.
+    if not os.path.isdir(run_dir):
         bad.append("cannot read " + run_dir)
+    else:
+        if log_text is None:
+            bad.append("cannot read " + log_path)
+        if status_text is None:
+            bad.append("cannot read " + status_path)
+        if pid_unreadable:
+            bad.append("cannot read " + os.path.join(run_dir, "pid"))
     head_gsp, head_args, head_started = read_headers(
         read_head(log_path, LOG_HEAD))
-    status_text = read_text(os.path.join(run_dir, "status"))
     done, code, label = parse_status(status_text)
-    pid = read_pid(run_dir)
+    # FR-008 reads lifecycle from the status and pid files ALONE, so
+    # an unreadable one of the two leaves it `unknown`: with no status
+    # to test for `DONE`, an absent pid is no longer evidence of the
+    # `starting` it would otherwise infer.
+    lifecycle_sourced = status_text is not None and not pid_unreadable
 
     # FR-006: argv comes from the record, which holds it as an ARRAY.
     # A pre-record lane has only the launcher's shell-quoted `args=`
@@ -922,7 +966,9 @@ def build_stream(root, tag, now):
     gsp_path = (record or {}).get("gsp") or head_gsp
 
     # FR-008: the six values, from the `status` and `pid` files alone.
-    if done and code == 0:
+    if not lifecycle_sourced:
+        lifecycle = None
+    elif done and code == 0:
         lifecycle = "finished"
     elif done and code == 7:
         lifecycle = "needs-owner"
@@ -934,7 +980,7 @@ def build_stream(root, tag, now):
         lifecycle = "running"
     else:
         lifecycle = "orphaned"
-    if done and code is None:
+    if lifecycle is not None and done and code is None:
         # A `DONE` with no `exit=` line states no outcome, so none is
         # invented: `orphaned` is the honest value (§5.3).
         lifecycle = "orphaned"
@@ -987,8 +1033,20 @@ def build_stream(root, tag, now):
         snapshot_reason = quota_wait(cache, provider, bad)
         if snapshot_reason:
             waiting, reason = True, snapshot_reason
+    # FR-015: `waiting` is read from the log's own two wait lines, so
+    # an unreadable log cannot say `False` either. The cache's quota
+    # evidence can still say `True` on its own, and where it does the
+    # value is sourced after all.
+    waiting_sourced = log_text is not None or bool(waiting)
 
-    age = None if newest_at is None else max(0.0, now - newest_at)
+    # FR-013: an observed wall-clock jump is time the clock gained and
+    # the lane did not, so its seconds come back OFF the age before
+    # anything is compared to a threshold. Reported in the snapshot's
+    # `clock` block, and subtracted here - a 30-second jump must not
+    # be the whole reason a lane reads `stall-suspected`.
+    age = None
+    if newest_at is not None:
+        age = max(0.0, (now - newest_at) - jump_before(newest_at, jumps))
     stall = (lifecycle == "running" and health == "alive"
              and not waiting and age is not None and age > threshold)
     preview = []
@@ -1016,8 +1074,11 @@ def build_stream(root, tag, now):
         "started_log": val(head_started,
                            REPORTED if head_started else UNKNOWN),
         "launch_record": val(bool(record), REPORTED),
-        "lifecycle": val(lifecycle, REPORTED if done or pid is not None
-                         else INFERRED),
+        # FR-015: an unreadable status or pid file leaves lifecycle
+        # `unknown` rather than moving it, so the hole is visible as a
+        # hole and no action is offered over it.
+        "lifecycle": val(lifecycle, UNKNOWN if lifecycle is None else (
+            REPORTED if done or pid is not None else INFERRED)),
         "exit": val(code, REPORTED if code is not None else UNKNOWN),
         "signal": val(label, REPORTED if label else UNKNOWN),
         "health": val(health, health_grade),
@@ -1025,7 +1086,8 @@ def build_stream(root, tag, now):
         "pid": val(pid, REPORTED if pid is not None else UNKNOWN),
         "pgrp": val(pgrp, REPORTED if pgrp is not None else UNKNOWN),
         "run_id": val(run_id, run_id_grade),
-        "waiting": val(bool(waiting), INFERRED),
+        "waiting": val(bool(waiting) if waiting_sourced else None,
+                       INFERRED if waiting_sourced else UNKNOWN),
         "wait_reason": val(reason, INFERRED if reason else UNKNOWN),
         "stall_threshold_seconds": val(threshold, INFERRED),
         "stall_recipe": val(recipe, REPORTED if recipe else UNKNOWN),
@@ -1114,22 +1176,63 @@ def lanes_root(explicit):
     return os.path.abspath(os.path.expanduser(root))
 
 
+def jump_before(at, jumps):
+    """FR-013: the seconds an event at wall time `at` did not spend.
+
+    A jump is a displacement between the wall clock and elapsed time,
+    not an event: it keeps displacing every stamp written BEFORE it
+    for as long as the session runs, which is why the refresh that
+    first observed it cannot be the only one to subtract it. A jump of
+    `j` seconds observed at wall time `w` puts every pre-jump stamp at
+    or below `w - j` - that is the boundary each pair carries - so a
+    stamp above it was written after the clock moved and owes the jump
+    nothing.
+    """
+    total = 0.0
+    for boundary, seconds in jumps:
+        if at <= boundary:
+            total += max(0.0, seconds)
+    return total
+
+
+def prev_clock(prev):
+    """FR-013: the held state, in either shape `clock_continuity`
+    takes - a previous `clock` block or a bare (wall, monotonic) pair.
+    """
+    if not prev:
+        return None, []
+    if isinstance(prev, dict):
+        return ((prev["wall"], prev["monotonic"]),
+                [list(item) for item in prev.get("jumps") or ()])
+    return (prev[0], prev[1]), []
+
+
 def clock_continuity(now, monotonic, prev):
     """FR-013. A one-shot CLI invocation has no previous (wall,
     monotonic) pair, so it reports `unknown` rather than a carry-over
     it never observed; the TUI holds the pair and reports `observed`.
+
+    `prev` is the previous refresh's own `clock` block, which is the
+    whole of the state a caller holds: the pair AND the `jumps` every
+    earlier refresh observed. A bare pair is the same thing with
+    nothing carried yet.
+
+    `jump_seconds` is THIS refresh's jump and `jumps` is the session's,
+    so `continuity` reads `observed` while a carried jump is still
+    coming off an age - the basis a `stall-suspected` travels with
+    cannot go back to `unknown` on the refresh after the jump.
     """
-    if not prev:
-        return {"continuity": UNKNOWN, "jump_seconds": None,
-                "wall": now, "monotonic": monotonic}
-    prev_wall, prev_mono = prev
-    wall_delta = now - prev_wall
-    mono_delta = monotonic - prev_mono
-    jump = wall_delta - mono_delta
-    if jump > 1.0:
-        return {"continuity": "observed", "jump_seconds": int(jump),
-                "wall": now, "monotonic": monotonic}
-    return {"continuity": UNKNOWN, "jump_seconds": None,
+    pair, jumps = prev_clock(prev)
+    jump = None
+    if pair:
+        observed = (now - pair[0]) - (monotonic - pair[1])
+        if observed > 1.0:
+            jump = int(observed)
+            jumps = jumps + [[now - observed, jump]]
+    return {"continuity": "observed" if jumps else UNKNOWN,
+            "jump_seconds": jump,
+            "jumps": jumps,
+            "jump_total": int(sum(item[1] for item in jumps)),
             "wall": now, "monotonic": monotonic}
 
 
@@ -1139,6 +1242,11 @@ def build_snapshot(root, now=None, monotonic=None, prev=None):
     FR-018 holds by construction: every source below is a local file,
     `/proc` or the clock, and nothing here writes, forks or resolves a
     host name.
+
+    A refreshing caller passes the previous snapshot's `clock` block
+    back as `prev`: that one object carries FR-013's pair and every
+    jump observed so far, so a jump keeps coming off the ages it
+    displaced instead of being spent on one refresh.
     """
     now = time.time() if now is None else now
     monotonic = time.monotonic() if monotonic is None else monotonic
@@ -1175,8 +1283,12 @@ def build_snapshot(root, now=None, monotonic=None, prev=None):
 
     streams, reasons = [], []
     pairs = set()
+    # FR-013: every stream's age is measured against the same refresh,
+    # so every jump this SESSION observed is subtracted from all of
+    # them, each against its own boundary (`jump_before`).
+    jumps = clock["jumps"]
     for tag in tags:
-        stream, run, pair, stall = build_stream(root, tag, now)
+        stream, run, pair, stall = build_stream(root, tag, now, jumps)
         pairs.add(pair)
         streams.append((stream, run, pair, stall))
         reasons += stream["stale_reasons"]
@@ -1190,7 +1302,12 @@ def build_snapshot(root, now=None, monotonic=None, prev=None):
         # FR-013: the basis travels WITH the value, so a one-shot CLI's
         # `stall-suspected` cannot be read as a confirmed one.
         stream["clock_continuity"] = val(clock["continuity"], INFERRED)
-        stream["state"] = val(state_of(stream, stall), INFERRED)
+        # FR-015: the state is the lifecycle's own answer in four of
+        # five cases, so an `unknown` lifecycle makes an `unknown`
+        # state and not a fifth value invented to stand in for it.
+        state = state_of(stream, stall)
+        stream["state"] = val(state, UNKNOWN if state is None
+                              else INFERRED)
         grouped.setdefault(project, {}).setdefault(run["id"],
                                                    (run, []))[1].append(stream)
 
@@ -1236,6 +1353,11 @@ def state_of(stream, stall):
     waiting on purpose is never the suspected stall FR-011 forbids.
     """
     lifecycle = stream["lifecycle"]["value"]
+    if lifecycle is None:
+        # FR-015: with no lifecycle there is no state either, and
+        # `waiting` below would be a live reading over a stream whose
+        # own evidence this refresh could not get to.
+        return None
     if lifecycle in ("finished", "needs-owner", "failed", "orphaned"):
         return lifecycle
     if stream["waiting"]["value"]:
@@ -2160,9 +2282,9 @@ def perform_action(action, root, environ, now=None):
 # driver calls - so every layout, breakpoint, truncation, colour
 # decision and empty state is driven headlessly by tests/cockpit.
 #
-# `render_cells` is the function that decides; `render` is its rows
-# joined. The split exists because a colour decision is a decision
-# FR-026 binds, and a `list[str]` cannot carry one.
+# `render_cells` decides; `render` joins its rows and `render_spans`
+# carries its colours alone, split out because a colour decision is
+# one FR-026 binds and a `list[str]` cannot carry one.
 # =====================================================================
 # §6.5's five colours, and the one that is no decision at all.
 GRAY = "gray"      # structure
@@ -2599,17 +2721,20 @@ def header_cells(snapshot, ui_state, width, selected=None):
     run = parts[1] if len(parts) > 1 else "-"
     live = "stale" if (snapshot or {}).get("stale") else "live"
     count = (snapshot or {}).get("attention") or 0
-    run = truncate(run, 12, ui_state)
     tail = [cell("  ", PLAIN),
             cell(live, AMBER if live == "stale" else GREEN),
             cell("  attn ", GRAY),
             cell(str(count), RED if count else GRAY)]
-    # The live-or-stale state and the attention count are reserved, so
-    # a long project id truncates rather than pushing them off (§6.3).
+    # All four fields are reserved (FR-023): the state and count give
+    # the tail its room first since no row can reconstruct them, then
+    # the run truncates before the project surrenders its columns too.
     head = [cell("cockpit ", GRAY), cell("", CYAN),
-            cell("  run ", GRAY), cell(run, CYAN)]
+            cell("  run ", GRAY), cell("", CYAN)]
     room = width - cells_width(head) - cells_width(tail)
-    head[1] = cell(truncate(project, max(1, room), ui_state), CYAN)
+    run = truncate(run, max(1, min(12, room - 1)), ui_state)
+    head[3] = cell(run, CYAN)
+    head[1] = cell(truncate(project, max(1, room - len(run)), ui_state),
+                   CYAN)
     return clip(head + tail, width)
 
 
@@ -2658,49 +2783,47 @@ def status_cells(ui_state, width, selected=None):
     return clip([cell("id ", GRAY), cell(selected or UNKNOWN, PLAIN)], width)
 
 
-# FR-028's key map, as the footer prints it. `p` pings and `w` wakes
-# (FR-037), so the reserved tail names them both rather than the `n/a`
-# the read-only release printed.
+# FR-028's key map, as the footer prints it, in §6.6's own order. `p`
+# pings and `w` wakes (FR-037), so the map names them both rather than
+# the `n/a` the read-only release printed.
 FOOTER_KEYS = (("j/k", "move"), ("h/l", "fold"), ("tab", "focus"),
                ("enter", "open"), ("1-4", "tab"), ("/", "find"),
-               ("!", "attn"))
-FOOTER_TAIL = (("p", "ping"), ("w", "wake"), ("?", "help"),
-               ("q", "quit"))
+               ("!", "attn"), ("p", "ping"), ("w", "wake"),
+               ("?", "help"), ("q", "quit"))
 EDIT_KEYS = (("type", "search"), ("enter", "apply"), ("esc", "cancel"))
+HELP_KEYS = (("esc", "close"), ("q", "quit"))
 # FR-032's dialog owns every key while it is up, exactly as the search
 # field does, so a stray key cannot wake anything.
 CONFIRM_KEYS = (("y", "wake it"), ("n", "cancel"), ("esc", "cancel"))
 
 
-def footer_cells(ui_state, width):
-    """FR-023: the keys that apply RIGHT NOW. The tail is reserved, so
-    `p/w n/a`, `? help` and `q quit` survive every width.
+def footer_rows(ui_state, width):
+    """FR-023: the keys that apply RIGHT NOW - every one of them.
+
+    §6.6's map is the same map at 40 columns as at 160, and an
+    operator in §6.4's compact band needs `h/l`, Enter, `/` and `!`
+    as much as one in the split does, so where the applicable keys do
+    not fit on one row the footer takes a second and a third rather
+    than dropping a key. `render_cells` pays for the extra rows out
+    of the body, so the grid is still exactly `height` rows.
     """
     if ui_state.get("editing"):
         pairs = EDIT_KEYS
-        tail = ()
     elif ui_state.get("confirm"):
         pairs = CONFIRM_KEYS
-        tail = ()
     elif ui_state.get("help"):
-        pairs = (("esc", "close"),)
-        tail = (("q", "quit"),)
+        pairs = HELP_KEYS
     else:
         pairs = FOOTER_KEYS
-        tail = FOOTER_TAIL
-    tail_text = "  ".join("%s %s" % pair for pair in tail)
-    room = width - (len(tail_text) + 2 if tail_text else 0)
-    head = []
+    out, line = [], []
     for pair in pairs:
         text = "%s %s" % pair
-        if len("  ".join(head + [text])) > room:
-            break
-        head.append(text)
-    row = [cell("  ".join(head), GRAY)]
-    if tail_text:
-        row.append(cell("  ", PLAIN))
-        row.append(cell(tail_text, GRAY))
-    return clip(row, width)
+        if line and len("  ".join(line + [text])) > width:
+            out.append(clip(cells("  ".join(line), GRAY), width))
+            line = []
+        line.append(text)
+    out.append(clip(cells("  ".join(line), GRAY), width))
+    return out
 
 
 # ---------------------------------------------------------------------
@@ -3118,7 +3241,10 @@ def render_cells(snapshot, ui_state, width, height):
         return grid(hint_rows(snapshot, ui_state, width), width, height)
     nodes = tree_nodes(snapshot, ui_state)
     selected = selected_id(nodes, ui_state)
-    body = max(1, height - CHROME)
+    # A footer that wrapped to hold every applicable key is paid for
+    # out of the body, never out of another chrome row (FR-023).
+    foot = footer_rows(ui_state, width)
+    body = max(1, height - CHROME - len(foot) + 1)
     rows = [header_cells(snapshot, ui_state, width, selected)]
     if snapshot is None or ui_state.get("loading"):
         rows.append(clip([], width))
@@ -3144,7 +3270,7 @@ def render_cells(snapshot, ui_state, width, height):
     else:
         rows += list_rows(ui_state, nodes, selected, width, body, layout)
     rows.append(status_cells(ui_state, width, selected))
-    rows.append(footer_cells(ui_state, width))
+    rows += foot
     return grid(rows, width, height)
 
 
@@ -3156,6 +3282,28 @@ def render(snapshot, ui_state, width, height):
     """
     return ["".join(item["text"] for item in row)
             for row in render_cells(snapshot, ui_state, width, height)]
+
+
+def render_spans(snapshot, ui_state, width, height):
+    """FR-026's colour, beside `render`'s rows rather than instead of
+    them: one `(start, stop, colour)` span per cell of the same grid.
+
+    The driver paints `render`'s text and takes nothing but the hue
+    from here, so a painted row and its colours cannot disagree - and
+    FR-021's `list[str]` stays the thing that reaches the screen.
+    Both calls go through one pure `render_cells`, so computing them
+    separately costs a second walk of the same grid and no risk.
+    """
+    out = []
+    for row in render_cells(snapshot, ui_state, width, height):
+        spans, start = [], 0
+        for item in row:
+            stop = start + len(item["text"])
+            if stop > start:
+                spans.append((start, stop, item["color"]))
+            start = stop
+        out.append(spans)
+    return out
 
 
 # ---------------------------------------------------------------------
@@ -3369,8 +3517,9 @@ def apply_key(ui_state, key, snapshot):
 # The curses driver (FR-021)
 #
 # The ONE place in this module that names `curses`. It reads keys,
-# calls `render_cells` and paints the cells it returns; it decides no
-# layout, no truncation and no colour of its own.
+# calls `render` and paints the rows it returns - with `render_spans`
+# for the hue alone; it decides no layout, no truncation and no colour
+# of its own.
 # ---------------------------------------------------------------------
 def _curses():
     """FR-021: `curses` is imported here and nowhere else, and never
@@ -3409,31 +3558,32 @@ def _color_pairs(curses):
     return out
 
 
-def _paint(screen, curses, rows, pairs, color):
+def _paint(screen, curses, rows, spans, pairs, color):
+    """FR-021: the driver paints the `list[str]` rows `render`
+    returned. Every character on the screen comes from `rows`; the
+    spans say only which colour pair a stretch of one row carries.
+    """
     screen.erase()
     height, width = screen.getmaxyx()
-    for y, row in enumerate(rows[:height]):
-        x = 0
-        for item in row:
-            text = item["text"]
-            if not text or x >= width:
-                continue
-            attr = pairs.get(item["color"], 0) if color else 0
+    for y, text in enumerate(rows[:height]):
+        edge = width - (1 if y == height - 1 else 0)
+        for start, stop, name in (spans[y] if y < len(spans) else []):
+            if start >= edge:
+                break
+            attr = pairs.get(name, 0) if color else 0
             try:
-                screen.addstr(y, x, text[:max(0, width - x - (
-                    1 if y == height - 1 else 0))], attr)
+                screen.addstr(y, start, text[start:min(stop, edge)], attr)
             except curses.error:
                 pass
-            x += len(text)
     screen.noutrefresh()
     curses.doupdate()
 
 
 def _loop(screen, curses, root, environ):
-    """The driver. Every decision below is `render_cells`'s or
-    `apply_key`'s; this function reads keys, builds snapshots and
-    paints. It starts nothing and signals nothing, so `q` leaves every
-    lane running (FR-028).
+    """The driver. Every decision below is `render`'s or `apply_key`'s;
+    this function reads keys, builds snapshots and paints the rows
+    `render` hands it. It starts nothing and signals nothing, so `q`
+    leaves every lane running (FR-028).
     """
     curses.curs_set(0)
     screen.keypad(True)
@@ -3458,7 +3608,8 @@ def _loop(screen, curses, root, environ):
             state["loading"] = False
             state["expanded"] = default_expanded(snapshot)
         height, width = screen.getmaxyx()
-        _paint(screen, curses, render_cells(snapshot, state, width, height),
+        _paint(screen, curses, render(snapshot, state, width, height),
+               render_spans(snapshot, state, width, height),
                pairs, flags["color"])
         code = screen.getch()
         if code == -1:
