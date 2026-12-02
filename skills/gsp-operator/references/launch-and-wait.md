@@ -49,3 +49,30 @@ README heading "Running reviews in parallel"; `impl` may not.
 
 Another session's lanes, logs, status files and worktrees are never
 touched — not killed, not cleaned, not read-and-acted-on.
+
+## Watching, with `gsp cockpit`
+
+`gsp cockpit` is the read model over what the lanes already wrote. It
+reads `$LAUNCH_DIR`, each lane's `launch.json`, and the project cache
+that record names - never this shell's. Nothing in its refresh path
+makes a model call, a `gh` call, a network call or a write.
+
+    gsp cockpit                 the terminal UI
+    gsp cockpit snapshot --json the same data as one document
+    gsp cockpit inspect <id>    one node's overview
+    gsp cockpit events <id>     that stream's progress events
+    gsp cockpit ping <id>       pid, liveness, process group, ages
+    gsp cockpit wake <id>       re-launch it, after a confirmation
+
+Every value states its grade, and one with nothing on disk behind it
+reads `unknown` rather than a guess. An address is
+`<project>/<run>/<stream>`, which the UI shows for the selected row.
+
+`ping` is local and read-only but for its audit row. `wake` goes
+through `scripts/launch`, so the refusal of a running tag above still
+holds and no second worker can exist for one tag.
+
+See the README's "Mission control over the lanes" section for the four
+conditions a wake is offered under, the overrides it strips, the audit
+row both actions owe, and the Agent Deck credit. `gsp clean` sweeps
+neither that log nor the launch records.

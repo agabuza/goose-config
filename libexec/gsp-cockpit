@@ -15,15 +15,22 @@ Subcommands implemented here:
     snapshot [--json]     FR-017: one refresh of FR-001's read model
     inspect <id>          FR-017: one node's overview
     events <id>           FR-017: one node's progress events
+    ping <id>             FR-030: a local, read-only liveness probe
+                          that writes nothing but its audit row
+    wake <id> [--confirm <text>]
+                          FR-031/FR-032: re-launch one stream through
+                          `scripts/launch`, offered only when all four
+                          of §7.2's conditions hold and only on a
+                          confirmation naming the exact target
     <no subcommand>       FR-021: the read-only terminal UI, which
                           `bin/gsp`'s bare `cockpit` arm starts
 
-`ping` and `wake` are section 11's third delivery PR; `p` and `w` are
-shown as unavailable until it lands (FR-028's footer, `apply_key`).
 `build_snapshot` is the single builder every face reads (FR-019):
 `render_text` is the aligned-text one, and `render` below is the TUI's.
+`perform_action` is the single path both actions take (FR-037), so the
+TUI's `p` and `w` have no path of their own.
 
-Five rules hold everywhere below.
+Six rules hold everywhere below.
 
   * The refresh path writes nothing and calls nothing that could reach
     a network (FR-018). It reads local files, `/proc` and the clock.
@@ -38,6 +45,10 @@ Five rules hold everywhere below.
     (FR-014). `val()` is the only constructor.
   * No log line reaches a snapshot un-redacted (FR-016). `redact()` is
     the single copy of the pattern set.
+  * No action happens unlogged (FR-035). `$GSP_CACHE/cockpit-audit.log`
+    is append-only, and a row that cannot land refuses the action -
+    which is why the accepted wake proves its handle before calling
+    the launcher and writes its outcome row after.
 """
 from __future__ import annotations
 
@@ -1054,6 +1065,14 @@ def build_stream(root, tag, now, jumps=()):
                    REPORTED if record and record.get("cwd") else UNKNOWN),
         "gsp": val(gsp_path, REPORTED if gsp_path else UNKNOWN),
         "started": val(started, started_grade),
+        # §5.2: the record mirrors the log's third header line. They
+        # are read separately because `scripts/launch` rewrites the
+        # HEADER on every launch while the record is written by the
+        # call FR-040 sequences into its own PR - so the header is the
+        # value a re-launch is certain to have moved, which is the
+        # lane identity FR-032 and FR-033 compare (`started_seen`).
+        "started_log": val(head_started,
+                           REPORTED if head_started else UNKNOWN),
         "launch_record": val(bool(record), REPORTED),
         # FR-015: an unreadable status or pid file leaves lifecycle
         # `unknown` rather than moving it, so the hole is visible as a
@@ -1480,6 +1499,788 @@ def render_events(node):
 
 
 # =====================================================================
+# The audit log (FR-035, §7.3)
+#
+# `$GSP_CACHE/cockpit-audit.log`, append-only, one tab-separated row
+# per ping and per wake. The cache is the TARGET's own, read from its
+# launch record exactly as its evidence is (FR-005), with the
+# cockpit's own `$GSP_CACHE` as the only fallback - a stream in
+# `unattributed` names no cache of its own and §7.1 still offers it a
+# ping. `gsp clean` sweeps neither this file nor the launch records,
+# per §0.4 item 3.
+#
+# A write that cannot land REFUSES the action rather than performing
+# it unlogged: an unlogged wake is the one failure this file exists to
+# prevent, so the accepted path proves the handle BEFORE the launcher
+# is called and writes the outcome row after it returns.
+#
+# §7.3 names eight fields. Two trailing columns follow them, each
+# because a numbered requirement has to read a row back:
+# `evidence` is what FR-036 compares a second request against, and
+# `started` is the lane identity FR-033 separates `observed running`
+# from `accepted` by. Both are read BY POSITION with an absent
+# trailing column treated as absent, which is ENS-GSP-TELE-001
+# FR-016's append-only widening - the same rule this unit's ledger
+# reader already honours.
+# =====================================================================
+AUDIT_NAME = "cockpit-audit.log"
+AUDIT_FIELDS = ("at", "actor", "action", "target", "lifecycle",
+                "health", "outcome", "reason", "evidence", "started")
+OUT_REPORTED = "reported"       # a ping answered
+OUT_ACCEPTED = "accepted"       # a wake the launcher took (FR-033)
+OUT_REFUSED = "refused"
+NO_FIELD = "-"
+
+
+def resolve_target(snapshot, node_id):
+    """One action's target: the stream, and the run and project above.
+
+    Returns (target, reason). FR-030 and FR-031 both address a
+    STREAM; a project, a run or an attempt is not a thing either
+    action can be performed on, and saying so beats acting on a row
+    the operator did not name.
+    """
+    nodes = walk(snapshot)
+    key = (node_id or "").strip("/")
+    found = nodes.get(key)
+    if found is None:
+        return (None, "no node at '%s'" % (node_id or ""))
+    if found[0] != "stream":
+        return (None, "'%s' is a %s; ping and wake address a stream"
+                % (key, found[0]))
+    parts = key.split("/")
+    return ({"id": key, "stream": found[1],
+             "run": nodes.get("/".join(parts[:2]), (None, {}))[1],
+             "project": nodes.get(parts[0], (None, {}))[1]}, None)
+
+
+def audit_cache(target, environ):
+    """§7.3's `$GSP_CACHE`, resolved for one target.
+
+    The target's OWN cache first, from its launch record (FR-005);
+    the cockpit's own only for a stream that names none, which is the
+    `unattributed` class §5.1 puts a recordless lane in.
+    """
+    cache = (target["project"].get("cache") or {}).get("value")
+    return cache or (environ.get("GSP_CACHE") or None)
+
+
+def actor(environ):
+    """§7.3's actor: the OS user and the cockpit's own pid."""
+    name = (environ.get("USER") or environ.get("LOGNAME")
+            or str(os.getuid()))
+    return "%s/pid%d" % (name, os.getpid())
+
+
+def evidence_token(stream):
+    """FR-036: what "the same evidence" is, as one string.
+
+    The evidence is what the operator acted on: the lifecycle, the
+    exit code and the timestamp of the newest progress event. A
+    stream that has since ended differently, or progressed, is the
+    same stream at DIFFERENT evidence and its wake is not a duplicate
+    of the first.
+
+    The lane's own start is deliberately NOT in it. A wake moves the
+    start by definition, so an evidence that carried it would reset
+    itself on every accepted wake and suppress nothing - the opposite
+    of what FR-036 asks for. The start is the lane IDENTITY instead
+    (`started_seen`), which is a different question.
+    """
+    last = stream["progress"]["last"]
+    code = stream["exit"]["value"]
+    return "lifecycle=%s;exit=%s;progress=%s" % (
+        stream["lifecycle"]["value"],
+        UNKNOWN if code is None else code,
+        "none" if last is None else "%d" % int(last["at"]))
+
+
+def audit_row(target, action, outcome, reason=None, evidence=None,
+              started=None, environ=None, now=None):
+    """§7.3's row, as a dict keyed by `AUDIT_FIELDS`."""
+    stream = target["stream"]
+    return {
+        "at": epoch_to_iso(time.time() if now is None else now),
+        "actor": actor(environ or {}),
+        "action": action,
+        "target": target["id"],
+        "lifecycle": stream["lifecycle"]["value"] or UNKNOWN,
+        "health": stream["health"]["value"] or UNKNOWN,
+        "outcome": outcome,
+        # §7.3: the reason where the outcome is a refusal, and nothing
+        # where it is not.
+        "reason": reason if outcome == OUT_REFUSED and reason else None,
+        "evidence": evidence,
+        "started": started,
+    }
+
+
+def audit_text(row):
+    """One row, tab-separated. A tab or a newline inside a value would
+    make the next reader mis-index the row, so each is folded to a
+    space before the row is joined.
+    """
+    out = []
+    for name in AUDIT_FIELDS:
+        value = row.get(name)
+        value = NO_FIELD if value is None or value == "" else str(value)
+        out.append(re.sub(r"[\t\r\n]+", " ", value) or NO_FIELD)
+    return "\t".join(out)
+
+
+def audit_writable(path):
+    """Prove the row can land, without writing one.
+
+    FR-035 refuses an action whose row cannot be written, and an
+    accepted wake cannot be un-started once the launcher has run - so
+    the accepted path opens the log for append and closes it before
+    the launcher is called, and writes the outcome row after.
+    """
+    parent = os.path.dirname(path)
+    if not os.path.isdir(parent):
+        raise OSError(errno.ENOENT, os.strerror(errno.ENOENT), parent)
+    with open(path, "a", encoding="utf-8"):
+        pass
+    return True
+
+
+def append_audit(path, row):
+    """FR-035: the row lands, or the caller refuses the action.
+
+    Append-only: opened `a`, never truncated and never rewritten.
+    """
+    audit_writable(path)
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(audit_text(row) + "\n")
+    return path
+
+
+def read_audit(path):
+    """Every row the log holds, oldest first, read by COLUMN POSITION
+    with an absent trailing column treated as absent (FR-036).
+    """
+    out = []
+    for line in (read_text(path) or "").splitlines():
+        if not line.strip():
+            continue
+        cols = line.split("\t")
+        row = {}
+        for index, name in enumerate(AUDIT_FIELDS):
+            value = cols[index] if index < len(cols) else None
+            row[name] = None if value in (None, "", NO_FIELD) else value
+        out.append(row)
+    return out
+
+
+def accepted_wakes(rows, target_id):
+    """The accepted wakes the log holds for one target, oldest first.
+    The only rows FR-033 and FR-036 read.
+    """
+    return [row for row in rows
+            if row.get("action") == "wake"
+            and row.get("target") == target_id
+            and row.get("outcome") == OUT_ACCEPTED]
+
+
+def duplicate_wake(rows, target_id, evidence):
+    """FR-036, on the audit log's own rows: an accepted wake for the
+    same stream at the same evidence. A row written before the
+    `evidence` column existed carries none, so it suppresses nothing -
+    the absent column is absent, not a match.
+    """
+    for row in accepted_wakes(rows, target_id):
+        if row.get("evidence") and row["evidence"] == evidence:
+            return row
+    return None
+
+
+def lane_started(root, tag):
+    """The lane's own `launch: started=` header line.
+
+    Wake's identity is read HERE and not from the launch record,
+    because `scripts/launch` rewrites this line on every launch while
+    the record is written by the call FR-040 sequences into its own
+    PR. §5.2 makes the two the same value once that lands; until it
+    does, the header is the one certain to have moved when a tag was
+    re-launched.
+    """
+    _gsp, _args, started = read_headers(
+        read_head(os.path.join(root, tag, "log"), LOG_HEAD))
+    return started
+
+
+def observed_running(stream, row):
+    """FR-033: `observed running` is a LATER refresh finding a live
+    pid, reported apart from `accepted` - and never claimed for a
+    replacement lane that happens to hold the same tag.
+
+    The accepted row carries the `started` of the lane the launcher
+    produced, so the test is identity and not recency: the lane a
+    later refresh finds is the woken one only when its own
+    `launch: started=` is still that value and FR-009's three-way
+    corroboration says `alive`. A tag re-created afterwards carries a
+    different start and reads `no`, which is the whole point of the
+    separation.
+    """
+    if not row or row.get("outcome") != OUT_ACCEPTED:
+        return False
+    woke = row.get("started")
+    if not woke:
+        return False
+    if stream["health"]["value"] != "alive":
+        return False
+    return started_seen(stream) == woke
+
+
+# =====================================================================
+# Ping (FR-030, §7.1)
+#
+# A local, read-only liveness probe over one stream. It calls no
+# model, makes no network call, starts nothing and writes nothing but
+# its audit row - which is why it reads the snapshot the refresh path
+# already built and adds only `/proc` to it.
+# =====================================================================
+# §5.5's six progress sources, in the order that table names them, so
+# `ping` reports an age for each and `unknown` for a source that has
+# produced no event at all.
+PING_SOURCES = (
+    ("ledger", "retro/ledger.tsv"),
+    ("run-ledger", "run-<id>.ledger"),
+    ("incidents", "incidents.log"),
+    ("round", "pr<N>-round<R>.md"),
+    ("checkpoint", "specloop-pr<N>.state"),
+    ("case", "case/pr<N>.json"),
+)
+
+
+def ping_source_key(item):
+    """One progress event to the §5.5 row it came from."""
+    source, kind = item["source"], item["kind"]
+    if source == "retro/ledger.tsv":
+        return "ledger"
+    if source.endswith(".ledger"):
+        return "run-ledger"
+    if source == "incidents.log":
+        return "incidents"
+    if kind == "round-posted":
+        return "round"
+    if kind == "checkpoint":
+        return "checkpoint"
+    if kind == "case":
+        return "case"
+    return None
+
+
+def source_ages(stream, now):
+    """FR-030: the age of EACH of §5.5's progress sources - the newest
+    event per source, and `unknown` where that source holds none.
+    """
+    newest = {}
+    for item in stream["progress"]["events"]:
+        key = ping_source_key(item)
+        if key and item["at"] >= newest.get(key, (0.0, None))[0]:
+            newest[key] = (item["at"], item["time"])
+    out = []
+    for key, label in PING_SOURCES:
+        if key in newest:
+            at, when = newest[key]
+            out.append((key, label, age_text(max(0.0, now - at)), when))
+        else:
+            out.append((key, label, UNKNOWN, UNKNOWN))
+    return out
+
+
+def proc_pgrp(pid):
+    """`/proc/<pid>/stat`'s `pgrp` field alone.
+
+    Lighter than `proc_stat`, which also resolves a start time
+    against `/proc/stat`'s `btime` - a group scan calls this once per
+    process on the machine.
+    """
+    text = read_text("/proc/%d/stat" % pid)
+    if not text or ")" not in text:
+        return None
+    tail = text[text.rindex(")") + 1:].split()
+    if len(tail) < 3:
+        return None
+    try:
+        return int(tail[2])
+    except ValueError:
+        return None
+
+
+def pgrp_members(pgrp):
+    """§5.4's process group, from `/proc` and nothing else.
+
+    A group with no member but the leader is a different picture from
+    one with a model call under it, so the list is reported whole.
+    Returns None where `/proc` cannot be listed at all.
+    """
+    if pgrp is None:
+        return None
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return None
+    out = []
+    for name in names:
+        if name.isdigit() and proc_pgrp(int(name)) == pgrp:
+            out.append(int(name))
+    return sorted(out)
+
+
+def ping_report(target, now, last_wake, running):
+    """§7.1's answer: the pid and its liveness under FR-009, the
+    process group and its members, and the age of each progress
+    source. A terminal stream's answer is its terminal state and
+    `not-applicable`, which the first two rows carry as they stand.
+    """
+    stream = target["stream"]
+    rows = ["ping %s" % target["id"],
+            "  target:    %s" % target_text(target),
+            "  lifecycle: %s" % stream["lifecycle"]["value"],
+            "  health:    %s (%s)" % (stream["health"]["value"],
+                                      stream["health_basis"]["value"]),
+            "  pid:       %s" % shown(stream["pid"]),
+            "  pgrp:      %s" % shown(stream["pgrp"])]
+    members = pgrp_members(stream["pgrp"]["value"])
+    if members is None:
+        rows.append("  members:   %s" % UNKNOWN)
+    else:
+        rows.append("  members:   %s"
+                    % (" ".join(str(p) for p in members) or "none"))
+    rows.append("  progress sources, newest event each:")
+    for _key, label, age, when in source_ages(stream, now):
+        rows.append("    %-22s %-9s %s" % (label, age, when))
+    if last_wake:
+        rows.append("  last wake: %s at %s"
+                    % (last_wake["outcome"], last_wake["at"]))
+        rows.append("  observed running: %s" % ("yes" if running
+                                                else "no"))
+    else:
+        rows.append("  last wake: none in the audit log")
+    return rows
+
+
+def do_ping(snapshot, node_id, environ):
+    """FR-030 and FR-035, as one function both faces call (FR-037).
+
+    Returns (rc, lines). Nothing is printed until the audit row has
+    landed, so a ping whose row cannot be written is a refusal and
+    not a report nobody can account for.
+    """
+    target, reason = resolve_target(snapshot, node_id)
+    if target is None:
+        return (1, ["gsp cockpit ping: " + reason])
+    path = audit_cache(target, environ)
+    if not path:
+        return (1, ["gsp cockpit ping: no cache to write the audit row"
+                    " to - the target names none and $GSP_CACHE is"
+                    " unset (FR-035)"])
+    path = os.path.join(path, AUDIT_NAME)
+    now = snapshot["refreshed_at"]
+    rows = read_audit(path)
+    wakes = accepted_wakes(rows, target["id"])
+    last = wakes[-1] if wakes else None
+    running = observed_running(target["stream"], last)
+    # FR-015: a stale snapshot disables BOTH actions, and the refusal
+    # is logged like any other.
+    if not snapshot.get("actions_enabled"):
+        why = ("the snapshot is stale, so both actions are off: %s"
+               % "; ".join(snapshot.get("stale_reasons") or ["no reason"]))
+        row = audit_row(target, "ping", OUT_REFUSED, why,
+                        evidence_token(target["stream"]),
+                        environ=environ, now=now)
+    else:
+        row = audit_row(target, "ping", OUT_REPORTED, None,
+                        evidence_token(target["stream"]),
+                        environ=environ, now=now)
+    try:
+        append_audit(path, row)
+    except OSError as exc:
+        return (1, ["gsp cockpit ping: refused - the audit row cannot"
+                    " be written to %s: %s (FR-035)"
+                    % (path, exc.strerror or exc)])
+    if row["outcome"] == OUT_REFUSED:
+        return (1, ["ping %s" % target["id"],
+                    "  refused: %s" % row["reason"]])
+    return (0, ping_report(target, now, last, running))
+
+
+# =====================================================================
+# Wake (FR-031 to FR-034, §7.2)
+#
+# Wake re-launches one stream, and does so by calling the launcher -
+# `gsp` stays the only thing that starts a lane (§4), and
+# `scripts/launch` already refuses a tag that is still running
+# (`scripts/launch:80-87`), so no second worker can exist for one tag.
+# =====================================================================
+# Condition 1: never `running`, never `starting`.
+WAKE_LIFECYCLES = ("finished", "failed", "needs-owner", "orphaned")
+# Condition 2: the three commands `gsp` resumes safely, and no other.
+# `build` without `continue` would re-implement and `define` would
+# open a second PR, so neither is on the list
+# (OD-GSP-COCKPIT-001-009).
+WAKE_COMMANDS = (("loop",), ("specloop",), ("build", "continue"))
+WAKE_COMMAND_TEXT = "loop, specloop, build continue"
+# FR-034: stripped from the environment handed to the launcher,
+# whatever the cockpit inherited. Wake never merges, never raises a
+# round cap and never passes an override.
+WAKE_STRIP = ("GSP_SPEC_FREEZE_OVERRIDE", "GSP_SPEC_AGREED_OVERRIDE",
+              "GSP_FORCE")
+# `skills/gsp-operator/scripts/launch`, relative to the tree it ships
+# in. Resolved the two-location way `bin/gsp` resolves this helper,
+# and through no environment name of its own - FR-002 adds no `GSP_*`
+# name and this unit invents no `LAUNCH_*` one either.
+LAUNCH_REL = os.path.join("skills", "gsp-operator", "scripts", "launch")
+INSTALLED_SKILLS = "~/.claude"
+# The launcher's own bounded wait for the pid file is 2 s
+# (`scripts/launch:132-136`); this is the ceiling on the whole call,
+# generous enough that a slow disk is not a refusal.
+LAUNCH_TIMEOUT = 60
+
+
+def wake_command(argv):
+    """Condition 2, over the argv the record holds as an ARRAY.
+
+    Returns the matched command, or None. A pre-record lane has only
+    the launcher's shell-quoted `args=` line, whose first two words
+    are still readable, which is why condition 2 can be answered
+    before condition 3 is.
+    """
+    for shape in WAKE_COMMANDS:
+        if tuple(argv[:len(shape)]) == shape:
+            return " ".join(shape)
+    return None
+
+
+def wake_argv(stream):
+    """The argv conditions 2 and 3 read: the record's own array where
+    there is one, else the `launch: args=` line's words.
+    """
+    record = read_record(stream["dir"], [])
+    if record and isinstance(record.get("argv"), list) and record["argv"]:
+        return (record, [str(a) for a in record["argv"]])
+    line = stream["args_line"]["value"]
+    return (record, line.split() if line else [])
+
+
+def target_command(stream):
+    """The command a target is named by: the record's argv where there
+    is one, else the launcher's own `args=` line.
+    """
+    argv = stream["argv"]["value"] or []
+    command = (" ".join(argv) if argv
+               else (stream["args_line"]["value"]
+                     or stream["command"]["value"] or UNKNOWN))
+    return " ".join(command.split())
+
+
+def target_text(target):
+    """§7.2's four fields: the project, the run, the stream tag and the
+    command - never "the selected row".
+    """
+    return "project=%s run=%s stream=%s command=%s" % (
+        target["project"].get("id") or UNKNOWN,
+        target["run"].get("id") or UNKNOWN, target["stream"]["tag"],
+        target_command(target["stream"]))
+
+
+def started_seen(stream):
+    """The start wake treats as the lane's identity.
+
+    The `launch: started=` header line, which `scripts/launch`
+    rewrites on every launch, with the record's own value behind it
+    for a lane whose log cannot be read. Both faces read THIS, so the
+    TUI's dialog and the CLI's `--confirm` cannot disagree about what
+    naming a target means.
+    """
+    return (stream["started_log"]["value"]
+            or stream["started"]["value"] or UNKNOWN)
+
+
+def wake_target_text(target):
+    """FR-032's confirmation text: §7.2's four fields, and the lane's
+    own start.
+
+    The start is there because §7.2 also requires that the request be
+    "never sent to a replacement lane that happens to hold the same
+    tag", and a tag is not an identity over time - two lanes can hold
+    it in turn. Naming the start is what makes a confirmation written
+    against one of them refuse the other, across the two invocations
+    the CLI takes. It names MORE of the exact target, never less.
+    """
+    return "%s started=%s" % (target_text(target),
+                              started_seen(target["stream"]))
+
+
+def wake_gate(snapshot, target, rows):
+    """FR-031: all four of §7.2's conditions, in §7.2's order, and the
+    FIRST that fails returned as the reason shown in wake's place.
+
+    Condition 4 reads the audit log's own rows, so a duplicate is
+    suppressed on the record of what was accepted and never on a flag
+    this unit would have to keep (§4's "no new persistent state").
+    """
+    stream = target["stream"]
+    if not snapshot.get("actions_enabled"):
+        return ("the snapshot is stale, so both actions are off: %s"
+                % "; ".join(snapshot.get("stale_reasons")
+                            or ["no reason"]))
+    lifecycle = stream["lifecycle"]["value"]
+    if lifecycle not in WAKE_LIFECYCLES:
+        return ("the lifecycle is '%s', and wake is offered only for %s"
+                % (lifecycle, ", ".join(WAKE_LIFECYCLES)))
+    record, argv = wake_argv(stream)
+    if wake_command(argv) is None:
+        return ("the command '%s' is not one gsp resumes safely - only"
+                " %s" % (" ".join(argv[:2]) or UNKNOWN,
+                         WAKE_COMMAND_TEXT))
+    if not record:
+        return "unavailable - no launch record"
+    if not record.get("gsp") or not isinstance(record.get("env"), dict) \
+            or not isinstance(record.get("argv"), list) \
+            or not record["argv"]:
+        return ("unavailable - the launch record holds no gsp path,"
+                " argv and GSP_* environment")
+    if duplicate_wake(rows, target["id"], evidence_token(stream)):
+        return ("a wake for this stream at this evidence was already"
+                " accepted, so this one is a duplicate (FR-036)")
+    return None
+
+
+def launcher_candidates(record):
+    """Where `scripts/launch` is, in the two layouts the manifest's
+    mechanical mapping produces: this tree's own, and the installed
+    `~/.claude/skills/` one.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    out = [os.path.join(os.path.dirname(here), LAUNCH_REL)]
+    gsp = (record or {}).get("gsp")
+    if gsp:
+        out.append(os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(gsp))),
+            LAUNCH_REL))
+    out.append(os.path.expanduser(
+        os.path.join(INSTALLED_SKILLS, LAUNCH_REL)))
+    return out
+
+
+def launcher_path(record):
+    for cand in launcher_candidates(record):
+        if os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def wake_env(record, root, environ):
+    """FR-034: the environment the launcher is handed.
+
+    The `GSP_*` half comes from the RECORD, so a cockpit run from one
+    project's shell cannot hand the launcher another project's
+    settings (FR-005); the rest is what a bash script needs to run at
+    all. The three overrides are stripped from both sides, whatever
+    the cockpit inherited, and `LAUNCH_DIR` is the root this cockpit
+    is reading so the woken lane lands where it is watching.
+    """
+    out = {}
+    for name, value in environ.items():
+        if name.startswith("GSP_") or name in ("LAUNCH_DIR",
+                                               "LAUNCH_GSP"):
+            continue
+        out[name] = value
+    out.update(record.get("env") or {})
+    out["LAUNCH_DIR"] = root
+    out["LAUNCH_GSP"] = record["gsp"]
+    for name in WAKE_STRIP:
+        out.pop(name, None)
+    return out
+
+
+def _launcher():
+    """FR-032: wake goes through `scripts/launch`, so this module
+    needs one subprocess - and exactly one.
+
+    `subprocess` is imported HERE and nowhere else, and never at
+    module scope, exactly as `curses` is in `_curses()`: the refresh
+    path cannot reach a name it cannot see (FR-018), and
+    `tests/cockpit` names this function as the only one that may hold
+    it.
+    """
+    import subprocess
+    return subprocess
+
+
+def run_launcher(launcher, tag, argv, env, cwd):
+    """`scripts/launch <tag> -- <argv..>`, and nothing else.
+
+    No shell: the argv is a list, so nothing in a recorded argument
+    is re-interpreted. Returns (rc, output), with the launcher's own
+    stderr folded into its stdout because its refusals print there.
+    """
+    sub = _launcher()
+    work = cwd if cwd and os.path.isdir(cwd) else None
+    try:
+        done = sub.run([launcher, tag, "--"] + list(argv), env=env,
+                       cwd=work, stdin=sub.DEVNULL, stdout=sub.PIPE,
+                       stderr=sub.STDOUT, text=True,
+                       timeout=LAUNCH_TIMEOUT)
+    except sub.TimeoutExpired:
+        return (124, "the launcher did not return within %ds"
+                % LAUNCH_TIMEOUT)
+    except OSError as exc:
+        return (126, "the launcher could not be run: %s" % exc)
+    return (done.returncode, done.stdout or "")
+
+
+def wake_hint(target_id, text):
+    return ["  confirm with:",
+            "    gsp cockpit wake %s --confirm '%s'" % (target_id, text)]
+
+
+def do_wake(snapshot, node_id, confirm, environ):
+    """FR-031 to FR-035, as one function both faces call (FR-037).
+
+    Returns (rc, lines). The order below is the requirement's: the
+    four conditions over the snapshot the operator saw, the
+    confirmation naming the exact target, then ALL FOUR again over a
+    snapshot built at the moment of execution, and only then the
+    launcher. A target that ended - or was re-created - between the
+    two fails revalidation and the request is dropped.
+    """
+    target, reason = resolve_target(snapshot, node_id)
+    if target is None:
+        return (1, ["gsp cockpit wake: " + reason])
+    cache = audit_cache(target, environ)
+    if not cache:
+        return (1, ["gsp cockpit wake: no cache to write the audit row"
+                    " to - the target names none and $GSP_CACHE is"
+                    " unset, so the wake is refused (FR-035)"])
+    path = os.path.join(cache, AUDIT_NAME)
+    now = snapshot["refreshed_at"]
+    root = snapshot["lanes_root"]
+    tag = target["stream"]["tag"]
+    text = wake_target_text(target)
+    head = ["wake %s" % target["id"], "  target:  %s" % text]
+
+    def refuse(why, rows=()):
+        row = audit_row(target, "wake", OUT_REFUSED, why,
+                        evidence_token(target["stream"]),
+                        environ=environ, now=now)
+        try:
+            append_audit(path, row)
+        except OSError as exc:
+            return (1, ["gsp cockpit wake: refused - the audit row"
+                        " cannot be written to %s: %s (FR-035)"
+                        % (path, exc.strerror or exc)])
+        return (1, head + ["  refused: %s" % why] + list(rows))
+
+    if environ.get("GSP_LANE"):
+        # ENS-GSP-SKILL-001 FR-023: a lane never starts another lane.
+        # `wake_env` strips the marker, so the launcher cannot see it
+        # and the refusal has to be this one, before the gate.
+        return refuse("GSP_LANE is set - a lane cannot wake another"
+                      " lane; end this lane and wake from the"
+                      " operator session")
+    gate = wake_gate(snapshot, target, read_audit(path))
+    if gate is not None:
+        return refuse(gate)
+    if not confirm:
+        # FR-032: no confirmation, no execution. The refusal names the
+        # exact target so the operator can confirm by copying it.
+        return refuse("a confirmation naming the exact target is"
+                      " required (FR-032)", wake_hint(target["id"], text))
+    given = confirm.strip()
+    if given != text:
+        if (given.rpartition(" started=")[0]
+                == text.rpartition(" started=")[0]):
+            # FR-032/FR-033: the same project, run, tag and command,
+            # and a DIFFERENT lane. The tag was re-created between
+            # the confirmation and the execution, so the request is
+            # dropped rather than sent to the lane now holding it.
+            return refuse("the tag was re-created between the"
+                          " confirmation and the execution; the"
+                          " request is dropped rather than sent to a"
+                          " replacement lane")
+        return refuse("the confirmation names '%s', not this target"
+                      % given)
+
+    # FR-032: revalidate at the moment of execution, over a snapshot
+    # built now - not the one the confirmation was written against.
+    fresh = build_snapshot(root)
+    live, why = resolve_target(fresh, node_id)
+    if live is None:
+        return refuse("the target is gone at execution: %s" % why)
+    if wake_target_text(live) != text:
+        # FR-032/FR-033: a target that ended - or a tag re-created -
+        # in the window is a DIFFERENT lane, and the request is
+        # dropped rather than sent to the replacement holding the tag.
+        return refuse("the target changed between the confirmation and"
+                      " the execution; the request is dropped rather"
+                      " than sent to a replacement lane")
+    target = live
+    now = fresh["refreshed_at"]
+    gate = wake_gate(fresh, live, read_audit(path))
+    if gate is not None:
+        return refuse("revalidation at execution: %s" % gate)
+
+    record, argv = wake_argv(live["stream"])
+    launcher = launcher_path(record)
+    if launcher is None:
+        return refuse("cannot find skills/gsp-operator/scripts/launch"
+                      " in %s" % " or ".join(launcher_candidates(record)))
+    try:
+        audit_writable(path)
+    except OSError as exc:
+        return (1, ["gsp cockpit wake: refused - the audit row cannot"
+                    " be written to %s: %s, so nothing was started"
+                    " (FR-035)" % (path, exc.strerror or exc)])
+    rc, output = run_launcher(launcher, live["stream"]["tag"], argv,
+                              wake_env(record, fresh["lanes_root"],
+                                       environ),
+                              record.get("cwd"))
+    printed = [line for line in output.splitlines() if line.strip()]
+    if rc != 0 or not any(line.startswith("log:") for line in printed):
+        return refuse("the launcher exited %d: %s"
+                      % (rc, "; ".join(printed) or "no output"))
+    # FR-033: `accepted` is the launcher exiting 0 and printing its
+    # paths. `observed running` is a LATER refresh, so this row cannot
+    # claim it - it records WHICH lane was started instead.
+    woke = lane_started(root, tag)
+    row = audit_row(live, "wake", OUT_ACCEPTED, None,
+                    evidence_token(live["stream"]), woke, environ, now)
+    try:
+        append_audit(path, row)
+    except OSError as exc:
+        return (1, head + ["  accepted, BUT the audit row could not be"
+                           " written to %s: %s" % (path, exc.strerror
+                                                   or exc)])
+    return (0, head + [
+        "  accepted: yes - the launcher exited 0 and printed its paths",
+        "  started:  %s" % (woke or UNKNOWN)]
+        + ["  %s" % line for line in printed]
+        + ["  observed running: not yet - a later refresh reports it,"
+           " and `gsp cockpit ping %s` is that refresh (FR-033)"
+           % live["id"]])
+
+
+def perform_action(action, root, environ, now=None):
+    """FR-037: the ONE path both faces take.
+
+    The TUI's `p` and `w` add no path of their own - `apply_key` only
+    records the action, because FR-021 keeps it pure, the driver calls
+    this, and `gsp cockpit ping` and `gsp cockpit wake` call this with
+    the same dict. So the key path and the CLI path produce identical
+    audit rows for one target.
+    """
+    snapshot = build_snapshot(root, now=now)
+    if (action or {}).get("kind") == "ping":
+        return do_ping(snapshot, action.get("target"), environ)
+    return do_wake(snapshot, (action or {}).get("target"),
+                   (action or {}).get("confirm"), environ)
+
+
+# =====================================================================
 # The terminal UI (FR-021 to FR-029, §6.2 to §6.6)
 #
 # `render` is a pure function of (snapshot, ui_state, width, height)
@@ -1603,7 +2404,12 @@ def new_ui_state(flags=None):
         "attention_only": False,
         "status": None,
         "quit": False,
+        # FR-037: `apply_key` RECORDS an action and performs none - it
+        # is pure (FR-021), so the driver is what calls
+        # `perform_action`. `confirm` holds FR-032's dialog while it
+        # is up, and owns every key for as long as it is.
         "action": None,
+        "confirm": None,
         "loading": True,
         "color": bool(flags.get("color", True)),
         "ascii": bool(flags.get("ascii", False)),
@@ -1614,6 +2420,8 @@ def copy_ui_state(ui_state):
     """A new state, so `apply_key` mutates nothing its caller holds."""
     out = dict(ui_state)
     out["expanded"] = set(ui_state.get("expanded") or ())
+    pending = ui_state.get("confirm")
+    out["confirm"] = dict(pending) if pending else None
     return out
 
 
@@ -1984,15 +2792,17 @@ def status_cells(ui_state, width, selected=None):
 
 
 # FR-028's key map, as the footer prints it, in §6.6's own order. `p`
-# and `w` are named `n/a` because FR-030 to FR-037 are section 11's
-# third delivery PR: the keys are shown as unavailable rather than
-# silently absent.
+# pings and `w` wakes (FR-037), so the map names them both rather than
+# the `n/a` the read-only release printed.
 FOOTER_KEYS = (("j/k", "move"), ("h/l", "fold"), ("tab", "focus"),
                ("enter", "open"), ("1-4", "tab"), ("/", "find"),
-               ("!", "attn"), ("p/w", "n/a"), ("?", "help"),
-               ("q", "quit"))
+               ("!", "attn"), ("p", "ping"), ("w", "wake"),
+               ("?", "help"), ("q", "quit"))
 EDIT_KEYS = (("type", "search"), ("enter", "apply"), ("esc", "cancel"))
 HELP_KEYS = (("esc", "close"), ("q", "quit"))
+# FR-032's dialog owns every key while it is up, exactly as the search
+# field does, so a stray key cannot wake anything.
+CONFIRM_KEYS = (("y", "wake it"), ("n", "cancel"), ("esc", "cancel"))
 
 
 def footer_rows(ui_state, width):
@@ -2007,6 +2817,8 @@ def footer_rows(ui_state, width):
     """
     if ui_state.get("editing"):
         pairs = EDIT_KEYS
+    elif ui_state.get("confirm"):
+        pairs = CONFIRM_KEYS
     elif ui_state.get("help"):
         pairs = HELP_KEYS
     else:
@@ -2300,9 +3112,7 @@ def preview_rows(ui_state, nodes, selected, width, body):
 
 
 def help_rows(width):
-    """FR-028's key map in full, and the two keys this delivery PR
-    does not carry, named as unavailable rather than left out.
-    """
+    """FR-028's key map in full, including the two FR-037 drives."""
     pairs = [
         ("up/down, j/k", "move the selection", PLAIN),
         ("left/right, h/l", "collapse and expand", PLAIN),
@@ -2314,10 +3124,32 @@ def help_rows(width):
         ("esc", "go back, or cancel", PLAIN),
         ("?", "this help", PLAIN),
         ("q", "quit, leaving every lane running", PLAIN),
-        ("p", "ping - unavailable in this release", AMBER),
-        ("w", "wake - unavailable in this release", AMBER),
+        ("p", "ping - local, read-only but for its audit row",
+         PLAIN),
+        ("w", "wake - re-launch, after a confirmation", PLAIN),
     ]
     return field_rows(pairs, width, 17)
+
+
+def confirm_rows(ui_state, width):
+    """FR-032's dialog, as rows: the exact target, named in full.
+
+    Pure, like every other renderer here - the text it prints was put
+    in the UI state by `apply_key`, which read it off the selected
+    stream, so this function resolves nothing of its own.
+    """
+    pending = ui_state.get("confirm") or {}
+    rows = [cells("wake this target?", AMBER)]
+    for name in ("project", "run", "stream", "command"):
+        rows += field_rows([(name, pending.get(name) or UNKNOWN,
+                             CYAN if name == "stream" else PLAIN)],
+                           width, 9)
+    rows.append(cells("", PLAIN))
+    rows += field_rows([("id", pending.get("target") or UNKNOWN, GRAY)],
+                       width, 9)
+    rows.append(cells("y wakes it; n or esc cancels and starts"
+                      " nothing", GRAY))
+    return rows
 
 
 def summary_text(snapshot):
@@ -2425,6 +3257,11 @@ def render_cells(snapshot, ui_state, width, height):
     if snapshot is None or ui_state.get("loading"):
         rows.append(clip([], width))
         rows += message_rows("loading", snapshot, width, body, ui_state)
+    elif ui_state.get("confirm"):
+        # FR-032: the confirmation names the exact target, and takes
+        # the whole body so no row behind it can be mistaken for it.
+        rows.append(clip(cells("confirm wake", AMBER), width))
+        rows += fit(confirm_rows(ui_state, width), body, width)
     elif ui_state.get("help"):
         rows.append(clip(cells("help", GRAY), width))
         rows += fit(help_rows(width), body, width)
@@ -2480,10 +3317,14 @@ def render_spans(snapshot, ui_state, width, height):
 # ---------------------------------------------------------------------
 # The key map (FR-028, §6.6)
 # ---------------------------------------------------------------------
-# `p` and `w` are FR-030 to FR-037, which is section 11's third
-# delivery PR. They are accepted and answered here - with the target
-# named, as FR-028 requires of every command - and they drive nothing.
-UNAVAILABLE = "%s %s: unavailable until ping and wake land (FR-030)"
+# FR-028: every command shows its target BEFORE it runs and its
+# outcome after. `apply_key` writes the first of those; the driver,
+# which is the only thing here that may act, writes the second.
+PENDING = "%s %s: running"
+# FR-015: a stale snapshot disables both actions, and the key says so
+# in its place rather than appearing to have done nothing.
+ACTIONS_OFF = "%s %s: unavailable - the snapshot is stale (FR-015)"
+NOT_A_STREAM = "%s: a stream is the only thing to %s"
 
 
 def key_name(code, special):
@@ -2531,6 +3372,62 @@ def _edit_key(state, key):
     return state
 
 
+def _confirm_key(state, key):
+    """FR-032's dialog owns every key while it is up, so no key can
+    reach a lane except the one that confirms this target.
+    """
+    pending = state.get("confirm") or {}
+    if key in ("y", "enter"):
+        # FR-037: the key RECORDS the action; the driver performs it,
+        # through the same `perform_action` the CLI calls.
+        state["action"] = {"kind": "wake", "target": pending.get("target"),
+                           "confirm": pending.get("text")}
+        state["status"] = PENDING % ("wake", pending.get("text") or "")
+        state["confirm"] = None
+        return state
+    if key in ("n", "esc", "q"):
+        state["confirm"] = None
+        state["status"] = "wake cancelled - nothing was started"
+    return state
+
+
+def _action_key(state, key, nodes, selected):
+    """FR-037: `p` and `w`, and no path of their own.
+
+    `p` records a ping. `w` opens FR-032's confirmation instead of
+    recording anything, because a wake with no confirmation is a wake
+    this unit may not perform.
+    """
+    name = "ping" if key == "p" else "wake"
+    row = next((r for r in nodes if r["id"] == selected), None)
+    if row is None or row["kind"] != "stream":
+        state["status"] = NOT_A_STREAM % (selected or UNKNOWN, name)
+        return state
+    if key == "p":
+        state["action"] = {"kind": "ping", "target": selected}
+        state["status"] = PENDING % (name, selected)
+        return state
+    parts = selected.split("/")
+    pseudo = {"id": selected, "stream": row["node"],
+              "project": {"id": parts[0]},
+              "run": {"id": parts[1] if len(parts) > 1 else UNKNOWN}}
+    state["confirm"] = {
+        "target": selected,
+        "project": parts[0],
+        "run": parts[1] if len(parts) > 1 else UNKNOWN,
+        "stream": row["node"]["tag"],
+        "command": target_command(row["node"]),
+        # The exact text `do_wake` compares against, built by the ONE
+        # rule `wake_target_text` holds - so the dialog and the CLI
+        # cannot disagree about what naming this target means. The
+        # lane's start comes off the snapshot's own `started`, which
+        # is pure: the driver re-reads the header at execution and
+        # drops the request if it has moved (FR-032).
+        "text": wake_target_text(pseudo),
+    }
+    return state
+
+
 def _move(state, nodes, selected, step):
     index = next((i for i, row in enumerate(nodes)
                   if row["id"] == selected), 0)
@@ -2551,6 +3448,8 @@ def apply_key(ui_state, key, snapshot):
     state["action"] = None
     if key is None or key == "resize":
         return state
+    if state.get("confirm"):
+        return _confirm_key(state, key)
     if state.get("editing"):
         return _edit_key(state, key)
     nodes = tree_nodes(snapshot, state)
@@ -2611,11 +3510,11 @@ def apply_key(ui_state, key, snapshot):
             state["status"] = None
         return state
     if key in ("p", "w"):
-        # FR-028: the target is named before the command runs, and its
-        # outcome after - which here is that it does not run at all.
-        state["status"] = UNAVAILABLE % (
-            "ping" if key == "p" else "wake", selected or UNKNOWN)
-        return state
+        if snapshot is None or not snapshot.get("actions_enabled"):
+            state["status"] = ACTIONS_OFF % (
+                "ping" if key == "p" else "wake", selected or UNKNOWN)
+            return state
+        return _action_key(state, key, nodes, selected)
     if key == "q":
         state["quit"] = True
         return state
@@ -2724,6 +3623,16 @@ def _loop(screen, curses, root, environ):
         if code == -1:
             continue
         state = apply_key(state, key_name(code, special), snapshot)
+        if state.get("action"):
+            # FR-037: the key path and the CLI path are the SAME path.
+            # This is the only thing the driver does that `apply_key`
+            # did not decide, and it decides nothing of its own.
+            rc, lines = perform_action(state["action"], root, environ)
+            state["action"] = None
+            state["status"] = "%s: %s" % (
+                "ok" if rc == 0 else "refused",
+                " | ".join(line.strip() for line in lines[1:4]
+                           if line.strip()) or lines[0])
         if state["quit"]:
             return 0
 
@@ -2781,6 +3690,27 @@ def cmd_inspect(args):
     return 0
 
 
+def cmd_ping(args):
+    """FR-030, through FR-037's single path."""
+    rc, lines = perform_action({"kind": "ping", "target": args.id},
+                               lanes_root(args.root), os.environ,
+                               now=args.now)
+    for row in lines:
+        print(row, file=sys.stdout if rc == 0 else sys.stderr)
+    return rc
+
+
+def cmd_wake(args):
+    """FR-031 to FR-035, through FR-037's single path."""
+    rc, lines = perform_action({"kind": "wake", "target": args.id,
+                                "confirm": args.confirm},
+                               lanes_root(args.root), os.environ,
+                               now=args.now)
+    for row in lines:
+        print(row, file=sys.stdout if rc == 0 else sys.stderr)
+    return rc
+
+
 def cmd_events(args):
     kind, node = _node(args)
     if node is None:
@@ -2816,10 +3746,17 @@ def main(argv):
     snap.set_defaults(func=cmd_snapshot)
     for name, func, helptext in (
             ("inspect", cmd_inspect, "one node's overview"),
-            ("events", cmd_events, "one node's progress events")):
+            ("events", cmd_events, "one node's progress events"),
+            ("ping", cmd_ping, "one stream's liveness, read-only"),
+            ("wake", cmd_wake, "re-launch one stream, on a "
+                               "confirmation")):
         node = sub.add_parser(name, help=helptext)
         node.add_argument("id", help="<project>/<run>/<stream>[/<attempt>]")
         node.set_defaults(func=func)
+        if name == "wake":
+            node.add_argument("--confirm", default=None,
+                              help="the exact target, as the refusal "
+                                   "without it prints (FR-032)")
     args = parser.parse_args(argv)
     if args.cmd is None:
         return cmd_tui(args)

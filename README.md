@@ -783,6 +783,76 @@ It is local and free: no model call, no network call, no `gh`, and no cost
 figure manufactured from a registry rate. The directory keeps the newest 26
 snapshots plus whatever the baseline names, however old.
 
+## Mission control over the lanes: `gsp cockpit`
+
+Every other report here answers a question about the past. `gsp cockpit`
+answers the one the owner kept asking about the present: *what is each
+lane doing right now, and is it stuck?* It is a read model over the files
+the lanes already write - `$LAUNCH_DIR/<tag>/{log,status,pid}`, the
+`launch.json` record each lane carries, and the `$GSP_CACHE` that record
+names - with two faces over one builder (ENS-GSP-COCKPIT-001).
+
+    gsp cockpit                  the terminal UI
+    gsp cockpit snapshot --json  the same data as one document
+    gsp cockpit inspect <id>     one node's overview
+    gsp cockpit events <id>      that stream's progress events
+    gsp cockpit ping <id>        pid, liveness, process group, ages
+    gsp cockpit wake <id>        re-launch it, after a confirmation
+
+A stream's evidence is read from its own record's cache and never from
+the shell you ran it in, so a cockpit started in one project cannot
+quietly report another's. Every value states its grade - `reported`
+where a file says it, `inferred` where this derives it, `unknown` where
+nothing on disk holds it - and a PR title or state is `unknown` rather
+than synthesised, because no local file carries either. Progress is a
+timestamped *event*, never a file mtime: an mtime moves when a reviewer
+prints a spinner frame, and the question is whether anything was
+achieved. An expected wait is its own state with its reason beside it,
+so a lane waiting on a quota budget never reads as a stall.
+
+The refresh path makes no model call, no `gh` call, no network call and
+no write of any kind. A source it cannot read makes the snapshot stale
+with its reason, turns both actions off, moves no lifecycle or health
+value, and infers no failure for any stream - the mass-failure mistake a
+dashboard makes once and is never trusted again after.
+
+**The two actions, and what they will not do.** `ping` is a local
+liveness probe: the pid and whether it is really live, the process group
+and its members, and the age of each progress source. It starts nothing
+and writes nothing but its audit row. `wake` re-launches one stream, and
+is offered only when all four hold - the lifecycle is terminal, the
+command is one of `loop`, `specloop` and `build continue`, the launch
+record exists, and no wake at the same evidence was already accepted. It
+names the first that failed otherwise. It requires a confirmation naming
+the project, run, stream tag and command, revalidates at the moment of
+execution, and goes through `skills/gsp-operator/scripts/launch`, which
+refuses a tag that is still running - so no second worker can exist for
+one tag and a request is never sent to a replacement lane that happens
+to hold the same tag. Like every lane-starting arm it refuses outright
+when `GSP_LANE` is set: a lane never wakes a lane. It never merges,
+never raises a round cap, and strips `GSP_SPEC_FREEZE_OVERRIDE`,
+`GSP_SPEC_AGREED_OVERRIDE` and `GSP_FORCE` from the environment it
+hands the launcher.
+
+Every ping and wake appends one row to `$GSP_CACHE/cockpit-audit.log`,
+append-only, and a row that cannot be written refuses the action rather
+than performing it unlogged - an unlogged wake is the one failure that
+file exists to prevent. `accepted` (the launcher exited 0 and printed
+its paths) is reported apart from `observed running` (a later refresh
+finding a live pid), because the two are different facts.
+
+**Agent Deck is the visual reference**, and the credit belongs to it:
+the two-pane tree, the four-tab preview, and the state symbols
+(running, waiting, idle, error, stopped) with the chevrons are its
+conventions, taken as conventions. None of its code is used and it is
+not forked - its tree and preview are methods on one model bound to its
+own session type, all of it under a Go `internal/` this machine has no
+toolchain for, and it owns the lifecycle of every session it shows,
+which would make it a second scheduler. Every state here is carried by
+a word or a symbol as well as by hue, so `NO_COLOR` and a terminal that
+cannot render the glyphs both get a rendering that still says
+everything.
+
 ## Fire and forget: `gsp feature`
 
     gsp feature specs/GOWN_PRODUCT_DETAIL_PAGE_SPECIFICATION.md \
