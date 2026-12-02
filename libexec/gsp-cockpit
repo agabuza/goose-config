@@ -1221,7 +1221,11 @@ def classify_dirs(root, names):
     streams and the earlier attempts of one.
 
     Returns (tags, superseded) where `superseded` maps a tag to the
-    `<tag>.old.<digits>` directory names that belong under it. A
+    `<tag>.old.<digits>` directory names that belong under it, OLDEST
+    FIRST by the stamp read as a NUMBER - the order
+    `superseded_attempt` dates each attempt by. Sorting the raw names
+    would invert any two stamps of unequal length, so a 10-digit
+    `1000000000` would lead a 9-digit `999999999` one second older. A
     `.old.<digits>` directory whose own tag is not a stream here is
     dropped rather than promoted: FR-043 says it is never a stream of
     its own, and nothing else in the root claims it.
@@ -1234,8 +1238,11 @@ def classify_dirs(root, names):
     for name in lanes:
         match = OLD_DIR.match(name)
         if match and match.group("tag") in known:
-            superseded.setdefault(match.group("tag"), []).append(name)
-    return sorted(tags), superseded
+            superseded.setdefault(match.group("tag"), []).append(
+                (int(match.group("stamp")), name))
+    return sorted(tags), {
+        tag: [name for _stamp, name in sorted(stamped)]
+        for tag, stamped in superseded.items()}
 
 
 def superseded_attempt(root, name):
@@ -1441,7 +1448,7 @@ def build_snapshot(root, now=None, monotonic=None, prev=None):
         stream, run, pair, stall = build_stream(
             root, tag, now, jumps,
             superseded=[superseded_attempt(root, name)
-                        for name in sorted(superseded.get(tag, ()))])
+                        for name in superseded.get(tag, ())])
         pairs.add(pair)
         streams.append((stream, run, pair, stall))
     ids = project_ids(pair for pair in pairs if pair[0])

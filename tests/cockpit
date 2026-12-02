@@ -1689,6 +1689,37 @@ assert "stream" in why, why
 PY
 
 
+# --- FR-043: the attempts are ordered by the stamp, as a number -----
+# The rename stamp is an epoch second, so two of them differ in LENGTH
+# across a power of ten: `1000000000` is one second after `999999999`
+# and sorts BEFORE it as a string. The attempt list promises oldest
+# first, so it orders by the number the stamp is.
+CKN="$CK/lanes-digits"
+mkdir -p "$CKN"
+cp -r "$CKL/fin-p235" "$CKN/ck-d1"
+cp -r "$CKL/own-p236" "$CKN/ck-d1.old.999999999"
+cp -r "$CKL/fail-p235" "$CKN/ck-d1.old.1000000000"
+cksnap "$CKN" > "$CK/digits-snap.json"
+python3 - "$CK/digits-snap.json" <<'DIGITS' \
+  || fail "FR-043: the superseded attempts are ordered by the raw
+directory name and not by the stamp, so a 10-digit stamp leads a
+9-digit one that is older"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+streams = {t["tag"]: t for p in s["projects"] for r in p["runs"]
+           for t in r["streams"]}
+assert sorted(streams) == ["ck-d1"], sorted(streams)
+old = [a for a in streams["ck-d1"]["attempts"]
+       if a["kind"] == "superseded-dir"]
+assert [a["id"] for a in old] == ["ck-d1.old.999999999",
+                                  "ck-d1.old.1000000000"], old
+# ...and each still carries its OWN outcome, in that order.
+assert [a["class"]["value"] for a in old] == ["needs-owner",
+                                              "failed"], old
+DIGITS
+ok
+
+
 # --- FR-021: the grid is exactly height rows of exactly width -------
 ckcase "FR-021: render does not return a rectangular grid of rows" <<'PY'
 for width, height in ((120, 30), (80, 24), (45, 20), (39, 11), (1, 1)):
