@@ -114,6 +114,13 @@ its directory's `decisions/`; its history is in `changes/`.
   the PR-body section list and the per-recipe line ceiling. Read it
   before adding prose to a `spec-*`, `pr-*`, `impl` or `prbody` recipe,
   or before changing how a finding renders.
+- **ENS-GSP-COCKPIT-001** (Proposed) — `features/gsp-cockpit/`
+  `GSP_COCKPIT_SPECIFICATION.md`: One read model over the lane files
+  `gsp` already writes, rendered as a `curses` terminal UI and a JSON
+  CLI under `gsp cockpit` — lifecycle, health and progress with the
+  evidence for each, plus a read-only `ping` and a gated `wake`. Read it
+  before changing what a lane records, or before adding a view over
+  `$LAUNCH_DIR`.
 
 ## 3. House rules
 
