@@ -1139,6 +1139,284 @@ if grep -qE '^[[:space:]]*trap ' "$SK/scripts/launch"; then
 fi
 ok
 
+# --- ENS-GSP-COCKPIT-001 FR-003: the launch record --------------------
+# The helper lands in a separate PR, so every case drives a STUB beside
+# a FAKE gsp through LAUNCH_GSP, which also proves the resolution rule.
+RC="$SKL/rec"; mkdir -p "$RC/bin" "$RC/libexec" "$RC/cwd"
+# the fake gsp reports whether the record already existed when it ran,
+# which is how "before the lane starts" is asserted
+{ printf '#!/usr/bin/env bash\n'
+  printf 'if [[ -f %s/argv ]]; then echo "record first"\n' "$RC"
+  printf 'else echo "record LAST"; fi\n'
+  printf 'echo "lane ran: $*"\n'
+  printf 'exit 7\n'
+} > "$RC/bin/gsp"
+printf '#!/usr/bin/env bash\nsleep 30\n' > "$RC/bin/slow"
+# the stub records its argv, its cwd and its whole environment
+{ printf '#!/usr/bin/env bash\n'
+  printf 'printf "%%s\\n" "$@" > %s/argv\n' "$RC"
+  printf 'printf "%%s\\n" "$PWD" > %s/pwd\n' "$RC"
+  printf 'env > %s/env\n' "$RC"
+  printf 'exit 0\n'
+} > "$RC/libexec/gsp-cockpit"
+chmod +x "$RC/bin/gsp" "$RC/bin/slow" "$RC/libexec/gsp-cockpit"
+
+# (a) the helper is called with exactly the agreed arguments, in the
+# lane's own environment and cwd, before the lane starts.
+( cd "$RC/cwd" \
+  && GSP_REPO=agabuza/goose-config DASHSCOPE_API_KEY=not-a-gsp-name \
+     LAUNCH_GSP="$RC/bin/gsp" LAUNCH_DIR="$RC/run" \
+     bash "$SK/scripts/launch" rec -- impl ENS-X 'do it' ) \
+  >"$RC/out" 2>"$RC/err" \
+  || fail "FR-003: launch with a record stub exited non-zero:
+$(cat "$RC/err")"
+ok
+[[ -s $RC/argv ]] || fail "FR-003: record-launch was never invoked"; ok
+rlp=$(sed -n 's/^launch: gsp=//p' "$RC/run/rec/log" | head -1)
+rst=$(sed -n 's/^launch: started=//p' "$RC/run/rec/log" | head -1)
+[[ $rlp == /* && $rlp -ef $RC/bin/gsp ]] \
+  || fail "FR-003: the resolved gsp is not this fixture's: $rlp"; ok
+{ printf 'record-launch\n'
+  printf '%s\n' "$RC/run/rec"
+  printf 'rec\n'
+  printf '%s\n' "$rlp"
+  printf '%s\n' "$rst"
+  printf -- '--\n'
+  printf 'impl\nENS-X\ndo it\n'
+} > "$RC/argv.want"
+cmp -s "$RC/argv.want" "$RC/argv" \
+  || fail "FR-003: record-launch's argv is not the agreed one:
+$(diff "$RC/argv.want" "$RC/argv" 2>&1 || true)"
+ok
+# the started value the helper is handed IS the log's third header line
+[[ -n $rst ]] || fail "FR-003: no started value to hand the helper"; ok
+# cwd and the environment are the helper's own, not arguments
+[[ $(cat "$RC/pwd") == "$RC/cwd" ]] \
+  || fail "FR-003: the helper's cwd is $(cat "$RC/pwd"), not $RC/cwd"; ok
+grep -qx 'GSP_REPO=agabuza/goose-config' "$RC/env" \
+  || fail "FR-003: the helper did not inherit the lane's GSP_*"; ok
+grep -qx "LAUNCH_DIR=$RC/run" "$RC/env" \
+  || fail "FR-003: the helper did not inherit LAUNCH_DIR"; ok
+grep -qx "LAUNCH_GSP=$RC/bin/gsp" "$RC/env" \
+  || fail "FR-003: the helper did not inherit LAUNCH_GSP"; ok
+# ... and nothing about the record is built in the script itself
+grep -qF '{"' "$SK/scripts/launch" \
+  && fail "H-02: scripts/launch builds JSON in bash"
+ok
+grep -qF 'record-launch' "$SK/scripts/launch" \
+  || fail "FR-003: scripts/launch never calls record-launch"; ok
+grep -qF 'libexec/gsp-cockpit' "$SK/scripts/launch" \
+  || fail "FR-003: scripts/launch does not resolve the helper"; ok
+for _ in $(seq 1 200); do
+  if grep -qx DONE "$RC/run/rec/status" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+grep -qx 'record first' "$RC/run/rec/log" \
+  || fail "FR-003: the record was not written before the lane started:
+$(cat "$RC/run/rec/log")"
+ok
+grep -qx 'exit=7' "$RC/run/rec/status" \
+  || fail "FR-003: the recorded lane did not reach exit=7"; ok
+
+# the bytes launch prints, transcribed from the base. Used by (b) and
+# (c): the record changes none of them.
+want_out() {   # want_out <run-dir>
+  printf 'log:    %s\n' "$1/log"
+  printf 'status: %s\n' "$1/status"
+  printf 'wait on %s for a DONE line; the line above it is exit=<rc>.\n' \
+    "$1/status"
+}
+want_out "$RC/run/rec" > "$RC/out.want"
+cmp -s "$RC/out.want" "$RC/out" \
+  || fail "FR-004: the printed paths changed:
+$(diff "$RC/out.want" "$RC/out" 2>&1 || true)"
+ok
+[[ ! -s $RC/err ]] || fail "FR-004: launch printed to stderr:
+$(cat "$RC/err")"; ok
+
+# (b) a helper that exits non-zero, and a helper that is not there at
+# all: the lane still runs to exit=/DONE and launch prints nothing
+# extra. Three degradations, one assertion each.
+rec_degrades() {   # rec_degrades <tag> <what>
+  local tag=$1 what=$2 rd="$RC/run/$1"
+  LAUNCH_GSP="$RC/bin/gsp" LAUNCH_DIR="$RC/run" \
+    bash "$SK/scripts/launch" "$tag" -- impl ENS-X \
+    >"$RC/out.$tag" 2>"$RC/err.$tag" \
+    || fail "FR-003: $what made launch exit non-zero:
+$(cat "$RC/err.$tag")"
+  ok
+  [[ ! -s "$RC/err.$tag" ]] \
+    || fail "FR-003: $what printed to stderr:
+$(cat "$RC/err.$tag")"
+  ok
+  want_out "$rd" > "$RC/want.$tag"
+  cmp -s "$RC/want.$tag" "$RC/out.$tag" \
+    || fail "FR-003: $what changed what launch prints:
+$(diff "$RC/want.$tag" "$RC/out.$tag" 2>&1 || true)"
+  ok
+  for _ in $(seq 1 200); do
+    if grep -qx DONE "$rd/status" 2>/dev/null; then break; fi
+    sleep 0.1
+  done
+  grep -qx DONE "$rd/status" \
+    || fail "FR-003: $what left no DONE marker:
+$(cat "$rd/status" 2>&1)"
+  ok
+  grep -qx 'exit=7' "$rd/status" \
+    || fail "FR-003: $what lost the lane's exit code:
+$(cat "$rd/status")"
+  ok
+  [[ -f $rd/launch.json ]] \
+    && fail "FR-003: $what still produced a launch.json"
+  ok
+}
+printf '#!/usr/bin/env bash\nexit 4\n' > "$RC/libexec/gsp-cockpit"
+chmod +x "$RC/libexec/gsp-cockpit"
+rec_degrades failing 'a helper that exits 4'
+printf '#!/usr/bin/env bash\nexit 0\n' > "$RC/libexec/gsp-cockpit"
+chmod -x "$RC/libexec/gsp-cockpit"
+rec_degrades unexec 'a helper that is not executable'
+rm -f "$RC/libexec/gsp-cockpit"
+rec_degrades absent 'no helper at all'
+
+# ENS-GSP-COCKPIT-001 FR-003 (its section 5.2): a completed tag may be
+# reused, and the previous run's record must not survive the relaunch -
+# a failed write would otherwise attribute this lane with stale fields.
+RD="$RC/run/reuse"; mkdir -p "$RD"
+printf 'exit=0\nDONE\n' > "$RD/status"
+printf '{"tag":"reuse","cwd":"/stale","argv":["loop","111"]}\n' \
+  > "$RD/launch.json"
+# the lane reports what it sees, which is how "absent before the lane
+# starts" is asserted rather than only "absent afterwards"
+{ printf '#!/usr/bin/env bash\n'
+  printf 'if [[ -e %s/launch.json ]]; then echo "stale record"\n' "$RD"
+  printf 'else echo "no record"; fi\n'
+  printf 'exit 7\n'
+} > "$RC/bin/reuse-gsp"
+chmod +x "$RC/bin/reuse-gsp"
+[[ ! -x $RC/libexec/gsp-cockpit ]] \
+  || fail "FR-003: the reuse case needs the helper absent"; ok
+LAUNCH_GSP="$RC/bin/reuse-gsp" LAUNCH_DIR="$RC/run" \
+  bash "$SK/scripts/launch" reuse -- impl ENS-X \
+  >"$RC/out.reuse" 2>"$RC/err.reuse" \
+  || fail "FR-003: reusing a completed tag exited non-zero:
+$(cat "$RC/err.reuse")"
+ok
+want_out "$RD" > "$RC/want.reuse"
+cmp -s "$RC/want.reuse" "$RC/out.reuse" \
+  || fail "FR-003: the reused tag changed what launch prints:
+$(diff "$RC/want.reuse" "$RC/out.reuse" 2>&1 || true)"
+ok
+for _ in $(seq 1 200); do
+  if grep -qx DONE "$RD/status" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+grep -qx 'no record' "$RD/log" \
+  || fail "FR-003: a reused tag kept the previous run's launch.json:
+$(cat "$RD/log")"
+ok
+[[ -f $RD/launch.json ]] \
+  && fail "FR-003: the stale launch.json outlived the relaunch"
+ok
+grep -qx 'exit=7' "$RD/status" \
+  || fail "FR-003: the relaunched lane lost its exit code:
+$(cat "$RD/status")"
+ok
+
+# (c) FR-004: with the helper back, every byte the base already wrote
+# is the same byte. The two runs below share one tag and one run
+# directory root, so their printed paths are comparable with cmp.
+printf '#!/usr/bin/env bash\nexit 0\n' > "$RC/libexec/gsp-cockpit"
+chmod +x "$RC/libexec/gsp-cockpit"
+rm -rf "$RC/run/fr4"
+LAUNCH_GSP="$RC/bin/gsp" LAUNCH_DIR="$RC/run" \
+  bash "$SK/scripts/launch" fr4 -- impl ENS-X \
+  >"$RC/fr4.with" 2>"$RC/fr4.with.err" \
+  || fail "FR-004: the with-helper run exited non-zero"; ok
+for _ in $(seq 1 200); do
+  if grep -qx DONE "$RC/run/fr4/status" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+cp "$RC/run/fr4/log" "$RC/fr4.with.log"
+cp "$RC/run/fr4/status" "$RC/fr4.with.status"
+mv "$RC/libexec/gsp-cockpit" "$RC/cockpit.away"
+rm -rf "$RC/run/fr4"
+LAUNCH_GSP="$RC/bin/gsp" LAUNCH_DIR="$RC/run" \
+  bash "$SK/scripts/launch" fr4 -- impl ENS-X \
+  >"$RC/fr4.base" 2>"$RC/fr4.base.err" \
+  || fail "FR-004: the no-helper run exited non-zero"; ok
+for _ in $(seq 1 200); do
+  if grep -qx DONE "$RC/run/fr4/status" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+mv "$RC/cockpit.away" "$RC/libexec/gsp-cockpit"
+# the printed paths, byte for byte, and no stderr from either
+cmp -s "$RC/fr4.base" "$RC/fr4.with" \
+  || fail "FR-004: the record changed what launch prints:
+$(diff "$RC/fr4.base" "$RC/fr4.with" 2>&1 || true)"
+ok
+[[ ! -s "$RC/fr4.with.err" && ! -s "$RC/fr4.base.err" ]] \
+  || fail "FR-004: a run printed to stderr"; ok
+# the status format: two lines, exit= then DONE, in both runs
+for f in "$RC/fr4.with.status" "$RC/run/fr4/status"; do
+  [[ $(wc -l < "$f") == 2 ]] \
+    || fail "FR-004: the status file is not two lines: $(cat "$f")"
+  [[ $(sed -n 1p "$f") == 'exit=7' ]] \
+    || fail "FR-004: the status format changed: $(sed -n 1p "$f")"
+  [[ $(sed -n 2p "$f") == 'DONE' ]] \
+    || fail "FR-004: the DONE marker changed: $(sed -n 2p "$f")"
+done
+ok
+# the three `launch:` header lines: line 1 and line 2 byte-identical
+# across the two runs, line 3 the one that legitimately moves
+diff <(head -2 "$RC/fr4.with.log") <(head -2 "$RC/run/fr4/log") >/dev/null \
+  || fail "FR-004: the first two header lines changed"; ok
+[[ $(sed -n 1p "$RC/fr4.with.log") == "launch: gsp=$RC/bin/gsp" ]] \
+  || fail "FR-004: header 1: $(sed -n 1p "$RC/fr4.with.log")"; ok
+[[ $(sed -n 2p "$RC/fr4.with.log") == 'launch: args=impl ENS-X ' ]] \
+  || fail "FR-004: header 2: $(sed -n 2p "$RC/fr4.with.log")"; ok
+sed -n 3p "$RC/fr4.with.log" \
+  | grep -qE '^launch: started=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:+-]+$' \
+  || fail "FR-004: header 3: $(sed -n 3p "$RC/fr4.with.log")"; ok
+[[ $(grep -c '^launch: ' "$RC/fr4.with.log") == 3 ]] \
+  || fail "FR-004: there are not exactly three header lines"; ok
+
+# FR-004: every exit code, with the helper present throughout.
+rec_rc() {   # rec_rc <expected> <what> <launch args..>
+  local want=$1 what=$2 rc=0; shift 2
+  LAUNCH_GSP="$RC/bin/gsp" LAUNCH_DIR="$RC/run" \
+    bash "$SK/scripts/launch" "$@" >/dev/null 2>&1 || rc=$?
+  (( rc == want )) \
+    || fail "FR-004: $what exits $rc, not $want"
+  ok
+}
+rec_rc 2 'no tag at all' ''
+rec_rc 2 'a tag with a space' 'a b' -- impl
+rec_rc 2 'a missing -- separator' rc1 impl
+rec_rc 2 'no gsp args after --' rc2 --
+rc=0
+LAUNCH_GSP="$RC/bin/absent" LAUNCH_DIR="$RC/run" \
+  bash "$SK/scripts/launch" rc3 -- impl >/dev/null 2>&1 || rc=$?
+(( rc == 2 )) || fail "FR-004: an absent orchestrator exits $rc, not 2"; ok
+rc=0
+GSP_LANE=1 LAUNCH_GSP="$RC/bin/gsp" LAUNCH_DIR="$RC/run" \
+  bash "$SK/scripts/launch" rc4 -- impl >/dev/null 2>&1 || rc=$?
+(( rc == 9 )) || fail "FR-004: a nested launch exits $rc, not 9"; ok
+LAUNCH_GSP="$RC/bin/slow" LAUNCH_DIR="$RC/run" \
+  bash "$SK/scripts/launch" live -- loop 1 >/dev/null 2>&1 \
+  || fail "FR-004: the first launch of a live tag failed"; ok
+rc=0
+LAUNCH_GSP="$RC/bin/slow" LAUNCH_DIR="$RC/run" \
+  bash "$SK/scripts/launch" live -- loop 1 >/dev/null 2>"$RC/live.err" \
+  || rc=$?
+(( rc == 3 )) || fail "FR-004: a running tag exits $rc, not 3"; ok
+grep -qF 'already running' "$RC/live.err" \
+  || fail "FR-004: the refusal message changed: $(cat "$RC/live.err")"; ok
+livepid=$(cat "$RC/run/live/pid" 2>/dev/null || true)
+[[ -n ${livepid:-} ]] && { kill -- -"$livepid" 2>/dev/null \
+  || kill "$livepid" 2>/dev/null || true; }
+ok
+
 # --- FR-015: state-regen uses the worktree's own gsp -------------------
 SR="$SKL/sr"
 mk_sr() {   # mk_sr <dir> <origin-slug>

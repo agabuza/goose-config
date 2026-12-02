@@ -76,6 +76,7 @@ run=$root/$tag
 log=$run/log
 status=$run/status
 pidf=$run/pid
+recf=$run/launch.json
 
 if [[ -d $run ]]; then
   if [[ -f $status ]] && grep -qx DONE "$status"; then
@@ -87,12 +88,24 @@ $status or choose another tag"
 fi
 
 mkdir -p "$run"
-rm -f "$pidf"
+# ENS-GSP-COCKPIT-001 FR-003: a reused tag must not keep the previous
+# run's record, or a failed write would attribute this lane with it.
+rm -f "$pidf" "$recf"
 : > "$status"
+started=$(date -Iseconds)
 { printf 'launch: gsp=%s\n' "$lane_bin"
   printf 'launch: args='; printf '%q ' "$@"; printf '\n'
-  printf 'launch: started=%s\n' "$(date -Iseconds)"
+  printf 'launch: started=%s\n' "$started"
 } > "$log"
+
+# ENS-GSP-COCKPIT-001 FR-003 (its section 5.2): the cockpit helper
+# beside the resolved gsp writes launch.json before the lane starts,
+# best-effort and silent, and builds the JSON itself (H-02).
+record=$lane_dir/../libexec/gsp-cockpit
+if [[ -x $record ]]; then
+  "$record" record-launch "$run" "$tag" "$lane_bin" "$started" -- "$@" \
+    >/dev/null 2>&1 || true
+fi
 
 # FR-014. Stage 1 of the lane body: it records its OWN pid - the one
 # the refusal above tests with `kill -0` - and then `exec`s, which
