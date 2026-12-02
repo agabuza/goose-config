@@ -147,12 +147,6 @@ five are recorded, unanswered, in
 Adoption itself is `ENS-GSP-COCKPIT-001-ADOPT`, `proposed`. The
 `Status:` block states what MAY begin without it.
 
-### 0.5 Version history
-
-| Version | Date | Change |
-|---|---|---|
-| 1.0.0 | 2026-12-02 | Initial specification. |
-
 ## 1. Executive decision
 
 `gsp` ships a cockpit: one read model over the files it already writes,
