@@ -89,10 +89,32 @@ fi
 mkdir -p "$run"
 rm -f "$pidf"
 : > "$status"
+started=$(date -Iseconds)
 { printf 'launch: gsp=%s\n' "$lane_bin"
   printf 'launch: args='; printf '%q ' "$@"; printf '\n'
-  printf 'launch: started=%s\n' "$(date -Iseconds)"
+  printf 'launch: started=%s\n' "$started"
 } > "$log"
+
+# FR-014's third file, the launch record, which is
+# ENS-GSP-COCKPIT-001 FR-003/FR-004 (its section 5.2): launch.json,
+# mode 600, written before the lane starts so the cockpit can
+# attribute the stream from its first refresh.
+#
+# JSON is never built here (H-02). The cockpit helper beside the gsp
+# already resolved to an absolute path writes it, reading the cwd and
+# the GSP_*/LAUNCH_DIR/LAUNCH_GSP names out of this very environment -
+# the lane's - rather than being told them on the command line.
+#
+# Best-effort, and silent either way: a helper this branch has not got
+# yet, a non-zero exit and a failed write all start the lane anyway,
+# print nothing, and leave the three header lines above, the status
+# format, the refusal of a running tag, the printed paths and every
+# exit code exactly as they were (FR-004).
+record=$lane_dir/../libexec/gsp-cockpit
+if [[ -x $record ]]; then
+  "$record" record-launch "$run" "$tag" "$lane_bin" "$started" -- "$@" \
+    >/dev/null 2>&1 || true
+fi
 
 # FR-014. Stage 1 of the lane body: it records its OWN pid - the one
 # the refusal above tests with `kill -0` - and then `exec`s, which
