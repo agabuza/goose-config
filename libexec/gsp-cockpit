@@ -1,0 +1,3767 @@
+#!/usr/bin/env python3
+"""The gsp cockpit (ENS-GSP-COCKPIT-001 FR-001).
+
+One read model over the files `gsp` already writes, plus the one record
+the launcher asks this helper to write. `bin/gsp`'s `cockpit)` arm
+resolves this module and dispatches; it formats nothing (H-02).
+
+Subcommands implemented here:
+
+    record-launch <run-dir> <tag> <gsp> <started> -- <argv..>
+                          FR-003/FR-004: write <run-dir>/launch.json
+                          mode 600 before the lane starts. Prints
+                          nothing, ever; a failure exits non-zero and
+                          `scripts/launch` starts the lane anyway.
+    snapshot [--json]     FR-017: one refresh of FR-001's read model
+    inspect <id>          FR-017: one node's overview
+    events <id>           FR-017: one node's progress events
+    ping <id>             FR-030: a local, read-only liveness probe
+                          that writes nothing but its audit row
+    wake <id> [--confirm <text>]
+                          FR-031/FR-032: re-launch one stream through
+                          `scripts/launch`, offered only when all four
+                          of §7.2's conditions hold and only on a
+                          confirmation naming the exact target
+    <no subcommand>       FR-021: the read-only terminal UI, which
+                          `bin/gsp`'s bare `cockpit` arm starts
+
+`build_snapshot` is the single builder every face reads (FR-019):
+`render_text` is the aligned-text one, and `render` below is the TUI's.
+`perform_action` is the single path both actions take (FR-037), so the
+TUI's `p` and `w` have no path of their own.
+
+Six rules hold everywhere below.
+
+  * The refresh path writes nothing and calls nothing that could reach
+    a network (FR-018). It reads local files, `/proc` and the clock.
+    `record-launch` is not a refresh: it is the one write this module
+    makes, and it is the launcher's own call.
+  * No new `GSP_*` name (FR-002). The lanes root is `LAUNCH_DIR`; every
+    per-invocation choice arrives on `sys.argv`.
+  * A stream's evidence is read from its launch record's `GSP_CACHE`
+    and never from this process's environment (FR-005), so a cockpit
+    run from one project's shell cannot read another project's cache.
+  * Every value carries a grade - `reported`, `inferred` or `unknown`
+    (FR-014). `val()` is the only constructor.
+  * No log line reaches a snapshot un-redacted (FR-016). `redact()` is
+    the single copy of the pattern set.
+  * No action happens unlogged (FR-035). `$GSP_CACHE/cockpit-audit.log`
+    is append-only, and a row that cannot land refuses the action -
+    which is why the accepted wake proves its handle before calling
+    the launcher and writes its outcome row after.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import errno
+import json
+import os
+import re
+import stat
+import sys
+import tempfile
+import time
+
+SCHEMA = 1
+DEFAULT_ROOT = "~/.cache/gsp-lanes"
+UNATTRIBUTED = "unattributed"
+UNLINKED = "unlinked"
+
+# =====================================================================
+# Grades (FR-014)
+# =====================================================================
+REPORTED = "reported"
+INFERRED = "inferred"
+UNKNOWN = "unknown"
+
+
+def val(value, grade):
+    """The only shape a snapshot value takes (FR-014)."""
+    return {"value": value, "grade": grade}
+
+
+def unknown():
+    """FR-014: nothing on disk holds it, so it is not synthesised."""
+    return val(None, UNKNOWN)
+
+
+# =====================================================================
+# Redaction (FR-016, §5.8)
+#
+# This repository strips no escape and masks no secret anywhere, so the
+# pattern set is this unit's own and lives here once (§3.3).
+# =====================================================================
+_ESCAPES = [
+    # CSI, the form the sampled live lane's log tail was built from.
+    re.compile(r"\x1b\[[0-9;?<>=]*[ -/]*[@-~]"),
+    # OSC, terminated by BEL or ST.
+    re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"),
+    # DCS, PM, APC and SOS, all terminated by ST.
+    re.compile(r"\x1b[P^_X][^\x1b]*(?:\x1b\\)?"),
+    # The single shifts, and every other two-byte escape.
+    re.compile(r"\x1b[@-Z\\-_]"),
+    re.compile(r"\x1b"),
+]
+# Bare control bytes other than tab and newline.
+_CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+# The mask states WHAT was masked and never how long it was (FR-016).
+_SECRETS = [
+    # The repository's own two secret-bearing names (§3.3).
+    (re.compile(r"\b(DASHSCOPE_API_KEY|OPENAI_API_KEY)\s*[=:]\s*\S+"),
+     r"\1=<redacted:api-key>"),
+    # An Authorization header value, to the end of the line: the value
+    # may be `Bearer <token>`, and half a header is still a secret.
+    (re.compile(r"(?i)\bauthorization\s*:.*"),
+     "Authorization: <redacted:authorization>"),
+    (re.compile(r"\b(?:ghp|gho|ghs|ghu)_[A-Za-z0-9]+"),
+     "<redacted:github-token>"),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]+"),
+     "<redacted:github-token>"),
+    (re.compile(r"\bsk-[A-Za-z0-9][A-Za-z0-9_-]*"),
+     "<redacted:vendor-key>"),
+    # Any other assignment whose NAME says what it holds.
+    (re.compile(r"\b([A-Za-z0-9_]*(?:API_KEY|TOKEN|SECRET))\s*[=:]\s*\S+"),
+     r"\1=<redacted:secret>"),
+]
+
+
+def redact(text):
+    """FR-016: escapes out, secret shapes masked, in one place."""
+    out = text
+    for pat in _ESCAPES:
+        out = pat.sub("", out)
+    out = _CONTROLS.sub("", out)
+    for pat, mask in _SECRETS:
+        out = pat.sub(mask, out)
+    return out
+
+
+# =====================================================================
+# The launch record (FR-003, FR-004, §5.2)
+# =====================================================================
+def launch_env(environ):
+    """FR-004: the `GSP_*` names, plus the launcher's own two seams.
+
+    `DASHSCOPE_API_KEY` and `OPENAI_API_KEY` are not `GSP_*`, so they
+    are never captured - which is the acceptance this clause carries.
+    """
+    keep = {}
+    for name, value in environ.items():
+        if name.startswith("GSP_") or name in ("LAUNCH_DIR", "LAUNCH_GSP"):
+            keep[name] = value
+    return keep
+
+
+def write_launch_record(run_dir, record):
+    """FR-003: `<run-dir>/launch.json`, mode 600, atomically.
+
+    A half-written record read by the next refresh would name an
+    environment nobody launched with, so the bytes land under a
+    temporary name and are then replaced into place.
+    """
+    path = os.path.join(run_dir, "launch.json")
+    fd, tmp = tempfile.mkstemp(dir=run_dir, prefix=".launch-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(record, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+        os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def cmd_record_launch(argv):
+    """FR-003/FR-004. Prints nothing on either path: `scripts/launch`
+    byte-compares its own output against the base, and §5.2 makes the
+    write best-effort - so a failure is an exit code and nothing else.
+    """
+    if "--" in argv:
+        cut = argv.index("--")
+        head, lane_argv = argv[:cut], argv[cut + 1:]
+    else:
+        head, lane_argv = argv, []
+    if len(head) != 4:
+        return 2
+    run_dir, tag, gsp, started = head
+    record = {
+        "tag": tag,
+        "gsp": gsp,
+        "argv": lane_argv,
+        "cwd": os.getcwd(),
+        "started": started,
+        "env": launch_env(os.environ),
+    }
+    try:
+        write_launch_record(run_dir, record)
+    except OSError:
+        return 1
+    return 0
+
+
+# =====================================================================
+# The stall threshold (FR-012, §5.6)
+#
+# ENS-GSP-HARD-001 FR-005's per-role budget, mirrored here because the
+# function itself is bash. `tests/cockpit` asserts this table against
+# `bin/gsp`'s own `timeout_for` for every recipe either of them names,
+# so the two cannot drift - no second table of seconds is written.
+# =====================================================================
+TIMEOUTS = {
+    "spec-author": 1200,
+    "spec-review": 1500,
+    "spec-verify": 1500,
+    "spec-draft": 1500,
+    "pr-review": 1500,
+    "pr-fix": 2400,
+    "spec-write": 2400,
+    "impl": 5400,
+    "pr-review-amendment": 1500,
+    "spec-review-amendment": 1500,
+    "skeptic": 1500,
+}
+TIMEOUT_DEFAULT = 600
+
+
+def timeout_for(recipe, env):
+    """FR-012: the budget for `recipe`, honouring the override through
+    `timeout_for`'s own input - `GSP_TIMEOUT_<ROLE>` read from the
+    LANE's recorded environment, not from this process's.
+    """
+    if recipe:
+        role = recipe.upper().replace("-", "_")
+        override = (env or {}).get("GSP_TIMEOUT_" + role, "")
+        if override.isdigit() and int(override) > 0:
+            return int(override)
+        if recipe in TIMEOUTS:
+            return TIMEOUTS[recipe]
+    return TIMEOUT_DEFAULT
+
+
+# =====================================================================
+# Identity (FR-005, FR-006, §5.1)
+#
+# `gsp help`'s own usage lines are the authority for which command
+# takes a PR as its first argument; this tuple is derived from them by
+# the rule `tests/cockpit` re-derives and asserts, so the list has one
+# source and not two.
+# =====================================================================
+PR_COMMANDS = (
+    "build-pr", "case", "checkout", "clean", "coverage", "crosscheck",
+    "decide", "findings", "fix", "integrate", "loop", "paraphrase",
+    "post", "reading", "ready", "review", "skeptic", "specloop",
+    "specreview", "wfcheck",
+)
+SPEC_COMMANDS = ("build", "impl", "define")
+HELP_ROW = re.compile(r"(?:^|\s\s)gsp ([a-z][a-z-]*)[ \t]+([<\[][^>\]]*[>\]])",
+                      re.M)
+
+
+def pr_commands_from_help(block):
+    """The derivation `PR_COMMANDS` is the frozen result of (FR-006).
+
+    One pass over `gsp help`'s own usage block: a row's FIRST argument
+    placeholder is a PR when it is `pr` itself, an alternation opening
+    with `pr`, or a name ending `-pr`. `<provider>` is not one.
+    """
+    first = {}
+    for match in HELP_ROW.finditer(block):
+        first.setdefault(match.group(1), match.group(2)[1:-1])
+    out = []
+    for name, placeholder in first.items():
+        if re.match(r"pr(?![a-z])", placeholder) or placeholder.endswith("-pr"):
+            out.append(name)
+    return tuple(sorted(out))
+
+
+def slug(text):
+    """An address component: §6.1's `<project>/<run>/<stream>` form
+    cannot hold a `/`, and `GSP_REPO` and a spec path both carry one.
+    """
+    return re.sub(r"[^A-Za-z0-9._+-]", "_", text or "")
+
+
+def resolve_run(argv):
+    """FR-006: the run a stream belongs to, from its argv alone.
+
+    Nothing here guesses: a shape §5.1 does not name lands in the
+    reserved run `unlinked` and is never folded into a PR on a
+    similarity judgement.
+    """
+    words = [a for a in (argv or []) if a]
+    if not words:
+        return {"id": UNLINKED, "kind": UNLINKED, "pr": None, "spec": None}
+    command = words[0]
+    rest = words[1:]
+    if command in PR_COMMANDS:
+        for word in rest:
+            if word.isdigit():
+                return {"id": "pr" + word, "kind": "pr",
+                        "pr": int(word), "spec": None}
+            if not word.startswith("-"):
+                break
+    if command in SPEC_COMMANDS:
+        for word in rest:
+            if word == "continue" or word.startswith("-"):
+                continue
+            return {"id": slug(word), "kind": "spec",
+                    "pr": None, "spec": word}
+    return {"id": UNLINKED, "kind": UNLINKED, "pr": None, "spec": None}
+
+
+def project_of(record):
+    """FR-005: the (`GSP_REPO`, `GSP_CACHE`) pair from the record.
+
+    A stream whose record names neither - or that has no record at all
+    - belongs to `unattributed`, whose evidence is read from no cache.
+    """
+    env = (record or {}).get("env") or {}
+    repo = env.get("GSP_REPO") or ""
+    cache = env.get("GSP_CACHE") or ""
+    if not repo or not cache:
+        return (None, None)
+    return (repo, cache)
+
+
+def project_ids(pairs):
+    """A stable, slash-free id per (repo, cache) pair.
+
+    The readable form is the repository plus the cache's own directory
+    name; where two distinct pairs would collide on that, every
+    colliding id gains the pair's own ordinal, so one pair keeps one id
+    across refreshes and two caches never share a row (FR-005).
+    """
+    want = {}
+    for pair in sorted(pairs):
+        repo, cache = pair
+        want.setdefault(slug(repo) + "+" + slug(os.path.basename(cache)),
+                        []).append(pair)
+    out = {}
+    for name, members in want.items():
+        if len(members) == 1:
+            out[members[0]] = name
+        else:
+            for index, pair in enumerate(members, 1):
+                out[pair] = "%s~%d" % (name, index)
+    return out
+
+
+# =====================================================================
+# Lifecycle (FR-008, §5.3) and health (FR-009, §5.4)
+# =====================================================================
+EXIT_RE = re.compile(r"^exit=(\d+)(?:\s+(\S+))?\s*$")
+HEADER_GSP = re.compile(r"^launch: gsp=(.*)$")
+HEADER_ARGS = re.compile(r"^launch: args=(.*)$")
+HEADER_STARTED = re.compile(r"^launch: started=(.*)$")
+
+
+def read_text(path, limit=None):
+    """The file's TAIL, bounded; None when it cannot be read at all.
+
+    §9: a refresh over 575 lane directories reads bounded tails only,
+    so a lane that has logged for eight hours costs the same as one
+    that just started.
+    """
+    try:
+        with open(path, "rb") as fh:
+            if limit is not None:
+                fh.seek(0, os.SEEK_END)
+                size = fh.tell()
+                fh.seek(max(0, size - limit))
+            data = fh.read()
+    except OSError:
+        return None
+    return data.decode("utf-8", "replace")
+
+
+def read_head(path, limit):
+    """The file's HEAD, bounded. §2.1's three `launch:` header lines are
+    the log's first three, and a tail read of an eight-hour log would
+    not contain them - which would lose a pre-record lane its only
+    evidence of what it was started with.
+    """
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read(limit)
+    except OSError:
+        return None
+    return data.decode("utf-8", "replace")
+
+
+def parse_status(text):
+    """FR-008: the `exit=` number and its OPTIONAL signal label.
+
+    §2.2 counted three `exit=143` rows of which exactly one carried
+    `SIGTERM`, so both forms are the data and both are accepted.
+    """
+    done, code, label = False, None, None
+    for line in (text or "").splitlines():
+        if line.strip() == "DONE":
+            done = True
+            continue
+        match = EXIT_RE.match(line.strip())
+        if match:
+            code = int(match.group(1))
+            label = match.group(2)
+    return done, code, label
+
+
+def proc_stat(pid):
+    """(`pgrp`, start epoch) from `/proc/<pid>/stat`, or None.
+
+    `comm` can hold a space or a parenthesis, so the fields are taken
+    after the LAST `)` - which is what makes field 22 field 22.
+    """
+    text = read_text("/proc/%d/stat" % pid)
+    if not text or ")" not in text:
+        return None
+    tail = text[text.rindex(")") + 1:].split()
+    if len(tail) < 20:
+        return None
+    try:
+        pgrp = int(tail[2])
+        ticks = int(tail[19])
+    except ValueError:
+        return None
+    hertz = os.sysconf("SC_CLK_TCK") or 100
+    btime = None
+    for line in (read_text("/proc/stat") or "").splitlines():
+        if line.startswith("btime "):
+            try:
+                btime = float(line.split()[1])
+            except (IndexError, ValueError):
+                btime = None
+            break
+    if btime is None:
+        return None
+    return (pgrp, btime + float(ticks) / float(hertz))
+
+
+def pid_is_live(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError as exc:
+        return exc.errno == errno.EPERM
+    return True
+
+
+def proc_cmdline(pid):
+    text = read_text("/proc/%d/cmdline" % pid)
+    if text is None:
+        return None
+    return text.replace("\x00", " ")
+
+
+# Linux reuses pids and §2.2 measured a lane directory 19,064 minutes
+# old, so a pid alone is never trusted (FR-009).
+PID_SLACK = 2.0
+
+
+def health_of(lifecycle, pid, started_epoch, gsp_path):
+    """FR-009: `alive` needs all three corroborations to agree.
+
+    Returns (health, grade, pgrp, basis) - `basis` naming the first
+    corroboration that failed, so the row can state its own evidence.
+    """
+    if lifecycle is None:
+        # FR-015: the lifecycle's own source could not be read, so
+        # health moves no further than it did. `dead` would be an
+        # inferred failure over absent evidence, which is the one
+        # thing this clause forbids.
+        return (UNKNOWN, UNKNOWN, None,
+                "a required source cannot be read")
+    if lifecycle in ("finished", "needs-owner", "failed"):
+        return ("not-applicable", INFERRED, None, "terminal lifecycle")
+    if pid is None:
+        return (UNKNOWN, UNKNOWN, None, "no pid on disk")
+    if not pid_is_live(pid):
+        return ("dead", INFERRED, None, "pid is not live")
+    info = proc_stat(pid)
+    if info is None:
+        return ("dead", INFERRED, None, "no /proc/%d/stat" % pid)
+    pgrp, start_epoch = info
+    if started_epoch is None:
+        return ("dead", INFERRED, pgrp, "the lane records no start time")
+    if start_epoch < started_epoch - PID_SLACK:
+        return ("dead", INFERRED, pgrp,
+                "the process predates the lane's own start")
+    cmdline = proc_cmdline(pid)
+    if not gsp_path:
+        return ("dead", INFERRED, pgrp, "no recorded gsp path to match")
+    if not cmdline or gsp_path not in cmdline:
+        return ("dead", INFERRED, pgrp,
+                "the process does not name the recorded gsp")
+    return ("alive", INFERRED, pgrp, "pid, start time and cmdline agree")
+
+
+# =====================================================================
+# Progress (FR-010, §5.5) and the expected wait (FR-011)
+# =====================================================================
+WAIT_OVER = re.compile(
+    r"'(?P<provider>[^']*)' is over its limit\. "
+    r"Waiting up to (?P<budget>\d+)m for it to reopen")
+WAIT_STILL = re.compile(r"still limited; (?P<left>\d+)m of budget left")
+WAIT_RESUMED = re.compile(r"'(?P<provider>[^']*)' (?:has quota again|is "
+                          r"answering again) - resuming")
+WAIT_GAVE_UP = re.compile(r"gave up waiting on '(?P<provider>[^']*)'")
+ROUND_FILE = re.compile(r"^pr(\d+)-round(\d+)\.md$")
+ATTEMPT_FILE = re.compile(r"^attempt-(.+)-(\d+)\.log$")
+RUN_LEDGER_FILE = re.compile(r"^run-(.+)\.ledger$")
+CORR_UNKNOWN = "-"
+# §9: a refresh stats each run directory and reads bounded ends only,
+# because 575 lane directories must not make one slow. The head holds
+# §2.1's three `launch:` lines; the tail holds the preview and §5.5's
+# two `wait_for_provider` lines.
+LOG_HEAD = 4096
+LOG_TAIL = 65536
+PREVIEW_LINES = 12
+
+
+def column(row, index):
+    """FR-010: read by position, and treat an absent trailing column as
+    absent rather than mis-index a narrower row - §2.2 counted 1,619
+    six-column rows against 921 twelve-column ones.
+    """
+    if index - 1 < len(row):
+        text = row[index - 1].strip()
+        if text and text != CORR_UNKNOWN:
+            return text
+    return None
+
+
+def belongs(row, pr_col, run_col, pr, run_id):
+    """FR-010: a row joins a stream only on a column it ACTUALLY
+    carries. A narrower row has no PR and no run id, so matching an
+    absent column against an unknown run id would file every six-column
+    row under every stream whose run id is `unknown` - which is every
+    finished one (§5.1).
+    """
+    row_pr, row_run = column(row, pr_col), column(row, run_col)
+    if pr and row_pr == pr:
+        return True
+    return bool(run_id) and row_run == run_id
+
+
+def iso_to_epoch(text):
+    if not text:
+        return None
+    try:
+        stamp = datetime.datetime.fromisoformat(text.strip())
+    except (ValueError, TypeError):
+        return None
+    if stamp.tzinfo is None:
+        stamp = stamp.astimezone()
+    return stamp.timestamp()
+
+
+def epoch_to_iso(epoch):
+    if epoch is None:
+        return None
+    return datetime.datetime.fromtimestamp(
+        epoch).astimezone().replace(microsecond=0).isoformat()
+
+
+def event(epoch, source, kind, detail, basis):
+    return {"at": epoch, "time": epoch_to_iso(epoch), "source": source,
+            "kind": kind, "detail": detail, "time_basis": basis}
+
+
+def mtime_of(path):
+    try:
+        return os.stat(path).st_mtime
+    except OSError:
+        return None
+
+
+def rows_of(path):
+    text = read_text(path)
+    if text is None:
+        return None
+    return [line.split("\t") for line in text.splitlines() if line.strip()]
+
+
+def ledger_events(cache, pr, run_id, bad):
+    """§5.5 row 1: `retro/ledger.tsv`, the source FR-019 does not
+    archive - the per-run ledger below is secondary for that reason.
+
+    A rolling row is `epoch, cmd` then the eleven run-ledger columns,
+    so 1 is the epoch, 4 the recipe, 6 the class, 7 the exit, 8 the
+    seconds and 11 the PR.
+    """
+    path = os.path.join(cache, "retro", "ledger.tsv")
+    if not os.path.exists(path):
+        return []
+    rows = rows_of(path)
+    if rows is None:
+        bad.append("cannot read " + path)
+        return []
+    out = []
+    for row in rows:
+        if not belongs(row, 11, 9, pr, run_id):
+            continue
+        epoch = column(row, 1)
+        if epoch is None or not epoch.isdigit():
+            continue
+        out.append(event(float(epoch), "retro/ledger.tsv", "model-call", {
+            "recipe": column(row, 4),
+            "rung": column(row, 5),
+            "class": column(row, 6),
+            "exit": column(row, 7),
+            "seconds": column(row, 8),
+        }, REPORTED))
+    return out
+
+
+def run_ledger_events(cache, run_id, bad):
+    """§5.5 row 2: `run-<id>.ledger`, the same facts keyed to one run.
+    Its own columns are 1 the ISO stamp, 2 the recipe, 4 the class, 5
+    the exit and 6 the seconds.
+    """
+    if not run_id:
+        return []
+    path = os.path.join(cache, "run-%s.ledger" % run_id)
+    if not os.path.exists(path):
+        return []
+    rows = rows_of(path)
+    if rows is None:
+        bad.append("cannot read " + path)
+        return []
+    out = []
+    for row in rows:
+        epoch = iso_to_epoch(column(row, 1))
+        if epoch is None:
+            continue
+        out.append(event(epoch, os.path.basename(path), "model-call", {
+            "recipe": column(row, 2),
+            "rung": column(row, 3),
+            "class": column(row, 4),
+            "exit": column(row, 5),
+            "seconds": column(row, 6),
+        }, REPORTED))
+    return out
+
+
+def incident_events(cache, pr, run_id, bad):
+    """§5.5 row 3: `incidents.log`. Columns 1 the time, 3 the kind, 4
+    the subject, 5 the result and 10 the PR. The `kind` vocabulary is
+    open: 18 are on disk where `incident()`'s comment lists 8.
+    """
+    path = os.path.join(cache, "incidents.log")
+    if not os.path.exists(path):
+        return []
+    rows = rows_of(path)
+    if rows is None:
+        bad.append("cannot read " + path)
+        return []
+    out = []
+    for row in rows:
+        if not belongs(row, 10, 7, pr, run_id):
+            continue
+        epoch = iso_to_epoch(column(row, 1))
+        if epoch is None:
+            continue
+        out.append(event(epoch, "incidents.log", "incident", {
+            "kind": column(row, 3),
+            "subject": column(row, 4),
+            "result": column(row, 5),
+        }, REPORTED))
+    return out
+
+
+def round_events(cache, pr):
+    """§5.5 row 4: a round file appeared. The file carries no stamp of
+    its own, so the event is graded `inferred` and says so - which is
+    not FR-010's forbidden case, the LANE LOG's mtime.
+    """
+    if not pr:
+        return []
+    out = []
+    try:
+        names = os.listdir(cache)
+    except OSError:
+        return []
+    for name in sorted(names):
+        match = ROUND_FILE.match(name)
+        if not match or match.group(1) != pr:
+            continue
+        epoch = mtime_of(os.path.join(cache, name))
+        if epoch is None:
+            continue
+        out.append(event(epoch, name, "round-posted",
+                         {"round": match.group(2)}, INFERRED))
+    return out
+
+
+def checkpoint_events(cache, pr, bad):
+    """§5.5 row 5: `specloop-pr<N>.state`, which carries `updated`."""
+    if not pr:
+        return []
+    path = os.path.join(cache, "specloop-pr%s.state" % pr)
+    if not os.path.exists(path):
+        return []
+    text = read_text(path)
+    if text is None:
+        bad.append("cannot read " + path)
+        return []
+    fields = {}
+    for line in text.splitlines():
+        if "=" in line:
+            name, _, value = line.partition("=")
+            fields[name.strip()] = value.strip()
+    epoch = iso_to_epoch(fields.get("updated"))
+    if epoch is None:
+        return []
+    return [event(epoch, os.path.basename(path), "checkpoint", {
+        "phase": fields.get("phase"),
+        "round": fields.get("round"),
+        "sha": fields.get("sha"),
+        "iteration": fields.get("iteration"),
+    }, REPORTED)]
+
+
+def case_events(cache, pr, bad):
+    """§5.5 row 6: `case/pr<N>.json`, READ and never written (§0.3) -
+    `gsp case build` makes a `gh` call and is forbidden here (FR-018).
+    """
+    if not pr:
+        return []
+    path = os.path.join(cache, "case", "pr%s.json" % pr)
+    if not os.path.exists(path):
+        return []
+    text = read_text(path)
+    if text is None:
+        bad.append("cannot read " + path)
+        return []
+    try:
+        obj = json.loads(text)
+    except ValueError:
+        bad.append("cannot parse " + path)
+        return []
+    epoch = mtime_of(path)
+    if epoch is None:
+        return []
+    statuses = {}
+    for finding in obj.get("findings") or []:
+        if isinstance(finding, dict):
+            name = str(finding.get("status") or UNKNOWN)
+            statuses[name] = statuses.get(name, 0) + 1
+    return [event(epoch, "case/pr%s.json" % pr, "case", {
+        "last_reviewed_sha": obj.get("last_reviewed_sha") or None,
+        "statuses": statuses,
+    }, INFERRED)]
+
+
+def wait_of(log_text):
+    """FR-011: an expected wait is `waiting` WITH its reason.
+
+    A `note` line carries no timestamp, so the lane's own log ORDER is
+    the evidence: the last `wait_for_provider` line stands until that
+    function writes one of its own two endings. The budget is read from
+    the line itself, so the wait's deadline is the lane's and not ours.
+    """
+    if not log_text:
+        return (None, None)
+    reason = None
+    for line in log_text.splitlines():
+        over = WAIT_OVER.search(line)
+        if over:
+            reason = {"kind": "quota-wait", "provider": over.group("provider"),
+                      "budget_minutes": int(over.group("budget")),
+                      "evidence": redact(line.strip())}
+            continue
+        still = WAIT_STILL.search(line)
+        if still and reason is not None:
+            reason = dict(reason)
+            reason["budget_minutes_left"] = int(still.group("left"))
+            reason["evidence"] = redact(line.strip())
+            continue
+        if WAIT_RESUMED.search(line) or WAIT_GAVE_UP.search(line):
+            reason = None
+    if reason is None:
+        return (None, None)
+    return (True, reason)
+
+
+def quota_wait(cache, provider, bad):
+    """FR-011's second evidence: a limited `quota/<key>.json` verdict or
+    a `providers.json` cooldown naming the newest row's provider.
+    """
+    if not cache or not provider:
+        return None
+    root = os.path.join(cache, "quota")
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        names = []
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        text = read_text(os.path.join(root, name))
+        if text is None:
+            bad.append("cannot read " + os.path.join(root, name))
+            continue
+        try:
+            entry = json.loads(text)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("provider") != provider:
+            continue
+        if entry.get("verdict") == "hard":
+            return {"kind": "quota-snapshot", "provider": provider,
+                    "evidence": "quota/%s verdict hard" % name}
+    path = os.path.join(cache, "providers.json")
+    text = read_text(path)
+    if text is None:
+        return None
+    try:
+        parked = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(parked, dict):
+        return None
+    for key, entry in sorted(parked.items()):
+        if not isinstance(entry, dict):
+            continue
+        if key.split("/", 1)[0] != provider:
+            continue
+        return {"kind": "provider-cooldown", "provider": provider,
+                "until": entry.get("until"),
+                "evidence": "providers.json %s until %s"
+                            % (key, entry.get("until"))}
+    return None
+
+
+# =====================================================================
+# One stream (§5.1 to §5.8)
+# =====================================================================
+def read_record(run_dir, bad):
+    path = os.path.join(run_dir, "launch.json")
+    if not os.path.exists(path):
+        return None
+    text = read_text(path)
+    if text is None:
+        bad.append("cannot read " + path)
+        return None
+    try:
+        obj = json.loads(text)
+    except ValueError:
+        bad.append("cannot parse " + path)
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def read_headers(log_text):
+    """§2.1's three `launch:` header lines, which every lane has and
+    which a pre-record lane is the only evidence from.
+    """
+    gsp, args, started = None, None, None
+    for line in (log_text or "").splitlines()[:6]:
+        for pattern, name in ((HEADER_GSP, "gsp"), (HEADER_ARGS, "args"),
+                              (HEADER_STARTED, "started")):
+            match = pattern.match(line)
+            if match:
+                if name == "gsp":
+                    gsp = match.group(1).strip()
+                elif name == "args":
+                    args = match.group(1).strip()
+                else:
+                    started = match.group(1).strip()
+    return gsp, args, started
+
+
+def read_pid(run_dir):
+    """FR-015: (pid, unreadable) - because `absent` and `unreadable`
+    are different answers here, and only one of them is a stale
+    source.
+
+    An ABSENT pid file is the normal shape twice over: before the lane
+    has written its own pid, and after the supervisor removed it. So
+    absence stays the evidence FR-008 reads `starting` and `finished`
+    from. A file that EXISTS and cannot be read, or that holds
+    something that is not a pid, is a source this stream has lost.
+    """
+    path = os.path.join(run_dir, "pid")
+    text = read_text(path)
+    if text is None:
+        return None, os.path.exists(path)
+    text = text.strip()
+    if text.isdigit():
+        return int(text), False
+    return None, bool(text)
+
+
+def build_stream(root, tag, now, jumps=()):
+    """One lane tag (FR-006) resolved to the facts §5.3 to §5.8 name.
+
+    Returns the stream node plus the (repo, cache) pair FR-005 groups
+    it by; a single unreadable lane directory makes THIS stream stale
+    and leaves every other stream alone (FR-015).
+
+    `jumps` is FR-013's observed wall-clock jumps, `(boundary,
+    seconds)` pairs from `clock_continuity`, subtracted from the
+    progress age so a clock that moved cannot be read as a lane that
+    stopped.
+    """
+    run_dir = os.path.join(root, tag)
+    bad = []
+    record = read_record(run_dir, bad)
+    log_path = os.path.join(run_dir, "log")
+    status_path = os.path.join(run_dir, "status")
+    log_text = read_text(log_path, LOG_TAIL)
+    status_text = read_text(status_path)
+    pid, pid_unreadable = read_pid(run_dir)
+    # FR-015: `launch` writes the log and the status file before it
+    # starts the lane, so for a directory that is here both of them
+    # are REQUIRED sources - an unreadable one is this stream's own
+    # staleness, named by the file that could not be read, and never a
+    # value synthesised to fill the hole. A directory that itself
+    # cannot be entered is one reason rather than one per file in it.
+    if not os.path.isdir(run_dir):
+        bad.append("cannot read " + run_dir)
+    else:
+        if log_text is None:
+            bad.append("cannot read " + log_path)
+        if status_text is None:
+            bad.append("cannot read " + status_path)
+        if pid_unreadable:
+            bad.append("cannot read " + os.path.join(run_dir, "pid"))
+    head_gsp, head_args, head_started = read_headers(
+        read_head(log_path, LOG_HEAD))
+    done, code, label = parse_status(status_text)
+    # FR-008 reads lifecycle from the status and pid files ALONE, so
+    # an unreadable one of the two leaves it `unknown`: with no status
+    # to test for `DONE`, an absent pid is no longer evidence of the
+    # `starting` it would otherwise infer.
+    lifecycle_sourced = status_text is not None and not pid_unreadable
+
+    # FR-006: argv comes from the record, which holds it as an ARRAY.
+    # A pre-record lane has only the launcher's shell-quoted `args=`
+    # line, which only a shell can safely unquote (§8), so the command
+    # alone is taken from its first word and graded `inferred`.
+    if record and isinstance(record.get("argv"), list):
+        argv = [str(a) for a in record["argv"]]
+        argv_value, argv_grade = argv, REPORTED
+    elif head_args:
+        argv = head_args.split()
+        argv_value, argv_grade = None, UNKNOWN
+    else:
+        argv = []
+        argv_value, argv_grade = None, UNKNOWN
+    command = argv[0] if argv else None
+    command_grade = REPORTED if (record and command) else (
+        INFERRED if command else UNKNOWN)
+
+    started = (record or {}).get("started") or head_started
+    started_grade = REPORTED if started else UNKNOWN
+    started_epoch = iso_to_epoch(started)
+    gsp_path = (record or {}).get("gsp") or head_gsp
+
+    # FR-008: the six values, from the `status` and `pid` files alone.
+    if not lifecycle_sourced:
+        lifecycle = None
+    elif done and code == 0:
+        lifecycle = "finished"
+    elif done and code == 7:
+        lifecycle = "needs-owner"
+    elif done:
+        lifecycle = "failed"
+    elif pid is None:
+        lifecycle = "starting"
+    elif pid_is_live(pid):
+        lifecycle = "running"
+    else:
+        lifecycle = "orphaned"
+    if lifecycle is not None and done and code is None:
+        # A `DONE` with no `exit=` line states no outcome, so none is
+        # invented: `orphaned` is the honest value (§5.3).
+        lifecycle = "orphaned"
+
+    health, health_grade, pgrp, health_basis = health_of(
+        lifecycle, pid, started_epoch, gsp_path)
+
+    run = resolve_run(argv)
+    repo, cache = project_of(record)
+    pr = str(run["pr"]) if run["pr"] is not None else None
+    run_id = None
+    run_id_grade = UNKNOWN
+    if cache and pid is not None and lifecycle in ("running", "orphaned"):
+        # FR-007: `GSP_RUN_ID` is `<timestamp>-<pid>` of the `gsp` the
+        # launcher exec'd, so the pid file closes the bridge while it
+        # exists; once it is gone the run id is `unknown`.
+        for name in sorted(os.listdir(cache) if os.path.isdir(cache) else []):
+            match = RUN_LEDGER_FILE.match(name)
+            if match and match.group(1).endswith("-%d" % pid):
+                run_id, run_id_grade = match.group(1), INFERRED
+                break
+
+    events, attempts = [], []
+    if cache and os.path.isdir(cache):
+        events += ledger_events(cache, pr, run_id, bad)
+        events += run_ledger_events(cache, run_id, bad)
+        events += incident_events(cache, pr, run_id, bad)
+        events += round_events(cache, pr)
+        events += checkpoint_events(cache, pr, bad)
+        events += case_events(cache, pr, bad)
+        attempts = build_attempts(cache, pr, run_id, bad)
+    elif cache:
+        bad.append("cannot read " + cache)
+    events.sort(key=lambda e: e["at"])
+
+    newest = events[-1] if events else None
+    newest_at = newest["at"] if newest else None
+    # §5.6: the threshold's recipe, and the provider §5.5's second
+    # wait evidence names, both come from the NEWEST ledger row.
+    recipe, provider = None, None
+    for item in reversed(events):
+        if item["kind"] == "model-call" and item["detail"].get("recipe"):
+            recipe = item["detail"]["recipe"]
+            provider = (item["detail"].get("rung") or "").split("/", 1)[0]
+            break
+    threshold = timeout_for(recipe, (record or {}).get("env"))
+
+    waiting, reason = wait_of(log_text)
+    if not waiting:
+        snapshot_reason = quota_wait(cache, provider, bad)
+        if snapshot_reason:
+            waiting, reason = True, snapshot_reason
+    # FR-015: `waiting` is read from the log's own two wait lines, so
+    # an unreadable log cannot say `False` either. The cache's quota
+    # evidence can still say `True` on its own, and where it does the
+    # value is sourced after all.
+    waiting_sourced = log_text is not None or bool(waiting)
+
+    # FR-013: an observed wall-clock jump is time the clock gained and
+    # the lane did not, so its seconds come back OFF the age before
+    # anything is compared to a threshold. Reported in the snapshot's
+    # `clock` block, and subtracted here - a 30-second jump must not
+    # be the whole reason a lane reads `stall-suspected`.
+    age = None
+    if newest_at is not None:
+        age = max(0.0, (now - newest_at) - jump_before(newest_at, jumps))
+    stall = (lifecycle == "running" and health == "alive"
+             and not waiting and age is not None and age > threshold)
+    preview = []
+    if log_text:
+        for line in log_text.splitlines()[-PREVIEW_LINES:]:
+            preview.append(redact(line))
+
+    stream = {
+        "id": None,
+        "tag": tag,
+        "dir": run_dir,
+        "command": val(command, command_grade),
+        "argv": val(argv_value, argv_grade),
+        "args_line": val(head_args, REPORTED if head_args else UNKNOWN),
+        "cwd": val((record or {}).get("cwd"),
+                   REPORTED if record and record.get("cwd") else UNKNOWN),
+        "gsp": val(gsp_path, REPORTED if gsp_path else UNKNOWN),
+        "started": val(started, started_grade),
+        # §5.2: the record mirrors the log's third header line. They
+        # are read separately because `scripts/launch` rewrites the
+        # HEADER on every launch while the record is written by the
+        # call FR-040 sequences into its own PR - so the header is the
+        # value a re-launch is certain to have moved, which is the
+        # lane identity FR-032 and FR-033 compare (`started_seen`).
+        "started_log": val(head_started,
+                           REPORTED if head_started else UNKNOWN),
+        "launch_record": val(bool(record), REPORTED),
+        # FR-015: an unreadable status or pid file leaves lifecycle
+        # `unknown` rather than moving it, so the hole is visible as a
+        # hole and no action is offered over it.
+        "lifecycle": val(lifecycle, UNKNOWN if lifecycle is None else (
+            REPORTED if done or pid is not None else INFERRED)),
+        "exit": val(code, REPORTED if code is not None else UNKNOWN),
+        "signal": val(label, REPORTED if label else UNKNOWN),
+        "health": val(health, health_grade),
+        "health_basis": val(health_basis, INFERRED),
+        "pid": val(pid, REPORTED if pid is not None else UNKNOWN),
+        "pgrp": val(pgrp, REPORTED if pgrp is not None else UNKNOWN),
+        "run_id": val(run_id, run_id_grade),
+        "waiting": val(bool(waiting) if waiting_sourced else None,
+                       INFERRED if waiting_sourced else UNKNOWN),
+        "wait_reason": val(reason, INFERRED if reason else UNKNOWN),
+        "stall_threshold_seconds": val(threshold, INFERRED),
+        "stall_recipe": val(recipe, REPORTED if recipe else UNKNOWN),
+        # FR-014: no file holds either, and neither is synthesised from
+        # `pr<N>.body`, which carries the body alone (§3.3).
+        "pr_title": unknown(),
+        "pr_state": unknown(),
+        "progress": {
+            "last": newest,
+            "age_seconds": val(None if age is None else int(age),
+                               INFERRED if age is not None else UNKNOWN),
+            "events": events,
+        },
+        "preview": preview,
+        "attempts": attempts,
+        "stale": bool(bad),
+        "stale_reasons": sorted(set(bad)),
+    }
+    return stream, run, (repo, cache), stall
+
+
+def build_attempts(cache, pr, run_id, bad):
+    """FR-007: a `retro/ledger.tsv` row or an `attempt-<run-id>-<k>.log`
+    carrying the stream's run id, resolved from the pid while it exists
+    and from the run's PR column otherwise.
+    """
+    out = []
+    rows = None
+    path = os.path.join(cache, "retro", "ledger.tsv")
+    if os.path.exists(path):
+        rows = rows_of(path)
+        if rows is None:
+            bad.append("cannot read " + path)
+    for index, row in enumerate(rows or [], 1):
+        if not belongs(row, 11, 9, pr, run_id):
+            continue
+        epoch = column(row, 1)
+        out.append({
+            "id": "row-%d" % index,
+            "kind": "ledger-row",
+            "at": val(epoch_to_iso(float(epoch))
+                      if epoch and epoch.isdigit() else None,
+                      REPORTED if epoch else UNKNOWN),
+            "recipe": val(column(row, 4), REPORTED),
+            "class": val(column(row, 6), REPORTED),
+            "exit": val(column(row, 7), REPORTED),
+            "seconds": val(column(row, 8), REPORTED),
+            "run_id": val(column(row, 9), REPORTED),
+            "capture": unknown(),
+        })
+    try:
+        names = sorted(os.listdir(cache))
+    except OSError:
+        names = []
+    for name in names:
+        match = ATTEMPT_FILE.match(name)
+        if not match:
+            continue
+        if run_id is None or match.group(1) != run_id:
+            continue
+        out.append({
+            "id": "attempt-%s" % match.group(2),
+            "kind": "attempt-log",
+            "at": val(epoch_to_iso(mtime_of(os.path.join(cache, name))),
+                      INFERRED),
+            "recipe": unknown(),
+            "class": unknown(),
+            "exit": unknown(),
+            "seconds": unknown(),
+            "run_id": val(match.group(1), REPORTED),
+            "capture": val(name, REPORTED),
+        })
+    return out
+
+
+# =====================================================================
+# The snapshot (FR-015, FR-018, FR-019, §5.9)
+# =====================================================================
+def lanes_root(explicit):
+    """FR-002: `LAUNCH_DIR`, the seam `scripts/launch` already reads,
+    with the same default and no new `GSP_*` name.
+    """
+    if explicit:
+        return os.path.abspath(os.path.expanduser(explicit))
+    root = os.environ.get("LAUNCH_DIR") or DEFAULT_ROOT
+    return os.path.abspath(os.path.expanduser(root))
+
+
+def jump_before(at, jumps):
+    """FR-013: the seconds an event at wall time `at` did not spend.
+
+    A jump is a displacement between the wall clock and elapsed time,
+    not an event: it keeps displacing every stamp written BEFORE it
+    for as long as the session runs, which is why the refresh that
+    first observed it cannot be the only one to subtract it. A jump of
+    `j` seconds observed at wall time `w` puts every pre-jump stamp at
+    or below `w - j` - that is the boundary each pair carries - so a
+    stamp above it was written after the clock moved and owes the jump
+    nothing.
+    """
+    total = 0.0
+    for boundary, seconds in jumps:
+        if at <= boundary:
+            total += max(0.0, seconds)
+    return total
+
+
+def prev_clock(prev):
+    """FR-013: the held state, in either shape `clock_continuity`
+    takes - a previous `clock` block or a bare (wall, monotonic) pair.
+    """
+    if not prev:
+        return None, []
+    if isinstance(prev, dict):
+        return ((prev["wall"], prev["monotonic"]),
+                [list(item) for item in prev.get("jumps") or ()])
+    return (prev[0], prev[1]), []
+
+
+def clock_continuity(now, monotonic, prev):
+    """FR-013. A one-shot CLI invocation has no previous (wall,
+    monotonic) pair, so it reports `unknown` rather than a carry-over
+    it never observed; the TUI holds the pair and reports `observed`.
+
+    `prev` is the previous refresh's own `clock` block, which is the
+    whole of the state a caller holds: the pair AND the `jumps` every
+    earlier refresh observed. A bare pair is the same thing with
+    nothing carried yet.
+
+    `jump_seconds` is THIS refresh's jump and `jumps` is the session's,
+    so `continuity` reads `observed` while a carried jump is still
+    coming off an age - the basis a `stall-suspected` travels with
+    cannot go back to `unknown` on the refresh after the jump.
+    """
+    pair, jumps = prev_clock(prev)
+    jump = None
+    if pair:
+        observed = (now - pair[0]) - (monotonic - pair[1])
+        if observed > 1.0:
+            jump = int(observed)
+            jumps = jumps + [[now - observed, jump]]
+    return {"continuity": "observed" if jumps else UNKNOWN,
+            "jump_seconds": jump,
+            "jumps": jumps,
+            "jump_total": int(sum(item[1] for item in jumps)),
+            "wall": now, "monotonic": monotonic}
+
+
+def build_snapshot(root, now=None, monotonic=None, prev=None):
+    """FR-019: the single builder both faces read.
+
+    FR-018 holds by construction: every source below is a local file,
+    `/proc` or the clock, and nothing here writes, forks or resolves a
+    host name.
+
+    A refreshing caller passes the previous snapshot's `clock` block
+    back as `prev`: that one object carries FR-013's pair and every
+    jump observed so far, so a jump keeps coming off the ages it
+    displaced instead of being spent on one refresh.
+    """
+    now = time.time() if now is None else now
+    monotonic = time.monotonic() if monotonic is None else monotonic
+    clock = clock_continuity(now, monotonic, prev)
+    snapshot = {
+        "schema": SCHEMA,
+        "refreshed": epoch_to_iso(now),
+        "refreshed_at": now,
+        "lanes_root": root,
+        "clock": clock,
+        "stale": False,
+        "stale_reasons": [],
+        "actions_enabled": True,
+        "empty": None,
+        "attention": 0,
+        "projects": [],
+    }
+    try:
+        tags = sorted(name for name in os.listdir(root)
+                      if os.path.isdir(os.path.join(root, name)))
+    except OSError as exc:
+        # FR-015/FR-029: "cannot read" is its own empty state, distinct
+        # from "no lanes" - and no stream is failed on the strength of
+        # it, because there are none to fail.
+        snapshot["stale"] = True
+        snapshot["stale_reasons"] = [
+            "cannot read %s: %s" % (root, exc.strerror)]
+        snapshot["actions_enabled"] = False
+        snapshot["empty"] = "cannot-read"
+        return snapshot
+    if not tags:
+        snapshot["empty"] = "no-lanes"
+        return snapshot
+
+    streams, reasons = [], []
+    pairs = set()
+    # FR-013: every stream's age is measured against the same refresh,
+    # so every jump this SESSION observed is subtracted from all of
+    # them, each against its own boundary (`jump_before`).
+    jumps = clock["jumps"]
+    for tag in tags:
+        stream, run, pair, stall = build_stream(root, tag, now, jumps)
+        pairs.add(pair)
+        streams.append((stream, run, pair, stall))
+        reasons += stream["stale_reasons"]
+    ids = project_ids(pair for pair in pairs if pair[0])
+
+    grouped = {}
+    for stream, run, pair, stall in streams:
+        project = ids.get(pair, UNATTRIBUTED)
+        stream["id"] = "%s/%s/%s" % (project, run["id"], slug(stream["tag"]))
+        stream["stall_suspected"] = val(bool(stall), INFERRED)
+        # FR-013: the basis travels WITH the value, so a one-shot CLI's
+        # `stall-suspected` cannot be read as a confirmed one.
+        stream["clock_continuity"] = val(clock["continuity"], INFERRED)
+        # FR-015: the state is the lifecycle's own answer in four of
+        # five cases, so an `unknown` lifecycle makes an `unknown`
+        # state and not a fifth value invented to stand in for it.
+        state = state_of(stream, stall)
+        stream["state"] = val(state, UNKNOWN if state is None
+                              else INFERRED)
+        grouped.setdefault(project, {}).setdefault(run["id"],
+                                                   (run, []))[1].append(stream)
+
+    for project in sorted(grouped):
+        node = {"id": project, "runs": []}
+        member = next((pair for pair, name in ids.items()
+                       if name == project), (None, None))
+        node["repo"] = val(member[0], REPORTED if member[0] else UNKNOWN)
+        node["cache"] = val(member[1], REPORTED if member[1] else UNKNOWN)
+        for run_id in sorted(grouped[project]):
+            run, members = grouped[project][run_id]
+            node["runs"].append({
+                "id": run_id,
+                "kind": run["kind"],
+                "pr": val(run["pr"], REPORTED if run["pr"] else UNKNOWN),
+                "spec": val(run["spec"], REPORTED if run["spec"] else UNKNOWN),
+                # FR-014: no local file holds either (§3.3).
+                "pr_title": unknown(),
+                "pr_state": unknown(),
+                "streams": members,
+            })
+        snapshot["projects"].append(node)
+
+    if reasons:
+        # FR-015: the snapshot says so, both actions are disabled, and
+        # no lifecycle or health value moved to say it.
+        snapshot["stale"] = True
+        snapshot["stale_reasons"] = sorted(set(reasons))
+        snapshot["actions_enabled"] = False
+    # The header's count and the TUI's `!` filter read ONE predicate
+    # (FR-023, FR-024), so a row the count names is a row the filter
+    # keeps. The value itself is unchanged: a suspected stall needs
+    # health `alive`, which no terminal lifecycle has.
+    snapshot["attention"] = sum(1 for stream, _, _, _ in streams
+                                if stream_attention(stream))
+    return snapshot
+
+
+def state_of(stream, stall):
+    """§1's five states, named once (FR-003's SHOULD).
+
+    `waiting` sits BESIDE health rather than instead of it, so a lane
+    waiting on purpose is never the suspected stall FR-011 forbids.
+    """
+    lifecycle = stream["lifecycle"]["value"]
+    if lifecycle is None:
+        # FR-015: with no lifecycle there is no state either, and
+        # `waiting` below would be a live reading over a stream whose
+        # own evidence this refresh could not get to.
+        return None
+    if lifecycle in ("finished", "needs-owner", "failed", "orphaned"):
+        return lifecycle
+    if stream["waiting"]["value"]:
+        return "waiting"
+    if stall:
+        return "stall-suspected"
+    return lifecycle
+
+
+# =====================================================================
+# Addressing and the faces (FR-017, FR-019, §6.1)
+# =====================================================================
+def walk(snapshot):
+    """Every addressable node, keyed by FR-017's stable address."""
+    out = {}
+    for project in snapshot["projects"]:
+        out[project["id"]] = ("project", project)
+        for run in project["runs"]:
+            run_id = "%s/%s" % (project["id"], run["id"])
+            out[run_id] = ("run", run)
+            for stream in run["streams"]:
+                out[stream["id"]] = ("stream", stream)
+                for attempt in stream["attempts"]:
+                    out["%s/%s" % (stream["id"], attempt["id"])] = (
+                        "attempt", attempt)
+    return out
+
+
+def shown(value):
+    """One value, rendered for the text face. A value with no data
+    prints its grade, never a zero and never a guess (FR-014).
+    """
+    if not isinstance(value, dict) or "grade" not in value:
+        return str(value)
+    if value["grade"] == UNKNOWN or value["value"] is None:
+        return UNKNOWN
+    if isinstance(value["value"], bool):
+        return "yes" if value["value"] else "no"
+    return str(value["value"])
+
+
+def age_text(seconds):
+    if seconds is None:
+        return UNKNOWN
+    seconds = int(seconds)
+    if seconds < 60:
+        return "%ds" % seconds
+    if seconds < 3600:
+        return "%dm%02ds" % (seconds // 60, seconds % 60)
+    return "%dh%02dm" % (seconds // 3600, (seconds % 3600) // 60)
+
+
+def render_text(snapshot):
+    """FR-019's first face: aligned text over the SAME snapshot the
+    JSON prints, so the two cannot disagree. FR-021's `render` is the
+    second, and reads this same document.
+    """
+    rows = ["cockpit %s  root=%s" % (snapshot["refreshed"],
+                                     snapshot["lanes_root"])]
+    rows.append("state: %s  attention=%d  clock=%s  actions=%s" % (
+        "stale" if snapshot["stale"] else "live", snapshot["attention"],
+        snapshot["clock"]["continuity"],
+        "on" if snapshot["actions_enabled"] else "off"))
+    for reason in snapshot["stale_reasons"]:
+        rows.append("  stale: %s" % reason)
+    if snapshot["empty"] == "cannot-read":
+        rows.append("cannot read the lanes root")
+        return rows
+    if snapshot["empty"] == "no-lanes":
+        rows.append("no lanes")
+        return rows
+    for project in snapshot["projects"]:
+        rows.append("%s  repo=%s cache=%s" % (
+            project["id"], shown(project["repo"]), shown(project["cache"])))
+        for run in project["runs"]:
+            rows.append("  %s (%s)" % (run["id"], run["kind"]))
+            for stream in run["streams"]:
+                rows.append("    %-24s %-16s %-14s %s" % (
+                    stream["tag"], shown(stream["state"]),
+                    shown(stream["health"]),
+                    age_text(stream["progress"]["age_seconds"]["value"])))
+                rows.append("      id=%s" % stream["id"])
+    return rows
+
+
+def render_node(kind, node):
+    """FR-017: one node's overview, over the snapshot's own values."""
+    rows = ["%s %s" % (kind, node.get("id"))]
+    if kind == "project":
+        rows.append("  repo=%s" % shown(node["repo"]))
+        rows.append("  cache=%s" % shown(node["cache"]))
+        rows.append("  runs=%d" % len(node["runs"]))
+        return rows
+    if kind == "run":
+        rows.append("  kind=%s" % node["kind"])
+        rows.append("  pr=%s" % shown(node["pr"]))
+        rows.append("  spec=%s" % shown(node["spec"]))
+        rows.append("  pr_title=%s" % shown(node["pr_title"]))
+        rows.append("  pr_state=%s" % shown(node["pr_state"]))
+        rows.append("  streams=%d" % len(node["streams"]))
+        return rows
+    if kind == "attempt":
+        for name in ("kind", "at", "recipe", "class", "exit", "seconds",
+                     "run_id", "capture"):
+            value = node[name]
+            rows.append("  %s=%s" % (name, value if name == "kind"
+                                     else shown(value)))
+        return rows
+    for name in ("state", "lifecycle", "health", "health_basis", "exit",
+                 "signal", "pid", "pgrp", "run_id", "command", "cwd",
+                 "gsp", "started", "launch_record", "waiting",
+                 "stall_suspected", "clock_continuity", "stall_recipe",
+                 "stall_threshold_seconds", "pr_title", "pr_state"):
+        rows.append("  %s=%s" % (name, shown(node[name])))
+    last = node["progress"]["last"]
+    rows.append("  progress_age=%s" % age_text(
+        node["progress"]["age_seconds"]["value"]))
+    rows.append("  progress_last=%s" % (
+        "%s %s" % (last["time"], last["source"]) if last else UNKNOWN))
+    reason = node["wait_reason"]["value"]
+    rows.append("  wait_reason=%s" % (
+        reason["evidence"] if isinstance(reason, dict) else UNKNOWN))
+    rows.append("  stale=%s" % ("yes" if node["stale"] else "no"))
+    for item in node["stale_reasons"]:
+        rows.append("    stale: %s" % item)
+    for line in node["preview"]:
+        rows.append("  log| %s" % line)
+    return rows
+
+
+def render_events(node):
+    """FR-017: one node's progress events, NEWEST LAST."""
+    rows = []
+    for item in node["progress"]["events"]:
+        rows.append("%s  %-22s %-13s %s" % (
+            item["time"], item["source"], item["kind"],
+            json.dumps(item["detail"], sort_keys=True)))
+    return rows
+
+
+# =====================================================================
+# The audit log (FR-035, §7.3)
+#
+# `$GSP_CACHE/cockpit-audit.log`, append-only, one tab-separated row
+# per ping and per wake. The cache is the TARGET's own, read from its
+# launch record exactly as its evidence is (FR-005), with the
+# cockpit's own `$GSP_CACHE` as the only fallback - a stream in
+# `unattributed` names no cache of its own and §7.1 still offers it a
+# ping. `gsp clean` sweeps neither this file nor the launch records,
+# per §0.4 item 3.
+#
+# A write that cannot land REFUSES the action rather than performing
+# it unlogged: an unlogged wake is the one failure this file exists to
+# prevent, so the accepted path proves the handle BEFORE the launcher
+# is called and writes the outcome row after it returns.
+#
+# §7.3 names eight fields. Two trailing columns follow them, each
+# because a numbered requirement has to read a row back:
+# `evidence` is what FR-036 compares a second request against, and
+# `started` is the lane identity FR-033 separates `observed running`
+# from `accepted` by. Both are read BY POSITION with an absent
+# trailing column treated as absent, which is ENS-GSP-TELE-001
+# FR-016's append-only widening - the same rule this unit's ledger
+# reader already honours.
+# =====================================================================
+AUDIT_NAME = "cockpit-audit.log"
+AUDIT_FIELDS = ("at", "actor", "action", "target", "lifecycle",
+                "health", "outcome", "reason", "evidence", "started")
+OUT_REPORTED = "reported"       # a ping answered
+OUT_ACCEPTED = "accepted"       # a wake the launcher took (FR-033)
+OUT_REFUSED = "refused"
+NO_FIELD = "-"
+
+
+def resolve_target(snapshot, node_id):
+    """One action's target: the stream, and the run and project above.
+
+    Returns (target, reason). FR-030 and FR-031 both address a
+    STREAM; a project, a run or an attempt is not a thing either
+    action can be performed on, and saying so beats acting on a row
+    the operator did not name.
+    """
+    nodes = walk(snapshot)
+    key = (node_id or "").strip("/")
+    found = nodes.get(key)
+    if found is None:
+        return (None, "no node at '%s'" % (node_id or ""))
+    if found[0] != "stream":
+        return (None, "'%s' is a %s; ping and wake address a stream"
+                % (key, found[0]))
+    parts = key.split("/")
+    return ({"id": key, "stream": found[1],
+             "run": nodes.get("/".join(parts[:2]), (None, {}))[1],
+             "project": nodes.get(parts[0], (None, {}))[1]}, None)
+
+
+def audit_cache(target, environ):
+    """§7.3's `$GSP_CACHE`, resolved for one target.
+
+    The target's OWN cache first, from its launch record (FR-005);
+    the cockpit's own only for a stream that names none, which is the
+    `unattributed` class §5.1 puts a recordless lane in.
+    """
+    cache = (target["project"].get("cache") or {}).get("value")
+    return cache or (environ.get("GSP_CACHE") or None)
+
+
+def actor(environ):
+    """§7.3's actor: the OS user and the cockpit's own pid."""
+    name = (environ.get("USER") or environ.get("LOGNAME")
+            or str(os.getuid()))
+    return "%s/pid%d" % (name, os.getpid())
+
+
+def evidence_token(stream):
+    """FR-036: what "the same evidence" is, as one string.
+
+    The evidence is what the operator acted on: the lifecycle, the
+    exit code and the timestamp of the newest progress event. A
+    stream that has since ended differently, or progressed, is the
+    same stream at DIFFERENT evidence and its wake is not a duplicate
+    of the first.
+
+    The lane's own start is deliberately NOT in it. A wake moves the
+    start by definition, so an evidence that carried it would reset
+    itself on every accepted wake and suppress nothing - the opposite
+    of what FR-036 asks for. The start is the lane IDENTITY instead
+    (`started_seen`), which is a different question.
+    """
+    last = stream["progress"]["last"]
+    code = stream["exit"]["value"]
+    return "lifecycle=%s;exit=%s;progress=%s" % (
+        stream["lifecycle"]["value"],
+        UNKNOWN if code is None else code,
+        "none" if last is None else "%d" % int(last["at"]))
+
+
+def audit_row(target, action, outcome, reason=None, evidence=None,
+              started=None, environ=None, now=None):
+    """§7.3's row, as a dict keyed by `AUDIT_FIELDS`."""
+    stream = target["stream"]
+    return {
+        "at": epoch_to_iso(time.time() if now is None else now),
+        "actor": actor(environ or {}),
+        "action": action,
+        "target": target["id"],
+        "lifecycle": stream["lifecycle"]["value"] or UNKNOWN,
+        "health": stream["health"]["value"] or UNKNOWN,
+        "outcome": outcome,
+        # §7.3: the reason where the outcome is a refusal, and nothing
+        # where it is not.
+        "reason": reason if outcome == OUT_REFUSED and reason else None,
+        "evidence": evidence,
+        "started": started,
+    }
+
+
+def audit_text(row):
+    """One row, tab-separated. A tab or a newline inside a value would
+    make the next reader mis-index the row, so each is folded to a
+    space before the row is joined.
+    """
+    out = []
+    for name in AUDIT_FIELDS:
+        value = row.get(name)
+        value = NO_FIELD if value is None or value == "" else str(value)
+        out.append(re.sub(r"[\t\r\n]+", " ", value) or NO_FIELD)
+    return "\t".join(out)
+
+
+def audit_writable(path):
+    """Prove the row can land, without writing one.
+
+    FR-035 refuses an action whose row cannot be written, and an
+    accepted wake cannot be un-started once the launcher has run - so
+    the accepted path opens the log for append and closes it before
+    the launcher is called, and writes the outcome row after.
+    """
+    parent = os.path.dirname(path)
+    if not os.path.isdir(parent):
+        raise OSError(errno.ENOENT, os.strerror(errno.ENOENT), parent)
+    with open(path, "a", encoding="utf-8"):
+        pass
+    return True
+
+
+def append_audit(path, row):
+    """FR-035: the row lands, or the caller refuses the action.
+
+    Append-only: opened `a`, never truncated and never rewritten.
+    """
+    audit_writable(path)
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(audit_text(row) + "\n")
+    return path
+
+
+def read_audit(path):
+    """Every row the log holds, oldest first, read by COLUMN POSITION
+    with an absent trailing column treated as absent (FR-036).
+    """
+    out = []
+    for line in (read_text(path) or "").splitlines():
+        if not line.strip():
+            continue
+        cols = line.split("\t")
+        row = {}
+        for index, name in enumerate(AUDIT_FIELDS):
+            value = cols[index] if index < len(cols) else None
+            row[name] = None if value in (None, "", NO_FIELD) else value
+        out.append(row)
+    return out
+
+
+def accepted_wakes(rows, target_id):
+    """The accepted wakes the log holds for one target, oldest first.
+    The only rows FR-033 and FR-036 read.
+    """
+    return [row for row in rows
+            if row.get("action") == "wake"
+            and row.get("target") == target_id
+            and row.get("outcome") == OUT_ACCEPTED]
+
+
+def duplicate_wake(rows, target_id, evidence):
+    """FR-036, on the audit log's own rows: an accepted wake for the
+    same stream at the same evidence. A row written before the
+    `evidence` column existed carries none, so it suppresses nothing -
+    the absent column is absent, not a match.
+    """
+    for row in accepted_wakes(rows, target_id):
+        if row.get("evidence") and row["evidence"] == evidence:
+            return row
+    return None
+
+
+def lane_started(root, tag):
+    """The lane's own `launch: started=` header line.
+
+    Wake's identity is read HERE and not from the launch record,
+    because `scripts/launch` rewrites this line on every launch while
+    the record is written by the call FR-040 sequences into its own
+    PR. §5.2 makes the two the same value once that lands; until it
+    does, the header is the one certain to have moved when a tag was
+    re-launched.
+    """
+    _gsp, _args, started = read_headers(
+        read_head(os.path.join(root, tag, "log"), LOG_HEAD))
+    return started
+
+
+def observed_running(stream, row):
+    """FR-033: `observed running` is a LATER refresh finding a live
+    pid, reported apart from `accepted` - and never claimed for a
+    replacement lane that happens to hold the same tag.
+
+    The accepted row carries the `started` of the lane the launcher
+    produced, so the test is identity and not recency: the lane a
+    later refresh finds is the woken one only when its own
+    `launch: started=` is still that value and FR-009's three-way
+    corroboration says `alive`. A tag re-created afterwards carries a
+    different start and reads `no`, which is the whole point of the
+    separation.
+    """
+    if not row or row.get("outcome") != OUT_ACCEPTED:
+        return False
+    woke = row.get("started")
+    if not woke:
+        return False
+    if stream["health"]["value"] != "alive":
+        return False
+    return started_seen(stream) == woke
+
+
+# =====================================================================
+# Ping (FR-030, §7.1)
+#
+# A local, read-only liveness probe over one stream. It calls no
+# model, makes no network call, starts nothing and writes nothing but
+# its audit row - which is why it reads the snapshot the refresh path
+# already built and adds only `/proc` to it.
+# =====================================================================
+# §5.5's six progress sources, in the order that table names them, so
+# `ping` reports an age for each and `unknown` for a source that has
+# produced no event at all.
+PING_SOURCES = (
+    ("ledger", "retro/ledger.tsv"),
+    ("run-ledger", "run-<id>.ledger"),
+    ("incidents", "incidents.log"),
+    ("round", "pr<N>-round<R>.md"),
+    ("checkpoint", "specloop-pr<N>.state"),
+    ("case", "case/pr<N>.json"),
+)
+
+
+def ping_source_key(item):
+    """One progress event to the §5.5 row it came from."""
+    source, kind = item["source"], item["kind"]
+    if source == "retro/ledger.tsv":
+        return "ledger"
+    if source.endswith(".ledger"):
+        return "run-ledger"
+    if source == "incidents.log":
+        return "incidents"
+    if kind == "round-posted":
+        return "round"
+    if kind == "checkpoint":
+        return "checkpoint"
+    if kind == "case":
+        return "case"
+    return None
+
+
+def source_ages(stream, now):
+    """FR-030: the age of EACH of §5.5's progress sources - the newest
+    event per source, and `unknown` where that source holds none.
+    """
+    newest = {}
+    for item in stream["progress"]["events"]:
+        key = ping_source_key(item)
+        if key and item["at"] >= newest.get(key, (0.0, None))[0]:
+            newest[key] = (item["at"], item["time"])
+    out = []
+    for key, label in PING_SOURCES:
+        if key in newest:
+            at, when = newest[key]
+            out.append((key, label, age_text(max(0.0, now - at)), when))
+        else:
+            out.append((key, label, UNKNOWN, UNKNOWN))
+    return out
+
+
+def proc_pgrp(pid):
+    """`/proc/<pid>/stat`'s `pgrp` field alone.
+
+    Lighter than `proc_stat`, which also resolves a start time
+    against `/proc/stat`'s `btime` - a group scan calls this once per
+    process on the machine.
+    """
+    text = read_text("/proc/%d/stat" % pid)
+    if not text or ")" not in text:
+        return None
+    tail = text[text.rindex(")") + 1:].split()
+    if len(tail) < 3:
+        return None
+    try:
+        return int(tail[2])
+    except ValueError:
+        return None
+
+
+def pgrp_members(pgrp):
+    """§5.4's process group, from `/proc` and nothing else.
+
+    A group with no member but the leader is a different picture from
+    one with a model call under it, so the list is reported whole.
+    Returns None where `/proc` cannot be listed at all.
+    """
+    if pgrp is None:
+        return None
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return None
+    out = []
+    for name in names:
+        if name.isdigit() and proc_pgrp(int(name)) == pgrp:
+            out.append(int(name))
+    return sorted(out)
+
+
+def ping_report(target, now, last_wake, running):
+    """§7.1's answer: the pid and its liveness under FR-009, the
+    process group and its members, and the age of each progress
+    source. A terminal stream's answer is its terminal state and
+    `not-applicable`, which the first two rows carry as they stand.
+    """
+    stream = target["stream"]
+    rows = ["ping %s" % target["id"],
+            "  target:    %s" % target_text(target),
+            "  lifecycle: %s" % stream["lifecycle"]["value"],
+            "  health:    %s (%s)" % (stream["health"]["value"],
+                                      stream["health_basis"]["value"]),
+            "  pid:       %s" % shown(stream["pid"]),
+            "  pgrp:      %s" % shown(stream["pgrp"])]
+    members = pgrp_members(stream["pgrp"]["value"])
+    if members is None:
+        rows.append("  members:   %s" % UNKNOWN)
+    else:
+        rows.append("  members:   %s"
+                    % (" ".join(str(p) for p in members) or "none"))
+    rows.append("  progress sources, newest event each:")
+    for _key, label, age, when in source_ages(stream, now):
+        rows.append("    %-22s %-9s %s" % (label, age, when))
+    if last_wake:
+        rows.append("  last wake: %s at %s"
+                    % (last_wake["outcome"], last_wake["at"]))
+        rows.append("  observed running: %s" % ("yes" if running
+                                                else "no"))
+    else:
+        rows.append("  last wake: none in the audit log")
+    return rows
+
+
+def do_ping(snapshot, node_id, environ):
+    """FR-030 and FR-035, as one function both faces call (FR-037).
+
+    Returns (rc, lines). Nothing is printed until the audit row has
+    landed, so a ping whose row cannot be written is a refusal and
+    not a report nobody can account for.
+    """
+    target, reason = resolve_target(snapshot, node_id)
+    if target is None:
+        return (1, ["gsp cockpit ping: " + reason])
+    path = audit_cache(target, environ)
+    if not path:
+        return (1, ["gsp cockpit ping: no cache to write the audit row"
+                    " to - the target names none and $GSP_CACHE is"
+                    " unset (FR-035)"])
+    path = os.path.join(path, AUDIT_NAME)
+    now = snapshot["refreshed_at"]
+    rows = read_audit(path)
+    wakes = accepted_wakes(rows, target["id"])
+    last = wakes[-1] if wakes else None
+    running = observed_running(target["stream"], last)
+    # FR-015: a stale snapshot disables BOTH actions, and the refusal
+    # is logged like any other.
+    if not snapshot.get("actions_enabled"):
+        why = ("the snapshot is stale, so both actions are off: %s"
+               % "; ".join(snapshot.get("stale_reasons") or ["no reason"]))
+        row = audit_row(target, "ping", OUT_REFUSED, why,
+                        evidence_token(target["stream"]),
+                        environ=environ, now=now)
+    else:
+        row = audit_row(target, "ping", OUT_REPORTED, None,
+                        evidence_token(target["stream"]),
+                        environ=environ, now=now)
+    try:
+        append_audit(path, row)
+    except OSError as exc:
+        return (1, ["gsp cockpit ping: refused - the audit row cannot"
+                    " be written to %s: %s (FR-035)"
+                    % (path, exc.strerror or exc)])
+    if row["outcome"] == OUT_REFUSED:
+        return (1, ["ping %s" % target["id"],
+                    "  refused: %s" % row["reason"]])
+    return (0, ping_report(target, now, last, running))
+
+
+# =====================================================================
+# Wake (FR-031 to FR-034, §7.2)
+#
+# Wake re-launches one stream, and does so by calling the launcher -
+# `gsp` stays the only thing that starts a lane (§4), and
+# `scripts/launch` already refuses a tag that is still running
+# (`scripts/launch:80-87`), so no second worker can exist for one tag.
+# =====================================================================
+# Condition 1: never `running`, never `starting`.
+WAKE_LIFECYCLES = ("finished", "failed", "needs-owner", "orphaned")
+# Condition 2: the three commands `gsp` resumes safely, and no other.
+# `build` without `continue` would re-implement and `define` would
+# open a second PR, so neither is on the list
+# (OD-GSP-COCKPIT-001-009).
+WAKE_COMMANDS = (("loop",), ("specloop",), ("build", "continue"))
+WAKE_COMMAND_TEXT = "loop, specloop, build continue"
+# FR-034: stripped from the environment handed to the launcher,
+# whatever the cockpit inherited. Wake never merges, never raises a
+# round cap and never passes an override.
+WAKE_STRIP = ("GSP_SPEC_FREEZE_OVERRIDE", "GSP_SPEC_AGREED_OVERRIDE",
+              "GSP_FORCE")
+# `skills/gsp-operator/scripts/launch`, relative to the tree it ships
+# in. Resolved the two-location way `bin/gsp` resolves this helper,
+# and through no environment name of its own - FR-002 adds no `GSP_*`
+# name and this unit invents no `LAUNCH_*` one either.
+LAUNCH_REL = os.path.join("skills", "gsp-operator", "scripts", "launch")
+INSTALLED_SKILLS = "~/.claude"
+# The launcher's own bounded wait for the pid file is 2 s
+# (`scripts/launch:132-136`); this is the ceiling on the whole call,
+# generous enough that a slow disk is not a refusal.
+LAUNCH_TIMEOUT = 60
+
+
+def wake_command(argv):
+    """Condition 2, over the argv the record holds as an ARRAY.
+
+    Returns the matched command, or None. A pre-record lane has only
+    the launcher's shell-quoted `args=` line, whose first two words
+    are still readable, which is why condition 2 can be answered
+    before condition 3 is.
+    """
+    for shape in WAKE_COMMANDS:
+        if tuple(argv[:len(shape)]) == shape:
+            return " ".join(shape)
+    return None
+
+
+def wake_argv(stream):
+    """The argv conditions 2 and 3 read: the record's own array where
+    there is one, else the `launch: args=` line's words.
+    """
+    record = read_record(stream["dir"], [])
+    if record and isinstance(record.get("argv"), list) and record["argv"]:
+        return (record, [str(a) for a in record["argv"]])
+    line = stream["args_line"]["value"]
+    return (record, line.split() if line else [])
+
+
+def target_command(stream):
+    """The command a target is named by: the record's argv where there
+    is one, else the launcher's own `args=` line.
+    """
+    argv = stream["argv"]["value"] or []
+    command = (" ".join(argv) if argv
+               else (stream["args_line"]["value"]
+                     or stream["command"]["value"] or UNKNOWN))
+    return " ".join(command.split())
+
+
+def target_text(target):
+    """§7.2's four fields: the project, the run, the stream tag and the
+    command - never "the selected row".
+    """
+    return "project=%s run=%s stream=%s command=%s" % (
+        target["project"].get("id") or UNKNOWN,
+        target["run"].get("id") or UNKNOWN, target["stream"]["tag"],
+        target_command(target["stream"]))
+
+
+def started_seen(stream):
+    """The start wake treats as the lane's identity.
+
+    The `launch: started=` header line, which `scripts/launch`
+    rewrites on every launch, with the record's own value behind it
+    for a lane whose log cannot be read. Both faces read THIS, so the
+    TUI's dialog and the CLI's `--confirm` cannot disagree about what
+    naming a target means.
+    """
+    return (stream["started_log"]["value"]
+            or stream["started"]["value"] or UNKNOWN)
+
+
+def wake_target_text(target):
+    """FR-032's confirmation text: §7.2's four fields, and the lane's
+    own start.
+
+    The start is there because §7.2 also requires that the request be
+    "never sent to a replacement lane that happens to hold the same
+    tag", and a tag is not an identity over time - two lanes can hold
+    it in turn. Naming the start is what makes a confirmation written
+    against one of them refuse the other, across the two invocations
+    the CLI takes. It names MORE of the exact target, never less.
+    """
+    return "%s started=%s" % (target_text(target),
+                              started_seen(target["stream"]))
+
+
+def wake_gate(snapshot, target, rows):
+    """FR-031: all four of §7.2's conditions, in §7.2's order, and the
+    FIRST that fails returned as the reason shown in wake's place.
+
+    Condition 4 reads the audit log's own rows, so a duplicate is
+    suppressed on the record of what was accepted and never on a flag
+    this unit would have to keep (§4's "no new persistent state").
+    """
+    stream = target["stream"]
+    if not snapshot.get("actions_enabled"):
+        return ("the snapshot is stale, so both actions are off: %s"
+                % "; ".join(snapshot.get("stale_reasons")
+                            or ["no reason"]))
+    lifecycle = stream["lifecycle"]["value"]
+    if lifecycle not in WAKE_LIFECYCLES:
+        return ("the lifecycle is '%s', and wake is offered only for %s"
+                % (lifecycle, ", ".join(WAKE_LIFECYCLES)))
+    record, argv = wake_argv(stream)
+    if wake_command(argv) is None:
+        return ("the command '%s' is not one gsp resumes safely - only"
+                " %s" % (" ".join(argv[:2]) or UNKNOWN,
+                         WAKE_COMMAND_TEXT))
+    if not record:
+        return "unavailable - no launch record"
+    if not record.get("gsp") or not isinstance(record.get("env"), dict) \
+            or not isinstance(record.get("argv"), list) \
+            or not record["argv"]:
+        return ("unavailable - the launch record holds no gsp path,"
+                " argv and GSP_* environment")
+    if duplicate_wake(rows, target["id"], evidence_token(stream)):
+        return ("a wake for this stream at this evidence was already"
+                " accepted, so this one is a duplicate (FR-036)")
+    return None
+
+
+def launcher_candidates(record):
+    """Where `scripts/launch` is, in the two layouts the manifest's
+    mechanical mapping produces: this tree's own, and the installed
+    `~/.claude/skills/` one.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    out = [os.path.join(os.path.dirname(here), LAUNCH_REL)]
+    gsp = (record or {}).get("gsp")
+    if gsp:
+        out.append(os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(gsp))),
+            LAUNCH_REL))
+    out.append(os.path.expanduser(
+        os.path.join(INSTALLED_SKILLS, LAUNCH_REL)))
+    return out
+
+
+def launcher_path(record):
+    for cand in launcher_candidates(record):
+        if os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def wake_env(record, root, environ):
+    """FR-034: the environment the launcher is handed.
+
+    The `GSP_*` half comes from the RECORD, so a cockpit run from one
+    project's shell cannot hand the launcher another project's
+    settings (FR-005); the rest is what a bash script needs to run at
+    all. The three overrides are stripped from both sides, whatever
+    the cockpit inherited, and `LAUNCH_DIR` is the root this cockpit
+    is reading so the woken lane lands where it is watching.
+    """
+    out = {}
+    for name, value in environ.items():
+        if name.startswith("GSP_") or name in ("LAUNCH_DIR",
+                                               "LAUNCH_GSP"):
+            continue
+        out[name] = value
+    out.update(record.get("env") or {})
+    out["LAUNCH_DIR"] = root
+    out["LAUNCH_GSP"] = record["gsp"]
+    for name in WAKE_STRIP:
+        out.pop(name, None)
+    return out
+
+
+def _launcher():
+    """FR-032: wake goes through `scripts/launch`, so this module
+    needs one subprocess - and exactly one.
+
+    `subprocess` is imported HERE and nowhere else, and never at
+    module scope, exactly as `curses` is in `_curses()`: the refresh
+    path cannot reach a name it cannot see (FR-018), and
+    `tests/cockpit` names this function as the only one that may hold
+    it.
+    """
+    import subprocess
+    return subprocess
+
+
+def run_launcher(launcher, tag, argv, env, cwd):
+    """`scripts/launch <tag> -- <argv..>`, and nothing else.
+
+    No shell: the argv is a list, so nothing in a recorded argument
+    is re-interpreted. Returns (rc, output), with the launcher's own
+    stderr folded into its stdout because its refusals print there.
+    """
+    sub = _launcher()
+    work = cwd if cwd and os.path.isdir(cwd) else None
+    try:
+        done = sub.run([launcher, tag, "--"] + list(argv), env=env,
+                       cwd=work, stdin=sub.DEVNULL, stdout=sub.PIPE,
+                       stderr=sub.STDOUT, text=True,
+                       timeout=LAUNCH_TIMEOUT)
+    except sub.TimeoutExpired:
+        return (124, "the launcher did not return within %ds"
+                % LAUNCH_TIMEOUT)
+    except OSError as exc:
+        return (126, "the launcher could not be run: %s" % exc)
+    return (done.returncode, done.stdout or "")
+
+
+def wake_hint(target_id, text):
+    return ["  confirm with:",
+            "    gsp cockpit wake %s --confirm '%s'" % (target_id, text)]
+
+
+def do_wake(snapshot, node_id, confirm, environ):
+    """FR-031 to FR-035, as one function both faces call (FR-037).
+
+    Returns (rc, lines). The order below is the requirement's: the
+    four conditions over the snapshot the operator saw, the
+    confirmation naming the exact target, then ALL FOUR again over a
+    snapshot built at the moment of execution, and only then the
+    launcher. A target that ended - or was re-created - between the
+    two fails revalidation and the request is dropped.
+    """
+    target, reason = resolve_target(snapshot, node_id)
+    if target is None:
+        return (1, ["gsp cockpit wake: " + reason])
+    cache = audit_cache(target, environ)
+    if not cache:
+        return (1, ["gsp cockpit wake: no cache to write the audit row"
+                    " to - the target names none and $GSP_CACHE is"
+                    " unset, so the wake is refused (FR-035)"])
+    path = os.path.join(cache, AUDIT_NAME)
+    now = snapshot["refreshed_at"]
+    root = snapshot["lanes_root"]
+    tag = target["stream"]["tag"]
+    text = wake_target_text(target)
+    head = ["wake %s" % target["id"], "  target:  %s" % text]
+
+    def refuse(why, rows=()):
+        row = audit_row(target, "wake", OUT_REFUSED, why,
+                        evidence_token(target["stream"]),
+                        environ=environ, now=now)
+        try:
+            append_audit(path, row)
+        except OSError as exc:
+            return (1, ["gsp cockpit wake: refused - the audit row"
+                        " cannot be written to %s: %s (FR-035)"
+                        % (path, exc.strerror or exc)])
+        return (1, head + ["  refused: %s" % why] + list(rows))
+
+    if environ.get("GSP_LANE"):
+        # ENS-GSP-SKILL-001 FR-023: a lane never starts another lane.
+        # `wake_env` strips the marker, so the launcher cannot see it
+        # and the refusal has to be this one, before the gate.
+        return refuse("GSP_LANE is set - a lane cannot wake another"
+                      " lane; end this lane and wake from the"
+                      " operator session")
+    gate = wake_gate(snapshot, target, read_audit(path))
+    if gate is not None:
+        return refuse(gate)
+    if not confirm:
+        # FR-032: no confirmation, no execution. The refusal names the
+        # exact target so the operator can confirm by copying it.
+        return refuse("a confirmation naming the exact target is"
+                      " required (FR-032)", wake_hint(target["id"], text))
+    given = confirm.strip()
+    if given != text:
+        if (given.rpartition(" started=")[0]
+                == text.rpartition(" started=")[0]):
+            # FR-032/FR-033: the same project, run, tag and command,
+            # and a DIFFERENT lane. The tag was re-created between
+            # the confirmation and the execution, so the request is
+            # dropped rather than sent to the lane now holding it.
+            return refuse("the tag was re-created between the"
+                          " confirmation and the execution; the"
+                          " request is dropped rather than sent to a"
+                          " replacement lane")
+        return refuse("the confirmation names '%s', not this target"
+                      % given)
+
+    # FR-032: revalidate at the moment of execution, over a snapshot
+    # built now - not the one the confirmation was written against.
+    fresh = build_snapshot(root)
+    live, why = resolve_target(fresh, node_id)
+    if live is None:
+        return refuse("the target is gone at execution: %s" % why)
+    if wake_target_text(live) != text:
+        # FR-032/FR-033: a target that ended - or a tag re-created -
+        # in the window is a DIFFERENT lane, and the request is
+        # dropped rather than sent to the replacement holding the tag.
+        return refuse("the target changed between the confirmation and"
+                      " the execution; the request is dropped rather"
+                      " than sent to a replacement lane")
+    target = live
+    now = fresh["refreshed_at"]
+    gate = wake_gate(fresh, live, read_audit(path))
+    if gate is not None:
+        return refuse("revalidation at execution: %s" % gate)
+
+    record, argv = wake_argv(live["stream"])
+    launcher = launcher_path(record)
+    if launcher is None:
+        return refuse("cannot find skills/gsp-operator/scripts/launch"
+                      " in %s" % " or ".join(launcher_candidates(record)))
+    try:
+        audit_writable(path)
+    except OSError as exc:
+        return (1, ["gsp cockpit wake: refused - the audit row cannot"
+                    " be written to %s: %s, so nothing was started"
+                    " (FR-035)" % (path, exc.strerror or exc)])
+    rc, output = run_launcher(launcher, live["stream"]["tag"], argv,
+                              wake_env(record, fresh["lanes_root"],
+                                       environ),
+                              record.get("cwd"))
+    printed = [line for line in output.splitlines() if line.strip()]
+    if rc != 0 or not any(line.startswith("log:") for line in printed):
+        return refuse("the launcher exited %d: %s"
+                      % (rc, "; ".join(printed) or "no output"))
+    # FR-033: `accepted` is the launcher exiting 0 and printing its
+    # paths. `observed running` is a LATER refresh, so this row cannot
+    # claim it - it records WHICH lane was started instead.
+    woke = lane_started(root, tag)
+    row = audit_row(live, "wake", OUT_ACCEPTED, None,
+                    evidence_token(live["stream"]), woke, environ, now)
+    try:
+        append_audit(path, row)
+    except OSError as exc:
+        return (1, head + ["  accepted, BUT the audit row could not be"
+                           " written to %s: %s" % (path, exc.strerror
+                                                   or exc)])
+    return (0, head + [
+        "  accepted: yes - the launcher exited 0 and printed its paths",
+        "  started:  %s" % (woke or UNKNOWN)]
+        + ["  %s" % line for line in printed]
+        + ["  observed running: not yet - a later refresh reports it,"
+           " and `gsp cockpit ping %s` is that refresh (FR-033)"
+           % live["id"]])
+
+
+def perform_action(action, root, environ, now=None):
+    """FR-037: the ONE path both faces take.
+
+    The TUI's `p` and `w` add no path of their own - `apply_key` only
+    records the action, because FR-021 keeps it pure, the driver calls
+    this, and `gsp cockpit ping` and `gsp cockpit wake` call this with
+    the same dict. So the key path and the CLI path produce identical
+    audit rows for one target.
+    """
+    snapshot = build_snapshot(root, now=now)
+    if (action or {}).get("kind") == "ping":
+        return do_ping(snapshot, action.get("target"), environ)
+    return do_wake(snapshot, (action or {}).get("target"),
+                   (action or {}).get("confirm"), environ)
+
+
+# =====================================================================
+# The terminal UI (FR-021 to FR-029, §6.2 to §6.6)
+#
+# `render` is a pure function of (snapshot, ui_state, width, height)
+# returning a grid of text rows: no terminal, no `curses` call, no
+# clock read and no file read (FR-021). `curses` is named in exactly
+# one function in this module, `_curses()` below, which only the
+# driver calls - so every layout, breakpoint, truncation, colour
+# decision and empty state is driven headlessly by tests/cockpit.
+#
+# `render_cells` decides; `render` joins its rows and `render_spans`
+# carries its colours alone, split out because a colour decision is
+# one FR-026 binds and a `list[str]` cannot carry one.
+# =====================================================================
+# §6.5's five colours, and the one that is no decision at all.
+GRAY = "gray"      # structure
+CYAN = "cyan"      # focus
+GREEN = "green"    # healthy
+AMBER = "amber"    # waiting, or a suspected stall
+RED = "red"        # failure
+PLAIN = "plain"
+
+# FR-026: Agent Deck's glyph conventions, taken as conventions (§6.5),
+# each with the ASCII fallback `NO_COLOR` or an unrenderable terminal
+# selects.
+STATE_SYMBOL = {
+    "starting": ("○", "o"),          # idle
+    "running": ("●", "*"),           # running
+    "waiting": ("◐", "~"),           # waiting
+    "stall-suspected": ("◐", "~"),
+    "finished": ("■", "#"),          # stopped
+    "needs-owner": ("◐", "~"),
+    "failed": ("✕", "x"),            # error
+    "orphaned": ("✕", "x"),
+}
+# FR-026: the word beside the hue, so no state is carried by hue
+# alone and the monochrome rendering states every state in words.
+# Each is distinct, and none is wider than the row's state field.
+STATE_WORD = {
+    "starting": "starting",
+    "running": "running",
+    "waiting": "waiting",
+    "stall-suspected": "stall?",
+    "finished": "finished",
+    "needs-owner": "needs-owner",
+    "failed": "failed",
+    "orphaned": "orphaned",
+}
+STATE_COLOR = {
+    "starting": GRAY,
+    "running": GREEN,
+    "waiting": AMBER,
+    "stall-suspected": AMBER,
+    "finished": GRAY,
+    "needs-owner": AMBER,
+    "failed": RED,
+    # An orphan's outcome was never written and never will be (§5.3),
+    # so it is red by hue and `orphaned` by word - never `failed`.
+    "orphaned": RED,
+}
+# The order a group row rolls its members up in: the state the
+# operator must see first wins. Pure, so a rollup cannot reorder a
+# row (FR-024).
+URGENCY = ("failed", "orphaned", "needs-owner", "stall-suspected",
+           "waiting", "running", "starting", "finished")
+OPEN_MARK = ("▾", "v")               # the chevrons of §6.5
+SHUT_MARK = ("▸", ">")
+BAR_MARK = ("│", "|")                # the one-cell border
+ELLIPSIS = ("…", "...")
+TABS = ("Overview", "Events", "Log", "Plan")
+NO_CONTEXT = "No context reported"
+STATE_WIDTH = 11                          # `needs-owner` is the widest
+AGE_WIDTH = 6
+# The row's own fixed columns: the selection marker, the chevron,
+# the symbol and the three single-space gutters, plus the compact
+# state and the age. Everything left over is the name.
+ROW_CHROME = 1 + 1 + 1 + 1 + 1 + STATE_WIDTH + 1 + AGE_WIDTH
+CHROME = 4                                # header, rule, status, footer
+MIN_WIDTH = 40
+MIN_HEIGHT = 12
+PREVIEW_EVENTS = 8
+
+# FR-029: three empty states, three distinct messages. "cannot read"
+# is not "no lanes" and neither is "loading".
+EMPTY_TEXT = {
+    "loading": "Loading - the first snapshot has not been built yet",
+    "no-lanes": "No lanes - the lanes root holds no run directory",
+    "cannot-read": "Cannot read the lanes root",
+}
+
+
+def ui_flags(environ):
+    """§6.5: `NO_COLOR` and a terminal that cannot render the glyphs
+    each select the ASCII fallback, and monochrome states every state
+    in words. Read from a mapping the DRIVER passes in, so `render`
+    itself still reads no environment (FR-021).
+    """
+    no_color = environ.get("NO_COLOR") is not None
+    term = (environ.get("TERM") or "").lower()
+    dumb = term in ("", "dumb")
+    charset = (environ.get("LC_ALL") or environ.get("LC_CTYPE")
+               or environ.get("LANG") or "")
+    return {"color": not (no_color or dumb),
+            "ascii": no_color or dumb or "utf" not in charset.lower()}
+
+
+def new_ui_state(flags=None):
+    """The UI state FR-024 requires to survive a refresh. Held by the
+    driver, never by the snapshot, and never written to disk (§4).
+    """
+    flags = flags or {"color": True, "ascii": False}
+    return {
+        "selected": None,
+        "expanded": set(),
+        "tab": TABS[0],
+        "focus": "tree",
+        "detail": False,
+        "help": False,
+        "editing": False,
+        "buffer": "",
+        "search": "",
+        "attention_only": False,
+        "status": None,
+        "quit": False,
+        # FR-037: `apply_key` RECORDS an action and performs none - it
+        # is pure (FR-021), so the driver is what calls
+        # `perform_action`. `confirm` holds FR-032's dialog while it
+        # is up, and owns every key for as long as it is.
+        "action": None,
+        "confirm": None,
+        "loading": True,
+        "color": bool(flags.get("color", True)),
+        "ascii": bool(flags.get("ascii", False)),
+    }
+
+
+def copy_ui_state(ui_state):
+    """A new state, so `apply_key` mutates nothing its caller holds."""
+    out = dict(ui_state)
+    out["expanded"] = set(ui_state.get("expanded") or ())
+    pending = ui_state.get("confirm")
+    out["confirm"] = dict(pending) if pending else None
+    return out
+
+
+def mark(pair, ui_state):
+    """One glyph, or its ASCII fallback (FR-026)."""
+    return pair[1] if ui_state.get("ascii") else pair[0]
+
+
+def stream_attention(stream):
+    """The streams the header counts and `!` filters to: a suspected
+    stall, or a lane whose outcome needs the owner's eye.
+    """
+    if stream.get("stall_suspected", {}).get("value"):
+        return True
+    return stream["lifecycle"]["value"] in ("needs-owner", "failed",
+                                            "orphaned")
+
+
+def default_expanded(snapshot):
+    """FR-024: finished groups are collapsed by default, and attempts
+    are hidden until expanded (FR-022) - so no stream is ever in the
+    set this returns.
+    """
+    out = set()
+    if not snapshot:
+        return out
+    for project in snapshot["projects"]:
+        live = False
+        for run in project["runs"]:
+            states = [stream["state"]["value"] for stream in run["streams"]]
+            if any(s != "finished" for s in states):
+                out.add("%s/%s" % (project["id"], run["id"]))
+                live = True
+        if live:
+            out.add(project["id"])
+    return out
+
+
+def rollup(states):
+    """A group row's own compact state: the member state the operator
+    must see first. A pure ordering, so no row reorders (FR-024).
+    """
+    for name in URGENCY:
+        if name in states:
+            return name
+    return "finished"
+
+
+def _keep(stream, want_attention, query):
+    if want_attention and not stream_attention(stream):
+        return False
+    if query and query not in stream["tag"].lower():
+        return False
+    return True
+
+
+def attempt_row(stream, attempt, refreshed_at, depth):
+    """One attempt row. Its age comes from the SNAPSHOT's own refresh
+    timestamp, never from the clock (FR-021).
+    """
+    klass = attempt["class"]["value"]
+    code = attempt["exit"]["value"]
+    if klass == "ok" or code == "0":
+        state = "finished"
+    elif klass is not None or code is not None:
+        state = "failed"
+    else:
+        state = "starting"
+    epoch = iso_to_epoch(attempt["at"]["value"])
+    age = None
+    if epoch is not None and refreshed_at is not None:
+        age = max(0.0, refreshed_at - epoch)
+    return {
+        "id": "%s/%s" % (stream["id"], attempt["id"]),
+        "kind": "attempt", "depth": depth, "name": attempt["id"],
+        "state": state, "word": klass or attempt["kind"],
+        "age": age, "open": None, "node": attempt,
+        "parent": stream["id"],
+    }
+
+
+def tree_nodes(snapshot, ui_state):
+    """Every row the left tree shows, in the SNAPSHOT's own order.
+
+    FR-024: the order is the snapshot's - by id, never by state - so
+    nothing reorders while live, and the attention filter keeps a
+    match's ancestors visible by keeping the group whose member
+    matched.
+    """
+    if not snapshot:
+        return []
+    expanded = set(ui_state.get("expanded") or ())
+    want = bool(ui_state.get("attention_only"))
+    query = (ui_state.get("search") or "").strip().lower()
+    at = snapshot.get("refreshed_at")
+    out = []
+    for project in snapshot["projects"]:
+        kids = []
+        for run in project["runs"]:
+            run_id = "%s/%s" % (project["id"], run["id"])
+            grand = []
+            for stream in run["streams"]:
+                if not _keep(stream, want, query):
+                    continue
+                shows = stream["id"] in expanded
+                row = {
+                    "id": stream["id"], "kind": "stream", "depth": 2,
+                    "name": stream["tag"],
+                    "state": stream["state"]["value"],
+                    "word": None,
+                    "age": stream["progress"]["age_seconds"]["value"],
+                    "open": shows if stream["attempts"] else None,
+                    "node": stream, "parent": run_id,
+                }
+                grand.append(row)
+                if shows:
+                    for attempt in stream["attempts"]:
+                        grand.append(attempt_row(stream, attempt, at, 3))
+            if not grand:
+                continue
+            states = [r["state"] for r in grand if r["kind"] == "stream"]
+            ages = [r["age"] for r in grand if r["age"] is not None]
+            shows = run_id in expanded
+            kids.append(({
+                "id": run_id, "kind": "run", "depth": 1,
+                "name": run["id"], "state": rollup(states), "word": None,
+                "age": min(ages) if ages else None, "open": shows,
+                "node": run, "parent": project["id"],
+            }, grand if shows else []))
+        if not kids:
+            continue
+        states = [row["state"] for row, _ in kids]
+        ages = [row["age"] for row, _ in kids if row["age"] is not None]
+        shows = project["id"] in expanded
+        out.append({
+            "id": project["id"], "kind": "project", "depth": 0,
+            "name": project["id"], "state": rollup(states), "word": None,
+            "age": min(ages) if ages else None, "open": shows,
+            "node": project, "parent": None,
+        })
+        if not shows:
+            continue
+        for row, grand in kids:
+            out.append(row)
+            out.extend(grand)
+    return out
+
+
+# ---------------------------------------------------------------------
+# Layout (FR-022, FR-027, §6.3, §6.4)
+# ---------------------------------------------------------------------
+def layout_for(width, height):
+    """FR-027: §6.4's four breakpoints, and nothing between them."""
+    if width < MIN_WIDTH or height < MIN_HEIGHT:
+        return "hint"
+    if width < 80:
+        return "compact"
+    if width < 120 or height < 28:
+        return "narrow"
+    return "split"
+
+
+def tree_width(width, layout="split"):
+    """FR-022: 32-38% of the width. 35% in the split, the low end of
+    the band in the narrow one, where every column of the preview is
+    worth more.
+    """
+    share = 0.33 if layout == "narrow" else 0.35
+    return max(ROW_CHROME + 1, int(width * share))
+
+
+def truncate(text, limit, ui_state):
+    """A long name truncates HERE and appears whole in the preview
+    (§6.3). The marker is a glyph or its ASCII fallback (FR-026).
+    """
+    text = "" if text is None else str(text)
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    tail = mark(ELLIPSIS, ui_state)
+    if limit <= len(tail):
+        return text[:limit]
+    return text[:limit - len(tail)] + tail
+
+
+def cell(text, color=PLAIN):
+    return {"text": text, "color": color}
+
+
+def cells(text, color=PLAIN):
+    return [cell(text, color)]
+
+
+def cells_width(row):
+    return sum(len(c["text"]) for c in row)
+
+
+def clip(row, limit):
+    """One cell list, held to exactly `limit` columns."""
+    out, used = [], 0
+    for item in row:
+        if used >= limit:
+            break
+        text = item["text"][:limit - used]
+        if text:
+            out.append(cell(text, item["color"]))
+            used += len(text)
+    if used < limit:
+        out.append(cell(" " * (limit - used), PLAIN))
+    return out
+
+
+def grid(rows, width, height):
+    """Exactly `height` rows of exactly `width` columns (FR-021)."""
+    out = [clip(row, width) for row in rows[:height]]
+    while len(out) < height:
+        out.append(clip([], width))
+    return out
+
+
+def fit(rows, count, width):
+    out = list(rows[:count])
+    while len(out) < count:
+        out.append(clip([], width))
+    return out
+
+
+def age_cell(seconds):
+    """The row's fourth field: the age of the last progress event, or
+    a dash where no event has one (FR-023, FR-014).
+    """
+    if seconds is None:
+        return "-".rjust(AGE_WIDTH)
+    return age_text(seconds)[:AGE_WIDTH].rjust(AGE_WIDTH)
+
+
+def row_cells(row, width, selected, ui_state):
+    """FR-023's row shape, in order: a symbol, the name, a compact
+    state, and the age of the last progress event. The selection
+    marker leads it, so the selected row is visible in monochrome too
+    (FR-026).
+    """
+    focus = ui_state.get("focus") == "tree"
+    picked = row["id"] == selected
+    indent = "  " * row["depth"]
+    if row["open"] is None:
+        chevron = " "
+    else:
+        chevron = mark(OPEN_MARK if row["open"] else SHUT_MARK, ui_state)
+    symbol = mark(STATE_SYMBOL.get(row["state"], ("?", "?")), ui_state)
+    word = row["word"] or STATE_WORD.get(row["state"], UNKNOWN)
+    name_width = width - ROW_CHROME - len(indent)
+    name = truncate(row["name"], name_width, ui_state).ljust(
+        max(0, name_width))
+    color = STATE_COLOR.get(row["state"], PLAIN)
+    return [
+        cell(">" if picked else " ", CYAN if picked and focus else GRAY),
+        cell(indent, GRAY),
+        cell(chevron, GRAY),
+        cell(symbol, color),
+        cell(" ", PLAIN),
+        cell(name, CYAN if picked else PLAIN),
+        cell(" ", PLAIN),
+        cell(word[:STATE_WIDTH].ljust(STATE_WIDTH), color),
+        cell(" ", PLAIN),
+        cell(age_cell(row["age"]), GRAY),
+    ]
+
+
+def selected_id(nodes, ui_state):
+    """FR-024: the selection survives a refresh, because it is held in
+    the UI state and only falls back when the row it names is gone.
+    """
+    want = ui_state.get("selected")
+    for row in nodes:
+        if row["id"] == want:
+            return want
+    return nodes[0]["id"] if nodes else None
+
+
+def scroll_top(nodes, selected, body):
+    """The first visible row. Derived from the selection every time,
+    so no scroll offset can survive a refresh and hide it.
+    """
+    index = 0
+    for position, row in enumerate(nodes):
+        if row["id"] == selected:
+            index = position
+            break
+    if index < body:
+        return 0
+    return min(index - body + 1 + body // 2, max(0, len(nodes) - body))
+
+
+# ---------------------------------------------------------------------
+# The header, the rule, the status row and the footer (FR-023, FR-028)
+# ---------------------------------------------------------------------
+def header_cells(snapshot, ui_state, width, selected=None):
+    """FR-023: the project and run, the live-or-stale state, and the
+    attention count.
+    """
+    parts = (selected or "").split("/")
+    project = parts[0] if parts and parts[0] else UNKNOWN
+    run = parts[1] if len(parts) > 1 else "-"
+    live = "stale" if (snapshot or {}).get("stale") else "live"
+    count = (snapshot or {}).get("attention") or 0
+    tail = [cell("  ", PLAIN),
+            cell(live, AMBER if live == "stale" else GREEN),
+            cell("  attn ", GRAY),
+            cell(str(count), RED if count else GRAY)]
+    # All four fields are reserved (FR-023): the state and count give
+    # the tail its room first since no row can reconstruct them, then
+    # the run truncates before the project surrenders its columns too.
+    head = [cell("cockpit ", GRAY), cell("", CYAN),
+            cell("  run ", GRAY), cell("", CYAN)]
+    room = width - cells_width(head) - cells_width(tail)
+    run = truncate(run, max(1, min(12, room - 1)), ui_state)
+    head[3] = cell(run, CYAN)
+    head[1] = cell(truncate(project, max(1, room - len(run)), ui_state),
+                   CYAN)
+    return clip(head + tail, width)
+
+
+def tree_heading(ui_state, width):
+    """The left pane's own rule row, and the text field §6.6 puts
+    there: while it is editing it OWNS every key (FR-028), so it is
+    always on screen while it does.
+    """
+    if ui_state.get("editing"):
+        return clip([cell("/", CYAN), cell(ui_state.get("buffer") or "",
+                                           PLAIN), cell("_", CYAN)], width)
+    bits = []
+    if ui_state.get("search"):
+        bits.append("/" + ui_state["search"])
+    if ui_state.get("attention_only"):
+        bits.append("!attention")
+    text = "  ".join(bits) if bits else "project / run / stream"
+    return clip(cells(text, GRAY), width)
+
+
+def tab_cells(ui_state, width):
+    """FR-022's four tabs. The active one is bracketed as well as
+    coloured, so the focus is never carried by hue alone (FR-026).
+    """
+    row = []
+    focus = ui_state.get("focus") == "preview"
+    for index, name in enumerate(TABS, 1):
+        active = name == ui_state.get("tab")
+        label = "%d %s" % (index, name)
+        row.append(cell("[" if active else " ", GRAY))
+        row.append(cell(label, CYAN if active and focus else
+                        (PLAIN if active else GRAY)))
+        row.append(cell("]" if active else " ", GRAY))
+    return clip(row, width)
+
+
+def status_cells(ui_state, width, selected=None):
+    """FR-028: every command shows its target before it runs and its
+    outcome after. With no command pending this row carries the
+    selected node's own address, which is what §6.1 asks the TUI to
+    show so the two faces can be compared by hand.
+    """
+    text = ui_state.get("status")
+    if text:
+        return clip(cells(text, AMBER), width)
+    return clip([cell("id ", GRAY), cell(selected or UNKNOWN, PLAIN)], width)
+
+
+# FR-028's key map, as the footer prints it, in §6.6's own order. `p`
+# pings and `w` wakes (FR-037), so the map names them both rather than
+# the `n/a` the read-only release printed.
+FOOTER_KEYS = (("j/k", "move"), ("h/l", "fold"), ("tab", "focus"),
+               ("enter", "open"), ("1-4", "tab"), ("/", "find"),
+               ("!", "attn"), ("p", "ping"), ("w", "wake"),
+               ("?", "help"), ("q", "quit"))
+EDIT_KEYS = (("type", "search"), ("enter", "apply"), ("esc", "cancel"))
+HELP_KEYS = (("esc", "close"), ("q", "quit"))
+# FR-032's dialog owns every key while it is up, exactly as the search
+# field does, so a stray key cannot wake anything.
+CONFIRM_KEYS = (("y", "wake it"), ("n", "cancel"), ("esc", "cancel"))
+
+
+def footer_rows(ui_state, width):
+    """FR-023: the keys that apply RIGHT NOW - every one of them.
+
+    §6.6's map is the same map at 40 columns as at 160, and an
+    operator in §6.4's compact band needs `h/l`, Enter, `/` and `!`
+    as much as one in the split does, so where the applicable keys do
+    not fit on one row the footer takes a second and a third rather
+    than dropping a key. `render_cells` pays for the extra rows out
+    of the body, so the grid is still exactly `height` rows.
+    """
+    if ui_state.get("editing"):
+        pairs = EDIT_KEYS
+    elif ui_state.get("confirm"):
+        pairs = CONFIRM_KEYS
+    elif ui_state.get("help"):
+        pairs = HELP_KEYS
+    else:
+        pairs = FOOTER_KEYS
+    out, line = [], []
+    for pair in pairs:
+        text = "%s %s" % pair
+        if line and len("  ".join(line + [text])) > width:
+            out.append(clip(cells("  ".join(line), GRAY), width))
+            line = []
+        line.append(text)
+    out.append(clip(cells("  ".join(line), GRAY), width))
+    return out
+
+
+# ---------------------------------------------------------------------
+# The preview's four tabs (FR-022, FR-025, §6.3)
+# ---------------------------------------------------------------------
+def field_rows(pairs, width, label_width=13):
+    """A label column and a value column, the value wrapped rather
+    than truncated - a long name truncates in the tree and appears
+    WHOLE here (§6.3).
+    """
+    out = []
+    for label, value, color in pairs:
+        text = UNKNOWN if value is None else str(value)
+        room = max(1, width - label_width)
+        first = True
+        while text or first:
+            out.append([cell(("%s " % label if first else "").ljust(
+                label_width), GRAY), cell(text[:room], color)])
+            text = text[room:]
+            first = False
+    return out
+
+
+def detail_text(detail):
+    """One event's detail, as pairs. A nested map - the case file's
+    finding statuses are one - is flattened rather than printed as the
+    Python object it arrived as.
+    """
+    out = []
+    for name, value in sorted((detail or {}).items()):
+        if value is None or value == {}:
+            continue
+        if isinstance(value, dict):
+            inner = " ".join("%s=%s" % kv for kv in sorted(value.items()))
+            out.append("%s[%s]" % (name, inner))
+        else:
+            out.append("%s=%s" % (name, value))
+    return " ".join(out)
+
+
+def evidence_of(stream):
+    """FR-025: the progress evidence, with its age AND its exact
+    timestamp - the one the snapshot itself carries.
+    """
+    last = stream["progress"]["last"]
+    age = age_text(stream["progress"]["age_seconds"]["value"])
+    if not last:
+        return (None, None)
+    return ("%s ago  %s" % (age, last["time"]),
+            "%s %s %s" % (last["source"], last["kind"],
+                          detail_text(last["detail"])))
+
+
+def current_step(stream):
+    """FR-025's current step, from the newest event that names one. A
+    guess is never made and no model is called to fill it (§6.3).
+    """
+    for item in reversed(stream["progress"]["events"]):
+        detail = item["detail"] or {}
+        if item["kind"] == "checkpoint":
+            return "%s round %s iteration %s" % (
+                detail.get("phase") or UNKNOWN, detail.get("round")
+                or UNKNOWN, detail.get("iteration") or UNKNOWN)
+        if item["kind"] == "model-call":
+            return "%s on %s (%s)" % (detail.get("recipe") or UNKNOWN,
+                                      detail.get("rung") or UNKNOWN,
+                                      detail.get("class") or UNKNOWN)
+        if item["kind"] == "round-posted":
+            return "round %s posted" % (detail.get("round") or UNKNOWN)
+    return None
+
+
+def objective_of(stream, run):
+    """FR-025's objective: the run this stream serves and the command
+    it was started with. Both are the snapshot's own values; neither
+    is synthesised from a PR body (FR-014).
+    """
+    argv = stream["argv"]["value"]
+    command = " ".join(argv) if argv else stream["command"]["value"]
+    if run is None and command is None:
+        return None
+    where = None
+    if run is not None:
+        if run["kind"] == "pr" and run["pr"]["value"]:
+            where = "PR %s" % run["pr"]["value"]
+        elif run["kind"] == "spec" and run["spec"]["value"]:
+            where = run["spec"]["value"]
+    if where is None and command is None:
+        return None
+    if where is None:
+        return "%s (no run linked)" % command
+    if command is None:
+        return where
+    return "%s - %s" % (where, command)
+
+
+def blocker_of(stream):
+    """FR-025's blocker or wait reason. The reason is ALWAYS shown
+    with the wait, because a wait with no reason is the ambiguity this
+    unit exists to remove (§5.5).
+    """
+    reason = stream["wait_reason"]["value"]
+    if isinstance(reason, dict):
+        return "waiting: %s" % (reason.get("evidence") or reason.get("kind"))
+    if stream["lifecycle"]["value"] == "needs-owner":
+        return "needs the owner: gsp skeptic clears exit 7"
+    if stream["stall_suspected"]["value"]:
+        return "stall suspected past %ss, clock %s" % (
+            stream["stall_threshold_seconds"]["value"],
+            stream["clock_continuity"]["value"])
+    if stream["lifecycle"]["value"] == "orphaned":
+        return "orphaned: the supervisor wrote no outcome"
+    return None
+
+
+def outcome_of(stream):
+    """FR-025's last command outcome, from the `status` file alone."""
+    code = stream["exit"]["value"]
+    if code is None:
+        return "%s - no exit code written yet" % stream["lifecycle"]["value"]
+    label = stream["signal"]["value"]
+    return "exit=%s%s - %s" % (code, " " + label if label else "",
+                               stream["lifecycle"]["value"])
+
+
+def stream_overview(stream, run, width):
+    """FR-025: the objective, the current step, the health and progress
+    evidence with ages and exact timestamps, the blocker or wait
+    reason, the recent events and the last command's outcome.
+    """
+    objective = objective_of(stream, run)
+    step = current_step(stream)
+    rows = []
+    if objective is None and step is None:
+        # FR-025: the exact phrase, and no model is called to fill it.
+        rows += field_rows([("context", NO_CONTEXT, AMBER)], width)
+    else:
+        rows += field_rows([("objective", objective or NO_CONTEXT, PLAIN),
+                            ("step", step or NO_CONTEXT, PLAIN)], width)
+    when, what = evidence_of(stream)
+    state = stream["state"]["value"]
+    word = STATE_WORD.get(state, state)
+    pairs = [
+        # §6.3: a long name truncates in the tree and appears WHOLE
+        # here, which is why the tag has a field of its own.
+        ("stream", stream["tag"], CYAN),
+        ("state", word if word == state else "%s (%s)" % (word, state),
+         STATE_COLOR.get(state, PLAIN)),
+        ("lifecycle", stream["lifecycle"]["value"], GRAY),
+        ("health", "%s  %s" % (stream["health"]["value"],
+                               stream["health_basis"]["value"]),
+         GREEN if stream["health"]["value"] == "alive" else GRAY),
+        ("pid", "%s  pgrp %s" % (shown(stream["pid"]),
+                                 shown(stream["pgrp"])), GRAY),
+        ("progress", when or NO_CONTEXT, PLAIN),
+        ("evidence", what or NO_CONTEXT, GRAY),
+        ("blocker", blocker_of(stream) or "none", AMBER),
+        ("outcome", outcome_of(stream), PLAIN),
+        ("started", shown(stream["started"]), GRAY),
+        ("run id", shown(stream["run_id"]), GRAY),
+        ("pr title", shown(stream["pr_title"]), GRAY),
+        ("id", stream["id"], CYAN),
+    ]
+    rows += field_rows(pairs, width)
+    rows.append(cells("recent events", GRAY))
+    rows += event_rows(stream, PREVIEW_EVENTS)
+    for reason in stream["stale_reasons"]:
+        rows.append(cells("stale: " + reason, AMBER))
+    return rows
+
+
+def event_rows(stream, limit=None):
+    """§6.3's Events tab, and the Overview's recent events: NEWEST
+    LAST, exactly as `gsp cockpit events` prints them (FR-017).
+    """
+    items = stream["progress"]["events"]
+    if limit is not None:
+        items = items[-limit:]
+    if not items:
+        return [cells(NO_CONTEXT, AMBER)]
+    out = []
+    for item in items:
+        out.append([cell(item["time"][:19] + " ", GRAY),
+                    cell(item["kind"] + " ", PLAIN),
+                    cell(detail_text(item["detail"]), GRAY)])
+    return out
+
+
+def log_rows(stream, width):
+    """§6.3's Log tab: the lane's own tail, already redacted by §5.8
+    before it reached the snapshot (FR-016).
+    """
+    if not stream["preview"]:
+        return [cells(NO_CONTEXT, AMBER)]
+    return [cells(line[:width], PLAIN) for line in stream["preview"]]
+
+
+def plan_rows(stream, width):
+    """§6.3's Plan tab: the checkpoint the loop writes and the case
+    file's finding statuses - the plan the run is working through, read
+    and never written (§0.3).
+    """
+    checkpoint, case = None, None
+    for item in stream["progress"]["events"]:
+        if item["kind"] == "checkpoint":
+            checkpoint = item
+        elif item["kind"] == "case":
+            case = item
+    if checkpoint is None and case is None:
+        return [cells(NO_CONTEXT, AMBER)]
+    pairs = []
+    if checkpoint is not None:
+        detail = checkpoint["detail"] or {}
+        for name in ("phase", "round", "iteration", "sha"):
+            pairs.append((name, detail.get(name), PLAIN))
+        pairs.append(("checkpoint", checkpoint["time"], GRAY))
+    if case is not None:
+        detail = case["detail"] or {}
+        statuses = detail.get("statuses") or {}
+        pairs.append(("findings", "  ".join(
+            "%s=%s" % kv for kv in sorted(statuses.items())) or "none",
+            AMBER if statuses else GRAY))
+        pairs.append(("reviewed", detail.get("last_reviewed_sha"), GRAY))
+    return field_rows(pairs, width)
+
+
+def group_overview(kind, node, width):
+    """A project, a run or an attempt node's own overview, over the
+    same snapshot values `gsp cockpit inspect` prints (FR-019).
+    """
+    if kind == "project":
+        pairs = [("repo", shown(node["repo"]), PLAIN),
+                 ("cache", shown(node["cache"]), GRAY),
+                 ("runs", len(node["runs"]), GRAY),
+                 ("id", node["id"], CYAN)]
+    elif kind == "run":
+        pairs = [("kind", node["kind"], PLAIN),
+                 ("pr", shown(node["pr"]), PLAIN),
+                 ("spec", shown(node["spec"]), PLAIN),
+                 ("pr title", shown(node["pr_title"]), GRAY),
+                 ("pr state", shown(node["pr_state"]), GRAY),
+                 ("streams", len(node["streams"]), GRAY)]
+    else:
+        pairs = [("kind", node["kind"], PLAIN),
+                 ("at", shown(node["at"]), GRAY),
+                 ("recipe", shown(node["recipe"]), PLAIN),
+                 ("class", shown(node["class"]), PLAIN),
+                 ("exit", shown(node["exit"]), PLAIN),
+                 ("seconds", shown(node["seconds"]), GRAY),
+                 ("run id", shown(node["run_id"]), GRAY),
+                 ("capture", shown(node["capture"]), GRAY)]
+    return field_rows(pairs, width)
+
+
+def preview_rows(ui_state, nodes, selected, width, body):
+    """The right pane, under the tab FR-022 names. Exactly `body` rows
+    back, so the grid stays rectangular whatever the tab holds.
+    """
+    row = next((r for r in nodes if r["id"] == selected), None)
+    if row is None:
+        return fit([cells(NO_CONTEXT, AMBER)], body, width)
+    tab = ui_state.get("tab")
+    kind, node = row["kind"], row["node"]
+    if kind != "stream":
+        out = (group_overview(kind, node, width)
+               if tab == TABS[0] else [cells(NO_CONTEXT, AMBER)])
+    elif tab == TABS[1]:
+        out = event_rows(node)
+    elif tab == TABS[2]:
+        out = log_rows(node, width)
+    elif tab == TABS[3]:
+        out = plan_rows(node, width)
+    else:
+        parent = next((r["node"] for r in nodes
+                       if r["id"] == row["parent"]), None)
+        out = stream_overview(node, parent, width)
+    return fit(out, body, width)
+
+
+def help_rows(width):
+    """FR-028's key map in full, including the two FR-037 drives."""
+    pairs = [
+        ("up/down, j/k", "move the selection", PLAIN),
+        ("left/right, h/l", "collapse and expand", PLAIN),
+        ("tab", "change focus", PLAIN),
+        ("enter", "open detail - it never attaches", PLAIN),
+        ("1-4", "Overview, Events, Log, Plan", PLAIN),
+        ("/", "search; the field then owns every key", PLAIN),
+        ("!", "toggle the attention filter", PLAIN),
+        ("esc", "go back, or cancel", PLAIN),
+        ("?", "this help", PLAIN),
+        ("q", "quit, leaving every lane running", PLAIN),
+        ("p", "ping - local, read-only but for its audit row",
+         PLAIN),
+        ("w", "wake - re-launch, after a confirmation", PLAIN),
+    ]
+    return field_rows(pairs, width, 17)
+
+
+def confirm_rows(ui_state, width):
+    """FR-032's dialog, as rows: the exact target, named in full.
+
+    Pure, like every other renderer here - the text it prints was put
+    in the UI state by `apply_key`, which read it off the selected
+    stream, so this function resolves nothing of its own.
+    """
+    pending = ui_state.get("confirm") or {}
+    rows = [cells("wake this target?", AMBER)]
+    for name in ("project", "run", "stream", "command"):
+        rows += field_rows([(name, pending.get(name) or UNKNOWN,
+                             CYAN if name == "stream" else PLAIN)],
+                           width, 9)
+    rows.append(cells("", PLAIN))
+    rows += field_rows([("id", pending.get("target") or UNKNOWN, GRAY)],
+                       width, 9)
+    rows.append(cells("y wakes it; n or esc cancels and starts"
+                      " nothing", GRAY))
+    return rows
+
+
+def summary_text(snapshot):
+    """FR-027's one-line summary, for the breakpoint too small to hold
+    a list at all.
+    """
+    if not snapshot:
+        return EMPTY_TEXT["loading"]
+    total = sum(len(run["streams"]) for project in snapshot["projects"]
+                for run in project["runs"])
+    return "%d streams  %d attention  %s" % (
+        total, snapshot.get("attention") or 0,
+        "stale" if snapshot.get("stale") else "live")
+
+
+def hint_rows(snapshot, ui_state, width):
+    """FR-027: the smallest breakpoint prints a resize hint and a
+    one-line summary rather than crashing, and loses no selection -
+    the selection lives in the UI state this function never touches.
+    """
+    return [cells(truncate("resize: want %dx%d" % (MIN_WIDTH, MIN_HEIGHT),
+                           width, ui_state), AMBER),
+            cells(truncate(summary_text(snapshot), width, ui_state),
+                  GRAY)]
+
+
+def message_rows(key, snapshot, width, body, ui_state):
+    """FR-029: one of three distinct messages, never a shared one."""
+    text = EMPTY_TEXT[key]
+    out = [cells(truncate(text, width, ui_state),
+                 AMBER if key == "cannot-read" else GRAY)]
+    for reason in (snapshot or {}).get("stale_reasons") or []:
+        out.append(cells(truncate(reason, width, ui_state), GRAY))
+    return fit(out, body, width)
+
+
+def list_rows(ui_state, nodes, selected, width, body, layout):
+    """§6.4's two middle bands: a list, with the detail on Enter.
+
+    The 32-38% tree of FR-022 cannot hold FR-023's four-field row for
+    a nested name below 120 columns - at 80 the band tops out at 30
+    columns, 23 of which are the row's own chrome - so §6.4's second
+    row takes its own alternative, the list/detail toggle, and §6.4's
+    third takes the compact list it names. The one visible difference
+    between them: the narrow band has room for the tab bar beside the
+    heading, so the operator can see which tab Enter will open.
+    """
+    if ui_state.get("detail"):
+        rows = [tab_cells(ui_state, width)]
+        rows += preview_rows(ui_state, nodes, selected, width, body)
+        return rows
+    heading = tree_heading(ui_state, width)
+    if layout == "narrow":
+        half = width // 2
+        heading = clip(heading, half) + clip(
+            tab_cells(ui_state, width - half), width - half)
+    rows = [heading]
+    top = scroll_top(nodes, selected, body)
+    for row in nodes[top:top + body]:
+        rows.append(row_cells(row, width, selected, ui_state))
+    return fit(rows, body + 1, width)
+
+
+def split_rows(ui_state, nodes, selected, width, body, layout):
+    """FR-022's split, the >=120-column-and->=28-row band: a 32-38%
+    tree on the left, the four-tab preview on the right, and §6.5's
+    one-cell border between them.
+    """
+    left_width = tree_width(width, layout)
+    right_width = max(1, width - left_width - 1)
+    bar = cells(mark(BAR_MARK, ui_state), GRAY)
+    rows = [clip(tree_heading(ui_state, left_width), left_width)
+            + bar + clip(tab_cells(ui_state, right_width), right_width)]
+    top = scroll_top(nodes, selected, body)
+    left = [row_cells(row, left_width, selected, ui_state)
+            for row in nodes[top:top + body]]
+    right = preview_rows(ui_state, nodes, selected, right_width, body)
+    for index in range(body):
+        here = left[index] if index < len(left) else []
+        rows.append(clip(here, left_width) + bar
+                    + clip(right[index], right_width))
+    return rows
+
+
+def render_cells(snapshot, ui_state, width, height):
+    """FR-021's decision function: a grid of (text, colour) cells.
+
+    Pure. It reads no file, makes no `curses` call and never looks at
+    the clock - every age it prints comes from the snapshot's own
+    `refreshed_at` - and it mutates neither argument, so a refresh
+    cannot move the selection (FR-024).
+    """
+    width = max(1, int(width))
+    height = max(1, int(height))
+    layout = layout_for(width, height)
+    if layout == "hint":
+        return grid(hint_rows(snapshot, ui_state, width), width, height)
+    nodes = tree_nodes(snapshot, ui_state)
+    selected = selected_id(nodes, ui_state)
+    # A footer that wrapped to hold every applicable key is paid for
+    # out of the body, never out of another chrome row (FR-023).
+    foot = footer_rows(ui_state, width)
+    body = max(1, height - CHROME - len(foot) + 1)
+    rows = [header_cells(snapshot, ui_state, width, selected)]
+    if snapshot is None or ui_state.get("loading"):
+        rows.append(clip([], width))
+        rows += message_rows("loading", snapshot, width, body, ui_state)
+    elif ui_state.get("confirm"):
+        # FR-032: the confirmation names the exact target, and takes
+        # the whole body so no row behind it can be mistaken for it.
+        rows.append(clip(cells("confirm wake", AMBER), width))
+        rows += fit(confirm_rows(ui_state, width), body, width)
+    elif ui_state.get("help"):
+        rows.append(clip(cells("help", GRAY), width))
+        rows += fit(help_rows(width), body, width)
+    elif snapshot.get("empty"):
+        rows.append(clip([], width))
+        rows += message_rows(snapshot["empty"], snapshot, width, body,
+                             ui_state)
+    elif not nodes:
+        rows.append(clip(tree_heading(ui_state, width), width))
+        rows += fit([cells("no row matches the filter", GRAY)], body,
+                    width)
+    elif layout == "split":
+        rows += split_rows(ui_state, nodes, selected, width, body, layout)
+    else:
+        rows += list_rows(ui_state, nodes, selected, width, body, layout)
+    rows.append(status_cells(ui_state, width, selected))
+    rows += foot
+    return grid(rows, width, height)
+
+
+def render(snapshot, ui_state, width, height):
+    """FR-021: `render(snapshot, ui_state, width, height) -> rows`.
+
+    The grid above, joined - and the signature §6.2 fixes. The driver
+    paints what this returns and decides nothing of its own.
+    """
+    return ["".join(item["text"] for item in row)
+            for row in render_cells(snapshot, ui_state, width, height)]
+
+
+def render_spans(snapshot, ui_state, width, height):
+    """FR-026's colour, beside `render`'s rows rather than instead of
+    them: one `(start, stop, colour)` span per cell of the same grid.
+
+    The driver paints `render`'s text and takes nothing but the hue
+    from here, so a painted row and its colours cannot disagree - and
+    FR-021's `list[str]` stays the thing that reaches the screen.
+    Both calls go through one pure `render_cells`, so computing them
+    separately costs a second walk of the same grid and no risk.
+    """
+    out = []
+    for row in render_cells(snapshot, ui_state, width, height):
+        spans, start = [], 0
+        for item in row:
+            stop = start + len(item["text"])
+            if stop > start:
+                spans.append((start, stop, item["color"]))
+            start = stop
+        out.append(spans)
+    return out
+
+
+# ---------------------------------------------------------------------
+# The key map (FR-028, §6.6)
+# ---------------------------------------------------------------------
+# FR-028: every command shows its target BEFORE it runs and its
+# outcome after. `apply_key` writes the first of those; the driver,
+# which is the only thing here that may act, writes the second.
+PENDING = "%s %s: running"
+# FR-015: a stale snapshot disables both actions, and the key says so
+# in its place rather than appearing to have done nothing.
+ACTIONS_OFF = "%s %s: unavailable - the snapshot is stale (FR-015)"
+NOT_A_STREAM = "%s: a stream is the only thing to %s"
+
+
+def key_name(code, special):
+    """One terminal key code to this unit's own key name.
+
+    Pure: `special` is the DRIVER's map of the `curses` KEY_*
+    constants to those names, so this function names no `curses`
+    member itself (FR-021).
+    """
+    if code in special:
+        return special[code]
+    if code in (9,):
+        return "tab"
+    if code in (10, 13):
+        return "enter"
+    if code == 27:
+        return "esc"
+    if code in (8, 127):
+        return "backspace"
+    if 32 <= code < 127:
+        return chr(code)
+    return None
+
+
+def _edit_key(state, key):
+    """FR-028: while a text field is editing it owns EVERY key, so a
+    `w` typed into the search box never wakes anything.
+    """
+    if key == "enter":
+        state["search"] = state["buffer"]
+        state["editing"] = False
+        state["buffer"] = ""
+        state["status"] = "search: %s" % (state["search"] or "cleared")
+        return state
+    if key == "esc":
+        state["editing"] = False
+        state["buffer"] = ""
+        state["status"] = "search: cancelled"
+        return state
+    if key == "backspace":
+        state["buffer"] = state["buffer"][:-1]
+        return state
+    if key and len(key) == 1:
+        state["buffer"] += key
+    return state
+
+
+def _confirm_key(state, key):
+    """FR-032's dialog owns every key while it is up, so no key can
+    reach a lane except the one that confirms this target.
+    """
+    pending = state.get("confirm") or {}
+    if key in ("y", "enter"):
+        # FR-037: the key RECORDS the action; the driver performs it,
+        # through the same `perform_action` the CLI calls.
+        state["action"] = {"kind": "wake", "target": pending.get("target"),
+                           "confirm": pending.get("text")}
+        state["status"] = PENDING % ("wake", pending.get("text") or "")
+        state["confirm"] = None
+        return state
+    if key in ("n", "esc", "q"):
+        state["confirm"] = None
+        state["status"] = "wake cancelled - nothing was started"
+    return state
+
+
+def _action_key(state, key, nodes, selected):
+    """FR-037: `p` and `w`, and no path of their own.
+
+    `p` records a ping. `w` opens FR-032's confirmation instead of
+    recording anything, because a wake with no confirmation is a wake
+    this unit may not perform.
+    """
+    name = "ping" if key == "p" else "wake"
+    row = next((r for r in nodes if r["id"] == selected), None)
+    if row is None or row["kind"] != "stream":
+        state["status"] = NOT_A_STREAM % (selected or UNKNOWN, name)
+        return state
+    if key == "p":
+        state["action"] = {"kind": "ping", "target": selected}
+        state["status"] = PENDING % (name, selected)
+        return state
+    parts = selected.split("/")
+    pseudo = {"id": selected, "stream": row["node"],
+              "project": {"id": parts[0]},
+              "run": {"id": parts[1] if len(parts) > 1 else UNKNOWN}}
+    state["confirm"] = {
+        "target": selected,
+        "project": parts[0],
+        "run": parts[1] if len(parts) > 1 else UNKNOWN,
+        "stream": row["node"]["tag"],
+        "command": target_command(row["node"]),
+        # The exact text `do_wake` compares against, built by the ONE
+        # rule `wake_target_text` holds - so the dialog and the CLI
+        # cannot disagree about what naming this target means. The
+        # lane's start comes off the snapshot's own `started`, which
+        # is pure: the driver re-reads the header at execution and
+        # drops the request if it has moved (FR-032).
+        "text": wake_target_text(pseudo),
+    }
+    return state
+
+
+def _move(state, nodes, selected, step):
+    index = next((i for i, row in enumerate(nodes)
+                  if row["id"] == selected), 0)
+    if nodes:
+        state["selected"] = nodes[max(0, min(len(nodes) - 1,
+                                             index + step))]["id"]
+    return state
+
+
+def apply_key(ui_state, key, snapshot):
+    """FR-028's key map, as a pure transition on the UI state.
+
+    Returns a NEW state; the caller's own is never mutated, and no key
+    here starts, signals or stops a process - which is why `q` quits
+    leaving every lane running.
+    """
+    state = copy_ui_state(ui_state)
+    state["action"] = None
+    if key is None or key == "resize":
+        return state
+    if state.get("confirm"):
+        return _confirm_key(state, key)
+    if state.get("editing"):
+        return _edit_key(state, key)
+    nodes = tree_nodes(snapshot, state)
+    selected = selected_id(nodes, state)
+    row = next((r for r in nodes if r["id"] == selected), None)
+    if key in ("down", "j"):
+        return _move(state, nodes, selected, 1)
+    if key in ("up", "k"):
+        return _move(state, nodes, selected, -1)
+    if key in ("right", "l"):
+        if row is not None and row["open"] is False:
+            state["expanded"].add(selected)
+        elif row is not None and row["open"]:
+            kids = [r for r in nodes if r["parent"] == selected]
+            if kids:
+                state["selected"] = kids[0]["id"]
+        return state
+    if key in ("left", "h"):
+        if row is not None and row["open"]:
+            state["expanded"].discard(selected)
+        elif row is not None and row["parent"]:
+            state["selected"] = row["parent"]
+        return state
+    if key == "tab":
+        state["focus"] = ("preview" if state.get("focus") == "tree"
+                          else "tree")
+        return state
+    if key == "enter":
+        # §6.6: Enter opens detail and NEVER attaches.
+        state["detail"] = True
+        state["focus"] = "preview"
+        return state
+    if key in ("1", "2", "3", "4"):
+        state["tab"] = TABS[int(key) - 1]
+        state["focus"] = "preview"
+        return state
+    if key == "/":
+        state["editing"] = True
+        state["buffer"] = state.get("search") or ""
+        return state
+    if key == "!":
+        state["attention_only"] = not state.get("attention_only")
+        state["status"] = "attention filter: %s" % (
+            "on" if state["attention_only"] else "off")
+        return state
+    if key == "?":
+        state["help"] = not state.get("help")
+        return state
+    if key == "esc":
+        if state.get("help"):
+            state["help"] = False
+        elif state.get("detail"):
+            state["detail"] = False
+            state["focus"] = "tree"
+        elif state.get("search"):
+            state["search"] = ""
+        else:
+            state["status"] = None
+        return state
+    if key in ("p", "w"):
+        if snapshot is None or not snapshot.get("actions_enabled"):
+            state["status"] = ACTIONS_OFF % (
+                "ping" if key == "p" else "wake", selected or UNKNOWN)
+            return state
+        return _action_key(state, key, nodes, selected)
+    if key == "q":
+        state["quit"] = True
+        return state
+    return state
+
+
+# ---------------------------------------------------------------------
+# The curses driver (FR-021)
+#
+# The ONE place in this module that names `curses`. It reads keys,
+# calls `render` and paints the rows it returns - with `render_spans`
+# for the hue alone; it decides no layout, no truncation and no colour
+# of its own.
+# ---------------------------------------------------------------------
+def _curses():
+    """FR-021: `curses` is imported here and nowhere else, and never
+    at module scope - so importing this module for the read model, or
+    for `render`, costs no terminal library at all.
+    """
+    import curses
+    return curses
+
+
+REFRESH_SECONDS = 2.0
+COLOR_ORDER = (GRAY, CYAN, GREEN, AMBER, RED)
+
+
+def _color_pairs(curses):
+    """§6.5's five colours as curses pairs, amber through yellow - the
+    nearest an eight-colour terminal has.
+    """
+    want = {GRAY: curses.COLOR_WHITE, CYAN: curses.COLOR_CYAN,
+            GREEN: curses.COLOR_GREEN, AMBER: curses.COLOR_YELLOW,
+            RED: curses.COLOR_RED}
+    out = {}
+    try:
+        curses.start_color()
+        curses.use_default_colors()
+    except curses.error:
+        return out
+    for index, name in enumerate(COLOR_ORDER, 1):
+        try:
+            curses.init_pair(index, want[name], -1)
+        except curses.error:
+            continue
+        out[name] = curses.color_pair(index)
+    if GRAY in out:
+        out[GRAY] |= curses.A_DIM
+    return out
+
+
+def _paint(screen, curses, rows, spans, pairs, color):
+    """FR-021: the driver paints the `list[str]` rows `render`
+    returned. Every character on the screen comes from `rows`; the
+    spans say only which colour pair a stretch of one row carries.
+    """
+    screen.erase()
+    height, width = screen.getmaxyx()
+    for y, text in enumerate(rows[:height]):
+        edge = width - (1 if y == height - 1 else 0)
+        for start, stop, name in (spans[y] if y < len(spans) else []):
+            if start >= edge:
+                break
+            attr = pairs.get(name, 0) if color else 0
+            try:
+                screen.addstr(y, start, text[start:min(stop, edge)], attr)
+            except curses.error:
+                pass
+    screen.noutrefresh()
+    curses.doupdate()
+
+
+def _loop(screen, curses, root, environ):
+    """The driver. Every decision below is `render`'s or `apply_key`'s;
+    this function reads keys, builds snapshots and paints the rows
+    `render` hands it. It starts nothing and signals nothing, so `q`
+    leaves every lane running (FR-028).
+    """
+    curses.curs_set(0)
+    screen.keypad(True)
+    special = {curses.KEY_UP: "up", curses.KEY_DOWN: "down",
+               curses.KEY_LEFT: "left", curses.KEY_RIGHT: "right",
+               curses.KEY_ENTER: "enter", curses.KEY_RESIZE: "resize",
+               curses.KEY_BACKSPACE: "backspace"}
+    flags = ui_flags(environ)
+    state = new_ui_state(flags)
+    pairs = _color_pairs(curses) if flags["color"] else {}
+    curses.halfdelay(max(1, int(REFRESH_SECONDS * 10)))
+    prev = None
+    snapshot = None
+    while True:
+        now, mono = time.time(), time.monotonic()
+        snapshot = build_snapshot(root, now=now, monotonic=mono, prev=prev)
+        prev = (now, mono)
+        if state["loading"]:
+            # FR-024: the default expansion is computed ONCE, from the
+            # first snapshot, so a later refresh cannot re-collapse a
+            # group the operator opened.
+            state["loading"] = False
+            state["expanded"] = default_expanded(snapshot)
+        height, width = screen.getmaxyx()
+        _paint(screen, curses, render(snapshot, state, width, height),
+               render_spans(snapshot, state, width, height),
+               pairs, flags["color"])
+        code = screen.getch()
+        if code == -1:
+            continue
+        state = apply_key(state, key_name(code, special), snapshot)
+        if state.get("action"):
+            # FR-037: the key path and the CLI path are the SAME path.
+            # This is the only thing the driver does that `apply_key`
+            # did not decide, and it decides nothing of its own.
+            rc, lines = perform_action(state["action"], root, environ)
+            state["action"] = None
+            state["status"] = "%s: %s" % (
+                "ok" if rc == 0 else "refused",
+                " | ".join(line.strip() for line in lines[1:4]
+                           if line.strip()) or lines[0])
+        if state["quit"]:
+            return 0
+
+
+NO_TERMINAL = ("gsp cockpit: this arm needs a terminal - run "
+               "`gsp cockpit snapshot` where there is none")
+
+
+def cmd_tui(args):
+    """The bare `gsp cockpit` arm (FR-001): the read-only TUI over the
+    same snapshot builder the JSON CLI reads (FR-019). FR-027's "never
+    crashes" reaches the one case no width can fix - a pipe, a cron row
+    or a runner with no tty - so it names the text face instead.
+    """
+    try:
+        curses = _curses()
+    except ImportError:
+        print(NO_TERMINAL, file=sys.stderr)
+        return 1
+    root = lanes_root(args.root)
+    try:
+        return curses.wrapper(_loop, curses, root, os.environ)
+    except curses.error:
+        print(NO_TERMINAL, file=sys.stderr)
+        return 1
+
+
+def cmd_snapshot(args):
+    snapshot = build_snapshot(lanes_root(args.root), now=args.now)
+    if args.json:
+        json.dump(snapshot, sys.stdout, indent=2, sort_keys=True)
+        sys.stdout.write("\n")
+    else:
+        for row in render_text(snapshot):
+            print(row)
+    return 0
+
+
+def _node(args):
+    snapshot = build_snapshot(lanes_root(args.root), now=args.now)
+    nodes = walk(snapshot)
+    found = nodes.get(args.id.strip("/"))
+    if found is None:
+        print("gsp cockpit: no node at '%s'" % args.id, file=sys.stderr)
+        return (None, None)
+    return found
+
+
+def cmd_inspect(args):
+    kind, node = _node(args)
+    if node is None:
+        return 1
+    for row in render_node(kind, node):
+        print(row)
+    return 0
+
+
+def cmd_ping(args):
+    """FR-030, through FR-037's single path."""
+    rc, lines = perform_action({"kind": "ping", "target": args.id},
+                               lanes_root(args.root), os.environ,
+                               now=args.now)
+    for row in lines:
+        print(row, file=sys.stdout if rc == 0 else sys.stderr)
+    return rc
+
+
+def cmd_wake(args):
+    """FR-031 to FR-035, through FR-037's single path."""
+    rc, lines = perform_action({"kind": "wake", "target": args.id,
+                                "confirm": args.confirm},
+                               lanes_root(args.root), os.environ,
+                               now=args.now)
+    for row in lines:
+        print(row, file=sys.stdout if rc == 0 else sys.stderr)
+    return rc
+
+
+def cmd_events(args):
+    kind, node = _node(args)
+    if node is None:
+        return 1
+    if kind != "stream":
+        print("gsp cockpit: events addresses a stream, not a %s" % kind,
+              file=sys.stderr)
+        return 1
+    for row in render_events(node):
+        print(row)
+    return 0
+
+
+def main(argv):
+    if argv[:1] == ["record-launch"]:
+        return cmd_record_launch(argv[1:])
+    parser = argparse.ArgumentParser(prog="gsp-cockpit",
+                                     description="the gsp cockpit's read "
+                                                 "model (FR-001)")
+    parser.add_argument("--root", default=None,
+                        help="the lanes root (default $LAUNCH_DIR, then "
+                             + DEFAULT_ROOT + ")")
+    parser.add_argument("--now", type=float, default=None,
+                        help="the refresh's own epoch, for a fixture")
+    # NOT required: FR-001's bare arm is the TUI, so no subcommand is
+    # the TUI's own invocation at this end too - `bin/gsp` passes the
+    # bare `gsp cockpit` through unchanged rather than inventing a
+    # name for it.
+    sub = parser.add_subparsers(dest="cmd")
+    snap = sub.add_parser("snapshot", help="one refresh of the read model")
+    snap.add_argument("--json", action="store_true",
+                      help="print the snapshot document itself")
+    snap.set_defaults(func=cmd_snapshot)
+    for name, func, helptext in (
+            ("inspect", cmd_inspect, "one node's overview"),
+            ("events", cmd_events, "one node's progress events"),
+            ("ping", cmd_ping, "one stream's liveness, read-only"),
+            ("wake", cmd_wake, "re-launch one stream, on a "
+                               "confirmation")):
+        node = sub.add_parser(name, help=helptext)
+        node.add_argument("id", help="<project>/<run>/<stream>[/<attempt>]")
+        node.set_defaults(func=func)
+        if name == "wake":
+            node.add_argument("--confirm", default=None,
+                              help="the exact target, as the refusal "
+                                   "without it prints (FR-032)")
+    args = parser.parse_args(argv)
+    if args.cmd is None:
+        return cmd_tui(args)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

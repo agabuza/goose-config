@@ -11,7 +11,12 @@ the session, and writes a per-tag run directory holding:
   absolute binary and the arguments it was given;
 - `status` — empty while the lane runs, appended to exactly once when
   it ends with `exit=<rc>` and then a `DONE` line;
-- `pid` — the lane's process id, written by the lane itself.
+- `pid` — the lane's process id, written by the lane itself;
+- `launch.json` — the launch record, mode 600, written before the
+  lane starts by the cockpit helper beside the resolved orchestrator.
+  Best-effort: a helper that is absent or fails is silent, and the
+  lane starts regardless. Reusing a finished tag clears the previous
+  run's record first, so a lane never carries a stale one.
 
 It prints both paths and exits as soon as the lane is started. A tag
 that is already running is refused, never overwritten, so two lanes
@@ -44,3 +49,30 @@ README heading "Running reviews in parallel"; `impl` may not.
 
 Another session's lanes, logs, status files and worktrees are never
 touched — not killed, not cleaned, not read-and-acted-on.
+
+## Watching, with `gsp cockpit`
+
+`gsp cockpit` is the read model over what the lanes already wrote. It
+reads `$LAUNCH_DIR`, each lane's `launch.json`, and the project cache
+that record names - never this shell's. Nothing in its refresh path
+makes a model call, a `gh` call, a network call or a write.
+
+    gsp cockpit                 the terminal UI
+    gsp cockpit snapshot --json the same data as one document
+    gsp cockpit inspect <id>    one node's overview
+    gsp cockpit events <id>     that stream's progress events
+    gsp cockpit ping <id>       pid, liveness, process group, ages
+    gsp cockpit wake <id>       re-launch it, after a confirmation
+
+Every value states its grade, and one with nothing on disk behind it
+reads `unknown` rather than a guess. An address is
+`<project>/<run>/<stream>`, which the UI shows for the selected row.
+
+`ping` is local and read-only but for its audit row. `wake` goes
+through `scripts/launch`, so the refusal of a running tag above still
+holds and no second worker can exist for one tag.
+
+See the README's "Mission control over the lanes" section for the four
+conditions a wake is offered under, the overrides it strips, the audit
+row both actions owe, and the Agent Deck credit. `gsp clean` sweeps
+neither that log nor the launch records.

@@ -18,6 +18,7 @@ libexec/gsp-calibration
 libexec/gsp-case
 libexec/gsp-circuit
 libexec/gsp-clean
+libexec/gsp-cockpit
 libexec/gsp-decide
 libexec/gsp-drift
 libexec/gsp-freeze
