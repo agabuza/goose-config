@@ -68,20 +68,11 @@ Every value states its grade, and one with nothing on disk behind it
 reads `unknown` rather than a guess. An address is
 `<project>/<run>/<stream>`, which the UI shows for the selected row.
 
-`ping` is local and read-only but for its audit row. `wake` is offered
-only when the lane's lifecycle is terminal, its command is one of
-`loop`, `specloop` and `build continue`, its launch record exists, and
-no wake at the same evidence was already accepted; otherwise it names
-the first of those that failed. It goes through `scripts/launch`, so
-the refusal of a running tag above still holds and no second worker
-can exist for one tag. It never merges, never raises a round cap, and
-strips `GSP_SPEC_FREEZE_OVERRIDE`, `GSP_SPEC_AGREED_OVERRIDE` and
-`GSP_FORCE` from the environment it hands the launcher.
+`ping` is local and read-only but for its audit row. `wake` goes
+through `scripts/launch`, so the refusal of a running tag above still
+holds and no second worker can exist for one tag.
 
-Both actions append one row to `$GSP_CACHE/cockpit-audit.log`, and a
-row that cannot be written refuses the action rather than performing
-it unlogged. `gsp clean` sweeps neither that file nor the records.
-
-Agent Deck is the visual reference for the layout and the glyphs - the
-two-pane tree, the four-tab preview and the state symbols. None of its
-code is used and it is not forked; only its conventions are taken.
+See the README's "Mission control over the lanes" section for the four
+conditions a wake is offered under, the overrides it strips, the audit
+row both actions owe, and the Agent Deck credit. `gsp clean` sweeps
+neither that log nor the launch records.

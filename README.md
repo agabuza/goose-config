@@ -828,7 +828,8 @@ the project, run, stream tag and command, revalidates at the moment of
 execution, and goes through `skills/gsp-operator/scripts/launch`, which
 refuses a tag that is still running - so no second worker can exist for
 one tag and a request is never sent to a replacement lane that happens
-to hold the same tag. It never merges, never raises a round cap, and
+to hold the same tag. Like every lane-starting arm it refuses outright
+when `GSP_LANE` is set: a lane never wakes a lane. It never merges, never raises a round cap, and
 strips `GSP_SPEC_FREEZE_OVERRIDE`, `GSP_SPEC_AGREED_OVERRIDE` and
 `GSP_FORCE` from the environment it hands the launcher.
 

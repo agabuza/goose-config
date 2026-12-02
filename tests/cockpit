@@ -1574,7 +1574,7 @@ for width in (40, 45, 79, 80, 120):
     foot = m.footer_rows(u, width)
     chrome = ["".join(c["text"] for c in row) for row in foot]
     for want in ("j/k", "h/l", "tab", "enter", "1-4", "/ find",
-                 "! attn", "p/w n/a", "? help", "q quit"):
+                 "! attn", "p ping", "w wake", "? help", "q quit"):
         assert want in "\n".join(chrome), (width, want, chrome)
     assert grid[-len(foot):] == chrome, (width, chrome)
 # A long run id does not push the state or the count off the header:
@@ -2058,8 +2058,14 @@ PY
 # unavailable with its reason when the launch record is missing.
 # =====================================================================
 CKW="$CK/lanesw"; CKWC="$CK/cache-w"; CKI="$CK/inst"
-mkdir -p "$CKW" "$CKWC/retro" "$CKI/bin" \
+mkdir -p "$CKW" "$CKWC/retro" "$CKI/bin" "$CKI/libexec" \
          "$CKI/skills/gsp-operator/scripts"
+# `scripts/launch` resolves the record helper as `<gsp>/../libexec/
+# gsp-cockpit` and clears a reused tag's record before it starts
+# (FR-003): installed here, beside the stub orchestrator, so a woken
+# tag carries the record of the run that is actually in it.
+cp "$CKH" "$CKI/libexec/gsp-cockpit"
+chmod 755 "$CKI/libexec/gsp-cockpit"
 # The stub orchestrator the LAUNCH_GSP seam puts in a real lane's
 # place: it records the argv and the environment the launcher handed
 # it, and exits 0. No model, no network, and nothing that outlives
@@ -2119,6 +2125,11 @@ ckwcli() {
            CKW_ENV="$CKW_ENV_F"
     export GSP_SPEC_FREEZE_OVERRIDE=1 GSP_SPEC_AGREED_OVERRIDE=1
     export GSP_FORCE=1 GSP_CACHE="$CKWC"
+    # FR-023's marker belongs to the fixture, never to the gate's own
+    # shell, which may itself be inside a lane - and wake refuses one.
+    # $CKW_LANE is how the single case that WANTS it sets it.
+    if [[ -n ${CKW_LANE:-} ]]; then export GSP_LANE="$CKW_LANE"
+    else unset GSP_LANE; fi
     python3 "$CKH" --root "$CKW" "$@" )
 }
 ckwid() {   # ckwid <tag> -> that stream's FR-017 address
@@ -2338,6 +2349,50 @@ $(cat "$CKW_ARGV_F")"; ok
 grep -qF 'request is dropped' "$CKW_LOG" \
   || fail "FR-035: the dropped request is not in the audit log"; ok
 
+# --- FR-023 (#178, #200): a lane never wakes a lane -----------------
+# `wake_env` strips every inherited `GSP_*` name, this marker with
+# them, so `scripts/launch`'s own FR-023 refusal can never see it; and
+# `bin/gsp`'s lane-nesting list does not name `cockpit`. The refusal
+# is the cockpit's own, before any launch, and logged (FR-035).
+ckwlane nest-p306 "$CK_T1" loop 306
+printf 'exit=0\nDONE\n' > "$CKW/nest-p306/status"
+CKW_NEST=$(ckwid nest-p306)
+CKW_NTOK=$(ckwtok nest-p306)
+[[ -n $CKW_NTOK ]] || fail "FR-023: no confirmation for nest-p306"; ok
+rm -f "$CKW_ARGV_F"
+CKW_LANE=1 ckwcli wake "$CKW_NEST" --confirm "$CKW_NTOK" \
+  > "$CK/nest.txt" 2>&1 \
+  && fail "FR-023: a wake from inside a lane exited 0:
+$(cat "$CK/nest.txt")"; ok
+grep -qF 'a lane cannot wake another lane' "$CK/nest.txt" \
+  || fail "FR-023: the refusal does not name the nesting:
+$(cat "$CK/nest.txt")"; ok
+[[ ! -f $CKW_ARGV_F ]] \
+  || fail "FR-023: a wake from inside a lane started one:
+$(cat "$CKW_ARGV_F")"; ok
+python3 - "$CKW_LOG" "$CKW_NEST" <<'NESTPY' \
+  || fail "FR-035: the nesting refusal is not logged as refused"
+import sys
+rows = [l.split("\t") for l in
+        open(sys.argv[1], encoding="utf-8").read().splitlines()]
+mine = [r for r in rows if r[2] == "wake" and r[3] == sys.argv[2]]
+assert mine, "no wake row for the target"
+assert mine[-1][6] == "refused", mine[-1][6]
+assert "GSP_LANE" in mine[-1][7], mine[-1][7]
+NESTPY
+ok
+# ...and with the marker unset the SAME target and the SAME
+# confirmation are accepted, so the refusal is the marker's and not
+# the fixture's.
+rm -f "$CKW_ARGV_F"
+ckwcli wake "$CKW_NEST" --confirm "$CKW_NTOK" > "$CK/nest-ok.txt" 2>&1 \
+  || fail "FR-023: the same wake outside a lane exited non-zero:
+$(cat "$CK/nest-ok.txt")"; ok
+ckwdone nest-p306 \
+  || fail "FR-023: the lane woken outside a lane never finished"; ok
+[[ -f $CKW_ARGV_F ]] \
+  || fail "FR-023: the wake outside a lane started nothing"; ok
+
 # --- FR-032/FR-033/FR-034/FR-036: one accepted wake -----------------
 # §11's "a finished resumable lane woken once, its duplicate
 # suppressed", end to end through the real launcher and the stub.
@@ -2345,6 +2400,8 @@ ckwlane woke-p305 "$CK_T1" loop 305
 printf 'exit=0\nDONE\n' > "$CKW/woke-p305/status"
 CKW_WID=$(ckwid woke-p305)
 CKW_WTOK=$(ckwtok woke-p305)
+CKW_WREC="$CK/woke-p305-record.json"
+cp "$CKW/woke-p305/launch.json" "$CKW_WREC"
 rm -f "$CKW_ARGV_F" "$CKW_ENV_F"
 ckwcli wake "$CKW_WID" --confirm "$CKW_WTOK" > "$CK/woke.txt" 2>&1 \
   || fail "FR-032: the confirmed wake exited non-zero:
@@ -2372,7 +2429,7 @@ grep -qx 'loop 305' "$CKW_ARGV_F" \
 not the record's own argv"; ok
 # FR-034: the captured environment carries none of the three, even
 # though both the record AND the cockpit held all three.
-python3 - "$CKW_ENV_F" "$CKW/woke-p305/launch.json" <<'PY' \
+python3 - "$CKW_ENV_F" "$CKW_WREC" <<'PY' \
   || fail "FR-034: the launcher's environment is wrong"
 import json, sys
 seen = {}
@@ -2783,6 +2840,7 @@ unset -f ckwlane ckwbare ckwcli ckwid ckwtok ckwdone ckwrefusal
 unset -f ckwtree ckrolane
 unset CKW CKWC CKI CKW_ARGV_F CKW_ENV_F CKW_ID CKW_LOG CKW_LIVE
 unset CKW_OK CKW_TOK CKW_REPL CKW_RTOK CKW_WID CKW_WTOK CKW_WTOK2
+unset CKW_NEST CKW_NTOK CKW_WREC
 unset CKW_REP CKRO CKROC CKRO_ID CKRO_TOK CKRO_OUT
 unset CKST CKST_ID CK_T1
 
