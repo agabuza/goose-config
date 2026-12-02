@@ -885,16 +885,17 @@ def read_pid(run_dir):
     return None, bool(text)
 
 
-def build_stream(root, tag, now, jump=0.0):
+def build_stream(root, tag, now, jumps=()):
     """One lane tag (FR-006) resolved to the facts §5.3 to §5.8 name.
 
     Returns the stream node plus the (repo, cache) pair FR-005 groups
     it by; a single unreadable lane directory makes THIS stream stale
     and leaves every other stream alone (FR-015).
 
-    `jump` is FR-013's observed wall-clock jump in seconds, subtracted
-    from the progress age so a clock that moved cannot be read as a
-    lane that stopped.
+    `jumps` is FR-013's observed wall-clock jumps, `(boundary,
+    seconds)` pairs from `clock_continuity`, subtracted from the
+    progress age so a clock that moved cannot be read as a lane that
+    stopped.
     """
     run_dir = os.path.join(root, tag)
     bad = []
@@ -1031,7 +1032,7 @@ def build_stream(root, tag, now, jump=0.0):
     # be the whole reason a lane reads `stall-suspected`.
     age = None
     if newest_at is not None:
-        age = max(0.0, (now - newest_at) - max(0.0, jump))
+        age = max(0.0, (now - newest_at) - jump_before(newest_at, jumps))
     stall = (lifecycle == "running" and health == "alive"
              and not waiting and age is not None and age > threshold)
     preview = []
@@ -1153,22 +1154,63 @@ def lanes_root(explicit):
     return os.path.abspath(os.path.expanduser(root))
 
 
+def jump_before(at, jumps):
+    """FR-013: the seconds an event at wall time `at` did not spend.
+
+    A jump is a displacement between the wall clock and elapsed time,
+    not an event: it keeps displacing every stamp written BEFORE it
+    for as long as the session runs, which is why the refresh that
+    first observed it cannot be the only one to subtract it. A jump of
+    `j` seconds observed at wall time `w` puts every pre-jump stamp at
+    or below `w - j` - that is the boundary each pair carries - so a
+    stamp above it was written after the clock moved and owes the jump
+    nothing.
+    """
+    total = 0.0
+    for boundary, seconds in jumps:
+        if at <= boundary:
+            total += max(0.0, seconds)
+    return total
+
+
+def prev_clock(prev):
+    """FR-013: the held state, in either shape `clock_continuity`
+    takes - a previous `clock` block or a bare (wall, monotonic) pair.
+    """
+    if not prev:
+        return None, []
+    if isinstance(prev, dict):
+        return ((prev["wall"], prev["monotonic"]),
+                [list(item) for item in prev.get("jumps") or ()])
+    return (prev[0], prev[1]), []
+
+
 def clock_continuity(now, monotonic, prev):
     """FR-013. A one-shot CLI invocation has no previous (wall,
     monotonic) pair, so it reports `unknown` rather than a carry-over
     it never observed; the TUI holds the pair and reports `observed`.
+
+    `prev` is the previous refresh's own `clock` block, which is the
+    whole of the state a caller holds: the pair AND the `jumps` every
+    earlier refresh observed. A bare pair is the same thing with
+    nothing carried yet.
+
+    `jump_seconds` is THIS refresh's jump and `jumps` is the session's,
+    so `continuity` reads `observed` while a carried jump is still
+    coming off an age - the basis a `stall-suspected` travels with
+    cannot go back to `unknown` on the refresh after the jump.
     """
-    if not prev:
-        return {"continuity": UNKNOWN, "jump_seconds": None,
-                "wall": now, "monotonic": monotonic}
-    prev_wall, prev_mono = prev
-    wall_delta = now - prev_wall
-    mono_delta = monotonic - prev_mono
-    jump = wall_delta - mono_delta
-    if jump > 1.0:
-        return {"continuity": "observed", "jump_seconds": int(jump),
-                "wall": now, "monotonic": monotonic}
-    return {"continuity": UNKNOWN, "jump_seconds": None,
+    pair, jumps = prev_clock(prev)
+    jump = None
+    if pair:
+        observed = (now - pair[0]) - (monotonic - pair[1])
+        if observed > 1.0:
+            jump = int(observed)
+            jumps = jumps + [[now - observed, jump]]
+    return {"continuity": "observed" if jumps else UNKNOWN,
+            "jump_seconds": jump,
+            "jumps": jumps,
+            "jump_total": int(sum(item[1] for item in jumps)),
             "wall": now, "monotonic": monotonic}
 
 
@@ -1178,6 +1220,11 @@ def build_snapshot(root, now=None, monotonic=None, prev=None):
     FR-018 holds by construction: every source below is a local file,
     `/proc` or the clock, and nothing here writes, forks or resolves a
     host name.
+
+    A refreshing caller passes the previous snapshot's `clock` block
+    back as `prev`: that one object carries FR-013's pair and every
+    jump observed so far, so a jump keeps coming off the ages it
+    displaced instead of being spent on one refresh.
     """
     now = time.time() if now is None else now
     monotonic = time.monotonic() if monotonic is None else monotonic
@@ -1215,10 +1262,11 @@ def build_snapshot(root, now=None, monotonic=None, prev=None):
     streams, reasons = [], []
     pairs = set()
     # FR-013: every stream's age is measured against the same refresh,
-    # so the jump this refresh observed is subtracted from all of them.
-    jump = clock["jump_seconds"] or 0
+    # so every jump this SESSION observed is subtracted from all of
+    # them, each against its own boundary (`jump_before`).
+    jumps = clock["jumps"]
     for tag in tags:
-        stream, run, pair, stall = build_stream(root, tag, now, jump)
+        stream, run, pair, stall = build_stream(root, tag, now, jumps)
         pairs.add(pair)
         streams.append((stream, run, pair, stall))
         reasons += stream["stale_reasons"]

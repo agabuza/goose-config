@@ -744,6 +744,60 @@ assert (held["progress"]["age_seconds"]["value"]
         == int(threshold) - 20), held["progress"]["age_seconds"]
 PY
 ok
+# FR-013: a jump is a displacement and not an event, so the refresh
+# AFTER the one that observed it subtracts it too. A lane that
+# progressed shortly before a 30-minute jump is not stalled on the
+# next ordinary refresh either.
+python3 - "$CK/cockpit_mod.py" "$CKL" "$CK_OLD" <<'PY' \
+  || fail "FR-013: only the refresh that observed the wall-clock jump
+subtracts it, so the next ordinary refresh reads a clock that moved as
+a lane that stopped"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+root, old = sys.argv[2], float(sys.argv[3])
+JUMP = 1800.0
+
+
+def refresh(now, monotonic, prev):
+    snap = mod.build_snapshot(root, now=now, monotonic=monotonic,
+                              prev=prev)
+    for p in snap["projects"]:
+        for r in p["runs"]:
+            for t in r["streams"]:
+                if t["tag"] == "stall-p243":
+                    return snap, t
+    raise AssertionError("stall-p243 is not in the snapshot")
+
+
+# `stall-p243` progressed 60 seconds before the clock gained half an
+# hour, so its raw age is past its own 1500-second threshold while the
+# lane itself has been going for a minute.
+first = old + 60.0 + JUMP
+snap, lane = refresh(first, 100.0, (first - JUMP - 10.0, 90.0))
+assert snap["clock"]["jump_seconds"] == int(JUMP), snap["clock"]
+assert lane["progress"]["age_seconds"]["value"] == 60, lane["progress"]
+assert lane["stall_suspected"]["value"] is False, lane["stall_suspected"]
+# The next refresh is an ordinary one - five seconds on both clocks,
+# no new jump - and holds the previous `clock` block, which is where
+# the half hour the lane did not spend is carried.
+snap2, lane2 = refresh(first + 5.0, 105.0, snap["clock"])
+assert snap2["clock"]["jump_seconds"] is None, snap2["clock"]
+assert snap2["clock"]["jump_total"] == int(JUMP), snap2["clock"]
+assert lane2["clock_continuity"]["value"] == "observed", lane2
+assert lane2["progress"]["age_seconds"]["value"] == 65, lane2["progress"]
+assert lane2["stall_suspected"]["value"] is False, lane2
+assert lane2["state"]["value"] == "running", lane2["state"]
+# ...and a stamp written AFTER the jump owes it nothing, so carrying a
+# jump cannot read a lane that has just progressed as ageless: the
+# boundary in each carried pair is the pre-jump clock's own ceiling.
+carried = snap2["clock"]["jumps"]
+boundary = carried[0][0]
+assert mod.jump_before(boundary, carried) == JUMP, carried
+assert mod.jump_before(boundary + 1.0, carried) == 0.0, carried
+PY
+ok
 
 # --- FR-014: every value carries a grade; no title, no state --------
 python3 - "$CK_SNAP" <<'PY' \
