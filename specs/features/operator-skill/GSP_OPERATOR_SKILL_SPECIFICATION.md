@@ -9,8 +9,8 @@ every checking role in both profiles and Codex an operator-chosen
 re-pin; -009 makes the operator agent run the live install itself and
 removes every wait on an owner command from the procedure — see each
 record's own `date:` field). Building the implementing PR may begin.
-**Version:** 1.4.1
-**Date:** 2026-11-30
+**Version:** 1.4.2
+**Date:** 2026-12-02
 **Owners:** the repository owner (adoption, and the six decisions, all
 accepted 2026-10-22; the two-vendor operating mode of §0.6, decided
 2026-11-09; the interactive brainstorm companion of §0.7, requested
@@ -44,6 +44,10 @@ fulfils; §5.13 ask mode and its FR-037/FR-038 — the mandatory
 pre-drafting step `gsp` itself runs, which is why §0.7 and §4.14 no
 longer call the EGM brainstorm the upstream step; that document's
 v1.2.0 and this unit's v1.3.0 are the same specification PR),
+ENS-GSP-COCKPIT-001 (FR-003/FR-004 the launch record's third file,
+`launch.json`, amended into FR-014 by this same PR; the matching
+`scripts/launch` edit stays a separate implementing PR, per that
+document's own FR-040),
 and the constitution's H-01, H-02, H-03, H-04, H-05 and H-06.
 
 ## 0. Scope notes and open questions
@@ -1190,22 +1194,28 @@ it.
 **FR-014. `scripts/launch <tag> -- <gsp args..>`.** It resolves
 `bin/gsp` to an absolute path (§4.8 row 3), starts it under `setsid`
 in its own process group so the lane outlives the shell and the
-session, and writes two files under a per-run directory keyed by
-`<tag>`: a log holding the lane's combined output, and a status file
+session, and writes three files under a per-run directory keyed by
+`<tag>`: a log holding the lane's combined output, a status file
 that a supervisor OUTSIDE that process group — never a trap inside it
 — appends to exactly once when the lane ends for ANY reason (a normal
 exit, a signal, or a kill of the whole group), with a line reading
 `exit=<rc>` (naming the signal, when one killed it) followed by a
-`DONE` marker line. It prints both paths and exits 0 as soon as the
-lane is started. A `<tag>` that is already running is refused rather
-than overwritten.
+`DONE` marker line, and `launch.json`, mode 600, written best-effort
+before the lane starts, holding the resolved `gsp` path, the argv, the
+cwd, the start time and a `GSP_*`-only environment map
+(ENS-GSP-COCKPIT-001 FR-003, FR-004). It prints both paths and exits 0
+as soon as the lane is started. A `<tag>` that is already running is
+refused rather than overwritten.
 *Acceptance:* `tests/skill` asserts that `launch t -- <a shim that exits
 7>` returns promptly, that the status file eventually holds `exit=7` and
 a `DONE` line, that the log holds the shim's output, that the gsp path
 in the log or status file is absolute, and that a second `launch t` for
 a live tag exits non-zero; and that `launch t2 -- <a shim that SIGTERMs
 its own process group>` still leaves `exit=`/`DONE` in `t2`'s status
-file, naming the signal (#174, #209 item 1).
+file, naming the signal (#174, #209 item 1). `launch.json`'s own
+content and best-effort failure mode are asserted by
+ENS-GSP-COCKPIT-001's own suite, `tests/cockpit` FR-003 and FR-004, not
+here.
 
 **FR-015. `scripts/state-regen`.** It regenerates `specs/state/` using
 the *worktree's own* `bin/gsp` by absolute path and the env profile of
@@ -1587,4 +1597,4 @@ This specification is satisfied when:
     `scripts/launch` refuse and start nothing, while `status`,
     `quota`, `case`, `index` and `help` are unaffected (§4.5 FR-023).
 
-**History:** see specs/changes/, newest v1.4.1
+**History:** see specs/changes/, newest v1.4.2
