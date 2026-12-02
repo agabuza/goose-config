@@ -33,6 +33,7 @@ install -Dm755 libexec/gsp-calibration ~/.local/libexec/gsp-calibration
 install -Dm755 libexec/gsp-case ~/.local/libexec/gsp-case
 install -Dm755 libexec/gsp-circuit ~/.local/libexec/gsp-circuit
 install -Dm755 libexec/gsp-clean ~/.local/libexec/gsp-clean
+install -Dm755 libexec/gsp-cockpit ~/.local/libexec/gsp-cockpit
 install -Dm755 libexec/gsp-decide ~/.local/libexec/gsp-decide
 install -Dm755 libexec/gsp-drift ~/.local/libexec/gsp-drift
 install -Dm755 libexec/gsp-freeze ~/.local/libexec/gsp-freeze

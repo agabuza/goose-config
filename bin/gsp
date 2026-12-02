@@ -290,6 +290,24 @@ declare -A SUBCMD_USAGE=(
                   the newest snapshot: one line each, one incidents.log
                   row per breach, non-zero when any breached. A missing
                   or unparseable thresholds file halts it (FR-020)."
+  # ENS-GSP-COCKPIT-001 FR-001/FR-017/FR-018. Local and read-only: the
+  # refresh path makes no model call, no `gh` call, no network call and
+  # no write of any kind (FR-018).
+  [cockpit]="usage: gsp cockpit snapshot [--json] | inspect <id> |
+     events <id>   (local, free)
+     One read model over the lane files gsp already writes: lifecycle,
+     health and progress per stream, each value carrying its grade and
+     an absent one reading 'unknown' rather than a guess (FR-014).
+     The lanes root is \$LAUNCH_DIR (default ~/.cache/gsp-lanes), and a
+     stream's evidence is read from its own launch record's \$GSP_CACHE
+     and never from this shell's (FR-005).
+       snapshot   one refresh; --json prints the document itself
+       inspect    one node's overview, addressed
+                  <project>/<run>/<stream>[/<attempt>]
+       events     that stream's progress events, newest last
+     record-launch is the one write: the launcher's own call, which
+     writes <lanes-root>/<tag>/launch.json mode 600 before the lane
+     starts and whose failure the launcher ignores (FR-003)."
   [clean]="usage: gsp clean [<pr> | --locks|--states|--ledgers [--dry-run]]
      Bare: review clones for PRs that are no longer open, plus any --help
      stray. With a PR: that PR's clone, round files, locks and case file.
@@ -4537,6 +4555,17 @@ asbuilt_lib() {   # asbuilt_lib <subcommand> ...
      'sync-goose-config --install' (INSTALL.md)"
   python3 "$ASBUILT_LIB" "$@"
 }
+
+# ENS-GSP-COCKPIT-001 FR-001: the whole read model, the renderer and
+# both actions are libexec/gsp-cockpit (H-02); this end resolves it and
+# dispatches. Resolved the two-location way gsp-asbuilt above is, and
+# through NO override of its own - FR-002 introduces no new `GSP_*`
+# name, and every per-invocation choice arrives on `sys.argv`.
+COCKPIT_LIB=""
+for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-cockpit" \
+          "$HOME/.local/libexec/gsp-cockpit"; do
+  if [[ -r $_k ]]; then COCKPIT_LIB=$_k; break; fi
+done
 
 # FR-001: one path, named in one place, so the reviewer call, the fixer call
 # and `gsp clean` cannot disagree about where the file is.
@@ -9186,6 +9215,29 @@ metrics)
   exit "$mt_rc"
   ;;
 
+cockpit)
+  # ENS-GSP-COCKPIT-001 FR-001: one arm, and no formatting of its own -
+  # every value, grade and row is the helper's (H-02). `ping`, `wake`
+  # and the bare `curses` arm are section 11's later delivery PRs; a
+  # subcommand this arm does not name is the usage line, never a silent
+  # pass-through.
+  #
+  # FR-018: the three refresh subcommands read $LAUNCH_DIR, the lane
+  # files under it, /proc and the clock, and make no model, `gh`,
+  # network or write call. `record-launch` is the launcher's own call
+  # and is the one write the whole unit makes (§0.2).
+  subcmd_help cockpit "${1:-}"
+  [[ -n ${COCKPIT_LIB:-} && -r ${COCKPIT_LIB:-} ]] \
+    || die "libexec/gsp-cockpit is not installed - run
+     'sync-goose-config --install' (INSTALL.md)"
+  case "${1:-}" in
+    snapshot|inspect|events|record-launch) ;;
+    *) die "${SUBCMD_USAGE[cockpit]}" ;;
+  esac
+  python3 "$COCKPIT_LIB" "$@"
+  exit $?
+  ;;
+
 specnew)
   # A NEW specification, end to end: research -> draft -> as-built cross-check
   # -> spec PR -> review rounds. It STOPS AT STEP 3, because a spec-only unit
@@ -11191,6 +11243,16 @@ rather than fighting the shell over quotes.
                                 newest snapshot: one incidents.log row per
                                 breach, non-zero when any breached
                                 (local, free)
+  gsp cockpit  snapshot [--json]  mission control over the lanes gsp already
+                                ran: one read model per stream - lifecycle,
+                                health, progress and an expected wait - over
+                                $LAUNCH_DIR and the launch record each lane
+                                carries. Every value states its grade, and an
+                                absent one reads unknown rather than a guess
+  gsp cockpit  inspect <id>     one node's overview, addressed
+                                <project>/<run>/<stream>[/<attempt>]
+  gsp cockpit  events <id>      that stream's progress events, newest last
+                                (local, free - no model, gh, network or write)
   gsp route    <spec|none> "<unit>"   which entry point (local, free)
   gsp intake   <text|@file|->   break a narrative into asks/decisions/facts/gaps
   gsp crosscheck <pr> [label]   PR claims vs diff or gate log (local, free)
