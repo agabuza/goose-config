@@ -11,7 +11,7 @@ drafted is the owner's act and gates nothing here. The seven records
 `OD-GSP-COCKPIT-001-015`'s five answers are now `accepted` too, by the
 same 2026-12-02 overnight-run delegation, effective on the owner's
 merge of PR #241 under H-07 (§0.4).
-**Version:** 1.1.1
+**Version:** 1.2.0
 **Date:** 2026-12-02
 **Owners:** the repository owner — adoption; the seven delegated
 records `-008` to `-014` and `OD-GSP-COCKPIT-001-015`'s five answers,
@@ -37,7 +37,7 @@ caps, FR-004's `Why:` line); ENS-GSP-INSTALL-001 (FR-001 the manifest's
 mechanical mapping); ENS-GSP-CORPUS-001 (FR-003 the `**History:**`
 pointer, FR-006 registration); ENS-GSP-OWNER-001 (`Deprecated`, read in
 §2.5 and implemented nowhere).
-**History:** see specs/changes/, newest v1.1.1
+**History:** see specs/changes/, newest v1.2.0
 
 ## 0. Document control and precedence
 
@@ -339,6 +339,7 @@ health and progress — three facts no existing report holds.
 | OD-GSP-COCKPIT-001-013 | accepted | owner (merge of PR #241) |
 | OD-GSP-COCKPIT-001-014 | accepted | owner (merge of PR #241) |
 | OD-GSP-COCKPIT-001-015 | accepted | owner (merge of PR #241) |
+| OD-GSP-COCKPIT-001-016 | accepted | owner (merge of PR #247) |
 
 ## 3. Current implementation assessment
 
@@ -507,12 +508,19 @@ folded into another run, and never attributed to a PR on a similarity
 guess. `gsp help`'s own usage lines are the authority for which command
 takes a PR as its first argument.
 
-**Stream.** One lane tag under the lanes root. A `gsp` run with no lane
-is not discoverable from a local file — no `gsp` process writes its run
-id anywhere a reader can find it, and the pid→`run-<id>-<pid>.ledger`
-bridge only closes while the `pid` file exists — so a cockpit shows
-exactly the streams the lanes root holds, and FR-006 says so rather than
-promising a view of runs it cannot see.
+**Stream.** A directory under the lanes root is a stream only if it
+holds at least one of `log`, `status`, `pid` or `launch.json` — the
+files `scripts/launch` writes (FR-002); a directory holding none of
+them is not read, not shown and never a stale reason. A directory
+named `<tag>.old.<digits>` — the operator's drivers rename a finished
+run this way before reusing its tag — is an earlier attempt of stream
+`<tag>`, hidden until `<tag>` is expanded like any attempt, and is
+never a stream of its own (FR-043, OD-GSP-COCKPIT-001-016). A `gsp`
+run with no lane is not discoverable from a local file — no `gsp`
+process writes its run id anywhere a reader can find it, and the
+pid→`run-<id>-<pid>.ledger` bridge only closes while the `pid` file
+exists — so a cockpit shows exactly the streams the lanes root holds,
+and FR-006 says so rather than promising a view of runs it cannot see.
 
 **Attempt.** The rows of `$GSP_CACHE/retro/ledger.tsv` and the
 `$GSP_CACHE/attempt-<run-id>-<k>.log` files that carry the stream's run
@@ -688,16 +696,19 @@ states it, `inferred` where this document derives it from a file, and
 `unknown` where nothing on disk holds it. §3.3's table is the per-source
 assignment; no value is emitted without one.
 
-When a source cannot be read, the snapshot is **stale**: every value it
-would have fed is marked stale and keeps last-known values when
-supplied by the current TUI session, otherwise emits `unknown` values;
-no lifecycle or health value moves, both actions are disabled, and no
-new failure is inferred for any stream. A fresh CLI invocation has no
-prior session to carry last-known values from, so it emits `unknown`
-rather than a fabricated carry-over. An unreadable lanes root is
-"cannot read", which is a different empty state from "no lanes" and
-from "loading" (FR-030). A single unreadable lane directory makes that
-stream stale and leaves every other stream alone.
+Staleness is scoped to what cannot be read. When the lanes root itself
+cannot be listed, the **whole snapshot** is stale (FR-015): every
+stream keeps its last-known values when the current TUI session
+supplied them, otherwise emits `unknown`; no lifecycle or health value
+moves, every action is disabled, and no new failure is inferred. When
+one stream's own source cannot be read, only **that stream** is stale
+(FR-044): it keeps its own last-known values or emits `unknown` by the
+same rule, carries one stale reason naming the source, and has its own
+actions disabled — every other stream stays live and keeps its
+actions. A fresh CLI invocation has no prior session to carry
+last-known values from, so it emits `unknown` rather than a fabricated
+carry-over. An unreadable lanes root is "cannot read", which is a
+different empty state from "no lanes" and from "loading" (FR-030).
 
 ### 5.8 Redaction
 
@@ -721,10 +732,12 @@ suite's fixtures drive it directly, so the list lives in one place
 ### 5.9 The snapshot, and what the refresh path may not do
 
 One JSON document per refresh: a schema version, the refresh's own
-timestamp, the clock-continuity pair, a stale flag with its reason, and
-a tree of projects → runs → streams → attempts, each node carrying its
-values with their grades, its evidence with ages and exact timestamps,
-and its redacted preview.
+timestamp, the clock-continuity pair, a stale flag with its reason set
+only when the lanes root itself cannot be read, and a tree of projects
+→ runs → streams → attempts, each node carrying its values with their
+grades, its evidence with ages and exact timestamps, its own stale
+flag and reason where its own source could not be read, and its
+redacted preview.
 
 The refresh path makes no model call, no `gh` call, no subprocess that
 touches the network, and no write of any kind. It reads local files,
@@ -763,8 +776,9 @@ holds project → run → stream → attempt, with attempts hidden until
 expanded. The right pane previews the selected node under four tabs:
 Overview, Events, Log, Plan.
 
-The header carries the project and run, the live-or-stale state, and the
-attention count. The footer carries the keys that apply right now. A
+The header carries the project and run, the count of stale streams (all
+of them, when the lanes root itself cannot be read), and the attention
+count. The footer carries the keys that apply right now. A
 tree row carries, in order: a symbol, the name, a compact state, and the
 age of the last progress event.
 
@@ -997,11 +1011,13 @@ before any line reaches a snapshot.
 OSC, DCS, single-shift and bare control bytes before any line reaches
 the snapshot. The live lane sampled in §3.3 had exactly such a tail.
 
-**An unreadable cache marks every stream failed.**
+**An unreadable source marks every stream failed.**
 *Noticed by:* the operator, as a false mass failure. *Mitigation:*
-§5.7 — the snapshot goes stale with its reason, last-known values are
-kept when the current TUI session supplied them (otherwise `unknown`),
-no lifecycle or health value moves, and both actions are disabled.
+§5.7 — a stale lanes root stales the whole snapshot; a stale stream's
+own source stales only that stream and names it, and every other
+stream stays live. Either way last-known values are kept when the
+current TUI session supplied them (otherwise `unknown`), no lifecycle
+or health value moves, and only the affected actions are disabled.
 
 **A twelve-column reader mis-indexes a six-column row.**
 *Noticed by:* nobody; the row would simply be read wrong.
@@ -1047,7 +1063,7 @@ Every requirement, one line each, then the clause for each.
 | | |
 |---|---|
 | **FR-001** | `libexec/gsp-cockpit` holds it all; `gsp cockpit` exposes it. |
-| **FR-002** | The lanes root is `LAUNCH_DIR`; no new `GSP_*` name. |
+| **FR-002** | The root is `LAUNCH_DIR`; a stream holds launch's files. |
 | **FR-003** | `launch` writes `launch.json`, best-effort, before the lane. |
 | **FR-004** | The record captures `GSP_*` only and changes nothing else. |
 | **FR-005** | A project is the record's (`GSP_REPO`, `GSP_CACHE`) pair. |
@@ -1060,7 +1076,7 @@ Every requirement, one line each, then the clause for each.
 | **FR-012** | The stall threshold is `timeout_for`, and no second table. |
 | **FR-013** | `stall-suspected` carries a `clock_continuity` basis. |
 | **FR-014** | Every value carries a grade; title and state are `unknown`. |
-| **FR-015** | An unreadable source is stale: no action, no inferred failure. |
+| **FR-015** | An unreadable lanes root stales the whole snapshot. |
 | **FR-016** | Escapes are stripped and secret shapes masked before output. |
 | **FR-017** | `snapshot`, `inspect` and `events`, on one stable address. |
 | **FR-018** | The refresh path makes no model, `gh`, network or write call. |
@@ -1088,6 +1104,8 @@ Every requirement, one line each, then the clause for each.
 | **FR-040** | Implementation PR 1 opens after this PR amends FR-014. |
 | **FR-041** | OD-GSP-COCKPIT-001-015 records the five answers. |
 | **FR-042** | Every PR targets `feat/gsp-cockpit`, never `main`. |
+| **FR-043** | `<tag>.old.<digits>` is an attempt of `<tag>`, not a stream. |
+| **FR-044** | One source's failure stales only its own stream. |
 
 ### 10.1 The read model, the launch record and the JSON CLI
 
@@ -1101,10 +1119,13 @@ plus the bare arm that starts the TUI.
 `cockpit`.
 
 **FR-002.** The lanes root MUST be read from `LAUNCH_DIR`, defaulting to
-`~/.cache/gsp-lanes`, and this unit MUST introduce no new `GSP_*`
-environment name anywhere.
-*Acceptance:* a fixture root under `LAUNCH_DIR` is read; the diff adds
-no `GSP_*` name absent from the base.
+`~/.cache/gsp-lanes`; a directory there MUST be read as a stream only
+if it holds `log`, `status`, `pid` or `launch.json`; a directory
+holding none of them MUST NOT be read, shown or counted as a stale
+reason; and this unit MUST introduce no new `GSP_*` environment name.
+*Acceptance:* a fixture root under `LAUNCH_DIR` is read; a data-only
+directory is neither listed nor a stale reason; the diff adds no
+`GSP_*` name absent from the base.
 
 **FR-003.** `scripts/launch` MUST write
 `<lanes-root>/<tag>/launch.json` mode 600, holding `tag`, `gsp`,
@@ -1188,12 +1209,12 @@ one-shot CLI reports `unknown` continuity.
 *Acceptance:* no snapshot value lacks a grade; a fixture
 `pr<N>.body` yields no title.
 
-**FR-015.** When a source cannot be read the snapshot MUST be marked
-stale with its reason, keep last-known values when supplied by the
-current TUI session and otherwise emit `unknown` values, move no
-lifecycle or health value, disable both actions, and infer no new
-failure for any stream.
-*Acceptance:* an unreadable lanes root disables the actions and fails
+**FR-015.** When the lanes root itself cannot be read, the whole
+snapshot MUST be marked stale with its reason, keep last-known values
+when supplied by the current TUI session and otherwise emit `unknown`
+values, move no lifecycle or health value, disable every action, and
+infer no new failure for any stream.
+*Acceptance:* an unreadable lanes root disables every action and fails
 no stream; a fresh CLI invocation with no prior session emits `unknown`
 rather than a last-known value.
 
@@ -1365,6 +1386,25 @@ MUST NOT target `main`.
 *Acceptance:* the owner's 2026-12-02 instruction; each PR's base is
 read from the PR itself.
 
+### 10.5 Superseded run directories
+
+**FR-043.** A directory named `<tag>.old.<digits>` MUST be read as an
+earlier attempt of stream `<tag>` and MUST NOT be shown as a stream of
+its own.
+*Acceptance:* a fixture `ck-b1.old.1796189563` beside `ck-b1` is hidden
+under `ck-b1` until expanded, and is absent from the stream list.
+
+### 10.6 Stream-scoped staleness
+
+**FR-044.** When one stream's own source cannot be read, only that
+stream MUST be marked stale with one reason naming the source, under
+FR-015's last-known/`unknown` rule, with its own actions disabled and
+no new failure inferred; every other stream MUST stay live with its
+actions.
+*Acceptance:* an unreadable single stream's source stales only that
+stream, names it in one reason, and leaves every other stream live
+with its actions.
+
 ## 11. Delivery and acceptance
 
 Three PRs, each green on `bash tests/run` on its own, each onto
@@ -1385,9 +1425,11 @@ is the PR that adds the helper (FR-039).
 
 **The scenarios FR-020 requires fixtures to cover.** A healthy parallel
 run with one expected wait. A suspected stall with a live process. A
-finished resumable lane woken once, its duplicate suppressed. A snapshot
-source unreadable: stale, actions off, no mass failure. Missing context.
-A target ending while an action is pending, never sent to a replacement.
+finished resumable lane woken once, its duplicate suppressed. The lanes
+root unreadable: every stream stale, all actions off, no mass failure.
+One stream's own source unreadable: only that stream stale. Missing
+context. A target ending while an action is pending, never sent to a
+replacement.
 A terminal state persisting with health `not-applicable`. Fifty streams
 with long names and a stable selection. Redaction. The three empty
 states. A resize from 160 to 80 to 45 columns with the selection kept.
