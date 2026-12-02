@@ -2,8 +2,4 @@
 
 | # | Title | Branch |
 |---|---|---|
-| #242 | feat(operator-skill): launch writes the launch record through the cockpit helper (FR-014 v1.4.2) | feat/gsp-operator-skill-pr241 |
-| #243 | feat(gsp-cockpit): FR-001..FR-020, FR-039, FR-040 - the read model, the launch record and the JSON CLI | feat/gsp-cockpit-pr241 |
-| #244 | feat(gsp-cockpit): FR-021..FR-029 the read-only terminal UI | feat/gsp-cockpit-tui |
-| #245 | feat(gsp-cockpit): FR-030..FR-038 ping, wake, the audit log and the keys | feat/gsp-cockpit-actions |
 | #247 | fix(gsp-cockpit): scope staleness to the source, free data-only dirs | spec/gsp-cockpit-live-root |
