@@ -317,10 +317,9 @@ declare -A SUBCMD_USAGE=(
                   four of the conditions hold, else naming the first
                   that failed (FR-031); without --confirm it prints
                   the exact target and starts nothing (FR-032). It
-                  never merges, never raises a round cap, and strips
-                  GSP_SPEC_FREEZE_OVERRIDE, GSP_SPEC_AGREED_OVERRIDE
-                  and GSP_FORCE from the environment it hands the
-                  launcher (FR-034)
+                  never merges, raises a round cap or passes an
+                  override - see README's \"Mission control over
+                  the lanes\" (FR-034)
        (bare)     the terminal UI over the same snapshot: a tree of
                   project/run/stream, a four-tab preview, p to ping,
                   w to wake behind a confirmation, and q to leave,

@@ -2349,11 +2349,9 @@ $(cat "$CKW_ARGV_F")"; ok
 grep -qF 'request is dropped' "$CKW_LOG" \
   || fail "FR-035: the dropped request is not in the audit log"; ok
 
-# --- FR-023 (#178, #200): a lane never wakes a lane -----------------
-# `wake_env` strips every inherited `GSP_*` name, this marker with
-# them, so `scripts/launch`'s own FR-023 refusal can never see it; and
-# `bin/gsp`'s lane-nesting list does not name `cockpit`. The refusal
-# is the cockpit's own, before any launch, and logged (FR-035).
+# --- ENS-GSP-SKILL-001 FR-023: a lane never wakes a lane -------------
+# `wake_env` strips the marker before the launcher could see it, so
+# the refusal below is the cockpit's own, before any launch.
 ckwlane nest-p306 "$CK_T1" loop 306
 printf 'exit=0\nDONE\n' > "$CKW/nest-p306/status"
 CKW_NEST=$(ckwid nest-p306)

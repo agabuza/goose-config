@@ -2176,13 +2176,9 @@ def do_wake(snapshot, node_id, confirm, environ):
         return (1, head + ["  refused: %s" % why] + list(rows))
 
     if environ.get("GSP_LANE"):
-        # FR-023 of ENS-GSP-SKILL-001 (#178, #200): a lane never
-        # starts another lane. `wake_env` strips every inherited
-        # `GSP_*` name, including this marker, so `scripts/launch`
-        # cannot see it and cannot refuse for us; `bin/gsp`'s
-        # lane-nesting list does not name `cockpit` either. The
-        # refusal is here, before the gate and before any launch, and
-        # it is logged like every other one (FR-035).
+        # ENS-GSP-SKILL-001 FR-023: a lane never starts another lane.
+        # `wake_env` strips the marker, so the launcher cannot see it
+        # and the refusal has to be this one, before the gate.
         return refuse("GSP_LANE is set - a lane cannot wake another"
                       " lane; end this lane and wake from the"
                       " operator session")
