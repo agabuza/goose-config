@@ -1012,9 +1012,10 @@ for node in ast.walk(tree):
 assert drivers == {"_curses"}, sorted(drivers)
 # ...and no function that renders may so much as NAME curses, read a
 # file or read the clock: FR-021 fixes `render` as pure.
-pure = {"render", "render_cells", "tree_nodes", "row_cells", "apply_key",
-        "split_rows", "list_rows", "preview_rows", "stream_overview",
-        "header_cells", "footer_cells", "hint_rows", "plan_rows"}
+pure = {"render", "render_cells", "render_spans", "tree_nodes",
+        "row_cells", "apply_key", "split_rows", "list_rows",
+        "preview_rows", "stream_overview", "header_cells",
+        "footer_rows", "hint_rows", "plan_rows"}
 banned = {"curses", "open", "listdir", "stat", "time", "monotonic",
           "getenv", "environ", "popen", "system", "kill"}
 for node in ast.walk(tree):
@@ -1028,6 +1029,18 @@ for node in ast.walk(tree):
             name = inner.attr
         if name in banned:
             raise SystemExit("%s() names %s" % (node.name, name))
+# FR-021 names `render` as the function the driver paints the rows of,
+# so the driver has to CALL it: a driver that painted `render_cells`
+# instead would leave the pure `list[str]` contract exercised only by
+# this suite. `render_spans` carries the hue beside those rows and is
+# the one other renderer the driver may call.
+loop = next(node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "_loop")
+called = {inner.func.id for inner in ast.walk(loop)
+          if isinstance(inner, ast.Call) and isinstance(inner.func, ast.Name)}
+assert "render" in called, sorted(called)
+assert "render_cells" not in called, sorted(called)
+assert "_paint" in called, sorted(called)
 PY
 ok
 # Nothing in this unit may signal, start or stop a process: that is
@@ -1122,6 +1135,47 @@ second = m.render(s, u, 120, 30)
 assert first == second, "render is not a function of its arguments"
 assert set(u["expanded"]) == before[1], "render mutated the UI state"
 assert repr(s) == before[2], "render mutated the snapshot"
+# FR-021: the driver paints RENDER's rows. A fake screen records every
+# `addstr`, and what lands on it is `render`'s own text - the spans
+# carry the hue and not one character of their own.
+
+
+class Screen:
+    def __init__(self, width, height):
+        self.size = (height, width)
+        self.cells = [[" "] * width for _ in range(height)]
+
+    def erase(self):
+        pass
+
+    def getmaxyx(self):
+        return self.size
+
+    def addstr(self, y, x, text, attr=0):
+        for offset, char in enumerate(text):
+            self.cells[y][x + offset] = char
+
+    def noutrefresh(self):
+        pass
+
+
+class Curses:
+    error = RuntimeError
+
+    @staticmethod
+    def doupdate():
+        pass
+
+
+for width, height in ((120, 30), (80, 24), (45, 20), (39, 11)):
+    screen = Screen(width, height)
+    rows = m.render(s, u, width, height)
+    m._paint(screen, Curses, rows,
+             m.render_spans(s, u, width, height), {}, False)
+    painted = ["".join(row) for row in screen.cells]
+    assert painted[:-1] == rows[:-1], (width, height, painted[:-1])
+    # The bottom-right cell is the one curses may not be given.
+    assert painted[-1] == rows[-1][:-1] + " ", (painted[-1], rows[-1])
 PY
 
 # --- FR-022: the 32-38% tree and the four tab labels, at 120 -------
@@ -1184,6 +1238,47 @@ assert row.index(symbol) < row.index("own-p236"), row
 assert row.index("own-p236") < row.index("needs-owner"), row
 assert row.rstrip().endswith("-") or row.rstrip()[-1].isdigit() \
     or row.rstrip().endswith("s"), row
+# FR-023 binds the header and the footer at EVERY width §6.4 renders,
+# not only at 120: the four header fields and every key that applies
+# now are all present across §6.4's compact band too, where the keys
+# take a second and a third chrome row rather than going missing.
+for width in (40, 45, 79, 80, 120):
+    grid = m.render(s, u, width, 24)
+    head = grid[0]
+    assert head.startswith("cockpit "), (width, head)
+    assert "run " in head, (width, head)
+    assert "live" in head, (width, head)
+    assert "attn %d" % s["attention"] in head, (width, head)
+    # ...and the project, down to the one column 40 leaves it.
+    assert u["selected"].split("/")[0][:1] in head, (width, head)
+    foot = m.footer_rows(u, width)
+    chrome = ["".join(c["text"] for c in row) for row in foot]
+    for want in ("j/k", "h/l", "tab", "enter", "1-4", "/ find",
+                 "! attn", "p/w n/a", "? help", "q quit"):
+        assert want in "\n".join(chrome), (width, want, chrome)
+    assert grid[-len(foot):] == chrome, (width, chrome)
+# A long run id does not push the state or the count off the header:
+# the two NAMES give up their columns, never the two fields no row
+# can be read for.
+crowded = "a-long-project-id/a-run-id-long-enough-to-crowd/s"
+for width in (40, 41, 45, 79):
+    head = "".join(c["text"]
+                   for c in m.header_cells(s, u, width, crowded))
+    assert len(head) == width, (width, head)
+    assert "attn %d" % s["attention"] in head, (width, head)
+    assert "live" in head, (width, head)
+    assert head.startswith("cockpit a"), (width, head)
+# The assertions above spend whatever count the fixture happens to
+# carry, so the case that clipped is pinned on its own: a two-digit
+# count behind a run at exactly §6.3's twelve, at the narrowest width
+# §6.4 renders. A header that clipped would end `attn 1` or `attn `.
+loud = dict(s, attention=12)
+head = "".join(c["text"]
+               for c in m.header_cells(loud, u, 40, "p/twelve-chars/s"))
+assert len(head) == 40, head
+assert head.endswith("attn 12"), head
+assert "live" in head, head
+assert "run twelve" in head, head
 # ...and the age is the stream's OWN age, formatted once (FR-010).
 live = next(r[:width] for r in m.render(s, u, 120, 30)
             if "live-p242" in r[:width])

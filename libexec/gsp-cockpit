@@ -1368,8 +1368,10 @@ def render_events(node):
 # decision and empty state is driven headlessly by tests/cockpit.
 #
 # `render_cells` is the function that decides; `render` is its rows
-# joined. The split exists because a colour decision is a decision
-# FR-026 binds, and a `list[str]` cannot carry one.
+# joined and `render_spans` is its colours alone. The split exists
+# because a colour decision is a decision FR-026 binds and a
+# `list[str]` cannot carry one - and the driver still paints
+# `render`'s rows, which is the contract FR-021 names.
 # =====================================================================
 # §6.5's five colours, and the one that is no decision at all.
 GRAY = "gray"      # structure
@@ -1799,17 +1801,24 @@ def header_cells(snapshot, ui_state, width, selected=None):
     run = parts[1] if len(parts) > 1 else "-"
     live = "stale" if (snapshot or {}).get("stale") else "live"
     count = (snapshot or {}).get("attention") or 0
-    run = truncate(run, 12, ui_state)
     tail = [cell("  ", PLAIN),
             cell(live, AMBER if live == "stale" else GREEN),
             cell("  attn ", GRAY),
             cell(str(count), RED if count else GRAY)]
-    # The live-or-stale state and the attention count are reserved, so
-    # a long project id truncates rather than pushing them off (§6.3).
+    # All four fields are reserved (FR-023). The state and the count
+    # are the two an operator cannot reconstruct from the rows, so the
+    # two NAMES give up their columns first - the run before its
+    # twelve, the project down to one - and the head is sized from the
+    # room the tail leaves, so `clip` below can never reach the tail.
+    # That is how `attn 12` survives a 40-column terminal whose run id
+    # is long enough to have pushed it off the row.
     head = [cell("cockpit ", GRAY), cell("", CYAN),
-            cell("  run ", GRAY), cell(run, CYAN)]
+            cell("  run ", GRAY), cell("", CYAN)]
     room = width - cells_width(head) - cells_width(tail)
-    head[1] = cell(truncate(project, max(1, room), ui_state), CYAN)
+    run = truncate(run, max(1, min(12, room - 1)), ui_state)
+    head[3] = cell(run, CYAN)
+    head[1] = cell(truncate(project, max(1, room - len(run)), ui_state),
+                   CYAN)
     return clip(head + tail, width)
 
 
@@ -1858,42 +1867,43 @@ def status_cells(ui_state, width, selected=None):
     return clip([cell("id ", GRAY), cell(selected or UNKNOWN, PLAIN)], width)
 
 
-# FR-028's key map, as the footer prints it. `p` and `w` are named
-# `n/a` because FR-030 to FR-037 are section 11's third delivery PR:
-# the keys are shown as unavailable rather than silently absent.
+# FR-028's key map, as the footer prints it, in §6.6's own order. `p`
+# and `w` are named `n/a` because FR-030 to FR-037 are section 11's
+# third delivery PR: the keys are shown as unavailable rather than
+# silently absent.
 FOOTER_KEYS = (("j/k", "move"), ("h/l", "fold"), ("tab", "focus"),
                ("enter", "open"), ("1-4", "tab"), ("/", "find"),
-               ("!", "attn"))
-FOOTER_TAIL = (("p/w", "n/a"), ("?", "help"), ("q", "quit"))
+               ("!", "attn"), ("p/w", "n/a"), ("?", "help"),
+               ("q", "quit"))
 EDIT_KEYS = (("type", "search"), ("enter", "apply"), ("esc", "cancel"))
+HELP_KEYS = (("esc", "close"), ("q", "quit"))
 
 
-def footer_cells(ui_state, width):
-    """FR-023: the keys that apply RIGHT NOW. The tail is reserved, so
-    `p/w n/a`, `? help` and `q quit` survive every width.
+def footer_rows(ui_state, width):
+    """FR-023: the keys that apply RIGHT NOW - every one of them.
+
+    §6.6's map is the same map at 40 columns as at 160, and an
+    operator in §6.4's compact band needs `h/l`, Enter, `/` and `!`
+    as much as one in the split does, so where the applicable keys do
+    not fit on one row the footer takes a second and a third rather
+    than dropping a key. `render_cells` pays for the extra rows out
+    of the body, so the grid is still exactly `height` rows.
     """
     if ui_state.get("editing"):
         pairs = EDIT_KEYS
-        tail = ()
     elif ui_state.get("help"):
-        pairs = (("esc", "close"),)
-        tail = (("q", "quit"),)
+        pairs = HELP_KEYS
     else:
         pairs = FOOTER_KEYS
-        tail = FOOTER_TAIL
-    tail_text = "  ".join("%s %s" % pair for pair in tail)
-    room = width - (len(tail_text) + 2 if tail_text else 0)
-    head = []
+    out, line = [], []
     for pair in pairs:
         text = "%s %s" % pair
-        if len("  ".join(head + [text])) > room:
-            break
-        head.append(text)
-    row = [cell("  ".join(head), GRAY)]
-    if tail_text:
-        row.append(cell("  ", PLAIN))
-        row.append(cell(tail_text, GRAY))
-    return clip(row, width)
+        if line and len("  ".join(line + [text])) > width:
+            out.append(clip(cells("  ".join(line), GRAY), width))
+            line = []
+        line.append(text)
+    out.append(clip(cells("  ".join(line), GRAY), width))
+    return out
 
 
 # ---------------------------------------------------------------------
@@ -2291,7 +2301,10 @@ def render_cells(snapshot, ui_state, width, height):
         return grid(hint_rows(snapshot, ui_state, width), width, height)
     nodes = tree_nodes(snapshot, ui_state)
     selected = selected_id(nodes, ui_state)
-    body = max(1, height - CHROME)
+    # A footer that wrapped to hold every applicable key is paid for
+    # out of the body, never out of another chrome row (FR-023).
+    foot = footer_rows(ui_state, width)
+    body = max(1, height - CHROME - len(foot) + 1)
     rows = [header_cells(snapshot, ui_state, width, selected)]
     if snapshot is None or ui_state.get("loading"):
         rows.append(clip([], width))
@@ -2312,7 +2325,7 @@ def render_cells(snapshot, ui_state, width, height):
     else:
         rows += list_rows(ui_state, nodes, selected, width, body, layout)
     rows.append(status_cells(ui_state, width, selected))
-    rows.append(footer_cells(ui_state, width))
+    rows += foot
     return grid(rows, width, height)
 
 
@@ -2324,6 +2337,28 @@ def render(snapshot, ui_state, width, height):
     """
     return ["".join(item["text"] for item in row)
             for row in render_cells(snapshot, ui_state, width, height)]
+
+
+def render_spans(snapshot, ui_state, width, height):
+    """FR-026's colour, beside `render`'s rows rather than instead of
+    them: one `(start, stop, colour)` span per cell of the same grid.
+
+    The driver paints `render`'s text and takes nothing but the hue
+    from here, so a painted row and its colours cannot disagree - and
+    FR-021's `list[str]` stays the thing that reaches the screen.
+    Both calls go through one pure `render_cells`, so computing them
+    separately costs a second walk of the same grid and no risk.
+    """
+    out = []
+    for row in render_cells(snapshot, ui_state, width, height):
+        spans, start = [], 0
+        for item in row:
+            stop = start + len(item["text"])
+            if stop > start:
+                spans.append((start, stop, item["color"]))
+            start = stop
+        out.append(spans)
+    return out
 
 
 # ---------------------------------------------------------------------
@@ -2475,8 +2510,9 @@ def apply_key(ui_state, key, snapshot):
 # The curses driver (FR-021)
 #
 # The ONE place in this module that names `curses`. It reads keys,
-# calls `render_cells` and paints the cells it returns; it decides no
-# layout, no truncation and no colour of its own.
+# calls `render` and paints the rows it returns - with `render_spans`
+# for the hue alone; it decides no layout, no truncation and no colour
+# of its own.
 # ---------------------------------------------------------------------
 def _curses():
     """FR-021: `curses` is imported here and nowhere else, and never
@@ -2515,31 +2551,32 @@ def _color_pairs(curses):
     return out
 
 
-def _paint(screen, curses, rows, pairs, color):
+def _paint(screen, curses, rows, spans, pairs, color):
+    """FR-021: the driver paints the `list[str]` rows `render`
+    returned. Every character on the screen comes from `rows`; the
+    spans say only which colour pair a stretch of one row carries.
+    """
     screen.erase()
     height, width = screen.getmaxyx()
-    for y, row in enumerate(rows[:height]):
-        x = 0
-        for item in row:
-            text = item["text"]
-            if not text or x >= width:
-                continue
-            attr = pairs.get(item["color"], 0) if color else 0
+    for y, text in enumerate(rows[:height]):
+        edge = width - (1 if y == height - 1 else 0)
+        for start, stop, name in (spans[y] if y < len(spans) else []):
+            if start >= edge:
+                break
+            attr = pairs.get(name, 0) if color else 0
             try:
-                screen.addstr(y, x, text[:max(0, width - x - (
-                    1 if y == height - 1 else 0))], attr)
+                screen.addstr(y, start, text[start:min(stop, edge)], attr)
             except curses.error:
                 pass
-            x += len(text)
     screen.noutrefresh()
     curses.doupdate()
 
 
 def _loop(screen, curses, root, environ):
-    """The driver. Every decision below is `render_cells`'s or
-    `apply_key`'s; this function reads keys, builds snapshots and
-    paints. It starts nothing and signals nothing, so `q` leaves every
-    lane running (FR-028).
+    """The driver. Every decision below is `render`'s or `apply_key`'s;
+    this function reads keys, builds snapshots and paints the rows
+    `render` hands it. It starts nothing and signals nothing, so `q`
+    leaves every lane running (FR-028).
     """
     curses.curs_set(0)
     screen.keypad(True)
@@ -2564,7 +2601,8 @@ def _loop(screen, curses, root, environ):
             state["loading"] = False
             state["expanded"] = default_expanded(snapshot)
         height, width = screen.getmaxyx()
-        _paint(screen, curses, render_cells(snapshot, state, width, height),
+        _paint(screen, curses, render(snapshot, state, width, height),
+               render_spans(snapshot, state, width, height),
                pairs, flags["color"])
         code = screen.getch()
         if code == -1:
