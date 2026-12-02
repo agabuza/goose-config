@@ -195,6 +195,138 @@ set -e
   || fail "FR-003: a failed record-launch printed: $CK_OUT"; ok
 unset CK_OUT CK_RC
 
+# FR-003 end to end: the REAL `scripts/launch` calling the REAL helper.
+# Every case above drives `record-launch` directly, which proves the
+# writer and says nothing about the caller - and a caller that is not
+# there is exactly how a lane ends up `unattributed` (F2, round 2).
+# So this one owns neither side: it starts a lane through the launcher
+# the skill installs, with that launcher's own two seams, and reads the
+# file the two of them produced together.
+#
+# The helper is COPIED to `<dir of the resolved gsp>/../libexec/`,
+# which is where `scripts/launch` resolves it from - so the fixture
+# also pins that resolution rule against the real layout.
+CK_E2E="$CK/e2e"
+CK_LAUNCH="$repo/skills/gsp-operator/scripts/launch"
+[[ -x $CK_LAUNCH ]] \
+  || fail "FR-003: skills/gsp-operator/scripts/launch is missing or
+not executable"; ok
+mkdir -p "$CK_E2E/bin" "$CK_E2E/libexec" "$CK_E2E/cwd"
+cp "$CKH" "$CK_E2E/libexec/gsp-cockpit"
+chmod 755 "$CK_E2E/libexec/gsp-cockpit"
+{ printf '#!/usr/bin/env bash\n'
+  printf 'echo "lane ran: $*"\n'
+  printf 'exit 7\n'
+} > "$CK_E2E/bin/gsp"
+chmod 755 "$CK_E2E/bin/gsp"
+# FR-020/FR-018: offline. The gsp is a fixture script, the lanes root
+# and the cache are throw-away trees, and the launcher reaches no
+# network. GSP_LANE is unset because FR-023 refuses a lane that
+# launches a lane, and the gate's own shell may be inside one.
+( cd "$CK_E2E/cwd" \
+  && unset GSP_LANE \
+  && LAUNCH_GSP="$CK_E2E/bin/gsp" LAUNCH_DIR="$CK_E2E/run" \
+     GSP_REPO=agabuza/goose-config GSP_CACHE="$CKA" \
+     DASHSCOPE_API_KEY=sk-e2e-not-a-real-key \
+     bash "$CK_LAUNCH" e2e -- loop 243 ) \
+  >"$CK_E2E/out" 2>"$CK_E2E/err" \
+  || fail "FR-003: launch with the real helper exited non-zero:
+$(cat "$CK_E2E/err")"
+ok
+[[ ! -s $CK_E2E/err ]] \
+  || fail "FR-003: launch printed to stderr with the real helper:
+$(cat "$CK_E2E/err")"; ok
+CK_E2E_REC="$CK_E2E/run/e2e/launch.json"
+[[ -f $CK_E2E_REC ]] \
+  || fail "FR-003: scripts/launch started a lane and wrote no
+launch.json - the stream it just made is unattributed"; ok
+[[ $(stat -c '%a' "$CK_E2E_REC") == 600 ]] \
+  || fail "FR-003: the launcher's launch.json is mode
+$(stat -c '%a' "$CK_E2E_REC")"; ok
+python3 - "$CK_E2E_REC" "$CK_E2E/cwd" "$CK_E2E/bin/gsp" "$CKA" \
+         "$CK_E2E/run" <<'PY' \
+  || fail "FR-003/FR-004: the record the launcher wrote is wrong"
+import json, os, sys
+rec = json.load(open(sys.argv[1], encoding="utf-8"))
+cwd, gsp, cache, root = sys.argv[2:6]
+assert set(rec) == {"tag", "gsp", "argv", "cwd", "started", "env"}, (
+    "fields are %s" % sorted(rec))
+assert rec["tag"] == "e2e", rec["tag"]
+# The argv is the ARRAY after `--`, not the launcher's shell-quoted
+# `launch: args=` header line.
+assert rec["argv"] == ["loop", "243"], rec["argv"]
+# The gsp is the path the launcher RESOLVED, absolute (FR-011 row 3).
+assert rec["gsp"] == gsp, rec["gsp"]
+assert os.path.isabs(rec["gsp"]), rec["gsp"]
+# The cwd is the lane's, read by the helper out of its own process -
+# which is the launcher's cwd, not the gate's.
+assert rec["cwd"] == cwd, rec["cwd"]
+assert rec["started"].startswith("20"), rec["started"]
+# FR-004: GSP_* only, plus the launcher's own two seams. The fixture
+# environment carried DASHSCOPE_API_KEY; it is not GSP_*, so it may
+# not appear by name or by value.
+env = rec["env"]
+assert env.get("GSP_REPO") == "agabuza/goose-config", env.get("GSP_REPO")
+assert env.get("GSP_CACHE") == cache, env.get("GSP_CACHE")
+assert env.get("LAUNCH_DIR") == root, env.get("LAUNCH_DIR")
+assert env.get("LAUNCH_GSP") == gsp, env.get("LAUNCH_GSP")
+for name in env:
+    assert name.startswith("GSP_") or name in ("LAUNCH_DIR",
+                                               "LAUNCH_GSP"), name
+assert "sk-e2e-not-a-real-key" not in json.dumps(rec), (
+    "a non-GSP_* value reached the record")
+PY
+ok
+# ...and the `started` the helper was handed IS the log's third header
+# line, which is the clock every age in §5.5 is measured from.
+CK_E2E_ST=$(sed -n 's/^launch: started=//p' "$CK_E2E/run/e2e/log" \
+            | head -1)
+[[ -n $CK_E2E_ST ]] \
+  || fail "FR-003: the launcher wrote no started= header line"; ok
+python3 - "$CK_E2E_REC" "$CK_E2E_ST" <<'PY' \
+  || fail "FR-003: the record's started is not the log's started"
+import json, sys
+rec = json.load(open(sys.argv[1], encoding="utf-8"))
+assert rec["started"] == sys.argv[2], (rec["started"], sys.argv[2])
+PY
+ok
+# The record was there BEFORE the lane finished, which is what "before
+# the lane" buys: the first refresh of a live lane already has it.
+for _ in $(seq 1 200); do
+  if grep -qx DONE "$CK_E2E/run/e2e/status" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+grep -qx 'exit=7' "$CK_E2E/run/e2e/status" \
+  || fail "FR-003: the launched fixture lane did not reach exit=7:
+$(cat "$CK_E2E/run/e2e/status" 2>&1)"; ok
+# FR-005, read through the launcher's own record: the stream the
+# launcher just made is attributed to the (GSP_REPO, GSP_CACHE) pair it
+# was launched with, and is NOT in the reserved `unattributed` project.
+python3 "$CKH" --root "$CK_E2E/run" --now "$CK_NOW" snapshot --json \
+  > "$CK_E2E/snap.json"
+python3 - "$CK_E2E/snap.json" "$CKA" <<'PY' \
+  || fail "FR-003/FR-005: a lane the real launcher started is not
+attributed to the project it was launched with"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+found = None
+for p in s["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            if t["tag"] == "e2e":
+                found = (p, r, t)
+assert found, "the launched lane is not in the snapshot"
+project, run, stream = found
+assert project["id"] != "unattributed", project["id"]
+assert project["repo"]["value"] == "agabuza/goose-config", project["repo"]
+assert project["cache"]["value"] == sys.argv[2], project["cache"]
+# FR-006: `loop 243` is a PR run, taken from the record's argv array.
+assert run["id"] == "pr243", run["id"]
+assert stream["args_line"]["grade"] == "reported", stream["args_line"]
+PY
+ok
+unset CK_E2E_ST
+
 # --- the fixture tree every read-model case below reads --------------
 # One lane per lifecycle value (FR-008), both exit=143 forms, the
 # orphan, the two live classes, project B, and the two runs that are
@@ -586,6 +718,109 @@ for p in snap["projects"]:
             assert t["clock_continuity"]["value"] == "observed", t["tag"]
 PY
 ok
+# FR-013: the jump's seconds are SUBTRACTED, not only reported. Thirty
+# seconds the clock gained are thirty seconds the lane did not spend,
+# so a refresh across a jump must not read a working lane as stalled -
+# the case `stall-suspected` exists to avoid getting wrong.
+python3 - "$CK/cockpit_mod.py" "$CKL" "$CK_OLD" <<'PY' \
+  || fail "FR-013: an observed clock jump is reported but not
+subtracted, so a clock that moved reads as a lane that stopped"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+root, old = sys.argv[2], float(sys.argv[3])
+# `stall-p243`'s newest event is its one `pr-review` ledger row, so a
+# refresh ten seconds past that row's own threshold is the whole of
+# this lane's raw age - and a 30-second jump is the only thing that
+# could have put it over.
+threshold = mod.timeout_for("pr-review", None)
+now = old + threshold + 10.0
+
+
+def refresh(prev):
+    snap = mod.build_snapshot(root, now=now, monotonic=100.0, prev=prev)
+    for p in snap["projects"]:
+        for r in p["runs"]:
+            for t in r["streams"]:
+                if t["tag"] == "stall-p243":
+                    return snap, t
+    raise AssertionError("stall-p243 is not in the snapshot")
+
+
+# No prior pair: no jump was observed, and ten seconds past the
+# threshold is a stall on the lane's own evidence.
+snap, raw = refresh(None)
+assert snap["clock"]["jump_seconds"] is None, snap["clock"]
+assert raw["stall_suspected"]["value"] is True, raw["stall_suspected"]
+# The same refresh across a 30-second jump: continuity is `observed`,
+# the seconds are reported, and the age they came off no longer
+# passes the threshold.
+snap, held = refresh((now - 40.0, 90.0))
+assert snap["clock"]["jump_seconds"] == 30, snap["clock"]
+assert held["clock_continuity"]["value"] == "observed", held
+assert held["stall_suspected"]["value"] is False, held["stall_suspected"]
+assert held["state"]["value"] == "running", held["state"]
+# ...and the age an operator READS has the jump off it too, so the
+# number on the row is the lane's own age and not the clock's.
+assert (held["progress"]["age_seconds"]["value"]
+        == int(threshold) - 20), held["progress"]["age_seconds"]
+PY
+ok
+# FR-013: a jump is a displacement and not an event, so the refresh
+# AFTER the one that observed it subtracts it too. A lane that
+# progressed shortly before a 30-minute jump is not stalled on the
+# next ordinary refresh either.
+python3 - "$CK/cockpit_mod.py" "$CKL" "$CK_OLD" <<'PY' \
+  || fail "FR-013: only the refresh that observed the wall-clock jump
+subtracts it, so the next ordinary refresh reads a clock that moved as
+a lane that stopped"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+root, old = sys.argv[2], float(sys.argv[3])
+JUMP = 1800.0
+
+
+def refresh(now, monotonic, prev):
+    snap = mod.build_snapshot(root, now=now, monotonic=monotonic,
+                              prev=prev)
+    for p in snap["projects"]:
+        for r in p["runs"]:
+            for t in r["streams"]:
+                if t["tag"] == "stall-p243":
+                    return snap, t
+    raise AssertionError("stall-p243 is not in the snapshot")
+
+
+# `stall-p243` progressed 60 seconds before the clock gained half an
+# hour, so its raw age is past its own 1500-second threshold while the
+# lane itself has been going for a minute.
+first = old + 60.0 + JUMP
+snap, lane = refresh(first, 100.0, (first - JUMP - 10.0, 90.0))
+assert snap["clock"]["jump_seconds"] == int(JUMP), snap["clock"]
+assert lane["progress"]["age_seconds"]["value"] == 60, lane["progress"]
+assert lane["stall_suspected"]["value"] is False, lane["stall_suspected"]
+# The next refresh is an ordinary one - five seconds on both clocks,
+# no new jump - and holds the previous `clock` block, which is where
+# the half hour the lane did not spend is carried.
+snap2, lane2 = refresh(first + 5.0, 105.0, snap["clock"])
+assert snap2["clock"]["jump_seconds"] is None, snap2["clock"]
+assert snap2["clock"]["jump_total"] == int(JUMP), snap2["clock"]
+assert lane2["clock_continuity"]["value"] == "observed", lane2
+assert lane2["progress"]["age_seconds"]["value"] == 65, lane2["progress"]
+assert lane2["stall_suspected"]["value"] is False, lane2
+assert lane2["state"]["value"] == "running", lane2["state"]
+# ...and a stamp written AFTER the jump owes it nothing, so carrying a
+# jump cannot read a lane that has just progressed as ageless: the
+# boundary in each carried pair is the pre-jump clock's own ceiling.
+carried = snap2["clock"]["jumps"]
+boundary = carried[0][0]
+assert mod.jump_before(boundary, carried) == JUMP, carried
+assert mod.jump_before(boundary + 1.0, carried) == 0.0, carried
+PY
+ok
 
 # --- FR-014: every value carries a grade; no title, no state --------
 python3 - "$CK_SNAP" <<'PY' \
@@ -683,6 +918,87 @@ assert other["lifecycle"]["value"] == "finished", other["lifecycle"]
 assert other["health"]["value"] == "not-applicable", other["health"]' \
   || fail "FR-015: one unreadable source did not leave the other
 stream alone"; ok
+# ...and the three sources INSIDE a lane directory, one lane each: the
+# log, the status file and the pid file. `launch` writes the first two
+# before it starts the lane, so for a directory that is here both are
+# required, and a stream that has lost one is not a stream this
+# refresh may report as live. Each case is built twice over, missing
+# and mode 000, because an operator hits both.
+mkdir -p "$CK/lanes-bad"
+for _b in no-log no-status no-pid chmod-log chmod-status chmod-pid; do
+  cp -r "$CKL/live-p242" "$CK/lanes-bad/$_b"
+  printf '%s\n' "$CK_LIVE" > "$CK/lanes-bad/$_b/pid"
+done
+rm -f "$CK/lanes-bad/no-log/log"
+rm -f "$CK/lanes-bad/no-status/status"
+# An ABSENT pid file is NOT an unreadable source: it is the normal
+# shape before the lane writes its pid and after the supervisor
+# removes it, so this one must stay the `starting` FR-008 reads.
+rm -f "$CK/lanes-bad/no-pid/pid"
+chmod 000 "$CK/lanes-bad/chmod-log/log"
+chmod 000 "$CK/lanes-bad/chmod-status/status"
+chmod 000 "$CK/lanes-bad/chmod-pid/pid"
+cksnap "$CK/lanes-bad" > "$CK/bad-snap.json"
+python3 - "$CK/bad-snap.json" <<'PY' \
+  || fail "FR-015: an unreadable log, status or pid file inside a lane
+directory is not a stale source with unknown values"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+got = {}
+for p in s["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            got[t["tag"]] = t
+assert s["stale"] is True, s["stale"]
+assert s["actions_enabled"] is False, s
+# Each lost source names ITSELF in the reasons, so an operator reads
+# which file to go and look at.
+for tag, name in (("no-log", "log"), ("chmod-log", "log"),
+                  ("no-status", "status"),
+                  ("chmod-status", "status"),
+                  ("chmod-pid", "pid")):
+    t = got[tag]
+    assert t["stale"] is True, (tag, t["stale_reasons"])
+    assert any(r.endswith("/" + name) for r in t["stale_reasons"]), (
+        tag, t["stale_reasons"])
+# The status and pid files are lifecycle's only two sources, so losing
+# either leaves it `unknown` - never the `starting` an absent pid
+# would otherwise infer, and never a failure.
+for tag in ("no-status", "chmod-status", "chmod-pid"):
+    t = got[tag]
+    assert t["lifecycle"]["value"] is None, (tag, t["lifecycle"])
+    assert t["lifecycle"]["grade"] == "unknown", (tag, t["lifecycle"])
+    assert t["health"]["value"] == "unknown", (tag, t["health"])
+    assert t["health"]["grade"] == "unknown", (tag, t["health"])
+    assert t["state"]["grade"] == "unknown", (tag, t["state"])
+    assert t["stall_suspected"]["value"] is False, (tag, t)
+# An unreadable LOG moves no lifecycle - that is the status file's and
+# the pid file's answer, and both are readable here - but it cannot
+# say `waiting` is False either, because the log's own two wait lines
+# are where that is read from.
+for tag in ("no-log", "chmod-log"):
+    t = got[tag]
+    assert t["lifecycle"]["value"] == "running", (tag, t["lifecycle"])
+    assert t["waiting"]["value"] is None, (tag, t["waiting"])
+    assert t["waiting"]["grade"] == "unknown", (tag, t["waiting"])
+    assert t["args_line"]["grade"] == "unknown", (tag, t["args_line"])
+    assert t["preview"] == [], (tag, t["preview"])
+# ...and nothing anywhere is inferred into a failure (FR-015).
+for tag, t in got.items():
+    assert t["lifecycle"]["value"] != "failed", tag
+    assert t["health"]["value"] != "dead", (tag, t["health"])
+# The absent pid file is the one source that is NOT lost: a lane
+# between its status file and its own pid is `starting`, and the
+# stream carries no staleness for it.
+t = got["no-pid"]
+assert t["stale"] is False, t["stale_reasons"]
+assert t["lifecycle"]["value"] == "starting", t["lifecycle"]
+PY
+ok
+chmod 644 "$CK/lanes-bad/chmod-log/log" \
+          "$CK/lanes-bad/chmod-status/status" \
+          "$CK/lanes-bad/chmod-pid/pid"
+unset _b
 
 # --- FR-016: escapes stripped, secret shapes masked -----------------
 mkdir -p "$CK/lanes3/redact"
