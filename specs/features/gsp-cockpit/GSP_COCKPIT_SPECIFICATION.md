@@ -311,9 +311,19 @@ the last ninety seconds.
 forbidden in a refresh path (§5.9). It lists open PRs; it knows nothing
 of lanes.
 
-Neither existing report is extended, and no third copy of either
-report's arithmetic is built. This document's read model derives
-lifecycle, health and progress — three facts neither document holds.
+**`gsp usage`'s store is Goose's own, and holds no lane.**
+`usage_ledger` lives in `sessions.db` —
+`$HOME/.local/share/goose/sessions/sessions.db` (`bin/gsp:1264`) —
+which Goose writes and `gsp usage` joins to the model registry
+(`libexec/gsp-usage:165`). It is keyed by Goose session and carries
+tokens and cost. Nothing in this repository builds a store over
+`run-*.ledger` or `attempt-*.log`, so there is no second parser of
+those files to reuse, and no pair of readers to disagree: the word
+`lane` appears in `libexec/gsp-usage` zero times.
+
+No existing report is extended, and no second copy of any report's
+arithmetic is built. This document's read model derives lifecycle,
+health and progress — three facts no existing report holds.
 
 ### 2.6 Decisions recorded here
 

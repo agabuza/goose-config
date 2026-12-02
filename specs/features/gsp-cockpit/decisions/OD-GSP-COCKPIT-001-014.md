@@ -24,7 +24,11 @@ ENS-GSP-METRICS-001 owns a weekly window with thresholds and a diff;
 `libexec/gsp-metrics` reads no path under the lanes root — the string
 `gsp-lanes` appears in exactly one file in this repository — so it
 cannot know a lane exists. Last week's rate cannot answer a question
-about the last ninety seconds.
+about the last ninety seconds. `gsp usage`'s `usage_ledger` is Goose's
+own table in Goose's own `sessions.db`, keyed by Goose session and
+carrying tokens and cost; nothing builds a store over `run-*.ledger` or
+`attempt-*.log`, so there is no existing parser of those files to read
+progress off and no pair of readers to disagree (§2.5).
 
 **Why no cache of its own.** Every question here is answerable from the
 files on each refresh. A cache would be a third source of truth to keep
