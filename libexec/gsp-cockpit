@@ -15,10 +15,13 @@ Subcommands implemented here:
     snapshot [--json]     FR-017: one refresh of FR-001's read model
     inspect <id>          FR-017: one node's overview
     events <id>           FR-017: one node's progress events
+    <no subcommand>       FR-021: the read-only terminal UI, which
+                          `bin/gsp`'s bare `cockpit` arm starts
 
-`ping`, `wake` and the `curses` driver are the later delivery PRs of
-section 11; `build_snapshot` is the single builder all of them read
-(FR-019), and `render_text` below is the first face over it.
+`ping` and `wake` are section 11's third delivery PR; `p` and `w` are
+shown as unavailable until it lands (FR-028's footer, `apply_key`).
+`build_snapshot` is the single builder every face reads (FR-019):
+`render_text` is the aligned-text one, and `render` below is the TUI's.
 
 Five rules hold everywhere below.
 
@@ -1315,11 +1318,12 @@ def build_snapshot(root, now=None, monotonic=None, prev=None):
         snapshot["stale"] = True
         snapshot["stale_reasons"] = sorted(set(reasons))
         snapshot["actions_enabled"] = False
-    snapshot["attention"] = sum(
-        1 for _, _, _, stall in streams if stall) + sum(
-        1 for stream, _, _, _ in streams
-        if stream["lifecycle"]["value"] in ("needs-owner", "failed",
-                                            "orphaned"))
+    # The header's count and the TUI's `!` filter read ONE predicate
+    # (FR-023, FR-024), so a row the count names is a row the filter
+    # keeps. The value itself is unchanged: a suspected stall needs
+    # health `alive`, which no terminal lifecycle has.
+    snapshot["attention"] = sum(1 for stream, _, _, _ in streams
+                                if stream_attention(stream))
     return snapshot
 
 
@@ -1389,8 +1393,8 @@ def age_text(seconds):
 
 def render_text(snapshot):
     """FR-019's first face: aligned text over the SAME snapshot the
-    JSON prints, so the two cannot disagree. FR-021's `render` joins it
-    in the next delivery PR and reads this same document.
+    JSON prints, so the two cannot disagree. FR-021's `render` is the
+    second, and reads this same document.
     """
     rows = ["cockpit %s  root=%s" % (snapshot["refreshed"],
                                      snapshot["lanes_root"])]
@@ -1475,6 +1479,1278 @@ def render_events(node):
     return rows
 
 
+# =====================================================================
+# The terminal UI (FR-021 to FR-029, §6.2 to §6.6)
+#
+# `render` is a pure function of (snapshot, ui_state, width, height)
+# returning a grid of text rows: no terminal, no `curses` call, no
+# clock read and no file read (FR-021). `curses` is named in exactly
+# one function in this module, `_curses()` below, which only the
+# driver calls - so every layout, breakpoint, truncation, colour
+# decision and empty state is driven headlessly by tests/cockpit.
+#
+# `render_cells` decides; `render` joins its rows and `render_spans`
+# carries its colours alone, split out because a colour decision is
+# one FR-026 binds and a `list[str]` cannot carry one.
+# =====================================================================
+# §6.5's five colours, and the one that is no decision at all.
+GRAY = "gray"      # structure
+CYAN = "cyan"      # focus
+GREEN = "green"    # healthy
+AMBER = "amber"    # waiting, or a suspected stall
+RED = "red"        # failure
+PLAIN = "plain"
+
+# FR-026: Agent Deck's glyph conventions, taken as conventions (§6.5),
+# each with the ASCII fallback `NO_COLOR` or an unrenderable terminal
+# selects.
+STATE_SYMBOL = {
+    "starting": ("○", "o"),          # idle
+    "running": ("●", "*"),           # running
+    "waiting": ("◐", "~"),           # waiting
+    "stall-suspected": ("◐", "~"),
+    "finished": ("■", "#"),          # stopped
+    "needs-owner": ("◐", "~"),
+    "failed": ("✕", "x"),            # error
+    "orphaned": ("✕", "x"),
+}
+# FR-026: the word beside the hue, so no state is carried by hue
+# alone and the monochrome rendering states every state in words.
+# Each is distinct, and none is wider than the row's state field.
+STATE_WORD = {
+    "starting": "starting",
+    "running": "running",
+    "waiting": "waiting",
+    "stall-suspected": "stall?",
+    "finished": "finished",
+    "needs-owner": "needs-owner",
+    "failed": "failed",
+    "orphaned": "orphaned",
+}
+STATE_COLOR = {
+    "starting": GRAY,
+    "running": GREEN,
+    "waiting": AMBER,
+    "stall-suspected": AMBER,
+    "finished": GRAY,
+    "needs-owner": AMBER,
+    "failed": RED,
+    # An orphan's outcome was never written and never will be (§5.3),
+    # so it is red by hue and `orphaned` by word - never `failed`.
+    "orphaned": RED,
+}
+# The order a group row rolls its members up in: the state the
+# operator must see first wins. Pure, so a rollup cannot reorder a
+# row (FR-024).
+URGENCY = ("failed", "orphaned", "needs-owner", "stall-suspected",
+           "waiting", "running", "starting", "finished")
+OPEN_MARK = ("▾", "v")               # the chevrons of §6.5
+SHUT_MARK = ("▸", ">")
+BAR_MARK = ("│", "|")                # the one-cell border
+ELLIPSIS = ("…", "...")
+TABS = ("Overview", "Events", "Log", "Plan")
+NO_CONTEXT = "No context reported"
+STATE_WIDTH = 11                          # `needs-owner` is the widest
+AGE_WIDTH = 6
+# The row's own fixed columns: the selection marker, the chevron,
+# the symbol and the three single-space gutters, plus the compact
+# state and the age. Everything left over is the name.
+ROW_CHROME = 1 + 1 + 1 + 1 + 1 + STATE_WIDTH + 1 + AGE_WIDTH
+CHROME = 4                                # header, rule, status, footer
+MIN_WIDTH = 40
+MIN_HEIGHT = 12
+PREVIEW_EVENTS = 8
+
+# FR-029: three empty states, three distinct messages. "cannot read"
+# is not "no lanes" and neither is "loading".
+EMPTY_TEXT = {
+    "loading": "Loading - the first snapshot has not been built yet",
+    "no-lanes": "No lanes - the lanes root holds no run directory",
+    "cannot-read": "Cannot read the lanes root",
+}
+
+
+def ui_flags(environ):
+    """§6.5: `NO_COLOR` and a terminal that cannot render the glyphs
+    each select the ASCII fallback, and monochrome states every state
+    in words. Read from a mapping the DRIVER passes in, so `render`
+    itself still reads no environment (FR-021).
+    """
+    no_color = environ.get("NO_COLOR") is not None
+    term = (environ.get("TERM") or "").lower()
+    dumb = term in ("", "dumb")
+    charset = (environ.get("LC_ALL") or environ.get("LC_CTYPE")
+               or environ.get("LANG") or "")
+    return {"color": not (no_color or dumb),
+            "ascii": no_color or dumb or "utf" not in charset.lower()}
+
+
+def new_ui_state(flags=None):
+    """The UI state FR-024 requires to survive a refresh. Held by the
+    driver, never by the snapshot, and never written to disk (§4).
+    """
+    flags = flags or {"color": True, "ascii": False}
+    return {
+        "selected": None,
+        "expanded": set(),
+        "tab": TABS[0],
+        "focus": "tree",
+        "detail": False,
+        "help": False,
+        "editing": False,
+        "buffer": "",
+        "search": "",
+        "attention_only": False,
+        "status": None,
+        "quit": False,
+        "action": None,
+        "loading": True,
+        "color": bool(flags.get("color", True)),
+        "ascii": bool(flags.get("ascii", False)),
+    }
+
+
+def copy_ui_state(ui_state):
+    """A new state, so `apply_key` mutates nothing its caller holds."""
+    out = dict(ui_state)
+    out["expanded"] = set(ui_state.get("expanded") or ())
+    return out
+
+
+def mark(pair, ui_state):
+    """One glyph, or its ASCII fallback (FR-026)."""
+    return pair[1] if ui_state.get("ascii") else pair[0]
+
+
+def stream_attention(stream):
+    """The streams the header counts and `!` filters to: a suspected
+    stall, or a lane whose outcome needs the owner's eye.
+    """
+    if stream.get("stall_suspected", {}).get("value"):
+        return True
+    return stream["lifecycle"]["value"] in ("needs-owner", "failed",
+                                            "orphaned")
+
+
+def default_expanded(snapshot):
+    """FR-024: finished groups are collapsed by default, and attempts
+    are hidden until expanded (FR-022) - so no stream is ever in the
+    set this returns.
+    """
+    out = set()
+    if not snapshot:
+        return out
+    for project in snapshot["projects"]:
+        live = False
+        for run in project["runs"]:
+            states = [stream["state"]["value"] for stream in run["streams"]]
+            if any(s != "finished" for s in states):
+                out.add("%s/%s" % (project["id"], run["id"]))
+                live = True
+        if live:
+            out.add(project["id"])
+    return out
+
+
+def rollup(states):
+    """A group row's own compact state: the member state the operator
+    must see first. A pure ordering, so no row reorders (FR-024).
+    """
+    for name in URGENCY:
+        if name in states:
+            return name
+    return "finished"
+
+
+def _keep(stream, want_attention, query):
+    if want_attention and not stream_attention(stream):
+        return False
+    if query and query not in stream["tag"].lower():
+        return False
+    return True
+
+
+def attempt_row(stream, attempt, refreshed_at, depth):
+    """One attempt row. Its age comes from the SNAPSHOT's own refresh
+    timestamp, never from the clock (FR-021).
+    """
+    klass = attempt["class"]["value"]
+    code = attempt["exit"]["value"]
+    if klass == "ok" or code == "0":
+        state = "finished"
+    elif klass is not None or code is not None:
+        state = "failed"
+    else:
+        state = "starting"
+    epoch = iso_to_epoch(attempt["at"]["value"])
+    age = None
+    if epoch is not None and refreshed_at is not None:
+        age = max(0.0, refreshed_at - epoch)
+    return {
+        "id": "%s/%s" % (stream["id"], attempt["id"]),
+        "kind": "attempt", "depth": depth, "name": attempt["id"],
+        "state": state, "word": klass or attempt["kind"],
+        "age": age, "open": None, "node": attempt,
+        "parent": stream["id"],
+    }
+
+
+def tree_nodes(snapshot, ui_state):
+    """Every row the left tree shows, in the SNAPSHOT's own order.
+
+    FR-024: the order is the snapshot's - by id, never by state - so
+    nothing reorders while live, and the attention filter keeps a
+    match's ancestors visible by keeping the group whose member
+    matched.
+    """
+    if not snapshot:
+        return []
+    expanded = set(ui_state.get("expanded") or ())
+    want = bool(ui_state.get("attention_only"))
+    query = (ui_state.get("search") or "").strip().lower()
+    at = snapshot.get("refreshed_at")
+    out = []
+    for project in snapshot["projects"]:
+        kids = []
+        for run in project["runs"]:
+            run_id = "%s/%s" % (project["id"], run["id"])
+            grand = []
+            for stream in run["streams"]:
+                if not _keep(stream, want, query):
+                    continue
+                shows = stream["id"] in expanded
+                row = {
+                    "id": stream["id"], "kind": "stream", "depth": 2,
+                    "name": stream["tag"],
+                    "state": stream["state"]["value"],
+                    "word": None,
+                    "age": stream["progress"]["age_seconds"]["value"],
+                    "open": shows if stream["attempts"] else None,
+                    "node": stream, "parent": run_id,
+                }
+                grand.append(row)
+                if shows:
+                    for attempt in stream["attempts"]:
+                        grand.append(attempt_row(stream, attempt, at, 3))
+            if not grand:
+                continue
+            states = [r["state"] for r in grand if r["kind"] == "stream"]
+            ages = [r["age"] for r in grand if r["age"] is not None]
+            shows = run_id in expanded
+            kids.append(({
+                "id": run_id, "kind": "run", "depth": 1,
+                "name": run["id"], "state": rollup(states), "word": None,
+                "age": min(ages) if ages else None, "open": shows,
+                "node": run, "parent": project["id"],
+            }, grand if shows else []))
+        if not kids:
+            continue
+        states = [row["state"] for row, _ in kids]
+        ages = [row["age"] for row, _ in kids if row["age"] is not None]
+        shows = project["id"] in expanded
+        out.append({
+            "id": project["id"], "kind": "project", "depth": 0,
+            "name": project["id"], "state": rollup(states), "word": None,
+            "age": min(ages) if ages else None, "open": shows,
+            "node": project, "parent": None,
+        })
+        if not shows:
+            continue
+        for row, grand in kids:
+            out.append(row)
+            out.extend(grand)
+    return out
+
+
+# ---------------------------------------------------------------------
+# Layout (FR-022, FR-027, §6.3, §6.4)
+# ---------------------------------------------------------------------
+def layout_for(width, height):
+    """FR-027: §6.4's four breakpoints, and nothing between them."""
+    if width < MIN_WIDTH or height < MIN_HEIGHT:
+        return "hint"
+    if width < 80:
+        return "compact"
+    if width < 120 or height < 28:
+        return "narrow"
+    return "split"
+
+
+def tree_width(width, layout="split"):
+    """FR-022: 32-38% of the width. 35% in the split, the low end of
+    the band in the narrow one, where every column of the preview is
+    worth more.
+    """
+    share = 0.33 if layout == "narrow" else 0.35
+    return max(ROW_CHROME + 1, int(width * share))
+
+
+def truncate(text, limit, ui_state):
+    """A long name truncates HERE and appears whole in the preview
+    (§6.3). The marker is a glyph or its ASCII fallback (FR-026).
+    """
+    text = "" if text is None else str(text)
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    tail = mark(ELLIPSIS, ui_state)
+    if limit <= len(tail):
+        return text[:limit]
+    return text[:limit - len(tail)] + tail
+
+
+def cell(text, color=PLAIN):
+    return {"text": text, "color": color}
+
+
+def cells(text, color=PLAIN):
+    return [cell(text, color)]
+
+
+def cells_width(row):
+    return sum(len(c["text"]) for c in row)
+
+
+def clip(row, limit):
+    """One cell list, held to exactly `limit` columns."""
+    out, used = [], 0
+    for item in row:
+        if used >= limit:
+            break
+        text = item["text"][:limit - used]
+        if text:
+            out.append(cell(text, item["color"]))
+            used += len(text)
+    if used < limit:
+        out.append(cell(" " * (limit - used), PLAIN))
+    return out
+
+
+def grid(rows, width, height):
+    """Exactly `height` rows of exactly `width` columns (FR-021)."""
+    out = [clip(row, width) for row in rows[:height]]
+    while len(out) < height:
+        out.append(clip([], width))
+    return out
+
+
+def fit(rows, count, width):
+    out = list(rows[:count])
+    while len(out) < count:
+        out.append(clip([], width))
+    return out
+
+
+def age_cell(seconds):
+    """The row's fourth field: the age of the last progress event, or
+    a dash where no event has one (FR-023, FR-014).
+    """
+    if seconds is None:
+        return "-".rjust(AGE_WIDTH)
+    return age_text(seconds)[:AGE_WIDTH].rjust(AGE_WIDTH)
+
+
+def row_cells(row, width, selected, ui_state):
+    """FR-023's row shape, in order: a symbol, the name, a compact
+    state, and the age of the last progress event. The selection
+    marker leads it, so the selected row is visible in monochrome too
+    (FR-026).
+    """
+    focus = ui_state.get("focus") == "tree"
+    picked = row["id"] == selected
+    indent = "  " * row["depth"]
+    if row["open"] is None:
+        chevron = " "
+    else:
+        chevron = mark(OPEN_MARK if row["open"] else SHUT_MARK, ui_state)
+    symbol = mark(STATE_SYMBOL.get(row["state"], ("?", "?")), ui_state)
+    word = row["word"] or STATE_WORD.get(row["state"], UNKNOWN)
+    name_width = width - ROW_CHROME - len(indent)
+    name = truncate(row["name"], name_width, ui_state).ljust(
+        max(0, name_width))
+    color = STATE_COLOR.get(row["state"], PLAIN)
+    return [
+        cell(">" if picked else " ", CYAN if picked and focus else GRAY),
+        cell(indent, GRAY),
+        cell(chevron, GRAY),
+        cell(symbol, color),
+        cell(" ", PLAIN),
+        cell(name, CYAN if picked else PLAIN),
+        cell(" ", PLAIN),
+        cell(word[:STATE_WIDTH].ljust(STATE_WIDTH), color),
+        cell(" ", PLAIN),
+        cell(age_cell(row["age"]), GRAY),
+    ]
+
+
+def selected_id(nodes, ui_state):
+    """FR-024: the selection survives a refresh, because it is held in
+    the UI state and only falls back when the row it names is gone.
+    """
+    want = ui_state.get("selected")
+    for row in nodes:
+        if row["id"] == want:
+            return want
+    return nodes[0]["id"] if nodes else None
+
+
+def scroll_top(nodes, selected, body):
+    """The first visible row. Derived from the selection every time,
+    so no scroll offset can survive a refresh and hide it.
+    """
+    index = 0
+    for position, row in enumerate(nodes):
+        if row["id"] == selected:
+            index = position
+            break
+    if index < body:
+        return 0
+    return min(index - body + 1 + body // 2, max(0, len(nodes) - body))
+
+
+# ---------------------------------------------------------------------
+# The header, the rule, the status row and the footer (FR-023, FR-028)
+# ---------------------------------------------------------------------
+def header_cells(snapshot, ui_state, width, selected=None):
+    """FR-023: the project and run, the live-or-stale state, and the
+    attention count.
+    """
+    parts = (selected or "").split("/")
+    project = parts[0] if parts and parts[0] else UNKNOWN
+    run = parts[1] if len(parts) > 1 else "-"
+    live = "stale" if (snapshot or {}).get("stale") else "live"
+    count = (snapshot or {}).get("attention") or 0
+    tail = [cell("  ", PLAIN),
+            cell(live, AMBER if live == "stale" else GREEN),
+            cell("  attn ", GRAY),
+            cell(str(count), RED if count else GRAY)]
+    # All four fields are reserved (FR-023): the state and count give
+    # the tail its room first since no row can reconstruct them, then
+    # the run truncates before the project surrenders its columns too.
+    head = [cell("cockpit ", GRAY), cell("", CYAN),
+            cell("  run ", GRAY), cell("", CYAN)]
+    room = width - cells_width(head) - cells_width(tail)
+    run = truncate(run, max(1, min(12, room - 1)), ui_state)
+    head[3] = cell(run, CYAN)
+    head[1] = cell(truncate(project, max(1, room - len(run)), ui_state),
+                   CYAN)
+    return clip(head + tail, width)
+
+
+def tree_heading(ui_state, width):
+    """The left pane's own rule row, and the text field §6.6 puts
+    there: while it is editing it OWNS every key (FR-028), so it is
+    always on screen while it does.
+    """
+    if ui_state.get("editing"):
+        return clip([cell("/", CYAN), cell(ui_state.get("buffer") or "",
+                                           PLAIN), cell("_", CYAN)], width)
+    bits = []
+    if ui_state.get("search"):
+        bits.append("/" + ui_state["search"])
+    if ui_state.get("attention_only"):
+        bits.append("!attention")
+    text = "  ".join(bits) if bits else "project / run / stream"
+    return clip(cells(text, GRAY), width)
+
+
+def tab_cells(ui_state, width):
+    """FR-022's four tabs. The active one is bracketed as well as
+    coloured, so the focus is never carried by hue alone (FR-026).
+    """
+    row = []
+    focus = ui_state.get("focus") == "preview"
+    for index, name in enumerate(TABS, 1):
+        active = name == ui_state.get("tab")
+        label = "%d %s" % (index, name)
+        row.append(cell("[" if active else " ", GRAY))
+        row.append(cell(label, CYAN if active and focus else
+                        (PLAIN if active else GRAY)))
+        row.append(cell("]" if active else " ", GRAY))
+    return clip(row, width)
+
+
+def status_cells(ui_state, width, selected=None):
+    """FR-028: every command shows its target before it runs and its
+    outcome after. With no command pending this row carries the
+    selected node's own address, which is what §6.1 asks the TUI to
+    show so the two faces can be compared by hand.
+    """
+    text = ui_state.get("status")
+    if text:
+        return clip(cells(text, AMBER), width)
+    return clip([cell("id ", GRAY), cell(selected or UNKNOWN, PLAIN)], width)
+
+
+# FR-028's key map, as the footer prints it, in §6.6's own order. `p`
+# and `w` are named `n/a` because FR-030 to FR-037 are section 11's
+# third delivery PR: the keys are shown as unavailable rather than
+# silently absent.
+FOOTER_KEYS = (("j/k", "move"), ("h/l", "fold"), ("tab", "focus"),
+               ("enter", "open"), ("1-4", "tab"), ("/", "find"),
+               ("!", "attn"), ("p/w", "n/a"), ("?", "help"),
+               ("q", "quit"))
+EDIT_KEYS = (("type", "search"), ("enter", "apply"), ("esc", "cancel"))
+HELP_KEYS = (("esc", "close"), ("q", "quit"))
+
+
+def footer_rows(ui_state, width):
+    """FR-023: the keys that apply RIGHT NOW - every one of them.
+
+    §6.6's map is the same map at 40 columns as at 160, and an
+    operator in §6.4's compact band needs `h/l`, Enter, `/` and `!`
+    as much as one in the split does, so where the applicable keys do
+    not fit on one row the footer takes a second and a third rather
+    than dropping a key. `render_cells` pays for the extra rows out
+    of the body, so the grid is still exactly `height` rows.
+    """
+    if ui_state.get("editing"):
+        pairs = EDIT_KEYS
+    elif ui_state.get("help"):
+        pairs = HELP_KEYS
+    else:
+        pairs = FOOTER_KEYS
+    out, line = [], []
+    for pair in pairs:
+        text = "%s %s" % pair
+        if line and len("  ".join(line + [text])) > width:
+            out.append(clip(cells("  ".join(line), GRAY), width))
+            line = []
+        line.append(text)
+    out.append(clip(cells("  ".join(line), GRAY), width))
+    return out
+
+
+# ---------------------------------------------------------------------
+# The preview's four tabs (FR-022, FR-025, §6.3)
+# ---------------------------------------------------------------------
+def field_rows(pairs, width, label_width=13):
+    """A label column and a value column, the value wrapped rather
+    than truncated - a long name truncates in the tree and appears
+    WHOLE here (§6.3).
+    """
+    out = []
+    for label, value, color in pairs:
+        text = UNKNOWN if value is None else str(value)
+        room = max(1, width - label_width)
+        first = True
+        while text or first:
+            out.append([cell(("%s " % label if first else "").ljust(
+                label_width), GRAY), cell(text[:room], color)])
+            text = text[room:]
+            first = False
+    return out
+
+
+def detail_text(detail):
+    """One event's detail, as pairs. A nested map - the case file's
+    finding statuses are one - is flattened rather than printed as the
+    Python object it arrived as.
+    """
+    out = []
+    for name, value in sorted((detail or {}).items()):
+        if value is None or value == {}:
+            continue
+        if isinstance(value, dict):
+            inner = " ".join("%s=%s" % kv for kv in sorted(value.items()))
+            out.append("%s[%s]" % (name, inner))
+        else:
+            out.append("%s=%s" % (name, value))
+    return " ".join(out)
+
+
+def evidence_of(stream):
+    """FR-025: the progress evidence, with its age AND its exact
+    timestamp - the one the snapshot itself carries.
+    """
+    last = stream["progress"]["last"]
+    age = age_text(stream["progress"]["age_seconds"]["value"])
+    if not last:
+        return (None, None)
+    return ("%s ago  %s" % (age, last["time"]),
+            "%s %s %s" % (last["source"], last["kind"],
+                          detail_text(last["detail"])))
+
+
+def current_step(stream):
+    """FR-025's current step, from the newest event that names one. A
+    guess is never made and no model is called to fill it (§6.3).
+    """
+    for item in reversed(stream["progress"]["events"]):
+        detail = item["detail"] or {}
+        if item["kind"] == "checkpoint":
+            return "%s round %s iteration %s" % (
+                detail.get("phase") or UNKNOWN, detail.get("round")
+                or UNKNOWN, detail.get("iteration") or UNKNOWN)
+        if item["kind"] == "model-call":
+            return "%s on %s (%s)" % (detail.get("recipe") or UNKNOWN,
+                                      detail.get("rung") or UNKNOWN,
+                                      detail.get("class") or UNKNOWN)
+        if item["kind"] == "round-posted":
+            return "round %s posted" % (detail.get("round") or UNKNOWN)
+    return None
+
+
+def objective_of(stream, run):
+    """FR-025's objective: the run this stream serves and the command
+    it was started with. Both are the snapshot's own values; neither
+    is synthesised from a PR body (FR-014).
+    """
+    argv = stream["argv"]["value"]
+    command = " ".join(argv) if argv else stream["command"]["value"]
+    if run is None and command is None:
+        return None
+    where = None
+    if run is not None:
+        if run["kind"] == "pr" and run["pr"]["value"]:
+            where = "PR %s" % run["pr"]["value"]
+        elif run["kind"] == "spec" and run["spec"]["value"]:
+            where = run["spec"]["value"]
+    if where is None and command is None:
+        return None
+    if where is None:
+        return "%s (no run linked)" % command
+    if command is None:
+        return where
+    return "%s - %s" % (where, command)
+
+
+def blocker_of(stream):
+    """FR-025's blocker or wait reason. The reason is ALWAYS shown
+    with the wait, because a wait with no reason is the ambiguity this
+    unit exists to remove (§5.5).
+    """
+    reason = stream["wait_reason"]["value"]
+    if isinstance(reason, dict):
+        return "waiting: %s" % (reason.get("evidence") or reason.get("kind"))
+    if stream["lifecycle"]["value"] == "needs-owner":
+        return "needs the owner: gsp skeptic clears exit 7"
+    if stream["stall_suspected"]["value"]:
+        return "stall suspected past %ss, clock %s" % (
+            stream["stall_threshold_seconds"]["value"],
+            stream["clock_continuity"]["value"])
+    if stream["lifecycle"]["value"] == "orphaned":
+        return "orphaned: the supervisor wrote no outcome"
+    return None
+
+
+def outcome_of(stream):
+    """FR-025's last command outcome, from the `status` file alone."""
+    code = stream["exit"]["value"]
+    if code is None:
+        return "%s - no exit code written yet" % stream["lifecycle"]["value"]
+    label = stream["signal"]["value"]
+    return "exit=%s%s - %s" % (code, " " + label if label else "",
+                               stream["lifecycle"]["value"])
+
+
+def stream_overview(stream, run, width):
+    """FR-025: the objective, the current step, the health and progress
+    evidence with ages and exact timestamps, the blocker or wait
+    reason, the recent events and the last command's outcome.
+    """
+    objective = objective_of(stream, run)
+    step = current_step(stream)
+    rows = []
+    if objective is None and step is None:
+        # FR-025: the exact phrase, and no model is called to fill it.
+        rows += field_rows([("context", NO_CONTEXT, AMBER)], width)
+    else:
+        rows += field_rows([("objective", objective or NO_CONTEXT, PLAIN),
+                            ("step", step or NO_CONTEXT, PLAIN)], width)
+    when, what = evidence_of(stream)
+    state = stream["state"]["value"]
+    word = STATE_WORD.get(state, state)
+    pairs = [
+        # §6.3: a long name truncates in the tree and appears WHOLE
+        # here, which is why the tag has a field of its own.
+        ("stream", stream["tag"], CYAN),
+        ("state", word if word == state else "%s (%s)" % (word, state),
+         STATE_COLOR.get(state, PLAIN)),
+        ("lifecycle", stream["lifecycle"]["value"], GRAY),
+        ("health", "%s  %s" % (stream["health"]["value"],
+                               stream["health_basis"]["value"]),
+         GREEN if stream["health"]["value"] == "alive" else GRAY),
+        ("pid", "%s  pgrp %s" % (shown(stream["pid"]),
+                                 shown(stream["pgrp"])), GRAY),
+        ("progress", when or NO_CONTEXT, PLAIN),
+        ("evidence", what or NO_CONTEXT, GRAY),
+        ("blocker", blocker_of(stream) or "none", AMBER),
+        ("outcome", outcome_of(stream), PLAIN),
+        ("started", shown(stream["started"]), GRAY),
+        ("run id", shown(stream["run_id"]), GRAY),
+        ("pr title", shown(stream["pr_title"]), GRAY),
+        ("id", stream["id"], CYAN),
+    ]
+    rows += field_rows(pairs, width)
+    rows.append(cells("recent events", GRAY))
+    rows += event_rows(stream, PREVIEW_EVENTS)
+    for reason in stream["stale_reasons"]:
+        rows.append(cells("stale: " + reason, AMBER))
+    return rows
+
+
+def event_rows(stream, limit=None):
+    """§6.3's Events tab, and the Overview's recent events: NEWEST
+    LAST, exactly as `gsp cockpit events` prints them (FR-017).
+    """
+    items = stream["progress"]["events"]
+    if limit is not None:
+        items = items[-limit:]
+    if not items:
+        return [cells(NO_CONTEXT, AMBER)]
+    out = []
+    for item in items:
+        out.append([cell(item["time"][:19] + " ", GRAY),
+                    cell(item["kind"] + " ", PLAIN),
+                    cell(detail_text(item["detail"]), GRAY)])
+    return out
+
+
+def log_rows(stream, width):
+    """§6.3's Log tab: the lane's own tail, already redacted by §5.8
+    before it reached the snapshot (FR-016).
+    """
+    if not stream["preview"]:
+        return [cells(NO_CONTEXT, AMBER)]
+    return [cells(line[:width], PLAIN) for line in stream["preview"]]
+
+
+def plan_rows(stream, width):
+    """§6.3's Plan tab: the checkpoint the loop writes and the case
+    file's finding statuses - the plan the run is working through, read
+    and never written (§0.3).
+    """
+    checkpoint, case = None, None
+    for item in stream["progress"]["events"]:
+        if item["kind"] == "checkpoint":
+            checkpoint = item
+        elif item["kind"] == "case":
+            case = item
+    if checkpoint is None and case is None:
+        return [cells(NO_CONTEXT, AMBER)]
+    pairs = []
+    if checkpoint is not None:
+        detail = checkpoint["detail"] or {}
+        for name in ("phase", "round", "iteration", "sha"):
+            pairs.append((name, detail.get(name), PLAIN))
+        pairs.append(("checkpoint", checkpoint["time"], GRAY))
+    if case is not None:
+        detail = case["detail"] or {}
+        statuses = detail.get("statuses") or {}
+        pairs.append(("findings", "  ".join(
+            "%s=%s" % kv for kv in sorted(statuses.items())) or "none",
+            AMBER if statuses else GRAY))
+        pairs.append(("reviewed", detail.get("last_reviewed_sha"), GRAY))
+    return field_rows(pairs, width)
+
+
+def group_overview(kind, node, width):
+    """A project, a run or an attempt node's own overview, over the
+    same snapshot values `gsp cockpit inspect` prints (FR-019).
+    """
+    if kind == "project":
+        pairs = [("repo", shown(node["repo"]), PLAIN),
+                 ("cache", shown(node["cache"]), GRAY),
+                 ("runs", len(node["runs"]), GRAY),
+                 ("id", node["id"], CYAN)]
+    elif kind == "run":
+        pairs = [("kind", node["kind"], PLAIN),
+                 ("pr", shown(node["pr"]), PLAIN),
+                 ("spec", shown(node["spec"]), PLAIN),
+                 ("pr title", shown(node["pr_title"]), GRAY),
+                 ("pr state", shown(node["pr_state"]), GRAY),
+                 ("streams", len(node["streams"]), GRAY)]
+    else:
+        pairs = [("kind", node["kind"], PLAIN),
+                 ("at", shown(node["at"]), GRAY),
+                 ("recipe", shown(node["recipe"]), PLAIN),
+                 ("class", shown(node["class"]), PLAIN),
+                 ("exit", shown(node["exit"]), PLAIN),
+                 ("seconds", shown(node["seconds"]), GRAY),
+                 ("run id", shown(node["run_id"]), GRAY),
+                 ("capture", shown(node["capture"]), GRAY)]
+    return field_rows(pairs, width)
+
+
+def preview_rows(ui_state, nodes, selected, width, body):
+    """The right pane, under the tab FR-022 names. Exactly `body` rows
+    back, so the grid stays rectangular whatever the tab holds.
+    """
+    row = next((r for r in nodes if r["id"] == selected), None)
+    if row is None:
+        return fit([cells(NO_CONTEXT, AMBER)], body, width)
+    tab = ui_state.get("tab")
+    kind, node = row["kind"], row["node"]
+    if kind != "stream":
+        out = (group_overview(kind, node, width)
+               if tab == TABS[0] else [cells(NO_CONTEXT, AMBER)])
+    elif tab == TABS[1]:
+        out = event_rows(node)
+    elif tab == TABS[2]:
+        out = log_rows(node, width)
+    elif tab == TABS[3]:
+        out = plan_rows(node, width)
+    else:
+        parent = next((r["node"] for r in nodes
+                       if r["id"] == row["parent"]), None)
+        out = stream_overview(node, parent, width)
+    return fit(out, body, width)
+
+
+def help_rows(width):
+    """FR-028's key map in full, and the two keys this delivery PR
+    does not carry, named as unavailable rather than left out.
+    """
+    pairs = [
+        ("up/down, j/k", "move the selection", PLAIN),
+        ("left/right, h/l", "collapse and expand", PLAIN),
+        ("tab", "change focus", PLAIN),
+        ("enter", "open detail - it never attaches", PLAIN),
+        ("1-4", "Overview, Events, Log, Plan", PLAIN),
+        ("/", "search; the field then owns every key", PLAIN),
+        ("!", "toggle the attention filter", PLAIN),
+        ("esc", "go back, or cancel", PLAIN),
+        ("?", "this help", PLAIN),
+        ("q", "quit, leaving every lane running", PLAIN),
+        ("p", "ping - unavailable in this release", AMBER),
+        ("w", "wake - unavailable in this release", AMBER),
+    ]
+    return field_rows(pairs, width, 17)
+
+
+def summary_text(snapshot):
+    """FR-027's one-line summary, for the breakpoint too small to hold
+    a list at all.
+    """
+    if not snapshot:
+        return EMPTY_TEXT["loading"]
+    total = sum(len(run["streams"]) for project in snapshot["projects"]
+                for run in project["runs"])
+    return "%d streams  %d attention  %s" % (
+        total, snapshot.get("attention") or 0,
+        "stale" if snapshot.get("stale") else "live")
+
+
+def hint_rows(snapshot, ui_state, width):
+    """FR-027: the smallest breakpoint prints a resize hint and a
+    one-line summary rather than crashing, and loses no selection -
+    the selection lives in the UI state this function never touches.
+    """
+    return [cells(truncate("resize: want %dx%d" % (MIN_WIDTH, MIN_HEIGHT),
+                           width, ui_state), AMBER),
+            cells(truncate(summary_text(snapshot), width, ui_state),
+                  GRAY)]
+
+
+def message_rows(key, snapshot, width, body, ui_state):
+    """FR-029: one of three distinct messages, never a shared one."""
+    text = EMPTY_TEXT[key]
+    out = [cells(truncate(text, width, ui_state),
+                 AMBER if key == "cannot-read" else GRAY)]
+    for reason in (snapshot or {}).get("stale_reasons") or []:
+        out.append(cells(truncate(reason, width, ui_state), GRAY))
+    return fit(out, body, width)
+
+
+def list_rows(ui_state, nodes, selected, width, body, layout):
+    """§6.4's two middle bands: a list, with the detail on Enter.
+
+    The 32-38% tree of FR-022 cannot hold FR-023's four-field row for
+    a nested name below 120 columns - at 80 the band tops out at 30
+    columns, 23 of which are the row's own chrome - so §6.4's second
+    row takes its own alternative, the list/detail toggle, and §6.4's
+    third takes the compact list it names. The one visible difference
+    between them: the narrow band has room for the tab bar beside the
+    heading, so the operator can see which tab Enter will open.
+    """
+    if ui_state.get("detail"):
+        rows = [tab_cells(ui_state, width)]
+        rows += preview_rows(ui_state, nodes, selected, width, body)
+        return rows
+    heading = tree_heading(ui_state, width)
+    if layout == "narrow":
+        half = width // 2
+        heading = clip(heading, half) + clip(
+            tab_cells(ui_state, width - half), width - half)
+    rows = [heading]
+    top = scroll_top(nodes, selected, body)
+    for row in nodes[top:top + body]:
+        rows.append(row_cells(row, width, selected, ui_state))
+    return fit(rows, body + 1, width)
+
+
+def split_rows(ui_state, nodes, selected, width, body, layout):
+    """FR-022's split, the >=120-column-and->=28-row band: a 32-38%
+    tree on the left, the four-tab preview on the right, and §6.5's
+    one-cell border between them.
+    """
+    left_width = tree_width(width, layout)
+    right_width = max(1, width - left_width - 1)
+    bar = cells(mark(BAR_MARK, ui_state), GRAY)
+    rows = [clip(tree_heading(ui_state, left_width), left_width)
+            + bar + clip(tab_cells(ui_state, right_width), right_width)]
+    top = scroll_top(nodes, selected, body)
+    left = [row_cells(row, left_width, selected, ui_state)
+            for row in nodes[top:top + body]]
+    right = preview_rows(ui_state, nodes, selected, right_width, body)
+    for index in range(body):
+        here = left[index] if index < len(left) else []
+        rows.append(clip(here, left_width) + bar
+                    + clip(right[index], right_width))
+    return rows
+
+
+def render_cells(snapshot, ui_state, width, height):
+    """FR-021's decision function: a grid of (text, colour) cells.
+
+    Pure. It reads no file, makes no `curses` call and never looks at
+    the clock - every age it prints comes from the snapshot's own
+    `refreshed_at` - and it mutates neither argument, so a refresh
+    cannot move the selection (FR-024).
+    """
+    width = max(1, int(width))
+    height = max(1, int(height))
+    layout = layout_for(width, height)
+    if layout == "hint":
+        return grid(hint_rows(snapshot, ui_state, width), width, height)
+    nodes = tree_nodes(snapshot, ui_state)
+    selected = selected_id(nodes, ui_state)
+    # A footer that wrapped to hold every applicable key is paid for
+    # out of the body, never out of another chrome row (FR-023).
+    foot = footer_rows(ui_state, width)
+    body = max(1, height - CHROME - len(foot) + 1)
+    rows = [header_cells(snapshot, ui_state, width, selected)]
+    if snapshot is None or ui_state.get("loading"):
+        rows.append(clip([], width))
+        rows += message_rows("loading", snapshot, width, body, ui_state)
+    elif ui_state.get("help"):
+        rows.append(clip(cells("help", GRAY), width))
+        rows += fit(help_rows(width), body, width)
+    elif snapshot.get("empty"):
+        rows.append(clip([], width))
+        rows += message_rows(snapshot["empty"], snapshot, width, body,
+                             ui_state)
+    elif not nodes:
+        rows.append(clip(tree_heading(ui_state, width), width))
+        rows += fit([cells("no row matches the filter", GRAY)], body,
+                    width)
+    elif layout == "split":
+        rows += split_rows(ui_state, nodes, selected, width, body, layout)
+    else:
+        rows += list_rows(ui_state, nodes, selected, width, body, layout)
+    rows.append(status_cells(ui_state, width, selected))
+    rows += foot
+    return grid(rows, width, height)
+
+
+def render(snapshot, ui_state, width, height):
+    """FR-021: `render(snapshot, ui_state, width, height) -> rows`.
+
+    The grid above, joined - and the signature §6.2 fixes. The driver
+    paints what this returns and decides nothing of its own.
+    """
+    return ["".join(item["text"] for item in row)
+            for row in render_cells(snapshot, ui_state, width, height)]
+
+
+def render_spans(snapshot, ui_state, width, height):
+    """FR-026's colour, beside `render`'s rows rather than instead of
+    them: one `(start, stop, colour)` span per cell of the same grid.
+
+    The driver paints `render`'s text and takes nothing but the hue
+    from here, so a painted row and its colours cannot disagree - and
+    FR-021's `list[str]` stays the thing that reaches the screen.
+    Both calls go through one pure `render_cells`, so computing them
+    separately costs a second walk of the same grid and no risk.
+    """
+    out = []
+    for row in render_cells(snapshot, ui_state, width, height):
+        spans, start = [], 0
+        for item in row:
+            stop = start + len(item["text"])
+            if stop > start:
+                spans.append((start, stop, item["color"]))
+            start = stop
+        out.append(spans)
+    return out
+
+
+# ---------------------------------------------------------------------
+# The key map (FR-028, §6.6)
+# ---------------------------------------------------------------------
+# `p` and `w` are FR-030 to FR-037, which is section 11's third
+# delivery PR. They are accepted and answered here - with the target
+# named, as FR-028 requires of every command - and they drive nothing.
+UNAVAILABLE = "%s %s: unavailable until ping and wake land (FR-030)"
+
+
+def key_name(code, special):
+    """One terminal key code to this unit's own key name.
+
+    Pure: `special` is the DRIVER's map of the `curses` KEY_*
+    constants to those names, so this function names no `curses`
+    member itself (FR-021).
+    """
+    if code in special:
+        return special[code]
+    if code in (9,):
+        return "tab"
+    if code in (10, 13):
+        return "enter"
+    if code == 27:
+        return "esc"
+    if code in (8, 127):
+        return "backspace"
+    if 32 <= code < 127:
+        return chr(code)
+    return None
+
+
+def _edit_key(state, key):
+    """FR-028: while a text field is editing it owns EVERY key, so a
+    `w` typed into the search box never wakes anything.
+    """
+    if key == "enter":
+        state["search"] = state["buffer"]
+        state["editing"] = False
+        state["buffer"] = ""
+        state["status"] = "search: %s" % (state["search"] or "cleared")
+        return state
+    if key == "esc":
+        state["editing"] = False
+        state["buffer"] = ""
+        state["status"] = "search: cancelled"
+        return state
+    if key == "backspace":
+        state["buffer"] = state["buffer"][:-1]
+        return state
+    if key and len(key) == 1:
+        state["buffer"] += key
+    return state
+
+
+def _move(state, nodes, selected, step):
+    index = next((i for i, row in enumerate(nodes)
+                  if row["id"] == selected), 0)
+    if nodes:
+        state["selected"] = nodes[max(0, min(len(nodes) - 1,
+                                             index + step))]["id"]
+    return state
+
+
+def apply_key(ui_state, key, snapshot):
+    """FR-028's key map, as a pure transition on the UI state.
+
+    Returns a NEW state; the caller's own is never mutated, and no key
+    here starts, signals or stops a process - which is why `q` quits
+    leaving every lane running.
+    """
+    state = copy_ui_state(ui_state)
+    state["action"] = None
+    if key is None or key == "resize":
+        return state
+    if state.get("editing"):
+        return _edit_key(state, key)
+    nodes = tree_nodes(snapshot, state)
+    selected = selected_id(nodes, state)
+    row = next((r for r in nodes if r["id"] == selected), None)
+    if key in ("down", "j"):
+        return _move(state, nodes, selected, 1)
+    if key in ("up", "k"):
+        return _move(state, nodes, selected, -1)
+    if key in ("right", "l"):
+        if row is not None and row["open"] is False:
+            state["expanded"].add(selected)
+        elif row is not None and row["open"]:
+            kids = [r for r in nodes if r["parent"] == selected]
+            if kids:
+                state["selected"] = kids[0]["id"]
+        return state
+    if key in ("left", "h"):
+        if row is not None and row["open"]:
+            state["expanded"].discard(selected)
+        elif row is not None and row["parent"]:
+            state["selected"] = row["parent"]
+        return state
+    if key == "tab":
+        state["focus"] = ("preview" if state.get("focus") == "tree"
+                          else "tree")
+        return state
+    if key == "enter":
+        # §6.6: Enter opens detail and NEVER attaches.
+        state["detail"] = True
+        state["focus"] = "preview"
+        return state
+    if key in ("1", "2", "3", "4"):
+        state["tab"] = TABS[int(key) - 1]
+        state["focus"] = "preview"
+        return state
+    if key == "/":
+        state["editing"] = True
+        state["buffer"] = state.get("search") or ""
+        return state
+    if key == "!":
+        state["attention_only"] = not state.get("attention_only")
+        state["status"] = "attention filter: %s" % (
+            "on" if state["attention_only"] else "off")
+        return state
+    if key == "?":
+        state["help"] = not state.get("help")
+        return state
+    if key == "esc":
+        if state.get("help"):
+            state["help"] = False
+        elif state.get("detail"):
+            state["detail"] = False
+            state["focus"] = "tree"
+        elif state.get("search"):
+            state["search"] = ""
+        else:
+            state["status"] = None
+        return state
+    if key in ("p", "w"):
+        # FR-028: the target is named before the command runs, and its
+        # outcome after - which here is that it does not run at all.
+        state["status"] = UNAVAILABLE % (
+            "ping" if key == "p" else "wake", selected or UNKNOWN)
+        return state
+    if key == "q":
+        state["quit"] = True
+        return state
+    return state
+
+
+# ---------------------------------------------------------------------
+# The curses driver (FR-021)
+#
+# The ONE place in this module that names `curses`. It reads keys,
+# calls `render` and paints the rows it returns - with `render_spans`
+# for the hue alone; it decides no layout, no truncation and no colour
+# of its own.
+# ---------------------------------------------------------------------
+def _curses():
+    """FR-021: `curses` is imported here and nowhere else, and never
+    at module scope - so importing this module for the read model, or
+    for `render`, costs no terminal library at all.
+    """
+    import curses
+    return curses
+
+
+REFRESH_SECONDS = 2.0
+COLOR_ORDER = (GRAY, CYAN, GREEN, AMBER, RED)
+
+
+def _color_pairs(curses):
+    """§6.5's five colours as curses pairs, amber through yellow - the
+    nearest an eight-colour terminal has.
+    """
+    want = {GRAY: curses.COLOR_WHITE, CYAN: curses.COLOR_CYAN,
+            GREEN: curses.COLOR_GREEN, AMBER: curses.COLOR_YELLOW,
+            RED: curses.COLOR_RED}
+    out = {}
+    try:
+        curses.start_color()
+        curses.use_default_colors()
+    except curses.error:
+        return out
+    for index, name in enumerate(COLOR_ORDER, 1):
+        try:
+            curses.init_pair(index, want[name], -1)
+        except curses.error:
+            continue
+        out[name] = curses.color_pair(index)
+    if GRAY in out:
+        out[GRAY] |= curses.A_DIM
+    return out
+
+
+def _paint(screen, curses, rows, spans, pairs, color):
+    """FR-021: the driver paints the `list[str]` rows `render`
+    returned. Every character on the screen comes from `rows`; the
+    spans say only which colour pair a stretch of one row carries.
+    """
+    screen.erase()
+    height, width = screen.getmaxyx()
+    for y, text in enumerate(rows[:height]):
+        edge = width - (1 if y == height - 1 else 0)
+        for start, stop, name in (spans[y] if y < len(spans) else []):
+            if start >= edge:
+                break
+            attr = pairs.get(name, 0) if color else 0
+            try:
+                screen.addstr(y, start, text[start:min(stop, edge)], attr)
+            except curses.error:
+                pass
+    screen.noutrefresh()
+    curses.doupdate()
+
+
+def _loop(screen, curses, root, environ):
+    """The driver. Every decision below is `render`'s or `apply_key`'s;
+    this function reads keys, builds snapshots and paints the rows
+    `render` hands it. It starts nothing and signals nothing, so `q`
+    leaves every lane running (FR-028).
+    """
+    curses.curs_set(0)
+    screen.keypad(True)
+    special = {curses.KEY_UP: "up", curses.KEY_DOWN: "down",
+               curses.KEY_LEFT: "left", curses.KEY_RIGHT: "right",
+               curses.KEY_ENTER: "enter", curses.KEY_RESIZE: "resize",
+               curses.KEY_BACKSPACE: "backspace"}
+    flags = ui_flags(environ)
+    state = new_ui_state(flags)
+    pairs = _color_pairs(curses) if flags["color"] else {}
+    curses.halfdelay(max(1, int(REFRESH_SECONDS * 10)))
+    prev = None
+    snapshot = None
+    while True:
+        now, mono = time.time(), time.monotonic()
+        snapshot = build_snapshot(root, now=now, monotonic=mono, prev=prev)
+        prev = (now, mono)
+        if state["loading"]:
+            # FR-024: the default expansion is computed ONCE, from the
+            # first snapshot, so a later refresh cannot re-collapse a
+            # group the operator opened.
+            state["loading"] = False
+            state["expanded"] = default_expanded(snapshot)
+        height, width = screen.getmaxyx()
+        _paint(screen, curses, render(snapshot, state, width, height),
+               render_spans(snapshot, state, width, height),
+               pairs, flags["color"])
+        code = screen.getch()
+        if code == -1:
+            continue
+        state = apply_key(state, key_name(code, special), snapshot)
+        if state["quit"]:
+            return 0
+
+
+NO_TERMINAL = ("gsp cockpit: this arm needs a terminal - run "
+               "`gsp cockpit snapshot` where there is none")
+
+
+def cmd_tui(args):
+    """The bare `gsp cockpit` arm (FR-001): the read-only TUI over the
+    same snapshot builder the JSON CLI reads (FR-019). FR-027's "never
+    crashes" reaches the one case no width can fix - a pipe, a cron row
+    or a runner with no tty - so it names the text face instead.
+    """
+    try:
+        curses = _curses()
+    except ImportError:
+        print(NO_TERMINAL, file=sys.stderr)
+        return 1
+    root = lanes_root(args.root)
+    try:
+        return curses.wrapper(_loop, curses, root, os.environ)
+    except curses.error:
+        print(NO_TERMINAL, file=sys.stderr)
+        return 1
+
+
 def cmd_snapshot(args):
     snapshot = build_snapshot(lanes_root(args.root), now=args.now)
     if args.json:
@@ -1529,7 +2805,11 @@ def main(argv):
                              + DEFAULT_ROOT + ")")
     parser.add_argument("--now", type=float, default=None,
                         help="the refresh's own epoch, for a fixture")
-    sub = parser.add_subparsers(dest="cmd", required=True)
+    # NOT required: FR-001's bare arm is the TUI, so no subcommand is
+    # the TUI's own invocation at this end too - `bin/gsp` passes the
+    # bare `gsp cockpit` through unchanged rather than inventing a
+    # name for it.
+    sub = parser.add_subparsers(dest="cmd")
     snap = sub.add_parser("snapshot", help="one refresh of the read model")
     snap.add_argument("--json", action="store_true",
                       help="print the snapshot document itself")
@@ -1541,6 +2821,8 @@ def main(argv):
         node.add_argument("id", help="<project>/<run>/<stream>[/<attempt>]")
         node.set_defaults(func=func)
     args = parser.parse_args(argv)
+    if args.cmd is None:
+        return cmd_tui(args)
     return args.func(args)
 
 
