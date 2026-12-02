@@ -1,7 +1,7 @@
 id: OD-GSP-COCKPIT-001-010
 title: How is health determined, and what happens to a machine suspend?
-status: proposed
-decided_by: drafter (proposed)
+status: accepted
+decided_by: owner (by merge of PR #241)
 date: 2026-12-02
 scope: ENS-GSP-COCKPIT-001 §5.4, §5.6, §8, §9, FR-009, FR-013
 supersedes: none
@@ -12,7 +12,10 @@ revisit_when: a suspended interval becomes readable from a local counter
 counter on the owner's platform, at which point `stall-suspected` can
 resolve its own continuity without an in-session baseline.
 
-**The call, the drafter's.** Health is process liveness and nothing
+**The call taken (delegated; accepted on merge, H-07).** The owner's
+2026-12-02 overnight-run instruction — "unblock yourself by making
+decisions rather than waiting on me" — delegates this call, effective
+on merge of PR #241. Health is process liveness and nothing
 else: no lane writes a heartbeat, and none is added. `alive` requires
 all three of a live pid, a `/proc` start time at or after the lane's own
 `launch: started=`, and a `cmdline` naming the recorded `gsp`. And

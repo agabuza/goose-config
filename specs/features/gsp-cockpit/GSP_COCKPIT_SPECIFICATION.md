@@ -7,13 +7,15 @@ working mission control is wanted as a set of PRs.
 `ENS-GSP-COCKPIT-001-ADOPT` is `proposed`: adopting the document as
 drafted is the owner's act and gates nothing here. The seven records
 `-001` to `-007` are `accepted`, being the owner's own words of
-2026-12-02; the seven delegated records `-008` to `-014` stay `proposed`
-calls at the defaults §5 to §7 are drafted to (ENS-WORKFLOW-001 FR-020)
-and gate nothing.
-**Version:** 1.0.0
+2026-12-02. The seven delegated records `-008` to `-014` and
+`OD-GSP-COCKPIT-001-015`'s five answers are now `accepted` too, by the
+same 2026-12-02 overnight-run delegation, effective on the owner's
+merge of PR #241 under H-07 (§0.4).
+**Version:** 1.1.0
 **Date:** 2026-12-02
-**Owners:** the repository owner — adoption, the seven delegated records
-`-008` to `-014`, and the five open questions in §0.4; no other approver.
+**Owners:** the repository owner — adoption; the seven delegated
+records `-008` to `-014` and `OD-GSP-COCKPIT-001-015`'s five answers,
+each accepted by delegation on merge; no other approver.
 **Governing and related specifications:** ENS-SDS-001 (normative
 language, §0.1); the constitution's H-01, H-02, H-03, H-05, H-06, H-07
 and P-01; ENS-GSP-SKILL-001 (FR-014 the lane launcher this unit extends
@@ -35,7 +37,7 @@ caps, FR-004's `Why:` line); ENS-GSP-INSTALL-001 (FR-001 the manifest's
 mechanical mapping); ENS-GSP-CORPUS-001 (FR-003 the `**History:**`
 pointer, FR-006 registration); ENS-GSP-OWNER-001 (`Deprecated`, read in
 §2.5 and implemented nowhere).
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.1.0
 
 ## 0. Document control and precedence
 
@@ -49,19 +51,20 @@ motivates or measures; it binds nothing on its own. Where §5 to §7 and
 
 ### 0.2 Scope of authority
 
-This document owns four new paths and nothing else:
+This document owns five new paths and nothing else:
 
 - `libexec/gsp-cockpit` — the read model, the renderer and the two
   actions, in Python (H-02);
 - `tests/cockpit` — the offline suite, with its fixtures under `tests/`;
 - `$GSP_CACHE/cockpit-audit.log` — the append-only action log (§7.3);
-- `<lanes-root>/<tag>/launch.json` — the launch record (§5.2).
+- `<lanes-root>/<tag>/launch.json` — the launch record (§5.2);
+- `install-manifest.txt` — the one new row for `libexec/gsp-cockpit`
+  (FR-039).
 
-In `bin/gsp` it owns exactly: one new `cockpit)` arm, the `gsp --help`
-rows for the command, and the one manifest line its new helper needs. In
-`skills/gsp-operator/` it owns the launch record's write in
-`scripts/launch` (§5.2), the `SKILL.md` pointer to the new command, and
-the reference text §7 names.
+In `bin/gsp` it owns exactly: one new `cockpit)` arm and the
+`gsp --help` rows for the command. In `skills/gsp-operator/` it owns
+the launch record's write in `scripts/launch` (§5.2), the `SKILL.md`
+pointer to the new command, and the reference text §7 names.
 
 **It owns no existing report and no existing state.** `gsp status`,
 `gsp usage`, `gsp retro`, `gsp incidents`, `gsp metrics` and `gsp case`
@@ -85,14 +88,14 @@ it.
 
 ### 0.3 Relationship to the documents this touches
 
-**ENS-GSP-SKILL-001 FR-014 is amended, and this document says so rather
-than doing it.** FR-014 reads "writes two files under a per-run
-directory keyed by `<tag>`". §5.2 adds a third. Under ENS-GSP-FREEZE-001
-Guard 1 an implementation PR may not touch a frozen path under `specs/`,
-so the amendment cannot ride the PR that changes `launch`; FR-040 makes
-it a precondition of that PR instead, and §0.4 item 4 carries it as an
-open question for the owner who owns both documents. Until it lands,
-this document names SKILL-001 FR-014 as **unreconciled**.
+**ENS-GSP-SKILL-001 FR-014 is amended, by this same PR.** FR-014 read
+"writes two files under a per-run directory keyed by `<tag>`"; this PR
+amends it to name the third, `launch.json` (§5.2), under the owner's
+delegated answer to §0.4 item 4 (`OD-GSP-COCKPIT-001-015`). Under
+ENS-GSP-FREEZE-001 Guard 1 a spec edit and a code edit may not share a
+commit, so the amendment still cannot ride the PR that changes
+`launch` itself; FR-040 sequences that PR after this one instead.
+SKILL-001 FR-014 is **reconciled** as of this PR.
 
 **ENS-GSP-TELE-001 is the correlation authority and stays so.** This
 unit defines no new column, no new run id and no new session id. It
@@ -127,22 +130,13 @@ Nothing here redefines ENS-WORKFLOW-001.
 The owner named the direction, the technology, the command surface and
 the design baseline in the 2026-12-02 problem statement; those are
 `-001` to `-007`, `accepted`, and §5 to §7 are written to them. Five
-choices are the owner's and are deliberately **not** answered here. All
-five are recorded, unanswered, in
-`decisions/OD-GSP-COCKPIT-001-015.md`:
-
-1. Whether `wake` ships at all. It is the one action in this document
-   that starts a process, and a read-only cockpit is a coherent,
-   strictly smaller product (§8).
-2. Whether `timeout_for`'s per-role budget is the right stall threshold,
-   or whether the cockpit needs its own number (§5.6).
-3. Whether `gsp clean` sweeps the audit log and the launch records, or
-   whether both are kept indefinitely (§7.3).
-4. Whether ENS-GSP-SKILL-001 FR-014 is amended for the launch record,
-   and in which PR (§0.3, FR-040).
-5. Whether one cockpit may read a second project's cache at all, or
-   whether the storefront cache stays invisible to a cockpit launched
-   against `agabuza/goose-config` (§4, §5.1).
+further choices were the owner's alone. Round on PR #241 answers all
+five by delegation, under the owner's 2026-12-02 overnight-run
+instruction ("unblock yourself by making decisions rather than waiting
+on me"): each is `accepted`, `decided_by: owner (by merge of PR
+#241)`, per H-07, recorded in `decisions/OD-GSP-COCKPIT-001-015.md`.
+That record is the one place the five answers live; §0.3, §4, §5.6 and
+§7.3 point to it rather than restating an answer.
 
 Adoption itself is `ENS-GSP-COCKPIT-001-ADOPT`, `proposed`. The
 `Status:` block states what MAY begin without it.
@@ -337,14 +331,14 @@ health and progress — three facts no existing report holds.
 | OD-GSP-COCKPIT-001-005 | accepted | owner |
 | OD-GSP-COCKPIT-001-006 | accepted | owner |
 | OD-GSP-COCKPIT-001-007 | accepted | owner |
-| OD-GSP-COCKPIT-001-008 | proposed | drafter |
-| OD-GSP-COCKPIT-001-009 | proposed | drafter |
-| OD-GSP-COCKPIT-001-010 | proposed | drafter |
-| OD-GSP-COCKPIT-001-011 | proposed | drafter |
-| OD-GSP-COCKPIT-001-012 | proposed | drafter |
-| OD-GSP-COCKPIT-001-013 | proposed | drafter |
-| OD-GSP-COCKPIT-001-014 | proposed | drafter |
-| OD-GSP-COCKPIT-001-015 | proposed | owner |
+| OD-GSP-COCKPIT-001-008 | accepted | owner (merge of PR #241) |
+| OD-GSP-COCKPIT-001-009 | accepted | owner (merge of PR #241) |
+| OD-GSP-COCKPIT-001-010 | accepted | owner (merge of PR #241) |
+| OD-GSP-COCKPIT-001-011 | accepted | owner (merge of PR #241) |
+| OD-GSP-COCKPIT-001-012 | accepted | owner (merge of PR #241) |
+| OD-GSP-COCKPIT-001-013 | accepted | owner (merge of PR #241) |
+| OD-GSP-COCKPIT-001-014 | accepted | owner (merge of PR #241) |
+| OD-GSP-COCKPIT-001-015 | accepted | owner (merge of PR #241) |
 
 ## 3. Current implementation assessment
 
@@ -477,8 +471,10 @@ Four further exclusions this document adds:
   keeps no database, no cache of its own and no index. Every refresh
   re-reads the files.
 - **No cross-project view by default.** A cockpit resolves the projects
-  it can name from the launch records it finds; whether it may read a
-  second project's cache at all is §0.4 item 5, open.
+  it can name from the launch records it finds; it may read a second
+  project's cache, limited to the caches its streams' own launch
+  records name, per §0.4 item 5 (`OD-GSP-COCKPIT-001-015`,
+  `OD-GSP-COCKPIT-001-014`).
 - **No Agent Deck code, and no fork of it.** §8 row 1 and row 2 record
   why, against that project's own tree.
 
@@ -521,7 +517,7 @@ promising a view of runs it cannot see.
 **Attempt.** The rows of `$GSP_CACHE/retro/ledger.tsv` and the
 `$GSP_CACHE/attempt-<run-id>-<k>.log` files that carry the stream's run
 id. For a live stream the run id resolves from the `pid` file, because
-`GSP_RUN_ID` is `<date>-<pid>` of the `gsp` process that `launch`
+`GSP_RUN_ID` is `<timestamp>-<pid>` of the `gsp` process that `launch`
 `exec`s (`bin/gsp:95`, `scripts/launch:101`). For a finished stream the
 pid is gone, so attempts resolve by the run's PR column instead, and the
 run id is `unknown`.
@@ -876,8 +872,9 @@ cockpit's pid), the action, the full target id, the stream's lifecycle
 and health at the moment of the request, the outcome, and the reason
 where the outcome is a refusal. A write that cannot land refuses the
 action rather than performing it unlogged — an unlogged wake is the one
-failure this file exists to prevent. Whether `gsp clean` sweeps it is
-§0.4 item 3, open.
+failure this file exists to prevent. `gsp clean` sweeps neither it nor
+the launch records, per §0.4 item 3 (`OD-GSP-COCKPIT-001-015`);
+ENS-GSP-PROV-001 is not amended.
 
 ## 8. Alternatives considered
 
@@ -904,7 +901,8 @@ implemented, and its unit of classification is an open pull request
 rather than a lane, so a lane that opened no PR has no row in it (§2.5).
 
 **Extend `gsp metrics`.**
-*Rejected by drafter (proposed)* — OD-GSP-COCKPIT-001-014. Its §0.2 owns
+*Rejected by owner (delegated; accepted on merge of PR #241)* —
+OD-GSP-COCKPIT-001-014. Its §0.2 owns
 a weekly window with checked-in thresholds and a diff; it reads no path
 under the lanes root, so it cannot know a lane exists. Last week's rate
 cannot answer a question about the last ninety seconds (§2.5).
@@ -912,8 +910,9 @@ cannot answer a question about the last ninety seconds (§2.5).
 **A read-only cockpit with no `wake`.**
 *Rejected by owner* — the owner asked for wake in terms, naming its
 gate, its confirmation and its audit log. The alternative is strictly
-smaller and genuinely coherent, so it is kept as §0.4 item 1 rather than
-closed here, and the owner may still take it.
+smaller and genuinely coherent, so it was §0.4 item 1; the owner's
+delegated answer (`OD-GSP-COCKPIT-001-015`) keeps `wake`, and a later
+record may still reverse it.
 
 **Overload `gsp status`.**
 *Rejected by owner* — the owner's own words are that `gsp status` keeps
@@ -927,7 +926,8 @@ would also need a server, a port and a build step, and H-01 states there
 is no Node project in this repository.
 
 **A heartbeat written by every lane.**
-*Rejected by drafter (proposed)* — OD-GSP-COCKPIT-001-010. It would
+*Rejected by owner (delegated; accepted on merge of PR #241)* —
+OD-GSP-COCKPIT-001-010. It would
 change what every recipe run writes, to supply a fact process liveness
 already supplies, and changing how lanes run is out of scope (§4). Its
 cost is paid on every run; its benefit is paid only when a lane is being
@@ -935,14 +935,16 @@ watched.
 
 **Parse the launcher's `printf %q` args line instead of adding a
 record.**
-*Rejected by drafter (proposed)* — OD-GSP-COCKPIT-001-008. The line
+*Rejected by owner (delegated; accepted on merge of PR #241)* —
+OD-GSP-COCKPIT-001-008. The line
 already exists, so it looks free. But it is shell quoting that only a
 shell can safely unquote, and it carries no environment — which is the
 half that is actually missing, and the half §2.4 needs for identity, not
 only for wake.
 
 **A cockpit-owned SQLite or JSON cache.**
-*Rejected by drafter (proposed)* — OD-GSP-COCKPIT-001-014. Every
+*Rejected by owner (delegated; accepted on merge of PR #241)* —
+OD-GSP-COCKPIT-001-014. Every
 question here is answerable from the files on each refresh, and a cache
 is a third source of truth that has to be kept honest against the two
 that already exist.
@@ -1022,10 +1024,11 @@ run directory and reads bounded tails only; FR-020's fixture asserts a
 starts the lane anyway, which is the degradation `circuit` and
 `gsp_case` already use for a missing module.
 
-**ENS-GSP-SKILL-001 FR-014 stays unreconciled.**
-*Noticed by:* a spec reviewer, or `gsp asbuilt`. *Mitigation:* FR-040
-makes the amendment a precondition of the PR that changes `launch`, and
-§0.4 item 4 is the owner's open question.
+**Implementation PR 1 opens before this specification PR lands.**
+*Noticed by:* `tests/freeze`'s Guard 1 and Guard 2, or a spec reviewer.
+*Mitigation:* FR-040 sequences `scripts/launch`'s change after this
+specification PR, which already carries ENS-GSP-SKILL-001 FR-014's
+amendment (§0.3, `OD-GSP-COCKPIT-001-015` item 4).
 
 **`gsp help` gains `cockpit` but the skill text does not.**
 *Noticed by:* `tests/skill`'s drift guard check 1, red. *Mitigation:*
@@ -1081,8 +1084,8 @@ Every requirement, one line each, then the clause for each.
 | **FR-037** | The TUI's `p` and `w` add no path of their own. |
 | **FR-038** | The skill and README text follow the help rows; credit given. |
 | **FR-039** | `install-manifest.txt` gains `libexec/gsp-cockpit`. |
-| **FR-040** | `launch` is not changed before SKILL-001 FR-014 is amended. |
-| **FR-041** | §0.4's five questions stay open; no PR defaults one closed. |
+| **FR-040** | Implementation PR 1 opens after this PR amends FR-014. |
+| **FR-041** | OD-GSP-COCKPIT-001-015 records the five answers. |
 | **FR-042** | Every PR targets `feat/gsp-cockpit`, never `main`. |
 
 ### 10.1 The read model, the launch record and the JSON CLI
@@ -1342,17 +1345,18 @@ the PR that adds it, installed 755 by the manifest's mechanical mapping.
 helper.
 
 **FR-040.** The PR that changes `skills/gsp-operator/scripts/launch`
-MUST NOT be opened before ENS-GSP-SKILL-001 FR-014 is amended for the
-launch record in a specification PR, because ENS-GSP-FREEZE-001 Guard 1
-refuses an implementation PR that touches a frozen path under `specs/`.
-*Acceptance:* `tests/freeze` already asserts Guard 1; this requirement
-is a sequencing obligation on the implementing PRs.
+(implementation PR 1) MUST NOT be opened before this specification PR,
+which carries ENS-GSP-SKILL-001 FR-014's amendment for the launch
+record (§0.3), and implementation PR 1 MUST touch no path under
+`specs/`, so ENS-GSP-FREEZE-001 Guard 1 and Guard 2 both pass it.
+*Acceptance:* `tests/freeze` already asserts Guard 1 and Guard 2; this
+requirement is a sequencing obligation on the implementing PRs.
 
-**FR-041.** §0.4's five open questions MUST remain recorded and
-unanswered in `OD-GSP-COCKPIT-001-015` until the owner answers them, and
-no implementing PR MUST close one by choosing a default.
-*Acceptance:* the record exists, is `proposed`, and lists exactly five
-items.
+**FR-041.** Each of §0.4's five answers MUST be recorded in
+`OD-GSP-COCKPIT-001-015` (or one record per answer), and an
+implementing PR MUST NOT contradict one.
+*Acceptance:* the record exists, is `accepted`, and lists exactly five
+answers.
 
 **FR-042.** Every PR of this work MUST target `feat/gsp-cockpit` and
 MUST NOT target `main`.

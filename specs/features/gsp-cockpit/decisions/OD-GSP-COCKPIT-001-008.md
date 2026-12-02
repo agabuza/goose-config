@@ -1,7 +1,7 @@
 id: OD-GSP-COCKPIT-001-008
 title: How is a woken lane made reproducible, and in which PR?
-status: proposed
-decided_by: drafter (proposed)
+status: accepted
+decided_by: owner (by merge of PR #241)
 date: 2026-12-02
 scope: ENS-GSP-COCKPIT-001 §2.4, §5.2, §11, FR-003, FR-004
 supersedes: none
@@ -12,7 +12,10 @@ revisit_when: the owner answers §0.4 item 4, or wake is dropped
 ENS-GSP-SKILL-001 FR-014 is amended), or drops `wake` under item 1, in
 which case the record is still needed for identity but not for wake.
 
-**The call, the drafter's.** `scripts/launch` writes one more file,
+**The call taken (delegated; accepted on merge, H-07).** The owner's
+2026-12-02 overnight-run instruction — "unblock yourself by making
+decisions rather than waiting on me" — delegates this call, effective
+on merge of PR #241. `scripts/launch` writes one more file,
 `<lanes-root>/<tag>/launch.json`, mode 600, holding the resolved `gsp`
 path, the argv as an array, the cwd, the start time and a `GSP_*`-only
 environment map. It is written in the FIRST delivery PR, not the third.

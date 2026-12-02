@@ -1,7 +1,7 @@
 id: OD-GSP-COCKPIT-001-012
 title: Where does the stall threshold come from?
-status: proposed
-decided_by: drafter (proposed)
+status: accepted
+decided_by: owner (by merge of PR #241)
 date: 2026-12-02
 scope: ENS-GSP-COCKPIT-001 §5.6, FR-012
 supersedes: none
@@ -11,7 +11,10 @@ revisit_when: the owner answers §0.4 item 2
 **revisit_when:** the owner answers §0.4 item 2, deciding whether the
 cockpit needs a number of its own.
 
-**The call, the drafter's.** `timeout_for(<recipe>)` —
+**The call taken (delegated; accepted on merge, H-07).** The owner's
+2026-12-02 overnight-run instruction — "unblock yourself by making
+decisions rather than waiting on me" — delegates this call, effective
+on merge of PR #241. `timeout_for(<recipe>)` —
 ENS-GSP-HARD-001 FR-005's per-role budget at `bin/gsp:1367` — for the
 recipe named by the stream's newest ledger row, and the catch-all 600 s
 where there is none. No second table of seconds is written.

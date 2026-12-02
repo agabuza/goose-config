@@ -29,13 +29,12 @@ environment. One new append-only log under `$GSP_CACHE`. One behaviour
 change in `skills/gsp-operator/scripts/launch`, which needs
 ENS-GSP-SKILL-001 FR-014 amended first (FR-040).
 
-**What accepting it does not do.** It does not ratify the seven
-delegated records `-008` to `-014`, which stay `proposed` calls at the
-defaults §5 to §7 are drafted to (ENS-WORKFLOW-001 FR-020) and gate
-nothing. It does not answer the five open questions in
-`OD-GSP-COCKPIT-001-015`. It does not gate this document's own merge,
-and it does not gate the implementing PRs: the `Status:` block states
-what MAY begin without it.
+**What accepting it does not do.** It does not gate this document's
+own merge, and it does not gate the implementing PRs: the `Status:`
+block states what MAY begin without it. The seven delegated records
+`-008` to `-014` and `OD-GSP-COCKPIT-001-015`'s five answers are
+`accepted` on a separate delegation (§0.4, H-07) and do not depend on
+this record.
 
 `enforced_by` is `none` because an adoption is not a testable property
 of the tree; the `revisit_when` above is the whole trigger.

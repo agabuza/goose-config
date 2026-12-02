@@ -1,48 +1,40 @@
 id: OD-GSP-COCKPIT-001-015
-title: The five choices this document leaves to the owner
-status: proposed
-decided_by: owner
+title: The five choices the owner delegated by the overnight-run
+  instruction
+status: accepted
+decided_by: owner (by merge of PR #241)
 date: 2026-12-02
 scope: ENS-GSP-COCKPIT-001 §0.4, FR-041
 supersedes: none
-enforced_by: FR-041 - no implementing PR closes one by choosing a default
-revisit_when: the owner answers any of the five, each separately
+enforced_by: FR-041 - no implementing PR contradicts an answer below
+revisit_when: the owner reverses any one of the five, independently,
+  by a later record
 ---
-**revisit_when:** the owner answers any of the five below. Each is
-independent; answering one does not reopen another.
+**The call taken (delegated; accepted on merge, H-07).** The owner's
+2026-12-02 instruction for this overnight run — "This is an overnight
+run, so unblock yourself by making decisions rather than waiting on
+me." — delegates the five choices below. Each takes effect on the
+owner's merge of PR #241; the owner may still reverse any one,
+independently, by not merging or by a later record.
 
-**1. Does `wake` ship at all?** It is the one action in this document
-that starts a process. A read-only cockpit — the read model, the TUI,
-`snapshot`, `inspect`, `events` and `ping` — is coherent and strictly
-smaller, and would drop §7.2, FR-031 to FR-034, FR-036 and the launch
-record's wake role, though not the record itself (§2.4 still needs it).
-The default kept is that it ships, because the owner asked for it in
-terms and specified its gate, its confirmation and its audit log.
+**1. Does `wake` ship?** Yes, as drafted (§7.2, FR-031 to FR-034,
+FR-036) — the owner asked for it in terms and specified its gate, its
+confirmation and its audit log.
 
-**2. Is `timeout_for` the right stall threshold?** The default kept is
-`OD-GSP-COCKPIT-001-012`: the per-role budget the call is actually
-running under. The alternative is a number of this unit's own, which
-would then disagree with the kill the lane is about to receive.
+**2. Is `timeout_for` the stall threshold?** Yes, as drafted
+(`OD-GSP-COCKPIT-001-012`): the per-role budget the call is actually
+running under. No second number of this unit's own.
 
 **3. Does `gsp clean` sweep the audit log and the launch records?**
-The default kept is that neither is swept: an audit log that a janitor
-prunes is not an audit log, and a launch record is the only thing that
-ties a finished lane to its project. ENS-GSP-PROV-001 FR-012 owns `gsp
-clean`, so answering this may mean amending that document.
+Neither, as drafted. `ENS-GSP-PROV-001` is not amended.
 
 **4. Is ENS-GSP-SKILL-001 FR-014 amended for the launch record, and in
-which PR?** FR-014 says `launch` "writes two files"; §5.2 adds a third.
-ENS-GSP-FREEZE-001 Guard 1 refuses an implementation PR that touches a
-frozen path under `specs/`, so the amendment cannot ride the PR that
-changes `launch`. The default kept is FR-040's sequencing: a
-specification PR amends FR-014 first. The owner owns both documents and
-may instead amend FR-014 in this same PR.
+which PR?** Amended in this same specification PR (§0.3): `launch`
+writes a third file, `launch.json`, beside `log` and `status`. FR-040
+is rewritten to match: the `scripts/launch` change lands in
+implementation PR 1, opened only after this specification PR carries
+the amendment.
 
-**5. May one cockpit read a second project's cache at all?** The
-default kept is that it reads only the caches its streams' own launch
-records name (`OD-GSP-COCKPIT-001-014`), which means a goose-config
-lane's evidence is read from the goose-config cache even when the
-cockpit was launched from a storefront shell. The stricter reading is
-that a cockpit shows only the project it was launched against. H-06 is
-not at stake either way: this reads how `gsp` ran, never what a round
-was asked to do.
+**5. May one cockpit read a second project's cache at all?** Yes, as
+drafted (`OD-GSP-COCKPIT-001-014`): it reads only the caches its
+streams' own launch records name.

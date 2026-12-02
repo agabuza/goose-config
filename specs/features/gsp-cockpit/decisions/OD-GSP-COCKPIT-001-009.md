@@ -1,7 +1,7 @@
 id: OD-GSP-COCKPIT-001-009
 title: Which commands may `wake` resume?
-status: proposed
-decided_by: drafter (proposed)
+status: accepted
+decided_by: owner (by merge of PR #241)
 date: 2026-12-02
 scope: ENS-GSP-COCKPIT-001 §7.2, FR-031
 supersedes: none
@@ -11,7 +11,10 @@ revisit_when: a gsp command gains a documented resume of its own
 **revisit_when:** a `gsp` command gains a documented resume of its own,
 stated in `gsp help` the way these three are.
 
-**The call, the drafter's.** Exactly three: `loop`, `specloop` and
+**The call taken (delegated; accepted on merge, H-07).** The owner's
+2026-12-02 overnight-run instruction — "unblock yourself by making
+decisions rather than waiting on me" — delegates this call, effective
+on merge of PR #241. Exactly three: `loop`, `specloop` and
 `build continue`. No other command is wakeable, and the refusal names
 the command.
 

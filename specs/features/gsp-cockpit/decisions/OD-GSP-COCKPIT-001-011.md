@@ -1,7 +1,7 @@
 id: OD-GSP-COCKPIT-001-011
 title: Whose secret patterns does redaction use?
-status: proposed
-decided_by: drafter (proposed)
+status: accepted
+decided_by: owner (by merge of PR #241)
 date: 2026-12-02
 scope: ENS-GSP-COCKPIT-001 §3.3, §5.8, FR-016
 supersedes: none
@@ -12,7 +12,10 @@ revisit_when: the repository grows a redaction helper of its own
 helper of its own, which this unit should then call rather than hold a
 second copy.
 
-**The call, the drafter's.** The pattern set is this document's own,
+**The call taken (delegated; accepted on merge, H-07).** The owner's
+2026-12-02 overnight-run instruction — "unblock yourself by making
+decisions rather than waiting on me" — delegates this call, effective
+on merge of PR #241. The pattern set is this document's own,
 held once in `libexec/gsp-cockpit`.
 
 **Why, and not reuse.** The brief asked for "the secret patterns the
