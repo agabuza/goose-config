@@ -68,6 +68,17 @@ DEFAULT_ROOT = "~/.cache/gsp-lanes"
 UNATTRIBUTED = "unattributed"
 UNLINKED = "unlinked"
 
+# FR-002: the files `scripts/launch` writes into a run directory. A
+# directory under the lanes root holding none of them is not a lane -
+# the operator's own notes, a scratch tree or a cache someone parked
+# there - so it is not read, not shown and not a stale reason
+# (OD-GSP-COCKPIT-001-016).
+STREAM_FILES = ("launch.json", "log", "pid", "status")
+# FR-043: the operator's drivers rename a finished run `<tag>.old.<ts>`
+# before reusing its tag, so such a directory is an earlier ATTEMPT of
+# stream `<tag>` and never a stream of its own.
+OLD_DIR = re.compile(r"^(?P<tag>.+)\.old\.(?P<stamp>[0-9]+)$")
+
 # =====================================================================
 # Grades (FR-014)
 # =====================================================================
@@ -899,17 +910,23 @@ def read_pid(run_dir):
     return None, bool(text)
 
 
-def build_stream(root, tag, now, jumps=()):
+def build_stream(root, tag, now, jumps=(), superseded=()):
     """One lane tag (FR-006) resolved to the facts §5.3 to §5.8 name.
 
     Returns the stream node plus the (repo, cache) pair FR-005 groups
-    it by; a single unreadable lane directory makes THIS stream stale
-    and leaves every other stream alone (FR-015).
+    it by; a single unreadable source makes THIS stream stale, turns
+    off THIS stream's actions, and leaves every other stream live with
+    its own (FR-044).
 
     `jumps` is FR-013's observed wall-clock jumps, `(boundary,
     seconds)` pairs from `clock_continuity`, subtracted from the
     progress age so a clock that moved cannot be read as a lane that
     stopped.
+
+    `superseded` is FR-043's `<tag>.old.<digits>` directories, already
+    read as attempt nodes: they are earlier attempts of this stream, so
+    they lead its attempt list and the current run's ledger rows
+    follow.
     """
     run_dir = os.path.join(root, tag)
     bad = []
@@ -1014,6 +1031,10 @@ def build_stream(root, tag, now, jumps=()):
         attempts = build_attempts(cache, pr, run_id, bad)
     elif cache:
         bad.append("cannot read " + cache)
+    # FR-043: the renamed directories are this stream's own evidence,
+    # read from the lanes root rather than from a cache, so they are
+    # here whether or not a cache could be read at all.
+    attempts = list(superseded) + attempts
     events.sort(key=lambda e: e["at"])
 
     newest = events[-1] if events else None
@@ -1105,6 +1126,10 @@ def build_stream(root, tag, now, jumps=()):
         "attempts": attempts,
         "stale": bool(bad),
         "stale_reasons": sorted(set(bad)),
+        # FR-044: this stream's actions, and only this stream's. The
+        # snapshot's own flag is the lanes root's answer (FR-015) and
+        # both faces ask `actions_off` for the two together.
+        "actions_enabled": not bad,
     }
     return stream, run, (repo, cache), stall
 
@@ -1161,6 +1186,103 @@ def build_attempts(cache, pr, run_id, bad):
             "capture": val(name, REPORTED),
         })
     return out
+
+
+# =====================================================================
+# What the lanes root holds (FR-002, FR-043)
+# =====================================================================
+def dir_names(path):
+    """The names a directory holds, and whether it could not be listed.
+
+    The two answers are kept apart because FR-002 and FR-044 read them
+    differently: a directory that holds none of `launch`'s files is not
+    a lane, while one that cannot be entered at all is a lane whose own
+    source could not be read - it has not SHOWN that it holds none.
+    """
+    try:
+        return set(os.listdir(path)), False
+    except OSError:
+        return set(), True
+
+
+def is_lane_dir(path):
+    """FR-002: a directory is read as a lane only if it holds at least
+    one of the files `scripts/launch` writes.
+
+    A data-only directory therefore never reaches `build_stream`, so it
+    is neither listed nor a stale reason (OD-GSP-COCKPIT-001-016).
+    """
+    names, unreadable = dir_names(path)
+    return unreadable or not names.isdisjoint(STREAM_FILES)
+
+
+def classify_dirs(root, names):
+    """FR-002 and FR-043: the lanes root's directories, split into the
+    streams and the earlier attempts of one.
+
+    Returns (tags, superseded) where `superseded` maps a tag to the
+    `<tag>.old.<digits>` directory names that belong under it. A
+    `.old.<digits>` directory whose own tag is not a stream here is
+    dropped rather than promoted: FR-043 says it is never a stream of
+    its own, and nothing else in the root claims it.
+    """
+    lanes = [name for name in names
+             if is_lane_dir(os.path.join(root, name))]
+    tags = [name for name in lanes if not OLD_DIR.match(name)]
+    known = set(tags)
+    superseded = {}
+    for name in lanes:
+        match = OLD_DIR.match(name)
+        if match and match.group("tag") in known:
+            superseded.setdefault(match.group("tag"), []).append(name)
+    return sorted(tags), superseded
+
+
+def superseded_attempt(root, name):
+    """FR-043: one `<tag>.old.<digits>` directory, as an attempt node.
+
+    Its outcome comes from its own `status` file and from nothing else,
+    so a superseded directory that states none carries none. The
+    timestamp in the name is when the tag was reused, which is the only
+    time a renamed directory is certain to hold, so it is what the
+    attempt is ordered and dated by.
+    """
+    run_dir = os.path.join(root, name)
+    stamp = OLD_DIR.match(name).group("stamp")
+    # FR-027's "never crashes" reaches here too: a directory whose
+    # digits are not a timestamp a clock can hold is still an attempt,
+    # and its time is simply `unknown` (FR-014).
+    try:
+        renamed = epoch_to_iso(float(stamp))
+    except (OverflowError, OSError, ValueError):
+        renamed = None
+    done, code, _label = parse_status(
+        read_text(os.path.join(run_dir, "status")))
+    # §5.3's own values, from the same `status` file FR-008 reads for a
+    # stream - so an `exit=7` attempt is `needs-owner` and not a
+    # failure, and one renamed away before it wrote an outcome states
+    # none at all (FR-014).
+    klass = None
+    if done and code == 0:
+        klass = "finished"
+    elif done and code == 7:
+        klass = "needs-owner"
+    elif done and code is not None:
+        klass = "failed"
+    elif done:
+        klass = "orphaned"
+    return {
+        "id": slug(name),
+        "kind": "superseded-dir",
+        "at": val(renamed, REPORTED if renamed else UNKNOWN),
+        "recipe": unknown(),
+        "class": val(klass, REPORTED if klass else UNKNOWN),
+        "exit": val(None if code is None else str(code),
+                    REPORTED if code is not None else UNKNOWN),
+        "seconds": unknown(),
+        "run_id": unknown(),
+        "capture": val(name, REPORTED),
+    }
 
 
 # =====================================================================
@@ -1236,6 +1358,23 @@ def clock_continuity(now, monotonic, prev):
             "wall": now, "monotonic": monotonic}
 
 
+def stale_stream_count(snapshot):
+    """§6.3's header count: the streams whose own source could not be
+    read - all of them when the lanes root itself could not be listed,
+    because that stales the whole snapshot (FR-015).
+
+    One predicate for the header, the text face and the JSON, so the
+    three cannot disagree about how many streams are stale (FR-019).
+    """
+    total = stale = 0
+    for project in snapshot.get("projects") or ():
+        for run in project["runs"]:
+            for stream in run["streams"]:
+                total += 1
+                stale += 1 if stream.get("stale") else 0
+    return total if snapshot.get("stale") else stale
+
+
 def build_snapshot(root, now=None, monotonic=None, prev=None):
     """FR-019: the single builder both faces read.
 
@@ -1257,16 +1396,20 @@ def build_snapshot(root, now=None, monotonic=None, prev=None):
         "refreshed_at": now,
         "lanes_root": root,
         "clock": clock,
+        # FR-015/§5.9: set ONLY when the lanes root itself cannot be
+        # listed. One stream's own unreadable source is that stream's
+        # staleness and not the snapshot's (FR-044).
         "stale": False,
         "stale_reasons": [],
         "actions_enabled": True,
+        "stale_streams": 0,
         "empty": None,
         "attention": 0,
         "projects": [],
     }
     try:
-        tags = sorted(name for name in os.listdir(root)
-                      if os.path.isdir(os.path.join(root, name)))
+        names = [name for name in os.listdir(root)
+                 if os.path.isdir(os.path.join(root, name))]
     except OSError as exc:
         # FR-015/FR-029: "cannot read" is its own empty state, distinct
         # from "no lanes" - and no stream is failed on the strength of
@@ -1276,22 +1419,31 @@ def build_snapshot(root, now=None, monotonic=None, prev=None):
             "cannot read %s: %s" % (root, exc.strerror)]
         snapshot["actions_enabled"] = False
         snapshot["empty"] = "cannot-read"
+        snapshot["stale_streams"] = stale_stream_count(snapshot)
         return snapshot
+    # FR-002 and FR-043: a directory holding none of `launch`'s files
+    # is not a lane, and a `<tag>.old.<digits>` is an attempt of
+    # `<tag>` rather than a stream - so neither reaches the tag list,
+    # and a root holding only such directories is "no lanes" and not
+    # a row the operator has to dismiss.
+    tags, superseded = classify_dirs(root, names)
     if not tags:
         snapshot["empty"] = "no-lanes"
         return snapshot
 
-    streams, reasons = [], []
+    streams = []
     pairs = set()
     # FR-013: every stream's age is measured against the same refresh,
     # so every jump this SESSION observed is subtracted from all of
     # them, each against its own boundary (`jump_before`).
     jumps = clock["jumps"]
     for tag in tags:
-        stream, run, pair, stall = build_stream(root, tag, now, jumps)
+        stream, run, pair, stall = build_stream(
+            root, tag, now, jumps,
+            superseded=[superseded_attempt(root, name)
+                        for name in sorted(superseded.get(tag, ()))])
         pairs.add(pair)
         streams.append((stream, run, pair, stall))
-        reasons += stream["stale_reasons"]
     ids = project_ids(pair for pair in pairs if pair[0])
 
     grouped = {}
@@ -1331,12 +1483,14 @@ def build_snapshot(root, now=None, monotonic=None, prev=None):
             })
         snapshot["projects"].append(node)
 
-    if reasons:
-        # FR-015: the snapshot says so, both actions are disabled, and
-        # no lifecycle or health value moved to say it.
-        snapshot["stale"] = True
-        snapshot["stale_reasons"] = sorted(set(reasons))
-        snapshot["actions_enabled"] = False
+    # FR-044: staleness is scoped to the source. A stream whose own
+    # source could not be read is stale and has its OWN actions off,
+    # named by that source; every other stream stays live with its
+    # actions, and the snapshot's own flag stays False because the
+    # lanes root was listed. The header counts the stale streams
+    # instead, so one hole is visible as one hole and not as a false
+    # mass failure (§9).
+    snapshot["stale_streams"] = stale_stream_count(snapshot)
     # The header's count and the TUI's `!` filter read ONE predicate
     # (FR-023, FR-024), so a row the count names is a row the filter
     # keeps. The value itself is unchanged: a suspected stall needs
@@ -1417,10 +1571,12 @@ def render_text(snapshot):
     """
     rows = ["cockpit %s  root=%s" % (snapshot["refreshed"],
                                      snapshot["lanes_root"])]
-    rows.append("state: %s  attention=%d  clock=%s  actions=%s" % (
-        "stale" if snapshot["stale"] else "live", snapshot["attention"],
-        snapshot["clock"]["continuity"],
-        "on" if snapshot["actions_enabled"] else "off"))
+    rows.append("state: %s  attention=%d  stale_streams=%d  clock=%s"
+                "  actions=%s" % (
+                    "stale" if snapshot["stale"] else "live",
+                    snapshot["attention"], snapshot["stale_streams"],
+                    snapshot["clock"]["continuity"],
+                    "on" if snapshot["actions_enabled"] else "off"))
     for reason in snapshot["stale_reasons"]:
         rows.append("  stale: %s" % reason)
     if snapshot["empty"] == "cannot-read":
@@ -1440,6 +1596,16 @@ def render_text(snapshot):
                     shown(stream["health"]),
                     age_text(stream["progress"]["age_seconds"]["value"])))
                 rows.append("      id=%s" % stream["id"])
+                # FR-044: the hole is named where the stream is, and
+                # the actions it cost are named with it.
+                for reason in stream["stale_reasons"]:
+                    rows.append("      stale: %s  actions=off" % reason)
+                for attempt in stream["attempts"]:
+                    if attempt["kind"] == "superseded-dir":
+                        # FR-043: an earlier attempt of this stream,
+                        # under its tag and never beside it.
+                        rows.append("      attempt=%s (%s)" % (
+                            attempt["id"], attempt["kind"]))
     return rows
 
 
@@ -1481,6 +1647,9 @@ def render_node(kind, node):
     rows.append("  wait_reason=%s" % (
         reason["evidence"] if isinstance(reason, dict) else UNKNOWN))
     rows.append("  stale=%s" % ("yes" if node["stale"] else "no"))
+    # FR-044: this stream's own actions, named where its staleness is.
+    rows.append("  actions=%s" % ("on" if node["actions_enabled"]
+                                  else "off"))
     for item in node["stale_reasons"]:
         rows.append("    stale: %s" % item)
     for line in node["preview"]:
@@ -1552,6 +1721,27 @@ def resolve_target(snapshot, node_id):
     return ({"id": key, "stream": found[1],
              "run": nodes.get("/".join(parts[:2]), (None, {}))[1],
              "project": nodes.get(parts[0], (None, {}))[1]}, None)
+
+
+def actions_off(snapshot, stream):
+    """FR-015 and FR-044: whether an action may be taken over THIS
+    stream, and the reason it may not.
+
+    Both actions and both faces ask this one function, so the scope of
+    a refusal is decided in one place. An unlistable lanes root stales
+    the whole snapshot and turns every action off; a stream whose own
+    source could not be read turns off only its own, and names the
+    source that could not be read.
+    """
+    if not snapshot.get("actions_enabled"):
+        return ("the snapshot is stale, so both actions are off: %s"
+                % "; ".join(snapshot.get("stale_reasons")
+                            or ["no reason"]))
+    if not stream.get("actions_enabled", True):
+        return ("this stream is stale, so its own actions are off: %s"
+                % "; ".join(stream.get("stale_reasons")
+                            or ["no reason"]))
+    return None
 
 
 def audit_cache(target, environ):
@@ -1883,11 +2073,11 @@ def do_ping(snapshot, node_id, environ):
     wakes = accepted_wakes(rows, target["id"])
     last = wakes[-1] if wakes else None
     running = observed_running(target["stream"], last)
-    # FR-015: a stale snapshot disables BOTH actions, and the refusal
-    # is logged like any other.
-    if not snapshot.get("actions_enabled"):
-        why = ("the snapshot is stale, so both actions are off: %s"
-               % "; ".join(snapshot.get("stale_reasons") or ["no reason"]))
+    # FR-015/FR-044: a stale snapshot disables BOTH actions over every
+    # stream, a stale stream only its own, and the refusal is logged
+    # like any other.
+    why = actions_off(snapshot, target["stream"])
+    if why:
         row = audit_row(target, "ping", OUT_REFUSED, why,
                         evidence_token(target["stream"]),
                         environ=environ, now=now)
@@ -2023,10 +2213,9 @@ def wake_gate(snapshot, target, rows):
     this unit would have to keep (§4's "no new persistent state").
     """
     stream = target["stream"]
-    if not snapshot.get("actions_enabled"):
-        return ("the snapshot is stale, so both actions are off: %s"
-                % "; ".join(snapshot.get("stale_reasons")
-                            or ["no reason"]))
+    off = actions_off(snapshot, stream)
+    if off:
+        return off
     lifecycle = stream["lifecycle"]["value"]
     if lifecycle not in WAKE_LIFECYCLES:
         return ("the lifecycle is '%s', and wake is offered only for %s"
@@ -2484,7 +2673,15 @@ def attempt_row(stream, attempt, refreshed_at, depth):
     """
     klass = attempt["class"]["value"]
     code = attempt["exit"]["value"]
-    if klass == "ok" or code == "0":
+    superseded = attempt["kind"] == "superseded-dir"
+    if superseded:
+        # FR-043: a renamed directory carries §5.3's own outcome, read
+        # from the same `status` file - so `needs-owner` is not folded
+        # into `failed`, and one that states no outcome states none.
+        # `starting` is the shape of a lane that has not run yet,
+        # which a superseded one certainly is not (FR-014).
+        state = klass
+    elif klass == "ok" or code == "0":
         state = "finished"
     elif klass is not None or code is not None:
         state = "failed"
@@ -2497,7 +2694,9 @@ def attempt_row(stream, attempt, refreshed_at, depth):
     return {
         "id": "%s/%s" % (stream["id"], attempt["id"]),
         "kind": "attempt", "depth": depth, "name": attempt["id"],
-        "state": state, "word": klass or attempt["kind"],
+        "state": state,
+        "word": klass or ("superseded" if superseded
+                          else attempt["kind"]),
         "age": age, "open": None, "node": attempt,
         "parent": stream["id"],
     }
@@ -2721,18 +2920,30 @@ def scroll_top(nodes, selected, body):
 # The header, the rule, the status row and the footer (FR-023, FR-028)
 # ---------------------------------------------------------------------
 def header_cells(snapshot, ui_state, width, selected=None):
-    """FR-023: the project and run, the live-or-stale state, and the
-    attention count.
+    """FR-023 and §6.3: the project and run, the live-or-stale state,
+    the count of stale streams, and the attention count.
+
+    The two counts are distinct fields because FR-044 made them
+    distinct facts: the live-or-stale word is the LANES ROOT's answer,
+    and the stale count is how many streams lost their own source
+    while the snapshot itself stayed live. The count field appears
+    while there is a count to show - a zero is the absence of the
+    thing counted, which the `live` word already states, and reserving
+    columns for it at §6.4's narrowest band would cost the project and
+    run the columns FR-023 gives them.
     """
     parts = (selected or "").split("/")
     project = parts[0] if parts and parts[0] else UNKNOWN
     run = parts[1] if len(parts) > 1 else "-"
     live = "stale" if (snapshot or {}).get("stale") else "live"
     count = (snapshot or {}).get("attention") or 0
+    holes = (snapshot or {}).get("stale_streams") or 0
     tail = [cell("  ", PLAIN),
-            cell(live, AMBER if live == "stale" else GREEN),
-            cell("  attn ", GRAY),
-            cell(str(count), RED if count else GRAY)]
+            cell(live, AMBER if live == "stale" else GREEN)]
+    if holes:
+        tail += [cell("  stale ", GRAY), cell(str(holes), AMBER)]
+    tail += [cell("  attn ", GRAY),
+             cell(str(count), RED if count else GRAY)]
     # All four fields are reserved (FR-023): the state and count give
     # the tail its room first since no row can reconstruct them, then
     # the run truncates before the project surrenders its columns too.
@@ -3000,6 +3211,11 @@ def stream_overview(stream, run, width):
     rows += event_rows(stream, PREVIEW_EVENTS)
     for reason in stream["stale_reasons"]:
         rows.append(cells("stale: " + reason, AMBER))
+    if not stream["actions_enabled"]:
+        # FR-044: the scope of the refusal, on the screen, so the
+        # operator reads that it is this stream and not the snapshot.
+        rows.append(cells("actions: off for this stream while its own"
+                          " source cannot be read", AMBER))
     return rows
 
 
@@ -3160,8 +3376,9 @@ def summary_text(snapshot):
         return EMPTY_TEXT["loading"]
     total = sum(len(run["streams"]) for project in snapshot["projects"]
                 for run in project["runs"])
-    return "%d streams  %d attention  %s" % (
+    return "%d streams  %d attention  %d stale  %s" % (
         total, snapshot.get("attention") or 0,
+        snapshot.get("stale_streams") or 0,
         "stale" if snapshot.get("stale") else "live")
 
 

@@ -884,8 +884,10 @@ assert s["stale"] is False, s
 assert s["actions_enabled"] is True, s' \
   || fail "FR-015/FR-029: an empty lanes root is not the no-lanes
 empty state, which is NOT the same as cannot-read"; ok
-# A single unreadable source makes its stream stale and leaves every
-# other stream alone: no lifecycle moves, and no failure is inferred.
+# FR-044: a single unreadable source stales its OWN stream, turns off
+# its own actions, and leaves every other stream live with its own -
+# no lifecycle moves, no failure is inferred, and the SNAPSHOT stays
+# live, because the lanes root itself was listed (§5.9).
 mkdir -p "$CK/lanes2"
 cp -r "$CKL/fin-p235" "$CKL/live-p242" "$CK/lanes2/"
 printf 'this cache is a file\n' > "$CK/broken-cache"
@@ -899,8 +901,10 @@ PY
 cksnap "$CK/lanes2" | python3 -c '
 import json, sys
 s = json.load(sys.stdin)
-assert s["stale"] is True, s["stale"]
-assert s["actions_enabled"] is False, s
+assert s["stale"] is False, s["stale"]
+assert s["stale_reasons"] == [], s["stale_reasons"]
+assert s["actions_enabled"] is True, s
+assert s["stale_streams"] == 1, s["stale_streams"]
 got = {}
 for p in s["projects"]:
     for r in p["runs"]:
@@ -908,18 +912,23 @@ for p in s["projects"]:
             got[t["tag"]] = t
 broken = got["live-p242"]
 assert broken["stale"] is True, broken["stale_reasons"]
+# FR-044: ONE reason, naming the source that could not be read.
+assert len(broken["stale_reasons"]) == 1, broken["stale_reasons"]
+assert broken["stale_reasons"][0].endswith("broken-cache"), broken
+assert broken["actions_enabled"] is False, broken
 # No new failure is inferred for the stale stream...
 assert broken["lifecycle"]["value"] in ("running", "orphaned",
                                         "starting"), broken["lifecycle"]
 assert broken["progress"]["age_seconds"]["grade"] == "unknown", broken
-# ...and the other stream is untouched, which is the false mass failure
-# §9 says this clause exists to prevent.
+# ...and the other stream is untouched AND keeps its actions, which is
+# the false mass failure §9 says this clause exists to prevent.
 other = got["fin-p235"]
 assert other["stale"] is False, other["stale_reasons"]
+assert other["actions_enabled"] is True, other
 assert other["lifecycle"]["value"] == "finished", other["lifecycle"]
 assert other["health"]["value"] == "not-applicable", other["health"]' \
-  || fail "FR-015: one unreadable source did not leave the other
-stream alone"; ok
+  || fail "FR-044: one unreadable source did not leave the other
+stream live with its actions"; ok
 # ...and the three sources INSIDE a lane directory, one lane each: the
 # log, the status file and the pid file. `launch` writes the first two
 # before it starts the lane, so for a directory that is here both are
@@ -951,18 +960,25 @@ for p in s["projects"]:
     for r in p["runs"]:
         for t in r["streams"]:
             got[t["tag"]] = t
-assert s["stale"] is True, s["stale"]
-assert s["actions_enabled"] is False, s
+# FR-044 again, with six streams at once: the snapshot stays live
+# because the lanes root was listed, and the header's count is the
+# number of streams that lost a source - not one flag over all of them.
+assert s["stale"] is False, s["stale"]
+assert s["actions_enabled"] is True, s
+assert s["stale_streams"] == 5, s["stale_streams"]
 # Each lost source names ITSELF in the reasons, so an operator reads
-# which file to go and look at.
+# which file to go and look at - one reason per source, and its own
+# actions off with it (FR-044).
 for tag, name in (("no-log", "log"), ("chmod-log", "log"),
                   ("no-status", "status"),
                   ("chmod-status", "status"),
                   ("chmod-pid", "pid")):
     t = got[tag]
     assert t["stale"] is True, (tag, t["stale_reasons"])
-    assert any(r.endswith("/" + name) for r in t["stale_reasons"]), (
+    assert len(t["stale_reasons"]) == 1, (tag, t["stale_reasons"])
+    assert t["stale_reasons"][0].endswith("/" + name), (
         tag, t["stale_reasons"])
+    assert t["actions_enabled"] is False, (tag, t)
 # The status and pid files are lifecycle's only two sources, so losing
 # either leaves it `unknown` - never the `starting` an absent pid
 # would otherwise infer, and never a failure.
@@ -994,6 +1010,7 @@ for tag, t in got.items():
 # stream carries no staleness for it.
 t = got["no-pid"]
 assert t["stale"] is False, t["stale_reasons"]
+assert t["actions_enabled"] is True, t
 assert t["lifecycle"]["value"] == "starting", t["lifecycle"]
 PY
 ok
@@ -1438,6 +1455,239 @@ ckcase() {   # ckcase <name> <<'PY' ... PY
     || fail "$1"
   ok
 }
+
+# --- FR-002: a data-only directory is not a stream ------------------
+# OD-GSP-COCKPIT-001-016: a directory under the lanes root is a stream
+# only if it holds at least one of the files `scripts/launch` writes,
+# so the operator's own notes parked beside the lanes are not read,
+# not listed, and not a reason the snapshot reads stale with its
+# actions off.
+CKD="$CK/lanes-data"
+mkdir -p "$CKD"
+cp -r "$CKL/fin-p235" "$CKL/live-p242" "$CKD/"
+mkdir -p "$CKD/notes/deeper" "$CKD/exports"
+printf 'the operator parked a tree here\n' > "$CKD/notes/README.md"
+printf 'and a file in it\n' > "$CKD/notes/deeper/scratch.txt"
+printf 'and a second directory beside it\n' > "$CKD/exports/dump.json"
+cksnap "$CKD" > "$CK/data-snap.json"
+python3 - "$CK/data-snap.json" <<'PY' \
+  || fail "FR-002: a data-only directory under the lanes root is read,
+listed or counted as a stale reason"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+# The snapshot is live, both actions are on, and nothing anywhere
+# names either directory.
+assert s["stale"] is False, s["stale"]
+assert s["stale_reasons"] == [], s["stale_reasons"]
+assert s["actions_enabled"] is True, s
+assert s["stale_streams"] == 0, s["stale_streams"]
+assert s["empty"] is None, s["empty"]
+tags = sorted(t["tag"] for p in s["projects"] for r in p["runs"]
+              for t in r["streams"])
+assert tags == ["fin-p235", "live-p242"], tags
+blob = json.dumps(s)
+for name in ("notes", "exports", "scratch.txt", "dump.json"):
+    assert name not in blob, name
+PY
+ok
+# ...and the screen agrees with the JSON: no row for either directory,
+# and the header's two counts are both zero (FR-019, FR-023).
+ckcase "FR-002: a data-only directory reaches the screen" "$CKD" <<'PY'
+rows = [n["name"] for n in m.tree_nodes(s, u)]
+assert "notes" not in rows, rows
+assert "exports" not in rows, rows
+assert "fin-p235" in rows and "live-p242" in rows, rows
+head = m.render(s, u, 120, 30)[0]
+assert "live" in head, head
+assert "stale " not in head, head
+assert "attn 0" in head, head
+PY
+# A root holding NOTHING but data-only directories is "no lanes" and
+# not "cannot read": there is nothing unreadable about it (FR-029).
+mkdir -p "$CK/lanes-data-only/notes"
+printf 'only data here\n' > "$CK/lanes-data-only/notes/README.md"
+cksnap "$CK/lanes-data-only" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+assert s["empty"] == "no-lanes", s["empty"]
+assert s["stale"] is False, s
+assert s["actions_enabled"] is True, s
+assert s["projects"] == [], s["projects"]' \
+  || fail "FR-002/FR-029: a root of data-only directories is not the
+no-lanes empty state"; ok
+
+# --- FR-015: an UNLISTABLE lanes root stales the whole snapshot -----
+# The file-for-a-root case above is one way the root cannot be read;
+# this is the other, and the one §11 names: a directory that is there
+# and cannot be listed. Every stream is stale, every action is off,
+# and no stream is failed on the strength of it.
+CKU="$CK/lanes-unlistable"
+mkdir -p "$CKU"
+cp -r "$CKL/fin-p235" "$CKL/live-p242" "$CKU/"
+chmod 000 "$CKU"
+cksnap "$CKU" > "$CK/unlistable-snap.json"
+chmod 755 "$CKU"
+python3 - "$CK/unlistable-snap.json" <<'PY' \
+  || fail "FR-015: an unlistable lanes root is not a wholly stale
+snapshot with every action off and no stream failed"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+assert s["stale"] is True, s["stale"]
+assert s["actions_enabled"] is False, s
+assert s["empty"] == "cannot-read", s["empty"]
+assert len(s["stale_reasons"]) == 1, s["stale_reasons"]
+assert s["lanes_root"] in s["stale_reasons"][0], s["stale_reasons"]
+# "every stream stale" over a fresh CLI invocation, which has no prior
+# session to carry last-known values from: it emits no stream at all
+# rather than a fabricated carry-over, so the count is all of them.
+assert s["projects"] == [], s["projects"]
+assert s["stale_streams"] == 0, s["stale_streams"]
+# ...and no mass failure: no lifecycle, health or state value anywhere
+# says a lane died because the root could not be listed.
+blob = json.dumps(s)
+for word in ("failed", "dead", "orphaned"):
+    assert word not in blob, word
+PY
+ok
+# `actions_off` is the one predicate both actions ask (FR-015/FR-044),
+# so what an unlistable root does to a stream that is NOT its own is
+# measured over the predicate itself: a whole-snapshot staleness turns
+# off a live stream's actions too, and names the root.
+export CK_UNLISTABLE="$CK/unlistable-snap.json"
+ckcase "FR-015: a wholly stale snapshot leaves a stream's actions
+on" <<'PY'
+import json, os
+root = json.load(open(os.environ["CK_UNLISTABLE"], encoding="utf-8"))
+live = tagged("live-p242")
+assert live["actions_enabled"] is True, live
+# ...live where the snapshot is, and off under the stale root, which
+# is FR-015's "disable every action" and not FR-044's one stream.
+assert m.actions_off(s, live) is None, m.actions_off(s, live)
+why = m.actions_off(root, live)
+assert why is not None, why
+assert "the snapshot is stale" in why, why
+assert root["lanes_root"] in why, why
+# ...and the stream-scoped branch is the OTHER one, so the two
+# reasons cannot be mistaken for each other on the screen (FR-044).
+own = dict(live, actions_enabled=False,
+           stale_reasons=["cannot read a source of its own"])
+mine = m.actions_off(s, own)
+assert "this stream is stale" in mine, mine
+assert "the snapshot is stale" not in mine, mine
+PY
+unset CK_UNLISTABLE
+
+# --- FR-043: <tag>.old.<digits> is an attempt, not a stream ---------
+# The operator's drivers rename a finished run `<tag>.old.<ts>` before
+# reusing its tag, so such a directory is an earlier attempt of
+# `<tag>`: hidden under it until it is expanded, and absent from the
+# stream list (OD-GSP-COCKPIT-001-016).
+CKO="$CK/lanes-old"
+mkdir -p "$CKO"
+cp -r "$CKL/fin-p235" "$CKO/ck-b1"
+cp -r "$CKL/fail-p235" "$CKO/ck-b1.old.1796189563"
+cp -r "$CKL/own-p236" "$CKO/ck-b1.old.1796189401"
+# An attempt whose own `status` states no outcome states none: FR-014
+# makes it `unknown`, never the `starting` a lane that has not run yet
+# would read as.
+cp -r "$CKL/start-p240" "$CKO/ck-b1.old.1796189300"
+# A `.old.<digits>` directory holding none of `launch`'s files is not
+# read either: FR-002 binds an attempt directory as it binds a stream.
+mkdir -p "$CKO/ck-b1.old.1796100000"
+printf 'data only\n' > "$CKO/ck-b1.old.1796100000/README.md"
+# ...and a stamp no clock can hold is still an attempt, with an
+# `unknown` time rather than a traceback (FR-027, FR-014).
+cp -r "$CKL/fin-p235" "$CKO/ck-b1.old.99999999999999999999"
+cksnap "$CKO" > "$CK/old-snap.json"
+python3 - "$CK/old-snap.json" <<'PY' \
+  || fail "FR-043: a <tag>.old.<digits> directory is not an attempt of
+<tag> hidden under it"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+assert s["stale"] is False, s["stale"]
+assert s["stale_streams"] == 0, s["stale_streams"]
+streams = {t["tag"]: t for p in s["projects"] for r in p["runs"]
+           for t in r["streams"]}
+# Absent from the stream list, all three of them.
+assert sorted(streams) == ["ck-b1"], sorted(streams)
+kinds = [a["kind"] for a in streams["ck-b1"]["attempts"]]
+assert kinds.count("superseded-dir") == 4, kinds
+old = [a for a in streams["ck-b1"]["attempts"]
+       if a["kind"] == "superseded-dir"]
+# Oldest first, by the stamp the rename put in the name, and each one
+# carries the outcome its OWN status file states and no other.
+assert [a["id"] for a in old] == ["ck-b1.old.1796189300",
+                                  "ck-b1.old.1796189401",
+                                  "ck-b1.old.1796189563",
+                                  "ck-b1.old.99999999999999999999"], old
+assert old[3]["at"]["grade"] == "unknown", old[3]
+assert old[3]["class"]["value"] == "finished", old[3]
+assert old[0]["exit"]["grade"] == "unknown", old[0]
+assert old[0]["class"]["value"] is None, old[0]
+# §5.3's own values, so an `exit=7` attempt is `needs-owner` and not
+# folded into `failed` (FR-008).
+assert old[1]["exit"]["value"] == "7", old[1]
+assert old[1]["class"]["value"] == "needs-owner", old[1]
+assert old[2]["exit"]["value"] == "1", old[2]
+assert old[2]["class"]["value"] == "failed", old[2]
+assert old[0]["at"]["value"].startswith("2026-"), old[0]
+# Every value carries a grade, as every other node's does (FR-014).
+for item in old:
+    for name in ("at", "recipe", "class", "exit", "seconds", "run_id",
+                 "capture"):
+        assert item[name]["grade"] in ("reported", "inferred",
+                                      "unknown"), (name, item)
+# The data-only `.old` directory is not read at all.
+assert "1796100000" not in json.dumps(s), "the data-only .old is read"
+PY
+ok
+# ...and on the screen: hidden until `ck-b1` is expanded, then under
+# it as an attempt row - never beside it (FR-019, FR-023, FR-024).
+ckcase "FR-043: a superseded directory is not an attempt row under its
+own tag" "$CKO" <<'PY'
+shut = m.tree_nodes(s, u)
+names = [n["name"] for n in shut]
+assert "ck-b1" in names, names
+for name in names:
+    assert ".old." not in name, names
+# The tag carries a chevron, because it has attempts to show.
+row = next(n for n in shut if n["name"] == "ck-b1")
+assert row["open"] is False, row
+u["expanded"].add(row["id"])
+open_rows = m.tree_nodes(s, u)
+olds = [n for n in open_rows if n["kind"] == "attempt"
+        and ".old." in n["name"]]
+assert len(olds) == 4, [n["name"] for n in open_rows]
+# An attempt with no outcome on disk renders rather than crashing, and
+# reads `unknown` (FR-014, FR-027's "never crashes").
+assert olds[0]["state"] is None, olds[0]
+grid = m.render(s, u, 120, 30)
+assert any("superseded" in row for row in grid), grid[:12]
+assert olds[1]["state"] == "needs-owner", olds[1]
+assert olds[2]["state"] == "failed", olds[2]
+assert any("needs-owner" in row for row in grid), grid[:12]
+# ...under its tag, and at the attempt depth.
+for node in olds:
+    assert node["parent"] == row["id"], node
+    assert node["depth"] == 3, node
+    assert node["id"].startswith(row["id"] + "/"), node
+assert [n["name"] for n in open_rows if n["kind"] == "stream"] \
+    == ["ck-b1"], open_rows
+# The address the TUI shows is the one `inspect` resolves (FR-017),
+# and the overview behind it names the kind.
+found = m.walk(s).get(olds[0]["id"])
+assert found is not None, olds[0]["id"]
+kind, node = found
+assert kind == "attempt", kind
+text = "\n".join(m.render_node(kind, node))
+assert "superseded-dir" in text, text
+# ...and ping and wake still address a STREAM and not this row, so an
+# earlier attempt is evidence and never a target (FR-030, FR-031).
+target, why = m.resolve_target(s, olds[0]["id"])
+assert target is None, target
+assert "stream" in why, why
+PY
+
 
 # --- FR-021: the grid is exactly height rows of exactly width -------
 ckcase "FR-021: render does not return a rectangular grid of rows" <<'PY'
@@ -1998,20 +2248,36 @@ settled["loading"] = False
 assert m.EMPTY_TEXT["loading"] not in "\n".join(
     m.render(s, settled, 100, 20))
 PY
-# §11's stale-snapshot scenario, on the screen: the header says
-# `stale`, the reason is shown, and no stream's row moved (FR-015).
-ckcase "FR-015/FR-023: a stale snapshot does not read as stale on the
-screen" "$CK/lanes2" <<'PY'
-assert s["stale"] is True and s["actions_enabled"] is False, s
+# §11's one-stream-stale scenario, on the screen: the snapshot still
+# reads `live` because the lanes root was listed, the header carries
+# the count of streams that lost a source, that stream's own reason
+# and the scope of its refusal reach its Overview, and no stream's row
+# moved (FR-023, FR-044).
+ckcase "FR-023/FR-044: one stale stream does not read as one stale
+stream on the screen" "$CK/lanes2" <<'PY'
+assert s["stale"] is False and s["actions_enabled"] is True, s
+assert s["stale_streams"] == 1, s["stale_streams"]
 rows = m.render(s, u, 120, 30)
-assert "stale" in rows[0], rows[0]
-assert "live" not in rows[0], rows[0]
-# The stale stream's own reason reaches its Overview, and no row reads
-# as a new failure.
+# §6.3's header fields: the live-or-stale word is the lanes root's
+# answer and stays `live`; the count beside it is the streams'.
+assert "live" in rows[0], rows[0]
+assert "stale 1" in rows[0], rows[0]
+# ...and FR-027's one-line summary agrees with it, over the SAME
+# snapshot the header read (FR-019).
+assert "1 stale" in m.summary_text(s), m.summary_text(s)
+# The stale stream's own reason reaches its Overview, with the scope
+# of the refusal named there, and no row reads as a new failure.
 u["selected"] = sel("live-p242")
 width = m.tree_width(120, "split")
 pane = "\n".join(r[width + 1:] for r in m.render(s, u, 120, 40))
 assert "stale:" in pane, pane
+assert "off for this stream" in pane, pane
+# ...and the live stream's Overview says neither, because nothing of
+# its own could not be read.
+u["selected"] = sel("fin-p235")
+live = "\n".join(r[width + 1:] for r in m.render(s, u, 120, 40))
+assert "stale:" not in live, live
+assert "off for this stream" not in live, live
 states = {n["name"]: n["state"] for n in m.tree_nodes(s, u)
           if n["kind"] == "stream"}
 assert states["fin-p235"] == "finished", states
@@ -2612,26 +2878,45 @@ assert "a" in modes, modes
 PY
 ok
 
-# --- §11: a stale snapshot turns both actions off ------------------
-# FR-015 disables both actions on a stale snapshot, and each refusal
-# names the staleness rather than appearing to have done nothing.
+# --- §11: one stale stream turns off ITS OWN actions ---------------
+# FR-044 scopes the refusal to the stream whose source could not be
+# read: that stream's two actions are off and each refusal names the
+# source, and the stream beside it keeps both of its own. The stale
+# stream's audit row goes to the cockpit's own $GSP_CACHE, there being
+# no cache of its own to name; the live one's goes to the cache its
+# record names.
 CKST="$CK/lanesst"
 mkdir -p "$CKST"
 cp -r "$CKW/ping-p300" "$CKST/stale-p307"
-# §11's "a snapshot source unreadable": the launch record no longer
-# parses, so the source is unreadable, the snapshot is stale, and the
-# stream falls into `unattributed` - whose audit row goes to the
-# cockpit's own $GSP_CACHE, there being no cache of its own to name.
+cp -r "$CKW/ping-p300" "$CKST/live-p308"
+# §11's "one stream's own source unreadable": the launch record no
+# longer parses, so this stream's source is unreadable.
 printf 'this is not the JSON a record holds\n' \
   > "$CKST/stale-p307/launch.json"
-CKST_ID=$( ( export LAUNCH_DIR="$CKST"
-             python3 "$CKH" --root "$CKST" snapshot --json ) \
+CKST_IDS=$( ( export LAUNCH_DIR="$CKST"
+              python3 "$CKH" --root "$CKST" snapshot --json ) \
   | python3 -c '
 import json, sys
 s = json.load(sys.stdin)
-assert s["stale"] is True and s["actions_enabled"] is False, s
-print(s["projects"][0]["runs"][0]["streams"][0]["id"])') \
-  || fail "FR-015: the stale fixture is not stale with actions off"; ok
+# FR-015/§5.9: the lanes root was listed, so the SNAPSHOT is live.
+assert s["stale"] is False, s["stale"]
+assert s["actions_enabled"] is True, s
+assert s["stale_streams"] == 1, s["stale_streams"]
+got = {}
+for p in s["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            got[t["tag"]] = t
+bad, good = got["stale-p307"], got["live-p308"]
+assert bad["stale"] is True and bad["actions_enabled"] is False, bad
+assert len(bad["stale_reasons"]) == 1, bad["stale_reasons"]
+assert bad["stale_reasons"][0].endswith("launch.json"), bad
+assert good["stale"] is False and good["actions_enabled"] is True, good
+print(bad["id"]); print(good["id"])') \
+  || fail "FR-044: the fixture is not one stale stream beside one live
+one with its actions"; ok
+CKST_ID=$(sed -n 1p <<< "$CKST_IDS")
+CKST_LIVE=$(sed -n 2p <<< "$CKST_IDS")
 rm -f "$CKW_ARGV_F"
 for _a in ping wake; do
   set +e
@@ -2641,19 +2926,35 @@ for _a in ping wake; do
   CK_RC=$?
   set -e
   (( CK_RC != 0 )) \
-    || fail "FR-015: $_a over a stale snapshot exited 0"
-  grep -qF 'the snapshot is stale' "$CK/stale-$_a.txt" \
-    || fail "FR-015: $_a over a stale snapshot does not say so:
+    || fail "FR-044: $_a over a stale stream exited 0"
+  grep -qF 'this stream is stale' "$CK/stale-$_a.txt" \
+    || fail "FR-044: $_a over a stale stream does not say so:
+$(cat "$CK/stale-$_a.txt")"
+  # The refusal names the source, so the operator reads which file to
+  # go and look at rather than that something, somewhere, is stale.
+  grep -qF 'launch.json' "$CK/stale-$_a.txt" \
+    || fail "FR-044: $_a's refusal names no source:
 $(cat "$CK/stale-$_a.txt")"
 done; unset _a CK_RC; ok
 [[ ! -f $CKW_ARGV_F ]] \
-  || fail "FR-015: a stale snapshot still started a lane"; ok
+  || fail "FR-044: a stale stream still started a lane"; ok
 # ...and both refusals are rows, in the cache the cockpit itself
 # names, because the target's own could not be read at all.
-grep -qF 'the snapshot is stale' "$CKW_LOG" \
+grep -qF 'this stream is stale' "$CKW_LOG" \
   || fail "FR-035: a stale refusal is not in the audit log"; ok
-# FR-015: no lifecycle or health value moved to say it, and no stream
-# was failed on the strength of it.
+# FR-044's other half, which is the whole point of scoping it: the
+# stream BESIDE the stale one keeps its actions, so a ping over it is
+# reported and not refused.
+( export LAUNCH_DIR="$CKST" GSP_CACHE="$CKWC" CKW_ARGV="$CKW_ARGV_F"
+  python3 "$CKH" --root "$CKST" ping "$CKST_LIVE" ) \
+  > "$CK/live-ping.txt" 2>&1 \
+  || fail "FR-044: ping over the live stream beside a stale one was
+refused: $(cat "$CK/live-ping.txt")"; ok
+grep -qF 'stale' "$CK/live-ping.txt" \
+  && fail "FR-044: the live stream's ping names a staleness that is
+not its own: $(cat "$CK/live-ping.txt")"; ok
+# FR-015/FR-044: no lifecycle or health value moved to say it, and no
+# stream was failed on the strength of it.
 ( export LAUNCH_DIR="$CKST"
   python3 "$CKH" --root "$CKST" snapshot --json ) | python3 -c '
 import json, sys
@@ -2663,7 +2964,7 @@ for p in s["projects"]:
         for t in r["streams"]:
             assert t["lifecycle"]["value"] == "finished", t["lifecycle"]
             assert t["state"]["value"] == "finished", t["state"]' \
-  || fail "FR-015: a stale snapshot moved a lifecycle value"; ok
+  || fail "FR-044: a stale stream moved a lifecycle value"; ok
 
 # --- FR-037: the TUI's p and w add no path of their own ------------
 # `apply_key` is pure, so it RECORDS an action and performs none; the
@@ -2840,7 +3141,7 @@ unset CKW CKWC CKI CKW_ARGV_F CKW_ENV_F CKW_ID CKW_LOG CKW_LIVE
 unset CKW_OK CKW_TOK CKW_REPL CKW_RTOK CKW_WID CKW_WTOK CKW_WTOK2
 unset CKW_NEST CKW_NTOK CKW_WREC
 unset CKW_REP CKRO CKROC CKRO_ID CKRO_TOK CKRO_OUT
-unset CKST CKST_ID CK_T1
+unset CKST CKST_ID CKST_IDS CKST_LIVE CK_T1
 
 # --- the fixture lane processes, stopped ----------------------------
 for _p in $CK_PIDS; do kill "$_p" 2>/dev/null || true; done

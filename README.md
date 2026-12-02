@@ -799,6 +799,13 @@ names - with two faces over one builder (ENS-GSP-COCKPIT-001).
     gsp cockpit ping <id>        pid, liveness, process group, ages
     gsp cockpit wake <id>        re-launch it, after a confirmation
 
+A directory under the lanes root is a lane only when it holds one of
+the files the launcher writes, so a tree parked beside the lanes is not
+read and is never a reason the view reads stale; a directory named
+`<tag>.old.<digits>` - what the drivers rename a finished run to before
+reusing its tag - is an earlier attempt of `<tag>`, shown under it
+rather than beside it.
+
 A stream's evidence is read from its own record's cache and never from
 the shell you ran it in, so a cockpit started in one project cannot
 quietly report another's. Every value states its grade - `reported`
@@ -811,10 +818,15 @@ achieved. An expected wait is its own state with its reason beside it,
 so a lane waiting on a quota budget never reads as a stall.
 
 The refresh path makes no model call, no `gh` call, no network call and
-no write of any kind. A source it cannot read makes the snapshot stale
-with its reason, turns both actions off, moves no lifecycle or health
-value, and infers no failure for any stream - the mass-failure mistake a
-dashboard makes once and is never trusted again after.
+no write of any kind. Staleness is scoped to the source that could not
+be read. One stream's own unreadable source stales that stream, names
+it in one reason and turns off that stream's two actions, while every
+other stream stays live with its own; only a lanes root that cannot be
+listed stales the whole snapshot and turns every action off. Either way
+no lifecycle or health value moves and no failure is inferred for any
+stream - the mass-failure mistake a dashboard makes once and is never
+trusted again after. The header carries the count of stale streams
+beside the attention count.
 
 **The two actions, and what they will not do.** `ping` is a local
 liveness probe: the pid and whether it is really live, the process group
