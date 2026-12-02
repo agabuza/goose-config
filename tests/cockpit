@@ -563,6 +563,55 @@ for p in snap["projects"]:
             assert t["clock_continuity"]["value"] == "observed", t["tag"]
 PY
 ok
+# FR-013: the jump's seconds are SUBTRACTED, not only reported. Thirty
+# seconds the clock gained are thirty seconds the lane did not spend,
+# so a refresh across a jump must not read a working lane as stalled -
+# the case `stall-suspected` exists to avoid getting wrong.
+python3 - "$CK/cockpit_mod.py" "$CKL" "$CK_OLD" <<'PY' \
+  || fail "FR-013: an observed clock jump is reported but not
+subtracted, so a clock that moved reads as a lane that stopped"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+root, old = sys.argv[2], float(sys.argv[3])
+# `stall-p243`'s newest event is its one `pr-review` ledger row, so a
+# refresh ten seconds past that row's own threshold is the whole of
+# this lane's raw age - and a 30-second jump is the only thing that
+# could have put it over.
+threshold = mod.timeout_for("pr-review", None)
+now = old + threshold + 10.0
+
+
+def refresh(prev):
+    snap = mod.build_snapshot(root, now=now, monotonic=100.0, prev=prev)
+    for p in snap["projects"]:
+        for r in p["runs"]:
+            for t in r["streams"]:
+                if t["tag"] == "stall-p243":
+                    return snap, t
+    raise AssertionError("stall-p243 is not in the snapshot")
+
+
+# No prior pair: no jump was observed, and ten seconds past the
+# threshold is a stall on the lane's own evidence.
+snap, raw = refresh(None)
+assert snap["clock"]["jump_seconds"] is None, snap["clock"]
+assert raw["stall_suspected"]["value"] is True, raw["stall_suspected"]
+# The same refresh across a 30-second jump: continuity is `observed`,
+# the seconds are reported, and the age they came off no longer
+# passes the threshold.
+snap, held = refresh((now - 40.0, 90.0))
+assert snap["clock"]["jump_seconds"] == 30, snap["clock"]
+assert held["clock_continuity"]["value"] == "observed", held
+assert held["stall_suspected"]["value"] is False, held["stall_suspected"]
+assert held["state"]["value"] == "running", held["state"]
+# ...and the age an operator READS has the jump off it too, so the
+# number on the row is the lane's own age and not the clock's.
+assert (held["progress"]["age_seconds"]["value"]
+        == int(threshold) - 20), held["progress"]["age_seconds"]
+PY
+ok
 
 # --- FR-014: every value carries a grade; no title, no state --------
 python3 - "$CK_SNAP" <<'PY' \
@@ -660,6 +709,87 @@ assert other["lifecycle"]["value"] == "finished", other["lifecycle"]
 assert other["health"]["value"] == "not-applicable", other["health"]' \
   || fail "FR-015: one unreadable source did not leave the other
 stream alone"; ok
+# ...and the three sources INSIDE a lane directory, one lane each: the
+# log, the status file and the pid file. `launch` writes the first two
+# before it starts the lane, so for a directory that is here both are
+# required, and a stream that has lost one is not a stream this
+# refresh may report as live. Each case is built twice over, missing
+# and mode 000, because an operator hits both.
+mkdir -p "$CK/lanes-bad"
+for _b in no-log no-status no-pid chmod-log chmod-status chmod-pid; do
+  cp -r "$CKL/live-p242" "$CK/lanes-bad/$_b"
+  printf '%s\n' "$CK_LIVE" > "$CK/lanes-bad/$_b/pid"
+done
+rm -f "$CK/lanes-bad/no-log/log"
+rm -f "$CK/lanes-bad/no-status/status"
+# An ABSENT pid file is NOT an unreadable source: it is the normal
+# shape before the lane writes its pid and after the supervisor
+# removes it, so this one must stay the `starting` FR-008 reads.
+rm -f "$CK/lanes-bad/no-pid/pid"
+chmod 000 "$CK/lanes-bad/chmod-log/log"
+chmod 000 "$CK/lanes-bad/chmod-status/status"
+chmod 000 "$CK/lanes-bad/chmod-pid/pid"
+cksnap "$CK/lanes-bad" > "$CK/bad-snap.json"
+python3 - "$CK/bad-snap.json" <<'PY' \
+  || fail "FR-015: an unreadable log, status or pid file inside a lane
+directory is not a stale source with unknown values"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+got = {}
+for p in s["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            got[t["tag"]] = t
+assert s["stale"] is True, s["stale"]
+assert s["actions_enabled"] is False, s
+# Each lost source names ITSELF in the reasons, so an operator reads
+# which file to go and look at.
+for tag, name in (("no-log", "log"), ("chmod-log", "log"),
+                  ("no-status", "status"),
+                  ("chmod-status", "status"),
+                  ("chmod-pid", "pid")):
+    t = got[tag]
+    assert t["stale"] is True, (tag, t["stale_reasons"])
+    assert any(r.endswith("/" + name) for r in t["stale_reasons"]), (
+        tag, t["stale_reasons"])
+# The status and pid files are lifecycle's only two sources, so losing
+# either leaves it `unknown` - never the `starting` an absent pid
+# would otherwise infer, and never a failure.
+for tag in ("no-status", "chmod-status", "chmod-pid"):
+    t = got[tag]
+    assert t["lifecycle"]["value"] is None, (tag, t["lifecycle"])
+    assert t["lifecycle"]["grade"] == "unknown", (tag, t["lifecycle"])
+    assert t["health"]["value"] == "unknown", (tag, t["health"])
+    assert t["health"]["grade"] == "unknown", (tag, t["health"])
+    assert t["state"]["grade"] == "unknown", (tag, t["state"])
+    assert t["stall_suspected"]["value"] is False, (tag, t)
+# An unreadable LOG moves no lifecycle - that is the status file's and
+# the pid file's answer, and both are readable here - but it cannot
+# say `waiting` is False either, because the log's own two wait lines
+# are where that is read from.
+for tag in ("no-log", "chmod-log"):
+    t = got[tag]
+    assert t["lifecycle"]["value"] == "running", (tag, t["lifecycle"])
+    assert t["waiting"]["value"] is None, (tag, t["waiting"])
+    assert t["waiting"]["grade"] == "unknown", (tag, t["waiting"])
+    assert t["args_line"]["grade"] == "unknown", (tag, t["args_line"])
+    assert t["preview"] == [], (tag, t["preview"])
+# ...and nothing anywhere is inferred into a failure (FR-015).
+for tag, t in got.items():
+    assert t["lifecycle"]["value"] != "failed", tag
+    assert t["health"]["value"] != "dead", (tag, t["health"])
+# The absent pid file is the one source that is NOT lost: a lane
+# between its status file and its own pid is `starting`, and the
+# stream carries no staleness for it.
+t = got["no-pid"]
+assert t["stale"] is False, t["stale_reasons"]
+assert t["lifecycle"]["value"] == "starting", t["lifecycle"]
+PY
+ok
+chmod 644 "$CK/lanes-bad/chmod-log/log" \
+          "$CK/lanes-bad/chmod-status/status" \
+          "$CK/lanes-bad/chmod-pid/pid"
+unset _b
 
 # --- FR-016: escapes stripped, secret shapes masked -----------------
 mkdir -p "$CK/lanes3/redact"

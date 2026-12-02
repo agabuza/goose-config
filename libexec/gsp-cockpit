@@ -456,6 +456,13 @@ def health_of(lifecycle, pid, started_epoch, gsp_path):
     Returns (health, grade, pgrp, basis) - `basis` naming the first
     corroboration that failed, so the row can state its own evidence.
     """
+    if lifecycle is None:
+        # FR-015: the lifecycle's own source could not be read, so
+        # health moves no further than it did. `dead` would be an
+        # inferred failure over absent evidence, which is the one
+        # thing this clause forbids.
+        return (UNKNOWN, UNKNOWN, None,
+                "a required source cannot be read")
     if lifecycle in ("finished", "needs-owner", "failed"):
         return ("not-applicable", INFERRED, None, "terminal lifecycle")
     if pid is None:
@@ -858,32 +865,68 @@ def read_headers(log_text):
 
 
 def read_pid(run_dir):
-    text = read_text(os.path.join(run_dir, "pid"))
+    """FR-015: (pid, unreadable) - because `absent` and `unreadable`
+    are different answers here, and only one of them is a stale
+    source.
+
+    An ABSENT pid file is the normal shape twice over: before the lane
+    has written its own pid, and after the supervisor removed it. So
+    absence stays the evidence FR-008 reads `starting` and `finished`
+    from. A file that EXISTS and cannot be read, or that holds
+    something that is not a pid, is a source this stream has lost.
+    """
+    path = os.path.join(run_dir, "pid")
+    text = read_text(path)
     if text is None:
-        return None
+        return None, os.path.exists(path)
     text = text.strip()
-    return int(text) if text.isdigit() else None
+    if text.isdigit():
+        return int(text), False
+    return None, bool(text)
 
 
-def build_stream(root, tag, now):
+def build_stream(root, tag, now, jump=0.0):
     """One lane tag (FR-006) resolved to the facts §5.3 to §5.8 name.
 
     Returns the stream node plus the (repo, cache) pair FR-005 groups
     it by; a single unreadable lane directory makes THIS stream stale
     and leaves every other stream alone (FR-015).
+
+    `jump` is FR-013's observed wall-clock jump in seconds, subtracted
+    from the progress age so a clock that moved cannot be read as a
+    lane that stopped.
     """
     run_dir = os.path.join(root, tag)
     bad = []
     record = read_record(run_dir, bad)
     log_path = os.path.join(run_dir, "log")
+    status_path = os.path.join(run_dir, "status")
     log_text = read_text(log_path, LOG_TAIL)
-    if log_text is None and not os.path.isdir(run_dir):
+    status_text = read_text(status_path)
+    pid, pid_unreadable = read_pid(run_dir)
+    # FR-015: `launch` writes the log and the status file before it
+    # starts the lane, so for a directory that is here both of them
+    # are REQUIRED sources - an unreadable one is this stream's own
+    # staleness, named by the file that could not be read, and never a
+    # value synthesised to fill the hole. A directory that itself
+    # cannot be entered is one reason rather than one per file in it.
+    if not os.path.isdir(run_dir):
         bad.append("cannot read " + run_dir)
+    else:
+        if log_text is None:
+            bad.append("cannot read " + log_path)
+        if status_text is None:
+            bad.append("cannot read " + status_path)
+        if pid_unreadable:
+            bad.append("cannot read " + os.path.join(run_dir, "pid"))
     head_gsp, head_args, head_started = read_headers(
         read_head(log_path, LOG_HEAD))
-    status_text = read_text(os.path.join(run_dir, "status"))
     done, code, label = parse_status(status_text)
-    pid = read_pid(run_dir)
+    # FR-008 reads lifecycle from the status and pid files ALONE, so
+    # an unreadable one of the two leaves it `unknown`: with no status
+    # to test for `DONE`, an absent pid is no longer evidence of the
+    # `starting` it would otherwise infer.
+    lifecycle_sourced = status_text is not None and not pid_unreadable
 
     # FR-006: argv comes from the record, which holds it as an ARRAY.
     # A pre-record lane has only the launcher's shell-quoted `args=`
@@ -908,7 +951,9 @@ def build_stream(root, tag, now):
     gsp_path = (record or {}).get("gsp") or head_gsp
 
     # FR-008: the six values, from the `status` and `pid` files alone.
-    if done and code == 0:
+    if not lifecycle_sourced:
+        lifecycle = None
+    elif done and code == 0:
         lifecycle = "finished"
     elif done and code == 7:
         lifecycle = "needs-owner"
@@ -920,7 +965,7 @@ def build_stream(root, tag, now):
         lifecycle = "running"
     else:
         lifecycle = "orphaned"
-    if done and code is None:
+    if lifecycle is not None and done and code is None:
         # A `DONE` with no `exit=` line states no outcome, so none is
         # invented: `orphaned` is the honest value (§5.3).
         lifecycle = "orphaned"
@@ -973,8 +1018,20 @@ def build_stream(root, tag, now):
         snapshot_reason = quota_wait(cache, provider, bad)
         if snapshot_reason:
             waiting, reason = True, snapshot_reason
+    # FR-015: `waiting` is read from the log's own two wait lines, so
+    # an unreadable log cannot say `False` either. The cache's quota
+    # evidence can still say `True` on its own, and where it does the
+    # value is sourced after all.
+    waiting_sourced = log_text is not None or bool(waiting)
 
-    age = None if newest_at is None else max(0.0, now - newest_at)
+    # FR-013: an observed wall-clock jump is time the clock gained and
+    # the lane did not, so its seconds come back OFF the age before
+    # anything is compared to a threshold. Reported in the snapshot's
+    # `clock` block, and subtracted here - a 30-second jump must not
+    # be the whole reason a lane reads `stall-suspected`.
+    age = None
+    if newest_at is not None:
+        age = max(0.0, (now - newest_at) - max(0.0, jump))
     stall = (lifecycle == "running" and health == "alive"
              and not waiting and age is not None and age > threshold)
     preview = []
@@ -994,8 +1051,11 @@ def build_stream(root, tag, now):
         "gsp": val(gsp_path, REPORTED if gsp_path else UNKNOWN),
         "started": val(started, started_grade),
         "launch_record": val(bool(record), REPORTED),
-        "lifecycle": val(lifecycle, REPORTED if done or pid is not None
-                         else INFERRED),
+        # FR-015: an unreadable status or pid file leaves lifecycle
+        # `unknown` rather than moving it, so the hole is visible as a
+        # hole and no action is offered over it.
+        "lifecycle": val(lifecycle, UNKNOWN if lifecycle is None else (
+            REPORTED if done or pid is not None else INFERRED)),
         "exit": val(code, REPORTED if code is not None else UNKNOWN),
         "signal": val(label, REPORTED if label else UNKNOWN),
         "health": val(health, health_grade),
@@ -1003,7 +1063,8 @@ def build_stream(root, tag, now):
         "pid": val(pid, REPORTED if pid is not None else UNKNOWN),
         "pgrp": val(pgrp, REPORTED if pgrp is not None else UNKNOWN),
         "run_id": val(run_id, run_id_grade),
-        "waiting": val(bool(waiting), INFERRED),
+        "waiting": val(bool(waiting) if waiting_sourced else None,
+                       INFERRED if waiting_sourced else UNKNOWN),
         "wait_reason": val(reason, INFERRED if reason else UNKNOWN),
         "stall_threshold_seconds": val(threshold, INFERRED),
         "stall_recipe": val(recipe, REPORTED if recipe else UNKNOWN),
@@ -1153,8 +1214,11 @@ def build_snapshot(root, now=None, monotonic=None, prev=None):
 
     streams, reasons = [], []
     pairs = set()
+    # FR-013: every stream's age is measured against the same refresh,
+    # so the jump this refresh observed is subtracted from all of them.
+    jump = clock["jump_seconds"] or 0
     for tag in tags:
-        stream, run, pair, stall = build_stream(root, tag, now)
+        stream, run, pair, stall = build_stream(root, tag, now, jump)
         pairs.add(pair)
         streams.append((stream, run, pair, stall))
         reasons += stream["stale_reasons"]
@@ -1168,7 +1232,12 @@ def build_snapshot(root, now=None, monotonic=None, prev=None):
         # FR-013: the basis travels WITH the value, so a one-shot CLI's
         # `stall-suspected` cannot be read as a confirmed one.
         stream["clock_continuity"] = val(clock["continuity"], INFERRED)
-        stream["state"] = val(state_of(stream, stall), INFERRED)
+        # FR-015: the state is the lifecycle's own answer in four of
+        # five cases, so an `unknown` lifecycle makes an `unknown`
+        # state and not a fifth value invented to stand in for it.
+        state = state_of(stream, stall)
+        stream["state"] = val(state, UNKNOWN if state is None
+                              else INFERRED)
         grouped.setdefault(project, {}).setdefault(run["id"],
                                                    (run, []))[1].append(stream)
 
@@ -1213,6 +1282,11 @@ def state_of(stream, stall):
     waiting on purpose is never the suspected stall FR-011 forbids.
     """
     lifecycle = stream["lifecycle"]["value"]
+    if lifecycle is None:
+        # FR-015: with no lifecycle there is no state either, and
+        # `waiting` below would be a live reading over a stream whose
+        # own evidence this refresh could not get to.
+        return None
     if lifecycle in ("finished", "needs-owner", "failed", "orphaned"):
         return lifecycle
     if stream["waiting"]["value"]:
