@@ -127,6 +127,9 @@ notifies on exit. Never a loop over `sleep`, `tail`, `pgrep` or
 2026-10-18 (ENS-GSP-SKILL-001 §2, retro row C7); it is not a style
 preference. Details: `references/launch-and-wait.md`.
 
+`gsp cockpit` reads what the lanes already wrote - lifecycle, health
+and last progress per lane - and pings or wakes one. Details there too.
+
 ## Hard rules
 
 1. **The round cap is not raised by an agent.** The default is the

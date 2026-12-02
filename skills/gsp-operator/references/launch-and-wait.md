@@ -44,3 +44,39 @@ README heading "Running reviews in parallel"; `impl` may not.
 
 Another session's lanes, logs, status files and worktrees are never
 touched — not killed, not cleaned, not read-and-acted-on.
+
+## Watching, with `gsp cockpit`
+
+`gsp cockpit` is the read model over what the lanes already wrote. It
+reads `$LAUNCH_DIR`, each lane's `launch.json`, and the project cache
+that record names - never this shell's. Nothing in its refresh path
+makes a model call, a `gh` call, a network call or a write.
+
+    gsp cockpit                 the terminal UI
+    gsp cockpit snapshot --json the same data as one document
+    gsp cockpit inspect <id>    one node's overview
+    gsp cockpit events <id>     that stream's progress events
+    gsp cockpit ping <id>       pid, liveness, process group, ages
+    gsp cockpit wake <id>       re-launch it, after a confirmation
+
+Every value states its grade, and one with nothing on disk behind it
+reads `unknown` rather than a guess. An address is
+`<project>/<run>/<stream>`, which the UI shows for the selected row.
+
+`ping` is local and read-only but for its audit row. `wake` is offered
+only when the lane's lifecycle is terminal, its command is one of
+`loop`, `specloop` and `build continue`, its launch record exists, and
+no wake at the same evidence was already accepted; otherwise it names
+the first of those that failed. It goes through `scripts/launch`, so
+the refusal of a running tag above still holds and no second worker
+can exist for one tag. It never merges, never raises a round cap, and
+strips `GSP_SPEC_FREEZE_OVERRIDE`, `GSP_SPEC_AGREED_OVERRIDE` and
+`GSP_FORCE` from the environment it hands the launcher.
+
+Both actions append one row to `$GSP_CACHE/cockpit-audit.log`, and a
+row that cannot be written refuses the action rather than performing
+it unlogged. `gsp clean` sweeps neither that file nor the records.
+
+Agent Deck is the visual reference for the layout and the glyphs - the
+two-pane tree, the four-tab preview and the state symbols. None of its
+code is used and it is not forked; only its conventions are taken.

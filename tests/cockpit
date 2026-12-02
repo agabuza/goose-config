@@ -39,14 +39,16 @@ py_compile.compile(sys.argv[1], cfile=sys.argv[2], doraise=True)' \
   "$CKH" "$CK/cockpit.pyc" \
   || fail "FR-001: libexec/gsp-cockpit does not parse under py_compile"
 ok
-# FR-001/FR-018: stdlib only, and no name that could reach a network or
-# fork a subprocess is imported at all - which is how the refresh
-# path's prohibition is checked rather than asserted.
+# FR-001/FR-018: stdlib only, and no name that could reach a network
+# is imported at all - which is how the refresh path's prohibition is
+# checked rather than asserted.
 #
-# `curses` is the one exception, and it is not a widening: FR-021
-# requires it, and the module-scope set below still refuses it, so it
-# can only arrive inside a function. The FR-021 case further down
-# names WHICH function that may be, and proves it is only the driver.
+# `curses` and `subprocess` are the two exceptions, and neither is a
+# widening: FR-021 requires the first and FR-032 the second, the
+# module-scope set below still refuses both, so each can only arrive
+# inside a function - and the two cases further down name WHICH
+# function that may be and prove it is the driver and the launcher's
+# own caller, which no refresh-path function reaches.
 python3 - "$CKH" <<'PY' || fail "FR-001/FR-018: a forbidden import"
 import ast, sys
 tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
@@ -72,7 +74,7 @@ bad = (top - allowed) | (top & banned)
 if bad:
     raise SystemExit("module-scope imports outside the set: %s"
                      % sorted(bad))
-deep = imported(ast.walk(tree)) - top - {"curses"}
+deep = imported(ast.walk(tree)) - top - {"curses", "subprocess"}
 if deep - allowed or deep & banned:
     raise SystemExit("a nested import outside the set: %s"
                      % sorted(deep - allowed | (deep & banned)))
@@ -1014,7 +1016,9 @@ assert drivers == {"_curses"}, sorted(drivers)
 # file or read the clock: FR-021 fixes `render` as pure.
 pure = {"render", "render_cells", "tree_nodes", "row_cells", "apply_key",
         "split_rows", "list_rows", "preview_rows", "stream_overview",
-        "header_cells", "footer_cells", "hint_rows", "plan_rows"}
+        "header_cells", "footer_cells", "hint_rows", "plan_rows",
+        "confirm_rows", "_action_key", "_confirm_key", "help_rows",
+        "target_command"}
 banned = {"curses", "open", "listdir", "stat", "time", "monotonic",
           "getenv", "environ", "popen", "system", "kill"}
 for node in ast.walk(tree):
@@ -1170,10 +1174,11 @@ assert "attn %d" % s["attention"] in header, (header, s["attention"])
 stale = dict(s)
 stale["stale"] = True
 assert "stale" in m.render(stale, u, 120, 30)[0], "no stale word"
-# The footer carries the keys that apply now, and always the three the
-# tail reserves - including the two this delivery PR does not carry.
+# The footer carries the keys that apply now, and always the four the
+# tail reserves - the two actions among them (FR-037).
 footer = rows[-1]
-for want in ("j/k", "h/l", "tab", "p/w n/a", "? help", "q quit"):
+for want in ("j/k", "h/l", "tab", "p ping", "w wake", "? help",
+             "q quit"):
     assert want in footer, (want, footer)
 # FR-023's row shape, in order: a symbol, the name, a compact state,
 # and the age of the last progress event.
@@ -1478,16 +1483,19 @@ assert quit_state["action"] is None, quit_state
 assert quit_state["selected"] == u["selected"]
 for name in ("expanded", "search", "attention_only", "tab", "detail"):
     assert quit_state[name] == u[name], name
-# FR-028: `p` and `w` name their TARGET before they run, and their
-# outcome after - which in this delivery PR is that they do not run.
-for key, name in (("p", "ping"), ("w", "wake")):
-    answered = m.apply_key(u, key, s)
-    assert answered["action"] is None, (key, answered["action"])
-    assert name in answered["status"], answered["status"]
-    assert u["selected"] in answered["status"], answered["status"]
-    assert "unavailable" in answered["status"], answered["status"]
-    # ...and the answer is on the screen, where §6.6 puts an outcome.
-    assert "unavailable" in m.render(s, answered, 120, 30)[-2]
+# FR-028/FR-037: `p` names its TARGET before it runs, and `w` opens
+# FR-032's confirmation rather than running at all. The FR-037 cases
+# further down drive what each then does; here the keys are only
+# asserted to record and never to act.
+pinged = m.apply_key(u, "p", s)
+assert pinged["action"] == {"kind": "ping",
+                            "target": u["selected"]}, pinged["action"]
+assert "ping" in pinged["status"] and u["selected"] in pinged["status"]
+assert u["selected"] in m.render(s, pinged, 120, 30)[-2]
+waked = m.apply_key(u, "w", s)
+assert waked["action"] is None, waked["action"]
+assert waked["confirm"], waked
+assert waked["confirm"]["target"] == u["selected"], waked["confirm"]
 # FR-028: while a text field is editing it OWNS every key, so a `w`
 # typed into the search box wakes nothing and `q` quits nothing.
 editing = m.apply_key(u, "/", s)
@@ -1532,8 +1540,8 @@ assert m.key_name(1, special) is None
 assert m.apply_key(u, "resize", s)["selected"] == u["selected"]
 assert m.apply_key(u, None, s)["selected"] == u["selected"]
 PY
-# FR-028: the help screen names every key of §6.6, including the two
-# this delivery PR shows as unavailable rather than leaving out.
+# FR-028: the help screen names every key of §6.6, the two actions
+# among them (FR-037).
 ckcase "FR-028: the help screen does not name §6.6's keys" <<'PY'
 helped = dict(u, help=True)
 text = "\n".join(m.render(s, helped, 110, 30))
@@ -1543,7 +1551,9 @@ for key in ("j/k", "h/l", "tab", "enter", "1-4", "/", "!", "esc", "?",
 assert "never attaches" in text, text
 assert "leaving every lane running" in text, text
 for key in ("ping", "wake"):
-    assert key in text and "unavailable" in text, (key, text)
+    assert key in text, (key, text)
+assert "read-only but for its audit row" in text, text
+assert "after a confirmation" in text, text
 PY
 
 # --- FR-029: "no lanes", "cannot read" and "loading" are distinct ---
@@ -1618,6 +1628,753 @@ for value in (node["state"]["value"], node["health"]["value"],
 assert node["id"] in rows[-2], rows[-2]
 assert m.walk(s)[node["id"]][0] == "stream", node["id"]
 PY
+
+# =====================================================================
+# Ping, wake and the audit log (FR-030 to FR-038), section 11's third
+# delivery PR
+#
+# Every case below is OFFLINE and starts no real lane and no model:
+# `wake` goes through the real skills/gsp-operator/scripts/launch, and
+# the thing that launcher resolves is a STUB reached through the
+# LAUNCH_GSP seam, which records the argv and the environment it was
+# handed and exits 0. LAUNCH_DIR points at a lanes root of this
+# section's own, so no case here disturbs the fixture tree the read-
+# model and screen cases above read.
+#
+# §11's own action scenarios are each driven from a fixture: a
+# finished resumable lane woken once with its duplicate suppressed, a
+# target ending while an action is pending and never sent to a
+# replacement, a stale snapshot with both actions off, and wake
+# unavailable with its reason when the launch record is missing.
+# =====================================================================
+CKW="$CK/lanesw"; CKWC="$CK/cache-w"; CKI="$CK/inst"
+mkdir -p "$CKW" "$CKWC/retro" "$CKI/bin" \
+         "$CKI/skills/gsp-operator/scripts"
+# The stub orchestrator the LAUNCH_GSP seam puts in a real lane's
+# place: it records the argv and the environment the launcher handed
+# it, and exits 0. No model, no network, and nothing that outlives
+# the call.
+cat > "$CKI/bin/gsp-wake-stub" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "${CKW_ARGV:-/dev/null}"
+env | sort > "${CKW_ENV:-/dev/null}"
+exit 0
+EOF
+chmod 755 "$CKI/bin/gsp-wake-stub"
+# `scripts/launch` itself, reachable the way a launch record's own
+# `gsp` path resolves it - the second of `launcher_candidates`' three
+# layouts, so the resolution is driven and not assumed.
+ln -sf "$repo/skills/gsp-operator/scripts/launch" \
+       "$CKI/skills/gsp-operator/scripts/launch"
+CKW_ARGV_F="$CK/wake-argv.txt"; CKW_ENV_F="$CK/wake-env.txt"
+
+# ckwlane <tag> <started> <argv..> : one lane in the wake root, with
+# its launch record written by the helper's own record-launch. The
+# record deliberately carries all three of FR-034's overrides, so the
+# stripping has something to strip.
+ckwlane() {
+  local tag=$1 started=$2; shift 2
+  local dir="$CKW/$tag"
+  mkdir -p "$dir"
+  { printf 'launch: gsp=%s\n' "$CKI/bin/gsp-wake-stub"
+    printf 'launch: args='; printf '%q ' "$@"; printf '\n'
+    printf 'launch: started=%s\n' "$started"
+  } > "$dir/log"
+  : > "$dir/status"
+  ( export LAUNCH_DIR="$CKW" LAUNCH_GSP="$CKI/bin/gsp-wake-stub"
+    export GSP_REPO=agabuza/goose-config GSP_CACHE="$CKWC"
+    export GSP_CASE_ROUND_CAP=8
+    export GSP_SPEC_FREEZE_OVERRIDE=1 GSP_SPEC_AGREED_OVERRIDE=1
+    export GSP_FORCE=1
+    python3 "$CKH" record-launch "$dir" "$tag" \
+      "$CKI/bin/gsp-wake-stub" "$started" -- "$@" )
+}
+# ckwbare <tag> <started> <argv..> : the same lane with NO record,
+# which is §7.2 condition 3's own fixture.
+ckwbare() {
+  local tag=$1 started=$2; shift 2
+  local dir="$CKW/$tag"
+  mkdir -p "$dir"
+  { printf 'launch: gsp=%s\n' "$CKI/bin/gsp-wake-stub"
+    printf 'launch: args='; printf '%q ' "$@"; printf '\n'
+    printf 'launch: started=%s\n' "$started"
+  } > "$dir/log"
+  : > "$dir/status"
+}
+# ckwcli <args..> : the cockpit over the wake root, with all three
+# overrides in ITS OWN environment too - "whatever the cockpit
+# inherited" is what FR-034 strips.
+ckwcli() {
+  ( export LAUNCH_DIR="$CKW" CKW_ARGV="$CKW_ARGV_F" \
+           CKW_ENV="$CKW_ENV_F"
+    export GSP_SPEC_FREEZE_OVERRIDE=1 GSP_SPEC_AGREED_OVERRIDE=1
+    export GSP_FORCE=1 GSP_CACHE="$CKWC"
+    python3 "$CKH" --root "$CKW" "$@" )
+}
+ckwid() {   # ckwid <tag> -> that stream's FR-017 address
+  ckwcli snapshot --json | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+for p in s["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            if t["tag"] == sys.argv[1]:
+                print(t["id"]); raise SystemExit(0)
+raise SystemExit("no stream tagged %s" % sys.argv[1])' "$1"
+}
+ckwtok() {  # ckwtok <tag> -> FR-032's confirmation text for that lane
+  local out
+  out=$(ckwcli wake "$(ckwid "$1")" 2>&1 || true)
+  sed -n 's/^  target:  //p' <<< "$out" | head -1
+}
+ckwdone() { # ckwdone <tag> : wait for the stub lane's DONE line
+  local i
+  for i in $(seq 1 100); do
+    grep -qx DONE "$CKW/$1/status" 2>/dev/null && return 0
+    sleep 0.05
+  done
+  return 1
+}
+CK_T1=$(ckiso $(( CK_NOW - 1800 )))
+
+# --- FR-030: ping is local, read-only but for its audit row ---------
+ckwlane ping-p300 "$CK_T1" loop 300
+printf 'exit=0\nDONE\n' > "$CKW/ping-p300/status"
+CKW_ID=$(ckwid ping-p300)
+[[ -n $CKW_ID ]] || fail "FR-030: the wake root resolves no address"; ok
+# Every byte under the lanes root, before and after, so "modifies no
+# file but the audit log" is measured and not asserted.
+ckwtree() { find "$CKW" -type f -printf '%p %s %T@\n' | sort; }
+ckwtree > "$CK/tree-before.txt"
+rm -f "$CKW_ARGV_F"
+ckwcli ping "$CKW_ID" > "$CK/ping.txt" 2>&1 \
+  || fail "FR-030: ping over a live fixture exited non-zero:
+$(cat "$CK/ping.txt")"; ok
+ckwtree > "$CK/tree-after.txt"
+cmp -s "$CK/tree-before.txt" "$CK/tree-after.txt" \
+  || fail "FR-030: ping modified a file under the lanes root:
+$(diff "$CK/tree-before.txt" "$CK/tree-after.txt" | head -5)"; ok
+[[ ! -f $CKW_ARGV_F ]] \
+  || fail "FR-030: ping started a lane: $(cat "$CKW_ARGV_F")"; ok
+# §7.1's own four answers: the pid and its liveness, the process
+# group and its members, and the age of EACH progress source.
+for _w in "lifecycle:" "health:" "pid:" "pgrp:" "members:" \
+          "retro/ledger.tsv" "run-<id>.ledger" "incidents.log" \
+          "pr<N>-round<R>.md" "specloop-pr<N>.state" \
+          "case/pr<N>.json"; do
+  grep -qF -- "$_w" "$CK/ping.txt" \
+    || fail "FR-030: ping names no $_w:
+$(cat "$CK/ping.txt")"
+done; unset _w; ok
+# A terminal stream's answer is its terminal state and
+# `not-applicable`, and ping is offered for it all the same (§7.1).
+grep -q 'lifecycle: finished' "$CK/ping.txt" \
+  || fail "FR-030: ping over a terminal lane does not name its
+terminal state"; ok
+grep -q 'health:    not-applicable' "$CK/ping.txt" \
+  || fail "FR-030: ping over a terminal lane is not not-applicable"; ok
+grep -q 'last wake: none in the audit log' "$CK/ping.txt" \
+  || fail "FR-030: ping claims a wake no row holds"; ok
+# FR-035: exactly one row, carrying §7.3's eight fields in order.
+CKW_LOG="$CKWC/cockpit-audit.log"
+[[ $(wc -l < "$CKW_LOG") -eq 1 ]] \
+  || fail "FR-035: ping wrote $(wc -l < "$CKW_LOG") audit rows,
+wanted one"; ok
+python3 - "$CKW_LOG" "$CKW_ID" <<'PY' \
+  || fail "FR-035: the audit row is not §7.3's"
+import os, re, sys
+row = open(sys.argv[1], encoding="utf-8").read().splitlines()[-1]
+cols = row.split("\t")
+assert len(cols) == 10, (len(cols), cols)
+at, who, action, target, life, health, outcome, reason = cols[:8]
+assert re.match(r"^20\d\d-\d\d-\d\dT", at), at
+assert who.endswith("/pid%d" % 0) is False, who
+assert re.search(r"/pid\d+$", who), who
+assert action == "ping", action
+assert target == sys.argv[2], (target, sys.argv[2])
+assert life == "finished", life
+assert health == "not-applicable", health
+assert outcome == "reported", outcome
+# §7.3: the reason is there where the outcome is a refusal, and this
+# one is not a refusal.
+assert reason == "-", reason
+assert cols[8].startswith("lifecycle="), cols[8]
+PY
+ok
+# FR-018 still holds for the refresh half: ping adds /proc and the
+# audit row and nothing else - no model, no gh, no network.
+! grep -qiE 'http|socket|api\.github' "$CK/ping.txt" \
+  || fail "FR-030: ping output names a network endpoint"; ok
+
+# --- FR-031: all four conditions, or the FIRST that failed ----------
+# Condition 1: a running lane is never offered a wake.
+CKW_LIVE=$(cklive)
+ckwlane run-p301 "$CK_T1" loop 301
+printf '%s\n' "$CKW_LIVE" > "$CKW/run-p301/pid"
+# Condition 2: `build` without `continue`, and `define`. Neither is a
+# command gsp resumes safely (OD-GSP-COCKPIT-001-009).
+ckwlane build-s1 "$CK_T1" build specs/features/x/X_SPECIFICATION.md
+printf 'exit=0\nDONE\n' > "$CKW/build-s1/status"
+ckwlane define-s1 "$CK_T1" define @notes.md
+printf 'exit=0\nDONE\n' > "$CKW/define-s1/status"
+# ...and `build continue`, which IS one of the three.
+ckwlane cont-s1 "$CK_T1" build continue \
+  specs/features/x/X_SPECIFICATION.md
+printf 'exit=0\nDONE\n' > "$CKW/cont-s1/status"
+# Condition 3: §11's "wake unavailable with its reason when the
+# launch record is missing".
+ckwbare norec-p303 "$CK_T1" loop 303
+printf 'exit=0\nDONE\n' > "$CKW/norec-p303/status"
+# One fixture per failing condition, each printing its OWN reason.
+ckwrefusal() {   # ckwrefusal <tag> <substring> <clause>
+  local out
+  out=$(ckwcli wake "$(ckwid "$1")" 2>&1) && \
+    fail "$3: wake over $1 exited 0"
+  grep -qF -- "$2" <<< "$out" \
+    || fail "$3: wake over $1 does not name '$2':
+$out"
+  ok
+}
+ckwrefusal run-p301 "the lifecycle is 'running'" "FR-031 condition 1"
+ckwrefusal build-s1 "is not one gsp resumes safely" \
+  "FR-031 condition 2"
+ckwrefusal define-s1 "is not one gsp resumes safely" \
+  "FR-031 condition 2"
+ckwrefusal norec-p303 "no launch record" "FR-031 condition 3"
+# Condition 2 lists exactly the three §7.2 names, and `build
+# continue` is offered rather than refused.
+ckwcli wake "$(ckwid build-s1)" > "$CK/w-build.txt" 2>&1 || true
+grep -qF 'only loop, specloop, build continue' "$CK/w-build.txt" \
+  || fail "FR-031: the refusal does not name the three commands gsp
+resumes safely: $(cat "$CK/w-build.txt")"; ok
+ckwcli wake "$(ckwid cont-s1)" > "$CK/w-cont.txt" 2>&1 || true
+grep -qF 'a confirmation naming the exact target is required' \
+  "$CK/w-cont.txt" \
+  || fail "FR-031: a finished 'build continue' lane is not offered a
+wake: $(cat "$CK/w-cont.txt")"; ok
+# FR-035: every one of those refusals is a row, with its reason in
+# §7.3's own field.
+python3 - "$CKW_LOG" <<'PY' \
+  || fail "FR-035: a refusal is not logged with its reason"
+import sys
+rows = [l.split("\t") for l in
+        open(sys.argv[1], encoding="utf-8").read().splitlines()]
+refused = [r for r in rows if r[6] == "refused"]
+assert len(refused) >= 5, len(refused)
+for row in refused:
+    assert row[2] == "wake", row
+    assert row[7] not in ("", "-"), row
+PY
+ok
+# FR-030: ping is available for EVERY stream, including the ones wake
+# refuses - §7.1 says so, and a running lane is the case that proves
+# it.
+ckwcli ping "$(ckwid run-p301)" > "$CK/ping-run.txt" 2>&1 \
+  || fail "FR-030: ping over a running lane exited non-zero:
+$(cat "$CK/ping-run.txt")"; ok
+grep -q 'lifecycle: running' "$CK/ping-run.txt" \
+  || fail "FR-030: ping over a running lane does not say so"; ok
+grep -qE '  members:   [0-9]' "$CK/ping-run.txt" \
+  || fail "FR-030: ping over a live pid lists no process group
+members: $(cat "$CK/ping-run.txt")"; ok
+
+# --- FR-032: the confirmation names the exact target ----------------
+CKW_OK=$(ckwid cont-s1)
+CKW_TOK=$(ckwtok cont-s1)
+[[ -n $CKW_TOK ]] || fail "FR-032: wake prints no target"; ok
+# §7.2: the project, the run, the stream tag and the command - never
+# "the selected row".
+for _w in 'project=' 'run=' 'stream=cont-s1' \
+          'command=build continue' 'started='; do
+  grep -qF -- "$_w" <<< "$CKW_TOK" \
+    || fail "FR-032: the confirmation does not name $_w: $CKW_TOK"
+done; unset _w; ok
+! grep -qF 'selected' <<< "$CKW_TOK" \
+  || fail "FR-032: the confirmation names the selection, not a
+target: $CKW_TOK"; ok
+# A confirmation naming something else starts nothing.
+rm -f "$CKW_ARGV_F"
+ckwcli wake "$CKW_OK" --confirm 'project=x run=y stream=z command=loop' \
+  > "$CK/wrongtok.txt" 2>&1 \
+  && fail "FR-032: a wrong confirmation exited 0"; ok
+grep -qF 'not this target' "$CK/wrongtok.txt" \
+  || fail "FR-032: a wrong confirmation does not say so:
+$(cat "$CK/wrongtok.txt")"; ok
+[[ ! -f $CKW_ARGV_F ]] \
+  || fail "FR-032: a wrong confirmation started a lane"; ok
+
+# --- §11: a target ending while an action is pending ----------------
+# The tag is re-created between the confirmation and the execution,
+# so the confirmation names a lane that is gone. The request is
+# dropped and never sent to the replacement holding the tag.
+ckwlane repl-p304 "$CK_T1" loop 304
+printf 'exit=0\nDONE\n' > "$CKW/repl-p304/status"
+CKW_REPL=$(ckwid repl-p304)
+CKW_RTOK=$(ckwtok repl-p304)
+# ...and now a DIFFERENT lane holds the tag: a new start, which is
+# the one thing `scripts/launch` rewrites on every launch.
+ckwlane repl-p304 "$(ckiso $(( CK_NOW - 60 )))" loop 304
+printf 'exit=0\nDONE\n' > "$CKW/repl-p304/status"
+rm -f "$CKW_ARGV_F"
+ckwcli wake "$CKW_REPL" --confirm "$CKW_RTOK" \
+  > "$CK/repl.txt" 2>&1 \
+  && fail "FR-032: a wake against a replaced target exited 0"; ok
+grep -qF 'sent to a replacement lane' "$CK/repl.txt" \
+  || fail "FR-032: a replaced target is not named as one:
+$(cat "$CK/repl.txt")"; ok
+[[ ! -f $CKW_ARGV_F ]] \
+  || fail "FR-032: a dropped request started a lane:
+$(cat "$CKW_ARGV_F")"; ok
+grep -qF 'request is dropped' "$CKW_LOG" \
+  || fail "FR-035: the dropped request is not in the audit log"; ok
+
+# --- FR-032/FR-033/FR-034/FR-036: one accepted wake -----------------
+# §11's "a finished resumable lane woken once, its duplicate
+# suppressed", end to end through the real launcher and the stub.
+ckwlane woke-p305 "$CK_T1" loop 305
+printf 'exit=0\nDONE\n' > "$CKW/woke-p305/status"
+CKW_WID=$(ckwid woke-p305)
+CKW_WTOK=$(ckwtok woke-p305)
+rm -f "$CKW_ARGV_F" "$CKW_ENV_F"
+ckwcli wake "$CKW_WID" --confirm "$CKW_WTOK" > "$CK/woke.txt" 2>&1 \
+  || fail "FR-032: the confirmed wake exited non-zero:
+$(cat "$CK/woke.txt")"; ok
+ckwdone woke-p305 \
+  || fail "FR-032: the woken stub lane never wrote a DONE line"; ok
+# FR-033: `accepted` is reported, and `observed running` is NOT - it
+# is a later refresh, and this report says so.
+grep -q '  accepted: yes' "$CK/woke.txt" \
+  || fail "FR-033: the wake does not report accepted:
+$(cat "$CK/woke.txt")"; ok
+grep -q 'observed running: not yet' "$CK/woke.txt" \
+  || fail "FR-033: the wake does not separate observed running from
+accepted: $(cat "$CK/woke.txt")"; ok
+grep -q '^  log:' "$CK/woke.txt" \
+  || fail "FR-032: the wake does not print the launcher's paths"; ok
+# FR-032: it went through scripts/launch, which is what wrote the
+# lane's new header and status - not a fork of this unit's own.
+grep -q 'launch: started=' "$CKW/woke-p305/log" \
+  || fail "FR-032: the woken lane has no launcher header line"; ok
+[[ -f $CKW_ARGV_F ]] \
+  || fail "FR-032: no lane was started"; ok
+grep -qx 'loop 305' "$CKW_ARGV_F" \
+  || fail "FR-032: the launcher was handed '$(cat "$CKW_ARGV_F")',
+not the record's own argv"; ok
+# FR-034: the captured environment carries none of the three, even
+# though both the record AND the cockpit held all three.
+python3 - "$CKW_ENV_F" "$CKW/woke-p305/launch.json" <<'PY' \
+  || fail "FR-034: the launcher's environment is wrong"
+import json, sys
+seen = {}
+for line in open(sys.argv[1], encoding="utf-8"):
+    if "=" in line:
+        name, value = line.rstrip("\n").split("=", 1)
+        seen[name] = value
+for name in ("GSP_SPEC_FREEZE_OVERRIDE", "GSP_SPEC_AGREED_OVERRIDE",
+             "GSP_FORCE"):
+    assert name not in seen, "%s reached the launcher" % name
+rec = json.load(open(sys.argv[2], encoding="utf-8"))
+# ...and no GSP_* the record did not hold was added - so no round cap
+# was raised and no override was invented (FR-034).
+want = {n: v for n, v in rec["env"].items()
+        if n.startswith("GSP_")
+        and n not in ("GSP_SPEC_FREEZE_OVERRIDE",
+                      "GSP_SPEC_AGREED_OVERRIDE", "GSP_FORCE")}
+got = {n: v for n, v in seen.items() if n.startswith("GSP_")}
+assert got == want, (sorted(set(got) ^ set(want)),
+                     [n for n in want if got.get(n) != want[n]])
+assert got.get("GSP_CASE_ROUND_CAP") == "8", got.get(
+    "GSP_CASE_ROUND_CAP")
+PY
+ok
+# FR-036: the duplicate, at the same evidence, is suppressed - and
+# ONE lane was started, not two.
+rm -f "$CKW_ARGV_F"
+CKW_WTOK2=$(ckwtok woke-p305)
+ckwcli wake "$CKW_WID" --confirm "$CKW_WTOK2" > "$CK/dup.txt" 2>&1 \
+  && fail "FR-036: the duplicate wake exited 0"; ok
+grep -qF 'is a duplicate (FR-036)' "$CK/dup.txt" \
+  || fail "FR-036: the duplicate is not named as one:
+$(cat "$CK/dup.txt")"; ok
+[[ ! -f $CKW_ARGV_F ]] \
+  || fail "FR-036: the duplicate started a second lane"; ok
+python3 - "$CKW_LOG" "$CKW_WID" <<'PY' \
+  || fail "FR-036: the log does not hold exactly one accepted wake"
+import sys
+rows = [l.split("\t") for l in
+        open(sys.argv[1], encoding="utf-8").read().splitlines()]
+mine = [r for r in rows if r[2] == "wake" and r[3] == sys.argv[2]]
+accepted = [r for r in mine if r[6] == "accepted"]
+assert len(accepted) == 1, [r[6] for r in mine]
+# FR-036 reads the log's OWN rows: the accepted row carries the
+# evidence a second request is compared against, and the lane it
+# produced, which is what FR-033 separates the two reports by.
+assert accepted[0][8].startswith("lifecycle="), accepted[0][8]
+assert accepted[0][9].startswith("20"), accepted[0][9]
+PY
+ok
+# FR-033: the later refresh. The woken lane ended, so `observed
+# running` is no - and when the tag is RE-CREATED, it is still no,
+# because the row names which lane was started and this is not it.
+ckwcli ping "$CKW_WID" > "$CK/ping-woke.txt" 2>&1 \
+  || fail "FR-033: ping after a wake exited non-zero"; ok
+grep -q 'last wake: accepted at' "$CK/ping-woke.txt" \
+  || fail "FR-033: ping does not report the accepted wake:
+$(cat "$CK/ping-woke.txt")"; ok
+grep -q 'observed running: no' "$CK/ping-woke.txt" \
+  || fail "FR-033: a finished woken lane reads as observed running"
+ok
+# A replacement lane in the same tag, alive under FR-009's three-way
+# corroboration, and still not the lane the wake started.
+CKW_REP=$(cklive)
+( export LAUNCH_DIR="$CKW" GSP_REPO=agabuza/goose-config \
+         GSP_CACHE="$CKWC"
+  { printf 'launch: gsp=%s\n' "$CK/bin/gsp-fixture"
+    printf 'launch: args=loop 305 \n'
+    printf 'launch: started=%s\n' "$(ckiso $(( CK_NOW - 5 )))"
+  } > "$CKW/woke-p305/log"
+  : > "$CKW/woke-p305/status"
+  python3 "$CKH" record-launch "$CKW/woke-p305" woke-p305 \
+    "$CK/bin/gsp-fixture" "$(ckiso $(( CK_NOW - 5 )))" -- loop 305 )
+printf '%s\n' "$CKW_REP" > "$CKW/woke-p305/pid"
+ckwcli ping "$CKW_WID" > "$CK/ping-repl.txt" 2>&1 \
+  || fail "FR-033: ping over a replacement exited non-zero"; ok
+grep -q 'health:    alive' "$CK/ping-repl.txt" \
+  || fail "FR-033: the replacement fixture is not alive, so the case
+proves nothing: $(cat "$CK/ping-repl.txt")"; ok
+grep -q 'observed running: no' "$CK/ping-repl.txt" \
+  || fail "FR-033: a replacement lane holding the tag reads as the
+woken one: $(cat "$CK/ping-repl.txt")"; ok
+
+# --- FR-034: wake never merges and raises no cap --------------------
+# Neither action names a merge, a cap assignment or an override, in
+# the helper or in the arm - which is the clause read over the code
+# rather than over one fixture's output.
+! grep -qE 'pr merge|--merge|GSP_CASE_ROUND_CAP *=|round-cap' "$CKH" \
+  || fail "FR-034: the helper names a merge, a cap or a round-cap
+flag"; ok
+python3 - "$CKH" <<'PY' || fail "FR-034: an override is assigned"
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+strip = {"GSP_SPEC_FREEZE_OVERRIDE", "GSP_SPEC_AGREED_OVERRIDE",
+         "GSP_FORCE"}
+# The three may be NAMED exactly once each, in the tuple wake strips
+# them with, and nowhere else - so no path can set one.
+names = [n.value for n in ast.walk(tree)
+         if isinstance(n, ast.Constant) and n.value in strip]
+assert sorted(names) == sorted(strip), names
+PY
+ok
+
+# --- FR-035: a row that cannot land refuses the action -------------
+CKRO="$CK/lanesro"; CKROC="$CK/cache-ro"
+mkdir -p "$CKRO" "$CKROC"
+ckrolane() {
+  local dir="$CKRO/$1"
+  mkdir -p "$dir"
+  { printf 'launch: gsp=%s\n' "$CKI/bin/gsp-wake-stub"
+    printf 'launch: args=loop 306 \n'
+    printf 'launch: started=%s\n' "$CK_T1"
+  } > "$dir/log"
+  printf 'exit=0\nDONE\n' > "$dir/status"
+  ( export LAUNCH_DIR="$CKRO" LAUNCH_GSP="$CKI/bin/gsp-wake-stub"
+    export GSP_REPO=agabuza/goose-config GSP_CACHE="$CKROC"
+    python3 "$CKH" record-launch "$dir" "$1" \
+      "$CKI/bin/gsp-wake-stub" "$CK_T1" -- loop 306 )
+}
+ckrolane ro-p306
+CKRO_ID=$( ( export LAUNCH_DIR="$CKRO"
+             python3 "$CKH" --root "$CKRO" snapshot --json ) \
+  | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+print(s["projects"][0]["runs"][0]["streams"][0]["id"])')
+CKRO_OUT=$( ( export LAUNCH_DIR="$CKRO"
+               python3 "$CKH" --root "$CKRO" wake "$CKRO_ID" 2>&1 ) \
+            || true)
+CKRO_TOK=$(sed -n 's/^  target:  //p' <<< "$CKRO_OUT" | head -1)
+[[ -n $CKRO_TOK ]] || fail "FR-035: no target for the read-only case"
+ok
+rm -f "$CKW_ARGV_F" "$CKROC/cockpit-audit.log"
+chmod 500 "$CKROC"
+set +e
+( export LAUNCH_DIR="$CKRO" CKW_ARGV="$CKW_ARGV_F"
+  python3 "$CKH" --root "$CKRO" wake "$CKRO_ID" \
+    --confirm "$CKRO_TOK" ) > "$CK/ro.txt" 2>&1
+CK_RC=$?
+set -e
+chmod 755 "$CKROC"
+(( CK_RC != 0 )) \
+  || fail "FR-035: a wake into a read-only cache exited 0"; ok
+grep -qF 'audit row cannot be written' "$CK/ro.txt" \
+  || fail "FR-035: the refusal does not name the audit row:
+$(cat "$CK/ro.txt")"; ok
+[[ ! -f $CKW_ARGV_F ]] \
+  || fail "FR-035: a wake with no audit row started a lane -
+the one failure §7.3 exists to prevent"; ok
+[[ ! -f $CKROC/cockpit-audit.log ]] \
+  || fail "FR-035: a row landed in a read-only cache"; ok
+# ...and the same for ping, whose report is withheld too.
+chmod 500 "$CKROC"
+set +e
+( export LAUNCH_DIR="$CKRO"
+  python3 "$CKH" --root "$CKRO" ping "$CKRO_ID" ) \
+  > "$CK/ro-ping.txt" 2>&1
+CK_RC=$?
+set -e
+chmod 755 "$CKROC"
+(( CK_RC != 0 )) \
+  || fail "FR-035: a ping into a read-only cache exited 0"; ok
+! grep -q 'progress sources' "$CK/ro-ping.txt" \
+  || fail "FR-035: a ping printed its report with no audit row"; ok
+unset CK_RC
+# FR-035: the log is APPEND-only. Nothing in the helper opens it for
+# writing any other way, and the rows the cases above wrote are all
+# still there in order.
+python3 - "$CKH" <<'PY' || fail "FR-035: the log is not append-only"
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+modes = []
+for node in ast.walk(tree):
+    if not isinstance(node, ast.Call):
+        continue
+    name = node.func
+    if isinstance(name, ast.Name) and name.id == "open":
+        mode = node.args[1].value if len(node.args) > 1 else "r"
+        modes.append(mode)
+assert set(modes) <= {"r", "rb", "a"}, modes
+assert "a" in modes, modes
+PY
+ok
+
+# --- §11: a stale snapshot turns both actions off ------------------
+# FR-015 disables both actions on a stale snapshot, and each refusal
+# names the staleness rather than appearing to have done nothing.
+CKST="$CK/lanesst"
+mkdir -p "$CKST"
+cp -r "$CKW/ping-p300" "$CKST/stale-p307"
+# §11's "a snapshot source unreadable": the launch record no longer
+# parses, so the source is unreadable, the snapshot is stale, and the
+# stream falls into `unattributed` - whose audit row goes to the
+# cockpit's own $GSP_CACHE, there being no cache of its own to name.
+printf 'this is not the JSON a record holds\n' \
+  > "$CKST/stale-p307/launch.json"
+CKST_ID=$( ( export LAUNCH_DIR="$CKST"
+             python3 "$CKH" --root "$CKST" snapshot --json ) \
+  | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+assert s["stale"] is True and s["actions_enabled"] is False, s
+print(s["projects"][0]["runs"][0]["streams"][0]["id"])') \
+  || fail "FR-015: the stale fixture is not stale with actions off"; ok
+rm -f "$CKW_ARGV_F"
+for _a in ping wake; do
+  set +e
+  ( export LAUNCH_DIR="$CKST" GSP_CACHE="$CKWC" CKW_ARGV="$CKW_ARGV_F"
+    python3 "$CKH" --root "$CKST" "$_a" "$CKST_ID" ) \
+    > "$CK/stale-$_a.txt" 2>&1
+  CK_RC=$?
+  set -e
+  (( CK_RC != 0 )) \
+    || fail "FR-015: $_a over a stale snapshot exited 0"
+  grep -qF 'the snapshot is stale' "$CK/stale-$_a.txt" \
+    || fail "FR-015: $_a over a stale snapshot does not say so:
+$(cat "$CK/stale-$_a.txt")"
+done; unset _a CK_RC; ok
+[[ ! -f $CKW_ARGV_F ]] \
+  || fail "FR-015: a stale snapshot still started a lane"; ok
+# ...and both refusals are rows, in the cache the cockpit itself
+# names, because the target's own could not be read at all.
+grep -qF 'the snapshot is stale' "$CKW_LOG" \
+  || fail "FR-035: a stale refusal is not in the audit log"; ok
+# FR-015: no lifecycle or health value moved to say it, and no stream
+# was failed on the strength of it.
+( export LAUNCH_DIR="$CKST"
+  python3 "$CKH" --root "$CKST" snapshot --json ) | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+for p in s["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            assert t["lifecycle"]["value"] == "finished", t["lifecycle"]
+            assert t["state"]["value"] == "finished", t["state"]' \
+  || fail "FR-015: a stale snapshot moved a lifecycle value"; ok
+
+# --- FR-037: the TUI's p and w add no path of their own ------------
+# `apply_key` is pure, so it RECORDS an action and performs none; the
+# driver and the CLI both perform it through `perform_action`, which
+# is the only function either reaches. That is the whole of FR-037,
+# and it is checked over the code and then over the rows.
+python3 - "$CKH" <<'PY' || fail "FR-037: a key has a path of its own"
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+funcs = {n.name: n for n in ast.walk(tree)
+         if isinstance(n, ast.FunctionDef)}
+# `subprocess` arrives in exactly one function, as `curses` does.
+holders = set()
+for name, node in funcs.items():
+    for inner in ast.walk(node):
+        if isinstance(inner, ast.Import) and any(
+                a.name.split(".")[0] == "subprocess"
+                for a in inner.names):
+            holders.add(name)
+assert holders == {"_launcher"}, sorted(holders)
+
+
+def calls(name, seen=None):
+    seen = seen if seen is not None else set()
+    if name in seen or name not in funcs:
+        return seen
+    seen.add(name)
+    for inner in ast.walk(funcs[name]):
+        if isinstance(inner, ast.Call) and isinstance(inner.func,
+                                                      ast.Name):
+            calls(inner.func.id, seen)
+    return seen
+
+
+# No pure renderer and no key transition may reach the launcher or
+# the audit writer, however indirectly.
+for pure in ("render", "render_cells", "apply_key", "_action_key",
+             "_confirm_key", "confirm_rows", "tree_nodes",
+             "stream_overview", "footer_cells", "help_rows"):
+    reach = calls(pure)
+    for forbidden in ("_launcher", "run_launcher", "append_audit",
+                      "audit_writable", "do_wake", "do_ping",
+                      "perform_action"):
+        assert forbidden not in reach, (pure, forbidden)
+# ...and both faces reach the actions only through `perform_action`.
+for face in ("cmd_ping", "cmd_wake", "_loop"):
+    assert "perform_action" in calls(face), face
+for face in ("cmd_ping", "cmd_wake"):
+    direct = {i.func.id for i in ast.walk(funcs[face])
+              if isinstance(i, ast.Call)
+              and isinstance(i.func, ast.Name)}
+    assert "perform_action" in direct, (face, sorted(direct))
+    assert not (direct & {"do_ping", "do_wake", "run_launcher",
+                          "append_audit", "_launcher"}), face
+PY
+ok
+# The key path and the CLI path produce IDENTICAL audit rows for one
+# target: every field but the timestamp, which is the only thing that
+# can differ between two moments.
+cat > "$CK/case-act.py" <<'PY'
+import os
+root = sys.argv[3]
+target, log = None, None
+for project in s["projects"]:
+    for run in project["runs"]:
+        for stream in run["streams"]:
+            if stream["tag"] == "ping-p300":
+                target = stream["id"]
+                log = os.path.join(project["cache"]["value"],
+                                   "cockpit-audit.log")
+assert target and log, "no ping-p300 in the fixture root"
+# The key records the action and performs nothing: the log is not
+# touched by `apply_key` at all.
+before = open(log, encoding="utf-8").read() if os.path.exists(log) \
+    else ""
+u["selected"] = target
+pressed = m.apply_key(u, "p", s)
+assert pressed["action"] == {"kind": "ping", "target": target}
+after = open(log, encoding="utf-8").read() if os.path.exists(log) \
+    else ""
+assert before == after, "apply_key wrote an audit row"
+# The driver's own call, and then the CLI's: the same function, so
+# the same row.
+rc1, _lines = m.perform_action(pressed["action"], root, os.environ)
+assert rc1 == 0, _lines
+rc2, _lines = m.perform_action({"kind": "ping", "target": target},
+                               root, os.environ)
+assert rc2 == 0, _lines
+rows = [l.split("\t") for l in
+        open(log, encoding="utf-8").read().splitlines()]
+key_row, cli_row = rows[-2], rows[-1]
+assert key_row[1:] == cli_row[1:], (key_row, cli_row)
+# `w` opens FR-032's confirmation instead, whose text is the one
+# `do_wake` compares against - built by the same rule, so the dialog
+# and `--confirm` cannot disagree.
+dialog = m.apply_key(u, "w", s)
+assert dialog["action"] is None, dialog["action"]
+pending = dialog["confirm"]
+assert pending["stream"] == "ping-p300", pending
+for field in ("project", "run", "stream", "command"):
+    assert pending[field], (field, pending)
+assert pending["text"] == m.wake_target_text(
+    {"id": target, "stream": m.walk(s)[target][1],
+     "project": {"id": target.split("/")[0]},
+     "run": {"id": target.split("/")[1]}}), pending["text"]
+# The dialog owns every key while it is up, so no stray key wakes
+# anything, and n or esc starts nothing.
+for key in ("p", "j", "/", "!", "1", "tab", "enter"):
+    held = m.apply_key(dialog, key, s)
+    if key == "enter":
+        assert held["action"]["kind"] == "wake", held["action"]
+        assert held["action"]["confirm"] == pending["text"], held
+    else:
+        assert held["action"] is None, (key, held["action"])
+for key in ("n", "esc"):
+    off = m.apply_key(dialog, key, s)
+    assert off["confirm"] is None, (key, off)
+    assert off["action"] is None, (key, off)
+    assert "cancel" in off["status"], (key, off["status"])
+# ...and the dialog is on the screen, naming the exact target.
+screen = "\n".join(m.render(s, dialog, 120, 30))
+assert "confirm wake" in screen, screen
+for field in ("project", "run", "stream", "command"):
+    assert field in screen, (field, screen)
+assert "ping-p300" in screen, screen
+assert "y wakes it" in screen, screen
+# The footer while it is up offers only y, n and esc.
+footer = m.render(s, dialog, 120, 30)[-1]
+for want in ("y wake it", "n cancel", "esc cancel"):
+    assert want in footer, (want, footer)
+PY
+ckpy "$CK/case-act.py" "$CKW" "$CK_NOW" \
+  || fail "FR-037: the key path and the CLI path differ"; ok
+
+# --- FR-038: the skill and README text, and the credit -------------
+grep -q 'gsp cockpit' "$repo/skills/gsp-operator/SKILL.md" \
+  || fail "FR-038: SKILL.md does not point at gsp cockpit"; ok
+grep -q 'gsp cockpit' \
+  "$repo/skills/gsp-operator/references/launch-and-wait.md" \
+  || fail "FR-038: the operator reference does not name gsp
+cockpit"; ok
+grep -q 'Agent Deck' \
+  "$repo/skills/gsp-operator/references/launch-and-wait.md" \
+  || fail "FR-038: the operator reference does not credit Agent
+Deck as the visual reference"; ok
+grep -q 'gsp cockpit' "$repo/README.md" \
+  || fail "FR-038: README.md does not name gsp cockpit"; ok
+python3 - "$repo/README.md" <<'PY' \
+  || fail "FR-038: README.md does not credit Agent Deck beside the
+cockpit section"
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+head = text.index("## Mission control over the lanes: `gsp cockpit`")
+rest = text[head:]
+cut = rest.index("\n## ", 1)
+block = rest[:cut]
+assert "Agent Deck" in block, "no Agent Deck credit in the section"
+assert "visual reference" in block, "the credit is not named as one"
+for want in ("ping", "wake", "cockpit-audit.log", "$LAUNCH_DIR"):
+    assert want in block, want
+PY
+ok
+# FR-038: the text follows the help rows rather than preceding them -
+# every word presented as a gsp subcommand is one bin/gsp help
+# prints, which is tests/skill's drift-guard check 1 over this unit's
+# own additions.
+grep -q '^  gsp cockpit' "$CK_HELP" \
+  || fail "FR-038: gsp help prints no cockpit row, so the skill text
+would fail tests/skill's drift-guard check 1"; ok
+
+unset -f ckwlane ckwbare ckwcli ckwid ckwtok ckwdone ckwrefusal
+unset -f ckwtree ckrolane
+unset CKW CKWC CKI CKW_ARGV_F CKW_ENV_F CKW_ID CKW_LOG CKW_LIVE
+unset CKW_OK CKW_TOK CKW_REPL CKW_RTOK CKW_WID CKW_WTOK CKW_WTOK2
+unset CKW_REP CKRO CKROC CKRO_ID CKRO_TOK CKRO_OUT
+unset CKST CKST_ID CK_T1
 
 # --- the fixture lane processes, stopped ----------------------------
 for _p in $CK_PIDS; do kill "$_p" 2>/dev/null || true; done
