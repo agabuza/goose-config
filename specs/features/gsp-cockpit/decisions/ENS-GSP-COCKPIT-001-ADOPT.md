@@ -6,11 +6,8 @@ date: 2026-12-02
 scope: ENS-GSP-COCKPIT-001 §0.4, and the whole document
 supersedes: none
 enforced_by: none
-revisit_when: the three delivery PRs are open and the owner has read the
+revisit_when: the three delivery PRs are open and the owner has read the cockpit against a live lanes root
 ---
-**revisit_when:** the three delivery PRs of §11 are open and the owner
-has read the cockpit against a live lanes root.
-
 **The question.** This document adds a new command surface, one Python
 module, a new file inside every lane's run directory, and one action
 that starts a process. Adoption is the owner's.

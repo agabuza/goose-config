@@ -11,7 +11,7 @@ drafted is the owner's act and gates nothing here. The seven records
 `OD-GSP-COCKPIT-001-015`'s five answers are now `accepted` too, by the
 same 2026-12-02 overnight-run delegation, effective on the owner's
 merge of PR #241 under H-07 (§0.4).
-**Version:** 1.1.0
+**Version:** 1.1.1
 **Date:** 2026-12-02
 **Owners:** the repository owner — adoption; the seven delegated
 records `-008` to `-014` and `OD-GSP-COCKPIT-001-015`'s five answers,
@@ -37,7 +37,7 @@ caps, FR-004's `Why:` line); ENS-GSP-INSTALL-001 (FR-001 the manifest's
 mechanical mapping); ENS-GSP-CORPUS-001 (FR-003 the `**History:**`
 pointer, FR-006 registration); ENS-GSP-OWNER-001 (`Deprecated`, read in
 §2.5 and implemented nowhere).
-**History:** see specs/changes/, newest v1.1.0
+**History:** see specs/changes/, newest v1.1.1
 
 ## 0. Document control and precedence
 
@@ -214,7 +214,7 @@ to show.
 Three of those 187 read `exit=143`, and exactly one of the three carries
 the signal name as `exit=143 SIGTERM`. The second field is therefore
 optional in the data, whatever ENS-GSP-SKILL-001 FR-014's acceptance
-expects, and a reader MUST tolerate both forms (FR-008).
+expects, and a reader tolerates both forms, per FR-008.
 
 The 23 lanes with a live-looking `pid` file are the ambiguity itself. On
 2026-12-02, 22 of their 23 pids were dead and one was alive; the dead
@@ -352,7 +352,7 @@ is OD-GSP-COCKPIT-001-004.
 Two existing gates bind a new command name. `tests/skill`'s drift guard
 check 1 fails any `` `gsp <word> `` the skill text names that
 `gsp help` does not print as a command, so the `cockpit` help rows and
-the skill pointer MUST land in the same PR (FR-039). Check 2 fails any
+the skill pointer land in the same PR, per FR-038. Check 2 fails any
 `GSP_*` name the skill text uses that neither `bin/gsp` nor `libexec/`
 reads.
 
@@ -646,10 +646,7 @@ value, beside health, not instead of it — when one of these holds:
   guess;
 - a `$GSP_CACHE/quota/<key>.json` snapshot or
   `$GSP_CACHE/providers.json` cooldown names the provider of its newest
-  ledger row as limited or cooling;
-- its newest ledger row is younger than `timeout_for(<recipe>)` for that
-  row's recipe — the call is inside its declared budget and has simply
-  not finished.
+  ledger row as limited or cooling.
 
 The wait reason is always shown with the wait, because "waiting" with no
 reason is the ambiguity this document exists to remove.
@@ -692,11 +689,14 @@ states it, `inferred` where this document derives it from a file, and
 assignment; no value is emitted without one.
 
 When a source cannot be read, the snapshot is **stale**: every value it
-would have fed is marked stale and keeps its last-known content, no
-lifecycle or health value moves, both actions are disabled, and no new
-failure is inferred for any stream. An unreadable lanes root is "cannot
-read", which is a different empty state from "no lanes" and from
-"loading" (FR-030). A single unreadable lane directory makes that
+would have fed is marked stale and keeps last-known values when
+supplied by the current TUI session, otherwise emits `unknown` values;
+no lifecycle or health value moves, both actions are disabled, and no
+new failure is inferred for any stream. A fresh CLI invocation has no
+prior session to carry last-known values from, so it emits `unknown`
+rather than a fabricated carry-over. An unreadable lanes root is
+"cannot read", which is a different empty state from "no lanes" and
+from "loading" (FR-030). A single unreadable lane directory makes that
 stream stale and leaves every other stream alone.
 
 ### 5.8 Redaction
@@ -1000,7 +1000,8 @@ the snapshot. The live lane sampled in §3.3 had exactly such a tail.
 **An unreadable cache marks every stream failed.**
 *Noticed by:* the operator, as a false mass failure. *Mitigation:*
 §5.7 — the snapshot goes stale with its reason, last-known values are
-kept, no lifecycle or health value moves, and both actions are disabled.
+kept when the current TUI session supplied them (otherwise `unknown`),
+no lifecycle or health value moves, and both actions are disabled.
 
 **A twelve-column reader mis-indexes a six-column row.**
 *Noticed by:* nobody; the row would simply be read wrong.
@@ -1161,10 +1162,9 @@ derived from a log mtime.
 *Acceptance:* six- and twelve-column rows both parse; a fixture whose
 log mtime moves with no new event reports no new progress.
 
-**FR-011.** A stream MUST carry `waiting` with its reason when §5.5's
-quota-wait log lines, a limited `quota/<key>.json` or
-`providers.json` cooldown, or a ledger row inside its own
-`timeout_for` budget holds; a `waiting` stream MUST NOT be
+**FR-011.** A stream MUST carry `waiting` with its reason only when
+§5.5's quota-wait log lines, a limited `quota/<key>.json`, or a
+`providers.json` cooldown holds; a `waiting` stream MUST NOT be
 `stall-suspected`.
 *Acceptance:* a `GSP_ON_LIMIT=wait` fixture log reads `waiting` with the
 budget from its own line, and never `stall-suspected`.
@@ -1189,11 +1189,13 @@ one-shot CLI reports `unknown` continuity.
 `pr<N>.body` yields no title.
 
 **FR-015.** When a source cannot be read the snapshot MUST be marked
-stale with its reason, keep last-known values, move no lifecycle or
-health value, disable both actions, and infer no new failure for any
-stream.
+stale with its reason, keep last-known values when supplied by the
+current TUI session and otherwise emit `unknown` values, move no
+lifecycle or health value, disable both actions, and infer no new
+failure for any stream.
 *Acceptance:* an unreadable lanes root disables the actions and fails
-no stream.
+no stream; a fresh CLI invocation with no prior session emits `unknown`
+rather than a last-known value.
 
 **FR-016.** Every log line reaching a snapshot, preview or the JSON MUST
 have its terminal escape sequences removed and its secret-shaped values
@@ -1381,7 +1383,7 @@ level and every fixture depend on it (OD-GSP-COCKPIT-001-008); PR 3 adds
 only the gate that reads it. The manifest row sits in PR 1 because PR 1
 is the PR that adds the helper (FR-039).
 
-**The scenarios the suite MUST cover with fixtures.** A healthy parallel
+**The scenarios FR-020 requires the suite's fixtures to cover.** A healthy parallel
 run with one expected wait. A suspected stall with a live process. A
 finished resumable lane woken once, its duplicate suppressed. A snapshot
 source unreadable: stale, actions off, no mass failure. Missing context.
