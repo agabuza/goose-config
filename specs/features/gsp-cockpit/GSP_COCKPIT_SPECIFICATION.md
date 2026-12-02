@@ -1383,7 +1383,7 @@ level and every fixture depend on it (OD-GSP-COCKPIT-001-008); PR 3 adds
 only the gate that reads it. The manifest row sits in PR 1 because PR 1
 is the PR that adds the helper (FR-039).
 
-**The scenarios FR-020 requires the suite's fixtures to cover.** A healthy parallel
+**The scenarios FR-020 requires fixtures to cover.** A healthy parallel
 run with one expected wait. A suspected stall with a live process. A
 finished resumable lane woken once, its duplicate suppressed. A snapshot
 source unreadable: stale, actions off, no mass failure. Missing context.
