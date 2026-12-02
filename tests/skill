@@ -1279,6 +1279,50 @@ rec_degrades unexec 'a helper that is not executable'
 rm -f "$RC/libexec/gsp-cockpit"
 rec_degrades absent 'no helper at all'
 
+# ENS-GSP-COCKPIT-001 FR-003 (its section 5.2): a completed tag may be
+# reused, and the previous run's record must not survive the relaunch -
+# a failed write would otherwise attribute this lane with stale fields.
+RD="$RC/run/reuse"; mkdir -p "$RD"
+printf 'exit=0\nDONE\n' > "$RD/status"
+printf '{"tag":"reuse","cwd":"/stale","argv":["loop","111"]}\n' \
+  > "$RD/launch.json"
+# the lane reports what it sees, which is how "absent before the lane
+# starts" is asserted rather than only "absent afterwards"
+{ printf '#!/usr/bin/env bash\n'
+  printf 'if [[ -e %s/launch.json ]]; then echo "stale record"\n' "$RD"
+  printf 'else echo "no record"; fi\n'
+  printf 'exit 7\n'
+} > "$RC/bin/reuse-gsp"
+chmod +x "$RC/bin/reuse-gsp"
+[[ ! -x $RC/libexec/gsp-cockpit ]] \
+  || fail "FR-003: the reuse case needs the helper absent"; ok
+LAUNCH_GSP="$RC/bin/reuse-gsp" LAUNCH_DIR="$RC/run" \
+  bash "$SK/scripts/launch" reuse -- impl ENS-X \
+  >"$RC/out.reuse" 2>"$RC/err.reuse" \
+  || fail "FR-003: reusing a completed tag exited non-zero:
+$(cat "$RC/err.reuse")"
+ok
+want_out "$RD" > "$RC/want.reuse"
+cmp -s "$RC/want.reuse" "$RC/out.reuse" \
+  || fail "FR-003: the reused tag changed what launch prints:
+$(diff "$RC/want.reuse" "$RC/out.reuse" 2>&1 || true)"
+ok
+for _ in $(seq 1 200); do
+  if grep -qx DONE "$RD/status" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+grep -qx 'no record' "$RD/log" \
+  || fail "FR-003: a reused tag kept the previous run's launch.json:
+$(cat "$RD/log")"
+ok
+[[ -f $RD/launch.json ]] \
+  && fail "FR-003: the stale launch.json outlived the relaunch"
+ok
+grep -qx 'exit=7' "$RD/status" \
+  || fail "FR-003: the relaunched lane lost its exit code:
+$(cat "$RD/status")"
+ok
+
 # (c) FR-004: with the helper back, every byte the base already wrote
 # is the same byte. The two runs below share one tag and one run
 # directory root, so their printed paths are comparable with cmp.

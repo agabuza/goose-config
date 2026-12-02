@@ -76,6 +76,7 @@ run=$root/$tag
 log=$run/log
 status=$run/status
 pidf=$run/pid
+recf=$run/launch.json
 
 if [[ -d $run ]]; then
   if [[ -f $status ]] && grep -qx DONE "$status"; then
@@ -87,7 +88,9 @@ $status or choose another tag"
 fi
 
 mkdir -p "$run"
-rm -f "$pidf"
+# ENS-GSP-COCKPIT-001 FR-003: a reused tag must not keep the previous
+# run's record, or a failed write would attribute this lane with it.
+rm -f "$pidf" "$recf"
 : > "$status"
 started=$(date -Iseconds)
 { printf 'launch: gsp=%s\n' "$lane_bin"

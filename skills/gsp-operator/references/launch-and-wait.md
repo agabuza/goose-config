@@ -15,7 +15,8 @@ the session, and writes a per-tag run directory holding:
 - `launch.json` — the launch record, mode 600, written before the
   lane starts by the cockpit helper beside the resolved orchestrator.
   Best-effort: a helper that is absent or fails is silent, and the
-  lane starts regardless.
+  lane starts regardless. Reusing a finished tag clears the previous
+  run's record first, so a lane never carries a stale one.
 
 It prints both paths and exits as soon as the lane is started. A tag
 that is already running is refused, never overwritten, so two lanes
