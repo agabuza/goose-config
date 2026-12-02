@@ -829,9 +829,10 @@ execution, and goes through `skills/gsp-operator/scripts/launch`, which
 refuses a tag that is still running - so no second worker can exist for
 one tag and a request is never sent to a replacement lane that happens
 to hold the same tag. Like every lane-starting arm it refuses outright
-when `GSP_LANE` is set: a lane never wakes a lane. It never merges, never raises a round cap, and
-strips `GSP_SPEC_FREEZE_OVERRIDE`, `GSP_SPEC_AGREED_OVERRIDE` and
-`GSP_FORCE` from the environment it hands the launcher.
+when `GSP_LANE` is set: a lane never wakes a lane. It never merges,
+never raises a round cap, and strips `GSP_SPEC_FREEZE_OVERRIDE`,
+`GSP_SPEC_AGREED_OVERRIDE` and `GSP_FORCE` from the environment it
+hands the launcher.
 
 Every ping and wake appends one row to `$GSP_CACHE/cockpit-audit.log`,
 append-only, and a row that cannot be written refuses the action rather
