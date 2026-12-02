@@ -1489,11 +1489,9 @@ def render_events(node):
 # driver calls - so every layout, breakpoint, truncation, colour
 # decision and empty state is driven headlessly by tests/cockpit.
 #
-# `render_cells` is the function that decides; `render` is its rows
-# joined and `render_spans` is its colours alone. The split exists
-# because a colour decision is a decision FR-026 binds and a
-# `list[str]` cannot carry one - and the driver still paints
-# `render`'s rows, which is the contract FR-021 names.
+# `render_cells` decides; `render` joins its rows and `render_spans`
+# carries its colours alone, split out because a colour decision is
+# one FR-026 binds and a `list[str]` cannot carry one.
 # =====================================================================
 # §6.5's five colours, and the one that is no decision at all.
 GRAY = "gray"      # structure
@@ -1927,13 +1925,9 @@ def header_cells(snapshot, ui_state, width, selected=None):
             cell(live, AMBER if live == "stale" else GREEN),
             cell("  attn ", GRAY),
             cell(str(count), RED if count else GRAY)]
-    # All four fields are reserved (FR-023). The state and the count
-    # are the two an operator cannot reconstruct from the rows, so the
-    # two NAMES give up their columns first - the run before its
-    # twelve, the project down to one - and the head is sized from the
-    # room the tail leaves, so `clip` below can never reach the tail.
-    # That is how `attn 12` survives a 40-column terminal whose run id
-    # is long enough to have pushed it off the row.
+    # All four fields are reserved (FR-023): the state and count give
+    # the tail its room first since no row can reconstruct them, then
+    # the run truncates before the project surrenders its columns too.
     head = [cell("cockpit ", GRAY), cell("", CYAN),
             cell("  run ", GRAY), cell("", CYAN)]
     room = width - cells_width(head) - cells_width(tail)
