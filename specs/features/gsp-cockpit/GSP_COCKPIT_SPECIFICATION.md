@@ -658,13 +658,13 @@ reason is the ambiguity this document exists to remove.
 
 The threshold is `timeout_for(<recipe>)` — ENS-GSP-HARD-001 FR-005's
 per-role budget at `bin/gsp:1367`, which is 1200 s for `spec-author`,
-1500 s for the five review and amendment roles and `skeptic`, 2400 s for
-`pr-fix` and `spec-write`, 5400 s for `impl` and 600 s otherwise. The
-recipe is the one named by the stream's newest ledger row; where there
-is none, the catch-all 600 s applies. No second table of seconds is
-written here (OD-GSP-COCKPIT-001-012), and the `GSP_TIMEOUT_<ROLE>`
-override `timeout_for` already honours is honoured by reading the
-function's own inputs rather than re-deriving them.
+1500 s for the six review, verify, draft and amendment roles and for
+`skeptic`, 2400 s for `pr-fix` and `spec-write`, 5400 s for `impl`, and
+600 s otherwise. The recipe is the one named by the stream's newest
+ledger row; where there is none, the catch-all 600 s applies. No second
+table of seconds is written here (OD-GSP-COCKPIT-001-012), and the
+`GSP_TIMEOUT_<ROLE>` override `timeout_for` already honours is honoured
+by reading the function's own inputs rather than re-deriving them.
 
 `stall-suspected` requires all of: a last progress event older than that
 threshold; health `alive`; and no `waiting` value from §5.5. Each of the
@@ -1362,9 +1362,9 @@ Three PRs, each green on `bash tests/run` on its own, each onto
 
 | PR | Requirements |
 |---|---|
-| 1 — the read model, record, JSON CLI | FR-001..FR-020, FR-039 |
+| 1 — the read model, record, JSON CLI | FR-001..FR-020, FR-039, FR-040 |
 | 2 — the read-only TUI | FR-021..FR-029 |
-| 3 — ping, wake, audit log, the keys | FR-030..FR-038, FR-040 |
+| 3 — ping, wake, audit log, the keys | FR-030..FR-038 |
 
 FR-041 and FR-042 bind all three.
 
