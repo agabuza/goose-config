@@ -11,6 +11,12 @@
 # lanes root, ~/.local, ~/.config/goose or ~/.claude. Nothing here
 # makes a model call, opens a socket or invokes `gh` (FR-018).
 #
+# The terminal-UI cases are headless by construction (FR-021): they
+# import the helper as a module and drive `render`, `render_cells` and
+# `apply_key` over a fixture snapshot, so no case needs a terminal, a
+# tty or a `curses` initialisation - which is why the gate can run
+# them on a runner with no screen at all.
+#
 # Uses $tmp, $repo, fail() and ok() from tests/run.
 
 CK="$tmp/cockpit"; CKH="$repo/libexec/gsp-cockpit"
@@ -36,23 +42,40 @@ ok
 # FR-001/FR-018: stdlib only, and no name that could reach a network or
 # fork a subprocess is imported at all - which is how the refresh
 # path's prohibition is checked rather than asserted.
+#
+# `curses` is the one exception, and it is not a widening: FR-021
+# requires it, and the module-scope set below still refuses it, so it
+# can only arrive inside a function. The FR-021 case further down
+# names WHICH function that may be, and proves it is only the driver.
 python3 - "$CKH" <<'PY' || fail "FR-001/FR-018: a forbidden import"
 import ast, sys
 tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
 allowed = {"argparse", "datetime", "errno", "json", "os", "re", "stat",
            "sys", "tempfile", "time"}
 banned = {"socket", "urllib", "http", "subprocess", "requests", "yaml",
-          "ssl", "ftplib", "telnetlib", "curses"}
-names = set()
-for node in ast.walk(tree):
-    if isinstance(node, ast.Import):
-        names |= {a.name.split(".")[0] for a in node.names}
-    elif isinstance(node, ast.ImportFrom) and node.level == 0:
-        names.add((node.module or "").split(".")[0])
-names.discard("__future__")
-bad = (names - allowed) | (names & banned)
+          "ssl", "ftplib", "telnetlib"}
+
+
+def imported(nodes):
+    names = set()
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            names |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            names.add((node.module or "").split(".")[0])
+    names.discard("__future__")
+    return names
+
+
+top = imported(tree.body)
+bad = (top - allowed) | (top & banned)
 if bad:
-    raise SystemExit("imports outside the stdlib set: %s" % sorted(bad))
+    raise SystemExit("module-scope imports outside the set: %s"
+                     % sorted(bad))
+deep = imported(ast.walk(tree)) - top - {"curses"}
+if deep - allowed or deep & banned:
+    raise SystemExit("a nested import outside the set: %s"
+                     % sorted(deep - allowed | (deep & banned)))
 PY
 ok
 # The module is importable as a module, which is what every case below
@@ -901,6 +924,28 @@ set -e
 grep -q 'usage: gsp cockpit' "$CK/badsub.txt" \
   || fail "FR-001: an unknown cockpit subcommand did not print the
 usage line"; ok
+# FR-021: the BARE arm is the TUI, so it passes through rather than
+# printing that usage line. The gate has no tty, which is exactly the
+# case FR-027's "never crashes" has to cover at this end: one named
+# line and a non-zero exit, never a traceback.
+set +e
+TERM=dumb GSP_NO_DRIFT_CHECK=1 GSP_REPO=fixture/repo \
+  GSP_CACHE="$CK/help-cache" LAUNCH_DIR="$CKL" \
+  GSP_LIBEXEC_DIR="$repo/libexec" bash "$repo/bin/gsp" cockpit \
+  < /dev/null > "$CK/bare.txt" 2>&1
+CK_RC=$?
+set -e
+! grep -q 'usage: gsp cockpit' "$CK/bare.txt" \
+  || fail "FR-021: the bare cockpit arm printed the usage line instead
+of starting the TUI"; ok
+! grep -q 'Traceback' "$CK/bare.txt" \
+  || fail "FR-021: the bare cockpit arm crashed without a tty:
+$(cat "$CK/bare.txt")"; ok
+grep -q 'needs a terminal' "$CK/bare.txt" \
+  || fail "FR-021: the bare cockpit arm named no reason without a
+tty: $(cat "$CK/bare.txt")"; ok
+(( CK_RC != 0 )) \
+  || fail "FR-021: the bare cockpit arm exited 0 with no tty"; ok
 unset CK_RC
 # FR-002: the arm resolves the helper the two-location way every helper
 # above it does, and through no override of its own.
@@ -929,9 +974,655 @@ for _c in status usage retro incidents metrics case; do
     || fail "FR-002: the $_c arm now reads COCKPIT_LIB"
 done; unset _c; ok
 
+
+# =====================================================================
+# The terminal UI (FR-021 to FR-029), section 11's second delivery PR
+#
+# Every case below is HEADLESS: it imports the helper as a module and
+# drives `render`, `render_cells` and `apply_key` directly, so no case
+# needs a terminal, a tty or a `curses` initialisation in the gate
+# (FR-021). The scenarios §11 names that concern the screen are each
+# driven from a fixture: fifty streams with long names and a stable
+# selection, the resize from 160 to 80 to 45, monochrome and ASCII,
+# the three empty states, a stale snapshot, and missing context.
+# =====================================================================
+
+# --- FR-021: `render` is pure, and `curses` lives in the driver -----
+# The module-level imports stay the stdlib set the FR-001 case above
+# fixed; `curses` may be named ONLY inside the driver's own importer,
+# so importing this module for the read model costs no terminal
+# library and `render` can hold no `curses` call.
+python3 - "$CKH" <<'PY' || fail "FR-021: curses is not confined"
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+drivers, top = set(), set()
+for node in tree.body:
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        for alias in getattr(node, "names", []):
+            top.add(alias.name.split(".")[0])
+        top.add((getattr(node, "module", "") or "").split(".")[0])
+assert "curses" not in top, "curses is imported at module scope"
+for node in ast.walk(tree):
+    if not isinstance(node, ast.FunctionDef):
+        continue
+    for inner in ast.walk(node):
+        if isinstance(inner, ast.Import):
+            if any(a.name.split(".")[0] == "curses" for a in inner.names):
+                drivers.add(node.name)
+assert drivers == {"_curses"}, sorted(drivers)
+# ...and no function that renders may so much as NAME curses, read a
+# file or read the clock: FR-021 fixes `render` as pure.
+pure = {"render", "render_cells", "tree_nodes", "row_cells", "apply_key",
+        "split_rows", "list_rows", "preview_rows", "stream_overview",
+        "header_cells", "footer_cells", "hint_rows", "plan_rows"}
+banned = {"curses", "open", "listdir", "stat", "time", "monotonic",
+          "getenv", "environ", "popen", "system", "kill"}
+for node in ast.walk(tree):
+    if not isinstance(node, ast.FunctionDef) or node.name not in pure:
+        continue
+    for inner in ast.walk(node):
+        name = None
+        if isinstance(inner, ast.Name):
+            name = inner.id
+        elif isinstance(inner, ast.Attribute):
+            name = inner.attr
+        if name in banned:
+            raise SystemExit("%s() names %s" % (node.name, name))
+PY
+ok
+# Nothing in this unit may signal, start or stop a process: that is
+# how `q` leaves every lane running (FR-028) and how the refresh
+# path's prohibition is kept (FR-018). The ONE `os.kill` the module
+# holds is §5.4's liveness probe, which sends signal 0 and therefore
+# sends nothing - so the check reads the signal argument rather than
+# the call's name.
+! grep -qE '\b(killpg|signal\.|Popen|os\.system|os\.fork|os\.exec)' \
+    "$CKH" \
+  || fail "FR-028: the helper can signal or start a process"; ok
+python3 - "$CKH" <<'PY' || fail "FR-028: an os.kill sends a signal"
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+for node in ast.walk(tree):
+    if not isinstance(node, ast.Call):
+        continue
+    func = node.func
+    if not (isinstance(func, ast.Attribute) and func.attr == "kill"):
+        continue
+    assert len(node.args) == 2, ast.dump(node)
+    signal = node.args[1]
+    assert isinstance(signal, ast.Constant) and signal.value == 0, \
+        "os.kill with signal %r on line %d" % (signal, node.lineno)
+PY
+ok
+
+# ckpy <script> : one headless case over the module and the fixture
+# lanes root. `s` is the snapshot, `m` the module, `u` a UI state with
+# every group expanded, and `sel(tag)` the address of a lane's row.
+ckpy() {
+  python3 - "$CK/cockpit_mod.py" "$1" "${2:-$CKL}" "${3:-$CK_NOW}" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+s = m.build_snapshot(sys.argv[3], now=float(sys.argv[4]))
+
+
+def state(ascii_only=False, color=True):
+    u = m.new_ui_state({"color": color, "ascii": ascii_only})
+    u["loading"] = False
+    u["expanded"] = set()
+    for project in s["projects"]:
+        u["expanded"].add(project["id"])
+        for run in project["runs"]:
+            u["expanded"].add("%s/%s" % (project["id"], run["id"]))
+    return u
+
+
+def sel(tag):
+    for project in s["projects"]:
+        for run in project["runs"]:
+            for stream in run["streams"]:
+                if stream["tag"] == tag:
+                    return stream["id"]
+    raise SystemExit("no stream tagged %s" % tag)
+
+
+def tagged(tag):
+    for project in s["projects"]:
+        for run in project["runs"]:
+            for stream in run["streams"]:
+                if stream["tag"] == tag:
+                    return stream
+    raise SystemExit("no stream tagged %s" % tag)
+
+
+u = state()
+exec(open(sys.argv[2], encoding="utf-8").read())
+PY
+}
+ckcase() {   # ckcase <name> <<'PY' ... PY
+  cat > "$CK/case.py"
+  ckpy "$CK/case.py" "${2:-$CKL}" "${3:-$CK_NOW}" \
+    || fail "$1"
+  ok
+}
+
+# --- FR-021: the grid is exactly height rows of exactly width -------
+ckcase "FR-021: render does not return a rectangular grid of rows" <<'PY'
+for width, height in ((120, 30), (80, 24), (45, 20), (39, 11), (1, 1)):
+    rows = m.render(s, u, width, height)
+    assert len(rows) == height, (width, height, len(rows))
+    for row in rows:
+        assert len(row) == width, (width, height, len(row), row)
+# FR-021: pure - the same inputs twice give the same rows, and neither
+# argument is mutated by the call.
+before = (dict(u), set(u["expanded"]), repr(s))
+first = m.render(s, u, 120, 30)
+second = m.render(s, u, 120, 30)
+assert first == second, "render is not a function of its arguments"
+assert set(u["expanded"]) == before[1], "render mutated the UI state"
+assert repr(s) == before[2], "render mutated the snapshot"
+PY
+
+# --- FR-022: the 32-38% tree and the four tab labels, at 120 -------
+ckcase "FR-022: the split layout is not §6.3's" <<'PY'
+assert m.layout_for(120, 30) == "split", m.layout_for(120, 30)
+width = m.tree_width(120, "split")
+assert 120 * 0.32 <= width <= 120 * 0.38, width
+rows = m.render(s, u, 120, 30)
+# The border column sits at the tree's own width, on every body row.
+bar = m.mark(m.BAR_MARK, u)
+for row in rows[1:-2]:
+    assert row[width] == bar, (width, row)
+# FR-022: the four tabs, in §6.3's order, all on the rule row.
+head = rows[1][width + 1:]
+for index, name in enumerate(m.TABS):
+    assert name in head, (name, head)
+assert m.TABS == ("Overview", "Events", "Log", "Plan"), m.TABS
+order = [head.index(name) for name in m.TABS]
+assert order == sorted(order), order
+# FR-022: a project, a run and a stream are on the tree, and an
+# attempt is HIDDEN until its stream is expanded.
+tree = [row[:width] for row in rows]
+assert any("pr235" in row for row in tree), tree
+assert not any("row-1" in row for row in tree), tree
+u2 = state()
+u2["selected"] = sel("fin-p235")
+u2["expanded"].add(u2["selected"])
+tree2 = [row[:width] for row in m.render(s, u2, 120, 30)]
+assert any("row-" in row or "attempt-" in row for row in tree2), tree2
+PY
+
+# --- FR-023: the header, the footer and the four-field row shape ----
+ckcase "FR-023: the header, footer or row shape is not §6.3's" <<'PY'
+u["selected"] = sel("own-p236")
+rows = m.render(s, u, 120, 30)
+header = rows[0]
+# The project and the run of the selected row, the live-or-stale
+# state, and the attention count.
+assert header.startswith("cockpit "), header
+assert u["selected"].split("/")[0] in header, header
+assert "run pr236" in header, header
+assert "live" in header, header
+assert "attn %d" % s["attention"] in header, (header, s["attention"])
+# ...and `stale` in its place when the snapshot is stale, which is a
+# word and not only a hue (FR-026).
+stale = dict(s)
+stale["stale"] = True
+assert "stale" in m.render(stale, u, 120, 30)[0], "no stale word"
+# The footer carries the keys that apply now, and always the three the
+# tail reserves - including the two this delivery PR does not carry.
+footer = rows[-1]
+for want in ("j/k", "h/l", "tab", "p/w n/a", "? help", "q quit"):
+    assert want in footer, (want, footer)
+# FR-023's row shape, in order: a symbol, the name, a compact state,
+# and the age of the last progress event.
+width = m.tree_width(120, "split")
+row = next(r[:width] for r in rows if "own-p236" in r[:width])
+symbol = m.STATE_SYMBOL["needs-owner"][0]
+assert row.index(symbol) < row.index("own-p236"), row
+assert row.index("own-p236") < row.index("needs-owner"), row
+assert row.rstrip().endswith("-") or row.rstrip()[-1].isdigit() \
+    or row.rstrip().endswith("s"), row
+# ...and the age is the stream's OWN age, formatted once (FR-010).
+live = next(r[:width] for r in m.render(s, u, 120, 30)
+            if "live-p242" in r[:width])
+age = tagged("live-p242")["progress"]["age_seconds"]["value"]
+assert m.age_text(age)[:6] in live, (m.age_text(age), live)
+PY
+
+# --- FR-024: fifty streams, long names, a stable selection ----------
+# §11's own scenario. The refresh changes every state and the fixture
+# still keeps its selection and its row order.
+cp -r "$CK/lanes50" "$CK/lanes50b"
+for _i in $(seq 1 50); do
+  _t=$(printf 'a-very-long-lane-tag-that-truncates-in-a-tree-%02d' "$_i")
+  # every state changed: finished -> failed, and a live-looking pid
+  printf 'exit=%d\nDONE\n' "$(( _i % 2 + 1 ))" \
+    > "$CK/lanes50b/$_t/status"
+done; unset _i _t
+ckcase "FR-024: the selection or the row order did not survive a
+refresh that changed every state" "$CK/lanes50" <<'PY'
+import importlib.util
+nodes = m.tree_nodes(s, u)
+streams = [n for n in nodes if n["kind"] == "stream"]
+assert len(streams) == 50, len(streams)
+u["selected"] = streams[27]["id"]
+width = m.tree_width(120, "split")
+name = streams[27]["name"]
+before = m.render(s, u, 120, 40)
+picked = [r for r in before if r[:1] == ">"]
+assert len(picked) == 1, picked
+assert name[:12] in picked[0], picked[0]
+assert "finished" in picked[0], picked[0]
+# The same tree, after a refresh in which EVERY state changed.
+other = m.build_snapshot(s["lanes_root"] + "b", now=s["refreshed_at"])
+after = m.tree_nodes(other, u)
+assert [n["id"] for n in after] == [n["id"] for n in nodes], "reordered"
+assert m.selected_id(after, u) == u["selected"], "the selection moved"
+rows = m.render(other, u, 120, 40)
+picked2 = [r for r in rows if r[:1] == ">"]
+assert len(picked2) == 1, picked2
+assert "failed" in picked2[0], picked2[0]
+assert name[:12] in picked2[0], picked2[0]
+# A long name TRUNCATES in the tree and appears WHOLE in the preview.
+tag = name
+assert len(tag) > width, (len(tag), width)
+assert tag not in picked2[0][:width], "the long name did not truncate"
+assert m.mark(m.ELLIPSIS, u) in picked2[0][:width], picked2[0]
+whole = [r for r in rows if tag in r[width:]]
+assert len(whole) == 1, (tag, [r[width:] for r in rows])
+PY
+# FR-024: finished groups are collapsed by default, and the attention
+# filter keeps a match's ancestors visible so the match is reachable.
+ckcase "FR-024: the default expansion or the attention filter is
+wrong" <<'PY'
+fresh = m.new_ui_state()
+fresh["loading"] = False
+fresh["expanded"] = m.default_expanded(s)
+# No stream is expanded by default: attempts are hidden until asked
+# for (FR-022).
+for project in s["projects"]:
+    for run in project["runs"]:
+        for stream in run["streams"]:
+            assert stream["id"] not in fresh["expanded"], stream["tag"]
+# A run whose every stream is finished stays shut; one with a live or
+# failed member is open.
+ids = {}
+for project in s["projects"]:
+    for run in project["runs"]:
+        states = {t["state"]["value"] for t in run["streams"]}
+        ids["%s/%s" % (project["id"], run["id"])] = states
+for name, states in ids.items():
+    want = any(x != "finished" for x in states)
+    assert (name in fresh["expanded"]) is want, (name, states)
+# The attention filter: every row it keeps is an attention stream or
+# the ancestor of one, and every attention stream is reachable.
+filtered = m.apply_key(u, "!", s)
+assert filtered["attention_only"] is True, filtered
+assert "attention filter: on" in filtered["status"], filtered["status"]
+rows = m.tree_nodes(s, filtered)
+kept = [r for r in rows if r["kind"] == "stream"]
+want = [t["tag"] for project in s["projects"] for run in project["runs"]
+        for t in run["streams"] if m.stream_attention(t)]
+assert sorted(r["name"] for r in kept) == sorted(want), (kept, want)
+assert want, "the fixture holds no attention stream"
+for row in kept:
+    chain = [r["id"] for r in rows]
+    assert row["parent"] in chain, (row["parent"], chain)
+    parent = next(r for r in rows if r["id"] == row["parent"])
+    assert parent["parent"] in chain, parent
+# ...and the header's own count is the same predicate (FR-023).
+assert s["attention"] == len(want), (s["attention"], want)
+PY
+
+# --- FR-025: Overview's fields, and the exact absence phrase --------
+ckcase "FR-025: Overview does not carry §6.3's fields" <<'PY'
+u["selected"] = sel("wait-p244")
+u["tab"] = "Overview"
+width = m.tree_width(120, "split")
+pane = [r[width + 1:] for r in m.render(s, u, 120, 40)]
+text = "\n".join(pane)
+for want in ("objective", "step", "health", "progress", "blocker",
+             "outcome", "recent events"):
+    assert want in text, (want, text)
+# the objective is the run and the command, both the snapshot's own
+assert "PR 244" in text and "loop 244" in text, text
+# the progress evidence carries its AGE and its EXACT timestamp
+node = tagged("wait-p244")
+last = node["progress"]["last"]
+assert last["time"] in text, (last["time"], text)
+assert m.age_text(node["progress"]["age_seconds"]["value"]) in text, text
+# the wait reason is shown WITH the wait - never a bare `waiting`
+assert "waiting" in text, text
+reason = node["wait_reason"]["value"]
+assert reason["evidence"] in text, (reason, text)
+assert reason["budget_minutes"] == 90, reason
+# ...and the last command's outcome
+assert "no exit code written yet" in text, text
+# FR-025: an absence reads the exact phrase, and no model is called.
+assert m.NO_CONTEXT == "No context reported", m.NO_CONTEXT
+PY
+# §11's "missing context" scenario: a lane with no record, no args
+# line and no evidence at all. Its Overview prints the phrase and
+# nothing is guessed in its place.
+mkdir -p "$CK/lanes-bare/no-context"
+: > "$CK/lanes-bare/no-context/log"
+ckcase "FR-025: a contextless stream does not print the exact phrase" \
+  "$CK/lanes-bare" <<'PY'
+u["selected"] = sel("no-context")
+width = m.tree_width(120, "split")
+rows = m.render(s, u, 120, 30)
+pane = "\n".join(r[width + 1:] for r in rows)
+assert m.NO_CONTEXT in pane, pane
+node = tagged("no-context")
+assert node["command"]["grade"] == "unknown", node["command"]
+assert node["progress"]["events"] == [], node["progress"]
+# Every tab says so, and none of them invents a value.
+for index, tab in enumerate(m.TABS, 1):
+    u["tab"] = tab
+    body = "\n".join(r[width + 1:]
+                     for r in m.render(s, u, 120, 30)[2:-2])
+    assert m.NO_CONTEXT in body, (tab, body)
+PY
+
+# --- FR-026: colour plus a symbol or a word; NO_COLOR and ASCII -----
+ckcase "FR-026: a state is carried by hue alone" <<'PY'
+# Every state this unit can show carries its own word, and no two
+# states share one - which is what the monochrome rendering states.
+words = [m.STATE_WORD[k] for k in m.STATE_WORD]
+assert len(set(words)) == len(words), sorted(words)
+assert set(m.STATE_COLOR) == set(m.STATE_WORD) == set(m.STATE_SYMBOL), \
+    sorted(set(m.STATE_WORD) ^ set(m.STATE_COLOR))
+# §6.5's five colours, and no sixth.
+assert set(m.STATE_COLOR.values()) <= {m.GRAY, m.CYAN, m.GREEN,
+                                       m.AMBER, m.RED}, m.STATE_COLOR
+# The MONOCHROME ASCII rendering of each state is distinct, which is
+# FR-026's own acceptance - asserted over the rendered rows, not over
+# the table above.
+plain = state(ascii_only=True, color=False)
+seen = {}
+for project in s["projects"]:
+    for run in project["runs"]:
+        for stream in run["streams"]:
+            plain["selected"] = stream["id"]
+            row = next(r for r in m.render(s, plain, 120, 40)
+                       if r[:1] == ">")
+            value = stream["state"]["value"]
+            cut = row[:m.tree_width(120, "split")]
+            # A stream sits at depth 2, so its symbol is at column 6
+            # and its compact state is the row's own state field.
+            tail = m.AGE_WIDTH + 1 + m.STATE_WIDTH
+            pair = (cut[6], cut[-tail:-(m.AGE_WIDTH + 1)].strip())
+            seen.setdefault(value, set()).add(pair)
+assert len(seen) >= 5, sorted(seen)
+flat = {}
+for value, pairs in seen.items():
+    for pair in pairs:
+        assert flat.setdefault(pair, value) == value, (pair, value)
+        assert pair[1], (value, pair)
+# ASCII: not one of §6.5's glyphs survives the fallback, in any cell.
+glyphs = {pair[0] for pair in m.STATE_SYMBOL.values()}
+glyphs |= {m.OPEN_MARK[0], m.SHUT_MARK[0], m.BAR_MARK[0],
+           m.ELLIPSIS[0]}
+rows = m.render(s, plain, 120, 40)
+for glyph in glyphs:
+    assert glyph not in "\n".join(rows), glyph
+# ...and every row is still one byte per column, so a painter cannot
+# lose the grid to a wide character.
+for row in rows:
+    assert len(row.encode("ascii")) == 120, row
+# Monochrome: every cell's colour is the one §6.5 names, and the
+# painter is told NOT to use them.
+assert plain["color"] is False, plain
+grid = m.render_cells(s, plain, 120, 40)
+for row in grid:
+    for item in row:
+        assert item["color"] in (m.PLAIN, m.GRAY, m.CYAN, m.GREEN,
+                                 m.AMBER, m.RED), item
+# And the glyph rendering does carry them, so the fallback is a
+# fallback and not the only path.
+assert m.OPEN_MARK[0] in "\n".join(m.render(s, u, 120, 40))
+PY
+# FR-026: `NO_COLOR` and an unrenderable terminal each select it, read
+# from the environment the DRIVER passes in and never by `render`.
+ckcase "FR-026: NO_COLOR or a dumb terminal does not select ASCII" <<'PY'
+utf8 = {"TERM": "xterm-256color", "LANG": "en_GB.UTF-8"}
+assert m.ui_flags(utf8) == {"color": True, "ascii": False}
+off = dict(utf8, NO_COLOR="1")
+assert m.ui_flags(off) == {"color": False, "ascii": True}, m.ui_flags(off)
+assert m.ui_flags(dict(utf8, NO_COLOR="")) == {"color": False,
+                                               "ascii": True}
+dumb = {"TERM": "dumb", "LANG": "en_GB.UTF-8"}
+assert m.ui_flags(dumb) == {"color": False, "ascii": True}
+latin = {"TERM": "xterm", "LANG": "en_GB.ISO-8859-1"}
+assert m.ui_flags(latin) == {"color": True, "ascii": True}
+assert m.ui_flags({}) == {"color": False, "ascii": True}
+PY
+
+# --- FR-027: the four breakpoints, and the 160 -> 80 -> 45 resize ---
+ckcase "FR-027: §6.4's four breakpoints do not hold" <<'PY'
+for width, height, want in ((160, 40, "split"), (120, 28, "split"),
+                            (119, 40, "narrow"), (80, 40, "narrow"),
+                            (120, 27, "narrow"), (79, 40, "compact"),
+                            (40, 12, "compact"), (39, 40, "hint"),
+                            (200, 11, "hint"), (1, 1, "hint")):
+    got = m.layout_for(width, height)
+    assert got == want, (width, height, got, want)
+# The smallest prints a resize hint AND a one-line summary, and does
+# not crash at any width or height down to one cell.
+for width, height in ((39, 11), (20, 4), (5, 2), (1, 1)):
+    rows = m.render(s, u, width, height)
+    assert len(rows) == height and all(len(r) == width for r in rows)
+rows = m.render(s, u, 39, 11)
+assert "resize" in rows[0], rows[0]
+assert "streams" in rows[1], rows[1]
+assert "attention" in rows[1], rows[1]
+# §11's own scenario: a resize from 160 to 80 to 45 keeps the selected
+# node selected, in the rendered grid and not only in the state.
+u["selected"] = sel("stall-p243")
+seen = []
+for width in (160, 80, 45):
+    rows = m.render(s, u, width, 30)
+    picked = [r for r in rows if r[:1] == ">"]
+    assert len(picked) == 1, (width, picked)
+    assert "stall-p243" in picked[0], (width, picked[0])
+    assert m.selected_id(m.tree_nodes(s, u), u) == u["selected"]
+    seen.append(m.layout_for(width, 30))
+assert seen == ["split", "narrow", "compact"], seen
+# ...and back up again, which is the resize the other way.
+for width in (45, 80, 160):
+    picked = [r for r in m.render(s, u, width, 30) if r[:1] == ">"]
+    assert len(picked) == 1 and "stall-p243" in picked[0], (width,
+                                                            picked)
+PY
+
+# --- FR-028: the key map, the text field, and q ---------------------
+ckcase "FR-028: §6.6's key map does not hold" <<'PY'
+u["selected"] = sel("fin-p235")
+nodes = m.tree_nodes(s, u)
+order = [n["id"] for n in nodes]
+here = order.index(u["selected"])
+for down in ("down", "j"):
+    assert m.apply_key(u, down, s)["selected"] == order[here + 1], down
+for up in ("up", "k"):
+    assert m.apply_key(u, up, s)["selected"] == order[here - 1], up
+# Left and right collapse and expand; a shut row opens, an open one
+# steps into its first child.
+run_id = u["selected"].rsplit("/", 1)[0]
+folded = dict(u, selected=run_id)
+assert run_id in folded["expanded"], run_id
+shut = m.apply_key(folded, "h", s)
+assert run_id not in shut["expanded"], shut["expanded"]
+assert run_id in m.apply_key(shut, "l", s)["expanded"]
+assert m.apply_key(shut, "left", s)["selected"] \
+    == next(n["parent"] for n in nodes if n["id"] == run_id)
+# Tab changes focus; Enter opens detail and NEVER attaches.
+assert m.apply_key(u, "tab", s)["focus"] == "preview"
+opened = m.apply_key(u, "enter", s)
+assert opened["detail"] is True and opened["action"] is None, opened
+# 1-4 pick a tab, in §6.3's order.
+for index, tab in enumerate(m.TABS, 1):
+    assert m.apply_key(u, str(index), s)["tab"] == tab, tab
+# `?` shows help, Esc goes back, `!` toggles the filter.
+assert m.apply_key(u, "?", s)["help"] is True
+assert m.apply_key(m.apply_key(u, "?", s), "esc", s)["help"] is False
+assert m.apply_key(opened, "esc", s)["detail"] is False
+assert m.apply_key(u, "!", s)["attention_only"] is True
+# `q` quits, and does nothing else: no action is requested and the
+# whole state but the flag is unchanged, which is what "leaves every
+# lane running" means for a pure transition.
+quit_state = m.apply_key(u, "q", s)
+assert quit_state["quit"] is True, quit_state
+assert quit_state["action"] is None, quit_state
+assert quit_state["selected"] == u["selected"]
+for name in ("expanded", "search", "attention_only", "tab", "detail"):
+    assert quit_state[name] == u[name], name
+# FR-028: `p` and `w` name their TARGET before they run, and their
+# outcome after - which in this delivery PR is that they do not run.
+for key, name in (("p", "ping"), ("w", "wake")):
+    answered = m.apply_key(u, key, s)
+    assert answered["action"] is None, (key, answered["action"])
+    assert name in answered["status"], answered["status"]
+    assert u["selected"] in answered["status"], answered["status"]
+    assert "unavailable" in answered["status"], answered["status"]
+    # ...and the answer is on the screen, where §6.6 puts an outcome.
+    assert "unavailable" in m.render(s, answered, 120, 30)[-2]
+# FR-028: while a text field is editing it OWNS every key, so a `w`
+# typed into the search box wakes nothing and `q` quits nothing.
+editing = m.apply_key(u, "/", s)
+assert editing["editing"] is True, editing
+for key in "wq!?pj":
+    editing = m.apply_key(editing, key, s)
+    assert editing["action"] is None, (key, editing)
+    assert editing["quit"] is False, (key, editing)
+    assert editing["help"] is False, (key, editing)
+    assert editing["selected"] == u["selected"], (key, editing)
+assert editing["buffer"] == "wq!?pj", editing["buffer"]
+assert editing["status"] is None, editing["status"]
+# ...and the field is on the screen while it owns the keys.
+assert "/wq!?pj" in m.render(s, editing, 120, 30)[1], "no field shown"
+# Backspace, then Enter applies and Esc cancels.
+assert m.apply_key(editing, "backspace", s)["buffer"] == "wq!?p"
+applied = m.apply_key(editing, "enter", s)
+assert applied["search"] == "wq!?pj" and applied["editing"] is False
+cancelled = m.apply_key(editing, "esc", s)
+assert cancelled["search"] == "" and cancelled["editing"] is False
+# A search that matches filters the tree and keeps its ancestors.
+found = m.apply_key(m.apply_key(u, "/", s), "f", s)
+found = m.apply_key(found, "i", s)
+found = m.apply_key(found, "n", s)
+found = m.apply_key(found, "enter", s)
+kept = [n["name"] for n in m.tree_nodes(s, found)
+        if n["kind"] == "stream"]
+assert kept == ["fin-p235"], kept
+# The key names the DRIVER hands `apply_key` come from a pure map, so
+# the terminal's own codes are translated headlessly (FR-021).
+special = {258: "down", 259: "up", 260: "left", 261: "right",
+           343: "enter", 410: "resize", 263: "backspace"}
+assert m.key_name(258, special) == "down"
+assert m.key_name(9, special) == "tab"
+assert m.key_name(27, special) == "esc"
+assert m.key_name(10, special) == "enter"
+assert m.key_name(127, special) == "backspace"
+assert m.key_name(ord("q"), special) == "q"
+assert m.key_name(-1, special) is None
+assert m.key_name(1, special) is None
+# A resize is not a key: it moves nothing.
+assert m.apply_key(u, "resize", s)["selected"] == u["selected"]
+assert m.apply_key(u, None, s)["selected"] == u["selected"]
+PY
+# FR-028: the help screen names every key of §6.6, including the two
+# this delivery PR shows as unavailable rather than leaving out.
+ckcase "FR-028: the help screen does not name §6.6's keys" <<'PY'
+helped = dict(u, help=True)
+text = "\n".join(m.render(s, helped, 110, 30))
+for key in ("j/k", "h/l", "tab", "enter", "1-4", "/", "!", "esc", "?",
+            "q"):
+    assert key in text, (key, text)
+assert "never attaches" in text, text
+assert "leaving every lane running" in text, text
+for key in ("ping", "wake"):
+    assert key in text and "unavailable" in text, (key, text)
+PY
+
+# --- FR-029: "no lanes", "cannot read" and "loading" are distinct ---
+ckcase "FR-029: the three empty states are not three messages" \
+  "$CK/empty-root" <<'PY'
+assert s["empty"] == "no-lanes", s["empty"]
+empty = "\n".join(m.render(s, u, 100, 20))
+broken = m.build_snapshot(s["lanes_root"] + "/nope",
+                          now=s["refreshed_at"])
+assert broken["empty"] == "cannot-read", broken["empty"]
+cannot = "\n".join(m.render(broken, u, 100, 20))
+loading = m.new_ui_state()
+assert loading["loading"] is True, loading
+first = "\n".join(m.render(None, loading, 100, 20))
+# Three fixtures, three messages, no two alike and none a prefix of
+# another - which is what "distinct" has to mean on a screen.
+texts = [m.EMPTY_TEXT[k] for k in ("no-lanes", "cannot-read",
+                                   "loading")]
+assert len(set(texts)) == 3, texts
+for text, screen in zip(texts, (empty, cannot, first)):
+    assert text in screen, (text, screen)
+    for other in texts:
+        if other != text:
+            assert other not in screen, (other, screen)
+# "cannot read" carries its own reason; "no lanes" has none to carry.
+assert broken["stale_reasons"], broken
+assert broken["stale_reasons"][0][:20] in cannot, cannot
+assert s["stale_reasons"] == [], s
+# A snapshot that arrives does not read as loading any more.
+settled = m.new_ui_state()
+settled["loading"] = False
+assert m.EMPTY_TEXT["loading"] not in "\n".join(
+    m.render(s, settled, 100, 20))
+PY
+# §11's stale-snapshot scenario, on the screen: the header says
+# `stale`, the reason is shown, and no stream's row moved (FR-015).
+ckcase "FR-015/FR-023: a stale snapshot does not read as stale on the
+screen" "$CK/lanes2" <<'PY'
+assert s["stale"] is True and s["actions_enabled"] is False, s
+rows = m.render(s, u, 120, 30)
+assert "stale" in rows[0], rows[0]
+assert "live" not in rows[0], rows[0]
+# The stale stream's own reason reaches its Overview, and no row reads
+# as a new failure.
+u["selected"] = sel("live-p242")
+width = m.tree_width(120, "split")
+pane = "\n".join(r[width + 1:] for r in m.render(s, u, 120, 40))
+assert "stale:" in pane, pane
+states = {n["name"]: n["state"] for n in m.tree_nodes(s, u)
+          if n["kind"] == "stream"}
+assert states["fin-p235"] == "finished", states
+assert states["live-p242"] in ("running", "orphaned", "starting"), states
+assert "failed" not in states.values(), states
+PY
+
+# --- FR-019 again: the two faces over ONE snapshot (the TUI's end) --
+# The rendered grid and the JSON carry the same evidence for the same
+# snapshot, which is what the single builder makes provable.
+ckcase "FR-019: the TUI and the JSON disagree over one snapshot" <<'PY'
+u["selected"] = sel("stall-p243")
+width = m.tree_width(120, "split")
+rows = m.render(s, u, 120, 40)
+pane = "\n".join(r[width + 1:] for r in rows)
+node = tagged("stall-p243")
+for value in (node["state"]["value"], node["health"]["value"],
+              node["lifecycle"]["value"], node["id"],
+              str(node["stall_threshold_seconds"]["value"]),
+              node["clock_continuity"]["value"],
+              node["progress"]["last"]["time"]):
+    assert value in pane, (value, pane)
+# The id the TUI shows is the address `inspect` and `events` take.
+assert node["id"] in rows[-2], rows[-2]
+assert m.walk(s)[node["id"]][0] == "stream", node["id"]
+PY
+
 # --- the fixture lane processes, stopped ----------------------------
 for _p in $CK_PIDS; do kill "$_p" 2>/dev/null || true; done
 wait $CK_PIDS 2>/dev/null || true
 unset _p CK_PIDS CK_JSON CK_ID CK_HELP CK_REC CK_LIVE CK_STALL CK_WAIT
 unset CK_REUSED CK_NOW CK_T0 CK_FRESH CK_OLD CK_RID
 unset -f cklane cklive cksnap ckq ckl ckh ckstate ckiso ckrow
+unset -f ckpy ckcase

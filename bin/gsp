@@ -290,11 +290,11 @@ declare -A SUBCMD_USAGE=(
                   the newest snapshot: one line each, one incidents.log
                   row per breach, non-zero when any breached. A missing
                   or unparseable thresholds file halts it (FR-020)."
-  # ENS-GSP-COCKPIT-001 FR-001/FR-017/FR-018. Local and read-only: the
-  # refresh path makes no model call, no `gh` call, no network call and
-  # no write of any kind (FR-018).
-  [cockpit]="usage: gsp cockpit snapshot [--json] | inspect <id> |
-     events <id>   (local, free)
+  # ENS-GSP-COCKPIT-001 FR-001/FR-017/FR-018/FR-021. Local and
+  # read-only: the refresh path makes no model call, no `gh` call, no
+  # network call and no write of any kind (FR-018).
+  [cockpit]="usage: gsp cockpit [snapshot [--json] | inspect <id> |
+     events <id>]   (local, free)
      One read model over the lane files gsp already writes: lifecycle,
      health and progress per stream, each value carrying its grade and
      an absent one reading 'unknown' rather than a guess (FR-014).
@@ -305,6 +305,11 @@ declare -A SUBCMD_USAGE=(
        inspect    one node's overview, addressed
                   <project>/<run>/<stream>[/<attempt>]
        events     that stream's progress events, newest last
+       (bare)     the read-only terminal UI over the same snapshot:
+                  a tree of project/run/stream, a four-tab preview,
+                  and q to leave, which leaves every lane running
+                  (FR-021 to FR-029). p and w read as unavailable
+                  until ping and wake land (FR-030).
      record-launch is the one write: the launcher's own call, which
      writes <lanes-root>/<tag>/launch.json mode 600 before the lane
      starts and whose failure the launcher ignores (FR-003)."
@@ -9217,9 +9222,9 @@ metrics)
 
 cockpit)
   # ENS-GSP-COCKPIT-001 FR-001: one arm, and no formatting of its own -
-  # every value, grade and row is the helper's (H-02). `ping`, `wake`
-  # and the bare `curses` arm are section 11's later delivery PRs; a
-  # subcommand this arm does not name is the usage line, never a silent
+  # every value, grade, row and painted cell is the helper's (H-02).
+  # `ping` and `wake` are section 11's third delivery PR; a subcommand
+  # this arm does not name is the usage line, never a silent
   # pass-through.
   #
   # FR-018: the three refresh subcommands read $LAUNCH_DIR, the lane
@@ -9231,6 +9236,10 @@ cockpit)
     || die "libexec/gsp-cockpit is not installed - run
      'sync-goose-config --install' (INSTALL.md)"
   case "${1:-}" in
+    # FR-021: the BARE arm starts the read-only terminal UI, which is
+    # the helper's own default when no subcommand is given - so no
+    # second name for it exists at either end.
+    "") ;;
     snapshot|inspect|events|record-launch) ;;
     *) die "${SUBCMD_USAGE[cockpit]}" ;;
   esac
@@ -11252,6 +11261,10 @@ rather than fighting the shell over quotes.
   gsp cockpit  inspect <id>     one node's overview, addressed
                                 <project>/<run>/<stream>[/<attempt>]
   gsp cockpit  events <id>      that stream's progress events, newest last
+  gsp cockpit                   bare: the read-only terminal UI over the same
+                                snapshot - a project/run/stream tree, an
+                                Overview/Events/Log/Plan preview, and q to
+                                leave, which leaves every lane running
                                 (local, free - no model, gh, network or write)
   gsp route    <spec|none> "<unit>"   which entry point (local, free)
   gsp intake   <text|@file|->   break a narrative into asks/decisions/facts/gaps
