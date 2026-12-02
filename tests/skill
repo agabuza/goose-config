@@ -1139,12 +1139,9 @@ if grep -qE '^[[:space:]]*trap ' "$SK/scripts/launch"; then
 fi
 ok
 
-# --- FR-014's third file: ENS-GSP-COCKPIT-001 FR-003/FR-004 -----------
-# The launch record is written by the cockpit helper beside the gsp
-# that was just resolved, never by bash (H-02). That helper lands in a
-# separate PR, so every case here drives a STUB placed beside a FAKE
-# gsp through the LAUNCH_GSP seam - which is also the only way to
-# prove the resolution rule, `<dir of the resolved gsp>/../libexec/`.
+# --- ENS-GSP-COCKPIT-001 FR-003: the launch record --------------------
+# The helper lands in a separate PR, so every case drives a STUB beside
+# a FAKE gsp through LAUNCH_GSP, which also proves the resolution rule.
 RC="$SKL/rec"; mkdir -p "$RC/bin" "$RC/libexec" "$RC/cwd"
 # the fake gsp reports whether the record already existed when it ran,
 # which is how "before the lane starts" is asserted

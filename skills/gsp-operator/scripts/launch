@@ -95,21 +95,9 @@ started=$(date -Iseconds)
   printf 'launch: started=%s\n' "$started"
 } > "$log"
 
-# FR-014's third file, the launch record, which is
-# ENS-GSP-COCKPIT-001 FR-003/FR-004 (its section 5.2): launch.json,
-# mode 600, written before the lane starts so the cockpit can
-# attribute the stream from its first refresh.
-#
-# JSON is never built here (H-02). The cockpit helper beside the gsp
-# already resolved to an absolute path writes it, reading the cwd and
-# the GSP_*/LAUNCH_DIR/LAUNCH_GSP names out of this very environment -
-# the lane's - rather than being told them on the command line.
-#
-# Best-effort, and silent either way: a helper this branch has not got
-# yet, a non-zero exit and a failed write all start the lane anyway,
-# print nothing, and leave the three header lines above, the status
-# format, the refusal of a running tag, the printed paths and every
-# exit code exactly as they were (FR-004).
+# ENS-GSP-COCKPIT-001 FR-003 (its section 5.2): the cockpit helper
+# beside the resolved gsp writes launch.json before the lane starts,
+# best-effort and silent, and builds the JSON itself (H-02).
 record=$lane_dir/../libexec/gsp-cockpit
 if [[ -x $record ]]; then
   "$record" record-launch "$run" "$tag" "$lane_bin" "$started" -- "$@" \
