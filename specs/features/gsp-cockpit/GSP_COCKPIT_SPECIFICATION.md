@@ -9,14 +9,14 @@ drafted is the owner's act and gates nothing here. The seven records
 `-001` to `-007` are `accepted`, being the owner's own words of
 2026-12-02. The delegated records `-008` to `-016` are `accepted`,
 effective on the owner's merge of PR #241 and, for `-016`, PR #247,
-under H-07 (§0.4). This v1.3.0 amendment is the owner's 2026-12-03
+under H-07 (§0.4). This v1.3.2 amendment is the owner's 2026-12-03
 rework instruction, quoted in full in §0.5, after first use of the
 merged cockpit against the operator's own live lanes root; its own
 five delegated records, `-017` to `-021`, are `accepted` under the
 same H-07 standing rule, effective on the owner's merge of this PR
 (§0.5). Every PR of the rework targets `feat/gsp-cockpit-v2`, never
 `main` (FR-042, revised by this amendment).
-**Version:** 1.3.1
+**Version:** 1.3.2
 **Date:** 2026-12-03
 **Owners:** the repository owner — adoption; the delegated records
 `-008` to `-016` and `-017` to `-021`, each accepted by delegation on
@@ -47,7 +47,7 @@ the `**History:**` pointer, FR-006 registration); ENS-GSP-PROV-001
 this amendment's new per-PR cache files join, §5.14, rather than a
 retention rule of this unit's own); ENS-GSP-OWNER-001 (`Deprecated`,
 read in §2.5 and implemented nowhere).
-**History:** see specs/changes/, newest v1.3.1
+**History:** see specs/changes/, newest v1.3.2
 
 ## 0. Document control and precedence
 
@@ -268,12 +268,12 @@ the refresh path, `sync`, the one explicit, operator-triggered, bounded
 make (§5.12). All three are confirmed where the action changes
 anything, revalidated at execution and logged append-only.
 
-This v1.3.0 amendment reworks the read model and both faces for use
+This v1.3.2 amendment reworks the read model and both faces for use
 against the owner's own live lanes root (§0.5, §2.7): a stream with no
 launch record is attributed from its own log and cache-path evidence
 rather than folded into `unattributed` (§5.9); the default view groups
 by project → PR → workflow step → agent call and shows running and
-attention work first (§5.9, §6.3); every agent call carries its role,
+attention work first (§5.9, §5.15); every agent call carries its role,
 recipe, provider/model, session id, prompt reference and current step,
 and a call in flight is visible before it ends (§5.10, §5.11); a PR
 group carries a TL;DR, a title, a state and a finish time (§5.10,
@@ -1081,14 +1081,19 @@ metadata snapshot's `--json headRefName,headRefOid,files,title,body`
 `:4781` — the field this unit needs is already in the response it
 already fetched; `bin/gsp` additionally writes it to
 `$GSP_CACHE/pr<N>-cockpit-sync.json`, best-effort, alongside whatever
-it already does with the response. Second, explicitly: `gsp cockpit
+it already does with the response. Because these sites carry
+different field subsets of the same response — `state_pr_list` has no
+`title`, the `--json state` calls have neither — every write merges
+into whatever the file already holds rather than replacing it, so a
+`state`-only write never erases a `title` an earlier site recorded, or
+the reverse (FR-048). Second, explicitly: `gsp cockpit
 sync [<pr>...]` makes **one bounded `gh pr list --repo <REPO> --json
 number,title,state,headRefName,headRefOid,mergedAt,closedAt` call per
 repo**, limited to the PR numbers the cockpit's own tree currently
-names, and stores every result the same way. Neither path runs inside
-the refresh path (§5.9); `sync` is a third action beside `ping` and
-`wake`, confirmed by naming the repo and audited the same way (§7.4,
-FR-048).
+names, and merges every result into the file the same way. Neither
+path runs inside the refresh path (§5.9); `sync` is a third action
+beside `ping` and `wake`, confirmed by naming the repo and audited the
+same way (§7.4, FR-048).
 
 ENS-GSP-PROV-001's own `gsp receipts` is not this source: its one
 batched `gh pr list` (that document's FR-005) fetches no `title` field
@@ -1208,7 +1213,12 @@ always the two certain final boxes of any PR still short of them — the
 owner's own worked example,
 `[✓ spec]──[✓ review 1]──[● fix 1]──[○ review 2]──[○ ready]──[○ skeptic]`.
 Nothing beyond the next certain step is ever shown pending; a round
-count or a verdict this unit cannot yet see is not invented (FR-052).
+count or a verdict this unit cannot yet see is not invented. This
+narrative copy of `bin/gsp`'s own ladder is not left to drift on its
+own: `tests/cockpit` asserts the order agrees with `bin/gsp`'s
+`loop)`/`ready)`/`skeptic)` arms, the same way FR-012 pins the stall
+threshold to `timeout_for` rather than defining a second table
+(FR-052).
 
 ## 6. The two faces
 
@@ -2074,13 +2084,19 @@ fixture still completes the attempt.
 opportunistically, at an existing `gh`-calling site named in §5.12, or
 by `gsp cockpit sync`, which MUST make exactly one bounded `gh pr list`
 call per repo, confirmed and audited as a third action beside `ping`
-and `wake`, never from the refresh path; a PR group's `finished` MUST
+and `wake`, never from the refresh path; every write to a PR's
+`pr<N>-cockpit-sync.json` MUST merge into whatever is already stored
+there, keeping any previously recorded field the new response does not
+carry, rather than replacing the file; a PR group's `finished` MUST
 be its last recorded step's end time, graded `inferred`, superseded by
 a synced `mergedAt`/`closedAt`, graded `reported`, once one exists.
 *Acceptance:* a `sync` fixture over three tracked PRs makes exactly one
 `gh pr list` call; a PR group with no sync shows an inferred finish
 time from its last round file; one with a synced `mergedAt` shows that
-time instead, graded `reported`.
+time instead, graded `reported`; a fixture whose `state`-only
+opportunistic site (the `--json state` call) writes after an earlier
+`title`-only site (the skeptic metadata snapshot) has already written
+still reads both the title and the state afterward.
 
 **FR-049.** An agent call's prompt view MUST be composed from its
 recipe file, the recipe's own `version:`, its recorded parameters and
@@ -2113,7 +2129,9 @@ the certain next step, and MUST NOT be shown beyond that one step.
 *Acceptance:* a fixture mid `fix 1` shows `review 2`, `ready` and
 `skeptic` pending and nothing beyond `skeptic`; a fixture mid `review
 1` with no fix round yet shows only `review 1` current and nothing
-pending after it.
+pending after it; `tests/cockpit` asserts this ladder order agrees
+with `bin/gsp`'s own `loop)`/`ready)`/`skeptic)` arms, parallel to
+FR-012's agreement check against `timeout_for`.
 
 **FR-053.** The step strip MUST be produced by the same pure `render`
 function as the rest of the TUI, MUST be keyboard-selectable without
