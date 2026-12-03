@@ -794,10 +794,83 @@ names - with two faces over one builder (ENS-GSP-COCKPIT-001).
 
     gsp cockpit                  the terminal UI
     gsp cockpit snapshot --json  the same data as one document
+    gsp cockpit snapshot --all   every group, the default filter off
     gsp cockpit inspect <id>     one node's overview
-    gsp cockpit events <id>      that stream's progress events
+    gsp cockpit events <id>      that node's progress events
     gsp cockpit ping <id>        pid, liveness, process group, ages
     gsp cockpit wake <id>        re-launch it, after a confirmation
+    gsp cockpit sync             each PR's title, state and merge time
+
+**The tree, and what a PR group carries.** Projects hold *PR groups* -
+or, for a run whose PR does not exist yet, a group named by its spec id
+- and a PR group holds the *workflow steps* its own recorded events
+name, each step holding the *agent calls* that ran under it. A node is
+addressed `<project>/<run>[/<step>[/<agent-call>[/<attempt>]]]`, and a
+stream keeps its own `<project>/<run>/<stream>[/<attempt>]` beside
+that. A PR group carries a one-line TL;DR, its title, state, branch and
+head where those have been recorded, its start, its finish and the
+duration between them, its open findings by severity, and every agent
+that touched it with its role, its provider/model and its Goose session
+id. A step strip shows what ran and the one next step the command's own
+fixed ladder makes certain - review and fix alternate until a round
+reads clean, then `ready` always runs and then `skeptic` does - and
+nothing beyond that is guessed.
+
+**A lane with no launch record is still attributable.** Every lane
+started before `launch.json` existed - the majority of the corpus -
+used to fold into one `unattributed` row. It no longer does: the lane's
+own log already carries an absolute cache path in lines no record is
+needed for (`case file: <path>/case/pr<N>.json`, a review round's
+destination, a spec loop's checkpoint), so the cache is inferred from
+the first of those and the lane is grouped under the real project and
+the real PR, with the cache graded `inferred` and the repository half
+left `unknown` because no such line names one. Only a lane whose log
+carries neither is `unattributed`. A spec-linked command's first
+argument is read as a spec id only when it *looks* like one - a
+relative path or a slug - so a free-text brief no longer becomes a run
+named after its own first word.
+
+**The default view is active work.** A group is shown when it is
+running, waiting, suspected-stalled or waiting for you, or when it
+finished or failed inside the last 24 hours; `--since <hours>` names
+another window and `--all` shows the rest, which is the CLI's own path
+to the TUI's `H`. The header counts running, waiting, attention and
+how many rows the filter is holding back. Nothing is dropped from the
+document itself, so `gsp cockpit inspect` still answers for a group the
+view is hiding.
+
+**The TL;DR and the in-flight record are written by `gsp`, not by the
+cockpit.** At each step boundary that already writes a round file, a
+checkpoint, a ready-ack or a Skeptic verdict, `gsp` composes one line
+of at most 150 characters from the facts it already holds and
+overwrites `$GSP_CACHE/pr<N>-cockpit-tldr.txt` with it; the cockpit
+only ever reads that file, which is why a later cache cleanup that
+removes the round file a line was composed from cannot blank a TL;DR
+already shown. And before each `goose run` starts, `gsp` appends one
+row to `$GSP_CACHE/retro/inflight.tsv` - the role, the recipe file and
+its version, the provider/model, the session id if one is known yet,
+and the same five correlation columns the end-of-call ledger row
+carries - and removes that row after the attempt's own end-of-call
+writes. That row is what makes a call visible *while* it is running,
+which nothing on disk recorded before. Both writes are best-effort: one
+that cannot land prints nothing and the attempt carries on.
+
+**`sync` is the one arm that touches the network.** A PR's title and
+state are recorded opportunistically wherever `gsp` already calls `gh`
+for that PR, because the field is already in the response it already
+fetched; every such write *merges* into
+`$GSP_CACHE/pr<N>-cockpit-sync.json`, so a site that carries a state
+and no title never erases a title an earlier site recorded.
+`gsp cockpit sync` is the explicit path: one bounded `gh pr list` per
+repo, narrowed to the PRs the tree names, behind a confirmation naming
+the repo and audited exactly like `wake`. It never runs from a refresh,
+makes no second call for a PR the one response already covered, and
+leaves every stored file byte-identical when `gh` fails. A PR group's
+finish time is its last recorded step's end, graded `inferred`, until a
+sync reports the PR merged or closed - then it is that `mergedAt` or
+`closedAt`, graded `reported`. `gsp clean <pr>` removes both new files
+with the rest of that PR's state; no new sweep class or schedule
+exists.
 
 A directory under the lanes root is a lane only when it holds one of
 the files the launcher writes, so a tree parked beside the lanes is not
@@ -846,10 +919,12 @@ never raises a round cap, and strips `GSP_SPEC_FREEZE_OVERRIDE`,
 `GSP_SPEC_AGREED_OVERRIDE` and `GSP_FORCE` from the environment it
 hands the launcher.
 
-Every ping and wake appends one row to `$GSP_CACHE/cockpit-audit.log`,
-append-only, and a row that cannot be written refuses the action rather
-than performing it unlogged - an unlogged wake is the one failure that
-file exists to prevent. `accepted` (the launcher exited 0 and printed
+Every ping, wake and sync appends one row to
+`$GSP_CACHE/cockpit-audit.log`, append-only, and a row that cannot be
+written refuses the action rather than performing it unlogged - an
+unlogged wake is the one failure that file exists to prevent; a sync
+row names the repo and carries no lifecycle or health, having no
+stream to read either from. `accepted` (the launcher exited 0 and printed
 its paths) is reported apart from `observed running` (a later refresh
 finding a live pid), because the two are different facts.
 
