@@ -16,7 +16,7 @@ five delegated records, `-017` to `-021`, are `accepted` under the
 same H-07 standing rule, effective on the owner's merge of this PR
 (§0.5). Every PR of the rework targets `feat/gsp-cockpit-v2`, never
 `main` (FR-042, revised by this amendment).
-**Version:** 1.3.0
+**Version:** 1.3.1
 **Date:** 2026-12-03
 **Owners:** the repository owner — adoption; the delegated records
 `-008` to `-016` and `-017` to `-021`, each accepted by delegation on
@@ -47,7 +47,7 @@ the `**History:**` pointer, FR-006 registration); ENS-GSP-PROV-001
 this amendment's new per-PR cache files join, §5.14, rather than a
 retention rule of this unit's own); ENS-GSP-OWNER-001 (`Deprecated`,
 read in §2.5 and implemented nowhere).
-**History:** see specs/changes/, newest v1.3.0
+**History:** see specs/changes/, newest v1.3.1
 
 ## 0. Document control and precedence
 
@@ -232,7 +232,7 @@ of this PR)`, per H-07:
 
 - `OD-GSP-COCKPIT-001-017` — ordering is recomputed on every refresh
   from each group's own class and recency; only selection and
-  expansion are guaranteed stable (§5.9, revised; §6.3, revised).
+  expansion are guaranteed stable (§5.15, revised; §6.3, revised).
 - `OD-GSP-COCKPIT-001-018` — a PR group's title and state come from
   both an opportunistic record at `bin/gsp`'s own existing `gh`-calling
   sites for that PR and the explicit `gsp cockpit sync` (§5.12).
@@ -1669,7 +1669,7 @@ Every requirement, one line each, then the clause for each.
 | **FR-002** | The root is `LAUNCH_DIR`; a stream holds launch's files. |
 | **FR-003** | `launch` writes `launch.json`, best-effort, before the lane. |
 | **FR-004** | The record captures `GSP_*` only and changes nothing else. |
-| **FR-005** | A project is the record's (`GSP_REPO`, `GSP_CACHE`) pair. |
+| **FR-005** | A project: launch pair, else FR-045's cache, else unattributed. |
 | **FR-006** | A run is a PR or a path/slug-shaped spec id, else `unlinked`. |
 | **FR-007** | An attempt is a ledger row or `attempt-*.log` for the run id. |
 | **FR-008** | Lifecycle is §5.3's six values; `exit=7` is `needs-owner`. |
@@ -1758,11 +1758,17 @@ running tag, the printed paths or any exit code.
 a record without it; `launch`'s output is byte-compared to the base.
 
 **FR-005.** A project MUST be the (`GSP_REPO`, `GSP_CACHE`) pair from a
-stream's launch record, a stream lacking either MUST belong to the
-reserved project `unattributed`, and a stream's evidence MUST be read
-from that record's cache and never from the cockpit's own environment.
+stream's launch record where one exists; where it does not, the cache
+half MUST be inferred per FR-045 and the project is then
+(`unknown`, `<inferred cache>`); a stream with neither a launch record
+nor FR-045's inferable evidence MUST belong to the reserved project
+`unattributed`; and a stream's evidence MUST be read from that
+resolved cache and never from the cockpit's own environment.
 *Acceptance:* two fixture caches yield two projects; a recordless lane
-lands in `unattributed` and reads no cache.
+with no inferable cache evidence lands in `unattributed` and reads no
+cache; a recordless lane whose log carries FR-045's cache-path
+evidence lands in that cache's project instead, per FR-045's own
+acceptance test.
 
 **FR-006.** A run MUST be the PR number taken from the stream's argv
 per §5.1, or, for a spec-linked command, a spec id taken from its first
