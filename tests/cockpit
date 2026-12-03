@@ -1,0 +1,3183 @@
+# ENS-GSP-COCKPIT-001: one case per FR row, sourced by tests/run.
+#
+# Sourced immediately after tests/metrics: this unit extends the same
+# install-manifest.txt and INSTALL.md surfaces that suite and the three
+# above it gate, so a red case there must not hide this gate either.
+#
+# Every case is OFFLINE (FR-020). The lanes root is a throw-away
+# fixture tree in $tmp, each project's cache is a fixture directory,
+# the lane processes are fixture shell scripts this file starts and
+# kills, and no case reads the live corpus, the live cache, the live
+# lanes root, ~/.local, ~/.config/goose or ~/.claude. Nothing here
+# makes a model call, opens a socket or invokes `gh` (FR-018).
+#
+# The terminal-UI cases are headless by construction (FR-021): they
+# import the helper as a module and drive `render`, `render_cells` and
+# `apply_key` over a fixture snapshot, so no case needs a terminal, a
+# tty or a `curses` initialisation - which is why the gate can run
+# them on a runner with no screen at all.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+CK="$tmp/cockpit"; CKH="$repo/libexec/gsp-cockpit"
+CKL="$CK/lanes"; CKA="$CK/cache-a"; CKB="$CK/cache-b"
+mkdir -p "$CKL" "$CKA/retro" "$CKA/case" "$CKA/quota" "$CKB/retro" \
+         "$CK/bin" "$CK/shim"
+CK_PIDS=""
+
+# --- FR-001: the file, its mode, and that it is Python and stdlib ----
+[[ -x $CKH ]] || fail "FR-001: libexec/gsp-cockpit is missing or not
+executable"; ok
+[[ $(stat -c '%a' "$CKH") == 755 ]] \
+  || fail "FR-001: libexec/gsp-cockpit is mode $(stat -c '%a' "$CKH"),
+wanted the 755 the manifest's mechanical mapping installs"; ok
+[[ $(stat -c '%a' "$repo/tests/cockpit") == 644 ]] \
+  || fail "tests/cockpit is mode $(stat -c '%a' "$repo/tests/cockpit")"
+ok
+python3 -c 'import py_compile,sys
+py_compile.compile(sys.argv[1], cfile=sys.argv[2], doraise=True)' \
+  "$CKH" "$CK/cockpit.pyc" \
+  || fail "FR-001: libexec/gsp-cockpit does not parse under py_compile"
+ok
+# FR-001/FR-018: stdlib only, and no name that could reach a network
+# is imported at all - which is how the refresh path's prohibition is
+# checked rather than asserted.
+#
+# `curses` and `subprocess` are the two exceptions, and neither is a
+# widening: FR-021 requires the first and FR-032 the second, the
+# module-scope set below still refuses both, so each can only arrive
+# inside a function - and the two cases further down name WHICH
+# function that may be and prove it is the driver and the launcher's
+# own caller, which no refresh-path function reaches.
+python3 - "$CKH" <<'PY' || fail "FR-001/FR-018: a forbidden import"
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+allowed = {"argparse", "datetime", "errno", "json", "os", "re", "stat",
+           "sys", "tempfile", "time"}
+banned = {"socket", "urllib", "http", "subprocess", "requests", "yaml",
+          "ssl", "ftplib", "telnetlib"}
+
+
+def imported(nodes):
+    names = set()
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            names |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            names.add((node.module or "").split(".")[0])
+    names.discard("__future__")
+    return names
+
+
+top = imported(tree.body)
+bad = (top - allowed) | (top & banned)
+if bad:
+    raise SystemExit("module-scope imports outside the set: %s"
+                     % sorted(bad))
+deep = imported(ast.walk(tree)) - top - {"curses", "subprocess"}
+if deep - allowed or deep & banned:
+    raise SystemExit("a nested import outside the set: %s"
+                     % sorted(deep - allowed | (deep & banned)))
+PY
+ok
+# The module is importable as a module, which is what every case below
+# that drives a function rather than the CLI needs. Copied under a
+# `.py` name because `importlib` needs the suffix, never edited.
+cp "$CKH" "$CK/cockpit_mod.py"
+
+# --- FR-002: the lanes root is LAUNCH_DIR, and nothing else ----------
+grep -q 'LAUNCH_DIR' "$CKH" \
+  || fail "FR-002: the helper never reads LAUNCH_DIR"; ok
+grep -q '~/.cache/gsp-lanes' "$CKH" \
+  || fail "FR-002: the helper does not carry the ~/.cache/gsp-lanes
+default scripts/launch already uses"; ok
+# ENS-GSP-SKEPTIC-001 FR-043 froze the GSP_* namespace corpus-wide, so
+# this unit introduces no new name: every GSP_* the helper mentions is
+# one bin/gsp already reads.
+CK_NEW=$(grep -oE 'GSP_[A-Z0-9_]+' "$CKH" | sort -u \
+         | grep -v -F -f <(grep -oE 'GSP_[A-Z0-9_]+' "$repo/bin/gsp" \
+                           | sort -u) || true)
+[[ -z $CK_NEW ]] \
+  || fail "FR-002: the helper names GSP_* bin/gsp does not: $CK_NEW"; ok
+unset CK_NEW
+
+# --- the fixture lane processes --------------------------------------
+# A lane leader is a plain background process whose /proc/<pid>/cmdline
+# names the gsp the launch record holds, which is exactly what FR-009's
+# third corroboration reads. Two of them, started HERE and killed at
+# the end of the file, so no case leaves a process behind.
+cat > "$CK/bin/gsp-fixture" <<'EOF'
+#!/usr/bin/env bash
+# a fixture lane leader: it does nothing but stay alive
+sleep 600
+EOF
+chmod 755 "$CK/bin/gsp-fixture"
+cklive() {   # cklive -> a live pid whose cmdline names the fixture gsp
+  # Its streams go nowhere, exactly as a real lane's go to its own log:
+  # a fixture that inherited the suite's stdout would hold the gate's
+  # own pipe open for as long as it lived.
+  bash "$CK/bin/gsp-fixture" </dev/null >/dev/null 2>&1 &
+  local p=$!
+  CK_PIDS="$CK_PIDS $p"
+  printf '%s' "$p"
+}
+
+# cklane <tag> <started-iso> <cache> <argv..> : one fixture lane, with
+# its three launch: header lines and its launch record written by the
+# helper's own record-launch - never by hand, so every fixture below
+# drives FR-003's writer as well as the reader.
+cklane() {
+  local tag=$1 started=$2 cache=$3; shift 3
+  local dir="$CKL/$tag"
+  mkdir -p "$dir"
+  { printf 'launch: gsp=%s\n' "$CK/bin/gsp-fixture"
+    printf 'launch: args='; printf '%q ' "$@"; printf '\n'
+    printf 'launch: started=%s\n' "$started"
+  } > "$dir/log"
+  : > "$dir/status"
+  if [[ $cache != none ]]; then
+    ( export LAUNCH_DIR="$CKL" LAUNCH_GSP="$CK/bin/gsp-fixture"
+      export GSP_REPO=agabuza/goose-config GSP_CACHE="$cache"
+      export DASHSCOPE_API_KEY=sk-fixture-not-a-real-key
+      export OPENAI_API_KEY=sk-fixture-also-not-real
+      [[ $cache == "$CKB" ]] && export GSP_REPO=agabuza/ensans-storefront
+      python3 "$CKH" record-launch "$dir" "$tag" \
+        "$CK/bin/gsp-fixture" "$started" -- "$@" )
+  fi
+}
+ckiso() { python3 -c 'import datetime,sys
+print(datetime.datetime.fromtimestamp(float(sys.argv[1]))
+      .astimezone().replace(microsecond=0).isoformat())' "$1"; }
+CK_NOW=$(date +%s)
+CK_T0=$(ckiso $(( CK_NOW - 3600 )))
+
+# --- FR-003/FR-004: the launch record -------------------------------
+cklane rec-1 "$CK_T0" "$CKA" loop 235
+CK_REC="$CKL/rec-1/launch.json"
+[[ -f $CK_REC ]] || fail "FR-003: record-launch wrote no launch.json"; ok
+[[ $(stat -c '%a' "$CK_REC") == 600 ]] \
+  || fail "FR-003: launch.json is mode $(stat -c '%a' "$CK_REC")"; ok
+python3 - "$CK_REC" "$CKL/rec-1" "$CKA" <<'PY' \
+  || fail "FR-003/FR-004: the record's fields are wrong"
+import json, os, sys
+rec = json.load(open(sys.argv[1], encoding="utf-8"))
+want = {"tag", "gsp", "argv", "cwd", "started", "env"}
+assert set(rec) == want, "fields are %s" % sorted(rec)
+assert rec["tag"] == "rec-1", rec["tag"]
+assert rec["argv"] == ["loop", "235"], rec["argv"]
+assert os.path.isabs(rec["gsp"]), rec["gsp"]
+assert rec["cwd"] and os.path.isabs(rec["cwd"]), rec["cwd"]
+assert rec["started"].startswith("20"), rec["started"]
+# FR-004: GSP_* only, plus the launcher's own two seams. The fixture
+# environment carried DASHSCOPE_API_KEY and OPENAI_API_KEY; neither is
+# GSP_*, so neither may appear - by name OR by value.
+env = rec["env"]
+assert env.get("GSP_CACHE") == sys.argv[3], env.get("GSP_CACHE")
+assert "DASHSCOPE_API_KEY" not in env, "the record captured DASHSCOPE"
+assert "OPENAI_API_KEY" not in env, "the record captured OPENAI"
+for name in env:
+    assert name.startswith("GSP_") or name in ("LAUNCH_DIR",
+                                               "LAUNCH_GSP"), name
+blob = json.dumps(rec)
+for secret in ("sk-fixture-not-a-real-key", "sk-fixture-also-not-real"):
+    assert secret not in blob, "a secret VALUE reached the record"
+PY
+ok
+# FR-003: a write that cannot land exits non-zero and prints NOTHING -
+# `scripts/launch` byte-compares its own output against the base, so a
+# word on either stream would be the defect this clause prevents.
+set +e
+CK_OUT=$(python3 "$CKH" record-launch "$CK/no-such-dir" t "$CK/g" x \
+           -- loop 1 2>&1)
+CK_RC=$?
+set -e
+(( CK_RC != 0 )) \
+  || fail "FR-003: a record-launch into a missing directory exited 0"; ok
+[[ -z $CK_OUT ]] \
+  || fail "FR-003: a failed record-launch printed: $CK_OUT"; ok
+unset CK_OUT CK_RC
+
+# FR-003 end to end: the REAL `scripts/launch` calling the REAL helper.
+# Every case above drives `record-launch` directly, which proves the
+# writer and says nothing about the caller - and a caller that is not
+# there is exactly how a lane ends up `unattributed` (F2, round 2).
+# So this one owns neither side: it starts a lane through the launcher
+# the skill installs, with that launcher's own two seams, and reads the
+# file the two of them produced together.
+#
+# The helper is COPIED to `<dir of the resolved gsp>/../libexec/`,
+# which is where `scripts/launch` resolves it from - so the fixture
+# also pins that resolution rule against the real layout.
+CK_E2E="$CK/e2e"
+CK_LAUNCH="$repo/skills/gsp-operator/scripts/launch"
+[[ -x $CK_LAUNCH ]] \
+  || fail "FR-003: skills/gsp-operator/scripts/launch is missing or
+not executable"; ok
+mkdir -p "$CK_E2E/bin" "$CK_E2E/libexec" "$CK_E2E/cwd"
+cp "$CKH" "$CK_E2E/libexec/gsp-cockpit"
+chmod 755 "$CK_E2E/libexec/gsp-cockpit"
+{ printf '#!/usr/bin/env bash\n'
+  printf 'echo "lane ran: $*"\n'
+  printf 'exit 7\n'
+} > "$CK_E2E/bin/gsp"
+chmod 755 "$CK_E2E/bin/gsp"
+# FR-020/FR-018: offline. The gsp is a fixture script, the lanes root
+# and the cache are throw-away trees, and the launcher reaches no
+# network. GSP_LANE is unset because FR-023 refuses a lane that
+# launches a lane, and the gate's own shell may be inside one.
+( cd "$CK_E2E/cwd" \
+  && unset GSP_LANE \
+  && LAUNCH_GSP="$CK_E2E/bin/gsp" LAUNCH_DIR="$CK_E2E/run" \
+     GSP_REPO=agabuza/goose-config GSP_CACHE="$CKA" \
+     DASHSCOPE_API_KEY=sk-e2e-not-a-real-key \
+     bash "$CK_LAUNCH" e2e -- loop 243 ) \
+  >"$CK_E2E/out" 2>"$CK_E2E/err" \
+  || fail "FR-003: launch with the real helper exited non-zero:
+$(cat "$CK_E2E/err")"
+ok
+[[ ! -s $CK_E2E/err ]] \
+  || fail "FR-003: launch printed to stderr with the real helper:
+$(cat "$CK_E2E/err")"; ok
+CK_E2E_REC="$CK_E2E/run/e2e/launch.json"
+[[ -f $CK_E2E_REC ]] \
+  || fail "FR-003: scripts/launch started a lane and wrote no
+launch.json - the stream it just made is unattributed"; ok
+[[ $(stat -c '%a' "$CK_E2E_REC") == 600 ]] \
+  || fail "FR-003: the launcher's launch.json is mode
+$(stat -c '%a' "$CK_E2E_REC")"; ok
+python3 - "$CK_E2E_REC" "$CK_E2E/cwd" "$CK_E2E/bin/gsp" "$CKA" \
+         "$CK_E2E/run" <<'PY' \
+  || fail "FR-003/FR-004: the record the launcher wrote is wrong"
+import json, os, sys
+rec = json.load(open(sys.argv[1], encoding="utf-8"))
+cwd, gsp, cache, root = sys.argv[2:6]
+assert set(rec) == {"tag", "gsp", "argv", "cwd", "started", "env"}, (
+    "fields are %s" % sorted(rec))
+assert rec["tag"] == "e2e", rec["tag"]
+# The argv is the ARRAY after `--`, not the launcher's shell-quoted
+# `launch: args=` header line.
+assert rec["argv"] == ["loop", "243"], rec["argv"]
+# The gsp is the path the launcher RESOLVED, absolute (FR-011 row 3).
+assert rec["gsp"] == gsp, rec["gsp"]
+assert os.path.isabs(rec["gsp"]), rec["gsp"]
+# The cwd is the lane's, read by the helper out of its own process -
+# which is the launcher's cwd, not the gate's.
+assert rec["cwd"] == cwd, rec["cwd"]
+assert rec["started"].startswith("20"), rec["started"]
+# FR-004: GSP_* only, plus the launcher's own two seams. The fixture
+# environment carried DASHSCOPE_API_KEY; it is not GSP_*, so it may
+# not appear by name or by value.
+env = rec["env"]
+assert env.get("GSP_REPO") == "agabuza/goose-config", env.get("GSP_REPO")
+assert env.get("GSP_CACHE") == cache, env.get("GSP_CACHE")
+assert env.get("LAUNCH_DIR") == root, env.get("LAUNCH_DIR")
+assert env.get("LAUNCH_GSP") == gsp, env.get("LAUNCH_GSP")
+for name in env:
+    assert name.startswith("GSP_") or name in ("LAUNCH_DIR",
+                                               "LAUNCH_GSP"), name
+assert "sk-e2e-not-a-real-key" not in json.dumps(rec), (
+    "a non-GSP_* value reached the record")
+PY
+ok
+# ...and the `started` the helper was handed IS the log's third header
+# line, which is the clock every age in §5.5 is measured from.
+CK_E2E_ST=$(sed -n 's/^launch: started=//p' "$CK_E2E/run/e2e/log" \
+            | head -1)
+[[ -n $CK_E2E_ST ]] \
+  || fail "FR-003: the launcher wrote no started= header line"; ok
+python3 - "$CK_E2E_REC" "$CK_E2E_ST" <<'PY' \
+  || fail "FR-003: the record's started is not the log's started"
+import json, sys
+rec = json.load(open(sys.argv[1], encoding="utf-8"))
+assert rec["started"] == sys.argv[2], (rec["started"], sys.argv[2])
+PY
+ok
+# The record was there BEFORE the lane finished, which is what "before
+# the lane" buys: the first refresh of a live lane already has it.
+for _ in $(seq 1 200); do
+  if grep -qx DONE "$CK_E2E/run/e2e/status" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+grep -qx 'exit=7' "$CK_E2E/run/e2e/status" \
+  || fail "FR-003: the launched fixture lane did not reach exit=7:
+$(cat "$CK_E2E/run/e2e/status" 2>&1)"; ok
+# FR-005, read through the launcher's own record: the stream the
+# launcher just made is attributed to the (GSP_REPO, GSP_CACHE) pair it
+# was launched with, and is NOT in the reserved `unattributed` project.
+python3 "$CKH" --root "$CK_E2E/run" --now "$CK_NOW" snapshot --json \
+  > "$CK_E2E/snap.json"
+python3 - "$CK_E2E/snap.json" "$CKA" <<'PY' \
+  || fail "FR-003/FR-005: a lane the real launcher started is not
+attributed to the project it was launched with"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+found = None
+for p in s["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            if t["tag"] == "e2e":
+                found = (p, r, t)
+assert found, "the launched lane is not in the snapshot"
+project, run, stream = found
+assert project["id"] != "unattributed", project["id"]
+assert project["repo"]["value"] == "agabuza/goose-config", project["repo"]
+assert project["cache"]["value"] == sys.argv[2], project["cache"]
+# FR-006: `loop 243` is a PR run, taken from the record's argv array.
+assert run["id"] == "pr243", run["id"]
+assert stream["args_line"]["grade"] == "reported", stream["args_line"]
+PY
+ok
+unset CK_E2E_ST
+
+# --- the fixture tree every read-model case below reads --------------
+# One lane per lifecycle value (FR-008), both exit=143 forms, the
+# orphan, the two live classes, project B, and the two runs that are
+# not a PR. §11's "fifty streams with long names" is built last.
+cklane fin-p235  "$CK_T0" "$CKA" loop 235
+printf 'exit=0\nDONE\n'          > "$CKL/fin-p235/status"
+cklane fail-p235 "$CK_T0" "$CKA" loop 235
+printf 'exit=1\nDONE\n'          > "$CKL/fail-p235/status"
+cklane own-p236  "$CK_T0" "$CKA" skeptic 236
+printf 'exit=7\nDONE\n'          > "$CKL/own-p236/status"
+cklane sig-bare  "$CK_T0" "$CKA" loop 237
+printf 'exit=143\nDONE\n'        > "$CKL/sig-bare/status"
+cklane sig-named "$CK_T0" "$CKA" loop 238
+printf 'exit=143 SIGTERM\nDONE\n' > "$CKL/sig-named/status"
+cklane orph-p239 "$CK_T0" "$CKA" loop 239
+# A pid that cannot be live: the supervisor died before it could append
+# a DONE line, which is §2.2's 22-of-23 class.
+printf '%s\n' 2147483646         > "$CKL/orph-p239/pid"
+cklane start-p240 "$CK_T0" "$CKA" loop 240
+cklane unlinked-1 "$CK_T0" "$CKA" gates
+cklane spec-1 "$CK_T0" "$CKA" build \
+  specs/features/gsp-cockpit/GSP_COCKPIT_SPECIFICATION.md
+cklane sf-p400 "$CK_T0" "$CKB" loop 400
+printf 'exit=0\nDONE\n'          > "$CKL/sf-p400/status"
+# A lane with no launch record at all: the pre-record class §5.1 puts
+# in `unattributed`, whose evidence is read from no cache.
+cklane bare-p241 "$CK_T0" none loop 241
+printf 'exit=0\nDONE\n'          > "$CKL/bare-p241/status"
+
+CK_LIVE=$(cklive)
+cklane live-p242 "$CK_T0" "$CKA" loop 242
+printf '%s\n' "$CK_LIVE"         > "$CKL/live-p242/pid"
+CK_STALL=$(cklive)
+cklane stall-p243 "$CK_T0" "$CKA" loop 243
+printf '%s\n' "$CK_STALL"        > "$CKL/stall-p243/pid"
+CK_WAIT=$(cklive)
+cklane wait-p244 "$CK_T0" "$CKA" loop 244
+printf '%s\n' "$CK_WAIT"         > "$CKL/wait-p244/pid"
+# FR-011: the two stable `wait_for_provider` lines, exactly as
+# bin/gsp:1720 and bin/gsp:1747 write them into the lane log.
+{ printf "gsp: 'claude-acp' is over its limit. Waiting up to 90m"
+  printf " for it to reopen\n"
+  printf 'gsp: still limited; 72m of budget left\n'
+} >> "$CKL/wait-p244/log"
+# A reused pid: the process is live, but it started BEFORE the lane
+# did, which is the window §9 says a 19,064-minute-old lane opens.
+CK_REUSED=$(cklive)
+cklane reused-p245 "$(ckiso $(( CK_NOW + 600 )))" "$CKA" loop 245
+printf '%s\n' "$CK_REUSED"       > "$CKL/reused-p245/pid"
+
+# project A's evidence. A twelve-column rolling-ledger row and a
+# SIX-column one, which §2.2 measured as the majority shape (FR-010).
+CK_FRESH=$(( CK_NOW - 30 ))
+CK_OLD=$(( CK_NOW - 9000 ))
+#
+# ckrow <field..> : one tab-separated row, so a thirteen-column fixture
+# line stays inside 80 columns (H-01).
+ckrow() { local IFS=$'\t'; printf '%s\n' "$*"; }
+{ ckrow "$CK_OLD" loop "$CK_T0" pr-review claude-acp/opus ok 0 55 \
+        - loop 235 1 s
+  ckrow "$CK_FRESH" loop "$CK_T0" pr-fix claude-acp/opus ok 0 42 \
+        - loop 242 1 s
+  ckrow "$CK_OLD" loop "$CK_T0" pr-review claude-acp/opus ok 0 31 \
+        - loop 243 1 s
+  ckrow "$CK_OLD" loop "$CK_T0" pr-fix claude-acp/opus ok 0 12 \
+        - loop 244 1 s
+  # a SIX-column row, the shape §2.2 counted 1,619 of: it carries
+  # neither the PR nor the run id, so it belongs to no stream here.
+  ckrow "$CK_FRESH" loop "$CK_T0" impl claude-acp/opus ok
+} > "$CKA/retro/ledger.tsv"
+ckrow "$CK_T0" 111 review '#235' posted - - loop pr-review 235 1 s \
+  > "$CKA/incidents.log"
+printf 'phase=review\nround=2\nsha=abc1234\niteration=3\nupdated=%s\n' \
+  "$CK_T0" > "$CKA/specloop-pr235.state"
+printf '{"pr":235,"last_reviewed_sha":"abc1234","findings":
+[{"id":"F-a1","status":"open"}]}\n' > "$CKA/case/pr235.json"
+printf '# the body alone, no title and no state\n' > "$CKA/pr235.body"
+printf 'round text\n' > "$CKA/pr235-round1.md"
+
+# cksnap <root> [now] : the snapshot document, as JSON on stdout
+cksnap() {
+  python3 "$CKH" --root "$1" --now "${2:-$CK_NOW}" snapshot --json
+}
+# ckq <jq-ish python expression over `s`> : one value out of the
+# snapshot, so a case reads the document rather than a rendered row.
+ckq() {
+  local expr=$1; shift
+  cksnap "$CKL" "${1:-$CK_NOW}" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+streams = {}
+for p in s["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            streams[t["tag"]] = t
+print(eval(sys.argv[1]))' "$expr"
+}
+
+# --- FR-005: a project is the record's (GSP_REPO, GSP_CACHE) pair ----
+CK_SNAP="$CK/snap.json"
+cksnap "$CKL" > "$CK_SNAP"
+CK_JSON=$(cat "$CK_SNAP")
+python3 - "$CK_SNAP" "$CKA" "$CKB" <<'PY' \
+  || fail "FR-005: the projects do not resolve"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+ids = {p["id"]: p for p in s["projects"]}
+caches = sorted(p["cache"]["value"] for p in s["projects"]
+                if p["cache"]["value"])
+assert caches == sorted([sys.argv[2], sys.argv[3]]), caches
+assert "unattributed" in ids, sorted(ids)
+# FR-005: the recordless lane reads NO cache, so it carries no evidence
+# and no project identity - never the cockpit's own environment.
+un = ids["unattributed"]
+assert un["repo"]["grade"] == "unknown", un["repo"]
+assert un["cache"]["grade"] == "unknown", un["cache"]
+tags = [t["tag"] for r in un["runs"] for t in r["streams"]]
+assert tags == ["bare-p241"], tags
+bare = un["runs"][0]["streams"][0]
+assert bare["progress"]["events"] == [], bare["progress"]["events"]
+PY
+ok
+
+# --- FR-006: the run is the PR or the spec id, else `unlinked` -------
+python3 - "$CK_SNAP" <<'PY' \
+  || fail "FR-006: a run does not resolve as §5.1 fixes it"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+runs = {}
+for p in s["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            runs[t["tag"]] = (r["id"], r["kind"], r["pr"]["value"],
+                              r["spec"]["value"])
+assert runs["fin-p235"][:3] == ("pr235", "pr", 235), runs["fin-p235"]
+assert runs["unlinked-1"][:2] == ("unlinked", "unlinked"), \
+    runs["unlinked-1"]
+spec = runs["spec-1"]
+assert spec[1] == "spec" and spec[3].endswith("SPECIFICATION.md"), spec
+# A `/` cannot appear in an address component (§6.1), so the spec run's
+# id is slugged while the clause's own value stays verbatim.
+assert "/" not in spec[0], spec[0]
+PY
+ok
+# FR-006: `gsp help`'s own usage lines are the authority for which
+# command takes a PR, so the helper's frozen tuple is re-derived from
+# them here. Two sources would be two answers.
+python3 - "$CK/cockpit_mod.py" "$repo/bin/gsp" <<'PY' \
+  || fail "FR-006: PR_COMMANDS and gsp help's usage lines disagree"
+import importlib.util, re, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+src = open(sys.argv[2], encoding="utf-8").read()
+block = re.search(r"\n\"\"\|-h\|--help\|help\)\n  cat <<.USAGE.\n"
+                  r"(.*?)\nUSAGE\n", src, re.S).group(1)
+got = mod.pr_commands_from_help(block)
+assert got == mod.PR_COMMANDS, (got, mod.PR_COMMANDS)
+assert "loop" in got and "provider" not in got, got
+PY
+ok
+
+# --- FR-007: an attempt is a ledger row or an attempt-*.log ---------
+# §5.1: GSP_RUN_ID is `<timestamp>-<pid>` of the gsp the launcher
+# exec'd, so the pid file is the bridge to the run's own files.
+CK_RID="20261202-000000-$CK_LIVE"
+: > "$CKA/attempt-$CK_RID-1.log"
+# A per-run ledger row's own eleven columns: 1 the ISO stamp, 2 the
+# recipe, 4 the class, 5 the exit and 6 the seconds.
+ckrow "$CK_T0" pr-fix claude-acp/opus ok 0 42 "$CK_RID" loop 242 1 s \
+  > "$CKA/run-$CK_RID.ledger"
+ckq 'streams["live-p242"]["run_id"]["value"]' | grep -qx "$CK_RID" \
+  || fail "FR-007: a live stream does not resolve its run id from the
+pid file"; ok
+ckq 'streams["fin-p235"]["run_id"]["grade"]' | grep -qx unknown \
+  || fail "FR-007: a finished stream's run id is not unknown"; ok
+ckq '[a["id"] for a in streams["live-p242"]["attempts"]]' \
+  | grep -q 'attempt-1' \
+  || fail "FR-007: the attempt-*.log is not listed as an attempt"; ok
+ckq 'len(streams["fin-p235"]["attempts"])' | grep -qvx 0 \
+  || fail "FR-007: a finished stream, whose pid is gone, lists no
+attempt resolved from its run's PR column"; ok
+
+# --- FR-008: the six lifecycle values, from status and pid ----------
+ckl() { ckq "streams[\"$1\"][\"lifecycle\"][\"value\"]"; }
+ckl fin-p235   | grep -qx finished    || fail "FR-008 finished"; ok
+ckl fail-p235  | grep -qx failed      || fail "FR-008 failed"; ok
+ckl own-p236   | grep -qx needs-owner \
+  || fail "FR-008: exit=7 is not needs-owner"; ok
+ckl start-p240 | grep -qx starting    || fail "FR-008 starting"; ok
+ckl live-p242  | grep -qx running     || fail "FR-008 running"; ok
+ckl orph-p239  | grep -qx orphaned \
+  || fail "FR-008: a missing DONE beside a dead pid is not orphaned -
+no exit code was ever written, so `failed` would be invented"; ok
+# FR-008: both forms of the signal field are the data (§2.2).
+ckl sig-bare   | grep -qx failed  || fail "FR-008 exit=143 bare"; ok
+ckl sig-named  | grep -qx failed  || fail "FR-008 exit=143 SIGTERM"; ok
+ckq 'streams["sig-bare"]["exit"]["value"]'   | grep -qx 143 \
+  || fail "FR-008: the bare exit=143 did not parse"; ok
+ckq 'streams["sig-named"]["exit"]["value"]'  | grep -qx 143 \
+  || fail "FR-008: exit=143 SIGTERM did not parse its number"; ok
+ckq 'streams["sig-named"]["signal"]["value"]' | grep -qx SIGTERM \
+  || fail "FR-008: the trailing word is not read as a label"; ok
+ckq 'streams["sig-bare"]["signal"]["grade"]' | grep -qx unknown \
+  || fail "FR-008: an absent signal field is not unknown"; ok
+
+# --- FR-009: alive needs all three corroborations -------------------
+ckh() { ckq "streams[\"$1\"][\"health\"][\"value\"]"; }
+ckh live-p242   | grep -qx alive \
+  || fail "FR-009: a live, corroborated lane is not alive"; ok
+ckh orph-p239   | grep -qx dead \
+  || fail "FR-009: a pid file naming a dead process is not dead"; ok
+ckh reused-p245 | grep -qx dead \
+  || fail "FR-009: a reused pid - live, but started before the lane -
+is not dead"; ok
+ckh start-p240  | grep -qx unknown \
+  || fail "FR-009: no pid and no terminal state is not unknown"; ok
+ckq 'streams["live-p242"]["pgrp"]["value"]' | grep -qE '^[0-9]+$' \
+  || fail "FR-009/§5.4: the process group is not reported beside the
+pid"; ok
+# FR-009: a terminal stream carries not-applicable and KEEPS it - a
+# finished lane has no process to be healthy, and `dead` would read as
+# a new failure. Asserted across two refreshes.
+for _ in 1 2; do
+  ckh fin-p235 | grep -qx not-applicable \
+    || fail "FR-009: a terminal stream is not not-applicable"
+done; ok
+
+# --- FR-010: progress is an event, never the lane log's mtime -------
+ckq 'streams["live-p242"]["progress"]["last"]["source"]' \
+  | grep -q 'ledger' \
+  || fail "FR-010: the newest event is not the ledger row"; ok
+ckq 'len(streams["fin-p235"]["progress"]["events"])' | grep -qvx 0 \
+  || fail "FR-010: the six sources produced no event for the PR run"
+ok
+python3 - "$CK_SNAP" <<'PY' \
+  || fail "FR-010: the six sources are not all read"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+kinds = set()
+for p in s["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            for e in t["progress"]["events"]:
+                kinds.add(e["kind"])
+for want in ("model-call", "incident", "round-posted", "checkpoint",
+             "case"):
+    assert want in kinds, (want, sorted(kinds))
+PY
+ok
+# A six-column row carries no PR and no run id, so it is read as the
+# narrower shape it is rather than mis-indexed into another stream's
+# evidence (§2.2's majority case).
+python3 - "$CK_SNAP" <<'PY' \
+  || fail "FR-010: a six-column row was mis-indexed"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+for p in s["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            for e in t["progress"]["events"]:
+                if e["detail"].get("recipe") == "impl":
+                    raise SystemExit(
+                        "the trailing-column-less row landed on %s"
+                        % t["tag"])
+PY
+ok
+# FR-010: the lane log's mtime moves and no new event appears, so no
+# new progress is reported. The age before and after is the assertion.
+CK_AGE=$(ckq 'streams["live-p242"]["progress"]["age_seconds"]["value"]')
+touch "$CKL/live-p242/log"
+[[ $(ckq 'streams["live-p242"]["progress"]["age_seconds"]["value"]') \
+   == "$CK_AGE" ]] \
+  || fail "FR-010: a log mtime with no new event moved the progress
+age - an mtime moves when a reviewer prints a spinner frame"; ok
+unset CK_AGE
+# §9/§2.3: an eight-hour lane log is far larger than the bounded tail a
+# refresh reads, and §2.1's three header lines are at its HEAD - so a
+# tail-only reader would lose a lane its gsp path, its argv and its
+# start time, and with them its run, its project and its health.
+mkdir -p "$CK/lanes-big/big-p246"
+cp "$CKL/live-p242/log" "$CK/lanes-big/big-p246/log"
+cp "$CKL/live-p242/launch.json" "$CK/lanes-big/big-p246/launch.json"
+python3 -c 'import sys
+with open(sys.argv[1], "a", encoding="utf-8") as fh:
+    for n in range(4000):
+        fh.write("a reviewer prints another line of progress %d\n" % n)
+' "$CK/lanes-big/big-p246/log"
+[[ $(stat -c '%s' "$CK/lanes-big/big-p246/log") -gt 65536 ]] \
+  || fail "the big-log fixture is not bigger than the bounded tail"; ok
+cksnap "$CK/lanes-big" | python3 -c '
+import json, sys
+t = json.load(sys.stdin)["projects"][0]["runs"][0]["streams"][0]
+assert t["started"]["grade"] == "reported", t["started"]
+assert t["gsp"]["value"], t["gsp"]
+assert t["args_line"]["value"] == "loop 242", t["args_line"]' \
+  || fail "§2.1: the launch: header lines were lost to the bounded
+tail read - the head and the tail are two reads, not one"; ok
+
+# --- FR-011: an expected wait is `waiting`, never a stall -----------
+ckq 'streams["wait-p244"]["waiting"]["value"]' | grep -qx True \
+  || fail "FR-011: the quota-wait log lines did not read as waiting"
+ok
+ckq 'streams["wait-p244"]["wait_reason"]["value"]["budget_minutes"]' \
+  | grep -qx 90 \
+  || fail "FR-011: the budget was not read from the lane's own line"
+ok
+ckq 'streams["wait-p244"]["wait_reason"]["value"]["budget_minutes_left"]' \
+  | grep -qx 72 \
+  || fail "FR-011: the remaining budget line was not read"; ok
+ckq 'streams["wait-p244"]["stall_suspected"]["value"]' | grep -qx False \
+  || fail "FR-011: a waiting stream was also stall-suspected - the
+whole point of the value is that an expected wait is not a stall"; ok
+ckq 'streams["wait-p244"]["state"]["value"]' | grep -qx waiting \
+  || fail "FR-011: the stream's state is not waiting"; ok
+
+# --- FR-012: the threshold is timeout_for, and no second table ------
+python3 - "$CK/cockpit_mod.py" "$repo/bin/gsp" <<'PY' \
+  || fail "FR-012: the helper's thresholds and bin/gsp's timeout_for
+disagree"
+import importlib.util, re, subprocess, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+src = open(sys.argv[2], encoding="utf-8").read()
+body = re.search(r"\ntimeout_for\(\) \{.*?\n\}\n", src, re.S).group(0)
+# Every recipe `timeout_for` names, and the catch-all, read out of the
+# function's own arms - so a value changed there reds this case rather
+# than drifting silently into a second table of seconds.
+arms = {}
+for names, secs in re.findall(r"^    ([a-z|*-]+)\)\s+printf (\d+)",
+                              body, re.M):
+    for name in names.split("|"):
+        arms[name] = int(secs)
+default = arms.pop("*")
+assert default == mod.TIMEOUT_DEFAULT, (default, mod.TIMEOUT_DEFAULT)
+assert arms == mod.TIMEOUTS, (sorted(arms.items()),
+                              sorted(mod.TIMEOUTS.items()))
+# FR-012: the override is honoured through timeout_for's own input,
+# read from the LANE's recorded environment and not the cockpit's.
+assert mod.timeout_for("impl", {}) == 5400
+assert mod.timeout_for("impl", {"GSP_TIMEOUT_IMPL": "90"}) == 90
+assert mod.timeout_for("pr-fix", {"GSP_TIMEOUT_PR_FIX": "7"}) == 7
+assert mod.timeout_for(None, {}) == mod.TIMEOUT_DEFAULT
+assert mod.timeout_for("no-such-recipe", {}) == mod.TIMEOUT_DEFAULT
+PY
+ok
+ckq 'streams["stall-p243"]["stall_threshold_seconds"]["value"]' \
+  | grep -qx 1500 \
+  || fail "FR-012: the threshold is not timeout_for(pr-review)"; ok
+
+# --- FR-013: stall-suspected, and its clock_continuity basis --------
+ckq 'streams["stall-p243"]["stall_suspected"]["value"]' | grep -qx True \
+  || fail "FR-013: a live process whose last event is older than its
+own threshold is not stall-suspected"; ok
+ckq 'streams["stall-p243"]["state"]["value"]' | grep -qx stall-suspected \
+  || fail "FR-013: the stream's state is not stall-suspected"; ok
+ckq 'streams["live-p242"]["stall_suspected"]["value"]' | grep -qx False \
+  || fail "FR-013: a lane with fresh progress read as stalled"; ok
+ckq 'streams["fin-p235"]["stall_suspected"]["value"]' | grep -qx False \
+  || fail "FR-013: a terminal lane read as stalled - health must be
+alive for the value to hold"; ok
+# FR-013: a one-shot CLI invocation has no previous (wall, monotonic)
+# pair, so it reports `unknown` and never a confirmed continuity.
+printf '%s' "$CK_JSON" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+assert s["clock"]["continuity"] == "unknown", s["clock"]
+assert s["clock"]["jump_seconds"] is None, s["clock"]' \
+  || fail "FR-013: a one-shot CLI reported a continuity it never
+observed"; ok
+# ...and the TUI's pair, which the next delivery PR holds in UI state,
+# turns a wall-clock jump past the monotonic delta into `observed` with
+# its seconds reported.
+python3 - "$CK/cockpit_mod.py" "$CKL" "$CK_NOW" <<'PY' \
+  || fail "FR-013: a wall-clock jump is not observed from a prior pair"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+now = float(sys.argv[3])
+snap = mod.build_snapshot(sys.argv[2], now=now, monotonic=100.0,
+                          prev=(now - 40.0, 90.0))
+assert snap["clock"]["continuity"] == "observed", snap["clock"]
+assert snap["clock"]["jump_seconds"] == 30, snap["clock"]
+for p in snap["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            assert t["clock_continuity"]["value"] == "observed", t["tag"]
+PY
+ok
+# FR-013: the jump's seconds are SUBTRACTED, not only reported. Thirty
+# seconds the clock gained are thirty seconds the lane did not spend,
+# so a refresh across a jump must not read a working lane as stalled -
+# the case `stall-suspected` exists to avoid getting wrong.
+python3 - "$CK/cockpit_mod.py" "$CKL" "$CK_OLD" <<'PY' \
+  || fail "FR-013: an observed clock jump is reported but not
+subtracted, so a clock that moved reads as a lane that stopped"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+root, old = sys.argv[2], float(sys.argv[3])
+# `stall-p243`'s newest event is its one `pr-review` ledger row, so a
+# refresh ten seconds past that row's own threshold is the whole of
+# this lane's raw age - and a 30-second jump is the only thing that
+# could have put it over.
+threshold = mod.timeout_for("pr-review", None)
+now = old + threshold + 10.0
+
+
+def refresh(prev):
+    snap = mod.build_snapshot(root, now=now, monotonic=100.0, prev=prev)
+    for p in snap["projects"]:
+        for r in p["runs"]:
+            for t in r["streams"]:
+                if t["tag"] == "stall-p243":
+                    return snap, t
+    raise AssertionError("stall-p243 is not in the snapshot")
+
+
+# No prior pair: no jump was observed, and ten seconds past the
+# threshold is a stall on the lane's own evidence.
+snap, raw = refresh(None)
+assert snap["clock"]["jump_seconds"] is None, snap["clock"]
+assert raw["stall_suspected"]["value"] is True, raw["stall_suspected"]
+# The same refresh across a 30-second jump: continuity is `observed`,
+# the seconds are reported, and the age they came off no longer
+# passes the threshold.
+snap, held = refresh((now - 40.0, 90.0))
+assert snap["clock"]["jump_seconds"] == 30, snap["clock"]
+assert held["clock_continuity"]["value"] == "observed", held
+assert held["stall_suspected"]["value"] is False, held["stall_suspected"]
+assert held["state"]["value"] == "running", held["state"]
+# ...and the age an operator READS has the jump off it too, so the
+# number on the row is the lane's own age and not the clock's.
+assert (held["progress"]["age_seconds"]["value"]
+        == int(threshold) - 20), held["progress"]["age_seconds"]
+PY
+ok
+# FR-013: a jump is a displacement and not an event, so the refresh
+# AFTER the one that observed it subtracts it too. A lane that
+# progressed shortly before a 30-minute jump is not stalled on the
+# next ordinary refresh either.
+python3 - "$CK/cockpit_mod.py" "$CKL" "$CK_OLD" <<'PY' \
+  || fail "FR-013: only the refresh that observed the wall-clock jump
+subtracts it, so the next ordinary refresh reads a clock that moved as
+a lane that stopped"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+root, old = sys.argv[2], float(sys.argv[3])
+JUMP = 1800.0
+
+
+def refresh(now, monotonic, prev):
+    snap = mod.build_snapshot(root, now=now, monotonic=monotonic,
+                              prev=prev)
+    for p in snap["projects"]:
+        for r in p["runs"]:
+            for t in r["streams"]:
+                if t["tag"] == "stall-p243":
+                    return snap, t
+    raise AssertionError("stall-p243 is not in the snapshot")
+
+
+# `stall-p243` progressed 60 seconds before the clock gained half an
+# hour, so its raw age is past its own 1500-second threshold while the
+# lane itself has been going for a minute.
+first = old + 60.0 + JUMP
+snap, lane = refresh(first, 100.0, (first - JUMP - 10.0, 90.0))
+assert snap["clock"]["jump_seconds"] == int(JUMP), snap["clock"]
+assert lane["progress"]["age_seconds"]["value"] == 60, lane["progress"]
+assert lane["stall_suspected"]["value"] is False, lane["stall_suspected"]
+# The next refresh is an ordinary one - five seconds on both clocks,
+# no new jump - and holds the previous `clock` block, which is where
+# the half hour the lane did not spend is carried.
+snap2, lane2 = refresh(first + 5.0, 105.0, snap["clock"])
+assert snap2["clock"]["jump_seconds"] is None, snap2["clock"]
+assert snap2["clock"]["jump_total"] == int(JUMP), snap2["clock"]
+assert lane2["clock_continuity"]["value"] == "observed", lane2
+assert lane2["progress"]["age_seconds"]["value"] == 65, lane2["progress"]
+assert lane2["stall_suspected"]["value"] is False, lane2
+assert lane2["state"]["value"] == "running", lane2["state"]
+# ...and a stamp written AFTER the jump owes it nothing, so carrying a
+# jump cannot read a lane that has just progressed as ageless: the
+# boundary in each carried pair is the pre-jump clock's own ceiling.
+carried = snap2["clock"]["jumps"]
+boundary = carried[0][0]
+assert mod.jump_before(boundary, carried) == JUMP, carried
+assert mod.jump_before(boundary + 1.0, carried) == 0.0, carried
+PY
+ok
+
+# --- FR-014: every value carries a grade; no title, no state --------
+python3 - "$CK_SNAP" <<'PY' \
+  || fail "FR-014: a snapshot value carries no grade"
+import json, sys
+GRADES = {"reported", "inferred", "unknown"}
+
+
+def check(node, where):
+    if isinstance(node, dict):
+        if set(node) == {"value", "grade"}:
+            assert node["grade"] in GRADES, (where, node)
+            return
+        for k, v in node.items():
+            check(v, "%s.%s" % (where, k))
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            check(v, "%s[%d]" % (where, i))
+
+
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+check(s, "snapshot")
+# FR-014: `pr<N>.body` holds the body alone, so neither the title nor
+# the state is ever synthesised from it.
+for p in s["projects"]:
+    for r in p["runs"]:
+        assert r["pr_title"]["value"] is None, r["pr_title"]
+        assert r["pr_title"]["grade"] == "unknown", r["pr_title"]
+        assert r["pr_state"]["grade"] == "unknown", r["pr_state"]
+        for t in r["streams"]:
+            assert t["pr_title"]["grade"] == "unknown", t["tag"]
+            assert t["pr_state"]["grade"] == "unknown", t["tag"]
+PY
+ok
+grep -q 'the body alone' "$CKA/pr235.body" \
+  || fail "FR-014: the fixture body file is not the fixture"; ok
+
+# --- FR-015: an unreadable source is stale, and fails no stream -----
+# "cannot read" is its own empty state, distinct from "no lanes" and
+# from "loading" - and a fresh CLI invocation has no prior session, so
+# it emits `unknown` rather than a fabricated carry-over.
+printf 'not a directory\n' > "$CK/not-a-root"
+cksnap "$CK/not-a-root" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+assert s["empty"] == "cannot-read", s["empty"]
+assert s["stale"] is True, s
+assert s["actions_enabled"] is False, s
+assert s["stale_reasons"], s
+assert s["projects"] == [], s["projects"]' \
+  || fail "FR-015/FR-029: an unreadable lanes root is not the
+cannot-read empty state with both actions disabled"; ok
+mkdir -p "$CK/empty-root"
+cksnap "$CK/empty-root" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+assert s["empty"] == "no-lanes", s["empty"]
+assert s["stale"] is False, s
+assert s["actions_enabled"] is True, s' \
+  || fail "FR-015/FR-029: an empty lanes root is not the no-lanes
+empty state, which is NOT the same as cannot-read"; ok
+# FR-044: a single unreadable source stales its OWN stream, turns off
+# its own actions, and leaves every other stream live with its own -
+# no lifecycle moves, no failure is inferred, and the SNAPSHOT stays
+# live, because the lanes root itself was listed (§5.9).
+mkdir -p "$CK/lanes2"
+cp -r "$CKL/fin-p235" "$CKL/live-p242" "$CK/lanes2/"
+printf 'this cache is a file\n' > "$CK/broken-cache"
+python3 - "$CK/lanes2/live-p242/launch.json" "$CK/broken-cache" <<'PY'
+import json, sys
+rec = json.load(open(sys.argv[1], encoding="utf-8"))
+rec["env"]["GSP_CACHE"] = sys.argv[2]
+json.dump(rec, open(sys.argv[1], "w", encoding="utf-8"), indent=2,
+          sort_keys=True)
+PY
+cksnap "$CK/lanes2" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+assert s["stale"] is False, s["stale"]
+assert s["stale_reasons"] == [], s["stale_reasons"]
+assert s["actions_enabled"] is True, s
+assert s["stale_streams"] == 1, s["stale_streams"]
+got = {}
+for p in s["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            got[t["tag"]] = t
+broken = got["live-p242"]
+assert broken["stale"] is True, broken["stale_reasons"]
+# FR-044: ONE reason, naming the source that could not be read.
+assert len(broken["stale_reasons"]) == 1, broken["stale_reasons"]
+assert broken["stale_reasons"][0].endswith("broken-cache"), broken
+assert broken["actions_enabled"] is False, broken
+# No new failure is inferred for the stale stream...
+assert broken["lifecycle"]["value"] in ("running", "orphaned",
+                                        "starting"), broken["lifecycle"]
+assert broken["progress"]["age_seconds"]["grade"] == "unknown", broken
+# ...and the other stream is untouched AND keeps its actions, which is
+# the false mass failure §9 says this clause exists to prevent.
+other = got["fin-p235"]
+assert other["stale"] is False, other["stale_reasons"]
+assert other["actions_enabled"] is True, other
+assert other["lifecycle"]["value"] == "finished", other["lifecycle"]
+assert other["health"]["value"] == "not-applicable", other["health"]' \
+  || fail "FR-044: one unreadable source did not leave the other
+stream live with its actions"; ok
+# ...and the three sources INSIDE a lane directory, one lane each: the
+# log, the status file and the pid file. `launch` writes the first two
+# before it starts the lane, so for a directory that is here both are
+# required, and a stream that has lost one is not a stream this
+# refresh may report as live. Each case is built twice over, missing
+# and mode 000, because an operator hits both.
+mkdir -p "$CK/lanes-bad"
+for _b in no-log no-status no-pid chmod-log chmod-status chmod-pid; do
+  cp -r "$CKL/live-p242" "$CK/lanes-bad/$_b"
+  printf '%s\n' "$CK_LIVE" > "$CK/lanes-bad/$_b/pid"
+done
+rm -f "$CK/lanes-bad/no-log/log"
+rm -f "$CK/lanes-bad/no-status/status"
+# An ABSENT pid file is NOT an unreadable source: it is the normal
+# shape before the lane writes its pid and after the supervisor
+# removes it, so this one must stay the `starting` FR-008 reads.
+rm -f "$CK/lanes-bad/no-pid/pid"
+chmod 000 "$CK/lanes-bad/chmod-log/log"
+chmod 000 "$CK/lanes-bad/chmod-status/status"
+chmod 000 "$CK/lanes-bad/chmod-pid/pid"
+cksnap "$CK/lanes-bad" > "$CK/bad-snap.json"
+python3 - "$CK/bad-snap.json" <<'PY' \
+  || fail "FR-015: an unreadable log, status or pid file inside a lane
+directory is not a stale source with unknown values"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+got = {}
+for p in s["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            got[t["tag"]] = t
+# FR-044 again, with six streams at once: the snapshot stays live
+# because the lanes root was listed, and the header's count is the
+# number of streams that lost a source - not one flag over all of them.
+assert s["stale"] is False, s["stale"]
+assert s["actions_enabled"] is True, s
+assert s["stale_streams"] == 5, s["stale_streams"]
+# Each lost source names ITSELF in the reasons, so an operator reads
+# which file to go and look at - one reason per source, and its own
+# actions off with it (FR-044).
+for tag, name in (("no-log", "log"), ("chmod-log", "log"),
+                  ("no-status", "status"),
+                  ("chmod-status", "status"),
+                  ("chmod-pid", "pid")):
+    t = got[tag]
+    assert t["stale"] is True, (tag, t["stale_reasons"])
+    assert len(t["stale_reasons"]) == 1, (tag, t["stale_reasons"])
+    assert t["stale_reasons"][0].endswith("/" + name), (
+        tag, t["stale_reasons"])
+    assert t["actions_enabled"] is False, (tag, t)
+# The status and pid files are lifecycle's only two sources, so losing
+# either leaves it `unknown` - never the `starting` an absent pid
+# would otherwise infer, and never a failure.
+for tag in ("no-status", "chmod-status", "chmod-pid"):
+    t = got[tag]
+    assert t["lifecycle"]["value"] is None, (tag, t["lifecycle"])
+    assert t["lifecycle"]["grade"] == "unknown", (tag, t["lifecycle"])
+    assert t["health"]["value"] == "unknown", (tag, t["health"])
+    assert t["health"]["grade"] == "unknown", (tag, t["health"])
+    assert t["state"]["grade"] == "unknown", (tag, t["state"])
+    assert t["stall_suspected"]["value"] is False, (tag, t)
+# An unreadable LOG moves no lifecycle - that is the status file's and
+# the pid file's answer, and both are readable here - but it cannot
+# say `waiting` is False either, because the log's own two wait lines
+# are where that is read from.
+for tag in ("no-log", "chmod-log"):
+    t = got[tag]
+    assert t["lifecycle"]["value"] == "running", (tag, t["lifecycle"])
+    assert t["waiting"]["value"] is None, (tag, t["waiting"])
+    assert t["waiting"]["grade"] == "unknown", (tag, t["waiting"])
+    assert t["args_line"]["grade"] == "unknown", (tag, t["args_line"])
+    assert t["preview"] == [], (tag, t["preview"])
+# ...and nothing anywhere is inferred into a failure (FR-015).
+for tag, t in got.items():
+    assert t["lifecycle"]["value"] != "failed", tag
+    assert t["health"]["value"] != "dead", (tag, t["health"])
+# The absent pid file is the one source that is NOT lost: a lane
+# between its status file and its own pid is `starting`, and the
+# stream carries no staleness for it.
+t = got["no-pid"]
+assert t["stale"] is False, t["stale_reasons"]
+assert t["actions_enabled"] is True, t
+assert t["lifecycle"]["value"] == "starting", t["lifecycle"]
+PY
+ok
+chmod 644 "$CK/lanes-bad/chmod-log/log" \
+          "$CK/lanes-bad/chmod-status/status" \
+          "$CK/lanes-bad/chmod-pid/pid"
+unset _b
+
+# --- FR-016: escapes stripped, secret shapes masked -----------------
+mkdir -p "$CK/lanes3/redact"
+cp "$CKL/fin-p235/launch.json" "$CKL/fin-p235/status" "$CK/lanes3/redact/"
+python3 - "$CK/lanes3/redact/log" "$CK/bin/gsp-fixture" "$CK_T0" <<'PY'
+import sys
+lines = [
+    "launch: gsp=%s" % sys.argv[2],
+    "launch: args=loop 235 ",
+    "launch: started=%s" % sys.argv[3],
+    "\x1b[1;31mred\x1b[0m and \x1b[2J a clear",
+    "\x1b]0;a window title\x07after the OSC",
+    "\x1bPdcs payload\x1b\\after the DCS",
+    "single shift \x1bN and \x1bO then bare \x07\x08 bytes",
+    "DASHSCOPE_API_KEY=sk-aaaaaaaaaaaaaaaaaaaaaaaa",
+    "OPENAI_API_KEY: sk-bbbbbbbbbbbbbbbbbbbbbbbb",
+    "token ghp_cccccccccccccccccccc and gho_dddddddddddddddddddd",
+    "pat github_pat_eeeeeeeeeeeeeeeeeeee here",
+    "vendor sk-ffffffffffffffffffffffff here",
+    "Authorization: Bearer ggggggggggggggggggggg",
+    "MY_SERVICE_TOKEN=hhhhhhhhhhhhhhhhhhhh",
+    "SOME_SECRET=iiiiiiiiiiiiiiiiiiii",
+]
+open(sys.argv[1], "w", encoding="utf-8").write("\n".join(lines) + "\n")
+PY
+cksnap "$CK/lanes3" | python3 -c '
+import json, re, sys
+raw = sys.stdin.read()
+s = json.loads(raw)
+preview = "\n".join(s["projects"][0]["runs"][0]["streams"][0]["preview"])
+# Not one escape byte and not one control byte survives...
+assert "\x1b" not in preview, "an escape reached the preview"
+assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f]", preview), preview
+assert "[1;31m" not in preview and "[2J" not in preview, preview
+assert "a window title" not in preview, preview
+assert "dcs payload" not in preview, preview
+# ...and not one secret shape, by value, anywhere in the JSON.
+for secret in ("sk-aaaaaaaaaaaaaaaaaaaaaaaa",
+               "sk-bbbbbbbbbbbbbbbbbbbbbbbb",
+               "ghp_cccccccccccccccccccc",
+               "gho_dddddddddddddddddddd",
+               "github_pat_eeeeeeeeeeeeeeeeeeee",
+               "sk-ffffffffffffffffffffffff",
+               "ggggggggggggggggggggg",
+               "hhhhhhhhhhhhhhhhhhhh",
+               "iiiiiiiiiiiiiiiiiiii"):
+    assert secret not in raw, "a secret reached the snapshot: %s" % secret
+# The mask states WHAT was masked and never how long it was.
+assert "redacted" in preview, preview
+assert not re.search(r"redacted[^>]*\d+ (chars|bytes)", preview), preview
+assert "red and" in preview, "the escape strip ate the text too"' \
+  || fail "FR-016: an escape or a secret reached the snapshot"; ok
+
+# --- FR-017/FR-019: three commands, one builder, one address --------
+CK_ID=$(printf '%s' "$CK_JSON" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+for p in s["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            if t["tag"] == "live-p242":
+                print(t["id"])')
+[[ -n $CK_ID ]] || fail "FR-017: a stream carries no address"; ok
+[[ $(awk -F/ '{print NF}' <<<"$CK_ID") == 3 ]] \
+  || fail "FR-017: the address is not <project>/<run>/<stream>:
+$CK_ID"; ok
+python3 "$CKH" --root "$CKL" --now "$CK_NOW" inspect "$CK_ID" \
+  > "$CK/inspect.txt" \
+  || fail "FR-017: inspect refused its own published address"; ok
+python3 "$CKH" --root "$CKL" --now "$CK_NOW" events "$CK_ID" \
+  > "$CK/events.txt" \
+  || fail "FR-017: events refused its own published address"; ok
+python3 "$CKH" --root "$CKL" --now "$CK_NOW" snapshot \
+  > "$CK/text.txt" \
+  || fail "FR-017: the bare snapshot face failed"; ok
+# FR-019: the two faces agree value by value, over ONE snapshot, which
+# is a property of the single builder and not a claim about it.
+python3 - "$CK/inspect.txt" "$CK/events.txt" "$CK/text.txt" \
+         "$CK_ID" <<'PY' || fail "FR-019: the faces disagree"
+import json, subprocess, sys
+inspect = open(sys.argv[1], encoding="utf-8").read()
+events = open(sys.argv[2], encoding="utf-8").read()
+text = open(sys.argv[3], encoding="utf-8").read()
+ident = sys.argv[4]
+assert ident in text, "the text face does not show the row's id"
+fields = dict(line.strip().split("=", 1)
+              for line in inspect.splitlines() if "=" in line
+              and line.startswith("  "))
+assert fields["lifecycle"] == "running", fields["lifecycle"]
+assert fields["health"] == "alive", fields["health"]
+assert fields["state"] == "running", fields["state"]
+assert fields["lifecycle"] in text, "the two faces print two states"
+# `events` prints the stream's events NEWEST LAST, and every one of
+# them is in the snapshot's own list for that stream.
+rows = [r for r in events.splitlines() if r.strip()]
+stamps = [r.split()[0] for r in rows]
+assert stamps == sorted(stamps), stamps
+PY
+ok
+# FR-017: the JSON, the overview and the events are the same document,
+# so a value shared by all three is equal in all three.
+python3 - "$CKH" "$CKL" "$CK_NOW" "$CK_ID" <<'PY' \
+  || fail "FR-017: the three commands disagree on a shared value"
+import json, subprocess, sys
+helper, root, now, ident = sys.argv[1:5]
+base = ["python3", helper, "--root", root, "--now", now]
+doc = json.loads(subprocess.run(base + ["snapshot", "--json"],
+                                capture_output=True, text=True,
+                                check=True).stdout)
+node = None
+for p in doc["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            if t["id"] == ident:
+                node = t
+assert node is not None, ident
+overview = subprocess.run(base + ["inspect", ident], check=True,
+                          capture_output=True, text=True).stdout
+for name in ("lifecycle", "health", "exit", "pid", "run_id"):
+    want = node[name]["value"]
+    want = "unknown" if want is None else str(want)
+    line = "  %s=%s" % (name, want)
+    assert line in overview, (line, overview)
+rows = subprocess.run(base + ["events", ident], check=True,
+                      capture_output=True, text=True).stdout
+assert len([r for r in rows.splitlines() if r.strip()]) \
+    == len(node["progress"]["events"]), rows
+PY
+ok
+# An address that names no node is a refusal, never an empty success.
+set +e
+python3 "$CKH" --root "$CKL" inspect no/such/node >/dev/null 2>&1
+CK_RC=$?
+set -e
+(( CK_RC != 0 )) || fail "FR-017: an unknown address exited 0"; ok
+unset CK_RC
+
+# --- FR-018: no model, no gh, no network, and no write --------------
+# A `gh` on PATH that fails the suite the moment it is invoked, and a
+# `goose` beside it: the refresh must not reach either.
+for _n in gh goose curl wget; do
+  printf '#!/usr/bin/env bash\ntouch "%s/%s.called"\nexit 1\n' \
+    "$CK" "$_n" > "$CK/shim/$_n"
+  chmod 755 "$CK/shim/$_n"
+done; unset _n
+# The whole fixture tree, before and after, by content and by mode -
+# the refresh path makes NO write of any kind.
+ckstate() {
+  find "$CKL" -printf '%P %m %s\n' | LC_ALL=C sort
+}
+ckstate > "$CK/before.txt"
+PATH="$CK/shim:$PATH" python3 "$CKH" --root "$CKL" --now "$CK_NOW" \
+  snapshot --json > "$CK/under-shim.json" \
+  || fail "FR-018: the refresh failed under the offline shims"; ok
+ckstate > "$CK/after.txt"
+diff "$CK/before.txt" "$CK/after.txt" >/dev/null \
+  || fail "FR-018: the refresh modified the fixture tree:
+$(diff "$CK/before.txt" "$CK/after.txt")"; ok
+for _n in gh goose curl wget; do
+  [[ ! -e $CK/$_n.called ]] \
+    || fail "FR-018: the refresh invoked $_n"
+done; unset _n; ok
+[[ -s $CK/under-shim.json ]] \
+  || fail "FR-018: the refresh under the shims printed nothing"; ok
+
+# --- FR-020: the §11 scenarios, at the scale the owner named --------
+# Fifty streams with long names: FR-020's own assertion is that the
+# tree renders, and §9's is that a refresh over it stays a bounded set
+# of stats and tail reads.
+mkdir -p "$CK/lanes50"
+for _i in $(seq 1 50); do
+  _t=$(printf 'a-very-long-lane-tag-that-truncates-in-a-tree-%02d' "$_i")
+  mkdir -p "$CK/lanes50/$_t"
+  cp "$CKL/fin-p235/log" "$CKL/fin-p235/status" "$CK/lanes50/$_t/"
+  sed "s/\"tag\": \"[^\"]*\"/\"tag\": \"$_t\"/" \
+    "$CKL/fin-p235/launch.json" > "$CK/lanes50/$_t/launch.json"
+done; unset _i _t
+cksnap "$CK/lanes50" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+n = sum(len(r["streams"]) for p in s["projects"] for r in p["runs"])
+assert n == 50, n' \
+  || fail "FR-020: a 50-stream tree does not resolve"; ok
+[[ $(python3 "$CKH" --root "$CK/lanes50" --now "$CK_NOW" snapshot \
+      | wc -l) -ge 50 ]] \
+  || fail "FR-020: a 50-stream tree does not render a row per stream"
+ok
+# H-01: no file this unit adds carries a line past 80 columns. python3
+# and not awk, because a byte-counting awk reads this file's own `§`
+# as two columns it does not occupy.
+for _f in "$CKH" "$repo/tests/cockpit"; do
+  CK_WIDE=$(python3 -c 'import io,sys
+for n, line in enumerate(io.open(sys.argv[1], encoding="utf-8"), 1):
+    w = len(line.rstrip("\n"))
+    if w > 80: print("%s:%d is %d columns" % (sys.argv[1], n, w))' "$_f")
+  [[ -z $CK_WIDE ]] || fail "FR-020/H-01: over 80 columns: $CK_WIDE"
+done; unset _f CK_WIDE; ok
+
+# --- FR-039: the manifest row, and the INSTALL.md line beside it ----
+grep -qx 'libexec/gsp-cockpit' "$repo/install-manifest.txt" \
+  || fail "FR-039: install-manifest.txt has no libexec/gsp-cockpit
+row"; ok
+grep -qx 'install -Dm755 libexec/gsp-cockpit ~/.local/libexec/gsp-cockpit' \
+  "$repo/INSTALL.md" \
+  || fail "FR-039: INSTALL.md does not install the helper 755, which
+tests/install's FR-008 checker compares against the manifest"; ok
+
+# --- FR-001 again: the command surface bin/gsp exposes --------------
+# `gsp help` prints the command, which is what FR-038's drift guard
+# reads and what a skill pointer in a later PR may then name.
+CK_HELP="$CK/help.txt"
+GSP_NO_DRIFT_CHECK=1 GSP_REPO=fixture/repo GSP_CACHE="$CK/help-cache" \
+  GSP_LIBEXEC_DIR="$repo/libexec" bash "$repo/bin/gsp" --help \
+  > "$CK_HELP" 2>&1 || true
+grep -q '^  gsp cockpit' "$CK_HELP" \
+  || fail "FR-001: gsp help does not print the cockpit command"; ok
+for _w in snapshot inspect events; do
+  grep -q "gsp cockpit  $_w" "$CK_HELP" \
+    || fail "FR-001: gsp help names no cockpit $_w row"
+done; unset _w; ok
+GSP_NO_DRIFT_CHECK=1 GSP_REPO=fixture/repo GSP_CACHE="$CK/help-cache" \
+  GSP_LIBEXEC_DIR="$repo/libexec" bash "$repo/bin/gsp" cockpit --help \
+  > "$CK/subhelp.txt" 2>&1 \
+  || fail "FR-001: gsp cockpit --help exited non-zero"; ok
+for _w in snapshot inspect events record-launch; do
+  grep -q -- "$_w" "$CK/subhelp.txt" \
+    || fail "FR-001: the cockpit usage names no $_w"
+done; unset _w; ok
+# A subcommand this arm does not implement is the usage line, never a
+# silent pass-through into the helper.
+set +e
+GSP_NO_DRIFT_CHECK=1 GSP_REPO=fixture/repo GSP_CACHE="$CK/help-cache" \
+  GSP_LIBEXEC_DIR="$repo/libexec" bash "$repo/bin/gsp" cockpit nonesuch \
+  > "$CK/badsub.txt" 2>&1
+CK_RC=$?
+set -e
+(( CK_RC != 0 )) \
+  || fail "FR-001: an unknown cockpit subcommand exited 0"; ok
+grep -q 'usage: gsp cockpit' "$CK/badsub.txt" \
+  || fail "FR-001: an unknown cockpit subcommand did not print the
+usage line"; ok
+# FR-021: the BARE arm is the TUI, so it passes through rather than
+# printing that usage line. The gate has no tty, which is exactly the
+# case FR-027's "never crashes" has to cover at this end: one named
+# line and a non-zero exit, never a traceback.
+set +e
+TERM=dumb GSP_NO_DRIFT_CHECK=1 GSP_REPO=fixture/repo \
+  GSP_CACHE="$CK/help-cache" LAUNCH_DIR="$CKL" \
+  GSP_LIBEXEC_DIR="$repo/libexec" bash "$repo/bin/gsp" cockpit \
+  < /dev/null > "$CK/bare.txt" 2>&1
+CK_RC=$?
+set -e
+! grep -q 'usage: gsp cockpit' "$CK/bare.txt" \
+  || fail "FR-021: the bare cockpit arm printed the usage line instead
+of starting the TUI"; ok
+! grep -q 'Traceback' "$CK/bare.txt" \
+  || fail "FR-021: the bare cockpit arm crashed without a tty:
+$(cat "$CK/bare.txt")"; ok
+grep -q 'needs a terminal' "$CK/bare.txt" \
+  || fail "FR-021: the bare cockpit arm named no reason without a
+tty: $(cat "$CK/bare.txt")"; ok
+(( CK_RC != 0 )) \
+  || fail "FR-021: the bare cockpit arm exited 0 with no tty"; ok
+unset CK_RC
+# FR-002: the arm resolves the helper the two-location way every helper
+# above it does, and through no override of its own.
+grep -q 'GSP_COCKPIT_LIB' "$repo/bin/gsp" \
+  && fail "FR-002: bin/gsp introduced a GSP_COCKPIT_LIB override -
+ENS-GSP-SKEPTIC-001 FR-043 freezes the GSP_* namespace"; ok
+sed -n '/^COCKPIT_LIB=/,/^done$/p' "$repo/bin/gsp" \
+  | grep -c 'gsp-cockpit' | grep -qx 2 \
+  || fail "FR-002: the gsp-cockpit lookup is not the two-location
+form"; ok
+# FR-002: the lanes root reaches the helper from LAUNCH_DIR alone.
+( cd "$CK" && LAUNCH_DIR="$CKL" python3 "$CKH" snapshot --json ) \
+  | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+assert s["lanes_root"].endswith("/lanes"), s["lanes_root"]
+assert s["projects"], "LAUNCH_DIR was not read"' \
+  || fail "FR-002: LAUNCH_DIR is not the lanes root"; ok
+
+# FR-002: `gsp status`, `gsp usage`, `gsp retro`, `gsp incidents`,
+# `gsp metrics` and `gsp case` are untouched by this unit - the arm is
+# new and owns no existing report (§0.2).
+for _c in status usage retro incidents metrics case; do
+  ! grep -q 'COCKPIT_LIB' \
+      <(sed -n "/^$_c)/,/^  ;;/p" "$repo/bin/gsp") \
+    || fail "FR-002: the $_c arm now reads COCKPIT_LIB"
+done; unset _c; ok
+
+
+# =====================================================================
+# The terminal UI (FR-021 to FR-029), section 11's second delivery PR
+#
+# Every case below is HEADLESS: it imports the helper as a module and
+# drives `render`, `render_cells` and `apply_key` directly, so no case
+# needs a terminal, a tty or a `curses` initialisation in the gate
+# (FR-021). The scenarios §11 names that concern the screen are each
+# driven from a fixture: fifty streams with long names and a stable
+# selection, the resize from 160 to 80 to 45, monochrome and ASCII,
+# the three empty states, a stale snapshot, and missing context.
+# =====================================================================
+
+# --- FR-021: `render` is pure, and `curses` lives in the driver -----
+# The module-level imports stay the stdlib set the FR-001 case above
+# fixed; `curses` may be named ONLY inside the driver's own importer,
+# so importing this module for the read model costs no terminal
+# library and `render` can hold no `curses` call.
+python3 - "$CKH" <<'PY' || fail "FR-021: curses is not confined"
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+drivers, top = set(), set()
+for node in tree.body:
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        for alias in getattr(node, "names", []):
+            top.add(alias.name.split(".")[0])
+        top.add((getattr(node, "module", "") or "").split(".")[0])
+assert "curses" not in top, "curses is imported at module scope"
+for node in ast.walk(tree):
+    if not isinstance(node, ast.FunctionDef):
+        continue
+    for inner in ast.walk(node):
+        if isinstance(inner, ast.Import):
+            if any(a.name.split(".")[0] == "curses" for a in inner.names):
+                drivers.add(node.name)
+assert drivers == {"_curses"}, sorted(drivers)
+# ...and no function that renders may so much as NAME curses, read a
+# file or read the clock: FR-021 fixes `render` as pure.
+pure = {"render", "render_cells", "render_spans", "tree_nodes",
+        "row_cells", "apply_key", "split_rows", "list_rows",
+        "preview_rows", "stream_overview", "header_cells",
+        "footer_rows", "hint_rows", "plan_rows", "confirm_rows",
+        "_action_key", "_confirm_key", "help_rows", "target_command"}
+banned = {"curses", "open", "listdir", "stat", "time", "monotonic",
+          "getenv", "environ", "popen", "system", "kill"}
+for node in ast.walk(tree):
+    if not isinstance(node, ast.FunctionDef) or node.name not in pure:
+        continue
+    for inner in ast.walk(node):
+        name = None
+        if isinstance(inner, ast.Name):
+            name = inner.id
+        elif isinstance(inner, ast.Attribute):
+            name = inner.attr
+        if name in banned:
+            raise SystemExit("%s() names %s" % (node.name, name))
+# FR-021 names `render` as the function the driver paints the rows of,
+# so the driver has to CALL it: a driver that painted `render_cells`
+# instead would leave the pure `list[str]` contract exercised only by
+# this suite. `render_spans` carries the hue beside those rows and is
+# the one other renderer the driver may call.
+loop = next(node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "_loop")
+called = {inner.func.id for inner in ast.walk(loop)
+          if isinstance(inner, ast.Call) and isinstance(inner.func, ast.Name)}
+assert "render" in called, sorted(called)
+assert "render_cells" not in called, sorted(called)
+assert "_paint" in called, sorted(called)
+PY
+ok
+# Nothing in this unit may signal, start or stop a process: that is
+# how `q` leaves every lane running (FR-028) and how the refresh
+# path's prohibition is kept (FR-018). The ONE `os.kill` the module
+# holds is §5.4's liveness probe, which sends signal 0 and therefore
+# sends nothing - so the check reads the signal argument rather than
+# the call's name.
+! grep -qE '\b(killpg|signal\.|Popen|os\.system|os\.fork|os\.exec)' \
+    "$CKH" \
+  || fail "FR-028: the helper can signal or start a process"; ok
+python3 - "$CKH" <<'PY' || fail "FR-028: an os.kill sends a signal"
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+for node in ast.walk(tree):
+    if not isinstance(node, ast.Call):
+        continue
+    func = node.func
+    if not (isinstance(func, ast.Attribute) and func.attr == "kill"):
+        continue
+    assert len(node.args) == 2, ast.dump(node)
+    signal = node.args[1]
+    assert isinstance(signal, ast.Constant) and signal.value == 0, \
+        "os.kill with signal %r on line %d" % (signal, node.lineno)
+PY
+ok
+
+# ckpy <script> : one headless case over the module and the fixture
+# lanes root. `s` is the snapshot, `m` the module, `u` a UI state with
+# every group expanded, and `sel(tag)` the address of a lane's row.
+ckpy() {
+  python3 - "$CK/cockpit_mod.py" "$1" "${2:-$CKL}" "${3:-$CK_NOW}" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+s = m.build_snapshot(sys.argv[3], now=float(sys.argv[4]))
+
+
+def state(ascii_only=False, color=True):
+    u = m.new_ui_state({"color": color, "ascii": ascii_only})
+    u["loading"] = False
+    u["expanded"] = set()
+    for project in s["projects"]:
+        u["expanded"].add(project["id"])
+        for run in project["runs"]:
+            u["expanded"].add("%s/%s" % (project["id"], run["id"]))
+    return u
+
+
+def sel(tag):
+    for project in s["projects"]:
+        for run in project["runs"]:
+            for stream in run["streams"]:
+                if stream["tag"] == tag:
+                    return stream["id"]
+    raise SystemExit("no stream tagged %s" % tag)
+
+
+def tagged(tag):
+    for project in s["projects"]:
+        for run in project["runs"]:
+            for stream in run["streams"]:
+                if stream["tag"] == tag:
+                    return stream
+    raise SystemExit("no stream tagged %s" % tag)
+
+
+u = state()
+exec(open(sys.argv[2], encoding="utf-8").read())
+PY
+}
+ckcase() {   # ckcase <name> <<'PY' ... PY
+  cat > "$CK/case.py"
+  ckpy "$CK/case.py" "${2:-$CKL}" "${3:-$CK_NOW}" \
+    || fail "$1"
+  ok
+}
+
+# --- FR-002: a data-only directory is not a stream ------------------
+# OD-GSP-COCKPIT-001-016: a directory under the lanes root is a stream
+# only if it holds at least one of the files `scripts/launch` writes,
+# so the operator's own notes parked beside the lanes are not read,
+# not listed, and not a reason the snapshot reads stale with its
+# actions off.
+CKD="$CK/lanes-data"
+mkdir -p "$CKD"
+cp -r "$CKL/fin-p235" "$CKL/live-p242" "$CKD/"
+mkdir -p "$CKD/notes/deeper" "$CKD/exports"
+printf 'the operator parked a tree here\n' > "$CKD/notes/README.md"
+printf 'and a file in it\n' > "$CKD/notes/deeper/scratch.txt"
+printf 'and a second directory beside it\n' > "$CKD/exports/dump.json"
+cksnap "$CKD" > "$CK/data-snap.json"
+python3 - "$CK/data-snap.json" <<'PY' \
+  || fail "FR-002: a data-only directory under the lanes root is read,
+listed or counted as a stale reason"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+# The snapshot is live, both actions are on, and nothing anywhere
+# names either directory.
+assert s["stale"] is False, s["stale"]
+assert s["stale_reasons"] == [], s["stale_reasons"]
+assert s["actions_enabled"] is True, s
+assert s["stale_streams"] == 0, s["stale_streams"]
+assert s["empty"] is None, s["empty"]
+tags = sorted(t["tag"] for p in s["projects"] for r in p["runs"]
+              for t in r["streams"])
+assert tags == ["fin-p235", "live-p242"], tags
+blob = json.dumps(s)
+for name in ("notes", "exports", "scratch.txt", "dump.json"):
+    assert name not in blob, name
+PY
+ok
+# ...and the screen agrees with the JSON: no row for either directory,
+# and the header's two counts are both zero (FR-019, FR-023).
+ckcase "FR-002: a data-only directory reaches the screen" "$CKD" <<'PY'
+rows = [n["name"] for n in m.tree_nodes(s, u)]
+assert "notes" not in rows, rows
+assert "exports" not in rows, rows
+assert "fin-p235" in rows and "live-p242" in rows, rows
+head = m.render(s, u, 120, 30)[0]
+assert "live" in head, head
+assert "stale " not in head, head
+assert "attn 0" in head, head
+PY
+# A root holding NOTHING but data-only directories is "no lanes" and
+# not "cannot read": there is nothing unreadable about it (FR-029).
+mkdir -p "$CK/lanes-data-only/notes"
+printf 'only data here\n' > "$CK/lanes-data-only/notes/README.md"
+cksnap "$CK/lanes-data-only" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+assert s["empty"] == "no-lanes", s["empty"]
+assert s["stale"] is False, s
+assert s["actions_enabled"] is True, s
+assert s["projects"] == [], s["projects"]' \
+  || fail "FR-002/FR-029: a root of data-only directories is not the
+no-lanes empty state"; ok
+
+# --- FR-015: an UNLISTABLE lanes root stales the whole snapshot -----
+# The file-for-a-root case above is one way the root cannot be read;
+# this is the other, and the one §11 names: a directory that is there
+# and cannot be listed. Every stream is stale, every action is off,
+# and no stream is failed on the strength of it.
+CKU="$CK/lanes-unlistable"
+mkdir -p "$CKU"
+cp -r "$CKL/fin-p235" "$CKL/live-p242" "$CKU/"
+chmod 000 "$CKU"
+cksnap "$CKU" > "$CK/unlistable-snap.json"
+chmod 755 "$CKU"
+python3 - "$CK/unlistable-snap.json" <<'PY' \
+  || fail "FR-015: an unlistable lanes root is not a wholly stale
+snapshot with every action off and no stream failed"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+assert s["stale"] is True, s["stale"]
+assert s["actions_enabled"] is False, s
+assert s["empty"] == "cannot-read", s["empty"]
+assert len(s["stale_reasons"]) == 1, s["stale_reasons"]
+assert s["lanes_root"] in s["stale_reasons"][0], s["stale_reasons"]
+# "every stream stale" over a fresh CLI invocation, which has no prior
+# session to carry last-known values from: it emits no stream at all
+# rather than a fabricated carry-over, so the count is all of them.
+assert s["projects"] == [], s["projects"]
+assert s["stale_streams"] == 0, s["stale_streams"]
+# ...and no mass failure: no lifecycle, health or state value anywhere
+# says a lane died because the root could not be listed.
+blob = json.dumps(s)
+for word in ("failed", "dead", "orphaned"):
+    assert word not in blob, word
+PY
+ok
+# `actions_off` is the one predicate both actions ask (FR-015/FR-044),
+# so what an unlistable root does to a stream that is NOT its own is
+# measured over the predicate itself: a whole-snapshot staleness turns
+# off a live stream's actions too, and names the root.
+export CK_UNLISTABLE="$CK/unlistable-snap.json"
+ckcase "FR-015: a wholly stale snapshot leaves a stream's actions
+on" <<'PY'
+import json, os
+root = json.load(open(os.environ["CK_UNLISTABLE"], encoding="utf-8"))
+live = tagged("live-p242")
+assert live["actions_enabled"] is True, live
+# ...live where the snapshot is, and off under the stale root, which
+# is FR-015's "disable every action" and not FR-044's one stream.
+assert m.actions_off(s, live) is None, m.actions_off(s, live)
+why = m.actions_off(root, live)
+assert why is not None, why
+assert "the snapshot is stale" in why, why
+assert root["lanes_root"] in why, why
+# ...and the stream-scoped branch is the OTHER one, so the two
+# reasons cannot be mistaken for each other on the screen (FR-044).
+own = dict(live, actions_enabled=False,
+           stale_reasons=["cannot read a source of its own"])
+mine = m.actions_off(s, own)
+assert "this stream is stale" in mine, mine
+assert "the snapshot is stale" not in mine, mine
+PY
+unset CK_UNLISTABLE
+
+# --- FR-043: <tag>.old.<digits> is an attempt, not a stream ---------
+# The operator's drivers rename a finished run `<tag>.old.<ts>` before
+# reusing its tag, so such a directory is an earlier attempt of
+# `<tag>`: hidden under it until it is expanded, and absent from the
+# stream list (OD-GSP-COCKPIT-001-016).
+CKO="$CK/lanes-old"
+mkdir -p "$CKO"
+cp -r "$CKL/fin-p235" "$CKO/ck-b1"
+cp -r "$CKL/fail-p235" "$CKO/ck-b1.old.1796189563"
+cp -r "$CKL/own-p236" "$CKO/ck-b1.old.1796189401"
+# An attempt whose own `status` states no outcome states none: FR-014
+# makes it `unknown`, never the `starting` a lane that has not run yet
+# would read as.
+cp -r "$CKL/start-p240" "$CKO/ck-b1.old.1796189300"
+# A `.old.<digits>` directory holding none of `launch`'s files is not
+# read either: FR-002 binds an attempt directory as it binds a stream.
+mkdir -p "$CKO/ck-b1.old.1796100000"
+printf 'data only\n' > "$CKO/ck-b1.old.1796100000/README.md"
+# ...and a stamp no clock can hold is still an attempt, with an
+# `unknown` time rather than a traceback (FR-027, FR-014).
+cp -r "$CKL/fin-p235" "$CKO/ck-b1.old.99999999999999999999"
+cksnap "$CKO" > "$CK/old-snap.json"
+python3 - "$CK/old-snap.json" <<'PY' \
+  || fail "FR-043: a <tag>.old.<digits> directory is not an attempt of
+<tag> hidden under it"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+assert s["stale"] is False, s["stale"]
+assert s["stale_streams"] == 0, s["stale_streams"]
+streams = {t["tag"]: t for p in s["projects"] for r in p["runs"]
+           for t in r["streams"]}
+# Absent from the stream list, all three of them.
+assert sorted(streams) == ["ck-b1"], sorted(streams)
+kinds = [a["kind"] for a in streams["ck-b1"]["attempts"]]
+assert kinds.count("superseded-dir") == 4, kinds
+old = [a for a in streams["ck-b1"]["attempts"]
+       if a["kind"] == "superseded-dir"]
+# Oldest first, by the stamp the rename put in the name, and each one
+# carries the outcome its OWN status file states and no other.
+assert [a["id"] for a in old] == ["ck-b1.old.1796189300",
+                                  "ck-b1.old.1796189401",
+                                  "ck-b1.old.1796189563",
+                                  "ck-b1.old.99999999999999999999"], old
+assert old[3]["at"]["grade"] == "unknown", old[3]
+assert old[3]["class"]["value"] == "finished", old[3]
+assert old[0]["exit"]["grade"] == "unknown", old[0]
+assert old[0]["class"]["value"] is None, old[0]
+# §5.3's own values, so an `exit=7` attempt is `needs-owner` and not
+# folded into `failed` (FR-008).
+assert old[1]["exit"]["value"] == "7", old[1]
+assert old[1]["class"]["value"] == "needs-owner", old[1]
+assert old[2]["exit"]["value"] == "1", old[2]
+assert old[2]["class"]["value"] == "failed", old[2]
+assert old[0]["at"]["value"].startswith("2026-"), old[0]
+# Every value carries a grade, as every other node's does (FR-014).
+for item in old:
+    for name in ("at", "recipe", "class", "exit", "seconds", "run_id",
+                 "capture"):
+        assert item[name]["grade"] in ("reported", "inferred",
+                                      "unknown"), (name, item)
+# The data-only `.old` directory is not read at all.
+assert "1796100000" not in json.dumps(s), "the data-only .old is read"
+PY
+ok
+# ...and on the screen: hidden until `ck-b1` is expanded, then under
+# it as an attempt row - never beside it (FR-019, FR-023, FR-024).
+ckcase "FR-043: a superseded directory is not an attempt row under its
+own tag" "$CKO" <<'PY'
+shut = m.tree_nodes(s, u)
+names = [n["name"] for n in shut]
+assert "ck-b1" in names, names
+for name in names:
+    assert ".old." not in name, names
+# The tag carries a chevron, because it has attempts to show.
+row = next(n for n in shut if n["name"] == "ck-b1")
+assert row["open"] is False, row
+u["expanded"].add(row["id"])
+open_rows = m.tree_nodes(s, u)
+olds = [n for n in open_rows if n["kind"] == "attempt"
+        and ".old." in n["name"]]
+assert len(olds) == 4, [n["name"] for n in open_rows]
+# An attempt with no outcome on disk renders rather than crashing, and
+# reads `unknown` (FR-014, FR-027's "never crashes").
+assert olds[0]["state"] is None, olds[0]
+grid = m.render(s, u, 120, 30)
+assert any("superseded" in row for row in grid), grid[:12]
+assert olds[1]["state"] == "needs-owner", olds[1]
+assert olds[2]["state"] == "failed", olds[2]
+assert any("needs-owner" in row for row in grid), grid[:12]
+# ...under its tag, and at the attempt depth.
+for node in olds:
+    assert node["parent"] == row["id"], node
+    assert node["depth"] == 3, node
+    assert node["id"].startswith(row["id"] + "/"), node
+assert [n["name"] for n in open_rows if n["kind"] == "stream"] \
+    == ["ck-b1"], open_rows
+# The address the TUI shows is the one `inspect` resolves (FR-017),
+# and the overview behind it names the kind.
+found = m.walk(s).get(olds[0]["id"])
+assert found is not None, olds[0]["id"]
+kind, node = found
+assert kind == "attempt", kind
+text = "\n".join(m.render_node(kind, node))
+assert "superseded-dir" in text, text
+# ...and ping and wake still address a STREAM and not this row, so an
+# earlier attempt is evidence and never a target (FR-030, FR-031).
+target, why = m.resolve_target(s, olds[0]["id"])
+assert target is None, target
+assert "stream" in why, why
+PY
+
+
+# --- FR-043: the attempts are ordered by the stamp, as a number -----
+# The rename stamp is an epoch second, so two of them differ in LENGTH
+# across a power of ten: `1000000000` is one second after `999999999`
+# and sorts BEFORE it as a string. The attempt list promises oldest
+# first, so it orders by the number the stamp is.
+CKN="$CK/lanes-digits"
+mkdir -p "$CKN"
+cp -r "$CKL/fin-p235" "$CKN/ck-d1"
+cp -r "$CKL/own-p236" "$CKN/ck-d1.old.999999999"
+cp -r "$CKL/fail-p235" "$CKN/ck-d1.old.1000000000"
+cksnap "$CKN" > "$CK/digits-snap.json"
+python3 - "$CK/digits-snap.json" <<'DIGITS' \
+  || fail "FR-043: the superseded attempts are ordered by the raw
+directory name and not by the stamp, so a 10-digit stamp leads a
+9-digit one that is older"
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+streams = {t["tag"]: t for p in s["projects"] for r in p["runs"]
+           for t in r["streams"]}
+assert sorted(streams) == ["ck-d1"], sorted(streams)
+old = [a for a in streams["ck-d1"]["attempts"]
+       if a["kind"] == "superseded-dir"]
+assert [a["id"] for a in old] == ["ck-d1.old.999999999",
+                                  "ck-d1.old.1000000000"], old
+# ...and each still carries its OWN outcome, in that order.
+assert [a["class"]["value"] for a in old] == ["needs-owner",
+                                              "failed"], old
+DIGITS
+ok
+
+
+# --- FR-021: the grid is exactly height rows of exactly width -------
+ckcase "FR-021: render does not return a rectangular grid of rows" <<'PY'
+for width, height in ((120, 30), (80, 24), (45, 20), (39, 11), (1, 1)):
+    rows = m.render(s, u, width, height)
+    assert len(rows) == height, (width, height, len(rows))
+    for row in rows:
+        assert len(row) == width, (width, height, len(row), row)
+# FR-021: pure - the same inputs twice give the same rows, and neither
+# argument is mutated by the call.
+before = (dict(u), set(u["expanded"]), repr(s))
+first = m.render(s, u, 120, 30)
+second = m.render(s, u, 120, 30)
+assert first == second, "render is not a function of its arguments"
+assert set(u["expanded"]) == before[1], "render mutated the UI state"
+assert repr(s) == before[2], "render mutated the snapshot"
+# FR-021: the driver paints RENDER's rows. A fake screen records every
+# `addstr`, and what lands on it is `render`'s own text - the spans
+# carry the hue and not one character of their own.
+
+
+class Screen:
+    def __init__(self, width, height):
+        self.size = (height, width)
+        self.cells = [[" "] * width for _ in range(height)]
+
+    def erase(self):
+        pass
+
+    def getmaxyx(self):
+        return self.size
+
+    def addstr(self, y, x, text, attr=0):
+        for offset, char in enumerate(text):
+            self.cells[y][x + offset] = char
+
+    def noutrefresh(self):
+        pass
+
+
+class Curses:
+    error = RuntimeError
+
+    @staticmethod
+    def doupdate():
+        pass
+
+
+for width, height in ((120, 30), (80, 24), (45, 20), (39, 11)):
+    screen = Screen(width, height)
+    rows = m.render(s, u, width, height)
+    m._paint(screen, Curses, rows,
+             m.render_spans(s, u, width, height), {}, False)
+    painted = ["".join(row) for row in screen.cells]
+    assert painted[:-1] == rows[:-1], (width, height, painted[:-1])
+    # The bottom-right cell is the one curses may not be given.
+    assert painted[-1] == rows[-1][:-1] + " ", (painted[-1], rows[-1])
+PY
+
+# --- FR-022: the 32-38% tree and the four tab labels, at 120 -------
+ckcase "FR-022: the split layout is not §6.3's" <<'PY'
+assert m.layout_for(120, 30) == "split", m.layout_for(120, 30)
+width = m.tree_width(120, "split")
+assert 120 * 0.32 <= width <= 120 * 0.38, width
+rows = m.render(s, u, 120, 30)
+# The border column sits at the tree's own width, on every body row.
+bar = m.mark(m.BAR_MARK, u)
+for row in rows[1:-2]:
+    assert row[width] == bar, (width, row)
+# FR-022: the four tabs, in §6.3's order, all on the rule row.
+head = rows[1][width + 1:]
+for index, name in enumerate(m.TABS):
+    assert name in head, (name, head)
+assert m.TABS == ("Overview", "Events", "Log", "Plan"), m.TABS
+order = [head.index(name) for name in m.TABS]
+assert order == sorted(order), order
+# FR-022: a project, a run and a stream are on the tree, and an
+# attempt is HIDDEN until its stream is expanded.
+tree = [row[:width] for row in rows]
+assert any("pr235" in row for row in tree), tree
+assert not any("row-1" in row for row in tree), tree
+u2 = state()
+u2["selected"] = sel("fin-p235")
+u2["expanded"].add(u2["selected"])
+tree2 = [row[:width] for row in m.render(s, u2, 120, 30)]
+assert any("row-" in row or "attempt-" in row for row in tree2), tree2
+PY
+
+# --- FR-023: the header, the footer and the four-field row shape ----
+ckcase "FR-023: the header, footer or row shape is not §6.3's" <<'PY'
+u["selected"] = sel("own-p236")
+rows = m.render(s, u, 120, 30)
+header = rows[0]
+# The project and the run of the selected row, the live-or-stale
+# state, and the attention count.
+assert header.startswith("cockpit "), header
+assert u["selected"].split("/")[0] in header, header
+assert "run pr236" in header, header
+assert "live" in header, header
+assert "attn %d" % s["attention"] in header, (header, s["attention"])
+# ...and `stale` in its place when the snapshot is stale, which is a
+# word and not only a hue (FR-026).
+stale = dict(s)
+stale["stale"] = True
+assert "stale" in m.render(stale, u, 120, 30)[0], "no stale word"
+# The footer carries the keys that apply now, and always the four the
+# tail reserves - the two actions among them (FR-037).
+footer = rows[-1]
+for want in ("j/k", "h/l", "tab", "p ping", "w wake", "? help",
+             "q quit"):
+    assert want in footer, (want, footer)
+# FR-023's row shape, in order: a symbol, the name, a compact state,
+# and the age of the last progress event.
+width = m.tree_width(120, "split")
+row = next(r[:width] for r in rows if "own-p236" in r[:width])
+symbol = m.STATE_SYMBOL["needs-owner"][0]
+assert row.index(symbol) < row.index("own-p236"), row
+assert row.index("own-p236") < row.index("needs-owner"), row
+assert row.rstrip().endswith("-") or row.rstrip()[-1].isdigit() \
+    or row.rstrip().endswith("s"), row
+# FR-023 binds the header and the footer at EVERY width §6.4 renders,
+# not only at 120: the four header fields and every key that applies
+# now are all present across §6.4's compact band too, where the keys
+# take a second and a third chrome row rather than going missing.
+for width in (40, 45, 79, 80, 120):
+    grid = m.render(s, u, width, 24)
+    head = grid[0]
+    assert head.startswith("cockpit "), (width, head)
+    assert "run " in head, (width, head)
+    assert "live" in head, (width, head)
+    assert "attn %d" % s["attention"] in head, (width, head)
+    # ...and the project, down to the one column 40 leaves it.
+    assert u["selected"].split("/")[0][:1] in head, (width, head)
+    foot = m.footer_rows(u, width)
+    chrome = ["".join(c["text"] for c in row) for row in foot]
+    for want in ("j/k", "h/l", "tab", "enter", "1-4", "/ find",
+                 "! attn", "p ping", "w wake", "? help", "q quit"):
+        assert want in "\n".join(chrome), (width, want, chrome)
+    assert grid[-len(foot):] == chrome, (width, chrome)
+# A long run id does not push the state or the count off the header:
+# the two NAMES give up their columns, never the two fields no row
+# can be read for.
+crowded = "a-long-project-id/a-run-id-long-enough-to-crowd/s"
+for width in (40, 41, 45, 79):
+    head = "".join(c["text"]
+                   for c in m.header_cells(s, u, width, crowded))
+    assert len(head) == width, (width, head)
+    assert "attn %d" % s["attention"] in head, (width, head)
+    assert "live" in head, (width, head)
+    assert head.startswith("cockpit a"), (width, head)
+# The assertions above spend whatever count the fixture happens to
+# carry, so the case that clipped is pinned on its own: a two-digit
+# count behind a run at exactly §6.3's twelve, at the narrowest width
+# §6.4 renders. A header that clipped would end `attn 1` or `attn `.
+loud = dict(s, attention=12)
+head = "".join(c["text"]
+               for c in m.header_cells(loud, u, 40, "p/twelve-chars/s"))
+assert len(head) == 40, head
+assert head.endswith("attn 12"), head
+assert "live" in head, head
+assert "run twelve" in head, head
+# ...and the age is the stream's OWN age, formatted once (FR-010).
+live = next(r[:width] for r in m.render(s, u, 120, 30)
+            if "live-p242" in r[:width])
+age = tagged("live-p242")["progress"]["age_seconds"]["value"]
+assert m.age_text(age)[:6] in live, (m.age_text(age), live)
+PY
+
+# --- FR-024: fifty streams, long names, a stable selection ----------
+# §11's own scenario. The refresh changes every state and the fixture
+# still keeps its selection and its row order.
+cp -r "$CK/lanes50" "$CK/lanes50b"
+for _i in $(seq 1 50); do
+  _t=$(printf 'a-very-long-lane-tag-that-truncates-in-a-tree-%02d' "$_i")
+  # every state changed: finished -> failed, and a live-looking pid
+  printf 'exit=%d\nDONE\n' "$(( _i % 2 + 1 ))" \
+    > "$CK/lanes50b/$_t/status"
+done; unset _i _t
+ckcase "FR-024: the selection or the row order did not survive a
+refresh that changed every state" "$CK/lanes50" <<'PY'
+import importlib.util
+nodes = m.tree_nodes(s, u)
+streams = [n for n in nodes if n["kind"] == "stream"]
+assert len(streams) == 50, len(streams)
+u["selected"] = streams[27]["id"]
+width = m.tree_width(120, "split")
+name = streams[27]["name"]
+before = m.render(s, u, 120, 40)
+picked = [r for r in before if r[:1] == ">"]
+assert len(picked) == 1, picked
+assert name[:12] in picked[0], picked[0]
+assert "finished" in picked[0], picked[0]
+# The same tree, after a refresh in which EVERY state changed.
+other = m.build_snapshot(s["lanes_root"] + "b", now=s["refreshed_at"])
+after = m.tree_nodes(other, u)
+assert [n["id"] for n in after] == [n["id"] for n in nodes], "reordered"
+assert m.selected_id(after, u) == u["selected"], "the selection moved"
+rows = m.render(other, u, 120, 40)
+picked2 = [r for r in rows if r[:1] == ">"]
+assert len(picked2) == 1, picked2
+assert "failed" in picked2[0], picked2[0]
+assert name[:12] in picked2[0], picked2[0]
+# A long name TRUNCATES in the tree and appears WHOLE in the preview.
+tag = name
+assert len(tag) > width, (len(tag), width)
+assert tag not in picked2[0][:width], "the long name did not truncate"
+assert m.mark(m.ELLIPSIS, u) in picked2[0][:width], picked2[0]
+whole = [r for r in rows if tag in r[width:]]
+assert len(whole) == 1, (tag, [r[width:] for r in rows])
+PY
+# FR-024: finished groups are collapsed by default, and the attention
+# filter keeps a match's ancestors visible so the match is reachable.
+ckcase "FR-024: the default expansion or the attention filter is
+wrong" <<'PY'
+fresh = m.new_ui_state()
+fresh["loading"] = False
+fresh["expanded"] = m.default_expanded(s)
+# No stream is expanded by default: attempts are hidden until asked
+# for (FR-022).
+for project in s["projects"]:
+    for run in project["runs"]:
+        for stream in run["streams"]:
+            assert stream["id"] not in fresh["expanded"], stream["tag"]
+# A run whose every stream is finished stays shut; one with a live or
+# failed member is open.
+ids = {}
+for project in s["projects"]:
+    for run in project["runs"]:
+        states = {t["state"]["value"] for t in run["streams"]}
+        ids["%s/%s" % (project["id"], run["id"])] = states
+for name, states in ids.items():
+    want = any(x != "finished" for x in states)
+    assert (name in fresh["expanded"]) is want, (name, states)
+# The attention filter: every row it keeps is an attention stream or
+# the ancestor of one, and every attention stream is reachable.
+filtered = m.apply_key(u, "!", s)
+assert filtered["attention_only"] is True, filtered
+assert "attention filter: on" in filtered["status"], filtered["status"]
+rows = m.tree_nodes(s, filtered)
+kept = [r for r in rows if r["kind"] == "stream"]
+want = [t["tag"] for project in s["projects"] for run in project["runs"]
+        for t in run["streams"] if m.stream_attention(t)]
+assert sorted(r["name"] for r in kept) == sorted(want), (kept, want)
+assert want, "the fixture holds no attention stream"
+for row in kept:
+    chain = [r["id"] for r in rows]
+    assert row["parent"] in chain, (row["parent"], chain)
+    parent = next(r for r in rows if r["id"] == row["parent"])
+    assert parent["parent"] in chain, parent
+# ...and the header's own count is the same predicate (FR-023).
+assert s["attention"] == len(want), (s["attention"], want)
+PY
+
+# --- FR-025: Overview's fields, and the exact absence phrase --------
+ckcase "FR-025: Overview does not carry §6.3's fields" <<'PY'
+u["selected"] = sel("wait-p244")
+u["tab"] = "Overview"
+width = m.tree_width(120, "split")
+pane = [r[width + 1:] for r in m.render(s, u, 120, 40)]
+text = "\n".join(pane)
+for want in ("objective", "step", "health", "progress", "blocker",
+             "outcome", "recent events"):
+    assert want in text, (want, text)
+# the objective is the run and the command, both the snapshot's own
+assert "PR 244" in text and "loop 244" in text, text
+# the progress evidence carries its AGE and its EXACT timestamp
+node = tagged("wait-p244")
+last = node["progress"]["last"]
+assert last["time"] in text, (last["time"], text)
+assert m.age_text(node["progress"]["age_seconds"]["value"]) in text, text
+# the wait reason is shown WITH the wait - never a bare `waiting`
+assert "waiting" in text, text
+reason = node["wait_reason"]["value"]
+assert reason["evidence"] in text, (reason, text)
+assert reason["budget_minutes"] == 90, reason
+# ...and the last command's outcome
+assert "no exit code written yet" in text, text
+# FR-025: an absence reads the exact phrase, and no model is called.
+assert m.NO_CONTEXT == "No context reported", m.NO_CONTEXT
+PY
+# §11's "missing context" scenario: a lane with no record, no args
+# line and no evidence at all. Its Overview prints the phrase and
+# nothing is guessed in its place.
+mkdir -p "$CK/lanes-bare/no-context"
+: > "$CK/lanes-bare/no-context/log"
+ckcase "FR-025: a contextless stream does not print the exact phrase" \
+  "$CK/lanes-bare" <<'PY'
+u["selected"] = sel("no-context")
+width = m.tree_width(120, "split")
+rows = m.render(s, u, 120, 30)
+pane = "\n".join(r[width + 1:] for r in rows)
+assert m.NO_CONTEXT in pane, pane
+node = tagged("no-context")
+assert node["command"]["grade"] == "unknown", node["command"]
+assert node["progress"]["events"] == [], node["progress"]
+# Every tab says so, and none of them invents a value.
+for index, tab in enumerate(m.TABS, 1):
+    u["tab"] = tab
+    body = "\n".join(r[width + 1:]
+                     for r in m.render(s, u, 120, 30)[2:-2])
+    assert m.NO_CONTEXT in body, (tab, body)
+PY
+
+# --- FR-026: colour plus a symbol or a word; NO_COLOR and ASCII -----
+ckcase "FR-026: a state is carried by hue alone" <<'PY'
+# Every state this unit can show carries its own word, and no two
+# states share one - which is what the monochrome rendering states.
+words = [m.STATE_WORD[k] for k in m.STATE_WORD]
+assert len(set(words)) == len(words), sorted(words)
+assert set(m.STATE_COLOR) == set(m.STATE_WORD) == set(m.STATE_SYMBOL), \
+    sorted(set(m.STATE_WORD) ^ set(m.STATE_COLOR))
+# §6.5's five colours, and no sixth.
+assert set(m.STATE_COLOR.values()) <= {m.GRAY, m.CYAN, m.GREEN,
+                                       m.AMBER, m.RED}, m.STATE_COLOR
+# The MONOCHROME ASCII rendering of each state is distinct, which is
+# FR-026's own acceptance - asserted over the rendered rows, not over
+# the table above.
+plain = state(ascii_only=True, color=False)
+seen = {}
+for project in s["projects"]:
+    for run in project["runs"]:
+        for stream in run["streams"]:
+            plain["selected"] = stream["id"]
+            row = next(r for r in m.render(s, plain, 120, 40)
+                       if r[:1] == ">")
+            value = stream["state"]["value"]
+            cut = row[:m.tree_width(120, "split")]
+            # A stream sits at depth 2, so its symbol is at column 6
+            # and its compact state is the row's own state field.
+            tail = m.AGE_WIDTH + 1 + m.STATE_WIDTH
+            pair = (cut[6], cut[-tail:-(m.AGE_WIDTH + 1)].strip())
+            seen.setdefault(value, set()).add(pair)
+assert len(seen) >= 5, sorted(seen)
+flat = {}
+for value, pairs in seen.items():
+    for pair in pairs:
+        assert flat.setdefault(pair, value) == value, (pair, value)
+        assert pair[1], (value, pair)
+# ASCII: not one of §6.5's glyphs survives the fallback, in any cell.
+glyphs = {pair[0] for pair in m.STATE_SYMBOL.values()}
+glyphs |= {m.OPEN_MARK[0], m.SHUT_MARK[0], m.BAR_MARK[0],
+           m.ELLIPSIS[0]}
+rows = m.render(s, plain, 120, 40)
+for glyph in glyphs:
+    assert glyph not in "\n".join(rows), glyph
+# ...and every row is still one byte per column, so a painter cannot
+# lose the grid to a wide character.
+for row in rows:
+    assert len(row.encode("ascii")) == 120, row
+# Monochrome: every cell's colour is the one §6.5 names, and the
+# painter is told NOT to use them.
+assert plain["color"] is False, plain
+grid = m.render_cells(s, plain, 120, 40)
+for row in grid:
+    for item in row:
+        assert item["color"] in (m.PLAIN, m.GRAY, m.CYAN, m.GREEN,
+                                 m.AMBER, m.RED), item
+# And the glyph rendering does carry them, so the fallback is a
+# fallback and not the only path.
+assert m.OPEN_MARK[0] in "\n".join(m.render(s, u, 120, 40))
+PY
+# FR-026: `NO_COLOR` and an unrenderable terminal each select it, read
+# from the environment the DRIVER passes in and never by `render`.
+ckcase "FR-026: NO_COLOR or a dumb terminal does not select ASCII" <<'PY'
+utf8 = {"TERM": "xterm-256color", "LANG": "en_GB.UTF-8"}
+assert m.ui_flags(utf8) == {"color": True, "ascii": False}
+off = dict(utf8, NO_COLOR="1")
+assert m.ui_flags(off) == {"color": False, "ascii": True}, m.ui_flags(off)
+assert m.ui_flags(dict(utf8, NO_COLOR="")) == {"color": False,
+                                               "ascii": True}
+dumb = {"TERM": "dumb", "LANG": "en_GB.UTF-8"}
+assert m.ui_flags(dumb) == {"color": False, "ascii": True}
+latin = {"TERM": "xterm", "LANG": "en_GB.ISO-8859-1"}
+assert m.ui_flags(latin) == {"color": True, "ascii": True}
+assert m.ui_flags({}) == {"color": False, "ascii": True}
+PY
+
+# --- FR-027: the four breakpoints, and the 160 -> 80 -> 45 resize ---
+ckcase "FR-027: §6.4's four breakpoints do not hold" <<'PY'
+for width, height, want in ((160, 40, "split"), (120, 28, "split"),
+                            (119, 40, "narrow"), (80, 40, "narrow"),
+                            (120, 27, "narrow"), (79, 40, "compact"),
+                            (40, 12, "compact"), (39, 40, "hint"),
+                            (200, 11, "hint"), (1, 1, "hint")):
+    got = m.layout_for(width, height)
+    assert got == want, (width, height, got, want)
+# The smallest prints a resize hint AND a one-line summary, and does
+# not crash at any width or height down to one cell.
+for width, height in ((39, 11), (20, 4), (5, 2), (1, 1)):
+    rows = m.render(s, u, width, height)
+    assert len(rows) == height and all(len(r) == width for r in rows)
+rows = m.render(s, u, 39, 11)
+assert "resize" in rows[0], rows[0]
+assert "streams" in rows[1], rows[1]
+assert "attention" in rows[1], rows[1]
+# §11's own scenario: a resize from 160 to 80 to 45 keeps the selected
+# node selected, in the rendered grid and not only in the state.
+u["selected"] = sel("stall-p243")
+seen = []
+for width in (160, 80, 45):
+    rows = m.render(s, u, width, 30)
+    picked = [r for r in rows if r[:1] == ">"]
+    assert len(picked) == 1, (width, picked)
+    assert "stall-p243" in picked[0], (width, picked[0])
+    assert m.selected_id(m.tree_nodes(s, u), u) == u["selected"]
+    seen.append(m.layout_for(width, 30))
+assert seen == ["split", "narrow", "compact"], seen
+# ...and back up again, which is the resize the other way.
+for width in (45, 80, 160):
+    picked = [r for r in m.render(s, u, width, 30) if r[:1] == ">"]
+    assert len(picked) == 1 and "stall-p243" in picked[0], (width,
+                                                            picked)
+PY
+
+# --- FR-028: the key map, the text field, and q ---------------------
+ckcase "FR-028: §6.6's key map does not hold" <<'PY'
+u["selected"] = sel("fin-p235")
+nodes = m.tree_nodes(s, u)
+order = [n["id"] for n in nodes]
+here = order.index(u["selected"])
+for down in ("down", "j"):
+    assert m.apply_key(u, down, s)["selected"] == order[here + 1], down
+for up in ("up", "k"):
+    assert m.apply_key(u, up, s)["selected"] == order[here - 1], up
+# Left and right collapse and expand; a shut row opens, an open one
+# steps into its first child.
+run_id = u["selected"].rsplit("/", 1)[0]
+folded = dict(u, selected=run_id)
+assert run_id in folded["expanded"], run_id
+shut = m.apply_key(folded, "h", s)
+assert run_id not in shut["expanded"], shut["expanded"]
+assert run_id in m.apply_key(shut, "l", s)["expanded"]
+assert m.apply_key(shut, "left", s)["selected"] \
+    == next(n["parent"] for n in nodes if n["id"] == run_id)
+# Tab changes focus; Enter opens detail and NEVER attaches.
+assert m.apply_key(u, "tab", s)["focus"] == "preview"
+opened = m.apply_key(u, "enter", s)
+assert opened["detail"] is True and opened["action"] is None, opened
+# 1-4 pick a tab, in §6.3's order.
+for index, tab in enumerate(m.TABS, 1):
+    assert m.apply_key(u, str(index), s)["tab"] == tab, tab
+# `?` shows help, Esc goes back, `!` toggles the filter.
+assert m.apply_key(u, "?", s)["help"] is True
+assert m.apply_key(m.apply_key(u, "?", s), "esc", s)["help"] is False
+assert m.apply_key(opened, "esc", s)["detail"] is False
+assert m.apply_key(u, "!", s)["attention_only"] is True
+# `q` quits, and does nothing else: no action is requested and the
+# whole state but the flag is unchanged, which is what "leaves every
+# lane running" means for a pure transition.
+quit_state = m.apply_key(u, "q", s)
+assert quit_state["quit"] is True, quit_state
+assert quit_state["action"] is None, quit_state
+assert quit_state["selected"] == u["selected"]
+for name in ("expanded", "search", "attention_only", "tab", "detail"):
+    assert quit_state[name] == u[name], name
+# FR-028/FR-037: `p` names its TARGET before it runs, and `w` opens
+# FR-032's confirmation rather than running at all. The FR-037 cases
+# further down drive what each then does; here the keys are only
+# asserted to record and never to act.
+pinged = m.apply_key(u, "p", s)
+assert pinged["action"] == {"kind": "ping",
+                            "target": u["selected"]}, pinged["action"]
+assert "ping" in pinged["status"] and u["selected"] in pinged["status"]
+assert u["selected"] in m.render(s, pinged, 120, 30)[-2]
+waked = m.apply_key(u, "w", s)
+assert waked["action"] is None, waked["action"]
+assert waked["confirm"], waked
+assert waked["confirm"]["target"] == u["selected"], waked["confirm"]
+# FR-028: while a text field is editing it OWNS every key, so a `w`
+# typed into the search box wakes nothing and `q` quits nothing.
+editing = m.apply_key(u, "/", s)
+assert editing["editing"] is True, editing
+for key in "wq!?pj":
+    editing = m.apply_key(editing, key, s)
+    assert editing["action"] is None, (key, editing)
+    assert editing["quit"] is False, (key, editing)
+    assert editing["help"] is False, (key, editing)
+    assert editing["selected"] == u["selected"], (key, editing)
+assert editing["buffer"] == "wq!?pj", editing["buffer"]
+assert editing["status"] is None, editing["status"]
+# ...and the field is on the screen while it owns the keys.
+assert "/wq!?pj" in m.render(s, editing, 120, 30)[1], "no field shown"
+# Backspace, then Enter applies and Esc cancels.
+assert m.apply_key(editing, "backspace", s)["buffer"] == "wq!?p"
+applied = m.apply_key(editing, "enter", s)
+assert applied["search"] == "wq!?pj" and applied["editing"] is False
+cancelled = m.apply_key(editing, "esc", s)
+assert cancelled["search"] == "" and cancelled["editing"] is False
+# A search that matches filters the tree and keeps its ancestors.
+found = m.apply_key(m.apply_key(u, "/", s), "f", s)
+found = m.apply_key(found, "i", s)
+found = m.apply_key(found, "n", s)
+found = m.apply_key(found, "enter", s)
+kept = [n["name"] for n in m.tree_nodes(s, found)
+        if n["kind"] == "stream"]
+assert kept == ["fin-p235"], kept
+# The key names the DRIVER hands `apply_key` come from a pure map, so
+# the terminal's own codes are translated headlessly (FR-021).
+special = {258: "down", 259: "up", 260: "left", 261: "right",
+           343: "enter", 410: "resize", 263: "backspace"}
+assert m.key_name(258, special) == "down"
+assert m.key_name(9, special) == "tab"
+assert m.key_name(27, special) == "esc"
+assert m.key_name(10, special) == "enter"
+assert m.key_name(127, special) == "backspace"
+assert m.key_name(ord("q"), special) == "q"
+assert m.key_name(-1, special) is None
+assert m.key_name(1, special) is None
+# A resize is not a key: it moves nothing.
+assert m.apply_key(u, "resize", s)["selected"] == u["selected"]
+assert m.apply_key(u, None, s)["selected"] == u["selected"]
+PY
+# FR-028: the help screen names every key of §6.6, the two actions
+# among them (FR-037).
+ckcase "FR-028: the help screen does not name §6.6's keys" <<'PY'
+helped = dict(u, help=True)
+text = "\n".join(m.render(s, helped, 110, 30))
+for key in ("j/k", "h/l", "tab", "enter", "1-4", "/", "!", "esc", "?",
+            "q"):
+    assert key in text, (key, text)
+assert "never attaches" in text, text
+assert "leaving every lane running" in text, text
+for key in ("ping", "wake"):
+    assert key in text, (key, text)
+assert "read-only but for its audit row" in text, text
+assert "after a confirmation" in text, text
+PY
+
+# --- FR-029: "no lanes", "cannot read" and "loading" are distinct ---
+ckcase "FR-029: the three empty states are not three messages" \
+  "$CK/empty-root" <<'PY'
+assert s["empty"] == "no-lanes", s["empty"]
+empty = "\n".join(m.render(s, u, 100, 20))
+broken = m.build_snapshot(s["lanes_root"] + "/nope",
+                          now=s["refreshed_at"])
+assert broken["empty"] == "cannot-read", broken["empty"]
+cannot = "\n".join(m.render(broken, u, 100, 20))
+loading = m.new_ui_state()
+assert loading["loading"] is True, loading
+first = "\n".join(m.render(None, loading, 100, 20))
+# Three fixtures, three messages, no two alike and none a prefix of
+# another - which is what "distinct" has to mean on a screen.
+texts = [m.EMPTY_TEXT[k] for k in ("no-lanes", "cannot-read",
+                                   "loading")]
+assert len(set(texts)) == 3, texts
+for text, screen in zip(texts, (empty, cannot, first)):
+    assert text in screen, (text, screen)
+    for other in texts:
+        if other != text:
+            assert other not in screen, (other, screen)
+# "cannot read" carries its own reason; "no lanes" has none to carry.
+assert broken["stale_reasons"], broken
+assert broken["stale_reasons"][0][:20] in cannot, cannot
+assert s["stale_reasons"] == [], s
+# A snapshot that arrives does not read as loading any more.
+settled = m.new_ui_state()
+settled["loading"] = False
+assert m.EMPTY_TEXT["loading"] not in "\n".join(
+    m.render(s, settled, 100, 20))
+PY
+# §11's one-stream-stale scenario, on the screen: the snapshot still
+# reads `live` because the lanes root was listed, the header carries
+# the count of streams that lost a source, that stream's own reason
+# and the scope of its refusal reach its Overview, and no stream's row
+# moved (FR-023, FR-044).
+ckcase "FR-023/FR-044: one stale stream does not read as one stale
+stream on the screen" "$CK/lanes2" <<'PY'
+assert s["stale"] is False and s["actions_enabled"] is True, s
+assert s["stale_streams"] == 1, s["stale_streams"]
+rows = m.render(s, u, 120, 30)
+# §6.3's header fields: the live-or-stale word is the lanes root's
+# answer and stays `live`; the count beside it is the streams'.
+assert "live" in rows[0], rows[0]
+assert "stale 1" in rows[0], rows[0]
+# ...and FR-027's one-line summary agrees with it, over the SAME
+# snapshot the header read (FR-019).
+assert "1 stale" in m.summary_text(s), m.summary_text(s)
+# The stale stream's own reason reaches its Overview, with the scope
+# of the refusal named there, and no row reads as a new failure.
+u["selected"] = sel("live-p242")
+width = m.tree_width(120, "split")
+pane = "\n".join(r[width + 1:] for r in m.render(s, u, 120, 40))
+assert "stale:" in pane, pane
+assert "off for this stream" in pane, pane
+# ...and the live stream's Overview says neither, because nothing of
+# its own could not be read.
+u["selected"] = sel("fin-p235")
+live = "\n".join(r[width + 1:] for r in m.render(s, u, 120, 40))
+assert "stale:" not in live, live
+assert "off for this stream" not in live, live
+states = {n["name"]: n["state"] for n in m.tree_nodes(s, u)
+          if n["kind"] == "stream"}
+assert states["fin-p235"] == "finished", states
+assert states["live-p242"] in ("running", "orphaned", "starting"), states
+assert "failed" not in states.values(), states
+PY
+
+# --- FR-019 again: the two faces over ONE snapshot (the TUI's end) --
+# The rendered grid and the JSON carry the same evidence for the same
+# snapshot, which is what the single builder makes provable.
+ckcase "FR-019: the TUI and the JSON disagree over one snapshot" <<'PY'
+u["selected"] = sel("stall-p243")
+width = m.tree_width(120, "split")
+rows = m.render(s, u, 120, 40)
+pane = "\n".join(r[width + 1:] for r in rows)
+node = tagged("stall-p243")
+for value in (node["state"]["value"], node["health"]["value"],
+              node["lifecycle"]["value"], node["id"],
+              str(node["stall_threshold_seconds"]["value"]),
+              node["clock_continuity"]["value"],
+              node["progress"]["last"]["time"]):
+    assert value in pane, (value, pane)
+# The id the TUI shows is the address `inspect` and `events` take.
+assert node["id"] in rows[-2], rows[-2]
+assert m.walk(s)[node["id"]][0] == "stream", node["id"]
+PY
+
+# =====================================================================
+# Ping, wake and the audit log (FR-030 to FR-038), section 11's third
+# delivery PR
+#
+# Every case below is OFFLINE and starts no real lane and no model:
+# `wake` goes through the real skills/gsp-operator/scripts/launch, and
+# the thing that launcher resolves is a STUB reached through the
+# LAUNCH_GSP seam, which records the argv and the environment it was
+# handed and exits 0. LAUNCH_DIR points at a lanes root of this
+# section's own, so no case here disturbs the fixture tree the read-
+# model and screen cases above read.
+#
+# §11's own action scenarios are each driven from a fixture: a
+# finished resumable lane woken once with its duplicate suppressed, a
+# target ending while an action is pending and never sent to a
+# replacement, a stale snapshot with both actions off, and wake
+# unavailable with its reason when the launch record is missing.
+# =====================================================================
+CKW="$CK/lanesw"; CKWC="$CK/cache-w"; CKI="$CK/inst"
+mkdir -p "$CKW" "$CKWC/retro" "$CKI/bin" "$CKI/libexec" \
+         "$CKI/skills/gsp-operator/scripts"
+# `scripts/launch` resolves the record helper as `<gsp>/../libexec/
+# gsp-cockpit` and clears a reused tag's record before it starts
+# (FR-003): installed here, beside the stub orchestrator, so a woken
+# tag carries the record of the run that is actually in it.
+cp "$CKH" "$CKI/libexec/gsp-cockpit"
+chmod 755 "$CKI/libexec/gsp-cockpit"
+# The stub orchestrator the LAUNCH_GSP seam puts in a real lane's
+# place: it records the argv and the environment the launcher handed
+# it, and exits 0. No model, no network, and nothing that outlives
+# the call.
+cat > "$CKI/bin/gsp-wake-stub" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "${CKW_ARGV:-/dev/null}"
+env | sort > "${CKW_ENV:-/dev/null}"
+exit 0
+EOF
+chmod 755 "$CKI/bin/gsp-wake-stub"
+# `scripts/launch` itself, reachable the way a launch record's own
+# `gsp` path resolves it - the second of `launcher_candidates`' three
+# layouts, so the resolution is driven and not assumed.
+ln -sf "$repo/skills/gsp-operator/scripts/launch" \
+       "$CKI/skills/gsp-operator/scripts/launch"
+CKW_ARGV_F="$CK/wake-argv.txt"; CKW_ENV_F="$CK/wake-env.txt"
+
+# ckwlane <tag> <started> <argv..> : one lane in the wake root, with
+# its launch record written by the helper's own record-launch. The
+# record deliberately carries all three of FR-034's overrides, so the
+# stripping has something to strip.
+ckwlane() {
+  local tag=$1 started=$2; shift 2
+  local dir="$CKW/$tag"
+  mkdir -p "$dir"
+  { printf 'launch: gsp=%s\n' "$CKI/bin/gsp-wake-stub"
+    printf 'launch: args='; printf '%q ' "$@"; printf '\n'
+    printf 'launch: started=%s\n' "$started"
+  } > "$dir/log"
+  : > "$dir/status"
+  ( export LAUNCH_DIR="$CKW" LAUNCH_GSP="$CKI/bin/gsp-wake-stub"
+    export GSP_REPO=agabuza/goose-config GSP_CACHE="$CKWC"
+    export GSP_CASE_ROUND_CAP=8
+    export GSP_SPEC_FREEZE_OVERRIDE=1 GSP_SPEC_AGREED_OVERRIDE=1
+    export GSP_FORCE=1
+    python3 "$CKH" record-launch "$dir" "$tag" \
+      "$CKI/bin/gsp-wake-stub" "$started" -- "$@" )
+}
+# ckwbare <tag> <started> <argv..> : the same lane with NO record,
+# which is §7.2 condition 3's own fixture.
+ckwbare() {
+  local tag=$1 started=$2; shift 2
+  local dir="$CKW/$tag"
+  mkdir -p "$dir"
+  { printf 'launch: gsp=%s\n' "$CKI/bin/gsp-wake-stub"
+    printf 'launch: args='; printf '%q ' "$@"; printf '\n'
+    printf 'launch: started=%s\n' "$started"
+  } > "$dir/log"
+  : > "$dir/status"
+}
+# ckwcli <args..> : the cockpit over the wake root, with all three
+# overrides in ITS OWN environment too - "whatever the cockpit
+# inherited" is what FR-034 strips.
+ckwcli() {
+  ( export LAUNCH_DIR="$CKW" CKW_ARGV="$CKW_ARGV_F" \
+           CKW_ENV="$CKW_ENV_F"
+    export GSP_SPEC_FREEZE_OVERRIDE=1 GSP_SPEC_AGREED_OVERRIDE=1
+    export GSP_FORCE=1 GSP_CACHE="$CKWC"
+    # FR-023's marker belongs to the fixture, never to the gate's own
+    # shell, which may itself be inside a lane - and wake refuses one.
+    # $CKW_LANE is how the single case that WANTS it sets it.
+    if [[ -n ${CKW_LANE:-} ]]; then export GSP_LANE="$CKW_LANE"
+    else unset GSP_LANE; fi
+    python3 "$CKH" --root "$CKW" "$@" )
+}
+ckwid() {   # ckwid <tag> -> that stream's FR-017 address
+  ckwcli snapshot --json | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+for p in s["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            if t["tag"] == sys.argv[1]:
+                print(t["id"]); raise SystemExit(0)
+raise SystemExit("no stream tagged %s" % sys.argv[1])' "$1"
+}
+ckwtok() {  # ckwtok <tag> -> FR-032's confirmation text for that lane
+  local out
+  out=$(ckwcli wake "$(ckwid "$1")" 2>&1 || true)
+  sed -n 's/^  target:  //p' <<< "$out" | head -1
+}
+ckwdone() { # ckwdone <tag> : wait for the stub lane's DONE line
+  local i
+  for i in $(seq 1 100); do
+    grep -qx DONE "$CKW/$1/status" 2>/dev/null && return 0
+    sleep 0.05
+  done
+  return 1
+}
+CK_T1=$(ckiso $(( CK_NOW - 1800 )))
+
+# --- FR-030: ping is local, read-only but for its audit row ---------
+ckwlane ping-p300 "$CK_T1" loop 300
+printf 'exit=0\nDONE\n' > "$CKW/ping-p300/status"
+CKW_ID=$(ckwid ping-p300)
+[[ -n $CKW_ID ]] || fail "FR-030: the wake root resolves no address"; ok
+# Every byte under the lanes root, before and after, so "modifies no
+# file but the audit log" is measured and not asserted.
+ckwtree() { find "$CKW" -type f -printf '%p %s %T@\n' | sort; }
+ckwtree > "$CK/tree-before.txt"
+rm -f "$CKW_ARGV_F"
+ckwcli ping "$CKW_ID" > "$CK/ping.txt" 2>&1 \
+  || fail "FR-030: ping over a live fixture exited non-zero:
+$(cat "$CK/ping.txt")"; ok
+ckwtree > "$CK/tree-after.txt"
+cmp -s "$CK/tree-before.txt" "$CK/tree-after.txt" \
+  || fail "FR-030: ping modified a file under the lanes root:
+$(diff "$CK/tree-before.txt" "$CK/tree-after.txt" | head -5)"; ok
+[[ ! -f $CKW_ARGV_F ]] \
+  || fail "FR-030: ping started a lane: $(cat "$CKW_ARGV_F")"; ok
+# §7.1's own four answers: the pid and its liveness, the process
+# group and its members, and the age of EACH progress source.
+for _w in "lifecycle:" "health:" "pid:" "pgrp:" "members:" \
+          "retro/ledger.tsv" "run-<id>.ledger" "incidents.log" \
+          "pr<N>-round<R>.md" "specloop-pr<N>.state" \
+          "case/pr<N>.json"; do
+  grep -qF -- "$_w" "$CK/ping.txt" \
+    || fail "FR-030: ping names no $_w:
+$(cat "$CK/ping.txt")"
+done; unset _w; ok
+# A terminal stream's answer is its terminal state and
+# `not-applicable`, and ping is offered for it all the same (§7.1).
+grep -q 'lifecycle: finished' "$CK/ping.txt" \
+  || fail "FR-030: ping over a terminal lane does not name its
+terminal state"; ok
+grep -q 'health:    not-applicable' "$CK/ping.txt" \
+  || fail "FR-030: ping over a terminal lane is not not-applicable"; ok
+grep -q 'last wake: none in the audit log' "$CK/ping.txt" \
+  || fail "FR-030: ping claims a wake no row holds"; ok
+# FR-035: exactly one row, carrying §7.3's eight fields in order.
+CKW_LOG="$CKWC/cockpit-audit.log"
+[[ $(wc -l < "$CKW_LOG") -eq 1 ]] \
+  || fail "FR-035: ping wrote $(wc -l < "$CKW_LOG") audit rows,
+wanted one"; ok
+python3 - "$CKW_LOG" "$CKW_ID" <<'PY' \
+  || fail "FR-035: the audit row is not §7.3's"
+import os, re, sys
+row = open(sys.argv[1], encoding="utf-8").read().splitlines()[-1]
+cols = row.split("\t")
+assert len(cols) == 10, (len(cols), cols)
+at, who, action, target, life, health, outcome, reason = cols[:8]
+assert re.match(r"^20\d\d-\d\d-\d\dT", at), at
+assert who.endswith("/pid%d" % 0) is False, who
+assert re.search(r"/pid\d+$", who), who
+assert action == "ping", action
+assert target == sys.argv[2], (target, sys.argv[2])
+assert life == "finished", life
+assert health == "not-applicable", health
+assert outcome == "reported", outcome
+# §7.3: the reason is there where the outcome is a refusal, and this
+# one is not a refusal.
+assert reason == "-", reason
+assert cols[8].startswith("lifecycle="), cols[8]
+PY
+ok
+# FR-018 still holds for the refresh half: ping adds /proc and the
+# audit row and nothing else - no model, no gh, no network.
+! grep -qiE 'http|socket|api\.github' "$CK/ping.txt" \
+  || fail "FR-030: ping output names a network endpoint"; ok
+
+# --- FR-031: all four conditions, or the FIRST that failed ----------
+# Condition 1: a running lane is never offered a wake.
+CKW_LIVE=$(cklive)
+ckwlane run-p301 "$CK_T1" loop 301
+printf '%s\n' "$CKW_LIVE" > "$CKW/run-p301/pid"
+# Condition 2: `build` without `continue`, and `define`. Neither is a
+# command gsp resumes safely (OD-GSP-COCKPIT-001-009).
+ckwlane build-s1 "$CK_T1" build specs/features/x/X_SPECIFICATION.md
+printf 'exit=0\nDONE\n' > "$CKW/build-s1/status"
+ckwlane define-s1 "$CK_T1" define @notes.md
+printf 'exit=0\nDONE\n' > "$CKW/define-s1/status"
+# ...and `build continue`, which IS one of the three.
+ckwlane cont-s1 "$CK_T1" build continue \
+  specs/features/x/X_SPECIFICATION.md
+printf 'exit=0\nDONE\n' > "$CKW/cont-s1/status"
+# Condition 3: §11's "wake unavailable with its reason when the
+# launch record is missing".
+ckwbare norec-p303 "$CK_T1" loop 303
+printf 'exit=0\nDONE\n' > "$CKW/norec-p303/status"
+# One fixture per failing condition, each printing its OWN reason.
+ckwrefusal() {   # ckwrefusal <tag> <substring> <clause>
+  local out
+  out=$(ckwcli wake "$(ckwid "$1")" 2>&1) && \
+    fail "$3: wake over $1 exited 0"
+  grep -qF -- "$2" <<< "$out" \
+    || fail "$3: wake over $1 does not name '$2':
+$out"
+  ok
+}
+ckwrefusal run-p301 "the lifecycle is 'running'" "FR-031 condition 1"
+ckwrefusal build-s1 "is not one gsp resumes safely" \
+  "FR-031 condition 2"
+ckwrefusal define-s1 "is not one gsp resumes safely" \
+  "FR-031 condition 2"
+ckwrefusal norec-p303 "no launch record" "FR-031 condition 3"
+# Condition 2 lists exactly the three §7.2 names, and `build
+# continue` is offered rather than refused.
+ckwcli wake "$(ckwid build-s1)" > "$CK/w-build.txt" 2>&1 || true
+grep -qF 'only loop, specloop, build continue' "$CK/w-build.txt" \
+  || fail "FR-031: the refusal does not name the three commands gsp
+resumes safely: $(cat "$CK/w-build.txt")"; ok
+ckwcli wake "$(ckwid cont-s1)" > "$CK/w-cont.txt" 2>&1 || true
+grep -qF 'a confirmation naming the exact target is required' \
+  "$CK/w-cont.txt" \
+  || fail "FR-031: a finished 'build continue' lane is not offered a
+wake: $(cat "$CK/w-cont.txt")"; ok
+# FR-035: every one of those refusals is a row, with its reason in
+# §7.3's own field.
+python3 - "$CKW_LOG" <<'PY' \
+  || fail "FR-035: a refusal is not logged with its reason"
+import sys
+rows = [l.split("\t") for l in
+        open(sys.argv[1], encoding="utf-8").read().splitlines()]
+refused = [r for r in rows if r[6] == "refused"]
+assert len(refused) >= 5, len(refused)
+for row in refused:
+    assert row[2] == "wake", row
+    assert row[7] not in ("", "-"), row
+PY
+ok
+# FR-030: ping is available for EVERY stream, including the ones wake
+# refuses - §7.1 says so, and a running lane is the case that proves
+# it.
+ckwcli ping "$(ckwid run-p301)" > "$CK/ping-run.txt" 2>&1 \
+  || fail "FR-030: ping over a running lane exited non-zero:
+$(cat "$CK/ping-run.txt")"; ok
+grep -q 'lifecycle: running' "$CK/ping-run.txt" \
+  || fail "FR-030: ping over a running lane does not say so"; ok
+grep -qE '  members:   [0-9]' "$CK/ping-run.txt" \
+  || fail "FR-030: ping over a live pid lists no process group
+members: $(cat "$CK/ping-run.txt")"; ok
+
+# --- FR-032: the confirmation names the exact target ----------------
+CKW_OK=$(ckwid cont-s1)
+CKW_TOK=$(ckwtok cont-s1)
+[[ -n $CKW_TOK ]] || fail "FR-032: wake prints no target"; ok
+# §7.2: the project, the run, the stream tag and the command - never
+# "the selected row".
+for _w in 'project=' 'run=' 'stream=cont-s1' \
+          'command=build continue' 'started='; do
+  grep -qF -- "$_w" <<< "$CKW_TOK" \
+    || fail "FR-032: the confirmation does not name $_w: $CKW_TOK"
+done; unset _w; ok
+! grep -qF 'selected' <<< "$CKW_TOK" \
+  || fail "FR-032: the confirmation names the selection, not a
+target: $CKW_TOK"; ok
+# A confirmation naming something else starts nothing.
+rm -f "$CKW_ARGV_F"
+ckwcli wake "$CKW_OK" --confirm 'project=x run=y stream=z command=loop' \
+  > "$CK/wrongtok.txt" 2>&1 \
+  && fail "FR-032: a wrong confirmation exited 0"; ok
+grep -qF 'not this target' "$CK/wrongtok.txt" \
+  || fail "FR-032: a wrong confirmation does not say so:
+$(cat "$CK/wrongtok.txt")"; ok
+[[ ! -f $CKW_ARGV_F ]] \
+  || fail "FR-032: a wrong confirmation started a lane"; ok
+
+# --- §11: a target ending while an action is pending ----------------
+# The tag is re-created between the confirmation and the execution,
+# so the confirmation names a lane that is gone. The request is
+# dropped and never sent to the replacement holding the tag.
+ckwlane repl-p304 "$CK_T1" loop 304
+printf 'exit=0\nDONE\n' > "$CKW/repl-p304/status"
+CKW_REPL=$(ckwid repl-p304)
+CKW_RTOK=$(ckwtok repl-p304)
+# ...and now a DIFFERENT lane holds the tag: a new start, which is
+# the one thing `scripts/launch` rewrites on every launch.
+ckwlane repl-p304 "$(ckiso $(( CK_NOW - 60 )))" loop 304
+printf 'exit=0\nDONE\n' > "$CKW/repl-p304/status"
+rm -f "$CKW_ARGV_F"
+ckwcli wake "$CKW_REPL" --confirm "$CKW_RTOK" \
+  > "$CK/repl.txt" 2>&1 \
+  && fail "FR-032: a wake against a replaced target exited 0"; ok
+grep -qF 'sent to a replacement lane' "$CK/repl.txt" \
+  || fail "FR-032: a replaced target is not named as one:
+$(cat "$CK/repl.txt")"; ok
+[[ ! -f $CKW_ARGV_F ]] \
+  || fail "FR-032: a dropped request started a lane:
+$(cat "$CKW_ARGV_F")"; ok
+grep -qF 'request is dropped' "$CKW_LOG" \
+  || fail "FR-035: the dropped request is not in the audit log"; ok
+
+# --- ENS-GSP-SKILL-001 FR-023: a lane never wakes a lane -------------
+# `wake_env` strips the marker before the launcher could see it, so
+# the refusal below is the cockpit's own, before any launch.
+ckwlane nest-p306 "$CK_T1" loop 306
+printf 'exit=0\nDONE\n' > "$CKW/nest-p306/status"
+CKW_NEST=$(ckwid nest-p306)
+CKW_NTOK=$(ckwtok nest-p306)
+[[ -n $CKW_NTOK ]] || fail "FR-023: no confirmation for nest-p306"; ok
+rm -f "$CKW_ARGV_F"
+CKW_LANE=1 ckwcli wake "$CKW_NEST" --confirm "$CKW_NTOK" \
+  > "$CK/nest.txt" 2>&1 \
+  && fail "FR-023: a wake from inside a lane exited 0:
+$(cat "$CK/nest.txt")"; ok
+grep -qF 'a lane cannot wake another lane' "$CK/nest.txt" \
+  || fail "FR-023: the refusal does not name the nesting:
+$(cat "$CK/nest.txt")"; ok
+[[ ! -f $CKW_ARGV_F ]] \
+  || fail "FR-023: a wake from inside a lane started one:
+$(cat "$CKW_ARGV_F")"; ok
+python3 - "$CKW_LOG" "$CKW_NEST" <<'NESTPY' \
+  || fail "FR-035: the nesting refusal is not logged as refused"
+import sys
+rows = [l.split("\t") for l in
+        open(sys.argv[1], encoding="utf-8").read().splitlines()]
+mine = [r for r in rows if r[2] == "wake" and r[3] == sys.argv[2]]
+assert mine, "no wake row for the target"
+assert mine[-1][6] == "refused", mine[-1][6]
+assert "GSP_LANE" in mine[-1][7], mine[-1][7]
+NESTPY
+ok
+# ...and with the marker unset the SAME target and the SAME
+# confirmation are accepted, so the refusal is the marker's and not
+# the fixture's.
+rm -f "$CKW_ARGV_F"
+ckwcli wake "$CKW_NEST" --confirm "$CKW_NTOK" > "$CK/nest-ok.txt" 2>&1 \
+  || fail "FR-023: the same wake outside a lane exited non-zero:
+$(cat "$CK/nest-ok.txt")"; ok
+ckwdone nest-p306 \
+  || fail "FR-023: the lane woken outside a lane never finished"; ok
+[[ -f $CKW_ARGV_F ]] \
+  || fail "FR-023: the wake outside a lane started nothing"; ok
+
+# --- FR-032/FR-033/FR-034/FR-036: one accepted wake -----------------
+# §11's "a finished resumable lane woken once, its duplicate
+# suppressed", end to end through the real launcher and the stub.
+ckwlane woke-p305 "$CK_T1" loop 305
+printf 'exit=0\nDONE\n' > "$CKW/woke-p305/status"
+CKW_WID=$(ckwid woke-p305)
+CKW_WTOK=$(ckwtok woke-p305)
+CKW_WREC="$CK/woke-p305-record.json"
+cp "$CKW/woke-p305/launch.json" "$CKW_WREC"
+rm -f "$CKW_ARGV_F" "$CKW_ENV_F"
+ckwcli wake "$CKW_WID" --confirm "$CKW_WTOK" > "$CK/woke.txt" 2>&1 \
+  || fail "FR-032: the confirmed wake exited non-zero:
+$(cat "$CK/woke.txt")"; ok
+ckwdone woke-p305 \
+  || fail "FR-032: the woken stub lane never wrote a DONE line"; ok
+# FR-033: `accepted` is reported, and `observed running` is NOT - it
+# is a later refresh, and this report says so.
+grep -q '  accepted: yes' "$CK/woke.txt" \
+  || fail "FR-033: the wake does not report accepted:
+$(cat "$CK/woke.txt")"; ok
+grep -q 'observed running: not yet' "$CK/woke.txt" \
+  || fail "FR-033: the wake does not separate observed running from
+accepted: $(cat "$CK/woke.txt")"; ok
+grep -q '^  log:' "$CK/woke.txt" \
+  || fail "FR-032: the wake does not print the launcher's paths"; ok
+# FR-032: it went through scripts/launch, which is what wrote the
+# lane's new header and status - not a fork of this unit's own.
+grep -q 'launch: started=' "$CKW/woke-p305/log" \
+  || fail "FR-032: the woken lane has no launcher header line"; ok
+[[ -f $CKW_ARGV_F ]] \
+  || fail "FR-032: no lane was started"; ok
+grep -qx 'loop 305' "$CKW_ARGV_F" \
+  || fail "FR-032: the launcher was handed '$(cat "$CKW_ARGV_F")',
+not the record's own argv"; ok
+# FR-034: the captured environment carries none of the three, even
+# though both the record AND the cockpit held all three.
+python3 - "$CKW_ENV_F" "$CKW_WREC" <<'PY' \
+  || fail "FR-034: the launcher's environment is wrong"
+import json, sys
+seen = {}
+for line in open(sys.argv[1], encoding="utf-8"):
+    if "=" in line:
+        name, value = line.rstrip("\n").split("=", 1)
+        seen[name] = value
+for name in ("GSP_SPEC_FREEZE_OVERRIDE", "GSP_SPEC_AGREED_OVERRIDE",
+             "GSP_FORCE"):
+    assert name not in seen, "%s reached the launcher" % name
+rec = json.load(open(sys.argv[2], encoding="utf-8"))
+# ...and no GSP_* the record did not hold was added - so no round cap
+# was raised and no override was invented (FR-034).
+want = {n: v for n, v in rec["env"].items()
+        if n.startswith("GSP_")
+        and n not in ("GSP_SPEC_FREEZE_OVERRIDE",
+                      "GSP_SPEC_AGREED_OVERRIDE", "GSP_FORCE")}
+got = {n: v for n, v in seen.items() if n.startswith("GSP_")}
+assert got == want, (sorted(set(got) ^ set(want)),
+                     [n for n in want if got.get(n) != want[n]])
+assert got.get("GSP_CASE_ROUND_CAP") == "8", got.get(
+    "GSP_CASE_ROUND_CAP")
+PY
+ok
+# FR-036: the duplicate, at the same evidence, is suppressed - and
+# ONE lane was started, not two.
+rm -f "$CKW_ARGV_F"
+CKW_WTOK2=$(ckwtok woke-p305)
+ckwcli wake "$CKW_WID" --confirm "$CKW_WTOK2" > "$CK/dup.txt" 2>&1 \
+  && fail "FR-036: the duplicate wake exited 0"; ok
+grep -qF 'is a duplicate (FR-036)' "$CK/dup.txt" \
+  || fail "FR-036: the duplicate is not named as one:
+$(cat "$CK/dup.txt")"; ok
+[[ ! -f $CKW_ARGV_F ]] \
+  || fail "FR-036: the duplicate started a second lane"; ok
+python3 - "$CKW_LOG" "$CKW_WID" <<'PY' \
+  || fail "FR-036: the log does not hold exactly one accepted wake"
+import sys
+rows = [l.split("\t") for l in
+        open(sys.argv[1], encoding="utf-8").read().splitlines()]
+mine = [r for r in rows if r[2] == "wake" and r[3] == sys.argv[2]]
+accepted = [r for r in mine if r[6] == "accepted"]
+assert len(accepted) == 1, [r[6] for r in mine]
+# FR-036 reads the log's OWN rows: the accepted row carries the
+# evidence a second request is compared against, and the lane it
+# produced, which is what FR-033 separates the two reports by.
+assert accepted[0][8].startswith("lifecycle="), accepted[0][8]
+assert accepted[0][9].startswith("20"), accepted[0][9]
+PY
+ok
+# FR-033: the later refresh. The woken lane ended, so `observed
+# running` is no - and when the tag is RE-CREATED, it is still no,
+# because the row names which lane was started and this is not it.
+ckwcli ping "$CKW_WID" > "$CK/ping-woke.txt" 2>&1 \
+  || fail "FR-033: ping after a wake exited non-zero"; ok
+grep -q 'last wake: accepted at' "$CK/ping-woke.txt" \
+  || fail "FR-033: ping does not report the accepted wake:
+$(cat "$CK/ping-woke.txt")"; ok
+grep -q 'observed running: no' "$CK/ping-woke.txt" \
+  || fail "FR-033: a finished woken lane reads as observed running"
+ok
+# A replacement lane in the same tag, alive under FR-009's three-way
+# corroboration, and still not the lane the wake started.
+CKW_REP=$(cklive)
+( export LAUNCH_DIR="$CKW" GSP_REPO=agabuza/goose-config \
+         GSP_CACHE="$CKWC"
+  { printf 'launch: gsp=%s\n' "$CK/bin/gsp-fixture"
+    printf 'launch: args=loop 305 \n'
+    printf 'launch: started=%s\n' "$(ckiso $(( CK_NOW - 5 )))"
+  } > "$CKW/woke-p305/log"
+  : > "$CKW/woke-p305/status"
+  python3 "$CKH" record-launch "$CKW/woke-p305" woke-p305 \
+    "$CK/bin/gsp-fixture" "$(ckiso $(( CK_NOW - 5 )))" -- loop 305 )
+printf '%s\n' "$CKW_REP" > "$CKW/woke-p305/pid"
+ckwcli ping "$CKW_WID" > "$CK/ping-repl.txt" 2>&1 \
+  || fail "FR-033: ping over a replacement exited non-zero"; ok
+grep -q 'health:    alive' "$CK/ping-repl.txt" \
+  || fail "FR-033: the replacement fixture is not alive, so the case
+proves nothing: $(cat "$CK/ping-repl.txt")"; ok
+grep -q 'observed running: no' "$CK/ping-repl.txt" \
+  || fail "FR-033: a replacement lane holding the tag reads as the
+woken one: $(cat "$CK/ping-repl.txt")"; ok
+
+# --- FR-034: wake never merges and raises no cap --------------------
+# Neither action names a merge, a cap assignment or an override, in
+# the helper or in the arm - which is the clause read over the code
+# rather than over one fixture's output.
+! grep -qE 'pr merge|--merge|GSP_CASE_ROUND_CAP *=|round-cap' "$CKH" \
+  || fail "FR-034: the helper names a merge, a cap or a round-cap
+flag"; ok
+python3 - "$CKH" <<'PY' || fail "FR-034: an override is assigned"
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+strip = {"GSP_SPEC_FREEZE_OVERRIDE", "GSP_SPEC_AGREED_OVERRIDE",
+         "GSP_FORCE"}
+# The three may be NAMED exactly once each, in the tuple wake strips
+# them with, and nowhere else - so no path can set one.
+names = [n.value for n in ast.walk(tree)
+         if isinstance(n, ast.Constant) and n.value in strip]
+assert sorted(names) == sorted(strip), names
+PY
+ok
+
+# --- FR-035: a row that cannot land refuses the action -------------
+CKRO="$CK/lanesro"; CKROC="$CK/cache-ro"
+mkdir -p "$CKRO" "$CKROC"
+ckrolane() {
+  local dir="$CKRO/$1"
+  mkdir -p "$dir"
+  { printf 'launch: gsp=%s\n' "$CKI/bin/gsp-wake-stub"
+    printf 'launch: args=loop 306 \n'
+    printf 'launch: started=%s\n' "$CK_T1"
+  } > "$dir/log"
+  printf 'exit=0\nDONE\n' > "$dir/status"
+  ( export LAUNCH_DIR="$CKRO" LAUNCH_GSP="$CKI/bin/gsp-wake-stub"
+    export GSP_REPO=agabuza/goose-config GSP_CACHE="$CKROC"
+    python3 "$CKH" record-launch "$dir" "$1" \
+      "$CKI/bin/gsp-wake-stub" "$CK_T1" -- loop 306 )
+}
+ckrolane ro-p306
+CKRO_ID=$( ( export LAUNCH_DIR="$CKRO"
+             python3 "$CKH" --root "$CKRO" snapshot --json ) \
+  | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+print(s["projects"][0]["runs"][0]["streams"][0]["id"])')
+CKRO_OUT=$( ( export LAUNCH_DIR="$CKRO"
+               python3 "$CKH" --root "$CKRO" wake "$CKRO_ID" 2>&1 ) \
+            || true)
+CKRO_TOK=$(sed -n 's/^  target:  //p' <<< "$CKRO_OUT" | head -1)
+[[ -n $CKRO_TOK ]] || fail "FR-035: no target for the read-only case"
+ok
+rm -f "$CKW_ARGV_F" "$CKROC/cockpit-audit.log"
+chmod 500 "$CKROC"
+set +e
+( export LAUNCH_DIR="$CKRO" CKW_ARGV="$CKW_ARGV_F"
+  python3 "$CKH" --root "$CKRO" wake "$CKRO_ID" \
+    --confirm "$CKRO_TOK" ) > "$CK/ro.txt" 2>&1
+CK_RC=$?
+set -e
+chmod 755 "$CKROC"
+(( CK_RC != 0 )) \
+  || fail "FR-035: a wake into a read-only cache exited 0"; ok
+grep -qF 'audit row cannot be written' "$CK/ro.txt" \
+  || fail "FR-035: the refusal does not name the audit row:
+$(cat "$CK/ro.txt")"; ok
+[[ ! -f $CKW_ARGV_F ]] \
+  || fail "FR-035: a wake with no audit row started a lane -
+the one failure §7.3 exists to prevent"; ok
+[[ ! -f $CKROC/cockpit-audit.log ]] \
+  || fail "FR-035: a row landed in a read-only cache"; ok
+# ...and the same for ping, whose report is withheld too.
+chmod 500 "$CKROC"
+set +e
+( export LAUNCH_DIR="$CKRO"
+  python3 "$CKH" --root "$CKRO" ping "$CKRO_ID" ) \
+  > "$CK/ro-ping.txt" 2>&1
+CK_RC=$?
+set -e
+chmod 755 "$CKROC"
+(( CK_RC != 0 )) \
+  || fail "FR-035: a ping into a read-only cache exited 0"; ok
+! grep -q 'progress sources' "$CK/ro-ping.txt" \
+  || fail "FR-035: a ping printed its report with no audit row"; ok
+unset CK_RC
+# FR-035: the log is APPEND-only. Nothing in the helper opens it for
+# writing any other way, and the rows the cases above wrote are all
+# still there in order.
+python3 - "$CKH" <<'PY' || fail "FR-035: the log is not append-only"
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+modes = []
+for node in ast.walk(tree):
+    if not isinstance(node, ast.Call):
+        continue
+    name = node.func
+    if isinstance(name, ast.Name) and name.id == "open":
+        mode = node.args[1].value if len(node.args) > 1 else "r"
+        modes.append(mode)
+assert set(modes) <= {"r", "rb", "a"}, modes
+assert "a" in modes, modes
+PY
+ok
+
+# --- §11: one stale stream turns off ITS OWN actions ---------------
+# FR-044 scopes the refusal to the stream whose source could not be
+# read: that stream's two actions are off and each refusal names the
+# source, and the stream beside it keeps both of its own. The stale
+# stream's audit row goes to the cockpit's own $GSP_CACHE, there being
+# no cache of its own to name; the live one's goes to the cache its
+# record names.
+CKST="$CK/lanesst"
+mkdir -p "$CKST"
+cp -r "$CKW/ping-p300" "$CKST/stale-p307"
+cp -r "$CKW/ping-p300" "$CKST/live-p308"
+# §11's "one stream's own source unreadable": the launch record no
+# longer parses, so this stream's source is unreadable.
+printf 'this is not the JSON a record holds\n' \
+  > "$CKST/stale-p307/launch.json"
+CKST_IDS=$( ( export LAUNCH_DIR="$CKST"
+              python3 "$CKH" --root "$CKST" snapshot --json ) \
+  | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+# FR-015/§5.9: the lanes root was listed, so the SNAPSHOT is live.
+assert s["stale"] is False, s["stale"]
+assert s["actions_enabled"] is True, s
+assert s["stale_streams"] == 1, s["stale_streams"]
+got = {}
+for p in s["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            got[t["tag"]] = t
+bad, good = got["stale-p307"], got["live-p308"]
+assert bad["stale"] is True and bad["actions_enabled"] is False, bad
+assert len(bad["stale_reasons"]) == 1, bad["stale_reasons"]
+assert bad["stale_reasons"][0].endswith("launch.json"), bad
+assert good["stale"] is False and good["actions_enabled"] is True, good
+print(bad["id"]); print(good["id"])') \
+  || fail "FR-044: the fixture is not one stale stream beside one live
+one with its actions"; ok
+CKST_ID=$(sed -n 1p <<< "$CKST_IDS")
+CKST_LIVE=$(sed -n 2p <<< "$CKST_IDS")
+rm -f "$CKW_ARGV_F"
+for _a in ping wake; do
+  set +e
+  ( export LAUNCH_DIR="$CKST" GSP_CACHE="$CKWC" CKW_ARGV="$CKW_ARGV_F"
+    python3 "$CKH" --root "$CKST" "$_a" "$CKST_ID" ) \
+    > "$CK/stale-$_a.txt" 2>&1
+  CK_RC=$?
+  set -e
+  (( CK_RC != 0 )) \
+    || fail "FR-044: $_a over a stale stream exited 0"
+  grep -qF 'this stream is stale' "$CK/stale-$_a.txt" \
+    || fail "FR-044: $_a over a stale stream does not say so:
+$(cat "$CK/stale-$_a.txt")"
+  # The refusal names the source, so the operator reads which file to
+  # go and look at rather than that something, somewhere, is stale.
+  grep -qF 'launch.json' "$CK/stale-$_a.txt" \
+    || fail "FR-044: $_a's refusal names no source:
+$(cat "$CK/stale-$_a.txt")"
+done; unset _a CK_RC; ok
+[[ ! -f $CKW_ARGV_F ]] \
+  || fail "FR-044: a stale stream still started a lane"; ok
+# ...and both refusals are rows, in the cache the cockpit itself
+# names, because the target's own could not be read at all.
+grep -qF 'this stream is stale' "$CKW_LOG" \
+  || fail "FR-035: a stale refusal is not in the audit log"; ok
+# FR-044's other half, which is the whole point of scoping it: the
+# stream BESIDE the stale one keeps its actions, so a ping over it is
+# reported and not refused.
+( export LAUNCH_DIR="$CKST" GSP_CACHE="$CKWC" CKW_ARGV="$CKW_ARGV_F"
+  python3 "$CKH" --root "$CKST" ping "$CKST_LIVE" ) \
+  > "$CK/live-ping.txt" 2>&1 \
+  || fail "FR-044: ping over the live stream beside a stale one was
+refused: $(cat "$CK/live-ping.txt")"; ok
+grep -qF 'stale' "$CK/live-ping.txt" \
+  && fail "FR-044: the live stream's ping names a staleness that is
+not its own: $(cat "$CK/live-ping.txt")"; ok
+# FR-015/FR-044: no lifecycle or health value moved to say it, and no
+# stream was failed on the strength of it.
+( export LAUNCH_DIR="$CKST"
+  python3 "$CKH" --root "$CKST" snapshot --json ) | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+for p in s["projects"]:
+    for r in p["runs"]:
+        for t in r["streams"]:
+            assert t["lifecycle"]["value"] == "finished", t["lifecycle"]
+            assert t["state"]["value"] == "finished", t["state"]' \
+  || fail "FR-044: a stale stream moved a lifecycle value"; ok
+
+# --- FR-037: the TUI's p and w add no path of their own ------------
+# `apply_key` is pure, so it RECORDS an action and performs none; the
+# driver and the CLI both perform it through `perform_action`, which
+# is the only function either reaches. That is the whole of FR-037,
+# and it is checked over the code and then over the rows.
+python3 - "$CKH" <<'PY' || fail "FR-037: a key has a path of its own"
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+funcs = {n.name: n for n in ast.walk(tree)
+         if isinstance(n, ast.FunctionDef)}
+# `subprocess` arrives in exactly one function, as `curses` does.
+holders = set()
+for name, node in funcs.items():
+    for inner in ast.walk(node):
+        if isinstance(inner, ast.Import) and any(
+                a.name.split(".")[0] == "subprocess"
+                for a in inner.names):
+            holders.add(name)
+assert holders == {"_launcher"}, sorted(holders)
+
+
+def calls(name, seen=None):
+    seen = seen if seen is not None else set()
+    if name in seen or name not in funcs:
+        return seen
+    seen.add(name)
+    for inner in ast.walk(funcs[name]):
+        if isinstance(inner, ast.Call) and isinstance(inner.func,
+                                                      ast.Name):
+            calls(inner.func.id, seen)
+    return seen
+
+
+# No pure renderer and no key transition may reach the launcher or
+# the audit writer, however indirectly.
+for pure in ("render", "render_cells", "apply_key", "_action_key",
+             "_confirm_key", "confirm_rows", "tree_nodes",
+             "stream_overview", "footer_rows", "help_rows"):
+    reach = calls(pure)
+    for forbidden in ("_launcher", "run_launcher", "append_audit",
+                      "audit_writable", "do_wake", "do_ping",
+                      "perform_action"):
+        assert forbidden not in reach, (pure, forbidden)
+# ...and both faces reach the actions only through `perform_action`.
+for face in ("cmd_ping", "cmd_wake", "_loop"):
+    assert "perform_action" in calls(face), face
+for face in ("cmd_ping", "cmd_wake"):
+    direct = {i.func.id for i in ast.walk(funcs[face])
+              if isinstance(i, ast.Call)
+              and isinstance(i.func, ast.Name)}
+    assert "perform_action" in direct, (face, sorted(direct))
+    assert not (direct & {"do_ping", "do_wake", "run_launcher",
+                          "append_audit", "_launcher"}), face
+PY
+ok
+# The key path and the CLI path produce IDENTICAL audit rows for one
+# target: every field but the timestamp, which is the only thing that
+# can differ between two moments.
+cat > "$CK/case-act.py" <<'PY'
+import os
+root = sys.argv[3]
+target, log = None, None
+for project in s["projects"]:
+    for run in project["runs"]:
+        for stream in run["streams"]:
+            if stream["tag"] == "ping-p300":
+                target = stream["id"]
+                log = os.path.join(project["cache"]["value"],
+                                   "cockpit-audit.log")
+assert target and log, "no ping-p300 in the fixture root"
+# The key records the action and performs nothing: the log is not
+# touched by `apply_key` at all.
+before = open(log, encoding="utf-8").read() if os.path.exists(log) \
+    else ""
+u["selected"] = target
+pressed = m.apply_key(u, "p", s)
+assert pressed["action"] == {"kind": "ping", "target": target}
+after = open(log, encoding="utf-8").read() if os.path.exists(log) \
+    else ""
+assert before == after, "apply_key wrote an audit row"
+# The driver's own call, and then the CLI's: the same function, so
+# the same row.
+rc1, _lines = m.perform_action(pressed["action"], root, os.environ)
+assert rc1 == 0, _lines
+rc2, _lines = m.perform_action({"kind": "ping", "target": target},
+                               root, os.environ)
+assert rc2 == 0, _lines
+rows = [l.split("\t") for l in
+        open(log, encoding="utf-8").read().splitlines()]
+key_row, cli_row = rows[-2], rows[-1]
+assert key_row[1:] == cli_row[1:], (key_row, cli_row)
+# `w` opens FR-032's confirmation instead, whose text is the one
+# `do_wake` compares against - built by the same rule, so the dialog
+# and `--confirm` cannot disagree.
+dialog = m.apply_key(u, "w", s)
+assert dialog["action"] is None, dialog["action"]
+pending = dialog["confirm"]
+assert pending["stream"] == "ping-p300", pending
+for field in ("project", "run", "stream", "command"):
+    assert pending[field], (field, pending)
+assert pending["text"] == m.wake_target_text(
+    {"id": target, "stream": m.walk(s)[target][1],
+     "project": {"id": target.split("/")[0]},
+     "run": {"id": target.split("/")[1]}}), pending["text"]
+# The dialog owns every key while it is up, so no stray key wakes
+# anything, and n or esc starts nothing.
+for key in ("p", "j", "/", "!", "1", "tab", "enter"):
+    held = m.apply_key(dialog, key, s)
+    if key == "enter":
+        assert held["action"]["kind"] == "wake", held["action"]
+        assert held["action"]["confirm"] == pending["text"], held
+    else:
+        assert held["action"] is None, (key, held["action"])
+for key in ("n", "esc"):
+    off = m.apply_key(dialog, key, s)
+    assert off["confirm"] is None, (key, off)
+    assert off["action"] is None, (key, off)
+    assert "cancel" in off["status"], (key, off["status"])
+# ...and the dialog is on the screen, naming the exact target.
+screen = "\n".join(m.render(s, dialog, 120, 30))
+assert "confirm wake" in screen, screen
+for field in ("project", "run", "stream", "command"):
+    assert field in screen, (field, screen)
+assert "ping-p300" in screen, screen
+assert "y wakes it" in screen, screen
+# The footer while it is up offers only y, n and esc.
+footer = m.render(s, dialog, 120, 30)[-1]
+for want in ("y wake it", "n cancel", "esc cancel"):
+    assert want in footer, (want, footer)
+PY
+ckpy "$CK/case-act.py" "$CKW" "$CK_NOW" \
+  || fail "FR-037: the key path and the CLI path differ"; ok
+
+# --- FR-038: the skill and README text, and the credit -------------
+grep -q 'gsp cockpit' "$repo/skills/gsp-operator/SKILL.md" \
+  || fail "FR-038: SKILL.md does not point at gsp cockpit"; ok
+grep -q 'gsp cockpit' \
+  "$repo/skills/gsp-operator/references/launch-and-wait.md" \
+  || fail "FR-038: the operator reference does not name gsp
+cockpit"; ok
+grep -q 'Agent Deck' \
+  "$repo/skills/gsp-operator/references/launch-and-wait.md" \
+  || fail "FR-038: the operator reference does not credit Agent
+Deck as the visual reference"; ok
+grep -q 'gsp cockpit' "$repo/README.md" \
+  || fail "FR-038: README.md does not name gsp cockpit"; ok
+python3 - "$repo/README.md" <<'PY' \
+  || fail "FR-038: README.md does not credit Agent Deck beside the
+cockpit section"
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+head = text.index("## Mission control over the lanes: `gsp cockpit`")
+rest = text[head:]
+cut = rest.index("\n## ", 1)
+block = rest[:cut]
+assert "Agent Deck" in block, "no Agent Deck credit in the section"
+assert "visual reference" in block, "the credit is not named as one"
+for want in ("ping", "wake", "cockpit-audit.log", "$LAUNCH_DIR"):
+    assert want in block, want
+PY
+ok
+# FR-038: the text follows the help rows rather than preceding them -
+# every word presented as a gsp subcommand is one bin/gsp help
+# prints, which is tests/skill's drift-guard check 1 over this unit's
+# own additions.
+grep -q '^  gsp cockpit' "$CK_HELP" \
+  || fail "FR-038: gsp help prints no cockpit row, so the skill text
+would fail tests/skill's drift-guard check 1"; ok
+
+unset -f ckwlane ckwbare ckwcli ckwid ckwtok ckwdone ckwrefusal
+unset -f ckwtree ckrolane
+unset CKW CKWC CKI CKW_ARGV_F CKW_ENV_F CKW_ID CKW_LOG CKW_LIVE
+unset CKW_OK CKW_TOK CKW_REPL CKW_RTOK CKW_WID CKW_WTOK CKW_WTOK2
+unset CKW_NEST CKW_NTOK CKW_WREC
+unset CKW_REP CKRO CKROC CKRO_ID CKRO_TOK CKRO_OUT
+unset CKST CKST_ID CKST_IDS CKST_LIVE CK_T1
+
+# --- the fixture lane processes, stopped ----------------------------
+for _p in $CK_PIDS; do kill "$_p" 2>/dev/null || true; done
+wait $CK_PIDS 2>/dev/null || true
+unset _p CK_PIDS CK_JSON CK_ID CK_HELP CK_REC CK_LIVE CK_STALL CK_WAIT
+unset CK_REUSED CK_NOW CK_T0 CK_FRESH CK_OLD CK_RID
+unset -f cklane cklive cksnap ckq ckl ckh ckstate ckiso ckrow
+unset -f ckpy ckcase
