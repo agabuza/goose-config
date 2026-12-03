@@ -273,7 +273,7 @@ against the owner's own live lanes root (§0.5, §2.7): a stream with no
 launch record is attributed from its own log and cache-path evidence
 rather than folded into `unattributed` (§5.9); the default view groups
 by project → PR → workflow step → agent call and shows running and
-attention work first (§5.9, §5.15); every agent call carries its role,
+attention work first (§5.9, §5.15, §6.3); every agent call carries its role,
 recipe, provider/model, session id, prompt reference and current step,
 and a call in flight is visible before it ends (§5.10, §5.11); a PR
 group carries a TL;DR, a title, a state and a finish time (§5.10,
