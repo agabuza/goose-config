@@ -3507,6 +3507,13 @@ set -e
 grep -q 'sync --confirm agabuza/goose-config' "$CK/sync-noconfirm.txt" \
   || fail "FR-056: the refusal does not name the exact repo:
 $(cat "$CK/sync-noconfirm.txt")"; ok
+# FR-035: and the unconfirmed refusal is itself one audit row, in the
+# named repo's own cache, with no stream columns - a sync refused is
+# still a sync, exactly as an unconfirmed wake is.
+grep -P '\tsync\tagabuza/goose-config\t-\t-\trefused\ta confirmation' \
+  "$CKA/cockpit-audit.log" >/dev/null \
+  || fail "FR-035: sync without a confirmation wrote no refusal row:
+$(grep sync "$CKA/cockpit-audit.log" || true)"; ok
 # With it: exactly ONE gh call for all three PRs, and no second.
 PATH="$CKV_GH:$PATH" python3 "$CKH" --root "$CKL" --now "$CK_NOW" \
   sync 21 22 23 --confirm agabuza/goose-config \
@@ -3553,8 +3560,11 @@ cmp -s "$CK/pr21-before.json" "$CKA/pr21-cockpit-sync.json" \
   || fail "FR-056: a failing gh sync rewrote the stored file"; ok
 grep -q 'refused' "$CK/sync-bad.txt" \
   || fail "FR-056: a failing gh sync did not report a refusal"; ok
-grep -q 'sync.*refused' "$CKA/cockpit-audit.log" \
-  || fail "FR-035: a refused sync wrote no audit row"; ok
+grep -P '\tsync\t.*\trefused\tgh returned output that is not JSON' \
+  "$CKA/cockpit-audit.log" >/dev/null \
+  || fail "FR-035: a refused sync wrote no audit row naming the gh
+failure as its reason:
+$(grep sync "$CKA/cockpit-audit.log" || true)"; ok
 # FR-018: and `sync` is never reachable from a refresh - the refresh
 # under the offline shims above already proved the gh shim unused.
 unset CKV_RC

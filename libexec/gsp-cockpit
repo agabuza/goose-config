@@ -3613,11 +3613,24 @@ def do_sync(snapshot, confirm, environ, wanted):
                     " unattributed"])
     if not confirm:
         # FR-056: no confirmation, no call. The refusal names the exact
-        # repo so the operator can confirm by copying it.
+        # repo so the operator can confirm by copying it - and FR-035
+        # still gets its row, in each named repo's own cache, exactly
+        # as a wake's unconfirmed refusal writes one.
+        now = snapshot["refreshed_at"]
+        why = "a confirmation naming the repo is required (FR-056)"
         rows = ["sync: a confirmation naming the repo is required"
                 " (FR-056)"]
         for repo in sorted(targets):
             rows.append("  gsp cockpit sync --confirm %s" % repo)
+            caches = sorted(targets[repo]["caches"])
+            path = os.path.join(caches[0], AUDIT_NAME)
+            try:
+                append_audit(path, sync_row(repo, OUT_REFUSED, why,
+                                            environ, now))
+            except OSError:
+                # The action is refused either way; a row that cannot
+                # land cannot make this refusal any firmer.
+                pass
         return (1, rows)
     repo = confirm.strip()
     if repo not in targets:
