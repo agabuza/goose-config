@@ -1529,6 +1529,9 @@ SKEPTIC_RECIPES = ("skeptic",)
 # the owner has stopped, so its last step has finished.
 ACTIVE_CLASSES = ("running", "waiting", "stall-suspected", "needs-owner")
 ATTENTION_CLASSES = ("waiting", "stall-suspected", "needs-owner")
+# The classes §5.15's window is about: a group it can hide is one that
+# has finished or failed, which is what §6.3 names from the screen.
+TERMINAL_CLASSES = ("finished", "failed", "orphaned")
 LIVE_CLASSES = ("running", "waiting", "stall-suspected", "starting")
 # FR-051: the default view's window, a NAMED CONSTANT here and never a
 # `GSP_*` environment name (§3.4). An operator who wants another passes
@@ -2004,6 +2007,13 @@ def group_shown(group_class, newest_at, now, since_hours):
     of its streams recorded. `--all` sets every flag instead.
     """
     if group_class in ACTIVE_CLASSES:
+        return True
+    if group_class not in TERMINAL_CLASSES:
+        # §6.3 states this filter from the screen's side, and names
+        # what it hides: FINISHED groups outside the window. A group
+        # that is only starting, or whose class this unit cannot name
+        # at all, has neither finished nor failed, so the window's own
+        # clause does not reach it and the view keeps it (FR-014).
         return True
     if newest_at is None:
         return False
@@ -3790,16 +3800,45 @@ BAR_MARK = ("│", "|")                # the one-cell border
 ELLIPSIS = ("…", "...")
 TABS = ("Overview", "Events", "Log", "Plan")
 NO_CONTEXT = "No context reported"
+# FR-053/§6.7: the step strip's own three states. `✓` is the ONE glyph
+# this amendment adds - a step's own done state, which §6.5's
+# stream-level table has no equivalent for; `●` and `○` are §6.5's
+# running and idle glyphs, reused rather than redefined.
+STEP_SYMBOL = {STEP_DONE: ("✓", "+"), STEP_CURRENT: ("●", "*"),
+               STEP_PENDING: ("○", "o")}
+# FR-026: the word beside the hue, for a step as for a stream, so the
+# ASCII fallback states all three in words where no glyph can be shown.
+STEP_WORD = {STEP_DONE: "done", STEP_CURRENT: "current",
+             STEP_PENDING: "pending"}
+STEP_COLOR = {STEP_DONE: GREEN, STEP_CURRENT: CYAN, STEP_PENDING: GRAY}
+# The §6.5 state name a step row borrows for the row's own hue, so the
+# four-field row of FR-023 needs no second colour table.
+STEP_STATE = {STEP_DONE: "finished", STEP_CURRENT: "running",
+              STEP_PENDING: "starting"}
+JOIN_MARK = ("──", "--")             # §6.7's connector between boxes
+BOX_SIDES = ("[", "]")               # and the two sides of one box
 STATE_WIDTH = 11                          # `needs-owner` is the widest
 AGE_WIDTH = 6
 # The row's own fixed columns: the selection marker, the chevron,
 # the symbol and the three single-space gutters, plus the compact
 # state and the age. Everything left over is the name.
 ROW_CHROME = 1 + 1 + 1 + 1 + 1 + STATE_WIDTH + 1 + AGE_WIDTH
-CHROME = 4                                # header, rule, status, footer
+# The chrome rows: the header, §6.3's selected-run line below it, the
+# tree/tab rule, the status row and the footer.
+CHROME = 5
 MIN_WIDTH = 40
 MIN_HEIGHT = 12
 PREVIEW_EVENTS = 8
+# The columns FR-023's project and run keep whatever §6.3's optional
+# counts would like: a count another row can be read for never costs
+# the two names no row can.
+HEAD_FLOOR = 18
+# §5.13's prompt view, in the order §5.13 names its pieces.
+PROMPT_FIELDS = (("recipe", "recipe"), ("version", "version"),
+                 ("provider/model", "rung"),
+                 ("max turns", "max_turns"),
+                 ("context limit", "context_limit"),
+                 ("brief file", "brief_file"), ("brief", "brief"))
 
 # FR-029: three empty states, three distinct messages. "cannot read"
 # is not "no lanes" and neither is "loading".
@@ -3841,6 +3880,14 @@ def new_ui_state(flags=None):
         "buffer": "",
         "search": "",
         "attention_only": False,
+        # FR-051: `H`'s own flag. Off is the default view - active work
+        # and §5.15's window; on reveals every group outside it.
+        "history": False,
+        # §6.7: the strip's selected box, and §5.13's scroll offset for
+        # a preview longer than the pane. Both are the UI's, not the
+        # snapshot's, so a refresh moves neither (FR-024).
+        "step": 0,
+        "scroll": 0,
         "status": None,
         "quit": False,
         # FR-037: `apply_key` RECORDS an action and performs none - it
@@ -3952,26 +3999,169 @@ def attempt_row(stream, attempt, refreshed_at, depth):
     }
 
 
-def tree_nodes(snapshot, ui_state):
-    """Every row the left tree shows, in the SNAPSHOT's own order.
+def attention_at(group):
+    """§5.15: the age of a group's OLDEST attention-causing evidence -
+    as the TIMESTAMP behind it, so the order is a function of the
+    snapshot alone and needs no clock read of its own (FR-021).
 
-    FR-024: the order is the snapshot's - by id, never by state - so
-    nothing reorders while live, and the attention filter keeps a
+    A `waiting` group has no member that `stream_attention` flags, that
+    predicate being the stall-and-outcome one the header counts; the
+    oldest evidence any member carries is then the age the operator has
+    been waiting through.
+    """
+    flagged, every = [], []
+    for stream in group["streams"]:
+        last = stream["progress"]["last"]
+        at = (last["at"] if last
+              else iso_to_epoch(stream["started"]["value"]))
+        if at is None:
+            continue
+        every.append(at)
+        if stream_attention(stream):
+            flagged.append(at)
+    stamps = flagged or every
+    return min(stamps) if stamps else None
+
+
+def group_order(groups):
+    """§5.15's order: running groups first; then the attention states,
+    each by the age of its oldest attention-causing evidence, oldest
+    first; then the rest, most recent activity first - and the history
+    `H` reveals last, newest first within it (FR-024, FR-051).
+
+    `OD-GSP-COCKPIT-001-017` narrowed v1.0's "nothing reorders while
+    live" to selection and expansion, which `selected_id` holds and
+    this cannot move: the row this returns may move, the selection
+    does not.
+    """
+    ranked = []
+    for group in groups:
+        name = group["class"]["value"]
+        newest = iso_to_epoch(group["newest_at"]["value"]) or 0.0
+        if not group["shown"]:
+            rank, key = 3, -newest
+        elif name == "running":
+            rank, key = 0, -newest
+        elif name in ATTENTION_CLASSES:
+            rank, key = 1, attention_at(group) or newest
+        else:
+            rank, key = 2, -newest
+        ranked.append((rank, key, group))
+    # Stable, so two groups at one timestamp keep the snapshot's own
+    # run-id order rather than swapping between refreshes.
+    ranked.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in ranked]
+
+
+def step_row(run_id, step, refreshed_at, expanded, depth=2):
+    """§6.3's workflow-step row: the ladder rung §5.16 derived, with
+    §6.7's own three-state glyph rather than a stream's five.
+    """
+    status = step["status"]
+    stamps = [item["at"] for item in step["events"]]
+    age = None
+    if stamps and refreshed_at is not None:
+        age = max(0.0, refreshed_at - max(stamps))
+    row_id = "%s/%s" % (run_id, step["id"])
+    return {
+        "id": row_id, "kind": "step", "depth": depth,
+        "name": step["name"], "state": STEP_STATE[status],
+        "symbol": STEP_SYMBOL[status], "word": STEP_WORD[status],
+        "age": age, "node": step, "parent": run_id,
+        "open": (row_id in expanded) if step["agents"] else None,
+    }
+
+
+def call_state(call):
+    """An agent call's own §6.5 state: running from its start marker
+    alone (§5.11), else its recorded outcome class, else `starting` -
+    an outcome this unit has not seen is never read as a failure.
+    """
+    if call["running"]["value"]:
+        return "running"
+    outcome = call["outcome"]["value"]
+    if not outcome:
+        return "starting"
+    return "finished" if outcome == "ok" else "failed"
+
+
+def call_row(step_id, call, refreshed_at, depth=3):
+    """§6.3's agent-call row, and §5.11's facts on it: the role that
+    ran, with its own attempts hidden until the row is expanded.
+    """
+    at = iso_to_epoch(call["finished"]["value"]) \
+        or iso_to_epoch(call["started"]["value"])
+    age = None
+    if at is not None and refreshed_at is not None:
+        age = max(0.0, refreshed_at - at)
+    return {
+        "id": "%s/%s" % (step_id, call["id"]),
+        "kind": "agent", "depth": depth,
+        "name": call["role"]["value"] or UNKNOWN,
+        "state": call_state(call), "symbol": None,
+        "word": call["outcome"]["value"] or (
+            "running" if call["running"]["value"] else None),
+        "age": age, "open": None, "node": call, "parent": step_id,
+    }
+
+
+def group_name(run):
+    """§6.3: a PR group's row carries its TITLE where known, beside the
+    run id every address is built from (FR-048 records the title; a
+    group with none shows the id alone rather than a guess).
+    """
+    title = run["pr_title"]["value"]
+    state = run["pr_state"]["value"]
+    bits = [run["id"]]
+    if state:
+        bits.append(state.lower())
+    done = run["finished"]["value"]
+    if done:
+        bits.append(done[:16])
+    if title:
+        bits.append(title)
+    return "  ".join(bits)
+
+
+def tree_nodes(snapshot, ui_state):
+    """Every row the left tree shows: §6.3's project -> PR group ->
+    workflow step -> agent call, with a call's own attempts hidden
+    until expanded, and FR-022's stream -> attempt beside it - the
+    lanes themselves, which are what FR-030 and FR-031 address.
+
+    Row order is recomputed every refresh per §5.15 (`group_order`);
+    FR-024's promise is that the SELECTION and the expansion survive
+    it, not that the order is frozen. The attention filter keeps a
     match's ancestors visible by keeping the group whose member
-    matched.
+    matched, and FR-051's default view drops a group the window and
+    the classes exclude until `H` is on.
     """
     if not snapshot:
         return []
     expanded = set(ui_state.get("expanded") or ())
     want = bool(ui_state.get("attention_only"))
     query = (ui_state.get("search") or "").strip().lower()
+    history = bool(ui_state.get("history"))
     at = snapshot.get("refreshed_at")
     out = []
     for project in snapshot["projects"]:
         kids = []
-        for run in project["runs"]:
+        for run in group_order(project["runs"]):
+            if not (history or run["shown"]):
+                continue
             run_id = "%s/%s" % (project["id"], run["id"])
             grand = []
+            # The attention filter and the search both match a STREAM,
+            # so while either is on the tree holds what matched and its
+            # ancestors; a ladder rung is neither, and showing one would
+            # put an unmatched row inside a filtered tree.
+            rungs = () if (want or query) else (run.get("steps") or ())
+            for step in rungs:
+                row = step_row(run_id, step, at, expanded)
+                grand.append(row)
+                if row["open"]:
+                    for call in step["agents"]:
+                        grand.append(call_row(row["id"], call, at))
             for stream in run["streams"]:
                 if not _keep(stream, want, query):
                     continue
@@ -3980,7 +4170,7 @@ def tree_nodes(snapshot, ui_state):
                     "id": stream["id"], "kind": "stream", "depth": 2,
                     "name": stream["tag"],
                     "state": stream["state"]["value"],
-                    "word": None,
+                    "word": None, "symbol": None,
                     "age": stream["progress"]["age_seconds"]["value"],
                     "open": shows if stream["attempts"] else None,
                     "node": stream, "parent": run_id,
@@ -3992,11 +4182,13 @@ def tree_nodes(snapshot, ui_state):
             if not grand:
                 continue
             states = [r["state"] for r in grand if r["kind"] == "stream"]
-            ages = [r["age"] for r in grand if r["age"] is not None]
+            ages = [r["age"] for r in grand if r["kind"] == "stream"
+                    and r["age"] is not None]
             shows = run_id in expanded
             kids.append(({
                 "id": run_id, "kind": "run", "depth": 1,
-                "name": run["id"], "state": rollup(states), "word": None,
+                "name": group_name(run), "state": rollup(states),
+                "word": None, "symbol": None,
                 "age": min(ages) if ages else None, "open": shows,
                 "node": run, "parent": project["id"],
             }, grand if shows else []))
@@ -4121,7 +4313,10 @@ def row_cells(row, width, selected, ui_state):
         chevron = " "
     else:
         chevron = mark(OPEN_MARK if row["open"] else SHUT_MARK, ui_state)
-    symbol = mark(STATE_SYMBOL.get(row["state"], ("?", "?")), ui_state)
+    # A step row carries §6.7's own glyph pair; every other row reads
+    # §6.5's table for its state (FR-026).
+    symbol = mark(row.get("symbol")
+                  or STATE_SYMBOL.get(row["state"], ("?", "?")), ui_state)
     word = row["word"] or STATE_WORD.get(row["state"], UNKNOWN)
     name_width = width - ROW_CHROME - len(indent)
     name = truncate(row["name"], name_width, ui_state).ljust(
@@ -4169,9 +4364,33 @@ def scroll_top(nodes, selected, body):
 # ---------------------------------------------------------------------
 # The header, the rule, the status row and the footer (FR-023, FR-028)
 # ---------------------------------------------------------------------
+def count_fields(snapshot):
+    """The header counts §6.3 asks for beyond the two FR-023 reserves:
+    FR-044's stale-stream holes, then §5.15's running and waiting
+    group counts and the number of rows `H`/`--all` would reveal
+    (FR-051). `attention` keeps its own reserved field.
+
+    A zero is the absence of the thing counted, which the `live` word
+    already states, so it takes no columns.
+    """
+    counts = (snapshot or {}).get("counts") or {}
+    out = []
+    holes = (snapshot or {}).get("stale_streams") or 0
+    if holes:
+        out.append(("  stale ", str(holes), AMBER))
+    for label, name, color in (("  running ", "running", GREEN),
+                               ("  waiting ", "waiting", AMBER),
+                               ("  hidden ", "hidden", GRAY)):
+        value = counts.get(name) or 0
+        if value:
+            out.append((label, str(value), color))
+    return out
+
+
 def header_cells(snapshot, ui_state, width, selected=None):
     """FR-023 and §6.3: the project and run, the live-or-stale state,
-    the count of stale streams, and the attention count.
+    the attention count, and - where the width allows - §5.15's
+    running, waiting and hidden-by-filter counts beside them.
 
     The two counts are distinct fields because FR-044 made them
     distinct facts: the live-or-stale word is the LANES ROOT's answer,
@@ -4187,24 +4406,64 @@ def header_cells(snapshot, ui_state, width, selected=None):
     run = parts[1] if len(parts) > 1 else "-"
     live = "stale" if (snapshot or {}).get("stale") else "live"
     count = (snapshot or {}).get("attention") or 0
-    holes = (snapshot or {}).get("stale_streams") or 0
     tail = [cell("  ", PLAIN),
             cell(live, AMBER if live == "stale" else GREEN)]
-    if holes:
-        tail += [cell("  stale ", GRAY), cell(str(holes), AMBER)]
-    tail += [cell("  attn ", GRAY),
-             cell(str(count), RED if count else GRAY)]
+    last = [cell("  attn ", GRAY),
+            cell(str(count), RED if count else GRAY)]
     # All four fields are reserved (FR-023): the state and count give
     # the tail its room first since no row can reconstruct them, then
     # the run truncates before the project surrenders its columns too.
     head = [cell("cockpit ", GRAY), cell("", CYAN),
             cell("  run ", GRAY), cell("", CYAN)]
-    room = width - cells_width(head) - cells_width(tail)
+    room = width - cells_width(head) - cells_width(tail) \
+        - cells_width(last)
+    # §5.15/§6.3's own group counts, and FR-044's stale-stream count
+    # beside them - each shown while there is a count to show AND the
+    # project and run still keep their floor, because a count a row can
+    # be read for may not cost the operator the two names no row can.
+    for label, value, color in count_fields(snapshot):
+        cost = len(label) + len(value)
+        if room - cost < HEAD_FLOOR:
+            continue
+        tail += [cell(label, GRAY), cell(value, color)]
+        room -= cost
     run = truncate(run, max(1, min(12, room - 1)), ui_state)
     head[3] = cell(run, CYAN)
     head[1] = cell(truncate(project, max(1, room - len(run)), ui_state),
                    CYAN)
-    return clip(head + tail, width)
+    return clip(head + tail + last, width)
+
+
+def run_of(nodes, selected):
+    """The PR group the selection sits in, whatever depth it sits at -
+    a step, an agent call and an attempt all answer with the run above
+    them, which is the node §6.3's second header row describes.
+    """
+    row = next((r for r in nodes if r["id"] == selected), None)
+    while row is not None and row["kind"] != "run":
+        row = next((r for r in nodes if r["id"] == row["parent"]), None)
+    return row["node"] if row is not None else None
+
+
+def tldr_cells(ui_state, nodes, selected, width):
+    """§6.3's row below the header: the selected project and run, its
+    own state, and the TL;DR `bin/gsp` stored for it (§5.10).
+
+    The cockpit only ever READS that line (FR-046), so a run with no
+    step boundary reached yet reads `No TL;DR recorded` here rather
+    than a composition of this unit's own.
+    """
+    run = run_of(nodes, selected)
+    if run is None:
+        return clip(cells(selected or "-", GRAY), width)
+    state = run["class"]["value"] or UNKNOWN
+    head = [cell((selected or "").split("/")[0] + "/", GRAY),
+            cell(run["id"], CYAN), cell("  ", PLAIN),
+            cell(STATE_WORD.get(state, state),
+                 STATE_COLOR.get(state, PLAIN)), cell("  ", PLAIN)]
+    room = max(1, width - cells_width(head))
+    return clip(head + [cell(truncate(run["tldr"]["value"] or NO_TLDR,
+                                      room, ui_state), PLAIN)], width)
 
 
 def tree_heading(ui_state, width):
@@ -4220,7 +4479,9 @@ def tree_heading(ui_state, width):
         bits.append("/" + ui_state["search"])
     if ui_state.get("attention_only"):
         bits.append("!attention")
-    text = "  ".join(bits) if bits else "project / run / stream"
+    if ui_state.get("history"):
+        bits.append("H history")
+    text = "  ".join(bits) if bits else "project / run / step / call"
     return clip(cells(text, GRAY), width)
 
 
@@ -4257,13 +4518,19 @@ def status_cells(ui_state, width, selected=None):
 # the `n/a` the read-only release printed.
 FOOTER_KEYS = (("j/k", "move"), ("h/l", "fold"), ("tab", "focus"),
                ("enter", "open"), ("1-4", "tab"), ("/", "find"),
-               ("!", "attn"), ("p", "ping"), ("w", "wake"),
-               ("?", "help"), ("q", "quit"))
+               ("!", "attn"), ("H", "history"), ("p", "ping"),
+               ("w", "wake"), ("s", "sync"), ("?", "help"),
+               ("q", "quit"))
+# §6.6: `[`/`]` apply WITHIN the Plan tab's strip, so the footer offers
+# them there and nowhere else - the keys that apply right now
+# (FR-023).
+PLAN_KEYS = (("[/]", "step"),)
 EDIT_KEYS = (("type", "search"), ("enter", "apply"), ("esc", "cancel"))
 HELP_KEYS = (("esc", "close"), ("q", "quit"))
 # FR-032's dialog owns every key while it is up, exactly as the search
 # field does, so a stray key cannot wake anything.
 CONFIRM_KEYS = (("y", "wake it"), ("n", "cancel"), ("esc", "cancel"))
+SYNC_KEYS = (("y", "sync it"), ("n", "cancel"), ("esc", "cancel"))
 
 
 def footer_rows(ui_state, width):
@@ -4279,9 +4546,13 @@ def footer_rows(ui_state, width):
     if ui_state.get("editing"):
         pairs = EDIT_KEYS
     elif ui_state.get("confirm"):
-        pairs = CONFIRM_KEYS
+        pairs = (SYNC_KEYS
+                 if ui_state["confirm"].get("kind") == "sync"
+                 else CONFIRM_KEYS)
     elif ui_state.get("help"):
         pairs = HELP_KEYS
+    elif ui_state.get("tab") == TABS[3]:
+        pairs = FOOTER_KEYS + PLAN_KEYS
     else:
         pairs = FOOTER_KEYS
     out, line = [], []
@@ -4524,22 +4795,281 @@ def plan_rows(stream, width):
     return field_rows(pairs, width)
 
 
+def round_count(run):
+    """FR-054's round count: the highest round any recorded step
+    carries, which is the number of rounds the run has reached.
+    """
+    rounds = [step["round"]["value"] for step in run["steps"]
+              if step["round"]["value"]]
+    return max(rounds) if rounds else None
+
+
+def findings_text(value):
+    """FR-054's open findings BY SEVERITY, from the case file alone."""
+    counts = value["value"]
+    if not counts:
+        return None
+    return "  ".join("%s=%d" % kv for kv in sorted(counts.items()))
+
+
+def last_verdict(run):
+    """FR-054's last verdict: the newest recorded step boundary's own
+    outcome, which is the fact §5.16 reads as the end of a rung - never
+    a word this unit composes.
+    """
+    for step in reversed(run["steps"]):
+        if step["status"] == STEP_DONE and step["outcome"]["value"]:
+            return "%s: %s" % (step["name"], step["outcome"]["value"])
+    return None
+
+
+def last_skeptic(run):
+    """FR-054's last Skeptic verdict: the newest `skeptic*` incident
+    row's own result (§5.5 row 3), else the skeptic rung's recorded
+    outcome, else nothing at all (FR-014).
+    """
+    found = None
+    for step in run["steps"]:
+        for item in step["events"]:
+            detail = item["detail"] or {}
+            kind = str(detail.get("kind") or "")
+            if item["kind"] == "incident" and kind.startswith("skeptic"):
+                if found is None or item["at"] >= found["at"]:
+                    found = item
+    if found is not None:
+        detail = found["detail"] or {}
+        return "%s %s" % (detail.get("kind"),
+                          detail.get("result") or UNKNOWN)
+    for step in run["steps"]:
+        if step["kind"] == STEP_SKEPTIC and step["outcome"]["value"]:
+            return step["outcome"]["value"]
+    return None
+
+
+def call_lines(calls, width):
+    """§5.11's agent row, in the pane: the role that ran, its
+    provider/model pin, its Goose session id and what it is doing -
+    each a recorded value, and `unknown` where none was recorded.
+    """
+    out = []
+    for call in calls:
+        text = "%s  %s  %s  %s" % (call["role"]["value"] or UNKNOWN,
+                                   shown(call["rung"]),
+                                   shown(call["session"]),
+                                   shown(call["doing"]))
+        out.append(cells(text[:width],
+                         STATE_COLOR.get(call_state(call), PLAIN)))
+    return out or [cells(NO_CONTEXT, AMBER)]
+
+
+def run_overview(node, width):
+    """§6.3's Overview for a PR group, carrying FR-054's own fields
+    beside the ones FR-025 already named: the stored TL;DR, the PR
+    title, number and state (or the spec id), the branch and head where
+    §5.12 recorded them, the round count, the open findings by
+    severity, the last verdict, the last Skeptic verdict and every
+    agent that touched the run with its session id.
+    """
+    state = node["class"]["value"] or UNKNOWN
+    pairs = [
+        ("tldr", node["tldr"]["value"] or NO_TLDR, CYAN),
+        ("pr", shown(node["pr"]), PLAIN),
+        ("spec", shown(node["spec"]), PLAIN),
+        ("pr title", shown(node["pr_title"]), PLAIN),
+        ("pr state", shown(node["pr_state"]), PLAIN),
+        ("branch", shown(node["branch"]), GRAY),
+        ("head", shown(node["head"]), GRAY),
+        ("state", STATE_WORD.get(state, state),
+         STATE_COLOR.get(state, PLAIN)),
+        ("started", shown(node["started"]), GRAY),
+        # FR-048: the grade travels with the time, so an inferred
+        # finish is never read as a reported merge.
+        ("finished", "%s  %s" % (shown(node["finished"]),
+                                 node["finished"]["grade"]), GRAY),
+        ("duration", age_text(node["duration_seconds"]["value"]), GRAY),
+        ("rounds", round_count(node) or UNKNOWN, PLAIN),
+        ("findings", findings_text(node["findings"]) or "none", AMBER),
+        ("verdict", last_verdict(node) or NO_CONTEXT, PLAIN),
+        ("skeptic", last_skeptic(node) or NO_CONTEXT, PLAIN),
+        ("in view", "yes" if node["shown"] else "no - H shows it", GRAY),
+        ("streams", len(node["streams"]), GRAY),
+        ("id", node["id"], CYAN),
+    ]
+    rows = field_rows(pairs, width)
+    rows.append(cells("agents", GRAY))
+    rows += call_lines([call for step in node["steps"]
+                        for call in step["agents"]], width)
+    return rows
+
+
+def step_finish(step):
+    """§6.7: a step with no finish time yet reads `running` where it is
+    the CURRENT step; a certain-next pending box shows no time at all,
+    which `step_overview` below does by not asking for one.
+    """
+    if step["finished"]["value"]:
+        return step["finished"]["value"]
+    return "running" if step["status"] == STEP_CURRENT else UNKNOWN
+
+
+def step_overview(node, width):
+    """§6.7: the selected box's own start time, finish time, duration,
+    outcome, the agent calls that ran under it with their session ids,
+    and its recorded events - the shape §6.3's Overview uses for a PR
+    group, scoped to one step.
+    """
+    status = node["status"]
+    pairs = [("step", node["name"], CYAN),
+             ("status", STEP_WORD[status], STEP_COLOR[status]),
+             ("round", shown(node["round"]), PLAIN)]
+    if status == STEP_PENDING and not node["events"]:
+        rows = field_rows(pairs, width)
+        rows.append(cells("the command's own ladder makes this the"
+                          " certain next step; nothing is recorded"
+                          " for it yet", GRAY))
+        return rows
+    pairs += [("started", shown(node["started"]), GRAY),
+              ("finished", step_finish(node), GRAY),
+              ("duration", age_text(node["duration_seconds"]["value"]),
+               GRAY),
+              ("outcome", shown(node["outcome"]), PLAIN)]
+    rows = field_rows(pairs, width)
+    rows.append(cells("agents", GRAY))
+    rows += call_lines(node["agents"], width)
+    rows.append(cells("recorded events", GRAY))
+    rows += [[cell(item["time"][:19] + " ", GRAY),
+              cell(item["kind"] + " ", PLAIN),
+              cell(detail_text(item["detail"]), GRAY)]
+             for item in node["events"]] or [cells(NO_CONTEXT, AMBER)]
+    return rows
+
+
+def call_overview(node, width):
+    """§5.11's own row for one agent call: the role, the provider/model
+    pin, the Goose session id, what it is doing, and when it ran.
+    """
+    state = call_state(node)
+    pairs = [("role", shown(node["role"]), CYAN),
+             ("model", shown(node["rung"]), PLAIN),
+             ("session", shown(node["session"]), PLAIN),
+             ("doing", shown(node["doing"]), PLAIN),
+             ("state", STATE_WORD.get(state, state),
+              STATE_COLOR.get(state, PLAIN)),
+             ("started", shown(node["started"]), GRAY),
+             ("finished", shown(node["finished"]) if not
+              node["running"]["value"] else "running", GRAY),
+             ("duration", age_text(node["duration_seconds"]["value"]),
+              GRAY),
+             ("outcome", shown(node["outcome"]), PLAIN),
+             ("exit", shown(node["exit"]), PLAIN),
+             ("attempt", shown(node["attempt"]), GRAY),
+             ("id", node["id"], CYAN)]
+    return field_rows(pairs, width)
+
+
+def prompt_rows(node, width):
+    """§5.13's prompt view, under an agent call's Log tab (§6.3): the
+    recipe file, the recipe's own `version:`, the parameters `bin/gsp`
+    resolved and the operator's own brief - already redacted by §5.8
+    before it reached the snapshot (FR-049). The pane scrolls these
+    rows, the brief being longer than the room it has.
+    """
+    prompt = node["prompt"]
+    pairs = [(label, shown(prompt[name]), PLAIN)
+             for label, name in PROMPT_FIELDS]
+    rows = [cells("prompt for %s" % (node["role"]["value"] or UNKNOWN),
+                  GRAY)]
+    return rows + field_rows(pairs, width, 15)
+
+
+def step_boxes(steps, ui_state, picked):
+    """§6.7's boxes, as text: `[✓ spec]`, `[● fix 1]`, `[○ ready]`.
+
+    The selected box carries a `>` of its own, so the selection is
+    readable with no colour at all (FR-026).
+    """
+    out = []
+    for index, step in enumerate(steps):
+        symbol = mark(STEP_SYMBOL[step["status"]], ui_state)
+        out.append(("> " if index == picked else "")
+                   + "%s%s %s%s" % (BOX_SIDES[0], symbol, step["name"],
+                                    BOX_SIDES[1]))
+    return out
+
+
+def strip_rows(steps, ui_state, width, picked, limit=None):
+    """FR-053: the step strip, produced by the same pure `render` this
+    module paints everything with - a function of the snapshot's step
+    list and the selected index alone, with no `curses` call and no
+    clock read of its own (§6.2).
+
+    It WRAPS onto another row rather than truncating a box illegibly
+    below 120 columns (§6.4), and where the wrapped strip is taller
+    than the room it has, the window follows the selection.
+    """
+    if not steps:
+        return [cells(NO_CONTEXT, AMBER)]
+    boxes = step_boxes(steps, ui_state, picked)
+    join = mark(JOIN_MARK, ui_state)
+    rows, line, used, home = [], [], 0, 0
+    for index, text in enumerate(boxes):
+        lead = join if line else ""
+        if line and used + len(lead) + len(text) > width:
+            rows.append(line)
+            line, used, lead = [], 0, ""
+        if lead:
+            line.append(cell(lead, GRAY))
+            used += len(lead)
+        line.append(cell(text, CYAN if index == picked
+                         else STEP_COLOR[steps[index]["status"]]))
+        used += len(text)
+        if index == picked:
+            home = len(rows)
+    rows.append(line)
+    if limit is not None and len(rows) > limit:
+        top = min(max(0, home - limit + 1), len(rows) - limit)
+        rows = rows[top:top + limit]
+    return rows
+
+
+# The rows §6.7's strip keeps for itself before the selected box's own
+# detail starts; a strip taller than this scrolls inside them.
+STRIP_ROWS = 4
+
+
+def plan_pane(node, ui_state, width):
+    """§6.7: the Plan tab of a PR group - the strip, and below it the
+    detail of whichever box `[`/`]` selected.
+    """
+    steps = node["steps"]
+    picked = step_index(ui_state, node)
+    rows = strip_rows(steps, ui_state, width, picked, STRIP_ROWS)
+    rows.append(cells("", PLAIN))
+    if not steps:
+        return rows
+    return rows + step_overview(steps[picked], width)
+
+
+def run_log_rows(node, width):
+    """§6.3's Log tab for a PR group: each member lane's own redacted
+    tail, named by the lane it came from (FR-016).
+    """
+    out = []
+    for stream in node["streams"]:
+        out.append(cells(stream["tag"], CYAN))
+        out += [cells(line[:width], PLAIN) for line in stream["preview"]]
+    return out or [cells(NO_CONTEXT, AMBER)]
+
+
 def group_overview(kind, node, width):
-    """A project, a run or an attempt node's own overview, over the
-    same snapshot values `gsp cockpit inspect` prints (FR-019).
+    """A project or an attempt node's own overview, over the same
+    snapshot values `gsp cockpit inspect` prints (FR-019).
     """
     if kind == "project":
         pairs = [("repo", shown(node["repo"]), PLAIN),
                  ("cache", shown(node["cache"]), GRAY),
                  ("runs", len(node["runs"]), GRAY),
                  ("id", node["id"], CYAN)]
-    elif kind == "run":
-        pairs = [("kind", node["kind"], PLAIN),
-                 ("pr", shown(node["pr"]), PLAIN),
-                 ("spec", shown(node["spec"]), PLAIN),
-                 ("pr title", shown(node["pr_title"]), GRAY),
-                 ("pr state", shown(node["pr_state"]), GRAY),
-                 ("streams", len(node["streams"]), GRAY)]
     else:
         pairs = [("kind", node["kind"], PLAIN),
                  ("at", shown(node["at"]), GRAY),
@@ -4552,29 +5082,84 @@ def group_overview(kind, node, width):
     return field_rows(pairs, width)
 
 
+def step_index(ui_state, run):
+    """§6.7's selected box, clamped to the group's own step list - so a
+    refresh that recorded another step cannot leave the selection past
+    the end, and `[`/`]` wrap neither before the first nor past the
+    last (FR-053).
+    """
+    steps = run.get("steps") or ()
+    if not steps:
+        return 0
+    return max(0, min(int(ui_state.get("step") or 0), len(steps) - 1))
+
+
+def node_rows(kind, node, tab, ui_state, nodes, row, width):
+    """The rows one node's selected tab holds, before the pane cuts
+    them to its own height - the one place each §6.3 tab is chosen.
+    """
+    if kind == "run":
+        if tab == TABS[1]:
+            return [[cell(item["time"][:19] + " ", GRAY),
+                     cell(item["kind"] + " ", PLAIN),
+                     cell(detail_text(item["detail"]), GRAY)]
+                    for item in merge_events(node["streams"])] \
+                or [cells(NO_CONTEXT, AMBER)]
+        if tab == TABS[2]:
+            return run_log_rows(node, width)
+        if tab == TABS[3]:
+            return plan_pane(node, ui_state, width)
+        return run_overview(node, width)
+    if kind == "step":
+        # §6.7's box detail is the same shape under Overview and under
+        # Plan: one step is its own plan.
+        if tab == TABS[1]:
+            return [[cell(item["time"][:19] + " ", GRAY),
+                     cell(item["kind"] + " ", PLAIN),
+                     cell(detail_text(item["detail"]), GRAY)]
+                    for item in node["events"]] \
+                or [cells(NO_CONTEXT, AMBER)]
+        if tab == TABS[2]:
+            return [cells(NO_CONTEXT, AMBER)]
+        return step_overview(node, width)
+    if kind == "agent":
+        # §6.3: an agent call's own prompt view sits under its Log tab.
+        if tab == TABS[2]:
+            return prompt_rows(node, width)
+        if tab == TABS[0]:
+            return call_overview(node, width)
+        return [cells(NO_CONTEXT, AMBER)]
+    if kind != "stream":
+        return (group_overview(kind, node, width)
+                if tab == TABS[0] else [cells(NO_CONTEXT, AMBER)])
+    if tab == TABS[1]:
+        return event_rows(node)
+    if tab == TABS[2]:
+        return log_rows(node, width)
+    if tab == TABS[3]:
+        return plan_rows(node, width)
+    parent = next((r["node"] for r in nodes
+                   if r["id"] == row["parent"]), None)
+    return stream_overview(node, parent, width)
+
+
 def preview_rows(ui_state, nodes, selected, width, body):
     """The right pane, under the tab FR-022 names. Exactly `body` rows
     back, so the grid stays rectangular whatever the tab holds.
+
+    §5.13's prompt view is longer than the pane, so the pane scrolls:
+    the offset is the UI's own, clamped here against the rows this
+    tab actually produced, which is why a refresh cannot scroll past
+    the end of a preview that shrank.
     """
     row = next((r for r in nodes if r["id"] == selected), None)
     if row is None:
         return fit([cells(NO_CONTEXT, AMBER)], body, width)
-    tab = ui_state.get("tab")
-    kind, node = row["kind"], row["node"]
-    if kind != "stream":
-        out = (group_overview(kind, node, width)
-               if tab == TABS[0] else [cells(NO_CONTEXT, AMBER)])
-    elif tab == TABS[1]:
-        out = event_rows(node)
-    elif tab == TABS[2]:
-        out = log_rows(node, width)
-    elif tab == TABS[3]:
-        out = plan_rows(node, width)
-    else:
-        parent = next((r["node"] for r in nodes
-                       if r["id"] == row["parent"]), None)
-        out = stream_overview(node, parent, width)
-    return fit(out, body, width)
+    out = node_rows(row["kind"], row["node"], ui_state.get("tab"),
+                    ui_state, nodes, row, width)
+    offset = max(0, min(int(ui_state.get("scroll") or 0),
+                        max(0, len(out) - 1)))
+    return fit(out[offset:], body, width)
 
 
 def help_rows(width):
@@ -4587,12 +5172,15 @@ def help_rows(width):
         ("1-4", "Overview, Events, Log, Plan", PLAIN),
         ("/", "search; the field then owns every key", PLAIN),
         ("!", "toggle the attention filter", PLAIN),
+        ("H", "show the history outside the default view", PLAIN),
+        ("[ ]", "move the Plan tab's step selection", PLAIN),
         ("esc", "go back, or cancel", PLAIN),
         ("?", "this help", PLAIN),
         ("q", "quit, leaving every lane running", PLAIN),
         ("p", "ping - local, read-only but for its audit row",
          PLAIN),
         ("w", "wake - re-launch, after a confirmation", PLAIN),
+        ("s", "sync - one gh pr list, after a confirmation", PLAIN),
     ]
     return field_rows(pairs, width, 17)
 
@@ -4605,6 +5193,19 @@ def confirm_rows(ui_state, width):
     stream, so this function resolves nothing of its own.
     """
     pending = ui_state.get("confirm") or {}
+    if pending.get("kind") == "sync":
+        # §7.4/FR-056: the confirmation NAMES THE REPO, which is the
+        # text `do_sync` compares against - one rule, so the dialog
+        # and `--confirm` cannot disagree here either.
+        rows = [cells("sync this repo?", AMBER)]
+        rows += field_rows([("project", pending.get("project")
+                             or UNKNOWN, PLAIN),
+                            ("repo", pending.get("text") or UNKNOWN,
+                             CYAN)], width, 9)
+        rows.append(cells("", PLAIN))
+        rows.append(cells("one bounded gh pr list for this repo; y"
+                          " runs it, n or esc cancels", GRAY))
+        return rows
     rows = [cells("wake this target?", AMBER)]
     for name in ("project", "run", "stream", "command"):
         rows += field_rows([(name, pending.get(name) or UNKNOWN,
@@ -4720,14 +5321,18 @@ def render_cells(snapshot, ui_state, width, height):
     # out of the body, never out of another chrome row (FR-023).
     foot = footer_rows(ui_state, width)
     body = max(1, height - CHROME - len(foot) + 1)
-    rows = [header_cells(snapshot, ui_state, width, selected)]
+    # §6.3: the header, then the selected project, run, state and
+    # TL;DR below it - two chrome rows, counted once in CHROME.
+    rows = [header_cells(snapshot, ui_state, width, selected),
+            tldr_cells(ui_state, nodes, selected, width)]
     if snapshot is None or ui_state.get("loading"):
         rows.append(clip([], width))
         rows += message_rows("loading", snapshot, width, body, ui_state)
     elif ui_state.get("confirm"):
         # FR-032: the confirmation names the exact target, and takes
         # the whole body so no row behind it can be mistaken for it.
-        rows.append(clip(cells("confirm wake", AMBER), width))
+        rows.append(clip(cells("confirm %s" % (
+            ui_state["confirm"].get("kind") or "wake"), AMBER), width))
         rows += fit(confirm_rows(ui_state, width), body, width)
     elif ui_state.get("help"):
         rows.append(clip(cells("help", GRAY), width))
@@ -4844,17 +5449,23 @@ def _confirm_key(state, key):
     reach a lane except the one that confirms this target.
     """
     pending = state.get("confirm") or {}
+    action = pending.get("kind") or "wake"
     if key in ("y", "enter"):
         # FR-037: the key RECORDS the action; the driver performs it,
         # through the same `perform_action` the CLI calls.
-        state["action"] = {"kind": "wake", "target": pending.get("target"),
+        state["action"] = {"kind": action,
+                           "target": pending.get("target"),
                            "confirm": pending.get("text")}
-        state["status"] = PENDING % ("wake", pending.get("text") or "")
+        if action == "sync":
+            # FR-056: the sync is bounded to the PRs this repo's own
+            # groups name, which `sync_targets` reads off the snapshot.
+            state["action"]["prs"] = None
+        state["status"] = PENDING % (action, pending.get("text") or "")
         state["confirm"] = None
         return state
     if key in ("n", "esc", "q"):
         state["confirm"] = None
-        state["status"] = "wake cancelled - nothing was started"
+        state["status"] = "%s cancelled - nothing was started" % action
     return state
 
 
@@ -4879,6 +5490,7 @@ def _action_key(state, key, nodes, selected):
               "project": {"id": parts[0]},
               "run": {"id": parts[1] if len(parts) > 1 else UNKNOWN}}
     state["confirm"] = {
+        "kind": "wake",
         "target": selected,
         "project": parts[0],
         "run": parts[1] if len(parts) > 1 else UNKNOWN,
@@ -4895,9 +5507,49 @@ def _action_key(state, key, nodes, selected):
     return state
 
 
+def _sync_key(state, nodes, selected):
+    """§6.6: `s` syncs the SELECTED PROJECT's repo, behind a
+    confirmation naming it (§7.4). The key records nothing until the
+    dialog is answered, exactly as `w` records nothing.
+    """
+    row = next((r for r in nodes if r["id"] == selected), None)
+    while row is not None and row["kind"] != "project":
+        row = next((r for r in nodes if r["id"] == row["parent"]), None)
+    repo = (row["node"]["repo"]["value"] if row is not None else None)
+    if not repo:
+        state["status"] = ("sync: this project's repo is unknown, so"
+                           " there is no repo to name (FR-056)")
+        return state
+    state["confirm"] = {"kind": "sync", "target": row["id"],
+                        "project": row["id"], "text": repo}
+    return state
+
+
+def _step_key(state, nodes, selected, step):
+    """§6.7: `[` and `]` move the strip's selected box, and the
+    selection wraps neither past the first box nor past the last.
+    """
+    if state.get("tab") != TABS[3]:
+        state["status"] = "[ and ] move the step strip, on the Plan tab"
+        return state
+    run = run_of(nodes, selected)
+    steps = (run or {}).get("steps") or ()
+    if not steps:
+        state["status"] = "no step strip here - a PR group holds one"
+        return state
+    index = max(0, min(int(state.get("step") or 0), len(steps) - 1))
+    index = max(0, min(len(steps) - 1, index + step))
+    state["step"] = index
+    state["scroll"] = 0
+    state["status"] = "step %s (%d of %d)" % (steps[index]["name"],
+                                              index + 1, len(steps))
+    return state
+
+
 def _move(state, nodes, selected, step):
     index = next((i for i, row in enumerate(nodes)
                   if row["id"] == selected), 0)
+    state["scroll"] = 0
     if nodes:
         state["selected"] = nodes[max(0, min(len(nodes) - 1,
                                              index + step))]["id"]
@@ -4923,8 +5575,17 @@ def apply_key(ui_state, key, snapshot):
     selected = selected_id(nodes, state)
     row = next((r for r in nodes if r["id"] == selected), None)
     if key in ("down", "j"):
+        # §5.13: the prompt view is longer than the pane, so while the
+        # focus is on the preview these two scroll it instead of moving
+        # the tree - which is what "Tab changes focus" buys (§6.6).
+        if state.get("focus") == "preview":
+            state["scroll"] = max(0, int(state.get("scroll") or 0)) + 1
+            return state
         return _move(state, nodes, selected, 1)
     if key in ("up", "k"):
+        if state.get("focus") == "preview":
+            state["scroll"] = max(0, int(state.get("scroll") or 0) - 1)
+            return state
         return _move(state, nodes, selected, -1)
     if key in ("right", "l"):
         if row is not None and row["open"] is False:
@@ -4944,6 +5605,7 @@ def apply_key(ui_state, key, snapshot):
         state["focus"] = ("preview" if state.get("focus") == "tree"
                           else "tree")
         return state
+
     if key == "enter":
         # §6.6: Enter opens detail and NEVER attaches.
         state["detail"] = True
@@ -4952,6 +5614,9 @@ def apply_key(ui_state, key, snapshot):
     if key in ("1", "2", "3", "4"):
         state["tab"] = TABS[int(key) - 1]
         state["focus"] = "preview"
+        # A new tab holds other rows, so the offset into the old one
+        # means nothing here (§5.13).
+        state["scroll"] = 0
         return state
     if key == "/":
         state["editing"] = True
@@ -4962,6 +5627,16 @@ def apply_key(ui_state, key, snapshot):
         state["status"] = "attention filter: %s" % (
             "on" if state["attention_only"] else "off")
         return state
+    if key == "H":
+        # FR-051: one key, and deliberately not `h` - which keeps its
+        # existing meaning of collapse (§5.15, §6.6).
+        state["history"] = not state.get("history")
+        state["status"] = "history: %s" % (
+            "on - every group outside the default view"
+            if state["history"] else "off - active and recent work")
+        return state
+    if key in ("[", "]"):
+        return _step_key(state, nodes, selected, 1 if key == "]" else -1)
     if key == "?":
         state["help"] = not state.get("help")
         return state
@@ -4976,11 +5651,13 @@ def apply_key(ui_state, key, snapshot):
         else:
             state["status"] = None
         return state
-    if key in ("p", "w"):
+    if key in ("p", "w", "s"):
+        name = {"p": "ping", "w": "wake"}.get(key, "sync")
         if snapshot is None or not snapshot.get("actions_enabled"):
-            state["status"] = ACTIONS_OFF % (
-                "ping" if key == "p" else "wake", selected or UNKNOWN)
+            state["status"] = ACTIONS_OFF % (name, selected or UNKNOWN)
             return state
+        if key == "s":
+            return _sync_key(state, nodes, selected)
         return _action_key(state, key, nodes, selected)
     if key == "q":
         state["quit"] = True

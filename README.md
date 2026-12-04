@@ -839,6 +839,51 @@ how many rows the filter is holding back. Nothing is dropped from the
 document itself, so `gsp cockpit inspect` still answers for a group the
 view is hiding.
 
+**The screen, and the keys.** Two panes. On the left the tree above,
+one row per node: a symbol, the name, a compact state and the age of
+the last progress event, with a PR group's row also carrying its title
+and state. Running groups come first, then the ones waiting on you -
+oldest evidence first - then the rest by recency, and the history `H`
+reveals sits last, newest first; a row may move as a refresh
+reclassifies it, the selection and the expansion do not. Above the
+tree, the header names the selected project and run, whether the
+snapshot is live, and the four counts; below it, that run's state and
+its own stored TL;DR.
+
+On the right, four tabs. **Overview** is everything recorded about the
+selected node - for a PR group the TL;DR, the title, number and state,
+the branch and head, the round count, the open findings by severity,
+the last verdict and the last Skeptic verdict, and every agent that
+touched the run with its role, its provider/model and its session id.
+**Plan**, for a PR group, is the step strip:
+
+    [✓ spec]──[✓ review 1]──[● fix 1]──
+    [○ review 2]──[○ ready]──[○ skeptic]
+
+`[` and `]` move the selected box, stopping at either end rather than
+wrapping, and the box below shows its own start, finish, duration,
+outcome, the agent calls that ran under it and its recorded events. A
+pending box shows no times, because nothing has been recorded for it.
+**Log** on an agent call is that call's prompt, composed from the
+recipe file, the recipe's own `version:`, the parameters `gsp`
+resolved and the operator's own brief - redacted by the same pattern
+set a lane log is, and scrollable with `j`/`k` once `tab` moves the
+focus to the pane. **Events** is the node's own progress events,
+newest last.
+
+`j`/`k` move, `h`/`l` fold, `1`-`4` pick a tab, `/` searches, `!`
+filters to what needs attention, `H` shows the history, `p` pings,
+`w` wakes, `s` syncs, `?` is the full map and `q` leaves every lane
+running. A text field owns every key while it is editing, so a `w`
+typed into the search box wakes nothing. The split needs 120 columns;
+below that the panes narrow, then become a list with the detail on
+Enter, and the step strip wraps onto another row rather than cutting a
+box in half. Under 40 columns the screen is a resize hint and a
+one-line summary, and it still keeps the selection. Rendering is one
+pure function of the snapshot, the UI state and the two dimensions -
+no terminal, no clock, no file - which is how every width, every state
+and every fallback is driven headlessly by `tests/cockpit`.
+
 **The TL;DR and the in-flight record are written by `gsp`, not by the
 cockpit.** At each step boundary that already writes a round file, a
 checkpoint, a ready-ack or a Skeptic verdict, `gsp` composes one line

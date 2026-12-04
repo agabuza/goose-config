@@ -339,11 +339,16 @@ declare -A SUBCMD_USAGE=(
                   without --confirm <repo> it prints the exact repo
                   and makes no call, and a failing gh leaves every
                   stored file unchanged (FR-048, FR-056)
-       (bare)     the terminal UI over the same snapshot: a tree of
-                  project/run/stream, a four-tab preview, p to ping,
-                  w to wake behind a confirmation, and q to leave,
-                  which leaves every lane running (FR-021 to
-                  FR-029, FR-037).
+       (bare)     the terminal UI over the same snapshot: the same
+                  project -> PR group -> step -> agent call tree,
+                  showing active and recent work with H for the
+                  history outside it; a four-tab preview carrying
+                  the step strip under Plan, which [ and ] move the
+                  selection in, and a call's own prompt under Log;
+                  p to ping, w to wake and s to sync, each behind
+                  its own confirmation; and q to leave, which leaves
+                  every lane running (FR-021 to FR-029, FR-037,
+                  FR-051, FR-053, FR-054).
      Every ping, wake and sync appends one row to
      \$GSP_CACHE/cockpit-audit.log, and a row that cannot be
      written refuses the action rather than performing it unlogged
@@ -11519,9 +11524,14 @@ rather than fighting the shell over quotes.
                                 and starts nothing. It never merges, never
                                 raises a round cap and passes no override
   gsp cockpit                   bare: the terminal UI over the same
-                                snapshot - a project/run/stream tree, an
-                                Overview/Events/Log/Plan preview, p to ping,
-                                w to wake behind a confirmation, and q to
+                                snapshot - a project -> PR group -> step ->
+                                agent call tree showing active and recent
+                                work, an Overview/Events/Log/Plan preview
+                                with the step strip under Plan and a call's
+                                own prompt under Log, H for the history
+                                outside the default view, [ and ] to move
+                                the step selection, p to ping, w to wake and
+                                s to sync behind a confirmation, and q to
                                 leave, which leaves every lane running
                                 (local, free - no model, gh or network,
                                 sync excepted; one audit row per action)
