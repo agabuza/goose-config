@@ -14,14 +14,14 @@ instruction, quoted in full in §0.5, after first use of the merged
 cockpit against the operator's own live lanes root; its own five
 delegated records, `-017` to `-021`, are `accepted` under the same
 H-07 standing rule, effective on the owner's merge of PR #250 (§0.5).
-This v1.4.0 amendment is the owner's 2026-12-04 polish instruction,
+This v1.4.1 amendment is the owner's 2026-12-04 polish instruction,
 quoted in full in §0.6, after running implementation groups 4 and 5
 (PRs #252, #254) against the same live lanes root; its own eleven
 delegated records, `-022` to `-032`, are `accepted` under the same
 H-07 standing rule, effective on the owner's merge of this PR (§0.6).
 Every PR of the rework targets `feat/gsp-cockpit-v2`, never `main`
 (FR-042).
-**Version:** 1.4.0
+**Version:** 1.4.1
 **Date:** 2026-12-04
 **Owners:** the repository owner — adoption; the delegated records
 `-008` to `-016`, `-017` to `-021` and `-022` to `-032`, each accepted
@@ -52,7 +52,7 @@ the `**History:**` pointer, FR-006 registration); ENS-GSP-PROV-001
 this amendment's new per-PR cache files join, §5.14, rather than a
 retention rule of this unit's own); ENS-GSP-OWNER-001 (`Deprecated`,
 read in §2.5 and implemented nowhere).
-**History:** see specs/changes/, newest v1.4.0
+**History:** see specs/changes/, newest v1.4.1
 
 ## 0. Document control and precedence
 
@@ -159,7 +159,7 @@ putting it in TELE-001's file would still mean two writers of one
 record. The marker instead lives in its own file, named beside the
 end-of-call ledger row it is read against, and TELE-001's record,
 schema and archive (FR-015, FR-016, FR-019) are untouched (ask-point 1,
-disposed in this PR's body). This v1.4.0 amendment additionally reads
+disposed in this PR's body). This v1.4.1 amendment additionally reads
 `$CACHE/fallback.log`, joined by the same FR-015 correlation columns,
 for an ended call's recipe `version:` (§5.13, FR-049, revised) — a new
 read of a file `bin/gsp` already writes under this same spec's
@@ -359,7 +359,7 @@ and current step, and a call in flight is visible before it ends
 finish time (§5.10, §5.12); and the workflow renders as a row of
 connected, selectable step boxes (§6.7).
 
-This v1.4.0 amendment is a polish round on top of that rework, after
+This v1.4.1 amendment is a polish round on top of that rework, after
 implementation groups 4 and 5 ran against the same live lanes root
 (§0.6, §2.8): attribution closes further, by canonicalizing project
 identity and anchoring cache inference to lines `gsp` itself prints
@@ -570,10 +570,10 @@ health and progress — three facts no existing report holds.
 | OD-GSP-COCKPIT-001-014 | accepted | owner (merge of PR #241) |
 | OD-GSP-COCKPIT-001-015 | accepted | owner (merge of PR #241) |
 | OD-GSP-COCKPIT-001-016 | accepted | owner (merge of PR #247) |
-| OD-GSP-COCKPIT-001-017 | accepted | owner (merge of this PR) |
-| OD-GSP-COCKPIT-001-018 | accepted | owner (merge of this PR) |
-| OD-GSP-COCKPIT-001-019 | accepted | owner (merge of this PR) |
-| OD-GSP-COCKPIT-001-020 | accepted | owner (merge of this PR) |
+| OD-GSP-COCKPIT-001-017 | accepted | owner (merge of PR #250) |
+| OD-GSP-COCKPIT-001-018 | accepted | owner (merge of PR #250) |
+| OD-GSP-COCKPIT-001-019 | accepted | owner (merge of PR #250) |
+| OD-GSP-COCKPIT-001-020 | accepted | owner (merge of PR #250) |
 | OD-GSP-COCKPIT-001-021 | accepted | owner (merge of PR #250) |
 | OD-GSP-COCKPIT-001-022 | accepted | owner (merge of this PR) |
 | OD-GSP-COCKPIT-001-023 | accepted | owner (merge of this PR) |
