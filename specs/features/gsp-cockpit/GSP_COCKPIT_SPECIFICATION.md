@@ -9,18 +9,23 @@ drafted is the owner's act and gates nothing here. The seven records
 `-001` to `-007` are `accepted`, being the owner's own words of
 2026-12-02. The delegated records `-008` to `-016` are `accepted`,
 effective on the owner's merge of PR #241 and, for `-016`, PR #247,
-under H-07 (§0.4). This v1.3.2 amendment is the owner's 2026-12-03
-rework instruction, quoted in full in §0.5, after first use of the
-merged cockpit against the operator's own live lanes root; its own
-five delegated records, `-017` to `-021`, are `accepted` under the
-same H-07 standing rule, effective on the owner's merge of this PR
-(§0.5). Every PR of the rework targets `feat/gsp-cockpit-v2`, never
-`main` (FR-042, revised by this amendment).
-**Version:** 1.3.2
-**Date:** 2026-12-03
+under H-07 (§0.4). The v1.3.0-v1.3.2 rework is the owner's 2026-12-03
+instruction, quoted in full in §0.5, after first use of the merged
+cockpit against the operator's own live lanes root; its own five
+delegated records, `-017` to `-021`, are `accepted` under the same
+H-07 standing rule, effective on the owner's merge of PR #250 (§0.5).
+This v1.4.1 amendment is the owner's 2026-12-04 polish instruction,
+quoted in full in §0.6, after running implementation groups 4 and 5
+(PRs #252, #254) against the same live lanes root; its own eleven
+delegated records, `-022` to `-032`, are `accepted` under the same
+H-07 standing rule, effective on the owner's merge of this PR (§0.6).
+Every PR of the rework targets `feat/gsp-cockpit-v2`, never `main`
+(FR-042).
+**Version:** 1.4.1
+**Date:** 2026-12-04
 **Owners:** the repository owner — adoption; the delegated records
-`-008` to `-016` and `-017` to `-021`, each accepted by delegation on
-merge; no other approver.
+`-008` to `-016`, `-017` to `-021` and `-022` to `-032`, each accepted
+by delegation on merge; no other approver.
 **Governing and related specifications:** ENS-SDS-001 (normative
 language, §0.1); the constitution's H-01, H-02, H-03, H-05, H-06, H-07
 and P-01; ENS-GSP-SKILL-001 (FR-014 the lane launcher this unit extends
@@ -47,7 +52,7 @@ the `**History:**` pointer, FR-006 registration); ENS-GSP-PROV-001
 this amendment's new per-PR cache files join, §5.14, rather than a
 retention rule of this unit's own); ENS-GSP-OWNER-001 (`Deprecated`,
 read in §2.5 and implemented nowhere).
-**History:** see specs/changes/, newest v1.3.2
+**History:** see specs/changes/, newest v1.4.1
 
 ## 0. Document control and precedence
 
@@ -77,8 +82,11 @@ and the one added line from this v1.3 rework:
   end-of-call ledger row it already writes (§5.11, FR-047);
 - `$GSP_CACHE/pr<N>-cockpit-tldr.txt` and the equivalent spec-id-keyed
   file for a run with no PR yet — the one-line TL;DR, written by
-  `bin/gsp` at a recorded step boundary and only ever read by the
-  cockpit (§5.10, FR-046);
+  `bin/gsp` at a recorded step boundary, and, only where neither has
+  written one yet, best-effort stored by `gsp cockpit sync` as the
+  same deterministic fallback line the cockpit would otherwise only
+  compose in memory for one response (§5.10, FR-046, FR-059); never
+  written by the refresh path itself;
 - `$GSP_CACHE/pr<N>-cockpit-sync.json` — one PR's stored result of the
   opportunistic capture or of `gsp cockpit sync`'s one bounded `gh pr
   list` call per repo (§5.12, FR-048);
@@ -101,8 +109,9 @@ a field, a column or a row because of this unit, and no existing
 `retro/ledger.tsv`, `incidents.log` or `fallback.log` row changes shape.
 The writes this unit makes are its own, at the points named above: the
 audit log; the launch record; the call-start marker in
-`retro/inflight.tsv`; the TL;DR line; the one bounded `gh pr list` per
-repo `gsp cockpit sync` stores; and the one added line in `clean)`'s
+`retro/inflight.tsv`; the TL;DR line; the fallback TL;DR line `sync`
+stores where none exists yet; the one bounded `gh pr list` per repo
+`gsp cockpit sync` stores; and the one added line in `clean)`'s
 per-PR purge. A reviewer who finds an existing output line or an
 existing file's shape moved has found a defect in the implementing
 change, not a design choice.
@@ -150,7 +159,13 @@ putting it in TELE-001's file would still mean two writers of one
 record. The marker instead lives in its own file, named beside the
 end-of-call ledger row it is read against, and TELE-001's record,
 schema and archive (FR-015, FR-016, FR-019) are untouched (ask-point 1,
-disposed in this PR's body).
+disposed in this PR's body). This v1.4.1 amendment additionally reads
+`$CACHE/fallback.log`, joined by the same FR-015 correlation columns,
+for an ended call's recipe `version:` (§5.13, FR-049, revised) — a new
+read of a file `bin/gsp` already writes under this same spec's
+authority, not a new write and not a new column in any file (FR-016's
+widening rule is unaffected, since nothing is added to what either
+file already carries).
 
 **ENS-GSP-CONT-001 FR-001's case file is read and never written.**
 §5.5 and §5.13 take `last_reviewed_sha` and the `findings[]` statuses
@@ -249,6 +264,70 @@ of this PR)`, per H-07:
 That record is the one place each answer's full reasoning lives; §5.9
 to §5.14 point to it rather than restating one.
 
+### 0.6 The 2026-12-04 polish and its adoption gate
+
+The owner's standing requirement for this rework, 2026-12-03 (verbatim,
+carried forward unchanged): "Everything is folded into 'unattributed,'
+which is misleading. Some runs have PR names, and others have a
+connected spec"; "Pull and store a short high-level TL;DR for each
+run"; "Group runs by PR ... show the workflow steps as connected
+boxes"; "Show a finish time for each PR." The operator measured
+implementation groups 4 and 5 (PRs #252, #254) against that same
+standing requirement, run locally against the live lanes root, per the
+owner's own acceptance: "run it locally, validate it, and compare the
+result against ... the originally planned mocks." §2.8 carries the
+eleven numbered defects that comparison found, beside what the code
+actually does. Every PR of this round targets `feat/gsp-cockpit-v2`,
+unchanged (FR-042).
+
+Eleven choices were this amendment's to settle rather than guess, each
+answered below and recorded, `accepted`, `decided_by: owner (by merge
+of this PR)`, per H-07:
+
+- `OD-GSP-COCKPIT-001-022` — a project's identity is (repo, canonical
+  cache); a recordless stream backfills its repo from any recorded
+  stream sharing its canonical cache (§5.1, revised).
+- `OD-GSP-COCKPIT-001-023` — a cache is inferred only from a
+  `gsp: `-prefixed line of the three named shapes, never from
+  `launch: args=` or captured tool output, and compared canonically
+  (§5.1, revised).
+- `OD-GSP-COCKPIT-001-024` — a run id reconstructed from
+  `gsp: starting command` plus `launch: started=`, joined to
+  `incidents.log`/`retro/ledger.tsv`, attributes what §5.1's cache-path
+  inference alone cannot; the honest residue stays `unattributed`
+  (§5.1, FR-057).
+- `OD-GSP-COCKPIT-001-025` — a spec path resolves to its declared spec
+  id through the same lookup `bin/gsp` already performs, falling back
+  to the file's base name (§5.1, FR-058).
+- `OD-GSP-COCKPIT-001-026` — the cockpit may itself compose the same
+  deterministic TL;DR, in memory, when none is stored, and `sync`
+  persists it; a stored line always wins; still no model call (§5.10,
+  FR-059).
+- `OD-GSP-COCKPIT-001-027` — a PR group's class: a synced terminal PR
+  state, then a later successful step, outrank an earlier stream
+  failure, which stays visible on its own row (§5.17, FR-060).
+- `OD-GSP-COCKPIT-001-028` — a step is `done` once every agent call
+  that reached it carries a recorded end, independent of whether its
+  group is still live (§5.16, FR-061).
+- `OD-GSP-COCKPIT-001-029` — a PR group's row reads
+  `#<N> <title> <state> <time>`; a project row displays `owner/repo`,
+  keeping its id for addressing (§6.3, FR-062).
+- `OD-GSP-COCKPIT-001-030` — the step strip renders on Overview, above
+  the TL;DR and the fields, as well as on Plan; `[`/`]` select it from
+  either tab (§6.3, §6.7, FR-063).
+- `OD-GSP-COCKPIT-001-031` — one age format, unsliced, with a day unit
+  above 48 hours; the column is sized to the format, not the reverse
+  (§6.3, FR-064).
+- `OD-GSP-COCKPIT-001-032` — an ended call's `version` is read from
+  `fallback.log`'s own existing column; its `recipe_file` is inferred
+  from the checkout except for a review-clone role, which stays
+  `unknown` rather than guessed; scrolling already works (§5.13,
+  FR-049, revised).
+
+That record is the one place each answer's full reasoning lives; §5.1,
+§5.10, §5.13, §5.16, §5.17, §6.3 and §6.7 point to it rather than
+restating one.
+
 ## 1. Executive decision
 
 `gsp` ships a cockpit: one read model over the files it already writes,
@@ -268,17 +347,37 @@ the refresh path, `sync`, the one explicit, operator-triggered, bounded
 make (§5.12). All three are confirmed where the action changes
 anything, revalidated at execution and logged append-only.
 
-This v1.3.2 amendment reworks the read model and both faces for use
-against the owner's own live lanes root (§0.5, §2.7): a stream with no
-launch record is attributed from its own log and cache-path evidence
-rather than folded into `unattributed` (§5.9); the default view groups
-by project → PR → workflow step → agent call and shows running and
-attention work first (§5.9, §5.15, §6.3); every agent call carries its role,
-recipe, provider/model, session id, prompt reference and current step,
-and a call in flight is visible before it ends (§5.10, §5.11); a PR
-group carries a TL;DR, a title, a state and a finish time (§5.10,
-§5.12); and the workflow renders as a row of connected, selectable step
-boxes (§6.7).
+The v1.3.0–v1.3.2 rework reworked the read model and both faces for
+use against the owner's own live lanes root (§0.5, §2.7): a stream
+with no launch record is attributed from its own log and cache-path
+evidence rather than folded into `unattributed` (§5.9); the default
+view groups by project → PR → workflow step → agent call and shows
+running and attention work first (§5.9, §5.15, §6.3); every agent call
+carries its role, recipe, provider/model, session id, prompt reference
+and current step, and a call in flight is visible before it ends
+(§5.10, §5.11); a PR group carries a TL;DR, a title, a state and a
+finish time (§5.10, §5.12); and the workflow renders as a row of
+connected, selectable step boxes (§6.7).
+
+This v1.4.1 amendment is a polish round on top of that rework, after
+implementation groups 4 and 5 ran against the same live lanes root
+(§0.6, §2.8): attribution closes further, by canonicalizing project
+identity and anchoring cache inference to lines `gsp` itself prints
+rather than to prose, and by a second, weaker join over recorded run
+ids for the residue the first pass cannot place (§5.1); a spec path
+names its own declared id rather than itself, slugified (§5.1); the
+cockpit itself composes a TL;DR when none is stored, `sync` persists
+it, and still no model is called (§5.10); a PR group's class is no
+longer outranked by one already-superseded stream failure (§5.17); a
+workflow step reads `done` on its own recorded evidence rather than on
+its group's liveness (§5.16); a PR group's tree row leads with its
+title and a project row reads `owner/repo` (§6.3); the step strip
+opens Overview as well as Plan (§6.3, §6.7); one age format holds
+without being sliced (§6.3); and an ended call's prompt view reads its
+`version` from a file this unit already had the correlation keys to
+read and had simply never read, and its `recipe_file` inferred from
+the checkout except where a review-clone role makes that a guess
+rather than a fact (§5.13).
 
 Three lane behaviours change, all named here and all best-effort: the
 launcher records what it was started with (§5.2, v1.0); `bin/gsp`
@@ -286,7 +385,12 @@ writes one TL;DR line at a recorded step boundary (§5.10); and
 `bin/gsp` writes and removes one call-start marker around an attempt
 (§5.11). The first closes the gap that is why a lane could not name
 which project it belongs to (§2.4); the other two are why a call or a
-PR group could not be described until it had already finished.
+PR group could not be described until it had already finished. This
+amendment changes no fourth lane behaviour: §5.13's gap closes entirely
+by reading evidence `bin/gsp` already writes today, under a different
+spec's name (ENS-GSP-TELE-001's correlation columns, read in
+`fallback.log` for the first time by this unit, §5.13, FR-049,
+revised).
 
 ## 2. Problem and evidence
 
@@ -466,11 +570,22 @@ health and progress — three facts no existing report holds.
 | OD-GSP-COCKPIT-001-014 | accepted | owner (merge of PR #241) |
 | OD-GSP-COCKPIT-001-015 | accepted | owner (merge of PR #241) |
 | OD-GSP-COCKPIT-001-016 | accepted | owner (merge of PR #247) |
-| OD-GSP-COCKPIT-001-017 | accepted | owner (merge of this PR) |
-| OD-GSP-COCKPIT-001-018 | accepted | owner (merge of this PR) |
-| OD-GSP-COCKPIT-001-019 | accepted | owner (merge of this PR) |
-| OD-GSP-COCKPIT-001-020 | accepted | owner (merge of this PR) |
-| OD-GSP-COCKPIT-001-021 | accepted | owner (merge of this PR) |
+| OD-GSP-COCKPIT-001-017 | accepted | owner (merge of PR #250) |
+| OD-GSP-COCKPIT-001-018 | accepted | owner (merge of PR #250) |
+| OD-GSP-COCKPIT-001-019 | accepted | owner (merge of PR #250) |
+| OD-GSP-COCKPIT-001-020 | accepted | owner (merge of PR #250) |
+| OD-GSP-COCKPIT-001-021 | accepted | owner (merge of PR #250) |
+| OD-GSP-COCKPIT-001-022 | accepted | owner (merge of this PR) |
+| OD-GSP-COCKPIT-001-023 | accepted | owner (merge of this PR) |
+| OD-GSP-COCKPIT-001-024 | accepted | owner (merge of this PR) |
+| OD-GSP-COCKPIT-001-025 | accepted | owner (merge of this PR) |
+| OD-GSP-COCKPIT-001-026 | accepted | owner (merge of this PR) |
+| OD-GSP-COCKPIT-001-027 | accepted | owner (merge of this PR) |
+| OD-GSP-COCKPIT-001-028 | accepted | owner (merge of this PR) |
+| OD-GSP-COCKPIT-001-029 | accepted | owner (merge of this PR) |
+| OD-GSP-COCKPIT-001-030 | accepted | owner (merge of this PR) |
+| OD-GSP-COCKPIT-001-031 | accepted | owner (merge of this PR) |
+| OD-GSP-COCKPIT-001-032 | accepted | owner (merge of this PR) |
 
 ### 2.7 The owner's first-use findings, verified against the code
 
@@ -525,6 +640,143 @@ attempt's last output, written at the attempt's end, never at its
 start. No file at a stable, discoverable path records that a call has
 *started*, which is exactly why item E (§5.11) specifies a new one
 rather than reusing this file.
+
+### 2.8 The operator's 2026-12-04 measurement against groups 4 and 5
+
+Implementation groups 4 and 5 (PRs #252, #254) landed the v1.3 rework
+in full. The operator then ran the result against the same live
+`~/.cache/gsp-lanes` root `gsp cockpit snapshot` already measures
+against: schema `2`, 525 streams, at the groups' own commit
+(`2978788`). Eleven defects survived that check; each is restated here
+with what the code at that commit actually does.
+
+**1. One repository shows as several projects.**
+`agabuza_goose-config+gsp-goose-config` sat beside
+`unknown+gsp-goose-config~1` (5 runs), `unknown+gsp-goose-config~2`
+(50 runs) and `unknown+gsp` (29 runs) beside
+`agabuza_ensans-storefront+gsp`. `project_ids()`
+(`libexec/gsp-cockpit:451-474`) keys on `slug(repo or "unknown") +
+slug(basename(cache))`; a recordless stream's `repo` is always `None`,
+so it can never collide with, and never merges into, a project a real
+launch record already named — the `~1`/`~2` ordinal fires on the
+collision this causes, not on a genuine second cache. §5.1 and
+`OD-GSP-COCKPIT-001-022` fix this: project identity keys on (repo,
+canonical cache), and a recordless stream's repo backfills from any
+recorded stream sharing its canonical cache.
+
+**2. Wrong caches are inferred from prose.** `unknown+gsp-goose-config~1`
+had cache `/.cache/gsp-goose-config` and `unknown+outbox` had cache
+`/outbox`, both read out of the `launch: args=` header line — an
+operator brief quoting `~/.cache/gsp-goose-config/pr168-round3…` — or a
+reviewer's own echoed output, not a line `gsp` printed.
+`cache_hint()` (`libexec/gsp-cockpit:354-363`) scans every line of the
+log for `CACHE_HINTS`'s three suffix patterns with no check on which
+line carries the match, so a quoted path in the header or a reviewer's
+echo matches exactly as readily as `gsp`'s own `note()`-printed lines
+(`bin/gsp:7445`, `:4610`). §5.1 and `OD-GSP-COCKPIT-001-023` anchor
+the match to a line beginning with the `gsp: ` prefix `note()`
+writes, and canonicalize the path before any comparison.
+
+**3. 86 runs remain `unattributed`.** After the two fixes above, 86 of
+the operator's 525 streams carry neither a launch record nor FR-045's
+cache-path evidence. §5.1 and `OD-GSP-COCKPIT-001-024` add a second,
+weaker join: the run id reconstructed from `gsp: starting command '<cmd>'
+(pid N)` (`bin/gsp:6471`) plus the stream's own `launch: started=`
+line, matched against `incidents.log` and `retro/ledger.tsv` rows
+carrying that id (`GSP_RUN_ID` is built as `$(date
++%Y%m%d-%H%M%S)-$$` at `bin/gsp:95`, so the reconstruction is exact,
+not approximate). A stream with neither line, or whose reconstructed
+id matches no row in either file, honestly stays `unattributed`.
+
+**4. A run is named by a file path.** A lane run by `gsp impl
+<spec-path> …` named itself
+`specs_features_gsp-cockpit_GSP_COCKPIT_SPECIFICATION.md`, beside the
+run `ENS-GSP-COCKPIT-001` for the same document. `resolve_run()`
+(`libexec/gsp-cockpit:405-434`) accepts the path-shaped token
+correctly (FR-045) and then slugs the raw path itself (`slug(word)`,
+line 434) instead of resolving it to the id the document declares.
+§5.1 and `OD-GSP-COCKPIT-001-025` resolve a path-shaped token to its
+spec id through the corpus's own index — the same
+`grep -m1 '^\*\*Specification ID:\*\*' "$f"` lookup `bin/gsp` already
+performs twice (`bin/gsp:9923`, `:10088`) — falling back to the
+file's own base name only when the checkout cannot be read at that
+path.
+
+**5. No run has a TL;DR.** Every one of the 525 runs read `No TL;DR
+recorded`, because `read_tldr()` (`libexec/gsp-cockpit:1363`) only
+ever reads the stored file, and `bin/gsp`'s write lands only at four
+step-boundary call sites (`bin/gsp:7842`, `:8261`, `:10762`, `:10849`)
+— a lane older than those sites, or run by a `gsp` predating them,
+never gets the file regardless of how much it has otherwise recorded.
+§5.10 and `OD-GSP-COCKPIT-001-026` let the cockpit compose the same
+deterministic line, in memory, from recorded facts when none is
+stored, graded `inferred`, and have `gsp cockpit sync` persist it; a
+stored line always wins, and the refresh path still calls no model
+and writes nothing to disk itself.
+
+**6. A PR group's class contradicts its PR.** `pr250` is `merged` yet
+showed `failed` because one of its streams exited 143. `rollup()`
+(`libexec/gsp-cockpit:3949-3956`) returns the first name from a fixed
+worst-first order over a group's stream states and never consults the
+synced PR state at all. §5.17 and `OD-GSP-COCKPIT-001-027` fix the
+precedence: a synced terminal PR state, then a later successful step,
+outrank an earlier stream failure for the **group's** own class; the
+failing stream keeps its own `failed` row, visible underneath,
+unchanged.
+
+**7. A step whose only agent call has ended still reads `current`.**
+`pr441`'s `fix 1` read `current` though its one call finished at
+01:58:10. `build_steps()` (`libexec/gsp-cockpit:1844-1869`) marks the
+**last** step `current` whenever the group as a whole is in a live
+class — a group-wide flag, never a check of whether that step's own
+call has a recorded end. §5.16 and `OD-GSP-COCKPIT-001-028` settle
+it: a step is `done` once every agent call that reached it carries a
+recorded end, independent of its group's own liveness.
+
+**8. The tree row of a PR shows number, state and finish time but not
+its title.** `pr252  open  2026-12-04T00…`, against the mock's group
+row, which is a name. `group_name()` (`libexec/gsp-cockpit:4108-4123`)
+appends the title **last**, and `truncate()` (line 4237) cuts from the
+row's end, so the title is the first thing a width budget drops. The
+project row read the raw id `agabuza_goose-config+gsp-goose-config`
+(`tree_nodes()`, line 4202). §6.3 and `OD-GSP-COCKPIT-001-029`
+reorder the row to `#<N> <title, truncated> <state> <finish time>`
+and show a project row as `owner/repo`, keeping the id for
+addressing.
+
+**9. The connected step boxes are drawn only on the Plan tab.**
+`node_rows()` (`libexec/gsp-cockpit:5097-5112`) calls `plan_pane()`
+(which calls `strip_rows()`) only when `tab == TABS[3]`; `run_overview()`,
+the `TABS[0]` branch, never calls either. §6.3, §6.7 and
+`OD-GSP-COCKPIT-001-030` render the strip on Overview too, above the
+TL;DR and the fields, with `[`/`]` selecting it from either tab.
+
+**10. Ages are inconsistent.** `153h33` beside `1h53m` and `45m27s`.
+`age_text()` (`libexec/gsp-cockpit:2501-2509`) is internally
+consistent and has no day unit at any threshold; `age_cell()` (line
+4294) then does `age_text(seconds)[:AGE_WIDTH].rjust(AGE_WIDTH)` with
+`AGE_WIDTH = 6` (line 3821), silently dropping the trailing unit
+letter from any string over six characters. §6.3 and
+`OD-GSP-COCKPIT-001-031` state one format — `<n>s`, `<n>m<ss>s`,
+`<n>h<mm>m`, `<n>d<hh>h` above 48 hours — sized to its own longest
+output, never sliced.
+
+**11. The agent-call prompt view.** Verified, not found missing in the
+way assumed: the keyboard path and scrolling are already wired
+(`node_rows()` line 5125-5128; `j`/`k` at lines 5577-5588). What is
+missing is narrower — `prompt_view()` (`libexec/gsp-cockpit:1726-1750`)
+is called with `recipe_file=None, version=None` for an ended call
+(line 1812), because both fields previously lived only in
+`inflight.tsv`'s own marker, removed at the call's end (§5.11). §5.13
+and `OD-GSP-COCKPIT-001-032` close it: `version` is already written,
+unread, as `fallback.log`'s own sixth column (`bin/gsp:2912-2919`),
+joined by the same correlation columns this unit already reads
+elsewhere; `recipe_file`
+is inferred from the checkout for every role except a PR-review role,
+whose recipe may have run from a per-PR clone whose absolute path was
+never recorded, and which therefore reads `unknown` rather than a
+guess.
+
 ## 3. Current implementation assessment
 
 ### 3.1 The name is free
@@ -688,21 +940,60 @@ Four levels, each resolved from a named file and from nothing else.
 launch record (§5.2) where one exists. Where it does not — every lane
 started before `launch.json` existed, and §2.2's majority case — the
 cache half is **inferred** from the stream's own `log` instead, before
-any fallback to `unattributed`: the log already carries an absolute
-cache path on its own, in lines no launch record is needed for —
-`gsp: review round <R> -> <path>/pr<N>-round<R>.md (recipe:
-<recipe>)` (`bin/gsp:7445`), `gsp: case file: <path>/case/pr<N>.json`
-(`bin/gsp:4610`), or the equivalent for a spec loop's own checkpoint
-path. The directory holding the matched suffix is the inferred
-`GSP_CACHE`; `GSP_REPO` is not inferable from any such line and stays
-`unknown`, and the project's identity is then the pair
-(`unknown`, `<inferred cache>`) — a real project, grouped correctly by
-cache, not the reserved `unattributed` bucket (FR-045). **Only a
-stream whose log carries neither a launch record's cache nor one of
-these lines is `unattributed`** — a stream the amendment genuinely has
-no local evidence for, carrying no run grouping and reading no cache at
-all, per the owner's own rule that `unattributed` "remains only for a
-lane with no such evidence."
+any fallback to `unattributed`: a line of the log that itself begins
+with the `gsp: ` prefix `note()` writes (`bin/gsp:7445`, `:4610`, and
+the equivalent for a spec loop's own checkpoint path) and carries one
+of the three suffixes — `/pr<N>-round<N>.md`, `/case/pr<N>.json`,
+`/specloop-pr<N>.state` — names the cache. **Only a line that begins
+with that exact prefix is read; a path merely quoted inside the
+`launch: args=` header, or echoed back by a reviewer's own captured
+output, is never read as a cache, however closely its shape matches**
+(FR-045, revised, closing the defect §2.8 item 2 found: v1.3's reader
+matched the suffix anywhere in the log, with no check on which line
+carried it). The matched path is canonicalized — made absolute, `~`
+expanded — before it is used for anything else.
+
+A project's identity is the pair (`GSP_REPO`, canonical `GSP_CACHE`),
+never a string built from the repo's name and the cache's own
+basename (FR-005, FR-045). Where a stream's own `repo` is unresolved
+but its canonicalized cache equals the canonicalized cache of any
+other stream that *does* carry a launch record, it takes that
+record's `GSP_REPO`, graded `inferred` — one project per (repo,
+canonical cache), never a second, `unknown`-repo project sharing the
+same cache a real record already named (§2.8 item 1,
+OD-GSP-COCKPIT-001-022). No file under any cache records its own repo
+today (verified: `GSP_REPO` is read from the environment only,
+`bin/gsp:10`, and no `scripts/launch` or `libexec/` helper writes it
+to disk), so this cross-stream match is the only further source;
+where it, too, finds nothing, `GSP_REPO` stays `unknown` and the
+project's identity is (`unknown`, `<canonical inferred cache>`) — a
+real project, grouped correctly by cache, not the reserved
+`unattributed` bucket. **Only a stream whose log carries neither a
+launch record's cache nor one of the `gsp: `-prefixed lines above is
+`unattributed`** — a stream the amendment genuinely has no local
+evidence for, carrying no run grouping and reading no cache at all,
+per the owner's own rule that `unattributed` "remains only for a lane
+with no such evidence," unless the further join below reaches it
+first.
+
+**The residue a cache-path line cannot reach.** A stream whose log
+carries neither a launch record's cache nor a `gsp: `-prefixed
+suffix line is not yet `unattributed`: where its log also carries both
+`gsp: starting command '<cmd>' (pid N)` (`bin/gsp:6471`) and the
+`launch: started=` header line, the two are combined into the exact
+run id the attempt that process ran under would have carried —
+`GSP_RUN_ID` is `$(date +%Y%m%d-%H%M%S)-$$` of the `gsp` process
+`launch` `exec`s (`bin/gsp:95`), so reformatting `started` to that
+pattern and appending the named pid reconstructs it precisely — and
+that id selects the `$GSP_CACHE/incidents.log` and
+`$GSP_CACHE/retro/ledger.tsv` rows carrying it; the project and run
+then resolve from the PR or spec column those rows name, graded
+`inferred` one step weaker than the cache-path line above, because the
+join crosses two files by a reconstructed key rather than reading one
+line directly (FR-057, OD-GSP-COCKPIT-001-024). A stream with neither
+line, or whose reconstructed id matches no row in either file, stays
+`unattributed` — the residue this document states rather than hides,
+counted separately in the snapshot from the newly-attributed class.
 
 **Run.** A PR number or a spec id. For a command whose own first
 argument is a PR number (`gsp help`'s usage lines are the authority
@@ -717,9 +1008,20 @@ a quoted brief, a flag's value) is never taken as a run id, because it
 is not one (FR-045). This closes the defect §2.7 item 2 found: the v1.2
 reader slugged whichever token came first, regardless of shape, which
 is how a brief's own opening word (`__You`) and a path fragment
-(`__home_agabuza_.cache_g…`) ended up as run names. A spec-linked
-lane is additionally **tied to its PR once the log or the cache names
-one for it** — a `specpr`/`specloop`/`build`/`impl` run's own cache
+(`__home_agabuza_.cache_g…`) ended up as run names. **Once a token is
+confirmed path- or slug-shaped, it resolves to a spec id through the
+corpus's own index** — reading the declared id straight out of the
+checkout at that path, the same lookup `bin/gsp` already performs
+twice, `grep -m1 '^\*\*Specification ID:\*\*' "$f"` (`bin/gsp:9923`,
+`:10088`) — rather than slugging the path itself, which is why a
+`build`/`impl` lane naming
+`specs/features/gsp-cockpit/GSP_COCKPIT_SPECIFICATION.md` now shows
+`ENS-GSP-COCKPIT-001` instead of the slugified path beside it (§2.8
+item 4, FR-058, OD-GSP-COCKPIT-001-025); where the checkout cannot be
+read at that path, the run falls back to the file's own base name
+rather than failing closed. A spec-linked lane is additionally
+**tied to its PR once the log or the cache names one for it** — a
+`specpr`/`specloop`/`build`/`impl` run's own cache
 carries a PR number the moment a PR exists for it (a round file, a
 case file, a receipt), and from that point the run is shown under that
 PR rather than under its spec id alone; before that point it is its
@@ -1029,8 +1331,25 @@ cleanup that removes the round file a past TL;DR was composed from
 does not change or blank a TL;DR already shown. Grade: `inferred` —
 the facts behind it are each `reported` or `inferred` on their own
 terms, and the composition is this unit's own derivation of them, not
-a single file's direct statement. A run with no step boundary reached
-yet shows `No TL;DR recorded` rather than a guess (FR-046).
+a single file's direct statement.
+
+**Where no stored line exists.** §2.8 item 5 found every one of 525
+runs reading `No TL;DR recorded`, because a lane older than
+`bin/gsp`'s four step-boundary writes — or started by a `gsp` that
+predates them — never gets the file, however much it has otherwise
+recorded. Rather than leave such a run blank, the cockpit itself
+composes the **same deterministic line**, in memory, from whichever of
+the facts above it already has for that run, graded `inferred`, for
+that one response; `gsp cockpit sync`, the moment it next runs for
+that run, best-effort persists the composed line into the same path,
+so a later refresh finds a stored line and stops recomposing
+(FR-059, OD-GSP-COCKPIT-001-026). A stored line — from `bin/gsp` or
+from a prior `sync` — always wins over a freshly composed one. The
+refresh path itself still writes nothing to disk and still calls no
+model; only `sync`, already a write-permitted action outside the
+refresh path (§5.9, FR-056), persists the fallback. A run with
+neither a stored line nor enough recorded facts to compose one shows
+`No TL;DR recorded` (FR-046).
 
 ### 5.11 The call-start record, and every agent call
 
@@ -1093,7 +1412,9 @@ repo**, limited to the PR numbers the cockpit's own tree currently
 names, and merges every result into the file the same way. Neither
 path runs inside the refresh path (§5.9); `sync` is a third action
 beside `ping` and `wake`, confirmed by naming the repo and audited the
-same way (§7.4, FR-048).
+same way (§7.4, FR-048). `sync` additionally best-effort writes
+§5.10's fallback TL;DR, for any run it covers that has no stored line
+yet (FR-059).
 
 ENS-GSP-PROV-001's own `gsp receipts` is not this source: its one
 batched `gh pr list` (that document's FR-005) fetches no `title` field
@@ -1140,6 +1461,26 @@ and so needing no retention rule of its own — the question the owner
 asked this amendment to settle. The full text is viewable in the
 preview, scrollable, and redacted by §5.8's existing pattern set
 exactly as a log preview is (FR-049).
+
+**An ended call's `recipe_file` and `version`.** §2.8 item 11 verified
+the view is already reachable from the keyboard and already scrollable
+— that promise held — but found `recipe_file` and `version` shown only
+for a call still in `inflight.tsv`; once the call ends and the marker
+is removed (§5.11), both read as absent, which is most calls, since
+most have ended by the time anyone looks. Settled (FR-049, revised;
+`OD-GSP-COCKPIT-001-032`): `version` is read from
+`$CACHE/fallback.log`'s own existing sixth column, joined by the same
+five correlation columns (ENS-GSP-TELE-001 FR-015) this unit already
+reads elsewhere — a new read of a file `bin/gsp` already writes, never
+a new write and never a new field in any file. `recipe_file` is
+inferred from the stream's own checkout for every role except a
+PR-review role, whose recipe may have run from a per-PR review clone
+whose absolute path was never recorded anywhere
+(`bin/gsp:895-908`'s own comment states the risk a reused guess would
+reintroduce); a PR-review role's ended call therefore reads
+`recipe_file: unknown` rather than a guess, never a second
+`$RECIPES`-resolution table of this unit's own (parallel to FR-012's
+refusal for the stall threshold).
 
 ### 5.14 Retention: the one `clean)` line, not a rule of this unit's own
 
@@ -1220,6 +1561,49 @@ own: `tests/cockpit` asserts the order agrees with `bin/gsp`'s
 threshold to `timeout_for` rather than defining a second table
 (FR-052).
 
+**When a recorded step itself is `done`.** §2.8 item 7 found a step
+reading `current` after its own only agent call had already finished,
+because that reading came from whether the step's *group* was still
+in a live class, not from the step's own evidence. A step is `done`
+once **every** agent call that reached it (§5.11) carries a recorded
+end — a matching end-of-call ledger row, not merely the removal of its
+`inflight.tsv` marker, since that removal can race the ledger write by
+construction (§9's own "crash between the two" row) — independent of
+whether the group it belongs to is still live. A step with no agent
+call that has yet ended is `current` only when it is also the group's
+own last recorded (or FR-052's certain-next) step and the group is
+itself in a live class, exactly as before; this changes nothing for a
+group genuinely still mid-step, since such a step by construction has
+no call with a recorded end yet (FR-061, `OD-GSP-COCKPIT-001-028`).
+
+### 5.17 A PR group's class, and its precedence
+
+A PR group's compact state (§6.3's tree row, §5.9's attention counts)
+rolls up its member streams' own states, worst first — `failed`,
+`orphaned`, `needs-owner`, `stall-suspected`, `waiting`, `running`,
+`starting`, then `finished` — exactly as a stream's own lifecycle
+already reads (§5.3). §2.8 item 6 found this alone could contradict
+the PR itself: `pr250` read `failed` although the PR was `merged`,
+because one already-superseded stream's `exit=143` outranked
+everything else under that order, with no check of what §5.12 had
+since recorded. The **group's own** class is therefore computed with
+this precedence:
+
+1. a synced terminal PR state (`merged` or `closed`, from §5.12's
+   `sync`) outranks every stream state and is the group's class
+   directly;
+2. failing that, a later-timestamped successful step (a clean round, a
+   ready-ack, a clean Skeptic verdict — §5.16's own event order) that
+   postdates a stream's failing exit outranks that earlier failure,
+   and the group's class is that later step's own outcome;
+3. failing both, the worst-first order above applies exactly as
+   today.
+
+The failing stream itself is never hidden by any of the three: it
+keeps its own `failed` (or other) row, visible under the group,
+unchanged — only the group's own summary class moves (FR-060,
+`OD-GSP-COCKPIT-001-027`).
+
 ## 6. The two faces
 
 ### 6.1 The JSON CLI
@@ -1254,7 +1638,8 @@ A quiet two-pane workspace. The left tree takes 32–38% of the width and
 holds project → PR group (or spec-only group) → workflow step → agent
 call, with a call's own attempts hidden until expanded. The right pane
 previews the selected node under four tabs: Overview, Events, Log,
-Plan — Plan is the step strip (§6.7) for a PR group, and an agent
+Plan — Plan is the step strip (§6.7) for a PR group, now also the
+first content of Overview (`OD-GSP-COCKPIT-001-030`), and an agent
 call's own prompt view (§5.13) under its Log tab.
 
 The header carries `GSP COCKPIT`, live-or-stale state, and the
@@ -1262,8 +1647,24 @@ running/waiting/attention/hidden-by-filter counts (§5.9, §5.15); below
 it, the selected project and run, its state, and its own TL;DR
 (§5.10). The footer carries the keys that apply right now. A tree row
 carries, in order: a symbol, the name, a compact state, and the age of
-the last progress event; a PR group's row additionally carries its
-title where known.
+the last progress event; a PR group's row names itself
+`#<N> <title, truncated> <state> <finish time>` — the title sits
+immediately after the number, ahead of state and time, so a width
+budget truncates the *title* in place rather than dropping it whole
+(§2.8 item 8, FR-062, `OD-GSP-COCKPIT-001-029`); a spec-only group
+keeps `<spec id> <state> <finish time>`, having no title to place. A
+project row's displayed name is `<repo>` reformatted `owner/repo`
+where a repo is known (verbatim — `GSP_REPO` is already in that
+shape), or the project's own id string where it is not; the id itself
+is unchanged as the row's `<id>` address (FR-017) — only the label a
+human reads changes.
+
+**Age.** Wherever a row or a field shows the age of its last progress
+event, it reads in one format, never sliced to fit a column: `<n>s`
+below 60 seconds, `<n>m<ss>s` below one hour, `<n>h<mm>m` below 48
+hours, `<n>d<hh>h` at or above 48 hours. The column showing it is
+sized to the longest string the format can produce, not the reverse
+(§2.8 item 10, FR-064, `OD-GSP-COCKPIT-001-031`).
 
 Selection and expansion survive a refresh (FR-024); row order itself
 is recomputed every refresh per §5.15, which narrows v1.0's "nothing
@@ -1273,16 +1674,18 @@ inside it is shown, collapsed by default. The attention filter keeps a
 matching node's ancestors visible so the match is reachable. A long
 name truncates in the tree and appears whole in the preview.
 
-Overview shows: the TL;DR; the PR title, number and state (or the spec
-id, for a spec-only group); the branch and head when §5.12 has
-recorded them; the current step and the objective; health and
-progress evidence with ages and exact timestamps; round count; open
-findings by severity from the case file (ENS-GSP-CONT-001 FR-001); the
-last verdict and the last Skeptic verdict; the blocker or wait reason;
-the agents that touched this PR, each with its session id (§5.11); and
-the recent events. Missing context, at any field, reads `No context
-reported` or, for a single missing value, `unknown` — never a guess,
-and no model is called to fill either (FR-054).
+Overview opens with §6.7's own step strip, above everything else
+below — the TL;DR, the PR title, number and state (or the spec id, for
+a spec-only group); the branch and head when §5.12 has recorded them;
+the current step and the objective; health and progress evidence with
+ages and exact timestamps; round count; open findings by severity from
+the case file (ENS-GSP-CONT-001 FR-001); the last verdict and the last
+Skeptic verdict; the blocker or wait reason; the agents that touched
+this PR, each with its session id (§5.11); and the recent events
+(§2.8 item 9, FR-063, `OD-GSP-COCKPIT-001-030`). Missing context, at
+any field, reads `No context reported` or, for a single missing
+value, `unknown` — never a guess, and no model is called to fill
+either (FR-054).
 
 ### 6.4 Responsive breakpoints
 
@@ -1316,8 +1719,10 @@ done state, reusing `●`/`○` for a step's current and pending states.
 Up/down or `j`/`k` move. Left/right or `h`/`l` collapse and expand. Tab
 changes focus. Enter opens detail and never attaches. `1`–`4` pick a
 tab. `/` searches. `!` toggles the attention filter. `H` toggles the
-full history outside §5.15's default view. Within the Plan tab's step
-strip, `[`/`]` move the step selection (§6.7). `p` pings. `w` wakes,
+full history outside §5.15's default view. Within a PR group's step
+strip — on the Plan tab or on Overview, which opens with the same
+strip (§6.3, `OD-GSP-COCKPIT-001-030`) — `[`/`]` move the step
+selection (§6.7). `p` pings. `w` wakes,
 with a confirmation. `s` syncs the selected project's repo, with a
 confirmation naming the repo (§7.4). Esc goes back or cancels. `?`
 shows help. `q` quits and leaves every lane running.
@@ -1328,7 +1733,9 @@ it runs and its outcome after.
 
 ### 6.7 Workflow steps as connected boxes
 
-Per PR group, the Plan tab renders §5.16's step sequence as a row of
+Per PR group, the Plan tab — and, since this amendment, Overview,
+which opens with the same strip above its own fields (§6.3,
+`OD-GSP-COCKPIT-001-030`) — renders §5.16's step sequence as a row of
 connected boxes, each a recorded or certain-next step:
 `[✓ spec]──[✓ review 1]──[● fix 1]──[○ review 2]──[○ ready]──[○ skeptic]`
 — done (`✓`), current (`●`, §6.5's running glyph) and pending (`○`,
@@ -1419,9 +1826,11 @@ is the only new sweep behaviour this rework adds.
 ### 7.4 Sync
 
 `gsp cockpit sync [<pr>...]` makes §5.12's one bounded `gh pr list`
-call for the selected project's repo and stores the result; with no
-argument it covers every PR number the cockpit's tree currently names
-for that repo. It requires a confirmation naming the repo, same as
+call for the selected project's repo and stores the result, and
+best-effort stores §5.10's fallback TL;DR for any covered run with no
+stored line yet (FR-059); with no argument it covers every PR number
+the cockpit's tree currently names for that repo. It requires a
+confirmation naming the repo, same as
 `wake` names its target (§7.2), makes no second call for a PR already
 covered by the same response, writes nothing on a `gh` failure (the
 stored file keeps its prior content), and appends one audit row
@@ -1679,7 +2088,7 @@ Every requirement, one line each, then the clause for each.
 | **FR-002** | The root is `LAUNCH_DIR`; a stream holds launch's files. |
 | **FR-003** | `launch` writes `launch.json`, best-effort, before the lane. |
 | **FR-004** | The record captures `GSP_*` only and changes nothing else. |
-| **FR-005** | A project: launch pair, else FR-045's cache, else unattributed. |
+| **FR-005** | A project: (repo, canonical cache); else FR-045, unattributed. |
 | **FR-006** | A run is a PR or a path/slug-shaped spec id, else `unlinked`. |
 | **FR-007** | An attempt is a ledger row or `attempt-*.log` for the run id. |
 | **FR-008** | Lifecycle is §5.3's six values; `exit=7` is `needs-owner`. |
@@ -1697,7 +2106,7 @@ Every requirement, one line each, then the clause for each.
 | **FR-020** | `tests/cockpit` is offline, fixture-driven and 80 columns. |
 | **FR-021** | `render` is pure; `curses` lives only in the driver. |
 | **FR-022** | The split layout: a 32-38% tree and a four-tab preview. |
-| **FR-023** | The header, the footer and the four-field row shape. |
+| **FR-023** | Header, footer, row shape, title placement and one age format. |
 | **FR-024** | Selection and expansion survive a refresh and a reorder. |
 | **FR-025** | Overview's fields, and `No context reported` for an absence. |
 | **FR-026** | Colour plus a symbol or word; `NO_COLOR` and ASCII honoured. |
@@ -1719,11 +2128,11 @@ Every requirement, one line each, then the clause for each.
 | **FR-042** | Every PR targets `feat/gsp-cockpit-v2`, never `main`. |
 | **FR-043** | `<tag>.old.<digits>` is an attempt of `<tag>`, not a stream. |
 | **FR-044** | One source's failure stales only its own stream. |
-| **FR-045** | A recordless stream infers its cache; a spec id looks like one. |
+| **FR-045** | A gsp-line, canonical cache only; spec id looks like one. |
 | **FR-046** | The TL;DR: composed by `bin/gsp` at a step boundary, capped. |
 | **FR-047** | A call-start marker in `inflight.tsv`, written and removed. |
 | **FR-048** | PR title/state/finish time: opportunistic capture plus `sync`. |
-| **FR-049** | A call's prompt view: recipe file plus recorded parameters. |
+| **FR-049** | A call's prompt: inferred recipe file, recorded version. |
 | **FR-050** | `clean)`'s per-PR purge removes the TL;DR and sync files too. |
 | **FR-051** | The default view is active work plus a window; `H` toggles it. |
 | **FR-052** | A pending step is shown only where the ladder makes it certain. |
@@ -1731,6 +2140,15 @@ Every requirement, one line each, then the clause for each.
 | **FR-054** | Overview's new fields: TL;DR, title/state, branch, agents. |
 | **FR-055** | Schema `2`; a v1 consumer's unaffected keys are named. |
 | **FR-056** | `sync` is a third, audited, network action, never refresh. |
+| **FR-057** | A reconstructed run id joins ledger/incidents; honest residue. |
+| **FR-058** | A path-shaped spec id resolves through the corpus's own index. |
+| **FR-059** | With no stored TL;DR, cockpit composes one; sync persists it. |
+| **FR-060** | A synced terminal state or later step outranks a failure. |
+| **FR-061** | A step is `done` once every call that reached it has ended. |
+| **FR-062** | A PR group's row leads with title; a project is owner/repo. |
+| **FR-063** | Overview opens with the step strip; [/] select it there too. |
+| **FR-064** | One age format, unsliced, with a day unit above 48 hours. |
+| **FR-065** | The implementing group checks fixtures against a live run. |
 
 ### 10.1 The read model, the launch record and the JSON CLI
 
@@ -1767,28 +2185,41 @@ running tag, the printed paths or any exit code.
 *Acceptance:* a fixture environment carrying `DASHSCOPE_API_KEY` yields
 a record without it; `launch`'s output is byte-compared to the base.
 
-**FR-005.** A project MUST be the (`GSP_REPO`, `GSP_CACHE`) pair from a
-stream's launch record where one exists; where it does not, the cache
-half MUST be inferred per FR-045 and the project is then
-(`unknown`, `<inferred cache>`); a stream with neither a launch record
-nor FR-045's inferable evidence MUST belong to the reserved project
-`unattributed`; and a stream's evidence MUST be read from that
-resolved cache and never from the cockpit's own environment.
+**FR-005.** A project's identity MUST be the pair (`GSP_REPO`,
+canonical `GSP_CACHE`), never a string derived from the cache's
+basename; it MUST be read from a stream's launch record where one
+exists; where it does not, the cache half MUST be inferred per FR-045,
+and the repo half MUST be backfilled, graded `inferred`, from any
+other stream's launch record whose own canonical cache equals it;
+failing that backfill the project is (`unknown`, `<canonical inferred
+cache>`); a stream with neither a launch record, FR-045's inferable
+cache-path evidence, nor FR-057's reconstructed-run-id join MUST
+belong to the reserved project `unattributed`; and a stream's evidence
+MUST be read from that resolved cache and never from the cockpit's own
+environment.
 *Acceptance:* two fixture caches yield two projects; a recordless lane
-with no inferable cache evidence lands in `unattributed` and reads no
-cache; a recordless lane whose log carries FR-045's cache-path
-evidence lands in that cache's project instead, per FR-045's own
-acceptance test.
+with no inferable cache evidence and no FR-057 join lands in
+`unattributed` and reads no cache; a recordless lane whose log carries
+FR-045's cache-path evidence lands in that cache's project instead; a
+second recordless lane sharing that same canonical cache with a
+recorded lane takes the recorded lane's repo, graded `inferred`; two
+caches with the same basename but different canonical paths yield two
+projects, never one.
 
 **FR-006.** A run MUST be the PR number taken from the stream's argv
 per §5.1, or, for a spec-linked command, a spec id taken from its first
 non-flag token **only when that token is shaped like a path or a
-slug**, or the reserved run `unlinked`; a stream MUST be one lane tag;
-and no stream MUST be attributed to a run on a similarity guess.
+slug**, or the reserved run `unlinked`; a path-shaped token MUST
+resolve to the spec id declared at that path through the corpus's own
+index when the checkout can be read there, else to the file's own base
+name; a stream MUST be one lane tag; and no stream MUST be attributed
+to a run on a similarity guess.
 *Acceptance:* `loop 235`, `build <path>` and a bare `gates` fixture
 resolve to a PR run, a spec run and `unlinked`; a `define "You are a
 spec writer..."` fixture (prose, not a path or a slug) resolves to
-`unlinked`, never to a run slugged from its first word.
+`unlinked`, never to a run slugged from its first word; a `build
+<path>` fixture whose path's checkout declares a `Specification ID:`
+resolves to that id, not to the slugified path (FR-058).
 
 **FR-007.** An attempt MUST be a `retro/ledger.tsv` row or an
 `attempt-<run-id>-<k>.log` file carrying the stream's run id, resolved
@@ -1904,7 +2335,8 @@ columns.
 **FR-023.** The header MUST carry the project and run, the live-or-stale
 state and the attention count; the footer the keys that apply now; and a
 tree row a symbol, the name, a compact state and the age of the last
-progress event.
+progress event, with a PR group's title and a project's `owner/repo`
+label placed per FR-062 and the age itself formatted per FR-064.
 *Acceptance:* a fixture's header, footer and row shape are asserted.
 
 **FR-024.** Selection and expansion MUST survive a refresh **and a
@@ -2017,10 +2449,10 @@ requirement is a sequencing obligation on the implementing PRs.
 
 **FR-041.** Each delegated round's answers MUST be recorded in its own
 decision record or records (`OD-GSP-COCKPIT-001-015` for §0.4's five,
-`-017` to `-021` for §0.5's five), and an implementing PR MUST NOT
-contradict one.
-*Acceptance:* each record exists, is `accepted`, and the two rounds
-together list exactly ten answers.
+`-017` to `-021` for §0.5's five, `-022` to `-032` for §0.6's eleven),
+and an implementing PR MUST NOT contradict one.
+*Acceptance:* each record exists, is `accepted`, and the three rounds
+together list exactly 21 answers.
 
 **FR-042.** Every PR of this work MUST target `feat/gsp-cockpit-v2`
 (v1.0–v1.2's PRs targeted `feat/gsp-cockpit`, now merged) and MUST NOT
@@ -2050,25 +2482,36 @@ with its actions.
 ### 10.7 Attribution, grouping and ordering (the 2026-12-03 rework)
 
 **FR-045.** Where a stream's launch record is absent or names no
-cache, its project's cache MUST be inferred from the first matching
-cache-path suffix in its own `log` (§5.1); a stream MUST be
-`unattributed` only when neither a launch record nor such a line
-exists; and a spec-linked command's first non-flag token MUST be taken
-as a spec id only when it is shaped like a path or a slug, never when
-it is free text.
-*Acceptance:* a recordless fixture log carrying a `case file:
+cache, its project's cache MUST be inferred only from a line of its
+own `log` that **both** begins with the `gsp: ` prefix `note()` writes
+**and** carries one of the three fixed cache-path suffixes (§5.1),
+never from a bare substring match anywhere else in the log, including
+the `launch: args=` header line or a reviewer's own captured output;
+the matched path MUST be canonicalized (absolute, `~` expanded)
+before any comparison; a stream MUST be `unattributed` only when
+neither a launch record, such a line, nor FR-057's join exists; and a
+spec-linked command's first non-flag token MUST be taken as a spec id
+only when it is shaped like a path or a slug, never when it is free
+text.
+*Acceptance:* a recordless fixture log carrying a `gsp: case file:
 <path>/case/pr9.json` line is attributed to that cache and PR 9, not
-`unattributed`; a `define "You are..."` fixture resolves to `unlinked`.
+`unattributed`; a fixture whose `launch: args=` line alone quotes a
+matching path, with no `gsp: `-prefixed line carrying it, is NOT
+attributed from it; a fixture whose cache path is spelled `~/...` in
+one stream and absolutely in another resolves both to one canonical
+project; a `define "You are..."` fixture resolves to `unlinked`.
 
 **FR-046.** `bin/gsp` MUST compose a TL;DR of at most 150 characters
 from recorded facts at each named step-boundary call site and
 best-effort overwrite `$GSP_CACHE/pr<N>-cockpit-tldr.txt` (or the
-spec-id-keyed equivalent) with it; the cockpit MUST only read the
-stored line, never compose one itself.
+spec-id-keyed equivalent) with it; the cockpit MUST prefer a stored
+line over any line it could compose itself, and MAY compose one only
+per FR-059 where none is stored.
 *Acceptance:* a fixture asserts the stored line is at most 150
 characters and unchanged by a later refresh that changes nothing about
 the run; a round-file fixture removed after the TL;DR was written still
-leaves the stored line intact.
+leaves the stored line intact; a fixture carrying both a stored line
+and the facts for a different composed one shows the stored line.
 
 **FR-047.** `bin/gsp` MUST append one row to `$GSP_CACHE/retro/inflight.tsv`
 before an attempt starts, carrying role, recipe, provider/model,
@@ -2100,11 +2543,20 @@ still reads both the title and the state afterward.
 
 **FR-049.** An agent call's prompt view MUST be composed from its
 recipe file, the recipe's own `version:`, its recorded parameters and
-the operator's recorded brief or focus text, redacted per §5.8, and
-this unit MUST NOT write a new per-call prompt file.
+the operator's recorded brief or focus text, redacted per §5.8, for an
+in-flight call exactly as before and for an **ended** call as well:
+`version` MUST be read from `$CACHE/fallback.log`'s matching row by
+correlation key where the call's own `inflight.tsv` marker is gone;
+`recipe_file` MUST be inferred from the stream's own checkout for
+every role except a PR-review role, which MUST read `unknown` rather
+than a guessed path; and this unit MUST NOT write a new per-call
+prompt file.
 *Acceptance:* a fixture's prompt view shows the recipe's resolved
-version and the brief recorded in its argv; the diff adds no new
-per-call cache path.
+version and the brief recorded in its argv for an in-flight call; an
+ended non-review call's view shows its `version` from `fallback.log`
+and its inferred `recipe_file`; an ended PR-review call's view shows
+its `version` the same way and `recipe_file: unknown`; the diff adds
+no new per-call cache path.
 
 **FR-050.** `bin/gsp`'s `clean)` arm, in its per-PR form, MUST also
 remove `$CACHE/pr<N>-cockpit-tldr.txt` and
@@ -2162,6 +2614,99 @@ failure.
 *Acceptance:* a fixture `gh pr list` response covering three PRs is
 followed by zero further `gh` calls for any of them; a failing `gh`
 fixture leaves the prior sync file byte-identical.
+
+### 10.8 The operator's 2026-12-04 polish
+
+**FR-057.** Where a stream's log carries both
+`gsp: starting command '<cmd>' (pid N)` and `launch: started=`, the
+two MUST be combined into the run id that process would have carried
+and used to select `$GSP_CACHE/incidents.log` and
+`$GSP_CACHE/retro/ledger.tsv` rows carrying that id, graded
+`inferred`; a stream with neither line, or whose reconstructed id
+matches no row in either file, MUST stay `unattributed`.
+*Acceptance:* a fixture log carrying both lines, with a matching
+`incidents.log` row naming a PR, attributes that stream to the PR;
+a fixture missing either line, or whose id matches nothing, stays
+`unattributed`.
+
+**FR-058.** A path-shaped spec-command token MUST resolve to the spec
+id declared at that path, read directly from the checkout, when the
+checkout can be read there; it MUST fall back to the file's own base
+name when it cannot.
+*Acceptance:* a fixture spec file declaring `**Specification ID:**
+ENS-GSP-COCKPIT-001` at a given path resolves a lane naming that path
+to that id; the same path with the file made unreadable resolves to
+the file's base name instead.
+
+**FR-059.** Where no TL;DR is stored for a run, the cockpit MUST
+compose, in memory, the same deterministic line FR-046 describes from
+whichever recorded facts it has, graded `inferred`; `gsp cockpit sync`
+MUST best-effort persist that composed line to the same path the
+moment it next covers that run; a stored line MUST always be shown in
+preference to a freshly composed one; and the refresh path MUST write
+nothing to disk in doing this.
+*Acceptance:* a fixture run with recorded facts but no stored TL;DR
+file shows a composed line on `snapshot`; running `sync` over that run
+then writes the file; a subsequent `snapshot` over the same fixture,
+with the facts changed, still shows the now-stored (unchanged) line.
+
+**FR-060.** A PR group's own class MUST be computed as: a synced
+terminal PR state (`merged`/`closed`) if one exists; else a
+later-timestamped successful step if one postdates a stream's failing
+exit; else the worst-first rollup of its streams' states, unchanged;
+and a stream's own state MUST NOT change under any of the three.
+*Acceptance:* a fixture PR synced `merged` with one stream at
+`exit=143` shows group class `merged` with that stream's own row still
+`failed`; a fixture PR not yet synced, with a later clean ready-ack
+postdating an earlier failed round, shows the ready-ack's outcome as
+the group's class; a fixture with neither shows the existing
+worst-first rollup.
+
+**FR-061.** A workflow step MUST be `done` once every agent call that
+reached it carries a recorded end (an end-of-call ledger row, not
+merely the removal of its `inflight.tsv` marker); a step with no such
+call MUST be `current` only when it is also the group's own last
+recorded or certain-next step and the group is itself in a live class.
+*Acceptance:* a fixture whose last step's only call has ended, inside
+a group otherwise still live, shows that step `done`, not `current`;
+a fixture genuinely mid-step shows it `current` unchanged.
+
+**FR-062.** A PR group's tree row MUST read
+`#<N> <title, truncated> <state> <finish time>`; a spec-only group's
+row MUST read `<spec id> <state> <finish time>`; and a project row's
+displayed name MUST be `<repo>` reformatted `owner/repo` where a repo
+is known, else the project's own id, with the id itself unchanged as
+the row's address.
+*Acceptance:* a fixture whose title plus id, state and time exceed the
+row width shows the title truncated in place, with state and time
+still visible; a fixture project with a known repo displays
+`owner/repo`, not the raw `repo+cache` id, while its `<id>` address is
+unchanged.
+
+**FR-063.** A PR group's Overview tab MUST open with the same step
+strip §6.7 draws on Plan, above the TL;DR and the rest of Overview's
+fields; `[`/`]` MUST move the step selection from either tab.
+*Acceptance:* a fixture's Overview rows begin with the step strip
+before the TL;DR line; pressing `[`/`]` while Overview is focused
+moves the same selected-step index Plan uses.
+
+**FR-064.** The age of a progress event MUST render in exactly one
+format — `<n>s` below 60 seconds, `<n>m<ss>s` below one hour,
+`<n>h<mm>m` below 48 hours, `<n>d<hh>h` at or above 48 hours — and
+MUST NOT be truncated to fit a fixed column; the column MUST be sized
+to the format's own longest output.
+*Acceptance:* fixtures at 45 seconds, 90 minutes, 30 hours and 160
+hours render `45s`, `1h30m`, `30h00m` and `6d16h` respectively, each
+shown whole, never missing a trailing unit character.
+
+**FR-065.** The implementing group for this amendment MUST run `gsp
+cockpit snapshot` against the operator's own live lanes root at least
+once, and the resulting counts and per-item outcomes MUST be recorded
+in the PR body against this amendment's own §2.8 measurement, naming
+each of the eleven items as fixed, residual or not reproducible there.
+*Acceptance:* `tests/cockpit` covers every item's fixture per FR-057 to
+FR-064; the PR body's recorded live check is reviewed against §2.8
+before the PR reaches READY.
 
 ## 11. Delivery and acceptance
 
@@ -2230,3 +2775,58 @@ carrying a secret shape. A step strip mid-ladder showing exactly the
 one certain next step and no more, wrapped at 45 columns with
 selection kept. JSON and TUI parity over every new field, under schema
 `2`.
+
+### 11.2 One implementation group, onto `feat/gsp-cockpit-v2`
+
+| Group | Requirements |
+|---|---|
+| 6 — the 2026-12-04 polish | FR-057..FR-065, plus revised FRs below |
+
+The revised FRs this group also carries: FR-005, FR-006, FR-023,
+FR-045, FR-046 and FR-049, each already stated above, each revised
+rather than superseded.
+
+Group 6 carries both the read model and the rendering fixes this
+amendment makes, in one group rather than split the way groups 4 and 5
+were: every one of the eleven items is a narrow, already-diagnosed
+defect in code that already exists, not a new capability whose read
+and render halves need to land and stabilize separately. It is a
+strict successor to groups 4 and 5 (FR-041, FR-042 bind it as they
+bind every group of this rework).
+
+**Fixtures, one named scenario per numbered item of §2.8.**
+1. Two caches, one basename, resolve to two projects; a recordless
+   stream sharing a recorded stream's canonical cache backfills that
+   repo.
+2. A `launch: args=` line quoting a matching path attributes nothing;
+   the same path on a `gsp: `-prefixed line does.
+3. A stream carrying both `gsp: starting command` and
+   `launch: started=`, with a matching `incidents.log` row, attributes
+   by the reconstructed run id; a stream with neither line stays
+   `unattributed`.
+4. A `build <path>` lane whose checkout declares a `Specification ID:`
+   resolves to that id, not the slugified path.
+5. A run with recorded facts and no stored TL;DR shows a composed
+   line; `sync` then persists it; a later refresh shows the stored
+   line unchanged.
+6. A `merged` PR with one `exit=143` stream shows group class
+   `merged`, stream row `failed`.
+7. A step whose only call has ended reads `done` inside an otherwise
+   live group.
+8. A PR group's row shows its title ahead of state and time; a
+   project row shows `owner/repo`.
+9. Overview opens with the step strip; `[`/`]` move its selection from
+   there.
+10. Ages at 45 seconds, 90 minutes, 30 hours and 160 hours each render
+    whole, in one format.
+11. An ended call's prompt view shows its `version` from
+    `fallback.log` and its inferred `recipe_file`, or `unknown` for a
+    PR-review role.
+
+**The recorded live check (FR-065).** The group's own PR body records
+one `gsp cockpit snapshot` run against the operator's live lanes root,
+naming each of the eleven items above as fixed, residual (item 3's
+honest unattributed count) or not reproducible against the current
+tree, compared against §2.8's own counts — the owner's own acceptance
+for this round: "run it locally, validate it, and compare the result
+against ... the originally planned mocks."
