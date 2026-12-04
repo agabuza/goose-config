@@ -12,7 +12,17 @@ Subcommands implemented here:
                           mode 600 before the lane starts. Prints
                           nothing, ever; a failure exits non-zero and
                           `scripts/launch` starts the lane anyway.
-    snapshot [--json]     FR-017: one refresh of FR-001's read model
+    record-pr <cache> <pr> [--title T|--state S|--branch B|--head H
+              |--merged-at X|--closed-at Y]
+                          FR-048: merge a PR's title and state into
+                          <cache>/pr<N>-cockpit-sync.json at a `gh`
+                          site `bin/gsp` already called. Prints
+                          nothing, for `record-launch`'s reason.
+    snapshot [--json] [--since <hours>] [--all]
+                          FR-017: one refresh of FR-001's read model.
+                          FR-051: the default view is active work plus
+                          a 24-hour window, and `--all` is the CLI's
+                          own path to the TUI's `H` key.
     inspect <id>          FR-017: one node's overview
     events <id>           FR-017: one node's progress events
     ping <id>             FR-030: a local, read-only liveness probe
@@ -22,20 +32,33 @@ Subcommands implemented here:
                           `scripts/launch`, offered only when all four
                           of §7.2's conditions hold and only on a
                           confirmation naming the exact target
+    sync [<pr>..] [--confirm <repo>]
+                          FR-048/FR-056: ONE bounded `gh pr list` per
+                          repo, on a confirmation naming it, merged
+                          into each PR's sync file and audited either
+                          way. The only arm that touches the network,
+                          and never reachable from a refresh.
     <no subcommand>       FR-021: the read-only terminal UI, which
                           `bin/gsp`'s bare `cockpit` arm starts
 
 `build_snapshot` is the single builder every face reads (FR-019):
 `render_text` is the aligned-text one, and `render` below is the TUI's.
-`perform_action` is the single path both actions take (FR-037), so the
-TUI's `p` and `w` have no path of their own.
+`perform_action` is the single path all three actions take (FR-037), so
+the TUI's `p` and `w` have no path of their own.
+
+The tree it builds is projects -> PR groups (or a spec-only group,
+named by its spec id) -> workflow steps -> agent calls (§5.9); a
+stream is still one lane tag and an attempt still one ledger row, and
+both keep the addresses FR-022's tree and FR-030's actions read them
+by.
 
 Six rules hold everywhere below.
 
   * The refresh path writes nothing and calls nothing that could reach
     a network (FR-018). It reads local files, `/proc` and the clock.
-    `record-launch` is not a refresh: it is the one write this module
-    makes, and it is the launcher's own call.
+    `record-launch`, `record-pr` and `sync` are not refreshes: they
+    are the three writes this module makes, each on a caller's own
+    explicit command, and `sync` alone reaches `gh`.
   * No new `GSP_*` name (FR-002). The lanes root is `LAUNCH_DIR`; every
     per-invocation choice arrives on `sys.argv`.
   * A stream's evidence is read from its launch record's `GSP_CACHE`
@@ -63,7 +86,14 @@ import sys
 import tempfile
 import time
 
-SCHEMA = 1
+# FR-055: `2` as of v1.3's rework. Every v1.0-v1.2 top-level key
+# below still exists and still means what it meant, and `V1_KEYS`
+# names them so `tests/cockpit` can assert that rather than trust
+# it.
+SCHEMA = 2
+V1_KEYS = ("schema", "refreshed", "refreshed_at", "lanes_root",
+           "clock", "stale", "stale_reasons", "actions_enabled",
+           "stale_streams", "empty", "attention", "projects")
 DEFAULT_ROOT = "~/.cache/gsp-lanes"
 UNATTRIBUTED = "unattributed"
 UNLINKED = "unlinked"
@@ -270,7 +300,80 @@ PR_COMMANDS = (
     "post", "reading", "ready", "review", "skeptic", "specloop",
     "specreview", "wfcheck",
 )
-SPEC_COMMANDS = ("build", "impl", "define")
+# §5.1's spec-linked commands. `specloop`, `specreview` and `specpr`
+# are here as well as in `PR_COMMANDS` above: the PR test runs first,
+# so `specloop 248` is PR 248 and `specloop ENS-X-001` is that spec id,
+# which is exactly the two shapes those commands take.
+SPEC_COMMANDS = ("build", "impl", "define", "specpr", "specloop",
+                 "specreview")
+
+# FR-045/§5.1: a spec id LOOKS like one - a relative filesystem path
+# (`specs/...`) or a slug of letters, digits, `-` and `_` with no
+# internal whitespace. Anything else is not a run id, because it is not
+# one: the v1.2 reader slugged whichever token came first regardless of
+# shape, which is how a brief's own opening word (`__You`) and a path
+# fragment (`__home_agabuza_.cache_g...`) became run names (§2.7 item
+# 2). An ABSOLUTE path is refused for that second reason - the fragment
+# that defect slugged was a cache path, never a spec one, and §5.1's
+# own example of the shape it means is the relative `specs/...`.
+SPEC_PATH = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._+-]*"
+                       r"(?:/[A-Za-z0-9._+-]+)+$")
+SPEC_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+# =====================================================================
+# FR-045: the cache a recordless stream's own log names (§5.1)
+#
+# Every lane started before `launch.json` existed - §2.2's majority
+# case - has no record to read a project from, and the v1.2 reader put
+# all of them in `unattributed`. They are not unattributable: the log
+# already carries an absolute cache path on its own, in lines no launch
+# record is needed for. The DIRECTORY holding the matched suffix is the
+# inferred `GSP_CACHE`; `GSP_REPO` is not inferable from any such line
+# and stays `unknown`, so the project is the pair (`unknown`, <inferred
+# cache>) - a real project, grouped correctly by cache, and never the
+# reserved bucket. Only a log carrying neither a record's cache nor one
+# of these lines is `unattributed`.
+#
+# Each pattern also names the PR the path is keyed to, which is the
+# evidence §5.1 ties a spec-linked run to its PR by: a round file, a
+# case file or a checkpoint exists for a PR only once that PR does.
+# =====================================================================
+CACHE_HINTS = (
+    # `gsp: review round <R> -> <cache>/pr<N>-round<R>.md (recipe: ..)`
+    re.compile(r"(?P<cache>/[^\s:]*[^/\s:])"
+               r"/pr(?P<pr>\d+)-round\d+\.md\b"),
+    # `gsp: case file: <cache>/case/pr<N>.json`
+    re.compile(r"(?P<cache>/[^\s:]*[^/\s:])"
+               r"/case/pr(?P<pr>\d+)\.json\b"),
+    # a spec loop's own checkpoint path
+    re.compile(r"(?P<cache>/[^\s:]*[^/\s:])"
+               r"/specloop-pr(?P<pr>\d+)\.state\b"),
+)
+
+
+def cache_hint(log_text):
+    """FR-045: (cache, pr) from the FIRST matching cache-path suffix in
+    the stream's own log, and (None, None) where it carries none.
+    """
+    for line in (log_text or "").splitlines():
+        for pattern in CACHE_HINTS:
+            match = pattern.search(line)
+            if match:
+                return (match.group("cache"), match.group("pr"))
+    return (None, None)
+
+
+def looks_like_spec_id(token):
+    """FR-045: the shape test above, as one predicate both the run
+    resolver and `tests/cockpit` read.
+    """
+    if not token or token.startswith("-"):
+        return False
+    if "/" in token:
+        return bool(SPEC_PATH.match(token))
+    return bool(SPEC_SLUG.match(token))
+
+
 HELP_ROW = re.compile(r"(?:^|\s\s)gsp ([a-z][a-z-]*)[ \t]+([<\[][^>\]]*[>\]])",
                       re.M)
 
@@ -322,6 +425,12 @@ def resolve_run(argv):
         for word in rest:
             if word == "continue" or word.startswith("-"):
                 continue
+            # FR-045: the first non-flag token is a spec id only when it
+            # LOOKS like one. A quoted brief, a prose sentence or a
+            # cache path is not, and lands in `unlinked` rather than
+            # becoming a run named after its own first word.
+            if not looks_like_spec_id(word):
+                break
             return {"id": slug(word), "kind": "spec",
                     "pr": None, "spec": word}
     return {"id": UNLINKED, "kind": UNLINKED, "pr": None, "spec": None}
@@ -330,15 +439,13 @@ def resolve_run(argv):
 def project_of(record):
     """FR-005: the (`GSP_REPO`, `GSP_CACHE`) pair from the record.
 
-    A stream whose record names neither - or that has no record at all
-    - belongs to `unattributed`, whose evidence is read from no cache.
+    The two halves are returned INDEPENDENTLY, because FR-045 makes
+    them independently resolvable: a record naming a cache and no repo
+    is a real project read from its cache, and a record naming neither
+    leaves both for `cache_hint` to try before `unattributed`.
     """
     env = (record or {}).get("env") or {}
-    repo = env.get("GSP_REPO") or ""
-    cache = env.get("GSP_CACHE") or ""
-    if not repo or not cache:
-        return (None, None)
-    return (repo, cache)
+    return (env.get("GSP_REPO") or None, env.get("GSP_CACHE") or None)
 
 
 def project_ids(pairs):
@@ -350,12 +457,16 @@ def project_ids(pairs):
     across refreshes and two caches never share a row (FR-005).
     """
     want = {}
-    for pair in sorted(pairs):
+    for pair in sorted(pairs, key=lambda item: (item[0] or "", item[1])):
         repo, cache = pair
-        want.setdefault(slug(repo) + "+" + slug(os.path.basename(cache)),
+        # FR-045: a project whose repo could not be inferred is still a
+        # project, grouped by its cache; its readable half says so
+        # rather than reading as an empty name.
+        want.setdefault(slug(repo or UNKNOWN) + "+"
+                        + slug(os.path.basename(cache)),
                         []).append(pair)
     out = {}
-    for name, members in want.items():
+    for name, members in sorted(want.items()):
         if len(members) == 1:
             out[members[0]] = name
         else:
@@ -604,7 +715,9 @@ def ledger_events(cache, pr, run_id, bad):
 
     A rolling row is `epoch, cmd` then the eleven run-ledger columns,
     so 1 is the epoch, 4 the recipe, 6 the class, 7 the exit, 8 the
-    seconds and 11 the PR.
+    seconds, 11 the PR, 12 the round and 13 the session - the last two
+    read because §5.16 keys a step to its round and §5.11 reports the
+    Goose session id an ended call ran under.
     """
     path = os.path.join(cache, "retro", "ledger.tsv")
     if not os.path.exists(path):
@@ -626,6 +739,8 @@ def ledger_events(cache, pr, run_id, bad):
             "class": column(row, 6),
             "exit": column(row, 7),
             "seconds": column(row, 8),
+            "round": column(row, 12),
+            "session": column(row, 13),
         }, REPORTED))
     return out
 
@@ -633,7 +748,7 @@ def ledger_events(cache, pr, run_id, bad):
 def run_ledger_events(cache, run_id, bad):
     """§5.5 row 2: `run-<id>.ledger`, the same facts keyed to one run.
     Its own columns are 1 the ISO stamp, 2 the recipe, 4 the class, 5
-    the exit and 6 the seconds.
+    the exit, 6 the seconds, 10 the round and 11 the session.
     """
     if not run_id:
         return []
@@ -655,6 +770,8 @@ def run_ledger_events(cache, run_id, bad):
             "class": column(row, 4),
             "exit": column(row, 5),
             "seconds": column(row, 6),
+            "round": column(row, 10),
+            "session": column(row, 11),
         }, REPORTED))
     return out
 
@@ -1007,6 +1124,23 @@ def build_stream(root, tag, now, jumps=(), superseded=()):
 
     run = resolve_run(argv)
     repo, cache = project_of(record)
+    # FR-045: where the record is absent or names no cache, the cache
+    # half is INFERRED from this stream's own log before any fallback
+    # to `unattributed`. `GSP_REPO` is not inferable from such a line,
+    # so the pair is (`unknown`, <inferred cache>) - a real project,
+    # grouped by cache, and not the reserved bucket.
+    hint_cache, hint_pr = cache_hint(log_text)
+    cache_grade = REPORTED if cache else UNKNOWN
+    if not cache and hint_cache:
+        cache, cache_grade = hint_cache, INFERRED
+    # §5.1: a spec-linked lane is additionally tied to its PR once the
+    # log or the cache names one for it - a round file, a case file or a
+    # checkpoint exists for a PR only once that PR does. Before that
+    # point the run stays its own group, named by its spec id. Nothing
+    # here guesses: the PR is read off a path, exactly as the cache is.
+    if run["kind"] == "spec" and hint_pr:
+        run = {"id": "pr" + hint_pr, "kind": "pr",
+               "pr": int(hint_pr), "spec": run["spec"]}
     pr = str(run["pr"]) if run["pr"] is not None else None
     run_id = None
     run_id_grade = UNKNOWN
@@ -1131,7 +1265,7 @@ def build_stream(root, tag, now, jumps=(), superseded=()):
         # both faces ask `actions_off` for the two together.
         "actions_enabled": not bad,
     }
-    return stream, run, (repo, cache), stall
+    return stream, run, (repo, cache), stall, cache_grade
 
 
 def build_attempts(cache, pr, run_id, bad):
@@ -1186,6 +1320,751 @@ def build_attempts(cache, pr, run_id, bad):
             "capture": val(name, REPORTED),
         })
     return out
+
+
+# =====================================================================
+# The TL;DR, the PR sync record and a PR group's times
+# (FR-046, FR-048, §5.10, §5.12)
+#
+# Both files are WRITTEN by `bin/gsp` and only ever READ here: the
+# cockpit never composes a TL;DR and never calls `gh` from a refresh
+# (FR-018). That is what makes a stored line stable across refreshes -
+# a cache cleanup that removes the round file a past TL;DR was composed
+# from does not change or blank a TL;DR already shown (§5.10).
+# =====================================================================
+TLDR_NAME = "%s-cockpit-tldr.txt"
+SYNC_NAME = "pr%s-cockpit-sync.json"
+TLDR_MAX = 150
+NO_TLDR = "No TL;DR recorded"
+# §5.12's fields, as `gh pr list --json` names them, so one vocabulary
+# serves the opportunistic writes, `sync` and the reader.
+SYNC_FIELDS = ("title", "state", "headRefName", "headRefOid",
+               "mergedAt", "closedAt")
+SYNC_JSON = ",".join(("number",) + SYNC_FIELDS)
+# FR-056: one bounded `gh pr list` per repo. The bound is a named
+# constant here rather than a `GSP_*` name (§3.4); the response is then
+# narrowed to the PR numbers the cockpit's own tree currently names.
+SYNC_LIMIT = 200
+
+
+def tldr_path(cache, key):
+    """§5.10: `$GSP_CACHE/pr<N>-cockpit-tldr.txt`, or the spec-id-keyed
+    equivalent for a run with no PR yet. The key IS the run id, so the
+    two shapes are one path rule and not two.
+    """
+    return os.path.join(cache, TLDR_NAME % key)
+
+
+def sync_path(cache, pr):
+    """§5.12: `$GSP_CACHE/pr<N>-cockpit-sync.json`, per PR."""
+    return os.path.join(cache, SYNC_NAME % pr)
+
+
+def read_tldr(cache, key, bad):
+    """FR-046: the STORED line, never one composed here.
+
+    Capped on the way in as well as on the way out, so a hand-edited
+    file cannot widen a row the TUI lays out. Grade `inferred` (§5.10):
+    every fact behind the line is `reported` or `inferred` on its own
+    terms, and the composition is this unit's derivation of them.
+    """
+    if not cache or not key:
+        return unknown()
+    path = tldr_path(cache, key)
+    if not os.path.exists(path):
+        return unknown()
+    text = read_text(path)
+    if text is None:
+        bad.append("cannot read " + path)
+        return unknown()
+    lines = [line for line in text.splitlines() if line.strip()]
+    if not lines:
+        return unknown()
+    return val(redact(lines[0].strip())[:TLDR_MAX], INFERRED)
+
+
+def read_sync(cache, pr, bad):
+    """FR-048: whatever `pr<N>-cockpit-sync.json` already holds.
+
+    A field no write has ever recorded is ABSENT, so FR-014 leaves it
+    `unknown` rather than synthesising it - and never reads one out of
+    `pr<N>.body`, which carries the body alone (§3.3).
+    """
+    if not cache or not pr:
+        return {}
+    path = sync_path(cache, pr)
+    if not os.path.exists(path):
+        return {}
+    text = read_text(path)
+    if text is None:
+        bad.append("cannot read " + path)
+        return {}
+    try:
+        obj = json.loads(text)
+    except ValueError:
+        bad.append("cannot parse " + path)
+        return {}
+    if not isinstance(obj, dict):
+        return {}
+    out = {}
+    for name in SYNC_FIELDS:
+        value = obj.get(name)
+        if value is None or not str(value).strip():
+            continue
+        out[name] = redact(str(value).strip())
+    return out
+
+
+def merge_pr_record(cache, pr, fields):
+    """FR-048: every write MERGES into whatever is already stored.
+
+    The opportunistic sites carry different field subsets of the same
+    `gh` response - `state_pr_list` has no `title`, the `--json state`
+    calls have neither - so a `state`-only write must never erase a
+    `title` an earlier site recorded, or the reverse. Replacing the
+    file is the defect; merging is the clause.
+    """
+    path = sync_path(cache, pr)
+    stored = {}
+    text = read_text(path)
+    if text:
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            stored = parsed
+    for name, value in sorted((fields or {}).items()):
+        if value is None or not str(value).strip():
+            continue
+        stored[name] = str(value).strip()
+    stored["number"] = int(pr)
+    stored["recorded"] = epoch_to_iso(time.time())
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".",
+                               prefix=".cockpit-sync-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(stored, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+        os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def cmd_record_pr(argv):
+    """FR-048's opportunistic capture, as `bin/gsp` calls it.
+
+    `record-pr <cache> <pr> [--title T] [--state S] ...`. Prints
+    nothing on either path for `record-launch`'s reason: the call sites
+    are mid-command and best-effort, so a failure is an exit code and
+    nothing else. JSON construction stays here and out of shell (H-02),
+    which is also what makes the merge above a single implementation.
+    """
+    if len(argv) < 2:
+        return 2
+    cache, pr = argv[0], argv[1]
+    if not pr.isdigit():
+        return 2
+    flags = {"--title": "title", "--state": "state",
+             "--branch": "headRefName", "--head": "headRefOid",
+             "--merged-at": "mergedAt", "--closed-at": "closedAt"}
+    fields = {}
+    rest = argv[2:]
+    while rest:
+        name = rest[0]
+        if name not in flags or len(rest) < 2:
+            return 2
+        fields[flags[name]] = rest[1]
+        rest = rest[2:]
+    try:
+        merge_pr_record(cache, pr, fields)
+    except OSError:
+        return 1
+    return 0
+
+
+# =====================================================================
+# The workflow steps (FR-052, §5.16) and the agent calls under them
+# (FR-047, FR-049, §5.11, §5.13)
+#
+# A step is a RECORDED EVENT, read out of the same six sources §5.5
+# already reads - as a sequence rather than as a bag. `bin/gsp`'s own
+# `loop)`/`ready)`/`skeptic)` arms encode the order: review and fix
+# alternate until a round reads clean, then `ready` always runs and
+# then `skeptic` always runs. No second ladder is written here, and
+# `tests/cockpit` asserts this order against those arms the way FR-012
+# pins the stall threshold to `timeout_for`.
+# =====================================================================
+STEP_SPEC = "spec"
+STEP_REVIEW = "review"
+STEP_FIX = "fix"
+STEP_READY = "ready"
+STEP_SKEPTIC = "skeptic"
+LADDER = (STEP_SPEC, STEP_REVIEW, STEP_FIX, STEP_READY, STEP_SKEPTIC)
+# The phase each kind sits in, and the order of the two that share one:
+# within a round, the review comes before the fix that answers it.
+STEP_PHASE = {STEP_SPEC: 0, STEP_REVIEW: 1, STEP_FIX: 1,
+              STEP_READY: 2, STEP_SKEPTIC: 3}
+STEP_WITHIN = {STEP_REVIEW: 0, STEP_FIX: 1}
+STEP_DONE = "done"
+STEP_CURRENT = "current"
+STEP_PENDING = "pending"
+# The recipes §5.5's sources carry for each rung of that ladder. An
+# author recipe carrying a round is that round's FIX; one carrying none
+# is the spec PR's own opening, which is §6.7's first box.
+REVIEW_RECIPES = ("pr-review", "spec-review", "spec-verify",
+                  "pr-review-amendment", "spec-review-amendment")
+AUTHOR_RECIPES = ("pr-fix", "spec-author", "spec-write", "spec-draft")
+READY_RECIPES = ("ready",)
+SKEPTIC_RECIPES = ("skeptic",)
+# §5.15's own classes, named once. `ACTIVE` is what the default view
+# shows whatever its age; `LIVE` is the narrower set a last recorded
+# step is read as CURRENT rather than done under - a lane waiting for
+# the owner has stopped, so its last step has finished.
+ACTIVE_CLASSES = ("running", "waiting", "stall-suspected", "needs-owner")
+ATTENTION_CLASSES = ("waiting", "stall-suspected", "needs-owner")
+LIVE_CLASSES = ("running", "waiting", "stall-suspected", "starting")
+# FR-051: the default view's window, a NAMED CONSTANT here and never a
+# `GSP_*` environment name (§3.4). An operator who wants another passes
+# `--since <hours>`, like every other per-invocation choice this unit
+# reads from `sys.argv`.
+DEFAULT_SINCE_HOURS = 24
+
+
+def step_round(raw):
+    """A positive round number, or None where the column holds the
+    unknown marker, an empty cell or anything that is not one.
+    """
+    text = str(raw or "").strip()
+    return int(text) if text.isdigit() and int(text) > 0 else None
+
+
+def step_of_call(recipe, round_no):
+    """Which rung of the ladder one agent call belongs to."""
+    if recipe in REVIEW_RECIPES:
+        return (STEP_REVIEW, round_no)
+    if recipe in AUTHOR_RECIPES:
+        return (STEP_FIX, round_no) if round_no else (STEP_SPEC, None)
+    if recipe in READY_RECIPES:
+        return (STEP_READY, None)
+    if recipe in SKEPTIC_RECIPES:
+        return (STEP_SKEPTIC, None)
+    return (None, None)
+
+
+def step_of_event(item):
+    """(kind, round) for one recorded event, and (None, None) where the
+    event is not a step boundary at all - §5.5 reads more than §5.16
+    does, and an incident about a quota window is not a step.
+    """
+    kind, detail = item["kind"], item["detail"]
+    if kind == "round-posted":
+        return (STEP_REVIEW, step_round(detail.get("round")))
+    if kind == "model-call":
+        return step_of_call(detail.get("recipe") or "",
+                            step_round(detail.get("round")))
+    if kind == "checkpoint":
+        phase = (detail.get("phase") or "").strip()
+        round_no = step_round(detail.get("round"))
+        if phase == "review":
+            return (STEP_REVIEW, round_no)
+        if phase == "author":
+            return (STEP_FIX, round_no) if round_no else (STEP_SPEC, None)
+        return (None, None)
+    if kind == "incident" and str(detail.get("kind") or "").startswith(
+            "skeptic"):
+        return (STEP_SKEPTIC, None)
+    return (None, None)
+
+
+def step_id(kind, round_no):
+    return kind if round_no is None else "%s-%d" % (kind, round_no)
+
+
+def step_name(kind, round_no):
+    return kind if round_no is None else "%s %d" % (kind, round_no)
+
+
+def step_sort(kind, round_no):
+    return (STEP_PHASE[kind], round_no or 0, STEP_WITHIN.get(kind, 0))
+
+
+def new_step(kind, round_no, status):
+    return {
+        "id": step_id(kind, round_no),
+        "kind": kind,
+        "name": step_name(kind, round_no),
+        "round": val(round_no, REPORTED if round_no else UNKNOWN),
+        "status": status,
+        "started": unknown(),
+        "finished": unknown(),
+        "duration_seconds": unknown(),
+        "outcome": unknown(),
+        "events": [],
+        "agents": [],
+    }
+
+
+def step_times(step):
+    """One step's own start, finish, duration and outcome, from the
+    events recorded against it and from nothing else.
+
+    A model-call event stamps the moment the call ENDED and carries the
+    seconds it took, so the step's start is the earliest of those
+    beginnings; an event with no duration stamps one instant and is
+    both. A step with a running agent call under it has no finish yet.
+    """
+    starts, ends = [], []
+    for item in step["events"]:
+        secs = item["detail"].get("seconds")
+        span = float(secs) if str(secs or "").isdigit() else 0.0
+        starts.append(item["at"] - span)
+        ends.append(item["at"])
+    for call in step["agents"]:
+        begin = iso_to_epoch(call["started"]["value"])
+        if begin is not None:
+            starts.append(begin)
+        done = iso_to_epoch(call["finished"]["value"])
+        if done is not None:
+            ends.append(done)
+    running = any(call["running"]["value"] for call in step["agents"])
+    if starts:
+        step["started"] = val(epoch_to_iso(min(starts)), INFERRED)
+    if ends and not running:
+        step["finished"] = val(epoch_to_iso(max(ends)), INFERRED)
+    if starts and ends and not running:
+        step["duration_seconds"] = val(int(max(ends) - min(starts)),
+                                       INFERRED)
+    classes = [item["detail"].get("class") for item in step["events"]
+               if item["kind"] == "model-call"
+               and item["detail"].get("class")]
+    if running:
+        step["outcome"] = val("running", INFERRED)
+    elif classes:
+        step["outcome"] = val(classes[-1], REPORTED)
+    return step
+
+
+def pending_steps(order, current):
+    """FR-052: a step with no recorded event is shown pending ONLY
+    where the owning command's own fixed phase order makes it the
+    certain next step, and never beyond it.
+
+    After a FIX round the ladder always reviews again, and `ready` and
+    `skeptic` are always the two certain final boxes of a PR still
+    short of them, so all three are certain. After a REVIEW round
+    nothing is: the round either reads clean, which goes to `ready`, or
+    it does not, which goes to `fix`, and no recorded event says which.
+    Nothing beyond `skeptic` is ever shown, because the ladder ends
+    there (§5.16).
+    """
+    if current is None:
+        return []
+    want = []
+    if current["kind"] == STEP_FIX:
+        round_no = current["round"]["value"]
+        if round_no:
+            want.append((STEP_REVIEW, round_no + 1))
+        want.append((STEP_READY, None))
+        want.append((STEP_SKEPTIC, None))
+    elif current["kind"] == STEP_READY:
+        want.append((STEP_SKEPTIC, None))
+    have = {step["id"] for step in order}
+    return [new_step(kind, round_no, STEP_PENDING)
+            for kind, round_no in want
+            if step_id(kind, round_no) not in have]
+
+
+def inflight_calls(cache, pr, run_ids, bad):
+    """FR-047's call-start record: `$GSP_CACHE/retro/inflight.tsv`, one
+    row per attempt `bin/gsp` has started and not yet ended.
+
+    Columns, in FR-047's own order: 1 the ISO start time, 2 the role,
+    3 the recipe's own absolute file, 4 the `provider/model` pin, 5 the
+    session id if one is already known, 6 the recipe's `version:` - the
+    other half of §5.13's prompt reference - then `corr_fields()`'s
+    five: 7 the run id, 8 the command, 9 the PR, 10 the round and 11
+    the session. Read BY POSITION with an absent trailing column
+    treated as absent, the rule every tab-separated source here shares.
+    """
+    path = os.path.join(cache, "retro", "inflight.tsv")
+    if not os.path.exists(path):
+        return []
+    rows = rows_of(path)
+    if rows is None:
+        bad.append("cannot read " + path)
+        return []
+    out = []
+    for row in rows:
+        if not any(belongs(row, 9, 7, pr, rid) for rid in run_ids or [None]):
+            continue
+        at = iso_to_epoch(column(row, 1))
+        if at is None:
+            continue
+        out.append({
+            "at": at,
+            "role": column(row, 2),
+            "recipe_file": column(row, 3),
+            "rung": column(row, 4),
+            "session": column(row, 5) or column(row, 11),
+            "version": column(row, 6),
+            "round": step_round(column(row, 10)),
+        })
+    out.sort(key=lambda item: item["at"])
+    return out
+
+
+def prompt_view(recipe_file, version, rung, brief, gate_file):
+    """FR-049/§5.13: the prompt one agent call used, composed from what
+    is ALREADY recorded - the recipe file, the recipe's own `version:`,
+    the parameters `bin/gsp` resolved and the operator's own brief.
+
+    This unit writes no per-call prompt file: every piece is already a
+    path in the repository, a value another section reads, or text in
+    the recorded argv. Three values read `unknown` where no source
+    records them, which FR-014 requires rather than a number invented
+    to fill the hole: the cap and the context limit, which no §5.5 or
+    §5.11 source carries at all, and - for a call that has already
+    ENDED - the recipe file and its version, which only the call-start
+    record holds and which that record is removed with. Redacted by
+    §5.8's single pattern set exactly as a log preview is.
+    """
+    return {
+        "recipe": val(recipe_file, REPORTED if recipe_file else UNKNOWN),
+        "version": val(version, REPORTED if version else UNKNOWN),
+        "rung": val(rung, REPORTED if rung else UNKNOWN),
+        "max_turns": unknown(),
+        "context_limit": unknown(),
+        "brief": val(redact(brief) if brief else None,
+                     REPORTED if brief else UNKNOWN),
+        "brief_file": val(gate_file, REPORTED if gate_file else UNKNOWN),
+    }
+
+
+def new_call(index, role, rung, session, started, finished, seconds,
+             outcome, exit_code, running, doing, prompt):
+    return {
+        "id": "call-%d" % index,
+        "role": val(role, REPORTED if role else UNKNOWN),
+        "rung": val(rung, REPORTED if rung else UNKNOWN),
+        # §5.11: from `inflight.tsv` where known, else the matching
+        # ledger row once the call ends, else `unknown` - never a
+        # session id guessed from a neighbouring row.
+        "session": val(session, REPORTED if session else UNKNOWN),
+        "started": val(started, INFERRED if started else UNKNOWN),
+        "finished": val(finished, REPORTED if finished else UNKNOWN),
+        "duration_seconds": val(seconds, REPORTED if seconds else UNKNOWN),
+        "outcome": val(outcome, REPORTED if outcome else UNKNOWN),
+        "exit": val(exit_code, REPORTED if exit_code else UNKNOWN),
+        "running": val(bool(running), INFERRED),
+        "attempt": val(index, INFERRED),
+        "doing": val(doing, INFERRED),
+        "prompt": prompt,
+        "attempts": [],
+    }
+
+
+def doing_text(role, label, kind, round_no):
+    """§5.11's "what it is doing", read from the same recorded markers
+    §5.16 derives the step strip from and never guessed.
+    """
+    return "%s on %s %s: %s" % (role or UNKNOWN, label,
+                                ("round %d" % round_no) if round_no
+                                else "step", step_name(kind, round_no))
+
+
+def build_calls(steps, inflight, label, brief, gate_file, now):
+    """§5.11: every agent call reaching each step.
+
+    An ENDED call is the step's own `model-call` event - the ledger row
+    `goose_run` writes after it classifies the attempt. A RUNNING one
+    is an `inflight.tsv` row with no matching end-of-call ledger row
+    yet, which is the property §2.7 item 4 asked for: a call visible
+    from its start marker alone, with no session id yet.
+    """
+    by_id = {step["id"]: step for step in steps}
+    for step in steps:
+        index = 0
+        for item in step["events"]:
+            if item["kind"] != "model-call":
+                continue
+            index += 1
+            detail = item["detail"]
+            secs = detail.get("seconds")
+            span = int(secs) if str(secs or "").isdigit() else None
+            step["agents"].append(new_call(
+                index, detail.get("recipe"), detail.get("rung"),
+                detail.get("session"),
+                epoch_to_iso(item["at"] - (span or 0)),
+                epoch_to_iso(item["at"]), span,
+                detail.get("class"), detail.get("exit"), False,
+                doing_text(detail.get("recipe"), label, step["kind"],
+                           step["round"]["value"]),
+                prompt_view(None, None, detail.get("rung"), brief,
+                            gate_file)))
+    for row in inflight:
+        kind, round_no = step_of_call(row["role"] or "", row["round"])
+        if kind is None:
+            continue
+        key = step_id(kind, round_no)
+        step = by_id.get(key)
+        if step is None:
+            step = by_id[key] = new_step(kind, round_no, STEP_CURRENT)
+            steps.append(step)
+        # §5.11: the row is removed by the write that ends the call, so
+        # a row still here against a call the ledger has already
+        # recorded is a removal that could not land - the newest ended
+        # call of the same role settles it rather than a second row.
+        ended = [call for call in step["agents"]
+                 if call["role"]["value"] == row["role"]
+                 and (iso_to_epoch(call["finished"]["value"]) or 0)
+                 >= row["at"]]
+        if ended:
+            continue
+        step["agents"].append(new_call(
+            len(step["agents"]) + 1, row["role"], row["rung"],
+            row["session"], epoch_to_iso(row["at"]), None,
+            None, None, None, True,
+            doing_text(row["role"], label, kind, round_no),
+            prompt_view(row["recipe_file"], row["version"], row["rung"],
+                        brief, gate_file)))
+    steps.sort(key=lambda s: step_sort(s["kind"], s["round"]["value"]))
+    return steps
+
+
+def build_steps(events, inflight, active, label, brief, gate_file, now):
+    """§5.16: the recorded steps in ladder order, plus FR-052's certain
+    next step and the two certain final boxes - and nothing else.
+    """
+    slots = {}
+    for item in events:
+        kind, round_no = step_of_event(item)
+        if kind is None:
+            continue
+        key = step_id(kind, round_no)
+        step = slots.get(key)
+        if step is None:
+            step = slots[key] = new_step(kind, round_no, STEP_DONE)
+        step["events"].append(item)
+    order = sorted(slots.values(),
+                   key=lambda s: step_sort(s["kind"], s["round"]["value"]))
+    order = build_calls(order, inflight, label, brief, gate_file, now)
+    for step in order:
+        step_times(step)
+    # The LAST recorded step is `current` while the group is still
+    # live; a group that has stopped has no current step, so every
+    # recorded step is done and FR-052 offers no pending box at all.
+    current = order[-1] if (order and active) else None
+    if current is not None:
+        current["status"] = STEP_CURRENT
+    return order + pending_steps(order, current)
+
+
+def merge_events(members):
+    """A group's own events: the union of its streams', deduplicated.
+
+    Two lanes of one PR read the same PR-keyed ledger, so the same row
+    reaches both - the step strip must show one step boundary, not two.
+    """
+    seen, out = set(), []
+    for stream in members:
+        for item in stream["progress"]["events"]:
+            key = (item["at"], item["source"], item["kind"],
+                   json.dumps(item["detail"], sort_keys=True))
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(item)
+    out.sort(key=lambda item: item["at"])
+    return out
+
+
+def brief_of(members):
+    """§5.13: the operator's own focus or brief text, from the stream's
+    recorded argv - the free text left once the command, the PR number
+    and the flags are taken off it.
+    """
+    for stream in members:
+        argv = stream["argv"]["value"]
+        if not argv:
+            continue
+        for word in argv[1:]:
+            if word.startswith("-") or word.isdigit():
+                continue
+            if looks_like_spec_id(word):
+                continue
+            return word
+    return None
+
+
+GATE_BRIEF = re.compile(r"(?P<path>/[^\s:]*skeptic/ask-[^\s:]+\.map)")
+
+
+def gate_brief_of(members):
+    """§5.13's second half: a brief `gsp` hands a recipe through a FILE
+    rather than argv (`skeptic_ask_gate`, `bin/gsp:3881-3920`), read
+    from that file's own recorded path in the lane log.
+    """
+    for stream in members:
+        for line in stream["preview"]:
+            match = GATE_BRIEF.search(line)
+            if match:
+                return match.group("path")
+    return None
+
+
+def findings_of(cache, pr, bad):
+    """§5.10 and §6.3's open findings by severity, from the case file
+    ENS-GSP-CONT-001 FR-001 writes. Read and never written (§0.3).
+    """
+    if not cache or not pr:
+        return unknown()
+    path = os.path.join(cache, "case", "pr%s.json" % pr)
+    if not os.path.exists(path):
+        return unknown()
+    text = read_text(path)
+    if text is None:
+        bad.append("cannot read " + path)
+        return unknown()
+    try:
+        obj = json.loads(text)
+    except ValueError:
+        bad.append("cannot parse " + path)
+        return unknown()
+    counts = {}
+    for finding in (obj or {}).get("findings") or []:
+        if not isinstance(finding, dict):
+            continue
+        if str(finding.get("status") or "") != "open":
+            continue
+        name = str(finding.get("severity") or UNKNOWN)
+        counts[name] = counts.get(name, 0) + 1
+    return val(counts, REPORTED)
+
+
+def group_times(run, members, events, sync, steps):
+    """§5.12's `started`, `finished` and `duration` for one group.
+
+    `started` is the run's earliest recorded event - the launch
+    record's own `started`, or the first round file where there is
+    none. `finished` is the LAST RECORDED STEP's own end time, graded
+    `inferred`, until a sync result reports the PR `MERGED` or
+    `CLOSED`, at which point it is that sync's own `mergedAt`/
+    `closedAt`, graded `reported`, and supersedes it. A PR with neither
+    reads `running` and shows no duration yet.
+    """
+    starts = [iso_to_epoch(stream["started"]["value"]) for stream in members]
+    starts = [item for item in starts if item is not None]
+    if events:
+        starts.append(events[0]["at"])
+    started = min(starts) if starts else None
+    recorded = [iso_to_epoch(step["finished"]["value"]) for step in steps
+                if step["finished"]["value"]]
+    finished, grade = None, UNKNOWN
+    if recorded:
+        finished, grade = max(recorded), INFERRED
+    state = (sync.get("state") or "").upper()
+    reported = None
+    if state == "MERGED":
+        reported = iso_to_epoch(sync.get("mergedAt"))
+    elif state == "CLOSED":
+        reported = iso_to_epoch(sync.get("closedAt")
+                                or sync.get("mergedAt"))
+    if reported is not None:
+        finished, grade = reported, REPORTED
+    # A group with a live step has not finished, whatever a step's own
+    # newest event stamps - so the inferred value is withheld rather
+    # than reported as a finish the run has not reached.
+    if grade == INFERRED and any(step["status"] != STEP_DONE
+                                 for step in steps):
+        finished, grade = None, UNKNOWN
+    out = {
+        "started": val(epoch_to_iso(started),
+                       REPORTED if started else UNKNOWN),
+        "finished": val(epoch_to_iso(finished), grade),
+        "duration_seconds": unknown(),
+    }
+    if started is not None and finished is not None:
+        out["duration_seconds"] = val(int(max(0.0, finished - started)),
+                                      INFERRED)
+    return out
+
+
+def group_shown(group_class, newest_at, now, since_hours):
+    """FR-051: the default view is active work plus a bounded window.
+
+    A group is shown when its own class is one of §5.15's four, or when
+    it finished or failed inside `since_hours` of the newest event any
+    of its streams recorded. `--all` sets every flag instead.
+    """
+    if group_class in ACTIVE_CLASSES:
+        return True
+    if newest_at is None:
+        return False
+    return (now - newest_at) <= max(0.0, float(since_hours)) * 3600.0
+
+
+def build_group(project_id, run, members, cache, now, since_hours, all_on):
+    """§5.9's PR group - or a spec-only group, named by its spec id,
+    where the run has no PR yet, which carries neither a title nor a
+    state by construction until it has one (§5.1).
+    """
+    bad = []
+    pr = str(run["pr"]) if run["pr"] is not None else None
+    events = merge_events(members)
+    sync = read_sync(cache, pr, bad) if cache else {}
+    run_ids = [stream["run_id"]["value"] for stream in members]
+    inflight = []
+    if cache and os.path.isdir(cache):
+        inflight = inflight_calls(cache, pr, run_ids, bad)
+    classes = [stream["state"]["value"] for stream in members
+               if stream["state"]["value"]]
+    group_class = rollup(classes) if classes else None
+    label = ("#%s" % pr) if pr else (run["spec"] or run["id"])
+    steps = build_steps(events, inflight, group_class in LIVE_CLASSES,
+                        label, brief_of(members), gate_brief_of(members),
+                        now)
+    stamps = [item["at"] for item in events]
+    stamps += [iso_to_epoch(stream["started"]["value"])
+               for stream in members]
+    stamps = [item for item in stamps if item is not None]
+    newest_at = max(stamps) if stamps else None
+    node = {
+        "id": run["id"],
+        "kind": run["kind"],
+        "pr": val(run["pr"], REPORTED if run["pr"] else UNKNOWN),
+        "spec": val(run["spec"], REPORTED if run["spec"] else UNKNOWN),
+        # FR-014/FR-048: `unknown` until a recorded capture or a sync
+        # has stored it, and never synthesised from `pr<N>.body`.
+        "pr_title": val(sync.get("title"),
+                        REPORTED if sync.get("title") else UNKNOWN),
+        "pr_state": val(sync.get("state"),
+                        REPORTED if sync.get("state") else UNKNOWN),
+        "branch": val(sync.get("headRefName"),
+                      REPORTED if sync.get("headRefName") else UNKNOWN),
+        "head": val(sync.get("headRefOid"),
+                    REPORTED if sync.get("headRefOid") else UNKNOWN),
+        "tldr": read_tldr(cache, run["id"], bad) if cache else unknown(),
+        "findings": findings_of(cache, pr, bad) if cache else unknown(),
+        "class": val(group_class, UNKNOWN if group_class is None
+                     else INFERRED),
+        "newest_at": val(epoch_to_iso(newest_at),
+                         INFERRED if newest_at else UNKNOWN),
+        "steps": steps,
+        "streams": members,
+        "stale": bool(bad),
+        "stale_reasons": sorted(set(bad)),
+    }
+    node.update(group_times(run, members, events, sync, steps))
+    node["shown"] = bool(all_on) or group_shown(group_class, newest_at,
+                                                now, since_hours)
+    return node
 
 
 # =====================================================================
@@ -1382,7 +2261,8 @@ def stale_stream_count(snapshot):
     return total if snapshot.get("stale") else stale
 
 
-def build_snapshot(root, now=None, monotonic=None, prev=None):
+def build_snapshot(root, now=None, monotonic=None, prev=None,
+                   since_hours=DEFAULT_SINCE_HOURS, all_on=False):
     """FR-019: the single builder both faces read.
 
     FR-018 holds by construction: every source below is a local file,
@@ -1393,6 +2273,12 @@ def build_snapshot(root, now=None, monotonic=None, prev=None):
     back as `prev`: that one object carries FR-013's pair and every
     jump observed so far, so a jump keeps coming off the ages it
     displaced instead of being spent on one refresh.
+
+    `since_hours` and `all_on` are FR-051's default view, arriving on
+    `sys.argv` as `--since <hours>` and `--all` and never from a
+    `GSP_*` name (§3.4). They set each group's own `shown` flag and the
+    header's hidden-by-filter count; no group is dropped from the
+    document, so an `inspect <id>` of a hidden group still answers.
     """
     now = time.time() if now is None else now
     monotonic = time.monotonic() if monotonic is None else monotonic
@@ -1413,6 +2299,13 @@ def build_snapshot(root, now=None, monotonic=None, prev=None):
         "empty": None,
         "attention": 0,
         "projects": [],
+        # §5.9/§5.15: the header's own four counts, over the same
+        # classes the default view filters on, so a row the count names
+        # is a row the filter keeps.
+        "counts": {"running": 0, "waiting": 0, "attention": 0,
+                   "hidden": 0},
+        "since_hours": since_hours,
+        "all": bool(all_on),
     }
     try:
         names = [name for name in os.listdir(root)
@@ -1439,19 +2332,25 @@ def build_snapshot(root, now=None, monotonic=None, prev=None):
         return snapshot
 
     streams = []
-    pairs = set()
+    pairs = {}
     # FR-013: every stream's age is measured against the same refresh,
     # so every jump this SESSION observed is subtracted from all of
     # them, each against its own boundary (`jump_before`).
     jumps = clock["jumps"]
     for tag in tags:
-        stream, run, pair, stall = build_stream(
+        stream, run, pair, stall, cache_grade = build_stream(
             root, tag, now, jumps,
             superseded=[superseded_attempt(root, name)
                         for name in superseded.get(tag, ())])
-        pairs.add(pair)
+        # FR-045: a cache a record STATES outranks one a log implies, so
+        # a pair two lanes reach by different evidence is graded once.
+        if pairs.get(pair) != REPORTED:
+            pairs[pair] = cache_grade
         streams.append((stream, run, pair, stall))
-    ids = project_ids(pair for pair in pairs if pair[0])
+    # FR-045: a project is identified by its CACHE, because that is the
+    # half FR-045 can always resolve; a pair with no cache at all is the
+    # reserved `unattributed` bucket, which reads no cache.
+    ids = project_ids(pair for pair in pairs if pair[1])
 
     grouped = {}
     for stream, run, pair, stall in streams:
@@ -1475,19 +2374,15 @@ def build_snapshot(root, now=None, monotonic=None, prev=None):
         member = next((pair for pair, name in ids.items()
                        if name == project), (None, None))
         node["repo"] = val(member[0], REPORTED if member[0] else UNKNOWN)
-        node["cache"] = val(member[1], REPORTED if member[1] else UNKNOWN)
+        # FR-045: a cache the record stated is `reported`; one this
+        # stream's own log implied is `inferred`, and says so.
+        node["cache"] = val(member[1], pairs.get(member, UNKNOWN)
+                            if member[1] else UNKNOWN)
         for run_id in sorted(grouped[project]):
             run, members = grouped[project][run_id]
-            node["runs"].append({
-                "id": run_id,
-                "kind": run["kind"],
-                "pr": val(run["pr"], REPORTED if run["pr"] else UNKNOWN),
-                "spec": val(run["spec"], REPORTED if run["spec"] else UNKNOWN),
-                # FR-014: no local file holds either (§3.3).
-                "pr_title": unknown(),
-                "pr_state": unknown(),
-                "streams": members,
-            })
+            node["runs"].append(build_group(project, run, members,
+                                            member[1], now, since_hours,
+                                            all_on))
         snapshot["projects"].append(node)
 
     # FR-044: staleness is scoped to the source. A stream whose own
@@ -1504,6 +2399,23 @@ def build_snapshot(root, now=None, monotonic=None, prev=None):
     # health `alive`, which no terminal lifecycle has.
     snapshot["attention"] = sum(1 for stream, _, _, _ in streams
                                 if stream_attention(stream))
+    # §5.9/§5.15: the four header counts, over the GROUPS the default
+    # view classifies - running, waiting, attention and the ones the
+    # filter is holding back. `attention` above stays the v1 key it was
+    # (FR-055), counted over streams; these are the group counts §6.3
+    # names, and `hidden` is the number `H`/`--all` would reveal.
+    counts = snapshot["counts"]
+    for project in snapshot["projects"]:
+        for group in project["runs"]:
+            name = group["class"]["value"]
+            if name == "running":
+                counts["running"] += 1
+            elif name == "waiting":
+                counts["waiting"] += 1
+            if name in ATTENTION_CLASSES:
+                counts["attention"] += 1
+            if not group["shown"]:
+                counts["hidden"] += 1
     return snapshot
 
 
@@ -1532,13 +2444,29 @@ def state_of(stream, stall):
 # Addressing and the faces (FR-017, FR-019, §6.1)
 # =====================================================================
 def walk(snapshot):
-    """Every addressable node, keyed by FR-017's stable address."""
+    """Every addressable node, keyed by FR-017's stable address
+    `<project>/<run>[/<step>[/<agent-call>[/<attempt>]]]`.
+
+    A stream keeps its own `<project>/<run>/<stream>[/<attempt>]`
+    address beside the step path: FR-022's tree is still project ->
+    run -> stream -> attempt, and FR-030 and FR-031 both address a
+    stream, so dropping those addresses would un-address both actions.
+    """
     out = {}
     for project in snapshot["projects"]:
         out[project["id"]] = ("project", project)
         for run in project["runs"]:
             run_id = "%s/%s" % (project["id"], run["id"])
             out[run_id] = ("run", run)
+            for step in run.get("steps") or ():
+                step_key = "%s/%s" % (run_id, step["id"])
+                out[step_key] = ("step", step)
+                for call in step["agents"]:
+                    call_key = "%s/%s" % (step_key, call["id"])
+                    out[call_key] = ("agent", call)
+                    for attempt in call["attempts"]:
+                        out["%s/%s" % (call_key, attempt["id"])] = (
+                            "attempt", attempt)
             for stream in run["streams"]:
                 out[stream["id"]] = ("stream", stream)
                 for attempt in stream["attempts"]:
@@ -1576,6 +2504,7 @@ def render_text(snapshot):
     JSON prints, so the two cannot disagree. FR-021's `render` is the
     second, and reads this same document.
     """
+    counts = snapshot.get("counts") or {}
     rows = ["cockpit %s  root=%s" % (snapshot["refreshed"],
                                      snapshot["lanes_root"])]
     rows.append("state: %s  attention=%d  stale_streams=%d  clock=%s"
@@ -1584,6 +2513,14 @@ def render_text(snapshot):
                     snapshot["attention"], snapshot["stale_streams"],
                     snapshot["clock"]["continuity"],
                     "on" if snapshot["actions_enabled"] else "off"))
+    # §6.3's four counts, over the same classes §5.15's filter reads.
+    window = snapshot.get("since_hours", DEFAULT_SINCE_HOURS)
+    rows.append("groups: running=%d waiting=%d attention=%d hidden=%d"
+                "  window=%sh%s" % (
+                    counts.get("running", 0), counts.get("waiting", 0),
+                    counts.get("attention", 0), counts.get("hidden", 0),
+                    int(window) if float(window).is_integer() else window,
+                    "  --all" if snapshot.get("all") else ""))
     for reason in snapshot["stale_reasons"]:
         rows.append("  stale: %s" % reason)
     if snapshot["empty"] == "cannot-read":
@@ -1596,7 +2533,28 @@ def render_text(snapshot):
         rows.append("%s  repo=%s cache=%s" % (
             project["id"], shown(project["repo"]), shown(project["cache"])))
         for run in project["runs"]:
-            rows.append("  %s (%s)" % (run["id"], run["kind"]))
+            # FR-051: the default view is active work plus the window;
+            # `--all` is the CLI's own path to the `H` key, and the
+            # count above says how many rows it would add.
+            if not run["shown"]:
+                continue
+            rows.append("  %s (%s) %s" % (run["id"], run["kind"],
+                                          shown(run["class"])))
+            rows.append("    tldr: %s" % (run["tldr"]["value"] or NO_TLDR))
+            rows.append("    pr: title=%s state=%s branch=%s head=%s"
+                        % (shown(run["pr_title"]), shown(run["pr_state"]),
+                           shown(run["branch"]), shown(run["head"])))
+            rows.append("    times: started=%s finished=%s duration=%s"
+                        % (shown(run["started"]), shown(run["finished"]),
+                           age_text(run["duration_seconds"]["value"])))
+            for step in run["steps"]:
+                rows.append("    step %-12s %-8s %s" % (
+                    step["name"], step["status"],
+                    shown(step["outcome"])))
+                for call in step["agents"]:
+                    rows.append("      agent %-20s %-14s session=%s" % (
+                        shown(call["role"]), shown(call["rung"]),
+                        shown(call["session"])))
             for stream in run["streams"]:
                 rows.append("    %-24s %-16s %-14s %s" % (
                     stream["tag"], shown(stream["state"]),
@@ -1625,12 +2583,57 @@ def render_node(kind, node):
         rows.append("  runs=%d" % len(node["runs"]))
         return rows
     if kind == "run":
+        # §5.9: a PR group's own fields, in the order §6.3's Overview
+        # reads them. A spec-only group carries no title and no state
+        # by construction until it has a PR (§5.1).
         rows.append("  kind=%s" % node["kind"])
         rows.append("  pr=%s" % shown(node["pr"]))
         rows.append("  spec=%s" % shown(node["spec"]))
         rows.append("  pr_title=%s" % shown(node["pr_title"]))
         rows.append("  pr_state=%s" % shown(node["pr_state"]))
+        rows.append("  branch=%s" % shown(node["branch"]))
+        rows.append("  head=%s" % shown(node["head"]))
+        rows.append("  tldr=%s" % (node["tldr"]["value"] or NO_TLDR))
+        rows.append("  class=%s" % shown(node["class"]))
+        rows.append("  shown=%s" % ("yes" if node["shown"] else "no"))
+        rows.append("  started=%s" % shown(node["started"]))
+        rows.append("  finished=%s" % shown(node["finished"]))
+        rows.append("  finished_grade=%s" % node["finished"]["grade"])
+        rows.append("  duration=%s"
+                    % age_text(node["duration_seconds"]["value"]))
+        rows.append("  findings=%s" % shown(node["findings"]))
+        rows.append("  steps=%d" % len(node["steps"]))
+        for step in node["steps"]:
+            rows.append("    step %-12s %-8s agents=%d" % (
+                step["name"], step["status"], len(step["agents"])))
         rows.append("  streams=%d" % len(node["streams"]))
+        return rows
+    if kind == "step":
+        rows.append("  kind=%s" % node["kind"])
+        rows.append("  name=%s" % node["name"])
+        rows.append("  round=%s" % shown(node["round"]))
+        rows.append("  status=%s" % node["status"])
+        rows.append("  started=%s" % shown(node["started"]))
+        rows.append("  finished=%s" % shown(node["finished"]))
+        rows.append("  duration=%s"
+                    % age_text(node["duration_seconds"]["value"]))
+        rows.append("  outcome=%s" % shown(node["outcome"]))
+        rows.append("  agents=%d" % len(node["agents"]))
+        rows.append("  events=%d" % len(node["events"]))
+        return rows
+    if kind == "agent":
+        # §5.11's own row, and §5.13's prompt view under it - composed
+        # from what is already recorded, never a new per-call file.
+        for name in ("role", "rung", "session", "started", "finished",
+                     "outcome", "exit", "running", "attempt"):
+            rows.append("  %s=%s" % (name, shown(node[name])))
+        rows.append("  duration=%s"
+                    % age_text(node["duration_seconds"]["value"]))
+        rows.append("  doing=%s" % shown(node["doing"]))
+        for name in ("recipe", "version", "rung", "max_turns",
+                     "context_limit", "brief", "brief_file"):
+            rows.append("  prompt_%s=%s" % (name,
+                                            shown(node["prompt"][name])))
         return rows
     if kind == "attempt":
         for name in ("kind", "at", "recipe", "class", "exit", "seconds",
@@ -1664,10 +2667,33 @@ def render_node(kind, node):
     return rows
 
 
-def render_events(node):
+def node_events(kind, node):
+    """FR-017: the progress events of whichever node was addressed.
+
+    A stream keeps its own list; a step carries the events recorded
+    against it (§5.16), and a run or a project is the union of its
+    steps' - so `events <id>` answers at every address depth rather
+    than refusing every depth but one.
+    """
+    if kind == "stream":
+        return list(node["progress"]["events"])
+    if kind == "step":
+        return list(node["events"])
+    if kind == "run":
+        return merge_events(node["streams"])
+    if kind == "project":
+        out = []
+        for run in node["runs"]:
+            out += merge_events(run["streams"])
+        out.sort(key=lambda item: item["at"])
+        return out
+    return []
+
+
+def render_events(node, kind="stream"):
     """FR-017: one node's progress events, NEWEST LAST."""
     rows = []
-    for item in node["progress"]["events"]:
+    for item in node_events(kind, node):
         rows.append("%s  %-22s %-13s %s" % (
             item["time"], item["source"], item["kind"],
             json.dumps(item["detail"], sort_keys=True)))
@@ -2460,6 +3486,217 @@ def do_wake(snapshot, node_id, confirm, environ):
            % live["id"]])
 
 
+# =====================================================================
+# Sync (FR-048, FR-056, §5.12, §7.4)
+#
+# The third action, beside `ping` and `wake`, and the ONLY thing in
+# this document that touches the network - which is why it is
+# confirmed by naming the repo and audited exactly like `wake` rather
+# than folded into a refresh. It never runs from the refresh path
+# (§5.9): it writes its result to a file the next refresh reads.
+#
+# One bounded `gh pr list` per repo, borrowing ENS-GSP-PROV-001
+# FR-005's shape - one batched list call, not one view call per PR -
+# over a different, cockpit-owned population (§5.12). The response is
+# then narrowed to the PR numbers the cockpit's own tree names, and
+# every result MERGES into whatever the stored file already holds.
+# =====================================================================
+OUT_SYNCED = "synced"           # a sync whose one `gh` call returned
+SYNC_TIMEOUT = 60
+
+
+def _gh():
+    """FR-056: sync makes one `gh` call, so this module needs a second
+    subprocess - and exactly one more.
+
+    `subprocess` is imported HERE and in `_launcher()` and nowhere
+    else, never at module scope, exactly as `curses` is in `_curses()`:
+    the refresh path cannot reach a name it cannot see (FR-018), and
+    `tests/cockpit` names these two functions as the only ones that may
+    hold it.
+    """
+    import subprocess
+    return subprocess
+
+
+def gh_pr_list(repo, limit):
+    """§5.12's one call. Returns (rc, payload, reason).
+
+    `--state all` because a PR group's finish time comes from a
+    `mergedAt`/`closedAt` a merged or closed PR alone carries, and the
+    default `--state open` would never return one. Bounded by `limit`,
+    a named constant, so one repo's history cannot make one call
+    unbounded.
+    """
+    sub = _gh()
+    try:
+        done = sub.run(["gh", "pr", "list", "--repo", repo,
+                        "--state", "all", "--limit", str(limit),
+                        "--json", SYNC_JSON],
+                       stdin=sub.DEVNULL, stdout=sub.PIPE,
+                       stderr=sub.PIPE, text=True, timeout=SYNC_TIMEOUT)
+    except sub.TimeoutExpired:
+        return (124, None, "gh did not return within %ds" % SYNC_TIMEOUT)
+    except OSError as exc:
+        return (126, None, "gh could not be run: %s" % exc)
+    if done.returncode != 0:
+        said = [line for line in (done.stderr or "").splitlines()
+                if line.strip()]
+        return (done.returncode, None,
+                said[0].strip() if said
+                else "gh exited %d" % done.returncode)
+    try:
+        payload = json.loads(done.stdout or "")
+    except ValueError:
+        return (1, None, "gh returned output that is not JSON")
+    if not isinstance(payload, list):
+        return (1, None, "gh returned no PR list")
+    return (0, payload, None)
+
+
+def sync_targets(snapshot, wanted):
+    """§7.4: the repos the cockpit's tree names, each with the caches
+    to write into and the PR numbers to narrow the response to.
+
+    Grouped by REPO and not by project, because §5.12 bounds the call
+    at one per repo and two projects can share one.
+    """
+    out = {}
+    for project in snapshot["projects"]:
+        repo = project["repo"]["value"]
+        cache = project["cache"]["value"]
+        if not repo or not cache:
+            continue
+        entry = out.setdefault(repo, {"caches": set(), "prs": set()})
+        entry["caches"].add(cache)
+        for group in project["runs"]:
+            number = group["pr"]["value"]
+            if number is None:
+                continue
+            if wanted and str(number) not in wanted:
+                continue
+            entry["prs"].add(int(number))
+    return {repo: entry for repo, entry in out.items() if entry["prs"]}
+
+
+def sync_row(repo, outcome, reason, environ, now):
+    """§7.3's row for a sync: the full target is the REPO, and the
+    lifecycle and health columns are absent, because a sync has no
+    stream to read either from.
+    """
+    return {
+        "at": epoch_to_iso(time.time() if now is None else now),
+        "actor": actor(environ or {}),
+        "action": "sync",
+        "target": repo,
+        "lifecycle": None,
+        "health": None,
+        "outcome": outcome,
+        "reason": reason if outcome == OUT_REFUSED and reason else None,
+        "evidence": None,
+        "started": None,
+    }
+
+
+def do_sync(snapshot, confirm, environ, wanted):
+    """FR-048, FR-056 and FR-035's sync row, as one function.
+
+    The order is the requirement's: the repos the tree names, the
+    confirmation naming one of them, the proof that the audit row can
+    land - BEFORE any network call, so a sync that cannot be logged
+    never reaches `gh` - then the one call, then the merges.
+    """
+    targets = sync_targets(snapshot, set(wanted or ()))
+    if not targets:
+        return (1, ["gsp cockpit sync: this tree names no PR to sync -"
+                    " every group is a spec-only group or"
+                    " unattributed"])
+    if not confirm:
+        # FR-056: no confirmation, no call. The refusal names the exact
+        # repo so the operator can confirm by copying it - and FR-035
+        # still gets its row, in each named repo's own cache, exactly
+        # as a wake's unconfirmed refusal writes one.
+        now = snapshot["refreshed_at"]
+        why = "a confirmation naming the repo is required (FR-056)"
+        rows = ["sync: a confirmation naming the repo is required"
+                " (FR-056)"]
+        for repo in sorted(targets):
+            rows.append("  gsp cockpit sync --confirm %s" % repo)
+            caches = sorted(targets[repo]["caches"])
+            path = os.path.join(caches[0], AUDIT_NAME)
+            try:
+                append_audit(path, sync_row(repo, OUT_REFUSED, why,
+                                            environ, now))
+            except OSError:
+                # The action is refused either way; a row that cannot
+                # land cannot make this refusal any firmer.
+                pass
+        return (1, rows)
+    repo = confirm.strip()
+    if repo not in targets:
+        return (1, ["gsp cockpit sync: the confirmation names '%s',"
+                    " which is not a repo this tree holds a PR for"
+                    % repo])
+    entry = targets[repo]
+    prs = sorted(entry["prs"])
+    caches = sorted(entry["caches"])
+    path = os.path.join(caches[0], AUDIT_NAME)
+    now = snapshot["refreshed_at"]
+    head = ["sync %s" % repo,
+            "  asked:   %s" % ", ".join("#%d" % n for n in prs)]
+    try:
+        audit_writable(path)
+    except OSError as exc:
+        return (1, ["gsp cockpit sync: refused - the audit row cannot"
+                    " be written to %s: %s, so no gh call was made"
+                    " (FR-035)" % (path, exc.strerror or exc)])
+    rc, payload, why = gh_pr_list(repo, SYNC_LIMIT)
+    if rc != 0:
+        # FR-056: a failing `gh` leaves every stored file byte-
+        # identical. Nothing is written but the audit row.
+        try:
+            append_audit(path, sync_row(repo, OUT_REFUSED, why, environ,
+                                        now))
+        except OSError:
+            pass
+        return (1, head + ["  refused: %s - every stored sync file is"
+                           " unchanged (FR-056)" % why])
+    want = set(prs)
+    stored, failed = [], []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        number = item.get("number")
+        try:
+            number = int(number)
+        except (TypeError, ValueError):
+            continue
+        if number not in want:
+            continue
+        fields = dict((name, item.get(name)) for name in SYNC_FIELDS)
+        for cache in caches:
+            try:
+                merge_pr_record(cache, str(number), fields)
+            except OSError as exc:
+                failed.append("#%d in %s: %s"
+                              % (number, cache, exc.strerror or exc))
+        stored.append(number)
+    try:
+        append_audit(path, sync_row(repo, OUT_SYNCED, None, environ, now))
+    except OSError as exc:
+        return (1, head + ["  stored, BUT the audit row could not be"
+                           " written to %s: %s" % (path, exc.strerror
+                                                   or exc)])
+    # FR-056: one call covered every PR in the response, so no second
+    # `gh` call is made for any of them.
+    return (0, head + [
+        "  call:    one gh pr list --repo %s --limit %d (FR-056)"
+        % (repo, SYNC_LIMIT),
+        "  stored:  %s" % (", ".join("#%d" % n for n in sorted(stored))
+                           or "none"),
+    ] + ["  failed:  %s" % item for item in failed])
+
+
 def perform_action(action, root, environ, now=None):
     """FR-037: the ONE path both faces take.
 
@@ -2469,9 +3706,15 @@ def perform_action(action, root, environ, now=None):
     the same dict. So the key path and the CLI path produce identical
     audit rows for one target.
     """
-    snapshot = build_snapshot(root, now=now)
-    if (action or {}).get("kind") == "ping":
+    snapshot = build_snapshot(root, now=now, all_on=True)
+    kind = (action or {}).get("kind")
+    if kind == "ping":
         return do_ping(snapshot, action.get("target"), environ)
+    if kind == "sync":
+        # FR-051: an action addresses what the tree HOLDS, not what the
+        # default view shows, so the snapshot above is unfiltered.
+        return do_sync(snapshot, (action or {}).get("confirm"), environ,
+                       (action or {}).get("prs"))
     return do_wake(snapshot, (action or {}).get("target"),
                    (action or {}).get("confirm"), environ)
 
@@ -3884,8 +5127,19 @@ def cmd_tui(args):
         return 1
 
 
+def view_args(args):
+    """FR-051: the default view's two per-invocation choices, both from
+    `sys.argv` and neither from a `GSP_*` name (§3.4).
+    """
+    return {"since_hours": getattr(args, "since", None)
+            if getattr(args, "since", None) is not None
+            else DEFAULT_SINCE_HOURS,
+            "all_on": bool(getattr(args, "all", False))}
+
+
 def cmd_snapshot(args):
-    snapshot = build_snapshot(lanes_root(args.root), now=args.now)
+    snapshot = build_snapshot(lanes_root(args.root), now=args.now,
+                              **view_args(args))
     if args.json:
         json.dump(snapshot, sys.stdout, indent=2, sort_keys=True)
         sys.stdout.write("\n")
@@ -3896,7 +5150,13 @@ def cmd_snapshot(args):
 
 
 def _node(args):
-    snapshot = build_snapshot(lanes_root(args.root), now=args.now)
+    # FR-051: the filter sets each group's own `shown` flag and drops
+    # no group from the document, so a group the default view is hiding
+    # still answers at its own id - and says that it is hidden. `--all`
+    # and `--since` are accepted here too, so the flag an operator
+    # reads is the flag the view they are looking at used.
+    snapshot = build_snapshot(lanes_root(args.root), now=args.now,
+                              **view_args(args))
     nodes = walk(snapshot)
     found = nodes.get(args.id.strip("/"))
     if found is None:
@@ -3939,18 +5199,38 @@ def cmd_events(args):
     kind, node = _node(args)
     if node is None:
         return 1
-    if kind != "stream":
-        print("gsp cockpit: events addresses a stream, not a %s" % kind,
-              file=sys.stderr)
+    if kind == "agent":
+        print("gsp cockpit: events addresses a project, a run, a step"
+              " or a stream, not an agent call", file=sys.stderr)
         return 1
-    for row in render_events(node):
+    if kind == "attempt":
+        print("gsp cockpit: events addresses a project, a run, a step"
+              " or a stream, not an attempt", file=sys.stderr)
+        return 1
+    for row in render_events(node, kind):
         print(row)
     return 0
+
+
+def cmd_sync(args):
+    """FR-048/FR-056, through FR-037's single path."""
+    rc, lines = perform_action({"kind": "sync", "confirm": args.confirm,
+                                "prs": args.pr},
+                               lanes_root(args.root), os.environ,
+                               now=args.now)
+    for row in lines:
+        print(row, file=sys.stdout if rc == 0 else sys.stderr)
+    return rc
 
 
 def main(argv):
     if argv[:1] == ["record-launch"]:
         return cmd_record_launch(argv[1:])
+    # FR-048: the opportunistic capture `bin/gsp` calls at an existing
+    # `gh` site. Like `record-launch`, it is not a refresh and takes no
+    # view flag, so it is dispatched before the parser.
+    if argv[:1] == ["record-pr"]:
+        return cmd_record_pr(argv[1:])
     parser = argparse.ArgumentParser(prog="gsp-cockpit",
                                      description="the gsp cockpit's read "
                                                  "model (FR-001)")
@@ -3967,6 +5247,17 @@ def main(argv):
     snap = sub.add_parser("snapshot", help="one refresh of the read model")
     snap.add_argument("--json", action="store_true",
                       help="print the snapshot document itself")
+    # FR-051: the default view is active work plus a 24-hour window;
+    # `--all` is the CLI's own path to the `H` key, and `--since` is
+    # how an operator names another window - on the command line, never
+    # in a new `GSP_*` name (§3.4).
+    snap.add_argument("--since", type=float, default=None,
+                      metavar="HOURS",
+                      help="the recent-window hours (default %d)"
+                           % DEFAULT_SINCE_HOURS)
+    snap.add_argument("--all", action="store_true",
+                      help="show every group, the default view's filter "
+                           "off (FR-051)")
     snap.set_defaults(func=cmd_snapshot)
     for name, func, helptext in (
             ("inspect", cmd_inspect, "one node's overview"),
@@ -3975,12 +5266,31 @@ def main(argv):
             ("wake", cmd_wake, "re-launch one stream, on a "
                                "confirmation")):
         node = sub.add_parser(name, help=helptext)
-        node.add_argument("id", help="<project>/<run>/<stream>[/<attempt>]")
+        node.add_argument(
+            "id",
+            help="<project>/<run>[/<step>[/<agent-call>[/<attempt>]]], "
+                 "or <project>/<run>/<stream>[/<attempt>]")
         node.set_defaults(func=func)
+        if name in ("inspect", "events"):
+            node.add_argument("--since", type=float, default=None,
+                              metavar="HOURS",
+                              help="the recent-window hours (default "
+                                   "%d)" % DEFAULT_SINCE_HOURS)
+            node.add_argument("--all", action="store_true",
+                              help="report every group as shown "
+                                   "(FR-051)")
         if name == "wake":
             node.add_argument("--confirm", default=None,
                               help="the exact target, as the refusal "
                                    "without it prints (FR-032)")
+    # FR-048/FR-056: the third action. One bounded `gh pr list` per
+    # repo, on a confirmation naming that repo, audited either way.
+    syn = sub.add_parser("sync", help="record each PR's title and state")
+    syn.add_argument("pr", nargs="*", help="the PR numbers to narrow to")
+    syn.add_argument("--confirm", default=None,
+                     help="the repo, as the refusal without it prints "
+                          "(FR-056)")
+    syn.set_defaults(func=cmd_sync)
     args = parser.parse_args(argv)
     if args.cmd is None:
         return cmd_tui(args)

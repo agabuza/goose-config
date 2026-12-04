@@ -2809,12 +2809,39 @@ grep -q 'observed running: no' "$CK/ping-repl.txt" \
 woken one: $(cat "$CK/ping-repl.txt")"; ok
 
 # --- FR-034: wake never merges and raises no cap --------------------
-# Neither action names a merge, a cap assignment or an override, in
-# the helper or in the arm - which is the clause read over the code
-# rather than over one fixture's output.
-! grep -qE 'pr merge|--merge|GSP_CASE_ROUND_CAP *=|round-cap' "$CKH" \
+# No action names a merge, a cap assignment or an override, in the
+# helper or in the arm - which is the clause read over the code rather
+# than over one fixture's output. `--merge-method`, `--squash`,
+# `--rebase` and `--admin` are `gh pr merge`'s own flags, so naming
+# any of them is the same refusal as naming the command.
+! grep -qE 'pr merge|--merge-method|--squash|--rebase|--admin|'\
+'GSP_CASE_ROUND_CAP *=|round-cap' "$CKH" \
   || fail "FR-034: the helper names a merge, a cap or a round-cap
 flag"; ok
+# FR-034/FR-056, over the argv rather than over a word: the only `gh`
+# this helper ever builds is a `pr list`. FR-048 reads a merge TIME out
+# of that list's own response, which is why the refusal above can no
+# longer be a bare `--merge` grep - this is the stronger statement of
+# the same clause.
+python3 - "$CKH" <<'PY' || fail "FR-034/FR-056: a gh call that is not
+one bounded pr list"
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+argvs = []
+for node in ast.walk(tree):
+    if not isinstance(node, ast.List):
+        continue
+    head = [e.value for e in node.elts
+            if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+    if head[:1] == ["gh"]:
+        argvs.append(head)
+assert len(argvs) == 1, argvs
+assert argvs[0][:3] == ["gh", "pr", "list"], argvs[0]
+assert "--limit" in argvs[0], argvs[0]
+for banned in ("merge", "close", "edit", "comment", "create", "review"):
+    assert banned not in argvs[0], (banned, argvs[0])
+PY
+ok
 python3 - "$CKH" <<'PY' || fail "FR-034: an override is assigned"
 import ast, sys
 tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
@@ -3007,7 +3034,8 @@ import ast, sys
 tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
 funcs = {n.name: n for n in ast.walk(tree)
          if isinstance(n, ast.FunctionDef)}
-# `subprocess` arrives in exactly one function, as `curses` does.
+# `subprocess` arrives in exactly two functions, as `curses` arrives
+# in one: the launcher's own caller (FR-032) and sync's `gh` (FR-056).
 holders = set()
 for name, node in funcs.items():
     for inner in ast.walk(node):
@@ -3015,7 +3043,7 @@ for name, node in funcs.items():
                 a.name.split(".")[0] == "subprocess"
                 for a in inner.names):
             holders.add(name)
-assert holders == {"_launcher"}, sorted(holders)
+assert holders == {"_launcher", "_gh"}, sorted(holders)
 
 
 def calls(name, seen=None):
@@ -3038,12 +3066,24 @@ for pure in ("render", "render_cells", "apply_key", "_action_key",
     reach = calls(pure)
     for forbidden in ("_launcher", "run_launcher", "append_audit",
                       "audit_writable", "do_wake", "do_ping",
-                      "perform_action"):
+                      "perform_action", "_gh", "gh_pr_list", "do_sync",
+                      "merge_pr_record"):
         assert forbidden not in reach, (pure, forbidden)
-# ...and both faces reach the actions only through `perform_action`.
-for face in ("cmd_ping", "cmd_wake", "_loop"):
+# FR-018: and no refresh-path function reaches either subprocess holder
+# or any writer, however indirectly - which is the prohibition read
+# over the call graph rather than asserted.
+for refresh in ("build_snapshot", "build_stream", "build_group",
+                "build_steps", "build_calls", "read_sync", "read_tldr",
+                "render_text", "render_node", "walk"):
+    reach = calls(refresh)
+    for forbidden in ("_launcher", "run_launcher", "_gh", "gh_pr_list",
+                      "append_audit", "merge_pr_record", "do_sync",
+                      "write_launch_record"):
+        assert forbidden not in reach, (refresh, forbidden)
+# ...and every face reaches the actions only through `perform_action`.
+for face in ("cmd_ping", "cmd_wake", "cmd_sync", "_loop"):
     assert "perform_action" in calls(face), face
-for face in ("cmd_ping", "cmd_wake"):
+for face in ("cmd_ping", "cmd_wake", "cmd_sync"):
     direct = {i.func.id for i in ast.walk(funcs[face])
               if isinstance(i, ast.Call)
               and isinstance(i.func, ast.Name)}
@@ -3129,6 +3169,664 @@ for want in ("y wake it", "n cancel", "esc cancel"):
 PY
 ckpy "$CK/case-act.py" "$CKW" "$CK_NOW" \
   || fail "FR-037: the key path and the CLI path differ"; ok
+
+# --- the 2026-12-03 rework's own fixture tree (FR-045 to FR-056) ----
+# Its own lanes root and its own cache, so no case above reads a file
+# this block writes and no case here depends on one above it.
+CKV="$CK/v2lanes"; CKVC="$CK/v2cache"
+mkdir -p "$CKV" "$CKVC/retro" "$CKVC/case"
+CKV_T0=$(ckiso $(( CK_NOW - 7200 )))
+
+# ckvlane <tag> <started-iso> <argv..> : a lane with NO launch record,
+# which is §2.2's majority class and FR-045's whole subject.
+ckvlane() {
+  local tag=$1 started=$2; shift 2
+  mkdir -p "$CKV/$tag"
+  { printf 'launch: gsp=%s\n' "$CK/bin/gsp-fixture"
+    printf 'launch: args='; printf '%q ' "$@"; printf '\n'
+    printf 'launch: started=%s\n' "$started"
+  } > "$CKV/$tag/log"
+  : > "$CKV/$tag/status"
+}
+# ckvq <expression over `s`> [--all] : one value out of this tree's
+# own snapshot, with the groups keyed by run id.
+ckvq() {
+  local expr=$1; shift
+  python3 "$CKH" --root "$CKV" --now "$CK_NOW" snapshot --json "$@" \
+    | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+groups, projects = {}, {}
+for p in s["projects"]:
+    projects[p["id"]] = p
+    for r in p["runs"]:
+        groups[r["id"]] = r
+print(eval(sys.argv[1]))' "$expr"
+}
+
+# --- FR-045: a recordless lane is attributed from its own log -------
+# The line is `case_build`'s own (`bin/gsp`: note "case file: <path>"),
+# which every lane that ever rebuilt a case file carries.
+ckvlane rec-less "$CKV_T0" loop 9
+printf 'gsp: case file: %s/case/pr9.json\n' "$CKVC" \
+  >> "$CKV/rec-less/log"
+printf 'exit=0\nDONE\n' > "$CKV/rec-less/status"
+ckvq 's["projects"][0]["cache"]["value"]' | grep -qx "$CKVC" \
+  || fail "FR-045: a recordless lane whose log names a cache path is
+not attributed to that cache"; ok
+ckvq 's["projects"][0]["cache"]["grade"]' | grep -qx inferred \
+  || fail "FR-045: an inferred cache is not graded inferred"; ok
+ckvq 's["projects"][0]["repo"]["grade"]' | grep -qx unknown \
+  || fail "FR-045: GSP_REPO is not inferable from a cache path, so it
+has to stay unknown"; ok
+ckvq '[p["id"] for p in s["projects"]]' | grep -qv unattributed \
+  || fail "FR-045: the lane is still in the reserved unattributed
+bucket, which §5.1 keeps for a lane with NO such evidence"; ok
+ckvq 'sorted(groups)' | grep -q "'pr9'" \
+  || fail "FR-045: the PR the cache path names is not the run"; ok
+# ...and a brief, which is prose and not a spec id, is `unlinked`.
+ckvlane prose-1 "$CKV_T0" define "You are a spec writer for a thing"
+printf 'gsp: case file: %s/case/pr9.json\n' "$CKVC" \
+  >> "$CKV/prose-1/log"
+printf 'exit=0\nDONE\n' > "$CKV/prose-1/status"
+python3 - "$CK/cockpit_mod.py" <<'PY' \
+  || fail "FR-045: the spec-id shape test does not hold"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+assert mod.looks_like_spec_id("specs/features/a/B.md")
+assert mod.looks_like_spec_id("ENS-GSP-COCKPIT-001")
+assert not mod.looks_like_spec_id("You are a spec writer...")
+assert not mod.looks_like_spec_id("/home/x/.cache/gsp/pr9.body")
+assert not mod.looks_like_spec_id("--rounds")
+# The two shapes §2.7 item 2 measured as run names, refused.
+got = mod.resolve_run(["define", "You are a spec writer"])
+assert got["id"] == mod.UNLINKED, got
+got = mod.resolve_run(["build", "/home/agabuza/.cache/gsp/x"])
+assert got["id"] == mod.UNLINKED, got
+# ...and the two real shapes, kept.
+assert mod.resolve_run(["build", "specs/a/B.md"])["kind"] == "spec"
+assert mod.resolve_run(["specloop", "248"])["pr"] == 248
+PY
+ok
+ckvq 'sorted(groups)' | grep -q "'unlinked'" \
+  || fail "FR-045: a free-text brief did not resolve to unlinked"; ok
+
+# --- FR-046: the stored TL;DR, capped and stable --------------------
+# Written by bin/gsp's own helper, driven here: the block is extracted
+# from bin/gsp and sourced, so this case proves the WRITER and not a
+# hand-made file.
+CKV_TLDR="$CK/tldr.sh"
+awk '/^# The cockpit.s own recorded facts/,/^# FR-001: one path, named/' \
+  "$repo/bin/gsp" | head -n -2 > "$CKV_TLDR"
+[[ -s $CKV_TLDR ]] \
+  || fail "FR-046: bin/gsp's cockpit helper block cannot be found -
+tests/cockpit extracts it by its own banner comment"; ok
+printf '{"pr":9,"findings":[{"id":"F-a1","status":"open",
+"severity":"MAJOR"}]}\n' > "$CKVC/case/pr9.json"
+( set -euo pipefail
+  CACHE=$CKVC; CORR_UNKNOWN=-; RUN_LEDGER=$CKVC/run-x.ledger
+  COCKPIT_LIB=$CKH
+  printf 'x\tpr-review\tclaude-acp/opus\tok\t0\t12\n' > "$RUN_LEDGER"
+  case_prior() { printf 'F-a1 MAJOR open clause=none\n'; }
+  # shellcheck disable=SC1090
+  source "$CKV_TLDR"
+  cockpit_tldr_pr 9 "Review round 2"
+  cockpit_tldr pr300 "$(printf 'x%.0s' $(seq 1 300))" ) \
+  || fail "FR-046: the bin/gsp TL;DR writer failed"; ok
+grep -q 'Review round 2 of #9 on claude-acp/opus; 1 MAJOR open' \
+  "$CKVC/pr9-cockpit-tldr.txt" \
+  || fail "FR-046: the composed line is not §5.10's shape:
+$(cat "$CKVC/pr9-cockpit-tldr.txt" 2>&1)"; ok
+[[ $(python3 -c 'import io,sys
+print(len(io.open(sys.argv[1], encoding="utf-8").readline().rstrip()))' \
+      "$CKVC/pr300-cockpit-tldr.txt") == 150 ]] \
+  || fail "FR-046: a 300-character line was not capped at 150"; ok
+# FR-046: the cockpit READS the stored line and never composes one, so
+# removing the round file the line was composed from leaves it intact.
+printf 'round\n' > "$CKVC/pr9-round2.md"
+CKV_TL=$(ckvq 'groups["pr9"]["tldr"]["value"]')
+rm -f "$CKVC/pr9-round2.md"
+[[ $(ckvq 'groups["pr9"]["tldr"]["value"]') == "$CKV_TL" ]] \
+  || fail "FR-046: a refresh after the round file was removed changed
+the stored TL;DR"; ok
+ckvq 'groups["pr9"]["tldr"]["grade"]' | grep -qx inferred \
+  || fail "FR-046: the TL;DR is not graded inferred"; ok
+ckvq 'groups["unlinked"]["tldr"]["grade"]' | grep -qx unknown \
+  || fail "FR-046: a run with no step boundary reached shows a TL;DR
+it never recorded"; ok
+python3 "$CKH" --root "$CKV" --now "$CK_NOW" inspect \
+  "$(ckvq 's["projects"][0]["id"]')/unlinked" \
+  | grep -q 'tldr=No TL;DR recorded' \
+  || fail "FR-046: an absent TL;DR does not read 'No TL;DR recorded'"
+ok
+# FR-046: and bin/gsp writes one at each named step boundary.
+for _a in 'cockpit_tldr_pr "$pr" "Review round' \
+          'cockpit_tldr_pr "$pr" "Fix round' \
+          'cockpit_tldr_pr "$pr" "Ready check' \
+          'cockpit_tldr_pr "$pr" "Skeptic run'; do
+  grep -qF "$_a" "$repo/bin/gsp" \
+    || fail "FR-046: bin/gsp has no TL;DR write for $_a"
+done; unset _a; ok
+
+# --- FR-047: the call-start record, written and removed -------------
+( set -euo pipefail
+  CACHE=$CKVC; CORR_UNKNOWN=-; cmd=loop
+  GSP_RUN_ID=rid-1; GSP_CORR_PR=9; GSP_CORR_ROUND=1
+  _CORR_SESSION=-
+  corr_fields() {
+    printf '%s\t%s\t%s\t%s\t%s' "$GSP_RUN_ID" "$cmd" "$GSP_CORR_PR" \
+      "$GSP_CORR_ROUND" "$_CORR_SESSION"; }
+  # shellcheck disable=SC1090
+  source "$CKV_TLDR"
+  cockpit_inflight_add pr-review /r/pr-review.yaml acp/opus 7 ) \
+  || fail "FR-047: the inflight writer failed"; ok
+[[ $(wc -l < "$CKVC/retro/inflight.tsv") == 1 ]] \
+  || fail "FR-047: the call-start row did not land"; ok
+# §5.11: the row is visible as a RUNNING call with no session id yet.
+ckvq 'groups["pr9"]["steps"][0]["agents"][0]["running"]["value"]' \
+  | grep -qx True \
+  || fail "FR-047: an inflight row with no end-of-call ledger row is
+not shown running"; ok
+ckvq 'groups["pr9"]["steps"][0]["agents"][0]["session"]["grade"]' \
+  | grep -qx unknown \
+  || fail "FR-047: a call with no session id yet reports one"; ok
+ckvq 'groups["pr9"]["steps"][0]["name"]' | grep -qx 'review 1' \
+  || fail "FR-047: the running call is not placed on its own step"; ok
+# FR-049: its prompt view carries the recipe file and the version.
+CKV_P='groups["pr9"]["steps"][0]["agents"][0]["prompt"]'
+ckvq "$CKV_P[\"version\"][\"value\"]" | grep -qx 7 \
+  || fail "FR-049: the prompt view does not show the recipe version"
+ok
+ckvq "$CKV_P[\"recipe\"][\"value\"]" | grep -qx '/r/pr-review.yaml' \
+  || fail "FR-049: the prompt view does not show the recipe file"; ok
+unset CKV_P
+# ...and the removal takes that row back out again: one add, one drop,
+# nothing left behind.
+: > "$CKVC/retro/inflight.tsv"
+( set -euo pipefail
+  CACHE=$CKVC; CORR_UNKNOWN=-; cmd=loop
+  GSP_RUN_ID=rid-1; GSP_CORR_PR=9; GSP_CORR_ROUND=1
+  _CORR_SESSION=-
+  corr_fields() {
+    printf '%s\t%s\t%s\t%s\t%s' "$GSP_RUN_ID" "$cmd" "$GSP_CORR_PR" \
+      "$GSP_CORR_ROUND" "$_CORR_SESSION"; }
+  # shellcheck disable=SC1090
+  source "$CKV_TLDR"
+  cockpit_inflight_add pr-review /r/pr-review.yaml acp/opus 7
+  cockpit_inflight_drop ) \
+  || fail "FR-047: the inflight removal failed"; ok
+[[ $(wc -l < "$CKVC/retro/inflight.tsv") == 0 ]] \
+  || fail "FR-047: the row the attempt wrote was not removed:
+$(cat "$CKVC/retro/inflight.tsv")"; ok
+# FR-047: a cache that cannot be written still completes the attempt -
+# both calls exit 0 and print nothing.
+CKV_RO="$CK/v2ro"; mkdir -p "$CKV_RO"; chmod 500 "$CKV_RO"
+CKV_OUT=$( set -euo pipefail
+  CACHE=$CKV_RO; CORR_UNKNOWN=-; cmd=loop
+  GSP_RUN_ID=rid-2; GSP_CORR_PR=9; GSP_CORR_ROUND=1; _CORR_SESSION=-
+  corr_fields() { printf 'a\tb\tc\td\te'; }
+  # shellcheck disable=SC1090
+  source "$CKV_TLDR"
+  cockpit_inflight_add pr-review /r/x.yaml acp/opus 1
+  cockpit_inflight_drop
+  cockpit_tldr pr9 "a line" ) 2>&1
+CKV_RC=$?
+chmod 700 "$CKV_RO"
+(( CKV_RC == 0 )) \
+  || fail "FR-047: a read-only cache made the attempt fail"; ok
+[[ -z $CKV_OUT ]] \
+  || fail "FR-047: a failed write printed: $CKV_OUT"; ok
+unset CKV_OUT CKV_RC
+# FR-047: and bin/gsp writes the row before `goose run` and removes it
+# after the attempt's own end-of-call writes.
+python3 - "$repo/bin/gsp" <<'PY' \
+  || fail "FR-047: the call-start record is not written before the
+goose run dispatch and removed after the end-of-call writes"
+import re, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+body = re.search(r"\ngoose_run\(\) \{.*?\n\}\n", src, re.S).group(0)
+add = body.index("cockpit_inflight_add")
+run = body.index("goose run --no-session")
+ledger = body.index('>> "$RUN_LEDGER"')
+drop = body.index("\n      cockpit_inflight_drop")
+assert add < run, (add, run)
+assert ledger < drop, (ledger, drop)
+# ...and the RETURN trap catches every early-return path.
+assert "cockpit_inflight_drop\" RETURN" in body
+PY
+ok
+
+# --- FR-048: the merge, the finish time and the sync ----------------
+# Two opportunistic sites write different field subsets of one `gh`
+# response; the later `state`-only write must not erase the title.
+python3 "$CKH" record-pr "$CKVC" 9 --title 'scope staleness' \
+  --branch feat/x --head abc1234 \
+  || fail "FR-048: the title-only record-pr failed"; ok
+python3 "$CKH" record-pr "$CKVC" 9 --state OPEN \
+  || fail "FR-048: the state-only record-pr failed"; ok
+python3 - "$CKVC/pr9-cockpit-sync.json" <<'PY' \
+  || fail "FR-048: a state-only write replaced the stored title"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["title"] == "scope staleness", d
+assert d["state"] == "OPEN", d
+assert d["headRefName"] == "feat/x", d
+assert d["headRefOid"] == "abc1234", d
+PY
+ok
+ckvq 'groups["pr9"]["pr_title"]["value"]' | grep -qx 'scope staleness' \
+  || fail "FR-048: the stored title does not reach the read model"; ok
+ckvq 'groups["pr9"]["branch"]["value"]' | grep -qx feat/x \
+  || fail "FR-048: the stored branch does not reach the read model"; ok
+# FR-014: and a `pr<N>.body` beside it yields no title of its own.
+printf '# a body, no title and no state\n' > "$CKVC/pr11.body"
+ckvlane body-11 "$CKV_T0" loop 11
+printf 'gsp: case file: %s/case/pr11.json\n' "$CKVC" \
+  >> "$CKV/body-11/log"
+printf 'exit=0\nDONE\n' > "$CKV/body-11/status"
+ckvq 'groups["pr11"]["pr_title"]["grade"]' | grep -qx unknown \
+  || fail "FR-014/FR-048: a title was synthesised from pr<N>.body"; ok
+# §5.12's finish time: inferred from the last recorded step, which for
+# a PR whose only recorded event is a round file is that file...
+ckvlane rf-12 "$CKV_T0" loop 12
+printf 'gsp: case file: %s/case/pr12.json\n' "$CKVC" \
+  >> "$CKV/rf-12/log"
+printf 'exit=0\nDONE\n' > "$CKV/rf-12/status"
+printf 'round\n' > "$CKVC/pr12-round1.md"
+ckvq 'groups["pr12"]["steps"][0]["name"]' | grep -qx 'review 1' \
+  || fail "FR-048: a round file is not read as its own review step"; ok
+ckvq 'groups["pr12"]["finished"]["grade"]' | grep -qx inferred \
+  || fail "FR-048: a PR group whose newest recorded event is a round
+file shows no inferred finish time from it"; ok
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+  "$(( CK_NOW - 600 ))" loop "$CKV_T0" pr-review acp/opus ok 0 30 \
+  - loop 11 1 sess-1 > "$CKVC/retro/ledger.tsv"
+CKV_FIN=$(ckvq 'groups["pr11"]["finished"]["value"]')
+[[ -n $CKV_FIN && $CKV_FIN != None ]] \
+  || fail "FR-048: a PR group shows no inferred finish time"; ok
+ckvq 'groups["pr11"]["finished"]["grade"]' | grep -qx inferred \
+  || fail "FR-048: an inferred finish time is not graded inferred"; ok
+# ...and superseded, graded `reported`, once a sync names mergedAt.
+python3 "$CKH" record-pr "$CKVC" 11 --state MERGED \
+  --merged-at "$(ckiso $(( CK_NOW - 60 )))" \
+  || fail "FR-048: record-pr --merged-at failed"; ok
+ckvq 'groups["pr11"]["finished"]["grade"]' | grep -qx reported \
+  || fail "FR-048: a synced mergedAt did not supersede the inferred
+finish time"; ok
+[[ $(ckvq 'groups["pr11"]["finished"]["value"]') \
+   == "$(ckiso $(( CK_NOW - 60 )))" ]] \
+  || fail "FR-048: the reported finish time is not the synced
+mergedAt"; ok
+ckvq 'groups["pr11"]["duration_seconds"]["grade"]' | grep -qx inferred \
+  || fail "FR-048: a group with both times shows no duration"; ok
+unset CKV_FIN
+
+# --- FR-056: sync is one bounded, confirmed, audited gh call --------
+# A `gh` shim that counts every invocation and answers one `pr list`.
+CKV_GH="$CK/v2gh"; mkdir -p "$CKV_GH"
+cat > "$CKV_GH/gh" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$CKV_CALLS"
+[[ $1 == pr && $2 == list ]] || exit 1
+cat "$CKV_REPLY"
+EOF
+chmod 755 "$CKV_GH/gh"
+export CKV_CALLS="$CK/gh-calls.txt" CKV_REPLY="$CK/gh-reply.json"
+# Three tracked PRs, launched WITH a record so the project names a
+# repo - a sync has nothing to call for a repo it cannot name.
+for _n in 21 22 23; do
+  cklane "sync-p$_n" "$CKV_T0" "$CKA" loop "$_n"
+  printf 'exit=0\nDONE\n' > "$CKL/sync-p$_n/status"
+done; unset _n
+cat > "$CKV_REPLY" <<'JSON'
+[{"number": 21, "title": "t21", "state": "MERGED",
+  "headRefName": "b21", "headRefOid": "h21",
+  "mergedAt": "2026-12-01T00:00:00+00:00", "closedAt": null},
+ {"number": 22, "title": "t22", "state": "MERGED",
+  "headRefName": "b22", "headRefOid": "h22",
+  "mergedAt": "2026-12-01T00:00:00+00:00", "closedAt": null},
+ {"number": 23, "title": "t23", "state": "OPEN",
+  "headRefName": "b23", "headRefOid": "h23",
+  "mergedAt": null, "closedAt": null}]
+JSON
+python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$CKV_REPLY" \
+  || fail "FR-056: the fixture gh response is not JSON"; ok
+: > "$CKV_CALLS"
+# Without a confirmation: the exact repo, and no call at all.
+set +e
+PATH="$CKV_GH:$PATH" python3 "$CKH" --root "$CKL" --now "$CK_NOW" \
+  sync > "$CK/sync-noconfirm.txt" 2>&1
+CKV_RC=$?
+set -e
+(( CKV_RC != 0 )) \
+  || fail "FR-056: sync without a confirmation exited 0"; ok
+[[ ! -s $CKV_CALLS ]] \
+  || fail "FR-056: sync without a confirmation called gh"; ok
+grep -q 'sync --confirm agabuza/goose-config' "$CK/sync-noconfirm.txt" \
+  || fail "FR-056: the refusal does not name the exact repo:
+$(cat "$CK/sync-noconfirm.txt")"; ok
+# FR-035: and the unconfirmed refusal is itself one audit row, in the
+# named repo's own cache, with no stream columns - a sync refused is
+# still a sync, exactly as an unconfirmed wake is.
+grep -P '\tsync\tagabuza/goose-config\t-\t-\trefused\ta confirmation' \
+  "$CKA/cockpit-audit.log" >/dev/null \
+  || fail "FR-035: sync without a confirmation wrote no refusal row:
+$(grep sync "$CKA/cockpit-audit.log" || true)"; ok
+# With it: exactly ONE gh call for all three PRs, and no second.
+PATH="$CKV_GH:$PATH" python3 "$CKH" --root "$CKL" --now "$CK_NOW" \
+  sync 21 22 23 --confirm agabuza/goose-config \
+  > "$CK/sync-ok.txt" 2>&1 \
+  || fail "FR-056: a confirmed sync failed: $(cat "$CK/sync-ok.txt")"
+ok
+[[ $(wc -l < "$CKV_CALLS") == 1 ]] \
+  || fail "FR-056: a sync over three PRs made $(wc -l < "$CKV_CALLS")
+gh calls, not one: $(cat "$CKV_CALLS")"; ok
+grep -q 'pr list' "$CKV_CALLS" \
+  || fail "FR-056: the one call is not a pr list: $(cat "$CKV_CALLS")"
+ok
+grep -q -- '--limit' "$CKV_CALLS" \
+  || fail "FR-056: the one gh pr list call is not bounded"; ok
+for _n in 21 22 23; do
+  [[ -s $CKA/pr$_n-cockpit-sync.json ]] \
+    || fail "FR-056: sync stored nothing for #$_n"
+done; unset _n; ok
+python3 - "$CKA/pr21-cockpit-sync.json" <<'PY' \
+  || fail "FR-048: the synced fields were not stored"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["title"] == "t21" and d["state"] == "MERGED", d
+assert d["mergedAt"].startswith("2026-12-01"), d
+PY
+ok
+# FR-035: and one audit row, naming the repo, with no stream columns.
+grep -P '\tsync\tagabuza/goose-config\t-\t-\tsynced' \
+  "$CKA/cockpit-audit.log" >/dev/null \
+  || fail "FR-035: the sync audit row is missing or carries a
+lifecycle and a health it has no stream for:
+$(grep sync "$CKA/cockpit-audit.log" || true)"; ok
+# FR-056: a failing gh leaves the stored file byte-identical.
+cp "$CKA/pr21-cockpit-sync.json" "$CK/pr21-before.json"
+printf 'not json at all\n' > "$CKV_REPLY"
+: > "$CKV_CALLS"
+set +e
+PATH="$CKV_GH:$PATH" python3 "$CKH" --root "$CKL" --now "$CK_NOW" \
+  sync 21 --confirm agabuza/goose-config > "$CK/sync-bad.txt" 2>&1
+CKV_RC=$?
+set -e
+(( CKV_RC != 0 )) || fail "FR-056: a failing gh sync exited 0"; ok
+cmp -s "$CK/pr21-before.json" "$CKA/pr21-cockpit-sync.json" \
+  || fail "FR-056: a failing gh sync rewrote the stored file"; ok
+grep -q 'refused' "$CK/sync-bad.txt" \
+  || fail "FR-056: a failing gh sync did not report a refusal"; ok
+grep -P '\tsync\t.*\trefused\tgh returned output that is not JSON' \
+  "$CKA/cockpit-audit.log" >/dev/null \
+  || fail "FR-035: a refused sync wrote no audit row naming the gh
+failure as its reason:
+$(grep sync "$CKA/cockpit-audit.log" || true)"; ok
+# FR-018: and `sync` is never reachable from a refresh - the refresh
+# under the offline shims above already proved the gh shim unused.
+unset CKV_RC
+unset CKV_CALLS CKV_REPLY
+
+# --- FR-050: clean <pr> removes both new files ----------------------
+CKV_CLEAN="$CK/v2clean"
+mkdir -p "$CKV_CLEAN/case" "$CKV_CLEAN/reviews"
+printf 'a line\n' > "$CKV_CLEAN/pr77-cockpit-tldr.txt"
+printf '{"number":77}\n' > "$CKV_CLEAN/pr77-cockpit-sync.json"
+printf '{"pr":77}\n' > "$CKV_CLEAN/case/pr77.json"
+printf 'round\n' > "$CKV_CLEAN/pr77-round1.md"
+printf 'lock\n' > "$CKV_CLEAN/specloop-pr77.lock"
+GSP_CACHE="$CKV_CLEAN" GSP_REPO=agabuza/goose-config \
+  GSP_REVIEWS="$CKV_CLEAN/reviews" \
+  bash "$repo/bin/gsp" clean 77 > "$CK/clean.txt" 2>&1 \
+  || fail "FR-050: gsp clean 77 failed: $(cat "$CK/clean.txt")"; ok
+[[ ! -e $CKV_CLEAN/pr77-cockpit-tldr.txt ]] \
+  || fail "FR-050: gsp clean <pr> left the TL;DR file"; ok
+[[ ! -e $CKV_CLEAN/pr77-cockpit-sync.json ]] \
+  || fail "FR-050: gsp clean <pr> left the sync file"; ok
+[[ ! -e $CKV_CLEAN/case/pr77.json ]] \
+  || fail "FR-050: gsp clean <pr> no longer removes the case file"; ok
+[[ -e $CKV_CLEAN/specloop-pr77.lock ]] \
+  && fail "FR-050: the lock this arm already removed survived"
+ok
+# FR-050: and no new sweep class or schedule was defined.
+python3 - "$repo/bin/gsp" <<'PY' \
+  || fail "FR-050: the clean arm's class flags changed"
+import re, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+arm = re.search(r"\nclean\)\n.*?\n  ;;\n", src, re.S).group(0)
+flags = sorted(set(re.findall(r"--(locks|states|ledgers|gates-tmp"
+                              r"|attempts|dry-run)\)", arm)))
+assert flags == ["attempts", "dry-run", "gates-tmp", "ledgers",
+                 "locks", "states"], flags
+PY
+ok
+
+# --- FR-052: the ladder, and that it agrees with bin/gsp ------------
+python3 - "$CK/cockpit_mod.py" "$repo/bin/gsp" <<'PY' \
+  || fail "FR-052: the step ladder and bin/gsp's own arms disagree"
+import importlib.util, re, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+src = open(sys.argv[2], encoding="utf-8").read()
+# `loop)`'s own iteration: review, then the READY ack and the Skeptic
+# gate, then fix - so review precedes fix within a round, and ready
+# precedes skeptic. That order, and no second table of steps here.
+arm = re.search(r"\nloop\)\n.*?\n  ;;\n", src, re.S).group(0)
+review = arm.index('"$0" review "$pr"')
+ack = arm.index("ready_ack_write")
+gate = arm.index("skeptic_gate loop")
+fix = arm.index('"$0" fix "$pr"')
+assert review < fix, (review, fix)
+assert ack < gate, (ack, gate)
+# `ready)` and `skeptic)` are the two arms that always follow.
+assert re.search(r"\nready\)\n", src)
+assert re.search(r"\nskeptic\)\n", src)
+assert mod.LADDER == ("spec", "review", "fix", "ready", "skeptic")
+order = [mod.step_sort(k, 1) for k in ("review", "fix")]
+assert order[0] < order[1], order
+assert mod.step_sort("fix", 9) < mod.step_sort("ready", None)
+assert mod.step_sort("ready", None) < mod.step_sort("skeptic", None)
+PY
+ok
+# FR-052: mid `fix 1`, exactly review 2, ready and skeptic are pending
+# and nothing beyond skeptic is shown.
+CKV_L="$CK/v2ladder"; CKV_LC="$CK/v2ladcache"
+mkdir -p "$CKV_L" "$CKV_LC/retro"
+ckladdr() {   # ckladdr <tag> <pr> <rows..>
+  local tag=$1 pr=$2; shift 2
+  mkdir -p "$CKV_L/$tag"
+  { printf 'launch: gsp=%s\n' "$CK/bin/gsp-fixture"
+    printf 'launch: args=loop %s\n' "$pr"
+    printf 'launch: started=%s\n' "$CKV_T0"
+    printf 'gsp: case file: %s/case/pr%s.json\n' "$CKVC" "$pr"
+  } > "$CKV_L/$tag/log"
+  : > "$CKV_L/$tag/status"
+  printf '%s\n' "$CK_LIVE" > "$CKV_L/$tag/pid"
+}
+cklad() {   # cklad <pr> <expression over the step list>
+  python3 "$CKH" --root "$CKV_L" --now "$CK_NOW" snapshot --json --all \
+    | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+for p in s["projects"]:
+    for r in p["runs"]:
+        if r["id"] == "pr" + sys.argv[1]:
+            steps = r["steps"]
+            print(eval(sys.argv[2]))' "$1" "$2"
+}
+# Both lanes read the SAME cache, so each PR's ladder is its own rows.
+ckladdr lad-fix 31
+ckladdr lad-rev 32
+{ ckrow "$(( CK_NOW - 900 ))" loop "$CKV_T0" pr-review acp/o ok 0 30 \
+        - loop 31 1 s1
+  ckrow "$(( CK_NOW - 300 ))" loop "$CKV_T0" pr-fix acp/o ok 0 30 \
+        - loop 31 1 s2
+  ckrow "$(( CK_NOW - 300 ))" loop "$CKV_T0" pr-review acp/o ok 0 30 \
+        - loop 32 1 s3
+} > "$CKVC/retro/ledger.tsv"
+[[ $(cklad 31 '[t["name"] for t in steps]') \
+   == "['review 1', 'fix 1', 'review 2', 'ready', 'skeptic']" ]] \
+  || fail "FR-052: mid fix 1 the ladder is not review 1, fix 1 and the
+three certain next boxes: $(cklad 31 '[t["name"] for t in steps]')"; ok
+[[ $(cklad 31 '[t["status"] for t in steps]') \
+   == "['done', 'current', 'pending', 'pending', 'pending']" ]] \
+  || fail "FR-052: mid fix 1 the step statuses are
+$(cklad 31 '[t["status"] for t in steps]')"; ok
+[[ $(cklad 32 '[t["name"] for t in steps]') == "['review 1']" ]] \
+  || fail "FR-052: mid review 1 with no fix round yet, something after
+review 1 is shown: $(cklad 32 '[t["name"] for t in steps]')"; ok
+[[ $(cklad 32 '[t["status"] for t in steps]') == "['current']" ]] \
+  || fail "FR-052: mid review 1 the one step is not current"; ok
+
+# --- FR-051: the default view, over §2.7's measured shape -----------
+# 525 streams: 349 finished, 127 failed, 49 needs-owner, 0 running,
+# every one of them older than the window - so the default view holds
+# the 49 the owner still has to answer and `--all` holds all 525.
+CKV_525="$CK/v2big"; CKV_525C="$CK/v2bigcache"
+mkdir -p "$CKV_525" "$CKV_525C"
+CKV_OLD=$(ckiso $(( CK_NOW - 172800 )))
+for _i in $(seq 1 525); do
+  _d="$CKV_525/s$_i"
+  mkdir -p "$_d"
+  { printf 'launch: gsp=%s\n' "$CK/bin/gsp-fixture"
+    printf 'launch: args=loop %s\n' "$_i"
+    printf 'launch: started=%s\n' "$CKV_OLD"
+    printf 'gsp: case file: %s/case/pr%s.json\n' "$CKV_525C" "$_i"
+  } > "$_d/log"
+  if (( _i <= 349 )); then printf 'exit=0\nDONE\n' > "$_d/status"
+  elif (( _i <= 476 )); then printf 'exit=1\nDONE\n' > "$_d/status"
+  else printf 'exit=7\nDONE\n' > "$_d/status"
+  fi
+done; unset _i _d
+ckbig() {
+  local expr=$1; shift
+  python3 "$CKH" --root "$CKV_525" --now "$CK_NOW" snapshot --json "$@" \
+    | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+groups = [r for p in s["projects"] for r in p["runs"]]
+print(eval(sys.argv[1]))' "$expr"
+}
+[[ $(ckbig 'len(groups)' --all) == 525 ]] \
+  || fail "FR-051: the 525-stream fixture does not resolve to 525
+groups: $(ckbig 'len(groups)' --all)"; ok
+[[ $(ckbig 'sum(1 for g in groups if g["shown"])' --all) == 525 ]] \
+  || fail "FR-051: --all does not show every group"; ok
+[[ $(ckbig 'sum(1 for g in groups if g["shown"])') == 49 ]] \
+  || fail "FR-051: the default view shows
+$(ckbig 'sum(1 for g in groups if g["shown"])') groups, not the 49
+needs-owner ones §5.15 keeps whatever their age"; ok
+[[ $(ckbig 's["counts"]["hidden"]') == 476 ]] \
+  || fail "FR-051: the hidden-by-filter count is
+$(ckbig 's["counts"]["hidden"]'), not 476"; ok
+[[ $(ckbig 's["counts"]["running"]') == 0 ]] \
+  || fail "FR-051: §2.7 measured 0 running and the fixture shows
+$(ckbig 's["counts"]["running"]')"; ok
+[[ $(ckbig 's["counts"]["attention"]') == 49 ]] \
+  || fail "FR-051: the attention count is not the 49 needs-owner
+groups"; ok
+# The TEXT face is the view, so it prints the shown groups and no more.
+[[ $(python3 "$CKH" --root "$CKV_525" --now "$CK_NOW" snapshot \
+      | grep -c '^  pr') == 49 ]] \
+  || fail "FR-051: the default text view prints
+$(python3 "$CKH" --root "$CKV_525" --now "$CK_NOW" snapshot \
+   | grep -c '^  pr') group rows, not 49"; ok
+[[ $(python3 "$CKH" --root "$CKV_525" --now "$CK_NOW" snapshot --all \
+      | grep -c '^  pr') == 525 ]] \
+  || fail "FR-051: --all does not print every group row"; ok
+# --since names another window, and no new GSP_* name does.
+[[ $(ckbig 'sum(1 for g in groups if g["shown"])' --since 72) == 525 ]] \
+  || fail "FR-051: --since 72 does not widen the window over a
+48-hour-old fixture"; ok
+# FR-051: a group the filter hides is still addressable, so nothing is
+# lost - only the VIEW is filtered.
+python3 "$CKH" --root "$CKV_525" --now "$CK_NOW" inspect \
+  "$(ckbig 's["projects"][0]["id"]')/pr1" | grep -q 'shown=no' \
+  || fail "FR-051: a hidden group is not addressable or does not say
+it is hidden"; ok
+
+# --- FR-055: schema 2, and every v1 key still means what it meant ---
+python3 - "$CK/cockpit_mod.py" "$CK/snap.json" <<'PY' \
+  || fail "FR-055: the v1 keys did not survive the schema bump"
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+doc = json.load(open(sys.argv[2], encoding="utf-8"))
+assert doc["schema"] == 2, doc["schema"]
+assert mod.SCHEMA == 2, mod.SCHEMA
+# §5.9 names the twelve a v1 consumer reads. Every one still exists.
+for name in mod.V1_KEYS:
+    assert name in doc, name
+# ...and each still means what it meant: the three that carry a type a
+# v1 reader indexes are asserted by shape, not merely by presence.
+assert isinstance(doc["projects"], list), doc["projects"]
+assert isinstance(doc["stale_reasons"], list), doc["stale_reasons"]
+assert isinstance(doc["clock"], dict), doc["clock"]
+assert doc["stale"] is False and doc["actions_enabled"] is True
+assert isinstance(doc["attention"], int), doc["attention"]
+# The former `runs` level is still there and still holds the streams.
+run = doc["projects"][0]["runs"][0]
+for name in ("id", "kind", "pr", "spec", "pr_title", "pr_state",
+             "streams"):
+    assert name in run, name
+PY
+ok
+# FR-017/FR-019: the new address depths answer, and agree with the JSON.
+python3 - "$CKH" "$CKV_L" "$CK_NOW" <<'PY' \
+  || fail "FR-017: a step or an agent-call address does not answer"
+import json, subprocess, sys
+helper, root, now = sys.argv[1:4]
+base = ["python3", helper, "--root", root, "--now", now]
+doc = json.loads(subprocess.run(base + ["snapshot", "--json", "--all"],
+                                capture_output=True, text=True,
+                                check=True).stdout)
+project = doc["projects"][0]
+group = [r for r in project["runs"] if r["id"] == "pr31"][0]
+step = group["steps"][1]
+call = step["agents"][0]
+ident = "%s/%s/%s" % (project["id"], group["id"], step["id"])
+rows = subprocess.run(base + ["inspect", ident], check=True,
+                      capture_output=True, text=True).stdout
+assert "name=%s" % step["name"] in rows, rows
+assert "status=%s" % step["status"] in rows, rows
+ident = "%s/%s" % (ident, call["id"])
+rows = subprocess.run(base + ["inspect", ident], check=True,
+                      capture_output=True, text=True).stdout
+assert "role=%s" % call["role"]["value"] in rows, rows
+assert "session=%s" % call["session"]["value"] in rows, rows
+# `events` answers at a step as well as at a stream, newest last.
+rows = subprocess.run(base + ["events", "%s/%s/%s" % (
+    project["id"], group["id"], step["id"])], check=True,
+    capture_output=True, text=True).stdout
+assert len([r for r in rows.splitlines() if r.strip()]) \
+    == len(step["events"]), rows
+PY
+ok
+# FR-049: the prompt view introduces no new per-call cache path - the
+# only paths this unit adds to $GSP_CACHE are §5.14's two.
+python3 - "$CKH" <<'PY' \
+  || fail "FR-049/§5.14: the helper names a cache path beyond the two"
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+# Every FILENAME-shaped constant naming this unit: the two §5.14
+# artifacts, the temporary name the sync write replaces into place, and
+# v1.0's audit log. A prose mention carries whitespace and is not one.
+names = {n.value for n in ast.walk(tree)
+         if isinstance(n, ast.Constant) and isinstance(n.value, str)
+         and "cockpit-" in n.value and len(n.value.split()) == 1}
+assert names == {"%s-cockpit-tldr.txt", "pr%s-cockpit-sync.json",
+                 ".cockpit-sync-", "cockpit-audit.log"}, sorted(names)
+PY
+ok
+
+unset -f ckvlane ckvq ckladdr cklad ckbig
+unset CKV CKVC CKV_T0 CKV_TLDR CKV_TL CKV_RO CKV_GH CKV_L CKV_LC
+unset CKV_525 CKV_525C CKV_OLD CKV_CLEAN
 
 # --- FR-038: the skill and README text, and the credit -------------
 grep -q 'gsp cockpit' "$repo/skills/gsp-operator/SKILL.md" \
