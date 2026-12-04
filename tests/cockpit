@@ -1351,7 +1351,14 @@ pure = {"render", "render_cells", "render_spans", "tree_nodes",
         "row_cells", "apply_key", "split_rows", "list_rows",
         "preview_rows", "stream_overview", "header_cells",
         "footer_rows", "hint_rows", "plan_rows", "confirm_rows",
-        "_action_key", "_confirm_key", "help_rows", "target_command"}
+        "_action_key", "_confirm_key", "help_rows", "target_command",
+        # FR-053: the strip, and every pane this rework added, are the
+        # same pure function - no `curses`, no file, no clock.
+        "strip_rows", "step_boxes", "plan_pane", "step_overview",
+        "step_index", "node_rows", "run_overview", "call_overview",
+        "prompt_rows", "call_lines", "run_log_rows", "tldr_cells",
+        "group_order", "attention_at", "step_row", "call_row",
+        "group_name", "count_fields", "_step_key", "_sync_key"}
 banned = {"curses", "open", "listdir", "stat", "time", "monotonic",
           "getenv", "environ", "popen", "system", "kill"}
 for node in ast.walk(tree):
@@ -1784,12 +1791,25 @@ assert m.layout_for(120, 30) == "split", m.layout_for(120, 30)
 width = m.tree_width(120, "split")
 assert 120 * 0.32 <= width <= 120 * 0.38, width
 rows = m.render(s, u, 120, 30)
+# §6.3 (amended): the header, then the selected project and run, its
+# state and its own TL;DR BELOW it - two chrome rows, so the split
+# starts at row 2.
+assert rows[0].startswith("cockpit "), rows[0]
+u3 = state()
+u3["selected"] = sel("fin-p235")
+below = m.render(s, u3, 120, 30)[1]
+assert u3["selected"].split("/")[0] in below, below
+assert "pr235" in below, below
+group = next(r for p in s["projects"] for r in p["runs"]
+             if r["id"] == "pr235")
+assert m.STATE_WORD[group["class"]["value"]] in below, below
+assert m.NO_TLDR in below, below
 # The border column sits at the tree's own width, on every body row.
 bar = m.mark(m.BAR_MARK, u)
-for row in rows[1:-2]:
+for row in rows[2:-2]:
     assert row[width] == bar, (width, row)
 # FR-022: the four tabs, in §6.3's order, all on the rule row.
-head = rows[1][width + 1:]
+head = rows[2][width + 1:]
 for index, name in enumerate(m.TABS):
     assert name in head, (name, head)
 assert m.TABS == ("Overview", "Events", "Log", "Plan"), m.TABS
@@ -2057,10 +2077,22 @@ for value, pairs in seen.items():
     for pair in pairs:
         assert flat.setdefault(pair, value) == value, (pair, value)
         assert pair[1], (value, pair)
-# ASCII: not one of §6.5's glyphs survives the fallback, in any cell.
+# ASCII: not one of §6.5's glyphs survives the fallback, in any cell -
+# §6.7's own `✓` and its connector among them, since the strip states
+# all three step states in words where no glyph can be shown.
 glyphs = {pair[0] for pair in m.STATE_SYMBOL.values()}
+glyphs |= {pair[0] for pair in m.STEP_SYMBOL.values()}
 glyphs |= {m.OPEN_MARK[0], m.SHUT_MARK[0], m.BAR_MARK[0],
-           m.ELLIPSIS[0]}
+           m.ELLIPSIS[0], m.JOIN_MARK[0]}
+# §6.7's three step states are distinct in the fallback too, in both
+# the glyph column and the word beside it (FR-026).
+assert len(set(m.STEP_SYMBOL.values())) == 3, m.STEP_SYMBOL
+assert len({p[1] for p in m.STEP_SYMBOL.values()}) == 3, m.STEP_SYMBOL
+assert len(set(m.STEP_WORD.values())) == 3, m.STEP_WORD
+assert set(m.STEP_COLOR.values()) <= {m.GRAY, m.CYAN, m.GREEN,
+                                      m.AMBER, m.RED}, m.STEP_COLOR
+assert set(m.STEP_SYMBOL) == set(m.STEP_WORD) == set(m.STEP_COLOR) \
+    == set(m.STEP_STATE), sorted(m.STEP_SYMBOL)
 rows = m.render(s, plain, 120, 40)
 for glyph in glyphs:
     assert glyph not in "\n".join(rows), glyph
@@ -2200,7 +2232,7 @@ for key in "wq!?pj":
 assert editing["buffer"] == "wq!?pj", editing["buffer"]
 assert editing["status"] is None, editing["status"]
 # ...and the field is on the screen while it owns the keys.
-assert "/wq!?pj" in m.render(s, editing, 120, 30)[1], "no field shown"
+assert "/wq!?pj" in m.render(s, editing, 120, 30)[2], "no field shown"
 # Backspace, then Enter applies and Esc cancels.
 assert m.apply_key(editing, "backspace", s)["buffer"] == "wq!?p"
 applied = m.apply_key(editing, "enter", s)
@@ -3062,7 +3094,9 @@ def calls(name, seen=None):
 # the audit writer, however indirectly.
 for pure in ("render", "render_cells", "apply_key", "_action_key",
              "_confirm_key", "confirm_rows", "tree_nodes",
-             "stream_overview", "footer_rows", "help_rows"):
+             "stream_overview", "footer_rows", "help_rows",
+             "strip_rows", "plan_pane", "node_rows", "run_overview",
+             "prompt_rows", "_step_key", "_sync_key"):
     reach = calls(pure)
     for forbidden in ("_launcher", "run_launcher", "append_audit",
                       "audit_writable", "do_wake", "do_ping",
@@ -3682,6 +3716,400 @@ review 1 is shown: $(cklad 32 '[t["name"] for t in steps]')"; ok
 [[ $(cklad 32 '[t["status"] for t in steps]') == "['current']" ]] \
   || fail "FR-052: mid review 1 the one step is not current"; ok
 
+# =====================================================================
+# The terminal UI over this rework's read model (FR-051, FR-053,
+# FR-054, and §6.3's own tree, keys and detail content)
+#
+# Headless, exactly as the FR-021 to FR-029 block above: the module is
+# imported and `render`, `strip_rows` and `apply_key` are driven over
+# the ladder fixture's own snapshot, so no case needs a terminal.
+# =====================================================================
+# One PR group with everything §6.3's Overview reads: a stored TL;DR,
+# a recorded title, state, branch and head, and one open MAJOR finding
+# beside the two agent calls the ledger above already gave pr31. The
+# TL;DR file is written directly here because FR-046's own case above
+# drives bin/gsp's writer; this block is the READER's.
+printf 'Fix round 1 of #31 on acp/o; 1 MAJOR open from round 1\n' \
+  > "$CKVC/pr31-cockpit-tldr.txt"
+printf '{"pr":31,"findings":[{"id":"F-1","status":"open",
+"severity":"MAJOR"},{"id":"F-2","status":"taken","severity":"MINOR"}]}\n' \
+  > "$CKVC/case/pr31.json"
+python3 "$CKH" record-pr "$CKVC" 31 --title 'pin the FR-052 ladder' \
+  --state OPEN --branch feat/ladder --head beef123 \
+  || fail "FR-054: the fixture record-pr failed"; ok
+
+# --- §6.3: the tree is project -> PR group -> step -> agent call -----
+ckcase "§6.3/FR-022: the tree does not hold steps and agent
+calls" "$CKV_L" <<'PY'
+ident = "%s/pr31" % s["projects"][0]["id"]
+u["step"] = 0
+rows = m.tree_nodes(s, u)
+kinds = {r["kind"] for r in rows}
+assert {"project", "run", "step", "stream"} <= kinds, sorted(kinds)
+# The PR group's own row carries its title, its state and its finish
+# time where those are recorded, beside the id every address is built
+# from (§6.3, FR-048).
+group = next(r for r in rows if r["id"] == ident)
+assert "pr31" in group["name"], group["name"]
+assert "pin the FR-052 ladder" in group["name"], group["name"]
+assert "open" in group["name"], group["name"]
+# Every recorded and certain-next step is a row under it, in ladder
+# order, and each carries §6.7's own glyph rather than a stream's.
+steps = [r for r in rows if r["kind"] == "step"
+         and r["parent"] == ident]
+assert [r["name"] for r in steps] == ["review 1", "fix 1", "review 2",
+                                      "ready", "skeptic"], steps
+assert [r["word"] for r in steps] == ["done", "current", "pending",
+                                      "pending", "pending"], steps
+assert steps[0]["symbol"] == m.STEP_SYMBOL["done"], steps[0]
+assert steps[1]["symbol"] == m.STEP_SYMBOL["current"], steps[1]
+# An agent call is hidden until its step is expanded, and then carries
+# the role that ran (§6.3's "a call's own attempts hidden until
+# expanded" is the level below it).
+assert not [r for r in rows if r["kind"] == "agent"], rows
+opened = m.copy_ui_state(u)
+opened["expanded"].add(steps[1]["id"])
+calls = [r for r in m.tree_nodes(s, opened) if r["kind"] == "agent"]
+assert [r["name"] for r in calls] == ["pr-fix"], calls
+assert calls[0]["parent"] == steps[1]["id"], calls[0]
+assert calls[0]["depth"] == 3, calls[0]
+# ...and the step and the call are reachable at FR-017's own address,
+# so the row the TUI shows and the id `inspect` takes are one string.
+assert steps[1]["id"] in m.walk(s), steps[1]["id"]
+assert calls[0]["id"] in m.walk(s), calls[0]["id"]
+# The finish time joins the title and the state on the row once one
+# has been recorded, and is absent while the run is still going -
+# pr31 has a live step, so §5.12 withholds the inferred value.
+run = next(r for p in s["projects"] for r in p["runs"]
+           if r["id"] == "pr31")
+assert run["finished"]["grade"] == "unknown", run["finished"]
+done = dict(run, finished=m.val("2026-12-01T10:00:00+00:00",
+                                "reported"))
+assert "2026-12-01T10:00" in m.group_name(done), m.group_name(done)
+PY
+
+# --- FR-053: the step strip, pure, selectable, wrapping -------------
+ckcase "FR-053: the step strip is not §6.7's" "$CKV_L" <<'PY'
+ident = "%s/pr31" % s["projects"][0]["id"]
+run = next(r for p in s["projects"] for r in p["runs"]
+           if r["id"] == "pr31")
+u["selected"] = ident
+u["tab"] = "Plan"
+u["step"] = 0
+# §6.7's shape: connected boxes, one per recorded or certain-next step,
+# done, current and pending each with its own glyph.
+rows = m.strip_rows(run["steps"], u, 120, 0)
+assert len(rows) == 1, rows
+text = "".join(c["text"] for c in rows[0])
+join = m.mark(m.JOIN_MARK, u)
+assert text.count(join) == 4, (join, text)
+for want, status in (("review 1", "done"), ("fix 1", "current"),
+                     ("ready", "pending")):
+    assert "[%s %s]" % (m.STEP_SYMBOL[status][0], want) in text, (want,
+                                                                  text)
+assert text.startswith("> ["), text
+# FR-053: the strip reaches the screen through the same pure `render`,
+# character for character, and the driver adds nothing of its own.
+width = m.tree_width(120, "split")
+pane = [r[width + 1:] for r in m.render(s, u, 120, 40)]
+assert any(text[:60] in r for r in pane), (text, pane)
+# FR-053/§6.4: at 45 columns it WRAPS onto a second row rather than
+# truncating a box, and the selection is still on the screen.
+narrow = m.strip_rows(run["steps"], u, 45, 3)
+assert len(narrow) > 1, narrow
+flat = ["".join(c["text"] for c in r) for r in narrow]
+assert any("> [" in r for r in flat), flat
+for row in flat:
+    assert len(row) <= 45 or len(narrow) == 1, (row, flat)
+for want in ("review 1", "fix 1", "review 2", "ready", "skeptic"):
+    assert want in "\n".join(flat), (want, flat)
+# ...and a strip taller than the room it has follows the selection
+# rather than losing it.
+tiny = m.strip_rows(run["steps"], u, 20, 4, 1)
+assert len(tiny) == 1, tiny
+assert "skeptic" in "".join(c["text"] for c in tiny[0]), tiny
+# `[` and `]` move the selection, and it wraps past neither end.
+plan = m.copy_ui_state(u)
+assert m.apply_key(plan, "[", s)["step"] == 0, "wrapped before the first"
+walked = plan
+for _ in range(9):
+    walked = m.apply_key(walked, "]", s)
+last = len(run["steps"]) - 1
+assert walked["step"] == last, (walked["step"], last)
+assert m.apply_key(walked, "]", s)["step"] == last, "wrapped past"
+assert m.apply_key(walked, "[", s)["step"] == last - 1, walked
+# §6.6: the keys belong to the Plan tab, and the footer offers them
+# there and nowhere else (FR-023's "the keys that apply right now").
+other = m.copy_ui_state(u)
+other["tab"] = "Overview"
+assert m.apply_key(other, "]", s)["step"] == u["step"], "moved off Plan"
+foot = "\n".join("".join(c["text"] for c in r)
+                 for r in m.footer_rows(u, 120))
+assert "[/] step" in foot, foot
+assert "[/] step" not in "\n".join(
+    "".join(c["text"] for c in r)
+    for r in m.footer_rows(other, 120)), "offered off the Plan tab"
+# §6.5/§6.7: the ASCII fallback renders the same three states in
+# words, and no glyph of either table survives it.
+flat = state(ascii_only=True, color=False)
+flat["tab"] = "Plan"
+flat["selected"] = ident
+plain = "\n".join(m.render(s, flat, 120, 40))
+for glyph in {p[0] for p in m.STEP_SYMBOL.values()} | {m.JOIN_MARK[0]}:
+    assert glyph not in plain, glyph
+assert m.JOIN_MARK[1] in plain, plain
+for word in m.STEP_WORD.values():
+    assert word in plain, (word, plain)
+assert len("\n".join(m.render(s, flat, 120, 40)).encode("ascii"))
+# §6.4: every band renders a rectangular grid over the new tree, and
+# the wrapped strip is on the screen where the pane is.
+for w, h in ((160, 40), (119, 30), (80, 30), (45, 24), (40, 12)):
+    box = m.render(s, u, w, h)
+    assert len(box) == h and all(len(r) == w for r in box), (w, h)
+detail = m.copy_ui_state(u)
+detail["detail"] = True
+small = m.render(s, detail, 45, 24)
+assert any("fix 1" in r for r in small), small
+assert m.selected_id(m.tree_nodes(s, detail), detail) == ident, detail
+PY
+
+# --- FR-053/§6.7: the selected box's own detail ----------------------
+ckcase "FR-053: a selected box does not show its own times" "$CKV_L" \
+  <<'PY'
+run = next(r for p in s["projects"] for r in p["runs"]
+           if r["id"] == "pr31")
+plan = m.copy_ui_state(u)
+plan["tab"] = "Plan"
+plan["step"] = 0
+text = "\n".join("".join(c["text"] for c in r)
+                 for r in m.plan_pane(run, plan, 100))
+# §6.7: start, finish, duration, outcome, the agent calls under it
+# with their session ids, and its recorded events.
+for want in ("step", "status", "started", "finished", "duration",
+             "outcome", "agents", "recorded events"):
+    assert want in text, (want, text)
+assert "pr-review" in text and "s1" in text, text
+assert "done" in text, text
+# A certain-next PENDING box shows no times at all (FR-052).
+plan["step"] = len(run["steps"]) - 1
+pend = "\n".join("".join(c["text"] for c in r)
+                 for r in m.plan_pane(run, plan, 100))
+assert "certain next step" in pend, pend
+assert "started" not in pend, pend
+assert "duration" not in pend, pend
+# A step with a running call reads `running` where it has no finish.
+live = next(t for t in run["steps"] if t["status"] == "current")
+assert m.step_finish(live) in ("running",
+                               live["finished"]["value"]), live
+PY
+
+# --- FR-054: Overview's own fields, and the agents view -------------
+ckcase "FR-054: Overview does not carry the rework's fields" "$CKV_L" \
+  <<'PY'
+ident = "%s/pr31" % s["projects"][0]["id"]
+u["selected"] = ident
+u["tab"] = "Overview"
+run = next(r for p in s["projects"] for r in p["runs"]
+           if r["id"] == "pr31")
+text = "\n".join("".join(c["text"] for c in r)
+                 for r in m.run_overview(run, 100))
+for want in ("tldr", "pr title", "pr state", "branch", "head",
+             "rounds", "findings", "verdict", "skeptic", "agents"):
+    assert want in text, (want, text)
+assert "Fix round 1 of #31" in text, text
+assert "pin the FR-052 ladder" in text, text
+assert "OPEN" in text and "feat/ladder" in text, text
+assert "beef123" in text, text
+# One open MAJOR finding, counted BY SEVERITY out of the case file -
+# and the taken MINOR is not open, so it is not counted.
+assert "MAJOR=1" in text, text
+assert "MINOR" not in text, text
+# §5.11: both agents, each with its role, its provider/model pin, its
+# session id and what it is doing.
+for want in ("pr-review", "pr-fix", "acp/o", "s1", "s2"):
+    assert want in text, (want, text)
+assert "round 1" in text, text
+# ...and the same Overview reaches the screen through `render`.
+width = m.tree_width(120, "split")
+pane = "\n".join(r[width + 1:] for r in m.render(s, u, 120, 44))
+assert "MAJOR=1" in pane, pane
+assert "s1" in pane, pane
+# An agent call's own node carries §5.11's row, and its Log tab the
+# §5.13 prompt view - scrollable, and redacted before it got here.
+step = next(t for t in run["steps"] if t["agents"])
+call = step["agents"][0]
+one = "\n".join("".join(c["text"] for c in r)
+                for r in m.call_overview(call, 100))
+for want in ("role", "model", "session", "doing"):
+    assert want in one, (want, one)
+prompt = "\n".join("".join(c["text"] for c in r)
+                   for r in m.prompt_rows(call, 100))
+for want in ("recipe", "version", "provider/model", "max turns",
+             "context limit", "brief"):
+    assert want in prompt, (want, prompt)
+PY
+
+# --- FR-049/§5.13: the prompt view, scrollable and redacted ---------
+# §11.1's own scenario: a fixture brief carrying a secret shape. The
+# brief reaches the view off the lane's recorded argv, so the mask is
+# §5.8's single pattern set and not a second one here.
+CKV_PV="$CK/v2prompt"; CKV_PVC="$CK/v2promptcache"
+CKV_BRIEF="audit the sync refusal with sk-notarealkey0123"
+mkdir -p "$CKV_PV/p-pr33" "$CKV_PVC/retro"
+{ printf 'launch: gsp=%s\n' "$CK/bin/gsp-fixture"
+  printf 'launch: args=loop 33 %q\n' "$CKV_BRIEF"
+  printf 'launch: started=%s\n' "$CKV_T0"
+} > "$CKV_PV/p-pr33/log"
+: > "$CKV_PV/p-pr33/status"
+( export LAUNCH_DIR="$CKV_PV" LAUNCH_GSP="$CK/bin/gsp-fixture"
+  export GSP_REPO=agabuza/goose-config GSP_CACHE="$CKV_PVC"
+  python3 "$CKH" record-launch "$CKV_PV/p-pr33" p-pr33 \
+    "$CK/bin/gsp-fixture" "$CKV_T0" -- loop 33 "$CKV_BRIEF" ) \
+  || fail "FR-049: the prompt fixture's record-launch failed"; ok
+ckrow "$(( CK_NOW - 600 ))" loop p-run-33 pr-review acp/o ok 0 30 \
+      - loop 33 1 s9 > "$CKV_PVC/retro/ledger.tsv"
+ckcase "FR-049: the prompt view is not redacted, or does not
+scroll" "$CKV_PV" <<'PY'
+run = next(r for p in s["projects"] for r in p["runs"]
+           if r["id"] == "pr33")
+step = next(t for t in run["steps"] if t["agents"])
+call = step["agents"][0]
+rows = m.prompt_rows(call, 70)
+text = "\n".join("".join(c["text"] for c in r) for r in rows)
+# §5.8's mask, over the brief the argv recorded: the shape is gone and
+# the mask says which shape it was.
+assert "sk-notarealkey0123" not in text, text
+assert "<redacted:vendor-key>" in text, text
+assert "audit the sync refusal" in text, text
+# ...and the pane SCROLLS: the preview is driven off the UI's own
+# offset, which `tab` hands to `j`/`k` (§6.6), and never past the end.
+ident = "%s/%s" % (run["id"], step["id"])
+addr = "%s/%s/%s" % (s["projects"][0]["id"], ident, call["id"])
+view = m.copy_ui_state(u)
+view["expanded"] |= {s["projects"][0]["id"],
+                     "%s/pr33" % s["projects"][0]["id"],
+                     "%s/%s" % (s["projects"][0]["id"], ident)}
+view["selected"] = addr
+view["tab"] = "Log"
+nodes = m.tree_nodes(s, view)
+assert addr in [r["id"] for r in nodes], [r["id"] for r in nodes]
+top = m.preview_rows(view, nodes, addr, 70, 4)
+view["focus"] = "preview"
+moved = m.apply_key(view, "j", s)
+assert moved["scroll"] == 1, moved["scroll"]
+assert moved["selected"] == addr, "j moved the tree, not the pane"
+down = m.preview_rows(moved, nodes, addr, 70, 4)
+assert down != top, "the pane did not scroll"
+assert m.apply_key(moved, "k", s)["scroll"] == 0
+assert m.apply_key(view, "k", s)["scroll"] == 0, "scrolled past the top"
+far = m.copy_ui_state(view)
+far["scroll"] = 9999
+rows = m.preview_rows(far, nodes, addr, 70, 4)
+assert len(rows) == 4, rows
+assert any("".join(c["text"] for c in r).strip() for r in rows), rows
+PY
+
+# --- FR-051: `H`, the history toggle, and §5.15's order -------------
+# One lane finished two days ago and one finished a minute ago, in one
+# project: the default view holds the recent one, `H` holds both.
+CKV_H="$CK/v2hist"
+mkdir -p "$CKV_H"
+for _p in 71:172800 72:60; do
+  _d="$CKV_H/h-pr${_p%%:*}"; _a=${_p#*:}
+  mkdir -p "$_d"
+  { printf 'launch: gsp=%s\n' "$CK/bin/gsp-fixture"
+    printf 'launch: args=loop %s\n' "${_p%%:*}"
+    printf 'launch: started=%s\n' "$(ckiso $(( CK_NOW - _a )))"
+    printf 'gsp: case file: %s/case/pr%s.json\n' "$CKVC" "${_p%%:*}"
+  } > "$_d/log"
+  printf 'exit=0\nDONE\n' > "$_d/status"
+done; unset _p _d _a
+ckcase "FR-051: H does not reveal the history, or the order is not
+§5.15's" "$CKV_H" <<'PY'
+groups = [r for p in s["projects"] for r in p["runs"]]
+hidden = [r for r in groups if not r["shown"]]
+assert [r["id"] for r in hidden] == ["pr71"], groups
+off = m.copy_ui_state(u)
+off["history"] = False
+on = m.copy_ui_state(u)
+on["history"] = True
+ids_off = {r["id"] for r in m.tree_nodes(s, off) if r["kind"] == "run"}
+ids_on = {r["id"] for r in m.tree_nodes(s, on) if r["kind"] == "run"}
+name = "%s/pr71" % s["projects"][0]["id"]
+assert name not in ids_off, ids_off
+assert name in ids_on, ids_on
+assert "%s/pr72" % s["projects"][0]["id"] in ids_off, ids_off
+# FR-051: nothing is dropped from the DOCUMENT - only the view is
+# filtered - so the hidden group still carries every field.
+assert hidden[0]["pr"]["value"] == 71, hidden[0]
+# ...and the header counts what the filter is holding back.
+assert s["counts"]["hidden"] == 1, s["counts"]
+# `H` is the key, and `h` keeps its own meaning of collapse (§6.6).
+toggled = m.apply_key(u, "H", s)
+assert toggled["history"] is True, toggled
+assert "history" in toggled["status"], toggled["status"]
+assert m.apply_key(toggled, "H", s)["history"] is False
+assert m.apply_key(u, "h", s)["history"] is False, "h toggled history"
+# ...and the heading says so while it is on, so the view is never
+# silently wider than the operator thinks.
+heading = "".join(c["text"] for c in m.tree_heading(toggled, 60))
+assert "H history" in heading, heading
+# §5.15's order: running first, then the attention states oldest
+# evidence first, then the rest most recent first, history last.
+def ranked(groups):
+    return [g["class"]["value"] for g in m.group_order(groups)]
+
+
+fake = [
+    {"id": "pr1", "class": m.val("finished", "inferred"), "shown": True,
+     "newest_at": m.val(m.epoch_to_iso(100.0), "inferred"),
+     "streams": []},
+    {"id": "pr2", "class": m.val("running", "inferred"), "shown": True,
+     "newest_at": m.val(m.epoch_to_iso(50.0), "inferred"),
+     "streams": []},
+    {"id": "pr3", "class": m.val("needs-owner", "inferred"),
+     "shown": True,
+     "newest_at": m.val(m.epoch_to_iso(80.0), "inferred"),
+     "streams": []},
+    {"id": "pr4", "class": m.val("finished", "inferred"),
+     "shown": False,
+     "newest_at": m.val(m.epoch_to_iso(900.0), "inferred"),
+     "streams": []},
+    {"id": "pr5", "class": m.val("finished", "inferred"), "shown": True,
+     "newest_at": m.val(m.epoch_to_iso(200.0), "inferred"),
+     "streams": []},
+]
+assert [g["id"] for g in m.group_order(fake)] == ["pr2", "pr3", "pr5",
+                                                  "pr1", "pr4"], ranked(
+    fake)
+PY
+
+# --- §6.3: the header's own four counts -----------------------------
+ckcase "§6.3/FR-023: the header does not carry §5.15's
+counts" "$CKV_L" <<'PY'
+u["selected"] = m.selected_id(m.tree_nodes(s, u), u)
+head = m.render(s, u, 160, 30)[0]
+counts = s["counts"]
+assert counts["running"], counts
+assert "running %d" % counts["running"] in head, (head, counts)
+assert "attn %d" % s["attention"] in head, head
+# A count another row can be read for never costs the project and the
+# run the columns no row can be read for (FR-023).
+for width in (40, 45, 79):
+    narrow = "".join(c["text"]
+                     for c in m.header_cells(s, u, width,
+                                             u["selected"]))
+    assert len(narrow) == width, (width, narrow)
+    assert narrow.rstrip().endswith("attn %d" % s["attention"]), (
+        width, narrow)
+    assert "live" in narrow, (width, narrow)
+    assert u["selected"].split("/")[0][:1] in narrow, (width, narrow)
+# ...and the counts the header prints are the snapshot's own, over the
+# same classes the default view filters on (FR-051).
+assert set(counts) == {"running", "waiting", "attention",
+                       "hidden"}, counts
+PY
+
 # --- FR-051: the default view, over §2.7's measured shape -----------
 # 525 streams: 349 finished, 127 failed, 49 needs-owner, 0 running,
 # every one of them older than the window - so the default view holds
@@ -3826,7 +4254,8 @@ ok
 
 unset -f ckvlane ckvq ckladdr cklad ckbig
 unset CKV CKVC CKV_T0 CKV_TLDR CKV_TL CKV_RO CKV_GH CKV_L CKV_LC
-unset CKV_525 CKV_525C CKV_OLD CKV_CLEAN
+unset CKV_525 CKV_525C CKV_OLD CKV_CLEAN CKV_H
+unset CKV_PV CKV_PVC CKV_BRIEF
 
 # --- FR-038: the skill and README text, and the credit -------------
 grep -q 'gsp cockpit' "$repo/skills/gsp-operator/SKILL.md" \
