@@ -818,17 +818,54 @@ nothing beyond that is guessed.
 
 **A lane with no launch record is still attributable.** Every lane
 started before `launch.json` existed - the majority of the corpus -
-used to fold into one `unattributed` row. It no longer does: the lane's
-own log already carries an absolute cache path in lines no record is
-needed for (`case file: <path>/case/pr<N>.json`, a review round's
-destination, a spec loop's checkpoint), so the cache is inferred from
-the first of those and the lane is grouped under the real project and
-the real PR, with the cache graded `inferred` and the repository half
-left `unknown` because no such line names one. Only a lane whose log
-carries neither is `unattributed`. A spec-linked command's first
-argument is read as a spec id only when it *looks* like one - a
-relative path or a slug - so a free-text brief no longer becomes a run
-named after its own first word.
+used to fold into one `unattributed` row. It no longer does, in three
+steps, each weaker than the one above it and each saying which it was.
+
+First, the lane's own log already carries an absolute cache path in
+lines no record is needed for (`case file: <path>/case/pr<N>.json`, a
+review round's destination, a spec loop's checkpoint). Only a line
+`gsp` itself printed is read - one beginning with the `gsp: ` prefix -
+so a path quoted inside the `launch: args=` header, or echoed back by
+a reviewer's own captured output, is never read as a cache however
+closely its shape matches. The matched path is made absolute and `~`
+expanded before anything is compared to it, so one cache spelled two
+ways is one project and two caches whose directories happen to share a
+name are never one.
+
+Second, a project is the pair (repository, canonical cache), and the
+repository half is not inferable from any such line - no file under any
+cache records it. So a recordless lane takes the `GSP_REPO` of any
+*recorded* lane sharing its canonical cache, graded `inferred`. One
+repository is one project, rather than the real one sitting beside two
+`unknown` rows for the same cache.
+
+Third, for a lane neither reaches: `GSP_RUN_ID` is the timestamp and
+pid of the `gsp` the launcher ran, the pid is in `gsp`'s own
+`starting command` line and the timestamp is the `launch: started=`
+header, so the two together name the run id, and that id selects the
+`incidents.log` and `retro/ledger.tsv` rows carrying it - whose own PR
+column names the run. Where such a row names no PR, which is what a
+`specpr`, `specloop` or `impl` run writes, it still proves which cache
+the run wrote into, so the lane joins that project and keeps the name
+its own command resolved. Only a lane carrying neither line, or whose
+reconstructed id matches no row at all, honestly stays `unattributed`,
+and the snapshot counts that residue apart from what the three steps
+attributed rather than hiding it.
+
+Those two header lines are read by *line* and not by byte: `launch:
+args=` carries the operator's whole brief - over six kilobytes on some
+of them - and `launch: started=` is the line after it, so any byte
+budget wide enough for a short brief silently truncates mid-header on a
+long one and loses both halves of the join at once.
+
+A spec-linked command's first argument is read as a spec id only when
+it *looks* like one - a relative path or a slug - so a free-text brief
+no longer becomes a run named after its own first word; and a
+path-shaped one then resolves to the id the document at that path
+declares, read out of the lane's own checkout, so one specification is
+one run rather than `ENS-GSP-COCKPIT-001` beside a slugified path for
+the same file. Where the checkout cannot be read there, the run is the
+file's own base name.
 
 **The default view is active work.** A group is shown when it is
 running, waiting, suspected-stalled or waiting for you, or when it
@@ -841,8 +878,19 @@ view is hiding.
 
 **The screen, and the keys.** Two panes. On the left the tree above,
 one row per node: a symbol, the name, a compact state and the age of
-the last progress event, with a PR group's row also carrying its title
-and state. Running groups come first, then the ones waiting on you -
+the last progress event. A PR group's row reads
+`#<N> <title> <state> <finish time>` - the title immediately after the
+number, so a narrow row truncates the *title* in place and leaves the
+state and the time visible - and a project's row reads `owner/repo`
+where a repo is known, the id staying what every address is built
+from. An age reads in one format wherever it appears - `45s`, `1h30m`,
+`30h00m`, `6d16h` - and the column is sized to that format rather than
+the string being cut to the column. A PR group's own compact state is
+its PR's where a `sync` has recorded one terminal (`merged`, `closed`),
+then a recorded success later than its own recorded failure, then the
+worst-first rollup of its streams; the failing stream keeps its own
+`failed` row, visible underneath, either way. Running groups come
+first, then the ones waiting on you -
 oldest evidence first - then the rest by recency, and the history `H`
 reveals sits last, newest first; a row may move as a refresh
 reclassifies it, the selection and the expansion do not. Above the
@@ -851,25 +899,36 @@ snapshot is live, and the four counts; below it, that run's state and
 its own stored TL;DR.
 
 On the right, four tabs. **Overview** is everything recorded about the
-selected node - for a PR group the TL;DR, the title, number and state,
-the branch and head, the round count, the open findings by severity,
-the last verdict and the last Skeptic verdict, and every agent that
+selected node - for a PR group it opens with the same step strip
+**Plan** draws, and then the TL;DR, the title, number and state, the
+branch and head, the round count, the open findings by severity, the
+last verdict and the last Skeptic verdict, and every agent that
 touched the run with its role, its provider/model and its session id.
-**Plan**, for a PR group, is the step strip:
+**Plan**, for a PR group, is that strip alone, above the selected
+box's own detail:
 
     [✓ spec]──[✓ review 1]──[● fix 1]──
     [○ review 2]──[○ ready]──[○ skeptic]
 
-`[` and `]` move the selected box, stopping at either end rather than
-wrapping, and the box below shows its own start, finish, duration,
-outcome, the agent calls that ran under it and its recorded events. A
-pending box shows no times, because nothing has been recorded for it.
+`[` and `]` move the selected box from either tab, stopping at either
+end rather than wrapping, and the box below shows its own start,
+finish, duration, outcome, the agent calls that ran under it and its
+recorded events. A pending box shows no times, because nothing has
+been recorded for it. A step is `done` once every agent call that
+reached it carries a recorded end - its own evidence, not whether its
+group is still live - and where that leaves the ladder's own certain
+next step as where the group is, that box is the current one.
 **Log** on an agent call is that call's prompt, composed from the
 recipe file, the recipe's own `version:`, the parameters `gsp`
 resolved and the operator's own brief - redacted by the same pattern
 set a lane log is, and scrollable with `j`/`k` once `tab` moves the
-focus to the pane. **Events** is the node's own progress events,
-newest last.
+focus to the pane. For a call that has already ended, and so has no
+in-flight marker left, the `version:` is read from `fallback.log`'s own
+sixth column and the recipe file is inferred from the lane's checkout -
+except for a PR-review role, whose recipe may have run from a per-PR
+clone nothing recorded the path of, and which therefore reads
+`unknown` rather than a guess. **Events** is the node's own progress
+events, newest last.
 
 `j`/`k` move, `h`/`l` fold, `1`-`4` pick a tab, `/` searches, `!`
 filters to what needs attention, `H` shows the history, `p` pings,
@@ -886,12 +945,21 @@ and every fallback is driven headlessly by `tests/cockpit`.
 
 **The TL;DR and the in-flight record are written by `gsp`, not by the
 cockpit.** At each step boundary that already writes a round file, a
-checkpoint, a ready-ack or a Skeptic verdict, `gsp` composes one line
-of at most 150 characters from the facts it already holds and
-overwrites `$GSP_CACHE/pr<N>-cockpit-tldr.txt` with it; the cockpit
-only ever reads that file, which is why a later cache cleanup that
-removes the round file a line was composed from cannot blank a TL;DR
-already shown. And before each `goose run` starts, `gsp` appends one
+checkpoint, a ready-ack or a Skeptic verdict, `gsp` gathers the facts
+it already holds - the step, the PR, the provider/model of the newest
+call, the findings still open - and `libexec/gsp-cockpit` composes one
+line of at most 150 characters from them and overwrites
+`$GSP_CACHE/pr<N>-cockpit-tldr.txt`. A stored line always wins, and
+the cockpit never recomputes one, which is why a later cache cleanup
+that removes the round file a line was composed from cannot blank a
+TL;DR already shown. Where no line is stored at all - a lane older
+than those four call sites, which was every lane in the first live
+run - the cockpit composes the same line in memory for that one
+response, graded `inferred`, and `gsp cockpit sync` persists it the
+next time it covers that run. One function composes it either way, so
+the stored line and the composed one cannot drift apart, and the
+refresh path itself still writes nothing. And before each `goose run`
+starts, `gsp` appends one
 row to `$GSP_CACHE/retro/inflight.tsv` - the role, the recipe file and
 its version, the provider/model, the session id if one is known yet,
 and the same five correlation columns the end-of-call ledger row
@@ -910,10 +978,12 @@ and no title never erases a title an earlier site recorded.
 repo, narrowed to the PRs the tree names, behind a confirmation naming
 the repo and audited exactly like `wake`. It never runs from a refresh,
 makes no second call for a PR the one response already covered, and
-leaves every stored file byte-identical when `gh` fails. A PR group's
-finish time is its last recorded step's end, graded `inferred`, until a
-sync reports the PR merged or closed - then it is that `mergedAt` or
-`closedAt`, graded `reported`. `gsp clean <pr>` removes both new files
+leaves every stored file byte-identical when `gh` fails. It also
+persists any TL;DR the cockpit had to compose, that being a local
+write outside the refresh path. A PR group's finish time is its last
+recorded step's end, graded `inferred`, until a sync reports the PR
+merged or closed - then it is that `mergedAt` or `closedAt`, graded
+`reported`. `gsp clean <pr>` removes both new files
 with the rest of that PR's state; no new sweep class or schedule
 exists.
 

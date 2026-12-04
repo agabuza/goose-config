@@ -349,8 +349,11 @@ cklane orph-p239 "$CK_T0" "$CKA" loop 239
 printf '%s\n' 2147483646         > "$CKL/orph-p239/pid"
 cklane start-p240 "$CK_T0" "$CKA" loop 240
 cklane unlinked-1 "$CK_T0" "$CKA" gates
-cklane spec-1 "$CK_T0" "$CKA" build \
-  specs/features/gsp-cockpit/GSP_COCKPIT_SPECIFICATION.md
+# FR-058: a path-shaped token whose checkout cannot be read at that
+# path falls back to the file's OWN base name. The token names no file
+# this suite or any invoking directory holds, so the fallback is the
+# answer wherever the gate runs from.
+cklane spec-1 "$CK_T0" "$CKA" build specs/ck-fixture/NO_SUCH_SPEC.md
 cklane sf-p400 "$CK_T0" "$CKB" loop 400
 printf 'exit=0\nDONE\n'          > "$CKL/sf-p400/status"
 # A lane with no launch record at all: the pre-record class §5.1 puts
@@ -467,10 +470,11 @@ assert runs["fin-p235"][:3] == ("pr235", "pr", 235), runs["fin-p235"]
 assert runs["unlinked-1"][:2] == ("unlinked", "unlinked"), \
     runs["unlinked-1"]
 spec = runs["spec-1"]
-assert spec[1] == "spec" and spec[3].endswith("SPECIFICATION.md"), spec
-# A `/` cannot appear in an address component (§6.1), so the spec run's
-# id is slugged while the clause's own value stays verbatim.
+# FR-058: the checkout cannot be read at that path, so the run is the
+# file's own base name - never the slugified path §2.8 item 4 found.
+assert spec[1] == "spec" and spec[3] == "NO_SUCH_SPEC.md", spec
 assert "/" not in spec[0], spec[0]
+assert "ck-fixture" not in spec[0], spec[0]
 PY
 ok
 # FR-006: `gsp help`'s own usage lines are the authority for which
@@ -1803,7 +1807,11 @@ assert "pr235" in below, below
 group = next(r for p in s["projects"] for r in p["runs"]
              if r["id"] == "pr235")
 assert m.STATE_WORD[group["class"]["value"]] in below, below
-assert m.NO_TLDR in below, below
+# FR-059: a run with recorded facts and no stored line shows the line
+# the cockpit composed for it, graded inferred, in place of §5.10's
+# absence phrase (§2.8 item 5).
+assert group["tldr"]["value"] in below, (below, group["tldr"])
+assert group["tldr_stored"]["value"] is False, group["tldr_stored"]
 # The border column sits at the tree's own width, on every body row.
 bar = m.mark(m.BAR_MARK, u)
 for row in rows[2:-2]:
@@ -1818,7 +1826,8 @@ assert order == sorted(order), order
 # FR-022: a project, a run and a stream are on the tree, and an
 # attempt is HIDDEN until its stream is expanded.
 tree = [row[:width] for row in rows]
-assert any("pr235" in row for row in tree), tree
+# FR-062: a PR group's row leads with `#<N>`, the title behind it.
+assert any("#235" in row for row in tree), tree
 assert not any("row-1" in row for row in tree), tree
 u2 = state()
 u2["selected"] = sel("fin-p235")
@@ -2214,7 +2223,8 @@ pinged = m.apply_key(u, "p", s)
 assert pinged["action"] == {"kind": "ping",
                             "target": u["selected"]}, pinged["action"]
 assert "ping" in pinged["status"] and u["selected"] in pinged["status"]
-assert u["selected"] in m.render(s, pinged, 120, 30)[-2]
+assert any(u["selected"] in row
+           for row in m.render(s, pinged, 120, 30)[-3:])
 waked = m.apply_key(u, "w", s)
 assert waked["action"] is None, waked["action"]
 assert waked["confirm"], waked
@@ -2364,7 +2374,7 @@ for value in (node["state"]["value"], node["health"]["value"],
               node["progress"]["last"]["time"]):
     assert value in pane, (value, pane)
 # The id the TUI shows is the address `inspect` and `events` take.
-assert node["id"] in rows[-2], rows[-2]
+assert any(node["id"] in row for row in rows[-3:]), rows[-3:]
 assert m.walk(s)[node["id"]][0] == "stream", node["id"]
 PY
 
@@ -3706,15 +3716,22 @@ ckladdr lad-rev 32
    == "['review 1', 'fix 1', 'review 2', 'ready', 'skeptic']" ]] \
   || fail "FR-052: mid fix 1 the ladder is not review 1, fix 1 and the
 three certain next boxes: $(cklad 31 '[t["name"] for t in steps]')"; ok
+# FR-061: `fix 1`'s own one call carries a recorded end, so the step
+# is `done` on its own evidence and the certain-next `review 2` is
+# where the group now is - §2.8 item 7's `current` step whose call had
+# already finished.
 [[ $(cklad 31 '[t["status"] for t in steps]') \
-   == "['done', 'current', 'pending', 'pending', 'pending']" ]] \
-  || fail "FR-052: mid fix 1 the step statuses are
+   == "['done', 'done', 'current', 'pending', 'pending']" ]] \
+  || fail "FR-052/FR-061: mid fix 1 the step statuses are
 $(cklad 31 '[t["status"] for t in steps]')"; ok
 [[ $(cklad 32 '[t["name"] for t in steps]') == "['review 1']" ]] \
   || fail "FR-052: mid review 1 with no fix round yet, something after
 review 1 is shown: $(cklad 32 '[t["name"] for t in steps]')"; ok
-[[ $(cklad 32 '[t["status"] for t in steps]') == "['current']" ]] \
-  || fail "FR-052: mid review 1 the one step is not current"; ok
+# FR-061: and `review 1`'s own call has ended too, with no certain
+# next step after a review, so the group has no current step at all.
+[[ $(cklad 32 '[t["status"] for t in steps]') == "['done']" ]] \
+  || fail "FR-052/FR-061: after review 1's only call ended the step is
+not done: $(cklad 32 '[t["status"] for t in steps]')"; ok
 
 # =====================================================================
 # The terminal UI over this rework's read model (FR-051, FR-053,
@@ -3746,23 +3763,24 @@ u["step"] = 0
 rows = m.tree_nodes(s, u)
 kinds = {r["kind"] for r in rows}
 assert {"project", "run", "step", "stream"} <= kinds, sorted(kinds)
-# The PR group's own row carries its title, its state and its finish
-# time where those are recorded, beside the id every address is built
-# from (§6.3, FR-048).
+# FR-062/§6.3: the PR group's own row reads `#<N> <title>` as its
+# head, with its state and finish time in the TAIL the row keeps
+# visible - so a width budget truncates the title in place.
 group = next(r for r in rows if r["id"] == ident)
-assert "pr31" in group["name"], group["name"]
+assert group["name"].startswith("#31 "), group["name"]
 assert "pin the FR-052 ladder" in group["name"], group["name"]
-assert "open" in group["name"], group["name"]
+assert "open" in group["tail"], group["tail"]
+assert "pr31" not in group["name"], group["name"]
 # Every recorded and certain-next step is a row under it, in ladder
 # order, and each carries §6.7's own glyph rather than a stream's.
 steps = [r for r in rows if r["kind"] == "step"
          and r["parent"] == ident]
 assert [r["name"] for r in steps] == ["review 1", "fix 1", "review 2",
                                       "ready", "skeptic"], steps
-assert [r["word"] for r in steps] == ["done", "current", "pending",
+assert [r["word"] for r in steps] == ["done", "done", "current",
                                       "pending", "pending"], steps
 assert steps[0]["symbol"] == m.STEP_SYMBOL["done"], steps[0]
-assert steps[1]["symbol"] == m.STEP_SYMBOL["current"], steps[1]
+assert steps[2]["symbol"] == m.STEP_SYMBOL["current"], steps[2]
 # An agent call is hidden until its step is expanded, and then carries
 # the role that ran (§6.3's "a call's own attempts hidden until
 # expanded" is the level below it).
@@ -3777,15 +3795,15 @@ assert calls[0]["depth"] == 3, calls[0]
 # so the row the TUI shows and the id `inspect` takes are one string.
 assert steps[1]["id"] in m.walk(s), steps[1]["id"]
 assert calls[0]["id"] in m.walk(s), calls[0]["id"]
-# The finish time joins the title and the state on the row once one
-# has been recorded, and is absent while the run is still going -
-# pr31 has a live step, so §5.12 withholds the inferred value.
+# The finish time joins the state in the row's own tail once one has
+# been recorded, and is absent while the run is still going - pr31 has
+# a live step, so §5.12 withholds the inferred value.
 run = next(r for p in s["projects"] for r in p["runs"]
            if r["id"] == "pr31")
 assert run["finished"]["grade"] == "unknown", run["finished"]
 done = dict(run, finished=m.val("2026-12-01T10:00:00+00:00",
                                 "reported"))
-assert "2026-12-01T10:00" in m.group_name(done), m.group_name(done)
+assert "2026-12-01T10:00" in m.group_name(done)[1], m.group_name(done)
 PY
 
 # --- FR-053: the step strip, pure, selectable, wrapping -------------
@@ -3803,8 +3821,8 @@ assert len(rows) == 1, rows
 text = "".join(c["text"] for c in rows[0])
 join = m.mark(m.JOIN_MARK, u)
 assert text.count(join) == 4, (join, text)
-for want, status in (("review 1", "done"), ("fix 1", "current"),
-                     ("ready", "pending")):
+for want, status in (("review 1", "done"), ("fix 1", "done"),
+                     ("review 2", "current"), ("ready", "pending")):
     assert "[%s %s]" % (m.STEP_SYMBOL[status][0], want) in text, (want,
                                                                   text)
 assert text.startswith("> ["), text
@@ -3838,17 +3856,37 @@ last = len(run["steps"]) - 1
 assert walked["step"] == last, (walked["step"], last)
 assert m.apply_key(walked, "]", s)["step"] == last, "wrapped past"
 assert m.apply_key(walked, "[", s)["step"] == last - 1, walked
-# §6.6: the keys belong to the Plan tab, and the footer offers them
-# there and nowhere else (FR-023's "the keys that apply right now").
-other = m.copy_ui_state(u)
-other["tab"] = "Overview"
-assert m.apply_key(other, "]", s)["step"] == u["step"], "moved off Plan"
-foot = "\n".join("".join(c["text"] for c in r)
-                 for r in m.footer_rows(u, 120))
-assert "[/] step" in foot, foot
+# FR-063/§6.6: the keys belong to the step strip, which Overview now
+# opens with as well as Plan - so they move the selection from either
+# tab, and the footer offers them on both and nowhere else (FR-023's
+# "the keys that apply right now").
+over = m.copy_ui_state(u)
+over["tab"] = "Overview"
+assert m.apply_key(over, "]", s)["step"] == u["step"] + 1, "not moved"
+off = m.copy_ui_state(u)
+off["tab"] = "Events"
+assert m.apply_key(off, "]", s)["step"] == u["step"], "moved off strip"
+for tab in ("Plan", "Overview"):
+    here = m.copy_ui_state(u)
+    here["tab"] = tab
+    foot = "\n".join("".join(c["text"] for c in r)
+                     for r in m.footer_rows(here, 120, True))
+    assert "[/] step" in foot, (tab, foot)
 assert "[/] step" not in "\n".join(
     "".join(c["text"] for c in r)
-    for r in m.footer_rows(other, 120)), "offered off the Plan tab"
+    for r in m.footer_rows(off, 120, True)), "offered off the strip"
+# ...and never where no strip is drawn at all, whatever the tab.
+assert "[/] step" not in "\n".join(
+    "".join(c["text"] for c in r)
+    for r in m.footer_rows(over, 120, False)), "offered with no strip"
+# FR-063: Overview's own rows OPEN with the strip, above the TL;DR.
+pane_rows = m.node_rows("run", run, "Overview", over, m.tree_nodes(s, over),
+                        None, 70)
+first = "".join(c["text"] for c in pane_rows[0])
+assert "[" in first and "review 1" in first, first
+tldr_at = next(i for i, r in enumerate(pane_rows)
+               if "tldr" in "".join(c["text"] for c in r))
+assert tldr_at > 0, (tldr_at, first)
 # §6.5/§6.7: the ASCII fallback renders the same three states in
 # words, and no glyph of either table survives it.
 flat = state(ascii_only=True, color=False)
@@ -3897,7 +3935,7 @@ pend = "\n".join("".join(c["text"] for c in r)
 assert "certain next step" in pend, pend
 assert "started" not in pend, pend
 assert "duration" not in pend, pend
-# A step with a running call reads `running` where it has no finish.
+# A current step with no finish of its own reads `running`.
 live = next(t for t in run["steps"] if t["status"] == "current")
 assert m.step_finish(live) in ("running",
                                live["finished"]["value"]), live
@@ -4248,7 +4286,7 @@ names = {n.value for n in ast.walk(tree)
          if isinstance(n, ast.Constant) and isinstance(n.value, str)
          and "cockpit-" in n.value and len(n.value.split()) == 1}
 assert names == {"%s-cockpit-tldr.txt", "pr%s-cockpit-sync.json",
-                 ".cockpit-sync-", "cockpit-audit.log"}, sorted(names)
+                 ".cockpit-tmp-", "cockpit-audit.log"}, sorted(names)
 PY
 ok
 
@@ -4256,6 +4294,835 @@ unset -f ckvlane ckvq ckladdr cklad ckbig
 unset CKV CKVC CKV_T0 CKV_TLDR CKV_TL CKV_RO CKV_GH CKV_L CKV_LC
 unset CKV_525 CKV_525C CKV_OLD CKV_CLEAN CKV_H
 unset CKV_PV CKV_PVC CKV_BRIEF
+
+# =====================================================================
+# The 2026-12-04 polish (FR-057 to FR-065), one named scenario per
+# numbered item of §2.8
+#
+# Its own lanes root, its own two caches and its own fixture checkout,
+# so no case above reads a file this block writes. Offline exactly as
+# every case above: the checkout is a throw-away tree under $tmp, the
+# `gh` the sync case reaches is the shim, and no case here reads the
+# live corpus, the live cache or the live lanes root (FR-020).
+# =====================================================================
+CKP="$CK/polish"; CKPL="$CKP/lanes"
+# Item 1: two caches whose DIRECTORIES are named the same, under two
+# different canonical paths - so one basename can never collapse them.
+CKPA="$CKP/a/cache"; CKPB="$CKP/b/cache"
+CKPCO="$CKP/co"
+mkdir -p "$CKPL" "$CKPA/retro" "$CKPA/case" "$CKPB/retro" \
+         "$CKPCO/bin" "$CKPCO/recipes" "$CKPCO/specs/ck-polish"
+: > "$CKPCO/bin/gsp-fixture"; chmod 755 "$CKPCO/bin/gsp-fixture"
+printf 'version: 4.2.0\n' > "$CKPCO/recipes/pr-fix.yaml"
+printf 'version: 2.9.0\n' > "$CKPCO/recipes/pr-review.yaml"
+printf '# A fixture spec\n\n**Specification ID:** ENS-CKP-001\n' \
+  > "$CKPCO/specs/ck-polish/CKP_SPEC.md"
+CKP_T0=$(ckiso $(( CK_NOW - 7200 )))
+
+# ckplane <tag> <cache|none> <repo|none> <argv..> : one lane of this
+# tree. A `none` cache writes no launch record, which is §2.2's
+# majority class and FR-045/FR-057's whole subject.
+ckplane() {
+  local tag=$1 cache=$2 repo=$3; shift 3
+  local dir="$CKPL/$tag"
+  mkdir -p "$dir"
+  { printf 'launch: gsp=%s\n' "$CKPCO/bin/gsp-fixture"
+    printf 'launch: args='; printf '%q ' "$@"; printf '\n'
+    printf 'launch: started=%s\n' "$CKP_T0"
+  } > "$dir/log"
+  : > "$dir/status"
+  if [[ $cache != none ]]; then
+    # The record is written FROM the fixture checkout, so its own `cwd`
+    # is the tree FR-049 and FR-058 resolve against and no case here
+    # depends on the directory the gate was invoked from.
+    ( cd "$CKPCO" && export GSP_REPO="$repo" GSP_CACHE="$cache"
+      python3 "$CKH" record-launch "$dir" "$tag" \
+        "$CKPCO/bin/gsp-fixture" "$CKP_T0" -- "$@" )
+  fi
+}
+# ckpq <expression over s, projects, groups, streams>
+ckpq() {
+  python3 "$CKH" --root "$CKPL" --now "$CK_NOW" snapshot --json --all \
+    | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+projects, groups, streams = {}, {}, {}
+for p in s["projects"]:
+    projects[p["id"]] = p
+    for r in p["runs"]:
+        groups[r["id"]] = r
+        for t in r["streams"]:
+            streams[t["tag"]] = t
+print(eval(sys.argv[1]))' "$1"
+}
+
+# --- FR-005/FR-045: one project per (repo, canonical cache) ----------
+# Item 1. The record names its cache with a redundant `/./`, so only a
+# canonicalized comparison can match it to the recordless lane below.
+ckplane rec-a "$CKP/a/./cache" agabuza/goose-config loop 61
+printf 'exit=0\nDONE\n' > "$CKPL/rec-a/status"
+ckplane rec-b "$CKPB" agabuza/ensans-storefront loop 71
+printf 'exit=0\nDONE\n' > "$CKPL/rec-b/status"
+# A recordless lane naming the SAME cache absolutely: FR-045's own
+# evidence, on a `gsp: `-prefixed line.
+ckplane less-a none none loop 61
+printf 'gsp: case file: %s/case/pr61.json\n' "$CKPA" \
+  >> "$CKPL/less-a/log"
+printf 'exit=0\nDONE\n' > "$CKPL/less-a/status"
+# Item 2: the same path, quoted in the `launch: args=` header ALONE.
+ckplane args-only none none loop 62 "$CKPA/case/pr62.json"
+printf 'exit=0\nDONE\n' > "$CKPL/args-only/status"
+# Item 4: a path-shaped spec token the fixture checkout declares an id
+# at, reached through the `gsp=` header's own checkout.
+ckplane spec-id none none build specs/ck-polish/CKP_SPEC.md
+printf 'exit=0\nDONE\n' > "$CKPL/spec-id/status"
+# Item 3: both of FR-057's lines, and a row carrying the run id they
+# reconstruct. GSP_RUN_ID is `<date +%Y%m%d-%H%M%S>-<pid>` of the gsp
+# the lane exec'd (bin/gsp:95), so the id is built here the same way.
+CKP_PID=987654
+CKP_RID="$(date -d "@$(( CK_NOW - 7200 ))" +%Y%m%d-%H%M%S)-$CKP_PID"
+ckplane join-1 none none loop 63
+printf "gsp: starting command 'loop' (pid %s)\n" "$CKP_PID" \
+  >> "$CKPL/join-1/log"
+printf 'exit=0\nDONE\n' > "$CKPL/join-1/status"
+ckrow "$(ckiso $(( CK_NOW - 7100 )))" 4242 model pr-review ok - \
+      "$CKP_RID" loop pr-review 63 1 s-join > "$CKPA/incidents.log"
+# FR-057, the same lane shape with the brief the operator actually
+# sends. `launch: args=` carries the whole brief - 6,305 bytes on one
+# of the live lanes - and `launch: started=` is the line AFTER it, so a
+# header read bounded in BYTES loses the line and with it both of
+# FR-057's halves: 32 of the operator's 597 live streams read
+# `started=unknown` and joined nothing for exactly this reason. The
+# header block is the log's first three lines whatever the middle one
+# weighs, so this lane must attribute exactly as `join-1` does.
+CKP_LONG_PID=987655
+CKP_LONG_RID="$(date -d "@$(( CK_NOW - 7200 ))" +%Y%m%d-%H%M%S)-$CKP_LONG_PID"
+ckplane join-long none none loop 64 \
+  "$(python3 -c 'print("Fix round one of #64: " + "x" * 6000)')"
+[[ $(head -2 "$CKPL/join-long/log" | wc -c) -gt 4096 ]] \
+  || fail "FR-057: the long-brief fixture's own header does not reach
+past the byte bound it exists to cross"; ok
+printf "gsp: starting command 'loop' (pid %s)\n" "$CKP_LONG_PID" \
+  >> "$CKPL/join-long/log"
+printf 'exit=0\nDONE\n' > "$CKPL/join-long/status"
+ckrow "$(ckiso $(( CK_NOW - 7100 )))" 4243 model pr-review ok - \
+      "$CKP_LONG_RID" loop pr-review 64 1 s-long >> "$CKPA/incidents.log"
+# FR-057, the third shape: a row carrying the id and naming NO PR,
+# which is what a `specpr`, `specloop` or `impl` run writes - 122 of
+# the operator's own 210 residual streams. The row still proves which
+# cache the run wrote into, which is §5.1's project half, so the lane
+# joins that project and keeps the name its own command resolved. Only
+# a stream no row carries at all is FR-057's floor.
+CKP_SPEC_PID=987656
+CKP_SPEC_RID="$(date -d "@$(( CK_NOW - 7200 ))" +%Y%m%d-%H%M%S)-$CKP_SPEC_PID"
+ckplane join-spec none none specpr ENS-CKP-002 spec/ck-polish
+printf "gsp: starting command 'specpr' (pid %s)\n" "$CKP_SPEC_PID" \
+  >> "$CKPL/join-spec/log"
+printf 'exit=0\nDONE\n' > "$CKPL/join-spec/status"
+ckrow "$(ckiso $(( CK_NOW - 7100 )))" 4244 model spec-pr ok - \
+      "$CKP_SPEC_RID" specpr spec-pr - 1 s-spec >> "$CKPA/incidents.log"
+# ...and a lane carrying NEITHER line, which honestly stays
+# unattributed - FR-057's own floor.
+ckplane no-join none none gates
+printf 'exit=0\nDONE\n' > "$CKPL/no-join/status"
+
+# Item 1: two caches, one basename, two projects - and the recordless
+# lane sitting in the project its canonical cache already named.
+[[ $(ckpq 'len(s["projects"])') == 3 ]] \
+  || fail "FR-005: the fixture does not resolve to three projects
+(two caches plus the reserved bucket): $(ckpq 'sorted(projects)')"; ok
+[[ $(ckpq 'streams["less-a"]["id"].split("/")[0]') \
+   == $(ckpq 'streams["rec-a"]["id"].split("/")[0]') ]] \
+  || fail "FR-005: a recordless lane sharing the recorded lane's
+canonical cache is in a project of its own: $(ckpq 'sorted(projects)')"
+ok
+[[ $(ckpq 'projects[streams["less-a"]["id"].split("/")[0]]["repo"]["value"]') \
+   == agabuza/goose-config ]] \
+  || fail "FR-005: the repo half was not backfilled from the recorded
+stream sharing the canonical cache"; ok
+[[ $(ckpq 'streams["less-a"]["attribution"]["value"]') \
+   == backfilled-repo ]] \
+  || fail "FR-005: the backfill is not named in the stream's own
+attribution: $(ckpq 'streams["less-a"]["attribution"]')"; ok
+[[ $(ckpq 'streams["rec-a"]["id"].split("/")[0]') \
+   != $(ckpq 'streams["rec-b"]["id"].split("/")[0]') ]] \
+  || fail "FR-005: two caches with one basename collapsed into one
+project"; ok
+# ...and the ordinal §2.8 item 1 found is gone: every project id here
+# names a real, distinct cache.
+[[ -z $(ckpq '[p for p in projects if "~" in p]') \
+   || $(ckpq '[p for p in projects if "~" in p]') == "[]" ]] \
+  || fail "FR-005: a project id still carries the ~N ordinal §2.8
+item 1 measured: $(ckpq 'sorted(projects)')"; ok
+
+# --- FR-045: a cache is read only off a `gsp: `-prefixed line --------
+# Item 2. The same path, on the header line alone, attributes nothing.
+[[ $(ckpq 'streams["args-only"]["id"].split("/")[0]') == unattributed ]] \
+  || fail "FR-045: a path quoted in launch: args= was read as a cache
+(§2.8 item 2): $(ckpq 'streams["args-only"]["id"]')"; ok
+[[ $(ckpq 'streams["args-only"]["attribution"]["value"]') \
+   == unattributed ]] \
+  || fail "FR-045: the header-only lane is not counted as the residue
+it is"; ok
+# ...and the same path on a `gsp: `-prefixed line does attribute.
+[[ $(ckpq 'streams["less-a"]["attribution"]["grade"]') == inferred ]] \
+  || fail "FR-045: an inferred attribution is not graded inferred"; ok
+python3 - "$CK/cockpit_mod.py" <<'PY' \
+  || fail "FR-045: the prefix anchor and the canonical form do not hold"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+line = "gsp: case file: /c/gsp/case/pr9.json"
+assert mod.cache_hint(line) == ("/c/gsp", "9"), mod.cache_hint(line)
+# The three suffixes §5.1 names, each on a `gsp: `-prefixed line.
+for text in ("gsp: review round 2 -> /c/gsp/pr9-round2.md (recipe: x)",
+             "gsp: case file: /c/gsp/case/pr9.json",
+             "gsp: checkpoint /c/gsp/specloop-pr9.state"):
+    assert mod.cache_hint(text)[0] == "/c/gsp", text
+# ...and the same shapes on a line gsp did not print, which is §2.8
+# item 2: the header, and a reviewer's own echoed output.
+for text in ("launch: args=loop 9 /c/gsp/case/pr9.json",
+             "  cat /c/gsp/case/pr9.json",
+             "[reviewer] wrote /c/gsp/pr9-round2.md"):
+    assert mod.cache_hint(text) == (None, None), text
+# FR-045: the matched path is canonicalized before any comparison.
+assert mod.canon_path("~/x") == mod.canon_path(
+    __import__("os").path.expanduser("~/x"))
+assert mod.canon_path("/a/./b/../b") == "/a/b"
+PY
+ok
+
+# --- FR-057: the reconstructed-run-id join, and its floor -----------
+# Item 3.
+[[ $(ckpq 'streams["join-1"]["join_run_id"]["value"]') == "$CKP_RID" ]] \
+  || fail "FR-057: the run id was not reconstructed from the two lines:
+$(ckpq 'streams["join-1"]["join_run_id"]')"; ok
+[[ $(ckpq 'streams["join-1"]["id"].split("/")[1]') == pr63 ]] \
+  || fail "FR-057: the incidents.log row carrying that id did not name
+the run: $(ckpq 'streams["join-1"]["id"]')"; ok
+[[ $(ckpq 'streams["join-1"]["attribution"]["value"]') == run-id-join ]] \
+  || fail "FR-057: the join is not named in the stream's attribution"
+ok
+[[ $(ckpq 'streams["no-join"]["id"].split("/")[0]') == unattributed ]] \
+  || fail "FR-057: a stream carrying neither line did not stay
+unattributed"; ok
+# The same, over a header the operator's own brief pushes past any
+# byte bound: the `started=` line is still read, so the run id is
+# still reconstructed and the join still lands.
+[[ $(ckpq 'streams["join-long"]["started_log"]["value"]') == "$CKP_T0" ]] \
+  || fail "FR-057: a 6 KiB args= header lost the started= line after
+it: $(ckpq 'streams["join-long"]["started_log"]')"; ok
+[[ $(ckpq 'streams["join-long"]["join_run_id"]["value"]') \
+     == "$CKP_LONG_RID" ]] \
+  || fail "FR-057: the run id was not reconstructed behind a long
+brief: $(ckpq 'streams["join-long"]["join_run_id"]')"; ok
+[[ $(ckpq 'streams["join-long"]["id"].split("/")[1]') == pr64 ]] \
+  || fail "FR-057: the long-brief lane did not join to its own PR:
+$(ckpq 'streams["join-long"]["id"]')"; ok
+# A row carrying the id and naming no PR settles the PROJECT, and the
+# run keeps the name its own command resolved.
+[[ $(ckpq 'streams["join-spec"]["id"].split("/")[0]') \
+     == "$(ckpq 'streams["rec-a"]["id"].split("/")[0]')" ]] \
+  || fail "FR-057: a lane whose row names no PR did not join the
+project whose cache carried the row: $(ckpq 'streams["join-spec"]["id"]')"
+ok
+[[ $(ckpq 'streams["join-spec"]["id"].split("/")[1]') == ENS-CKP-002 ]] \
+  || fail "FR-057: the PR-less join renamed the run instead of leaving
+it its own: $(ckpq 'streams["join-spec"]["id"]')"; ok
+[[ $(ckpq 'streams["join-spec"]["attribution"]["value"]') \
+     == run-id-join ]] \
+  || fail "FR-057: the PR-less join is not named in the attribution"; ok
+# FR-057: the residue is counted APART from the newly-attributed
+# classes, so the floor is visible as a floor (§5.1).
+[[ $(ckpq 's["attribution_counts"]["run-id-join"]') == 3 ]] \
+  || fail "FR-057: the join is not counted in the snapshot"; ok
+# Three: the header-only lane, the lane with neither join line, and
+# the spec lane, whose run resolves but whose cache nothing names -
+# `unattributed` is a PROJECT bucket, never a refusal to read the run.
+[[ $(ckpq 's["attribution_counts"]["unattributed"]') == 3 ]] \
+  || fail "FR-057: the unattributed residue is not counted separately:
+$(ckpq 's["attribution_counts"]')"; ok
+python3 - "$CK/cockpit_mod.py" <<'PY' \
+  || fail "FR-057: the reconstruction or the match does not hold"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+log = "gsp: starting command 'loop' (pid 42)\n"
+assert mod.starting_pid(log) == "42", mod.starting_pid(log)
+assert mod.starting_pid("launch: args=loop 9 (pid 42)") is None
+# A stream missing EITHER line reconstructs nothing.
+assert mod.reconstruct_run_id("2026-12-04T01:00:00+00:00", "") is None
+assert mod.reconstruct_run_id(None, log) is None
+got = mod.reconstruct_run_id("2026-12-04T01:00:00+00:00", log)
+assert got.endswith("-42"), got
+assert mod.RUN_ID_SHAPE.match(got), got
+# The pid half is exact; the stamp half is bounded by the named slack.
+assert mod.run_id_matches(got, got)
+assert not mod.run_id_matches(got.replace("-42", "-43"), got)
+stamp = mod.RUN_ID_SHAPE.match(got).group("stamp")
+assert not mod.run_id_matches("20991231-235959-42", got)
+assert mod.run_id_matches("%s-42" % stamp, got)
+assert not mod.run_id_matches("", got)
+# FR-057's three answers are three: a PR, a match naming none, and no
+# match at all - and only the last keeps a stream `unattributed`.
+assert mod.JOIN_NO_PR == ""
+assert mod.JOIN_NO_PR is not None
+PY
+ok
+python3 - "$CK/cockpit_mod.py" "$CKPL/join-long/log" <<'PY' \
+  || fail "FR-057: the header read is not bounded by LINES"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+# The three header lines, read whole, out of a file whose second line
+# alone is wider than any byte prefix a refresh would take.
+text = mod.read_head_lines(sys.argv[2], mod.HEAD_LINES, mod.LOG_HEAD)
+gsp, args, started = mod.read_headers(text)
+assert gsp and args and started, (bool(gsp), bool(args), started)
+assert len(args) > 4096, len(args)
+assert mod.starting_pid(text) == "987655", mod.starting_pid(text)
+# The LINE budget is what bounds it: four lines in, four lines out.
+assert len(mod.read_head_lines(sys.argv[2], 2, mod.LOG_HEAD)
+           .splitlines()) == 2
+# ...and the byte cap is still the bound a log with no newline needs,
+# so neither budget can be removed in favour of the other.
+assert len(mod.read_head_lines(sys.argv[2], mod.HEAD_LINES, 10)
+           .splitlines()) == 1
+assert mod.read_head_lines(sys.argv[2] + ".nope", 4, 10) is None
+PY
+ok
+
+# --- FR-006/FR-058: a path-shaped token is its document's own id -----
+# Item 4.
+[[ $(ckpq 'streams["spec-id"]["id"].split("/")[1]') == ENS-CKP-001 ]] \
+  || fail "FR-058: a build lane naming a spec path did not resolve to
+the id the document declares: $(ckpq 'streams["spec-id"]["id"]')"; ok
+[[ $(ckpq 'groups["ENS-CKP-001"]["spec"]["value"]') == ENS-CKP-001 ]] \
+  || fail "FR-058: the group's own spec value is not the declared id"
+ok
+python3 - "$CK/cockpit_mod.py" "$CKPCO" <<'PY' \
+  || fail "FR-058: the id lookup or its fall-back does not hold"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+root = sys.argv[2]
+token = "specs/ck-polish/CKP_SPEC.md"
+assert mod.spec_id_at(token, (root,)) == "ENS-CKP-001"
+# FR-058: the checkout cannot be read there, so the file's OWN base
+# name answers - never the slugified path (§2.8 item 4).
+assert mod.spec_id_at(token, ()) == "CKP_SPEC.md"
+assert mod.spec_id_at("specs/x/NOPE.md", (root,)) == "NOPE.md"
+run = mod.resolve_run(["build", token], (root,))
+assert run["id"] == "ENS-CKP-001", run
+assert "/" not in run["id"], run
+# The same lookup bin/gsp performs: the declaration, and nothing else.
+assert mod.SPEC_ID_LINE.search(
+    "**Specification ID:** ENS-X-001").group(1) == "ENS-X-001"
+PY
+ok
+
+# --- FR-046/FR-059: one composer, the fallback, and sync's write ----
+# Item 5. ONE composition: `bin/gsp`'s step-boundary write reaches
+# `compose_tldr` through `write-tldr`, and the fallback calls the same
+# function - so this case drives both ends against one shape.
+python3 - "$CK/cockpit_mod.py" <<'PY' \
+  || fail "FR-046/FR-059: the one TL;DR composer does not hold"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+got = mod.compose_tldr("Review round 2", "#248", "claude-sonnet-5",
+                       "1 MAJOR")
+assert got == ("Review round 2 of #248 on claude-sonnet-5;"
+               " 1 MAJOR open"), got
+# Each half is optional; the step and the label are not.
+assert mod.compose_tldr("Ready check", "#9", None, None) \
+    == "Ready check of #9"
+assert mod.compose_tldr(None, "#9", "x", "y") is None
+assert mod.compose_tldr("Fix round 1", None, None, None) is None
+# The cap, and one line: a 300-character step cannot widen a row.
+long = mod.compose_tldr("x" * 300, "#9", None, None)
+assert len(long) == mod.TLDR_MAX, len(long)
+assert "\n" not in mod.compose_tldr("a\nb", "#9", None, None)
+# BLOCKER first, which is the order the operator triages in.
+assert mod.findings_phrase({"MINOR": 2, "BLOCKER": 1}) \
+    == "1 BLOCKER, 2 MINOR"
+assert mod.findings_phrase({}) is None
+assert mod.findings_phrase(None) is None
+# §5.10's phrase per ladder rung, so a composed line reads like a
+# stored one for every step bin/gsp writes at.
+for kind, want in (("review", "Review round 2"), ("fix", "Fix round 2"),
+                   ("ready", "Ready check"),
+                   ("skeptic", "Skeptic run")):
+    step = mod.new_step(kind, 2 if kind in ("review", "fix") else None,
+                        mod.STEP_DONE)
+    assert mod.tldr_step_text(step) == want, (kind,
+                                              mod.tldr_step_text(step))
+PY
+ok
+# FR-046: and bin/gsp composes NOTHING of its own - it hands the facts
+# to the helper, which is the whole of the Skeptic's point on PR #255.
+grep -q 'write-tldr' "$repo/bin/gsp" \
+  || fail "FR-046: bin/gsp does not reach the helper's write-tldr arm"
+ok
+! grep -qF '${open:+; $open open}' "$repo/bin/gsp" \
+  || fail "FR-046: bin/gsp still composes §5.10's line in shell, so the
+stored line and FR-059's composed one can drift"; ok
+! grep -qF '${line:0:150}' "$repo/bin/gsp" \
+  || fail "FR-046: bin/gsp still caps the line itself, so the cap has
+two implementations"; ok
+# Item 5: a run with recorded facts and no stored line shows one the
+# cockpit composed, graded inferred, and says it is not stored.
+ckrow "$(( CK_NOW - 600 ))" loop "$CKP_T0" pr-review acp/o ok 0 30 \
+      - loop 61 2 s61 > "$CKPA/retro/ledger.tsv"
+printf '{"pr":61,"findings":[{"id":"F-1","status":"open",
+"severity":"MAJOR"}]}\n' > "$CKPA/case/pr61.json"
+[[ ! -e $CKPA/pr61-cockpit-tldr.txt ]] \
+  || fail "FR-059: the fixture already stores a TL;DR"; ok
+CKP_TL=$(ckpq 'groups["pr61"]["tldr"]["value"]')
+[[ $CKP_TL == "Review round 2 of #61 on acp/o; 1 MAJOR open" ]] \
+  || fail "FR-059: the composed line is not §5.10's own shape: $CKP_TL"
+ok
+[[ $(ckpq 'groups["pr61"]["tldr"]["grade"]') == inferred ]] \
+  || fail "FR-059: a composed line is not graded inferred"; ok
+[[ $(ckpq 'groups["pr61"]["tldr_stored"]["value"]') == False ]] \
+  || fail "FR-059: a composed line reads as a stored one"; ok
+# FR-059: and the refresh path wrote NOTHING - the file is still not
+# there after two snapshots over the same fixture.
+ckpq 'len(groups)' > /dev/null
+[[ ! -e $CKPA/pr61-cockpit-tldr.txt ]] \
+  || fail "FR-059: a refresh persisted the composed line, which §5.9
+forbids"; ok
+# ...then `sync` persists it, being already outside the refresh path.
+cat > "$CKP/gh-reply.json" <<'JSON'
+[{"number": 61, "title": "the polish group", "state": "OPEN",
+  "headRefName": "b61", "headRefOid": "h61",
+  "mergedAt": null, "closedAt": null}]
+JSON
+mkdir -p "$CKP/gh"
+cat > "$CKP/gh/gh" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$CKP_CALLS"
+[[ $1 == pr && $2 == list ]] || exit 1
+cat "$CKP_REPLY"
+EOF
+chmod 755 "$CKP/gh/gh"
+CKP_REPLY="$CKP/gh-reply.json" CKP_CALLS="$CKP/gh-calls.txt" \
+  PATH="$CKP/gh:$PATH" python3 "$CKH" --root "$CKPL" --now "$CK_NOW" \
+  sync --confirm agabuza/goose-config > "$CKP/sync.txt" 2>&1 \
+  || fail "FR-059: the fixture sync failed: $(cat "$CKP/sync.txt")"; ok
+export CKP_REPLY CKP_CALLS
+[[ $(wc -l < "$CKP/gh-calls.txt") == 1 ]] \
+  || fail "FR-059: the persisting sync made more than one gh call"; ok
+[[ -s $CKPA/pr61-cockpit-tldr.txt ]] \
+  || fail "FR-059: sync did not persist the composed line"; ok
+grep -qx "$CKP_TL" "$CKPA/pr61-cockpit-tldr.txt" \
+  || fail "FR-059: sync stored a line other than the composed one:
+$(cat "$CKPA/pr61-cockpit-tldr.txt")"; ok
+[[ $(stat -c '%a' "$CKPA/pr61-cockpit-tldr.txt") == 600 ]] \
+  || fail "FR-059: the persisted line is not mode 600"; ok
+[[ $(ckpq 'groups["pr61"]["tldr_stored"]["value"]') == True ]] \
+  || fail "FR-059: the persisted line still reads as composed"; ok
+# ...and a later refresh whose FACTS changed still shows the stored
+# line, which is why §5.10 calls it stable across refreshes.
+ckrow "$(( CK_NOW - 60 ))" loop "$CKP_T0" skeptic acp/other ok 0 9 \
+      - loop 61 - s62 >> "$CKPA/retro/ledger.tsv"
+[[ $(ckpq 'groups["pr61"]["tldr"]["value"]') == "$CKP_TL" ]] \
+  || fail "FR-059: a stored line was recomposed after the facts moved:
+$(ckpq 'groups["pr61"]["tldr"]["value"]')"; ok
+[[ $(ckpq 'groups["pr61"]["tldr"]["grade"]') == inferred ]] \
+  || fail "FR-046: the stored line is not graded inferred"; ok
+
+# --- FR-060/§5.17: a PR group's class, and its precedence -----------
+# Item 6. A merged PR with one stream at exit=143: the GROUP reads
+# merged, the stream's own row stays failed and visible under it.
+ckplane merge-a "$CKPA" agabuza/goose-config loop 64
+printf 'exit=143 SIGTERM\nDONE\n' > "$CKPL/merge-a/status"
+ckplane merge-b "$CKPA" agabuza/goose-config loop 64
+printf 'exit=0\nDONE\n' > "$CKPL/merge-b/status"
+python3 "$CKH" record-pr "$CKPA" 64 --title 'the merged one' \
+  --state MERGED --merged-at "$(ckiso $(( CK_NOW - 120 )))" \
+  || fail "FR-060: the fixture record-pr failed"; ok
+[[ $(ckpq 'groups["pr64"]["class"]["value"]') == merged ]] \
+  || fail "FR-060: a merged PR's group still reads
+$(ckpq 'groups["pr64"]["class"]"]' 2>/dev/null || true)
+$(ckpq 'groups["pr64"]["class"]["value"]') (§2.8 item 6)"; ok
+[[ $(ckpq 'groups["pr64"]["class_basis"]["value"]') == "sync merged" ]] \
+  || fail "FR-060: the class does not name the clause that settled it"
+ok
+[[ $(ckpq 'streams["merge-a"]["state"]["value"]') == failed ]] \
+  || fail "FR-060: the failing stream's own row moved, which §5.17
+forbids"; ok
+# ...and the tree row the operator reads carries the group's own class.
+ckcase "FR-060: the group row does not carry its own class" "$CKPL" \
+  <<'PY'
+group = next(r for p in s["projects"] for r in p["runs"]
+             if r["id"] == "pr64")
+ident = next("%s/pr64" % p["id"] for p in s["projects"]
+             for r in p["runs"] if r["id"] == "pr64")
+u["expanded"].add(ident)
+rows = m.tree_nodes(s, u)
+row = next(r for r in rows if r["id"] == ident)
+assert row["state"] == "merged", row
+assert m.STATE_WORD["merged"] == "merged", m.STATE_WORD
+assert m.STATE_SYMBOL["merged"], m.STATE_SYMBOL
+# The failing stream is still there, under it, still failed.
+kid = next(r for r in rows if r["parent"] == ident
+           and r["name"] == "merge-a")
+assert kid["state"] == "failed", kid
+# §5.15: merged and closed are terminal, so the window can hide them.
+assert "merged" in m.TERMINAL_CLASSES, m.TERMINAL_CLASSES
+assert "closed" in m.TERMINAL_CLASSES, m.TERMINAL_CLASSES
+PY
+# FR-060 clause 2: no sync, a failing stream, and a later clean step
+# that postdates its failure - the later step's outcome is the class.
+ckplane later-a "$CKPA" agabuza/goose-config loop 65
+printf 'exit=1\nDONE\n' > "$CKPL/later-a/status"
+ckrow "$(( CK_NOW - 5000 ))" loop "$CKP_T0" pr-review acp/o error 1 30 \
+      - loop 65 1 s65 >> "$CKPA/retro/ledger.tsv"
+ckrow "$(( CK_NOW - 30 ))" loop "$CKP_T0" ready acp/o ok 0 9 \
+      - loop 65 - s66 >> "$CKPA/retro/ledger.tsv"
+[[ $(ckpq 'groups["pr65"]["class"]["value"]') == finished ]] \
+  || fail "FR-060: a clean ready-ack postdating the failure did not
+outrank it: $(ckpq 'groups["pr65"]["class"]["value"]')"; ok
+[[ $(ckpq 'groups["pr65"]["class_basis"]["value"]') == "step ready: ok" ]] \
+  || fail "FR-060: the class does not name the step that settled it:
+$(ckpq 'groups["pr65"]["class_basis"]["value"]')"; ok
+[[ $(ckpq 'streams["later-a"]["state"]["value"]') == failed ]] \
+  || fail "FR-060: the failing stream's own row moved under clause 2"
+ok
+# FR-060 clause 3: with neither, the worst-first rollup is unchanged.
+python3 - "$CK/cockpit_mod.py" <<'PY' \
+  || fail "FR-060: the three clauses are not §5.17's precedence"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+assert mod.group_class_of(["failed", "running"], {}, []) \
+    == ("failed", "streams worst-first")
+assert mod.group_class_of(["running"], {}, []) \
+    == ("running", "streams worst-first")
+assert mod.group_class_of([], {}, []) == (None, None)
+# A synced terminal state outranks every stream state.
+for state, want in (("MERGED", "merged"), ("CLOSED", "closed")):
+    got = mod.group_class_of(["failed"], {"state": state}, [])
+    assert got == (want, "sync %s" % want), got
+# ...and an OPEN sync does not: it is not a terminal state.
+assert mod.group_class_of(["failed"], {"state": "OPEN"}, [])[0] \
+    == "failed"
+
+
+def step(name, at, outcome, status=mod.STEP_DONE):
+    s = mod.new_step(name, None, status)
+    s["finished"] = mod.val(mod.epoch_to_iso(at), "inferred")
+    s["outcome"] = mod.val(outcome, "reported")
+    return s
+
+
+bad = step("review", 1000.0, "error")
+# A later successful step outranks the recorded failure; an earlier
+# one, an unsuccessful one and an unfinished one do not.
+assert mod.group_class_of(["failed"], {},
+                          [bad, step("ready", 2000.0, "ok")]) \
+    == ("finished", "step ready: ok")
+assert mod.group_class_of(["failed"], {},
+                          [bad, step("ready", 500.0, "ok")])[0] \
+    == "failed"
+assert mod.group_class_of(["failed"], {},
+                          [bad, step("ready", 2000.0, "error")])[0] \
+    == "failed"
+assert mod.group_class_of(
+    ["failed"], {},
+    [bad, step("ready", 2000.0, "ok", mod.STEP_CURRENT)])[0] == "failed"
+# §5.17: with no recorded failure there is no time to outrank, so the
+# worst-first rollup stands rather than a success being read over it.
+assert mod.group_class_of(["failed"], {},
+                          [step("ready", 2000.0, "ok")])[0] == "failed"
+assert mod.newest_step([], True) == (None, None)
+PY
+ok
+
+# --- FR-061/§5.16: a step is done on its own recorded evidence -------
+# Item 7. A LIVE group whose last step's only call carries a recorded
+# end: the step is done, and its certain-next step is where the group
+# now is - §2.8 item 7's `fix 1` reading `current` at 01:58:10.
+ckplane live-66 "$CKPA" agabuza/goose-config loop 66
+printf '%s\n' "$CK_LIVE" > "$CKPL/live-66/pid"
+ckrow "$(( CK_NOW - 400 ))" loop "$CKP_T0" pr-review acp/o ok 0 30 \
+      - loop 66 1 s-r66 >> "$CKPA/retro/ledger.tsv"
+ckrow "$(( CK_NOW - 200 ))" loop "$CKP_T0" pr-fix acp/o ok 0 30 \
+      - loop 66 1 s-f66 >> "$CKPA/retro/ledger.tsv"
+[[ $(ckpq 'groups["pr66"]["class"]["value"]') == running ]] \
+  || fail "FR-061: the fixture group is not live, so the case proves
+nothing: $(ckpq 'groups["pr66"]["class"]["value"]')"; ok
+CKP_S66='[t["status"] for t in groups["pr66"]["steps"]]'
+[[ $(ckpq '[t["name"] for t in groups["pr66"]["steps"]]') \
+   == "['review 1', 'fix 1', 'review 2', 'ready', 'skeptic']" ]] \
+  || fail "FR-052: the fixture ladder is not the five boxes"; ok
+[[ $(ckpq "$CKP_S66") \
+   == "['done', 'done', 'current', 'pending', 'pending']" ]] \
+  || fail "FR-061: a step whose only call has ended does not read done
+inside a live group: $(ckpq "$CKP_S66")"; ok
+# ...and a group GENUINELY mid-step is unchanged: its call has no
+# recorded end, so its own step still reads current.
+ckplane mid-67 "$CKPA" agabuza/goose-config loop 67
+printf '%s\n' "$CK_LIVE" > "$CKPL/mid-67/pid"
+ckrow "$(( CK_NOW - 400 ))" loop "$CKP_T0" pr-review acp/o ok 0 30 \
+      - loop 67 1 s-r67 >> "$CKPA/retro/ledger.tsv"
+mkdir -p "$CKPA/retro"
+ckrow "$(ckiso $(( CK_NOW - 100 )))" pr-fix "$CKPCO/recipes/pr-fix.yaml" \
+      acp/o "" 4.2.0 - loop 67 1 - > "$CKPA/retro/inflight.tsv"
+CKP_S67='[t["status"] for t in groups["pr67"]["steps"]]'
+[[ $(ckpq "$CKP_S67") \
+   == "['done', 'current', 'pending', 'pending', 'pending']" ]] \
+  || fail "FR-061: a group genuinely mid-step changed:
+$(ckpq "$CKP_S67")"; ok
+python3 - "$CK/cockpit_mod.py" <<'PY' \
+  || fail "FR-061: step_ended does not read the end-of-call row"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+step = mod.new_step("fix", 1, mod.STEP_CURRENT)
+# A step no call reached has no evidence of its own either way.
+assert mod.step_ended(step) is False
+ended = mod.new_call(1, "pr-fix", "a/b", "s", "2026-12-04T01:00:00Z",
+                     "2026-12-04T01:01:00Z", 60, "ok", 0, False, "d",
+                     mod.prompt_view(None, None, None, None, None))
+running = mod.new_call(2, "pr-fix", "a/b", None,
+                       "2026-12-04T01:02:00Z", None, None, None, None,
+                       True, "d",
+                       mod.prompt_view(None, None, None, None, None))
+step["agents"] = [ended]
+assert mod.step_ended(step) is True
+# §5.16: the END-OF-CALL ledger row, not merely the marker's removal -
+# a call with no recorded finish leaves the step unfinished.
+step["agents"] = [ended, running]
+assert mod.step_ended(step) is False
+marker_gone = dict(ended, finished=mod.unknown())
+step["agents"] = [marker_gone]
+assert mod.step_ended(step) is False
+PY
+ok
+
+# --- FR-062/§6.3: the title leads the row, the project reads a repo --
+# Item 8.
+ckcase "FR-062: the row does not lead with the title" "$CKPL" <<'PY'
+group = next(r for p in s["projects"] for r in p["runs"]
+             if r["id"] == "pr64")
+project = next(p for p in s["projects"] for r in p["runs"]
+               if r["id"] == "pr64")
+head, tail = m.group_name(group)
+assert head.startswith("#64 "), head
+assert "the merged one" in head, head
+assert "merged" in tail, tail
+assert head.index("#64") < head.index("the merged one"), head
+# A spec-only group keeps its spec id, having no title to place.
+spec_group = next(r for p in s["projects"] for r in p["runs"]
+                  if r["kind"] == "spec")
+assert m.group_name(spec_group)[0] == spec_group["id"], spec_group
+# FR-062: a project row's displayed name is `owner/repo` where a repo
+# is known, and the id itself is unchanged as the row's address.
+assert m.project_label(project) == "agabuza/goose-config"
+assert "+" in project["id"], project["id"]
+rows = m.tree_nodes(s, u)
+row = next(r for r in rows if r["id"] == project["id"])
+assert row["name"] == "agabuza/goose-config", row
+assert row["id"] == project["id"], row
+# ...and the project's own id where no repo is known.
+bare = next(p for p in s["projects"] if p["id"] == "unattributed")
+assert m.project_label(bare) == "unattributed", bare
+# FR-062: the title is truncated IN PLACE - state and time stay
+# visible where the row has room for both.
+ident = "%s/pr64" % project["id"]
+u2 = m.copy_ui_state(u)
+u2["expanded"].add(project["id"])
+long_title = dict(group, pr_title=m.val("x" * 200, "reported"))
+wide = m.row_cells({"id": ident, "kind": "run", "depth": 1,
+                    "name": m.group_name(long_title)[0],
+                    "tail": m.group_name(long_title)[1],
+                    "state": "merged", "word": None, "symbol": None,
+                    "age": 10, "open": True}, 160, ident, u2)
+text = "".join(c["text"] for c in wide)
+assert len(text) == 160, len(text)
+assert "#64" in text, text
+assert m.mark(m.ELLIPSIS, u2) in text, text
+for want in ("merged", m.group_name(long_title)[1].split("  ")[-1]):
+    assert want in text, (want, text)
+PY
+
+# --- FR-064/§6.3: one age format, never sliced ----------------------
+# Item 10.
+python3 - "$CK/cockpit_mod.py" <<'PY' \
+  || fail "FR-064: the age format is not §6.3's one format"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+# §2.8 item 10's own four fixtures.
+for seconds, want in ((45, "45s"), (90 * 60, "1h30m"),
+                      (30 * 3600, "30h00m"), (160 * 3600, "6d16h")):
+    assert mod.age_text(seconds) == want, (seconds,
+                                           mod.age_text(seconds))
+    # ...each shown WHOLE, never missing a trailing unit character.
+    cell = mod.age_cell(seconds)
+    assert want in cell, (want, cell)
+    assert cell.strip() == want, (want, cell)
+    assert cell[-1] == want[-1], (want, cell)
+# The four thresholds, at their own boundaries.
+assert mod.age_text(59) == "59s" and mod.age_text(60) == "1m00s"
+assert mod.age_text(3599) == "59m59s"
+assert mod.age_text(3600) == "1h00m"
+assert mod.age_text(48 * 3600 - 1) == "47h59m"
+assert mod.age_text(48 * 3600) == "2d00h"
+assert mod.age_text(None) == mod.UNKNOWN
+# The column is sized to the format's own longest output, which is
+# what §2.8 item 10's `153h33` was the absence of.
+assert mod.AGE_WIDTH == len("999d23h"), mod.AGE_WIDTH
+for seconds in (0, 59, 60, 3599, 3600, 48 * 3600 - 1, 48 * 3600,
+                365 * 86400):
+    assert len(mod.age_cell(seconds)) >= mod.AGE_WIDTH, seconds
+assert len(mod.age_cell(None)) == mod.AGE_WIDTH
+PY
+ok
+ckcase "FR-064: a row's age is sliced to fit its column" "$CKPL" <<'PY'
+# The row pays for a longer age out of the NAME, so no row loses its
+# trailing unit character at any width §6.4 renders.
+for seconds in (45, 90 * 60, 30 * 3600, 160 * 3600):
+    want = m.age_text(seconds)
+    for width in (40, 45, 80, 120, 160):
+        row = m.row_cells({"id": "p/r", "kind": "run", "depth": 1,
+                           "name": "a" * 80, "tail": "open",
+                           "state": "running", "word": None,
+                           "symbol": None, "age": seconds,
+                           "open": None}, width, "p/r", u)
+        text = "".join(c["text"] for c in row)
+        assert len(text) == width, (width, len(text))
+        assert text.rstrip().endswith(want), (width, want, text)
+PY
+
+# --- FR-049/§5.13: an ENDED call's version and recipe file ----------
+# Item 11.
+ckrow "$(ckiso $(( CK_NOW - 400 )))" pr-review acp/o ok 0 2.9.0 \
+      - loop 66 1 s-r66 > "$CKPA/fallback.log"
+ckrow "$(ckiso $(( CK_NOW - 200 )))" pr-fix acp/o ok 0 4.2.0 \
+      - loop 66 1 s-f66 >> "$CKPA/fallback.log"
+CKP_CALLS6="groups[\"pr66\"][\"steps\"]"
+[[ $(ckpq "$CKP_CALLS6[1][\"agents\"][0][\"prompt\"][\"version\"][\"value\"]") \
+   == 4.2.0 ]] \
+  || fail "FR-049: an ended call's version was not read from
+fallback.log's own sixth column (§2.8 item 11)"; ok
+[[ $(ckpq "$CKP_CALLS6[1][\"agents\"][0][\"prompt\"][\"recipe\"][\"value\"]") \
+   == "$CKPCO/recipes/pr-fix.yaml" ]] \
+  || fail "FR-049: an ended non-review call's recipe_file was not
+inferred from the stream's own checkout"; ok
+# ...and a PR-REVIEW role reads its version the same way and
+# `recipe_file: unknown`, its recipe having possibly run from a per-PR
+# clone whose path nothing recorded.
+[[ $(ckpq "$CKP_CALLS6[0][\"agents\"][0][\"prompt\"][\"version\"][\"value\"]") \
+   == 2.9.0 ]] \
+  || fail "FR-049: an ended review call's version was not read"; ok
+[[ $(ckpq "$CKP_CALLS6[0][\"agents\"][0][\"prompt\"][\"recipe\"][\"grade\"]") \
+   == unknown ]] \
+  || fail "FR-049: a PR-review role's ended call guessed a recipe_file"
+ok
+python3 - "$CK/cockpit_mod.py" "$CKPCO" <<'PY' \
+  || fail "FR-049: the version join or the recipe inference is wrong"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ck", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+root = sys.argv[2]
+# A role whose recipe the checkout holds; a PR-review role never.
+assert mod.recipe_guess((root,), "pr-fix").endswith("pr-fix.yaml")
+assert mod.recipe_guess((root,), "pr-review") is None
+assert mod.recipe_guess((root,), "no-such-recipe") is None
+assert mod.recipe_guess((), "pr-fix") is None
+assert mod.recipe_guess((root,), None) is None
+rows = [{"at": 100.0, "recipe": "pr-fix", "version": "4.2.0",
+         "round": 1, "session": "s1"},
+        {"at": 900.0, "recipe": "pr-fix", "version": "5.0.0",
+         "round": 2, "session": "s2"}]
+# The session id matches on both sides, so no clock comparison at all.
+assert mod.call_version(rows, "pr-fix", "s2", None) == "5.0.0"
+# Else the nearest row inside the named slack, and nothing outside it.
+assert mod.call_version(rows, "pr-fix", None, 110.0) == "4.2.0"
+assert mod.call_version(rows, "pr-fix", None, 5000.0) is None
+assert mod.call_version(rows, "ready", None, 110.0) is None
+assert mod.call_version([], "pr-fix", "s1", 100.0) is None
+# FR-049: this unit writes no per-call prompt file - `fallback.log` is
+# a file bin/gsp already writes, read by position like every other.
+assert mod.FALLBACK_NAME == "fallback.log"
+PY
+ok
+
+# --- FR-063/§6.3: Overview opens with the step strip ----------------
+# Item 9. The strip §6.7 draws on Plan, now the first content of a PR
+# group's Overview too, with `[`/`]` selecting it from either tab.
+ckcase "FR-063: Overview does not open with the step strip" "$CKPL" \
+  <<'PY'
+group = next(r for p in s["projects"] for r in p["runs"]
+             if r["id"] == "pr66")
+ident = next("%s/pr66" % p["id"] for p in s["projects"]
+             for r in p["runs"] if r["id"] == "pr66")
+over = m.copy_ui_state(u)
+over["selected"] = ident
+over["tab"] = m.TABS[0]
+over["step"] = 0
+nodes = m.tree_nodes(s, over)
+rows = m.node_rows("run", group, m.TABS[0], over, nodes, None, 90)
+flat = ["".join(c["text"] for c in r) for r in rows]
+# The strip is first, and the TL;DR and the fields are below it.
+assert flat[0].lstrip("> ").startswith("["), flat[0]
+assert "review 1" in flat[0], flat[0]
+tldr_at = next(i for i, r in enumerate(flat) if r.startswith("tldr"))
+assert tldr_at > 0, (tldr_at, flat[:4])
+for want in ("pr ", "state ", "findings "):
+    assert any(r.startswith(want) for r in flat), (want, flat)
+# ...and it is the SAME strip Plan draws, from the same function.
+picked = m.step_index(over, group)
+strip = ["".join(c["text"] for c in r)
+         for r in m.strip_rows(group["steps"], over, 90, picked,
+                               m.STRIP_ROWS)]
+assert flat[:len(strip)] == strip, (flat[:len(strip)], strip)
+# `[`/`]` move the selection from Overview, and the index Plan reads
+# is the one they moved.
+moved = m.apply_key(over, "]", s)
+assert moved["step"] == 1, moved["step"]
+assert m.step_index(moved, group) == 1, moved
+plan = m.copy_ui_state(moved)
+plan["tab"] = m.TABS[3]
+assert m.step_index(plan, group) == 1, plan
+assert m.apply_key(moved, "[", s)["step"] == 0, "did not move back"
+# ...and the strip on the screen is the one the pane holds.
+pane = m.render(s, moved, 140, 40)
+width = m.tree_width(140, "split")
+assert any("[" in r[width + 1:] and "fix 1" in r[width + 1:]
+           for r in pane), pane
+PY
+
+# --- FR-065: every item of §2.8 carries a fixture here --------------
+# The live check itself is the PR body's (FR-065); what this gate can
+# assert is that each of the eleven items is covered above, by its own
+# named case, so a later change cannot quietly drop one.
+python3 - "$repo/tests/cockpit" <<'PY' \
+  || fail "FR-065: an item of §2.8 has no fixture in this file"
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+for item in range(1, 12):
+    assert "# Item %d" % item in text, item
+for fr in range(57, 65):
+    assert "FR-0%d" % fr in text, fr
+PY
+ok
+unset -f ckplane ckpq
+unset CKP CKPL CKPA CKPB CKPCO CKP_T0 CKP_PID CKP_RID CKP_TL CKP_CALLS6
+unset CKP_LONG_PID CKP_LONG_RID CKP_SPEC_PID CKP_SPEC_RID
+unset CKP_REPLY CKP_CALLS CKP_S66 CKP_S67
 
 # --- FR-038: the skill and README text, and the credit -------------
 grep -q 'gsp cockpit' "$repo/skills/gsp-operator/SKILL.md" \
