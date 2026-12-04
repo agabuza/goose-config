@@ -351,16 +351,104 @@ CACHE_HINTS = (
 )
 
 
+# FR-045 (revised): the prefix `note()` writes. §2.8 item 2 measured
+# the cost of not checking which line carried the match - an operator
+# brief quoting `~/.cache/gsp-goose-config/pr168-round3...` inside the
+# `launch: args=` header, and a reviewer's own echoed output, each
+# became a project of its own. Only a line beginning with this exact
+# prefix is `gsp` speaking (`bin/gsp`'s `note()`), so only such a line
+# names a cache.
+NOTE_PREFIX = "gsp: "
+
+
+def canon_path(path):
+    """FR-045 (revised): absolute, `~` expanded, no `..` - the form
+    every cache comparison is made in, so one cache spelled two ways is
+    one project and not two (§5.1, OD-GSP-COCKPIT-001-022).
+
+    `realpath` is deliberately NOT used: it would read the filesystem,
+    and a cache that no longer exists must still canonicalize to the
+    same string it always did so a finished lane keeps its project.
+    """
+    if not path:
+        return None
+    return os.path.normpath(os.path.abspath(os.path.expanduser(str(path))))
+
+
 def cache_hint(log_text):
-    """FR-045: (cache, pr) from the FIRST matching cache-path suffix in
-    the stream's own log, and (None, None) where it carries none.
+    """FR-045: (canonical cache, pr) from the FIRST matching cache-path
+    suffix carried by a `gsp: `-PREFIXED line of the stream's own log,
+    and (None, None) where it carries none.
+
+    The prefix test is the whole of §2.8 item 2's fix: a path quoted in
+    the `launch: args=` header or echoed back by a reviewer's captured
+    output matches the suffix exactly as readily as `gsp`'s own output,
+    and is never a cache however closely its shape matches.
     """
     for line in (log_text or "").splitlines():
+        if not line.startswith(NOTE_PREFIX):
+            continue
         for pattern in CACHE_HINTS:
             match = pattern.search(line)
             if match:
-                return (match.group("cache"), match.group("pr"))
+                return (canon_path(match.group("cache")),
+                        match.group("pr"))
     return (None, None)
+
+
+# FR-058/§5.1: the declared id of the document at a path-shaped token,
+# read with the same lookup `bin/gsp` already performs twice
+# (`bin/gsp:9923`, `:10088`) rather than by slugging the path itself.
+SPEC_ID_LINE = re.compile(r"^\*\*Specification ID:\*\*\s*(\S+)", re.M)
+# A spec document is prose, and the declaration sits in its own header:
+# enough bytes to reach it, and never the whole file.
+SPEC_ID_HEAD = 8192
+
+
+def spec_id_at(token, roots=()):
+    """FR-058: the spec id declared at `token`, read straight out of
+    the checkout, or the file's own base name where it cannot be read.
+
+    `roots` are the checkout directories THIS STREAM recorded - the
+    launch record's own `cwd`, and the parent of the `bin/` holding the
+    `gsp` the log's own header names. Never this process's cwd: a
+    cockpit started in one project may not resolve another's lane
+    against its own tree (FR-005's last clause).
+    """
+    if not token:
+        return None
+    names = []
+    if os.path.isabs(token):
+        names.append(token)
+    for root in roots:
+        if root:
+            names.append(os.path.join(root, token))
+    for name in names:
+        text = read_head(name, SPEC_ID_HEAD)
+        if not text:
+            continue
+        match = SPEC_ID_LINE.search(text)
+        if match:
+            return match.group(1)
+    # FR-058: the fall-back is the file's OWN base name, not the
+    # slugified path §2.8 item 4 found beside the real id.
+    return os.path.basename(token.rstrip("/")) or None
+
+
+def checkout_roots(record, gsp_path):
+    """The directories `spec_id_at` and `recipe_guess` may read, in the
+    order they are trusted: the record's own `cwd` first, then the
+    checkout holding the `gsp` the lane actually ran.
+    """
+    out = []
+    cwd = (record or {}).get("cwd")
+    if cwd:
+        out.append(str(cwd))
+    if gsp_path:
+        here = os.path.dirname(os.path.dirname(str(gsp_path)))
+        if here and here not in out:
+            out.append(here)
+    return tuple(out)
 
 
 def looks_like_spec_id(token):
@@ -402,12 +490,17 @@ def slug(text):
     return re.sub(r"[^A-Za-z0-9._+-]", "_", text or "")
 
 
-def resolve_run(argv):
+def resolve_run(argv, roots=()):
     """FR-006: the run a stream belongs to, from its argv alone.
 
     Nothing here guesses: a shape §5.1 does not name lands in the
     reserved run `unlinked` and is never folded into a PR on a
     similarity judgement.
+
+    `roots` are the checkout directories FR-058 resolves a path-shaped
+    token through (`spec_id_at`); with none, or with none readable, the
+    run falls back to the token's own base name rather than failing
+    closed.
     """
     words = [a for a in (argv or []) if a]
     if not words:
@@ -431,8 +524,15 @@ def resolve_run(argv):
             # becoming a run named after its own first word.
             if not looks_like_spec_id(word):
                 break
-            return {"id": slug(word), "kind": "spec",
-                    "pr": None, "spec": word}
+            # FR-058/§2.8 item 4: a path-shaped token is the DOCUMENT's
+            # own id, read from the checkout, so one spec is one run and
+            # not `ENS-GSP-COCKPIT-001` beside
+            # the slugified path §2.8 item 4 found beside it.
+            name = word
+            if "/" in word:
+                name = spec_id_at(word, roots) or word
+            return {"id": slug(name), "kind": "spec",
+                    "pr": None, "spec": name}
     return {"id": UNLINKED, "kind": UNLINKED, "pr": None, "spec": None}
 
 
@@ -451,10 +551,20 @@ def project_of(record):
 def project_ids(pairs):
     """A stable, slash-free id per (repo, cache) pair.
 
-    The readable form is the repository plus the cache's own directory
-    name; where two distinct pairs would collide on that, every
-    colliding id gains the pair's own ordinal, so one pair keeps one id
-    across refreshes and two caches never share a row (FR-005).
+    FR-005: the IDENTITY is the pair (`GSP_REPO`, canonical
+    `GSP_CACHE`) - the dict key below - and never a string built from
+    the cache's basename. The id string is only an ADDRESS (FR-017):
+    the repository plus the cache's own directory name, with an ordinal
+    on every member of a genuine basename collision, so one pair keeps
+    one id across refreshes and two caches never share a row.
+
+    §2.8 item 1's `~1`/`~2` fired on a collision this unit caused
+    itself - a recordless stream's `repo` was always `None`, so it
+    could never merge into the project a real launch record had already
+    named for the same cache. `build_snapshot` backfills that repo from
+    the recorded stream sharing the canonical cache before this runs
+    (OD-GSP-COCKPIT-001-022), so an ordinal here now means what it
+    says: two different caches whose directories are named the same.
     """
     want = {}
     for pair in sorted(pairs, key=lambda item: (item[0] or "", item[1])):
@@ -478,6 +588,164 @@ def project_ids(pairs):
 # =====================================================================
 # Lifecycle (FR-008, §5.3) and health (FR-009, §5.4)
 # =====================================================================
+# =====================================================================
+# FR-057: the residue a cache-path line cannot reach (§5.1, OD-024)
+#
+# 86 of the operator's 525 streams carried neither a launch record nor
+# FR-045's evidence. A second, weaker join reaches some of them:
+# `GSP_RUN_ID` is `$(date +%Y%m%d-%H%M%S)-$$` of the `gsp` the lane
+# `exec`s (`bin/gsp:95`), the pid is named in `gsp`'s own
+# `starting command '<cmd>' (pid N)` line (`bin/gsp:6471`), and the
+# launcher's `launch: started=` header stamps the same wall clock a
+# moment earlier (`scripts/launch:95`) - so the two lines together
+# name the id, which then selects `incidents.log` and
+# `retro/ledger.tsv` rows carrying it.
+#
+# `started` is stamped by `scripts/launch` BEFORE it writes the record
+# and `exec`s the lane body, and `GSP_RUN_ID` is stamped by `gsp`
+# itself a moment later, so the two seconds can differ. The pid half
+# is exact; the timestamp half is matched within this named slack, the
+# same way `PID_SLACK` already bounds a start-time comparison. A wider
+# window is not a guess over which run: a row must still carry the
+# same pid and a stamp inside the window to match at all.
+# =====================================================================
+STARTING_CMD = re.compile(r"^gsp: starting command '(?P<cmd>[^']*)'"
+                          r" \(pid (?P<pid>\d+)\)")
+RUN_ID_SHAPE = re.compile(r"^(?P<stamp>\d{8}-\d{6})-(?P<pid>\d+)$")
+RUN_ID_STAMP = "%Y%m%d-%H%M%S"
+RUN_ID_SLACK = 120.0
+# The two files FR-057 names, with the column each carries the run id
+# and the PR in: `incidents.log` 7 and 10, `retro/ledger.tsv` 9 and 11
+# (the same positions `incident_events` and `ledger_events` read).
+JOIN_SOURCES = (
+    (("incidents.log",), 7, 10),
+    (("retro", "ledger.tsv"), 9, 11),
+)
+
+
+def starting_pid(log_text):
+    """FR-057: the pid `gsp`'s own `starting command` line names, or
+    None where the stream's log carries no such line.
+    """
+    for line in (log_text or "").splitlines():
+        match = STARTING_CMD.match(line)
+        if match:
+            return match.group("pid")
+    return None
+
+
+def reconstruct_run_id(started, log_text):
+    """FR-057: the run id the `gsp` this stream started would have
+    carried - `<started, as %Y%m%d-%H%M%S>-<the pid it named>`.
+
+    Both halves are read from the stream's own log and from nothing
+    else; a stream missing either line has no reconstructed id, and
+    stays `unattributed` unless some other evidence reaches it.
+    """
+    pid = starting_pid(log_text)
+    epoch = iso_to_epoch(started)
+    if pid is None or epoch is None:
+        return None
+    return "%s-%s" % (
+        time.strftime(RUN_ID_STAMP, time.localtime(epoch)), pid)
+
+
+def run_id_matches(candidate, wanted):
+    """FR-057: whether a row's own run id is the one reconstructed -
+    the same pid, and a stamp inside `RUN_ID_SLACK` of it.
+    """
+    if not candidate:
+        return False
+    if candidate == wanted:
+        return True
+    got = RUN_ID_SHAPE.match(candidate)
+    want = RUN_ID_SHAPE.match(wanted or "")
+    if not got or not want:
+        return False
+    if got.group("pid") != want.group("pid"):
+        return False
+    try:
+        a = time.mktime(time.strptime(got.group("stamp"), RUN_ID_STAMP))
+        b = time.mktime(time.strptime(want.group("stamp"), RUN_ID_STAMP))
+    except ValueError:
+        return False
+    return abs(a - b) <= RUN_ID_SLACK
+
+
+def join_index(cache, bad, store):
+    """FR-057's two files, read ONCE per cache per refresh and indexed
+    by the pid half of each row's run id.
+
+    The pid is the exact half of the key, so a stream only ever
+    compares against the rows that already carry its own pid - a
+    refresh over 600 streams reads each file once rather than once per
+    stream (FR-018's refresh is still every source a local file).
+    """
+    if cache in store:
+        return store[cache]
+    index = {}
+    for parts, id_col, pr_col in JOIN_SOURCES:
+        path = os.path.join(cache, *parts)
+        if not os.path.exists(path):
+            continue
+        rows = rows_of(path)
+        if rows is None:
+            bad.append("cannot read " + path)
+            continue
+        for row in rows:
+            rid, number = column(row, id_col), column(row, pr_col)
+            # A row carrying the id is the evidence FR-057 selects on;
+            # its PR column is a SECOND, separate fact the row may or
+            # may not also carry. A `specpr`, `specloop` or `impl` run
+            # writes rows with no PR number at all - 122 of the
+            # operator's own 210 residual streams are those - and such
+            # a row still proves which cache the run wrote into, which
+            # is the project half §5.1 is asking for.
+            if not rid:
+                continue
+            shape = RUN_ID_SHAPE.match(rid)
+            if shape:
+                index.setdefault(shape.group("pid"), []).append(
+                    (rid, number if (number or "").isdigit() else None))
+    store[cache] = index
+    return index
+
+
+# FR-057: a join that landed on a row naming no PR. Distinct from
+# `None`, which is "no row carried this id at all" - the one case
+# FR-057 keeps `unattributed`.
+JOIN_NO_PR = ""
+
+
+def run_id_join(cache, wanted, bad, store=None):
+    """FR-057: what a row carrying `wanted` says, in this cache's
+    `incidents.log` or `retro/ledger.tsv` - the PR number it names,
+    `JOIN_NO_PR` where a matching row names none, or None where no row
+    carries the id at all.
+
+    Nothing is guessed from a near miss: the row must carry a run id
+    `run_id_matches` accepts, and the PR is read off that row's own PR
+    column and never from anywhere else. A cache holding no such row
+    answers None, and the caller's stream stays `unattributed` - the
+    residue §5.1 states rather than hides. A row that carries the id
+    and no PR is not that residue: it places the run in this cache's
+    project, which is the half FR-057's `graded inferred` attaches to,
+    and leaves the run named by its own command as it was.
+    """
+    shape = RUN_ID_SHAPE.match(wanted or "")
+    if not cache or not shape:
+        return None
+    index = join_index(cache, bad, {} if store is None else store)
+    found = None
+    for rid, number in index.get(shape.group("pid"), ()):
+        if not run_id_matches(rid, wanted):
+            continue
+        if number:
+            return number
+        found = JOIN_NO_PR
+    return found
+
+
 EXIT_RE = re.compile(r"^exit=(\d+)(?:\s+(\S+))?\s*$")
 HEADER_GSP = re.compile(r"^launch: gsp=(.*)$")
 HEADER_ARGS = re.compile(r"^launch: args=(.*)$")
@@ -515,6 +783,28 @@ def read_head(path, limit):
     except OSError:
         return None
     return data.decode("utf-8", "replace")
+
+
+def read_head_lines(path, count, limit):
+    """The file's first `count` LINES, or None when it cannot be read.
+
+    `limit` bounds the bytes a single read may take whatever the lines
+    look like, so a log holding no newline at all still costs §9's
+    bound and not its own size. The line budget is what makes the read
+    the shape the data has: §2.1's three `launch:` header lines are the
+    log's first three however many bytes the middle one carries.
+    """
+    out, used = [], 0
+    try:
+        with open(path, "rb") as fh:
+            for line in fh:
+                out.append(line)
+                used += len(line)
+                if len(out) >= count or used >= limit:
+                    break
+    except OSError:
+        return None
+    return b"".join(out).decode("utf-8", "replace")
 
 
 def parse_status(text):
@@ -641,7 +931,20 @@ CORR_UNKNOWN = "-"
 # because 575 lane directories must not make one slow. The head holds
 # §2.1's three `launch:` lines; the tail holds the preview and §5.5's
 # two `wait_for_provider` lines.
-LOG_HEAD = 4096
+# The header block is read by LINE, not by byte. `launch: args=`
+# carries the operator's whole brief - 6,305 bytes on one of the
+# operator's own lanes - and `launch: started=` is the line AFTER it,
+# so any byte prefix wide enough for a short brief truncates mid-header
+# on a long one and loses the line entirely. 32 of the operator's 597
+# streams read `started=unknown`, and so reconstructed no FR-057 run
+# id, for exactly that reason, each carrying the line on its own third
+# line. Across all 730 live logs `launch: started=` is line 3 and
+# `gsp: starting command` is line 4, so a line budget reads both of
+# FR-057's halves out of every lane the launcher has ever written,
+# whatever the brief's length; the byte cap below is what remains of
+# §9's bound, for a log holding no newline at all.
+HEAD_LINES = 12
+LOG_HEAD = 262144
 LOG_TAIL = 65536
 PREVIEW_LINES = 12
 
@@ -1068,8 +1371,8 @@ def build_stream(root, tag, now, jumps=(), superseded=()):
             bad.append("cannot read " + status_path)
         if pid_unreadable:
             bad.append("cannot read " + os.path.join(run_dir, "pid"))
-    head_gsp, head_args, head_started = read_headers(
-        read_head(log_path, LOG_HEAD))
+    head_text = read_head_lines(log_path, HEAD_LINES, LOG_HEAD)
+    head_gsp, head_args, head_started = read_headers(head_text)
     done, code, label = parse_status(status_text)
     # FR-008 reads lifecycle from the status and pid files ALONE, so
     # an unreadable one of the two leaves it `unknown`: with no status
@@ -1122,17 +1425,37 @@ def build_stream(root, tag, now, jumps=(), superseded=()):
     health, health_grade, pgrp, health_basis = health_of(
         lifecycle, pid, started_epoch, gsp_path)
 
-    run = resolve_run(argv)
+    # FR-058: the checkouts this stream itself recorded, which is where
+    # a path-shaped spec token is resolved from - never this process's
+    # own cwd (FR-005).
+    roots = checkout_roots(record, gsp_path)
+    run = resolve_run(argv, roots)
     repo, cache = project_of(record)
+    # FR-045 (revised): every cache is compared and grouped in its
+    # canonical form, so `~/.cache/x` in one stream and `/home/u/.
+    # cache/x` in another are one project (§5.1, OD-022).
+    cache = canon_path(cache)
     # FR-045: where the record is absent or names no cache, the cache
     # half is INFERRED from this stream's own log before any fallback
     # to `unattributed`. `GSP_REPO` is not inferable from such a line,
     # so the pair is (`unknown`, <inferred cache>) - a real project,
-    # grouped by cache, and not the reserved bucket.
+    # grouped by cache, and not the reserved bucket; FR-005 then
+    # backfills the repo from a recorded stream sharing that cache.
     hint_cache, hint_pr = cache_hint(log_text)
     cache_grade = REPORTED if cache else UNKNOWN
     if not cache and hint_cache:
         cache, cache_grade = hint_cache, INFERRED
+    # FR-057: a stream neither of the two above reached may still be
+    # joinable by the run id its own log reconstructs. The join itself
+    # needs a cache to search, which this stream does not have, so
+    # `build_snapshot` performs it over the caches the rest of the
+    # snapshot resolved and this records only the key.
+    # Both halves come from the HEAD read: the `gsp: starting command`
+    # line is the log's fourth, and a lane that has logged for eight
+    # hours would not carry it inside §9's 64 KiB tail at all.
+    join_id = None
+    if not cache:
+        join_id = reconstruct_run_id(head_started, head_text)
     # §5.1: a spec-linked lane is additionally tied to its PR once the
     # log or the cache names one for it - a round file, a case file or a
     # checkpoint exists for a PR only once that PR does. Before that
@@ -1229,6 +1552,15 @@ def build_stream(root, tag, now, jumps=(), superseded=()):
         "started_log": val(head_started,
                            REPORTED if head_started else UNKNOWN),
         "launch_record": val(bool(record), REPORTED),
+        # FR-057: the reconstructed run id, `inferred`, present only
+        # for a stream no record and no cache-path line reached. The
+        # grade travels with it, so a join made on it can never be read
+        # as a cache a file stated.
+        "join_run_id": val(join_id, INFERRED if join_id else UNKNOWN),
+        # FR-005/FR-045/FR-057: HOW this stream's project was resolved,
+        # counted separately in the snapshot so the residue is visible
+        # as a residue (§5.1).
+        "attribution": val(None, UNKNOWN),
         # FR-015: an unreadable status or pid file leaves lifecycle
         # `unknown` rather than moving it, so the hole is visible as a
         # hole and no action is offered over it.
@@ -1415,6 +1747,31 @@ def read_sync(cache, pr, bad):
     return out
 
 
+# The temporary name both of §5.14's two artifacts are written through.
+# One prefix, because one helper writes them: a reader never sees a
+# half-written file, and FR-035's append-only audit log is untouched by
+# either (nothing here opens a file for writing any other way).
+TMP_PREFIX = ".cockpit-tmp-"
+
+
+def replace_file(path, text):
+    """One atomic write, mode 600, for the two files §5.14 names."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".",
+                               prefix=TMP_PREFIX)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return path
+
+
 def merge_pr_record(cache, pr, fields):
     """FR-048: every write MERGES into whatever is already stored.
 
@@ -1440,21 +1797,55 @@ def merge_pr_record(cache, pr, fields):
         stored[name] = str(value).strip()
     stored["number"] = int(pr)
     stored["recorded"] = epoch_to_iso(time.time())
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".",
-                               prefix=".cockpit-sync-")
+    return replace_file(path, json.dumps(stored, indent=2,
+                                         sort_keys=True) + "\n")
+
+
+def write_tldr(cache, key, line):
+    """FR-046: the one write. Best-effort in the strict sense - a cache
+    that cannot be written changes nothing and says nothing (FR-047).
+    """
+    if not cache or not key or not line:
+        return 2
+    return replace_file(tldr_path(cache, key), line + "\n")
+
+
+def cmd_write_tldr(argv):
+    """FR-046/FR-059: `write-tldr <cache> <key> [--step S --label L
+    [--rung R] [--open O] | --line TEXT]`, as `bin/gsp` calls it.
+
+    The composition itself is `compose_tldr`, which FR-059's fallback
+    also calls, so the line `bin/gsp` stores at a step boundary and the
+    line the cockpit composes for a run that reached none cannot drift
+    apart (H-02: `bin/gsp` gathers the facts and formats none of them).
+    Prints nothing on either path, for `record-launch`'s reason.
+    """
+    if len(argv) < 2:
+        return 2
+    cache, key = argv[0], argv[1]
+    flags = {"--step": None, "--label": None, "--rung": None,
+             "--open": None, "--line": None}
+    rest = argv[2:]
+    while rest:
+        name = rest[0]
+        if name not in flags or len(rest) < 2:
+            return 2
+        flags[name] = rest[1]
+        rest = rest[2:]
+    line = flags["--line"]
+    if line is not None:
+        line = line.replace("\n", " ").replace("\t", " ").strip()
+        line = line[:TLDR_MAX] or None
+    else:
+        line = compose_tldr(flags["--step"], flags["--label"],
+                            flags["--rung"], flags["--open"])
+    if not line:
+        return 2
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(stored, handle, indent=2, sort_keys=True)
-            handle.write("\n")
-        os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
-        os.replace(tmp, path)
+        write_tldr(cache, key, line)
     except OSError:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-    return path
+        return 1
+    return 0
 
 
 def cmd_record_pr(argv):
@@ -1531,7 +1922,8 @@ ACTIVE_CLASSES = ("running", "waiting", "stall-suspected", "needs-owner")
 ATTENTION_CLASSES = ("waiting", "stall-suspected", "needs-owner")
 # The classes §5.15's window is about: a group it can hide is one that
 # has finished or failed, which is what §6.3 names from the screen.
-TERMINAL_CLASSES = ("finished", "failed", "orphaned")
+TERMINAL_CLASSES = ("finished", "failed", "orphaned", "merged",
+                    "closed")
 LIVE_CLASSES = ("running", "waiting", "stall-suspected", "starting")
 # FR-051: the default view's window, a NAMED CONSTANT here and never a
 # `GSP_*` environment name (§3.4). An operator who wants another passes
@@ -1723,6 +2115,91 @@ def inflight_calls(cache, pr, run_ids, bad):
     return out
 
 
+# FR-049 (revised)/§5.13: `$CACHE/fallback.log`'s own columns - 1 the
+# ISO time, 2 the recipe, 3 the rung, 4 the class, 5 the status, 6 the
+# recipe's `version:` (ENS-GSP-TELE-001 FR-026), then `corr_fields()`'s
+# five: 7 the run id, 8 the command, 9 the PR, 10 the round and 11 the
+# session. Read, never written: the file is already `bin/gsp`'s.
+FALLBACK_NAME = "fallback.log"
+# The two rows are written back-to-back by one `goose_run` block, so a
+# row further from the ledger's own stamp than this is another attempt
+# and not this call. A session id matching on both sides needs no clock
+# comparison at all.
+CALL_JOIN_SLACK = 60.0
+# §5.13: the role whose recipe may have run from a per-PR review clone
+# whose absolute path was never recorded (`bin/gsp:895-908`). Its ended
+# call reads `unknown` rather than a guessed path.
+REVIEW_CLONE_ROLES = ("pr-review",)
+RECIPES_DIR = "recipes"
+
+
+def fallback_rows(cache, pr, run_ids, bad):
+    """FR-049: this run's `fallback.log` rows, keyed the way every
+    tab-separated source here is - by position, by correlation column.
+    """
+    if not cache:
+        return []
+    path = os.path.join(cache, FALLBACK_NAME)
+    if not os.path.exists(path):
+        return []
+    rows = rows_of(path)
+    if rows is None:
+        bad.append("cannot read " + path)
+        return []
+    out = []
+    for row in rows:
+        if not any(belongs(row, 9, 7, pr, rid) for rid in run_ids or [None]):
+            continue
+        at = iso_to_epoch(column(row, 1))
+        if at is None:
+            continue
+        out.append({
+            "at": at,
+            "recipe": column(row, 2),
+            "version": column(row, 6),
+            "round": step_round(column(row, 10)),
+            "session": column(row, 11),
+        })
+    return out
+
+
+def call_version(rows, recipe, session, at):
+    """FR-049: the `version:` the ENDED call ran under, from the
+    `fallback.log` row carrying the same recipe and either the same
+    session id or a stamp inside `CALL_JOIN_SLACK` of the ledger row's.
+
+    None where no row answers both - FR-014's `unknown`, never the
+    version of a neighbouring attempt.
+    """
+    best = None
+    for row in rows:
+        if not row["version"] or row["recipe"] != recipe:
+            continue
+        if session and row["session"] and row["session"] == session:
+            return row["version"]
+        if at is None:
+            continue
+        gap = abs(row["at"] - at)
+        if gap <= CALL_JOIN_SLACK and (best is None or gap < best[0]):
+            best = (gap, row["version"])
+    return best[1] if best else None
+
+
+def recipe_guess(roots, recipe):
+    """FR-049 (revised)/§5.13: an ended call's `recipe_file`, inferred
+    from the stream's OWN checkout and never from this process's
+    `$GOOSE_RECIPE_PATH`; a PR-review role reads `unknown` instead,
+    because its recipe may have run from a clone nothing recorded.
+    """
+    if not recipe or recipe in REVIEW_CLONE_ROLES:
+        return None
+    for root in roots or ():
+        path = os.path.join(root, RECIPES_DIR, "%s.yaml" % recipe)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
 def prompt_view(recipe_file, version, rung, brief, gate_file):
     """FR-049/§5.13: the prompt one agent call used, composed from what
     is ALREADY recorded - the recipe file, the recipe's own `version:`,
@@ -1730,13 +2207,13 @@ def prompt_view(recipe_file, version, rung, brief, gate_file):
 
     This unit writes no per-call prompt file: every piece is already a
     path in the repository, a value another section reads, or text in
-    the recorded argv. Three values read `unknown` where no source
+    the recorded argv. Two values read `unknown` where no source
     records them, which FR-014 requires rather than a number invented
     to fill the hole: the cap and the context limit, which no §5.5 or
-    §5.11 source carries at all, and - for a call that has already
-    ENDED - the recipe file and its version, which only the call-start
-    record holds and which that record is removed with. Redacted by
-    §5.8's single pattern set exactly as a log preview is.
+    §5.11 source carries at all. An ENDED call, whose `inflight.tsv`
+    marker is gone, reads its `version` from `fallback.log` and infers
+    its `recipe_file` from the checkout instead (FR-049 revised).
+    Redacted by §5.8's single pattern set exactly as a log preview is.
     """
     return {
         "recipe": val(recipe_file, REPORTED if recipe_file else UNKNOWN),
@@ -1782,7 +2259,8 @@ def doing_text(role, label, kind, round_no):
                                 else "step", step_name(kind, round_no))
 
 
-def build_calls(steps, inflight, label, brief, gate_file, now):
+def build_calls(steps, inflight, label, brief, gate_file, now,
+                roots=(), versions=()):
     """§5.11: every agent call reaching each step.
 
     An ENDED call is the step's own `model-call` event - the ledger row
@@ -1790,6 +2268,12 @@ def build_calls(steps, inflight, label, brief, gate_file, now):
     is an `inflight.tsv` row with no matching end-of-call ledger row
     yet, which is the property §2.7 item 4 asked for: a call visible
     from its start marker alone, with no session id yet.
+
+    FR-049 (revised): an ended call's prompt view is no longer blank.
+    `versions` are `fallback.log`'s rows for this run, which carry the
+    `version:` the call ran under, and `roots` are the checkouts the
+    streams recorded, which is where its `recipe_file` is inferred
+    from - for every role but a PR-review one (§2.8 item 11).
     """
     by_id = {step["id"]: step for step in steps}
     for step in steps:
@@ -1809,8 +2293,11 @@ def build_calls(steps, inflight, label, brief, gate_file, now):
                 detail.get("class"), detail.get("exit"), False,
                 doing_text(detail.get("recipe"), label, step["kind"],
                            step["round"]["value"]),
-                prompt_view(None, None, detail.get("rung"), brief,
-                            gate_file)))
+                prompt_view(recipe_guess(roots, detail.get("recipe")),
+                            call_version(versions, detail.get("recipe"),
+                                         detail.get("session"),
+                                         item["at"]),
+                            detail.get("rung"), brief, gate_file)))
     for row in inflight:
         kind, round_no = step_of_call(row["role"] or "", row["round"])
         if kind is None:
@@ -1841,7 +2328,24 @@ def build_calls(steps, inflight, label, brief, gate_file, now):
     return steps
 
 
-def build_steps(events, inflight, active, label, brief, gate_file, now):
+def step_ended(step):
+    """FR-061/§5.16: whether every agent call that reached this step
+    carries a RECORDED END - a matching end-of-call ledger row, not
+    merely the removal of its `inflight.tsv` marker, since that removal
+    can race the ledger write by construction (§9).
+
+    A step no call reached at all answers False: it has no evidence of
+    its own either way, so its group's liveness still settles it.
+    """
+    calls = step["agents"]
+    if not calls:
+        return False
+    return all(not call["running"]["value"]
+               and call["finished"]["value"] for call in calls)
+
+
+def build_steps(events, inflight, active, label, brief, gate_file, now,
+                roots=(), versions=()):
     """§5.16: the recorded steps in ladder order, plus FR-052's certain
     next step and the two certain final boxes - and nothing else.
     """
@@ -1857,16 +2361,31 @@ def build_steps(events, inflight, active, label, brief, gate_file, now):
         step["events"].append(item)
     order = sorted(slots.values(),
                    key=lambda s: step_sort(s["kind"], s["round"]["value"]))
-    order = build_calls(order, inflight, label, brief, gate_file, now)
+    order = build_calls(order, inflight, label, brief, gate_file, now,
+                        roots, versions)
     for step in order:
         step_times(step)
-    # The LAST recorded step is `current` while the group is still
-    # live; a group that has stopped has no current step, so every
-    # recorded step is done and FR-052 offers no pending box at all.
-    current = order[-1] if (order and active) else None
-    if current is not None:
-        current["status"] = STEP_CURRENT
-    return order + pending_steps(order, current)
+    # FR-061: the last recorded step is `current` while the group is
+    # still live - UNLESS its own calls have all ended, which is the
+    # step's own evidence and outranks its group's liveness (§2.8 item
+    # 7). A stopped group has no current step at all, so every recorded
+    # step is done and FR-052 offers no pending box.
+    last = order[-1] if (order and active) else None
+    # FR-052: the certain-next boxes follow the ladder's own position,
+    # which is the last RECORDED step - a live group whose last step
+    # has ended is still short of `ready` and `skeptic`, so the two
+    # certain final boxes stay rather than vanishing with its `current`.
+    waiting = pending_steps(order, last)
+    if last is not None:
+        if not step_ended(last):
+            last["status"] = STEP_CURRENT
+        elif waiting:
+            # FR-061: the last recorded step's own calls have all
+            # ended, so the step is `done` and the group's certain-next
+            # step is where it now is - the other reading, a `current`
+            # step whose only call finished, is §2.8 item 7's defect.
+            waiting[0]["status"] = STEP_CURRENT
+    return order + waiting
 
 
 def merge_events(members):
@@ -1949,6 +2468,160 @@ def findings_of(cache, pr, bad):
         name = str(finding.get("severity") or UNKNOWN)
         counts[name] = counts.get(name, 0) + 1
     return val(counts, REPORTED)
+
+
+# =====================================================================
+# §5.10's TL;DR: ONE composition (FR-046, FR-059)
+#
+# `bin/gsp`'s four step-boundary sites reach it through `write-tldr`
+# and FR-059's in-memory fallback calls `compose_tldr` directly, so the
+# stored line and the composed one are the same line by construction -
+# the drift two copies of this shape would guarantee is not available.
+# =====================================================================
+# §5.10's phrase per ladder rung, so a line this composes for a run
+# `bin/gsp` never reached reads exactly like one it did.
+TLDR_STEP = {STEP_SPEC: "Spec round", STEP_REVIEW: "Review round",
+             STEP_FIX: "Fix round", STEP_READY: "Ready check",
+             STEP_SKEPTIC: "Skeptic run"}
+# The order the operator triages in, which is `cockpit_findings`'s own.
+SEVERITY = ("BLOCKER", "MAJOR", "MINOR", "NIT")
+
+
+def findings_phrase(counts):
+    """§5.10's open-findings half of the line, BLOCKER first."""
+    if not isinstance(counts, dict):
+        return None
+    bits = ["%d %s" % (counts[name], name) for name in SEVERITY
+            if counts.get(name)]
+    bits += ["%d %s" % (counts[name], name) for name in sorted(counts)
+             if name not in SEVERITY and counts.get(name)]
+    return ", ".join(bits) or None
+
+
+def compose_tldr(step, label, rung, open_text):
+    """FR-046/FR-059: §5.10's line, from recorded facts and nothing
+    else. At most `TLDR_MAX` characters, on one line, or None where
+    there is not even a step to name.
+    """
+    if not step or not label:
+        return None
+    line = "%s of %s" % (step, label)
+    if rung:
+        line += " on %s" % rung
+    if open_text:
+        line += "; %s open" % open_text
+    line = line.replace("\n", " ").replace("\t", " ").strip()
+    return line[:TLDR_MAX] or None
+
+
+def tldr_step_text(step):
+    """§5.10: the step half of the line, from one ladder rung."""
+    name = TLDR_STEP.get(step["kind"])
+    if not name:
+        return None
+    round_no = step["round"]["value"]
+    return "%s %d" % (name, round_no) if round_no else name
+
+
+def fallback_tldr(label, steps, events, findings):
+    """FR-059/§5.10: the SAME line, composed in memory for a run no
+    step boundary of `bin/gsp` ever wrote one for - §2.8 item 5's 525
+    runs reading `No TL;DR recorded`.
+
+    Graded `inferred`, exactly as a stored line is: every fact behind
+    it is `reported` or `inferred` on its own terms. Nothing is written
+    here; `gsp cockpit sync` persists it, outside the refresh path.
+    """
+    recorded = [step for step in steps if step["status"] != STEP_PENDING]
+    text = tldr_step_text(recorded[-1]) if recorded else None
+    rung = None
+    for item in reversed(events or ()):
+        if item["kind"] == "model-call" and item["detail"].get("rung"):
+            rung = item["detail"]["rung"]
+            break
+    line = compose_tldr(text, label, rung,
+                        findings_phrase((findings or {}).get("value")))
+    return val(redact(line), INFERRED) if line else unknown()
+
+
+def group_roots(members):
+    """FR-049/FR-058: the checkouts a group's own streams recorded -
+    the launch record's `cwd` and the parent of the `bin/` holding the
+    `gsp` each log names, in that order and deduplicated.
+    """
+    out = []
+    for stream in members:
+        for root in checkout_roots({"cwd": stream["cwd"]["value"]},
+                                   stream["gsp"]["value"]):
+            if root not in out:
+                out.append(root)
+    return tuple(out)
+
+
+# =====================================================================
+# §5.17: a PR group's own class, and its precedence (FR-060)
+# =====================================================================
+# The two states a SYNCED PR adds to a GROUP's class vocabulary. No
+# stream ever carries either: §5.3's lifecycle has no notion of a PR.
+PR_TERMINAL = {"MERGED": "merged", "CLOSED": "closed"}
+
+
+def newest_step(steps, successful):
+    """§5.17: the newest FINISHED step whose recorded outcome was (or
+    was not) a success, with the time it finished - the only recorded
+    timestamp either a success or a failure has here.
+    """
+    pick, at = None, None
+    for step in steps:
+        done = iso_to_epoch(step["finished"]["value"])
+        outcome = step["outcome"]["value"]
+        if step["status"] != STEP_DONE or done is None or not outcome:
+            continue
+        if (outcome == "ok") != bool(successful):
+            continue
+        if at is None or done > at:
+            pick, at = step, done
+    return pick, at
+
+
+def group_live(classes, sync):
+    """§5.16/§5.17: whether a group's step strip may hold a CURRENT
+    step. A PR a sync has already recorded terminal has stopped,
+    whatever an orphaned stream of its own still reads.
+    """
+    if PR_TERMINAL.get((sync.get("state") or "").upper()):
+        return False
+    return (rollup(classes) if classes else None) in LIVE_CLASSES
+
+
+def group_class_of(classes, sync, steps):
+    """FR-060/§5.17: the GROUP's own class, in the requirement's own
+    precedence - a synced terminal PR state, then a later successful
+    step postdating the group's own recorded failure, then the
+    worst-first rollup unchanged - with the basis that settled it.
+
+    A stream's own state never moves under any of the three: §2.8 item
+    6's `exit=143` row stays `failed` and visible under the group,
+    which now reads `merged` because its PR is. The failure's own time
+    is the failing step's finish, that being the only recorded time a
+    failure has; a group whose stream failed with no failing step
+    recorded keeps the rollup, there being no time to compare against.
+    """
+    rolled = rollup(classes) if classes else None
+    state = PR_TERMINAL.get((sync.get("state") or "").upper())
+    if state:
+        return state, "sync %s" % state
+    worst = "streams worst-first"
+    if rolled not in ("failed", "orphaned"):
+        return rolled, (worst if rolled else None)
+    good, good_at = newest_step(steps, True)
+    _bad, bad_at = newest_step(steps, False)
+    if good is None or bad_at is None or good_at <= bad_at:
+        return rolled, worst
+    # §5.3's own word for a step that completed: the group reached a
+    # recorded success later than the failure, so it is not failed.
+    return "finished", "step %s: %s" % (good["name"],
+                                        good["outcome"]["value"])
 
 
 def group_times(run, members, events, sync, steps):
@@ -2035,11 +2708,22 @@ def build_group(project_id, run, members, cache, now, since_hours, all_on):
         inflight = inflight_calls(cache, pr, run_ids, bad)
     classes = [stream["state"]["value"] for stream in members
                if stream["state"]["value"]]
-    group_class = rollup(classes) if classes else None
     label = ("#%s" % pr) if pr else (run["spec"] or run["id"])
-    steps = build_steps(events, inflight, group_class in LIVE_CLASSES,
+    run_versions = fallback_rows(cache, pr, run_ids, bad) if cache else []
+    steps = build_steps(events, inflight, group_live(classes, sync),
                         label, brief_of(members), gate_brief_of(members),
-                        now)
+                        now, group_roots(members), run_versions)
+    # FR-060: the group's class is settled AFTER its steps, because
+    # clause 2 reads them; its liveness above comes from the streams
+    # and the sync alone, which neither clause can change.
+    group_class, class_basis = group_class_of(classes, sync, steps)
+    findings = findings_of(cache, pr, bad) if cache else unknown()
+    # FR-059: a stored line always wins. Only where none exists does
+    # the cockpit compose one, in memory, for this one response.
+    tldr = read_tldr(cache, run["id"], bad) if cache else unknown()
+    composed = tldr["grade"] == UNKNOWN
+    if composed:
+        tldr = fallback_tldr(label, steps, events, findings)
     stamps = [item["at"] for item in events]
     stamps += [iso_to_epoch(stream["started"]["value"])
                for stream in members]
@@ -2060,10 +2744,18 @@ def build_group(project_id, run, members, cache, now, since_hours, all_on):
                       REPORTED if sync.get("headRefName") else UNKNOWN),
         "head": val(sync.get("headRefOid"),
                     REPORTED if sync.get("headRefOid") else UNKNOWN),
-        "tldr": read_tldr(cache, run["id"], bad) if cache else unknown(),
-        "findings": findings_of(cache, pr, bad) if cache else unknown(),
+        "tldr": tldr,
+        # FR-059: whether the line above is STORED or composed, so
+        # `sync` knows which runs it owes a write to and a reader can
+        # tell a persisted line from this response's own.
+        "tldr_stored": val(not composed and tldr["grade"] != UNKNOWN,
+                           REPORTED),
+        "findings": findings,
         "class": val(group_class, UNKNOWN if group_class is None
                      else INFERRED),
+        # FR-060: which of §5.17's three clauses settled the class.
+        "class_basis": val(class_basis,
+                           INFERRED if class_basis else UNKNOWN),
         "newest_at": val(epoch_to_iso(newest_at),
                          INFERRED if newest_at else UNKNOWN),
         "steps": steps,
@@ -2314,6 +3006,12 @@ def build_snapshot(root, now=None, monotonic=None, prev=None,
         # is a row the filter keeps.
         "counts": {"running": 0, "waiting": 0, "attention": 0,
                    "hidden": 0},
+        # FR-005/FR-045/FR-057: one count per way a stream's project
+        # was resolved, so FR-057's residue is counted apart from the
+        # classes the amendment newly attributes (§5.1).
+        "attribution_counts": {"launch-record": 0, "cache-path": 0,
+                               "backfilled-repo": 0, "run-id-join": 0,
+                               UNATTRIBUTED: 0},
         "since_hours": since_hours,
         "all": bool(all_on),
     }
@@ -2341,26 +3039,101 @@ def build_snapshot(root, now=None, monotonic=None, prev=None,
         snapshot["empty"] = "no-lanes"
         return snapshot
 
-    streams = []
-    pairs = {}
+    built = []
     # FR-013: every stream's age is measured against the same refresh,
     # so every jump this SESSION observed is subtracted from all of
     # them, each against its own boundary (`jump_before`).
     jumps = clock["jumps"]
     for tag in tags:
-        stream, run, pair, stall, cache_grade = build_stream(
+        built.append(list(build_stream(
             root, tag, now, jumps,
             superseded=[superseded_attempt(root, name)
-                        for name in superseded.get(tag, ())])
+                        for name in superseded.get(tag, ())])))
+
+    # FR-005/OD-022: the repo half, backfilled. A launch record is the
+    # only thing that ever states `GSP_REPO` (no file under any cache
+    # records it), so a recordless stream sharing a recorded stream's
+    # canonical cache takes that record's repo - which is how one
+    # repository stops showing as `agabuza_goose-config+...` beside
+    # `unknown+...~1` and `unknown+...~2` for the same cache (§2.8
+    # item 1). Built from the RECORDED streams alone, so the backfill
+    # never chains off another inference.
+    repo_of_cache = {}
+    for stream, _run, pair, _stall, _grade in built:
+        if pair[0] and pair[1] and stream["launch_record"]["value"]:
+            repo_of_cache.setdefault(pair[1], pair[0])
+    for item in built:
+        stream, _run, pair, _stall, _grade = item
+        if pair[1] and not pair[0]:
+            found = repo_of_cache.get(pair[1])
+            if found:
+                item[2] = (found, pair[1])
+                item[0]["attribution"] = val("backfilled-repo", INFERRED)
+
+    # FR-057/OD-024: the residue. A stream with no cache at all may
+    # still carry the run id its own log reconstructs; that id selects
+    # a row in one of the caches the rest of this snapshot resolved,
+    # and the row's own PR column names the run. The probe reads
+    # another project's files, so a cache it cannot read is NOT this
+    # stream's own staleness - the join simply does not land, and the
+    # stream stays `unattributed`, which is the honest floor.
+    known = sorted({pair[1] for _s, _r, pair, _t, _g in built if pair[1]})
+    probe, index = [], {}
+    for item in built:
+        stream, run, pair, stall, grade = item
+        if pair[1] or not stream["join_run_id"]["value"]:
+            continue
+        for cache in known:
+            number = run_id_join(cache, stream["join_run_id"]["value"],
+                                 probe, index)
+            if number is None:
+                continue
+            item[2] = (repo_of_cache.get(cache), cache)
+            item[4] = INFERRED
+            # The row's own PR column, where it carries one: the run
+            # becomes that PR group. Where it carries none, the join
+            # settled the PROJECT and the run keeps the name its own
+            # command resolved - a spec id, or the command itself -
+            # rather than being folded into `unattributed` for want of
+            # a PR it never had (§5.1).
+            if number:
+                item[1] = {"id": "pr" + number, "kind": "pr",
+                           "pr": int(number), "spec": run.get("spec")}
+            stream["attribution"] = val("run-id-join", INFERRED)
+            break
+
+    streams, pairs = [], {}
+    for stream, run, pair, stall, cache_grade in built:
         # FR-045: a cache a record STATES outranks one a log implies, so
         # a pair two lanes reach by different evidence is graded once.
         if pairs.get(pair) != REPORTED:
             pairs[pair] = cache_grade
+        if stream["attribution"]["grade"] == UNKNOWN:
+            # The two passes above named the inferences; what is left
+            # is a record that stated the pair, FR-045's cache-path
+            # line on its own, or the residue - and a residue is a
+            # `reported` fact about the evidence, not an inference.
+            if stream["launch_record"]["value"]:
+                stream["attribution"] = val("launch-record", REPORTED)
+            elif pair[1]:
+                stream["attribution"] = val("cache-path", INFERRED)
+            else:
+                stream["attribution"] = val(UNATTRIBUTED, REPORTED)
         streams.append((stream, run, pair, stall))
     # FR-045: a project is identified by its CACHE, because that is the
     # half FR-045 can always resolve; a pair with no cache at all is the
     # reserved `unattributed` bucket, which reads no cache.
     ids = project_ids(pair for pair in pairs if pair[1])
+    # FR-005: a repo a record stated is `reported` wherever it came
+    # from; one the backfill above supplied is `inferred` and says so.
+    repo_grades = {}
+    for stream, _run, pair, _stall in streams:
+        if not pair[0]:
+            continue
+        if stream["launch_record"]["value"] and pair[0]:
+            repo_grades[pair] = REPORTED
+        else:
+            repo_grades.setdefault(pair, INFERRED)
 
     grouped = {}
     for stream, run, pair, stall in streams:
@@ -2383,7 +3156,8 @@ def build_snapshot(root, now=None, monotonic=None, prev=None,
         node = {"id": project, "runs": []}
         member = next((pair for pair, name in ids.items()
                        if name == project), (None, None))
-        node["repo"] = val(member[0], REPORTED if member[0] else UNKNOWN)
+        node["repo"] = val(member[0], repo_grades.get(member, UNKNOWN)
+                           if member[0] else UNKNOWN)
         # FR-045: a cache the record stated is `reported`; one this
         # stream's own log implied is `inferred`, and says so.
         node["cache"] = val(member[1], pairs.get(member, UNKNOWN)
@@ -2414,6 +3188,16 @@ def build_snapshot(root, now=None, monotonic=None, prev=None,
     # filter is holding back. `attention` above stays the v1 key it was
     # (FR-055), counted over streams; these are the group counts §6.3
     # names, and `hidden` is the number `H`/`--all` would reveal.
+    # FR-005/FR-045/FR-057: how each stream's project was resolved,
+    # counted so the residue is visible AS a residue and not folded
+    # into the newly-attributed class (§5.1).
+    tally = {"launch-record": 0, "cache-path": 0, "backfilled-repo": 0,
+             "run-id-join": 0, UNATTRIBUTED: 0}
+    for stream, _run, _pair, _stall in streams:
+        name = stream["attribution"]["value"]
+        if name in tally:
+            tally[name] += 1
+    snapshot["attribution_counts"] = tally
     counts = snapshot["counts"]
     for project in snapshot["projects"]:
         for group in project["runs"]:
@@ -2498,7 +3282,21 @@ def shown(value):
     return str(value["value"])
 
 
+# FR-064/§6.3: the day unit's own threshold. Below it an age reads in
+# hours and minutes; at or above it, in days and hours.
+AGE_DAY = 48 * 3600
+
+
 def age_text(seconds):
+    """FR-064: ONE format, wherever an age is shown - `<n>s`,
+    `<n>m<ss>s`, `<n>h<mm>m`, `<n>d<hh>h`.
+
+    §2.8 item 10 found `153h33` beside `1h53m`: this had no day unit at
+    any threshold, and the column that showed it sliced the trailing
+    unit letter off anything over six characters. The format now
+    carries days, and `age_cell` sizes the column to it rather than
+    cutting the string to the column.
+    """
     if seconds is None:
         return UNKNOWN
     seconds = int(seconds)
@@ -2506,7 +3304,9 @@ def age_text(seconds):
         return "%ds" % seconds
     if seconds < 3600:
         return "%dm%02ds" % (seconds // 60, seconds % 60)
-    return "%dh%02dm" % (seconds // 3600, (seconds % 3600) // 60)
+    if seconds < AGE_DAY:
+        return "%dh%02dm" % (seconds // 3600, (seconds % 3600) // 60)
+    return "%dd%02dh" % (seconds // 86400, (seconds % 86400) // 3600)
 
 
 def render_text(snapshot):
@@ -2531,6 +3331,17 @@ def render_text(snapshot):
                     counts.get("attention", 0), counts.get("hidden", 0),
                     int(window) if float(window).is_integer() else window,
                     "  --all" if snapshot.get("all") else ""))
+    # FR-057: the residue, counted apart from what the amendment newly
+    # attributes - the honest floor §5.1 states rather than hides.
+    tally = snapshot.get("attribution_counts") or {}
+    if tally:
+        rows.append("attribution: record=%d cache-path=%d repo=%d"
+                    " run-id=%d unattributed=%d" % (
+                        tally.get("launch-record", 0),
+                        tally.get("cache-path", 0),
+                        tally.get("backfilled-repo", 0),
+                        tally.get("run-id-join", 0),
+                        tally.get(UNATTRIBUTED, 0)))
     for reason in snapshot["stale_reasons"]:
         rows.append("  stale: %s" % reason)
     if snapshot["empty"] == "cannot-read":
@@ -2548,9 +3359,13 @@ def render_text(snapshot):
             # count above says how many rows it would add.
             if not run["shown"]:
                 continue
-            rows.append("  %s (%s) %s" % (run["id"], run["kind"],
-                                          shown(run["class"])))
-            rows.append("    tldr: %s" % (run["tldr"]["value"] or NO_TLDR))
+            rows.append("  %s (%s) %s [%s]" % (
+                run["id"], run["kind"], shown(run["class"]),
+                run["class_basis"]["value"] or UNKNOWN))
+            rows.append("    tldr: %s%s" % (
+                run["tldr"]["value"] or NO_TLDR,
+                "" if (run["tldr_stored"]["value"]
+                       or not run["tldr"]["value"]) else "  (composed)"))
             rows.append("    pr: title=%s state=%s branch=%s head=%s"
                         % (shown(run["pr_title"]), shown(run["pr_state"]),
                            shown(run["branch"]), shown(run["head"])))
@@ -2604,7 +3419,9 @@ def render_node(kind, node):
         rows.append("  branch=%s" % shown(node["branch"]))
         rows.append("  head=%s" % shown(node["head"]))
         rows.append("  tldr=%s" % (node["tldr"]["value"] or NO_TLDR))
+        rows.append("  tldr_stored=%s" % shown(node["tldr_stored"]))
         rows.append("  class=%s" % shown(node["class"]))
+        rows.append("  class_basis=%s" % shown(node["class_basis"]))
         rows.append("  shown=%s" % ("yes" if node["shown"] else "no"))
         rows.append("  started=%s" % shown(node["started"]))
         rows.append("  finished=%s" % shown(node["finished"]))
@@ -2656,7 +3473,8 @@ def render_node(kind, node):
                  "signal", "pid", "pgrp", "run_id", "command", "cwd",
                  "gsp", "started", "launch_record", "waiting",
                  "stall_suspected", "clock_continuity", "stall_recipe",
-                 "stall_threshold_seconds", "pr_title", "pr_state"):
+                 "stall_threshold_seconds", "pr_title", "pr_state",
+                 "join_run_id", "attribution"):
         rows.append("  %s=%s" % (name, shown(node[name])))
     last = node["progress"]["last"]
     rows.append("  progress_age=%s" % age_text(
@@ -2937,8 +3755,8 @@ def lane_started(root, tag):
     does, the header is the one certain to have moved when a tag was
     re-launched.
     """
-    _gsp, _args, started = read_headers(
-        read_head(os.path.join(root, tag, "log"), LOG_HEAD))
+    _gsp, _args, started = read_headers(read_head_lines(
+        os.path.join(root, tag, "log"), HEAD_LINES, LOG_HEAD))
     return started
 
 
@@ -3691,6 +4509,25 @@ def do_sync(snapshot, confirm, environ, wanted):
                 failed.append("#%d in %s: %s"
                               % (number, cache, exc.strerror or exc))
         stored.append(number)
+    # FR-059: `sync` is already outside the refresh path and already
+    # write-permitted, so it is where a composed TL;DR is persisted -
+    # best-effort, into §5.10's own path, for every group of this repo
+    # that has no stored line yet. The write is local and needs no part
+    # of the `gh` response, so the PR narrowing that bounds the call
+    # does not bound it; a later refresh finds a stored line and stops
+    # recomposing.
+    for project in snapshot["projects"]:
+        if project["repo"]["value"] != repo:
+            continue
+        cache = project["cache"]["value"]
+        for group in project["runs"]:
+            if not cache or group["tldr_stored"]["value"]:
+                continue
+            if group["tldr"]["value"]:
+                try:
+                    write_tldr(cache, group["id"], group["tldr"]["value"])
+                except OSError:
+                    pass
     try:
         append_audit(path, sync_row(repo, OUT_SYNCED, None, environ, now))
     except OSError as exc:
@@ -3763,6 +4600,10 @@ STATE_SYMBOL = {
     "needs-owner": ("◐", "~"),
     "failed": ("✕", "x"),            # error
     "orphaned": ("✕", "x"),
+    # FR-060: a GROUP's own two extra classes, from §5.12's sync. No
+    # stream carries either; both are stopped, so both take `■`.
+    "merged": ("■", "#"),
+    "closed": ("■", "#"),
 }
 # FR-026: the word beside the hue, so no state is carried by hue
 # alone and the monochrome rendering states every state in words.
@@ -3776,6 +4617,8 @@ STATE_WORD = {
     "needs-owner": "needs-owner",
     "failed": "failed",
     "orphaned": "orphaned",
+    "merged": "merged",
+    "closed": "closed",
 }
 STATE_COLOR = {
     "starting": GRAY,
@@ -3788,12 +4631,17 @@ STATE_COLOR = {
     # An orphan's outcome was never written and never will be (§5.3),
     # so it is red by hue and `orphaned` by word - never `failed`.
     "orphaned": RED,
+    # A merged PR is the healthy end of the ladder; a closed one ended
+    # without one, which is structure rather than failure.
+    "merged": GREEN,
+    "closed": GRAY,
 }
 # The order a group row rolls its members up in: the state the
 # operator must see first wins. Pure, so a rollup cannot reorder a
 # row (FR-024).
 URGENCY = ("failed", "orphaned", "needs-owner", "stall-suspected",
-           "waiting", "running", "starting", "finished")
+           "waiting", "running", "starting", "finished", "merged",
+           "closed")
 OPEN_MARK = ("▾", "v")               # the chevrons of §6.5
 SHUT_MARK = ("▸", ">")
 BAR_MARK = ("│", "|")                # the one-cell border
@@ -3818,7 +4666,14 @@ STEP_STATE = {STEP_DONE: "finished", STEP_CURRENT: "running",
 JOIN_MARK = ("──", "--")             # §6.7's connector between boxes
 BOX_SIDES = ("[", "]")               # and the two sides of one box
 STATE_WIDTH = 11                          # `needs-owner` is the widest
-AGE_WIDTH = 6
+# FR-064: the width of `age_text`'s own longest output, not a budget
+# the string is cut to fit. `59m59s` and `47h59m` are six; the day form
+# reaches seven at `999d23h`, which is 2.7 years of lane age, and
+# `age_cell` still never slices a longer one.
+AGE_WIDTH = 7
+# FR-062: the columns a group row's head keeps before its tail is
+# dropped - enough for `#<N>` and a word of the title.
+ROW_HEAD_FLOOR = 10
 # The row's own fixed columns: the selection marker, the chevron,
 # the symbol and the three single-space gutters, plus the compact
 # state and the age. Everything left over is the name.
@@ -4106,21 +4961,39 @@ def call_row(step_id, call, refreshed_at, depth=3):
 
 
 def group_name(run):
-    """§6.3: a PR group's row carries its TITLE where known, beside the
-    run id every address is built from (FR-048 records the title; a
-    group with none shows the id alone rather than a guess).
+    """FR-062/§6.3: a PR group's row reads `#<N> <title> <state>
+    <finish time>` - the title immediately after the number, AHEAD of
+    state and time, returned as (head, tail) so the row truncates the
+    title in place and leaves state and time visible.
+
+    §2.8 item 8 found the opposite: the title was appended last and
+    `truncate` cut from the row's end, so the title was the first thing
+    a width budget dropped (`pr252  open  2026-12-04T00...`). A
+    spec-only group keeps `<spec id> <state> <finish time>`, having no
+    title to place.
     """
+    number = run["pr"]["value"]
+    head = ["#%s" % number] if number is not None else [run["id"]]
     title = run["pr_title"]["value"]
+    if title:
+        head.append(title)
+    tail = []
     state = run["pr_state"]["value"]
-    bits = [run["id"]]
     if state:
-        bits.append(state.lower())
+        tail.append(state.lower())
     done = run["finished"]["value"]
     if done:
-        bits.append(done[:16])
-    if title:
-        bits.append(title)
-    return "  ".join(bits)
+        tail.append(done[:16])
+    return " ".join(head), "  ".join(tail)
+
+
+def project_label(project):
+    """FR-062/§6.3: a project row's displayed name - `<repo>`, which
+    `GSP_REPO` already holds as `owner/repo`, or the project's own id
+    where no repo is known. The id is unchanged as the row's address
+    (FR-017): only the label a human reads changes.
+    """
+    return project["repo"]["value"] or project["id"]
 
 
 def tree_nodes(snapshot, ui_state):
@@ -4185,9 +5058,14 @@ def tree_nodes(snapshot, ui_state):
             ages = [r["age"] for r in grand if r["kind"] == "stream"
                     and r["age"] is not None]
             shows = run_id in expanded
+            head, tail = group_name(run)
             kids.append(({
                 "id": run_id, "kind": "run", "depth": 1,
-                "name": group_name(run), "state": rollup(states),
+                "name": head, "tail": tail,
+                # FR-060: the GROUP's own class, which §5.17's
+                # precedence settled - not a second rollup here, which
+                # is how §2.8 item 6's merged PR read `failed`.
+                "state": run["class"]["value"] or rollup(states),
                 "word": None, "symbol": None,
                 "age": min(ages) if ages else None, "open": shows,
                 "node": run, "parent": project["id"],
@@ -4199,7 +5077,8 @@ def tree_nodes(snapshot, ui_state):
         shows = project["id"] in expanded
         out.append({
             "id": project["id"], "kind": "project", "depth": 0,
-            "name": project["id"], "state": rollup(states), "word": None,
+            "name": project_label(project), "state": rollup(states),
+            "word": None,
             "age": min(ages) if ages else None, "open": shows,
             "node": project, "parent": None,
         })
@@ -4294,10 +5173,15 @@ def fit(rows, count, width):
 def age_cell(seconds):
     """The row's fourth field: the age of the last progress event, or
     a dash where no event has one (FR-023, FR-014).
+
+    FR-064: the string is NEVER sliced. `AGE_WIDTH` is the format's own
+    longest output, so this only ever pads - and an age longer still
+    widens the cell rather than losing its trailing unit character,
+    which `row_cells` pays for out of the name.
     """
     if seconds is None:
         return "-".rjust(AGE_WIDTH)
-    return age_text(seconds)[:AGE_WIDTH].rjust(AGE_WIDTH)
+    return age_text(seconds).rjust(AGE_WIDTH)
 
 
 def row_cells(row, width, selected, ui_state):
@@ -4318,9 +5202,23 @@ def row_cells(row, width, selected, ui_state):
     symbol = mark(row.get("symbol")
                   or STATE_SYMBOL.get(row["state"], ("?", "?")), ui_state)
     word = row["word"] or STATE_WORD.get(row["state"], UNKNOWN)
-    name_width = width - ROW_CHROME - len(indent)
-    name = truncate(row["name"], name_width, ui_state).ljust(
-        max(0, name_width))
+    # FR-064: the age cell is as wide as the format needs, so the name
+    # pays for a longer one rather than the age losing a character.
+    age = age_cell(row["age"])
+    # FR-062: `tail` is the part of the name that MUST stay visible -
+    # a PR group's state and finish time - so only the head, which
+    # carries the title, is truncated.
+    tail = row.get("tail") or ""
+    budget = width - (ROW_CHROME - AGE_WIDTH + len(age)) - len(indent)
+    head_width = budget - (len(tail) + 2 if tail else 0)
+    if tail and head_width < ROW_HEAD_FLOOR:
+        # Below this the row has no room for both; the head carries the
+        # `#<N>` every address is read from, so the tail goes first.
+        tail, head_width = "", budget
+    name = truncate(row["name"], head_width, ui_state)
+    if tail:
+        name += "  " + tail
+    name = name.ljust(max(0, budget))
     color = STATE_COLOR.get(row["state"], PLAIN)
     return [
         cell(">" if picked else " ", CYAN if picked and focus else GRAY),
@@ -4332,7 +5230,7 @@ def row_cells(row, width, selected, ui_state):
         cell(" ", PLAIN),
         cell(word[:STATE_WIDTH].ljust(STATE_WIDTH), color),
         cell(" ", PLAIN),
-        cell(age_cell(row["age"]), GRAY),
+        cell(age, GRAY),
     ]
 
 
@@ -4521,10 +5419,11 @@ FOOTER_KEYS = (("j/k", "move"), ("h/l", "fold"), ("tab", "focus"),
                ("!", "attn"), ("H", "history"), ("p", "ping"),
                ("w", "wake"), ("s", "sync"), ("?", "help"),
                ("q", "quit"))
-# §6.6: `[`/`]` apply WITHIN the Plan tab's strip, so the footer offers
-# them there and nowhere else - the keys that apply right now
-# (FR-023).
+# §6.6: `[`/`]` apply within the step strip, which Overview now opens
+# with as well as Plan (FR-063), so the footer offers them on both
+# tabs and nowhere else - the keys that apply right now (FR-023).
 PLAN_KEYS = (("[/]", "step"),)
+STRIP_TABS = (TABS[0], TABS[3])
 EDIT_KEYS = (("type", "search"), ("enter", "apply"), ("esc", "cancel"))
 HELP_KEYS = (("esc", "close"), ("q", "quit"))
 # FR-032's dialog owns every key while it is up, exactly as the search
@@ -4533,7 +5432,7 @@ CONFIRM_KEYS = (("y", "wake it"), ("n", "cancel"), ("esc", "cancel"))
 SYNC_KEYS = (("y", "sync it"), ("n", "cancel"), ("esc", "cancel"))
 
 
-def footer_rows(ui_state, width):
+def footer_rows(ui_state, width, strip=False):
     """FR-023: the keys that apply RIGHT NOW - every one of them.
 
     §6.6's map is the same map at 40 columns as at 160, and an
@@ -4551,7 +5450,10 @@ def footer_rows(ui_state, width):
                  else CONFIRM_KEYS)
     elif ui_state.get("help"):
         pairs = HELP_KEYS
-    elif ui_state.get("tab") == TABS[3]:
+    elif strip and ui_state.get("tab") in STRIP_TABS:
+        # FR-023/FR-063: `[`/`]` are offered where a strip is actually
+        # drawn - a group with steps, on Overview or Plan - and nowhere
+        # else, which is what "the keys that apply right now" means.
         pairs = FOOTER_KEYS + PLAN_KEYS
     else:
         pairs = FOOTER_KEYS
@@ -4881,6 +5783,10 @@ def run_overview(node, width):
         ("head", shown(node["head"]), GRAY),
         ("state", STATE_WORD.get(state, state),
          STATE_COLOR.get(state, PLAIN)),
+        # FR-060: which of §5.17's three clauses settled that state,
+        # so a `merged` group beside a `failed` stream reads as the
+        # precedence it is and not as a contradiction.
+        ("state from", node["class_basis"]["value"] or UNKNOWN, GRAY),
         ("started", shown(node["started"]), GRAY),
         # FR-048: the grade travels with the time, so an inferred
         # finish is never read as a reported merge.
@@ -5109,7 +6015,12 @@ def node_rows(kind, node, tab, ui_state, nodes, row, width):
             return run_log_rows(node, width)
         if tab == TABS[3]:
             return plan_pane(node, ui_state, width)
-        return run_overview(node, width)
+        # FR-063/§6.3: Overview OPENS with the same strip §6.7 draws on
+        # Plan, above the TL;DR and the rest of its own fields - §2.8
+        # item 9 found the strip drawn only under Plan.
+        return (strip_rows(node["steps"], ui_state, width,
+                           step_index(ui_state, node), STRIP_ROWS)
+                + [cells("", PLAIN)] + run_overview(node, width))
     if kind == "step":
         # §6.7's box detail is the same shape under Overview and under
         # Plan: one step is its own plan.
@@ -5319,7 +6230,8 @@ def render_cells(snapshot, ui_state, width, height):
     selected = selected_id(nodes, ui_state)
     # A footer that wrapped to hold every applicable key is paid for
     # out of the body, never out of another chrome row (FR-023).
-    foot = footer_rows(ui_state, width)
+    foot = footer_rows(ui_state, width, bool(
+        (run_of(nodes, selected) or {}).get("steps")))
     body = max(1, height - CHROME - len(foot) + 1)
     # §6.3: the header, then the selected project, run, state and
     # TL;DR below it - two chrome rows, counted once in CHROME.
@@ -5528,9 +6440,13 @@ def _sync_key(state, nodes, selected):
 def _step_key(state, nodes, selected, step):
     """§6.7: `[` and `]` move the strip's selected box, and the
     selection wraps neither past the first box nor past the last.
+
+    FR-063: from Overview as well as Plan - both open with the strip,
+    and one selected-step index serves both.
     """
-    if state.get("tab") != TABS[3]:
-        state["status"] = "[ and ] move the step strip, on the Plan tab"
+    if state.get("tab") not in STRIP_TABS:
+        state["status"] = ("[ and ] move the step strip, on Overview"
+                           " or Plan")
         return state
     run = run_of(nodes, selected)
     steps = (run or {}).get("steps") or ()
@@ -5908,6 +6824,10 @@ def main(argv):
     # view flag, so it is dispatched before the parser.
     if argv[:1] == ["record-pr"]:
         return cmd_record_pr(argv[1:])
+    # FR-046: the step-boundary TL;DR write, for the same reason - and
+    # it is the only composer of that line in this repository (FR-059).
+    if argv[:1] == ["write-tldr"]:
+        return cmd_write_tldr(argv[1:])
     parser = argparse.ArgumentParser(prog="gsp-cockpit",
                                      description="the gsp cockpit's read "
                                                  "model (FR-001)")

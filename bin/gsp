@@ -303,12 +303,14 @@ declare -A SUBCMD_USAGE=(
      an absent one reading 'unknown' rather than a guess (FR-014).
      The lanes root is \$LAUNCH_DIR (default ~/.cache/gsp-lanes), and a
      stream's evidence is read from its own launch record's \$GSP_CACHE
-     - or, where no record exists, from the cache its own log names
-     (FR-045) - and never from this shell's (FR-005). The tree is
-     project -> PR group -> workflow step -> agent call, and a PR
-     group carries its stored TL;DR, its title, state, branch and
+     - or, where no record exists, from the cache a gsp: -prefixed
+     line of its own log names (FR-045), the repo of a recorded lane
+     sharing that cache (FR-005), or the run id its own log
+     reconstructs (FR-057) - and never from this shell's (FR-005).
+     The tree is project -> PR group -> workflow step -> agent call,
+     and a PR group carries its TL;DR, its title, state, branch and
      head, its start, finish and duration, and the agents that
-     touched it with their Goose session ids (FR-046 to FR-054).
+     touched it with their Goose session ids (FR-046 to FR-064).
        snapshot   one refresh; --json prints the document itself.
                   The default view is active work plus anything that
                   finished inside 24 hours; --since <hours> names
@@ -4642,13 +4644,6 @@ done
 # the work carries on - the rule every write in that document shares.
 # ============================================================================
 
-# FR-046/§5.10: the stored TL;DR, keyed by the run id the cockpit
-# addresses the group under - `pr<N>` for a PR, the spec slug before
-# one exists.
-cockpit_tldr_path() {   # cockpit_tldr_path <key>
-  printf '%s/%s-cockpit-tldr.txt\n' "$CACHE" "$1"
-}
-
 # The provider/model of this run's newest agent call, read out of the
 # run ledger's own last row (column 3) - the same local file §5.5
 # reads, so the line and the snapshot name one rung and not two.
@@ -4675,31 +4670,35 @@ cockpit_findings() {   # cockpit_findings <pr>
           printf "%s", out }' <<<"$prior"
 }
 
-# FR-046: compose at a step boundary, cap at 150 CHARACTERS, overwrite.
-# The cockpit only ever reads this file, so a later cache cleanup that
-# removes the round file the line was composed from cannot change or
-# blank a TL;DR already stored.
+# FR-046/FR-059: compose at a step boundary, cap at 150 CHARACTERS,
+# overwrite - through libexec/gsp-cockpit's own `write-tldr`, which is
+# the ONE composer of this line (H-02). The cockpit's FR-059 fallback
+# calls the same function, so the stored line and the one it composes
+# for a run that reached no step boundary cannot drift apart. This
+# shell gathers the facts and formats none of them.
 cockpit_tldr() {   # cockpit_tldr <key> <text..>
   local key=$1; shift
-  local line="$*"
-  [[ -n $key && -n $line ]] || return 0
-  line=${line//$'\n'/ }; line=${line//$'\t'/ }
-  # The group takes the redirection, so a cache that cannot be written
-  # reports through the return code and not through the caller's
-  # stderr - a lane log must not gain a word for a best-effort write.
-  { printf '%s\n' "${line:0:150}" \
-      > "$(cockpit_tldr_path "$key")"; } 2>/dev/null || true
+  [[ -n $key && -n $* ]] || return 0
+  cockpit_write_tldr "$key" --line "$*"
+}
+
+# The helper call every arm below goes through: best-effort in the
+# strict sense, so a missing helper or an unwritable cache prints
+# nothing and changes no return code (FR-047).
+cockpit_write_tldr() {   # cockpit_write_tldr <key> <flag value..>
+  local key=$1; shift
+  [[ -n ${COCKPIT_LIB:-} && -r ${COCKPIT_LIB:-} ]] || return 0
+  python3 "$COCKPIT_LIB" write-tldr "$CACHE" "$key" "$@" \
+    >/dev/null 2>&1 || true
   return 0
 }
 
 # FR-046 at a PR's own step boundary: the step, the PR, the rung and
-# the findings still open, in §5.10's own shape.
+# the findings still open - each read here, composed there (§5.10).
 cockpit_tldr_pr() {   # cockpit_tldr_pr <pr> <step text..>
   local pr=$1; shift
-  local step="$*" rung open
-  rung=$(cockpit_rung); open=$(cockpit_findings "$pr")
-  cockpit_tldr "pr$pr" \
-    "$step of #$pr${rung:+ on $rung}${open:+; $open open}"
+  cockpit_write_tldr "pr$pr" --step "$*" --label "#$pr" \
+    --rung "$(cockpit_rung)" --open "$(cockpit_findings "$pr")"
 }
 
 # FR-048: the opportunistic capture. Every write MERGES into whatever
@@ -11482,13 +11481,22 @@ rather than fighting the shell over quotes.
                                 health, progress and an expected wait - over
                                 $LAUNCH_DIR and the launch record each lane
                                 carries, or, for a lane with no record, the
-                                cache its own log names. Every value states
-                                its grade, and an absent one reads unknown
-                                rather than a guess. The tree is project ->
-                                PR group -> workflow step -> agent call; a
-                                PR group carries its stored TL;DR, title,
-                                state, branch, head, start, finish and
-                                duration. The default view is active work
+                                cache a gsp: -prefixed line of its own log
+                                names, the repo of a recorded lane sharing
+                                that cache, or the run id its starting-command
+                                and started lines reconstruct - with the
+                                residue none of the three reaches counted as
+                                unattributed rather than hidden. Every value
+                                states its grade, and an absent one reads
+                                unknown rather than a guess. The tree is
+                                project -> PR group -> workflow step -> agent
+                                call; a PR group carries its TL;DR (composed
+                                here where none is stored), title, state,
+                                branch, head, start, finish and duration, and
+                                its own class is its synced terminal PR state
+                                or a recorded success later than its own
+                                failure before the worst-first rollup of its
+                                streams. The default view is active work
                                 plus anything that finished inside 24 hours;
                                 --since names another window and --all shows
                                 every group
@@ -11503,7 +11511,8 @@ rather than fighting the shell over quotes.
                                 gh pr list per repo, narrowed to the PRs
                                 the tree names, merged into
                                 $GSP_CACHE/pr<N>-cockpit-sync.json so no
-                                stored field is lost. The only arm that
+                                stored field is lost, and persist any TL;DR
+                                the cockpit had to compose. The only arm that
                                 touches the network, never run from a
                                 refresh; without --confirm it prints the
                                 exact repo and makes no call, and a failing
@@ -11527,10 +11536,12 @@ rather than fighting the shell over quotes.
                                 snapshot - a project -> PR group -> step ->
                                 agent call tree showing active and recent
                                 work, an Overview/Events/Log/Plan preview
-                                with the step strip under Plan and a call's
-                                own prompt under Log, H for the history
-                                outside the default view, [ and ] to move
-                                the step selection, p to ping, w to wake and
+                                with the step strip opening both Overview
+                                and Plan and a call's own prompt under Log,
+                                H for the history outside the default view,
+                                [ and ] to move the step selection from
+                                either of those two tabs, p to ping, w to
+                                wake and
                                 s to sync behind a confirmation, and q to
                                 leave, which leaves every lane running
                                 (local, free - no model, gh or network,
