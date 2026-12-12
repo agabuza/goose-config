@@ -6,7 +6,7 @@ MAY begin once this specification reaches Ready, per the owner's standing
 2026-10-01 instruction not to wait on merge for the high-impact backlog.
 OD-GSP-VERD-001-001 was accepted on 2026-10-19 and no longer holds merge of
 that PR; merge itself remains the owner's under constitution H-05.
-**Version:** 1.0.6
+**Version:** 1.0.7
 
 ## 0. Open questions
 
@@ -155,6 +155,44 @@ repository uses it yet.
   `tests/run`, which stops at its first failure (`tests/run:17-27`); there is
   no `tests/continuity/` subdirectory. A new suite for this unit is one more
   flat file, `tests/verdicts`, sourced the same way.
+- **A stripped verdict-schema recipe's prompt never states the envelope
+  shape it still owes.** `_acp_strip_recipe` (bin/gsp:1840) and
+  `_strip_response_recipe` (bin/gsp:1878) remove each of the four recipes'
+  `response:` key for a `claude-acp` rung (bin/gsp:2611-2629) — and since
+  OD-GSP-SKILL-001-008 made Claude the first checker tried for every
+  checking role, this stripped path is the default call shape, not a
+  fallback. All four prompts lean on the removed schema alone:
+  `recipes/pr-review.yaml:252`, `recipes/spec-review.yaml:268`,
+  `recipes/spec-verify.yaml:219` and `recipes/ready.yaml:190` each read
+  some form of "Populate the structured response — the schema
+  [fixes/enforces] the shape" and say nothing further about what that
+  shape is. Issue #251's own measurement, 2026-12-03, against a
+  storefront spec PR: `claude-acp`/`claude-opus-5[1m]` returned a
+  well-formed fenced JSON verdict on 6 of 6 attempts, missing only
+  `schema_version`; `libexec/gsp-verdict`'s own message ("missing
+  required key 'schema_version'", gsp-verdict:65) rejected each one,
+  every rung failed, and a finished review carrying six blocking
+  findings was discarded. FR-011 did exactly what it is specified to
+  do — halting on an invalid envelope — against a model that would have
+  passed with one more sentence telling it the shape.
+- **The Skeptic already carries a standing shape block, and copying it
+  verbatim would need four of them.** `recipes/skeptic.yaml:284-316`'s
+  "## The shape of your answer" section (ENS-GSP-SKEPTIC-001 FR-033 /
+  OD-GSP-SKEPTIC-001-033 item 2) is one hand-written, in-prompt
+  statement of the shape, present unconditionally — it costs the
+  Skeptic nothing extra because it has exactly one recipe to maintain.
+  These four recipes already embed FR-001's canonical shape in full, as
+  their own `response.json_schema`, and FR-001's own acceptance test
+  already diffs each recipe's copy against
+  `recipes/schemas/review-response.schema.json` to catch hand-edit skew
+  between them. A fifth, sixth, seventh and eighth hand-written prose
+  copy of the same shape — one per recipe's prompt — would be a second
+  kind of copy with no test watching it at all, which is the exact
+  drift class issue #251 names. §4.2's new FR-018 takes the slimmer
+  path instead: generate the statement once, inside
+  `_strip_response_recipe` itself, directly from the one canonical
+  schema file, at the moment the copy with no embedded schema is made —
+  never a fifth prose copy for anyone to hand-edit out of sync.
 - **Baseline, named directly by the owner's own overnight plan** (issue #48,
   "🌙 Overnight run plan" comment): Unit C "structured verdicts" (#28),
   primary metric "rounds with machine-readable verdict 0% → 100%". The 0%
@@ -168,7 +206,8 @@ In scope: `recipes/pr-review.yaml`, `recipes/spec-review.yaml`,
 `recipes/spec-verify.yaml`, `recipes/ready.yaml`; a new canonical schema
 document; a new `libexec/gsp-verdict` module (extraction, validation,
 rendering) with `tests/verdicts`; the `bin/gsp` call sites enumerated in §2
-and §4.3; `libexec/gsp-review-io`'s `cmd_post`/`cmd_fetch`/`split_findings`;
+and §4.3; `bin/gsp`'s `_strip_response_recipe`, extended per FR-018;
+`libexec/gsp-review-io`'s `cmd_post`/`cmd_fetch`/`split_findings`;
 `libexec/gsp-case`'s `build()` (additive only — see §4.4, FR-017). The gate
 is `bash tests/run` (constitution H-01); every recipe this change touches
 bumps its own `version:`; no line added or modified exceeds 80 columns; new
@@ -316,6 +355,7 @@ shared-enum verdict line is the explicit spec-verify exception.
 | **FR-007** | `spec-verify.yaml`: same treatment, OD-GSP-VERD-001-001. |
 | **FR-008** | `ready.yaml`: same treatment. |
 | **FR-009** | `--output-format json`, used where goose supports it |
+| **FR-018** | A stripped rung's prompt states the full envelope shape. |
 
 **FR-005.** `recipes/pr-review.yaml` gains a `response: json_schema:` block
 (FR-001's canonical schema, inlined) and its `version:` strictly increases.
@@ -397,6 +437,37 @@ capture and the latter's does not, with the surrounding retry/fallback
 behaviour (classify_out, rung iteration) identical in both cases — this
 unit changes capture, never the ladder.
 
+**FR-018.** When `_strip_response_recipe` (bin/gsp:1878) produces the
+`claude-acp` copy of one of the four recipes in scope, it appends one
+new section to that copy's `prompt:` block — safe to extend this way
+because `prompt:` is already the last top-level key in all four recipe
+files today (§2), so appended lines only extend the same YAML block
+scalar further, exactly as `recipes/skeptic.yaml`'s own shape block
+extends its prompt. The appended section states, in prose, every one
+of FR-001's required keys at every level — the six envelope keys,
+`schema_version`'s required literal `"1.0"`, and each of
+`finding`/`decision`/`coverage`'s own required keys — generated at
+strip time directly from `recipes/schemas/review-response.schema.json`
+(the file FR-001 names canonical), never typed a second time by hand
+into any recipe file. Because FR-001's envelope is identical across
+all four recipes, one generated block serves all four; this adds no
+second hand-maintained copy of the shape and needs no drift test of
+its own, unlike the per-recipe prose copy §2 weighs and rejects. The
+four recipes' own prompts (FR-005 through FR-008) are unchanged: when
+the schema is not stripped, goose's own `response.json_schema`
+enforcement already makes the shape unambiguous (§1), so this section
+exists only in the copy `_strip_response_recipe` writes, never in the
+recipe file itself.
+*Acceptance:* a fixture recipe whose `response:` block spans the
+`finding`/`decision`/`coverage` `$defs` (the real shape, not a
+simplified one) is run through `_strip_response_recipe`; the stripped
+copy's `prompt:` names every required key FR-001's schema requires at
+every level, by exact string match, and the copy still carries no
+`response:` key. A second assertion runs this for pr-review,
+spec-review, spec-verify and ready and asserts the four generated
+blocks are identical to each other, since FR-001's envelope is one
+shared shape.
+
 ### 4.3 Capture, validate, decide
 
 | ID | Requirement |
@@ -450,7 +521,11 @@ blank body (the exact §2 failure shape) asserts `extract` finds no valid
 object, an `incident verdict-invalid` row is appended to
 `$CACHE/incidents.log`, and the calling command exits non-zero *before* any
 `grep -qE READY`-style check runs. A second fixture with syntactically valid
-JSON missing the `coverage` key asserts the same.
+JSON missing the `coverage` key asserts the same. A third fixture — issue
+#251's measured 2026-12-03 envelope, syntactically valid and missing only
+`schema_version` — asserts the identical `verdict-invalid` incident and
+non-zero exit: `gsp-verdict` never defaults a missing `schema_version`, on
+a stripped rung or any other (§5).
 
 **FR-012.** When `verdict` is `READY` but `findings[]` contains any item with
 `severity` `BLOCKER` or `MAJOR`, a `verdict-inconsistent` incident is recorded
@@ -619,6 +694,16 @@ to `goose_run`'s provider/model fallback ladder, circuit breaker, or
 ENS-GSP-HARD-001, ENS-GSP-TELE-001, or ENS-GSP-CONT-001's own specification
 documents (the standing instruction against editing an earlier unit's
 spec); `libexec/gsp-case` is extended, not its governing specification.
+No defaulting of a missing `schema_version` — or any other FR-001 required
+key — inside `libexec/gsp-verdict`, for a `claude-acp` rung or any other:
+considered and rejected (issue #251). FR-011 already holds every provider
+to one validation bar; a provider-conditional default would be a second,
+silent definition of "valid" beside FR-001's one canonical schema, and it
+would hide a future regression in FR-018's own generated shape statement
+behind the exact ambiguity FR-011 exists to remove, rather than surfacing
+it as the loud incident FR-011 already produces. FR-018 fixes the cause,
+in the prompt; FR-011 is not loosened to compensate for a cause that is no
+longer there.
 
 ## 6. Success metric
 
@@ -718,5 +803,10 @@ This specification is satisfied when:
     from its own interim default — so this criterion is met and the record
     no longer holds merge of the implementing PR. This specification PR
     itself is never self-merged.
+12. A stripped (`claude-acp`) rung's prompt states every FR-001 required
+    key by name, generated once from the canonical schema (FR-018); a
+    response missing only `schema_version` still produces a
+    `verdict-invalid` incident and a non-zero exit (FR-011) — never a
+    silent default.
 
-**History:** see specs/changes/, newest v1.0.6
+**History:** see specs/changes/, newest v1.0.7
