@@ -116,10 +116,12 @@ its directory's `decisions/`; its history is in `changes/`.
   or before changing how a finding renders.
 - **ENS-GSP-COCKPIT-001** (Proposed) — `features/gsp-cockpit/`
   `GSP_COCKPIT_SPECIFICATION.md`: One read model over the lane files
-  `gsp` already writes, rendered as a `curses` terminal UI and a JSON
-  CLI under `gsp cockpit` — lifecycle, health and progress with the
-  evidence for each, plus a read-only `ping` and a gated `wake`. Read it
-  before changing what a lane records, or before adding a view over
+  `gsp` already writes, grouped by project, PR and workflow step and
+  rendered as a `curses` terminal UI and a JSON CLI under
+  `gsp cockpit` — lifecycle, health, progress, a TL;DR and every agent
+  call's prompt and session id, each with its evidence, plus a
+  read-only `ping`, a gated `wake` and a bounded `sync`. Read it before
+  changing what a lane or a call records, or before adding a view over
   `$LAUNCH_DIR`.
 
 ## 3. House rules

@@ -59,14 +59,29 @@ makes a model call, a `gh` call, a network call or a write.
 
     gsp cockpit                 the terminal UI
     gsp cockpit snapshot --json the same data as one document
+    gsp cockpit snapshot --all  every group, the default filter off
     gsp cockpit inspect <id>    one node's overview
-    gsp cockpit events <id>     that stream's progress events
+    gsp cockpit events <id>     that node's progress events
     gsp cockpit ping <id>       pid, liveness, process group, ages
     gsp cockpit wake <id>       re-launch it, after a confirmation
+    gsp cockpit sync            each PR's title, state and merge time
 
 Every value states its grade, and one with nothing on disk behind it
 reads `unknown` rather than a guess. An address is
-`<project>/<run>/<stream>`, which the UI shows for the selected row.
+`<project>/<run>[/<step>[/<agent-call>[/<attempt>]]]`, or the lane's
+own `<project>/<run>/<stream>[/<attempt>]`, and the UI shows the one
+belonging to the selected row.
+
+The screen is a project → PR group → workflow step → agent call tree
+on the left and a four-tab preview on the right. It opens on active
+and recent work: `H` reveals the history outside that window, which is
+`--all` on the CLI. `j`/`k` move, `h`/`l` fold, `1`-`4` pick a tab,
+`/` searches, `!` filters to what needs attention, `[`/`]` move the
+step strip's selection on the Plan tab, `p` pings, `w` wakes, `s`
+syncs, `?` is the full map and `q` leaves every lane running. An agent
+call's Log tab is the prompt it ran with, redacted; a PR group's Plan
+tab is the step strip, which shows what ran and the one next step the
+command's own ladder makes certain and never guesses past it.
 
 `ping` is local and read-only but for its audit row. `wake` goes
 through `scripts/launch`, so the refusal of a running tag above still

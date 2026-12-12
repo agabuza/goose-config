@@ -294,19 +294,32 @@ declare -A SUBCMD_USAGE=(
   # read-only: the refresh path makes no model call, no `gh` call, no
   # network call and no write of any kind (FR-018). `ping` and `wake`
   # are the two actions, and each writes one audit row (FR-035).
-  [cockpit]="usage: gsp cockpit [snapshot [--json] | inspect <id> |
-     events <id> | ping <id> | wake <id> [--confirm <text>]]
-     (local, free)
+  [cockpit]="usage: gsp cockpit [snapshot [--json] [--since <hours>]
+     [--all] | inspect <id> | events <id> | ping <id> |
+     wake <id> [--confirm <text>] | sync [<pr>..] [--confirm <repo>]]
+     (local and free but for sync, which makes one gh call)
      One read model over the lane files gsp already writes: lifecycle,
      health and progress per stream, each value carrying its grade and
      an absent one reading 'unknown' rather than a guess (FR-014).
      The lanes root is \$LAUNCH_DIR (default ~/.cache/gsp-lanes), and a
      stream's evidence is read from its own launch record's \$GSP_CACHE
-     and never from this shell's (FR-005).
-       snapshot   one refresh; --json prints the document itself
+     - or, where no record exists, from the cache a gsp: -prefixed
+     line of its own log names (FR-045), the repo of a recorded lane
+     sharing that cache (FR-005), or the run id its own log
+     reconstructs (FR-057) - and never from this shell's (FR-005).
+     The tree is project -> PR group -> workflow step -> agent call,
+     and a PR group carries its TL;DR, its title, state, branch and
+     head, its start, finish and duration, and the agents that
+     touched it with their Goose session ids (FR-046 to FR-064).
+       snapshot   one refresh; --json prints the document itself.
+                  The default view is active work plus anything that
+                  finished inside 24 hours; --since <hours> names
+                  another window and --all shows every group, which
+                  is the CLI's own path to the TUI's H key (FR-051)
        inspect    one node's overview, addressed
-                  <project>/<run>/<stream>[/<attempt>]
-       events     that stream's progress events, newest last
+                  <project>/<run>[/<step>[/<agent-call>[/<attempt>]]]
+                  or <project>/<run>/<stream>[/<attempt>]
+       events     that node's progress events, newest last
        ping       one stream's pid, liveness, process group and the
                   age of each progress source. Local and read-only
                   but for its audit row: no model, no network, and
@@ -320,17 +333,32 @@ declare -A SUBCMD_USAGE=(
                   never merges, raises a round cap or passes an
                   override - see README's \"Mission control over
                   the lanes\" (FR-034)
-       (bare)     the terminal UI over the same snapshot: a tree of
-                  project/run/stream, a four-tab preview, p to ping,
-                  w to wake behind a confirmation, and q to leave,
-                  which leaves every lane running (FR-021 to
-                  FR-029, FR-037).
-     Every ping and wake appends one row to
+       sync       record each tracked PR's title, state, branch, head
+                  and merge time: ONE bounded 'gh pr list' per repo,
+                  narrowed to the PRs the tree names, merged into
+                  \$GSP_CACHE/pr<N>-cockpit-sync.json so no stored
+                  field is lost. Never run from a refresh (FR-018);
+                  without --confirm <repo> it prints the exact repo
+                  and makes no call, and a failing gh leaves every
+                  stored file unchanged (FR-048, FR-056)
+       (bare)     the terminal UI over the same snapshot: the same
+                  project -> PR group -> step -> agent call tree,
+                  showing active and recent work with H for the
+                  history outside it; a four-tab preview carrying
+                  the step strip under Plan, which [ and ] move the
+                  selection in, and a call's own prompt under Log;
+                  p to ping, w to wake and s to sync, each behind
+                  its own confirmation; and q to leave, which leaves
+                  every lane running (FR-021 to FR-029, FR-037,
+                  FR-051, FR-053, FR-054).
+     Every ping, wake and sync appends one row to
      \$GSP_CACHE/cockpit-audit.log, and a row that cannot be
      written refuses the action rather than performing it unlogged
      (FR-035). record-launch is the launcher's own call, which
      writes <lanes-root>/<tag>/launch.json mode 600 before the lane
-     starts and whose failure the launcher ignores (FR-003)."
+     starts and whose failure the launcher ignores (FR-003);
+     record-pr is this file's own, merging a PR's title and state
+     into the sync file at a gh site gsp already called (FR-048)."
   [clean]="usage: gsp clean [<pr> | --locks|--states|--ledgers [--dry-run]]
      Bare: review clones for PRs that are no longer open, plus any --help
      stray. With a PR: that PR's clone, round files, locks and case file.
@@ -2532,7 +2560,8 @@ goose_run() {
   rcpdir=$(mktemp -d "${TMPDIR:-/tmp}/gsp-recipe.XXXXXX")
   # shellcheck disable=SC2064
   trap "command rm -f '$raw' '$vstdout' '$vstderr'
-        command rm -rf '$rcpdir'" RETURN
+        command rm -rf '$rcpdir'
+        cockpit_inflight_drop" RETURN
 
   # FR-004: read the ref once before any rung runs, so the first
   # otherwise-ok attempt has something real to compare against. A git
@@ -2669,6 +2698,12 @@ goose_run() {
       # session this attempt is about to create. Captured per attempt, so
       # a retry does not attribute the cap to the attempt before it.
       _sess_since=$(date +%s)
+      # ENS-GSP-COCKPIT-001 FR-047: the call-start record, HERE -
+      # before the `goose run` process exists, after the circuit and
+      # quota skips, so a parked rung leaves no row for a call it never
+      # made. Removed after this attempt's own end-of-call writes.
+      cockpit_inflight_add "$recipe" "$rfile" \
+        "${prov:-$r0_p}/${mdl:-$r0_m}" "$rver"
       # FR-010: the context limit is an EXPORT, not a flag - goose reads
       # it from the environment - so the whole invocation goes through
       # `env` rather than a prefix assignment.
@@ -2932,6 +2967,12 @@ goose_run() {
         incident model "$recipe ${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" \
           "$(grep -a -m1 -A2 'Ran into this error' "$raw" | tr '\n' ' ')"
       fi
+      # ENS-GSP-COCKPIT-001 FR-047: and out again, after the
+      # fallback.log row, the run-ledger row, the retained capture and
+      # the incident - the attempt's existing end-of-call writes. A
+      # removal that cannot land prints nothing and the attempt
+      # proceeds; the RETURN trap catches the early-return paths.
+      cockpit_inflight_drop
       # FR-005/FR-012: one durable record per attributable session,
       # written AFTER attribution, never inferred from the cache, and on
       # EVERY outcome - the arms below are reached for all of them, and
@@ -4080,6 +4121,10 @@ print(json.load(sys.stdin).get("mode") or "")' \
   [[ $mode == spec ]] || return 1
   state=$(gh pr view "$pr" --repo "$REPO" --json state -q .state \
             2>/dev/null) || return 1
+  # ENS-GSP-COCKPIT-001 FR-048: the `state`-only site. It carries no
+  # title, so this write merges into whatever a title-only site has
+  # already recorded rather than replacing the file.
+  cockpit_record_pr "$pr" --state "$state"
   [[ $state == MERGED ]] || return 1
   skeptic_rec resolve "$pr" "$head" --answered merge \
     --detail "the owner merged #$pr with the verdict posted on it" \
@@ -4590,6 +4635,129 @@ for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-cockpit" \
   if [[ -r $_k ]]; then COCKPIT_LIB=$_k; break; fi
 done
 
+# ============================================================================
+# The cockpit's own recorded facts (ENS-GSP-COCKPIT-001 FR-046 to FR-048)
+#
+# Three small writes `gsp` makes for a reader it never calls. Each is
+# BEST-EFFORT in the strict sense: a write that cannot land prints
+# nothing, changes no classification, no path and no return code, and
+# the work carries on - the rule every write in that document shares.
+# ============================================================================
+
+# The provider/model of this run's newest agent call, read out of the
+# run ledger's own last row (column 3) - the same local file §5.5
+# reads, so the line and the snapshot name one rung and not two.
+cockpit_rung() {
+  [[ -r ${RUN_LEDGER:-} ]] || return 0
+  tail -n1 "$RUN_LEDGER" 2>/dev/null | cut -f3
+}
+
+# §5.10's open-findings count by severity, from the case file
+# ENS-GSP-CONT-001 FR-001 writes. Ordered BLOCKER first, so the line
+# reads the way the operator triages.
+cockpit_findings() {   # cockpit_findings <pr>
+  local prior; prior=$(case_prior "$1")
+  [[ -n $prior ]] || return 0
+  awk 'NF >= 2 { n[$2]++ }
+    END { order = "BLOCKER MAJOR MINOR NIT"
+          split(order, want, " "); out = ""
+          for (i = 1; i <= 4; i++)
+            if (want[i] in n) {
+              out = out (out ? ", " : "") n[want[i]] " " want[i]
+              delete n[want[i]]
+            }
+          for (k in n) out = out (out ? ", " : "") n[k] " " k
+          printf "%s", out }' <<<"$prior"
+}
+
+# FR-046/FR-059: compose at a step boundary, cap at 150 CHARACTERS,
+# overwrite - through libexec/gsp-cockpit's own `write-tldr`, which is
+# the ONE composer of this line (H-02). The cockpit's FR-059 fallback
+# calls the same function, so the stored line and the one it composes
+# for a run that reached no step boundary cannot drift apart. This
+# shell gathers the facts and formats none of them.
+cockpit_tldr() {   # cockpit_tldr <key> <text..>
+  local key=$1; shift
+  [[ -n $key && -n $* ]] || return 0
+  cockpit_write_tldr "$key" --line "$*"
+}
+
+# The helper call every arm below goes through: best-effort in the
+# strict sense, so a missing helper or an unwritable cache prints
+# nothing and changes no return code (FR-047).
+cockpit_write_tldr() {   # cockpit_write_tldr <key> <flag value..>
+  local key=$1; shift
+  [[ -n ${COCKPIT_LIB:-} && -r ${COCKPIT_LIB:-} ]] || return 0
+  python3 "$COCKPIT_LIB" write-tldr "$CACHE" "$key" "$@" \
+    >/dev/null 2>&1 || true
+  return 0
+}
+
+# FR-046 at a PR's own step boundary: the step, the PR, the rung and
+# the findings still open - each read here, composed there (§5.10).
+cockpit_tldr_pr() {   # cockpit_tldr_pr <pr> <step text..>
+  local pr=$1; shift
+  cockpit_write_tldr "pr$pr" --step "$*" --label "#$pr" \
+    --rung "$(cockpit_rung)" --open "$(cockpit_findings "$pr")"
+}
+
+# FR-048: the opportunistic capture. Every write MERGES into whatever
+# `pr<N>-cockpit-sync.json` already holds, which is why it goes through
+# the helper (H-02) and not through shell: these sites carry different
+# field subsets of one `gh` response, and a `state`-only write must
+# never erase a `title` an earlier site recorded.
+cockpit_record_pr() {   # cockpit_record_pr <pr> [--title T|--state S|..]
+  local pr=$1; shift
+  [[ -n ${COCKPIT_LIB:-} && -r ${COCKPIT_LIB:-} ]] || return 0
+  [[ $pr =~ ^[0-9]+$ ]] || return 0
+  (( $# )) || return 0
+  python3 "$COCKPIT_LIB" record-pr "$CACHE" "$pr" "$@" \
+    >/dev/null 2>&1 || true
+  return 0
+}
+
+# FR-047/§5.11: the call-start record. One row per attempt, written
+# before `goose run` starts and removed after the attempt's existing
+# end-of-call writes, so a running call is visible from its start
+# marker alone - the gap §2.7 item 4 measured.
+#
+# Columns, in FR-047's order: 1 the ISO start time, 2 the role, 3 the
+# recipe's own absolute file, 4 the provider/model pin, 5 the session
+# id if one is already known (usually not), 6 the recipe's `version:`
+# - 3 and 6 together are §5.13's prompt reference - then
+# `corr_fields()`'s five.
+COCKPIT_INFLIGHT_ROW=""
+cockpit_inflight_file() { printf '%s/retro/inflight.tsv\n' "$CACHE"; }
+
+cockpit_inflight_add() {   # cockpit_inflight_add <role> <file> <rung> <ver>
+  local f; f=$(cockpit_inflight_file)
+  COCKPIT_INFLIGHT_ROW=$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s' \
+    "$(date -Iseconds)" "$1" "${2:--}" "${3:--}" \
+    "${_CORR_SESSION:-$CORR_UNKNOWN}" "${4:--}" "$(corr_fields)")
+  ( set +e
+    mkdir -p "$CACHE/retro" 2>/dev/null
+    exec 6>>"$f" || exit 1
+    flock -w 5 6 || exit 1
+    printf '%s\n' "$COCKPIT_INFLIGHT_ROW" >&6 ) 2>/dev/null \
+    || COCKPIT_INFLIGHT_ROW=""
+  return 0
+}
+
+cockpit_inflight_drop() {
+  local f; f=$(cockpit_inflight_file)
+  [[ -n $COCKPIT_INFLIGHT_ROW && -r $f ]] \
+    || { COCKPIT_INFLIGHT_ROW=""; return 0; }
+  ( set +e
+    exec 6>>"$f" || exit 1
+    flock -w 5 6 || exit 1
+    tmp="$f.tmp.$$"
+    grep -v -x -F "$COCKPIT_INFLIGHT_ROW" "$f" > "$tmp" 2>/dev/null
+    [[ -f $tmp ]] || exit 1
+    mv "$tmp" "$f" ) 2>/dev/null || true
+  COCKPIT_INFLIGHT_ROW=""
+  return 0
+}
+
 # FR-001: one path, named in one place, so the reviewer call, the fixer call
 # and `gsp clean` cannot disagree about where the file is.
 case_path() { printf '%s/case/pr%s.json\n' "$CACHE" "$1"; }
@@ -4782,6 +4950,15 @@ state_pr_list() {
       -q '.[] | [.number, .headRefName, .title] | @tsv') \
     || die "cannot list open PRs for $REPO"
   STATE_PR_LIST_SET=1
+  # ENS-GSP-COCKPIT-001 FR-048: the title and branch this unit needs
+  # are already in the response this call already fetched, so they are
+  # recorded here rather than bought with a second call. This site
+  # carries no `state`, which is why the write merges.
+  local _cn _cb _ct
+  while IFS=$'\t' read -r _cn _cb _ct; do
+    [[ -n ${_cn:-} ]] || continue
+    cockpit_record_pr "$_cn" --title "${_ct:-}" --branch "${_cb:-}"
+  done <<<"$STATE_PR_LIST"
   printf '%s' "$STATE_PR_LIST"
 }
 
@@ -7659,6 +7836,9 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   # is `reviewed_head()`'s own value: the case file is a second reader of a
   # fact GitHub already holds, never a new source of it.
   case_build "$pr" "$(reviewed_head "$pr" 2>/dev/null || true)"
+  # ENS-GSP-COCKPIT-001 FR-046: one step boundary, one TL;DR. After
+  # case_build, so the findings the line counts are this round's.
+  cockpit_tldr_pr "$pr" "Review round $r"
   cat "$out"
   ;;
 
@@ -8076,6 +8256,8 @@ fix)
   # recorded there are now readable. Rebuilding here is what turns
   # `F<n> - taken` into this PR's stable id going to `fixed` (FR-004).
   case_build "$pr"
+  # ENS-GSP-COCKPIT-001 FR-046: this arm's own step boundary.
+  cockpit_tldr_pr "$pr" "Fix round $r"
   ;;
 
 case)
@@ -9247,9 +9429,11 @@ cockpit)
   # FR-018: the three refresh subcommands read $LAUNCH_DIR, the lane
   # files under it, /proc and the clock, and make no model, `gh`,
   # network or write call. `record-launch` is the launcher's own
-  # call; `ping` and `wake` each write one audit row, and `wake`
-  # alone starts anything - by calling `scripts/launch`, so `gsp`
-  # stays the only thing that starts a lane (§4, FR-032).
+  # call and `record-pr` is this file's own (FR-048); `ping`, `wake`
+  # and `sync` each write one audit row, `wake` alone starts
+  # anything - by calling `scripts/launch`, so `gsp` stays the only
+  # thing that starts a lane (§4, FR-032) - and `sync` alone touches
+  # the network, behind a confirmation naming the repo (FR-056).
   subcmd_help cockpit "${1:-}"
   [[ -n ${COCKPIT_LIB:-} && -r ${COCKPIT_LIB:-} ]] \
     || die "libexec/gsp-cockpit is not installed - run
@@ -9259,7 +9443,7 @@ cockpit)
     # the helper's own default when no subcommand is given - so no
     # second name for it exists at either end.
     "") ;;
-    snapshot|inspect|events|ping|wake|record-launch) ;;
+    snapshot|inspect|events|ping|wake|sync|record-launch|record-pr) ;;
     *) die "${SUBCMD_USAGE[cockpit]}" ;;
   esac
   python3 "$COCKPIT_LIB" "$@"
@@ -10186,6 +10370,12 @@ sys.stdout.write("%s\n%s\n%s\n" % (
   # leaves it empty, which FR-006 and FR-015 turn into an `unverified`
   # round rather than into a halt - never into a false `verified`.
   sk_branch=$(sed -n 3p "$CACHE/skeptic-pr$pr.ht")
+  # ENS-GSP-COCKPIT-001 FR-048: the title, branch and head are already
+  # in the one metadata response this arm fetched, so they are recorded
+  # here rather than bought with a call of this unit's own. This site
+  # carries no `state`, which is why the write merges.
+  cockpit_record_pr "$pr" --title "$sk_title" --branch "$sk_branch" \
+    --head "$sk_head"
   sk_body=$(python3 -c 'import json, sys
 sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
                  or "")' "$sk_meta")
@@ -10566,6 +10756,9 @@ print("%s -> PROCEED, every point dropped" % d["model_verdict"])' \
     ${sk_askid:+--ask-id "$sk_askid"} \
     ${sk_askv:+--ask-verdict "$sk_askv"} \
     ${sk_prior:+--prior-resolution "$sk_prior"} >/dev/null
+  # ENS-GSP-COCKPIT-001 FR-046: the Skeptic's own step boundary, after
+  # the record FR-012 writes first.
+  cockpit_tldr_pr "$pr" "Skeptic run $sk_runs ($sk_mode)"
   skeptic_post "$pr" "$sk_head"
   ;;
 
@@ -10650,6 +10843,11 @@ ready)
      Trace: $ready_raw"
   fi
   python3 "$VERDICT_LIB" render "$ready_json" --recipe ready > "$ready_out"
+  # ENS-GSP-COCKPIT-001 FR-046: the ready-ack's own step boundary, with
+  # the verdict this check produced.
+  cockpit_tldr_pr "$pr" "Ready check -" \
+    "$(verdict_is_ready "$ready_out" && printf READY \
+       || printf 'NOT READY')"
   cat "$ready_out"
   ;;
 
@@ -10751,6 +10949,12 @@ clean)
     # the run counter behind would hand the next lane a spent cap.
     rm -f "$CACHE/skeptic"/pr"$1"-* "$CACHE/skeptic/pr$1.runs" \
           "$CACHE/skeptic-pr$1".*
+    # ENS-GSP-COCKPIT-001 FR-050: the cockpit's two PR-keyed artifacts,
+    # beside the case file this arm already removes. No new sweep class
+    # and no schedule of their own: they go when the PR's own state
+    # goes, in this command (§5.14).
+    rm -f "$CACHE/pr$1-cockpit-tldr.txt" \
+          "$CACHE/pr$1-cockpit-sync.json"
   else
     for d in "$REVIEWS"/review-pr*; do
       [[ -d $d ]] || continue
@@ -11271,15 +11475,48 @@ rather than fighting the shell over quotes.
                                 newest snapshot: one incidents.log row per
                                 breach, non-zero when any breached
                                 (local, free)
-  gsp cockpit  snapshot [--json]  mission control over the lanes gsp already
+  gsp cockpit  snapshot [--json] [--since <hours>] [--all]
+                                mission control over the lanes gsp already
                                 ran: one read model per stream - lifecycle,
                                 health, progress and an expected wait - over
                                 $LAUNCH_DIR and the launch record each lane
-                                carries. Every value states its grade, and an
-                                absent one reads unknown rather than a guess
+                                carries, or, for a lane with no record, the
+                                cache a gsp: -prefixed line of its own log
+                                names, the repo of a recorded lane sharing
+                                that cache, or the run id its starting-command
+                                and started lines reconstruct - with the
+                                residue none of the three reaches counted as
+                                unattributed rather than hidden. Every value
+                                states its grade, and an absent one reads
+                                unknown rather than a guess. The tree is
+                                project -> PR group -> workflow step -> agent
+                                call; a PR group carries its TL;DR (composed
+                                here where none is stored), title, state,
+                                branch, head, start, finish and duration, and
+                                its own class is its synced terminal PR state
+                                or a recorded success later than its own
+                                failure before the worst-first rollup of its
+                                streams. The default view is active work
+                                plus anything that finished inside 24 hours;
+                                --since names another window and --all shows
+                                every group
   gsp cockpit  inspect <id>     one node's overview, addressed
+                                <project>/<run>[/<step>[/<agent-call>
+                                [/<attempt>]]], or the stream form
                                 <project>/<run>/<stream>[/<attempt>]
-  gsp cockpit  events <id>      that stream's progress events, newest last
+  gsp cockpit  events <id>      that node's progress events, newest last
+  gsp cockpit  sync [<pr>..] [--confirm <repo>]
+                                record each tracked PR's title, state,
+                                branch, head and merge time: ONE bounded
+                                gh pr list per repo, narrowed to the PRs
+                                the tree names, merged into
+                                $GSP_CACHE/pr<N>-cockpit-sync.json so no
+                                stored field is lost, and persist any TL;DR
+                                the cockpit had to compose. The only arm that
+                                touches the network, never run from a
+                                refresh; without --confirm it prints the
+                                exact repo and makes no call, and a failing
+                                gh leaves every stored file unchanged
   gsp cockpit  ping <id>        that stream's pid, liveness, process group
                                 and the age of each progress source. Local
                                 and read-only but for its audit row
@@ -11296,12 +11533,19 @@ rather than fighting the shell over quotes.
                                 and starts nothing. It never merges, never
                                 raises a round cap and passes no override
   gsp cockpit                   bare: the terminal UI over the same
-                                snapshot - a project/run/stream tree, an
-                                Overview/Events/Log/Plan preview, p to ping,
-                                w to wake behind a confirmation, and q to
+                                snapshot - a project -> PR group -> step ->
+                                agent call tree showing active and recent
+                                work, an Overview/Events/Log/Plan preview
+                                with the step strip opening both Overview
+                                and Plan and a call's own prompt under Log,
+                                H for the history outside the default view,
+                                [ and ] to move the step selection from
+                                either of those two tabs, p to ping, w to
+                                wake and
+                                s to sync behind a confirmation, and q to
                                 leave, which leaves every lane running
-                                (local, free - no model, gh or network; one
-                                audit row per action)
+                                (local, free - no model, gh or network,
+                                sync excepted; one audit row per action)
   gsp route    <spec|none> "<unit>"   which entry point (local, free)
   gsp intake   <text|@file|->   break a narrative into asks/decisions/facts/gaps
   gsp crosscheck <pr> [label]   PR claims vs diff or gate log (local, free)
