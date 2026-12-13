@@ -78,6 +78,8 @@ install -Dm755 skills/gsp-operator/scripts/state-regen \
   ~/.claude/skills/gsp-operator/scripts/state-regen
 install -Dm644 recipes/PROSE_RULE.md \
   ~/.config/goose/recipes/PROSE_RULE.md
+install -Dm644 recipes/schemas/review-response.schema.json \
+  ~/.config/goose/recipes/schemas/review-response.schema.json
 install -Dm644 recipes/templates/spec-skeleton.md \
   ~/.config/goose/recipes/templates/spec-skeleton.md
 ```
@@ -101,6 +103,14 @@ installed `gsp` has no repository beside it. `--check` reports a
 missing or hand-edited installed skeleton as a drift row like any other
 manifest path; the export direction still copies `*.yaml` only, so the
 installed copy can never overwrite the authored one.
+
+The `recipes/schemas/` line installs the canonical review-response
+schema (ENS-GSP-VERD-001 FR-001). It is in the same destination family
+and for the same reason: FR-018 generates a stripped `claude-acp`
+rung's in-prompt shape statement from this document at strip time, so
+the installed `gsp` has to be able to read it with no repository
+beside it. The export direction copies `*.yaml` only, so the authored
+copy stays the only one anyone edits.
 
 The one `*.yaml` line installs the checked-in guardrail thresholds
 (ENS-GSP-METRICS-001 FR-019). It is data, not a script, so it installs
