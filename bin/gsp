@@ -1844,6 +1844,84 @@ _acp_strip_recipe() {
   esac
 }
 
+# ENS-GSP-VERD-001 FR-018: the envelope shape, in prose, generated from
+# the ONE canonical schema document - never typed a second time by hand
+# into any recipe file.
+#
+# Issue #251 measured the gap this closes, 2026-12-03, against a
+# storefront spec PR: claude-acp/claude-opus-5[1m] returned a
+# well-formed fenced JSON verdict on 6 of 6 attempts and missed only
+# `schema_version`, because the stripped copy's prompt leans entirely on
+# the schema that was just removed from it ("the schema fixes the
+# shape"). gsp-verdict rejected all six, every rung failed, and a
+# finished review carrying six blocking findings was discarded. FR-011
+# behaved exactly as specified; the prompt was the defect.
+#
+# One generated block serves all four recipes, because FR-001's envelope
+# is one shared shape - so this adds no fifth, sixth, seventh and eighth
+# hand-written prose copy for anyone to edit out of sync, and needs no
+# drift test of its own (§2 weighs that path and rejects it).
+#
+# Called from `_strip_response_recipe` and from nowhere else: it is a
+# function only so the generator reads as one thing, and the statement
+# is still produced at strip time, on the copy, as FR-018 requires.
+#
+# _verdict_shape_block <schema-file> -> the section, indented for the
+# recipes' `prompt: |` block scalar (2 columns, as all four use)
+_verdict_shape_block() {
+  python3 - "$1" <<'PY' 2>/dev/null
+import json, sys, textwrap
+
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+req = list(s.get("required") or [])
+props = s.get("properties") or {}
+defs = s.get("$defs") or {}
+# A schema this generator cannot read in full produces NOTHING, so the
+# caller takes its loud fallback rather than appending half a shape.
+if not req or not props:
+    raise SystemExit(1)
+const = (props.get("schema_version") or {}).get("const")
+if const is None:
+    raise SystemExit(1)
+
+
+def keys(names):
+    return ", ".join("`%s`" % n for n in names)
+
+
+paras = [
+    "Nothing validates this answer's shape for you on this run: no "
+    "response schema is attached to it. State the object exactly as "
+    "described here, and output nothing besides it.",
+    "The object requires all %d of these keys at the top level: %s. "
+    "Every one of them must be present - an empty array is the right "
+    "answer for a section with nothing in it, leaving the key out is "
+    "not." % (len(req), keys(req)),
+    '`schema_version` is one of those required keys and its value is '
+    'the exact string "%s" - not a number, not a longer version, and '
+    'never omitted.' % const,
+]
+for name in req:
+    p = props.get(name) or {}
+    ref = ""
+    if p.get("type") == "array":
+        ref = (p.get("items") or {}).get("$ref") or ""
+    d = defs.get(ref.rsplit("/", 1)[-1]) if ref else None
+    if not d or not d.get("required"):
+        continue
+    paras.append("Every item of `%s` requires all %d of these keys: %s."
+                 % (name, len(d["required"]), keys(d["required"])))
+
+out = ["## The shape of your answer", ""]
+for p in paras:
+    out.extend(textwrap.wrap(p, width=74))
+    out.append("")
+while out and not out[-1]:
+    out.pop()
+print("\n".join(("  " + ln) if ln else "" for ln in out))
+PY
+}
+
 # ENS-WORKFLOW-001 §4.3 live defect (owner-directed, retro 2026-10-18),
 # against ENS-GSP-VERD-001 FR-005..FR-008 as merged in #86.
 #
@@ -1874,6 +1952,15 @@ _acp_strip_recipe() {
 # `response:` is at column 0 in all four recipes, so its block is every
 # following line up to the next column-0 key.
 #
+# FR-018 appends the generated shape statement to the copy's `prompt:`
+# below. Safe to extend that way because `prompt: |` is the last
+# top-level key in all four recipes (§2), so the appended lines only
+# extend the same block scalar further - exactly as
+# recipes/skeptic.yaml's own hand-written shape block extends its
+# prompt. The four recipe FILES are untouched: when the schema is not
+# stripped, goose's own enforcement already makes the shape
+# unambiguous, so the section exists only in the copy written here.
+#
 # _strip_response_recipe <recipe> <dest-file>
 _strip_response_recipe() {
   local src="$RECIPES/$1.yaml" dest=$2
@@ -1885,7 +1972,43 @@ _strip_response_recipe() {
     skip                    { next }
                             { print }
   ' "$src" > "$dest" 2>/dev/null || return 1
-  [[ -s $dest ]] && ! grep -q '^response:' "$dest"
+  [[ -s $dest ]] && ! grep -q '^response:' "$dest" || return 1
+  # FR-018 covers the four VERDICT-SCHEMA recipes only. `skeptic` is
+  # stripped too (FR-033, issue #215) but already carries its own
+  # standing "## The shape of your answer" section, written by hand
+  # because it has exactly one recipe to maintain - appending a second
+  # one would say the same thing twice, in a different vocabulary.
+  _verdict_schema_recipe "$1" || return 0
+  local shape sch="" cand rel=schemas/review-response.schema.json
+  for cand in "$RECIPES/$rel" "$HOME/.config/goose/recipes/$rel"; do
+    if [[ -r $cand ]]; then sch=$cand; break; fi
+  done
+  shape=""
+  if [[ -n $sch ]]; then
+    shape=$(_verdict_shape_block "$sch") || shape=""
+  fi
+  # Every content line must sit inside the block scalar. A generated
+  # line at column 0 would be read as a new top-level YAML key and
+  # could resurrect `response:`-shaped structure, so it fails the
+  # generation instead of being written.
+  if [[ -n $shape ]] && ! grep -q '^[^ ]' <<<"$shape"; then
+    if printf '\n%s\n' "$shape" >> "$dest"; then return 0; fi
+  fi
+  # The Skeptic's robustness point on PR #258, and the ONE rule here:
+  # a failed generation must never hand the caller back a failure that
+  # sends it to the "nothing to strip" branch, because that branch runs
+  # the ORIGINAL - the schema-carrying recipe whose `final_output` tool
+  # a claude-acp rung can never call (issue #215's demand loop). The
+  # stripped copy is strictly better than that in every case, so it is
+  # KEPT, this says so loudly, and the round still runs.
+  note "$1: FR-018 could not generate the envelope shape statement" \
+       "from ${sch:-recipes/$rel}"
+  note "  KEEPING the stripped copy and running it WITHOUT the shape" \
+       "section - the original carries a response.json_schema this" \
+       "rung can never satisfy (issue #215)"
+  note "  Expect FR-011 to halt loudly if the model omits a required" \
+       "key, exactly as issue #251 measured on 2026-12-03"
+  return 0
 }
 
 # Goose echoes every parameter before running; drop the successful preamble,
