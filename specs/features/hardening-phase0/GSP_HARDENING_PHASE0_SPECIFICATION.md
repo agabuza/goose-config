@@ -7,7 +7,7 @@ so FR-027's gate is satisfied for every default both records cover and
 implementation may begin once this specification merges. FR-005's
 pr-fix default is 2400 and its spec-write default is 2400, confirmed
 by both records.
-**Version:** 1.0.7
+**Version:** 1.0.8
 
 ## 1. Purpose
 
@@ -66,6 +66,12 @@ behaviour change.
   fixed, because nothing compared the branch head against the last
   reviewed head. (#179, `specloop`'s missing `--round-cap` pair, is
   ENS-GSP-CONT-001's to fix — FR-015 names it there.)
+- M4 (owner ADOPT, 2026-12-16, orchestrator landscape review): the
+  circuit FR-001/FR-002 built only fires on `quota`. spec-verify pays
+  for two failed Codex rungs on every call it makes, and the granite
+  retro rung failed 754 times out of 754 on the storefront — neither
+  rung's own repeated failure is ever persisted, so both are retried
+  in full on every subsequent call.
 
 ## 3. Scope
 
@@ -92,6 +98,11 @@ follow immediately as prose.
 | **FR-002** | Exponential cooldown (15m/1h/4h) with no reset time. |
 | **FR-003** | Skip a cooling-down rung; log `skip-cooldown`. |
 | **FR-004** | `gsp probe` shows/clears persisted circuit state. |
+| **FR-029** | Escalating cooldown for every failure class, not quota alone. |
+| **FR-030** | A half-open trial after cooldown; success clears it. |
+| **FR-031** | A parsed quota reset time outranks the generic breaker. |
+| **FR-032** | `gsp probe lint` refuses a rung-0 pin already in a bad streak. |
+| **FR-033** | A lone pinned rung's open circuit stops the lane, named. |
 
 **FR-001.** On a `quota` classification, `goose_run` persists an entry for
 `<provider>/<model>` under `$GSP_CACHE/providers.json`, recording the
@@ -126,6 +137,86 @@ matching entries from `providers.json`.
 local probe, run `gsp probe`, and grep its output for the cooldown
 marker; run `gsp probe clear --all` and assert `providers.json` is empty
 or absent.
+
+**FR-029.** The circuit write is no longer limited to `quota`. A
+classification of `transient`, `fail`, `context`, `auth` or
+`timeout` for `<provider>/<model>` calls the same recording helper
+`record_quota` already calls, naming the classification in an added
+`class` field on that rung's `providers.json` entry, and reusing
+FR-002's escalating cooldown (15m/1h/4h, capped) unchanged for every
+class instead of a second counter. FR-003's skip-check and
+`skip-cooldown` log line apply to every class's `until` exactly as
+they already do for quota's. A classification of `ok` clears the
+entry for whichever class it carried, generalising FR-002's existing
+reset the same way. `local` (ENS-GSP-LADR-001 FR-011/FR-012) and
+`action_limit` MUST NOT write the circuit: both are gsp's own stop,
+not a verdict about the provider — §6.5's reasoning for excusing
+`local` already covers `action_limit` the same way. An
+independence-skip drop (ENS-GSP-INDEP-001 FR-012) still writes only
+its own `skip-independence` row, never the circuit.
+*Acceptance:* call the recording helper three times for one rung
+classified `fail` with no reset text, mocking `date +%s` to a fixed
+epoch; assert `until` values of `now+900s`, `now+3600s`,
+`now+14400s` in turn, each entry recording `class: fail`. Seed that
+entry's `until` in the future; put a `goose` shim that touches a
+sentinel file if invoked; call `goose_run` for that rung; assert the
+sentinel was never created and the last `fallback.log` line reads
+`skip-cooldown`. Call the recorder again with a `local` or an
+independence-skip classification for the same rung; assert
+`providers.json` is unchanged by either call.
+
+**FR-030.** Once a rung's `until` has passed, the next attempt is a
+single half-open trial: exactly one attempt is let through before
+any further cooldown math runs. A success resets that class's
+consecutive-failure count to 0 (FR-029). A failure escalates the
+cooldown to the step after the one that had just expired, or holds
+at the 4h cap — never restarting at 15m.
+*Acceptance:* seed a rung at consecutive-failure count 2 (its 1h
+step already expired, `until` in the past); call `goose_run`;
+assert exactly one attempt is made. Stub that attempt to succeed:
+assert the count is 0 and no `until` remains afterward. Repeat from
+the same seed stubbed to fail: assert `until` now sits at the 4h
+step, not back at 15m.
+
+**FR-031.** A rung whose persisted entry carries a parsed quota
+reset time (FR-001, `source: reset`) is governed by that `until`
+alone. A failure of any other class for the same `<provider>/<model>`
+while that reset-time entry is still in the future MUST NOT
+overwrite its `until` or its `source` with the generic breaker's
+escalation (FR-029). Once the reset time passes, a further failure
+starts the generic breaker's own count from whatever FR-030's
+half-open trial left behind — never two cooldown clocks running on
+one entry at once.
+*Acceptance:* seed a `source: reset` entry one hour in the future;
+call the recording helper with a `fail` classification for the same
+rung; assert the entry's `until` and `source` are unchanged
+afterward.
+
+**FR-032.** `gsp probe lint` exits non-zero, naming the rung, when
+any role's rung-0 pinned `<provider>/<model>` has a persisted
+consecutive-failure count (FR-029) at or above `GSP_CIRCUIT_FLOOR`
+(default 3, overridable, named beside FR-002's cooldown steps in one
+place). It refuses rather than warns: a warning would let the
+pattern in the Evidence recur — the granite retro rung failed 754
+times out of 754 while still being tried on every call — and this
+command runs once, at profile-authoring time, outside any lane's
+wall-clock budget, so refusing here costs a rerun of the command,
+never a wasted lane.
+*Acceptance:* seed a consecutive-failure count of 3 for a profile's
+rung-0 pin; run `gsp probe lint`; assert a non-zero exit and that
+the message names that provider/model. Seed a count of 2 for the
+same pin; assert exit 0.
+
+**FR-033.** When `GSP_NO_FALLBACK=1` and a role's ladder has exactly
+one rung, and that rung's circuit (FR-001 or FR-029) is open at call
+time, `goose_run` MUST NOT return as if idle: it exits non-zero with
+a message naming the rung and its `until`, distinct from every other
+exit path this specification names.
+*Acceptance:* configure a single-rung ladder for a role with
+`GSP_NO_FALLBACK=1`; seed that rung's circuit open with a future
+`until`; call `goose_run`; assert a non-zero exit and that the
+printed message names the provider/model and the `until`, not a
+quiet return.
 
 ### 4.2 Wall-clock budget
 
@@ -468,8 +559,10 @@ Phase 1/2 items (#25-#47) are explicitly out of scope: GitHub receipts,
 owner-state labels, a model registry, JSON verdict schemas, a recipe
 compiler, and a Python orchestration core. This unit makes no change to
 ENS-WORKFLOW-001 or to `agabuza/ensans-storefront`. It performs no
-provider/model re-selection beyond what FR-001 through FR-026 require —
-existing ladders, rung order and vendor-balancing logic are unchanged.
+provider/model re-selection beyond what FR-001 through FR-033 require —
+existing ladders, rung order and vendor-balancing logic are unchanged,
+and none of FR-029 through FR-033 changes a quota verdict (`ok`,
+`soft`, `hard` or `unknown`; ENS-GSP-QUOTA-001 keeps those).
 Reconciling the currently installed `~/.config/goose` against this repo
 is an operational step to run after merge (via FR-024/FR-025), not part
 of this code change.
@@ -496,4 +589,4 @@ This specification is satisfied when:
 8. The owner has reviewed and merged it (ENS-WORKFLOW-001 §5); this
    specification PR itself is never self-merged.
 
-**History:** see specs/changes/, newest v1.0.7
+**History:** see specs/changes/, newest v1.0.8
