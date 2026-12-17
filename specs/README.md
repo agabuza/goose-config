@@ -121,6 +121,13 @@ its directory's `decisions/`; its history is in `changes/`.
   evidence for each, plus a read-only `ping` and a gated `wake`. Read it
   before changing what a lane records, or before adding a view over
   `$LAUNCH_DIR`.
+- **ENS-GSP-OBS-001** (Proposed) — `features/lane-end-observer/`
+  `GSP_LANE_END_OBSERVER_SPECIFICATION.md`: One fail-open, non-model
+  observer at the launch supervisor: the lane's exit and the outcome
+  derived from it, the PR head, check runs, review state and READY,
+  from one `gh pr list` call, written before the status file's `DONE`
+  line; and an open PR with no gsp case file or receipt flagged. Read
+  it before adding a write at lane end, or a second `gh` call to one.
 
 ## 3. House rules
 
