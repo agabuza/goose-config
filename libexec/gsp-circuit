@@ -297,13 +297,6 @@ def cmd_record(args: argparse.Namespace) -> int:
     if cls in NO_CIRCUIT:
         print("%s\t-\tno-circuit (%s)" % (key, cls))
         return 0
-    if cls == "ok":
-        # FR-029: a success clears the whole entry, which is what
-        # FR-002's reset-on-success has always done from the other end.
-        if data.pop(key, None) is not None:
-            save(args.file, data)
-        print("%s\t-\tcleared (ok)" % key)
-        return 0
     prev = data.get(key) if isinstance(data.get(key), dict) else {}
     # FR-031: a parsed reset governs its entry alone. A failure of any
     # other class while that reset is still ahead moves nothing - not
