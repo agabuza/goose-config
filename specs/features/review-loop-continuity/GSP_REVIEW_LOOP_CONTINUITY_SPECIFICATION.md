@@ -1084,15 +1084,16 @@ four subcommands can return:
 "the spec author made no commit", bin/gsp:11092, 11160) keep
 exiting `2` through its existing `halt()` — named in this list as
 current behaviour, not changed by this unit, consistent with `specloop`
-staying out of scope (§3, §5). Codes 1 and 5 are the two this
+staying out of scope (§3, §5). Codes 1, 5 and 126 are the three this
 amendment actually moves: before FR-021/FR-024, a ladder exhausted on
 a retryable class and a usage error were both bare `1`, and a
 no-verdict round was `5` on one path and `1` on another; after, `1`
 means only the latter for these four commands and `5` means every
-no-verdict shape identically. Codes 3, 9 and 125 are documented here
-as current behaviour, unchanged by this unit; 126 is named here but,
-per FR-022, no longer reachable from `review`'s or `fix`'s own exit —
-the sentinel itself is unchanged, its reachability is not.
+no-verdict shape identically, and 126 — reachable from `review`'s and
+`fix`'s own exit by propagation before FR-022's retry — is no longer
+reachable from either, per that same retry; the sentinel's value is
+unchanged, its reachability is not. Codes 3, 9 and 125 are documented
+here as current behaviour, unchanged by this unit.
 *Acceptance:* a `tests/continuity` case asserts this list's own
 entries against the code: for each of `review`/`fix`/`loop`/
 `specloop`, every literal `exit <n>` and every `return <n>` reachable
