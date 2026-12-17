@@ -18,7 +18,7 @@ issue #230 (empty retro response): FR-024 adds an `empty` outcome
 that is not retried, keeps the deterministic report on disk under
 `$RETRO_DIR`, and bounds it to what granite-agent's context window
 can read. OD-GSP-TELE-001-003 records the byte cap, accepted on
-merge (H-07). v1.0.9 answers owner brief T3 (2026-12-16, ADOPT): §4.10
+merge (H-07). v1.0.9 answers owner brief T3 (2026-12-16, ADOPT): §4.9
 widens the one row FR-015 already writes per attempt with real
 per-call tokens and a notional, non-billed cost for `claude-acp` and
 `chatgpt_codex`. FR-014's rule is restated unchanged — the notional
@@ -248,25 +248,28 @@ corpus until that PR merges, and an unresolvable id is a corpus
 warning.) The two retention rules touch no file in common.
 
 **Added at v1.0.9, in scope:** six more fields on the one row FR-015
-already writes per attempt (§4.10) — four real token counts and a
+already writes per attempt (§4.9) — four real token counts and a
 notional cost with its basis — for the two vendors §2 names,
-`claude-acp` and `chatgpt_codex`; three more fields on each
+`claude-acp` and `chatgpt_codex`; four more fields on each
 `libexec/models.json` entry (a published list-price rate, apart from
 the marginal plan rate FR-001 already defines) and the matching
 widening of `libexec/gsp-models`'s strict field list. Out of scope,
 added at v1.0.9: `incidents.log` and `cap-invocations.jsonl` (neither
-carries a row for every attempt, so neither is the row §4.10 widens);
+carries a row for every attempt, so neither is the row §4.9 widens);
 a price for `cache_write_tokens`; and any OpenTelemetry collector,
 exporter or ingestion path kept running past the implementing PR's own
-probe step (§4.10 FR-026).
+probe step (§4.9 FR-026).
 
-**FR-013 is reconciled, not superseded.** §4.10's four token fields
-are read from each attempt's own provider-native source (§4.10
-FR-026, FR-027), never from `usage_ledger`, so they do not touch
-FR-013's predicate, its scope, or its already-shipped acceptance.
+**FR-013 is reconciled, not superseded.** §4.9's four token fields are read
+from each attempt's own provider-native source: FR-026's claude-acp fields
+never touch `usage_ledger`; FR-027's chatgpt_codex fields are summed from
+`usage_ledger`'s own rows, joined by session, but that summation is a new read
+path for §4.9's own columns and changes nothing FR-013 already reads or
+returns. Either way, they do not touch FR-013's predicate, its scope, or its
+already-shipped acceptance.
 `gsp usage`'s own per-row and per-role token figures keep reading
 `usage_ledger` through FR-013's effective-count rule exactly as
-today; whether `gsp usage` ever prefers §4.10's row over
+today; whether `gsp usage` ever prefers §4.9's row over
 `usage_ledger`'s for a `claude-acp` row is not decided here (§5).
 
 **ENS-GSP-METRICS-001's `B3`/`B4`/`B8`, extended the same way.** The
@@ -275,7 +278,7 @@ agreement above stands unchanged: `B3`/`B4` read `usage_ledger` only.
 reason "no correlation key" (METRICS-001 §2.5, FR-012), "computable,
 unchanged in definition, the day the key appears" — and that key
 (FR-015's run id, PR and round) already appeared at v1.0.5, before
-this amendment. §4.10 adds a second source next to `usage_ledger`
+this amendment. §4.9 adds a second source next to `usage_ledger`
 that `B8`, once computed, MAY read for its notional-cost and
 real-token columns, under the same rule METRICS-001 FR-012 already
 states for the correlation key itself: used when present, never
@@ -291,7 +294,7 @@ fires without `GSP_RETRO=1` — is untouched by FR-019, and HARD-001's
 own implemented case already tests the narrower property (`ls
 "$c"/retro/*.md`, tests/hardening:751-752). Reconciling the sentence is
 ENS-GSP-HARD-001's to do, under P-01; this document does not amend
-another unit's requirement. The implementing PR raises it (§4.11).
+another unit's requirement. The implementing PR raises it (§4.10).
 
 ## 4. Requirements
 
@@ -899,16 +902,16 @@ cost-coverage token line both name the mixed basis. A second fixture
 whose rows are all `io` asserts `totals.token_basis` is `"io"` and that
 no mixed-basis line prints.
 
-### 4.10 A per-call ledger: real tokens and a notional cost
+### 4.9 A per-call ledger: real tokens and a notional cost
 
 | ID | Requirement |
 |---|---|
-| **FR-025** | Six more fields, on the row FR-015 already writes per attempt — no new file. |
-| **FR-026** | claude-acp's four token fields: a recorded probe first, the transcript read as the fallback that ships. |
-| **FR-027** | chatgpt_codex's four token fields: summed from its own `usage_ledger` turns, joined by session. |
-| **FR-028** | A published list-price rate, apart from the marginal plan rate; the notional cost and its basis. |
+| **FR-025** | Six more fields on FR-015's per-attempt row — no new file. |
+| **FR-026** | claude-acp tokens: a probe first, transcript read as fallback. |
+| **FR-027** | chatgpt_codex tokens: summed from `usage_ledger`, by session. |
+| **FR-028** | A list-price rate apart from the plan rate; a notional cost. |
 | **FR-029** | "Exit class" is the row's own `result` field — no new taxonomy. |
-| **FR-030** | A pre-v1.0.9 row stays valid; a reader fills what it does not carry with `-`. |
+| **FR-030** | A pre-v1.0.9 row stays valid; unset fields read as `-`. |
 
 **FR-025.** Every write to `$CACHE/fallback.log` and
 `$CACHE/run-<id>.ledger` made from the one call site that follows an
@@ -1003,7 +1006,7 @@ which no rate below prices, named in §5) and a published list-price
 rate — the vendor's own sticker rate, not the plan's marginal cost
 FR-001 already holds at `0` for every subscription entry today
 (`cost_source: "subscription"`). Each `libexec/models.json` entry
-gains three fields apart from FR-001's seven: `list_price_per_1m_input`,
+gains four fields apart from FR-001's seven: `list_price_per_1m_input`,
 `list_price_per_1m_output`, `list_price_per_1m_cache_read` (number, or
 `null` when nobody has cited one), and `list_price_source` (a
 citation string, non-null iff at least one of the three is non-null)
@@ -1075,7 +1078,7 @@ unknown, and reports the 17-field row's own values correctly —
 proving a three-generation file is readable end to end, not just a
 two-generation one.
 
-### 4.11 Implementing-PR hand-off
+### 4.10 Implementing-PR hand-off
 
 Every obligation this document places on the implementing PR's body:
 
@@ -1091,12 +1094,12 @@ Every obligation this document places on the implementing PR's body:
 | §4.8 FR-021 | The role table's `-` cell for a role with no figure. |
 | §4.8 FR-022 | The `--json` `token_basis` of two rows, one per basis. |
 | §4.8 FR-023 | The `--json` `tokens_by_basis` of a mixed-basis window. |
-| §4.10 FR-025 | A widened row's 17 fields, and a `-`-filled skip row beside it. |
-| §4.10 FR-026 | The probe's own dated output, and a transcript-sourced row. |
-| §4.10 FR-027 | A chatgpt_codex row's four fields summed from `usage_ledger`. |
-| §4.10 FR-028 | `cost_notional`/`cost_basis` on a row, and FR-008/FR-009 unchanged by it. |
-| §4.10 FR-029 | Column 4 read as exit class; no 18th column. |
-| §4.10 FR-030 | Three vintages of row read by one reader, end to end. |
+| §4.9 FR-025 | A widened 17-field row, and a `-`-filled skip row beside it. |
+| §4.9 FR-026 | The probe's own dated output, and a transcript-sourced row. |
+| §4.9 FR-027 | A chatgpt_codex row's four fields summed from `usage_ledger`. |
+| §4.9 FR-028 | `cost_notional`/`cost_basis` added; FR-008/FR-009 unchanged. |
+| §4.9 FR-029 | Column 4 read as exit class; no 18th column. |
+| §4.9 FR-030 | Three vintages of row read by one reader, end to end. |
 | §3 | The ENS-GSP-HARD-001 FR-021 sentence, raised as §3 names it. |
 | §6 | The two counted figures, from the commands §6 names. |
 | §7 item 2 | `bash tests/run` exit status, from a fresh checkout. |
@@ -1136,10 +1139,10 @@ gains no `list_price_per_1m_cache_write`, so that count is recorded
 and never priced; pricing it is a later amendment's to make, if a
 citable rate ever exists. No OpenTelemetry collector, exporter, or
 ingestion path is stood up or kept running past the implementing PR's
-own probe step (§4.10 FR-026); if the probe succeeds, naming how that
+own probe step (§4.9 FR-026); if the probe succeeds, naming how that
 path ships in production is that PR's to do, not this document's. No
 backfill: an attempt that ran before the implementing change carries
-none of §4.10's six fields and never gains them, the same rule FR-016
+none of §4.9's six fields and never gains them, the same rule FR-016
 already states for the five correlation fields. No change to
 `usage_ledger`, to `sessions`, or to FR-014's rule that a cost is
 "known" only when `usage_ledger.cost` is non-`NULL` — `cost_notional`
