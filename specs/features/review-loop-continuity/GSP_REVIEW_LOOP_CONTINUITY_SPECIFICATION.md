@@ -15,10 +15,9 @@ spec author's. The first two carried an interim default so drafting and
 building were not blocked; the third fixes the round cap itself; the
 fourth fixes how hard an unevidenced refusal fails; the fifth sizes
 FR-022's retry count against the Skeptic's SLIMMER push-back on PR
-#263. The first three and the fifth are accepted — the fifth as a
-delegated decision taking effect on this PR's own merge (H-07); the
-fourth is proposed at a drafted default that blocks nothing. Each is
-registered as a decision record.
+#263. All five are accepted: the fourth since §0.4's 2026-11-10 owner
+ratification, and the fifth as a delegated decision taking effect on
+this PR's own merge (H-07). Each is registered as a decision record.
 
 ### 0.1 Does a new-scope finding count toward the round cap?
 
