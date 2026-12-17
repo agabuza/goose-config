@@ -5,7 +5,7 @@
 2026-11-18). §5.6's thresholds are not ratified by it:
 OD-GSP-METRICS-001-013 and the other records §0.4 lists remain
 `proposed` at the defaults this document is drafted to.
-**Version:** 1.0.5
+**Version:** 1.0.6
 **Date:** 2026-12-17
 **Owners:** the repository owner — adoption, the ratification of §5.6's
 initial thresholds after two weekly snapshots, and the three open
@@ -39,7 +39,7 @@ ENS-GSP-SKILL-001 (FR-019, the drift guard a new command and a new
 `**History:**` pointer, FR-004 and FR-006 registration, FR-007 the
 generated `specs/state/` files); and the constitution's H-01, H-02,
 H-03, H-05, H-06 and P-01.
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.6
 
 ## 0. Document control and precedence
 
@@ -457,7 +457,7 @@ cadence, not a description of that default, and §5.7 states its own.
 ### 3.5 The receipts ledger, read for the spec/implementation chain
 
 `$CACHE/build-pr<spec-pr>.receipt` is a flat `key=value` file, created
-at `build-pr` (`bin/gsp:8799-8802`) with `source_pr`, `source_url`,
+at `build-pr` (`bin/gsp:8799-8803`) with `source_pr`, `source_url`,
 `source_merge_sha`, `spec` and `spec_id`. `gsp receipts sync`
 (`libexec/gsp-receipts:207-221`) refreshes it from one batched `gh pr
 list` elsewhere, adding `status`, `implementation_pr` and —
@@ -780,7 +780,7 @@ lane activity starts; `pr*-round*.md` for the READY timestamp, the
 same file C1 locates; `$CACHE/build-pr*.receipt` (§3.5) for the
 spec-PR/implementation-PR chain and the merge timestamp.
 OD-GSP-METRICS-001-014 ships exactly these three intervals and defers
-the four-way time-share split the problem statement's bullet 3 named
+the four-way time-share split the 2026-12-16 brief's bullet 3 named
 (§4).
 
 | id | What | Source |
@@ -957,7 +957,7 @@ being averaged away across the others.
 **`E1`/`E2`/`E3` have no 2026-11-13 assessment behind their limit**,
 unlike the seventeen rows above: lead time was not one of that
 assessment's metrics. Their numbers are first proposals only —
-`E2`'s 4-hour limit is roughly 2.7x the one wait the problem statement
+`E2`'s 4-hour limit is roughly 2.7x the one wait the 2026-12-16 brief
 names (1.5 hours); `E1`'s 24 and `E3`'s 168 are round, generous
 starting bounds with no measurement behind them yet. OD-GSP-METRICS-001-003's
 ratification condition (two weekly snapshots) covers these three rows
@@ -1562,4 +1562,4 @@ MUST pass with the new names present.
     receipts ledger — and from no other file; `tests/metrics` asserts
     this by fixture (FR-032).
 
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.6
