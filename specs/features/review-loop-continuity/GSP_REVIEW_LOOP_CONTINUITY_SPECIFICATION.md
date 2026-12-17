@@ -1071,10 +1071,14 @@ four subcommands can return:
   `review`, `loop` (by propagation); `specreview` inherits it.
 - **9** — The lane-nest refusal (bin/gsp:6412): `GSP_LANE` is already
   set. All four, before any round or push. Unchanged.
-- **125 / 126** — `goose_run`'s `GOOSE_EMPTY_RC` / `GOOSE_LOCAL_RC`
-  sentinels, propagated under `set -euo pipefail` from the round's own
-  pipeline. `review`, `fix`, and `loop` by propagation. Preserved
-  unchanged by FR-021.
+- **125** — `goose_run`'s `GOOSE_EMPTY_RC` sentinel, propagated under
+  `set -euo pipefail` from the round's own pipeline. `review`, `fix`,
+  and `loop` by propagation. Preserved unchanged by FR-021.
+- **126** — `goose_run`'s `GOOSE_LOCAL_RC` sentinel. FR-022 (FR-021)
+  retries it at the call site on that sentinel, so it never reaches
+  `review`'s or `fix`'s own exit: a retry that succeeds resolves
+  VERDICT (code 0), and exhausting it resolves NOT_RUN (code 5,
+  FR-024). Not reachable from either command's own block.
 
 `specloop`'s own two no-artifact halts ("the reviewer died mid-run",
 "the spec author made no commit", bin/gsp:11092, 11160) keep
@@ -1085,8 +1089,10 @@ amendment actually moves: before FR-021/FR-024, a ladder exhausted on
 a retryable class and a usage error were both bare `1`, and a
 no-verdict round was `5` on one path and `1` on another; after, `1`
 means only the latter for these four commands and `5` means every
-no-verdict shape identically. Codes 3, 9, 125 and 126 are documented
-here as current behaviour, unchanged by this unit.
+no-verdict shape identically. Codes 3, 9 and 125 are documented here
+as current behaviour, unchanged by this unit; 126 is named here but,
+per FR-022, no longer reachable from `review`'s or `fix`'s own exit —
+the sentinel itself is unchanged, its reachability is not.
 *Acceptance:* a `tests/continuity` case asserts this list's own
 entries against the code: for each of `review`/`fix`/`loop`/
 `specloop`, every literal `exit <n>` and every `return <n>` reachable
