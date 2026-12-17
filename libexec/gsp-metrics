@@ -1298,6 +1298,11 @@ def family_e(ctx):
     # receipt whose `implementation_merged_at` falls in the window.
     # Start: the same READY-verdict round-file mtime E1 uses, on the
     # IMPLEMENTATION PR - the one that was merged. End: that timestamp.
+    # That start is looked up over every round file up to the window
+    # end (`ready_all`), not E1's window-bound `ready`: §5.4 bounds
+    # this population by the MERGE alone, and dropping a PR whose
+    # READY predates the window would drop the longest owner waits -
+    # exactly the cases the metric exists to catch.
     #
     # A merged PR with no receipt, or a receipt `gsp receipts sync` has
     # not refreshed, has no local merge timestamp and is excluded. E2
@@ -1314,22 +1319,23 @@ def family_e(ctx):
         if not in_window(merged, start, end):
             continue
         pairs.append((spec_pr, int(impl), merged))
+    ready_all = ctx["ready_all"]
     for _spec_pr, impl_pr, merged in sorted(pairs):
-        got = ready.get(impl_pr)
+        got = ready_all.get(impl_pr)
         if got is None:
             continue
         hours2.append(round((merged - got[2]) / HOUR, 4))
     # The two populations fail for different reasons and say which:
     # no receipt names a merge inside the window at all, or one does
-    # and the PR it names reached no READY round inside it.
+    # and the PR it names carries no READY round file at all.
     if not pairs:
         reason2 = ("no build-pr*.receipt carries an "
                    "implementation_merged_at inside the window - a "
                    "merged PR `gsp receipts sync` has not refreshed "
                    "has no local merge timestamp (§7)")
     else:
-        reason2 = ("no PR merged in the window has a READY round file "
-                   "inside it")
+        reason2 = ("no PR merged in the window carries a READY round "
+                   "file at all")
     out["E2"] = dist("E2", hours2, src2, reason2)
 
     # E3: spec-PR-to-implementation-PR-merge. The receipt chains
@@ -1517,6 +1523,12 @@ def build_context(args):
             # Located once for C1 and family E, which measure from the
             # mtime of the very file C1 counts the round number of.
             "ready": ready_rounds(rounds),
+            # E2's start lookup is NOT window-bound. Its population is
+            # the merges inside the window (§5.4 names exactly two
+            # exclusions: no receipt, or an unrefreshed one), and a PR
+            # merged on a Monday may have reached READY the Friday
+            # before - the same reason `pr_first_seen` reads whole.
+            "ready_all": ready_rounds(round_files(args.cache, 0.0, end)),
             "pr_first_seen": pr_first_seen(args.cache),
             "cases": case_files(args.cache, start, end),
             "archived": archived_in_window(args.cache, start, end)}

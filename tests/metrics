@@ -546,9 +546,12 @@ if flavour != "nopr":
              "r1", "specreview", "90", "-", "-"]]
     write("fallback.log",
           "".join("\t".join(r) + "\n" for r in rows), lane100)
-# 2. The round files family C already reads.
-write("pr100-round1.md", "# r1\n\n## Verdict\n\n`CHANGES REQUESTED`\n")
-write("pr100-round2.md", "# r2\n\n## Verdict\n\n`READY`\n")
+# 2. The round files family C already reads. The `earlyready` flavour
+# stamps them ten days back - READY before the window opened, merged
+# inside it, which §5.4 keeps in E2's population and not in E1's.
+rmt = now - 10 * 86400.0 if flavour == "earlyready" else within
+write("pr100-round1.md", "# r1\n\n## Verdict\n\n`CHANGES REQUESTED`\n", rmt)
+write("pr100-round2.md", "# r2\n\n## Verdict\n\n`READY`\n", rmt)
 # 3. The receipts ledger (§3.5).
 if flavour != "noreceipt":
     write("build-pr90.receipt",
@@ -589,6 +592,24 @@ for mid in ("E2", "E3"):
     assert m[mid]["null_reason"].strip(), mid
     assert m[mid]["shape"] == "distribution", mid
     assert m[mid]["n"] == 0, mid
+PYEOF
+ok
+# A READY round OUTSIDE the window, merged inside it: §5.4 bounds E2's
+# population by `implementation_merged_at` alone and names exactly two
+# exclusions (no receipt, an unrefreshed one), so the whole 217-hour
+# owner wait is measured. E1's population IS window-bound - it is C1's
+# - so it goes null, and E3 measures from the ledger and is unmoved.
+mkE "$MT/lt-early" earlyready
+mth "$MT/lt-early" --db "$MT/absent.db" snapshot
+(( MT_RC == 0 )) || fail "FR-032: the early-READY snapshot failed"; ok
+python3 - "$MT/lt-early/metrics/$MTWEEK.json" <<'PYEOF' \
+  || fail "FR-032: a READY round before the window dropped E2's own PR"
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))["metrics"]
+assert m["E2"]["value"] == {"p50": 217.0, "p90": 217.0, "max": 217.0}, m["E2"]
+assert m["E2"]["n"] == 1, m["E2"]
+assert m["E1"]["value"] is None, m["E1"]
+assert m["E3"]["value"] == {"p50": 12.0, "p90": 12.0, "max": 12.0}, m["E3"]
 PYEOF
 ok
 # The PR column removed: E1 and E3 null - both measure from it - and E2
