@@ -9,7 +9,7 @@ every checking role in both profiles and Codex an operator-chosen
 re-pin; -009 makes the operator agent run the live install itself and
 removes every wait on an owner command from the procedure — see each
 record's own `date:` field). Building the implementing PR may begin.
-**Version:** 1.4.2
+**Version:** 1.4.3
 **Date:** 2026-12-02
 **Owners:** the repository owner (adoption, and the six decisions, all
 accepted 2026-10-22; the two-vendor operating mode of §0.6, decided
@@ -1194,17 +1194,20 @@ it.
 **FR-014. `scripts/launch <tag> -- <gsp args..>`.** It resolves
 `bin/gsp` to an absolute path (§4.8 row 3), starts it under `setsid`
 in its own process group so the lane outlives the shell and the
-session, and writes three files under a per-run directory keyed by
+session, and writes four files under a per-run directory keyed by
 `<tag>`: a log holding the lane's combined output, a status file
 that a supervisor OUTSIDE that process group — never a trap inside it
-— appends to exactly once when the lane ends for ANY reason (a normal
+— appends to when the lane ends for ANY reason (a normal
 exit, a signal, or a kill of the whole group), with a line reading
 `exit=<rc>` (naming the signal, when one killed it) followed by a
-`DONE` marker line, and `launch.json`, mode 600, written best-effort
+`DONE` marker line — the two written in two steps with the lane-end
+observer between them (ENS-GSP-OBS-001 FR-001) — and `launch.json`,
+mode 600, written best-effort
 before the lane starts, holding the resolved `gsp` path, the argv, the
 cwd, the start time and a `GSP_*`-only environment map
-(ENS-GSP-COCKPIT-001 FR-003, FR-004). It prints both paths and exits 0
-as soon as the lane is started. A `<tag>` that is already running is
+(ENS-GSP-COCKPIT-001 FR-003, FR-004), and `observed.json`, written
+best-effort at lane end (ENS-GSP-OBS-001 FR-002). It prints both paths
+and exits 0 as soon as the lane is started. A `<tag>` that is already running is
 refused rather than overwritten.
 *Acceptance:* `tests/skill` asserts that `launch t -- <a shim that exits
 7>` returns promptly, that the status file eventually holds `exit=7` and
@@ -1214,7 +1217,8 @@ a live tag exits non-zero; and that `launch t2 -- <a shim that SIGTERMs
 its own process group>` still leaves `exit=`/`DONE` in `t2`'s status
 file, naming the signal (#174, #209 item 1). `launch.json`'s own
 content and best-effort failure mode are asserted by
-ENS-GSP-COCKPIT-001's own suite, `tests/cockpit` FR-003 and FR-004, not
+ENS-GSP-COCKPIT-001's own suite, `tests/cockpit` FR-003 and FR-004, and
+`observed.json`'s by `tests/observe`, not
 here.
 
 **FR-015. `scripts/state-regen`.** It regenerates `specs/state/` using
@@ -1597,4 +1601,4 @@ This specification is satisfied when:
     `scripts/launch` refuse and start nothing, while `status`,
     `quota`, `case`, `index` and `help` are unaffected (§4.5 FR-023).
 
-**History:** see specs/changes/, newest v1.4.2
+**History:** see specs/changes/, newest v1.4.3
