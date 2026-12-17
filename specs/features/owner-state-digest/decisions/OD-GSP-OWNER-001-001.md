@@ -12,8 +12,9 @@ revisit_when: an amendment changes, amends or rejects any of A1-A6
 answers" below (A1-A6).** On the orchestrator landscape review of
 2026-12-16 the owner decided ADOPT, accepting this record's drafted
 answers as written. This supersedes the 2026-11-18 deprecation below,
-kept as history (constitution P-01: between two statements by the
-owner on the same question, the later one stands).
+kept as history (constitution P-01 names the precedence among
+documents; between two statements by the owner on the same question,
+the later one stands).
 
 **Owner decision, 2026-11-18: deprecated, left unanswered.** The owner
 retired ENS-GSP-OWNER-001 (its §0.7 records why). This status
