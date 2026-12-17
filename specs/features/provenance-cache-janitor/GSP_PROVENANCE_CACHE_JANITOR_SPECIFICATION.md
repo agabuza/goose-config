@@ -2,9 +2,9 @@
 
 **Specification ID:** ENS-GSP-PROV-001
 **Status:** `Proposed` — OD-GSP-PROV-001-001 is accepted; the
-implementing PR (#77) is merged. §4.5 (`gsp doctor`, v1.0.5) is new and
+implementing PR (#77) is merged. §4.5 (`gsp doctor`, v1.0.6) is new and
 unimplemented.
-**Version:** 1.0.5
+**Version:** 1.0.6
 
 ## 0. Decisions (accepted 2026-10-06)
 
@@ -599,16 +599,21 @@ lock's PR number. A worktree is a zombie when its PR's state is
 `MERGED` or `CLOSED`, **and** the hours since that same batch row's
 `mergedAt` (if merged) or `closedAt` (if closed) exceed
 `GSP_DOCTOR_STALE_HOURS` (default 48), **and** `git -C "<worktree>"
-status --porcelain` prints nothing. A worktree failing any one of the
-three is reported kept, with the failing condition named (`PR still
-open`, `not yet N hours past merge/close`, or `dirty tree`) — a dirty
+status --porcelain` prints nothing, **and** no stream in FR-020's own
+`snapshot --json` call reports that worktree's path as its `cwd` with
+`health` other than `dead`. A worktree failing any one of the four is
+reported kept, with the failing condition named (`PR still open`, `not
+yet N hours past merge/close`, `dirty tree`, or `live lane`) — a dirty
 tree is never removed regardless of how old or how done its PR is,
-matching the brief's own constraint verbatim. `--fix` runs `git -C
-"$MAIN" worktree remove "<worktree>"` for each zombie. This is the
-reaper rule hard rule 6 (ENS-GSP-SKILL-001 FR-009 item 6) requires:
-keyed on the PR's own state and age, with liveness read where it
-applies (FR-020) — never on whether the session running `gsp doctor`
-happens to recognise the worktree as its own.
+matching the brief's own constraint verbatim, and a worktree a live
+stream's `cwd` names is never removed either, the same "another
+session's worktrees are never touched" guarantee named next. `--fix`
+runs `git -C "$MAIN" worktree remove "<worktree>"` for each zombie.
+This is the reaper rule hard rule 6 (ENS-GSP-SKILL-001 FR-009 item 6)
+requires: keyed on the PR's own state and age, with liveness read
+through FR-020's own `cwd`/`health` facts rather than a second probe
+of its own — never on whether the session running `gsp doctor` happens
+to recognise the worktree as its own.
 *Acceptance:* fixture `$MAIN` with three registered worktrees: one on a
 branch whose newest PR is `MERGED`, `mergedAt` 72 hours ago, clean tree
 — removed. One `CLOSED` 1 hour ago — kept, named `not yet N hours past
@@ -616,7 +621,12 @@ merge/close`. One `MERGED` 72 hours ago with an uncommitted file —
 kept, named `dirty tree`. A fourth worktree on a branch absent from the
 fixture `gh pr list` response is kept, named `unresolved`, and the
 fixture asserts exactly one batched call (an instrumented `gh` shim
-fails loudly on a second `pr list` or any `pr view`).
+fails loudly on a second `pr list` or any `pr view`). A fifth
+worktree, `MERGED` 72 hours ago with a clean tree, where the fixture's
+`snapshot --json` response names that worktree's path as a stream's
+`cwd` with `health: alive` — kept, named `live lane`, and the fixture
+asserts exactly one `snapshot --json` call total, shared with FR-020's
+own check rather than a second call or a direct `kill`/`/proc` probe.
 
 **FR-018.** When `--fix` removes a worktree under FR-017 **and** that
 worktree's PR state was `MERGED` (not `CLOSED`), it also runs `git -C
@@ -632,12 +642,16 @@ worktree and `git -C "$MAIN" show-ref refs/heads/pr-99` are gone
 afterward. A second fixture, identical but `CLOSED`, asserts the
 worktree is gone and the branch still resolves.
 
-**FR-019.** The identical three-part rule FR-017 states — PR state,
-age against `mergedAt`/`closedAt`, clean tree — applies to
+**FR-019.** The identical four-part rule FR-017 states — PR state, age
+against `mergedAt`/`closedAt`, clean tree, and no stream in FR-020's
+own `snapshot --json` call naming the directory's own path as its
+`cwd` with `health` other than `dead` — applies to
 `$REVIEWS/review-pr<N>` directories (`REVIEW="$REVIEWS/review-pr$pr"`,
 bin/gsp:6269), joined on `<N>` against the same batched call (no
 `headRefName` lookup needed: the directory name already carries the PR
-number). `clean)`'s existing bare-argument branch
+number); a review clone a live stream's `cwd` names is kept, named
+`live lane`, the same as FR-017's worktree case. `clean)`'s existing
+bare-argument branch
 (bin/gsp:10878-10884) is amended to call the same
 `libexec/gsp-doctor` selection this `gsp doctor --fix` arm calls,
 replacing its own unconditional `if state != OPEN then rm -rf` with
@@ -652,7 +666,10 @@ unconditionally; after this change, assert it is kept and named `dirty
 tree`, exactly as `gsp doctor` alone reports it. A second fixture,
 `MERGED` 72 hours ago, clean tree: both `gsp clean` (bare) and `gsp
 doctor --fix` remove it. A third, `OPEN`: both keep it, unchanged from
-today.
+today. A fourth, `MERGED` 72 hours ago, clean tree, where the
+fixture's `snapshot --json` response names the clone's own path as a
+stream's `cwd` with `health: alive`: both `gsp clean` (bare) and `gsp
+doctor --fix` keep it, named `live lane`.
 
 **FR-020.** `libexec/gsp-doctor` resolves every lane run directory
 through one `python3 "$COCKPIT_LIB" snapshot --json` call
@@ -720,10 +737,11 @@ and the stamp unchanged.
 under the no-flag form, would list) gets exactly one line naming the
 path and the reason, the same style FR-013 already uses; a kept
 artifact's reason is also named (`PR still open`, `not yet N hours
-past merge/close`, `dirty tree`, `unresolved`, `live`, `not yet N hours
-old`), so `gsp doctor`'s report is never silent about why something
-survived. `gsp doctor --fix` never removes an artifact tied to an
-`OPEN` PR or an unresolved branch/number, under any of FR-017/FR-019.
+past merge/close`, `dirty tree`, `unresolved`, `live lane`, `live`,
+`not yet N hours old`), so `gsp doctor`'s report is never silent about
+why something survived. `gsp doctor --fix` never removes an artifact
+tied to an `OPEN` PR, an unresolved branch/number, or a live stream's
+`cwd`, under any of FR-017/FR-019.
 The no-flag form never deletes anything regardless of what it finds,
 and the exit code is 0 whether or not anything qualified, matching
 FR-013's existing `--dry-run` convention.
@@ -891,4 +909,4 @@ This specification is satisfied when:
     agree on every fixture in `tests/provenance`: neither removes a
     dirty or not-yet-stale review clone the other would keep (FR-019).
 
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.6
