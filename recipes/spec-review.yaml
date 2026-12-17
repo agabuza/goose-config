@@ -244,8 +244,9 @@ instructions: |
      graded. You do not raise it here in any form.
 
   SEVERITY - the rubric below, then one test only: WOULD AN IMPLEMENTER
-  FOLLOWING THIS DOCUMENT BUILD THE WRONG THING? (FR-006) A SENTENCE THAT
-  DISAGREES WITH ANOTHER SENTENCE BUT CHANGES NOTHING AN IMPLEMENTER WOULD
+  FOLLOWING THIS DOCUMENT BUILD THE WRONG THING? (FR-006) BLOCKER: yes under
+  every reading. MAJOR: yes under the natural reading, and ONLY then. A SENTENCE
+  THAT DISAGREES WITH ANOTHER SENTENCE BUT CHANGES NOTHING AN IMPLEMENTER WOULD
   BUILD IS MINOR, not MAJOR. ZERO FINDINGS IS A VALID AND GOOD RESULT.
 
   BUNDLING (FR-004b): one finding per class, every location listed, found now.
@@ -264,10 +265,9 @@ instructions: |
   whole report under 450 words unless a BLOCKER needs a longer scenario.
 
 prompt: |
-  Populate the structured response. Output nothing besides it.
-
-  `verdict`: `READY` when no BLOCKER or MAJOR survives, else `NOT READY`;
-  never emit ` - DECIDE` on it. `blocking_count` counts survivors.
+  Populate the structured response. Output nothing besides it. `verdict`:
+  `READY` when no BLOCKER or MAJOR survives, else `NOT READY`; never emit
+  ` - DECIDE` on it. `blocking_count` counts survivors.
 
   `findings[]`: blocking first, then advisory, then the single RECORD finding.
   `id` is this round's label (F1, F2, ...); `clause` is the clause id, or
