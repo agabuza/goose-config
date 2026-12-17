@@ -7,7 +7,7 @@ so FR-027's gate is satisfied for every default both records cover and
 implementation may begin once this specification merges. FR-005's
 pr-fix default is 2400 and its spec-write default is 2400, confirmed
 by both records.
-**Version:** 1.0.8
+**Version:** 1.0.9
 
 ## 1. Purpose
 
@@ -138,22 +138,32 @@ local probe, run `gsp probe`, and grep its output for the cooldown
 marker; run `gsp probe clear --all` and assert `providers.json` is empty
 or absent.
 
-**FR-029.** The circuit write is no longer limited to `quota`. A
-classification of `transient`, `fail`, `context`, `auth` or
-`timeout` for `<provider>/<model>` calls the same recording helper
-`record_quota` already calls, naming the classification in an added
-`class` field on that rung's `providers.json` entry, and reusing
-FR-002's escalating cooldown (15m/1h/4h, capped) unchanged for every
-class instead of a second counter. FR-003's skip-check and
-`skip-cooldown` log line apply to every class's `until` exactly as
-they already do for quota's. A classification of `ok` clears the
-entry for whichever class it carried, generalising FR-002's existing
-reset the same way. `local` (ENS-GSP-LADR-001 FR-011/FR-012) and
-`action_limit` MUST NOT write the circuit: both are gsp's own stop,
-not a verdict about the provider — §6.5's reasoning for excusing
-`local` already covers `action_limit` the same way. An
-independence-skip drop (ENS-GSP-INDEP-001 FR-012) still writes only
-its own `skip-independence` row, never the circuit.
+**FR-029.** A classification of `transient`, `fail`, `context`,
+`auth` or `timeout` for `<provider>/<model>` calls the same recording
+helper `record_quota` already calls, naming the classification in an
+added `class` field on that rung's `providers.json` entry, and
+reusing FR-002's escalating cooldown (15m/1h/4h, capped) unchanged
+for every class. The helper is called with an empty upstream-text
+argument for every class other than `quota`: only a quota refusal
+states a reset (FR-001), and the reset parser matches a bare ISO
+timestamp anywhere in the text it is handed, so any other class's
+captured output would be read as a reset that FR-031 then makes
+outrank the generic breaker. A class whose arm retries the same rung
+inside one call (`transient`) records once, after the last same-rung
+retry has failed — never once per attempt: one upstream episode is
+one consecutive failure, not `GSP_RETRIES`+1 of them. FR-003's
+skip-check and `skip-cooldown` log line apply to every class's
+`until` exactly as they already do for quota's. The count is the
+rung's, not the class's: a failure of any writing class increments
+the one consecutive-failure count on that rung's entry and overwrites
+its `class` field with the latest classification. A classification of
+`ok` clears the whole entry, as FR-002's reset already does. `local`
+(ENS-GSP-LADR-001 FR-011/FR-012), `action_limit` and `empty`
+(ENS-GSP-TELE-001 FR-024, which already states it) MUST NOT write the
+circuit: both are gsp's own stop, not a verdict about the provider —
+§6.5's reasoning for excusing `local` already covers `action_limit`
+the same way. An independence-skip drop (ENS-GSP-INDEP-001 FR-012)
+still writes only its own `skip-independence` row, never the circuit.
 *Acceptance:* call the recording helper three times for one rung
 classified `fail` with no reset text, mocking `date +%s` to a fixed
 epoch; assert `until` values of `now+900s`, `now+3600s`,
@@ -163,17 +173,24 @@ sentinel file if invoked; call `goose_run` for that rung; assert the
 sentinel was never created and the last `fallback.log` line reads
 `skip-cooldown`. Call the recorder again with a `local` or an
 independence-skip classification for the same rung; assert
-`providers.json` is unchanged by either call.
+`providers.json` is unchanged by either call. Call the recorder for a
+`fail` classification whose text contains a future ISO timestamp;
+assert the entry reads `source: cooldown` and `until` is `now+900s`,
+not the timestamp in the text. Stub a rung to classify `transient` on
+every attempt with `GSP_RETRIES=2`; call `goose_run`; assert
+`consecutive` is 1 and `until` is `now+900s`.
 
 **FR-030.** Once a rung's `until` has passed, the next attempt is a
-single half-open trial: exactly one attempt is let through before
-any further cooldown math runs. A success resets that class's
-consecutive-failure count to 0 (FR-029). A failure escalates the
-cooldown to the step after the one that had just expired, or holds
-at the 4h cap — never restarting at 15m.
+single half-open trial: exactly one rung attempt is let through —
+the rung's whole attempt sequence, including the same-rung retries
+`transient` already makes — before any further cooldown math runs. A
+success resets that rung's consecutive-failure count to 0 (FR-029).
+A failure escalates the cooldown to the step after the one that had
+just expired, or holds at the 4h cap — never restarting at 15m.
 *Acceptance:* seed a rung at consecutive-failure count 2 (its 1h
 step already expired, `until` in the past); call `goose_run`;
-assert exactly one attempt is made. Stub that attempt to succeed:
+assert the rung is attempted rather than skipped, and that no
+`skip-cooldown` row is written for it. Stub that attempt to succeed:
 assert the count is 0 and no `until` remains afterward. Repeat from
 the same seed stubbed to fail: assert `until` now sits at the 4h
 step, not back at 15m.
@@ -183,10 +200,11 @@ reset time (FR-001, `source: reset`) is governed by that `until`
 alone. A failure of any other class for the same `<provider>/<model>`
 while that reset-time entry is still in the future MUST NOT
 overwrite its `until` or its `source` with the generic breaker's
-escalation (FR-029). Once the reset time passes, a further failure
-starts the generic breaker's own count from whatever FR-030's
-half-open trial left behind — never two cooldown clocks running on
-one entry at once.
+escalation (FR-029). The failure leaves that entry untouched:
+neither its `until`, its `source`, nor its consecutive-failure count
+moves while the reset is in the future. Once the reset time passes, a
+further failure escalates from the count that entry already
+carries — never two cooldown clocks running on one entry at once.
 *Acceptance:* seed a `source: reset` entry one hour in the future;
 call the recording helper with a `fail` classification for the same
 rung; assert the entry's `until` and `source` are unchanged
@@ -201,7 +219,11 @@ pattern in the Evidence recur — the granite retro rung failed 754
 times out of 754 while still being tried on every call — and this
 command runs once, at profile-authoring time, outside any lane's
 wall-clock budget, so refusing here costs a rerun of the command,
-never a wasted lane.
+never a wasted lane. The count falls only through FR-030's success
+or `gsp probe clear <provider> <model>` (FR-004). The refusal
+therefore stands on a rung whose cooldown has already expired, and
+the message names those two ways to clear it so the operator is not
+left re-pinning a provider that has recovered.
 *Acceptance:* seed a consecutive-failure count of 3 for a profile's
 rung-0 pin; run `gsp probe lint`; assert a non-zero exit and that
 the message names that provider/model. Seed a count of 2 for the
@@ -209,9 +231,12 @@ same pin; assert exit 0.
 
 **FR-033.** When `GSP_NO_FALLBACK=1` and a role's ladder has exactly
 one rung, and that rung's circuit (FR-001 or FR-029) is open at call
-time, `goose_run` MUST NOT return as if idle: it exits non-zero with
-a message naming the rung and its `until`, distinct from every other
-exit path this specification names.
+time, `goose_run`'s existing non-zero return for an exhausted ladder
+MUST name that rung and its `until` instead of the ladder alone: a
+lane stopped because the circuit parked its only rung reads
+differently from one stopped because that rung was tried and failed.
+The return code is unchanged; the message is what this requirement
+adds.
 *Acceptance:* configure a single-rung ladder for a role with
 `GSP_NO_FALLBACK=1`; seed that rung's circuit open with a future
 `until`; call `goose_run`; assert a non-zero exit and that the
@@ -589,4 +614,4 @@ This specification is satisfied when:
 8. The owner has reviewed and merged it (ENS-WORKFLOW-001 §5); this
    specification PR itself is never self-merged.
 
-**History:** see specs/changes/, newest v1.0.8
+**History:** see specs/changes/, newest v1.0.9
