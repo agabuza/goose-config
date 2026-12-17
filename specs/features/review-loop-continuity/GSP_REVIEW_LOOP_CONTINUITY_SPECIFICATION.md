@@ -6,16 +6,19 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.6
+**Version:** 1.0.7
 
 ## 0. Decisions
 
-Four policy choices this unit depends on are the owner's call, not the
+Five policy choices this unit depends on are the owner's call, not the
 spec author's. The first two carried an interim default so drafting and
 building were not blocked; the third fixes the round cap itself; the
-fourth fixes how hard an unevidenced refusal fails. The first three are
-accepted; the fourth is proposed at a drafted default that blocks
-nothing. Each is registered as a decision record.
+fourth fixes how hard an unevidenced refusal fails; the fifth sizes
+FR-022's retry count against the Skeptic's SLIMMER push-back on PR
+#263. The first three and the fifth are accepted — the fifth as a
+delegated decision taking effect on this PR's own merge (H-07); the
+fourth is proposed at a drafted default that blocks nothing. Each is
+registered as a decision record.
 
 ### 0.1 Does a new-scope finding count toward the round cap?
 
@@ -32,6 +35,10 @@ Recorded in `decisions/OD-GSP-CONT-001-003.md`.
 ### 0.4 Does an unevidenced refusal fail `gsp coverage`, or only warn?
 
 Recorded in `decisions/OD-GSP-CONT-001-004.md`.
+
+### 0.5 How often does FR-022 retry, and does `quota` retry at zero wait?
+
+Recorded in `decisions/OD-GSP-CONT-001-005.md`.
 
 ## 1. Purpose
 
@@ -946,36 +953,48 @@ for the two cases that already had a sentinel.
 for a `local`-classed exhaustion, `GOOSE_LOCAL_RC` (FR-021) —
 `review)`'s `goose_run "$review_recipe"` call and `fix)`'s
 `goose_run pr-fix --post-ref` call — retry it, same round number, up
-to `GSP_NOTRUN_RETRIES` additional times (default **2**, the same
-number `GSP_RETRIES` already uses for a same-rung transient retry, a
-different layer of the same convention). The retried call reads the
-same case file, findings file and branch as the first, and appends
-its capture rather than replacing it: `$raw` accumulates every
-attempt of the round, so the NOT_RUN trace FR-024 preserves names all
-`1 + GSP_NOTRUN_RETRIES` of them, not only the last. It is not a new
-round, so `next_round` is never asked again mid-retry and FR-010's cap
-is never touched by one. Where the exhausted class was `quota`, each
-retry is preceded by the existing `wait_for_provider` park where
-`GSP_WAIT_MAX` is non-zero, and taken immediately where it is 0
-(FR-020's QUEUED bound); the other five retryable classes retry
-immediately, matching how `classify_out`'s own
-`transient`/`timeout`/`context`/`action_limit` cases already step
-rungs with no added wait (§2).
-Exhausting the retry count resolves the round NOT_RUN (FR-020) and
-proceeds to FR-024's shared disposition, naming the class and the
-number of attempts spent, exactly as `fallback.log` already recorded
-them — never a second, silent definition of how many attempts a round
-gets beside what this FR states.
+to `GSP_NOTRUN_RETRIES` additional times (default **1**, provisional —
+OD-GSP-CONT-001-005 — not `GSP_RETRIES`'s same-rung default of 2: that
+is a different layer of the same convention, and no post-#260 sample
+exists yet (§2) to size this one against it). The retried call reads
+the same case file, findings file and branch as the first, and
+appends its capture rather than replacing it: `$raw` accumulates
+every attempt of the round, so the NOT_RUN trace FR-024 preserves
+names all `1 + GSP_NOTRUN_RETRIES` of them, not only the last. It is
+not a new round, so `next_round` is never asked again mid-retry and
+FR-010's cap is never touched by one.
+
+A `quota`-classed exhaustion retries only where `GSP_WAIT_MAX` is
+non-zero, preceded by the existing `wait_for_provider` park (FR-020's
+QUEUED bound); where `GSP_WAIT_MAX` is 0 — the bare `review`/`fix`
+default (FR-020's QUEUED bound) — the retry is skipped entirely and
+the round resolves NOT_RUN on the first exhaustion, the same no-retry
+treatment `auth` and `fail` already get (FR-021). A retry fired with
+no wait would spend an attempt repeating the identical rejection the
+same quota window just gave, which is no retry at all. The other four
+retryable classes (`transient`/`timeout`/`context`/`action_limit`)
+retry immediately regardless of `GSP_WAIT_MAX`, matching how
+`classify_out`'s own cases already step rungs with no added wait
+(§2).
+Exhausting the retry count — or, for a zero-wait `quota` exhaustion,
+the single attempt — resolves the round NOT_RUN (FR-020) and proceeds
+to FR-024's shared disposition, naming the class and the number of
+attempts spent, exactly as `fallback.log` already recorded them —
+never a second, silent definition of how many attempts a round gets
+beside what this FR states.
 *Acceptance:* a fixture where every attempt returns `GOOSE_NOTRUN_RC`
 classed `timeout`: assert exactly `1 + GSP_NOTRUN_RETRIES` total
 `goose_run` attempts, no `next_round` call between them, the round
 resolves NOT_RUN naming `timeout` and the attempt count, and the
-surviving `.failed.log` contains output from all three attempts. A
-second fixture where attempt 2 of 3 returns `ok` with a valid
-verdict: assert the round resolves VERDICT and makes no third
-attempt. A third fixture
-classed `quota`: assert `wait_for_provider` is invoked between
-attempts and not for a `timeout`-classed fixture run the same way.
+surviving `.failed.log` contains output from both attempts. A second
+fixture where attempt 2 of 2 returns `ok` with a valid verdict: assert
+the round resolves VERDICT and makes no further attempt. A third
+fixture classed `quota` with `GSP_WAIT_MAX` non-zero: assert
+`wait_for_provider` is invoked between attempts and not for a
+`timeout`-classed fixture run the same way. A fourth fixture classed
+`quota` with `GSP_WAIT_MAX=0`: assert exactly one `goose_run` attempt
+total, `wait_for_provider` is never invoked, and the round resolves
+NOT_RUN naming `quota` and an attempt count of 1.
 
 **FR-023.** Before `review)` calls `post_review` (the call this guards,
 bin/gsp:7773), it reads the PR's
@@ -1305,10 +1324,11 @@ This specification is satisfied when:
     and exit code it leaves on disk — no fixture reaches a sixth outcome
     or exits `1` after a round or push was attempted (FR-020, FR-024).
 16. A `GOOSE_NOTRUN_RC`-classed failure retries the same round number up
-    to `GSP_NOTRUN_RETRIES` (default 2) times without any call to
-    `next_round`, and exhausting it resolves NOT_RUN naming the failure
-    class and the attempt count; `auth` and `fail` are never retried
-    (FR-021, FR-022).
+    to `GSP_NOTRUN_RETRIES` (default 1, provisional — OD-GSP-CONT-001-005)
+    times without any call to `next_round`, and exhausting it resolves
+    NOT_RUN naming the failure class and the attempt count; `auth` and
+    `fail` are never retried, and a `quota`-classed exhaustion is never
+    retried either when `GSP_WAIT_MAX=0` (FR-021, FR-022).
 17. A round whose head moved between the review clone's sync and the
     posting check resolves SUPERSEDED, calls neither `post_review` nor
     `case_build`, and names both heads in
@@ -1320,4 +1340,4 @@ This specification is satisfied when:
     code path in `review` or `fix` can exit `1` for a round that reached
     `goose_run` at all (FR-024, FR-025).
 
-**History:** see specs/changes/, newest v1.0.6
+**History:** see specs/changes/, newest v1.0.7
