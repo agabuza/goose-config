@@ -65,7 +65,7 @@ exactly: the pre-flight call inside `goose_run`'s attempt loop
 `wait` arm that calls it (`bin/gsp:3809`), a new `quota` dispatch arm,
 and the `gsp --help` env block. It owns one new suite, `tests/quota`.
 §4.11 extends that ownership to: a new `$GSP_CACHE/quota/lanes/`
-directory, owned outright; the ten `git -C "$MAIN" worktree add` /
+directory, owned outright; the twelve `git -C "$MAIN" worktree add` /
 `git clone` call sites FR-026 wraps, at their one `flock` wrapper only,
 never their own logic; and one additive `parked` line in `cmd_status`'s
 per-PR output, which is this unit's own surface. A seventh lifecycle
@@ -84,7 +84,7 @@ changes.
 
 Per the constitution's P-01, an accepted decision record outranks this
 document. Registration follows ENS-GSP-CORPUS-001 FR-004 and FR-006, not
-a prose register: this unit's five records live in
+a prose register: this unit's six records live in
 `specs/features/preflight-quota/decisions/`, and the generated rows in
 `specs/state/decisions.md` are where their state is read from.
 
@@ -288,7 +288,7 @@ checkout, re-confirming nothing in §2 above has moved:
 |---|---|
 | `GSP_WAIT_MAX` default, across its recipe-entry-point exports | 1800 s |
 | Existing per-lane or per-`GSP_MAIN` concurrency lock | 0 |
-| `git -C "$MAIN" worktree add` / `git clone` call sites (FR-026) | 10 |
+| `git -C "$MAIN" worktree add` / `git clone` call sites (FR-026) | 12 |
 | Providers configured / with a quota adapter (§2, unchanged) | 4 / 2 |
 | Concurrency-refusal observations behind this section's second gap | 2 |
 
@@ -314,7 +314,7 @@ Out of scope: `classify_out`, `libexec/gsp-circuit`, every recipe,
 
 §4.11 adds, in scope: FR-010's lane gate, extended to count and cap
 concurrent lanes per provider and to write a `parked` entry under a new
-`$GSP_CACHE/quota/lanes/`; the ten `git -C "$MAIN" worktree add` /
+`$GSP_CACHE/quota/lanes/`; the twelve `git -C "$MAIN" worktree add` /
 `git clone` call sites named above and in FR-026, at one `flock`
 wrapper each; and one new word, `parked`, in `cmd_status`'s per-PR
 line. The same word in `gsp cockpit`'s per-stream lifecycle reader is
@@ -1003,12 +1003,14 @@ that two lanes parked on the same freed slot never both read `running`
 afterward; and that `GSP_WAIT_MAX=0` fails a capped lane at once, the
 same message shape FR-010's existing refusal uses.
 
-**FR-026.** One advisory lock, `$GSP_CACHE/gsp-main.lock`, wraps each of
-the ten `git -C "$MAIN" worktree add` / `git clone` call sites named in
-§3 (`bin/gsp:6304,8116,8433,8706,8713,8716,9488,9614,9781,9922`), taken
-immediately before that one git command and released immediately after
-it, by the same per-checkout `flock` pattern `balanced_rungs()` already
-uses (`bin/gsp:678-684`) rather than a new one. This is the enforcement
+**FR-026.** One advisory lock, `$GSP_CACHE/gsp-main.lock`, wraps each
+of the twelve `git -C "$MAIN" worktree add` / `git clone` call sites
+named in §3
+(`bin/gsp:6304,8116,8118,8119,8433,8706,8713,8716,9488,9614,9781,9922`),
+taken immediately before that one git command and released
+immediately after it, by the same per-checkout `flock` pattern
+`balanced_rungs()` already uses (`bin/gsp:678-684`) rather than a new
+one. This is the enforcement
 ENS-GSP-SKILL-001 FR-008 already names as the operator's own job today —
 "two lanes which both run `gsp impl` against one `GSP_MAIN` are
 staggered... because every lane's `git -C "$MAIN" worktree add` writes

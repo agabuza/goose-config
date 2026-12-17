@@ -16,8 +16,9 @@ under the cap — against the 7 days after the implementing merge.
 **Accepted: build the concurrency governor, at a lane cap of 2.** On
 the orchestrator landscape review of 2026-12-16, the owner adopted M2 —
 a cap on concurrent lanes per provider, an explicit `parked` lane state
-visible in `gsp status` and `gsp cockpit` that resumes itself, and a
-`GSP_MAIN` worktree lock enforcing in code the stagger rule
+visible in `gsp status`, and asked for — not granted — in `gsp cockpit`
+pending ENS-GSP-COCKPIT-001 FR-008's own amendment, that resumes itself,
+and a `GSP_MAIN` worktree lock enforcing in code the stagger rule
 ENS-GSP-SKILL-001 FR-008 states as the operator's own job today. §4.11
 is written to this record.
 
