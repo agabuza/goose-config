@@ -121,7 +121,7 @@ its directory's `decisions/`; its history is in `changes/`.
   evidence for each, plus a read-only `ping` and a gated `wake`. Read it
   before changing what a lane records, or before adding a view over
   `$LAUNCH_DIR`.
-- **ENS-GSP-ISO-001** (Proposed) — `features/lane-isolation/`
+- **ENS-GSP-ISO-001** (Accepted) — `features/lane-isolation/`
   `GSP_LANE_ISOLATION_SPECIFICATION.md`: What a lane's process may
   read, write and reach, in two phases — the host's skills, plugins,
   hooks and user settings out of a `claude-acp` lane, then a bubblewrap

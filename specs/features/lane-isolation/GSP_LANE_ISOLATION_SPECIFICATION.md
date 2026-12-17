@@ -1,13 +1,15 @@
 # GSP Lane Isolation — Host Config Off, Then A Sandbox
 
 **Specification ID:** ENS-GSP-ISO-001
-**Status:** `Proposed` — `ENS-GSP-ISO-001-ADOPT` is `proposed`;
-implementation MUST NOT begin until that record is `accepted`. The four
-records `-001` to `-004` are `accepted`, being the owner's own words of
-2026-12-16; `-005` to `-007` are `proposed` delegated calls the owner
-may reverse (§0.4).
-**Version:** 1.0.1
-**History:** see specs/changes/, newest v1.0.1
+**Status:** `Accepted` — `ENS-GSP-ISO-001-ADOPT` is `accepted` (owner,
+2026-12-16, in session; confirmed by merge of PR #266, which the owner
+may still withhold). DRAFT implementation MAY begin now
+(`OD-GSP-INSTALL-001-001`); full implementation waits on that merge.
+The four records `-001` to `-004` are `accepted`, being the owner's own
+words of 2026-12-16; `-005` to `-007` are `proposed` delegated calls
+the owner may reverse (§0.4).
+**Version:** 1.0.2
+**History:** see specs/changes/, newest v1.0.2
 **Date:** 2026-12-17
 **Owners:** the repository owner — adoption, and the one fact only they
 can supply (§0.4); no other approver.
@@ -342,9 +344,14 @@ wrapped request to any other host fails.
 
 **FR-010.** A lane whose sandbox cannot start MUST NOT run: `gsp` MUST
 exit non-zero, write one `sandbox` incident row naming the reason, and
-step to no further rung.
+step to no further rung. Kind `sandbox` joins `review`
+(ENS-GSP-CALIB-001 FR-009), `round-cap` (ENS-GSP-CONT-001 FR-015) and
+`refusal` (ENS-GSP-CONT-001 FR-019) as a kind a later unit added of its
+own, and `bin/gsp:368-370`'s comment naming that set is extended with
+it.
 *Acceptance:* a stubbed wrapper that exits non-zero leaves no `goose`
-call, one incident row and a non-zero exit.
+call, one incident row and a non-zero exit, and `bin/gsp`'s
+kind-enumeration comment names `sandbox` alongside the other three.
 
 **FR-011.** `GSP_SANDBOX=off` MUST be the one opt-out, documented in
 `gsp --help`'s `Env:` block with its default, and MUST write one
