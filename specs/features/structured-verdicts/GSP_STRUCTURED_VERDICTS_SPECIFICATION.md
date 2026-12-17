@@ -6,7 +6,7 @@ MAY begin once this specification reaches Ready, per the owner's standing
 2026-10-01 instruction not to wait on merge for the high-impact backlog.
 OD-GSP-VERD-001-001 was accepted on 2026-10-19 and no longer holds merge of
 that PR; merge itself remains the owner's under constitution H-05.
-**Version:** 1.0.7
+**Version:** 1.0.8
 
 ## 0. Open questions
 
@@ -199,6 +199,43 @@ repository uses it yet.
   figure is not a measurement artifact to reproduce — no recipe anywhere
   uses `response.json_schema` yet (confirmed above), so it is exactly 0 by
   construction, over any window.
+- **Severity is the reviewer's free judgement today, and it moves between
+  attempts at the same head.** In September, 59% of 176 findings across
+  eleven spec PRs were rated `MAJOR` and 37% were record-keeping; on #259
+  the same model rated one comment `MAJOR`, then `MINOR` twice (R5 problem
+  statement). Severity decides the round-budget `- DECIDE` packet (FR-005,
+  FR-006) and `mismatch()`'s `verdict-inconsistent` incident (FR-012), so
+  this variance is already paid in rounds, not merely in reviewer prose.
+- **One file, read once per run, handed to many recipes as a prompt param is
+  already live, not new architecture.** `prose_rule_text()`
+  (bin/gsp:3619-3622) reads `recipes/PROSE_RULE.md` once per process;
+  `goose_run` appends it as a `prose_rule` param at one call site
+  (bin/gsp:2361), gated by the `PROSE_RECIPES` allowlist
+  (bin/gsp:3626-3628) and `prose_recipe()` (bin/gsp:3629-3633).
+  `PROSE_RECIPES` already names `pr-review`, `spec-review`,
+  `pr-review-amendment` and `spec-review-amendment` among ten writing
+  roles — this unit's rubric load is the identical pattern, narrowed to its
+  own four-recipe allowlist, not `PROSE_RECIPES` itself (§4.5 FR-019).
+- **`gsp-review-io` already resolves a `file`/`line` citation against the
+  reviewed head, mechanically and locally.** `diff_lines()`
+  (libexec/gsp-review-io:65-78) builds, per file, the new-side line numbers
+  `gh pr diff` actually shows; `cmd_post()`'s `ln in anchorable.get(f, ())`
+  test (line ~153) splits `findings[]` into inline-anchored and orphan
+  groups on exactly that resolution. No second, independent
+  citation-resolution path is needed to satisfy "gsp checks the citation
+  mechanically" (§4.5 FR-022 reuses this routine rather than duplicating
+  it).
+- **`recipes/pr-review.yaml`'s own current SEVERITY block already lists a
+  house-rule breach as a `MAJOR` example**, not the top severity: "a wrong
+  result a later reader or maintainer will act on (… a house-rule breach)".
+  This is the exact classification this unit's constitution-MUST-is-top-
+  severity rule (§4.5 FR-020) raises to `BLOCKER`.
+- **The severity vocabulary is already closed by an earlier unit.**
+  ENS-GSP-SPECQ-001 FR-014 ("No new severity class, no budget change, no
+  shape change") already binds `recipes/spec-review.yaml`'s
+  `response.json_schema` byte-identical, its `severity` enum included; this
+  unit's own FR-002 enum (§4.1) is the same five values for `pr-review`.
+  Neither is reopened here (§4.5, §5).
 
 ## 3. Scope
 
@@ -208,7 +245,15 @@ document; a new `libexec/gsp-verdict` module (extraction, validation,
 rendering) with `tests/verdicts`; the `bin/gsp` call sites enumerated in §2
 and §4.3; `bin/gsp`'s `_strip_response_recipe`, extended per FR-018;
 `libexec/gsp-review-io`'s `cmd_post`/`cmd_fetch`/`split_findings`;
-`libexec/gsp-case`'s `build()` (additive only — see §4.4, FR-017). The gate
+`libexec/gsp-case`'s `build()` (additive only — see §4.4, FR-017); a new
+`recipes/SEVERITY_RUBRIC.md`; `bin/gsp`'s new `SEVERITY_RECIPES` allowlist,
+`severity_recipe()` and `severity_rubric_text()` (§4.5); `recipes/pr-review.
+yaml`, `recipes/spec-review.yaml`, `recipes/pr-review-amendment.yaml` and
+`recipes/spec-review-amendment.yaml`'s own hand-written SEVERITY prose
+blocks (replaced by the shared param); `libexec/gsp-review-io`'s
+`diff_lines()`, extracted into a function `libexec/gsp-verdict` also calls;
+`recipes/schemas/review-response.schema.json`'s `finding` `$defs` (one new
+optional field, FR-022). The gate
 is `bash tests/run` (constitution H-01); every recipe this change touches
 bumps its own `version:`; no line added or modified exceeds 80 columns; new
 parsing/rendering logic is Python under `libexec/`, tested under
@@ -667,6 +712,140 @@ second fixture asserts a decision sourced from JSON carries `options`/
 either breaking ENS-GSP-CONT-001's existing id-matching test suite in
 `tests/continuity`.
 
+### 4.5 Severity rubric and citation check
+
+| ID | Requirement |
+|---|---|
+| **FR-019** | One shared severity-rubric file, loaded once, handed to four recipes. |
+| **FR-020** | Rubric content: anchored BLOCKER/MAJOR/MINOR examples; a constitution rule is top severity; record-keeping is MINOR by default. |
+| **FR-021** | Every BLOCKER/MAJOR carries a checkable citation: path:line, or a quoted string. |
+| **FR-022** | gsp checks the citation mechanically; an unresolved one is `unverified` and cannot block. |
+
+**FR-019.** A new file, `recipes/SEVERITY_RUBRIC.md`, is the one copy of the
+severity rubric text, read once per process by a new `severity_rubric_text()`
+(mirroring `prose_rule_text()`, bin/gsp:3619-3622, the same never-fatal
+fallback when the file is unreadable). `goose_run` appends it as a
+`severity_rubric` param at one call site adjacent to the one `prose_rule`
+already uses (bin/gsp:2361), gated by a new `SEVERITY_RECIPES` allowlist —
+`pr-review`, `spec-review`, `pr-review-amendment`, `spec-review-amendment`,
+the exact four the problem statement names, not `PROSE_RECIPES`' wider ten
+— and a new `severity_recipe()` membership test, following
+`prose_recipe()`'s own pattern (bin/gsp:3626-3633). Each of the four
+recipes' own hand-written SEVERITY block (`recipes/pr-review.yaml`:146-158,
+`recipes/spec-review.yaml`'s "SEVERITY - one test…" block, and both
+amendment recipes' "SEVERITY, BUNDLING, OWNER…" abbreviated restatement) is
+replaced by a `{{ severity_rubric | indent(2) }}` reference. Each recipe
+keeps its own domain-specific severity *test* sentence immediately after
+that reference, unchanged — pr-review's "ships a wrong result to a user, or
+breaks a build gate," spec-review's "would an implementer following this
+document build the wrong thing" — this unit shares the vocabulary and the
+examples, never the recipe's own test for applying it to its own artifact.
+Full shared-fragment composition across recipe bodies in general stays out
+of scope (§5 of `GSP_RECIPE_HYGIENE_SPECIFICATION.md` defers it); this is
+the same single-file, load-once-per-run mechanism `prose_rule` and
+`constitution` already use, applied to one more param.
+*Acceptance:* `goose recipe validate` exits 0 against all four touched
+recipes; a unit test asserts each of the four recipes' rendered prompt
+contains the literal text of `recipes/SEVERITY_RUBRIC.md` exactly once, and
+that no recipe outside `SEVERITY_RECIPES` receives the param; a second test
+asserts the four rendered severity sections are identical to each other for
+the shared (rubric) part and differ only in each recipe's own kept test
+sentence.
+
+**FR-020.** `recipes/SEVERITY_RUBRIC.md` states: (a) `BLOCKER`, `MAJOR` and
+`MINOR` each with two or three anchored examples (a real `path:line` or a
+quoted sentence from this repository, never an invented scenario); (b) a
+finding whose `clause` cites a constitution rule (any `H-0n` id,
+`specs/constitution.md`) is `BLOCKER` — the top severity — regardless of
+what the recipe's own severity test would otherwise assign, ranking above
+every other rule in the rubric. This promotes `recipes/pr-review.yaml`'s
+current "house-rule breach" `MAJOR` example (§2) to `BLOCKER`; the stale
+example is removed by FR-019's replacement, not left to contradict the new
+rule; (c) a record-keeping finding (version rows, change files, status-line
+wording, a stale cross-reference) is `MINOR` unless a constitution rule
+makes it otherwise — `pr-review.yaml`'s own existing exception for a spec
+amendment travelling with its implementation without the recorded override
+stays exactly as it is, a recipe-specific fact this rubric states the
+general case alongside, not one it renames or generalises. No new severity
+class is introduced and none is removed: ENS-GSP-SPECQ-001 FR-014's "no new
+severity class" is unchanged, and this unit's own FR-002 enum (§4.1) gains
+no sixth value — `BLOCKER` stays its existing top value.
+*Acceptance:* the rubric file's text is grepped for exactly three severity
+headings (`BLOCKER`, `MAJOR`, `MINOR`), each followed by two or three
+example lines carrying a `path:line` or a backtick-quoted string; a fixture
+asserts the rubric's own prompt text instructs `BLOCKER` for a finding
+citing an `H-0n` id (FR-022 is where this becomes mechanical, for citation
+resolution only — not for this classification rule, which stays the
+model's own judgement); `recipes/schemas/review-response.schema.json`'s
+`severity` enum is asserted byte-identical to its value before this change.
+
+**FR-021.** Every `BLOCKER` and `MAJOR` finding carries a checkable
+citation: FR-002's existing, already-required `file`/`line` pair (no shape
+change), or — when the cited fact sits outside the diff the round is
+reviewing (a constitution rule in `specs/constitution.md`, or pre-existing
+code the PR does not touch) — a quoted string, carried inside the finding's
+own existing `summary` or `fix` text as a backtick-quoted substring, that
+exists verbatim in `file`'s content at the reviewed head. This is the one
+case FR-002's diff-anchored `file`/`line` alone cannot cover: a constitution
+citation's `file` is almost always `specs/constitution.md` itself, a file
+the reviewed PR typically never touches, so it is never diff-anchorable by
+construction, and would otherwise always read as `unverified` under FR-022
+alone. `recipes/SEVERITY_RUBRIC.md` states this requirement directly, so
+the model knows to quote; no new structured field carries the quoted string
+itself — it stays inside `summary`/`fix`, both already required by FR-002 —
+the one new field this unit adds is FR-022's own result field, not a second
+copy of the citation.
+*Acceptance:* a fixture `BLOCKER` finding whose `file`/`line` is in the diff
+and carries no quote; a second whose `file` is `specs/constitution.md` (not
+in the diff) and whose `fix` text quotes the exact rule sentence; FR-022's
+mechanism accepts both as citing a checkable fact — the first by anchor, the
+second by quote-match.
+
+**FR-022.** `libexec/gsp-verdict` gains the mechanical citation check
+FR-021 requires, run once per round immediately after FR-010's extraction
+and before FR-011/FR-012's own checks, against every `BLOCKER`/`MAJOR`
+finding — a `MINOR`/`QUESTION`/`RECORD` finding is never checked, since it
+cannot block regardless. `diff_lines()` (libexec/gsp-review-io:65-78) is
+extracted into a shared function both `gsp-review-io` and `gsp-verdict`
+import, so the anchor test `cmd_post()` already runs
+(`ln in anchorable.get(f, ())`, against `gh pr diff <pr> --repo <repo>` for
+the PR this round reviews) is the one routine this unit also uses — not a
+second, independent resolution path. When `file`/`line` anchors this way,
+the citation resolves. When it does not, `gsp-verdict` looks for a
+backtick-quoted substring inside that finding's `summary`/`fix` (FR-021)
+and tests it against `file`'s content at the reviewed head (`git show
+<head>:<file>` in the recipe's own `GSP_MAIN` checkout — local, no second
+network call); a literal substring match resolves the citation. Either way,
+`gsp-verdict` writes one new, optional field onto the finding object,
+`citation_status`: `"resolved"` or `"unverified"` — present only after this
+check runs, never in a recipe's own `response.json_schema`, since no model
+supplies it; FR-001's drift test is unaffected, because it diffs the four
+recipes' model-facing copies, which never carry this field. A
+`BLOCKER`/`MAJOR` finding marked `unverified` is excluded from
+`blocking_count` (recomputed by `gsp-verdict` after the check, replacing the
+model's own count only for this purpose) and from `mismatch()`'s
+`BLOCKING_SEVERITY` test (FR-012) — it cannot block, exactly as the problem
+statement requires — but it is still rendered (FR-013) in the findings
+list, visibly marked unverified, never silently dropped: advisory demotion,
+not deletion. This unit does not grade severity and does not override the
+model's stated `verdict` (FR-012's existing restraint is unchanged) — it
+only screens whether a `BLOCKER`/`MAJOR`'s own stated citation is checkable,
+the one narrow, deterministic, local mechanical gate the problem statement
+commissions. The round cap and the `- DECIDE` convergence rule's trigger
+condition are unchanged — a separate change, per the problem statement's own
+non-goal (§5).
+*Acceptance:* a fixture round with one `BLOCKER` anchored in the diff and
+one `BLOCKER` citing `file`/`line` outside the diff with no quote asserts
+`citation_status: "resolved"` and `"unverified"` respectively, and a
+recomputed `blocking_count` of 1, not 2; the unverified `BLOCKER` still
+appears in `render`'s output, marked. A second fixture's unverified
+`BLOCKER` is the round's only blocking finding and asserts `verdict` stays
+whatever the model wrote (never overridden) while `blocking_count` and
+`mismatch()` both reflect zero blocking findings. A third fixture quotes
+the exact text of a `specs/constitution.md` rule in a `BLOCKER`'s `fix`
+field, with `file: "specs/constitution.md"` outside any diff, and asserts
+`citation_status: "resolved"` via the quote-match path alone.
+
 ## 5. Non-goals
 
 No change to `recipes/pr-fix.yaml`'s `taken`/`refused`/`accepted`/`owner`
@@ -704,6 +883,23 @@ behind the exact ambiguity FR-011 exists to remove, rather than surfacing
 it as the loud incident FR-011 already produces. FR-018 fixes the cause,
 in the prompt; FR-011 is not loosened to compensate for a cause that is no
 longer there.
+
+No new severity class, and no change to the `findings[]` item shape beyond
+FR-022's one `citation_status` field — the problem statement's own
+constraint, and ENS-GSP-SPECQ-001 FR-014's standing rule, both unchanged.
+No change to the round cap or the `- DECIDE` convergence rule's trigger
+condition — a separate change, named as such by the problem statement
+commissioning this unit (§4.5). No change to any recipe's own
+domain-specific severity test sentence: FR-019 keeps each one. No full
+shared-fragment composition across recipe bodies in general — deferred by
+`GSP_RECIPE_HYGIENE_SPECIFICATION.md` §5 — FR-019's single rubric param is
+the same narrow, already-precedented mechanism `prose_rule` and
+`constitution` use, not a new composition system. No mechanical citation
+check for a `MINOR`/`QUESTION`/`RECORD` finding, and no retroactive
+citation check of a round produced before this unit ships — the same
+backward-compatibility rule FR-014/FR-016/FR-017 already use, applied a
+fourth time: presence of `citation_status` is the signal, never a version
+stamp.
 
 ## 6. Success metric
 
@@ -808,5 +1004,22 @@ This specification is satisfied when:
     response missing only `schema_version` still produces a
     `verdict-invalid` incident and a non-zero exit (FR-011) — never a
     silent default.
+13. `recipes/SEVERITY_RUBRIC.md` exists, is read once per process, and is
+    the only copy of the `BLOCKER`/`MAJOR`/`MINOR` definitions and their
+    anchored examples; `pr-review.yaml`, `spec-review.yaml`,
+    `pr-review-amendment.yaml` and `spec-review-amendment.yaml` each
+    reference it and carry no hand-written duplicate of that content
+    (FR-019, FR-020).
+14. A finding citing a constitution rule (`H-0n`) is instructed, in-prompt,
+    to be `BLOCKER`; the severity enum itself is unchanged (FR-002,
+    ENS-GSP-SPECQ-001 FR-014) (FR-020).
+15. Every `BLOCKER`/`MAJOR` fixture finding's citation — path:line or
+    quote — is checked by `gsp-verdict` against the reviewed head using
+    the same routine `gsp-review-io`'s `cmd_post` already runs, and an
+    unresolved one is excluded from `blocking_count` and `mismatch()`
+    without changing the model's own stated `verdict` (FR-021, FR-022).
+16. `citation_status` is the only field added to a finding object; it
+    never appears in any of the four recipes' own `response.json_schema`
+    copy (FR-022).
 
-**History:** see specs/changes/, newest v1.0.7
+**History:** see specs/changes/, newest v1.0.8
