@@ -121,7 +121,7 @@ its directory's `decisions/`; its history is in `changes/`.
   evidence for each, plus a read-only `ping` and a gated `wake`. Read it
   before changing what a lane records, or before adding a view over
   `$LAUNCH_DIR`.
-- **ENS-GSP-README-001** (Proposed) — `features/readme-one-pager/`
+- **ENS-GSP-README-001** (Accepted) — `features/readme-one-pager/`
   `GSP_README_ONE_PAGER_SPECIFICATION.md`: The root `README.md` becomes
   a short entry page and today's 2,235-line manual moves beside it
   unchanged, with every assertion, citation and operator-skill pointer

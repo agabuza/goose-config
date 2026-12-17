@@ -1,13 +1,18 @@
 id: OD-GSP-README-001-004
 title: The nine path amendments are edited into the nine documents
-status: proposed
-decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
+status: accepted
+decided_by: owner (by merge of PR #284)
 date: 2026-12-17
 scope: ENS-GSP-README-001 §5.3, FR-011 and FR-012; §9's second PR
 supersedes: none
 enforced_by: gsp asbuilt, which reports a citation whose path is gone
 revisit_when: a later unit moves a second cited file and the cost repeats
 ---
+**The call taken (delegated; accepted on merge, H-07).** Kept at the
+drafter's value — the nine documents are edited, not tabled — under
+the owner's 2026-12-17 delegation and confirmed by the owner's merge
+of this PR, #284.
+
 **The call.** The brief says to re-point every requirement that
 asserts root-README content "changing only the path". That is done by
 editing the nine documents, not by tabling the nine amendments once

@@ -1,13 +1,17 @@
 id: OD-GSP-README-001-002
 title: The entry page's line cap is 150, and its floor is 90
-status: proposed
-decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
+status: accepted
+decided_by: owner (by merge of PR #284)
 date: 2026-12-17
 scope: ENS-GSP-README-001 §5.2 and FR-003; FR-014's first property
 supersedes: none
 enforced_by: tests/run's README case (FR-014) once the unit is built
 revisit_when: a round answers a finding by cutting a section to fit
 ---
+**The call taken (delegated; accepted on merge, H-07).** Kept at the
+drafter's value, 150 and 90, under the owner's 2026-12-17 delegation
+and confirmed by the owner's merge of this PR, #284.
+
 **The call.** The owner asked for "roughly 100 to 150 lines" and for a
 stated cap. 150 is that number, read literally as the top of the
 range the owner gave.

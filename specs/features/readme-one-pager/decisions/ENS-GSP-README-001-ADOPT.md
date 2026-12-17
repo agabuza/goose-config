@@ -1,13 +1,21 @@
 id: ENS-GSP-README-001-ADOPT
 title: Does the owner adopt ENS-GSP-README-001 as drafted?
-status: proposed
-decided_by: owner
+status: accepted
+decided_by: owner (by merge of PR #284)
 date: 2026-12-17
 scope: ENS-GSP-README-001 §0.4, and the whole document
 supersedes: none
 enforced_by: none
 revisit_when: a new reader has the entry page and still cannot set gsp up
 ---
+**The call taken (delegated; accepted on merge, H-07).** Logged on the
+owner's behalf under their 2026-12-17 delegation ("make necessary
+decisions on my behalf which I will review in the morning report")
+and confirmed by the owner's merge of this PR, #284. This status
+supersedes the drafting text below: where it calls this record
+`proposed` or awaiting the owner, it records how the record was
+drafted, not its standing now.
+
 **The question.** This document replaces the repository's front door
 and moves a 2,235-line manual that nine specifications and
 twenty-five gate assertions cite. Adoption is the owner's.

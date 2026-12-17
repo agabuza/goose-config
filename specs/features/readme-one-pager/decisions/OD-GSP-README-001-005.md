@@ -1,13 +1,17 @@
 id: OD-GSP-README-001-005
 title: ENS-GSP-INSTALL-001's two README legs stay on the entry page
-status: proposed
-decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
+status: accepted
+decided_by: owner (by merge of PR #284)
 date: 2026-12-17
 scope: ENS-GSP-README-001 §5.6 and FR-009; ENS-GSP-INSTALL-001 FR-008, FR-009
 supersedes: none
 enforced_by: tests/install's merge-step proximity case and FR-009's fixture
 revisit_when: the install step moves off the entry page for any other reason
 ---
+**The call taken (delegated; accepted on merge, H-07).** Kept at the
+drafter's value, under the owner's 2026-12-17 delegation and
+confirmed by the owner's merge of this PR, #284.
+
 **The call.** Two legs of ENS-GSP-INSTALL-001 name the root file and
 neither follows the manual. `tests/install:519-529` requires
 `sync-goose-config --install` within five lines of a word matching

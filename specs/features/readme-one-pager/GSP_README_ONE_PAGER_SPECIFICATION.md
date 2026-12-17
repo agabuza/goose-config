@@ -1,11 +1,16 @@
 # GSP README One-Pager — A Short Entry Page, the Manual Beside It
 
 **Specification ID:** ENS-GSP-README-001
-**Status:** `Proposed` — `ENS-GSP-README-001-ADOPT` is `proposed`
-(`decisions/`); no implementing PR may open until that record is
-`accepted`. The merge of this specification PR is the owner's act
-alone (constitution H-05, ENS-WORKFLOW-001 §5).
-**Version:** 1.0.0
+**Status:** `Accepted` — `ENS-GSP-README-001-ADOPT` is `accepted`,
+`decided_by: owner (by merge of this PR, #284)` under H-07, logged
+under the owner's 2026-12-17 delegation ("make necessary decisions on
+my behalf which I will review in the morning report"); the
+implementing PR (§9 step 3) may open once this and §9 step 2's
+specification PR both merge. `OD-GSP-README-001-001` through `-006`
+are `accepted` on the same basis (§0.4). The merge of this
+specification PR is the owner's act alone (constitution H-05,
+ENS-WORKFLOW-001 §5).
+**Version:** 1.0.1
 **Date:** 2026-12-17
 **Owners:** the repository owner — adoption, the reference's name and
 path (`OD-GSP-README-001-001`), and §0.4's five delegated calls
@@ -64,16 +69,20 @@ refuses an implementation PR that amends a specification. That is why
 
 ### 0.4 Adoption gate
 
-`ENS-GSP-README-001-ADOPT` is `proposed` and is the owner's; the
-`Status:` block above states what it blocks.
-`OD-GSP-README-001-001` — the reference's name and path — is the
-owner's, open at the brief's own default. Five calls are delegated
-and `proposed` at their drafted values (ENS-WORKFLOW-001 FR-020):
-`-002` the line cap and floor; `-003` whether the reference joins
-`sync-goose-config`'s copied set; `-004` the path amendment edited
-into nine documents rather than tabled once here; `-005` which legs
-of ENS-GSP-INSTALL-001 stay on the entry page; `-006` where the
-freshness check lives and that it shares one command-name set.
+`ENS-GSP-README-001-ADOPT` is `accepted`, `decided_by: owner (by
+merge of PR #284)` under H-07 — logged under the owner's 2026-12-17
+delegation and confirmed by that merge; the `Status:` block above
+states what it now authorises.
+`OD-GSP-README-001-001` — the reference's name and path — is
+`accepted` at the brief's own default, `docs/REFERENCE.md`, on the
+same basis; the owner may still rename it at merge. The five
+delegated calls are `accepted` on the same basis, each at its drafted
+value (ENS-WORKFLOW-001 FR-020): `-002` the line cap and floor;
+`-003` whether the reference joins `sync-goose-config`'s copied set;
+`-004` the path amendment edited into nine documents rather than
+tabled once here; `-005` which legs of ENS-GSP-INSTALL-001 stay on
+the entry page; `-006` where the freshness check lives and that it
+shares one command-name set.
 
 ### 0.5 Where the version history lives
 
