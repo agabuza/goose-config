@@ -32,7 +32,11 @@ QLIB="$Q/root/bin/gsp-lib.sh"
 awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$QLIB"
 grep -q '^quota_check() {' "$QLIB" || fail "library split lost quota_check"
 grep -q '^quota_lane_gate() {' "$QLIB" \
-  || fail "library split lost quota_lane_gate"; ok
+  || fail "library split lost quota_lane_gate"
+grep -q '^quota_lane_admit() {' "$QLIB" \
+  || fail "library split lost quota_lane_admit (FR-023)"
+grep -q '^main_locked() {' "$QLIB" \
+  || fail "library split lost main_locked (FR-026)"; ok
 cp "$QLIB" "$Q/noq/bin/gsp-lib.sh"
 
 # A `goose` that records every invocation and never reaches a model.
@@ -1187,26 +1191,29 @@ grep -q '^  gsp quota  *what each rung has LEFT' "$QC/out" \
 grep -q 'local, no model call' "$QC/out" \
   || fail "FR-021 the usage line is not marked local"; ok
 
-# --- FR-022: six variables, documented where they are read ----------
+# --- FR-022: seven variables, documented where they are read --------
 qgsp --help || true
 for _e in 'GSP_QUOTA=on|off' 'GSP_QUOTA_MAX_PCT=<n>' \
           'GSP_QUOTA_TTL=<secs>' 'GSP_QUOTA_TIMEOUT=<s>' \
+          'GSP_QUOTA_LANE_CAP=<n>' \
           'GSP_QUOTA_BASE_CLAUDE' 'GSP_QUOTA_CRED_CLAUDE'; do
   grep -qF "$_e" "$QC/out" || fail "FR-022 --help lacks $_e"
 done; unset _e
-for _d in 'on by default' 'default 95' 'default 60' 'default 10'; do
+for _d in 'on by default' 'default 95' 'default 60' 'default 10' \
+          'default 2'; do
   grep -qF "$_d" "$QC/out" || fail "FR-022 --help lacks the default '$_d'"
 done; unset _d; ok
 # every GSP_QUOTA* name the implementation reads is one of the six
 python3 - "$repo/bin/gsp" "$QH" <<'PY' || fail "FR-022 undocumented name"
 import re
 import sys
-# The six FR-022 documents, with the two seams spelled out per
+# The seven FR-022 documents, with the two seams spelled out per
 # adapter; the bare `GSP_QUOTA_BASE_`/`_CRED_` stems are how the
 # documentation and the comments write those two families.
 want = {
     "GSP_QUOTA", "GSP_QUOTA_MAX_PCT", "GSP_QUOTA_TTL",
-    "GSP_QUOTA_TIMEOUT", "GSP_QUOTA_BASE_CLAUDE", "GSP_QUOTA_BASE_CODEX",
+    "GSP_QUOTA_TIMEOUT", "GSP_QUOTA_LANE_CAP",
+    "GSP_QUOTA_BASE_CLAUDE", "GSP_QUOTA_BASE_CODEX",
     "GSP_QUOTA_CRED_CLAUDE", "GSP_QUOTA_CRED_CODEX",
     "GSP_QUOTA_BASE_", "GSP_QUOTA_CRED_",
 }
@@ -1218,6 +1225,385 @@ extra = got - want
 assert not extra, sorted(extra)
 PY
 ok
+
+# =====================================================================
+# Section 4.11: the concurrency governor (FR-023..FR-026)
+# =====================================================================
+# Every case here is local: the lane registry is files under this
+# case's own $GSP_CACHE, the cap is counted and claimed by the gate
+# itself, and no provider is reached for any of it.
+
+# --- FR-023: the cap, the count, and what does not count -------------
+# A third lane against a provider capped at 2 parks: two `running`
+# entries exist, the gate writes `parked` for its own key and halts
+# with no budget to wait on. GSP_QUOTA_LANE_CAP is unset, so the
+# default of 2 is what is being read.
+cat > "$Q/s-cap.sh" <<'EOF'
+mkdir -p "$LANES"
+printf 'running\tclaude-acp/other\t-\t%s\n' "$$" \
+  > "$LANES/claude-acp__a"
+printf 'running\tclaude-acp/other\t-\t%s\n' "$$" \
+  > "$LANES/claude-acp__b"
+quota_lane_gate lanefix --tag self && echo "GATE_RC=0" \
+  || echo "GATE_RC=$?"
+EOF
+qsay "$S1" "$OK_CLAUDE"; qsay "$S3" "$OK_CODEX"
+_t0=$SECONDS
+qrun "$Q/s-cap.sh"
+_el=$(( SECONDS - _t0 ))
+(( QRUN_RC == 3 )) \
+  || fail "FR-023 a third lane exited $QRUN_RC, wanted 3:
+$(cat "$QC/err")"; ok
+grep -q 'is at its lane cap (2)' "$QC/err" \
+  || fail "FR-023 the cap was not named: $(cat "$QC/err")"; ok
+# FR-025: GSP_WAIT_MAX unset is "never wait" for a cap park too, and
+# the refusal keeps FR-010's own shape.
+(( _el <= 10 )) || fail "FR-025 an unbudgeted cap park took ${_el}s"; ok
+grep -q 'not building setup' "$QC/err" \
+  || fail "FR-025 the cap refusal lost FR-010's shape"; ok
+grep -q 'claude-acp/claude-opus-5\[1m\] parked until a free slot' \
+  "$QC/err" || fail "FR-024 the cap park did not name the rung"; ok
+# FR-023 counts lanes only: it read no verdict, so nothing was asked
+# of the platform before the lane was parked.
+[[ $(qreqs "$S1") == 0 ]] \
+  || fail "FR-023 a capped lane still spent $(qreqs "$S1") check(s)"; ok
+[[ $(qcalls) == 0 ]] || fail "FR-023 a capped lane ran goose"; ok
+# the key is <sanitised-provider>__<tag>, under $GSP_CACHE/quota/lanes
+[[ -d "$QC/quota/lanes" ]] \
+  || fail "FR-023 no lane registry under the cache"; ok
+# and the lane's own entry went with the lane (FR-023's EXIT trap)
+[[ ! -e "$QC/quota/lanes/claude-acp__self" ]] \
+  || fail "FR-023 the halted lane left its own entry behind"; ok
+
+# A `running` entry whose process has exited is gone from the count
+# inside the same check that would otherwise have raced it: capped at
+# 1, one dead entry, and the lane proceeds.
+cat > "$Q/s-cap-dead.sh" <<'EOF'
+mkdir -p "$LANES"
+printf 'running\tclaude-acp/other\t-\t4194303\n' \
+  > "$LANES/claude-acp__dead"
+quota_lane_gate lanefix --tag self && echo "GATE_RC=0" \
+  || echo "GATE_RC=$?"
+printf 'LEFT=%s\n' "$(ls "$LANES" | tr '\n' ' ')"
+EOF
+qsay "$S1" "$OK_CLAUDE"; qsay "$S3" "$OK_CODEX"
+qrun "$Q/s-cap-dead.sh" GSP_QUOTA_LANE_CAP=1
+grep -q 'GATE_RC=0' "$QC/out" \
+  || fail "FR-023 a dead entry blocked a lane: $(cat "$QC/err")"; ok
+grep -q 'LEFT=.*claude-acp__dead' "$QC/out" \
+  && fail "FR-023 the dead entry was counted out but not deleted"; ok
+grep -q 'LEFT=.*claude-acp__self' "$QC/out" \
+  || fail "FR-023 the admitted lane wrote no running entry"; ok
+
+# A `running` entry older than 3600 s with no matching process is
+# pruned and does not block a new lane - the one case the trap cannot
+# catch. Mtime, not content: the pid here is this shell's own, and
+# alive.
+cat > "$Q/s-cap-stale.sh" <<'EOF'
+mkdir -p "$LANES"
+printf 'running\tclaude-acp/other\t-\t%s\n' "$$" \
+  > "$LANES/claude-acp__stale"
+touch -d '4 hours ago' "$LANES/claude-acp__stale"
+quota_lane_gate lanefix --tag self && echo "GATE_RC=0" \
+  || echo "GATE_RC=$?"
+printf 'LEFT=%s\n' "$(ls "$LANES" | tr '\n' ' ')"
+EOF
+qsay "$S1" "$OK_CLAUDE"; qsay "$S3" "$OK_CODEX"
+qrun "$Q/s-cap-stale.sh" GSP_QUOTA_LANE_CAP=1
+grep -q 'GATE_RC=0' "$QC/out" \
+  || fail "FR-023 a stale entry blocked a lane: $(cat "$QC/err")"; ok
+grep -q 'LEFT=.*claude-acp__stale' "$QC/out" \
+  && fail "FR-023 the stale entry was not pruned"; ok
+
+# A `parked` entry never blocks another lane from its own slot.
+cat > "$Q/s-cap-parked.sh" <<'EOF'
+mkdir -p "$LANES"
+printf 'parked\tclaude-acp/other\t-\n' > "$LANES/claude-acp__waiting"
+quota_lane_gate lanefix --tag self && echo "GATE_RC=0" \
+  || echo "GATE_RC=$?"
+EOF
+qsay "$S1" "$OK_CLAUDE"; qsay "$S3" "$OK_CODEX"
+qrun "$Q/s-cap-parked.sh" GSP_QUOTA_LANE_CAP=1
+grep -q 'GATE_RC=0' "$QC/out" \
+  || fail "FR-023 a parked lane blocked a slot: $(cat "$QC/err")"; ok
+
+# --- FR-024: the two shapes, written where a reader can see them -----
+# The cap shape, read out of a lane that is parked right now: three
+# fields, tab-separated, and `-` because a free slot is not a clock.
+cat > "$Q/s-cap-shape.sh" <<'EOF'
+mkdir -p "$LANES"
+printf 'running\tclaude-acp/other\t-\t%s\n' "$$" \
+  > "$LANES/claude-acp__a"
+( quota_lane_gate lanefix --tag self ) & lane=$!
+for _i in $(seq 1 200); do
+  grep -q '^parked' "$LANES/claude-acp__self" 2>/dev/null && break
+  sleep 0.1
+done
+cp "$LANES/claude-acp__self" "$GSP_CACHE/parked.line" 2>/dev/null || true
+kill "$lane" 2>/dev/null || true; wait "$lane" 2>/dev/null || true
+EOF
+qsay "$S1" "$OK_CLAUDE"; qsay "$S3" "$OK_CODEX"
+qrun "$Q/s-cap-shape.sh" GSP_QUOTA_LANE_CAP=1 GSP_WAIT_MAX=120 \
+  GSP_WAIT_POLL=30
+[[ -r "$QC/parked.line" ]] \
+  || fail "FR-024 a capped lane wrote no parked entry"; ok
+[[ $(cat "$QC/parked.line") == "$(printf 'parked\t%s\t-' "$CM")" ]] \
+  || fail "FR-024 cap shape: $(cat "$QC/parked.line" | cat -A)"; ok
+
+# The hard shape: the same key, with the quota check's own reset.
+cat > "$Q/s-hard-shape.sh" <<'EOF'
+( quota_lane_gate lanefix --tag self ) & lane=$!
+for _i in $(seq 1 200); do
+  grep -q '^parked' "$LANES/claude-acp__self" 2>/dev/null && break
+  sleep 0.1
+done
+cp "$LANES/claude-acp__self" "$GSP_CACHE/parked.line" 2>/dev/null || true
+kill "$lane" 2>/dev/null || true; wait "$lane" 2>/dev/null || true
+EOF
+qsay "$S1" "$HARD_CLAUDE"; qsay "$S3" "$HARD_CODEX"
+qrun "$Q/s-hard-shape.sh" GSP_ON_LIMIT=wait GSP_WAIT_MAX=120 \
+  GSP_WAIT_POLL=30
+[[ -r "$QC/parked.line" ]] \
+  || fail "FR-024 a hard-parked lane wrote no parked entry"; ok
+[[ $(cat "$QC/parked.line") == \
+   "$(printf 'parked\t%s\t2027-01-15T04:00:00+00:00' "$CM")" ]] \
+  || fail "FR-024 hard shape: $(cat "$QC/parked.line" | cat -A)"; ok
+
+# `gsp status` prints the word under the PR whose worktree the key
+# names, and not under the one it does not. A `gh` that answers
+# locally, and a real main repository with one worktree.
+FSQ="$Q/status"; mkdir -p "$FSQ"
+git init -q -b main "$FSQ/main"
+git -C "$FSQ/main" config user.email t@example.invalid
+git -C "$FSQ/main" config user.name tester
+printf 'fixture\n' > "$FSQ/main/README"
+git -C "$FSQ/main" add -A
+git -C "$FSQ/main" commit -qm fixture
+git -C "$FSQ/main" branch -q q/parked
+git -C "$FSQ/main" branch -q q/running
+git -C "$FSQ/main" worktree add -q "$FSQ/main-q-parked" q/parked
+git -C "$FSQ/main" worktree add -q "$FSQ/main-q-running" q/running
+cat > "$Q/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == api ]]; then echo 5000; exit 0; fi
+if [[ $1 == pr && $2 == list ]]; then
+  printf '[{"number":11,"title":"parked pr","state":"OPEN",'
+  printf '"headRefName":"q/parked","mergeable":"MERGEABLE",'
+  printf '"isDraft":false,"baseRefName":"main","mergedAt":null,'
+  printf '"mergeCommit":null},'
+  printf '{"number":12,"title":"running pr","state":"OPEN",'
+  printf '"headRefName":"q/running","mergeable":"MERGEABLE",'
+  printf '"isDraft":false,"baseRefName":"main","mergedAt":null,'
+  printf '"mergeCommit":null}]\n'
+  exit 0
+fi
+if [[ $1 == pr && $2 == view ]]; then
+  for a in "$@"; do
+    case "$a" in
+      headRefName)
+        case "$3" in
+          11) echo q/parked ;;
+          *)  echo q/running ;;
+        esac
+        exit 0 ;;
+      comments) echo 0; exit 0 ;;
+      state) echo OPEN; exit 0 ;;
+    esac
+  done
+  echo '{}'; exit 0
+fi
+echo '{}'
+EOF
+chmod +x "$Q/bin/gh"
+QCASE=$(( QCASE + 1 )); QC="$Q/run$QCASE"; mkdir -p "$QC/quota/lanes"
+printf 'parked\t%s\t-\n' "$CM" \
+  > "$QC/quota/lanes/claude-acp__main-q-parked"
+printf 'running\t%s\t-\t%s\n' "$CM" "$$" \
+  > "$QC/quota/lanes/claude-acp__main-q-running"
+_sq=0
+_st=$(env PATH="$Q/bin:$PATH" HOME="$Q/home" GSP_CACHE="$QC" \
+  GSP_MAIN="$FSQ/main" GSP_REPO=fixture/repo GSP_SPEC_BASE=main \
+  GOOSE_RECIPE_PATH="$Q/recipes" GSP_NO_DRIFT_CHECK=1 GSP_QUOTA=on \
+  GOOSE_SESSIONS_DB="$Q/absent.db" \
+  bash "$repo/bin/gsp" status 2>"$QC/err") || _sq=$?
+(( _sq == 0 )) || fail "FR-024 gsp status exited $_sq:
+$(cat "$QC/err")"; ok
+grep -A6 '^#11 ' <<<"$_st" \
+  | grep -qF "parked:   $CM until a free slot" \
+  || fail "FR-024 #11 carries no parked line:
+$_st"; ok
+grep -A6 '^#12 ' <<<"$_st" | grep -q 'parked:' \
+  && fail "FR-024 #12 was given a parked line it has no key for:
+$_st"; ok
+# the line a hard park wrote reads `until <reset>`, not a free slot
+printf 'parked\t%s\t2027-01-15T04:00:00+00:00\n' "$CM" \
+  > "$QC/quota/lanes/claude-acp__main-q-parked"
+_st=$(env PATH="$Q/bin:$PATH" HOME="$Q/home" GSP_CACHE="$QC" \
+  GSP_MAIN="$FSQ/main" GSP_REPO=fixture/repo GSP_SPEC_BASE=main \
+  GOOSE_RECIPE_PATH="$Q/recipes" GSP_NO_DRIFT_CHECK=1 GSP_QUOTA=on \
+  GOOSE_SESSIONS_DB="$Q/absent.db" \
+  bash "$repo/bin/gsp" status 2>"$QC/err") || fail "FR-024 gsp status"
+grep -A6 '^#11 ' <<<"$_st" \
+  | grep -qF "parked:   $CM until 2027-01-15T04:00:00+00:00" \
+  || fail "FR-024 the hard park's reset is not in the status line:
+$_st"; ok
+unset _st _sq
+command rm -f "$Q/bin/gh"
+
+# --- FR-025: the park polls, resumes on the slot, and is bounded ----
+# A cap park resumes the instant a `running` entry's trap removes its
+# file: the holder lives 3 s, the budget is 120 s, and the lane is
+# through in well under it with no poll past that point.
+cat > "$Q/s-cap-resume.sh" <<'EOF'
+mkdir -p "$LANES"
+( QUOTA_LANE_KEY="$LANES/claude-acp__holder"
+  trap 'command rm -f "$QUOTA_LANE_KEY"' EXIT
+  quota_lane_write running claude-acp other
+  sleep 3 ) & hold=$!
+for _i in $(seq 1 100); do
+  [[ -s "$LANES/claude-acp__holder" ]] && break
+  sleep 0.1
+done
+_s=$(date +%s)
+quota_lane_gate lanefix --tag self && echo "GATE_RC=0" \
+  || echo "GATE_RC=$?"
+printf 'WAITED=%s\n' "$(( $(date +%s) - _s ))"
+cp "$LANES/claude-acp__self" "$GSP_CACHE/self.line" 2>/dev/null || true
+wait "$hold" 2>/dev/null || true
+EOF
+qsay "$S1" "$OK_CLAUDE"; qsay "$S3" "$OK_CODEX"
+qrun "$Q/s-cap-resume.sh" GSP_QUOTA_LANE_CAP=1 GSP_WAIT_MAX=120 \
+  GSP_WAIT_POLL=1
+grep -q 'GATE_RC=0' "$QC/out" \
+  || fail "FR-025 a parked lane never resumed: $(cat "$QC/err")"; ok
+_w=$(sed -n 's/^WAITED=//p' "$QC/out")
+(( _w >= 2 && _w <= 12 )) \
+  || fail "FR-025 the park resumed after ${_w}s, not on the slot"; ok
+grep -q 'parked for a slot' "$QC/err" \
+  || fail "FR-025 the park said nothing: $(cat "$QC/err")"; ok
+[[ $(head -1 "$QC/self.line") == \
+   "$(printf 'running\t%s\t-\t' "$CM")"* ]] \
+  || fail "FR-025 the resumed lane did not replace parked with running
+$(cat "$QC/self.line" 2>/dev/null)"; ok
+unset _w
+
+# Two lanes parked on one freed slot: after it frees, exactly one of
+# them reads `running`, because the count and the claim are taken
+# under the same per-provider flock.
+cat > "$Q/s-cap-race.sh" <<'EOF'
+mkdir -p "$LANES"
+( QUOTA_LANE_KEY="$LANES/claude-acp__holder"
+  trap 'command rm -f "$QUOTA_LANE_KEY"' EXIT
+  quota_lane_write running claude-acp other
+  sleep 2 ) & hold=$!
+for _i in $(seq 1 100); do
+  [[ -s "$LANES/claude-acp__holder" ]] && break
+  sleep 0.1
+done
+( quota_lane_gate lanefix --tag one >/dev/null 2>&1; sleep 9 ) & l1=$!
+( quota_lane_gate lanefix --tag two >/dev/null 2>&1; sleep 9 ) & l2=$!
+sleep 6
+_n=0
+for _k in one two; do
+  head -1 "$LANES/claude-acp__$_k" 2>/dev/null | grep -q '^running' \
+    && _n=$(( _n + 1 ))
+done
+printf 'RUNNING=%s\n' "$_n"
+kill "$l1" "$l2" 2>/dev/null || true
+wait "$hold" 2>/dev/null || true
+wait "$l1" "$l2" 2>/dev/null || true
+EOF
+qsay "$S1" "$OK_CLAUDE"; qsay "$S3" "$OK_CODEX"
+qrun "$Q/s-cap-race.sh" GSP_QUOTA_LANE_CAP=1 GSP_WAIT_MAX=120 \
+  GSP_WAIT_POLL=1
+grep -q 'RUNNING=1' "$QC/out" \
+  || fail "FR-025 two lanes on one freed slot: $(grep RUNNING "$QC/out")"
+ok
+
+# --- FR-026: one lock per `git` call, never per lane ----------------
+# Static: every call site section 3 names is wrapped, and none is
+# left bare.
+_mw=$(grep -c 'main_locked git' "$repo/bin/gsp")
+(( _mw == 12 )) \
+  || fail "FR-026 $_mw of the twelve git call sites are wrapped"; ok
+_bare=$(grep -nE '^[[:space:]]*(\|\| )?git (-C "\$MAIN" worktree add|clone)' \
+          "$repo/bin/gsp" || true)
+[[ -z $_bare ]] || fail "FR-026 an unwrapped call site remains:
+$_bare"; ok
+unset _mw _bare
+# Behavioural: two lanes against one GSP_MAIN serialize their worktree
+# adds and both succeed, and the lock lives under $GSP_CACHE.
+cat > "$Q/s-main-lock.sh" <<'EOF'
+mkdir -p "$GSP_CACHE"
+( main_locked git -C "$MAIN" worktree add -q -b wt1 "$MAIN-wt1" main \
+    >>"$GSP_CACHE/wt.log" 2>&1 || echo "WT1_FAIL" ) & a=$!
+( main_locked git -C "$MAIN" worktree add -q -b wt2 "$MAIN-wt2" main \
+    >>"$GSP_CACHE/wt.log" 2>&1 || echo "WT2_FAIL" ) & b=$!
+wait "$a" "$b"
+printf 'WT1=%s WT2=%s\n' \
+  "$([[ -e $MAIN-wt1/.git ]] && echo yes || echo no)" \
+  "$([[ -e $MAIN-wt2/.git ]] && echo yes || echo no)"
+EOF
+rm -rf "$Q/lockmain"; mkdir -p "$Q/lockmain"
+git init -q -b main "$Q/lockmain/main"
+git -C "$Q/lockmain/main" config user.email t@example.invalid
+git -C "$Q/lockmain/main" config user.name tester
+printf 'x\n' > "$Q/lockmain/main/README"
+git -C "$Q/lockmain/main" add -A
+git -C "$Q/lockmain/main" commit -qm fixture
+qrun "$Q/s-main-lock.sh" GSP_MAIN="$Q/lockmain/main"
+grep -q 'WT1=yes WT2=yes' "$QC/out" \
+  || fail "FR-026 a raced worktree add failed: $(cat "$QC/out")
+$(cat "$QC/wt.log" 2>/dev/null)$(cat "$QC/err")"; ok
+grep -q 'WT_FAIL\|WT1_FAIL\|WT2_FAIL' "$QC/out" \
+  && fail "FR-026 one of the two lanes reported a failure"; ok
+[[ -e "$QC/gsp-main.lock" ]] \
+  || fail "FR-026 no lock file under the cache"; ok
+[[ -z $(find "$Q/lockmain/main" -name 'gsp-main.lock' -print -quit) ]] \
+  || fail "FR-026 the lock was taken inside GSP_MAIN (H-04)"; ok
+# Serialization, read off the wrapped command itself: a shim that
+# records entry and exit cannot interleave while the lock holds.
+cat > "$Q/bin/gitslow" <<'EOF'
+#!/usr/bin/env bash
+printf 'in %s\n' "$$" >> "$GITSLOW_LOG"
+sleep 1
+printf 'out %s\n' "$$" >> "$GITSLOW_LOG"
+EOF
+chmod +x "$Q/bin/gitslow"
+cat > "$Q/s-main-serial.sh" <<'EOF'
+mkdir -p "$GSP_CACHE"
+( main_locked gitslow ) & ( main_locked gitslow ) &
+wait
+EOF
+: > "$Q/gitslow.log"
+qrun "$Q/s-main-serial.sh" GITSLOW_LOG="$Q/gitslow.log"
+[[ $(wc -l < "$Q/gitslow.log") == 4 ]] \
+  || fail "FR-026 the shim ran $(wc -l < "$Q/gitslow.log") time(s)"; ok
+awk 'NR==1{if($1!="in") exit 1} NR==2{if($1!="out") exit 1}
+     NR==3{if($1!="in") exit 1} NR==4{if($1!="out") exit 1}' \
+  "$Q/gitslow.log" \
+  || fail "FR-026 two locked calls interleaved:
+$(cat "$Q/gitslow.log")"; ok
+# A lock another process holds past 30 s is fail-open: the waiting
+# lane makes its own call rather than hanging.
+cat > "$Q/s-main-wedged.sh" <<'EOF'
+mkdir -p "$GSP_CACHE"
+flock -x "$GSP_CACHE/gsp-main.lock" sleep 45 & w=$!
+sleep 1
+_s=$(date +%s)
+main_locked gitslow
+printf 'WAITED=%s\n' "$(( $(date +%s) - _s ))"
+kill "$w" 2>/dev/null || true; wait "$w" 2>/dev/null || true
+EOF
+: > "$Q/gitslow.log"
+qrun "$Q/s-main-wedged.sh" GITSLOW_LOG="$Q/gitslow.log"
+[[ $(wc -l < "$Q/gitslow.log") == 2 ]] \
+  || fail "FR-026 the wedged lock stopped the lane's own call"; ok
+_w=$(sed -n 's/^WAITED=//p' "$QC/out")
+(( _w >= 29 && _w <= 44 )) \
+  || fail "FR-026 the fail-open bound was ${_w}s, not 30"; ok
+unset _w
+command rm -f "$Q/bin/gitslow"
 
 # --- FR-019: the sentinel reaches nothing this suite wrote ----------
 # Every verdict and every failure path above has run by now, so this is
