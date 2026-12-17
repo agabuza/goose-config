@@ -127,7 +127,7 @@ WSL2 kernel. No `docker` or `podman` is installed. No `slirp4netns`,
 `pasta`, `passt`, `nft`, `iptables` or `socat` is installed, which is
 why §0.4 has one open fact. `ollama` answers HTTP 200 on
 `http://localhost:11434`, and every recipe delegates to it
-(`config.yaml:77-79`).
+(`config.yaml:80-82`).
 
 ## 3. Current implementation assessment
 
