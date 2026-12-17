@@ -5,9 +5,10 @@
 MAY begin once this specification reaches Ready, per the owner's standing
 2026-10-01 instruction not to wait on merge for the high-impact backlog.
 OD-GSP-TELE-001-001 is accepted; merge of the implementing PR is no longer
-blocked by it. v1.0.5 adds §4.4-§4.9, the telemetry foundations §1's second
-paragraph names; OD-GSP-TELE-001-002 is `proposed` — the one default this
-amendment changes (a run ledger is archived whatever `GSP_RETRO` says),
+blocked by it. v1.0.5 adds §4.4-§4.8 and the hand-off, the telemetry
+foundations §1's second paragraph names; OD-GSP-TELE-001-002 is
+`proposed` — the one default this amendment changes (a run ledger is
+archived whatever `GSP_RETRO` says),
 recorded for owner ratification and gating nothing. v1.0.6 answers round
 1: FR-017 now states a rule rather than a closed list of commands, so it
 can no longer disagree with FR-015, and §2 enumerates the cap record's
@@ -21,9 +22,8 @@ can read. OD-GSP-TELE-001-003 records the byte cap, accepted on
 merge (H-07). v1.0.9 answers owner brief T3 (2026-12-16, ADOPT): §4.9
 widens the one row FR-015 already writes per attempt with real
 per-call tokens and a notional, non-billed cost for `claude-acp` and
-`chatgpt_codex`. FR-014's rule is restated unchanged — the notional
-figure lands in its own column, never `usage_ledger.cost` — and
-FR-013 is reconciled rather than superseded (§3).
+`chatgpt_codex`. FR-013 and FR-014 are reconciled rather than
+superseded (§3).
 **Version:** 1.0.9
 
 ## 1. Purpose
@@ -253,7 +253,10 @@ notional cost with its basis — for the two vendors §2 names,
 `claude-acp` and `chatgpt_codex`; four more fields on each
 `libexec/models.json` entry (a published list-price rate, apart from
 the marginal plan rate FR-001 already defines) and the matching
-widening of `libexec/gsp-models`'s strict field list. Out of scope,
+widening of `libexec/gsp-models`'s strict field list and of
+`tests/telemetry`'s own eight-name registry assertion
+(`tests/telemetry:77-88`), which pins the set independently of the
+lint. Out of scope,
 added at v1.0.9: `incidents.log` and `cap-invocations.jsonl` (neither
 carries a row for every attempt, so neither is the row §4.9 widens);
 a price for `cache_write_tokens`; and any OpenTelemetry collector,
@@ -920,12 +923,18 @@ columns — gains six more fields, in this fixed order: `input_tokens`,
 `output_tokens`, `cache_read_tokens`, `cache_write_tokens`,
 `cost_notional`, `cost_basis`. Columns 1-11 keep the meaning and the
 position FR-015/FR-016 already give them; these are columns 12
-through 17. No new telemetry file is created and no new row is added,
+through 17. One of those sites is short of column 11 today:
+`used-fallback-rung` (bin/gsp:3099-3102) writes six columns and never
+calls `corr_fields()`, contrary to FR-015. The implementing PR adds
+FR-015's five correlation fields there first, so that row too carries
+its six new fields in columns 12 through 17 and no 12-field shape is
+ever written. No new telemetry file is created and no new row is added,
 the same discipline §4.4's own non-goal states for the four existing
 files. The other write sites that already file a row to `fallback.log`
-alone — `used-fallback-rung`, and the `defer-quota`/`skip-quota`/
-`skip-independence` rows ENS-GSP-METRICS-001 §2.5 already excludes
-from its `A1`/`A2` because the rung behind them never ran — write `-`
+alone — `used-fallback-rung`, `skip-cooldown` (bin/gsp:2722-2725), and
+the `defer-quota`/`skip-quota`/`skip-independence` rows
+ENS-GSP-METRICS-001 §2.5 already excludes from its `A1`/`A2` because
+the rung behind them never ran — write `-`
 for all six: no model call happened, so none of the six has anything
 to report. `incidents.log` and `cap-invocations.jsonl` are unchanged
 by this requirement: neither carries a row for every attempt (an `ok`
@@ -941,8 +950,10 @@ on an `ollama` rung: assert both the `fallback.log` row and the
 run-ledger row carry exactly 17 tab-separated fields; the `claude-acp`
 row's six new fields are populated or `-` per FR-026, and the
 `ollama` row's six new fields are all `-`. A fixture
-`used-fallback-rung` row (no run-ledger counterpart) asserts its six
-new fields are also all `-`.
+`used-fallback-rung` row (no run-ledger counterpart) asserts 17
+fields, its correlation record populated and its six new fields all
+`-`. A fixture `skip-cooldown` row asserts the same, so the fifth
+site is proven widened and not left at 11 fields.
 
 **FR-026.** claude-acp's four token fields (`input_tokens`,
 `output_tokens`, `cache_read_tokens`, `cache_write_tokens` on the row
@@ -1006,12 +1017,14 @@ which no rate below prices, named in §5) and a published list-price
 rate — the vendor's own sticker rate, not the plan's marginal cost
 FR-001 already holds at `0` for every subscription entry today
 (`cost_source: "subscription"`). Each `libexec/models.json` entry
-gains four fields apart from FR-001's seven: `list_price_per_1m_input`,
-`list_price_per_1m_output`, `list_price_per_1m_cache_read` (number, or
-`null` when nobody has cited one), and `list_price_source` (a
-citation string, non-null iff at least one of the three is non-null)
-— additive only, so FR-001's own seven fields and their already-shipped
-acceptance are unchanged; `libexec/gsp-models`'s strict extra-field
+gains four fields apart from the eight it carries today (FR-001's
+seven plus ENS-GSP-INDEP-001 FR-001's `family`):
+`list_price_per_1m_input`, `list_price_per_1m_output`,
+`list_price_per_1m_cache_read` (number, or `null` when nobody has
+cited one), and `list_price_source` (a citation string, non-null iff
+at least one of the three is non-null) — additive only, so all eight
+existing fields and their already-shipped acceptance are unchanged;
+`libexec/gsp-models`'s strict extra-field
 rejection (`validate()`'s `extra = sorted(set(entry) - set(FIELDS))`)
 is widened to accept these four names and nothing else. `cost_notional`
 is the sum of each of the three priced fields' tokens valued at its
@@ -1030,7 +1043,10 @@ only if `usage_ledger.cost` is non-`NULL`, and a registry rate is
 never multiplied against a row's tokens to manufacture one — is
 restated here unchanged, because `cost_notional` lands in its own
 column on its own row, never in `usage_ledger.cost` and never summed
-into a figure FR-008/FR-009 print.
+into a figure FR-008/FR-009 print. `cost_notional` is written as USD
+rounded to six decimal places with trailing zeros stripped, so one
+attempt's figure is one string every reader reproduces; the rate
+fields themselves are per-million-token numbers, unrounded.
 *Acceptance:* a fixture registry entry for
 `claude-acp/claude-sonnet-5[1m]` with `list_price_per_1m_input: 3`,
 `_output: 15`, `_cache_read: 0.3`, a dated `list_price_source`, and a
@@ -1131,8 +1147,11 @@ implementing change carries no correlation record and never gains one,
 and every reader reports it as unknown rather than guessing (FR-016).
 No change to `gsp clean`'s sweep (ENS-GSP-PROV-001), to the circuit, to
 `ladder_for`, or to any recipe's prompt. No change to Goose, to
-`usage_ledger` or to `sessions`. FR-014 stands unchanged: no cost is
-ever computed from a registry rate, and nothing in §4.8 prices a row.
+`usage_ledger` or to `sessions`. FR-014 stands unchanged: no *known*
+cost is ever computed from a registry rate — `usage_ledger.cost` alone
+defines one — and nothing in §4.8 prices a row. v1.0.9's
+`cost_notional` is a labelled notional figure in its own column and is
+no exception to that rule (§4.9 FR-028).
 
 Added at v1.0.9: no price for `cache_write_tokens` — the registry
 gains no `list_price_per_1m_cache_write`, so that count is recorded
@@ -1144,10 +1163,8 @@ path ships in production is that PR's to do, not this document's. No
 backfill: an attempt that ran before the implementing change carries
 none of §4.9's six fields and never gains them, the same rule FR-016
 already states for the five correlation fields. No change to
-`usage_ledger`, to `sessions`, or to FR-014's rule that a cost is
-"known" only when `usage_ledger.cost` is non-`NULL` — `cost_notional`
-is read by nothing FR-008, FR-009, or any other coverage or
-withholding figure already defines. No per-turn granularity inside
+`usage_ledger`, to `sessions`, or to FR-014's rule (§4.9 FR-028). No
+per-turn granularity inside
 one `claude-acp` or `chatgpt_codex` attempt: the row stays one row
 per attempt, aggregated, exactly as `fallback.log` and the run ledger
 already are today — not one row per internal turn a long attempt
