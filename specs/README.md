@@ -121,6 +121,14 @@ its directory's `decisions/`; its history is in `changes/`.
   evidence for each, plus a read-only `ping` and a gated `wake`. Read it
   before changing what a lane records, or before adding a view over
   `$LAUNCH_DIR`.
+- **ENS-GSP-JUDGE-001** (Proposed) — `features/judging-tier/`
+  `GSP_JUDGING_TIER_SPECIFICATION.md`: Judging and summarising roles
+  off the local rung and onto the cheapest Claude rung the
+  subscription serves, `cost_tier` and `cost_multiplier` in the model
+  registry so a role names a cost tier rather than a model, and a
+  retrospective scoped to one repository that claims only what the
+  per-call token ledger measures. Read it before changing a judging
+  role's rung, or before adding a field to `libexec/models.json`.
 
 ## 3. House rules
 
