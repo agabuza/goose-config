@@ -78,6 +78,8 @@ install -Dm755 skills/gsp-operator/scripts/state-regen \
   ~/.claude/skills/gsp-operator/scripts/state-regen
 install -Dm644 recipes/PROSE_RULE.md \
   ~/.config/goose/recipes/PROSE_RULE.md
+install -Dm644 recipes/SEVERITY_RUBRIC.md \
+  ~/.config/goose/recipes/SEVERITY_RUBRIC.md
 install -Dm644 recipes/schemas/review-response.schema.json \
   ~/.config/goose/recipes/schemas/review-response.schema.json
 install -Dm644 recipes/templates/spec-skeleton.md \

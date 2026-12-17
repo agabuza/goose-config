@@ -1,4 +1,4 @@
-version: 2.10.0
+version: 2.11.0
 title: Spec Reviewer
 description: Review a SPEC-ONLY PR (ENS-WORKFLOW-001 §2 step 3) for satisfiability and contradiction. Read-only, concise, round-budgeted. Standard tier.
 extensions:
@@ -158,6 +158,9 @@ parameters:
     requirement: optional
     default: "not supplied - read recipes/PROSE_RULE.md yourself."
     description: The prose rule, from recipes/PROSE_RULE.md (FR-002)
+  - {key: severity_rubric, input_type: string, requirement: optional,
+     default: "not supplied - read recipes/SEVERITY_RUBRIC.md yourself.",
+     description: "The severity rubric, from SEVERITY_RUBRIC.md (FR-019)"}
   - key: constitution
     input_type: string
     requirement: optional
@@ -240,14 +243,10 @@ instructions: |
      Whether the feature should exist at all is never a finding and is never
      graded. You do not raise it here in any form.
 
-  SEVERITY - one test, and only this one: WOULD AN IMPLEMENTER FOLLOWING THIS
-  DOCUMENT BUILD THE WRONG THING? (FR-006)
-  - BLOCKER: yes, under every reading. MAJOR: yes under the natural reading,
-    and ONLY then; a sentence fixes it. QUESTION: unsure - one line, advisory.
-  - MINOR: no. A SENTENCE THAT DISAGREES WITH ANOTHER SENTENCE BUT CHANGES
-    NOTHING AN IMPLEMENTER WOULD BUILD IS MINOR, not MAJOR.
-  - OWNER: the answer is the owner's - question, options, the default taken.
-  ZERO FINDINGS IS A VALID AND GOOD RESULT (FR-006).
+  SEVERITY - the rubric below, then one test only: WOULD AN IMPLEMENTER
+  FOLLOWING THIS DOCUMENT BUILD THE WRONG THING? (FR-006) A SENTENCE THAT
+  DISAGREES WITH ANOTHER SENTENCE BUT CHANGES NOTHING AN IMPLEMENTER WOULD
+  BUILD IS MINOR, not MAJOR. ZERO FINDINGS IS A VALID AND GOOD RESULT.
 
   BUNDLING (FR-004b): one finding per class, every location listed, found now.
 
@@ -291,8 +290,9 @@ prompt: |
 
   HOUSE RULES (the constitution; gsp fills this from the corpus):
   {{ constitution | indent(2) }}
-  PROSE RULE (recipes/PROSE_RULE.md; gsp fills this - the one copy):
+  PROSE RULE and SEVERITY RUBRIC (gsp fills both - the one copy of each):
   {{ prose_rule | indent(2) }}
+  {{ severity_rubric | indent(2) }}
 
   Required reading: {{ reading | indent(2) }}
   Focus: {{ focus }}
