@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""Per-call tokens and a notional cost (ENS-GSP-TELE-001 FR-025..FR-028).
+
+FR-015 widened the one row `bin/gsp` files per `goose_run` attempt to
+eleven columns. FR-025 adds six more - `input_tokens`,
+`output_tokens`, `cache_read_tokens`, `cache_write_tokens`,
+`cost_notional`, `cost_basis`, in that fixed order - so the row an
+attempt already writes carries what that attempt actually spent.
+
+One command, `attempt`, prints those six fields tab-separated on one
+line. It is best-effort by construction: every failure path prints six
+unknown markers and exits 0, because the caller writes this row from a
+code path that must not change a classification or a return code.
+
+Where the counts come from, per vendor (nothing else is read):
+
+    claude-acp      Claude Code's own session transcript on disk
+                    (FR-026). `usage_ledger` is deliberately NOT read:
+                    its one stub row per claude-acp session is the gap
+                    this field exists to close (specification 2).
+    chatgpt_codex   the attempt's own `usage_ledger` rows, joined by
+                    the session id FR-017 already resolved (FR-027).
+    anything else   six unknown markers, unconditionally. The gap
+                    specification 2 measures is specific to those two
+                    vendors and nothing here claims to count tokens
+                    for the rest.
+
+A count the chosen source does not carry for an attempt is the unknown
+marker, never `0` and never a guess - the rule FR-021 already applies
+to a NULL `cache_read_tokens` rather than a false `0%`.
+
+`cost_notional` is a NOTIONAL figure: tokens valued at a published
+list price, which under a flat-rate plan is not what was billed, and
+`cost_basis` says so on every row. It is never `usage_ledger.cost`,
+is never summed into one, and is read by neither FR-008's coverage
+share nor FR-009's withholding threshold - FR-014 and
+OD-GSP-TELE-001-001 keep `usage_ledger.cost` the one definition of a
+known cost.
+"""
+from __future__ import annotations
+import argparse
+import datetime
+import decimal
+import json
+import os
+import sqlite3
+import sys
+
+# FR-016's unknown marker, the one this row already uses for a
+# correlation field nothing resolved.
+UNKNOWN = "-"
+
+# FR-025: the two vendors specification 2 names. An attempt on any
+# other provider writes the marker for all six fields.
+CLAUDE = "claude-acp"
+CODEX = "chatgpt_codex"
+
+# FR-025's fixed order. The caller depends on the count as well as the
+# order, so both live here and nowhere else.
+FIELD_ORDER = ("input_tokens", "output_tokens", "cache_read_tokens",
+               "cache_write_tokens", "cost_notional", "cost_basis")
+
+# FR-028: the three counts a list price exists for. `cache_write_tokens`
+# is priced by no rate in the registry and is named in specification 5.
+PRICED = ("input_tokens", "output_tokens", "cache_read_tokens")
+
+# FR-028: each priced count's rate field on a registry entry.
+RATE_OF = {"input_tokens": "list_price_per_1m_input",
+           "output_tokens": "list_price_per_1m_output",
+           "cache_read_tokens": "list_price_per_1m_cache_read"}
+
+# FR-026: the four keys Claude Code writes under a transcript line's
+# own `usage` object. Named explicitly rather than matched by prefix,
+# so a key this reader does not understand is left unread rather than
+# summed into the wrong column.
+CLAUDE_KEYS = {"input_tokens": "input_tokens",
+               "output_tokens": "output_tokens",
+               "cache_read_tokens": "cache_read_input_tokens",
+               "cache_write_tokens": "cache_creation_input_tokens"}
+
+# A transcript file written during the attempt has an mtime at or after
+# the attempt's start, but a filesystem timestamp and `date +%s` can
+# disagree by a shade; two seconds of slack costs nothing, because the
+# per-line timestamp window below is what actually selects the rows.
+MTIME_SLACK = 2
+
+# One million tokens, the denominator every list-price rate is quoted
+# against.
+PER = decimal.Decimal(1000000)
+
+
+def none_fields() -> list:
+    """The six unknown markers, in FR-025's order."""
+    return [UNKNOWN] * len(FIELD_ORDER)
+
+
+def _parse_iso(text: str):
+    """One ISO8601 stamp as an epoch, or None.
+
+    Claude Code writes a `Z` suffix; `fromisoformat` learned that only
+    in 3.11, and this corpus does not pin a minor version.
+    """
+    if not text:
+        return None
+    s = str(text).strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.astimezone()
+    return dt.timestamp()
+
+
+def transcript_root() -> str:
+    """Where Claude Code keeps its session transcripts (FR-026).
+
+    A seam first, so a test never reads the operator's real
+    transcripts, then the two paths Claude Code itself uses.
+    """
+    env = os.environ.get("GSP_CLAUDE_TRANSCRIPT_DIR")
+    if env:
+        return env
+    cfg = os.environ.get("CLAUDE_CONFIG_DIR")
+    if cfg:
+        return os.path.join(cfg, "projects")
+    return os.path.expanduser("~/.claude/projects")
+
+
+def claude_tokens(root: str, since, until) -> dict:
+    """claude-acp's four counts for one attempt's window (FR-026).
+
+    Read from Claude Code's own transcript files - already on disk, no
+    network call and no extra model call, which is why FR-026 names
+    this the source that ships whether or not the OpenTelemetry probe
+    it also mandates ever reports a flowing path.
+
+    A count no line in the window carried stays the unknown marker: a
+    missing count is not a zero, and summing an absent key as 0 would
+    report a false figure for exactly the attempts this field exists
+    to measure.
+    """
+    out = {k: None for k in CLAUDE_KEYS}
+    if since is None or not root or not os.path.isdir(root):
+        return out
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            if not name.endswith(".jsonl"):
+                continue
+            path = os.path.join(dirpath, name)
+            try:
+                if os.path.getmtime(path) < since - MTIME_SLACK:
+                    continue
+                fh = open(path, "r", encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            with fh:
+                for line in fh:
+                    rec = _one_line(line)
+                    if rec is None:
+                        continue
+                    # A line with no timestamp cannot be attributed to
+                    # this attempt rather than the one before it, so it
+                    # is left unread rather than counted into the wrong
+                    # attempt's row.
+                    ts = _parse_iso(rec.get("timestamp", ""))
+                    if ts is None or ts < since:
+                        continue
+                    if until is not None and ts > until:
+                        continue
+                    usage = rec.get("message")
+                    usage = (usage or {}).get("usage") if isinstance(
+                        usage, dict) else None
+                    if not isinstance(usage, dict):
+                        usage = rec.get("usage")
+                    if not isinstance(usage, dict):
+                        continue
+                    for field, key in CLAUDE_KEYS.items():
+                        v = usage.get(key)
+                        if isinstance(v, bool) or not isinstance(v, int):
+                            continue
+                        out[field] = (out[field] or 0) + v
+    return out
+
+
+def _one_line(line: str):
+    """One transcript line as an object, or None if it is not one."""
+    line = line.strip()
+    if not line:
+        return None
+    try:
+        rec = json.loads(line)
+    except ValueError:
+        return None
+    return rec if isinstance(rec, dict) else None
+
+
+def codex_tokens(db: str, session: str) -> dict:
+    """chatgpt_codex's four counts for one attempt (FR-027).
+
+    Summed over exactly the `usage_ledger` rows the attempt's own
+    session id joins - no new read of Codex's own events is needed,
+    because FR-017 already resolved that id into column 11 of this
+    same row. `cache_write_tokens` is the unknown marker
+    unconditionally: `usage_ledger` has no column for it under any
+    provider (specification 2).
+    """
+    out = {k: None for k in CLAUDE_KEYS}
+    if not session or session == UNKNOWN or not db:
+        return out
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % db, uri=True)
+    except sqlite3.Error:
+        return out
+    try:
+        with con:
+            row = con.execute(
+                "select count(*), sum(input_tokens), sum(output_tokens),"
+                " sum(cache_read_tokens) from usage_ledger"
+                " where session_id = ?", (session,)).fetchone()
+    except sqlite3.Error:
+        return out
+    finally:
+        con.close()
+    # A session that joins no row leaves all four unknown, exactly as a
+    # session id of `-` does: there is nothing to report, which is not
+    # the same fact as a reported zero.
+    if not row or not row[0]:
+        return out
+    for field, value in zip(PRICED, row[1:]):
+        # SQLite's `sum` is NULL when every summed value was NULL, which
+        # is the honest "this column carried nothing" answer.
+        if value is not None:
+            out[field] = int(value)
+    return out
+
+
+def _strip(d: decimal.Decimal) -> str:
+    """A six-decimal figure with trailing zeros stripped (FR-028).
+
+    One attempt's cost is one string every reader reproduces, so the
+    rounding and the stripping both happen here and nowhere else.
+    """
+    q = d.quantize(decimal.Decimal("0.000001"),
+                   rounding=decimal.ROUND_HALF_UP)
+    text = format(q, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def _rate(entry: dict, field: str):
+    """One list-price rate from a registry entry, or None."""
+    v = entry.get(RATE_OF[field])
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    return decimal.Decimal(str(v))
+
+
+def notional(counts: dict, entry) -> tuple:
+    """`cost_notional` and `cost_basis` for one row (FR-028).
+
+    Both are the unknown marker unless every count the figure needs is
+    read and every rate it needs is cited: a partial sum would be a
+    smaller number than the truth, presented with the same authority.
+    """
+    if not isinstance(entry, dict):
+        return UNKNOWN, UNKNOWN
+    total = decimal.Decimal(0)
+    for field in PRICED:
+        n = counts.get(field)
+        rate = _rate(entry, field)
+        if n is None or rate is None:
+            return UNKNOWN, UNKNOWN
+        total += decimal.Decimal(n) * rate / PER
+    # FR-028: the basis names what the figure IS. Under a flat-rate
+    # plan nothing is billed per token, so the row says outright that
+    # this is a list price and not an invoice.
+    basis = ("list_price_subscription"
+             if entry.get("cost_source") == "subscription" else "list_price")
+    return _strip(total), basis
+
+
+def registry_entry(path: str, provider: str, model: str):
+    """One `libexec/models.json` entry, or None.
+
+    Read with `json`, not through `gsp-models.load`: a registry that
+    fails the lint elsewhere must still not make this best-effort row
+    writer raise. The lint is `gsp-models`'s job and stays there.
+    """
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    entry = data.get("%s/%s" % (provider or "", model or ""))
+    return entry if isinstance(entry, dict) else None
+
+
+def attempt(args) -> list:
+    """The six fields for one attempt, in FR-025's order."""
+    provider = (args.provider or "").strip()
+    if provider == CLAUDE:
+        counts = claude_tokens(transcript_root(), args.since, args.until)
+    elif provider == CODEX:
+        counts = codex_tokens(args.db, (args.session or "").strip())
+    else:
+        # FR-025: every other provider, unconditionally.
+        return none_fields()
+    entry = registry_entry(args.registry, provider, args.model)
+    cost, basis = notional(counts, entry)
+    fields = [counts.get(k) for k in FIELD_ORDER[:4]]
+    return [UNKNOWN if v is None else str(v) for v in fields] + [cost, basis]
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="gsp-tokens", description=__doc__)
+    sub = p.add_subparsers(dest="command", required=True)
+    a = sub.add_parser("attempt", help="six fields for one attempt")
+    a.add_argument("--provider", default="")
+    a.add_argument("--model", default="")
+    a.add_argument("--session", default="")
+    a.add_argument("--since", type=float, default=None,
+                   help="the attempt's own start, epoch seconds")
+    a.add_argument("--until", type=float, default=None,
+                   help="the attempt's end; defaults to now")
+    a.add_argument("--registry", default="")
+    a.add_argument("--db", default="")
+    sub.add_parser("none", help="the six unknown markers")
+    args = p.parse_args(argv)
+    if args.command == "none":
+        print("\t".join(none_fields()))
+        return 0
+    if args.until is None:
+        args.until = datetime.datetime.now().astimezone().timestamp()
+    try:
+        fields = attempt(args)
+    except Exception:
+        # Best-effort to the end: this row is written from a path that
+        # must not change a classification or a return code, so an
+        # unforeseen failure reports unknown rather than raising into
+        # it.
+        fields = none_fields()
+    print("\t".join(fields))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

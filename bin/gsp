@@ -1102,10 +1102,13 @@ quota_record_hard() {   # quota_record_hard <provider> <model> [reset]
 # reordered a rung is readable afterwards rather than silent.
 #
 # ENS-GSP-TELE-001 FR-015: column 7 is the five-field correlation
-# record, appended after the six this row always had.
+# record, appended after the six this row always had. FR-025: columns
+# 12 through 17 are the per-call six, all unknown here - the rung
+# behind a deferred or skipped quota row never ran, so no model call
+# happened and none of the six has anything to report.
 quota_log() {   # quota_log <recipe> <provider/model> <result> <version>
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$1" \
-    "$2" "$3" 0 "${4:-}" "$(corr_fields)" \
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$1" \
+    "$2" "$3" 0 "${4:-}" "$(corr_fields)" "$(tok_none)" \
     >> "$CACHE/fallback.log" 2>/dev/null || true
 }
 
@@ -2068,6 +2071,47 @@ if [[ -z $MODELS_REGISTRY ]]; then
     if [[ -r $_k ]]; then MODELS_REGISTRY=$_k; break; fi
   done
 fi
+TOKENS_LIB=${GSP_TOKENS_LIB:-}
+if [[ -z $TOKENS_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-tokens" \
+            "$HOME/.local/libexec/gsp-tokens"; do
+    if [[ -r $_k ]]; then TOKENS_LIB=$_k; break; fi
+  done
+fi
+
+# ENS-GSP-TELE-001 FR-025: the SIX fields a `fallback.log` or
+# `run-<id>.ledger` row appends after FR-015's eleven - input, output,
+# cache-read and cache-write tokens, then the notional cost and the
+# basis that says what it is. Two helpers, so no writer can get the
+# count or the order wrong and no reader has to guess which it got.
+#
+# tok_none is the shape for a row NO MODEL CALL stands behind: a rung
+# the breaker parked, a rung the quota check deferred, a rung the
+# independence guard dropped, a rung that merely served. None of the
+# six has anything to report there, so each is the unknown marker -
+# never a zero, which would read as "this attempt spent nothing".
+tok_none() { printf '%s\t%s\t%s\t%s\t%s\t%s' - - - - - -; }
+
+# FR-026/FR-027/FR-028: the six fields for an attempt that RAN. All of
+# the reading is in libexec/gsp-tokens (H-02); this is the call and the
+# shape check, nothing else. Best-effort to the letter - a helper that
+# is missing, dies, or answers in a shape this row cannot carry leaves
+# the row unknown rather than short, because the caller writes it from
+# a path that must change no classification and no return code.
+tok_fields() {   # tok_fields <provider> <model> <session> <since-epoch>
+  local out="" ; local -a f=()
+  if [[ -n ${TOKENS_LIB:-} && -r ${TOKENS_LIB:-} ]]; then
+    out=$(python3 "$TOKENS_LIB" attempt --provider "${1:-}" \
+      --model "${2:-}" --session "${3:-}" --since "${4:-0}" \
+      --registry "${MODELS_REGISTRY:-/nonexistent}" \
+      --db "${SESSIONS_DB:-/nonexistent}" 2>/dev/null) || out=""
+  fi
+  if [[ -n $out && $out != *$'\n'* ]]; then
+    IFS=$'\t' read -r -a f <<<"$out"
+    if (( ${#f[@]} == 6 )); then printf '%s' "$out"; return 0; fi
+  fi
+  tok_none
+}
 
 # FR-008: the checking roles, closed and in ONE place. Any other recipe
 # takes the no-op path, where no ledger and no registry read is made.
@@ -2231,9 +2275,12 @@ indep_in_set() {   # indep_in_set <needle> <newline-separated-haystack>
 # afterwards rather than silent. `gsp ladder` tallies column 4
 # generically, so the new word needs no change there. Best-effort like
 # every other fallback.log row, and deliberately NOT a circuit write.
+# ENS-GSP-TELE-001 FR-025: columns 12 through 17 are the per-call six,
+# all unknown - a DROPPED rung never ran, so there is nothing to count
+# and nothing to price.
 indep_log_drop() {   # indep_log_drop <recipe> <provider/model> <version>
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$1" "$2" \
-    skip-independence 0 "$3" "$(corr_fields)" \
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$1" "$2" \
+    skip-independence 0 "$3" "$(corr_fields)" "$(tok_none)" \
     >> "$CACHE/fallback.log" 2>/dev/null || true
 }
 
@@ -2621,6 +2668,7 @@ goose_run() {
   # rung is being tried, and a per-attempt lookup would only invite the
   # four to drift apart.
   local tmo mturns mreps ctx rver cool mt_source mt_title _mt _sess_since
+  local _tok
   tmo=$(timeout_for "$recipe")
   # ENS-GSP-CALIB-001 FR-005/FR-009. The cap and WHERE IT CAME FROM are
   # one resolution: the caller that has to compare a finished round's
@@ -2719,9 +2767,12 @@ goose_run() {
       local until_at=${cool%%	*}
       note "$recipe: ${prov:-$r0_p}/${mdl:-$r0_m} is cooling down"
       note "  until $until_at - skipping it (gsp probe clear overrides)"
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
-        "${prov:-$r0_p}/${mdl:-$r0_m}" skip-cooldown 0 "$rver" \
-        "$(corr_fields)" \
+      # FR-025: columns 12 through 17 are the per-call six, all
+      # unknown - a rung the breaker parked costs zero `goose run`
+      # calls, so it spent no token and owes no cost.
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" \
+        "$recipe" "${prov:-$r0_p}/${mdl:-$r0_m}" skip-cooldown 0 "$rver" \
+        "$(corr_fields)" "$(tok_none)" \
         >> "$CACHE/fallback.log" 2>/dev/null || true
       continue
     fi
@@ -3001,11 +3052,20 @@ goose_run() {
       # from sessions.db: one helper call, once per attempt, as before.
       cap_history_write "$recipe" "$mt_title" "$mturns" "$mt_source" \
         "$_sess_since" "${prov:-$r0_p}" "$cls"
+      # ENS-GSP-TELE-001 FR-025: the per-call six, resolved ONCE here
+      # and written to both rows below, so `fallback.log` and the run
+      # ledger can never disagree about what one attempt spent - the
+      # same discipline $_dur already has. Below cap_history_write
+      # because FR-027 joins on the session id that call resolves, and
+      # above both rows because they carry its answer.
+      _tok=$(tok_fields "${prov:-$r0_p}" "${mdl:-$r0_m}" \
+        "${_CORR_SESSION:-}" "$_sess_since")
       # FR-026: the sixth column is the recipe's own `version:`.
       # FR-015: the seventh is the correlation record's five fields.
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
-        "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$rver" \
-        "$(corr_fields)" \
+      # FR-025: columns 12 through 17 are the per-call six.
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" \
+        "$recipe" "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$rver" \
+        "$(corr_fields)" "$_tok" \
         >> "$CACHE/fallback.log" 2>/dev/null || true
       # Same facts, keyed to THIS gsp invocation, so the retrospective can see
       # one command's whole shape - including the rungs it burned getting there.
@@ -3013,9 +3073,12 @@ goose_run() {
       # this row and the classification agree by construction.
       # FR-015: the run id is in the ROW as well as in the file name, so
       # an archived row (FR-019) still names its run once the file is gone.
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
-        "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$_dur" \
-        "$(corr_fields)" \
+      # FR-025: the same six fields the row above carries, from the
+      # one resolution above, so an archived row (FR-019) reports the
+      # same spend its live counterpart did.
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" \
+        "$recipe" "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$_dur" \
+        "$(corr_fields)" "$_tok" \
         >> "$RUN_LEDGER" 2>/dev/null || true
       # FR-009: $cls is final here - FR-004's post-condition override
       # included - so the evidence is kept under the class it is filed
@@ -3096,9 +3159,19 @@ goose_run() {
           if [[ -n ${INDEP_FALLBACK_KEY:-} \
                 && ${prov:-$r0_p}/${mdl:-$r0_m} == "$INDEP_FALLBACK_KEY" ]]
           then
-            printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" \
+            # ENS-GSP-TELE-001 FR-015/FR-025: this row wrote six
+            # columns and never called corr_fields, which FR-015 has
+            # required of every row `gsp` writes since v1.0.5. Both
+            # records are added together and in order - the five
+            # correlation fields, then the per-call six - so no
+            # 12-field shape is ever written. The six are all unknown:
+            # this row records that a rung SERVED, and the attempt row
+            # beside it is the one that carries what the call spent.
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+              "$(date -Iseconds)" \
               "$recipe" "${prov:-$r0_p}/${mdl:-$r0_m}" \
               used-fallback-rung 0 "$rver" \
+              "$(corr_fields)" "$(tok_none)" \
               >> "$CACHE/fallback.log" 2>/dev/null || true
           fi
           # ENS-GSP-INDEP-001 FR-007: the rung that SERVED, named to the
@@ -7123,7 +7196,13 @@ fallbacks)
   # trailing field to `ver`, so the version cell would have rendered
   # `2.3.0<TAB>...` the moment column 7 existed. A pre-change six-field
   # row leaves PR and ROUND empty, and both render as the unknown marker.
-  fb_cols=(ts rec rung cls st ver rid rcmd pr rnd sess xtra)
+  # FR-030: the per-call six are named here too, so the same trap stays
+  # shut one widening later. A three-generation file - a 6-field row, an
+  # 11-field row and a 17-field row in one log - renders row for row:
+  # every column this listing prints is read by its own name, and a
+  # column a row does not carry is empty and renders as the marker.
+  fb_cols=(ts rec rung cls st ver rid rcmd pr rnd sess
+           tin tout tcr tcw tcost tbasis xtra)
   printf '%-20s %-13s %-27s %-11s %-10s %-5s %s\n' \
     WHEN RECIPE RUNG RESULT RECIPE-VER PR ROUND
   tail -n "$n" "$FB_LOG" \
@@ -11522,6 +11601,15 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            and an undatable row is never dropped
      GSP_FALLBACK_DAYS=<n> default window for `gsp fallbacks`' tallies
                            (default 30); --all overrides it per run
+     GSP_CLAUDE_TRANSCRIPT_DIR=<dir>
+                           where Claude Code keeps its session transcripts,
+                           read to fill a claude-acp attempt's four token
+                           columns (ENS-GSP-TELE-001 FR-026). Default
+                           $CLAUDE_CONFIG_DIR/projects, else
+                           ~/.claude/projects. Read only, locally, with no
+                           network and no extra model call; a transcript
+                           that cannot be read leaves the four columns
+                           unknown and changes no return code
      GSP_GATES_LOG=<file>  re-classify an existing gate log instead of
                            re-running the gates
      GSP_GATES=<list>      the `;`-separated gate list. Each entry runs as

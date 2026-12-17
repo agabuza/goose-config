@@ -1,0 +1,811 @@
+# ENS-GSP-TELE-001 section 4.9 (FR-025..FR-030), sourced by tests/run.
+#
+# The per-call ledger: the six fields FR-025 appends to the one row
+# `bin/gsp` already files per `goose_run` attempt - four real token
+# counts, a notional cost and the basis that says what that cost is.
+#
+# Sourced immediately after tests/telemetry-foundations, whose library
+# split ($TFLIB), `goose` shim, fixture-db builder and column helpers
+# this file reuses: the correlation record of FR-015 is what FR-025
+# widens, so the two are driven through the same seam or they are not
+# driven against the same row at all. The dependency is asserted below
+# rather than assumed, so a reorder of tests/run fails here, loudly,
+# instead of silently skipping every case.
+#
+# Every case is local: shims on a per-invocation PATH, a throw-away
+# $GSP_CACHE per case, fixture sessions.db files and a stubbed Claude
+# Code transcript tree built here. No network, no model call, no read
+# of the real ~/.cache/gsp, the real sessions.db or the operator's own
+# transcripts.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run, and $TF, $TFLIB,
+# tf_fields() and tf_col() from tests/telemetry-foundations.
+
+TL="$tmp/teleledger"; mkdir -p "$TL/py"
+TOK="$repo/libexec/gsp-tokens"
+[[ -x $TOK ]] || fail "FR-025 libexec/gsp-tokens is missing or not executable"
+ok
+# FR-025 puts the token reading and the cost arithmetic in Python under
+# libexec/ (H-02), and the manifest is what installs it; a helper
+# bin/gsp resolves but sync-goose-config never copies is a drift the
+# install gate catches later and this one catches here.
+grep -qx 'libexec/gsp-tokens' "$repo/install-manifest.txt" \
+  || fail "FR-025 libexec/gsp-tokens is not in install-manifest.txt"
+ok
+[[ -n ${TFLIB:-} && -r ${TFLIB:-} ]] \
+  || fail "FR-025 needs tests/telemetry-foundations' library split first"
+grep -q '^tok_fields() {' "$TFLIB" \
+  || fail "FR-025 library split lost tok_fields"
+grep -q '^tok_none() {' "$TFLIB" \
+  || fail "FR-025 library split lost tok_none"; ok
+# The two helpers agree on the shape, in both languages: six fields and
+# six markers. A writer that drifted from the reader is the one failure
+# the pair exists to prevent, and it is cheap to pin here.
+[[ $(python3 "$TOK" none | awk -F'\t' '{print NF}') == 6 ]] \
+  || fail "FR-025 gsp-tokens none is not six fields"
+[[ $(bash -c 'source "$1"; tok_none' _ "$TFLIB" \
+       | awk -F'\t' '{print NF"|"$1$2$3$4$5$6}') == '6|------' ]] \
+  || fail "FR-025 tok_none is not six unknown markers"; ok
+
+# tl_iso <offset-seconds> : an offset-aware ISO8601 stamp, N seconds on
+# from now (negative for the past), in the shape Claude Code writes.
+tl_iso() { python3 - "$1" <<'PY'
+import datetime, sys
+print((datetime.datetime.now().astimezone()
+       + datetime.timedelta(seconds=float(sys.argv[1]))).isoformat())
+PY
+}
+
+# tl_tok <column> <file> <line> : one of the six new fields by NAME,
+# so a case says which fact it is reading rather than which integer.
+tl_tok() {   # tl_tok <in|out|cread|cwrite|cost|basis> <file> <line>
+  local c
+  case "$1" in
+    in) c=12 ;; out) c=13 ;; cread) c=14 ;; cwrite) c=15 ;;
+    cost) c=16 ;; basis) c=17 ;;
+    *) fail "tl_tok: no such field $1" ;;
+  esac
+  awk -F'\t' -v n="$3" -v c="$c" 'NR==n {print $c}' "$2"
+}
+
+# A fixture sessions.db: one session per working directory (so cap
+# attribution resolves it, ENS-GSP-CALIB-001 FR-005) plus whatever
+# usage_ledger rows a case names, in the live schema's shape.
+cat > "$TL/py/mkdb.py" <<'PYEOF'
+import json, sqlite3, sys, time
+out, spec_path = sys.argv[1], sys.argv[2]
+spec = json.load(open(spec_path, encoding="utf-8"))
+now = int(time.time())
+c = sqlite3.connect(out)
+c.executescript("""
+create table sessions (id text primary key, name text not null default '',
+  working_dir text not null, created_at timestamp, recipe_json text,
+  provider_name text, parent_session_id text);
+create table usage_ledger (id integer primary key autoincrement,
+  session_id text not null, created_timestamp integer not null, model text,
+  input_tokens integer, output_tokens integer, total_tokens integer,
+  cache_read_tokens integer, cache_write_tokens integer, cost real,
+  cost_source text, is_compaction integer);
+create table messages (id integer primary key autoincrement,
+  session_id text not null, role text not null default 'user',
+  content_json text not null, created_timestamp integer not null);
+""")
+for s in spec["sessions"]:
+    ts = now - int(s.get("age", 3600))
+    c.execute("insert into sessions (id,name,working_dir,created_at,"
+              "recipe_json,provider_name,parent_session_id) values "
+              "(?,?,?,datetime(?,'unixepoch'),?,?,?)",
+              (s["id"], s["id"], s["working_dir"], ts,
+               json.dumps({"title": s["title"]}) if s.get("title")
+               else None, s.get("provider"), None))
+for r in spec.get("ledger", []):
+    c.execute("insert into usage_ledger (session_id,created_timestamp,"
+              "model,input_tokens,output_tokens,total_tokens,"
+              "cache_read_tokens,cost,cost_source,is_compaction) values "
+              "(?,?,?,?,?,?,?,?,?,?)",
+              (r["session_id"], now - int(r.get("age", 60)),
+               r.get("model"), r.get("input_tokens"),
+               r.get("output_tokens"), r.get("total_tokens"),
+               r.get("cache_read_tokens"), r.get("cost"),
+               r.get("cost_source"), int(r.get("is_compaction", 0))))
+c.commit()
+PYEOF
+tl_mkdb() { python3 "$TL/py/mkdb.py" "$1" "$2" || fail "fixture db $1"; }
+
+# A `goose` shim that reaches no model AND writes a Claude Code
+# transcript line while it runs - which is when Claude Code itself
+# writes one. FR-026 reads the transcript inside the ATTEMPT's own
+# window, so a stub written before the run is correctly invisible and
+# a case built on one would assert nothing. $TL_IN, $TL_OUT, $TL_CR
+# and $TL_CW are the four counts the line carries; a count given as
+# `null` is OMITTED from the usage object, which is how "the source
+# does not carry this one" is spelled on disk. Nothing is written
+# unless $TL_WRITE is 1 and $GSP_CLAUDE_TRANSCRIPT_DIR names where.
+mkdir -p "$TL/bin" "$TL/py"
+cat > "$TL/py/transcript.py" <<'PYEOF'
+import datetime, json, os, sys
+now = datetime.datetime.now().astimezone().isoformat()
+usage = {}
+for key, env in (("input_tokens", "TL_IN"), ("output_tokens", "TL_OUT"),
+                 ("cache_read_input_tokens", "TL_CR"),
+                 ("cache_creation_input_tokens", "TL_CW")):
+    v = os.environ.get(env, "null")
+    if v != "null":
+        usage[key] = int(v)
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    # A line with no usage object at all, first: a transcript is mostly
+    # these, and a reader that stumbled on one would report nothing for
+    # every real attempt.
+    fh.write(json.dumps({"timestamp": now, "type": "user"}) + "\n")
+    fh.write(json.dumps({"timestamp": now,
+                         "message": {"usage": usage}}) + "\n")
+PYEOF
+cat > "$TL/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == run && $2 == --help ]]; then
+  printf -- '--output-format <FORMAT>\n'; exit 0
+fi
+echo "goose is ready"
+if [[ ${TL_WRITE:-0} == 1 && -n ${GSP_CLAUDE_TRANSCRIPT_DIR:-} ]]; then
+  mkdir -p "$GSP_CLAUDE_TRANSCRIPT_DIR/project"
+  python3 "$TL_PY/transcript.py" \
+    "$GSP_CLAUDE_TRANSCRIPT_DIR/project/sess.jsonl" || true
+fi
+# A rung can be made to fail, or to refuse for quota, BY NAME - which
+# is how a case drives the ladder onto a second rung (FR-025's
+# used-fallback-rung row) or pins an exit class (FR-029).
+for _a in "$@"; do
+  if [[ -n ${TL_FAIL_ON:-} && $_a == "${TL_FAIL_ON}" ]]; then
+    echo "Ran into this error: local failure"; exit 1
+  fi
+  if [[ -n ${TL_QUOTA_ON:-} && $_a == "${TL_QUOTA_ON}" ]]; then
+    echo "Ran into this error: Rate limit exceeded: The usage limit has"
+    echo "been reached."
+    exit 1
+  fi
+done
+exit "${GOOSE_SHIM_EXIT:-0}"
+EOF
+chmod +x "$TL/bin/goose"
+
+# tl_drive <case> <provider> <model> : one real goose_run attempt on a
+# pinned rung, through tests/telemetry-foundations' library split, so
+# the rows under test are the rows `bin/gsp` itself writes rather than
+# a fixture's imitation of them. $TL_DB, $TL_REG, $TL_TR and $TL_EXIT
+# are the per-case seams; each defaults to a path that does not exist,
+# which is itself a case FR-026 names.
+tl_drive() {   # tl_drive <case> <provider> <model>
+  local c=$1 prov=$2 mdl=$3
+  mkdir -p "$TL/$c/cache" "$TL/$c/run" "$TL/recipes"
+  printf '# telemetry-ledger fixture\n' > "$TL/recipes/faker.yaml"
+  cat > "$TL/$c/script.sh" <<'EOF'
+ladder_for() { :; }
+cmd=review
+corr_pr_round 7 2
+cd "$RUN_DIR"
+GSP_NO_FALLBACK=1 goose_run faker --provider "$PIN_P" --model "$PIN_M" \
+  --params x=1 >/dev/null 2>&1 || true
+EOF
+  env PATH="${TL_BIN:-$TL/bin}:$PATH" GSP_CACHE="$TL/$c/cache" \
+      GSP_MAIN="$TL/absent" GOOSE_RECIPE_PATH="$TL/recipes" \
+      GOOSE_SESSIONS_DB="${TL_DB:-$TL/absent.db}" \
+      GSP_CALIBRATION="$repo/libexec/gsp-calibration" \
+      GSP_TOKENS_LIB="$TOK" \
+      GSP_MODELS_REGISTRY="${TL_REG:-$repo/libexec/models.json}" \
+      GSP_CLAUDE_TRANSCRIPT_DIR="${TL_TR:-$TL/absent-transcripts}" \
+      GSP_CIRCUIT="$TL/absent-circuit" GSP_WAIT_MAX=0 GSP_RETRIES=0 \
+      GSP_TRANSPARENT=1 GOOSE_SHIM_EXIT="${TL_EXIT:-0}" \
+      RUN_DIR="$TL/$c/run" GSP_RUN_ID="tl-$c" GSP_QUOTA=off \
+      PIN_P="$prov" PIN_M="$mdl" TL_PY="$TL/py" \
+      TL_WRITE="${TL_WRITE:-1}" TL_IN="${TL_IN:-1000000}" \
+      TL_OUT="${TL_OUT:-200000}" TL_CR="${TL_CR:-500000}" \
+      TL_CW="${TL_CW:-77}" TL_FAIL_ON="${TL_FAIL_ON:-}" \
+      TL_QUOTA_ON="${TL_QUOTA_ON:-}" \
+      bash -euo pipefail -c 'source "$1"; source "$2"' _ "$TFLIB" \
+        "$TL/$c/script.sh" >/dev/null 2>&1
+}
+
+# tl_rows <case> : the case's fallback.log and its one run ledger, in
+# that order, so a case can assert the PAIR FR-025 widens rather than
+# one of the two and a hope about the other.
+tl_rows() { printf '%s\n%s\n' "$TL/$1/cache/fallback.log" \
+  "$(echo "$TL/$1/cache"/run-*.ledger)"; }
+
+# ---- FR-025: six more fields, on the pair and on no new file ---------
+# A claude-acp attempt with a transcript carrying all four counts, and
+# a registry entry carrying all three list prices: the fully-populated
+# end of the row.
+TL_REG="$TL/reg-priced.json"
+python3 - "$TL_REG" <<'PY'
+import json, sys
+# FR-028's own acceptance entry: 3 / 15 / 0.3 per million, dated.
+json.dump({"claude-acp/claude-sonnet-5[1m]": {
+    "tier": "STANDARD", "rate_known": True, "cost_per_1m_input": 0,
+    "cost_per_1m_output": 0, "cost_per_1m_cache_read": 0,
+    "served_on_plan": True, "cost_source": "subscription",
+    "family": "anthropic", "list_price_per_1m_input": 3,
+    "list_price_per_1m_output": 15,
+    "list_price_per_1m_cache_read": 0.3,
+    "list_price_source": "fixture vendor price list (2026-12-16)"}},
+    open(sys.argv[1], "w", encoding="utf-8"))
+PY
+# The lint accepts that entry, so this fixture cannot drift from the
+# shape FR-028 actually specifies.
+python3 "$repo/libexec/gsp-models" --registry "$TL_REG" lint >/dev/null \
+  || fail "FR-028 the priced fixture entry fails the registry lint"; ok
+TL_TR="$TL/tr-full"
+tl_drive acp claude-acp 'claude-sonnet-5[1m]' \
+  || fail "FR-025 the claude-acp fixture run died"
+TL_ACP_FB=$(tl_rows acp | sed -n 1p); TL_ACP_RL=$(tl_rows acp | sed -n 2p)
+[[ -s $TL_ACP_FB ]] || fail "FR-025 no fallback.log row for the attempt"
+[[ -s $TL_ACP_RL ]] || fail "FR-025 no run-<id>.ledger row for the attempt"
+ok
+# Exactly 17, on BOTH rows: the pair FR-015 widened to 11, widened again.
+[[ $(tf_fields "$TL_ACP_FB" 1) == 17 ]] \
+  || fail "FR-025 fallback.log has $(tf_fields "$TL_ACP_FB" 1) fields, not 17"
+[[ $(tf_fields "$TL_ACP_RL" 1) == 17 ]] \
+  || fail "FR-025 the run ledger has $(tf_fields "$TL_ACP_RL" 1) fields, \
+not 17"; ok
+# FR-025: columns 1-11 keep the meaning and the position FR-015 gave
+# them. Asserted here as well as in tests/telemetry-foundations, because
+# a widening that shifted them would pass every new assertion below.
+[[ $(tf_col "$TL_ACP_FB" 1 2) == faker ]] \
+  || fail "FR-025 column 2 is not the recipe: $(tf_col "$TL_ACP_FB" 1 2)"
+[[ $(tf_col "$TL_ACP_FB" 1 3) == 'claude-acp/claude-sonnet-5[1m]' ]] \
+  || fail "FR-025 column 3 is not the rung: $(tf_col "$TL_ACP_FB" 1 3)"
+[[ $(tf_col "$TL_ACP_FB" 1 7) == tl-acp ]] \
+  || fail "FR-025 column 7 is not the run id: $(tf_col "$TL_ACP_FB" 1 7)"
+[[ $(tf_col "$TL_ACP_FB" 1 8) == review ]] \
+  || fail "FR-025 column 8 is not the command: $(tf_col "$TL_ACP_FB" 1 8)"
+[[ $(tf_col "$TL_ACP_FB" 1 9) == 7 ]] \
+  || fail "FR-025 column 9 is not the PR: $(tf_col "$TL_ACP_FB" 1 9)"
+[[ $(tf_col "$TL_ACP_FB" 1 10) == 2 ]] \
+  || fail "FR-025 column 10 is not the round: $(tf_col "$TL_ACP_FB" 1 10)"
+ok
+
+# ---- FR-026: claude-acp's four counts, read from the transcript -----
+# The row's four fields match the stubbed transcript EXACTLY. This is
+# the requirement's whole point: `usage_ledger`'s one stub row per
+# claude-acp session (section 2) is not consulted, and the fixture db
+# below carries a contradicting row to prove it is not.
+[[ $(tl_tok in "$TL_ACP_FB" 1) == 1000000 ]] \
+  || fail "FR-026 input_tokens is $(tl_tok in "$TL_ACP_FB" 1), not 1000000"
+[[ $(tl_tok out "$TL_ACP_FB" 1) == 200000 ]] \
+  || fail "FR-026 output_tokens is $(tl_tok out "$TL_ACP_FB" 1), not 200000"
+[[ $(tl_tok cread "$TL_ACP_FB" 1) == 500000 ]] \
+  || fail "FR-026 cache_read_tokens is $(tl_tok cread "$TL_ACP_FB" 1), \
+not 500000"
+# cache_write_tokens is a count this corpus has never reported in any
+# form. It is read like the other three and derived from none of them.
+[[ $(tl_tok cwrite "$TL_ACP_FB" 1) == 77 ]] \
+  || fail "FR-026 cache_write_tokens is $(tl_tok cwrite "$TL_ACP_FB" 1), \
+not 77"; ok
+# The run-ledger row carries the SAME six, from the one resolution: a
+# pair that disagreed about one attempt's spend would make both
+# unreadable.
+[[ $(cut -f12-17 "$TL_ACP_FB") == $(cut -f12-17 "$TL_ACP_RL") ]] \
+  || fail "FR-025 the pair disagrees: $(cut -f12-17 "$TL_ACP_FB") vs \
+$(cut -f12-17 "$TL_ACP_RL")"; ok
+
+# ---- FR-028: the notional cost and the basis that names it ----------
+# 1000000 at 3, 200000 at 15 and 500000 at 0.3 per million is
+# 3 + 3 + 0.15 = 6.15, written with its trailing zeros stripped.
+[[ $(tl_tok cost "$TL_ACP_FB" 1) == 6.15 ]] \
+  || fail "FR-028 cost_notional is $(tl_tok cost "$TL_ACP_FB" 1), not 6.15"
+# The entry's own cost_source is `subscription`, so the basis says
+# outright that this is a list price and not what was billed.
+[[ $(tl_tok basis "$TL_ACP_FB" 1) == list_price_subscription ]] \
+  || fail "FR-028 cost_basis is $(tl_tok basis "$TL_ACP_FB" 1), \
+not list_price_subscription"; ok
+
+
+# ---- FR-025: any other provider writes the marker, unconditionally ---
+# An `ollama` attempt, with the SAME transcript tree on disk and the
+# same priced registry: population is scoped to the two vendors
+# section 2 names, so neither the transcript nor the price is read.
+TL_REG="$TL/reg-priced.json" TL_TR="$TL/tr-full"
+tl_drive oll ollama granite-agent \
+  || fail "FR-025 the ollama fixture run died"
+TL_OLL_FB=$(tl_rows oll | sed -n 1p); TL_OLL_RL=$(tl_rows oll | sed -n 2p)
+[[ $(tf_fields "$TL_OLL_FB" 1) == 17 ]] \
+  || fail "FR-025 the ollama fallback.log row has \
+$(tf_fields "$TL_OLL_FB" 1) fields, not 17"
+[[ $(tf_fields "$TL_OLL_RL" 1) == 17 ]] \
+  || fail "FR-025 the ollama run-ledger row has \
+$(tf_fields "$TL_OLL_RL" 1) fields, not 17"; ok
+[[ $(cut -f12-17 "$TL_OLL_FB" | tr -d '\t') == '------' ]] \
+  || fail "FR-025 an ollama attempt populated the six: \
+$(cut -f12-17 "$TL_OLL_FB")"
+[[ $(cut -f12-17 "$TL_OLL_RL" | tr -d '\t') == '------' ]] \
+  || fail "FR-025 the ollama run-ledger row populated the six: \
+$(cut -f12-17 "$TL_OLL_RL")"; ok
+# ...and the rung is still named, so this is an attempt that RAN and
+# reported nothing, not an attempt the fixture failed to make.
+[[ $(tf_col "$TL_OLL_FB" 1 3) == ollama/granite-agent ]] \
+  || fail "FR-025 the ollama row names $(tf_col "$TL_OLL_FB" 1 3)"
+[[ $(tf_col "$TL_OLL_FB" 1 4) == ok ]] \
+  || fail "FR-025 the ollama attempt classified \
+$(tf_col "$TL_OLL_FB" 1 4), not ok"; ok
+
+# ---- FR-026: an unreadable transcript, and no OTel path behind it ---
+# The probe recorded in the implementing PR's body reports whether an
+# OpenTelemetry path flows under the ACP adapter; the transcript read
+# is what ships either way, so this is the case where the source that
+# ships has nothing to give. All four fields are the marker - never 0 -
+# the attempt's own exit class is unaffected, and the write stays
+# best-effort: a missing transcript changes no return code.
+# $TL_WRITE=0: the shim makes no transcript at all, so the source that
+# ships has nothing to give - which is the case, and the only case,
+# this requirement's second acceptance sentence names.
+TL_REG="$TL/reg-priced.json" TL_TR="$TL/no-such-transcripts" TL_WRITE=0
+tl_drive acpgap claude-acp 'claude-sonnet-5[1m]'
+TL_GAP_RC=$?
+[[ $TL_GAP_RC == 0 ]] \
+  || fail "FR-026 a missing transcript changed the return code: $TL_GAP_RC"
+TL_GAP_FB=$(tl_rows acpgap | sed -n 1p)
+[[ $(tf_fields "$TL_GAP_FB" 1) == 17 ]] \
+  || fail "FR-026 the row is $(tf_fields "$TL_GAP_FB" 1) fields, not 17"; ok
+[[ $(cut -f12-15 "$TL_GAP_FB" | tr -d '\t') == '----' ]] \
+  || fail "FR-026 an unread transcript did not leave four markers: \
+$(cut -f12-15 "$TL_GAP_FB")"
+# Never 0: a count nobody read is not a count of zero, and the one
+# place that distinction matters is exactly here.
+[[ $(tl_tok in "$TL_GAP_FB" 1) != 0 ]] \
+  || fail "FR-026 an unread input_tokens was written as 0"; ok
+# FR-028: the cost needs all three counts, so it is the marker too -
+# and so is the basis, which names a figure that does not exist.
+[[ $(tl_tok cost "$TL_GAP_FB" 1) == - ]] \
+  || fail "FR-026/FR-028 cost_notional is \
+$(tl_tok cost "$TL_GAP_FB" 1), not the marker"
+[[ $(tl_tok basis "$TL_GAP_FB" 1) == - ]] \
+  || fail "FR-026/FR-028 cost_basis is $(tl_tok basis "$TL_GAP_FB" 1), \
+not the marker"; ok
+# The exit class is untouched by any of it (FR-029's own property,
+# asserted here because this is the case that could have broken it).
+[[ $(tf_col "$TL_GAP_FB" 1 4) == ok ]] \
+  || fail "FR-026 the exit class became $(tf_col "$TL_GAP_FB" 1 4)"; ok
+
+# ---- FR-027: chatgpt_codex's counts, summed from usage_ledger -------
+# Three rows sharing one session id, carrying 10/20/5, 10/20/5 and
+# 10/20/0: the attempt's own session id (FR-017's fifth correlation
+# field, column 11) joins exactly those rows and nothing else.
+mkdir -p "$TL/codex/run"
+cat > "$TL/spec27.json" <<EOF
+{"sessions": [{"id": "scodex", "title": "PR Reviewer",
+               "working_dir": "$TL/codex/run", "age": -600}],
+ "ledger": [
+   {"session_id": "scodex", "model": "gpt-5.6-sol", "input_tokens": 10,
+    "output_tokens": 20, "cache_read_tokens": 5, "total_tokens": 30},
+   {"session_id": "scodex", "model": "gpt-5.6-sol", "input_tokens": 10,
+    "output_tokens": 20, "cache_read_tokens": 5, "total_tokens": 30},
+   {"session_id": "scodex", "model": "gpt-5.6-sol", "input_tokens": 10,
+    "output_tokens": 20, "cache_read_tokens": 0, "total_tokens": 30},
+   {"session_id": "sother", "model": "gpt-5.6-sol", "input_tokens": 999,
+    "output_tokens": 999, "cache_read_tokens": 999, "total_tokens": 1998}]}
+EOF
+tl_mkdb "$TL/fr027.db" "$TL/spec27.json"
+TL_DB="$TL/fr027.db" TL_REG="$repo/libexec/models.json" \
+  TL_TR="$TL/tr-full"
+tl_drive codex chatgpt_codex gpt-5.6-sol \
+  || fail "FR-027 the chatgpt_codex fixture run died"
+TL_CDX_FB=$(tl_rows codex | sed -n 1p)
+[[ $(tf_fields "$TL_CDX_FB" 1) == 17 ]] \
+  || fail "FR-027 the row is $(tf_fields "$TL_CDX_FB" 1) fields, not 17"
+# Column 11 is the session the attempt resolved; the sums below are
+# keyed on it, so the join is asserted rather than assumed.
+[[ $(tf_col "$TL_CDX_FB" 1 11) == scodex ]] \
+  || fail "FR-027 column 11 is $(tf_col "$TL_CDX_FB" 1 11), not scodex"; ok
+[[ $(tl_tok in "$TL_CDX_FB" 1) == 30 ]] \
+  || fail "FR-027 input_tokens is $(tl_tok in "$TL_CDX_FB" 1), not 30"
+[[ $(tl_tok out "$TL_CDX_FB" 1) == 60 ]] \
+  || fail "FR-027 output_tokens is $(tl_tok out "$TL_CDX_FB" 1), not 60"
+[[ $(tl_tok cread "$TL_CDX_FB" 1) == 10 ]] \
+  || fail "FR-027 cache_read_tokens is $(tl_tok cread "$TL_CDX_FB" 1), \
+not 10"; ok
+# `usage_ledger` has no cache-write column under any provider, so this
+# one field is the marker unconditionally - never derived from the
+# three beside it.
+[[ $(tl_tok cwrite "$TL_CDX_FB" 1) == - ]] \
+  || fail "FR-027 cache_write_tokens is $(tl_tok cwrite "$TL_CDX_FB" 1), \
+not the marker"; ok
+# The transcript tree is on disk and populated, and a Codex attempt
+# does not read it: the two vendors have two sources and neither
+# borrows the other's.
+[[ $(tl_tok in "$TL_CDX_FB" 1) != 1000000 ]] \
+  || fail "FR-027 a chatgpt_codex attempt read Claude Code's transcript"
+ok
+# A session id that joins no usage_ledger row leaves all four markers,
+# with the same best-effort, non-fatal write FR-017 already has.
+cat > "$TL/spec27b.json" <<EOF
+{"sessions": [{"id": "slonely", "title": "PR Reviewer",
+               "working_dir": "$TL/codexgap/run", "age": -600}],
+ "ledger": [
+   {"session_id": "sother", "model": "gpt-5.6-sol", "input_tokens": 7,
+    "output_tokens": 7, "cache_read_tokens": 7, "total_tokens": 14}]}
+EOF
+mkdir -p "$TL/codexgap/run"
+tl_mkdb "$TL/fr027b.db" "$TL/spec27b.json"
+TL_DB="$TL/fr027b.db" TL_REG="$repo/libexec/models.json" \
+  TL_TR="$TL/tr-full"
+tl_drive codexgap chatgpt_codex gpt-5.6-sol \
+  || fail "FR-027 the unjoined chatgpt_codex fixture run died"
+TL_CDG_FB=$(tl_rows codexgap | sed -n 1p)
+[[ $(tf_col "$TL_CDG_FB" 1 11) == slonely ]] \
+  || fail "FR-027 column 11 is $(tf_col "$TL_CDG_FB" 1 11), not slonely"
+[[ $(cut -f12-15 "$TL_CDG_FB" | tr -d '\t') == '----' ]] \
+  || fail "FR-027 a session joining no row did not leave four markers: \
+$(cut -f12-15 "$TL_CDG_FB")"; ok
+
+# ---- FR-025: the two inline skip rows, widened to 17 as well --------
+# `skip-cooldown` (bin/gsp:2763-2778) wrote 11 columns and
+# `used-fallback-rung` (bin/gsp:3159-3176) wrote SIX and never called
+# corr_fields at all, contrary to FR-015. Both are driven here through
+# the real code path, not imitated: a row this suite wrote itself
+# would prove nothing about the row `bin/gsp` writes.
+#
+# skip-cooldown: the breaker is made to park the only rung, so the
+# attempt never runs.
+mkdir -p "$TL/cool/cache" "$TL/cool/run" "$TL/recipes"
+printf '# telemetry-ledger fixture\n' > "$TL/recipes/faker.yaml"
+cat > "$TL/cool/script.sh" <<'EOF'
+ladder_for() { :; }
+# The breaker's own answer, in the shape the skip arm reads: an ISO
+# stamp, then whatever else the record holds.
+circuit_cooling() { printf '%s\t%s' 2030-01-01T00:00:00+00:00 x; return 0; }
+cmd=review
+corr_pr_round 7 2
+cd "$RUN_DIR"
+GSP_NO_FALLBACK=1 goose_run faker --provider ollama --model granite-agent \
+  --params x=1 >/dev/null 2>&1 || true
+EOF
+env PATH="$TL/bin:$PATH" GSP_CACHE="$TL/cool/cache" GSP_MAIN="$TL/absent" \
+    GOOSE_RECIPE_PATH="$TL/recipes" GOOSE_SESSIONS_DB="$TL/absent.db" \
+    GSP_CALIBRATION="$repo/libexec/gsp-calibration" GSP_TOKENS_LIB="$TOK" \
+    GSP_MODELS_REGISTRY="$TL/reg-priced.json" GSP_WAIT_MAX=0 \
+    GSP_CLAUDE_TRANSCRIPT_DIR="$TL/tr-full" GSP_RETRIES=0 \
+    GSP_CIRCUIT="$TL/absent-circuit" GSP_TRANSPARENT=1 \
+    RUN_DIR="$TL/cool/run" GSP_RUN_ID=tl-cool GSP_QUOTA=off \
+    bash -euo pipefail -c 'source "$1"; source "$2"' _ "$TFLIB" \
+      "$TL/cool/script.sh" >/dev/null 2>&1 \
+  || fail "FR-025 the skip-cooldown fixture run died"
+TL_COOL="$TL/cool/cache/fallback.log"
+[[ $(awk -F'\t' '$4=="skip-cooldown"{c++} END{print c+0}' "$TL_COOL") == 1 ]] \
+  || fail "FR-025 the fixture logged no skip-cooldown row"
+[[ $(awk -F'\t' '$4=="skip-cooldown"{print NF}' "$TL_COOL") == 17 ]] \
+  || fail "FR-025 the skip-cooldown row has \
+$(awk -F'\t' '$4=="skip-cooldown"{print NF}' "$TL_COOL") fields, not 17"; ok
+# FR-015's record is populated on it...
+[[ $(awk -F'\t' '$4=="skip-cooldown"{print $7"|"$8"|"$9"|"$10}' \
+       "$TL_COOL") == 'tl-cool|review|7|2' ]] \
+  || fail "FR-025 the skip-cooldown row's correlation record is \
+$(awk -F'\t' '$4=="skip-cooldown"{print $7"|"$8"|"$9"|"$10}' "$TL_COOL")"
+# ...and all six of FR-025's are the marker, because no model call
+# happened: the rung the breaker parked cost zero `goose run` calls.
+[[ $(awk -F'\t' '$4=="skip-cooldown"{print $12$13$14$15$16$17}' \
+       "$TL_COOL") == '------' ]] \
+  || fail "FR-025 the skip-cooldown row populated the six: \
+$(awk -F'\t' '$4=="skip-cooldown"{print $12$13$14$15$16$17}' "$TL_COOL")"
+ok
+# ...and no run-ledger counterpart was written for a rung that never
+# ran, which is why this row is the one FR-025 names separately.
+[[ ! -s $(echo "$TL/cool/cache"/run-*.ledger) ]] \
+  || fail "FR-025 a parked rung wrote a run-ledger row"; ok
+
+# used-fallback-rung: a checking role's named fallback rung is
+# appended last, the pinned rung fails and the fallback one serves.
+mkdir -p "$TL/fbr/cache" "$TL/fbr/run"
+cat > "$TL/fbr/script.sh" <<'EOF'
+ladder_for() { :; }
+indep_checking_role() { return 0; }
+indep_fallback_rung() { printf '%s' 'claude-acp|claude-sonnet-5[1m]'; }
+cmd=review
+corr_pr_round 7 2
+cd "$RUN_DIR"
+goose_run faker --provider ollama --model granite-agent \
+  --params x=1 >/dev/null 2>&1 || true
+EOF
+env PATH="$TL/bin:$PATH" GSP_CACHE="$TL/fbr/cache" GSP_MAIN="$TL/absent" \
+    GOOSE_RECIPE_PATH="$TL/recipes" GOOSE_SESSIONS_DB="$TL/absent.db" \
+    GSP_CALIBRATION="$repo/libexec/gsp-calibration" GSP_TOKENS_LIB="$TOK" \
+    GSP_MODELS_REGISTRY="$TL/reg-priced.json" GSP_WAIT_MAX=0 \
+    GSP_CLAUDE_TRANSCRIPT_DIR="$TL/tr-full" GSP_RETRIES=0 \
+    GSP_CIRCUIT="$TL/absent-circuit" GSP_TRANSPARENT=1 \
+    RUN_DIR="$TL/fbr/run" GSP_RUN_ID=tl-fbr GSP_QUOTA=off \
+    TL_PY="$TL/py" TL_WRITE=1 TL_IN=1000000 TL_OUT=200000 \
+    TL_CR=500000 TL_CW=77 TL_FAIL_ON=ollama \
+    bash -euo pipefail -c 'source "$1"; source "$2"' _ "$TFLIB" \
+      "$TL/fbr/script.sh" >/dev/null 2>&1 \
+  || fail "FR-025 the used-fallback-rung fixture run died"
+TL_FBR="$TL/fbr/cache/fallback.log"
+[[ $(awk -F'\t' '$4=="used-fallback-rung"{c++} END{print c+0}' \
+       "$TL_FBR") == 1 ]] \
+  || fail "FR-025 the fixture logged no used-fallback-rung row: \
+$(cut -f3,4 "$TL_FBR" | tr '\n' ' ')"
+[[ $(awk -F'\t' '$4=="used-fallback-rung"{print NF}' "$TL_FBR") == 17 ]] \
+  || fail "FR-025 the used-fallback-rung row has \
+$(awk -F'\t' '$4=="used-fallback-rung"{print NF}' "$TL_FBR") fields, not 17"
+ok
+# FR-015's five fields, which this row carried none of before.
+[[ $(awk -F'\t' '$4=="used-fallback-rung"{print $7"|"$8"|"$9"|"$10}' \
+       "$TL_FBR") == 'tl-fbr|review|7|2' ]] \
+  || fail "FR-025 the used-fallback-rung row's correlation record is \
+$(awk -F'\t' '$4=="used-fallback-rung"{print $7"|"$8"|"$9"|"$10}' "$TL_FBR")"
+# No 12-field shape is ever written: both records landed together, so
+# the row went from 6 fields to 17 and never sat between the two.
+[[ $(awk -F'\t' '$4=="used-fallback-rung"{print $12$13$14$15$16$17}' \
+       "$TL_FBR") == '------' ]] \
+  || fail "FR-025 the used-fallback-rung row populated the six: \
+$(awk -F'\t' '$4=="used-fallback-rung"{print $12$13$14$15$16$17}' "$TL_FBR")"
+ok
+# The attempt row BESIDE it is the one that carries the spend, and on
+# a claude-acp rung with a readable transcript it is populated: the
+# two rows are different facts about one served rung.
+[[ $(awk -F'\t' '$3=="claude-acp/claude-sonnet-5[1m]" && $4=="ok" \
+       {print $12}' "$TL_FBR") == 1000000 ]] \
+  || fail "FR-025 the served rung's attempt row carries \
+$(awk -F'\t' '$4=="ok"{print $12}' "$TL_FBR") input tokens"; ok
+
+# ---- FR-029: the exit class is column 4, and nothing is added ------
+# A quota-classified attempt. "Exit class" is `classify_out`'s own
+# closed vocabulary in the column it has always been written to, so
+# the assertion is that nothing moved and nothing was added beside it:
+# no `exit_class` column, no 18th field, no second classification.
+# $TL_WRITE=1 again, and its own transcript tree: a REFUSED attempt
+# still reached the model, so this case has to be able to show that its
+# six are the source's own answer rather than the blanket marker a case
+# with no transcript would report either way.
+TL_REG="$TL/reg-priced.json" TL_TR="$TL/tr-29" TL_QUOTA_ON=claude-acp
+TL_WRITE=1
+tl_drive q29 claude-acp 'claude-sonnet-5[1m]'
+TL_Q29="$TL/q29/cache/fallback.log"
+[[ -s $TL_Q29 ]] || fail "FR-029 the quota fixture wrote no row"
+[[ $(tf_col "$TL_Q29" 1 4) == quota ]] \
+  || fail "FR-029 column 4 is $(tf_col "$TL_Q29" 1 4), not quota"; ok
+[[ $(tf_fields "$TL_Q29" 1) == 17 ]] \
+  || fail "FR-029 the row has $(tf_fields "$TL_Q29" 1) fields - an 18th \
+column exists where FR-029 says none does"; ok
+# No second classification anywhere on the row: `quota` appears once,
+# in column 4, and in no other field.
+[[ $(awk -F'\t' 'NR==1 {n=0; for (i=1; i<=NF; i++) if ($i == "quota") n++
+                        print n}' "$TL_Q29") == 1 ]] \
+  || fail "FR-029 the row carries a second classification"; ok
+# ...and the widened row still carries its six POPULATED: an attempt
+# that was refused still made a call, so the counts are the source's
+# own answer for it and not the blanket marker FR-025 writes for a rung
+# that never ran. This is what keeps FR-029 and FR-025 independent - the
+# exit class says how the attempt ended, the six say what it spent, and
+# a non-`ok` class suppresses neither.
+[[ $(tl_tok in "$TL_Q29" 1) == 1000000 ]] \
+  || fail "FR-029 a refused attempt's input_tokens is \
+$(tl_tok in "$TL_Q29" 1), not the 1000000 its transcript carried"
+[[ $(tl_tok cost "$TL_Q29" 1) == 6.15 ]] \
+  || fail "FR-029 a refused attempt's cost_notional is \
+$(tl_tok cost "$TL_Q29" 1), not 6.15"; ok
+
+# ---- FR-028: the new column is read by neither FR-008 nor FR-009 ----
+# One fixture ledger, two caches: in one, every fallback.log row
+# carries a populated `cost_notional`; in the other, the marker. `gsp
+# usage`'s coverage share and its withholding decision must be
+# byte-identical across the two, because FR-014 keeps
+# `usage_ledger.cost` the one definition of a known cost and this
+# column is never summed into it.
+mkdir -p "$TL/u28/priced" "$TL/u28/marked"
+cat > "$TL/spec28.json" <<EOF
+{"sessions": [{"id": "su1", "title": "Implementer",
+               "working_dir": "$TL/u28", "age": 600}],
+ "ledger": [
+   {"session_id": "su1", "model": "granite-agent", "input_tokens": 100,
+    "output_tokens": 10, "total_tokens": 110, "cost": 0.5},
+   {"session_id": "su1", "model": "granite-agent", "input_tokens": 100,
+    "output_tokens": 10, "total_tokens": 110, "cost": null}]}
+EOF
+tl_mkdb "$TL/fr028.db" "$TL/spec28.json"
+# The same two rows, differing in columns 12-17 and in nothing else.
+tl_u28_row() {   # tl_u28_row <cost-notional> <basis>
+  printf '%s\tfaker\tollama/granite-agent\tok\t0\t1.0\tr1\tusage\t7\t2\tsu1'
+  printf '\t100\t10\t5\t-\t%s\t%s\n' "$1" "$2"
+}
+{ tl_u28_row 6.15 list_price_subscription
+  tl_u28_row 0.000123 list_price; } > "$TL/u28/priced/fallback.log"
+{ tl_u28_row - -
+  tl_u28_row - -; } > "$TL/u28/marked/fallback.log"
+tl_usage() {   # tl_usage <cache>
+  env GOOSE_SESSIONS_DB="$TL/fr028.db" \
+      GSP_MODELS_REGISTRY="$repo/libexec/models.json" \
+      GSP_CACHE="$1" GSP_MAIN="$TL/absent" GSP_QUOTA=off \
+      bash "$repo/bin/gsp" usage 30 --json 2>"$TL/u28/err"
+}
+tl_usage "$TL/u28/priced" > "$TL/u28/priced.json" \
+  || { cat "$TL/u28/err" >&2; fail "FR-028 gsp usage died over priced rows"; }
+tl_usage "$TL/u28/marked" > "$TL/u28/marked.json" \
+  || { cat "$TL/u28/err" >&2; fail "FR-028 gsp usage died over marked rows"; }
+cmp -s "$TL/u28/priced.json" "$TL/u28/marked.json" \
+  || fail "FR-028 gsp usage answered differently once a row carried a
+cost_notional: $(diff "$TL/u28/priced.json" "$TL/u28/marked.json" | head -5)"
+ok
+# ...and the two figures FR-008 and FR-009 actually name are present
+# and unchanged, so the comparison above is over a report that really
+# carries them rather than over two identical errors.
+python3 - "$TL/u28/priced.json" <<'PY' \
+  || fail "FR-028 the report carries no coverage or withholding figure"
+import json, sys
+rep = json.load(open(sys.argv[1], encoding="utf-8"))
+cov = rep["cost_coverage"]
+# FR-008's share, of calls and of tokens both.
+assert cov["calls"]["total"] > 0, cov
+assert cov["tokens"]["total"] > 0, cov
+# One of the two fixture rows carries a cost and one does not, so
+# FR-008's calls-coverage is 50% and FR-009's 90% threshold withholds.
+assert cov["calls"]["pct"] == 50.0, cov["calls"]
+assert cov["threshold_pct"] == 90, cov
+assert cov["spend_percentages_withheld"] is True, cov
+PY
+ok
+# The one structural guarantee behind all of it: `libexec/gsp-usage`
+# names neither new column anywhere. A reader that never mentions a
+# field cannot read it, and this is cheaper to keep true than the
+# comparison above is to re-derive.
+grep -q 'cost_notional\|cost_basis' "$repo/libexec/gsp-usage" \
+  && fail "FR-028 libexec/gsp-usage names a cost_notional column"; ok
+
+# ---- FR-030: three generations of row, read end to end --------------
+# One `fallback.log` holding a pre-v1.0.5 6-field row, a
+# v1.0.5-through-v1.0.8 11-field row and a v1.0.9 17-field row, plus
+# the matching vintages of every other file the named readers own, and
+# every reader FR-016 names run over the lot. A reader that misread a
+# trailing field into the wrong column is the one failure this case
+# exists to catch - the same `read` trap FR-016 names, now six fields
+# wider.
+F30="$TL/c30"; mkdir -p "$F30"
+{ printf '%s\tpr-review\tp/m\tok\t0\t2.3.0\n' "$(tl_iso -120)"
+  printf '%s\tpr-review\tp/m\tok\t0\t2.4.0\trun-b\treview\t7\t2\tsess-b\n' \
+    "$(tl_iso -60)"
+  printf '%s\tpr-review\tp/m\tok\t0\t2.5.0\trun-c\treview\t9\t3\tsess-c' \
+    "$(tl_iso -1)"
+  printf '\t1000000\t200000\t500000\t77\t6.15\tlist_price_subscription\n'
+} > "$F30/fallback.log"
+# The run ledger, in the same three vintages: `gsp retro` reads it.
+{ printf '%s\tpr-review\tp/m\tok\t0\t12\n' "$(tl_iso -120)"
+  printf '%s\tpr-review\tp/m\tok\t0\t13\trun-b\treview\t7\t2\tsess-b\n' \
+    "$(tl_iso -60)"
+  printf '%s\tpr-review\tp/m\tok\t0\t14\trun-c\treview\t9\t3\tsess-c' \
+    "$(tl_iso -1)"
+  printf '\t1000000\t200000\t500000\t77\t6.15\tlist_price_subscription\n'
+} > "$F30/run-tl-c30.ledger"
+# `incidents.log` has only TWO vintages to offer: FR-025 widens the
+# per-attempt PAIR and adds no field here (an `ok` attempt files no
+# incident, so this file carries no row for every attempt).
+{ printf '%s\t111\tmodel\told subject\tfail\tolder detail\n' "$(tl_iso -120)"
+  printf '%s\t222\tmodel\tnew subject\tfail\tdetail\trun-c\treview\t' \
+    "$(tl_iso -1)"
+  printf 'pr-review\t9\t3\tsess-c\n'
+} > "$F30/incidents.log"
+python3 - "$F30/cap-invocations.jsonl" "$(tl_iso -120)" "$(tl_iso -1)" \
+  <<'PY'
+import json, sys
+old = {"session_id": "sess-a", "recipe": "pr-review",
+       "title": "PR Reviewer", "effective_cap": 25, "source": "floor",
+       "provider": "p", "status": "ok", "turns": 3,
+       "working_dir": "/w", "recorded_at": sys.argv[2]}
+new = dict(old, session_id="sess-c", recorded_at=sys.argv[3],
+           run_id="run-c", cmd="review", pr="9", round="3")
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    for rec in (old, new):
+        fh.write(json.dumps(rec) + "\n")
+PY
+# Reader 1: `gsp fallbacks`.
+tf_gsp "$F30" fallbacks --all > "$F30/fb.txt" 2>"$F30/fb.err" \
+  || { cat "$F30/fb.err" >&2; fail "FR-030 gsp fallbacks did not exit 0"; }
+ok
+python3 - "$F30/fb.txt" <<'PY' || fail "FR-030 gsp fallbacks rendering"
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+head = next(i for i, l in enumerate(lines) if l.split()[:1] == ["WHEN"])
+rows = [l for l in lines[head + 1:] if l.startswith("20")]
+assert len(rows) == 3, rows
+old, mid, new = (r.split() for r in rows)
+# The two older vintages report the fields they do not carry as the
+# unknown marker, never as an empty cell and never as a misread one.
+assert "2.3.0" in old and old[-2:] == ["-", "-"], old
+assert "2.4.0" in mid and mid[-2:] == ["7", "2"], mid
+# The v1.0.9 row reports its OWN values, and column 17 did not run
+# into column 16 or into the rendered ROUND cell: the listing prints
+# seven columns and the six new ones appear in none of them.
+assert "2.5.0" in new and new[-2:] == ["9", "3"], new
+body = "\n".join(rows)
+for leaked in ("1000000", "200000", "500000", "6.15",
+               "list_price_subscription"):
+    assert leaked not in body, (leaked, body)
+# No cell is a tab-joined pair, on any of the three.
+for r in (old, mid, new):
+    assert not any("\t" in c for c in r), r
+PY
+ok
+# ...and the tally behind the listing counts all three rows, by the
+# result in column 4, whatever each row's width.
+grep -qE '\bok\b' "$F30/fb.txt" \
+  || { cat "$F30/fb.txt"; fail "FR-030 the tally counted no ok row"; }; ok
+# Reader 2: `gsp retro`, over the three-vintage run ledger. The report
+# is deterministic and costs no model call; the retro recipe behind it
+# is driven by the same shim every case above uses.
+( export PATH="$TL/bin:$PATH" TL_WRITE=0 GOOSE_SHIM_EXIT=0 \
+           GSP_RETRIES=0 GSP_WAIT_MAX=0 GSP_TRANSPARENT=1 \
+           GSP_CIRCUIT="$TL/absent-circuit" GSP_NO_FALLBACK=1
+  tf_gsp "$F30" retro 24 ) > "$F30/retro.txt" 2>"$F30/retro.err" \
+  || { tail -20 "$F30/retro.err" >&2; fail "FR-030 gsp retro did not exit 0"; }
+ok
+# Reader 3: `gsp incidents`, both forms.
+tf_gsp "$F30" incidents recent > "$F30/ic.txt" 2>"$F30/ic.err" \
+  || { cat "$F30/ic.err" >&2; fail "FR-030 gsp incidents did not exit 0"; }
+tf_gsp "$F30" incidents summary > "$F30/ics.txt" 2>/dev/null \
+  || fail "FR-030 gsp incidents summary did not exit 0"; ok
+python3 - "$F30/ic.txt" <<'PY' || fail "FR-030 gsp incidents rendering"
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+head = next(i for i, l in enumerate(lines) if l.split()[:1] == ["WHEN"])
+# The two rows this case wrote. `gsp retro` above files one of its own
+# under the same cache, which is not this assertion's subject.
+rows = [l for l in lines[head + 1:]
+        if l.startswith("20") and "subject" in l]
+assert len(rows) == 2, rows
+old, new = rows
+# The detail column is intact on both: the correlation record was not
+# swept into it, on either vintage.
+assert "older detail" in old and "run-c" not in old, old
+assert "detail" in new and "run-c" not in new, new
+# The pre-change row reports its PR as unknown; the post-change one
+# reports the PR it carries.
+assert " - " in old, old
+assert " 9 " in new, new
+PY
+ok
+# Reader 4: `libexec/gsp-calibration`.
+python3 - "$repo/libexec/gsp-calibration" \
+         "$F30/cap-invocations.jsonl" <<'PY' \
+  || fail "FR-030 the calibration reader"
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("cal", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+loader.exec_module(mod)
+recs = mod.load_history(sys.argv[2])
+assert len(recs) == 2, recs
+old, new = recs
+for key in ("run_id", "cmd", "pr", "round"):
+    assert old[key] is None, (key, old)
+assert new["run_id"] == "run-c" and new["pr"] == "9", new
+assert old["effective_cap"] == 25 and new["effective_cap"] == 25, recs
+PY
+ok
+# Reader 5: `libexec/gsp-usage`, over the same cache and a fixture db.
+cat > "$TL/spec30.json" <<EOF
+{"sessions": [{"id": "sess-c", "title": "PR Reviewer",
+               "working_dir": "$F30", "age": 60,
+               "provider": "known-provider"}],
+ "ledger": [
+   {"session_id": "sess-c", "model": "fixture-model", "input_tokens": 100,
+    "output_tokens": 10, "total_tokens": 110, "cost": 0.25}]}
+EOF
+tl_mkdb "$TL/fr030.db" "$TL/spec30.json"
+cat > "$TL/reg30.json" <<'EOF'
+{"known-provider/fixture-model": {"tier": "STANDARD",
+  "rate_known": false, "cost_per_1m_input": null,
+  "cost_per_1m_output": null, "cost_per_1m_cache_read": null,
+  "served_on_plan": true, "cost_source": null, "family": "fx"}}
+EOF
+GOOSE_SESSIONS_DB="$TL/fr030.db" GSP_MODELS_REGISTRY="$TL/reg30.json" \
+  GSP_CALIBRATION="$repo/libexec/gsp-calibration" \
+  tf_gsp "$F30" usage --json > "$F30/usage.json" 2>"$F30/usage.err" \
+  || { cat "$F30/usage.err" >&2; fail "FR-030 gsp usage did not exit 0"; }
+python3 -c 'import json,sys; json.load(open(sys.argv[1]))' \
+  "$F30/usage.json" || fail "FR-030 gsp usage produced no JSON"; ok
+# The telemetry helper's own two readers - the prune FR-018 drives and
+# the tally FR-020 drives - over the same three-vintage file: both
+# count by position and neither may stumble on a row of any width.
+python3 "$repo/libexec/gsp-telemetry" fallbacks-tally \
+  --log "$F30/fallback.log" --all > "$F30/tally.txt" 2>"$F30/tally.err" \
+  || { cat "$F30/tally.err" >&2; fail "FR-030 the fallbacks tally died"; }
+grep -q '3' "$F30/tally.txt" \
+  || { cat "$F30/tally.txt"; fail "FR-030 the tally did not count 3 rows"; }
+ok

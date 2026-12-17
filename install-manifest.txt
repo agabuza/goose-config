@@ -34,6 +34,7 @@ libexec/gsp-skeptic
 libexec/gsp-spec-index
 libexec/gsp-status-prs
 libexec/gsp-telemetry
+libexec/gsp-tokens
 libexec/gsp-usage
 libexec/gsp-verdict
 libexec/metrics-thresholds.yaml
