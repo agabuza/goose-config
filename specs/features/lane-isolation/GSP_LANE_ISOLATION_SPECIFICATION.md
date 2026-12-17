@@ -6,8 +6,8 @@ implementation MUST NOT begin until that record is `accepted`. The four
 records `-001` to `-004` are `accepted`, being the owner's own words of
 2026-12-16; `-005` to `-007` are `proposed` delegated calls the owner
 may reverse (§0.4).
-**Version:** 1.0.0
-**History:** see specs/changes/, newest v1.0.0
+**Version:** 1.0.1
+**History:** see specs/changes/, newest v1.0.1
 **Date:** 2026-12-17
 **Owners:** the repository owner — adoption, and the one fact only they
 can supply (§0.4); no other approver.
@@ -153,7 +153,7 @@ not a boundary.
 The gate needs no writable tree: `tests/run:77` works in
 `${TMPDIR:-/tmp}`, shims `gh` and `goose`, and makes no network call.
 `gsp gates` already copies the tree into `$CACHE/gates-tmp` before
-running pnpm, and refuses a work dir under `/mnt` (`bin/gsp:5653`,
+running pnpm, and refuses a work dir under `/mnt` (`bin/gsp:5731,5738`,
 `gates_root`, `gates_check_root`).
 
 ## 4. Scope and non-goals
@@ -207,7 +207,7 @@ rules out as insufficient. `OD-GSP-ISO-001-005` records the call.
 | `bash tests/run` | a writable `$TMPDIR`, no network | FR-006 |
 | `pnpm` | `$CACHE/gates-tmp`, the registry | FR-006, FR-009 |
 | `ollama` | `http://localhost:11434` | FR-009 |
-| `git push`, `gh` | a credential, `github.com` | FR-009, FR-012 |
+| `git push`, `gh` | a credential, `github.com` | FR-007, FR-009, FR-012 |
 | the provider | its own endpoint | FR-009 |
 
 ### 5.4 The credential gap, stated once
@@ -309,16 +309,24 @@ reviewer lanes and on every rung.
 shapes and that no shape is left unwrapped.
 
 **FR-006.** Inside the wrap, only the lane's own worktree or reviewer
-clone, `$GSP_CACHE` and `$TMPDIR` MUST be writable; every other path
-MUST be read-only.
-*Acceptance:* a wrapped write to each of the three succeeds, and a
-wrapped write to `$HOME` and to `$MAIN` fails.
+clone, the lane's own FR-002 directory under `$GSP_CACHE`, the gate
+work directory (`gates_root`, `bin/gsp:5731`; default
+`$GSP_CACHE/gates-tmp`), and `$TMPDIR` MUST be writable; every other
+path, including `$GSP_CACHE/providers.json`, `$GSP_CACHE/incidents.log`,
+`$GSP_CACHE/fallback.log` and every `review-pr<N>.lock`, MUST be
+read-only.
+*Acceptance:* a wrapped write to each of the four succeeds, a
+wrapped write to `$HOME` and to `$MAIN` fails, and a wrapped write to
+`$GSP_CACHE/providers.json` and `$GSP_CACHE/incidents.log` fails.
 
-**FR-007.** Inside the wrap, `~/.ssh`, `~/.config/gh`, `~/.aws`,
-`~/.config/gcloud`, `~/.azure` and `/mnt/c` MUST be unreadable, except
-the lane's own worktree and clone paths where those fall under
-`/mnt/c`.
-*Acceptance:* a wrapped read of `~/.config/gh/hosts.yml` fails, and a
+**FR-007.** Inside the wrap, `~/.ssh`, `~/.aws`, `~/.config/gcloud`,
+`~/.azure` and `/mnt/c` MUST be unreadable, except the lane's own
+worktree and clone paths where those fall under `/mnt/c`, and except
+`~/.config/gh/hosts.yml`, bound read-only, which is the credential
+FR-009's `github.com` destination and §5.3's `git push`/`gh` row need
+and no other FR supplies.
+*Acceptance:* a wrapped read of `~/.config/gh/hosts.yml` succeeds and
+a wrapped write to it fails, a wrapped read of `~/.ssh` fails, and a
 wrapped read of a lane path carved out of a denied mount succeeds.
 
 **FR-008.** A reviewer lane's tree MUST be read-only inside the wrap,

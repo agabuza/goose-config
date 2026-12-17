@@ -1,7 +1,7 @@
 id: OD-GSP-ISO-001-007
 title: Is the one opt-out variable named in the GSP_* namespace?
 status: proposed
-decided_by: drafter (proposed, ENS-WORKFLOW-001 FR-020)
+decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
 date: 2026-12-17
 scope: ENS-GSP-ISO-001 §0.3, §6, FR-011
 supersedes: none

@@ -1,7 +1,7 @@
 id: OD-GSP-ISO-001-006
 title: What takes the host's configuration out of a claude-acp lane?
 status: proposed
-decided_by: drafter (proposed, ENS-WORKFLOW-001 FR-020)
+decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
 date: 2026-12-17
 scope: ENS-GSP-ISO-001 §5.1, FR-001 to FR-003
 supersedes: none

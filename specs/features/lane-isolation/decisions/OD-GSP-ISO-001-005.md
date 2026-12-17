@@ -1,7 +1,7 @@
 id: OD-GSP-ISO-001-005
 title: Which sandbox mechanism does phase 2 use?
 status: proposed
-decided_by: drafter (proposed, ENS-WORKFLOW-001 FR-020)
+decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
 date: 2026-12-17
 scope: ENS-GSP-ISO-001 §5.2, FR-005
 supersedes: none
