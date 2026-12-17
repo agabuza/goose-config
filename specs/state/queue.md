@@ -4,3 +4,6 @@
 |---|---|---|
 | #257 | feat(gsp-cockpit): bring the v2 rework to main (ENS-GSP-COCKPIT-001 v1.4.1) | feat/gsp-cockpit-v2 |
 | #259 | fix(gsp): storefront checkout and review worktrees default to the Linux filesystem | fix/storefront-linux-filesystem-paths |
+| #263 | spec(gsp-cont): name a review round's run states (FR-020-FR-025) | spec/cont-review-run-states |
+| #264 | spec(gsp-gates): run the gate once per head, for reviewer and fixer | spec/gates-once-per-head |
+| #265 | spec(gsp-hard): circuit-break every failure class, not quota alone (FR-029-FR-033) | spec/hard-circuit-all-classes |
