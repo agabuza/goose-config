@@ -1,15 +1,19 @@
-# GSP Owner State and the `gsp waiting` Digest
+# GSP Owner State, the `gsp waiting` Digest and Owner Notification
 
 **Specification ID:** ENS-GSP-OWNER-001
-**Status:** `Deprecated` — retired by the owner on 2026-11-18 without
-being adopted (§0.7). It binds nothing and MUST NOT be implemented.
-ENS-GSP-OWNER-001-ADOPT and OD-GSP-OWNER-001-001 are both `deprecated`.
-**Version:** 1.0.3
-**History:** see specs/changes/, newest v1.0.3
+**Status:** `Proposed` — revived by the owner's ADOPT decision of
+2026-12-16 (§0.7), superseding the 2026-11-18 retirement.
+ENS-GSP-OWNER-001-ADOPT and OD-GSP-OWNER-001-001 are both `accepted`
+(§0.6); implementation may begin once this specification PR is merged
+(§9 item 1).
+**Version:** 1.0.4
+**History:** see specs/changes/, newest v1.0.4
 **Owners:** agabuza (both §0.6 decisions; the merge gate)
 **Governing and related specifications:** constitution H-01, H-02, H-05,
 H-06; ENS-GSP-CORPUS-001 §4.1, §4.4, §4.6; ENS-GSP-CONT-001 FR-006;
-ENS-GSP-VERD-001 FR-001; ENS-GSP-AMEND-001 §4.4 FR-011–FR-013.
+ENS-GSP-VERD-001 FR-001; ENS-GSP-AMEND-001 §4.4 FR-011–FR-013;
+ENS-GSP-HARD-001 FR-014 (`ready_ack`); ENS-GSP-SKEPTIC-001 FR-012 (the
+per-head record); ENS-GSP-COCKPIT-001 FR-003 (the launch record).
 
 ## 0. Scope notes and open questions
 
@@ -23,9 +27,12 @@ sentence outside §7 creates an obligation that §7 does not repeat.
 
 It owns one derived, read-only classification of each **open** pull
 request in `agabuza/goose-config` — the *owner state* — its projection
-onto a `gsp`-managed GitHub label, and one cross-PR digest command,
-`gsp waiting`. It owns no new workflow state, no new verdict, no new
-persistent store, and no merge behaviour.
+onto a `gsp`-managed GitHub label, one cross-PR digest command,
+`gsp waiting`, and one read-only owner-notification trigger (§10) over
+four owner-actionable signals, two of them this unit's own owner
+states and two read from other accepted specifications. It owns no new
+workflow state, no new verdict, no new persistent store beyond the one
+small dedup log §10 itself adds, and no merge behaviour.
 
 ### 0.3 Relationship to the specifications it reuses
 
@@ -43,6 +50,20 @@ persistent store, and no merge behaviour.
   registering this document does to CORPUS-001's counted acceptance.
 - **Constitution H-06** keeps storefront-workflow behaviour out of scope.
   Nothing here redefines ENS-WORKFLOW-001.
+- **ENS-GSP-HARD-001 FR-014** owns `ready_ack` (verdict and head sha,
+  written on READY). §10 reads it as one notification dedup source and
+  defines neither its format nor its write path.
+- **ENS-GSP-SKEPTIC-001 FR-012** owns the Skeptic's one-record-per-head.
+  §10 reads it for the `RECONSIDER` trigger and writes nothing to it.
+- **ENS-GSP-COCKPIT-001 FR-003** owns the launch record that names a
+  lane's PR, where known. §10 reads it to address the lane-parked
+  trigger at a PR; this document does not touch, and cannot satisfy
+  from, COCKPIT-001's own refresh path, which FR-018 there forbids a
+  network or write call inside (§2.5 of that document: its unit is a
+  lane, never a PR, and this document "never had a lane in its model").
+  The lane-parked trigger's send therefore fires from the circuit-park
+  write ENS-GSP-HARD-001/ENS-GSP-QUOTA-001 already perform, not from
+  cockpit's refresh or from a new poller of this unit's own (§10).
 
 ### 0.4 Open questions — the adoption gate
 
@@ -63,11 +84,11 @@ in `decisions/OD-GSP-OWNER-001-001.md`:
 `decisions/ENS-GSP-OWNER-001-ADOPT.md` is the adoption gate itself.
 Neither silence, nor a label appearing, nor digest output is acceptance.
 
-**Proposed answers, 2026-10-20.** At the owner's request the record now
-carries one drafted answer per question, under its "Proposed answers
-(pending owner acceptance)" heading. They are proposals only: both §0.6
-records stay `proposed`, nothing above or in §7 changes, and merging the
-PR that adds them is what would accept them.
+**Accepted, 2026-12-16.** The owner's ADOPT decision of 2026-12-16
+(§0.7) accepts OD-GSP-OWNER-001-001's six questions as answered by its
+"Accepted answers" section (drafted 2026-10-20, A1–A6), and accepts
+ENS-GSP-OWNER-001-ADOPT. Both §0.6 records now read `accepted`.
+Implementation of §5–§7 and §10 may begin once this PR is merged.
 
 ### 0.5 History
 
@@ -78,10 +99,10 @@ Kept as one file per version under `specs/changes/`
 
 | Record | Status | Decided by |
 |---|---|---|
-| OD-GSP-OWNER-001-001 | deprecated | owner |
-| ENS-GSP-OWNER-001-ADOPT | deprecated | owner |
+| OD-GSP-OWNER-001-001 | accepted | owner |
+| ENS-GSP-OWNER-001-ADOPT | accepted | owner |
 
-### 0.7 Retirement
+### 0.7 Retirement and revival
 
 The owner retired this document on 2026-11-18, in session, without
 adopting it. The reasons recorded with that decision:
@@ -97,11 +118,20 @@ adopting it. The reasons recorded with that decision:
   command, a new suite and an amendment to ENS-GSP-CORPUS-001, is not
   justified by evidence; §2.1 already records the premise as unmeasured.
 
-Nothing below is amended: the text is kept as written so it can be
-revived. A revival would be a new, smaller specification - a read-only
-`gsp waiting` across both repositories with no labels - with its own
-adoption record, not a reactivation of this one. The proposed answers
-in OD-GSP-OWNER-001-001 stay on record as input to it.
+Nothing above is amended for that decision's own sake: the retirement
+text is kept as written, as history. On 2026-11-18 the owner also
+recorded that any revival should be a new, smaller specification
+rather than a reactivation of this one.
+
+**Revival, 2026-12-16.** On the orchestrator landscape review of
+2026-12-16 the owner decided ADOPT, naming this document by id and
+directing the notification unit (§10) to be added here, superseding
+the 2026-11-18 preference for a separate document: a later owner
+decision supersedes an earlier one on the same question (constitution
+P-01 names the precedence among documents; between two statements by
+the owner, the later one stands). §9's eight-hour target and
+ENS-GSP-CORPUS-001's counted-acceptance question (§8) are unaffected
+and remain open on their own terms.
 
 ## 1. Executive decision
 
@@ -207,6 +237,14 @@ this document fills a reserved slot rather than contesting one:
   cannot satisfy a numbered requirement. §2.1 found no such evidence.
 - This repository only (constitution H-06).
 
+### 2.4 Evidence for the notification unit (§10)
+
+**Accepted as the owner's own observation, unmeasured.** The U1 brief
+(2026-12-16) reports a READY specification PR once sitting 1.5 hours
+overnight with nothing pushing its state. No committed data set backs
+the figure, so §10 does not restate it as a measured baseline, the same
+treatment §2.1 gives issue #26's own unmeasured claim.
+
 ## 3. Current implementation assessment
 
 ### 3.1 Inputs that already exist
@@ -242,16 +280,20 @@ digest; it is sorted by PR number and has no wait column.
 - One bounded owner-state derivation per GitHub-open PR of this repository.
 - A `gsp`-managed label set that converges to that derivation.
 - `gsp waiting`: one digest across open PRs, oldest wait first.
+- One owner-notification trigger (§10) over the four signals §10
+  names, with one configurable, off-by-default command-hook channel.
 - Offline tests with GitHub and cache fixtures for derivation, label
-  convergence, ordering, and missing evidence.
+  convergence, ordering, missing evidence, and notification dedup.
 
 ### 4.2 Non-goals
 
 - Changing ENS-WORKFLOW-001, verdict semantics, or any reviewer recipe.
-- Merging, enabling auto-merge, accepting a decision for the owner,
-  posting on the owner's behalf, or notifying them. Issue #26 names
-  notification as optional and no owner decision asks for it.
-- A scheduler, daily push, or newly committed database.
+- Merging, enabling auto-merge, or accepting a decision for the owner.
+- Two-way control from the phone, chat-platform integrations, or any
+  second built-in delivery channel beyond the one command hook (§10).
+- A scheduler, daily push, or newly committed database, for either the
+  digest or the notification trigger (§10 fires from existing call
+  sites only).
 - Treating a missing cache entry as proof that nothing is waiting.
 - Historical wait accounting. Only the *current* wait is in scope (FR-009).
 
@@ -428,6 +470,59 @@ MUST leave every storefront-workflow file untouched (constitution H-06).
 subcommands are stubbed to fail if invoked, as `tests/corpus` already
 stubs `gh` and `goose`; the suite passes with those stubs in place.
 
+### 7.5 Owner notification (§10)
+
+| ID | Requirement |
+|---|---|
+| **FR-013** | At most one send per `(PR, trigger, head)`. |
+| **FR-014** | Exactly four triggers, from named existing sources. |
+| **FR-015** | Two triggers dedup through records this unit already reads. |
+| **FR-016** | The other two dedup through one new cache log. |
+| **FR-017** | One command-hook delivery primitive; a failure never blocks. |
+| **FR-018** | No credential, token or topic name is ever committed. |
+
+**FR-013.** At most one notification per `(PR, trigger, head)`; a
+repeat of the same trigger at the same head is suppressed. A new head
+or a different trigger on the same PR sends again.
+*Acceptance:* a fixture replays one trigger twice at one head — one
+send attempt; a changed head or a second trigger each send again.
+
+**FR-014.** Four triggers: owner state `ready-for-owner-merge`; owner
+state `waiting-on-owner` (§5.1, FR-001); a Skeptic `RECONSIDER` verdict
+at the PR's current head; a lane circuit-parked past its
+`GSP_ON_LIMIT=wait` interval. The latter two add no new owner-state
+label.
+*Acceptance:* a fixture covering each of the four triggers evaluates
+exactly once per trigger; an unlisted condition evaluates none.
+
+**FR-015.** Dedup for `ready-for-owner-merge` reads ENS-GSP-HARD-001's
+`ready_ack` (FR-014); dedup for `RECONSIDER` reads
+ENS-GSP-SKEPTIC-001's per-head record (FR-012). This unit writes
+neither record.
+*Acceptance:* a fixture with an existing `ready_ack` or Skeptic record
+at the current head suppresses the send; a later head sends.
+
+**FR-016.** `waiting-on-owner` and lane-parked-past-wait dedup through
+one new cache log keyed `(pr, trigger, head)`, written only by this
+unit under `$GSP_CACHE`, never committed.
+*Acceptance:* a fixture sends once per new key and suppresses a
+repeated key; the log is absent until the first send.
+
+**FR-017.** Delivery is one primitive: an executable named by
+`GSP_NOTIFY_HOOK`, unset by default. When set, it receives only the PR
+number, title, trigger and URL. A non-zero exit, a missing hook or a
+timeout is logged and MUST NOT fail or delay the command that fired
+it.
+*Acceptance:* a fixture with no `GSP_NOTIFY_HOOK` sends nothing; a
+fixture whose hook exits 1 or hangs past a bounded timeout still lets
+the caller exit 0.
+
+**FR-018.** No implementation may commit a hosted-broker credential,
+token or topic name; `GSP_NOTIFY_HOOK`'s target and any value it reads
+are local configuration only.
+*Acceptance:* a review check fails if a committed file under this
+unit's paths matches a credential- or token-shaped literal.
+
 ## 8. Registering this document
 
 Adding this specification to the corpus changes two literals that
@@ -471,7 +566,41 @@ comes from. Asserting it as a success measure here would be inventing a
 measurement. It is OD-GSP-OWNER-001-001 question 5; once the owner fixes
 its cohort, clock and source, an amendment can make it normative.
 
-OD-GSP-OWNER-001-001 now carries a proposed answer for it (A5): report it
-as an informational metric with a named cohort, start, end and source,
-and no normative gate. It is a proposal pending the owner's acceptance;
-this section's refusal stands until then.
+OD-GSP-OWNER-001-001's accepted A5 (§0.4) settles it the same way: an
+informational metric with a named cohort, start, end and source, and
+no normative gate. This section's refusal to a gate stands on that
+accepted basis, not a pending one.
+
+## 10. Owner notification
+
+### 10.1 Why this is here, not a new document or a cockpit refresh
+
+The Skeptic's ask-mode review of the U1 brief (verdict SLIMMER,
+ask c97e353a416b) raised reusing `gsp cockpit`'s existing machinery
+instead of adding send/dedup logic here. §0.3 above records why two of
+the four triggers (§7.5 FR-014) read records other accepted
+specifications already write rather than a new store of this unit's
+own, and why the lane-parked trigger's send fires from the circuit-park
+write ENS-GSP-HARD-001/ENS-GSP-QUOTA-001 perform rather than from
+`gsp cockpit`'s refresh path, which ENS-GSP-COCKPIT-001 FR-018 forbids
+a network or write call inside, and whose unit is a lane, never a PR
+(§2.5 there).
+
+### 10.2 The message, and what it withholds
+
+A notification carries exactly four fields: the PR number, its title,
+the triggering state name, and its URL. Nothing from a diff, a finding,
+a comment body or a decision's `question` field is ever included
+(§4.2), because a command hook is local configuration the owner
+controls, not a vetted comment channel.
+
+### 10.3 Delivery stays one primitive
+
+FR-017's `GSP_NOTIFY_HOOK` is the only built-in channel. A hosted
+broker (an `ntfy` topic or similar) was considered and is deliberately
+not named as a second built-in path: the brief's own escape hatch — a
+command hook — already meets every listed constraint (accountless,
+works from WSL2, local configuration only), so a second built-in path
+would be an unjustified dependency. An owner who wants a hosted broker
+writes a one-line hook script that calls it; this document specifies
+the hook's three-field contract, not that script.
