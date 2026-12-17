@@ -7,8 +7,8 @@ may still withhold). Implementation MAY begin once this specification
 merges. The four delegated records `OD-GSP-OBS-001-001` to `-004` are
 `proposed` calls the owner may reverse (§0.4); none of them gates
 drafting.
-**Version:** 1.0.0
-**History:** see specs/changes/, newest v1.0.0
+**Version:** 1.0.1
+**History:** see specs/changes/, newest v1.0.1
 **Date:** 2026-12-17
 **Owners:** the repository owner — adoption, and the one fact only they
 can supply (§0.4); no other approver.
@@ -175,7 +175,7 @@ total, **25 exited 0** and the rest spread over exit 1 (39), 3 (14),
 4 (13), 6 (9), 5 (2), 143 (11) and 126 (1). The brief's 22-of-71 is
 the same shape on a smaller corpus. Scoped to the 51 storefront `loop`
 lanes that carry a launch record and never printed READY, the figure
-is 3 — the launch record is recent (334 of 985 directories have one),
+is 3 — the launch record is recent (334 of 983 directories have one),
 so the whole-corpus figure is the one this document uses.
 
 **A PR opened outside gsp is invisible, live.** Of the 16 open pull
@@ -321,7 +321,7 @@ this order, first match winning:
 | `failed` | any other non-zero code |
 
 `budget-spent` is the row the whole unit exists for: 25 lanes on this
-host are in it and every one of them reported success. The raw `exit=`
+host are in it (§2) and every one of them reported success. The raw `exit=`
 line is kept beside the derivation in the same record, so a reader can
 always see what was derived from what, and an outcome this table gets
 wrong for a command whose codes differ from `loop`'s is visible rather
