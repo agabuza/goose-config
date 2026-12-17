@@ -1190,11 +1190,12 @@ quota_lane_write() {   # quota_lane_write <state> <p> <m> [reset]
 # FR-023: how many OTHER lanes hold a slot on this provider. Only
 # `running` entries count - a `parked` one never blocks another lane
 # from its own slot, which is what keeps a park from compounding into
-# a pile-up. Stale is a miss, never an error, exactly as FR-017 reads
-# the verdict cache: an entry whose pid is gone (the one case the EXIT
-# trap cannot catch, a SIGKILL) or whose mtime is older than 3600 s -
-# twice GSP_WAIT_MAX's 1800 s default - is dropped from the count and
-# deleted by whichever check scans the directory next.
+# a pile-up - but it is still scanned, because an abandoned one must
+# be pruned too. Stale is a miss, never an error, exactly as FR-017
+# reads the verdict cache: an entry whose pid is gone (the one case
+# the EXIT trap cannot catch, a SIGKILL) or whose mtime is older than
+# 3600 s - twice GSP_WAIT_MAX's 1800 s default - is dropped from the
+# count and deleted by whichever check scans the directory next.
 quota_lane_count() {   # quota_lane_count <sanitised-provider>
   local sp=$1 f st rung reset pid now age n=0
   now=$(date +%s)
@@ -1202,8 +1203,19 @@ quota_lane_count() {   # quota_lane_count <sanitised-provider>
     [[ -f $f ]] || continue
     [[ $f == "$QUOTA_LANE_KEY" ]] && continue
     IFS=$'\t' read -r st rung reset pid < "$f" || continue
-    [[ $st == running ]] || continue
     age=$(( now - $(stat -c %Y "$f" 2>/dev/null || echo "$now") ))
+    if [[ $st != running ]]; then
+      # A `parked` entry never counts, but it lives in this same
+      # directory and dies the same SIGKILL death, so the same mtime
+      # rule prunes it rather than skipping it. Mtime only: FR-024's
+      # shape carries no pid. Both parks are bounded by GSP_WAIT_MAX,
+      # 1800 s by default - and a cap park rewrites its entry every
+      # poll besides - so an entry twice that old waits for nobody,
+      # and unpruned it would sit in FR-024's `gsp status` line for
+      # good.
+      (( age < 3600 )) || command rm -f "$f"
+      continue
+    fi
     if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null \
        && (( age < 3600 )); then
       n=$(( n + 1 ))

@@ -1327,6 +1327,31 @@ qrun "$Q/s-cap-parked.sh" GSP_QUOTA_LANE_CAP=1
 grep -q 'GATE_RC=0' "$QC/out" \
   || fail "FR-023 a parked lane blocked a slot: $(cat "$QC/err")"; ok
 
+# ...and a `parked` entry is scanned, not skipped: a live one survives
+# the scan it does not block, an abandoned one (SIGKILL before a slot
+# freed - the case the trap cannot catch) is pruned by the same mtime
+# rule a `running` entry gets, so FR-024's `gsp status` line does not
+# outlive the lane that wrote it.
+cat > "$Q/s-cap-parked-stale.sh" <<'EOF'
+mkdir -p "$LANES"
+printf 'parked\tclaude-acp/other\t-\n' > "$LANES/claude-acp__waiting"
+printf 'parked\tclaude-acp/other\t-\n' > "$LANES/claude-acp__gone"
+touch -d '4 hours ago' "$LANES/claude-acp__gone"
+quota_lane_gate lanefix --tag self && echo "GATE_RC=0" \
+  || echo "GATE_RC=$?"
+printf 'LEFT=%s\n' "$(ls "$LANES" | tr '\n' ' ')"
+EOF
+qsay "$S1" "$OK_CLAUDE"; qsay "$S3" "$OK_CODEX"
+qrun "$Q/s-cap-parked-stale.sh" GSP_QUOTA_LANE_CAP=1
+grep -q 'GATE_RC=0' "$QC/out" \
+  || fail "FR-023 a stale parked entry blocked a lane:
+$(cat "$QC/err")"; ok
+grep -q 'LEFT=.*claude-acp__gone' "$QC/out" \
+  && fail "FR-023 an abandoned parked entry was not pruned"; ok
+grep -q 'LEFT=.*claude-acp__waiting' "$QC/out" \
+  || fail "FR-023 a live parked entry was pruned under a lane's feet
+$(cat "$QC/out")"; ok
+
 # --- FR-024: the two shapes, written where a reader can see them -----
 # The cap shape, read out of a lane that is parked right now: three
 # fields, tab-separated, and `-` because a free slot is not a clock.
