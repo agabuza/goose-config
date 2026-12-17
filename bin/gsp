@@ -6312,6 +6312,42 @@ gates_block() {   # gates_block <pr> -> the `gates` parameter text
   return 0
 }
 
+# FR-030. The gate runs ONCE PER HEAD, and gsp runs it - not the model.
+# FR-016 handed the reviewer a log and a STALE line telling it to
+# establish the gate itself; on this repository that meant `bash
+# tests/run` inside a 1500s model budget, and 10 of 73 recorded
+# `pr-review` rounds timed out (§2). The log FR-015/FR-016 already named
+# IS the cache: one per PR number, carrying the commit it judged, so a
+# second call against the same head - review then fix, or either
+# repeated - reuses it and runs nothing. No new path, no new record.
+gates_ensure() { # gates_ensure <pr> <src-dir> -> a log fresh for its head
+  local pr=$1 src=$2 lbl glog sha head
+  lbl="review-pr$pr"
+  glog="$CACHE/gates-$lbl.log"
+  head=$(git -C "$src" rev-parse HEAD 2>/dev/null) || head=""
+  [[ -n $head ]] || head=unknown
+  if [[ -r $glog ]]; then
+    sha=$(sed -n 's/^### commit: //p' "$glog" 2>/dev/null | head -1) \
+      || sha=""
+    # An unknown on either side is never a match - FR-016 part 3's rule,
+    # applied to the decision to re-run rather than to the text.
+    if [[ -n $sha && $sha != unknown && $sha == "$head" ]]; then
+      note "the gate already judged ${head:0:12} - reusing $glog"
+      return 0
+    fi
+  fi
+  note "running the gate for #$pr against ${head:0:12} before the round"
+  # FR-033. A gate that could not START is not a reason to lose the
+  # round: run_gates `die`s on FR-007's empty list and on a work
+  # directory it could not make, and `die` exits whatever shell reaches
+  # it - hence the subshell. With no log written, gates_block reads
+  # exactly as it does with no log at all, which is today's behaviour.
+  if ! ( run_gates "$src" "$lbl" "$head" ); then
+    note "the gate could not run for #$pr - the round proceeds without it"
+  fi
+  return 0
+}
+
 # ============================================================================
 # The retrospective
 #
@@ -7874,6 +7910,11 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   # name `pnpm` and nothing told it what had run, which on a
   # goose-config PR meant a gate that does not exist here. Resolving the
   # list is free; running it is not, and this never runs it.
+  #
+  # FR-030. What DOES run it is the line above the block: once, here, on
+  # gsp's own clock, so the reviewer is handed a result for this very
+  # head instead of FR-016's STALE line telling it to go and get one.
+  gates_ensure "$pr" "$REVIEW"
   gates_blk=$(gates_block "$pr")
   [[ -n $reading ]] && note "reading: $(head -1 <<<"$reading")"
   # ENS-GSP-CALIB-001 FR-005/FR-008/FR-009. The cap is resolved HERE,
@@ -8433,6 +8474,13 @@ fix)
   # branch this author round is recorded against are the same branch, and
   # two `gh` calls for one answer is one more than the arm needs.
   fix_branch=$(pr_branch "$pr")
+  # FR-030/FR-031: the fixer gets the same block the reviewer got, from
+  # the same log, and runs the gate again only when this worktree's head
+  # is not the one that log judged. The writer's own post-fix gate (its
+  # method step 3) is untouched - that one judges a head which does not
+  # exist until it pushes.
+  gates_ensure "$pr" "$wt"
+  gates_blk=$(gates_block "$pr")
   # FR-034: past this line the writer is running, so a nonzero exit is a
   # round that started and then failed, never one that never started.
   note "$FIX_START_MARKER - the fix writer is running in $wt"
@@ -8441,6 +8489,7 @@ fix)
       --post-ref "$fix_branch" \
       --params pr="$pr" --params round="$r" --params constitution="$(constitution_text)" \
       --params repo="$REPO" --params case_file="$case_file" \
+      --params gates="$gates_blk" \
       --params findings="$(cat "$ff")" )
   # FR-002: the fixer has posted its round comment, so the dispositions it
   # recorded there are now readable. Rebuilding here is what turns
