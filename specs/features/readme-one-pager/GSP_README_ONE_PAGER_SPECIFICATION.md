@@ -285,10 +285,12 @@ Seven sections, in this order, plain prose and short lists:
 At most 150 lines and at least 90 (`OD-GSP-README-001-002`): the cap
 is what the owner asked for as "roughly 100 to 150", and the floor is
 what stops a later round from answering a review finding by deleting
-a section. Every line is within 80 columns, counted in bytes, because
-`tests/skeptic:4924` holds this branch's added `README.md` lines to
-that and `awk 'length'` under `LC_ALL=C` counts bytes — an em dash is
-three of them.
+a section. Every line is within 80 columns, counted in bytes, per
+FR-003's own bound rather than `tests/skeptic:4924`'s branch-diff
+check — that pathspec entry moves to the reference with the manual
+(§5.4, FR-010), since the entry page starts clean and has no
+pre-existing debt to grandfather. `awk 'length'` under `LC_ALL=C`
+counts bytes — an em dash is three of them.
 
 ### 5.3 The nine specifications
 
@@ -334,8 +336,11 @@ the guards go on measuring exactly what they measure now. The entry
 page is out of both pathspecs, so its seven headings are neither a
 removal of forty-five nor an addition of seven.
 
-`tests/skeptic:4924`'s pathspec gains `docs`, so the reference's
-added lines stay under the same 80-column rule the manual's were.
+`tests/skeptic:4924`'s pathspec names the reference path in place of
+`README.md`, so the reference's added lines stay under the same
+80-column rule the manual's were, grandfathering its pre-existing
+long lines the way the manual's own entry did; the new entry page
+carries none, and FR-003's bound already covers it directly.
 
 ### 5.5 The operator skill
 
@@ -504,9 +509,12 @@ else; `bash tests/run` exits 0 with no fewer checks than before.
 **FR-010.** The two heading guards MUST resolve their base-side blob
 by §5.4's rule — the reference path on the base, falling back to
 `README.md` — and MUST stay red when a heading is removed from the
-reference.
+reference. `tests/skeptic:4924`'s pathspec MUST name the reference
+path in place of `README.md`, so the 80-column check keeps reading
+lines added to it after the move.
 *Acceptance:* a fixture pair per guard: a pure rename passes, a
-rename that drops one heading fails.
+rename that drops one heading fails; a line over 80 bytes added to
+the reference fails `tests/skeptic`'s check.
 
 **FR-011.** The nine specifications of §5.3 MUST each name the
 reference path in place of `README.md`, changing nothing else, and
