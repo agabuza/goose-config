@@ -2361,6 +2361,12 @@ goose_run() {
     args+=(--params prose_rule="$(prose_rule_text)")
   fi
 
+  # ENS-GSP-VERD-001 FR-019: the same one place, for the severity
+  # rubric its own four-recipe allowlist names.
+  if severity_recipe "$recipe"; then
+    args+=(--params severity_rubric="$(severity_rubric_text)")
+  fi
+
   # Rung 0: the caller's explicit override, else whatever the recipe pins.
   # Passing neither flag lets the recipe speak for itself, exactly as before.
   local -a rungs=("$pin_p|$pin_m")
@@ -3629,6 +3635,23 @@ PROSE_RECIPES=(spec-write spec-draft spec-author pr-review spec-review
 prose_recipe() {   # prose_recipe <recipe> : a §5 writing role?
   local r
   for r in "${PROSE_RECIPES[@]}"; do [[ $r == "$1" ]] && return 0; done
+  return 1
+}
+# ENS-GSP-VERD-001 FR-019: the severity rubric a review role is handed,
+# prose_rule_text()'s pattern and its never-fatal fallback. FR-019's
+# file is the only copy of the vocabulary and its examples.
+severity_rubric_text() {
+  local f=$RECIPES/SEVERITY_RUBRIC.md
+  if [[ -r $f ]]; then cat "$f"
+  else echo "not supplied - read recipes/SEVERITY_RUBRIC.md yourself."; fi
+}
+# ENS-GSP-VERD-001 FR-019: the four review roles that grade a severity -
+# narrower than PROSE_RECIPES on purpose. Named here and nowhere else.
+SEVERITY_RECIPES=(pr-review spec-review pr-review-amendment
+                  spec-review-amendment)
+severity_recipe() { # severity_recipe <recipe> : a FR-019 review role?
+  local r
+  for r in "${SEVERITY_RECIPES[@]}"; do [[ $r == "$1" ]] && return 0; done
   return 1
 }
 # reading_for_body <body-file> -> the clauses the PR body names, resolved from
@@ -7680,6 +7703,18 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
       die5 "the reviewer produced no valid verdict JSON (FR-011).
      Trace: $CACHE/pr$pr-round$r.failed.log$keep
      Nothing was handed on. Re-run the same command when the upstream recovers."
+    fi
+    # FR-022: screen each BLOCKER/MAJOR's own citation before FR-012
+    # reads the round. Advisory too: a diff gsp cannot read leaves the
+    # round exactly as the model wrote it.
+    if python3 "$VERDICT_LIB" citations "$json_out" --repo "$REPO" \
+         --pr "$pr" --head "$head_sha" --repo-dir "$REVIEW" \
+         > "$json_out.checked" 2>/dev/null; then
+      mv "$json_out.checked" "$json_out"
+    else
+      rm -f "$json_out.checked"
+      note "$review_recipe round $r pr#$pr: the reviewed diff could not" \
+           "be read - no citation was checked (FR-022)"
     fi
     # FR-012: advisory only - logged for visibility, never a halt and
     # never an override of the model's own stated verdict.
