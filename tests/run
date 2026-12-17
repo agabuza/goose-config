@@ -177,6 +177,16 @@ source "$here/review-lock"
 # record, the retention window or the archive.
 source "$here/telemetry-foundations"
 
+# ENS-GSP-TELE-001 section 4.9 (FR-025..FR-030), the per-call ledger.
+# Sourced immediately after the foundations above, and for the same
+# reason they are sourced here: FR-025 widens the very row FR-015
+# writes, so its cases reuse that file's library split, `goose` shim,
+# fixture-db builder and column helpers rather than building a second
+# set that could drift from them. Ahead of the corpus cases, so a red
+# case elsewhere cannot hide the per-call token counts or the notional
+# cost. Every case is offline.
+source "$here/telemetry-ledger"
+
 # ENS-GSP-INSTALL-001 install-drift cases, same placement and the same
 # reason: ahead of the corpus cases, so a red case above cannot hide the
 # manifest, the provenance stamp, --check's second drift surface, or the
