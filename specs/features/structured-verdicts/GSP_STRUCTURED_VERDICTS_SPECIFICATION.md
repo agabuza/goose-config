@@ -716,10 +716,10 @@ either breaking ENS-GSP-CONT-001's existing id-matching test suite in
 
 | ID | Requirement |
 |---|---|
-| **FR-019** | One shared severity-rubric file, loaded once, handed to four recipes. |
-| **FR-020** | Rubric content: anchored BLOCKER/MAJOR/MINOR examples; a constitution rule is top severity; record-keeping is MINOR by default. |
-| **FR-021** | Every BLOCKER/MAJOR carries a checkable citation: path:line, or a quoted string. |
-| **FR-022** | gsp checks the citation mechanically; an unresolved one is `unverified` and cannot block. |
+| **FR-019** | One rubric file, read once, handed to four recipes. |
+| **FR-020** | Anchored examples; a constitution rule is top; record is MINOR. |
+| **FR-021** | Every BLOCKER/MAJOR cites path:line, or a quote. |
+| **FR-022** | gsp checks citations mechanically; unresolved cannot block. |
 
 **FR-019.** A new file, `recipes/SEVERITY_RUBRIC.md`, is the one copy of the
 severity rubric text, read once per process by a new `severity_rubric_text()`
@@ -731,7 +731,7 @@ already uses (bin/gsp:2361), gated by a new `SEVERITY_RECIPES` allowlist —
 the exact four the problem statement names, not `PROSE_RECIPES`' wider ten
 — and a new `severity_recipe()` membership test, following
 `prose_recipe()`'s own pattern (bin/gsp:3626-3633). Each of the four
-recipes' own hand-written SEVERITY block (`recipes/pr-review.yaml`:146-158,
+recipes' own hand-written SEVERITY block (`recipes/pr-review.yaml`:228-240,
 `recipes/spec-review.yaml`'s "SEVERITY - one test…" block, and both
 amendment recipes' "SEVERITY, BUNDLING, OWNER…" abbreviated restatement) is
 replaced by a `{{ severity_rubric | indent(2) }}` reference. Each recipe
