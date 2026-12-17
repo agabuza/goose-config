@@ -25,8 +25,10 @@ opt-in, FR-022 the `empty` incident); ENS-GSP-LADR-001 (error-only
 fallback, which a cost ladder walks unchanged); ENS-GSP-INDEP-001
 (FR-001 `family`, untouched by the two new fields);
 ENS-GSP-METRICS-001 (§5.4's families A and B, which this unit reads
-and does not change); ENS-GSP-PROSE-001 (FR-001 the prose rule,
-FR-003's word caps, FR-004's `Why:` line); ENS-GSP-CORPUS-001
+and does not change); ENS-GSP-CHECK-001 (FR-011, the seven recipes
+that keep their classification on a model, §0.3);
+ENS-GSP-PROSE-001 (FR-001 the prose rule, FR-003's word caps,
+FR-004's `Why:` line); ENS-GSP-CORPUS-001
 (FR-003 the `**History:**` pointer, FR-006 registration);
 ENS-GSP-FREEZE-001 (Guard 2, which the `Status:` block is written to
 pass).
@@ -76,6 +78,14 @@ an amendment of FR-001's text (`OD-GSP-JUDGE-001-002`).
 ladder is an expansion into the same `"provider model"` rungs
 `ladder_for` already yields, so it is walked by the existing code
 under the existing rule and LADR-001 is unchanged.
+
+**ENS-GSP-CHECK-001 FR-011** keeps the semantic work of seven
+recipes on a model rather than in deterministic code — `retro`,
+`crosscheck`, `specscan` and `testdigest` among them — and its §0.2
+states that it chooses no provider and no model. FR-007 changes the
+rung that model runs on and nothing about what it is asked to decide,
+so FR-011 holds unchanged, as do `specscan`'s code-computed Count
+line and `testdigest`'s set comparison.
 
 **ENS-GSP-HARD-001 FR-021** keeps the automatic per-command
 retrospective behind `GSP_RETRO=1`. This document does not change
