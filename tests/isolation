@@ -1,0 +1,205 @@
+# ENS-GSP-ISO-001 lane-isolation cases, phase 1: one export and one
+# gsp-written directory.
+#
+# Sourced by tests/run, immediately after the pre-flight quota suite and
+# ahead of the corpus cases for the reason every suite above it is: this
+# file stops at its first failure, and the one thing that takes the
+# host's 11 skills, its plugin tree and its PreToolUse hook out of a
+# `claude-acp` lane must not be hidden behind an unrelated red.
+#
+# Every case is offline. `goose` is a shim that records the environment
+# `env` handed it and never reaches a model, the host config root is a
+# fixture directory under $tmp, and the gate makes no model call at all
+# - which is exactly why FR-004 has an offline half here and a manual
+# half in the implementing PR body.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+ISO="$tmp/iso"; mkdir -p "$ISO/bin" "$ISO/main" "$ISO/recipes" \
+  "$ISO/reviews" "$ISO/home/.claude/skills/gsp-operator" \
+  "$ISO/home/.claude/plugins" "$ISO/work"
+
+# The host config root these cases stand in for: the real one holds 11
+# skills, `gsp-operator` among them, a `plugins/` tree, a settings file
+# carrying a PreToolUse hook, and CLAUDE.md (§2). The fixture holds the
+# three FR-004 and FR-002 name, and the live credential every
+# `claude-acp` rung needs.
+printf '%s\n' '# fixture host skill' \
+  > "$ISO/home/.claude/skills/gsp-operator/SKILL.md"
+printf '%s\n' '# fixture host memory' > "$ISO/home/.claude/CLAUDE.md"
+printf '%s\n' '{"hook":"PreToolUse"}' \
+  > "$ISO/home/.claude/settings.json"
+printf '%s\n' '{"claudeAiOauth":{"accessToken":"fixture"}}' \
+  > "$ISO/home/.claude/.credentials.json"
+chmod 600 "$ISO/home/.claude/.credentials.json"
+
+# §4.3: goose is handed "$RECIPES/<name>.yaml", and a name $RECIPES does
+# not hold fails the invocation before any rung. No `response:` block -
+# these cases must take the text path, so the capture mode is not what
+# is under test.
+printf '# isolation fixture: faker\n' > "$ISO/recipes/faker.yaml"
+
+# bin/gsp is a library followed by a command dispatcher; everything up
+# to `cmd=${1:-}` is the library. Split here rather than reused from
+# tests/hardening so this suite stands on its own wherever it is
+# sourced.
+ILIB="$ISO/gsp-lib.sh"
+awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$ILIB"
+grep -q '^lane_config_dir() {' "$ILIB" \
+  || fail "FR-002: bin/gsp has no lane_config_dir"; ok
+
+# iso <snippet> : run <snippet> with that library loaded, the shim on
+# PATH and the fixture host root as $HOME. Environment comes from the
+# caller, so each case sets its own GSP_CACHE and its own cwd.
+iso() { HOME="$ISO/home" PATH="$ISO/bin:$PATH" \
+          GOOSE_SESSIONS_DB="${GOOSE_SESSIONS_DB:-$ISO/absent.db}" \
+          GOOSE_RECIPE_PATH="$ISO/recipes" GSP_MAIN="$ISO/main" \
+          GSP_CIRCUIT="$repo/libexec/gsp-circuit" GSP_WAIT_MAX=0 \
+          bash -euo pipefail -c 'source "$1"; source "$2"' _ "$ILIB" "$1"; }
+
+# A `goose` that records the one variable these cases are about, exactly
+# as `env` handed it, and never reaches a model. `${VAR-unset}` and not
+# `${VAR:-unset}`: FR-001's second half is about the name being ABSENT,
+# which an empty value would hide.
+cat > "$ISO/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "${CLAUDE_CONFIG_DIR-<absent>}" >> "${ISO_SHIM_ENV:?}"
+echo "goose is ready"
+exit 0
+EOF
+chmod +x "$ISO/bin/goose"
+
+# --- FR-001: the export reaches goose on a claude-acp rung ------------
+# And on that rung only. The caller's own environment carries a
+# CLAUDE_CONFIG_DIR in both cases - which is the live condition, because
+# gsp itself normally runs inside a claude-acp rung that exports one -
+# so each case proves what `run_env` did and not what it inherited.
+c="$ISO/c-fr001"; mkdir -p "$c"
+cat > "$ISO/s-fr001.sh" <<'EOF'
+cd "$ISO_WORK"
+GSP_NO_FALLBACK=1 goose_run faker --provider claude-acp \
+  --model claude-opus-5 >/dev/null 2>&1 || true
+EOF
+ISO_WORK="$ISO/work" ISO_SHIM_ENV="$c/acp.env" \
+  CLAUDE_CONFIG_DIR="$ISO/home/.claude" GSP_CACHE="$c" \
+  iso "$ISO/s-fr001.sh" >/dev/null 2>&1
+[[ -s "$c/acp.env" ]] || fail "FR-001: no claude-acp rung reached goose"; ok
+acpdir=$(head -1 "$c/acp.env")
+[[ $acpdir == "$c/lane-config/"* ]] \
+  || fail "FR-001: a claude-acp rung ran with CLAUDE_CONFIG_DIR='$acpdir',
+     wanted a lane directory under \$GSP_CACHE"; ok
+
+c="$ISO/c-fr001b"; mkdir -p "$c"
+cat > "$ISO/s-fr001b.sh" <<'EOF'
+cd "$ISO_WORK"
+GSP_NO_FALLBACK=1 goose_run faker --provider chatgpt_codex \
+  --model gpt-5.6-sol >/dev/null 2>&1 || true
+EOF
+ISO_WORK="$ISO/work" ISO_SHIM_ENV="$c/other.env" \
+  CLAUDE_CONFIG_DIR="$ISO/home/.claude" GSP_CACHE="$c" \
+  iso "$ISO/s-fr001b.sh" >/dev/null 2>&1
+[[ -s "$c/other.env" ]] || fail "FR-001: the other rung never reached goose"; ok
+otherdir=$(head -1 "$c/other.env")
+[[ $otherdir == '<absent>' ]] \
+  || fail "FR-001: a non-claude-acp rung ran with
+     CLAUDE_CONFIG_DIR='$otherdir', wanted the name absent"; ok
+[[ -d "$c/lane-config" ]] \
+  && fail "FR-001: a non-claude-acp rung built a lane config directory"; ok
+
+# FR-001, and §0.3: the export lives on the `claude-acp` arm of
+# `run_env` that ENS-GSP-SKILL-001 FR-023 already built, so no second
+# in-lane detection path exists to drift from it.
+awk '/^goose_run\(\) \{/ { inr = 1 } inr && /^}/ { exit } inr { print }' \
+  "$repo/bin/gsp" > "$ISO/goose_run.body"
+[[ -s $ISO/goose_run.body ]] || fail "FR-001: goose_run() not found"; ok
+grep -qE '^[[:space:]]*lane_cfg=\$\(lane_config_dir\)' \
+  "$ISO/goose_run.body" \
+  || fail "FR-001: goose_run does not resolve the lane config directory"; ok
+grep -qF 'run_env+=("CLAUDE_CONFIG_DIR=$lane_cfg"' "$ISO/goose_run.body" \
+  || fail "FR-001: goose_run does not export CLAUDE_CONFIG_DIR"; ok
+grep -qE 'run_env\+=\(-u CLAUDE_CONFIG_DIR' "$ISO/goose_run.body" \
+  || fail "FR-001: the non-acp arm does not unset CLAUDE_CONFIG_DIR"; ok
+# One arm each, and nowhere else in bin/gsp. Comment lines are dropped
+# first: the name is explained in prose in three places, and what this
+# case is about is how many times the code acts on it.
+n=$(grep -v '^[[:space:]]*#' "$repo/bin/gsp" | grep -c 'CLAUDE_CONFIG_DIR')
+[[ $n == 2 ]] \
+  || fail "FR-001: bin/gsp acts on CLAUDE_CONFIG_DIR $n times, wanted 2
+     (one export on the claude-acp arm, one unset on the other)"; ok
+
+# --- FR-002: two entries, mode 700, a link and not a copy -------------
+c="$ISO/c-fr002"; mkdir -p "$c"
+cat > "$ISO/s-fr002.sh" <<'EOF'
+cd "$ISO_WORK"
+lane_config_dir
+EOF
+d=$(ISO_WORK="$ISO/work" GSP_CACHE="$c" iso "$ISO/s-fr002.sh") \
+  || fail "FR-002: lane_config_dir failed"
+[[ $d == "$c/lane-config/"* && -d $d ]] \
+  || fail "FR-002: lane_config_dir printed '$d'"; ok
+[[ $(stat -c %a "$d") == 700 ]] \
+  || fail "FR-002: the lane directory is mode $(stat -c %a "$d"), not 700"; ok
+got=$(cd "$d" && printf '%s ' $(ls -A | sort))
+[[ $got == '.credentials.json settings.json ' ]] \
+  || fail "FR-002: the lane directory holds '$got', wanted exactly
+     '.credentials.json settings.json'"; ok
+# H-04: a symlink to the host's live credential, never a copy of it.
+[[ -L "$d/.credentials.json" ]] \
+  || fail "FR-002: .credentials.json is not a symlink (H-04)"; ok
+[[ $(readlink -f "$d/.credentials.json") \
+   == "$(readlink -f "$ISO/home/.claude/.credentials.json")" ]] \
+  || fail "FR-002: the credential symlink does not resolve to the host's"; ok
+while IFS= read -r f; do
+  grep -qF 'fixture' "$f" \
+    && fail "FR-002: $f re-serialises the credential (H-04)"
+done < <(find "$d" -type f)
+ok
+# FR-004's offline half: the host root holds gsp-operator and the lane
+# root holds no skills/ at all - which is the whole of what the export
+# buys, and the gate can prove it because it makes no model call.
+[[ -f "$ISO/home/.claude/skills/gsp-operator/SKILL.md" ]] \
+  || fail "FR-004: the fixture host root holds no gsp-operator skill"; ok
+for stray in skills plugins CLAUDE.md settings.local.json; do
+  [[ -e "$d/$stray" ]] \
+    && fail "FR-004: the lane directory holds $stray"
+done
+ok
+
+# the same lane resolves to the same directory; another lane does not
+d2=$(ISO_WORK="$ISO/work" GSP_CACHE="$c" iso "$ISO/s-fr002.sh") \
+  || fail "FR-002: the second resolution failed"
+[[ $d2 == "$d" ]] || fail "FR-002: one lane resolved to two directories"; ok
+mkdir -p "$ISO/work2"
+d3=$(ISO_WORK="$ISO/work2" GSP_CACHE="$c" iso "$ISO/s-fr002.sh") \
+  || fail "FR-002: the second lane's resolution failed"
+[[ $d3 != "$d" ]] || fail "FR-002: two lanes share one config directory"; ok
+
+# --- FR-003: six deny paths for the file tools, and hooks off ---------
+python3 - "$d/settings.json" <<'PY' || fail "FR-003: settings.json"
+import json, sys
+s = json.load(open(sys.argv[1], encoding='utf-8'))
+deny = s['permissions']['deny']
+paths = ['.git/hooks/**', '.git/config', '.claude/**', '.goose/**',
+         '.codex/**', '.mcp.json']
+for p in paths:
+    for t in ('Write', 'Edit', 'NotebookEdit'):
+        rule = '%s(%s)' % (t, p)
+        assert rule in deny, 'missing deny rule %s' % rule
+assert s['disableAllHooks'] is True, s
+# nothing else: a settings file that also granted something would be a
+# second lever this document does not own (§0.2).
+assert set(s) == {'permissions', 'disableAllHooks'}, sorted(s)
+assert set(s['permissions']) == {'deny'}, sorted(s['permissions'])
+PY
+ok
+
+# FR-002: `gsp clean` sweeps it. Bare, with no review clone to find, so
+# no `gh` call is reachable from this case.
+env -i HOME="$ISO/home" PATH="/usr/bin:/bin" GSP_NO_DRIFT_CHECK=1 \
+  GSP_QUOTA=off GSP_ASBUILT_AUTO=0 GSP_METRICS_AUTO=0 GSP_SKEPTIC=off \
+  GSP_REPO=agabuza/goose-config GSP_MAIN="$ISO/main" \
+  GSP_REVIEWS="$ISO/reviews" GSP_CACHE="$c" \
+  bash "$repo/bin/gsp" clean >/dev/null 2>&1 \
+  || fail "FR-002: gsp clean failed"
+[[ -e "$c/lane-config" ]] \
+  && fail "FR-002: gsp clean left $c/lane-config behind"; ok
