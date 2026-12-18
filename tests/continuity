@@ -2431,7 +2431,7 @@ arm = re.compile(r'^[a-z"][a-z|"-]*\)$')
 allowed = {"review": {0, 3, 4, 5, 6, 8, 9, 125, 126},
            "fix": {0, 1, 3, 5, 6, 9, 125, 126},
            "loop": {0, 1, 3, 4, 5, 7, 9, 125, 126},
-           "specloop": {0, 1, 2, 4, 5, 6, 9, 125, 126}}
+           "specloop": {0, 1, 2, 3, 4, 5, 6, 9, 125, 126}}
 blocks, cur = {}, None
 for line in src:
     if arm.match(line):
@@ -2459,10 +2459,24 @@ for name, body in blocks.items():
     assert len(body) > 20, (name, len(body))
 seen = {int(m.group(1)) for body in blocks.values() for l in body
         for m in re.finditer(r'\b(?:exit|return) (\d+)\b', l)}
-# review) states 4 and 6; loop) states 0, 3 and 4; specloop) states 0
-# and 2. Everything else these four return comes from a helper (die,
-# die5, die6, die8, round_not_run) or from `exit "$run_rc"`.
+# review) states 4 and 6; loop) states 0, 3 and 4; specloop) states 0,
+# 2 and - since round 1 F1 - 3. Everything else these four return comes
+# from a helper (die, die5, die6, die8, round_not_run) or from
+# `exit "$run_rc"`.
 assert {0, 2, 3, 4, 6} <= seen, sorted(seen)
+# Round 1 F1: FR-025 gives 3 the same meaning on `loop` and `specloop`,
+# so BOTH DECIDE arms must literally exit it. `specloop` used to `break`
+# out of its while loop instead, falling off the end of the arm with no
+# exit of its own and colliding with 0. Pinned per block, because the
+# set assertion above is satisfied by `loop)` alone.
+call = re.compile(r'\bdecide_packet "')
+for name in ("loop", "specloop"):
+    body = blocks[name]
+    hits = [i for i, l in enumerate(body) if call.search(l)]
+    assert hits, name
+    for i in hits:
+        window = " ".join(body[i:i + 2])
+        assert re.search(r"\bexit 3\b", window), (name, body[i].strip())
 P25
 ok
 # 1 now means ONLY a usage error on these four, which is the first of the

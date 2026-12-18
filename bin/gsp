@@ -11489,7 +11489,13 @@ specloop)
     if (( sl_ready )); then
       ready_ack_write "$pr" READY "$(head_of "$br")"
     fi
-    if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
+    # Round 1 F1 (FR-025): `exit 3`, not `break`. A break fell out of the
+    # while loop to the end of this arm with no exit of its own, so a
+    # DECIDE packet returned whatever decide_packet's last `ls` left -
+    # 0 when a record was written - which the SAME list spends on
+    # "READY or nothing left open to act on". `loop)` already exits 3
+    # here (bin/gsp:11621); the two meanings are one per FR-025.
+    if is_decide "$ff"; then decide_packet "$pr" "$ff"; exit 3; fi
     if (( sl_ready )); then
       # FR-022: after ready_ack_write above, before the hand-off block.
       skeptic_gate specloop "$pr"
