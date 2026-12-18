@@ -301,7 +301,8 @@ def cmd_digest(args):
     # FR-007: a row if and only if the derived state is the owner-wait
     # state. FR-009: oldest current wait first, PR number the tie-break.
     rows = [r for r in recs if r["state"] == "waiting-on-owner"]
-    rows.sort(key=lambda r: (r["wait_start"] or "", int(r["pr"] or 0)))
+    rows.sort(key=lambda r: (r["wait_start"] == "", r["wait_start"],
+                             int(r["pr"] or 0)))
     print("=== waiting on you: %d of %d open PR(s) ==="
           % (len(rows), len(recs)))
     for r in rows:

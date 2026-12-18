@@ -246,6 +246,15 @@ grep -q 'review.submitted_at 2026-12-05T00:00:00' <<<"$dg" \
   || fail "FR-009 a re-entered wait kept its earlier interval: $dg"; ok
 grep -q 'waiting 13d' <<<"$dg" \
   || fail "FR-009 the age is not the current wait: $dg"; ok
+# A wait whose timestamp will not parse is genuinely unordered, so it
+# sorts LAST rather than ahead of every dated wait (FR-009).
+dg=$(odigest "[$(ev 70 '{"owner": [{"round": 2, "id": "F1",
+       "title": "ask", "raised_at": "not-a-timestamp",
+       "raised_from": "comment"}]}'),
+               $(ev 71 '{"named": [{"id": "OD-A", "open": true}],
+                          "created_at": "2026-12-10T00:00:00Z"}')]")
+[[ $(grep -o '#7[01]' <<<"$dg" | tr '\n' ' ') == '#71 #70 ' ]] \
+  || fail "FR-009 an unparsed wait start did not sort last: $dg"; ok
 
 # --- FR-010: one open-item parser, and it is gsp decide's -------------
 # gsp-owner reads `gsp decide`'s own owner[] array and the open flag

@@ -271,17 +271,9 @@ source "$here/hygiene"
 # them.
 source "$here/amendment"
 
-# ENS-GSP-OWNER-001 owner-state, `gsp waiting` and owner-notification
-# cases, sourced immediately after the amendment suite: FR-010 binds this
-# unit's open-item reading to that unit's `gsp decide` gatherer and to
-# `decision_is_open`, and A3's one additive field lands in the very
-# module tests/amendment gates - so the two belong next to each other.
-# Ahead of the corpus cases for the reason every suite above it is: this
-# file stops at its first failure, and the predicate table, the digest
-# ordering and the one send path must not sit behind an unrelated red.
-# Every case is offline (FR-012): the evidence is JSON fixtures under
-# $tmp, `gh` and `goose` are shims that fail the suite if the digest
-# reaches a write or a model, and no case reads the live cache.
+# ENS-GSP-OWNER-001 FR-010: owner-state, `gsp waiting` and
+# owner-notification cases, sourced after amendment (shares its
+# fixtures) and ahead of the corpus suites, so a red here is never hidden.
 source "$here/owner"
 
 # ENS-GSP-PROV-001 provenance/cache-janitor cases, same placement and the
