@@ -46,9 +46,9 @@ RE_OLD = re.compile(r'^.*\.old\.\d+$')
 # --check` prints, and the only lines of its output this heading reads.
 RE_MANIFEST = re.compile(r'^(\S+)\t(missing|content-differs)$')
 TERMINAL = ("MERGED", "CLOSED")
-# FR-020: cockpit's own terminal lifecycles, which carry health
-# `not-applicable` rather than `dead`.
-DONE_LIFECYCLES = ("finished", "needs-owner", "failed")
+# FR-020: the four lifecycle values the clause names - cockpit's three
+# terminal ones plus `orphaned`, the litter class this unit retires.
+DONE_LIFECYCLES = ("finished", "needs-owner", "failed", "orphaned")
 
 
 def stale_hours() -> int:

@@ -823,12 +823,20 @@ doc_lane_alive wt-live "$D/wt/pr-live"
 for n in 7 8 9 10; do doc_repo "$D/reviews/review-pr$n"; done
 printf 'uncommitted\n' > "$D/reviews/review-pr7/scratch.txt"
 doc_lane_alive clone-live "$D/reviews/review-pr10"
-# FR-020's three lane run directories, beside the two live ones above.
-for t in lane-zombie lane-running lane-fresh; do mkdir -p "$D/lanes/$t"; done
+# FR-020's four lane run directories, beside the two live ones above.
+for t in lane-zombie lane-running lane-fresh lane-orphaned; do
+  mkdir -p "$D/lanes/$t"
+done
 printf 'DONE\nexit=7\n' > "$D/lanes/lane-zombie/status"
 printf 'launch: gsp=%s\n' "$D/lanegsp" > "$D/lanes/lane-zombie/log"
 printf 'DONE\nexit=7\n' > "$D/lanes/lane-fresh/status"
 printf 'launch: gsp=%s\n' "$D/lanegsp" > "$D/lanes/lane-fresh/log"
+# FR-020's fourth lifecycle value: a supervisor that died before it
+# could append a DONE line, beside a pid that cannot be live - the
+# same `orphaned` shape tests/cockpit's own orph-p239 fixture uses.
+: > "$D/lanes/lane-orphaned/status"
+printf '%s\n' 2147483646 > "$D/lanes/lane-orphaned/pid"
+printf 'launch: gsp=%s\n' "$D/lanegsp" > "$D/lanes/lane-orphaned/log"
 mkdir -p "$D/lanes/lane-zombie.old.1700000000"
 printf 'DONE\nexit=0\n' > "$D/lanes/lane-zombie.old.1700000000/status"
 # a `running` lane: a real backgrounded process named by its own pid
@@ -840,7 +848,7 @@ printf '%s' "$doc_run_pid" > "$D/lanes/lane-running/pid"
 printf 'launch: gsp=/absent/gsp\n' > "$D/lanes/lane-running/log"
 : > "$D/lanes/lane-running/status"
 touch -d '-72 hours' "$D/lanes/lane-zombie" "$D/lanes/lane-running" \
-  "$D/lanes/lane-zombie.old.1700000000"
+  "$D/lanes/lane-orphaned" "$D/lanes/lane-zombie.old.1700000000"
 
 cat > "$D/prlist.json" <<JSON
 [
@@ -935,6 +943,10 @@ grep -q "kept $D/lanes/lane-running (live)" "$D/rep1.out" \
   || fail "FR-020 a running lane was not kept as 'live'"; ok
 grep -q "kept $D/lanes/lane-fresh (not yet 48 hours old)" "$D/rep1.out" \
   || fail "FR-020 a 1h needs-owner lane reason wrong"; ok
+# FR-020's fourth lifecycle value, reported under its own word
+grep -q "would remove $D/lanes/lane-orphaned (orphaned)" "$D/rep1.out" \
+  || fail "FR-020 an orphaned 72h lane was not zombie-eligible:
+$(cat "$D/rep1.out")"; ok
 # the cockpit audit log is a file, not a lane, and is never a target
 grep -q 'cockpit-audit.log' "$D/rep1.out" \
   && fail "FR-020 named \$GSP_CACHE/cockpit-audit.log as a target"; ok
@@ -989,6 +1001,8 @@ ok
   || fail "FR-023 --fix kept the needs-owner lane"; ok
 [[ ! -d "$D/lanes/lane-zombie.old.1700000000" ]] \
   || fail "FR-020 --fix left the .old.<digits> attempt behind"; ok
+[[ ! -d "$D/lanes/lane-orphaned" ]] \
+  || fail "FR-020 --fix kept the orphaned lane"; ok
 [[ -d "$D/lanes/lane-running" ]] \
   || fail "FR-023 --fix removed a running lane"; ok
 [[ -d "$D/lanes/lane-fresh" ]] \
