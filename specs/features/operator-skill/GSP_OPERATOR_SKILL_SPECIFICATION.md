@@ -538,8 +538,8 @@ live subscriptions.** Same host, this worktree's `HEAD` (`8383dd3`).
   `dashscope_configured` (`:483`), so `GSP_DASHSCOPE=0` leaves the
   Codex seat alone. The committed profiles pin reviewers explicitly, so
   the rotation is bypassed either way (`bin/gsp:1525`) — but the root
-  `README.md`'s "two seats … alternating round-robin" sentence
-  (`README.md:13-15`) is now false, which is what FR-021 corrects. The
+  `docs/REFERENCE.md`'s "two seats … alternating round-robin" sentence
+  (`docs/REFERENCE.md:13-15`) is now false, which is what FR-021 corrects. The
   `Peer` tier row (`:38`) is false for the same reason, but it sits in
   a lower dated layer of the file, below the `# Goose setup` heading;
   FR-021 supersedes it from the top rather than editing it, and says
@@ -602,7 +602,7 @@ Also in scope, from v1.0.2 and bounded by §0.1: the `settings` pin
 pair, the one `description:` sentence naming it, and the `version:`
 line of `recipes/spec-author.yaml`, `recipes/spec-draft.yaml` and
 `recipes/docs.yaml` (§4.13 FR-020); a dated note at the top of the root
-`README.md`'s model-routing section (FR-021); and a one-sentence
+`docs/REFERENCE.md`'s model-routing section (FR-021); and a one-sentence
 amendment to ENS-GSP-HYG-001 FR-004's acceptance with its change file
 (FR-020).
 
@@ -1485,7 +1485,7 @@ file present (§4.11's final case).
   reserves that for its own phase). FR-021's dated note at the top of
   the model-routing section is §0.3's correction case, not the split,
   and no historic section is edited — including the `Peer` tier row at
-  `README.md:38`, which this mode falsifies and FR-021 supersedes from
+  `docs/REFERENCE.md:38`, which this mode falsifies and FR-021 supersedes from
   the top instead of correcting in place.
 - A fourth script, or any script that can merge (§0.5).
 - Teaching `sync-goose-config`'s export direction about `skills/`: the
@@ -1587,8 +1587,8 @@ This specification is satisfied when:
 11. The ENS-GSP-HYG-001 FR-004 acceptance amendment FR-020 obliges is
     in the same PR, with its change file, and changes no other sentence
     of that document.
-12. FR-021's note is the only change to the root `README.md`, and both
-    README headings FR-003 points at still resolve.
+12. FR-021's note is the only change to the root `docs/REFERENCE.md`, and both
+    `docs/REFERENCE.md` headings FR-003 points at still resolve.
 13. `references/upstream-brainstorm.md` is reachable from `SKILL.md`,
     `tests/skill` passes with it present including FR-019's five
     checks, no `concepts_brief.md` is committed, and `.gitignore` is

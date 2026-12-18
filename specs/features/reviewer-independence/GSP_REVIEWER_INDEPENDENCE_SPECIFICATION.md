@@ -43,9 +43,9 @@ and the constitution's H-01, H-02, H-05, H-06 and P-01.
 
 Today `gsp` chooses a reviewer by configuration and hopes. The README
 states the rule as an invariant — "the reviewer must never be the model
-that wrote the code in that PR" (`README.md:412-414`) — and then says,
+that wrote the code in that PR" (`docs/REFERENCE.md:412-414`) — and then says,
 in a block quote directly beneath it, that nothing enforces it
-(`README.md:417`). This unit makes the rule a check in code, at the one
+(`docs/REFERENCE.md:417`). This unit makes the rule a check in code, at the one
 place in `bin/gsp` whose own comment already claims to be that check.
 
 What it must not change: the ladder's composition and order
@@ -275,7 +275,7 @@ requires; the rest make the case larger, not smaller.
    `GSP_NO_FALLBACK` does not cut, and §4.11 sets it in both profiles.
    The author roles keep `GSP_NO_FALLBACK`'s meaning exactly:
    park/wait is the right answer for a writer, because a writer that
-   swaps vendor silently is the defect `README.md:421-425` records.
+   swaps vendor silently is the defect `docs/REFERENCE.md:421-425` records.
 
 ### 0.6 What the implementing PR may not quietly widen
 
@@ -289,7 +289,7 @@ requires; the rest make the case larger, not smaller.
   of FR-007 read no `_FALLBACK_` variable, and `GSP_NO_FALLBACK=1`
   leaves their `rungs` rung 0 alone, byte for byte as today. An
   implementing change that gives a writer a silent vendor swap has
-  broken the thing `README.md:421-425` records, not implemented
+  broken the thing `docs/REFERENCE.md:421-425` records, not implemented
   FR-020.
 - No write to the circuit. A rung dropped for independence is not a
   rung that failed, and FR-012 states that as a prohibition: no
@@ -323,7 +323,7 @@ Where this goes further than EGM: EGM isolates a reviewer by giving the
 conversation and not at all against a model's own blind spots. This unit
 checks the **model family in code at rung selection**, so neither a
 caller pin nor a fallback can collapse independence — which is precisely
-the collapse `README.md:417-425` records and nothing currently prevents.
+the collapse `docs/REFERENCE.md:417-425` records and nothing currently prevents.
 
 ## 1. Purpose
 
@@ -352,7 +352,7 @@ away:
    by Terra and then checked twice by Terra, on the default path, with
    no flag set.
 2. **The fallback path.** An author role whose own rungs are spent walks
-   onto the reviewer's model. `README.md:421-425` records the near miss:
+   onto the reviewer's model. `docs/REFERENCE.md:421-425` records the near miss:
    authoring PR #98, `spec-author` hit three transient errors on
    `chatgpt_codex/gpt-5.6-luna` and fell to
    `claude-acp/claude-sonnet-5[1m]`; had the reviewer's ladder fallen
@@ -922,8 +922,8 @@ A caller that drives rounds MUST treat that return exactly as it treats
 a reviewer failure: `loop`, `specloop` and `specnew` halt, the round is
 not counted, no findings file is written, nothing is posted, and the
 verdict is never READY. Zero `goose run` calls are made and zero tokens
-are spent. This is the behaviour `README.md:413-414` already asks for —
-"skip the round rather than let one model review its own branch" — and
+are spent. This is the behaviour `docs/REFERENCE.md:413-414` already asks for
+— "skip the round rather than let one model review its own branch" — and
 EGM's "fail loudly, never degrade silently" (§0.7).
 
 `GSP_NO_FALLBACK=1` reaches this arm by construction: `rungs` is then
@@ -1145,7 +1145,7 @@ refuses with an independence incident is not a broken reviewer; the fix
 is to give the ladder a rung outside the author's family (or to
 authorise the owner's call on the vendor), never to re-run with a pin,
 which is filtered. Evidence: this document's §2 and
-`README.md:417-425`. That file is ENS-GSP-SKILL-001's (§4.8 of it), and
+`docs/REFERENCE.md:417-425`. That file is ENS-GSP-SKILL-001's (§4.8 of it), and
 its own preamble already provides for this: "a run that measures an
 eighth adds a row here and a change file".
 
@@ -1154,7 +1154,7 @@ the counter is read. `balanced_rungs` increments
 `$CACHE/rr-<recipe>.count` while composing the rung list
 (`bin/gsp:488-493`), which is before the filter at `bin/gsp:1543`, so a
 seat this unit drops has already been counted and the measured 50/50
-parity of `README.md:60-72` drifts by one tick per filtered seat. The
+parity of `docs/REFERENCE.md:60-72` drifts by one tick per filtered seat. The
 implementing change MUST add a comment at `balanced_rungs` stating that,
 and MUST NOT move the increment. The risk is **accepted**: moving the
 increment behind the filter would couple a parity counter to a ledger
@@ -1485,7 +1485,7 @@ variable; and the existing writer/checker overlap fixture
   and both keep their committed values in both profiles (FR-024).
 - Giving the author roles a fallback rung. FR-020 is bounded to the
   checking roles, and a writer that swaps vendor silently stays the
-  defect `README.md:421-425` records (§0.6).
+  defect `docs/REFERENCE.md:421-425` records (§0.6).
 - A second fallback rung, or a fallback ladder. FR-020 appends exactly
   one rung per checking role; an operator who wants more sets
   `GSP_NO_FALLBACK=0` and gets the ladder, which is what that variable
@@ -1515,7 +1515,7 @@ The first is *unmeasurable before*, not zero: that is the finding. With
 no per-branch author record (§2) the question cannot be asked of the
 existing logs at all, which is why the problem statement's own evidence
 for the collapse is a near miss reconstructed by hand
-(`README.md:421-425`) rather than a count. After this unit the question
+(`docs/REFERENCE.md:421-425`) rather than a count. After this unit the question
 is a `grep` over `fallback.log` for `skip-independence` and over posted
 bodies for `independence: `.
 

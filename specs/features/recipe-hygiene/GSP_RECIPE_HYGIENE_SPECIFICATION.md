@@ -118,9 +118,9 @@ leaves `gsp`'s own fallback ladder as config.yaml's only routing authority.
   explicit CLI flag — `bin/gsp:1138-1139,1144-1145`:
   `${prov:+--provider "$prov"} ${mdl:+--model "$mdl"}` — on every single
   `goose run` call, never relying on `config.yaml`'s provider-level default
-  to redirect anything. `README.md:74` already documents the rule this
+  to redirect anything. `docs/REFERENCE.md:74` already documents the rule this
   relies on: "An explicit `GSP_*_PROVIDER`/`_MODEL` still wins outright."
-  `README.md:78-125` ("Redirection to Alibaba when Codex or Claude hit
+  `docs/REFERENCE.md:78-125` ("Redirection to Alibaba when Codex or Claude hit
   quota") is the one place in this repository that currently documents
   `config.yaml`'s `fallback_provider`/`fallback_model` keys as a second,
   independent routing layer; no other file references either key
