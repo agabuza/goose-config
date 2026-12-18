@@ -193,6 +193,7 @@ declare -A SUBCMD_USAGE=(
   [body]='usage: gsp body <spec-file> "<what>" <spec-pr> [gate-label]
      [entry-point]   (local, free)'
   [decide]='usage: gsp decide <pr>   (local, free, read-only)'
+  [waiting]='usage: gsp waiting   (local, free, read-only)'
   [coverage]="usage: gsp coverage <pr> [round]
      Compares a review round's findings against the round comment that claims
      to have addressed them. Local and free - run it before believing a round.
@@ -464,6 +465,10 @@ ready_ack_write() {   # ready_ack_write <pr> <verdict> <sha>
   printf 'verdict=%s\nsha=%s\nacked=%s\n' "$2" "${3:-}" "$(date -Is)" \
     > "$f.tmp.$$"
   mv "$f.tmp.$$" "$f"
+  # ENS-GSP-OWNER-001 FR-014: trigger 1, from the one site that writes
+  # the ack - so every arm reaching READY notifies once and none of them
+  # repeats the condition (§0.3: the ack is the event source only).
+  owner_notify "$1" ready-for-owner-merge "${3:-}"
 }
 
 ready_ack_sha() {   # ready_ack_sha <pr> -> the acked sha, or empty
@@ -3529,6 +3534,11 @@ decision_is_open() {   # decision_is_open <raw-state-or-empty>
 
 decide_packet() {   # decide_packet <pr> <findings-file>
   local pr=$1 f=$2
+  # ENS-GSP-OWNER-001 FR-014: trigger 2. A1's S1 is this escalation -
+  # "already the thing that halts every loop and prints the owner's
+  # decision list" - so the state is waiting-on-owner here by the
+  # accepted table, with nothing re-derived.
+  owner_notify "$pr" waiting-on-owner
   echo ""
   echo "=== ROUND BUDGET SPENT on #$pr - owner decision needed (ENS-WORKFLOW-001 §2.3) ==="
   grep -E '^### F[0-9]+ - (BLOCKER|MAJOR)' "$f" | sed 's/^### /  /' || echo "  (no BLOCKER/MAJOR titles found in $f)"
@@ -3903,6 +3913,18 @@ if [[ -z $DECIDE_LIB ]]; then
     if [[ -r $_k ]]; then DECIDE_LIB=$_k; break; fi
   done
 fi
+
+# ENS-GSP-OWNER-001: the owner-state table (FR-001..FR-003), the digest
+# ordering (FR-007..FR-009) and the notification dedup key set
+# (FR-013..FR-017). Data-structure work, so it lives in Python under
+# libexec/ (H-02), found through the two locations every helper uses and
+# through NO new `GSP_*` override - the same shape gsp-status-prs took
+# after ENS-GSP-SKEPTIC-001 FR-043 froze that namespace.
+OWNER_LIB=
+for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-owner" \
+          "$HOME/.local/libexec/gsp-owner"; do
+  if [[ -r $_k ]]; then OWNER_LIB=$_k; break; fi
+done
 
 # ENS-GSP-SKEPTIC-001 FR-013: the Skeptic's parse/filter/render/record
 # helper, resolved by the same convention and invoked the same way -
@@ -4518,6 +4540,10 @@ for i, p in enumerate(d.get("envelope", {}).get("points") or [], 1):
   skeptic_rec resolve "$pr" "$head" --answered parked \
     --detail "parked by $arm at ${head:0:12}" >/dev/null
   incident skeptic-parked "$arm pr#$pr" parked "head=${head:0:12}"
+  # ENS-GSP-OWNER-001 FR-014: trigger 3, read from the per-head record's
+  # own park site. This unit writes nothing here and dedups elsewhere
+  # (§0.3, FR-016).
+  owner_notify "$pr" skeptic-reconsider "$head"
   skeptic_parked_report "$arm" "$pr" "$head"
 }
 # FR-036: the operator-facing report, which lists every parked PR by
@@ -4906,6 +4932,155 @@ state_pr_list() {
     || die "cannot list open PRs for $REPO"
   STATE_PR_LIST_SET=1
   printf '%s' "$STATE_PR_LIST"
+}
+
+# ENS-GSP-OWNER-001 FR-007: `gsp waiting`'s one enumeration, in the call
+# shape state_pr_list uses above and memoised the same way. The field set
+# differs by two: A3's wait clock dates an S5 signal from `createdAt`, and
+# §10.2's message carries `url`. Neither is derivable from the three
+# fields above, and asking for them here costs no second call (FR-011).
+OWNER_PR_LIST=''; OWNER_PR_LIST_SET=''
+owner_pr_list() {
+  [[ -n $OWNER_PR_LIST_SET ]] && { printf '%s' "$OWNER_PR_LIST"; return 0; }
+  OWNER_PR_LIST=$(gh pr list --repo "$REPO" --state open \
+      --json number,title,url,createdAt \
+      -q '.[] | [.number, .createdAt, .url, .title] | @tsv') \
+    || die "cannot list open PRs for $REPO"
+  OWNER_PR_LIST_SET=1
+  printf '%s' "$OWNER_PR_LIST"
+}
+
+# The newest findings file for a PR, chosen the way last_verdict chooses
+# it (sort -V, not mtime) and silent when no round has been reviewed -
+# latest_findings dies instead, and an absent round is FR-002's missing
+# evidence, not a stop.
+owner_findings_file() {   # owner_findings_file <pr>
+  local pr=$1
+  shopt -s nullglob
+  local files=("$CACHE"/pr"$pr"-round*.md)
+  shopt -u nullglob
+  (( ${#files[@]} )) || return 0
+  printf '%s\n' "${files[@]}" | sort -V | tail -1
+}
+
+# FR-001/FR-010: one evidence object per open PR, gathered HERE because
+# every reader this unit must reuse already lives here - last_verdict,
+# is_decide, case_rounds_done, decisions_for_body/decision_is_open and
+# libexec/gsp-decide itself. libexec/gsp-owner owns the table, not the
+# reading, so no second parser of review prose exists (FR-010).
+owner_evidence() {   # owner_evidence <pr> <created-at> <url> <title>
+  local pr=$1 created=$2 url=$3 title=$4
+  local ff jf vj dj verdict suffix rounds done cj cread named line raw
+  ff=$(owner_findings_file "$pr")
+  verdict=$(last_verdict "$pr" 2>/dev/null || true)
+  suffix=false; vj=''
+  if [[ -n $ff ]]; then
+    is_decide "$ff" && suffix=true
+    jf="${ff%.md}.json"
+    vj=$(json_verdict_field "$jf" verdict 2>/dev/null || true)
+  fi
+  # FR-012: read-only. A gatherer that cannot answer is missing
+  # evidence (FR-006), never a guessed state.
+  if dj=$(python3 "$DECIDE_LIB" --repo "$REPO" --pr "$pr" \
+            --cache "$CACHE" 2>/dev/null); then
+    rounds=$(python3 -c 'import json, sys
+print(json.dumps(json.load(sys.stdin).get("rounds") or {}))' <<<"$dj") \
+      || rounds='{}'
+  else
+    dj=''; rounds='{}'
+  fi
+  done=$(case_rounds_done "$pr" 2>/dev/null || echo 0)
+  # FR-003: an absent or unreadable case file is unknown for this PR,
+  # never evidence that nothing is outstanding.
+  cread=true
+  if ! cj=$(gsp_case "$pr" show --json 2>/dev/null); then cread=false; cj=''
+  fi
+  # FR-010/S5: the ids the body names, open per decision_is_open, which
+  # delegates to gsp-spec-index's own STATUS_MAP. No literal state list.
+  named=''
+  local bf; bf=$(pr_body_file "$pr")
+  if [[ -s $bf ]]; then
+    while IFS= read -r line; do
+      [[ -n $line ]] || continue
+      raw=$(sed -nE 's/.*state=([A-Za-z]+).*/\1/p' <<<"$line")
+      if [[ -z $raw && $line == id:* ]]; then
+        raw=$(record_state "${line#id: }")
+      fi
+      local nid; nid=$(grep -oE '\b(OD|DEC)-[A-Z0-9][A-Z0-9-]*[A-Z0-9]\b' \
+        <<<"$line" | head -1)
+      [[ -n $nid ]] || continue
+      if decision_is_open "$raw"; then
+        named+="$nid"$'\t'"true"$'\n'
+      else
+        named+="$nid"$'\t'"false"$'\n'
+      fi
+    done <<<"$(decisions_for_body "$bf" 2>/dev/null || true)"
+  fi
+  OWNER_EV_PR=$pr OWNER_EV_TITLE=$title OWNER_EV_URL=$url \
+  OWNER_EV_CREATED=$created OWNER_EV_VERDICT=$verdict \
+  OWNER_EV_VJ=$vj OWNER_EV_SUFFIX=$suffix OWNER_EV_DONE=$done \
+  OWNER_EV_ROUNDS=$rounds OWNER_EV_CREAD=$cread OWNER_EV_CASE=$cj \
+  OWNER_EV_DECIDE=$dj OWNER_EV_NAMED=$named \
+  OWNER_EV_CASEPATH="$CACHE/case/pr$pr.json" \
+  python3 -c '
+import json, os
+ev = {
+    "pr": int(os.environ["OWNER_EV_PR"]),
+    "title": os.environ["OWNER_EV_TITLE"],
+    "url": os.environ["OWNER_EV_URL"],
+    "created_at": os.environ["OWNER_EV_CREATED"],
+    "verdict": os.environ["OWNER_EV_VERDICT"],
+    "verdict_json": os.environ["OWNER_EV_VJ"],
+    "decide_suffix": os.environ["OWNER_EV_SUFFIX"] == "true",
+    "rounds_done": int(os.environ["OWNER_EV_DONE"] or 0),
+    "round_at": json.loads(os.environ["OWNER_EV_ROUNDS"] or "{}"),
+    "case_readable": os.environ["OWNER_EV_CREAD"] == "true",
+    "case_path": os.environ["OWNER_EV_CASEPATH"],
+    "decide_readable": bool(os.environ["OWNER_EV_DECIDE"]),
+    "case_decisions": [], "owner": [], "named": [],
+}
+case = os.environ["OWNER_EV_CASE"]
+if case:
+    try:
+        ev["case_decisions"] = json.loads(case).get("decisions") or []
+    except ValueError:
+        ev["case_readable"] = False
+dec = os.environ["OWNER_EV_DECIDE"]
+if dec:
+    try:
+        ev["owner"] = json.loads(dec).get("owner") or []
+    except ValueError:
+        ev["decide_readable"] = False
+for row in os.environ["OWNER_EV_NAMED"].splitlines():
+    if not row.strip():
+        continue
+    nid, _, flag = row.partition("\t")
+    ev["named"].append({"id": nid, "open": flag == "true"})
+print(json.dumps(ev))'
+}
+
+# FR-013/FR-016/FR-017: the ONE send path. Every trigger goes through it,
+# it dedups on (pr, trigger, head) in the one cache log, and a delivery
+# that fails is logged and abandoned - never retried, so nothing here
+# reaches the outbox (FR-016). Best-effort by contract: a missing helper,
+# an unreadable PR or a hook that hangs must never fail or delay the
+# command that fired it, so every path below returns 0.
+owner_notify() {   # owner_notify <pr> <trigger> [head]
+  local pr=$1 trigger=$2 head=${3:-} title url
+  [[ -n ${OWNER_LIB:-} && -r ${OWNER_LIB:-} ]] || return 0
+  # Unset by default (FR-017), and the whole path stays off with it -
+  # no GitHub read, no log, no subprocess.
+  [[ -n ${GSP_NOTIFY_HOOK:-} ]] || return 0
+  [[ -n $head ]] || head=$(current_head "$pr" 2>/dev/null || true)
+  [[ -n $head ]] || return 0
+  # §10.2: exactly four fields, and the two that are not already here
+  # come from one read-only lookup.
+  IFS=$'\t' read -r title url < <(gh pr view "$pr" --repo "$REPO" \
+    --json title,url -q '[.title, .url] | @tsv' 2>/dev/null || true)
+  python3 "$OWNER_LIB" notify --cache "$CACHE" --pr "$pr" \
+    --trigger "$trigger" --head "$head" --title "${title:-}" \
+    --url "${url:-}" || true
+  return 0
 }
 
 # FR-011: the committed queue's column set is opt-in per repository, keyed
@@ -6647,6 +6822,32 @@ gsp_exit_retro() {
 }
 [[ -n $cmd ]] && trap gsp_exit_retro EXIT
 case "$cmd" in
+
+waiting)
+  # ENS-GSP-OWNER-001 §6, FR-007..FR-009: one digest over every PR
+  # GitHub currently reports open, one row per PR whose derived state is
+  # the owner-wait state, oldest current wait first. Local and free - no
+  # model call, no write to any PR, no merge (FR-012) - and it adds no
+  # store: every value is derived per invocation (FR-011).
+  subcmd_help waiting "${1:-}"
+  [[ $# -eq 0 ]] || die "usage: gsp waiting   (got: $*)"
+  [[ -n ${OWNER_LIB:-} ]] || die "libexec/gsp-owner is missing"
+  [[ -n ${DECIDE_LIB:-} && -r ${DECIDE_LIB:-} ]] \
+    || die "libexec/gsp-decide is missing"
+  wait_ev=$(mktemp "${TMPDIR:-/tmp}/gsp-waiting.XXXXXX")
+  printf '[' > "$wait_ev"
+  wait_first=1
+  while IFS=$'\t' read -r wn wcreated wurl wtitle; do
+    [[ -n $wn ]] || continue
+    (( wait_first )) || printf ',' >> "$wait_ev"
+    wait_first=0
+    owner_evidence "$wn" "$wcreated" "$wurl" "$wtitle" >> "$wait_ev"
+  done <<<"$(owner_pr_list | sort -k1,1n)"
+  printf ']' >> "$wait_ev"
+  python3 "$OWNER_LIB" digest --evidence "$wait_ev"
+  command rm -f "$wait_ev"
+  exit 0
+  ;;
 
 retro)
   # A retrospective over an arbitrary window, independent of any one command.
@@ -11314,6 +11515,13 @@ rather than fighting the shell over quotes.
   gsp decide   <pr>             every open OWNER finding and named OD-*/
                                 DEC-* id for this PR, from every round
                                 posted on it, in one sitting (local, free)
+  gsp waiting                   every open PR whose state is waiting on
+                                you, oldest current wait first: the PR
+                                number, the wait age and its timestamp
+                                source, every still-open decision id and
+                                one line of what is asked. Derived on
+                                demand from GitHub and the existing case
+                                file - no store (local, free, read-only)
   gsp review   <pr> [focus]     code reviewer -> findings (cloud, read-only)
   gsp fix      <pr> [file]      resolve, gate, push, comment (cloud)
   gsp impl     <spec> "<what>" <branch>   first push (cloud)
@@ -11741,6 +11949,20 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            ~/.local/libexec/gsp-amendment)
      GSP_DECIDE_LIB=<path>     the `gsp decide` gatherer (default
                            ~/.local/libexec/gsp-decide)
+     GSP_NOTIFY_HOOK=<path>    ENS-GSP-OWNER-001 FR-017: the ONE owner
+                           notification channel, unset by default. The
+                           executable is run with four arguments and no
+                           others - the PR number, its title, the
+                           trigger name and its URL - on each of three
+                           triggers (ready-for-owner-merge,
+                           waiting-on-owner, a Skeptic RECONSIDER), at
+                           most once per PR, trigger and head. A
+                           non-zero exit, a missing hook or a hang past
+                           a bounded timeout is logged and abandoned and
+                           never fails or delays the command that fired
+                           it. Its target is local configuration: no
+                           credential, token or topic name is committed
+                           (FR-018)
      GSP_DECISIONS="<ids>"     decision ids for the `Decisions:` line `gsp body` emits
      GSP_FIX_PROVIDER/_MODEL      fixer (default claude-sonnet-5[1m]); with no
                            GSP_IMPL_*/GSP_SPEC_WRITE_* set it still moves all

@@ -1,0 +1,438 @@
+#!/usr/bin/env python3
+"""Owner state, the `gsp waiting` digest and owner notification
+(ENS-GSP-OWNER-001 FR-001..FR-003, FR-007..FR-009, FR-013..FR-018).
+
+Three jobs, one module, because all three are the same data-structure
+work H-02 keeps out of `bin/gsp`: a first-match-wins predicate table,
+an ordering over derived timestamps, and a dedup key set.
+
+`bin/gsp` gathers the evidence - it owns every reader this unit is
+required to reuse (`last_verdict`, `is_decide`, `case_rounds_done`,
+`decisions_for_body`/`decision_is_open`, and `libexec/gsp-decide`
+itself) - and hands it here as one JSON object per PR. FR-010 is why
+the gathering stays there: a second parser of review prose in this
+file would be a second truth.
+
+    python3 libexec/gsp-owner state  --evidence <file|->
+    python3 libexec/gsp-owner digest --evidence <file|->
+    python3 libexec/gsp-owner notify --cache <dir> --pr N --trigger T \
+        --head H --title S --url U
+
+`state` prints one JSON object; `digest` prints the §6 text over a JSON
+array of them; `notify` is FR-013/FR-016/FR-017's one send path.
+
+The evidence object, per open PR:
+
+    {"pr": 272, "title": "...", "url": "...",
+     "created_at": "2026-12-16T09:00:00Z",
+     "verdict": "ISSUES: 3 - DECIDE", "verdict_json": "",
+     "decide_suffix": true, "rounds_done": 2,
+     "round_at": {"1": "2026-12-16T09:30:00Z"},
+     "case_readable": true,
+     "case_decisions": [{"id": "D-a1", "first_round": 2, "last_seen": 2,
+                         "question": "..."}],
+     "decide_readable": true,
+     "owner": [{"round": 1, "id": "F1", "title": "...",
+                "raised_at": "...", "raised_from": "review"}],
+     "named": [{"id": "OD-X-001", "open": true}]}
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+# A1: the whole state vocabulary FR-001 restricts the evaluator to.
+# `unknown` is named here so FR-003's result is inside it.
+STATES = ("waiting-on-owner", "unknown", "ready-for-owner-merge",
+          "active")
+
+# FR-014: the three triggers, and the only three. An unlisted condition
+# is refused here rather than at any call site, so no caller can invent
+# a fourth.
+TRIGGERS = ("ready-for-owner-merge", "waiting-on-owner",
+            "skeptic-reconsider")
+
+# A2's accepted label strings, present for one reason only: FR-008 says
+# a digest row never names one, and §5.2 keeps the projection retired.
+# This module writes no label; it redacts these literals out of
+# evidence-derived text so the "never a label" property is real and not
+# just unexercised.
+MANAGED_LABELS = ("gsp:active", "gsp:waiting-on-owner",
+                  "gsp:ready-for-owner-merge")
+
+# FR-016: the one dedup log, keyed (pr, trigger, head), written only by
+# this unit under $GSP_CACHE and never committed. Not a queue - a failed
+# delivery is abandoned, not replayed (FR-017).
+NOTIFY_LOG = "owner-notify.log"
+
+# FR-002: the verdict is read as written. These are the only forms the
+# accepted table names; anything else, absent included, is missing
+# evidence under FR-006 and never the active-work state.
+READY_RE = re.compile(r'^`?READY( - DECIDE)?`?$')
+ISSUES_RE = re.compile(r'^`?ISSUES: \d+')
+
+# A3: the three timestamp sources, named in the output per FR-009.
+SRC_REVIEW = "review.submitted_at"
+SRC_COMMENT = "comment.created_at"
+SRC_PR = "pr.created_at"
+
+NONE_RECORDED = "none recorded"
+
+
+def _no_label(text):
+    """FR-008: a row never prints a managed label string."""
+    out = text or ""
+    for lab in MANAGED_LABELS:
+        out = out.replace(lab, "[label]")
+    return out
+
+
+def _one_line(text):
+    """FR-008's ask is one line. A blank ask is not an ask."""
+    s = " ".join((text or "").split())
+    return s
+
+
+def parse_iso(value):
+    """A GitHub timestamp -> aware datetime, or None when unreadable."""
+    s = (value or "").strip()
+    if not s:
+        return None
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        d = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=timezone.utc)
+    return d
+
+
+def verdict_kind(ev):
+    """-> 'ready' | 'active' | '' (not a form the table names)."""
+    v = (ev.get("verdict") or "").strip()
+    if READY_RE.match(v):
+        return "ready"
+    if ISSUES_RE.match(v):
+        return "active"
+    return ""
+
+
+def signals(ev):
+    """A1's S1-S5, each evaluated independently. One holding settles
+    `waiting-on-owner` by itself; sufficiency is per conclusion, not
+    global, so nothing here looks at readability."""
+    out = []
+    # S1 - a trailing ` - DECIDE`, exactly as is_decide reads it. The
+    # caller runs is_decide; this is its answer, not a second regex.
+    if ev.get("decide_suffix"):
+        out.append("S1")
+    # S2 - NEEDS_FRONTIER as the verdict value, from the JSON sidecar.
+    if (ev.get("verdict_json") or "").strip() == "NEEDS_FRONTIER":
+        out.append("S2")
+    # S3 - any item in `gsp decide`'s own owner[] array.
+    if ev.get("owner"):
+        out.append("S3")
+    # S4 - a case-file decisions[] entry the newest reviewed round is
+    # still re-raising (last_seen == case_rounds_done).
+    if open_case_decisions(ev):
+        out.append("S4")
+    # S5 - an open named OD-*/DEC-* id, open per decision_is_open.
+    if [n for n in (ev.get("named") or []) if n.get("open")]:
+        out.append("S5")
+    return out
+
+
+def open_case_decisions(ev):
+    """S4's entries: `last_seen` equal to the newest reviewed round."""
+    done = ev.get("rounds_done") or 0
+    if not done:
+        return []
+    return [d for d in (ev.get("case_decisions") or [])
+            if d.get("last_seen") == done]
+
+
+def missing(ev):
+    """FR-002/FR-003/§5.3: each unreadable source, named distinctly."""
+    out = []
+    if not verdict_kind(ev) and not (ev.get("verdict_json") or "").strip():
+        v = (ev.get("verdict") or "").strip()
+        if v:
+            out.append("verdict (%r is not a form the accepted table "
+                       "names)" % v)
+        else:
+            out.append("verdict (no round has been reviewed)")
+    if not ev.get("case_readable"):
+        out.append("case file (%s)" % (ev.get("case_path")
+                                       or "$GSP_CACHE/case/pr<N>.json"))
+    if not ev.get("decide_readable"):
+        out.append("gsp decide (its GitHub reads did not answer)")
+    return out
+
+
+def derive(ev):
+    """A1's table, first match wins, in its order. Returns the record
+    `state` prints and `digest` orders."""
+    sig = signals(ev)
+    gaps = missing(ev)
+    if sig:
+        state = "waiting-on-owner"
+    elif gaps:
+        state = "unknown"
+    elif verdict_kind(ev) == "ready":
+        state = "ready-for-owner-merge"
+    elif verdict_kind(ev) == "active":
+        state = "active"
+    else:
+        # Unreachable while `missing` names every form outside the
+        # table; kept so the vocabulary can never be escaped (FR-001).
+        state = "unknown"
+    start, source = wait_start(ev, sig)
+    return {
+        "pr": ev.get("pr"),
+        "state": state,
+        "signals": sig,
+        "missing": gaps,
+        "wait_start": start.isoformat() if start else "",
+        "wait_source": source,
+        "ids": decision_ids(ev),
+        "ask": ask_line(ev),
+        "title": _no_label(ev.get("title") or ""),
+        "url": ev.get("url") or "",
+    }
+
+
+def wait_start(ev, sig):
+    """A3: the GitHub timestamp of the OLDEST still-unresolved wait
+    signal, mapped per signal, with the source named. Re-entry needs no
+    store - a cleared signal is not in `sig`, so an earlier interval is
+    unreachable by construction (A3, §4.2)."""
+    at = ev.get("round_at") or {}
+    done = ev.get("rounds_done") or 0
+    cand = []
+    if "S1" in sig or "S2" in sig:
+        # The review that posted that verdict round.
+        cand.append((parse_iso(at.get(str(done))), SRC_REVIEW))
+    if "S3" in sig:
+        for it in ev.get("owner") or []:
+            src = (SRC_COMMENT if it.get("raised_from") == "comment"
+                   else SRC_REVIEW)
+            cand.append((parse_iso(it.get("raised_at")), src))
+    if "S4" in sig:
+        for d in open_case_decisions(ev):
+            cand.append((parse_iso(at.get(str(d.get("first_round")))),
+                         SRC_REVIEW))
+    if "S5" in sig:
+        cand.append((parse_iso(ev.get("created_at")), SRC_PR))
+    cand = [c for c in cand if c[0] is not None]
+    if not cand:
+        return None, ""
+    cand.sort(key=lambda c: c[0])
+    return cand[0]
+
+
+def decision_ids(ev):
+    """FR-008: every still-open decision id `gsp decide <pr>` identifies
+    - its owner findings under the record id it writes for each, and
+    every open named id from the PR body. No second list."""
+    out = []
+    pr = ev.get("pr")
+    for it in ev.get("owner") or []:
+        out.append("DEC-PR%s-R%s-%s"
+                   % (pr, it.get("round"), it.get("id")))
+    for n in ev.get("named") or []:
+        if n.get("open"):
+            out.append(n.get("id"))
+    return out
+
+
+def ask_line(ev):
+    """FR-008: one line stating what the owner is asked, drawn from the
+    same evidence - never a plausible one. Only two sources carry ask
+    text: an owner finding's title and an open case entry's question.
+    With neither, the row says so."""
+    for it in ev.get("owner") or []:
+        t = _one_line(it.get("title"))
+        if t:
+            return _no_label(t)
+    for d in open_case_decisions(ev):
+        q = _one_line(d.get("question"))
+        if q:
+            return _no_label(q)
+    return NONE_RECORDED
+
+
+def age_text(start, now):
+    """The age of the current wait, to the hour."""
+    if start is None:
+        return "age unknown"
+    secs = int((now - start).total_seconds())
+    if secs < 0:
+        secs = 0
+    days, rem = divmod(secs, 86400)
+    hours = rem // 3600
+    if days:
+        return "%dd %dh" % (days, hours)
+    if hours:
+        return "%dh" % hours
+    return "%dm" % (rem // 60)
+
+
+def cmd_state(args):
+    ev = load_evidence(args.evidence)
+    if isinstance(ev, list):
+        json.dump([derive(e) for e in ev], sys.stdout)
+    else:
+        json.dump(derive(ev), sys.stdout)
+    sys.stdout.write("\n")
+    return 0
+
+
+def cmd_digest(args):
+    evs = load_evidence(args.evidence)
+    if not isinstance(evs, list):
+        evs = [evs]
+    now = parse_iso(args.now) or datetime.now(timezone.utc)
+    recs = [derive(e) for e in evs]
+    # FR-007: a row if and only if the derived state is the owner-wait
+    # state. FR-009: oldest current wait first, PR number the tie-break.
+    rows = [r for r in recs if r["state"] == "waiting-on-owner"]
+    rows.sort(key=lambda r: (r["wait_start"] or "", int(r["pr"] or 0)))
+    print("=== waiting on you: %d of %d open PR(s) ==="
+          % (len(rows), len(recs)))
+    for r in rows:
+        start = parse_iso(r["wait_start"])
+        print("  #%s  waiting %s  (%s %s)"
+              % (r["pr"], age_text(start, now),
+                 r["wait_source"] or "no timestamp",
+                 r["wait_start"] or NONE_RECORDED))
+        print("      ids: %s"
+              % (", ".join(r["ids"]) if r["ids"] else NONE_RECORDED))
+        print("      ask: %s" % _no_label(r["ask"]))
+    if not rows:
+        print("  nothing is waiting on you")
+    # FR-006/§5.3, A4's released half: the gap is named loudly, per PR
+    # and per source, and one unreadable PR never hides the rest. The
+    # exit-6 half of A4 is not released by OD-GSP-OWNER-001-002.
+    unk = [r for r in recs if r["state"] == "unknown"]
+    if unk:
+        print("-- unknown (evidence could not be read) --")
+        for r in sorted(unk, key=lambda r: int(r["pr"] or 0)):
+            print("  #%s  unreadable: %s"
+                  % (r["pr"], "; ".join(r["missing"])))
+    return 0
+
+
+def load_evidence(path):
+    if path == "-":
+        return json.load(sys.stdin)
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def notify_log_path(cache):
+    return os.path.join(cache, NOTIFY_LOG)
+
+
+def notify_sent(cache, pr, trigger, head):
+    """FR-013/FR-016: has this exact (pr, trigger, head) key been sent?"""
+    path = notify_log_path(cache)
+    if not os.path.exists(path):
+        return False
+    key = "%s\t%s\t%s" % (pr, trigger, head)
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if line.rstrip("\n").startswith(key + "\t"):
+                return True
+    return False
+
+
+def notify_record(cache, pr, trigger, head):
+    """The key is written BEFORE delivery: FR-013 caps sends at one, and
+    a hook that dies mid-call must not earn a second attempt."""
+    os.makedirs(cache, exist_ok=True)
+    with open(notify_log_path(cache), "a", encoding="utf-8") as f:
+        f.write("%s\t%s\t%s\t%s\n"
+                % (pr, trigger, head,
+                   datetime.now(timezone.utc).isoformat()))
+
+
+def cmd_notify(args):
+    # FR-014: three triggers and no fourth. An unlisted condition
+    # evaluates none - it is refused here, before any log or hook.
+    if args.trigger not in TRIGGERS:
+        print("owner-notify: %r is not one of the three triggers (%s)"
+              % (args.trigger, ", ".join(TRIGGERS)), file=sys.stderr)
+        return 2
+    if not args.head:
+        print("owner-notify: no head sha - nothing to key a send on",
+              file=sys.stderr)
+        return 2
+    # FR-017: one primitive, unset by default. With no hook there is no
+    # send, so no key is recorded and a hook set later still fires.
+    hook = os.environ.get("GSP_NOTIFY_HOOK", "").strip()
+    if not hook:
+        print("owner-notify: no GSP_NOTIFY_HOOK - nothing sent")
+        return 0
+    if notify_sent(args.cache, args.pr, args.trigger, args.head):
+        print("owner-notify: #%s %s at %s already sent - suppressed"
+              % (args.pr, args.trigger, args.head[:12]))
+        return 0
+    notify_record(args.cache, args.pr, args.trigger, args.head)
+    # §10.2: exactly four fields. Nothing from a diff, a finding, a
+    # comment body or a decision's question is ever passed.
+    argv = [hook, str(args.pr), args.title or "", args.trigger,
+            args.url or ""]
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True,
+                           timeout=args.timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        # FR-017: a missing hook or a timeout is logged and abandoned.
+        # It never fails or delays the command that fired it.
+        print("owner-notify: hook %s did not deliver #%s %s (%s)"
+              % (hook, args.pr, args.trigger, type(exc).__name__),
+              file=sys.stderr)
+        return 0
+    if r.returncode:
+        print("owner-notify: hook %s exited %d on #%s %s - abandoned"
+              % (hook, r.returncode, args.pr, args.trigger),
+              file=sys.stderr)
+        return 0
+    print("owner-notify: sent #%s %s at %s"
+          % (args.pr, args.trigger, args.head[:12]))
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="gsp-owner")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("state")
+    p.add_argument("--evidence", required=True)
+    p.set_defaults(fn=cmd_state)
+
+    p = sub.add_parser("digest")
+    p.add_argument("--evidence", required=True)
+    p.add_argument("--now", default="")
+    p.set_defaults(fn=cmd_digest)
+
+    p = sub.add_parser("notify")
+    p.add_argument("--cache", required=True)
+    p.add_argument("--pr", required=True)
+    p.add_argument("--trigger", required=True)
+    p.add_argument("--head", default="")
+    p.add_argument("--title", default="")
+    p.add_argument("--url", default="")
+    p.add_argument("--timeout", type=float, default=5.0)
+    p.set_defaults(fn=cmd_notify)
+
+    a = ap.parse_args()
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
