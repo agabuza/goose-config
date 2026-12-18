@@ -108,6 +108,53 @@ if [[ -n ${GOOSE_ARGV:-} ]]; then
   python3 -c 'import json,sys;print(json.dumps(sys.argv[1:]))' "$@" \
     >> "$GOOSE_ARGV"
 fi
+# ENS-GSP-CONT-001 FR-021/FR-022: the nine classify_out outcomes, on
+# demand. GOOSE_CLASS names the class EVERY invocation produces;
+# GOOSE_CLASS_SEQ names one per invocation in order (the last repeats
+# once the list is spent), which is how "attempt 2 of 2 returns ok" is
+# expressed. GOOSE_CLASS_N is the counter file the sequence is read
+# against - one shim process per invocation, so the count cannot live in
+# a variable. Each arm emits the text classify_out matches on and exits
+# with the status that class needs, and nothing else: the `ok` class is
+# the shim's existing behaviour and falls through below.
+gcls=${GOOSE_CLASS:-}
+if [[ -n ${GOOSE_CLASS_SEQ:-} ]]; then
+  gn=0
+  [[ -r ${GOOSE_CLASS_N:-/nonexistent} ]] && gn=$(cat "$GOOSE_CLASS_N")
+  gn=$(( gn + 1 ))
+  [[ -n ${GOOSE_CLASS_N:-} ]] && printf '%s\n' "$gn" > "$GOOSE_CLASS_N"
+  read -r -a gseq <<<"$GOOSE_CLASS_SEQ"
+  if (( gn <= ${#gseq[@]} )); then gcls=${gseq[gn-1]}; else gcls=${gseq[-1]}; fi
+fi
+case $gcls in
+  # FR-012's `local` class is "no ready banner inside
+  # GSP_LOCAL_MAX_SECONDS", so this one arm must print nothing at all.
+  local) exit 1 ;;
+  ok|'') ;;
+  *)
+    # Every other class needs the banner, or classify_out reads the
+    # fast non-zero exit as `local` whatever the text says.
+    printf 'goose is ready\n'
+    case $gcls in
+      quota)    printf 'Ran into this error: usage limit has been reached\n'
+                exit 1 ;;
+      transient) printf 'Ran into this error: server_is_overloaded\n'
+                exit 1 ;;
+      context)  printf 'Ran into this error: context_length_exceeded\n'
+                exit 1 ;;
+      auth)     printf 'Ran into this error: invalid_api_key\n'; exit 1 ;;
+      fail)     printf 'Ran into this error: a phrase no set matches\n'
+                exit 1 ;;
+      action_limit)
+                # classify_out matches this phrase CONTIGUOUSLY, so the
+                # two printfs are one line and not two.
+                printf 'I have reached the maximum number of actions I '
+                printf 'can do without user input\n'
+                exit 0 ;;
+      timeout)  exit 124 ;;
+      *) echo "fixture goose: unknown GOOSE_CLASS '$gcls'" >&2; exit 2 ;;
+    esac ;;
+esac
 # FR-005/FR-006/FR-007/FR-008: only the four recipes response.json_schema
 # was added to (pr-review, spec-review, spec-verify, ready) answer with
 # the schema'd JSON; every other recipe - the amendment variants among
@@ -131,8 +178,11 @@ done
 # already exists on the fixture origin, so a real commit there is
 # cheap and leaves the push post-condition exactly as satisfied as a
 # real fixer would.
+# ENS-GSP-CONT-001 FR-024: GOOSE_NO_PUSH=1 answers `ok` and makes no
+# commit, which is the one way to reach "every rung failed the `push`
+# post-condition" - the gap FR-024 closes in `fix)` - from a fixture.
 for a in "$@"; do
-  if [[ $a == */pr-fix.yaml ]]; then
+  if [[ $a == */pr-fix.yaml && ${GOOSE_NO_PUSH:-0} != 1 ]]; then
     git commit --allow-empty -qm "fixture fix" >/dev/null 2>&1
     git push -q origin "HEAD:$(git symbolic-ref --short HEAD)" \
       >/dev/null 2>&1
@@ -871,7 +921,8 @@ gspr() {
       GSP_READING="${GSP_READING:-recipe}" \
       GH_BODY="${GH_BODY:-fixture body}" \
       GSP_NO_POST=1 GSP_TRANSPARENT=1 GSP_NO_FALLBACK=1 \
-      GOOSE_SAY="$K/verdict.txt" GOOSE_SAY_JSON="$K/verdict-json.txt" \
+      GOOSE_SAY="${GOOSE_SAY:-$K/verdict.txt}" \
+      GOOSE_SAY_JSON="${GOOSE_SAY_JSON:-$K/verdict-json.txt}" \
       GOOSE_ARGV="$cache/goose.argv" \
       GH_CALLS="$cache/gh.calls" \
       GH_BRANCH="${GH_BRANCH:-feat/fixture}" \
@@ -1933,6 +1984,495 @@ gspq "$c10b" case 7 --prior 2>/dev/null | grep -q 'F-fedcba' \
   || fail "gsp case --prior does not render the unsettled block"; ok
 gspq "$c10b" case 7 --nonsense >/dev/null 2>&1 \
   && fail "gsp case accepted an unknown option"; ok
+
+# =====================================================================
+# §4.6 review-run states and exit codes (v1.0.6): FR-020 - FR-025
+# ---------------------------------------------------------------------
+# Every case below drives the REAL `gsp review` or `gsp fix` arm over the
+# fixture repository above, with the `goose` shim playing each of
+# classify_out's nine outcomes on demand (GOOSE_CLASS/GOOSE_CLASS_SEQ).
+#
+# GSP_RETRIES=0 throughout: `transient` is the one class with a SAME-RUNG
+# retry, whose backoff is 15s then 30s, and FR-022's call-site retry is
+# the layer these cases are about - not that one.
+
+# clsenv <cache> <args...> : gspq with the same-rung retry off and the
+# ladder pinned to ONE rung, so a `goose_run` return is the ladder's own
+# verdict on a single attempt and one shim invocation is one FR-022
+# attempt - which is what makes GOOSE_CLASS_SEQ mean "per attempt". A
+# caller pin is also what keeps the checking role's balanced pair from
+# being ordered in front of rung 0 (bin/gsp:1183), which GSP_NO_FALLBACK
+# alone does not.
+clsenv() {
+  GSP_RETRIES=0 GSP_REVIEW_PROVIDER=testprov GSP_REVIEW_MODEL=testmodel \
+    GSP_FIX_PROVIDER=testprov GSP_FIX_MODEL=testmodel gspq "$@"
+}
+
+# attempts <out> : how many times FR-022's loop entered RUNNING.
+attempts() { grep -c -- 'RUNNING (attempt' "$1" || true; }
+
+# --- FR-020: five named states, read off the files on disk -----------
+# The lifecycle in order, on one fixture round: QUEUED before any
+# attempt (the cap check is instant and leaves nothing), RUNNING once a
+# capture exists, VERDICT once the findings file does. `.served` is
+# goose_run's own round record (ENS-GSP-INDEP-001 FR-014), written on the
+# `ok` arm and removed once the provenance line is in - present during
+# the round, absent after it, which is what makes it a RUNNING fact and
+# never a VERDICT one.
+c20="$K/c-fr020"; newcache "$c20"
+[[ ! -e "$c20/pr7-round1.md" && ! -e "$c20/pr7-round1.raw.log" ]] \
+  || fail "FR-020 the QUEUED fixture starts with round files"; ok
+gspq "$c20" review 7 >"$c20/out" 2>&1 \
+  || fail "FR-020 review failed: $(tail -20 "$c20/out")"
+grep -q 'QUEUED -> RUNNING' "$c20/out" \
+  || fail "FR-020 the round did not pass QUEUED -> RUNNING: \
+$(tail -20 "$c20/out")"; ok
+grep -q 'RUNNING (attempt 1/2)' "$c20/out" \
+  || fail "FR-020 the round's first attempt was not bounded"; ok
+[[ -e "$c20/pr7-round1.raw.log" ]] \
+  || fail "FR-020 RUNNING left no capture on disk"; ok
+[[ -e "$c20/pr7-round1.md" ]] || fail "FR-020 VERDICT wrote no findings"; ok
+[[ ! -e "$c20/pr7-round1.served" ]] \
+  || fail "FR-020 the .served record outlived the round"; ok
+[[ ! -e "$c20/pr7-round1.failed.log" \
+   && ! -e "$c20/pr7-round1.superseded" ]] \
+  || fail "FR-020 a VERDICT round also left a NOT_RUN or SUPERSEDED file"
+ok
+# The five words are stated ONCE, in round_state, and there is no sixth.
+rs=$(awk '/^round_state\(\) \{/,/^\}/' "$repo/bin/gsp")
+[[ -n $rs ]] || fail "FR-020 bin/gsp has no round_state helper"; ok
+for _w in QUEUED RUNNING VERDICT NOT_RUN SUPERSEDED; do
+  grep -q "echo $_w" <<<"$rs" || fail "FR-020 round_state never says $_w"
+done; unset _w; ok
+[[ $(grep -c 'echo [A-Z_]*$' <<<"$rs") -eq 5 ]] \
+  || fail "FR-020 round_state names a sixth state"; ok
+
+# --- FR-021: the NOT_RUN-eligible class, named to the caller ---------
+# Table-driven over all nine classify_out outcomes against `goose_run`
+# itself, one rung, as the acceptance asks. The function is sourced from
+# bin/gsp's own prologue - the idiom tests/hardening uses - because the
+# assertion is on its RETURN VALUE, which no subcommand exposes.
+L21="$K/lib21.sh"
+awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$L21"
+grep -q '^goose_run() {' "$L21" \
+  || fail "FR-021 the extracted library has no goose_run"; ok
+mkdir -p "$K/r21"
+printf 'version: 1.0.0\ntitle: Faker\nprompt: |\n  hi\n' \
+  > "$K/r21/faker.yaml"
+# The `ok` arm of the shim is its existing say-a-file behaviour, and
+# FR-012's `local` test is "no ready banner inside
+# GSP_LOCAL_MAX_SECONDS" - so an `ok` rung that said nothing at all
+# would classify `local`, not `ok`. This is the banner.
+printf 'goose is ready\n' > "$K/banner.txt"
+# grc <class> [cmd] : goose_run's own return for a one-rung ladder whose
+# only attempt classified as <class>, running under subcommand <cmd>
+# (default `review`). `$cmd` is a parameter of this function because it
+# is a parameter of the contract: FR-022 names two callers, and the
+# exhaustion branch hands the sentinel to those two alone.
+grc() {
+  local c21="$K/c-fr021-$1-${2:-review}"; mkdir -p "$c21"
+  GSP_CACHE="$c21" GSP_MAIN="$FR/main" GOOSE_RECIPE_PATH="$K/r21" \
+  GSP_QUOTA=off GSP_RETRIES=0 GSP_NO_FALLBACK=1 GSP_WAIT_MAX=0 \
+  GSP_TRANSPARENT=1 GOOSE_CLASS="$1" GOOSE_SAY="$K/banner.txt" \
+  PATH="$K/bin:$PATH" \
+    bash -euo pipefail -c '
+      source "$1"
+      cmd=$2
+      rc=0
+      goose_run faker --provider testprov --model testmodel \
+        >/dev/null 2>&1 || rc=$?
+      printf "%s\n" "$rc"' _ "$L21" "${2:-review}"
+}
+for _c in quota timeout context action_limit transient; do
+  [[ $(grc "$_c") == 124 ]] \
+    || fail "FR-021 $_c returned $(grc "$_c"), want GOOSE_NOTRUN_RC 124"
+done; unset _c; ok
+for _c in auth fail; do
+  [[ $(grc "$_c") == 1 ]] \
+    || fail "FR-021 $_c returned $(grc "$_c"), want the unchanged 1"
+done; unset _c; ok
+[[ $(grc local) == 126 ]] \
+  || fail "FR-021 local returned $(grc local), want GOOSE_LOCAL_RC 126"; ok
+[[ $(grc ok) == 0 ]] || fail "FR-021 ok returned $(grc ok), want 0"; ok
+# FR-025: the sentinel reaches FR-022's two callers and nobody else.
+# Every other caller invokes goose_run bare under `set -e`, where a new
+# return value becomes that command's own exit code - and FR-025's list
+# names no 124 for any command.
+[[ $(grc timeout fix) == 124 ]] \
+  || fail "FR-021 fix) does not receive the sentinel"; ok
+for _c in specloop define build impl specpr specreview; do
+  [[ $(grc timeout "$_c") == 1 ]] \
+    || fail "FR-025 the sentinel leaked to '$_c' as $(grc timeout "$_c")"
+done; unset _c; ok
+# The sentinel collides with neither of the two it joins.
+[[ $(sed -n 's/^GOOSE_NOTRUN_RC=\([0-9]*\).*/\1/p' "$repo/bin/gsp") == 124 ]] \
+  || fail "FR-021 GOOSE_NOTRUN_RC is not 124"; ok
+[[ $(grep -c '^GOOSE_\(LOCAL\|EMPTY\|NOTRUN\)_RC=12[456]$' \
+       "$repo/bin/gsp") -eq 3 ]] \
+  || fail "FR-021 the three sentinels are not three distinct codes"; ok
+# FR-021: the class is read back from the row goose_run already wrote,
+# by the correlation fields - never from a new side channel.
+grep -q 'last_attempt_row()' "$repo/bin/gsp" \
+  || fail "FR-021 no last_attempt_row reader"; ok
+[[ $(grep -c 'GSP_NOTRUN_CLASS\|notrun_class_file' "$repo/bin/gsp") -eq 0 ]] \
+  || fail "FR-021 a side channel was added beside fallback.log"; ok
+
+# --- FR-022: a bounded retry, never a round of FR-010's cap ----------
+# Acceptance 1: every attempt returns GOOSE_NOTRUN_RC classed `timeout`.
+c22="$K/c-fr022"; newcache "$c22"
+rc=0
+GOOSE_CLASS=timeout clsenv "$c22" review 7 >"$c22/out" 2>&1 || rc=$?
+[[ $rc -eq 5 ]] || fail "FR-022 timeout exit was $rc, want FR-025's 5"; ok
+[[ $(attempts "$c22/out") -eq 2 ]] \
+  || fail "FR-022 want 1 + GSP_NOTRUN_RETRIES = 2 attempts, got \
+$(attempts "$c22/out")"; ok
+grep -q 'NOT_RUN' "$c22/out" || fail "FR-022 the round was not NOT_RUN"; ok
+grep -q 'class: timeout' "$c22/out" \
+  || fail "FR-022 the class is not named: $(tail -20 "$c22/out")"; ok
+grep -q 'after 2 attempt' "$c22/out" \
+  || fail "FR-022 the attempt count is not named"; ok
+# The surviving trace carries BOTH attempts, not only the last.
+# Calibrated against the SAME fixture at GSP_NOTRUN_RETRIES=0 rather
+# than against a literal: each attempt walks the whole ladder, so the
+# per-attempt banner count is the ladder's length and this assertion
+# must not go stale the next time that changes.
+[[ -r "$c22/pr7-round1.failed.log" ]] \
+  || fail "FR-022 no .failed.log for the NOT_RUN round"; ok
+c22a="$K/c-fr022a"; newcache "$c22a"
+GSP_NOTRUN_RETRIES=0 GOOSE_CLASS=timeout clsenv "$c22a" review 7 \
+  >"$c22a/out" 2>&1 || true
+B1=$(grep -c 'goose is ready' "$c22a/pr7-round1.failed.log" || true)
+(( B1 >= 1 )) || fail "FR-022 the one-attempt trace holds no output"; ok
+B2=$(grep -c 'goose is ready' "$c22/pr7-round1.failed.log" || true)
+[[ $B2 -eq $(( B1 * 2 )) ]] \
+  || fail "FR-022 the NOT_RUN trace holds \
+$B2 attempt-lines, want twice the one-attempt $B1"; ok
+# `next_round` is never asked again mid-retry: the round number is
+# resolved once for the whole invocation, which is what the single
+# "review round N ->" line says, and `review)` asks for it in exactly
+# one place - above the loop.
+[[ $(grep -c 'review round 1 ->' "$c22/out") -eq 1 ]] \
+  || fail "FR-022 the round number was resolved more than once"; ok
+_rv=$(awk 'BEGIN{p=0} /^review\)$/{p=1; next}
+      p && /^[a-z"][a-z|"-]*\)$/ {exit} p {print}' "$repo/bin/gsp")
+[[ $(grep -c 'r=$(next_round "$pr")' <<<"$_rv") -eq 1 ]] \
+  || fail "FR-022 review) asks next_round more than once"; ok
+[[ $(awk '/r=\$\(next_round/{n=NR} /notrun_att=\$\(\( notrun_att/{
+      if (n && NR > n) c++ } END{print c+0}' <<<"$_rv") -eq 1 ]] \
+  || fail "FR-022 the retry loop is not strictly below next_round"; ok
+unset _rv
+# FR-010's cap is untouched - no round file, nothing counted.
+[[ ! -e "$c22/pr7-round1.md" ]] \
+  || fail "FR-022 a NOT_RUN round still wrote a findings file"; ok
+[[ $(gspq "$c22" rounds 7 2>/dev/null) == 0 ]] \
+  || fail "FR-022 a NOT_RUN round was counted as done"; ok
+# Acceptance 2: attempt 2 of 2 returns `ok` - VERDICT, and no third.
+c22b="$K/c-fr022b"; newcache "$c22b"
+GOOSE_CLASS_SEQ="timeout ok" GOOSE_CLASS_N="$c22b/n" \
+  clsenv "$c22b" review 7 >"$c22b/out" 2>&1 \
+  || fail "FR-022 a recovered retry failed: $(tail -20 "$c22b/out")"
+[[ $(attempts "$c22b/out") -eq 2 ]] \
+  || fail "FR-022 want exactly 2 attempts, got $(attempts "$c22b/out")"; ok
+[[ -r "$c22b/pr7-round1.md" ]] \
+  || fail "FR-022 the recovered round wrote no findings"; ok
+grep -q 'NOT_RUN' "$c22b/out" \
+  && fail "FR-022 a recovered round was still reported NOT_RUN"; ok
+# Acceptance 4: `quota` with GSP_WAIT_MAX=0 - the bare review default -
+# gets ONE attempt, no park, and NOT_RUN naming quota.
+c22c="$K/c-fr022c"; newcache "$c22c"
+rc=0
+GSP_WAIT_MAX=0 GOOSE_CLASS=quota clsenv "$c22c" review 7 \
+  >"$c22c/out" 2>&1 || rc=$?
+[[ $rc -eq 5 ]] || fail "FR-022 zero-wait quota exit was $rc, want 5"; ok
+[[ $(attempts "$c22c/out") -eq 1 ]] \
+  || fail "FR-022 zero-wait quota did not make exactly 1 attempt"; ok
+grep -q 'is over its limit' "$c22c/out" \
+  && fail "FR-022 wait_for_provider was invoked at GSP_WAIT_MAX=0"; ok
+grep -q 'class: quota' "$c22c/out" \
+  || fail "FR-022 the zero-wait quota round does not name quota"; ok
+grep -q 'after 1 attempt' "$c22c/out" \
+  || fail "FR-022 the zero-wait quota round does not name 1 attempt"; ok
+# Acceptance 3, at the one place the two halves of it are decided.
+# `notrun_retry_kind` answers "retry, retry after a park, or do not" for
+# every class and budget; driving the park END TO END is not reachable
+# from a fixture, because with GSP_QUOTA=off `wait_for_provider` is
+# answered "there is quota again" on its first poll and goose_run's OWN
+# quota arm then re-tries the rung rather than exhausting the ladder, so
+# a permanently-`quota` shim never reaches this call site with a
+# non-zero budget at all. The decision is asserted here; the park call
+# that follows rc 2 is asserted by grep below.
+rk() {
+  GSP_WAIT_MAX="$2" bash -euo pipefail -c '
+    source "$1"
+    rc=0
+    notrun_retry_kind "$2" "$3" "$4" || rc=$?
+    printf "%s\n" "$rc"' _ "$L21" "$1" "${3:-1}" "${4:-1}"
+}
+[[ $(rk quota 1800) == 2 ]] \
+  || fail "FR-022 quota with a budget does not ask for a park"; ok
+[[ $(rk quota 0) == 1 ]] \
+  || fail "FR-022 quota at GSP_WAIT_MAX=0 is not refused a retry"; ok
+for _c in timeout context action_limit transient local; do
+  [[ $(rk "$_c" 1800) == 0 ]] \
+    || fail "FR-022 $_c does not retry immediately with a budget"
+  [[ $(rk "$_c" 0) == 0 ]] \
+    || fail "FR-022 $_c does not retry immediately at GSP_WAIT_MAX=0"
+done; unset _c; ok
+for _c in auth fail; do
+  [[ $(rk "$_c" 1800) == 1 ]] || fail "FR-022 $_c was granted a retry"
+done; unset _c; ok
+# The budget is what bounds it: attempt 2 of 1 retry is refused.
+[[ $(rk timeout 1800 2 1) == 1 ]] \
+  || fail "FR-022 the retry count does not bound the loop"; ok
+# The park is reached only from rc 2, in both arms.
+[[ $(grep -c 'notrun_rk == 2' "$repo/bin/gsp") -eq 2 ]] \
+  || fail "FR-022 the park branch is not in both call sites"; ok
+[[ $(awk '/notrun_rk == 2/{n=NR}
+          /^ *wait_for_provider "/{if(n && NR-n<8) c++}
+          END{print c+0}' "$repo/bin/gsp") -eq 2 ]] \
+  || fail "FR-022 a call-site wait_for_provider is not under rc 2"; ok
+# The default is 1 - provisional, OD-GSP-CONT-001-005 - and it is not
+# GSP_RETRIES's 2.
+[[ $(bash -c 'source "$1"; notrun_retries' _ "$L21") == 1 ]] \
+  || fail "FR-022 GSP_NOTRUN_RETRIES does not default to 1"; ok
+GSP_NOTRUN_RETRIES=nope bash -c 'source "$1"; notrun_retries' _ "$L21" \
+  >/dev/null 2>&1 && fail "FR-022 a non-integer retry count was accepted"; ok
+# 0 retries means the single attempt, and the round still resolves
+# NOT_RUN rather than exiting through anything else.
+c22d="$K/c-fr022d"; newcache "$c22d"
+rc=0
+GSP_NOTRUN_RETRIES=0 GOOSE_CLASS=context clsenv "$c22d" review 7 \
+  >"$c22d/out" 2>&1 || rc=$?
+[[ $rc -eq 5 ]] || fail "FR-022 GSP_NOTRUN_RETRIES=0 exit was $rc, want 5"; ok
+[[ $(attempts "$c22d/out") -eq 1 ]] \
+  || fail "FR-022 GSP_NOTRUN_RETRIES=0 made more than one attempt"; ok
+# FR-025's 126: `local` is retried at the call site on its own sentinel,
+# so it never reaches `review`'s own exit.
+c22e="$K/c-fr022e"; newcache "$c22e"
+rc=0
+GOOSE_CLASS=local clsenv "$c22e" review 7 >"$c22e/out" 2>&1 || rc=$?
+[[ $rc -ne 126 ]] \
+  || fail "FR-025 GOOSE_LOCAL_RC still reaches review's own exit"; ok
+[[ $rc -eq 5 ]] \
+  || fail "FR-025 an exhausted local retry exited $rc, want 5"; ok
+[[ $(attempts "$c22e/out") -eq 2 ]] \
+  || fail "FR-022 local was not retried at the call site"; ok
+grep -q 'class: local' "$c22e/out" \
+  || fail "FR-022 the local class is not named in the trace"; ok
+# ...and a local whose retry SUCCEEDS is a plain verdict, code 0.
+c22f="$K/c-fr022f"; newcache "$c22f"
+GOOSE_CLASS_SEQ="local ok" GOOSE_CLASS_N="$c22f/n" \
+  clsenv "$c22f" review 7 >"$c22f/out" 2>&1 \
+  || fail "FR-025 a recovered local retry did not exit 0: \
+$(tail -20 "$c22f/out")"
+[[ -r "$c22f/pr7-round1.md" ]] \
+  || fail "FR-025 the recovered local round wrote no findings"; ok
+
+# --- FR-023: a round whose head moved while it ran is SUPERSEDED -----
+# The review clone is synced to the PR head (SHA A); GH_HEAD_OID is what
+# `current_head` answers, so setting it to a DIFFERENT sha is exactly the
+# push that landed mid-round.
+c23="$K/c-fr023"; newcache "$c23"
+SHA_B=$(git -C "$FR/origin" rev-parse dev)
+[[ $SHA_B != "$PR_HEAD" ]] || fail "FR-023 the fixture heads are equal"; ok
+rc=0
+GH_HEAD_OID="$SHA_B" gspq "$c23" review 7 >"$c23/out" 2>&1 || rc=$?
+[[ $rc -eq 8 ]] \
+  || fail "FR-023 exit was $rc, want FR-025's 8: $(tail -20 "$c23/out")"; ok
+[[ ! -e "$c23/pr7-round1.md" ]] \
+  || fail "FR-023 the findings file was left in next_round's .md glob"; ok
+[[ -r "$c23/pr7-round1.superseded" ]] \
+  || fail "FR-023 no .superseded file"; ok
+grep -q "$PR_HEAD" "$c23/pr7-round1.superseded" \
+  || fail "FR-023 the superseded file does not name the reviewed head"; ok
+grep -q "$SHA_B" "$c23/pr7-round1.superseded" \
+  || fail "FR-023 the superseded file does not name the head now"; ok
+grep -q '## Verdict' "$c23/pr7-round1.superseded" \
+  || fail "FR-023 the findings were not preserved"; ok
+grep -q 'SUPERSEDED' "$c23/out" \
+  || fail "FR-023 the round was not reported SUPERSEDED"; ok
+grep -q 'gsp review 7' "$c23/out" \
+  || fail "FR-023 the refusal does not name the next action"; ok
+# post_review is never called and case_build is never called for it.
+[[ ! -e "$c23/case/pr7.json" ]] \
+  || fail "FR-023 case_build ran for a superseded round"; ok
+[[ $(gspq "$c23" rounds 7 2>/dev/null) == 0 ]] \
+  || fail "FR-023 a superseded round was counted as done"; ok
+# Acceptance 2: the head is still A at the same point - VERDICT, exactly
+# as before this FR.
+c23b="$K/c-fr023b"; newcache "$c23b"
+gspq "$c23b" review 7 >"$c23b/out" 2>&1 \
+  || fail "FR-023 an unmoved head was refused: $(tail -20 "$c23b/out")"
+[[ -r "$c23b/pr7-round1.md" ]] \
+  || fail "FR-023 the unmoved-head round wrote no findings"; ok
+[[ ! -e "$c23b/pr7-round1.superseded" ]] \
+  || fail "FR-023 an unmoved head was called superseded"; ok
+# The comparison reads the head the CLONE was synced to, captured where
+# FR-013's fetch landed it - not a refetch of the ref.
+grep -q 'REVIEW_SYNCED_HEAD=$(git -C "$REVIEW" rev-parse HEAD' \
+  "$repo/bin/gsp" \
+  || fail "FR-023 the synced head is not captured at the checkout"; ok
+# An unanswerable head is NOT a mismatch.
+c23c="$K/c-fr023c"; newcache "$c23c"
+GH_HEAD_OID="" gspq "$c23c" review 7 >"$c23c/out" 2>&1 \
+  || fail "FR-023 an unknown head was read as superseded: \
+$(tail -20 "$c23c/out")"
+[[ ! -e "$c23c/pr7-round1.superseded" ]] \
+  || fail "FR-023 an unknown head manufactured a SUPERSEDED claim"; ok
+
+# --- FR-024: one shared NOT_RUN disposition, review and fix alike ----
+# 1. the schema path's no-verdict case: `ok`, but nothing extractable.
+#    On `pr-review` this resolves through goose_run's OWN `verdict`
+#    post-condition (post_condition_for), which screens the envelope a
+#    rung at a time and overrides the class to `transient` before the
+#    arm's extraction ever runs - so the class named here is that one,
+#    not the extraction-level word. What this case asserts is FR-024's
+#    actual claim: the same exit code and a NOT_RUN artifact naming the
+#    failure class, whichever of the two screens caught it.
+c24="$K/c-fr024"; newcache "$c24"
+printf 'goose is ready\nno json here at all\n' > "$c24/say.txt"
+rc=0
+GOOSE_SAY_JSON="$c24/say.txt" clsenv "$c24" review 7 \
+  >"$c24/out" 2>&1 || rc=$?
+[[ $rc -eq 5 ]] || fail "FR-024 the schema path exited $rc, want 5"; ok
+[[ -r "$c24/pr7-round1.failed.log" ]] \
+  || fail "FR-024 the schema path left no NOT_RUN artifact"; ok
+grep -q '^class: ' "$c24/pr7-round1.failed.log" \
+  || fail "FR-024 the schema path's artifact does not name the class"; ok
+grep -q '^attempts: 2$' "$c24/pr7-round1.failed.log" \
+  || fail "FR-024 the schema path's artifact does not name the attempts"; ok
+grep -q 'NOT_RUN' "$c24/out" \
+  || fail "FR-024 the schema path did not say NOT_RUN"; ok
+# 2. the markdown path, for the textually identical condition. The
+#    amendment recipes are the markdown path (§3), reached by naming one
+#    as the reviewer: before this unit it exited 1 here.
+c24b="$K/c-fr024b"; newcache "$c24b"
+printf 'goose is ready\nno verdict heading at all\n' > "$c24b/say.txt"
+rc=0
+GSP_REVIEW_RECIPE=pr-review-amendment GOOSE_SAY="$c24b/say.txt" \
+  GSP_AMEND_DISABLE=1 clsenv "$c24b" review 7 >"$c24b/out" 2>&1 || rc=$?
+[[ $rc -eq 5 ]] \
+  || fail "FR-024 the markdown path exited $rc, want the same 5: \
+$(tail -20 "$c24b/out")"; ok
+[[ -r "$c24b/pr7-round1.failed.log" ]] \
+  || fail "FR-024 the markdown path left no NOT_RUN artifact"; ok
+grep -q 'class: no verdict in an otherwise ok capture' \
+  "$c24b/pr7-round1.failed.log" \
+  || fail "FR-024 the markdown path's artifact does not name the class"; ok
+# 3. `fix)`: every rung fails the `push` post-condition. Before this unit
+#    this arm had no distinct handling at all and exited 1 through set -e.
+c24c="$K/c-fr024c"; newcache "$c24c"
+cp "$c8/pr7-round9.md" "$c24c/"
+rc=0
+GOOSE_NO_PUSH=1 clsenv "$c24c" fix 7 "$c24c/pr7-round9.md" \
+  >"$c24c/out" 2>&1 || rc=$?
+[[ $rc -eq 5 ]] \
+  || fail "FR-024 fix exited $rc, want the same 5: $(tail -20 "$c24c/out")"
+ok
+[[ -r "$c24c/pr7-round9.fix.failed.log" ]] \
+  || fail "FR-024 fix left no NOT_RUN artifact"; ok
+grep -q '^class: ' "$c24c/pr7-round9.fix.failed.log" \
+  || fail "FR-024 fix's artifact does not name the failure class"; ok
+grep -q 'NOT_RUN' "$c24c/out" || fail "FR-024 fix did not say NOT_RUN"; ok
+[[ $(attempts "$c24c/out") -eq 2 ]] \
+  || fail "FR-024 fix did not take FR-022's retry"; ok
+# All four paths take the ONE disposition, from the one helper.
+[[ $(grep -c 'round_not_run "\$pr"' "$repo/bin/gsp") -eq 4 ]] \
+  || fail "FR-024 want 4 round_not_run call sites"; ok
+awk '/^round_not_run\(\) \{/,/^\}/' "$repo/bin/gsp" | grep -q 'exit 5' \
+  || fail "FR-024 round_not_run does not exit 5"; ok
+# No path in `review)` or `fix)` can exit 1 for a round that reached
+# goose_run: the two arms hold no literal `exit 1` at all, and the three
+# sites FR-024 names - the schema `die5`, the markdown `die` and `fix`'s
+# push-post-condition gap - now take the one shared code instead.
+#
+# ONE `die`-reached 1 survives after goose_run and is deliberately left:
+# `review)`'s "review completed but is not published", which fires only
+# when even the outbox write failed. That round DID reach VERDICT (its
+# `$out` exists, and `round_state` says so), so neither FR-025's 0
+# ("posted or pushed") nor its 5 ("no verdict") describes it, and
+# FR-025's own "nothing may add a third" forbids a new code for it. It
+# is not one of the three sites FR-024 names, so this unit changes it
+# not at all; the gap is the owner's to close.
+for _b in review fix; do
+  _r=$(awk -v b="^$_b)\$" 'BEGIN{p=0} $0 ~ b {p=1; next}
+       p && /^[a-z"][a-z|"-]*\)$/ {exit} p {print}' "$repo/bin/gsp")
+  [[ -n $_r ]] || fail "FR-024 could not read the $_b block"
+  grep -qE '(^|[^_a-z])exit 1($|[^0-9])' <<<"$_r" \
+    && fail "FR-024 $_b) still holds a literal exit 1"
+done; unset _b _r; ok
+
+# --- FR-025: one exit-code list for loop/specloop/review/fix ---------
+# The list itself, in `gsp help`'s own text.
+newcache "$K/c-fr025"
+H25=$(gspq "$K/c-fr025" help 2>/dev/null) || fail "FR-025 gsp help failed"
+grep -q 'EXIT CODES of gsp loop / specloop / review / fix' <<<"$H25" \
+  || fail "FR-025 gsp help carries no exit-code list"; ok
+for _n in 0 1 2 3 4 5 6 7 8 9 125 126; do
+  grep -qE "^ +$_n +" <<<"$H25" \
+    || fail "FR-025 the list has no entry for exit $_n"
+done; unset _n; ok
+grep -q 'NOT_RUN' <<<"$H25" || fail "FR-025 the list does not name NOT_RUN"
+grep -q 'SUPERSEDED' <<<"$H25" \
+  || fail "FR-025 the list does not name SUPERSEDED"; ok
+# ...and each of the four subcommands' own usage points at that one list.
+for _c in review fix loop specloop; do
+  gspq "$K/c-fr025" "$_c" --help 2>/dev/null | grep -q 'EXIT CODES' \
+    || fail "FR-025 gsp $_c --help does not point at the list"
+done; unset _c; ok
+# The acceptance: every literal `exit <n>` and `return <n>` reachable
+# from each of the four blocks is a code the list names FOR THAT COMMAND.
+# A static grep over bin/gsp's own case block, so a new code introduced
+# in one of these four without a list entry fails here.
+python3 - "$repo/bin/gsp" <<'P25' || fail "FR-025 an exit code is off the list"
+import re, sys
+src = open(sys.argv[1], encoding="utf-8").read().splitlines()
+arm = re.compile(r'^[a-z"][a-z|"-]*\)$')
+allowed = {"review": {0, 3, 4, 5, 6, 8, 9, 125, 126},
+           "fix": {0, 1, 3, 5, 6, 9, 125, 126},
+           "loop": {0, 1, 3, 4, 5, 7, 9, 125, 126},
+           "specloop": {0, 1, 2, 4, 5, 6, 9, 125, 126}}
+blocks, cur = {}, None
+for line in src:
+    if arm.match(line):
+        name = line[:-1]
+        cur = name if name in allowed else None
+        if cur:
+            blocks[cur] = []
+        continue
+    if cur:
+        blocks[cur].append(line)
+assert set(blocks) == set(allowed), set(blocks) ^ set(allowed)
+bad = []
+for name, body in blocks.items():
+    for line in body:
+        for m in re.finditer(r'\b(?:exit|return) (\d+)\b', line):
+            n = int(m.group(1))
+            if n not in allowed[name]:
+                bad.append((name, n, line.strip()))
+assert not bad, bad
+# Not vacuous: every block was really found and read (a renamed arm
+# would leave an empty body and pass the loop above saying nothing), and
+# the scan did see literal codes - `fix)` carries none of its own, by
+# FR-024's design, so the requirement is on the set and not per block.
+for name, body in blocks.items():
+    assert len(body) > 20, (name, len(body))
+seen = {int(m.group(1)) for body in blocks.values() for l in body
+        for m in re.finditer(r'\b(?:exit|return) (\d+)\b', l)}
+# review) states 4 and 6; loop) states 0, 3 and 4; specloop) states 0
+# and 2. Everything else these four return comes from a helper (die,
+# die5, die6, die8, round_not_run) or from `exit "$run_rc"`.
+assert {0, 2, 3, 4, 6} <= seen, sorted(seen)
+P25
+ok
+# 1 now means ONLY a usage error on these four, which is the first of the
+# three codes this amendment moves.
+rc=0
+gspq "$K/c-fr025" review --help >/dev/null 2>&1 || rc=$?
+[[ $rc -eq 0 ]] || fail "FR-025 gsp review --help exited $rc"; ok
+rc=0
+gspq "$K/c-fr025" review notanumber >/dev/null 2>&1 || rc=$?
+[[ $rc -eq 1 ]] || fail "FR-025 a usage error exited $rc, want 1"; ok
 
 # --- the acceptance conditions this suite can check itself (§7) ------
 # 6. every recipe this unit touches moved its version off main's value
