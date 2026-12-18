@@ -1009,6 +1009,12 @@ ok
   || fail "FR-023 --fix removed a fresh lane"; ok
 grep -q "removed $D/wt/pr-merged (merged)" "$D/fix.out" \
   || fail "FR-023 --fix did not name what it removed"; ok
+# ENS-GSP-QUOTA-001 FR-026: the removal writes `$MAIN/.git/worktrees`
+# exactly as the `worktree add` sites that lock do, so it takes the
+# same `$GSP_CACHE/gsp-main.lock` around that one git command.
+grep -qE "flock .*$D/cache/gsp-main.lock git -C $D/main worktree remove" \
+  "$D/ck-calls" \
+  || fail "FR-026 the worktree remove ran unlocked: $(cat "$D/ck-calls")"; ok
 # a second bare call still reports every survivor with its own reason
 doc "$D/cache" doctor >"$D/rep2.out" 2>"$D/rep2.err" \
   || { cat "$D/rep2.err" >&2; fail "FR-023 second report exited non-zero"; }

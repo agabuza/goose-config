@@ -46,6 +46,10 @@ RE_OLD = re.compile(r'^.*\.old\.\d+$')
 # --check` prints, and the only lines of its output this heading reads.
 RE_MANIFEST = re.compile(r'^(\S+)\t(missing|content-differs)$')
 TERMINAL = ("MERGED", "CLOSED")
+# FR-026 (ENS-GSP-QUOTA-001): `flock -E`'s own "could not take it"
+# code, chosen because no git command returns it, so a 30 s timeout is
+# never read back as the git command's own refusal.
+LOCK_CONFLICT = 75
 # FR-020: the four lifecycle values the clause names - cockpit's three
 # terminal ones plus `orphaned`, the litter class this unit retires.
 DONE_LIFECYCLES = ("finished", "needs-owner", "failed", "orphaned")
@@ -63,19 +67,42 @@ def sync_limit() -> int:
     return int(raw) if raw.isdigit() else 500
 
 
-def run_out(argv: list, cwd: str = None) -> tuple:
-    """(ok, stdout) for one command; ok is False on any failure."""
+def run_code(argv: list, cwd: str = None) -> tuple:
+    """(ok, stdout, exit code); the code is None when the command
+    could not be launched at all."""
     try:
         proc = subprocess.run(
             argv, cwd=cwd, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding="utf-8")
     except OSError:
-        return (False, "")
-    return (proc.returncode == 0, proc.stdout)
+        return (False, "", None)
+    return (proc.returncode == 0, proc.stdout, proc.returncode)
+
+
+def run_out(argv: list, cwd: str = None) -> tuple:
+    """(ok, stdout) for one command; ok is False on any failure."""
+    ok, raw, _code = run_code(argv, cwd)
+    return (ok, raw)
 
 
 def git_out(repo: str, args: list) -> tuple:
     return run_out(["git", "-C", repo, *args])
+
+
+def main_locked(cache: str, repo: str, args: list) -> tuple:
+    """FR-026 (ENS-GSP-QUOTA-001) for a REMOVAL of the same metadata:
+    `$GSP_CACHE/gsp-main.lock`, taken immediately before this one git
+    command, released after it, and fail-open past 30 s.
+    """
+    if not os.access(cache, os.W_OK):
+        return git_out(repo, args)
+    ok, raw, code = run_code([
+        "flock", "-w", "30", "-E", str(LOCK_CONFLICT),
+        os.path.join(cache, "gsp-main.lock"),
+        "git", "-C", repo, *args])
+    if code is None or code == LOCK_CONFLICT:
+        return git_out(repo, args)
+    return (ok, raw)
 
 
 def pr_rows(repo: str) -> tuple:
@@ -240,7 +267,8 @@ def worktree_list(main: str) -> list:
     return [(p, b) for p, b in rows if os.path.realpath(p) != root]
 
 
-def sweep_worktrees(out, main, by_branch, live, hours, fix) -> None:
+def sweep_worktrees(out, main, by_branch, live, hours, fix,
+                    cache) -> None:
     """FR-017 and FR-018."""
     for path, branch in worktree_list(main):
         row = by_branch.get(branch) if branch else None
@@ -248,7 +276,7 @@ def sweep_worktrees(out, main, by_branch, live, hours, fix) -> None:
         if not gone or not fix:
             say(out, path, reason, gone, fix)
             continue
-        if not git_out(main, ["worktree", "remove", path])[0]:
+        if not main_locked(cache, main, ["worktree", "remove", path])[0]:
             say(out, path, "worktree remove refused", False, fix)
             continue
         say(out, path, reason, True, fix)
@@ -257,7 +285,7 @@ def sweep_worktrees(out, main, by_branch, live, hours, fix) -> None:
         # redundant once the checkout is gone. A CLOSED-but-unmerged
         # one is unlanded work and keeps its name.
         if reason == "merged" and branch:
-            git_out(main, ["branch", "-D", branch])
+            main_locked(cache, main, ["branch", "-D", branch])
 
 
 def clone_rows(reviews: str, by_number, live, hours) -> list:
@@ -380,7 +408,8 @@ def cmd_report(args) -> int:
                                           "cockpit-audit.log"))
 
     out.write("zombie worktrees\n")
-    sweep_worktrees(out, args.main, by_branch, live, hours, args.fix)
+    sweep_worktrees(out, args.main, by_branch, live, hours, args.fix,
+                    args.cache)
     out.write("zombie review clones\n")
     sweep_clones(out, clone_rows(args.reviews, by_number, live, hours),
                  args.fix)
