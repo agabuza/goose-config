@@ -2,8 +2,9 @@
 
 **Specification ID:** ENS-GSP-PROV-001
 **Status:** `Proposed` — OD-GSP-PROV-001-001 is accepted; the
-implementing PR (#77) is merged.
-**Version:** 1.0.4
+implementing PR (#77) is merged. §4.5 (`gsp doctor`, v1.0.7) is new and
+unimplemented.
+**Version:** 1.0.7
 
 ## 0. Decisions (accepted 2026-10-06)
 
@@ -34,6 +35,19 @@ line gh already stores and already returns in bulk) and gives the cache
 litter a command that sweeps it on a stated, auditable rule, so "which
 spec built this" and "is this file still earning its place on disk" are
 both answered by re-deriving the fact, never by trusting a stale write.
+
+Owner decision 2026-12-16 (ADOPT, orchestrator landscape review) names a
+third shape of the same gap: checkout litter rather than cache litter.
+`git worktree add` (`gsp checkout`, `gsp specpr`) and `scripts/launch`'s
+own run directories are created constantly and nothing ties either to
+the PR's state the way FR-005's receipt rebuild now ties a receipt to
+GitHub's. §4.5 adds `gsp doctor`, a read-only report of what is stale
+across worktrees, review clones and lane run directories, plus the
+install drift this unit's own evidence already measures by a different
+means (§2); `--fix` removes exactly what the report listed. This is the
+same question this unit already asks of a receipt or a lock file —
+"is this still earning its place on disk" — asked of a `git worktree`
+and a `scripts/launch` run directory instead of a `$CACHE` file.
 
 ## 2. Evidence
 
@@ -71,10 +85,11 @@ both answered by re-deriving the fact, never by trusting a stale write.
 - **The retro ledger's per-command cleanup is gated behind a flag that
   defaults off, so by default it never runs.** `gsp_exit_retro()`
   (bin/gsp:2161-2178): `[[ ${GSP_RETRO:-0} == 1 ]] || exit $st` returns
-  *before* `command rm -f "$RUN_LEDGER"` (line 2176) is ever reached. FR-021's
-  own comment says this default was flipped off deliberately to fix issue
-  #23 ("fired 113 times a week and wrote nothing anyone read") — fixing #23
-  left every top-level command that calls `goose_run` leaking its
+  *before* `command rm -f "$RUN_LEDGER"` (line 2176) is ever reached.
+  ENS-GSP-HARD-001 FR-021's own comment says this default was flipped off
+  deliberately to fix issue #23 ("fired 113 times a week and wrote
+  nothing anyone read") — fixing #23 left every top-level command that
+  calls `goose_run` leaking its
   `$CACHE/run-<id>.ledger` file (`RUN_LEDGER`, bin/gsp:93) forever, by
   default, as an unintended side effect. This is the direct cause of the
   314-file orphan count.
@@ -110,6 +125,79 @@ both answered by re-deriving the fact, never by trusting a stale write.
   `usage_ledger.created_timestamp` against `strftime('%s','now',?)` for
   every query; it reads `sessions.db`, never `$CACHE/run-*.ledger`, so it
   carries none of this unit's defect and needs no change here.
+- **Verified live, this host, 2026-12-17: 55 of 68 registered worktrees
+  already belong to a merged or closed PR, and nothing removes any of
+  them.** `git -C "$MAIN" worktree list --porcelain` names 68
+  branch-backed worktrees beside `$MAIN` itself; one batched
+  `gh pr list --repo agabuza/goose-config --state all --json
+  headRefName,number,state,mergedAt,closedAt --limit 1000` joined
+  locally on `headRefName` (newest PR per branch, `closed_pr()`'s own
+  `max_by(.number)` rule, bin/gsp:3242-3245) finds 55 done, 6 still
+  `OPEN`, and 7 whose branch no PR covers. No code anywhere in `bin/gsp`
+  calls `git worktree remove` — `git worktree` appears only in
+  `worktree_for_pr()` (bin/gsp:3274-3280, a read) and `checkout)`'s own
+  `git -C "$MAIN" worktree add` (bin/gsp:8113-8116, a write); the brief's
+  "~58 worktrees… removed by hand" is this same count the last time a
+  person, not `gsp`, did it.
+- **Verified live, this host, 2026-12-17: 153 of 159 review clones
+  already belong to a merged or closed PR, despite an existing sweep
+  that is supposed to catch exactly that.** `$REVIEWS/review-pr<N>`
+  (`REVIEW="$REVIEWS/review-pr$pr"`, bin/gsp:6269) numbers matched
+  against the same batched call above: 153 done, 6 `OPEN`, 0 unresolved.
+  `clean)`'s bare-argument branch (bin/gsp:10878-10884) already removes
+  a `review-pr<N>` directory the moment its PR is not `OPEN` —
+  `for d in "$REVIEWS"/review-pr*; do … rm -rf "$d" …; done`, no age
+  check and no `git status` check before the `rm -rf` — and 153 such
+  directories are on this host anyway, which means the existing sweep
+  is not keeping up, not that its unconditional `rm -rf` is safe: a
+  clone a reviewer or fixer left mid-edit is destroyed the next time
+  anyone runs bare `gsp clean`, the exact "dirty tree" loss the
+  brief's own constraint names.
+- **Verified live, this host, 2026-12-17: every lane run directory
+  `gsp cockpit` currently addresses already reads a terminal lifecycle,
+  and nothing removes the directory either.** `python3
+  libexec/gsp-cockpit snapshot --json` against the live `$LAUNCH_DIR`
+  (920 raw directories on disk, `ls ~/.cache/gsp-lanes | wc -l`) returns
+  4 distinct tags — the rest are `.old.<digits>` superseded attempts
+  FR-043 already folds under one of those 4 (`classify_dirs`,
+  libexec/gsp-cockpit:1225-1252) — and every one of the 4 reads
+  `"lifecycle": "needs-owner"`, `"health": "not-applicable"`
+  (`health_of()`, libexec/gsp-cockpit:478-512: a terminal lifecycle
+  short-circuits straight to `not-applicable` without a pid check at
+  all). The refresh path `snapshot --json` runs makes no write call
+  (ENS-GSP-COCKPIT-001 FR-018, §5.9) and `gsp cockpit` has no `--fix`
+  of its own — its one write action is `wake`, which re-launches a
+  lane rather than removing a directory; nothing in `bin/gsp` ever
+  unlinks a `$LAUNCH_DIR` entry.
+- **The three-way liveness corroboration this unit's lane-directory
+  rule needs already exists, computed once per `gsp cockpit snapshot`
+  call.** `health_of(lifecycle, pid, started_epoch, gsp_path)`
+  (libexec/gsp-cockpit:478-512) requires `kill -0`, a `/proc/<pid>/stat`
+  start time within `PID_SLACK` of the lane's own recorded start, and
+  `/proc/<pid>/cmdline` naming the recorded `gsp` path, all three, to
+  read `alive`; one failure reads `dead`. Every stream in the
+  `snapshot --json` document already carries this as `health` beside
+  its own `dir` (libexec/gsp-cockpit:1067,1105: `"dir": run_dir`, …
+  `"health": val(health, health_grade)`), so a second, bare `kill -0`
+  probe over the same fact — the shape FR-012 of this very document
+  already uses for `run-*.ledger` files — would be a second
+  implementation of a fact one local, already-tested call already
+  answers.
+- **The "dirty or behind install" line the brief wants needs no new
+  detector either.** `libexec/gsp-drift check` (ENS-GSP-INSTALL-001
+  FR-006) already prints the one-line "behind `origin/main`" banner
+  `bin/gsp` shows at command start (bin/gsp:6419-6436); `sync-goose-config
+  --check` (ENS-GSP-INSTALL-001 FR-005) already compares every
+  `install-manifest.txt` entry's repo copy against its installed
+  destination and prints one `<path>\tmissing` or
+  `<path>\tcontent-differs` row per difference — the literal "dirty"
+  fact. Both are existing, tested, read-only commands owned by
+  ENS-GSP-INSTALL-001; this unit's `gsp doctor` calls
+  `sync-goose-config --check` for the dirty line and governs neither
+  command. The "behind" line needs no second call under `gsp doctor`:
+  the command-start banner already shows it on every invocation, this
+  one included, so FR-022 (§4.5) composes only the manifest rows
+  rather than reprinting it.
 
 ## 3. Scope
 
@@ -134,6 +222,26 @@ bare path — each with tests under a new `tests/provenance`, sourced in
 parsing and liveness decisions are "real data structures," not
 string/line plumbing). Out of scope is listed in full in §5. The gate is
 `bash tests/run`.
+
+§4.5 adds a `doctor)` case block, a fourth new module
+(`libexec/gsp-doctor`, worktree/review-clone/lane-directory selection
+and the batched PR-state join, resolved and invoked exactly like the
+three above with a `GSP_DOCTOR_LIB` override), `bin/gsp`'s command list
+entry for `gsp doctor`, and one `README.md` section documenting it. It
+amends `clean)`'s existing bare-argument branch (bin/gsp:10878-10884) to
+call the same artifact-selection rule `libexec/gsp-doctor` exposes,
+rather than its own unconditional `rm -rf`. It reads, and modifies
+neither the code nor the specification of, `libexec/gsp-cockpit`
+(`snapshot --json`, ENS-GSP-COCKPIT-001), `libexec/gsp-clean sweep
+--locks` (FR-010/FR-011/FR-013 of this document, unchanged), and
+`sync-goose-config --check` (ENS-GSP-INSTALL-001 FR-005, unchanged) —
+each is called as an existing, separately specified command; none of
+the three is amended by this unit. `libexec/gsp-drift check`
+(ENS-GSP-INSTALL-001 FR-006) is not called by this unit at all (§4.5,
+FR-022): its "behind `origin/main`" line already prints once, from
+`bin/gsp`'s own command-start banner, on every invocation including
+the one running `gsp doctor` itself. `libexec/gsp-doctor` gets its own
+cases under `tests/provenance`.
 
 ## 4. Requirements
 
@@ -455,6 +563,214 @@ once old enough. This fixes a window still inside FR-012's
 `$CACHE`; `gsp retro 2` asserts the generated report reflects only `run-B`.
 Today's unconditional `cat` would include both regardless of the window.
 
+### 4.5 `gsp doctor`: a read-only zombie report, and `--fix` to act on it
+
+| ID | Requirement |
+|---|---|
+| **FR-016** | `gsp doctor [--fix]`: five report headings, `--fix` acts. |
+| **FR-017** | Worktree rule: PR done, past-age, clean tree; `--fix` removes. |
+| **FR-018** | A removed, merged worktree's local branch is deleted too. |
+| **FR-019** | Same rule for review clones; `clean)`'s bare sweep adopts it. |
+| **FR-020** | Lane-directory rule reuses cockpit's `health`, not a new probe. |
+| **FR-021** | Stale locks: `gsp doctor` surfaces FR-011's existing rule. |
+| **FR-022** | Install line: two existing commands composed, never re-derived. |
+| **FR-023** | `--fix` prints what it removes; open/unresolved PRs are kept. |
+
+**FR-016.** `bin/gsp` gains a `doctor)` case block: `gsp doctor [--fix]`.
+With no flag it prints a read-only report under five headings — zombie
+worktrees, zombie review clones, zombie lane run directories, stale
+locks, install status — each populated by FR-017/019/020/021/022
+below. `--fix` performs exactly the removals the same report would have
+listed (FR-023); any other argument is a usage error. The command list
+(`bin/gsp:4551`'s neighbourhood) and `README.md` gain `gsp doctor`'s
+entry, alongside `gsp receipts` and `gsp clean`'s existing ones (§3).
+*Acceptance:* `gsp doctor --help` names `--fix`; a fixture cache with one
+eligible artifact in each of the five families asserts the no-flag form
+prints five headings and removes nothing, and the files still exist
+afterward.
+
+**FR-017.** `libexec/gsp-doctor` lists every worktree
+`git -C "$MAIN" worktree list --porcelain` registers other than `$MAIN`
+itself (the pattern `worktree_for_pr()` already reads, bin/gsp:3274-3280,
+read in bulk instead of by one branch), and resolves each one's branch
+against one batched `gh pr list --repo "$REPO" --state all --json
+headRefName,number,state,mergedAt,closedAt --limit
+${GSP_CLEAN_SYNC_LIMIT:-500}` call — the same cap this document's own
+FR-011 already defines, reused rather than duplicated under a second
+name. For a branch with more than one PR, the newest by number is the
+one that counts, matching `closed_pr()`'s own `max_by(.number)` rule
+(bin/gsp:3242-3245). A branch absent from the batch response is
+`unresolved` and is only ever reported, never removed, under either
+form — the same "absent is unresolved" rule FR-011 already states for a
+lock's PR number. A worktree is a zombie when its PR's state is
+`MERGED` or `CLOSED`, **and** the hours since that same batch row's
+`mergedAt` (if merged) or `closedAt` (if closed) exceed
+`GSP_CLEAN_STALE_HOURS` (default 48) — the same variable and default
+FR-011 already defines for its own lock/state rule, reused rather
+than duplicated under a second name exactly as this paragraph already
+reuses `GSP_CLEAN_SYNC_LIMIT` above; a separate variable can be split
+out later if the owner wants the two clocks to diverge — **and**
+`git -C "<worktree>" status --porcelain` prints nothing, **and** no
+stream in FR-020's own
+`snapshot --json` call reports that worktree's path as its `cwd` with
+`health` other than `dead`. A worktree failing any one of the four is
+reported kept, with the failing condition named (`PR still open`, `not
+yet N hours past merge/close`, `dirty tree`, or `live lane`) — a dirty
+tree is never removed regardless of how old or how done its PR is,
+matching the brief's own constraint verbatim, and a worktree a live
+stream's `cwd` names is never removed either, the same "another
+session's worktrees are never touched" guarantee named next. `--fix`
+runs `git -C "$MAIN" worktree remove "<worktree>"` for each zombie.
+This is the reaper rule hard rule 6 (ENS-GSP-SKILL-001 FR-009 item 6)
+requires: keyed on the PR's own state and age, with liveness read
+through FR-020's own `cwd`/`health` facts rather than a second probe
+of its own — never on whether the session running `gsp doctor` happens
+to recognise the worktree as its own.
+*Acceptance:* fixture `$MAIN` with three registered worktrees: one on a
+branch whose newest PR is `MERGED`, `mergedAt` 72 hours ago, clean tree
+— removed. One `CLOSED` 1 hour ago — kept, named `not yet N hours past
+merge/close`. One `MERGED` 72 hours ago with an uncommitted file —
+kept, named `dirty tree`. A fourth worktree on a branch absent from the
+fixture `gh pr list` response is kept, named `unresolved`, and the
+fixture asserts exactly one batched call (an instrumented `gh` shim
+fails loudly on a second `pr list` or any `pr view`). A fifth
+worktree, `MERGED` 72 hours ago with a clean tree, where the fixture's
+`snapshot --json` response names that worktree's path as a stream's
+`cwd` with `health: alive` — kept, named `live lane`, and the fixture
+asserts exactly one `snapshot --json` call total, shared with FR-020's
+own check rather than a second call or a direct `kill`/`/proc` probe.
+
+**FR-018.** When `--fix` removes a worktree under FR-017 **and** that
+worktree's PR state was `MERGED` (not `CLOSED`), it also runs `git -C
+"$MAIN" branch -D "<branch>"` once the `worktree remove` succeeds. A
+`CLOSED`-but-unmerged PR's worktree is removed under FR-017 exactly the
+same way, but its branch is left alone: unlanded work stays reachable
+by name once the checkout is gone, where a merged branch's commits are
+already in `origin`'s history under the merge commit and the local copy
+is redundant.
+*Acceptance:* fixture worktree on branch `pr-99` whose PR is `MERGED`
+and otherwise eligible under FR-017; `gsp doctor --fix` asserts both the
+worktree and `git -C "$MAIN" show-ref refs/heads/pr-99` are gone
+afterward. A second fixture, identical but `CLOSED`, asserts the
+worktree is gone and the branch still resolves.
+
+**FR-019.** The identical four-part rule FR-017 states — PR state, age
+against `mergedAt`/`closedAt`, clean tree, and no stream in FR-020's
+own `snapshot --json` call naming the directory's own path as its
+`cwd` with `health` other than `dead` — applies to
+`$REVIEWS/review-pr<N>` directories (`REVIEW="$REVIEWS/review-pr$pr"`,
+bin/gsp:6269), joined on `<N>` against the same batched call (no
+`headRefName` lookup needed: the directory name already carries the PR
+number); a review clone a live stream's `cwd` names is kept, named
+`live lane`, the same as FR-017's worktree case. `clean)`'s existing
+bare-argument branch
+(bin/gsp:10878-10884) is amended to call the same
+`libexec/gsp-doctor` selection this `gsp doctor --fix` arm calls,
+replacing its own unconditional `if state != OPEN then rm -rf` with
+the age-gated, dirty-tree-protected one — the literal fix for the
+"153 of 159 already done, and the sweep that exists would have
+destroyed a dirty one" gap §2's evidence measures. `gsp clean <pr>`'s
+named-PR form (bin/gsp:10857-10860) is unchanged: an operator naming a
+PR explicitly, not the automatic sweep this rule protects.
+*Acceptance:* fixture `review-pr7` clone, `CLOSED` 72 hours ago, with an
+uncommitted file: bare `gsp clean` (no argument) today would remove it
+unconditionally; after this change, assert it is kept and named `dirty
+tree`, exactly as `gsp doctor` alone reports it. A second fixture,
+`MERGED` 72 hours ago, clean tree: both `gsp clean` (bare) and `gsp
+doctor --fix` remove it. A third, `OPEN`: both keep it, unchanged from
+today. A fourth, `MERGED` 72 hours ago, clean tree, where the
+fixture's `snapshot --json` response names the clone's own path as a
+stream's `cwd` with `health: alive`: both `gsp clean` (bare) and `gsp
+doctor --fix` keep it, named `live lane`.
+
+**FR-020.** `libexec/gsp-doctor` resolves every lane run directory
+through one `python3 "$COCKPIT_LIB" snapshot --json` call
+(`$GSP_COCKPIT_LIB` -> `$HOME/.local/libexec/gsp-cockpit`, the same
+`$GSP_*_LIB` override shape §3 already names) rather than reading a
+`pid` file or calling `kill` itself. For each stream the snapshot names,
+its own `dir` is a zombie when `health` is `dead`, or `lifecycle` is
+one of `finished`/`needs-owner`/`failed`/`orphaned` (health
+`not-applicable`), **and** the directory's own mtime is older than
+`GSP_CLEAN_STALE_HOURS` — FR-011's own variable and default (48),
+reused here exactly as FR-017 reuses it rather than minting a second
+name for the same clock. A stream whose `health` is `alive` or
+`unknown`, or whose `lifecycle` is `running` or `starting`, is never
+removed under either form — the "no live process" guard the brief
+states, and the Skeptic's 2026-12-17 ask (point 2, taken): cockpit's
+own three-way corroboration (`health_of()`, libexec/gsp-cockpit:478-512)
+is the one liveness fact this unit reads, never a second `kill -0`
+probe of its own. `--fix` removes the qualifying `<dir>` with `rm -rf`,
+including any `.old.<digits>` sibling FR-043 (ENS-GSP-COCKPIT-001)
+already folds under that tag. `$GSP_CACHE/cockpit-audit.log` — a single
+file, not a lane directory, and the one record the brief names by name
+— is never a target of any `gsp doctor` class; neither is the directory
+of a stream whose `health` reads `alive`, which is the same "launch
+records of a running lane are not swept" guarantee stated as a
+consequence of the rule above rather than as a second check.
+*Acceptance:* fixture `$LAUNCH_DIR` with two lane directories: one
+reading `lifecycle: needs-owner`, mtime 72 hours old — removed. One
+with a `pid` naming a real backgrounded `sleep` process and a
+`launch.json`/log matching it, `lifecycle: running` — kept, named
+`live`, and the fixture asserts `libexec/gsp-doctor` makes no `kill` or
+`/proc` call of its own (an instrumented wrapper fails the test if
+either is attempted directly rather than through the snapshot). A third
+fixture reading `needs-owner` but only 1 hour old is kept, named `not
+yet N hours old`.
+
+**FR-021.** `gsp doctor`'s "stale locks" heading runs `libexec/gsp-clean
+sweep --locks --dry-run` (FR-010/FR-011/FR-013, unchanged) and reprints
+its `would remove <path> (<reason>)` lines verbatim under that heading;
+`--fix` runs the identical sweep without `--dry-run`. This unit adds no
+second lock rule: FR-011's PR-state-or-stale-and-unheld predicate is the
+only one a lock is ever judged against.
+*Acceptance:* an FR-011 fixture (stale, unheld `review-pr6.lock`) read
+through `gsp doctor` asserts the same `would remove` line appears under
+the "stale locks" heading, and through `gsp doctor --fix` asserts the
+lock is gone, matching `gsp clean --locks`'s own fixture exactly.
+
+**FR-022.** `gsp doctor`'s "install status" heading runs only
+`sync-goose-config --check`'s manifest-comparison rows
+(ENS-GSP-INSTALL-001 FR-005, unchanged) for a "dirty" line, naming the
+file for each row. It does NOT call `libexec/gsp-drift check` or
+reprint a "behind `origin/main`" line under this heading:
+`bin/gsp`'s own command-start banner (ENS-GSP-INSTALL-001 FR-006)
+already prints that fact on every `gsp` invocation, the one running
+`gsp doctor` included, so a second copy here would show the same fact
+twice in one run. The command is not re-implemented or amended;
+`gsp doctor` composes its existing, already-tested output. Printing
+nothing under this heading means the manifest comparison reported
+nothing. `--fix` never acts on the install: the live install is
+written only by `sync-goose-config --install`, run from a clean
+checkout of `origin/main` (hard rule 5, ENS-GSP-SKILL-001 FR-009 item
+5) — `gsp doctor --fix`'s five headings cover the other four; this one
+is report-only, and its line names `sync-goose-config --install` as
+the command that would act.
+*Acceptance:* a fixture where `sync-goose-config --check`'s fixture
+manifest has one `content-differs` row, and the fixture drift stamp is
+separately behind `origin/main`: `gsp doctor` prints the manifest's
+"dirty" line under "install status" and prints no "behind" line there,
+even though `libexec/gsp-drift check` run on its own (at command
+start) would report one; `gsp doctor --fix` leaves every manifest file
+and the stamp unchanged.
+
+**FR-023.** Every artifact FR-017/FR-019/FR-020/FR-021 would remove (or,
+under the no-flag form, would list) gets exactly one line naming the
+path and the reason, the same style FR-013 already uses; a kept
+artifact's reason is also named (`PR still open`, `not yet N hours
+past merge/close`, `dirty tree`, `unresolved`, `live lane`, `live`,
+`not yet N hours old`), so `gsp doctor`'s report is never silent about
+why something survived. `gsp doctor --fix` never removes an artifact
+tied to an `OPEN` PR, an unresolved branch/number, or a live stream's
+`cwd`, under any of FR-017/FR-019.
+The no-flag form never deletes anything regardless of what it finds,
+and the exit code is 0 whether or not anything qualified, matching
+FR-013's existing `--dry-run` convention.
+*Acceptance:* one fixture combining a `MERGED`-and-eligible worktree, an
+`OPEN`-PR worktree, and an `unresolved`-branch worktree: `gsp doctor`
+(no flag) lists all three with their reasons and removes none; `gsp
+doctor --fix` removes only the first and leaves the other two, each
+still reported with its own line on a second `gsp doctor` call.
+
 ## 5. Non-goals
 
 No owner-state labels, digest, or GitHub-side status field for a receipt or
@@ -483,6 +799,25 @@ sweeping it would be data loss, not janitorial work. No change to
 `libexec/gsp-case`, `libexec/gsp-spec-index`, `ladder_for`, model routing,
 `config.yaml`, or `agabuza/ensans-storefront`'s own workflow definition
 (specs/README.md §1, constitution H-06).
+
+No remote branch deletion (§4.5 non-goal) — FR-018 runs `git branch -D`
+on `$MAIN`'s own local ref only; nothing in this unit calls `git push
+--delete` or `gh` against a branch. No action anywhere in
+`agabuza/ensans-storefront`'s own checkout beyond the worktrees,
+review clones and lane directories `gsp` itself creates for it under
+`$GSP_WORKTREES`/`$GSP_REVIEWS`/`$LAUNCH_DIR` — `gsp doctor` never
+walks a path outside those three roots, and never the storefront
+repository's own working tree. No sweep of `$GSP_CACHE/cockpit-audit.log`
+or of the directory belonging to any stream `gsp cockpit snapshot`
+reads as `health: alive` (FR-020) — both are named explicitly because
+the brief names them, even though FR-020's own predicate already
+excludes each as a consequence of its "no live process" rule. No new
+pid-liveness code: FR-020 reads `gsp cockpit`'s existing `health` field
+and runs no `kill` or `/proc` read of its own (Skeptic ask
+139b1d2e5a6d, point 2). No amendment to `libexec/gsp-cockpit`,
+`libexec/gsp-drift`, or `sync-goose-config` — each is called as an
+existing, separately specified command and none is this unit's to
+govern (ENS-GSP-COCKPIT-001, ENS-GSP-INSTALL-001).
 
 ## 6. Success metric
 
@@ -552,12 +887,14 @@ This specification is satisfied when:
 3. Every recipe under `recipes/` still parses as YAML.
 4. No line added or modified by the implementing change exceeds 80
    columns.
-5. The new `libexec/gsp-receipts`, `libexec/gsp-clean`, and
-   `libexec/gsp-retro-ledger` modules are mode 644 like `libexec/gsp-case`
-   and `libexec/gsp-calibration` (the only other two existing modules
-   checked in at mode 644 on `main`; `libexec/gsp-usage` and the rest are
-   755 despite being invoked via `python3`, an existing inconsistency this
-   unit does not change); no execute mode changes relative to `main`.
+5. The new `libexec/gsp-receipts`, `libexec/gsp-clean`,
+   `libexec/gsp-retro-ledger`, and `libexec/gsp-doctor` modules are mode
+   644 like `libexec/gsp-case` and `libexec/gsp-calibration` (the only
+   other two existing modules checked in at mode 644 on `main`;
+   `libexec/gsp-usage`, `libexec/gsp-cockpit` and `libexec/gsp-drift` are
+   755 despite being invoked via `python3`, an existing inconsistency
+   this unit does not change, and neither of those two is edited by this
+   unit at all); no execute mode changes relative to `main`.
 6. No recipe's `version:` needs bumping — `recipes/prbody.yaml` is
    unchanged per FR-003; if any other recipe is touched by the
    implementation, its `version:` is bumped from the value on `main`.
@@ -577,5 +914,19 @@ This specification is satisfied when:
     OD-GSP-PROV-001-001 before the implementing PR is merged (§0); the PR
     MAY be opened and iterated on beforehand. This specification PR itself
     is never self-merged.
+12. `gsp doctor` (no flag) never removes a file or directory, for any
+    fixture in `tests/provenance` (FR-016/FR-023's acceptance tests);
+    `gsp doctor --fix` removes exactly the worktrees, review clones,
+    lane directories and locks FR-017/FR-019/FR-020/FR-021 name as
+    eligible, no more and no fewer, and deletes a local branch only
+    under FR-018's merged case.
+13. No fixture or acceptance test for FR-020 calls `kill`, reads
+    `/proc`, or opens a `pid` file directly from `tests/provenance`'s
+    own assertions — each reads `gsp cockpit snapshot --json`'s
+    `health`/`lifecycle` fields instead, the one check `libexec/
+    gsp-doctor` itself is also held to (FR-020).
+14. `clean)`'s bare-argument review-clone sweep and `gsp doctor --fix`
+    agree on every fixture in `tests/provenance`: neither removes a
+    dirty or not-yet-stale review clone the other would keep (FR-019).
 
-**History:** see specs/changes/, newest v1.0.4
+**History:** see specs/changes/, newest v1.0.7
