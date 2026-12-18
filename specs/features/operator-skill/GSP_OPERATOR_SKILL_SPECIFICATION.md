@@ -9,7 +9,7 @@ every checking role in both profiles and Codex an operator-chosen
 re-pin; -009 makes the operator agent run the live install itself and
 removes every wait on an owner command from the procedure — see each
 record's own `date:` field). Building the implementing PR may begin.
-**Version:** 1.4.2
+**Version:** 1.4.3
 **Date:** 2026-12-02
 **Owners:** the repository owner (adoption, and the six decisions, all
 accepted 2026-10-22; the two-vendor operating mode of §0.6, decided
@@ -711,8 +711,8 @@ decided is `gsp case <pr>`; the open owner findings are
 `gsp decide <pr>`; the queue is `specs/state/queue.md`; the decisions
 register is `specs/state/decisions.md`; the house rules are
 `specs/constitution.md`; the fallback ladder and the parallel-review
-rules are the README headings "The fallback ladder (automatic,
-2026-09-02)" and "Running reviews in parallel".
+rules are the `docs/REFERENCE.md` headings "The fallback ladder
+(automatic, 2026-09-02)" and "Running reviews in parallel".
 
 Consequently no file under `skills/` carries a `GSP_*` default value, a
 flag list for a subcommand, a rung order, a provider's model list, a PR
@@ -1304,7 +1304,7 @@ Every obligation this document places on the implementing PR's body:
 | ID | Requirement |
 |---|---|
 | **FR-020** | Three recipes' rung-0 pins match the FR-005 rule. |
-| **FR-021** | The root `README.md` says the mode changed, and when. |
+| **FR-021** | The root `docs/REFERENCE.md` says the mode changed, and when. |
 
 FR-020 and FR-021 are this document's one bounded step outside
 `skills/` (§0.1). They exist because FR-005 binds an operator who
@@ -1342,44 +1342,50 @@ passes, which runs ENS-GSP-HYG-001 FR-008's lint over the real
 `recipes/` through `tests/hygiene`; and the implementing PR's body
 states the three `version:` values before and after.
 
-**FR-021.** The root `README.md`'s model-routing section — the one that
-opens the file, above the `# Goose setup` heading — gains a short note
-at its top, headed with the date, stating that two subscriptions are
-live, that Claude writes and Codex reviews, and that the current pins
-are the two profiles FR-005 names, *by path* rather than by copying
-their values (FR-003). The historic sections below it are not edited,
-moved or deleted: they are dated records of earlier routing and stay
-readable as such.
+**FR-021.** The root `docs/REFERENCE.md`'s model-routing section — the
+one that opens the file, above the `# Goose setup` heading — gains a
+short note at its top, headed with the date, stating that two
+subscriptions are live, that Claude writes and Codex reviews, and that
+the current pins are the two profiles FR-005 names, *by path* rather
+than by copying their values (FR-003). The historic sections below it
+are not edited, moved or deleted: they are dated records of earlier
+routing and stay readable as such — the established style
+ENS-GSP-README-001 calls "a dated `##` section per change"; that
+unit's own new entry page is explicitly not written this way (its
+§5.2), because it is the later unit ENS-GSP-CORPUS-001 §0.3 reserved,
+and this file's dated layers are what move there unedited.
 
-This is the one root-`README.md` edit this unit makes, and
+This is the one root-`docs/REFERENCE.md` edit this unit makes, and
 ENS-GSP-CORPUS-001 §0.3's own rule allows it: the section's "two seats
-… alternating round-robin" sentence (`README.md:13-15`) is a line this
-same change falsifies, it is inside the section the note heads, and
-correcting such a line "is not the phase-2 split". Splitting or
-rewriting the file stays a non-goal (§5).
+… alternating round-robin" sentence (`docs/REFERENCE.md:13-15`) is a
+line this same change falsifies, it is inside the section the note
+heads, and correcting such a line "is not the phase-2 split". Splitting
+or rewriting the file stays a non-goal (§5).
 
 **One falsified line is left standing, deliberately.** The `Peer` tier
-row (`README.md:38`) is falsified by the same change, and FR-021 does
-*not* correct it. That row sits under the `# Goose setup` heading, in a
-dated layer below the section this note heads, and the root
-`README.md` is a stack of dated layers with the newest on top — the
-`2026-09-23` section already supersedes the `2026-08-27` one the same
-way. The note therefore supersedes the `Peer` row where a reader meets
-it first, and the row stays readable as the record of what routing was
-before. Editing it would mean editing a historic section, which this
-unit's own non-goal and ENS-GSP-CORPUS-001 §0.3's phase-2 reservation
-both forbid; correcting every line the two-vendor mode falsifies
-*below* the top section is that phase's work, not this unit's.
-*Acceptance:* `tests/skill` asserts that above `README.md`'s
+row (`docs/REFERENCE.md:38`) is falsified by the same change, and
+FR-021 does *not* correct it. That row sits under the `# Goose setup`
+heading, in a dated layer below the section this note heads, and the
+root `docs/REFERENCE.md` is a stack of dated layers with the newest on
+top — the `2026-09-23` section already supersedes the `2026-08-27` one
+the same way. The note therefore supersedes the `Peer` row where a
+reader meets it first, and the row stays readable as the record of what
+routing was before. Editing it would mean editing a historic section,
+which this unit's own non-goal and ENS-GSP-CORPUS-001 §0.3's phase-2
+reservation both forbid; correcting every line the two-vendor mode
+falsifies *below* the top section is that phase's work, not this
+unit's.
+*Acceptance:* `tests/skill` asserts that above `docs/REFERENCE.md`'s
 `# Goose setup` heading there appear a `2026-11-09` date, the words
 `claude-acp` and `chatgpt_codex`, and both profile paths
 (`skills/gsp-operator/references/env-goose-config.md` and
-`env-storefront.md`); that the two README headings FR-003 points at
-— "The fallback ladder (automatic, 2026-09-02)" and "Running reviews in
-parallel" — are still present, so the note cannot be delivered by
-deleting what the skill points at; and that the `Peer` tier row's
-`DashScope` cell is still present below the `# Goose setup` heading, so
-the superseded row is left standing rather than quietly corrected.
+`env-storefront.md`); that the two `docs/REFERENCE.md` headings FR-003
+points at — "The fallback ladder (automatic, 2026-09-02)" and "Running
+reviews in parallel" — are still present, so the note cannot be
+delivered by deleting what the skill points at; and that the `Peer`
+tier row's `DashScope` cell is still present below the `# Goose setup`
+heading, so the superseded row is left standing rather than quietly
+corrected.
 
 ### 4.14 The interactive brainstorm hand-off
 
@@ -1597,4 +1603,4 @@ This specification is satisfied when:
     `scripts/launch` refuse and start nothing, while `status`,
     `quota`, `case`, `index` and `help` are unaffected (§4.5 FR-023).
 
-**History:** see specs/changes/, newest v1.4.2
+**History:** see specs/changes/, newest v1.4.3

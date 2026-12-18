@@ -8,7 +8,7 @@ to it. OD-GSP-INDEP-001-001, -002, -003, -006, -007 and -008 are
 `proposed` at the defaults §4 already makes binding. -008 is settled by
 exempting generated `specs/state/*.md` files from H-01's 80-column rule
 in the constitution.
-**Version:** 1.0.8
+**Version:** 1.0.9
 **Date:** 2026-11-22
 **Owners:** the repository owner (adoption, OD-E00-1, and the three
 owner-only calls, all accepted 2026-11-10); no other approver.
@@ -35,7 +35,7 @@ ENS-GSP-SKEPTIC-001 (FR-031 item 1, the follow-up amendment this
 document fulfils, and FR-023, the interval clause it retires —
 OD-GSP-SKEPTIC-001-016),
 and the constitution's H-01, H-02, H-05, H-06 and P-01.
-**History:** see specs/changes/, newest v1.0.8
+**History:** see specs/changes/, newest v1.0.9
 
 ## 0. Scope notes and open questions
 
@@ -544,7 +544,7 @@ rung-selection loop at `1543-1552`, the `ok` arm at `1939-1941`, the
 (`review`, `specreview`, `specloop`, `loop`, `verify`, `specnew`,
 `fix`, `define`, `build`, `impl`, `feature`, `specpr`), the provenance
 insertion beside `4729`, and the `Env:` block at `6775`. In
-`README.md`, the "Open gap" block quote at `417-434`. In
+`docs/REFERENCE.md`, the "Open gap" block quote at `417-434`. In
 `skills/gsp-operator/references/gotchas.md`, one new numbered row.
 
 Added in v1.0.5. In `bin/gsp`: the checking-role-to-variable table and
@@ -554,9 +554,9 @@ row, and the five new names in the `Env:` block. In
 `skills/gsp-operator/references/env-goose-config.md` and
 `env-storefront.md`, ten new assignments each and the prose that reads
 them back. In `tests/skill`, FR-005's required-variable list, its
-`profile_vendors` helper and one new assertion. In `README.md`, the
-two-vendor note at `3-14` and the two tail bullets of the box FR-017
-already owns. In `tests/independence`, three new cases.
+`profile_vendors` helper and one new assertion. In `docs/REFERENCE.md`,
+the two-vendor note at `3-14` and the two tail bullets of the box
+FR-017 already owns. In `tests/independence`, three new cases.
 
 Added in v1.0.8. `skeptic` in FR-008's list and the
 `GSP_SKEPTIC_FALLBACK_` row of FR-020's table
@@ -599,7 +599,7 @@ posting mechanics. `gsp clean` and the ledger's retention
 | **FR-014** | Findings files and review bodies carry a provenance line. |
 | **FR-015** | `unverified` runs the round and says so. |
 | **FR-016** | No environment variable permits identical self-review. |
-| **FR-017** | The README's "Open gap" box describes the guard. |
+| **FR-017** | The reference's "Open gap" box describes the guard. |
 | **FR-018** | The operator skill's gotchas gain the matching row. |
 | **FR-019** | The pair counter's drift is documented where it is read. |
 | **FR-020** | A checking role gets one env-named fallback rung, last. |
@@ -1106,7 +1106,7 @@ the guard's value is that it cannot be turned off in a hurry at 02:00.
 
 ### 4.8 Documentation
 
-**FR-017.** `README.md`'s "Open gap" block quote (`417-434`) MUST be
+**FR-017.** `docs/REFERENCE.md`'s "Open gap" block quote (`417-434`) MUST be
 replaced by a description of the guard: that the rule is enforced at
 rung selection by model family, that caller pins and fallback are
 filtered too, that a round with nothing independent left refuses rather
@@ -1116,7 +1116,7 @@ the box documents — pin the reviewer away and set `GSP_NO_FALLBACK=1` —
 MUST be removed, because after this unit a pin of the author's family
 is dropped and the pin is no longer the mechanism.
 
-The two surrounding sentences at `README.md:412-414` stay word for word:
+The two surrounding sentences at `docs/REFERENCE.md:412-414` stay word for word:
 they state the rule, and this unit does not change the rule.
 
 **v1.0.5 adds two obligations to the same box, and one outside it.**
@@ -1129,14 +1129,14 @@ sentence it must not leave standing is the current bullet's "reached
 only once every independent rung was cooling, out of quota or failed",
 read in a lane where the ladder supplies no rung to reach.
 
-Outside the box, `README.md:3-14`'s two-vendor note already says "a
+Outside the box, `docs/REFERENCE.md:3-14`'s two-vendor note already says "a
 spent Codex reviewer falls back to the other Claude model rather than
 waiting". That sentence MUST gain the mechanism — the fallback pair,
 set in the two env profiles FR-024 names — so the claim is traceable
 to a committed setting. Today it is traceable only to an env file that
 is not in this repository (§2), which is the whole defect v1.0.5
 closes. The two-vendor note is otherwise untouched, and the rest of
-`README.md` stays out of scope (§3).
+`docs/REFERENCE.md` stays out of scope (§3).
 
 **FR-018.** `skills/gsp-operator/references/gotchas.md` MUST gain one
 numbered row in that file's own three-part shape — the mistake, the

@@ -4,7 +4,7 @@
 **Status:** `Proposed` — ENS-GSP-QUOTA-001-ADOPT and
 OD-GSP-QUOTA-001-001 to -004 are `accepted` in `decisions/`; building the
 implementing PR may begin.
-**Version:** 1.0.4
+**Version:** 1.0.5
 **Date:** 2026-10-21
 **Owners:** the repository owner (adoption, and the four decisions); no
 other approver.
@@ -847,11 +847,12 @@ name the implementation reads is one of the six.
   FR-019 confines to a run that needs it; the shapes in §2 are the
   problem statement's, and FR-015 is what makes a wrong shape harmless.
 - A row in the root `README.md` command table for `gsp quota`.
-  ENS-GSP-CORPUS-001 §0.3 holds that file for a later unit, and
-  ENS-GSP-GATES-001 §3 set the precedent of documenting a new surface in
-  `gsp --help` only. Named, not fixed: until phase 2 lands, the manual's
-  table will not list `gsp quota` (nor `gsp decide` or `gsp waiting`,
-  which are already in the same position).
+  ENS-GSP-CORPUS-001 §0.3 holds that file for a later unit —
+  ENS-GSP-README-001, the phase-2 unit this reservation waited for —
+  and ENS-GSP-GATES-001 §3 set the precedent of documenting a new
+  surface in `gsp --help` only. Named, not fixed: until phase 2 lands,
+  the manual's table will not list `gsp quota` (nor `gsp decide` or
+  `gsp waiting`, which are already in the same position).
 - Caching a verdict across machines, or committing one. The cache is
   per-machine state under `$GSP_CACHE`, like every other cache gsp keeps.
 - Teaching `gsp usage` about quota windows. It reports spend from the
@@ -915,4 +916,4 @@ This specification is satisfied when:
    implementing PR body names each one's state at merge.
 10. Neither this PR nor the implementing PR is self-merged (H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.4
+**History:** see specs/changes/, newest v1.0.5
