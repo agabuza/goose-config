@@ -2621,11 +2621,9 @@ lane_config_dir() {   # lane_config_dir -> the path, created and filled
   # `claude` (2.1.351) and naming a tool that no longer exists would
   # read as cover this file does not have. `disableAllHooks` is the
   # hook switch the same build reads.
-  # json.dump, not a printf ladder: the deny array is nested data, and a
-  # path added to the list below with a quote or a backslash in it would
-  # otherwise reach the file unescaped, leaving a settings.json `claude`
-  # cannot parse and so a lane with none of these rules installed. Same
-  # convention as verdict_force_not_ready().
+  # ENS-GSP-ISO-001 FR-003: json.dump, not a printf ladder, so an
+  # unescaped quote or backslash in a future path cannot reach
+  # settings.json unparsed. Same convention as verdict_force_not_ready().
   python3 -c '
 import json, sys
 paths = [".git/hooks/**", ".git/config", ".claude/**",
