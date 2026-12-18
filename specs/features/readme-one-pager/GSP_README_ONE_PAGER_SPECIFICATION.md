@@ -4,16 +4,12 @@
 **Status:** `Accepted` — `ENS-GSP-README-001-ADOPT` is `accepted`,
 `decided_by: owner (by merge of this PR, #284)` under H-07, logged
 under the owner's 2026-12-17 delegation ("make necessary decisions on
-my behalf which I will review in the morning report"); the
-implementing PR (§9 step 3) MAY open as a stacked draft on this
-specification's own branch before this or §9 step 2's specification
-PR merges (owner, 2026-12-16; decisions delegated 2026-12-17) —
-merging still follows §9's order, PR 1 then PR 2 then PR 3, and is
-the owner's act alone. `OD-GSP-README-001-001` through `-006`
-are `accepted` on the same basis (§0.4). The merge of this
-specification PR is the owner's act alone (constitution H-05,
+my behalf which I will review in the morning report"). Implementation
+MAY begin once this specification merges. `OD-GSP-README-001-001`
+through `-006` are `accepted` on the same basis (§0.4). The merge of
+this specification PR is the owner's act alone (constitution H-05,
 ENS-WORKFLOW-001 §5).
-**Version:** 1.0.2
+**Version:** 1.0.3
 **Date:** 2026-12-17
 **Owners:** the repository owner — adoption, the reference's name and
 path (`OD-GSP-README-001-001`), and §0.4's five delegated calls
@@ -31,7 +27,7 @@ ENS-GSP-SPECQ-001 (FR-020, FR-021); ENS-GSP-INSTALL-001 (FR-008,
 FR-009); ENS-GSP-HYG-001 (FR-012); ENS-GSP-QUOTA-001 (§5);
 ENS-GSP-PROSE-001 (FR-003 the per-requirement caps, FR-004 the
 `Why:` line).
-**History:** see specs/changes/, newest v1.0.2
+**History:** see specs/changes/, newest v1.0.3
 
 ## 0. Document control and precedence
 
