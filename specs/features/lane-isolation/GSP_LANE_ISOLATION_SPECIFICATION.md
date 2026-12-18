@@ -8,9 +8,9 @@ may still withhold). DRAFT implementation MAY begin now
 The four records `-001` to `-004` are `accepted`, being the owner's own
 words of 2026-12-16; `-005` to `-007` are `proposed` delegated calls
 the owner may reverse (§0.4).
-**Version:** 1.0.2
-**History:** see specs/changes/, newest v1.0.2
-**Date:** 2026-12-17
+**Version:** 1.0.3
+**History:** see specs/changes/, newest v1.0.3
+**Date:** 2026-12-18
 **Owners:** the repository owner — adoption, and the one fact only they
 can supply (§0.4); no other approver.
 **Governing and related specifications:** ENS-SDS-001 (normative
@@ -290,9 +290,12 @@ it.
 removes the directory.
 
 **FR-003.** That `settings.json` MUST deny the file tools' writes to
-`.git/hooks/**`, `.git/config`, `.claude/**`, `.goose/**` and
-`.codex/**` through `permissions.deny`, and MUST disable hooks.
-*Acceptance:* `tests/` asserts the five deny rules and the hook switch
+`.git/hooks/**`, `.git/config`, `.claude/**`, `.goose/**`,
+`.codex/**` and `.mcp.json` — the project-level MCP-server
+registration §5.1 leaves reachable through the pinned `project`/
+`local` settingSources — through `permissions.deny`, and MUST disable
+hooks.
+*Acceptance:* `tests/` asserts the six deny rules and the hook switch
 in the file gsp writes.
 
 **FR-004.** The suite MUST prove offline that a host skill is out of
