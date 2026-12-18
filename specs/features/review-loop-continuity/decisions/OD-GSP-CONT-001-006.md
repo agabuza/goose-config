@@ -2,7 +2,7 @@ id: OD-GSP-CONT-001-006
 title: Does FR-015's general reasoned raise stay available once a PR is
   parked at the convergence stop?
 status: accepted
-decided_by: owner (by merge of this PR)
+decided_by: owner (by merge of PR #292)
 date: 2026-12-18
 scope: ENS-GSP-CONT-001 FR-015, FR-031, FR-033
 supersedes: OD-GSP-CONT-001-003 (in part)
