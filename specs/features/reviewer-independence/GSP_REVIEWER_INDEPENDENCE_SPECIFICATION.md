@@ -329,7 +329,7 @@ the collapse `docs/REFERENCE.md:417-425` records and nothing currently prevents.
 
 The rule is already written down twice and enforced zero times.
 
-`README.md:412-414`: "the reviewer must never be the model that wrote
+`docs/REFERENCE.md:412-414`: "the reviewer must never be the model that wrote
 the code in that PR. Direction is taste; sameness is the defect. If one
 tier is unavailable, skip the round rather than let one model review its
 own branch." `bin/gsp:6066`, in the `specreview` arm's own comment: "The
@@ -513,7 +513,7 @@ the outcome OD-E00-1 names and rejects.
 The profile's own prose says the opposite in three places, which is the
 drift this amendment closes: its rule 2 ("the reviewer becomes the
 other model of the writer's own vendor … rather than waiting"), the
-same rule in `env-storefront.md`, and `README.md:3-14` ("a spent Codex
+same rule in `env-storefront.md`, and `docs/REFERENCE.md:3-14` ("a spent Codex
 reviewer falls back to the other Claude model rather than waiting").
 Three statements of a behaviour no committed setting produces.
 
