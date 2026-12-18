@@ -5,7 +5,7 @@
 2026-11-18). §5.6's thresholds are not ratified by it:
 OD-GSP-METRICS-001-013 and the other records §0.4 lists remain
 `proposed` at the defaults this document is drafted to.
-**Version:** 1.0.4
+**Version:** 1.0.5
 **Date:** 2026-11-18
 **Owners:** the repository owner — adoption, the ratification of §5.6's
 initial thresholds after two weekly snapshots, and the three open
@@ -36,7 +36,7 @@ ENS-GSP-SKILL-001 (FR-019, the drift guard a new command and a new
 `**History:**` pointer, FR-004 and FR-006 registration, FR-007 the
 generated `specs/state/` files); and the constitution's H-01, H-02,
 H-03, H-05, H-06 and P-01.
-**History:** see specs/changes/, newest v1.0.4
+**History:** see specs/changes/, newest v1.0.5
 
 ## 0. Document control and precedence
 
@@ -1383,8 +1383,8 @@ incidents, each naming its role.
 **FR-029.** The new command and the new `GSP_*` names appear on the five
 surfaces ENS-GSP-SKILL-001 FR-019's drift guard checks: `gsp --help`'s
 command list, its env block (`GSP_METRICS_AUTO`,
-`GSP_METRICS_EVERY_DAYS`), `README.md`, `install-manifest.txt`, and
-`skills/gsp-operator/`'s pointer and gotcha references. `tests/skill`
+`GSP_METRICS_EVERY_DAYS`), `docs/REFERENCE.md`, `install-manifest.txt`,
+and `skills/gsp-operator/`'s pointer and gotcha references. `tests/skill`
 MUST pass with the new names present.
 
 ## 9. Acceptance
@@ -1417,4 +1417,4 @@ MUST pass with the new names present.
    snapshot (FR-026).
 10. This specification PR is never self-merged (H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.4
+**History:** see specs/changes/, newest v1.0.5
