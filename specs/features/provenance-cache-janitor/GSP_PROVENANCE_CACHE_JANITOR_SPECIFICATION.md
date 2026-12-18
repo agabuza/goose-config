@@ -2,9 +2,9 @@
 
 **Specification ID:** ENS-GSP-PROV-001
 **Status:** `Proposed` — OD-GSP-PROV-001-001 is accepted; the
-implementing PR (#77) is merged. §4.5 (`gsp doctor`, v1.0.6) is new and
+implementing PR (#77) is merged. §4.5 (`gsp doctor`, v1.0.7) is new and
 unimplemented.
-**Version:** 1.0.6
+**Version:** 1.0.7
 
 ## 0. Decisions (accepted 2026-10-06)
 
@@ -192,8 +192,12 @@ and a `scripts/launch` run directory instead of a `$CACHE` file.
   destination and prints one `<path>\tmissing` or
   `<path>\tcontent-differs` row per difference — the literal "dirty"
   fact. Both are existing, tested, read-only commands owned by
-  ENS-GSP-INSTALL-001; this unit's `gsp doctor` calls both and governs
-  neither.
+  ENS-GSP-INSTALL-001; this unit's `gsp doctor` calls
+  `sync-goose-config --check` for the dirty line and governs neither
+  command. The "behind" line needs no second call under `gsp doctor`:
+  the command-start banner already shows it on every invocation, this
+  one included, so FR-022 (§4.5) composes only the manifest rows
+  rather than reprinting it.
 
 ## 3. Scope
 
@@ -230,11 +234,14 @@ rather than its own unconditional `rm -rf`. It reads, and modifies
 neither the code nor the specification of, `libexec/gsp-cockpit`
 (`snapshot --json`, ENS-GSP-COCKPIT-001), `libexec/gsp-clean sweep
 --locks` (FR-010/FR-011/FR-013 of this document, unchanged), and
-`libexec/gsp-drift check` plus `sync-goose-config --check`
-(ENS-GSP-INSTALL-001 FR-005/FR-006, unchanged) — each is called as an
-existing, separately specified command; none of the three is amended by
-this unit. `libexec/gsp-doctor` gets its own cases under
-`tests/provenance`.
+`sync-goose-config --check` (ENS-GSP-INSTALL-001 FR-005, unchanged) —
+each is called as an existing, separately specified command; none of
+the three is amended by this unit. `libexec/gsp-drift check`
+(ENS-GSP-INSTALL-001 FR-006) is not called by this unit at all (§4.5,
+FR-022): its "behind `origin/main`" line already prints once, from
+`bin/gsp`'s own command-start banner, on every invocation including
+the one running `gsp doctor` itself. `libexec/gsp-doctor` gets its own
+cases under `tests/provenance`.
 
 ## 4. Requirements
 
@@ -598,8 +605,13 @@ form — the same "absent is unresolved" rule FR-011 already states for a
 lock's PR number. A worktree is a zombie when its PR's state is
 `MERGED` or `CLOSED`, **and** the hours since that same batch row's
 `mergedAt` (if merged) or `closedAt` (if closed) exceed
-`GSP_DOCTOR_STALE_HOURS` (default 48), **and** `git -C "<worktree>"
-status --porcelain` prints nothing, **and** no stream in FR-020's own
+`GSP_CLEAN_STALE_HOURS` (default 48) — the same variable and default
+FR-011 already defines for its own lock/state rule, reused rather
+than duplicated under a second name exactly as this paragraph already
+reuses `GSP_CLEAN_SYNC_LIMIT` above; a separate variable can be split
+out later if the owner wants the two clocks to diverge — **and**
+`git -C "<worktree>" status --porcelain` prints nothing, **and** no
+stream in FR-020's own
 `snapshot --json` call reports that worktree's path as its `cwd` with
 `health` other than `dead`. A worktree failing any one of the four is
 reported kept, with the failing condition named (`PR still open`, `not
@@ -679,7 +691,9 @@ through one `python3 "$COCKPIT_LIB" snapshot --json` call
 its own `dir` is a zombie when `health` is `dead`, or `lifecycle` is
 one of `finished`/`needs-owner`/`failed`/`orphaned` (health
 `not-applicable`), **and** the directory's own mtime is older than
-`GSP_DOCTOR_STALE_HOURS`. A stream whose `health` is `alive` or
+`GSP_CLEAN_STALE_HOURS` — FR-011's own variable and default (48),
+reused here exactly as FR-017 reuses it rather than minting a second
+name for the same clock. A stream whose `health` is `alive` or
 `unknown`, or whose `lifecycle` is `running` or `starting`, is never
 removed under either form — the "no live process" guard the brief
 states, and the Skeptic's 2026-12-17 ask (point 2, taken): cockpit's
@@ -714,23 +728,29 @@ through `gsp doctor` asserts the same `would remove` line appears under
 the "stale locks" heading, and through `gsp doctor --fix` asserts the
 lock is gone, matching `gsp clean --locks`'s own fixture exactly.
 
-**FR-022.** `gsp doctor`'s "install status" heading runs `libexec/gsp-
-drift check` (ENS-GSP-INSTALL-001 FR-006, unchanged) for a "behind"
-line and `sync-goose-config --check`'s manifest-comparison rows
-(ENS-GSP-INSTALL-001 FR-005, unchanged) for a "dirty" line — one line
-per distinct condition, naming the file for a dirty one. Neither
-command is re-implemented or amended; `gsp doctor` composes their
-existing, already-tested output. Printing nothing under this heading
-means neither command reported anything. `--fix` never acts on the
-install: the live install is written only by `sync-goose-config
---install`, run from a clean checkout of `origin/main` (hard rule 5,
-ENS-GSP-SKILL-001 FR-009 item 5) — `gsp doctor --fix`'s five headings
-cover the other four; this one is report-only, and its line names
-`sync-goose-config --install` as the command that would act.
-*Acceptance:* a fixture where `libexec/gsp-drift check`'s fixture stamp
-is behind `origin/main` and `sync-goose-config --check`'s fixture
-manifest has one `content-differs` row: `gsp doctor` prints both lines
-under "install status"; `gsp doctor --fix` leaves every manifest file
+**FR-022.** `gsp doctor`'s "install status" heading runs only
+`sync-goose-config --check`'s manifest-comparison rows
+(ENS-GSP-INSTALL-001 FR-005, unchanged) for a "dirty" line, naming the
+file for each row. It does NOT call `libexec/gsp-drift check` or
+reprint a "behind `origin/main`" line under this heading:
+`bin/gsp`'s own command-start banner (ENS-GSP-INSTALL-001 FR-006)
+already prints that fact on every `gsp` invocation, the one running
+`gsp doctor` included, so a second copy here would show the same fact
+twice in one run. The command is not re-implemented or amended;
+`gsp doctor` composes its existing, already-tested output. Printing
+nothing under this heading means the manifest comparison reported
+nothing. `--fix` never acts on the install: the live install is
+written only by `sync-goose-config --install`, run from a clean
+checkout of `origin/main` (hard rule 5, ENS-GSP-SKILL-001 FR-009 item
+5) — `gsp doctor --fix`'s five headings cover the other four; this one
+is report-only, and its line names `sync-goose-config --install` as
+the command that would act.
+*Acceptance:* a fixture where `sync-goose-config --check`'s fixture
+manifest has one `content-differs` row, and the fixture drift stamp is
+separately behind `origin/main`: `gsp doctor` prints the manifest's
+"dirty" line under "install status" and prints no "behind" line there,
+even though `libexec/gsp-drift check` run on its own (at command
+start) would report one; `gsp doctor --fix` leaves every manifest file
 and the stamp unchanged.
 
 **FR-023.** Every artifact FR-017/FR-019/FR-020/FR-021 would remove (or,
@@ -909,4 +929,4 @@ This specification is satisfied when:
     agree on every fixture in `tests/provenance`: neither removes a
     dirty or not-yet-stale review clone the other would keep (FR-019).
 
-**History:** see specs/changes/, newest v1.0.6
+**History:** see specs/changes/, newest v1.0.7
