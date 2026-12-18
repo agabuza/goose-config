@@ -4,8 +4,8 @@
 **Status:** `Proposed` — ENS-GSP-QUOTA-001-ADOPT and
 OD-GSP-QUOTA-001-001 to -005 are `accepted` in `decisions/`; building the
 implementing PR may begin.
-**Version:** 1.1.0
-**Date:** 2026-12-17
+**Version:** 1.1.1
+**Date:** 2026-12-18
 **Owners:** the repository owner (adoption, and the five decisions); no
 other approver.
 **Related specifications:** ENS-GSP-HARD-001 (FR-001..FR-004 the
@@ -1128,4 +1128,4 @@ This specification is satisfied when:
    state at merge.
 10. Neither this PR nor the implementing PR is self-merged (H-05, M-01).
 
-**History:** see specs/changes/, newest v1.1.0
+**History:** see specs/changes/, newest v1.1.1
