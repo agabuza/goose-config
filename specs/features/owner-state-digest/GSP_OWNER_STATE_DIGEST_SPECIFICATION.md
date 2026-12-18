@@ -100,6 +100,7 @@ Kept as one file per version under `specs/changes/`
 |---|---|---|
 | OD-GSP-OWNER-001-001 | accepted | owner |
 | ENS-GSP-OWNER-001-ADOPT | accepted | owner |
+| OD-GSP-OWNER-001-002 | accepted | owner (by merge of PR #272) |
 
 ### 0.7 Retirement and revival
 
@@ -131,18 +132,6 @@ statements by the owner on the same question, the later one stands
 separate claim). §9's eight-hour target and
 ENS-GSP-CORPUS-001's counted-acceptance question (§8) are unaffected
 and remain open on their own terms.
-
-**Narrowed, 2026-12-18.** The Skeptic's SLIMMER verdict on this PR's
-first drafted §10 (head 2323fa78b758) found the paragraph above read
-as releasing the whole retired document — including §5.2's label set
-— when the 2026-12-16 ADOPT decision named only the notification
-unit. Taken: this revision keeps §5.1 (derivation), §6
-(`gsp waiting`) and §10 (notification) released, and leaves §5.2 and
-FR-004–FR-006 retired on the cost basis already given above — a
-managed label set with its own GitHub writes, unjustified by evidence
-that derivation and notification cannot already supply. A future
-revival of §5.2 needs its own evidence, the same as any other reversal
-of a retirement recorded here.
 
 ## 1. Executive decision
 
@@ -535,14 +524,7 @@ not bolted onto this unit's PR-keyed dedup.
 *Acceptance:* a fixture covering each of the three triggers evaluates
 exactly once per trigger; an unlisted condition evaluates none.
 
-**FR-015.** Retired, 2026-12-18 (Skeptic SLIMMER). This requirement
-dedupped `ready-for-owner-merge` and `RECONSIDER` against
-ENS-GSP-HARD-001's `ready_ack` and ENS-GSP-SKEPTIC-001's per-head
-record — records that mark the *trigger condition becoming true*, not
-a *send*. Both already exist at the head that first fires the
-trigger, so the first and only notification read its own would-be
-dedup record as already present and was suppressed. FR-016 below is
-now the one dedup mechanism, for all three triggers.
+**FR-015.** Retired, 2026-12-18 — folded into FR-016 below.
 
 **FR-016.** Every trigger named in FR-014 MUST dedup through one
 cache log keyed `(pr, trigger, head)`, written only by this unit
@@ -638,29 +620,6 @@ instead of adding send/dedup logic here; not taken, because
 forbids a network or write call, and that unit is a lane, never a PR
 (§2.5 there). §0.3 above records the same boundary for the triggers
 FR-014 now names.
-
-**Narrowed, 2026-12-18.** The Skeptic's SLIMMER verdict on this PR's
-first drafted §10 (head 2323fa78b758) took three further points.
-(1) FR-015's two-record dedup suppressed the first notification on
-every trigger it covered, because both records it read mark the
-trigger condition becoming true, not a send — fixed by deleting
-FR-015 and keying every trigger on FR-016's one log (§7.5). (2) The
-revival had released the whole retired document, including §5.2's
-label set, when the 2026-12-16 ADOPT decision named only the
-notification unit — fixed by leaving §5.2 and FR-004–FR-006 retired
-(§0.7, §5.2, §7.2). (3) The fourth, lane-parked trigger had no
-PR-keyed write site this unit owns — fixed by dropping it, leaving
-the three PR-keyed triggers FR-014 names; a parked-lane notification,
-if ever wanted, belongs to the specification owning
-`libexec/gsp-circuit`'s park write, keyed by lane tag.
-
-A separate ask-mode pre-check of this amendment (ask bb07c74fca7d)
-raised routing FR-016's send log through the repository's outbox
-(README "The outbox", under "GitHub: no failover, only fail-safe")
-instead of defining new send/retry semantics; not taken and explained
-in place at FR-016 (§7.5) — the outbox queues and replays a *GitHub*
-post when GitHub is down, and no call in this unit's send path ever
-reaches GitHub.
 
 ### 10.2 The message, and what it withholds
 

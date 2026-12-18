@@ -29,8 +29,9 @@ the ruling on ENS-GSP-CORPUS-001's counted acceptance. That record is
 now `accepted` (its own file). Accepting this record releases
 implementation of §5.1, §6, §7 (FR-004-FR-006 excepted) and §10
 only; §5.2's label projection stays retired on §0.7's own cost basis,
-per the 2026-12-18 amendment that narrows this ADOPT decision to the
-notification unit it names. The owner still performs the separate
+this ADOPT decision's release narrowed to the notification unit by
+OD-GSP-OWNER-001-002 (accepted on merge of PR #272, H-07). The owner
+still performs the separate
 human merge that constitution H-05 requires for both this
 specification's PR and the implementing PR.
 

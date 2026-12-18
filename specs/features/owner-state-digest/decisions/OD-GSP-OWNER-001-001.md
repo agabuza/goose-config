@@ -65,9 +65,9 @@ record and ENS-GSP-OWNER-001-ADOPT are both `accepted`. Implementation
 of ENS-GSP-OWNER-001 §5.1, §6, §7 (FR-004-FR-006 excepted) and §10 may
 begin once that specification's PR is merged (its §9 item 1).
 FR-006's block on creating, setting or clearing an owner-state label
-stays in force: the 2026-12-18 amendment narrows this ADOPT decision
-to the notification unit, and A2/A4 below describe a design this
-revision does not release.
+stays in force: OD-GSP-OWNER-001-002 (accepted on merge of PR #272,
+H-07) narrows this ADOPT decision to the notification unit, and
+A2/A4 below describe a design this revision does not release.
 
 ### A1 — the predicate table
 
@@ -133,7 +133,7 @@ first match.
 
 ### A2 — the exact label strings
 
-**Not released by the 2026-12-18 amendment** (ENS-GSP-OWNER-001 §5.2,
+**Not released by OD-GSP-OWNER-001-002** (ENS-GSP-OWNER-001 §5.2,
 §0.7); kept as the accepted design for whenever §5.2 is revived.
 
 Three strings, and the managed set is exactly this literal list:
@@ -192,7 +192,7 @@ source.
 
 ### A4 — the failure policy
 
-**Not released by the 2026-12-18 amendment** (ENS-GSP-OWNER-001 §5.2,
+**Not released by OD-GSP-OWNER-001-002** (ENS-GSP-OWNER-001 §5.2,
 §0.7); the label-write and exit-6 halves below are kept as the
 accepted design for whenever §5.2 is revived, not as current scope.
 
