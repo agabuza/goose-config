@@ -332,9 +332,26 @@ declare -A SUBCMD_USAGE=(
      writes <lanes-root>/<tag>/launch.json mode 600 before the lane
      starts and whose failure the launcher ignores (FR-003)."
   [clean]="usage: gsp clean [<pr> | --locks|--states|--ledgers [--dry-run]]
-     Bare: review clones for PRs that are no longer open, plus any --help
-     stray. With a PR: that PR's clone, round files, locks and case file.
+     Bare: review clones whose PR is done, past GSP_CLEAN_STALE_HOURS and
+     clean, plus any --help stray. With a PR: that PR's clone, round
+     files, locks and case file.
      The class flags never combine with a PR number."
+  [doctor]="usage: gsp doctor [--fix]
+     ENS-GSP-PROV-001 §4.5: a read-only report under five headings -
+     zombie worktrees, zombie review clones, zombie lane run
+     directories, stale locks, install status. An artifact is a zombie
+     when its PR is MERGED or CLOSED, more than GSP_CLEAN_STALE_HOURS
+     past that merge/close, its tree is clean and no live lane's cwd
+     names it; a kept one is reported with the first condition that
+     failed. Liveness is read from 'gsp cockpit snapshot --json'
+     alone - no second pid probe (FR-020).
+       (bare)   list only; nothing is removed, exit 0 either way
+       --fix    perform exactly those removals, and delete a removed
+                MERGED worktree's local branch too (FR-018). An OPEN,
+                unresolved or live artifact is never removed, and the
+                install heading is report-only: only
+                'sync-goose-config --install' writes the install.
+     Local and free but for one 'gh pr list' call."
 )
 # subcmd_help <cmd> <first-arg>: -h/--help prints that subcommand's usage
 # lines and exits 0, before the subcommand does anything at all.
@@ -4605,6 +4622,17 @@ if [[ -z $RETRO_LEDGER_LIB ]]; then
   for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-retro-ledger" \
             "$HOME/.local/libexec/gsp-retro-ledger"; do
     if [[ -r $_k ]]; then RETRO_LEDGER_LIB=$_k; break; fi
+  done
+fi
+# §4.5 (FR-016): the fourth helper of the same unit - the read-only
+# reaper's worktree/review-clone/lane-directory selection and its
+# batched PR-state join. Resolved and invoked exactly like the three
+# above, with a GSP_DOCTOR_LIB override of its own.
+DOCTOR_LIB=${GSP_DOCTOR_LIB:-}
+if [[ -z $DOCTOR_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-doctor" \
+            "$HOME/.local/libexec/gsp-doctor"; do
+    if [[ -r $_k ]]; then DOCTOR_LIB=$_k; break; fi
   done
 fi
 # ENS-GSP-INSTALL-001 FR-010: `status` parses its one `gh pr list`
@@ -10875,23 +10903,61 @@ clean)
     rm -f "$CACHE/skeptic"/pr"$1"-* "$CACHE/skeptic/pr$1.runs" \
           "$CACHE/skeptic-pr$1".*
   else
-    for d in "$REVIEWS"/review-pr*; do
-      [[ -d $d ]] || continue
-      n=${d##*review-pr}
-      if [[ $(gh pr view "$n" --repo "$REPO" --json state -q .state 2>/dev/null) == OPEN ]]; then
-        note "keeping $d (#$n still open)"
-      else
-        rm -rf "$d"; note "removed $d (#$n not open)"
-        # §4.3 live defect: `clean <pr>` above already drops this PR's
-        # head-resolved specs/ trees, but the no-argument sweep did not -
-        # so every closed PR left its headroot-pr<N>-<sha12> dirs in
-        # $CACHE forever, one per reviewed head, and nothing ever
-        # collected them. Same removal, same reasoning: an inert cache of
-        # a tree git still has.
-        rm -rf "$CACHE"/headroot-pr"$n"-*
-      fi
-    done
+    # §4.5 FR-019: the bare sweep used to be one `gh pr view` per clone
+    # and an unconditional `rm -rf` for anything not OPEN - which would
+    # have destroyed a dirty clone, and did not wait for the PR to be
+    # past GSP_CLEAN_STALE_HOURS. It now calls the SAME selection
+    # `gsp doctor --fix` calls, so the two can never disagree about
+    # which clone is a zombie. Every kept clone is still named, with
+    # the condition that saved it.
+    [[ -n ${DOCTOR_LIB:-} && -r ${DOCTOR_LIB:-} ]] \
+      || die "libexec/gsp-doctor is not installed - run
+     'sync-goose-config --install' (INSTALL.md)"
+    swept_prs=$(mktemp "${TMPDIR:-/tmp}/gsp-clean-clones.XXXXXX")
+    python3 "$DOCTOR_LIB" clones --repo "$REPO" --reviews "$REVIEWS" \
+      --cockpit "${COCKPIT_LIB:-}" --fix > "$swept_prs"
+    while IFS= read -r n; do
+      [[ -n $n ]] || continue
+      # §4.3 live defect: `clean <pr>` above already drops this PR's
+      # head-resolved specs/ trees, but the no-argument sweep did not -
+      # so every closed PR left its headroot-pr<N>-<sha12> dirs in
+      # $CACHE forever, one per reviewed head, and nothing ever
+      # collected them. Same removal, same reasoning: an inert cache of
+      # a tree git still has.
+      rm -rf "$CACHE"/headroot-pr"$n"-*
+    done < "$swept_prs"
+    rm -f "$swept_prs"
   fi
+  ;;
+
+doctor)
+  # §4.5 FR-016: the read-only reaper. The no-flag form prints the
+  # five headings and removes nothing; --fix performs exactly the
+  # removals that same report would have listed (FR-023). Any other
+  # argument is a usage error, never a silent pass-through.
+  #
+  # Every judgement is the helper's (H-02): this arm resolves the four
+  # paths the helper needs and prints nothing of its own. Liveness
+  # arrives through the one `gsp cockpit snapshot --json` call the
+  # helper makes, so `gsp doctor` has no pid probe anywhere in it
+  # (FR-020), and the lock heading is FR-011's existing sweep rather
+  # than a second rule (FR-021).
+  subcmd_help doctor "${1:-}"
+  fix=
+  case "${1:-}" in
+    "") ;;
+    --fix) fix=1 ;;
+    *) die "${SUBCMD_USAGE[doctor]}" ;;
+  esac
+  [[ $# -le 1 ]] || die "${SUBCMD_USAGE[doctor]}"
+  [[ -n ${DOCTOR_LIB:-} && -r ${DOCTOR_LIB:-} ]] \
+    || die "libexec/gsp-doctor is not installed - run
+     'sync-goose-config --install' (INSTALL.md)"
+  python3 "$DOCTOR_LIB" report --main "$MAIN" --repo "$REPO" \
+    --reviews "$REVIEWS" --cache "$CACHE" \
+    --cockpit "${COCKPIT_LIB:-}" --clean-lib "${CLEAN_LIB:-}" \
+    ${fix:+--fix}
+  exit $?
   ;;
 
 gates)    run_gates "$(fixpath "${1:-$ORIGPWD}")" "${2:-$(basename "${1:-$ORIGPWD}")}" ;;
@@ -11439,6 +11505,13 @@ rather than fighting the shell over quotes.
                                 GSP_CLEAN_GATES_HOURS whose .pid is dead.
                                 --attempts retires the retained per-attempt
                                 captures whose run pid is dead
+  gsp doctor [--fix]            the read-only reaper: zombie worktrees,
+                                review clones, lane run directories, stale
+                                locks and install status. Bare lists and
+                                removes nothing; --fix removes exactly what
+                                it listed, and an OPEN, unresolved, dirty or
+                                live artifact is never touched. Liveness is
+                                gsp cockpit's own, never a second pid probe
 
   gsp probe                 which providers are answering right now, and
                             which the circuit breaker has parked
