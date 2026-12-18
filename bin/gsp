@@ -3935,6 +3935,27 @@ record_state() {
   [[ -n $cell ]] || return 0
   spec_index state-map "$cell" 2>/dev/null || true
 }
+# decision_open_ids <body-file> -> one row per OD/DEC id the body names:
+# <id>\t<open: true|false>\t<index line>. ENS-GSP-OWNER-001 FR-010's one
+# classifier, read by both the `decide` arm and `owner_evidence`. A line
+# carrying no `state=` is a record header, whose state is `record_state`'s
+# `status:` cell; without it `decision_is_open ""` reads it as open.
+decision_open_ids() {
+  local body=$1 line raw id open
+  [[ -s $body ]] || return 0
+  while IFS= read -r line; do
+    [[ -n $line ]] || continue
+    raw=$(sed -nE 's/.*state=([A-Za-z]+).*/\1/p' <<<"$line")
+    if [[ -z $raw && $line == id:* ]]; then
+      raw=$(record_state "${line#id: }")
+      line+=" state=${raw:-unstated}"
+    fi
+    id=$(grep -oE '\b(OD|DEC)-[A-Z0-9][A-Z0-9-]*[A-Z0-9]\b' <<<"$line" \
+           | head -1) || id=''
+    if decision_is_open "$raw"; then open=true; else open=false; fi
+    printf '%s\t%s\t%s\n' "$id" "$open" "$line"
+  done <<<"$(decisions_for_body "$body" 2>/dev/null || true)"
+}
 pr_body_file() {   # pr_body_file <pr> -> cached body path (refetched each call)
   local f="$CACHE/pr$1.body"
   gh pr view "$1" --repo "$REPO" --json body -q .body > "$f" 2>/dev/null || : > "$f"
@@ -5204,7 +5225,7 @@ owner_findings_file() {   # owner_findings_file <pr>
 # reading, so no second parser of review prose exists (FR-010).
 owner_evidence() {   # owner_evidence <pr> <created-at> <url> <title>
   local pr=$1 created=$2 url=$3 title=$4
-  local ff jf vj dj verdict suffix rounds done cj cread named line raw
+  local ff jf vj dj verdict suffix rounds done cj cread named nid nopen
   ff=$(owner_findings_file "$pr")
   verdict=$(last_verdict "$pr" 2>/dev/null || true)
   suffix=false; vj=''
@@ -5229,27 +5250,15 @@ print(json.dumps(json.load(sys.stdin).get("rounds") or {}))' <<<"$dj") \
   cread=true
   if ! cj=$(gsp_case "$pr" show --json 2>/dev/null); then cread=false; cj=''
   fi
-  # FR-010/S5: the ids the body names, open per decision_is_open, which
-  # delegates to gsp-spec-index's own STATUS_MAP. No literal state list.
+  # FR-010/S5: the ids the body names, open per decision_is_open, reached
+  # through decision_open_ids - the one classifier the `decide` arm reads
+  # too, so no second state list or parser exists here.
   named=''
   local bf; bf=$(pr_body_file "$pr")
-  if [[ -s $bf ]]; then
-    while IFS= read -r line; do
-      [[ -n $line ]] || continue
-      raw=$(sed -nE 's/.*state=([A-Za-z]+).*/\1/p' <<<"$line")
-      if [[ -z $raw && $line == id:* ]]; then
-        raw=$(record_state "${line#id: }")
-      fi
-      local nid; nid=$(grep -oE '\b(OD|DEC)-[A-Z0-9][A-Z0-9-]*[A-Z0-9]\b' \
-        <<<"$line" | head -1)
-      [[ -n $nid ]] || continue
-      if decision_is_open "$raw"; then
-        named+="$nid"$'\t'"true"$'\n'
-      else
-        named+="$nid"$'\t'"false"$'\n'
-      fi
-    done <<<"$(decisions_for_body "$bf" 2>/dev/null || true)"
-  fi
+  while IFS=$'\t' read -r nid nopen _; do
+    [[ -n $nid ]] || continue
+    named+="$nid"$'\t'"$nopen"$'\n'
+  done <<<"$(decision_open_ids "$bf")"
   OWNER_EV_PR=$pr OWNER_EV_TITLE=$title OWNER_EV_URL=$url \
   OWNER_EV_CREATED=$created OWNER_EV_VERDICT=$verdict \
   OWNER_EV_VJ=$vj OWNER_EV_SUFFIX=$suffix OWNER_EV_DONE=$done \
@@ -8474,26 +8483,13 @@ print(len(json.load(sys.stdin).get("skeptic") or []))' <<<"$decide_json")
   fi
   SPEC_ROOT=$decide_root
   decide_lines=""; decide_open=0
-  if [[ -s $decide_body ]]; then
-    while IFS= read -r decide_line; do
-      [[ -n $decide_line ]] || continue
-      decide_raw=$(sed -nE 's/.*state=([A-Za-z]+).*/\1/p' <<<"$decide_line")
-      if [[ -z $decide_raw && $decide_line == id:* ]]; then
-        # A decision resolved to a specs/**/decisions record prints its
-        # header block, not a register row's `state=` line, so its own
-        # `status:` cell is the state here - read from the index under
-        # the id that line names. Without this the record's line carries
-        # no state at all and `decision_is_open ""` counts a
-        # `status: accepted` record as open.
-        decide_raw=$(record_state "${decide_line#id: }")
-        decide_line+=" state=${decide_raw:-unstated}"
-      fi
-      decide_lines+="$decide_line"$'\n'
-      if decision_is_open "$decide_raw"; then
-        decide_open=$((decide_open + 1))
-      fi
-    done <<<"$(decisions_for_body "$decide_body" 2>/dev/null || true)"
-  fi
+  while IFS=$'\t' read -r _ decide_state decide_line; do
+    [[ -n $decide_line ]] || continue
+    decide_lines+="$decide_line"$'\n'
+    if [[ $decide_state == true ]]; then
+      decide_open=$((decide_open + 1))
+    fi
+  done <<<"$(decision_open_ids "$decide_body")"
   SPEC_ROOT=""
   if [[ $owner_count -eq 0 && $decide_open -eq 0 \
         && $skeptic_count -eq 0 ]]; then

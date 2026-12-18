@@ -292,8 +292,15 @@ ok
 grep -q 'decision_is_open' "$repo/bin/gsp" \
   || fail "FR-010 bin/gsp lost decision_is_open"; ok
 sed -n '/^owner_evidence()/,/^}/p' "$repo/bin/gsp" \
+  | grep -q 'decision_open_ids' \
+  || fail "FR-010 owner_evidence does not go through decision_open_ids"; ok
+sed -n '/^decision_open_ids()/,/^}/p' "$repo/bin/gsp" \
   | grep -q 'decision_is_open' \
-  || fail "FR-010 owner_evidence does not go through decision_is_open"; ok
+  || fail "FR-010 decision_open_ids lost decision_is_open"; ok
+# FR-010's one classifier: `gsp decide`'s own arm reads the same helper,
+# so no hand-synchronised second copy of it can drift from this one.
+[[ $(grep -c 'decision_open_ids "' "$repo/bin/gsp") -ge 2 ]] \
+  || fail "FR-010 the decide arm does not share decision_open_ids"; ok
 sed -n '/^owner_evidence()/,/^}/p' "$repo/bin/gsp" \
   | grep -q 'DECIDE_LIB' \
   || fail "FR-010 owner_evidence does not call libexec/gsp-decide"; ok
