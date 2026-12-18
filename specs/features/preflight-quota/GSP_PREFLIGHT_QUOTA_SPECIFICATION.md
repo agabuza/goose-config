@@ -2,18 +2,21 @@
 
 **Specification ID:** ENS-GSP-QUOTA-001
 **Status:** `Proposed` — ENS-GSP-QUOTA-001-ADOPT and
-OD-GSP-QUOTA-001-001 to -004 are `accepted` in `decisions/`; building the
+OD-GSP-QUOTA-001-001 to -005 are `accepted` in `decisions/`; building the
 implementing PR may begin.
-**Version:** 1.0.4
-**Date:** 2026-10-21
-**Owners:** the repository owner (adoption, and the four decisions); no
+**Version:** 1.1.0
+**Date:** 2026-12-17
+**Owners:** the repository owner (adoption, and the five decisions); no
 other approver.
 **Related specifications:** ENS-GSP-HARD-001 (FR-001..FR-004 the
 circuit, FR-005 the per-role wall clock), ENS-GSP-LADR-001 (FR-001
 `classify_out`, FR-006..FR-008 `provider_ready` and `gsp probe`),
 ENS-GSP-GATES-001 (§4.6, the env-documentation rule this follows),
-ENS-GSP-CORPUS-001 (this corpus's layout), and the constitution's H-01,
-H-02 and H-04.
+ENS-GSP-CORPUS-001 (this corpus's layout), ENS-GSP-SKILL-001 (FR-008,
+the by-hand stagger rule §4.11 moves into code), ENS-GSP-COCKPIT-001
+(FR-008, the six-value lifecycle enum §4.11 asks a seventh word into;
+unreconciled, §0.3 and §4.11), and the constitution's H-01, H-02 and
+H-04.
 
 ## 0. Scope notes and open questions
 
@@ -61,6 +64,17 @@ exactly: the pre-flight call inside `goose_run`'s attempt loop
 `wait_for_provider` (`bin/gsp:1151`) and therefore the behaviour of the
 `wait` arm that calls it (`bin/gsp:3809`), a new `quota` dispatch arm,
 and the `gsp --help` env block. It owns one new suite, `tests/quota`.
+§4.11 extends that ownership to: a new `$GSP_CACHE/quota/lanes/`
+directory, owned outright; the twelve `git -C "$MAIN" worktree add` /
+`git clone` call sites FR-026 wraps, at their one `flock` wrapper only,
+never their own logic; and one additive `parked` line in `cmd_status`'s
+per-PR output, which is this unit's own surface. A seventh lifecycle
+word in `gsp cockpit`'s per-stream reader is not this unit's to grant:
+ENS-GSP-COCKPIT-001 FR-008 requires lifecycle to be "exactly §5.3's six
+values... from the `status` and `pid` files" alone, and `parked` is a
+seventh value from a different file. §4.11 asks for that word; FR-008
+is named unreconciled, not amended, until ENS-GSP-COCKPIT-001 answers
+the ask in its own document.
 
 It owns no recipe, no ladder order, no verdict arithmetic, and not
 `classify_out` (ENS-GSP-LADR-001 FR-001/FR-011) nor the circuit's own
@@ -70,7 +84,7 @@ changes.
 
 Per the constitution's P-01, an accepted decision record outranks this
 document. Registration follows ENS-GSP-CORPUS-001 FR-004 and FR-006, not
-a prose register: this unit's five records live in
+a prose register: this unit's six records live in
 `specs/features/preflight-quota/decisions/`, and the generated rows in
 `specs/state/decisions.md` are where their state is read from.
 
@@ -79,13 +93,15 @@ storefront review round still runs the same recipe on the same ladder;
 what changes is that a rung with no quota left is skipped before it is
 asked rather than after it refuses.
 
-### 0.4 Adoption gate, and the four decisions the owner must settle
+### 0.4 Adoption gate, and the five decisions the owner must settle
 
 **Accepted.** The owner accepted ENS-GSP-QUOTA-001-ADOPT and
 OD-GSP-QUOTA-001-002 to -004 on 2026-10-21, each at the default §4
 already made binding; OD-GSP-QUOTA-001-001 was accepted earlier the same
-day and §4 is written to it. The implementing PR may be built. Each
-record states its decision, its cost and how to reverse it.
+day and §4 is written to it. OD-GSP-QUOTA-001-005 — the concurrency
+governor, M2 — was accepted on 2026-12-16, on the orchestrator landscape
+review of that date; §4.11 is written to it. The implementing PR may be
+built. Each record states its decision, its cost and how to reverse it.
 
 - **ENS-GSP-QUOTA-001-ADOPT** — that this unit may be built, once this
   specification PR merges.
@@ -105,12 +121,22 @@ record states its decision, its cost and how to reverse it.
 - **OD-GSP-QUOTA-001-004** — a hard verdict that carries no reset time
   falls back to the circuit's existing cooldown ladder, which escalates;
   only a stated reset is written as `source: reset`.
+- **OD-GSP-QUOTA-001-005** (`accepted` 2026-12-16) — the concurrency
+  governor (M2): a per-provider lane cap, an explicit `parked` lane
+  state visible in `gsp status` (and, once ENS-GSP-COCKPIT-001 FR-008 is
+  amended to accept it, in `gsp cockpit`), and a `GSP_MAIN` worktree
+  lock replacing the by-hand stagger rule ENS-GSP-SKILL-001 FR-008
+  names. Evidence for this half is thin — two observations, §1 — so the
+  cap's own default is named as small and raisable, never as a measured
+  ceiling (§4.11).
 
 **What only the owner can supply:** nothing this unit needs to be built.
 The soft threshold's value (95), the 60 s cache TTL, the 10 s HTTP
 timeout, the fail-open rule and the two endpoints are settled defaults,
 not open questions: the last four are the problem statement's own values
-(2026-10-21), and the first is OD-GSP-QUOTA-001-001's.
+(2026-10-21), and the first is OD-GSP-QUOTA-001-001's. The lane cap's
+default (2, OD-GSP-QUOTA-001-005) is a settled default for the same
+reason — an operator may raise it in the env, never a redraft.
 OD-GSP-HARD-001-001 is `accepted` and governs `goose_run`'s per-role
 timeouts; it does not govern `GSP_QUOTA_TIMEOUT`, which bounds one HTTP
 call rather than a model call.
@@ -188,6 +214,19 @@ minute, before the spend, and turns a mid-run refusal into either a
 skipped rung or a rung the ladder tries second — both things the ladder
 already knows how to handle.
 
+A second gap sits one level up, above any one rung. Nothing limits how
+many lanes draw on one subscription window at once: Codex windows
+reached 97-100 % utilisation in November 2026, and on 2026-12-16 a
+research agent stopped on the Claude 5-hour limit. `GSP_ON_LIMIT=wait`
+already parks one lane — for up to `GSP_WAIT_MAX`'s default 1800 s
+(30 minutes, re-measured 2026-12-17 against `bin/gsp:1235-1238,2612`
+and the recipe entry points that export it) before it fails the lane —
+but there is no scheduler, and a parked lane is not a state anyone
+outside its own terminal can read. Evidence for this half is thin: two
+observations, not the sixty-eight behind FR-001..FR-022. §4.11 answers
+it anyway, at a default sized to the evidence it has, not the evidence
+it would need to go further (OD-GSP-QUOTA-001-005).
+
 ## 2. Evidence
 
 Measured 2026-10-21 against `origin/main` at `51ec6bc`, this machine's
@@ -242,6 +281,17 @@ record never escalates. `cmd_check` prints
 parked (`libexec/gsp-circuit:281-294`). Nothing in this unit needs more
 than that.
 
+**Measured 2026-12-17, for §4.11**, against this same `origin/main`
+checkout, re-confirming nothing in §2 above has moved:
+
+| Item | Measured |
+|---|---|
+| `GSP_WAIT_MAX` default, across its recipe-entry-point exports | 1800 s |
+| Existing per-lane or per-`GSP_MAIN` concurrency lock | 0 |
+| `git -C "$MAIN" worktree add` / `git clone` call sites (FR-026) | 12 |
+| Providers configured / with a quota adapter (§2, unchanged) | 4 / 2 |
+| Concurrency-refusal observations behind this section's second gap | 2 |
+
 ## 3. Scope
 
 In scope: a new `libexec/gsp-quota`; in `bin/gsp` the pre-flight call in
@@ -261,6 +311,20 @@ Out of scope: `classify_out`, `libexec/gsp-circuit`, every recipe,
 `config.yaml`, the ladder tables (`ladder_for`, `reviewer_pair`,
 `balanced_rungs`), `gsp probe`, and the root `README.md`
 (ENS-GSP-CORPUS-001 §0.3 holds it for a later unit; §5 names the gap).
+
+§4.11 adds, in scope: FR-010's lane gate, extended to count and cap
+concurrent lanes per provider and to write a `parked` entry under a new
+`$GSP_CACHE/quota/lanes/`; the twelve `git -C "$MAIN" worktree add` /
+`git clone` call sites named above and in FR-026, at one `flock`
+wrapper each; and one new word, `parked`, in `cmd_status`'s per-PR
+line. The same word in `gsp cockpit`'s per-stream lifecycle reader is
+asked for, not added, by this document (§0.3): that enum is
+ENS-GSP-COCKPIT-001's, and FR-008 there fixes it at six values from two
+files that are not `$GSP_CACHE/quota/lanes/`. Out of scope, still:
+every other line of `cmd_status` and of the cockpit reader, whatever
+ENS-GSP-COCKPIT-001 decides about the ask above, `GSP_WORKTREES`'s own
+layout, and anything that would make the stagger lock in FR-026 outlive
+the one `git` call it wraps.
 
 ## 4. Requirements
 
@@ -812,7 +876,7 @@ is `unknown`, and that `gsp --help` carries the usage line (the existing
 
 | ID | Requirement |
 |---|---|
-| **FR-022** | Six variables, in `gsp --help`'s env block. |
+| **FR-022** | Seven variables, in `gsp --help`'s env block. |
 
 **FR-022.** `gsp --help`'s env block documents, with its default and
 one sentence each: `GSP_QUOTA` (`on` by default, including when it is
@@ -820,14 +884,153 @@ unset or empty; `off` disables the feature; any other value reads as
 `on` with a warning — FR-018), `GSP_QUOTA_MAX_PCT` (95, and soft:
 FR-003), `GSP_QUOTA_TTL` (60), `GSP_QUOTA_TIMEOUT` (10, which also
 bounds FR-017's lock wait, at +2 s, for FR-004's worst case of
-`2 x GSP_QUOTA_TIMEOUT + 2` s), and the two loopback-only test
-seams `GSP_QUOTA_BASE_*` and
+`2 x GSP_QUOTA_TIMEOUT + 2` s), `GSP_QUOTA_LANE_CAP` (2, §4.11's
+per-provider concurrent-lane cap, FR-023), and the two loopback-only
+test seams `GSP_QUOTA_BASE_*` and
 `GSP_QUOTA_CRED_*` named as test seams, not as operator knobs. This
 follows ENS-GSP-GATES-001 §4.6: a variable that is read and not
 documented where the operator looks is a variable nobody can use.
 *Acceptance:* `tests/quota` asserts each name appears in
 `gsp --help`'s env block with its default, and that every `GSP_QUOTA*`
-name the implementation reads is one of the six.
+name the implementation reads is one of the seven.
+
+### 4.11 A concurrency governor caps lanes per provider
+
+| ID | Requirement |
+|---|---|
+| **FR-023** | FR-010's lane gate caps concurrent lanes per provider. |
+| **FR-024** | Over the cap is an explicit `parked` state, not a silent wait. |
+| **FR-025** | A parked lane polls for a slot or a reset; never a daemon. |
+| **FR-026** | `GSP_MAIN`'s worktree race gets the lock FR-008 asks by hand. |
+
+**FR-023.** FR-010's lane gate, at the point it already resolves the
+recipe's leading rung (`${prov:-$r0_p}` / `${mdl:-$r0_m}`, FR-009's same
+pair) to call the quota check, also counts how many *other* lanes are
+currently registered against that provider and compares the count to
+`GSP_QUOTA_LANE_CAP` (default 2 — deliberately small,
+OD-GSP-QUOTA-001-005: §1's evidence for this half is two observations,
+not the 68 behind FR-001..FR-022, so the default claims no more than it
+can support).
+FR-023 counts lanes only; it reads no verdict and changes nothing about
+FR-015's fail-open, which still governs the rung check beside it.
+
+Registration is one file per lane,
+`$GSP_CACHE/quota/lanes/<sanitised-provider>__<tag>` (FR-017's
+sanitising rule; `<tag>` is the same name `GSP_WORKTREES/<tag>` and
+`$LAUNCH_DIR/<tag>/` already use for this lane, so one key reaches both
+of FR-024's readers with no new plumbing through `scripts/launch`),
+written the moment the gate decides the lane may proceed or must park,
+and removed by a `trap ... EXIT` in the same shell the gate runs in, so
+a lane that finishes, fails, or is killed by anything but `SIGKILL`
+frees its slot unasked. A `running` entry whose `mtime` is older than
+3600 s (twice `GSP_WAIT_MAX`'s 1800 s default, §2) is read as abandoned
+— the one case the `trap` cannot catch — and is dropped from the count
+and deleted by whichever check next scans the directory, the "stale is
+a miss, never an error" rule FR-017 already states for the verdict
+cache. Only `running` entries count; a `parked` entry (FR-024) never
+blocks another lane from its own slot, which is what keeps a park from
+compounding into a pile-up. The count is taken and a `running` entry is
+written under one `flock` per provider sub-directory — the bash
+equivalent of `libexec/gsp-quota:555-584`'s `fcntl.flock(LOCK_EX|
+LOCK_NB)` — so two lanes starting in the same second cannot both read
+"one slot free" and both take it.
+*Acceptance:* `tests/quota` asserts that a third lane against a
+provider capped at 2 sees `parked` while two `running` entries exist;
+that a `running` entry whose process has exited is gone from the count
+inside the same check that would otherwise have raced it; that a
+`running` entry older than 3600 s with no matching process is pruned
+and does not block a new lane; and that `GSP_QUOTA_LANE_CAP` unset
+reads as 2.
+
+**FR-024.** When FR-023's count is already at the cap, the gate does
+not take FR-010's existing hard-refusal path (name each rung, stop
+before setup); it writes a `parked` entry for its own key — one line,
+`parked\t<provider>/<model>\t<reset|->`, the tab-separated shape FR-002
+already uses, `<reset>` `-` because a free slot is not a clock — and
+waits (FR-025) before any per-PR lock or `git clone`/`git worktree add`
+is taken, so a lane parked on the cap holds nothing another lane needs.
+A lane parked on a *hard* verdict instead (FR-010's existing path, under
+`GSP_ON_LIMIT=wait`) writes the same key with
+`parked\t<provider>/<model>\t<reset>`, `<reset>` the quota check's own
+reset (FR-005/FR-006) — one shape, two reasons, both now visible outside
+the blocked process for the first time.
+
+One reader gains the word outright; the other is named as a dependency,
+not performed here:
+
+- `cmd_status`'s per-PR line (`bin/gsp:6718-6723`) gains a `parked
+  <provider>/<model> until <reset|a free slot>` line under any PR whose
+  worktree basename matches a `parked` key, read fresh on every `gsp
+  status` call — no caching of its own, because the file already is one.
+  This half is this unit's own surface and needs no other spec's leave.
+- `gsp cockpit`'s per-stream reader cannot gain `parked` by this
+  document alone. ENS-GSP-COCKPIT-001 FR-008 fixes lifecycle at
+  "exactly §5.3's six values... from the `status` and `pid` files";
+  reading a seventh value from the `parked` key above is a change to
+  that FR, not an addition beside it, and only ENS-GSP-COCKPIT-001's own
+  amendment can make it. §0.3 names FR-008 unreconciled; the implementing
+  PR's `cmd_status` half may land on this document alone, and its
+  cockpit half waits on that amendment, the same way ENS-GSP-COCKPIT-001
+  FR-040 sequences its own cross-spec change after the amendment it
+  depends on.
+
+*Acceptance:* `tests/quota` asserts the file's two shapes (cap, hard)
+literally; a `bin/gsp status` behavioural case asserts the `parked` line
+appears for a worktree whose key reads `parked` and not for one that
+does not. The cockpit half has no acceptance case here: it is
+ENS-GSP-COCKPIT-001's to write once FR-008 is amended.
+
+**FR-025.** A parked lane polls, on `GSP_WAIT_POLL`'s existing interval,
+never a shorter one and never a daemon. For a hard park this is already
+`wait_for_provider` (FR-013/FR-014) and nothing here changes it. For a
+cap park, a new small loop runs inline where FR-023's check already
+runs, not a new process: it re-takes FR-023's per-provider lock,
+re-reads the count, and on a free slot replaces its own `parked` entry
+with `running` before releasing the lock, atomically by the same
+replace FR-017 names, so two lanes waking on the same freed slot cannot
+both claim it. Each poll costs one directory read and one `flock`,
+nothing that reaches a provider — which is what "waiting spends no
+tokens" means for this half of the governor, the hard half having
+already spent nothing per FR-013. A cap park is bounded by the same
+`GSP_WAIT_MAX` budget FR-010's existing `wait_for_provider` call already
+enforces for a hard park, read before either kind of park begins; at
+budget's end a cap park fails the lane exactly as a hard park does today
+(FR-012's `GSP_ON_LIMIT` arm), because `GSP_WAIT_MAX=0` already means
+"never wait" for one.
+*Acceptance:* `tests/quota` asserts a cap park resumes the instant a
+`running` entry's `trap` removes its file, with no poll past that point;
+that two lanes parked on the same freed slot never both read `running`
+afterward; and that `GSP_WAIT_MAX=0` fails a capped lane at once, the
+same message shape FR-010's existing refusal uses.
+
+**FR-026.** One advisory lock, `$GSP_CACHE/gsp-main.lock`, wraps each
+of the twelve `git -C "$MAIN" worktree add` / `git clone` call sites
+named in §3
+(`bin/gsp:6304,8116,8118,8119,8433,8706,8713,8716,9488,9614,9781,9922`),
+taken immediately before that one git command and released
+immediately after it, by the same per-checkout `flock` pattern
+`balanced_rungs()` already uses (`bin/gsp:678-684`) rather than a new
+one. This is the enforcement
+ENS-GSP-SKILL-001 FR-008 already names as the operator's own job today —
+"two lanes which both run `gsp impl` against one `GSP_MAIN` are
+staggered... because every lane's `git -C "$MAIN" worktree add` writes
+the same `$MAIN/.git/config`" — moved into `gsp` itself, so a lane no
+longer depends on an operator noticing the race before starting a
+second one. The lock is never held for a lane's lifetime, only for the
+one git command, so it costs no token and parks nothing: a lane waiting
+on it is waiting on a filesystem call measured in seconds, not a
+provider window, and FR-024's `parked` state does not apply to it. A
+lock held past 30 s — a wedged process, or a filesystem whose `flock`
+does not work — is fail-open exactly as FR-017's quota lock is: the
+waiting lane proceeds with its own `git` call rather than hanging,
+because a second worktree racing a wedged lock is a smaller cost than a
+stalled lane.
+*Acceptance:* a `bin/gsp`-level behavioural case asserts that two
+`impl` lanes started back to back against one `GSP_MAIN` serialize their
+`worktree add` calls and both succeed; that a lock held by another
+process for 31 s does not stop the waiting lane's own `git` call; and
+that the lock file sits under `$GSP_CACHE`, never inside `$GSP_MAIN`
+(H-04 — nothing this unit adds is committed).
 
 ## 5. Non-goals
 
@@ -857,6 +1060,14 @@ name the implementation reads is one of the six.
 - Teaching `gsp usage` about quota windows. It reports spend from the
   sessions database; this reports headroom from a platform. Adjacent,
   and its own unit if the operator wants them in one table.
+- A work queue for parked or capped lanes. Deferred by the owner on the
+  2026-12-16 landscape review (alternative A3): FR-024's `parked` state
+  is read, not scheduled, and nothing here orders, prioritises or
+  retries a lane on another's behalf.
+- Cross-machine use of §4.11's cap or lock. `$GSP_CACHE/quota/lanes/`
+  and `$GSP_CACHE/gsp-main.lock` are per-machine state, like FR-017's
+  cache; two machines sharing one subscription still race each other
+  exactly as they do on `main`.
 
 ## 6. Success metric
 
@@ -910,9 +1121,10 @@ This specification is satisfied when:
 8. The PR carries no secret, key or token; `.gitignore` is unchanged or
    only extended (H-04). `$GSP_CACHE/quota/` lies outside every
    checkout, so no new rule is needed.
-9. ENS-GSP-QUOTA-001-ADOPT and OD-GSP-QUOTA-001-001 to -004 are
-   `accepted` (owner, 2026-10-21) and §4 is written to them; the
-   implementing PR body names each one's state at merge.
+9. ENS-GSP-QUOTA-001-ADOPT and OD-GSP-QUOTA-001-001 to -005 are
+   `accepted` (owner; -001 to -004 on 2026-10-21, -005 on 2026-12-16)
+   and §4 is written to them; the implementing PR body names each one's
+   state at merge.
 10. Neither this PR nor the implementing PR is self-merged (H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.4
+**History:** see specs/changes/, newest v1.1.0
