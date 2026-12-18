@@ -7,8 +7,8 @@ owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
 `OD-GSP-SPECQ-001-001`, `-002` and `OD-E06-1` are `accepted`; `-003`,
 `-004` and `-005` are `proposed` delegated calls at the defaults §6 is
 drafted to (§0.4), gating nothing.
-**Version:** 1.0.4
-**History:** see specs/changes/, newest v1.0.4
+**Version:** 1.0.5
+**History:** see specs/changes/, newest v1.0.5
 **Date:** 2026-11-22
 **Owners:** the repository owner (adoption, the three accepted records
 and the three proposed delegated calls of §0.4); no other approver.
@@ -1437,8 +1437,8 @@ and no surface gains anything else:
 2. **`gsp help`.** One row beside `gsp verify`'s (`bin/gsp:6731`),
    naming the `<pr|spec>` argument form, that the output is a file
    under `$GSP_CACHE`, and that nothing is posted.
-3. **`README.md`.** One line in the `## Commands` block beside
-   `gsp verify`'s (`README.md:450`).
+3. **`docs/REFERENCE.md`.** One line in the `## Commands` block beside
+   `gsp verify`'s (`docs/REFERENCE.md:450`).
 4. **The operator skill.** One row in
    `skills/gsp-operator/references/pointers.md`'s "Read it from"
    table, pointing the owner's plain-language read of a document at
@@ -1768,4 +1768,4 @@ This specification is satisfied when:
     `incidents.log` row is written before `resolve_spec` exits
     non-zero (FR-022, FR-023, FR-024, FR-025).
 
-**History:** see specs/changes/, newest v1.0.3
+**History:** see specs/changes/, newest v1.0.5
