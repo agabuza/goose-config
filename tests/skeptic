@@ -3190,11 +3190,11 @@ grep -qF 'GSP_PARAPHRASE_FALLBACK_MODEL' <<<"$_help" \
   || fail "FR-028 item 3: the FR-020 fallback list went missing"; ok
 unset _help
 # 4. README.md: one row in the Commands block, one short section.
-grep -q '^    gsp skeptic <pr> ' "$repo/README.md" \
+grep -q '^    gsp skeptic <pr> ' "$repo/docs/REFERENCE.md" \
   || fail "FR-028 item 4: README.md's Commands block has no skeptic row"; ok
-grep -q '^## .*`gsp skeptic`' "$repo/README.md" \
+grep -q '^## .*`gsp skeptic`' "$repo/docs/REFERENCE.md" \
   || fail "FR-028 item 4: README.md has no gsp skeptic section"; ok
-awk '/^## .*`gsp skeptic`/{p=1;next} /^## /{p=0} p' "$repo/README.md" \
+awk '/^## .*`gsp skeptic`/{p=1;next} /^## /{p=0} p' "$repo/docs/REFERENCE.md" \
   > "$SK/readme-sec"
 for _w in PROCEED SLIMMER RECONSIDER 'proceed as specified' 'go slimmer' \
           'exit 7'; do
@@ -4844,7 +4844,7 @@ grep -q 'gsp decide --ask <ask-id> --skeptic proceed' <<<"$_askh" \
 override"; ok
 unset _askh
 # 4. README.md names the five areas and the two ways out.
-awk '/^## .*`gsp skeptic`/{p=1;next} /^## /{p=0} p' "$repo/README.md" \
+awk '/^## .*`gsp skeptic`/{p=1;next} /^## /{p=0} p' "$repo/docs/REFERENCE.md" \
   > "$SK/ask-readme"
 for _w in 'gsp skeptic --ask' 'overall architecture' components \
           interactions 'user experience' \
@@ -4912,23 +4912,51 @@ unset -f skaskenv skaskrun skaid skrecipe skarmtext skaover _mk _mkq
 # H-01 / H-03: the house rules, on what this unit added
 # ---------------------------------------------------------------------
 # Every hand-written line this unit added is within 80 columns. Checked
-# over the files it owns outright; bin/gsp and README.md carry pre-
-# existing long lines, so for those the check is on the added lines of
-# this branch's diff where a base resolves.
+# over the files it owns outright; bin/gsp and docs/REFERENCE.md carry
+# pre-existing long lines, so for those the check is on the added lines
+# of this branch's diff where a base resolves. The pathspec names the
+# reference in place of README.md (ENS-GSP-README-001 FR-010): the
+# manual's grandfathered long lines moved with it, and the root
+# README.md is an entry page whose own 80-BYTE bound is FR-003's,
+# asserted over the whole file by tests/run rather than over a diff.
 for _f in libexec/gsp-skeptic recipes/skeptic.yaml tests/skeptic; do
   [[ $(awk 'length>80' "$repo/$_f" | wc -l) -eq 0 ]] \
     || fail "H-01 $_f has lines over 80 columns:
 $(awk 'length>80{print FILENAME":"FNR}' "$repo/$_f")"
 done; unset _f; ok
+sk_wide_added() {   # sk_wide_added <repo> <range> -> count of wide adds
+  git -C "$1" diff -U0 "$2" -- bin/gsp libexec docs/REFERENCE.md \
+      INSTALL.md install-manifest.txt tests skills recipes \
+    | grep '^+[^+]' | sed 's/^+//' | awk 'length>80' | wc -l
+}
 if [[ -n $SKBASE ]]; then
-  [[ $(git -C "$repo" diff -U0 "$SKBASE...HEAD" -- bin/gsp libexec README.md \
-        INSTALL.md install-manifest.txt tests skills recipes \
-       | grep '^+[^+]' | sed 's/^+//' | awk 'length>80' | wc -l) -eq 0 ]] \
+  [[ $(sk_wide_added "$repo" "$SKBASE...HEAD") -eq 0 ]] \
     || fail "H-01 this branch added lines over 80 columns:
 $(git -C "$repo" diff -U0 "$SKBASE...HEAD" | grep '^+[^+]' | sed 's/^+//' \
    | awk 'length>80{print}' | head -5)"
 fi
 ok
+# FR-010: the pathspec's own fixture pair. A wide line added to the
+# reference is caught; the same line added to the entry page is not,
+# because FR-003 bounds that file directly and this check would only
+# re-state it over a diff (§5.2).
+SKW="$SK/wide"; rm -rf "$SKW"; mkdir -p "$SKW/docs"
+git init -q "$SKW"
+printf 'short\n' > "$SKW/docs/REFERENCE.md"
+printf 'short\n' > "$SKW/README.md"
+git -C "$SKW" add -A; git -C "$SKW" commit -qm 'the pair'
+git -C "$SKW" branch -q skbase
+printf '%081d\n' 1 >> "$SKW/docs/REFERENCE.md"
+git -C "$SKW" add -A; git -C "$SKW" commit -qm 'a wide reference line'
+[[ $(sk_wide_added "$SKW" 'skbase...HEAD') -eq 1 ]] \
+  || fail "H-01/FR-010: an 81-byte line added to the reference is not
+caught by the pathspec"; ok
+git -C "$SKW" checkout -q skbase -- docs/REFERENCE.md
+printf '%081d\n' 1 >> "$SKW/README.md"
+git -C "$SKW" add -A; git -C "$SKW" commit -qm 'a wide entry-page line'
+[[ $(sk_wide_added "$SKW" 'skbase...HEAD') -eq 0 ]] \
+  || fail "H-01/FR-010: the entry page is still in this pathspec; its
+bound is FR-003's, over the whole file"; ok
 # No file's mode changed except the new helper's 755.
 if [[ -n $SKBASE ]]; then
   [[ -z $(git -C "$repo" diff "$SKBASE...HEAD" | grep '^old mode\|^new mode' \
