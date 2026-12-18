@@ -4924,37 +4924,56 @@ for _f in libexec/gsp-skeptic recipes/skeptic.yaml tests/skeptic; do
     || fail "H-01 $_f has lines over 80 columns:
 $(awk 'length>80{print FILENAME":"FNR}' "$repo/$_f")"
 done; unset _f; ok
-sk_wide_added() {   # sk_wide_added <repo> <range> -> count of wide adds
-  git -C "$1" diff -U0 "$2" -- bin/gsp libexec docs/REFERENCE.md \
-      INSTALL.md install-manifest.txt tests skills recipes \
-    | grep '^+[^+]' | sed 's/^+//' | awk 'length>80' | wc -l
+# The reference is measured apart from the rest of the pathspec. It
+# carries the manual's grandfathered long lines, so only lines ADDED to
+# it count - and on the PR that moves the manual the base still holds
+# it at README.md, where a pathspec of the new path alone makes git
+# read the whole moved blob as added. Its base side is resolved by
+# ENS-GSP-README-001 §5.4's one rule and the pair diffed directly,
+# which is the same answer the two heading guards take.
+sk_wide_added() {   # sk_wide_added <repo> <baseref> <scratch> -> count
+  local r=$1 b=$2 d=$3 mb n m
+  mb=$(git -C "$r" merge-base "$b" HEAD)
+  n=$(git -C "$r" diff -U0 "$mb...HEAD" -- bin/gsp libexec INSTALL.md \
+        install-manifest.txt tests skills recipes \
+      | grep '^+[^+]' | sed 's/^+//' | awk 'length>80' | wc -l)
+  ref_base_blob "$r" "$mb" "$d/ref-base.md"
+  m=$(diff "$d/ref-base.md" "$r/docs/REFERENCE.md" \
+      | grep '^> ' | sed 's/^> //' | awk 'length>80' | wc -l)
+  printf '%s\n' "$(( n + m ))"
 }
 if [[ -n $SKBASE ]]; then
-  [[ $(sk_wide_added "$repo" "$SKBASE...HEAD") -eq 0 ]] \
+  [[ $(sk_wide_added "$repo" "$SKBASE" "$SK") -eq 0 ]] \
     || fail "H-01 this branch added lines over 80 columns:
 $(git -C "$repo" diff -U0 "$SKBASE...HEAD" | grep '^+[^+]' | sed 's/^+//' \
    | awk 'length>80{print}' | head -5)"
 fi
 ok
-# FR-010: the pathspec's own fixture pair. A wide line added to the
-# reference is caught; the same line added to the entry page is not,
-# because FR-003 bounds that file directly and this check would only
-# re-state it over a diff (§5.2).
-SKW="$SK/wide"; rm -rf "$SKW"; mkdir -p "$SKW/docs"
+# FR-010: the pathspec's own fixtures. A wide line added to the
+# reference is caught; the move that carries the manual's own wide
+# lines to it is not, and neither is a wide line added to the entry
+# page - FR-003 bounds that file over the whole of it, and this check
+# would only re-state the bound over a diff (§5.2).
+SKW="$SK/wide"; rm -rf "$SKW"; mkdir -p "$SKW/docs" "$SKW/out"
 git init -q "$SKW"
-printf 'short\n' > "$SKW/docs/REFERENCE.md"
-printf 'short\n' > "$SKW/README.md"
-git -C "$SKW" add -A; git -C "$SKW" commit -qm 'the pair'
+printf 'short\n%081d\n' 1 > "$SKW/README.md"
+git -C "$SKW" add -A; git -C "$SKW" commit -qm 'the manual, wide'
 git -C "$SKW" branch -q skbase
-printf '%081d\n' 1 >> "$SKW/docs/REFERENCE.md"
+git -C "$SKW" mv README.md docs/REFERENCE.md
+printf 'short\n' > "$SKW/README.md"
+git -C "$SKW" add -A; git -C "$SKW" commit -qm 'the move'
+[[ $(sk_wide_added "$SKW" skbase "$SKW/out") -eq 0 ]] \
+  || fail "H-01/FR-010: the move itself reads as wide lines added to
+the reference"; ok
+printf '%081d\n' 2 >> "$SKW/docs/REFERENCE.md"
 git -C "$SKW" add -A; git -C "$SKW" commit -qm 'a wide reference line'
-[[ $(sk_wide_added "$SKW" 'skbase...HEAD') -eq 1 ]] \
+[[ $(sk_wide_added "$SKW" skbase "$SKW/out") -eq 1 ]] \
   || fail "H-01/FR-010: an 81-byte line added to the reference is not
-caught by the pathspec"; ok
-git -C "$SKW" checkout -q skbase -- docs/REFERENCE.md
-printf '%081d\n' 1 >> "$SKW/README.md"
+caught"; ok
+git -C "$SKW" checkout -q HEAD~1 -- docs/REFERENCE.md
+printf '%081d\n' 3 >> "$SKW/README.md"
 git -C "$SKW" add -A; git -C "$SKW" commit -qm 'a wide entry-page line'
-[[ $(sk_wide_added "$SKW" 'skbase...HEAD') -eq 0 ]] \
+[[ $(sk_wide_added "$SKW" skbase "$SKW/out") -eq 0 ]] \
   || fail "H-01/FR-010: the entry page is still in this pathspec; its
 bound is FR-003's, over the whole file"; ok
 # No file's mode changed except the new helper's 755.
