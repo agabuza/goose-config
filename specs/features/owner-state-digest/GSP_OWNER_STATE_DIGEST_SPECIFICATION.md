@@ -4,10 +4,9 @@
 **Status:** `Proposed` — revived by the owner's ADOPT decision of
 2026-12-16 (§0.7), superseding the 2026-11-18 retirement.
 ENS-GSP-OWNER-001-ADOPT and OD-GSP-OWNER-001-001 are both `accepted`
-(§0.6); implementation may begin once this specification PR is merged
-(§9 item 1).
-**Version:** 1.0.5
-**History:** see specs/changes/, newest v1.0.5
+(§0.6); implementation may begin once this specification merges.
+**Version:** 1.0.6
+**History:** see specs/changes/, newest v1.0.6
 **Owners:** agabuza (both §0.6 decisions; the merge gate)
 **Governing and related specifications:** constitution H-01, H-02, H-05,
 H-06; ENS-GSP-CORPUS-001 §4.1, §4.4, §4.6; ENS-GSP-CONT-001 FR-006;
