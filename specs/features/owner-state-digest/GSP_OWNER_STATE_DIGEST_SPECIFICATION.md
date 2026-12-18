@@ -6,14 +6,14 @@
 ENS-GSP-OWNER-001-ADOPT and OD-GSP-OWNER-001-001 are both `accepted`
 (§0.6); implementation may begin once this specification PR is merged
 (§9 item 1).
-**Version:** 1.0.4
-**History:** see specs/changes/, newest v1.0.4
+**Version:** 1.0.5
+**History:** see specs/changes/, newest v1.0.5
 **Owners:** agabuza (both §0.6 decisions; the merge gate)
 **Governing and related specifications:** constitution H-01, H-02, H-05,
 H-06; ENS-GSP-CORPUS-001 §4.1, §4.4, §4.6; ENS-GSP-CONT-001 FR-006;
 ENS-GSP-VERD-001 FR-001; ENS-GSP-AMEND-001 §4.4 FR-011–FR-013;
 ENS-GSP-HARD-001 FR-014 (`ready_ack`); ENS-GSP-SKEPTIC-001 FR-012 (the
-per-head record); ENS-GSP-COCKPIT-001 FR-003 (the launch record).
+per-head record).
 
 ## 0. Scope notes and open questions
 
@@ -26,13 +26,15 @@ sentence outside §7 creates an obligation that §7 does not repeat.
 ### 0.2 What this document owns
 
 It owns one derived, read-only classification of each **open** pull
-request in `agabuza/goose-config` — the *owner state* — its projection
-onto a `gsp`-managed GitHub label, one cross-PR digest command,
-`gsp waiting`, and one read-only owner-notification trigger (§10) over
-four owner-actionable signals, two of them this unit's own owner
-states and two read from other accepted specifications. It owns no new
-workflow state, no new verdict, no new persistent store beyond the one
-small dedup log §10 itself adds, and no merge behaviour.
+request in `agabuza/goose-config` — the *owner state* — one cross-PR
+digest command, `gsp waiting`, and one read-only owner-notification
+trigger (§10) over three owner-actionable signals, two of them this
+unit's own owner states and one read from another accepted
+specification. §5.2's projection of owner state onto a `gsp`-managed
+GitHub label is specified but stays retired (§0.7); this revision
+releases no label write. It owns no new workflow state, no new
+verdict, no new persistent store beyond the one small dedup log §10
+itself adds, and no merge behaviour.
 
 ### 0.3 Relationship to the specifications it reuses
 
@@ -51,19 +53,13 @@ small dedup log §10 itself adds, and no merge behaviour.
 - **Constitution H-06** keeps storefront-workflow behaviour out of scope.
   Nothing here redefines ENS-WORKFLOW-001.
 - **ENS-GSP-HARD-001 FR-014** owns `ready_ack` (verdict and head sha,
-  written on READY). §10 reads it as one notification dedup source and
-  defines neither its format nor its write path.
+  written on READY). §10 reads it only as the event source for the
+  `ready-for-owner-merge` trigger; FR-016 is the one dedup mechanism
+  for every trigger (§7.5), not this record. This document defines
+  neither `ready_ack`'s format nor its write path.
 - **ENS-GSP-SKEPTIC-001 FR-012** owns the Skeptic's one-record-per-head.
-  §10 reads it for the `RECONSIDER` trigger and writes nothing to it.
-- **ENS-GSP-COCKPIT-001 FR-003** owns the launch record that names a
-  lane's PR, where known. §10 reads it to address the lane-parked
-  trigger at a PR; this document does not touch, and cannot satisfy
-  from, COCKPIT-001's own refresh path, which FR-018 there forbids a
-  network or write call inside (§2.5 of that document: its unit is a
-  lane, never a PR, and this document "never had a lane in its model").
-  The lane-parked trigger's send therefore fires from the circuit-park
-  write ENS-GSP-HARD-001/ENS-GSP-QUOTA-001 already perform, not from
-  cockpit's refresh or from a new poller of this unit's own (§10).
+  §10 reads it only as the event source for the `RECONSIDER` trigger,
+  writes nothing to it, and does not dedup through it (§7.5).
 
 ### 0.4 Open questions — the adoption gate
 
@@ -88,7 +84,10 @@ Neither silence, nor a label appearing, nor digest output is acceptance.
 (§0.7) accepts OD-GSP-OWNER-001-001's six questions as answered by its
 "Accepted answers" section (drafted 2026-10-20, A1–A6), and accepts
 ENS-GSP-OWNER-001-ADOPT. Both §0.6 records now read `accepted`.
-Implementation of §5–§7 and §10 may begin once this PR is merged.
+Implementation of §5.1, §6, §7 (FR-004–FR-006 excepted) and §10 may
+begin once this PR is merged; §5.2's label projection stays retired
+(§0.7) and this revision does not lift FR-006's block on creating,
+setting or clearing an owner-state label.
 
 ### 0.5 History
 
@@ -126,12 +125,24 @@ rather than a reactivation of this one.
 **Revival, 2026-12-16.** On the orchestrator landscape review of
 2026-12-16 the owner decided ADOPT, naming this document by id and
 directing the notification unit (§10) to be added here, superseding
-the 2026-11-18 preference for a separate document: a later owner
-decision supersedes an earlier one on the same question (constitution
-P-01 names the precedence among documents; between two statements by
-the owner, the later one stands). §9's eight-hour target and
+the 2026-11-18 preference for a separate document: between two
+statements by the owner on the same question, the later one stands
+(constitution P-01 names the precedence among document *types*, a
+separate claim). §9's eight-hour target and
 ENS-GSP-CORPUS-001's counted-acceptance question (§8) are unaffected
 and remain open on their own terms.
+
+**Narrowed, 2026-12-18.** The Skeptic's SLIMMER verdict on this PR's
+first drafted §10 (head 2323fa78b758) found the paragraph above read
+as releasing the whole retired document — including §5.2's label set
+— when the 2026-12-16 ADOPT decision named only the notification
+unit. Taken: this revision keeps §5.1 (derivation), §6
+(`gsp waiting`) and §10 (notification) released, and leaves §5.2 and
+FR-004–FR-006 retired on the cost basis already given above — a
+managed label set with its own GitHub writes, unjustified by evidence
+that derivation and notification cannot already supply. A future
+revival of §5.2 needs its own evidence, the same as any other reversal
+of a retirement recorded here.
 
 ## 1. Executive decision
 
@@ -278,12 +289,15 @@ digest; it is sorted by PR number and has no wait column.
 ### 4.1 In scope
 
 - One bounded owner-state derivation per GitHub-open PR of this repository.
-- A `gsp`-managed label set that converges to that derivation.
 - `gsp waiting`: one digest across open PRs, oldest wait first.
-- One owner-notification trigger (§10) over the four signals §10
+- One owner-notification trigger (§10) over the three signals §10
   names, with one configurable, off-by-default command-hook channel.
-- Offline tests with GitHub and cache fixtures for derivation, label
-  convergence, ordering, missing evidence, and notification dedup.
+- Offline tests with GitHub and cache fixtures for derivation,
+  ordering, missing evidence, and notification dedup.
+
+A `gsp`-managed label set that converges to the derivation (§5.2) is
+specified but stays retired by this revision (§0.2, §0.7): it is not
+in scope until a future, evidence-backed revival of its own.
 
 ### 4.2 Non-goals
 
@@ -296,6 +310,8 @@ digest; it is sorted by PR number and has no wait column.
   sites only).
 - Treating a missing cache entry as proof that nothing is waiting.
 - Historical wait accounting. Only the *current* wait is in scope (FR-009).
+- Writing, setting or clearing any owner-state label (§5.2,
+  FR-004–FR-006); that projection stays retired (§0.7).
 
 ## 5. Owner state and the label projection
 
@@ -309,6 +325,15 @@ the owner, and work ready for the owner to merge. A derived state is an
 observation of existing data, not a new ENS-WORKFLOW-001 state.
 
 ### 5.2 Label projection
+
+**Retired, 2026-12-18 (Skeptic SLIMMER).** The 2026-12-16 ADOPT
+decision named the notification unit (§10), not this projection;
+§0.7's finding that a managed label set with its own GitHub writes is
+unjustified by evidence stands, unamended, through this revision. The
+design below is the accepted one (OD-GSP-OWNER-001-001 A2, A4), kept
+for a future revival with its own evidence; FR-006 stays in force and
+no implementation MUST create, set or clear a managed label until
+that revival is accepted.
 
 For a PR with sufficient evidence, `gsp` makes the managed label set on
 that PR exactly match the accepted state-to-label mapping: it sets the one
@@ -329,12 +354,15 @@ question 4; no implementation may pick one before that record is accepted.
 for this repository, emits one row per PR whose derived state is the
 owner-wait state, orders those rows by the start of the current wait
 (oldest first, PR number ascending as the tie-break), and states the
-timestamp source it used. Each row carries the PR number, its managed
-label, the wait age, every still-open decision id `gsp decide <pr>`
-identifies, and a one-line ask drawn from the same evidence — or an
-explicit "none recorded" where the evidence yields none. The command is
-local and free: no model call, no write to any PR, no merge. It reads
-GitHub and the existing cache because those are its evidence.
+timestamp source it used. Each row carries the PR number, the wait
+age, every still-open decision id `gsp decide <pr>` identifies, and a
+one-line ask drawn from the same evidence — or an explicit "none
+recorded" where the evidence yields none. §5.2's managed label stays
+retired (§0.7), so no row names one; a row's state is
+`waiting-on-owner` by construction, since that is the only state this
+digest ever lists. The command is local and free: no model call, no
+write to any PR, no merge. It reads GitHub and the existing cache
+because those are its evidence.
 
 ## 7. Functional requirements
 
@@ -373,6 +401,10 @@ unknown and appears in neither a `running` nor a `ready` result.
 
 ### 7.2 The managed label
 
+**Retired, 2026-12-18** (§5.2) — kept as the accepted design; not
+released by this revision. FR-004–FR-006 bind nothing until §5.2 is
+revived with its own evidence.
+
 | ID | Requirement |
 |---|---|
 | **FR-004** | Managed labels converge; the set is idempotent. |
@@ -406,7 +438,7 @@ a stub asserts no label write occurs on either path.
 | ID | Requirement |
 |---|---|
 | **FR-007** | Exactly the open PRs, exactly the owner-wait rows. |
-| **FR-008** | Each row carries id, label, age, open ids, and one ask. |
+| **FR-008** | Each row carries id, age, open ids, and one ask; never a label. |
 | **FR-009** | Oldest current wait first; PR number breaks ties. |
 
 **FR-007.** `gsp waiting` MUST enumerate the open PRs once, via the same
@@ -417,13 +449,16 @@ NOT appear.
 *Acceptance:* a fixture list mixing waiting, running, ready and closed PRs
 yields rows for the waiting ones only, from one enumeration call.
 
-**FR-008.** Every row MUST carry the PR number, the current managed label,
-the age of the current wait, every still-open decision id that
-`gsp decide <pr>` identifies, and one line stating what the owner is being
-asked. Where the evidence yields no id or no ask, the row MUST say so
-explicitly rather than supply a plausible one.
+**FR-008.** Every row MUST carry the PR number, the age of the current
+wait, every still-open decision id that `gsp decide <pr>` identifies,
+and one line stating what the owner is being asked. It MUST NOT name
+a managed label: §5.2 stays retired, and FR-004–FR-006 govern a label
+this revision does not release. Where the evidence yields no id or no
+ask, the row MUST say so explicitly rather than supply a plausible
+one.
 *Acceptance:* a fixture PR with two open ids lists both; a fixture PR with
-an OWNER finding but no named id renders the explicit no-id text.
+an OWNER finding but no named id renders the explicit no-id text; a
+fixture asserts no row ever prints a label string.
 
 **FR-009.** Rows MUST be ordered by the start of the current uninterrupted
 wait, oldest first, with ascending PR number as the deterministic
@@ -475,9 +510,9 @@ stubs `gh` and `goose`; the suite passes with those stubs in place.
 | ID | Requirement |
 |---|---|
 | **FR-013** | At most one send per `(PR, trigger, head)`. |
-| **FR-014** | Exactly four triggers, from named existing sources. |
-| **FR-015** | Two triggers dedup through records this unit already reads. |
-| **FR-016** | The other two dedup through one new cache log. |
+| **FR-014** | Exactly three triggers, from named existing sources. |
+| **FR-015** | *Retired, 2026-12-18 — folded into FR-016 below.* |
+| **FR-016** | Every trigger dedups through one cache log. |
 | **FR-017** | One command-hook delivery primitive; a failure never blocks. |
 | **FR-018** | No credential, token or topic name is ever committed. |
 
@@ -487,26 +522,45 @@ or a different trigger on the same PR sends again.
 *Acceptance:* a fixture replays one trigger twice at one head — one
 send attempt; a changed head or a second trigger each send again.
 
-**FR-014.** Four triggers: owner state `ready-for-owner-merge`; owner
+**FR-014.** Three triggers: owner state `ready-for-owner-merge`; owner
 state `waiting-on-owner` (§5.1, FR-001); a Skeptic `RECONSIDER` verdict
-at the PR's current head; a lane circuit-parked past its
-`GSP_ON_LIMIT=wait` interval. The latter two add no new owner-state
-label.
-*Acceptance:* a fixture covering each of the four triggers evaluates
+at the PR's current head. None adds a new owner-state label (§5.2
+stays retired). A lane circuit-parked past its `GSP_ON_LIMIT=wait`
+interval is deliberately not a fourth trigger (Skeptic SLIMMER,
+2026-12-18): it has no PR-keyed write site this unit owns — the park
+write lives in `libexec/gsp-circuit`, out of scope per
+ENS-GSP-QUOTA-001 — so a parked-lane notification, if ever wanted,
+belongs to the specification that owns that write, keyed by lane tag,
+not bolted onto this unit's PR-keyed dedup.
+*Acceptance:* a fixture covering each of the three triggers evaluates
 exactly once per trigger; an unlisted condition evaluates none.
 
-**FR-015.** Dedup for `ready-for-owner-merge` reads ENS-GSP-HARD-001's
-`ready_ack` (FR-014); dedup for `RECONSIDER` reads
-ENS-GSP-SKEPTIC-001's per-head record (FR-012). This unit writes
-neither record.
-*Acceptance:* a fixture with an existing `ready_ack` or Skeptic record
-at the current head suppresses the send; a later head sends.
+**FR-015.** Retired, 2026-12-18 (Skeptic SLIMMER). This requirement
+dedupped `ready-for-owner-merge` and `RECONSIDER` against
+ENS-GSP-HARD-001's `ready_ack` and ENS-GSP-SKEPTIC-001's per-head
+record — records that mark the *trigger condition becoming true*, not
+a *send*. Both already exist at the head that first fires the
+trigger, so the first and only notification read its own would-be
+dedup record as already present and was suppressed. FR-016 below is
+now the one dedup mechanism, for all three triggers.
 
-**FR-016.** `waiting-on-owner` and lane-parked-past-wait dedup through
-one new cache log keyed `(pr, trigger, head)`, written only by this
-unit under `$GSP_CACHE`, never committed.
+**FR-016.** Every trigger named in FR-014 MUST dedup through one
+cache log keyed `(pr, trigger, head)`, written only by this unit
+under `$GSP_CACHE`, never committed. `ready_ack` and the Skeptic's
+per-head record are read only to detect that a trigger condition
+holds (§0.3); neither is read, nor written, as a dedup source. This
+log is local bookkeeping for the one command-hook primitive FR-017
+defines, not a queue: a hook delivery that fails is logged and
+abandoned (FR-017), never retried, so there is no retry state to
+reconcile with this repository's outbox (README "GitHub: no
+failover, only fail-safe", "The outbox") — that mechanism queues and
+replays a *GitHub* post when GitHub itself is down, and no call in
+this trigger's send path ever reaches GitHub. Routing this log
+through the outbox was considered (Skeptic ask-mode, ask
+bb07c74fca7d) and not taken for that reason.
 *Acceptance:* a fixture sends once per new key and suppresses a
-repeated key; the log is absent until the first send.
+repeated key, for each of the three triggers; the log is absent
+until the first send.
 
 **FR-017.** Delivery is one primitive: an executable named by
 `GSP_NOTIFY_HOOK`, unset by default. When set, it receives only the PR
@@ -546,8 +600,10 @@ This specification is satisfied when:
 
 1. The owner accepts both §0.6 records; only then does implementation
    begin.
-2. Every FR in §7 has an offline case in a new `tests/owner` suite,
-   sourced by `tests/run` the way `continuity` and `amendment` are.
+2. Every FR in §7 not marked retired has an offline case in a new
+   `tests/owner` suite, sourced by `tests/run` the way `continuity`
+   and `amendment` are; FR-004–FR-006 and FR-015 are retired (§5.2,
+   §7.5) and need no case until revived.
 3. `bash tests/run` exits 0; every recipe under `recipes/` still parses as
    YAML and any recipe touched bumps its own `version:` (constitution
    H-01, H-03).
@@ -577,14 +633,34 @@ accepted basis, not a pending one.
 
 The Skeptic's ask-mode review of the U1 brief (verdict SLIMMER,
 ask c97e353a416b) raised reusing `gsp cockpit`'s existing machinery
-instead of adding send/dedup logic here. §0.3 above records why two of
-the four triggers (§7.5 FR-014) read records other accepted
-specifications already write rather than a new store of this unit's
-own, and why the lane-parked trigger's send fires from the circuit-park
-write ENS-GSP-HARD-001/ENS-GSP-QUOTA-001 perform rather than from
-`gsp cockpit`'s refresh path, which ENS-GSP-COCKPIT-001 FR-018 forbids
-a network or write call inside, and whose unit is a lane, never a PR
-(§2.5 there).
+instead of adding send/dedup logic here; not taken, because
+`gsp cockpit`'s refresh path is where ENS-GSP-COCKPIT-001 FR-018
+forbids a network or write call, and that unit is a lane, never a PR
+(§2.5 there). §0.3 above records the same boundary for the triggers
+FR-014 now names.
+
+**Narrowed, 2026-12-18.** The Skeptic's SLIMMER verdict on this PR's
+first drafted §10 (head 2323fa78b758) took three further points.
+(1) FR-015's two-record dedup suppressed the first notification on
+every trigger it covered, because both records it read mark the
+trigger condition becoming true, not a send — fixed by deleting
+FR-015 and keying every trigger on FR-016's one log (§7.5). (2) The
+revival had released the whole retired document, including §5.2's
+label set, when the 2026-12-16 ADOPT decision named only the
+notification unit — fixed by leaving §5.2 and FR-004–FR-006 retired
+(§0.7, §5.2, §7.2). (3) The fourth, lane-parked trigger had no
+PR-keyed write site this unit owns — fixed by dropping it, leaving
+the three PR-keyed triggers FR-014 names; a parked-lane notification,
+if ever wanted, belongs to the specification owning
+`libexec/gsp-circuit`'s park write, keyed by lane tag.
+
+A separate ask-mode pre-check of this amendment (ask bb07c74fca7d)
+raised routing FR-016's send log through the repository's outbox
+(README "The outbox", under "GitHub: no failover, only fail-safe")
+instead of defining new send/retry semantics; not taken and explained
+in place at FR-016 (§7.5) — the outbox queues and replays a *GitHub*
+post when GitHub is down, and no call in this unit's send path ever
+reaches GitHub.
 
 ### 10.2 The message, and what it withholds
 

@@ -12,9 +12,7 @@ revisit_when: an amendment changes, amends or rejects any of A1-A6
 answers" below (A1-A6).** On the orchestrator landscape review of
 2026-12-16 the owner decided ADOPT, accepting this record's drafted
 answers as written. This supersedes the 2026-11-18 deprecation below,
-kept as history (constitution P-01 names the precedence among
-documents; between two statements by the owner on the same question,
-the later one stands).
+kept as history (ENS-GSP-OWNER-001 §0.7 records why).
 
 **Owner decision, 2026-11-18: deprecated, left unanswered.** The owner
 retired ENS-GSP-OWNER-001 (its §0.7 records why). This status
@@ -64,9 +62,12 @@ and ENS-GSP-AMEND-001 §0.4 both avoided by deferring to issue #26.
 Drafted at the owner's request of 2026-10-20; accepted by the owner's
 2026-12-16 ADOPT decision above (orchestrator landscape review). This
 record and ENS-GSP-OWNER-001-ADOPT are both `accepted`. Implementation
-of ENS-GSP-OWNER-001 §5-§7 and §10 may begin once that specification's
-PR is merged (its §9 item 1); FR-006's block on creating, setting or
-clearing an owner-state label is lifted.
+of ENS-GSP-OWNER-001 §5.1, §6, §7 (FR-004-FR-006 excepted) and §10 may
+begin once that specification's PR is merged (its §9 item 1).
+FR-006's block on creating, setting or clearing an owner-state label
+stays in force: the 2026-12-18 amendment narrows this ADOPT decision
+to the notification unit, and A2/A4 below describe a design this
+revision does not release.
 
 ### A1 — the predicate table
 
@@ -132,6 +133,9 @@ first match.
 
 ### A2 — the exact label strings
 
+**Not released by the 2026-12-18 amendment** (ENS-GSP-OWNER-001 §5.2,
+§0.7); kept as the accepted design for whenever §5.2 is revived.
+
 Three strings, and the managed set is exactly this literal list:
 
 - `gsp:active`
@@ -187,6 +191,10 @@ a cleared-then-re-raised signal, asserting order, age and the named
 source.
 
 ### A4 — the failure policy
+
+**Not released by the 2026-12-18 amendment** (ENS-GSP-OWNER-001 §5.2,
+§0.7); the label-write and exit-6 halves below are kept as the
+accepted design for whenever §5.2 is revived, not as current scope.
 
 **Recommended:** leave the managed labels unchanged, report the gap
 loudly, exit non-zero.

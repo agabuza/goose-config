@@ -12,9 +12,7 @@ revisit_when: an amendment changes what §5-§7 or §10 specify
 review of 2026-12-16 the owner decided ADOPT, naming
 ENS-GSP-OWNER-001 by id and directing the owner-notification unit
 (§10) to be added there. This supersedes the 2026-11-18 deprecation
-below, kept as history (constitution P-01 names the precedence among
-documents; between two statements by the owner on the same question,
-the later one stands).
+below, kept as history (ENS-GSP-OWNER-001 §0.7 records why).
 
 **Owner decision, 2026-11-18: deprecated, not adopted.** The owner
 retired ENS-GSP-OWNER-001 (its §0.7 records why). This status
@@ -29,8 +27,11 @@ owner-state predicate table, the managed-label names, the current-wait
 clock, the missing-evidence policy, any accepted success metric, and
 the ruling on ENS-GSP-CORPUS-001's counted acceptance. That record is
 now `accepted` (its own file). Accepting this record releases
-implementation of §5-§7 and §10 only; the owner still performs the
-separate human merge that constitution H-05 requires for both this
+implementation of §5.1, §6, §7 (FR-004-FR-006 excepted) and §10
+only; §5.2's label projection stays retired on §0.7's own cost basis,
+per the 2026-12-18 amendment that narrows this ADOPT decision to the
+notification unit it names. The owner still performs the separate
+human merge that constitution H-05 requires for both this
 specification's PR and the implementing PR.
 
 Neither silence, nor an owner-state label appearing on a PR, nor
