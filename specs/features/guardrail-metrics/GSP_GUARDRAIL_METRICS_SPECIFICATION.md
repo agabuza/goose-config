@@ -6,7 +6,7 @@
 OD-GSP-METRICS-001-013 and the other records §0.4 lists remain
 `proposed` at the defaults this document is drafted to.
 **Version:** 1.0.7
-**Date:** 2026-12-17
+**Date:** 2026-12-19
 **Owners:** the repository owner — adoption, the ratification of §5.6's
 initial thresholds after two weekly snapshots, and the three open
 questions in §0.4; no other approver.
