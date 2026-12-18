@@ -28,3 +28,4 @@
 | #289 | feat(gsp-readme): the root README.md one-pager and docs/REFERENCE.md (ENS-GSP-README-001 FR-001..FR-010, FR-013..FR-015) | feat/gsp-readme-one-pager-pr286 |
 | #290 | feat(gsp-owner): owner state, gsp waiting and the notification unit (ENS-GSP-OWNER-001 §5.1, §6, §10) | feat/gsp-owner-state-digest-pr272 |
 | #291 | feat(gsp-iso): host config and skills off for claude-acp lanes (ENS-GSP-ISO-001 phase 1) | feat/gsp-lane-isolation-pr266 |
+| #292 | spec(gsp-cont): v1.0.8 - convergence-scoped re-review and deferred ledger | spec/cont-convergence-scoped-rereview |
