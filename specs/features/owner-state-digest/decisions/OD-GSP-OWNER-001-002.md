@@ -4,7 +4,8 @@ status: accepted
 decided_by: owner (by merge of PR #272)
 date: 2026-12-18
 scope: ENS-GSP-OWNER-001 §0.7, §5.2, §7.2
-supersedes: ENS-GSP-OWNER-001-ADOPT (narrows release to §5.1, §6, §10)
+supersedes: ENS-GSP-OWNER-001-ADOPT and OD-GSP-OWNER-001-001
+  (narrows release to §5.1, §6, §10)
 enforced_by: ENS-GSP-OWNER-001 §5.2, §7.2 (FR-004-FR-006)
 revisit_when: a future revival of §5.2 is proposed with its own evidence
 ---
