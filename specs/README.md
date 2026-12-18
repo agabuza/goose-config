@@ -121,6 +121,14 @@ its directory's `decisions/`; its history is in `changes/`.
   evidence for each, plus a read-only `ping` and a gated `wake`. Read it
   before changing what a lane records, or before adding a view over
   `$LAUNCH_DIR`.
+- **ENS-GSP-ISO-001** (Accepted) — `features/lane-isolation/`
+  `GSP_LANE_ISOLATION_SPECIFICATION.md`: What a lane's process may
+  read, write and reach, in two phases — the host's skills, plugins,
+  hooks and user settings out of a `claude-acp` lane, then a bubblewrap
+  sandbox around the whole lane process with a confined write set, a
+  denied credential set and a default-deny egress allowlist. Read it
+  before changing `goose_run`'s `run_env` block or what a lane may
+  touch outside its own worktree.
 
 ## 3. House rules
 
