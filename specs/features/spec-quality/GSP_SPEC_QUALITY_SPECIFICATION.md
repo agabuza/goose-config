@@ -7,9 +7,9 @@ owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
 `OD-GSP-SPECQ-001-001`, `-002`, `OD-E06-1` and `-006` are `accepted`;
 `-003`, `-004` and `-005` are `proposed` delegated calls at the defaults
 §6 is drafted to (§0.4), gating nothing.
-**Version:** 1.0.5
-**History:** see specs/changes/, newest v1.0.5
-**Date:** 2026-12-17
+**Version:** 1.0.6
+**History:** see specs/changes/, newest v1.0.6
+**Date:** 2026-12-18
 **Owners:** the repository owner (adoption, the four accepted records
 and the three proposed delegated calls of §0.4); no other approver.
 **Related specifications:** ENS-GSP-HYG-001 (FR-006, the static
@@ -554,7 +554,7 @@ it. FR-029 measures from there instead and says why, rather than
 building a second reader of a table that cannot answer the question.
 
 **`gsp specreview` already execs the one arm that would carry a new
-step.** `bin/gsp:9977-9981` (`specreview)`): it sets
+step.** `bin/gsp:10284-10288` (`specreview)`): it sets
 `GSP_SPEC_SIDE_REVIEW`, `GSP_REVIEW_RECIPE=spec-review` and the two
 model overrides, then `exec "$0" review "$@"`. A step run before that
 `exec`, inside the `specreview)` arm itself, sees the PR argument before
@@ -571,7 +571,7 @@ new state of its own — the same file, read instead of written, is the
 trial's whole budget enforcement.
 
 **ENS-GSP-INDEP-001's checking-role list already names
-`spec-paraphrase`.** `bin/gsp:2083-2084` (`INDEP_CHECKING_ROLES`)
+`spec-paraphrase`.** `bin/gsp:2317-2318` (`INDEP_CHECKING_ROLES`)
 includes it today, so the independence rung filter FR-019 made
 conditional already applies to every `gsp paraphrase` call, including
 the one §6.11 adds. §6.11 states no new conditional of its own: FR-019
@@ -1592,8 +1592,8 @@ and no surface gains anything else:
 2. **`gsp help`.** One row beside `gsp verify`'s (`bin/gsp:6731`),
    naming the `<pr|spec>` argument form, that the output is a file
    under `$GSP_CACHE`, and that nothing is posted.
-3. **`README.md`.** One line in the `## Commands` block beside
-   `gsp verify`'s (`README.md:450`).
+3. **`docs/REFERENCE.md`.** One line in the `## Commands` block beside
+   `gsp verify`'s (`docs/REFERENCE.md:450`).
 4. **The operator skill.** One row in
    `skills/gsp-operator/references/pointers.md`'s "Read it from"
    table, pointing the owner's plain-language read of a document at
@@ -1774,7 +1774,7 @@ never calls `gsp paraphrase` and behaves byte-identically to this
 specification's base commit; and that setting it to `1` is the only
 value that enables FR-027's step.
 
-**FR-027.** The `specreview)` arm of `bin/gsp` (`bin/gsp:9977-9981` at
+**FR-027.** The `specreview)` arm of `bin/gsp` (`bin/gsp:10284-10288` at
 this specification's base commit), before its `exec "$0" review "$@"`,
 calls `gsp paraphrase <pr>` exactly once when both are true:
 `GSP_SPECQ_COMPREHENSION_FIRST=1`, and the document FR-017 item 1
@@ -2049,4 +2049,4 @@ This specification is satisfied when:
     windows where they exist yet, or the count so far, and states that
     no `tests/specq` case asserts FR-029 (§8, FR-029).
 
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.6
