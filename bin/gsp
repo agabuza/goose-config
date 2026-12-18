@@ -2621,25 +2621,20 @@ lane_config_dir() {   # lane_config_dir -> the path, created and filled
   # `claude` (2.1.351) and naming a tool that no longer exists would
   # read as cover this file does not have. `disableAllHooks` is the
   # hook switch the same build reads.
-  {
-    printf '%s\n' '{'
-    printf '%s\n' '  "permissions": {'
-    printf '%s\n' '    "deny": ['
-    local t p first=1
-    for p in '.git/hooks/**' '.git/config' '.claude/**' '.goose/**' \
-             '.codex/**' '.mcp.json'; do
-      for t in Write Edit NotebookEdit; do
-        (( first )) || printf ',\n'
-        first=0
-        printf '      "%s(%s)"' "$t" "$p"
-      done
-    done
-    printf '\n'
-    printf '%s\n' '    ]'
-    printf '%s\n' '  },'
-    printf '%s\n' '  "disableAllHooks": true'
-    printf '%s\n' '}'
-  } > "$dir/settings.json" || {
+  # json.dump, not a printf ladder: the deny array is nested data, and a
+  # path added to the list below with a quote or a backslash in it would
+  # otherwise reach the file unescaped, leaving a settings.json `claude`
+  # cannot parse and so a lane with none of these rules installed. Same
+  # convention as verdict_force_not_ready().
+  python3 -c '
+import json, sys
+paths = [".git/hooks/**", ".git/config", ".claude/**",
+         ".goose/**", ".codex/**", ".mcp.json"]
+deny = ["%s(%s)" % (t, p) for p in paths
+        for t in ("Write", "Edit", "NotebookEdit")]
+json.dump({"permissions": {"deny": deny}, "disableAllHooks": True},
+          open(sys.argv[1], "w", encoding="utf-8"), indent=2)
+' "$dir/settings.json" || {
     note "lane config: cannot write $dir/settings.json" \
          "(ENS-GSP-ISO-001 FR-003)"
     return 1
