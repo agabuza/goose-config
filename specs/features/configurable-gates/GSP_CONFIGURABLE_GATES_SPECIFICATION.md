@@ -5,8 +5,8 @@
 `decisions/`, so implementation may begin once this specification
 merges. OD-GSP-GATES-001-001 to -004 are `accepted`, each at the
 interim default §0.4 records; no default changed.
-**Version:** 1.0.4
-**Date:** 2026-11-13
+**Version:** 1.0.5
+**Date:** 2026-12-17
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
 approver.
@@ -62,6 +62,19 @@ run by something that cannot forget to run it. The workflow never calls
 `run_gates`: it invokes `bash tests/run` directly, which is why §4.9 is
 a section of its own and changes no requirement above it.
 
+A fifth addition, §4.10 (FR-030 to FR-033), arrived in v1.0.5 from
+T1-gate-once-per-head (owner ADOPT, 2026-12-16, on the
+orchestrator-landscape review of that date). `gsp` now runs the gate
+itself, once per
+head, before either the reviewer or the fixer is called, and hands both
+the one result FR-016 already built for the reviewer alone. What this
+reuses is the log FR-015 and FR-016 already named
+(`gates-review-pr<pr>.log`, tracking the one open head a PR number
+already pins); this is a per-round fact about one head, resolved and
+spent inside the one process driving that round, not the cross-round
+finding-identity record ENS-GSP-CONT-001's case file keeps, and it
+introduces no cache-path scheme of its own.
+
 ### 0.2 Normative language
 
 MUST, MUST NOT, SHOULD and MAY carry their ENS-SDS-001 meanings. Every
@@ -72,9 +85,11 @@ describes or motivates, and binds nothing on its own.
 
 This document owns `run_gates`, the `gates` and `baseline` dispatch arms
 that call it, `failing_set`, the gates-tmp class in `libexec/gsp-clean`,
-the `gates` parameter of `recipes/pr-review.yaml`, and the one `gates=`
-argument the `review` arm passes to that recipe (`bin/gsp:3210`). It owns
-no model call, no provider ladder rung and no review-round arithmetic —
+the `gates` parameter of `recipes/pr-review.yaml` and, from v1.0.5, of
+`recipes/pr-fix.yaml` too, and the one `gates=` argument each of the
+`review` and `fix` arms passes to its own recipe (`bin/gsp:7632`,
+`:8193`). It owns no model call, no provider ladder rung and no
+review-round arithmetic —
 and, specifically, not the gate summaries `gsp body` and `gsp ready`
 build (`bin/gsp:4511-4518`, `:4571`), which ENS-GSP-PROV-001 FR-001
 reaches and §5 names as a gap this unit leaves open.
@@ -338,16 +353,40 @@ Read on `main` at `5f8dce8` on 2026-11-13, for §4.9:
   read while drafting this, so FR-025 and FR-026 state the rule this
   corpus adopts, not a quotation.
 
+Read on `main` at `dd69a10d28bf` on 2026-12-17, for §4.10:
+
+- `gates_block` has exactly one caller: the review arm's parameter
+  assembly at `bin/gsp:7632`. The fix arm's `goose_run pr-fix` call
+  (`bin/gsp:8193-8197`) passes no `gates` parameter, and
+  `recipes/pr-fix.yaml` declares none.
+- 11 `gates-review-pr<N>.log` files sit in `$GSP_CACHE`
+  (`$HOME/.cache/gsp-goose-config` for this repo); none carries a
+  `### commit:` or `### result:` line. `run_gates` has never produced
+  one of FR-021's logs for a goose-config review round.
+- The retro ledger under the same cache carries 73 `pr-review` rows on
+  the pinned `claude-acp/claude-sonnet-5[1m]` rung, of which 10 read
+  `timeout` (re-measured 2026-12-17; the brief's 9-of-69 is one day's
+  runs older). One, at 2026-11-26T01:35:56+01:00, records 3000 s spent
+  against the 1500 s `GSP_TIMEOUT_pr-review` budget — both rungs of the
+  fallback ladder exhausted.
+- The same ledger carries 61 `pr-fix` rows on the writer's own pinned
+  `claude-acp/claude-opus-5[1m]` rung, of which 10 also read `timeout`,
+  against a 2400 s budget — the same pressure, on the other role.
+
 ## 3. Scope
 
 In scope: `run_gates` and `failing_set` in `bin/gsp`; the `gates`,
 `baseline` and `clean` dispatch arms; the `review` arm's parameter
-assembly (`bin/gsp:3210`), its `gates=` argument only; `libexec/gsp-clean`;
+assembly (`bin/gsp:7632`), its `gates=` argument only; `libexec/gsp-clean`;
 `recipes/pr-review.yaml`; `gsp --help`'s env block; one new `tests/gates`
 suite sourced by `tests/run`. From v1.0.4, also: one new
 `.github/workflows/gate.yml`, one new `tests/ci` suite sourced the same
 way, and the guard condition on `tests/continuity`'s `main:`-relative
 version comparison (FR-029), that line and nothing else in that file.
+From v1.0.5, also: the `fix` arm's parameter assembly (`bin/gsp:8193`),
+its `gates=` argument only, and `recipes/pr-fix.yaml`'s new `gates`
+parameter and the one instruction sentence FR-032 adds — nothing else
+in that recipe.
 
 Out of scope: `bin/gsp` outside those arms, every other recipe, the root
 `README.md` (ENS-GSP-CORPUS-001 §0.3 holds it for a later unit), and the
@@ -875,13 +914,88 @@ right fix rather than a hidden flake.
 in a checkout whose `main` ref equals that head's recipe versions and
 in a `--single-branch` clone of the same commit, which has no `main`
 ref; the PR body carries both `ok: <N>` lines and the workflow run URL
-for that head (§4.10).
+for that head (§4.11).
 
-### 4.10 Implementing-PR hand-off
+### 4.10 The gate runs once per head, for both roles
+
+| ID | Requirement |
+|---|---|
+| **FR-030** | `gsp` runs the gate itself, once per head, before either call. |
+| **FR-031** | `recipes/pr-fix.yaml` gains the same `gates` parameter. |
+| **FR-032** | Neither recipe's instructions re-run the full gate once cached. |
+| **FR-033** | An environment failure stays `unknown`; the round still runs. |
+
+**FR-030.** Before invoking the review recipe or the fix recipe for a
+round, `gsp` MUST itself ensure a gate log exists for that PR's current
+head: when `$CACHE/gates-review-pr<pr>.log` is absent, or its
+`### commit:` line (FR-021) does not equal the head about to be
+reviewed or fixed, `gsp` MUST run `run_gates` against that head and
+write that exact log before the round's `goose_run` call, counted
+against no model's wall clock — `GSP_GATE_TIMEOUT` (FR-009) bounds it
+instead. When the log's `### commit:` already equals that head, `gsp`
+MUST run nothing: the cache is the log itself, keyed by the repository
+the run is already scoped to (`$REPO`) and the commit its own header
+names, and a second call against the same head — review then fix, or
+either repeated — reuses it rather than running again. This is what
+FR-016's `STALE` line today tells a reviewer to do by hand; FR-030
+makes `gsp` do it first, so neither call is ever handed a log for a
+tree it did not see. The implementing PR's body MUST show one round
+where this ran: the head the log was computed for, and that the review
+call and the fix call were handed byte-identical `gates` text for it.
+*Acceptance:* `tests/gates` drives a round with no cached log and
+asserts one appears, carrying that round's own head as `### commit:`,
+before the stubbed `goose_run` runs; a second round against the same
+head asserts no gate process runs again and the log's mtime is
+unchanged.
+
+**FR-031.** `recipes/pr-fix.yaml` MUST gain an optional `gates`
+parameter, identical in shape and default to the one FR-015 gave
+`recipes/pr-review.yaml`. The `fix` dispatch arm MUST pass it the same
+block FR-030 ensured is fresh for this head, read exactly as the
+review arm already reads it. This does not change
+`recipes/pr-fix.yaml`'s own gate run before it pushes (its method step
+3): that run judges a head which does not exist yet when `gates` is
+filled, and stays the fixer's own required verification.
+*Acceptance:* `tests/gates` asserts `recipes/pr-fix.yaml` parses as
+YAML, declares a `gates` parameter carrying FR-015's default string,
+and that the fix arm's assembled parameters carry the identical `gates`
+text the review arm received for the same cached log.
+
+**FR-032.** Both recipes' instructions MUST state that the gate for the
+head under work has already run and MUST NOT be re-run in full. Each
+keeps the right FR-016's reviewer instructions already carry — one
+targeted command to probe a specific suspicion, never the whole gate —
+and `recipes/pr-fix.yaml` gains the same sentence for its own reading
+of `gates`, without touching its step 3 verification gate, which is
+not a re-run of this head's result and stays required.
+*Acceptance:* `tests/gates` asserts `recipes/pr-fix.yaml`'s
+instructions contain no sentence telling the fixer to establish the
+gate itself from `gates`, and do contain the same "not in full" /
+targeted-probe sentence FR-016 already put in `recipes/pr-review.yaml`.
+
+**FR-033.** When FR-030's own run fails before writing a log at all —
+`run_gates`'s FR-007 refusal, a `mktemp` failure, or anything short of
+the gate loop's first line — `gsp` MUST NOT abort the round over it. It
+MUST proceed to the round's `goose_run` call regardless, and the
+`gates` block MUST read exactly as it does today with no log present
+(FR-015's default string): the fallback to today's behaviour for an
+environment the gate could not even start on. A gate that ran and
+failed still reads `fail`; only a log with no `### result:` line reads
+`unknown` (FR-016 part 2) — "could not run" and "ran red" MUST stay
+distinguishable exactly as they are today.
+*Acceptance:* `tests/gates` stubs `run_gates` to fail before writing
+anything and asserts the round's `goose_run` still runs, with `gates`
+reading FR-015's default string exactly as when no log exists today; a
+second case stubs a log with no `### result:` line and asserts `gates`
+still reads it `unknown`, unchanged by this unit.
+
+### 4.11 Implementing-PR hand-off
 
 Every obligation this document places on an implementing PR's body.
-Items 6 and 7 bind the PR that implements §4.1 to §4.8; every other row
-binds the PR that implements §4.9, which is a later and separate PR.
+Items 6 and 7 bind the PR that implements §4.1 to §4.8; the FR-030 row
+binds the PR that implements §4.10, layered on that same machinery;
+every other row binds the PR that implements §4.9, which is a later
+and separate PR.
 
 | Requirement | PR-body evidence |
 |---|---|
@@ -898,6 +1012,7 @@ binds the PR that implements §4.9, which is a later and separate PR.
 | §4.9 FR-027 | The `ok: N checks passed` line the summary printed. |
 | §4.9 FR-029 | The two `ok: N` figures, runner and local, reconciled. |
 | §4.9 FR-029 | The `tests/continuity` guard diff; that no FR moved. |
+| §4.10 FR-030 | The head it ran against; review/fix got identical `gates`. |
 
 ## 5. Non-goals
 
@@ -949,6 +1064,14 @@ binds the PR that implements §4.9, which is a later and separate PR.
   gap, not a fixed one. `gsp body`'s `[gate-label]` argument is
   ENS-GSP-PROV-001 FR-001's (§0.3), and changing both summaries means
   changing what a PR body asserts; that is its own unit.
+- A Goose shell hook that answers a full-gate command issued inside a
+  model's own session with the cached result, instead of letting it
+  run again. The brief names it optional and cheap-only; this unit's
+  acceptance needs none of FR-030 to FR-033 to depend on it, and an
+  implementer MAY add one only where it costs nothing beyond them.
+- Changing `recipes/pr-fix.yaml`'s own post-fix gate run (its method
+  step 3). FR-031 hands the fixer the pre-fix result; that run verifies
+  the fix itself, against a head that does not exist until it pushes.
 
 ## 6. Success metric
 
@@ -983,18 +1106,27 @@ v1.0.4 adds a third, over §4.9:
    each run prints (FR-027) is read from the run, not tracked across
    runs: the trend is a non-goal (§5).
 
+v1.0.5 adds a fourth, over §4.10:
+
+4. **The `pr-review` and `pr-fix` timeout share on `$GSP_CACHE`'s retro
+   ledger drops from this amendment's measured 10/73 and 10/61** (§2),
+   within 30 days of the implementing merge. Read as the same `awk`
+   filter over `$GSP_CACHE/retro/ledger.tsv` §2 used, restricted to
+   rows newer than the merge.
+
 ## 7. Acceptance
 
 This specification is satisfied when:
 
-1. Every requirement in §4.1 to §4.8 has a case in a new `tests/gates`,
-   and every requirement in §4.9 has one in a new `tests/ci`, each
-   sourced by `tests/run` the way `hardening` and `install` are, and
-   each running offline with no pnpm, no network and no model call
-   (FR-028).
+1. Every requirement in §4.1 to §4.8 and §4.10 has a case in a new
+   `tests/gates`, and every requirement in §4.9 has one in a new
+   `tests/ci`, each sourced by `tests/run` the way `hardening` and
+   `install` are, and each running offline with no pnpm, no network
+   and no model call (FR-028).
 2. `bash tests/run` exits 0.
 3. Every recipe under `recipes/` parses as YAML, and
-   `recipes/pr-review.yaml` carries a bumped `version:` (H-03).
+   `recipes/pr-review.yaml` and `recipes/pr-fix.yaml` each carry a
+   bumped `version:` (H-03).
 4. No line added or modified exceeds 80 columns (H-01).
 5. No file's execute mode changes; `tests/gates` is added 644, like every
    other suite `tests/run` sources (H-01).
@@ -1021,4 +1153,4 @@ This specification is satisfied when:
     setting is changed by the implementing PR, and its body says so
     (§0.4, §5, H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.4
+**History:** see specs/changes/, newest v1.0.5
