@@ -5,8 +5,8 @@
 2026-11-18). §5.6's thresholds are not ratified by it:
 OD-GSP-METRICS-001-013 and the other records §0.4 lists remain
 `proposed` at the defaults this document is drafted to.
-**Version:** 1.0.6
-**Date:** 2026-12-17
+**Version:** 1.0.7
+**Date:** 2026-12-19
 **Owners:** the repository owner — adoption, the ratification of §5.6's
 initial thresholds after two weekly snapshots, and the three open
 questions in §0.4; no other approver.
@@ -39,7 +39,7 @@ ENS-GSP-SKILL-001 (FR-019, the drift guard a new command and a new
 `**History:**` pointer, FR-004 and FR-006 registration, FR-007 the
 generated `specs/state/` files); and the constitution's H-01, H-02,
 H-03, H-05, H-06 and P-01.
-**History:** see specs/changes/, newest v1.0.6
+**History:** see specs/changes/, newest v1.0.7
 
 ## 0. Document control and precedence
 
@@ -336,7 +336,7 @@ follows TELE-001 and nothing else in §5 moves.
 **Re-checked at `dd69a10` (2026-12-17): the amendment landed, narrower
 than this paragraph's basis clause.** ENS-GSP-TELE-001 stands at v1.0.8.
 Its FR-015/FR-017 append PR, round and run id to `fallback.log`
-(`bin/gsp:3008`) and `run-<id>.ledger` (`bin/gsp:3018-3019`), both keyed
+(`bin/gsp:3242`) and `run-<id>.ledger` (`bin/gsp:3252-3253`), both keyed
 by the same `corr_fields()` helper (`bin/gsp:150-153`) — this is the
 correlation key family E (§5.4) reads. It does **not** reach
 `usage_ledger`/`sessions.db`: no row there carries a PR or a round, so
@@ -457,7 +457,7 @@ cadence, not a description of that default, and §5.7 states its own.
 ### 3.5 The receipts ledger, read for the spec/implementation chain
 
 `$CACHE/build-pr<spec-pr>.receipt` is a flat `key=value` file, created
-at `build-pr` (`bin/gsp:8799-8803`) with `source_pr`, `source_url`,
+at `build-pr` (`bin/gsp:9101-9105`) with `source_pr`, `source_url`,
 `source_merge_sha`, `spec` and `spec_id`. `gsp receipts sync`
 (`libexec/gsp-receipts:207-221`) refreshes it from one batched `gh pr
 list` elsewhere, adding `status`, `implementation_pr` and —
@@ -1524,8 +1524,8 @@ incidents, each naming its role.
 **FR-029.** The new command and the new `GSP_*` names appear on the five
 surfaces ENS-GSP-SKILL-001 FR-019's drift guard checks: `gsp --help`'s
 command list, its env block (`GSP_METRICS_AUTO`,
-`GSP_METRICS_EVERY_DAYS`), `README.md`, `install-manifest.txt`, and
-`skills/gsp-operator/`'s pointer and gotcha references. `tests/skill`
+`GSP_METRICS_EVERY_DAYS`), `docs/REFERENCE.md`, `install-manifest.txt`,
+and `skills/gsp-operator/`'s pointer and gotcha references. `tests/skill`
 MUST pass with the new names present.
 
 ## 9. Acceptance
@@ -1562,4 +1562,4 @@ MUST pass with the new names present.
     receipts ledger — and from no other file; `tests/metrics` asserts
     this by fixture (FR-032).
 
-**History:** see specs/changes/, newest v1.0.6
+**History:** see specs/changes/, newest v1.0.7

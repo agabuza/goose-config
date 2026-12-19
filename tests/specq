@@ -1141,7 +1141,7 @@ pq_c4() {   # pq_c4 <gh-log>
 pq_c1 "$repo/recipes" || fail "FR-021 c1: the real recipe fails its shape"; ok
 pq_c5 "$repo/recipes" || fail "FR-021 c5: the real recipe fails phrase/width"
 ok
-pq_c6 "$repo/bin/gsp" "$repo/README.md" \
+pq_c6 "$repo/bin/gsp" "$repo/docs/REFERENCE.md" \
      "$repo/skills/gsp-operator/references/pointers.md" \
   || fail "FR-021 c6: a discovery surface lacks its row"; ok
 # FR-016: the recipe is not added to tests/run's closed list of recipes
@@ -1211,7 +1211,7 @@ sed '/^  \[paraphrase\]=/,/review round\.'"'"'$/d' "$repo/bin/gsp" \
   > "$PQ/gsp-norow"
 grep -q '\[paraphrase\]=' "$PQ/gsp-norow" \
   && fail "FR-021 c6 fixture: the usage row was not removed"; ok
-pq_c6 "$PQ/gsp-norow" "$repo/README.md" \
+pq_c6 "$PQ/gsp-norow" "$repo/docs/REFERENCE.md" \
      "$repo/skills/gsp-operator/references/pointers.md" >/dev/null 2>&1 \
   && fail "FR-021 c6 passed a usage table with the row removed"; ok
 
