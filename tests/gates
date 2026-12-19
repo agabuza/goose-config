@@ -531,8 +531,206 @@ grep -qx 'exit 1' "$c/gatefail-prov.txt" \
   || fail "FR-021 gatefail-<label>.txt disagrees with the log:
 $(cat "$c/gatefail-prov.txt")"; ok
 
+# --- FR-030: the gate runs once per head, before either role's call ---
+# gates_ensure is driven directly, the way FR-016 drives gates_block: a
+# real round reaches GitHub, a review clone, a per-PR lock and a model
+# call, none of which belong in this suite.
+ens() {   # ens <cache> <pr> <src-dir> -> one gates_ensure run
+  local cache=$1 pr=$2 src=$3
+  mkdir -p "$cache"
+  GSP_CACHE="$cache" GSP_MAIN="$G/src" GSP_REPO="${GSP_REPO:-fixture/repo}" \
+    GOOSE_RECIPE_PATH="$G/recipes" GOOSE_SESSIONS_DB="$G/absent.db" \
+    PATH="$G/bin:$PATH" \
+    bash -euo pipefail -c 'source "$1"; gates_ensure "$2" "$3"' \
+      _ "$GLIB" "$pr" "$src"
+}
+# (a) no cached log: one appears, carrying this round's own head
+c="$G/c-fr030a"; mkdir -p "$c"
+GSP_GATES='echo gate-ran' GSP_GATES_TMP="$G/t-fr030a" \
+  ens "$c" 9 "$G/src" >"$c-out" 2>&1 \
+  || fail "FR-030 gates_ensure failed:
+$(cat "$c-out")"
+[[ -r "$c/gates-review-pr9.log" ]] \
+  || fail "FR-030 no gate log appeared for a round with none cached"; ok
+grep -qx "### commit: $G_HEAD" "$c/gates-review-pr9.log" \
+  || fail "FR-030 the log does not carry the round's own head:
+$(grep '^### commit:' "$c/gates-review-pr9.log")"; ok
+grep -qx -- '--- echo gate-ran ---' "$c/gates-review-pr9.log" \
+  || fail "FR-030 the gate did not actually run"; ok
+# (b) a second round against the same head runs NOTHING: the entry below
+#     would add its own label and a red result if it ran at all, and the
+#     work-dir root is created only by a run that reached the copy.
+before=$(stat -c '%Y %s' "$c/gates-review-pr9.log")
+GSP_GATES='exit 7' GSP_GATES_TMP="$G/t-fr030b" \
+  ens "$c" 9 "$G/src" >"$c-out2" 2>&1 \
+  || fail "FR-030 the reuse call failed:
+$(cat "$c-out2")"
+grep -q -- 'exit 7' "$c/gates-review-pr9.log" \
+  && fail "FR-030 the second call against the same head ran the gate again:
+$(cat "$c/gates-review-pr9.log")"; ok
+[[ -e "$G/t-fr030b" ]] \
+  && fail "FR-030 the second call made a gate work directory"; ok
+[[ $(stat -c '%Y %s' "$c/gates-review-pr9.log") == "$before" ]] \
+  || fail "FR-030 the second call rewrote the log"; ok
+grep -q 'reusing' "$c-out2" \
+  || fail "FR-030 the reuse is not said out loud:
+$(cat "$c-out2")"; ok
+# (c) a log for a DIFFERENT head is not the cache: it re-runs
+c="$G/c-fr030c"; mkdir -p "$c"
+sed "s/^### commit: .*/### commit: $SHA2/" \
+  "$G/c-fr030a/gates-review-pr9.log" > "$c/gates-review-pr9.log"
+GSP_GATES='echo re-ran' GSP_GATES_TMP="$G/t-fr030c" \
+  ens "$c" 9 "$G/src" >"$c-out" 2>&1 \
+  || fail "FR-030 the stale-head call failed:
+$(cat "$c-out")"
+grep -qx "### commit: $G_HEAD" "$c/gates-review-pr9.log" \
+  || fail "FR-030 a log for another head was reused as this head's"; ok
+grep -qx -- '--- echo re-ran ---' "$c/gates-review-pr9.log" \
+  || fail "FR-030 a stale head did not re-run the gate"; ok
+# (d) an `unknown` commit is never a match either (FR-016 part 3's rule,
+#     applied to the decision to re-run rather than to the text)
+c="$G/c-fr030d"; mkdir -p "$c"
+sed 's/^### commit: .*/### commit: unknown/' \
+  "$G/c-fr030a/gates-review-pr9.log" > "$c/gates-review-pr9.log"
+GSP_GATES='echo after-unknown' GSP_GATES_TMP="$G/t-fr030d" \
+  ens "$c" 9 "$G/src" >"$c-out" 2>&1 \
+  || fail "FR-030 the unknown-commit call failed:
+$(cat "$c-out")"
+grep -qx -- '--- echo after-unknown ---' "$c/gates-review-pr9.log" \
+  || fail "FR-030 an 'unknown' commit was taken as a match"; ok
+# (e) BOTH arms run it before their own goose_run, and read the one
+#     block: a round that ran it after the call is a round that handed
+#     the model a log for a tree it did not see.
+ra=$(grep -nF 'gates_ensure "$pr" "$REVIEW"' "$repo/bin/gsp" | cut -d: -f1)
+fa=$(grep -nF 'gates_ensure "$pr" "$wt"' "$repo/bin/gsp" | cut -d: -f1)
+[[ -n $ra ]] || fail "FR-030 the review arm does not run the gate itself"; ok
+[[ -n $fa ]] || fail "FR-030 the fix arm does not run the gate itself"; ok
+for _a in "$ra" "$fa"; do
+  _b=$(awk -v s="$_a" 'NR>s && /goose_run /{print NR; exit}' "$repo/bin/gsp")
+  [[ -n $_b && $_b -gt $_a ]] \
+    || fail "FR-030 no goose_run follows gates_ensure at line $_a"
+  _g=$(awk -v s="$_a" -v e="$_b" \
+         'NR>s && NR<e && /gates_blk=\$\(gates_block "\$pr"\)/{print NR}' \
+         "$repo/bin/gsp")
+  [[ -n $_g ]] \
+    || fail "FR-030 the arm at line $_a does not read the block it ensured"
+done; unset _a _b _g; ok
+# the one head, two byte-identical blocks: review then fix read the same
+# log, through the same function, under the same label
+b1=$(GSP_REPO=agabuza/goose-config GH_HEAD=$G_HEAD blk "$G/c-fr030a" 9)
+b2=$(GSP_REPO=agabuza/goose-config GH_HEAD=$G_HEAD blk "$G/c-fr030a" 9)
+[[ $b1 == "$b2" ]] \
+  || fail "FR-030 two reads of one cached log differ:
+$(diff <(printf '%s\n' "$b1") <(printf '%s\n' "$b2"))"; ok
+grep -q "the gate ran against the head under review ($G_HEAD)" <<<"$b1" \
+  || fail "FR-030 the ensured log does not read as this head's:
+$b1"; ok
+
+# --- FR-031: the fixer gets the same parameter, from the same log ------
+PRF="$repo/recipes/pr-fix.yaml"
+python3 - "$PRF" "$PRR" <<'PY' || fail "FR-031 pr-fix.yaml's gates parameter"
+import sys, yaml
+fix = yaml.safe_load(open(sys.argv[1]))
+rev = yaml.safe_load(open(sys.argv[2]))
+gf = [p for p in fix["parameters"] if p["key"] == "gates"]
+gr = [p for p in rev["parameters"] if p["key"] == "gates"]
+assert len(gf) == 1, gf
+assert gf[0]["requirement"] == gr[0]["requirement"], (gf, gr)
+assert gf[0]["input_type"] == gr[0]["input_type"], (gf, gr)
+assert gf[0]["default"] == gr[0]["default"], (gf[0]["default"],
+                                              gr[0]["default"])
+PY
+ok
+grep -q '{{ gates' "$PRF" \
+  || fail "FR-031 pr-fix.yaml never renders the gates block"; ok
+grep -qF -- '--params gates="$gates_blk"' "$repo/bin/gsp" \
+  || fail "FR-031 an arm does not pass the block it built"; ok
+[[ $(grep -cF -- '--params gates="$gates_blk"' "$repo/bin/gsp") -eq 2 ]] \
+  || fail "FR-031 the two arms do not both pass gates=:
+$(grep -n -- '--params gates=' "$repo/bin/gsp")"; ok
+# H-03 / §7.3: pr-fix.yaml carries a bumped version: too
+fixmain=$(git -C "$repo" show main:recipes/pr-fix.yaml 2>/dev/null \
+  | sed -n 's/^version: //p' | head -1) || true
+fixnow=$(sed -n 's/^version: //p' "$PRF" | head -1)
+if [[ -n $fixmain ]] \
+   && ! git -C "$repo" show main:recipes/pr-fix.yaml 2>/dev/null \
+        | cmp -s - "$PRF"; then
+  python3 - "$fixmain" "$fixnow" <<'PY' \
+    || fail "FR-031 pr-fix.yaml version: $fixnow is not past main's $fixmain"
+import sys
+a = [int(x) for x in sys.argv[1].split(".")]
+b = [int(x) for x in sys.argv[2].split(".")]
+assert b > a, (a, b)
+PY
+  ok
+fi
+
+# --- FR-032: neither recipe re-runs the full gate once cached ---------
+# The one sentence, in both instruction blocks. Compared with whitespace
+# squeezed: the two files wrap it at different indents, and a line break
+# is not a difference in what the role was told.
+instr() {   # instr <recipe> -> its instructions block, one line
+  awk '/^instructions: \|/{f=1;next} /^[a-z_]+:/{f=0} f' "$1" \
+    | tr '\n' ' ' | tr -s ' '
+}
+SENT='The gate for the head under work has ALREADY RUN - never re-run'
+SENT="$SENT it in full; probe with one targeted command, to a file."
+for _f in "$PRR" "$PRF"; do
+  grep -qF -- "$SENT" <<<"$(instr "$_f")" \
+    || fail "FR-032 $(basename "$_f") does not carry the sentence:
+$SENT"
+done; unset _f; ok
+# ... and the fixer is never told to establish this head's gate itself
+_fi=$(instr "$PRF")
+grep -qi 'establish it yourself' <<<"$_fi" \
+  && fail "FR-032 pr-fix.yaml tells the fixer to establish the gate"; ok
+grep -qi 'establish the gate yourself' <<<"$_fi" \
+  && fail "FR-032 pr-fix.yaml tells the fixer to establish the gate"; ok
+# ... while its own step-3 verification stays required and un-rewritten
+grep -q 'does not discharge METHOD' <<<"$_fi" \
+  || fail "FR-032 pr-fix.yaml does not carve out its own step 3"; ok
+grep -q 'pnpm check > gates.log' "$PRF" \
+  || fail "FR-032 pr-fix.yaml's step 3 gate run was changed"; ok
+unset _fi
+
+# --- FR-033: a gate that could not START does not lose the round ------
+# run_gates is replaced AFTER the library is sourced, so the failure is
+# the one FR-033 names: dead before the gate loop's first line, with no
+# log written at all.
+c="$G/c-fr033"; mkdir -p "$c"; rc=0
+out=$(GSP_CACHE="$c" GSP_MAIN="$G/src" GSP_REPO=agabuza/goose-config \
+  GSP_GATES_TMP="$G/t-fr033" PATH="$G/bin:$PATH" \
+  bash -euo pipefail -c '
+    source "$1"; run_gates() { die "the gate could not start"; }
+    gates_ensure "$2" "$3"; printf "ROUND-RAN\n"; gates_block "$2"' \
+    _ "$GLIB" 9 "$G/src" 2>/dev/null) || rc=$?
+[[ $rc -eq 0 ]] \
+  || fail "FR-033 a gate that could not start aborted the round (rc $rc)"; ok
+grep -qx 'ROUND-RAN' <<<"$out" \
+  || fail "FR-033 the round did not reach its own call:
+$out"; ok
+[[ -e "$c/gates-review-pr9.log" ]] \
+  && fail "FR-033 the fixture wrote a log; it is not the no-log case"; ok
+# ... and the block reads EXACTLY as it does with no log today. The
+# control is a cache this unit never touched; only the cache directory
+# the log was looked for in is normalised away.
+want=$(GSP_REPO=agabuza/goose-config blk "$G/c-fr016a" 9 \
+  | sed "s#$G/c-fr016a#CACHE#g")
+got=$(grep -v '^ROUND-RAN$' <<<"$out" | sed "s#$c#CACHE#g")
+[[ $got == "$want" ]] \
+  || fail "FR-033 the fallback block is not today's no-log block:
+$(diff <(printf '%s\n' "$got") <(printf '%s\n' "$want"))"; ok
+# "could not run" and "ran red" stay distinguishable: a log with no
+# `### result:` still reads unknown, and a red gate still reads fail
+grep -qx 'result: unknown' \
+  <<<"$(GSP_REPO=agabuza/goose-config blk "$G/c-fr016d" 7)" \
+  || fail "FR-033 a log with no result: stopped reading unknown"; ok
+grep -qx 'result: fail' \
+  <<<"$(GSP_REPO=agabuza/goose-config GH_HEAD=$SHA2 blk "$G/c-fr016b" 7)" \
+  || fail "FR-033 a gate that ran red stopped reading fail"; ok
+
 # --- §7.5: tests/gates is mode 644, like every other suite -----------
 m=$(stat -c '%a' "$repo/tests/gates")
 [[ $m == 644 ]] || fail "§7.5 tests/gates is mode $m, not 644"; ok
 
-unset -f glib gg blk
+unset -f glib gg blk ens instr

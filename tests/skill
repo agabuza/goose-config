@@ -26,17 +26,13 @@ KDRIFT="$repo/libexec/gsp-drift"
 [[ -r $KRCP && -r $KDRIFT ]] || fail "install helpers missing"; ok
 
 # ---------------------------------------------------------------------
-# §4's command-name set. A command row is an INDENTED line of
-# `bin/gsp help` whose first word is `gsp`; its command names are the
-# words following each `gsp` on that row. `help` prints no row of its
-# own yet dispatches, so it is a member by name.
+# §4's command-name set, built by tests/run's one extraction
+# (ENS-GSP-README-001 FR-015) so this block and that file's entry-page
+# case cannot disagree about what a command name is. The failing `gh`
+# and `goose` shims stay on PATH: reaching either from `gsp help` is a
+# defect this suite must see.
 CMDS="$SKL/cmds"
-env -i HOME="$SKL/home" PATH="$SKL/bin:/usr/bin:/bin" GSP_NO_DRIFT_CHECK=1 \
-  bash "$repo/bin/gsp" help 2>/dev/null \
-  | awk '/^[[:space:]]+gsp[[:space:]]/ {
-           for (i = 1; i <= NF; i++) if ($i == "gsp") print $(i + 1) }' \
-  > "$SKL/cmds.raw" || true
-{ cat "$SKL/cmds.raw"; printf 'help\n'; } | sort -u > "$CMDS"
+gsp_command_names "$SKL/home" "$SKL/bin" "$CMDS"
 (( $(wc -l < "$CMDS") >= 40 )) \
   || fail "§4: only $(wc -l < "$CMDS") command names read from gsp help"; ok
 for c in define help status; do
@@ -369,7 +365,7 @@ MAP
 ok
 for h in 'The fallback ladder (automatic, 2026-09-02)' \
          'Running reviews in parallel'; do
-  grep -qxF "## $h" "$repo/README.md" \
+  grep -qxF "## $h" "$repo/docs/REFERENCE.md" \
     || fail "FR-003: README.md has no heading '$h'"
 done
 ok
@@ -1637,7 +1633,7 @@ ok
 
 # --- FR-021: the root README says the mode changed, and when ----------
 RMH="$SKL/readme-head"
-awk '/^# Goose setup/ { exit } { print }' "$repo/README.md" > "$RMH"
+awk '/^# Goose setup/ { exit } { print }' "$repo/docs/REFERENCE.md" > "$RMH"
 [[ -s $RMH ]] || fail "FR-021: no '# Goose setup' heading in README.md"; ok
 for s in 2026-11-09 claude-acp chatgpt_codex \
          skills/gsp-operator/references/env-goose-config.md \
@@ -1651,7 +1647,7 @@ ok
 # sections they head still sit below the note.
 for h in 'The fallback ladder (automatic, 2026-09-02)' \
          'Running reviews in parallel'; do
-  grep -qxF "## $h" "$repo/README.md" \
+  grep -qxF "## $h" "$repo/docs/REFERENCE.md" \
     || fail "FR-021: README.md no longer heads '$h'"
 done
 ok
