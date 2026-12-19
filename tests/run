@@ -266,6 +266,20 @@ source "$here/metrics"
 # cache or the live lanes root (FR-018).
 source "$here/cockpit"
 
+# ENS-GSP-OBS-001 lane-end observer cases, sourced immediately after
+# the cockpit suite: this unit writes a fourth file into that unit's
+# own per-run directory, reuses its lifecycle words and its evidence
+# grades, and extends the same manifest and INSTALL.md surfaces the
+# five suites above it gate. Ahead of the corpus cases for the reason
+# every suite above it is: this file stops at its first failure, and a
+# unit whose whole contract is "it never changes the lane" must not
+# have its gate hidden behind an unrelated red case. Every case is
+# offline - the lanes root and both caches are throw-away fixture
+# trees under $tmp, `gh` is a shim that logs its argv, the lanes are
+# fixture shell scripts, and no case reads the live cache or the live
+# lanes root (FR-005, FR-013).
+source "$here/observe"
+
 # ENS-GSP-LADR-001 ladder correctness cases, same placement and the same
 # reason: classify_out's tail-phrase check, the post-condition registry
 # and gsp probe's concurrency must not sit behind an unrelated failure.

@@ -40,6 +40,7 @@ install -Dm755 libexec/gsp-drift ~/.local/libexec/gsp-drift
 install -Dm755 libexec/gsp-freeze ~/.local/libexec/gsp-freeze
 install -Dm755 libexec/gsp-metrics ~/.local/libexec/gsp-metrics
 install -Dm755 libexec/gsp-models ~/.local/libexec/gsp-models
+install -Dm755 libexec/gsp-observe ~/.local/libexec/gsp-observe
 install -Dm755 libexec/gsp-owner ~/.local/libexec/gsp-owner
 install -Dm755 libexec/gsp-quota ~/.local/libexec/gsp-quota
 install -Dm755 libexec/gsp-receipts ~/.local/libexec/gsp-receipts

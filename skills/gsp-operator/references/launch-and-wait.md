@@ -38,6 +38,15 @@ turn per iteration. The cost that bought this rule is measured:
 2026-10-18 (ENS-GSP-SKILL-001 §2, retro row C7). It is not a style
 preference.
 
+The wait returns with the lane's own record beside it, `observed.json`
+in the run directory, written by the lane-end observer between the
+`exit=` line and the `DONE` line (ENS-GSP-OBS-001 FR-001). It holds the
+derived outcome, the raw exit code, the PR's head, checks and review
+state from one `gh pr list`, and every open PR with neither a case file
+nor a receipt. `GSP_OBSERVE=off` removes the observation;
+`GSP_OBSERVE_TIMEOUT` bounds it (default 20 seconds). Neither ever
+changes those two lines or the lane's own exit status.
+
 ## Concurrency
 
 Two lanes that both run `impl` against one `GSP_MAIN` are staggered:
