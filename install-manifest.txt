@@ -20,6 +20,7 @@ libexec/gsp-circuit
 libexec/gsp-clean
 libexec/gsp-cockpit
 libexec/gsp-decide
+libexec/gsp-doctor
 libexec/gsp-drift
 libexec/gsp-freeze
 libexec/gsp-metrics

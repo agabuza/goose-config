@@ -49,6 +49,14 @@ if [[ $1 == api ]]; then
   exit 0
 fi
 if [[ $1 == pr && $2 == comment ]]; then exit 0; fi
+if [[ $1 == pr && $2 == list ]]; then
+  # ENS-GSP-PROV-001 FR-019: `clean)`'s bare sweep is now ONE batched
+  # `gh pr list` through libexec/gsp-doctor, not one `pr view` per
+  # clone. GH_PR_LIST names the fixture document for the one case here
+  # that drives the sweep; no other case reaches this arm.
+  if [[ -r ${GH_PR_LIST:-/nonexistent} ]]; then cat "$GH_PR_LIST"; exit 0; fi
+  echo '[]'; exit 0
+fi
 if [[ $1 == pr && $2 == view ]]; then
   want=""; jq=0
   for a in "$@"; do
@@ -866,6 +874,7 @@ gspr() {
       GSP_BASELINE_REF=origin/dev GSP_CASE_LIB="$KC" \
       GSP_DECIDE_LIB="$repo/libexec/gsp-decide" \
       GH_CLOSED="${GH_CLOSED:-}" \
+      GH_PR_LIST="${GH_PR_LIST:-}" LAUNCH_DIR="$cache/lanes" \
       GSP_IO="$K/bin/io" GSP_SPEC_INDEX="$repo/libexec/gsp-spec-index" \
       GOOSE_RECIPE_PATH="$repo/recipes" \
       GSP_READING="${GSP_READING:-recipe}" \
@@ -1108,12 +1117,29 @@ grep -q "^resolved at $FR/main (" <<<"$FBD" \
 # clone did not, so a closed PR left one headroot-pr<N>-<sha12> dir per
 # reviewed head in $CACHE, permanently, with nothing left on disk that
 # could ever name them again.
+#
+# ENS-GSP-PROV-001 FR-019 amends the sweep this case drives: a clone is
+# removed only when its PR is terminal AND more than
+# GSP_CLEAN_STALE_HOURS past that merge/close AND its tree is clean, so
+# the fixture now states the PR's own `closedAt` and makes each clone a
+# real checkout. The assertion is unchanged - a removed clone still
+# takes its head roots with it, and an OPEN PR is still untouched.
 csw="$K/c-sweep"; newcache "$csw"
-mkdir -p "$csw/reviews/review-pr9" "$csw/reviews/review-pr7" \
-         "$csw/headroot-pr9-aaaaaaaaaaaa/specs" \
+mkdir -p "$csw/reviews" "$csw/headroot-pr9-aaaaaaaaaaaa/specs" \
          "$csw/headroot-pr9-bbbbbbbbbbbb/specs" \
          "$csw/headroot-pr7-cccccccccccc/specs"
-GH_CLOSED=9 gspr "$csw" clean >"$csw/out" 2>&1 \
+for cswn in 9 7; do
+  git init -q "$csw/reviews/review-pr$cswn"
+  printf 'fixture\n' > "$csw/reviews/review-pr$cswn/f.txt"
+  git -C "$csw/reviews/review-pr$cswn" add f.txt
+  git -C "$csw/reviews/review-pr$cswn" commit -qm "fixture clone"
+done
+printf '[{"headRefName":"r9","number":9,"state":"CLOSED","mergedAt":null,
+  "closedAt":"%s"},
+ {"headRefName":"r7","number":7,"state":"OPEN","mergedAt":null,
+  "closedAt":null}]\n' "$(date -u -d '-72 hours' +%Y-%m-%dT%H:%M:%SZ)" \
+  > "$csw/prlist.json"
+GH_PR_LIST="$csw/prlist.json" gspr "$csw" clean >"$csw/out" 2>&1 \
   || fail "§4.3 gsp clean (sweep) failed: $(cat "$csw/out")"
 [[ ! -e "$csw/reviews/review-pr9" ]] \
   || fail "§4.3 the sweep kept a closed PR's review clone"; ok
