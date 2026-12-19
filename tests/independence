@@ -872,14 +872,14 @@ ok
 
 # --- FR-017/FR-018: the documentation says what the guard does --------
 grep -q 'the reviewer must never be the model that wrote the' \
-  "$repo/README.md" || fail "FR-017 the rule's own sentence is gone"; ok
-grep -q 'Open gap, found 2026-09-15' "$repo/README.md" \
+  "$repo/docs/REFERENCE.md" || fail "FR-017 the rule's own sentence is gone"; ok
+grep -q 'Open gap, found 2026-09-15' "$repo/docs/REFERENCE.md" \
   && fail "FR-017 the Open gap box survives"; ok
-grep -q 'GSP_NO_FALLBACK=1 gsp specreview' "$repo/README.md" \
+grep -q 'GSP_NO_FALLBACK=1 gsp specreview' "$repo/docs/REFERENCE.md" \
   && fail "FR-017 the removed pin workaround survives"; ok
 for _w in 'rung selection' 'skip-independence' 'unverified' \
           'independence: '; do
-  grep -qF "$_w" "$repo/README.md" \
+  grep -qF "$_w" "$repo/docs/REFERENCE.md" \
     || fail "FR-017 the README's guard box does not mention: $_w"
   ok
 done; unset _w

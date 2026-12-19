@@ -59,7 +59,7 @@ row here and a change file, not a new reference file.
    remedy. Evidence: `gsp` enforces reviewer independence at rung
    selection by model family, so an identical-model rung is dropped and
    an identical-only ladder refuses before any model call
-   (ENS-GSP-INDEP-001 §2, `README.md:417-425`).
+   (ENS-GSP-INDEP-001 §2, `docs/REFERENCE.md:417-425`).
 
 9. **A guardrail metric that reads `0` is taken for a good week.** Fix:
    read the value, not the shape — `gsp metrics` reports a metric with
