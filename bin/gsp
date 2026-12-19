@@ -12411,6 +12411,15 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            the waiver route - waiving guard 1 on an
                            implementation PR is
                            GSP_SPEC_FREEZE_OVERRIDE's job, above
+
+     --- the lane-end observer (ENS-GSP-OBS-001) ---
+     GSP_OBSERVE=on|off    the non-model observation the launch
+                           supervisor makes between a lane's `exit=`
+                           line and its `DONE` line. On by default;
+                           `off` removes the call entirely
+     GSP_OBSERVE_TIMEOUT=<s>   wall clock for one observation (default
+                           20). Past it the supervisor appends DONE
+                           regardless and the record is whatever landed
 USAGE
   ;;
 *) die "unknown command '$cmd' (try: gsp --help)" ;;
