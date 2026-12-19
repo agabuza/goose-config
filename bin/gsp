@@ -1130,6 +1130,217 @@ print(max(1, int(left)))
 PY
 }
 
+# ---------------------------------------------------------------------
+# The concurrency governor (section 4.11, FR-023..FR-026)
+#
+# Two lanes against one subscription do not fail - they halve each
+# other's window and reach FR-003's soft cap twice as fast. The quota
+# check answers for a RUNG; this half answers for the MACHINE: how many
+# lanes are already registered against a provider, against
+# GSP_QUOTA_LANE_CAP (default 2, OD-GSP-QUOTA-001-005 - the evidence
+# for this half is two observations, so the default claims no more than
+# it can support). It counts lanes only: it reads no verdict and
+# changes nothing about FR-015's fail-open beside it.
+#
+# Registration is one file per lane under $CACHE/quota/lanes, named
+# <sanitised-provider>__<tag>, counted and claimed under one flock per
+# provider key, so two lanes starting in the same second cannot both
+# read "one slot free" and both take it.
+LANES="$CACHE/quota/lanes"
+QUOTA_LANE_KEY=""     # this lane's own entry, set when the gate runs
+QUOTA_LANE_TAG=""     # the <tag> half of it, named by the calling arm
+
+# FR-017's sanitising rule, which FR-023's key reuses for its provider.
+quota_sanitise() { printf '%s' "${1//[^A-Za-z0-9._-]/_}"; }
+
+# The <tag> half: the basename of the worktree this lane will work in,
+# which is the name `gsp status` reads a parked key back by (FR-024).
+# An arm that reuses an existing worktree on the branch keeps that
+# worktree's name, so ask git first and fall back to the name the arm
+# would create.
+lane_tag() {   # lane_tag <branch>
+  local br=${1:-} w=""
+  [[ -n $br ]] || return 0
+  w=$(git -C "$MAIN" worktree list --porcelain 2>/dev/null \
+      | awk -v want="refs/heads/$br" \
+          '/^worktree /{p=$2} /^branch /{if($2==want) print p}' \
+      | head -1)
+  if [[ -n $w ]]; then basename "$w"; return 0; fi
+  printf '%s\n' "$(basename "$MAIN")-${br//\//-}"
+}
+
+# FR-024's shape: one line, tab-separated, as FR-002 writes one. A
+# `parked` entry is exactly the three fields FR-024 names. A `running`
+# entry carries the owning pid as a fourth, the one fact a later scan
+# needs to tell a lane that died from one that is still working.
+quota_lane_write() {   # quota_lane_write <state> <p> <m> [reset]
+  local st=$1 p=$2 m=$3 reset=${4:--} tmp
+  [[ -n $QUOTA_LANE_KEY ]] || return 0
+  tmp="$QUOTA_LANE_KEY.$$"
+  { if [[ $st == running ]]; then
+      printf '%s\t%s/%s\t%s\t%s\n' "$st" "$p" "$m" "$reset" "$$"
+    else
+      printf '%s\t%s/%s\t%s\n' "$st" "$p" "$m" "$reset"
+    fi
+  } > "$tmp" 2>/dev/null || { command rm -f "$tmp"; return 0; }
+  mv -f "$tmp" "$QUOTA_LANE_KEY" 2>/dev/null || command rm -f "$tmp"
+  return 0
+}
+
+# FR-023: how many OTHER lanes hold a slot on this provider. Only
+# `running` entries count - a `parked` one never blocks another lane
+# from its own slot, which is what keeps a park from compounding into
+# a pile-up - but it is still scanned, because an abandoned one must
+# be pruned too. Stale is a miss, never an error, exactly as FR-017
+# reads the verdict cache: an entry whose pid is gone (the one case
+# the EXIT trap cannot catch, a SIGKILL) or whose mtime is older than
+# 3600 s - twice GSP_WAIT_MAX's 1800 s default - is dropped from the
+# count and deleted by whichever check scans the directory next.
+quota_lane_count() {   # quota_lane_count <sanitised-provider>
+  local sp=$1 f st rung reset pid now age n=0
+  now=$(date +%s)
+  for f in "$LANES/${sp}__"*; do
+    [[ -f $f ]] || continue
+    [[ $f == "$QUOTA_LANE_KEY" ]] && continue
+    IFS=$'\t' read -r st rung reset pid < "$f" || continue
+    age=$(( now - $(stat -c %Y "$f" 2>/dev/null || echo "$now") ))
+    if [[ $st != running ]]; then
+      # A `parked` entry never counts, but it lives in this same
+      # directory and dies the same SIGKILL death, so the same mtime
+      # rule prunes it rather than skipping it. Mtime only: FR-024's
+      # shape carries no pid. Both parks are bounded by GSP_WAIT_MAX,
+      # 1800 s by default - and a cap park rewrites its entry every
+      # poll besides - so an entry twice that old waits for nobody,
+      # and unpruned it would sit in FR-024's `gsp status` line for
+      # good.
+      (( age < 3600 )) || command rm -f "$f"
+      continue
+    fi
+    if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null \
+       && (( age < 3600 )); then
+      n=$(( n + 1 ))
+    else
+      command rm -f "$f"
+    fi
+  done
+  printf '%s' "$n"
+}
+
+# The slot is freed when the lane's own shell ends - FR-023's
+# `trap ... EXIT`, so a lane that finishes, fails or is killed by
+# anything but SIGKILL needs nobody to clean up after it. The
+# dispatcher already owns EXIT (`trap gsp_exit_retro`), so this calls
+# the retrospective itself rather than displacing it, and hands it the
+# lane's real exit status.
+quota_lane_release() {   # quota_lane_release [status]
+  local st=${1:-$?}
+  [[ -n ${QUOTA_LANE_KEY:-} ]] && command rm -f "$QUOTA_LANE_KEY"
+  if [[ $(type -t gsp_exit_retro) == function ]]; then
+    gsp_exit_retro "$st"
+  fi
+  exit "$st"
+}
+
+# FR-023/FR-024/FR-025: count, claim or park, under one flock per
+# provider key - the bash equivalent of libexec/gsp-quota's
+# fcntl.flock(LOCK_EX | LOCK_NB), by the same per-checkout pattern
+# balanced_rungs() already uses. A cap park costs one directory read
+# and one flock per poll and reaches no provider, which is what
+# "waiting spends no tokens" means for this half of the governor. It
+# polls on GSP_WAIT_POLL's existing interval, never a shorter one and
+# never a daemon, re-takes the lock, re-reads the count and replaces
+# its own `parked` entry with `running` before releasing it, so two
+# lanes waking on one freed slot cannot both claim it. The park is
+# bounded by the same GSP_WAIT_MAX budget FR-010's hard park reads,
+# and at budget's end it fails the lane as a hard park does.
+quota_lane_admit() {   # quota_lane_admit <recipe> <provider> <model>
+  local recipe=$1 p=$2 m=$3 sp cap n lk budget poll nap now deadline
+  cap=${GSP_QUOTA_LANE_CAP:-2}
+  [[ $cap =~ ^[1-9][0-9]*$ ]] || cap=2
+  sp=$(quota_sanitise "$p")
+  mkdir -p "$LANES" 2>/dev/null || return 0
+  QUOTA_LANE_KEY="$LANES/${sp}__${QUOTA_LANE_TAG:-$$}"
+  trap 'quota_lane_release "$?"' EXIT
+  budget=${GSP_WAIT_MAX:-0}
+  [[ $budget =~ ^[0-9]+$ ]] || budget=0
+  poll=${GSP_WAIT_POLL:-300}
+  [[ $poll =~ ^[1-9][0-9]*$ ]] || poll=300
+  deadline=$(( $(date +%s) + budget ))
+  while :; do
+    exec {lk}>"$LANES/$sp.lock"
+    flock -w 30 "$lk" || true
+    n=$(quota_lane_count "$sp")
+    if (( n < cap )); then
+      quota_lane_write running "$p" "$m" -
+      flock -u "$lk" || true; exec {lk}>&-
+      return 0
+    fi
+    # FR-024: an explicit `parked` state, written before any per-PR
+    # lock, `git clone` or `git worktree add` is taken, so a lane
+    # parked on the cap holds nothing another lane needs.
+    quota_lane_write parked "$p" "$m" -
+    flock -u "$lk" || true; exec {lk}>&-
+    now=$(date +%s)
+    if (( now >= deadline )); then
+      note "$recipe: $p is at its lane cap ($cap) - not building setup:"
+      note "  $p/$m parked until a free slot"
+      note "  GSP_QUOTA_LANE_CAP=<n>, or a non-zero GSP_WAIT_MAX," \
+           "overrides this"
+      exit 3
+    fi
+    nap=$poll
+    (( nap > deadline - now )) && nap=$(( deadline - now ))
+    (( nap < 1 )) && nap=1
+    note "$recipe: $p already has $cap lanes - parked for a slot;" \
+         "$(( (deadline - now) / 60 ))m of budget left"
+    sleep "$nap"
+  done
+}
+
+# FR-024's reader: the `parked` line `gsp status` prints under a PR,
+# read fresh on every call because the file already is a cache. A
+# lane's <tag> is its worktree's basename, or `pr<N>` for the arms
+# that know the PR and not yet the branch; both reach this PR.
+quota_parked_line() {   # quota_parked_line <pr> <worktree-path>
+  local pr=$1 w=$2 f st rung reset out=""
+  # FR-018: with the feature off nothing writes these keys, and
+  # nothing reads them either - not one file (section 4.7).
+  quota_on || return 0
+  for f in "$LANES"/*__"pr$pr" "$LANES"/*__"$(basename "$w")"; do
+    [[ -f $f ]] || continue
+    IFS=$'\t' read -r st rung reset < "$f" || continue
+    [[ $st == parked ]] || continue
+    [[ -n $reset && $reset != - ]] || reset="a free slot"
+    out="$rung until $reset"
+  done
+  printf '%s' "$out"
+}
+
+# FR-026: one advisory lock, $CACHE/gsp-main.lock, around each
+# `git -C "$MAIN" worktree add` and `git clone` - the twelve call sites
+# section 3 names. Two lanes that both run against one GSP_MAIN write
+# the same $MAIN/.git/config, which ENS-GSP-SKILL-001 FR-008 leaves to
+# operator to stagger by hand; this moves it into gsp, so a lane no
+# longer depends on somebody noticing the race. Taken immediately
+# before the one git command and released immediately after it, by
+# balanced_rungs()'s own flock pattern, never for a lane's lifetime: a
+# lane waiting here waits on a filesystem call measured in seconds,
+# parks nothing (FR-024 does not apply to it) and spends no token. A
+# lock held past 30 s - a wedged process, or a filesystem whose flock
+# does not work - is fail-open exactly as FR-017's quota lock is,
+# because a second worktree racing a wedged lock costs less than a
+# stalled lane. The file sits under $GSP_CACHE, never inside $GSP_MAIN
+# (H-04 - nothing this unit adds is committed).
+main_locked() {   # main_locked <git> <args..>
+  local lk rc=0
+  exec {lk}>"$CACHE/gsp-main.lock"
+  flock -w 30 "$lk" || true
+  "$@" || rc=$?
+  flock -u "$lk" || true
+  exec {lk}>&-
+  return $rc
+}
+
 # FR-010: a lane asks ONCE, before it creates any setup, and halts only
 # when EVERY rung of that recipe's ladder is `hard` or circuit-parked -
 # because any other rung is a lane whose setup is not wasted: an `ok`
@@ -1145,7 +1356,7 @@ PY
 # halted over a rung it was never going to call.
 quota_lane_gate() {   # quota_lane_gate <recipe> [--provider P] [--model M]
                       #                 [--also P M]...
-  local recipe=$1 rung p m qrc line r0p r0m pair pinned=0 fbr
+  local recipe=$1 rung p m qrc line r0p r0m pair pinned=0 fbr qreset
   shift
   quota_on || return 0
   # Rung 0 is what goose_run will actually call: the caller's role
@@ -1158,6 +1369,13 @@ quota_lane_gate() {   # quota_lane_gate <recipe> [--provider P] [--model M]
     case $1 in
       --provider) r0p=${2:-}; pinned=1; shift 2 ;;
       --model) r0m=${2:-}; pinned=1; shift 2 ;;
+      # FR-023's <tag>: the name this lane registers its slot under,
+      # and the name `gsp status` reads it back by (FR-024). An arm
+      # that knows neither its branch nor its PR yet passes none, and
+      # the key falls back to this shell's pid - it still holds a slot
+      # and still frees it, it is simply not a name a reader can
+      # attribute to a PR.
+      --tag) QUOTA_LANE_TAG=${2:-}; shift 2 ;;
       # A rung this lane's own LATER selection may hand goose_run,
       # named by the arm because only the arm knows it: the review
       # arm's amendment and autotier tiers are chosen after the clone,
@@ -1216,6 +1434,12 @@ quota_lane_gate() {   # quota_lane_gate <recipe> [--provider P] [--model M]
            fi
            [[ ${GSP_NO_FALLBACK:-0} == 1 ]] || ladder_for "$recipe")
   (( ${#seen[@]} )) || return 0
+  # FR-023: the lane cap, counted on the leading rung's provider - the
+  # same `${prov:-$r0_p}` / `${mdl:-$r0_m}` pair FR-009 checks - at the
+  # point that rung is resolved and before the first quota check,
+  # because a park that spends nothing comes before one that costs a
+  # platform call. It parks or halts the lane itself (FR-024/FR-025).
+  quota_lane_admit "$recipe" "${seen[0]%% *}" "${seen[0]#* }"
   for rung in "${seen[@]}"; do
     p=${rung%% *}; m=${rung#* }
     if line=$(circuit_cooling "$p" "$m"); then
@@ -1235,7 +1459,17 @@ quota_lane_gate() {   # quota_lane_gate <recipe> [--provider P] [--model M]
      && [[ ${GSP_WAIT_MAX:-0} =~ ^[0-9]+$ ]] \
      && (( ${GSP_WAIT_MAX:-0} > 0 )); then
     p=${seen[0]%% *}; m=${seen[0]#* }
+    # FR-024: one shape, two reasons. A lane parked on a hard verdict
+    # writes the same key a cap park writes, with the quota check's
+    # own reset (FR-005/FR-006) rather than `-`, so both kinds of park
+    # are visible outside the blocked process. blocked[0] is this
+    # rung: the loop above returns the moment a rung is not blocked,
+    # so reaching here means every rung is blocked, in `seen` order.
+    qreset=${blocked[0]#* until }
+    [[ $qreset == "${blocked[0]}" ]] && qreset=-
+    quota_lane_write parked "$p" "$m" "$qreset"
     wait_for_provider "$p" "$m" "${GSP_WAIT_MAX:-0}" || true
+    quota_lane_write running "$p" "$m" -
     return 0
   fi
   note "  GSP_QUOTA=off, or GSP_ON_LIMIT=wait with a non-zero" \
@@ -6093,6 +6327,42 @@ gates_block() {   # gates_block <pr> -> the `gates` parameter text
   return 0
 }
 
+# FR-030. The gate runs ONCE PER HEAD, and gsp runs it - not the model.
+# FR-016 handed the reviewer a log and a STALE line telling it to
+# establish the gate itself; on this repository that meant `bash
+# tests/run` inside a 1500s model budget, and 10 of 73 recorded
+# `pr-review` rounds timed out (§2). The log FR-015/FR-016 already named
+# IS the cache: one per PR number, carrying the commit it judged, so a
+# second call against the same head - review then fix, or either
+# repeated - reuses it and runs nothing. No new path, no new record.
+gates_ensure() { # gates_ensure <pr> <src-dir> -> a log fresh for its head
+  local pr=$1 src=$2 lbl glog sha head
+  lbl="review-pr$pr"
+  glog="$CACHE/gates-$lbl.log"
+  head=$(git -C "$src" rev-parse HEAD 2>/dev/null) || head=""
+  [[ -n $head ]] || head=unknown
+  if [[ -r $glog ]]; then
+    sha=$(sed -n 's/^### commit: //p' "$glog" 2>/dev/null | head -1) \
+      || sha=""
+    # An unknown on either side is never a match - FR-016 part 3's rule,
+    # applied to the decision to re-run rather than to the text.
+    if [[ -n $sha && $sha != unknown && $sha == "$head" ]]; then
+      note "the gate already judged ${head:0:12} - reusing $glog"
+      return 0
+    fi
+  fi
+  note "running the gate for #$pr against ${head:0:12} before the round"
+  # FR-033. A gate that could not START is not a reason to lose the
+  # round: run_gates `die`s on FR-007's empty list and on a work
+  # directory it could not make, and `die` exits whatever shell reaches
+  # it - hence the subshell. With no log written, gates_block reads
+  # exactly as it does with no log at all, which is today's behaviour.
+  if ! ( run_gates "$src" "$lbl" "$head" ); then
+    note "the gate could not run for #$pr - the round proceeds without it"
+  fi
+  return 0
+}
+
 # ============================================================================
 # The retrospective
 #
@@ -6316,7 +6586,7 @@ review_clone_sync() {   # review_clone_sync <pr>
   fi
   if [[ ! -d $REVIEW/.git ]]; then
     note "creating review clone $REVIEW"
-    git clone --quiet --no-hardlinks "$MAIN" "$REVIEW" >&2
+    main_locked git clone --quiet --no-hardlinks "$MAIN" "$REVIEW" >&2
     git -C "$REVIEW" remote set-url origin \
       "$(git -C "$MAIN" remote get-url origin)"
   else
@@ -6621,7 +6891,9 @@ esac
 # command actually spent model calls (a non-empty ledger), never inside a
 # retro itself, and never for the meta commands that only read the logs.
 gsp_exit_retro() {
-  local st=$?
+  # FR-023's lane trap calls this with the lane's own exit status, so
+  # freeing a slot cannot change what the command exits with.
+  local st=${1:-$?}
   trap - EXIT
   [[ ${GSP_IN_RETRO:-0} == 1 ]] && exit $st
   # The read-only reporting commands are exempt from everything below:
@@ -6730,8 +7002,17 @@ status)
       # no local checkout truncated the whole listing and exited 1.
       w=$(worktree_for_pr "$n" 2>/dev/null) || w='(no worktree)'
       [[ -n $w ]] || w='(no worktree)'
-      printf '#%s  %s\n    branch:   %s\n    rounds:   %s answered\n    worktree: %s\n    title:    %s\n\n' \
-        "$n" "$state" "$branch" "$r" "$w" "$title"
+      # ENS-GSP-QUOTA-001 FR-024: the one new word here. A lane parked
+      # on a hard verdict or on FR-023's lane cap wrote a key naming
+      # this PR's worktree, and this is the only place outside the
+      # blocked process that says so. Read fresh, never cached: the
+      # file already is one, and a park ends without telling anybody.
+      pk=$(quota_parked_line "$n" "$w")
+      printf '#%s  %s\n    branch:   %s\n' "$n" "$state" "$branch"
+      printf '    rounds:   %s answered\n    worktree: %s\n' "$r" "$w"
+      printf '    title:    %s\n' "$title"
+      [[ -n $pk ]] && printf '    parked:   %s\n' "$pk"
+      printf '\n'
     done
   ;;
 
@@ -7433,7 +7714,7 @@ review)
     fi
   fi
   quota_lane_gate "${GSP_REVIEW_RECIPE:-pr-review}" "${REVIEW_OVERRIDE[@]}" \
-    "${REVIEW_ALSO[@]}"
+    "${REVIEW_ALSO[@]}" --tag "pr$pr"
   # ENS-GSP-INDEP-001 FR-013 (v1.0.1): the branch under review, for the
   # independence guard. Resolved HERE and handed to goose_run as a
   # per-invocation prefix below - never exported at arm scope, so no
@@ -7644,6 +7925,11 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   # name `pnpm` and nothing told it what had run, which on a
   # goose-config PR meant a gate that does not exist here. Resolving the
   # list is free; running it is not, and this never runs it.
+  #
+  # FR-030. What DOES run it is the line above the block: once, here, on
+  # gsp's own clock, so the reviewer is handed a result for this very
+  # head instead of FR-016's STALE line telling it to go and get one.
+  gates_ensure "$pr" "$REVIEW"
   gates_blk=$(gates_block "$pr")
   [[ -n $reading ]] && note "reading: $(head -1 <<<"$reading")"
   # ENS-GSP-CALIB-001 FR-005/FR-008/FR-009. The cap is resolved HERE,
@@ -8128,10 +8414,12 @@ checkout)
   dir="$WORKTREES/$(basename "$MAIN")-pr$pr"
   [[ -e $dir ]] && die "$dir already exists"
   if git -C "$MAIN" show-ref --verify -q "refs/heads/$b"; then
-    git -C "$MAIN" worktree add "$dir" "$b" >&2
+    main_locked git -C "$MAIN" worktree add "$dir" "$b" >&2
   else
-    git -C "$MAIN" worktree add -b "$b" "$dir" "origin/$b" >&2 \
-      || git -C "$MAIN" worktree add -b "$b" "$dir" FETCH_HEAD >&2
+    main_locked git -C "$MAIN" worktree add -b "$b" "$dir" \
+      "origin/$b" >&2 \
+      || main_locked git -C "$MAIN" worktree add -b "$b" "$dir" \
+           FETCH_HEAD >&2
   fi
   echo "$dir"
   ;;
@@ -8165,7 +8453,7 @@ fix)
   spec_freeze_guard "$pr"
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
-  quota_lane_gate pr-fix "${FIX_OVERRIDE[@]}"
+  quota_lane_gate pr-fix "${FIX_OVERRIDE[@]}" --tag "pr$pr"
   if [[ -n ${2:-} ]]; then
     ff=$2
   else
@@ -8201,6 +8489,13 @@ fix)
   # branch this author round is recorded against are the same branch, and
   # two `gh` calls for one answer is one more than the arm needs.
   fix_branch=$(pr_branch "$pr")
+  # FR-030/FR-031: the fixer gets the same block the reviewer got, from
+  # the same log, and runs the gate again only when this worktree's head
+  # is not the one that log judged. The writer's own post-fix gate (its
+  # method step 3) is untouched - that one judges a head which does not
+  # exist until it pushes.
+  gates_ensure "$pr" "$wt"
+  gates_blk=$(gates_block "$pr")
   # FR-034: past this line the writer is running, so a nonzero exit is a
   # round that started and then failed, never one that never started.
   note "$FIX_START_MARKER - the fix writer is running in $wt"
@@ -8209,6 +8504,7 @@ fix)
       --post-ref "$fix_branch" \
       --params pr="$pr" --params round="$r" --params constitution="$(constitution_text)" \
       --params repo="$REPO" --params case_file="$case_file" \
+      --params gates="$gates_blk" \
       --params findings="$(cat "$ff")" )
   # FR-002: the fixer has posted its round comment, so the dispositions it
   # recorded there are now readable. Rebuilding here is what turns
@@ -8445,7 +8741,8 @@ define)
   else
     git -C "$MAIN" fetch -q origin "${GSP_SPEC_BASE:-dev}"
     say "worktree $wt on $br"
-    git -C "$MAIN" worktree add -b "$br" "$wt" "origin/${GSP_SPEC_BASE:-dev}" >>"$LOG" 2>&1 \
+    main_locked git -C "$MAIN" worktree add -b "$br" "$wt" \
+      "origin/${GSP_SPEC_BASE:-dev}" >>"$LOG" 2>&1 \
       || halt "could not create the worktree"
   fi
 
@@ -8718,17 +9015,22 @@ build)
     [[ ! -e $target ]] || halt "$target already exists but is not the expected worktree"
     wt=$target
     say "creating clean worktree $wt from origin/$base"
-    git -C "$MAIN" worktree add -b "$br" "$wt" "origin/$base" >>"$LOG" 2>&1 \
+    main_locked git -C "$MAIN" worktree add -b "$br" "$wt" \
+      "origin/$base" >>"$LOG" 2>&1 \
       || halt "could not create clean worktree from origin/$base"
   else
     if [[ -z $wt ]]; then
       [[ ! -e $target ]] || halt "$target exists but is not a registered worktree"
       wt=$target
       if git -C "$MAIN" show-ref --verify --quiet "refs/heads/$br"; then
-        git -C "$MAIN" worktree add "$wt" "$br" >>"$LOG" 2>&1 || halt "could not restore worktree for $br"
+        main_locked git -C "$MAIN" worktree add "$wt" "$br" \
+          >>"$LOG" 2>&1 \
+          || halt "could not restore worktree for $br"
       elif git -C "$MAIN" ls-remote --exit-code --heads origin "$br" >/dev/null 2>&1; then
         git -C "$MAIN" fetch origin "$br" >&2
-        git -C "$MAIN" worktree add -b "$br" "$wt" "origin/$br" >>"$LOG" 2>&1 || halt "could not restore origin/$br"
+        main_locked git -C "$MAIN" worktree add -b "$br" "$wt" \
+          "origin/$br" >>"$LOG" 2>&1 \
+          || halt "could not restore origin/$br"
       else
         halt "no existing $br implementation was found; start with: gsp build $want"
       fi
@@ -9498,7 +9800,8 @@ specnew)
   else
     git -C "$MAIN" fetch -q origin "${GSP_SPEC_BASE:-dev}"
     say "creating worktree $wt on $br"
-    git -C "$MAIN" worktree add -b "$br" "$wt" "origin/${GSP_SPEC_BASE:-dev}" >>"$LOG" 2>&1 \
+    main_locked git -C "$MAIN" worktree add -b "$br" "$wt" \
+      "origin/${GSP_SPEC_BASE:-dev}" >>"$LOG" 2>&1 \
       || halt "could not create the worktree"
   fi
   ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
@@ -9614,7 +9917,7 @@ impl)
   fi
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
-  quota_lane_gate impl "${IMPL_OVERRIDE[@]}"
+  quota_lane_gate impl "${IMPL_OVERRIDE[@]}" --tag "$(lane_tag "$br")"
   if wt=$(git -C "$MAIN" worktree list --porcelain \
           | awk -v want="refs/heads/$br" '/^worktree /{p=$2} /^branch /{if($2==want) print p}' | head -1) \
      && [[ -n $wt ]]; then
@@ -9624,7 +9927,8 @@ impl)
     [[ -e $wt ]] && die "$wt already exists but is not a worktree on '$br'"
     git -C "$MAIN" fetch -q origin "${GSP_SPEC_BASE:-dev}"
     note "creating worktree $wt on new branch $br from origin/${GSP_SPEC_BASE:-dev}"
-    git -C "$MAIN" worktree add -b "$br" "$wt" "origin/${GSP_SPEC_BASE:-dev}" >&2
+    main_locked git -C "$MAIN" worktree add -b "$br" "$wt" \
+      "origin/${GSP_SPEC_BASE:-dev}" >&2
   fi
   CL=(); if [[ -n ${GSP_CHECKLIST:-} ]]; then
     [[ -r $GSP_CHECKLIST ]] || die "GSP_CHECKLIST not readable: $GSP_CHECKLIST"
@@ -9791,7 +10095,8 @@ feature)
     [[ -e $wt ]] && halt "$wt exists but is not a worktree on '$br'"
     git -C "$MAIN" fetch -q origin "${GSP_SPEC_BASE:-dev}"
     say "creating worktree $wt on $br"
-    git -C "$MAIN" worktree add -b "$br" "$wt" "origin/${GSP_SPEC_BASE:-dev}" >>"$LOG" 2>&1 \
+    main_locked git -C "$MAIN" worktree add -b "$br" "$wt" \
+      "origin/${GSP_SPEC_BASE:-dev}" >>"$LOG" 2>&1 \
       || halt "could not create the worktree"
   fi
   # The obligations checklist is free and gives the implementer the spec's own
@@ -9916,7 +10221,8 @@ specpr)
   skeptic_ask_gate specpr "$change"
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
-  quota_lane_gate spec-author "${SPEC_AUTHOR_OVERRIDE[@]}"
+  quota_lane_gate spec-author "${SPEC_AUTHOR_OVERRIDE[@]}" \
+    --tag "$(lane_tag "$br")"
   # FR-022: the one call site that already knows which branch's worktree
   # is the right one to look in passes it on, so an id committed only in
   # that worktree resolves there first.
@@ -9932,7 +10238,8 @@ specpr)
     [[ -e $wt ]] && die "$wt already exists but is not a worktree on '$br'"
     git -C "$MAIN" fetch -q origin "${GSP_SPEC_BASE:-dev}"
     note "creating worktree $wt on new branch $br from origin/${GSP_SPEC_BASE:-dev}"
-    git -C "$MAIN" worktree add -b "$br" "$wt" "origin/${GSP_SPEC_BASE:-dev}" >&2
+    main_locked git -C "$MAIN" worktree add -b "$br" "$wt" \
+      "origin/${GSP_SPEC_BASE:-dev}" >&2
   fi
   # FR-041: the author's capture, kept so hand-off 2 has something to
   # read. It is the arm's only new file and it is not a round artefact.
@@ -9977,7 +10284,7 @@ specreview)
     && _sr=(--provider "${GSP_SPEC_REVIEW_PROVIDER:-$GSP_REVIEW_PROVIDER}")
   [[ -n ${GSP_SPEC_REVIEW_MODEL:-${GSP_REVIEW_MODEL:-}} ]] \
     && _sr+=(--model "${GSP_SPEC_REVIEW_MODEL:-$GSP_REVIEW_MODEL}")
-  quota_lane_gate spec-review "${_sr[@]}"
+  quota_lane_gate spec-review "${_sr[@]}" --tag "pr${1:-}"
   # ENS-GSP-SPECQ-001 §6.11, the comprehension-first trial round.
   #
   # FR-026: one variable, and `1` is the only value that turns it on.
@@ -10325,7 +10632,7 @@ print(json.load(sys.stdin).get("mode") or "")' \
   # --- step 5: quota, before the clone and before the mode's gh call,
   # in the position ENS-GSP-QUOTA-001 FR-010 requires. No `--also` rung:
   # this arm selects no later tier.
-  quota_lane_gate skeptic "${SKEPTIC_OVERRIDE[@]}"
+  quota_lane_gate skeptic "${SKEPTIC_OVERRIDE[@]}" --tag "pr$pr"
   # --- step 6: the one GitHub read, and the mode decided by code.
   # ONE `gh pr view`, carrying all five facts. FR-003 names the file
   # list as coming from one such call; the head keys the record, the
@@ -11688,6 +11995,12 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_QUOTA_TTL=<secs>  how long one rung's verdict is reused from
                            $GSP_CACHE/quota/ (default 60), so a ladder
                            walked twice inside the window costs one call
+     GSP_QUOTA_LANE_CAP=<n>  how many lanes may run against ONE
+                           provider at once (default 2). A lane over
+                           the cap parks before it builds a clone or a
+                           worktree and resumes on the next free slot,
+                           and a non-zero GSP_WAIT_MAX bounds that
+                           park exactly as it bounds a quota park
      GSP_QUOTA_TIMEOUT=<s> wall clock on one HTTP call (default 10). It
                            also bounds the single-flight lock wait, at
                            +2s, so the worst case one rung check can add

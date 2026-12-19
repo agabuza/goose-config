@@ -3141,9 +3141,9 @@ grep -q 'Agent Deck' \
   "$repo/skills/gsp-operator/references/launch-and-wait.md" \
   || fail "FR-038: the operator reference does not credit Agent
 Deck as the visual reference"; ok
-grep -q 'gsp cockpit' "$repo/README.md" \
+grep -q 'gsp cockpit' "$repo/docs/REFERENCE.md" \
   || fail "FR-038: README.md does not name gsp cockpit"; ok
-python3 - "$repo/README.md" <<'PY' \
+python3 - "$repo/docs/REFERENCE.md" <<'PY' \
   || fail "FR-038: README.md does not credit Agent Deck beside the
 cockpit section"
 import sys

@@ -921,31 +921,65 @@ $(cat "$ABC/err")"; ok
 unset ABGSP ABHOME
 
 # --- FR-011: the root README names the command in both places --------
-grep -q '^    gsp asbuilt ' "$repo/README.md" \
+grep -q '^    gsp asbuilt ' "$repo/docs/REFERENCE.md" \
   || fail "FR-011 README.md's command table has no gsp asbuilt row"; ok
-grep -q '^## .*`gsp asbuilt`' "$repo/README.md" \
+grep -q '^## .*`gsp asbuilt`' "$repo/docs/REFERENCE.md" \
   || fail "FR-011 README.md has no gsp asbuilt section"; ok
 # The section states the four facts FR-011 names.
-awk '/^## .*`gsp asbuilt`/{p=1;next} /^## /{p=0} p' "$repo/README.md" \
+awk '/^## .*`gsp asbuilt`/{p=1;next} /^## /{p=0} p' "$repo/docs/REFERENCE.md" \
   > "$AB/readme-sec"
 for _w in 'cost bound' 'never edits' 'asbuilt/<YYYY-MM-DD>.md' \
           'cited'; do
   grep -qF -- "$_w" "$AB/readme-sec" \
     || fail "FR-011 the README section never states '$_w'"
 done; unset _w; ok
-# FR-011: the diff against origin/main adds exactly one README heading.
+# FR-011: the diff against origin/main adds exactly one heading of the
+# reference and removes none. The base side is resolved by
+# ENS-GSP-README-001 §5.4's one rule, and the pair is materialised and
+# diffed by heading rather than read out of `git diff -- <path>`: with
+# a pathspec of the reference alone, git cannot pair the moved blob
+# with the deleted one and calls every heading added (FR-010).
+ab_head_diff() {   # ab_head_diff <repo> <baseref> <path> <out>
+  local r=$1 b=$2 w=$3 o=$4
+  ref_base_blob "$r" "$b" "$o.base"
+  diff <(grep -E '^#{1,6} ' "$o.base") \
+       <(grep -E '^#{1,6} ' "$r/$w") > "$o" || true
+}
 if git -C "$repo" rev-parse --verify -q origin/main >/dev/null; then
-  git -C "$repo" diff origin/main -- README.md \
-    | grep -E '^[+-]#{1,6} ' > "$AB/readme-heads" || true
-  [[ $(grep -c '^+' "$AB/readme-heads") -le 1 ]] \
-    || fail "FR-011 the README diff touches more than one heading:
+  ab_head_diff "$repo" origin/main docs/REFERENCE.md "$AB/readme-heads"
+  [[ $(grep -c '^> ' "$AB/readme-heads") -le 1 ]] \
+    || fail "FR-011 the reference diff touches more than one heading:
 $(cat "$AB/readme-heads")"; ok
-  [[ $(grep -c '^-' "$AB/readme-heads") -eq 0 ]] \
-    || fail "FR-011 the README diff removed a heading:
+  [[ $(grep -c '^< ' "$AB/readme-heads") -eq 0 ]] \
+    || fail "FR-011 the reference diff removed a heading:
 $(cat "$AB/readme-heads")"; ok
 else
   ok
 fi
+# FR-010: the resolver's own fixture pair, so the guard cannot pass
+# vacuously once the manual has moved. `premove` is the move PR's own
+# base shape - README.md there, the reference here - and `postmove` is
+# every PR after it.
+ABHG="$AB/headguard"; rm -rf "$ABHG"; mkdir -p "$ABHG/docs" "$ABHG/out"
+git init -q "$ABHG"
+printf '# One\n\n## Two\n\n## Three\n' > "$ABHG/README.md"
+git -C "$ABHG" add -A; git -C "$ABHG" commit -qm 'the manual'
+git -C "$ABHG" branch -q premove
+git -C "$ABHG" mv README.md docs/REFERENCE.md
+git -C "$ABHG" commit -qm 'the move'
+git -C "$ABHG" branch -q postmove
+ab_head_diff "$ABHG" premove docs/REFERENCE.md "$ABHG/out/rename"
+[[ ! -s $ABHG/out/rename ]] \
+  || fail "FR-010 a pure rename is not a clean heading diff:
+$(cat "$ABHG/out/rename")"; ok
+printf '# One\n\n## Two\n' > "$ABHG/docs/REFERENCE.md"
+ab_head_diff "$ABHG" premove docs/REFERENCE.md "$ABHG/out/fallback"
+[[ $(grep -c '^< ' "$ABHG/out/fallback") -eq 1 ]] \
+  || fail "FR-010 the fallback arm missed a heading the move dropped"; ok
+ab_head_diff "$ABHG" postmove docs/REFERENCE.md "$ABHG/out/reference"
+[[ $(grep -c '^< ' "$ABHG/out/reference") -eq 1 ]] \
+  || fail "FR-010 the guard went quiet once the base carries the
+reference"; ok
 
 # --- FR-012: the pointers row names neither a flag nor a number ------
 PTR="$repo/skills/gsp-operator/references/pointers.md"

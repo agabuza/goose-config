@@ -1206,11 +1206,11 @@ MT_DEST=$(install_home="$MT/home" source_dir="$MT/cfg" bash -c '
   || fail "FR-021: the thresholds landed at $MT_DEST, not beside the
 helpers - no new destination family is needed"; ok
 # FR-029: README.md and the operator skill's two references.
-grep -qF 'gsp metrics' "$repo/README.md" \
+grep -qF 'gsp metrics' "$repo/docs/REFERENCE.md" \
   || fail "FR-029: README.md does not name gsp metrics"; ok
 for _v in GSP_METRICS_AUTO GSP_METRICS_EVERY_DAYS \
           libexec/metrics-thresholds.yaml; do
-  grep -qF "$_v" "$repo/README.md" \
+  grep -qF "$_v" "$repo/docs/REFERENCE.md" \
     || fail "FR-029: README.md does not name $_v"
 done; unset _v; ok
 grep -qF 'gsp metrics' "$repo/skills/gsp-operator/references/pointers.md" \

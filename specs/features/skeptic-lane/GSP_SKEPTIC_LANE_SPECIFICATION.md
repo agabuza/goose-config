@@ -27,7 +27,7 @@ none of the twenty-one gates anything, unlike `-016` (FR-031), `-024`
 (FR-033, FR-043), which do. The
 owner's three binding requirements of 2026-11-25 are quoted where
 they bind (§0.4, §5.13) and are not delegated calls.
-**Version:** 1.3.8
+**Version:** 1.3.9
 **Date:** 2026-12-01
 **Owners:** the repository owner — adoption, and any of the twenty-five
 delegated calls of §0.4 they wish to reverse; no other approver.
@@ -63,7 +63,7 @@ ENS-GSP-PROV-001 (FR-003's two shell-appended PR-body lines and FR-005's
 body grep — the one amendment ask mode owes, ordered as FR-031's third
 follow-up, never edited here);
 ENS-GSP-METRICS-001 (§5.6, where §9's metric's threshold row belongs).
-**History:** see specs/changes/, newest v1.3.8
+**History:** see specs/changes/, newest v1.3.9
 
 ## 0. Document control and precedence
 
@@ -3013,9 +3013,9 @@ no surface gains anything else. Ask mode adds **one line to each of the
 same five** and no sixth surface: the usage row names the `--ask`
 form, the `gsp help` command row names it as the mandatory first step,
 the environment block names `GSP_MAX_TURNS_SKEPTIC_ASK`, the
-`README.md` section names the five areas and the two ways out, and the
-operator skill's pointer table points "whether the owner has answered
-the ask" at `gsp decide --ask <ask-id>` (FR-044).
+`docs/REFERENCE.md` section names the five areas and the two ways out,
+and the operator skill's pointer table points "whether the owner has
+answered the ask" at `gsp decide --ask <ask-id>` (FR-044).
 
 1. **`SUBCMD_USAGE[skeptic]`** in `bin/gsp` (FR-001).
 2. **`gsp help`'s command table** — one row beside `gsp ready`'s,
@@ -3026,9 +3026,9 @@ the ask" at `gsp decide --ask <ask-id>` (FR-044).
    `GSP_SKEPTIC_FALLBACK_*` names in the FR-020 list beside
    `GSP_PARAPHRASE_FALLBACK_*` (`bin/gsp:8607-8608`), plus one line
    naming exit 7.
-4. **`README.md`** — one row in the `## Commands` block beside
-   `gsp paraphrase`'s (`README.md:531`) and one short section stating
-   the verdict vocabulary and the two outcomes.
+4. **`docs/REFERENCE.md`** — one row in the `## Commands` block beside
+   `gsp paraphrase`'s (`docs/REFERENCE.md:531`) and one short section
+   stating the verdict vocabulary and the two outcomes.
 5. **The operator skill** — one row in
    `skills/gsp-operator/references/pointers.md`'s "Read it from" table
    (`:10-17`) pointing "how a PR's Skeptic verdict was resolved" at
