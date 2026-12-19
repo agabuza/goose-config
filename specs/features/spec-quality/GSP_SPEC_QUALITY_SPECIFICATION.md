@@ -165,7 +165,7 @@ blocks adoption or the implementing PR.
 
 **Open, needing a fact, an account or a sign-off only the owner holds:
 none.** Every question this unit raised is either a requirement in §6 or
-one of the six records above.
+one of the seven records above.
 
 ### 0.5 What the implementing PR may not quietly widen
 
