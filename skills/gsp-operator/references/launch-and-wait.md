@@ -38,14 +38,24 @@ turn per iteration. The cost that bought this rule is measured:
 2026-10-18 (ENS-GSP-SKILL-001 §2, retro row C7). It is not a style
 preference.
 
+The wait returns with the lane's own record beside it, `observed.json`
+in the run directory, written by the lane-end observer between the
+`exit=` line and the `DONE` line (ENS-GSP-OBS-001 FR-001). It holds the
+derived outcome, the raw exit code, the PR's head, checks and review
+state from one `gh pr list`, and every open PR with neither a case file
+nor a receipt. `GSP_OBSERVE=off` removes the observation;
+`GSP_OBSERVE_TIMEOUT` bounds it (default 20 seconds). Neither ever
+changes those two lines or the lane's own exit status.
+
 ## Concurrency
 
 Two lanes that both run `impl` against one `GSP_MAIN` are staggered:
 the second starts only after the first has created its worktree. Every
 lane calls `git -C "$GSP_MAIN" worktree add`, which writes that
 checkout's `.git/config`, and every lock the orchestrator holds is
-per-PR, never per `GSP_MAIN`. Reviews may run in parallel under the
-README heading "Running reviews in parallel"; `impl` may not.
+per-PR, never per `GSP_MAIN`. Reviews may run in parallel under
+`docs/REFERENCE.md`'s heading "Running reviews in parallel"; `impl`
+may not.
 
 Another session's lanes, logs, status files and worktrees are never
 touched — not killed, not cleaned, not read-and-acted-on.
@@ -72,7 +82,7 @@ reads `unknown` rather than a guess. An address is
 through `scripts/launch`, so the refusal of a running tag above still
 holds and no second worker can exist for one tag.
 
-See the README's "Mission control over the lanes" section for the four
-conditions a wake is offered under, the overrides it strips, the audit
-row both actions owe, and the Agent Deck credit. `gsp clean` sweeps
-neither that log nor the launch records.
+See `docs/REFERENCE.md`'s "Mission control over the lanes" section for
+the four conditions a wake is offered under, the overrides it strips,
+the audit row both actions owe, and the Agent Deck credit. `gsp clean`
+sweeps neither that log nor the launch records.
