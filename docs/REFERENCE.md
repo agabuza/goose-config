@@ -1431,15 +1431,70 @@ when the first reviewer releases the lock. Set `GSP_REVIEW_LOCK_WAIT` to change
 the timeout in seconds (`0` restores fail-fast behavior). A timeout prints the
 lock path and tells the operator that the same command is safe to resume.
 
-    gsp clean         # remove clones for PRs that are no longer open
+    gsp clean         # remove clones whose PR is done, aged out and clean
     gsp clean 51      # remove one clone and its cached rounds
     gsp clean --locks|--states|--ledgers [--dry-run]
                      # sweep stale lock/state/ledger coordination files
     gsp clean --attempts [--dry-run]
                      # sweep the retained per-attempt captures (below)
 
+Bare `gsp clean` used to be one `gh pr view` per clone and an unconditional
+`rm -rf` for anything that was not `OPEN`. On 2026-12-16 that was 153 of 159
+clones already done, and the sweep would have destroyed a dirty one along
+with them. It now calls the same selection `gsp doctor --fix` calls, so the
+two can never disagree about which clone is a zombie.
+
 The old shared `ensans-prs/review-worktree` is no longer used by `gsp`. It is
 left in place in case you use it by hand; delete it when you are ready.
+
+## The read-only reaper: `gsp doctor` (ENS-GSP-PROV-001 §4.5)
+
+`gsp clean` retires files this machine wrote for coordination. What it never
+retired is the expensive litter: the worktree of a branch that merged three
+weeks ago, the review clone of a closed PR, the lane run directory of a run
+that finished. `gsp doctor` reports all of it under five headings and removes
+nothing; `gsp doctor --fix` performs exactly the removals the same report
+listed.
+
+    gsp doctor        # list, with a reason per artifact. Removes nothing
+    gsp doctor --fix  # remove exactly what the bare form listed
+
+The headings are zombie worktrees, zombie review clones, zombie lane run
+directories, stale locks and install status. One artifact is one line, with
+its own reason, so the report is never silent about why something survived:
+
+    gsp: would remove /home/me/work/gc-pr201 (merged)
+    gsp: kept /home/me/work/gc-pr248 (PR still open)
+    gsp: kept /home/me/work/gc-pr233 (not yet 48 hours past merge/close)
+    gsp: kept /home/me/work/gc-pr219 (dirty tree)
+    gsp: kept /home/me/work/gc-pr214 (live lane)
+    gsp: kept /home/me/work/gc-spec-x (unresolved)
+
+A worktree or a review clone is a zombie on four conditions, all of them:
+its newest PR is `MERGED` or `CLOSED`, more than `GSP_CLEAN_STALE_HOURS`
+(default 48) have passed since that `mergedAt`/`closedAt`, `git status
+--porcelain` prints nothing, and no live lane's own `cwd` names it. **A dirty
+tree is never removed**, however old or however merged its PR is, and neither
+is a directory another session is working in. A branch GitHub does not answer
+for at all reads `unresolved` and is only ever reported.
+
+`--fix` also deletes the local branch of a removed **merged** worktree: those
+commits are already in `origin`'s history under the merge commit, so the
+local copy is redundant. A `CLOSED`-but-unmerged branch keeps its name, since
+unlanded work has to stay reachable once the checkout is gone.
+
+Liveness is `gsp cockpit snapshot --json`'s own `health`/`lifecycle`, read in
+one call and shared by all three directory classes. `gsp doctor` contains no
+`kill`, no `/proc` read and no `pid` file open of its own, because cockpit
+already corroborates a live lane three ways and a second probe could only
+disagree with it. The stale-locks heading is `gsp clean --locks`'s existing
+rule, run and reprinted rather than restated, and the install heading is
+`sync-goose-config --check`'s manifest rows alone - `--fix` never writes the
+install, which only `sync-goose-config --install` does.
+
+One `gh pr list` call decides every PR state on the report, capped by
+`GSP_CLEAN_SYNC_LIMIT` (default 500) - the same call and the same cap
+`gsp clean --locks` already uses.
 
 ## Round numbering
 
