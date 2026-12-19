@@ -217,8 +217,8 @@ instructions: |
      plus the round responses. The case file below is an index, not evidence.
   4. The required reading below (gsp packs it); a clause outside it comes from
      `gsp reading pack`, never a whole file.
-  5. The GATE RESULT block below: run a gate yourself ONLY when a finding
-     needs a result it does not carry, sending that output to a file.
+  5. GATE RESULT below. The gate for the head under work has ALREADY RUN -
+     never re-run it in full; probe with one targeted command, to a file.
   6. Only then write.
 
   WHAT TO CHECK, in this order, stopping when the budget below is spent:
@@ -296,5 +296,5 @@ prompt: |
   UNSETTLED FROM EARLIER ROUNDS (stable ids; "none" on round 1):
   {{ prior_findings | indent(2) }}
 
-  GATE RESULT (ENS-GSP-GATES-001 FR-016; what gsp already ran, not a count):
+  GATE RESULT (ENS-GSP-GATES-001 FR-030; gsp ran this on THIS head):
   {{ gates | indent(2) }}

@@ -24,8 +24,8 @@ one bounded exception, because their content *is* assignments.
 | the decisions register | `specs/state/decisions.md` |
 | the house rules | `specs/constitution.md` |
 
-Two README headings carry the rest, and are read there rather than
-summarised here:
+Two headings of `docs/REFERENCE.md` carry the rest, and are read
+there rather than summarised here:
 
 - "The fallback ladder (automatic, 2026-09-02)" — how a rung failure
   becomes the next rung.
