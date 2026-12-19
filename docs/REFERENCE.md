@@ -752,13 +752,13 @@ that snapshot with last week's and with a baseline you pinned
     gsp metrics baseline 2026-W46  pin the snapshot every diff compares to
     gsp metrics check              the thresholds, one line each
 
-Twenty-five metrics in four families — model switching, token and turn
-efficiency, review efficiency, abuse — each naming the source it was read
-from and the unit it is in. A metric with no data is `null` with a reason
-that names *which* source was missing and why; it is never a `0`, because a
-zero is indistinguishable from a measurement. Coverage of the snapshot is
-itself reported, and a family at 0% is a breach in its own right — the one
-failure a metrics system otherwise fails silently at.
+Twenty-eight metrics in five families — model switching, token and turn
+efficiency, review efficiency, abuse, lead time — each naming the source it
+was read from and the unit it is in. A metric with no data is `null` with a
+reason that names *which* source was missing and why; it is never a `0`,
+because a zero is indistinguishable from a measurement. Coverage of the
+snapshot is itself reported, and a family at 0% is a breach in its own
+right — the one failure a metrics system otherwise fails silently at.
 
 The limits live in `libexec/metrics-thresholds.yaml`, checked in and
 installed, so loosening a guardrail costs a reviewed PR. `gsp metrics check`
