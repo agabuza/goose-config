@@ -88,8 +88,9 @@ its directory's `decisions/`; its history is in `changes/`.
 - **ENS-GSP-METRICS-001** (Proposed) — `features/guardrail-metrics/`
   `GSP_GUARDRAIL_METRICS_SPECIFICATION.md`: A weekly `gsp metrics`
   snapshot with checked-in thresholds, a diff against last week and a
-  baseline, and a `check` that writes one incident per breach. Read it
-  before adding a metric, a threshold or a report over `$GSP_CACHE`.
+  baseline, a `check` that writes one incident per breach, and
+  per-PR/per-pair lead time through READY and to merge. Read it before
+  adding a metric, a threshold or a report over `$GSP_CACHE`.
 - **ENS-GSP-ASBUILT-001** (Accepted) — `features/asbuilt-sweep/`
   `GSP_ASBUILT_SWEEP_SPECIFICATION.md`: An incremental, bounded
   as-built drift sweep over a spec corpus; `gsp asbuilt`, report only.
@@ -121,6 +122,12 @@ its directory's `decisions/`; its history is in `changes/`.
   evidence for each, plus a read-only `ping` and a gated `wake`. Read it
   before changing what a lane records, or before adding a view over
   `$LAUNCH_DIR`.
+- **ENS-GSP-README-001** (Accepted) — `features/readme-one-pager/`
+  `GSP_README_ONE_PAGER_SPECIFICATION.md`: The root `README.md` becomes
+  a short entry page and today's 2,235-line manual moves beside it
+  unchanged, with every assertion, citation and operator-skill pointer
+  re-pointed at the new path. Read it before changing the root
+  `README.md`, or before asserting its content from a test.
 
 ## 3. House rules
 

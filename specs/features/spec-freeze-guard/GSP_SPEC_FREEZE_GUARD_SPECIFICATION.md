@@ -13,7 +13,7 @@ defaults §5 is drafted to (ENS-WORKFLOW-001 FR-020) and gate nothing.
 v1.0.6 retracts a false owner-written-instruction claim about `-009`/
 `-010`, and takes the Skeptic's SLIMMER: FR-015 drops its two-anchor
 assertion for FR-004's existing coverage (round 4's F1).
-**Version:** 1.0.6
+**Version:** 1.0.7
 **Date:** 2026-11-19
 **Owners:** the repository owner — adoption, and the eight delegated
 calls of §0.4 should they wish to reverse any; no other approver.
@@ -32,7 +32,7 @@ runs beside); ENS-GSP-CONT-001 (FR-006 the per-PR case file that holds
 the single-use override marker); ENS-GSP-SKILL-001 (FR-003 and FR-019,
 the operator skill and its drift guard); ENS-GSP-METRICS-001 (§5.6, the
 threshold surface §9 hands its metric to).
-**History:** see specs/changes/, newest v1.0.6
+**History:** see specs/changes/, newest v1.0.7
 
 ## 0. Document control and precedence
 
@@ -490,7 +490,7 @@ only, mode 755); two new functions in `bin/gsp` and their call sites in
 seven arms; two new environment variables; one new exit code; one new
 `tests/freeze` suite sourced by `tests/run`; one line in
 `install-manifest.txt` and its `INSTALL.md` partner; one root
-`README.md` section and one command-table row; two `gsp help` env
+`docs/REFERENCE.md` section and one command-table row; two `gsp help` env
 lines; one row in the operator skill's pointer table; nine decision
 records; one change file; one `specs/README.md` §2 row; and the
 regenerated `specs/state/` files.
@@ -1586,7 +1586,7 @@ variable in its environment.
 | ID | Requirement |
 |---|---|
 | **FR-020** | Two `gsp help` env lines, in the FR-017 form. |
-| **FR-021** | One root `README.md` section and one table row. |
+| **FR-021** | One root `docs/REFERENCE.md` section and one table row. |
 | **FR-022** | One `install-manifest.txt` line and its `INSTALL.md` line. |
 | **FR-023** | One operator-skill pointer row, with no default in it. |
 
@@ -1600,17 +1600,18 @@ added (§4).
 and the words "no default" beside each, and that the command table
 gained no row.
 
-**FR-021.** The root `README.md` gains one section, placed with the
-other operator sections, stating what each guard refuses, where it
+**FR-021.** The root `docs/REFERENCE.md` gains one section, placed with
+the other operator sections, stating what each guard refuses, where it
 runs, the exit code, the two routes a refusal prints, and the two
 overrides and their recorded form. One row goes into the command table
 that already carries `gsp review` — naming the guards as a property of
 those commands, not as a command of their own. Nothing else in that
 file is touched: ENS-GSP-CORPUS-001 §0.3 reserves its restructuring
-for a later unit.
+for a later unit, ENS-GSP-README-001 (§9 step 2 of it is this
+amendment).
 *Acceptance:* `tests/freeze` asserts the section exists and names both
 variables and exit 6, and that the diff against `origin/main` touches
-no other `README.md` heading.
+no other `docs/REFERENCE.md` heading.
 
 **FR-022.** `install-manifest.txt` gains `libexec/gsp-freeze` in its
 sorted position and `INSTALL.md` the matching
