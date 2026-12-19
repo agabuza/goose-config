@@ -139,6 +139,37 @@ freeze_main() {   # freeze_main <dir> <base> <branch>...
   git -C "$d" fetch -q origin
 }
 
+# ENS-GSP-README-001 FR-015: the one command-name set under tests/. A
+# command row is an INDENTED line of `bin/gsp help` whose first word is
+# `gsp`; its command names are the words following each `gsp` on that
+# row. `help` prints no row of its own yet dispatches, so it is a
+# member by name. The caller owns $home and $bin so a suite can keep
+# its own failing shims on PATH.
+gsp_command_names() {   # gsp_command_names <home> <bin> <out>
+  local h=$1 b=$2 o=$3
+  env -i HOME="$h" PATH="$b:/usr/bin:/bin" GSP_NO_DRIFT_CHECK=1 \
+    bash "$repo/bin/gsp" help 2>/dev/null \
+    | awk '/^[[:space:]]+gsp[[:space:]]/ {
+             for (i = 1; i <= NF; i++) if ($i == "gsp") print $(i + 1) }' \
+    > "$o.raw" || true
+  { cat "$o.raw"; printf 'help\n'; } | sort -u > "$o"
+}
+
+# ENS-GSP-README-001 FR-010 / §5.4: the two heading guards read a
+# base-side blob, and on the PR that moves the manual the base still
+# carries it at the old path - where `git diff -- <path>` cannot pair
+# the moved blob with the deleted one. One rule for both guards: the
+# reference path on the base, falling back to README.md where the base
+# predates the move.
+ref_base_blob() {   # ref_base_blob <repo> <baseref> <out>
+  local r=$1 b=$2 o=$3
+  if git -C "$r" cat-file -e "$b:docs/REFERENCE.md" 2>/dev/null; then
+    git -C "$r" show "$b:docs/REFERENCE.md" > "$o"
+  else
+    git -C "$r" show "$b:README.md" > "$o"
+  fi
+}
+
 # ENS-GSP-HARD-001 Phase 0. Sourced HERE, ahead of the corpus cases,
 # because this file stops at its first failure and the hardening cases
 # must not be hidden behind an unrelated one.
@@ -234,6 +265,20 @@ source "$here/metrics"
 # suite if the refresh path reaches them, and no case reads the live
 # cache or the live lanes root (FR-018).
 source "$here/cockpit"
+
+# ENS-GSP-OBS-001 lane-end observer cases, sourced immediately after
+# the cockpit suite: this unit writes a fourth file into that unit's
+# own per-run directory, reuses its lifecycle words and its evidence
+# grades, and extends the same manifest and INSTALL.md surfaces the
+# five suites above it gate. Ahead of the corpus cases for the reason
+# every suite above it is: this file stops at its first failure, and a
+# unit whose whole contract is "it never changes the lane" must not
+# have its gate hidden behind an unrelated red case. Every case is
+# offline - the lanes root and both caches are throw-away fixture
+# trees under $tmp, `gh` is a shim that logs its argv, the lanes are
+# fixture shell scripts, and no case reads the live cache or the live
+# lanes root (FR-005, FR-013).
+source "$here/observe"
 
 # ENS-GSP-LADR-001 ladder correctness cases, same placement and the same
 # reason: classify_out's tail-phrase check, the post-condition registry
@@ -345,6 +390,96 @@ source "$here/isolation"
 # answers only the two read-only lookups the guards make, `goose` logs
 # and fails, and the suite asserts both shim logs at its end (FR-024).
 source "$here/freeze"
+
+# ---------------------------------------------------------------------
+# ENS-GSP-README-001 FR-014: the entry page stays short and true. Four
+# properties over the repository's OWN README.md - the file being an
+# entry page is the thing under test, so it is read here the way the
+# corpus cases below read the live specs/. One checker, driven once
+# over the real file and once per injected fault, so a property that
+# stops binding is seen rather than assumed.
+readme_entry_check() {   # readme_entry_check <file> <cmds> <root>
+  python3 - "$1" "$2" "$3" <<'EOPY'
+import os, re, sys
+path, cmdfile, root = sys.argv[1], sys.argv[2], sys.argv[3]
+text = open(path, encoding="utf-8").read()
+cmds = set(open(cmdfile, encoding="utf-8").read().split())
+lines = text.splitlines()
+faults = []
+# FR-002: section 5.2's seven sections, as ## headings, in that order,
+# and no eighth.
+WANT = ["What this is", "The workflow in one line", "How it works",
+        'Providers ("clouds")', "Key points and wins",
+        "Set it up yourself", "Where to read more"]
+got = [l[3:] for l in lines if l.startswith("## ")]
+if got != WANT:
+    faults.append("FR-002: the ## sections are %r" % (got,))
+# FR-003: the cap, the floor, and 80 BYTES - an em dash is three of
+# them. The file ends in a newline, so this count is wc -l's.
+if not 90 <= len(lines) <= 150:
+    faults.append("FR-003: %d lines, outside [90, 150]" % len(lines))
+for n, l in enumerate(lines, 1):
+    if len(l.encode("utf-8")) > 80:
+        faults.append("FR-003: line %d is %d bytes, over 80"
+                      % (n, len(l.encode("utf-8"))))
+# Section 5.7: every word presented as a gsp subcommand is a member of
+# the set. The code-span shape is the one tests/skill's drift-guard
+# check 1 reads; a fenced block cannot carry backticks, so a command
+# line of one counts too.
+named = [m.group(1) for m in re.finditer(r"`gsp ([a-z][a-z0-9-]*)", text)]
+fence = False
+for l in lines:
+    if l.startswith("```"):
+        fence = not fence
+        continue
+    w = l.split()
+    if fence and len(w) > 1 and w[0] == "gsp":
+        named.append(w[1])
+for c in sorted(set(named) - cmds):
+    faults.append("section 5.7: `gsp %s` is not a command name of "
+                  "bin/gsp help" % c)
+# FR-008/FR-014: every relative link resolves to a file in the tree.
+for _, target in re.findall(r"\[([^\]]*)\]\(([^)]+)\)", text):
+    if "://" in target or target.startswith("#"):
+        continue
+    if not os.path.exists(os.path.join(root, target.split("#", 1)[0])):
+        faults.append("FR-014: the relative link %s resolves to nothing"
+                      % target)
+for f in faults:
+    print(f, file=sys.stderr)
+raise SystemExit(1 if faults else 0)
+EOPY
+}
+RMW="$tmp/readme"; mkdir -p "$RMW/home" "$RMW/bin" "$RMW/f"
+gsp_command_names "$RMW/home" "$RMW/bin" "$RMW/cmds"
+readme_entry_check "$repo/README.md" "$RMW/cmds" "$repo" \
+  || fail "FR-014 the root README.md is not an entry page by section 5.2,
+FR-003, section 5.7 and FR-008"; ok
+# FR-008: the last section's four pointers, by name, so a passing link
+# check over a page that links none of them is not enough.
+for _l in docs/REFERENCE.md INSTALL.md specs/README.md \
+          specs/constitution.md; do
+  grep -qF "($_l)" "$repo/README.md" \
+    || fail "FR-014/FR-008 README.md links nothing at $_l"
+done; unset _l; ok
+# Each of the four properties reds on its own injected fault: an eighth
+# section, a 151-line file, a `gsp <word>` that is not one, a dead
+# relative link.
+rmfault() {   # rmfault <name> <line to append>
+  cp "$repo/README.md" "$RMW/f/$1"
+  printf '%s\n' "$2" >> "$RMW/f/$1"
+}
+rmfault eighth '## And one more'
+rmfault nocmd 'Run `gsp nosuch` to find out.'
+rmfault deadlink 'See [the void](docs/NO_SUCH_FILE.md).'
+cp "$repo/README.md" "$RMW/f/toolong"
+awk 'BEGIN { while (n++ < 151) print "x" }' >> "$RMW/f/toolong"
+for _f in eighth toolong nocmd deadlink; do
+  readme_entry_check "$RMW/f/$_f" "$RMW/cmds" "$repo" 2>/dev/null \
+    && fail "FR-014 the $_f fault passed the entry-page check"
+  ok
+done; unset _f
+unset -f readme_entry_check rmfault
 
 # ENS-GSP-CORPUS-001 corpus-layout cases. Unlike the suites above they
 # read the repository's own specs/, the layout being what they test.

@@ -204,3 +204,33 @@ thresholds:
     why: assessment 2026-11-13 §4.2 C, proposed. Brittle by
       construction - the halt writes no incident, so §7 carries the
       residual risk and tests/metrics pins the match
+
+  - id: E1
+    scope: overall
+    select: p90
+    op: max
+    limit: 24
+    ratified: false
+    why: §5.6, proposed. No 2026-11-13 assessment stands behind this
+      limit - lead time was not one of that assessment's metrics, so
+      24 hours is a round, generous starting bound
+
+  - id: E2
+    scope: overall
+    select: p90
+    op: max
+    limit: 4
+    ratified: false
+    why: §5.6, proposed - roughly 2.7x the one owner wait the
+      2026-12-16 brief names (1.5 hours), with no measurement of its
+      own behind it yet
+
+  - id: E3
+    scope: overall
+    select: p90
+    op: max
+    limit: 168
+    ratified: false
+    why: §5.6, proposed - one week from the spec PR's first review
+      lane to the implementation PR's merge, a round bound and not a
+      measured one
