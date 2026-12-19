@@ -128,6 +128,13 @@ its directory's `decisions/`; its history is in `changes/`.
   unchanged, with every assertion, citation and operator-skill pointer
   re-pointed at the new path. Read it before changing the root
   `README.md`, or before asserting its content from a test.
+- **ENS-GSP-OBS-001** (Proposed) — `features/lane-end-observer/`
+  `GSP_LANE_END_OBSERVER_SPECIFICATION.md`: One fail-open, non-model
+  observer at the launch supervisor: the lane's exit and the outcome
+  derived from it, the PR head, check runs, review state and READY,
+  from one `gh pr list` call, written before the status file's `DONE`
+  line; and an open PR with no gsp case file or receipt flagged. Read
+  it before adding a write at lane end, or a second `gh` call to one.
 
 ## 3. House rules
 
