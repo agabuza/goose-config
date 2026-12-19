@@ -2279,10 +2279,10 @@ fi
 
 # ---- FR-021: one README section, one table row, nothing else -------
 grep -qx '## The two spec-freeze stops (ENS-GSP-FREEZE-001, 2026-11-20)' \
-  "$repo/README.md" \
+  "$repo/docs/REFERENCE.md" \
   || fail "FR-021: README.md has no spec-freeze section"; ok
 FZ_SEC=$(awk '/^## The two spec-freeze stops/{p=1} p{print}
-              p&&/^## /&&!/spec-freeze stops/{exit}' "$repo/README.md")
+              p&&/^## /&&!/spec-freeze stops/{exit}' "$repo/docs/REFERENCE.md")
 for _n in GSP_SPEC_FREEZE_OVERRIDE GSP_SPEC_AGREED_OVERRIDE 'exit 6' \
           'gsp specpr' 'specs/state/' 'specs/**/qa/**'; do
   printf '%s\n' "$FZ_SEC" | grep -qF "$_n" \
@@ -2292,7 +2292,7 @@ printf '%s\n' "$FZ_SEC" | grep -qF 'late' \
   || fail "FR-021: the section names none of the violation classes"; ok
 # One row in the command table that already carries `gsp review`, and
 # no heading of README.md other than the new one is touched.
-grep -qF '| the two spec-freeze stops (exit 6) |' "$repo/README.md" \
+grep -qF '| the two spec-freeze stops (exit 6) |' "$repo/docs/REFERENCE.md" \
   || fail "FR-021: no row in the step -> command table"; ok
 if git -C "$repo" rev-parse --verify -q origin/main >/dev/null; then
   # Materialised rather than piped straight into `grep`: under
@@ -2300,9 +2300,14 @@ if git -C "$repo" rev-parse --verify -q origin/main >/dev/null; then
   # SIGPIPE, and the pipeline then reports 141 - which would read as
   # "origin/main does not carry the section" below and take the wrong
   # branch of the test.
-  git -C "$repo" show origin/main:README.md > "$FZ/readme-main.md"
+  #
+  # The base side is the reference path on the base, falling back to
+  # README.md where the base predates the move - ENS-GSP-README-001
+  # §5.4's one rule, shared with the as-built guard (FR-010).
+  ref_base_blob "$repo" origin/main "$FZ/readme-main.md"
   diff <(grep '^#' "$FZ/readme-main.md") \
-       <(grep '^#' "$repo/README.md") > "$FZ/readme-headings.diff" || true
+       <(grep '^#' "$repo/docs/REFERENCE.md") \
+       > "$FZ/readme-headings.diff" || true
   # The "exactly one new heading" claim is a claim about THIS unit's own
   # branch against the main it was written on. Once the unit is merged,
   # origin/main carries the section too, the diff can no longer show it,
@@ -2310,22 +2315,49 @@ if git -C "$repo" rev-parse --verify -q origin/main >/dev/null; then
   # being measured now - which is not FR-021's business. So the claim is
   # asserted while it is still measurable, and after the merge it
   # narrows to the half that survives: the section is still a heading of
-  # README.md (asserted above, by name) and no heading was removed.
+  # the reference (asserted above, by name) and no heading was removed.
   if grep -qx \
        '## The two spec-freeze stops (ENS-GSP-FREEZE-001, 2026-11-20)' \
        "$FZ/readme-main.md"; then
     [[ $(grep -c '^<' "$FZ/readme-headings.diff") == 0 ]] \
-      || fail "FR-021: a README heading present on origin/main is gone:
+      || fail "FR-021: a reference heading present on the base is gone:
 $(cat "$FZ/readme-headings.diff")"
   else
     [[ $(grep -c '^[<>]' "$FZ/readme-headings.diff") == 1 ]] \
-      || fail "FR-021: the README diff touches more than one heading:
+      || fail "FR-021: the reference diff touches more than one heading:
 $(cat "$FZ/readme-headings.diff")"
     grep -q '^> ## The two spec-freeze stops' "$FZ/readme-headings.diff" \
       || fail "FR-021: the one heading changed is not the new section"
   fi
   ok
 fi
+# FR-010: this guard's own fixture pair. Its surviving half is "no
+# heading present on the base is gone", and the half that hides is a
+# base side resolved to nothing once the manual has moved - so the
+# removal is injected against both a pre-move base and a post-move one.
+FZHG="$FZ/headguard"; rm -rf "$FZHG"; mkdir -p "$FZHG/docs"
+git init -q "$FZHG"
+printf '# One\n\n## Two\n\n## Three\n' > "$FZHG/README.md"
+git -C "$FZHG" add -A; git -C "$FZHG" commit -qm 'the manual'
+git -C "$FZHG" branch -q premove
+git -C "$FZHG" mv README.md docs/REFERENCE.md
+git -C "$FZHG" commit -qm 'the move'
+git -C "$FZHG" branch -q postmove
+fzheads() {   # fzheads <baseref> -> headings gone from the base side
+  ref_base_blob "$FZHG" "$1" "$FZHG/base.md"
+  diff <(grep '^#' "$FZHG/base.md") \
+       <(grep '^#' "$FZHG/docs/REFERENCE.md") > "$FZHG/d" || true
+  grep -c '^<' "$FZHG/d" || true
+}
+[[ $(fzheads premove) -eq 0 ]] \
+  || fail "FR-021/FR-010: a pure rename reads as a removed heading"; ok
+printf '# One\n\n## Two\n' > "$FZHG/docs/REFERENCE.md"
+[[ $(fzheads premove) -eq 1 ]] \
+  || fail "FR-021/FR-010: the fallback arm missed a removed heading"; ok
+[[ $(fzheads postmove) -eq 1 ]] \
+  || fail "FR-021/FR-010: the guard went quiet once the base carries
+the reference"; ok
+unset -f fzheads
 
 # ---- FR-022: the manifest, INSTALL.md, and the resolution order ----
 grep -qx 'libexec/gsp-freeze' "$repo/install-manifest.txt" \

@@ -3,7 +3,7 @@
 **Specification ID:** ENS-GSP-HYG-001
 **Status:** `Proposed` — OD-GSP-HYG-001-001 through OD-GSP-HYG-001-004
 are accepted; the implementing PR (#76) is merged.
-**Version:** 1.0.5
+**Version:** 1.0.6
 
 ## 0. Decisions (accepted 2026-10-06)
 
@@ -118,9 +118,9 @@ leaves `gsp`'s own fallback ladder as config.yaml's only routing authority.
   explicit CLI flag — `bin/gsp:1138-1139,1144-1145`:
   `${prov:+--provider "$prov"} ${mdl:+--model "$mdl"}` — on every single
   `goose run` call, never relying on `config.yaml`'s provider-level default
-  to redirect anything. `README.md:74` already documents the rule this
+  to redirect anything. `docs/REFERENCE.md:74` already documents the rule this
   relies on: "An explicit `GSP_*_PROVIDER`/`_MODEL` still wins outright."
-  `README.md:78-125` ("Redirection to Alibaba when Codex or Claude hit
+  `docs/REFERENCE.md:78-125` ("Redirection to Alibaba when Codex or Claude hit
   quota") is the one place in this repository that currently documents
   `config.yaml`'s `fallback_provider`/`fallback_model` keys as a second,
   independent routing layer; no other file references either key
@@ -157,7 +157,8 @@ and its `tests/` case file, wired into `bash tests/run`; removing the two
 reordering `recipes/pr-review.yaml` and `recipes/spec-review.yaml` only
 (OD-GSP-HYG-001-001, §0.1); removing `fallback_provider`/`fallback_model`
 from `config.yaml`'s `chatgpt_codex` and `claude-acp` blocks; rewriting
-`README.md:78-125` to document the resulting single-owner routing. Version
+`docs/REFERENCE.md:78-125` to document the resulting single-owner routing.
+Version
 bumps on every recipe this unit's changes touch (constitution H-03). Out of
 scope is listed in full in §5. The gate is `bash tests/run`
 (constitution H-01); the lint's description/model/interpolation checks are
@@ -354,7 +355,7 @@ reordering only.
 | ID | Requirement |
 |---|---|
 | **FR-011** | Remove `fallback_provider`/`fallback_model` from `config.yaml`. |
-| **FR-012** | README documents gsp's ladder as the sole routing authority. |
+| **FR-012** | `docs/REFERENCE.md` names gsp's ladder the sole router. |
 
 **FR-011.** `config.yaml:52-53` (under `providers.chatgpt_codex`) and
 `config.yaml:58-59` (under `providers.claude-acp`) — the `fallback_provider:
@@ -366,25 +367,26 @@ to remove.
 is 0; `chatgpt_codex.enabled`, `.model`, `.configured` and the equivalent
 `claude-acp` fields are unchanged.
 
-**FR-012.** `README.md:78-125` ("Redirection to Alibaba when Codex or
-Claude hit quota") is rewritten to state, as a decision rather than an open
-question: Goose's provider-level fallback is removed from `config.yaml`
-(FR-011) because `gsp`'s own ladder already names the next rung
-deterministically and always passes it as an explicit `--provider`/
+**FR-012.** `docs/REFERENCE.md:78-125` ("Redirection to Alibaba when Codex
+or Claude hit quota") is rewritten to state, as a decision rather than an
+open question: Goose's provider-level fallback is removed from
+`config.yaml` (FR-011) because `gsp`'s own ladder already names the next
+rung deterministically and always passes it as an explicit `--provider`/
 `--model` CLI flag on every `goose run` call (`bin/gsp:1138-1139`,
 `:1144-1145`, cited in §2) — the two layers could disagree (issue #34's
 problem statement) and the provider-level layer was never the one actually
-redirecting a run, since an explicit flag always wins (`README.md:74`'s
-existing rule). The surrounding subsections this change does not affect —
+redirecting a run, since an explicit flag always wins
+(`docs/REFERENCE.md:74`'s existing rule). The surrounding subsections this
+change does not affect —
 "Duplicate rungs are now collapsed," "A missing key is now decided once,"
 the caveat about a
 wrong key at rung 1 — are left in place; they describe `gsp`'s ladder
 behaviour, which is unchanged by this unit.
-*Acceptance:* `README.md` no longer describes `config.yaml`'s
+*Acceptance:* `docs/REFERENCE.md` no longer describes `config.yaml`'s
 `fallback_provider`/`fallback_model` as an active, independent layer; it
-states plainly that `gsp`'s ladder is now the only one. No other README
-section referencing the ladder, the balanced-rotation table, or the
-specification model ladder is altered.
+states plainly that `gsp`'s ladder is now the only one. No other
+`docs/REFERENCE.md` section referencing the ladder, the balanced-rotation
+table, or the specification model ladder is altered.
 
 ### 4.5 Implementing-PR hand-off
 
@@ -478,10 +480,10 @@ This specification is satisfied when:
    `tests/run:538`/`tests/run:549`'s lists no longer name any of them
    (§2, §4.1).
 9. `config.yaml` carries no `fallback_provider`/`fallback_model` key
-   (FR-011) and `README.md:78-125` documents why (FR-012).
+   (FR-011) and `docs/REFERENCE.md:78-125` documents why (FR-012).
 10. The owner has reviewed and accepted, changed or rejected
     OD-GSP-HYG-001-001 through -004 before the implementing PR is merged
     (§0); the PR MAY be opened and iterated on beforehand. This
     specification PR itself is never self-merged.
 
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.6
