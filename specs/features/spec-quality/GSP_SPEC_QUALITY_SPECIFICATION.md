@@ -4,13 +4,13 @@
 **Status:** `Accepted` — `ENS-GSP-SPECQ-001-ADOPT` is `accepted` (owner,
 2026-11-10), so the implementing PR may be built; merging it is the
 owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
-`OD-GSP-SPECQ-001-001`, `-002` and `OD-E06-1` are `accepted`; `-003`,
-`-004` and `-005` are `proposed` delegated calls at the defaults §6 is
-drafted to (§0.4), gating nothing.
-**Version:** 1.0.5
-**History:** see specs/changes/, newest v1.0.5
-**Date:** 2026-11-22
-**Owners:** the repository owner (adoption, the three accepted records
+`OD-GSP-SPECQ-001-001`, `-002`, `OD-E06-1` and `-006` are `accepted`;
+`-003`, `-004` and `-005` are `proposed` delegated calls at the defaults
+§6 is drafted to (§0.4), gating nothing.
+**Version:** 1.0.6
+**History:** see specs/changes/, newest v1.0.6
+**Date:** 2026-12-18
+**Owners:** the repository owner (adoption, the four accepted records
 and the three proposed delegated calls of §0.4); no other approver.
 **Related specifications:** ENS-GSP-HYG-001 (FR-006, the static
 `instructions:` rule that decides where the skeleton is interpolated,
@@ -28,10 +28,15 @@ and FR-009's rung filter — FR-019 uses them when that unit is present
 and names the one sentence it disagrees with until then),
 ENS-GSP-SKEPTIC-001 (FR-031 item 2, naming this unit's FR-012 as the
 one follow-up specpr that moves the existence question to it),
-ENS-WORKFLOW-001 §2.4, FR-004c, FR-012 (what makes a round a round,
-which this unit's FR-018 stays outside of), FR-013, FR-014, FR-018 and
-FR-020 (the review budget and the owner-decision rules this unit works
-inside), and the constitution's H-01, H-02, H-03, H-05 and H-06.
+ENS-GSP-METRICS-001 (Family C's rounds-to-READY distribution, §6.11
+FR-029's source for the trial's own keep-or-remove measure),
+ENS-GSP-TELE-001 (FR-017, whose `usage_ledger` table carries no PR or
+round column — §6.11 FR-029 corrects the brief's own "usage ledger"
+wording against this fact), ENS-WORKFLOW-001 §2.4, FR-004c, FR-012
+(what makes a round a round, which this unit's FR-018 stays outside
+of), FR-013, FR-014, FR-018 and FR-020 (the review budget and the
+owner-decision rules this unit works inside), and the constitution's
+H-01, H-02, H-03, H-05 and H-06.
 
 ## 0. Scope notes and open questions
 
@@ -109,6 +114,15 @@ opinion, not a review.
   `$GSP_CACHE`, and never a PR comment. §6.8's FR-016..FR-021 carry it;
   what the call accepted and what it knowingly left weak is in the
   record, not restated here (ENS-WORKFLOW-001 FR-019).
+- **OD-GSP-SPECQ-001-006** — a measured trial, not a committed feature
+  (owner, 2026-12-16, ADOPT on the orchestrator landscape review of the
+  same date). §6.11's pre-round-1 comprehension step is built behind one
+  variable, off by default, reusing §6.8's own recipe and cache file
+  rather than changing `gsp paraphrase` itself. The owner's own
+  confidence in it is low — round count is mostly driven by factual and
+  structural findings a paraphrase cannot see, not comprehension gaps —
+  and FR-029 states the keep-or-remove measure the trial is run to
+  answer, not to assume.
 
 **Delegated, recorded `proposed`, awaiting the owner's acceptance
 (ENS-WORKFLOW-001 FR-020).** Each is a call taken at the default §6 is
@@ -151,7 +165,7 @@ blocks adoption or the implementing PR.
 
 **Open, needing a fact, an account or a sign-off only the owner holds:
 none.** Every question this unit raised is either a requirement in §6 or
-one of the six records above.
+one of the seven records above.
 
 ### 0.5 What the implementing PR may not quietly widen
 
@@ -171,10 +185,11 @@ one of the six records above.
 - No posting path and no new GitHub write. `gsp paraphrase` reads and
   writes one local file; `libexec/gsp-review-io` gains nothing and is
   not touched, and no round is created or counted (FR-018).
-- No new step in `gsp define`, `gsp specnew`, `gsp specreview`,
-  `gsp specloop`, `gsp feature` or `gsp loop`, and no new `gsp ready`
-  condition. The operator runs `gsp paraphrase`, or no one does
-  (FR-017 item 5).
+- No new step in `gsp define`, `gsp specnew`, `gsp specloop`,
+  `gsp feature` or `gsp loop`, and no new `gsp ready` condition. The
+  operator runs `gsp paraphrase`, or no one does (FR-017 item 5) —
+  except that `gsp specreview` gains the one step §6.11 FR-027 states,
+  and only when `GSP_SPECQ_COMPREHENSION_FIRST=1` (off by default).
 
 ## 1. Purpose
 
@@ -225,6 +240,19 @@ project. The value lands on the *owner's* merge read rather than on an
 agent's, because agents already get reading packs (`bin/gsp:4618`,
 `:4649`) and a pack is exactly the context this read is defined by not
 having.
+
+**A fifth ask, carried here by amendment (v1.0.5).** Owner decision,
+2026-12-16 (ADOPT), on the orchestrator landscape review of the same
+date: 27 of the 63 goose-config PRs merged in the four weeks before it
+were specs, and spec-review rounds are where much of that loop's time
+goes. A document a fresh reader cannot follow produces findings that
+are really comprehension failures, reached the slow way — a full round
+— when §6.8's reader already exists and is cheaper. §6.11 reuses it as
+a trial: run once, before the first full spec-review round, behind one
+variable that is off by default; the answer the trial owes is whether
+rounds actually drop, not whether the idea sounds right. The owner's
+own confidence in it is low, and the document says so rather than
+implying otherwise.
 
 ## 2. Evidence
 
@@ -504,6 +532,51 @@ no change to either. It needs no manifest line either:
 and `sync-goose-config:206`/`:213` export them, which is exactly why
 only the non-YAML skeleton needs the manifest route (FR-007).
 
+**The paragraphs below, added for §6.11, are measured 2026-12-17
+against this worktree's base commit.**
+
+**The brief's own figure is close but not exact — a correction.** The
+problem statement's "27 of 63 merged goose-config PRs in four weeks
+were specs" is re-measured 2026-12-17 against `gh pr list --repo
+agabuza/goose-config --state merged --search "merged:>=2026-11-19"`,
+filtered to a `spec/*` head branch: 27 of **60**, not 63. The
+numerator the brief named is exact; only the denominator moves. Either
+figure puts spec PRs at roughly 45% of the merge volume this trial
+means to make cheaper to review.
+
+**The brief says "usage ledger"; that table carries no PR or round.**
+ENS-GSP-TELE-001 §2 states plainly that "Goose's own `usage_ledger`...
+[carries] no PR, a round number or a run id", so a mean rounds-to-READY
+figure is not computable from it. What already carries both is the
+source ENS-GSP-METRICS-001's Family C reads for its own `C1`, "rounds
+to READY, distribution": `case/pr<N>.json` and the round files beside
+it. FR-029 measures from there instead and says why, rather than
+building a second reader of a table that cannot answer the question.
+
+**`gsp specreview` already execs the one arm that would carry a new
+step.** `bin/gsp:10284-10288` (`specreview)`): it sets
+`GSP_SPEC_SIDE_REVIEW`, `GSP_REVIEW_RECIPE=spec-review` and the two
+model overrides, then `exec "$0" review "$@"`. A step run before that
+`exec`, inside the `specreview)` arm itself, sees the PR argument before
+`review` does and can halt before any worktree, clone or round is
+created — the same ordering FR-003 and ENS-GSP-QUOTA-001 FR-010 already
+use for a halt that must precede setup.
+
+**The one-call cap is already enforced by an existing file, for free.**
+FR-017 item 2 already writes `$GSP_CACHE/paraphrase-<id>.md`, keyed to
+the document (OD-GSP-SPECQ-001-005), and nothing today deletes it
+between runs. A step that checks the file's existence before calling
+`gsp paraphrase` therefore calls it at most once per document with no
+new state of its own — the same file, read instead of written, is the
+trial's whole budget enforcement.
+
+**ENS-GSP-INDEP-001's checking-role list already names
+`spec-paraphrase`.** `bin/gsp:2317-2318` (`INDEP_CHECKING_ROLES`)
+includes it today, so the independence rung filter FR-019 made
+conditional already applies to every `gsp paraphrase` call, including
+the one §6.11 adds. §6.11 states no new conditional of its own: FR-019
+already covers it.
+
 ## 3. Scope
 
 In scope: one new file `recipes/templates/spec-skeleton.md`; in
@@ -541,6 +614,13 @@ dropping the retired OWNER-routing sentences that follow row 3
 sentence word for word; and the corresponding case in `tests/specq`.
 That edit is the implementing PR's, not this one's (below).
 
+Also in scope, from v1.0.5: in `bin/gsp`'s `specreview)` arm, the one
+pre-round-1 call to `gsp paraphrase`, gated by
+`GSP_SPECQ_COMPREHENSION_FIRST` and by `$GSP_CACHE/paraphrase-<id>.md`
+not already existing (§6.11); no change to `recipes/spec-paraphrase.yaml`
+or to `gsp paraphrase` itself (FR-016–FR-021, unchanged); and the
+corresponding cases in `tests/specq`.
+
 Out of scope: `recipes/spec-author.yaml`,
 `recipes/spec-review-amendment.yaml`, `recipes/spec-verify.yaml`,
 `recipes/intake.yaml` and every other recipe; the review response schema
@@ -567,6 +647,13 @@ itself. ENS-GSP-FREEZE-001 guard 1 refuses an implementing PR that
 writes under `specs/`, so the recipe edit FR-012 now owes is a
 follow-up implementing PR, built after this document merges, never a
 line in this specification PR.
+
+Also out of scope, from v1.0.5: `gsp paraphrase`'s own behaviour
+(FR-016–FR-021); any change to its cache file's shape or key
+(OD-GSP-SPECQ-001-005); `gsp specloop`, `gsp define`, `gsp specnew`,
+`gsp feature` and `gsp loop`, none of which gain a step; and computing
+FR-029's measure from `usage_ledger` directly, which ENS-GSP-TELE-001
+§2 shows cannot carry it (§2, this unit).
 
 ## 4. Alternatives considered
 
@@ -669,6 +756,41 @@ The rows below belong to §6.9, added by v1.0.3.
   rows proportional to the number of registered worktrees, drowning
   `gsp incidents summary`'s count for every other failure class.
   *Rejected by drafter (proposed).*
+
+The rows below belong to §6.11, added by v1.0.5.
+
+- **Make the comprehension-first step permanent, not a trial.** The
+  owner's own confidence in it is low, and nothing in this corpus
+  measures whether a paraphrase read actually shortens a round. *Rejected
+  by owner* (OD-GSP-SPECQ-001-006: a trial, decided by the evidence
+  FR-029 gathers, not assumed up front).
+- **Add a second model call that diffs the paraphrase against the
+  document.** The brief's own constraint is one extra call per spec PR
+  at most, and §6.8's recipe already produces the mismatch signal in its
+  third and fourth headings — a section it could not restate, a term it
+  flagged — so a second call would buy nothing a deterministic read of
+  the first call's own output does not already give. *Rejected by
+  owner.*
+- **Run the step inside `gsp specpr`'s own writer call.** The writer is
+  the model that wrote the document; a self-paraphrase has the same
+  independence problem FR-019 names for `gsp paraphrase` itself, and
+  `specreview` is where ENS-WORKFLOW-001 already puts the first checking
+  read. *Rejected by drafter (proposed).*
+- **Give the step its own cache file instead of reusing
+  `$GSP_CACHE/paraphrase-<id>.md`.** It would need its own one-call
+  guard built from nothing; the existing file already proves the call
+  happened, for the same document, for free. *Rejected by drafter
+  (proposed)* — the cost this reuse accepts is recorded in §5.
+- **Have the author-fix step re-invoke `gsp specpr` automatically on the
+  paraphrase's output.** That is a second model call per spec PR,
+  breaking the brief's own one-call constraint; the operator decides
+  whether anything is worth a hand-typed `specpr` amendment instead.
+  *Rejected by owner.*
+- **Measure the trial from `usage_ledger` directly, as the brief first
+  named it.** That table carries no PR or round column (§2), so the
+  figure FR-029 needs is not in it. *Corrected, not rejected* — FR-029
+  reads the case and round files ENS-GSP-METRICS-001's `C1` already
+  reads instead.
 
 ## 5. Risks and failure modes
 
@@ -787,6 +909,39 @@ The rows below belong to §6.9, added by v1.0.3.
   is extended. **Accepted** — the comment already says "plus the kinds
   later units added of their own" and names three; `tests/specq` is the
   gate on FR-025's row, not that comment.
+
+The rows below belong to §6.11, added by v1.0.5.
+
+- **The trial measures nothing, because rounds are driven by factual
+  findings a paraphrase cannot see.** Noticed by: the owner, reading
+  FR-029's comparison after the stated number of PRs and seeing no
+  drop. **Accepted, and the point of the trial** — OD-GSP-SPECQ-001-006
+  records the owner's own low confidence; FR-029's removal clause is
+  what makes a null result actionable instead of ignored.
+- **The marker file is satisfied by an owner's own manual `gsp
+  paraphrase` run for an unrelated purpose, so round 1's step silently
+  does not run for that PR.** Noticed by: nobody — the file looks the
+  same either way. **Accepted** — both reads are of the same document
+  and produce the same file; a second real paraphrase would be
+  redundant, not wrong, and OD-GSP-SPECQ-001-005 already keys the file
+  to the document for this reason.
+- **The operator has to call `gsp specreview <pr>` twice on a PR's first
+  round: once to trigger the comprehension step, once to run the real
+  round after fixing what it found.** Noticed by: the operator, each
+  time. **Accepted and bounded** — the second call's own gate is a local
+  file-existence check, not a model call or a network request, so it
+  costs seconds; FR-029 measures in rounds, which this does not change.
+- **A false sense of thoroughness: the paraphrase says nothing is
+  unclear, and the real round still finds comprehension gaps.** Noticed
+  by: the reviewer, in round 1. **Accepted** — §6.8's own §5 already
+  accepts that no test can grade a paraphrase's fidelity; this trial
+  inherits that limit rather than adding a new one.
+- **Scoping FR-029's measure to "spec PRs" by the `spec/` branch
+  convention misses a spec PR opened under a different name.** Noticed
+  by: nobody automated — the convention is followed everywhere in this
+  corpus today (§1, §2) but is not enforced. **Accepted** — a retro
+  measure, not a gate; a misnamed branch is a smaller error than the one
+  the trial exists to detect.
 
 ## 6. Requirements
 
@@ -1596,7 +1751,97 @@ operator who triggered it ever reads.
 `unresolved`, that the row's detail distinguishes the id and the path
 case per FR-024, and that the command's own exit status is non-zero.
 
-### 6.10 Implementing-PR hand-off
+### 6.11 A comprehension-first trial round, gated and measured
+
+| ID | Requirement |
+|---|---|
+| **FR-026** | One variable, off by default; no second way to turn it on. |
+| **FR-027** | `specreview`'s pre-round-1 call to `gsp paraphrase`. |
+| **FR-028** | No GitHub write, no round, at most one call per document. |
+| **FR-029** | The keep-or-remove measure, stated and sourced. |
+
+**FR-026.** `GSP_SPECQ_COMPREHENSION_FIRST` is the one variable. Unset
+or any value other than `1` is off, which is the default; `1` is on.
+There is no flag, no profile default and no second variable that turns
+the step on — a profile that wants it sets this one, the same way
+every other `GSP_*` trial seam in this corpus is read (`GSP_SKEPTIC`,
+`GSP_RETRO`). This unit sets no default for it anywhere, the same
+omission ENS-WORKFLOW-001 §2.4's freeze guards state for themselves:
+off is silence, not a value written here.
+*Acceptance:* `tests/specq` asserts that `gsp specreview <pr>` with
+the variable unset, and with it set to `0` or any non-`1` string,
+never calls `gsp paraphrase` and behaves byte-identically to this
+specification's base commit; and that setting it to `1` is the only
+value that enables FR-027's step.
+
+**FR-027.** The `specreview)` arm of `bin/gsp` (`bin/gsp:10284-10288` at
+this specification's base commit), before its `exec "$0" review "$@"`,
+calls `gsp paraphrase <pr>` exactly once when both are true:
+`GSP_SPECQ_COMPREHENSION_FIRST=1`, and the document FR-017 item 1
+resolves for this PR has no existing
+`$GSP_CACHE/paraphrase-<id>.md` (FR-017 item 2; OD-GSP-SPECQ-001-005).
+When it runs, `specreview` prints the paraphrase's path and a line
+naming the next step — fix what it found with `gsp specpr`, or re-run
+`gsp specreview <pr>` to proceed — and exits 0 without entering the
+review arm. When either condition is false, `specreview` execs
+`review` exactly as it does today, with no added call and no added
+delay.
+
+This is round 1's step and no other round's: by round 2 the file FR-027
+checks for already exists from round 1's own write, so the check never
+fires again for the same document. It is a call to the existing `gsp
+paraphrase <pr>` command, not a second recipe and not a change to
+`recipes/spec-paraphrase.yaml` — FR-016 through FR-021 govern the call
+exactly as they govern an operator's own manual one (§3).
+*Acceptance:* `tests/specq` asserts, with `goose` and `gh` shimmed,
+that `gsp specreview <pr>` under `GSP_SPECQ_COMPREHENSION_FIRST=1` on a
+PR whose document has no paraphrase file calls `gsp paraphrase <pr>`
+once, writes the same `$GSP_CACHE/paraphrase-<id>.md` FR-017 defines,
+prints its path, and makes no further `goose` call in that invocation;
+that a second `gsp specreview <pr>` call against the same fixture,
+paraphrase file now present, makes no `gsp paraphrase` call and reaches
+the `review` exec; and that `review`'s own round-1 invocation runs with
+no change to its arguments either way.
+
+**FR-028.** The step FR-027 adds inherits FR-018's guarantees without
+restating them: it is a call to `gsp paraphrase`, so it makes no
+GitHub write beyond `gh pr view --json files`, publishes nothing
+through `post_review`, and is counted as a round by neither
+`review_rounds_posted` nor `rounds_done` (§0.2, FR-018). Combined with
+FR-027's existence check, a single document receives at most one
+`gsp paraphrase` call across its whole PR lifetime under this step,
+regardless of how many times `gsp specreview` or `gsp specloop` is run
+against it — the one-extra-call bound the owner's request states.
+*Acceptance:* `tests/specq` asserts, with `gh` shimmed to log every
+call, that a full `specreview` → fix → `specreview` cycle under the
+flag logs no `gh` call from the comprehension step beyond `pr view`,
+and that `GSP_CACHE` gains no round file, case file or outbox entry
+from it — the same assertion FR-018 already makes, run again at this
+new call site.
+
+**FR-029.** The measure that decides whether this trial is kept is the
+mean of `C1`, ENS-GSP-METRICS-001 Family C's "rounds to READY"
+figure, computed separately over the 20 spec PRs (head branch
+`spec/*`) that reached READY immediately before
+`GSP_SPECQ_COMPREHENSION_FIRST=1` was first set in the operating
+profile, and the 20 that reach READY after. Both are read from the
+same source `C1` already is — `case/pr<N>.json` and the round files
+beside it — never from `usage_ledger`, which ENS-GSP-TELE-001 §2 shows
+cannot carry a per-PR round count. If the after-mean is not lower than
+the before-mean, the variable, FR-027's call site and this section are
+removed in a follow-up specpr; `recipes/spec-paraphrase.yaml` and `gsp
+paraphrase` are not touched by that removal, because they are
+§6.8's, not §6.11's. This figure is not asserted by `tests/specq`: like
+§8's fourth figure, it is a retro measure, taken once the PRs exist, not
+a fact the gate can check before they do.
+*Acceptance:* the implementing PR's body names the before-window and
+the after-window's first and last spec PR numbers once both are
+available, or states that fewer than 20 had reached READY yet and gives
+the count so far; no `tests/specq` case asserts this requirement, the
+same distinction §5 already draws between a gate-checked fact and one
+only a later retro can answer (§5, "no test can grade sincerity").
+
+### 6.12 Implementing-PR hand-off
 
 Every obligation this document places on the implementing PR's body:
 
@@ -1622,7 +1867,11 @@ Every obligation this document places on the implementing PR's body:
 | §6.9 FR-023 | That a branch argument leaves a path resolution unchanged. |
 | §6.9 FR-024 | The id-case and path-case failure messages, quoted. |
 | §6.9 FR-025 | The new `incidents.log` row, quoted. |
-| §8 | The five success figures, measured on the PR's head. |
+| §6.11 FR-026 | The off-by-default behaviour, unset and `0`. |
+| §6.11 FR-027 | The pre-round-1 call and the round-2-skips-it fixture. |
+| §6.11 FR-028 | The `gh` log showing at most one call per document. |
+| §6.11 FR-029 | Which window is available yet, named by PR number. |
+| §8 | The first five figures, on the PR's head; the sixth, later. |
 
 ## 7. Non-goals
 
@@ -1654,8 +1903,10 @@ Every obligation this document places on the implementing PR's body:
 - Posting the paraphrase anywhere, or reading it back. It is never a
   review round, never a finding, never a `decisions[]` entry and never
   a verdict input (FR-018; ENS-WORKFLOW-001 FR-012, FR-013).
-- Making the paraphrase mandatory: no lane step, no `gsp ready`
-  condition, no gate that runs it (FR-017 item 5, §4).
+- Making the paraphrase mandatory outside the §6.11 trial: no step of
+  `define`, `specnew`, `specloop`, `feature` or `loop`, no `gsp ready`
+  condition, no gate that runs it (FR-017 item 5, FR-026, §4). Inside
+  the trial it is exactly one `specreview` step, off by default.
 - Amending ENS-GSP-INDEP-001 unconditionally, or testing its rung
   filter here. FR-019 states a conditional and an order, and nothing
   else (§3).
@@ -1664,11 +1915,18 @@ Every obligation this document places on the implementing PR's body:
 - Any change to `resolve_spec`'s behaviour for a path argument, or a
   branch argument on any call site other than `gsp specpr` (§6.9,
   FR-022, FR-023).
+- Changing `gsp paraphrase` or `recipes/spec-paraphrase.yaml` themselves
+  (FR-016–FR-021). §6.11 adds a new caller; it changes neither the
+  command nor the recipe it calls.
+- A second model call to compare the paraphrase against the document.
+  The comparison FR-027 relies on is the paraphrase's own third and
+  fourth headings, already produced by the one call FR-028 bounds (§4).
 
 ## 8. Success metric
 
-Five countable figures, each measured on the implementing PR's head and
-stated in its body:
+Six countable figures, each measured on the implementing PR's head and
+stated in its body — the sixth on the §6.11 trial's own schedule,
+never on this PR's:
 
 - **Copies of the skeleton in the repository.** Before: 2
   (`recipes/spec-draft.yaml:99-122`,
@@ -1694,9 +1952,17 @@ stated in its body:
   worktree loop tests a literal path and an id never is one (§2).
   Target: resolves in FR-022's deterministic order, every time,
   asserted by `tests/specq`'s fixtures (FR-022, FR-025).
+- **Mean rounds to READY for spec PRs, with the trial on against with
+  it off.** Before: not measured as its own figure — ENS-GSP-METRICS-001
+  `C1` exists but is not split by the flag's own before/after windows.
+  Target: the after-mean (20 spec PRs) lower than the before-mean (20
+  spec PRs), per FR-029; if it is not, FR-026 through FR-029 are removed
+  (OD-GSP-SPECQ-001-006).
 
 The first, third, fourth and fifth are exact and asserted by
-`tests/specq`. The second counts prompts, not sincerity.
+`tests/specq`. The second counts prompts, not sincerity. The sixth is
+read once 20 spec PRs exist on each side of the flag, never asserted by
+`tests/specq` (§6.11 FR-029).
 
 Deliberately not a metric: whether the alternatives a document records
 are the real ones, and whether the risks it names are the ones that
@@ -1717,7 +1983,8 @@ This specification is satisfied when:
 1. Every requirement in §6 has a case in a new `tests/specq`, sourced
    by `tests/run` the way `install` and `skill` are, running offline —
    no network request, no model call, the same result with `gh` and
-   `goose` made to fail (FR-015).
+   `goose` made to fail (FR-015) — except FR-029, which §6.11 and §8
+   both state is a retro measure, never a gate case.
 2. `env -i HOME=<home> PATH=<path> bash tests/run` exits 0.
 3. Every recipe under `recipes/` still parses as YAML, and
    `gsp-recipe-lint --recipes recipes --registry libexec/models.json`
@@ -1767,5 +2034,19 @@ This specification is satisfied when:
     whether it was read as an id or a path; and exactly one
     `incidents.log` row is written before `resolve_spec` exits
     non-zero (FR-022, FR-023, FR-024, FR-025).
+16. `GSP_SPECQ_COMPREHENSION_FIRST` is off by default, and `gsp
+    specreview` is byte-identical to this specification's base commit
+    whenever it is unset or not `1` (FR-026).
+17. When it is `1`, `gsp specreview`'s first call on a document calls
+    `gsp paraphrase` exactly once, never again for the same document,
+    makes no GitHub write beyond `gh pr view --json files`, and is
+    counted as a round by neither `review_rounds_posted` nor
+    `rounds_done` (FR-027, FR-028).
+18. Neither `gsp paraphrase` nor `recipes/spec-paraphrase.yaml` changes
+    behaviour (FR-016–FR-021 unchanged); §6.11 adds one new caller and
+    nothing else.
+19. The implementing PR's body names FR-029's before/after spec-PR
+    windows where they exist yet, or the count so far, and states that
+    no `tests/specq` case asserts FR-029 (§8, FR-029).
 
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.6

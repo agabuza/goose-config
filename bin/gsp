@@ -5396,6 +5396,21 @@ spec_id_of() {
     's/^\*\*(Specification|Document) ID:\*\*[[:space:]]*//p' | head -1)
   printf '%s\n' "${id%"${id##*[![:space:]]}"}"
 }
+# ENS-GSP-SPECQ-001 FR-017 item 2, in ONE place: the paraphrase's file is
+# keyed to the DOCUMENT - its own stated id, slugged the way `research`
+# slugs a subject (OD-GSP-SPECQ-001-005) - so the same document reached
+# through its PR and through its path writes one file. §6.11's
+# pre-round-1 check READS the path the `paraphrase` arm WRITES, and the
+# trial's whole one-call budget is that the two agree (FR-028), so the
+# slug formula lives here rather than once per caller.
+# paraphrase_out <document-text> <fallback-key> -> $CACHE/paraphrase-<id>.md
+paraphrase_out() {
+  local id slug
+  id=$(printf '%s\n' "$1" | spec_id_of)
+  slug=$(printf '%s' "${id:-$2}" | tr '[:upper:]' '[:lower:]' \
+         | tr -cs 'a-z0-9' '-' | sed 's/^-*//;s/-*$//' | cut -c1-40)
+  printf '%s\n' "$CACHE/paraphrase-$slug.md"
+}
 find_spec_in_ref() { # find_spec_in_ref <name|id|path> <git-ref> -> repo-relative path
   local want=$1 ref=$2 p base id hits=""
   want=${want#./}; want=${want#"$MAIN"/}; want=${want#"$ORIGPWD"/}
@@ -9301,9 +9316,7 @@ paraphrase)
   # (OD-GSP-SPECQ-001-005). A document that states no id falls back to
   # `pr<N>` for the PR form and to the file's base name for the other.
   pdocid=$(printf '%s\n' "$pdoc" | spec_id_of)
-  pslug=$(printf '%s' "${pdocid:-$pfall}" | tr '[:upper:]' '[:lower:]' \
-          | tr -cs 'a-z0-9' '-' | sed 's/^-*//;s/-*$//' | cut -c1-40)
-  pout="$CACHE/paraphrase-$pslug.md"
+  pout=$(paraphrase_out "$pdoc" "$pfall")
   note "paraphrase: $pf${pdocid:+ ($pdocid)} -> $pout"
   # FR-017 item 3: the WRAPPER writes the file, the agent cannot. The
   # recipe has no tools and therefore no `outfile` parameter, so this is
@@ -10272,6 +10285,57 @@ specreview)
   [[ -n ${GSP_SPEC_REVIEW_MODEL:-${GSP_REVIEW_MODEL:-}} ]] \
     && _sr+=(--model "${GSP_SPEC_REVIEW_MODEL:-$GSP_REVIEW_MODEL}")
   quota_lane_gate spec-review "${_sr[@]}" --tag "pr${1:-}"
+  # ENS-GSP-SPECQ-001 §6.11, the comprehension-first trial round.
+  #
+  # FR-026: one variable, and `1` is the only value that turns it on.
+  # Unset is the default and the silence ENS-WORKFLOW-001 §2.4 keeps for
+  # a seam nothing here writes a default for - the way GSP_RETRO and
+  # GSP_SKEPTIC are read. There is no flag and no second name.
+  #
+  # FR-027: it runs HERE, inside this arm and before the `exec` below,
+  # for the reason FR-003 and ENS-GSP-QUOTA-001 FR-010 put a halt before
+  # setup - this arm sees the PR argument before `review` does, so the
+  # step precedes every clone, worktree and round. It sits after the
+  # lane gate above because a lane whose rungs are all spent must not
+  # pay for a read it cannot follow with a round either.
+  #
+  # FR-028: the step is a CALL to `gsp paraphrase`, not a second recipe
+  # and not a change to one (§7), so it inherits FR-018 whole: no
+  # post_review, no GitHub write but the read-only `pr view --json
+  # files` below and the arm's own, and a round counted by neither
+  # review_rounds_posted nor rounds_done. At most one call per DOCUMENT,
+  # enforced by the file FR-017 item 2 already writes and nothing
+  # deletes (OD-GSP-SPECQ-001-005): round 1 writes it, and every later
+  # round - of this lane or `gsp specloop`'s - finds it and execs
+  # straight through.
+  if [[ ${GSP_SPECQ_COMPREHENSION_FIRST:-} == 1 ]]; then
+    cfrel=$(gh pr view "$1" --repo "$REPO" --json files \
+              --jq '.files[].path' 2>/dev/null | governing_specs | head -1) \
+      || true
+    cfout=""
+    if [[ -n ${cfrel:-} ]] && cffile=$(resolve_spec "$cfrel" 2>/dev/null); then
+      cfout=$(paraphrase_out "$(cat "$cffile")" "pr$1")
+    fi
+    # A PR whose diff carries no governing document, or one this
+    # worktree cannot resolve, has nothing to paraphrase: the arm execs
+    # exactly as it does with the variable unset. This unit adds a
+    # caller; it refuses no review (§3).
+    if [[ -n $cfout && ! -e $cfout ]]; then
+      note "comprehension-first: reading $cfrel before round 1 (FR-027)"
+      "$0" paraphrase "$1"
+      # The path on stdout is this invocation's own last line, named
+      # from the path the GATE computed rather than read back off the
+      # child, so the two agreeing is visible: the arm prints the same
+      # line twice, and a slug that drifted would print two. The next
+      # step is named rather than left to be guessed - round 1 itself is
+      # the re-run, and the file now exists, so the check above cannot
+      # fire for this document again.
+      printf '%s\n' "$cfout"
+      note "fix what it found with 'gsp specpr', or re-run" \
+           "'gsp specreview $1' to proceed to round 1."
+      exit 0
+    fi
+  fi
   # ENS-GSP-FREEZE-001 §5.3: the specification side, where editing
   # `specs/` is the point, so guard 1 does not run here. This arm owns
   # no guard call to omit - it `exec`s the `review` arm, which does own
@@ -11812,6 +11876,13 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            96000 for spec-author/pr-fix/spec-write, 160000 for
                            spec-review/spec-verify/pr-review/impl
      GSP_RETRO=1           run the per-command retrospective (off by default)
+     GSP_SPECQ_COMPREHENSION_FIRST=1  read the document in plain language
+                           before spec-review round 1 (off by default; `1` is
+                           the only value that turns it on). gsp specreview
+                           calls gsp paraphrase once per document, prints
+                           that file's path and stops; the re-run is round 1.
+                           A trial, kept or removed on
+                           ENS-GSP-SPECQ-001 FR-029's measure
      GSP_RETRO_LEDGER_DAYS=<n>     window for $GSP_CACHE/retro/ledger.tsv
                            (default 30); older rows are dropped on append
      GSP_RETRO_REPORT_BYTES=<n>    how much of the deterministic retro
