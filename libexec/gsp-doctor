@@ -1,0 +1,461 @@
+#!/usr/bin/env python3
+"""The read-only reaper (ENS-GSP-PROV-001 FR-016..FR-023).
+
+`gsp doctor [--fix]` reports five headings - zombie worktrees, zombie
+review clones, zombie lane run directories, stale locks, install
+status - and `--fix` performs exactly the removals the same report
+would have listed. Selection, the batched PR-state join and the
+liveness read live here (house rule H-02); the shell prints nothing of
+its own.
+
+Two calls carry every fact: ONE `gh pr list` (FR-011's own
+`GSP_CLEAN_SYNC_LIMIT` cap, reused) and ONE `gsp-cockpit snapshot
+--json`. There is no `kill`, no `/proc` read and no `pid` file opened
+anywhere in this module: cockpit's three-way corroboration
+(`health_of`) is the single liveness fact (FR-020). FR-011's lock rule
+is reached by CALLING `libexec/gsp-clean sweep --locks`, never by
+restating it (FR-021), and the install heading composes
+`sync-goose-config --check`'s manifest rows alone (FR-022).
+
+  report  --main --repo --reviews --cache --cockpit --clean-lib
+          [--fix]
+      The five headings, in FR-016's order, on stdout.
+
+  clones  --main --repo --reviews --cockpit [--fix]
+      FR-019's selection alone, so `clean)`'s bare sweep adopts the
+      same age-gated, dirty-tree-protected rule rather than its own
+      unconditional `rm -rf`. Audit lines go to stderr, where `note`
+      already puts them; every removed clone's PR number goes to
+      stdout so the shell can retire that PR's headroot caches too.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime
+
+RE_CLONE = re.compile(r'^review-pr(\d+)$')
+RE_OLD = re.compile(r'^.*\.old\.\d+$')
+# FR-022: the two manifest-comparison verdicts `sync-goose-config
+# --check` prints, and the only lines of its output this heading reads.
+RE_MANIFEST = re.compile(r'^(\S+)\t(missing|content-differs)$')
+TERMINAL = ("MERGED", "CLOSED")
+# FR-026 (ENS-GSP-QUOTA-001): `flock -E`'s own "could not take it"
+# code, chosen because no git command returns it, so a 30 s timeout is
+# never read back as the git command's own refusal.
+LOCK_CONFLICT = 75
+# FR-020: the four lifecycle values the clause names - cockpit's three
+# terminal ones plus `orphaned`, the litter class this unit retires.
+DONE_LIFECYCLES = ("finished", "needs-owner", "failed", "orphaned")
+
+
+def stale_hours() -> int:
+    """FR-011's variable and default, reused rather than renamed."""
+    raw = os.environ.get("GSP_CLEAN_STALE_HOURS", "48")
+    return int(raw) if raw.isdigit() else 48
+
+
+def sync_limit() -> int:
+    """FR-011's cap, reused under its existing name."""
+    raw = os.environ.get("GSP_CLEAN_SYNC_LIMIT", "500")
+    return int(raw) if raw.isdigit() else 500
+
+
+def run_code(argv: list, cwd: str = None) -> tuple:
+    """(ok, stdout, exit code); the code is None when the command
+    could not be launched at all."""
+    try:
+        proc = subprocess.run(
+            argv, cwd=cwd, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, encoding="utf-8")
+    except OSError:
+        return (False, "", None)
+    return (proc.returncode == 0, proc.stdout, proc.returncode)
+
+
+def run_out(argv: list, cwd: str = None) -> tuple:
+    """(ok, stdout) for one command; ok is False on any failure."""
+    ok, raw, _code = run_code(argv, cwd)
+    return (ok, raw)
+
+
+def git_out(repo: str, args: list) -> tuple:
+    return run_out(["git", "-C", repo, *args])
+
+
+def main_locked(cache: str, repo: str, args: list) -> tuple:
+    """FR-026 (ENS-GSP-QUOTA-001) for a REMOVAL of the same metadata:
+    `$GSP_CACHE/gsp-main.lock`, taken immediately before this one git
+    command, released after it, and fail-open past 30 s.
+    """
+    if not os.access(cache, os.W_OK):
+        return git_out(repo, args)
+    ok, raw, code = run_code([
+        "flock", "-w", "30", "-E", str(LOCK_CONFLICT),
+        os.path.join(cache, "gsp-main.lock"),
+        "git", "-C", repo, *args])
+    if code is None or code == LOCK_CONFLICT:
+        return git_out(repo, args)
+    return (ok, raw)
+
+
+def pr_rows(repo: str) -> tuple:
+    """ONE batched `gh pr list` -> (by_number, by_branch).
+
+    `by_branch` keeps the NEWEST PR per head branch, which is
+    `closed_pr()`'s own `max_by(.number)` rule rather than a second
+    one. A branch or number absent from both maps is `unresolved`.
+    """
+    ok, raw = run_out([
+        "gh", "pr", "list", "--repo", repo, "--state", "all",
+        "--json", "headRefName,number,state,mergedAt,closedAt",
+        "--limit", str(sync_limit())])
+    if not ok:
+        return ({}, {})
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return ({}, {})
+    if not isinstance(data, list):
+        return ({}, {})
+    by_number: dict = {}
+    by_branch: dict = {}
+    for row in data:
+        if not isinstance(row, dict):
+            continue
+        num = row.get("number")
+        if not isinstance(num, int):
+            continue
+        by_number[num] = row
+        head = row.get("headRefName")
+        if not head:
+            continue
+        prev = by_branch.get(head)
+        if prev is None or num > prev["number"]:
+            by_branch[head] = row
+    return (by_number, by_branch)
+
+
+def hours_since(stamp) -> float:
+    """Hours since an ISO 8601 instant, or -1 when it states none."""
+    if not isinstance(stamp, str) or not stamp:
+        return -1.0
+    text = stamp[:-1] + "+00:00" if stamp.endswith("Z") else stamp
+    try:
+        when = datetime.fromisoformat(text)
+    except ValueError:
+        return -1.0
+    if when.tzinfo is None:
+        when = when.astimezone()
+    return (time.time() - when.timestamp()) / 3600.0
+
+
+def older_than(path: str, hours: int) -> bool:
+    try:
+        return (time.time() - os.path.getmtime(path)) > hours * 3600
+    except OSError:
+        return False
+
+
+def value_of(stream: dict, field: str):
+    """One snapshot value, which always arrives as {value, grade}."""
+    cell = stream.get(field)
+    return cell.get("value") if isinstance(cell, dict) else None
+
+
+def snapshot(cockpit: str) -> dict:
+    """THE one `snapshot --json` call. Shared by FR-017, FR-019 and
+    FR-020, so no class probes liveness a second time."""
+    if not cockpit or not os.path.isfile(cockpit):
+        return {}
+    ok, raw = run_out([sys.executable, cockpit, "snapshot", "--json"])
+    if not ok:
+        return {}
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def iter_streams(doc: dict):
+    for project in doc.get("projects") or []:
+        for run in project.get("runs") or []:
+            for stream in run.get("streams") or []:
+                if isinstance(stream, dict):
+                    yield stream
+
+
+def live_dirs(doc: dict) -> set:
+    """FR-017/FR-019: the `cwd` of every stream whose health is
+    anything other than `dead`. A directory in this set is another
+    session's live lane, and is never removed under either form."""
+    out = set()
+    for stream in iter_streams(doc):
+        if value_of(stream, "health") == "dead":
+            continue
+        cwd = value_of(stream, "cwd")
+        if cwd:
+            out.add(os.path.realpath(cwd))
+    return out
+
+
+def clean_tree(path: str) -> bool:
+    """`git status --porcelain` printing nothing. A path git cannot
+    answer for is NOT reported clean: FR-017 forbids removing a dirty
+    tree, so an unanswerable one is treated as dirty."""
+    ok, text = git_out(path, ["status", "--porcelain"])
+    return ok and text.strip() == ""
+
+
+def judge(row, path: str, live: set, hours: int) -> tuple:
+    """FR-017's four-part rule, shared verbatim with FR-019.
+
+    Returns (reason, removable); a kept artifact's reason names the
+    FIRST condition that failed, so the report is never silent about
+    why something survived (FR-023).
+    """
+    if row is None:
+        return ("unresolved", False)
+    state = str(row.get("state") or "").upper()
+    if state not in TERMINAL:
+        return ("PR still open", False)
+    key = "mergedAt" if state == "MERGED" else "closedAt"
+    if hours_since(row.get(key)) <= hours:
+        return ("not yet %d hours past merge/close" % hours, False)
+    if not clean_tree(path):
+        return ("dirty tree", False)
+    if os.path.realpath(path) in live:
+        return ("live lane", False)
+    return (state.lower(), True)
+
+
+def say(out, path: str, reason: str, removed: bool, fix: bool) -> None:
+    """FR-013's style, one line per artifact (FR-023)."""
+    if not removed:
+        verb = "kept"
+    else:
+        verb = "removed" if fix else "would remove"
+    out.write("gsp: %s %s (%s)\n" % (verb, path, reason))
+
+
+def worktree_list(main: str) -> list:
+    """Every worktree `git worktree list --porcelain` registers other
+    than `$MAIN`, read in bulk - the pattern `worktree_for_pr()`
+    already parses one branch at a time."""
+    ok, text = git_out(main, ["worktree", "list", "--porcelain"])
+    if not ok:
+        return []
+    rows, path, branch = [], None, None
+    for line in text.splitlines() + [""]:
+        if line.startswith("worktree "):
+            if path:
+                rows.append((path, branch))
+            path, branch = line[len("worktree "):], None
+        elif line.startswith("branch refs/heads/"):
+            branch = line[len("branch refs/heads/"):]
+        elif not line.strip() and path:
+            rows.append((path, branch))
+            path, branch = None, None
+    root = os.path.realpath(main)
+    return [(p, b) for p, b in rows if os.path.realpath(p) != root]
+
+
+def sweep_worktrees(out, main, by_branch, live, hours, fix,
+                    cache) -> None:
+    """FR-017 and FR-018."""
+    for path, branch in worktree_list(main):
+        row = by_branch.get(branch) if branch else None
+        reason, gone = judge(row, path, live, hours)
+        if not gone or not fix:
+            say(out, path, reason, gone, fix)
+            continue
+        if not main_locked(cache, main, ["worktree", "remove", path])[0]:
+            say(out, path, "worktree remove refused", False, fix)
+            continue
+        say(out, path, reason, True, fix)
+        # FR-018: a MERGED branch's commits are already in origin's
+        # history under the merge commit, so the local copy is
+        # redundant once the checkout is gone. A CLOSED-but-unmerged
+        # one is unlanded work and keeps its name.
+        if reason == "merged" and branch:
+            main_locked(cache, main, ["branch", "-D", branch])
+
+
+def clone_rows(reviews: str, by_number, live, hours) -> list:
+    """FR-019: `$REVIEWS/review-pr<N>` joined on <N> against the same
+    batched call - the directory name already carries the number, so
+    no `headRefName` lookup is needed."""
+    rows = []
+    for name in sorted(os.listdir(reviews)
+                       if os.path.isdir(reviews) else []):
+        match = RE_CLONE.match(name)
+        if not match:
+            continue
+        path = os.path.join(reviews, name)
+        if not os.path.isdir(path):
+            continue
+        num = int(match.group(1))
+        reason, gone = judge(by_number.get(num), path, live, hours)
+        rows.append((path, num, reason, gone))
+    return rows
+
+
+def sweep_clones(out, rows, fix, numbers=None) -> None:
+    for path, num, reason, gone in rows:
+        if gone and fix:
+            shutil.rmtree(path, ignore_errors=True)
+            if numbers is not None:
+                numbers.write("%d\n" % num)
+        say(out, path, reason, gone, fix)
+
+
+def lane_rows(doc: dict, hours: int, audit: str) -> list:
+    """FR-020: every lane run directory the snapshot names, judged on
+    cockpit's own `health`/`lifecycle` and the directory's mtime."""
+    rows = []
+    for stream in iter_streams(doc):
+        path = stream.get("dir")
+        if not path or (audit and os.path.realpath(path) == audit):
+            continue
+        health = value_of(stream, "health")
+        life = value_of(stream, "lifecycle")
+        if health in ("alive", "unknown") or life in ("running",
+                                                      "starting"):
+            rows.append((path, "live", False))
+            continue
+        if not (health == "dead" or life in DONE_LIFECYCLES):
+            rows.append((path, "unresolved", False))
+            continue
+        if not older_than(path, hours):
+            rows.append((path, "not yet %d hours old" % hours, False))
+            continue
+        rows.append((path, life or health, True))
+    return rows
+
+
+def sweep_lanes(out, rows, fix) -> None:
+    for path, reason, gone in rows:
+        if gone and fix:
+            shutil.rmtree(path, ignore_errors=True)
+            # FR-043 (ENS-GSP-COCKPIT-001) folds `<tag>.old.<digits>`
+            # under the tag, so the attempts go with the stream.
+            parent, tag = os.path.split(path.rstrip(os.sep))
+            for name in sorted(os.listdir(parent)
+                               if os.path.isdir(parent) else []):
+                if name.startswith(tag + ".old.") and RE_OLD.match(name):
+                    shutil.rmtree(os.path.join(parent, name),
+                                  ignore_errors=True)
+        say(out, path, reason, gone, fix)
+
+
+def sweep_locks(out, clean_lib, cache, repo, fix) -> None:
+    """FR-021: FR-011's existing sweep, reprinted verbatim. This unit
+    adds no second lock rule."""
+    if not clean_lib or not os.path.isfile(clean_lib):
+        return
+    argv = [sys.executable, clean_lib, "--cache", cache, "--repo", repo,
+            "sweep", "--locks"]
+    if not fix:
+        argv.append("--dry-run")
+    try:
+        proc = subprocess.run(argv, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True,
+                              encoding="utf-8")
+    except OSError:
+        return
+    for line in proc.stderr.splitlines():
+        if line.strip():
+            out.write(line + "\n")
+
+
+def install_status(out, main: str) -> None:
+    """FR-022: `sync-goose-config --check`'s manifest rows alone.
+
+    `libexec/gsp-drift check` is NOT called: bin/gsp's own
+    command-start banner already printed its "behind origin/main" line
+    on this very invocation, so a second copy would show one fact
+    twice. `--fix` never acts on the install - the live install is
+    written only by `sync-goose-config --install`, which this line
+    names as the command that would act.
+    """
+    sync = os.path.join(os.path.abspath(main), "sync-goose-config")
+    if not os.path.isfile(sync):
+        return
+    _ok, text = run_out([sync, "--check"])
+    for line in text.splitlines():
+        match = RE_MANIFEST.match(line.rstrip())
+        if match:
+            out.write("gsp: dirty %s (%s); run %s --install\n"
+                      % (match.group(1), match.group(2), sync))
+
+
+def cmd_report(args) -> int:
+    """FR-016's five headings. The no-flag form deletes nothing and
+    exits 0 whether or not anything qualified (FR-023)."""
+    out = sys.stdout
+    hours = stale_hours()
+    by_number, by_branch = pr_rows(args.repo)
+    doc = snapshot(args.cockpit)
+    live = live_dirs(doc)
+    audit = os.path.realpath(os.path.join(args.cache,
+                                          "cockpit-audit.log"))
+
+    out.write("zombie worktrees\n")
+    sweep_worktrees(out, args.main, by_branch, live, hours, args.fix,
+                    args.cache)
+    out.write("zombie review clones\n")
+    sweep_clones(out, clone_rows(args.reviews, by_number, live, hours),
+                 args.fix)
+    out.write("zombie lane run directories\n")
+    sweep_lanes(out, lane_rows(doc, hours, audit), args.fix)
+    out.write("stale locks\n")
+    sweep_locks(out, args.clean_lib, args.cache, args.repo, args.fix)
+    out.write("install status\n")
+    install_status(out, args.main)
+    return 0
+
+
+def cmd_clones(args) -> int:
+    """FR-019: the clone selection alone, for `clean)`'s bare sweep."""
+    by_number, _by_branch = pr_rows(args.repo)
+    doc = snapshot(args.cockpit)
+    rows = clone_rows(args.reviews, by_number, live_dirs(doc),
+                      stale_hours())
+    sweep_clones(sys.stderr, rows, args.fix, numbers=sys.stdout)
+    return 0
+
+
+def main(argv: list) -> int:
+    ap = argparse.ArgumentParser(prog="gsp-doctor", description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("report", help="the five headings (FR-016)")
+    p.add_argument("--main", required=True, help="$GSP_MAIN")
+    p.add_argument("--repo", required=True, help="owner/name")
+    p.add_argument("--reviews", required=True, help="$GSP_REVIEWS")
+    p.add_argument("--cache", required=True, help="$GSP_CACHE")
+    p.add_argument("--cockpit", default="", help="libexec/gsp-cockpit")
+    p.add_argument("--clean-lib", default="", help="libexec/gsp-clean")
+    p.add_argument("--fix", action="store_true")
+    p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("clones", help="FR-019's selection alone")
+    p.add_argument("--repo", required=True, help="owner/name")
+    p.add_argument("--reviews", required=True, help="$GSP_REVIEWS")
+    p.add_argument("--cockpit", default="", help="libexec/gsp-cockpit")
+    p.add_argument("--fix", action="store_true")
+    p.set_defaults(func=cmd_clones)
+
+    args = ap.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

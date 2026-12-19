@@ -333,9 +333,26 @@ declare -A SUBCMD_USAGE=(
      writes <lanes-root>/<tag>/launch.json mode 600 before the lane
      starts and whose failure the launcher ignores (FR-003)."
   [clean]="usage: gsp clean [<pr> | --locks|--states|--ledgers [--dry-run]]
-     Bare: review clones for PRs that are no longer open, plus any --help
-     stray. With a PR: that PR's clone, round files, locks and case file.
+     Bare: review clones whose PR is done, past GSP_CLEAN_STALE_HOURS and
+     clean, plus any --help stray. With a PR: that PR's clone, round
+     files, locks and case file.
      The class flags never combine with a PR number."
+  [doctor]="usage: gsp doctor [--fix]
+     ENS-GSP-PROV-001 §4.5: a read-only report under five headings -
+     zombie worktrees, zombie review clones, zombie lane run
+     directories, stale locks, install status. An artifact is a zombie
+     when its PR is MERGED or CLOSED, more than GSP_CLEAN_STALE_HOURS
+     past that merge/close, its tree is clean and no live lane's cwd
+     names it; a kept one is reported with the first condition that
+     failed. Liveness is read from 'gsp cockpit snapshot --json'
+     alone - no second pid probe (FR-020).
+       (bare)   list only; nothing is removed, exit 0 either way
+       --fix    perform exactly those removals, and delete a removed
+                MERGED worktree's local branch too (FR-018). An OPEN,
+                unresolved or live artifact is never removed, and the
+                install heading is report-only: only
+                'sync-goose-config --install' writes the install.
+     Local and free but for one 'gh pr list' call."
 )
 # subcmd_help <cmd> <first-arg>: -h/--help prints that subcommand's usage
 # lines and exits 0, before the subcommand does anything at all.
@@ -4888,6 +4905,17 @@ if [[ -z $RETRO_LEDGER_LIB ]]; then
     if [[ -r $_k ]]; then RETRO_LEDGER_LIB=$_k; break; fi
   done
 fi
+# §4.5 (FR-016): the fourth helper of the same unit - the read-only
+# reaper's worktree/review-clone/lane-directory selection and its
+# batched PR-state join. Resolved and invoked exactly like the three
+# above, with a GSP_DOCTOR_LIB override of its own.
+DOCTOR_LIB=${GSP_DOCTOR_LIB:-}
+if [[ -z $DOCTOR_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-doctor" \
+            "$HOME/.local/libexec/gsp-doctor"; do
+    if [[ -r $_k ]]; then DOCTOR_LIB=$_k; break; fi
+  done
+fi
 # ENS-GSP-INSTALL-001 FR-010: `status` parses its one `gh pr list`
 # capture through gsp-status-prs (house rule H-02), resolved the same
 # two-location way as every helper above it, minus the per-helper
@@ -5579,6 +5607,21 @@ spec_id_of() {
   id=$(sed -n -E \
     's/^\*\*(Specification|Document) ID:\*\*[[:space:]]*//p' | head -1)
   printf '%s\n' "${id%"${id##*[![:space:]]}"}"
+}
+# ENS-GSP-SPECQ-001 FR-017 item 2, in ONE place: the paraphrase's file is
+# keyed to the DOCUMENT - its own stated id, slugged the way `research`
+# slugs a subject (OD-GSP-SPECQ-001-005) - so the same document reached
+# through its PR and through its path writes one file. §6.11's
+# pre-round-1 check READS the path the `paraphrase` arm WRITES, and the
+# trial's whole one-call budget is that the two agree (FR-028), so the
+# slug formula lives here rather than once per caller.
+# paraphrase_out <document-text> <fallback-key> -> $CACHE/paraphrase-<id>.md
+paraphrase_out() {
+  local id slug
+  id=$(printf '%s\n' "$1" | spec_id_of)
+  slug=$(printf '%s' "${id:-$2}" | tr '[:upper:]' '[:lower:]' \
+         | tr -cs 'a-z0-9' '-' | sed 's/^-*//;s/-*$//' | cut -c1-40)
+  printf '%s\n' "$CACHE/paraphrase-$slug.md"
 }
 find_spec_in_ref() { # find_spec_in_ref <name|id|path> <git-ref> -> repo-relative path
   local want=$1 ref=$2 p base id hits=""
@@ -9498,9 +9541,7 @@ paraphrase)
   # (OD-GSP-SPECQ-001-005). A document that states no id falls back to
   # `pr<N>` for the PR form and to the file's base name for the other.
   pdocid=$(printf '%s\n' "$pdoc" | spec_id_of)
-  pslug=$(printf '%s' "${pdocid:-$pfall}" | tr '[:upper:]' '[:lower:]' \
-          | tr -cs 'a-z0-9' '-' | sed 's/^-*//;s/-*$//' | cut -c1-40)
-  pout="$CACHE/paraphrase-$pslug.md"
+  pout=$(paraphrase_out "$pdoc" "$pfall")
   note "paraphrase: $pf${pdocid:+ ($pdocid)} -> $pout"
   # FR-017 item 3: the WRAPPER writes the file, the agent cannot. The
   # recipe has no tools and therefore no `outfile` parameter, so this is
@@ -10469,6 +10510,57 @@ specreview)
   [[ -n ${GSP_SPEC_REVIEW_MODEL:-${GSP_REVIEW_MODEL:-}} ]] \
     && _sr+=(--model "${GSP_SPEC_REVIEW_MODEL:-$GSP_REVIEW_MODEL}")
   quota_lane_gate spec-review "${_sr[@]}" --tag "pr${1:-}"
+  # ENS-GSP-SPECQ-001 §6.11, the comprehension-first trial round.
+  #
+  # FR-026: one variable, and `1` is the only value that turns it on.
+  # Unset is the default and the silence ENS-WORKFLOW-001 §2.4 keeps for
+  # a seam nothing here writes a default for - the way GSP_RETRO and
+  # GSP_SKEPTIC are read. There is no flag and no second name.
+  #
+  # FR-027: it runs HERE, inside this arm and before the `exec` below,
+  # for the reason FR-003 and ENS-GSP-QUOTA-001 FR-010 put a halt before
+  # setup - this arm sees the PR argument before `review` does, so the
+  # step precedes every clone, worktree and round. It sits after the
+  # lane gate above because a lane whose rungs are all spent must not
+  # pay for a read it cannot follow with a round either.
+  #
+  # FR-028: the step is a CALL to `gsp paraphrase`, not a second recipe
+  # and not a change to one (§7), so it inherits FR-018 whole: no
+  # post_review, no GitHub write but the read-only `pr view --json
+  # files` below and the arm's own, and a round counted by neither
+  # review_rounds_posted nor rounds_done. At most one call per DOCUMENT,
+  # enforced by the file FR-017 item 2 already writes and nothing
+  # deletes (OD-GSP-SPECQ-001-005): round 1 writes it, and every later
+  # round - of this lane or `gsp specloop`'s - finds it and execs
+  # straight through.
+  if [[ ${GSP_SPECQ_COMPREHENSION_FIRST:-} == 1 ]]; then
+    cfrel=$(gh pr view "$1" --repo "$REPO" --json files \
+              --jq '.files[].path' 2>/dev/null | governing_specs | head -1) \
+      || true
+    cfout=""
+    if [[ -n ${cfrel:-} ]] && cffile=$(resolve_spec "$cfrel" 2>/dev/null); then
+      cfout=$(paraphrase_out "$(cat "$cffile")" "pr$1")
+    fi
+    # A PR whose diff carries no governing document, or one this
+    # worktree cannot resolve, has nothing to paraphrase: the arm execs
+    # exactly as it does with the variable unset. This unit adds a
+    # caller; it refuses no review (§3).
+    if [[ -n $cfout && ! -e $cfout ]]; then
+      note "comprehension-first: reading $cfrel before round 1 (FR-027)"
+      "$0" paraphrase "$1"
+      # The path on stdout is this invocation's own last line, named
+      # from the path the GATE computed rather than read back off the
+      # child, so the two agreeing is visible: the arm prints the same
+      # line twice, and a slug that drifted would print two. The next
+      # step is named rather than left to be guessed - round 1 itself is
+      # the re-run, and the file now exists, so the check above cannot
+      # fire for this document again.
+      printf '%s\n' "$cfout"
+      note "fix what it found with 'gsp specpr', or re-run" \
+           "'gsp specreview $1' to proceed to round 1."
+      exit 0
+    fi
+  fi
   # ENS-GSP-FREEZE-001 §5.3: the specification side, where editing
   # `specs/` is the point, so guard 1 does not run here. This arm owns
   # no guard call to omit - it `exec`s the `review` arm, which does own
@@ -11379,23 +11471,61 @@ clean)
     rm -f "$CACHE/skeptic"/pr"$1"-* "$CACHE/skeptic/pr$1.runs" \
           "$CACHE/skeptic-pr$1".*
   else
-    for d in "$REVIEWS"/review-pr*; do
-      [[ -d $d ]] || continue
-      n=${d##*review-pr}
-      if [[ $(gh pr view "$n" --repo "$REPO" --json state -q .state 2>/dev/null) == OPEN ]]; then
-        note "keeping $d (#$n still open)"
-      else
-        rm -rf "$d"; note "removed $d (#$n not open)"
-        # §4.3 live defect: `clean <pr>` above already drops this PR's
-        # head-resolved specs/ trees, but the no-argument sweep did not -
-        # so every closed PR left its headroot-pr<N>-<sha12> dirs in
-        # $CACHE forever, one per reviewed head, and nothing ever
-        # collected them. Same removal, same reasoning: an inert cache of
-        # a tree git still has.
-        rm -rf "$CACHE"/headroot-pr"$n"-*
-      fi
-    done
+    # §4.5 FR-019: the bare sweep used to be one `gh pr view` per clone
+    # and an unconditional `rm -rf` for anything not OPEN - which would
+    # have destroyed a dirty clone, and did not wait for the PR to be
+    # past GSP_CLEAN_STALE_HOURS. It now calls the SAME selection
+    # `gsp doctor --fix` calls, so the two can never disagree about
+    # which clone is a zombie. Every kept clone is still named, with
+    # the condition that saved it.
+    [[ -n ${DOCTOR_LIB:-} && -r ${DOCTOR_LIB:-} ]] \
+      || die "libexec/gsp-doctor is not installed - run
+     'sync-goose-config --install' (INSTALL.md)"
+    swept_prs=$(mktemp "${TMPDIR:-/tmp}/gsp-clean-clones.XXXXXX")
+    python3 "$DOCTOR_LIB" clones --repo "$REPO" --reviews "$REVIEWS" \
+      --cockpit "${COCKPIT_LIB:-}" --fix > "$swept_prs"
+    while IFS= read -r n; do
+      [[ -n $n ]] || continue
+      # §4.3 live defect: `clean <pr>` above already drops this PR's
+      # head-resolved specs/ trees, but the no-argument sweep did not -
+      # so every closed PR left its headroot-pr<N>-<sha12> dirs in
+      # $CACHE forever, one per reviewed head, and nothing ever
+      # collected them. Same removal, same reasoning: an inert cache of
+      # a tree git still has.
+      rm -rf "$CACHE"/headroot-pr"$n"-*
+    done < "$swept_prs"
+    rm -f "$swept_prs"
   fi
+  ;;
+
+doctor)
+  # §4.5 FR-016: the read-only reaper. The no-flag form prints the
+  # five headings and removes nothing; --fix performs exactly the
+  # removals that same report would have listed (FR-023). Any other
+  # argument is a usage error, never a silent pass-through.
+  #
+  # Every judgement is the helper's (H-02): this arm resolves the four
+  # paths the helper needs and prints nothing of its own. Liveness
+  # arrives through the one `gsp cockpit snapshot --json` call the
+  # helper makes, so `gsp doctor` has no pid probe anywhere in it
+  # (FR-020), and the lock heading is FR-011's existing sweep rather
+  # than a second rule (FR-021).
+  subcmd_help doctor "${1:-}"
+  fix=
+  case "${1:-}" in
+    "") ;;
+    --fix) fix=1 ;;
+    *) die "${SUBCMD_USAGE[doctor]}" ;;
+  esac
+  [[ $# -le 1 ]] || die "${SUBCMD_USAGE[doctor]}"
+  [[ -n ${DOCTOR_LIB:-} && -r ${DOCTOR_LIB:-} ]] \
+    || die "libexec/gsp-doctor is not installed - run
+     'sync-goose-config --install' (INSTALL.md)"
+  python3 "$DOCTOR_LIB" report --main "$MAIN" --repo "$REPO" \
+    --reviews "$REVIEWS" --cache "$CACHE" \
+    --cockpit "${COCKPIT_LIB:-}" --clean-lib "${CLEAN_LIB:-}" \
+    ${fix:+--fix}
+  exit $?
   ;;
 
 gates)    run_gates "$(fixpath "${1:-$ORIGPWD}")" "${2:-$(basename "${1:-$ORIGPWD}")}" ;;
@@ -11950,6 +12080,13 @@ rather than fighting the shell over quotes.
                                 GSP_CLEAN_GATES_HOURS whose .pid is dead.
                                 --attempts retires the retained per-attempt
                                 captures whose run pid is dead
+  gsp doctor [--fix]            the read-only reaper: zombie worktrees,
+                                review clones, lane run directories, stale
+                                locks and install status. Bare lists and
+                                removes nothing; --fix removes exactly what
+                                it listed, and an OPEN, unresolved, dirty or
+                                live artifact is never touched. Liveness is
+                                gsp cockpit's own, never a second pid probe
 
   gsp probe                 which providers are answering right now, and
                             which the circuit breaker has parked
@@ -12016,6 +12153,13 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            96000 for spec-author/pr-fix/spec-write, 160000 for
                            spec-review/spec-verify/pr-review/impl
      GSP_RETRO=1           run the per-command retrospective (off by default)
+     GSP_SPECQ_COMPREHENSION_FIRST=1  read the document in plain language
+                           before spec-review round 1 (off by default; `1` is
+                           the only value that turns it on). gsp specreview
+                           calls gsp paraphrase once per document, prints
+                           that file's path and stops; the re-run is round 1.
+                           A trial, kept or removed on
+                           ENS-GSP-SPECQ-001 FR-029's measure
      GSP_RETRO_LEDGER_DAYS=<n>     window for $GSP_CACHE/retro/ledger.tsv
                            (default 30); older rows are dropped on append
      GSP_RETRO_REPORT_BYTES=<n>    how much of the deterministic retro

@@ -5,7 +5,7 @@
 2026-11-10), and so is OD-GSP-ASBUILT-001-001 (owner, 2026-11-10: the
 sweep runs automatically when it is due, §4.7). OD-GSP-ASBUILT-001-002
 and -003 remain `proposed` at the defaults §4 is drafted to (§0.4).
-**Version:** 1.0.5
+**Version:** 1.0.6
 **Date:** 2026-11-10
 **Owners:** the repository owner (adoption and -001, both `accepted`
 2026-11-10; -002 and -003 still `proposed`); no other approver.
@@ -318,7 +318,7 @@ env-block lines; one command-start trigger block in `bin/gsp` (§4.7);
 one new `tests/asbuilt` suite sourced by `tests/run`; one line in
 `install-manifest.txt` and the matching `INSTALL.md` line; one row in
 `skills/gsp-operator/references/pointers.md`; one section and one
-command-table row in the root `README.md`.
+command-table row in the root `docs/REFERENCE.md`.
 
 Out of scope: `gsp verify` itself, `recipes/spec-verify.yaml`, every
 other recipe, `libexec/gsp-quota`, `libexec/gsp-verdict`,
@@ -630,7 +630,7 @@ or modified lies under `$GSP_CACHE`.
 | ID | Requirement |
 |---|---|
 | **FR-010** | `subcmd_help asbuilt` and a `gsp help` row and env line. |
-| **FR-011** | One root `README.md` section and one command-table row. |
+| **FR-011** | One root `docs/REFERENCE.md` section and one command-table row. |
 | **FR-012** | One `references/pointers.md` row, and no default in it. |
 | **FR-013** | One `install-manifest.txt` line and its `INSTALL.md` line. |
 
@@ -648,17 +648,17 @@ prints the usage, naming `--all`, `--max` and `--auto`, with no model
 call and no `git` call; that `gsp help` names `gsp asbuilt` and
 `GSP_ASBUILT_MAX`; and that the row says `cloud`.
 
-**FR-011.** The root `README.md` gains one section — placed with the
+**FR-011.** The root `docs/REFERENCE.md` gains one section — placed with the
 other operator sections, titled so it cannot be confused with install
 drift (§0.2) — stating what the sweep selects, that `--max` is the cost
 bound, that it never edits or posts, and where the report lands; and
 one `gsp asbuilt` line in the command table that already carries
-`gsp verify` (`README.md:450`). Nothing else in that file is touched:
+`gsp verify` (`docs/REFERENCE.md:450`). Nothing else in that file is touched:
 ENS-GSP-CORPUS-001 §0.3 reserves its restructuring for a later unit,
 and documenting a new command is not that restructuring.
 *Acceptance:* `tests/asbuilt` asserts the file names `gsp asbuilt` in
 both places, and that the diff against `origin/main` touches no other
-`README.md` heading.
+`docs/REFERENCE.md` heading.
 
 **FR-012.** `skills/gsp-operator/references/pointers.md` gains one row
 in its fact table — what has drifted since the last sweep, read from
@@ -925,7 +925,7 @@ Every obligation this document places on the implementing PR's body:
 | §4.1 FR-001 | A real `select`: the window, selected, candidates. |
 | §4.2 FR-006 | One real report's header block, with the counts. |
 | §4.3 FR-008 | That `GSP_QUOTA=off` was unset, and the verdict. |
-| §4.5 FR-011 | The `README.md` diff's heading list. |
+| §4.5 FR-011 | The `docs/REFERENCE.md` diff's heading list. |
 | §4.6 FR-015 | `bash tests/run`'s check count and failure count. |
 | §4.7 FR-016 | One real `state due`: the record, the interval, the answer. |
 | §4.7 FR-017 | One primary command's rc and stdout, trigger on and off. |
@@ -1024,4 +1024,4 @@ This specification is satisfied when:
     `$GSP_CACHE/asbuilt.lock` for its whole life, and one that cannot
     take it verifies nothing and exits 4 (FR-004, FR-018).
 
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.6
