@@ -7,9 +7,9 @@ may still withhold). Implementation MAY begin once this specification
 merges. The four delegated records `OD-GSP-OBS-001-001` to `-004` are
 `proposed` calls the owner may reverse (§0.4); none of them gates
 drafting.
-**Version:** 1.0.1
-**History:** see specs/changes/, newest v1.0.1
-**Date:** 2026-12-17
+**Version:** 1.0.2
+**History:** see specs/changes/, newest v1.0.2
+**Date:** 2026-12-19
 **Owners:** the repository owner — adoption, and the one fact only they
 can supply (§0.4); no other approver.
 **Governing and related specifications:** ENS-SDS-001 (normative
@@ -57,7 +57,7 @@ happened, without a model. It owns four paths and nothing else:
 
 In `skills/gsp-operator/scripts/launch` it owns one fail-open call
 inside the supervisor and one more path in the reuse clear (§5.1). In
-`bin/gsp` it owns two rows of the `Env:` block (`bin/gsp:11481`
+`bin/gsp` it owns two rows of the `Env:` block (`bin/gsp:11852`
 onwards) and nothing else: **this unit adds no `gsp` subcommand.** It
 adds one row to `install-manifest.txt`.
 
@@ -149,7 +149,7 @@ marked.
 | The brief's claim | What the code and the host show |
 |---|---|
 | 1,398 poll turns, 371M ctx in a fortnight | confirmed, as history |
-| lane exit codes are ambiguous | confirmed, `bin/gsp:11248`/`:11262` |
+| lane exit codes are ambiguous | confirmed, `bin/gsp:11619`/`:11633` |
 | the loop exited 0 in 22 of 71 non-READY lanes | corrected: 25 of 114 |
 | a PR opened outside gsp is not detected | confirmed, live: #257 |
 | Goose has had hooks since 1.34 | confirmed, `v1.34.0` has the crate |
@@ -166,9 +166,9 @@ waited on once. What the rule did **not** buy is any fact at the other
 end of that wait, which is this unit.
 
 **Exit 0 is two different outcomes, in the same arm.** `gsp loop`
-exits 0 when the reviewer returns READY (`bin/gsp:11247-11248`) and
+exits 0 when the reviewer returns READY (`bin/gsp:11618-11619`) and
 falls off the end of the arm — also exit 0 — when the round budget is
-spent without one (`bin/gsp:11262-11266`). Re-measured over
+spent without one (`bin/gsp:11633-11637`). Re-measured over
 `~/.cache/gsp-lanes`: of 983 run directories 953 hold a `DONE` line;
 of the `loop` lanes among them that never printed a READY line, 114 in
 total, **25 exited 0** and the rest spread over exit 1 (39), 3 (14),
@@ -315,8 +315,8 @@ this order, first match winning:
 | `unrecorded` | no `exit=` line at all |
 | `ready` | an ack exists and its `sha` is the PR's current head |
 | `ready-stale` | an ack exists at a sha the head has moved past |
-| `needs-owner` | `exit=7` — a Skeptic stop (`bin/gsp:4581`) |
-| `needs-decision` | `exit=3` — a decision packet (`bin/gsp:11251`) |
+| `needs-owner` | `exit=7` — a Skeptic stop (`bin/gsp:4815`) |
+| `needs-decision` | `exit=3` — a decision packet (`bin/gsp:11622`) |
 | `budget-spent` | `exit=0` and no ack at any sha |
 | `failed` | any other non-zero code |
 
