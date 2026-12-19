@@ -5,7 +5,7 @@
 2026-11-18). §5.6's thresholds are not ratified by it:
 OD-GSP-METRICS-001-013 and the other records §0.4 lists remain
 `proposed` at the defaults this document is drafted to.
-**Version:** 1.0.7
+**Version:** 1.0.8
 **Date:** 2026-12-19
 **Owners:** the repository owner — adoption, the ratification of §5.6's
 initial thresholds after two weekly snapshots, and the three open
@@ -39,7 +39,7 @@ ENS-GSP-SKILL-001 (FR-019, the drift guard a new command and a new
 `**History:**` pointer, FR-004 and FR-006 registration, FR-007 the
 generated `specs/state/` files); and the constitution's H-01, H-02,
 H-03, H-05, H-06 and P-01.
-**History:** see specs/changes/, newest v1.0.7
+**History:** see specs/changes/, newest v1.0.8
 
 ## 0. Document control and precedence
 
@@ -66,7 +66,7 @@ This document owns three new paths and nothing else:
 - `tests/metrics` — the offline suite, with fixtures under `tests/`.
 
 In `bin/gsp` it owns exactly: one new `metrics)` arm, one trigger block
-beside the `asbuilt` trigger at `bin/gsp:4310`, the `gsp --help` rows
+beside the `asbuilt` trigger at `bin/gsp:6796`, the `gsp --help` rows
 for the command and for `GSP_METRICS_*`, and the two manifest lines its
 new files need.
 
@@ -86,7 +86,7 @@ a breach: a breached threshold (FR-007) and a family at zero coverage
 deliberate exception to the paragraph above — expressly exempted here
 so that §0.2, FR-007 and FR-018 all say the same thing.
 It is an exception that costs nothing, because every such row is
-written through the existing `incident` helper (`bin/gsp:218`), in the
+written through the existing `incident` helper (`bin/gsp:372`), in the
 existing format, with no new column and no new kind vocabulary beyond
 the one kind `metrics` that FR-007 and FR-018 share, so `gsp incidents`
 reads it without changing.
@@ -226,16 +226,16 @@ existing record. Those are the later units §4 names.
 
 `gsp` records a great deal. Per model attempt it writes one
 `$GSP_CACHE/fallback.log` row — `when, recipe, provider/model, class,
-status, recipe-version` (`bin/gsp:2340-2343`) — and the same six facts
+status, recipe-version` (`bin/gsp:3240-3243`) — and the same six facts
 keyed to the invocation in `$GSP_CACHE/run-<run-id>.ledger`
-(`bin/gsp:2348-2350`, `bin/gsp:93`). Per failure it writes an
+(`bin/gsp:3250-3253`, `bin/gsp:97`). Per failure it writes an
 `incidents.log` row — `when, pid, kind, subject, result, detail`
-(`bin/gsp:218-222`). Per capped session it writes a
+(`bin/gsp:372-375`). Per capped session it writes a
 `cap-invocations.jsonl` row carrying `session_id`, `recipe`, `title`,
 `effective_cap`, `source`, `provider`, `status`, `turns` and
 `working_dir` (`libexec/gsp-calibration:722-732`). Per PR it maintains
 `$GSP_CACHE/case/pr<N>.json` (`libexec/gsp-case:14-28`). The circuit
-keeps `$GSP_CACHE/providers.json` (`bin/gsp:768`). Goose keeps
+keeps `$GSP_CACHE/providers.json` (`bin/gsp:949`). Goose keeps
 `usage_ledger` in `sessions.db`, which `gsp usage` already joins to the
 registry (`libexec/gsp-usage:130-132`).
 
@@ -260,31 +260,31 @@ ENS-GSP-CALIB-001 FR-011. `capped_rate()` is at
 `--end` and one or more `--title`, and it emits JSON on `--json`.
 
 `bin/gsp` never calls it. The only occurrence of the word in `bin/gsp`
-is a comment at `bin/gsp:1117`, and the `calibration()` wrapper
-(`bin/gsp:1124`) is invoked three times, for `--record-cap`
-(`bin/gsp:1144`), `--last-session-turns` (`bin/gsp:1161`) and `--caps`
-(`bin/gsp:4989`). A guardrail that is written, tested and never read is
+is a comment at `bin/gsp:1526`, and the `calibration()` wrapper
+(`bin/gsp:1553`) is invoked three times, for `--record-cap`
+(`bin/gsp:1582`), `--last-session-turns` (`bin/gsp:1604`) and `--caps`
+(`bin/gsp:7634`). A guardrail that is written, tested and never read is
 indistinguishable from one that was never written.
 
 ### 2.3 The provenance stamp nobody counts
 
-ENS-GSP-INDEP-001 FR-014's line is built at `bin/gsp:1763-1789` and
-written into the findings file at `bin/gsp:5444`:
+ENS-GSP-INDEP-001 FR-014's line is built at `bin/gsp:2492-2518` and
+written into the findings file at `bin/gsp:8050`:
 
 ```
 Reviewer: <p>/<m> (<family>) · author families: <f> · independence: <s>
 ```
 
 `<s>` is one of `verified`, `same-vendor fallback`, `unverified`
-(`bin/gsp:1782-1786`). Nothing counts it. Two facts bound how it can be
+(`bin/gsp:2511-2515`). Nothing counts it. Two facts bound how it can be
 counted, and both were checked:
 
 1. The round record that holds its three inputs,
    `$GSP_CACHE/pr<N>-round<R>.served`, is deleted the moment the line is
-   written (`bin/gsp:5344` and `bin/gsp:5445`). It is not a source.
+   written (`bin/gsp:7950` and `bin/gsp:8051`). It is not a source.
 2. The line itself survives, in the findings file
-   `$GSP_CACHE/pr<N>-round<R>.md` (`bin/gsp:5271`), which is also what
-   the offline path reads (`bin/gsp:5447`). That file is the source, and
+   `$GSP_CACHE/pr<N>-round<R>.md` (`bin/gsp:7863`), which is also what
+   the offline path reads (`bin/gsp:8052`). That file is the source, and
    it is local, which is what lets §5.4 count the mix without a `gh`
    call.
 
@@ -321,7 +321,7 @@ absent, which means every per-PR and per-round cost attribution is
 `null` with the reason `no correlation key` and the snapshot's coverage
 says so. One partial grouping does already exist and is used:
 `$GSP_CACHE/run-<run-id>.ledger` is one file per `gsp` invocation
-(`bin/gsp:93`), so rows inside one file belong to one command and their
+(`bin/gsp:97`), so rows inside one file belong to one command and their
 order is the order the ladder tried them. That is what makes §5.4's
 first-rung and fallback-depth metrics computable today (§3.3).
 
@@ -440,24 +440,24 @@ the snapshot rather than a zero:
 
 The last row of the table is brittle on purpose and labelled so. A loop
 that stops for no commit prints `=== HALTED: ... made no commit ===`
-through a locally-defined `halt()` (`bin/gsp:5899`, `5964`, `6259`) into
+through a locally-defined `halt()` (`bin/gsp:8732`, `8984`, `9999`) into
 the command's own log under `$GSP_CACHE`. It writes no incident. The
 metric is a line match over those logs; §7 carries the risk.
 
 ### 3.4 The trigger this one copies
 
-`asbuilt_auto_trigger()` is `bin/gsp:4253-4304`, dispatched at
-`bin/gsp:4310-4314` for `define`, `build` and `build-pr` only, skipped
+`asbuilt_auto_trigger()` is `bin/gsp:6739-6789`, dispatched at
+`bin/gsp:6796-6800` for `define`, `build` and `build-pr` only, skipped
 entirely by `GSP_ASBUILT_AUTO=0` before the state file is read, and
 turned off for the whole gate at `tests/run:27`. Its cadence default is
-`GSP_ASBUILT_EVERY_DAYS:-14` (`bin/gsp:4254`) — fourteen days, not
+`GSP_ASBUILT_EVERY_DAYS:-14` (`bin/gsp:6740`) — fourteen days, not
 seven; the problem statement's "once per 7 days" is this unit's weekly
 cadence, not a description of that default, and §5.7 states its own.
 
 ### 3.5 The receipts ledger, read for the spec/implementation chain
 
 `$CACHE/build-pr<spec-pr>.receipt` is a flat `key=value` file, created
-at `build-pr` (`bin/gsp:9101-9105`) with `source_pr`, `source_url`,
+at `build-pr` (`bin/gsp:9116-9120`) with `source_pr`, `source_url`,
 `source_merge_sha`, `spec` and `spec_id`. `gsp receipts sync`
 (`libexec/gsp-receipts:207-221`) refreshes it from one batched `gh pr
 list` elsewhere, adding `status`, `implementation_pr` and —
@@ -553,8 +553,8 @@ down rather than assumed.
 
 **`role`.** Canonically the recipe stem — the recipe filename without
 `.yaml`, e.g. `pr-review`, `spec-author`. Chosen because it is the key
-`fallback.log` column 2 already carries (`bin/gsp:2341`), the key
-`GSP_MAX_TURNS_<ROLE>` is derived from (`bin/gsp:1176-1181`), and the
+`fallback.log` column 2 already carries (`bin/gsp:3240`), the key
+`GSP_MAX_TURNS_<ROLE>` is derived from (`bin/gsp:1619-1624`), and the
 key `cap-invocations.jsonl` stores as `recipe`
 (`libexec/gsp-calibration:724`). Two sources use a different key and
 both are mapped, never guessed:
@@ -649,8 +649,8 @@ anything that needs rung order, `fallback.log` otherwise,
 
 `A1` is the share of (run, role) groups whose first non-skipped row has
 class `ok`. A row whose result word is `defer-quota`, `skip-quota` or
-`skip-independence` is a rung that never ran (`bin/gsp:2180`, `2192`,
-`1742`); it is excluded from `A1` and `A2` and counted in `A4`. Rows
+`skip-independence` is a rung that never ran (`bin/gsp:3002`, `3013`,
+`2470`); it is excluded from `A1` and `A2` and counted in `A4`. Rows
 already archived into `retro/ledger.tsv` lose their run grouping
 (`libexec/gsp-retro-ledger:78-80`) and are excluded; the excluded share
 is `A1`'s and `A2`'s own coverage figure.
@@ -738,8 +738,8 @@ files, `incidents.log`, `case/pr<N>-escalation.md`.
 reason §2.4 gives. `C4` is `null`, reason: `reopen events are replayed,
 not stored (libexec/gsp-case:416-417); the exact figure needs a gh
 call`. `C6` counts `incidents.log` rows with kind `round-cap` and result
-`override` (`bin/gsp:3244`); `C7` and `C8` count kinds `verdict-invalid`
-and `verdict-inconsistent` (`bin/gsp:5370`, `5382`), each over the count
+`override` (`bin/gsp:5047`); `C7` and `C8` count kinds `verdict-invalid`
+and `verdict-inconsistent` (`bin/gsp:7976`, `7988`), each over the count
 of round files in the window.
 
 **Shapes and components.** `C1` is `distribution` over `p50`, `p90` and
@@ -766,7 +766,7 @@ files, the command logs.
 overrides under review efficiency *and* under abuse, so the snapshot
 carries one computation and two ids, and `D1`'s record names `C6` as its
 source. `D2` counts kind `independence`, result `refused`
-(`bin/gsp:1982`). `D4` matches the `=== HALTED:` line containing
+(`bin/gsp:2798`). `D4` matches the `=== HALTED:` line containing
 `made no commit` in `$GSP_CACHE/{define,build,feature}-*.log`; §7
 carries its brittleness and FR-017 carries its `null`.
 
@@ -1112,7 +1112,7 @@ names the gap.
 same week's file.**
 *Noticed by:* nobody.
 *Mitigated.* FR-023 takes a non-blocking `flock` on
-`$GSP_CACHE/metrics.lock` before detaching, exactly as `bin/gsp:4274`
+`$GSP_CACHE/metrics.lock` before detaching, exactly as `bin/gsp:6760`
 does; the loser does nothing and prints nothing.
 
 **The thresholds file is missing on an installed `gsp` because the
@@ -1204,7 +1204,7 @@ not this unit's to enforce.
 | **FR-009** | No model call, no network call, no computed cost. |
 
 **FR-001.** `bin/gsp`'s `metrics)` arm resolves `libexec/gsp-metrics`
-the way every other helper is resolved (`bin/gsp:3135-3144` is the
+the way every other helper is resolved (`bin/gsp:4032-4041` is the
 pattern) and dispatches to it. No arithmetic, no JSON shaping and no
 date window maths lives in Bash (H-02). The arm MAY format nothing; the
 helper prints the table.
@@ -1457,7 +1457,7 @@ silently ignored.
 | **FR-025** | It never blocks and never changes the parent's result. |
 | **FR-026** | `tests/run` turns it off for the whole gate. |
 
-**FR-023.** A trigger block beside `bin/gsp:4310`'s, dispatched only
+**FR-023.** A trigger block beside `bin/gsp:6796`'s, dispatched only
 from `define`, `build` and `build-pr`, and never from `metrics` itself.
 It is due when the newest file in `$GSP_CACHE/metrics/` is older than
 `GSP_METRICS_EVERY_DAYS` (default 7) or there is none. It takes a
@@ -1562,4 +1562,4 @@ MUST pass with the new names present.
     receipts ledger — and from no other file; `tests/metrics` asserts
     this by fixture (FR-032).
 
-**History:** see specs/changes/, newest v1.0.7
+**History:** see specs/changes/, newest v1.0.8
