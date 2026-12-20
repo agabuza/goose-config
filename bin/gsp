@@ -2385,10 +2385,15 @@ tok_none() { printf '%s\t%s\t%s\t%s\t%s\t%s' - - - - - -; }
 # is missing, dies, or answers in a shape this row cannot carry leaves
 # the row unknown rather than short, because the caller writes it from
 # a path that must change no classification and no return code.
-tok_fields() {   # tok_fields <provider> <model> <session> <since-epoch>
+tok_fields() {   # tok_fields <provider> <model> <session> <since> [root]
   local out="" ; local -a f=()
+  # FR-026 reads the attempt's OWN transcript, so $5 is the root that
+  # attempt wrote under when it was not gsp's own. An operator pin wins,
+  # and an empty value reads to the helper exactly as an unset one.
+  local troot=${GSP_CLAUDE_TRANSCRIPT_DIR:-${5:-}}
   if [[ -n ${TOKENS_LIB:-} && -r ${TOKENS_LIB:-} ]]; then
-    out=$(python3 "$TOKENS_LIB" attempt --provider "${1:-}" \
+    out=$(GSP_CLAUDE_TRANSCRIPT_DIR="$troot" \
+      python3 "$TOKENS_LIB" attempt --provider "${1:-}" \
       --model "${2:-}" --session "${3:-}" --since "${4:-0}" \
       --registry "${MODELS_REGISTRY:-/nonexistent}" \
       --db "${SESSIONS_DB:-/nonexistent}" 2>/dev/null) || out=""
@@ -3053,7 +3058,7 @@ goose_run() {
   # rung is being tried, and a per-attempt lookup would only invite the
   # four to drift apart.
   local tmo mturns mreps ctx rver cool mt_source mt_title _mt _sess_since
-  local _tok
+  local _tok _tok_tr
   tmo=$(timeout_for "$recipe")
   # ENS-GSP-CALIB-001 FR-005/FR-009. The cap and WHERE IT CAME FROM are
   # one resolution: the caller that has to compare a finished round's
@@ -3469,8 +3474,15 @@ goose_run() {
       # same discipline $_dur already has. Below cap_history_write
       # because FR-027 joins on the session id that call resolves, and
       # above both rows because they carry its answer.
+      # ENS-GSP-ISO-001 FR-001 ran this attempt under a config root of
+      # its own, so Claude Code wrote its transcript THERE and gsp's own
+      # environment does not name it. Only the arm that got one.
+      _tok_tr=""
+      if [[ ${prov:-$r0_p} == claude-acp && -n $lane_cfg ]]; then
+        _tok_tr=$lane_cfg/projects
+      fi
       _tok=$(tok_fields "${prov:-$r0_p}" "${mdl:-$r0_m}" \
-        "${_CORR_SESSION:-}" "$_sess_since")
+        "${_CORR_SESSION:-}" "$_sess_since" "$_tok_tr")
       # FR-026: the sixth column is the recipe's own `version:`.
       # FR-015: the seventh is the correlation record's five fields.
       # FR-025: columns 12 through 17 are the per-call six.

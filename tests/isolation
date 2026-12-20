@@ -61,9 +61,27 @@ iso() { HOME="$ISO/home" PATH="$ISO/bin:$PATH" \
 # as `env` handed it, and never reaches a model. `${VAR-unset}` and not
 # `${VAR:-unset}`: FR-001's second half is about the name being ABSENT,
 # which an empty value would hide.
+#
+# When $ISO_TOK names four counts it also writes the usage line Claude
+# Code itself writes while it runs: under the config root it was handed,
+# in the project directory naming its own cwd (ENS-GSP-TELE-001 FR-026).
 cat > "$ISO/bin/goose" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "${CLAUDE_CONFIG_DIR-<absent>}" >> "${ISO_SHIM_ENV:?}"
+if [[ -n ${ISO_TOK:-} && -n ${CLAUDE_CONFIG_DIR:-} ]]; then
+  _p=$(pwd -P); _p=${_p//[^a-zA-Z0-9]/-}
+  ISO_TOK_D="$CLAUDE_CONFIG_DIR/projects/$_p" python3 -c '
+import datetime, json, os
+d = os.environ["ISO_TOK_D"]; os.makedirs(d, exist_ok=True)
+n = [int(x) for x in os.environ["ISO_TOK"].split()]
+k = ("input_tokens", "output_tokens", "cache_read_input_tokens",
+     "cache_creation_input_tokens")
+rec = {"timestamp": datetime.datetime.now().astimezone().isoformat(),
+       "message": {"usage": dict(zip(k, n))}}
+with open(os.path.join(d, "s.jsonl"), "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(rec) + "\n")
+' || true
+fi
 echo "goose is ready"
 exit 0
 EOF
@@ -119,13 +137,41 @@ grep -qF 'run_env+=("CLAUDE_CONFIG_DIR=$lane_cfg"' "$ISO/goose_run.body" \
   || fail "FR-001: goose_run does not export CLAUDE_CONFIG_DIR"; ok
 grep -qE 'run_env\+=\(-u CLAUDE_CONFIG_DIR' "$ISO/goose_run.body" \
   || fail "FR-001: the non-acp arm does not unset CLAUDE_CONFIG_DIR"; ok
-# One arm each, and nowhere else in bin/gsp. Comment lines are dropped
-# first: the name is explained in prose in three places, and what this
-# case is about is how many times the code acts on it.
-n=$(grep -v '^[[:space:]]*#' "$repo/bin/gsp" | grep -c 'CLAUDE_CONFIG_DIR')
+# One arm each, and nowhere else in bin/gsp. Comment lines AND the
+# `--help` heredoc are dropped first: both name the variable in prose -
+# three comments and one `GSP_CLAUDE_TRANSCRIPT_DIR` default line - and
+# what this case is about is how many times the code ACTS on it.
+n=$(awk "/^[[:space:]]*cat <<'USAGE'\$/ { u = 1; next }
+         u && /^USAGE\$/ { u = 0; next }
+         u || /^[[:space:]]*#/ { next }
+         { print }" "$repo/bin/gsp" | grep -c 'CLAUDE_CONFIG_DIR')
 [[ $n == 2 ]] \
   || fail "FR-001: bin/gsp acts on CLAUDE_CONFIG_DIR $n times, wanted 2
      (one export on the claude-acp arm, one unset on the other)"; ok
+
+# FR-001 moved where Claude Code writes a claude-acp attempt's
+# transcript, so the ledger that reads it must be handed the lane's own
+# root: gsp's own environment carries the HOST's, which holds no line
+# for this attempt. Columns 12-15 of `fallback.log` are the four counts
+# ENS-GSP-TELE-001 FR-026 fills, and the attempt's own window is the
+# only thing selecting them, so a wrong root reads four `-`.
+c="$ISO/c-fr001c"; mkdir -p "$c"
+ISO_WORK="$ISO/work" ISO_SHIM_ENV="$c/acp.env" ISO_TOK='11 22 33 44' \
+  CLAUDE_CONFIG_DIR="$ISO/home/.claude" GSP_CACHE="$c" \
+  GSP_TOKENS_LIB="$repo/libexec/gsp-tokens" \
+  GSP_MODELS_REGISTRY="$repo/libexec/models.json" \
+  iso "$ISO/s-fr001.sh" >/dev/null 2>&1
+lanedir=$(head -1 "$c/acp.env")
+[[ -s "$c/fallback.log" ]] \
+  || fail "FR-001: the claude-acp attempt wrote no fallback.log row"; ok
+[[ -n $(find "$lanedir/projects" -name 's.jsonl' 2>/dev/null) ]] \
+  || fail "FR-001: the attempt wrote no transcript under $lanedir"; ok
+[[ -z $(find "$ISO/home/.claude/projects" -name 's.jsonl' 2>/dev/null) ]] \
+  || fail "FR-001: the attempt wrote a transcript under the host root"; ok
+got=$(cut -f12-15 "$c/fallback.log" | head -1)
+[[ $got == $'11\t22\t33\t44' ]] \
+  || fail "FR-001: the row's token columns are '$got', wanted '11 22 33 44'
+     from the transcript under the lane's own config directory"; ok
 
 # --- FR-002: two entries, mode 700, a link and not a copy -------------
 c="$ISO/c-fr002"; mkdir -p "$c"
