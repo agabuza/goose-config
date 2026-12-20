@@ -49,11 +49,12 @@ from datetime import datetime, timezone
 STATES = ("waiting-on-owner", "unknown", "ready-for-owner-merge",
           "active")
 
-# FR-014: the three triggers, and the only three. An unlisted condition
+# FR-014: the four triggers, and the only four. An unlisted condition
 # is refused here rather than at any call site, so no caller can invent
-# a fourth.
+# a fifth. The fourth is a lane ending, fired by libexec/gsp-observe.
+LANE_END = "lane-end"
 TRIGGERS = ("ready-for-owner-merge", "waiting-on-owner",
-            "skeptic-reconsider")
+            "skeptic-reconsider", LANE_END)
 
 # A2's accepted label strings, present for one reason only: FR-008 says
 # a digest row never names one, and §5.2 keeps the projection retired.
@@ -363,10 +364,10 @@ def notify_record(cache, pr, trigger, head):
 
 
 def cmd_notify(args):
-    # FR-014: three triggers and no fourth. An unlisted condition
+    # FR-014: four triggers and no fifth. An unlisted condition
     # evaluates none - it is refused here, before any log or hook.
     if args.trigger not in TRIGGERS:
-        print("owner-notify: %r is not one of the three triggers (%s)"
+        print("owner-notify: %r is not one of the four triggers (%s)"
               % (args.trigger, ", ".join(TRIGGERS)), file=sys.stderr)
         return 2
     if not args.head:
@@ -386,8 +387,12 @@ def cmd_notify(args):
     notify_record(args.cache, args.pr, args.trigger, args.head)
     # §10.2: exactly four fields. Nothing from a diff, a finding, a
     # comment body or a decision's question is ever passed.
-    argv = [hook, str(args.pr), args.title or "", args.trigger,
-            args.url or ""]
+    title, url = args.title or "", args.url or ""
+    # FR-017: the lane-end record carries no title and no URL, so both
+    # stay absent for that trigger however the caller filled them.
+    if args.trigger == LANE_END:
+        title, url = "", ""
+    argv = [hook, str(args.pr), title, args.trigger, url]
     try:
         r = subprocess.run(argv, capture_output=True, text=True,
                            timeout=args.timeout)

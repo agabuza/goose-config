@@ -12406,9 +12406,11 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            notification channel, unset by default. The
                            executable is run with four arguments and no
                            others - the PR number, its title, the
-                           trigger name and its URL - on each of three
+                           trigger name and its URL - on each of four
                            triggers (ready-for-owner-merge,
-                           waiting-on-owner, a Skeptic RECONSIDER), at
+                           waiting-on-owner, a Skeptic RECONSIDER, a
+                           lane ending, which carries neither a title
+                           nor a URL and is keyed by its lane tag), at
                            most once per PR, trigger and head. A
                            non-zero exit, a missing hook or a hang past
                            a bounded timeout is logged and abandoned and

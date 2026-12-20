@@ -348,25 +348,43 @@ grep -q 'no GSP_NOTIFY_HOOK' <<<"$out" \
 [[ ! -e $ON/cache/owner-notify.log ]] \
   || fail "FR-016 the log exists before the first send"; ok
 
-# FR-014: each of the three triggers evaluates exactly once, and an
+# FR-014: each of the four triggers evaluates exactly once, and an
 # unlisted condition evaluates none.
-for OW_T in ready-for-owner-merge waiting-on-owner skeptic-reconsider; do
+for OW_T in ready-for-owner-merge waiting-on-owner skeptic-reconsider \
+            lane-end; do
   onotify "$ON/cache" 70 "$OW_T" aaaaaaaaaaaa \
     GSP_NOTIFY_HOOK="$ON/bin/hook" >/dev/null \
     || fail "FR-014 trigger $OW_T did not send"
 done
-[[ $(wc -l < "$ON/hook.log") -eq 3 ]] \
-  || fail "FR-014 three triggers did not send three times:
+[[ $(wc -l < "$ON/hook.log") -eq 4 ]] \
+  || fail "FR-014 four triggers did not send four times:
 $(cat "$ON/hook.log")"; ok
 if onotify "$ON/cache" 70 lane-parked-past-its-interval aaaaaaaaaaaa \
      GSP_NOTIFY_HOOK="$ON/bin/hook" >/dev/null 2>"$ON/bad.err"; then
   fail "FR-014 an unlisted trigger was accepted"
 fi
-grep -q 'not one of the three triggers' "$ON/bad.err" \
+grep -q 'not one of the four triggers' "$ON/bad.err" \
   || fail "FR-014 an unlisted trigger was refused without saying why:
 $(cat "$ON/bad.err")"; ok
-[[ $(wc -l < "$ON/hook.log") -eq 3 ]] \
+[[ $(wc -l < "$ON/hook.log") -eq 4 ]] \
   || fail "FR-014 an unlisted condition still evaluated"; ok
+# FR-017: the lane-end trigger's title and URL are always absent, even
+# though the caller above passed both, and the PR number is the lane's.
+grep -qxF '70||lane-end||argc=4' "$ON/hook.log" \
+  || fail "FR-017 the lane-end message is
+$(grep 'lane-end' "$ON/hook.log"), wanted the PR number alone"; ok
+# ... and a lane naming no PR sends the trigger alone.
+onotify "$ON/cache" '' lane-end a-lane-tag \
+  GSP_NOTIFY_HOOK="$ON/bin/hook" >/dev/null \
+  || fail "FR-017 a lane-end with no PR number did not send"
+grep -qxF '||lane-end||argc=4' "$ON/hook.log" \
+  || fail "FR-017 a lane naming no PR sent
+$(tail -1 "$ON/hook.log"), wanted the trigger alone"; ok
+# FR-016: the lane tag fills the head slot - the one slot a lane end
+# has no PR head for - on this same one log and key.
+grep -qF $'\tlane-end\ta-lane-tag\t' "$ON/cache/owner-notify.log" \
+  || fail "FR-016 the lane-end key is not (pr, trigger, tag):
+$(cat "$ON/cache/owner-notify.log")"; ok
 
 # §10.2: exactly four fields - the PR number, the title, the trigger and
 # the URL - and nothing else.

@@ -153,6 +153,12 @@ sup_body='
   fi
   printf "DONE\n" >> "$st"
   rm -f "$pidf"
+  # ENS-GSP-OBS-001 FR-012: the one owner notification, AFTER the DONE
+  # line, so the wait that line ends never sits behind a hook. Bounded
+  # by the same wall clock, and a failure is discarded like the first.
+  if [[ ${GSP_OBSERVE:-on} != off && -x $obs ]]; then
+    timeout -k 5 "$otm" "$obs" notify "$run" >/dev/null 2>&1 || true
+  fi
 '
 setsid nohup bash -c "$sup_body" sup \
   "$lane_body" "$pidf" "$log" "$status" "$observer" "$obs_wait" "$run" \

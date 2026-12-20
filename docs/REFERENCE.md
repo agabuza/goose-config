@@ -886,9 +886,11 @@ local, free and read-only - it makes no model call, posts nothing, and
 never merges.
 
 **The one notification channel is `GSP_NOTIFY_HOOK`, unset by default.**
-Three owner-actionable moments reach it - a PR acknowledged READY for
-your merge, a round that halts for your decision, and a Skeptic
-`RECONSIDER` - each at most once per PR, trigger and head. The hook is
+Four owner-actionable moments reach it - a PR acknowledged READY for
+your merge, a round that halts for your decision, a Skeptic
+`RECONSIDER`, and a lane ending - each at most once per PR, trigger and
+head, a lane end keyed by its tag and carrying no title and no URL
+because the record it is read from carries neither. The hook is
 any executable of yours; `gsp help` states the contract it is called
 with. A hook that is missing, exits non-zero or hangs is logged and
 abandoned, and the command that fired it is neither failed nor delayed.
