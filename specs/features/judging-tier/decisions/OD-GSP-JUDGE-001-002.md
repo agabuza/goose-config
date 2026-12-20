@@ -1,7 +1,7 @@
 id: OD-GSP-JUDGE-001-002
 title: Two new registry fields in a new document, and which recipes are judges
-status: proposed
-decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
+status: accepted
+decided_by: owner (by merge of PR #278)
 date: 2026-12-17
 scope: ENS-GSP-JUDGE-001 §0.3, §5.1, §5.3, FR-001, FR-007, FR-008
 supersedes: none
@@ -17,7 +17,12 @@ ENS-GSP-TELE-001 FR-003 ladder walk.
 point the schema is spread across three owners and FR-001's list
 should be consolidated instead.
 
-**Three delegated calls.**
+**Three delegated calls, accepted on merge of PR #278 (H-07).** Clause
+3 narrows `OD-GSP-JUDGE-001-001` clause 5 ("the cheapest tier...
+never a reviewer, fixer or Skeptic") from every cheapest-tier rung to
+naming a cost ladder; the owner's acceptance of this record on merge
+ratifies that narrowing the same way `OD-GSP-COCKPIT-001-016` ratifies
+its own delegated call.
 
 1. **A new document, not an amendment of ENS-GSP-TELE-001.** The
    owner offered either. TELE-001 is 1,015 lines in the pre-skeleton

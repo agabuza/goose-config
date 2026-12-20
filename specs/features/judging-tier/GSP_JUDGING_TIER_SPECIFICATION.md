@@ -6,9 +6,11 @@ specification reaches Ready, per the owner's standing 2026-10-01
 instruction not to wait on merge for the high-impact backlog.
 `ENS-GSP-JUDGE-001-ADOPT` is `proposed` and gates nothing here.
 `OD-GSP-JUDGE-001-001` is `accepted`, being the owner's own words of
-2026-12-16. The four delegated records `-002` to `-005` are
-`proposed`: each is a call the owner may reverse (§0.4, H-07).
-**Version:** 1.0.0
+2026-12-16. `OD-GSP-JUDGE-001-002` is `accepted` too, by merge of PR
+#278 (H-07). The three remaining delegated records, `-003`, `-004`
+and `-005`, plus the new `-006`, are `proposed`: each is a call the
+owner may reverse (§0.4, H-07).
+**Version:** 1.0.1
 **Date:** 2026-12-17
 **Owners:** the repository owner — adoption, the weekly call budget
 of §2.5, and the four delegated records; no other approver.
@@ -32,7 +34,7 @@ FR-004's `Why:` line); ENS-GSP-CORPUS-001
 (FR-003 the `**History:**` pointer, FR-006 registration);
 ENS-GSP-FREEZE-001 (Guard 2, which the `Status:` block is written to
 pass).
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.0.1
 
 ## 0. Document control and precedence
 
@@ -105,7 +107,7 @@ however local its pin is.
 
 ### 0.4 Adoption gate
 
-Four questions are the owner's and are open:
+Five questions are the owner's and are open:
 
 - `ENS-GSP-JUDGE-001-ADOPT` — adopt this document as drafted?
 - `OD-GSP-JUDGE-001-003` — is 236 judging calls a week acceptable?
@@ -113,10 +115,12 @@ Four questions are the owner's and are open:
   right?
 - `OD-GSP-JUDGE-001-005` — does `claude-acp` serve a rung below
   `claude-sonnet-5`?
+- `OD-GSP-JUDGE-001-006` — are the three `chatgpt_codex` multipliers
+  right?
 
-`OD-GSP-JUDGE-001-001` records what the owner already decided and is
-`accepted`. `OD-GSP-JUDGE-001-002` is a delegated drafting call. No
-record here gates a build: the `Status:` block states what may begin.
+`OD-GSP-JUDGE-001-001` and `OD-GSP-JUDGE-001-002` record what the
+owner already decided and are `accepted`. No record here gates a
+build: the `Status:` block states what may begin.
 
 ## 1. Executive decision
 
@@ -264,10 +268,11 @@ the §5.4 input budget.
 | id | status | what |
 |---|---|---|
 | `OD-GSP-JUDGE-001-001` | accepted | The owner's 2026-12-16 direction. |
-| `OD-GSP-JUDGE-001-002` | proposed | Two new fields, no TELE-001 amendment. |
+| `OD-GSP-JUDGE-001-002` | accepted | Two new fields, no TELE-001 amendment. |
 | `OD-GSP-JUDGE-001-003` | proposed | 236 judging calls a week. |
 | `OD-GSP-JUDGE-001-004` | proposed | The three `claude-acp` multipliers. |
 | `OD-GSP-JUDGE-001-005` | proposed | Is there a rung below Sonnet? |
+| `OD-GSP-JUDGE-001-006` | proposed | The three `chatgpt_codex` multipliers. |
 
 ## 3. Current implementation assessment
 
@@ -341,6 +346,17 @@ premium on the same weights, the Opus step a capability one. These
 numbers bind their **order**, which is all §5.2 reads
 (`OD-GSP-JUDGE-001-004`).
 
+The three `chatgpt_codex` entries carry the same zero-price shape
+under `cost_source: "subscription"` (§2.3): `gpt-5.6-luna`
+`LOW`/`1.0`, `gpt-5.6-terra` `MID`/`2.0`, `gpt-5.6-sol` `HIGH`/`10.0`,
+mirroring the `ECONOMY`/`STANDARD`/`FRONTIER` order their own `tier`
+field already states. FR-001 widens every registry entry, not only
+`claude-acp`'s three, so these three need a value for the same
+reason. No role of this document names a `chatgpt_codex` ladder, so
+FR-004 never reads this order; it exists so FR-001's lint accepts the
+three entries and so an implementing PR invents no number
+(`OD-GSP-JUDGE-001-006`).
+
 ### 5.2 A role names a cost ladder
 
 A cost ladder is written `<provider>:<cost_tier>`. It expands, at
@@ -355,6 +371,10 @@ frontier rung.
 `claude-acp claude-sonnet-5`, then `claude-acp claude-sonnet-5[1m]`.
 The rungs are ordinary `"provider model"` lines and ENS-GSP-LADR-001
 walks them under its existing error-only rule.
+
+FR-003 and FR-004 together govern exactly one ladder, `claude-acp:LOW`
+stepping to `MID` — the only ladder a role of §5.3 names. A ladder
+written at `FREE` or `UNPRICED` is not defined by this document.
 
 When every rung of a cost ladder is unavailable the role does not
 run and is not escalated — the rule the `retro)` arm states today
@@ -594,11 +614,13 @@ entry's MUST exceed any `HIGH` entry's.
 fails, naming both entries, on a fixture where one provider's `LOW`
 entry is `3.0` and its `MID` entry is `2.0`.
 
-**FR-004.** A `ladder_for` entry written `<provider>:<cost_tier>`
-MUST expand to that provider's `served_on_plan` entries at that cost
-tier ordered by `cost_multiplier` ascending, then that provider's
-entries at the next cost tier up in the same order, and MUST yield
-ordinary `"provider model"` lines.
+**FR-004.** A `ladder_for` entry written `<provider>:LOW` MUST expand
+to that provider's `served_on_plan` entries at `LOW` ordered by
+`cost_multiplier` ascending, then that provider's entries at `MID` in
+the same order. A `<provider>:MID` entry MUST expand to that
+provider's `MID` entries only, per FR-005's bar on a `HIGH` rung.
+Either form MUST yield ordinary `"provider model"` lines. A ladder
+written at `FREE` or `UNPRICED` is not defined by this document.
 *Acceptance:* a test asserts `ladder_for retro` against a fixture
 registry yields `claude-acp claude-sonnet-5` then
 `claude-acp claude-sonnet-5[1m]`, in that order, and that a fixture
@@ -632,20 +654,23 @@ rungs, that `prbody`, `route`, `intake`, `comms` and `ghwork` still
 carry their local pin byte-identically, and that each of the eight
 has a risen `version:` against `main`.
 
-**FR-008.** A role in the reviewing, fixing, writing, implementing or
-Skeptic set MUST NOT name a cost ladder, and MUST NOT carry
-`claude-acp/claude-sonnet-5` at any rung position. The set is
+**FR-008.** A role in the reviewing, fixing, writing, judging,
+implementing or Skeptic set MUST NOT name a cost ladder, and MUST NOT
+carry `claude-acp/claude-sonnet-5` at any rung position. The set is
 `pr-review`, `pr-review-amendment`, `spec-review`,
 `spec-review-amendment`, `spec-verify`, `spec-draft`, `spec-author`,
-`spec-write`, `pr-fix`, `impl`, `research`, `spec-research` and
-`skeptic`. A rung naming a model outright is unaffected, including
-the `chatgpt_codex gpt-5.6-luna` rungs of `pr-fix` and `spec-author`
-(§5.3).
+`spec-write`, `pr-fix`, `impl`, `research`, `spec-research`,
+`skeptic`, `docs` and `incident-review`. A rung naming a model
+outright is unaffected, including the `chatgpt_codex gpt-5.6-luna`
+rungs of `pr-fix` and `spec-author`, the `chatgpt_codex
+gpt-5.6-terra` rung of `incident-review` (`bin/gsp:8107`), and the
+`claude-acp claude-sonnet-5[1m]` rung of `docs` (§5.3).
 *Acceptance:* extend the ENS-GSP-TELE-001 FR-003 ladder walk: assert
-no rung of those thirteen roles matches `<provider>:<cost_tier>` or
+no rung of those fifteen roles matches `<provider>:<cost_tier>` or
 resolves to `claude-acp/claude-sonnet-5`, that the walk fails naming
 the role and the rung on a fixture adding either, and that every
-`gpt-5.6-luna` rung present today is still yielded.
+`gpt-5.6-luna` and `gpt-5.6-terra` rung present today is still
+yielded.
 
 **FR-009.** A retrospective MUST count only calls belonging to the
 repository it runs for: the per-command form by the session ids its
