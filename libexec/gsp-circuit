@@ -12,16 +12,20 @@ State lives in one JSON object, keyed "<provider>/<model>":
 
     {"dashscope/qwen3.8-max": {"until": "<ISO8601>",
                                "source": "reset" | "cooldown",
+                               "class": "quota" | "fail" | ...,
                                "consecutive": 2,
                                "recorded": "<ISO8601>"}}
 
 `source` says where `until` came from, because the two decay
 differently: a parsed reset is the upstream's own promise and never
-escalates, a cooldown is a guess and does.
+escalates, a cooldown is a guess and does. `class` says which
+classification last failed this rung (FR-029): a quota refusal is no
+longer the only failure the breaker records, so the entry has to carry
+which one it was.
 
-Commands: record, check, show, clear. Every command takes --file so a
-test can drive it against a throw-away cache, and --now so the clock is
-an input rather than an ambient fact.
+Commands: record, check, show, clear, lint. Every command takes --file
+so a test can drive it against a throw-away cache, and --now so the
+clock is an input rather than an ambient fact.
 """
 from __future__ import annotations
 
@@ -42,8 +46,38 @@ except ImportError:  # pragma: no cover
 # FR-002: the cap matters more than the curve - a rung that is merely
 # slow to recover must not be parked for a day by arithmetic.
 COOLDOWNS = (900, 3600, 14400)
+# FR-032: the refusal floor belongs beside those steps because it is
+# read off the one count they escalate. `GSP_CIRCUIT_FLOOR` overrides
+# it, resolved here so the name has a single home.
+CIRCUIT_FLOOR = 3
+
+# FR-029: the classes that are gsp's OWN stop rather than a verdict
+# about the provider. `local` never reached one; `action_limit` and
+# `empty` reached one that answered. None of the three is evidence the
+# rung is unhealthy, so none writes this file, and an
+# independence-skip drop writes only its own fallback.log row.
+NO_CIRCUIT = ("local", "action_limit", "empty", "skip-independence")
+# FR-029: the one class that may state a reset (FR-001). The parser
+# matches a bare ISO timestamp anywhere in the text it is handed, so
+# any other class's captured output would be read as a reset that
+# FR-031 then makes outrank the generic breaker.
+RESET_CLASS = "quota"
 
 UTC = timezone.utc
+
+
+def circuit_floor() -> int:
+    """-> the FR-032 refusal floor, env override included.
+
+    A value that is not a non-negative integer is not an instruction,
+    so it falls back to the default rather than refusing every rung or
+    none of them on a typo.
+    """
+    try:
+        value = int(os.environ.get("GSP_CIRCUIT_FLOOR", ""))
+    except ValueError:
+        return CIRCUIT_FLOOR
+    return value if value >= 0 else CIRCUIT_FLOOR
 
 
 def _iso(epoch: float) -> str:
@@ -240,25 +274,60 @@ def key_of(provider: str, model: str) -> str:
     return "%s/%s" % (provider or "", model or "")
 
 
+def _count_of(entry: dict) -> int:
+    """-> the entry's consecutive-failure count, 0 for anything unreadable.
+
+    An entry hand-edited to a count this cannot read is a count nobody
+    can escalate from, so it starts the ladder over rather than raising
+    out of a best-effort recorder.
+    """
+    try:
+        return int(entry.get("consecutive") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def cmd_record(args: argparse.Namespace) -> int:
+    cls = args.cls or RESET_CLASS
     data = load(args.file)
     key = key_of(args.provider, args.model)
+    # FR-029: refused HERE as well as at the call site, because a
+    # recorder that writes whatever it is handed makes the exclusion a
+    # property of one caller rather than of the circuit.
+    if cls in NO_CIRCUIT:
+        print("%s\t-\tno-circuit (%s)" % (key, cls))
+        return 0
     prev = data.get(key) if isinstance(data.get(key), dict) else {}
-    until = parse_reset(args.text or "", args.now)
+    # FR-031: a parsed reset governs its entry alone. A failure of any
+    # other class while that reset is still ahead moves nothing - not
+    # `until`, not `source`, not the count - so one entry never runs
+    # two cooldown clocks at once. Once the reset passes, the next
+    # failure escalates from the count this entry already carries.
+    if cls != RESET_CLASS and prev.get("source") == "reset":
+        held = _entry_until(prev)
+        if held is not None and held.timestamp() > args.now:
+            print("%s\t%s\treset (held)" % (key, prev.get("until")))
+            return 0
+    # FR-029: the upstream's words are read for a reset only on the one
+    # class that states one; every other class's text is ignored here
+    # rather than trusted not to contain a timestamp.
+    until = parse_reset(args.text if cls == RESET_CLASS else "", args.now)
+    # The count never resets on a refusal, including one recorded while
+    # the previous cooldown is still running: FR-002 escalates per
+    # CONSECUTIVE failure, not per expired window - which is also what
+    # makes FR-030's half-open failure resume at the step after the one
+    # that expired instead of restarting at 15m.
+    consecutive = _count_of(prev) + 1
     if until is not None:
         source = "reset"
-        consecutive = int(prev.get("consecutive") or 0) + 1
     else:
         source = "cooldown"
-        # The count never resets on a refusal, including one recorded
-        # while the previous cooldown is still running: FR-002 escalates
-        # per CONSECUTIVE failure, not per expired window.
-        consecutive = int(prev.get("consecutive") or 0) + 1
         idx = min(consecutive, len(COOLDOWNS)) - 1
         until = _iso(args.now + COOLDOWNS[idx])
     data[key] = {
         "until": until,
         "source": source,
+        "class": cls,
         "consecutive": consecutive,
         "recorded": _iso(args.now),
     }
@@ -330,6 +399,53 @@ def cmd_clear(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_lint(args: argparse.Namespace) -> int:
+    """FR-032: refuse a rung-0 pin that is already in a bad streak.
+
+    It refuses rather than warns because a warning lets the Evidence's
+    own pattern recur - the granite retro rung failed 754 times out of
+    754 while still being tried on every call - and this command runs
+    at profile-authoring time, outside any lane's wall clock, so a
+    refusal costs a rerun of the command rather than a wasted lane.
+
+    The count does not decay: only FR-030's success or
+    `gsp probe clear <provider> <model>` clears it. The refusal
+    therefore stands on a rung whose cooldown has long expired, so the
+    message names both ways out and nobody is left re-pinning a
+    provider that has recovered.
+    """
+    data = load(args.file)
+    faults = []
+    for spec in args.rung:
+        parts = spec.split(None, 2)
+        if len(parts) < 3:
+            continue
+        role, provider, model = parts
+        key = key_of(provider, model)
+        entry = data.get(key)
+        if not isinstance(entry, dict):
+            continue
+        count = _count_of(entry)
+        if count < args.floor:
+            continue
+        faults.append((role, key, count, entry.get("class", RESET_CLASS)))
+    for role, key, count, cls in faults:
+        print(
+            "%s pins %s, which has failed %d times in a row (%s); the"
+            " floor is %d" % (role, key, count, cls, args.floor),
+            file=sys.stderr,
+        )
+    if faults:
+        print(
+            "clear with `gsp probe clear <provider> <model>`, or let a"
+            " successful call on that rung clear it, or pin the role"
+            " elsewhere. A count does not expire with the cooldown.",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="gsp-circuit", description=__doc__)
     ap.add_argument("--file", required=True, help="providers.json path")
@@ -339,10 +455,14 @@ def main(argv: list[str]) -> int:
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    rec = sub.add_parser("record", help="record a quota refusal")
+    rec = sub.add_parser("record", help="record a failed rung")
     rec.add_argument("--provider", required=True)
     rec.add_argument("--model", default="")
     rec.add_argument("--text", default="", help="the upstream error text")
+    rec.add_argument(
+        "--class", dest="cls", default="",
+        help="the classification that failed (default: %s)" % RESET_CLASS,
+    )
     rec.set_defaults(func=cmd_record)
 
     chk = sub.add_parser("check", help="exit 0 while cooling down")
@@ -358,6 +478,14 @@ def main(argv: list[str]) -> int:
     clr.add_argument("--provider", default="")
     clr.add_argument("--model", default="")
     clr.set_defaults(func=cmd_clear)
+
+    lnt = sub.add_parser("lint", help="refuse a pin in a bad streak")
+    lnt.add_argument(
+        "--rung", action="append", default=[], metavar="'ROLE PROV MODEL'",
+        help="one role's rung-0 pin; repeat per role",
+    )
+    lnt.add_argument("--floor", type=int, default=circuit_floor())
+    lnt.set_defaults(func=cmd_lint)
 
     args = ap.parse_args(argv)
     if args.now is None:
