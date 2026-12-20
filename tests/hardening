@@ -105,8 +105,11 @@ ok
 # 2026-10-18 C26). The zone is part of the sentence, so read it.
 c="$H/c-tz"; mkdir -p "$c"
 reset_at() {   # reset_at <epoch> <text> -> the recorded ISO `until`
-  python3 "$CIRC" --file "$c/providers.json" --now "$1" record \
-    --provider p --model m --text "$2" | cut -f2
+  # A clean file per call: each case here reads one refusal, and a
+  # future reset left behind by the previous case governs this record
+  # instead of answering it (FR-031).
+  python3 "$CIRC" --file "$(mktemp -p "$c" XXXXXX.json)" --now "$1" \
+    record --provider p --model m --text "$2" | cut -f2
 }
 SUMMER=1784109600   # 2026-07-15T10:00:00Z - Warsaw is CEST, UTC+2
 WINTER=1768471200   # 2026-01-15T10:00:00Z - Warsaw is CET, UTC+1
@@ -135,8 +138,8 @@ got=$(reset_at "$SUMMER" "resets 10:10pm")
 # either: reading it as UTC is the two-hour bug above, dressed up. The
 # sentence is unparsed, so FR-002's ladder answers (F1, round 1).
 reset_src() {  # reset_src <epoch> <text> -> the recorded `source`
-  python3 "$CIRC" --file "$c/providers.json" --now "$1" record \
-    --provider p --model m --text "$2" | cut -f3
+  python3 "$CIRC" --file "$(mktemp -p "$c" XXXXXX.json)" --now "$1" \
+    record --provider p --model m --text "$2" | cut -f3
 }
 got=$(reset_src "$SUMMER" "quota spent, resets 10:10pm (Mars/Olympus)")
 [[ $got == cooldown ]] || fail "unknown zone sourced as $got"; ok
@@ -560,6 +563,15 @@ python3 "$CIRC" --file "$c/providers.json" --now "$NOW" record \
   || fail "FR-031 a fail overwrote a reset still in the future"; ok
 [[ $(circuit_field "$c/providers.json" resprov/resmodel source) == reset ]] \
   || fail "FR-031 source moved off reset"; ok
+# A second quota failure is the RESET_CLASS itself, so what holds the
+# entry is the absent reset in this text, not the class: otherwise the
+# hour still owed collapses to the 15m step.
+python3 "$CIRC" --file "$c/providers.json" --now "$NOW" record \
+  --provider resprov --model resmodel --class quota \
+  --text "upstream refused, stating no reset" >/dev/null \
+  || fail "FR-031 same-class record failed"
+[[ $(sha256sum "$c/providers.json" | cut -d' ' -f1) == "$circ_sha" ]] \
+  || fail "FR-031 a second quota failure overwrote a future reset"; ok
 # Once the reset has passed, the next failure escalates from the count
 # that entry already carries rather than starting the ladder over.
 python3 "$CIRC" --file "$c/providers.json" --now "$(( NOW + 7200 ))" record \

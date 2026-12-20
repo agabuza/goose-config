@@ -3261,9 +3261,9 @@ goose_run() {
       # capture that does not exist.
       local -a run_env=()
       if [[ ${prov:-$r0_p} == claude-acp ]]; then
-        # Declared outside the rung loop and resolved on the first
-        # claude-acp rung only, so one resolution serves every later
-        # attempt and rung: the key is $PWD, which never moves (FR-002).
+        # Resolved on the first claude-acp rung only, so one resolution
+        # serves every later attempt and rung: lane_config_dir() keys
+        # on $PWD, which no lane moves.
         if [[ -z $lane_cfg ]]; then
           lane_cfg=$(lane_config_dir) || return "$GOOSE_LOCAL_RC"
         fi
