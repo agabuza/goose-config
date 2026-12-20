@@ -15,7 +15,7 @@ cockpit needs a number of its own.
 2026-12-02 overnight-run instruction — "unblock yourself by making
 decisions rather than waiting on me" — delegates this call, effective
 on merge of PR #241. `timeout_for(<recipe>)` —
-ENS-GSP-HARD-001 FR-005's per-role budget at `bin/gsp:1367` — for the
+ENS-GSP-HARD-001 FR-005's per-role budget at `bin/gsp` — for the
 recipe named by the stream's newest ledger row, and the catch-all 600 s
 where there is none. No second table of seconds is written.
 

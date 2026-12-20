@@ -14,6 +14,13 @@ owner may reverse (§0.4, H-07).
 **Date:** 2026-12-17
 **Owners:** the repository owner — adoption, the weekly call budget
 of §2.5, and the four delegated records; no other approver.
+**Map:** Judging and summarising roles off the local rung and onto the
+cheapest Claude rung the subscription serves, `cost_tier` and
+`cost_multiplier` in the model registry so a role names a cost tier
+rather than a model, and a retrospective scoped to one repository that
+claims only what the per-call token ledger measures. Read it before
+changing a judging role's rung, or before adding a field to
+`libexec/models.json`.
 **Governing and related specifications:** ENS-SDS-001 (normative
 language, §0.1); the constitution's H-01, H-02, H-03, H-05, H-06,
 H-07 and P-01; ENS-GSP-TELE-001 (FR-001 the registry entry this unit
@@ -71,9 +78,9 @@ byte-identically after this change.
 and contradicts in nothing. The field list stays in FR-001; §5.1
 defines only what the two new fields *mean*. Two code sites close
 the set and must widen with it: `libexec/gsp-models`'s `FIELDS`
-tuple (`libexec/gsp-models:73-75`) and the `validate()` check that
+tuple (`libexec/gsp-models`) and the `validate()` check that
 reports any further key as an unknown field
-(`libexec/gsp-models:114-117`). That widening is implementation, not
+(`libexec/gsp-models`). That widening is implementation, not
 an amendment of FR-001's text (`OD-GSP-JUDGE-001-002`).
 
 **ENS-GSP-LADR-001** governs when a ladder steps: error only. A cost
@@ -140,9 +147,9 @@ or reads `not measured` and claims nothing.
 ### 2.1 The local rung fails every judging job it is given
 
 `ladder_for` gives `retro` one rung, `ollama granite-agent`
-(`bin/gsp:774-775`), and twelve more recipes pin the same model in
+(`bin/gsp`), and twelve more recipes pin the same model in
 their own `settings:` block — `ready` among them
-(`recipes/ready.yaml:5-6`, `recipes/retro.yaml:9-10`).
+(`recipes/ready.yaml:description`, `recipes/retro.yaml:extensions`).
 
 Measured on 2026-12-17 against the archived run ledger
 `~/.cache/gsp/retro/ledger.tsv`, a 27.0-day window on the storefront:
@@ -166,7 +173,7 @@ outstanding verification.
 
 `retro_report`'s token query windows on time alone —
 `from usage_ledger where created_timestamp >= ?`
-(`bin/gsp:6112-6113`), and the tool census at `bin/gsp:6131` does the
+(`bin/gsp:state_dir`), and the tool census at `bin/gsp:state_write` does the
 same. `sessions.db` is one machine-wide file, so both repositories'
 reports get every call on the host.
 
@@ -184,7 +191,7 @@ goose-config 2,853 / 70,955,977 / 13,419,650; everything else 2
 calls.
 
 A second bound compounds it. `GSP_RETRO_REPORT_BYTES` caps the copy
-handed to the model at 20,000 bytes (`bin/gsp:6214`), and the
+handed to the model at 20,000 bytes (`bin/gsp:register_rows`), and the
 goose-config report above is 123,474 bytes — 16% of it crossed. That
 cap bit exactly **once in 307 reports**: the per-command report's
 median is 892 bytes and its p90 is 1,384. So truncation explains the
@@ -196,17 +203,17 @@ and still could not summarise them.
 
 All three `claude-acp` entries carry `cost_per_1m_input`,
 `cost_per_1m_output` and `cost_per_1m_cache_read` of `0` under
-`cost_source: "subscription"` (`libexec/models.json:32-60`), so the
+`cost_source: "subscription"` (`libexec/models.json`), so the
 registry's only cost columns collapse Opus, Sonnet and Sonnet-1M to
 one number. `tier` does not help: it is a vendor-spanning capability
 ladder (ENS-GSP-TELE-001 FR-001), and both Sonnet entries sit at
 `STANDARD`. There is no field a role could name to mean "the cheap
 one", and the field set is closed — `validate()` reports any ninth
-key as an unknown field (`libexec/gsp-models:114-117`).
+key as an unknown field (`libexec/gsp-models`).
 
 `claude-acp/claude-sonnet-5` — the registered Sonnet entry without
 the 1M window — has **zero rows in either repository's run ledger**.
-It is registered and never called. `README.md:168-171` records both
+It is registered and never called. `README.md` records both
 it and the `[1m]` form resolving against the live provider on
 2026-08-31.
 
@@ -414,7 +421,7 @@ unattributed line, never silently folded into either repository.
 The model receives exactly two things and reads nothing else: the
 deterministic report, and a deterministic digest of the goose session
 transcripts for those same sessions — the `messages` rows
-`retro_report` already reads at `bin/gsp:6131`, now scoped the same
+`retro_report` already reads at `bin/gsp:retro_report`, now scoped the same
 way the token table is. The digest is assembled by code, so what the
 model gets is still measurement rather than prose it must re-read.
 
@@ -493,7 +500,7 @@ input (§2.1, §2.2) is not a prompting problem.
 
 **Give the judging roles an Opus fallback behind the Sonnet rungs.**
 *Rejected by owner* — it reverses the unit. The brief forbids the
-cheapest tier escalating to a frontier rung, and `bin/gsp:772` records
+cheapest tier escalating to a frontier rung, and `bin/gsp` records
 what happens when it may: 17 retrospectives walked to Opus or Sol in
 14 days.
 

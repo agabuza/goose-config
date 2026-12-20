@@ -23,11 +23,11 @@ binding.
 decisions to Claude on 2026-10-18 ("make necessary business decisions
 … to unblock yourself"; config and permission overrides excluded).
 
-Yes. `failing_set` reads vitest marker lines only (`bin/gsp:2142-2145`),
+Yes. `failing_set` reads vitest marker lines only (`bin/gsp:failing_set`),
 so a gate whose output has none — `bash tests/run` is exactly such a
 gate — contributes nothing to the failing set. A red `tests/run` on a
 branch would then produce an empty delta against the baseline and record
-`baseline`, "failing set equals the cached baseline" (`bin/gsp:2197`).
+`baseline`, "failing set equals the cached baseline" (`bin/gsp:provider_ready`).
 The unit would deliver a gate log nobody can act on, which is the
 opposite of its purpose.
 

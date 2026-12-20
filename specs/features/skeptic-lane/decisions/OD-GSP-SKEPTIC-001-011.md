@@ -11,7 +11,7 @@ revisit_when: scheduled-turn parity across vendors is wanted for the
 **revisit_when:** scheduled-turn parity across vendors is wanted for
 the Skeptic role as it is for the two reviewer roles.
 
-**The call taken: no seat.** `reviewer_pair` (`bin/gsp:576-582`) names
+**The call taken: no seat.** `reviewer_pair` (`bin/gsp:reviewer_pair`) names
 `pr-review`, `spec-review` and `spec-verify` and nothing else. The
 Skeptic takes `spec-paraphrase`'s shape instead: a checking role with
 its own pin, the ladder, and the one named fallback rung FR-020 gives

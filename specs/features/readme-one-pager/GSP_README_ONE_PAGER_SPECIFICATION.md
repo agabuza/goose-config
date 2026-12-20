@@ -14,6 +14,11 @@ ENS-WORKFLOW-001 §5).
 **Owners:** the repository owner — adoption, the reference's name and
 path (`OD-GSP-README-001-001`), and §0.4's five delegated calls
 should they wish to reverse any; no other approver.
+**Map:** The root `README.md` becomes a short entry page and today's
+2,235-line manual moves beside it unchanged, with every assertion,
+citation and operator-skill pointer re-pointed at the new path. Read it
+before changing the root `README.md`, or before asserting its content
+from a test.
 **Governing and related specifications:** ENS-SDS-001 (normative
 language, §0.1); ENS-WORKFLOW-001 (§2.6 records, §3.2 the PR body,
 §5 the merge gate, FR-020 delegated calls) — applied, never
@@ -110,9 +115,9 @@ at 100 KB when that document was written; it is 131 KB now.
 Its first line is `# Model routing — Codex tiers replace Muse
 (2026-09-23)`, and its second block tells the reader that "everything
 below this note is a dated record of earlier routing"
-(`README.md:1-25`). The file is therefore already shaped as an
+(`README.md:#gsp`). The file is therefore already shaped as an
 archive with a correction layer on top: its own routing table
-(`README.md:56-60`) and its role table (`README.md:376-380`) name
+(`README.md:#providers-clouds`) and its role table (`README.md`) name
 models the recipes no longer pin. A file that has to open by
 disowning the rest of itself is a reference, not an entry page.
 
@@ -120,26 +125,26 @@ disowning the rest of itself is a reference, not an entry page.
 
 - *2,235 lines* — CONFIRMED (`wc -l README.md` → 2235).
 - *Opens with a dated model-routing changelog* — CONFIRMED
-  (`README.md:1`).
+  (`README.md:#gsp`).
 - *Never tells a newcomer what gsp is, how a change travels through
-  it, or how to install it* — CORRECTED. `README.md:903-949` names
+  it, or how to install it* — CORRECTED. `README.md` names
   `define`, `build` and `build-pr`; `:1050-1081` is the daily
   sequence; `:2224-2235` is the install step. All three are present,
   903 to 2,228 lines in. The defect is order and length, not absence.
 - *`tests/run`: "bin/gsp exposes every command the README table
   names"* — CORRECTED. That sentence is the header comment at
-  `tests/run:7`. The case at `tests/run:821-824` greps `bin/gsp`'s
+  `tests/run`. The case at `tests/run` greps `bin/gsp`'s
   own usage text for ten literal strings and never opens `README.md`;
   no command-existence check over the README exists today.
 - *`tests/skill` FR-003 and FR-021 assert named `##` headings and the
-  text above `# Goose setup`* — CONFIRMED (`tests/skill:371-374`,
+  text above `# Goose setup`* — CONFIRMED (`tests/skill`,
   `:1639-1656`).
 - *`tests/independence` FR-017 asserts the rule's sentence, "Open gap,
   found 2026-09-15", and the guard box* — CORRECTED. The sentence and
   four guard-box words are asserted PRESENT; "Open gap, found
-  2026-09-15" is asserted ABSENT (`tests/independence:874-883`).
+  2026-09-15" is asserted ABSENT (`tests/independence`).
 - *`tests/asbuilt` FR-011 asserts a `gsp asbuilt` row and section* —
-  CONFIRMED (`tests/asbuilt:923-934`), and incomplete: `:936-944`
+  CONFIRMED (`tests/asbuilt`), and incomplete: `tests/asbuilt`
   also forbids the diff against `origin/main` from removing any
   README heading.
 - *Specifications cite `README.md:<line>` as evidence* — CONFIRMED.
@@ -148,8 +153,8 @@ disowning the rest of itself is a reference, not an entry page.
 ### 2.2 What the brief says about the code, checked
 
 - *`bin/gsp` is bash with no daemon, one detached process per lane* —
-  CORRECTED. `bin/gsp:1` is `#!/usr/bin/env bash` and there is no
-  daemon, but `skills/gsp-operator/scripts/launch:118-140` starts
+  CORRECTED. `bin/gsp` is `#!/usr/bin/env bash` and there is no
+  daemon, but `skills/gsp-operator/scripts/launch` starts
   **two** processes in two sessions: a supervisor outside the lane's
   process group, and the lane. The supervisor is why a group kill
   still leaves the one status line an operator waits on.
@@ -166,15 +171,15 @@ disowning the rest of itself is a reference, not an entry page.
   `spec-verify` and `spec-paraphrase` onto `claude-acp`, so what is
   not a default is a Codex rung in a lane.
 - *A local Ollama model for small helper roles* — CONFIRMED. 13
-  recipes pin `ollama`/`granite-agent`, and `config.yaml:80-82`
+  recipes pin `ollama`/`granite-agent`, and `config.yaml:GOOSE_SUBAGENT_PROVIDER`
   routes every delegated subagent there.
-- *Quota is checked before a call* — CONFIRMED. `bin/gsp:977-1070`:
+- *Quota is checked before a call* — CONFIRMED. `bin/gsp:ladder_for`:
   one check per rung, four verdicts, failing open.
 - *A role falls back down its rung ladder* — CONFIRMED.
-  `bin/gsp:545-548` — every model call goes through `goose_run`, "so
+  `bin/gsp:ready_ack_write` — every model call goes through `goose_run`, "so
   the ladder lives here and nowhere else"; `ladder_for` at `:745`.
 - *The DashScope platform is gone* — CORRECTED. Both env profiles set
-  `GSP_DASHSCOPE=0`, but `config.yaml:56-58` still enables it and
+  `GSP_DASHSCOPE=0`, but `config.yaml:providers` still enables it and
   `recipes/pr-review.yaml` still pins `dashscope` at rung 0. Gone
   from every lane, not from the committed pins.
 
@@ -185,21 +190,21 @@ suites: `tests/asbuilt` (3), `tests/cockpit` (2), `tests/freeze` (4),
 `tests/independence` (4), `tests/install` (1), `tests/metrics` (2),
 `tests/skeptic` (4), `tests/skill` (3), `tests/specq` (2) — counted
 as `grep -rn '\$repo/README.md' tests/`. A twenty-sixth site is a
-pathspec, not an assertion: `tests/skeptic:4924` names `README.md`
+pathspec, not an assertion: `tests/skeptic` names `README.md`
 among the paths whose added lines it holds to 80 columns.
 
 Twenty-three of the twenty-five are content greps over a path, and
 follow the manual by changing the path and nothing else. One stays
-where it is (§5.6). One, `tests/freeze:2305`, is the working-tree
+where it is (§5.6). One, `tests/freeze`, is the working-tree
 half of a heading guard.
 
 **Two heading guards are the reason this is not a text edit.**
-`tests/asbuilt:936-944` requires the diff of `README.md` against
+`tests/asbuilt` requires the diff of `README.md` against
 `origin/main` to add at most one heading and remove none.
-`tests/freeze:2297-2328` requires that no heading present on
+`tests/freeze` requires that no heading present on
 `origin/main:README.md` has gone. Each reads the base side by a path
-the `$repo/README.md` grep does not match — `tests/asbuilt:938` and
-`tests/freeze:2303`. Both run on every pull request,
+the `$repo/README.md` grep does not match — `tests/asbuilt` and
+`tests/freeze`. Both run on every pull request,
 whatever it touches. A new entry page removes about forty-five
 headings and adds seven, so both guards red on the move itself, and
 no re-pointing of the path alone fixes that: with a pathspec of
@@ -208,13 +213,13 @@ deleted one and reports every heading as added.
 
 **Three operator-skill pointers send the reader to a README heading**
 — `references/pointers.md:27`, `references/launch-and-wait.md:48`
-and `:75` — and `references/gotchas.md:62` cites `README.md:417-425`.
+and `:75` — and `references/gotchas.md:62` cites `README.md`.
 `tests/skill`'s FR-003 case asserts two of those heading strings in
 both `skills/` and `README.md`, so the two surfaces move together or
 disagree.
 
 **One assertion is not about the manual at all.**
-`tests/install:519-529` requires `sync-goose-config --install` to
+`tests/install` requires `sync-goose-config --install` to
 appear within five lines of a word matching `merg` in **both**
 `INSTALL.md` and `README.md` (ENS-GSP-INSTALL-001 FR-008). What it
 protects — that an operator reading the entry page learns the
@@ -222,7 +227,7 @@ post-merge install step — is entry-page business, not reference
 business. §5.6 keeps it where it is.
 
 **The sync list is a second copy of the path.**
-`sync-goose-config:36` lists `README.md` among the five things copied
+`sync-goose-config` lists `README.md` among the five things copied
 in both directions, and ENS-GSP-INSTALL-001 FR-009 requires the two
 directions to carry an identical set. After the move, the installed
 `~/.config/goose/README.md` is the entry page.
@@ -294,7 +299,7 @@ At most 150 lines and at least 90 (`OD-GSP-README-001-002`): the cap
 is what the owner asked for as "roughly 100 to 150", and the floor is
 what stops a later round from answering a review finding by deleting
 a section. Every line is within 80 columns, counted in bytes, per
-FR-003's own bound rather than `tests/skeptic:4924`'s branch-diff
+FR-003's own bound rather than `tests/skeptic`'s branch-diff
 check — that pathspec entry moves to the reference with the manual
 (§5.4, FR-010), since the entry page starts clean and has no
 pre-existing debt to grandfather. `awk 'length'` under `LC_ALL=C`
@@ -306,18 +311,18 @@ Each of these is amended by path alone, in its own text, in the
 specification PR of §9 step 2 (`OD-GSP-README-001-004`):
 
 - **ENS-GSP-ASBUILT-001** — FR-011's section, row and heading guard;
-  §3's `README.md:450`.
+  §3's `README.md`.
 - **ENS-GSP-FREEZE-001** — FR-021's section, row and heading guard.
 - **ENS-GSP-SKILL-001** — FR-003's two headings; FR-021's dated note,
   and the "dated `##` section per change" style remark beside it.
 - **ENS-GSP-INDEP-001** — FR-017's guard box, and the
-  `README.md:412-434` and `:3-14` evidence.
+  `README.md` and `README.md:#gsp` evidence.
 - **ENS-GSP-METRICS-001** — FR-029's README surface.
 - **ENS-GSP-COCKPIT-001** — FR-038's README text and Agent Deck
   credit.
 - **ENS-GSP-SKEPTIC-001** — FR-028 item 4 and FR-044 surface 4.
 - **ENS-GSP-SPECQ-001** — FR-020 item 3's `## Commands` row.
-- **ENS-GSP-HYG-001** — FR-012's `README.md:78-125`.
+- **ENS-GSP-HYG-001** — FR-012's `README.md:#key-points-and-wins`.
 
 Four clauses reserve this file for a later unit rather than assert
 its content — ENS-GSP-CORPUS-001 §0.3, its §5 non-goal,
@@ -344,7 +349,7 @@ the guards go on measuring exactly what they measure now. The entry
 page is out of both pathspecs, so its seven headings are neither a
 removal of forty-five nor an addition of seven.
 
-`tests/skeptic:4924`'s pathspec names the reference path in place of
+`tests/skeptic`'s pathspec names the reference path in place of
 `README.md`, so the reference's added lines stay under the same
 80-column rule the manual's were, grandfathering its pre-existing
 long lines the way the manual's own entry did; the new entry page
@@ -355,7 +360,7 @@ carries none, and FR-003's bound already covers it directly.
 `references/pointers.md:27-32` and
 `references/launch-and-wait.md:48` and `:75` name "the README
 heading" or "the README's section"; `references/gotchas.md:62` cites
-`README.md:417-425`. All four say the reference's name instead. The
+`README.md`. All four say the reference's name instead. The
 pointers themselves — the heading strings `tests/skill`'s FR-003 case
 asserts in both places — do not change.
 
@@ -378,8 +383,8 @@ one; every relative link resolves to a file in the tree.
 
 The second property reuses what the repository already has. There is
 no existing command-existence check over the README to re-aim —
-`tests/run:821-824` greps `bin/gsp`'s own usage text (§2.1) — but
-`tests/skill:31-39` already derives the command-name set from
+`tests/run` greps `bin/gsp`'s own usage text (§2.1) — but
+`tests/skill` already derives the command-name set from
 `bin/gsp help`, and `tests/skill`'s drift-guard check 1 already
 decides whether a `gsp <word>` is a member. That extraction becomes
 one function in `tests/run`, called by both
@@ -482,7 +487,7 @@ order, each step a surface that exists: the Skeptic ask before any
 drafting, the two review loops, the receipt, and the owner's two
 merges.
 *Acceptance:* every command the section names is a §5.7 set member;
-the ask's position and the receipt are the tree's (`bin/gsp:4004`,
+the ask's position and the receipt are the tree's (`bin/gsp`,
 `:4892`).
 
 **FR-005.** The providers section MUST state only what the recipes,
@@ -517,7 +522,7 @@ else; `bash tests/run` exits 0 with no fewer checks than before.
 **FR-010.** The two heading guards MUST resolve their base-side blob
 by §5.4's rule — the reference path on the base, falling back to
 `README.md` — and MUST stay red when a heading is removed from the
-reference. `tests/skeptic:4924`'s pathspec MUST name the reference
+reference. `tests/skeptic`'s pathspec MUST name the reference
 path in place of `README.md`, so the 80-column check keeps reading
 lines added to it after the move.
 *Acceptance:* a fixture pair per guard: a pure rename passes, a

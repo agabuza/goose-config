@@ -31,7 +31,7 @@ is a delegate's call under that instruction, not an open question.
 
 The constitution was rejected as the source for two reasons that are
 facts about the code, not preferences. `constitution_text()`
-(`bin/gsp:1574`) reads `$GSP_MAIN/specs/constitution.md`, which is the
+(`bin/gsp`) reads `$GSP_MAIN/specs/constitution.md`, which is the
 storefront checkout unless the operator repoints it, so the list would
 come from the wrong repository exactly when `GSP_REPO` says otherwise.
 And H-01 states the gate as prose — "The gate is `bash tests/run`." — so
@@ -42,4 +42,4 @@ No "goose-config env file" is introduced: `bin/gsp` has no env-file
 mechanism today, and adding a second configuration surface with one
 reader would be a place for the list to go stale. The per-repo table
 sits beside the per-repo knob that already exists for this repository,
-`GSP_GOOSE_CONFIG_REPO` (`bin/gsp:2375`).
+`GSP_GOOSE_CONFIG_REPO` (`bin/gsp:_verdict_shape_block`).

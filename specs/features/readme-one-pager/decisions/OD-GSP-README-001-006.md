@@ -26,7 +26,7 @@ implementation of a rule `tests/skill` already implements once.
 **Why not re-aim the existing assertion instead.** The Skeptic's ask
 (`83cfca31a285`, point 1) proposed exactly that, on the strength of
 the brief's own bullet. There is nothing to re-aim:
-`tests/run:821-824` greps `bin/gsp`'s own usage text for ten literal
+`tests/run` greps `bin/gsp`'s own usage text for ten literal
 strings and never opens `README.md` (§2.1). The point's intent — one
 checker, not two — is taken by sharing the extraction.
 

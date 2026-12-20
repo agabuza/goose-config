@@ -338,6 +338,89 @@ fzdiff both
 [[ $(fzlines | tail -1 | cut -f1) == evil-merge ]] \
   || fail "FR-002 the evil-merge line is not last: $(fzlines)"; ok
 
+# ---- ENS-GSP-CFREE-001 FR-018: the integration branch leaves the range
+# An implementation PR's base is its specification branch, so every
+# commit the integration branch carries that the specification branch has
+# not yet taken used to sit inside origin/<base>..origin/<head> and
+# classify as `late` - which is the whole of the merge stack (§2.6). A
+# commit already reachable from the integration branch was reviewed and
+# merged by the owner under H-05, so it cannot be an amendment smuggled
+# into this PR, which is the only thing guard 1 exists to catch.
+git -C "$FR" checkout -q -B spec/cfree origin/main
+fzspec; fzpush spec/cfree
+# the implementation branch, based on its specification branch.
+git -C "$FR" checkout -q -B feat/cfree origin/spec/cfree
+fzcode
+# THEN main gains another unit's merged specification commit, so it
+# falls after this branch's implementation boundary - which is what
+# makes it `late` in the un-narrowed range rather than an ordinary
+# specs-before-the-boundary commit.
+git -C "$FR" checkout -q main
+mkdir -p "$FR/specs/features/g"
+printf '# G\n\n**Specification ID:** ENS-G-001\n**Status:** Accepted\n' \
+  > "$FR/specs/features/g/G_SPECIFICATION.md"
+git -C "$FR" add -A; fzci "$FR" 'spec: another unit, merged by the owner'
+FZ_FOREIGN=$(git -C "$FR" rev-parse HEAD)
+git -C "$FR" push -q origin main; git -C "$FR" fetch -q origin
+# and the implementation branch merges the integration branch ahead of
+# its own specification branch.
+git -C "$FR" checkout -q feat/cfree
+git -C "$FR" -c user.name=t -c user.email=t@t \
+  merge -q --no-ff -m 'Merge origin/main' origin/main
+fzpush feat/cfree
+git -C "$FR" checkout -q main
+# today's range: the foreign specification commit reads as `late`
+set +e
+FZ_OUT=$(fzh diff --main "$FR" --base origin/spec/cfree \
+           --head origin/feat/cfree 2>"$FZ/cfree.err")
+FZ_RC=$?; set -e
+(( FZ_RC == 2 )) \
+  || fail "FR-018: the un-narrowed range did not refuse: $FZ_OUT"; ok
+[[ $(fzlines | cut -f1 | sort -u) == late ]] \
+  || fail "FR-018: the un-narrowed range gave '$(fzlines)', wanted late"; ok
+grep -qF "$FZ_FOREIGN" <<<"$(fzlines)" \
+  || fail "FR-018: the late line is not the foreign commit: $(fzlines)"; ok
+# and with the integration branch named, the same branch is clean
+set +e
+FZ_OUT=$(fzh diff --main "$FR" --base origin/spec/cfree \
+           --head origin/feat/cfree --integration origin/main \
+           2>"$FZ/cfree2.err")
+FZ_RC=$?; set -e
+(( FZ_RC == 0 )) \
+  || fail "FR-018: the narrowed range still refuses: $FZ_OUT"; ok
+[[ -z $(fzlines) ]] \
+  || fail "FR-018: the narrowed range printed a violation: $(fzlines)"; ok
+printf '%s\n' "$FZ_OUT" | head -1 | grep -q '^boundary' \
+  || fail "FR-018: the narrowed range printed no boundary line"; ok
+# FR-018: and nothing else about guard 1 changes - every §5.1 outcome
+# row above is asserted with the term absent AND present.
+for _b in spec-then-code state-only qa-only rec-add clean-code \
+          merge-base-only plain; do
+  set +e
+  FZ_OUT=$(fzh diff --main "$FR" --base origin/main --head "origin/$_b" \
+             --integration origin/main 2>/dev/null)
+  FZ_RC=$?; set -e
+  (( FZ_RC == 0 )) && [[ -z $(fzlines) ]] \
+    || fail "FR-018: $_b stopped being clean with the term: $FZ_OUT"
+  ok
+done
+for _b in code-then-spec mixed-one state-hand rec-mod mocks f2f evil; do
+  set +e
+  FZ_OUT=$(fzh diff --main "$FR" --base origin/main --head "origin/$_b" \
+             --integration origin/main 2>/dev/null)
+  FZ_RC=$?; set -e
+  (( FZ_RC == 2 )) \
+    || fail "FR-018: $_b stopped refusing with the term: $FZ_OUT"
+  ok
+done; unset _b
+# An absent `--integration` is today's range, not an error.
+set +e
+FZ_OUT=$(fzh diff --main "$FR" --base origin/main --head origin/clean-code \
+           --integration refs/heads/does-not-exist 2>/dev/null)
+FZ_RC=$?; set -e
+(( FZ_RC == 0 )) \
+  || fail "FR-018: an unresolvable integration ref refused: $FZ_OUT"; ok
+
 # ---- FR-003: the frozen set and the allowed area are declared data --
 # The suite READS them, which is the test that they are data and not
 # expressions buried in a function.

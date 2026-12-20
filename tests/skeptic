@@ -3568,7 +3568,13 @@ SK_HEAD5=$(git -C "$SK/fix/corpus" rev-parse HEAD)
 # in this fixture is the root commit - origin/main is still the first
 # commit skfix pushed.
 _sk201_root=$(git -C "$SK/fix/corpus" rev-list --max-parents=0 HEAD)
-_sk201_bytes=$(git -C "$SK/fix/corpus" diff "$_sk201_root..HEAD" | wc -c)
+# Measured with the options `bin/gsp:own_change_diff` uses, which is
+# where the arm's diff now comes from (ENS-GSP-CFREE-001 FR-007): a
+# `--full-index` blob id is longer than an abbreviated one, so a plain
+# `git diff` would under-count the bytes the marker names.
+_sk201_bytes=$(git -C "$SK/fix/corpus" diff --no-renames --no-color \
+                 --full-index --text "$_sk201_root" HEAD \
+                 -- . ':(exclude)specs/state' | wc -c)
 _sk201_bytes=${_sk201_bytes// /}
 [[ $_sk201_bytes -gt 131072 ]] \
   || fail "#201 the fixture diff is $_sk201_bytes bytes, which is not

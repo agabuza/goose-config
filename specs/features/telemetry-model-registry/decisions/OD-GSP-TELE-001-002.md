@@ -13,7 +13,7 @@ empty unless `GSP_RETRO=1`, which is one condition in `gsp_exit_retro`
 and nothing else
 
 **The call taken: archiving is unconditional; `GSP_RETRO` keeps gating
-only the model retro.** `gsp_exit_retro` (bin/gsp:4340-4358) returns at
+only the model retro.** `gsp_exit_retro` (`bin/gsp:gsp_exit_retro`) returns at
 `[[ ${GSP_RETRO:-0} == 1 ]] || exit $st` before `retro_ledger_append`
 runs, so with the default every profile sets, no command's rows are
 ever archived. FR-019 moves the archive and the removal of the per-run

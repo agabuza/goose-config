@@ -23,6 +23,6 @@ screen's latency depend on GitHub. FR-018 asserts it under a `gh` shim
 that fails the suite on invocation.
 
 **What it costs, measured.** §3.3 records that no file holds a PR title
-or state: `pr_body_file` (`bin/gsp:3531`) fetches `--json body` only. So
+or state: `pr_body_file` (`bin/gsp:pr_body_file`) fetches `--json body` only. So
 both fields read `unknown` always, and the cockpit does not synthesise a
 title from the body's first line.

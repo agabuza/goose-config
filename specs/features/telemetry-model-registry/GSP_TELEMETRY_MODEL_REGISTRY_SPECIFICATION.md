@@ -25,6 +25,9 @@ per-call tokens and a notional, non-billed cost for `claude-acp` and
 `chatgpt_codex`. FR-013 and FR-014 are reconciled rather than
 superseded (§3).
 **Version:** 1.0.9
+**Map:** `libexec/models.json` registry, a decision-grade `gsp usage`,
+and the telemetry foundations under it — one correlation record per row,
+bounded logs, an archive that does not depend on `GSP_RETRO`.
 
 ## 1. Purpose
 
@@ -50,11 +53,11 @@ things and nothing else.
 ## 2. Evidence
 
 - **`tier()` mislabels most non-FRONTIER/STANDARD/ECONOMY traffic as `?`.**
-  `TIER` (bin/gsp:2369-2371) names six models across three tiers only; it
-  has no `HEAVY` entry despite config.yaml:3-7 declaring five tiers
+  `TIER` (`bin/gsp:_verdict_shape_block`) names six models across three tiers only; it
+  has no `HEAVY` entry despite `config.yaml` declaring five tiers
   including `HEAVY -> DeepSeek-V4-Pro`. `deepseek-v4-pro-0813`,
   `deepseek-v4-pro`, `deepseek-v4-flash`, `deepseek-v4.1-flash` and
-  `glm-5.2` all fall through to `tier()`'s `"?"` default (bin/gsp:2372).
+  `glm-5.2` all fall through to `tier()`'s `"?"` default (`bin/gsp:_verdict_shape_block`).
   Measured against the live `~/.local/share/goose/sessions/sessions.db`
   (2026-10-01): those five model names alone account for 5,503 of 27,600
   `usage_ledger` rows (20% all-time; the retrospective window cited by
@@ -66,7 +69,7 @@ things and nothing else.
   the substring, alongside the genuinely-local `qwen2.5-coder:14b`.
 - **claude-acp rows under-report tokens; every other model's
   `total_tokens` exactly equals `input_tokens+output_tokens`.** The usage
-  query (bin/gsp:2374-2377) sums `input_tokens`/`output_tokens` only.
+  query (`bin/gsp:_verdict_shape_block`) sums `input_tokens`/`output_tokens` only.
   Measured against the live ledger, grouped by model: `claude-sonnet-5[1m]`
   sums `input_tokens+output_tokens` = 4,436,746 across 221 calls while its
   `total_tokens` sums to 527,434,716; `claude-opus-5[1m]` sums 2,340,813
@@ -77,7 +80,7 @@ things and nothing else.
   `qwen2.5-coder:14b`, `granite-agent:latest`, `ornith:9b`,
   `granite4.1:8b`, `qwen3.8-flash`, `qwen3.7-plus`, `qwen3.6-flash`) has
   `sum(total_tokens) - sum(input_tokens+output_tokens) = 0` exactly. The
-  driver is `claude-acp` (config.yaml:54): only its rows populate
+  driver is `claude-acp` (`config.yaml:providers`): only its rows populate
   `total_tokens` independently of `input_tokens`/`output_tokens`, and only
   there does `total_tokens` exceed their sum — the discriminator FR-013
   must use is that inequality, not whether `input_tokens`/`output_tokens`
@@ -93,7 +96,7 @@ things and nothing else.
   tiers or cost (e.g. a `muse-spark-1.3-contributor` model offered by both
   a `muse-high` and a `muse-low` provider).
 - **Fixed-width columns overflow and merge.** The table formatter
-  (bin/gsp:2384, 2388-2389) writes adjacent numeric fields as
+  (`bin/gsp`, 2388-2389) writes adjacent numeric fields as
   `f"{...:>12,}{...:>9,}"` with no literal separator between them. A
   Python format width is a floor, not a cap: once a comma-formatted value
   is wider than its column's stated minimum, it runs straight into the
@@ -104,7 +107,7 @@ things and nothing else.
   this host; queried via `python3`'s `sqlite3` module); no pricing table
   exists under `libexec/`, `custom_providers/`, or `config.yaml`.
 - **A ladder naming an unserved model has already cost real time.**
-  config.yaml:27-31: on 2026-09-15, three model names present in the
+  `config.yaml`: on 2026-09-15, three model names present in the
   ladder — `qwen3-coder-plus`, `qwen3-coder-flash`, `deepseek-v4-flash` —
   returned `404 model_not_found` on every call, because none exists on
   the token plan actually configured. The served set lives in
@@ -118,7 +121,7 @@ things and nothing else.
   Reviewer, PR Fixer, Implementer.
 - **Per-role metric definitions, verified against the live ledger, not
   assumed.** Role is `sessions.recipe_json` parsed as JSON, its `title`
-  key (e.g. `recipes/spec-author.yaml:2` sets `title: Spec Author`,
+  key (e.g. `recipes/spec-author.yaml:title` sets `title: Spec Author`,
   matching the #48 table's role names exactly). A turn is one
   `usage_ledger` row. Grouping live rows by session → role this way and
   taking the max per-session row count for "Spec Author" yields exactly
@@ -133,7 +136,7 @@ things and nothing else.
 - **Nothing `gsp` writes can be joined to the work it paid for.**
   Measured on this host, 2026-11-13. A `fallback.log` row is six
   tab-separated fields — timestamp, recipe, rung, result, exit status,
-  recipe version — written at bin/gsp:936, :1742, :2148 and :2342; a
+  recipe version — written at `bin/gsp:ladder_for`, :1742, :2148 and :2342; a
   `run-<id>.ledger` row is the same six with seconds in place of the
   version (:2348); `incidents.log` is timestamp, pid, kind, a free-text
   subject, result and detail (`incident()`, :218);
@@ -154,7 +157,7 @@ things and nothing else.
   run ledgers, gate temporaries, attempt logs — and none of these three
   is among them.
 - **All-time tallies misreport today's ladder.** `gsp fallbacks` tallies
-  the whole file (bin/gsp:4797-4802). Of the 2,565 rows, 878 (34%) fall
+  the whole file (`bin/gsp`). Of the 2,565 rows, 878 (34%) fall
   in the last 30 days. `chatgpt_codex`'s rung reads 518 `ok` of 864 rows
   (60%) all-time but 145 of 350 (41%) over the last 30 days, with
   `skip-cooldown` 80 all-time against 79 in that window — the all-time
@@ -163,7 +166,7 @@ things and nothing else.
   91: dead and shrinking regimes are counted into today's rate.
 - **The archive of run ledgers is gated behind a flag every profile sets
   to 0, so it stopped running five weeks ago.** `gsp_exit_retro`
-  (bin/gsp:4340-4358) returns at `[[ ${GSP_RETRO:-0} == 1 ]] || exit $st`
+  (`bin/gsp:decide_packet`) returns at `[[ ${GSP_RETRO:-0} == 1 ]] || exit $st`
   (:4347) before `retro_ledger_append` (:4169) is ever reached. On this
   host, `$CACHE/retro/ledger.tsv` was last written 2026-10-06 15:43 and
   holds 1,252 rows, while 737 orphan `run-*.ledger` files holding 1,008
@@ -182,7 +185,7 @@ things and nothing else.
   `sum(input_tokens+output_tokens)` exactly (41,650,157) while
   15,489,792 cache-read tokens sit outside that sum.
 - **A `NULL` cache read is printed as `0%` — a false figure, not an
-  unknown one.** `libexec/gsp-usage:238` computes
+  unknown one.** `libexec/gsp-usage:collect` computes
   `float(cache_read or 0) / total` per row. Over the same 14 days, every
   row of three roles served only by `claude-acp` — Spec Author (18
   rows), PR Fixer (25), Implementer (first push) (13) — and of three
@@ -206,7 +209,7 @@ things and nothing else.
 
 In scope: a new registry file, `libexec/models.json`; the `tier()`
 function and rendering inside `gsp usage`'s embedded Python
-(bin/gsp:2357-2426); a new `libexec/` loader/lint module for the registry
+(`bin/gsp:_verdict_shape_block`); a new `libexec/` loader/lint module for the registry
 (constitution H-02 — new data-structure logic in Python under `libexec/`, with
 a test under `tests/`); a lint case in `tests/run` (or a file it sources)
 cross-checking `ladder_for`'s rungs against the registry. Out of scope:
@@ -255,7 +258,7 @@ notional cost with its basis — for the two vendors §2 names,
 the marginal plan rate FR-001 already defines) and the matching
 widening of `libexec/gsp-models`'s strict field list and of
 `tests/telemetry`'s own eight-name registry assertion
-(`tests/telemetry:77-88`), which pins the set independently of the
+(`tests/telemetry`), which pins the set independently of the
 lint. Out of scope,
 added at v1.0.9: `incidents.log` and `cap-invocations.jsonl` (neither
 carries a row for every attempt, so neither is the row §4.9 widens);
@@ -295,7 +298,7 @@ on every exit, so that sentence as written and FR-019 cannot both hold.
 The substance of FR-021 — the retrospective is opt-in, no model call
 fires without `GSP_RETRO=1` — is untouched by FR-019, and HARD-001's
 own implemented case already tests the narrower property (`ls
-"$c"/retro/*.md`, tests/hardening:751-752). Reconciling the sentence is
+"$c"/retro/*.md`, `tests/hardening`). Reconciling the sentence is
 ENS-GSP-HARD-001's to do, under P-01; this document does not amend
 another unit's requirement. The implementing PR raises it (§4.10).
 
@@ -313,8 +316,8 @@ another unit's requirement. The implementing PR raises it (§4.10).
 
 **FR-001.** `libexec/models.json` holds one object per model, keyed
 `"<provider>/<model>"` (matching `gsp-circuit`'s `key_of` convention,
-`libexec/gsp-circuit:167-168`), each carrying: `tier` (one of `FRONTIER`,
-`HEAVY`, `STANDARD`, `ECONOMY`, `LOCAL` — the five config.yaml:3-7
+`libexec/gsp-circuit:_clock_instants`), each carrying: `tier` (one of `FRONTIER`,
+`HEAVY`, `STANDARD`, `ECONOMY`, `LOCAL` — the five `config.yaml`
 declares); `rate_known` (bool); `cost_per_1m_input`,
 `cost_per_1m_output`, `cost_per_1m_cache_read` (number or `null`, `null`
 iff `rate_known` is `false`); `served_on_plan` (bool); `cost_source` (a
@@ -333,7 +336,7 @@ read `libexec/models.json` exclusively, keyed by the
 ledger row's provider is `sessions.provider_name` for that row's
 `session_id` (FR-005 defines the outcome when that value is missing or
 blank). The hardcoded `TIER` dict and the `"granite"`/`"qwen"`/`"ornith"`
-substring heuristic (bin/gsp:2369-2372) are removed; no second,
+substring heuristic (`bin/gsp:_verdict_shape_block`) are removed; no second,
 uncoordinated copy of tier/cost classification remains anywhere in
 `bin/gsp`.
 *Acceptance:* `grep -c 'TIER = {' bin/gsp` is 0 after the change; a unit
@@ -348,7 +351,7 @@ and asserts the two rows resolve to their providers' distinct tiers —
 proving `model` alone cannot be, and is not, the lookup key.
 
 **FR-003.** A test walks every `"provider model"` rung `ladder_for`
-yields, across every recipe `ladder_for` names (bin/gsp:474 onward), and
+yields, across every recipe `ladder_for` names (`bin/gsp:ladder_for` onward), and
 asserts each rung's model has a matching `"<provider>/<model>"` entry in
 `libexec/models.json`; the test fails, naming every missing pair, if any
 does not.
@@ -360,7 +363,7 @@ fails and names that rung.
 **FR-004.** The same test asserts every rung's registry entry has
 `served_on_plan: true`; a rung naming a model whose entry is
 `served_on_plan: false`, or whose entry is missing (already caught by
-FR-003), fails the test — the class of incident config.yaml:27-31
+FR-003), fails the test — the class of incident `config.yaml`
 describes, caught before merge instead of after a live 404.
 *Acceptance:* seed a fixture registry entry with `served_on_plan: false`
 for a model a fixture ladder rung names; run the test; assert it fails
@@ -555,20 +558,20 @@ the coverage numerator.
 | **FR-017** | PR, round and session when the invocation has them. |
 
 **FR-015.** Every telemetry row `bin/gsp` writes carries the same six
-facts: the run id (`GSP_RUN_ID`, bin/gsp:91), the top-level command
+facts: the run id (`GSP_RUN_ID`, `bin/gsp`), the top-level command
 (`$cmd`), the role/recipe, the PR number, the round number and the Goose
 session id. Four files carry it, and each appends, after its existing
 columns and in this order, exactly the facts it does not already hold:
 
-- `$CACHE/fallback.log` (bin/gsp:936, :1742, :2148, :2342), six TSV
+- `$CACHE/fallback.log` (`bin/gsp:ladder_for`, :1742, :2148, :2342), six TSV
   columns with the recipe in column 2, appends: 7 run id, 8 command,
   9 PR, 10 round, 11 session.
-- `$CACHE/run-<id>.ledger` (bin/gsp:2348), the same six columns,
+- `$CACHE/run-<id>.ledger` (`bin/gsp:_verdict_shape_block`), the same six columns,
   appends the same five in the same order.
-- `$CACHE/incidents.log` (`incident()`, bin/gsp:218), six TSV columns
+- `$CACHE/incidents.log` (`incident()`, `bin/gsp:incident`), six TSV columns
   and no recipe among them, appends: 7 run id, 8 command, 9 recipe,
   10 PR, 11 round, 12 session.
-- `$CACHE/cap-invocations.jsonl` (libexec/gsp-calibration:722), a JSON
+- `$CACHE/cap-invocations.jsonl` (`libexec/gsp-calibration:_record_cap`), a JSON
   object already carrying the ten keys §2 enumerates — among them
   `session_id`, `recipe` and `title` — gains the keys `run_id`, `cmd`,
   `pr` and `round`.
@@ -589,13 +592,13 @@ columns 1 to 6 of all three TSV files keep the meaning and the position
 they have today, and the JSONL record keeps every key ENS-GSP-CALIB-001
 FR-005 writes. A row written before this change — six fields, or a cap
 record without the four keys — stays valid input for every reader:
-`gsp fallbacks` (bin/gsp:4789-4802), `gsp retro` (:4361),
+`gsp fallbacks` (`bin/gsp:skeptic_rec`), `gsp retro` (:4361),
 `gsp incidents` (:4855), `libexec/gsp-calibration` and
 `libexec/gsp-usage`. Each reader fills a field the row does not carry
 with the same unknown marker a post-change row uses (`-`, or JSON
 `null`) and reports it as unknown — never as empty-string data, and
 never by failing. One trap is named because today's code has it:
-`while IFS=$'\t' read -r ts rec rung cls st ver` (bin/gsp:4790-4791)
+`while IFS=$'\t' read -r ts rec rung cls st ver` (`bin/gsp:skeptic_rec`)
 assigns every trailing field to its last variable, so `ver` would read
 `2.3.0<TAB>...` the moment column 7 exists. Every reader of a widened
 file is given one variable per column it reads plus a trailing
@@ -623,7 +626,7 @@ whenever its invocation has one. Three consequences follow; each was
 checked against the tree at v1.0.7.
 
 - **The direct call sites that hold a resolved `$pr`** are `review)`
-  (bin/gsp:5001, its `goose_run` at :5347, including the amendment
+  (`bin/gsp:goose_run`, its `goose_run` at :5347, including the amendment
   rounds it runs at :5209 — ENS-GSP-AMEND-001's `pr-review-amendment`
   and `spec-review-amendment`), `fix)` (:5634, call at :5676),
   `wfcheck)` (:5626, :5631), `define)` (:5867, :5953), `specnew)`
@@ -729,7 +732,7 @@ properties bound it:
   inside the lock.
 - **Never inside the calibration window.** A `cap-invocations.jsonl`
   record newer than `GSP_CAL_WINDOW_DAYS` days (default 14,
-  libexec/gsp-calibration:70, :780-781) is retained whatever the
+  `libexec/gsp-calibration`, :780-781) is retained whatever the
   retention window says, so lowering the retention below the
   calibration window cannot starve ENS-GSP-CALIB-001's sample.
 - **An undatable row is kept.** A row whose timestamp does not parse is
@@ -741,7 +744,7 @@ properties bound it:
   these files already has (FR-017), stated rather than engineered away.
 - **At exit, never during a read.** It runs from the exit path, on no
   read-only reporting command (`retro`, `probe`, `usage`, `status`,
-  `fallbacks`, `incidents`, `outbox` — the list bin/gsp:4350 already
+  `fallbacks`, `incidents`, `outbox` — the list `bin/gsp` already
   exempts), and is non-fatal: a prune that cannot run leaves every file
   untouched and changes no exit status.
 
@@ -774,7 +777,7 @@ window. No case reads the real `$GSP_CACHE`.
 | **FR-019** | Archive always; `GSP_RETRO` gates only the model retro. |
 | **FR-024** | Empty retro response: no retry; report bounded and kept. |
 
-**FR-019.** `gsp_exit_retro` (bin/gsp:4340-4358) archives the run
+**FR-019.** `gsp_exit_retro` (`bin/gsp:gsp_exit_retro`) archives the run
 ledger and removes it on every exit, whatever `GSP_RETRO` says. Only
 `do_retro` — the model call that writes `$CACHE/retro/<label>.md` —
 stays behind `[[ ${GSP_RETRO:-0} == 1 ]]` (:4347). The archived rows
@@ -823,7 +826,7 @@ report built past 20000 bytes is truncated before the call is made.
 | **FR-020** | `gsp fallbacks` totals over a window, 30 days by default. |
 
 **FR-020.** `gsp fallbacks [n] [--days D | --all]`: the two tallies —
-"by result" and "by rung" (bin/gsp:4797-4802) — count only rows whose
+"by result" and "by rung" (`bin/gsp`) — count only rows whose
 column-1 timestamp falls within the last `D` days, default 30; `--all`
 restores the all-time count. Each tally prints its window and the row
 count it covers above itself, e.g.
@@ -846,7 +849,7 @@ prints no `fail` line, and names the window and both counts;
 | **FR-023** | A figure that mixes bases says so, or is per basis. |
 
 **FR-021.** A `NULL` `cache_read_tokens` means the provider reported no
-figure, and `libexec/gsp-usage:238` counts such a row as `0.0` in the
+figure, and `libexec/gsp-usage:collect` counts such a row as `0.0` in the
 per-role median today. Instead: a row with `cache_read_tokens IS NULL`
 is excluded from that median exactly as a row with `total_tokens` 0 or
 `NULL` already is (FR-012), and each role reports, in JSON,
@@ -924,14 +927,14 @@ columns — gains six more fields, in this fixed order: `input_tokens`,
 `cost_notional`, `cost_basis`. Columns 1-11 keep the meaning and the
 position FR-015/FR-016 already give them; these are columns 12
 through 17. One of those sites is short of column 11 today:
-`used-fallback-rung` (bin/gsp:3099-3102) writes six columns and never
+`used-fallback-rung` (`bin/gsp:goose_run`) writes six columns and never
 calls `corr_fields()`, contrary to FR-015. The implementing PR adds
 FR-015's five correlation fields there first, so that row too carries
 its six new fields in columns 12 through 17 and no 12-field shape is
 ever written. No new telemetry file is created and no new row is added,
 the same discipline §4.4's own non-goal states for the four existing
 files. The other write sites that already file a row to `fallback.log`
-alone — `used-fallback-rung`, `skip-cooldown` (bin/gsp:2722-2725), and
+alone — `used-fallback-rung`, `skip-cooldown` (`bin/gsp`), and
 the `defer-quota`/`skip-quota`/`skip-independence` rows
 ENS-GSP-METRICS-001 §2.5 already excludes from its `A1`/`A2` because
 the rung behind them never ran — write `-`

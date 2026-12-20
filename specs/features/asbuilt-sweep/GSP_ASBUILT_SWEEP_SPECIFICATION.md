@@ -9,6 +9,8 @@ and -003 remain `proposed` at the defaults §4 is drafted to (§0.4).
 **Date:** 2026-11-10
 **Owners:** the repository owner (adoption and -001, both `accepted`
 2026-11-10; -002 and -003 still `proposed`); no other approver.
+**Map:** An incremental, bounded as-built drift sweep over a spec
+corpus; `gsp asbuilt`, report only.
 **Related specifications:** ENS-GSP-QUOTA-001 (FR-001 the four verdicts,
 FR-009 the per-attempt check, FR-010 the lane gate whose `soft` rule
 §4.3 deliberately tightens for a sweep, OD-GSP-QUOTA-001-001),
@@ -52,7 +54,7 @@ not make it.
 
 In this repository `drift` is taken, and it means something else:
 `libexec/gsp-drift`, the command-start banner that calls it
-(`bin/gsp:3692-3705`), `sync-goose-config --check`, and the whole of
+(`bin/gsp:goose_run`), `sync-goose-config --check`, and the whole of
 ENS-GSP-INSTALL-001 use the word for *install* drift — the gap between
 an installed `~/.local/bin/gsp` and `origin/main`. There is no `gsp
 drift` subcommand today, and that is exactly why the name must not be
@@ -293,7 +295,7 @@ EGM technique's cheapest improvement is to ask for the missing link
 once rather than silently skip the document for ever.
 
 **`gsp verify` today.** One document per invocation
-(`bin/gsp:5581-5610`): it resolves the path, runs `spec-verify` with
+(`bin/gsp`): it resolves the path, runs `spec-verify` with
 `GOOSE_SUBAGENT_MAX_TURNS=4`, extracts the schema'd JSON through
 `libexec/gsp-verdict extract`, halts with `die5` if there is none
 (ENS-GSP-VERD-001 FR-011), and renders
@@ -306,7 +308,7 @@ called from eight arms — `review`, `fix`, `spec-draft`, `spec-author`
 5828, 6040, 6071`) — and ENS-GSP-QUOTA-001 FR-010's table lists the
 same eight. `verify` is in neither, so today a `gsp verify` only meets
 the per-attempt check inside `goose_run` (FR-009). The lane itself is
-two vendors (`reviewer_pair`, `bin/gsp:472`): `chatgpt_codex
+two vendors (`reviewer_pair`, `bin/gsp:reviewer_pair`): `chatgpt_codex
 gpt-5.6-terra` and `dashscope deepseek-v4-pro-0813`, which is the "two
 vendors" the problem statement names.
 
@@ -363,11 +365,11 @@ The **candidate set** is every document the index at `--main` lists
    and the house rules, neither of which is a specification; and
 2. any document whose `**Status:**` line's state word resolves to
    `superseded` or reads `deprecated`, read with the index's own
-   `state_map` so one vocabulary governs both (`libexec/gsp-spec-index:62`).
+   `state_map` so one vocabulary governs both (`libexec/gsp-spec-index:state_map`).
 
 A **cited path** is a single-backtick token in the document that
 resolves to an existing file under `--main`, by exactly these rules: the
-token is taken up to its first `:`, so `bin/gsp:1574` yields `bin/gsp`;
+token is taken up to its first `:`, so `bin/gsp` yields `bin/gsp`;
 a token containing whitespace is not a path; a token that is absolute,
 or that resolves outside `--main`, is discarded; the target must be a
 file, never a directory, because a directory would anchor the document
@@ -637,8 +639,8 @@ or modified lies under `$GSP_CACHE`.
 **FR-010.** `SUBCMD_USAGE[asbuilt]` carries the usage text, and
 `subcmd_help asbuilt "${1:-}"` is the arm's first statement, so
 `gsp asbuilt --help` prints and exits 0 before anything runs
-(`bin/gsp:167-174`). `gsp help` gains one `gsp asbuilt` row beside the
-`gsp verify` row it depends on (`bin/gsp:6731`), marked `(cloud,
+(`bin/gsp`). `gsp help` gains one `gsp asbuilt` row beside the
+`gsp verify` row it depends on (`bin/gsp:resolve_spec_by_id`), marked `(cloud,
 read-only)`, and the env block gains `GSP_ASBUILT_MAX` with its
 default, in the form ENS-GSP-GATES-001 FR-017 requires of every new
 variable (FR-019 adds the two the trigger needs, in the same form and
@@ -653,7 +655,7 @@ other operator sections, titled so it cannot be confused with install
 drift (§0.2) — stating what the sweep selects, that `--max` is the cost
 bound, that it never edits or posts, and where the report lands; and
 one `gsp asbuilt` line in the command table that already carries
-`gsp verify` (`docs/REFERENCE.md:450`). Nothing else in that file is touched:
+`gsp verify` (`docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28`). Nothing else in that file is touched:
 ENS-GSP-CORPUS-001 §0.3 reserves its restructuring for a later unit,
 and documenting a new command is not that restructuring.
 *Acceptance:* `tests/asbuilt` asserts the file names `gsp asbuilt` in
@@ -679,7 +681,7 @@ ENS-GSP-INSTALL-001 needs **no** amendment: its mapping is already
 mechanical over `libexec/<name>` and its mode rule already yields 755
 for a non-`.md`, non-`.json` path, unlike the new destination family
 ENS-GSP-SKILL-001 FR-016 had to add.
-*Acceptance:* `tests/install`'s FR-008 checker (`tests/install:442-507`)
+*Acceptance:* `tests/install`'s FR-008 checker (`tests/install`)
 passes unchanged, and `tests/asbuilt` asserts the installed helper
 resolves the way `bin/gsp` resolves `gsp-quota` — `$GSP_LIBEXEC_DIR`
 first, then `~/.local/libexec` — and that a missing helper is a clean
@@ -728,9 +730,9 @@ invocation and the quota fixture never opens a socket.
 
 **FR-016.** `bin/gsp` gains one trigger block in its command-start
 section, beside ENS-GSP-INSTALL-001 FR-007's drift banner
-(`bin/gsp:3695-3711`), which asks one question — is a sweep due for
+(`bin/gsp:goose_run`), which asks one question — is a sweep due for
 `$MAIN`? — and does nothing else. It runs for exactly the three
-commands `gsp help` presents as primary (`bin/gsp:6644-6670`):
+commands `gsp help` presents as primary (`bin/gsp:head_of`):
 `define`, `build` (including `build continue`) and `build-pr`. It runs
 for no machinery command, and it must not run for `asbuilt` itself,
 which would make every sweep trigger the next one.
@@ -835,7 +837,7 @@ stderr.
 `$GSP_CACHE/asbuilt.lock` as FR-004's first step and holds it for its
 whole life — a sweep a human started and a sweep FR-017 detached
 alike, on the one lock, in the form `bin/gsp` already uses for a spec
-loop (`bin/gsp:6403-6404`). The process doing the sweeping holds it,
+loop (`bin/gsp:spec_freeze_guard`). The process doing the sweeping holds it,
 never the primary command that launched it, so a `gsp build` that
 detached a sweep holds no lock of its own.
 
@@ -854,7 +856,7 @@ state neither sweep owns.
 A sweep that cannot take the lock does nothing: no `gsp verify`, no
 cloud call, no report, no `doc` marker and no `sweep` sha. It never
 waits and never queues — the blocking wait `gsp review` uses
-(`bin/gsp:4371-4388`) is deliberately not copied, because a sweep is
+(`bin/gsp`) is deliberately not copied, because a sweep is
 unattended work nobody is waiting on, and a refusal the operator can
 re-run costs less than a terminal held open for up to half an hour.
 What it says depends on who asked for it:

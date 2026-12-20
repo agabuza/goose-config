@@ -5,6 +5,8 @@
 MUST NOT begin until `ENS-GSP-CHECK-001-ADOPT` is accepted by the owner, and
 merging it is the owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
 **Version:** 1.0.0
+**Map:** Deterministic code for countable recipe checks; models only for
+judgement (#37).
 **History:** see specs/changes/, newest v1.0.0
 **Owners:** agabuza
 **Governing and related specifications:** ENS-SDS-001; ENS-WORKFLOW-001;
@@ -61,7 +63,7 @@ model is asked to decide.
   register — that register was deleted by CORPUS-001 FR-006.
 - **Constitution H-02** already requires that new parsing and comparison
   logic be Python under `libexec/` with a test under `tests/`
-  (`specs/constitution.md:15-18`). This unit applies that existing rule to
+  (`specs/constitution.md:#rules`). This unit applies that existing rule to
   a set of checks; it does not create a new one.
 
 ### 0.4 Adoption gate
@@ -96,7 +98,7 @@ acceptance), rather than re-opened as questions.
 - **Whether `retro` leaves the model entirely** is the largest single
   saving available and is out of scope here. `retro` is 292 of the 373
   local calls in the measured week (§2.2) and its input is already a
-  deterministic table that `bin/gsp:2218-2219` states has "no model
+  deterministic table that `bin/gsp:wait_for_provider` states has "no model
   involved, so the numbers are facts". The model adds prose to facts.
   Recorded as `OD-GSP-CHECK-001-005`.
 - **Whether `granite-agent`'s deployed `num_ctx` should rise** toward the
@@ -168,7 +170,7 @@ All eight recipes the problem statement names declare
 `developer` extension and `max_turns: 4`.
 
 `retro` is opt-in exactly as the problem statement says: `gsp_exit_retro`
-returns early unless `GSP_RETRO=1` (`bin/gsp:2386-2389`), whose comment
+returns early unless `GSP_RETRO=1` (`bin/gsp`), whose comment
 records why — "This fired 113 times a week and wrote nothing anyone read".
 
 **Correction to the problem statement.** Thirteen recipes route to
@@ -221,9 +223,9 @@ volume is. Two consequences, both deliberate:
 length of 131,072, and a runtime `num_ctx` of 16,384. So the problem
 statement's "8B" and "16K context" are both right about what is deployed,
 with one correction: **16K is a host setting, not the model's ceiling.**
-`bin/gsp:1329` records the consequence this repository already lives with —
+`bin/gsp` records the consequence this repository already lives with —
 `rtk` filtering is "the difference between the diff fitting in granite's
-16K context and being silently truncated". `libexec/models.json:173-181`
+16K context and being silently truncated". `libexec/models.json`
 carries the model as tier `LOCAL` at zero cost; it records no context
 window, so no code reads one.
 
@@ -240,7 +242,7 @@ carried as the requester's reported evidence, not as a reproduced figure.
 ### 2.5 `ready`: R2's arithmetic is already deterministic
 
 The decisive piece of evidence for `ready`. Before the model is invoked,
-`bin/gsp:4530-4541` already computes R2's answer in shell:
+`bin/gsp:pr_body_file` already computes R2's answer in shell:
 
 - it counts the baseline (`wc -l < "$CACHE/baseline.txt"`) and the labelled
   run, and
@@ -260,7 +262,7 @@ comparison is the one thing an 8B model measurably cannot be trusted with
 
 R1 is countable on the same footing. The verdict line's grammar is already
 machine-readable and already parsed by deterministic code:
-`bin/gsp:1494` matches `^`?(ISSUES: [0-9]+|READY)[^`]* - DECIDE`?` inside
+`bin/gsp:quota_lane_admit` matches `^`?(ISSUES: [0-9]+|READY)[^`]* - DECIDE`?` inside
 `is_decide()`. `ready.yaml:39-45` makes the rule arithmetic — "`ISSUES: n`
 for any n above zero is a FAIL" — and makes absence `UNCLEAR` rather than a
 pass, because "reviewer SILENCE is never approval (FR-004)".
@@ -277,7 +279,7 @@ C4 and C5 as the conditional ones. Against that text:
 
 - **C1** (names the specification and its version) and **C2** (states the
   §0.4 adoption-gate status, or that there is none) are presence checks on
-  a body. `libexec/gsp-spec-index:47` already carries the specification-id
+  a body. `libexec/gsp-spec-index` already carries the specification-id
   pattern, and `:49` the requirement-reference pattern.
 - **C6** (gate results, commands run, and the test delta "including a
   comparison against the expected baseline") is the same set comparison as
@@ -294,7 +296,7 @@ C4 and C5 as the conditional ones. Against that text:
   sufficiency is not.
 
 `wfcheck` is also the one recipe where the deterministic part can be
-checked against something other than the body: `bin/gsp:3369-3372` fetches
+checked against something other than the body: `bin/gsp:goose_run` fetches
 the body from GitHub and passes nothing else, so today every C1–C7 verdict
 rests on the body's own self-report.
 
@@ -302,8 +304,8 @@ rests on the body's own self-report.
 
 The three blocks are textually identical four-line bullets of 300 bytes
 each (~75 prompt tokens), inside each recipe's "TOOLS AND COST" section:
-`recipes/impl.yaml:108-111`, `recipes/pr-fix.yaml:130-133`,
-`recipes/pr-review.yaml:94-97`.
+`recipes/impl.yaml:instructions`, `recipes/pr-fix.yaml:instructions`,
+`recipes/pr-review.yaml:response`.
 
 **Correction to the problem statement.** The claim that these three "cost
 prompt tokens for almost no use" holds for two of them and fails for the
@@ -335,8 +337,8 @@ Two further facts bound the decision:
   follows is that it is not true of the role, not that it is expensive.
 - **The block is load-bearing where `delegate` is used.** It pins
   provider, model, `max_turns` and extensions at the call site, and
-  `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md:59-62` records why that pinning is
-  not redundant with `config.yaml:80-82`'s `GOOSE_SUBAGENT_*` defaults:
+  `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md:#2-delegation-pinned-at-the-call-site` records why that pinning is
+  not redundant with `config.yaml:GOOSE_SUBAGENT_PROVIDER`'s `GOOSE_SUBAGENT_*` defaults:
   "Goose issue 9644 documents versions where the orchestrator supplies its
   own provider/model and silently bypasses those defaults." In those
   versions an unpinned `delegate` call from a frontier-model reviewer runs
@@ -450,17 +452,17 @@ it is this document's primary acceptance test (§7).
 findings text: `ISSUES: n` with n > 0 is `FAIL`; `READY` is `PASS`; a
 missing, blank or unparseable verdict line is `UNCLEAR`, never `PASS`,
 preserving `ready.yaml:42-45`'s rule that reviewer silence is not approval.
-The parse MUST accept the grammar `bin/gsp:1494` already matches, including
+The parse MUST accept the grammar `bin/gsp:quota_lane_admit` already matches, including
 a `- DECIDE` suffix, and the implementing PR MUST NOT introduce a second,
 divergent regex for the same line.
 *Acceptance:* fixtures for `ISSUES: 0`, `ISSUES: 3`, `READY`,
 `READY - DECIDE`, an empty findings list with no verdict line, and a
 findings body quoting the word "DECIDED" in prose (the near-miss
-`bin/gsp:1489-1491` records) each assert the stated verdict.
+`bin/gsp:quota_lane_admit` records) each assert the stated verdict.
 
 **FR-006.** R2's verdict MUST be computed by FR-001's module from the
 baseline and labelled gate files themselves — the same two files
-`bin/gsp:4530-4541` reads — by set comparison, not from the prose summary
+`bin/gsp:pr_body_file` reads — by set comparison, not from the prose summary
 built for the model. The verdict is `PASS` only when the labelled failing
 set is a subset of the baseline set; any member of the labelled set absent
 from the baseline is a `FAIL` naming that member; a missing baseline is
@@ -580,11 +582,11 @@ removing it.
 | **FR-014** | Removed from impl and pr-fix; kept in pr-review. |
 
 **FR-014.** The four-line `delegate` bullet MUST be removed from
-`recipes/impl.yaml:108-111` and `recipes/pr-fix.yaml:130-133`, which made
+`recipes/impl.yaml:instructions` and `recipes/pr-fix.yaml:instructions`, which made
 zero delegate calls across 1,504 and 894 measured turns (§2.7). It MUST be
-kept in `recipes/pr-review.yaml:94-97`, which made 14 of the week's 45
+kept in `recipes/pr-review.yaml:response`, which made 14 of the week's 45
 delegate calls and whose call-site pinning
-`GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md:59-62` records as a defence against
+`GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md:#2-delegation-pinned-at-the-call-site` records as a defence against
 Goose issue 9644. Each touched recipe's surrounding instructions,
 provider and model settings, and unrelated role guidance MUST be left
 byte-identical apart from the removed lines and the `version:` bump H-03
@@ -604,7 +606,7 @@ recipes/pr-fix.yaml` returns 0 for both and 1 for
 **FR-015.** The deterministic module's tests land in one new file under
 `tests/`, sourced by `tests/run` ahead of the corpus cases in the same
 manner and for the same stated reason as `tests/hardening` and
-`tests/telemetry` (`tests/run:17-25`). Coverage MUST include, for each
+`tests/telemetry` (`tests/run`). Coverage MUST include, for each
 deterministic check: a passing case, a failing case, an absent-value case,
 a malformed-value case, and — for every model-backed path — an invalid-JSON
 case and a model-unavailable case asserting FR-013's fail-closed result.

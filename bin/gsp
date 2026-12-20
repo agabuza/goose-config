@@ -193,6 +193,10 @@ declare -A SUBCMD_USAGE=(
   [body]='usage: gsp body <spec-file> "<what>" <spec-pr> [gate-label]
      [entry-point]   (local, free)'
   [decide]='usage: gsp decide <pr>   (local, free, read-only)'
+  [own]='usage: gsp own <pr> [--at <sha>]   (local, free, read-only)
+     The PR'"'"'s own change - its diff against the current merge base, with
+     specs/state excluded - as one SHA-256 digest, beside the merge base
+     it was taken against (ENS-GSP-CFREE-001 FR-007).'
   [waiting]='usage: gsp waiting   (local, free, read-only)'
   [coverage]="usage: gsp coverage <pr> [round]
      Compares a review round's findings against the round comment that claims
@@ -463,6 +467,57 @@ outbox_queue() {   # outbox_queue <pr> <round> <findings-file>
 }
 
 # ============================================================================
+# The own change (ENS-GSP-CFREE-001 section 5.3, FR-007)
+#
+# What a reviewer actually judged is the PR's diff against its merge base,
+# not the commit it happened to sit on. Merging the integration branch to
+# resolve a conflict moved the head and discarded two roles' verdicts 34
+# times in the 2026-12 run (section 2.4). The digest below is bound to the
+# change rather than to the commit, so that refresh costs nothing.
+#
+# ONE definition, which every caller reaches - `gsp own`, the READY
+# acknowledgement (FR-008) and the Skeptic carry (FR-009). `--full-index`
+# makes every blob id full length, so the stream is a function of content
+# alone and not of the repository's abbreviation length.
+OWN_CHANGE_EXCLUDE='specs/state'
+
+own_change_diff() {   # own_change_diff <dir> <merge-base> <head>
+  git -C "$1" diff --no-renames --no-color --full-index --text "$2" "$3" \
+    -- . ":(exclude)$OWN_CHANGE_EXCLUDE"
+}
+
+own_change_digest() {   # own_change_digest <dir> <merge-base> <head>
+  own_change_diff "$@" | sha256sum | cut -d' ' -f1
+}
+
+# FR-007: the resolver from a PR number. The digest is computed against
+# the CURRENT merge base deliberately (section 5.3): a merge of the
+# integration branch that touched no line the PR also touched leaves the
+# stream identical, and one that did touch such a line changes it -
+# correctly, because then the PR's own change really has changed.
+# Best-effort by contract: a GitHub or a git that cannot answer returns 1
+# and the caller treats the digest as absent, which clears the ack
+# exactly as today. It never dies.
+# -> "<digest> <merge-base> <head>"
+own_change_for_pr() {   # own_change_for_pr <pr> [head]
+  local pr=$1 head=${2:-} meta branch base mb dg
+  meta=$(gh pr view "$pr" --repo "$REPO" --json headRefName,baseRefName \
+           -q '[.headRefName, .baseRefName] | @tsv' 2>/dev/null) || return 1
+  IFS=$'\t' read -r branch base <<<"$meta"
+  [[ -n $branch && -n $base ]] || return 1
+  git -C "$MAIN" fetch -q origin "$base" "$branch" >/dev/null 2>&1 || true
+  if [[ -z $head ]]; then
+    head=$(git -C "$MAIN" rev-parse "origin/$branch" 2>/dev/null) || return 1
+  fi
+  git -C "$MAIN" cat-file -e "${head}^{commit}" 2>/dev/null || return 1
+  mb=$(git -C "$MAIN" merge-base "origin/$base" "$head" 2>/dev/null) || return 1
+  [[ -n $mb ]] || return 1
+  dg=$(own_change_digest "$MAIN" "$mb" "$head") || return 1
+  [[ -n $dg ]] || return 1
+  printf '%s %s %s\n' "$dg" "$mb" "$head"
+}
+
+# ============================================================================
 # The READY acknowledgement (ENS-GSP-HARD-001 FR-014..FR-017)
 #
 # A READY verdict used to DELETE the loop's checkpoint, so re-running
@@ -477,11 +532,25 @@ outbox_queue() {   # outbox_queue <pr> <round> <findings-file>
 #   --reopen       -> the owner disagrees; clear it and say why (FR-016)
 ready_ack_file() { echo "$CACHE/ready-ack-pr$1"; }
 
-ready_ack_write() {   # ready_ack_write <pr> <verdict> <sha>
-  local f; f=$(ready_ack_file "$1")
-  printf 'verdict=%s\nsha=%s\nacked=%s\n' "$2" "${3:-}" "$(date -Is)" \
-    > "$f.tmp.$$"
+# ready_ack_write <pr> <verdict> <sha> [digest] [carried-from]
+ready_ack_write() {
+  local f dg=${4:-}; f=$(ready_ack_file "$1")
+  # ENS-GSP-CFREE-001 FR-008: the digest beside the sha. Recorded HERE,
+  # at the one site that writes the ack, so no arm can acknowledge a
+  # tree without recording what was judged about it.
+  if [[ -z $dg && -z ${5:-} ]]; then
+    dg=$(own_change_for_pr "$1" "${3:-}" 2>/dev/null | cut -d' ' -f1) || dg=""
+  fi
+  { printf 'verdict=%s\nsha=%s\nacked=%s\n' "$2" "${3:-}" "$(date -Is)"
+    [[ -n $dg ]] && printf 'digest=%s\n' "$dg"
+    [[ -n ${5:-} ]] && printf 'carried_from=%s\n' "$5"
+    true
+  } > "$f.tmp.$$"
   mv "$f.tmp.$$" "$f"
+  # FR-010: a carry is not a second ready-for-merge event. ENS-GSP-OWNER-001
+  # FR-014 fires once per verdict, not once per head, so the notification
+  # is skipped exactly when this write is a carry.
+  [[ -n ${5:-} ]] && return 0
   # ENS-GSP-OWNER-001 FR-014: trigger 1, from the one site that writes
   # the ack - so every arm reaching READY notifies once and none of them
   # repeats the condition (§0.3: the ack is the event source only).
@@ -494,12 +563,48 @@ ready_ack_sha() {   # ready_ack_sha <pr> -> the acked sha, or empty
   sed -n 's/^sha=//p' "$f" | head -1
 }
 
+# ENS-GSP-CFREE-001 FR-008: the own-change digest the ack was given at,
+# or empty for an ack written before FR-008 - which clears exactly as a
+# differing one does, because an absent digest proves nothing.
+ready_ack_digest() {   # ready_ack_digest <pr>
+  local f; f=$(ready_ack_file "$1")
+  [[ -r $f ]] || return 0
+  sed -n 's/^digest=//p' "$f" | head -1
+}
+
+ready_ack_verdict() {   # ready_ack_verdict <pr>
+  local f; f=$(ready_ack_file "$1")
+  [[ -r $f ]] || return 0
+  sed -n 's/^verdict=//p' "$f" | head -1
+}
+
 ready_ack_clear() { command rm -f "$(ready_ack_file "$1")"; }
 
 # FR-015/FR-017: 0 when this head is already acknowledged READY.
 ready_ack_current() {   # ready_ack_current <pr> <head-sha>
   local acked; acked=$(ready_ack_sha "$1")
   [[ -n $acked && -n ${2:-} && $acked == "$2" ]]
+}
+
+# ENS-GSP-CFREE-001 FR-008: the carry. The head moved and the PR's own
+# change did not, so the acknowledgement follows the change rather than
+# the commit: the file records BOTH heads, the newer as `sha=` and the
+# judged one as `carried_from=`. 0 when it carried, 1 when it did not -
+# a differing digest, an absent one, or no ack at all, each of which
+# leaves the ack to be cleared exactly as today.
+ready_ack_carry() {   # ready_ack_carry <pr> <new-head>
+  local pr=$1 new=${2:-} acked recorded now
+  [[ -n $new ]] || return 1
+  acked=$(ready_ack_sha "$pr"); [[ -n $acked ]] || return 1
+  [[ $acked != "$new" ]] || return 1
+  recorded=$(ready_ack_digest "$pr"); [[ -n $recorded ]] || return 1
+  now=$(own_change_for_pr "$pr" "$new" 2>/dev/null | cut -d' ' -f1) || return 1
+  [[ -n $now && $now == "$recorded" ]] || return 1
+  ready_ack_write "$pr" "$(ready_ack_verdict "$pr")" "$new" "$recorded" "$acked"
+  note "ready ack: #$pr carries from ${acked:0:12} to ${new:0:12} -" \
+       "the PR's own change against its merge base is byte-identical" \
+       "(ENS-GSP-CFREE-001 FR-008); no round, no notification"
+  return 0
 }
 
 outbox_held() {   # outbox_held -> one queued findings file per line
@@ -4060,6 +4165,15 @@ stale_review_state() {
   [[ -n $rh && -n $ch ]] || return 2
   printf '%s %s\n' "$rh" "$ch"
   [[ $rh == "$ch" ]] && return 1
+  # ENS-GSP-CFREE-001 FR-008: STALE, and so the one place that asks
+  # whether the refresh changed anything the reviewer judged. Where the
+  # PR's own change against its merge base is byte-identical to the one
+  # the acknowledgement was given at, the acknowledgement carries to this
+  # head; a differing or absent digest leaves it to be cleared exactly as
+  # today. The staleness answer itself is unchanged - a carried review is
+  # still a review of an earlier commit, and `stale_review_guard` must
+  # still say so.
+  ready_ack_carry "$pr" "$ch" >/dev/null 2>&1 || true
   return 0
 }
 
@@ -4661,7 +4775,20 @@ require_skeptic_lib() {
 }
 skeptic_rec() {   # skeptic_rec <op> <pr> [head] [flags...]
   require_skeptic_lib
-  python3 "$SKEPTIC_LIB" record "$@" --cache "$CACHE"
+  # ENS-GSP-CFREE-001 FR-009 names the carry op's flag `--from`;
+  # ENS-GSP-AMEND-001 FR-020 wrote the same flag as `--from-head` first.
+  # Translated here, at the one call shape both documents describe, so
+  # neither document's text is wrong at a call site and the helper keeps
+  # a single spelling of its own.
+  local _a _args=()
+  for _a in "$@"; do
+    case $_a in
+      --from)   _args+=(--from-head) ;;
+      --from=*) _args+=("--from-head=${_a#--from=}") ;;
+      *)        _args+=("$_a") ;;
+    esac
+  done
+  python3 "$SKEPTIC_LIB" record "${_args[@]}" --cache "$CACHE"
 }
 # FR-032: `GSP_SKEPTIC=on|off`, with GSP_QUOTA's exact semantics - on by
 # default including when unset or empty, `off` disables the lane
@@ -5691,10 +5818,16 @@ case_round_cap() {   # case_round_cap <pr>
 
 # ============================================================================
 # `gsp state` - a deterministic snapshot of the open-PR queue and the decisions
-# register, written under $MAIN/specs/state (or the dir given) so it can be
-# committed and diffed like any other repo file. The ONLY stamp is the spec
-# index sha: for the same inputs a re-render is byte-for-byte identical to its
-# predecessor, which is exactly what `state check` compares against.
+# register. The ONLY stamp is the spec index sha: for the same inputs a
+# re-render is byte-for-byte identical to its predecessor.
+#
+# ENS-GSP-CFREE-001 FR-001/FR-002: the render lands under $GSP_CACHE/state/
+# and nothing is committed in THIS repository. A tracked copy was shared by
+# 107 of the 139 independent spec-PR pairs of the 2026-12 run (section 2.1),
+# and 31 of 79 two-parent merges had to resolve it by hand (section 2.2) -
+# a fact a command can produce is not committed. A corpus that still tracks
+# `specs/state/` - the storefront does - keeps today's behaviour exactly:
+# the decision is read from `git ls-files`, never from a marker.
 state_header() { printf '<!-- generated by gsp state write at %s; do not edit -->\n' "$1"; }
 
 # The reviewer's verdict is the first non-blank line after "## Verdict" in the
@@ -5882,12 +6015,42 @@ owner_notify() {   # owner_notify <pr> <trigger> [head]
   return 0
 }
 
+# ENS-GSP-CFREE-001 FR-001/FR-003: whether THIS checkout still tracks a
+# generated state file. The decision is the index, never a marker in the
+# tree: a corpus that commits `specs/state/` (the storefront) is checked
+# exactly as it is today, and one that does not has nothing to check.
+state_tracked() {   # -> the tracked paths under specs/state, if any
+  git -C "$MAIN" ls-files specs/state 2>/dev/null || true
+}
+# FR-002: the value `specs/state/queue.columns` carried at the commit
+# FR-001 removed it (`stable`), so the $GSP_CACHE render keeps the three
+# columns the owner reads rather than silently gaining three more.
+STATE_COLUMNS_DEFAULT=stable
+
 # FR-011: the committed queue's column set is opt-in per repository, keyed
 # to the directory being rendered. No marker renders today's six columns;
 # `stable` renders the three of FR-007; anything else stops the command.
 state_columns() {   # state_columns <dir>  -> stable|live
   local f=$1/queue.columns w
-  [[ -r $f ]] || { printf 'live'; return 0; }
+  if [[ ! -r $f ]]; then
+    # ENS-GSP-CFREE-001 FR-002: `queue.columns` was this repository's own
+    # tracked marker and FR-001 removed it, so its value is carried here -
+    # the relocation to $GSP_CACHE must not change the shape the owner
+    # reads. Only for the cache render this repository now owns: any other
+    # directory keeps ENS-GSP-CORPUS-001 FR-011's rule exactly, an absent
+    # marker rendering the six live columns. GSP_STATE_COLUMNS overrides
+    # both, and a corpus that still tracks a marker is read from the file.
+    w=${GSP_STATE_COLUMNS:-}
+    if [[ -z $w && $1 == "$CACHE/state" ]]; then
+      w=$STATE_COLUMNS_DEFAULT
+    fi
+    [[ -n $w ]] || w=live
+    case $w in
+      stable|live) printf '%s' "$w"; return 0 ;;
+      *) die "GSP_STATE_COLUMNS='$w' is not a queue column set -" \
+             "use 'stable' or 'live'" ;;
+    esac
+  fi
   w=$(tr -d '[:space:]' < "$f")
   case $w in
     stable|live) printf '%s' "$w" ;;
@@ -5940,8 +6103,17 @@ state_decisions() {   # decisions.md: the register, open/proposed rows first
     END { for (i = 1; i <= on; i++) print o[i]; for (i = 1; i <= rn; i++) print r[i] }'
 }
 
-state_write() {   # state_write [dir]   default $MAIN/specs/state
-  local dir=${1:-$MAIN/specs/state} sha mode
+# ENS-GSP-CFREE-001 FR-002: where this repository's render lands. The
+# cache when nothing is tracked under specs/state - which is the whole of
+# FR-001 - and the committed directory where something still is, so a
+# corpus that tracks its own state (the storefront) is unchanged.
+state_dir() {   # state_dir -> the directory `state write`/`state check` own
+  [[ -n $(state_tracked) ]] && { printf '%s' "$MAIN/specs/state"; return 0; }
+  printf '%s' "$CACHE/state"
+}
+
+state_write() {   # state_write [dir]   default: see state_dir
+  local dir=${1:-$(state_dir)} sha mode
   sha=$(spec_index sha) || die "cannot read the spec index sha ($SPEC_INDEX)"
   mkdir -p "$dir"
   mode=$(state_columns "$dir") || exit 1
@@ -5955,6 +6127,10 @@ state_write() {   # state_write [dir]   default $MAIN/specs/state
   { state_header "$sha"; echo; state_queue live; } \
     > "$CACHE/state/queue-live.md"
   note "wrote $CACHE/state/queue-live.md (live columns, not committed)"
+  # FR-002: the directory it wrote, on stdout, so the two reads of
+  # section 5.2 - `gsp decision index` and `gsp state live` - are one
+  # path away for a reader who has just run this.
+  printf '%s\n' "$dir"
   cat "$CACHE/state/queue-live.md"
 }
 
@@ -5966,7 +6142,20 @@ state_live() {   # state_live
 }
 
 state_check() {   # state_check [dir]   exit 1 on a missing header or drift
-  local dir=${1:-$MAIN/specs/state} sha tmp f h rc=0 mode
+  local dir=${1:-} sha tmp f h rc=0 mode
+  # ENS-GSP-CFREE-001 FR-003: `state check` compared a COMMITTED render
+  # against a fresh one. Where nothing is tracked under specs/state there
+  # is nothing to compare, so it names the command that renders and exits
+  # 0 - reaching no network, which is what makes it safe in a gate.
+  if [[ -z $dir ]]; then
+    if [[ -z $(state_tracked) ]]; then
+      note "specs/state holds no tracked file (ENS-GSP-CFREE-001 FR-001) -" \
+           "nothing to compare; run 'gsp state write' to render it into" \
+           "\$GSP_CACHE/state"
+      return 0
+    fi
+    dir=$MAIN/specs/state
+  fi
   sha=$(spec_index sha) || die "cannot read the spec index sha ($SPEC_INDEX)"
   # FR-007/FR-011: re-render only the committed column set, so no live
   # value can make a committed file drift. In `stable` mode nothing below
@@ -6229,8 +6418,14 @@ spec_freeze_guard() {   # spec_freeze_guard <pr>
     || die6 "guard 1 could not fetch origin $base and $branch into
      $MAIN - refusing rather than classifying a stale range (FR-008)."
   head=$(git -C "$MAIN" rev-parse "origin/$branch" 2>/dev/null) || head=""
+  # ENS-GSP-CFREE-001 FR-018: the integration branch, so a commit the
+  # owner already merged under H-05 is outside the range. This is what
+  # removes the merge stack - the implementation branch may merge the
+  # integration branch whenever it likes, and its specification branch
+  # need not carry main first (FR-019).
   out=$("$lib" diff --main "$MAIN" --base "origin/$base" \
-          --head "origin/$branch" 2>/dev/null) && rc=0 || rc=$?
+          --head "origin/$branch" --integration "$BASELINE_REF" \
+          2>/dev/null) && rc=0 || rc=$?
   (( rc == 0 || rc == 2 )) \
     || die6 "guard 1's helper could not read its rules (exit $rc).
      See INSTALL.md, or run: sync-goose-config --install"
@@ -9685,6 +9880,32 @@ changes)
   esac
   ;;
 
+own)
+  # ENS-GSP-CFREE-001 FR-007: the PR's own change - what a reviewer
+  # judged - as one digest, with the merge base it was taken against and
+  # the paths it leaves out. Read-only, no model, one `gh pr view`.
+  subcmd_help own "${1:-}"
+  need_pr "${1:-}" own
+  own_pr=$1; shift
+  own_at=''
+  while (( $# )); do
+    case $1 in
+      --at) own_at=${2:-}; shift 2 || die "usage: gsp own <pr> [--at <sha>]" ;;
+      *) die "usage: gsp own <pr> [--at <sha>]   (local, free)" ;;
+    esac
+  done
+  own_out=$(own_change_for_pr "$own_pr" "$own_at") \
+    || die "cannot resolve the own change of #$own_pr - GitHub could not
+     name its base and head, or $MAIN does not carry them. A digest that
+     cannot be computed is absent, never a value invented from a head
+     (ENS-GSP-CFREE-001 FR-007)."
+  read -r own_dg own_mb own_head <<<"$own_out"
+  printf 'digest=%s\n' "$own_dg"
+  printf 'merge-base=%s\n' "$own_mb"
+  printf 'head=%s\n' "$own_head"
+  printf 'excluded=%s\n' "$OWN_CHANGE_EXCLUDE"
+  ;;
+
 state)
   sub=${1:-}; shift || true
   case $sub in
@@ -9721,6 +9942,19 @@ spec)
     shift; [[ $# -ge 1 ]] || die "usage: gsp spec search \"<query>\" [--limit N] [--kind any|requirement|decision|section]   (local, free)"
     spec_index search "$@"; exit
   elif [[ ${1:-} == docs ]]; then spec_index docs; exit
+  elif [[ ${1:-} == map ]]; then
+    # ENS-GSP-CFREE-001 FR-016: specs/README.md §2, assembled from the
+    # documents rather than hand-kept in one file every new unit appends to.
+    spec_index map; exit
+  elif [[ ${1:-} == cites ]]; then
+    # FR-014: the one-off sweep from line numbers to anchors, and the check
+    # behind it. Idempotent, which is what makes FR-020's rebase mechanical.
+    shift
+    case ${1:-} in
+      check|migrate) spec_index cites "$@"; exit ;;
+      *) die "usage: gsp spec cites check|migrate [<path>...]" \
+             "  (local, free)" ;;
+    esac
   elif [[ ${1:-} == path ]]; then
     shift; [[ $# -ge 1 ]] || die "usage: gsp spec path <doc-id|file>   (local, free)"
     resolve_spec "$1"; exit
@@ -11835,8 +12069,15 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
   sk_mb=$(git -C "$REVIEW" merge-base HEAD \
             "refs/remotes/origin/$base_branch" 2>/dev/null || true)
   [[ -n $sk_mb ]] || sk_mb=$(git -C "$REVIEW" rev-parse HEAD)
-  sk_diff=$(git -C "$REVIEW" diff "$sk_mb..HEAD" 2>/dev/null || true)
-  sk_digest=$(printf '%s' "$sk_diff" | sha256sum | cut -d' ' -f1)
+  # ENS-GSP-CFREE-001 FR-007: the digest comes through the ONE definition
+  # of the own change, so the Skeptic's carry and the READY
+  # acknowledgement's agree by construction rather than by two functions
+  # happening to match. It is taken from the stream itself and never from
+  # `$sk_diff` below: a command substitution strips trailing newlines, and
+  # a digest of a stripped stream would differ from every other caller's.
+  sk_digest=$(own_change_digest "$REVIEW" "$sk_mb" HEAD)
+  # The diff the model reads is the same change, rendered for a reader.
+  sk_diff=$(own_change_diff "$REVIEW" "$sk_mb" HEAD 2>/dev/null || true)
   # FR-020: the head moved and the diff against the merge base did not.
   # A rebase, an amend, a force-push with no content change. The record
   # AND the owner's decision carry forward; no comment, no model call.
@@ -12532,6 +12773,13 @@ specloop)
       --body "gsp: reopening #$pr. Reason: $reopen_reason" >/dev/null \
       || note "could not post the reopen reason on #$pr"
   elif [[ -n $ack_sha ]]; then
+    # ENS-GSP-CFREE-001 FR-008: ask the staleness question BEFORE the
+    # acknowledgement is tested, because that read is what carries the
+    # acknowledgement across a refresh that changed nothing of this PR's
+    # own (section 2.4). Asked after it, a carry would arrive one line
+    # too late and the loop would already have resumed.
+    stale_review_state "$pr" >/dev/null 2>&1 || true
+    ack_sha=$(ready_ack_sha "$pr")
     if ready_ack_current "$pr" "$head_now"; then
       say "already READY: #$pr was acknowledged at ${ack_sha:0:8} and the"
       say "branch is still there. Nothing to review. Merge it, or retract"
@@ -12753,6 +13001,11 @@ loop)
       --body "gsp: reopening #$pr. Reason: $reopen_reason" >/dev/null \
       || note "could not post the reopen reason on #$pr"
   elif [[ -n $lp_ack ]]; then
+    # ENS-GSP-CFREE-001 FR-008, as in `specloop` above: the staleness read
+    # carries the acknowledgement when the PR's own change is unchanged,
+    # so it is asked before the acknowledgement is tested.
+    stale_review_state "$pr" >/dev/null 2>&1 || true
+    lp_ack=$(ready_ack_sha "$pr")
     if ready_ack_current "$pr" "$lp_head"; then
       echo "gsp: already READY - #$pr was acknowledged at ${lp_ack:0:8} and"
       echo "     the branch has not moved. Merging is still the user's call;"
@@ -12898,13 +13151,21 @@ rather than fighting the shell over quotes.
                                 names; unknown fields left for the owner (local, free)
   gsp changes draft <doc> [out]  split a version-history table into one change
                                 file per row under specs/changes/ (local, free)
-  gsp state    write [dir]      render specs/state/{queue,decisions}.md from GitHub
-                                and the index; <dir>/queue.columns picks the
-                                queue's columns (local, free)
-  gsp state    check [dir]      exit 1 if a committed state file lost its header
-                                or differs from a fresh render (local, free)
+  gsp state    write [dir]      render {queue,decisions}.md into the
+                                cache from GitHub and the index, and
+                                print the directory (local, free)
+  gsp state    check [dir]      where a corpus still tracks specs/state, exit 1
+                                if a committed file lost its header or drifted;
+                                a no-op here (local, free)
   gsp state    live             reprint the cached six-column queue, offline
                                 (local, free)
+  gsp own      <pr> [--at sha]  the PR's own-change digest, its merge base and
+                                the paths it excludes (local, free)
+  gsp spec map                  the document map, from each document's **Map:**
+                                line, sorted by document id (local, free)
+  gsp spec cites check|migrate [<path>...]
+                                code citations name anchors, not lines; migrate
+                                rewrites and re-rewrites nothing (local, free)
   gsp reading  <pr>             what a review round is handed from the index (local, free)
   gsp reading pack <ref>...     a bounded reading pack for any ids - "ENS-X-001 FR-015",
                                 ENS-X-001:§3.4, OD-…, a unique bare id, a doc id alone

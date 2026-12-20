@@ -16,6 +16,11 @@ merge of PR #241 under H-07 (§0.4).
 **Owners:** the repository owner — adoption; the seven delegated
 records `-008` to `-014` and `OD-GSP-COCKPIT-001-015`'s five answers,
 each accepted by delegation on merge; no other approver.
+**Map:** One read model over the lane files `gsp` already writes,
+rendered as a `curses` terminal UI and a JSON CLI under `gsp cockpit` —
+lifecycle, health and progress with the evidence for each, plus a
+read-only `ping` and a gated `wake`. Read it before changing what a lane
+records, or before adding a view over `$LAUNCH_DIR`.
 **Governing and related specifications:** ENS-SDS-001 (normative
 language, §0.1); the constitution's H-01, H-02, H-03, H-05, H-06, H-07
 and P-01; ENS-GSP-SKILL-001 (FR-014 the lane launcher this unit extends
@@ -169,7 +174,7 @@ project it belongs to (§2.4).
 `skills/gsp-operator/scripts/launch` is the one file in this repository
 that starts a lane; there is no top-level `scripts/` directory. It
 creates `<lanes-root>/<tag>/` and writes three files
-(`skills/gsp-operator/scripts/launch:74-95`):
+(`skills/gsp-operator/scripts/launch`):
 
 | File | Written by | Content |
 |---|---|---|
@@ -180,9 +185,9 @@ creates `<lanes-root>/<tag>/` and writes three files
 The three header lines are `launch: gsp=<abs path>`,
 `launch: args=<shell-quoted argv>` and `launch: started=<ISO>`. The
 lanes root is `$LAUNCH_DIR`, default `~/.cache/gsp-lanes`
-(`scripts/launch:74`). `LAUNCH_DIR` and `LAUNCH_GSP` are deliberately
+(`scripts/launch`). `LAUNCH_DIR` and `LAUNCH_GSP` are deliberately
 not `GSP_*`-named, so the drift guard's "every `GSP_*` the skill names
-is read by the code" check stays meaningful (`scripts/launch:21-25`).
+is read by the code" check stays meaningful (`scripts/launch`).
 
 What is **not** recorded is the environment. `GSP_CACHE`, `GSP_REPO`,
 `GSP_MAIN` and every role pin are whatever the launching shell exported,
@@ -205,8 +210,8 @@ Read on 2026-12-02 from the owner's own `~/.cache/gsp-lanes`:
 The exit codes under `exit!=0` are 84×1, 41×7, 26×2, 13×5, 11×6, 5×3,
 4×4 and 3×143. `gsp` spends those codes distinctly — 1 is `die`, 2
 `halt`, 3 a DECIDE packet, 4 a spent round cap, 5 an invalid verdict, 6 a
-freeze refusal (`bin/gsp:161-171`) and 7 an unresolved Skeptic verdict
-(`bin/gsp:11133`) — so **41 lanes ended holding a question for the
+freeze refusal (`bin/gsp:die`) and 7 an unresolved Skeptic verdict
+(`bin/gsp`) — so **41 lanes ended holding a question for the
 owner** and nothing distinguishes them in the tree from the 84 that
 simply died. That distinction is the fourth state this document exists
 to show.
@@ -220,7 +225,7 @@ The 23 lanes with a live-looking `pid` file are the ambiguity itself. On
 2026-12-02, 22 of their 23 pids were dead and one was alive; the dead
 ones' logs were last touched between 2,547 and 19,064 minutes earlier.
 A `pid` file is removed by the supervisor on a clean end
-(`scripts/launch:124`), so a surviving one means the supervisor itself
+(`scripts/launch`), so a surviving one means the supervisor itself
 was killed — and from outside, that is indistinguishable by file
 inspection alone from a lane still working.
 
@@ -263,7 +268,7 @@ progress on one line.
 
 The owner runs two projects out of one lanes root. The operator skill's
 own env profiles separate their caches —
-`skills/gsp-operator/references/env-goose-config.md:29` sets
+`skills/gsp-operator/references/env-goose-config.md:#a-cache-of-its-own-so-a-storefront-run-cannot-read-this-one-s-rows` sets
 `GSP_CACHE=$HOME/.cache/gsp-goose-config` and
 `references/env-storefront.md:32` sets `GSP_CACHE=$HOME/.cache/gsp` —
 and `$LAUNCH_DIR` has no such split: both projects' lanes sit together
@@ -301,15 +306,15 @@ output would mean reading last week's rate to answer a question about
 the last ninety seconds.
 
 **`gsp status`** makes one `gh pr list --state all` call
-(`bin/gsp:6506`, rendered by `libexec/gsp-status-prs`) and so is
+(`bin/gsp`, rendered by `libexec/gsp-status-prs`) and so is
 forbidden in a refresh path (§5.9). It lists open PRs; it knows nothing
 of lanes.
 
 **`gsp usage`'s store is Goose's own, and holds no lane.**
 `usage_ledger` lives in `sessions.db` —
-`$HOME/.local/share/goose/sessions/sessions.db` (`bin/gsp:1264`) —
+`$HOME/.local/share/goose/sessions/sessions.db` (`bin/gsp:quota_check`) —
 which Goose writes and `gsp usage` joins to the model registry
-(`libexec/gsp-usage:165`). It is keyed by Goose session and carries
+(`libexec/gsp-usage`). It is keyed by Goose session and carries
 tokens and cost. Nothing in this repository builds a store over
 `run-*.ledger` or `attempt-*.log`, so there is no second parser of
 those files to reuse, and no pair of readers to disagree: the word
@@ -347,7 +352,7 @@ health and progress — three facts no existing report holds.
 
 `bin/gsp help` names 48 commands and `cockpit` is not among them. The
 word appears once in the tree, in an unrelated help sentence at
-`bin/gsp:11239`. `gsp status` keeps its meaning untouched (§0.2), which
+`bin/gsp`. `gsp status` keeps its meaning untouched (§0.2), which
 is OD-GSP-COCKPIT-001-004.
 
 Two existing gates bind a new command name. `tests/skill`'s drift guard
@@ -412,7 +417,7 @@ honest value wherever the pid is gone — which is every finished lane,
 because the supervisor deletes the file.
 
 **A quota wait leaves no row anywhere.** `wait_for_provider`
-(`bin/gsp:1716-1750`) writes to no file: it calls `note`, which prints
+(`bin/gsp`) writes to no file: it calls `note`, which prints
 to stderr, which `launch` has redirected into the lane log. Its two
 stable lines are `'<provider>' is over its limit. Waiting up to <N>m for
 it to reopen` and `still limited; <N>m of budget left`. Fifteen of the
@@ -421,7 +426,7 @@ waiting on purpose is text in its own log, and §5.5 names those two
 lines as the evidence rather than guessing from an mtime.
 
 **The PR title and state are not cached.** `pr_body_file`
-(`bin/gsp:3531`) writes `$GSP_CACHE/pr<N>.body` and fetches only
+(`bin/gsp:goose_run`) writes `$GSP_CACHE/pr<N>.body` and fetches only
 `--json body`. No file holds a title or a state, so both fields read
 `unknown` always, under the owner's own rule for an absent field. The
 cockpit does not synthesise a title from the body's first line.
@@ -443,7 +448,7 @@ than as an existing convention.
 The lanes root is read from `LAUNCH_DIR`, the seam `scripts/launch`
 already reads, with the same `~/.cache/gsp-lanes` default. No new
 `GSP_*` name is introduced: ENS-GSP-SKEPTIC-001 FR-043's acceptance
-froze that namespace corpus-wide, which `tests/install:714-720` records
+froze that namespace corpus-wide, which `tests/install` records
 in terms, and every per-invocation choice this unit needs arrives on
 `sys.argv`. That is OD-GSP-COCKPIT-001-013.
 
@@ -526,7 +531,7 @@ and FR-006 says so rather than promising a view of runs it cannot see.
 `$GSP_CACHE/attempt-<run-id>-<k>.log` files that carry the stream's run
 id. For a live stream the run id resolves from the `pid` file, because
 `GSP_RUN_ID` is `<timestamp>-<pid>` of the `gsp` process that `launch`
-`exec`s (`bin/gsp:95`, `scripts/launch:101`). For a finished stream the
+`exec`s (`bin/gsp`, `scripts/launch`). For a finished stream the
 pid is gone, so attempts resolve by the run's PR column instead, and the
 run id is `unknown`.
 
@@ -582,7 +587,7 @@ because no exit code was ever written and inventing one would be the
 mass-failure mistake §5.7 forbids.
 
 `needs-owner` is split out because 41 lanes are in it and because
-`bin/gsp:11133` already gives exit 7 that exact meaning: a Skeptic
+`bin/gsp` already gives exit 7 that exact meaning: a Skeptic
 resolution did not finish and `gsp skeptic <pr>` clears it. The row the
 operator needs is "this one is waiting for you", not "this one broke".
 
@@ -613,7 +618,7 @@ one would read as a new failure.
 
 The lane's process **group** is reported beside the pid, from
 `/proc/<pid>/stat`'s `pgrp` field, because the lane leader is its own
-group leader by construction (`scripts/launch:99-101`) and a group with
+group leader by construction (`scripts/launch`) and a group with
 no members but the leader is a different picture from one with a model
 call under it.
 
@@ -642,7 +647,7 @@ as absent rather than mis-indexed — §2.2 measured 1,619 six-column rows
 against 921 twelve-column ones. The PR is column 11 of a ledger row and
 column 10 of an incident row; the `kind` vocabulary is open, because 18
 distinct kinds are on disk where `incident()`'s own comment
-(`bin/gsp:328`) lists 8.
+(`bin/gsp`) lists 8.
 
 **An expected wait is not a stall.** A stream is `waiting` — its own
 value, beside health, not instead of it — when one of these holds:
@@ -662,7 +667,7 @@ reason is the ambiguity this document exists to remove.
 ### 5.6 The stall threshold, and the suspend problem
 
 The threshold is `timeout_for(<recipe>)` — ENS-GSP-HARD-001 FR-005's
-per-role budget at `bin/gsp:1367`, which is 1200 s for `spec-author`,
+per-role budget at `bin/gsp`, which is 1200 s for `spec-author`,
 1500 s for the six review, verify, draft and amendment roles and for
 `skeptic`, 2400 s for `pr-fix` and `spec-write`, 5400 s for `impl`, and
 600 s otherwise. The recipe is the one named by the stream's newest
@@ -852,7 +857,7 @@ and the first that fails is the reason shown in its place:
    its checkpoint", and "Resume an existing spec-named feature worktree.
    Preserves uncommitted implementation progress" — and `specloop`'s is
    mechanised in the `phase`/`round`/`sha`/`iteration` checkpoint
-   `bin/gsp:10747-10773` writes and re-reads. `build` without
+   `bin/gsp` writes and re-reads. `build` without
    `continue` would re-implement, and `define` would open a second PR,
    so neither is on the list (OD-GSP-COCKPIT-001-009);
 3. its launch record (§5.2) exists and holds the `gsp` path, the argv
@@ -865,7 +870,7 @@ It then requires an explicit confirmation **naming the exact target** —
 the project, the run, the stream tag and the command, not "the selected
 row" — revalidates all four conditions at the moment of execution, and
 goes through `scripts/launch`, which refuses a tag that is still running
-(`scripts/launch:80-87`) so no second worker can exist for one tag.
+(`scripts/launch`) so no second worker can exist for one tag.
 
 It reports **accepted** — the launcher exited 0 and printed its paths —
 separately from **observed running**, which is a later refresh finding a
@@ -990,7 +995,7 @@ forward, and an older lane is shown honestly rather than guessed at
 
 **`wake` starts a second worker for one tag.**
 *Noticed by:* the operator, as a duplicate round on a PR.
-*Mitigation:* `scripts/launch:80-87` already refuses a tag whose pid is
+*Mitigation:* `scripts/launch` already refuses a tag whose pid is
 live; wake revalidates all four conditions at execution, and the audit
 log suppresses a repeat request for the same stream at the same
 evidence.

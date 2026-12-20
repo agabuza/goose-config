@@ -30,7 +30,7 @@ line a change adds or modifies may exceed 80 columns. In this corpus
 they contradict each other for every specification PR.
 
 The chain is short and all of it is in the repository today.
-`tests/corpus:129-139` asserts that `specs/state/queue.md` and
+`tests/corpus` asserts that `specs/state/queue.md` and
 `specs/state/decisions.md` each carry the generator header stamped with
 the *current* corpus sha. Any edit to any specification moves that sha,
 so the gate goes red until `gsp state write` rewrites both files
@@ -64,7 +64,7 @@ Two ways to close it, and the owner picks one:
    rows in one diff.
 
 Not available as a third option: leaving `specs/state/*.md`
-uncommitted. `tests/corpus:129-139` reads the committed files, so
+uncommitted. `tests/corpus` reads the committed files, so
 dropping them turns the gate red for a different reason.
 
 This unit raises the question because it is the unit that tripped over

@@ -15,6 +15,13 @@ calls the owner may reverse (§0.4).
 **Date:** 2026-12-20
 **Owners:** the repository owner — adoption, the five open questions of
 §0.4, and the two delegated records; no other approver.
+**Map:** The tracked tree names no repository but this one and no
+personal path, and a gate check keeps it so — no built-in target in
+`bin/gsp` or the recipes, profiles for other repositories outside this
+tree, product-specific material out or generic, and one warning for a
+target path on a Windows-mounted drive. Read it before adding a
+repository name, a checkout path or a default target to any tracked
+file.
 **Governing and related specifications:** ENS-SDS-001 (normative
 language, §0.1); the constitution's H-01, H-02, H-03, H-04, H-05, H-06,
 H-07 and P-01; ENS-GSP-CORPUS-001 (FR-003 the `**History:**` pointer,
@@ -168,11 +175,11 @@ product-noun lines, 258 are in live specifications, one is in
 
 ### 2.2 The default target is the private repository
 
-`bin/gsp:10` defaults `GSP_REPO` to the downstream slug, `bin/gsp:11`
+`bin/gsp` defaults `GSP_REPO` to the downstream slug, `bin/gsp`
 defaults `GSP_MAIN` to a Windows user path inside it, and
-`bin/gsp:15` defaults `GSP_REVIEWS` to a sibling of that path. Nine
+`bin/gsp` defaults `GSP_REVIEWS` to a sibling of that path. Nine
 recipes repeat the slug as their `repo` parameter's default
-(`recipes/impl.yaml:38`, `pr-fix.yaml:29`, `pr-review.yaml:131`,
+(`recipes/impl.yaml:parameters`, `pr-fix.yaml:29`, `pr-review.yaml:131`,
 `pr-review-amendment.yaml:25`, `spec-author.yaml:47`,
 `spec-draft.yaml:52`, `spec-review.yaml:129`,
 `spec-review-amendment.yaml:25`, `spec-write.yaml:38`). A command run
@@ -181,26 +188,26 @@ resolves the one target this repository may not name.
 
 The committed profile for that repository is 178 lines under
 `skills/gsp-operator/references/`, listed for install at
-`install-manifest.txt:51`; its own file name carries the product noun.
+`install-manifest.txt`; its own file name carries the product noun.
 `skills/gsp-operator/SKILL.md` maps the slug to it on line 107 and
 names it in the frontmatter the harness reads before anything else.
 
 ### 2.3 Product-specific material in a shared tree
 
-`recipes/impl.yaml:63` carries that product's whole house-rules list as
+`recipes/impl.yaml:parameters` carries that product's whole house-rules list as
 a parameter default, naming five of its source paths.
-`recipes/spec-write.yaml:111-113` and `recipes/spec-research.yaml:69-71`
+`recipes/spec-write.yaml:instructions` and `recipes/spec-research.yaml:instructions`
 restate the same list in prose. `recipes/ui-check-code-aware.yaml` is a
 138-line recipe for that product's user interface, titled after it,
 with this host's own browser binary on line 41; it is named in
-`libexec/gsp-recipe-lint:45` and three times in `tests/hygiene`.
+`libexec/gsp-recipe-lint` and three times in `tests/hygiene`.
 The captured fixture under `tests/`, whose file name carries the noun
 too, holds six documents of the downstream corpus verbatim, captured
 2026-11-20 under ENS-GSP-FREEZE-001 FR-025.
 
 Five evidence comments cite that repository's PR numbers as the reason
-a rule exists — `libexec/gsp-case:669`, `libexec/gsp-freeze:371`,
-`bin/gsp:3948`, `tests/freeze:1926`, `tests/run:1075` and `:1080`. The
+a rule exists — `libexec/gsp-case:build`, `libexec/gsp-freeze:guard1`,
+`bin/gsp:goose_run`, `tests/freeze`, `tests/run` and `tests/run`. The
 incident is the load-bearing part; the slug is not.
 
 ### 2.4 Nothing stops it coming back
@@ -214,7 +221,7 @@ the owner wants unpublished.
 
 ### 2.5 PR #259 moves the defaults, it does not remove them
 
-PR #259 is open and changes `bin/gsp:11` and `:15` to
+PR #259 is open and changes `bin/gsp` and `bin/gsp` to
 `$HOME`-relative paths, and the same two lines of the committed
 profile. Its evidence is real and is kept here: measured 2026-12-13, a
 full test run took 9 s on the Linux filesystem and 111 s on the
@@ -244,11 +251,11 @@ the default the PR relocates.
 Three seams already exist and this unit uses all three rather than
 adding mechanism.
 
-`gate_list_for` (`bin/gsp:6412`) and `gate_env_mode` (`bin/gsp:6445`)
+`gate_list_for` (`bin/gsp:gate_list_for`) and `gate_env_mode` (`bin/gsp:gate_env_mode`)
 already branch on `agabuza/goose-config` and fall through for anything
 else, so this repository is already the named case and the downstream
 repository is already only the default arm. `scripts/merge-gate`'s
-`gate_for` (`skills/gsp-operator/scripts/merge-gate:50`) has the same
+`gate_for` (`skills/gsp-operator/scripts/merge-gate:gate_for`) has the same
 shape and already dies at line 58 for a slug it has no gate for — the
 `agabuza/goose-config` allowlist FR-016 needs is the function that is
 there, and only the line-41 refusal above it names a repository.
@@ -256,7 +263,7 @@ there, and only the line-41 refusal above it names a repository.
 `sync-goose-config --install` is already purely additive over the
 manifest: it copies a listed path when it differs, backs up what it
 overwrites, and deletes nothing. The one `rm` in the script
-(`sync-goose-config:230`) is in the opposite, installed-to-repo
+(`sync-goose-config`) is in the opposite, installed-to-repo
 direction and is confined to `*.yaml` under the repository's own
 `recipes/`. A private profile beside the installed skill is therefore
 already safe; FR-008 states that as a MUST and tests it, and corrects
@@ -268,7 +275,7 @@ the premise that `--install` would delete it.
 
 What does not exist: any lazy resolution of `REPO`, `MAIN` or
 `REVIEWS`. All three are plain assignments at the top of the file and
-`WORKTREES` (`bin/gsp:17`) is derived from `MAIN` by `dirname` at the
+`WORKTREES` (`bin/gsp`) is derived from `MAIN` by `dirname` at the
 same point, so an empty `MAIN` would silently yield `.` rather than
 stop.
 
@@ -684,7 +691,7 @@ nine declares `repo` required.
 **FR-006.** `skills/gsp-operator/references/` MUST carry exactly two
 profiles: this repository's, and `env-template.md`, whose every value
 is empty or `$HOME`-relative. The committed downstream profile MUST
-leave the tree and `install-manifest.txt:51`.
+leave the tree and `install-manifest.txt`.
 *Acceptance:* `tests/skill` asserts the two file names, that the
 template names `GSP_REPO`, `GSP_MAIN` and `GSP_REVIEWS` with no value,
 and that the manifest has no removed line.

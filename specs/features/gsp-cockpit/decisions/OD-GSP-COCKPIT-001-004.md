@@ -17,7 +17,7 @@ status` keeps its meaning. The spec may rename with a reason; it may not
 overload `gsp status`.
 
 **What that fixes in mechanism.** `gsp status` makes one `gh pr list`
-call (`bin/gsp:6506`), which §5.9 forbids in a refresh path, and the
+call (`bin/gsp`), which §5.9 forbids in a refresh path, and the
 operator skill and three suites depend on its current output. §3.1
 records that the name `cockpit` is free: `gsp help` names 48 commands
 and this is not one of them.

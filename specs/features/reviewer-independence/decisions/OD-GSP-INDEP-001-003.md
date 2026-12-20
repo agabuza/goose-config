@@ -39,7 +39,7 @@ that looks like an exemption and is not. With it set, the rung list is
 rung 0 alone; if that rung is the identical model, the whole ladder is
 the identical model and the round refuses. That is not an edge case to
 soften — it is the one-rung version of the same rule, and it is the
-behaviour `README.md:413` already asks for.
+behaviour `README.md` already asks for.
 
 What this costs: an operator who is certain, at 02:00, that this one
 round is fine has no way to say so. That is the intent. The guard's

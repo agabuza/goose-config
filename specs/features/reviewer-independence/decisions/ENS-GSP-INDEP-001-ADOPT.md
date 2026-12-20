@@ -39,7 +39,7 @@ What this adoption costs, stated plainly. Rounds that run today will
 refuse tomorrow: on the default `specnew` path with only Codex and
 Claude live, a Terra-drafted document's `spec-verify` and `spec-review`
 both lose their leader and land on Claude, and if Claude is also spent
-the round does not run at all. That is the behaviour `README.md:413`
+the round does not run at all. That is the behaviour `README.md`
 already asks for — "skip the round rather than let one model review its
 own branch" — made real, and it will be felt as lost throughput before
 it is felt as correctness.

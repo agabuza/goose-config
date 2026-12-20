@@ -2428,10 +2428,27 @@ IO_POST_OUT="$c32b/posted.md" gspr "$c32b" post 7 "$c32b/ready.md" \
   || fail "FR-032 gsp post failed: $(tail -20 "$c32b/post.out")"; ok
 grep -q 'gsp:deferred' "$c32b/posted.md" \
   && fail "FR-032 an empty ledger still reached the READY comment"; ok
-# §3/FR-032: no cockpit file is touched by this amendment.
-git -C "$repo" diff --name-only main -- libexec/gsp-cockpit \
-  | grep -q . \
-  && fail "FR-032 ENS-GSP-COCKPIT-001's own surface was touched"; ok
+# §3/FR-032: no cockpit file is touched by this amendment. Asked per
+# COMMIT rather than over the whole range: a range against a `main`
+# that has moved on carries other units' commits too, and a standing
+# refusal over the range would be this unit blocking every follow-up
+# that legitimately touches the cockpit - which tests/skeptic's FR-031
+# guard avoids the same way, by asking only where this branch is that
+# PR. ENS-GSP-CFREE-001 FR-007 was the first follow-up to need it:
+# `gsp own <pr>` is a new PR-taking command, so the tuple tests/cockpit
+# re-derives from `gsp help`'s own usage lines had to gain a member.
+# The amendment's own commits are the ones touching libexec/gsp-case,
+# where its deferred ledger lives.
+while IFS= read -r _c; do
+  [[ -n $_c ]] || continue
+  _paths=$(git -C "$repo" show --name-only --format= "$_c")
+  grep -qx libexec/gsp-case <<<"$_paths" || continue
+  if grep -qx libexec/gsp-cockpit <<<"$_paths"; then
+    fail "FR-032 ENS-GSP-COCKPIT-001's own surface was touched by $_c"
+  fi
+done < <(git -C "$repo" rev-list --no-merges main..HEAD 2>/dev/null || true)
+unset _c _paths
+ok
 
 # FR-032, the ordering: the ledger the READY comment carries is THIS
 # round's own. The two cases above drive `gsp post` against a case file

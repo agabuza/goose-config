@@ -21,10 +21,10 @@ the other two.
 non-agreed specification stops before any model call". `gsp impl` is a
 build against a specification and it makes the model call; its own
 default entry point is the string "step 5 (section 4.1) - asserted by
-the caller, not routed" (`bin/gsp:7451`), which is the assertion the
+the caller, not routed" (`bin/gsp:retro_report`), which is the assertion the
 problem statement complains about, stated outright. `gsp feature`
 routes first, and the router is a model judging ENS-WORKFLOW-001 §0.3
-in prose (`recipes/route.yaml:66-87`) — the mechanical check costs
+in prose (`recipes/route.yaml:instructions`) — the mechanical check costs
 nothing and runs before it.
 
 **The one asymmetry.** `gsp impl` accepts an explicit entry point as

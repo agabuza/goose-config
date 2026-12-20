@@ -18,11 +18,11 @@ something the registry has not heard of.
 **The question.** The owner asked for "the smallest Claude model of
 the existing subscription". The registry holds three `claude-acp`
 entries and the smallest is `claude-sonnet-5`
-(`libexec/models.json:52-60`), which is what §5.2 makes rung 1. If
+(`libexec/models.json`), which is what §5.2 makes rung 1. If
 the plan also serves a smaller rung, `LOW` is one tier too high and
 the judging ladder is one rung short at the bottom.
 
-**What is known.** `README.md:168-171` records both
+**What is known.** `README.md` records both
 `claude-sonnet-5` and `claude-sonnet-5[1m]` resolving against the
 live provider on 2026-08-31. Nothing in this repository names a
 smaller `claude-acp` model, and `claude-sonnet-5` itself has zero

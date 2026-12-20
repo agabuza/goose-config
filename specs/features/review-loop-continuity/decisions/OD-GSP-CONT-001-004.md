@@ -33,7 +33,7 @@ refusal. A syntactic check that gates the round loop on its first day
 would therefore fail honest refusals whose wording its grammar does not
 match, and the failure lands on `gsp coverage`, the command the fixer
 and the author are told to run as the whole contract of their round
-comment (recipes/pr-fix.yaml:176, recipes/spec-author.yaml:161). That is
+comment (`recipes/pr-fix.yaml:instructions`, `recipes/spec-author.yaml:instructions`). That is
 a bad place to learn the grammar is too narrow.
 
 Warning first makes the grammar's error rate observable before it is

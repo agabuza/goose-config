@@ -22,8 +22,8 @@ delegation, revocable by reverting this PR.
 
 ## Background
 
-ENS-GSP-CONT-001 FR-010 shipped a default cap of 5 (`bin/gsp:1823`,
-`libexec/gsp-case:70`), one above ENS-WORKFLOW-001 §2.3's three rounds
+ENS-GSP-CONT-001 FR-010 shipped a default cap of 5 (`bin/gsp`,
+`libexec/gsp-case`), one above ENS-WORKFLOW-001 §2.3's three rounds
 per PR, and operator wrappers raised the environment cap further to
 6-11 (`cap = reviews + 5`, reported by the retro; those wrappers are
 outside this repository). The rounds that ceiling allowed are the

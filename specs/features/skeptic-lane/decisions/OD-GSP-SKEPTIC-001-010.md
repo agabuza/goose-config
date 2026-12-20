@@ -12,7 +12,7 @@ revisit_when: a Skeptic run and a review round are wanted concurrently
 concurrently on one PR, which the shared lock forbids.
 
 **The call taken: reuse.** The lock-clone-clean-detach block of
-`review)` (`bin/gsp:5558-5645`) is extracted verbatim into one
+`review)` (`bin/gsp`) is extracted verbatim into one
 function, `review_clone_sync <pr>`, called by `review)` and by
 `skeptic)`. Both arms share `$REVIEWS/review-pr<N>` and
 `$CACHE/review-pr<N>.lock`. The `pnpm` bootstrap that follows the block

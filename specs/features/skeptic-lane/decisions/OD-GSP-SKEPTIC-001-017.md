@@ -27,7 +27,7 @@ verdict and a push-back verdict answer different questions.
 
 **Why not duplicate the scan.** `extract_candidate` is backed by four
 branches — a bare last line, a wrapped stream event, a whole-document
-object and a fenced block (`libexec/gsp-verdict:102-204`) — each of
+object and a fenced block (`libexec/gsp-verdict`) — each of
 which exists because a real capture shape needed it. Forty lines of
 that, maintained twice, is exactly the defect this unit's own code-mode
 question 3 is there to catch; a lane that asks "is anything completely

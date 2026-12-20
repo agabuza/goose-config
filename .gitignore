@@ -10,3 +10,9 @@ apps/
 # Python bytecode is rebuilt by every helper run; never track it.
 __pycache__/
 *.pyc
+
+# ENS-GSP-CFREE-001 FR-001: the decisions register and the PR queue are
+# rendered by `gsp state write` into $GSP_CACHE/state/. A fact a command
+# can produce is not committed - a tracked copy is what made every pair of
+# independent PRs conflict (section 2.1).
+specs/state/

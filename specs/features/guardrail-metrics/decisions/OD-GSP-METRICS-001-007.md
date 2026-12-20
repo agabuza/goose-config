@@ -28,6 +28,6 @@ key`, and the snapshot's coverage says so. Nothing in §5 waits on it.
 The same clause settles the token basis. ENS-GSP-TELE-001 FR-013 today
 calls it the *effective* token count — `total_tokens` when it strictly
 exceeds `input_tokens + output_tokens`, else that sum
-(`libexec/gsp-usage:24-30`). The problem statement names the amended
+(`libexec/gsp-usage`). The problem statement names the amended
 label `total_incl_cache`. FR-014 stamps whatever TELE-001 names, so
 the rename costs one string and no clause here.

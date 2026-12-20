@@ -31,7 +31,7 @@ sentence of ENS-GSP-SKILL-001 FR-013 that carries it. The mechanism
 moves; the guarantee does not.
 
 **Why this is a narrowing and not a weakening.** `gate_for`
-(`skills/gsp-operator/scripts/merge-gate:50`) already returns empty for
+(`skills/gsp-operator/scripts/merge-gate:gate_for`) already returns empty for
 every slug but this repository, and line 58 already dies for a slug it
 has no gate for. The allowlist is the function that is there; only the
 named refusal above it is removed, and FR-016 moves its exit code onto

@@ -17,15 +17,15 @@ in the window's `fallback.log` rows, so one role reads as two
 role" figures in three of the four families without saying what a role
 is, and this repository already calls it three things:
 
-- `fallback.log` column 2 is the recipe stem (`bin/gsp:2341`), and
+- `fallback.log` column 2 is the recipe stem (`bin/gsp:_verdict_shape_block`), and
   `GSP_MAX_TURNS_<ROLE>` derives from the same stem
-  (`bin/gsp:1176-1181`);
+  (`bin/gsp:circuit_lint`);
 - `cap-invocations.jsonl` stores `recipe` (the stem) *and* `title`
-  (`libexec/gsp-calibration:723-724`);
+  (`libexec/gsp-calibration:_record_cap`);
 - `usage_ledger` has no recipe name at all, so ENS-GSP-TELE-001
   FR-010 defines a session's role as `recipe_json.title`
-  (`libexec/gsp-usage:142-153`), and `--capped-rate` takes `--title`
-  for the same reason (`libexec/gsp-calibration:506`).
+  (`libexec/gsp-usage:basis_of`), and `--capped-rate` takes `--title`
+  for the same reason (`libexec/gsp-calibration:append_history`).
 
 The stem wins because two of the three sources already carry it and
 because it is the key an operator types. The two title-keyed sources

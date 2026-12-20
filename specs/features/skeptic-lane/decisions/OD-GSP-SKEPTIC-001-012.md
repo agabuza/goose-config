@@ -25,7 +25,7 @@ warning so a typo cannot quietly disable it. Every skip writes one
 `gsp build` and `gsp build-pr` over fixtures, and without a seam each
 of those would reach a real model call from the H-01 gate.
 `GSP_QUOTA=off`, `GSP_ASBUILT_AUTO=0` and `GSP_METRICS_AUTO=0`
-(`tests/run:21`, `:28`, `:36`) are three existing seams of exactly this
+(`tests/run`, `tests/run`, `tests/run`) are three existing seams of exactly this
 shape, each for exactly this reason.
 
 **Why ENS-GSP-INDEP-001 FR-016's "nothing turns it off" was not copied.**

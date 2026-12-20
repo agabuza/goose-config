@@ -17,6 +17,10 @@ assertion for FR-004's existing coverage (round 4's F1).
 **Date:** 2026-11-19
 **Owners:** the repository owner — adoption, and the eight delegated
 calls of §0.4 should they wish to reverse any; no other approver.
+**Map:** Two mechanical stops — an implementation PR may not amend a
+specification, and a build refuses a specification that is not agreed.
+Read it before changing what `build`, `build-pr`, `impl`, `loop`, `fix`,
+`ready` or `wfcheck` does before its first model call.
 **Governing and related specifications:** ENS-SDS-001 (normative
 language, §0.1); ENS-WORKFLOW-001 (§0.3 what "agreed" means, §2 step 5
 and FR-002, §2.2 the operator override, §2.6 decision records, §3.2 the
@@ -95,7 +99,7 @@ under `tests/`; §8.1 and §8.6 are written to it. H-01's gate is
 `bash tests/run`, which §8.6 extends with one suite. H-05 is why §5.6's
 guard-2 override can only ever point at a record the owner merged.
 
-**ENS-GSP-CORPUS-001.** `governing_specs()` (`bin/gsp:3871-3876`)
+**ENS-GSP-CORPUS-001.** `governing_specs()` (`bin/gsp:governing_specs`)
 already separates the governing documents of a `specs/` diff from the
 change files, the records and the generated state. §5.1's frozen set is
 that function's rule, restated as data the helper can hold, plus the
@@ -227,7 +231,7 @@ the base branch — `GSP_SPEC_AGREED_OVERRIDE` names its id, and the
 record must be `accepted` and `decided_by` the owner, which under H-05
 means the owner merged it. `gsp` never sets either variable, and both
 are stripped from the gate environment. The record's id and date then
-replace the sentence `bin/gsp:6699` hands the implementer today,
+replace the sentence `bin/gsp` hands the implementer today,
 `"step 5 - the specification is merged and agreed"`, which no code has
 ever checked.
 
@@ -342,36 +346,36 @@ this repository, and nothing refused.
 ### 2.3 The delegation brief asserts what it never checks
 
 `gsp build` resolves the document from `origin/<base>`
-(`bin/gsp:6577`), prints a line asserting the fact —
-`say "merged:  yes, on origin/$base at …"` (`bin/gsp:6609`) — reads the
+(`bin/gsp:freeze_agreed_remedy`), prints a line asserting the fact —
+`say "merged:  yes, on origin/$base at …"` (`bin/gsp:agreed_override_or_die`) — reads the
 status block and prints its first 100 characters
-(`st=$(status_line "$f")`, `bin/gsp:6682`), and then hands the
+(`st=$(status_line "$f")`, `bin/gsp`), and then hands the
 implementer this parameter:
 
 ```text
 --params entry="step 5 - the specification is merged and agreed"
 ```
 
-(`bin/gsp:6699`). The string is a constant. `$st` is never compared
+(`bin/gsp`). The string is a constant. `$st` is never compared
 against anything, never passed to the implementer, and never consulted
 again. `recipes/impl.yaml`'s own instructions open with "Steps 1-4 are
 already discharged: the specification is agreed and needs no
 amendment" — an assertion the orchestrator supplied and never
 verified. `gsp impl` is blunter still: its default entry point is
 `"step 5 (section 4.1) - asserted by the caller, not routed"`
-(`bin/gsp:7451`).
+(`bin/gsp:retro_report`).
 
 ### 2.4 "Agreed" is a model judgement today
 
 The only place in this repository where ENS-WORKFLOW-001 §0.3 is
-actually evaluated is `recipes/route.yaml:66-87`, in prose, for a
+actually evaluated is `recipes/route.yaml:instructions`, in prose, for a
 model: "STEP A - is the governing specification AGREED? (section 0.3) /
 It is agreed when ANY of these holds, judged only from the Status: line
 and gate text supplied: A1 … A4." It is a faithful transcription of
 §0.3, and it is a model call — escalated to the cloud tier precisely
 because "acting unattended on a section 0.3 judgement an 8B model gets
 wrong is the failure this command would otherwise industrialise"
-(`bin/gsp:7498`, the `feature` arm). `gsp build` and
+(`bin/gsp:retro_digest`, the `feature` arm). `gsp build` and
 `gsp build-pr` do not call the router at all.
 
 ### 2.5 What the generated state files really need
@@ -424,7 +428,7 @@ model. Neither exists as code.
 
 (Paths are relative to `recipes/`.)
 
-`recipes/pr-review.yaml:294` is the one place the defect is *graded*,
+`recipes/pr-review.yaml:prompt` is the one place the defect is *graded*,
 and it is a model's severity call. On agabuza/ensans-storefront#71 it
 did not fire: six specification-touching commits reached `dev` and no
 review comment on the PR names FR-002 or §2.2 (§2.1). On
@@ -438,24 +442,24 @@ against anything.
 The guards need four things this repository already computes. Three
 are unchanged; `status_block()` still owes FR-027's rule (below).
 
-- **`governing_specs()`** (`bin/gsp:3871-3876`) — stdin is a changed
+- **`governing_specs()`** (`bin/gsp:governing_specs`) — stdin is a changed
   path list, stdout the governing documents among them. Its filter is
   `^specs/.*\.md$`, minus `specs/(README|constitution)\.md`, minus
   `^specs/(changes|state)/` and `/decisions/`. §5.1's frozen set is
   this rule plus the three classes it drops (README, constitution,
   change files) and minus the two it must judge differently (records,
   state).
-- **`status_line()`** (`bin/gsp:4598-4599`) — the `**Status:**` line
+- **`status_line()`** (`bin/gsp:status_line`) — the `**Status:**` line
   plus its continuation lines, stopping at the next `**` line or the
-  next blank line; it feeds the `prbody` parameter (`bin/gsp:7825`).
+  next blank line; it feeds the `prbody` parameter (`bin/gsp:review_clone_sync`).
   §5.4's **status block** is `status_block()`'s output, still
   `status_line()`-bound; FR-027's crossing there is unbuilt.
 - **`state_map()` / `state_is_open()`**
-  (`libexec/gsp-spec-index:62-75`) — a record or register state word
+  (`libexec/gsp-spec-index`) — a record or register state word
   mapped onto the §2.6 enum, with `accepted`/`superseded` counted as
   resolved. §5.4's record lookup calls these and defines no second
   mapping.
-- **`index_record()`** (`libexec/gsp-spec-index:196-207`) — a decision
+- **`index_record()`** (`libexec/gsp-spec-index:index_record`) — a decision
   record's nine header keys. §5.4 reads `status` and `decided_by` from
   it rather than grepping the file.
 
@@ -463,7 +467,7 @@ are unchanged; `status_block()` still owes FR-027's rule (below).
 
 Two surfaces look like natural homes for guard 1 and are not.
 
-**`run_gates()`** (`bin/gsp:4223`) copies the source tree into a fresh
+**`run_gates()`** (`bin/gsp:run_gates`) copies the source tree into a fresh
 work directory with `tar` and runs each entry of `gate_list_for()`
 inside it. It receives a directory and a label; it has no base ref, no
 branch and no commit history, and `gate_env_mode()` strips `GSP_*` for
@@ -576,7 +580,7 @@ passes.
 | history | `specs/changes/**` |
 | record-edit | an `M` or `D` under `specs/**/decisions/` |
 
-`governing_specs()` is `bin/gsp:3871-3876` and is not restated: the
+`governing_specs()` is `bin/gsp:governing_specs` and is not restated: the
 helper holds the same four expressions and `tests/freeze` asserts the
 two agree on a shared path list (§8.6). The three classes the function
 drops are added here because an implementation PR has no business in
@@ -714,7 +718,7 @@ its `subcmd_help`/`need_pr` guard and before any clone, worktree,
 implementer (§5.4), and guard 1 fires on the branch the implementer
 pushed, before the first review round. That second position is the one
 that catches an implementer which edited `specs/` despite
-`recipes/impl.yaml:76` — which is the whole reason a code check is
+`recipes/impl.yaml:parameters` — which is the whole reason a code check is
 being added to a recipe instruction that already says so.
 
 It does **not** run in `specpr`, `specreview`, `specloop`, `define`,
@@ -749,13 +753,13 @@ gsp: #71 amends a specification inside an implementation PR.
 
 The subject is the **status block** of the document **as it stands on
 the base branch** — `status_block()`'s output
-(`libexec/gsp-freeze:356-370`; §3.2 on what it still owes FR-027), read from
+(`libexec/gsp-freeze:guard1`; §3.2 on what it still owes FR-027), read from
 `git show origin/<base>:<path>`, never from the caller's working tree. Reading
 the working copy is how a branch could author its own permission.
 
 **Step 0 — merged.** The document MUST resolve at
 `origin/<base>:<path>`. `gsp build` already gets this for free:
-`find_spec_in_ref` (`bin/gsp:6577`) resolves against that ref and dies
+`find_spec_in_ref` (`bin/gsp:find_spec_in_ref`) resolves against that ref and dies
 otherwise, and `build-pr` additionally proves the source PR's merge
 commit is an ancestor of `origin/<base>`. Guard 2 adds no new work
 here; it records the fact so steps 3 and 4 can use it.
@@ -971,14 +975,14 @@ the record MUST satisfy all of:
 An agent cannot forge one: forging it means opening a PR and having the
 owner merge it, which is the approval the override is meant to
 represent. The record's id and date then go into the `entry` parameter
-the implementer receives, replacing `bin/gsp:6699`'s constant, so
+the implementer receives, replacing `bin/gsp`'s constant, so
 §3.2's `Entry:` line in the PR body is generated from the record rather
 than asserted.
 
 **Both variables, and both guards.** `gsp` never sets either variable
 itself, in any arm or any profile it writes. `gate_env_mode()` already
 strips `GSP_*` for this repository before a gate runs
-(`bin/gsp:4052-4067`), so neither can leak into a gate. Each is
+(`bin/gsp:rounds_done`), so neither can leak into a gate. Each is
 documented in `gsp help`'s env block in the ENS-GSP-GATES-001 FR-017
 form, with "no default" stated, because a default would be gsp granting
 itself the gate.
@@ -1016,14 +1020,14 @@ maintainer.
 **Ask a model whether the PR amends a specification.**
 *Rejected by owner* — the problem statement asks for "two mechanical
 guards inside gsp (no model call to decide either)". It is also the
-status quo: `recipes/pr-review.yaml:294` already makes an
+status quo: `recipes/pr-review.yaml:prompt` already makes an
 un-overridden amendment a BLOCKER, and it did not fire on
 agabuza/ensans-storefront#71 or on agabuza/goose-config#152 (§3.1).
 
 **Ask a model whether the specification is agreed.**
-*Rejected by owner* — same clause. `recipes/route.yaml:66-87` is that
+*Rejected by owner* — same clause. `recipes/route.yaml:instructions` is that
 model call today, escalated to the cloud tier because an 8B model gets
-§0.3 wrong (`bin/gsp:7498`), and `gsp build` does not reach it at all
+§0.3 wrong (`bin/gsp:retro_digest`), and `gsp build` does not reach it at all
 (§2.4).
 
 **Decide guard 1 from the pull request's net file list.**
@@ -1238,7 +1242,7 @@ wires the guard into it.**
 *Mitigation:* FR-009 and §8.6 put the arm list in the test the way
 `tests/prguard`'s `PG_CMDS` holds the PR-taking subcommands — "this
 list IS the completeness check, so a PR-taking subcommand missing from
-it is the defect, not an omission in a test" (`tests/prguard:36-41`).
+it is the defect, not an omission in a test" (`tests/prguard`).
 
 **`libexec/gsp-freeze` is missing or unparseable on an installed host,
 and the guard silently passes.**
@@ -1319,7 +1323,7 @@ edit yields exactly one `late` line naming that parent's commit.
 the top of the helper**, one entry per rule, not expressions buried in
 a function: the four frozen classes of §5.1 and the three allowed
 areas of §5.2. The governing-document expressions are the four of
-`governing_specs()` (`bin/gsp:3871-3876`) and are not varied.
+`governing_specs()` (`bin/gsp:governing_specs`) and are not varied.
 *Acceptance:* `tests/freeze` extracts `governing_specs()` from
 `bin/gsp` with `sed`, as `tests/corpus` already does, runs both it and
 the helper's classifier over one shared list of 30 paths covering every
@@ -1438,7 +1442,7 @@ the PR in its correlation column.
 **FR-011.** In `build`, the guard runs after the implementer's push
 has been confirmed and the PR number resolved — immediately before the
 first `"$0" review` of the loop — so an implementer that edited
-`specs/` despite `recipes/impl.yaml:76` is caught before a review round
+`specs/` despite `recipes/impl.yaml:parameters` is caught before a review round
 is paid for. In `impl`, it runs after the `goose_run impl` call
 returns, against the branch the arm was given, and is skipped with a
 printed note where no PR exists yet (an `impl` that pushed nothing has
@@ -1470,7 +1474,7 @@ refuses, and that the reverse passes — so the ref, not the tree, is
 proved to be the subject.
 
 **FR-013.** `build` calls it immediately after `find_spec_in_ref`
-resolves `$rel` (`bin/gsp:6577`) — before `quota_lane_gate`, before
+resolves `$rel` (`bin/gsp:freeze_agreed_remedy`) — before `quota_lane_gate`, before
 the worktree, before `gsp spec`, and before `goose_run impl`.
 `build-pr` calls it after its merge-ancestor check and before
 `exec "$0" build`, so a refusal costs one `gh` call and no worktree.
@@ -1510,12 +1514,12 @@ and that every document the live index enumerates classifies without
 raising.
 
 **FR-016.** The `entry` parameter `build` hands the implementer
-(`bin/gsp:6699`) is **built from the guard's result** and no longer a
+(`bin/gsp`) is **built from the guard's result** and no longer a
 constant. It states the class, the clause relied on, and — where
 §5.6's override was used — the override record's id and date, in one
 line, so ENS-WORKFLOW-001 §3.2's `Entry:` line in the PR body is
 generated from a checked fact. `impl`'s default
-(`bin/gsp:7451`) keeps its "asserted by the caller, not routed"
+(`bin/gsp:retro_report`) keeps its "asserted by the caller, not routed"
 wording only where an explicit fourth argument was supplied; otherwise
 it too is built.
 *Acceptance:* `tests/freeze` asserts the string
@@ -1572,7 +1576,7 @@ variable set during a guard-1 fixture changing nothing.
 
 **FR-019.** No arm, function or profile in `bin/gsp` or under
 `recipes/` sets, exports or defaults either variable, and
-`gate_env_mode()`'s `clean` mode (`bin/gsp:4052-4067`) already removes
+`gate_env_mode()`'s `clean` mode (`bin/gsp:rounds_done`) already removes
 them before a gate runs. Both are documented in `gsp help`'s env block
 with "no default" stated explicitly, in the ENS-GSP-GATES-001 FR-017
 form.

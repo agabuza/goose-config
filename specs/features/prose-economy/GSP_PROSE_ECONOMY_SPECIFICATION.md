@@ -11,6 +11,12 @@ delegated, `proposed` at their drafted defaults, not reopened here;
 **Date:** 2026-12-01
 **Owners:** the repository owner — adoption, and §0.4's three
 delegated calls should they wish to reverse any; no other approver.
+**Map:** How much text a writing role produces and what shape a review
+finding takes — the prose rule, the spec size caps, the writer rule, the
+MAJOR bar, the finding format, the PR-body section list and the
+per-recipe line ceiling. Read it before adding prose to a `spec-*`,
+`pr-*`, `impl` or `prbody` recipe, or before changing how a finding
+renders.
 **Governing and related specifications:** ENS-SDS-001 (normative
 language, §0.1); ENS-WORKFLOW-001 (§2.6 records, §3.2 the PR body, §5
 the merge gate, FR-020 delegated calls) — applied, never redefined;
@@ -85,31 +91,31 @@ Measured 2026-11-28, in this repository:
 
 Two corrections, neither changing a rule below: the comment over
 `skeptic_gate` is 14 lines over a 12-line function, not 13 over 10
-(`bin/gsp:3682-3695`, `:3696-3707`); and the ~150-word finding cited as "#192
+(`bin/gsp:goose_run`, `bin/gsp:goose_run`); and the ~150-word finding cited as "#192
 round 12 F2" is round 6 F1 (round 12 carried one, F3, of 55 words). PR #211
 replaced `skeptic_answered` with `skeptic_resolve`, so §5's example keeps
 the owner's shape and names the condition now in the code.
 
 ## 3. Current implementation assessment
 
-- No recipe states a prose rule. `recipes/prbody.yaml:78` requires the
+- No recipe states a prose rule. `recipes/prbody.yaml:instructions` requires the
   opposite ("not silent omission"); `spec-author.yaml:238-253` wants a §0.4
   gate table, then five narrative lines about three PRs that once omitted it.
-- `recipes/impl.yaml:125` and `recipes/pr-fix.yaml:141` reach the gates
+- `recipes/impl.yaml:instructions` and `recipes/pr-fix.yaml:instructions` reach the gates
   through a `METHOD` block and state no minimality rule.
-- `recipes/pr-review.yaml:284` tests severity by what an implementer would
+- `recipes/pr-review.yaml:prompt` tests severity by what an implementer would
   build; `spec-review.yaml:273` grades MAJOR "yes under the natural reading;
   a sentence fixes it". Neither calls a clean round good.
-- `libexec/gsp-verdict:244-254` renders `summary` twice (`:246`, `:250`); only
+- `libexec/gsp-verdict:_extract` renders `summary` twice (`libexec/gsp-verdict:_extract`, `libexec/gsp-verdict:_extract`); only
   `**Where:**` is parsed downstream (`gsp-review-io:101`, `gsp-case:138`),
-  `**What:**` surviving in fixtures alone (`tests/verdicts:586`).
-- `libexec/gsp-verdict:56` (`envelope_problems`) is a verdict's one mechanical
+  `**What:**` surviving in fixtures alone (`tests/verdicts`).
+- `libexec/gsp-verdict` (`envelope_problems`) is a verdict's one mechanical
   check and counts no words; `gsp-recipe-lint:290` sizes nothing.
 
 ## 4. Scope and non-goals
 
 In scope: `recipes/PROSE_RULE.md`, injected into §5's ten recipes, each bumping
-its `version:` (H-03); the comment rewrite at `bin/gsp:3682`; three checks, in
+its `version:` (H-03); the comment rewrite at `bin/gsp:goose_run`; three checks, in
 `libexec/gsp-verdict`, `libexec/gsp-amendment` and `libexec/gsp-recipe-lint`;
 the fixtures the dropped field touches; a new `tests/prose` suite sourced by
 `tests/run`; the 23rd row and count `tests/freeze` FR-015 owes a new document
@@ -132,7 +138,7 @@ injection (FR-002), reaching `spec-write`, `spec-draft`, `spec-author`,
 misses `pr-review`/`prbody`'s storefront runs (H-06), and ENS-GSP-CORPUS-001
 FR-002 adds no rule unamended — owner, 2026-11-29, chose this file (§6).
 
-The block's one worked example, which FR-002 applies at `bin/gsp:3682`:
+The block's one worked example, which FR-002 applies at `bin/gsp:goose_run`:
 "FR-022: one call site for all seven arms, after the READY ack. A run that
 produced no record leaves nothing to resolve, so the stop fires too. A refusal
 does not clear the ack (§5.9)."
@@ -179,7 +185,7 @@ exist once there, duplicated in no `recipes/*.yaml`.
 
 **FR-002.** A new `prose_rule_text()` MUST hand that file's text to
 §5's ten recipes as the optional `prose_rule` parameter, `constitution`'s
-pattern; `bin/gsp:3682`'s rewrite stays the example's application.
+pattern; `bin/gsp:goose_run`'s rewrite stays the example's application.
 *Acceptance:* `tests/prose` asserts all ten declare and use `prose_rule`,
 and `skeptic_gate()`'s comment cites an FR in three lines.
 

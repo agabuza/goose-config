@@ -510,6 +510,13 @@ unset -f readme_entry_check rmfault
 # read the repository's own specs/, the layout being what they test.
 source "$here/corpus"
 
+# ENS-GSP-CFREE-001: generated state out of the tree, a verdict bound to
+# the change rather than to the commit, anchors in place of line numbers,
+# and the document map assembled from the documents. Sourced after
+# tests/corpus, which it supersedes three cases of, and before the
+# fixture corpus below rebuilds $tmp/specs.
+source "$here/cfree"
+
 cat > "$tmp/specs/THING_SPECIFICATION.md" <<'EOF'
 # Thing Specification
 

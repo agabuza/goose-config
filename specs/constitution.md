@@ -2,6 +2,7 @@
 
 **Version:** 1.0.2
 **Status:** Proposed — ENS-GSP-CORPUS-001 FR-002.
+**Map:** The house rules every role loads first.
 **Load:** every role `gsp` runs in this repository loads this file first.
 
 ## Rules

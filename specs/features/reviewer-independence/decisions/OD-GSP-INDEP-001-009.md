@@ -31,7 +31,7 @@ a redraft.
 degrades rather than waits. FR-010 implemented that as an ordered tail
 of the *ladder's* same-family rungs. In this repository's committed
 lane the ladder supplies none: `env-goose-config.md` exports
-`GSP_NO_FALLBACK=1`, `bin/gsp:1842-1847` then skips `ladder_for`, and a
+`GSP_NO_FALLBACK=1`, `bin/gsp` then skips `ladder_for`, and a
 checking role's whole rung list is the pinned Codex reviewer. The tail
 is empty by construction and `GSP_ON_LIMIT=wait` parks the round — the
 outcome OD-E00-1 rejected, reached by configuration rather than by any
@@ -60,7 +60,7 @@ owner may reverse (ENS-WORKFLOW-001 FR-020).
    *Rejected by drafter (proposed).*
 2. **Drop `GSP_NO_FALLBACK=1` from the profile.** This restores the
    ladder for the writers too, and a writer that swaps vendor silently
-   is the defect `README.md:421-425` records. Writers must keep
+   is the defect `README.md` records. Writers must keep
    parking. *Rejected by drafter (proposed).*
 3. **Keep the hand-written night env.** It works and it is not in the
    repository, so nothing tests it, nothing reviews it, and a lane

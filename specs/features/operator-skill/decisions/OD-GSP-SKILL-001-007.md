@@ -33,7 +33,7 @@ circuit stays cool — on the goose-config lane, whose `GSP_ON_LIMIT` is
    recorded, so a later reader can tell it from a cross-vendor round.
 
 **Why not the identical model.** Rung 1 of the `spec-review` ladder is
-`claude-acp claude-sonnet-5[1m]` (`bin/gsp:614`) and the storefront
+`claude-acp claude-sonnet-5[1m]` (`bin/gsp:outbox_held`) and the storefront
 profile's writers are `claude-sonnet-5[1m]`, so the *unattended*
 fallback is already the identical model: the same model reviewing its
 own output. That is not a review, it is a second draft. A different

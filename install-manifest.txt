@@ -56,4 +56,3 @@ skills/gsp-operator/references/quota.md
 skills/gsp-operator/references/upstream-brainstorm.md
 skills/gsp-operator/scripts/launch
 skills/gsp-operator/scripts/merge-gate
-skills/gsp-operator/scripts/state-regen

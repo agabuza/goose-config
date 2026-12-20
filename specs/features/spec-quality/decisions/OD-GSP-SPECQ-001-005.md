@@ -15,7 +15,7 @@ is FR-017 item 2's slug expression
 
 **The call taken: to the document.** `<id>` in
 `$GSP_CACHE/paraphrase-<id>.md` is the document's own
-`**Specification ID:**`, slugged by the rule `bin/gsp:5570-5571`
+`**Specification ID:**`, slugged by the rule `bin/gsp`
 already uses, so a PR number and a path naming the same document write
 the same file. FR-017 item 2 holds the rule; this record does not
 restate it further (ENS-WORKFLOW-001 FR-019).

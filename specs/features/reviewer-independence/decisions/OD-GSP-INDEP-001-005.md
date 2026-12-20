@@ -17,17 +17,17 @@ statement says the `family` field is "owned by ENS-GSP-TELE-001; note
 the touch". A note is not enough: the touch is a gate failure unless
 three files change together.
 
-- `libexec/gsp-models:56` fixes `FIELDS` at seven names, and `:96-99`
+- `libexec/gsp-models` fixes `FIELDS` at seven names, and `libexec/gsp-models`
   reports `unknown field(s)` for anything outside it. The committed
   registry with a `family` added fails its own lint.
-- `tests/telemetry:75-76` runs that lint against the committed
+- `tests/telemetry` runs that lint against the committed
   registry, so the failure reaches `bash tests/run` — the H-01 gate.
-- `tests/telemetry:80-86` independently asserts `set(e) == FIELDS`
+- `tests/telemetry` independently asserts `set(e) == FIELDS`
   against its own seven-name literal, so fixing only the helper leaves
   the suite red.
 
 FR-002 therefore amends all three in the implementing change, plus the
-lint's summary line (`libexec/gsp-models:174`, "all seven fields") and
+lint's summary line (`libexec/gsp-models:RegistryError`, "all seven fields") and
 the module docstring's field block. It also adds one `families`
 subcommand to the same helper, so the registry stays the single reader
 of its own data and no second family table can drift (the failure mode

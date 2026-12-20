@@ -74,10 +74,14 @@ for p in sorted((code / "libexec").iterdir()):
     if p.is_file():
         blob += rd(p)
 
+# ENS-GSP-CFREE-001 FR-004: the queue and the register are no longer
+# files in the tree, so the pointer to each is the command that renders
+# it - `gsp state live` for the queue, `gsp decision index` for the
+# register. Every other pointer is unchanged.
 POINTERS = [
     "gsp help", "gsp status", "gsp quota", "gsp case <pr>",
-    "gsp decide <pr>", "specs/state/queue.md",
-    "specs/state/decisions.md", "specs/constitution.md",
+    "gsp decide <pr>", "gsp state live",
+    "gsp decision index", "specs/constitution.md",
     "The fallback ladder (automatic, 2026-09-02)",
     "Running reviews in parallel",
 ]
@@ -265,9 +269,12 @@ sdirs=$(cd "$repo/skills" && ls -1 | sort | tr '\n' ' ')
 [[ $sdirs == 'gsp-operator ' ]] \
   || fail "FR-001 skills/ holds more than gsp-operator: '$sdirs'"; ok
 scr=$(cd "$SK/scripts" && ls -1 | sort | tr '\n' ' ')
-[[ $scr == 'launch merge-gate state-regen ' ]] \
+# ENS-GSP-CFREE-001 FR-004 retired `state-regen` with the tracked state
+# files it regenerated: FR-001 keeps nothing under specs/state, so the
+# script had nothing left to regenerate into the tree.
+[[ $scr == 'launch merge-gate ' ]] \
   || fail "FR-001/§4.10 scripts/ holds '$scr'"; ok
-for s in launch merge-gate state-regen; do
+for s in launch merge-gate; do
   [[ -x "$SK/scripts/$s" ]] || fail "FR-001 scripts/$s is not executable"
   bash -n "$SK/scripts/$s" || fail "FR-001 scripts/$s does not parse"
   grep -qx 'set -euo pipefail' "$SK/scripts/$s" \
@@ -356,8 +363,8 @@ gsp status
 gsp quota
 gsp case <pr>
 gsp decide <pr>
-specs/state/queue.md
-specs/state/decisions.md
+gsp state live
+gsp decision index
 specs/constitution.md
 The fallback ladder (automatic, 2026-09-02)
 Running reviews in parallel
@@ -1002,7 +1009,7 @@ done < "$SK/scripts/merge-gate"
 ok
 grep -qF 'gh pr merge' "$SK/scripts/merge-gate" \
   || fail "FR-013: merge-gate prints no merge command line"; ok
-for s in launch state-regen; do
+for s in launch; do
   grep -qiF 'merge' "$SK/scripts/$s" \
     && fail "§4.10: scripts/$s mentions merging at all"
 done
@@ -1413,64 +1420,20 @@ livepid=$(cat "$RC/run/live/pid" 2>/dev/null || true)
   || kill "$livepid" 2>/dev/null || true; }
 ok
 
-# --- FR-015: state-regen uses the worktree's own gsp -------------------
-SR="$SKL/sr"
-mk_sr() {   # mk_sr <dir> <origin-slug>
-  local d=$1 slug=$2
-  rm -rf "$d"; mkdir -p "$d/bin" "$d/libexec" "$d/specs/state"
-  git init -q -b main "$d"
-  git -C "$d" config user.email t@example.invalid
-  git -C "$d" config user.name tester
-  git -C "$d" remote add origin "https://github.com/$slug.git"
-  { printf '#!/usr/bin/env bash\n'
-    printf 'printf "%%s %%s\\n" "$0" "$*" >> "%s/gsp.calls"\n' "$d"
-  } > "$d/bin/gsp"
-  chmod +x "$d/bin/gsp"
-  printf 'x\n' > "$d/f"
-  git -C "$d" add -A; git -C "$d" commit -qm fixture
-}
-SKD="$SR/ok"; mk_sr "$SKD" agabuza/goose-config
-rc=0
-GSP_REPO=agabuza/goose-config GSP_MAIN="$SKD" \
-  bash "$SK/scripts/state-regen" "$SKD" >"$SR/ok.out" 2>"$SR/ok.err" || rc=$?
-(( rc == 0 )) \
-  || { cat "$SR/ok.err" >&2; fail "FR-015: state-regen exited $rc"; }
-ok
-grep -qF ' state write ' "$SKD/gsp.calls" \
-  || fail "FR-015: no state write call: $(cat "$SKD/gsp.calls" 2>&1)"; ok
-grep -qE "^/.*/bin/gsp state write " "$SKD/gsp.calls" \
-  || fail "FR-015: gsp was not invoked by an absolute path"; ok
-grep -qF "$SKD/bin/gsp" "$SKD/gsp.calls" \
-  || fail "FR-015: a gsp other than the worktree's own was used"; ok
-grep -qF "$SKD/specs/state" "$SKD/gsp.calls" \
-  || fail "FR-015: state was not written into the worktree"; ok
-# GSP_REPO / GSP_MAIN are required
-for miss in GSP_REPO GSP_MAIN; do
-  SKD2="$SR/miss-$miss"; mk_sr "$SKD2" agabuza/goose-config
-  rc=0
-  if [[ $miss == GSP_REPO ]]; then
-    GSP_MAIN="$SKD2" bash "$SK/scripts/state-regen" "$SKD2" \
-      >/dev/null 2>"$SR/$miss.err" || rc=$?
-  else
-    GSP_REPO=agabuza/goose-config bash "$SK/scripts/state-regen" "$SKD2" \
-      >/dev/null 2>"$SR/$miss.err" || rc=$?
-  fi
-  (( rc != 0 )) || fail "FR-015: a missing $miss exited 0"
-  grep -qF "$miss" "$SR/$miss.err" \
-    || fail "FR-015: the refusal does not name $miss"
-  [[ -e "$SKD2/gsp.calls" ]] && fail "FR-015: gsp ran despite a missing $miss"
-done
-ok
-# GSP_REPO that is not this worktree's origin is refused
-SKD3="$SR/wrong"; mk_sr "$SKD3" agabuza/goose-config
-rc=0
-GSP_REPO=agabuza/ensans-storefront GSP_MAIN="$SKD3" \
-  bash "$SK/scripts/state-regen" "$SKD3" >/dev/null 2>"$SR/wrong.err" || rc=$?
-(( rc != 0 )) || fail "FR-015: a mismatched GSP_REPO exited 0"; ok
-grep -qF 'agabuza/ensans-storefront' "$SR/wrong.err" \
-  || fail "FR-015: the refusal does not name GSP_REPO's value"; ok
-[[ -e "$SKD3/gsp.calls" ]] \
-  && fail "FR-015: gsp ran despite a mismatched GSP_REPO"; ok
+# --- FR-015: retired by ENS-GSP-CFREE-001 FR-004 ----------------------
+# `scripts/state-regen` regenerated `specs/state/` with the worktree's own
+# bin/gsp. CFREE FR-001 keeps no tracked file there, so there is nothing
+# to regenerate into a tree and the script, its manifest row and its
+# INSTALL.md line are gone. The case that drove it now asserts that it is
+# gone everywhere it was named, rather than being deleted silently.
+[[ ! -e "$SK/scripts/state-regen" ]] \
+  || fail "CFREE FR-004: scripts/state-regen is still present"; ok
+! grep -q 'state-regen' "$repo/install-manifest.txt" \
+  || fail "CFREE FR-004: install-manifest.txt still names state-regen"; ok
+! grep -q 'state-regen' "$repo/INSTALL.md" \
+  || fail "CFREE FR-004: INSTALL.md still installs state-regen"; ok
+! grep -rq 'scripts/state-regen' "$SK" \
+  || fail "CFREE FR-004: the skill still points at scripts/state-regen"; ok
 
 # --- FR-016: skills/<name>/<rest> -> ~/.claude/skills/<name>/<rest> ----
 mk_sync_fixture() {   # mk_sync_fixture <dir>

@@ -14,11 +14,15 @@ row here and a change file, not a new reference file.
    checkout (ENS-GSP-SKILL-001 §2).
 
 2. **`gsp state write` is run with the wrong binary or without the
-   repository's env.** Fix: run `scripts/state-regen`, which uses the
-   worktree's own `bin/gsp` by absolute path and that repository's
-   profile. Evidence: the 2026-10-18 run's env file had to redefine
-   the command as a shell function over the checkout's copy, because
-   the installed copy was not the one under test (§2).
+   repository's env.** Fix: invoke the worktree's own `bin/gsp` by
+   absolute path, under that repository's profile. Evidence: the
+   2026-10-18 run's env file had to redefine the command as a shell
+   function over the checkout's copy, because the installed copy was
+   not the one under test (§2). The render has landed in
+   `$GSP_CACHE/state/` rather than in the tree since
+   ENS-GSP-CFREE-001 FR-001, so a wrong binary now costs a wrong cache
+   file and never a committed one; the regenerating script was retired
+   with the tracked files it regenerated (FR-004).
 
 3. **`bin/gsp` is invoked by a relative path.** Fix: always absolute,
    which `scripts/launch` enforces. Evidence: PR #109, merged, is

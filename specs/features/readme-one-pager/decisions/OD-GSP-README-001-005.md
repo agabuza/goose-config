@@ -13,12 +13,12 @@ drafter's value, under the owner's 2026-12-17 delegation and
 confirmed by the owner's merge of this PR, #284.
 
 **The call.** Two legs of ENS-GSP-INSTALL-001 name the root file and
-neither follows the manual. `tests/install:519-529` requires
+neither follows the manual. `tests/install` requires
 `sync-goose-config --install` within five lines of a word matching
 `merg`, in `README.md` as well as `INSTALL.md`; it is the one of the
 twenty-five that stays (§3). FR-009's sync list is the second leg:
-`sync-goose-config:36` lists `README.md` among the copied paths, and
-`tests/install:179-208` fixtures it at a path of its own, outside the
+`sync-goose-config` lists `README.md` among the copied paths, and
+`tests/install` fixtures it at a path of its own, outside the
 twenty-five. Both keep naming the root file.
 
 **Why.** FR-008 exists so that the operator who has just merged a

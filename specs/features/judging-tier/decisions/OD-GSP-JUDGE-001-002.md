@@ -30,7 +30,7 @@ its own delegated call.
    the list is closed, so adding two fields contradicts nothing it
    states. The field list stays in FR-001 and this document defines
    only what the two fields mean (§0.3). Two code sites close the set
-   and widen with it: `libexec/gsp-models:73-75` and the unknown-key
+   and widen with it: `libexec/gsp-models` and the unknown-key
    check at `:114-117`.
 
 2. **The judging and summarising set is eight recipes.** The owner

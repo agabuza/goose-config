@@ -13,7 +13,7 @@ recipe told it to, which is the first concrete cost this call would
 incur
 
 **The call taken: no, it is left alone and named here.**
-`recipes/spec-write.yaml:146-148` tells the writer to choose "a
+`recipes/spec-write.yaml:instructions` tells the writer to choose "a
 `ENS-<AREA>-NNN` id and a `SCREAMING_SNAKE_SPECIFICATION.md` filename
 under `specs/`". Both corpora have since moved documents into
 `specs/features/<slug>/` and `specs/platform/` — this corpus by

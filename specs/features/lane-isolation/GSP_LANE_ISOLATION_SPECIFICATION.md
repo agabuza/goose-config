@@ -9,6 +9,12 @@ The four records `-001` to `-004` are `accepted`, being the owner's own
 words of 2026-12-16; `-005` to `-007` are `proposed` delegated calls
 the owner may reverse (§0.4).
 **Version:** 1.0.3
+**Map:** What a lane's process may read, write and reach, in two phases
+— the host's skills, plugins, hooks and user settings out of a
+`claude-acp` lane, then a bubblewrap sandbox around the whole lane
+process with a confined write set, a denied credential set and a
+default-deny egress allowlist. Read it before changing `goose_run`'s
+`run_env` block or what a lane may touch outside its own worktree.
 **History:** see specs/changes/, newest v1.0.3
 **Date:** 2026-12-18
 **Owners:** the repository owner — adoption, and the one fact only they
@@ -52,9 +58,9 @@ report looks like has found a defect in the implementing change.
 ### 0.3 Relationship to the documents it touches
 
 ENS-GSP-SKILL-001 FR-023 already marks every lane with `GSP_LANE=1`
-from `goose_run`'s `run_env` (`bin/gsp:2828`). This unit adds no second
+from `goose_run`'s `run_env` (`bin/gsp`). This unit adds no second
 in-lane detection path: FR-001 and FR-005 act in that same block, on
-the `claude-acp` arm already there (`bin/gsp:2810-2814`).
+the `claude-acp` arm already there (`bin/gsp:indep_round_write`).
 
 ENS-GSP-INDEP-001 keeps the reviewer in its own clone with pushes
 disabled. §3 states what that leaves open; FR-007 and FR-008 narrow
@@ -91,7 +97,7 @@ Measured on this host on 2026-12-17.
 
 | The owner's claim | What the code and the host show |
 |---|---|
-| lanes run as the owner, `GOOSE_MODE=auto` | `bin/gsp:2819` |
+| lanes run as the owner, `GOOSE_MODE=auto` | `bin/gsp` |
 | no sandbox of any kind | confirmed: no wrap in `bin/gsp` |
 | the GitHub token is in reach | `~/.config/gh/hosts.yml` |
 | SSH keys are in reach | corrected: **no** `~/.ssh` here |
@@ -102,7 +108,7 @@ Measured on this host on 2026-12-17.
 No `~/.aws`, `~/.config/gcloud` or `~/.azure` exists either, and
 `hosts.yml` records `git_protocol: https`, so the token — not a key —
 is what `git push` uses. On `main`, `GSP_MAIN` and `GSP_REVIEWS` still
-default under `/mnt/c` (`bin/gsp:11`, `:15`), and so does the
+default under `/mnt/c` (`bin/gsp`, `bin/gsp`), and so does the
 storefront env profile; PR #259 (open, base `main`, verdict READY)
 moves all four onto the Linux filesystem. FR-007's carve-out is
 therefore conditional, and falls away when #259 merges.
@@ -129,19 +135,19 @@ WSL2 kernel. No `docker` or `podman` is installed. No `slirp4netns`,
 `pasta`, `passt`, `nft`, `iptables` or `socat` is installed, which is
 why §0.4 has one open fact. `ollama` answers HTTP 200 on
 `http://localhost:11434`, and every recipe delegates to it
-(`config.yaml:80-82`).
+(`config.yaml:GOOSE_SUBAGENT_PROVIDER`).
 
 ## 3. Current implementation assessment
 
 `goose_run` builds one `run_env` array and uses it for all four of its
-`goose run` shapes (`bin/gsp:2809-2870`). Three entries are already
+`goose run` shapes (`bin/gsp:indep_round_write`). Three entries are already
 conditioned on the rung being `claude-acp` (`:2811-2813`); two more are
 unconditional (`:2819`, `:2828`). That array is the only place `gsp`
 can reach the lane's process environment: the chain is `goose run` ->
 `claude-agent-acp` -> `claude`, and only the middle link's own options
 are configurable.
 
-`review_clone_sync` (`bin/gsp:6267`) gives a reviewer a separate clone,
+`review_clone_sync` (`bin/gsp:review_clone_sync`) gives a reviewer a separate clone,
 a per-PR `flock` on `$CACHE/review-pr<N>.lock` (`:6273`) and a pushurl
 of `DISABLED-BY-GSP` (`:6322`). **What that leaves open**, and what
 FR-007 and FR-008 are for: the clone's working tree is writable, and
@@ -152,10 +158,10 @@ every writer worktree stay reachable; and `$HOME` and `/mnt/c` stay
 readable and writable. The push block is one remote URL in one clone,
 not a boundary.
 
-The gate needs no writable tree: `tests/run:77` works in
+The gate needs no writable tree: `tests/run` works in
 `${TMPDIR:-/tmp}`, shims `gh` and `goose`, and makes no network call.
 `gsp gates` already copies the tree into `$CACHE/gates-tmp` before
-running pnpm, and refuses a work dir under `/mnt` (`bin/gsp:5731,5738`,
+running pnpm, and refuses a work dir under `/mnt` (`bin/gsp`,
 `gates_root`, `gates_check_root`).
 
 ## 4. Scope and non-goals
@@ -315,7 +321,7 @@ shapes and that no shape is left unwrapped.
 
 **FR-006.** Inside the wrap, only the lane's own worktree or reviewer
 clone, the lane's own FR-002 directory under `$GSP_CACHE`, the gate
-work directory (`gates_root`, `bin/gsp:5731`; default
+work directory (`gates_root`, `bin/gsp:gates_root`; default
 `$GSP_CACHE/gates-tmp`), and `$TMPDIR` MUST be writable; every other
 path, including `$GSP_CACHE/providers.json`, `$GSP_CACHE/incidents.log`,
 `$GSP_CACHE/fallback.log` and every `review-pr<N>.lock`, MUST be
@@ -350,7 +356,7 @@ exit non-zero, write one `sandbox` incident row naming the reason, and
 step to no further rung. Kind `sandbox` joins `review`
 (ENS-GSP-CALIB-001 FR-009), `round-cap` (ENS-GSP-CONT-001 FR-015) and
 `refusal` (ENS-GSP-CONT-001 FR-019) as a kind a later unit added of its
-own, and `bin/gsp:368-370`'s comment naming that set is extended with
+own, and `bin/gsp:subcmd_help`'s comment naming that set is extended with
 it.
 *Acceptance:* a stubbed wrapper that exits non-zero leaves no `goose`
 call, one incident row and a non-zero exit, and `bin/gsp`'s

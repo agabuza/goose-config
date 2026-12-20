@@ -576,8 +576,9 @@ recipe rather than in the prompt, that merging belongs to the user
     gsp delta    <label>          regressions against that baseline
     gsp worktree <pr>             which worktree holds the PR branch
     gsp rounds   <pr>             rounds answered so far
-    gsp state    write [dir]      render specs/state/{queue,decisions}.md (local, free)
+    gsp state    write [dir]      render the pair into the cache
     gsp state    check [dir]      fail if a committed state file drifted (local, free)
+    gsp own      <pr> [--at sha]  the PR's own-change digest and merge base
 
 Findings and gate logs land in `~/.cache/gsp/`, one file per round
 (`pr51-round5.md`), so a round is re-readable and re-runnable without paying
@@ -1170,8 +1171,13 @@ brought (`late`, `mixed`, `evil-merge`). Frozen is: any governing
 document, `specs/README.md`, `specs/constitution.md`,
 `specs/changes/**`, and an `M` or `D` under `specs/**/decisions/`. The
 allowed exceptions are exactly three: the generated `specs/state/**`
-(while the file still carries its `gsp state write` header), an **added**
-decision record, and `specs/**/qa/**`. It runs in `review`, `fix`,
+(while the file still carries its `gsp state write` header — in this
+repository nothing is tracked there since ENS-GSP-CFREE-001 FR-001, so
+the exception keeps its text and loses its subject here), an **added**
+decision record, and `specs/**/qa/**`. The commit range excludes
+anything already reachable from the integration branch (FR-018), so an
+implementation branch may merge main whenever it likes and its
+specification branch need not carry main first. It runs in `review`, `fix`,
 `loop`, `ready`, `wfcheck`, and in `build` and `impl` on the branch the
 implementer just pushed - never in `specpr`, `specreview`, `specloop`,
 `define`, `crosscheck`, `verify`, `asbuilt` or `paraphrase`, where
@@ -1231,8 +1237,11 @@ never greps a 200 KB document to find a requirement:
 | `gsp decision index` | the register as markdown, generated | local |
 | `gsp decision draft <doc> [out]` | one decision record per README §8 register row plus every OD-/DEC- id the document names, written to `--out` (default `~/.cache/gsp/decisions/`, the same staging area `decide_packet` uses). Fields are sourced only from the row: the status word maps open→proposed, resolved/closed/adopted→accepted, superseded→superseded; the Owner column becomes `decided_by`, a `YYYY-MM-DD` becomes `date`, and `scope` is the document id plus the section where the id first appears. Anything unsourceable is written empty and named in `revisit_when: owner to confirm (<field>)`; `enforced_by` appears only when the row names a test/script path. Never overwrites an existing file — prints `exists: <path>` | local |
 | `gsp changes draft <doc> [out]` | splits the document's version-history table into `specs/changes/<date>-<doc-slug>-v<version>.md`, one file per row with the row text as the body, and prints the line that replaces the table: `**History:** see specs/changes/, newest v<newest>`. Neither command edits the source document | local |
-| `gsp state write [dir]` | renders the generated `specs/state/` pair | local |
-| `gsp state check [dir]` | exits 1 when a committed state file lost its generated-at header or differs from a fresh render; prints which file | local |
+| `gsp state write [dir]` | the pair, into `$GSP_CACHE/state/` | local |
+| `gsp state check [dir]` | drift where a corpus tracks it | local |
+| `gsp own <pr> [--at <sha>]` | own-change digest, merge base | local |
+| `gsp spec map` | the map, from each `**Map:**` line | local |
+| `gsp spec cites check\|migrate` | anchors, not lines | local |
 | `gsp reading <pr>` | exactly what the next review round is handed: the clauses the PR body names, resolved and capped at `GSP_READING_BUDGET` (6000 bytes) | local |
 | `gsp reading pack <ref>... [--budget N] [--depth 0\|1] [--kind any\|requirement\|decision]` | a bounded reading pack for any set of ids, not only a PR body. Each ref is `"ENS-X-001 FR-015"` / `ENS-X-001:FR-015` / `"ENS-X-001 §3.4"` (a doc id followed by a §x.y or requirement token also works as two arguments), a bare decision id, a bare requirement id that exactly one document defines (ambiguous → exit 1 listing the candidates), or a doc id alone (its header block: title, version, status, section list with sizes). First line `# reading pack · corpus <sha> · <k> items · <bytes> bytes`; then the refs in the order given, then the rows and decisions they name once each (depth 1, default 12000 bytes); when the budget would be exceeded packing stops and a final `--- cut: <n> item(s) omitted for budget: <ids…>` names what was left out | local |
 
@@ -1370,22 +1379,36 @@ round hits the §2.3 budget, `decide_packet` writes each OWNER finding as a
 records `index_sha`, and `gsp receipts sync` refreshes it on every receipt it
 touches — the corpus the chain was judged against.
 
-`gsp state write` is the committed snapshot of that same corpus plus the open
-PR queue, under `specs/state/`: `queue.md`, one row per open PR, and
-`decisions.md`, the register with open and proposed first. Each begins with a
+`gsp state write` is a snapshot of that same corpus plus the open PR queue:
+`queue.md`, one row per open PR, and `decisions.md`, the register with open
+and proposed first. Each begins with a
 `<!-- generated by gsp state write at <sha> -->` header, and the index sha is
-the only stamp, so the same inputs re-render byte-for-byte identical. The
-queue's columns are opt-in per directory: with `<dir>/queue.columns` reading
-`stable` it carries `#`, `Title` and `Branch` only — the three that move just
-when a PR opens or closes; absent, it carries six, adding rounds answered,
-last review verdict and receipt status; any other word stops the command.
-This repository commits the marker, because those three dropped columns moved
-on every review round and two were read out of `$GSP_CACHE`, so a committed
-value was one machine's cache and `gsp state check` could not pass on a
-second machine. The six-column table always renders to
+the only stamp, so the same inputs re-render byte-for-byte identical.
+
+Since ENS-GSP-CFREE-001 FR-001 **neither file is committed in this
+repository**. Both land under `$GSP_CACHE/state/`, which lies outside every
+checkout, and `gsp state write` prints that directory. A tracked copy was
+what made two unrelated PRs conflict: 107 of the 139 independent spec-PR
+pairs of the 2026-12 run shared `specs/state/decisions.md`, 31 of 79
+two-parent merges had to resolve it by hand, and the committed queue was
+stale within the hour — 10 of its 14 rows had merged 54 minutes later. The
+owner keeps both reads: the register is `gsp decision index` and the gate
+run on a push to main carries it, beside `gsp spec map`, in its job summary;
+the queue is the repository's Pulls page, which GitHub renders live, and
+`gsp state live` offline. A corpus that still tracks `specs/state/` —
+`agabuza/ensans-storefront` does — is unchanged, because the decision is read
+from `git ls-files` and never from a marker in the tree.
+
+The queue's columns are opt-in per directory: with `<dir>/queue.columns`
+reading `stable` it carries `#`, `Title` and `Branch` only — the three that
+move just when a PR opens or closes; absent, it carries six, adding rounds
+answered, last review verdict and receipt status; any other word stops the
+command. This repository's own marker read `stable`, and FR-002 carries that
+value into the `$GSP_CACHE/state/` render, so the relocation did not change
+the shape the owner reads. The six-column table always renders to
 `$GSP_CACHE/state/queue-live.md` and stdout, never into a checkout, and
 `gsp state check` compares only the columns the marker selects. The index
-deliberately skips `specs/state/`, so the generated files are output, not
+deliberately skips `specs/state/`, so a generated file is output, not
 corpus — otherwise writing the state would move `corpus_sha`, and
 `gsp state check` would see a different sha the moment the files it renders
 are on disk.

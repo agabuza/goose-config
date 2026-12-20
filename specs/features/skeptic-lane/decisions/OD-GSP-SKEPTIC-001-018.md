@@ -16,8 +16,8 @@ problem statement names, leaving `specnew` and `feature` unguarded.
 seven are `define`, `specloop`, `specnew`, `build`, `build-pr`, `loop`
 and `feature`.
 
-**Two additions.** `specnew` (`bin/gsp:7424-7432`) and `feature`
-(`bin/gsp:7659-7666`) each reach a READY verdict on a PR through the
+**Two additions.** `specnew` (`bin/gsp:retro_report`) and `feature`
+(`bin/gsp:do_retro`) each reach a READY verdict on a PR through the
 same `goose_run` calls a named arm makes, and each then hands the PR to
 the owner. Guarding only the named six would leave the gate open for
 whoever types the other two. The reasoning is `OD-GSP-FREEZE-001-004`'s
@@ -25,9 +25,9 @@ and is reused rather than re-argued.
 
 **One subtraction, and why it is not a gap.** `gsp specpr` is named in
 the problem statement but reaches no READY verdict: it amends the
-document, opens the PR and stops (`bin/gsp:7742`), handing off to
+document, opens the PR and stops (`bin/gsp:review_clone_sync`), handing off to
 `gsp specreview`. `gsp impl` is its implementation-side twin
-(`bin/gsp:7447`). Neither is a call site, because the lane runs when a
+(`bin/gsp:retro_report`). Neither is a call site, because the lane runs when a
 loop *reaches READY*. The specpr route is covered where it actually
 ends: in `gsp specreview`'s own loop (`specloop`), and in the stops in
 `gsp ready`, `gsp build` and `gsp build-pr` that a hand-driven operator

@@ -78,8 +78,6 @@ install -Dm755 skills/gsp-operator/scripts/launch \
   ~/.claude/skills/gsp-operator/scripts/launch
 install -Dm755 skills/gsp-operator/scripts/merge-gate \
   ~/.claude/skills/gsp-operator/scripts/merge-gate
-install -Dm755 skills/gsp-operator/scripts/state-regen \
-  ~/.claude/skills/gsp-operator/scripts/state-regen
 install -Dm644 recipes/PROSE_RULE.md \
   ~/.config/goose/recipes/PROSE_RULE.md
 install -Dm644 recipes/SEVERITY_RUBRIC.md \

@@ -27,7 +27,7 @@ on all six.
 1. **The predicate table.** Which conditions put an open PR in active
    work, in owner-waiting work, and in ready-for-owner-merge. State
    specifically whether each of a trailing ` - DECIDE` verdict
-   (`bin/gsp:1493`), `NEEDS_FRONTIER`, an unresolved OWNER finding, an
+   (`bin/gsp:quota_lane_admit`), `NEEDS_FRONTIER`, an unresolved OWNER finding, an
    open case-file `decisions[]` entry, and an open named `OD-*`/`DEC-*`
    id makes a PR wait on the owner — and whether any of them alone is
    enough.
@@ -83,42 +83,42 @@ result is inside the vocabulary FR-001 restricts the evaluator to.
 
 **S1 — a trailing ` - DECIDE` on the verdict line. Alone suffices.**
 Read exactly as `is_decide` reads it: only the
-`ISSUES: <n> ... - DECIDE` form counts (`bin/gsp:1763-1772`), and
-`READY - DECIDE` is a READY, not a packet (`bin/gsp:1754-1762`,
-`bin/gsp:1843-1844`).
+`ISSUES: <n> ... - DECIDE` form counts (`bin/gsp`), and
+`READY - DECIDE` is a READY, not a packet (`bin/gsp`,
+`bin/gsp`).
 *Reason:* that form is already the thing that halts every loop and
-prints the owner's decision list (`bin/gsp:1745-1749`).
+prints the owner's decision list (`bin/gsp:quota_sweep_gate`).
 
 **S2 — `NEEDS_FRONTIER` as the verdict value. Alone suffices.**
 Read from the JSON sidecar's `verdict` field through the shared enum
-(`libexec/gsp-verdict:41-45`,
-`recipes/schemas/review-response.schema.json:24-30`).
+(`libexec/gsp-verdict`,
+`recipes/schemas/review-response.schema.json`).
 *Reason:* the recipe emits it only together with a decision packet the
-tier cannot settle (`recipes/spec-author.yaml:68-72`), so it is an ask,
+tier cannot settle (`recipes/spec-author.yaml:parameters`), so it is an ask,
 never progress. §2.1 recorded `recipes/schemas/` as absent; it exists
 on `main` today, so this signal is readable now.
 
 **S3 — an unresolved OWNER finding. Alone suffices.**
 Every item in `gsp decide <pr>`'s `owner[]` array
-(`libexec/gsp-decide:176-182`), as printed at `bin/gsp:4331-4339`.
+(`libexec/gsp-decide:gather`), as printed at `bin/gsp:decide_packet`.
 *Reason:* ENS-GSP-CONT-001 §5 gives an OWNER finding no resolution
 mechanism at all, so its presence *is* the outstanding ask.
 
 **S4 — an open case-file `decisions[]` entry. Alone suffices.**
 Open means the entry's `last_seen` equals the newest reviewed round for
-that PR (`case_rounds_done`, `bin/gsp:2224-2228`); an entry the newest
+that PR (`case_rounds_done`, `bin/gsp:case_rounds_done`); an entry the newest
 round stopped re-raising does not count.
 *Reason:* the entry carries no `status` field and `unsettled()` returns
-every one of them (`libexec/gsp-case:540-551`, `:582-588`), so
+every one of them (`libexec/gsp-case:ingest_decisions`, `libexec/gsp-case:apply_prior`), so
 "present" alone could never clear — and `last_seen` is the field the
 case file already keeps for exactly this question.
 
 **S5 — an open named `OD-*`/`DEC-*` id. Alone suffices.**
 The ids `decisions_for_body` finds in the PR body
-(`bin/gsp:1929-1936`), open per `decision_is_open`
-(`bin/gsp:1857-1859`), which delegates to gsp-spec-index's STATUS_MAP.
+(`bin/gsp:max_turns_floor`), open per `decision_is_open`
+(`bin/gsp`), which delegates to gsp-spec-index's STATUS_MAP.
 *Reason:* FR-010 forbids a second parser, and this is the same test
-`gsp decide` already applies to the same ids (`bin/gsp:4320-4322`).
+`gsp decide` already applies to the same ids (`bin/gsp:decision_is_open`).
 
 Evidence sufficiency is **per conclusion, not global**: one observed
 signal settles `waiting-on-owner` by itself, while
@@ -173,10 +173,10 @@ or `pr.created_at` it used, satisfying FR-009's "MUST be named in the
 output".
 *Reason:* `libexec/gsp-decide` already pages
 `repos/<repo>/pulls/<pr>/reviews` and `.../comments`
-(`libexec/gsp-decide:82`, `:101-102`) and both payloads carry those
+(`libexec/gsp-decide:gh`, `libexec/gsp-decide:extract_default`) and both payloads carry those
 fields, so the clock costs no extra GitHub call and no new store
 (FR-011). It needs one additive field — `raised_at` on `gsp-decide`'s
-`owner[]` items (`libexec/gsp-decide:176-182`) — which extends the
+`owner[]` items (`libexec/gsp-decide:gather`) — which extends the
 shared gatherer instead of adding a second parser (FR-010).
 
 **Re-entry:** FR-009 as written is confirmed — a new interval begins —
@@ -205,12 +205,12 @@ continue with the remaining PRs so one broken PR cannot hide the rest;
 and exit 6 after every PR has been processed and named. `gsp waiting`
 prints the same unknown block below its rows and takes the same exit.
 *Reason:* `last_verdict` already refuses to invent a value "from a file
-that isn't there" (`bin/gsp:2337-2339`), and this is that same refusal
+that isn't there" (`bin/gsp:_verdict_shape_block`), and this is that same refusal
 one layer up — a stale label is a silent wrong answer, an exit code is
 a loud one. 6 collides with none of the codes already reserved: `die`
-1 (`bin/gsp:101`), `gsp coverage` 2 (`bin/gsp:3375`), `decide_packet`
-3 (`bin/gsp:6054`), the round cap 4 (`bin/gsp:3826`) and `die5` 5
-(`bin/gsp:106`).
+1 (`bin/gsp`), `gsp coverage` 2 (`bin/gsp:goose_run`), `decide_packet`
+3 (`bin/gsp:state_columns`), the round cap 4 (`bin/gsp:goose_run`) and `die5` 5
+(`bin/gsp`).
 
 *Testable as:* a `gh`-unavailable fixture and a missing-case-file
 fixture each name the PR and the missing source, write no label, still
@@ -228,12 +228,12 @@ make it normative stands.
   separately as `excluded=<n>` rather than dropped silently.
 - **Start:** `submitted_at` of the earliest READY review not followed
   by a later non-READY verdict. `READY - DECIDE` counts as READY, as
-  `verdict_is_ready` reads it (`bin/gsp:1843-1844`).
+  `verdict_is_ready` reads it (`bin/gsp:verdict_is_ready`).
 - **End:** the PR's `merged_at`.
 - **Source:** one
   `gh pr list --state merged --json number,mergedAt,reviews` call — the
   same call shape `state_queue` already uses for open PRs
-  (`bin/gsp:2381-2387`). Nothing is written to disk (FR-011).
+  (`bin/gsp:_verdict_shape_block`). Nothing is written to disk (FR-011).
 - **Report:** `gsp waiting --metrics` prints
   `median ready-to-merge: <h>h (n=<n>, excluded=<n>, window <a>..<b>)`.
   Eight hours appears only as text beside that number, never as a
@@ -258,7 +258,7 @@ the migration floor of 15; and amend FR-004's acceptance to read "for
 every record id" in place of "for all 15 ids". The literal `15`
 survives only as that floor.
 *Reason:* the test has already moved and the prose has not —
-`tests/corpus:107-108` reads `[[ $nrec -ge 15 ]]` under the comment
+`tests/corpus` reads `[[ $nrec -ge 15 ]]` under the comment
 "later specs add more", while FR-008 still says "0 register rows and 15
 records" and the check reports 30 records over 16 docs today. A derived
 count also retires §8's premise that registering any document must edit

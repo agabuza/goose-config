@@ -69,7 +69,7 @@ owner may reverse (ENS-WORKFLOW-001 FR-020).
 4. **Leave the profiles alone and let the rule stay one a human
    follows.** That is the state this record ends. Both profiles
    already say in prose that the reviewer falls back to the other
-   Claude model rather than waiting, `README.md:3-14` says it a third
+   Claude model rather than waiting, `README.md:#gsp` says it a third
    time, and no committed setting produces it. Three statements and no
    mechanism is worse than none, because a reader trusts the prose.
    *Rejected by drafter (proposed).*

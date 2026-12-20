@@ -21,7 +21,7 @@ not needed - it is local and free". It is off in tests and under
 
 Two drafting notes that do not change the decision. First, the
 as-built trigger's own cadence default is fourteen days
-(`bin/gsp:4254`, `GSP_ASBUILT_EVERY_DAYS:-14`), not seven; the seven
+(`bin/gsp:mark_verdict_partial`, `GSP_ASBUILT_EVERY_DAYS:-14`), not seven; the seven
 days here is this unit's weekly cadence, and FR-023 states it in its
 own variable rather than borrowing that one. Second, "like the
 ASBUILT auto-trigger" is read as the *block's* discipline —

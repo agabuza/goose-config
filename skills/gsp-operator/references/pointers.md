@@ -21,8 +21,8 @@ one bounded exception, because their content *is* assignments.
 | what has drifted since the last sweep | `gsp asbuilt`'s newest report |
 | whether a guardrail moved this week | `gsp metrics diff` |
 | which guardrail limit breached | `gsp metrics check` |
-| the queue | `specs/state/queue.md` |
-| the decisions register | `specs/state/decisions.md` |
+| the queue | the Pulls page; `gsp state live` offline |
+| the decisions register | `gsp decision index` |
 | the house rules | `specs/constitution.md` |
 
 Two headings of `docs/REFERENCE.md` carry the rest, and are read
@@ -70,5 +70,8 @@ value:
 
 Resolve any document by id rather than by remembered path:
 `gsp spec path <id>`. Check the corpus with `gsp index check`.
-Regenerate `specs/state/` with `scripts/state-regen`; a state file is
-never edited by hand.
+Render the queue and the register with `gsp state write`, which writes
+both under `$GSP_CACHE/state/` and prints that directory; neither is
+committed in this repository (ENS-GSP-CFREE-001 FR-001), and the gate run
+on a push to main carries the register and the document map in its job
+summary.

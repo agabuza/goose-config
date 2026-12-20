@@ -19,8 +19,8 @@ profile assigns is read by the code, which a differently named variable
 would escape.
 
 **The departure, measured.** The freeze is enforced mechanically in two
-places only: `tests/skeptic:4654-4663`, which fires solely when the
-diff touches `libexec/gsp-skeptic`, and `tests/install:719`, which
+places only: `tests/skeptic`, which fires solely when the
+diff touches `libexec/gsp-skeptic`, and `tests/install`, which
 names `GSP_STATUS_PRS_LIB`. `GSP_LANE` was added after the freeze with
 no red. The alternative — `LANE_SANDBOX`, on the `LAUNCH_DIR`
 precedent — is in §6, and the owner may take it.

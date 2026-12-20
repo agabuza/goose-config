@@ -11,7 +11,8 @@ on:
   # FR-022: no `branches:` filter. A PR onto main, onto a shared
   # feature branch such as feat/guardrail-metrics, and onto a stacked
   # spec/* branch are each gated, which is how this corpus's PRs are
-  # actually opened (specs/state/queue.md). No `paths:` filter either:
+  # actually opened (the repository's Pulls page; ENS-GSP-CFREE-001
+  # FR-001 keeps no copy of that list in the tree). No `paths:` filter:
   # tests/corpus reads the corpus itself, so a doc-only PR can turn
   # this red exactly as a change to bin/gsp can.
   pull_request:
@@ -139,6 +140,38 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           # --- gate summary end
           exit "$status"
+
+      # ENS-GSP-CFREE-001 FR-005: the owner's read of the decisions
+      # register on GitHub, now that FR-001 keeps no copy of it in the
+      # tree. The register and the document map are derived entirely from
+      # files this checkout already holds, so this step makes no network
+      # call, reads no secret and needs no permission beyond the
+      # `contents: read` above - ENS-GSP-GATES-001 FR-024 is honoured,
+      # not amended. $GITHUB_STEP_SUMMARY is a file on the runner.
+      #
+      # Only on a push: a pull_request run's summary would describe the
+      # merge result of a branch rather than the integration branch the
+      # owner reads, and section 5.2 names the push run as the place.
+      # A render failure must never fail the gate, so every command here
+      # is guarded and the step ends with a true.
+      - name: decisions register and document map in the job summary
+        if: ${{ always() && github.event_name == 'push' }}
+        shell: bash
+        run: |
+          ix=libexec/gsp-spec-index
+          {
+            echo "### decisions register"
+            echo
+            python3 "$ix" --root . register 2>/dev/null \
+              || echo "_the register could not be rendered at this commit_"
+            echo
+            echo "### document map"
+            echo
+            python3 "$ix" --root . map 2>/dev/null \
+              || echo "_the map could not be rendered at this commit_"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          echo "register and map appended to the job summary"
+          true
 
   gate-result:
     # FR-026: one stable name for this workflow's outcome, and the one

@@ -27,7 +27,7 @@ is the same reason 3 and 4 exist.
 **Why `die5` is still used for the run's own failures.** A Skeptic that
 cannot produce a verdict (FR-021) *is* a counted failure, so it takes
 5, exactly as `ready)`'s invalid-verdict path already does
-(`bin/gsp:7896`). Exit 7 is only ever the *stop*, never the failure.
+(`bin/gsp`). Exit 7 is only ever the *stop*, never the failure.
 
 **What reversing it changes.** One constant and the exit assertions of
 three acceptance cases.

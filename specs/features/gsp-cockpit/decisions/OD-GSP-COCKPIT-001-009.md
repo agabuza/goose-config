@@ -21,7 +21,7 @@ the command.
 **The evidence, from `gsp help` itself.** `loop` is "resume a code PR:
 review -> fix -> repeat"; `specloop` is "resume a spec PR from its
 checkpoint until READY", mechanised in the
-`phase`/`round`/`sha`/`iteration` checkpoint `bin/gsp:10747-10773`
+`phase`/`round`/`sha`/`iteration` checkpoint `bin/gsp`
 writes and re-reads; `build continue` is "Resume an existing
 spec-named feature worktree. Preserves uncommitted implementation
 progress; if its PR exists, resumes at review."

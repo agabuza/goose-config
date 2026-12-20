@@ -25,7 +25,7 @@ decisions to Claude on 2026-10-18 ("make necessary business decisions
 
 The full label. Once a gate's label is its command text, the failure
 line reads `GATE FAILED: pnpm install`, where today it reads
-`GATE FAILED: install` (`bin/gsp:2173`). One format for every gate beats
+`GATE FAILED: install` (`bin/gsp:classify_out`). One format for every gate beats
 a special rule that strips a leading `pnpm ` from the storefront's five
 and nothing else.
 
@@ -33,12 +33,12 @@ The problem statement asks for the log format to be "unchanged for the
 storefront" while also defining the label as the command text; those two
 cannot both hold, because today's header and failure labels already
 disagree (`--- pnpm install ---` against `GATE FAILED: install`,
-`bin/gsp:2172-2173`). The header stays byte-identical; the failure line
+`bin/gsp:classify_out`). The header stays byte-identical; the failure line
 is what moves.
 
 The consequence, stated so it is not discovered later: `incident gate`
-takes its subject from this label (`bin/gsp:2211-2212`), so the worst-
-offenders and digest groupings (`bin/gsp:2856`, `:2868`) will see
+takes its subject from this label (`bin/gsp`), so the worst-
+offenders and digest groupings (`bin/gsp:lane_config_dir`, `bin/gsp:lane_config_dir`) will see
 `pnpm test` as a subject distinct from the 234 `test` rows already in
 the action log. Gate history before and after the change groups
 separately, once. No failing set, no delta and no verdict changes.

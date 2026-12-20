@@ -8,6 +8,8 @@ implementing PR may begin.
 **Date:** 2026-12-18
 **Owners:** the repository owner (adoption, and the five decisions); no
 other approver.
+**Map:** A per-platform quota check before every agent iteration; `gsp
+quota`.
 **Related specifications:** ENS-GSP-HARD-001 (FR-001..FR-004 the
 circuit, FR-005 the per-role wall clock), ENS-GSP-LADR-001 (FR-001
 `classify_out`, FR-006..FR-008 `provider_ready` and `gsp probe`),
@@ -24,7 +26,7 @@ H-04.
 
 Today `gsp` learns that a subscription is spent by spending it: a rung
 runs, the upstream refuses, `classify_out` reads the refusal as `quota`
-and `record_quota` parks the rung (`bin/gsp:1647-1652`). Everything
+and `record_quota` parks the rung (`bin/gsp:record_quota`). Everything
 before that point — the clone sync, the worktree, the gates, the context
 the recipe assembles — has already been paid for. This unit adds one
 question, asked before the spend: *does this platform still have quota
@@ -60,9 +62,9 @@ describes or motivates, and binds nothing on its own.
 
 This document owns one new file, `libexec/gsp-quota`, and in `bin/gsp`
 exactly: the pre-flight call inside `goose_run`'s attempt loop
-(`bin/gsp:1458`), the lane gate the arms in FR-010's table call,
-`wait_for_provider` (`bin/gsp:1151`) and therefore the behaviour of the
-`wait` arm that calls it (`bin/gsp:3809`), a new `quota` dispatch arm,
+(`bin/gsp`), the lane gate the arms in FR-010's table call,
+`wait_for_provider` (`bin/gsp:wait_for_provider`) and therefore the behaviour of the
+`wait` arm that calls it (`bin/gsp:goose_run`), a new `quota` dispatch arm,
 and the `gsp --help` env block. It owns one new suite, `tests/quota`.
 §4.11 extends that ownership to: a new `$GSP_CACHE/quota/lanes/`
 directory, owned outright; the twelve `git -C "$MAIN" worktree add` /
@@ -148,21 +150,21 @@ Each is re-stated with its evidence in §2; none changes what §4 requires.
 
 1. **A pre-flight check already exists — it just asks the wrong
    source.** `goose_run` checks `circuit_cooling` before every rung
-   (`bin/gsp:1428`) and logs `skip-cooldown` without spending anything;
+   (`bin/gsp:quota_lane_count`) and logs `skip-cooldown` without spending anything;
    100 such rows were written in the week to 2026-10-21. What is missing
    is not a pre-flight hook but a pre-flight *fact*: the circuit can
    only replay a refusal gsp has already paid for. This unit adds the
    platform as a second source, ahead of the first call rather than
    after it.
 2. **`provider_ready` has three callers, not one.** Besides
-   `wait_for_provider` (`bin/gsp:1158`) it is called by `gsp probe`
-   (`bin/gsp:3753`) and `gsp wait` (`bin/gsp:3809`). FR-013 changes
+   `wait_for_provider` (`bin/gsp:wait_for_provider`) it is called by `gsp probe`
+   (`bin/gsp:goose_run`) and `gsp wait` (`bin/gsp:goose_run`). FR-013 changes
    `wait_for_provider`, so BOTH of its callers — `goose_run`'s park and
    the `wait` arm — poll the quota check instead of the probe, which is
    why §3 puts `gsp wait` in scope rather than out of it. What stays a
    probe is the liveness question: `gsp probe` keeps its ~50-token
    answer, and so does the `wait` arm's own pre-park check
-   (`bin/gsp:3808`), because "is this rung answering at all" and "has
+   (`bin/gsp:goose_run`), because "is this rung answering at all" and "has
    this platform quota left" are different questions and the operator
    commands that exist to answer the first must keep answering it.
 3. **Terra was not already exhausted when Sol refused.** Sol's three
@@ -184,10 +186,10 @@ Each is re-stated with its evidence in §2; none changes what §4 requires.
 5. **`GSP_ON_LIMIT` takes `swap`, `wait` or `fail`.** The problem
    statement's "wait / skip / next rung" names two values and one
    behaviour: `swap` (the default) is what steps to the next rung, and
-   `fail` is the third value (`bin/gsp:1358`). FR-012 is written against
+   `fail` is the third value (`bin/gsp`). FR-012 is written against
    the three real values.
 6. **`gsp-circuit record` has no `--until` flag.** It takes `--text` and
-   parses a reset out of it (`libexec/gsp-circuit:243-267`), so "writing
+   parses a reset out of it (`libexec/gsp-circuit:parse_reset`), so "writing
    a reset record it already supports" is true only through that parser:
    FR-011 passes the platform's reset as an ISO8601 string in `--text`,
    which `_ISO` matches, and the record is written with
@@ -206,7 +208,7 @@ Three of those refusals landed mid-`impl` (2026-10-20T02:50:51 and
 04:08:02, `chatgpt_codex/gpt-5.6-sol`; 2026-10-19T11:32:14,
 `claude-acp/claude-opus-5[1m]`), where a run that stops part-way leaves
 its edits uncommitted in the worktree — the same shape of damage
-`bin/gsp:1687` already documents for Goose's action limit.
+`bin/gsp:quota_lane_gate` already documents for Goose's action limit.
 
 Both platforms will say, for free and in advance, how much of each
 window is gone. Nothing in `gsp` asks. This unit asks once per rung per
@@ -219,7 +221,7 @@ many lanes draw on one subscription window at once: Codex windows
 reached 97-100 % utilisation in November 2026, and on 2026-12-16 a
 research agent stopped on the Claude 5-hour limit. `GSP_ON_LIMIT=wait`
 already parks one lane — for up to `GSP_WAIT_MAX`'s default 1800 s
-(30 minutes, re-measured 2026-12-17 against `bin/gsp:1235-1238,2612`
+(30 minutes, re-measured 2026-12-17 against `bin/gsp:quota_on`
 and the recipe entry points that export it) before it fails the lane —
 but there is no scheduler, and a parked lane is not a state anyone
 outside its own terminal can read. Evidence for this half is thin: two
@@ -243,10 +245,10 @@ document (§0.5 item 4, §5).
 | Sol's run of 2026-10-18T23:50..10-19T01:10 | 9 `ok`, then 3 `quota` |
 | Terra's first refusal after it | 01:35:14 (+17 min) |
 | The one recorded park | 27 polls, 135 min (`specloop-pr95.log`) |
-| Cost of one poll | ~50 tokens (`recipes/probe.yaml:4`) |
-| `provider_ready` callers | 3 (`bin/gsp:1158`, `:3753`, `:3809`) |
-| Pre-rung checks today | 1, the circuit (`bin/gsp:1428`) |
-| Providers configured | 4 (`config.yaml:47-62`) |
+| Cost of one poll | ~50 tokens (`recipes/probe.yaml:settings`) |
+| `provider_ready` callers | 3 (`bin/gsp:provider_ready`, `bin/gsp:provider_ready`, `bin/gsp:provider_ready`) |
+| Pre-rung checks today | 1, the circuit (`bin/gsp:quota_lane_count`) |
+| Providers configured | 4 (`config.yaml:providers`) |
 | Of those, with a quota adapter here | 2 |
 | `GSP_QUOTA*` names already in use | 0 |
 | `gsp index check` | ok, 0 warnings |
@@ -275,10 +277,10 @@ that moves degrades to `unknown` rather than to a wrong verdict.
 **What the circuit already supports.** `cmd_record` writes
 `source: "reset"` whenever `parse_reset` finds a future time in the text
 it is handed, and `"cooldown"` otherwise, escalating 15 m / 1 h / 4 h on
-consecutive refusals (`libexec/gsp-circuit:243-267`, `:46`). A `reset`
+consecutive refusals (`libexec/gsp-circuit:parse_reset`, `libexec/gsp-circuit`). A `reset`
 record never escalates. `cmd_check` prints
 `<until>\t<source>\t<seconds-left>` and exits 0 only while the rung is
-parked (`libexec/gsp-circuit:281-294`). Nothing in this unit needs more
+parked (`libexec/gsp-circuit:_count_of`). Nothing in this unit needs more
 than that.
 
 **Measured 2026-12-17, for §4.11**, against this same `origin/main`
@@ -514,9 +516,9 @@ opened — asserted by pointing `HOME` at a temp dir whose
 | **FR-009** | `goose_run` checks before every attempt on a rung. |
 | **FR-010** | A lane checks before it builds a clone or a worktree. |
 
-**FR-009.** Inside `goose_run`'s attempt loop (`bin/gsp:1458`), before
+**FR-009.** Inside `goose_run`'s attempt loop (`bin/gsp:goose_run`), before
 the `goose run` invocation and after the circuit's own skip
-(`bin/gsp:1428`), `gsp` calls the check for the rung that attempt would
+(`bin/gsp:quota_lane_count`), `gsp` calls the check for the rung that attempt would
 use (`${prov:-$r0_p}` / `${mdl:-$r0_m}`), and acts on the verdict:
 
 | Verdict | What this attempt does |
@@ -616,7 +618,7 @@ that `consecutive` is left to the circuit in both cases; and that a
 `soft` verdict leaves `providers.json` byte-identical.
 
 **FR-012.** After the record, the attempt continues down the path a
-`quota` classification already takes (`bin/gsp:1647-1660`), with two
+`quota` classification already takes (`bin/gsp:quota_lane_gate`), with two
 differences: no `goose run` is invoked, so there is no capture to
 classify; and the wait is the last resort rather than the first, because
 a rung that has quota is always better than a wait for one that has none
@@ -743,7 +745,7 @@ none at all on `ok`.
 
 **FR-017.** Each verdict is cached under
 `$GSP_CACHE/quota/<key>.json`, written by the atomic replace
-`libexec/gsp-circuit:60` already uses, mode 600, and re-read while it
+`libexec/gsp-circuit` already uses, mode 600, and re-read while it
 is younger than `GSP_QUOTA_TTL` seconds (default 60). The key is
 `<sanitised-provider>__<digest>`: the provider with every character
 outside `[A-Za-z0-9._-]` replaced by `_`, then two underscores, then
@@ -855,7 +857,7 @@ decoy values appears anywhere under `$GSP_CACHE`.
 | **FR-021** | `gsp quota` prints one line per configured rung. |
 
 **FR-021.** A new `gsp quota` arm prints one line per rung of the same
-fixed list `gsp probe` uses (`bin/gsp:3739-3744`), in that order:
+fixed list `gsp probe` uses (`bin/gsp:goose_run`), in that order:
 provider, model, verdict, the window percentages, and the reset. It
 makes no model call, honours FR-017's cache, and exits with the same
 three codes the helper uses (FR-001): 3 when every rung it asked about
@@ -931,7 +933,7 @@ cache. Only `running` entries count; a `parked` entry (FR-024) never
 blocks another lane from its own slot, which is what keeps a park from
 compounding into a pile-up. The count is taken and a `running` entry is
 written under one `flock` per provider sub-directory — the bash
-equivalent of `libexec/gsp-quota:555-584`'s `fcntl.flock(LOCK_EX|
+equivalent of `libexec/gsp-quota:lock_take`'s `fcntl.flock(LOCK_EX|
 LOCK_NB)` — so two lanes starting in the same second cannot both read
 "one slot free" and both take it.
 *Acceptance:* `tests/quota` asserts that a third lane against a
@@ -958,7 +960,7 @@ the blocked process for the first time.
 One reader gains the word outright; the other is named as a dependency,
 not performed here:
 
-- `cmd_status`'s per-PR line (`bin/gsp:6718-6723`) gains a `parked
+- `cmd_status`'s per-PR line (`bin/gsp:resolve_spec_trees`) gains a `parked
   <provider>/<model> until <reset|a free slot>` line under any PR whose
   worktree basename matches a `parked` key, read fresh on every `gsp
   status` call — no caching of its own, because the file already is one.
@@ -1006,10 +1008,10 @@ same message shape FR-010's existing refusal uses.
 **FR-026.** One advisory lock, `$GSP_CACHE/gsp-main.lock`, wraps each
 of the twelve `git -C "$MAIN" worktree add` / `git clone` call sites
 named in §3
-(`bin/gsp:6304,8116,8118,8119,8433,8706,8713,8716,9488,9614,9781,9922`),
+(`bin/gsp:resolve_source_spec_pr`),
 taken immediately before that one git command and released
 immediately after it, by the same per-checkout `flock` pattern
-`balanced_rungs()` already uses (`bin/gsp:678-684`) rather than a new
+`balanced_rungs()` already uses (`bin/gsp:balanced_rungs`) rather than a new
 one. This is the enforcement
 ENS-GSP-SKILL-001 FR-008 already names as the operator's own job today —
 "two lanes which both run `gsp impl` against one `GSP_MAIN` are

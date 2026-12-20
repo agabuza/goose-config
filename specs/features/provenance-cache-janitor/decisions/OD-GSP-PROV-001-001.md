@@ -21,7 +21,7 @@ No longer blocks MERGE of the implementing PR (#77, merged 2026-10-06).
 FR-004's rebuild makes the spec-PR -> impl-PR -> status chain fully
 recoverable from GitHub alone, per the problem statement's own words: "the
 local file is a cache that can be deleted." `gsp receipts link`'s
-`roadmap_pr`/`roadmap_section` fields (bin/gsp:2394-2403) are the one
+`roadmap_pr`/`roadmap_section` fields (`bin/gsp`) are the one
 exception — nothing on GitHub records them, so FR-007's merge step can only
 carry them forward from a `build-pr<N>.receipt` file that still exists on
 disk; deleting the cache loses them permanently, same as today. A stricter

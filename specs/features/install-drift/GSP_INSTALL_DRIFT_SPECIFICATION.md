@@ -10,13 +10,14 @@ v1.0.12), not yet built. v1.0.14 fixes FR-010's acceptance text (PR #221, F1).
 v1.0.15 points FR-010's landed check at the run's own integration branch,
 not a literal `origin/main` (issue #229).
 **Version:** 1.0.15
+**Map:** Install manifest, provenance stamp and drift banner.
 
 ## 0. Scope notes and open questions
 
 **0.1 This unit adds a second drift surface to `sync-goose-config --check`;
 it does not touch the first.** ENS-GSP-HARD-001 FR-024 already makes
 `--check` non-zero when a repo recipe's `version:` is semver-ahead of its
-installed counterpart (`libexec/gsp-recipe-sync:93-120`). That comparison,
+installed counterpart (`libexec/gsp-recipe-sync:cmd_check`). That comparison,
 its exit code and its TSV row format are unchanged by this unit (§5). §4.4
 adds a second, independent comparison — the install manifest (§4.1) — to
 the SAME invocation of `--check`, so one command still reports both kinds
@@ -35,7 +36,7 @@ had no install path before and may hold hand edits.
 **0.3 `GSP_GOOSE_CONFIG_REPO`'s default is a real, observed path, not a
 placeholder.** `bin/gsp` already hardcodes machine-specific defaults
 (`MAIN=${GSP_MAIN:-/mnt/c/Users/gabuz/projects/ensans-storefront}`,
-`bin/gsp:11`) and expects override via environment on a different machine.
+`bin/gsp`) and expects override via environment on a different machine.
 This unit follows the same convention: the default is
 `$HOME/work/goose-config`, verified live (§2) to be this host's actual
 goose-config checkout; any other host sets `GSP_GOOSE_CONFIG_REPO`.
@@ -80,7 +81,7 @@ same window and source convention ENS-GSP-CALIB-001 §2 used:
   `gsp-calibration`, landed in this same stack since the issue was filed
   and equally missing from the installed host).
 - **`sync-goose-config --install` cannot have copied them: it never tries
-  to.** Its `install` mode (`sync-goose-config:53-76`) loops
+  to.** Its `install` mode (`sync-goose-config`) loops
   `gsp-recipe-sync plan` output into `recipes/`, then syncs `config.yaml`
   and `permission.yaml` only if present and differing. No line in that
   branch references `bin/gsp` or any `libexec/*` path. FR-025
@@ -112,20 +113,20 @@ same window and source convention ENS-GSP-CALIB-001 §2 used:
   which is exactly 51 retrospective sessions producing zero persisted
   files.
 - **The command-start hook point already exists and is unconditional.**
-  `bin/gsp:2140-2141`:
+  `bin/gsp:classify_out`:
   `cmd=${1:-}; shift || true` then
   `[[ -n $cmd ]] && note "starting command '$cmd' (pid $$)"` — this line
   runs for every non-empty command before any dispatch, gate, or model
-  call. `note()` (`bin/gsp:102`) writes one line to stderr. This is the
+  call. `note()` (`bin/gsp:note`) writes one line to stderr. This is the
   "command start" issue #65 names, already instrumented with the right
   idiom.
 - **The two-location libexec resolution pattern is established and
-  copy-ready.** `bin/gsp:637-648` (`gsp-circuit`) and `bin/gsp:684-690`
+  copy-ready.** `bin/gsp:outbox_startup_flush` (`gsp-circuit`) and `bin/gsp`
   (`gsp-calibration`) both resolve an optional helper as
   `"${GSP_LIBEXEC_DIR:-/nonexistent}/<name>"` first, then
   `"$HOME/.local/libexec/<name>"`, assign nothing on failure, and every
   caller treats a missing helper as "degrade silently, never fail the
-  run" (`circuit()`/`calibration()`, same files). `bin/gsp:1299` and
+  run" (`circuit()`/`calibration()`, same files). `bin/gsp:calibration` and
   `:1302` show the simpler single-default form
   (`IO=${GSP_IO:-$HOME/.local/libexec/gsp-review-io}`) for helpers that
   are not optional. The drift helper (§4.5) follows the optional,
@@ -138,12 +139,12 @@ In scope: `sync-goose-config` (`install`/`--check` modes); a new
 repo-root install manifest file; a new `libexec/gsp-drift` Python module
 (constitution H-02: it parses JSON, compares timestamps, and bounds a
 subprocess — real logic, not string plumbing); `bin/gsp`'s command-start
-hook (`bin/gsp:2140-2141`) and its existing two-location libexec
+hook (`bin/gsp:classify_out`) and its existing two-location libexec
 resolution convention; `README.md` and `INSTALL.md`'s documentation of
 the post-merge step; a new `tests/install`, sourced by `tests/run`
 alongside `hardening`, `telemetry` and `calibration`. v1.0.13
 broadens `bin/gsp`'s existing `status` command `gh pr list` query
-(`bin/gsp:6168-6177`) to detect merged-but-not-landed PRs there
+(`bin/gsp:state_check`) to detect merged-but-not-landed PRs there
 alone (issues #210, #191); `gsp-drift` and the command-start hook
 stay restricted to installed-copy drift (§4.5).
 
@@ -369,7 +370,7 @@ TCP timeout), prints nothing (no prior cache), and exits 0. (f) `--repo`
 pointing at a non-existent directory, and separately a missing `--stamp`: both
 print nothing and exit 0.
 
-**FR-007.** Immediately after `bin/gsp:2141`'s existing
+**FR-007.** Immediately after `bin/gsp:classify_out`'s existing
 `note "starting command '$cmd' (pid $$)"`, when
 `${GSP_NO_DRIFT_CHECK:-0} != 1`, `bin/gsp` resolves `gsp-drift` via the
 same two-location convention `gsp-circuit`/`gsp-calibration` use
@@ -403,7 +404,7 @@ called. Re-run with the stamp's sha equal to the fixture repo's
 |---|---|
 | **FR-008** | README/INSTALL.md state the post-merge install step. |
 
-**FR-008.** `INSTALL.md`'s install commands (currently `INSTALL.md:22-31`)
+**FR-008.** `INSTALL.md`'s install commands (currently `INSTALL.md:#install`)
 are rewritten to be generated from, or asserted to match exactly,
 `install-manifest.txt` (§4.1) — same files, same `-Dm755`/`-Dm644` modes,
 same destinations, `~/.local/bin`, `~/.local/libexec`,
@@ -460,7 +461,7 @@ implementation defines it, and assert `--install` then writes it too.
 |---|---|
 | **FR-010** | `gsp status` reports a merged PR whose commit never landed. |
 
-**FR-010.** `bin/gsp`'s `status` command (`bin/gsp:6168-6177`) broadens its
+**FR-010.** `bin/gsp`'s `status` command (`bin/gsp:state_check`) broadens its
 existing `gh pr list --repo "$REPO" --state open --json number,title,
 headRefName,mergeable,isDraft` call to `gh pr list --repo "$REPO" --state
 all --limit 50 --json number,title,headRefName,mergeable,isDraft,state,

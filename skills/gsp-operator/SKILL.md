@@ -4,8 +4,8 @@ description: >-
   Use when operating the gsp orchestrator on agabuza/goose-config or
   agabuza/ensans-storefront: choosing an entry point, sourcing a gsp env
   profile, launching and waiting on a lane, driving a spec PR or a code
-  review loop to READY, regenerating specs/state, or merge-gating an
-  agabuza/goose-config PR — never merging agabuza/ensans-storefront.
+  review loop to READY, rendering the decisions register, or merge-gating
+  an agabuza/goose-config PR — never merging agabuza/ensans-storefront.
 ---
 
 # gsp operator
@@ -23,7 +23,7 @@ read on demand:
 - `references/gotchas.md` — the measured recurring mistakes.
 - `references/upstream-brainstorm.md` — the optional adversarial
   brainstorm that runs before `define`.
-- `scripts/launch`, `scripts/merge-gate`, `scripts/state-regen`.
+- `scripts/launch`, `scripts/merge-gate`.
 
 ## Step 0 — establish which gsp is in play
 
@@ -190,10 +190,11 @@ the one rule an agent must not have to resolve a pointer to obey
 `references/pointers.md` holds the full list. The short form: flags and
 variables are `gsp help`; open PRs are `gsp status`; remaining rung
 budget is `gsp quota`; a loop's decisions are `gsp case <pr>`; open
-owner findings are `gsp decide <pr>`; the queue is
-`specs/state/queue.md`; the register is `specs/state/decisions.md`;
-the house rules are `specs/constitution.md`.
+owner findings are `gsp decide <pr>`; the queue is the Pulls page and
+`gsp state live`; the register is `gsp decision index`; the house rules
+are `specs/constitution.md`.
 
-Regenerate state with `scripts/state-regen`, never by hand. Resolve a
-document with `gsp spec path <id>` and check the corpus with
-`gsp index check`.
+Neither is committed here (ENS-GSP-CFREE-001 FR-001): `gsp state write`
+renders both under `$GSP_CACHE/state/`, and the gate run on a push to
+main carries the register and `gsp spec map` in its job summary. Resolve
+a document with `gsp spec path <id>`; check it with `gsp index check`.

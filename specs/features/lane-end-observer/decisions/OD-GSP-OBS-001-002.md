@@ -19,14 +19,14 @@ family it belongs to — `GSP_ON_LIMIT`, `GSP_SKEPTIC`, `GSP_SANDBOX`.
 A differently named variable would escape that guard.
 
 **The departure, measured.** The freeze is enforced mechanically in two
-places only: `tests/skeptic:4654-4663`, which fires solely when the
-diff touches `libexec/gsp-skeptic`, and `tests/install:719`, which
+places only: `tests/skeptic`, which fires solely when the
+diff touches `libexec/gsp-skeptic`, and `tests/install`, which
 names `GSP_STATUS_PRS_LIB`. `GSP_LANE` was added after the freeze with
 no red.
 
 **The alternative.** `LAUNCH_OBSERVE`, on the `LAUNCH_DIR` and
 `LAUNCH_GSP` precedent — those two are deliberately not `GSP_*`-named
-so the drift guard stays meaningful (`scripts/launch:20-25`). It reads
+so the drift guard stays meaningful (`scripts/launch`). It reads
 well for a variable the supervisor alone honours. The owner may take
 it; this unit's helper, not only the supervisor, reads both names,
 which is why the family won here.

@@ -266,9 +266,9 @@ def timeout_for(recipe, env):
 # =====================================================================
 PR_COMMANDS = (
     "build-pr", "case", "checkout", "clean", "coverage", "crosscheck",
-    "decide", "findings", "fix", "integrate", "loop", "paraphrase",
-    "post", "reading", "ready", "review", "skeptic", "specloop",
-    "specreview", "wfcheck",
+    "decide", "findings", "fix", "integrate", "loop", "own",
+    "paraphrase", "post", "reading", "ready", "review", "skeptic",
+    "specloop", "specreview", "wfcheck",
 )
 SPEC_COMMANDS = ("build", "impl", "define")
 HELP_ROW = re.compile(r"(?:^|\s\s)gsp ([a-z][a-z-]*)[ \t]+([<\[][^>\]]*[>\]])",

@@ -288,14 +288,33 @@ def parents(main, commit):
     return line[1:]
 
 
-def evil_merges(main, base, head):
+def range_args(base, head, integration):
+    """§5.1's commit range, as `rev-list` arguments.
+
+    ENS-GSP-CFREE-001 FR-018 adds the one `--not` term. An implementation
+    PR's base is its specification branch, so every commit the integration
+    branch carries that the specification branch has not yet taken used to
+    sit inside `<base>..<head>` and classify as `late` - which is why the
+    code branch could not merge main before its specification branch did
+    (ENS-GSP-CFREE-001 §2.6). A commit already reachable from the
+    integration branch was reviewed and merged by the owner under H-05, so
+    it cannot be an amendment smuggled into this PR, which is the only
+    thing guard 1 exists to catch. No integration ref: today's range.
+    """
+    args = [head, '--not', base]
+    if integration:
+        args.append(integration)
+    return args
+
+
+def evil_merges(main, base, head, integration=''):
     """§5.1's third class. A merge commit is never a member of the range,
     so this walks the merges separately: where the merge's own diff
     against its first parent touches a frozen path that no parent
     independently contributes, the merge introduced it itself."""
     out = []
     merges = git(main, 'rev-list', '--merges', '--reverse',
-                 '%s..%s' % (base, head)).split()
+                 *range_args(base, head, integration)).split()
     for m in merges:
         ps = parents(main, m)
         if len(ps) < 2:
@@ -318,10 +337,13 @@ def evil_merges(main, base, head):
     return out
 
 
-def guard1(main, base, head):
-    """§5.1's range, boundary and three violation classes."""
+def guard1(main, base, head, integration=''):
+    """§5.1's range, boundary and three violation classes.
+
+    `integration` is ENS-GSP-CFREE-001 FR-018's `--not` term, passed in by
+    the caller as `$BASELINE_REF`. Nothing else about guard 1 changes."""
     rng = git(main, 'rev-list', '--no-merges', '--reverse',
-              '%s..%s' % (base, head)).split()
+              *range_args(base, head, integration)).split()
     boundary = None
     paths = {}
     for c in rng:
@@ -352,7 +374,7 @@ def guard1(main, base, head):
         for p in froze:
             lines.append((cls, c, p))
     # Every `evil-merge` line last: it names a commit the range excludes.
-    lines.extend(evil_merges(main, base, head))
+    lines.extend(evil_merges(main, base, head, integration))
     return boundary, lines
 
 
@@ -658,7 +680,16 @@ def main_diff(a):
     base = a.base
     resolve(main, base)
     resolve(main, a.head)
-    boundary, lines = guard1(main, base, a.head)
+    # FR-018: the integration ref is the caller's to name, and an absent
+    # one is not an error - a caller that cannot resolve it gets today's
+    # range rather than a refusal it cannot act on.
+    integration = getattr(a, 'integration', '') or ''
+    if integration:
+        try:
+            resolve(main, integration)
+        except Env:
+            integration = ''
+    boundary, lines = guard1(main, base, a.head, integration)
     out = ['boundary\t%s' % (boundary or 'none')]
     out += ['%s\t%s\t%s' % row for row in lines]
     sys.stdout.write('\n'.join(out) + '\n')
@@ -700,6 +731,9 @@ def main():
     d.add_argument('--main', required=True)
     d.add_argument('--base', required=True)
     d.add_argument('--head', required=True)
+    # ENS-GSP-CFREE-001 FR-018: commits already on the integration branch
+    # are excluded from the range. `bin/gsp` passes $BASELINE_REF.
+    d.add_argument('--integration', default='')
     g = sub.add_parser('agreed', help='guard 2: score one status block')
     g.add_argument('--main', required=True)
     g.add_argument('--base', required=True)

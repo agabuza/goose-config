@@ -29,7 +29,7 @@ checked-in data file the helpers read, already in the manifest,
 already installed. The thresholds file sits beside it.
 
 What it does cost is one clause. `manifest_mode()`
-(`sync-goose-config:85-91`) installs 644 for `*.md` and `*.json` and
+(`sync-goose-config:manifest_mode`) installs 644 for `*.md` and `*.json` and
 755 for everything else, so a `.yaml` would land executable. FR-021
 adds `*.yaml` to the 644 class and amends ENS-GSP-INSTALL-001 FR-001
 and `install-manifest.txt`'s header to match. That is a one-line

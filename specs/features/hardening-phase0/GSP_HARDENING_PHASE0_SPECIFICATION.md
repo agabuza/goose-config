@@ -8,6 +8,7 @@ implementation may begin once this specification merges. FR-005's
 pr-fix default is 2400 and its spec-write default is 2400, confirmed
 by both records.
 **Version:** 1.0.9
+**Map:** Phase 0 hardening of `gsp`: timeouts, replay, install sync.
 
 ## 1. Purpose
 
@@ -26,31 +27,31 @@ behaviour change.
 - #16: PR #210 lost ~6h to DashScope rungs already reporting "1-month quota
   exhausted, resets 10-05 16:00 UTC"; Terra spec-author hit quota 21x in 4h.
 - #17: a quota-killed `goose run` stream hangs for ~3h with no wall clock.
-- #18: the only turn cap is `GOOSE_MAX_TURNS=150` (config.yaml:109); Spec
+- #18: the only turn cap is `GOOSE_MAX_TURNS=150` (`config.yaml:GOOSE_CLI_MIN_PRIORITY`); Spec
   Author's own budget is "at most 12 reads", median 28 turns, max 150.
-- #19: `GOOSE_AUTO_COMPACT_THRESHOLD: 0.6` (config.yaml:99) is relative to
+- #19: `GOOSE_AUTO_COMPACT_THRESHOLD: 0.6` (`config.yaml:GOOSE_TOOL_PAIR_SUMMARIZATION`) is relative to
   a 400K-1M window; 0 compactions fired across 8,598 turns.
 - #20: completed reviews strand in `$GSP_CACHE/outbox` for days.
 - #21: `specloop`/`loop` re-entered after READY restart at round 0, because
-  a READY verdict deletes the checkpoint (bin/gsp:3497) instead of marking
+  a READY verdict deletes the checkpoint (`bin/gsp:goose_run`) instead of marking
   it.
-- #22: `run_gates` (bin/gsp:1382) writes its incident at line 1404, before
+- #22: `run_gates` (`bin/gsp:run_gates`) writes its incident at line 1404, before
   the baseline diff at line 1411 has run; 40/47 "fail" incidents were the
   unchanged baseline.
 - #23: retro runs 113x/week and writes nothing (`GSP_RETRO` defaults to
-  `1` at bin/gsp:1532, but nothing checks the summary it produces).
+  `1` at `bin/gsp:quota_parked_line`, but nothing checks the summary it produces).
 - #24: `sync-goose-config` only copies installed -> repo (sync-goose-config
   lines 27-56); a stale local install would revert merged PR #15 on the
   next sync.
 - #160: `gsp status` exits 1 at the first open PR with no local worktree
-  instead of listing every open PR. At bin/gsp:4856,
+  instead of listing every open PR. At `bin/gsp`,
   `w=$(worktree_for_pr "$n" 2>/dev/null || echo '(no worktree)')` places
   the `|| echo` fallback *inside* the command substitution. `worktree_for_pr`
-  (bin/gsp:2846) calls `die` (bin/gsp:157) when no worktree matches, and
+  (`bin/gsp:die`) calls `die` (`bin/gsp:die`) when no worktree matches, and
   `die` calls `exit 1`, which terminates the substitution's subshell
   outright before that subshell's own `||` can run. The assignment `w=...`
   therefore fails with the subshell's exit 1, unguarded by any fallback,
-  and `set -e` (bin/gsp:8) ends the command there, truncating the listing
+  and `set -e` (`bin/gsp`) ends the command there, truncating the listing
   after the first worktree-less PR.
 - #165: `gsp define` for issue #45 was killed at 600s with nothing
   written, because `spec-write` had no FR-005 default of its own and
@@ -433,7 +434,7 @@ sha, looping resumes automatically without `--reopen`. Resuming — with
 or without a `ready_ack` — starts with a review, not old findings and
 the author, when the PR's current head differs from the sha in the
 last `<!-- gsp:reviewed round=... head=... -->` marker posted on it
-(bin/gsp:7215; issue #180).
+(`bin/gsp:gates_block`; issue #180).
 *Acceptance:* seed a `ready_ack` at an old sha, head moved: `specloop`
 reviews, not "already READY". A PR whose head differs from its
 `gsp:reviewed` marker, no `ready_ack`: review runs before any author

@@ -4,6 +4,7 @@
 **Status:** `Proposed` — OD-GSP-HYG-001-001 through OD-GSP-HYG-001-004
 are accepted; the implementing PR (#76) is merged.
 **Version:** 1.0.6
+**Map:** Dead recipe forks removed, recipe lint, cache-friendly order.
 
 ## 0. Decisions (accepted 2026-10-06)
 
@@ -48,8 +49,8 @@ leaves `gsp`'s own fallback ladder as config.yaml's only routing authority.
   six — `impl-dashscope`, `review-dashscope`, `spec-code-dashscope`,
   `spec-draft-dashscope`, `spec-research-dashscope`, `ui-check-dashscope` —
   each returns 0. The fallback path that does exist swaps
-  `--provider`/`--model` flags on the SAME recipe call (`bin/gsp:390`
-  `reviewer_pair()`, `bin/gsp:474-592` `ladder_for()`); it never names a
+  `--provider`/`--model` flags on the SAME recipe call (`bin/gsp`
+  `reviewer_pair()`, `bin/gsp:reviewer_pair` `ladder_for()`); it never names a
   different recipe file.
 - **No unique rule survives a diff against each pair's current base.**
   `impl-dashscope.yaml` vs `impl.yaml`: adds a hardcoded house-rules block
@@ -74,8 +75,8 @@ leaves `gsp`'s own fallback ladder as config.yaml's only routing authority.
   from a base that was renamed or replaced, evidence of longer drift than
   the ones with a same-stem base file.
 - **tests/run already names four of the six by file stem and will break on
-  their deletion if left unchanged**: `tests/run:538` (`spec-draft-dashscope`
-  in the delegated-decision-rule loop) and `tests/run:549`
+  their deletion if left unchanged**: `tests/run` (`spec-draft-dashscope`
+  in the delegated-decision-rule loop) and `tests/run`
   (`impl-dashscope`, `review-dashscope`, `spec-code-dashscope` in the
   "reads specs through `gsp reading pack`" loop) — both loops `grep` a file
   by exact name and `fail` if the grep's exit status is read as absence,
@@ -110,17 +111,17 @@ leaves `gsp`'s own fallback ladder as config.yaml's only routing authority.
   lines 235-258. The 91% cache-read figure is evidence for profiling, not
   evidence that this recipe already has FR-009/FR-010's required shape.
 - **`config.yaml`'s second fallback owner, confirmed by line.**
-  `config.yaml:52-53` (`chatgpt_codex`) and `config.yaml:58-59`
+  `config.yaml:providers` (`chatgpt_codex`) and `config.yaml:providers`
   (`claude-acp`) both set `fallback_provider: dashscope` /
   `fallback_model: qwen3.8-max`. `gsp`'s own ladder
-  (`bin/gsp:474-592 ladder_for()`, `bin/gsp:977-` `goose_run()`) computes
+  (`bin/gsp:474-592 ladder_for()`, `bin/gsp:ladder_for` `goose_run()`) computes
   an independent, ordered rung list and always passes the chosen rung as an
-  explicit CLI flag — `bin/gsp:1138-1139,1144-1145`:
+  explicit CLI flag — `bin/gsp`:
   `${prov:+--provider "$prov"} ${mdl:+--model "$mdl"}` — on every single
   `goose run` call, never relying on `config.yaml`'s provider-level default
-  to redirect anything. `docs/REFERENCE.md:74` already documents the rule this
+  to redirect anything. `docs/REFERENCE.md:#the-routing-rule` already documents the rule this
   relies on: "An explicit `GSP_*_PROVIDER`/`_MODEL` still wins outright."
-  `docs/REFERENCE.md:78-125` ("Redirection to Alibaba when Codex or Claude hit
+  `docs/REFERENCE.md:#the-routing-rule` ("Redirection to Alibaba when Codex or Claude hit
   quota") is the one place in this repository that currently documents
   `config.yaml`'s `fallback_provider`/`fallback_model` keys as a second,
   independent routing layer; no other file references either key
@@ -157,7 +158,7 @@ and its `tests/` case file, wired into `bash tests/run`; removing the two
 reordering `recipes/pr-review.yaml` and `recipes/spec-review.yaml` only
 (OD-GSP-HYG-001-001, §0.1); removing `fallback_provider`/`fallback_model`
 from `config.yaml`'s `chatgpt_codex` and `claude-acp` blocks; rewriting
-`docs/REFERENCE.md:78-125` to document the resulting single-owner routing.
+`docs/REFERENCE.md:#the-routing-rule` to document the resulting single-owner routing.
 Version
 bumps on every recipe this unit's changes touch (constitution H-03). Out of
 scope is listed in full in §5. The gate is `bash tests/run`
@@ -178,8 +179,8 @@ test under `tests/` (e.g. `tests/hygiene`), following `tests/hardening`,
 **FR-001.** `recipes/impl-dashscope.yaml`, `recipes/review-dashscope.yaml`,
 `recipes/spec-code-dashscope.yaml`, `recipes/spec-draft-dashscope.yaml`,
 `recipes/spec-research-dashscope.yaml` and `recipes/ui-check-dashscope.yaml`
-are deleted. `tests/run:538`'s loop drops `spec-draft-dashscope` from its
-list and `tests/run:549`'s loop drops `impl-dashscope`, `review-dashscope`
+are deleted. `tests/run`'s loop drops `spec-draft-dashscope` from its
+list and `tests/run`'s loop drops `impl-dashscope`, `review-dashscope`
 and `spec-code-dashscope` from its list (§2); both loops' remaining entries
 are unchanged.
 *Acceptance:* none of the six paths exist on the branch; `bash tests/run`
@@ -324,9 +325,9 @@ named, not a change to what the reviewer is told to do. `version:` is
 bumped from `2.2.0`.
 *Acceptance:* FR-006's lint passes on this file with the exception list
 NOT applied to it (proving it earned a real pass, not an allowlisted one).
-`tests/run:532-533` (parameter keys), `tests/run:542-543` (delegated-
-decision OWNER grading), `tests/run:549-552` (`gsp reading pack` /
-cite-range rules) and `tests/run:557` (indent-filter check) all still pass
+`tests/run` (parameter keys), `tests/run` (delegated-
+decision OWNER grading), `tests/run` (`gsp reading pack` /
+cite-range rules) and `tests/run` (indent-filter check) all still pass
 unmodified — proving the content these assertions check survived the
 reorder, not just the lint. A reviewer invocation's rendered prompt for
 round 1 and round 3 (fixture `goose_run`, no real model call) is diffed
@@ -344,9 +345,9 @@ carrying `pr`, `repo`, `round`, `decisions`, `constitution`, `reading`,
 `focus`, `previous_reviewed_sha`, `case_file`. No behaviour change, same
 bar as FR-009. `version:` is bumped from `2.1.2`.
 *Acceptance:* same shape as FR-009's: lint passes unallowlisted;
-`tests/run:532` (reading/constitution/decisions keys, this file is not in
-that specific loop but shares the pattern), `tests/run:542-543`,
-`tests/run:549-552` and `tests/run:557` all still pass for this file's
+`tests/run` (reading/constitution/decisions keys, this file is not in
+that specific loop but shares the pattern), `tests/run`,
+`tests/run` and `tests/run` all still pass for this file's
 name where they already name it; a before/after rendered-prompt diff shows
 reordering only.
 
@@ -357,8 +358,8 @@ reordering only.
 | **FR-011** | Remove `fallback_provider`/`fallback_model` from `config.yaml`. |
 | **FR-012** | `docs/REFERENCE.md` names gsp's ladder the sole router. |
 
-**FR-011.** `config.yaml:52-53` (under `providers.chatgpt_codex`) and
-`config.yaml:58-59` (under `providers.claude-acp`) — the `fallback_provider:
+**FR-011.** `config.yaml:providers` (under `providers.chatgpt_codex`) and
+`config.yaml:providers` (under `providers.claude-acp`) — the `fallback_provider:
 dashscope` / `fallback_model: qwen3.8-max` pairs — are deleted. No other
 key in either provider block changes. `providers.dashscope` (`config.yaml`
 around line 60) is unaffected; it carries no `fallback_*` keys of its own
@@ -367,16 +368,16 @@ to remove.
 is 0; `chatgpt_codex.enabled`, `.model`, `.configured` and the equivalent
 `claude-acp` fields are unchanged.
 
-**FR-012.** `docs/REFERENCE.md:78-125` ("Redirection to Alibaba when Codex
+**FR-012.** `docs/REFERENCE.md:#the-routing-rule` ("Redirection to Alibaba when Codex
 or Claude hit quota") is rewritten to state, as a decision rather than an
 open question: Goose's provider-level fallback is removed from
 `config.yaml` (FR-011) because `gsp`'s own ladder already names the next
 rung deterministically and always passes it as an explicit `--provider`/
-`--model` CLI flag on every `goose run` call (`bin/gsp:1138-1139`,
+`--model` CLI flag on every `goose run` call (`bin/gsp`,
 `:1144-1145`, cited in §2) — the two layers could disagree (issue #34's
 problem statement) and the provider-level layer was never the one actually
 redirecting a run, since an explicit flag always wins
-(`docs/REFERENCE.md:74`'s existing rule). The surrounding subsections this
+(`docs/REFERENCE.md:#the-routing-rule`'s existing rule). The surrounding subsections this
 change does not affect —
 "Duplicate rungs are now collapsed," "A missing key is now decided once,"
 the caveat about a
@@ -460,7 +461,7 @@ This specification is satisfied when:
    (sourced by `tests/run`) exercising its stated acceptance criterion,
    using fixture recipe files — no network call, no model call, no
    dependency on a live `$GSP_CACHE`.
-2. `bash tests/run` exits 0. (The `tests/run:261` `bin/gsp` execute-mode
+2. `bash tests/run` exits 0. (The `tests/run` `bin/gsp` execute-mode
    failure earlier rounds carved out here no longer reproduces on this
    unit's base branch — PR #61 fixed the repo's execute bits — so no
    carve-out applies.)
@@ -477,10 +478,10 @@ This specification is satisfied when:
 7. The PR carries no secret, key or token, and `.gitignore` is unchanged or
    only extended, never narrowed.
 8. The six files named in FR-001 are absent from the tree, and
-   `tests/run:538`/`tests/run:549`'s lists no longer name any of them
+   `tests/run`/`tests/run`'s lists no longer name any of them
    (§2, §4.1).
 9. `config.yaml` carries no `fallback_provider`/`fallback_model` key
-   (FR-011) and `docs/REFERENCE.md:78-125` documents why (FR-012).
+   (FR-011) and `docs/REFERENCE.md:#the-routing-rule` documents why (FR-012).
 10. The owner has reviewed and accepted, changed or rejected
     OD-GSP-HYG-001-001 through -004 before the implementing PR is merged
     (§0); the PR MAY be opened and iterated on beforehand. This

@@ -16,7 +16,7 @@ consecutive snapshots
 
 **Open, and owner-only. None of §4 waits on it.** Every family C
 metric, and the independence mix `A3`, is computed from
-`$GSP_CACHE/pr<N>-round<R>.md` (`bin/gsp:5271`, `5444`). No rule in
+`$GSP_CACHE/pr<N>-round<R>.md` (`bin/gsp:skeptic_fix_round`, `5444`). No rule in
 this repository prunes those files, and no rule protects them:
 `gsp clean` (ENS-GSP-PROV-001 FR-012) sweeps locks, states, ledgers,
 gate temporaries and attempt logs, and reaches none of them.

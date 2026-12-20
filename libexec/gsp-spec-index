@@ -19,6 +19,15 @@ Subcommands (all print to stdout; exit 1 on a failed check or a miss):
                                            corpus, or a doc id alone (header block);
                                            depth-1 references once, then `--- cut:`
   register                                 the decisions register as markdown
+  map                                      the document map, assembled from each
+                                           document's `**Map:**` line, by doc id
+  cites check|migrate [<path>...]        code citations: an anchor resolving
+                                         to exactly one definition (FR-012),
+                                         and no line number that binds
+                                         (FR-013); `migrate` rewrites a
+                                         `<path>:<line>` citation to the
+                                         anchor enclosing it, idempotently
+                                         (FR-014)
   docs                                     one line per document: id, version, status
   path    <doc|file>                       the document's current path (find_doc order)
   search  "<query>" [--limit N] [--kind K]  ranked lexical search over requirement rows,
@@ -79,9 +88,26 @@ def read(p):
     return p.read_text(encoding='utf-8', errors='replace')
 
 
-def header_line(text, key):
+def header_line(text, key, wrap=False):
+    """A `**Key:** value` header line's value.
+
+    With `wrap`, the value runs on to the next line that begins `**` or to a
+    blank line, which is how `**Governing and related specifications:**` is
+    already written and how ENS-GSP-CFREE-001 FR-016 requires `**Map:**` to
+    be read. Without it - the default, and what `Version`/`Status` have
+    always had - the value is the first line only."""
     m = re.search(r'^\*\*' + re.escape(key) + r':\*\*\s*(.*)$', text, re.M)
-    return m.group(1).strip() if m else ''
+    if not m:
+        return ''
+    value = m.group(1).strip()
+    if not wrap:
+        return value
+    rest = text[m.end():].split('\n')[1:]
+    for line in rest:
+        if not line.strip() or line.startswith('**') or line.startswith('#'):
+            break
+        value += ' ' + line.strip()
+    return re.sub(r'\s+', ' ', value).strip()
 
 
 def doc_id_of(text, path):
@@ -187,6 +213,10 @@ def index_doc(root, path):
         'path': rel, 'id': did, 'id_exact': exact,
         'title': (lines[0].lstrip('# ').strip() if lines and lines[0].startswith('#') else path.stem),
         'version': header_line(text, 'Version'), 'status': header_line(text, 'Status')[:160],
+        # ENS-GSP-CFREE-001 FR-016: the sentence specs/README.md §2 used to
+        # hold for this document, now in the document itself - which is also
+        # the first thing a reader of it sees.
+        'map': header_line(text, 'Map', wrap=True),
         'bytes': len(text.encode('utf-8')), 'sections': sections, 'requirements': reqs,
         'decisions': [{'id': k, 'line': v} for k, v in sorted(decs.items())],
         'refs': sorted(ids),
@@ -646,6 +676,22 @@ def check(ix):
         for dd in d['decisions']:
             if dd['id'] not in known:
                 warn(d['path'], dd['line'], f'{dd["id"]} has no register row and no record')
+    # ENS-GSP-CFREE-001 FR-012/FR-013: a code citation names an anchor that
+    # resolves to exactly one definition, and no sentence that binds carries
+    # a line number. Errors, not warnings - a citation nobody can check is
+    # exactly what §2.5 measured 24 of 25 of.
+    unresolved, numbered = cite_diagnostics(ix['root'])
+    for rel, line, msg in unresolved + numbered:
+        err(rel, msg, line=line)
+    # FR-016 is asserted over THIS corpus by tests/cfree and tests/corpus,
+    # not here: `check` runs against every fixture corpus the suites
+    # build, and a missing `**Map:**` line in a four-line fixture is not
+    # a defect in the corpus this document governs. `gsp spec map` names
+    # a document that carries none, which is where a reader notices.
+    # FR-017: the four lists of §5.5, by name and entry count. A warning,
+    # which MUST NOT fail the check.
+    for rel, msg in per_unit_warnings(ix['root']):
+        warn(rel, None, msg)
     return errors, warnings
 
 
@@ -716,6 +762,419 @@ def section_number_for_line(doc, line):
 
 def slugify(s):
     return re.sub(r'[^a-z0-9]+', '-', s.lower()).strip('-')
+
+
+# --- ENS-GSP-CFREE-001: code citations are anchors ---------------------------
+#
+# A line number is a position; an anchor is a thing. 24 of the 25 citations
+# that could be checked mechanically were stale (§2.5), and nothing in the
+# corpus could notice, because a line number that has drifted still points
+# somewhere. These functions give `check` the power to notice, and
+# `cites migrate` the power to perform the one-off sweep.
+
+# A citation's path is pathlike when it begins with a directory this
+# repository actually has, or names one of the files that live at its root.
+# The test is deliberately structural rather than `exists()`: a citation of a
+# file a PR deleted must still be read as a citation, so the check can fail
+# on it rather than skip it.
+CITE_DIRS = ('bin/', 'libexec/', 'recipes/', 'tests/', 'docs/', 'skills/',
+             'scripts/', 'specs/', 'custom_providers/', '.github/')
+CITE_ROOT_FILES = ('sync-goose-config', 'README.md', 'INSTALL.md',
+                   'config.yaml', 'permission.yaml', 'install-manifest.txt',
+                   'GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md')
+# `<path>` optionally followed by `:<suffix>`; the suffix is either a line
+# number (or line range), which FR-013 bans, or an anchor, which FR-011
+# requires. Anchored to the whole token so `2026-12-20T07:40Z` and
+# `ENS-X-001:FR-001` are not read as paths.
+CITE_TOKEN_RE = re.compile(
+    r'^(?P<path>[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)*)'
+    r'(?::(?P<suffix>[^\s`]+))?$')
+CITE_BARE_RE = re.compile(
+    r'(?<![`\w./-])(?P<path>(?:' + '|'.join(d.replace('.', r'\.')
+                                            for d in CITE_DIRS) +
+    r')[A-Za-z0-9_./-]*[A-Za-z0-9_]|' +
+    '|'.join(f.replace('.', r'\.') for f in CITE_ROOT_FILES) +
+    r')(?::(?P<suffix>\d+(?:[-,]\d+)*))(?![\w./-])')
+# A line suffix in every shape this corpus wrote one: a line, a range, a
+# comma list, an open range (`977-`) and the `4400ff` form. All of them are
+# positions, so all of them are FR-013's subject and FR-014's input; the
+# first number is the one that resolves.
+LINE_SUFFIX_RE = re.compile(r'^(\d+)(?:[-,]\d+)*-?(?:ff)?$')
+# `` `bin/gsp:<line>` `` is a description of the citation FORM - this
+# document's §2.5 and ENS-GSP-README-001 both quote it - and not a citation
+# of anything. A suffix carrying an angle bracket is a placeholder.
+PLACEHOLDER_SUFFIX_RE = re.compile(r'[<>]')
+SH_DEF_RE = re.compile(r'^([ \t]*)([A-Za-z_][A-Za-z0-9_:.-]*)\(\) *\{')
+PY_DEF_RE = re.compile(
+    r'^([ \t]*)(?:async +)?(?:def|class) +([A-Za-z_]\w*)[ (:]')
+YAML_KEY_RE = re.compile(r'^([A-Za-z_][A-Za-z0-9_.-]*):')
+
+
+def cite_pathlike(path):
+    return path.startswith(CITE_DIRS) or path in CITE_ROOT_FILES
+
+
+def file_kind(root, rel):
+    """Which of §5.4's four anchor forms a file takes."""
+    if rel.endswith('.md'):
+        return 'md'
+    if rel.endswith(('.yaml', '.yml')):
+        return 'yaml'
+    if rel.endswith('.py'):
+        return 'py'
+    p = Path(root) / rel
+    try:
+        first = p.open(encoding='utf-8', errors='replace').readline()
+    except OSError:
+        return 'other'
+    if 'python' in first:
+        return 'py'
+    if 'bash' in first or first.startswith('#!/bin/sh'):
+        return 'sh'
+    return 'other'
+
+
+_ANCHOR_CACHE = {}
+
+
+def anchor_spans(root, rel):
+    """Every anchor in a file, as `name -> [(start, end), ...]` with 1-based
+    inclusive line spans.
+
+    A shell function runs from its `name() {` line to the first line that is
+    exactly its own indent plus `}` - a convention this corpus's 265 shell
+    definitions keep without exception, and the one that lets a nested
+    definition resolve to itself rather than to the function around it. A
+    one-line definition spans its own line. A Python `def`/`class` runs to
+    the next line indented no deeper than itself. A YAML top-level key runs
+    to the next top-level key. A markdown heading runs to the next heading
+    of the same or a shallower level, and its anchor is `#<slug>`.
+    """
+    key = (str(root), rel)
+    if key in _ANCHOR_CACHE:
+        return _ANCHOR_CACHE[key]
+    out = {}
+    p = Path(root) / rel
+    try:
+        lines = read(p).split('\n')
+    except OSError:
+        _ANCHOR_CACHE[key] = out
+        return out
+    kind = file_kind(root, rel)
+    n = len(lines)
+
+    def add(name, start, end):
+        out.setdefault(name, []).append((start, end))
+
+    if kind == 'sh':
+        for i, line in enumerate(lines):
+            m = SH_DEF_RE.match(line)
+            if not m:
+                continue
+            indent, name = m.group(1), m.group(2)
+            body = line.rstrip()
+            if body.endswith('}') and body.count('{') == body.count('}'):
+                add(name, i + 1, i + 1)
+                continue
+            close = indent + '}'
+            end = n
+            for j in range(i + 1, n):
+                if lines[j] == close:
+                    end = j + 1
+                    break
+            add(name, i + 1, end)
+    elif kind == 'py':
+        defs = []
+        for i, line in enumerate(lines):
+            m = PY_DEF_RE.match(line)
+            if m:
+                defs.append((i + 1, len(m.group(1).expandtabs()), m.group(2)))
+        for k, (start, depth, name) in enumerate(defs):
+            end = n
+            for j in range(start, n):
+                raw = lines[j]
+                if not raw.strip() or raw.lstrip().startswith('#'):
+                    continue
+                if len(raw) - len(raw.lstrip()) <= depth:
+                    end = j
+                    break
+            add(name, start, max(start, end))
+    elif kind == 'yaml':
+        keys = [(i + 1, YAML_KEY_RE.match(l).group(1))
+                for i, l in enumerate(lines) if YAML_KEY_RE.match(l)]
+        for k, (start, name) in enumerate(keys):
+            end = keys[k + 1][0] - 1 if k + 1 < len(keys) else n
+            add(name, start, max(start, end))
+    elif kind == 'md':
+        heads = []
+        for i, line in enumerate(lines):
+            m = re.match(r'^(#{1,6})\s+(.*)$', line)
+            if m:
+                heads.append((i + 1, len(m.group(1)), slugify(m.group(2))))
+        for k, (start, level, slug) in enumerate(heads):
+            end = n
+            for j in range(k + 1, len(heads)):
+                if heads[j][1] <= level:
+                    end = heads[j][0] - 1
+                    break
+            add('#' + slug, start, max(start, end))
+    _ANCHOR_CACHE[key] = out
+    return out
+
+
+def anchor_count(root, rel, anchor):
+    """How many definitions in `rel` the anchor names: 0 unresolved, 1 good,
+    more than 1 ambiguous (FR-012 treats the last as a failure too - a
+    citation must name something unique)."""
+    return len(anchor_spans(root, rel).get(anchor, ()))
+
+
+def anchor_enclosing(root, rel, line):
+    """FR-014's resolution: the innermost anchor whose span contains `line`,
+    or '' where none does - which is what makes a citation lose its suffix."""
+    best, width = '', None
+    for name, spans in anchor_spans(root, rel).items():
+        for start, end in spans:
+            if start <= line <= end:
+                w = end - start
+                if width is None or w < width:
+                    best, width = name, w
+    return best
+
+
+def fenced_lines(text):
+    """The 1-based line numbers inside a fenced code block, fences included.
+
+    FR-013's second mechanical exception: a number inside a fence that
+    reproduces a command's output is part of the output, not a claim about
+    the tree."""
+    inside = set()
+    open_fence = None
+    for i, line in enumerate(text.split('\n'), 1):
+        m = re.match(r'^\s*(`{3,}|~{3,})', line)
+        if m:
+            if open_fence is None:
+                open_fence = m.group(1)[0]
+                inside.add(i)
+                continue
+            if m.group(1)[0] == open_fence:
+                inside.add(i)
+                open_fence = None
+                continue
+        if open_fence is not None:
+            inside.add(i)
+    return inside
+
+
+IDENT_TOKEN_RE = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*)(?:\(\))?$')
+CONT_TOKEN_RE = re.compile(r'^:(\d+(?:-\d+)?)$')
+
+
+def citations(text):
+    """Every code citation in a markdown text.
+
+    Yields `(line, start, end, path, suffix, quoted, named)`. `start`/`end`
+    are the half-open character offsets of the token itself - not of the
+    backticks around it - so a rewrite replaces the citation and nothing
+    else. `named` is the identifier the prose already carries for this
+    citation, where it carries one: the corpus writes
+    `` `run_gates` (`bin/gsp:2147`) `` far more often than it writes a bare
+    position, and that name is evidence the line number is not (§2.5
+    measured 24 of 25 checkable line numbers stale).
+
+    A continuation token - `` `:8193` `` directly after a citation of a path
+    on the same line - is a citation of that same path, and is yielded as
+    one so FR-013 reaches it too.
+
+    Citations inside a fenced code block are not yielded at all: FR-013
+    exempts them, and FR-011 does not reach them either.
+    """
+    fenced = fenced_lines(text)
+    offset = 0
+    for ln, line in enumerate(text.split('\n'), 1):
+        base = offset
+        offset += len(line) + 1
+        if ln in fenced:
+            continue
+        spans, found = [], []
+        last_path, last_named = '', ''
+        for m in re.finditer(r'`([^`\n]+)`', line):
+            spans.append((m.start(1), m.end(1)))
+            body = m.group(1)
+            ident = IDENT_TOKEN_RE.match(body)
+            if ident:
+                last_named = ident.group(1)
+                continue
+            cont = CONT_TOKEN_RE.match(body)
+            if cont and last_path:
+                found.append((ln, base + m.start(1), base + m.end(1),
+                              last_path, cont.group(1), True, last_named))
+                continue
+            t = CITE_TOKEN_RE.match(body)
+            if not t or not cite_pathlike(t.group('path')):
+                # Anything else between the name and the citation breaks the
+                # association: only the identifier IMMEDIATELY before a
+                # citation is evidence about it.
+                last_named = ''
+                continue
+            last_path = t.group('path')
+            found.append((ln, base + m.start(1), base + m.end(1),
+                          last_path, t.group('suffix') or '', True,
+                          last_named))
+        for m in CITE_BARE_RE.finditer(line):
+            if any(s <= m.start() < e for s, e in spans):
+                continue
+            found.append((ln, base + m.start(), base + m.end(),
+                          m.group('path'), m.group('suffix'), False,
+                          last_named))
+        for item in sorted(found, key=lambda f: f[1]):
+            yield item
+
+
+def cite_docs(root):
+    """Every tracked markdown file under specs/ that FR-011 and FR-013 bind:
+    everything but `specs/changes/`, which is frozen history."""
+    specs = Path(root) / 'specs'
+    for p in sorted(specs.rglob('*.md')):
+        rel = p.relative_to(root).as_posix()
+        if rel.startswith('specs/changes/'):
+            continue
+        yield rel, p
+
+
+def cite_diagnostics(root):
+    """FR-012 and FR-013, as two lists of `(rel, line, message)`.
+
+    The first is a citation whose anchor resolves to no line or to more than
+    one; the second is a `<path>:<line>` citation outside the two places
+    §5.4 keeps them. Both are errors, never warnings."""
+    unresolved, numbered = [], []
+    for rel, p in cite_docs(root):
+        text = read(p)
+        for ln, _s, _e, path, suffix, _q, _n in citations(text):
+            if not suffix:
+                continue
+            if PLACEHOLDER_SUFFIX_RE.search(suffix):
+                continue
+            if LINE_SUFFIX_RE.match(suffix):
+                numbered.append((rel, ln, '%s:%s cites a line number; cite '
+                                 'an anchor (ENS-GSP-CFREE-001 FR-013)'
+                                 % (path, suffix)))
+                continue
+            if not (Path(root) / path).is_file():
+                unresolved.append((rel, ln, '%s:%s cites a file that is not '
+                                   'in the tree (FR-012)' % (path, suffix)))
+                continue
+            n = anchor_count(root, path, suffix)
+            if n != 1:
+                unresolved.append(
+                    (rel, ln, '%s:%s resolves to %d definition(s) in %s - an '
+                     'anchor must name exactly one (FR-012)'
+                     % (path, suffix, n, path)))
+    return unresolved, numbered
+
+
+def cites_migrate(root, rels):
+    """FR-014. Rewrite every `<path>:<line>` citation to the anchor enclosing
+    that line at the current head, dropping the suffix where none encloses
+    it, and leave every already-migrated citation byte-identical - which is
+    what makes a second run a no-op and FR-020's rebase mechanical."""
+    changed = []
+    for rel in rels:
+        p = Path(root) / rel
+        text = read(p)
+        edits = []
+        for ln, start, end, path, suffix, quoted, named in citations(text):
+            if not suffix or PLACEHOLDER_SUFFIX_RE.search(suffix):
+                continue
+            m = LINE_SUFFIX_RE.match(suffix)
+            if not m:
+                continue
+            anchor = ''
+            if (Path(root) / path).is_file():
+                # The name the prose already carries, where it carries one
+                # and that name resolves to exactly one definition in the
+                # cited file. It is better evidence than the number beside
+                # it: §2.5 measured 24 of the 25 citations that pair a name
+                # with a line, and 24 of the LINES were wrong while the
+                # names were right. Where the prose names nothing, FR-014's
+                # own rule applies - the anchor enclosing that line.
+                if named and anchor_count(root, path, named) == 1:
+                    anchor = named
+                else:
+                    anchor = anchor_enclosing(root, path, int(m.group(1)))
+                # An anchor the file defines more than once is a citation
+                # FR-012 rejects, so it is no anchor at all: `bin/gsp`
+                # carries five nested `halt` definitions, and a citation
+                # of one of them names nothing unique. Such a citation
+                # loses its suffix, exactly as one no anchor encloses
+                # does.
+                if anchor and anchor_count(root, path, anchor) != 1:
+                    anchor = ''
+            token = '%s:%s' % (path, anchor) if anchor else path
+            if not quoted:
+                token = '`%s`' % token
+            edits.append((start, end, token))
+        if not edits:
+            continue
+        out = text
+        for start, end, token in sorted(edits, reverse=True):
+            out = out[:start] + token + out[end:]
+        if out != text:
+            p.write_text(out, encoding='utf-8')
+            changed.append((rel, len(edits)))
+    return changed
+
+
+# --- ENS-GSP-CFREE-001 FR-016: the document map ------------------------------
+
+
+def doc_map_rows(ix):
+    """One `(doc_id, path, status, map)` per specification, sorted by id.
+
+    The `**Map:**` value is read through `header_line`, so it wraps exactly
+    as `**Governing and related specifications:**` already does: on to the
+    next line that begins `**`, or to a blank line."""
+    rows = []
+    for d in ix['docs']:
+        if Path(d['path']).name == 'README.md':
+            continue
+        rows.append((d['id'], d['path'], d.get('status') or '',
+                     d.get('map') or ''))
+    return sorted(rows, key=lambda r: r[0])
+
+
+# --- ENS-GSP-CFREE-001 FR-017: the four lists that are still hand-kept -------
+#
+# Each is a list with one entry per unit, which a new unit must append to.
+# They are warned about rather than rewritten (OD-GSP-CFREE-001-004): the
+# ratio decided it, 107 conflicting PR pairs against 2, and rewriting them
+# would cross three further documents' requirements. The warning names the
+# list and counts its entries, so the cost of leaving them is visible on
+# every check rather than rediscovered in a merge.
+PER_UNIT_LISTS = (
+    ('tests/run', 'test suite', r'^source "\$here/'),
+    ('docs/REFERENCE.md', 'command', r'^\| *`?gsp '),
+    ('install-manifest.txt', 'installed file', r'^\S+\s+\S+'),
+    ('README.md', 'command', r'^\s*(?:\d+\.|[-*])\s+`gsp '),
+)
+
+
+def per_unit_warnings(root):
+    out = []
+    for rel, unit, pattern in PER_UNIT_LISTS:
+        p = Path(root) / rel
+        if not p.is_file():
+            continue
+        rx = re.compile(pattern)
+        n = sum(1 for l in read(p).split('\n') if rx.match(l))
+        if not n:
+            continue
+        out.append((rel, '%s holds a hand-kept list with one entry per %s '
+                    '(%d entries) - ENS-GSP-CFREE-001 FR-015 wants it '
+                    'derived; FR-017 warns rather than fails'
+                    % (rel, unit, n)))
+    return out
 
 
 def version_key(v):
@@ -1019,6 +1478,10 @@ def main():
     se = sub.add_parser('search'); se.add_argument('query')
     se.add_argument('--limit', type=int, default=8)
     se.add_argument('--kind', choices=('any',) + SEARCH_KINDS, default='any')
+    sub.add_parser('map')
+    ct = sub.add_parser('cites')
+    ct.add_argument('op', choices=('check', 'migrate'))
+    ct.add_argument('paths', nargs='*')
     sm = sub.add_parser('state-map'); sm.add_argument('raw')
     so = sub.add_parser('state-is-open'); so.add_argument('raw')
     sub.add_parser('register'); sub.add_parser('docs'); sub.add_parser('sha')
@@ -1084,6 +1547,35 @@ def main():
             cells = [c.strip() for c in r['text'].split('|')]
             body = next((c for c in cells[2:] if c), '')  # first cell after the id
             print(f"| {r['id']} | {r['state']} | specs/README.md:{r['line']} | {body[:120].replace('|', '/')} |")
+    elif a.cmd == 'map':
+        # ENS-GSP-CFREE-001 FR-016: the document map, assembled from the
+        # documents instead of hand-kept in specs/README.md §2 - where a new
+        # unit's entry conflicted with every other new unit's. Sorted by
+        # document id, so two runs at the same corpus are byte-identical.
+        for did, path, status, mp in doc_map_rows(ix):
+            m = re.search(r'[A-Za-z]+', status)
+            st = m.group(0) if m else '?'
+            print('- **%s** (%s) - `%s`: %s'
+                  % (did, st, path[len('specs/'):] if path.startswith('specs/')
+                     else path, mp or '(no **Map:** line)'))
+    elif a.cmd == 'cites':
+        # FR-014: the sweep, and the check behind it. `migrate` with no path
+        # takes every document FR-011 binds, which is what makes `gsp spec
+        # cites migrate` idempotent over the whole corpus.
+        rels = a.paths or [rel for rel, _p in cite_docs(root)]
+        if a.op == 'migrate':
+            for rel, n in cites_migrate(root, rels):
+                print('%s: %d citation(s) rewritten' % (rel, n))
+            return
+        unresolved, numbered = cite_diagnostics(root)
+        bad = [d for d in unresolved + numbered if d[0] in set(rels)]
+        for rel, line, msg in bad:
+            print('%s:%d: %s' % (rel, line, msg))
+        if bad:
+            print('%d citation failure(s)' % len(bad))
+            sys.exit(1)
+        print('ok: every citation in %d document(s) names a resolving anchor'
+              % len(rels))
     elif a.cmd == 'sha':
         print(ix['corpus_sha'])
     elif a.cmd == 'docs':
