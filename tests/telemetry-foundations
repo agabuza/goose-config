@@ -152,12 +152,16 @@ env PATH="$TF/bin:$PATH" GSP_CACHE="$TF/c15" GSP_MAIN="$TF/absent" \
 [[ -s "$TF/c15/cap-invocations.jsonl" ]] || fail "FR-015 no cap record"
 TF_RL=$(echo "$TF/c15"/run-*.ledger)
 [[ -s $TF_RL ]] || fail "FR-015 no run-<id>.ledger row"; ok
-# FR-015's own counts: 11, 11 and 12 tab-separated fields.
-[[ $(tf_fields "$TF/c15/fallback.log" 1) == 11 ]] \
-  || fail "FR-015 fallback.log has $(tf_fields "$TF/c15/fallback.log" 1) \
-fields, not 11"
-[[ $(tf_fields "$TF_RL" 1) == 11 ]] \
-  || fail "FR-015 run ledger has $(tf_fields "$TF_RL" 1) fields, not 11"
+# FR-015's own counts: 11, 11 and 12 tab-separated fields - the first
+# two widened to 17 by FR-025, which appends the per-call six after
+# them and leaves columns 1-11 exactly where they are. `incidents.log`
+# keeps its 12: FR-025 widens the per-attempt PAIR and nothing else.
+[[ $(tf_fields "$TF/c15/fallback.log" 1) == 17 ]] \
+  || fail "FR-015/FR-025 fallback.log has \
+$(tf_fields "$TF/c15/fallback.log" 1) fields, not 17"
+[[ $(tf_fields "$TF_RL" 1) == 17 ]] \
+  || fail "FR-015/FR-025 run ledger has $(tf_fields "$TF_RL" 1) \
+fields, not 17"
 [[ $(tf_fields "$TF/c15/incidents.log" 1) == 12 ]] \
   || fail "FR-015 incidents.log has \
 $(tf_fields "$TF/c15/incidents.log" 1) fields, not 12"; ok
@@ -1140,7 +1144,9 @@ python3 - "$P17/fallback.log" "$P17/incidents.log" <<'PY' \
 import sys
 rows = [l.rstrip("\n").split("\t")
         for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
-assert all(len(r) == 11 for r in rows), rows
+# FR-025 widened this row to 17; columns 7-11, the ones this case
+# reads, did not move.
+assert all(len(r) == 17 for r in rows), rows
 by_cmd = {}
 for r in rows:
     by_cmd.setdefault(r[7], set()).add(r[6])

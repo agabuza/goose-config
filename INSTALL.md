@@ -41,6 +41,7 @@ install -Dm755 libexec/gsp-freeze ~/.local/libexec/gsp-freeze
 install -Dm755 libexec/gsp-metrics ~/.local/libexec/gsp-metrics
 install -Dm755 libexec/gsp-models ~/.local/libexec/gsp-models
 install -Dm755 libexec/gsp-observe ~/.local/libexec/gsp-observe
+install -Dm755 libexec/gsp-owner ~/.local/libexec/gsp-owner
 install -Dm755 libexec/gsp-quota ~/.local/libexec/gsp-quota
 install -Dm755 libexec/gsp-receipts ~/.local/libexec/gsp-receipts
 install -Dm755 libexec/gsp-recipe-lint ~/.local/libexec/gsp-recipe-lint
@@ -51,6 +52,7 @@ install -Dm755 libexec/gsp-skeptic ~/.local/libexec/gsp-skeptic
 install -Dm755 libexec/gsp-spec-index ~/.local/libexec/gsp-spec-index  # py3.9+
 install -Dm755 libexec/gsp-status-prs ~/.local/libexec/gsp-status-prs
 install -Dm755 libexec/gsp-telemetry ~/.local/libexec/gsp-telemetry
+install -Dm755 libexec/gsp-tokens ~/.local/libexec/gsp-tokens
 install -Dm755 libexec/gsp-usage ~/.local/libexec/gsp-usage
 install -Dm755 libexec/gsp-verdict ~/.local/libexec/gsp-verdict
 install -Dm644 libexec/metrics-thresholds.yaml \
@@ -80,6 +82,8 @@ install -Dm755 skills/gsp-operator/scripts/state-regen \
   ~/.claude/skills/gsp-operator/scripts/state-regen
 install -Dm644 recipes/PROSE_RULE.md \
   ~/.config/goose/recipes/PROSE_RULE.md
+install -Dm644 recipes/SEVERITY_RUBRIC.md \
+  ~/.config/goose/recipes/SEVERITY_RUBRIC.md
 install -Dm644 recipes/schemas/review-response.schema.json \
   ~/.config/goose/recipes/schemas/review-response.schema.json
 install -Dm644 recipes/templates/spec-skeleton.md \

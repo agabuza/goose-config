@@ -59,9 +59,9 @@ its directory's `decisions/`; its history is in `changes/`.
 - **ENS-GSP-AMEND-001** (Proposed) — `features/post-ready-amendment-rounds/`
   `GSP_POST_READY_AMENDMENT_ROUNDS_SPECIFICATION.md`: Light AMENDMENT rounds
   after READY; `gsp decide`.
-- **ENS-GSP-OWNER-001** (Deprecated) — `features/owner-state-digest/`
+- **ENS-GSP-OWNER-001** (Proposed) — `features/owner-state-digest/`
   `GSP_OWNER_STATE_DIGEST_SPECIFICATION.md`: Derived owner states, gsp-managed
-  PR labels, and the cross-PR `gsp waiting` digest.
+  PR labels, the cross-PR `gsp waiting` digest, and owner notification (§10).
 - **ENS-GSP-CHECK-001** (Proposed) — `features/recipe-check-classification/`
   `GSP_RECIPE_CHECK_CLASSIFICATION_SPECIFICATION.md`: Deterministic code for
   countable recipe checks; models only for judgement (#37).
@@ -135,6 +135,14 @@ its directory's `decisions/`; its history is in `changes/`.
   from one `gh pr list` call, written before the status file's `DONE`
   line; and an open PR with no gsp case file or receipt flagged. Read
   it before adding a write at lane end, or a second `gh` call to one.
+- **ENS-GSP-ISO-001** (Accepted) — `features/lane-isolation/`
+  `GSP_LANE_ISOLATION_SPECIFICATION.md`: What a lane's process may
+  read, write and reach, in two phases — the host's skills, plugins,
+  hooks and user settings out of a `claude-acp` lane, then a bubblewrap
+  sandbox around the whole lane process with a confined write set, a
+  denied credential set and a default-deny egress allowlist. Read it
+  before changing `goose_run`'s `run_env` block or what a lane may
+  touch outside its own worktree.
 
 ## 3. House rules
 

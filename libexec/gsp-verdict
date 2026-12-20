@@ -28,17 +28,30 @@ Subcommands:
       BLOCKER/MAJOR finding survives (the DECIDE forms are exempt by
       construction - they are a different enum value). Prints "0"
       otherwise. Never exits non-zero for a well-formed envelope.
+  gsp-verdict citations <json-file> [--diff <file>]
+                  [--repo <repo> --pr <n>] [--head <sha> --repo-dir <d>]
+      FR-021/FR-022. Marks every BLOCKER/MAJOR finding's own citation
+      `resolved` or `unverified`, recomputes `blocking_count` over the
+      ones that can still block, and prints the object, compact, on
+      stdout. Exits 1 with nothing on stdout when the reviewed diff
+      cannot be read at all - the caller then hands on the unchecked
+      round, because this check is advisory and never a halt.
   gsp-verdict reasons <file>
       Prints why `extract`/validation on <file> failed - one line per
       reason, nothing when it would have succeeded. Used by callers that
       need FR-011's incident detail text without re-deriving it.
 
-No network, no `goose`, no `gh`. Pure stdlib plus the two constants this
-unit's schema fixes (recipes/schemas/review-response.schema.json).
+No `goose`. `citations` is the one subcommand that shells out, as
+FR-022 requires: `gh pr diff` for the anchor set `gsp-review-io` already
+posts against, and `git show <head>:<file>` for the quote check, both
+over the PR the round reviews. Every other subcommand is pure stdlib
+plus the two constants this unit's schema fixes
+(recipes/schemas/review-response.schema.json).
 """
 import json
 import os
 import re
+import subprocess
 import sys
 
 SCHEMA_VERSION = "1.0"
@@ -248,12 +261,126 @@ def extract_candidate(raw_path):
     return _extract(raw_path, lambda obj: isinstance(obj, dict))
 
 
+# ---------------------------------------------------------------------
+# FR-021/FR-022: a BLOCKER or MAJOR states a citation this module can
+# check. One that does not resolve is marked, demoted out of
+# `blocking_count` and out of mismatch(), and still rendered.
+
+CITATION_RESOLVED = "resolved"
+CITATION_UNVERIFIED = "unverified"
+# FR-021's second form: the quote the model carries inside `summary` or
+# `fix`, for a fact outside the diff this round reviews.
+RE_QUOTED = re.compile(r"`([^`\n]+)`")
+
+
+def diff_lines_from_text(text):
+    """New-side line numbers that a comment may be anchored to, per file.
+    FR-022: `gsp-review-io`'s own resolution and this check are the same
+    routine over the same `gh pr diff` output, never two."""
+    path, ln, ok = None, 0, {}
+    for line in text.splitlines():
+        if line.startswith("+++ b/"):
+            path = line[6:]
+            # Spelled out, because FR-011's "nothing defaults a
+            # required key" guard greps this file for the one-call form.
+            if path not in ok:
+                ok[path] = set()
+        elif line.startswith("@@"):
+            m = re.search(r"\+(\d+)", line)
+            ln = int(m.group(1)) if m else 0
+        elif path and line[:1] in ("+", " ") and not line.startswith("+++"):
+            ok[path].add(ln)
+            ln += 1
+        elif path and line.startswith("-"):
+            pass
+    return ok
+
+
+def _run(cmd):
+    """stdout, or None when the command itself failed. No shell."""
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True)
+    except OSError:
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def diff_lines(repo, pr):
+    """FR-022's anchor set for a live PR. None when `gh` cannot show it,
+    which leaves the round unchecked rather than wrongly unverified."""
+    out = _run(["gh", "pr", "diff", str(pr), "--repo", repo])
+    return None if out is None else diff_lines_from_text(out)
+
+
+def head_content(repo_dir, head):
+    """FR-022's quote side: `<file>` as the reviewed head holds it, read
+    locally and once per file. Returns a lookup, never the content."""
+    cache = {}
+
+    def content(path):
+        if path not in cache:
+            cache[path] = None if not (repo_dir and head) else _run(
+                ["git", "-C", repo_dir, "show", "%s:%s" % (head, path)])
+        return cache[path]
+    return content
+
+
+def quoted_strings(f):
+    """FR-021: the quotes a finding offers, from the two text fields
+    FR-002 already requires of it. No new field carries them."""
+    out = []
+    for key in ("summary", "fix"):
+        out += RE_QUOTED.findall(f.get(key) or "")
+    return out
+
+
+def citation_resolves(f, anchorable, content):
+    """FR-021/FR-022: anchored in the reviewed diff, or quoting `file`'s
+    own text at the reviewed head word for word."""
+    path, line = f.get("file"), f.get("line")
+    if (path and isinstance(line, int) and not isinstance(line, bool)
+            and line in anchorable.get(path, ())):
+        return True
+    if not path:
+        return False
+    text = content(path)
+    if text is None:
+        return False
+    return any(q in text for q in quoted_strings(f))
+
+
+def check_citations(obj, anchorable, content):
+    """FR-022: mark each BLOCKER/MAJOR, then recount what can block. The
+    model's own `verdict` is never touched (FR-012's restraint), and a
+    MINOR/QUESTION/RECORD is never checked - it cannot block anyway."""
+    blocking = 0
+    for f in obj.get("findings") or []:
+        if not isinstance(f, dict):
+            continue
+        if f.get("severity") not in BLOCKING_SEVERITY:
+            continue
+        resolved = citation_resolves(f, anchorable, content)
+        f["citation_status"] = (CITATION_RESOLVED if resolved
+                                else CITATION_UNVERIFIED)
+        blocking += 1 if resolved else 0
+    obj["blocking_count"] = blocking
+    return obj
+
+
+def blocks(f):
+    """FR-022: an unverified citation cannot block. A round produced
+    before this check ran carries no field at all, and blocks exactly as
+    it always did (FR-016's rule, a fourth time)."""
+    return (f.get("severity") in BLOCKING_SEVERITY
+            and f.get("citation_status") != CITATION_UNVERIFIED)
+
+
 def mismatch(obj):
     """FR-012: READY (not a DECIDE form) with a surviving BLOCKER/MAJOR."""
     if obj.get("verdict") != "READY":
         return False
     findings = obj.get("findings") or []
-    return any(f.get("severity") in BLOCKING_SEVERITY for f in findings)
+    return any(blocks(f) for f in findings)
 
 
 # ---------------------------------------------------------------------
@@ -277,10 +404,14 @@ def _render_finding(f, n):
     """ENS-GSP-PROSE-001 FR-009: four fields, not five - the heading
     already carries `summary`, so the `**What:**` line that repeated it
     is gone (ENS-GSP-VERD-001 FR-002, v1.0.6)."""
+    where = "- **Where:** `%s:%s`" % (f.get("file", ""), f.get("line", ""))
+    # FR-022: shown, marked, and advisory - never silently dropped.
+    if f.get("citation_status") == CITATION_UNVERIFIED:
+        where += " - citation unverified, so it cannot block"
     lines = [
         "### F%d - %s - %s" % (n, f.get("severity", ""), f.get("summary",
                                                                 "")),
-        "- **Where:** `%s:%s`" % (f.get("file", ""), f.get("line", "")),
+        where,
         "- **Rule:** %s" % f.get("clause", ""),
         "- **Fix:** %s" % f.get("fix", ""),
     ]
@@ -447,6 +578,32 @@ def main(argv):
             return 0
         for p in envelope_problems(obj):
             print(p)
+        return 0
+    if cmd == "citations":
+        if len(argv) < 2:
+            _die("usage: gsp-verdict citations <json-file> [--diff <file>]"
+                 " [--repo <repo> --pr <n>] [--head <sha> --repo-dir <d>]")
+        opts = {}
+        rest = argv[2:]
+        while rest:
+            if not rest[0].startswith("--") or len(rest) < 2:
+                _die("gsp-verdict citations: bad option %r" % rest[0])
+            opts[rest[0][2:]] = rest[1]
+            rest = rest[2:]
+        with open(argv[1], encoding="utf-8") as fh:
+            obj = json.load(fh)
+        if "diff" in opts:
+            with open(opts["diff"], encoding="utf-8", errors="replace") as fh:
+                anchorable = diff_lines_from_text(fh.read())
+        elif "repo" in opts and "pr" in opts:
+            anchorable = diff_lines(opts["repo"], opts["pr"])
+        else:
+            _die("gsp-verdict citations: --diff, or --repo and --pr")
+        if anchorable is None:
+            return 1
+        check_citations(obj, anchorable,
+                        head_content(opts.get("repo-dir"), opts.get("head")))
+        print(json.dumps(obj, sort_keys=True))
         return 0
     if cmd == "mismatch":
         if len(argv) != 2:

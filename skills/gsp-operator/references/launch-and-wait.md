@@ -47,6 +47,11 @@ nor a receipt. `GSP_OBSERVE=off` removes the observation;
 `GSP_OBSERVE_TIMEOUT` bounds it (default 20 seconds). Neither ever
 changes those two lines or the lane's own exit status.
 
+After the `DONE` line the observer fires `GSP_NOTIFY_HOOK` once for
+that lane end, where the owner set one (ENS-GSP-OBS-001 FR-012). It is
+after the line the wait returns on, so it delays no wait, and a hook
+that fails is abandoned rather than retried.
+
 ## Concurrency
 
 Two lanes that both run `impl` against one `GSP_MAIN` are staggered:
