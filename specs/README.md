@@ -135,6 +135,14 @@ its directory's `decisions/`; its history is in `changes/`.
   from one `gh pr list` call, written before the status file's `DONE`
   line; and an open PR with no gsp case file or receipt flagged. Read
   it before adding a write at lane end, or a second `gh` call to one.
+- **ENS-GSP-ISO-001** (Accepted) — `features/lane-isolation/`
+  `GSP_LANE_ISOLATION_SPECIFICATION.md`: What a lane's process may
+  read, write and reach, in two phases — the host's skills, plugins,
+  hooks and user settings out of a `claude-acp` lane, then a bubblewrap
+  sandbox around the whole lane process with a confined write set, a
+  denied credential set and a default-deny egress allowlist. Read it
+  before changing `goose_run`'s `run_env` block or what a lane may
+  touch outside its own worktree.
 
 ## 3. House rules
 

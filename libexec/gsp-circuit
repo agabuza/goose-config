@@ -298,20 +298,20 @@ def cmd_record(args: argparse.Namespace) -> int:
         print("%s\t-\tno-circuit (%s)" % (key, cls))
         return 0
     prev = data.get(key) if isinstance(data.get(key), dict) else {}
-    # FR-031: a parsed reset governs its entry alone. A failure of any
-    # other class while that reset is still ahead moves nothing - not
-    # `until`, not `source`, not the count - so one entry never runs
-    # two cooldown clocks at once. Once the reset passes, the next
-    # failure escalates from the count this entry already carries.
-    if cls != RESET_CLASS and prev.get("source") == "reset":
-        held = _entry_until(prev)
-        if held is not None and held.timestamp() > args.now:
-            print("%s\t%s\treset (held)" % (key, prev.get("until")))
-            return 0
     # FR-029: the upstream's words are read for a reset only on the one
     # class that states one; every other class's text is ignored here
     # rather than trusted not to contain a timestamp.
     until = parse_reset(args.text if cls == RESET_CLASS else "", args.now)
+    # FR-031: a parsed reset governs its entry alone. A failure that
+    # states no reset of its own, while that reset is still ahead,
+    # moves nothing - not `until`, not `source`, not the count - so one
+    # entry never runs two cooldown clocks at once. Once the reset
+    # passes, the next failure escalates from the count already there.
+    if until is None and prev.get("source") == "reset":
+        held = _entry_until(prev)
+        if held is not None and held.timestamp() > args.now:
+            print("%s\t%s\treset (held)" % (key, prev.get("until")))
+            return 0
     # The count never resets on a refusal, including one recorded while
     # the previous cooldown is still running: FR-002 escalates per
     # CONSECUTIVE failure, not per expired window - which is also what
