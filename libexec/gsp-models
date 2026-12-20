@@ -14,7 +14,7 @@ Entries are keyed `"<provider>/<model>"`, the same convention
 and this host's own ledger holds one model name served by two different
 providers at two different tiers, so `model` alone cannot be the key.
 
-Each entry carries exactly eight fields:
+Each entry carries exactly eight required fields:
 
     tier                    one of FRONTIER HEAVY STANDARD ECONOMY LOCAL
     rate_known              bool
@@ -36,6 +36,25 @@ Each entry carries exactly eight fields:
                             not share. Read by the reviewer-
                             independence guard and by nothing in the
                             cost or tier arithmetic.
+
+ENS-GSP-TELE-001 FR-028 accepts four more, apart from the eight above.
+They are OPTIONAL: an entry nobody has cited a sticker price for omits
+all four, and only these four names are accepted beyond the eight.
+
+    list_price_per_1m_input        number, or null when nobody has
+    list_price_per_1m_output       cited one
+    list_price_per_1m_cache_read
+    list_price_source              citation string, non-null iff at
+                                   least one of the three rates is
+
+These are the vendor's PUBLISHED STICKER RATE, which is a different
+fact from the marginal plan cost the `cost_per_1m_*` fields hold at 0
+for every subscription entry. They are read only by
+`libexec/gsp-tokens`, to value one attempt's tokens as the NOTIONAL
+`cost_notional` of FR-025's widened row - never by `gsp usage`, whose
+"known cost" stays `usage_ledger.cost` and nothing else (FR-014,
+OD-GSP-TELE-001-001). `cache_write_tokens` is priced by no field here,
+which is deliberate: specification 5 excludes it.
 
 `rate_known: false` with null costs is the honest entry for a
 pay-per-token model nobody has cited a dated price for yet; FR-014 keeps
@@ -70,9 +89,21 @@ import sys
 TIERS = ("FRONTIER", "HEAVY", "STANDARD", "ECONOMY", "LOCAL")
 COST_FIELDS = ("cost_per_1m_input", "cost_per_1m_output",
                "cost_per_1m_cache_read")
+# ENS-GSP-TELE-001 FR-028: the published list price, apart from the
+# marginal plan rate COST_FIELDS holds. Additive - every field above
+# keeps its meaning, its type rule and its already-shipped acceptance.
+LIST_FIELDS = ("list_price_per_1m_input", "list_price_per_1m_output",
+               "list_price_per_1m_cache_read")
 FIELDS = ("tier", "rate_known") + COST_FIELDS + ("served_on_plan",
                                                  "cost_source",
                                                  "family")
+# FR-028 widens the strict EXTRA-field rejection to accept the four
+# list-price names and nothing else. It does not widen FIELDS itself:
+# the eight above stay the required set, so every entry already
+# written - and every fixture that pins one of them - keeps its
+# already-shipped acceptance unchanged, and an entry nobody has cited
+# a sticker price for simply omits all four.
+ACCEPTED = FIELDS + LIST_FIELDS + ("list_price_source",)
 
 # tier labels for a ledger row the registry cannot classify (FR-005).
 # Never "?": a reader has to be able to tell "the registry has a gap"
@@ -111,7 +142,7 @@ def validate(data: object) -> dict:
         if missing:
             problems.append("%s missing %s" % (where, ", ".join(missing)))
             continue
-        extra = sorted(set(entry) - set(FIELDS))
+        extra = sorted(set(entry) - set(ACCEPTED))
         if extra:
             problems.append("%s unknown field(s) %s"
                             % (where, ", ".join(extra)))
@@ -157,6 +188,34 @@ def validate(data: object) -> dict:
             problems.append("%s family is not a string" % where)
         elif not fam.strip():
             problems.append("%s family is empty" % where)
+        # ENS-GSP-TELE-001 FR-028: the list price. A rate is a number or
+        # null; the citation is non-null if and ONLY if at least one
+        # rate is, so a priced entry can never arrive without saying who
+        # published the price and a null-priced entry can never carry a
+        # citation for a price it does not hold. The `rate_known`
+        # coupling above is deliberately NOT reused: that field speaks
+        # for the marginal plan rate, and an entry may well have a
+        # citable sticker price with no citable plan rate, or the
+        # reverse.
+        cited = False
+        for field in LIST_FIELDS:
+            v = entry.get(field)
+            if v is not None and not _is_number(v):
+                problems.append("%s %s is neither a number nor null"
+                                % (where, field))
+                continue
+            if v is not None:
+                cited = True
+        lsrc = entry.get("list_price_source")
+        if lsrc is not None and not isinstance(lsrc, str):
+            problems.append("%s list_price_source is neither a string nor "
+                            "null" % where)
+        elif cited and (lsrc is None or not lsrc.strip()):
+            problems.append("%s has a list price but no list_price_source"
+                            % where)
+        elif not cited and lsrc is not None:
+            problems.append("%s has no list price but list_price_source is "
+                            "%r" % (where, lsrc))
     if problems:
         raise RegistryError("\n".join(problems))
     return data
@@ -215,6 +274,11 @@ def cmd_lint(args: argparse.Namespace) -> int:
     except RegistryError as exc:
         print("model registry invalid:\n%s" % exc, file=sys.stderr)
         return 1
+    # The wording is pinned by ENS-GSP-INDEP-001's own case
+    # (tests/independence:186-189) and FR-028 leaves the eight required
+    # fields and their already-shipped acceptance unchanged, so it stays
+    # exactly as it was: the four list-price names FR-028 accepts are
+    # optional and are not part of this count.
     print("%s: %d entries, all eight fields present and consistent"
           % (args.registry, len(registry)))
     return 0

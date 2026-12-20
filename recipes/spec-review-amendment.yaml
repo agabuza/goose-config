@@ -1,4 +1,4 @@
-version: 1.1.0
+version: 1.2.0
 title: Specification Reviewer (amendment)
 description: >-
   Light post-READY round for a spec-only PR whose last acknowledged head
@@ -67,6 +67,13 @@ parameters:
     description: >-
       The universal prose rule, filled by gsp from
       recipes/PROSE_RULE.md (ENS-GSP-PROSE-001 FR-002)
+  - key: severity_rubric
+    input_type: string
+    requirement: optional
+    default: "not supplied - read recipes/SEVERITY_RUBRIC.md yourself."
+    description: >-
+      The severity rubric, filled by gsp from
+      recipes/SEVERITY_RUBRIC.md (ENS-GSP-VERD-001 FR-019)
   - key: constitution
     input_type: string
     requirement: optional
@@ -148,12 +155,13 @@ instructions: |
   the round that reached `ready_ack`, and a delta this small and this
   section-contained has not reopened them.
 
-  SEVERITY, BUNDLING, OWNER, ROUND BUDGET, WHAT NOT TO REPORT, LENGTH
-  BUDGET: identical to the full `spec-review` recipe's own rules.
-  Advisory findings never change the verdict; BLOCKER is a reading under
-  which an implementer could not comply; MAJOR is wrong under the
-  natural reading; file one OWNER finding for anything the answer is the
-  owner's, never argued or graded. If the round number given in the
+  SEVERITY - the rubric below. The test here is the full `spec-review`
+  recipe's own: BLOCKER is a reading under which an implementer could
+  not comply, MAJOR is wrong under the natural reading. BUNDLING, OWNER,
+  ROUND BUDGET, WHAT NOT TO
+  REPORT, LENGTH BUDGET: identical to that recipe's rules too. File one
+  OWNER finding for anything the answer is the owner's, never argued or
+  graded. If the round number given in the
   final section is 3 or more AND a BLOCKER or MAJOR survives, the verdict
   line adds ` - DECIDE` - only ever to an `ISSUES:` verdict. A `READY`
   verdict never carries ` - DECIDE`: nothing blocking survives, so there
@@ -174,8 +182,9 @@ prompt: |
   HOUSE RULES (the constitution; gsp fills this from the corpus):
   {{ constitution | indent(2) }}
 
-  PROSE RULE (recipes/PROSE_RULE.md; gsp fills this - the one copy):
+  PROSE RULE and SEVERITY RUBRIC (gsp fills both - the one copy of each):
   {{ prose_rule | indent(2) }}
+  {{ severity_rubric | indent(2) }}
 
   Required reading: {{ reading | indent(2) }}
   Focus: {{ focus }}

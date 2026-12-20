@@ -22,6 +22,9 @@ render helpers), instead of `split_findings()`'s regex slice of the `.md`
 text. `fetch` gains the same "prefer the local JSON when a local round
 file for the fetched round still exists" check, given a 3rd `<cache-dir>`
 argument - omitted (or no matching local file), it runs exactly as before.
+
+ENS-GSP-VERD-001 FR-022: `diff_lines()` parses through `gsp-verdict`,
+the one routine the citation check uses too.
 """
 import importlib.machinery
 import importlib.util
@@ -63,21 +66,13 @@ def gh(*args, inp=None):
 
 
 def diff_lines(repo, pr):
-    """New-side line numbers that a comment may be anchored to, per file."""
-    out, path, ln, ok = gh("pr", "diff", str(pr), "--repo", repo), None, 0, {}
-    for line in out.splitlines():
-        if line.startswith("+++ b/"):
-            path = line[6:]
-            ok.setdefault(path, set())
-        elif line.startswith("@@"):
-            m = re.search(r"\+(\d+)", line)
-            ln = int(m.group(1)) if m else 0
-        elif path and line[:1] in ("+", " ") and not line.startswith("+++"):
-            ok[path].add(ln)
-            ln += 1
-        elif path and line.startswith("-"):
-            pass
-    return ok
+    """New-side line numbers that a comment may be anchored to, per file.
+    ENS-GSP-VERD-001 FR-022: the parser itself now lives in gsp-verdict,
+    so this posting path and the citation check resolve identically."""
+    if GV is None:
+        sys.exit("gsp-review-io: libexec/gsp-verdict is missing - it owns "
+                 "the diff parser (ENS-GSP-VERD-001 FR-022)")
+    return GV.diff_lines_from_text(gh("pr", "diff", str(pr), "--repo", repo))
 
 
 def split_findings(text):
