@@ -31,7 +31,9 @@ Five rules hold everywhere below.
   * Free (FR-009). No model call, no socket, no `gh`, and no registry
     rate is ever multiplied against a token count
     (ENS-GSP-TELE-001 FR-014). The one subprocess is
-    `libexec/gsp-calibration --capped-rate`, which is local.
+    `libexec/gsp-calibration --capped-rate`, which is local. Family E
+    reads a merge timestamp `gsp receipts sync` already put on disk
+    (§3.5) and makes no call of its own to refresh it (FR-032).
   * `null` with a reason, never `0` (FR-017). A metric whose source is
     missing, refused or unreachable carries `value: null` and a
     `null_reason` naming which source and why. It is never rendered as
@@ -87,6 +89,24 @@ HALT_RE = re.compile(r"=== HALTED:.*made no commit")
 CORR_COLUMNS = ("correlation_key", "correlation_id", "gsp_correlation_key",
                 "gsp_run_id", "run_id")
 
+# ENS-GSP-TELE-001 FR-015/FR-017: the five correlation fields a
+# `fallback.log` or `run-*.ledger` row appends AFTER the six it always
+# had, in the order `corr_fields()` fixes (bin/gsp:150-153) - run id,
+# command, PR, round, session. Column 9 is the PR, which is the column
+# family E reads (FR-032, §5.4). A row written before that amendment
+# has six fields and `read_rows` pads the rest; a run that resolved no
+# PR number carries bin/gsp:113's `-`, which is not a PR and is why
+# `E1` measures from the first review lane and never from the `impl`
+# or `specpr` call that opened the PR (§7).
+CORR_COLS = 11
+CORR_PR_COL = 8
+# §3.5: the receipt ENS-GSP-PROV-001 FR-004..FR-007 writes per SPEC PR
+# and `gsp receipts sync` refreshes. The number in the name is the
+# spec PR; `implementation_pr` and `implementation_merged_at` are the
+# other end of the chain `E2` and `E3` read.
+RECEIPT_RE = re.compile(r"^build-pr(\d+)\.receipt$")
+HOUR = 3600.0
+
 # FR-013: a rung that never ran. bin/gsp:2180 and 2192 write the first
 # two through quota_log and bin/gsp:1742 the third through
 # indep_log_drop; none of them is an attempt, so none is in A1's or
@@ -133,9 +153,14 @@ SHAPES = {
     "D2": ("scalar", None),
     "D3": ("scalar", None),
     "D4": ("scalar", None),
+    # §5.4 family E: the same three component names `C1` carries, on
+    # the basis `hours (wall-clock)` (FR-032).
+    "E1": ("distribution", ("p50", "p90", "max")),
+    "E2": ("distribution", ("p50", "p90", "max")),
+    "E3": ("distribution", ("p50", "p90", "max")),
 }
 IDS = tuple(sorted(SHAPES))
-FAMILIES = ("A", "B", "C", "D")
+FAMILIES = ("A", "B", "C", "D", "E")
 OPS = ("min", "max", "min_delta_pct", "max_delta_pct",
        "max_delta_pct_baseline")
 SCOPES = ("overall", "per-role", "per-vendor")
@@ -437,6 +462,78 @@ def round_is_ready(path):
         if line.strip():
             return bool(READY_RE.match(line))
     return False
+
+
+def ready_rounds(rounds):
+    """Per PR that reached READY in the window, the lowest round that
+    carries that verdict, as (round, path, mtime).
+
+    One walk, two readers: `C1` counts the round number and `E1`/`E2`
+    measure from the same file's mtime (§5.4 family E), so the file is
+    located once rather than twice in two places that could drift.
+    """
+    best = {}
+    for pr, r, path, mt in rounds:
+        if not round_is_ready(path):
+            continue
+        if pr not in best or r < best[pr][0]:
+            best[pr] = (r, path, mt)
+    return best
+
+
+def pr_first_seen(cache):
+    """The earliest moment each PR appears in the ledger PR column.
+
+    §5.4 family E: `fallback.log` and every `run-*.ledger`, read for
+    column 9 alone (`CORR_PR_COL`). Deliberately NOT window-filtered -
+    the window bounds `E1`'s population (the PRs that reached READY in
+    it), never the moment that population is measured from, and a PR
+    that reached READY on a Monday may have had its first review lane
+    the Friday before. A PR whose rows were all archived into
+    `retro/ledger.tsv` has no row here at all and is excluded by that
+    absence, exactly as §5.4 states.
+    """
+    first = {}
+    paths = [os.path.join(cache, "fallback.log")]
+    paths += sorted(glob.glob(os.path.join(cache, "run-*.ledger")))
+    for path in paths:
+        for f in read_rows(path, CORR_COLS):
+            pr = f[CORR_PR_COL].strip()
+            if not pr.isdigit():
+                continue
+            ep = parse_iso(f[0])
+            if ep is None:
+                continue
+            key = int(pr)
+            if key not in first or ep < first[key]:
+                first[key] = ep
+    return first
+
+
+def receipts(cache):
+    """(spec_pr, fields) per `$CACHE/build-pr<spec-pr>.receipt` (§3.5).
+
+    A flat `key=value` file ENS-GSP-PROV-001 FR-004..FR-007 writes and
+    `gsp receipts sync` refreshes from its own batched `gh pr list`
+    elsewhere. By the time a snapshot reads it, it is a local read of a
+    fact already on disk - no `gh` call of this unit's own (FR-009),
+    and no write of any kind (FR-008). A receipt that is unreadable or
+    carries no `=` line at all contributes no pair and is excluded,
+    which is a hole in coverage and not a reason to take the snapshot
+    down.
+    """
+    out = []
+    for path in sorted(glob.glob(os.path.join(cache, "build-pr*.receipt"))):
+        m = RECEIPT_RE.match(os.path.basename(path))
+        if not m:
+            continue
+        fields = {}
+        for line in read_text(path).splitlines():
+            if "=" in line:
+                k, _, v = line.partition("=")
+                fields[k.strip()] = v.strip()
+        out.append((int(m.group(1)), fields))
+    return out
 
 
 def case_files(cache, start, end):
@@ -926,13 +1023,12 @@ def family_c(ctx):
     n_rounds = len(rounds)
 
     # C1: per PR that reached READY in the window, the lowest R whose
-    # round file carries a READY verdict.
-    ready = {}
-    for pr, r, path, _mt in rounds:
-        if round_is_ready(path) and (pr not in ready or r < ready[pr]):
-            ready[pr] = r
+    # round file carries a READY verdict. `ready_rounds` locates that
+    # file once for this metric and for family E, which measures from
+    # its mtime (§5.4).
+    ready = ctx["ready"]
     if ready:
-        vals = sorted(ready.values())
+        vals = sorted(r for r, _path, _mt in ready.values())
         out["C1"] = record({"p50": percentile(vals, 50),
                             "p90": percentile(vals, 90),
                             "max": max(vals)},
@@ -1134,6 +1230,137 @@ def family_d(ctx, fam_c):
     return out
 
 
+# ------------------------------------------------------------- family E
+def family_e(ctx):
+    """§5.4 family E, FR-032 - lead time.
+
+    Three wall-clock intervals in hours, over three sources this
+    specification already names elsewhere and no fourth file: the PR
+    column ENS-GSP-TELE-001 FR-015/FR-017 append to `fallback.log` and
+    `run-*.ledger`, the round files family C already reads, and the
+    receipts ledger §3.5 describes. Nothing here calls `gh` and
+    nothing here writes.
+
+    OD-GSP-METRICS-001-014 ships exactly these three ids and reserves
+    no fourth for the time-share split the 2026-12-16 brief named: a
+    future amendment that wants it opens its own FR under this family.
+    """
+    out = {}
+    ready = ctx["ready"]
+    first = ctx["pr_first_seen"]
+    start, end = ctx["start"], ctx["end"]
+
+    def dist(mid, hours, source, reason):
+        """§5.4: the same three component names `C1` uses, or `null`
+        whole with the reason naming which population was empty - never
+        an object of nulls (FR-030) and never a zero (FR-017)."""
+        if not hours:
+            return record(None, mid, source, "hours (wall-clock)", 0,
+                          reason)
+        return record({"p50": percentile(hours, 50),
+                       "p90": percentile(hours, 90),
+                       "max": max(hours)},
+                      mid, source, "hours (wall-clock)", len(hours))
+
+    # E1: first-lane-to-READY. Population: C1's own - every PR that
+    # reached READY in the window. Start: the earliest PR-tagged lane
+    # row. End: the mtime of the round file carrying that verdict.
+    #
+    # The start is the first REVIEW lane and never the implementation
+    # lane that opened the PR, because `impl` and `specpr`'s own author
+    # call resolve no PR number yet (TELE-001 FR-017) and so tag no
+    # row. §7 carries that as a named limitation and `source` says it
+    # here too, so a reader of the record is never told the metric
+    # measures something it does not.
+    src1 = ("fallback.log/run-*.ledger PR column + pr*-round*.md "
+            "(first review lane, not the impl lane - TELE-001 FR-017)")
+    hours, untagged = [], 0
+    for pr, (_r, _path, mt) in sorted(ready.items()):
+        began = first.get(pr)
+        if began is None:
+            # Every row for this PR was archived into retro/ledger.tsv
+            # before the snapshot ran. Excluded from `n`, counted as
+            # E1's own coverage figure and printed beside the metric -
+            # the rule A1/A2 already state (§5.4).
+            untagged += 1
+            continue
+        hours.append(round((mt - began) / HOUR, 4))
+    ctx["e1_untagged"] = untagged
+    if not ready:
+        reason1 = ("no round file in the window carries a READY verdict "
+                   "(E1's population is C1's)")
+    else:
+        reason1 = ("no PR that reached READY in the window carries a row "
+                   "in the ledger PR column (TELE-001 FR-015/FR-017)")
+    out["E1"] = dist("E1", hours, src1, reason1)
+
+    # E2: READY-to-merge, the owner wait. Population: every PR with a
+    # receipt whose `implementation_merged_at` falls in the window.
+    # Start: the same READY-verdict round-file mtime E1 uses, on the
+    # IMPLEMENTATION PR - the one that was merged. End: that timestamp.
+    # That start is looked up over every round file up to the window
+    # end (`ready_all`), not E1's window-bound `ready`: §5.4 bounds
+    # this population by the MERGE alone, and dropping a PR whose
+    # READY predates the window would drop the longest owner waits -
+    # exactly the cases the metric exists to catch.
+    #
+    # A merged PR with no receipt, or a receipt `gsp receipts sync` has
+    # not refreshed, has no local merge timestamp and is excluded. E2
+    # is null with that reason rather than computed over a partial
+    # population silently (§5.4, §7).
+    src2 = "pr*-round*.md mtime + build-pr*.receipt implementation_merged_at"
+    recs = receipts(ctx["cache"])
+    hours2, pairs = [], []
+    for spec_pr, f in recs:
+        impl = f.get("implementation_pr", "").strip()
+        merged = parse_iso(f.get("implementation_merged_at", ""))
+        if not impl.isdigit() or merged is None:
+            continue
+        if not in_window(merged, start, end):
+            continue
+        pairs.append((spec_pr, int(impl), merged))
+    ready_all = ctx["ready_all"]
+    for _spec_pr, impl_pr, merged in sorted(pairs):
+        got = ready_all.get(impl_pr)
+        if got is None:
+            continue
+        hours2.append(round((merged - got[2]) / HOUR, 4))
+    # The two populations fail for different reasons and say which:
+    # no receipt names a merge inside the window at all, or one does
+    # and the PR it names carries no READY round file at all.
+    if not pairs:
+        reason2 = ("no build-pr*.receipt carries an "
+                   "implementation_merged_at inside the window - a "
+                   "merged PR `gsp receipts sync` has not refreshed "
+                   "has no local merge timestamp (§7)")
+    else:
+        reason2 = ("no PR merged in the window carries a READY round "
+                   "file at all")
+    out["E2"] = dist("E2", hours2, src2, reason2)
+
+    # E3: spec-PR-to-implementation-PR-merge. The receipt chains
+    # `source_pr` to `implementation_pr`; the start is E1's own
+    # technique applied to the SPEC PR (the first spec-review lane, the
+    # same FR-017 exclusion), and the end is the same
+    # `implementation_merged_at` E2 reads. No new file and no gh call.
+    src3 = ("build-pr*.receipt source_pr/implementation_merged_at + "
+            "fallback.log/run-*.ledger PR column (spec PR)")
+    hours3 = []
+    for spec_pr, _impl_pr, merged in sorted(pairs):
+        began = first.get(spec_pr)
+        if began is None:
+            continue
+        hours3.append(round((merged - began) / HOUR, 4))
+    if not pairs:
+        reason3 = ("no build-pr*.receipt chains a spec PR to an "
+                   "implementation PR merged inside the window (§3.5)")
+    else:
+        reason3 = ("no spec PR of a pair merged in the window carries a "
+                   "row in the ledger PR column (TELE-001 FR-015/FR-017)")
+    out["E3"] = dist("E3", hours3, src3, reason3)
+    return out
+
+
 # ------------------------------------------------------------- coverage
 def coverage_of(metrics):
     """FR-018/§5.5: coverage is itself a metric.
@@ -1141,8 +1368,8 @@ def coverage_of(metrics):
     It is the answer to the one failure a metrics system fails silently
     at - a source moves, every metric over it goes `null`, and the
     snapshot still prints a table that looks fine. `computed` plus
-    `null` is 25 in every snapshot, because `metrics` holds exactly the
-    25 records FR-013..FR-016 fix.
+    `null` is 28 in every snapshot, because `metrics` holds exactly the
+    28 records FR-013..FR-016 and FR-032 fix.
     """
     computed = sum(1 for mid in IDS if metrics[mid]["value"] is not None)
     nulls = len(IDS) - computed
@@ -1283,6 +1510,7 @@ def build_context(args):
     # The two title-keyed sources are mapped through the recipe tree,
     # which §5.2 names as the one place both strings appear together.
     acp = acp_titles(args.cache, titles, start, end)
+    rounds = round_files(args.cache, start, end)
     return {"cache": args.cache, "db": args.db, "recipes": args.recipes,
             "calibration": args.calibration,
             "start": start, "end": end, "days": args.days,
@@ -1291,7 +1519,17 @@ def build_context(args):
             "fallback": fallback_rows(args.cache, start, end),
             "incidents": incident_rows(args.cache, start, end),
             "ledgers": run_ledgers(args.cache, start, end),
-            "rounds": round_files(args.cache, start, end),
+            "rounds": rounds,
+            # Located once for C1 and family E, which measure from the
+            # mtime of the very file C1 counts the round number of.
+            "ready": ready_rounds(rounds),
+            # E2's start lookup is NOT window-bound. Its population is
+            # the merges inside the window (§5.4 names exactly two
+            # exclusions: no receipt, or an unrefreshed one), and a PR
+            # merged on a Monday may have reached READY the Friday
+            # before - the same reason `pr_first_seen` reads whole.
+            "ready_all": ready_rounds(round_files(args.cache, 0.0, end)),
+            "pr_first_seen": pr_first_seen(args.cache),
             "cases": case_files(args.cache, start, end),
             "archived": archived_in_window(args.cache, start, end)}
 
@@ -1303,6 +1541,7 @@ def compute(ctx, thresholds):
     fam_c = family_c(ctx)
     metrics.update(fam_c)
     metrics.update(family_d(ctx, fam_c))
+    metrics.update(family_e(ctx))
     missing = [m for m in IDS if m not in metrics]
     if missing:
         raise AssertionError("FR-013..FR-016: %s absent" % missing)
@@ -1378,6 +1617,10 @@ def render_snapshot(snap, ctx=None, week=None):
     if ctx is not None and ctx.get("archived"):
         lines.append("A1/A2 coverage: %d row(s) in this window are in the "
                      "retro archive and excluded (FR-013)" % ctx["archived"])
+    if ctx is not None and ctx.get("e1_untagged"):
+        lines.append("E1 coverage: %d PR(s) reached READY in this window "
+                     "with no row left in the ledger PR column and are "
+                     "excluded (§5.4)" % ctx["e1_untagged"])
     lines.append("")
     lines.append("%-4s %-11s %-6s %s" % ("id", "basis", "n", "value"))
     for mid in IDS:

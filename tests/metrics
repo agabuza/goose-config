@@ -62,8 +62,11 @@ cat > "$MT/mkfix.py" <<'PYEOF'
 """Build a fixture $GSP_CACHE and a fixture sessions.db.
 
 The shapes are the live ones: `fallback.log` and `incidents.log` are
-bin/gsp:2340 and bin/gsp:218's six tab-separated columns, the run
-ledger is bin/gsp:2348's, `cap-invocations.jsonl` is
+bin/gsp:2340 and bin/gsp:218's six tab-separated columns - followed, on
+the two lane logs, by the five ENS-GSP-TELE-001 FR-015/FR-017 appends
+(`corr_fields()`, bin/gsp:150-153), whose third is the PR column family
+E reads - the run ledger is bin/gsp:2348's, the receipt is
+bin/gsp:8799-8803's flat key=value file, `cap-invocations.jsonl` is
 libexec/gsp-calibration:722-732's, the case file is
 libexec/gsp-case:19-21's, and the database carries the columns
 `gsp usage` and `--capped-rate` actually read.
@@ -79,6 +82,15 @@ cache, recipes, db, flavour = sys.argv[1:5]
 corr = sys.argv[5] if len(sys.argv) > 5 else ""
 now = time.time()
 within = now - 86400.0            # one day ago: inside every window here
+# §5.4 family E. Each PR's first REVIEW lane, before the round file it
+# is measured to, and all three still inside a seven-day window: the
+# spec PR eleven hours back, the implementation PR four, the second
+# reviewed PR two. The intervals these fix are written out in the
+# case below rather than recomputed there.
+lane90 = within - 11 * 3600.0
+lane100 = within - 4 * 3600.0
+lane101 = within - 2 * 3600.0
+merged100 = within + 3600.0
 
 
 def stamp(epoch):
@@ -97,30 +109,52 @@ def rows(rel, lines, mt=within):
     write(rel, "".join("\t".join(r) + "\n" for r in lines), mt)
 
 
+def cfields(pr, cmd="review"):
+    """ENS-GSP-TELE-001 FR-015's five fields, in `corr_fields()`'s own
+    order: run id, command, PR, round, session. `-` is bin/gsp:113's
+    CORR_UNKNOWN - what an `impl` or `specpr` author call writes,
+    because it has resolved no PR number yet (FR-017).
+    """
+    return ["r1", cmd, str(pr), "-", "-"]
+
+
 os.makedirs(cache, exist_ok=True)
 
 # fallback.log: the park and quota events A4 counts per vendor. The
 # three result words FR-013 takes out of A1 and A2 are counted here.
+# The PR column on three of them is also family E's start: PR 100's
+# earliest tagged row, PR 90's (the spec PR of the E3 chain), and one
+# row that resolved no PR at all, which is the `-` E1 must not read as
+# a PR number.
 rows("fallback.log", [
-    [stamp(within), "pr-review", "claude-acp/sonnet", "quota", "spent", "1"],
+    [stamp(lane100), "pr-review", "claude-acp/sonnet", "quota", "spent",
+     "1"] + cfields(100),
     [stamp(within), "pr-review", "claude-acp/sonnet", "defer-quota",
-     "deferred", "1"],
+     "deferred", "1"] + cfields(100),
     [stamp(within), "pr-fix", "chatgpt_codex/gpt", "skip-quota", "skipped",
-     "1"],
-    [stamp(within), "pr-review", "chatgpt_codex/gpt", "ok", "done", "1"],
+     "1"] + cfields("-", "impl"),
+    [stamp(within), "pr-review", "chatgpt_codex/gpt", "ok", "done",
+     "1"] + cfields(100),
+    [stamp(lane90), "spec-review", "chatgpt_codex/gpt", "ok", "done",
+     "1"] + cfields(90, "specreview"),
 ])
 
 # Twenty (run, role) groups for one role: nineteen answered on the first
 # rung, one on the second. A1 = 0.95, A2.rung_2_plus = 0.05 - both
 # inside the shipped limits, so the clean cache passes `check`.
 for i in range(20):
-    led = [[stamp(within), "pr-review", "chatgpt_codex/gpt", "ok", "done",
-            "4"]]
+    # The first ledger is PR 101's own first review lane (family E);
+    # the rest resolve no PR, which is the ordinary case and the one
+    # `pr_first_seen` must skip rather than key on `-`.
+    at = lane101 if i == 0 else within
+    tag = cfields(101) if i == 0 else cfields("-")
+    led = [[stamp(at), "pr-review", "chatgpt_codex/gpt", "ok", "done",
+            "4"] + tag]
     if i == 19:
         led = [[stamp(within), "pr-review", "claude-acp/sonnet",
-                "transient", "failed", "2"],
+                "transient", "failed", "2"] + cfields("-"),
                [stamp(within), "pr-review", "chatgpt_codex/gpt", "ok",
-                "done", "4"]]
+                "done", "4"] + cfields("-")]
     rows("run-r%02d.ledger" % i, led)
 
 if flavour == "breach":
@@ -165,6 +199,26 @@ write("case/pr100-escalation.md", "# round cap reached\n")
 inc = [[stamp(within), "4242", "round-cap", "pr100", "override",
         "raised to 6: the reviewer asked"]]
 rows("incidents.log", inc)
+
+# §3.5: the receipt ENS-GSP-PROV-001 writes per SPEC PR and
+# `gsp receipts sync` refreshes. Spec PR 90 -> implementation PR 100,
+# merged an hour after PR 100's READY round file - which is E2 - and
+# twelve hours after the spec PR's own first review lane, which is E3.
+# A second receipt with no `implementation_merged_at` is the unsynced
+# case both metrics must exclude rather than average in as a zero.
+write("build-pr90.receipt",
+      "source_pr=90\n"
+      "source_url=https://example.invalid/pull/90\n"
+      "spec=specs/features/x/SPEC.md\n"
+      "spec_id=ENS-X-001\n"
+      "status=merged\n"
+      "implementation_pr=100\n"
+      "implementation_merged_at=%s\n" % stamp(merged100))
+write("build-pr91.receipt",
+      "source_pr=91\n"
+      "spec=specs/features/y/SPEC.md\n"
+      "status=open\n"
+      "implementation_pr=102\n")
 
 # A command log with no halt line: D4 is a measured 0, not a null.
 write("define-fixture.log", "=== define: started ===\nall fine\n")
@@ -280,13 +334,14 @@ want = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()
 assert snap["thresholds_sha"] == want, snap["thresholds_sha"]' \
   "FR-003: thresholds_sha is not the sha256 of the thresholds file"
 
-# FR-013..FR-016, FR-030: all 25 ids, each a record and never a bare
-# number, each declaring one of §5.3's six shapes - and, where that
+# FR-013..FR-016, FR-030, FR-032: all 28 ids, each a record and never a
+# bare number, each declaring one of §5.3's six shapes - and, where that
 # shape carries a distribution, EXACTLY the component names §5.4 fixes.
 mtpy 'IDS = (["A%d" % i for i in range(1, 6)]
             + ["B%d" % i for i in range(1, 9)]
             + ["C%d" % i for i in range(1, 9)]
-            + ["D%d" % i for i in range(1, 5)])
+            + ["D%d" % i for i in range(1, 5)]
+            + ["E%d" % i for i in range(1, 4)])
 assert sorted(snap["metrics"]) == sorted(IDS), sorted(snap["metrics"])
 SHAPES = {
     "A2": ("rung_1", "rung_2", "rung_3_plus", "rung_2_plus"),
@@ -295,6 +350,9 @@ SHAPES = {
     "B6": ("p50", "p90"),
     "C1": ("p50", "p90", "max"),
     "C2": ("r2_over_r1", "r3_plus_over_prev", "max_ratio"),
+    "E1": ("p50", "p90", "max"),
+    "E2": ("p50", "p90", "max"),
+    "E3": ("p50", "p90", "max"),
 }
 WORDS = {"scalar", "distribution", "group:role", "group:vendor",
          "group:role/distribution", "group:vendor/distribution"}
@@ -357,6 +415,63 @@ assert m["D3"]["value"] == 3, m["D3"]
 assert m["D4"]["value"] == 0, m["D4"]' \
   "FR-013..FR-016: a metric does not hold the fixture's own figure"
 
+# FR-032/§5.4 family E: the three lead-time intervals the fixture was
+# built to produce, in hours, written out rather than recomputed.
+# E1 is two PRs - 100 at four hours from its first tagged lane row to
+# its READY round file, 101 at two - so the nearest-rank p50 is the
+# lower and the p90 the upper. E2 is PR 100 alone: one hour from that
+# same READY file to the receipt's `implementation_merged_at`. E3 is
+# the pair, measured from the SPEC PR's first review lane: twelve.
+mtpy 'm = snap["metrics"]
+assert m["E1"]["value"] == {"p50": 2.0, "p90": 4.0, "max": 4.0}, m["E1"]
+assert m["E1"]["n"] == 2, m["E1"]
+assert m["E2"]["value"] == {"p50": 1.0, "p90": 1.0, "max": 1.0}, m["E2"]
+assert m["E2"]["n"] == 1, m["E2"]
+assert m["E3"]["value"] == {"p50": 12.0, "p90": 12.0, "max": 12.0}, m["E3"]
+assert m["E3"]["n"] == 1, m["E3"]
+for mid in ("E1", "E2", "E3"):
+    rec = m[mid]
+    assert rec["shape"] == "distribution", (mid, rec)
+    assert rec["basis"] == "hours (wall-clock)", (mid, rec)
+# FR-004: each names the sources §5.4 gives it and no other.
+assert "PR column" in m["E1"]["source"], m["E1"]
+assert "pr*-round*.md" in m["E1"]["source"], m["E1"]
+assert "TELE-001 FR-017" in m["E1"]["source"], m["E1"]
+assert "build-pr*.receipt" in m["E2"]["source"], m["E2"]
+assert "pr*-round*.md" in m["E2"]["source"], m["E2"]
+assert "build-pr*.receipt" in m["E3"]["source"], m["E3"]
+assert "PR column" in m["E3"]["source"], m["E3"]' \
+  "FR-032: a lead-time interval does not hold the fixture's own figure"
+
+# FR-032/§5.4: the `-` PR column is not a PR. The fixture writes one
+# `impl` row and nineteen untagged ledgers carrying bin/gsp:113's
+# CORR_UNKNOWN, and E1's population is the two tagged PRs alone - a
+# reader that keyed on `-` would have a third member here.
+mtpy 'assert snap["metrics"]["E1"]["n"] == 2, snap["metrics"]["E1"]
+assert "E1 coverage" not in out, out' \
+  "FR-032: a CORR_UNKNOWN PR column was read as a PR number"
+
+# §5.4: a PR that reached READY in the window with every row of its own
+# archived out of the ledger is EXCLUDED from E1's n and reported as
+# E1's own coverage figure beside the metric - the rule A1/A2 state.
+# Dropping PR 101's tagged ledger is exactly that case.
+MTX="$MT/leadtime-archived"
+mkfix "$MTX" "$MT/leadtime-archived.db"
+rm -f "$MTX/run-r00.ledger"
+mth "$MTX" --db "$MT/leadtime-archived.db" snapshot
+(( MT_RC == 0 )) || fail "§5.4: the archived-row snapshot failed:
+$(cat "$MT/err")"; ok
+python3 - "$MTX/metrics/$MTWEEK.json" "$MT/out" <<'PYEOF' \
+  || fail "§5.4: the untagged PR is not excluded and reported"
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))["metrics"]
+out = open(sys.argv[2], encoding="utf-8").read()
+assert m["E1"]["n"] == 1, m["E1"]
+assert m["E1"]["value"] == {"p50": 4.0, "p90": 4.0, "max": 4.0}, m["E1"]
+assert "E1 coverage: 1 PR(s)" in out, out
+PYEOF
+ok
+
 # FR-013/FR-014/FR-015/FR-012: the four rows §3.3 shows are not
 # computable are `null` WITH the reason that clause gives - listed, so
 # they are known holes and not blind spots.
@@ -372,17 +487,147 @@ assert m["B8"]["shape"] == "scalar" and m["C4"]["shape"] == "scalar"' \
   "FR-017/FR-030: a known hole is not null with its reason and shape"
 
 # FR-018/§5.5: coverage counts whole records, overall and per family,
-# and computed plus null is 25 in every snapshot.
+# and computed plus null is 28 in every snapshot (FR-032 added three).
 mtpy 'cov = snap["coverage"]
 vals = [r["value"] for r in snap["metrics"].values()]
 assert cov["computed"] == sum(1 for v in vals if v is not None), cov
 assert cov["null"] == sum(1 for v in vals if v is None), cov
-assert cov["computed"] + cov["null"] == 25, cov
-assert abs(cov["pct"] - 100.0 * cov["computed"] / 25) < 0.05, cov
-assert sorted(cov["by_family"]) == ["A", "B", "C", "D"], cov
+assert cov["computed"] + cov["null"] == 28, cov
+assert abs(cov["pct"] - 100.0 * cov["computed"] / 28) < 0.05, cov
+assert sorted(cov["by_family"]) == ["A", "B", "C", "D", "E"], cov
 assert cov["by_family"]["D"] == 100.0, cov
+assert cov["by_family"]["E"] == 100.0, cov
 assert cov["by_family"]["A"] == 80.0, cov' \
   "FR-018: the coverage counts do not match the records"
+
+# ---------------------------------------------------------------------
+# FR-032, acceptance item 11: family E is computed from the three
+# sources this specification already names - the ledger PR column, the
+# round files and the receipts ledger - and from no fourth file.
+#
+# Asserted by fixture in both directions. A cache holding ONLY those
+# three computes all three ids; removing one of them takes exactly the
+# ids that read it to `null` with a reason, and leaves the others
+# standing. A reader that had quietly grown a fourth source would fail
+# the first half; one that shared a source it does not name would fail
+# the second.
+cat > "$MT/mkE.py" <<'PYEOF'
+"""A cache holding family E's three named sources and nothing else."""
+import datetime
+import os
+import sys
+import time
+
+cache, flavour = sys.argv[1:3]
+now = time.time()
+within = now - 86400.0
+lane90, lane100 = within - 11 * 3600.0, within - 4 * 3600.0
+merged = within + 3600.0
+
+
+def stamp(ep):
+    return datetime.datetime.fromtimestamp(ep).astimezone().isoformat()
+
+
+def write(rel, text, mt=within):
+    path = os.path.join(cache, rel)
+    os.makedirs(os.path.dirname(path) or cache, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.utime(path, (mt, mt))
+
+
+os.makedirs(cache, exist_ok=True)
+# 1. The ledger PR column (TELE-001 FR-015/FR-017, column 9).
+if flavour != "nopr":
+    rows = [[stamp(lane100), "pr-review", "x/y", "ok", "done", "1",
+             "r1", "review", "100", "-", "-"],
+            [stamp(lane90), "spec-review", "x/y", "ok", "done", "1",
+             "r1", "specreview", "90", "-", "-"]]
+    write("fallback.log",
+          "".join("\t".join(r) + "\n" for r in rows), lane100)
+# 2. The round files family C already reads. The `earlyready` flavour
+# stamps them ten days back - READY before the window opened, merged
+# inside it, which §5.4 keeps in E2's population and not in E1's.
+rmt = now - 10 * 86400.0 if flavour == "earlyready" else within
+write("pr100-round1.md", "# r1\n\n## Verdict\n\n`CHANGES REQUESTED`\n", rmt)
+write("pr100-round2.md", "# r2\n\n## Verdict\n\n`READY`\n", rmt)
+# 3. The receipts ledger (§3.5).
+if flavour != "noreceipt":
+    write("build-pr90.receipt",
+          "source_pr=90\nimplementation_pr=100\n"
+          "implementation_merged_at=%s\n" % stamp(merged))
+PYEOF
+mkE() {   # mkE <cache> <flavour>
+  rm -rf "$1"; mkdir -p "$1"
+  python3 "$MT/mkE.py" "$1" "$2" \
+    || fail "FR-032: the lead-time fixture $1 did not build"
+}
+# All three sources present: all three ids computed, over no other file.
+mkE "$MT/lt-full" full
+mth "$MT/lt-full" --db "$MT/absent.db" snapshot
+(( MT_RC == 0 )) || fail "FR-032: the lead-time snapshot failed:
+$(cat "$MT/err")"; ok
+python3 - "$MT/lt-full/metrics/$MTWEEK.json" <<'PYEOF' \
+  || fail "FR-032: family E is not computed from its three sources alone"
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))["metrics"]
+assert m["E1"]["value"] == {"p50": 4.0, "p90": 4.0, "max": 4.0}, m["E1"]
+assert m["E2"]["value"] == {"p50": 1.0, "p90": 1.0, "max": 1.0}, m["E2"]
+assert m["E3"]["value"] == {"p50": 12.0, "p90": 12.0, "max": 12.0}, m["E3"]
+PYEOF
+ok
+# The receipts ledger removed: E2 and E3 null with their reason, E1
+# untouched - it does not read that file.
+mkE "$MT/lt-noreceipt" noreceipt
+mth "$MT/lt-noreceipt" --db "$MT/absent.db" snapshot
+(( MT_RC == 0 )) || fail "FR-032: the receipt-less snapshot failed"; ok
+python3 - "$MT/lt-noreceipt/metrics/$MTWEEK.json" <<'PYEOF' \
+  || fail "FR-032: a missing receipt did not take E2 and E3 alone null"
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))["metrics"]
+assert m["E1"]["value"] == {"p50": 4.0, "p90": 4.0, "max": 4.0}, m["E1"]
+for mid in ("E2", "E3"):
+    assert m[mid]["value"] is None, (mid, m[mid])
+    assert m[mid]["null_reason"].strip(), mid
+    assert m[mid]["shape"] == "distribution", mid
+    assert m[mid]["n"] == 0, mid
+PYEOF
+ok
+# A READY round OUTSIDE the window, merged inside it: §5.4 bounds E2's
+# population by `implementation_merged_at` alone and names exactly two
+# exclusions (no receipt, an unrefreshed one), so the whole 217-hour
+# owner wait is measured. E1's population IS window-bound - it is C1's
+# - so it goes null, and E3 measures from the ledger and is unmoved.
+mkE "$MT/lt-early" earlyready
+mth "$MT/lt-early" --db "$MT/absent.db" snapshot
+(( MT_RC == 0 )) || fail "FR-032: the early-READY snapshot failed"; ok
+python3 - "$MT/lt-early/metrics/$MTWEEK.json" <<'PYEOF' \
+  || fail "FR-032: a READY round before the window dropped E2's own PR"
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))["metrics"]
+assert m["E2"]["value"] == {"p50": 217.0, "p90": 217.0, "max": 217.0}, m["E2"]
+assert m["E2"]["n"] == 1, m["E2"]
+assert m["E1"]["value"] is None, m["E1"]
+assert m["E3"]["value"] == {"p50": 12.0, "p90": 12.0, "max": 12.0}, m["E3"]
+PYEOF
+ok
+# The PR column removed: E1 and E3 null - both measure from it - and E2
+# untouched, because its start is a round file and its end a receipt.
+mkE "$MT/lt-nopr" nopr
+mth "$MT/lt-nopr" --db "$MT/absent.db" snapshot
+(( MT_RC == 0 )) || fail "FR-032: the column-less snapshot failed"; ok
+python3 - "$MT/lt-nopr/metrics/$MTWEEK.json" <<'PYEOF' \
+  || fail "FR-032: a missing PR column did not take E1 and E3 alone null"
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))["metrics"]
+assert m["E2"]["value"] == {"p50": 1.0, "p90": 1.0, "max": 1.0}, m["E2"]
+for mid in ("E1", "E3"):
+    assert m[mid]["value"] is None, (mid, m[mid])
+    assert "ledger PR column" in m[mid]["null_reason"], (mid, m[mid])
+    assert "FR-015/FR-017" in m[mid]["null_reason"], (mid, m[mid])
+PYEOF
+ok
 
 # FR-014/§0.3: B1 is the CALLED `--capped-rate`, not a second
 # arithmetic. The figure, its n and its source name that arm.
@@ -466,7 +711,7 @@ ok
 # The same cache without the column: null with the stated reason, and
 # every other metric unchanged - no metric may REQUIRE the key.
 mtpy 'assert snap["metrics"]["B8"]["null_reason"] == "no correlation key"
-assert snap["coverage"]["computed"] == 22, snap["coverage"]' \
+assert snap["coverage"]["computed"] == 25, snap["coverage"]' \
   "FR-012: the absent key is not a null with its reason"
 
 # ---------------------------------------------------------------------
@@ -481,19 +726,19 @@ mth "$MTE" --db "$MT/absent.db" snapshot
   || fail "FR-017: an empty cache did not produce a snapshot:
 $(cat "$MT/err")"; ok
 python3 - "$MTE/metrics/$MTWEEK.json" <<'PYEOF' \
-  || fail "FR-017: an empty cache did not yield 25 nulls with reasons"
+  || fail "FR-017: an empty cache did not yield 28 nulls with reasons"
 import json, sys
 snap = json.load(open(sys.argv[1], encoding="utf-8"))
-assert len(snap["metrics"]) == 25, len(snap["metrics"])
+assert len(snap["metrics"]) == 28, len(snap["metrics"])
 for mid, rec in sorted(snap["metrics"].items()):
     assert rec["value"] is None, (mid, rec)
     assert rec["value"] != 0, mid
     assert rec["null_reason"].strip(), mid
     assert rec["shape"], mid
 cov = snap["coverage"]
-assert cov == {"computed": 0, "null": 25, "pct": 0.0,
+assert cov == {"computed": 0, "null": 28, "pct": 0.0,
                "by_family": {"A": 0.0, "B": 0.0, "C": 0.0,
-                             "D": 0.0}}, cov
+                             "D": 0.0, "E": 0.0}}, cov
 PYEOF
 ok
 # FR-003: a snapshot needs no thresholds file; only `check` does. The
@@ -512,10 +757,11 @@ ok
 # ---------------------------------------------------------------------
 # FR-007/FR-020/FR-022/FR-031: `check`.
 #
-# The clean fixture was built to satisfy every one of the seventeen
-# shipped rows, so this case is also acceptance item 8: a row that did
-# not resolve to exactly one scalar would be a Fault and a non-zero
-# exit, not a silently skipped line.
+# The clean fixture was built to satisfy every one of the twenty
+# shipped rows - the seventeen the 2026-11-13 assessment stands behind
+# and family E's three (§5.6) - so this case is also acceptance item 8:
+# a row that did not resolve to exactly one scalar would be a Fault and
+# a non-zero exit, not a silently skipped line.
 mth "$MTC" check
 (( MT_RC == 0 )) || fail "FR-007: check on the clean fixture exited
 $MT_RC:
@@ -537,7 +783,7 @@ assert lines, "check printed no threshold line"
 for l in lines:
     assert "[UNRATIFIED]" in l, l
 rows = yaml.safe_load(open(sys.argv[2], encoding="utf-8"))["thresholds"]
-assert len(rows) == 17, len(rows)
+assert len(rows) == 20, len(rows)
 for row in rows:
     addr = row["id"] + ("." + row["select"] if row.get("select") else "")
     pat = re.escape(row["id"]) + r"(\[[^]]+\])?"
@@ -580,20 +826,20 @@ grep -q 'BREACH' "$MT/out" \
 
 # FR-018: a family at zero coverage is a breach in its own right, even
 # when no other threshold breached - one row per family, under the same
-# kind, carrying no id, scope or select. The empty cache is four.
+# kind, carrying no id, scope or select. The empty cache is five.
 mth "$MTE" --db "$MT/absent.db" check --breach-out "$MT/zero.tsv"
 (( MT_RC != 0 )) \
-  || fail "FR-018: a snapshot with four empty families exited 0"; ok
-[[ $(wc -l < "$MT/zero.tsv") -eq 4 ]] \
-  || fail "FR-018: $(wc -l < "$MT/zero.tsv") rows, wanted four families:
+  || fail "FR-018: a snapshot with five empty families exited 0"; ok
+[[ $(wc -l < "$MT/zero.tsv") -eq 5 ]] \
+  || fail "FR-018: $(wc -l < "$MT/zero.tsv") rows, wanted five families:
 $(cat "$MT/zero.tsv")"; ok
-for _f in A B C D; do
+for _f in A B C D E; do
   grep -q "coverage family $_f" "$MT/zero.tsv" \
     || fail "FR-018: family $_f at zero coverage wrote no row"
 done; unset _f; ok
-# FR-007: and not one of those four is a threshold breach - every
+# FR-007: and not one of those five is a threshold breach - every
 # threshold's metric is null, which FR-007 says is not a breach of it.
-grep -c 'BREACH' "$MT/out" | grep -qx 4 \
+grep -c 'BREACH' "$MT/out" | grep -qx 5 \
   || fail "FR-007: a null metric breached its own threshold"; ok
 
 # FR-020: a missing, unreadable or unparseable thresholds file halts
@@ -755,9 +1001,9 @@ os.makedirs(d, exist_ok=True)
 body = {"schema": 1, "generated_at": "x",
         "window": {"days": 7, "start": "a", "end": "b"},
         "thresholds_sha": None,
-        "coverage": {"computed": 0, "null": 25, "pct": 0.0,
+        "coverage": {"computed": 0, "null": 28, "pct": 0.0,
                      "by_family": {"A": 0.0, "B": 0.0, "C": 0.0,
-                                   "D": 0.0}},
+                                   "D": 0.0, "E": 0.0}},
         "metrics": {}}
 # Thirty older weeks, plus a very old one the baseline will name.
 names = ["20%02d-W%02d.json" % (10 + i // 52, 1 + i % 52)
@@ -1030,18 +1276,18 @@ done; unset _c
 # OD-GSP-METRICS-001-010: it takes the snapshot and THEN checks it, so a
 # breach reaches incidents.log - which is where `gsp incidents` already
 # looks - while the check's exit code dies with the detached process.
-# The cache above is empty and its database absent, so all four
+# The cache above is empty and its database absent, so all five
 # families are at zero coverage and FR-018 writes one row each.
 MTT="$MT/trig-build-pr"
 mtwait "$MTT/incidents.log" \
   || fail "FR-023: the detached run wrote no incident row"; ok
 _i=0
 while (( _i < 300 )); do
-  [[ $(awk -F'\t' '$3 == "metrics"' "$MTT/incidents.log" | wc -l) -ge 4 ]] \
+  [[ $(awk -F'\t' '$3 == "metrics"' "$MTT/incidents.log" | wc -l) -ge 5 ]] \
     && break
   sleep 0.1; _i=$(( _i + 1 ))
 done; unset _i
-[[ $(awk -F'\t' '$3 == "metrics"' "$MTT/incidents.log" | wc -l) -eq 4 ]] \
+[[ $(awk -F'\t' '$3 == "metrics"' "$MTT/incidents.log" | wc -l) -eq 5 ]] \
   || fail "OD-GSP-METRICS-001-010: the weekly run did not check:
 $(cat "$MTT/incidents.log")"; ok
 # FR-025: the detached process does not share the parent's run ledger
@@ -1206,11 +1452,11 @@ MT_DEST=$(install_home="$MT/home" source_dir="$MT/cfg" bash -c '
   || fail "FR-021: the thresholds landed at $MT_DEST, not beside the
 helpers - no new destination family is needed"; ok
 # FR-029: README.md and the operator skill's two references.
-grep -qF 'gsp metrics' "$repo/README.md" \
+grep -qF 'gsp metrics' "$repo/docs/REFERENCE.md" \
   || fail "FR-029: README.md does not name gsp metrics"; ok
 for _v in GSP_METRICS_AUTO GSP_METRICS_EVERY_DAYS \
           libexec/metrics-thresholds.yaml; do
-  grep -qF "$_v" "$repo/README.md" \
+  grep -qF "$_v" "$repo/docs/REFERENCE.md" \
     || fail "FR-029: README.md does not name $_v"
 done; unset _v; ok
 grep -qF 'gsp metrics' "$repo/skills/gsp-operator/references/pointers.md" \
@@ -1219,5 +1465,5 @@ grep -qF 'metrics-thresholds.yaml' \
   "$repo/skills/gsp-operator/references/gotchas.md" \
   || fail "FR-029: the skill's gotchas do not name the thresholds"; ok
 
-unset -f mkfix mth mtgsp mtpy mtstate mtbadrow mtwait mtnote
+unset -f mkfix mkE mth mtgsp mtpy mtstate mtbadrow mtwait mtnote
 unset MT_YAML MT_AUTO MT_DB MTENV MT_MODE MT_DEST MTPROG

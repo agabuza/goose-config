@@ -1,4 +1,4 @@
-version: 2.8.0
+version: 2.10.0
 title: PR Reviewer
 description: Review a GitHub PR against its governing specification and the repo house rules. Read-only, concise, round-budgeted. ENS-WORKFLOW-001 §2 step 6 (implementation round). Peer tier by default (Codex and DashScope rotate).
 extensions:
@@ -165,6 +165,11 @@ parameters:
     requirement: optional
     default: "not supplied - read recipes/PROSE_RULE.md yourself."
     description: The prose rule, from recipes/PROSE_RULE.md (FR-002)
+  - key: severity_rubric
+    input_type: string
+    requirement: optional
+    default: "not supplied - read recipes/SEVERITY_RUBRIC.md yourself."
+    description: The severity rubric, from recipes/SEVERITY_RUBRIC.md (FR-019)
   - key: constitution
     input_type: string
     requirement: optional
@@ -212,8 +217,8 @@ instructions: |
      plus the round responses. The case file below is an index, not evidence.
   4. The required reading below (gsp packs it); a clause outside it comes from
      `gsp reading pack`, never a whole file.
-  5. The GATE RESULT block below: run a gate yourself ONLY when a finding
-     needs a result it does not carry, sending that output to a file.
+  5. GATE RESULT below. The gate for the head under work has ALREADY RUN -
+     never re-run it in full; probe with one targeted command, to a file.
   6. Only then write.
 
   WHAT TO CHECK, in this order, stopping when the budget below is spent:
@@ -225,19 +230,13 @@ instructions: |
   d. RECORD: the §3.2 block is present and true (spec + version, quoted status
      line, route, files, gates); version rows, stale refs, counts, comments.
 
-  SEVERITY - one test, applied literally
+  SEVERITY - the rubric below, then one test, applied literally
   - BLOCKER: ships a wrong result to a user, or breaks a build gate. Name the
     input and the wrong output.
-  - MAJOR: a wrong result a later reader or maintainer will act on (a false
-    comment that steers the next change, a test that passes vacuously, a
-    house-rule breach). Name who is misled and how.
-  - MINOR: real but harmless today. Advisory: it never changes the verdict.
-  - QUESTION: you are not sure it is wrong. Advisory. One line.
   - RECORD (d above) is always ONE finding, numbered like the others, severity
     MINOR, listing every instance in the files the PR touches. It never blocks.
     Exception: a spec amendment travelling with its implementation without the
     §2.2 override recorded in the body is a BLOCKER, once.
-  A round in which every finding is MAJOR has produced a list, not a review.
 
   BUNDLING (ENS-WORKFLOW-001 FR-004b). A class of defect is one finding
   naming every location, found by `rg` now, not one per round.
@@ -285,8 +284,9 @@ prompt: |
   HOUSE RULES (the constitution; gsp fills this from the corpus):
   {{ constitution | indent(2) }}
 
-  PROSE RULE (recipes/PROSE_RULE.md; gsp fills this - the one copy):
+  PROSE RULE and SEVERITY RUBRIC (gsp fills both - the one copy of each):
   {{ prose_rule | indent(2) }}
+  {{ severity_rubric | indent(2) }}
 
   Required reading: {{ reading | indent(2) }}
   Focus: {{ focus }}
@@ -296,5 +296,5 @@ prompt: |
   UNSETTLED FROM EARLIER ROUNDS (stable ids; "none" on round 1):
   {{ prior_findings | indent(2) }}
 
-  GATE RESULT (ENS-GSP-GATES-001 FR-016; what gsp already ran, not a count):
+  GATE RESULT (ENS-GSP-GATES-001 FR-030; gsp ran this on THIS head):
   {{ gates | indent(2) }}

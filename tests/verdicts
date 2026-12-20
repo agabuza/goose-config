@@ -391,6 +391,118 @@ gv reasons "$V/missing-coverage.raw" | grep -q "coverage" \
   || fail "FR-011: reasons must name the missing key"
 ok
 
+# FR-011's third fixture: issue #251's MEASURED envelope, 2026-12-03,
+# from a claude-acp/claude-opus-5[1m] rung on a storefront spec PR -
+# well formed, fenced, six blocking findings, and missing only
+# `schema_version`. Six of six attempts looked exactly like this, every
+# rung failed, and the finished review was discarded. FR-018 fixes the
+# cause in the prompt; FR-011 is NOT loosened to compensate, so this
+# envelope is still invalid and still halts (§5 considered a
+# provider-conditional `schema_version` default and rejected it).
+F="$V/fr011-251"; mkdir -p "$F"
+python3 - "$F/251.raw" <<'PY'
+import json, sys
+findings = [
+    {"id": "F%d" % n, "severity": "BLOCKER", "clause": "FR-00%d" % n,
+     "file": "specs/features/x/SPEC.md", "line": 40 + n,
+     "summary": "the clause states no measurable acceptance",
+     "fix": "state the command and the number it must return"}
+    for n in range(1, 7)
+]
+obj = {
+    "verdict": "NOT READY",
+    "blocking_count": 6,
+    "findings": findings,
+    "decisions": [],
+    "coverage": [{"id": "C1", "claim": "read the whole document",
+                  "verified": True}],
+}
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    fh.write("starting session | provider: claude-acp\n")
+    fh.write("I have read the specification and the diff.\n\n")
+    fh.write("```json\n")
+    fh.write(json.dumps(obj, indent=2))
+    fh.write("\n```\n")
+PY
+grep -q '"blocking_count": 6' "$F/251.raw" \
+  || fail "FR-011 #251 fixture: the envelope did not land in the capture"
+grep -q 'schema_version' "$F/251.raw" \
+  && fail "FR-011 #251 fixture: schema_version must be the ONE key absent"
+ok
+if gv extract "$F/251.raw" >/dev/null 2>&1; then
+  fail "FR-011: #251's envelope must not extract as valid"
+fi
+gv reasons "$F/251.raw" | grep -q "schema_version" \
+  || fail "FR-011: reasons must name schema_version: $(gv reasons "$F/251.raw")"
+ok
+
+# No defaulting, proven both ways: the SAME capture with
+# `schema_version` present extracts cleanly, so the rejection above is
+# that one missing key and nothing else about the envelope - and the
+# key is never invented when it is absent.
+python3 - "$F/251.raw" "$F/251-fixed.raw" <<'PY'
+import json, re, sys
+raw = open(sys.argv[1], encoding="utf-8").read()
+body = raw.split("```json\n", 1)[1].rsplit("\n```", 1)[0]
+obj = json.loads(body)
+fixed = {"schema_version": "1.0"}
+fixed.update(obj)
+with open(sys.argv[2], "w", encoding="utf-8") as fh:
+    fh.write(raw.replace(body, json.dumps(fixed, indent=2)))
+PY
+gv extract "$F/251-fixed.raw" > "$F/251-fixed.json" \
+  || fail "FR-011: the #251 envelope plus schema_version must extract"
+[[ $(vq "$F/251-fixed.json" 'd["blocking_count"]') == 6 ]] \
+  || fail "FR-011: the repaired #251 envelope lost its blocking_count"
+[[ $(vq "$F/251-fixed.json" 'd["schema_version"]') == 1.0 ]] \
+  || fail "FR-011: the repaired #251 envelope lost its schema_version"
+ok
+# And nothing anywhere supplies the key on the model's behalf: §5's
+# rejected default would have to be written here.
+grep -nE 'schema_version[^)]*=|setdefault' "$VL" \
+  && fail "FR-011/§5: gsp-verdict defaults a required key"
+ok
+
+# The identical verdict-invalid incident and non-zero exit, at a real
+# call site: bin/gsp's own FR-011 arm, lifted out of the `ready)` block
+# line for line (the one verdict call site goose_run's `verdict`
+# post-condition does not screen first), driven over the #251 capture
+# with the real `incident`, `require_verdict_lib` and `die5`.
+cat > "$F/s-callsite.sh" <<EOF
+pr=251
+ready_raw="$F/251.raw"
+ready_json="$F/251.json"
+EOF
+awk '/^  require_verdict_lib$/ { buf = $0 "\n"; grab = 1; next }
+grab {
+  buf = buf $0 "\n"
+  if ($0 == "  fi") {
+    if (buf ~ /verdict-invalid "ready pr#/) { printf "%s", buf; exit }
+    grab = 0
+  }
+}' "$repo/bin/gsp" >> "$F/s-callsite.sh"
+grep -q 'incident verdict-invalid' "$F/s-callsite.sh" \
+  || fail "FR-011: could not lift the ready) FR-011 arm out of bin/gsp"
+grep -q 'die5' "$F/s-callsite.sh" \
+  || fail "FR-011: the lifted arm no longer halts non-zero"
+rc=0
+GSP_CACHE="$F/cache" vhard "$F/s-callsite.sh" >"$F/cs.out" 2>"$F/cs.err" \
+  || rc=$?
+[[ $rc == 5 ]] \
+  || fail "FR-011: the #251 envelope exited $rc, not 5: $(cat "$F/cs.err")"
+ok
+[[ -e "$F/251.json" ]] \
+  && fail "FR-011: a sidecar was written for an invalid envelope"
+row=$(grep -P '\tverdict-invalid\t' "$F/cache/incidents.log" | tail -1)
+[[ -n $row ]] \
+  || fail "FR-011: no verdict-invalid incident: $(cat \
+            "$F/cache/incidents.log" 2>/dev/null)"
+[[ $(cut -f5 <<<"$row") == invalid ]] \
+  || fail "FR-011: the incident's result is not 'invalid': $row"
+grep -q 'schema_version' <<<"$row" \
+  || fail "FR-011: the incident does not name the missing key: $row"
+ok
+
 # =====================================================================
 # FR-012: a READY verdict with a surviving BLOCKER/MAJOR is an advisory
 # mismatch; a DECIDE form with the same finding is exempt.
@@ -751,10 +863,19 @@ grep -q '^response:' "$A/recipes/pr-review.yaml" \
 acp_ver=$(sed -n -E 's/^version:[[:space:]]*//p' \
           "$A/recipes/pr-review.yaml" | head -1)
 
+# FR-018 generates its shape statement from the canonical schema as the
+# INSTALLED recipe tree carries it (`$RECIPES/schemas/...`, which is why
+# install-manifest.txt names that path), so the fixture tree carries it
+# the same way - and these cases exercise the generating path, not the
+# fallback.
+mkdir -p "$A/recipes/schemas"
+cp "$SCHEMA" "$A/recipes/schemas/review-response.schema.json"
+
 # _strip_response_recipe, directly, on all four in-scope recipes: the
 # `response:` block goes and NOTHING else moves - every other top-level
 # key is still there and still carries the identical value, so the copy
-# is the same recipe minus goose's own schema enforcement.
+# is the same recipe minus goose's own schema enforcement, plus FR-018's
+# one appended section at the end of `prompt:`.
 for r in pr-review spec-review spec-verify ready; do
   cp "$repo/recipes/$r.yaml" "$A/recipes/$r.yaml"
   cat > "$A/s-strip.sh" <<EOF
@@ -775,7 +896,12 @@ assert "response" in orig, "the fixture recipe has no response: to strip"
 assert set(orig) - set(copy) == {"response"}, set(orig) - set(copy)
 assert not set(copy) - set(orig), set(copy) - set(orig)
 for key in copy:
+    if key == "prompt":
+        continue
     assert copy[key] == orig[key], "%s moved" % key
+# FR-018: `prompt` is the ONLY key the copy may change, and only by
+# extension - the original text is still its prefix, unedited.
+assert copy["prompt"].startswith(orig["prompt"]), "the prompt was rewritten"
 assert "Output nothing besides it" in copy["prompt"], \
     "the prompt no longer tells the model to emit only the object"
 PY
@@ -869,11 +995,15 @@ ok
   || fail "§4.3: fallback.log must keep the original version: $row"
 [[ $(cut -f3 <<<"$row") == 'claude-acp/claude-opus-5[1m]' ]] \
   || fail "§4.3: fallback.log must keep the rung it ran on: $row"
-# Nothing was written back into the recipe directory itself.
+# Nothing was written back into the recipe directory itself. The two
+# files it may hold are the fixture's own: the recipe, and FR-018's
+# canonical schema under `schemas/` (where the installed tree carries
+# it). Any third file is a strip that wrote where it must not.
 grep -q '^response:' "$A/recipes/pr-review.yaml" \
   || fail "§4.3: the recipe on disk was modified in place"
-[[ $(find "$A/recipes" -type f | wc -l | tr -d " ") == 1 ]] \
-  || fail "§4.3: the strip left a file behind in GOOSE_RECIPE_PATH"
+[[ $(find "$A/recipes" -type f | wc -l | tr -d " ") == 2 ]] \
+  || fail "§4.3: the strip left a file behind in GOOSE_RECIPE_PATH: $(
+            find "$A/recipes" -type f)"
 ok
 
 # --- any other provider: the ORIGINAL recipe, schema and flag intact. -
@@ -956,3 +1086,573 @@ r1=$(sed -n '1p' "$c/recipes.seen")
 [[ $(sed -n '2p' "$c/recipes.seen") == "$A/recipes/pr-review.yaml" ]] \
   || fail "§4.3: rung 2 (chatgpt_codex) must get the original recipe"
 ok
+
+# =====================================================================
+# FR-018: a stripped (claude-acp) rung's prompt STATES the full envelope
+# shape, generated at strip time from the one canonical schema document.
+#
+# Issue #251, 2026-12-03: claude-acp/claude-opus-5[1m] returned a
+# well-formed fenced JSON verdict on 6 of 6 attempts against a
+# storefront spec PR and missed only `schema_version`, because every
+# stripped prompt leans on the schema that was just removed from it.
+# Every rung failed and a finished review carrying six blocking findings
+# was discarded. The acceptance below is FR-018's own: the fixture
+# recipe's `response:` block spans the real finding/decision/coverage
+# `$defs`, and the stripped copy's prompt must name every required key
+# at every level by exact string match.
+# =====================================================================
+S="$V/fr018"; mkdir -p "$S/recipes/schemas" "$S/fixrec/schemas"
+cp "$SCHEMA" "$S/recipes/schemas/review-response.schema.json"
+cp "$SCHEMA" "$S/fixrec/schemas/review-response.schema.json"
+# The fixture recipe: the REAL shape, inlined from the canonical
+# document exactly as FR-001 requires each recipe to inline it - not a
+# simplified stand-in - under a prompt that says only what the four
+# recipes' own prompts say today ("the schema fixes the shape"). It is
+# written under the name `pr-review`, in a tree of its own, because
+# FR-018 applies by recipe NAME (`_verdict_schema_recipe`) - a fixture
+# under any other name could not exercise the generator at all.
+# Written out key by key rather than through yaml.safe_dump, because
+# the one structural fact FR-018 leans on is that `prompt:` is a BLOCK
+# SCALAR and the last top-level key (§2) - a dumper is free to emit a
+# quoted scalar instead, and the fixture has to carry the real shape.
+python3 - "$SCHEMA" "$S/fixrec/pr-review.yaml" <<'PY'
+import json, sys, yaml
+schema = json.load(open(sys.argv[1], encoding="utf-8"))
+body = yaml.safe_dump({"json_schema": schema}, sort_keys=False,
+                      default_flow_style=False)
+with open(sys.argv[2], "w", encoding="utf-8") as fh:
+    fh.write("version: 1.0.0\n")
+    fh.write("title: FR-018 fixture\n")
+    fh.write("description: the real response block, under a thin prompt\n")
+    fh.write("response:\n")
+    fh.write("".join("  " + ln + "\n" for ln in body.splitlines()))
+    fh.write("prompt: |\n")
+    fh.write("  Review it.\n")
+    fh.write("  Populate the structured response - the schema fixes the\n")
+    fh.write("  shape. Output nothing besides it.\n")
+PY
+grep -q 'json_schema' "$S/fixrec/pr-review.yaml" \
+  || fail "FR-018 fixture: the recipe carries no response.json_schema"
+python3 - "$S/fixrec/pr-review.yaml" <<'PY' \
+  || fail "FR-018 fixture: the response: block does not span the defs"
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+defs = d["response"]["json_schema"]["$defs"]
+assert set(defs) == {"finding", "decision", "coverage"}, sorted(defs)
+PY
+ok
+
+# The fixture recipe through `_strip_response_recipe`: the copy carries
+# no `response:` key, and its prompt names every required key FR-001's
+# schema requires at every level, by exact string match.
+cat > "$S/s-fixture.sh" <<EOF
+_strip_response_recipe pr-review "$S/stripped-fixture.yaml" || exit 1
+EOF
+GSP_CACHE="$S/cache" GOOSE_RECIPE_PATH="$S/fixrec" \
+  vhard "$S/s-fixture.sh" 2>"$S/fixture.err" \
+  || fail "FR-018: the fixture recipe would not strip"
+grep -q 'FR-018 could not generate' "$S/fixture.err" \
+  && fail "FR-018: the fixture took the fallback: $(cat "$S/fixture.err")"
+grep -q '^response:' "$S/stripped-fixture.yaml" \
+  && fail "FR-018: the fixture's copy still carries a response: key"
+grep -q 'json_schema' "$S/stripped-fixture.yaml" \
+  && fail "FR-018: the fixture's copy still carries the schema body"
+python3 - "$SCHEMA" "$S/fixrec/pr-review.yaml" \
+         "$S/stripped-fixture.yaml" <<'PY' \
+  || fail "FR-018: the fixture's stripped prompt does not state the shape"
+import json, sys, yaml
+schema = json.load(open(sys.argv[1], encoding="utf-8"))
+orig = yaml.safe_load(open(sys.argv[2], encoding="utf-8"))
+copy = yaml.safe_load(open(sys.argv[3], encoding="utf-8"))
+assert copy["prompt"].startswith(orig["prompt"]), "the prompt was rewritten"
+block = copy["prompt"][len(orig["prompt"]):]
+want = list(schema["required"])
+for name, d in schema["$defs"].items():
+    want.extend(d["required"])
+for key in want:
+    assert "`%s`" % key in block, "the shape statement omits %r" % key
+const = schema["properties"]["schema_version"]["const"]
+assert '"%s"' % const in block, "no %r literal in the statement" % const
+PY
+ok
+
+# The four in-scope recipes: the stripped copy names every required key
+# FR-001's schema requires, at every level, by exact string match - the
+# six envelope keys, `schema_version`'s literal "1.0", and each of
+# finding/decision/coverage's own required keys.
+for r in pr-review spec-review spec-verify ready; do
+  cp "$repo/recipes/$r.yaml" "$S/recipes/$r.yaml"
+  cat > "$S/s-$r.sh" <<EOF
+_strip_response_recipe $r "$S/stripped-$r.yaml" || exit 1
+EOF
+  GSP_CACHE="$S/cache" GOOSE_RECIPE_PATH="$S/recipes" \
+    vhard "$S/s-$r.sh" 2>"$S/$r.err" || fail "FR-018: strip $r failed"
+  grep -q 'FR-018 could not generate' "$S/$r.err" \
+    && fail "FR-018: $r took the fallback path: $(cat "$S/$r.err")"
+  grep -q '^response:' "$S/stripped-$r.yaml" \
+    && fail "FR-018: $r's copy still carries a response: key"
+  python3 - "$SCHEMA" "$repo/recipes/$r.yaml" "$S/stripped-$r.yaml" \
+    <<'PY' || fail "FR-018: $r's stripped prompt does not state the shape"
+import json, sys, yaml
+schema = json.load(open(sys.argv[1], encoding="utf-8"))
+orig = yaml.safe_load(open(sys.argv[2], encoding="utf-8"))
+copy = yaml.safe_load(open(sys.argv[3], encoding="utf-8"))
+block = copy["prompt"][len(orig["prompt"]):]
+assert copy["prompt"].startswith(orig["prompt"]), "the prompt was rewritten"
+assert block.strip(), "no section was appended to the stripped prompt"
+# Every required key at every level, by exact string match.
+want = list(schema["required"])
+for name, d in schema["$defs"].items():
+    want.extend(d["required"])
+for key in want:
+    assert "`%s`" % key in block, "the shape statement omits %r" % key
+# `schema_version`'s required literal, as the schema states it.
+const = schema["properties"]["schema_version"]["const"]
+assert '"%s"' % const in block, \
+    "the shape statement omits the %r literal" % const
+PY
+done
+ok
+
+# One shared envelope, one generated block: the four are IDENTICAL to
+# each other, which is why FR-018 needs no drift test of its own - there
+# is one generator, not four prose copies to skew apart.
+python3 - "$S/stripped-pr-review.yaml" "$S/stripped-spec-review.yaml" \
+         "$S/stripped-spec-verify.yaml" "$S/stripped-ready.yaml" \
+         "$repo/recipes" <<'PY' \
+  || fail "FR-018: the four generated shape blocks are not identical"
+import os, sys, yaml
+blocks = set()
+for path in sys.argv[1:5]:
+    name = os.path.basename(path)[len("stripped-"):]
+    copy = yaml.safe_load(open(path, encoding="utf-8"))
+    orig = yaml.safe_load(open(os.path.join(sys.argv[5], name),
+                               encoding="utf-8"))
+    blocks.add(copy["prompt"][len(orig["prompt"]):])
+assert len(blocks) == 1, "%d distinct blocks" % len(blocks)
+PY
+ok
+
+# The four RECIPE FILES are untouched: FR-018's section exists only in
+# the copy `_strip_response_recipe` writes. A recipe carrying it would
+# be the fifth hand-maintained prose copy §2 rejects.
+for r in pr-review spec-review spec-verify ready skeptic; do
+  grep -q 'The object requires all' "$repo/recipes/$r.yaml" \
+    && fail "FR-018: recipes/$r.yaml carries the generated section"
+done
+ok
+
+# recipes/skeptic.yaml is stripped too (FR-033, issue #215) but is NOT a
+# verdict-schema recipe: it already carries its own standing, hand-
+# written shape block (ENS-GSP-SKEPTIC-001 FR-033), so FR-018 appends
+# nothing and leaves that block exactly as the recipe states it.
+cp "$repo/recipes/skeptic.yaml" "$S/recipes/skeptic.yaml"
+cat > "$S/s-skeptic.sh" <<EOF
+_strip_response_recipe skeptic "$S/stripped-skeptic.yaml" || exit 1
+EOF
+GSP_CACHE="$S/cache" GOOSE_RECIPE_PATH="$S/recipes" \
+  vhard "$S/s-skeptic.sh" 2>"$S/skeptic.err" \
+  || fail "FR-018: the skeptic strip (FR-033) must still succeed"
+grep -q 'FR-018' "$S/skeptic.err" \
+  && fail "FR-018: the skeptic strip reached FR-018's generator"
+python3 - "$repo/recipes/skeptic.yaml" "$S/stripped-skeptic.yaml" \
+  <<'PY' || fail "FR-018: the skeptic's copy was not left alone"
+import sys, yaml
+orig = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+copy = yaml.safe_load(open(sys.argv[2], encoding="utf-8"))
+assert copy["prompt"] == orig["prompt"], "FR-018 appended to the Skeptic"
+assert "## The shape of your answer" in copy["prompt"], \
+    "the Skeptic's own FR-033 shape block went missing"
+assert set(orig) - set(copy) == {"response"}, set(orig) - set(copy)
+PY
+ok
+
+# --- FR-018 robustness (the Skeptic's point on PR #258) --------------
+# A failure to generate the statement must NEVER return a failure to the
+# caller: `goose_run`'s else-branch runs the ORIGINAL recipe, whose
+# `final_output` tool a claude-acp rung can never call (issue #215's
+# demand loop). The stripped copy is kept, the round still runs, and the
+# loss is announced loudly on stderr.
+R="$V/fr018r"; mkdir -p "$R/recipes" "$R/home"
+cp "$repo/recipes/pr-review.yaml" "$R/recipes/pr-review.yaml"
+cat > "$R/s-nosch.sh" <<EOF
+_strip_response_recipe pr-review "$R/stripped.yaml" || exit 1
+EOF
+# No schema anywhere on either resolution path.
+HOME="$R/home" GSP_CACHE="$R/cache" GOOSE_RECIPE_PATH="$R/recipes" \
+  vhard "$R/s-nosch.sh" 2>"$R/nosch.err" \
+  || fail "FR-018: an absent schema must not fail the strip (issue #215)"
+grep -q '^response:' "$R/stripped.yaml" \
+  && fail "FR-018: the fallback must still hand back a STRIPPED copy"
+grep -q 'json_schema' "$R/stripped.yaml" \
+  && fail "FR-018: the fallback copy still carries the schema body"
+grep -q 'KEEPING the stripped copy' "$R/nosch.err" \
+  || fail "FR-018: the fallback is silent: $(cat "$R/nosch.err")"
+grep -q '215' "$R/nosch.err" \
+  || fail "FR-018: the fallback does not name the hang it avoids"
+ok
+
+# The same, for a schema that is present but unreadable as this
+# generator needs it: a half-generated shape statement is worse than
+# none, so nothing is appended and the same loud fallback fires.
+mkdir -p "$R/recipes/schemas"
+printf '{"type": "object"}\n' \
+  > "$R/recipes/schemas/review-response.schema.json"
+HOME="$R/home" GSP_CACHE="$R/cache" GOOSE_RECIPE_PATH="$R/recipes" \
+  vhard "$R/s-nosch.sh" 2>"$R/badsch.err" \
+  || fail "FR-018: an unusable schema must not fail the strip"
+grep -q '^response:' "$R/stripped.yaml" \
+  && fail "FR-018: the unusable-schema fallback lost the strip"
+grep -q 'The object requires all' "$R/stripped.yaml" \
+  && fail "FR-018: a half-generated shape statement was appended"
+grep -q 'KEEPING the stripped copy' "$R/badsch.err" \
+  || fail "FR-018: the unusable-schema fallback is silent"
+ok
+
+# install-manifest.txt is how the installed `gsp` reaches the canonical
+# document at all: it has no repository beside it, and FR-018 reads the
+# schema from the installed recipe tree at strip time.
+grep -qx 'recipes/schemas/review-response.schema.json' \
+  "$repo/install-manifest.txt" \
+  || fail "FR-018: the canonical schema is not an installed path"
+ok
+
+# =====================================================================
+# FR-019: one shared rubric file, read once, handed to four recipes and
+# to nobody else.
+# =====================================================================
+RUBRIC="$repo/recipes/SEVERITY_RUBRIC.md"
+SEV_RECIPES=(pr-review spec-review pr-review-amendment
+             spec-review-amendment)
+[[ -r $RUBRIC ]] || fail "FR-019 recipes/SEVERITY_RUBRIC.md is missing"; ok
+grep -qx 'recipes/SEVERITY_RUBRIC.md' "$repo/install-manifest.txt" \
+  || fail "FR-019 the rubric is not an installed path"; ok
+grep -q '^severity_rubric_text() {' "$repo/bin/gsp" \
+  || fail "FR-019 bin/gsp has no severity_rubric_text()"; ok
+grep -qF 'local f=$RECIPES/SEVERITY_RUBRIC.md' "$repo/bin/gsp" \
+  || fail "FR-019 severity_rubric_text() reads another file"; ok
+# Declared and used by each of the four, prose_rule's own contract.
+for _r in "${SEV_RECIPES[@]}"; do
+  python3 - "$repo/recipes/$_r.yaml" <<'PY' || fail "FR-019 $_r.yaml"
+import sys, yaml
+path = sys.argv[1]
+d = yaml.safe_load(open(path, encoding="utf-8"))
+decl = [p for p in d.get("parameters") or []
+        if p["key"] == "severity_rubric"]
+assert decl, "%s declares no severity_rubric parameter" % path
+assert decl[0].get("requirement") == "optional", \
+    "%s: severity_rubric must be optional, like prose_rule" % path
+assert decl[0].get("default"), "%s: severity_rubric has no default" % path
+used = "{{ severity_rubric" in (d.get("instructions") or "") \
+    or "{{ severity_rubric" in (d.get("prompt") or "")
+assert used, "%s declares severity_rubric and never uses it" % path
+PY
+done; ok
+# One dispatcher fills it, by allowlist, and no call site by hand.
+python3 - "$repo/bin/gsp" <<'PY' \
+  || fail "FR-019 goose_run does not hand the rubric over"
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
+at = next(i for i, l in enumerate(lines) if l.startswith("goose_run() {"))
+end = next(i for i in range(at + 1, len(lines)) if lines[i] == "}")
+body = "\n".join(lines[at:end])
+assert 'if severity_recipe "$recipe"; then' in body, \
+    "goose_run never tests the recipe against the severity allowlist"
+assert 'args+=(--params severity_rubric="$(severity_rubric_text)")' in body, \
+    "goose_run appends no severity_rubric parameter"
+for i, line in enumerate(lines):
+    if at <= i < end or "severity_rubric=" not in line:
+        continue
+    raise AssertionError(
+        "bin/gsp:%d hands severity_rubric by hand: %s" % (i + 1, line.strip()))
+PY
+ok
+# The allowlist is those four and no more, bin/gsp's own code evaluated.
+_SVFN=$(sed -n '/^SEVERITY_RECIPES=(/,/^}/p' "$repo/bin/gsp")
+for _r in "${SEV_RECIPES[@]}"; do
+  bash -c "$_SVFN"$'\n'"severity_recipe $_r" \
+    || fail "FR-019 the severity allowlist omits $_r"
+done; ok
+for _r in impl pr-fix prbody spec-write spec-draft spec-author ready \
+          skeptic spec-verify; do
+  ! bash -c "$_SVFN"$'\n'"severity_recipe $_r" \
+    || fail "FR-019 the allowlist includes $_r, which grades no severity"
+done; ok
+# ...and no recipe outside it declares or interpolates the parameter.
+for _f in "$repo"/recipes/*.yaml; do
+  _n=$(basename "$_f" .yaml)
+  case " ${SEV_RECIPES[*]} " in *" $_n "*) continue ;; esac
+  grep -q 'severity_rubric' "$_f" \
+    && fail "FR-019 $_n.yaml takes the rubric param, outside the allowlist"
+done; ok
+# The rendered prompt carries the file's text once, and the four differ
+# only in the text each keeps for itself.
+python3 - "$RUBRIC" "${SEV_RECIPES[@]/#/$repo/recipes/}" <<'PY' \
+  || fail "FR-019 the rendered rubric"
+import sys, yaml
+
+rubric = open(sys.argv[1], encoding="utf-8").read()
+# minijinja's `indent(2)`: every line after the first, by two columns.
+head, *rest = rubric.split("\n")
+filled = "\n".join([head] + ["  " + l if l else l for l in rest])
+shared = []
+for path in sys.argv[2:]:
+    path = path + ".yaml"
+    d = yaml.safe_load(open(path, encoding="utf-8"))
+    text = (d.get("instructions") or "") + "\n" + (d.get("prompt") or "")
+    assert "{{ severity_rubric | indent(2) }}" in text, \
+        "%s does not reference the rubric" % path
+    rendered = text.replace("{{ severity_rubric | indent(2) }}", filled)
+    assert rendered.count(filled) == 1, \
+        "%s renders the rubric %d times" % (path, rendered.count(filled))
+    shared.append(filled)
+assert len(set(shared)) == 1, "the four rubric sections are not identical"
+PY
+ok
+# Acceptance 13: no recipe carries a hand-written copy of what the
+# rubric now says.
+for _c in "A constitution rule outranks every other rule here." \
+          "Record-keeping is MINOR by default." \
+          "A round in which every finding is MAJOR has produced a list"; do
+  _hit=$(grep -lF -- "$_c" "$repo"/recipes/*.yaml 2>/dev/null || true)
+  [[ -z $_hit ]] || fail "FR-019 '$_c' is duplicated in a recipe: $_hit"
+done; ok
+unset _r _f _n _c _hit _SVFN
+
+# =====================================================================
+# FR-020: what the rubric says - three severity headings, each with two
+# or three anchored examples; a constitution citation is BLOCKER;
+# record-keeping is MINOR; the enum itself does not move.
+# =====================================================================
+python3 - "$RUBRIC" <<'PY' || fail "FR-020 the rubric's own shape"
+import re, sys
+
+lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
+heads = [i for i, l in enumerate(lines) if l.startswith("## ")]
+names = [lines[i][3:].strip() for i in heads]
+assert names == ["BLOCKER", "MAJOR", "MINOR"], names
+bounds = heads + [len(lines)]
+for n, (start, stop) in enumerate(zip(heads, bounds[1:])):
+    block = lines[start + 1:stop]
+    # One example per `- ` bullet, its continuation lines folded in.
+    examples, cur = [], None
+    for line in block:
+        if line.startswith("- "):
+            if cur:
+                examples.append(" ".join(cur))
+            cur = [line[2:].strip()]
+        elif cur is not None and line.strip():
+            cur.append(line.strip())
+        elif cur:
+            examples.append(" ".join(cur))
+            cur = None
+    if cur:
+        examples.append(" ".join(cur))
+    assert 2 <= len(examples) <= 3, \
+        "%s has %d examples, not two or three" % (names[n], len(examples))
+    for ex in examples:
+        anchored = re.search(r"`[^`]+`", ex) \
+            or re.search(r"\b[\w./-]+\.\w+:\d+", ex)
+        assert anchored, "%s example is not anchored: %s" % (names[n], ex)
+PY
+ok
+grep -qF 'is BLOCKER, whatever your own severity test would otherwise' \
+  "$RUBRIC" || fail "FR-020 the rubric does not top-rank a house rule"; ok
+grep -qF '`H-0n`' "$RUBRIC" \
+  || fail "FR-020 the rubric names no H-0n id"; ok
+grep -qF 'Record-keeping is MINOR by default.' "$RUBRIC" \
+  || fail "FR-020 the rubric states no record-keeping default"; ok
+# The vocabulary is closed (FR-021 of ENS-GSP-SPECQ-001 FR-014's rule):
+# five values, in gsp-verdict and in the canonical schema alike.
+python3 - "$VL" "$SCHEMA" <<'PY' || fail "FR-020 the severity enum moved"
+import importlib.machinery, importlib.util, json, sys
+loader = importlib.machinery.SourceFileLoader("gv", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+want = {"BLOCKER", "MAJOR", "MINOR", "QUESTION", "RECORD"}
+assert mod.SEVERITY_ENUM == want, mod.SEVERITY_ENUM
+canon = json.load(open(sys.argv[2], encoding="utf-8"))
+got = canon["$defs"]["finding"]["properties"]["severity"]["enum"]
+assert set(got) == want and len(got) == 5, got
+PY
+ok
+# ...and byte-identical to the value it had before this change.
+_schm=$(git -C "$repo" show main:recipes/schemas/review-response.schema.json \
+  2>/dev/null || true)
+if [[ -n $_schm ]]; then
+  printf '%s\n' "$_schm" > "$V/schema-main.json"
+  python3 -c 'import json,sys
+a = json.load(open(sys.argv[1], encoding="utf-8"))
+b = json.load(open(sys.argv[2], encoding="utf-8"))
+ka = a["$defs"]["finding"]["properties"]["severity"]
+kb = b["$defs"]["finding"]["properties"]["severity"]
+assert ka == kb, (ka, kb)' "$V/schema-main.json" "$SCHEMA" \
+    || fail "FR-020 the severity enum is not the one main carries"; ok
+else
+  echo "skip: no main ref - severity enum unchanged-check not run" >&2
+fi
+unset _schm
+
+# =====================================================================
+# FR-021/FR-022: the mechanical citation check. One routine, shared
+# with gsp-review-io; an unresolved citation is marked, demoted and
+# still rendered.
+# =====================================================================
+C="$V/cit"; mkdir -p "$C"
+# gsp-review-io resolves through the shared parser, and carries no
+# second copy of the loop.
+RIO="$repo/libexec/gsp-review-io"
+grep -qF 'GV.diff_lines_from_text(gh("pr", "diff"' "$RIO" \
+  || fail "FR-022 gsp-review-io does not resolve through gsp-verdict"; ok
+grep -qF '+++ b/' "$RIO" \
+  && fail "FR-022 gsp-review-io still carries its own diff parser"; ok
+# The diff this round reviews: two files, one hunk each.
+cat > "$C/diff" <<'EOF'
+diff --git a/libexec/gsp-verdict b/libexec/gsp-verdict
+--- a/libexec/gsp-verdict
++++ b/libexec/gsp-verdict
+@@ -40,3 +40,4 @@ import json
+ import os
++import subprocess
+ import sys
+diff --git a/bin/gsp b/bin/gsp
+--- a/bin/gsp
++++ b/bin/gsp
+@@ -7680,2 +7680,3 @@
+ require_verdict_lib
++    # FR-022: screen each BLOCKER/MAJOR's own citation
+ fi
+EOF
+python3 - "$VL" "$C/diff" <<'PY' || fail "FR-022 the shared diff parser"
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("gv", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+ok = mod.diff_lines_from_text(open(sys.argv[2], encoding="utf-8").read())
+assert ok["libexec/gsp-verdict"] == {40, 41, 42}, ok["libexec/gsp-verdict"]
+assert ok["bin/gsp"] == {7680, 7681, 7682}, ok["bin/gsp"]
+PY
+ok
+# A round with one anchored BLOCKER and one outside the diff, unquoted.
+cat > "$C/round1.json" <<'EOF'
+{"schema_version":"1.0","verdict":"NOT READY","blocking_count":2,
+ "findings":[
+  {"id":"F1","severity":"BLOCKER","clause":"FR-022",
+   "file":"libexec/gsp-verdict","line":41,
+   "summary":"the check never runs","fix":"call it after extract"},
+  {"id":"F2","severity":"BLOCKER","clause":"H-01",
+   "file":"specs/constitution.md","line":9,
+   "summary":"a line is too long","fix":"wrap it"},
+  {"id":"F3","severity":"MINOR","clause":"record","file":"README.md","line":1,
+   "summary":"a stale row","fix":"drop it"}],
+ "decisions":[],"coverage":[]}
+EOF
+gv citations "$C/round1.json" --diff "$C/diff" > "$C/round1.checked" \
+  || fail "FR-022 citations exited non-zero on a readable diff"; ok
+vq "$C/round1.checked" 'd["findings"][0]["citation_status"]' \
+  | grep -qx resolved \
+  || fail "FR-022 an anchored BLOCKER was not resolved"; ok
+vq "$C/round1.checked" 'd["findings"][1]["citation_status"]' \
+  | grep -qx unverified \
+  || fail "FR-022 a BLOCKER outside the diff was not marked unverified"; ok
+[[ $(vq "$C/round1.checked" 'd["blocking_count"]') == 1 ]] \
+  || fail "FR-022 blocking_count was not recomputed to 1"; ok
+vq "$C/round1.checked" '"citation_status" in d["findings"][2]' \
+  | grep -qx False \
+  || fail "FR-022 a MINOR finding was checked, and must never be"; ok
+[[ $(vq "$C/round1.checked" 'd["verdict"]') == "NOT READY" ]] \
+  || fail "FR-022 the model's own verdict was overridden"; ok
+# Rendered, marked, never dropped (FR-013).
+gv render "$C/round1.checked" --recipe pr-review > "$C/round1.md" 2>/dev/null
+grep -q 'a line is too long' "$C/round1.md" \
+  || fail "FR-022 the unverified BLOCKER was dropped from the render"; ok
+grep -q 'citation unverified' "$C/round1.md" \
+  || fail "FR-022 the unverified BLOCKER is not marked in the render"; ok
+grep -c 'citation unverified' "$C/round1.md" | grep -qx 1 \
+  || fail "FR-022 the anchored BLOCKER was marked too"; ok
+# A round whose only blocking finding is unverified: the verdict stands,
+# the count and mismatch() both read zero.
+cat > "$C/round2.json" <<'EOF'
+{"schema_version":"1.0","verdict":"READY","blocking_count":1,
+ "findings":[
+  {"id":"F1","severity":"MAJOR","clause":"FR-013","file":"docs/nowhere.md",
+   "line":3,"summary":"a claim nobody can place","fix":"anchor it"}],
+ "decisions":[],"coverage":[]}
+EOF
+gv citations "$C/round2.json" --diff "$C/diff" > "$C/round2.checked" \
+  || fail "FR-022 citations failed on the single-finding round"; ok
+[[ $(vq "$C/round2.checked" 'd["verdict"]') == READY ]] \
+  || fail "FR-022 READY was overridden"; ok
+[[ $(vq "$C/round2.checked" 'd["blocking_count"]') == 0 ]] \
+  || fail "FR-022 the unverified MAJOR still counted"; ok
+[[ $(gv mismatch "$C/round2.checked") == 0 ]] \
+  || fail "FR-022 an unverified MAJOR still tripped FR-012's mismatch"; ok
+# The same round before this check ran blocks exactly as it always did.
+[[ $(gv mismatch "$C/round2.json") == 1 ]] \
+  || fail "FR-022 a round with no citation_status stopped blocking"; ok
+# FR-021's quote path: a BLOCKER citing a file no diff touches, whose
+# `fix` quotes that file's own text at the reviewed head.
+CG="$C/repo"; mkdir -p "$CG/specs"
+git init -q -b main "$CG"
+git -C "$CG" config user.email t@example.invalid
+git -C "$CG" config user.name tester
+printf '1. **H-05 Merging.** Nothing merges without the owner.\n' \
+  > "$CG/specs/constitution.md"
+git -C "$CG" add specs/constitution.md
+git -C "$CG" commit -qm base
+CG_HEAD=$(git -C "$CG" rev-parse HEAD)
+cat > "$C/round3.json" <<'EOF'
+{"schema_version":"1.0","verdict":"NOT READY","blocking_count":2,
+ "findings":[
+  {"id":"F1","severity":"BLOCKER","clause":"H-05","line":1,
+   "file":"specs/constitution.md","summary":"the PR merges itself",
+   "fix":"obey `Nothing merges without the owner.` and let the owner merge"},
+  {"id":"F2","severity":"BLOCKER","clause":"H-05","line":1,
+   "file":"specs/constitution.md","summary":"the PR merges itself",
+   "fix":"obey the house rule"}],
+ "decisions":[],"coverage":[]}
+EOF
+gv citations "$C/round3.json" --diff "$C/diff" --head "$CG_HEAD" \
+  --repo-dir "$CG" > "$C/round3.checked" \
+  || fail "FR-021 citations failed on the quote fixture"; ok
+vq "$C/round3.checked" 'd["findings"][0]["citation_status"]' \
+  | grep -qx resolved \
+  || fail "FR-021 a verbatim quote of the cited file did not resolve"; ok
+vq "$C/round3.checked" 'd["findings"][1]["citation_status"]' \
+  | grep -qx unverified \
+  || fail "FR-021 a BLOCKER with no quote and no anchor resolved anyway"; ok
+[[ $(vq "$C/round3.checked" 'd["blocking_count"]') == 1 ]] \
+  || fail "FR-021 the quote path did not recount"; ok
+# A diff gsp cannot read leaves the round untouched: exit 1, no output.
+if gv citations "$C/round1.json" --repo nonexistent/nope --pr 0 \
+     > "$C/none.out" 2>/dev/null; then
+  fail "FR-022 an unreadable diff must exit non-zero"
+fi
+[[ ! -s $C/none.out ]] \
+  || fail "FR-022 an unreadable diff printed a round anyway"; ok
+# Acceptance 16: the field is gsp's, and appears in no model-facing copy.
+grep -q 'citation_status' "$SCHEMA" \
+  && fail "FR-022 citation_status reached the canonical schema"; ok
+for _r in pr-review spec-review spec-verify ready; do
+  python3 - "$repo/recipes/$_r.yaml" <<'PY' \
+    || fail "FR-022 citation_status is in $_r.yaml's response schema"
+import json, sys, yaml
+d = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+assert "citation_status" not in json.dumps(d["response"]["json_schema"]), \
+    "%s requests citation_status from the model" % sys.argv[1]
+PY
+done; ok
+# bin/gsp runs it once per round, after extract and before mismatch.
+python3 - "$repo/bin/gsp" <<'PY' || fail "FR-022 bin/gsp's call order"
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+at = text.index('"$VERDICT_LIB" citations "$json_out"')
+extract = text.index('"$VERDICT_LIB" extract "$raw"')
+mismatch = text.index('"$VERDICT_LIB" mismatch "$json_out"')
+assert extract < at < mismatch, (extract, at, mismatch)
+assert text.count('"$VERDICT_LIB" citations') == 1, "more than one call site"
+PY
+ok
+unset C RIO CG CG_HEAD RUBRIC SEV_RECIPES _r

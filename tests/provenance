@@ -696,3 +696,557 @@ stackbody "$c" GH_SHIM_BASE= >"$c/out" 2>"$c/err" \
   || { cat "$c/err" >&2; fail "C42 offline body failed"; }
 grep -q "^Spec: specs/STACK_SPEC.md@$stack_hash$" "$c/out" \
   || fail "C42 unanswered base lookup did not fall back to dev"; ok
+
+# --- FR-016..FR-023: `gsp doctor`, the read-only reaper ---------------
+# §4.5's five headings over fixture worktrees, review clones and lane
+# run directories. Liveness is read ONLY through `gsp cockpit snapshot
+# --json` (acceptance 13): no assertion below calls `kill`, reads
+# `/proc` or opens a `pid` file, and the module itself runs under an
+# instrumented wrapper that fails the case if it attempts either.
+D="$P/doctor"; rm -rf "$D"
+mkdir -p "$D/bin" "$D/reviews" "$D/lanes" "$D/cache" "$D/wt"
+
+# The instrumented `libexec/gsp-doctor` FR-020 asks for: `os.kill` and
+# `open` are refused for a direct liveness probe, and every subprocess
+# the module launches is recorded, so "one batched `gh pr list`" and
+# "one `snapshot --json`, shared" are measured and not assumed. The
+# real cockpit runs in its own interpreter and is unaffected.
+cat > "$D/doctor-instrumented" <<EOF
+import builtins, os, runpy, subprocess, sys
+_open = builtins.open
+_run = subprocess.run
+
+
+def guard_open(path, *a, **k):
+    if isinstance(path, str) and (path.startswith("/proc")
+                                  or os.path.basename(path) == "pid"):
+        raise SystemExit("gsp-doctor opened %s itself (FR-020)" % path)
+    return _open(path, *a, **k)
+
+
+def guard_kill(*a, **k):
+    raise SystemExit("gsp-doctor called os.kill itself (FR-020)")
+
+
+def logged_run(argv, *a, **k):
+    with _open(os.environ["CK_CALLS"], "a") as fh:
+        fh.write(" ".join(str(x) for x in argv) + "\n")
+    if argv and os.path.basename(str(argv[0])) in ("kill", "pkill"):
+        raise SystemExit("gsp-doctor shelled out to kill (FR-020)")
+    return _run(argv, *a, **k)
+
+
+builtins.open = guard_open
+os.kill = guard_kill
+subprocess.run = logged_run
+runpy.run_path("$repo/libexec/gsp-doctor", run_name="__main__")
+EOF
+
+# FR-017's instrumented `gh`: the FIRST `pr list` answers from the
+# fixture document; a SECOND one, or any `pr view`, fails loudly.
+cat > "$D/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GH_SHIM_CALLS:-/dev/null}"
+if [[ $1 == pr && $2 == list ]]; then
+  if [[ -e ${GH_ONCE:-/nonexistent} ]]; then
+    echo "gh: a SECOND pr list call (FR-017 allows one)" >&2; exit 1
+  fi
+  : > "${GH_ONCE:-/dev/null}"
+  cat "$GH_PR_LIST"; exit 0
+fi
+echo "gh: unexpected call '$*' (FR-017 allows one batched call)" >&2
+exit 1
+EOF
+chmod +x "$D/bin/gh"
+
+# doc <cache> <args...>: bin/gsp with the doctor fixture env. The
+# one-call markers are per invocation, so a case that runs the command
+# twice still asserts one batched call each time.
+doc() {
+  local cache=$1; shift
+  rm -f "$D/gh-once" "$D/ck-calls"
+  env PATH="$D/bin:$P/bin:$PATH" GSP_CACHE="$cache" GSP_MAIN="$D/main" \
+    GSP_SPEC_BASE=dev GSP_REVIEWS="$D/reviews" GSP_REPO=fixture/repo \
+    GOOSE_RECIPE_PATH="$P/recipes" GOOSE_SESSIONS_DB="$P/absent.db" \
+    GSP_DOCTOR_LIB="$D/doctor-instrumented" LAUNCH_DIR="$D/lanes" \
+    GH_PR_LIST="$D/prlist.json" GH_ONCE="$D/gh-once" \
+    CK_CALLS="$D/ck-calls" \
+    "$repo/bin/gsp" "$@"
+}
+
+# a throw-away git repo with one commit, for a worktree or a clone
+doc_repo() {   # doc_repo <dir>
+  git init -q "$1"
+  printf 'fixture\n' > "$1/f.txt"
+  git -C "$1" add f.txt
+  git -C "$1" commit -qm "fixture"
+}
+
+t72=$(date -u -d '-72 hours' +%Y-%m-%dT%H:%M:%SZ)
+t1=$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ)
+
+# A LIVE lane whose `cwd` names a directory, read back by cockpit's own
+# three-way corroboration as `health: alive`. The process is a script
+# whose /proc cmdline names the recorded gsp path, which is the third
+# corroboration; it is left to expire on its own so that no case here
+# calls `kill`.
+cat > "$D/lanegsp" <<'EOF'
+#!/usr/bin/env bash
+sleep 420
+EOF
+chmod +x "$D/lanegsp"
+doc_lane_alive() {   # doc_lane_alive <tag> <cwd>
+  local dir="$D/lanes/$1" lp
+  mkdir -p "$dir"
+  "$D/lanegsp" & lp=$!
+  sleep 0.2
+  printf '%s' "$lp" > "$dir/pid"
+  printf 'launch: gsp=%s\n' "$D/lanegsp" > "$dir/log"
+  : > "$dir/status"
+  python3 - "$dir/launch.json" "$D/lanegsp" "$2" <<'PY'
+import datetime, json, sys
+json.dump({"gsp": sys.argv[2], "cwd": sys.argv[3],
+           "argv": ["gsp", "review", "1"], "env": {},
+           "started": datetime.datetime.now().astimezone().isoformat()},
+          open(sys.argv[1], "w"))
+PY
+}
+
+# --- FR-016: five headings, --help names --fix, nothing removed -------
+doc_repo "$D/main"
+for b in pr-merged pr-closed pr-dirty pr-absent pr-live pr-open; do
+  git -C "$D/main" worktree add -q -b "$b" "$D/wt/$b" >/dev/null 2>&1
+done
+printf 'uncommitted\n' > "$D/wt/pr-dirty/scratch.txt"
+doc_lane_alive wt-live "$D/wt/pr-live"
+# FR-019's four review clones, joined on the number in their own name.
+for n in 7 8 9 10; do doc_repo "$D/reviews/review-pr$n"; done
+printf 'uncommitted\n' > "$D/reviews/review-pr7/scratch.txt"
+doc_lane_alive clone-live "$D/reviews/review-pr10"
+# FR-020's four lane run directories, beside the two live ones above.
+for t in lane-zombie lane-running lane-fresh lane-orphaned; do
+  mkdir -p "$D/lanes/$t"
+done
+printf 'DONE\nexit=7\n' > "$D/lanes/lane-zombie/status"
+printf 'launch: gsp=%s\n' "$D/lanegsp" > "$D/lanes/lane-zombie/log"
+printf 'DONE\nexit=7\n' > "$D/lanes/lane-fresh/status"
+printf 'launch: gsp=%s\n' "$D/lanegsp" > "$D/lanes/lane-fresh/log"
+# FR-020's fourth lifecycle value: a supervisor that died before it
+# could append a DONE line, beside a pid that cannot be live - the
+# same `orphaned` shape tests/cockpit's own orph-p239 fixture uses.
+: > "$D/lanes/lane-orphaned/status"
+printf '%s\n' 2147483646 > "$D/lanes/lane-orphaned/pid"
+printf 'launch: gsp=%s\n' "$D/lanegsp" > "$D/lanes/lane-orphaned/log"
+mkdir -p "$D/lanes/lane-zombie.old.1700000000"
+printf 'DONE\nexit=0\n' > "$D/lanes/lane-zombie.old.1700000000/status"
+# a `running` lane: a real backgrounded process named by its own pid
+# file, read back as `lifecycle: running` by cockpit and by nothing
+# this file does itself.
+"$D/lanegsp" & doc_run_pid=$!
+sleep 0.2
+printf '%s' "$doc_run_pid" > "$D/lanes/lane-running/pid"
+printf 'launch: gsp=/absent/gsp\n' > "$D/lanes/lane-running/log"
+: > "$D/lanes/lane-running/status"
+touch -d '-72 hours' "$D/lanes/lane-zombie" "$D/lanes/lane-running" \
+  "$D/lanes/lane-orphaned" "$D/lanes/lane-zombie.old.1700000000"
+
+cat > "$D/prlist.json" <<JSON
+[
+ {"headRefName":"pr-merged","number":201,"state":"MERGED",
+  "mergedAt":"$t72","closedAt":"$t72"},
+ {"headRefName":"pr-merged","number":100,"state":"OPEN",
+  "mergedAt":null,"closedAt":null},
+ {"headRefName":"pr-closed","number":202,"state":"CLOSED",
+  "mergedAt":null,"closedAt":"$t1"},
+ {"headRefName":"pr-dirty","number":203,"state":"MERGED",
+  "mergedAt":"$t72","closedAt":"$t72"},
+ {"headRefName":"pr-live","number":204,"state":"MERGED",
+  "mergedAt":"$t72","closedAt":"$t72"},
+ {"headRefName":"pr-open","number":205,"state":"OPEN",
+  "mergedAt":null,"closedAt":null},
+ {"headRefName":"review-7","number":7,"state":"CLOSED",
+  "mergedAt":null,"closedAt":"$t72"},
+ {"headRefName":"review-8","number":8,"state":"MERGED",
+  "mergedAt":"$t72","closedAt":"$t72"},
+ {"headRefName":"review-9","number":9,"state":"OPEN",
+  "mergedAt":null,"closedAt":null},
+ {"headRefName":"review-10","number":10,"state":"MERGED",
+  "mergedAt":"$t72","closedAt":"$t72"}
+]
+JSON
+
+doc "$D/cache" doctor --help >"$D/help.out" 2>&1 \
+  || fail "FR-016 gsp doctor --help exited non-zero"; ok
+grep -q -- '--fix' "$D/help.out" \
+  || fail "FR-016 doctor --help does not name --fix"; ok
+
+rc=0
+doc "$D/cache" doctor --wat >"$D/bad.out" 2>"$D/bad.err" || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-016 an unknown doctor argument was accepted"; ok
+
+doc "$D/cache" doctor >"$D/rep1.out" 2>"$D/rep1.err" \
+  || { cat "$D/rep1.err" >&2; fail "FR-016 bare doctor exited non-zero"; }
+for h in 'zombie worktrees' 'zombie review clones' \
+         'zombie lane run directories' 'stale locks' 'install status'; do
+  grep -qx "$h" "$D/rep1.out" \
+    || fail "FR-016 report lacks the '$h' heading: $(cat "$D/rep1.out")"
+done; ok
+# one eligible artifact in each of the five families, none of them gone
+[[ -d "$D/wt/pr-merged" ]] || fail "FR-016 bare form removed a worktree"; ok
+[[ -d "$D/reviews/review-pr8" ]] \
+  || fail "FR-016 bare form removed a review clone"; ok
+[[ -d "$D/lanes/lane-zombie" ]] \
+  || fail "FR-016 bare form removed a lane directory"; ok
+grep -q 'would remove' "$D/rep1.out" \
+  || fail "FR-016 bare form said 'removed', not 'would remove'"; ok
+
+# --- FR-017: the four-part worktree rule, one batched call ------------
+grep -q "would remove $D/wt/pr-merged (merged)" "$D/rep1.out" \
+  || fail "FR-017 MERGED 72h clean worktree not listed: $(cat "$D/rep1.out")"
+ok
+grep -q "kept $D/wt/pr-closed (not yet 48 hours past merge/close)" \
+  "$D/rep1.out" || fail "FR-017 CLOSED 1h worktree reason wrong"; ok
+grep -q "kept $D/wt/pr-dirty (dirty tree)" "$D/rep1.out" \
+  || fail "FR-017 dirty worktree was not kept as 'dirty tree'"; ok
+grep -q "kept $D/wt/pr-absent (unresolved)" "$D/rep1.out" \
+  || fail "FR-017 branch absent from the batch is not 'unresolved'"; ok
+grep -q "kept $D/wt/pr-live (live lane)" "$D/rep1.out" \
+  || fail "FR-017 a live stream's cwd was not kept as 'live lane'"; ok
+# exactly one batched `gh pr list`, no `pr view`, and ONE `snapshot
+# --json` shared by all three directory classes
+[[ $(grep -c 'pr list' "$D/ck-calls") -eq 1 ]] \
+  || fail "FR-017 batched call count != 1: $(cat "$D/ck-calls")"; ok
+grep -q 'pr view' "$D/ck-calls" && fail "FR-017 made a gh pr view call"; ok
+[[ $(grep -c 'snapshot --json' "$D/ck-calls") -eq 1 ]] \
+  || fail "FR-017 snapshot --json count != 1: $(cat "$D/ck-calls")"; ok
+grep -qE '(^| )kill( |$)' "$D/ck-calls" \
+  && fail "FR-020 the module shelled out to kill"; ok
+# the newest PR on a branch is the one that counts: #201 MERGED wins
+# over #100 OPEN on the same head
+grep -q "kept $D/wt/pr-merged (PR still open)" "$D/rep1.out" \
+  && fail "FR-017 took the older PR on the branch, not max_by(.number)"; ok
+
+# --- FR-019: the same rule for review clones --------------------------
+grep -q "kept $D/reviews/review-pr7 (dirty tree)" "$D/rep1.out" \
+  || fail "FR-019 dirty CLOSED clone was not kept as 'dirty tree'"; ok
+grep -q "would remove $D/reviews/review-pr8 (merged)" "$D/rep1.out" \
+  || fail "FR-019 MERGED 72h clean clone not listed"; ok
+grep -q "kept $D/reviews/review-pr9 (PR still open)" "$D/rep1.out" \
+  || fail "FR-019 OPEN clone was not kept as 'PR still open'"; ok
+grep -q "kept $D/reviews/review-pr10 (live lane)" "$D/rep1.out" \
+  || fail "FR-019 a live stream's cwd clone was not kept"; ok
+
+# --- FR-020: the lane rule is cockpit's health/lifecycle alone --------
+grep -q "would remove $D/lanes/lane-zombie (needs-owner)" "$D/rep1.out" \
+  || fail "FR-020 needs-owner 72h lane not listed: $(cat "$D/rep1.out")"; ok
+grep -q "kept $D/lanes/lane-running (live)" "$D/rep1.out" \
+  || fail "FR-020 a running lane was not kept as 'live'"; ok
+grep -q "kept $D/lanes/lane-fresh (not yet 48 hours old)" "$D/rep1.out" \
+  || fail "FR-020 a 1h needs-owner lane reason wrong"; ok
+# FR-020's fourth lifecycle value, reported under its own word
+grep -q "would remove $D/lanes/lane-orphaned (orphaned)" "$D/rep1.out" \
+  || fail "FR-020 an orphaned 72h lane was not zombie-eligible:
+$(cat "$D/rep1.out")"; ok
+# the cockpit audit log is a file, not a lane, and is never a target
+grep -q 'cockpit-audit.log' "$D/rep1.out" \
+  && fail "FR-020 named \$GSP_CACHE/cockpit-audit.log as a target"; ok
+# and the module's own CODE holds no liveness probe either - read as
+# a syntax tree, so the paragraph of prose that explains the rule is
+# not mistaken for the rule being broken.
+python3 - "$repo/libexec/gsp-doctor" <<'PY' \
+  || fail "FR-020 libexec/gsp-doctor probes liveness itself"
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+docs = set()
+for node in ast.walk(tree):
+    if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)):
+        body = getattr(node, "body", None) or []
+        if body and isinstance(body[0], ast.Expr) and isinstance(
+                body[0].value, ast.Constant):
+            docs.add(id(body[0].value))
+bad = []
+for node in ast.walk(tree):
+    if isinstance(node, ast.Attribute) and node.attr in ("kill", "waitpid"):
+        bad.append("os.%s at line %d" % (node.attr, node.lineno))
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+            and node.func.id == "open":
+        bad.append("open() at line %d" % node.lineno)
+    if isinstance(node, ast.Constant) and isinstance(node.value, str) \
+            and "/proc" in node.value and id(node) not in docs:
+        bad.append("a /proc literal at line %d" % node.lineno)
+assert not bad, bad
+PY
+ok
+
+# --- FR-023: --fix removes only what the bare form listed -------------
+doc "$D/cache" doctor --fix >"$D/fix.out" 2>"$D/fix.err" \
+  || { cat "$D/fix.err" >&2; fail "FR-023 doctor --fix exited non-zero"; }
+[[ ! -d "$D/wt/pr-merged" ]] || fail "FR-023 --fix kept the merged worktree"
+ok
+[[ -d "$D/wt/pr-open" ]] || fail "FR-023 --fix removed an OPEN-PR worktree"
+ok
+[[ -d "$D/wt/pr-absent" ]] \
+  || fail "FR-023 --fix removed an unresolved worktree"; ok
+[[ -d "$D/wt/pr-dirty" ]] || fail "FR-023 --fix removed a dirty worktree"; ok
+[[ -d "$D/wt/pr-live" ]] || fail "FR-023 --fix removed a live lane's cwd"; ok
+[[ ! -d "$D/reviews/review-pr8" ]] \
+  || fail "FR-023 --fix kept the merged review clone"; ok
+[[ -d "$D/reviews/review-pr7" ]] \
+  || fail "FR-023 --fix removed the dirty review clone"; ok
+[[ -d "$D/reviews/review-pr9" ]] \
+  || fail "FR-023 --fix removed the OPEN review clone"; ok
+[[ -d "$D/reviews/review-pr10" ]] \
+  || fail "FR-023 --fix removed the live lane's clone"; ok
+[[ ! -d "$D/lanes/lane-zombie" ]] \
+  || fail "FR-023 --fix kept the needs-owner lane"; ok
+[[ ! -d "$D/lanes/lane-zombie.old.1700000000" ]] \
+  || fail "FR-020 --fix left the .old.<digits> attempt behind"; ok
+[[ ! -d "$D/lanes/lane-orphaned" ]] \
+  || fail "FR-020 --fix kept the orphaned lane"; ok
+[[ -d "$D/lanes/lane-running" ]] \
+  || fail "FR-023 --fix removed a running lane"; ok
+[[ -d "$D/lanes/lane-fresh" ]] \
+  || fail "FR-023 --fix removed a fresh lane"; ok
+grep -q "removed $D/wt/pr-merged (merged)" "$D/fix.out" \
+  || fail "FR-023 --fix did not name what it removed"; ok
+# ENS-GSP-QUOTA-001 FR-026: the removal writes `$MAIN/.git/worktrees`
+# exactly as the `worktree add` sites that lock do, so it takes the
+# same `$GSP_CACHE/gsp-main.lock` around that one git command.
+grep -qE "flock .*$D/cache/gsp-main.lock git -C $D/main worktree remove" \
+  "$D/ck-calls" \
+  || fail "FR-026 the worktree remove ran unlocked: $(cat "$D/ck-calls")"; ok
+# a second bare call still reports every survivor with its own reason
+doc "$D/cache" doctor >"$D/rep2.out" 2>"$D/rep2.err" \
+  || { cat "$D/rep2.err" >&2; fail "FR-023 second report exited non-zero"; }
+grep -q "kept $D/wt/pr-open (PR still open)" "$D/rep2.out" \
+  || fail "FR-023 the OPEN worktree lost its line on the second call"; ok
+grep -q "kept $D/wt/pr-absent (unresolved)" "$D/rep2.out" \
+  || fail "FR-023 the unresolved worktree lost its line"; ok
+
+# --- FR-018: a removed MERGED worktree's branch goes; CLOSED's stays ---
+M2="$P/doctor18"; rm -rf "$M2"; mkdir -p "$M2/bin" "$M2/reviews"
+doc_repo "$M2/main"
+for b in pr-99 pr-98; do
+  git -C "$M2/main" worktree add -q -b "$b" "$M2/wt-$b" >/dev/null 2>&1
+done
+cat > "$M2/prlist.json" <<JSON
+[
+ {"headRefName":"pr-99","number":99,"state":"MERGED",
+  "mergedAt":"$t72","closedAt":"$t72"},
+ {"headRefName":"pr-98","number":98,"state":"CLOSED",
+  "mergedAt":null,"closedAt":"$t72"}
+]
+JSON
+env PATH="$D/bin:$P/bin:$PATH" GSP_CACHE="$M2/cache" GSP_MAIN="$M2/main" \
+  GSP_SPEC_BASE=dev GSP_REVIEWS="$M2/reviews" GSP_REPO=fixture/repo \
+  GOOSE_RECIPE_PATH="$P/recipes" GOOSE_SESSIONS_DB="$P/absent.db" \
+  GSP_DOCTOR_LIB="$D/doctor-instrumented" LAUNCH_DIR="$M2/lanes" \
+  GH_PR_LIST="$M2/prlist.json" GH_ONCE="$M2/gh-once" \
+  CK_CALLS="$M2/ck-calls" \
+  "$repo/bin/gsp" doctor --fix >"$M2/out" 2>"$M2/err" \
+  || { cat "$M2/err" >&2; fail "FR-018 doctor --fix failed"; }
+[[ ! -d "$M2/wt-pr-99" ]] || fail "FR-018 merged worktree kept"; ok
+git -C "$M2/main" show-ref --verify -q refs/heads/pr-99 \
+  && fail "FR-018 a removed merged worktree's branch survived"; ok
+[[ ! -d "$M2/wt-pr-98" ]] || fail "FR-018 closed worktree kept"; ok
+git -C "$M2/main" show-ref --verify -q refs/heads/pr-98 \
+  || fail "FR-018 an unmerged CLOSED branch was deleted"; ok
+
+# --- FR-019: `clean)`'s bare sweep adopts the identical rule ----------
+# Today's sweep removed anything not OPEN unconditionally. The two forms
+# must now agree on every fixture (acceptance 14).
+C3="$P/doctor-clean"; rm -rf "$C3"; mkdir -p "$C3/reviews" "$C3/cache"
+for n in 7 8 9 10; do doc_repo "$C3/reviews/review-pr$n"; done
+printf 'uncommitted\n' > "$C3/reviews/review-pr7/scratch.txt"
+mkdir -p "$C3/cache/headroot-pr8-abcdef123456"
+doc_lane_alive clean-live "$C3/reviews/review-pr10"
+env PATH="$D/bin:$P/bin:$PATH" GSP_CACHE="$C3/cache" GSP_MAIN="$D/main" \
+  GSP_SPEC_BASE=dev GSP_REVIEWS="$C3/reviews" GSP_REPO=fixture/repo \
+  GOOSE_RECIPE_PATH="$P/recipes" GOOSE_SESSIONS_DB="$P/absent.db" \
+  GSP_DOCTOR_LIB="$D/doctor-instrumented" LAUNCH_DIR="$D/lanes" \
+  GH_PR_LIST="$D/prlist.json" GH_ONCE="$C3/gh-once" \
+  CK_CALLS="$C3/ck-calls" \
+  "$repo/bin/gsp" clean >"$C3/out" 2>"$C3/err" \
+  || { cat "$C3/err" >&2; fail "FR-019 bare gsp clean failed"; }
+[[ -d "$C3/reviews/review-pr7" ]] \
+  || fail "FR-019 bare clean destroyed a dirty clone: $(cat "$C3/err")"; ok
+grep -q "kept $C3/reviews/review-pr7 (dirty tree)" "$C3/err" \
+  || fail "FR-019 bare clean did not name the dirty clone"; ok
+[[ ! -d "$C3/reviews/review-pr8" ]] \
+  || fail "FR-019 bare clean kept the merged, aged-out clone"; ok
+[[ -d "$C3/reviews/review-pr9" ]] \
+  || fail "FR-019 bare clean removed an OPEN clone"; ok
+[[ -d "$C3/reviews/review-pr10" ]] \
+  || fail "FR-019 bare clean removed a live lane's clone"; ok
+[[ ! -d "$C3/cache/headroot-pr8-abcdef123456" ]] \
+  || fail "FR-019 bare clean left the removed PR's headroot cache"; ok
+# FR-019: `gsp clean <pr>` is UNCHANGED - an operator naming a PR
+# explicitly is not the automatic sweep this rule protects, so the
+# dirty clone the sweep just kept still goes on request.
+env PATH="$D/bin:$P/bin:$PATH" GSP_CACHE="$C3/cache" GSP_MAIN="$D/main" \
+  GSP_SPEC_BASE=dev GSP_REVIEWS="$C3/reviews" GSP_REPO=fixture/repo \
+  GOOSE_RECIPE_PATH="$P/recipes" GOOSE_SESSIONS_DB="$P/absent.db" \
+  GSP_DOCTOR_LIB="$D/doctor-instrumented" LAUNCH_DIR="$D/lanes" \
+  GH_PR_LIST="$D/prlist.json" GH_ONCE="$C3/gh-once2" \
+  CK_CALLS="$C3/ck-calls2" \
+  "$repo/bin/gsp" clean 7 >"$C3/n.out" 2>"$C3/n.err" \
+  || { cat "$C3/n.err" >&2; fail "FR-019 gsp clean 7 failed"; }
+[[ ! -d "$C3/reviews/review-pr7" ]] \
+  || fail "FR-019 the named-PR form stopped removing a dirty clone"; ok
+
+# --- FR-021: the stale-lock heading is FR-011's own sweep -------------
+L="$P/doctor-locks"; rm -rf "$L"; mkdir -p "$L/cache" "$L/reviews"
+touch "$L/cache/review-pr6.lock"
+touch -d '-72 hours' "$L/cache/review-pr6.lock"
+cat > "$L/prlist.json" <<'JSON'
+[{"headRefName":"review-6","number":6,"state":"OPEN",
+  "mergedAt":null,"closedAt":null}]
+JSON
+# gsp-clean makes its own batched call for the lock class, so this
+# fixture's `gh` answers more than once by design.
+cat > "$L/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == pr && $2 == list ]]; then cat "$GH_PR_LIST"; exit 0; fi
+exit 1
+EOF
+mkdir -p "$L/bin"; mv "$L/gh" "$L/bin/gh"; chmod +x "$L/bin/gh"
+doc_locks() {   # doc_locks <args...>
+  env PATH="$L/bin:$P/bin:$PATH" GSP_CACHE="$L/cache" GSP_MAIN="$D/main" \
+    GSP_SPEC_BASE=dev GSP_REVIEWS="$L/reviews" GSP_REPO=fixture/repo \
+    GOOSE_RECIPE_PATH="$P/recipes" GOOSE_SESSIONS_DB="$P/absent.db" \
+    GSP_DOCTOR_LIB="$D/doctor-instrumented" LAUNCH_DIR="$L/lanes" \
+    GH_PR_LIST="$L/prlist.json" CK_CALLS="$L/ck-calls" \
+    "$repo/bin/gsp" "$@"
+}
+doc_locks doctor >"$L/out" 2>"$L/err" \
+  || { cat "$L/err" >&2; fail "FR-021 doctor over a lock fixture failed"; }
+awk '/^stale locks$/{f=1;next} /^install status$/{f=0} f' "$L/out" \
+  | grep -q "would remove $L/cache/review-pr6.lock (stale+unheld)" \
+  || fail "FR-021 the lock line is not under 'stale locks': $(cat "$L/out")"
+ok
+[[ -e "$L/cache/review-pr6.lock" ]] \
+  || fail "FR-021 the bare report removed a lock"; ok
+doc_locks doctor --fix >"$L/fout" 2>"$L/ferr" \
+  || { cat "$L/ferr" >&2; fail "FR-021 doctor --fix over the lock failed"; }
+[[ ! -e "$L/cache/review-pr6.lock" ]] \
+  || fail "FR-021 --fix did not run the identical sweep"; ok
+
+# --- FR-022: install status is the manifest rows, and nothing else ----
+S="$P/doctor-install"; rm -rf "$S"
+mkdir -p "$S/main/libexec" "$S/main/bin" "$S/home/.local/libexec" \
+         "$S/config/recipes" "$S/reviews" "$S/cache"
+cp "$repo/sync-goose-config" "$S/main/sync-goose-config"
+cp "$repo/libexec/gsp-recipe-sync" "$S/main/libexec/gsp-recipe-sync"
+printf 'libexec/gsp-x\n' > "$S/main/install-manifest.txt"
+printf '#!/bin/sh\necho repo copy\n' > "$S/main/libexec/gsp-x"
+printf '#!/bin/sh\necho installed copy\n' > "$S/home/.local/libexec/gsp-x"
+# the drift stamp is separately behind origin/main, so `gsp doctor`
+# must still print no "behind" line under this heading (FR-022).
+git init -q "$S/main" 2>/dev/null
+git -C "$S/main" add -A >/dev/null 2>&1
+git -C "$S/main" commit -qm "install fixture" >/dev/null 2>&1
+env PATH="$D/bin:$P/bin:$PATH" GSP_CACHE="$S/cache" GSP_MAIN="$S/main" \
+  GSP_SPEC_BASE=dev GSP_REVIEWS="$S/reviews" GSP_REPO=fixture/repo \
+  GOOSE_RECIPE_PATH="$P/recipes" GOOSE_SESSIONS_DB="$P/absent.db" \
+  GSP_DOCTOR_LIB="$D/doctor-instrumented" LAUNCH_DIR="$S/lanes" \
+  GH_PR_LIST="$D/prlist.json" GH_ONCE="$S/gh-once" CK_CALLS="$S/ck-calls" \
+  GSP_INSTALL_HOME="$S/home" GOOSE_CONFIG_DIR="$S/config" \
+  GSP_RECIPE_SYNC="$S/main/libexec/gsp-recipe-sync" \
+  "$repo/bin/gsp" doctor >"$S/out" 2>"$S/err" \
+  || { cat "$S/err" >&2; fail "FR-022 doctor over the install fixture failed"; }
+awk '/^install status$/{f=1;next} f' "$S/out" > "$S/section"
+grep -q 'dirty libexec/gsp-x (content-differs)' "$S/section" \
+  || fail "FR-022 the manifest row is missing: $(cat "$S/out")"; ok
+grep -q 'sync-goose-config --install' "$S/section" \
+  || fail "FR-022 the line does not name the command that would act"; ok
+grep -q 'behind' "$S/section" \
+  && fail "FR-022 reprinted a 'behind origin/main' line"; ok
+grep -q 'gsp-drift' "$S/ck-calls" \
+  && fail "FR-022 called libexec/gsp-drift"; ok
+env PATH="$D/bin:$P/bin:$PATH" GSP_CACHE="$S/cache" GSP_MAIN="$S/main" \
+  GSP_SPEC_BASE=dev GSP_REVIEWS="$S/reviews" GSP_REPO=fixture/repo \
+  GOOSE_RECIPE_PATH="$P/recipes" GOOSE_SESSIONS_DB="$P/absent.db" \
+  GSP_DOCTOR_LIB="$D/doctor-instrumented" LAUNCH_DIR="$S/lanes" \
+  GH_PR_LIST="$D/prlist.json" GH_ONCE="$S/gh-once2" CK_CALLS="$S/ck2" \
+  GSP_INSTALL_HOME="$S/home" GOOSE_CONFIG_DIR="$S/config" \
+  GSP_RECIPE_SYNC="$S/main/libexec/gsp-recipe-sync" \
+  "$repo/bin/gsp" doctor --fix >"$S/fout" 2>"$S/ferr" \
+  || { cat "$S/ferr" >&2; fail "FR-022 doctor --fix failed"; }
+grep -q 'repo copy' "$S/main/libexec/gsp-x" \
+  || fail "FR-022 --fix wrote a manifest file"; ok
+grep -q 'installed copy' "$S/home/.local/libexec/gsp-x" \
+  || fail "FR-022 --fix wrote the installed copy"; ok
+
+# --- FR-016: one eligible artifact in EACH of the five families -------
+# The acceptance asks for all five at once, which the FR-017 fixture
+# above cannot be: a lock in its cache would make gsp-clean issue a
+# second batched call and break that fixture's one-call assertion. So
+# the five-family case gets its own permissive `gh`, and the one-call
+# assertion stays where FR-017 states it.
+F5="$P/doctor-five"; rm -rf "$F5"
+mkdir -p "$F5/bin" "$F5/reviews" "$F5/lanes/f5-lane" "$F5/cache" \
+         "$F5/home/.local/libexec" "$F5/config/recipes"
+doc_repo "$F5/main"
+git -C "$F5/main" worktree add -q -b f5-branch "$F5/wt" >/dev/null 2>&1
+doc_repo "$F5/reviews/review-pr33"
+printf 'DONE\nexit=7\n' > "$F5/lanes/f5-lane/status"
+printf 'launch: gsp=%s\n' "$D/lanegsp" > "$F5/lanes/f5-lane/log"
+touch -d '-72 hours' "$F5/lanes/f5-lane"
+touch "$F5/cache/review-pr34.lock"
+touch -d '-72 hours' "$F5/cache/review-pr34.lock"
+# family five: a manifest row `sync-goose-config --check` calls dirty
+cp "$repo/sync-goose-config" "$F5/main/sync-goose-config"
+mkdir -p "$F5/main/libexec"
+cp "$repo/libexec/gsp-recipe-sync" "$F5/main/libexec/gsp-recipe-sync"
+printf 'libexec/gsp-y\n' > "$F5/main/install-manifest.txt"
+printf '#!/bin/sh\necho repo copy\n' > "$F5/main/libexec/gsp-y"
+printf '#!/bin/sh\necho installed copy\n' > "$F5/home/.local/libexec/gsp-y"
+cat > "$F5/prlist.json" <<JSON
+[
+ {"headRefName":"f5-branch","number":32,"state":"MERGED",
+  "mergedAt":"$t72","closedAt":"$t72"},
+ {"headRefName":"f5-review","number":33,"state":"MERGED",
+  "mergedAt":"$t72","closedAt":"$t72"},
+ {"headRefName":"f5-lock","number":34,"state":"MERGED",
+  "mergedAt":"$t72","closedAt":"$t72"}
+]
+JSON
+cat > "$F5/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == pr && $2 == list ]]; then cat "$GH_PR_LIST"; exit 0; fi
+exit 1
+EOF
+chmod +x "$F5/bin/gh"
+env PATH="$F5/bin:$P/bin:$PATH" GSP_CACHE="$F5/cache" GSP_MAIN="$F5/main" \
+  GSP_SPEC_BASE=dev GSP_REVIEWS="$F5/reviews" GSP_REPO=fixture/repo \
+  GOOSE_RECIPE_PATH="$P/recipes" GOOSE_SESSIONS_DB="$P/absent.db" \
+  GSP_DOCTOR_LIB="$D/doctor-instrumented" LAUNCH_DIR="$F5/lanes" \
+  GH_PR_LIST="$F5/prlist.json" CK_CALLS="$F5/ck-calls" \
+  GSP_INSTALL_HOME="$F5/home" GOOSE_CONFIG_DIR="$F5/config" \
+  GSP_RECIPE_SYNC="$F5/main/libexec/gsp-recipe-sync" \
+  "$repo/bin/gsp" doctor >"$F5/out" 2>"$F5/err" \
+  || { cat "$F5/err" >&2; fail "FR-016 five-family report failed"; }
+for h in 'zombie worktrees' 'zombie review clones' \
+         'zombie lane run directories' 'stale locks' 'install status'; do
+  grep -qx "$h" "$F5/out" || fail "FR-016 five-family lacks '$h'"
+done; ok
+grep -q "would remove $F5/wt (merged)" "$F5/out" \
+  || fail "FR-016 family 1 was not listed: $(cat "$F5/out")"; ok
+grep -q "would remove $F5/reviews/review-pr33 (merged)" "$F5/out" \
+  || fail "FR-016 family 2 was not listed"; ok
+grep -q "would remove $F5/lanes/f5-lane (needs-owner)" "$F5/out" \
+  || fail "FR-016 family 3 was not listed"; ok
+grep -q "would remove $F5/cache/review-pr34.lock (merged)" "$F5/out" \
+  || fail "FR-016 family 4 was not listed"; ok
+grep -q 'dirty libexec/gsp-y (content-differs)' "$F5/out" \
+  || fail "FR-016 family 5 was not listed"; ok
+# ... and the no-flag form removed none of them
+[[ -d "$F5/wt" ]] || fail "FR-016 the bare form removed the worktree"; ok
+[[ -d "$F5/reviews/review-pr33" ]] \
+  || fail "FR-016 the bare form removed the clone"; ok
+[[ -d "$F5/lanes/f5-lane" ]] \
+  || fail "FR-016 the bare form removed the lane directory"; ok
+[[ -e "$F5/cache/review-pr34.lock" ]] \
+  || fail "FR-016 the bare form removed the lock"; ok
+git -C "$F5/main" show-ref --verify -q refs/heads/f5-branch \
+  || fail "FR-016 the bare form deleted a branch"; ok

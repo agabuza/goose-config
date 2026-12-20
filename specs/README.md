@@ -59,9 +59,9 @@ its directory's `decisions/`; its history is in `changes/`.
 - **ENS-GSP-AMEND-001** (Proposed) — `features/post-ready-amendment-rounds/`
   `GSP_POST_READY_AMENDMENT_ROUNDS_SPECIFICATION.md`: Light AMENDMENT rounds
   after READY; `gsp decide`.
-- **ENS-GSP-OWNER-001** (Deprecated) — `features/owner-state-digest/`
+- **ENS-GSP-OWNER-001** (Proposed) — `features/owner-state-digest/`
   `GSP_OWNER_STATE_DIGEST_SPECIFICATION.md`: Derived owner states, gsp-managed
-  PR labels, and the cross-PR `gsp waiting` digest.
+  PR labels, the cross-PR `gsp waiting` digest, and owner notification (§10).
 - **ENS-GSP-CHECK-001** (Proposed) — `features/recipe-check-classification/`
   `GSP_RECIPE_CHECK_CLASSIFICATION_SPECIFICATION.md`: Deterministic code for
   countable recipe checks; models only for judgement (#37).
@@ -88,8 +88,9 @@ its directory's `decisions/`; its history is in `changes/`.
 - **ENS-GSP-METRICS-001** (Proposed) — `features/guardrail-metrics/`
   `GSP_GUARDRAIL_METRICS_SPECIFICATION.md`: A weekly `gsp metrics`
   snapshot with checked-in thresholds, a diff against last week and a
-  baseline, and a `check` that writes one incident per breach. Read it
-  before adding a metric, a threshold or a report over `$GSP_CACHE`.
+  baseline, a `check` that writes one incident per breach, and
+  per-PR/per-pair lead time through READY and to merge. Read it before
+  adding a metric, a threshold or a report over `$GSP_CACHE`.
 - **ENS-GSP-ASBUILT-001** (Accepted) — `features/asbuilt-sweep/`
   `GSP_ASBUILT_SWEEP_SPECIFICATION.md`: An incremental, bounded
   as-built drift sweep over a spec corpus; `gsp asbuilt`, report only.
@@ -121,6 +122,35 @@ its directory's `decisions/`; its history is in `changes/`.
   evidence for each, plus a read-only `ping` and a gated `wake`. Read it
   before changing what a lane records, or before adding a view over
   `$LAUNCH_DIR`.
+- **ENS-GSP-README-001** (Accepted) — `features/readme-one-pager/`
+  `GSP_README_ONE_PAGER_SPECIFICATION.md`: The root `README.md` becomes
+  a short entry page and today's 2,235-line manual moves beside it
+  unchanged, with every assertion, citation and operator-skill pointer
+  re-pointed at the new path. Read it before changing the root
+  `README.md`, or before asserting its content from a test.
+- **ENS-GSP-OBS-001** (Proposed) — `features/lane-end-observer/`
+  `GSP_LANE_END_OBSERVER_SPECIFICATION.md`: One fail-open, non-model
+  observer at the launch supervisor: the lane's exit and the outcome
+  derived from it, the PR head, check runs, review state and READY,
+  from one `gh pr list` call, written before the status file's `DONE`
+  line; and an open PR with no gsp case file or receipt flagged. Read
+  it before adding a write at lane end, or a second `gh` call to one.
+- **ENS-GSP-ISO-001** (Accepted) — `features/lane-isolation/`
+  `GSP_LANE_ISOLATION_SPECIFICATION.md`: What a lane's process may
+  read, write and reach, in two phases — the host's skills, plugins,
+  hooks and user settings out of a `claude-acp` lane, then a bubblewrap
+  sandbox around the whole lane process with a confined write set, a
+  denied credential set and a default-deny egress allowlist. Read it
+  before changing `goose_run`'s `run_env` block or what a lane may
+  touch outside its own worktree.
+- **ENS-GSP-JUDGE-001** (Proposed) — `features/judging-tier/`
+  `GSP_JUDGING_TIER_SPECIFICATION.md`: Judging and summarising roles
+  off the local rung and onto the cheapest Claude rung the
+  subscription serves, `cost_tier` and `cost_multiplier` in the model
+  registry so a role names a cost tier rather than a model, and a
+  retrospective scoped to one repository that claims only what the
+  per-call token ledger measures. Read it before changing a judging
+  role's rung, or before adding a field to `libexec/models.json`.
 
 ## 3. House rules
 

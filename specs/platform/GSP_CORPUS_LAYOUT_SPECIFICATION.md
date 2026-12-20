@@ -4,7 +4,7 @@
 **Status:** Proposed — owner-directed (2026-10-07);
 OD-GSP-CORPUS-001-001 and OD-GSP-CORPUS-001-002 are `accepted`; neither
 gates anything.
-**Version:** 1.0.7
+**Version:** 1.0.8
 
 ## 0. Scope notes and open questions
 
@@ -28,7 +28,8 @@ not redefine the storefront workflow (H-06): no recipe and no
 **0.3 The top-level `README.md` is out of scope.** The 100 KB operator
 manual at the repository root, and `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`
 beside it, are a separate later unit (owner, 2026-10-07: "Phase 2,
-separate PRs"). This unit touches `specs/`, `tests/` and — from v1.0.6 —
+separate PRs") — ENS-GSP-README-001, the phase-2 unit this reservation
+waited for. This unit touches `specs/`, `tests/` and — from v1.0.6 —
 the `gsp state` renderer in `bin/gsp` (§3) with the three root
 `README.md` lines that document it: the `gsp state write` and
 `gsp state check` rows of the command table, and the `gsp state write`
@@ -367,7 +368,7 @@ Every obligation this document places on the implementing PR's body:
 ## 5. Non-goals
 
 - Splitting the root `README.md` or `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`
-  (phase 2, a separate specification).
+  (phase 2, a separate specification — ENS-GSP-README-001).
 - Fixing `gsp decision draft`'s bullet-form gaps (§2). The 13 records are
   completed by hand once; a generator fix is worth a unit only if a
   second corpus needs it.
@@ -433,4 +434,4 @@ This specification is satisfied when:
     with no `queue.columns` marker still gets the six-column render
     (FR-011).
 
-**History:** see specs/changes/, newest v1.0.7
+**History:** see specs/changes/, newest v1.0.8

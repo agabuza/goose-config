@@ -1,0 +1,473 @@
+#!/usr/bin/env python3
+"""ENS-GSP-OBS-001: what happened at one lane end, without a model.
+
+  gsp-observe observe <run-dir> [-- <lane argv..>]
+  gsp-observe notify <run-dir>
+
+Called by the launch supervisor between the status file's `exit=` line
+and its `DONE` line (FR-001). It reads the files `gsp` already wrote,
+makes at most one `gh pr list` (FR-005), and writes one `observed.json`
+into the lane's own run directory (FR-002). It writes nothing else, and
+nothing it does can change the lane (FR-009).
+
+The `notify` arm is FR-012's one fire, called after the `DONE` line. It
+delivers through ENS-GSP-OWNER-001 FR-017's primitive and that unit's
+own send path: no channel, no message format and no dedup log here.
+
+FR-013 is a code shape, not a promise: the only process this module
+starts is the one built in `run_argv` - FR-005's `gh pr list` and
+FR-012's one fire - and the only paths it opens for writing are the
+record and FR-007's one dedup log.
+"""
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+SCHEMA = "ens-gsp-obs-001/1"
+RECORD = "observed.json"
+# FR-012: delivery is ENS-GSP-OWNER-001 FR-017's primitive, reached
+# through that unit's own send path beside this helper. `lane-end` is
+# FR-014's trigger name there, and this module defines no other.
+OWNER = "gsp-owner"
+LANE_END = "lane-end"
+# ENS-GSP-COCKPIT-001 FR-008's own pattern: the number, and an OPTIONAL
+# signal label. Both forms are the data on this host, so both parse.
+EXIT_RE = re.compile(r"^exit=(\d+)(?:\s+(\S+))?\s*$")
+# FR-005's field set, as §2 measured it against the live repository.
+FIELDS = ("number,title,url,headRefName,headRefOid,reviewDecision,"
+          "statusCheckRollup,isDraft")
+DEFAULT_TIMEOUT = 20
+
+# ENS-GSP-COCKPIT-001 §5.7's three grades, reused and not redefined.
+REPORTED = "reported"
+INFERRED = "inferred"
+UNKNOWN = "unknown"
+
+
+def graded(value, grade):
+    """FR-003: no value is emitted without a grade, and a value with
+    nothing behind it reads `unknown` rather than a guess.
+    """
+    if value is None or value == "" or value == []:
+        return {"value": None, "grade": UNKNOWN}
+    return {"value": value, "grade": grade}
+
+
+def unknown():
+    return {"value": None, "grade": UNKNOWN}
+
+
+def known(value, grade):
+    """FR-003: a value a source states, even when it is empty. An open
+    PR set with nothing uncovered in it is a fact, not an absence.
+    """
+    if value is None:
+        return unknown()
+    return {"value": value, "grade": grade}
+
+
+def read_text(path):
+    """The file's bytes as text, or None when it cannot be read at all.
+
+    FR-009: an unreadable file is a grade, never an error.
+    """
+    try:
+        with open(path, "rb") as handle:
+            return handle.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+
+
+def read_json(path):
+    text = read_text(path)
+    if text is None:
+        return None
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def parse_status(text):
+    """FR-004: the raw `exit=` value, kept so the derivation beside it
+    can always be checked against its own evidence.
+    """
+    code, label = None, None
+    for line in (text or "").splitlines():
+        match = EXIT_RE.match(line.strip())
+        if match:
+            code = int(match.group(1))
+            label = match.group(2)
+    return code, label
+
+
+def lifecycle_for(code):
+    """§5.2: ENS-GSP-COCKPIT-001 §5.3's word for that exit code. With no
+    code on disk the lane's outcome is unrecorded, which is that table's
+    `orphaned` row and never an invented failure.
+    """
+    if code is None:
+        return "orphaned"
+    if code == 0:
+        return "finished"
+    if code == 7:
+        return "needs-owner"
+    return "failed"
+
+
+def pr_from_argv(argv):
+    """§5.2: the PR number is the lane argv's first bare number - every
+    arm that takes one takes it first (`loop 280`, `review 282`).
+    """
+    for word in argv or []:
+        if word.isdigit():
+            return int(word)
+    return None
+
+
+def lane_cache(record):
+    """FR-003: `$GSP_CACHE` comes from the lane's own launch record. Read
+    from the supervisor's environment it would name another project's
+    cache, and §7 counts that as an uncovered PR that is not.
+    """
+    env = (record or {}).get("env")
+    if not isinstance(env, dict):
+        return None
+    value = env.get("GSP_CACHE")
+    return value if isinstance(value, str) and value else None
+
+
+def lane_repo(record):
+    """FR-005: the repository the lane's own launch record names - the
+    one `gh` argument this unit supplies, and never a default.
+    """
+    env = (record or {}).get("env")
+    if not isinstance(env, dict):
+        return None
+    value = env.get("GSP_REPO")
+    return value if isinstance(value, str) and "/" in value else None
+
+
+def observe_timeout(environ):
+    """FR-010: `GSP_OBSERVE_TIMEOUT`, default 20. A non-integer is the
+    default rather than a refusal - this unit never stops a lane.
+    """
+    raw = (environ.get("GSP_OBSERVE_TIMEOUT") or "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return DEFAULT_TIMEOUT
+
+
+def run_argv(argv, timeout):
+    """FR-013: the one place this module starts a process, bounded by
+    the supervisor's own wall clock. A failure of any kind is `None`,
+    because nothing started here may reach the lane (FR-009).
+    """
+    try:
+        return subprocess.run(argv, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def pr_list(repo, timeout):
+    """FR-005: at most one `gh` call per lane end, and the only network
+    call this unit makes. A failure is `None`, which every field it
+    would have filled then grades `unknown` (§5.4).
+    """
+    argv = ["gh", "pr", "list", "--repo", repo, "--state", "open",
+            "--limit", "100", "--json", FIELDS]
+    done = run_argv(argv, timeout)
+    if done is None:
+        return None
+    if done.returncode != 0:
+        return None
+    try:
+        rows = json.loads(done.stdout.decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    return rows if isinstance(rows, list) else None
+
+
+def checks_of(row):
+    """§5.2: the one call's per-check conclusions, as counts. The record
+    holds no log text, so there is nothing in it to redact.
+    """
+    rollup = (row or {}).get("statusCheckRollup")
+    if not isinstance(rollup, list):
+        return None
+    counts = {}
+    for check in rollup:
+        if not isinstance(check, dict):
+            continue
+        word = check.get("conclusion") or check.get("status") or UNKNOWN
+        counts[str(word)] = counts.get(str(word), 0) + 1
+    if not counts:
+        return None
+    return {"total": len(rollup), "by_conclusion": counts}
+
+
+def ready_ack(cache, number):
+    """§5.3's top two rows: `$GSP_CACHE/ready-ack-pr<N>` is the only
+    local record of READY (ENS-GSP-HARD-001 FR-014), read never written.
+    """
+    if not cache or number is None:
+        return None
+    text = read_text(os.path.join(cache, "ready-ack-pr%d" % number))
+    if text is None:
+        return None
+    ack = {}
+    for line in text.splitlines():
+        if "=" in line:
+            key, _, value = line.partition("=")
+            ack[key.strip()] = value.strip()
+    return ack or None
+
+
+def covered(cache, number):
+    """FR-006: a case file or a receipt. Both are read and neither is
+    ever written by this unit (ENS-GSP-CONT-001, ENS-GSP-PROV-001).
+    """
+    case = os.path.join(cache, "case", "pr%d.json" % number)
+    receipt = os.path.join(cache, "build-pr%d.receipt" % number)
+    return os.path.exists(case) or os.path.exists(receipt)
+
+
+def uncovered_of(cache, rows):
+    """FR-006: the uncovered open PR numbers, from the same response
+    FR-005 already has - the test is local and needs no second call.
+    """
+    if cache is None or rows is None:
+        return None
+    out = []
+    for row in rows:
+        number = (row or {}).get("number")
+        if not isinstance(number, int):
+            continue
+        if not covered(cache, number):
+            out.append(number)
+    return sorted(out)
+
+
+def log_uncovered(cache, numbers):
+    """FR-007: each number is appended the first time it is seen and
+    never again, so one PR is flagged once however many lanes end.
+    """
+    if cache is None or not numbers:
+        return
+    path = os.path.join(cache, "observe", "uncovered.log")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+    except OSError:
+        return
+    seen = set()
+    for line in (read_text(path) or "").splitlines():
+        word = line.strip()
+        if word.isdigit():
+            seen.add(int(word))
+    fresh = [n for n in numbers if n not in seen]
+    if not fresh:
+        return
+    try:
+        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+                         stat.S_IRUSR | stat.S_IWUSR)
+    except OSError:
+        return
+    try:
+        with os.fdopen(handle, "a", encoding="utf-8") as out:
+            for number in fresh:
+                out.write("%d\n" % number)
+    except OSError:
+        pass
+
+
+def outcome_for(code, ack, head):
+    """FR-004: §5.3's table, in its stated order, first match winning.
+    No row matching - an ack at an unknown head - has nothing behind it,
+    so the caller grades it `unknown` rather than guessing a row.
+    """
+    acked = (ack or {}).get("sha") or None
+    if code is None:
+        return "unrecorded"
+    if acked and head and acked == head:
+        return "ready"
+    if acked and head and acked != head:
+        return "ready-stale"
+    if code == 7:
+        return "needs-owner"
+    if code == 3:
+        return "needs-decision"
+    if code == 0 and not acked:
+        return "budget-spent"
+    if code != 0:
+        return "failed"
+    return None
+
+
+def build(run_dir, lane_argv, environ):
+    """§5.2's record: one JSON document, every value graded, and the raw
+    `exit=` value kept beside the outcome derived from it.
+    """
+    record = read_json(os.path.join(run_dir, "launch.json"))
+    code, label = parse_status(read_text(os.path.join(run_dir, "status")))
+    cache = lane_cache(record)
+    repo = lane_repo(record)
+    argv = lane_argv or (record or {}).get("argv") or []
+    if not isinstance(argv, list):
+        argv = []
+    number = pr_from_argv([str(w) for w in argv])
+
+    rows = pr_list(repo, observe_timeout(environ)) if repo else None
+    mine = None
+    for row in rows or []:
+        if isinstance(row, dict) and row.get("number") == number:
+            mine = row
+            break
+    head = (mine or {}).get("headRefOid") or None
+    ack = ready_ack(cache, number)
+    uncovered = uncovered_of(cache, rows)
+    outcome = outcome_for(code, ack, head)
+
+    return {
+        "schema": SCHEMA,
+        "observed": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "tag": graded((record or {}).get("tag"), REPORTED),
+        "argv": graded([str(w) for w in argv], REPORTED),
+        "gsp": graded((record or {}).get("gsp"), REPORTED),
+        "started": graded((record or {}).get("started"), REPORTED),
+        "exit": known(code, REPORTED),
+        "signal": graded(label, REPORTED),
+        "lifecycle": graded(lifecycle_for(code), INFERRED),
+        "outcome": graded(outcome, INFERRED),
+        "pr": graded(number, INFERRED),
+        "head": graded(head, REPORTED),
+        "checks": graded(checks_of(mine), REPORTED),
+        "review": graded((mine or {}).get("reviewDecision"), REPORTED),
+        "draft": (known(bool(mine.get("isDraft")), REPORTED)
+                  if mine is not None and "isDraft" in mine else unknown()),
+        "ready": graded(ack, REPORTED),
+        "uncovered": known(uncovered, INFERRED),
+    }, cache, uncovered
+
+
+def write_record(run_dir, document):
+    """FR-002: exactly one `observed.json`, mode 600, in the lane's own
+    run directory. The bytes land under a temporary name first, so a
+    reader never sees half a record.
+    """
+    path = os.path.join(run_dir, RECORD)
+    handle, tmp = tempfile.mkstemp(dir=run_dir, prefix=".observed-")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            json.dump(document, out, indent=2, sort_keys=True)
+            out.write("\n")
+        os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def owner_send_path():
+    """FR-012: ENS-GSP-OWNER-001's own send path, beside this helper -
+    the one that owns the hook contract and FR-016's dedup log. Absent
+    or not executable, this unit sends nothing rather than improvising.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(here, OWNER)
+    return path if os.access(path, os.X_OK) else None
+
+
+def notify_lane_end(run_dir, timeout):
+    """FR-012: the one fire per lane end, from the record this unit
+    already wrote. ENS-GSP-OWNER-001 FR-016 keys the send on
+    `(pr, lane-end, tag)` and FR-017 names the fields, so a lane with
+    no record and no tag has no key and sends nothing.
+    """
+    document = read_json(os.path.join(run_dir, RECORD))
+    if document is None:
+        return
+    tag = (document.get("tag") or {}).get("value")
+    cache = lane_cache(read_json(os.path.join(run_dir, "launch.json")))
+    helper = owner_send_path()
+    if not tag or not cache or helper is None:
+        return
+    number = (document.get("pr") or {}).get("value")
+    # FR-017: the PR number where the lane names one and absent where it
+    # does not, with this record's missing title and URL left absent.
+    argv = [sys.executable or "python3", helper, "notify",
+            "--cache", cache, "--trigger", LANE_END, "--head", str(tag),
+            "--pr", "" if number is None else str(number),
+            "--title", "", "--url", ""]
+    run_argv(argv, timeout)
+
+
+def cmd_notify(argv, environ):
+    """FR-012: called after the `DONE` line, so the wait the operator
+    already makes never sits behind a hook. Like `cmd_observe` it prints
+    nothing and returns a code the supervisor discards (FR-009).
+    """
+    if "--" in argv:
+        argv = argv[:argv.index("--")]
+    if len(argv) != 1:
+        return 2
+    run_dir = argv[0]
+    if not os.path.isdir(run_dir):
+        return 2
+    # FR-010: the one name that removes the observation removes its
+    # notification too - there is no second switch for this arm.
+    if (environ.get("GSP_OBSERVE") or "on").strip() == "off":
+        return 0
+    notify_lane_end(run_dir, observe_timeout(environ))
+    return 0
+
+
+def cmd_observe(argv, environ):
+    """FR-009: every path here returns an exit code and prints nothing.
+    The supervisor discards both, so a failure of this unit is invisible
+    to the lane by construction.
+    """
+    if "--" in argv:
+        cut = argv.index("--")
+        head, lane_argv = argv[:cut], argv[cut + 1:]
+    else:
+        head, lane_argv = argv, []
+    if len(head) != 1:
+        return 2
+    run_dir = head[0]
+    if not os.path.isdir(run_dir):
+        return 2
+    # FR-010: `GSP_OBSERVE=off` removes the observation at this end too,
+    # so the one name governs the helper and the supervisor alike.
+    if (environ.get("GSP_OBSERVE") or "on").strip() == "off":
+        return 0
+    document, cache, uncovered = build(run_dir, lane_argv, environ)
+    try:
+        write_record(run_dir, document)
+    except OSError:
+        return 1
+    log_uncovered(cache, uncovered)
+    return 0
+
+
+def main(argv):
+    if argv[:1] == ["observe"]:
+        return cmd_observe(argv[1:], os.environ)
+    if argv[:1] == ["notify"]:
+        return cmd_notify(argv[1:], os.environ)
+    sys.stderr.write(__doc__.splitlines()[2].strip() + "\n")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

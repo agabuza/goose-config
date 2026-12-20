@@ -37,6 +37,14 @@ max 2` is the assessment's "p50 >2" with the cap-equals-p90 clause
 dropped, because the round cap is per-PR and overridable, so a
 threshold against it would move under its own subject.
 
+**v1.0.5 adds three more, under the same terms.** `E1`, `E2` and `E3`
+(§5.4 family E, FR-032) carry no assessment line at all — lead time was
+not among the 2026-11-13 assessment's metrics — so their limits are
+first proposals with no prior measurement behind them, not a narrowing
+of an existing suggestion. The table is now twenty rows, not seventeen,
+and this record's `ratified: false` and two-snapshot condition cover
+all twenty identically.
+
 Every row carries `ratified: false` until the owner edits the file, and
 FR-022 prints that on every `check` line. An unratified limit still
 breaches and still writes its incident — a proposal that did nothing
