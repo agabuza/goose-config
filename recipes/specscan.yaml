@@ -1,9 +1,9 @@
-version: 1.0.0
+version: 1.1.0
 title: Spec Obligation Scanner
-description: Turn a specification section into a numbered checklist of normative obligations. Local tier (granite-agent, free, tool-free).
+description: >-
+  Turn a specification section into a numbered checklist of normative
+  obligations. Cheapest Claude cost tier, two rungs, tool-free.
 settings:
-  goose_provider: ollama
-  goose_model: granite-agent
   temperature: 0.0
 extensions: []
 parameters:

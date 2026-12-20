@@ -242,7 +242,8 @@ json.dump({"claude-acp/claude-sonnet-5[1m]": {
     "tier": "STANDARD", "rate_known": True, "cost_per_1m_input": 0,
     "cost_per_1m_output": 0, "cost_per_1m_cache_read": 0,
     "served_on_plan": True, "cost_source": "subscription",
-    "family": "anthropic", "list_price_per_1m_input": 3,
+    "family": "anthropic", "cost_tier": "MID", "cost_multiplier": 2.0,
+    "list_price_per_1m_input": 3,
     "list_price_per_1m_output": 15,
     "list_price_per_1m_cache_read": 0.3,
     "list_price_source": "fixture vendor price list (2026-12-16)"}},
@@ -859,7 +860,8 @@ cat > "$TL/reg30.json" <<'EOF'
 {"known-provider/fixture-model": {"tier": "STANDARD",
   "rate_known": false, "cost_per_1m_input": null,
   "cost_per_1m_output": null, "cost_per_1m_cache_read": null,
-  "served_on_plan": true, "cost_source": null, "family": "fx"}}
+  "served_on_plan": true, "cost_source": null, "family": "fx",
+  "cost_tier": "UNPRICED", "cost_multiplier": null}}
 EOF
 GOOSE_SESSIONS_DB="$TL/fr030.db" GSP_MODELS_REGISTRY="$TL/reg30.json" \
   GSP_CALIBRATION="$repo/libexec/gsp-calibration" \

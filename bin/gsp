@@ -764,6 +764,42 @@ diff if the mapping is not obvious." >/dev/null 2>&1; then
   fi
 }
 
+# ENS-GSP-JUDGE-001 §5.3 / FR-007: the eight recipes that JUDGE or
+# SUMMARISE, and the one cost ladder they name. Eight and no more - the
+# cheapest tier is for these and nothing else (FR-008), and the roles
+# that stay on the local rung are named in §5.3 so the boundary is not
+# a judgement call: `prbody` (H-06), `route` and `intake` (they route
+# and triage), `comms` (it drafts) and `ghwork` (it calls `gh`).
+#
+# One place, read by ladder_for below AND by goose_run's
+# exhausted-ladder message, so "which roles name a cost ladder" cannot
+# come to two different answers in one invocation.
+JUDGING_COST_LADDER="claude-acp:LOW"
+cost_ladder_of() {   # cost_ladder_of <recipe> -> "<provider>:<TIER>" or ""
+  case "$1" in
+    ready|retro|testdigest|specscan|wfcheck|crosscheck|validate|repl)
+      printf '%s\n' "$JUDGING_COST_LADDER" ;;
+  esac
+}
+
+# FR-004: the expansion, which is data-structure work and so lives in
+# libexec/gsp-models (house rule 2) beside the registry it reads. This
+# end is the lookup and the failure direction.
+#
+# A registry gsp cannot read yields NO RUNG rather than a guess. That is
+# FR-006's direction and not a degradation: the role is then skipped
+# (`retro`) or refuses (every other role of §5.3), which is exactly what
+# an unavailable ladder is specified to do. Falling back to a literal
+# model name here would be the one thing FR-006 forbids - escalating a
+# judging role onto a rung outside its ladder - and it would do it on
+# the quietest possible trigger, a missing file.
+cost_ladder_rungs() {   # cost_ladder_rungs <provider>:<COST_TIER>
+  [[ -n ${MODELS_LIB:-} && -r ${MODELS_LIB:-} \
+     && -n ${MODELS_REGISTRY:-} && -r ${MODELS_REGISTRY:-} ]] || return 1
+  python3 "$MODELS_LIB" --registry "$MODELS_REGISTRY" cost-ladder "$1" \
+    2>/dev/null
+}
+
 ladder_for() {   # ladder_for <recipe> -> one "provider model" rung per line
   # Codex is DashScope's alternative in every role (owner instruction,
   # 2026-09-16): where a DashScope rung leads or appears, the next rung is a
@@ -786,15 +822,39 @@ ladder_for() {   # ladder_for <recipe> -> one "provider model" rung per line
   # Only names the Token Plan actually serves may appear here; qwen3-coder-plus
   # and qwen3-coder-flash are NOT among them and return 404 model_not_found.
   local rungs
+  # ENS-GSP-JUDGE-001 FR-004/FR-007: a judging or summarising role names
+  # a COST TIER, not a model, and the rungs come from the registry.
+  #
+  # The local rung is gone from all eight. Measured on 2026-12-17 over a
+  # 27.0-day window, 773 of 773 `retro` rows on `ollama granite-agent`
+  # failed - 468 `transient`, 305 `empty`, zero `ok` - against a median
+  # input of 892 bytes, so the rung was not failing for want of context
+  # (§2.1, §2.2). What replaces it is the cheapest Claude rung the
+  # subscription serves with the next cost tier behind it and NO
+  # FRONTIER RUNG AT ALL, which is the other half of the 2026-09-22
+  # finding this arm's old comment recorded: 17 retrospectives had
+  # walked to Opus or Sol in 14 days.
+  #
+  # It returns HERE, before the favorable-cloud promotion below, and
+  # that is FR-006 rather than an oversight. A role that may not be
+  # escalated to any rung outside its cost ladder may not have a rung of
+  # another vendor injected ahead of it either - the night DeepSeek
+  # prepend would have done exactly that, as it silently did to the old
+  # `retro` arm whose own comment said "never escalated". The
+  # `dashscope_configured` filter is skipped with it because a cost
+  # ladder on this provider yields no dashscope rung to filter.
+  local cladder
+  cladder=$(cost_ladder_of "$1")
+  if [[ -n $cladder ]]; then
+    cost_ladder_rungs "$cladder" || {
+      note "$1: the cost ladder $cladder could not be read from the" \
+           "model registry - this role has no rung and is not" \
+           "escalated to one outside it (ENS-GSP-JUDGE-001 FR-006)"
+      return 0
+    }
+    return 0
+  fi
   case "$1" in
-    # The retrospective judges how well the tiers were spent, so it runs on the
-    # most capable model available and crosses providers before demoting.
-    # A retrospective is bookkeeping about tokens; spending frontier tokens on
-    # it is the thing it exists to prevent. Local only: if granite is down the
-    # retro is skipped, never escalated (2026-09-22: 17 retros had walked to
-    # Opus/Sol in 14 days).
-    retro)
-      rungs=$(printf '%s\n' "ollama granite-agent") ;;
     # Audit against a checklist, and the role where a third vendor buys the
     # most: leading here keeps the reviewer off both implementer tiers.
     pr-review)
@@ -2810,6 +2870,27 @@ goose_run() {
     done < <(ladder_for "$recipe")
   fi
 
+  # ENS-GSP-JUDGE-001 FR-007. Rung 0 is the literal "|" - "let the
+  # recipe speak for itself" - and for a recipe with NO settings pin
+  # that is not a rung at all: it is whatever GOOSE_PROVIDER and
+  # GOOSE_MODEL happen to be, which in the committed config.yaml is
+  # chatgpt_codex/gpt-5.6-sol, a frontier rung. The eight recipes of
+  # §5.3 drop their pin precisely so the ladder selects the rung, so
+  # leaving the placeholder in front of it would start every judging
+  # call on a frontier rung - the one outcome FR-005 and FR-007 exist to
+  # prevent, arrived at by a recipe saying nothing.
+  #
+  # Dropped only when a ladder is there to take its place, which is the
+  # same rule the DashScope rung-0 drop below applies: with nothing
+  # behind it, failing on the recipe's own default beats reporting that
+  # the recipe has no rungs at all. A caller pin is untouched - it is a
+  # rung somebody named.
+  if [[ -z $pin_p && -z $pin_m && -z $r0_p && -z $r0_m ]] \
+     && (( ${#rungs[@]} > 1 )); then
+    rungs=("${rungs[@]:1}")
+    r0_p=${rungs[0]%%|*}; r0_m=${rungs[0]#*|}
+  fi
+
   # A checking role takes its primary from the BALANCED PAIR, not from the
   # recipe's fixed pin - a fixed pin is exactly what made one vendor a
   # permanent fallback. The pair's leader alternates per invocation, and the
@@ -3743,6 +3824,21 @@ goose_run() {
     note "'$recipe' has one rung, $_parked_key, and its circuit is open" \
          "until $_parked_until - nothing was tried. Clear it with" \
          "\`gsp probe clear ${_parked_key%%/*} ${_parked_key#*/}\`"
+    return 1
+  fi
+  # ENS-GSP-JUDGE-001 FR-006: an exhausted COST ladder is not a ladder
+  # to step off. The role is skipped - `retro`'s deterministic report
+  # stands alone and do_retro has already printed its path - or it
+  # refuses, and either way the rungs that were unavailable are named.
+  # There is no further rung to name, which is the point: the cheapest
+  # tier does not escalate to a frontier one.
+  local _cl
+  _cl=$(cost_ladder_of "$recipe")
+  if [[ -n $_cl ]]; then
+    note "'$recipe' resolves through the cost ladder $_cl and every" \
+         "rung of it is unavailable: ${rungs[*]//|//}. It is NOT" \
+         "escalated to any rung outside that ladder" \
+         "(ENS-GSP-JUDGE-001 FR-006)."
     return 1
   fi
   note "every rung for '$recipe' failed. Ladder was: ${rungs[*]//|//}"
@@ -6872,8 +6968,39 @@ gates_ensure() { # gates_ensure <pr> <src-dir> -> a log fresh for its head
 # retro_report turns both into a deterministic table - no model involved, so
 # the numbers are facts - and the retro recipe reasons over that table only.
 # This mirrors incident-review: compute first, judge second, never estimate.
-retro_report() {   # retro_report <since-epoch> <ledger> -> report on stdout
-  local since=$1 ledger=$2
+#
+# ENS-GSP-JUDGE-001 FR-009: and every one of those numbers is now scoped to
+# the repository the retrospective runs for. `sessions.db` is ONE
+# machine-wide file and these queries windowed on time alone, so both
+# repositories' reports got every call on the host: the two 504-hour reports
+# of 2026-12-15 are byte-identical in their `== token usage ==` block, 8,937
+# calls and 157,929,703 input tokens each, while grouping the same calls by
+# `sessions.working_dir` splits them 5,662 / 2,853 / 2 (§2.2). The
+# attribution was already on disk and simply not joined.
+#
+# Two scopes, because the two forms know different things:
+#
+#   sessions <ids-file>  the per-command form, scoped by the session ids ITS
+#                        OWN run ledger recorded (ENS-GSP-TELE-001 FR-015's
+#                        session column). Exact, because those are the
+#                        sessions the command created.
+#   workdir <root>       the `gsp retro <hours>` form, scoped by
+#                        `sessions.working_dir` resolving under the
+#                        repository root.
+#
+# A call whose session resolves to no working directory is counted on a
+# stated unattributed line and never folded into either repository, and so is
+# a pre-FR-015 run-ledger row whose session column is `-`.
+#
+# The scope travels as POSITIONAL arguments, never as a new environment
+# name: FR-010 introduces no second variable and this introduces none
+# either, so the set of GSP_* names bin/gsp reads is exactly what it was.
+retro_report() {   # retro_report <since> <ledger> <kind> <value> <dash-rows>
+  # The scope DEFAULTS to `sessions` with no ids, which resolves to the
+  # predicate `0`: a caller that names no scope counts nothing rather
+  # than counting the host. FR-009 fails closed in the one direction
+  # that cannot mis-attribute a call.
+  local since=$1 ledger=$2 skind=${3:-sessions} sval=${4:-} dash=${5:-0}
   echo "== recipes invoked this command (from the gsp run ledger) =="
   if [[ -s $ledger ]]; then
     printf '%-22s %-34s %-10s %6s\n' recipe rung result secs
@@ -6885,20 +7012,54 @@ retro_report() {   # retro_report <since-epoch> <ledger> -> report on stdout
     echo "  (none)"
   fi
   echo
-  GSP_RETRO_SINCE="$since" python3 - <<'PYEOF'
-import os, sqlite3, json, collections
+  GSP_RETRO_SINCE="$since" python3 - "$skind" "$sval" "$dash" <<'PYEOF'
+import os, sqlite3, json, collections, sys
 since = int(os.environ["GSP_RETRO_SINCE"])
+kind, val, dash = sys.argv[1], sys.argv[2], sys.argv[3]
 db = os.environ.get("GOOSE_SESSIONS_DB") or os.path.expanduser(
     "~/.local/share/goose/sessions/sessions.db")
 try:
     c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
 except Exception as e:
     print(f"== token usage ==\n  (sessions db unreadable: {e})"); raise SystemExit
-rows = list(c.execute("""
-  select model, count(*), sum(input_tokens), sum(output_tokens), sum(cost)
-  from usage_ledger where created_timestamp >= ?
-  group by model order by sum(coalesce(input_tokens,0)) desc""", (since,)))
+
+
+def scope(column):
+    """FR-009: the SQL predicate that keeps this repository's calls.
+
+    `column` is the session-id column of the table being filtered, so
+    one definition of "belongs to this repository" serves the token
+    table and the tool census alike. An empty session set yields the
+    predicate `0`: a command that created no recorded session counted
+    nothing, which is not the same fact as counting everything.
+    """
+    if kind == "sessions":
+        try:
+            with open(val, encoding="utf-8") as fh:
+                ids = [line.strip() for line in fh if line.strip()]
+        except OSError:
+            ids = []
+        if not ids:
+            return "0", [], "0 session(s) recorded by this command's ledger"
+        marks = ",".join("?" * len(ids))
+        return (f"{column} in ({marks})", list(ids),
+                f"{len(ids)} session(s) recorded by this command's ledger")
+    root = val.rstrip("/")
+    return (f"{column} in (select id from sessions"
+            "  where working_dir = ? or working_dir like ?)",
+            [root, root + "/%"],
+            f"sessions whose working_dir is {root or '(unset)'} or under it")
+
+
+where, params, said = scope("u.session_id")
+rows = list(c.execute(f"""
+  select u.model, count(*), sum(u.input_tokens), sum(u.output_tokens),
+         sum(u.cost)
+  from usage_ledger u where u.created_timestamp >= ? and {where}
+  group by u.model order by sum(coalesce(u.input_tokens,0)) desc""",
+                      [since] + params))
 print("== token usage in this command's window (authoritative) ==")
+print(f"  scope (ENS-GSP-JUDGE-001 FR-009): {said}")
 if not rows:
     print("  (no model calls recorded)")
 else:
@@ -6912,9 +7073,29 @@ else:
     if ti: print(f"\n  input:output ratio {ti/max(to,1):.0f}:1"
                  "   (a high ratio means context is being re-sent, not generated)")
 
+# FR-009: the unattributed line. One line, printed whether or not it is
+# zero, because "no unattributable calls" and "nobody checked" are
+# different facts and the second one used to look like the first. These
+# rows are NEVER added to the table above.
+try:
+    unres = c.execute(
+        "select count(*) from usage_ledger u"
+        " left join sessions s on s.id = u.session_id"
+        " where u.created_timestamp >= ?"
+        "   and (s.id is null or s.working_dir is null"
+        "        or trim(s.working_dir) = '')", (since,)).fetchone()[0]
+except Exception:
+    unres = "?"
+print(f"\n  unattributed: {unres} call(s) in this window resolve to no"
+      f" working directory, and {dash} run-ledger row(s) carry no session."
+      "\n  They are counted here and attributed to no repository (FR-009).")
+
 tools = collections.Counter(); shells = collections.Counter(); nbig = 0
+mwhere, mparams, _said = scope("m.session_id")
 for cj, in c.execute(
-        "select content_json from messages where created_timestamp >= ?", (since,)):
+        "select m.content_json from messages m"
+        f" where m.created_timestamp >= ? and {mwhere}",
+        [since] + mparams):
     try: items = json.loads(cj)
     except Exception: continue
     if isinstance(items, dict): items = [items]
@@ -6938,6 +7119,92 @@ print("\n== repeated identical shell commands (re-run = wasted context) ==")
 if not rep: print("  (none repeated)")
 for cmd, n in rep:
     print(f"  {n}x  {cmd[:160]}")
+PYEOF
+}
+
+# ENS-GSP-JUDGE-001 §5.4 / FR-010: the SECOND of the two things the
+# retrospective model receives, and the only one that is not the
+# deterministic report. Nothing else reaches it.
+#
+# It is a digest of the goose session transcripts for the same sessions the
+# report's token table counts - the `messages` rows retro_report already
+# reads, scoped the same way - and it is assembled BY CODE, so what the model
+# gets is still measurement rather than prose it has to re-read and summarise
+# a second time. Deterministic by construction: ordered by session, then by
+# the message timestamp, then by row id, with one role-tagged, length-capped
+# line per message, so two runs over one window render byte-identically.
+#
+# Size is deliberately not bounded here. do_retro assembles the report first
+# and lets this fill what the budget leaves, cutting this and never the
+# report (FR-010), so the cut belongs where the budget is known.
+retro_digest() {   # retro_digest <since-epoch> <kind> <value>
+  local since=$1 skind=${2:-sessions} sval=${3:-}
+  GSP_RETRO_SINCE="$since" python3 - "$skind" "$sval" <<'PYEOF'
+import os, sqlite3, json, sys
+since = int(os.environ["GSP_RETRO_SINCE"])
+kind, val = sys.argv[1], sys.argv[2]
+db = os.environ.get("GOOSE_SESSIONS_DB") or os.path.expanduser(
+    "~/.local/share/goose/sessions/sessions.db")
+try:
+    c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+except Exception:
+    raise SystemExit
+if kind == "sessions":
+    try:
+        with open(val, encoding="utf-8") as fh:
+            ids = [line.strip() for line in fh if line.strip()]
+    except OSError:
+        ids = []
+    if not ids:
+        raise SystemExit
+    where, params = ("m.session_id in (%s)" % ",".join("?" * len(ids)),
+                     list(ids))
+else:
+    root = val.rstrip("/")
+    where = ("m.session_id in (select id from sessions"
+             " where working_dir = ? or working_dir like ?)")
+    params = [root, root + "/%"]
+
+
+def text_of(content_json):
+    """Whatever TEXT a message holds, as one line, or ''.
+
+    Tool requests and responses are already counted by the report's own
+    census, so this takes the prose: what was asked and what was said.
+    """
+    try:
+        items = json.loads(content_json)
+    except Exception:
+        return ""
+    if isinstance(items, dict):
+        items = [items]
+    out = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        t = it.get("text")
+        if isinstance(t, str) and t.strip():
+            out.append(t.strip())
+    return " ".join(" ".join(out).split())
+
+
+rows = list(c.execute(
+    "select m.session_id, m.role, m.content_json from messages m"
+    " where m.created_timestamp >= ? and " + where +
+    " order by m.session_id, m.created_timestamp, m.id", [since] + params))
+print("== session transcript digest (assembled by code, not by a model) ==")
+if not rows:
+    print("  (no messages recorded for this repository's sessions)")
+    raise SystemExit
+seen = None
+for sid, role, cj in rows:
+    if sid != seen:
+        seen = sid
+        print(f"\n-- session {sid} --")
+    body = text_of(cj)
+    if not body:
+        continue
+    print(f"  {(role or '?'):<9} {len(body):>7}B  {body[:400]}")
 PYEOF
 }
 
@@ -6977,9 +7244,27 @@ retro_ledger_append() {   # retro_ledger_append <ledger> <cmd> <run-ledger>
 
 # Run the retrospective for a finished command. Never fatal: a retro that
 # cannot run must not fail the work that already succeeded.
-do_retro() {   # do_retro <label> <since-epoch> <ledger>
-  local label=$1 since=$2 ledger=$3 rpt out handed cap bytes st=0
+do_retro() {   # do_retro <label> <since-epoch> <ledger> [<kind> <value>]
+  local label=$1 since=$2 ledger=$3 skind=${4:-sessions} sval=${5:-}
+  local rpt out dgst handed cap bytes dbytes st=0 dash=0 ids="" raw=""
   out="$RETRO_DIR/${label}.md"
+  # ENS-GSP-JUDGE-001 FR-009: the per-command form's scope is the set of
+  # session ids ITS OWN run ledger recorded - the session column of
+  # ENS-GSP-TELE-001 FR-015's row, which is column 11 - plus the count
+  # of rows that carry none. A pre-FR-015 row reads `-` there, and it is
+  # counted on the report's unattributed line rather than folded into a
+  # repository nobody can show it belongs to.
+  if [[ $skind == sessions ]]; then
+    ids=$(mktemp "${TMPDIR:-/tmp}/gsp-retro-ids.XXXXXX")
+    if [[ -s $ledger ]]; then
+      raw=$(awk -F'\t' '{print (NF >= 11 && $11 != "" ? $11 : "-")}' \
+              "$ledger" 2>/dev/null) || raw=""
+      dash=$(printf '%s\n' "$raw" | grep -cxF -- '-' || true)
+      printf '%s\n' "$raw" | grep -vxF -- '-' | sort -u > "$ids" || true
+    fi
+    [[ $dash =~ ^[0-9]+$ ]] || dash=0
+    sval=$ids
+  fi
   # ENS-GSP-TELE-001 FR-024. retro_report costs no model call, no token
   # and no network, so its table is the one artefact a retrospective can
   # always leave: it is written under $RETRO_DIR beside the summary the
@@ -6987,28 +7272,57 @@ do_retro() {   # do_retro <label> <since-epoch> <ledger>
   # it went to a temporary that was deleted on the way out, so a retro
   # whose model said nothing (#230) left a terminal line and no file.
   rpt="$RETRO_DIR/${label}.report"
-  retro_report "$since" "$ledger" > "$rpt" 2>/dev/null || true
+  retro_report "$since" "$ledger" "$skind" "$sval" "$dash" \
+    > "$rpt" 2>/dev/null || true
   note "retrospective report: $rpt"
   note "retrospective: $out"
-  # FR-024. granite-agent runs at num_ctx 16384 and `gsp retro 720`'s
-  # report ran 166228 bytes - about 50000 tokens, three times that
-  # window - which is what an answer of "please resend your message"
-  # looks like from the inside. So the copy that crosses the window is
-  # capped, before the call is made; the whole report stays at $rpt.
-  # The notice goes first and the pipeline is cut as a whole, so what
-  # the model receives is never more than $cap bytes in total.
-  cap=${GSP_RETRO_REPORT_BYTES:-20000}
-  [[ $cap =~ ^[0-9]+$ ]] || cap=20000
+  # §5.4: the transcript digest, the only other thing the model is given.
+  # A temporary and not an artefact under $RETRO_DIR: the report is what
+  # ENS-GSP-TELE-001 FR-024 keeps, and the digest is a rendering of
+  # sessions.db that sessions.db still holds.
+  dgst=$(mktemp "${TMPDIR:-/tmp}/gsp-retro-dig.XXXXXX")
+  retro_digest "$since" "$skind" "$sval" > "$dgst" 2>/dev/null || true
+  # ENS-GSP-JUDGE-001 FR-010: ONE budget governs the whole hand-off, and
+  # it is the existing GSP_RETRO_REPORT_BYTES - no second environment
+  # name is introduced. Its default rises from 20,000 to 120,000: the
+  # 20,000 was sized for granite-agent's num_ctx 16384 (FR-024), and
+  # §5.3 has taken the judging roles off that rung. It bit exactly once
+  # in 307 reports, the per-command report's median being 892 bytes and
+  # its p90 1,384, so it never explained the 773 failures of §2.1 - the
+  # per-command retro was handed about 892 bytes of fact and still could
+  # not summarise them.
+  #
+  # Order matters and is specified: the report is assembled FIRST and
+  # the digest fills what remains, so a large report can never be
+  # crowded out by transcript text, and when the total would exceed the
+  # budget the DIGEST is what gets cut. A report that alone exceeds the
+  # budget therefore leaves no digest at all. The notice goes first and
+  # the pipeline is cut as a whole, so what the model receives is never
+  # more than $cap bytes in total. The whole report stays at $rpt either
+  # way (ENS-GSP-TELE-001 FR-024).
+  cap=${GSP_RETRO_REPORT_BYTES:-120000}
+  [[ $cap =~ ^[0-9]+$ ]] || cap=120000
   handed=$rpt
   bytes=$(wc -c < "$rpt" 2>/dev/null) || bytes=0
   [[ $bytes =~ ^[0-9]+$ ]] || bytes=0
-  if (( bytes > cap )); then
+  dbytes=$(wc -c < "$dgst" 2>/dev/null) || dbytes=0
+  [[ $dbytes =~ ^[0-9]+$ ]] || dbytes=0
+  if (( bytes > cap || dbytes > 0 )); then
     handed=$(mktemp "${TMPDIR:-/tmp}/gsp-retro.XXXXXX")
-    { printf 'NOTE: the first %s bytes of a %s-byte report.\n' \
-        "$cap" "$bytes"
-      printf 'The whole report is on disk at %s.\n\n' "$rpt"
-      cat "$rpt"; } 2>/dev/null | head -c "$cap" > "$handed" || true
-    note "the report is ${bytes}B; the retro is handed its first ${cap}B"
+    { if (( bytes + dbytes > cap )); then
+        printf 'NOTE: the first %s bytes of a %s-byte report' \
+          "$cap" "$bytes"
+        printf ' and a %s-byte transcript digest.\n' "$dbytes"
+        printf 'The report is given whole and the digest is cut first.\n'
+        printf 'The whole report is on disk at %s.\n\n' "$rpt"
+      fi
+      cat "$rpt"
+      if (( dbytes > 0 )); then cat "$dgst"; fi; } 2>/dev/null \
+      | head -c "$cap" > "$handed" || true
+    if (( bytes + dbytes > cap )); then
+      note "the report is ${bytes}B and the digest ${dbytes}B; the retro" \
+           "is handed ${cap}B, report first"
+    fi
   fi
   # The report goes by PATH, never inlined: goose renders parameters into the
   # recipe before parsing it as YAML, so a multi-line report breaks the block
@@ -7035,6 +7349,10 @@ do_retro() {   # do_retro <label> <since-epoch> <ledger>
     incident retro "$label" fail "the retro recipe did not complete"
   fi
   [[ $handed == "$rpt" ]] || command rm -f "$handed"
+  # The two temporaries this unit added. The report under $RETRO_DIR is
+  # the artefact and is never one of them.
+  [[ -z $dgst ]] || command rm -f "$dgst"
+  [[ -z $ids ]] || command rm -f "$ids"
 }
 
 # ENS-GSP-SKEPTIC-001 FR-007: the lock-clone-clean-detach block,
@@ -7417,7 +7735,10 @@ gsp_exit_retro() {
   # code put them, which is why `$CACHE/retro/ledger.tsv` had not been
   # written in five weeks while 737 orphan run ledgers piled up.
   if [[ ${GSP_RETRO:-0} == 1 ]]; then
-    do_retro "${cmd}-${GSP_RUN_ID}" "$GSP_RUN_START" "$RUN_LEDGER" || true
+    # ENS-GSP-JUDGE-001 FR-009: the per-command form, scoped by the
+    # session ids this command's own run ledger recorded.
+    do_retro "${cmd}-${GSP_RUN_ID}" "$GSP_RUN_START" "$RUN_LEDGER" \
+      sessions || true
   fi
   # Keep the rows before dropping the per-run file, so a later `gsp retro
   # <hours>` can still attribute tokens per recipe. Without this the window
@@ -7488,7 +7809,14 @@ retro)
   else
     for f in "$CACHE"/run-*.ledger; do [[ -e $f ]] && cat "$f" >> "$led"; done
   fi
-  do_retro "manual-${hours}h-$(date +%Y%m%d-%H%M%S)" "$since" "$led"
+  # ENS-GSP-JUDGE-001 FR-009: the aggregate form cannot scope by session
+  # - the rolling ledger is reduced to the six columns retro_report
+  # reads above and the session column is not among them - so it scopes
+  # by `sessions.working_dir` resolving under this repository's root,
+  # which is what $MAIN names. Before this it scoped by time alone and
+  # counted both repositories' calls as one (§2.2).
+  do_retro "manual-${hours}h-$(date +%Y%m%d-%H%M%S)" "$since" "$led" \
+    workdir "$MAIN"
   command rm -f "$led"
   ;;
 
@@ -12490,13 +12818,17 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            ENS-GSP-SPECQ-001 FR-029's measure
      GSP_RETRO_LEDGER_DAYS=<n>     window for $GSP_CACHE/retro/ledger.tsv
                            (default 30); older rows are dropped on append
-     GSP_RETRO_REPORT_BYTES=<n>    how much of the deterministic retro
-                           report the model is handed (default 20000,
-                           against granite-agent's num_ctx 16384). The
-                           WHOLE report is always kept at
+     GSP_RETRO_REPORT_BYTES=<n>    the ONE budget for everything the
+                           retro model is handed - the deterministic
+                           report and the session transcript digest
+                           together (default 120000). The report is
+                           assembled first and the digest fills what is
+                           left, so the digest is cut first and a report
+                           at the budget leaves none of it. The WHOLE
+                           report is always kept at
                            $GSP_CACHE/retro/<label>.report; only the copy
                            that crosses the context window is cut
-                           (OD-GSP-TELE-001-003)
+                           (OD-GSP-TELE-001-003, ENS-GSP-JUDGE-001 FR-010)
      GSP_TELEMETRY_RETAIN_DAYS=<n> retention window for fallback.log,
                            incidents.log and cap-invocations.jsonl
                            (default 90). Pruned at most once a day from

@@ -1,0 +1,771 @@
+# ENS-GSP-JUDGE-001 cost tiers and a scoped retrospective: one case per
+# FR row, sourced by tests/run.
+#
+# Sourced early, ahead of the corpus cases, for the same reason
+# tests/hardening, tests/telemetry and tests/ladder are: tests/run stops
+# at its first failure, and a case placed behind an unrelated red one
+# would never run.
+#
+# Every case is local: fixture registries and fixture sessions.db files
+# under $tmp, a `goose` shim on PATH, a throw-away $GSP_CACHE. No
+# network, no model call, no read of the real ~/.cache/gsp or of this
+# host's own sessions.db.
+#
+# FR-011 and FR-012 are NOT covered here, and deliberately: FR-013 orders
+# them into a second PR opened after this one and after PR #276 have
+# merged, and the last case below asserts that this tree makes no
+# before/after claim at all.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+J="$tmp/judging"; mkdir -p "$J/bin" "$J/py" "$J/recipes" "$J/main"
+MODL="$repo/libexec/gsp-models"
+MREG="$repo/libexec/models.json"
+[[ -r $MODL ]] || fail "libexec/gsp-models is missing"
+[[ -r $MREG ]] || fail "libexec/models.json is missing"; ok
+
+# jm <registry> <subcommand...> : one gsp-models call.
+jm() { python3 "$MODL" --registry "$1" "${@:2}"; }
+
+# jmut <name> <python> : a fixture registry built from the COMMITTED one
+# by one mutation, so the only thing wrong with it is the thing the case
+# is asserting. `reg` is the dict and `sys.argv[2]` the output path.
+jmut() {
+  local name=$1 body=$2
+  printf 'import json, sys\n' > "$J/py/mut-$name.py"
+  printf 'reg = json.load(open(sys.argv[1], encoding="utf-8"))\n' \
+    >> "$J/py/mut-$name.py"
+  printf '%s\n' "$body" >> "$J/py/mut-$name.py"
+  printf 'json.dump(reg, open(sys.argv[2], "w", encoding="utf-8"))\n' \
+    >> "$J/py/mut-$name.py"
+  python3 "$J/py/mut-$name.py" "$MREG" "$J/reg-$name.json" \
+    || fail "fixture registry $name could not be built"
+}
+
+# --- FR-001: every entry carries the two fields, and they pair --------
+jm "$MREG" lint > "$J/lint.out" \
+  || fail "FR-001 the committed registry failed lint"
+grep -q 'all ten fields present and consistent' "$J/lint.out" \
+  || fail "FR-001 lint summary reads: $(cat "$J/lint.out")"; ok
+# The enums overlap in no value, so no reader can conflate a capability
+# ranking with a cost one (§5.1).
+python3 - "$MODL" <<'PY' || fail "FR-001 TIERS and COST_TIERS overlap"
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("gm", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+m = importlib.util.module_from_spec(spec)
+loader.exec_module(m)
+assert set(m.TIERS) & set(m.COST_TIERS) == set(), \
+    sorted(set(m.TIERS) & set(m.COST_TIERS))
+assert set(m.COST_TIERS) == {"FREE", "LOW", "MID", "HIGH", "UNPRICED"}
+PY
+ok
+# An entry missing `cost_tier` fails, and the message names the key.
+jmut miss 'del reg["claude-acp/claude-sonnet-5"]["cost_tier"]'
+jm "$J/reg-miss.json" lint >/dev/null 2>"$J/e-miss" \
+  && fail "FR-001 lint passed with cost_tier missing"
+grep -q 'claude-acp/claude-sonnet-5: missing cost_tier' "$J/e-miss" \
+  || { cat "$J/e-miss" >&2; fail "FR-001 did not name the missing key"; }
+ok
+# UNPRICED with a number, LOW with null, FREE with 1.0: each refused,
+# each naming the entry and what is wrong with it.
+jmut unp 'reg["dashscope/qwen3.8-max"]["cost_tier"] = "UNPRICED"
+reg["dashscope/qwen3.8-max"]["cost_multiplier"] = 1.0'
+jm "$J/reg-unp.json" lint >/dev/null 2>"$J/e-unp" \
+  && fail "FR-001 lint passed with UNPRICED carrying a number"
+j_want='cost_tier is UNPRICED but cost_multiplier is 1.0'
+grep -q "dashscope/qwen3.8-max: $j_want" "$J/e-unp" \
+  || { cat "$J/e-unp" >&2; fail "FR-001 did not refuse UNPRICED + number"; }
+ok
+jmut lownull 'reg["claude-acp/claude-sonnet-5"]["cost_multiplier"] = None'
+jm "$J/reg-lownull.json" lint >/dev/null 2>"$J/e-lownull" \
+  && fail "FR-001 lint passed with LOW carrying null"
+j_want='cost_tier is LOW but cost_multiplier is null'
+grep -q "claude-acp/claude-sonnet-5: $j_want" "$J/e-lownull" \
+  || { cat "$J/e-lownull" >&2; fail "FR-001 did not refuse LOW + null"; }
+ok
+jmut freeone 'reg["ollama/granite-agent"]["cost_multiplier"] = 1.0'
+jm "$J/reg-freeone.json" lint >/dev/null 2>"$J/e-freeone" \
+  && fail "FR-001 lint passed with FREE carrying 1.0"
+j_want='cost_tier is FREE but cost_multiplier is 1.0'
+grep -q "ollama/granite-agent: $j_want" "$J/e-freeone" \
+  || { cat "$J/e-freeone" >&2; fail "FR-001 did not refuse FREE + 1.0"; }
+ok
+
+# --- FR-002: quota weight, not money ----------------------------------
+python3 - "$MREG" <<'PY' || fail "FR-002 the multiplier is being priced"
+import json, sys
+reg = json.load(open(sys.argv[1], encoding="utf-8"))
+# The three subscription entries the judging ladder depends on keep
+# every dollar column at 0 under cost_source "subscription" (§2.3), so
+# nothing here is or can be derived from them.
+for key in ("claude-acp/claude-sonnet-5", "claude-acp/claude-sonnet-5[1m]",
+            "claude-acp/claude-opus-5[1m]"):
+    e = reg[key]
+    assert e["cost_source"] == "subscription", (key, e["cost_source"])
+    for f in ("cost_per_1m_input", "cost_per_1m_output",
+              "cost_per_1m_cache_read"):
+        assert e[f] == 0, (key, f, e[f])
+# Every provider with a served, priced rung has EXACTLY ONE at 1.0: its
+# cheapest. FREE and UNPRICED entries carry 0 and null by FR-001's own
+# rule and have no cheapest-rung baseline to be, which is why the set is
+# the LOW/MID/HIGH one rather than every served entry.
+priced = {}
+for key, e in reg.items():
+    if e["cost_tier"] in ("LOW", "MID", "HIGH") and e["served_on_plan"]:
+        priced.setdefault(key.split("/", 1)[0], []).append(
+            (e["cost_multiplier"], key))
+assert priced, "no provider has a priced served rung"
+for provider, rows in sorted(priced.items()):
+    ones = [k for mult, k in rows if mult == 1.0]
+    assert len(ones) == 1, (provider, ones)
+    assert min(m for m, _k in rows) == 1.0, (provider, rows)
+PY
+ok
+# No code path compares multipliers across two providers: the one
+# comparison there is (FR-003's order check) is made inside a
+# provider-keyed bucket, and the expansion filters by provider before it
+# sorts. Asserted on the source, because the property is structural.
+grep -q 'by_provider.setdefault(key.split("/", 1)\[0\], \[\])' "$MODL" \
+  || fail "FR-002 the FR-003 check no longer buckets by provider"
+grep -q 'if key.split("/", 1)\[0\] != provider:' "$MODL" \
+  || fail "FR-002 the cost-ladder expansion no longer filters by provider"
+ok
+
+# --- FR-003: the two fields agree in order, within one provider -------
+# The committed registry passes (asserted by the FR-001 lint above). A
+# fixture whose LOW entry is 3.0 over a MID entry of 2.0 fails, and the
+# message names BOTH entries - "they disagree" is a statement about two
+# rows and naming one leaves the reader to find the other.
+jmut order 'reg["claude-acp/claude-sonnet-5"]["cost_multiplier"] = 3.0'
+jm "$J/reg-order.json" lint >/dev/null 2>"$J/e-order" \
+  && fail "FR-003 lint passed with LOW above MID"
+grep -q 'FR-003' "$J/e-order" \
+  && grep -q 'claude-acp/claude-sonnet-5:' "$J/e-order" \
+  && grep -q 'claude-acp/claude-sonnet-5\[1m\]' "$J/e-order" \
+  || { cat "$J/e-order" >&2; fail "FR-003 did not name both entries"; }
+ok
+# Across providers it is NOT an error: a chatgpt_codex LOW above a
+# claude-acp MID is two incommensurable allowances, not a disagreement
+# (FR-002), and the lint must not invent one.
+jmut cross 'reg["chatgpt_codex/gpt-5.6-luna"]["cost_multiplier"] = 1.0
+reg["chatgpt_codex/gpt-5.6-terra"]["cost_multiplier"] = 9.0
+reg["chatgpt_codex/gpt-5.6-sol"]["cost_multiplier"] = 99.0'
+jm "$J/reg-cross.json" lint >/dev/null 2>"$J/e-cross" \
+  || { cat "$J/e-cross" >&2
+       fail "FR-002/FR-003 lint refused a cross-provider ordering"; }
+ok
+
+# --- the library split, for every ladder case below -------------------
+# bin/gsp is a library followed by a command dispatcher: everything up
+# to `cmd=${1:-}` is the library, so a case can call ladder_for,
+# cost_ladder_of, retro_report and do_retro directly without reaching a
+# case arm.
+JLIB="$J/gsp-lib.sh"
+awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$JLIB"
+for _fn in ladder_for cost_ladder_of cost_ladder_rungs retro_report \
+           retro_digest do_retro goose_run; do
+  grep -q "^$_fn() {" "$JLIB" \
+    || fail "the gsp library split lost $_fn"
+done; unset _fn; ok
+
+# jladder <registry> <lib> <recipe> : that recipe's rungs, one per line.
+# The favorable-cloud scope is pinned off and DASHSCOPE on, so the
+# answer is the ladder itself and not this host's clock or credentials.
+jladder() {
+  local reg=$1 lib=$2 recipe=$3
+  printf 'ladder_for "%s"\n' "$recipe" > "$J/s-ladder.sh"
+  env GSP_CACHE="$J/c-ladder" GSP_MAIN="$J/main" GSP_DASHSCOPE=1 \
+      GSP_FAVORABLE_CLOUD=off GSP_MODELS_LIB="$MODL" \
+      GSP_MODELS_REGISTRY="$reg" GOOSE_RECIPE_PATH="$repo/recipes" \
+      GOOSE_SESSIONS_DB="$J/absent.db" GSP_CIRCUIT="$J/absent-circuit" \
+      bash -euo pipefail -c 'source "$1"; source "$2"' \
+      _ "$lib" "$J/s-ladder.sh" 2>/dev/null
+}
+
+# --- FR-004: <provider>:<cost_tier> expands to rungs, two tiers deep ---
+[[ $(jladder "$MREG" "$JLIB" retro | tr '\n' ';') \
+   == 'claude-acp claude-sonnet-5;claude-acp claude-sonnet-5[1m];' ]] \
+  || fail "FR-004 ladder_for retro yields: $(jladder "$MREG" "$JLIB" retro)"
+ok
+# A second LOW entry at 1.5 sorts BETWEEN them - ascending by
+# multiplier, within the tier, before the step to MID.
+jmut mid15 'reg["claude-acp/claude-sonnet-5-mini"] = dict(
+    reg["claude-acp/claude-sonnet-5"], cost_multiplier=1.5)'
+j_want='claude-acp claude-sonnet-5;claude-acp claude-sonnet-5-mini;'
+j_want+='claude-acp claude-sonnet-5[1m];'
+[[ $(jladder "$J/reg-mid15.json" "$JLIB" retro | tr '\n' ';') \
+   == "$j_want" ]] \
+  || fail "FR-004 the 1.5 rung is misplaced: \
+$(jladder "$J/reg-mid15.json" "$JLIB" retro)"
+ok
+# The rungs are ordinary "<provider> <model>" lines, so ENS-GSP-LADR-001
+# walks them unchanged and ENS-GSP-TELE-001's ladder lint accepts them.
+jladder "$MREG" "$JLIB" retro | jm "$MREG" ladder-lint >/dev/null \
+  || fail "FR-004 the cost ladder's rungs do not pass ladder-lint"; ok
+# A ladder written at FREE or UNPRICED is not defined by this document,
+# and the expansion refuses rather than inventing one.
+jm "$MREG" cost-ladder ollama:FREE >/dev/null 2>"$J/e-free" \
+  && fail "FR-004 a FREE cost ladder expanded"
+grep -q 'not a tier a cost ladder may name' "$J/e-free" \
+  || { cat "$J/e-free" >&2; fail "FR-004 did not refuse a FREE ladder"; }
+ok
+
+# --- FR-005: a cost ladder never yields a HIGH rung -------------------
+# A fixture provider with LOW, MID and HIGH entries of its own, so the
+# assertion is about the RULE and not about claude-acp's three.
+python3 - "$MREG" "$J/reg-fxp.json" <<'PY' || fail "FR-005 fixture registry"
+import json, sys
+reg = json.load(open(sys.argv[1], encoding="utf-8"))
+base = reg["claude-acp/claude-sonnet-5"]
+for model, tier, mult in (("fx-low", "LOW", 1.0), ("fx-mid", "MID", 2.0),
+                          ("fx-high", "HIGH", 7.0)):
+    reg["fxp/" + model] = dict(base, cost_tier=tier, cost_multiplier=mult)
+json.dump(reg, open(sys.argv[2], "w", encoding="utf-8"))
+PY
+[[ $(jm "$J/reg-fxp.json" cost-ladder fxp:MID 2>"$J/e-fxp" | tr '\n' ';') \
+   == 'fxp fx-mid;' ]] \
+  || fail "FR-005 fxp:MID yields: $(jm "$J/reg-fxp.json" cost-ladder fxp:MID)"
+ok
+# The rung it would have added is NAMED, so a short ladder is never a
+# silent one. fxp:MID steps nowhere, and fxp:HIGH - the ladder written
+# AT the barred tier - yields nothing at all.
+jm "$J/reg-fxp.json" cost-ladder fxp:HIGH >"$J/o-fxph" 2>"$J/e-fxph" \
+  && fail "FR-005 a HIGH cost ladder yielded a rung"
+[[ ! -s $J/o-fxph ]] || fail "FR-005 fxp:HIGH printed $(cat "$J/o-fxph")"
+grep -q 'fxp/fx-high is cost_tier HIGH' "$J/e-fxph" \
+  || { cat "$J/e-fxph" >&2; fail "FR-005 did not name the barred rung"; }
+grep -q 'FR-005' "$J/e-fxph" \
+  || { cat "$J/e-fxph" >&2; fail "FR-005 did not cite itself"; }
+ok
+# And no ladder any role of §5.3 names reaches a HIGH entry.
+python3 - "$MREG" <<'PY' || fail "FR-005 a live judging rung is HIGH"
+import json, sys
+reg = json.load(open(sys.argv[1], encoding="utf-8"))
+for key in ("claude-acp/claude-sonnet-5", "claude-acp/claude-sonnet-5[1m]"):
+    assert reg[key]["cost_tier"] != "HIGH", key
+PY
+ok
+
+# --- FR-006: an exhausted cost ladder skips or refuses ----------------
+# A `goose` that answers Goose's own quota refusal on every rung, so
+# both rungs of claude-acp:LOW are unavailable and neither is retried
+# on itself (the `quota` class steps, it does not retry).
+cat > "$J/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == run && $2 == --help ]]; then
+  printf -- '--output-format <FORMAT>\n'; exit 0
+fi
+_p=""; _prev=""
+for _a in "$@"; do
+  [[ $_prev == --provider ]] && _p=$_a
+  _prev=$_a
+done
+printf '%s\n' "${_p:-<no --provider>}" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "goose is ready"
+echo 'Rate limit exceeded: The usage limit has been reached.'
+exit 1
+EOF
+chmod +x "$J/bin/goose"
+# `gsp retro` end to end, through the real dispatcher: it must exit 0,
+# write no summary, keep the deterministic report under $RETRO_DIR and
+# print its path. A retrospective that cannot run is skipped; the report
+# is the artefact that stands (ENS-GSP-TELE-001 FR-024).
+JR6="$J/c-retro6"; mkdir -p "$JR6"
+set +e
+env PATH="$J/bin:$PATH" GSP_CACHE="$JR6" GSP_MAIN="$J/main" \
+    GOOSE_RECIPE_PATH="$repo/recipes" GOOSE_SESSIONS_DB="$J/absent.db" \
+    GSP_CIRCUIT="$J/absent-circuit" GSP_MODELS_LIB="$MODL" \
+    GSP_MODELS_REGISTRY="$MREG" GSP_QUOTA=off GSP_WAIT_MAX=0 \
+    GSP_RETRIES=0 GSP_FAVORABLE_CLOUD=off GSP_TRANSPARENT=1 \
+    GOOSE_SHIM_CALLS="$JR6/goose.calls" \
+    bash "$repo/bin/gsp" retro 1 > "$JR6/out" 2>&1
+j6_rc=$?
+set -e
+(( j6_rc == 0 )) \
+  || { tail -30 "$JR6/out" >&2; fail "FR-006 gsp retro exited $j6_rc"; }
+compgen -G "$JR6/retro/*.report" >/dev/null \
+  || fail "FR-006 no deterministic report was kept under \$RETRO_DIR"
+compgen -G "$JR6/retro/*.md" >/dev/null \
+  && fail "FR-006 a summary was written for an exhausted ladder"
+grep -q 'retrospective report: .*/retro/.*\.report' "$JR6/out" \
+  || { tail -30 "$JR6/out" >&2; fail "FR-006 the report path was not printed"; }
+ok
+# Every rung tried was a claude-acp one: the role was NOT escalated to a
+# rung outside its ladder, and `gsp` says so naming the ladder.
+[[ -s $JR6/goose.calls ]] || fail "FR-006 no rung was tried at all"
+[[ -z $(grep -v '^claude-acp$' "$JR6/goose.calls" || true) ]] \
+  || fail "FR-006 a rung outside the cost ladder was called: \
+$(sort -u "$JR6/goose.calls" | tr '\n' ' ')"
+grep -q 'resolves through the cost ladder claude-acp:LOW' "$JR6/out" \
+  || { tail -30 "$JR6/out" >&2
+       fail "FR-006 the exhausted cost ladder was not named"; }
+grep -q 'claude-acp/claude-sonnet-5 claude-acp/claude-sonnet-5\[1m\]' \
+  "$JR6/out" \
+  || { tail -30 "$JR6/out" >&2; fail "FR-006 the unavailable rungs were \
+not named"; }
+grep -q 'FR-006' "$JR6/out" || fail "FR-006 the refusal does not cite itself"
+ok
+# A role of §5.3 that MUST answer refuses instead of being skipped, with
+# the same two rungs named and no call outside them. Driven at
+# `goose_run ready` rather than at `gsp ready <pr>`: the arm around it
+# needs a live GitHub PR, a posted review and a Skeptic verdict before
+# it reaches its one model call, and none of those is what FR-006 is
+# about. The refusal this asserts IS that call's.
+cat > "$J/s-ready6.sh" <<'EOF'
+cmd=ready
+goose_run ready --params pr=1 --params findings=x --params gates=y \
+  --params body=z >/dev/null
+EOF
+JY6="$J/c-ready6"; mkdir -p "$JY6"
+set +e
+env PATH="$J/bin:$PATH" GSP_CACHE="$JY6" GSP_MAIN="$J/main" \
+    GOOSE_RECIPE_PATH="$repo/recipes" GOOSE_SESSIONS_DB="$J/absent.db" \
+    GSP_CIRCUIT="$J/absent-circuit" GSP_MODELS_LIB="$MODL" \
+    GSP_MODELS_REGISTRY="$MREG" GSP_QUOTA=off GSP_WAIT_MAX=0 \
+    GSP_RETRIES=0 GSP_FAVORABLE_CLOUD=off GSP_TRANSPARENT=1 \
+    GSP_RUN_ID=j-ready6 GOOSE_SHIM_CALLS="$JY6/goose.calls" \
+    bash -euo pipefail -c 'source "$1"; source "$2"' _ "$JLIB" \
+      "$J/s-ready6.sh" > "$JY6/out" 2>&1
+jy6_rc=$?
+set -e
+(( jy6_rc != 0 )) \
+  || { tail -30 "$JY6/out" >&2; fail "FR-006 ready returned 0 on an \
+exhausted ladder"; }
+[[ -z $(grep -v '^claude-acp$' "$JY6/goose.calls" || true) ]] \
+  || fail "FR-006 ready called a rung outside its cost ladder: \
+$(sort -u "$JY6/goose.calls" | tr '\n' ' ')"
+grep -q 'resolves through the cost ladder claude-acp:LOW' "$JY6/out" \
+  || { tail -30 "$JY6/out" >&2; fail "FR-006 ready did not name its ladder"; }
+grep -q 'claude-acp/claude-sonnet-5 claude-acp/claude-sonnet-5\[1m\]' \
+  "$JY6/out" \
+  || { tail -30 "$JY6/out" >&2; fail "FR-006 ready did not name the rungs"; }
+ok
+# A registry gsp cannot read is the same answer, not a guess: no rung,
+# so the role is skipped or refuses rather than falling to a literal
+# model name outside the ladder.
+[[ -z $(jladder "$J/no-such-registry.json" "$JLIB" retro) ]] \
+  || fail "FR-006 an unreadable registry still produced a rung"; ok
+
+# --- FR-007: the eight move to claude-acp:LOW and lose their pin ------
+JUDGING_EIGHT="ready retro testdigest specscan wfcheck crosscheck
+validate repl"
+for _r in $JUDGING_EIGHT; do
+  grep -qE 'goose_model:[[:space:]]*granite-agent' "$repo/recipes/$_r.yaml" \
+    && fail "FR-007 recipes/$_r.yaml still pins granite-agent"
+  grep -qE 'goose_provider:[[:space:]]*ollama' "$repo/recipes/$_r.yaml" \
+    && fail "FR-007 recipes/$_r.yaml still pins goose_provider: ollama"
+  [[ $(jladder "$MREG" "$JLIB" "$_r" | tr '\n' ';') \
+     == 'claude-acp claude-sonnet-5;claude-acp claude-sonnet-5[1m];' ]] \
+    || fail "FR-007 $_r resolves to: $(jladder "$MREG" "$JLIB" "$_r")"
+done; unset _r; ok
+# The local-pinned recipes §5.3 names as staying put are byte-identical
+# to main's, so "which roles moved" is not a judgement call.
+for _r in prbody route intake comms ghwork; do
+  grep -qE '^  goose_provider: ollama$' "$repo/recipes/$_r.yaml" \
+    || fail "FR-007 recipes/$_r.yaml lost its local pin"
+  grep -qE '^  goose_model: granite-agent$' "$repo/recipes/$_r.yaml" \
+    || fail "FR-007 recipes/$_r.yaml lost its granite-agent pin"
+  if git -C "$repo" show "main:recipes/$_r.yaml" >/dev/null 2>&1; then
+    git -C "$repo" show "main:recipes/$_r.yaml" 2>/dev/null \
+      | cmp -s - "$repo/recipes/$_r.yaml" \
+      || fail "FR-007 recipes/$_r.yaml is not byte-identical to main's"
+  fi
+done; unset _r; ok
+# H-03: each of the eight bumped its version above main's. Read from
+# `main` rather than from a literal, and skipped where `main` is not in
+# this checkout - exactly as tests/gates and tests/continuity skip
+# theirs. Once this change is on main the two files match and there is
+# nothing left to bump.
+for _r in $JUDGING_EIGHT; do
+  _v=$(sed -n '1s/^version: //p' "$repo/recipes/$_r.yaml")
+  [[ -n $_v ]] || fail "FR-007 recipes/$_r.yaml has no version: on line 1"
+  _mv=$(git -C "$repo" show "main:recipes/$_r.yaml" 2>/dev/null \
+        | sed -n '1s/^version: //p') || true
+  [[ -n $_mv ]] || continue
+  git -C "$repo" show "main:recipes/$_r.yaml" 2>/dev/null \
+    | cmp -s - "$repo/recipes/$_r.yaml" && continue
+  python3 - "$_mv" "$_v" <<'PY' \
+    || fail "FR-007 recipes/$_r.yaml is not above main's version"
+import sys
+a = [int(x) for x in sys.argv[1].split(".")]
+b = [int(x) for x in sys.argv[2].split(".")]
+assert b > a, (a, b)
+PY
+done; unset _r _v _mv; ok
+# Rung 0 - the "|" placeholder that means "let the recipe speak for
+# itself" - is dropped when the recipe pins nothing, so the ladder is
+# what selects the rung. Without this the eight would start on
+# config.yaml's GOOSE_PROVIDER/GOOSE_MODEL, which is a frontier rung.
+grep -q 'GOOSE_PROVIDER: chatgpt_codex' "$repo/config.yaml" \
+  || fail "FR-007 config.yaml's default provider is not what §5.2 assumes"
+cat > "$J/s-rung0.sh" <<'EOF'
+cmd=retro
+goose_run retro --params report=/dev/null --params label=l \
+  --params out="$J_OUT" >/dev/null 2>&1 || true
+EOF
+JR0="$J/c-rung0"; mkdir -p "$JR0"
+env PATH="$J/bin:$PATH" GSP_CACHE="$JR0" GSP_MAIN="$J/main" \
+    GOOSE_RECIPE_PATH="$repo/recipes" GOOSE_SESSIONS_DB="$J/absent.db" \
+    GSP_CIRCUIT="$J/absent-circuit" GSP_MODELS_LIB="$MODL" \
+    GSP_MODELS_REGISTRY="$MREG" GSP_QUOTA=off GSP_WAIT_MAX=0 \
+    GSP_RETRIES=0 GSP_FAVORABLE_CLOUD=off GSP_TRANSPARENT=1 \
+    GSP_RUN_ID=j-rung0 J_OUT="$JR0/summary.md" \
+    GOOSE_SHIM_CALLS="$JR0/goose.calls" \
+    bash -euo pipefail -c 'source "$1"; source "$2"' _ "$JLIB" \
+      "$J/s-rung0.sh" >/dev/null 2>&1 || true
+[[ -s $JR0/goose.calls ]] || fail "FR-007 the rung-0 fixture made no call"
+[[ $(head -1 "$JR0/goose.calls") == claude-acp ]] \
+  || fail "FR-007 the first rung was '$(head -1 "$JR0/goose.calls")', \
+not the cost ladder's"
+grep -q '<no --provider>' "$JR0/goose.calls" \
+  && fail "FR-007 an unpinned recipe still ran with no --provider"; ok
+
+# --- FR-008: no checking or writing role reaches the cheapest tier ----
+# The fifteen roles FR-008 names, and the walk that checks them. The
+# walk is a function so it can be run against a FIXTURE library too: an
+# assertion that only ever sees a passing tree proves nothing about
+# what it would catch.
+JUDGE_BANNED="pr-review pr-review-amendment spec-review
+spec-review-amendment spec-verify spec-draft spec-author spec-write
+pr-fix impl research spec-research skeptic docs incident-review"
+# j_walk <lib> <registry> : "<role> <violation>" per offence, or nothing.
+j_walk() {
+  local lib=$1 reg=$2 role rung
+  for role in $JUDGE_BANNED; do
+    # A role may not NAME a cost ladder...
+    printf 'cost_ladder_of "%s"\n' "$role" > "$J/s-walk.sh"
+    local named
+    named=$(env GSP_CACHE="$J/c-walk" GSP_MAIN="$J/main" \
+                GSP_MODELS_LIB="$MODL" GSP_MODELS_REGISTRY="$reg" \
+                GOOSE_RECIPE_PATH="$repo/recipes" \
+                GOOSE_SESSIONS_DB="$J/absent.db" \
+                bash -euo pipefail -c 'source "$1"; source "$2"' \
+                _ "$lib" "$J/s-walk.sh" 2>/dev/null)
+    if [[ -n $named ]]; then
+      printf '%s names the cost ladder %s\n' "$role" "$named"
+    fi
+    # ...nor carry claude-acp/claude-sonnet-5 at any rung position,
+    # rung 0 (the recipe's own pin) included.
+    { printf '%s %s\n' "$(sed -n -E \
+        's/^[[:space:]]*goose_provider:[[:space:]]*//p' \
+        "$repo/recipes/$role.yaml" | head -1)" \
+        "$(sed -n -E 's/^[[:space:]]*goose_model:[[:space:]]*//p' \
+        "$repo/recipes/$role.yaml" | head -1)"
+      jladder "$reg" "$lib" "$role"; } \
+    | while IFS= read -r rung; do
+        [[ ${rung// /} == claude-acpclaude-sonnet-5 ]] \
+          && printf '%s carries the rung %s\n' "$role" "$rung"
+      done
+  done
+  return 0
+}
+[[ -z $(j_walk "$JLIB" "$MREG") ]] \
+  || fail "FR-008 a checking or writing role reaches the cheapest tier:
+$(j_walk "$JLIB" "$MREG")"
+ok
+# The walk FAILS, naming the role and the rung, on a fixture adding
+# either offence. Two fixture libraries, one per way of committing it.
+cat > "$J/py/badlib.py" <<'PY'
+import sys
+src, out, old, new = sys.argv[1:5]
+text = open(src, encoding="utf-8").read()
+assert text.count(old) == 1, (old, text.count(old))
+open(out, "w", encoding="utf-8").write(text.replace(old, new, 1))
+PY
+python3 "$J/py/badlib.py" "$JLIB" "$J/lib-badname.sh" \
+  'ready|retro|testdigest' 'impl|ready|retro|testdigest' \
+  || fail "FR-008 the cost-ladder role list could not be mutated"
+# Both offences at once, which is what naming a cost ladder MEANS: the
+# role names `claude-acp:LOW` and the expansion then hands it
+# `claude-acp claude-sonnet-5`. The walk reports each on its own line,
+# naming the role and the ladder or the rung.
+j_badname=$(j_walk "$J/lib-badname.sh" "$MREG")
+grep -qxF 'impl names the cost ladder claude-acp:LOW' <<<"$j_badname" \
+  || fail "FR-008 the walk missed a role naming a cost ladder: $j_badname"
+grep -qxF 'impl carries the rung claude-acp claude-sonnet-5' \
+  <<<"$j_badname" \
+  || fail "FR-008 the walk missed the rung that ladder yields: $j_badname"
+ok
+python3 "$J/py/badlib.py" "$JLIB" "$J/lib-badrung.sh" \
+  '"claude-acp claude-opus-5[1m]" "chatgpt_codex gpt-5.6-sol"' \
+  '"claude-acp claude-sonnet-5" "chatgpt_codex gpt-5.6-sol"' \
+  || fail "FR-008 the impl ladder could not be mutated"
+j_walk "$J/lib-badrung.sh" "$MREG" | grep -q \
+  'impl carries the rung claude-acp claude-sonnet-5' \
+  || fail "FR-008 the walk missed a banned rung: \
+$(j_walk "$J/lib-badrung.sh" "$MREG")"
+ok
+# A rung naming a MODEL outright is unaffected: every gpt-5.6-luna and
+# gpt-5.6-terra rung present today is still yielded, and so is `docs`'s
+# claude-sonnet-5[1m] - the 1M entry, which is `MID`, not the cheapest
+# tier.
+j_all=$(for _r in $JUDGE_BANNED; do jladder "$MREG" "$JLIB" "$_r"; done)
+for _want in "chatgpt_codex gpt-5.6-luna" "chatgpt_codex gpt-5.6-terra" \
+             "claude-acp claude-sonnet-5[1m]" "chatgpt_codex gpt-5.6-sol" \
+             "claude-acp claude-opus-5[1m]"; do
+  grep -qxF "$_want" <<<"$j_all" \
+    || fail "FR-008 the rung '$_want' is no longer yielded"
+done; unset _r _want; ok
+# `incident-review`'s terra rung is a recipe pin, not a ladder rung, and
+# it is still there.
+grep -qE '^  goose_model: gpt-5.6-terra$' "$repo/recipes/incident-review.yaml" \
+  || fail "FR-008 incident-review lost its gpt-5.6-terra pin"; ok
+
+# --- FR-009: a retrospective's evidence is scoped to one repository ---
+# One machine-wide sessions.db holding calls from two working
+# directories plus one usage_ledger row whose session joins nothing.
+cat > "$J/py/mkdb.py" <<'PYEOF'
+import json, sqlite3, sys, time
+out, spec_path = sys.argv[1], sys.argv[2]
+spec = json.load(open(spec_path, encoding="utf-8"))
+now = int(time.time())
+c = sqlite3.connect(out)
+c.executescript("""
+create table sessions (id text primary key, name text not null default '',
+  working_dir text not null, created_at timestamp, recipe_json text,
+  provider_name text, parent_session_id text);
+create table usage_ledger (id integer primary key autoincrement,
+  session_id text not null, created_timestamp integer not null, model text,
+  input_tokens integer, output_tokens integer, total_tokens integer,
+  cache_read_tokens integer, cache_write_tokens integer, cost real,
+  cost_source text, is_compaction integer);
+create table messages (id integer primary key autoincrement,
+  session_id text not null, role text not null default 'user',
+  content_json text not null, created_timestamp integer not null);
+""")
+for s in spec["sessions"]:
+    c.execute("insert into sessions (id,name,working_dir,created_at,"
+              "provider_name) values (?,?,?,datetime(?,'unixepoch'),?)",
+              (s["id"], s["id"], s["working_dir"], now - 60,
+               s.get("provider")))
+for r in spec["calls"]:
+    c.execute("insert into usage_ledger (session_id,created_timestamp,"
+              "model,input_tokens,output_tokens,total_tokens,cost,"
+              "is_compaction) values (?,?,?,?,?,?,?,0)",
+              (r["session"], now - 60, r["model"], r["in"], r["out"],
+               r["in"] + r["out"], 0.0))
+for m in spec.get("messages", []):
+    c.execute("insert into messages (session_id,role,content_json,"
+              "created_timestamp) values (?,?,?,?)",
+              (m["session"], m.get("role", "assistant"),
+               json.dumps([{"text": m["text"]}]), now - 60))
+c.commit()
+PYEOF
+cat > "$J/spec9.json" <<EOF
+{"sessions": [{"id": "sf1", "working_dir": "$J/repo-store"},
+              {"id": "sf2", "working_dir": "$J/repo-store/sub"},
+              {"id": "sg1", "working_dir": "$J/repo-goose"}],
+ "calls": [{"session": "sf1", "model": "m-store", "in": 1000, "out": 10},
+           {"session": "sf2", "model": "m-store", "in": 2000, "out": 20},
+           {"session": "sg1", "model": "m-goose", "in": 5000, "out": 50},
+           {"session": "orphan", "model": "m-lost", "in": 7000, "out": 70}],
+ "messages": [{"session": "sf1", "text": "storefront transcript line"},
+              {"session": "sg1", "text": "goose-config transcript line"}]}
+EOF
+python3 "$J/py/mkdb.py" "$J/fr009.db" "$J/spec9.json" \
+  || fail "FR-009 fixture db"
+: > "$J/led9.tsv"
+# j_report <root> <out> : the deterministic report for that repository.
+j_report() {
+  printf 'retro_report 0 "$J_LED" workdir "%s" 0\n' "$1" > "$J/s-rep.sh"
+  env GSP_CACHE="$J/c-rep" GSP_MAIN="$J/main" \
+      GOOSE_SESSIONS_DB="$J/fr009.db" GSP_MODELS_LIB="$MODL" \
+      GSP_MODELS_REGISTRY="$MREG" GOOSE_RECIPE_PATH="$repo/recipes" \
+      GSP_CIRCUIT="$J/absent-circuit" J_LED="$J/led9.tsv" \
+      bash -euo pipefail -c 'source "$1"; source "$2"' \
+      _ "$JLIB" "$J/s-rep.sh" > "$2" 2>/dev/null
+}
+j_report "$J/repo-store" "$J/rep-store.txt"
+j_report "$J/repo-goose" "$J/rep-goose.txt"
+# Each report counts only its own repository's calls - 3,000 input for
+# the storefront's two sessions, 5,000 for goose-config's one - and the
+# two reports differ, which the byte-identical pair of 2026-12-15 did
+# not (§2.2).
+grep -qE '^m-store +2 +3,000 +30' "$J/rep-store.txt" \
+  || { cat "$J/rep-store.txt" >&2; fail "FR-009 the storefront report does \
+not count its own two calls"; }
+grep -q 'm-goose' "$J/rep-store.txt" \
+  && { cat "$J/rep-store.txt" >&2
+       fail "FR-009 the storefront report counted the other repository"; }
+grep -qE '^m-goose +1 +5,000 +50' "$J/rep-goose.txt" \
+  || { cat "$J/rep-goose.txt" >&2; fail "FR-009 the goose-config report \
+does not count its own call"; }
+grep -q 'm-store' "$J/rep-goose.txt" \
+  && { cat "$J/rep-goose.txt" >&2
+       fail "FR-009 the goose-config report counted the other repository"; }
+cmp -s "$J/rep-store.txt" "$J/rep-goose.txt" \
+  && fail "FR-009 the two repositories' reports are byte-identical"; ok
+# The unresolvable row is reported ONCE, on its own line, in both - and
+# attributed to neither.
+for _f in "$J/rep-store.txt" "$J/rep-goose.txt"; do
+  [[ $(grep -c '^  unattributed: ' "$_f") == 1 ]] \
+    || { cat "$_f" >&2; fail "FR-009 $_f has \
+$(grep -c '^  unattributed: ' "$_f") unattributed lines, not 1"; }
+  grep -q '^  unattributed: 1 call(s)' "$_f" \
+    || { cat "$_f" >&2; fail "FR-009 $_f does not count the orphan row"; }
+  grep -q 'm-lost' "$_f" \
+    && { cat "$_f" >&2; fail "FR-009 the orphan row was attributed"; }
+done; unset _f; ok
+# The per-command form scopes by the session ids its OWN run ledger
+# recorded - column 11 of ENS-GSP-TELE-001 FR-015's row - and a row
+# whose session column is `-` is counted, never attributed.
+printf '%s\n' \
+  "$(printf 'i\tready\tp/m\tok\t0\t1\tr\tready\t-\t-\tsf1')" \
+  "$(printf 'i\tready\tp/m\tok\t0\t1\tr\tready\t-\t-\t-')" \
+  > "$J/led9b.tsv"
+printf 'retro_report 0 "$J_LED" sessions "$J_IDS" 1\n' > "$J/s-rep2.sh"
+printf 'sf1\n' > "$J/ids9.txt"
+env GSP_CACHE="$J/c-rep" GSP_MAIN="$J/main" \
+    GOOSE_SESSIONS_DB="$J/fr009.db" GSP_MODELS_LIB="$MODL" \
+    GSP_MODELS_REGISTRY="$MREG" GOOSE_RECIPE_PATH="$repo/recipes" \
+    GSP_CIRCUIT="$J/absent-circuit" J_LED="$J/led9b.tsv" \
+    J_IDS="$J/ids9.txt" \
+    bash -euo pipefail -c 'source "$1"; source "$2"' \
+    _ "$JLIB" "$J/s-rep2.sh" > "$J/rep-sess.txt" 2>/dev/null
+grep -qE '^m-store +1 +1,000 +10' "$J/rep-sess.txt" \
+  || { cat "$J/rep-sess.txt" >&2; fail "FR-009 the per-command form does \
+not count only its own session"; }
+grep -q 'and 1 run-ledger row(s) carry no session' "$J/rep-sess.txt" \
+  || { cat "$J/rep-sess.txt" >&2
+       fail "FR-009 the `-` run-ledger row is not reported"; }; ok
+
+# --- FR-010: one input budget of 120,000 bytes ------------------------
+# The budget is the EXISTING variable at its new default, in the tree
+# and not only in a fixture.
+grep -q 'GSP_RETRO_REPORT_BYTES:-120000' "$repo/bin/gsp" \
+  || fail "FR-010 bin/gsp does not default the budget to 120000"; ok
+# No new environment name: the distinct GSP_* names bin/gsp reads are
+# exactly main's. Skipped where `main` is not in this checkout.
+if git -C "$repo" show main:bin/gsp >/dev/null 2>&1; then
+  git -C "$repo" show main:bin/gsp | grep -oE 'GSP_[A-Z0-9_]+' | sort -u \
+    > "$J/gsp-main.names"
+  grep -oE 'GSP_[A-Z0-9_]+' "$repo/bin/gsp" | sort -u > "$J/gsp-head.names"
+  cmp -s "$J/gsp-main.names" "$J/gsp-head.names" \
+    || fail "FR-010 the set of GSP_* names changed:
+$(diff "$J/gsp-main.names" "$J/gsp-head.names" || true)"
+fi
+ok
+# A 10,000-byte report and a 500,000-byte digest: the hand-off is at
+# most 120,000 bytes, carries the WHOLE report, and carries the
+# truncation notice with both figures. retro_report and retro_digest are
+# stubbed to exact sizes, because what this asserts is the assembly and
+# the cut, not what either of them renders.
+cat > "$J/bin/goose-capture" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == run && $2 == --help ]]; then
+  printf -- '--output-format <FORMAT>\n'; exit 0
+fi
+_rpt=""; _prev=""
+for _a in "$@"; do
+  [[ $_prev == --params && $_a == report=* ]] && _rpt=${_a#report=}
+  _prev=$_a
+done
+if [[ -n $_rpt && -n ${GOOSE_SHIM_HANDED:-} ]]; then
+  cp "$_rpt" "$GOOSE_SHIM_HANDED"
+fi
+echo "goose is ready"
+exit 0
+EOF
+chmod +x "$J/bin/goose-capture"
+cat > "$J/s-budget.sh" <<'EOF'
+retro_report() { python3 -c "
+import sys
+n = int(sys.argv[1])
+body = 'REPORTLINE ' * 1000
+out = (body * ((n // len(body)) + 2))[:n - 1]
+sys.stdout.write(out + chr(10))
+" "$J_RPT_BYTES"; }
+retro_digest() { python3 -c "
+import sys
+n = int(sys.argv[1])
+body = 'DIGESTLINE ' * 1000
+out = (body * ((n // len(body)) + 2))[:n - 1]
+sys.stdout.write(out + chr(10))
+" "$J_DIG_BYTES"; }
+ladder_for() { printf '%s\n' "claude-acp claude-sonnet-5"; }
+cmd=wfcheck
+do_retro "$J_LABEL" 0 "$J_LED" sessions || true
+EOF
+# j_budget <cache> <label> <report-bytes> <digest-bytes>
+j_budget() {
+  mkdir -p "$1"
+  env PATH="$J/bin:$PATH" GSP_CACHE="$1" GSP_MAIN="$J/main" \
+      GOOSE_RECIPE_PATH="$repo/recipes" GOOSE_SESSIONS_DB="$J/absent.db" \
+      GSP_CIRCUIT="$J/absent-circuit" GSP_MODELS_LIB="$MODL" \
+      GSP_MODELS_REGISTRY="$MREG" GSP_QUOTA=off GSP_WAIT_MAX=0 \
+      GSP_TRANSPARENT=1 GSP_RUN_ID="j-$2" \
+      GOOSE_SHIM_HANDED="$1/handed.txt" J_LABEL="$2" J_LED="$J/led9.tsv" \
+      J_RPT_BYTES="$3" J_DIG_BYTES="$4" \
+      PATH="$J/bin:$PATH" \
+      bash -euo pipefail -c '
+        cp "$3" "$4/goose"; source "$1"; source "$2"' \
+      _ "$JLIB" "$J/s-budget.sh" "$J/bin/goose-capture" "$J/bin"
+}
+JB1="$J/c-budget1"; mkdir -p "$JB1"
+j_budget "$JB1" b1 10000 500000 > "$JB1/out" 2>&1 \
+  || { tail -20 "$JB1/out" >&2; fail "FR-010 the budget fixture died"; }
+JB1_H=$(wc -c < "$JB1/handed.txt")
+(( JB1_H <= 120000 )) \
+  || fail "FR-010 the retro was handed ${JB1_H}B, over the 120000 budget"
+(( JB1_H > 100000 )) \
+  || fail "FR-010 the retro was handed only ${JB1_H}B - the digest did \
+not fill the remainder"
+[[ $(wc -c < "$JB1/retro/b1.report") == 10000 ]] \
+  || fail "FR-010 the untruncated report is not 10000B at \$RETRO_DIR"
+[[ $(grep -c 'REPORTLINE' "$JB1/handed.txt") -ge 1 ]] \
+  || fail "FR-010 the handed file does not carry the report"
+# the WHOLE report: every byte of it, before the digest begins.
+python3 - "$JB1/retro/b1.report" "$JB1/handed.txt" <<'PY' \
+  || fail "FR-010 the handed file does not carry the whole report"
+import sys
+rpt = open(sys.argv[1], encoding="utf-8").read()
+handed = open(sys.argv[2], encoding="utf-8").read()
+assert rpt in handed, (len(rpt), len(handed))
+assert "DIGESTLINE" in handed, "the digest did not fill the remainder"
+assert handed.index("DIGESTLINE") > handed.index("REPORTLINE")
+PY
+grep -q 'NOTE: the first 120000 bytes of a 10000-byte report' \
+  "$JB1/handed.txt" \
+  || { head -3 "$JB1/handed.txt" >&2
+       fail "FR-010 the truncation notice does not state the report size"; }
+grep -q 'and a 500000-byte transcript digest' "$JB1/handed.txt" \
+  || { head -3 "$JB1/handed.txt" >&2
+       fail "FR-010 the notice does not state the digest size"; }; ok
+# A report that alone exceeds the budget leaves the digest out entirely.
+JB2="$J/c-budget2"; mkdir -p "$JB2"
+j_budget "$JB2" b2 200000 500000 > "$JB2/out" 2>&1 \
+  || { tail -20 "$JB2/out" >&2; fail "FR-010 the over-budget fixture died"; }
+JB2_H=$(wc -c < "$JB2/handed.txt")
+(( JB2_H <= 120000 )) \
+  || fail "FR-010 the over-budget hand-off is ${JB2_H}B"
+grep -q 'DIGESTLINE' "$JB2/handed.txt" \
+  && fail "FR-010 the digest survived a report at the budget"
+[[ $(wc -c < "$JB2/retro/b2.report") == 200000 ]] \
+  || fail "FR-010 the whole 200000B report was not kept at \$RETRO_DIR"; ok
+# With both inside the budget nothing is cut and no notice appears.
+JB3="$J/c-budget3"; mkdir -p "$JB3"
+j_budget "$JB3" b3 1000 2000 > "$JB3/out" 2>&1 \
+  || { tail -20 "$JB3/out" >&2; fail "FR-010 the small fixture died"; }
+[[ $(wc -c < "$JB3/handed.txt") == 3000 ]] \
+  || fail "FR-010 a hand-off inside the budget is \
+$(wc -c < "$JB3/handed.txt")B, not 3000"
+grep -q 'NOTE: the first' "$JB3/handed.txt" \
+  && fail "FR-010 an untruncated hand-off carries a truncation notice"; ok
+
+# --- FR-013: this PR ships complete and SILENT about measurement ------
+# FR-011 and FR-012 belong to a second PR, opened after this one and
+# after ENS-GSP-TELE-001's PR #276 have merged. So the retrospective
+# this tree produces makes no before/after claim at all - there is
+# nothing for FR-012's `not measured` to be the honest answer to yet.
+grep -q 'not measured' "$repo/bin/gsp" \
+  && fail "FR-013 bin/gsp already renders a measured-change claim"
+grep -qi 'before.*after.*cost_basis' "$repo/recipes/retro.yaml" \
+  && fail "FR-013 recipes/retro.yaml already asks for a before/after claim"
+ok
+# And the row FR-011 will read is already in the tree, so the second PR
+# has a source to read when it is opened (ENS-GSP-TELE-001 FR-025).
+grep -q '^tok_fields() {' "$repo/bin/gsp" \
+  || fail "FR-013 the widened per-attempt row is not in the tree"
+grep -q 'cost_basis' "$repo/libexec/gsp-tokens" \
+  || fail "FR-013 libexec/gsp-tokens carries no cost_basis"; ok

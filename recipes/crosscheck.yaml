@@ -1,9 +1,9 @@
-version: 1.0.0
+version: 1.1.0
 title: Cross-Check
-description: Verify claims against a source of truth and list every mismatch. Local tier (granite-agent, free, tool-free).
+description: >-
+  Verify claims against a source of truth and list every mismatch.
+  Cheapest Claude cost tier, two rungs, tool-free.
 settings:
-  goose_provider: ollama
-  goose_model: granite-agent
   temperature: 0.0
 extensions: []
 parameters:

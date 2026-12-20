@@ -304,6 +304,16 @@ source "$here/ladder"
 # would hide the whole guard.
 source "$here/independence"
 
+# ENS-GSP-JUDGE-001 cost tiers and the scoped retrospective, sourced
+# immediately after the independence suite and for the same reasons: it
+# widens the very registry those two read, expands a cost ladder into
+# the rung list tests/ladder gates, and reaches goose_run and do_retro
+# through the same library split. Ahead of the corpus cases because
+# this file stops at its first failure and a judging role that has
+# silently walked onto a frontier rung must not have its gate hidden
+# behind an unrelated red case.
+source "$here/judging"
+
 # ENS-GSP-SKEPTIC-001 FR-030: the Skeptic lane cases, sourced AFTER
 # tests/independence and BEFORE tests/corpus, where that FR places them.
 # After independence because FR-023's conditional is stated against that
