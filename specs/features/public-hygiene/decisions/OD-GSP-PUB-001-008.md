@@ -1,7 +1,7 @@
 id: OD-GSP-PUB-001-008
 title: merge-gate refuses by allowlist, not by naming the repository
 status: accepted
-decided_by: owner (by merge of PR #<n>)
+decided_by: owner (by merge of PR #302)
 date: 2026-12-20
 scope: ENS-GSP-PUB-001 §0.3, FR-016; ENS-GSP-SKILL-001 FR-013
 supersedes: OD-GSP-SKILL-001-003 (the "by name" clause only)
