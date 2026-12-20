@@ -12057,10 +12057,16 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            read to fill a claude-acp attempt's four token
                            columns (ENS-GSP-TELE-001 FR-026). Default
                            $CLAUDE_CONFIG_DIR/projects, else
-                           ~/.claude/projects. Read only, locally, with no
-                           network and no extra model call; a transcript
-                           that cannot be read leaves the four columns
-                           unknown and changes no return code
+                           ~/.claude/projects. Only the ONE project
+                           subdirectory naming the attempt's own working
+                           directory is read, never the whole tree - a
+                           line another Claude session wrote in the same
+                           window is that session's spend. Read only,
+                           locally, with no network and no extra model
+                           call; a transcript that cannot be read, or a
+                           project directory that does not resolve,
+                           leaves the four columns unknown and changes
+                           no return code
      GSP_GATES_LOG=<file>  re-classify an existing gate log instead of
                            re-running the gates
      GSP_GATES=<list>      the `;`-separated gate list. Each entry runs as

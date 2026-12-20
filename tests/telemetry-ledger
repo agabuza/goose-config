@@ -121,6 +121,16 @@ tl_mkdb() { python3 "$TL/py/mkdb.py" "$1" "$2" || fail "fixture db $1"; }
 # `null` is OMITTED from the usage object, which is how "the source
 # does not carry this one" is spelled on disk. Nothing is written
 # unless $TL_WRITE is 1 and $GSP_CLAUDE_TRANSCRIPT_DIR names where.
+#
+# The line lands under the project directory Claude Code would name for
+# the directory the shim RAN in - the attempt's own working directory,
+# with every character outside [A-Za-z0-9] replaced by `-`. Re-derived
+# here from `pwd -P` - the physical path Python's own getcwd answers
+# with - rather than imported from the reader, so the naming is pinned
+# by two independent spellings of it. $TL_FOREIGN names a
+# SECOND project directory to write at the same instant, carrying
+# $TL_FOREIGN_N for all four counts: another Claude session's line,
+# inside this attempt's own window.
 mkdir -p "$TL/bin" "$TL/py"
 cat > "$TL/py/transcript.py" <<'PYEOF'
 import datetime, json, os, sys
@@ -147,9 +157,17 @@ if [[ $1 == run && $2 == --help ]]; then
 fi
 echo "goose is ready"
 if [[ ${TL_WRITE:-0} == 1 && -n ${GSP_CLAUDE_TRANSCRIPT_DIR:-} ]]; then
-  mkdir -p "$GSP_CLAUDE_TRANSCRIPT_DIR/project"
+  _proj=$(pwd -P); _proj=${_proj//[^a-zA-Z0-9]/-}
+  mkdir -p "$GSP_CLAUDE_TRANSCRIPT_DIR/$_proj"
   python3 "$TL_PY/transcript.py" \
-    "$GSP_CLAUDE_TRANSCRIPT_DIR/project/sess.jsonl" || true
+    "$GSP_CLAUDE_TRANSCRIPT_DIR/$_proj/sess.jsonl" || true
+  if [[ -n ${TL_FOREIGN:-} ]]; then
+    mkdir -p "$GSP_CLAUDE_TRANSCRIPT_DIR/$TL_FOREIGN"
+    TL_IN="${TL_FOREIGN_N:-424242}" TL_OUT="${TL_FOREIGN_N:-424242}" \
+      TL_CR="${TL_FOREIGN_N:-424242}" TL_CW="${TL_FOREIGN_N:-424242}" \
+      python3 "$TL_PY/transcript.py" \
+        "$GSP_CLAUDE_TRANSCRIPT_DIR/$TL_FOREIGN/sess.jsonl" || true
+  fi
 fi
 # A rung can be made to fail, or to refuse for quota, BY NAME - which
 # is how a case drives the ladder onto a second rung (FR-025's
@@ -200,7 +218,8 @@ EOF
       TL_WRITE="${TL_WRITE:-1}" TL_IN="${TL_IN:-1000000}" \
       TL_OUT="${TL_OUT:-200000}" TL_CR="${TL_CR:-500000}" \
       TL_CW="${TL_CW:-77}" TL_FAIL_ON="${TL_FAIL_ON:-}" \
-      TL_QUOTA_ON="${TL_QUOTA_ON:-}" \
+      TL_QUOTA_ON="${TL_QUOTA_ON:-}" TL_FOREIGN="${TL_FOREIGN:-}" \
+      TL_FOREIGN_N="${TL_FOREIGN_N:-424242}" \
       bash -euo pipefail -c 'source "$1"; source "$2"' _ "$TFLIB" \
         "$TL/$c/script.sh" >/dev/null 2>&1
 }
@@ -364,6 +383,54 @@ not the marker"; ok
 # asserted here because this is the case that could have broken it).
 [[ $(tf_col "$TL_GAP_FB" 1 4) == ok ]] \
   || fail "FR-026 the exit class became $(tf_col "$TL_GAP_FB" 1 4)"; ok
+
+# ---- FR-026: the attempt's OWN project, and no other session's ------
+# FR-026 reads what Claude Code recorded for THAT ATTEMPT's session,
+# and Claude Code files its transcripts one project directory per
+# working directory. A second lane under the same subscription, or an
+# interactive session, writes its own usage lines into its own project
+# directory - and a read of the whole transcript root would sum them
+# into this attempt's row, reporting tokens the attempt never spent.
+#
+# Two project directories here, each holding a usage line written at
+# the SAME instant, inside this attempt's own window: the control pair
+# the window itself cannot separate, so only the project naming can.
+TL_TWO_OWN=$(cd "$TL" && mkdir -p two/run && cd two/run && pwd -P)
+TL_TWO_PROJ=${TL_TWO_OWN//[^a-zA-Z0-9]/-}
+TL_TWO_ALIEN='-home-someone-else-other-project'
+TL_REG="$TL/reg-priced.json" TL_TR="$TL/tr-two" TL_WRITE=1
+TL_FOREIGN="$TL_TWO_ALIEN"
+tl_drive two claude-acp 'claude-sonnet-5[1m]' \
+  || fail "FR-026 the two-project fixture run died"
+# Unset at once: every case after this one is a single session's.
+unset TL_FOREIGN
+TL_TWO_FB=$(tl_rows two | sed -n 1p)
+# Both directories were written, so this case turns on which one was
+# READ rather than on which one exists.
+[[ $(find "$TL/tr-two" -mindepth 1 -maxdepth 1 -type d | wc -l) == 2 ]] \
+  || fail "FR-026 the fixture built \
+$(find "$TL/tr-two" -mindepth 1 -maxdepth 1 -type d | wc -l) project \
+directories, not the 2 this case needs"
+[[ -s $TL/tr-two/$TL_TWO_PROJ/sess.jsonl ]] \
+  || fail "FR-026 no transcript under the attempt's own project \
+directory $TL_TWO_PROJ"
+[[ -s $TL/tr-two/$TL_TWO_ALIEN/sess.jsonl ]] \
+  || fail "FR-026 the fixture wrote no foreign project transcript"
+grep -q 424242 "$TL/tr-two/$TL_TWO_ALIEN/sess.jsonl" \
+  || fail "FR-026 the foreign transcript carries no foreign count"; ok
+# The row is the attempt's own four counts, exactly...
+[[ $(tl_tok in "$TL_TWO_FB" 1) == 1000000 ]] \
+  || fail "FR-026 input_tokens is $(tl_tok in "$TL_TWO_FB" 1), not the \
+1000000 the attempt's own project carried"
+[[ $(tl_tok cwrite "$TL_TWO_FB" 1) == 77 ]] \
+  || fail "FR-026 cache_write_tokens is $(tl_tok cwrite "$TL_TWO_FB" 1), \
+not 77"; ok
+# ...and the other session's 424242 is in none of the six: neither
+# summed in (1424242) nor reported on its own.
+cut -f12-17 "$TL_TWO_FB" | grep -q 424242 \
+  && fail "FR-026 another session's in-window line was counted into \
+this attempt's row: $(cut -f12-17 "$TL_TWO_FB")"; ok
+unset TL_TWO_OWN TL_TWO_PROJ TL_TWO_ALIEN
 
 # ---- FR-027: chatgpt_codex's counts, summed from usage_ledger -------
 # Three rows sharing one session id, carrying 10/20/5, 10/20/5 and

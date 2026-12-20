@@ -14,7 +14,8 @@ code path that must not change a classification or a return code.
 
 Where the counts come from, per vendor (nothing else is read):
 
-    claude-acp      Claude Code's own session transcript on disk
+    claude-acp      Claude Code's own session transcript on disk, in
+                    the attempt's own project directory and no other
                     (FR-026). `usage_ledger` is deliberately NOT read:
                     its one stub row per claude-acp session is the gap
                     this field exists to close (specification 2).
@@ -43,6 +44,7 @@ import datetime
 import decimal
 import json
 import os
+import re
 import sqlite3
 import sys
 
@@ -129,13 +131,49 @@ def transcript_root() -> str:
     return os.path.expanduser("~/.claude/projects")
 
 
-def claude_tokens(root: str, since, until) -> dict:
+def project_dir(root: str, cwd: str):
+    """The ONE project subdirectory for `cwd`, or None (FR-026).
+
+    Claude Code keeps one directory per working directory under the
+    transcript root, named after that directory's absolute path with
+    its separators replaced. FR-026 reads "that attempt's session",
+    and the attempt's own project is the only place that session's
+    lines are: a usage line another Claude session wrote inside the
+    same window - a second lane under the same subscription, or an
+    interactive session - is that session's spend and not this
+    attempt's, and a whole-root walk would sum it into this row. The
+    cost of the read also stops growing with the operator's whole
+    transcript store and grows with one project's history instead.
+
+    Two encodings, tried in order: every character outside
+    [A-Za-z0-9] replaced by `-`, which is what Claude Code writes
+    today, then the separators alone. Neither is assumed - a
+    candidate must exist as a directory to be returned, and when
+    none does the caller reports the unknown marker rather than
+    falling back to the whole tree.
+    """
+    if not root or not cwd:
+        return None
+    path = os.path.abspath(cwd)
+    for name in (re.sub(r"[^A-Za-z0-9]", "-", path),
+                 path.replace(os.sep, "-")):
+        cand = os.path.join(root, name)
+        if os.path.isdir(cand):
+            return cand
+    return None
+
+
+def claude_tokens(root: str, since, until, cwd: str) -> dict:
     """claude-acp's four counts for one attempt's window (FR-026).
 
     Read from Claude Code's own transcript files - already on disk, no
     network call and no extra model call, which is why FR-026 names
     this the source that ships whether or not the OpenTelemetry probe
     it also mandates ever reports a flowing path.
+
+    Scoped to the attempt's own project directory (`project_dir`), so
+    the window selects among this session's lines and not among every
+    session on the machine.
 
     A count no line in the window carried stays the unknown marker: a
     missing count is not a zero, and summing an absent key as 0 would
@@ -145,7 +183,12 @@ def claude_tokens(root: str, since, until) -> dict:
     out = {k: None for k in CLAUDE_KEYS}
     if since is None or not root or not os.path.isdir(root):
         return out
-    for dirpath, _dirs, files in os.walk(root):
+    proj = project_dir(root, cwd)
+    # A project directory that does not resolve is a transcript this
+    # reader cannot attribute, which is the unknown marker's own case.
+    if proj is None:
+        return out
+    for dirpath, _dirs, files in os.walk(proj):
         for name in files:
             if not name.endswith(".jsonl"):
                 continue
@@ -307,7 +350,12 @@ def attempt(args) -> list:
     """The six fields for one attempt, in FR-025's order."""
     provider = (args.provider or "").strip()
     if provider == CLAUDE:
-        counts = claude_tokens(transcript_root(), args.since, args.until)
+        # FR-026: the attempt's working directory is this process's
+        # own - `bin/gsp` calls this from the directory the rung ran
+        # in - and it is what names the project whose transcript is
+        # read.
+        counts = claude_tokens(transcript_root(), args.since,
+                               args.until, os.getcwd())
     elif provider == CODEX:
         counts = codex_tokens(args.db, (args.session or "").strip())
     else:
