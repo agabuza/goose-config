@@ -5,15 +5,16 @@
 2026-12-16 (§0.7), superseding the 2026-11-18 retirement.
 ENS-GSP-OWNER-001-ADOPT and OD-GSP-OWNER-001-001 are both `accepted`
 (§0.6); implementation may begin once this specification merges.
-**Version:** 1.0.8
-**History:** see specs/changes/, newest v1.0.8
+**Version:** 1.0.9
+**History:** see specs/changes/, newest v1.0.9
 **Owners:** agabuza (both §0.6 decisions; the merge gate)
 **Governing and related specifications:** constitution H-01, H-02, H-05,
 H-06; ENS-GSP-CORPUS-001 §4.1, §4.4, §4.6; ENS-GSP-CONT-001 FR-006;
 ENS-GSP-VERD-001 FR-001; ENS-GSP-AMEND-001 §4.4 FR-011–FR-013;
 ENS-GSP-HARD-001 FR-014 (`ready_ack`); ENS-GSP-SKEPTIC-001 FR-012 (the
 per-head record); ENS-GSP-OBS-001 FR-012 (the lane-end observer's
-send, this unit's fourth trigger).
+send, this unit's fourth trigger) and §5.2 (the record's own field
+set, which FR-017's lane-end clause now cites by name).
 
 ## 0. Scope notes and open questions
 
@@ -571,13 +572,23 @@ until the first send.
 `GSP_NOTIFY_HOOK`, unset by default. When set, it receives only the PR
 number, title, trigger and URL. A non-zero exit, a missing hook or a
 timeout is logged and MUST NOT fail or delay the command that fired
-it. For the lane-end trigger, `trigger` is `lane-end`; the PR number,
-title and URL fields are populated when the lane names a PR and left
-absent when it does not. No field changes name and no fifth field is
-added for this trigger.
+it. For the lane-end trigger, `trigger` is `lane-end`; the PR number
+field is populated when the lane names a PR and left absent when it
+does not, matching ENS-GSP-OBS-001 §5.2's `pr` field. The title and
+URL fields MUST always be left absent for this trigger: that
+record's table (`tag`, `argv`, `gsp`, `started`, `exit`, `signal`,
+`lifecycle`, `outcome`, `pr`, `head`, `checks`, `review`, `draft`,
+`ready`, `uncovered`) carries no title and no URL beside the PR
+number, and this document does not require the observer's record to
+grow one, nor does it amend ENS-GSP-OBS-001. The lane tag that
+record already carries keeps doing FR-016's dedup job alone and is
+not a field delivered to the hook. No field changes name and no
+fifth field is added for this trigger.
 *Acceptance:* a fixture with no `GSP_NOTIFY_HOOK` sends nothing; a
 fixture whose hook exits 1 or hangs past a bounded timeout still lets
-the caller exit 0.
+the caller exit 0; a lane-end fixture with a named PR sends the PR
+number with title and URL absent, and a lane-end fixture with no
+named PR sends `trigger` alone.
 
 **FR-018.** No implementation may commit a hosted-broker credential,
 token or topic name; `GSP_NOTIFY_HOOK`'s target and any value it reads
@@ -650,10 +661,12 @@ FR-014 now names.
 ### 10.2 The message, and what it withholds
 
 A notification carries exactly four fields: the PR number, its title,
-the triggering state name, and its URL. Nothing from a diff, a finding,
-a comment body or a decision's `question` field is ever included
-(§4.2), because a command hook is local configuration the owner
-controls, not a vetted comment channel.
+the triggering state name, and its URL — except the lane-end trigger
+(FR-017), whose title and URL stay always absent because
+ENS-GSP-OBS-001's own record carries neither. Nothing from a diff, a
+finding, a comment body or a decision's `question` field is ever
+included (§4.2), because a command hook is local configuration the
+owner controls, not a vetted comment channel.
 
 ### 10.3 Delivery stays one primitive
 
