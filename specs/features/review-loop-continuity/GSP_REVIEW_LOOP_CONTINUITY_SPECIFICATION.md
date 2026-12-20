@@ -6,22 +6,24 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.9
+**Version:** 1.0.10
 
 ## 0. Decisions
 
-Six policy choices this unit depends on are the owner's call, not the
+Seven policy choices this unit depends on are the owner's call, not the
 spec author's. The first two carried an interim default so drafting and
 building were not blocked; the third fixes the round cap itself; the
 fourth fixes how hard an unevidenced refusal fails; the fifth sizes
 FR-022's retry count against the Skeptic's SLIMMER push-back on PR
 #263; the sixth narrows the third at the point §4.7's convergence rule
 stops a loop, so FR-015's general reasoned-raise and FR-033's own
-narrow grant are not two live authorities over the same ground. All
-six are accepted: the fourth since §0.4's 2026-11-10 owner
+narrow grant are not two live authorities over the same ground; the
+seventh marks FR-030's churn cap and FR-026's scoped-diff limit
+provisional, against the Skeptic's SLIMMER ask on this amendment. All
+seven are accepted: the fourth since §0.4's 2026-11-10 owner
 ratification, the fifth as a delegated decision taking effect on PR
-#263's own merge (H-07), and the sixth the same way, taking effect on
-this PR's own merge. Each is registered as a decision record.
+#263's own merge (H-07), and the sixth and seventh the same way, taking
+effect on this PR's own merge. Each is registered as a decision record.
 
 ### 0.1 Does a new-scope finding count toward the round cap?
 
@@ -47,6 +49,10 @@ Recorded in `decisions/OD-GSP-CONT-001-005.md`.
 
 Recorded in `decisions/OD-GSP-CONT-001-006.md`, which supersedes
 `OD-GSP-CONT-001-003` in part (H-07).
+
+### 0.7 Are the churn-cap and scoped-diff-limit defaults right?
+
+Recorded in `decisions/OD-GSP-CONT-001-007.md`.
 
 ## 1. Purpose
 
@@ -1186,8 +1192,9 @@ to `recipes/pr-review.yaml`'s own step 2/3 text, carried in the same
 markdown verdict the reviewer already writes (ENS-GSP-VERD-001
 untouched), never a new disposition word. When the fix diff's own line
 count (additions + deletions, `git diff --shortstat`) exceeds
-`GSP_CASE_SCOPED_DIFF_LIMIT` (default 150), the reviewer instead gets
-today's full round — the diff is read as a size signal that the fixer
+`GSP_CASE_SCOPED_DIFF_LIMIT` (default 150, provisional —
+OD-GSP-CONT-001-007, §0.7), the reviewer instead gets today's full
+round — the diff is read as a size signal that the fixer
 changed enough of the PR that a narrow check cannot be trusted, not a
 judgement on any one finding. ENS-GSP-GATES-001 FR-030's gate-once
 guarantee (one `bash tests/run` per head, shared by both roles) is what
@@ -1272,8 +1279,9 @@ earlier round is a **churn** finding: the fix did not hold at the exact
 site it claimed to fix. Each round contributing at least one churn
 finding counts toward a churn-round total, separate from and typically
 reached sooner than FR-010's total-round cap; at `GSP_CASE_CHURN_CAP`
-(default 2) churn rounds, the loop stops exactly as FR-011 already
-stops it at the round cap (FR-031) — the two caps share one stopping
+(default 2, provisional — OD-GSP-CONT-001-007, §0.7) churn rounds, the
+loop stops exactly as FR-011 already stops it at the round cap
+(FR-031) — the two caps share one stopping
 mechanism, counted independently. A finding that churns is itself an
 ordinary `open` finding (FR-004); nothing about being churn changes its
 severity, its id, or its place in `findings`.
@@ -1326,14 +1334,24 @@ anyone": a human-invoked raise of at most 2 rounds above whatever cap
 FR-031 just stopped the PR at, given only for a fix the owner states, in
 the same invocation, is small and clear (the same free-text condition
 the problem statement names; this requirement adds no further test of
-"small" beyond requiring the word be there) — the CLI form is
+"small" beyond requiring the word be there). The cap raised is whichever
+one FR-031 actually stopped the PR at: FR-010's round cap, ordinarily,
+or FR-030's churn cap when the churn cap is the one that reached its
+limit. When both are spent in the same round — the round that pushes
+the churn-round count to its cap is also, by construction, a round, so
+it can exhaust the round-cap total at the same moment — FR-031 parks
+the PR once, not twice, and the single grant raises both caps by `n`;
+no second `--round-cap-grant` invocation is needed or accepted for the
+other cap. The CLI form is
 `--round-cap-grant <n> --round-cap-grant-reason "<text>"`, `n` bounded
 to 2, distinct from FR-015's own `--round-cap`/`--round-cap-reason`
 pair so the two are never confused in `incidents.log`: this grant's row
 is `incident round-cap "<role> pr#<pr>" convergence-grant "cap=+<n>
 reason=<text>"` — kind `round-cap` (unchanged), result
-`convergence-grant` (new, alongside FR-015's `override`), so `gsp
-incidents summary` can read the two apart. `n` above 2, or a raise
+`convergence-grant` (new, alongside FR-015's `override`), written once
+per invocation regardless of whether one or both caps were raised by
+it, matching FR-015's own one-row-per-invocation convention (§4.4), so
+`gsp incidents summary` can read the two apart. `n` above 2, or a raise
 given through this pair with no reason, is refused exactly as FR-015's
 own validation already refuses its equivalents. This is the sole path
 past FR-031's stop (OD-GSP-CONT-001-006, §0.6); FR-015's general pair
@@ -1345,7 +1363,12 @@ row naming `cap=+2` and the reason. `--round-cap-grant 3` on the same
 fixture asserts refusal. The fixture's own `GSP_CASE_ROUND_CAP=6` with
 a reason (FR-015's general pair) asserts refusal too, once the PR is at
 FR-031's stop — proving FR-015 no longer reaches this specific PR at
-this specific point.
+this specific point. A second fixture parks a PR by both caps at once
+(round-cap total and churn-round total both at their respective caps in
+the same round): the same single `--round-cap-grant 2
+--round-cap-grant-reason "..."` call asserts both the round cap and the
+churn cap are raised by 2, the round proceeds, and exactly one
+`round-cap`/`convergence-grant` row is written, not two.
 
 ## 5. Non-goals
 
@@ -1627,4 +1650,4 @@ This specification is satisfied when:
     `convergence-grant` incident row distinct from FR-015's `override`
     row (FR-033, OD-GSP-CONT-001-006).
 
-**History:** see specs/changes/, newest v1.0.9
+**History:** see specs/changes/, newest v1.0.10
