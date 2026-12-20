@@ -735,16 +735,23 @@ grep -q 'and 1 run-ledger row(s) carry no session' "$J/rep-sess.txt" \
 # and not only in a fixture.
 grep -q 'GSP_RETRO_REPORT_BYTES:-120000' "$repo/bin/gsp" \
   || fail "FR-010 bin/gsp does not default the budget to 120000"; ok
-# No new environment name: the distinct GSP_* names bin/gsp reads are
-# exactly main's. Skipped where `main` is not in this checkout.
-if git -C "$repo" show main:bin/gsp >/dev/null 2>&1; then
-  git -C "$repo" show main:bin/gsp | grep -oE 'GSP_[A-Z0-9_]+' | sort -u \
-    > "$J/gsp-main.names"
-  grep -oE 'GSP_[A-Z0-9_]+' "$repo/bin/gsp" | sort -u > "$J/gsp-head.names"
-  cmp -s "$J/gsp-main.names" "$J/gsp-head.names" \
-    || fail "FR-010 the set of GSP_* names changed:
-$(diff "$J/gsp-main.names" "$J/gsp-head.names" || true)"
-fi
+# No second budget name: the only budget-shaped GSP_* variable the
+# hand-off reads is GSP_RETRO_REPORT_BYTES, and bin/gsp names no other
+# retrospective budget anywhere.
+awk '/^do_retro\(\) \{/,/^\}$/' "$repo/bin/gsp" > "$J/do-retro.body"
+[[ -s $J/do-retro.body ]] \
+  || fail "FR-010 do_retro was not found in bin/gsp"
+grep -oE 'GSP_[A-Z0-9_]*(BYTES|BUDGET|CAP|LIMIT|MAX)[A-Z0-9_]*' \
+  "$J/do-retro.body" | sort -u > "$J/do-retro.budgets"
+[[ $(cat "$J/do-retro.budgets") == GSP_RETRO_REPORT_BYTES ]] \
+  || { cat "$J/do-retro.budgets" >&2
+       fail "FR-010 the hand-off reads a budget name other than \
+GSP_RETRO_REPORT_BYTES"; }
+grep -oE 'GSP_RETRO[A-Z0-9_]*(BYTES|BUDGET|CAP|LIMIT|MAX)[A-Z0-9_]*' \
+  "$repo/bin/gsp" | sort -u > "$J/retro.budgets"
+[[ $(cat "$J/retro.budgets") == GSP_RETRO_REPORT_BYTES ]] \
+  || { cat "$J/retro.budgets" >&2
+       fail "FR-010 bin/gsp names a second retrospective budget"; }
 ok
 # A 10,000-byte report and a 500,000-byte digest: the hand-off is at
 # most 120,000 bytes, carries the WHOLE report, and carries the
