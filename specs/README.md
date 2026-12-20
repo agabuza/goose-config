@@ -143,6 +143,14 @@ its directory's `decisions/`; its history is in `changes/`.
   denied credential set and a default-deny egress allowlist. Read it
   before changing `goose_run`'s `run_env` block or what a lane may
   touch outside its own worktree.
+- **ENS-GSP-PUB-001** (Proposed) — `features/public-hygiene/`
+  `GSP_PUBLIC_HYGIENE_SPECIFICATION.md`: The tracked tree names no
+  repository but this one and no personal path, and a gate check keeps
+  it so — no built-in target in `bin/gsp` or the recipes, profiles for
+  other repositories outside this tree, product-specific material out
+  or generic, and one warning for a target path on a Windows-mounted
+  drive. Read it before adding a repository name, a checkout path or a
+  default target to any tracked file.
 - **ENS-GSP-JUDGE-001** (Proposed) — `features/judging-tier/`
   `GSP_JUDGING_TIER_SPECIFICATION.md`: Judging and summarising roles
   off the local rung and onto the cheapest Claude rung the
