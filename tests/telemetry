@@ -77,12 +77,14 @@ python3 "$MODELS" --registry "$REG" lint >/dev/null \
 ok
 python3 - "$REG" <<'PY' || fail "FR-001 field set / types"
 import json, sys
-# ENS-GSP-INDEP-001 FR-002: the eighth field. This suite owns the
-# registry's shape, so it keeps owning it - the type and the
-# non-emptiness are asserted here as well as in the lint.
+# ENS-GSP-INDEP-001 FR-002: the eighth field. ENS-GSP-TELE-001 FR-028:
+# the ninth through twelfth. This suite owns the registry's shape, so it
+# keeps owning it - the type and the non-emptiness are asserted here as
+# well as in the lint, which is what pins the set independently of it.
 FIELDS = {"tier", "rate_known", "cost_per_1m_input", "cost_per_1m_output",
           "cost_per_1m_cache_read", "served_on_plan", "cost_source",
-          "family"}
+          "family", "list_price_per_1m_input", "list_price_per_1m_output",
+          "list_price_per_1m_cache_read", "list_price_source"}
 TIERS = {"FRONTIER", "HEAVY", "STANDARD", "ECONOMY", "LOCAL"}
 reg = json.load(open(sys.argv[1], encoding="utf-8"))
 assert reg, "registry is empty"
@@ -102,6 +104,21 @@ for key, e in reg.items():
     assert (src is None) == (not e["rate_known"]), key
     assert src is None or (isinstance(src, str) and src.strip()), key
     assert isinstance(e["family"], str) and e["family"].strip(), key
+    # FR-028: a rate is a number or null, and the citation is non-null
+    # if and ONLY if at least one rate is. The `rate_known` coupling
+    # asserted above is deliberately not re-asserted here: a published
+    # sticker price and a citable marginal plan rate are two different
+    # facts and either may exist without the other.
+    cited = False
+    for f in ("list_price_per_1m_input", "list_price_per_1m_output",
+              "list_price_per_1m_cache_read"):
+        v = e[f]
+        assert v is None or (isinstance(v, (int, float))
+                             and not isinstance(v, bool)), (key, f)
+        cited = cited or v is not None
+    lsrc = e["list_price_source"]
+    assert (lsrc is None) != cited, (key, "list_price_source", cited)
+    assert lsrc is None or (isinstance(lsrc, str) and lsrc.strip()), key
 PY
 ok
 # FR-001: every model custom_providers/dashscope.json serves must be a

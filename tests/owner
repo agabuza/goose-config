@@ -1,0 +1,569 @@
+# ENS-GSP-OWNER-001: one case per FR row §7 does not mark retired,
+# sourced by tests/run the way tests/continuity and tests/amendment are
+# (§9 item 2).
+#
+# FR-004, FR-005, FR-006 and FR-015 are retired (§5.2, §7.2, §7.5,
+# OD-GSP-OWNER-001-002) and get no case here: this revision releases no
+# label write, so there is no label behaviour to assert. The one half of
+# A4 this revision DOES release - name the gap, guess nothing, carry on
+# with the remaining PRs - is asserted under FR-003.
+#
+# Every case is offline. The derivation, the ordering and the dedup key
+# set are driven straight against libexec/gsp-owner over JSON evidence
+# fixtures; the three cases that need the command end to end
+# (FR-007/FR-011/FR-012) run `bin/gsp waiting` with a `gh` shim, a
+# throw-away $GSP_CACHE under $tmp and a `goose` that fails the suite if
+# it is reached. No network, no model call, no live cache.
+#
+# Uses $tmp, $repo, fail() and ok() from tests/run.
+
+OWN_LIB="$repo/libexec/gsp-owner"
+[[ -r $OWN_LIB ]] || fail "libexec/gsp-owner is missing"; ok
+python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$OWN_LIB" \
+  || fail "gsp-owner syntax"; ok
+
+OW="$tmp/owner"; mkdir -p "$OW"
+
+# ostate <json> : the derived record for one evidence object.
+ostate() { python3 "$OWN_LIB" state --evidence - <<<"$1"; }
+# ofield <json> <key> : one field out of that record.
+ofield() { python3 -c 'import json,sys
+v = json.load(sys.stdin)[sys.argv[1]]
+print(v if isinstance(v, str) else json.dumps(v))' "$2" \
+  <<<"$(ostate "$1")"; }
+# odigest <json-array> [now] : the §6 digest text.
+odigest() { python3 "$OWN_LIB" digest --evidence - \
+  --now "${2:-2026-12-18T12:00:00Z}" <<<"$1"; }
+
+# A readable, wholly negative PR: every S1-S5 source answers and none
+# holds. Each case below mutates exactly one field of it, so the field
+# under test is the only thing that can move the state.
+ev() {   # ev <pr> <extra-json>
+  python3 -c 'import json,sys
+base = {
+    "pr": int(sys.argv[1]), "title": "a title",
+    "url": "https://example.invalid/pr/" + sys.argv[1],
+    "created_at": "2026-12-01T00:00:00Z",
+    "verdict": "ISSUES: 2", "verdict_json": "",
+    "decide_suffix": False, "rounds_done": 2,
+    "round_at": {"1": "2026-12-02T00:00:00Z",
+                 "2": "2026-12-05T00:00:00Z"},
+    "case_readable": True, "case_path": "/fixture/case.json",
+    "case_decisions": [], "decide_readable": True,
+    "owner": [], "named": [],
+}
+base.update(json.loads(sys.argv[2] or "{}"))
+print(json.dumps(base))' "$1" "${2:-}"; }
+
+# --- FR-001: one state per open PR, from the accepted table only ------
+# One case per row of OD-GSP-OWNER-001-001 A1, and one per signal.
+[[ $(ofield "$(ev 1)" state) == active ]] \
+  || fail "FR-001 all readable + ISSUES is not active: $(ostate "$(ev 1)")"
+ok
+[[ $(ofield "$(ev 2 '{"verdict": "READY"}')" state) \
+     == ready-for-owner-merge ]] \
+  || fail "FR-001 all readable + READY is not ready-for-owner-merge"; ok
+[[ $(ofield "$(ev 3 '{"verdict": "READY - DECIDE"}')" state) \
+     == ready-for-owner-merge ]] \
+  || fail "FR-001 READY - DECIDE is a READY (A1 S1, bin/gsp verdict_is_ready)"
+ok
+# S1 - a trailing ` - DECIDE` on an ISSUES line. Alone suffices.
+[[ $(ofield "$(ev 4 '{"verdict": "ISSUES: 3 - DECIDE",
+                      "decide_suffix": true}')" state) \
+     == waiting-on-owner ]] || fail "FR-001 S1 does not wait on the owner"; ok
+# S2 - NEEDS_FRONTIER as the verdict value. Alone suffices.
+[[ $(ofield "$(ev 5 '{"verdict_json": "NEEDS_FRONTIER"}')" state) \
+     == waiting-on-owner ]] || fail "FR-001 S2 does not wait on the owner"; ok
+# S3 - an unresolved OWNER finding. Alone suffices.
+[[ $(ofield "$(ev 6 '{"owner": [{"round": 1, "id": "F1",
+     "title": "pick one", "raised_at": "2026-12-02T00:00:00Z",
+     "raised_from": "review"}]}')" state) == waiting-on-owner ]] \
+  || fail "FR-001 S3 does not wait on the owner"; ok
+# S4 - a case entry the newest reviewed round is still re-raising.
+[[ $(ofield "$(ev 7 '{"case_decisions": [{"id": "D-a1",
+     "first_round": 1, "last_seen": 2, "question": "which way?"}]}')" \
+     state) == waiting-on-owner ]] \
+  || fail "FR-001 S4 does not wait on the owner"; ok
+# S4's own boundary: an entry the newest round stopped re-raising does
+# NOT count (A1: last_seen == case_rounds_done, not "present").
+[[ $(ofield "$(ev 8 '{"case_decisions": [{"id": "D-a1",
+     "first_round": 1, "last_seen": 1, "question": "stale"}]}')" state) \
+     == active ]] || fail "FR-001 a stale case entry still counts as S4"; ok
+# S5 - an open named id. Alone suffices; a settled one does not.
+[[ $(ofield "$(ev 9 '{"named": [{"id": "OD-X-001", "open": true}]}')" \
+     state) == waiting-on-owner ]] \
+  || fail "FR-001 S5 does not wait on the owner"; ok
+[[ $(ofield "$(ev 10 '{"named": [{"id": "OD-X-001", "open": false}]}')" \
+     state) == active ]] || fail "FR-001 a settled named id counts as S5"; ok
+# FR-001: no state outside A1's four-word vocabulary is reachable. The
+# table is the only authority, so the vocabulary is read off the module.
+python3 - "$OWN_LIB" <<'PY' || fail "FR-001 the state vocabulary moved"
+import importlib.util, sys
+spec = importlib.util.spec_from_loader("ow", None)
+mod = importlib.util.module_from_spec(spec)
+exec(compile(open(sys.argv[1]).read(), sys.argv[1], "exec"), mod.__dict__)
+assert set(mod.STATES) == {"waiting-on-owner", "unknown",
+                           "ready-for-owner-merge", "active"}, mod.STATES
+PY
+ok
+
+# --- FR-002: the verdict is read as written ---------------------------
+# No round file, an empty verdict line, and an unrecognised string each
+# produce missing evidence - and none produces the active-work state.
+for OW_V in '""' '"nonsense"' '"PROBABLY FINE"'; do
+  out=$(ostate "$(ev 11 "{\"verdict\": $OW_V}")")
+  [[ $(python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])' \
+       <<<"$out") == unknown ]] \
+    || fail "FR-002 verdict $OW_V is not missing evidence: $out"
+  grep -q 'verdict' <<<"$out" \
+    || fail "FR-002 the unreadable source is not named: $out"
+done; ok
+# The ` - DECIDE` suffix is read through is_decide's answer, never
+# re-derived here: the flag moves the state and the string alone does not.
+[[ $(ofield "$(ev 12 '{"verdict": "ISSUES: 3 - DECIDE"}')" state) \
+     == active ]] \
+  || fail "FR-002 gsp-owner re-parsed the verdict line instead of is_decide"
+ok
+# FR-002: no dependency on recipes/schemas/. The sidecar value arrives
+# as evidence; the module names no schema path.
+grep -q 'recipes/schemas' "$OWN_LIB" \
+  && fail "FR-002 gsp-owner depends on recipes/schemas/"; ok
+
+# --- FR-003: a missing case file is unknown, never running ------------
+out=$(ostate "$(ev 13 '{"case_readable": false,
+                        "case_path": "/fixture/case/pr13.json"}')")
+[[ $(python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])' \
+     <<<"$out") == unknown ]] \
+  || fail "FR-003 a missing case file is not unknown: $out"; ok
+grep -q '/fixture/case/pr13.json' <<<"$out" \
+  || fail "FR-003 the missing source is not named: $out"; ok
+# It appears in neither a running nor a ready result, even with a READY
+# verdict on file: sufficiency is per conclusion (A1).
+[[ $(ofield "$(ev 14 '{"case_readable": false, "verdict": "READY"}')" \
+     state) == unknown ]] \
+  || fail "FR-003 a missing case file with READY read as ready"; ok
+# A4's released half: the gap is named per PR and per source, one
+# unreadable PR never hides a readable one, and the command still exits
+# 0 - OD-GSP-OWNER-001-002 does not release A4's exit-6 half.
+dg=$(odigest "[$(ev 15 '{"case_readable": false,
+                         "case_path": "/fixture/case/pr15.json"}'),
+               $(ev 16 '{"owner": [{"round": 1, "id": "F1",
+                 "title": "decide this", "raised_at":
+                 "2026-12-02T00:00:00Z", "raised_from": "review"}]}')]") \
+  || fail "FR-003 the digest refused a mixed fixture"
+grep -q '^-- unknown (evidence could not be read) --$' <<<"$dg" \
+  || fail "FR-003 no unknown block: $dg"; ok
+grep -q '#15  unreadable: .*pr15.json' <<<"$dg" \
+  || fail "FR-003 the unknown PR and its source are not named: $dg"; ok
+grep -q '^  #16  waiting ' <<<"$dg" \
+  || fail "FR-003 an unreadable PR hid a readable one: $dg"; ok
+
+# --- FR-007: exactly the open PRs, exactly the owner-wait rows --------
+dg=$(odigest "[$(ev 20 '{"decide_suffix": true,
+                         "verdict": "ISSUES: 1 - DECIDE"}'),
+               $(ev 21),
+               $(ev 22 '{"verdict": "READY"}')]")
+[[ $(grep -c '^  #[0-9]* *waiting ' <<<"$dg") -eq 1 ]] \
+  || fail "FR-007 not exactly one waiting row: $dg"; ok
+grep -q '^  #20  waiting ' <<<"$dg" || fail "FR-007 wrong row: $dg"; ok
+grep -q '#21' <<<"$dg" && fail "FR-007 an active PR got a row: $dg"; ok
+grep -q '#22' <<<"$dg" && fail "FR-007 a ready PR got a row: $dg"; ok
+
+# --- FR-008: id, age, open ids, one ask - and never a label -----------
+dg=$(odigest "[$(ev 30 '{"owner": [{"round": 1, "id": "F1",
+       "title": "merge with the exception or hold", "raised_at":
+       "2026-12-02T00:00:00Z", "raised_from": "review"},
+      {"round": 2, "id": "F3", "title": "second", "raised_at":
+       "2026-12-05T00:00:00Z", "raised_from": "comment"}],
+     "named": [{"id": "OD-X-001", "open": true},
+               {"id": "DEC-Y-002", "open": false}]}')]")
+grep -q '^      ids: DEC-PR30-R1-F1, DEC-PR30-R2-F3, OD-X-001$' <<<"$dg" \
+  || fail "FR-008 the open ids are not both listed, settled ones out: $dg"
+ok
+grep -q '^      ask: merge with the exception or hold$' <<<"$dg" \
+  || fail "FR-008 the ask is not drawn from the evidence: $dg"; ok
+grep -q '^  #30  waiting [0-9]' <<<"$dg" \
+  || fail "FR-008 the row carries no age: $dg"; ok
+# An OWNER finding with no named id and no ask text says so explicitly
+# rather than supplying a plausible one.
+dg=$(odigest "[$(ev 31 '{"decide_suffix": true,
+                         "verdict": "ISSUES: 1 - DECIDE"}')]")
+grep -q '^      ids: none recorded$' <<<"$dg" \
+  || fail "FR-008 no explicit no-id text: $dg"; ok
+grep -q '^      ask: none recorded$' <<<"$dg" \
+  || fail "FR-008 no explicit no-ask text: $dg"; ok
+# FR-008: no row ever prints a label string. The fixture carries a
+# managed label inside its own evidence text, so the property is proved
+# rather than merely unexercised (§5.2 stays retired).
+dg=$(odigest "[$(ev 32 '{"title": "gsp:active in the title",
+     "owner": [{"round": 1, "id": "F1",
+       "title": "set gsp:waiting-on-owner here", "raised_at":
+       "2026-12-02T00:00:00Z", "raised_from": "review"}]}')]")
+for OW_L in 'gsp:active' 'gsp:waiting-on-owner' 'gsp:ready-for-owner-merge'
+do
+  grep -q "$OW_L" <<<"$dg" && fail "FR-008 a row printed $OW_L: $dg"
+done; ok
+grep -q '\[label\]' <<<"$dg" \
+  || fail "FR-008 the label was dropped rather than redacted: $dg"; ok
+
+# --- FR-009: oldest current wait first, PR number the tie-break -------
+# Distinct wait starts: the older PR leads whatever its number.
+dg=$(odigest "[$(ev 41 '{"named": [{"id": "OD-A", "open": true}],
+                          "created_at": "2026-12-10T00:00:00Z"}'),
+               $(ev 40 '{"named": [{"id": "OD-B", "open": true}],
+                          "created_at": "2026-12-02T00:00:00Z"}')]")
+[[ $(grep -o '#4[01]' <<<"$dg" | tr '\n' ' ') == '#40 #41 ' ]] \
+  || fail "FR-009 rows are not oldest-wait first: $dg"; ok
+# Two identical wait starts: ascending PR number breaks the tie.
+dg=$(odigest "[$(ev 51 '{"named": [{"id": "OD-A", "open": true}],
+                          "created_at": "2026-12-02T00:00:00Z"}'),
+               $(ev 50 '{"named": [{"id": "OD-B", "open": true}],
+                          "created_at": "2026-12-02T00:00:00Z"}')]")
+[[ $(grep -o '#5[01]' <<<"$dg" | tr '\n' ' ') == '#50 #51 ' ]] \
+  || fail "FR-009 the PR number does not break a tie: $dg"; ok
+# The timestamp source is named in the output, and it is one of A3's
+# three. S5 dates from the PR itself, S3 from the comment it was
+# gathered from, S1 from the review that posted the round.
+grep -q 'pr.created_at 2026-12-02T00:00:00' <<<"$dg" \
+  || fail "FR-009 the S5 timestamp source is not named: $dg"; ok
+dg=$(odigest "[$(ev 60 '{"owner": [{"round": 2, "id": "F1",
+       "title": "ask", "raised_at": "2026-12-05T00:00:00Z",
+       "raised_from": "comment"}]}')]")
+grep -q 'comment.created_at 2026-12-05T00:00:00' <<<"$dg" \
+  || fail "FR-009 the S3 comment source is not named: $dg"; ok
+dg=$(odigest "[$(ev 61 '{"decide_suffix": true,
+                         "verdict": "ISSUES: 1 - DECIDE"}')]")
+grep -q 'review.submitted_at 2026-12-05T00:00:00' <<<"$dg" \
+  || fail "FR-009 the S1 round source is not named: $dg"; ok
+# A PR that left and re-entered the state dates from the NEW signal:
+# the start is the oldest STILL-UNRESOLVED signal, so a cleared one is
+# unreachable by construction and nothing is stored for it (A3, §4.2).
+dg=$(odigest "[$(ev 62 '{"created_at": "2026-11-01T00:00:00Z",
+     "owner": [{"round": 2, "id": "F4", "title": "new ask",
+       "raised_at": "2026-12-05T00:00:00Z",
+       "raised_from": "review"}]}')]")
+grep -q 'review.submitted_at 2026-12-05T00:00:00' <<<"$dg" \
+  || fail "FR-009 a re-entered wait kept its earlier interval: $dg"; ok
+grep -q 'waiting 13d' <<<"$dg" \
+  || fail "FR-009 the age is not the current wait: $dg"; ok
+# A wait whose timestamp will not parse is genuinely unordered, so it
+# sorts LAST rather than ahead of every dated wait (FR-009).
+dg=$(odigest "[$(ev 70 '{"owner": [{"round": 2, "id": "F1",
+       "title": "ask", "raised_at": "not-a-timestamp",
+       "raised_from": "comment"}]}'),
+               $(ev 71 '{"named": [{"id": "OD-A", "open": true}],
+                          "created_at": "2026-12-10T00:00:00Z"}')]")
+[[ $(grep -o '#7[01]' <<<"$dg" | tr '\n' ' ') == '#71 #70 ' ]] \
+  || fail "FR-009 an unparsed wait start did not sort last: $dg"; ok
+
+# --- FR-010: one open-item parser, and it is gsp decide's -------------
+# gsp-owner reads `gsp decide`'s own owner[] array and the open flag
+# bin/gsp computes through decision_is_open. It parses no review prose
+# and hard-codes no decision-state list.
+# Checked over the module's STRING LITERALS, not its prose: a comment
+# naming the accepted table is the citation FR-010 wants, while a
+# literal in the code would be the second truth it forbids.
+python3 - "$OWN_LIB" <<'PY' \
+  || fail "FR-010 gsp-owner adds a second parser or a state list"
+import ast, re, sys
+src = open(sys.argv[1]).read()
+tree = ast.parse(src)
+# 1. no review-prose marker: the blocks and round markers gsp-decide
+#    reads exist in gsp-decide and nowhere else.
+prose = re.compile(r'gsp:review|### F[0-9]')
+for node in ast.walk(tree):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        if prose.search(node.value):
+            raise SystemExit("review-prose marker %r at line %d"
+                             % (node.value, node.lineno))
+# 2. no hard-coded decision-state list: the open/closed question is
+#    gsp-spec-index's STATUS_MAP, reached through decision_is_open.
+STATES = {"accepted", "superseded", "proposed", "reopened", "deferred",
+          "moot", "resolved", "closed", "adopted"}
+for node in ast.walk(tree):
+    if not isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        continue
+    words = {e.value.lower() for e in node.elts
+             if isinstance(e, ast.Constant) and isinstance(e.value, str)}
+    if len(words & STATES) > 1:
+        raise SystemExit("a decision-state list at line %d" % node.lineno)
+PY
+ok
+grep -q 'decision_is_open' "$repo/bin/gsp" \
+  || fail "FR-010 bin/gsp lost decision_is_open"; ok
+sed -n '/^owner_evidence()/,/^}/p' "$repo/bin/gsp" \
+  | grep -q 'decision_open_ids' \
+  || fail "FR-010 owner_evidence does not go through decision_open_ids"; ok
+sed -n '/^decision_open_ids()/,/^}/p' "$repo/bin/gsp" \
+  | grep -q 'decision_is_open' \
+  || fail "FR-010 decision_open_ids lost decision_is_open"; ok
+# FR-010's one classifier: `gsp decide`'s own arm reads the same helper,
+# so no hand-synchronised second copy of it can drift from this one.
+[[ $(grep -c 'decision_open_ids "' "$repo/bin/gsp") -ge 2 ]] \
+  || fail "FR-010 the decide arm does not share decision_open_ids"; ok
+sed -n '/^owner_evidence()/,/^}/p' "$repo/bin/gsp" \
+  | grep -q 'DECIDE_LIB' \
+  || fail "FR-010 owner_evidence does not call libexec/gsp-decide"; ok
+# A3's one additive field extends that same gatherer rather than adding
+# a second one.
+grep -q 'raised_at' "$repo/libexec/gsp-decide" \
+  || fail "FR-010 gsp-decide carries no raised_at (A3)"; ok
+
+# --- FR-018: no credential, token or topic name is committed ----------
+# Checked over this unit's own paths, as FR-018's acceptance states.
+OW_CRED='api[_-]?key|secret|bearer |ntfy\.sh|ghp_[A-Za-z0-9]{10}'
+OW_CRED="$OW_CRED|[a-z0-9_-]*token[_-]?="
+# The two lines that BUILD the pattern are excluded from it, or the
+# check reports itself.
+for OW_F in "$OWN_LIB" "$repo/tests/owner"; do
+  grep -vE '^OW_CRED' "$OW_F" | grep -nEi "$OW_CRED" \
+    && fail "FR-018 $OW_F carries a credential-shaped literal"
+done; ok
+grep -q 'ntfy' "$OWN_LIB" \
+  && fail "FR-018 gsp-owner names a hosted broker topic (§10.3)"; ok
+
+# --- FR-014/FR-013/FR-016/FR-017: the notification unit ---------------
+ON="$OW/notify"; rm -rf "$ON"; mkdir -p "$ON/bin" "$ON/cache"
+# The hook: four arguments and nothing else, appended to a log.
+cat > "$ON/bin/hook" <<'EOF'
+#!/usr/bin/env bash
+printf '%s|%s|%s|%s|argc=%s\n' "$1" "$2" "$3" "$4" "$#" >> "$HOOK_LOG"
+EOF
+chmod +x "$ON/bin/hook"
+onotify() {   # onotify <cache> <pr> <trigger> <head> [env...]
+  local c=$1 pr=$2 tr=$3 hd=$4; shift 4
+  env HOOK_LOG="$ON/hook.log" "$@" python3 "$OWN_LIB" notify \
+    --cache "$c" --pr "$pr" --trigger "$tr" --head "$hd" \
+    --title 'a title' --url 'https://example.invalid/pr/1'
+}
+
+# FR-017: with no GSP_NOTIFY_HOOK nothing is sent, and FR-016's log is
+# absent until the first send.
+: > "$ON/hook.log"
+out=$(onotify "$ON/cache" 1 waiting-on-owner aaaaaaaaaaaa \
+        GSP_NOTIFY_HOOK=) || fail "FR-017 an unset hook exited non-zero"
+grep -q 'no GSP_NOTIFY_HOOK' <<<"$out" \
+  || fail "FR-017 an unset hook said nothing: $out"; ok
+[[ ! -s $ON/hook.log ]] || fail "FR-017 an unset hook still delivered"; ok
+[[ ! -e $ON/cache/owner-notify.log ]] \
+  || fail "FR-016 the log exists before the first send"; ok
+
+# FR-014: each of the four triggers evaluates exactly once, and an
+# unlisted condition evaluates none.
+for OW_T in ready-for-owner-merge waiting-on-owner skeptic-reconsider \
+            lane-end; do
+  onotify "$ON/cache" 70 "$OW_T" aaaaaaaaaaaa \
+    GSP_NOTIFY_HOOK="$ON/bin/hook" >/dev/null \
+    || fail "FR-014 trigger $OW_T did not send"
+done
+[[ $(wc -l < "$ON/hook.log") -eq 4 ]] \
+  || fail "FR-014 four triggers did not send four times:
+$(cat "$ON/hook.log")"; ok
+if onotify "$ON/cache" 70 lane-parked-past-its-interval aaaaaaaaaaaa \
+     GSP_NOTIFY_HOOK="$ON/bin/hook" >/dev/null 2>"$ON/bad.err"; then
+  fail "FR-014 an unlisted trigger was accepted"
+fi
+grep -q 'not one of the four triggers' "$ON/bad.err" \
+  || fail "FR-014 an unlisted trigger was refused without saying why:
+$(cat "$ON/bad.err")"; ok
+[[ $(wc -l < "$ON/hook.log") -eq 4 ]] \
+  || fail "FR-014 an unlisted condition still evaluated"; ok
+# FR-017: the lane-end trigger's title and URL are always absent, even
+# though the caller above passed both, and the PR number is the lane's.
+grep -qxF '70||lane-end||argc=4' "$ON/hook.log" \
+  || fail "FR-017 the lane-end message is
+$(grep 'lane-end' "$ON/hook.log"), wanted the PR number alone"; ok
+# ... and a lane naming no PR sends the trigger alone.
+onotify "$ON/cache" '' lane-end a-lane-tag \
+  GSP_NOTIFY_HOOK="$ON/bin/hook" >/dev/null \
+  || fail "FR-017 a lane-end with no PR number did not send"
+grep -qxF '||lane-end||argc=4' "$ON/hook.log" \
+  || fail "FR-017 a lane naming no PR sent
+$(tail -1 "$ON/hook.log"), wanted the trigger alone"; ok
+# FR-016: the lane tag fills the head slot - the one slot a lane end
+# has no PR head for - on this same one log and key.
+grep -qF $'\tlane-end\ta-lane-tag\t' "$ON/cache/owner-notify.log" \
+  || fail "FR-016 the lane-end key is not (pr, trigger, tag):
+$(cat "$ON/cache/owner-notify.log")"; ok
+
+# §10.2: exactly four fields - the PR number, the title, the trigger and
+# the URL - and nothing else.
+OW_WANT='70|a title|ready-for-owner-merge'
+OW_WANT="$OW_WANT|https://example.invalid/pr/1|argc=4"
+grep -qxF "$OW_WANT" "$ON/hook.log" \
+  || fail "§10.2 the message is not the four fields:
+$(cat "$ON/hook.log")"; ok
+
+# FR-013/FR-016: at most one send per (PR, trigger, head). The same
+# trigger replayed at the same head is suppressed; a new head or a
+# different trigger sends again.
+: > "$ON/hook.log"; rm -rf "$ON/cache2"; mkdir -p "$ON/cache2"
+onotify "$ON/cache2" 71 waiting-on-owner bbbbbbbbbbbb \
+  GSP_NOTIFY_HOOK="$ON/bin/hook" >/dev/null
+out=$(onotify "$ON/cache2" 71 waiting-on-owner bbbbbbbbbbbb \
+        GSP_NOTIFY_HOOK="$ON/bin/hook")
+grep -q 'already sent - suppressed' <<<"$out" \
+  || fail "FR-013 a replay was not suppressed: $out"; ok
+[[ $(wc -l < "$ON/hook.log") -eq 1 ]] \
+  || fail "FR-013 one trigger at one head sent twice:
+$(cat "$ON/hook.log")"; ok
+onotify "$ON/cache2" 71 waiting-on-owner cccccccccccc \
+  GSP_NOTIFY_HOOK="$ON/bin/hook" >/dev/null
+onotify "$ON/cache2" 71 ready-for-owner-merge bbbbbbbbbbbb \
+  GSP_NOTIFY_HOOK="$ON/bin/hook" >/dev/null
+[[ $(wc -l < "$ON/hook.log") -eq 3 ]] \
+  || fail "FR-013 a new head or a second trigger did not send again:
+$(cat "$ON/hook.log")"; ok
+# FR-016: one log, keyed (pr, trigger, head), under $GSP_CACHE.
+[[ -r $ON/cache2/owner-notify.log ]] \
+  || fail "FR-016 no dedup log under the cache"; ok
+[[ $(cut -f1-3 "$ON/cache2/owner-notify.log" | sort -u | wc -l) -eq 3 ]] \
+  || fail "FR-016 the log is not keyed (pr, trigger, head):
+$(cat "$ON/cache2/owner-notify.log")"; ok
+
+# FR-017: a hook that exits 1, and one that hangs past the bounded
+# timeout, each still let the caller exit 0.
+printf '#!/usr/bin/env bash\nexit 1\n' > "$ON/bin/hook-fail"
+printf '#!/usr/bin/env bash\nsleep 30\n' > "$ON/bin/hook-hang"
+chmod +x "$ON/bin/hook-fail" "$ON/bin/hook-hang"
+rm -rf "$ON/cache3"; mkdir -p "$ON/cache3"
+onotify "$ON/cache3" 72 waiting-on-owner dddddddddddd \
+  GSP_NOTIFY_HOOK="$ON/bin/hook-fail" 2>"$ON/fail.err" \
+  || fail "FR-017 a hook exiting 1 failed the caller"; ok
+grep -q 'exited 1' "$ON/fail.err" \
+  || fail "FR-017 a failed delivery was not logged: $(cat "$ON/fail.err")"
+ok
+env HOOK_LOG="$ON/hook.log" GSP_NOTIFY_HOOK="$ON/bin/hook-hang" \
+  python3 "$OWN_LIB" notify --cache "$ON/cache3" --pr 73 \
+  --trigger waiting-on-owner --head eeeeeeeeeeee --title t --url u \
+  --timeout 1 2>"$ON/hang.err" \
+  || fail "FR-017 a hanging hook failed the caller"; ok
+grep -q 'did not deliver' "$ON/hang.err" \
+  || fail "FR-017 a timeout was not logged: $(cat "$ON/hang.err")"; ok
+# FR-017: a non-zero and a timeout are abandoned, never retried - the
+# key is recorded, so a second call at the same head does not re-attempt.
+out=$(onotify "$ON/cache3" 72 waiting-on-owner dddddddddddd \
+        GSP_NOTIFY_HOOK="$ON/bin/hook-fail")
+grep -q 'already sent - suppressed' <<<"$out" \
+  || fail "FR-017 a failed delivery was retried: $out"; ok
+# FR-016: no retry state, so no outbox. The send path reaches no GitHub
+# call at all, which is why routing it through the outbox was declined.
+grep -qE 'outbox|gh ' "$OWN_LIB" \
+  && fail "FR-016 the send path reaches GitHub or the outbox"; ok
+
+# --- FR-007/FR-011/FR-012: the command, end to end --------------------
+WC="$OW/cmd"; rm -rf "$WC"; mkdir -p "$WC/bin" "$WC/cache" "$WC/home"
+cat > "$WC/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+# FR-012: the read-only calls `gsp waiting` is allowed, and nothing
+# else. A merge, an auto-merge, a comment, a review or a label edit
+# fails the suite from here.
+case "$2" in
+  merge|comment|review|edit|ready) echo "gh pr $2 called" >&2; exit 90 ;;
+esac
+if [[ $1 == pr && $2 == list ]]; then
+  echo "list" >> "$GH_CALLS"
+  printf '80\t2026-12-02T00:00:00Z\thttps://x.invalid/80\tWaiting one\n'
+  printf '81\t2026-12-10T00:00:00Z\thttps://x.invalid/81\tActive two\n'
+  exit 0
+fi
+if [[ $1 == pr && $2 == view ]]; then
+  # The PR body: #80 names an open decision id, #81 names none.
+  if [[ $3 == 80 ]]; then echo "Decisions: OD-WAIT-001"; else echo ""; fi
+  exit 0
+fi
+if [[ $1 == api ]]; then echo '[]'; exit 0; fi
+echo '{}'
+EOF
+chmod +x "$WC/bin/gh"
+printf '#!/usr/bin/env bash\necho "goose was called" >&2\nexit 91\n' \
+  > "$WC/bin/goose"
+chmod +x "$WC/bin/goose"
+# A spec index that reports OD-WAIT-001 open and nothing else, so S5 is
+# the signal under test and decision_is_open is the test applied.
+cat > "$WC/bin/gsp-spec-index" <<'EOF'
+#!/usr/bin/env python3
+import sys
+a = sys.argv[1:]
+# bin/gsp's spec_index() always prefixes `--root <path>`.
+while a and a[0].startswith("--"):
+    a = a[2:]
+if a and a[0] == "state-is-open":
+    print("open" if (len(a) < 2 or not a[1] or a[1] == "proposed")
+          else "settled")
+elif a and a[0] == "decision":
+    print("%s: register row (specs/README.md:1) state=proposed" % a[1])
+else:
+    print("")
+EOF
+chmod +x "$WC/bin/gsp-spec-index"
+# Round 2 reviewed, verdict ISSUES: #81 is active; #80 waits on S5.
+for OW_N in 80 81; do
+  for OW_R in 1 2; do
+    printf '## Verdict\n\nISSUES: 1\n' \
+      > "$WC/cache/pr$OW_N-round$OW_R.md"
+  done
+  mkdir -p "$WC/cache/case"
+  printf '{"pr": %s, "last_reviewed_sha": "", "findings": [],
+           "decisions": []}\n' "$OW_N" > "$WC/cache/case/pr$OW_N.json"
+done
+WG() {   # WG <args...>  gsp with the stub gh/goose and a temp cache
+  env PATH="$WC/bin:$PATH" HOME="$WC/home" GSP_CACHE="$WC/cache" \
+    GSP_MAIN="$repo" GSP_REPO="fixture/repo" GSP_QUOTA=off \
+    GSP_SKEPTIC=off GSP_ASBUILT_AUTO=0 GSP_METRICS_AUTO=0 \
+    GSP_SPEC_INDEX="$WC/bin/gsp-spec-index" GH_CALLS="$WC/gh.calls" \
+    "$repo/bin/gsp" "$@"
+}
+: > "$WC/gh.calls"
+# FR-011: the digest adds no store. "Unchanged from before the feature"
+# is measured against the command whose readers it reuses: a cache
+# prepared identically and driven with `gsp decide` on the same PRs must
+# end with the same path set as one driven with `gsp waiting`. Every
+# path either run writes - the proposed-record directory, the cached PR
+# bodies, the retro ledger - belongs to a reader that predates this
+# unit, and the digest introduces none of its own.
+cp -r "$WC/cache" "$WC/cache-d"
+out=$(WG waiting 2>"$WC/wait.err") \
+  || { cat "$WC/wait.err" >&2; fail "FR-007 gsp waiting failed"; }
+ok
+grep -q '^  #80  waiting ' <<<"$out" \
+  || fail "FR-007 the waiting PR has no row: $out
+$(cat "$WC/wait.err")"; ok
+grep -q '#81' <<<"$out" && fail "FR-007 an active PR got a row: $out"; ok
+grep -q 'OD-WAIT-001' <<<"$out" \
+  || fail "FR-008 the open named id is missing from the row: $out"; ok
+# FR-007: ONE enumeration call, as state_queue's own call shape makes.
+[[ $(grep -c '^list$' "$WC/gh.calls") -eq 1 ]] \
+  || fail "FR-007 the open PRs were enumerated more than once:
+$(cat "$WC/gh.calls")"; ok
+(cd "$WC/cache" && find . | sort) > "$WC/after.paths"
+for OW_N in 80 81; do
+  env PATH="$WC/bin:$PATH" HOME="$WC/home" GSP_CACHE="$WC/cache-d" \
+    GSP_MAIN="$repo" GSP_REPO="fixture/repo" GSP_QUOTA=off \
+    GSP_SKEPTIC=off GSP_ASBUILT_AUTO=0 GSP_METRICS_AUTO=0 \
+    GSP_SPEC_INDEX="$WC/bin/gsp-spec-index" GH_CALLS="$WC/gh.calls" \
+    "$repo/bin/gsp" decide "$OW_N" >/dev/null 2>&1 || true
+done
+(cd "$WC/cache-d" && find . | sort) > "$WC/decide.paths"
+cmp -s "$WC/decide.paths" "$WC/after.paths" \
+  || { diff -u "$WC/decide.paths" "$WC/after.paths" >&2 || true
+       fail "FR-011 gsp waiting writes a path gsp decide does not"; }
+ok
+# And none of them is a store for this unit's own derived values.
+grep -qE 'owner-state|label|wait-start|digest' "$WC/after.paths" \
+  && fail "FR-011 a path under \$GSP_CACHE names a derived value:
+$(cat "$WC/after.paths")"; ok
+# FR-012: no model call, and no merge, auto-merge, comment or review.
+grep -q 'goose was called' "$WC/wait.err" \
+  && fail "FR-012 gsp waiting made a model call"; ok
+grep -qE 'gh pr (merge|comment|review|edit|ready) called' "$WC/wait.err" \
+  && fail "FR-012 gsp waiting wrote to a PR: $(cat "$WC/wait.err")"; ok
+# FR-012: this repository only. `gsp waiting` names no storefront path
+# and the unit touches no ENS-WORKFLOW-001 file (constitution H-06).
+grep -qE 'ensans-storefront|\.github/workflows' "$OWN_LIB" \
+  && fail "FR-012 gsp-owner reaches a storefront-workflow file"; ok
+# FR-011: and the worktree is clean after a run - nothing is committed.
+[[ -z $(git -C "$repo" status --porcelain -- specs/state) ]] \
+  || fail "FR-011 a gsp waiting run dirtied specs/state"; ok
+
+unset OW_V OW_L OW_T OW_F OW_N OW_R OW_WANT OW_CRED

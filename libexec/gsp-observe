@@ -2,6 +2,7 @@
 """ENS-GSP-OBS-001: what happened at one lane end, without a model.
 
   gsp-observe observe <run-dir> [-- <lane argv..>]
+  gsp-observe notify <run-dir>
 
 Called by the launch supervisor between the status file's `exit=` line
 and its `DONE` line (FR-001). It reads the files `gsp` already wrote,
@@ -9,9 +10,14 @@ makes at most one `gh pr list` (FR-005), and writes one `observed.json`
 into the lane's own run directory (FR-002). It writes nothing else, and
 nothing it does can change the lane (FR-009).
 
+The `notify` arm is FR-012's one fire, called after the `DONE` line. It
+delivers through ENS-GSP-OWNER-001 FR-017's primitive and that unit's
+own send path: no channel, no message format and no dedup log here.
+
 FR-013 is a code shape, not a promise: the only process this module
-starts is the one `gh pr list` built in `pr_list`, and the only paths it
-opens for writing are the record and FR-007's one dedup log.
+starts is the one built in `run_argv` - FR-005's `gh pr list` and
+FR-012's one fire - and the only paths it opens for writing are the
+record and FR-007's one dedup log.
 """
 import json
 import os
@@ -24,6 +30,11 @@ import time
 
 SCHEMA = "ens-gsp-obs-001/1"
 RECORD = "observed.json"
+# FR-012: delivery is ENS-GSP-OWNER-001 FR-017's primitive, reached
+# through that unit's own send path beside this helper. `lane-end` is
+# FR-014's trigger name there, and this module defines no other.
+OWNER = "gsp-owner"
+LANE_END = "lane-end"
 # ENS-GSP-COCKPIT-001 FR-008's own pattern: the number, and an OPTIONAL
 # signal label. Both forms are the data on this host, so both parse.
 EXIT_RE = re.compile(r"^exit=(\d+)(?:\s+(\S+))?\s*$")
@@ -153,6 +164,18 @@ def observe_timeout(environ):
     return DEFAULT_TIMEOUT
 
 
+def run_argv(argv, timeout):
+    """FR-013: the one place this module starts a process, bounded by
+    the supervisor's own wall clock. A failure of any kind is `None`,
+    because nothing started here may reach the lane (FR-009).
+    """
+    try:
+        return subprocess.run(argv, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def pr_list(repo, timeout):
     """FR-005: at most one `gh` call per lane end, and the only network
     call this unit makes. A failure is `None`, which every field it
@@ -160,10 +183,8 @@ def pr_list(repo, timeout):
     """
     argv = ["gh", "pr", "list", "--repo", repo, "--state", "open",
             "--limit", "100", "--json", FIELDS]
-    try:
-        done = subprocess.run(argv, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, timeout=timeout)
-    except (OSError, subprocess.SubprocessError):
+    done = run_argv(argv, timeout)
+    if done is None:
         return None
     if done.returncode != 0:
         return None
@@ -357,6 +378,60 @@ def write_record(run_dir, document):
     return path
 
 
+def owner_send_path():
+    """FR-012: ENS-GSP-OWNER-001's own send path, beside this helper -
+    the one that owns the hook contract and FR-016's dedup log. Absent
+    or not executable, this unit sends nothing rather than improvising.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(here, OWNER)
+    return path if os.access(path, os.X_OK) else None
+
+
+def notify_lane_end(run_dir, timeout):
+    """FR-012: the one fire per lane end, from the record this unit
+    already wrote. ENS-GSP-OWNER-001 FR-016 keys the send on
+    `(pr, lane-end, tag)` and FR-017 names the fields, so a lane with
+    no record and no tag has no key and sends nothing.
+    """
+    document = read_json(os.path.join(run_dir, RECORD))
+    if document is None:
+        return
+    tag = (document.get("tag") or {}).get("value")
+    cache = lane_cache(read_json(os.path.join(run_dir, "launch.json")))
+    helper = owner_send_path()
+    if not tag or not cache or helper is None:
+        return
+    number = (document.get("pr") or {}).get("value")
+    # FR-017: the PR number where the lane names one and absent where it
+    # does not, with this record's missing title and URL left absent.
+    argv = [sys.executable or "python3", helper, "notify",
+            "--cache", cache, "--trigger", LANE_END, "--head", str(tag),
+            "--pr", "" if number is None else str(number),
+            "--title", "", "--url", ""]
+    run_argv(argv, timeout)
+
+
+def cmd_notify(argv, environ):
+    """FR-012: called after the `DONE` line, so the wait the operator
+    already makes never sits behind a hook. Like `cmd_observe` it prints
+    nothing and returns a code the supervisor discards (FR-009).
+    """
+    if "--" in argv:
+        argv = argv[:argv.index("--")]
+    if len(argv) != 1:
+        return 2
+    run_dir = argv[0]
+    if not os.path.isdir(run_dir):
+        return 2
+    # FR-010: the one name that removes the observation removes its
+    # notification too - there is no second switch for this arm.
+    if (environ.get("GSP_OBSERVE") or "on").strip() == "off":
+        return 0
+    notify_lane_end(run_dir, observe_timeout(environ))
+    return 0
+
+
 def cmd_observe(argv, environ):
     """FR-009: every path here returns an exit code and prints nothing.
     The supervisor discards both, so a failure of this unit is invisible
@@ -388,6 +463,8 @@ def cmd_observe(argv, environ):
 def main(argv):
     if argv[:1] == ["observe"]:
         return cmd_observe(argv[1:], os.environ)
+    if argv[:1] == ["notify"]:
+        return cmd_notify(argv[1:], os.environ)
     sys.stderr.write(__doc__.splitlines()[2].strip() + "\n")
     return 2
 
