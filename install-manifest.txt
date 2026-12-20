@@ -36,11 +36,13 @@ libexec/gsp-skeptic
 libexec/gsp-spec-index
 libexec/gsp-status-prs
 libexec/gsp-telemetry
+libexec/gsp-tokens
 libexec/gsp-usage
 libexec/gsp-verdict
 libexec/metrics-thresholds.yaml
 libexec/models.json
 recipes/PROSE_RULE.md
+recipes/SEVERITY_RUBRIC.md
 recipes/schemas/review-response.schema.json
 recipes/templates/spec-skeleton.md
 skills/gsp-operator/SKILL.md

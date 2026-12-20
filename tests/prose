@@ -298,8 +298,14 @@ grep -q 'NOTHING AN IMPLEMENTER WOULD BUILD IS MINOR' <<<"$_sr" \
   || fail "FR-006 spec-review.yaml does not grade a harmless mismatch MINOR"
 grep -q 'ZERO FINDINGS IS A VALID AND GOOD RESULT' <<<"$_sr" \
   || fail "FR-006 spec-review.yaml does not call a clean round good"; ok
-# pr-review.yaml's severity text is unchanged - byte-for-byte against
-# main, the same comparison tests/continuity §7.6 trusts.
+# pr-review.yaml's severity text is still not this unit's to rewrite.
+# ENS-GSP-VERD-001 FR-019 moved the vocabulary out of that block into
+# the shared recipes/SEVERITY_RUBRIC.md, which `prompt:` interpolates,
+# so this row no longer compares the block byte-for-byte against main:
+# it asserts instead that every line left in the block is one main
+# already carried, bar its own heading, and that the rubric is filled
+# in once - so no NEW hand-written severity prose can appear here
+# (H-06: the storefront workflow's severity test stays ENS-WORKFLOW-001's).
 _prm=$(pmain recipes/pr-review.yaml)
 if [[ -n $_prm ]]; then
   printf '%s' "$_prm" > "$P/pr-review-main.yaml"
@@ -315,9 +321,17 @@ def severity(path):
     return m.group(0)
 
 
+REF = "{{ severity_rubric | indent(2) }}"
 was, now = severity(sys.argv[1]), severity(sys.argv[2])
-assert was == now, \
-    "pr-review.yaml SEVERITY changed:\n--- was\n%s\n--- now\n%s" % (was, now)
+if was != now:
+    prompt = yaml.safe_load(open(sys.argv[2], encoding="utf-8"))["prompt"]
+    assert prompt.count(REF) == 1, \
+        "pr-review.yaml SEVERITY changed without the rubric:\n%s" % now
+    old_lines = set(was.split("\n"))
+    new_prose = [l for l in now.split("\n")[1:]
+                 if l.strip() and l not in old_lines]
+    assert not new_prose, \
+        "pr-review.yaml SEVERITY took new prose (H-06): %r" % new_prose
 PY
   ok
   ! grep -q 'ZERO FINDINGS IS A VALID AND GOOD RESULT' \
