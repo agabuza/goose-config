@@ -8799,6 +8799,21 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
     fi
   fi
   note "findings -> $out (full trace: $raw)"
+  # FR-002/FR-007: the round succeeded, so the case file is rebuilt from it -
+  # local round files plus one `gh` call, no model. BEFORE post_review, not
+  # after: FR-032's READY comment names this PR's deferred entries, and the
+  # `gsp_case ledger` call that renders them reads the PERSISTED case file.
+  # Rebuilt after the post, that read could only ever return the previous
+  # round's ledger, so a deferral FR-027 recorded out of THIS round's own
+  # findings reached the comment one round late - and never at all on the
+  # round that reached READY, which is the one the owner reads.
+  # FR-007 is unchanged by the order: $rh is the head this round reviewed,
+  # the same value `reviewed_head()` reads back from the marker written
+  # above and the same value the builder's own offline fallback takes from
+  # that marker - a second reader of a fact GitHub already holds, never a
+  # new source of it. `reviewed_head()` still answers for the path where
+  # `current_head` could not and $rh is empty.
+  case_build "$pr" "${rh:-$(reviewed_head "$pr" 2>/dev/null || true)}"
   if [[ ${GSP_NO_POST:-0} == 1 ]]; then
     note "GSP_NO_POST=1 - not posting. Post later with: gsp post $pr $out"
   else
@@ -8809,11 +8824,6 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
      Then resume the workflow; do not re-run the completed review."
     fi
   fi
-  # FR-002/FR-007: the round succeeded, so the case file is rebuilt from it -
-  # local round files plus one `gh` call, no model. FR-007's last_reviewed_sha
-  # is `reviewed_head()`'s own value: the case file is a second reader of a
-  # fact GitHub already holds, never a new source of it.
-  case_build "$pr" "$(reviewed_head "$pr" 2>/dev/null || true)"
   cat "$out"
   ;;
 

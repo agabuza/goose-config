@@ -883,8 +883,10 @@ gspr() {
       GOOSE_RECIPE_PATH="$repo/recipes" \
       GSP_READING="${GSP_READING:-recipe}" \
       GH_BODY="${GH_BODY:-fixture body}" \
-      GSP_NO_POST=1 GSP_TRANSPARENT=1 GSP_NO_FALLBACK=1 \
-      GOOSE_SAY="$K/verdict.txt" GOOSE_SAY_JSON="$K/verdict-json.txt" \
+      GSP_NO_POST="${GSP_NO_POST:-1}" GSP_TRANSPARENT=1 \
+      GSP_NO_FALLBACK=1 \
+      GOOSE_SAY="$K/verdict.txt" \
+      GOOSE_SAY_JSON="${GOOSE_SAY_JSON:-$K/verdict-json.txt}" \
       GOOSE_ARGV="$cache/goose.argv" \
       GH_CALLS="$cache/gh.calls" \
       GH_BRANCH="${GH_BRANCH:-feat/fixture}" \
@@ -893,6 +895,12 @@ gspr() {
       GSP_GH_RETRIES=1 \
       bash "$repo/bin/gsp" "$@"
 }
+
+# Two of those are defaults rather than pins: a case that has to watch
+# `review)` actually POST (FR-032's ledger ordering) needs GSP_NO_POST=0,
+# and one that needs the reviewer to answer with something other than a
+# bare READY needs its own GOOSE_SAY_JSON. Every other caller inherits
+# exactly what it always did - no post, and the shared READY envelope.
 
 # gspq <cache> <args...> : gspr with FR-014's commits-behind check
 # switched off. Everything from FR-008 down runs after the fixture `dev`
@@ -2424,6 +2432,74 @@ grep -q 'gsp:deferred' "$c32b/posted.md" \
 git -C "$repo" diff --name-only main -- libexec/gsp-cockpit \
   | grep -q . \
   && fail "FR-032 ENS-GSP-COCKPIT-001's own surface was touched"; ok
+
+# FR-032, the ordering: the ledger the READY comment carries is THIS
+# round's own. The two cases above drive `gsp post` against a case file
+# that was already built, which is exactly the shape that let the
+# rebuild sit AFTER the post in `review)` - the round that first defers
+# a finding posted the previous round's (here, empty) ledger, and a PR
+# that reached READY on that round never carried the entry at all. This
+# case drives the whole round instead: a scoped round 2 (FR-026) whose
+# reviewer raises one out-of-diff MINOR (FR-027) and answers READY, with
+# posting switched on, and asserts the posted body names the entry the
+# same round deferred.
+scoped_head 40 32
+c32c="$K/c-fr032c"; newcache "$c32c"
+round "$c32c" 32 1 <<'EOF'
+## Verdict
+`ISSUES: 2`
+
+## Findings
+none
+EOF
+twoopen "$c32c" 32
+# The reviewer's own answer for this round: READY, one MINOR whose
+# `where` is nowhere near the fix diff. Built in Python for the same
+# reason verdict-json.txt above is - the envelope is one long line.
+printf '%s\n' "goose is ready" > "$c32c/verdict-defer.txt"
+python3 -c '
+import json
+print(json.dumps({
+    "schema_version": "1.0", "verdict": "READY", "blocking_count": 0,
+    "findings": [{"id": "F1", "severity": "MINOR",
+                  "summary": "an unrelated problem the fix never touched",
+                  "file": "docs/REFERENCE.md", "line": 40,
+                  "clause": "FR-027", "fix": "outside the diff."}],
+    "decisions": [], "coverage": []}))
+' >> "$c32c/verdict-defer.txt"
+GSP_NO_POST=0 IO_POST_OUT="$c32c/posted.md" \
+  GOOSE_SAY_JSON="$c32c/verdict-defer.txt" \
+  IO_HEAD="$DEV0" GH_HEAD_OID="$SCOPED_OID" \
+  gspq "$c32c" review 32 >"$c32c/out" 2>&1 \
+  || fail "FR-032 the scoped round failed: $(tail -25 "$c32c/out")"; ok
+[[ -r "$c32c/posted.md" ]] \
+  || fail "FR-032 the round posted nothing: $(tail -25 "$c32c/out")"; ok
+# The round deferred one finding, and the body it posted names it - by
+# the id the rebuild assigned, which is the whole point: the comment can
+# only carry that id if the rebuild ran before the post.
+python3 - "$c32c/case/pr32.json" "$c32c/posted.md" <<'PY' \
+  || fail "FR-032 the READY comment omits this round's own deferral"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+body = open(sys.argv[2], encoding="utf-8").read()
+assert len(d["deferred"]) == 1, d["deferred"]
+e = d["deferred"][0]
+assert e["where"] == "docs/REFERENCE.md:40", e
+assert "<!-- gsp:deferred -->" in body, body
+assert e["id"] in body, (e["id"], body)
+assert e["reason"] in body, (e["reason"], body)
+PY
+ok
+# FR-007 is unchanged by the order: the rebuild still records the head
+# this round reviewed, not the one the PREVIOUS round's marker names.
+python3 - "$c32c/case/pr32.json" "$SCOPED_OID" <<'PY' \
+  || fail "FR-032 the early rebuild lost FR-007's reviewed head"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["last_reviewed_sha"] == sys.argv[2], (d["last_reviewed_sha"],
+                                               sys.argv[2])
+PY
+ok
 
 # FR-033: the owner's narrow grant is the only raise past FR-031's stop.
 c33="$K/c-fr033"; churn_rounds "$c33" 3
