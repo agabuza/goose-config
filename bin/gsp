@@ -3019,6 +3019,7 @@ goose_run() {
   # unit may reorder the ladder, never shorten it.
   local -a work=("${rungs[@]}") _qdefer=()
   local _qi=0 _qsecond=0 _qparked=0 _qhard=0 _qhp="" _qhm="" qrc=0
+  local lane_cfg=""
   while :; do
     if (( _qi >= ${#work[@]} )); then
       if (( ! _qsecond )) && (( ${#_qdefer[@]} )); then
@@ -3155,9 +3156,13 @@ goose_run() {
       # attempt must cost nothing and must not be classified from a
       # capture that does not exist.
       local -a run_env=()
-      local lane_cfg
       if [[ ${prov:-$r0_p} == claude-acp ]]; then
-        lane_cfg=$(lane_config_dir) || return "$GOOSE_LOCAL_RC"
+        # Declared outside the rung loop and resolved on the first
+        # claude-acp rung only, so one resolution serves every later
+        # attempt and rung: the key is $PWD, which never moves (FR-002).
+        if [[ -z $lane_cfg ]]; then
+          lane_cfg=$(lane_config_dir) || return "$GOOSE_LOCAL_RC"
+        fi
         run_env+=("CLAUDE_CONFIG_DIR=$lane_cfg"
                   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
                   BASH_DEFAULT_TIMEOUT_MS=900000
