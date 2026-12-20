@@ -326,6 +326,11 @@ source "$here/hygiene"
 # them.
 source "$here/amendment"
 
+# ENS-GSP-OWNER-001 FR-010: owner-state, `gsp waiting` and
+# owner-notification cases, sourced after amendment (shares its
+# fixtures) and ahead of the corpus suites, so a red here is never hidden.
+source "$here/owner"
+
 # ENS-GSP-PROV-001 provenance/cache-janitor cases, same placement and the
 # same reason: ahead of the corpus cases, so the provenance lines, the
 # GitHub-rebuilt receipts, the cache sweep and the windowed retro are never

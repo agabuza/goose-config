@@ -64,8 +64,9 @@ done; unset _f; ok
 grep -qF 'scripts/launch' "$OBH" \
   && fail "FR-013: libexec/gsp-observe names scripts/launch"
 ok
-# The only process it starts, by AST rather than by grep: exactly one
-# subprocess call, whose argv literal begins `gh pr list` (FR-005).
+# The processes it starts, by AST rather than by grep: exactly one
+# subprocess call, reached with FR-005's `gh pr list` argv or FR-012's
+# one fire through ENS-GSP-OWNER-001's send path, and nothing else.
 python3 - "$OBH" <<'PY' || fail "FR-013: the gh call is not the only one"
 import ast, sys
 tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
@@ -83,9 +84,9 @@ for node in ast.walk(tree):
 if len(calls) != 1:
     raise SystemExit("%d process-starting calls, wanted 1" % len(calls))
 argv = calls[0].args[0] if calls[0].args else None
-# The argv is a name bound to a list literal whose first element is the
-# program. Every such binding of that name is checked, so a second one
-# naming another program cannot hide behind the first.
+# The argv is a name bound to a list literal. Every such binding of
+# that name is checked and must be one of the two the specification
+# names, so a third one naming another program cannot hide behind them.
 heads = set()
 for node in ast.walk(tree):
     if not (isinstance(node, ast.Assign)
@@ -94,20 +95,28 @@ for node in ast.walk(tree):
     if not any(getattr(t, "id", "") == getattr(argv, "id", None)
                for t in node.targets):
         continue
-    first = node.value.elts[0]
-    if isinstance(first, ast.Constant) and isinstance(first.value, str):
-        heads.add(tuple(e.value for e in node.value.elts[:3]
-                        if isinstance(e, ast.Constant)))
-if heads != {("gh", "pr", "list")}:
-    raise SystemExit("the one call's argv begins %r" % (sorted(heads),))
+    words = [e.value for e in node.value.elts
+             if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+    if words[:3] == ["gh", "pr", "list"]:
+        heads.add("gh pr list")
+    elif {"notify", "--cache", "--trigger", "--pr"} <= set(words):
+        heads.add("owner notify")
+    else:
+        raise SystemExit("an argv literal of %r" % (words[:3],))
+if heads != {"gh pr list", "owner notify"}:
+    raise SystemExit("the calls are %r" % (sorted(heads),))
 PY
 ok
-# FR-012: the delivery primitive is not on the base branch, so the
-# observer sends nothing and names no channel of its own.
-[[ -z $(grep -rl 'GSP_NOTIFY_HOOK' "$repo/bin" "$repo/libexec" \
-          "$repo/skills" 2>/dev/null) ]] \
-  || fail "FR-012: GSP_NOTIFY_HOOK is on the base branch now - the
-observer owes it one fire after the DONE line"; ok
+# FR-012: delivery is ENS-GSP-OWNER-001 FR-017's primitive, reached
+# through that unit's own send path - so this helper names that path
+# and never the hook variable, which belongs to the unit that owns it.
+grep -qF 'gsp-owner' "$OBH" \
+  || fail "FR-012: libexec/gsp-observe reaches no send path at all - it
+owes GSP_NOTIFY_HOOK one fire after the DONE line"; ok
+grep -qF 'GSP_NOTIFY_HOOK' "$OBH" \
+  && fail "FR-012: libexec/gsp-observe reads the hook itself instead of
+ENS-GSP-OWNER-001 FR-017's one send path"
+ok
 for _f in curl wget webhook slack telegram smtp notify-send; do
   grep -qiF -- "$_f" "$OBH" \
     && fail "FR-012: libexec/gsp-observe names a channel of its own:
@@ -419,6 +428,90 @@ OB_GH_JSON="$OB/open4.json" obrun "$d7c" \
   || fail "FR-007: the log is
 $(tr '\n' ' ' < "$OBC/observe/uncovered.log"), wanted '3 4 '"; ok
 
+# --- FR-012: one fire per lane end, through FR-017's one primitive ---
+# End to end: this helper's own `notify` arm, the real libexec/gsp-owner
+# send path beside it, and a shim hook logging the four arguments that
+# unit's own suite gates. Its cache is this block's alone, so the
+# dedup log FR-016 writes cannot reach the fixtures above or below.
+OBN="$OB/notify"; OBCN="$OB/cache-n"
+rm -rf "$OBN" "$OBCN"; mkdir -p "$OBN" "$OBCN/case"
+cat > "$OB/bin/hook" <<'EOF'
+#!/usr/bin/env bash
+printf '%s|%s|%s|%s|argc=%s\n' "$1" "$2" "$3" "$4" "$#" >> "$HOOK_LOG"
+EOF
+printf '#!/usr/bin/env bash\nexit 1\n' > "$OB/bin/hook-bad"
+chmod 755 "$OB/bin/hook" "$OB/bin/hook-bad"
+obnotify() {   # obnotify <run-dir> [env assignments..]
+  local dir=$1; shift
+  env -i HOME="$HOME" PATH="$OB/bin:/usr/bin:/bin" \
+    HOOK_LOG="$OBN/hook.log" "$@" python3 "$OBH" notify "$dir"
+}
+: > "$OBN/hook.log"; : > "$OB_GH_CALLS"
+d12=$(obmk twelve 'exit=0' "$OBCN" loop 3)
+obrun "$d12" || fail "FR-012: the notification fixture failed"; ok
+# With GSP_NOTIFY_HOOK unset nothing is sent and the record still lands.
+obnotify "$d12" || fail "FR-012: an unset hook exited non-zero"; ok
+[[ -f $d12/observed.json ]] \
+  || fail "FR-012: an unset hook cost the record"; ok
+[[ ! -s $OBN/hook.log ]] \
+  || fail "FR-012: an unset hook still delivered:
+$(cat "$OBN/hook.log")"; ok
+[[ ! -e $OBCN/owner-notify.log ]] \
+  || fail "FR-016: a dedup key was written with nothing sent"; ok
+# With a shim hook set: exactly one fire per lane end, carrying the PR
+# number the record names, the trigger, and no title and no URL.
+obnotify "$d12" GSP_NOTIFY_HOOK="$OB/bin/hook" \
+  || fail "FR-012: the one fire exited non-zero"; ok
+[[ $(wc -l < "$OBN/hook.log") == 1 ]] \
+  || fail "FR-012: one lane end fired $(wc -l < "$OBN/hook.log") times:
+$(cat "$OBN/hook.log")"; ok
+grep -qxF '3||lane-end||argc=4' "$OBN/hook.log" \
+  || fail "FR-017: the lane-end message is
+$(cat "$OBN/hook.log"), wanted the record's PR number with the title
+and the URL absent"; ok
+# FR-016: the key is (pr, lane-end, tag), in that unit's own one log.
+[[ $(cut -f1-3 "$OBCN/owner-notify.log") == $'3\tlane-end\ttwelve' ]] \
+  || fail "FR-016: the dedup key is
+$(cut -f1-3 "$OBCN/owner-notify.log"), wanted (pr, lane-end, tag)"; ok
+# ... so the same lane end, replayed, delivers nothing further.
+obnotify "$d12" GSP_NOTIFY_HOOK="$OB/bin/hook" \
+  || fail "FR-012: the replayed lane end exited non-zero"; ok
+[[ $(wc -l < "$OBN/hook.log") == 1 ]] \
+  || fail "FR-013: one lane end fired twice:
+$(cat "$OBN/hook.log")"; ok
+# FR-017: a lane that names no PR sends the trigger alone.
+d12b=$(obmk twelveb 'exit=0' "$OBCN" status)
+obrun "$d12b" || fail "FR-017: the no-PR fixture failed"; ok
+obnotify "$d12b" GSP_NOTIFY_HOOK="$OB/bin/hook" \
+  || fail "FR-017: the no-PR lane end exited non-zero"; ok
+grep -qxF '||lane-end||argc=4' "$OBN/hook.log" \
+  || fail "FR-017: a lane naming no PR sent
+$(tail -1 "$OBN/hook.log"), wanted the trigger alone"; ok
+# FR-009: a hook that exits non-zero is abandoned, never the lane's
+# problem - this arm returns 0 for it as every other path here does.
+d12c=$(obmk twelvec 'exit=0' "$OBCN" loop 3)
+obrun "$d12c" || fail "FR-009: the failing-hook fixture failed"; ok
+obnotify "$d12c" GSP_NOTIFY_HOOK="$OB/bin/hook-bad" \
+  || fail "FR-009: a hook exiting 1 failed the caller"; ok
+# FR-009: a lane with no record of its own has no key and sends
+# nothing, so the arm is silent where the observation did not land.
+: > "$OBN/hook.log"
+dnr="$OBL/twelve-norec"; rm -rf "$dnr"; mkdir -p "$dnr"
+printf 'exit=0\nDONE\n' > "$dnr/status"
+obnotify "$dnr" GSP_NOTIFY_HOOK="$OB/bin/hook" \
+  || fail "FR-009: a lane with no record exited non-zero"; ok
+[[ ! -s $OBN/hook.log ]] \
+  || fail "FR-012: a lane with no record still fired:
+$(cat "$OBN/hook.log")"; ok
+# FR-010: `off` removes this arm as it removes the observation.
+d12d=$(obmk twelved 'exit=0' "$OBCN" loop 3)
+obrun "$d12d" || fail "FR-010: the off fixture failed"; ok
+obnotify "$d12d" GSP_OBSERVE=off GSP_NOTIFY_HOOK="$OB/bin/hook" \
+  || fail "FR-010: GSP_OBSERVE=off exited non-zero"; ok
+[[ ! -s $OBN/hook.log ]] \
+  || fail "FR-010: GSP_OBSERVE=off still fired:
+$(cat "$OBN/hook.log")"; ok
+
 # --- FR-011: no existing report or state file changes a byte ---------
 # The files the unit reads are read and never written: every one of
 # them, byte for byte and mtime for mtime, after an observation.
@@ -432,12 +525,13 @@ find "$d11" "$OBC" -type f ! -name observed.json \
 cmp -s "$OB/before" "$OB/after" \
   || fail "FR-011: a file this unit reads changed:
 $(diff "$OB/before" "$OB/after" 2>&1 || true)"; ok
-# `gsp waiting` is not a command name of bin/gsp, so FR-011's seventh
-# report cannot be diffed; the other six and the cockpit are below.
-# Asserted rather than skipped, so the day it becomes one this reds.
-bash "$repo/bin/gsp" waiting >/dev/null 2>&1 \
-  && fail "FR-011: gsp waiting answers now - add it to the byte-identity
-set below"; ok
+# `gsp waiting` answers since ENS-GSP-OWNER-001 FR-007 landed, so
+# FR-011's seventh report is diffed below with the other six rather
+# than asserted absent. Checked here, so a day it stops being a
+# command name does not leave that row silently unexercised.
+bash "$repo/bin/gsp" waiting --help >/dev/null 2>&1 \
+  || fail "FR-011: gsp waiting is not a command name - drop it from the
+byte-identity set below"; ok
 # The one existing reader that reads the lanes root at all: its
 # snapshot over a tree with a record present and absent.
 OB_CK="$OB/ck"; rm -rf "$OB_CK"; cp -a "$OBL" "$OB_CK"
@@ -469,9 +563,10 @@ $(cat "$OB/ck.present.err")"; ok
 cmp -s "$OB/ck.absent" "$OB/ck.present" \
   || fail "FR-011: gsp cockpit's snapshot changed with a record present:
 $(diff "$OB/ck.absent" "$OB/ck.present" 2>&1 | head -20)"; ok
-# The six reports that read $GSP_CACHE: byte-identical with the record
-# and the dedup log present and absent. Each runs twice over one
-# fixture cache, and stdout, stderr and the exit status are compared.
+# The reports that read $GSP_CACHE, FR-007's own digest among them:
+# byte-identical with the record and the dedup log present and absent.
+# Each runs twice over one fixture cache, and stdout, stderr and the
+# exit status are compared.
 # Every command prints its own pid on its first line, so that one
 # known source of run-to-run drift is normalised and the CONTROL pair
 # below proves the normalisation complete before any difference is
@@ -496,7 +591,7 @@ obreport() {   # obreport <out-prefix> <args..>
 mkdir -p "$OB/home" "$OB/rcache/case" "$OB/rmain"
 cp -a "$repo/specs" "$OB/rmain/specs"
 printf '{"pr":5,"rounds":[]}\n' > "$OB/rcache/case/pr5.json"
-OB_REPORTS=(status receipts 'case 5' usage 'state write')
+OB_REPORTS=(status receipts 'case 5' usage 'state write' waiting)
 for _r in "${OB_REPORTS[@]}"; do
   # shellcheck disable=SC2086
   obreport "$OB/a1" $_r
@@ -563,7 +658,8 @@ chmod 755 "$OBR/bin/gsp" "$OBR/libexec/gsp-cockpit"
 obshim() {   # obshim <body..>  -> write $OBR/libexec/gsp-observe
   { printf '#!/usr/bin/env bash\n'
     printf 'printf "%%s\\n" "$*" >> "%s/obs.calls"\n' "$OBR"
-    printf 'cp "$2/status" "%s/status.seen" 2>/dev/null || true\n' "$OBR"
+    printf 'cp "$2/status" "%s/status.seen.$1" 2>/dev/null || true\n' \
+      "$OBR"
     printf '%s\n' "$@"
   } > "$OBR/libexec/gsp-observe"
   chmod 755 "$OBR/libexec/gsp-observe"
@@ -582,8 +678,9 @@ obwait() {   # obwait <status-file>
   return 1
 }
 
-# (a) FR-001: exit= then the observer then DONE, in that order.
-: > "$OBR/obs.calls"; rm -f "$OBR/status.seen"
+# (a) FR-001: exit= then the observer then DONE, in that order, with
+# FR-012's one fire after DONE - both arms through the one shim.
+: > "$OBR/obs.calls"; rm -f "$OBR"/status.seen.*
 obshim 'exit 0' \
   && oblaunch one || fail "FR-001: launch exited non-zero:
 $(cat "$OBR/one.err")"; ok
@@ -591,11 +688,14 @@ obwait "$OBR/run/one/status" || fail "FR-001: no DONE line appeared"; ok
 [[ $(cat "$OBR/run/one/status") == $'exit=7\nDONE' ]] \
   || fail "FR-001: the status file is
 $(cat "$OBR/run/one/status"), wanted exit=7 then DONE"; ok
-[[ $(wc -l < "$OBR/obs.calls") == 1 ]] \
+[[ $(grep -c '^observe ' "$OBR/obs.calls") == 1 ]] \
   || fail "FR-001: the observer was called
-$(wc -l < "$OBR/obs.calls") times, wanted once"; ok
-grep -q '^observe ' "$OBR/obs.calls" \
-  || fail "FR-001: the supervisor's call is
+$(grep -c '^observe ' "$OBR/obs.calls") times, wanted once"; ok
+[[ $(grep -c '^notify ' "$OBR/obs.calls") == 1 ]] \
+  || fail "FR-012: the notification arm was called
+$(grep -c '^notify ' "$OBR/obs.calls") times, wanted once"; ok
+[[ $(wc -l < "$OBR/obs.calls") == 2 ]] \
+  || fail "FR-001: the supervisor's calls are
 $(cat "$OBR/obs.calls")"; ok
 grep -q "$OBR/run/one" "$OBR/obs.calls" \
   || fail "FR-001: the call does not name the lane's run directory:
@@ -605,9 +705,14 @@ grep -q -- '-- loop 3' "$OBR/obs.calls" \
 $(cat "$OBR/obs.calls")"; ok
 # The observer SAW exit= and did not see DONE: step 1 is already on
 # disk when it runs, and step 3 is still to come.
-[[ $(cat "$OBR/status.seen") == 'exit=7' ]] \
-  || fail "FR-001: the observer saw '$(cat "$OBR/status.seen")',
+[[ $(cat "$OBR/status.seen.observe") == 'exit=7' ]] \
+  || fail "FR-001: the observer saw '$(cat "$OBR/status.seen.observe")',
 wanted the exit= line alone"; ok
+# FR-012: the fire saw BOTH lines, so it ran after the DONE line and
+# the wait that line ends was never behind it.
+[[ $(cat "$OBR/status.seen.notify") == $'exit=7\nDONE' ]] \
+  || fail "FR-012: the notification arm saw
+'$(cat "$OBR/status.seen.notify")', wanted exit= then DONE"; ok
 # (b) FR-001: an observer that writes nothing still leaves both lines.
 : > "$OBR/obs.calls"
 obshim 'exit 0' && oblaunch quiet \
@@ -716,6 +821,7 @@ bash "$repo/bin/gsp" observe >/dev/null 2>&1 \
   && fail "§0.2: this unit added a gsp subcommand"; ok
 
 unset -f obmk obrun obfield obout oback ckrun obreport obnorm obshim \
-         oblaunch obwait obfailcase
+         oblaunch obwait obfailcase obnotify
 unset OB OBH OBL OBC OBC2 OB_GH_CALLS OB_GH_JSON OB_CK OBS OBR d dn db \
-      d5 d5b d5c d6 d6b d7a d7b d7c d11 dsig OB_REPORTS
+      d5 d5b d5c d6 d6b d7a d7b d7c d11 dsig OB_REPORTS OBN OBCN \
+      d12 d12b d12c d12d dnr

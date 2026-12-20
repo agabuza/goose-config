@@ -865,6 +865,38 @@ a word or a symbol as well as by hue, so `NO_COLOR` and a terminal that
 cannot render the glyphs both get a rendering that still says
 everything.
 
+## What is waiting on you: `gsp waiting` (ENS-GSP-OWNER-001)
+
+    gsp waiting
+
+One digest over every PR GitHub currently reports open, one row per PR
+whose derived owner state is waiting on you, oldest current wait first
+and the PR number breaking a tie. A row carries the number, the age of
+the current wait and the GitHub field that age was measured from, every
+still-open decision id `gsp decide` identifies, and one line of what is
+being asked - or `none recorded`, which is what the row says rather
+than supplying a plausible ask. A PR whose evidence cannot be read is
+named under the rows, with the source that could not be read, and never
+guessed into a state.
+
+The state is derived on each invocation from what GitHub reports and
+the case file already on disk. Nothing is stored for it: no committed
+file, no cache database, no remote store, and no label. The command is
+local, free and read-only - it makes no model call, posts nothing, and
+never merges.
+
+**The one notification channel is `GSP_NOTIFY_HOOK`, unset by default.**
+Four owner-actionable moments reach it - a PR acknowledged READY for
+your merge, a round that halts for your decision, a Skeptic
+`RECONSIDER`, and a lane ending - each at most once per PR, trigger and
+head, a lane end keyed by its tag and carrying no title and no URL
+because the record it is read from carries neither. The hook is
+any executable of yours; `gsp help` states the contract it is called
+with. A hook that is missing, exits non-zero or hangs is logged and
+abandoned, and the command that fired it is neither failed nor delayed.
+An owner who wants a phone push writes a one-line hook that calls their
+own broker; no account, token or topic belongs in this repository.
+
 ## Fire and forget: `gsp feature`
 
     gsp feature specs/GOWN_PRODUCT_DETAIL_PAGE_SPECIFICATION.md \

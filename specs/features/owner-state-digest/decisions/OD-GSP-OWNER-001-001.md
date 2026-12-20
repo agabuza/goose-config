@@ -1,17 +1,23 @@
 id: OD-GSP-OWNER-001-001
 title: The owner-state table, label names, wait clock and failure policy
-status: deprecated
-decided_by: owner (2026-11-18, in session)
+status: accepted
+decided_by: owner (2026-12-16, orchestrator landscape review)
 date: 2026-10-09
 scope: ENS-GSP-OWNER-001 §0.4, §5, §6, §9
 supersedes: none
 enforced_by: ENS-GSP-OWNER-001 FR-001, FR-006, FR-009
-revisit_when: the owner answers, amends or rejects any of the six questions
+revisit_when: an amendment changes, amends or rejects any of A1-A6
 ---
+**Owner decision, 2026-12-16: accepted, as answered in "Accepted
+answers" below (A1-A6).** On the orchestrator landscape review of
+2026-12-16 the owner decided ADOPT, accepting this record's drafted
+answers as written. This supersedes the 2026-11-18 deprecation below,
+kept as history (ENS-GSP-OWNER-001 §0.7 records why).
+
 **Owner decision, 2026-11-18: deprecated, left unanswered.** The owner
 retired ENS-GSP-OWNER-001 (its §0.7 records why). This status
-supersedes the text below, which records how the record was drafted,
-not its standing now.
+superseded the text below it at the time, which records how the
+record was drafted, not its standing then.
 
 Issue #26 gives examples ("e.g. running / waiting-on-owner /
 ready-to-merge"), not a settled policy. Six choices belong to the owner and
@@ -51,14 +57,17 @@ Answering these in the specification instead would turn review prose into
 a workflow rule the owner never approved — the outcome ENS-GSP-CONT-001 §5
 and ENS-GSP-AMEND-001 §0.4 both avoided by deferring to issue #26.
 
-## Proposed answers (pending owner acceptance)
+## Accepted answers
 
-Drafted at the owner's request of 2026-10-20. **Nothing here is
-accepted.** This record and ENS-GSP-OWNER-001-ADOPT both stay
-`proposed`. The owner accepts by merging the PR that adds this section,
-changes an answer by amending it, and rejects by closing. Until then
-ENS-GSP-OWNER-001 §0.4 and FR-006 still block implementation, and no
-owner-state label may be created, set or cleared.
+Drafted at the owner's request of 2026-10-20; accepted by the owner's
+2026-12-16 ADOPT decision above (orchestrator landscape review). This
+record and ENS-GSP-OWNER-001-ADOPT are both `accepted`. Implementation
+of ENS-GSP-OWNER-001 §5.1, §6, §7 (FR-004-FR-006 excepted) and §10 may
+begin once that specification's PR is merged (its §9 item 1).
+FR-006's block on creating, setting or clearing an owner-state label
+stays in force: OD-GSP-OWNER-001-002 (accepted on merge of PR #272,
+H-07) narrows this ADOPT decision to the notification unit, and
+A2/A4 below describe a design this revision does not release.
 
 ### A1 — the predicate table
 
@@ -124,6 +133,9 @@ first match.
 
 ### A2 — the exact label strings
 
+**Not released by OD-GSP-OWNER-001-002** (ENS-GSP-OWNER-001 §5.2,
+§0.7); kept as the accepted design for whenever §5.2 is revived.
+
 Three strings, and the managed set is exactly this literal list:
 
 - `gsp:active`
@@ -179,6 +191,10 @@ a cleared-then-re-raised signal, asserting order, age and the named
 source.
 
 ### A4 — the failure policy
+
+**Not released by OD-GSP-OWNER-001-002** (ENS-GSP-OWNER-001 §5.2,
+§0.7); the label-write and exit-6 halves below are kept as the
+accepted design for whenever §5.2 is revived, not as current scope.
 
 **Recommended:** leave the managed labels unchanged, report the gap
 loudly, exit non-zero.
