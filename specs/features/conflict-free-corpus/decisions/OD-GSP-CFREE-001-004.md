@@ -33,8 +33,8 @@ appends to one of them derives it.
 
 **Why not now.** Rewriting them crosses three further documents'
 requirements for a conflict that occurred at most twice:
-ENS-GSP-INSTALL-001 FR-001 names `install-manifest.txt` the "single
-source of truth" for what `--install` copies, and it carries one
+ENS-GSP-INSTALL-001 FR-001 sits under the "Install manifest (single
+source of truth)" heading for what `--install` copies, and it carries one
 deliberate exclusion (`libexec/gsp-profile-lint`) that a directory
 listing would silently add; `tests/run`'s order is load-bearing and
 commented per suite, with ENS-GSP-SKEPTIC-001 FR-030 placing one suite

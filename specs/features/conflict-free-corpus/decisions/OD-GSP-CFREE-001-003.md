@@ -27,11 +27,13 @@ committed copy going 10 rows stale in 54 minutes. Its three live
 columns were already removed from the committed render by
 ENS-GSP-CORPUS-001 FR-010 because they are one machine's cache.
 
-**Why `queue.columns` goes with them.** It is the marker that chose
-between the three-column committed render and the six-column one
-(ENS-GSP-CORPUS-001 FR-011). With no committed render it selects
-nothing. The cache render keeps six columns, which is what FR-011's
-unmarked default already produced.
+**Why `queue.columns` goes with them.** `queue.columns` reads
+`stable` here, so today's render is three columns (FR-007); removing
+it with no replacement marker at `$GSP_CACHE/state/` flips the
+relocated `queue.md` to FR-011's unmarked six-column default. FR-002
+closes that gap: `gsp state write` MUST carry this repository's
+current column choice into the `$GSP_CACHE/state/` render, so the
+relocation does not change the shape the owner reads.
 
 **What a `no` would mean.** Keeping `decisions.md` committed is the
 only defensible half - its input is in the tree - and it would then

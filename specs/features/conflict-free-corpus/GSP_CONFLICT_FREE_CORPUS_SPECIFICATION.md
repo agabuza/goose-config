@@ -8,7 +8,7 @@ not to wait on adoption for the high-impact backlog.
 `OD-GSP-CFREE-001-001` is `accepted`, being the owner's own words of
 2026-12-20. The six delegated records `-002` to `-007` are `proposed`:
 each is a call the owner may reverse (§0.4, H-07).
-**Version:** 1.0.0
+**Version:** 1.0.1
 **Date:** 2026-12-20
 **Owners:** the repository owner — adoption, the six delegated records,
 and the one deferral of §5.5; no other approver.
@@ -40,7 +40,7 @@ ENS-GSP-PROSE-001 (FR-001 the prose rule, FR-003's word caps);
 ENS-GSP-SKILL-001 (FR-015's `state-regen` script, retired by FR-004);
 ENS-GSP-INSTALL-001 (FR-001's manifest, named in §5.5 and deferred);
 ENS-GSP-ASBUILT-001 (the sweep that reads these citations).
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.0.1
 
 ## 0. Document control and precedence
 
@@ -65,7 +65,7 @@ This document owns:
 - the definition of a pull request's **own change**, and the conditions
   under which a READY acknowledgement and a Skeptic verdict carry from
   one head to the next (§5.3);
-- the form of a code citation anywhere under `specs/` and `recipes/`,
+- the form of a code citation anywhere under `specs/`,
   what resolves it, and who may still write a line number (§5.4);
 - the rule against a file holding one entry per unit, and the
   replacement for `specs/README.md` §2 (§5.5);
@@ -295,7 +295,7 @@ one term or one output path away from the rule.
 
 **In scope.** `specs/state/` and every tracked reader of it;
 `specs/README.md` §2 and the `**Map:**` header that replaces it; every
-`<path>:<line>` citation under `specs/` and `recipes/`; in `bin/gsp`
+`<path>:<line>` citation under `specs/`; in `bin/gsp`
 the state renderer, the READY acknowledgement, the Skeptic carry and
 the freeze guard call site; in `libexec/` `gsp-freeze`'s range and
 `gsp-spec-index`'s check and map; `.github/workflows/gate.yml`'s
@@ -330,7 +330,9 @@ and new `tests/cfree` cases.
 `specs/state/` is ignored. `gsp state write` renders both files under
 `$GSP_CACHE/state/` — where ENS-GSP-CORPUS-001 FR-010 already puts the
 live queue — keeping the generator header and the index sha that
-stamps it. Nothing stays committed (`OD-GSP-CFREE-001-003`): the
+stamps it, and carrying forward the column choice `queue.columns`
+made before FR-001 removed it, so the render's shape does not change
+(FR-002). Nothing stays committed (`OD-GSP-CFREE-001-003`): the
 register's input is already one file per record, and the queue's input
 is GitHub.
 
@@ -361,7 +363,7 @@ The register is derived entirely from files in the tree, so the gate
 workflow renders it with no network call, no secret and no permission
 beyond `contents: read`: it writes to `$GITHUB_STEP_SUMMARY`, which is
 a file on the runner. ENS-GSP-GATES-001 FR-024's "no job may widen
-this" is honoured, not amended.
+it" is honoured, not amended.
 
 The queue is not published, because publishing it is what made it
 stale (§2.3). Its three stable columns are the Pulls page's own
@@ -644,11 +646,17 @@ and `git check-ignore specs/state/decisions.md` exits 0.
 **FR-002.** `gsp state write` MUST write `decisions.md` and `queue.md`
 under `$GSP_CACHE/state/`, each keeping the generator header and index
 sha of `bin/gsp:state_header`, and MUST write nothing under `specs/`
-when `specs/state/` holds no tracked file. It MUST print the directory
-it wrote.
+when `specs/state/` holds no tracked file. It MUST carry this
+repository's current column choice — `specs/state/queue.columns`'s
+value at the commit FR-001 removes it — into the `$GSP_CACHE/state/`
+render, so the relocation does not change the shape the owner reads.
+It MUST print the directory it wrote.
 *Acceptance:* a write with a stubbed `gh` and a temp `$GSP_CACHE`
 leaves both files there with the header, leaves `specs/` unchanged,
-and prints the cache path.
+and prints the cache path; `tests/cfree` fixes a repository whose last
+committed `queue.columns` read `stable` and asserts the migrated
+`queue.md` under `$GSP_CACHE/state/` still renders three columns with
+no `queue.columns` tracked anywhere in the repository.
 
 **FR-003.** Where `git ls-files specs/state` is empty,
 `gsp state check` MUST print one line naming `gsp state write` and
@@ -749,7 +757,7 @@ notification across a judged head and its carry.
 | **FR-013** | A line number appears only in two mechanical places. |
 | **FR-014** | `gsp spec cites migrate` performs and re-performs the sweep. |
 
-**FR-011.** A citation of code under `specs/` or `recipes/` MUST take
+**FR-011.** A citation of code under `specs/` MUST take
 the form `` `<path>:<anchor>` `` with `<anchor>` as §5.4's table
 defines it, or `` `<path>` `` where no anchor encloses the subject.
 *Acceptance:* `tests/cfree` asserts every citation in `specs/` outside
@@ -870,4 +878,4 @@ committing its own `specs/state/`. H-06 puts it in ENS-WORKFLOW-001's
 corpus, not this one. Every rule here reads what the repository
 tracks, so that corpus is unaffected either way (§0.4).
 
-**History:** see specs/changes/, newest v1.0.0
+**History:** see specs/changes/, newest v1.0.1
