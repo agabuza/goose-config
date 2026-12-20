@@ -1316,3 +1316,343 @@ grep -qx 'recipes/schemas/review-response.schema.json' \
   "$repo/install-manifest.txt" \
   || fail "FR-018: the canonical schema is not an installed path"
 ok
+
+# =====================================================================
+# FR-019: one shared rubric file, read once, handed to four recipes and
+# to nobody else.
+# =====================================================================
+RUBRIC="$repo/recipes/SEVERITY_RUBRIC.md"
+SEV_RECIPES=(pr-review spec-review pr-review-amendment
+             spec-review-amendment)
+[[ -r $RUBRIC ]] || fail "FR-019 recipes/SEVERITY_RUBRIC.md is missing"; ok
+grep -qx 'recipes/SEVERITY_RUBRIC.md' "$repo/install-manifest.txt" \
+  || fail "FR-019 the rubric is not an installed path"; ok
+grep -q '^severity_rubric_text() {' "$repo/bin/gsp" \
+  || fail "FR-019 bin/gsp has no severity_rubric_text()"; ok
+grep -qF 'local f=$RECIPES/SEVERITY_RUBRIC.md' "$repo/bin/gsp" \
+  || fail "FR-019 severity_rubric_text() reads another file"; ok
+# Declared and used by each of the four, prose_rule's own contract.
+for _r in "${SEV_RECIPES[@]}"; do
+  python3 - "$repo/recipes/$_r.yaml" <<'PY' || fail "FR-019 $_r.yaml"
+import sys, yaml
+path = sys.argv[1]
+d = yaml.safe_load(open(path, encoding="utf-8"))
+decl = [p for p in d.get("parameters") or []
+        if p["key"] == "severity_rubric"]
+assert decl, "%s declares no severity_rubric parameter" % path
+assert decl[0].get("requirement") == "optional", \
+    "%s: severity_rubric must be optional, like prose_rule" % path
+assert decl[0].get("default"), "%s: severity_rubric has no default" % path
+used = "{{ severity_rubric" in (d.get("instructions") or "") \
+    or "{{ severity_rubric" in (d.get("prompt") or "")
+assert used, "%s declares severity_rubric and never uses it" % path
+PY
+done; ok
+# One dispatcher fills it, by allowlist, and no call site by hand.
+python3 - "$repo/bin/gsp" <<'PY' \
+  || fail "FR-019 goose_run does not hand the rubric over"
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
+at = next(i for i, l in enumerate(lines) if l.startswith("goose_run() {"))
+end = next(i for i in range(at + 1, len(lines)) if lines[i] == "}")
+body = "\n".join(lines[at:end])
+assert 'if severity_recipe "$recipe"; then' in body, \
+    "goose_run never tests the recipe against the severity allowlist"
+assert 'args+=(--params severity_rubric="$(severity_rubric_text)")' in body, \
+    "goose_run appends no severity_rubric parameter"
+for i, line in enumerate(lines):
+    if at <= i < end or "severity_rubric=" not in line:
+        continue
+    raise AssertionError(
+        "bin/gsp:%d hands severity_rubric by hand: %s" % (i + 1, line.strip()))
+PY
+ok
+# The allowlist is those four and no more, bin/gsp's own code evaluated.
+_SVFN=$(sed -n '/^SEVERITY_RECIPES=(/,/^}/p' "$repo/bin/gsp")
+for _r in "${SEV_RECIPES[@]}"; do
+  bash -c "$_SVFN"$'\n'"severity_recipe $_r" \
+    || fail "FR-019 the severity allowlist omits $_r"
+done; ok
+for _r in impl pr-fix prbody spec-write spec-draft spec-author ready \
+          skeptic spec-verify; do
+  ! bash -c "$_SVFN"$'\n'"severity_recipe $_r" \
+    || fail "FR-019 the allowlist includes $_r, which grades no severity"
+done; ok
+# ...and no recipe outside it declares or interpolates the parameter.
+for _f in "$repo"/recipes/*.yaml; do
+  _n=$(basename "$_f" .yaml)
+  case " ${SEV_RECIPES[*]} " in *" $_n "*) continue ;; esac
+  grep -q 'severity_rubric' "$_f" \
+    && fail "FR-019 $_n.yaml takes the rubric param, outside the allowlist"
+done; ok
+# The rendered prompt carries the file's text once, and the four differ
+# only in the text each keeps for itself.
+python3 - "$RUBRIC" "${SEV_RECIPES[@]/#/$repo/recipes/}" <<'PY' \
+  || fail "FR-019 the rendered rubric"
+import sys, yaml
+
+rubric = open(sys.argv[1], encoding="utf-8").read()
+# minijinja's `indent(2)`: every line after the first, by two columns.
+head, *rest = rubric.split("\n")
+filled = "\n".join([head] + ["  " + l if l else l for l in rest])
+shared = []
+for path in sys.argv[2:]:
+    path = path + ".yaml"
+    d = yaml.safe_load(open(path, encoding="utf-8"))
+    text = (d.get("instructions") or "") + "\n" + (d.get("prompt") or "")
+    assert "{{ severity_rubric | indent(2) }}" in text, \
+        "%s does not reference the rubric" % path
+    rendered = text.replace("{{ severity_rubric | indent(2) }}", filled)
+    assert rendered.count(filled) == 1, \
+        "%s renders the rubric %d times" % (path, rendered.count(filled))
+    shared.append(filled)
+assert len(set(shared)) == 1, "the four rubric sections are not identical"
+PY
+ok
+# Acceptance 13: no recipe carries a hand-written copy of what the
+# rubric now says.
+for _c in "A constitution rule outranks every other rule here." \
+          "Record-keeping is MINOR by default." \
+          "A round in which every finding is MAJOR has produced a list"; do
+  _hit=$(grep -lF -- "$_c" "$repo"/recipes/*.yaml 2>/dev/null || true)
+  [[ -z $_hit ]] || fail "FR-019 '$_c' is duplicated in a recipe: $_hit"
+done; ok
+unset _r _f _n _c _hit _SVFN
+
+# =====================================================================
+# FR-020: what the rubric says - three severity headings, each with two
+# or three anchored examples; a constitution citation is BLOCKER;
+# record-keeping is MINOR; the enum itself does not move.
+# =====================================================================
+python3 - "$RUBRIC" <<'PY' || fail "FR-020 the rubric's own shape"
+import re, sys
+
+lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
+heads = [i for i, l in enumerate(lines) if l.startswith("## ")]
+names = [lines[i][3:].strip() for i in heads]
+assert names == ["BLOCKER", "MAJOR", "MINOR"], names
+bounds = heads + [len(lines)]
+for n, (start, stop) in enumerate(zip(heads, bounds[1:])):
+    block = lines[start + 1:stop]
+    # One example per `- ` bullet, its continuation lines folded in.
+    examples, cur = [], None
+    for line in block:
+        if line.startswith("- "):
+            if cur:
+                examples.append(" ".join(cur))
+            cur = [line[2:].strip()]
+        elif cur is not None and line.strip():
+            cur.append(line.strip())
+        elif cur:
+            examples.append(" ".join(cur))
+            cur = None
+    if cur:
+        examples.append(" ".join(cur))
+    assert 2 <= len(examples) <= 3, \
+        "%s has %d examples, not two or three" % (names[n], len(examples))
+    for ex in examples:
+        anchored = re.search(r"`[^`]+`", ex) \
+            or re.search(r"\b[\w./-]+\.\w+:\d+", ex)
+        assert anchored, "%s example is not anchored: %s" % (names[n], ex)
+PY
+ok
+grep -qF 'is BLOCKER, whatever your own severity test would otherwise' \
+  "$RUBRIC" || fail "FR-020 the rubric does not top-rank a house rule"; ok
+grep -qF '`H-0n`' "$RUBRIC" \
+  || fail "FR-020 the rubric names no H-0n id"; ok
+grep -qF 'Record-keeping is MINOR by default.' "$RUBRIC" \
+  || fail "FR-020 the rubric states no record-keeping default"; ok
+# The vocabulary is closed (FR-021 of ENS-GSP-SPECQ-001 FR-014's rule):
+# five values, in gsp-verdict and in the canonical schema alike.
+python3 - "$VL" "$SCHEMA" <<'PY' || fail "FR-020 the severity enum moved"
+import importlib.machinery, importlib.util, json, sys
+loader = importlib.machinery.SourceFileLoader("gv", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+want = {"BLOCKER", "MAJOR", "MINOR", "QUESTION", "RECORD"}
+assert mod.SEVERITY_ENUM == want, mod.SEVERITY_ENUM
+canon = json.load(open(sys.argv[2], encoding="utf-8"))
+got = canon["$defs"]["finding"]["properties"]["severity"]["enum"]
+assert set(got) == want and len(got) == 5, got
+PY
+ok
+# ...and byte-identical to the value it had before this change.
+_schm=$(git -C "$repo" show main:recipes/schemas/review-response.schema.json \
+  2>/dev/null || true)
+if [[ -n $_schm ]]; then
+  printf '%s\n' "$_schm" > "$V/schema-main.json"
+  python3 -c 'import json,sys
+a = json.load(open(sys.argv[1], encoding="utf-8"))
+b = json.load(open(sys.argv[2], encoding="utf-8"))
+ka = a["$defs"]["finding"]["properties"]["severity"]
+kb = b["$defs"]["finding"]["properties"]["severity"]
+assert ka == kb, (ka, kb)' "$V/schema-main.json" "$SCHEMA" \
+    || fail "FR-020 the severity enum is not the one main carries"; ok
+else
+  echo "skip: no main ref - severity enum unchanged-check not run" >&2
+fi
+unset _schm
+
+# =====================================================================
+# FR-021/FR-022: the mechanical citation check. One routine, shared
+# with gsp-review-io; an unresolved citation is marked, demoted and
+# still rendered.
+# =====================================================================
+C="$V/cit"; mkdir -p "$C"
+# gsp-review-io resolves through the shared parser, and carries no
+# second copy of the loop.
+RIO="$repo/libexec/gsp-review-io"
+grep -qF 'GV.diff_lines_from_text(gh("pr", "diff"' "$RIO" \
+  || fail "FR-022 gsp-review-io does not resolve through gsp-verdict"; ok
+grep -qF '+++ b/' "$RIO" \
+  && fail "FR-022 gsp-review-io still carries its own diff parser"; ok
+# The diff this round reviews: two files, one hunk each.
+cat > "$C/diff" <<'EOF'
+diff --git a/libexec/gsp-verdict b/libexec/gsp-verdict
+--- a/libexec/gsp-verdict
++++ b/libexec/gsp-verdict
+@@ -40,3 +40,4 @@ import json
+ import os
++import subprocess
+ import sys
+diff --git a/bin/gsp b/bin/gsp
+--- a/bin/gsp
++++ b/bin/gsp
+@@ -7680,2 +7680,3 @@
+ require_verdict_lib
++    # FR-022: screen each BLOCKER/MAJOR's own citation
+ fi
+EOF
+python3 - "$VL" "$C/diff" <<'PY' || fail "FR-022 the shared diff parser"
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("gv", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+ok = mod.diff_lines_from_text(open(sys.argv[2], encoding="utf-8").read())
+assert ok["libexec/gsp-verdict"] == {40, 41, 42}, ok["libexec/gsp-verdict"]
+assert ok["bin/gsp"] == {7680, 7681, 7682}, ok["bin/gsp"]
+PY
+ok
+# A round with one anchored BLOCKER and one outside the diff, unquoted.
+cat > "$C/round1.json" <<'EOF'
+{"schema_version":"1.0","verdict":"NOT READY","blocking_count":2,
+ "findings":[
+  {"id":"F1","severity":"BLOCKER","clause":"FR-022",
+   "file":"libexec/gsp-verdict","line":41,
+   "summary":"the check never runs","fix":"call it after extract"},
+  {"id":"F2","severity":"BLOCKER","clause":"H-01",
+   "file":"specs/constitution.md","line":9,
+   "summary":"a line is too long","fix":"wrap it"},
+  {"id":"F3","severity":"MINOR","clause":"record","file":"README.md","line":1,
+   "summary":"a stale row","fix":"drop it"}],
+ "decisions":[],"coverage":[]}
+EOF
+gv citations "$C/round1.json" --diff "$C/diff" > "$C/round1.checked" \
+  || fail "FR-022 citations exited non-zero on a readable diff"; ok
+vq "$C/round1.checked" 'd["findings"][0]["citation_status"]' \
+  | grep -qx resolved \
+  || fail "FR-022 an anchored BLOCKER was not resolved"; ok
+vq "$C/round1.checked" 'd["findings"][1]["citation_status"]' \
+  | grep -qx unverified \
+  || fail "FR-022 a BLOCKER outside the diff was not marked unverified"; ok
+[[ $(vq "$C/round1.checked" 'd["blocking_count"]') == 1 ]] \
+  || fail "FR-022 blocking_count was not recomputed to 1"; ok
+vq "$C/round1.checked" '"citation_status" in d["findings"][2]' \
+  | grep -qx False \
+  || fail "FR-022 a MINOR finding was checked, and must never be"; ok
+[[ $(vq "$C/round1.checked" 'd["verdict"]') == "NOT READY" ]] \
+  || fail "FR-022 the model's own verdict was overridden"; ok
+# Rendered, marked, never dropped (FR-013).
+gv render "$C/round1.checked" --recipe pr-review > "$C/round1.md" 2>/dev/null
+grep -q 'a line is too long' "$C/round1.md" \
+  || fail "FR-022 the unverified BLOCKER was dropped from the render"; ok
+grep -q 'citation unverified' "$C/round1.md" \
+  || fail "FR-022 the unverified BLOCKER is not marked in the render"; ok
+grep -c 'citation unverified' "$C/round1.md" | grep -qx 1 \
+  || fail "FR-022 the anchored BLOCKER was marked too"; ok
+# A round whose only blocking finding is unverified: the verdict stands,
+# the count and mismatch() both read zero.
+cat > "$C/round2.json" <<'EOF'
+{"schema_version":"1.0","verdict":"READY","blocking_count":1,
+ "findings":[
+  {"id":"F1","severity":"MAJOR","clause":"FR-013","file":"docs/nowhere.md",
+   "line":3,"summary":"a claim nobody can place","fix":"anchor it"}],
+ "decisions":[],"coverage":[]}
+EOF
+gv citations "$C/round2.json" --diff "$C/diff" > "$C/round2.checked" \
+  || fail "FR-022 citations failed on the single-finding round"; ok
+[[ $(vq "$C/round2.checked" 'd["verdict"]') == READY ]] \
+  || fail "FR-022 READY was overridden"; ok
+[[ $(vq "$C/round2.checked" 'd["blocking_count"]') == 0 ]] \
+  || fail "FR-022 the unverified MAJOR still counted"; ok
+[[ $(gv mismatch "$C/round2.checked") == 0 ]] \
+  || fail "FR-022 an unverified MAJOR still tripped FR-012's mismatch"; ok
+# The same round before this check ran blocks exactly as it always did.
+[[ $(gv mismatch "$C/round2.json") == 1 ]] \
+  || fail "FR-022 a round with no citation_status stopped blocking"; ok
+# FR-021's quote path: a BLOCKER citing a file no diff touches, whose
+# `fix` quotes that file's own text at the reviewed head.
+CG="$C/repo"; mkdir -p "$CG/specs"
+git init -q -b main "$CG"
+git -C "$CG" config user.email t@example.invalid
+git -C "$CG" config user.name tester
+printf '1. **H-05 Merging.** Nothing merges without the owner.\n' \
+  > "$CG/specs/constitution.md"
+git -C "$CG" add specs/constitution.md
+git -C "$CG" commit -qm base
+CG_HEAD=$(git -C "$CG" rev-parse HEAD)
+cat > "$C/round3.json" <<'EOF'
+{"schema_version":"1.0","verdict":"NOT READY","blocking_count":2,
+ "findings":[
+  {"id":"F1","severity":"BLOCKER","clause":"H-05","line":1,
+   "file":"specs/constitution.md","summary":"the PR merges itself",
+   "fix":"obey `Nothing merges without the owner.` and let the owner merge"},
+  {"id":"F2","severity":"BLOCKER","clause":"H-05","line":1,
+   "file":"specs/constitution.md","summary":"the PR merges itself",
+   "fix":"obey the house rule"}],
+ "decisions":[],"coverage":[]}
+EOF
+gv citations "$C/round3.json" --diff "$C/diff" --head "$CG_HEAD" \
+  --repo-dir "$CG" > "$C/round3.checked" \
+  || fail "FR-021 citations failed on the quote fixture"; ok
+vq "$C/round3.checked" 'd["findings"][0]["citation_status"]' \
+  | grep -qx resolved \
+  || fail "FR-021 a verbatim quote of the cited file did not resolve"; ok
+vq "$C/round3.checked" 'd["findings"][1]["citation_status"]' \
+  | grep -qx unverified \
+  || fail "FR-021 a BLOCKER with no quote and no anchor resolved anyway"; ok
+[[ $(vq "$C/round3.checked" 'd["blocking_count"]') == 1 ]] \
+  || fail "FR-021 the quote path did not recount"; ok
+# A diff gsp cannot read leaves the round untouched: exit 1, no output.
+if gv citations "$C/round1.json" --repo nonexistent/nope --pr 0 \
+     > "$C/none.out" 2>/dev/null; then
+  fail "FR-022 an unreadable diff must exit non-zero"
+fi
+[[ ! -s $C/none.out ]] \
+  || fail "FR-022 an unreadable diff printed a round anyway"; ok
+# Acceptance 16: the field is gsp's, and appears in no model-facing copy.
+grep -q 'citation_status' "$SCHEMA" \
+  && fail "FR-022 citation_status reached the canonical schema"; ok
+for _r in pr-review spec-review spec-verify ready; do
+  python3 - "$repo/recipes/$_r.yaml" <<'PY' \
+    || fail "FR-022 citation_status is in $_r.yaml's response schema"
+import json, sys, yaml
+d = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+assert "citation_status" not in json.dumps(d["response"]["json_schema"]), \
+    "%s requests citation_status from the model" % sys.argv[1]
+PY
+done; ok
+# bin/gsp runs it once per round, after extract and before mismatch.
+python3 - "$repo/bin/gsp" <<'PY' || fail "FR-022 bin/gsp's call order"
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+at = text.index('"$VERDICT_LIB" citations "$json_out"')
+extract = text.index('"$VERDICT_LIB" extract "$raw"')
+mismatch = text.index('"$VERDICT_LIB" mismatch "$json_out"')
+assert extract < at < mismatch, (extract, at, mismatch)
+assert text.count('"$VERDICT_LIB" citations') == 1, "more than one call site"
+PY
+ok
+unset C RIO CG CG_HEAD RUBRIC SEV_RECIPES _r

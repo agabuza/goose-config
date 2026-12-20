@@ -1920,6 +1920,43 @@ Every rung of those walks was charged a loss no provider caused, moving
 five rungs' ok-rates by up to four points. One `local` row replaces each
 such walk.
 
+### The breaker fires on every failure class, not on quota alone
+
+A spent window is not the only fact about a rung that outlives the
+process that found it. `spec-verify` paid for two failed Codex rungs on
+every call it made, and the storefront's granite retro rung failed 754
+times out of 754, because the breaker only ever wrote on `quota`.
+
+`transient`, `fail`, `context`, `auth` and `timeout` now take the same
+escalating cooldown (15m, 1h, 4h, capped), recorded on the rung's own
+`providers.json` entry with a `class` field naming the latest one. The
+count is the *rung's*, not the class's: a failure of any of them
+increments the one count. `local`, `action_limit` and `empty` still
+write nothing, for the reason above: they are `gsp`'s own stop.
+
+Three rules keep it honest:
+
+- **Once per episode.** `transient` retries the same rung `GSP_RETRIES`
+  times; the write happens after the last of them has failed, so one
+  upstream episode is one consecutive failure.
+- **Half-open.** Once a rung's `until` has passed, the next attempt is
+  let through whole. A success clears the entry; a failure takes the
+  step *after* the one that expired, never back to 15m.
+- **A stated reset wins.** While a `quota` refusal's own parsed reset
+  time is still ahead, a failure of any other class leaves that entry
+  untouched. One entry never runs two cooldown clocks at once.
+
+The count does not decay with the cooldown. It falls on a success, or
+on `gsp probe clear <provider> <model>` - which is why
+`gsp probe lint` refuses, rather than warns, when a role's rung-0 pin
+has `GSP_CIRCUIT_FLOOR` (default 3) failures in a row. It runs at
+profile-authoring time, outside any lane's wall clock, so a refusal
+costs a rerun of the command instead of a wasted lane.
+
+Under `GSP_NO_FALLBACK=1` a role has one rung and no ladder to name
+instead, so an open circuit there stops the lane with that rung and its
+`until` in the message. The return code is unchanged.
+
 ### One argument is capped at 128 KB, whatever `ARG_MAX` says (2026-11-27)
 
 `--params key=<value>` is ONE argv string, and Linux caps a *single* argv
@@ -2056,6 +2093,7 @@ fast unless you ask otherwise.
 ### Seeing it
 
     gsp probe            # which providers answer right now (6 probes, ~15s)
+    gsp probe lint       # refuse a rung-0 pin already in a bad streak
     gsp fallbacks [n]    # what the ladder did: rung, result, per-rung tally
     gsp wait <provider> [model] [min]   # queue a build behind a spent window
 
