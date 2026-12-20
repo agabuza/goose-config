@@ -384,6 +384,17 @@ source "$here/prose"
 # goes to a loopback stub this suite starts, and `goose` is a shim.
 source "$here/quota"
 
+# ENS-GSP-ISO-001 lane-isolation cases, phase 1, sourced immediately
+# after the pre-flight quota suite: both reach `goose_run` through the
+# same library split and both drive it with a `goose` shim, so a change
+# to that function's prologue reds the two together. Ahead of the
+# corpus cases for the reason every suite above it is - this file stops
+# at its first failure, and the one export that takes the host's
+# skills, plugins and hook out of a claude-acp lane must not be hidden
+# behind an unrelated red. Every case is offline; the host config root
+# is a fixture directory and no model is called.
+source "$here/isolation"
+
 # ENS-GSP-FREEZE-001 spec-freeze-guard cases, sourced last among the
 # fixture suites and immediately before the corpus ones: FR-015's case
 # reads this repository's own specs/ the way tests/corpus does, while

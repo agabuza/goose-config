@@ -2390,10 +2390,15 @@ tok_none() { printf '%s\t%s\t%s\t%s\t%s\t%s' - - - - - -; }
 # is missing, dies, or answers in a shape this row cannot carry leaves
 # the row unknown rather than short, because the caller writes it from
 # a path that must change no classification and no return code.
-tok_fields() {   # tok_fields <provider> <model> <session> <since-epoch>
+tok_fields() {   # tok_fields <provider> <model> <session> <since> [root]
   local out="" ; local -a f=()
+  # FR-026 reads the attempt's OWN transcript, so $5 is the root that
+  # attempt wrote under when it was not gsp's own. An operator pin wins,
+  # and an empty value reads to the helper exactly as an unset one.
+  local troot=${GSP_CLAUDE_TRANSCRIPT_DIR:-${5:-}}
   if [[ -n ${TOKENS_LIB:-} && -r ${TOKENS_LIB:-} ]]; then
-    out=$(python3 "$TOKENS_LIB" attempt --provider "${1:-}" \
+    out=$(GSP_CLAUDE_TRANSCRIPT_DIR="$troot" \
+      python3 "$TOKENS_LIB" attempt --provider "${1:-}" \
       --model "${2:-}" --session "${3:-}" --since "${4:-0}" \
       --registry "${MODELS_REGISTRY:-/nonexistent}" \
       --db "${SESSIONS_DB:-/nonexistent}" 2>/dev/null) || out=""
@@ -2657,6 +2662,93 @@ GOOSE_LOCAL_RC=126
 # non-zero value exactly as it sees 1. 125 is the one code beside 126
 # the shell does not already spend on a specific meaning.
 GOOSE_EMPTY_RC=125
+
+# ============================================================================
+# ENS-GSP-ISO-001 FR-002/FR-003: the lane's own CLAUDE_CONFIG_DIR
+#
+# Phase 1's whole mechanism. `CLAUDE_CONFIG_DIR` is the config root for
+# the entire chain - `claude-agent-acp` reads it and so does `claude` -
+# and it is the only lever gsp has, because the adapter hardcodes
+# `settingSources: ["user", "project", "local"]` ahead of the caller's
+# own options and gsp passes no argv to `claude` at all (§2). Pointed
+# here, a lane sees two entries gsp made and nothing else: the host's
+# 11 skills (`gsp-operator` among them), its `plugins/` tree, its
+# `PreToolUse` hook, its `statusLine`, its `enabledPlugins` map, its
+# `CLAUDE.md` and its memory files are simply not on the path the
+# adapter resolves.
+#
+# The credential is a SYMLINK and never a copy: H-04, and a second copy
+# of a live secret on disk buys nothing a link does not already give
+# (§6). Measured 2026-12-17: an empty config dir reports no usable
+# credentials and no sign-in, and this one - the link plus the settings
+# file - authenticates on the owner's subscription.
+#
+# Keyed by the lane's own working directory, so two lanes on one host
+# never share the `.claude.json` that `claude` itself writes in here,
+# and every later rung of the same lane finds the directory its earlier
+# rungs used. `gsp clean` sweeps the tree (FR-002).
+lane_config_dir() {   # lane_config_dir -> the path, created and filled
+  local key dir cred
+  key=$(printf '%s' "$PWD" | sha256sum | cut -c1-12)
+  dir="$CACHE/lane-config/$key"
+  # 700, both levels: this tree holds a link to a live credential, and
+  # the parent names every lane that has run on this host.
+  mkdir -p "$dir" 2>/dev/null || {
+    note "lane config: cannot create $dir (ENS-GSP-ISO-001 FR-002)"
+    return 1
+  }
+  chmod 700 "$CACHE/lane-config" "$dir" 2>/dev/null || true
+  # The host's own config root, which is where the live credential is.
+  # Not $CLAUDE_CONFIG_DIR: gsp refuses to start a lane from inside a
+  # lane (ENS-GSP-SKILL-001 FR-023), so an inherited one is never the
+  # host's, and chaining a link through it would leave the lane
+  # depending on a directory the parent's `gsp clean` may remove.
+  cred="$HOME/.claude/.credentials.json"
+  # §7, risk 1: a wrong link means no `claude-acp` rung authenticates,
+  # and the ladder notices at once because `auth` stops rather than
+  # swapping. Say so here, where the reason is still in hand, rather
+  # than leaving the operator to read it out of a refusal capture.
+  [[ -e $cred ]] \
+    || note "lane config: $cred does not exist - a claude-acp rung will" \
+            "not authenticate (ENS-GSP-ISO-001 FR-002)"
+  ln -sfn "$cred" "$dir/.credentials.json" || {
+    note "lane config: cannot link the credential into $dir" \
+         "(ENS-GSP-ISO-001 FR-002)"
+    return 1
+  }
+  # FR-003. These are FILE-TOOL denials, which is a guard rail and not a
+  # boundary: Claude Code's own Bash sandbox is documented as not being
+  # one, and it covers neither the file tools nor an MCP server (§5.1).
+  # Phase 2's wrap is the boundary. What the six paths have in common is
+  # that each is a way for a lane to grant itself back something gsp
+  # just took away - `.claude/**` the host settings FR-001 removed,
+  # `.mcp.json` a project-level MCP server the pinned `project`/`local`
+  # settingSources still resolve, `.git/hooks/**` and `.git/config` a
+  # command that runs on the next git invocation, `.goose/**` and
+  # `.codex/**` the same for the two other agents this host runs.
+  #
+  # Three tool names, not four: `MultiEdit` is gone from the installed
+  # `claude` (2.1.351) and naming a tool that no longer exists would
+  # read as cover this file does not have. `disableAllHooks` is the
+  # hook switch the same build reads.
+  # ENS-GSP-ISO-001 FR-003: json.dump, not a printf ladder, so an
+  # unescaped quote or backslash in a future path cannot reach
+  # settings.json unparsed. Same convention as verdict_force_not_ready().
+  python3 -c '
+import json, sys
+paths = [".git/hooks/**", ".git/config", ".claude/**",
+         ".goose/**", ".codex/**", ".mcp.json"]
+deny = ["%s(%s)" % (t, p) for p in paths
+        for t in ("Write", "Edit", "NotebookEdit")]
+json.dump({"permissions": {"deny": deny}, "disableAllHooks": True},
+          open(sys.argv[1], "w", encoding="utf-8"), indent=2)
+' "$dir/settings.json" || {
+    note "lane config: cannot write $dir/settings.json" \
+         "(ENS-GSP-ISO-001 FR-003)"
+    return 1
+  }
+  printf '%s' "$dir"
+}
 
 goose_run() {
   local recipe=$1; shift
@@ -2971,7 +3063,7 @@ goose_run() {
   # rung is being tried, and a per-attempt lookup would only invite the
   # four to drift apart.
   local tmo mturns mreps ctx rver cool mt_source mt_title _mt _sess_since
-  local _tok
+  local _tok _tok_tr
   tmo=$(timeout_for "$recipe")
   # ENS-GSP-CALIB-001 FR-005/FR-009. The cap and WHERE IT CAME FROM are
   # one resolution: the caller that has to compare a finished round's
@@ -3032,6 +3124,7 @@ goose_run() {
   # unit may reorder the ladder, never shorten it.
   local -a work=("${rungs[@]}") _qdefer=()
   local _qi=0 _qsecond=0 _qparked=0 _qhard=0 _qhp="" _qhm="" qrc=0
+  local lane_cfg=""
   while :; do
     if (( _qi >= ${#work[@]} )); then
       if (( ! _qsecond )) && (( ${#_qdefer[@]} )); then
@@ -3161,13 +3254,37 @@ goose_run() {
       # straight through - so a non-acp rung would silently run with
       # Claude Code's Bash settings. The `-u` flags come first because
       # `env` stops reading options at the first NAME=VALUE.
+      # ENS-GSP-ISO-001 FR-001: the one export phase 1 is, on the arm
+      # that is already here. `claude-acp` is the only rung whose chain
+      # reads a Claude Code config root, so it is the only rung that
+      # gets one - and this arm is the in-lane detection path
+      # ENS-GSP-SKILL-001 FR-023 already built, which is why no second
+      # one is added (§0.3). A directory gsp cannot create is the
+      # `local` class exactly as ENS-GSP-LADR-001 FR-012 defines it:
+      # no rung was ever asked, because gsp could not start one, so the
+      # attempt must cost nothing and must not be classified from a
+      # capture that does not exist.
       local -a run_env=()
       if [[ ${prov:-$r0_p} == claude-acp ]]; then
-        run_env+=(CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
+        # Resolved on the first claude-acp rung only, so one resolution
+        # serves every later attempt and rung: lane_config_dir() keys
+        # on $PWD, which no lane moves.
+        if [[ -z $lane_cfg ]]; then
+          lane_cfg=$(lane_config_dir) || return "$GOOSE_LOCAL_RC"
+        fi
+        run_env+=("CLAUDE_CONFIG_DIR=$lane_cfg"
+                  CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
                   BASH_DEFAULT_TIMEOUT_MS=900000
                   BASH_MAX_TIMEOUT_MS=1800000)
       else
-        run_env+=(-u CLAUDE_CODE_DISABLE_BACKGROUND_TASKS
+        # FR-001, second half: no other rung receives it. Unset and not
+        # merely unassigned, for the reason fix-140 (F1) gives above -
+        # gsp itself normally runs inside a claude-acp rung that
+        # exports it, and `env` passes that inheritance straight
+        # through, so a non-acp rung would otherwise run pointed at the
+        # parent lane's config root.
+        run_env+=(-u CLAUDE_CONFIG_DIR
+                  -u CLAUDE_CODE_DISABLE_BACKGROUND_TASKS
                   -u BASH_DEFAULT_TIMEOUT_MS
                   -u BASH_MAX_TIMEOUT_MS)
       fi
@@ -3362,8 +3479,15 @@ goose_run() {
       # same discipline $_dur already has. Below cap_history_write
       # because FR-027 joins on the session id that call resolves, and
       # above both rows because they carry its answer.
+      # ENS-GSP-ISO-001 FR-001 ran this attempt under a config root of
+      # its own, so Claude Code wrote its transcript THERE and gsp's own
+      # environment does not name it. Only the arm that got one.
+      _tok_tr=""
+      if [[ ${prov:-$r0_p} == claude-acp && -n $lane_cfg ]]; then
+        _tok_tr=$lane_cfg/projects
+      fi
       _tok=$(tok_fields "${prov:-$r0_p}" "${mdl:-$r0_m}" \
-        "${_CORR_SESSION:-}" "$_sess_since")
+        "${_CORR_SESSION:-}" "$_sess_since" "$_tok_tr")
       # FR-026: the sixth column is the recipe's own `version:`.
       # FR-015: the seventh is the correlation record's five fields.
       # FR-025: columns 12 through 17 are the per-call six.
@@ -11661,6 +11785,17 @@ clean)
     rm -f "$CACHE/skeptic"/pr"$1"-* "$CACHE/skeptic/pr$1.runs" \
           "$CACHE/skeptic-pr$1".*
   else
+    # ENS-GSP-ISO-001 FR-002: the per-lane CLAUDE_CONFIG_DIR trees. Two
+    # entries gsp made - a credential symlink and a settings file - plus
+    # whatever `claude` itself wrote beside them, all of it rebuilt by
+    # the next claude-acp rung that needs it. Keyed by a lane's working
+    # directory and never by a PR, so neither `clean <pr>` nor any
+    # class sweep was ever going to find them, and a worktree that has
+    # been removed leaves its directory here forever.
+    if [[ -d "$CACHE/lane-config" ]]; then
+      rm -rf "$CACHE/lane-config"
+      note "removed $CACHE/lane-config (lane config dirs)"
+    fi
     # §4.5 FR-019: the bare sweep used to be one `gh pr view` per clone
     # and an unconditional `rm -rf` for anything not OPEN - which would
     # have destroyed a dirty clone, and did not wait for the PR to be
