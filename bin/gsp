@@ -2880,15 +2880,53 @@ goose_run() {
   # call on a frontier rung - the one outcome FR-005 and FR-007 exist to
   # prevent, arrived at by a recipe saying nothing.
   #
-  # Dropped only when a ladder is there to take its place, which is the
-  # same rule the DashScope rung-0 drop below applies: with nothing
-  # behind it, failing on the recipe's own default beats reporting that
-  # the recipe has no rungs at all. A caller pin is untouched - it is a
-  # rung somebody named.
-  if [[ -z $pin_p && -z $pin_m && -z $r0_p && -z $r0_m ]] \
-     && (( ${#rungs[@]} > 1 )); then
-    rungs=("${rungs[@]:1}")
-    r0_p=${rungs[0]%%|*}; r0_m=${rungs[0]#*|}
+  # Dropped when a ladder is there to take its place, which is the same
+  # rule the DashScope rung-0 drop below applies: with nothing behind
+  # it, failing on the recipe's own default beats reporting that the
+  # recipe has no rungs at all. That last sentence holds only for a
+  # recipe free to run on its own default; a recipe that names a COST
+  # LADDER is not, and the two arms below are what FR-006 makes of it.
+  # A caller pin is untouched - it is a rung somebody named.
+  if [[ -z $pin_p && -z $pin_m && -z $r0_p && -z $r0_m ]]; then
+    local _cl0 _cl0line
+    _cl0=$(cost_ladder_of "$recipe")
+    # GSP_NO_FALLBACK=1 skipped the ladder block above, and for one of
+    # §5.3's eight that leaves NO rung rather than "the recipe's own
+    # model": the pin is gone precisely so the ladder selects the rung.
+    # This repository's own lane exports GSP_NO_FALLBACK=1
+    # (references/env-goose-config.md), so without this the variable
+    # would put every judging role on config.yaml's frontier default in
+    # the one lane that sets it. The variable's meaning is kept exactly
+    # - one rung only - by taking the ladder's FIRST rung and nothing
+    # behind it, which is the rung the recipe used to pin.
+    if [[ -n $_cl0 && ${GSP_NO_FALLBACK:-0} == 1 ]] \
+       && (( ${#rungs[@]} == 1 )); then
+      while IFS= read -r _cl0line; do
+        [[ -n $_cl0line ]] || continue
+        rungs+=("${_cl0line%% *}|${_cl0line#* }"); break
+      done < <(ladder_for "$recipe")
+    fi
+    if (( ${#rungs[@]} > 1 )); then
+      rungs=("${rungs[@]:1}")
+      r0_p=${rungs[0]%%|*}; r0_m=${rungs[0]#*|}
+    elif [[ -n $_cl0 ]]; then
+      # FR-006, the other direction: the ladder was consulted and gave
+      # back NOTHING - an absent or unreadable registry, which is a
+      # fresh checkout before `sync-goose-config --install` or a
+      # misdirected $GSP_LIBEXEC_DIR. Rung 0 is then not a rung at all
+      # but whatever GOOSE_PROVIDER and GOOSE_MODEL happen to be, and in
+      # the committed config.yaml that is a FRONTIER rung. Calling it
+      # would be exactly the escalation FR-006 forbids, on the quietest
+      # trigger there is - a missing file - so the role takes the same
+      # answer an exhausted ladder gets: `retro` is skipped and its
+      # deterministic report stands alone with its path already
+      # printed, every other role of §5.3 refuses.
+      note "'$recipe' resolves through the cost ladder $_cl0 and not one" \
+           "rung of it could be read from the model registry, so it has" \
+           "no rung. It is NOT escalated to config.yaml's own default" \
+           "(ENS-GSP-JUDGE-001 FR-006)."
+      return 1
+    fi
   fi
 
   # A checking role takes its primary from the BALANCED PAIR, not from the
@@ -7300,6 +7338,23 @@ do_retro() {   # do_retro <label> <since-epoch> <ledger> [<kind> <value>]
   # the pipeline is cut as a whole, so what the model receives is never
   # more than $cap bytes in total. The whole report stays at $rpt either
   # way (ENS-GSP-TELE-001 FR-024).
+  #
+  # Cutting the three parts as ONE pipeline is what makes "digest first"
+  # exact rather than approximate: the first $cap bytes of
+  # notice-then-report-then-digest spend nothing on the digest until the
+  # notice and the report are both through, so the digest is always the
+  # first thing short and the report loses a byte only once notice plus
+  # report cannot fit at all. Reserving the notice's bytes up front and
+  # cutting each part separately computes the same bytes (round 1 F3,
+  # checked over every size combination) - what no arrangement can do is
+  # hand the report WHOLE at that boundary, because the notice is itself
+  # part of the hand-off and the budget is a MUST NOT exceed. So the
+  # notice states THAT rule and not a whole report (round 3 F3, which
+  # read the older wording - "the report is given whole" - as a promise
+  # the boundary breaks; it was, so the sentence is gone rather than the
+  # pipeline, which the prescribed reservation would have left computing
+  # these same bytes). The `note` below states both figures on stderr
+  # whatever the cut, and the untruncated report is always at $rpt.
   cap=${GSP_RETRO_REPORT_BYTES:-120000}
   [[ $cap =~ ^[0-9]+$ ]] || cap=120000
   handed=$rpt
@@ -7313,7 +7368,8 @@ do_retro() {   # do_retro <label> <since-epoch> <ledger> [<kind> <value>]
         printf 'NOTE: the first %s bytes of a %s-byte report' \
           "$cap" "$bytes"
         printf ' and a %s-byte transcript digest.\n' "$dbytes"
-        printf 'The report is given whole and the digest is cut first.\n'
+        printf 'The digest is cut first and whole; the report only once\n'
+        printf 'this notice and the report alone exceed the budget.\n'
         printf 'The whole report is on disk at %s.\n\n' "$rpt"
       fi
       cat "$rpt"

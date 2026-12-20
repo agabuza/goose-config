@@ -2110,7 +2110,7 @@ survives a spent subscription — and only then steps down in capability. The
 | `spec-review`, `spec-verify`, `spec-draft` | codex terra | **claude sonnet** | codex luna | dashscope qwen3.8-max |
 | `spec-author`, `docs` | codex luna / terra | **claude sonnet** | codex terra | dashscope qwen3.8-flash |
 | judging roles | claude sonnet-5 | claude sonnet-5[1m] | — | — |
-| other local roles | ollama granite | codex luna | — | dashscope qwen3.7 |
+| local | ollama granite | codex luna | — | dashscope deepseek-v4.1-flash |
 
 The local rung exists for Ollama being down, not for quota — granite has none.
 
