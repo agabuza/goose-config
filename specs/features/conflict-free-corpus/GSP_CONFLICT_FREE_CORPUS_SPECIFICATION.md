@@ -489,6 +489,13 @@ was measured over the run's 153 PR pairs, and none is rewritten here
 | `install-manifest.txt` | installed file | 1 |
 | the root `README.md` | command | 0 |
 
+Issue #182's own example is already gone: `tests/freeze` carries no
+`FZ_CORPUS_EXPECT` and no other hard-coded corpus list, and
+`tests/corpus`'s id-to-slug map is frozen at the original ten rather
+than appended to. The recipe lists in `tests/run`, `tests/prose` and
+`tests/hygiene` are per-rule sets — the recipes a stated rule governs —
+not per-unit lists, so FR-015 does not reach them.
+
 They are brought under the rule by a check that **warns**, naming the
 list and the entry count, rather than by a rewrite in this PR pair.
 The ratio decides it: 107 pairs against 2. Rewriting them would also
