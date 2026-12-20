@@ -1,9 +1,9 @@
-version: 1.0.0
+version: 1.1.0
 title: Validator
-description: Check content against explicit criteria, returning pass/fail per item. Local tier (granite-agent, free, tool-free).
+description: >-
+  Check content against explicit criteria, returning pass/fail per item.
+  Cheapest Claude cost tier, two rungs, tool-free.
 settings:
-  goose_provider: ollama
-  goose_model: granite-agent
   temperature: 0.0
 extensions: []
 parameters:

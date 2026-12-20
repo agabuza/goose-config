@@ -1,9 +1,9 @@
-version: 1.1.0
+version: 1.2.0
 title: Ready-to-Report Check
-description: Check the ENS-WORKFLOW-001 section 3.3 conditions before a unit is reported ready. Local tier (granite-agent, free, tool-free).
+description: >-
+  Check the ENS-WORKFLOW-001 section 3.3 conditions before a unit is
+  reported ready. Cheapest Claude cost tier, two rungs, tool-free.
 settings:
-  goose_provider: ollama
-  goose_model: granite-agent
   temperature: 0.0
 extensions: []
 # ENS-GSP-VERD-001 FR-001/FR-008: a literal copy of
