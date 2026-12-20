@@ -3841,8 +3841,25 @@ review_rounds_posted() {
 }
 
 post_review() {   # post_review <pr> <round> <findings-file>
-  local pr=$1 r=$2 f=$3 existing
+  local pr=$1 r=$2 f=$3 existing led
   [[ -x $IO ]] || die "helper not found or not executable: $IO"
+  # ENS-GSP-CONT-001 FR-032. A READY comment on a PR whose case file
+  # carries deferred entries (FR-027) names each one, so the ledger
+  # travels with the verdict the owner reads instead of living only in a
+  # local file. Advisory by construction: nothing in the ledger blocks
+  # READY, and ENS-WORKFLOW-001 §3.3's own READY conditions are not
+  # redefined by it (H-06). Nothing is appended on a PR with an empty
+  # ledger, nothing on a NOT READY round - the ledger is information
+  # about a PR that is being handed on - and the marker makes a repost
+  # idempotent rather than a second copy.
+  if [[ -r $f ]] && ! grep -q '<!-- gsp:deferred -->' "$f" \
+     && verdict_is_ready "$f"; then
+    led=$(gsp_case "$pr" ledger 2>/dev/null) || led=""
+    if [[ -n $led ]]; then
+      printf '\n<!-- gsp:deferred -->\n%s\n' "$led" >> "$f"
+      note "deferred ledger: appended to the READY comment (FR-032)"
+    fi
+  fi
   # Ask GitHub whether this round is already up. If GitHub cannot answer, do NOT
   # read that as "not posted yet" - that is how a duplicate review gets posted
   # the moment the API comes back. Go straight to the outbox instead.
@@ -5337,9 +5354,9 @@ case_build() {   # case_build <pr> [reviewed-sha]
 # FR-008: the compact unsettled block that replaces step 2's full paginated
 # comment fetch from round 2 on. Nothing when there is no case file yet, which
 # is exactly what makes round 1 behave as it always has.
-case_prior() {   # case_prior <pr>
-  local pr=$1
-  gsp_case "$pr" prior 2>/dev/null || true
+case_prior() {   # case_prior <pr> [--scoped]
+  local pr=$1; shift || true
+  gsp_case "$pr" prior "$@" 2>/dev/null || true
 }
 
 # FR-010: THE round counter. One function, so `build`, `loop` and a bare
@@ -5355,6 +5372,14 @@ case_rounds_done() {   # case_rounds_done <pr>
 # own DEFAULT_ROUND_CAP carries. 3 coincides with ENS-WORKFLOW-001 §2.3's
 # three-rounds-per-PR budget, which this cap used to sit two rounds above.
 CASE_ROUND_CAP_DEFAULT=3
+
+# FR-030/FR-026 (v1.0.8), provisional per OD-GSP-CONT-001-007 (§0.7) and
+# the same two numbers libexec/gsp-case carries. The churn cap counts
+# rounds that re-raised a finding at a site an earlier round already
+# marked `fixed`; the diff limit is the fix-diff size past which a
+# convergence-scoped round is not trusted and a full round runs instead.
+CASE_CHURN_CAP_DEFAULT=2
+CASE_SCOPED_DIFF_LIMIT_DEFAULT=150
 
 # FR-015: strip `--round-cap <n>` / `--round-cap-reason "<text>"` out of a
 # round-driving command's arguments and carry them onward as the two
@@ -5374,6 +5399,17 @@ round_cap_args() {   # round_cap_args "$@"  -> sets ROUND_CAP_REST
         [[ $# -ge 2 && -n ${2:-} ]] \
           || die "--round-cap-reason needs a reason"
         export GSP_CASE_ROUND_CAP_REASON="$2"; shift 2 ;;
+      # FR-033: deliberately a SECOND pair, never an alias of the one
+      # above, so FR-015's `override` row and this grant's own
+      # `convergence-grant` row are never confused in incidents.log.
+      --round-cap-grant)
+        [[ $# -ge 2 && -n ${2:-} ]] || die "--round-cap-grant needs a
+     number of rounds (1 or 2; FR-033)"
+        export GSP_CASE_ROUND_CAP_GRANT="$2"; shift 2 ;;
+      --round-cap-grant-reason)
+        [[ $# -ge 2 && -n ${2:-} ]] \
+          || die "--round-cap-grant-reason needs a reason"
+        export GSP_CASE_ROUND_CAP_GRANT_REASON="$2"; shift 2 ;;
       *) ROUND_CAP_REST+=("$1"); shift ;;
     esac
   done
@@ -5383,10 +5419,13 @@ round_cap_args() {   # round_cap_args "$@"  -> sets ROUND_CAP_REST
 # states why, and every accepted raise leaves exactly one incidents.log
 # row. Called from case_round_cap, so the refusal lands before any
 # goose_run on every command that drives rounds.
-case_round_cap_reason() {   # case_round_cap_reason <pr> <cap>
-  local pr=$1 cap=$2 st=0
+case_round_cap_reason() {   # case_round_cap_reason <pr> <cap> <done>
+  local pr=$1 cap=$2 done_n=${3:-0} st=0
   gsp_case "$pr" capcheck --cap "$cap" \
-    --reason "${GSP_CASE_ROUND_CAP_REASON:-}" >/dev/null 2>&1 || st=$?
+    --reason "${GSP_CASE_ROUND_CAP_REASON:-}" \
+    --rounds-done "$done_n" \
+    --churn-cap "${GSP_CASE_CHURN_CAP:-$CASE_CHURN_CAP_DEFAULT}" \
+    >/dev/null 2>&1 || st=$?
   if (( st == 1 )); then
     # Never a silent fall back to the default (that would discard the
     # operator's intent without saying so) and never a silent "cap
@@ -5399,6 +5438,21 @@ case_round_cap_reason() {   # case_round_cap_reason <pr> <cap>
      GSP_CASE_ROUND_CAP_REASON=\"<text>\" or pass --round-cap $cap
      --round-cap-reason \"<text>\". 0 means unlimited and is the largest
      raise there is, so it needs a reason too (FR-015)."
+  fi
+  if (( st == 2 )); then
+    # FR-031/FR-033 (OD-GSP-CONT-001-006, which supersedes -003 in
+    # part): at the convergence stop the general pair is retired for
+    # this PR, so an operator facing a parked PR has one door and not
+    # two. Refused here, ahead of any goose_run, exactly as an
+    # unreasoned raise is.
+    die "#$pr is parked at the convergence stop (ENS-GSP-CONT-001
+     FR-031): a cap is spent with open, refused or deferred work still
+     outstanding. FR-015's --round-cap/--round-cap-reason pair is not
+     available here - it stays live only for a raise requested BEFORE
+     the stop. The one raise past this point is the owner's own narrow
+     grant, at most 2 rounds, for a fix stated to be small and clear:
+     --round-cap-grant <n> --round-cap-grant-reason \"<text>\"
+     (FR-033). The park summary is $CACHE/case/pr$pr-escalation.md."
   fi
   (( st == 0 )) || return 0   # a broken helper is not a hard stop
   # Exactly one row per invocation. The sentinel is exported so the
@@ -5417,27 +5471,72 @@ case_round_cap_reason() {   # case_round_cap_reason <pr> <cap>
 # FR-010/FR-011: 0 while another round is allowed. On the cap it writes the
 # escalation summary, says where, and returns 1 - the caller exits 4, a code
 # that collides with neither `die` (1), `gsp coverage` (2) nor `is_decide` (3).
+# FR-033: the owner's narrow grant, applied before either cap is
+# believed. One row per invocation, like FR-015's own, and a distinct
+# `convergence-grant` result so `gsp incidents summary` reads the two
+# apart. A refusal (n above 2, or no stated reason) is a hard stop,
+# because an operator who asked for a raise and silently did not get one
+# would read the cap message below as an honestly spent budget.
+case_round_cap_grant() {   # case_round_cap_grant <pr> <cap> <done>
+  local pr=$1 cap=$2 done_n=$3 out st=0
+  [[ -n ${GSP_CASE_ROUND_CAP_GRANT:-} ]] || return 0
+  [[ ${GSP_ROUND_CAP_GRANTED:-} == 1 ]] && return 0
+  out=$(gsp_case "$pr" grant --n "$GSP_CASE_ROUND_CAP_GRANT" \
+          --reason "${GSP_CASE_ROUND_CAP_GRANT_REASON:-}" \
+          --rounds-done "$done_n" --cap "$cap" \
+          --churn-cap "${GSP_CASE_CHURN_CAP:-$CASE_CHURN_CAP_DEFAULT}" \
+          2>&1) || st=$?
+  if (( st == 1 )); then
+    die "$out
+     --round-cap-grant takes 1 or 2 rounds and a stated reason saying
+     the fix is small and clear (ENS-GSP-CONT-001 FR-033). A raise
+     wanted for any other reason, before the convergence stop, is
+     FR-015's --round-cap/--round-cap-reason pair."
+  fi
+  (( st == 0 )) || { note "$out"; return 0; }
+  note "$out (FR-033; reason: ${GSP_CASE_ROUND_CAP_GRANT_REASON:-})"
+  incident round-cap "${cmd:-gsp} pr#$pr" convergence-grant \
+    "cap=+$GSP_CASE_ROUND_CAP_GRANT \
+reason=${GSP_CASE_ROUND_CAP_GRANT_REASON:-}"
+  export GSP_ROUND_CAP_GRANTED=1
+  return 0
+}
+
 case_round_cap() {   # case_round_cap <pr>
-  local pr=$1 done_n cap esc st=0
+  local pr=$1 done_n cap esc st=0 ccap capline
   [[ -n ${CASE_LIB:-} && -r ${CASE_LIB:-} ]] || return 0
   cap=${GSP_CASE_ROUND_CAP:-$CASE_ROUND_CAP_DEFAULT}
+  ccap=${GSP_CASE_CHURN_CAP:-$CASE_CHURN_CAP_DEFAULT}
+  [[ $ccap =~ ^[0-9]+$ ]] || die "GSP_CASE_CHURN_CAP must be a
+     non-negative integer (0 = unlimited); got '$ccap'"
   # A misspelt cap is a configuration error, never a silent "cap reached":
   # treating it as the latter would stop every round on this PR and look
   # exactly like a converging loop that had run out of budget.
   [[ $cap =~ ^[0-9]+$ ]] || die "GSP_CASE_ROUND_CAP must be a non-negative
      integer (0 = unlimited); got '$cap'"
-  # FR-015, before the cap is believed: a raise without a reason is not a
-  # cap at all, and this refuses it ahead of any goose_run.
-  case_round_cap_reason "$pr" "$cap"
   done_n=$(case_rounds_done "$pr")
-  gsp_case "$pr" cap --rounds-done "$done_n" --cap "$cap" \
-    >/dev/null 2>&1 || st=$?
+  # FR-033 first: a grant given in this invocation raises the cap the
+  # two checks below then read, so the order is grant, then validate,
+  # then compare.
+  case_round_cap_grant "$pr" "$cap" "$done_n"
+  # FR-015, before the cap is believed: a raise without a reason is not a
+  # cap at all, and this refuses it ahead of any goose_run. FR-031's own
+  # refusal of the general pair at the convergence stop is in there too.
+  case_round_cap_reason "$pr" "$cap" "$done_n"
+  capline=$(gsp_case "$pr" cap --rounds-done "$done_n" --cap "$cap" \
+    --churn-cap "$ccap" 2>/dev/null) || st=$?
   # Only 4 is "the cap is spent". Anything else is the helper itself
   # failing, and a broken index must not become a hard stop on the work.
   (( st == 4 )) || return 0
   esc=$(gsp_case "$pr" escalate --rounds-done "$done_n" --cap "$cap" \
-          2>/dev/null) || esc=""
+          --churn-cap "$ccap" 2>/dev/null) || esc=""
   note ""
+  # FR-030/FR-031: the churn cap and the round cap share this one stop,
+  # and `cap` above already said which of them is spent.
+  if [[ $capline == churn* ]]; then
+    note "#$pr: $capline. A churn round raised a finding at a site an"
+    note "earlier round already marked fixed, so the fix is not holding."
+  fi
   note "#$pr has had $done_n review round(s) - the per-PR cap ($cap) is spent."
   note "This cap is state on the PR, not on this invocation: re-running any"
   note "looping command will refuse again until the findings are settled."
@@ -5447,6 +5546,12 @@ case_round_cap() {   # case_round_cap <pr>
   note "reason (FR-015): GSP_CASE_ROUND_CAP=<n> with"
   note "GSP_CASE_ROUND_CAP_REASON=\"<text>\", or --round-cap <n>"
   note "--round-cap-reason \"<text>\". 0 is unlimited and needs one too."
+  # FR-031/FR-033: with work still outstanding the general pair above is
+  # refused for this PR, and the grant is the only door left.
+  note "With open, refused or deferred work outstanding the general pair"
+  note "is refused here (FR-031): the one raise past this stop is"
+  note "--round-cap-grant <n> --round-cap-grant-reason \"<text>\", at most"
+  note "2 rounds, for a fix stated to be small and clear (FR-033)."
   return 1
 }
 
@@ -8422,10 +8527,84 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   # instead of step 2's full paginated inline-comment fetch. No case file
   # means no block, and the recipe falls back to the fetch, which is why
   # round 1 behaves exactly as it always has.
+  # FR-026 (v1.0.8): from round 2 on the reviewer is also handed the fix
+  # diff since the head the last posted round reviewed, and asked to mark
+  # each open id ADDRESSED or NOT ADDRESSED against it rather than write
+  # a fresh finding for the same thing. The diff is a SIZE signal too:
+  # past GSP_CASE_SCOPED_DIFF_LIMIT changed lines the fixer moved enough
+  # of the PR that a narrow check cannot be trusted, and today's full
+  # round runs unchanged. The `.scope` file beside the round file is this
+  # round's own record of what it was scoped to - `gsp-case build` reads
+  # it back during the replay, which is how FR-027's deferral stays
+  # deterministic and model-free (FR-002).
+  fix_diff=""; scope_src=""; scope_f="$CACHE/pr$pr-round$r.scope"
+  rm -f "$scope_f"
+  sdlimit=${GSP_CASE_SCOPED_DIFF_LIMIT:-$CASE_SCOPED_DIFF_LIMIT_DEFAULT}
+  [[ $sdlimit =~ ^[0-9]+$ ]] || die "GSP_CASE_SCOPED_DIFF_LIMIT must be a
+     non-negative integer (0 = never scope a round); got '$sdlimit'"
+  # The recipe test is FR-026's own scope: it names `recipes/
+  # pr-review.yaml`'s step 2/3 text, and no other reviewer recipe
+  # carries that instruction - the amendment variant reviews a
+  # cumulative delta since the last READY ack (ENS-GSP-AMEND-001), and
+  # the spec-side recipes are out of this unit's reach (§5). Handing a
+  # parameter to a recipe with nothing to read it is not a widening.
+  if (( r >= 2 && sdlimit > 0 )) && [[ $review_recipe == pr-review \
+        && -n $prev_sha ]] \
+     && git -C "$REVIEW" cat-file -e "$prev_sha^{commit}" 2>/dev/null; then
+    sd_stat=$(git -C "$REVIEW" diff --shortstat "$prev_sha..HEAD" \
+                2>/dev/null) || sd_stat=""
+    # `--shortstat` is FR-026's own measure. Parsed with awk rather
+    # than a grep pipeline because an empty diff makes grep exit 1,
+    # which under `set -e` would abort the round rather than read as
+    # "nothing changed" (which is what it is).
+    sd_lines=$(awk '{ i = 0; d = 0
+                      for (k = 2; k <= NF; k++) {
+                        if ($k ~ /^insertion/) i = $(k - 1)
+                        if ($k ~ /^deletion/)  d = $(k - 1) }
+                      print i + d }' <<<"$sd_stat")
+    [[ $sd_lines =~ ^[0-9]+$ ]] || sd_lines=0
+    if (( sd_lines > 0 && sd_lines <= sdlimit )); then
+      scope_src=$(git -C "$REVIEW" diff --name-only "$prev_sha..HEAD")
+      fix_diff=$(git -C "$REVIEW" diff "$prev_sha..HEAD" 2>/dev/null)
+    elif (( sd_lines > sdlimit )); then
+      note "fix diff is $sd_lines changed line(s), over the" \
+           "$sdlimit-line limit - running a full round (FR-026)"
+    fi
+  fi
   prior=""
-  (( r >= 2 )) && prior=$(case_prior "$pr")
+  if (( r >= 2 )); then
+    prior=$(case_prior "$pr")
+    # FR-028: a scoped round is handed neither a `fixed` nor a `wontfix`
+    # id, so a settled finding cannot be re-litigated through FR-026's
+    # own ADDRESSED/NOT-ADDRESSED channel. With nothing left in the
+    # scoped feed there is no id to mark either way, so the round falls
+    # back to FR-008's own unchanged feed and is not scoped at all.
+    if [[ -n $fix_diff ]]; then
+      sprior=$(case_prior "$pr" --scoped)
+      if [[ -n $sprior ]]; then prior=$sprior; else fix_diff=""; fi
+    fi
+  fi
+  # Counted before the diff is appended below, so the line still reports
+  # unsettled ITEMS and not diff lines.
   [[ -n $prior ]] \
     && note "prior findings: $(grep -c . <<<"$prior") unsettled item(s)"
+  # FR-026: the diff rides in FR-008's own feed - §3's "round >= 2 input
+  # contract" - rather than in a parameter of its own. recipes/
+  # pr-review.yaml sits exactly on ENS-GSP-PROSE-001 FR-011's 300-line
+  # ceiling, and a 14th parameter would also pull the amendment recipe in
+  # through ENS-GSP-AMEND-001 FR-009's parity rule, which §3 keeps out of
+  # this unit; the reviewer's instruction keys off the section heading.
+  # The `.scope` file is written HERE, once the round really is scoped,
+  # because `gsp-case build` reads it back as the record of what this
+  # round was asked about (FR-027's deferral, FR-002's determinism).
+  if [[ -n $fix_diff ]]; then
+    printf '%s\n' "$scope_src" > "$scope_f"
+    prior+=$'\n\n'"FIX DIFF since ${prev_sha:0:12} (ENS-GSP-CONT-001"
+    prior+=" FR-026; this round is scoped to it):"$'\n'"$fix_diff"
+    note "convergence-scoped round: $sd_lines changed line(s) since" \
+         "${prev_sha:0:8} (limit $sdlimit) - the reviewer marks each" \
+         "open id ADDRESSED or NOT ADDRESSED (FR-026)"
+  fi
   # Shell fetches, model digests: the clauses and decisions the body names are
   # resolved from the index here and handed over, so the reviewer never greps.
   body_f=$(pr_body_file "$pr")
@@ -8620,6 +8799,21 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
     fi
   fi
   note "findings -> $out (full trace: $raw)"
+  # FR-002/FR-007: the round succeeded, so the case file is rebuilt from it -
+  # local round files plus one `gh` call, no model. BEFORE post_review, not
+  # after: FR-032's READY comment names this PR's deferred entries, and the
+  # `gsp_case ledger` call that renders them reads the PERSISTED case file.
+  # Rebuilt after the post, that read could only ever return the previous
+  # round's ledger, so a deferral FR-027 recorded out of THIS round's own
+  # findings reached the comment one round late - and never at all on the
+  # round that reached READY, which is the one the owner reads.
+  # FR-007 is unchanged by the order: $rh is the head this round reviewed,
+  # the same value `reviewed_head()` reads back from the marker written
+  # above and the same value the builder's own offline fallback takes from
+  # that marker - a second reader of a fact GitHub already holds, never a
+  # new source of it. `reviewed_head()` still answers for the path where
+  # `current_head` could not and $rh is empty.
+  case_build "$pr" "${rh:-$(reviewed_head "$pr" 2>/dev/null || true)}"
   if [[ ${GSP_NO_POST:-0} == 1 ]]; then
     note "GSP_NO_POST=1 - not posting. Post later with: gsp post $pr $out"
   else
@@ -8630,11 +8824,6 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
      Then resume the workflow; do not re-run the completed review."
     fi
   fi
-  # FR-002/FR-007: the round succeeded, so the case file is rebuilt from it -
-  # local round files plus one `gh` call, no model. FR-007's last_reviewed_sha
-  # is `reviewed_head()`'s own value: the case file is a second reader of a
-  # fact GitHub already holds, never a new source of it.
-  case_build "$pr" "$(reviewed_head "$pr" 2>/dev/null || true)"
   cat "$out"
   ;;
 
@@ -12728,7 +12917,8 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_CASE_ROUND_CAP=<n>    per-PR review-round ceiling, counted on the PR
                            and not on the invocation (default 3, which is
                            ENS-WORKFLOW-001 §2.3's budget; 0 = unlimited).
-                           Reaching it writes
+                           Reaching it, or GSP_CASE_CHURN_CAP below,
+                           writes
                            ~/.cache/gsp/case/pr<N>-escalation.md and exits 4
      GSP_CASE_ROUND_CAP_REASON=<text>  why the cap is raised above 3. REQUIRED
                            for any raise, 0 included; a raise without one is
@@ -12737,6 +12927,34 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            row to ~/.cache/gsp/incidents.log, once per
                            invocation. --round-cap <n> --round-cap-reason
                            "<text>" is the equivalent flag pair, and wins
+     GSP_CASE_CHURN_CAP=<n>    per-PR ceiling on CHURN rounds - rounds that
+                           raised a finding at a site an earlier round
+                           already marked `fixed`, so the fix did not
+                           hold where it claimed to (default 2,
+                           provisional per OD-GSP-CONT-001-007;
+                           0 = unlimited). Counted independently of
+                           GSP_CASE_ROUND_CAP and typically reached
+                           sooner; the two share one stop, exit 4
+     GSP_CASE_SCOPED_DIFF_LIMIT=<n>  changed lines (insertions plus
+                           deletions) in the fix diff past which a round
+                           >= 2 gets today's full review instead of the
+                           convergence-scoped ADDRESSED/NOT-ADDRESSED
+                           check (default 150, provisional per
+                           OD-GSP-CONT-001-007; 0 = never scope a round)
+     GSP_CASE_ROUND_CAP_GRANT=<n>  ENS-GSP-CONT-001 FR-033: the owner's
+                           narrow raise at the convergence stop, at most
+                           2 rounds, raising whichever cap(s) that stop
+                           was reached at. It is the ONLY raise past
+                           that stop - FR-015's pair above is refused
+                           there (OD-GSP-CONT-001-006) - and it needs
+                           GSP_CASE_ROUND_CAP_GRANT_REASON=<text>
+                           stating the fix is small and clear. Each
+                           accepted grant writes one
+                           round-cap/convergence-grant row, distinct
+                           from FR-015's own `override` row.
+                           --round-cap-grant <n>
+                           --round-cap-grant-reason "<text>" is the
+                           equivalent flag pair, and wins
      GSP_REVIEW_BEHIND_LIMIT=<n>  refuse to review a branch more than n commits
                            behind its base, with a rebase hint (default 20;
                            0 = no limit)
