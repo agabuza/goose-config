@@ -51,6 +51,7 @@ install -Dm755 libexec/gsp-skeptic ~/.local/libexec/gsp-skeptic
 install -Dm755 libexec/gsp-spec-index ~/.local/libexec/gsp-spec-index  # py3.9+
 install -Dm755 libexec/gsp-status-prs ~/.local/libexec/gsp-status-prs
 install -Dm755 libexec/gsp-telemetry ~/.local/libexec/gsp-telemetry
+install -Dm755 libexec/gsp-tokens ~/.local/libexec/gsp-tokens
 install -Dm755 libexec/gsp-usage ~/.local/libexec/gsp-usage
 install -Dm755 libexec/gsp-verdict ~/.local/libexec/gsp-verdict
 install -Dm644 libexec/metrics-thresholds.yaml \
