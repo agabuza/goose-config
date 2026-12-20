@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.8
+**Version:** 1.0.9
 
 ## 0. Decisions
 
@@ -1168,7 +1168,7 @@ without a matching list entry fails this test.
 | ID | Requirement |
 |---|---|
 | **FR-026** | Round >= 2: ADDRESSED/NOT ADDRESSED, under a size cap. |
-| **FR-027** | An out-of-diff finding is deferred, not raised, unless BLOCKER. |
+| **FR-027** | An out-of-diff finding is deferred unless BLOCKER/MAJOR. |
 | **FR-028** | A settled finding is never re-handed to the scoped reviewer. |
 | **FR-029** | Severity is reviewer-fixed; a contest is an evidenced refusal. |
 | **FR-030** | A finding at an already-fixed site is churn; capped. |
@@ -1207,8 +1207,11 @@ behaviour. Round 1 is unaffected, exactly as FR-008 already states.
 **FR-027.** A finding the round-2+ reviewer raises whose `where` falls
 outside the fix diff FR-026 just supplied is written to the case
 file's new `deferred` array (§3) rather than into `findings`, UNLESS
-its severity is BLOCKER — a BLOCKER is never deferred, consistent with
-the hard rule that a BLOCKER or MAJOR is never overruled by an agent.
+its severity is BLOCKER or MAJOR — neither is ever deferred, matching
+the hard rule the requirement's own rationale cites: a BLOCKER or
+MAJOR is never overruled by an agent (the conservative reading; the
+operator rule of the same name, "a BLOCKER or MAJOR finding is never
+overruled by an operator," is unchanged by this).
 A `deferred` entry carries the same identity fields `findings` does
 (`id`, `severity`, `first_round`, `last_seen`, `new_scope`, `clause`,
 `where`, `what`), stabilised by FR-003's own matcher, plus one new
@@ -1221,8 +1224,8 @@ promotes it back into `findings` as an ordinary open item.
 *Acceptance:* a fixture round-2 reviewer output with one in-diff MAJOR
 and one out-of-diff MINOR: assert the case file's `findings` holds only
 the former and `deferred` holds the latter with `reason` set. A second
-fixture with an out-of-diff BLOCKER: assert it lands in `findings`, not
-`deferred`.
+fixture with an out-of-diff BLOCKER, and a third with an out-of-diff
+MAJOR: assert both land in `findings`, not `deferred`.
 
 **FR-028.** A tracked finding whose `status` is `fixed` or `wontfix`
 (FR-004) is never included in the compact feed FR-008 renders for the
@@ -1605,8 +1608,8 @@ This specification is satisfied when:
     round; over the cap it receives today's full round unchanged
     (FR-026).
 20. An out-of-diff finding lands in the case file's `deferred` array
-    with a `reason`, never in `findings`, unless it is a BLOCKER; a
-    settled (`fixed`/`wontfix`) id is never re-handed to a scoped
+    with a `reason`, never in `findings`, unless it is a BLOCKER or
+    MAJOR; a settled (`fixed`/`wontfix`) id is never re-handed to a scoped
     reviewer and a reviewer output naming one is discarded (FR-027,
     FR-028).
 21. A churn pattern (a new finding at an already-`fixed` finding's own
@@ -1624,4 +1627,4 @@ This specification is satisfied when:
     `convergence-grant` incident row distinct from FR-015's `override`
     row (FR-033, OD-GSP-CONT-001-006).
 
-**History:** see specs/changes/, newest v1.0.8
+**History:** see specs/changes/, newest v1.0.9
