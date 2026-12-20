@@ -5,14 +5,15 @@
 2026-12-16 (§0.7), superseding the 2026-11-18 retirement.
 ENS-GSP-OWNER-001-ADOPT and OD-GSP-OWNER-001-001 are both `accepted`
 (§0.6); implementation may begin once this specification merges.
-**Version:** 1.0.7
-**History:** see specs/changes/, newest v1.0.7
+**Version:** 1.0.8
+**History:** see specs/changes/, newest v1.0.8
 **Owners:** agabuza (both §0.6 decisions; the merge gate)
 **Governing and related specifications:** constitution H-01, H-02, H-05,
 H-06; ENS-GSP-CORPUS-001 §4.1, §4.4, §4.6; ENS-GSP-CONT-001 FR-006;
 ENS-GSP-VERD-001 FR-001; ENS-GSP-AMEND-001 §4.4 FR-011–FR-013;
 ENS-GSP-HARD-001 FR-014 (`ready_ack`); ENS-GSP-SKEPTIC-001 FR-012 (the
-per-head record).
+per-head record); ENS-GSP-OBS-001 FR-012 (the lane-end observer's
+send, this unit's fourth trigger).
 
 ## 0. Scope notes and open questions
 
@@ -27,9 +28,10 @@ sentence outside §7 creates an obligation that §7 does not repeat.
 It owns one derived, read-only classification of each **open** pull
 request in `agabuza/goose-config` — the *owner state* — one cross-PR
 digest command, `gsp waiting`, and one read-only owner-notification
-trigger (§10) over three owner-actionable signals, two of them this
-unit's own owner states and one read from another accepted
-specification. §5.2's projection of owner state onto a `gsp`-managed
+trigger (§10) over four owner-actionable signals: two of them this
+unit's own owner states, one read from another accepted
+specification, and one read from the lane-end observer's own record.
+§5.2's projection of owner state onto a `gsp`-managed
 GitHub label is specified but stays retired (§0.7); this revision
 releases no label write. It owns no new workflow state, no new
 verdict, no new persistent store beyond the one small dedup log §10
@@ -59,6 +61,14 @@ itself adds, and no merge behaviour.
 - **ENS-GSP-SKEPTIC-001 FR-012** owns the Skeptic's one-record-per-head.
   §10 reads it only as the event source for the `RECONSIDER` trigger,
   writes nothing to it, and does not dedup through it (§7.5).
+- **ENS-GSP-OBS-001 FR-012** owns the lane-end observer's call into
+  `GSP_NOTIFY_HOOK`. §10 names that call as FR-014's fourth trigger
+  and defines no second channel, broker or message format for it.
+  `OD-GSP-OBS-001-003` delegated the call of which PR names this
+  trigger to whichever of this PR and the observer's implementing PR
+  landed second; the observer's PR (#279/#283) landed first, so this
+  amendment is this PR's to make, and that record's `revisit_when` is
+  met once this PR merges. This document does not edit ENS-GSP-OBS-001.
 
 ### 0.4 Open questions — the adoption gate
 
@@ -278,7 +288,7 @@ digest; it is sorted by PR number and has no wait column.
 
 - One bounded owner-state derivation per GitHub-open PR of this repository.
 - `gsp waiting`: one digest across open PRs, oldest wait first.
-- One owner-notification trigger (§10) over the three signals §10
+- One owner-notification trigger (§10) over the four signals §10
   names, with one configurable, off-by-default command-hook channel.
 - Offline tests with GitHub and cache fixtures for derivation,
   ordering, missing evidence, and notification dedup.
@@ -498,7 +508,7 @@ stubs `gh` and `goose`; the suite passes with those stubs in place.
 | ID | Requirement |
 |---|---|
 | **FR-013** | At most one send per `(PR, trigger, head)`. |
-| **FR-014** | Exactly three triggers, from named existing sources. |
+| **FR-014** | Exactly four triggers, from named existing sources. |
 | **FR-015** | *Retired, 2026-12-18 — folded into FR-016 below.* |
 | **FR-016** | Every trigger dedups through one cache log. |
 | **FR-017** | One command-hook delivery primitive; a failure never blocks. |
@@ -510,18 +520,27 @@ or a different trigger on the same PR sends again.
 *Acceptance:* a fixture replays one trigger twice at one head — one
 send attempt; a changed head or a second trigger each send again.
 
-**FR-014.** Three triggers: owner state `ready-for-owner-merge`; owner
+**FR-014.** Four triggers: owner state `ready-for-owner-merge`; owner
 state `waiting-on-owner` (§5.1, FR-001); a Skeptic `RECONSIDER` verdict
-at the PR's current head. None adds a new owner-state label (§5.2
-stays retired). A lane circuit-parked past its `GSP_ON_LIMIT=wait`
-interval is deliberately not a fourth trigger (Skeptic SLIMMER,
-2026-12-18): it has no PR-keyed write site this unit owns — the park
-write lives in `libexec/gsp-circuit`, out of scope per
-ENS-GSP-QUOTA-001 — so a parked-lane notification, if ever wanted,
-belongs to the specification that owns that write, keyed by lane tag,
-not bolted onto this unit's PR-keyed dedup.
-*Acceptance:* a fixture covering each of the three triggers evaluates
-exactly once per trigger; an unlisted condition evaluates none.
+at the PR's current head; and a lane ending, read from the lane-end
+observer's own record (ENS-GSP-OBS-001 FR-012): `libexec/gsp-observe`
+fires this trigger at most once per lane end, after the `DONE` line,
+and a failure there never blocks the lane. This fourth trigger is
+net-new against the first three: none of `ready-for-owner-merge`,
+`waiting-on-owner` or `RECONSIDER` already names a lane ending under a
+different name. None adds a new owner-state label (§5.2 stays
+retired). A lane circuit-parked past its `GSP_ON_LIMIT=wait` interval
+remains deliberately excluded (Skeptic SLIMMER, 2026-12-18): it has no
+PR-keyed write site this unit owns — the park write lives in
+`libexec/gsp-circuit`, out of scope per ENS-GSP-QUOTA-001 — so a
+parked-lane notification, if ever wanted, belongs to the specification
+that owns that write, keyed by lane tag, not bolted onto this unit's
+PR-keyed dedup.
+*Acceptance:* a fixture covering each of the four triggers evaluates
+exactly once per trigger; an unlisted condition evaluates none. For
+the lane-end trigger: with a shim hook set, exactly one fire per lane
+end; with `GSP_NOTIFY_HOOK` unset, nothing is sent and the observer's
+record still lands.
 
 **FR-015.** Retired, 2026-12-18 — folded into FR-016 below.
 
@@ -538,16 +557,24 @@ failover, only fail-safe", "The outbox") — that mechanism queues and
 replays a *GitHub* post when GitHub itself is down, and no call in
 this trigger's send path ever reaches GitHub. Routing this log
 through the outbox was considered (Skeptic ask-mode, ask
-bb07c74fca7d) and not taken for that reason.
+bb07c74fca7d) and not taken for that reason. The lane-end trigger
+dedups through this same log, on this same key: `pr` is the PR number
+where the lane names one, `trigger` is `lane-end`, and the lane tag
+stands in for `head`, the one slot a lane-end event has no PR head to
+fill. This is the existing key's shape, not a second dedup rule for
+one trigger.
 *Acceptance:* a fixture sends once per new key and suppresses a
-repeated key, for each of the three triggers; the log is absent
+repeated key, for each of the four triggers; the log is absent
 until the first send.
 
 **FR-017.** Delivery is one primitive: an executable named by
 `GSP_NOTIFY_HOOK`, unset by default. When set, it receives only the PR
 number, title, trigger and URL. A non-zero exit, a missing hook or a
 timeout is logged and MUST NOT fail or delay the command that fired
-it.
+it. For the lane-end trigger, `trigger` is `lane-end`; the PR number,
+title and URL fields are populated when the lane names a PR and left
+absent when it does not. No field changes name and no fifth field is
+added for this trigger.
 *Acceptance:* a fixture with no `GSP_NOTIFY_HOOK` sends nothing; a
 fixture whose hook exits 1 or hangs past a bounded timeout still lets
 the caller exit 0.
@@ -638,3 +665,12 @@ works from WSL2, local configuration only), so a second built-in path
 would be an unjustified dependency. An owner who wants a hosted broker
 writes a one-line hook script that calls it; this document specifies
 the hook's three-field contract, not that script.
+
+### 10.4 The implementation consequence of the fourth trigger
+
+FR-014's lane-end trigger is implemented in `libexec/gsp-observe`, not
+here: the implementing PR (#290) adds the one `GSP_NOTIFY_HOOK` fire
+FR-014 and FR-017 describe, and replaces `tests/observe`'s FR-012
+"primitive absent" tripwire with the shim-hook acceptance test FR-014
+now requires. This document specifies the trigger and its dedup and
+payload fit; it adds no line to `libexec/gsp-observe` itself.
