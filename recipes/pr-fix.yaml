@@ -1,4 +1,4 @@
-version: 1.5.0
+version: 1.6.0
 title: PR Fixer
 description: Address reviewer findings on a PR branch, run the gates, push, and report. Never merges. Standard tier (Claude ACP Sonnet, 1M context); escalates to Opus on demand.
 extensions:
@@ -195,7 +195,17 @@ instructions: |
        4. Do not change a severity by refusing. A refusal disposes of a
           finding at the severity the reviewer gave it; re-grading a
           BLOCKER as advisory is not a refusal. Only the next reviewer's
-          acceptance moves a BLOCKER/MAJOR to `wontfix`.
+          acceptance moves a BLOCKER/MAJOR to `wontfix`. You MAY CONTEST
+          a grade you believe is wrong, but only as an evidenced
+          `refused` line in one of the four forms above - which are also
+          accepted when the evidence argues the grade itself rather than
+          the finding's existence - and never by writing a different
+          severity in the round comment or anywhere else
+          (ENS-GSP-CONT-001 FR-029). A contest is settled by the next
+          reviewer, and accepting it moves the finding to `wontfix` at
+          its ORIGINAL severity: nothing re-grades a BLOCKER to MINOR by
+          a contest succeeding, and this rule is not an exception to
+          itself.
        5. Do not add code only to satisfy a reviewer. Add it when a reader
           or a caller needs it; where only a zero-context reviewer would,
           record an `owner` line, not a change.
