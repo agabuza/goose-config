@@ -6,9 +6,10 @@ override and no inline shell function.
 
 These are the orchestrator's own defaults made explicit. Writing them
 down is the point: a lane that relies on a default cannot be read back
-from its env file. Both paths are on the Linux filesystem on purpose:
-a checkout on the Windows drive (`/mnt/c`, 9p) made `pnpm test` time out
-in review worktrees (measured 2026-12-13: 111 s there against 9 s here).
+from its env file. All three paths are on the Linux filesystem on
+purpose: a checkout on the Windows drive (`/mnt/c`, 9p) made `pnpm test`
+time out in review worktrees (measured 2026-12-13: 111 s there against
+9 s here).
 
 Two subscriptions are live as of 2026-11-09: Claude (`claude-acp`) and
 Codex (`chatgpt_codex`). The DashScope platform is gone, so every rung
@@ -27,7 +28,9 @@ Goose's keychain.
 export GSP_REPO=agabuza/ensans-storefront
 # the checkout lanes take their worktrees from
 export GSP_MAIN=$HOME/work/repos/ensans-storefront
-# review worktrees, parked beside the main checkout and not inside it
+# where lanes park their worktrees, the dirname of GSP_MAIN made explicit
+export GSP_WORKTREES=$HOME/work/repos
+# review clones, one per PR, outside the checkout and its worktrees
 export GSP_REVIEWS=$HOME/work/ensans-prs
 # the default cache, kept separate from the goose-config one
 export GSP_CACHE=$HOME/.cache/gsp
