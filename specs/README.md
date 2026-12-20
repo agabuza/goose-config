@@ -159,6 +159,14 @@ its directory's `decisions/`; its history is in `changes/`.
   retrospective scoped to one repository that claims only what the
   per-call token ledger measures. Read it before changing a judging
   role's rung, or before adding a field to `libexec/models.json`.
+- **ENS-GSP-CFREE-001** (Proposed) — `features/conflict-free-corpus/`
+  `GSP_CONFLICT_FREE_CORPUS_SPECIFICATION.md`: Removes the five causes
+  that make two unrelated PRs conflict: tracked generated state, a
+  verdict tied to an exact head, line-number code citations, hand-kept
+  per-unit lists, and the merge stack the freeze guard forces. Read it
+  before committing a generated file, before citing code by line,
+  before adding a list with one entry per unit, or before changing
+  what `gsp state write` writes.
 
 ## 3. House rules
 

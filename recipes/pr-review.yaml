@@ -1,4 +1,4 @@
-version: 2.10.0
+version: 2.11.0
 title: PR Reviewer
 description: Review a GitHub PR against its governing specification and the repo house rules. Read-only, concise, round-budgeted. ENS-WORKFLOW-001 §2 step 6 (implementation round). Peer tier by default (Codex and DashScope rotate).
 extensions:
@@ -159,7 +159,7 @@ parameters:
     input_type: string
     requirement: optional
     default: "none"
-    description: Round >= 2 only - the case file's unsettled ids (FR-008)
+    description: Round >= 2 - the unsettled ids (FR-008), then FR-026's fix diff
   - key: prose_rule
     input_type: string
     requirement: optional
@@ -211,7 +211,9 @@ instructions: |
      ENS-WORKFLOW-001 FR-004a's sense. You MAY reopen such a finding ONCE,
      naming that round and that fact; it keeps its id, its severity and
      nothing outside `findings[]`. Reopening one
-     a second time on this ground is not permitted.
+     a second time on this ground is not permitted. SCOPED ROUND (FR-026):
+     where that block ends in a FIX DIFF section, mark each unsettled id
+     `<id> - ADDRESSED` or `<id> - NOT ADDRESSED` against it, not re-raised.
   3. The diff: `rtk gh pr diff <pr>` in full on round 1; where the previous
      reviewed SHA below is an ancestor of HEAD, `git diff <that sha>..HEAD`
      plus the round responses. The case file below is an index, not evidence.
@@ -289,9 +291,7 @@ prompt: |
   {{ severity_rubric | indent(2) }}
 
   Required reading: {{ reading | indent(2) }}
-  Focus: {{ focus }}
-  Previous reviewed SHA: {{ previous_reviewed_sha }}
-  Case file: {{ case_file }}
+  Focus: {{ focus }} / SHA: {{ previous_reviewed_sha }} / case: {{ case_file }}
 
   UNSETTLED FROM EARLIER ROUNDS (stable ids; "none" on round 1):
   {{ prior_findings | indent(2) }}

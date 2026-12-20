@@ -78,14 +78,18 @@ ok
 python3 - "$REG" <<'PY' || fail "FR-001 field set / types"
 import json, sys
 # ENS-GSP-INDEP-001 FR-002: the eighth field. ENS-GSP-TELE-001 FR-028:
-# the ninth through twelfth. This suite owns the registry's shape, so it
-# keeps owning it - the type and the non-emptiness are asserted here as
-# well as in the lint, which is what pins the set independently of it.
+# the ninth through twelfth. ENS-GSP-JUDGE-001 FR-001: the two cost
+# fields, which are REQUIRED where FR-028's four are optional. This
+# suite owns the registry's shape, so it keeps owning it - the type and
+# the non-emptiness are asserted here as well as in the lint, which is
+# what pins the set independently of it.
 FIELDS = {"tier", "rate_known", "cost_per_1m_input", "cost_per_1m_output",
           "cost_per_1m_cache_read", "served_on_plan", "cost_source",
           "family", "list_price_per_1m_input", "list_price_per_1m_output",
-          "list_price_per_1m_cache_read", "list_price_source"}
+          "list_price_per_1m_cache_read", "list_price_source",
+          "cost_tier", "cost_multiplier"}
 TIERS = {"FRONTIER", "HEAVY", "STANDARD", "ECONOMY", "LOCAL"}
+COST_TIERS = {"FREE", "LOW", "MID", "HIGH", "UNPRICED"}
 reg = json.load(open(sys.argv[1], encoding="utf-8"))
 assert reg, "registry is empty"
 for key, e in reg.items():
@@ -104,6 +108,21 @@ for key, e in reg.items():
     assert (src is None) == (not e["rate_known"]), key
     assert src is None or (isinstance(src, str) and src.strip()), key
     assert isinstance(e["family"], str) and e["family"].strip(), key
+    # ENS-GSP-JUDGE-001 FR-001: the cost ranking and the quota weight.
+    # The two enums overlap in no value, which is asserted here rather
+    # than only read from the two constants above.
+    assert not (COST_TIERS & TIERS), sorted(COST_TIERS & TIERS)
+    assert e["cost_tier"] in COST_TIERS, (key, e["cost_tier"])
+    cm = e["cost_multiplier"]
+    if e["cost_tier"] == "UNPRICED":
+        assert cm is None, (key, cm)
+        assert e["rate_known"] is False, key
+    else:
+        assert isinstance(cm, (int, float)) and not isinstance(cm, bool), \
+            (key, cm)
+        assert cm >= 0, (key, cm)
+    if e["cost_tier"] == "FREE":
+        assert cm == 0, (key, cm)
     # FR-028: a rate is a number or null, and the citation is non-null
     # if and ONLY if at least one rate is. The `rate_known` coupling
     # asserted above is deliberately not re-asserted here: a published
@@ -140,7 +159,8 @@ ok
 cat > "$T/reg-bad-true.json" <<'EOF'
 {"p/m": {"tier": "STANDARD", "rate_known": true, "cost_per_1m_input": null,
   "cost_per_1m_output": 1, "cost_per_1m_cache_read": 1,
-  "served_on_plan": true, "family": "fx",
+  "served_on_plan": true, "family": "fx", "cost_tier": "LOW",
+  "cost_multiplier": 1.0,
   "cost_source": "vendor page 2026-10-01"}}
 EOF
 python3 "$MODELS" --registry "$T/reg-bad-true.json" lint >/dev/null 2>"$T/e1" \
@@ -151,7 +171,8 @@ grep -q 'rate_known is true but cost_per_1m_input is null' "$T/e1" \
 cat > "$T/reg-bad-false.json" <<'EOF'
 {"p/m": {"tier": "STANDARD", "rate_known": false, "cost_per_1m_input": 3,
   "cost_per_1m_output": null, "cost_per_1m_cache_read": null,
-  "served_on_plan": true, "cost_source": null, "family": "fx"}}
+  "served_on_plan": true, "cost_source": null, "family": "fx",
+  "cost_tier": "UNPRICED", "cost_multiplier": null}}
 EOF
 python3 "$MODELS" --registry "$T/reg-bad-false.json" lint >/dev/null 2>"$T/e2" \
   && fail "FR-001 accepted rate_known: false with a cost"
@@ -176,11 +197,13 @@ cat > "$T/reg-fr002.json" <<'EOF'
   "dashscope/qwen3.8-max": {"tier": "FRONTIER", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
-    "cost_source": null, "family": "fx"},
+    "cost_source": null, "family": "fx",
+  "cost_tier": "UNPRICED", "cost_multiplier": null},
   "ollama/qwen2.5-coder:14b": {"tier": "LOCAL", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
-    "cost_source": null, "family": "fx"}
+    "cost_source": null, "family": "fx",
+  "cost_tier": "UNPRICED", "cost_multiplier": null}
 }
 EOF
 cat > "$T/spec-fr002.json" <<'EOF'
@@ -210,11 +233,13 @@ cat > "$T/reg-shared.json" <<'EOF'
   "provider-a/shared-model": {"tier": "FRONTIER", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
-    "cost_source": null, "family": "fx"},
+    "cost_source": null, "family": "fx",
+  "cost_tier": "UNPRICED", "cost_multiplier": null},
   "provider-b/shared-model": {"tier": "ECONOMY", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
-    "cost_source": null, "family": "fx"}
+    "cost_source": null, "family": "fx",
+  "cost_tier": "UNPRICED", "cost_multiplier": null}
 }
 EOF
 cat > "$T/spec-shared.json" <<'EOF'
@@ -266,7 +291,16 @@ tele_recipes=$(cd "$repo/recipes" && ls *.yaml \
   | sed 's/\.yaml$//' | tr '\n' ' ')
 [[ -n $tele_recipes ]] || fail "FR-003 found no recipes to walk"
 mkdir -p "$T/cache" "$T/main"
+# ENS-GSP-JUDGE-001 FR-004: the registry is named EXPLICITLY, because
+# a cost ladder is expanded from it at the point ladder_for yields
+# rungs. Left to resolve on its own, bin/gsp would read
+# ~/.local/libexec/models.json - the INSTALLED copy, which on any host
+# that has not re-run `sync-goose-config --install` is the registry as
+# it was before this tree's. The eight judging recipes would then
+# contribute no rung at all and this walk would pass by having nothing
+# to check, which is the one way a lint can be worse than absent.
 env GSP_CACHE="$T/cache" GSP_MAIN="$T/main" GSP_DASHSCOPE=1 \
+    GSP_MODELS_LIB="$MODELS" GSP_MODELS_REGISTRY="$REG" \
     GOOSE_RECIPE_PATH="$repo/recipes" GSP_TELE_RECIPES="$tele_recipes default" \
     bash -euo pipefail -c 'source "$1"; source "$2"' _ "$TLIB" "$T/rungs.sh" \
     > "$T/rungs.txt" 2>"$T/rungs.err" \
@@ -323,7 +357,8 @@ cat > "$T/reg-fr005.json" <<'EOF'
 {"known-provider/known-model": {"tier": "HEAVY", "rate_known": true,
   "cost_per_1m_input": 1, "cost_per_1m_output": 2,
   "cost_per_1m_cache_read": 0, "served_on_plan": true,
-  "cost_source": "vendor pricing page, 2026-10-01", "family": "fx"}}
+  "cost_source": "vendor pricing page, 2026-10-01", "family": "fx",
+  "cost_tier": "LOW", "cost_multiplier": 1.0}}
 EOF
 cat > "$T/spec-fr005.json" <<'EOF'
 {"sessions": [
@@ -407,11 +442,13 @@ cat > "$T/reg-wide.json" <<'EOF'
   "known-provider/wide-model": {"tier": "FRONTIER", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
-    "cost_source": null, "family": "fx"},
+    "cost_source": null, "family": "fx",
+  "cost_tier": "UNPRICED", "cost_multiplier": null},
   "known-provider/small-model": {"tier": "ECONOMY", "rate_known": false,
     "cost_per_1m_input": null, "cost_per_1m_output": null,
     "cost_per_1m_cache_read": null, "served_on_plan": true,
-    "cost_source": null, "family": "fx"}
+    "cost_source": null, "family": "fx",
+  "cost_tier": "UNPRICED", "cost_multiplier": null}
 }
 EOF
 # 1,422,680,511,757 tokens: thirteen digits, which the old
@@ -636,15 +673,18 @@ cat > "$T/reg-acp.json" <<'EOF'
   "claude-acp/claude-sonnet-5[1m]": {"tier": "STANDARD",
     "rate_known": true, "cost_per_1m_input": 0, "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0, "served_on_plan": true,
-    "cost_source": "subscription", "family": "fx"},
+    "cost_source": "subscription", "family": "fx",
+    "cost_tier": "MID", "cost_multiplier": 2.0},
   "claude-acp/claude-opus-5[1m]": {"tier": "FRONTIER",
     "rate_known": true, "cost_per_1m_input": 0, "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0, "served_on_plan": true,
-    "cost_source": "subscription", "family": "fx"},
+    "cost_source": "subscription", "family": "fx",
+    "cost_tier": "HIGH", "cost_multiplier": 10.0},
   "chatgpt_codex/gpt-5.6-terra": {"tier": "STANDARD", "rate_known": true,
     "cost_per_1m_input": 0, "cost_per_1m_output": 0,
     "cost_per_1m_cache_read": 0, "served_on_plan": true,
-    "cost_source": "subscription", "family": "fx"}
+    "cost_source": "subscription", "family": "fx",
+    "cost_tier": "LOW", "cost_multiplier": 1.0}
 }
 EOF
 cat > "$T/spec-acp.json" <<'EOF'

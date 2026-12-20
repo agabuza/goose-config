@@ -340,7 +340,8 @@ cat > "$TF/reg16.json" <<'EOF'
 {"known-provider/fixture-model": {"tier": "STANDARD",
   "rate_known": false, "cost_per_1m_input": null,
   "cost_per_1m_output": null, "cost_per_1m_cache_read": null,
-  "served_on_plan": true, "cost_source": null, "family": "fx"}}
+  "served_on_plan": true, "cost_source": null, "family": "fx",
+  "cost_tier": "UNPRICED", "cost_multiplier": null}}
 EOF
 GOOSE_SESSIONS_DB="$TF/fr016.db" GSP_MODELS_REGISTRY="$TF/reg16.json" \
   GSP_CALIBRATION="$repo/libexec/gsp-calibration" \
@@ -628,23 +629,28 @@ awk -F'\t' '$3=="retro" && $5=="fail"' "$A24/incidents.log" | grep -q . \
 compgen -G "$A24/retro/*.md" >/dev/null \
   && fail "FR-024 a retro summary appeared for an empty response"; ok
 # A report past the cap is truncated BEFORE the call: the whole report
-# stays on disk at its full size, the copy handed over is within 20000
-# bytes. 500 ledger rows render past 30KB through retro_report.
-B24="$TF/c24b"; mkdir -p "$B24"; tf_led "$TF/led24b.tsv" 500
+# stays on disk at its full size, the copy handed over is within the
+# budget. ENS-GSP-JUDGE-001 FR-010 raises that budget from 20000 to
+# 120000 - the 20000 was sized for granite-agent's num_ctx 16384, and
+# §5.3 has taken the retro off that rung - so the fixture grows with it:
+# 2500 ledger rows render past 120KB through retro_report where 500
+# rendered past 30KB. The CAP is what moved; everything this case
+# asserts about it is what it always was.
+B24="$TF/c24b"; mkdir -p "$B24"; tf_led "$TF/led24b.tsv" 2500
 tf_retro "$B24" tf24b "$TF/led24b.tsv" > "$B24/out" 2>&1 \
   || fail "FR-024 the oversized fixture died: $(tail -20 "$B24/out")"
 TF_FULL=$(wc -c < "$B24/retro/tf24b.report")
-(( TF_FULL > 20000 )) \
+(( TF_FULL > 120000 )) \
   || fail "FR-024 the fixture report is only ${TF_FULL}B - it cannot \
-prove a 20000-byte cap"
+prove a 120000-byte cap"
 TF_HANDED=$(cat "$B24/handed.txt")
-(( TF_HANDED <= 20000 )) \
+(( TF_HANDED <= 120000 )) \
   || fail "FR-024 the retro was handed ${TF_HANDED}B, over the cap"
 (( TF_HANDED < TF_FULL )) \
   || fail "FR-024 the handed report was not truncated"; ok
 # The cap is the figure FR-024 names, in the tree, not only in a fixture.
-grep -q 'GSP_RETRO_REPORT_BYTES:-20000' "$repo/bin/gsp" \
-  || fail "FR-024 bin/gsp does not cap the retro report at 20000 bytes"
+grep -q 'GSP_RETRO_REPORT_BYTES:-120000' "$repo/bin/gsp" \
+  || fail "FR-024 bin/gsp does not cap the retro hand-off at 120000 bytes"
 ok
 # Every OTHER recipe's identical text still classifies `transient`:
 # classify_out is unchanged for them (ENS-GSP-LADR-001 FR-011), and the
@@ -756,7 +762,8 @@ cat > "$TF/reg21.json" <<'EOF'
 {"kp/km": {"tier": "STANDARD", "rate_known": false,
   "cost_per_1m_input": null, "cost_per_1m_output": null,
   "cost_per_1m_cache_read": null, "served_on_plan": true,
-  "cost_source": null, "family": "fx"}}
+  "cost_source": null, "family": "fx",
+  "cost_tier": "UNPRICED", "cost_multiplier": null}}
 EOF
 # FR-021: a role whose every row has a NULL cache read reports unknown,
 # never 0%; a role with two measured rows and one NULL reports the
@@ -823,11 +830,13 @@ cat > "$TF/reg22.json" <<'EOF'
 {"claude-acp/acp-model": {"tier": "FRONTIER", "rate_known": false,
    "cost_per_1m_input": null, "cost_per_1m_output": null,
    "cost_per_1m_cache_read": null, "served_on_plan": true,
-   "cost_source": null, "family": "fx"},
+   "cost_source": null, "family": "fx",
+  "cost_tier": "UNPRICED", "cost_multiplier": null},
  "chatgpt_codex/io-model": {"tier": "STANDARD", "rate_known": false,
    "cost_per_1m_input": null, "cost_per_1m_output": null,
    "cost_per_1m_cache_read": null, "served_on_plan": true,
-   "cost_source": null, "family": "fx"}}
+   "cost_source": null, "family": "fx",
+  "cost_tier": "UNPRICED", "cost_multiplier": null}}
 EOF
 cat > "$TF/spec22.json" <<'EOF'
 {"sessions": [{"id": "ac", "provider_name": "claude-acp"},

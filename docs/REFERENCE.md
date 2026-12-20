@@ -59,7 +59,8 @@ Opus 5.
 | **Heavy+**| Claude ACP (`claude-opus-5[1m]`) | cloud tokens | 1M-context research, planning, first-push implementation |
 | **Standard** | Claude ACP (`claude-sonnet-5[1m]`) | cloud tokens | fixing and spec-writing — roles an independent reviewer checks |
 | **Peer** | DashScope (`deepseek-v4-pro`, `qwen3.8-max`, `glm-5.2`) | pay-per-token | PR review; 1M-context implementation; spec authoring and fixing |
-| **Cheap** | Ollama `granite-agent` (local) | free        | analysing output, validating, cross-checking, GitHub churn, drafting comms |
+| **Judge** | Claude `claude-acp:LOW` | plan quota | judging, summarising |
+| **Cheap** | Ollama `granite-agent` | free | routing, triage, comms |
 
 **The Peer tier is assigned by fit, not by what is left (2026-09-15).** It used
 to sit at the bottom of every ladder as a floor — see "Why the DashScope floor
@@ -385,11 +386,11 @@ model, in a different working tree.
 | 5 | **Implementer / fixer** | `pr-fix` | Claude ACP `claude-opus-5[1m]` | the worktree holding the PR branch | Yes — commit + push only |
 | 5 | **PR body composer** | `prbody` | local `granite-agent` | none (tool-free) | No |
 | 6 | **Reviewer / auditor** | `pr-review` | Codex ACP `gpt-5.6-sol` | `ensans-prs/review-pr<N>`, detached at the PR head | **No** |
-| 7 | **Ready check** | `ready` | local `granite-agent` | none (tool-free) | No |
-| — | **Spec obligations** | `specscan` | local `granite-agent` | none (tool-free) | No |
-| — | **Workflow check** | `wfcheck` | local `granite-agent` | none (tool-free) | No |
-| — | **Claims cross-check** | `crosscheck` | local `granite-agent` | none (tool-free) | No |
-| — | **Test digest** | `testdigest` | local `granite-agent` | none (tool-free) | No |
+| 7 | **Ready check** | `ready` | `claude-acp:LOW` | none (tool-free) | No |
+| — | **Spec obligations** | `specscan` | `claude-acp:LOW` | none | No |
+| — | **Workflow check** | `wfcheck` | `claude-acp:LOW` | none | No |
+| — | **Claims cross-check** | `crosscheck` | `claude-acp:LOW` | none | No |
+| — | **Test digest** | `testdigest` | `claude-acp:LOW` | none | No |
 
 ### The front half was missing until 2026-08-28
 
@@ -1880,6 +1881,61 @@ A rung the ladder names but the registry does not — or names with
 Token Plan does not serve, discovered by a live `404 model_not_found` on every
 call rather than before merge.
 
+## Cost tiers and a scoped retrospective (ENS-GSP-JUDGE-001)
+
+`libexec/models.json` carries two fields beside `tier`:
+
+- **`cost_tier`** — one of `FREE`, `LOW`, `MID`, `HIGH`, `UNPRICED`. A COST
+  ranking, where `tier` is a CAPABILITY one. The two enums share no value, so
+  no reader can conflate them: both Sonnet entries sit at `tier: STANDARD` and
+  at different cost tiers, which is the whole reason the field exists.
+- **`cost_multiplier`** — relative **quota weight within one
+  provider's plan**, never money. That provider's cheapest
+  `served_on_plan` entry is `1.0` and every other served rung of the same
+  provider is expressed against it. It is not derived from any
+  `cost_per_1m_*` field and for a subscription entry it
+  cannot be: all three of those rates are `0` on every subscription entry, so
+  the derivation would return one number for three rungs. **A comparison
+  across providers is undefined** — a Codex Token Plan allowance and a Claude
+  subscription allowance are different things. `10.0` is not ten times the
+  money; `gsp-models lint` asserts ORDER, never magnitude.
+
+Today: `claude-acp` is `claude-sonnet-5` `LOW`/`1.0`, `claude-sonnet-5[1m]`
+`MID`/`2.0`, `claude-opus-5[1m]` `HIGH`/`10.0`; `chatgpt_codex` mirrors it with
+`gpt-5.6-luna`, `gpt-5.6-terra` and `gpt-5.6-sol`. Local models are `FREE`/`0`
+and every `rate_known: false` entry is `UNPRICED`/`null`.
+
+**The expansion.** `gsp-models cost-ladder <provider>:<cost_tier>` turns a cost
+ladder into ordinary `"<provider> <model>"` rungs: that provider's served
+entries at the named tier ordered by multiplier ascending, then the same
+provider's entries at the next tier up. It stops there — `MID` steps nowhere
+and a `HIGH` entry is refused at the entry as well as at the step, so no
+spelling of a cost ladder puts a judging role on a frontier rung. When every
+rung of one is unavailable the role is not escalated outside it: `retro` is
+skipped and its deterministic report stands alone, and any other of the eight
+refuses and names the rungs.
+
+**The retrospective is scoped.** `sessions.db` is one machine-wide file, and
+the retrospective's token query windowed on time alone — so both repositories'
+reports got every call on the host. The two 504-hour reports of 2026-12-15 are
+byte-identical in their `== token usage ==` block, 8,937 calls and 157,929,703
+input tokens each, while grouping the same calls by `sessions.working_dir`
+splits them 5,662 / 2,853 / 2. The attribution was already on disk and simply
+not joined. It is joined now: the per-command retrospective counts only the
+sessions its own run ledger recorded, and `gsp retro <hours>` counts only
+sessions whose `working_dir` is the repository root or under it. A call whose
+session resolves to no working directory is reported on its own line and
+attributed to no repository, and so is a pre-FR-015 run-ledger row whose
+session column is `-`.
+
+**And budgeted.** The model receives exactly two things and reads nothing else:
+the deterministic report, and a code-assembled digest of the session
+transcripts for those same sessions. One budget governs the hand-off, the
+existing `GSP_RETRO_REPORT_BYTES`, whose default is now **120,000** — the
+report is assembled first and the digest fills what is left, so the digest is
+cut first and a report at the budget leaves none of it. The whole report stays
+on disk at `$GSP_CACHE/retro/<label>.report` either way.
+
 ## Residual risk, stated plainly
 
 The push guard and the detached HEAD stop the reviewer touching the branch via
@@ -2053,9 +2109,21 @@ survives a spent subscription — and only then steps down in capability. The
 | `pr-fix`, `spec-write` | claude sonnet | **codex terra** | claude opus | dashscope qwen3.8-flash |
 | `spec-review`, `spec-verify`, `spec-draft` | codex terra | **claude sonnet** | codex luna | dashscope qwen3.8-max |
 | `spec-author`, `docs` | codex luna / terra | **claude sonnet** | codex terra | dashscope qwen3.8-flash |
-| local roles | ollama granite | codex luna | — | dashscope qwen3.7-plus |
+| judging roles | claude sonnet-5 | claude sonnet-5[1m] | — | — |
+| local | ollama granite | codex luna | — | dashscope deepseek-v4.1-flash |
 
 The local rung exists for Ollama being down, not for quota — granite has none.
+
+The eight **judging roles** — `ready`, `retro`, `testdigest`, `specscan`,
+`wfcheck`, `crosscheck`, `validate`, `repl` — name a COST TIER rather than a
+model (ENS-GSP-JUDGE-001 FR-004/FR-007), and their two rungs are whatever
+`claude-acp:LOW` expands to in `libexec/models.json`. There is no third rung
+and no frontier one: a cost ladder never yields a `cost_tier: HIGH` entry
+(FR-005), and when both rungs are unavailable the role is not escalated
+outside the ladder (FR-006) — `retro` is skipped and its deterministic report
+stands alone, and any other of the eight refuses and names the rungs. They
+ran on `ollama granite-agent` until 2026-12: measured over 27.0 days, 773 of
+773 `retro` rows on that rung failed, against a median input of 892 bytes.
 
 ### Why the DashScope floor exists
 

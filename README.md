@@ -43,7 +43,7 @@ In steps, each one a surface that exists:
 - Deterministic Python helpers in `libexec/`, none of which makes a
   model call.
 - Recipes in `recipes/`, one role prompt each, pinning a provider and
-  a model.
+  a model or naming a cost tier.
 - The Goose CLI as the agent runtime.
 - State in GitHub PRs, the `specs/` corpus, and `$GSP_CACHE`.
 
@@ -53,10 +53,14 @@ Four are configured in `config.yaml`: `chatgpt_codex`
 (`gpt-5.6-sol`), `claude-acp` (`claude-opus-5[1m]`), `dashscope`
 (`qwen3.8-max`) and `ollama` (`granite-agent`).
 
-Every recipe but `recipes/probe.yaml` pins a provider and a model, and
-the probe is handed the rung it is testing. The local
-`ollama`/`granite-agent` tier carries the mechanical roles, and
-`config.yaml` routes every delegated subagent there. Seven recipes pin
+Nine recipes carry no provider/model pin. `recipes/probe.yaml` is
+handed the rung it is testing, and the eight judging and summarising
+recipes name the cost tier `claude-acp:LOW` and let the ladder pick the
+rung from `libexec/models.json` (ENS-GSP-JUDGE-001 FR-007). Every other
+recipe pins a provider and a model. The local `ollama`/`granite-agent`
+tier carries the mechanical roles that are left - routing, triage,
+comms and `gh` churn - and `config.yaml` routes every delegated
+subagent there. Seven recipes pin
 `chatgpt_codex` at rung 0; the two env profiles under
 `skills/gsp-operator/references/` override all of them but
 `spec-verify` and `spec-paraphrase` onto `claude-acp`. `dashscope` is

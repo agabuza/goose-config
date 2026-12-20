@@ -162,6 +162,10 @@ cat > "$K/bin/io" <<'EOF'
 case "${1:-}" in
   head)  printf '%s\n' "${IO_HEAD:-}" ;;
   fetch) exit 1 ;;
+  post)
+    # $5 is the findings file post_review hands over.
+    if [[ -n ${IO_POST_OUT:-} ]]; then cp "$5" "$IO_POST_OUT"; exit 0; fi
+    exit 1 ;;
   *) exit 1 ;;
 esac
 EOF
@@ -879,8 +883,10 @@ gspr() {
       GOOSE_RECIPE_PATH="$repo/recipes" \
       GSP_READING="${GSP_READING:-recipe}" \
       GH_BODY="${GH_BODY:-fixture body}" \
-      GSP_NO_POST=1 GSP_TRANSPARENT=1 GSP_NO_FALLBACK=1 \
-      GOOSE_SAY="$K/verdict.txt" GOOSE_SAY_JSON="$K/verdict-json.txt" \
+      GSP_NO_POST="${GSP_NO_POST:-1}" GSP_TRANSPARENT=1 \
+      GSP_NO_FALLBACK=1 \
+      GOOSE_SAY="$K/verdict.txt" \
+      GOOSE_SAY_JSON="${GOOSE_SAY_JSON:-$K/verdict-json.txt}" \
       GOOSE_ARGV="$cache/goose.argv" \
       GH_CALLS="$cache/gh.calls" \
       GH_BRANCH="${GH_BRANCH:-feat/fixture}" \
@@ -889,6 +895,12 @@ gspr() {
       GSP_GH_RETRIES=1 \
       bash "$repo/bin/gsp" "$@"
 }
+
+# Two of those are defaults rather than pins: a case that has to watch
+# `review)` actually POST (FR-032's ledger ordering) needs GSP_NO_POST=0,
+# and one that needs the reviewer to answer with something other than a
+# bare READY needs its own GOOSE_SAY_JSON. Every other caller inherits
+# exactly what it always did - no post, and the shared READY envelope.
 
 # gspq <cache> <args...> : gspr with FR-014's commits-behind check
 # switched off. Everything from FR-008 down runs after the fixture `dev`
@@ -1376,11 +1388,51 @@ for f in alive:
     assert f["clause"] in text, (f["clause"], text)
 PY
 ok
-# `0` is unlimited, the convention GSP_SPECLOOP_MAX already set - but it
-# is also the largest raise there is, so FR-015 wants its reason.
+# FR-031/FR-033 (v1.0.8, OD-GSP-CONT-001-006, §7 item 23): this PR is
+# now PARKED - a cap is spent with an open finding outstanding - so
+# FR-015's general pair no longer reaches it, however well reasoned.
+rc=0
 GSP_CASE_ROUND_CAP=0 GSP_CASE_ROUND_CAP_REASON="unlimited, on purpose" \
-  gspq "$c10" review 7 >"$c10/out0" 2>&1 \
-  || fail "FR-010 GSP_CASE_ROUND_CAP=0 is not unlimited"; ok
+  gspq "$c10" review 7 >"$c10/out0" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] \
+  || fail "FR-031 a reasoned FR-015 raise passed the convergence stop"; ok
+grep -q 'round-cap-grant' "$c10/out0" \
+  || fail "FR-031 the refusal does not name FR-033's own grant: \
+$(cat "$c10/out0")"; ok
+# `0` is unlimited, the convention GSP_SPECLOOP_MAX already set - but it
+# is also the largest raise there is, so FR-015 wants its reason. Proved
+# on a PR that is NOT parked (every finding settled), because FR-031's
+# own stop is what retires the general pair, and only there.
+c10u="$K/c-fr010u"; mkdir -p "$c10u"
+for n in 1 2 3; do
+  round "$c10u" 7 "$n" <<EOF
+## Verdict
+\`ISSUES: 1\`
+
+## Findings
+
+### F1 - MINOR - an advisory finding every round repeated
+- **Where:** \`bin/gsp:7\`
+- **Rule:** FR-010
+- **What:** advisory after round $n.
+EOF
+done
+PATH="$K/bin:$PATH" GH_FAIL=1 kc "$c10u" 7 build --repo f/r >/dev/null 2>&1
+python3 - "$c10u/case/pr7.json" <<'PY' || fail "FR-015 settled fixture"
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+for f in d["findings"]:
+    f["status"] = "wontfix"
+json.dump(d, open(p, "w", encoding="utf-8"), indent=2)
+PY
+rc=0; gspq "$c10u" review 7 >"$c10u/capped" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] \
+  || fail "FR-010 the settled fixture is not at its cap (exit $rc)"; ok
+GSP_CASE_ROUND_CAP=0 GSP_CASE_ROUND_CAP_REASON="unlimited, on purpose" \
+  gspq "$c10u" review 7 >"$c10u/out0" 2>&1 \
+  || fail "FR-010 GSP_CASE_ROUND_CAP=0 is not unlimited: \
+$(tail -20 "$c10u/out0")"; ok
 GSP_CASE_ROUND_CAP=notanumber gspq "$c10" review 7 >"$c10/outbad" 2>&1 \
   && fail "FR-010 a non-integer cap was accepted"
 grep -q 'GSP_CASE_ROUND_CAP must be a non-negative' "$c10/outbad" \
@@ -1949,6 +2001,626 @@ PY
   ok
 fi
 
+# --- FR-026..FR-033: convergence-scoped re-review and the deferred
+#     ledger (v1.0.8, widened v1.0.9, defaults registered v1.0.10) ------
+# The two provisional defaults (OD-GSP-CONT-001-007) live in both files
+# and must agree, exactly as FR-010's round cap already must.
+[[ $(sed -n 's/^DEFAULT_CHURN_CAP = \([0-9]*\).*/\1/p' "$KC") == 2 ]] \
+  || fail "FR-030 libexec/gsp-case DEFAULT_CHURN_CAP is not 2"; ok
+[[ $(sed -n 's/^CASE_CHURN_CAP_DEFAULT=\([0-9]*\).*/\1/p' \
+       "$repo/bin/gsp") == 2 ]] \
+  || fail "FR-030 bin/gsp CASE_CHURN_CAP_DEFAULT is not 2"; ok
+[[ $(sed -n 's/^DEFAULT_SCOPED_DIFF_LIMIT = \([0-9]*\).*/\1/p' "$KC") \
+     == 150 ]] \
+  || fail "FR-026 DEFAULT_SCOPED_DIFF_LIMIT is not 150"; ok
+[[ $(sed -n 's/^CASE_SCOPED_DIFF_LIMIT_DEFAULT=\([0-9]*\).*/\1/p' \
+       "$repo/bin/gsp") == 150 ]] \
+  || fail "FR-026 bin/gsp CASE_SCOPED_DIFF_LIMIT_DEFAULT is not 150"; ok
+
+# scoped_head <lines> <pr> : a PR head off $DEV0 whose diff from $DEV0 is
+# exactly <lines> insertions, published at refs/pull/<pr>/head. The fix
+# diff FR-026 measures is that range, which is also what `review)`
+# measures once IO_HEAD names $DEV0 as the previously reviewed head.
+scoped_head() {
+  local n=$1 pr=$2 j
+  git -C "$FR/seed" checkout -q -B "scoped$pr" "$DEV0"
+  : > "$FR/seed/scoped$pr.txt"
+  for (( j = 0; j < n; j++ )); do
+    printf 'line %s\n' "$j" >> "$FR/seed/scoped$pr.txt"
+  done
+  git -C "$FR/seed" add "scoped$pr.txt"
+  git -C "$FR/seed" commit -qm "scoped fixture for pr$pr"
+  SCOPED_OID=$(git -C "$FR/seed" rev-parse HEAD)
+  git -C "$FR/seed" push -q -f origin "HEAD:refs/pull/$pr/head"
+  git -C "$FR/seed" checkout -q dev
+}
+
+# twoopen <cache> <pr> : a case file with two open findings, one at the
+# path the fix diff touches and one far away from it.
+twoopen() {
+  python3 - "$1/case/pr$2.json" "$2" <<'PY'
+import json, os, sys
+p, pr = sys.argv[1], int(sys.argv[2])
+os.makedirs(os.path.dirname(p), exist_ok=True)
+json.dump({"pr": pr, "last_reviewed_sha": "", "deferred": [],
+           "churn_rounds": [], "decisions": [],
+           "findings": [
+               {"id": "F-aaaaaa", "severity": "BLOCKER", "status": "open",
+                "first_round": 1, "last_seen": 1, "new_scope": False,
+                "clause": "FR-026", "where": "scoped%d.txt:3" % pr,
+                "what": "inside the fix diff"},
+               {"id": "F-bbbbbb", "severity": "MINOR", "status": "open",
+                "first_round": 1, "last_seen": 1, "new_scope": False,
+                "clause": "FR-026", "where": "README.md:1",
+                "what": "outside the fix diff"}]},
+          open(p, "w", encoding="utf-8"), indent=2)
+PY
+}
+
+# FR-026, first acceptance: 40 changed lines, under the 150-line limit.
+# The round gets the diff and the ADDRESSED/NOT-ADDRESSED contract, and
+# does NOT fall back to a full round.
+scoped_head 40 26
+c26="$K/c-fr026"; newcache "$c26"
+round "$c26" 26 1 <<'EOF'
+## Verdict
+`ISSUES: 2`
+
+## Findings
+none
+EOF
+twoopen "$c26" 26
+IO_HEAD="$DEV0" GH_HEAD_OID="$SCOPED_OID" \
+  gspq "$c26" review 26 >"$c26/out" 2>&1 \
+  || fail "FR-026 the scoped round failed: $(tail -25 "$c26/out")"; ok
+[[ -r "$c26/pr26-round2.scope" ]] \
+  || fail "FR-026 round 2 wrote no scope file"; ok
+grep -qx 'scoped26.txt' "$c26/pr26-round2.scope" \
+  || fail "FR-026 the scope file does not name the changed path: \
+$(cat "$c26/pr26-round2.scope")"; ok
+# FR-026: the diff rides in FR-008's own feed, which is §3's "round >= 2
+# input contract" - pr-review.yaml sits exactly on ENS-GSP-PROSE-001
+# FR-011's 300-line ceiling, so there is no 14th parameter to put it in.
+FD=$(param_of "$c26/goose.argv" prior_findings) \
+  || fail "FR-026 the scoped round passed no prior_findings"
+grep -q 'FIX DIFF since' <<<"$FD" \
+  || fail "FR-026 the feed carries no FIX DIFF section: $FD"; ok
+grep -q 'scoped26.txt' <<<"$FD" \
+  || fail "FR-026 the FIX DIFF section carries no diff: $FD"; ok
+grep -q 'F-aaaaaa' <<<"$FD" \
+  || fail "FR-026 the scoped feed dropped its own unsettled ids: $FD"; ok
+grep -q 'convergence-scoped round' "$c26/out" \
+  || fail "FR-026 the run does not say the round was scoped"; ok
+# The instruction itself is the recipe's, not the shell's.
+grep -q 'NOT ADDRESSED' "$repo/recipes/pr-review.yaml" \
+  || fail "FR-026 pr-review.yaml carries no ADDRESSED/NOT-ADDRESSED rule"
+ok
+grep -q 'FIX DIFF' "$repo/recipes/pr-review.yaml" \
+  || fail "FR-026 pr-review.yaml names no FIX DIFF section"; ok
+# ENS-GSP-PROSE-001 FR-011: the ceiling this design exists to respect.
+[[ $(grep -c '' "$repo/recipes/pr-review.yaml") -le 300 ]] \
+  || fail "FR-026 recipes/pr-review.yaml is over its 300-line ceiling"; ok
+# FR-028: the scoped feed carries neither a `fixed` nor a `wontfix` id.
+# Rewritten from scratch, because the round above ended with FR-002's own
+# rebuild and the case file is now the replay's, not the fixture's.
+twoopen "$c26" 26
+python3 - "$c26/case/pr26.json" <<'PY' || fail "FR-028 fixture"
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+d["findings"][1]["status"] = "fixed"
+d["findings"].append({"id": "F-cccccc", "severity": "MINOR",
+                      "status": "wontfix", "first_round": 1,
+                      "last_seen": 1, "new_scope": False,
+                      "clause": "FR-028", "where": "README.md:2",
+                      "what": "settled"})
+json.dump(d, open(p, "w", encoding="utf-8"), indent=2)
+PY
+# The module itself, before the round rebuilds the file: FR-008's own
+# feed drops `wontfix` alone, the scoped one drops `fixed` as well.
+[[ $(kc "$c26" 26 prior | grep -c .) -eq 2 ]] \
+  || fail "FR-028 the unscoped feed is not FR-008's own: \
+$(kc "$c26" 26 prior)"; ok
+[[ $(kc "$c26" 26 prior --scoped | grep -c .) -eq 1 ]] \
+  || fail "FR-028 the scoped feed still carries a settled id: \
+$(kc "$c26" 26 prior --scoped)"; ok
+: > "$c26/goose.argv"
+IO_HEAD="$DEV0" GH_HEAD_OID="$SCOPED_OID" \
+  gspq "$c26" review 26 >"$c26/out2" 2>&1 \
+  || fail "FR-028 the scoped round failed: $(tail -25 "$c26/out2")"; ok
+PRIOR=$(param_of "$c26/goose.argv" prior_findings) \
+  || fail "FR-028 the scoped round passed no prior_findings"
+grep -q 'F-aaaaaa' <<<"$PRIOR" \
+  || fail "FR-028 the open id did not reach the scoped reviewer: $PRIOR"; ok
+grep -q '^F-bbbbbb' <<<"$PRIOR" \
+  && fail "FR-028 a 'fixed' id reached the scoped reviewer: $PRIOR"; ok
+grep -q 'F-cccccc' <<<"$PRIOR" \
+  && fail "FR-028 a 'wontfix' id reached the scoped reviewer: $PRIOR"; ok
+# FR-026, second acceptance: 200 changed lines, over the limit, so the
+# full round runs instead - unchanged from today's round >= 2 behaviour.
+scoped_head 200 27
+c27="$K/c-fr026b"; newcache "$c27"
+round "$c27" 27 1 <<'EOF'
+## Verdict
+`ISSUES: 2`
+
+## Findings
+none
+EOF
+twoopen "$c27" 27
+IO_HEAD="$DEV0" GH_HEAD_OID="$SCOPED_OID" \
+  gspq "$c27" review 27 >"$c27/out" 2>&1 \
+  || fail "FR-026 the full round failed: $(tail -25 "$c27/out")"; ok
+[[ ! -e "$c27/pr27-round2.scope" ]] \
+  || fail "FR-026 a 200-line diff was still scoped"; ok
+param_of "$c27/goose.argv" prior_findings | grep -q 'FIX DIFF' \
+  && fail "FR-026 a full round was still handed a fix diff"; ok
+grep -q 'over the' "$c27/out" \
+  || fail "FR-026 the run does not say why the round is a full one"; ok
+# The unsettled feed is still FR-008's own, line for line.
+[[ $(param_of "$c27/goose.argv" prior_findings | grep -c .) -eq 2 ]] \
+  || fail "FR-026 the full round's feed is not FR-008's own"; ok
+
+# FR-027: an out-of-diff finding lands in the ledger, never in the
+# record - unless it is a BLOCKER or a MAJOR (v1.0.9's widening).
+# Driven through the module directly: the deferral is a property of the
+# deterministic rebuild, and needs no review round to exercise.
+# defer_case <cache> <severity> : round 2 raises one in-diff MAJOR and
+# one out-of-diff finding at <severity>, with round 2 scoped to one path.
+defer_case() {
+  local c=$1 sev=$2
+  mkdir -p "$c"
+  round "$c" 7 1 <<'EOF'
+## Verdict
+`ISSUES: 0`
+
+## Findings
+none
+EOF
+  round "$c" 7 2 <<EOF
+## Verdict
+\`ISSUES: 2\`
+
+## Findings
+
+### F1 - MAJOR - the guard inside this fix diff is still wrong
+- **Where:** \`bin/gsp:7\`
+- **Rule:** FR-027
+- **What:** inside the diff.
+
+### F2 - $sev - an unrelated problem the fix never touched
+- **Where:** \`docs/REFERENCE.md:40\`
+- **Rule:** FR-027
+- **What:** outside the diff.
+EOF
+  printf 'bin/gsp\n' > "$c/pr7-round2.scope"
+  PATH="$K/bin:$PATH" GH_FAIL=1 kc "$c" 7 build --repo f/r >/dev/null 2>&1
+}
+c27a="$K/c-fr027-minor"; defer_case "$c27a" MINOR
+python3 - "$c27a/case/pr7.json" <<'PY' || fail "FR-027 MINOR deferral"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert len(d["findings"]) == 1, d["findings"]
+assert d["findings"][0]["severity"] == "MAJOR", d["findings"]
+assert len(d["deferred"]) == 1, d["deferred"]
+e = d["deferred"][0]
+assert e["severity"] == "MINOR", e
+assert e["reason"] == "outside this fix's scope", e
+assert "status" not in e, e
+PY
+ok
+for _s in BLOCKER MAJOR; do
+  _c="$K/c-fr027-$_s"; defer_case "$_c" "$_s"
+  python3 - "$_c/case/pr7.json" "$_s" <<'PY' \
+    || fail "FR-027 an out-of-diff $_s was deferred"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["deferred"] == [], d["deferred"]
+sev = [f["severity"] for f in d["findings"]]
+assert sev.count(sys.argv[2]) >= 1, (sev, sys.argv[2])
+PY
+  ok
+done
+unset _s _c
+# FR-027: a later round whose fix diff reaches its `where` promotes the
+# entry back into `findings` as an ordinary open item, under the id the
+# round that deferred it already minted.
+DID=$(python3 -c 'import json,sys
+print(json.load(open(sys.argv[1], encoding="utf-8"))["deferred"][0]["id"])' \
+  "$c27a/case/pr7.json")
+round "$c27a" 7 3 <<'EOF'
+## Verdict
+`ISSUES: 1`
+
+## Findings
+
+### F1 - MINOR - an unrelated problem the fix never touched
+- **Where:** `docs/REFERENCE.md:40`
+- **Rule:** FR-027
+- **What:** outside the diff.
+EOF
+printf 'docs/REFERENCE.md\n' > "$c27a/pr7-round3.scope"
+PATH="$K/bin:$PATH" GH_FAIL=1 kc "$c27a" 7 build --repo f/r >/dev/null 2>&1
+python3 - "$c27a/case/pr7.json" "$DID" <<'PY' \
+  || fail "FR-027 the deferred entry was not promoted back"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["deferred"] == [], d["deferred"]
+got = [f for f in d["findings"] if f["id"] == sys.argv[2]]
+assert got, [f["id"] for f in d["findings"]]
+assert got[0]["status"] == "open", got[0]
+assert got[0]["first_round"] == 2, got[0]
+PY
+ok
+
+# FR-030: a round raising a finding at a site an earlier round already
+# marked `fixed` is a churn round, counted on its own total.
+# churn_rounds <cache> <n> : rounds 1..n, each raising one BLOCKER at
+# the SAME path with wording of its own, so FR-003's matcher mints a
+# fresh id per round rather than re-matching one - which is exactly
+# FR-030's fixture shape, "a NEW finding at F1's own `where`".
+CHURN_TITLES=(
+  "the quota ladder rung never resets its own cooldown counter"
+  "an orphaned worktree survives every janitor sweep untouched"
+  "the telemetry column index addresses one field past the last"
+  "a parked breaker answers its probe before any backoff elapsed"
+)
+churn_rounds() {
+  local c=$1 n=$2 j
+  mkdir -p "$c"
+  for (( j = 1; j <= n; j++ )); do
+    round "$c" 7 "$j" <<EOF
+## Verdict
+\`ISSUES: 1\`
+
+## Findings
+
+### F1 - BLOCKER - ${CHURN_TITLES[$(( j - 1 ))]}
+- **Where:** \`bin/gsp:$(( 6 + j ))\`
+- **Rule:** FR-03$j
+- **What:** ${CHURN_TITLES[$(( j - 1 ))]}, at line $(( 6 + j )).
+EOF
+  done
+}
+# comments_rounds <out> <round>... : one `F1 - taken` round comment per
+# round named, so each of those rounds marks its own finding `fixed`.
+comments_rounds() {
+  local out=$1; shift
+  python3 - "$out" "$@" <<'CR'
+import json, sys
+cs = []
+for r in sys.argv[2:]:
+    cs.append({"body": "## Round %s addressed - abc1234\n"
+                       "F1 - taken - fixed it - bin/gsp:7\n" % r})
+json.dump({"comments": cs}, open(sys.argv[1], "w", encoding="utf-8"))
+CR
+}
+c30="$K/c-fr030"; churn_rounds "$c30" 2
+comments_rounds "$c30/comments.json" 1
+GH_COMMENTS_JSON="$c30/comments.json" PATH="$K/bin:$PATH" \
+  kc "$c30" 7 build --repo f/r >/dev/null 2>&1
+python3 - "$c30/case/pr7.json" <<'PY' || fail "FR-030 churn count"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["churn_rounds"] == [2], d["churn_rounds"]
+PY
+ok
+# A churn finding is an ordinary `open` finding: being churn changes
+# neither its severity, nor its id, nor its place in `findings`.
+python3 - "$c30/case/pr7.json" <<'PY' || fail "FR-030 churn finding shape"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["deferred"] == [], d["deferred"]
+r2 = [f for f in d["findings"] if f["first_round"] == 2]
+assert len(r2) == 1, d["findings"]
+assert r2[0]["severity"] == "BLOCKER" and r2[0]["status"] == "open", r2[0]
+PY
+ok
+
+# FR-030/FR-031: two churn rounds at a cap of 2 stop the loop before a
+# fourth `goose_run`, through FR-011's own mechanism and its exit 4.
+# Distinguishable from the round cap: at GSP_CASE_CHURN_CAP=1 the churn
+# cap is spent while the round total (2) is still inside the default 3.
+c30b="$K/c-fr030b"; churn_rounds "$c30b" 2
+comments_rounds "$c30b/comments.json" 1
+GH_COMMENTS_JSON="$c30b/comments.json" PATH="$K/bin:$PATH" \
+  kc "$c30b" 7 build --repo f/r >/dev/null 2>&1
+rc=0
+GSP_CASE_CHURN_CAP=1 gspq "$c30b" review 7 >"$c30b/out" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] \
+  || fail "FR-031 the churn cap did not stop the round (exit $rc)"; ok
+[[ ! -e "$c30b/goose.argv" ]] \
+  || fail "FR-031 a churn-capped round still made a model call"; ok
+grep -q 'churn' "$c30b/out" \
+  || fail "FR-031 the message does not name the churn cap: \
+$(cat "$c30b/out")"; ok
+[[ -r "$c30b/case/pr7-escalation.md" ]] \
+  || fail "FR-031 the churn cap wrote no escalation file"; ok
+grep -q 'Churn cap reached' "$c30b/case/pr7-escalation.md" \
+  || fail "FR-031 the escalation does not name which cap stopped the PR"; ok
+# The round cap itself is NOT what stopped it: 2 rounds against the
+# default 3 still has a round left.
+grep -q 'Rounds completed: 2. Cap: 3' "$c30b/case/pr7-escalation.md" \
+  || fail "FR-031 the escalation does not show the round cap unspent"; ok
+# ... and with the churn cap at its own default the same fixture runs.
+GSP_CASE_CHURN_CAP=2 gspq "$c30b" review 7 >"$c30b/ok" 2>&1 \
+  || fail "FR-030 one churn round against cap 2 was refused: \
+$(tail -20 "$c30b/ok")"; ok
+# A misspelt churn cap is a configuration error, never a silent stop.
+GSP_CASE_CHURN_CAP=nope gspq "$c30b" review 7 >"$c30b/bad" 2>&1 \
+  && fail "FR-030 a non-integer churn cap was accepted"
+grep -q 'GSP_CASE_CHURN_CAP must be a' "$c30b/bad" \
+  || fail "FR-030 bad churn-cap message: $(cat "$c30b/bad")"; ok
+
+# FR-031: the escalation file lists every deferred entry by id, clause
+# and reason, alongside the open and refused findings FR-011 already
+# listed.
+c31="$K/c-fr031"; defer_case "$c31" MINOR
+rc=0; gspq "$c31" review 7 >"$c31/r3" 2>&1 || rc=$?
+rc=0; gspq "$c31" review 7 >"$c31/out" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] || fail "FR-031 the cap did not stop the PR (exit $rc)"; ok
+python3 - "$c31/case/pr7.json" "$c31/case/pr7-escalation.md" <<'PY' \
+  || fail "FR-031 the escalation omits the deferred ledger"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+text = open(sys.argv[2], encoding="utf-8").read()
+assert d["deferred"], d
+for e in d["deferred"]:
+    assert e["id"] in text, (e["id"], text)
+    assert e["clause"] in text, (e["clause"], text)
+    assert e["reason"] in text, (e["reason"], text)
+PY
+ok
+
+# FR-032: `gsp case <pr>` renders the ledger as its own section, and the
+# READY comment appends one line per entry. Neither renders a section at
+# all when the ledger is empty.
+c32="$K/c-fr032"; defer_case "$c32" MINOR
+python3 - "$c32/case/pr7.json" <<'PY' || fail "FR-032 second entry"
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+e = dict(d["deferred"][0])
+e["id"] = "F-ffffff"
+e["where"] = "README.md:9"
+d["deferred"].append(e)
+json.dump(d, open(p, "w", encoding="utf-8"), indent=2)
+PY
+gspr "$c32" case 7 > "$c32/render" 2>&1 \
+  || fail "FR-032 gsp case failed: $(cat "$c32/render")"; ok
+grep -q 'F-ffffff' "$c32/render" \
+  || fail "FR-032 gsp case names no deferred entry: $(cat "$c32/render")"; ok
+[[ $(grep -c 'deferred' "$c32/render") -ge 2 ]] \
+  || fail "FR-032 gsp case has no labelled deferred section"; ok
+# The READY comment, through the one helper that posts it.
+cat > "$c32/ready.md" <<'EOF'
+## Verdict
+`READY`
+
+## Findings
+none
+EOF
+IO_POST_OUT="$c32/posted.md" gspr "$c32" post 7 "$c32/ready.md" \
+  >"$c32/post.out" 2>&1 \
+  || fail "FR-032 gsp post failed: $(tail -20 "$c32/post.out")"; ok
+grep -q 'F-ffffff' "$c32/posted.md" \
+  || fail "FR-032 the READY comment names no deferred entry: \
+$(cat "$c32/posted.md")"; ok
+grep -q "outside this fix's scope" "$c32/posted.md" \
+  || fail "FR-032 the READY comment carries no reason"; ok
+# Empty ledger, and nothing renders.
+c32b="$K/c-fr032b"; mkdir -p "$c32b"
+round "$c32b" 7 1 <<'EOF'
+## Verdict
+`READY`
+
+## Findings
+none
+EOF
+PATH="$K/bin:$PATH" GH_FAIL=1 kc "$c32b" 7 build --repo f/r >/dev/null 2>&1
+gspr "$c32b" case 7 > "$c32b/render" 2>&1 \
+  || fail "FR-032 gsp case failed on an empty ledger"; ok
+grep -q 'deferred' "$c32b/render" \
+  && fail "FR-032 an empty ledger still rendered a section"; ok
+cp "$c32b/pr7-round1.md" "$c32b/ready.md"
+IO_POST_OUT="$c32b/posted.md" gspr "$c32b" post 7 "$c32b/ready.md" \
+  >"$c32b/post.out" 2>&1 \
+  || fail "FR-032 gsp post failed: $(tail -20 "$c32b/post.out")"; ok
+grep -q 'gsp:deferred' "$c32b/posted.md" \
+  && fail "FR-032 an empty ledger still reached the READY comment"; ok
+# §3/FR-032: no cockpit file is touched by this amendment.
+git -C "$repo" diff --name-only main -- libexec/gsp-cockpit \
+  | grep -q . \
+  && fail "FR-032 ENS-GSP-COCKPIT-001's own surface was touched"; ok
+
+# FR-032, the ordering: the ledger the READY comment carries is THIS
+# round's own. The two cases above drive `gsp post` against a case file
+# that was already built, which is exactly the shape that let the
+# rebuild sit AFTER the post in `review)` - the round that first defers
+# a finding posted the previous round's (here, empty) ledger, and a PR
+# that reached READY on that round never carried the entry at all. This
+# case drives the whole round instead: a scoped round 2 (FR-026) whose
+# reviewer raises one out-of-diff MINOR (FR-027) and answers READY, with
+# posting switched on, and asserts the posted body names the entry the
+# same round deferred.
+scoped_head 40 32
+c32c="$K/c-fr032c"; newcache "$c32c"
+round "$c32c" 32 1 <<'EOF'
+## Verdict
+`ISSUES: 2`
+
+## Findings
+none
+EOF
+twoopen "$c32c" 32
+# The reviewer's own answer for this round: READY, one MINOR whose
+# `where` is nowhere near the fix diff. Built in Python for the same
+# reason verdict-json.txt above is - the envelope is one long line.
+printf '%s\n' "goose is ready" > "$c32c/verdict-defer.txt"
+python3 -c '
+import json
+print(json.dumps({
+    "schema_version": "1.0", "verdict": "READY", "blocking_count": 0,
+    "findings": [{"id": "F1", "severity": "MINOR",
+                  "summary": "an unrelated problem the fix never touched",
+                  "file": "docs/REFERENCE.md", "line": 40,
+                  "clause": "FR-027", "fix": "outside the diff."}],
+    "decisions": [], "coverage": []}))
+' >> "$c32c/verdict-defer.txt"
+GSP_NO_POST=0 IO_POST_OUT="$c32c/posted.md" \
+  GOOSE_SAY_JSON="$c32c/verdict-defer.txt" \
+  IO_HEAD="$DEV0" GH_HEAD_OID="$SCOPED_OID" \
+  gspq "$c32c" review 32 >"$c32c/out" 2>&1 \
+  || fail "FR-032 the scoped round failed: $(tail -25 "$c32c/out")"; ok
+[[ -r "$c32c/posted.md" ]] \
+  || fail "FR-032 the round posted nothing: $(tail -25 "$c32c/out")"; ok
+# The round deferred one finding, and the body it posted names it - by
+# the id the rebuild assigned, which is the whole point: the comment can
+# only carry that id if the rebuild ran before the post.
+python3 - "$c32c/case/pr32.json" "$c32c/posted.md" <<'PY' \
+  || fail "FR-032 the READY comment omits this round's own deferral"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+body = open(sys.argv[2], encoding="utf-8").read()
+assert len(d["deferred"]) == 1, d["deferred"]
+e = d["deferred"][0]
+assert e["where"] == "docs/REFERENCE.md:40", e
+assert "<!-- gsp:deferred -->" in body, body
+assert e["id"] in body, (e["id"], body)
+assert e["reason"] in body, (e["reason"], body)
+PY
+ok
+# FR-007 is unchanged by the order: the rebuild still records the head
+# this round reviewed, not the one the PREVIOUS round's marker names.
+python3 - "$c32c/case/pr32.json" "$SCOPED_OID" <<'PY' \
+  || fail "FR-032 the early rebuild lost FR-007's reviewed head"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["last_reviewed_sha"] == sys.argv[2], (d["last_reviewed_sha"],
+                                               sys.argv[2])
+PY
+ok
+
+# FR-033: the owner's narrow grant is the only raise past FR-031's stop.
+c33="$K/c-fr033"; churn_rounds "$c33" 3
+comments_rounds "$c33/comments.json" 1 2
+GH_COMMENTS_JSON="$c33/comments.json" PATH="$K/bin:$PATH" \
+  kc "$c33" 7 build --repo f/r >/dev/null 2>&1
+# Both caps are spent in the same round: 3 rounds against the default 3,
+# and churn rounds 2 and 3 against the default 2.
+python3 - "$c33/case/pr7.json" <<'PY' || fail "FR-033 coupled fixture"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["churn_rounds"] == [2, 3], d["churn_rounds"]
+alive = [f for f in d["findings"] if f["status"] in ("open", "refused")]
+assert alive, d["findings"]
+PY
+ok
+rc=0; gspq "$c33" review 7 >"$c33/parked" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] || fail "FR-033 the fixture is not parked (exit $rc)"; ok
+grep -q 'Round cap and churn cap reached' "$c33/case/pr7-escalation.md" \
+  || fail "FR-033 the park names only one of the two spent caps"; ok
+# `n` above 2 is refused, exactly as FR-015's own validation refuses its
+# equivalents, and leaves no row.
+grantcount() {
+  [[ -r "$1/incidents.log" ]] || { echo 0; return; }
+  awk -F'\t' '$3 == "round-cap" && $5 == "convergence-grant"' \
+    "$1/incidents.log" | grep -c . || true
+}
+rc=0
+gspq "$c33" review 7 --round-cap-grant 3 \
+  --round-cap-grant-reason "single-line typo fix" >"$c33/n3" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-033 a 3-round grant was accepted"; ok
+grep -q '1 to 2 rounds' "$c33/n3" \
+  || fail "FR-033 the refusal does not state the bound: $(cat "$c33/n3")"; ok
+[[ $(grantcount "$c33") -eq 0 ]] \
+  || fail "FR-033 a refused grant was logged"; ok
+# A grant with no reason is refused too.
+rc=0
+gspq "$c33" review 7 --round-cap-grant 2 >"$c33/noreason" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-033 an unreasoned grant was accepted"; ok
+[[ $(grantcount "$c33") -eq 0 ]] \
+  || fail "FR-033 an unreasoned grant was logged"; ok
+# FR-015's general pair is refused at this stop (OD-GSP-CONT-001-006).
+rc=0
+GSP_CASE_ROUND_CAP=6 GSP_CASE_ROUND_CAP_REASON="owner: one more round" \
+  gspq "$c33" review 7 >"$c33/fr015" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] \
+  || fail "FR-033 FR-015's general pair still reached a parked PR"; ok
+grep -q 'round-cap-grant' "$c33/fr015" \
+  || fail "FR-033 the FR-015 refusal does not name the grant"; ok
+# The grant itself: the round proceeds, exactly one row, and ONE grant
+# raises both caps when both were spent in the same round.
+gspq "$c33" review 7 --round-cap-grant 2 \
+  --round-cap-grant-reason "single-line typo fix" >"$c33/grant" 2>&1 \
+  || fail "FR-033 the grant was refused: $(tail -25 "$c33/grant")"; ok
+[[ -r "$c33/pr7-round4.md" ]] \
+  || fail "FR-033 the granted round ran no review"; ok
+[[ $(grantcount "$c33") -eq 1 ]] \
+  || fail "FR-033 want exactly 1 convergence-grant row, got \
+$(grantcount "$c33")"; ok
+awk -F'\t' '$5 == "convergence-grant"' "$c33/incidents.log" > "$c33/row"
+grep -q 'cap=+2' "$c33/row" \
+  || fail "FR-033 the row does not carry cap=+2: $(cat "$c33/row")"; ok
+grep -q 'single-line typo fix' "$c33/row" \
+  || fail "FR-033 the row does not carry the reason as given"; ok
+grep -q 'review pr#7' "$c33/row" \
+  || fail "FR-033 the row's subject lacks the role and the PR"; ok
+grep -q 'override' "$c33/row" \
+  && fail "FR-033 the grant was logged as FR-015's own override"; ok
+python3 - "$c33/case/pr7.json" <<'PY' || fail "FR-033 both caps raised"
+import json, sys
+g = json.load(open(sys.argv[1], encoding="utf-8"))["round_cap_grant"]
+assert g["rounds"] == 2 and g["churn"] == 2, g
+assert g["reason"] == "single-line typo fix", g
+PY
+ok
+# A grant where there is no stop to raise is refused, not recorded: a
+# raise wanted BEFORE the stop is FR-015's own pair, unchanged.
+c33b="$K/c-fr033b"; mkdir -p "$c33b"
+round "$c33b" 7 1 <<'EOF'
+## Verdict
+`ISSUES: 0`
+
+## Findings
+none
+EOF
+PATH="$K/bin:$PATH" GH_FAIL=1 kc "$c33b" 7 build --repo f/r >/dev/null 2>&1
+gspq "$c33b" review 7 --round-cap-grant 2 \
+  --round-cap-grant-reason "nothing to raise" >"$c33b/out" 2>&1 \
+  || fail "FR-033 a grant on an unparked PR halted the round: \
+$(tail -20 "$c33b/out")"; ok
+grep -q 'not parked' "$c33b/out" \
+  || fail "FR-033 the run does not say there was no stop to raise"; ok
+[[ $(grantcount "$c33b") -eq 0 ]] \
+  || fail "FR-033 a grant against no stop was logged"; ok
+# FR-029: a contest is an evidenced refusal, in both authoring recipes,
+# and never a severity written somewhere a round comment reads one.
+for _r in pr-fix spec-author; do
+  grep -q 'CONTEST' "$repo/recipes/$_r.yaml" \
+    || fail "FR-029 recipes/$_r.yaml carries no severity-contest rule"
+  grep -q 'ORIGINAL severity' "$repo/recipes/$_r.yaml" \
+    || fail "FR-029 recipes/$_r.yaml does not keep the original severity"
+  ok
+done
+unset _r
+# A refusal arguing the grade, citing a decision id, is one of FR-018's
+# own four evidence forms and is reported as evidenced.
+printf '## Round 2 addressed - abc1234\nF1 - refused - the BLOCKER'\
+' premise does not hold, see OD-GSP-CONT-001-002\n' > "$K/contest.md"
+kr "$K/contest.md" > "$K/contest.out"
+grep -q 'evidenced: F1' "$K/contest.out" \
+  || fail "FR-029 an evidenced grade contest was not accepted: \
+$(cat "$K/contest.out")"; ok
+# ... while a bare re-grade with no evidence is an unevidenced refusal,
+# exactly as FR-019 already treats one.
+printf '## Round 2 addressed - abc1234\nF1 - refused - this is really'\
+' a MINOR, not a BLOCKER\n' > "$K/regrade.md"
+kr "$K/regrade.md" > "$K/regrade.out"
+grep -q 'unevidenced: F1' "$K/regrade.out" \
+  || fail "FR-029 a bare re-grade was read as evidenced: \
+$(cat "$K/regrade.out")"; ok
+
 # --- `gsp case <pr>`: the read command (§3) --------------------------
 cse=$(gspq "$c10b" case 7 2>/dev/null) || fail "gsp case 7 failed"
 grep -q 'F-fedcba' <<<"$cse" || fail "gsp case does not list ids: $cse"; ok
@@ -2017,6 +2689,15 @@ for path in sorted(glob.glob(os.path.join(sys.argv[1], "*", "case",
         assert f["last_seen"] >= f["first_round"], (path, f)
     for x in d["decisions"]:
         assert set(x) == dwant, (path, set(x) ^ dwant)
+    # FR-027 (v1.0.8): the ledger's own shape - the identity fields a
+    # finding carries, plus `reason`, and deliberately no `status`.
+    for e in d.get("deferred") or []:
+        assert set(e) == (want - {"status"}) | {"reason"}, (path, set(e))
+        assert e["severity"] not in ("BLOCKER", "MAJOR"), (path, e)
+        assert e["reason"] == "outside this fix's scope", (path, e)
+    # FR-030: a churn total of its own, and only ever rounds >= 2.
+    for n in d.get("churn_rounds") or []:
+        assert isinstance(n, int) and n >= 2, (path, n)
     seen += 1
 assert seen >= 8, "only %d fixture case files were checked" % seen
 print("validated %d case files" % seen, file=sys.stderr)

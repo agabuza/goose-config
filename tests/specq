@@ -1377,8 +1377,18 @@ pq_steps=$(grep -c '"\$0" paraphrase' "$repo/bin/gsp" || true)
 [[ $pq_steps == 1 ]] \
   || fail "FR-017 item 5: $pq_steps bin/gsp lanes run paraphrase as a" \
           "step, want 1 (§6.11 FR-027's)"; ok
+# Materialised rather than piped straight into `grep`, for the reason
+# tests/freeze states at its own heading guard: under `pipefail` a
+# `grep -q` that matches early leaves `awk` with a SIGPIPE, the
+# pipeline then reports 141, and this case fails claiming the step is
+# in the wrong arm when it is exactly where it should be. The
+# `specreview)` block is 4,612 bytes and the match lands inside awk's
+# first 4,096-byte flush, so whether the race bites is down to which
+# process the scheduler runs next - it was observed red once in six
+# full-gate runs on an otherwise green tree.
 awk '$0 == "specreview)" { inblk = 1; next } inblk && /^[a-z]/ { exit }
-     inblk { print }' "$repo/bin/gsp" | grep -q '"\$0" paraphrase' \
+     inblk { print }' "$repo/bin/gsp" > "$PQ/specreview.block"
+grep -q '"\$0" paraphrase' "$PQ/specreview.block" \
   || fail "FR-017 item 5: the one paraphrase step is not in specreview)"; ok
 for pq_lane in define specnew specloop feature loop; do
   awk -v a="$pq_lane)" '$0 == a { inblk = 1; next }
