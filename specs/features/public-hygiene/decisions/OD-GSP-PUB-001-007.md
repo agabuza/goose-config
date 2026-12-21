@@ -8,9 +8,12 @@ supersedes: none
 enforced_by: ENS-GSP-PUB-001 FR-017 and FR-019
 revisit_when: a private name lands green on a runner
 ---
-**The call taken (delegated; accepted on merge, H-07).** Taken at the
-drafter's value under the owner's standing delegation and confirmed by
-the owner's merge of PR #302. No default changes.
+**Accepted: the term list lives outside the tree; CI runs the pattern
+half only.** On 2026-12-20 the owner was told, before merging, that
+merging PR #302 accepts the recommended default of each open
+question, and merged it; logged on the owner's behalf and confirmed by
+the owner's merge of this PR, which the owner may still withhold. No
+default changes.
 
 **The call taken.** The terms live in one untracked file outside every
 checkout —

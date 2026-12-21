@@ -8,10 +8,12 @@ supersedes: none
 enforced_by: none
 revisit_when: the owner needs the history itself to be clean
 ---
-**Accepted on merge of PR #302 (H-07): the tree is cleaned, history is
-not rewritten.** This record's status moves to `accepted`; the
-`Recommended:` below is that decision, not drafting advice. No default
-changes.
+**Accepted: the tree is cleaned, history is not rewritten.** On
+2026-12-20 the owner was told, before merging, that merging PR #302
+accepts the recommended default of each open question, and merged it;
+logged on the owner's behalf and confirmed by the owner's merge of
+this PR, which the owner may still withhold. The `Recommended:` below
+is that decision, not drafting advice. No default changes.
 
 **The question.** The history of this public repository already carries
 the downstream repository's name and the personal paths, and has done

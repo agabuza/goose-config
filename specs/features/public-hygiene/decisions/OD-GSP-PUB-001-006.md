@@ -8,9 +8,11 @@ supersedes: none
 enforced_by: ENS-GSP-PUB-001 FR-014 and FR-015
 revisit_when: a term the rule admits turns out to be unremovable
 ---
-**The call taken (delegated; accepted on merge, H-07).** Taken at the
-drafter's value under the owner's standing delegation and confirmed by
-the owner's merge of PR #302. No default changes.
+**Accepted: the four-family rule of §5.1.** On 2026-12-20 the owner was
+told, before merging, that merging PR #302 accepts the recommended
+default of each open question, and merged it; logged on the owner's
+behalf and confirmed by the owner's merge of this PR, which the owner
+may still withhold. No default changes.
 
 **The call taken.** A denied term is an identifier that resolves to a
 repository other than `agabuza/goose-config`, or to one person's

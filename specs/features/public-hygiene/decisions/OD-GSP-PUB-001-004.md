@@ -8,10 +8,12 @@ supersedes: none
 enforced_by: ENS-GSP-PUB-001 FR-007 and FR-008
 revisit_when: a second machine needs the same profile
 ---
-**Accepted on merge of PR #302 (H-07): `references/local/`, no
-automatic migration.** This record's status moves to `accepted`; the
-`Recommended:` below is that decision, not drafting advice. No default
-changes.
+**Accepted: `references/local/`, no automatic migration.** On
+2026-12-20 the owner was told, before merging, that merging PR #302
+accepts the recommended default of each open question, and merged it;
+logged on the owner's behalf and confirmed by the owner's merge of
+this PR, which the owner may still withhold. The `Recommended:` below
+is that decision, not drafting advice. No default changes.
 
 **The question.** The committed profile for the downstream repository
 leaves the tracked tree (FR-006). The owner asked where it goes, and

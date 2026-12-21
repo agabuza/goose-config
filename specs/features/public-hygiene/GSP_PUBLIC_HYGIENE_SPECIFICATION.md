@@ -1,19 +1,21 @@
 # GSP Public Repository Hygiene — No Other Repository, No Personal Path
 
 **Specification ID:** ENS-GSP-PUB-001
-**Status:** `Agreed` — `ENS-GSP-PUB-001-ADOPT` is `accepted`:
-decided_by the owner, dated 2026-12-21, on the basis of the owner's
-merge of PR #302 and the owner's instruction of 2026-12-21 to start
-the implementation; logged on the owner's behalf and confirmed by the
-owner's merge of this amendment. This corpus carries that gate as a
-decision record rather than as a register row, because FR-006 of
-ENS-GSP-CORPUS-001 leaves its README register-free (§0.3).
-`OD-GSP-PUB-001-001` is `accepted`, being the owner's own instruction
-of 2026-12-20. `OD-GSP-PUB-001-008` is `accepted` by merge of this PR
-(H-07). `OD-GSP-PUB-001-002` to `-007` are `accepted` at the default
-each record already recommends, ratified by the merge of PR #302
-(H-07).
-**Version:** 1.0.2
+**Status:** `Proposed` — `ENS-GSP-PUB-001-ADOPT` is `accepted` (owner,
+2026-12-21: the owner merged PR #302 and instructed that the
+implementation start; confirmed by merge of this PR, which the owner
+may still withhold). Implementation MAY begin once this specification
+merges. This corpus carries that gate as a decision record rather than
+as a register row, because FR-006 of ENS-GSP-CORPUS-001 leaves its
+README register-free (§0.3). `OD-GSP-PUB-001-001` is `accepted`, being
+the owner's own instruction of 2026-12-20. `OD-GSP-PUB-001-008` is
+`accepted` by merge of this PR (H-07). `OD-GSP-PUB-001-002` to `-007`
+are `accepted` at the default each record already recommends: on
+2026-12-20 the owner was told, before merging, that merging PR #302
+accepts the recommended default of each open question, and merged it;
+logged on the owner's behalf and confirmed by the owner's merge of
+this PR, which the owner may still withhold.
+**Version:** 1.0.3
 **Date:** 2026-12-21
 **Owners:** the repository owner — adoption, the adoption gate and
 delegated records of §0.4, all now `accepted`; no other approver.
@@ -32,7 +34,7 @@ through); ENS-GSP-HYG-001 (the recipe lint and hygiene name lists);
 ENS-GSP-PROSE-001 (FR-001 the prose rule, FR-003's word caps);
 ENS-GSP-CFREE-001 (open as PR #300; §0.3 states what happens if it
 merges first).
-**History:** see specs/changes/, newest v1.0.2
+**History:** see specs/changes/, newest v1.0.3
 
 ## 0. Document control and precedence
 
@@ -125,8 +127,8 @@ Six questions are the owner's and are now `accepted`:
 
 `OD-GSP-PUB-001-001` records what the owner already decided and is
 `accepted`. `OD-GSP-PUB-001-008` is `accepted` on merge under H-07.
-`OD-GSP-PUB-001-006` and `-007` are delegated calls, `accepted`, and
-listed here as the owner's to reverse.
+`OD-GSP-PUB-001-006` and `-007` are accepted at the default already
+recommended, and listed here as the owner's to reverse.
 
 ## 1. Executive decision
 
