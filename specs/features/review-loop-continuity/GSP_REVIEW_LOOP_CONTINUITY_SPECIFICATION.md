@@ -351,10 +351,10 @@ file's FR-001 schema gains no field.
 Also in scope, added by v1.0.6 (§4.6): naming the run states a
 `review`/`fix` round already passes through, implicitly, as one
 vocabulary (QUEUED/RUNNING/VERDICT/NOT_RUN/SUPERSEDED); `goose_run`'s
-return path at its ladder-exhaustion branch (bin/gsp:3220-3221), which
+return path at its ladder-exhaustion branch (bin/gsp:3882-3883), which
 gains one new sentinel alongside `GOOSE_LOCAL_RC`/`GOOSE_EMPTY_RC`; the
-two no-verdict call sites in `review)` (bin/gsp:7675-7682,
-7700-7708) and the equivalent gap in `fix)` (bin/gsp:8193), unified
+two no-verdict call sites in `review)` (bin/gsp:9079-9086,
+7700-7708) and the equivalent gap in `fix)` (bin/gsp:9615), unified
 onto one exit code; a supersession check in `review)` immediately
 before `post_review` is called; and a documented exit-code table for
 `loop`, `specloop`, `review` and `fix`. Reused without change: the nine
@@ -445,7 +445,7 @@ fixer-disposition step simply absent for that run.
 an earlier round, any status but `wontfix`) are the **same finding**, and
 keep the earlier one's `id`, when their `**Where:**` paths match exactly
 *and* their title-plus-`**Rule:**` token sets (stop-word-filtered, as
-`stop_if_repeats()` already does at bin/gsp:1357-1372) have a Jaccard overlap
+`stop_if_repeats()` already does at bin/gsp:4489-4504) have a Jaccard overlap
 `>= 0.4` — the exact constant and tokenisation `stop_if_repeats` already
 uses in production, applied to id assignment instead of round-level
 "nothing new" detection. Where one round's candidates could match more than
@@ -684,7 +684,7 @@ non-zero *before* any `goose_run` call, with a message naming
 ENS-WORKFLOW-001 §2.3 and the three-round budget it sets, and stating
 that a higher cap needs a stated reason. A missing reason is a
 configuration error, handled exactly as a non-numeric cap already is
-(bin/gsp:1827) — never a silent fall back to the default, which would
+(bin/gsp:5649) — never a silent fall back to the default, which would
 discard the operator's intent without saying so, and never a silent
 "cap reached", which would be indistinguishable from a loop that had
 honestly run out of budget.
@@ -805,7 +805,7 @@ the FR-004a sentence and the reopen-once limit, asserts each file's
 **FR-018.** `libexec/gsp-case refusals <file|->` reads one round comment
 (a path, or `-` for stdin), parses its disposition lines with the
 `RE_DISPOSITION` pattern the module already carries
-(libexec/gsp-case:86-88), and prints every `refused` id split into two
+(libexec/gsp-case:106-108), and prints every `refused` id split into two
 sets: the ids whose line carries evidence, and the ids whose line does
 not. H-02: the detection is Python, in the module that already parses
 this comment; `bin/gsp` plumbs the text in and reads the ids out.
@@ -815,7 +815,7 @@ matches at least one of:
 
 | Form | Example |
 |---|---|
-| `path:line` | `bin/gsp:2503`, `libexec/gsp-case:70` |
+| `path:line` | `bin/gsp:4538`, `libexec/gsp-case:73` |
 | requirement id | `FR-004a`, `ENS-WORKFLOW-001 FR-004a` |
 | decision id | `OD-GSP-CONT-001-002`, any `DEC-<id>` |
 | section ref | `§2.3`, `ENS-GSP-CONT-001 §4.2` |
@@ -845,7 +845,7 @@ openable, never that the citation supports the refusal. Judging that
 stays the next reviewer's job (FR-017).
 *Acceptance:* one case per row of the table above asserts the id lands
 in the evidenced set — `F1 - refused - already handled at
-bin/gsp:2503`, `F2 - refused - FR-004a reads the comment, not the
+bin/gsp:4538`, `F2 - refused - FR-004a reads the comment, not the
 commit`, `F3 - refused - settled by OD-GSP-CONT-001-002`,
 `F4 - refused - §2.3 budgets three rounds`. A prose-only line
 (`F5 - refused - this was intentional and the reviewer misread it`)
@@ -956,20 +956,20 @@ at each step; a second fixture walks NOT_RUN (ladder exhausted on
 `quota`, retries exhausted); a third walks SUPERSEDED (§FR-023's own
 fixture). No fixture reaches a sixth outcome.
 
-**FR-021.** `goose_run`'s ladder-exhaustion branch (bin/gsp:3220-3221)
+**FR-021.** `goose_run`'s ladder-exhaustion branch (bin/gsp:3882-3883)
 gains one new sentinel, `GOOSE_NOTRUN_RC`, alongside the existing
-`GOOSE_LOCAL_RC`/`GOOSE_EMPTY_RC` (bin/gsp:2313/2320) — the same
+`GOOSE_LOCAL_RC`/`GOOSE_EMPTY_RC` (bin/gsp:2717/2320) — the same
 reuse-a-numeric-sentinel convention, a value that collides with
 neither. It is returned, instead of the bare `1` every other case in
 that `case` statement already falls through to, when the LAST rung
 attempted classified as one of `quota`, `timeout`, `context`,
 `action_limit`, or `transient` — every class `classify_out` reports
 except `ok`, `auth`, `fail` and `local`. `local` keeps its own
-existing `GOOSE_LOCAL_RC` (bin/gsp:3189), returned from inside the
+existing `GOOSE_LOCAL_RC` (bin/gsp:3818), returned from inside the
 ladder walk and never from the exhaustion branch this FR changes, and
 FR-022 treats it as retryable at the call site on that sentinel
 instead. `auth` keeps its own existing `return 1` INSIDE `goose_run`
-(bin/gsp:3168); its CALLER maps that 1 onto FR-024's NOT_RUN
+(bin/gsp:3797); its CALLER maps that 1 onto FR-024's NOT_RUN
 disposition rather than exiting through it. A rejected credential is
 not a condition a retry can fix, and FR-022's retry exists for
 exactly the cases a wait or a fresh session can. `fail` — reached
@@ -1043,19 +1043,19 @@ total, `wait_for_provider` is never invoked, and the round resolves
 NOT_RUN naming `quota` and an attempt count of 1.
 
 **FR-023.** Before `review)` calls `post_review` (the call this guards,
-bin/gsp:7773), it reads the PR's
+bin/gsp:9204), it reads the PR's
 current head (`current_head "$pr"`) and compares it against the head
 the review clone was synced to for this round — `git -C "$REVIEW"
 rev-parse HEAD` immediately after `review_clone_sync`'s `checkout -f
---detach "refs/gsp/pr$pr"` (bin/gsp:6350), which is where FR-013's
+--detach "refs/gsp/pr$pr"` (bin/gsp:7615), which is where FR-013's
 per-round fetch (§4.3) actually lands HEAD on the PR head — captured
 once there, exported to this arm's scope, and carried to this
 comparison, not refetched. A mismatch resolves the round SUPERSEDED
 (FR-020): `post_review` is never called, `case_build` is never
 called for this round, the findings file this round already wrote
-(`$CACHE/pr$pr-round$r.md`, bin/gsp:7567) is RENAMED to
+(`$CACHE/pr$pr-round$r.md`, bin/gsp:8892) is RENAMED to
 `$CACHE/pr$pr-round$r.superseded`, which both preserves it and takes
-it out of `next_round`'s `.md` glob (bin/gsp:3719-3724) — the same
+it out of `next_round`'s `.md` glob (bin/gsp:4441-4446) — the same
 non-counting convention a `.failed.log` already gets — and both heads
 are named in it, and the command exits with FR-025's SUPERSEDED code
 naming `gsp review $pr` as the next action — the findings are never
@@ -1077,9 +1077,9 @@ code. A second fixture where the head is still
 `A` at the same point: assert `post_review` IS called and the round
 resolves VERDICT exactly as before this FR.
 
-**FR-024.** The schema-path `die5` call (bin/gsp:7675-7682), the
+**FR-024.** The schema-path `die5` call (bin/gsp:9079-9086), the
 markdown-path generic `die` call for the textually identical condition
-(bin/gsp:7700-7708), and `fix)`'s push-post-condition gap (bin/gsp:8193,
+(bin/gsp:9116-9124), and `fix)`'s push-post-condition gap (bin/gsp:9615,
 currently no distinct handling at all) are unified onto one shared
 NOT_RUN disposition and one shared exit code (FR-025 names it): each
 writes its round's `$CACHE/pr$pr-round$r.failed.log`-equivalent (`fix`

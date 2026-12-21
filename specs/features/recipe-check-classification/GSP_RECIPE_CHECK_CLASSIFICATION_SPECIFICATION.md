@@ -61,7 +61,7 @@ model is asked to decide.
   register — that register was deleted by CORPUS-001 FR-006.
 - **Constitution H-02** already requires that new parsing and comparison
   logic be Python under `libexec/` with a test under `tests/`
-  (`specs/constitution.md:15-18`). This unit applies that existing rule to
+  (`specs/constitution.md:20-23`). This unit applies that existing rule to
   a set of checks; it does not create a new one.
 
 ### 0.4 Adoption gate
@@ -249,10 +249,10 @@ The decisive piece of evidence for `ready`. Before the model is invoked,
   CACHED - no set comparison exists."
 
 That string is then handed to the model as the `gates` parameter, and
-`ready.yaml:46-52` asks the model to decide whether "the failing SET
+`ready.yaml:156-162` asks the model to decide whether "the failing SET
 compared against the baseline, not merely the count" is stated honestly.
 The model is therefore being asked to re-read arithmetic the shell has
-already done, and `ready.yaml:50-52` names the exact failure this is meant
+already done, and `ready.yaml:160-162` names the exact failure this is meant
 to catch: "A count that matches the baseline while the SET differs is a
 FAIL, and it is the specific failure this check exists to catch." A set
 comparison is the one thing an 8B model measurably cannot be trusted with
@@ -265,7 +265,7 @@ machine-readable and already parsed by deterministic code:
 for any n above zero is a FAIL" — and makes absence `UNCLEAR` rather than a
 pass, because "reviewer SILENCE is never approval (FR-004)".
 
-R3 is not countable. `ready.yaml:53-58` asks whether the change "plainly
+R3 is not countable. `ready.yaml:163-168` asks whether the change "plainly
 has a surface nobody could check from a laptop" when nothing is named as
 outstanding. Whether a surface exists is a judgement about the change;
 whether a statement is present is not. The two separate cleanly.
@@ -476,7 +476,7 @@ with no baseline file asserts `UNCLEAR`.
 outstanding-verification statement at all; that presence result is
 deterministic and MUST NOT be overridden by the model. Only the residual
 question — whether the change has a surface that could not have been
-verified locally and was left unnamed (`ready.yaml:53-58`) — is classified
+verified locally and was left unnamed (`ready.yaml:163-168`) — is classified
 by the model, and its answer is `PASS`, `FAIL` or `UNCLEAR` with a quoted
 span. Where the deterministic presence check finds no statement, the model
 MAY return `FAIL`; it MUST NOT return `PASS`.
@@ -534,7 +534,7 @@ measurement: route selection (`route.yaml:41-47`), claim status
 (`crosscheck.yaml:19-27`), obligation extraction
 (`specscan.yaml:19-38`), failure kind (`testdigest.yaml:23-39`), narrative
 bucketing (`intake.yaml`), faithful composition (`prbody.yaml:50-83`), and
-a bounded summary (`retro.yaml:28-40`). Deterministic code around them is
+a bounded summary (`retro.yaml:30-42`). Deterministic code around them is
 limited to input validation and FR-013's result validation. Two consequences
 of FR-004 are normative here: `specscan`'s trailing "Count" line MUST be
 computed from the extracted rows by code, not copied from the model's own
@@ -604,7 +604,7 @@ recipes/pr-fix.yaml` returns 0 for both and 1 for
 **FR-015.** The deterministic module's tests land in one new file under
 `tests/`, sourced by `tests/run` ahead of the corpus cases in the same
 manner and for the same stated reason as `tests/hardening` and
-`tests/telemetry` (`tests/run:17-25`). Coverage MUST include, for each
+`tests/telemetry` (`tests/run:173-181`). Coverage MUST include, for each
 deterministic check: a passing case, a failing case, an absent-value case,
 a malformed-value case, and — for every model-backed path — an invalid-JSON
 case and a model-unavailable case asserting FR-013's fail-closed result.

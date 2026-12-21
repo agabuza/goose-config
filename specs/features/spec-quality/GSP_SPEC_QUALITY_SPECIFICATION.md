@@ -55,7 +55,7 @@ added and no report changes shape. What changes is the text four
 recipes carry, and one new file — the skeleton — that `bin/gsp` reads
 and passes in, exactly as it already reads and passes
 `specs/constitution.md`
-(`bin/gsp:2316`, `constitution_text()`). A reviewer who finds this unit
+(`bin/gsp:4238`, `constitution_text()`). A reviewer who finds this unit
 changing how a round is counted, how a verdict is computed, or what a
 report looks like has found a defect in the implementing change, not a
 design choice.
@@ -65,9 +65,9 @@ The one addition that is not drafter-facing text is `gsp paraphrase`
 is one file under `$GSP_CACHE` and that file's path on stdout. It is
 not a step of any lane, nothing in `bin/gsp` calls it, and it writes
 nothing to GitHub. A round becomes a round when `post_review`
-publishes a review carrying `gsp:review` (`bin/gsp:2080`, `:2115`), and
-rounds are counted from what is on the PR (`bin/gsp:2068-2072`,
-`:2094-2097`); a command that makes no GitHub write can therefore no
+publishes a review carrying `gsp:review` (`bin/gsp:3958`, `:4010`), and
+rounds are counted from what is on the PR (`bin/gsp:3946-3950`,
+`:3972-3975`); a command that makes no GitHub write can therefore no
 more add a round than `gsp verify` can (FR-018). The paragraph above
 still holds in full: after this unit `gsp` answers one more question
 and decides nothing new.
@@ -147,7 +147,7 @@ blocks adoption or the implementing PR.
   one-line change the owner may direct; FR-002 forbids the implementing
   PR from making it unasked.
 - **OD-GSP-SPECQ-001-004 — the skeleton's path rule is left alone.**
-  `recipes/spec-write.yaml:146-148` tells the writer to choose "a
+  `recipes/spec-write.yaml:168-170` tells the writer to choose "a
   `SCREAMING_SNAKE_SPECIFICATION.md` filename under `specs/`", and both
   corpora now place documents under `specs/features/<slug>/` or
   `specs/platform/` (§2). That sentence sits outside the skeleton block
@@ -178,7 +178,7 @@ one of the seven records above.
 - No change to the review response schema
   (`recipes/schemas/review-response.schema.json`) and none to the
   finding budget: ENS-WORKFLOW-001 FR-013 and
-  `recipes/spec-review.yaml:256-258` stand as they are (FR-014).
+  `recipes/spec-review.yaml:263-265` stand as they are (FR-014).
 - No change to `sync-goose-config`'s export direction. The skeleton is
   authored in this repository and the installed copy is the derivative,
   the same asymmetry ENS-GSP-SKILL-001 §3 states for `skills/`.
@@ -237,8 +237,8 @@ That technique is borrowed from the same repository as the other three
 first, read the document alone, and, since "you do not know this
 project, you do know software", flag only the terms specific to the
 project. The value lands on the *owner's* merge read rather than on an
-agent's, because agents already get reading packs (`bin/gsp:4618`,
-`:4649`) and a pack is exactly the context this read is defined by not
+agent's, because agents already get reading packs (`bin/gsp:9009`,
+`:9062`) and a pack is exactly the context this read is defined by not
 having.
 
 **A fifth ask, carried here by amendment (v1.0.5).** Owner decision,
@@ -333,11 +333,11 @@ this unit extends are `bin/gsp:5192` (`gsp define` → `spec-write`) and
 
 **A new interpolation cannot go in `instructions:`.** ENS-GSP-HYG-001
 FR-006 requires the `instructions:` block to be static, and
-`libexec/gsp-recipe-lint:36-42` exempts only `impl.yaml`, `pr-fix.yaml`,
+`libexec/gsp-recipe-lint:40-46` exempts only `impl.yaml`, `pr-fix.yaml`,
 `retro.yaml`, `spec-author.yaml` and `ui-check-code-aware.yaml` —
 neither `spec-draft.yaml` nor `spec-write.yaml`. The same check's second
 half rejects an interpolation in `prompt:` only *before* a
-`## This run` heading (`libexec/gsp-recipe-lint:273-286`); neither
+`## This run` heading (`libexec/gsp-recipe-lint:287-300`); neither
 recipe has such a heading, so their whole `prompt:` block already sits
 outside the rule, which is why `{{ problem }}` and `{{ brief }}` lint
 clean today. Measured: `gsp-recipe-lint --recipes recipes --registry
@@ -377,12 +377,12 @@ ENS-WORKFLOW-001 FR-013. FR-013 (v1.6.0) states at most eight findings
 of at most five lines each, coverage as at most five one-line bullets
 and unverified items as at most three lines; it states **no word
 count**. The 450-word figure is the recipe's own, at
-`recipes/spec-review.yaml:256-258`. Both bind; the citation does not.
+`recipes/spec-review.yaml:263-265`. Both bind; the citation does not.
 
 **The gate already has the two shapes the new tests need.** An
-80-column sweep over a tracked tree exists at `tests/skill:348-351`
+80-column sweep over a tracked tree exists at `tests/skill:344-347`
 (`awk 'length > 80'`); a YAML-parse loop over `recipes/*.yaml` exists at
-`tests/hardening:935-937`. `tests/corpus:107-108` and `:301` assert
+`tests/hardening:1574-1576`. `tests/corpus:107-108` and `:301` assert
 record and document counts as a floor and as a re-derived value, so a
 new specification and its records do not red them. `gsp index check`
 reports `ok: 18 docs, 42 records, 0 register rows, 0 warning(s)` at the
@@ -401,7 +401,7 @@ document restated in the reader's own words.
 
 **The word `paraphrase` is already in four recipes, and in every one it
 is forbidden.** `grep -rin paraphrase recipes/` matches five lines:
-`recipes/intake.yaml:65`, `recipes/prbody.yaml:66` and `:76`,
+`recipes/intake.yaml:65`, `recipes/prbody.yaml:73` and `:83`,
 `recipes/spec-research.yaml:73`, `recipes/specscan.yaml:30`. Each tells
 its role *not* to paraphrase — "quoted, not paraphrased", "Never
 paraphrase it", "quote the document, do not paraphrase a regulation
@@ -413,9 +413,9 @@ added to by widening: §6.8 is a separate role or it does not exist.
 
 **Every checking role is handed a reading pack, which is the one piece
 of context this read must not have.** `reading` is a parameter of
-`recipes/spec-review.yaml:138`, `recipes/pr-review.yaml:138` and
+`recipes/spec-review.yaml:136`, `recipes/pr-review.yaml:138` and
 `recipes/spec-review-amendment.yaml:34`; the lane resolves it at
-`bin/gsp:4618` and passes it at `bin/gsp:4649`. `tests/run:636-640`
+`bin/gsp:9009` and passes it at `bin/gsp:9062`. `tests/run:1025-1029`
 asserts that seven *named* recipes each cite `gsp reading pack` —
 `pr-review`, `spec-review`, `pr-fix`, `impl`, `spec-author`,
 `spec-write`, `spec-verify` — as a closed literal list, so a recipe
@@ -442,7 +442,7 @@ comment) and `:6424`/`:6596` (the two `--reopen` notices). A command
 that calls none of these cannot be counted as a round by any of them.
 
 **`_verdict_schema_recipe` is a closed list, so a new recipe is read as
-prose.** `bin/gsp:1419-1424` names `pr-review`, `spec-review`,
+prose.** `bin/gsp:2170-2175` names `pr-review`, `spec-review`,
 `spec-verify` and `ready` and nothing else, so a recipe this unit adds
 reaches none of ENS-GSP-VERD-001's extraction path and no verdict is
 expected of it (FR-014).
@@ -457,11 +457,11 @@ all, which is the strongest available form of "the document and
 nothing else".
 
 **Two existing gate checks constrain a new recipe before it is
-written.** `tests/run:641` fails the gate on any recipe matching
+written.** `tests/run:1030` fails the gate on any recipe matching
 `Open the exact range with`, `read line RANGES not whole files` or
 `Read the specification end to end` — the third is the natural way to
 word a comprehension read's own instruction, so FR-016 names it. And
-`tests/run:644` fails any of six named recipes that interpolates a
+`tests/run:1033` fails any of six named recipes that interpolates a
 multi-line parameter without `| indent(2)`, because goose renders
 parameters into the recipe before parsing it as YAML; the list does not
 reach a new recipe, but the failure mode does.
@@ -524,12 +524,12 @@ says so rather than assuming the list is open.
 
 **The recipe count moves by one.** 29 `*.yaml` under `recipes/` at the
 base commit, 30 after this unit. The YAML-parse sweep at
-`tests/hardening:935-938` and
+`tests/hardening:1574-1577` and
 `gsp-recipe-lint --recipes recipes --registry libexec/models.json`
 both iterate the directory, so the new recipe is covered by both with
 no change to either. It needs no manifest line either:
 `libexec/gsp-recipe-sync:86` installs every `*.yaml` under `recipes/`
-and `sync-goose-config:206`/`:213` export them, which is exactly why
+and `sync-goose-config:225`/`:232` export them, which is exactly why
 only the non-YAML skeleton needs the manifest route (FR-007).
 
 **The paragraphs below, added for §6.11, are measured 2026-12-17
@@ -710,7 +710,7 @@ The rows below belong to §6.8, added by v1.0.2.
   (OD-E06-1: off-PR, opt-in, manual).
 - **Fold it into `spec-review` as a check g.** The reading pack is
   precisely what this read must not have, and
-  `recipes/spec-review.yaml:138` declares it — a reviewer handed a pack
+  `recipes/spec-review.yaml:136` declares it — a reviewer handed a pack
   cannot un-read it. It would also spend the eight-finding budget on
   prose that grades nothing. *Rejected by owner.*
 - **Make it a step of `gsp specloop`.** Every round would pay for a
@@ -721,7 +721,7 @@ The rows below belong to §6.8, added by v1.0.2.
   review round. *Rejected by owner* (OD-E06-1 names the economy tier
   on the checking vendor).
 - **Give the recipe the developer extension and an `outfile`
-  parameter, the shape `gsp research` uses (`bin/gsp:5576`).** It would
+  parameter, the shape `gsp research` uses (`bin/gsp:10344`).** It would
   let the paraphraser read the repository, which is the one thing this
   read is defined by not doing, and it would give a read-only role a
   write capability. The wrapper writes the file instead (FR-017
@@ -805,7 +805,7 @@ the owner decision accepting the risk.
   parameter `required`; FR-007 makes `--check` print a drift row.
 - **A manifest line is added without extending the `INSTALL.md`
   checker.** Noticed by: `bash tests/run`, at once —
-  `tests/install:461` raises. Mitigated: FR-008 puts both in the same
+  `tests/install:470` raises. Mitigated: FR-008 puts both in the same
   change and FR-015 asserts the pair.
 - **Check f spends the eight-finding budget on necessity findings and
   misses a satisfiability defect.** Noticed by: the owner, reading a
@@ -881,7 +881,7 @@ The rows below belong to §6.8, added by v1.0.2.
   one paraphrase.
 - **`recipes/spec-paraphrase.yaml` is written saying "Read the
   specification end to end" and reds the gate.** Noticed by:
-  `bash tests/run`, at once — `tests/run:641` greps every recipe for
+  `bash tests/run`, at once — `tests/run:1030` greps every recipe for
   that literal. Mitigated: FR-016 item 7 names all three forbidden
   phrases before the recipe is written.
 - **The whole document is interpolated into one parameter and exceeds
@@ -905,7 +905,7 @@ The rows below belong to §6.9, added by v1.0.3.
   still finds the id if it exists in exactly one place, and resolves
   to the same place every other caller already would.
 - **A new incident kind, `spec`, is not yet named in the comment at
-  `bin/gsp:293-295`.** Noticed by: a reader of that comment, until it
+  `bin/gsp:386-388`.** Noticed by: a reader of that comment, until it
   is extended. **Accepted** — the comment already says "plus the kinds
   later units added of their own" and names three; `tests/specq` is the
   gate on FR-025's row, not that comment.
@@ -1075,7 +1075,7 @@ run shapeless (FR-003).
 
 The interpolation sits in each recipe's `prompt:` block, never in
 `instructions:`. ENS-GSP-HYG-001 FR-006 requires `instructions:` to be
-static and `libexec/gsp-recipe-lint:36-42` exempts neither file, so
+static and `libexec/gsp-recipe-lint:40-46` exempts neither file, so
 `{{ skeleton }}` in `instructions:` fails the lint and therefore the
 gate; the same check reaches a `prompt:` only before a `## This run`
 heading, which neither recipe has (§2). Each recipe's `instructions:`
@@ -1132,8 +1132,8 @@ prediction about the cheapest implementation, not a constraint on it;
 what is constrained is the mode and destination of every *other*
 installed file, which must not move (ENS-WORKFLOW-001 §2.4).
 
-The export direction is untouched (§0.5). `sync-goose-config:206`
-and `:213` copy and prune `*.yaml` only, so the installed copy can never
+The export direction is untouched (§0.5). `sync-goose-config:225`
+and `:232` copy and prune `*.yaml` only, so the installed copy can never
 overwrite the authored one, and an installed-but-untracked template is
 never deleted from the repository.
 *Acceptance:* `tests/specq` asserts, against a fixture repository with
@@ -1160,7 +1160,7 @@ still cannot disagree: the checker accepts the new line, still rejects
 it if its destination is wrong, and still accepts and rejects every
 `bin/`, `libexec/` and `skills/` line exactly as it does today. This is
 load-bearing rather than tidy-up: until the checker knows the family,
-the new manifest line makes `tests/install:461` raise and the gate is
+the new manifest line makes `tests/install:470` raise and the gate is
 red (§2, §5). Which of the checker's derivations carries the new family
 is the implementer's (ENS-WORKFLOW-001 §2.4).
 *Acceptance:* `bash tests/run` passes with the extended checker, every
@@ -1234,7 +1234,7 @@ the `prompt:` block and not `instructions:`.
 
 **FR-011.** `recipes/spec-review.yaml`'s `instructions:` block gains a
 check **f. NECESSITY AND REUSE** immediately after check e
-(`recipes/spec-review.yaml:229-230`), with these rows and no others:
+(`recipes/spec-review.yaml:215-216`), with these rows and no others:
 
 1. **An added MUST that names no observer.** A new or changed MUST for
    which the document names no user, caller, test, report or reader
@@ -1250,7 +1250,7 @@ check **f. NECESSITY AND REUSE** immediately after check e
    governs.** Reported under **check b, contradiction**, with both sides
    quoted one line each — the new clause and the existing clause or
    `path:line` — so the finding carries its own proof and the existing
-   bundling rule (FR-004b, `recipes/spec-review.yaml:243`) applies
+   bundling rule (FR-004b, `recipes/spec-review.yaml:252`) applies
    unchanged. No new severity and no new finding class: duplication two
    documents can disagree about *is* a contradiction, and duplication
    they cannot is a MINOR "remove" under row 1. Because it is a check-b
@@ -1324,9 +1324,9 @@ that already existed — and names `OD-GSP-SPECQ-001-001`.
 
 **FR-014.** Check f adds no severity class, changes no budget and
 changes no report shape. Specifically: the `response.json_schema` block
-of `recipes/spec-review.yaml:16-122` is byte-identical before and after,
+of `recipes/spec-review.yaml:14-120` is byte-identical before and after,
 its `severity` enum included; the LENGTH BUDGET paragraph
-(`recipes/spec-review.yaml:256-258`) is unchanged, so eight findings,
+(`recipes/spec-review.yaml:263-265`) is unchanged, so eight findings,
 five lines each and 450 words still bound the round; the BUNDLING rule
 is unchanged; and the ROUND BUDGET `- DECIDE` rule is unchanged.
 
@@ -1463,7 +1463,7 @@ requirements; the recipe's prose is the implementer's
 
 The recipe needs no `install-manifest.txt` line. It is a `*.yaml` under
 `recipes/`, so `libexec/gsp-recipe-sync:86` plans it and
-`sync-goose-config:206`/`:213` export it, exactly as they do the other
+`sync-goose-config:225`/`:232` export it, exactly as they do the other
 29 (§2) — which is why only the non-YAML skeleton needs the manifest
 route FR-007 builds.
 *Acceptance:* `tests/specq` asserts the file parses as YAML; that
@@ -1535,9 +1535,9 @@ non-zero naming the path.
 FR-017 item 1's read-only `gh pr view --json files`.
 
 It is therefore not a review round. A round is published by
-`post_review` through `bin/gsp:2115` under `GSP_MARK` (`bin/gsp:2080`)
+`post_review` through `bin/gsp:4010` under `GSP_MARK` (`bin/gsp:3958`)
 and counted from the PR by `review_rounds_posted`
-(`bin/gsp:2094-2097`) and `rounds_done` (`bin/gsp:2068-2072`); a
+(`bin/gsp:3972-3975`) and `rounds_done` (`bin/gsp:3946-3950`); a
 command that writes nothing to the PR is invisible to all three.
 ENS-WORKFLOW-001 FR-012's round budget is unchanged, FR-013's report
 shape is unchanged, and no `findings[]`, `decisions[]`, severity or
@@ -1628,7 +1628,7 @@ It fails when any of these is true:
    not print that path;
 4. that run's shimmed `gh` log carries any call other than `pr view` —
    in particular any `pr comment`, `pr review` or `api` call;
-5. `recipes/spec-paraphrase.yaml` matches one of `tests/run:641`'s
+5. `recipes/spec-paraphrase.yaml` matches one of `tests/run:1030`'s
    three forbidden phrases, or any of its lines exceeds 80 columns;
 6. any of FR-020's four surfaces lacks its row.
 
@@ -1891,7 +1891,7 @@ Every obligation this document places on the implementing PR's body:
 - Teaching `sync-goose-config`'s export direction about
   `recipes/templates/` (§0.5, FR-007).
 - Correcting the skeleton's `### 0.5 Version history` row
-  (OD-GSP-SPECQ-001-003) or `recipes/spec-write.yaml:146-148`'s path
+  (OD-GSP-SPECQ-001-003) or `recipes/spec-write.yaml:168-170`'s path
   rule (OD-GSP-SPECQ-001-004). Both are recorded in §0.4 and left to
   the owner.
 - A skeleton for amendments. `recipes/spec-author.yaml` amends existing

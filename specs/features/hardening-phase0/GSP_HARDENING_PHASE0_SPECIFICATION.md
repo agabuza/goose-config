@@ -433,7 +433,7 @@ sha, looping resumes automatically without `--reopen`. Resuming — with
 or without a `ready_ack` — starts with a review, not old findings and
 the author, when the PR's current head differs from the sha in the
 last `<!-- gsp:reviewed round=... head=... -->` marker posted on it
-(bin/gsp:7215; issue #180).
+(bin/gsp:9169; issue #180).
 *Acceptance:* seed a `ready_ack` at an old sha, head moved: `specloop`
 reviews, not "already READY". A PR whose head differs from its
 `gsp:reviewed` marker, no `ready_ack`: review runs before any author

@@ -57,7 +57,7 @@ happened, without a model. It owns four paths and nothing else:
 
 In `skills/gsp-operator/scripts/launch` it owns one fail-open call
 inside the supervisor and one more path in the reuse clear (§5.1). In
-`bin/gsp` it owns two rows of the `Env:` block (`bin/gsp:11852`
+`bin/gsp` it owns two rows of the `Env:` block (`bin/gsp:13030`
 onwards) and nothing else: **this unit adds no `gsp` subcommand.** It
 adds one row to `install-manifest.txt`.
 
@@ -166,9 +166,9 @@ waited on once. What the rule did **not** buy is any fact at the other
 end of that wait, which is this unit.
 
 **Exit 0 is two different outcomes, in the same arm.** `gsp loop`
-exits 0 when the reviewer returns READY (`bin/gsp:11618-11619`) and
+exits 0 when the reviewer returns READY (`bin/gsp:12779-12780`) and
 falls off the end of the arm — also exit 0 — when the round budget is
-spent without one (`bin/gsp:11633-11637`). Re-measured over
+spent without one (`bin/gsp:12794-12798`). Re-measured over
 `~/.cache/gsp-lanes`: of 983 run directories 953 hold a `DONE` line;
 of the `loop` lanes among them that never printed a READY line, 114 in
 total, **25 exited 0** and the rest spread over exit 1 (39), 3 (14),
@@ -315,8 +315,8 @@ this order, first match winning:
 | `unrecorded` | no `exit=` line at all |
 | `ready` | an ack exists and its `sha` is the PR's current head |
 | `ready-stale` | an ack exists at a sha the head has moved past |
-| `needs-owner` | `exit=7` — a Skeptic stop (`bin/gsp:4815`) |
-| `needs-decision` | `exit=3` — a decision packet (`bin/gsp:11622`) |
+| `needs-owner` | `exit=7` — a Skeptic stop (`bin/gsp:5319`) |
+| `needs-decision` | `exit=3` — a decision packet (`bin/gsp:12783`) |
 | `budget-spent` | `exit=0` and no ack at any sha |
 | `failed` | any other non-zero code |
 

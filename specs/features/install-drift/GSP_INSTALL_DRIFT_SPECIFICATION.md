@@ -369,7 +369,7 @@ TCP timeout), prints nothing (no prior cache), and exits 0. (f) `--repo`
 pointing at a non-existent directory, and separately a missing `--stamp`: both
 print nothing and exit 0.
 
-**FR-007.** Immediately after `bin/gsp:2141`'s existing
+**FR-007.** Immediately after `bin/gsp:7681`'s existing
 `note "starting command '$cmd' (pid $$)"`, when
 `${GSP_NO_DRIFT_CHECK:-0} != 1`, `bin/gsp` resolves `gsp-drift` via the
 same two-location convention `gsp-circuit`/`gsp-calibration` use

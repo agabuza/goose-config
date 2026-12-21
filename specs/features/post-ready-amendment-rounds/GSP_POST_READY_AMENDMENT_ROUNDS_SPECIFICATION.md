@@ -43,7 +43,7 @@ running (§4.2) rather than hard-coded to either.
 **0.3 "The diff since that head" and "the previously reviewed set" are
 defined against the READY head, not the immediately preceding round.**
 `review)` already computes `prev_sha=$(reviewed_head "$pr")`
-(`bin/gsp:2854`) — the head the single most recent POSTED round saw —
+(`bin/gsp:8905`) — the head the single most recent POSTED round saw —
 and hands it to the recipe as `previous_reviewed_sha` for the model's own
 delta read (recipes/pr-review.yaml step 3, recipes/spec-review.yaml step
 3). That stays exactly as it is (§4.2 FR-005 does not touch it): it is
@@ -69,9 +69,9 @@ constitution H-06 puts behaviour visible to the storefront
 workflow out of scope for a change here, reserving "a change here may
 harden how `gsp` runs that workflow." Per the problem statement's own
 non-goal, this unit does not touch how ENS-WORKFLOW-001 §2.3 counts
-rounds: an amendment round still calls `next_round` (`bin/gsp:1483`)
+rounds: an amendment round still calls `next_round` (`bin/gsp:4432`)
 exactly as a full round does, still consumes one of the sequence numbers
-`is_decide` (`bin/gsp:1392`) and the recipes' own round-budget
+`is_decide` (`bin/gsp:4111`) and the recipes' own round-budget
 instruction read against, and still gains ` - DECIDE` at round >= 3 with
 a BLOCKER/MAJOR surviving, unchanged. What this unit changes is only
 WHAT a round reads, WHICH recipe and tier runs it, and HOW it is
@@ -683,7 +683,7 @@ print(f"post-READY rounds={post_ready} total-rounds={total} "
 '
 
 reads, per PR, the exact same `gsp:review` markers and verdict line
-`post_review`/`fetch_findings` already use (`bin/gsp:1298-1302`,
+`post_review`/`fetch_findings` already use (`bin/gsp:3958-3962`,
 `GSP_MARK`), counts rounds after each PR's own first `READY`, and sums
 numerator/denominator across `$PRS` — never substituting a current
 `ready_ack` file (which only ever holds the LATEST acknowledgement) for

@@ -401,7 +401,7 @@ problem statement stated and this section corrects are marked.
   `gsp help`'s command rows, and 45 counting `help`, which dispatches
   but prints no row of its own (§4).
 - **`gsp help` itself.** Not stated. Measured: 362 lines, of which the
-  env block below `bin/gsp:6775`'s `Env:` line is the bulk.
+  env block below `bin/gsp:13030`'s `Env:` line is the bulk.
 - **Target repositories.** Stated: 2. Confirmed: the default, and
   `agabuza/goose-config` selected by `~/work/gsp-goose-config.env`.
 
@@ -461,7 +461,7 @@ runnable steps. And it is stale in exactly the three ways stated:
 `.../-storefront-fable/memory/gsp-review-command.md` says "`gsp review`
 cannot review the goose-config repo even with `GSP_REPO`/`GSP_MAIN`
 overrides — it runs the ensans pnpm gates and dies on 'No
-package.json'", which `bin/gsp:3150` has since falsified (the gate table
+package.json'", which `bin/gsp:6658` has since falsified (the gate table
 gives `agabuza/goose-config` `bash tests/run`); the same file gives a
 hand-rolled "Deploying goose-config to live" procedure of `install`
 commands, superseded by `sync-goose-config --install`
@@ -654,7 +654,7 @@ set over:
   `  gsp post <pr> [file]   gsp findings <pr>   gsp checkout <pr>` —
   contributes one name per `gsp` on it, so `findings` and `checkout`
   are members as much as `post` is.
-- `help` prints no row of its own, yet `bin/gsp:6641` dispatches it and
+- `help` prints no row of its own, yet `bin/gsp:12800` dispatches it and
   §4.2 requires the skill to point at it. It is a member by name.
 
 Wherever this specification checks that a word the skill presents as a
@@ -1039,7 +1039,7 @@ each phrased as what must not happen rather than as advice:
    report and moves on to other work (`OD-GSP-SKILL-001-009`, §0.8).
 2. A PR is merged only on an explicit READY at the *current* head. A
    READY acknowledged against an earlier head is not a READY
-   (`bin/gsp:6606` loops again when the head moves past the ack).
+   (`bin/gsp:12762` loops again when the head moves past the ack).
 3. A BLOCKER or MAJOR finding is never overruled by an operator. It is
    fixed, or it becomes an owner finding.
 4. A writer writes only inside its own worktree. No lane edits the
@@ -1172,7 +1172,7 @@ working checkout, so `core.fileMode` and local edits cannot affect the
 result — §4.8 row 1), merges `origin/<base>` into it, and runs the
 repository's gate: for `agabuza/goose-config` that is
 `env -i HOME=<home> PATH=<path> bash tests/run`, the invocation the
-constitution's H-01 gate and `bin/gsp:3150`'s gate table name. It
+constitution's H-01 gate and `bin/gsp:6658`'s gate table name. It
 reports pass or fail and the full 40-character head sha.
 
 It never merges, and holds no credential that would let it: on a pass it
@@ -1444,7 +1444,7 @@ Step 4 is the whole reason this is a reference file and not a sentence
 reading "brainstorm first". A writer role obeys its recipe: handed the
 brief entire, `spec-write` records every objection under `## Analysis`
 as an accepted owner decision, because its narrative rule says a
-stated preference *is* an answer (`recipes/spec-write.yaml:61-65`, §2).
+stated preference *is* an answer (`recipes/spec-write.yaml:83-87`, §2).
 The split is performed by the operator, in the file they hand over —
 not by `gsp`, which gains no flag for it (§5), and not by the writer,
 which has no way to tell the two voices apart.

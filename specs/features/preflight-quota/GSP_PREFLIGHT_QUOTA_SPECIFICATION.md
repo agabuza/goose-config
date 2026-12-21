@@ -24,7 +24,7 @@ H-04.
 
 Today `gsp` learns that a subscription is spent by spending it: a rung
 runs, the upstream refuses, `classify_out` reads the refusal as `quota`
-and `record_quota` parks the rung (`bin/gsp:1647-1652`). Everything
+and `record_quota` parks the rung (`bin/gsp:3776-3781`). Everything
 before that point — the clone sync, the worktree, the gates, the context
 the recipe assembles — has already been paid for. This unit adds one
 question, asked before the spend: *does this platform still have quota
@@ -60,9 +60,9 @@ describes or motivates, and binds nothing on its own.
 
 This document owns one new file, `libexec/gsp-quota`, and in `bin/gsp`
 exactly: the pre-flight call inside `goose_run`'s attempt loop
-(`bin/gsp:1458`), the lane gate the arms in FR-010's table call,
-`wait_for_provider` (`bin/gsp:1151`) and therefore the behaviour of the
-`wait` arm that calls it (`bin/gsp:3809`), a new `quota` dispatch arm,
+(`bin/gsp:3320`), the lane gate the arms in FR-010's table call,
+`wait_for_provider` (`bin/gsp:2112`) and therefore the behaviour of the
+`wait` arm that calls it (`bin/gsp:8477`), a new `quota` dispatch arm,
 and the `gsp --help` env block. It owns one new suite, `tests/quota`.
 §4.11 extends that ownership to: a new `$GSP_CACHE/quota/lanes/`
 directory, owned outright; the twelve `git -C "$MAIN" worktree add` /
@@ -206,7 +206,7 @@ Three of those refusals landed mid-`impl` (2026-10-20T02:50:51 and
 04:08:02, `chatgpt_codex/gpt-5.6-sol`; 2026-10-19T11:32:14,
 `claude-acp/claude-opus-5[1m]`), where a run that stops part-way leaves
 its edits uncommitted in the worktree — the same shape of damage
-`bin/gsp:1687` already documents for Goose's action limit.
+`bin/gsp:3821` already documents for Goose's action limit.
 
 Both platforms will say, for free and in advance, how much of each
 window is gone. Nothing in `gsp` asks. This unit asks once per rung per
@@ -514,9 +514,9 @@ opened — asserted by pointing `HOME` at a temp dir whose
 | **FR-009** | `goose_run` checks before every attempt on a rung. |
 | **FR-010** | A lane checks before it builds a clone or a worktree. |
 
-**FR-009.** Inside `goose_run`'s attempt loop (`bin/gsp:1458`), before
+**FR-009.** Inside `goose_run`'s attempt loop (`bin/gsp:3320`), before
 the `goose run` invocation and after the circuit's own skip
-(`bin/gsp:1428`), `gsp` calls the check for the rung that attempt would
+(`bin/gsp:3281`), `gsp` calls the check for the rung that attempt would
 use (`${prov:-$r0_p}` / `${mdl:-$r0_m}`), and acts on the verdict:
 
 | Verdict | What this attempt does |
@@ -855,7 +855,7 @@ decoy values appears anywhere under `$GSP_CACHE`.
 | **FR-021** | `gsp quota` prints one line per configured rung. |
 
 **FR-021.** A new `gsp quota` arm prints one line per rung of the same
-fixed list `gsp probe` uses (`bin/gsp:3739-3744`), in that order:
+fixed list `gsp probe` uses (`bin/gsp:8324-8329`), in that order:
 provider, model, verdict, the window percentages, and the reset. It
 makes no model call, honours FR-017's cache, and exits with the same
 three codes the helper uses (FR-001): 3 when every rung it asked about

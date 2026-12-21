@@ -13,7 +13,7 @@ what still needs the owner, without hunting through §2/§4 prose.
 **0.1 "Implementer" names two different things.** Issue #66 writes
 "Implementer 0/4" for readability. The actual `sessions.recipe_json.title`
 for that role, verified live (§2), is `"Implementer (first push)"`
-(`recipes/impl.yaml:2`) — `role_of()` (`libexec/gsp-usage:137-155`) keys
+(`recipes/impl.yaml:2`) — `role_of()` (`libexec/gsp-usage:175-193`) keys
 on that exact string, trailing whitespace stripped, nothing abbreviated.
 This specification uses the real title everywhere a role is named in a
 requirement; issue #66's shorthand is not a second, looser key.
@@ -294,7 +294,7 @@ open read-only `sessions.db` connection and a window in days, returns one
 list of per-session turn counts per role title: one `usage_ledger` row
 per turn, grouped by `session_id`, rolled up to the session's
 `recipe_json.title` exactly as `role_of()` does
-(`libexec/gsp-usage:137-155`). The calibration reader and `gsp usage`
+(`libexec/gsp-usage:175-193`). The calibration reader and `gsp usage`
 MUST use the same role-title mapping and percentile definition; sharing
 an implementation is permitted but not required. Sessions whose
 `working_dir` contains the literal substring `goose-config` are excluded

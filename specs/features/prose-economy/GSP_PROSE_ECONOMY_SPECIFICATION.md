@@ -81,7 +81,7 @@ Measured 2026-11-28, in this repository:
   turned on a count or a label disagreeing with another sentence in the same
   document ("Round 11 F1" to "Round 14 F1").
 - Both review recipes already cap length (`pr-review.yaml:322`,
-  `spec-review.yaml:294`) and the bloat stayed.
+  `spec-review.yaml:263`) and the bloat stayed.
 
 Two corrections, neither changing a rule below: the comment over
 `skeptic_gate` is 14 lines over a 12-line function, not 13 over 10

@@ -168,13 +168,13 @@ avoided by deferring to issue #26.
 ### 2.1 The requester's claims, checked against the code
 
 **Confirmed — `gsp decide <pr>` exists and batches one PR's open owner
-decisions.** It is a top-level command (`bin/gsp:8142`), rejects a
+decisions.** It is a top-level command (`bin/gsp:9239`), rejects a
 missing argument with a usage line that calls itself local, free and
 read-only (`bin/gsp:195`), delegates gathering to
-`libexec/gsp-decide` (`bin/gsp:8270-8271`), and prints `nothing open for
+`libexec/gsp-decide` (`bin/gsp:9367-9368`), and prints `nothing open for
 #<pr>` when neither an OWNER finding nor an open named id remains
-(`bin/gsp:8340-8344`). It is documented in the help text at
-`bin/gsp:11751-11753`.
+(`bin/gsp:9424-9428`). It is documented in the help text at
+`bin/gsp:12846-12848`.
 
 **Confirmed — owner decisions sit in review prose.** `libexec/gsp-decide`
 gathers them from GitHub reviews, inline comments and PR comments
@@ -192,16 +192,16 @@ disk plus one `gh pr view --json comments` call
 
 **Confirmed — `specs/state/decisions.md` lists proposed records.**
 `state_decisions` renders the index register and sorts `open`/`proposed`
-rows to the top (`bin/gsp:5219-5228`).
+rows to the top (`bin/gsp:5931-5940`).
 
 **Confirmed — nothing marks a PR as waiting on the owner, and nothing
 lists every such PR.** `git grep` finds no `gsp waiting` command, no
 owner-state label, and no `gh pr edit --add-label` call anywhere in
 `bin/gsp`, `libexec/` or `recipes/`. The generated queue has columns for
 number, title, branch, rounds, last verdict and receipt and no owner-state
-column (`bin/gsp:5186-5216`). `libexec/gsp-case`'s own escalation output
+column (`bin/gsp:5898-5928`). `libexec/gsp-case`'s own escalation output
 states that "Nothing here is labelled or posted"
-(`libexec/gsp-case:854-856`).
+(`libexec/gsp-case:1122-1124`).
 
 **Unchecked — the retrospective ranking.** The claim that waiting on the
 owner was *the largest* calendar cost over 2026-09-23..30 is the premise
@@ -278,7 +278,7 @@ identification. Nothing else is needed, and nothing here is a database.
 `libexec/gsp-case` exposes only `build`, `show`, `prior`, `cap` and
 `escalate` (`libexec/gsp-case:41-47`, `901-940`). `state_write` commits
 the generated queue and decisions snapshots and no label state
-(`bin/gsp:5231-5238`). So the label lifecycle, the owner-state
+(`bin/gsp:5943-5950`). So the label lifecycle, the owner-state
 derivation and the cross-PR view must all be added deliberately. An
 implementation MUST NOT present the existing generated queue as a waiting
 digest; it is sorted by PR number and has no wait column.
@@ -383,7 +383,7 @@ accepted table yields the expected state for each, and an added row
 requires no change outside the table.
 
 **FR-002.** The derivation MUST read the verdict from the newest round
-file the way `last_verdict` does (`bin/gsp:5128-5148`) and MUST treat an
+file the way `last_verdict` does (`bin/gsp:5703-5723`) and MUST treat an
 absent verdict, or a verdict string the accepted table does not name, as
 missing evidence under FR-006 — not as active work. It MUST NOT depend on
 `recipes/schemas/`, which ENS-GSP-VERD-001 FR-001 specifies but which does
@@ -442,7 +442,7 @@ a stub asserts no label write occurs on either path.
 
 **FR-007.** `gsp waiting` MUST enumerate the open PRs once, via the same
 `gh pr list --state open` call shape `state_queue` uses
-(`bin/gsp:5163-5171`), and MUST emit a row for a PR if and only if its
+(`bin/gsp:5738-5746`), and MUST emit a row for a PR if and only if its
 derived state is the owner-wait state. A closed or draft-excluded PR MUST
 NOT appear.
 *Acceptance:* a fixture list mixing waiting, running, ready and closed PRs
@@ -480,7 +480,7 @@ specified order and age.
 
 **FR-010.** The implementation MUST obtain open owner items by calling or
 sharing `libexec/gsp-decide` and the shared open-state test
-`decision_is_open` uses (`bin/gsp:3777-3779`), as ENS-GSP-AMEND-001 FR-012
+`decision_is_open` uses (`bin/gsp:4205-4207`), as ENS-GSP-AMEND-001 FR-012
 defines it. It MUST NOT add a second parser of review prose and MUST NOT
 hard-code its own list of decision states.
 *Acceptance:* a review check fails if a new prose parser or a literal

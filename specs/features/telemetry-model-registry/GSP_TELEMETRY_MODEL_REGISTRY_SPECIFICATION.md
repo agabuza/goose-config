@@ -295,7 +295,7 @@ on every exit, so that sentence as written and FR-019 cannot both hold.
 The substance of FR-021 — the retrospective is opt-in, no model call
 fires without `GSP_RETRO=1` — is untouched by FR-019, and HARD-001's
 own implemented case already tests the narrower property (`ls
-"$c"/retro/*.md`, tests/hardening:751-752). Reconciling the sentence is
+"$c"/retro/*.md`, tests/hardening:1317-1318). Reconciling the sentence is
 ENS-GSP-HARD-001's to do, under P-01; this document does not amend
 another unit's requirement. The implementing PR raises it (§4.10).
 
@@ -313,7 +313,7 @@ another unit's requirement. The implementing PR raises it (§4.10).
 
 **FR-001.** `libexec/models.json` holds one object per model, keyed
 `"<provider>/<model>"` (matching `gsp-circuit`'s `key_of` convention,
-`libexec/gsp-circuit:167-168`), each carrying: `tier` (one of `FRONTIER`,
+`libexec/gsp-circuit:273-274`), each carrying: `tier` (one of `FRONTIER`,
 `HEAVY`, `STANDARD`, `ECONOMY`, `LOCAL` — the five config.yaml:3-7
 declares); `rate_known` (bool); `cost_per_1m_input`,
 `cost_per_1m_output`, `cost_per_1m_cache_read` (number or `null`, `null`
@@ -348,7 +348,7 @@ and asserts the two rows resolve to their providers' distinct tiers —
 proving `model` alone cannot be, and is not, the lookup key.
 
 **FR-003.** A test walks every `"provider model"` rung `ladder_for`
-yields, across every recipe `ladder_for` names (bin/gsp:474 onward), and
+yields, across every recipe `ladder_for` names (bin/gsp:803 onward), and
 asserts each rung's model has a matching `"<provider>/<model>"` entry in
 `libexec/models.json`; the test fails, naming every missing pair, if any
 does not.
@@ -555,7 +555,7 @@ the coverage numerator.
 | **FR-017** | PR, round and session when the invocation has them. |
 
 **FR-015.** Every telemetry row `bin/gsp` writes carries the same six
-facts: the run id (`GSP_RUN_ID`, bin/gsp:91), the top-level command
+facts: the run id (`GSP_RUN_ID`, bin/gsp:95), the top-level command
 (`$cmd`), the role/recipe, the PR number, the round number and the Goose
 session id. Four files carry it, and each appends, after its existing
 columns and in this order, exactly the facts it does not already hold:
@@ -623,7 +623,7 @@ whenever its invocation has one. Three consequences follow; each was
 checked against the tree at v1.0.7.
 
 - **The direct call sites that hold a resolved `$pr`** are `review)`
-  (bin/gsp:5001, its `goose_run` at :5347, including the amendment
+  (bin/gsp:8675, its `goose_run` at :5347, including the amendment
   rounds it runs at :5209 — ENS-GSP-AMEND-001's `pr-review-amendment`
   and `spec-review-amendment`), `fix)` (:5634, call at :5676),
   `wfcheck)` (:5626, :5631), `define)` (:5867, :5953), `specnew)`

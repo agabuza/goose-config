@@ -345,7 +345,7 @@ shape back out.
 **FR-003.** A `decisions[]` item:
 
     {"id": "D1", "question": "...", "options": ["merge as-is", "hold"],
-     "default_taken": "merge as-is", "where": "bin/gsp:91"}
+     "default_taken": "merge as-is", "where": "bin/gsp:95"}
 
 The problem statement's own shorthand lists `{id, question, options}`;
 `default_taken` is added here because the current OWNER-finding format
@@ -482,7 +482,7 @@ capture and the latter's does not, with the surrounding retry/fallback
 behaviour (classify_out, rung iteration) identical in both cases — this
 unit changes capture, never the ladder.
 
-**FR-018.** When `_strip_response_recipe` (bin/gsp:1878) produces the
+**FR-018.** When `_strip_response_recipe` (bin/gsp:2320) produces the
 `claude-acp` copy of one of the four recipes in scope, it appends one
 new section to that copy's `prompt:` block — safe to extend this way
 because `prompt:` is already the last top-level key in all four recipe
@@ -723,14 +723,14 @@ either breaking ENS-GSP-CONT-001's existing id-matching test suite in
 
 **FR-019.** A new file, `recipes/SEVERITY_RUBRIC.md`, is the one copy of the
 severity rubric text, read once per process by a new `severity_rubric_text()`
-(mirroring `prose_rule_text()`, bin/gsp:3619-3622, the same never-fatal
+(mirroring `prose_rule_text()`, bin/gsp:4303-4306, the same never-fatal
 fallback when the file is unreadable). `goose_run` appends it as a
 `severity_rubric` param at one call site adjacent to the one `prose_rule`
-already uses (bin/gsp:2361), gated by a new `SEVERITY_RECIPES` allowlist —
+already uses (bin/gsp:2852), gated by a new `SEVERITY_RECIPES` allowlist —
 `pr-review`, `spec-review`, `pr-review-amendment`, `spec-review-amendment`,
 the exact four the problem statement names, not `PROSE_RECIPES`' wider ten
 — and a new `severity_recipe()` membership test, following
-`prose_recipe()`'s own pattern (bin/gsp:3626-3633). Each of the four
+`prose_recipe()`'s own pattern (bin/gsp:4310-4317). Each of the four
 recipes' own hand-written SEVERITY block (`recipes/pr-review.yaml`:228-240,
 `recipes/spec-review.yaml`'s "SEVERITY - one test…" block, and both
 amendment recipes' "SEVERITY, BUNDLING, OWNER…" abbreviated restatement) is

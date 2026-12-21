@@ -93,7 +93,7 @@ The 2026-10-18 retrospective (C28) found two further ways this same ladder
 misreports itself, both downstream of the classification fix above. First,
 nothing survives a failed attempt: the attempt's only capture is a
 `mktemp` file removed by `goose_run`'s own `RETURN` trap
-(bin/gsp:1154,1156), so an attempt that printed no "Ran into this error"
+(bin/gsp:3203,1156), so an attempt that printed no "Ran into this error"
 block leaves an incident with an empty detail and no retrievable output —
 44% of the `model` incidents in the retrospective's own window, and every
 instant failure by construction. Second, a failure that never reached a
@@ -598,7 +598,7 @@ two-condition rule FR-012 applies to `run-*.ledger`, and for the identical
 reason: the filename carries the pid that wrote it and there is no owning
 PR. A filename yielding no `^[0-9]+$` pid is skipped and named once on
 stderr, mirroring FR-011's and FR-012's own skip rules, since
-`GSP_RUN_ID` is env-overridable (bin/gsp:91). There is no archive step:
+`GSP_RUN_ID` is env-overridable (bin/gsp:95). There is no archive step:
 the file is already a capped copy of transient output, not a ledger of
 rows, so a qualifying attempt log is removed outright and nothing is
 appended to `retro/ledger.tsv`. `--locks`, `--states` and `--ledgers` are
@@ -644,13 +644,13 @@ how long an attempt took.
 
 When either argument is absent or empty, the `local` test is skipped
 entirely and `classify_out` behaves exactly as it does today. That is how
-`provider_ready`'s existing two-argument call (bin/gsp:995) keeps its
+`provider_ready`'s existing two-argument call (bin/gsp:2096) keeps its
 present behaviour with no change: a ~50-token probe is not a ladder and
 has nothing to stop.
 
 The test runs **after** the quota, context, auth and transient `case` arms
-(bin/gsp:940-975) and immediately **before** the `(( allow_ok )) && { echo
-ok; return; }` shortcut (bin/gsp:979). An attempt is `local` when all
+(bin/gsp:2021-2056) and immediately **before** the `(( allow_ok )) && { echo
+ok; return; }` shortcut (bin/gsp:2076). An attempt is `local` when all
 three hold:
 
 1. No arm above it has already classified the attempt — including the

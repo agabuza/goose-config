@@ -478,17 +478,17 @@ rows, one vendor. No `gsp` role writes a trailer at all.
 **`GSP_REVIEW_BRANCH` does not exist.** `git grep -n GSP_REVIEW_BRANCH`
 returns nothing. The branch is nonetheless already in hand at both loop
 call sites — `specloop` computes `br=$(pr_branch "$pr")`
-(`bin/gsp:6409`) and `loop` computes `lp_br=$(pr_branch "$pr")`
-(`bin/gsp:6591`) — and `pr_branch` itself is `bin/gsp:2020`. The
+(`bin/gsp:12516`) and `loop` computes `lp_br=$(pr_branch "$pr")`
+(`bin/gsp:12747`) — and `pr_branch` itself is `bin/gsp:3898`. The
 reviewer's own clone is on a **detached HEAD** by construction
 (`bin/gsp:4400ff`), which is why the branch must be passed in rather
 than read from the tree the reviewer is standing in.
 
 **The provenance line has an exact precedent.**
-`insert_amendment_note` (`bin/gsp:2238-2246`) already inserts one line
+`insert_amendment_note` (`bin/gsp:4155-4163`) already inserts one line
 immediately below the `## Verdict` value of a findings file, after
 `mark_verdict_partial` has rewritten that value, and is called at
-`bin/gsp:4729`. FR-014 reuses its shape and its call site.
+`bin/gsp:9154`. FR-014 reuses its shape and its call site.
 
 **The committed profile cannot reach FR-010's tail.** Added for
 v1.0.5, measured 2026-11-13 against this worktree's `HEAD`.
@@ -527,8 +527,8 @@ place (FR-025).
 
 **The balanced-pair counter advances before any filter could run.**
 `balanced_rungs` increments `$CACHE/rr-<recipe>.count` under `flock`
-while *composing* the rung list (`bin/gsp:488-493`), which is before
-`bin/gsp:1543`. A seat this unit filters out has therefore already been
+while *composing* the rung list (`bin/gsp:702-707`), which is before
+`bin/gsp:3012`. A seat this unit filters out has therefore already been
 counted. §4.9 records the drift rather than hiding it.
 
 ## 3. Scope
@@ -722,7 +722,7 @@ been. Erring toward more independence is the correct direction for this
 ledger, and it is why no hash disambiguator is specified.
 
 Every write is best-effort in exactly the sense `fallback.log`'s rows
-are (`bin/gsp:1881-1882`): a ledger that cannot be written MUST NOT
+are (`bin/gsp:3616-3617`): a ledger that cannot be written MUST NOT
 change a classification, a return code or a path. A missing row later
 reads as `unverified` (FR-015), which is the honest degradation.
 
@@ -821,7 +821,7 @@ site carried the variable and this clause recorded nothing. The table
 names every arm that runs one of the six roles above and the branch
 each already holds. `docs` is the one role with no row, because
 `bin/gsp` has no call site for it at all — `ladder_for`'s
-`spec-author|docs` case (`bin/gsp:622`) and `recipes/docs.yaml` are its
+`spec-author|docs` case (`bin/gsp:907`) and `recipes/docs.yaml` are its
 only mentions — and an arm that ever invokes it falls under FR-013's
 rule by construction.
 
@@ -877,8 +877,8 @@ and discards (§2) — and the author families of `$GSP_REVIEW_BRANCH`:
 Every **identical** rung is dropped outright and never restored, by any
 flag, pin or fallback (FR-016). A **caller pin** — rung 0, whether the
 operator's `--provider/--model`, `GSP_REVIEW_PROVIDER`/`_MODEL`, or the
-pin `gsp` synthesises for an amendment round at `bin/gsp:4517-4520` and
-`bin/gsp:4570` — is partitioned by the same rule as every other rung
+pin `gsp` synthesises for an amendment round at `bin/gsp:8834-8837` and
+`bin/gsp:8887` — is partitioned by the same rule as every other rung
 and carries no exemption. Rung 0's `"|"` sentinel is resolved to
 `$r0_p/$r0_m` first, which is what the existing line
 `[[ $candidate == "|" ]] && { cp=$r0_p; cm=$r0_m; }` already does.
@@ -894,8 +894,8 @@ first same-family rung retained for FR-014
 
 The tail is **not** reached by a prediction made at selection time.
 `goose_run`'s existing loop steps to it only after every independent
-rung ahead of it was skipped as cooling (`bin/gsp:1697`), skipped or
-deferred by the pre-flight quota check (`bin/gsp:1734-1760`), or
+rung ahead of it was skipped as cooling (`bin/gsp:3284`), skipped or
+deferred by the pre-flight quota check (`bin/gsp:3329-3355`), or
 attempted and failed. That is OD-GSP-INDEP-001-002's condition — "no
 rung outside the author families is available (filtered out, cooling or
 quota-hard)" —
@@ -1022,7 +1022,7 @@ answer leaves the variable empty, which FR-006 and FR-015 turn into
 assigns its own computed value and discards any inherited one.
 
 An operator MAY set `GSP_REVIEW_BRANCH` explicitly for a bare
-`gsp review`; it is documented in the `Env:` block at `bin/gsp:6775`
+`gsp review`; it is documented in the `Env:` block at `bin/gsp:13030`
 alongside the variables it sits with, per ENS-GSP-GATES-001 §4.6's
 documentation rule. It is a *subject* selector, never an override: it
 says which branch is being reviewed, so it selects which ledger
@@ -1185,8 +1185,8 @@ Every obligation this document places on the implementing PR's body:
 
 **FR-020.** For a **checking role** (FR-008), `goose_run` MUST append
 one further rung to `rungs`, after the ladder block at
-`bin/gsp:1842-1847` and after the balanced-pair reordering at
-`bin/gsp:1856-1870`, so that it is the **last** entry of the list. The
+`bin/gsp:2866-2871` and after the balanced-pair reordering at
+`bin/gsp:2939-2953`, so that it is the **last** entry of the list. The
 rung is `$<prefix>PROVIDER/$<prefix>MODEL` for that role's prefix, and
 the role-to-prefix table is closed and lives in one place in `bin/gsp`,
 beside `INDEP_CHECKING_ROLES`:
@@ -1313,7 +1313,7 @@ arm immediately after the attempt row at `bin/gsp:2341-2343`.
 
 "Served" is decided by **membership, not by index**: the resolved
 `provider/model` of FR-020's rung MUST be retained in a variable beside
-`INDEP_TAIL_KEYS` (`bin/gsp:1916-1917`) and compared against
+`INDEP_TAIL_KEYS` (`bin/gsp:3054-3055`) and compared against
 `${prov:-$r0_p}/${mdl:-$r0_m}`, the rung the attempt row reports. The
 reason is the one FR-010's own comment already gives for retaining keys
 rather than an index: the DashScope rung-0 drop shifts the list by one

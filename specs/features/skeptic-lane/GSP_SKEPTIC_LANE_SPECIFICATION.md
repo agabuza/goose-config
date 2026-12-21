@@ -600,7 +600,7 @@ Seven arms of `bin/gsp` take a PR to READY and then report it:
 | `feature` | `bin/gsp:7659-7666` | implementation PR |
 
 Each of them, at that branch, writes the READY acknowledgement
-(`ready_ack_write`, `bin/gsp:387`) and prints a block that hands the PR
+(`ready_ack_write`, `bin/gsp:480`) and prints a block that hands the PR
 to the owner. Nothing runs between the acknowledgement and the hand-off.
 That gap is where the Skeptic goes (§5.9).
 
@@ -699,10 +699,10 @@ it) and `gsp specpr` straight to `goose_run spec-author`
 first checking role of either path runs after a PR exists (§2.2).
 
 **The writer is instructed to treat the ask as settled.**
-`recipes/spec-write.yaml:61-65` reads "A preference they stated is an
+`recipes/spec-write.yaml:79-83` reads "A preference they stated is an
 ANSWER, not an open question … Record it as a §2.6 record,
 `status: accepted`, `decided_by: owner`", and `spec-draft` carries the
-same rule at `recipes/spec-draft.yaml:71-76`. That is correct for a
+same rule at `recipes/spec-draft.yaml:89-94`. That is correct for a
 writer and it means the one role that sees the brief first is the role
 least able to push back on it.
 
@@ -772,13 +772,13 @@ answer has to be yes for the lane that asks it:
   FR-006 makes the denial a property of the recipe's declared
   parameters and asserts it in a test rather than trusting a prompt.
 - **No verdict vocabulary outside the review enum.** `VERDICT_ENUM`
-  (`libexec/gsp-verdict:43-46`) holds five review verdicts and none of
+  (`libexec/gsp-verdict:58-61`) holds five review verdicts and none of
   them fits a push-back. The Skeptic's envelope is its own.
 - **Nothing posts a non-round comment with a machine-readable marker.**
-  `<!-- gsp:reviewed round=N head=SHA -->` (`bin/gsp:5953`) is written
+  `<!-- gsp:reviewed round=N head=SHA -->` (`bin/gsp:9169`) is written
   into a findings file and `gsp:review round=N` into a posted *review*;
-  both are counted as rounds by `posted_round` (`bin/gsp:3199`) and by
-  `post_review`'s duplicate guard (`bin/gsp:2895`). A Skeptic comment
+  both are counted as rounds by `posted_round` (`bin/gsp:4425`) and by
+  `post_review`'s duplicate guard (`bin/gsp:4002`). A Skeptic comment
   MUST carry neither string (FR-011).
 - **No exit code means "a decision is missing".** `bin/gsp` uses 1
   (`die`), 2 (lane halt), 3 (DECIDE escalation), 4 (round cap) and 5
@@ -792,8 +792,8 @@ answer has to be yes for the lane that asks it:
 ### 3.3 Where the lane runs, and where there is nothing to hook
 
 `gsp specpr` opens a specification PR and stops before any review
-(`bin/gsp:7742`), and `gsp impl` makes the first implementation push and
-stops (`bin/gsp:7447`). Neither reaches a READY verdict, so neither is a
+(`bin/gsp:11380`), and `gsp impl` makes the first implementation push and
+stops (`bin/gsp:11003`). Neither reaches a READY verdict, so neither is a
 **PR-point** call site: that point runs when a loop *reaches READY*, and
 these two hand off to `gsp specreview` and `gsp review` for that. Both
 are **ask-mode** call sites, because both start new work from an owner
@@ -802,7 +802,7 @@ governing specification resolves (§5.13, FR-038). The two facts are
 different: one is about a head that has been reviewed, the other about
 a request that has not been drafted. A bare
 `gsp specreview` or `gsp review` that returns READY is likewise not a
-lane; it writes the ready ack (`bin/gsp:5965`) and stops. For those
+lane; it writes the ready ack (`bin/gsp:9181`) and stops. For those
 paths the enforcement is the stop in `gsp ready` and in
 `gsp build`/`gsp build-pr` (FR-017, FR-018), which is where an operator
 driving by hand meets the same gate as an unattended lane.
@@ -951,7 +951,7 @@ below never run (§5.13). For `gsp skeptic <pr>` the mode is `spec` or
 `code`, and
 the arm reads the PR's own changed-file list — the same
 `gh pr view <pr> --json files -q '.files[].path'` call `specloop`
-already makes (`bin/gsp:8133`) — and classifies:
+already makes (`bin/gsp:12579`) — and classifies:
 
 - every changed path matches `governing_specs()`' filter or lies under
   `specs/` → **spec mode**;
@@ -1169,8 +1169,8 @@ review. It carries, in order:
 
 The comment MUST NOT contain the strings `gsp:review round=` or
 `gsp:reviewed round=`: both are round markers, counted by
-`posted_round` (`bin/gsp:3199`) and by `post_review`'s duplicate guard
-(`bin/gsp:2895`), and a Skeptic comment that was counted as a round
+`posted_round` (`bin/gsp:4425`) and by `post_review`'s duplicate guard
+(`bin/gsp:4002`), and a Skeptic comment that was counted as a round
 would spend a round of ENS-WORKFLOW-001 §2.3's budget on something that
 is not a review.
 
@@ -1324,7 +1324,7 @@ types the other command. The reasoning is `OD-GSP-FREEZE-001-004`'s,
 reused (OD-GSP-SKEPTIC-001-018).
 
 In the three `build`-shaped arms the Skeptic runs **before** `gsp ready`
-(`bin/gsp:6750`, `:7660`), so the §3.3 conditions are checked on a PR
+(`bin/gsp:10269`, `:11269`), so the §3.3 conditions are checked on a PR
 whose Skeptic verdict is already resolved or resolving. In `define`,
 `specloop`, `specnew` and `loop` there is no `ready` call, so the arm
 checks the record itself.
@@ -1448,7 +1448,7 @@ dead whenever Codex is the one rung spent (issue #215 item 1,
 OD-GSP-SKEPTIC-001-033).
 
 **No balanced-pair seat** (OD-GSP-SKEPTIC-001-011). `reviewer_pair`
-(`bin/gsp:576-582`) names `pr-review`, `spec-review` and
+(`bin/gsp:673-679`) names `pr-review`, `spec-review` and
 `spec-verify` and nothing else; `spec-paraphrase` is a checking role
 with no seat, and `tests/specq` asserts no `rr-spec-paraphrase.count`
 is ever created. The Skeptic takes the same shape: its pin, the ladder,
@@ -1474,7 +1474,7 @@ the catch-all:
 600 seconds is the catch-all and would be wrong for the same reason
 `ENS-GSP-AMEND-001 FR-008` gives: a brand-new recipe name falling into
 it "is not enough time to even read" the subject
-(`bin/gsp:1325-1328`).
+(`bin/gsp:1772-1775`).
 
 **Ask mode takes the same three rows and one smaller cap.** It is the
 same role and the same recipe, so `timeout_for skeptic` and
@@ -1939,7 +1939,7 @@ its own Skeptic answer that way at all.
 **Let the Skeptic open the slimmer PR itself.**
 *Rejected by drafter (proposed)* — a checking role that writes has
 destroyed the independence that made it worth running, which is the
-argument `bin/gsp:7409-7411` already makes for `spec-verify` reporting
+argument `bin/gsp:10963-10965` already makes for `spec-verify` reporting
 drift rather than repairing it. *Go slimmer* routes to `gsp specpr` or
 `gsp fix`, roles that already exist for writing.
 
@@ -3225,7 +3225,7 @@ requires at a PR head.
 other area, and that it carries the no-deeper sentence naming line,
 code, test and wording review; and over fixture envelopes, that a point
 with `area: "test coverage"` is dropped as `outside the five areas`,
-that a point citing `bin/gsp:1316` is dropped as a line-level citation,
+that a point citing `bin/gsp:1737` is dropped as a line-level citation,
 that a point citing `ENS-GSP-INDEP-001 FR-009` is kept, and that an
 all-dropped `SLIMMER` is reported as `PROCEED` with its incident row.
 

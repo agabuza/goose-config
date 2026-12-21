@@ -269,7 +269,7 @@ and a usage message naming `<spec-pr>`. A third test with three arguments and
 a stubbed `goose_run` proceeds without that error.
 
 **FR-002.** `gsp body` computes `<sha>` only after converting the resolved
-spec path (from `resolve_spec`, bin/gsp:5862) to a `$MAIN`-relative path. A
+spec path (from `resolve_spec`, bin/gsp:6602) to a `$MAIN`-relative path. A
 resolved path outside `$MAIN` is a usage error naming that resolved location.
 For a `$MAIN`-relative path, `<sha>` is the latest commit on `origin/<base>`
 (`${GSP_SPEC_BASE:-dev}`) that touched that path — `git -C "$MAIN" log -1
@@ -302,7 +302,7 @@ because FR-005's rebuild greps for them verbatim, and a temperature-0.0
 local model asked to copy two literal lines into the middle of generated
 prose is still a model, not a guarantee. `<path>` is the `$MAIN`-relative
 path established by FR-002, exactly as `gsp receipts`' `spec=` field
-already is (bin/gsp:7262-7263), so an existing reader sees the same shape.
+already is (bin/gsp:8278-8279), so an existing reader sees the same shape.
 *Acceptance:* a test stubs `goose_run` to return prose that *itself*
 contains a scrambled, wrong `Spec-PR:` line (simulating model drift) and
 asserts the final output's **last two lines** are the shell-appended ones,
@@ -321,7 +321,7 @@ two lines are present even when the stub's prose is empty.
 | **FR-009** | `link`/`new` subcommands are unchanged. |
 
 **FR-004.** `gsp receipts` with no subcommand (`sub=${1:-list}` at
-bin/gsp:7146 defaults to `list` today) defaults to `sync` instead: the full
+bin/gsp:8162 defaults to `list` today) defaults to `sync` instead: the full
 GitHub rebuild of FR-005-FR-007, not a read of whatever happens to be in
 `$CACHE`. This is the literal fix for "0 receipts written for ~53 PRs" —
 that count was always a property of which local files existed, and this
@@ -329,13 +329,13 @@ unit's whole point is that the local file stops being load-bearing. Sync
 continues to stamp each local receipt it rebuilds or refreshes with
 `index_sha` when the index helper is available, and leaves an existing stamp
 unchanged when it is unavailable; a GitHub-derived row with no local file is
-displayed only and does not create one. This preserves `tests/run:266` and
-`tests/run:281` while receipt status remains GitHub-derived under FR-006.
+displayed only and does not create one. This preserves `tests/run:747` and
+`tests/run:762` while receipt status remains GitHub-derived under FR-006.
 *Acceptance:* a test runs `gsp receipts` with no local `build-pr*.receipt`
 files present and a fixture `gh pr list` response containing two PRs with
 both marker lines; asserts both rows appear in the output (today's
-behaviour would `die "no receipts yet"). Tests update `tests/run:266` and
-`tests/run:281` for the rebuilt-sync path while retaining their `index_sha`
+behaviour would `die "no receipts yet"). Tests update `tests/run:747` and
+`tests/run:762` for the rebuilt-sync path while retaining their `index_sha`
 stamp and unavailable-helper assertions.
 
 **FR-005.** `libexec/gsp-receipts sync` calls `gh pr list --repo "$REPO"
@@ -367,7 +367,7 @@ is recomputed from the one source every time `sync` runs. On a transition
 to `merged`, the rebuild also writes `implementation_merged_at` from that
 same batch row's `mergedAt` field (today's behaviour,
 libexec/gsp-receipts:216-217)
-and keeps the existing `spec_id` backfill (bin/gsp:7181-7194) unchanged;
+and keeps the existing `spec_id` backfill (bin/gsp:8197-8210) unchanged;
 both ride the one FR-005 batch call already makes, needing no second `gh`
 request.
 *Acceptance:* a fixture where a legacy local receipt (FR-007) claims
@@ -409,7 +409,7 @@ reaches for the offline form knows what it is.
 shim available (any invocation of `gh` fails the test) asserts `gsp
 receipts list` still succeeds and prints the advisory note.
 
-**FR-009.** `link` and `new` (bin/gsp:7225-7266) are unchanged: both still
+**FR-009.** `link` and `new` (bin/gsp:8241-8282) are unchanged: both still
 read and write `$CACHE/build-pr<N>.receipt` exactly as today. This unit
 adds a GitHub-sourced rebuild path; it does not remove the local write path
 those two subcommands depend on.
@@ -465,7 +465,7 @@ keeps that lock artifact. A missing associated lock is unheld. These files
 have no stored pid, so a held lock is the direct liveness signal. If GitHub
 state is unavailable, condition (a) does not qualify an artifact, but
 condition (b) still does.
-`rr-<recipe>.count.lock` (bin/gsp:678) is out of scope for `--locks`: it is
+`rr-<recipe>.count.lock` (bin/gsp:700) is out of scope for `--locks`: it is
 held only between `exec {lock}>` and `flock -u` in the same function call.
 *Acceptance:* fixture (a): `review-pr5.lock`, 1 hour old, fixture batch
 reports #5 `MERGED`; assert removed. Fixture (b), stale+unheld:
@@ -531,7 +531,7 @@ same fixtures asserts the files still exist afterward, `retro/ledger.tsv`
 is unchanged (no `archive` call fired for the ledger fixture), and the
 stderr lines read `would remove ...`.
 
-**FR-014.** `gsp clean <pr>` (bin/gsp:11225-11233, unchanged positional
+**FR-014.** `gsp clean <pr>` (bin/gsp:12337-12345, unchanged positional
 form) additionally removes `$CACHE/specloop-pr$pr.lock` and
 `$CACHE/specloop-pr$pr.state` alongside the review lock it already
 clears — closing the gap in §2 where a named PR's specloop checkpoint and
@@ -547,7 +547,7 @@ afterward, alongside the pre-existing `review-pr9.lock` removal.
 | **FR-015** | `gsp retro <hours>` filters orphan ledgers by their own time. |
 
 **FR-015.** The `retro)` command's `for f in "$CACHE"/run-*.ledger; do ...;
-done` loop (bin/gsp:6957) filters each line by its own column-1
+done` loop (bin/gsp:7966) filters each line by its own column-1
 `date -Iseconds` timestamp against the same `$since` epoch the `ledger.tsv`
 arm (lines 6947-6948) already uses, instead of concatenating every orphan
 file unconditionally: in place of `cat "$f"`, the loop pipes `$f` through
@@ -583,7 +583,7 @@ worktrees, zombie review clones, zombie lane run directories, stale
 locks, install status — each populated by FR-017/019/020/021/022
 below. `--fix` performs exactly the removals the same report would have
 listed (FR-023); any other argument is a usage error. The command list
-(`bin/gsp:11806`'s neighbourhood) and `README.md` gain `gsp doctor`'s
+(`bin/gsp:12974`'s neighbourhood) and `README.md` gain `gsp doctor`'s
 entry, alongside `gsp receipts` and `gsp clean`'s existing ones (§3).
 *Acceptance:* `gsp doctor --help` names `--fix`; a fixture cache with one
 eligible artifact in each of the five families asserts the no-flag form
@@ -592,7 +592,7 @@ afterward.
 
 **FR-017.** `libexec/gsp-doctor` lists every worktree
 `git -C "$MAIN" worktree list --porcelain` registers other than `$MAIN`
-itself (the pattern `worktree_for_pr()` already reads, bin/gsp:3508-3515,
+itself (the pattern `worktree_for_pr()` already reads, bin/gsp:3936-3943,
 read in bulk instead of by one branch), and resolves each one's branch
 against one batched `gh pr list --repo "$REPO" --state all --json
 headRefName,number,state,mergedAt,closedAt --limit
@@ -600,7 +600,7 @@ ${GSP_CLEAN_SYNC_LIMIT:-500}` call — the same cap this document's own
 FR-011 already defines, reused rather than duplicated under a second
 name. For a branch with more than one PR, the newest by number is the
 one that counts, matching `closed_pr()`'s own `max_by(.number)` rule
-(bin/gsp:3476-3479). A branch absent from the batch response is
+(bin/gsp:3904-3907). A branch absent from the batch response is
 `unresolved` and is only ever reported, never removed, under either
 form — the same "absent is unresolved" rule FR-011 already states for a
 lock's PR number. A worktree is a zombie when its PR's state is
@@ -883,8 +883,8 @@ This specification is satisfied when:
    above, using fixture caches and fixture `gh` responses — no network
    call that reaches GitHub, no live model call, no dependency on the real
    `$GSP_CACHE`.
-2. `bash tests/run` exits 0, including the updated `tests/run:266` and
-   `tests/run:281` receipt-sync cases.
+2. `bash tests/run` exits 0, including the updated `tests/run:747` and
+   `tests/run:762` receipt-sync cases.
 3. Every recipe under `recipes/` still parses as YAML.
 4. No line added or modified by the implementing change exceeds 80
    columns.

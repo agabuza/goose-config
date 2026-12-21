@@ -482,8 +482,8 @@ order, each step a surface that exists: the Skeptic ask before any
 drafting, the two review loops, the receipt, and the owner's two
 merges.
 *Acceptance:* every command the section names is a §5.7 set member;
-the ask's position and the receipt are the tree's (`bin/gsp:4004`,
-`:4892`).
+the ask's position and the receipt are the tree's (`bin/gsp:4738`,
+`:5729`).
 
 **FR-005.** The providers section MUST state only what the recipes,
 `config.yaml` and the two env profiles show, and MUST say that a role

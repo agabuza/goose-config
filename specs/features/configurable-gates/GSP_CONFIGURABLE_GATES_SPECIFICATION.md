@@ -39,7 +39,7 @@ recorded decisions rather than silent changes:
    reading as `baseline` (FR-012). Without this the goose-config gate
    this unit exists to enable would report `baseline` on a red
    `tests/run`, because `failing_set` reads vitest marker lines only
-   (`bin/gsp:2142`). OD-GSP-GATES-001-004 records it.
+   (`bin/gsp:6803`). OD-GSP-GATES-001-004 records it.
 
 Two further additions beyond the dictated list are named here so a
 reviewer can see them as additions, not as smuggled scope: FR-014 (a
@@ -439,7 +439,7 @@ of the default list yields five `--- pnpm … ---` headers in that order.
 **FR-003.** When `GSP_REPO` is `agabuza/goose-config` and `GSP_GATES` is
 unset, the list MUST be `bash tests/run`. The per-repo default MUST live
 in `bin/gsp` as a table keyed on `$REPO`, next to the existing per-repo
-knob at `bin/gsp:2375`, and MUST NOT be read from the target repository's
+knob at `bin/gsp:7698`, and MUST NOT be read from the target repository's
 constitution (OD-GSP-GATES-001-001). `GSP_GATES`, when set, MUST win over
 the table for any repo.
 *Acceptance:* `tests/gates` resolves the list under
@@ -490,7 +490,7 @@ the same.
 **FR-007.** If the resolved work-dir root is under `/mnt/`, `run_gates`
 MUST `die` before copying anything, naming `GSP_GATES_TMP` and the root
 it refused. A Windows-mount work directory is the failure the copy
-exists to avoid (`bin/gsp:2162`), and discovering it through a
+exists to avoid (`bin/gsp:6892`), and discovering it through a
 half-finished `pnpm install` costs minutes and reports as a gate failure.
 *Acceptance:* `tests/gates` sets `GSP_GATES_TMP=/mnt/c/does-not-matter`
 and asserts a non-zero exit whose message names `GSP_GATES_TMP`, with no
@@ -630,7 +630,7 @@ pass `gates=` built, in this order, from:
    line saying so in place of a delta, never a bare count presented as
    one. A `result:` the log does not carry MUST read `unknown`.
 3. One line comparing that `commit:` against the PR's current head
-   (`current_head`, `bin/gsp:1452`): that the evidence matches the head
+   (`current_head`, `bin/gsp:4038`): that the evidence matches the head
    under review when the two are equal, and otherwise `STALE: the gate
    ran against <gate-sha>, the head is <head-sha>` plus the instruction
    to establish the gate itself. When either side is `unknown` — no
@@ -664,11 +664,11 @@ the `STALE` line naming both shas.
 |---|---|
 | **FR-017** | `gsp --help` documents every variable and flag this unit adds. |
 
-**FR-017.** `gsp --help`'s env block (`bin/gsp:5074` onwards) MUST
+**FR-017.** `gsp --help`'s env block (`bin/gsp:13030` onwards) MUST
 document `GSP_GATES`, `GSP_GATES_TMP`, `GSP_GATE_TIMEOUT`,
 `GSP_GATES_ENV` and `GSP_CLEAN_GATES_HOURS` with their defaults, and the
 `clean --gates-tmp` flag in the `clean` entry, in the form the block
-already uses for `GSP_GATES_LOG` (`bin/gsp:5101`). The root `README.md`
+already uses for `GSP_GATES_LOG` (`bin/gsp:13100`). The root `README.md`
 is out of scope (§3); that it will therefore describe a gate list it no
 longer governs is a named gap, for the later unit
 ENS-GSP-CORPUS-001 §0.3 reserves.
@@ -763,7 +763,7 @@ the step MUST declare `shell: bash`, which GitHub runs with
 `-eo pipefail`, and MUST carry no `|| true`, no `continue-on-error:`
 and nothing else that reads the status and decides for itself — the job
 fails on the first failing check, with the suite's own `FAIL: <what>`
-on stderr (`tests/run:33`). The run MUST gate the merge result, the ref
+on stderr (`tests/run:79`). The run MUST gate the merge result, the ref
 `pull_request` checks out by default, because three of the four
 regressions in §2 were green on the branch that introduced them and red
 only on the merge.
@@ -804,7 +804,7 @@ NOT call `gh`, post a comment, set a label, push a ref or open a PR,
 and MUST NOT reach a model provider. Its network use is the checkout
 and FR-023's install and nothing else: the suite is offline by
 construction (§7 item 1), its one socket is a loopback `http.server`
-(`tests/quota:123`), and a credential in the gate's environment would
+(`tests/quota:127`), and a credential in the gate's environment would
 be sitting beside the shims the suite drives.
 *Acceptance:* `tests/ci` asserts no file under `.github/workflows/`
 matches `secrets\.` or `pull_request_target`, that top-level
@@ -845,7 +845,7 @@ fail.
 
 **FR-027.** The gate step MUST append to `$GITHUB_STEP_SUMMARY`, on
 every run, the sha it gated and the gate's own closing line,
-`ok: <N> checks passed` (`tests/run:1061`), copied out of the gate's
+`ok: <N> checks passed` (`tests/run:1413`), copied out of the gate's
 captured output and never recomputed. The capture MUST NOT change the
 job's result: under FR-022's `shell: bash` the step runs with
 `-eo pipefail`, so a `tee` is safe, while a capture that swallows the
@@ -865,13 +865,13 @@ without running the gate.
 **FR-028.** `tests/ci` MUST hold at least one case per requirement in
 this section and MUST be sourced by `tests/run` the way the other
 suites are. It MUST parse every file under `.github/workflows/` with
-`python3` and `yaml`, the form `tests/hardening:936` and
-`tests/amendment:188` already use for recipes, and MUST assert on the
+`python3` and `yaml`, the form `tests/hardening:1575` and
+`tests/amendment:194` already use for recipes, and MUST assert on the
 parsed structure wherever a key is what is being checked, so that a
 reindentation cannot pass a check the structure no longer satisfies.
 Constitution H-02 is met by the parsing being Python; the logic has no
 caller outside the gate, so it stays a heredoc inside `tests/ci` rather
-than a `libexec/` entry point, exactly as `tests/amendment:188` does.
+than a `libexec/` entry point, exactly as `tests/amendment:194` does.
 Every case MUST run offline, with no network, no model call and no
 `gh`, and MUST pass whether or not the host carries Node, pnpm or a
 `main` ref. FR-024's and FR-025's cases MUST iterate the workflows
@@ -1046,10 +1046,10 @@ and separate PR.
   requirement of that unit.
 - Reading the gate list out of a constitution (OD-GSP-GATES-001-001).
 - Fixing `gsp crosscheck`'s body-claim fallback, which still greps for
-  `pnpm ` (`bin/gsp:3570`). A PR body with a `## Gates` section takes
+  `pnpm ` (`bin/gsp:9764`). A PR body with a `## Gates` section takes
   precedence there, so the fallback degrades rather than breaks; it is
   named, not fixed.
-- Fixing `constitution_text()` (`bin/gsp:1574`), which reads
+- Fixing `constitution_text()` (`bin/gsp:4238`), which reads
   `$GSP_MAIN/specs/constitution.md` regardless of `$GSP_REPO`, so a
   review round on a goose-config PR is handed the storefront's house
   rules unless `GSP_MAIN` points here. Real, adjacent, and not about
@@ -1057,7 +1057,7 @@ and separate PR.
 - Any change to the vitest failing-set arithmetic beyond FR-011's added
   line class.
 - Teaching `gsp body`'s and `gsp ready`'s own gate summaries
-  (`bin/gsp:4511-4518`, `:4571`) to read FR-021's `commit:`/`result:`
+  (`bin/gsp:11513-11520`, `:12244`) to read FR-021's `commit:`/`result:`
   lines or FR-012's gate-failure set. They keep counting the vitest set
   only, so on a `bash tests/run` that fails without a vitest marker they
   will print `0 failing` where FR-016's block prints `fail` — a named

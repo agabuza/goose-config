@@ -66,7 +66,7 @@ This document owns three new paths and nothing else:
 - `tests/metrics` — the offline suite, with fixtures under `tests/`.
 
 In `bin/gsp` it owns exactly: one new `metrics)` arm, one trigger block
-beside the `asbuilt` trigger at `bin/gsp:6796`, the `gsp --help` rows
+beside the `asbuilt` trigger at `bin/gsp:7776`, the `gsp --help` rows
 for the command and for `GSP_METRICS_*`, and the two manifest lines its
 new files need.
 
@@ -86,7 +86,7 @@ a breach: a breached threshold (FR-007) and a family at zero coverage
 deliberate exception to the paragraph above — expressly exempted here
 so that §0.2, FR-007 and FR-018 all say the same thing.
 It is an exception that costs nothing, because every such row is
-written through the existing `incident` helper (`bin/gsp:372`), in the
+written through the existing `incident` helper (`bin/gsp:390`), in the
 existing format, with no new column and no new kind vocabulary beyond
 the one kind `metrics` that FR-007 and FR-018 share, so `gsp incidents`
 reads it without changing.
@@ -110,7 +110,7 @@ TELE-001 deliberately does not have (TELE-001 §5: "no thresholds beyond
 FR-009's print-time withholding").
 
 **ENS-GSP-CALIB-001's `--capped-rate` is called, not reimplemented.**
-`libexec/gsp-calibration:738-767` already computes it and already
+`libexec/gsp-calibration:772-801` already computes it and already
 refuses to report a rate when cap-history coverage is incomplete. This
 unit wires its `--json` output into the snapshot and carries its refusal
 through as a `null_reason` (FR-014, FR-017), rather than growing a
@@ -254,37 +254,37 @@ line, and that previous value.
 
 `libexec/gsp-calibration` has computed the capped rate since
 ENS-GSP-CALIB-001 FR-011. `capped_rate()` is at
-`libexec/gsp-calibration:487-548`; its CLI arm `_capped_rate()` is at
-`libexec/gsp-calibration:738-767`; the flag is registered at
-`libexec/gsp-calibration:800`. It takes `--cap-history`, `--start`,
+`libexec/gsp-calibration:514-575`; its CLI arm `_capped_rate()` is at
+`libexec/gsp-calibration:772-801`; the flag is registered at
+`libexec/gsp-calibration:841`. It takes `--cap-history`, `--start`,
 `--end` and one or more `--title`, and it emits JSON on `--json`.
 
 `bin/gsp` never calls it. The only occurrence of the word in `bin/gsp`
-is a comment at `bin/gsp:1526`, and the `calibration()` wrapper
-(`bin/gsp:1553`) is invoked three times, for `--record-cap`
-(`bin/gsp:1582`), `--last-session-turns` (`bin/gsp:1604`) and `--caps`
-(`bin/gsp:7634`). A guardrail that is written, tested and never read is
+is a comment at `bin/gsp:1647`, and the `calibration()` wrapper
+(`bin/gsp:1674`) is invoked three times, for `--record-cap`
+(`bin/gsp:1703`), `--last-session-turns` (`bin/gsp:1725`) and `--caps`
+(`bin/gsp:8663`). A guardrail that is written, tested and never read is
 indistinguishable from one that was never written.
 
 ### 2.3 The provenance stamp nobody counts
 
-ENS-GSP-INDEP-001 FR-014's line is built at `bin/gsp:2492-2518` and
-written into the findings file at `bin/gsp:8050`:
+ENS-GSP-INDEP-001 FR-014's line is built at `bin/gsp:2662-2688` and
+written into the findings file at `bin/gsp:9165`:
 
 ```
 Reviewer: <p>/<m> (<family>) · author families: <f> · independence: <s>
 ```
 
 `<s>` is one of `verified`, `same-vendor fallback`, `unverified`
-(`bin/gsp:2511-2515`). Nothing counts it. Two facts bound how it can be
+(`bin/gsp:2681-2685`). Nothing counts it. Two facts bound how it can be
 counted, and both were checked:
 
 1. The round record that holds its three inputs,
    `$GSP_CACHE/pr<N>-round<R>.served`, is deleted the moment the line is
-   written (`bin/gsp:7950` and `bin/gsp:8051`). It is not a source.
+   written (`bin/gsp:9053` and `bin/gsp:9166`). It is not a source.
 2. The line itself survives, in the findings file
-   `$GSP_CACHE/pr<N>-round<R>.md` (`bin/gsp:7863`), which is also what
-   the offline path reads (`bin/gsp:8052`). That file is the source, and
+   `$GSP_CACHE/pr<N>-round<R>.md` (`bin/gsp:8892`), which is also what
+   the offline path reads (`bin/gsp:9167`). That file is the source, and
    it is local, which is what lets §5.4 count the mix without a `gh`
    call.
 
@@ -387,10 +387,10 @@ prefix collide with nothing.
 
 ### 3.2 PyYAML is already a dependency of the gate
 
-`libexec/gsp-recipe-lint:31` imports `yaml`, and seven suites under
+`libexec/gsp-recipe-lint:35` imports `yaml`, and seven suites under
 `tests/` call `yaml.safe_load` (`tests/gates:374`, `tests/specq:37`,
-`tests/skill:928`, `tests/hardening:936`, `tests/amendment:188`,
-`tests/calibration:1572`, `tests/verdicts:60`). A YAML thresholds file
+`tests/skill:1606`, `tests/hardening:1575`, `tests/amendment:194`,
+`tests/calibration:1582`, `tests/verdicts:60`). A YAML thresholds file
 adds no dependency the gate does not already have.
 
 ### 3.3 What is computable today, and what is not
@@ -446,18 +446,18 @@ metric is a line match over those logs; §7 carries the risk.
 
 ### 3.4 The trigger this one copies
 
-`asbuilt_auto_trigger()` is `bin/gsp:6739-6789`, dispatched at
-`bin/gsp:6796-6800` for `define`, `build` and `build-pr` only, skipped
+`asbuilt_auto_trigger()` is `bin/gsp:7719-7769`, dispatched at
+`bin/gsp:7776-7780` for `define`, `build` and `build-pr` only, skipped
 entirely by `GSP_ASBUILT_AUTO=0` before the state file is read, and
 turned off for the whole gate at `tests/run:27`. Its cadence default is
-`GSP_ASBUILT_EVERY_DAYS:-14` (`bin/gsp:6740`) — fourteen days, not
+`GSP_ASBUILT_EVERY_DAYS:-14` (`bin/gsp:7720`) — fourteen days, not
 seven; the problem statement's "once per 7 days" is this unit's weekly
 cadence, not a description of that default, and §5.7 states its own.
 
 ### 3.5 The receipts ledger, read for the spec/implementation chain
 
 `$CACHE/build-pr<spec-pr>.receipt` is a flat `key=value` file, created
-at `build-pr` (`bin/gsp:9116-9120`) with `source_pr`, `source_url`,
+at `build-pr` (`bin/gsp:10228-10232`) with `source_pr`, `source_url`,
 `source_merge_sha`, `spec` and `spec_id`. `gsp receipts sync`
 (`libexec/gsp-receipts:207-221`) refreshes it from one batched `gh pr
 list` elsewhere, adding `status`, `implementation_pr` and —
@@ -560,11 +560,11 @@ key `cap-invocations.jsonl` stores as `recipe`
 both are mapped, never guessed:
 
 - `usage_ledger` has no recipe name; TELE-001 FR-010 defines a session's
-  role as `recipe_json.title` (`libexec/gsp-usage:142-153`), the
+  role as `recipe_json.title` (`libexec/gsp-usage:175-186`), the
   human title `Spec Author`. It is mapped to the stem through the
   recipe tree, which is the one place both strings appear together.
 - `--capped-rate` takes `--title`, the same titles
-  (`libexec/gsp-calibration:506`). The snapshot passes the titles and
+  (`libexec/gsp-calibration:533`). The snapshot passes the titles and
   relabels the result to stems.
 
 A title that resolves to no recipe is kept under its own name and
@@ -692,7 +692,7 @@ read-only; `cap-invocations.jsonl`; `--capped-rate`.
 window's epochs, `--cap-history $GSP_CACHE/cap-invocations.jsonl` and
 one `--title` per role. A non-zero exit — which that arm returns when
 cap-history coverage is incomplete
-(`libexec/gsp-calibration:761-766`) — becomes `B1`'s `null_reason`
+(`libexec/gsp-calibration:795-800`) — becomes `B1`'s `null_reason`
 verbatim, not a swallowed error. Every `claude-acp` role is `null`,
 reason `excluded by ENS-GSP-CALIB-001 FR-014`.
 
@@ -766,7 +766,7 @@ files, the command logs.
 overrides under review efficiency *and* under abuse, so the snapshot
 carries one computation and two ids, and `D1`'s record names `C6` as its
 source. `D2` counts kind `independence`, result `refused`
-(`bin/gsp:2798`). `D4` matches the `=== HALTED:` line containing
+(`bin/gsp:3120`). `D4` matches the `=== HALTED:` line containing
 `made no commit` in `$GSP_CACHE/{define,build,feature}-*.log`; §7
 carries its brittleness and FR-017 carries its `null`.
 
@@ -1112,7 +1112,7 @@ names the gap.
 same week's file.**
 *Noticed by:* nobody.
 *Mitigated.* FR-023 takes a non-blocking `flock` on
-`$GSP_CACHE/metrics.lock` before detaching, exactly as `bin/gsp:6760`
+`$GSP_CACHE/metrics.lock` before detaching, exactly as `bin/gsp:7740`
 does; the loser does nothing and prints nothing.
 
 **The thresholds file is missing on an installed `gsp` because the
@@ -1204,7 +1204,7 @@ not this unit's to enforce.
 | **FR-009** | No model call, no network call, no computed cost. |
 
 **FR-001.** `bin/gsp`'s `metrics)` arm resolves `libexec/gsp-metrics`
-the way every other helper is resolved (`bin/gsp:4032-4041` is the
+the way every other helper is resolved (`bin/gsp:4520-4529` is the
 pattern) and dispatches to it. No arithmetic, no JSON shaping and no
 date window maths lives in Bash (H-02). The arm MAY format nothing; the
 helper prints the table.
@@ -1262,7 +1262,7 @@ helper's, unchanged.
 
 **FR-008.** Every source named in §5.4 is opened for reading only.
 `sessions.db` is opened `sqlite3.connect("file:%s?mode=ro", uri=True)`,
-the form `libexec/gsp-usage:574` and `libexec/gsp-calibration:184`
+the form `libexec/gsp-usage:704` and `libexec/gsp-calibration:193`
 already use. No file this unit did not write is modified, moved,
 truncated or deleted — including by `check` and including on error.
 
@@ -1457,7 +1457,7 @@ silently ignored.
 | **FR-025** | It never blocks and never changes the parent's result. |
 | **FR-026** | `tests/run` turns it off for the whole gate. |
 
-**FR-023.** A trigger block beside `bin/gsp:6796`'s, dispatched only
+**FR-023.** A trigger block beside `bin/gsp:7776`'s, dispatched only
 from `define`, `build` and `build-pr`, and never from `metrics` itself.
 It is due when the newest file in `$GSP_CACHE/metrics/` is older than
 `GSP_METRICS_EVERY_DAYS` (default 7) or there is none. It takes a

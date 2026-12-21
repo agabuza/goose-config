@@ -663,7 +663,7 @@ carry `claude-acp/claude-sonnet-5` at any rung position. The set is
 `skeptic`, `docs` and `incident-review`. A rung naming a model
 outright is unaffected, including the `chatgpt_codex gpt-5.6-luna`
 rungs of `pr-fix` and `spec-author`, the `chatgpt_codex
-gpt-5.6-terra` rung of `incident-review` (`bin/gsp:8107`), and the
+gpt-5.6-terra` rung of `incident-review` (`bin/gsp:8596`), and the
 `claude-acp claude-sonnet-5[1m]` rung of `docs` (§5.3).
 *Acceptance:* extend the ENS-GSP-TELE-001 FR-003 ladder walk: assert
 no rung of those fifteen roles matches `<provider>:<cost_tier>` or

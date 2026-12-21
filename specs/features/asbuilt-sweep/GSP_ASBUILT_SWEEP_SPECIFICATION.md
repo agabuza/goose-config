@@ -52,7 +52,7 @@ not make it.
 
 In this repository `drift` is taken, and it means something else:
 `libexec/gsp-drift`, the command-start banner that calls it
-(`bin/gsp:3692-3705`), `sync-goose-config --check`, and the whole of
+(`bin/gsp:7684-7697`), `sync-goose-config --check`, and the whole of
 ENS-GSP-INSTALL-001 use the word for *install* drift — the gap between
 an installed `~/.local/bin/gsp` and `origin/main`. There is no `gsp
 drift` subcommand today, and that is exactly why the name must not be
@@ -367,7 +367,7 @@ The **candidate set** is every document the index at `--main` lists
 
 A **cited path** is a single-backtick token in the document that
 resolves to an existing file under `--main`, by exactly these rules: the
-token is taken up to its first `:`, so `bin/gsp:1574` yields `bin/gsp`;
+token is taken up to its first `:`, so `bin/gsp:3153` yields `bin/gsp`;
 a token containing whitespace is not a path; a token that is absolute,
 or that resolves outside `--main`, is discarded; the target must be a
 file, never a directory, because a directory would anchor the document
@@ -637,8 +637,8 @@ or modified lies under `$GSP_CACHE`.
 **FR-010.** `SUBCMD_USAGE[asbuilt]` carries the usage text, and
 `subcmd_help asbuilt "${1:-}"` is the arm's first statement, so
 `gsp asbuilt --help` prints and exits 0 before anything runs
-(`bin/gsp:167-174`). `gsp help` gains one `gsp asbuilt` row beside the
-`gsp verify` row it depends on (`bin/gsp:6731`), marked `(cloud,
+(`bin/gsp:357-364`). `gsp help` gains one `gsp asbuilt` row beside the
+`gsp verify` row it depends on (`bin/gsp:12912`), marked `(cloud,
 read-only)`, and the env block gains `GSP_ASBUILT_MAX` with its
 default, in the form ENS-GSP-GATES-001 FR-017 requires of every new
 variable (FR-019 adds the two the trigger needs, in the same form and
@@ -835,7 +835,7 @@ stderr.
 `$GSP_CACHE/asbuilt.lock` as FR-004's first step and holds it for its
 whole life — a sweep a human started and a sweep FR-017 detached
 alike, on the one lock, in the form `bin/gsp` already uses for a spec
-loop (`bin/gsp:6403-6404`). The process doing the sweeping holds it,
+loop (`bin/gsp:12510-12511`). The process doing the sweeping holds it,
 never the primary command that launched it, so a `gsp build` that
 detached a sweep holds no lock of its own.
 
