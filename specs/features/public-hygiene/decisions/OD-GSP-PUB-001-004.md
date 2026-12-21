@@ -1,13 +1,20 @@
 id: OD-GSP-PUB-001-004
 title: Where does the downstream profile live, and does it migrate itself?
-status: proposed
-decided_by: owner
+status: accepted
+decided_by: owner (by merge of PR #302)
 date: 2026-12-20
 scope: ENS-GSP-PUB-001 §5.3, FR-007, FR-008, FR-009
 supersedes: none
 enforced_by: ENS-GSP-PUB-001 FR-007 and FR-008
 revisit_when: a second machine needs the same profile
 ---
+**Accepted: `references/local/`, no automatic migration.** On
+2026-12-20 the owner was told, before merging, that merging PR #302
+accepts the recommended default of each open question, and merged it;
+logged on the owner's behalf and confirmed by the owner's merge of
+this PR, which the owner may still withhold. The `Recommended:` below
+is that decision, not drafting advice. No default changes.
+
 **The question.** The committed profile for the downstream repository
 leaves the tracked tree (FR-006). The owner asked where it goes, and
 whether the installed copy moves itself.

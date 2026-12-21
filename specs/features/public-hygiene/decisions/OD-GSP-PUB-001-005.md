@@ -1,13 +1,20 @@
 id: OD-GSP-PUB-001-005
 title: Is PR #259 closed in favour of this change?
-status: proposed
-decided_by: owner
+status: accepted
+decided_by: owner (by merge of PR #302)
 date: 2026-12-20
 scope: ENS-GSP-PUB-001 §2.5, §5.6, FR-020, FR-022
 supersedes: none
 enforced_by: ENS-GSP-PUB-001 FR-022 (the PR body names it)
 revisit_when: this unit does not land and the slow-drive problem returns
 ---
+**Accepted: PR #259 closes.** On 2026-12-20 the owner was told, before
+merging, that merging PR #302 accepts the recommended default of each
+open question, and merged it; logged on the owner's behalf and
+confirmed by the owner's merge of this PR, which the owner may still
+withhold. The `Recommended:` below is that decision, not drafting
+advice. No default changes.
+
 **The question.** PR #259 is open. It moves the two path defaults off
 the Windows-mounted drive onto `$HOME`-relative paths, in `bin/gsp` and
 in the committed downstream profile. The owner asked whether it closes.
