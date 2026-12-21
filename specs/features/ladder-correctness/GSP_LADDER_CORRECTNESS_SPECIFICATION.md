@@ -93,7 +93,7 @@ The 2026-10-18 retrospective (C28) found two further ways this same ladder
 misreports itself, both downstream of the classification fix above. First,
 nothing survives a failed attempt: the attempt's only capture is a
 `mktemp` file removed by `goose_run`'s own `RETURN` trap
-(bin/gsp:3203,1156), so an attempt that printed no "Ran into this error"
+(bin/gsp:3203,3219), so an attempt that printed no "Ran into this error"
 block leaves an incident with an empty detail and no retrievable output —
 44% of the `model` incidents in the retrospective's own window, and every
 instant failure by construction. Second, a failure that never reached a
@@ -249,7 +249,7 @@ rather than falls back (bin/gsp:2900-2905, 3294-3305, 3571-3578,
 4371-4375, 4451-4457). `provider_ready` has an unbounded-after-SIGTERM
 `timeout`, and `probe)` invokes it serially for nine rungs
 (bin/gsp:940-946, 2451-2484). Each attempt's capture is a `mktemp` file
-destroyed by `goose_run`'s own `RETURN` trap (bin/gsp:1154,1156), so no
+destroyed by `goose_run`'s own `RETURN` trap (bin/gsp:3203,3219), so no
 non-`ok` attempt's output outlives the call; and `classify_out` has no
 class for a run that failed before it reached a provider, so such a run is
 `fail` and walks every remaining rung (bin/gsp:979-980, 1316-1317). §2

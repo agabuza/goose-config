@@ -273,13 +273,13 @@ next reviewer can open, and routes the one it cannot to the owner.
   call sites, not all three.** ENS-GSP-VERD-001 FR-011's `die5`
   (exit 5, bin/gsp:166) names "the reviewer produced no valid verdict
   JSON" when `pr-review`'s schema-validated capture has no JSON matching
-  the schema (bin/gsp:7675-7682). Two screens later, the textually
+  the schema (bin/gsp:9079-9086). Two screens later, the textually
   identical condition on the markdown-only verdict path (the amendment
   recipes, which carry no `response.json_schema`) exits through the
-  generic `die` — exit 1 — instead (bin/gsp:7700-7708): the same failure,
+  generic `die` — exit 1 — instead (bin/gsp:9116-9124): the same failure,
   two different codes, because only one of the two call sites was ever
   given FR-011's own one. `fix)`'s `goose_run pr-fix --post-ref`
-  (bin/gsp:8193) has neither: when every rung fails LADR-001 FR-004's
+  (bin/gsp:9615) has neither: when every rung fails LADR-001 FR-004's
   `push` post-condition, `goose_run` returns its bare `1` and `fix)` exits
   through it under `set -euo pipefail` with no distinct code at all - a
   spent ladder on the fixer is, by exit code alone, indistinguishable from
@@ -354,7 +354,7 @@ vocabulary (QUEUED/RUNNING/VERDICT/NOT_RUN/SUPERSEDED); `goose_run`'s
 return path at its ladder-exhaustion branch (bin/gsp:3882-3883), which
 gains one new sentinel alongside `GOOSE_LOCAL_RC`/`GOOSE_EMPTY_RC`; the
 two no-verdict call sites in `review)` (bin/gsp:9079-9086,
-7700-7708) and the equivalent gap in `fix)` (bin/gsp:9615), unified
+9116-9124) and the equivalent gap in `fix)` (bin/gsp:9615), unified
 onto one exit code; a supersession check in `review)` immediately
 before `post_review` is called; and a documented exit-code table for
 `loop`, `specloop`, `review` and `fix`. Reused without change: the nine
