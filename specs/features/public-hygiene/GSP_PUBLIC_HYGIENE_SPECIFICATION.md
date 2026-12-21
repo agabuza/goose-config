@@ -11,8 +11,8 @@ of 2026-12-20. `OD-GSP-PUB-001-008` is `accepted` by merge of this PR
 (H-07). `-002` to `-007` are `proposed`: four are the owner's own open
 questions, `ENS-GSP-PUB-001-ADOPT` is a fifth, and two are delegated
 calls the owner may reverse (§0.4).
-**Version:** 1.0.0
-**Date:** 2026-12-20
+**Version:** 1.0.1
+**Date:** 2026-12-21
 **Owners:** the repository owner — adoption, the five open questions of
 §0.4, and the two delegated records; no other approver.
 **Governing and related specifications:** ENS-SDS-001 (normative
@@ -27,10 +27,8 @@ captured fixture corpus, and guard 2, which this document's `Status:`
 block is written to pass); ENS-GSP-GATES-001 (FR-001 the gate list,
 §4.9 and FR-022 to FR-025 the `gate` workflow this check reaches CI
 through); ENS-GSP-HYG-001 (the recipe lint and hygiene name lists);
-ENS-GSP-PROSE-001 (FR-001 the prose rule, FR-003's word caps);
-ENS-GSP-CFREE-001 (open as PR #300; §0.3 states what happens if it
-merges first).
-**History:** see specs/changes/, newest v1.0.0
+ENS-GSP-PROSE-001 (FR-001 the prose rule, FR-003's word caps).
+**History:** see specs/changes/, newest v1.0.1
 
 ## 0. Document control and precedence
 
@@ -96,11 +94,6 @@ pointer and no §0.5.
 directly and FR-024 forbids it any secret. The check of §5.5 therefore
 reaches CI by living inside the suite, and no step, permission or
 secret is added to the workflow.
-
-**ENS-GSP-CFREE-001** is open as PR #300 and stops tracking
-`specs/state/`. If it merges first, this document's implementation
-drops the two regenerated state files from its commit and nothing else
-changes: no requirement here reads or writes `specs/state/`.
 
 ### 0.4 Adoption gate
 
@@ -597,9 +590,8 @@ resolved the slug either.
 
 **The 258-line product-noun edit touches documents under active
 amendment and conflicts.** Noticed by the fixer on a rebase.
-*Accepted as residual*: delivery is one PR pair, and corpus-wide
-conflict cost is ENS-GSP-CFREE-001's subject (PR #300), not this
-document's.
+*Accepted as residual*: delivery is one PR pair, and the corpus-wide
+conflict cost is accepted as residual, not fixed by this document.
 
 **`env-template.md` drifts from the variables `bin/gsp` reads.**
 Noticed by nobody. *Accepted*: FR-007's acceptance asserts the
