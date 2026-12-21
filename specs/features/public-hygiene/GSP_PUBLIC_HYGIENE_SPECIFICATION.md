@@ -13,10 +13,10 @@ of 2026-12-20. `OD-GSP-PUB-001-008` is `accepted` by merge of this PR
 (H-07). `OD-GSP-PUB-001-002` to `-007` are `accepted` at the default
 each record already recommends, ratified by the merge of PR #302
 (H-07).
-**Version:** 1.0.1
+**Version:** 1.0.2
 **Date:** 2026-12-21
-**Owners:** the repository owner — adoption, the five open questions of
-§0.4, and the two delegated records; no other approver.
+**Owners:** the repository owner — adoption, the adoption gate and
+delegated records of §0.4, all now `accepted`; no other approver.
 **Governing and related specifications:** ENS-SDS-001 (normative
 language, §0.1); the constitution's H-01, H-02, H-03, H-04, H-05, H-06,
 H-07 and P-01; ENS-GSP-CORPUS-001 (FR-003 the `**History:**` pointer,
@@ -32,7 +32,7 @@ through); ENS-GSP-HYG-001 (the recipe lint and hygiene name lists);
 ENS-GSP-PROSE-001 (FR-001 the prose rule, FR-003's word caps);
 ENS-GSP-CFREE-001 (open as PR #300; §0.3 states what happens if it
 merges first).
-**History:** see specs/changes/, newest v1.0.1
+**History:** see specs/changes/, newest v1.0.2
 
 ## 0. Document control and precedence
 
@@ -106,7 +106,7 @@ changes: no requirement here reads or writes `specs/state/`.
 
 ### 0.4 Adoption gate
 
-Six questions are the owner's and are open:
+Six questions are the owner's and are now `accepted`:
 
 - `ENS-GSP-PUB-001-ADOPT` — adopt this document as drafted?
 - `OD-GSP-PUB-001-002` — keep the `ENS-` prefix on every specification
@@ -125,8 +125,8 @@ Six questions are the owner's and are open:
 
 `OD-GSP-PUB-001-001` records what the owner already decided and is
 `accepted`. `OD-GSP-PUB-001-008` is `accepted` on merge under H-07.
-`OD-GSP-PUB-001-006` and `-007` are delegated calls, `proposed`, and
-listed here as the owner's to reverse rather than as open questions.
+`OD-GSP-PUB-001-006` and `-007` are delegated calls, `accepted`, and
+listed here as the owner's to reverse.
 
 ## 1. Executive decision
 
@@ -233,12 +233,12 @@ the default the PR relocates.
 | id | status | what |
 |---|---|---|
 | `OD-GSP-PUB-001-001` | accepted | The owner's 2026-12-20 instruction. |
-| `OD-GSP-PUB-001-002` | proposed | Keep the `ENS-` prefix. |
-| `OD-GSP-PUB-001-003` | proposed | Clean the tree, not the history. |
-| `OD-GSP-PUB-001-004` | proposed | Where the downstream profile lives. |
-| `OD-GSP-PUB-001-005` | proposed | Close PR #259. |
-| `OD-GSP-PUB-001-006` | proposed | What counts as a denied term. |
-| `OD-GSP-PUB-001-007` | proposed | Where the term list lives. |
+| `OD-GSP-PUB-001-002` | accepted | Keep the `ENS-` prefix. |
+| `OD-GSP-PUB-001-003` | accepted | Clean the tree, not the history. |
+| `OD-GSP-PUB-001-004` | accepted | Where the downstream profile lives. |
+| `OD-GSP-PUB-001-005` | accepted | Close PR #259. |
+| `OD-GSP-PUB-001-006` | accepted | What counts as a denied term. |
+| `OD-GSP-PUB-001-007` | accepted | Where the term list lives. |
 | `OD-GSP-PUB-001-008` | accepted | `merge-gate` allows, not denies. |
 
 ## 3. Current implementation assessment
