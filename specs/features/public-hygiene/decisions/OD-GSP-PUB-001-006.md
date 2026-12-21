@@ -1,13 +1,17 @@
 id: OD-GSP-PUB-001-006
 title: What counts as a denied term?
-status: proposed
-decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
+status: accepted
+decided_by: owner (by merge of PR #302)
 date: 2026-12-20
 scope: ENS-GSP-PUB-001 §5.1, §4, FR-014
 supersedes: none
 enforced_by: ENS-GSP-PUB-001 FR-014 and FR-015
 revisit_when: a term the rule admits turns out to be unremovable
 ---
+**The call taken (delegated; accepted on merge, H-07).** Taken at the
+drafter's value under the owner's standing delegation and confirmed by
+the owner's merge of PR #302. No default changes.
+
 **The call taken.** A denied term is an identifier that resolves to a
 repository other than `agabuza/goose-config`, or to one person's
 machine — four families, in §5.1. An opaque specification or record

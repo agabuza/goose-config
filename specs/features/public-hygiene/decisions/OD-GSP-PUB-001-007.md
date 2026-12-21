@@ -1,13 +1,17 @@
 id: OD-GSP-PUB-001-007
 title: Where does the denied-term list live, and what can CI check?
-status: proposed
-decided_by: drafter (delegated, ENS-WORKFLOW-001 FR-020)
+status: accepted
+decided_by: owner (by merge of PR #302)
 date: 2026-12-20
 scope: ENS-GSP-PUB-001 §5.5, FR-015, FR-017, FR-018, FR-019
 supersedes: none
 enforced_by: ENS-GSP-PUB-001 FR-017 and FR-019
 revisit_when: a private name lands green on a runner
 ---
+**The call taken (delegated; accepted on merge, H-07).** Taken at the
+drafter's value under the owner's standing delegation and confirmed by
+the owner's merge of PR #302. No default changes.
+
 **The call taken.** The terms live in one untracked file outside every
 checkout —
 `${XDG_CONFIG_HOME:-$HOME/.config}/gsp/denied-terms`, overridden by

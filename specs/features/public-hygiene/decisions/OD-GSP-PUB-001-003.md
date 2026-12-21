@@ -1,13 +1,18 @@
 id: OD-GSP-PUB-001-003
 title: Is git history rewritten, or is the tree cleaned only?
-status: proposed
-decided_by: owner
+status: accepted
+decided_by: owner (by merge of PR #302)
 date: 2026-12-20
 scope: ENS-GSP-PUB-001 §4, §6
 supersedes: none
 enforced_by: none
 revisit_when: the owner needs the history itself to be clean
 ---
+**Accepted on merge of PR #302 (H-07): the tree is cleaned, history is
+not rewritten.** This record's status moves to `accepted`; the
+`Recommended:` below is that decision, not drafting advice. No default
+changes.
+
 **The question.** The history of this public repository already carries
 the downstream repository's name and the personal paths, and has done
 since the first commit. The owner asked whether it is rewritten or left

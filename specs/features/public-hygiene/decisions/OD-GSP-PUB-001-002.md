@@ -1,13 +1,17 @@
 id: OD-GSP-PUB-001-002
 title: Does the ENS- prefix on every specification id stay?
-status: proposed
-decided_by: owner
+status: accepted
+decided_by: owner (by merge of PR #302)
 date: 2026-12-20
 scope: ENS-GSP-PUB-001 §4, §5.1
 supersedes: none
 enforced_by: none
 revisit_when: a reader outside this project asks what the prefix means
 ---
+**Accepted on merge of PR #302 (H-07): the `ENS-` prefix stays.** This
+record's status moves to `accepted`; the `Recommended:` below is that
+decision, not drafting advice. No default changes.
+
 **The question.** Every specification and record id in this corpus
 begins `ENS-`. The owner asked whether it stays or is renamed.
 
