@@ -4,7 +4,7 @@
 **Status:** Proposed — owner-directed (2026-10-07);
 OD-GSP-CORPUS-001-001 and OD-GSP-CORPUS-001-002 are `accepted`; neither
 gates anything.
-**Version:** 1.0.8
+**Version:** 1.0.9
 
 ## 0. Scope notes and open questions
 
@@ -52,7 +52,7 @@ A role working on one ENS-GSP-* unit today loads 18–44 KB per
 specification, of which the version-history table and the open-question
 narrative in §0 are a growing share, plus a 14 KB `specs/README.md` whose
 §8 register carries every decision ever taken in full prose. When `gsp`
-runs against this repository, `constitution_text()` (`bin/gsp:1574`) has
+runs against this repository, `constitution_text()` (`bin/gsp:4238`) has
 no `specs/constitution.md` to read and falls back to `specs/README.md` §3.
 
 The storefront solved the same growth by giving each fact one small file:
@@ -434,4 +434,4 @@ This specification is satisfied when:
     with no `queue.columns` marker still gets the six-column render
     (FR-011).
 
-**History:** see specs/changes/, newest v1.0.8
+**History:** see specs/changes/, newest v1.0.9
