@@ -262,7 +262,8 @@ comparison is the one thing an 8B model measurably cannot be trusted with
 
 R1 is countable on the same footing. The verdict line's grammar is already
 machine-readable and already parsed by deterministic code:
-`bin/gsp:quota_lane_admit` matches `^`?(ISSUES: [0-9]+|READY)[^`]* - DECIDE`?` inside
+`bin/gsp:quota_lane_admit` matches `^`?(ISSUES: [0-9]+|READY)[^`]* - DECIDE`?`
+inside
 `is_decide()`. `ready.yaml:39-45` makes the rule arithmetic — "`ISSUES: n`
 for any n above zero is a FAIL" — and makes absence `UNCLEAR` rather than a
 pass, because "reviewer SILENCE is never approval (FR-004)".
@@ -280,7 +281,7 @@ C4 and C5 as the conditional ones. Against that text:
 - **C1** (names the specification and its version) and **C2** (states the
   §0.4 adoption-gate status, or that there is none) are presence checks on
   a body. `libexec/gsp-spec-index` already carries the specification-id
-  pattern, and `:49` the requirement-reference pattern.
+  pattern, and `libexec/gsp-spec-index` the requirement-reference pattern.
 - **C6** (gate results, commands run, and the test delta "including a
   comparison against the expected baseline") is the same set comparison as
   `ready`'s R2, and is deterministic for the same reason.
@@ -337,8 +338,10 @@ Two further facts bound the decision:
   follows is that it is not true of the role, not that it is expensive.
 - **The block is load-bearing where `delegate` is used.** It pins
   provider, model, `max_turns` and extensions at the call site, and
-  `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md:#2-delegation-pinned-at-the-call-site` records why that pinning is
-  not redundant with `config.yaml:GOOSE_SUBAGENT_PROVIDER`'s `GOOSE_SUBAGENT_*` defaults:
+  `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md:#2-delegation-pinned-at-the-call-site`
+  records why that pinning is
+  not redundant with `config.yaml:GOOSE_SUBAGENT_PROVIDER`'s `GOOSE_SUBAGENT_*`
+  defaults:
   "Goose issue 9644 documents versions where the orchestrator supplies its
   own provider/model and silently bypasses those defaults." In those
   versions an unpinned `delegate` call from a frontier-model reviewer runs
@@ -452,7 +455,8 @@ it is this document's primary acceptance test (§7).
 findings text: `ISSUES: n` with n > 0 is `FAIL`; `READY` is `PASS`; a
 missing, blank or unparseable verdict line is `UNCLEAR`, never `PASS`,
 preserving `ready.yaml:42-45`'s rule that reviewer silence is not approval.
-The parse MUST accept the grammar `bin/gsp:quota_lane_admit` already matches, including
+The parse MUST accept the grammar `bin/gsp:quota_lane_admit` already matches,
+including
 a `- DECIDE` suffix, and the implementing PR MUST NOT introduce a second,
 divergent regex for the same line.
 *Acceptance:* fixtures for `ISSUES: 0`, `ISSUES: 3`, `READY`,
@@ -582,11 +586,13 @@ removing it.
 | **FR-014** | Removed from impl and pr-fix; kept in pr-review. |
 
 **FR-014.** The four-line `delegate` bullet MUST be removed from
-`recipes/impl.yaml:instructions` and `recipes/pr-fix.yaml:instructions`, which made
+`recipes/impl.yaml:instructions` and `recipes/pr-fix.yaml:instructions`, which
+made
 zero delegate calls across 1,504 and 894 measured turns (§2.7). It MUST be
 kept in `recipes/pr-review.yaml:response`, which made 14 of the week's 45
 delegate calls and whose call-site pinning
-`GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md:#2-delegation-pinned-at-the-call-site` records as a defence against
+`GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md:#2-delegation-pinned-at-the-call-site`
+records as a defence against
 Goose issue 9644. Each touched recipe's surrounding instructions,
 provider and model settings, and unrelated role guidance MUST be left
 byte-identical apart from the removed lines and the `version:` bump H-03

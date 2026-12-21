@@ -180,7 +180,8 @@ read-only (`bin/gsp`), delegates gathering to
 
 **Confirmed — owner decisions sit in review prose.** `libexec/gsp-decide`
 gathers them from GitHub reviews, inline comments and PR comments
-(`libexec/gsp-decide:owner_findings_in`) and writes proposed records into the local
+(`libexec/gsp-decide:owner_findings_in`) and writes proposed records into the
+local
 cache (`libexec/gsp-decide:gather_skeptic`). Each record it writes is
 named for the PR, the round and the finding label, so a label raised twice
 keeps two records (`libexec/gsp-decide:gather_skeptic`).
@@ -219,7 +220,7 @@ canonical schema file it specifies, `recipes/schemas/`, does not exist on
 this branch. What `bin/gsp` recognises today is narrower — a trailing
 ` - DECIDE` on the verdict line (`bin/gsp:goose_run`) — and
 `NEEDS_FRONTIER` appears only as recipe prose for the spec author
-(`recipes/spec-author.yaml:parameters`, `recipes/spec-author.yaml:parameters`). FR-002 therefore requires the
+(`recipes/spec-author.yaml:parameters`). FR-002 therefore requires the
 derivation to read whatever the verdict line actually says and to treat an
 unknown or absent verdict as missing evidence, never as "running".
 
@@ -263,7 +264,8 @@ treatment §2.1 gives issue #26's own unmeasured claim.
 
 `state_queue` lists the repository's open PRs with `gh pr list --state
 open` and iterates them sorted by number, deterministically
-(`bin/gsp:skeptic_fix_round`). `last_verdict` reads the first non-blank line after
+(`bin/gsp:skeptic_fix_round`). `last_verdict` reads the first non-blank line
+after
 `## Verdict` in the newest round file and returns nothing — explicitly
 "never a value invented from a file that isn't there" — when no round has
 been reviewed (`bin/gsp`). `gsp case <pr>` renders the case
@@ -482,7 +484,8 @@ specified order and age.
 
 **FR-010.** The implementation MUST obtain open owner items by calling or
 sharing `libexec/gsp-decide` and the shared open-state test
-`decision_is_open` uses (`bin/gsp:decision_is_open`), as ENS-GSP-AMEND-001 FR-012
+`decision_is_open` uses (`bin/gsp:decision_is_open`), as ENS-GSP-AMEND-001
+FR-012
 defines it. It MUST NOT add a second parser of review prose and MUST NOT
 hard-code its own list of decision states.
 *Acceptance:* a review check fails if a new prose parser or a literal

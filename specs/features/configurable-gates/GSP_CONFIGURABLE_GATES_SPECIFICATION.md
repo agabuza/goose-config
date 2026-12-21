@@ -91,7 +91,7 @@ that call it, `failing_set`, the gates-tmp class in `libexec/gsp-clean`,
 the `gates` parameter of `recipes/pr-review.yaml` and, from v1.0.5, of
 `recipes/pr-fix.yaml` too, and the one `gates=` argument each of the
 `review` and `fix` arms passes to its own recipe (`bin/gsp:do_retro`,
-`:8193`). It owns no model call, no provider ladder rung and no
+`bin/gsp`). It owns no model call, no provider ladder rung and no
 review-round arithmetic —
 and, specifically, not the gate summaries `gsp body` and `gsp ready`
 build (`bin/gsp`, `bin/gsp:next_round`), which ENS-GSP-PROV-001 FR-001
@@ -166,7 +166,8 @@ Each is re-stated with its evidence in §2; none changes what §4 requires.
    text keeps the header byte-for-byte and changes the failure line.
 2. **`gsp review` never runs the gates.** `run_gates` has exactly two
    callers, the `gates` (`bin/gsp`) and `baseline`
-   (`bin/gsp:require_verdict_lib`) dispatch arms; the review round (`bin/gsp:goose_run`)
+   (`bin/gsp:require_verdict_lib`) dispatch arms; the review round
+   (`bin/gsp:goose_run`)
    calls neither and is passed no gate result at all. So "every gsp
    review there runs five pnpm gates" is not what happens: the five
    gates run when an operator runs `gsp gates` or `gsp baseline`, and
@@ -256,27 +257,28 @@ Read on `main` at `6f8c3ab` and from `$GSP_CACHE` on the owner's host,
   `bin/gsp:decision_open_ids`, `bin/gsp:next_round`.
 - The work dir is a bare `mktemp -d`, with no template — `bin/gsp:classify_out`.
 - Every other `mktemp` in the file names `${TMPDIR:-/tmp}/gsp-*` —
-  `bin/gsp:corr_round_of`, `bin/gsp`, `bin/gsp:max_turns_floor`, `bin/gsp:_verdict_shape_block`, `bin/gsp:_strip_response_recipe`, `bin/gsp:tok_fields`, `bin/gsp`,
-  `:2942`, `:4597`.
+  every call site in `bin/gsp` but the one above
+  (`grep -n mktemp bin/gsp`).
 - The copy is removed only after the gate loop returns, under no trap —
   `bin/gsp:classify_out`.
 - `gsp baseline` repeats the same unnamed-dir pattern — `bin/gsp`,
-  `:4652`.
+  `bin/gsp:require_verdict_lib`.
 - `/tmp` here is tmpfs: 1 048 576 inodes, 7.7 GB — `df -i /tmp`,
   `df -h /tmp`.
 - `$GSP_CACHE` defaults to `$HOME/.cache/gsp`, which is ext4 —
   `bin/gsp`, `df -T`.
-- Source trees default to the Windows mount — `bin/gsp`, `bin/gsp`.
+- Source trees default to the Windows mount — `bin/gsp`.
 - One real ENOSPC run, under `/tmp/tmp.yHwyGNPNvA`, dated 2026-09-05 —
   `$GSP_CACHE/gates-review-pr71.log`.
 - The 2026-10-05 and 2026-10-07 gate logs carry one `GATE FAILED: test`
   each and no ENOSPC — five `$GSP_CACHE/gates-*.log`.
 - `failing_set` reads vitest marker lines only — `bin/gsp:failing_set`.
 - `timeout --kill-after=30s <budget>` is already the house pattern —
-  `bin/gsp`, `bin/gsp`, `bin/gsp:ladder_for`.
+  `bin/gsp`, `bin/gsp:ladder_for`.
 - `gsp clean` already sweeps by class flag, staleness and pid liveness —
-  `libexec/gsp-clean:pr_states`, `libexec/gsp-clean:unlink_lock`, `libexec/gsp-clean:unlink_lock`.
-- A per-repo knob for this repository already exists — `bin/gsp:_verdict_shape_block`.
+  `libexec/gsp-clean:pr_states`, `libexec/gsp-clean:unlink_lock`.
+- A per-repo knob for this repository already exists —
+  `bin/gsp:_verdict_shape_block`.
 - `GSP_GATES` is used nowhere today — `git grep GSP_GATES`.
 - H-01: the gate here is `bash tests/run`, and `gsp gates` "does not
   apply to this repo" — `specs/constitution.md`.
@@ -442,7 +444,8 @@ of the default list yields five `--- pnpm … ---` headers in that order.
 **FR-003.** When `GSP_REPO` is `agabuza/goose-config` and `GSP_GATES` is
 unset, the list MUST be `bash tests/run`. The per-repo default MUST live
 in `bin/gsp` as a table keyed on `$REPO`, next to the existing per-repo
-knob at `bin/gsp:_verdict_shape_block`, and MUST NOT be read from the target repository's
+knob at `bin/gsp:_verdict_shape_block`, and MUST NOT be read from the target
+repository's
 constitution (OD-GSP-GATES-001-001). `GSP_GATES`, when set, MUST win over
 the table for any repo.
 *Acceptance:* `tests/gates` resolves the list under
@@ -671,7 +674,8 @@ the `STALE` line naming both shas.
 document `GSP_GATES`, `GSP_GATES_TMP`, `GSP_GATE_TIMEOUT`,
 `GSP_GATES_ENV` and `GSP_CLEAN_GATES_HOURS` with their defaults, and the
 `clean --gates-tmp` flag in the `clean` entry, in the form the block
-already uses for `GSP_GATES_LOG` (`bin/gsp:skeptic_replay`). The root `README.md`
+already uses for `GSP_GATES_LOG` (`bin/gsp:skeptic_replay`). The root
+`README.md`
 is out of scope (§3); that it will therefore describe a gate list it no
 longer governs is a named gap, for the later unit
 ENS-GSP-CORPUS-001 §0.3 reserves.

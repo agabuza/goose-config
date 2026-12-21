@@ -73,7 +73,8 @@ the ordinary ENS-WORKFLOW-001 §5 human-merge gate remains separate.
 
 ## 1. Executive decision
 
-`goose_run`'s ladder (`bin/gsp:classify_out`, `classify_out` at `bin/gsp:classify_out`)
+`goose_run`'s ladder (`bin/gsp:goose_run`, `classify_out` at
+`bin/gsp:classify_out`)
 exists to try the next provider when one fails. It only works if "failed" is
 classified correctly. Issue #57 (PR #56, review round 1, 2026-10-01 02:52):
 `fallback.log` recorded `pr-review chatgpt_codex/gpt-5.6-terra ok`, but the
@@ -108,12 +109,14 @@ way `auth` already does.
 ## 2. Problem and evidence
 
 - **The `ok` shortcut fires on text alone, before any phrase check.**
-  `classify_out` (`bin/gsp:classify_out`): when the "Ran into this error" marker is
+  `classify_out` (`bin/gsp:classify_out`): when the "Ran into this error" marker
+  is
   absent, line 897-900 is `if [[ -z $err ]]; then (( st == 0 )) && { echo ok;
   return; }; err=$t`. A provider refusal that Goose's own transcript relays
   as plain assistant text — never wrapped in Goose's "Ran into this error"
   block — never reaches the quota/transient `case` arms below it
-  (`bin/gsp:cost_ladder_rungs`) at all once `st` is 0. This is precisely PR #56's
+  (`bin/gsp:cost_ladder_rungs`) at all once `st` is 0. This is precisely PR
+  #56's
   failure: "Rate limit exceeded: The usage limit has been reached." and
   "Network error: Could not connect to chatgpt.com", with goose exiting 0.
 - **The same bug, confirmed live in this repo's own cache, twice, in the
@@ -123,19 +126,22 @@ way `auth` already does.
   decode error: error decoding response body" / "Please resend your message
   to try again." — and `$GSP_CACHE/fallback.log` has a `spec-review
   dashscope/qwen3.8-max ok 0` row at each identical timestamp. Both rounds
-  died at `bin/gsp:lane_config_dir`'s `die "the reviewer produced no verdict..."` despite
+  died at `bin/gsp:lane_config_dir`'s
+  `die "the reviewer produced no verdict..."` despite
   `goose_run` having reported the rung `ok`. (A third window file,
   `pr138-round4.failed.log`, is a recipe-YAML parse error with no provider
   phrasing at all — a different bug, excluded from this unit's scope and
   from its success metric; see §7 and §8.)
 - **The ladder already treats `quota`/`transient` identically regardless of
   exit status — no new branch is needed once classification is fixed.**
-  goose_run's per-rung `case "$cls" in ... esac` (`bin/gsp:circuit_lint`) switches
+  goose_run's per-rung `case "$cls" in ... esac` (`bin/gsp:circuit_lint`)
+  switches
   purely on the string `classify_out` returned; `$st` is consulted only for
   the 124/137 timeout backstop (`bin/gsp`) and the default failure message
   (`bin/gsp`). A `quota` or `transient` classification already retries
   the same rung (`bin/gsp:circuit_lint`) or swaps to the next one
-  (`bin/gsp:circuit_cooling`) exactly the same way whether `st` was 0 or not. Fixing
+  (`bin/gsp:circuit_cooling`) exactly the same way whether `st` was 0 or not.
+  Fixing
   `classify_out`'s return value is therefore sufficient by itself to make
   "the ladder proceeds exactly as for a non-zero exit" true; no second
   mechanism is needed for that half of the requirement
@@ -143,7 +149,8 @@ way `auth` already does.
 - **A role that must leave an artifact already has an ad hoc, hard-stop
   version of a post-condition — not a reclassify-and-fall-back one.** The
   reviewer path already dies outright when no `## Verdict` survives
-  (`bin/gsp:lane_config_dir`: `die "the reviewer produced no verdict..."`), instead
+  (`bin/gsp:lane_config_dir`: `die "the reviewer produced no verdict..."`),
+  instead
   of treating the rung as failed and trying the next one. Push-producing
   roles have the equivalent ad hoc check, duplicated four times, always
   **after** `goose_run` has already returned 0 and always a hard `halt`/
@@ -152,15 +159,18 @@ way `auth` already does.
   (`bin/gsp:goose_run`), and pr-fix in `loop` (`bin/gsp`). Three of the
   four — `define`, `specloop`, `build-pr` — share the same shape:
   `before=$(head_of "$br")` / `after=$(head_of "$br")`, then halt if
-  unchanged. `loop` (`bin/gsp:remote_head_or_die`) instead calls `remote_head_or_die`
+  unchanged. `loop` (`bin/gsp:remote_head_or_die`) instead calls
+  `remote_head_or_die`
   for each read, which dies immediately on any empty result rather than
   comparing before/after — a materially different failure mode: it cannot
   silently tolerate the empty-vs-empty read the other three sites' plain
   `head_of` comparison allows.
 - **A per-role registry function already exists for exactly this shape of
   rule.** `timeout_for` (`bin/gsp:max_turns_floor`) and `max_turns_floor`
-  (`bin/gsp:max_turns_resolve`), whose env override now lives in `max_turns_resolve`
-  (`bin/gsp:balanced_rungs`), already map a recipe name to a per-role value with a
+  (`bin/gsp:max_turns_resolve`), whose env override now lives in
+  `max_turns_resolve`
+  (`bin/gsp:balanced_rungs`), already map a recipe name to a per-role value with
+  a
   `case` statement and an env-var override, read once before `goose_run`'s
   rung loop begins.
   `post_condition_for` (§6.2) follows the identical pattern.
@@ -175,15 +185,18 @@ way `auth` already does.
   received the same fix, which is the direct mechanical cause of "`gsp probe`
   also hung > 6 min during the outage."
 - **`gsp probe` is sequential, not parallel, compounding the same bug.** The
-  `probe)` block (`bin/gsp:_strip_response_recipe`) runs a `for rung in ...; do ...; done`
-  loop over nine fixed provider/model pairs (`bin/gsp:_strip_response_recipe`), calling
+  `probe)` block (`bin/gsp:_strip_response_recipe`) runs a
+  `for rung in ...; do ...; done`
+  loop over nine fixed provider/model pairs (`bin/gsp:_strip_response_recipe`),
+  calling
   `provider_ready` once per rung, one at a time. With the per-probe default
   of 120s and no `--kill-after`, a single hung rung can block the whole
   table indefinitely; today's 9-rung loop already multiplies ordinary
   (non-hung) per-probe latency by up to 9x before printing a single row.
 - **Reviewer recipes can be selected at run time.** `gsp review` resolves
   `review_recipe=${GSP_REVIEW_RECIPE:-pr-review}` (`bin/gsp`) and invokes
-  `goose_run "$review_recipe"` (`bin/gsp:lane_config_dir`); `GSP_REVIEW_RECIPE=<name>` is
+  `goose_run "$review_recipe"` (`bin/gsp:lane_config_dir`);
+  `GSP_REVIEW_RECIPE=<name>` is
   a supported knob (`bin/gsp`). Thus
   `review-dashscope`, which declares `## Verdict`, can reach `goose_run`.
   The verdict post-condition in §6.2 covers it; this unit does not change
@@ -195,7 +208,8 @@ way `auth` already does.
   (`bin/gsp`). `classify_out` is handed only `tail -c 8000 "$raw"`
   (`bin/gsp:quota_on`), and the incident record keeps only what
   `grep -a -m1 -A2 'Ran into this error'` finds (`bin/gsp:quota_check`), itself
-  truncated to 400 characters by `incident` (`bin/gsp:incident`). An attempt with
+  truncated to 400 characters by `incident` (`bin/gsp:incident`). An attempt
+  with
   no "Ran into this error" block therefore records an empty detail, and the
   output that would have explained it is gone the moment `goose_run`
   returns. Verified live 2026-10-19 against `$GSP_CACHE/incidents.log` for
@@ -208,7 +222,8 @@ way `auth` already does.
   `goose is ready` banner (the banner `bin/gsp` already greps for)
   matches no phrase set, so it falls through to `echo fail`
   (`bin/gsp:ladder_for`), and `fail` lands in the per-rung `case`'s default arm
-  (`bin/gsp:quota_record_hard`), which notes the failure and steps to the next rung.
+  (`bin/gsp:quota_record_hard`), which notes the failure and steps to the next
+  rung.
   Verified live 2026-10-19 over the same window: `$GSP_CACHE/fallback.log`
   holds **19** `fail` rows and, cross-referenced against
   `$GSP_CACHE/run-*.ledger`'s own duration column, **16 of the 19 ran 0 or
@@ -243,8 +258,10 @@ way `auth` already does.
 ## 3. Current implementation assessment
 
 `classify_out` has an exit-zero shortcut before it reaches its existing
-quota/transient phrase taxonomy (`bin/gsp:goose_run`). `goose_run` then acts only
-on that classification (`bin/gsp:circuit_lint`). The reviewer and push-role paths
+quota/transient phrase taxonomy (`bin/gsp:goose_run`). `goose_run` then acts
+only
+on that classification (`bin/gsp:circuit_lint`). The reviewer and push-role
+paths
 perform their artifact checks after `goose_run` returns, where failure stops
 rather than falls back (`bin/gsp:lane_config_dir`, 3294-3305, 3571-3578,
 4371-4375, 4451-4457). `provider_ready` has an unbounded-after-SIGTERM
@@ -258,12 +275,15 @@ provides the observed evidence.
 
 ## 4. Scope and non-goals
 
-In scope: `classify_out` (`bin/gsp:post_condition_for`); a new `post_condition_for`
+In scope: `classify_out` (`bin/gsp:post_condition_for`); a new
+`post_condition_for`
 registry function and the per-rung enforcement it drives inside `goose_run`
 (`bin/gsp:goose_run`); every push-role `goose_run` call site named in FR-005
 (six sites, not only the four existing ad hoc before/after checks named in
-§2): `pr-fix` in `fix` (`bin/gsp:goose_run`); `spec-author` in `define` (bin/gsp:
-3289), `specnew` (`bin/gsp:goose_run`), `feature` (`bin/gsp:goose_run`), `specpr`
+§2): `pr-fix` in `fix` (`bin/gsp:goose_run`); `spec-author` in `define`
+(bin/gsp:
+3289), `specnew` (`bin/gsp:goose_run`), `feature` (`bin/gsp:goose_run`),
+`specpr`
 (`bin/gsp:worktree_for_pr`), and `specloop` (`bin/gsp`) — an added `--post-ref`
 argument to each `goose_run` call, nothing else about their control flow;
 `provider_ready` (`bin/gsp:ladder_for`) and the `probe)` command block
@@ -308,7 +328,8 @@ first checks the last four non-blank, non-separator lines of `$t` (the same
 input it already receives — the run's captured output) against four phrase
 sets, in this order:
 
-1. Quota phrases — the identical set already matched at `bin/gsp:cost_ladder_rungs`
+1. Quota phrases — the identical set already matched at
+   `bin/gsp:cost_ladder_rungs`
    (`"usage limit has been reached"`, `"Rate limit exceeded"`,
    `"rate_limit_exceeded"`, `"quota exceeded"`, etc.). A match: `echo quota;
    return`.
@@ -387,7 +408,8 @@ path end to end.
 Every other recipe `gsp` invokes (`impl`, `docs`, `intake`, etc.) gets no
 post-condition — an unlisted recipe keeps today's behaviour exactly, the
 same convention `context_limit_for` already uses for an unlisted role
-(`bin/gsp:ensure_round_comment`). This is deliberately scoped to the two artifact shapes
+(`bin/gsp:ensure_round_comment`). This is deliberately scoped to the two
+artifact shapes
 the problem statement itself names ("review findings file, author/fixer
 push"); `impl`'s own completion signal (an opened PR, checked separately by
 `no_open_pr`) is a different shape and stays out of this unit (§7).
@@ -414,7 +436,8 @@ post-condition:
 - `push`: `--post-ref` is required. Before entering the rung loop and again
   after each otherwise-`ok` attempt, `goose_run` reads the named remote ref.
   Each read MUST distinguish a git failure from a successfully-queried
-  absent ref — unlike `remote_head_or_die` (`bin/gsp:remote_head_or_die`), which dies on
+  absent ref — unlike `remote_head_or_die` (`bin/gsp:remote_head_or_die`), which
+  dies on
   either case alike: an `ls-remote` command failure is a git failure that
   stops the command without changing `cls`, writing a provider-ladder row,
   or spending another rung. A successfully queried absent ref is represented
@@ -453,11 +476,15 @@ heading for rung 0 and a real verdict for rung 1. A fourth simulates an
 `cls` unmodified, and writes no `transient` fallback or provider incident.
 
 **ENS-GSP-LADR-001-FR-005.** `goose_run` gains a new leading flag, stripped
-from `args` the same way `--provider`/`--model` already are (`bin/gsp:ladder_for`):
+from `args` the same way `--provider`/`--model` already are
+(`bin/gsp:ladder_for`):
 `--post-ref <ref>`, consumed only when `post_condition_for` returns `push`.
-Every push-role call site MUST pass it: `pr-fix` in `fix` (`bin/gsp:goose_run`), and
-`spec-author` in `define` (`bin/gsp:goose_run`), `specnew` (`bin/gsp:goose_run`), `feature`
-(`bin/gsp:goose_run`), `specpr` (`bin/gsp:worktree_for_pr`), and `specloop` (`bin/gsp`). Each
+Every push-role call site MUST pass it: `pr-fix` in `fix` (`bin/gsp:goose_run`),
+and
+`spec-author` in `define` (`bin/gsp:goose_run`), `specnew`
+(`bin/gsp:goose_run`), `feature`
+(`bin/gsp:goose_run`), `specpr` (`bin/gsp:worktree_for_pr`), and `specloop`
+(`bin/gsp`). Each
 passes the branch it instructed the author or fixer to push (`"$(pr_branch
 "$pr")"` for `fix`; `"$br"` for `define` and `specloop`; and the command's
 specification branch for `specnew`, `feature`, and `specpr`). A `push` call
@@ -500,7 +527,8 @@ circuit — written to its own temp file, following the same per-PR-file
 bookkeeping convention `libexec/gsp-case` already uses, specs/
 GSP_REVIEW_LOOP_CONTINUITY_SPECIFICATION.md FR-001), then waits on all nine
 jobs instead of iterating them serially. The printed table's row order is
-unchanged (the fixed nine-rung list, `bin/gsp:_strip_response_recipe`, in its existing
+unchanged (the fixed nine-rung list, `bin/gsp:_strip_response_recipe`, in its
+existing
 order), only the probing itself runs concurrently.
 *Acceptance:* a fixture with nine stubbed rungs each sleeping
 `GSP_PROBE_TIMEOUT - 1` seconds: asserts total wall-clock for `gsp probe`
@@ -645,7 +673,8 @@ how long an attempt took.
 
 When either argument is absent or empty, the `local` test is skipped
 entirely and `classify_out` behaves exactly as it does today. That is how
-`provider_ready`'s existing two-argument call (`bin/gsp:provider_ready`) keeps its
+`provider_ready`'s existing two-argument call (`bin/gsp:provider_ready`) keeps
+its
 present behaviour with no change: a ~50-token probe is not a ladder and
 has nothing to stop.
 
@@ -655,7 +684,8 @@ ok; return; }` shortcut (bin/gsp:979). An attempt is `local` when all
 three hold:
 
 1. No arm above it has already classified the attempt — including the
-   124/137 `timeout` backstop (`bin/gsp:cost_ladder_rungs`), which still decides first.
+   124/137 `timeout` backstop (`bin/gsp:cost_ladder_rungs`), which still decides
+   first.
 2. Its elapsed time is at or below `GSP_LOCAL_MAX_SECONDS` (default 5).
 3. `<banner-seen>` is `0`: Goose never printed `goose is ready`.
 
@@ -701,7 +731,8 @@ classification:
   an attempt that has no such block — which is every `local` failure.
 - Provider circuit state MUST NOT be touched: no `record_quota` /
   `circuit record` (`bin/gsp:circuit_reset`) and no `circuit_reset`
-  (`bin/gsp:review_publication_ready`). A failure `gsp` caused neither parks a rung nor
+  (`bin/gsp:review_publication_ready`). A failure `gsp` caused neither parks a
+  rung nor
   clears a rung's persisted consecutive-failure count. `providers.json`
   MUST be byte-identical across a `local` failure.
 - The ladder MUST stop. No same-rung retry and no next rung:
@@ -757,7 +788,8 @@ handling machinery (ENS-GSP-HARD-001) — FR-001 only changes what
 `classify_out` returns for one previously-misclassified input shape; it
 does not touch what happens once that return value is correct. No change
 to `gsp probe clear`, the `providers.json` circuit-breaker state it reads,
-or the fixed nine-rung list `probe)` iterates (`bin/gsp:_strip_response_recipe`) — FR-007/
+or the fixed nine-rung list `probe)` iterates (`bin/gsp:_strip_response_recipe`)
+— FR-007/
 FR-008 change how those nine checks run, never which nine they are.
 
 Added by this amendment. No change to `incident` itself (`bin/gsp:incident`):

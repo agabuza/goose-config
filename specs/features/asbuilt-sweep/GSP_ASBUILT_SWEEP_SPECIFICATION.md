@@ -365,7 +365,8 @@ The **candidate set** is every document the index at `--main` lists
    and the house rules, neither of which is a specification; and
 2. any document whose `**Status:**` line's state word resolves to
    `superseded` or reads `deprecated`, read with the index's own
-   `state_map` so one vocabulary governs both (`libexec/gsp-spec-index:state_map`).
+   `state_map` so one vocabulary governs both
+   (`libexec/gsp-spec-index:state_map`).
 
 A **cited path** is a single-backtick token in the document that
 resolves to an existing file under `--main`, by exactly these rules: the
@@ -655,7 +656,8 @@ other operator sections, titled so it cannot be confused with install
 drift (§0.2) — stating what the sweep selects, that `--max` is the cost
 bound, that it never edits or posts, and where the report lands; and
 one `gsp asbuilt` line in the command table that already carries
-`gsp verify` (`docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28`). Nothing else in that file is touched:
+`gsp verify` (`docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28`).
+Nothing else in that file is touched:
 ENS-GSP-CORPUS-001 §0.3 reserves its restructuring for a later unit,
 and documenting a new command is not that restructuring.
 *Acceptance:* `tests/asbuilt` asserts the file names `gsp asbuilt` in

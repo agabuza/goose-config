@@ -91,7 +91,7 @@ Measured 2026-11-28, in this repository:
 
 Two corrections, neither changing a rule below: the comment over
 `skeptic_gate` is 14 lines over a 12-line function, not 13 over 10
-(`bin/gsp:goose_run`, `bin/gsp:goose_run`); and the ~150-word finding cited as "#192
+(`bin/gsp:goose_run`); and the ~150-word finding cited as "#192
 round 12 F2" is round 6 F1 (round 12 carried one, F3, of 55 words). PR #211
 replaced `skeptic_answered` with `skeptic_resolve`, so §5's example keeps
 the owner's shape and names the condition now in the code.
@@ -101,12 +101,14 @@ the owner's shape and names the condition now in the code.
 - No recipe states a prose rule. `recipes/prbody.yaml:instructions` requires the
   opposite ("not silent omission"); `spec-author.yaml:238-253` wants a §0.4
   gate table, then five narrative lines about three PRs that once omitted it.
-- `recipes/impl.yaml:instructions` and `recipes/pr-fix.yaml:instructions` reach the gates
+- `recipes/impl.yaml:instructions` and `recipes/pr-fix.yaml:instructions` reach
+  the gates
   through a `METHOD` block and state no minimality rule.
 - `recipes/pr-review.yaml:prompt` tests severity by what an implementer would
   build; `spec-review.yaml:273` grades MAJOR "yes under the natural reading;
   a sentence fixes it". Neither calls a clean round good.
-- `libexec/gsp-verdict:_extract` renders `summary` twice (`libexec/gsp-verdict:_extract`, `libexec/gsp-verdict:_extract`); only
+- `libexec/gsp-verdict:_extract` renders `summary` twice
+  (`libexec/gsp-verdict:_extract`); only
   `**Where:**` is parsed downstream (`gsp-review-io:101`, `gsp-case:138`),
   `**What:**` surviving in fixtures alone (`tests/verdicts`).
 - `libexec/gsp-verdict` (`envelope_problems`) is a verdict's one mechanical
@@ -115,7 +117,8 @@ the owner's shape and names the condition now in the code.
 ## 4. Scope and non-goals
 
 In scope: `recipes/PROSE_RULE.md`, injected into §5's ten recipes, each bumping
-its `version:` (H-03); the comment rewrite at `bin/gsp:goose_run`; three checks, in
+its `version:` (H-03); the comment rewrite at `bin/gsp:goose_run`; three checks,
+in
 `libexec/gsp-verdict`, `libexec/gsp-amendment` and `libexec/gsp-recipe-lint`;
 the fixtures the dropped field touches; a new `tests/prose` suite sourced by
 `tests/run`; the 23rd row and count `tests/freeze` FR-015 owes a new document

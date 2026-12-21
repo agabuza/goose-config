@@ -108,7 +108,7 @@ Measured on this host on 2026-12-17.
 No `~/.aws`, `~/.config/gcloud` or `~/.azure` exists either, and
 `hosts.yml` records `git_protocol: https`, so the token — not a key —
 is what `git push` uses. On `main`, `GSP_MAIN` and `GSP_REVIEWS` still
-default under `/mnt/c` (`bin/gsp`, `bin/gsp`), and so does the
+default under `/mnt/c` (`bin/gsp`), and so does the
 storefront env profile; PR #259 (open, base `main`, verdict READY)
 moves all four onto the Linux filesystem. FR-007's carve-out is
 therefore conditional, and falls away when #259 merges.
@@ -141,18 +141,21 @@ why §0.4 has one open fact. `ollama` answers HTTP 200 on
 
 `goose_run` builds one `run_env` array and uses it for all four of its
 `goose run` shapes (`bin/gsp:indep_round_write`). Three entries are already
-conditioned on the rung being `claude-acp` (`:2811-2813`); two more are
-unconditional (`:2819`, `:2828`). That array is the only place `gsp`
+conditioned on the rung being `claude-acp` (`bin/gsp:indep_round_write`); two
+more are
+unconditional (`bin/gsp`). That array is the only place `gsp`
 can reach the lane's process environment: the chain is `goose run` ->
 `claude-agent-acp` -> `claude`, and only the middle link's own options
 are configurable.
 
-`review_clone_sync` (`bin/gsp:review_clone_sync`) gives a reviewer a separate clone,
-a per-PR `flock` on `$CACHE/review-pr<N>.lock` (`:6273`) and a pushurl
-of `DISABLED-BY-GSP` (`:6322`). **What that leaves open**, and what
+`review_clone_sync` (`bin/gsp:review_clone_sync`) gives a reviewer a separate
+clone,
+a per-PR `flock` on `$CACHE/review-pr<N>.lock` (`bin/gsp`) and a pushurl
+of `DISABLED-BY-GSP` (`bin/gsp:spec_id_of`). **What that leaves open**, and what
 FR-007 and FR-008 are for: the clone's working tree is writable, and
 the code *detects* an edit afterwards rather than preventing it
-(`:6310-6316`); the host's `gh` credential stays readable, so `gh` can
+(`bin/gsp:resolve_source_spec_pr`); the host's `gh` credential stays readable,
+so `gh` can
 still comment, label and merge from inside a reviewer; `$MAIN` and
 every writer worktree stay reachable; and `$HOME` and `/mnt/c` stay
 readable and writable. The push block is one remote URL in one clone,

@@ -8,7 +8,7 @@ not to wait on adoption for the high-impact backlog.
 `OD-GSP-CFREE-001-001` is `accepted`, being the owner's own words of
 2026-12-20. The six delegated records `-002` to `-007` are `proposed`:
 each is a call the owner may reverse (§0.4, H-07).
-**Version:** 1.0.1
+**Version:** 1.0.2
 **Date:** 2026-12-20
 **Owners:** the repository owner — adoption, the six delegated records,
 and the one deferral of §5.5; no other approver.
@@ -40,7 +40,7 @@ ENS-GSP-PROSE-001 (FR-001 the prose rule, FR-003's word caps);
 ENS-GSP-SKILL-001 (FR-015's `state-regen` script, retired by FR-004);
 ENS-GSP-INSTALL-001 (FR-001's manifest, named in §5.5 and deferred);
 ENS-GSP-ASBUILT-001 (the sweep that reads these citations).
-**History:** see specs/changes/, newest v1.0.1
+**History:** see specs/changes/, newest v1.0.2
 
 ## 0. Document control and precedence
 
@@ -458,6 +458,15 @@ suffix. The command is idempotent — running it on migrated text
 changes nothing — which is what makes FR-020's rebase procedure
 mechanical rather than a hand resolution.
 
+**An anchor is longer than the number it replaces.** A sweep that
+rewrites a citation in place and stops there breaks the constitution's
+80-column cap on every chain it touches, and turns a chain of five
+positions inside one YAML key into that one key written five times.
+FR-022 makes the three repairs part of the command rather than part of
+the author's day: the run collapses, drops an anchor too long to write,
+and re-wraps, so the swept corpus is what the command produces and a
+re-run after a rebase stays mechanical.
+
 ### 5.5 No file holds one entry per unit
 
 **The rule.** A list with one entry per unit, which a new unit must
@@ -756,6 +765,7 @@ notification across a judged head and its carry.
 | **FR-012** | `gsp index check` fails on an unresolved or ambiguous anchor. |
 | **FR-013** | A line number appears only in two mechanical places. |
 | **FR-014** | `gsp spec cites migrate` performs and re-performs the sweep. |
+| **FR-022** | The sweep's own output obeys the constitution's 80 columns. |
 
 **FR-011.** A citation of code under `specs/` MUST take
 the form `` `<path>:<anchor>` `` with `<anchor>` as §5.4's table
@@ -780,9 +790,29 @@ line-number citation added to a requirement body fails.
 **FR-014.** `gsp spec cites migrate [<path>...]` MUST rewrite each
 `<path>:<line>` citation to the anchor enclosing that line, dropping
 the suffix where none encloses it, and MUST be idempotent: a second run
-on its own output changes no byte.
+on its own output changes no byte. A `` `:<line>` `` continuation MUST
+be rewritten wherever it stands, including on the line after the one
+carrying the path it continues — this corpus wraps a nine-citation
+chain, so two of nine were left behind by a same-line rule.
 *Acceptance:* running it twice over `specs/` leaves the second run with
-an empty diff; the first run's diff touches only citation tokens.
+an empty diff; the first run's diff touches citation tokens and the
+line breaks FR-022 requires, and nothing else; a continuation on a
+wrapped line migrates.
+
+**FR-022.** No line `gsp spec cites migrate` writes may exceed the
+constitution's 80 columns, and no citation it writes may repeat an
+anchor a neighbouring citation of the same chain already names. To that
+end, over each line it rewrites, the command MUST collapse a run of
+citations resolving to one identical anchor into a single citation;
+write a citation whose anchor cannot fit inside the cap as the bare
+`` `<path>` `` FR-011 also allows; and re-wrap the line, never breaking
+inside a code span and never leaving a continuation line that begins
+with a markdown block marker. A table row cannot be wrapped and is left
+alone: H-01 still binds it, by hand.
+*Acceptance:* `tests/cfree` asserts no line the change adds under
+`specs/` exceeds 80 columns; a fixture whose chain repeats one anchor
+collapses to one citation; a fixture whose anchor exceeds the cap keeps
+the bare path.
 
 ### 8.5 No file holds one entry per unit
 
@@ -878,4 +908,4 @@ committing its own `specs/state/`. H-06 puts it in ENS-WORKFLOW-001's
 corpus, not this one. Every rule here reads what the repository
 tracks, so that corpus is unaffected either way (§0.4).
 
-**History:** see specs/changes/, newest v1.0.1
+**History:** see specs/changes/, newest v1.0.2

@@ -17,7 +17,8 @@ in the window's `fallback.log` rows, so one role reads as two
 role" figures in three of the four families without saying what a role
 is, and this repository already calls it three things:
 
-- `fallback.log` column 2 is the recipe stem (`bin/gsp:_verdict_shape_block`), and
+- `fallback.log` column 2 is the recipe stem (`bin/gsp:_verdict_shape_block`),
+  and
   `GSP_MAX_TURNS_<ROLE>` derives from the same stem
   (`bin/gsp:circuit_lint`);
 - `cap-invocations.jsonl` stores `recipe` (the stem) *and* `title`

@@ -60,7 +60,8 @@ and a `scripts/launch` run directory instead of a `$CACHE` file.
   `$CACHE/build-pr*.receipt` and `die`s when none exist; it has no other
   source of truth.
 - **The existing dashboard already shows the gap, unexplained.**
-  `state_queue_row()` (`bin/gsp:skeptic_resolve`) joins `gh pr list --state open`
+  `state_queue_row()` (`bin/gsp:skeptic_resolve`) joins
+  `gh pr list --state open`
   against `receipt_status()` (`bin/gsp:receipt_status`), which prints literal
   `none` when no receipt file exists for that PR number — the Receipt
   column of `gsp queue`'s table, blank for every PR `build` did not drive
@@ -143,7 +144,8 @@ and a `scripts/launch` run directory instead of a `$CACHE` file.
 - **Verified live, this host, 2026-12-17: 153 of 159 review clones
   already belong to a merged or closed PR, despite an existing sweep
   that is supposed to catch exactly that.** `$REVIEWS/review-pr<N>`
-  (`REVIEW="$REVIEWS/review-pr$pr"`, `bin/gsp:spec_agreed_guard`) numbers matched
+  (`REVIEW="$REVIEWS/review-pr$pr"`, `bin/gsp:spec_agreed_guard`) numbers
+  matched
   against the same batched call above: 153 done, 6 `OPEN`, 0 unresolved.
   `clean)`'s bare-argument branch (`bin/gsp`) already removes
   a `review-pr<N>` directory the moment its PR is not `OPEN` —
@@ -270,7 +272,8 @@ and a usage message naming `<spec-pr>`. A third test with three arguments and
 a stubbed `goose_run` proceeds without that error.
 
 **FR-002.** `gsp body` computes `<sha>` only after converting the resolved
-spec path (from `resolve_spec`, `bin/gsp:receipt_status`) to a `$MAIN`-relative path. A
+spec path (from `resolve_spec`, `bin/gsp:receipt_status`) to a `$MAIN`-relative
+path. A
 resolved path outside `$MAIN` is a usage error naming that resolved location.
 For a `$MAIN`-relative path, `<sha>` is the latest commit on `origin/<base>`
 (`${GSP_SPEC_BASE:-dev}`) that touched that path — `git -C "$MAIN" log -1
@@ -322,7 +325,8 @@ two lines are present even when the stub's prose is empty.
 | **FR-009** | `link`/`new` subcommands are unchanged. |
 
 **FR-004.** `gsp receipts` with no subcommand (`sub=${1:-list}` at
-`bin/gsp:run_gates` defaults to `list` today) defaults to `sync` instead: the full
+`bin/gsp:run_gates` defaults to `list` today) defaults to `sync` instead: the
+full
 GitHub rebuild of FR-005-FR-007, not a read of whatever happens to be in
 `$CACHE`. This is the literal fix for "0 receipts written for ~53 PRs" —
 that count was always a property of which local files existed, and this
@@ -593,7 +597,8 @@ afterward.
 
 **FR-017.** `libexec/gsp-doctor` lists every worktree
 `git -C "$MAIN" worktree list --porcelain` registers other than `$MAIN`
-itself (the pattern `worktree_for_pr()` already reads, `bin/gsp:worktree_for_pr`,
+itself (the pattern `worktree_for_pr()` already reads,
+`bin/gsp:worktree_for_pr`,
 read in bulk instead of by one branch), and resolves each one's branch
 against one batched `gh pr list --repo "$REPO" --state all --json
 headRefName,number,state,mergedAt,closedAt --limit

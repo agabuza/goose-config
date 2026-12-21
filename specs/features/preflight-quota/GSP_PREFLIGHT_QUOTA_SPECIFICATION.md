@@ -63,7 +63,8 @@ describes or motivates, and binds nothing on its own.
 This document owns one new file, `libexec/gsp-quota`, and in `bin/gsp`
 exactly: the pre-flight call inside `goose_run`'s attempt loop
 (`bin/gsp`), the lane gate the arms in FR-010's table call,
-`wait_for_provider` (`bin/gsp:wait_for_provider`) and therefore the behaviour of the
+`wait_for_provider` (`bin/gsp:wait_for_provider`) and therefore the behaviour of
+the
 `wait` arm that calls it (`bin/gsp:goose_run`), a new `quota` dispatch arm,
 and the `gsp --help` env block. It owns one new suite, `tests/quota`.
 §4.11 extends that ownership to: a new `$GSP_CACHE/quota/lanes/`
@@ -150,7 +151,8 @@ Each is re-stated with its evidence in §2; none changes what §4 requires.
 
 1. **A pre-flight check already exists — it just asks the wrong
    source.** `goose_run` checks `circuit_cooling` before every rung
-   (`bin/gsp:quota_lane_count`) and logs `skip-cooldown` without spending anything;
+   (`bin/gsp:quota_lane_count`) and logs `skip-cooldown` without spending
+   anything;
    100 such rows were written in the week to 2026-10-21. What is missing
    is not a pre-flight hook but a pre-flight *fact*: the circuit can
    only replay a refusal gsp has already paid for. This unit adds the
@@ -246,7 +248,7 @@ document (§0.5 item 4, §5).
 | Terra's first refusal after it | 01:35:14 (+17 min) |
 | The one recorded park | 27 polls, 135 min (`specloop-pr95.log`) |
 | Cost of one poll | ~50 tokens (`recipes/probe.yaml:settings`) |
-| `provider_ready` callers | 3 (`bin/gsp:provider_ready`, `bin/gsp:provider_ready`, `bin/gsp:provider_ready`) |
+| `provider_ready` callers | 3 (`bin/gsp:provider_ready`) |
 | Pre-rung checks today | 1, the circuit (`bin/gsp:quota_lane_count`) |
 | Providers configured | 4 (`config.yaml:providers`) |
 | Of those, with a quota adapter here | 2 |
@@ -277,7 +279,8 @@ that moves degrades to `unknown` rather than to a wrong verdict.
 **What the circuit already supports.** `cmd_record` writes
 `source: "reset"` whenever `parse_reset` finds a future time in the text
 it is handed, and `"cooldown"` otherwise, escalating 15 m / 1 h / 4 h on
-consecutive refusals (`libexec/gsp-circuit:parse_reset`, `libexec/gsp-circuit`). A `reset`
+consecutive refusals (`libexec/gsp-circuit:parse_reset`, `libexec/gsp-circuit`).
+A `reset`
 record never escalates. `cmd_check` prints
 `<until>\t<source>\t<seconds-left>` and exits 0 only while the rung is
 parked (`libexec/gsp-circuit:_count_of`). Nothing in this unit needs more
@@ -518,7 +521,8 @@ opened — asserted by pointing `HOME` at a temp dir whose
 
 **FR-009.** Inside `goose_run`'s attempt loop (`bin/gsp:goose_run`), before
 the `goose run` invocation and after the circuit's own skip
-(`bin/gsp:quota_lane_count`), `gsp` calls the check for the rung that attempt would
+(`bin/gsp:quota_lane_count`), `gsp` calls the check for the rung that attempt
+would
 use (`${prov:-$r0_p}` / `${mdl:-$r0_m}`), and acts on the verdict:
 
 | Verdict | What this attempt does |

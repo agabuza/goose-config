@@ -38,9 +38,11 @@ H-05.
 
 `spec-verify` (`recipes/spec-verify.yaml:response`) has never used the
 READY/`ISSUES: <n>` vocabulary `pr-review` and `spec-review` share
-(`recipes/pr-review.yaml:instructions`, `recipes/spec-review.yaml:parameters`); its own
+(`recipes/pr-review.yaml:instructions`, `recipes/spec-review.yaml:parameters`);
+its own
 verdict is `CLEAN` or `DRIFT: <n>`, and its output today is advisory-only —
-`specnew)`'s one consumer (`bin/gsp:goose_run`) only prints a warning, nothing halts
+`specnew)`'s one consumer (`bin/gsp:goose_run`) only prints a warning, nothing
+halts
 or loops on it. FR-007 must decide whether the shared schema's top-level
 `verdict` field forces `spec-verify` onto the same READY/NOT READY/
 `READY - DECIDE`/`NOT READY - DECIDE`/`NEEDS_FRONTIER` enum pr-review

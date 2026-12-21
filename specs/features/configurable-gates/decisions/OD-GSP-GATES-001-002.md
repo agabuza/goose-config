@@ -38,7 +38,7 @@ is what moves.
 
 The consequence, stated so it is not discovered later: `incident gate`
 takes its subject from this label (`bin/gsp`), so the worst-
-offenders and digest groupings (`bin/gsp:lane_config_dir`, `bin/gsp:lane_config_dir`) will see
+offenders and digest groupings (`bin/gsp:lane_config_dir`) will see
 `pnpm test` as a subject distinct from the 234 `test` rows already in
 the action log. Gate history before and after the change groups
 separately, once. No failing set, no delta and no verdict changes.

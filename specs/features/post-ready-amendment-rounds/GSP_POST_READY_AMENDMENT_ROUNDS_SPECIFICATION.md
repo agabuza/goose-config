@@ -17,15 +17,19 @@ is a deliberate specification choice, without hunting through §2/§4 prose.
 
 **0.1 "The last READY head" already has a name and a file: it is issue
 #67's own instruction to reuse it.** `ready_ack_write`/`ready_ack_sha`/
-`ready_ack_current` (`bin/gsp:ready_ack_current`, ENS-GSP-HARD-001 FR-014/FR-015/
+`ready_ack_current` (`bin/gsp:ready_ack_current`, ENS-GSP-HARD-001
+FR-014/FR-015/
 FR-017, merged) already record exactly this: `specloop` and `loop` call
 `ready_ack_write "$pr" READY "$(head_of ...)"` the moment a round returns
 `READY` (`bin/gsp`, `4442`), and both loops already check
-`ready_ack_current` before spending anything (`bin/gsp:ready_ack_current`, `4423`).
+`ready_ack_current` before spending anything (`bin/gsp:ready_ack_current`,
+`4423`).
 This unit adds **no new checkpoint file** — it reads the one checkpoint
 #52 already writes, from the one place both loops already read it: the
-`review)` command itself (`bin/gsp:indep_families_of` onward), which `gsp review`,
-`gsp loop` (via `"$0" review "$pr"`, `bin/gsp:severity_rubric_text`) and — because
+`review)` command itself (`bin/gsp:indep_families_of` onward), which
+`gsp review`,
+`gsp loop` (via `"$0" review "$pr"`, `bin/gsp:severity_rubric_text`) and —
+because
 `specreview)` (`bin/gsp`) is `exec "$0" review "$@"` with
 `GSP_REVIEW_RECIPE=spec-review` — `gsp specreview`/`gsp specloop` all run
 through without exception.
@@ -218,8 +222,10 @@ assumed from the problem statement.
 
 In scope: a new `libexec/gsp-amendment` Python module (constitution H-02) for
 the ancestor/delta/file-set/escalation computation; `bin/gsp`'s
-`review)` command (`bin/gsp:indep_families_of` onward, specifically the recipe/tier
-selection immediately after `r=$(next_round "$pr")` at `bin/gsp:indep_round_write`
+`review)` command (`bin/gsp:indep_families_of` onward, specifically the
+recipe/tier
+selection immediately after `r=$(next_round "$pr")` at
+`bin/gsp:indep_round_write`
 and ahead of the existing `GSP_REVIEW_AUTOTIER` block at `bin/gsp:2812-
 2838`); `max_turns_floor` (`bin/gsp:787-796`) and `timeout_for`
 (`bin/gsp`); two new light recipes, `recipes/pr-review-
@@ -318,7 +324,8 @@ effective threshold when the flag is absent.
 | **FR-007** | `GSP_AMEND_DISABLE=1` forces every round onto the full path. |
 | **FR-008** | `max_turns_floor`/`timeout_for` gain arms for the new recipes. |
 
-**FR-004.** Immediately after `r=$(next_round "$pr")` (`bin/gsp:indep_round_write`)
+**FR-004.** Immediately after `r=$(next_round "$pr")`
+(`bin/gsp:indep_round_write`)
 and before the existing `GSP_REVIEW_AUTOTIER` block (`bin/gsp:2812-
 2838`), `review)` first hoists
 `review_recipe=${GSP_REVIEW_RECIPE:-pr-review}` from its current later

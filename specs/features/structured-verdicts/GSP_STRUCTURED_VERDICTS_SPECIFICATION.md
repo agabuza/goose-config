@@ -41,7 +41,8 @@ model's free-text markdown with `grep -qE '^[[:space:]]*`?READY'` (seven call
 sites, enumerated in §2) and a second regex, `is_decide()`, matched against
 whatever word the model happened to write after "## Verdict". Nothing
 validates the model actually produced a verdict line at all: the one guard
-that exists (`bin/gsp:lane_config_dir`) checks for the *heading* `## Verdict`, not for a
+that exists (`bin/gsp:lane_config_dir`) checks for the *heading* `## Verdict`,
+not for a
 non-empty line under it, so a round whose body is blank after that heading is
 written to disk, read back by every grep above, and is **indistinguishable
 from a round that is still working through real findings** — neither state
@@ -61,8 +62,9 @@ repository uses it yet.
 ## 2. Evidence
 
 - **The exact grep the problem statement names is real, and it exists at
-  seven call sites**: `bin/gsp:goose_run` (`define)`), `bin/gsp:goose_run` (`build)`),
-  `bin/gsp:goose_run` (`specnew)`), `bin/gsp:goose_run` and `bin/gsp:goose_run` (`feature)`),
+  seven call sites**: `bin/gsp:goose_run` (`define)`), `bin/gsp:goose_run`
+  (`build)`),
+  `bin/gsp:goose_run` (`specnew)`), `bin/gsp:goose_run` (`feature)`),
   `bin/gsp:decide_packet` (`specloop)`), `bin/gsp` (`loop)`) — all the identical
   `if grep -qE '^[[:space:]]*`?READY' "$ff"; then`. The first six have an
   `is_decide` check before this grep; `loop)` checks it afterwards.
@@ -77,11 +79,13 @@ repository uses it yet.
   cost one full round on a real PR, by this file's own account, for a
   near-miss of the exact failure class the problem statement describes.
 - **The empty-verdict gap, precisely**: the `review)` block's own die-guard
-  (`bin/gsp:lane_config_dir`: `if ! grep -q '## Verdict' "$tmp"; then ... die ...`) only
+  (`bin/gsp:lane_config_dir`:
+  `if ! grep -q '## Verdict' "$tmp"; then ... die ...`) only
   checks for the `## Verdict` *heading* — a round whose model output is
   `## Verdict\n\n## Findings\n...` (heading present, body blank) passes this
   guard, is written to `$out`, and is read back by `last_verdict()`
-  (`bin/gsp:quota_lane_gate`), whose own `awk` finds no non-blank line and returns an
+  (`bin/gsp:quota_lane_gate`), whose own `awk` finds no non-blank line and
+  returns an
   empty string — silently, with no incident. Every downstream
   `grep -qE '^[[:space:]]*`?READY'` call site then behaves exactly as it
   would for a legitimate, substantive `ISSUES: n` round: it is not READY, so
@@ -107,7 +111,8 @@ repository uses it yet.
   anywhere in `bin/gsp` or `recipes/*.yaml` matches "Report ready" — this
   recipe's output is 100% human-read today, not merely unreliable.
 - **`NEEDS_FRONTIER` is not one of these four recipes' vocabulary.** It
-  appears only in `recipes/spec-author.yaml:parameters`, as text that recipe emits
+  appears only in `recipes/spec-author.yaml:parameters`, as text that recipe
+  emits
   as a decision packet; `grep -rn "NEEDS_FRONTIER" bin/gsp` returns nothing,
   and none of pr-review/spec-review/spec-verify/ready currently has any
   concept matching it.
@@ -158,7 +163,8 @@ repository uses it yet.
   flat file, `tests/verdicts`, sourced the same way.
 - **A stripped verdict-schema recipe's prompt never states the envelope
   shape it still owes.** `_acp_strip_recipe` (`bin/gsp:_acp_strip_recipe`) and
-  `_strip_response_recipe` (`bin/gsp:_strip_response_recipe`) remove each of the four recipes'
+  `_strip_response_recipe` (`bin/gsp:_strip_response_recipe`) remove each of the
+  four recipes'
   `response:` key for a `claude-acp` rung (`bin/gsp`) — and since
   OD-GSP-SKILL-001-008 made Claude the first checker tried for every
   checking role, this stripped path is the default call shape, not a
@@ -329,7 +335,8 @@ ENS-GSP-CONT-001 FR-006 already splits them for the case file; this unit
 does not reopen that split, only gives it a structured source. `file` and
 `line` are both required (not nullable): the current recipes already
 disqualify anything without a `path:line`
-(`recipes/pr-review.yaml:parameters`, "anything without a `path:line`"), so splitting
+(`recipes/pr-review.yaml:parameters`, "anything without a `path:line`"), so
+splitting
 the existing combined `**Where:** path:line` text into two typed fields
 loses no case the policy already excludes. `id` is the round-local label
 (`F1`, `F2`, ...) exactly as today's `### F<n>` numbering already produces —
@@ -351,7 +358,8 @@ shape back out.
 The problem statement's own shorthand lists `{id, question, options}`;
 `default_taken` is added here because the current OWNER-finding format
 already requires it ("the question, the options, the default the PR took,"
-`recipes/pr-review.yaml:parameters`) — dropping it from the structured form would be
+`recipes/pr-review.yaml:parameters`) — dropping it from the structured form
+would be
 a regression this unit must not introduce, not a simplification the problem
 statement asked for. `where` carries the same `path:line` an OWNER finding
 names today, matching ENS-GSP-CONT-001's existing `decisions[].where` field
@@ -369,7 +377,8 @@ format (question, options, default) verbatim.
 Three different existing shapes feed this one array, each using the subset
 of fields it needs (`verdict` and `evidence` are optional per item; `claim`
 and `id` are always required):
-- `spec-verify`'s claim table (`recipes/spec-verify.yaml:response`): every field,
+- `spec-verify`'s claim table (`recipes/spec-verify.yaml:response`): every
+  field,
   `verdict` from the existing `MATCHES`/`DRIFTED`/`UNSUPPORTED`/
   `UNCHECKABLE` vocabulary (§0.1 — unchanged by this unit).
 - `ready`'s three conditions (`recipes/ready.yaml:response`): `claim` is the
@@ -483,7 +492,8 @@ capture and the latter's does not, with the surrounding retry/fallback
 behaviour (classify_out, rung iteration) identical in both cases — this
 unit changes capture, never the ladder.
 
-**FR-018.** When `_strip_response_recipe` (`bin/gsp:_strip_response_recipe`) produces the
+**FR-018.** When `_strip_response_recipe` (`bin/gsp:_strip_response_recipe`)
+produces the
 `claude-acp` copy of one of the four recipes in scope, it appends one
 new section to that copy's `prompt:` block — safe to extend this way
 because `prompt:` is already the last top-level key in all four recipe
@@ -620,7 +630,8 @@ needed: presence of the `.json` file alone is the signal):
   round's `"READY - DECIDE"` reads as READY here and in
   `verdict_is_ready`. The markdown fallback requires the `ISSUES: <n>`
   form for that same reason.
-- `last_verdict()` (`bin/gsp:quota_lane_gate`): reads `.verdict` when the JSON is
+- `last_verdict()` (`bin/gsp:quota_lane_gate`): reads `.verdict` when the JSON
+  is
   present and maps it explicitly — `READY` -> `READY`; `READY - DECIDE` ->
   `READY - DECIDE`; `NOT READY` -> `ISSUES: <blocking_count>`; `NOT READY -
   DECIDE` -> `ISSUES: <blocking_count> - DECIDE` — so a DECIDE verdict with
@@ -628,7 +639,8 @@ needed: presence of the `.json` file alone is the signal):
   unchanged.
 - The seven `grep -qE '^[[:space:]]*`?READY'` sites (§2's table) each test
   `.verdict == "READY"` against JSON when present, except `loop)`
-  (`bin/gsp:is_decide`): its existing READY grep precedes `is_decide`, so its JSON
+  (`bin/gsp:is_decide`): its existing READY grep precedes `is_decide`, so its
+  JSON
   branch accepts `READY` or `READY - DECIDE`; it treats `NOT READY - DECIDE`
   as not ready, then emits the decision packet and exits 3. No other site
   treats a DECIDE verdict as done; the markdown fallback is unchanged.
@@ -727,7 +739,8 @@ severity rubric text, read once per process by a new `severity_rubric_text()`
 (mirroring `prose_rule_text()`, `bin/gsp:prose_rule_text`, the same never-fatal
 fallback when the file is unreadable). `goose_run` appends it as a
 `severity_rubric` param at one call site adjacent to the one `prose_rule`
-already uses (`bin/gsp:_verdict_shape_block`), gated by a new `SEVERITY_RECIPES` allowlist —
+already uses (`bin/gsp:_verdict_shape_block`), gated by a new `SEVERITY_RECIPES`
+allowlist —
 `pr-review`, `spec-review`, `pr-review-amendment`, `spec-review-amendment`,
 the exact four the problem statement names, not `PROSE_RECIPES`' wider ten
 — and a new `severity_recipe()` membership test, following

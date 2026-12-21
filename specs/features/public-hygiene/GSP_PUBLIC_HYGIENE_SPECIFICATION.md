@@ -196,7 +196,8 @@ names it in the frontmatter the harness reads before anything else.
 
 `recipes/impl.yaml:parameters` carries that product's whole house-rules list as
 a parameter default, naming five of its source paths.
-`recipes/spec-write.yaml:instructions` and `recipes/spec-research.yaml:instructions`
+`recipes/spec-write.yaml:instructions` and
+`recipes/spec-research.yaml:instructions`
 restate the same list in prose. `recipes/ui-check-code-aware.yaml` is a
 138-line recipe for that product's user interface, titled after it,
 with this host's own browser binary on line 41; it is named in
@@ -207,7 +208,7 @@ too, holds six documents of the downstream corpus verbatim, captured
 
 Five evidence comments cite that repository's PR numbers as the reason
 a rule exists — `libexec/gsp-case:build`, `libexec/gsp-freeze:guard1`,
-`bin/gsp:goose_run`, `tests/freeze`, `tests/run` and `tests/run`. The
+`bin/gsp:goose_run`, `tests/freeze`, `tests/run`. The
 incident is the load-bearing part; the slug is not.
 
 ### 2.4 Nothing stops it coming back
@@ -221,7 +222,7 @@ the owner wants unpublished.
 
 ### 2.5 PR #259 moves the defaults, it does not remove them
 
-PR #259 is open and changes `bin/gsp` and `bin/gsp` to
+PR #259 is open and changes `bin/gsp` to
 `$HOME`-relative paths, and the same two lines of the committed
 profile. Its evidence is real and is kept here: measured 2026-12-13, a
 full test run took 9 s on the Linux filesystem and 111 s on the
@@ -251,7 +252,8 @@ the default the PR relocates.
 Three seams already exist and this unit uses all three rather than
 adding mechanism.
 
-`gate_list_for` (`bin/gsp:gate_list_for`) and `gate_env_mode` (`bin/gsp:gate_env_mode`)
+`gate_list_for` (`bin/gsp:gate_list_for`) and `gate_env_mode`
+(`bin/gsp:gate_env_mode`)
 already branch on `agabuza/goose-config` and fall through for anything
 else, so this repository is already the named case and the downstream
 repository is already only the default arm. `scripts/merge-gate`'s

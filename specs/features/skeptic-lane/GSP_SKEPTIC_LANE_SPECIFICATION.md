@@ -519,7 +519,8 @@ foreclosed it outright — ENS-GSP-SPECQ-001 v1.0.4, #189, 2026-11-25.
 **The heading only exists under two entry points.** `spec-research` is
 run from exactly two call sites: `gsp research` (`bin/gsp:resolve_spec`) and
 `gsp specnew` (`bin/gsp:retro_report`). `gsp define` reaches
-`goose_run spec-write` (`bin/gsp:spec_freeze_guard` gates the lane for it) and never
+`goose_run spec-write` (`bin/gsp:spec_freeze_guard` gates the lane for it) and
+never
 researches; `gsp specpr` reaches `goose_run spec-author`
 (`bin/gsp:review_clone_sync`) and never researches. Under either of those two
 entry points no brief exists at all, so FR-012's condition is false by
@@ -575,7 +576,7 @@ documents of this corpus. Two of those citations bear on this unit:
 - **ENS-GSP-SPECQ-001 §2** borrowed "a zoom-out standard that rejects
   abstractions built for speculative future requirements and tells the
   author to search the codebase rather than reinvent"
-  (`specs/features/spec-quality/GSP_SPEC_QUALITY_SPECIFICATION.md:#0-5-what-the-implementing-pr-may-not-quietly-widen`)
+  (`specs/features/spec-quality/GSP_SPEC_QUALITY_SPECIFICATION.md`)
   — and landed it as a *drafting* instruction plus check f's narrowed,
   unaskable OWNER entry.
 - **ENS-GSP-INDEP-001 §0.7** borrowed "fail loudly, never degrade
@@ -601,12 +602,13 @@ Seven arms of `bin/gsp` take a PR to READY and then report it:
 | `specloop` | `bin/gsp` | specification PR |
 | `specnew` | `bin/gsp:retro_report` | specification PR |
 | `build` | `bin/gsp:resolve_spec_on_base` | implementation PR |
-| `build-pr` | `bin/gsp:spec_freeze_guard_if_pr`, execs `build` | implementation PR |
+| `build-pr` | `bin/gsp:spec_freeze_guard_if_pr` | implementation PR |
 | `loop` | `bin/gsp` | implementation PR |
 | `feature` | `bin/gsp:do_retro` | implementation PR |
 
 Each of them, at that branch, writes the READY acknowledgement
-(`ready_ack_write`, `bin/gsp:ready_ack_write`) and prints a block that hands the PR
+(`ready_ack_write`, `bin/gsp:ready_ack_write`) and prints a block that hands the
+PR
 to the owner. Nothing runs between the acknowledgement and the hand-off.
 That gap is where the Skeptic goes (§5.9).
 
@@ -699,7 +701,8 @@ not writing it — costs the most to take. Three facts, measured in the
 tree, say nothing asks earlier.
 
 **The brief reaches a writer and nobody else.** `gsp define` goes
-straight to `goose_run spec-write` (`bin/gsp:spec_freeze_guard` gates the lane for
+straight to `goose_run spec-write` (`bin/gsp:spec_freeze_guard` gates the lane
+for
 it) and `gsp specpr` straight to `goose_run spec-author`
 (`bin/gsp:review_clone_sync`). Neither researches, neither reviews, and the
 first checking role of either path runs after a PR exists (§2.2).
@@ -728,15 +731,15 @@ false and reworded here (§0.3, FR-038).
 
 | Need | What already does it | Where |
 |---|---|---|
-| a read-only clone on a head | `review)`'s clone block | `bin/gsp:asbuilt_lib` |
+| read-only clone on a head | `review)`'s clone block | `bin/gsp:asbuilt_lib` |
 | one worker per PR | `review-pr<N>.lock` | `bin/gsp` |
-| pull JSON out of a capture | `extract_candidate` | `libexec/gsp-verdict:extract_candidate` |
-| the owner's question block | `_render_decision` | `libexec/gsp-verdict:_render_decision` |
+| pull JSON out of a capture | `extract_candidate` | `libexec/gsp-verdict` |
+| the owner's question block | `_render_decision` | `libexec/gsp-verdict` |
 | gather owner questions | `gsp decide` | `bin/gsp:owner_notify` |
 | the spec files of a diff | `governing_specs()` | `bin/gsp:governing_specs` |
 | the house rules as text | `constitution_text()` | `bin/gsp` |
 | rung independence | `INDEP_CHECKING_ROLES` | `bin/gsp` |
-| a named fallback rung | `indep_fallback_vars` | `bin/gsp:indep_fallback_vars` |
+| a named fallback rung | `indep_fallback_vars` | `bin/gsp` |
 | quota before setup | `quota_lane_gate` | `bin/gsp:quota_lane_gate` |
 | wall clock per role | `timeout_for` | `bin/gsp:timeout_for` |
 | turn cap per role | `max_turns_floor` | `bin/gsp:max_turns_floor` |
@@ -749,7 +752,8 @@ where something existing should have been used" question, and the
 answer has to be yes for the lane that asks it:
 
 - **The clone.** `review)` clones `$MAIN` into `$REVIEWS/review-pr<N>`
-  (`bin/gsp:asbuilt_lib`), cleans it, disables its push URL, fetches the base and
+  (`bin/gsp:asbuilt_lib`), cleans it, disables its push URL, fetches the base
+  and
   `refs/pull/<pr>/head`, detaches on the head and refuses a branch too
   far behind its base. That block is inline in one arm. FR-007 extracts
   it unchanged into one function both arms call, so this repository
@@ -763,7 +767,7 @@ answer has to be yes for the lane that asks it:
   it and validates the result itself (OD-GSP-SKEPTIC-001-017).
 - **The owner question.** `gsp decide` already gathers
   `### F<n> - OWNER - <title>` blocks and reads a `Default:` line out
-  of each (`libexec/gsp-decide`, `libexec/gsp-decide`). The Skeptic's comment
+  of each (`libexec/gsp-decide`). The Skeptic's comment
   carries exactly that shape, so the block an owner reads on a Skeptic
   comment is the block they read on a review round.
 - **The decision command.** `gsp decide <pr>` is the owner's
@@ -798,7 +802,8 @@ answer has to be yes for the lane that asks it:
 ### 3.3 Where the lane runs, and where there is nothing to hook
 
 `gsp specpr` opens a specification PR and stops before any review
-(`bin/gsp:review_clone_sync`), and `gsp impl` makes the first implementation push and
+(`bin/gsp:review_clone_sync`), and `gsp impl` makes the first implementation
+push and
 stops (`bin/gsp:retro_report`). Neither reaches a READY verdict, so neither is a
 **PR-point** call site: that point runs when a loop *reaches READY*, and
 these two hand off to `gsp specreview` and `gsp review` for that. Both
@@ -1330,7 +1335,8 @@ types the other command. The reasoning is `OD-GSP-FREEZE-001-004`'s,
 reused (OD-GSP-SKEPTIC-001-018).
 
 In the three `build`-shaped arms the Skeptic runs **before** `gsp ready`
-(`bin/gsp:resolve_spec_on_base`, `bin/gsp:do_retro`), so the §3.3 conditions are checked on a PR
+(`bin/gsp:resolve_spec_on_base`, `bin/gsp:do_retro`), so the §3.3 conditions are
+checked on a PR
 whose Skeptic verdict is already resolved or resolving. In `define`,
 `specloop`, `specnew` and `loop` there is no `ready` call, so the arm
 checks the record itself.
@@ -1921,7 +1927,7 @@ to at most one call per READY head (§5.8 case 3).
 drives `gsp define`, `gsp build` and `gsp build-pr` over fixtures and
 would reach a real model call from the gate; `GSP_QUOTA`,
 `GSP_ASBUILT_AUTO` and `GSP_METRICS_AUTO` are each an existing seam of
-exactly this shape (`tests/run`, `tests/run`, `tests/run`). The seam is made
+exactly this shape (`tests/run`). The seam is made
 visible rather than denied: every skip writes a `skeptic-skipped`
 incident row, so §9 can count a host that quietly turned the lane off.
 
@@ -3033,11 +3039,14 @@ answered the ask" at `gsp decide --ask <ask-id>` (FR-044).
    `GSP_PARAPHRASE_FALLBACK_*` (`bin/gsp`), plus one line
    naming exit 7.
 4. **`docs/REFERENCE.md`** — one row in the `## Commands` block beside
-   `gsp paraphrase`'s (`docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28`) and one short section
+   `gsp paraphrase`'s
+   (`docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28`) and one short
+   section
    stating the verdict vocabulary and the two outcomes.
 5. **The operator skill** — one row in
    `skills/gsp-operator/references/pointers.md`'s "Read it from" table
-   (`:10-17`) pointing "how a PR's Skeptic verdict was resolved" at
+   (`skills/gsp-operator/references/pointers.md`) pointing "how a PR's Skeptic
+   verdict was resolved" at
    `gsp decide <pr>`. It carries no flag, default or value of its own
    (ENS-GSP-SKILL-001 FR-003), and it names no owner step: resolution
    is `gsp`'s own, per ENS-GSP-SKILL-001's amended procedure row
@@ -3231,7 +3240,8 @@ requires at a PR head.
 other area, and that it carries the no-deeper sentence naming line,
 code, test and wording review; and over fixture envelopes, that a point
 with `area: "test coverage"` is dropped as `outside the five areas`,
-that a point citing `bin/gsp:quota_record_hard` is dropped as a line-level citation,
+that a point citing `bin/gsp:quota_record_hard` is dropped as a line-level
+citation,
 that a point citing `ENS-GSP-INDEP-001 FR-009` is kept, and that an
 all-dropped `SLIMMER` is reported as `PROCEED` with its incident row.
 

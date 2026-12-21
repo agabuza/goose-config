@@ -45,9 +45,12 @@ and the constitution's H-01, H-02, H-05, H-06 and P-01.
 
 Today `gsp` chooses a reviewer by configuration and hopes. The README
 states the rule as an invariant — "the reviewer must never be the model
-that wrote the code in that PR" (`docs/REFERENCE.md:#the-front-half-was-missing-until-2026-08-28`) — and then says,
+that wrote the code in that PR"
+(`docs/REFERENCE.md:#the-front-half-was-missing-until-2026-08-28`) — and then
+says,
 in a block quote directly beneath it, that nothing enforces it
-(`docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28`). This unit makes the rule a check in code, at the one
+(`docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28`). This unit makes
+the rule a check in code, at the one
 place in `bin/gsp` whose own comment already claims to be that check.
 
 What it must not change: the ladder's composition and order
@@ -247,7 +250,8 @@ requires; the rest make the case larger, not smaller.
 5. **The `specnew` order is draft, verify, review — not draft, review,
    verify.** All three are on Terra, which is the claim that matters and
    it is confirmed. The sequence in the arm is `spec-draft`
-   (`bin/gsp:case_round_cap_reason`), then `spec-verify` (`bin/gsp:case_round_cap_reason`), then
+   (`bin/gsp:case_round_cap_reason`), then `spec-verify`
+   (`bin/gsp:case_round_cap_reason`), then
    `gsp specreview` (`bin/gsp:case_round_cap_grant`). Worth correcting because
    `spec-verify` runs *before* any review exists, so on the default path
    the first thing that checks Terra's draft is Terra.
@@ -277,7 +281,8 @@ requires; the rest make the case larger, not smaller.
    `GSP_NO_FALLBACK` does not cut, and §4.11 sets it in both profiles.
    The author roles keep `GSP_NO_FALLBACK`'s meaning exactly:
    park/wait is the right answer for a writer, because a writer that
-   swaps vendor silently is the defect `docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28` records.
+   swaps vendor silently is the defect
+   `docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28` records.
 
 ### 0.6 What the implementing PR may not quietly widen
 
@@ -291,7 +296,8 @@ requires; the rest make the case larger, not smaller.
   of FR-007 read no `_FALLBACK_` variable, and `GSP_NO_FALLBACK=1`
   leaves their `rungs` rung 0 alone, byte for byte as today. An
   implementing change that gives a writer a silent vendor swap has
-  broken the thing `docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28` records, not implemented
+  broken the thing `docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28`
+  records, not implemented
   FR-020.
 - No write to the circuit. A rung dropped for independence is not a
   rung that failed, and FR-012 states that as a prohibition: no
@@ -325,17 +331,21 @@ Where this goes further than EGM: EGM isolates a reviewer by giving the
 conversation and not at all against a model's own blind spots. This unit
 checks the **model family in code at rung selection**, so neither a
 caller pin nor a fallback can collapse independence — which is precisely
-the collapse `docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28` records and nothing currently prevents.
+the collapse `docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28` records
+and nothing currently prevents.
 
 ## 1. Purpose
 
 The rule is already written down twice and enforced zero times.
 
-`docs/REFERENCE.md:#the-front-half-was-missing-until-2026-08-28`: "the reviewer must never be the model that wrote
+`docs/REFERENCE.md:#the-front-half-was-missing-until-2026-08-28`: "the reviewer
+must never be the model that wrote
 the code in that PR. Direction is taste; sameness is the defect. If one
 tier is unavailable, skip the round rather than let one model review its
-own branch." `bin/gsp:state_queue_row`, in the `specreview` arm's own comment: "The
-reviewer is never the model that wrote the spec." And `bin/gsp:quota_parked_line`,
+own branch." `bin/gsp:state_queue_row`, in the `specreview` arm's own comment:
+"The
+reviewer is never the model that wrote the spec." And
+`bin/gsp:quota_parked_line`,
 the comment above the loop that would be the check: "Caller pins cannot
 bypass Contributor eligibility or self-review checks."
 
@@ -354,7 +364,9 @@ away:
    by Terra and then checked twice by Terra, on the default path, with
    no flag set.
 2. **The fallback path.** An author role whose own rungs are spent walks
-   onto the reviewer's model. `docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28` records the near miss:
+   onto the reviewer's model.
+   `docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28` records the near
+   miss:
    authoring PR #98, `spec-author` hit three transient errors on
    `chatgpt_codex/gpt-5.6-luna` and fell to
    `claude-acp/claude-sonnet-5[1m]`; had the reviewer's ladder fallen
@@ -481,13 +493,15 @@ rows, one vendor. No `gsp` role writes a trailer at all.
 returns nothing. The branch is nonetheless already in hand at both loop
 call sites — `specloop` computes `br=$(pr_branch "$pr")`
 (`bin/gsp:spec_freeze_guard`) and `loop` computes `lp_br=$(pr_branch "$pr")`
-(`bin/gsp:freeze_agreed_remedy`) — and `pr_branch` itself is `bin/gsp:pr_branch`. The
+(`bin/gsp:freeze_agreed_remedy`) — and `pr_branch` itself is
+`bin/gsp:pr_branch`. The
 reviewer's own clone is on a **detached HEAD** by construction
 (`bin/gsp`), which is why the branch must be passed in rather
 than read from the tree the reviewer is standing in.
 
 **The provenance line has an exact precedent.**
-`insert_amendment_note` (`bin/gsp:insert_amendment_note`) already inserts one line
+`insert_amendment_note` (`bin/gsp:insert_amendment_note`) already inserts one
+line
 immediately below the `## Verdict` value of a findings file, after
 `mark_verdict_partial` has rewritten that value, and is called at
 `bin/gsp`. FR-014 reuses its shape and its call site.
@@ -515,7 +529,9 @@ the outcome OD-E00-1 names and rejects.
 The profile's own prose says the opposite in three places, which is the
 drift this amendment closes: its rule 2 ("the reviewer becomes the
 other model of the writer's own vendor … rather than waiting"), the
-same rule in `env-storefront.md`, and `docs/REFERENCE.md:#model-routing-codex-tiers-replace-muse-2026-09-23` ("a spent Codex
+same rule in `env-storefront.md`, and
+`docs/REFERENCE.md:#model-routing-codex-tiers-replace-muse-2026-09-23` ("a spent
+Codex
 reviewer falls back to the other Claude model rather than waiting").
 Three statements of a behaviour no committed setting produces.
 
@@ -530,7 +546,8 @@ place (FR-025).
 **The balanced-pair counter advances before any filter could run.**
 `balanced_rungs` increments `$CACHE/rr-<recipe>.count` under `flock`
 while *composing* the rung list (`bin/gsp`), which is before
-`bin/gsp:quota_parked_line`. A seat this unit filters out has therefore already been
+`bin/gsp:quota_parked_line`. A seat this unit filters out has therefore already
+been
 counted. §4.9 records the drift rather than hiding it.
 
 ## 3. Scope
@@ -673,12 +690,13 @@ absent key to the key itself.
 `tests/telemetry` MUST be amended to the eight-field set. Concretely:
 
 - `FIELDS` (`libexec/gsp-models`) gains `"family"`, so
-  `lint`'s `missing`/`extra` checks (`:92-99`) require it and still
+  `lint`'s `missing`/`extra` checks (`libexec/gsp-models`) require it and still
   reject anything beyond the eight.
 - `lint` reports a `family` that is absent, not a string, or empty
   after stripping, in the same `problems` list and the same format as
   every other field error.
-- The summary at `libexec/gsp-models:RegistryError` reads `all eight fields`, and
+- The summary at `libexec/gsp-models:RegistryError` reads `all eight fields`,
+  and
   the module docstring's "exactly seven fields" block gains the row.
 - A new `families` subcommand reads `provider/model` lines on stdin and
   prints `<provider/model>\t<family>` per line, resolving an
@@ -823,7 +841,8 @@ site carried the variable and this clause recorded nothing. The table
 names every arm that runs one of the six roles above and the branch
 each already holds. `docs` is the one role with no row, because
 `bin/gsp` has no call site for it at all — `ladder_for`'s
-`spec-author|docs` case (`bin/gsp:outbox_summary`) and `recipes/docs.yaml` are its
+`spec-author|docs` case (`bin/gsp:outbox_summary`) and `recipes/docs.yaml` are
+its
 only mentions — and an arm that ever invokes it falls under FR-013's
 rule by construction.
 
@@ -924,7 +943,9 @@ A caller that drives rounds MUST treat that return exactly as it treats
 a reviewer failure: `loop`, `specloop` and `specnew` halt, the round is
 not counted, no findings file is written, nothing is posted, and the
 verdict is never READY. Zero `goose run` calls are made and zero tokens
-are spent. This is the behaviour `docs/REFERENCE.md:#the-front-half-was-missing-until-2026-08-28` already asks for
+are spent. This is the behaviour
+`docs/REFERENCE.md:#the-front-half-was-missing-until-2026-08-28` already asks
+for
 — "skip the round rather than let one model review its own branch" — and
 EGM's "fail loudly, never degrade silently" (§0.7).
 
@@ -983,10 +1004,11 @@ The checking-role arms:
 | `specloop` | its own `$br` | `bin/gsp:spec_freeze_guard` |
 | `loop` | its own `$lp_br` | `bin/gsp:freeze_agreed_remedy` |
 | `verify` | the current branch of `$root` | `rev-parse` in `$root` |
-| `specnew` | its own `$br` `:5639` | its own `spec-verify` `:5716` |
+| `specnew` | its own `$br` | its own `spec-verify` (`bin/gsp`) |
 
 `specnew`'s row is added in v1.0.1: it runs `spec-verify` itself
-(`bin/gsp:case_round_cap_reason`) rather than through `"$0" verify`, so the arm that
+(`bin/gsp:case_round_cap_reason`) rather than through `"$0" verify`, so the arm
+that
 drafts a specification is also an arm that runs a checking role on it.
 
 The author-role arms. Each already holds the branch it is authoring and
@@ -1055,7 +1077,8 @@ The status word is:
 - `unverified` — the author families are `unknown` (FR-015).
 
 The line is inserted into the findings file the way
-`insert_amendment_note` inserts its own (`bin/gsp:insert_amendment_note`): one line
+`insert_amendment_note` inserts its own (`bin/gsp:insert_amendment_note`): one
+line
 below the `## Verdict` value, after `mark_verdict_partial`, so it can
 never occupy or overwrite the verdict line that
 `verdict_is_ready` reads (`bin/gsp:verdict_is_ready`). Because
@@ -1118,7 +1141,9 @@ the box documents — pin the reviewer away and set `GSP_NO_FALLBACK=1` —
 MUST be removed, because after this unit a pin of the author's family
 is dropped and the pin is no longer the mechanism.
 
-The two surrounding sentences at `docs/REFERENCE.md:#the-front-half-was-missing-until-2026-08-28` stay word for word:
+The two surrounding sentences at
+`docs/REFERENCE.md:#the-front-half-was-missing-until-2026-08-28` stay word for
+word:
 they state the rule, and this unit does not change the rule.
 
 **v1.0.5 adds two obligations to the same box, and one outside it.**
@@ -1131,7 +1156,9 @@ sentence it must not leave standing is the current bullet's "reached
 only once every independent rung was cooling, out of quota or failed",
 read in a lane where the ladder supplies no rung to reach.
 
-Outside the box, `docs/REFERENCE.md:#model-routing-codex-tiers-replace-muse-2026-09-23`'s two-vendor note already says "a
+Outside the box,
+`docs/REFERENCE.md:#model-routing-codex-tiers-replace-muse-2026-09-23`'s
+two-vendor note already says "a
 spent Codex reviewer falls back to the other Claude model rather than
 waiting". That sentence MUST gain the mechanism — the fallback pair,
 set in the two env profiles FR-024 names — so the claim is traceable
@@ -1147,7 +1174,8 @@ refuses with an independence incident is not a broken reviewer; the fix
 is to give the ladder a rung outside the author's family (or to
 authorise the owner's call on the vendor), never to re-run with a pin,
 which is filtered. Evidence: this document's §2 and
-`docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28`. That file is ENS-GSP-SKILL-001's (§4.8 of it), and
+`docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28`. That file is
+ENS-GSP-SKILL-001's (§4.8 of it), and
 its own preamble already provides for this: "a run that measures an
 eighth adds a row here and a change file".
 
@@ -1156,7 +1184,8 @@ the counter is read. `balanced_rungs` increments
 `$CACHE/rr-<recipe>.count` while composing the rung list
 (`bin/gsp`), which is before the filter at `bin/gsp:quota_parked_line`, so a
 seat this unit drops has already been counted and the measured 50/50
-parity of `docs/REFERENCE.md:#the-routing-rule` drifts by one tick per filtered seat. The
+parity of `docs/REFERENCE.md:#the-routing-rule` drifts by one tick per filtered
+seat. The
 implementing change MUST add a comment at `balanced_rungs` stating that,
 and MUST NOT move the increment. The risk is **accepted**: moving the
 increment behind the filter would couple a parity counter to a ledger
@@ -1487,7 +1516,8 @@ variable; and the existing writer/checker overlap fixture
   and both keep their committed values in both profiles (FR-024).
 - Giving the author roles a fallback rung. FR-020 is bounded to the
   checking roles, and a writer that swaps vendor silently stays the
-  defect `docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28` records (§0.6).
+  defect `docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28` records
+  (§0.6).
 - A second fallback rung, or a fallback ladder. FR-020 appends exactly
   one rung per checking role; an operator who wants more sets
   `GSP_NO_FALLBACK=0` and gets the ladder, which is what that variable
@@ -1517,7 +1547,8 @@ The first is *unmeasurable before*, not zero: that is the finding. With
 no per-branch author record (§2) the question cannot be asked of the
 existing logs at all, which is why the problem statement's own evidence
 for the collapse is a near miss reconstructed by hand
-(`docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28`) rather than a count. After this unit the question
+(`docs/REFERENCE.md:#why-this-way-round-revised-2026-08-28`) rather than a
+count. After this unit the question
 is a `grep` over `fallback.log` for `skip-independence` and over posted
 bodies for `independence: `.
 
@@ -1669,7 +1700,7 @@ This specification is satisfied when:
    item 2 above — fails until `gsp state write` has rewritten them
    after any specification edit, and that generator emits rows of 129
    to 184 columns. The rows this unit's registration adds at
-   `specs/state/decisions.md` and `specs/state/decisions.md` are exempt on the same
+   `specs/state/decisions.md` are exempt on the same
    terms as the 42 such rows already committed.
 
    This item is therefore **satisfied by building**, and its evidence

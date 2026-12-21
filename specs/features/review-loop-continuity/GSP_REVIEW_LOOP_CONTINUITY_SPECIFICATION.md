@@ -81,7 +81,8 @@ next reviewer can open, and routes the one it cannot to the owner.
 
 ## 2. Evidence
 
-- **Every round is a cold start.** `goose run --no-session` at `bin/gsp:balanced_rungs`,
+- **Every round is a cold start.** `goose run --no-session` at
+  `bin/gsp:balanced_rungs`,
   985, 991 (the review and fix invocations); zero occurrences of `--resume`
   anywhere in `bin/gsp`.
 - **Findings have no identity that survives a round.** `recipes/pr-review.yaml`
@@ -93,16 +94,19 @@ next reviewer can open, and routes the one it cannot to the owner.
   within one PR's own history, only within one rendered view of it.
 - **The fixer gets the full findings text, verbatim, every round, with no
   stable-id alternative.** `recipes/pr-fix.yaml`'s `findings` parameter
-  (`requirement: required`, line 22-25) is filled at `bin/gsp:indep_fallback_vars` with
+  (`requirement: required`, line 22-25) is filled at
+  `bin/gsp:indep_fallback_vars` with
   `--params findings="$(cat "$ff")"` — the whole round's markdown, every
   round.
 - **The per-PR case file the recipes already expect does not exist.**
-  `recipes/pr-review.yaml:response` and `recipes/pr-fix.yaml:parameters` both declare
+  `recipes/pr-review.yaml:response` and `recipes/pr-fix.yaml:parameters` both
+  declare
   a `case_file` parameter (pr-fix.yaml even carries a "CONTINUATION
   CONTRACT" instruction block for it, lines 51-56); `bin/gsp` reads
   `$CACHE/pr$pr.case` for the reviewer call only — `[[ -r $case_file ]] ||
   case_file="none"` — but no function, command, or test anywhere in this
-  repo ever writes that file. **The fixer invocation (`bin/gsp:indep_fallback_vars`)
+  repo ever writes that file. **The fixer invocation
+  (`bin/gsp:indep_fallback_vars`)
   does not pass `--params case_file=...` at all**, despite the recipe
   declaring and depending on it. `gsp clean <pr>` (`bin/gsp:goose_run`) deletes
   round files and the review lock but has no knowledge of a case file either.
@@ -149,9 +153,11 @@ next reviewer can open, and routes the one it cannot to the owner.
   work or miss sibling changes, which adds rounds."
 - **A proven, deterministic text-matching heuristic for "is this the same
   finding" already exists and is unused for identity.** `stop_if_repeats()`
-  (`bin/gsp:quota_reset_seconds`) parses `### F<n> - SEVERITY - title` lines, builds a
+  (`bin/gsp:quota_reset_seconds`) parses `### F<n> - SEVERITY - title` lines,
+  builds a
   stop-word-filtered token set per title, and treats two findings as the
-  same when their Jaccard overlap is `>= 0.4` (`bin/gsp:quota_reset_seconds`) — today
+  same when their Jaccard overlap is `>= 0.4` (`bin/gsp:quota_reset_seconds`) —
+  today
   only to decide whether a whole round found "nothing new," never to assign
   a persistent id to one finding.
 - **The fixer's round-comment disposition format is already a four-value
@@ -298,10 +304,12 @@ next reviewer can open, and routes the one it cannot to the owner.
   this well.
 - **No stage of a review round checks, before posting, whether the PR's
   head moved while the round was running.** `review)`'s only read of the
-  PR's head after the model call (`current_head "$pr"`, `bin/gsp:review_clone_sync`)
+  PR's head after the model call (`current_head "$pr"`,
+  `bin/gsp:review_clone_sync`)
   happens after `goose_run` has already returned, and is used to label
   the posted marker (`<!-- gsp:reviewed round=%s head=%s -->`,
-  `bin/gsp:review_clone_sync`) and to gate the READY ack - never to compare against the
+  `bin/gsp:review_clone_sync`) and to gate the READY ack - never to compare
+  against the
   head the review clone was actually synced to before the model ran. A
   push landing on the PR while a multi-minute round is in flight is
   posted, and acknowledged, as if it reviewed the new head, when the
@@ -446,7 +454,8 @@ fixer-disposition step simply absent for that run.
 an earlier round, any status but `wontfix`) are the **same finding**, and
 keep the earlier one's `id`, when their `**Where:**` paths match exactly
 *and* their title-plus-`**Rule:**` token sets (stop-word-filtered, as
-`stop_if_repeats()` already does at `bin/gsp:stop_if_repeats`) have a Jaccard overlap
+`stop_if_repeats()` already does at `bin/gsp:stop_if_repeats`) have a Jaccard
+overlap
 `>= 0.4` — the exact constant and tokenisation `stop_if_repeats` already
 uses in production, applied to id assignment instead of round-level
 "nothing new" detection. Where one round's candidates could match more than
@@ -622,7 +631,8 @@ owner decision to that effect.
 | **FR-014** | > N commits behind: fail fast with a rebase hint (default 20). |
 
 **FR-013.** The `review)` block's existing single fetch into `$REVIEW`
-(`git -C "$REVIEW" fetch --force origin "pull/$pr/head"`, `bin/gsp:_strip_response_recipe`)
+(`git -C "$REVIEW" fetch --force origin "pull/$pr/head"`,
+`bin/gsp:_strip_response_recipe`)
 gains a second ref in the same fetch: the base branch name derived from
 `$BASELINE_REF` (stripping its `<remote>/` prefix, e.g. `dev` from
 `origin/dev`) — `git -C "$REVIEW" fetch --quiet origin "$base_branch"
@@ -643,7 +653,8 @@ any `goose_run` call, on every round including round 1 — with a rebase hint
 when that count exceeds a cap, default 20, overridable by
 `GSP_REVIEW_BEHIND_LIMIT`. The hint names the exact commands to run in the
 PR's own writable worktree (`gsp checkout <pr>`'s checkout, never `$REVIEW`,
-which cannot push — `bin/gsp:_strip_response_recipe`): `git fetch origin <base> && git rebase
+which cannot push — `bin/gsp:_strip_response_recipe`): `git fetch origin <base>
+&& git rebase
 origin/<base>`. No automatic rebase is attempted; this stays the PR author's
 action, consistent with the working agreement against rewriting history
 without being asked.
@@ -1137,7 +1148,8 @@ four subcommands can return:
   (ENS-GSP-SKEPTIC-001 §5.7). `loop` (via `skeptic_gate`).
 - **8** — SUPERSEDED: the round's head moved while it ran (FR-023).
   `review`, `loop` (by propagation); `specreview` inherits it.
-- **9** — The lane-nest refusal (`bin/gsp:spec_freeze_guard`): `GSP_LANE` is already
+- **9** — The lane-nest refusal (`bin/gsp:spec_freeze_guard`): `GSP_LANE` is
+  already
   set. All four, before any round or push. Unchanged.
 - **125** — `goose_run`'s `GOOSE_EMPTY_RC` sentinel, propagated under
   `set -euo pipefail` from the round's own pipeline. `review`, `fix`,

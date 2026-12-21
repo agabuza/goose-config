@@ -448,9 +448,12 @@ reviewer is not readable without executing it.
   MORNING-REPORT.md` row C7: "1,398 poll turns / 371M ctx in 2 wk",
   adopted there as an operator rule.
 - **Two concurrent `gsp impl` on one `GSP_MAIN`.** Every lane calls
-  `git -C "$MAIN" worktree add` (`bin/gsp:skeptic_ask_gate`, `bin/gsp`, `bin/gsp:skeptic_park`,
-  `:5699`, `:5933`), which writes `$MAIN/.git/config`; every lock `gsp`
-  holds is per-PR (`bin/gsp:own_change_diff`, `bin/gsp:param_bound`, `bin/gsp:spec_freeze_guard`), never per
+  `git -C "$MAIN" worktree add` (`bin/gsp:skeptic_ask_gate`, `bin/gsp`,
+  `bin/gsp:skeptic_park`,
+  `bin/gsp:case_round_cap_reason`, `bin/gsp:owner_evidence`), which writes
+  `$MAIN/.git/config`; every lock `gsp`
+  holds is per-PR (`bin/gsp:own_change_diff`, `bin/gsp:param_bound`,
+  `bin/gsp:spec_freeze_guard`), never per
   `GSP_MAIN`.
 
 **Auto-memory is scoped, factual and stale — all three, verifiably.**
@@ -482,8 +485,8 @@ measuring the figures above: `installed 3854880 is behind origin/main
 **The install hook has exactly one shape to extend.**
 `sync-goose-config` (`manifest_dest`) maps `bin/gsp` and
 `libexec/*` and returns non-zero for anything else, so an unmapped
-manifest line is skipped by both `--install` (`:146`) and `--check`
-(`:84`). `sync-goose-config` (`manifest_mode`) returns 644 for
+manifest line is skipped by both `--install` (`bin/gsp`) and `--check`
+(`bin/gsp`). `sync-goose-config` (`manifest_mode`) returns 644 for
 `*.json` and 755 for every other line. `tests/install` derives the
 expected `INSTALL.md` command block from the manifest using those same
 two rules. Those three places, and nothing else, are what a new
@@ -494,8 +497,10 @@ live subscriptions.** Same host, this worktree's `HEAD` (`8383dd3`).
 
 - **`GSP_DASHSCOPE=1` in both committed profiles**
   (`references/env-goose-config.md:27`, `env-storefront.md:32`).
-  `dashscope_configured()` (`bin/gsp:dashscope_configured`) returns true on that value
-  alone, before any key check, so `bin/gsp:review_publication_ready`'s "drop a DashScope
+  `dashscope_configured()` (`bin/gsp:dashscope_configured`) returns true on that
+  value
+  alone, before any key check, so `bin/gsp:review_publication_ready`'s "drop a
+  DashScope
   rung that has no key" filter never fires and every dead DashScope
   rung stays in every ladder and in rung 0.
 - **The storefront profile pins all three checker roles to DashScope**
@@ -538,12 +543,16 @@ live subscriptions.** Same host, this worktree's `HEAD` (`8383dd3`).
   clean (`29 recipe(s) clean`).
 - **Review rotation collapses to one seat, correctly.**
   `balanced_rungs` (`bin/gsp:balanced_rungs`) adds the DashScope seat only when
-  `dashscope_configured` (`:483`), so `GSP_DASHSCOPE=0` leaves the
+  `dashscope_configured` (`bin/gsp:dashscope_configured`), so `GSP_DASHSCOPE=0`
+  leaves the
   Codex seat alone. The committed profiles pin reviewers explicitly, so
   the rotation is bypassed either way (`bin/gsp`) — but the root
   `docs/REFERENCE.md`'s "two seats … alternating round-robin" sentence
-  (`docs/REFERENCE.md:#model-routing-codex-tiers-replace-muse-2026-09-23`) is now false, which is what FR-021 corrects. The
-  `Peer` tier row (`:38`) is false for the same reason, but it sits in
+  (`docs/REFERENCE.md:#model-routing-codex-tiers-replace-muse-2026-09-23`) is
+  now false, which is what FR-021 corrects. The
+  `Peer` tier row
+  (`docs/REFERENCE.md:#model-routing-codex-tiers-replace-muse-2026-09-23`) is
+  false for the same reason, but it sits in
   a lower dated layer of the file, below the `# Goose setup` heading;
   FR-021 supersedes it from the top rather than editing it, and says
   why.
@@ -634,7 +643,8 @@ completion (FR-014), and two new rows in
 Out of scope: `bin/gsp` except the two points FR-023 names, every helper under
 `libexec/`, `config.yaml`, `permission.yaml`, every recipe and every recipe key
 FR-020 does not name, every part of the root `README.md` outside FR-021's note —
-including the `Peer` tier row at `:38`, which FR-021 supersedes without editing
+including the `Peer` tier row at `README.md:#how-it-works`, which FR-021
+supersedes without editing
 — `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`, the export direction of
 `sync-goose-config` (the no-flag and `--push` modes), and every specification
 other than ENS-GSP-INSTALL-001 and ENS-GSP-HYG-001.
@@ -971,11 +981,13 @@ the ones below it.
 existing ones: `skills/<name>/<rest>` maps to
 `$install_home/.claude/skills/<name>/<rest>`, preserving every
 intervening directory (OD-GSP-SKILL-001-006). `manifest_mode`
-(`:63`) is extended so that a listed path under `skills/*/scripts/`
+(`sync-goose-config`) is extended so that a listed path under
+`skills/*/scripts/`
 is 755 and a listed `*.md` is 644; the existing rules — 644 for
 `*.json`, 755 otherwise — keep their current effect on every path they
 already cover, so no `bin/` or `libexec/` entry changes mode. The
-install loop (`:146`), its backup of a differing previous copy and the
+install loop (`sync-goose-config`), its backup of a differing previous copy and
+the
 provenance stamp are unchanged: a skill file is an ordinary manifest
 path from `--install`'s point of view.
 
@@ -1042,7 +1054,8 @@ each phrased as what must not happen rather than as advice:
    report and moves on to other work (`OD-GSP-SKILL-001-009`, §0.8).
 2. A PR is merged only on an explicit READY at the *current* head. A
    READY acknowledged against an earlier head is not a READY
-   (`bin/gsp:agreed_override_or_die` loops again when the head moves past the ack).
+   (`bin/gsp:agreed_override_or_die` loops again when the head moves past the
+   ack).
 3. A BLOCKER or MAJOR finding is never overruled by an operator. It is
    fixed, or it becomes an owner finding.
 4. A writer writes only inside its own worktree. No lane edits the
@@ -1135,7 +1148,8 @@ in it.
 **FR-012.** `SKILL.md`'s first instruction, before any entry point is
 chosen, is to establish which `gsp` is in play: read the drift banner
 `gsp` already prints at command start
-(`libexec/gsp-drift:cmd_check`, `bin/gsp:goose_run`) and, if it says the installed
+(`libexec/gsp-drift:cmd_check`, `bin/gsp:goose_run`) and, if it says the
+installed
 copy is behind `origin/main`, run `sync-goose-config --install` itself
 from a clean checkout of `origin/main`, before relying on any
 behaviour this skill describes — hard rule 5 (FR-009) is what commits
@@ -1364,13 +1378,15 @@ and this file's dated layers are what move there unedited.
 
 This is the one root-`docs/REFERENCE.md` edit this unit makes, and
 ENS-GSP-CORPUS-001 §0.3's own rule allows it: the section's "two seats
-… alternating round-robin" sentence (`docs/REFERENCE.md:#model-routing-codex-tiers-replace-muse-2026-09-23`) is a
+… alternating round-robin" sentence
+(`docs/REFERENCE.md:#model-routing-codex-tiers-replace-muse-2026-09-23`) is a
 line this same change falsifies, it is inside the section the note
 heads, and correcting such a line "is not the phase-2 split". Splitting
 or rewriting the file stays a non-goal (§5).
 
 **One falsified line is left standing, deliberately.** The `Peer` tier
-row (`docs/REFERENCE.md:#model-routing-codex-tiers-replace-muse-2026-09-23`) is falsified by the same change, and
+row (`docs/REFERENCE.md:#model-routing-codex-tiers-replace-muse-2026-09-23`) is
+falsified by the same change, and
 FR-021 does *not* correct it. That row sits under the `# Goose setup`
 heading, in a dated layer below the section this note heads, and the
 root `docs/REFERENCE.md` is a stack of dated layers with the newest on
@@ -1492,7 +1508,8 @@ file present (§4.11's final case).
   reserves that for its own phase). FR-021's dated note at the top of
   the model-routing section is §0.3's correction case, not the split,
   and no historic section is edited — including the `Peer` tier row at
-  `docs/REFERENCE.md:#model-routing-codex-tiers-replace-muse-2026-09-23`, which this mode falsifies and FR-021 supersedes from
+  `docs/REFERENCE.md:#model-routing-codex-tiers-replace-muse-2026-09-23`, which
+  this mode falsifies and FR-021 supersedes from
   the top instead of correcting in place.
 - A fourth script, or any script that can merge (§0.5).
 - Teaching `sync-goose-config`'s export direction about `skills/`: the

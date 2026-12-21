@@ -128,8 +128,8 @@ disowning the rest of itself is a reference, not an entry page.
   (`README.md:#gsp`).
 - *Never tells a newcomer what gsp is, how a change travels through
   it, or how to install it* — CORRECTED. `README.md` names
-  `define`, `build` and `build-pr`; `:1050-1081` is the daily
-  sequence; `:2224-2235` is the install step. All three are present,
+  `define`, `build` and `build-pr`; `README.md` is the daily
+  sequence; `README.md` is the install step. All three are present,
   903 to 2,228 lines in. The defect is order and length, not absence.
 - *`tests/run`: "bin/gsp exposes every command the README table
   names"* — CORRECTED. That sentence is the header comment at
@@ -138,7 +138,7 @@ disowning the rest of itself is a reference, not an entry page.
   no command-existence check over the README exists today.
 - *`tests/skill` FR-003 and FR-021 assert named `##` headings and the
   text above `# Goose setup`* — CONFIRMED (`tests/skill`,
-  `:1639-1656`).
+  `tests/skill`).
 - *`tests/independence` FR-017 asserts the rule's sentence, "Open gap,
   found 2026-09-15", and the guard box* — CORRECTED. The sentence and
   four guard-box words are asserted PRESENT; "Open gap, found
@@ -171,13 +171,14 @@ disowning the rest of itself is a reference, not an entry page.
   `spec-verify` and `spec-paraphrase` onto `claude-acp`, so what is
   not a default is a Codex rung in a lane.
 - *A local Ollama model for small helper roles* — CONFIRMED. 13
-  recipes pin `ollama`/`granite-agent`, and `config.yaml:GOOSE_SUBAGENT_PROVIDER`
+  recipes pin `ollama`/`granite-agent`, and
+  `config.yaml:GOOSE_SUBAGENT_PROVIDER`
   routes every delegated subagent there.
 - *Quota is checked before a call* — CONFIRMED. `bin/gsp:ladder_for`:
   one check per rung, four verdicts, failing open.
 - *A role falls back down its rung ladder* — CONFIRMED.
   `bin/gsp:ready_ack_write` — every model call goes through `goose_run`, "so
-  the ladder lives here and nowhere else"; `ladder_for` at `:745`.
+  the ladder lives here and nowhere else"; `ladder_for` at `bin/gsp:ladder_for`.
 - *The DashScope platform is gone* — CORRECTED. Both env profiles set
   `GSP_DASHSCOPE=0`, but `config.yaml:providers` still enables it and
   `recipes/pr-review.yaml` still pins `dashscope` at rung 0. Gone
@@ -488,7 +489,7 @@ drafting, the two review loops, the receipt, and the owner's two
 merges.
 *Acceptance:* every command the section names is a §5.7 set member;
 the ask's position and the receipt are the tree's (`bin/gsp`,
-`:4892`).
+`bin/gsp:skeptic_ask_gate`).
 
 **FR-005.** The providers section MUST state only what the recipes,
 `config.yaml` and the two env profiles show, and MUST say that a role

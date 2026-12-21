@@ -347,7 +347,8 @@ this repository, and nothing refused.
 
 `gsp build` resolves the document from `origin/<base>`
 (`bin/gsp:freeze_agreed_remedy`), prints a line asserting the fact —
-`say "merged:  yes, on origin/$base at …"` (`bin/gsp:agreed_override_or_die`) — reads the
+`say "merged:  yes, on origin/$base at …"` (`bin/gsp:agreed_override_or_die`) —
+reads the
 status block and prints its first 100 characters
 (`st=$(status_line "$f")`, `bin/gsp`), and then hands the
 implementer this parameter:
@@ -451,7 +452,8 @@ are unchanged; `status_block()` still owes FR-027's rule (below).
   state).
 - **`status_line()`** (`bin/gsp:status_line`) — the `**Status:**` line
   plus its continuation lines, stopping at the next `**` line or the
-  next blank line; it feeds the `prbody` parameter (`bin/gsp:review_clone_sync`).
+  next blank line; it feeds the `prbody` parameter
+  (`bin/gsp:review_clone_sync`).
   §5.4's **status block** is `status_block()`'s output, still
   `status_line()`-bound; FR-027's crossing there is unbuilt.
 - **`state_map()` / `state_is_open()`**
@@ -759,7 +761,8 @@ the working copy is how a branch could author its own permission.
 
 **Step 0 — merged.** The document MUST resolve at
 `origin/<base>:<path>`. `gsp build` already gets this for free:
-`find_spec_in_ref` (`bin/gsp:find_spec_in_ref`) resolves against that ref and dies
+`find_spec_in_ref` (`bin/gsp:find_spec_in_ref`) resolves against that ref and
+dies
 otherwise, and `build-pr` additionally proves the source PR's merge
 commit is an ancestor of `origin/<base>`. Guard 2 adds no new work
 here; it records the fact so steps 3 and 4 can use it.
@@ -1474,7 +1477,8 @@ refuses, and that the reverse passes — so the ref, not the tree, is
 proved to be the subject.
 
 **FR-013.** `build` calls it immediately after `find_spec_in_ref`
-resolves `$rel` (`bin/gsp:freeze_agreed_remedy`) — before `quota_lane_gate`, before
+resolves `$rel` (`bin/gsp:freeze_agreed_remedy`) — before `quota_lane_gate`,
+before
 the worktree, before `gsp spec`, and before `goose_run impl`.
 `build-pr` calls it after its merge-ancestor check and before
 `exec "$0" build`, so a refusal costs one `gh` call and no worktree.

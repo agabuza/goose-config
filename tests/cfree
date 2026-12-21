@@ -7,16 +7,34 @@
 #
 # Uses $tmp, $repo, $IX, fail() and ok() from tests/run.
 
-CF="$tmp/cfree"; mkdir -p "$CF/bin" "$CF/recipes"
+CF="$tmp/cfree"; mkdir -p "$CF/bin" "$CF/recipes" "$CF/lib"
 
 # bin/gsp is a library followed by a command dispatcher; everything up to
 # `cmd=${1:-}` is the library. A case that calls own_change_digest or the
 # acknowledgement functions directly sources exactly that much, so no arm
 # runs and no argument has to be invented to reach a function.
-CFLIB="$CF/gsp-lib.sh"
+#
+# The copy lives one directory above a `libexec/` that points at this
+# repository's, because the library DERIVES `$GSP_LIBEXEC_DIR` from its
+# own `${BASH_SOURCE[0]}/../libexec` and overwrites whatever the caller
+# exported. A copy anywhere else leaves that variable empty, every
+# `libexec/` helper then resolves through the second candidate -
+# `$HOME/.local/libexec/` - and the case passes on a host with gsp
+# installed and fails on a runner that has none, silently: `owner_notify`
+# returns 0 when $OWNER_LIB is unset. That is exactly how this suite's
+# FR-010 case was green here and red in GitHub Actions.
+ln -sfn "$repo/libexec" "$CF/libexec"
+CFLIB="$CF/lib/gsp-lib.sh"
 awk '/^cmd=\$\{1:-\}/{exit} {print}' "$repo/bin/gsp" > "$CFLIB"
 grep -q '^own_change_digest() {' "$CFLIB" \
   || fail "FR-007: the gsp library split lost own_change_digest"; ok
+# The discovery above, asserted rather than assumed: a sourced library
+# that cannot find libexec/ makes every helper-backed case vacuous.
+[[ $(bash -euo pipefail -c 'source "$1"; printf %s "$OWNER_LIB"' \
+       _ "$CFLIB") == "$CF/libexec/gsp-owner" ]] \
+  || fail "FR-010: the sourced library resolves no libexec/ of this repo:
+$(bash -euo pipefail -c 'source "$1"; printf "OWNER_LIB=%s GSP_LIBEXEC_DIR=%s" \
+    "$OWNER_LIB" "${GSP_LIBEXEC_DIR:-}"' _ "$CFLIB")"; ok
 
 cfl() {   # cfl <snippet>   run a snippet with the gsp library loaded
   GOOSE_SESSIONS_DB="${GOOSE_SESSIONS_DB:-$CF/absent.db}" \
@@ -426,7 +444,8 @@ $(cat "$CN/ready-ack-pr7" 2>&1)"; ok
 [[ $(grep -c notified "$CN/log") -eq 1 ]] \
   || fail "FR-010: $(grep -c notified "$CN/log") owner notification(s) across
      a judged head and its carry - ENS-GSP-OWNER-001 FR-014 is one event
-     per verdict, not one per head"; ok
+     per verdict, not one per head. The send path said:
+$(cat "$CN/out" 2>&1)"; ok
 # FR-010: no gate result carries. `run_gates` is per head, and the
 # acknowledgement path never consults a cached gate label.
 [[ -z $(sed -n '/^ready_ack_carry() {/,/^}/p' "$repo/bin/gsp" \
@@ -602,6 +621,79 @@ find "$repo/specs" -name '*.md' -print0 | sort -z \
 cmp -s "$CF/corpus.before" "$CF/corpus.after" \
   || fail "FR-014: a migrate over the corpus changed a byte:
 $(diff "$CF/corpus.before" "$CF/corpus.after" || true)"; ok
+
+# --- FR-022: the sweep's own output fits 80 columns -------------------
+# An anchor is longer than the line number it replaced, so the first
+# sweep of this corpus left 199 lines past the cap across 32 documents,
+# and five chains that named five positions each writing one anchor five
+# times. The cap is asserted over the corpus, not over a diff: a runner
+# fetches one commit, so there is no base ref here to diff against.
+CX cites check 2>&1 | grep -q 'inside 80 columns' \
+  || fail "FR-022: the corpus has a citation line past 80 columns:
+$(CX cites check 2>&1 | tail -20)"; ok
+# The cap is an error of the same check, so one over-long citation line
+# fails the corpus exactly as an unresolved anchor does.
+mkcit "$CIT/wide" bin/tool 'thing() {
+  :
+}
+' '`bin/tool:thing` and the same anchor again at `bin/tool:thing` and once
+more at `bin/tool:thing` to carry this line past the eighty column cap'
+grep -q 'FR-022' <<<"$(cfcit "$CIT/wide")" \
+  || fail "FR-022: an over-long citation line did not fail the check:
+$(cfcit "$CIT/wide")"; ok
+# A chain that resolves to ONE anchor is that anchor once. Five
+# positions inside one YAML key is §2.5's own case.
+rm -rf "$CIT/run"; mkdir -p "$CIT/run/specs/features/t" "$CIT/run/recipes"
+printf 'instructions: |\n  a\n  b\n  c\n  d\n  e\n' \
+  > "$CIT/run/recipes/r.yaml"
+{ printf '# T\n\n**Specification ID:** ENS-T-001\n'
+  printf '**Status:** Proposed\n**Version:** 1.0.0\n**Map:** A fixture.\n\n'
+  printf '## 1. Rules\n\nThe checks run a..e (`recipes/r.yaml:2`, `:3`, '
+  printf '`:4`, `:5`, `:6`); there is no f.\n'
+} > "$CIT/run/specs/features/t/T_SPECIFICATION.md"
+python3 "$IX" --root "$CIT/run" cites migrate >/dev/null \
+  || fail "FR-022: the migration failed on a repeated-anchor chain"; ok
+[[ $(grep -c -o 'recipes/r.yaml:instructions' \
+       "$CIT/run/specs/features/t/T_SPECIFICATION.md") -eq 1 ]] \
+  || fail "FR-022: a chain of one anchor was not collapsed to one:
+$(tail -2 "$CIT/run/specs/features/t/T_SPECIFICATION.md")"; ok
+# A continuation on the line AFTER its path is the same citation, so it
+# migrates too - two of this corpus's nine-citation chain were left as
+# bare line numbers by a same-line rule.
+rm -rf "$CIT/wrap"; mkdir -p "$CIT/wrap/specs/features/t" "$CIT/wrap/bin"
+printf '#!/usr/bin/env bash\nalpha() {\n  :\n}\n\nbeta() {\n  :\n}\n' \
+  > "$CIT/wrap/bin/tool"
+{ printf '# T\n\n**Specification ID:** ENS-T-001\n'
+  printf '**Status:** Proposed\n**Version:** 1.0.0\n**Map:** A fixture.\n\n'
+  printf '## 1. Rules\n\n- Every call site named here — `bin/tool:2`,\n'
+  printf '  `:6`.\n'
+} > "$CIT/wrap/specs/features/t/T_SPECIFICATION.md"
+python3 "$IX" --root "$CIT/wrap" cites check >/dev/null 2>&1 \
+  && fail "FR-013: a wrapped continuation passed the check"; ok
+python3 "$IX" --root "$CIT/wrap" cites migrate >/dev/null \
+  || fail "FR-014: the migration failed on a wrapped continuation"; ok
+grep -q '`bin/tool:beta`' "$CIT/wrap/specs/features/t/T_SPECIFICATION.md" \
+  || fail "FR-014: a continuation on the next line did not migrate:
+$(tail -2 "$CIT/wrap/specs/features/t/T_SPECIFICATION.md")"; ok
+# An anchor longer than the cap cannot be wrapped, only dropped: the
+# citation becomes the bare path FR-011 also allows.
+rm -rf "$CIT/long"; mkdir -p "$CIT/long/specs/features/t" "$CIT/long/docs"
+{ printf '# D\n\n## %s\n\ntext\n' \
+    'a heading so long that its slug alone runs past the eighty column cap'
+} > "$CIT/long/docs/D.md"
+{ printf '# T\n\n**Specification ID:** ENS-T-001\n'
+  printf '**Status:** Proposed\n**Version:** 1.0.0\n**Map:** A fixture.\n\n'
+  printf '## 1. Rules\n\nThe heading at `docs/D.md:3` says so.\n'
+} > "$CIT/long/specs/features/t/T_SPECIFICATION.md"
+python3 "$IX" --root "$CIT/long" cites migrate >/dev/null \
+  || fail "FR-022: the migration failed on an over-long anchor"; ok
+grep -qF 'at `docs/D.md` says' \
+  "$CIT/long/specs/features/t/T_SPECIFICATION.md" \
+  || fail "FR-022: an anchor past the cap was not dropped to the path:
+$(tail -1 "$CIT/long/specs/features/t/T_SPECIFICATION.md")"; ok
+python3 "$IX" --root "$CIT/long" cites check >/dev/null 2>&1 \
+  || fail "FR-022: the dropped-anchor result does not pass the check:
+$(cfcit "$CIT/long")"; ok
 
 # --- FR-015/FR-016/FR-017: no file holds one entry per unit -----------
 # No tracked file names every specs/features/<slug>/ directory.

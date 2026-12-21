@@ -27,7 +27,8 @@ on all six.
 1. **The predicate table.** Which conditions put an open PR in active
    work, in owner-waiting work, and in ready-for-owner-merge. State
    specifically whether each of a trailing ` - DECIDE` verdict
-   (`bin/gsp:quota_lane_admit`), `NEEDS_FRONTIER`, an unresolved OWNER finding, an
+   (`bin/gsp:quota_lane_admit`), `NEEDS_FRONTIER`, an unresolved OWNER finding,
+   an
    open case-file `decisions[]` entry, and an open named `OD-*`/`DEC-*`
    id makes a PR wait on the owner — and whether any of them alone is
    enough.
@@ -109,7 +110,8 @@ Open means the entry's `last_seen` equals the newest reviewed round for
 that PR (`case_rounds_done`, `bin/gsp:case_rounds_done`); an entry the newest
 round stopped re-raising does not count.
 *Reason:* the entry carries no `status` field and `unsettled()` returns
-every one of them (`libexec/gsp-case:ingest_decisions`, `libexec/gsp-case:apply_prior`), so
+every one of them (`libexec/gsp-case:ingest_decisions`,
+`libexec/gsp-case:apply_prior`), so
 "present" alone could never clear — and `last_seen` is the field the
 case file already keeps for exactly this question.
 
@@ -173,7 +175,8 @@ or `pr.created_at` it used, satisfying FR-009's "MUST be named in the
 output".
 *Reason:* `libexec/gsp-decide` already pages
 `repos/<repo>/pulls/<pr>/reviews` and `.../comments`
-(`libexec/gsp-decide:gh`, `libexec/gsp-decide:extract_default`) and both payloads carry those
+(`libexec/gsp-decide:gh`, `libexec/gsp-decide:extract_default`) and both
+payloads carry those
 fields, so the clock costs no extra GitHub call and no new store
 (FR-011). It needs one additive field — `raised_at` on `gsp-decide`'s
 `owner[]` items (`libexec/gsp-decide:gather`) — which extends the
@@ -205,7 +208,8 @@ continue with the remaining PRs so one broken PR cannot hide the rest;
 and exit 6 after every PR has been processed and named. `gsp waiting`
 prints the same unknown block below its rows and takes the same exit.
 *Reason:* `last_verdict` already refuses to invent a value "from a file
-that isn't there" (`bin/gsp:_verdict_shape_block`), and this is that same refusal
+that isn't there" (`bin/gsp:_verdict_shape_block`), and this is that same
+refusal
 one layer up — a stale label is a silent wrong answer, an exit code is
 a loud one. 6 collides with none of the codes already reserved: `die`
 1 (`bin/gsp`), `gsp coverage` 2 (`bin/gsp:goose_run`), `decide_packet`

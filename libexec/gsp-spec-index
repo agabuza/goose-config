@@ -676,12 +676,13 @@ def check(ix):
         for dd in d['decisions']:
             if dd['id'] not in known:
                 warn(d['path'], dd['line'], f'{dd["id"]} has no register row and no record')
-    # ENS-GSP-CFREE-001 FR-012/FR-013: a code citation names an anchor that
-    # resolves to exactly one definition, and no sentence that binds carries
-    # a line number. Errors, not warnings - a citation nobody can check is
-    # exactly what §2.5 measured 24 of 25 of.
-    unresolved, numbered = cite_diagnostics(ix['root'])
-    for rel, line, msg in unresolved + numbered:
+    # ENS-GSP-CFREE-001 FR-012/FR-013/FR-022: a code citation names an
+    # anchor that resolves to exactly one definition, no sentence that binds
+    # carries a line number, and no citation line runs past the
+    # constitution's 80 columns. Errors, not warnings - a citation nobody
+    # can check is exactly what §2.5 measured 24 of 25 of.
+    unresolved, numbered, wide = cite_diagnostics(ix['root'])
+    for rel, line, msg in unresolved + numbered + wide:
         err(rel, msg, line=line)
     # FR-016 is asserted over THIS corpus by tests/cfree and tests/corpus,
     # not here: `check` runs against every fixture corpus the suites
@@ -804,6 +805,9 @@ LINE_SUFFIX_RE = re.compile(r'^(\d+)(?:[-,]\d+)*-?(?:ff)?$')
 # document's §2.5 and ENS-GSP-README-001 both quote it - and not a citation
 # of anything. A suffix carrying an angle bracket is a placeholder.
 PLACEHOLDER_SUFFIX_RE = re.compile(r'[<>]')
+# The constitution's H-01 cap, which FR-022 binds this command's own
+# output to and `cite_diagnostics` reports a breach of.
+MAX_COLUMNS = 80
 SH_DEF_RE = re.compile(r'^([ \t]*)([A-Za-z_][A-Za-z0-9_:.-]*)\(\) *\{')
 PY_DEF_RE = re.compile(
     r'^([ \t]*)(?:async +)?(?:def|class) +([A-Za-z_]\w*)[ (:]')
@@ -982,24 +986,49 @@ def citations(text):
     position, and that name is evidence the line number is not (§2.5
     measured 24 of 25 checkable line numbers stale).
 
-    A continuation token - `` `:8193` `` directly after a citation of a path
-    on the same line - is a citation of that same path, and is yielded as
-    one so FR-013 reaches it too.
+    A continuation token - `` `:8193` `` after a citation of a path - is a
+    citation of that same path, and is yielded as one so FR-013 reaches it
+    too. The path carries across a line break: this corpus wraps a nine-
+    citation chain at 80 columns, so `` `:2942` `` opening a continuation
+    line belongs to the path named on the line above exactly as it would
+    beside it. A blank line or a fence ends the chain.
+
+    Quoted and bare tokens are walked in ONE positional pass, so `named`
+    is the identifier immediately to the left of each citation rather than
+    whichever one the line happened to end with. A line reading
+    `` `goose_run`'s ladder (bin/gsp:287-430, `classify_out` at
+    bin/gsp:871-936) `` has two bare citations with two different names,
+    and a pass that collects the quoted tokens first gives both of them
+    `classify_out`.
 
     Citations inside a fenced code block are not yielded at all: FR-013
     exempts them, and FR-011 does not reach them either.
     """
     fenced = fenced_lines(text)
     offset = 0
+    carry_path = ''
     for ln, line in enumerate(text.split('\n'), 1):
         base = offset
         offset += len(line) + 1
-        if ln in fenced:
+        if ln in fenced or not line.strip():
+            carry_path = ''
             continue
-        spans, found = [], []
-        last_path, last_named = '', ''
-        for m in re.finditer(r'`([^`\n]+)`', line):
-            spans.append((m.start(1), m.end(1)))
+        found = []
+        events = [(m.start(1), m.end(1), True, m)
+                  for m in re.finditer(r'`([^`\n]+)`', line)]
+        for m in CITE_BARE_RE.finditer(line):
+            if any(s <= m.start() < e for s, e, _q, _m in events):
+                continue
+            events.append((m.start(), m.end(), False, m))
+        last_path, last_named = carry_path, ''
+        for start, end, quoted, m in sorted(events, key=lambda e: e[0]):
+            if not quoted:
+                found.append((ln, base + start, base + end,
+                              m.group('path'), m.group('suffix'), False,
+                              last_named))
+                last_path = m.group('path')
+                last_named = ''
+                continue
             body = m.group(1)
             ident = IDENT_TOKEN_RE.match(body)
             if ident:
@@ -1007,7 +1036,7 @@ def citations(text):
                 continue
             cont = CONT_TOKEN_RE.match(body)
             if cont and last_path:
-                found.append((ln, base + m.start(1), base + m.end(1),
+                found.append((ln, base + start, base + end,
                               last_path, cont.group(1), True, last_named))
                 continue
             t = CITE_TOKEN_RE.match(body)
@@ -1018,16 +1047,11 @@ def citations(text):
                 last_named = ''
                 continue
             last_path = t.group('path')
-            found.append((ln, base + m.start(1), base + m.end(1),
+            found.append((ln, base + start, base + end,
                           last_path, t.group('suffix') or '', True,
                           last_named))
-        for m in CITE_BARE_RE.finditer(line):
-            if any(s <= m.start() < e for s, e in spans):
-                continue
-            found.append((ln, base + m.start(), base + m.end(),
-                          m.group('path'), m.group('suffix'), False,
-                          last_named))
-        for item in sorted(found, key=lambda f: f[1]):
+        carry_path = last_path
+        for item in found:
             yield item
 
 
@@ -1043,14 +1067,24 @@ def cite_docs(root):
 
 
 def cite_diagnostics(root):
-    """FR-012 and FR-013, as two lists of `(rel, line, message)`.
+    """FR-012, FR-013 and FR-022, as three lists of `(rel, line, message)`.
 
     The first is a citation whose anchor resolves to no line or to more than
     one; the second is a `<path>:<line>` citation outside the two places
-    §5.4 keeps them. Both are errors, never warnings."""
-    unresolved, numbered = [], []
+    §5.4 keeps them; the third is a citation line past the constitution's
+    80 columns, which is what an anchor longer than the line number it
+    replaced leaves behind. All three are errors, never warnings."""
+    unresolved, numbered, wide = [], [], []
     for rel, p in cite_docs(root):
         text = read(p)
+        lines = text.split('\n')
+        for ln in {c[0] for c in citations(text)}:
+            if len(lines[ln - 1]) > MAX_COLUMNS:
+                wide.append((rel, ln, 'a citation line of %d columns; the cap '
+                             'is %d (ENS-GSP-CFREE-001 FR-022) - `gsp spec '
+                             'cites migrate` re-wraps what it can, a table '
+                             'row is wrapped by hand'
+                             % (len(lines[ln - 1]), MAX_COLUMNS)))
         for ln, _s, _e, path, suffix, _q, _n in citations(text):
             if not suffix:
                 continue
@@ -1071,14 +1105,135 @@ def cite_diagnostics(root):
                     (rel, ln, '%s:%s resolves to %d definition(s) in %s - an '
                      'anchor must name exactly one (FR-012)'
                      % (path, suffix, n, path)))
-    return unresolved, numbered
+    return unresolved, numbered, sorted(wide)
+
+
+# FR-022: what may stand between two citations of ONE chain. A chain is
+# the corpus's own form - `(`a`, `b`, `c`)` or "`a` and `b`" - and nothing
+# else may join two citations that collapse into one.
+CITE_JOIN_RE = re.compile(r'^(?:,|;)?\s*(?:and\s+)?$')
+# A line this command owns but cannot wrap: a table row (a break would end
+# the row), a heading, and a list marker or blockquote a continuation line
+# must never begin with.
+NOWRAP_RE = re.compile(r'^\s*(?:\||#{1,6}\s)')
+BLOCK_START_RE = re.compile(r'^(?:[-*+>]\s|#{1,6}\s|\d+[.)]\s)')
+MARKER_RE = re.compile(r'^(?:[-*+]|\d+[.)])\s+')
+
+
+def collapse_runs(line):
+    """FR-022. A run of citations that resolve to ONE identical anchor is
+    one citation, not the same anchor repeated.
+
+    §2.5's chains name a position each - `(`recipes/spec-review.yaml:216`,
+    `:219`, `:221`, `:224`, `:229`)` is checks a..e - and five positions
+    inside one YAML key resolve to that key five times. Repeating it says
+    nothing the first one did not, and no check is individually findable
+    either way; the honest result is the anchor once. Only an ADJACENT
+    identical pair joined by a chain separator collapses, so two citations
+    of the same anchor in two sentences both stand."""
+    while True:
+        toks = [(m.start(), m.end(), m.group(1))
+                for m in re.finditer(r'`([^`\n]+)`', line)]
+        for (_s1, e1, b1), (s2, e2, b2) in zip(toks, toks[1:]):
+            if b1 != b2:
+                continue
+            t = CITE_TOKEN_RE.match(b1)
+            if not t or not cite_pathlike(t.group('path')):
+                continue
+            if not CITE_JOIN_RE.match(line[e1:s2]):
+                continue
+            line = line[:e1] + line[e2:]
+            break
+        else:
+            return line
+
+
+def cite_atoms(text):
+    """`text` split on the spaces a break may be taken at.
+
+    A break may not be taken inside a `` `code span` ``, and the comma or
+    the `'s` that follows one is part of the same atom - splitting on
+    whitespace alone turns `` `goose_run`'s `` into `` `goose_run` 's ``
+    and `` `bin/gsp`, `` into `` `bin/gsp` , ``, which is how the first
+    re-wrap of this corpus put a space in front of every comma in a
+    citation chain."""
+    spans = [(m.start(), m.end()) for m in re.finditer(r'`[^`\n]+`', text)]
+    out, cur, i = [], '', 0
+    while i < len(text):
+        end = next((e for s, e in spans if s <= i < e), 0)
+        if end:
+            cur += text[i:end]
+            i = end
+        elif text[i] == ' ':
+            if cur:
+                out.append(cur)
+            cur = ''
+            i += 1
+        else:
+            cur += text[i]
+            i += 1
+    if cur:
+        out.append(cur)
+    return out
+
+
+def shrink_overlong(line, width=MAX_COLUMNS):
+    """FR-022. An anchor no line can hold is not writable, so the citation
+    is written as the bare path.
+
+    A markdown heading slug is as long as the heading it names, and one
+    naming a 68-column heading cannot be wrapped - only dropped. FR-011
+    already spells the result: `` `<path>` ``, the same form a citation
+    takes where no anchor encloses the subject at all."""
+    stripped = line.lstrip(' ')
+    room = width - (len(line) - len(stripped))
+    for m in reversed(list(re.finditer(r'`([^`\n]+)`', line))):
+        t = CITE_TOKEN_RE.match(m.group(1))
+        if not t or not t.group('suffix'):
+            continue
+        if not cite_pathlike(t.group('path')) or len(m.group(0)) <= room:
+            continue
+        line = line[:m.start()] + '`%s`' % t.group('path') + line[m.end():]
+    return line
+
+
+def rewrap_line(line, width=MAX_COLUMNS):
+    """FR-022's 80-column cap, over a line this command rewrote.
+
+    An anchor is longer than the line number it replaces, so a rewrite
+    that leaves the line as it found it breaks H-01 on every chain it
+    touches. Only the one line is re-wrapped - the paragraph around it is
+    left alone, so the diff stays the citations and their line breaks -
+    and a `` `code span` `` is one atom, because a break inside one would
+    change what it says."""
+    stripped = line.lstrip(' ')
+    indent = line[:len(line) - len(stripped)]
+    marker = MARKER_RE.match(stripped)
+    cont = indent + ' ' * len(marker.group(0)) if marker else indent
+    atoms = cite_atoms(stripped)
+    if not atoms:
+        return [line]
+    out, cur, lead = [], atoms[0], indent
+    for atom in atoms[1:]:
+        if len(lead) + len(cur) + 1 + len(atom) <= width \
+                or BLOCK_START_RE.match(atom):
+            # A continuation line may not begin with a block marker: the
+            # break that would do it is not taken, however long the line.
+            cur += ' ' + atom
+            continue
+        out.append(lead + cur)
+        cur, lead = atom, cont
+    out.append(lead + cur)
+    return out
 
 
 def cites_migrate(root, rels):
     """FR-014. Rewrite every `<path>:<line>` citation to the anchor enclosing
     that line at the current head, dropping the suffix where none encloses
-    it, and leave every already-migrated citation byte-identical - which is
-    what makes a second run a no-op and FR-020's rebase mechanical."""
+    it, collapse a run of citations that resolve to one identical anchor,
+    re-wrap any citation line that then exceeds 80 columns, and leave
+    everything already in that form byte-identical - which is what makes a
+    second run a no-op and FR-020's rebase mechanical."""
     changed = []
     for rel in rels:
         p = Path(root) / rel
@@ -1115,14 +1270,36 @@ def cites_migrate(root, rels):
             if not quoted:
                 token = '`%s`' % token
             edits.append((start, end, token))
-        if not edits:
-            continue
         out = text
         for start, end, token in sorted(edits, reverse=True):
             out = out[:start] + token + out[end:]
+        # The collapse and the re-wrap run over the RESULT, not over the
+        # input: both read the anchors the rewrite above just produced,
+        # and both are no-ops on text that already holds them - which is
+        # what keeps a second run byte-identical.
+        fenced = fenced_lines(out)
+        cited = {ln for ln, *_rest in citations(out)}
+        lines, collapsed = out.split('\n'), 0
+        for i, line in enumerate(lines):
+            if i + 1 in fenced or i + 1 not in cited:
+                continue
+            lines[i] = collapse_runs(line)
+            collapsed += line != lines[i]
+        out = '\n'.join(lines)
+        fenced = fenced_lines(out)
+        cited = {ln for ln, *_rest in citations(out)}
+        kept, rewrapped = [], 0
+        for i, line in enumerate(lines, 1):
+            if len(line) <= MAX_COLUMNS or i in fenced or i not in cited \
+                    or NOWRAP_RE.match(line):
+                kept.append(line)
+                continue
+            kept.extend(rewrap_line(shrink_overlong(line)))
+            rewrapped += 1
+        out = '\n'.join(kept)
         if out != text:
             p.write_text(out, encoding='utf-8')
-            changed.append((rel, len(edits)))
+            changed.append((rel, len(edits), collapsed, rewrapped))
     return changed
 
 
@@ -1564,18 +1741,19 @@ def main():
         # cites migrate` idempotent over the whole corpus.
         rels = a.paths or [rel for rel, _p in cite_docs(root)]
         if a.op == 'migrate':
-            for rel, n in cites_migrate(root, rels):
-                print('%s: %d citation(s) rewritten' % (rel, n))
+            for rel, n, runs, wraps in cites_migrate(root, rels):
+                print('%s: %d citation(s) rewritten, %d run(s) collapsed, '
+                      '%d line(s) re-wrapped' % (rel, n, runs, wraps))
             return
-        unresolved, numbered = cite_diagnostics(root)
-        bad = [d for d in unresolved + numbered if d[0] in set(rels)]
+        unresolved, numbered, wide = cite_diagnostics(root)
+        bad = [d for d in unresolved + numbered + wide if d[0] in set(rels)]
         for rel, line, msg in bad:
             print('%s:%d: %s' % (rel, line, msg))
         if bad:
             print('%d citation failure(s)' % len(bad))
             sys.exit(1)
         print('ok: every citation in %d document(s) names a resolving anchor'
-              % len(rels))
+              ', inside 80 columns' % len(rels))
     elif a.cmd == 'sha':
         print(ix['corpus_sha'])
     elif a.cmd == 'docs':

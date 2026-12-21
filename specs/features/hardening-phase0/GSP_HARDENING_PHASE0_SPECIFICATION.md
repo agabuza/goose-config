@@ -27,19 +27,24 @@ behaviour change.
 - #16: PR #210 lost ~6h to DashScope rungs already reporting "1-month quota
   exhausted, resets 10-05 16:00 UTC"; Terra spec-author hit quota 21x in 4h.
 - #17: a quota-killed `goose run` stream hangs for ~3h with no wall clock.
-- #18: the only turn cap is `GOOSE_MAX_TURNS=150` (`config.yaml:GOOSE_CLI_MIN_PRIORITY`); Spec
+- #18: the only turn cap is `GOOSE_MAX_TURNS=150`
+  (`config.yaml:GOOSE_CLI_MIN_PRIORITY`); Spec
   Author's own budget is "at most 12 reads", median 28 turns, max 150.
-- #19: `GOOSE_AUTO_COMPACT_THRESHOLD: 0.6` (`config.yaml:GOOSE_TOOL_PAIR_SUMMARIZATION`) is relative to
+- #19: `GOOSE_AUTO_COMPACT_THRESHOLD: 0.6`
+  (`config.yaml:GOOSE_TOOL_PAIR_SUMMARIZATION`) is relative to
   a 400K-1M window; 0 compactions fired across 8,598 turns.
 - #20: completed reviews strand in `$GSP_CACHE/outbox` for days.
 - #21: `specloop`/`loop` re-entered after READY restart at round 0, because
-  a READY verdict deletes the checkpoint (`bin/gsp:goose_run`) instead of marking
+  a READY verdict deletes the checkpoint (`bin/gsp:goose_run`) instead of
+  marking
   it.
-- #22: `run_gates` (`bin/gsp:run_gates`) writes its incident at line 1404, before
+- #22: `run_gates` (`bin/gsp:run_gates`) writes its incident at line 1404,
+  before
   the baseline diff at line 1411 has run; 40/47 "fail" incidents were the
   unchanged baseline.
 - #23: retro runs 113x/week and writes nothing (`GSP_RETRO` defaults to
-  `1` at `bin/gsp:quota_parked_line`, but nothing checks the summary it produces).
+  `1` at `bin/gsp:quota_parked_line`, but nothing checks the summary it
+  produces).
 - #24: `sync-goose-config` only copies installed -> repo (sync-goose-config
   lines 27-56); a stale local install would revert merged PR #15 on the
   next sync.

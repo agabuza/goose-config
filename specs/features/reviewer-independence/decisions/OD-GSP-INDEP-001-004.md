@@ -19,8 +19,10 @@ The problem statement asks the filter to apply
 OD-GSP-INDEP-001-002's same-vendor fallback when "none remain or all
 remaining are cooling or
 quota-hard". Taken literally that cannot be done where the filter runs.
-The filter is `bin/gsp:quota_parked_line`, in rung *selection*. The circuit check is
-`bin/gsp:quota_lane_gate` and the pre-flight quota check is `bin/gsp:quota_sweep_gate`, both
+The filter is `bin/gsp:quota_parked_line`, in rung *selection*. The circuit
+check is
+`bin/gsp:quota_lane_gate` and the pre-flight quota check is
+`bin/gsp:quota_sweep_gate`, both
 inside the per-rung attempt loop, both after selection, and the quota
 one costs one HTTP call per rung (ENS-GSP-QUOTA-001 FR-009, which
 placed it there deliberately so that a parked rung costs nothing and a

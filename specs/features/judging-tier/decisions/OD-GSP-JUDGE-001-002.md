@@ -31,7 +31,7 @@ its own delegated call.
    states. The field list stays in FR-001 and this document defines
    only what the two fields mean (§0.3). Two code sites close the set
    and widen with it: `libexec/gsp-models` and the unknown-key
-   check at `:114-117`.
+   check at `libexec/gsp-models`.
 
 2. **The judging and summarising set is eight recipes.** The owner
    named `ready` and `retro` and "the other judging or summarising

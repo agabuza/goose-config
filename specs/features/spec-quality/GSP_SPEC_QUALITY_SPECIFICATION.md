@@ -69,9 +69,9 @@ The one addition that is not drafter-facing text is `gsp paraphrase`
 is one file under `$GSP_CACHE` and that file's path on stdout. It is
 not a step of any lane, nothing in `bin/gsp` calls it, and it writes
 nothing to GitHub. A round becomes a round when `post_review`
-publishes a review carrying `gsp:review` (`bin/gsp:classify_out`, `bin/gsp:classify_out`), and
+publishes a review carrying `gsp:review` (`bin/gsp:classify_out`), and
 rounds are counted from what is on the PR (`bin/gsp:classify_out`,
-`:2094-2097`); a command that makes no GitHub write can therefore no
+`bin/gsp:classify_out`); a command that makes no GitHub write can therefore no
 more add a round than `gsp verify` can (FR-018). The paragraph above
 still holds in full: after this unit `gsp` answers one more question
 and decides nothing new.
@@ -242,7 +242,7 @@ first, read the document alone, and, since "you do not know this
 project, you do know software", flag only the terms specific to the
 project. The value lands on the *owner's* merge read rather than on an
 agent's, because agents already get reading packs (`bin/gsp:stop_if_repeats`,
-`:4649`) and a pack is exactly the context this read is defined by not
+`bin/gsp`) and a pack is exactly the context this read is defined by not
 having.
 
 **A fifth ask, carried here by amendment (v1.0.5).** Owner decision,
@@ -295,7 +295,7 @@ its own skeleton does not name.
 Searching all 29 recipes for `alternativ`, `risks`, `failure mode`,
 `already does`, `duplicat` and `reinvent` yields five lines, none of
 them a prompt for any of the three: `recipes/docs.yaml:instructions`,
-`recipes/spec-author.yaml:instructions`, `recipes/spec-author.yaml:instructions`,
+`recipes/spec-author.yaml:instructions`,
 `recipes/spec-write.yaml:instructions` and `recipes/intake.yaml:instructions`.
 
 **The sections are absent here and ad hoc next door — a correction.**
@@ -325,14 +325,14 @@ is findable from a heading, and none names who rejected the option.
 section order, a rule you dislike that is consistent and satisfiable".
 A speculative MUST with no consumer is consistent and satisfiable, so
 nothing in the current check list reaches it. The checks run a..e
-(`recipes/spec-review.yaml:instructions`, `recipes/spec-review.yaml:instructions`, `recipes/spec-review.yaml:instructions`, `recipes/spec-review.yaml:instructions`, `recipes/spec-review.yaml:instructions`); there
-is no f.
+(`recipes/spec-review.yaml:instructions`, one anchor for all of a..e);
+there is no f.
 
 **The `constitution` parameter is the pattern to copy, and it is one
-function and five call sites.** `bin/gsp` defines
-`constitution_text()`; `bin/gsp:constitution_text`, `bin/gsp:constitution_text`, `bin/gsp:constitution_text`, `bin/gsp:constitution_text` and
-`:6539` pass its output as `--params constitution=`. The two call sites
-this unit extends are `bin/gsp` (`gsp define` → `spec-write`) and
+function and five call sites.** `bin/gsp:constitution_text` is that one
+function; every call site passes its output as
+`--params constitution=`. The two call sites this unit extends are
+`bin/gsp` (`gsp define` → `spec-write`) and
 `bin/gsp:case_round_cap_reason` (`gsp specnew` → `spec-draft`).
 
 **A new interpolation cannot go in `instructions:`.** ENS-GSP-HYG-001
@@ -349,7 +349,8 @@ libexec/models.json` reports "29 recipe(s) clean".
 
 **Nothing under `recipes/` that is not `*.yaml` is installed today.**
 `libexec/gsp-recipe-sync:recipes_in` skips any name not ending `.yaml`, and
-`sync-goose-config:sync_file` and `sync-goose-config` glob `*.yaml` on the export side.
+`sync-goose-config:sync_file` and `sync-goose-config` glob `*.yaml` on the
+export side.
 Measured: `~/.config/goose/recipes` holds 87 files and **no
 subdirectory**, while this repository's `recipes/` has one today
 (`schemas/`) and two after this unit.
@@ -386,7 +387,7 @@ count**. The 450-word figure is the recipe's own, at
 **The gate already has the two shapes the new tests need.** An
 80-column sweep over a tracked tree exists at `tests/skill`
 (`awk 'length > 80'`); a YAML-parse loop over `recipes/*.yaml` exists at
-`tests/hardening`. `tests/corpus` and `tests/corpus` assert
+`tests/hardening`. `tests/corpus` assert
 record and document counts as a floor and as a re-derived value, so a
 new specification and its records do not red them. `gsp index check`
 reports `ok: 18 docs, 42 records, 0 register rows, 0 warning(s)` at the
@@ -405,8 +406,9 @@ document restated in the reader's own words.
 
 **The word `paraphrase` is already in four recipes, and in every one it
 is forbidden.** `grep -rin paraphrase recipes/` matches five lines:
-`recipes/intake.yaml:instructions`, `recipes/prbody.yaml:instructions` and `recipes/prbody.yaml:instructions`,
-`recipes/spec-research.yaml:instructions`, `recipes/specscan.yaml:instructions`. Each tells
+`recipes/intake.yaml:instructions`, `recipes/prbody.yaml:instructions`,
+`recipes/spec-research.yaml:instructions`, `recipes/specscan.yaml:instructions`.
+Each tells
 its role *not* to paraphrase — "quoted, not paraphrased", "Never
 paraphrase it", "quote the document, do not paraphrase a regulation
 from memory". Those rules are right, govern roles that must carry a
@@ -442,7 +444,8 @@ anything, and neither appears on any round or posting path.
 mark (`bin/gsp:classify_out`) and `rounds_done` counts
 `## Round <n> addressed` comments (`bin/gsp:classify_out`). The three
 `gh pr comment` writes in `bin/gsp` are `bin/gsp` (the fixer's round
-comment) and `:6424`/`:6596` (the two `--reopen` notices). A command
+comment) and `bin/gsp:spec_freeze_guard`/`bin/gsp:freeze_agreed_remedy` (the two
+`--reopen` notices). A command
 that calls none of these cannot be counted as a round by any of them.
 
 **`_verdict_schema_recipe` is a closed list, so a new recipe is read as
@@ -455,7 +458,8 @@ expected of it (FR-014).
 `libexec/models.json` carries `chatgpt_codex/gpt-5.6-luna` with
 `"tier": "ECONOMY"` and `"served_on_plan": true`, which is what
 `libexec/gsp-recipe-lint:check_description` (ENS-GSP-HYG-001 FR-005) requires of
-a pin. `recipes/crosscheck.yaml:extensions` and `recipes/specscan.yaml:extensions` are
+a pin. `recipes/crosscheck.yaml:extensions` and
+`recipes/specscan.yaml:extensions` are
 the two precedents for `extensions: []` — a recipe with no tools at
 all, which is the strongest available form of "the document and
 nothing else".
@@ -483,14 +487,14 @@ this worktree's base commit (`24c4fc9`).**
 
 **`resolve_spec`'s worktree loop matches a literal path, never a
 document id.** `resolve_spec` (`bin/gsp:resolve_spec`) resolves an
-`ENS-…` id through `spec_index path` (`:3966-3973`), which reads
+`ENS-…` id through `spec_index path` (`bin/gsp:goose_run`), which reads
 $MAIN's own prebuilt index and nothing else, then falls through to a
-loop over `git -C "$MAIN" worktree list --porcelain` (`:3981-3986`)
+loop over `git -C "$MAIN" worktree list --porcelain` (`bin/gsp:goose_run`)
 that tests `[[ -r $wt/$1 ]]` — the id joined to the worktree root as if
 it were a relative path. An id is never a relative path, so that test
 fails in every worktree, every time, and the loop finds nothing a
-header match (`spec_id_of`, `:3877-3883`) would have. The final failure
-message (`:3995-3996`) is unconditional on the argument's shape —
+header match (`spec_id_of`, `bin/gsp:spec_id_of`) would have. The final failure
+message (`bin/gsp`) is unconditional on the argument's shape —
 `tried it as given, under $ORIGPWD, under $MAIN$idx_tried, and every
 registered worktree` prints whether the argument was an id or a path,
 so a reader cannot tell which attempts were ever real. Where
@@ -533,7 +537,8 @@ base commit, 30 after this unit. The YAML-parse sweep at
 both iterate the directory, so the new recipe is covered by both with
 no change to either. It needs no manifest line either:
 `libexec/gsp-recipe-sync:recipes_in` installs every `*.yaml` under `recipes/`
-and `sync-goose-config:sync_file`/`sync-goose-config` export them, which is exactly why
+and `sync-goose-config:sync_file`/`sync-goose-config` export them, which is
+exactly why
 only the non-YAML skeleton needs the manifest route (FR-007).
 
 **The paragraphs below, added for §6.11, are measured 2026-12-17
@@ -963,7 +968,8 @@ added by this unit, and no file outside it carries a second copy of the
 skeleton (FR-006).
 
 **FR-002.** The file's content is the merge of
-`recipes/spec-draft.yaml:instructions` and `recipes/spec-write.yaml:instructions`
+`recipes/spec-draft.yaml:instructions` and
+`recipes/spec-write.yaml:instructions`
 — the two embedded blocks without their `THE HOUSE SKELETON` lead-in
 lines — resolved as follows and in no other way:
 
@@ -1137,7 +1143,8 @@ what is constrained is the mode and destination of every *other*
 installed file, which must not move (ENS-WORKFLOW-001 §2.4).
 
 The export direction is untouched (§0.5). `sync-goose-config:sync_file`
-and `:213` copy and prune `*.yaml` only, so the installed copy can never
+and `sync-goose-config` copy and prune `*.yaml` only, so the installed copy can
+never
 overwrite the authored one, and an installed-but-untracked template is
 never deleted from the repository.
 *Acceptance:* `tests/specq` asserts, against a fixture repository with
@@ -1467,7 +1474,8 @@ requirements; the recipe's prose is the implementer's
 
 The recipe needs no `install-manifest.txt` line. It is a `*.yaml` under
 `recipes/`, so `libexec/gsp-recipe-sync:recipes_in` plans it and
-`sync-goose-config:sync_file`/`sync-goose-config` export it, exactly as they do the other
+`sync-goose-config:sync_file`/`sync-goose-config` export it, exactly as they do
+the other
 29 (§2) — which is why only the non-YAML skeleton needs the manifest
 route FR-007 builds.
 *Acceptance:* `tests/specq` asserts the file parses as YAML; that
@@ -1539,7 +1547,8 @@ non-zero naming the path.
 FR-017 item 1's read-only `gh pr view --json files`.
 
 It is therefore not a review round. A round is published by
-`post_review` through `bin/gsp:post_review` under `GSP_MARK` (`bin/gsp:classify_out`)
+`post_review` through `bin/gsp:post_review` under `GSP_MARK`
+(`bin/gsp:classify_out`)
 and counted from the PR by `review_rounds_posted`
 (`bin/gsp:classify_out`) and `rounds_done` (`bin/gsp:rounds_done`); a
 command that writes nothing to the PR is invisible to all three.
@@ -1694,7 +1703,7 @@ first worktree's path on a repeated run.
 
 **FR-023.** A path argument's search order is unchanged: as given,
 under `$ORIGPWD`, under `$MAIN`, then every registered worktree joined
-to the same relative path (`bin/gsp:goose_run`, `bin/gsp:goose_run`) — the
+to the same relative path (`bin/gsp:goose_run`) — the
 order FR-022 does not touch. A branch argument passed to
 `resolve_spec` has no effect on a path argument's resolution or order;
 it is consulted only when the first argument is read as a document id

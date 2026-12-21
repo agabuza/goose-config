@@ -268,7 +268,7 @@ progress on one line.
 
 The owner runs two projects out of one lanes root. The operator skill's
 own env profiles separate their caches —
-`skills/gsp-operator/references/env-goose-config.md:#a-cache-of-its-own-so-a-storefront-run-cannot-read-this-one-s-rows` sets
+`skills/gsp-operator/references/env-goose-config.md` sets
 `GSP_CACHE=$HOME/.cache/gsp-goose-config` and
 `references/env-storefront.md:32` sets `GSP_CACHE=$HOME/.cache/gsp` —
 and `$LAUNCH_DIR` has no such split: both projects' lanes sit together

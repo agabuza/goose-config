@@ -53,11 +53,13 @@ things and nothing else.
 ## 2. Evidence
 
 - **`tier()` mislabels most non-FRONTIER/STANDARD/ECONOMY traffic as `?`.**
-  `TIER` (`bin/gsp:_verdict_shape_block`) names six models across three tiers only; it
+  `TIER` (`bin/gsp:_verdict_shape_block`) names six models across three tiers
+  only; it
   has no `HEAVY` entry despite `config.yaml` declaring five tiers
   including `HEAVY -> DeepSeek-V4-Pro`. `deepseek-v4-pro-0813`,
   `deepseek-v4-pro`, `deepseek-v4-flash`, `deepseek-v4.1-flash` and
-  `glm-5.2` all fall through to `tier()`'s `"?"` default (`bin/gsp:_verdict_shape_block`).
+  `glm-5.2` all fall through to `tier()`'s `"?"` default
+  (`bin/gsp:_verdict_shape_block`).
   Measured against the live `~/.local/share/goose/sessions/sessions.db`
   (2026-10-01): those five model names alone account for 5,503 of 27,600
   `usage_ledger` rows (20% all-time; the retrospective window cited by
@@ -69,7 +71,8 @@ things and nothing else.
   the substring, alongside the genuinely-local `qwen2.5-coder:14b`.
 - **claude-acp rows under-report tokens; every other model's
   `total_tokens` exactly equals `input_tokens+output_tokens`.** The usage
-  query (`bin/gsp:_verdict_shape_block`) sums `input_tokens`/`output_tokens` only.
+  query (`bin/gsp:_verdict_shape_block`) sums `input_tokens`/`output_tokens`
+  only.
   Measured against the live ledger, grouped by model: `claude-sonnet-5[1m]`
   sums `input_tokens+output_tokens` = 4,436,746 across 221 calls while its
   `total_tokens` sums to 527,434,716; `claude-opus-5[1m]` sums 2,340,813
@@ -209,7 +212,8 @@ things and nothing else.
 
 In scope: a new registry file, `libexec/models.json`; the `tier()`
 function and rendering inside `gsp usage`'s embedded Python
-(`bin/gsp:_verdict_shape_block`); a new `libexec/` loader/lint module for the registry
+(`bin/gsp:_verdict_shape_block`); a new `libexec/` loader/lint module for the
+registry
 (constitution H-02 — new data-structure logic in Python under `libexec/`, with
 a test under `tests/`); a lint case in `tests/run` (or a file it sources)
 cross-checking `ladder_for`'s rungs against the registry. Out of scope:
@@ -316,7 +320,8 @@ another unit's requirement. The implementing PR raises it (§4.10).
 
 **FR-001.** `libexec/models.json` holds one object per model, keyed
 `"<provider>/<model>"` (matching `gsp-circuit`'s `key_of` convention,
-`libexec/gsp-circuit:_clock_instants`), each carrying: `tier` (one of `FRONTIER`,
+`libexec/gsp-circuit:_clock_instants`), each carrying: `tier` (one of
+`FRONTIER`,
 `HEAVY`, `STANDARD`, `ECONOMY`, `LOCAL` — the five `config.yaml`
 declares); `rate_known` (bool); `cost_per_1m_input`,
 `cost_per_1m_output`, `cost_per_1m_cache_read` (number or `null`, `null`
@@ -351,7 +356,8 @@ and asserts the two rows resolve to their providers' distinct tiers —
 proving `model` alone cannot be, and is not, the lookup key.
 
 **FR-003.** A test walks every `"provider model"` rung `ladder_for`
-yields, across every recipe `ladder_for` names (`bin/gsp:ladder_for` onward), and
+yields, across every recipe `ladder_for` names (`bin/gsp:ladder_for` onward),
+and
 asserts each rung's model has a matching `"<provider>/<model>"` entry in
 `libexec/models.json`; the test fails, naming every missing pair, if any
 does not.
@@ -566,7 +572,8 @@ columns and in this order, exactly the facts it does not already hold:
 - `$CACHE/fallback.log` (`bin/gsp:ladder_for`, :1742, :2148, :2342), six TSV
   columns with the recipe in column 2, appends: 7 run id, 8 command,
   9 PR, 10 round, 11 session.
-- `$CACHE/run-<id>.ledger` (`bin/gsp:_verdict_shape_block`), the same six columns,
+- `$CACHE/run-<id>.ledger` (`bin/gsp:_verdict_shape_block`), the same six
+  columns,
   appends the same five in the same order.
 - `$CACHE/incidents.log` (`incident()`, `bin/gsp:incident`), six TSV columns
   and no recipe among them, appends: 7 run id, 8 command, 9 recipe,

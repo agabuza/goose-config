@@ -21,7 +21,8 @@ No longer blocks MERGE of the implementing PR (ENS-GSP-CONT-001 §7 item
 ## Background (moved from ENS-GSP-CONT-001 §0.2)
 
 Today a fixer may `refuse` a BLOCKER/MAJOR finding with evidence, and "the
-reviewer has accepted them before" (`recipes/pr-fix.yaml:instructions`) — already
+reviewer has accepted them before" (`recipes/pr-fix.yaml:instructions`) —
+already
 shipped behaviour this unit only has to name, not invent (FR-004). The
 question FR-004 must settle is narrower: once `wontfix` becomes a tracked,
 terminal, machine-readable status that FR-010's round-cap and this

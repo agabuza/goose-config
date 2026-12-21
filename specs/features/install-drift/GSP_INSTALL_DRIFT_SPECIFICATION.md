@@ -127,7 +127,7 @@ same window and source convention ENS-GSP-CALIB-001 §2 used:
   `"$HOME/.local/libexec/<name>"`, assign nothing on failure, and every
   caller treats a missing helper as "degrade silently, never fail the
   run" (`circuit()`/`calibration()`, same files). `bin/gsp:calibration` and
-  `:1302` show the simpler single-default form
+  `bin/gsp:quota_note` show the simpler single-default form
   (`IO=${GSP_IO:-$HOME/.local/libexec/gsp-review-io}`) for helpers that
   are not optional. The drift helper (§4.5) follows the optional,
   two-location form, since it must never turn a missing install into a
