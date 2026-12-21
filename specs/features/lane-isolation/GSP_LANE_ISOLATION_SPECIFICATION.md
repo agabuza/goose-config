@@ -155,7 +155,7 @@ not a boundary.
 The gate needs no writable tree: `tests/run:77` works in
 `${TMPDIR:-/tmp}`, shims `gh` and `goose`, and makes no network call.
 `gsp gates` already copies the tree into `$CACHE/gates-tmp` before
-running pnpm, and refuses a work dir under `/mnt` (`bin/gsp:6720,5738`,
+running pnpm, and refuses a work dir under `/mnt` (`bin/gsp:5731,5738`,
 `gates_root`, `gates_check_root`).
 
 ## 4. Scope and non-goals
