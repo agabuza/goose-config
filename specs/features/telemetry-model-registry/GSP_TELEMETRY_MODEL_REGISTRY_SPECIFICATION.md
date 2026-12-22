@@ -30,9 +30,10 @@ they now run through the same call as the review, via the
 corrected to this head. v1.0.11 answers round 1 of #321: the
 subshell-export sentence and the `specloop)` acceptance case citation,
 both left over from before v1.0.10's renumbering, now carry this
-head's numbers for the same call sites; and FR-017's lead-in states
-which bullet was checked against this head versus v1.0.7.
-**Version:** 1.0.11
+head's numbers for the same call sites. v1.0.12 answers round 2: the
+lead-in no longer claims which bullet was checked against which head,
+and the History pointer is brought even with this line.
+**Version:** 1.0.12
 
 ## 1. Purpose
 
@@ -627,9 +628,7 @@ resolved — never re-derived for the log and never fetched from GitHub
 again. The rule is stated this way because a closed list of commands
 cannot stay true as commands are added, and a list that disagrees with
 the tree would contradict FR-015's guarantee that a row carries the PR
-whenever its invocation has one. Three consequences follow; the first
-was checked against the tree at this head (v1.0.10), the second and
-third against v1.0.7.
+whenever its invocation has one. Three consequences follow.
 
 - **The direct call sites that hold a resolved `$pr`** are `review)`
   (bin/gsp:8675, its `goose_run` at :9056, which also runs the
@@ -696,8 +695,12 @@ telemetry write still costs no database read. The facts reach
 `goose_run` as exported variables, one per fact, because the call runs
 inside a subshell that inherits exported values and cannot export back
 — `review)` at :9056, and the same shape at :9615, :9913, :10994,
-:11175, :12682 and :12243; `wfcheck)`'s call at :9552 is a direct call,
-not inside a subshell, and is not part of this mechanism. Every write
+:11175 and :12682; `ready)`'s call at :12243 reaches its subshell as a
+pipeline component (`goose_run ready ... | tee "$ready_raw"`) rather
+than a `( cd ... )` group, which still holds — a pipeline component is
+a subshell and cannot export back either. `wfcheck)`'s call at :9552
+is a direct call, not inside a subshell, and is not part of this
+mechanism. Every write
 stays best-effort exactly as it is today (`2>/dev/null || true`): a
 correlation field that cannot be resolved changes no classification,
 no return code and no path.
@@ -1297,4 +1300,4 @@ This specification is satisfied when:
     v1.0.5-through-v1.0.8 row and a v1.0.9 row in one file, each read
     correctly by every reader FR-016 names.
 
-**History:** see specs/changes/, newest v1.0.10
+**History:** see specs/changes/, newest v1.0.12
