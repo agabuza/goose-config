@@ -128,16 +128,16 @@ disowning the rest of itself is a reference, not an entry page.
   903 to 2,228 lines in. The defect is order and length, not absence.
 - *`tests/run`: "bin/gsp exposes every command the README table
   names"* — CORRECTED. That sentence is the header comment at
-  `tests/run:7`. The case at `tests/run:821-824` greps `bin/gsp`'s
+  `tests/run:7`. The case at `tests/run:992-995` greps `bin/gsp`'s
   own usage text for ten literal strings and never opens `README.md`;
   no command-existence check over the README exists today.
 - *`tests/skill` FR-003 and FR-021 assert named `##` headings and the
-  text above `# Goose setup`* — CONFIRMED (`tests/skill:371-374`,
-  `:1639-1656`).
+  text above `# Goose setup`* — CONFIRMED (`tests/skill:366-370`,
+  `:1635-1652`).
 - *`tests/independence` FR-017 asserts the rule's sentence, "Open gap,
   found 2026-09-15", and the guard box* — CORRECTED. The sentence and
   four guard-box words are asserted PRESENT; "Open gap, found
-  2026-09-15" is asserted ABSENT (`tests/independence:874-883`).
+  2026-09-15" is asserted ABSENT (`tests/independence:892-903`).
 - *`tests/asbuilt` FR-011 asserts a `gsp asbuilt` row and section* —
   CONFIRMED (`tests/asbuilt:923-934`), and incomplete: `:936-944`
   also forbids the diff against `origin/main` from removing any
@@ -168,11 +168,11 @@ disowning the rest of itself is a reference, not an entry page.
 - *A local Ollama model for small helper roles* — CONFIRMED. 13
   recipes pin `ollama`/`granite-agent`, and `config.yaml:80-82`
   routes every delegated subagent there.
-- *Quota is checked before a call* — CONFIRMED. `bin/gsp:977-1070`:
+- *Quota is checked before a call* — CONFIRMED. `bin/gsp:1095-1188`:
   one check per rung, four verdicts, failing open.
 - *A role falls back down its rung ladder* — CONFIRMED.
-  `bin/gsp:545-548` — every model call goes through `goose_run`, "so
-  the ladder lives here and nowhere else"; `ladder_for` at `:745`.
+  `bin/gsp:567-570` — every model call goes through `goose_run`, "so
+  the ladder lives here and nowhere else"; `ladder_for` at `:803`.
 - *The DashScope platform is gone* — CORRECTED. Both env profiles set
   `GSP_DASHSCOPE=0`, but `config.yaml:56-58` still enables it and
   `recipes/pr-review.yaml` still pins `dashscope` at rung 0. Gone
@@ -196,7 +196,7 @@ half of a heading guard.
 **Two heading guards are the reason this is not a text edit.**
 `tests/asbuilt:936-944` requires the diff of `README.md` against
 `origin/main` to add at most one heading and remove none.
-`tests/freeze:2297-2328` requires that no heading present on
+`tests/freeze:2312-2348` requires that no heading present on
 `origin/main:README.md` has gone. Each reads the base side by a path
 the `$repo/README.md` grep does not match — `tests/asbuilt:938` and
 `tests/freeze:2303`. Both run on every pull request,
@@ -378,7 +378,7 @@ one; every relative link resolves to a file in the tree.
 
 The second property reuses what the repository already has. There is
 no existing command-existence check over the README to re-aim —
-`tests/run:821-824` greps `bin/gsp`'s own usage text (§2.1) — but
+`tests/run:992-995` greps `bin/gsp`'s own usage text (§2.1) — but
 `tests/skill:31-39` already derives the command-name set from
 `bin/gsp help`, and `tests/skill`'s drift-guard check 1 already
 decides whether a `gsp <word>` is a member. That extraction becomes
