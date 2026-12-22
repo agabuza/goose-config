@@ -169,7 +169,7 @@ project it belongs to (§2.4).
 `skills/gsp-operator/scripts/launch` is the one file in this repository
 that starts a lane; there is no top-level `scripts/` directory. It
 creates `<lanes-root>/<tag>/` and writes three files
-(`skills/gsp-operator/scripts/launch:74-95`):
+(`skills/gsp-operator/scripts/launch:74-101`):
 
 | File | Written by | Content |
 |---|---|---|
