@@ -52,9 +52,9 @@ report looks like has found a defect in the implementing change.
 ### 0.3 Relationship to the documents it touches
 
 ENS-GSP-SKILL-001 FR-023 already marks every lane with `GSP_LANE=1`
-from `goose_run`'s `run_env` (`bin/gsp:2828`). This unit adds no second
+from `goose_run`'s `run_env` (`bin/gsp:3419`). This unit adds no second
 in-lane detection path: FR-001 and FR-005 act in that same block, on
-the `claude-acp` arm already there (`bin/gsp:2810-2814`).
+the `claude-acp` arm already there (`bin/gsp:3387-3398`).
 
 ENS-GSP-INDEP-001 keeps the reviewer in its own clone with pushes
 disabled. §3 states what that leaves open; FR-007 and FR-008 narrow
@@ -136,17 +136,17 @@ why §0.4 has one open fact. `ollama` answers HTTP 200 on
 `goose_run` builds one `run_env` array and uses it for all four of its
 `goose run` shapes (`bin/gsp:2809-2870`). Three entries are already
 conditioned on the rung being `claude-acp` (`:2811-2813`); two more are
-unconditional (`:2819`, `:2828`). That array is the only place `gsp`
+unconditional (`:3410`, `:3419`). That array is the only place `gsp`
 can reach the lane's process environment: the chain is `goose run` ->
 `claude-agent-acp` -> `claude`, and only the middle link's own options
 are configurable.
 
-`review_clone_sync` (`bin/gsp:6267`) gives a reviewer a separate clone,
-a per-PR `flock` on `$CACHE/review-pr<N>.lock` (`:6273`) and a pushurl
-of `DISABLED-BY-GSP` (`:6322`). **What that leaves open**, and what
+`review_clone_sync` (`bin/gsp:7532`) gives a reviewer a separate clone,
+a per-PR `flock` on `$CACHE/review-pr<N>.lock` (`:7538`) and a pushurl
+of `DISABLED-BY-GSP` (`:7587`). **What that leaves open**, and what
 FR-007 and FR-008 are for: the clone's working tree is writable, and
 the code *detects* an edit afterwards rather than preventing it
-(`:6310-6316`); the host's `gh` credential stays readable, so `gh` can
+(`:7575-7581`); the host's `gh` credential stays readable, so `gh` can
 still comment, label and merge from inside a reviewer; `$MAIN` and
 every writer worktree stay reachable; and `$HOME` and `/mnt/c` stay
 readable and writable. The push block is one remote URL in one clone,
@@ -155,7 +155,7 @@ not a boundary.
 The gate needs no writable tree: `tests/run:77` works in
 `${TMPDIR:-/tmp}`, shims `gh` and `goose`, and makes no network call.
 `gsp gates` already copies the tree into `$CACHE/gates-tmp` before
-running pnpm, and refuses a work dir under `/mnt` (`bin/gsp:5731,5738`,
+running pnpm, and refuses a work dir under `/mnt` (`bin/gsp:6720,6727`,
 `gates_root`, `gates_check_root`).
 
 ## 4. Scope and non-goals
