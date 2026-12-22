@@ -677,16 +677,9 @@ for s in sleep tail pgrep until poll; do
 done
 ok
 grep -qF '1,398' <<<"$lw" || fail "FR-008: the measured cost is absent"; ok
-# FR-008, amended by v1.4.4 and synced into the skill's own binding
-# text by v1.4.5: the rule is no longer that the operator staggers two
-# `impl` lanes by hand, it is that `main_locked` (ENS-GSP-QUOTA-001
-# FR-026) serializes them, so no manual staggering is needed. A bare
-# `grep -qF stagger` passed on the withdrawn by-hand rule's wording
-# just as well, so each passage that mentions staggering is read whole
-# instead: at least one must exist, and every one of them must say the
-# staggering is not needed and credit the lock that replaced it. A
-# passage is a blank-line block or a single list item, so one hard
-# rule or one gotcha is read apart from its neighbours.
+# FR-008: a bare `grep -qF stagger` passed on the withdrawn by-hand
+# rule too, so each stagger-mentioning passage is read whole instead -
+# each must say it is unneeded and name the lock that replaced it.
 python3 - "$SK" <<'EOPY' || fail "FR-008: the main_locked rule"
 import pathlib
 import re
