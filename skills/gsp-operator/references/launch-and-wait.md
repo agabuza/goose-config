@@ -54,13 +54,12 @@ that fails is abandoned rather than retried.
 
 ## Concurrency
 
-Two lanes that both run `impl` against one `GSP_MAIN` are staggered:
-the second starts only after the first has created its worktree. Every
-lane calls `git -C "$GSP_MAIN" worktree add`, which writes that
-checkout's `.git/config`, and every lock the orchestrator holds is
-per-PR, never per `GSP_MAIN`. Reviews may run in parallel under
-`docs/REFERENCE.md`'s heading "Running reviews in parallel"; `impl`
-may not.
+Two lanes that both run `impl` against one `GSP_MAIN` need no manual
+staggering: `main_locked` (ENS-GSP-QUOTA-001 FR-026) already
+serializes every lane's `git -C "$GSP_MAIN" worktree add` call, so the
+second lane's worktree creation waits on the lock rather than on an
+operator noticing the race. Reviews may also run in parallel under
+`docs/REFERENCE.md`'s heading "Running reviews in parallel".
 
 Another session's lanes, logs, status files and worktrees are never
 touched — not killed, not cleaned, not read-and-acted-on.
