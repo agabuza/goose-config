@@ -244,8 +244,7 @@ Read on `main` at `6f8c3ab` and from `$GSP_CACHE` on the owner's host,
   `build` (3) — `$GSP_CACHE/incidents.log`.
 - 0 `gate` rows naming any goose-config label — the same file.
 - `run_gates`'s only callers are the `gates` and `baseline` dispatch
-  arms — `bin/gsp:12429`, `bin/gsp:7002`; the review round added a third,
-  `bin/gsp:7100` (ENS-GSP-CONT-001 FR-033).
+  arms — `bin/gsp:12429`, `bin/gsp:7002`.
 - The review round passes no gate result to the recipe —
   `bin/gsp:9056-9063`.
 - `pr-review.yaml` declares no `gates` parameter and names `pnpm` once —
