@@ -4,8 +4,8 @@
 **Status:** `Proposed` — ENS-GSP-QUOTA-001-ADOPT and
 OD-GSP-QUOTA-001-001 to -005 are `accepted` in `decisions/`; building the
 implementing PR may begin.
-**Version:** 1.1.1
-**Date:** 2026-12-18
+**Version:** 1.1.2
+**Date:** 2026-12-22
 **Owners:** the repository owner (adoption, and the five decisions); no
 other approver.
 **Related specifications:** ENS-GSP-HARD-001 (FR-001..FR-004 the
@@ -1010,11 +1010,10 @@ named in §3
 taken immediately before that one git command and released
 immediately after it, by the same per-checkout `flock` pattern
 `balanced_rungs()` already uses (`bin/gsp:700-706`) rather than a new
-one. This is the enforcement
-ENS-GSP-SKILL-001 FR-008 already names as the operator's own job today —
-"two lanes which both run `gsp impl` against one `GSP_MAIN` are
-staggered... because every lane's `git -C "$MAIN" worktree add` writes
-the same `$MAIN/.git/config`" — moved into `gsp` itself, so a lane no
+one. ENS-GSP-SKILL-001 FR-008 named this as the operator's own job
+before this unit: two lanes that both ran `gsp impl` against one
+`GSP_MAIN` wrote the same `$MAIN/.git/config` with nothing serializing
+them. This moves the enforcement into `gsp` itself, so a lane no
 longer depends on an operator noticing the race before starting a
 second one. The lock is never held for a lane's lifetime, only for the
 one git command, so it costs no token and parks nothing: a lane waiting
@@ -1128,4 +1127,4 @@ This specification is satisfied when:
    state at merge.
 10. Neither this PR nor the implementing PR is self-merged (H-05, M-01).
 
-**History:** see specs/changes/, newest v1.1.1
+**History:** see specs/changes/, newest v1.1.2
