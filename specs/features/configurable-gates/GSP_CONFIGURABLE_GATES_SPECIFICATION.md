@@ -163,7 +163,7 @@ Each is re-stated with its evidence in §2; none changes what §4 requires.
    text keeps the header byte-for-byte and changes the failure line.
 2. **`gsp review` never runs the gates.** `run_gates` has exactly two
    callers, the `gates` (`bin/gsp:12429`) and `baseline`
-   (`bin/gsp:4650`) dispatch arms; the review round (`bin/gsp:3210`)
+   (`bin/gsp:7002`) dispatch arms; the review round (`bin/gsp:9056`)
    calls neither and is passed no gate result at all. So "every gsp
    review there runs five pnpm gates" is not what happens: the five
    gates run when an operator runs `gsp gates` or `gsp baseline`, and
@@ -253,7 +253,7 @@ Read on `main` at `6f8c3ab` and from `$GSP_CACHE` on the owner's host,
   `bin/gsp:11523`, `bin/gsp:12244`.
 - The work dir is a bare `mktemp -d`, with no template — `bin/gsp:2161`.
 - Every other `mktemp` in the file names `${TMPDIR:-/tmp}/gsp-*` —
-  `bin/gsp:420`, `:3203`, `:5975`, `:2333`, `:7954`, `:8169`, `:8334`,
+  `bin/gsp:420`, `:3203`, `:5975`, `:7426`, `:7954`, `:8169`, `:8334`,
   `:8648`, `:12314`.
 - The copy is removed only after the gate loop returns, under no trap —
   `bin/gsp:2176`.
@@ -616,7 +616,7 @@ YAML, declares a `gates` parameter, contains no `pnpm`, and carries a
 form the one surviving review gate log already uses
 (`gates-review-pr71.log`, §2) — and the round MUST read no other label:
 a label the operator chose for some other tree is not evidence about
-this PR. When it invokes the review recipe (`bin/gsp:3210`), `gsp` MUST
+this PR. When it invokes the review recipe (`bin/gsp:9056`), `gsp` MUST
 pass `gates=` built, in this order, from:
 
 1. `repo: $REPO` and the effective gate list for `$REPO` resolved by

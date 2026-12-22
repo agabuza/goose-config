@@ -479,14 +479,14 @@ this worktree's base commit (`24c4fc9`).**
 
 **`resolve_spec`'s worktree loop matches a literal path, never a
 document id.** `resolve_spec` (`bin/gsp:6602-6629`) resolves an
-`ENS-…` id through `spec_index path` (`:3966-3973`), which reads
+`ENS-…` id through `spec_index path` (`:6604`), which reads
 $MAIN's own prebuilt index and nothing else, then falls through to a
-loop over `git -C "$MAIN" worktree list --porcelain` (`:3981-3986`)
+loop over `git -C "$MAIN" worktree list --porcelain` (`:6625-6627`)
 that tests `[[ -r $wt/$1 ]]` — the id joined to the worktree root as if
 it were a relative path. An id is never a relative path, so that test
 fails in every worktree, every time, and the loop finds nothing a
 header match (`spec_id_of`, `:6133-6138`) would have. The final failure
-message (`:3995-3996`) is unconditional on the argument's shape —
+message (`:6598-6599`) is unconditional on the argument's shape —
 `tried it as given, under $ORIGPWD, under $MAIN$idx_tried, and every
 registered worktree` prints whether the argument was an id or a path,
 so a reader cannot tell which attempts were ever real. Where

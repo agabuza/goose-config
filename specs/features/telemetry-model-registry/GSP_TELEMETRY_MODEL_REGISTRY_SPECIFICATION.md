@@ -623,37 +623,39 @@ whenever its invocation has one. Three consequences follow; each was
 checked against the tree at v1.0.7.
 
 - **The direct call sites that hold a resolved `$pr`** are `review)`
-  (bin/gsp:8675, its `goose_run` at :5347, including the amendment
-  rounds it runs at :5209 — ENS-GSP-AMEND-001's `pr-review-amendment`
-  and `spec-review-amendment`), `fix)` (:5634, call at :5676),
-  `wfcheck)` (:5626, :5631), `define)` (:5867, :5953), `specnew)`
-  (:6678, :6840), `feature)` (:6880, :6978), `specloop)` (:7427,
-  :7628) and `ready)` (:7235, :7281). Every one already passes that
-  `$pr` to the recipe as `--params pr=`, so the fact is in scope at the
-  call and costs nothing to log.
+  (bin/gsp:8675, its `goose_run` at :9056, which also runs the
+  amendment rounds — ENS-GSP-AMEND-001's `pr-review-amendment`
+  and `spec-review-amendment` — through that same call), `fix)`
+  (:9555, call at :9615), `wfcheck)` (:9539, :9552), `define)`
+  (:9807, :9913), `specnew)` (:10819, :10994), `feature)` (:11067,
+  :11175), `specloop)` (:12444, :12682) and `ready)` (:12178,
+  :12243). Every one already passes that `$pr` to the recipe as
+  `--params pr=`, so the fact is in scope at the call and costs
+  nothing to log.
 - **The direct call sites that hold no PR** write `-` for PR and round.
-  `specpr)`'s author call (:7137) and `impl)`'s implementer call
-  (:6874) take a spec path and a branch and never resolve a PR number —
+  `specpr)`'s author call (:11364) and `impl)`'s implementer call
+  (:11052) take a spec path and a branch and never resolve a PR number —
   `specpr)` is the command whose author run opens the PR. `build)`'s
-  implementer call (:6181) runs before the implementation PR exists;
+  implementer call (:10204) runs before the implementation PR exists;
   its `source_spec_pr` is the merged specification PR it builds from,
   which is provenance for the unit and not the PR the row belongs to,
   and it is not written to the PR column.
 - **Delegation moves no row and suppresses none: a row is written under
   the name of the command whose process made the call.** The two
   delegation shapes differ, and only one of them suppresses a name.
-  `build-pr)` execs `build` (:6026) and `specreview)` execs `review`
-  (:7165): the process *becomes* the other command, so no row is ever
+  `build-pr)` execs `build` (:10008) and `specreview)` execs `review`
+  (:11464): the process *becomes* the other command, so no row is ever
   written under `build-pr` or `specreview`, and the row carries the
   command the process became. The rest delegate by subprocess — `loop)`
-  runs `"$0" review` (:7706) and `"$0" fix` (:7718), and `build)`,
+  runs `"$0" review` (:12771) and `"$0" fix` (:12786), and `build)`,
   `define)`, `specnew)`, `feature)` and `specloop)` run `"$0" review`
-  or `"$0" specreview` the same way (:6224, :6254, :5930, :6822, :6966,
-  :7574). A subprocess driver writes a row for each `goose_run` call of
-  its own and none for its child's, so it does appear under its own
-  name whenever it makes one: `specloop)` (:7628), `define)` (:5953),
-  `specnew)` (:6840) and `feature)` (:6978) by the first bullet,
-  carrying their `$pr`, and `build)` (:6181) by the second, carrying
+  or `"$0" specreview` the same way (:10259, :9882, :10972, :11161,
+  :11247, :12623). A subprocess driver writes a row for each
+  `goose_run` call of its own and none for its child's, so it does
+  appear under its own name whenever it makes one: `specloop)`
+  (:12682), `define)` (:9913), `specnew)` (:10994) and `feature)`
+  (:11175) by the first bullet,
+  carrying their `$pr`, and `build)` (:10204) by the second, carrying
   `-`. `loop)` is the one driver that calls `goose_run` nowhere, so it
   alone contributes no `fallback.log`, run-ledger or
   `cap-invocations.jsonl` row under its own name — which does not

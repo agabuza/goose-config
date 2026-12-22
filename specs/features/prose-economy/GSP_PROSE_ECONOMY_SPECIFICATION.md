@@ -85,7 +85,7 @@ Measured 2026-11-28, in this repository:
 
 Two corrections, neither changing a rule below: the comment over
 `skeptic_gate` is 14 lines over a 12-line function, not 13 over 10
-(`bin/gsp:3682-3695`, `:4983-4994`); and the ~150-word finding cited as "#192
+(`bin/gsp:4980-4982`, `:4983-4994`); and the ~150-word finding cited as "#192
 round 12 F2" is round 6 F1 (round 12 carried one, F3, of 55 words). PR #211
 replaced `skeptic_answered` with `skeptic_resolve`, so §5's example keeps
 the owner's shape and names the condition now in the code.
@@ -100,7 +100,7 @@ the owner's shape and names the condition now in the code.
 - `recipes/pr-review.yaml:284` tests severity by what an implementer would
   build; `spec-review.yaml:273` grades MAJOR "yes under the natural reading;
   a sentence fixes it". Neither calls a clean round good.
-- `libexec/gsp-verdict:403-418` renders `summary` twice (`:412`, `:250`); only
+- `libexec/gsp-verdict:403-418` renders `summary` once (`:412`); only
   `**Where:**` is parsed downstream (`gsp-review-io:96`, `gsp-case:157`),
   `**What:**` surviving in fixtures alone (`tests/verdicts:803`).
 - `libexec/gsp-verdict:71` (`envelope_problems`) is a verdict's one mechanical
