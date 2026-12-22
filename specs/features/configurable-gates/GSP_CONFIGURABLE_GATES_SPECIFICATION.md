@@ -5,8 +5,8 @@
 `decisions/`, so implementation may begin once this specification
 merges. OD-GSP-GATES-001-001 to -004 are `accepted`, each at the
 interim default §0.4 records; no default changed.
-**Version:** 1.0.5
-**Date:** 2026-12-17
+**Version:** 1.0.7
+**Date:** 2026-12-22
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
 approver.
@@ -161,15 +161,16 @@ Each is re-stated with its evidence in §2; none changes what §4 requires.
    `--- pnpm install ---` (`bin/gsp:2172`) but the failure line says
    `GATE FAILED: install` (`bin/gsp:2173`). Making the label the command
    text keeps the header byte-for-byte and changes the failure line.
-2. **`gsp review` never runs the gates.** `run_gates` has exactly two
-   callers, the `gates` (`bin/gsp:12429`) and `baseline`
-   (`bin/gsp:7002`) dispatch arms; the review round (`bin/gsp:9056`)
-   calls neither and is passed no gate result at all. So "every gsp
-   review there runs five pnpm gates" is not what happens: the five
-   gates run when an operator runs `gsp gates` or `gsp baseline`, and
-   the reviewer re-runs tests because `recipes/pr-review.yaml:126` tells
-   it to and nothing tells it what already ran. That is the gap FR-015
-   and FR-016 close.
+2. **`gsp review` never ran the gates, at `6f8c3ab`.** `run_gates`
+   had, then, exactly two callers, the `gates` (`bin/gsp:12429`) and
+   `baseline` (`bin/gsp:7002`) dispatch arms; the review round
+   (`bin/gsp:9056`) called neither and was passed no gate result at
+   all. So "every gsp review there runs five pnpm gates" was not what
+   happened then: the five gates ran only when an operator ran `gsp
+   gates` or `gsp baseline`, and the reviewer re-ran tests because
+   `recipes/pr-review.yaml:126` told it to and nothing told it what
+   already ran. That was the gap FR-015 and FR-016 close; §2 names
+   the caller added since.
 3. **The ENOSPC artifact is dated 2026-09-05, not 10-05 or 10-07.** The
    one gate log on this machine carrying `ERR_PNPM_ENOSPC` is
    `$GSP_CACHE/gates-review-pr71.log`, stamped
@@ -243,8 +244,10 @@ Read on `main` at `6f8c3ab` and from `$GSP_CACHE` on the owner's host,
 - 246 `gate` rows, whose subjects are only `test` (234), `check` (9) and
   `build` (3) — `$GSP_CACHE/incidents.log`.
 - 0 `gate` rows naming any goose-config label — the same file.
-- `run_gates`'s only callers are the `gates` and `baseline` dispatch
-  arms — `bin/gsp:12429`, `bin/gsp:7002`.
+- `run_gates`'s only callers, at `6f8c3ab`, were the `gates` and
+  `baseline` dispatch arms — `bin/gsp:12429`, `bin/gsp:7002`; v1.0.5's
+  FR-030 added a third, `gates_ensure` (`bin/gsp:7100`), called before
+  the review and fix rounds.
 - The review round passes no gate result to the recipe —
   `bin/gsp:9056-9063`.
 - `pr-review.yaml` declares no `gates` parameter and names `pnpm` once —
@@ -1153,4 +1156,4 @@ This specification is satisfied when:
     setting is changed by the implementing PR, and its body says so
     (§0.4, §5, H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.7
