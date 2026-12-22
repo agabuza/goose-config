@@ -722,8 +722,8 @@ false and reworded here (§0.3, FR-038).
 
 | Need | What already does it | Where |
 |---|---|---|
-| a read-only clone on a head | `review)`'s clone block | `bin/gsp:5579-5645` |
-| one worker per PR | `review-pr<N>.lock` | `bin/gsp:5558-5578` |
+| a read-only clone on a head | `review_clone_sync` | `bin/gsp:7532-7640` |
+| one worker per PR | `review-pr<N>.lock` | `bin/gsp:7538` |
 | pull JSON out of a capture | `extract_candidate` | `libexec/gsp-verdict:257` |
 | the owner's question block | `_render_decision` | `libexec/gsp-verdict:421` |
 | gather owner questions | `gsp decide` | `bin/gsp:9239` |
