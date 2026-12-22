@@ -293,7 +293,7 @@ EGM technique's cheapest improvement is to ask for the missing link
 once rather than silently skip the document for ever.
 
 **`gsp verify` today.** One document per invocation
-(`bin/gsp:5581-5610`): it resolves the path, runs `spec-verify` with
+(`bin/gsp:10349-10390`): it resolves the path, runs `spec-verify` with
 `GOOSE_SUBAGENT_MAX_TURNS=4`, extracts the schema'd JSON through
 `libexec/gsp-verdict extract`, halts with `die5` if there is none
 (ENS-GSP-VERD-001 FR-011), and renders
@@ -653,7 +653,7 @@ other operator sections, titled so it cannot be confused with install
 drift (§0.2) — stating what the sweep selects, that `--max` is the cost
 bound, that it never edits or posts, and where the report lands; and
 one `gsp asbuilt` line in the command table that already carries
-`gsp verify` (`docs/REFERENCE.md:450`). Nothing else in that file is touched:
+`gsp verify` (`docs/REFERENCE.md:539`). Nothing else in that file is touched:
 ENS-GSP-CORPUS-001 §0.3 reserves its restructuring for a later unit,
 and documenting a new command is not that restructuring.
 *Acceptance:* `tests/asbuilt` asserts the file names `gsp asbuilt` in
@@ -679,7 +679,7 @@ ENS-GSP-INSTALL-001 needs **no** amendment: its mapping is already
 mechanical over `libexec/<name>` and its mode rule already yields 755
 for a non-`.md`, non-`.json` path, unlike the new destination family
 ENS-GSP-SKILL-001 FR-016 had to add.
-*Acceptance:* `tests/install`'s FR-008 checker (`tests/install:442-507`)
+*Acceptance:* `tests/install`'s FR-008 checker (`tests/install:447-518`)
 passes unchanged, and `tests/asbuilt` asserts the installed helper
 resolves the way `bin/gsp` resolves `gsp-quota` — `$GSP_LIBEXEC_DIR`
 first, then `~/.local/libexec` — and that a missing helper is a clean
