@@ -4,8 +4,8 @@
 **Status:** `Proposed` — drafting is complete; building the implementing PR
 MUST NOT begin until `ENS-GSP-CHECK-001-ADOPT` is accepted by the owner, and
 merging it is the owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
-**Version:** 1.0.0
-**History:** see specs/changes/, newest v1.0.0
+**Version:** 1.0.1
+**History:** see specs/changes/, newest v1.0.1
 **Owners:** agabuza
 **Governing and related specifications:** ENS-SDS-001; ENS-WORKFLOW-001;
 ENS-GSP-CORPUS-001; ENS-GSP-VERD-001; ENS-GSP-TELE-001
@@ -460,7 +460,7 @@ findings body quoting the word "DECIDED" in prose (the near-miss
 
 **FR-006.** R2's verdict MUST be computed by FR-001's module from the
 baseline and labelled gate files themselves — the same two files
-`bin/gsp:12224-12235` reads — by set comparison, not from the prose summary
+`bin/gsp:12225-12235` reads — by set comparison, not from the prose summary
 built for the model. The verdict is `PASS` only when the labelled failing
 set is a subset of the baseline set; any member of the labelled set absent
 from the baseline is a `FAIL` naming that member; a missing baseline is
