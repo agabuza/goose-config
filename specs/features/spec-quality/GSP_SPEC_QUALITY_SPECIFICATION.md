@@ -504,14 +504,14 @@ with "cannot read spec … tried … every registered worktree" although
 the document was committed in that branch's own, already-registered
 worktree.
 
-**An incident is written when `resolve_spec` dies.** `resolve_spec_die`
-(`bin/gsp:6570-6600`) calls `incident spec "$want${br:+ ($br)}"
-unresolved "$places"` (`:6591`) directly above both `die` calls
-(`:6592-6597`, `:6598-6599`), so FR-025 already holds at this head: a
-resolution failure is a visible incident to `gsp incidents` and to
-retro, the way every other failure class the comment at
-`bin/gsp:386-388` lists, or the three kinds later units added to it
-(`round-cap`, `refusal`, `review`), already is.
+**No incident was written when `resolve_spec` died.** Neither `die`
+call inside it (`:6593-6596`, `:6598-6599` at `24c4fc9`) was preceded
+by a call to `incident()` (`bin/gsp:390-398`), unlike every other
+failure class the comment at `bin/gsp:386-388` lists, or the three
+kinds later units added to it (`round-cap`, `refusal`, `review`). A
+resolution failure was therefore invisible to `gsp incidents` and to
+retro, however many times it recurred. FR-025 closed this; the call
+`resolve_spec_die` makes at `bin/gsp:6591` is the row it asks for.
 
 **ENS-GSP-INDEP-001 is not in this corpus.** `grep -rn INDEP specs/`
 matches nothing at the base commit; the document exists on the branch
