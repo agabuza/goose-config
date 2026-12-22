@@ -126,7 +126,7 @@ no model call, so there is no window for it to spend (FR-009).
 **ENS-GSP-INSTALL-001 FR-001 is amended by one word-class.** Its
 destination mapping is mechanical and already reaches `libexec/<name>`,
 so `libexec/metrics-thresholds.yaml` needs no new family — but its mode
-rule, implemented at `sync-goose-config:85-91`, is `644` for `*.md` and
+rule, implemented at `sync-goose-config:85-96`, is `644` for `*.md` and
 `*.json` and `755` for everything else, which would install a data file
 executable. FR-021 adds `*.yaml` to the 644 class. This is the same
 shape of amendment ENS-GSP-SPECQ-001 FR-009 already made to the same
@@ -226,18 +226,18 @@ existing record. Those are the later units §4 names.
 
 `gsp` records a great deal. Per model attempt it writes one
 `$GSP_CACHE/fallback.log` row — `when, recipe, provider/model, class,
-status, recipe-version` (`bin/gsp:3240-3243`) — and the same six facts
+status, recipe-version` (`bin/gsp:3613-3616`) — and the same six facts
 keyed to the invocation in `$GSP_CACHE/run-<run-id>.ledger`
-(`bin/gsp:3250-3253`, `bin/gsp:97`). Per failure it writes an
+(`bin/gsp:3626-3629`, `bin/gsp:97`). Per failure it writes an
 `incidents.log` row — `when, pid, kind, subject, result, detail`
-(`bin/gsp:372-375`). Per capped session it writes a
+(`bin/gsp:390-393`). Per capped session it writes a
 `cap-invocations.jsonl` row carrying `session_id`, `recipe`, `title`,
 `effective_cap`, `source`, `provider`, `status`, `turns` and
-`working_dir` (`libexec/gsp-calibration:722-732`). Per PR it maintains
+`working_dir` (`libexec/gsp-calibration:749-759`). Per PR it maintains
 `$GSP_CACHE/case/pr<N>.json` (`libexec/gsp-case:14-28`). The circuit
-keeps `$GSP_CACHE/providers.json` (`bin/gsp:949`). Goose keeps
+keeps `$GSP_CACHE/providers.json` (`bin/gsp:1031`). Goose keeps
 `usage_ledger` in `sessions.db`, which `gsp usage` already joins to the
-registry (`libexec/gsp-usage:130-132`).
+registry (`libexec/gsp-usage:163-165`).
 
 What it cannot answer is every question that needs a *second* window:
 
@@ -298,7 +298,7 @@ round files, with no network.
 
 A reopen does not. `gsp case build` replays every round from 1 upward
 and flips a `fixed` or `refused` finding back to `open` in flight
-(`libexec/gsp-case:416-417`, `493`), but what it writes is the final
+(`libexec/gsp-case:506-507`, `649`), but what it writes is the final
 status; the event is not persisted. Recomputing it needs the
 dispositions, and those come from one `gh pr view --json comments` call
 (`libexec/gsp-case:31-32`) — a network call this unit may not make.
@@ -336,7 +336,7 @@ follows TELE-001 and nothing else in §5 moves.
 **Re-checked at `dd69a10` (2026-12-17): the amendment landed, narrower
 than this paragraph's basis clause.** ENS-GSP-TELE-001 stands at v1.0.8.
 Its FR-015/FR-017 append PR, round and run id to `fallback.log`
-(`bin/gsp:3242`) and `run-<id>.ledger` (`bin/gsp:3252-3253`), both keyed
+(`bin/gsp:3615`) and `run-<id>.ledger` (`bin/gsp:3628-3629`), both keyed
 by the same `corr_fields()` helper (`bin/gsp:150-153`) — this is the
 correlation key family E (§5.4) reads. It does **not** reach
 `usage_ledger`/`sessions.db`: no row there carries a PR or a round, so
@@ -426,13 +426,13 @@ adds no dependency the gate does not already have.
 Four rows are the reason FR-017 exists, and each carries its reason into
 the snapshot rather than a zero:
 
-- **Parked duration.** `libexec/gsp-circuit:259-265` overwrites one
+- **Parked duration.** `libexec/gsp-circuit:327-334` overwrites one
   entry per `provider/model` key. There is no history, so hours-parked
   cannot be recovered. Park *events* can, from `fallback.log`.
 - **Fix-failure.** §2.4.
 - **Per-PR cost.** §2.5.
 - **Capped rate for `claude-acp` roles.** `sessions_between()` calls
-  `_drop_acp()` before grouping (`libexec/gsp-calibration:319-321`,
+  `_drop_acp()` before grouping (`libexec/gsp-calibration:328-330`,
   `198-213`) under CALIB-001 FR-014, so no `claude-acp` session is in
   the denominator. The writer is `claude-acp` in two-vendor mode, so
   this is not a corner: the capped rate for every writer role is `null`
@@ -440,7 +440,7 @@ the snapshot rather than a zero:
 
 The last row of the table is brittle on purpose and labelled so. A loop
 that stops for no commit prints `=== HALTED: ... made no commit ===`
-through a locally-defined `halt()` (`bin/gsp:8732`, `8984`, `9999`) into
+through a locally-defined `halt()` (`bin/gsp:9844`, `10096`, `11111`) into
 the command's own log under `$GSP_CACHE`. It writes no incident. The
 metric is a line match over those logs; §7 carries the risk.
 
@@ -553,10 +553,10 @@ down rather than assumed.
 
 **`role`.** Canonically the recipe stem — the recipe filename without
 `.yaml`, e.g. `pr-review`, `spec-author`. Chosen because it is the key
-`fallback.log` column 2 already carries (`bin/gsp:3240`), the key
-`GSP_MAX_TURNS_<ROLE>` is derived from (`bin/gsp:1619-1624`), and the
+`fallback.log` column 2 already carries (`bin/gsp:3613`), the key
+`GSP_MAX_TURNS_<ROLE>` is derived from (`bin/gsp:1740-1745`), and the
 key `cap-invocations.jsonl` stores as `recipe`
-(`libexec/gsp-calibration:724`). Two sources use a different key and
+(`libexec/gsp-calibration:751`). Two sources use a different key and
 both are mapped, never guessed:
 
 - `usage_ledger` has no recipe name; TELE-001 FR-010 defines a session's
@@ -649,8 +649,8 @@ anything that needs rung order, `fallback.log` otherwise,
 
 `A1` is the share of (run, role) groups whose first non-skipped row has
 class `ok`. A row whose result word is `defer-quota`, `skip-quota` or
-`skip-independence` is a rung that never ran (`bin/gsp:3002`, `3013`,
-`2470`); it is excluded from `A1` and `A2` and counted in `A4`. Rows
+`skip-independence` is a rung that never ran (`bin/gsp:3335`, `3346`,
+`2640`); it is excluded from `A1` and `A2` and counted in `A4`. Rows
 already archived into `retro/ledger.tsv` lose their run grouping
 (`libexec/gsp-retro-ledger:78-80`) and are excluded; the excluded share
 is `A1`'s and `A2`'s own coverage figure.
@@ -659,7 +659,7 @@ is `A1`'s and `A2`'s own coverage figure.
 round files whose mtime falls in the window.
 
 `A5` is `null`, reason: `providers.json keeps current state only
-(libexec/gsp-circuit:259-265)`.
+(libexec/gsp-circuit:327-334)`.
 
 **Shapes and components.** `A1` is `group:role`, a share per role. `A2`
 is `distribution` over `rung_1`, `rung_2`, `rung_3_plus` and
@@ -736,10 +736,10 @@ files, `incidents.log`, `case/pr<N>-escalation.md`.
 `first_round` in the case file. `C3` is the share of findings with
 `last_seen > first_round` — a *proxy*, labelled so in `basis`, for the
 reason §2.4 gives. `C4` is `null`, reason: `reopen events are replayed,
-not stored (libexec/gsp-case:416-417); the exact figure needs a gh
+not stored (libexec/gsp-case:506-507); the exact figure needs a gh
 call`. `C6` counts `incidents.log` rows with kind `round-cap` and result
-`override` (`bin/gsp:5047`); `C7` and `C8` count kinds `verdict-invalid`
-and `verdict-inconsistent` (`bin/gsp:7976`, `7988`), each over the count
+`override` (`bin/gsp:5599`); `C7` and `C8` count kinds `verdict-invalid`
+and `verdict-inconsistent` (`bin/gsp:9079`, `9103`), each over the count
 of round files in the window.
 
 **Shapes and components.** `C1` is `distribution` over `p50`, `p90` and
@@ -1415,7 +1415,7 @@ that a member exists.
 
 **FR-021.** ENS-GSP-INSTALL-001 FR-001's mode rule is amended so that
 `*.yaml` installs 644 alongside `*.md` and `*.json`, and
-`sync-goose-config`'s `manifest_mode()` (`sync-goose-config:85-91`) and
+`sync-goose-config`'s `manifest_mode()` (`sync-goose-config:85-96`) and
 `install-manifest.txt`'s header comment are changed to match. No other
 clause of ENS-GSP-INSTALL-001 moves; FR-008's `INSTALL.md` agreement
 needs no amendment, because no new destination family is added.
