@@ -5,8 +5,8 @@
 `decisions/`, so implementation may begin once this specification
 merges. OD-GSP-GATES-001-001 to -004 are `accepted`, each at the
 interim default §0.4 records; no default changed.
-**Version:** 1.0.5
-**Date:** 2026-12-17
+**Version:** 1.0.6
+**Date:** 2026-12-22
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
 approver.
@@ -243,8 +243,10 @@ Read on `main` at `6f8c3ab` and from `$GSP_CACHE` on the owner's host,
 - 246 `gate` rows, whose subjects are only `test` (234), `check` (9) and
   `build` (3) — `$GSP_CACHE/incidents.log`.
 - 0 `gate` rows naming any goose-config label — the same file.
-- `run_gates`'s only callers are the `gates` and `baseline` dispatch
-  arms — `bin/gsp:12429`, `bin/gsp:7002`.
+- `run_gates`'s only callers, at `6f8c3ab`, were the `gates` and
+  `baseline` dispatch arms — `bin/gsp:12429`, `bin/gsp:7002`; v1.0.5's
+  FR-030 added a third, `gates_ensure` (`bin/gsp:7100`), called before
+  the review and fix rounds.
 - The review round passes no gate result to the recipe —
   `bin/gsp:9056-9063`.
 - `pr-review.yaml` declares no `gates` parameter and names `pnpm` once —
@@ -1153,4 +1155,4 @@ This specification is satisfied when:
     setting is changed by the implementing PR, and its body says so
     (§0.4, §5, H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.6
