@@ -438,14 +438,14 @@ against anything.
 The guards need four things this repository already computes. Three
 are unchanged; `status_block()` still owes FR-027's rule (below).
 
-- **`governing_specs()`** (`bin/gsp:3871-3876`) — stdin is a changed
+- **`governing_specs()`** (`bin/gsp:6064-6069`) — stdin is a changed
   path list, stdout the governing documents among them. Its filter is
   `^specs/.*\.md$`, minus `specs/(README|constitution)\.md`, minus
   `^specs/(changes|state)/` and `/decisions/`. §5.1's frozen set is
   this rule plus the three classes it drops (README, constitution,
   change files) and minus the two it must judge differently (records,
   state).
-- **`status_line()`** (`bin/gsp:4598-4599`) — the `**Status:**` line
+- **`status_line()`** (`bin/gsp:6007-6008`) — the `**Status:**` line
   plus its continuation lines, stopping at the next `**` line or the
   next blank line; it feeds the `prbody` parameter (`bin/gsp:7825`).
   §5.4's **status block** is `status_block()`'s output, still
@@ -749,7 +749,7 @@ gsp: #71 amends a specification inside an implementation PR.
 
 The subject is the **status block** of the document **as it stands on
 the base branch** — `status_block()`'s output
-(`libexec/gsp-freeze:356-370`; §3.2 on what it still owes FR-027), read from
+(`libexec/gsp-freeze:362-405`; §3.2 on what it still owes FR-027), read from
 `git show origin/<base>:<path>`, never from the caller's working tree. Reading
 the working copy is how a branch could author its own permission.
 
