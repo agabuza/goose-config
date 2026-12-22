@@ -577,7 +577,7 @@ nor ENS-GSP-HARD-001's turn/wall-clock budgets (§5): both are unchanged.
 What changes is that the cap no longer sits *above* §2.3. At 3 it
 coincides with it, so a loop that would have started a fourth round now
 stops where §2.3 already said it should, and the round-3 `DECIDE` packet
-`is_decide` already builds (bin/gsp:4092-4122, 1553) is the signal that
+`is_decide` already builds (bin/gsp:4092-4122, 4209) is the signal that
 gets read instead of a fourth review.
 *Acceptance:* a fixture case file at round 2 (cap 3, GSP_CASE_ROUND_CAP
 unset) asserts the next `gsp review` call proceeds; at round 3 it refuses
@@ -958,7 +958,7 @@ fixture). No fixture reaches a sixth outcome.
 
 **FR-021.** `goose_run`'s ladder-exhaustion branch (bin/gsp:3882-3883)
 gains one new sentinel, `GOOSE_NOTRUN_RC`, alongside the existing
-`GOOSE_LOCAL_RC`/`GOOSE_EMPTY_RC` (bin/gsp:2717/2320) — the same
+`GOOSE_LOCAL_RC`/`GOOSE_EMPTY_RC` (bin/gsp:2717/2724) — the same
 reuse-a-numeric-sentinel convention, a value that collides with
 neither. It is returned, instead of the bare `1` every other case in
 that `case` statement already falls through to, when the LAST rung

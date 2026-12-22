@@ -4,7 +4,7 @@
 **Status:** Proposed — owner-directed (2026-10-07);
 OD-GSP-CORPUS-001-001 and OD-GSP-CORPUS-001-002 are `accepted`; neither
 gates anything.
-**Version:** 1.0.9
+**Version:** 1.0.8
 
 ## 0. Scope notes and open questions
 
@@ -434,4 +434,4 @@ This specification is satisfied when:
     with no `queue.columns` marker still gets the six-column render
     (FR-011).
 
-**History:** see specs/changes/, newest v1.0.9
+**History:** see specs/changes/, newest v1.0.8

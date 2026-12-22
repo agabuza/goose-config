@@ -32,7 +32,7 @@ ENS-GSP-HARD-001 (the READY-ack mechanism) needed no OD to touch
 `READY` handling.
 
 **0.3 Calibration input is scoped by working directory, not by repo
-name.** `max_turns_for` (`bin/gsp:694-705`) runs for every repo `gsp`
+name.** `max_turns_for` (`bin/gsp:1880-1882`) runs for every repo `gsp`
 orchestrates, present or future — scoping its calibration to one
 hard-coded repo name would silently stop calibrating the day a second
 project adopts it. The one exclusion this unit makes is `goose-config`'s
@@ -119,7 +119,7 @@ pair published in v1.0.0–v1.0.2, `[1759002000, 1759608000)`, was off by
 reproduces every figure below exactly, and no stated figure changes:
 
 - **The static floors bind exactly where issue #66 says.**
-  `max_turns_for` (`bin/gsp:694-705`): spec-author 20, {spec-review,
+  `max_turns_for` (`bin/gsp:1795-1821`): spec-author 20, {spec-review,
   spec-verify, spec-draft} 25, pr-review 25, pr-fix 30, impl 60, other 8.
   Grouped by `sessions.recipe_json.title` (`role_of()`,
   `libexec/gsp-usage:175-193`) and counting one `usage_ledger` row per
@@ -256,7 +256,7 @@ records, 373 distinct sessions):
 ## 3. Scope
 
 In scope: a new `libexec/gsp-calibration` Python module (constitution H-02);
-`bin/gsp`'s `max_turns_for` (`bin/gsp:694-705`), `cap_history_write`
+`bin/gsp`'s `max_turns_for` (`bin/gsp:1880-1882`), `cap_history_write`
 (`bin/gsp:1701-1712`) and the `classify_out` result arms of `goose_run`
 that reach it (`bin/gsp:3682-3852`, FR-012); the `usage)` command
 (`bin/gsp:8615-8673`); the `review)` command's round-completion path

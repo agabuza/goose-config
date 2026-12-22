@@ -445,9 +445,10 @@ reviewer is not readable without executing it.
   MORNING-REPORT.md` row C7: "1,398 poll turns / 371M ctx in 2 wk",
   adopted there as an operator rule.
 - **Two concurrent `gsp impl` on one `GSP_MAIN`.** Every lane calls
-  `git -C "$MAIN" worktree add` (`bin/gsp:4903`, `:5187`, `:5385`,
-  `:5699`, `:5933`), which writes `$MAIN/.git/config`; every lock `gsp`
-  holds is per-PR (`bin/gsp:487`, `:4377`, `:12511`), never per
+  `git -C "$MAIN" worktree add` (`bin/gsp:9529`, `:9856`, `:10130`,
+  `:10915`, `:11042`, `:11210`, `:11353`), which writes `$MAIN/.git/config`;
+  every PR-scoped lock `gsp` holds is per-PR (`bin/gsp:7538`, `:12510`), and
+  the two it holds unscoped (`bin/gsp:7740`, `:7810`) are per-cache, never per
   `GSP_MAIN`.
 
 **Auto-memory is scoped, factual and stale — all three, verifiably.**

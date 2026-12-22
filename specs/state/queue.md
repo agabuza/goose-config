@@ -5,4 +5,4 @@
 | #257 | feat(gsp-cockpit): bring the v2 rework to main (ENS-GSP-COCKPIT-001 v1.4.1) | feat/gsp-cockpit-v2 |
 | #259 | fix(gsp): storefront checkout and review worktrees default to the Linux filesystem | fix/storefront-linux-filesystem-paths |
 | #304 | Adopt ENS-GSP-PUB-001 (v1.0.1): ADOPT and OD-002..007 accepted | spec/public-hygiene-adoption |
-| #306 | Citation line-number cleanup, round A: ENS-GSP-CORPUS-001 (v1.0.9) | spec/citation-line-number-cleanup |
+| #306 | Citation line-number cleanup, round A (no version change) | spec/citation-line-number-cleanup |

@@ -155,7 +155,7 @@ Each is re-stated with its evidence in §2; none changes what §4 requires.
    platform as a second source, ahead of the first call rather than
    after it.
 2. **`provider_ready` has three callers, not one.** Besides
-   `wait_for_provider` (`bin/gsp:1158`) it is called by `gsp probe`
+   `wait_for_provider` (`bin/gsp:2139`) it is called by `gsp probe`
    (`bin/gsp:8338`) and `gsp wait` (`bin/gsp:8477`). FR-013 changes
    `wait_for_provider`, so BOTH of its callers — `goose_run`'s park and
    the `wait` arm — poll the quota check instead of the probe, which is
@@ -244,7 +244,7 @@ document (§0.5 item 4, §5).
 | Terra's first refusal after it | 01:35:14 (+17 min) |
 | The one recorded park | 27 polls, 135 min (`specloop-pr95.log`) |
 | Cost of one poll | ~50 tokens (`recipes/probe.yaml:4`) |
-| `provider_ready` callers | 3 (`bin/gsp:1158`, `:8338`, `:8477`) |
+| `provider_ready` callers | 3 (`bin/gsp:2139`, `:8338`, `:8477`) |
 | Pre-rung checks today | 1, the circuit (`bin/gsp:3281`) |
 | Providers configured | 4 (`config.yaml:47-62`) |
 | Of those, with a quota adapter here | 2 |

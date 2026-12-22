@@ -208,7 +208,7 @@ way `auth` already does.
   `goose is ready` banner (the banner bin/gsp:3469 already greps for)
   matches no phrase set, so it falls through to `echo fail`
   (bin/gsp:2076-2077), and `fail` lands in the per-rung `case`'s default arm
-  (bin/gsp:1316-1317), which notes the failure and steps to the next rung.
+  (bin/gsp:3834-3851), which notes the failure and steps to the next rung.
   Verified live 2026-10-19 over the same window: `$GSP_CACHE/fallback.log`
   holds **19** `fail` rows and, cross-referenced against
   `$GSP_CACHE/run-*.ledger`'s own duration column, **16 of the 19 ran 0 or
@@ -253,7 +253,7 @@ rather than falls back (bin/gsp:9117-9122, 9919-9930, 10296-10303,
 destroyed by `goose_run`'s own `RETURN` trap (bin/gsp:3203,3219), so no
 non-`ok` attempt's output outlives the call; and `classify_out` has no
 class for a run that failed before it reached a provider, so such a run is
-`fail` and walks every remaining rung (bin/gsp:2076-2077, 1316-1317). §2
+`fail` and walks every remaining rung (bin/gsp:2076-2077, 3834-3851). §2
 provides the observed evidence.
 
 ## 4. Scope and non-goals
@@ -329,7 +329,7 @@ shortcut and leaves all four phrase sets above it, and their order,
 exactly as this requirement states them. A non-zero `st` with no
 marker is unaffected — it
 already falls through to `err=$t` and the full existing `case` chain
-(bin/gsp:2020-2056), which this requirement does not touch. "The last four
+(bin/gsp:2021-2056), which this requirement does not touch. "The last four
 non-blank, non-separator lines" (blank lines and a `───`-only line stripped)
 is deliberately narrow: it matches the real shape of every confirmed
 instance in §2 (a short refusal, alone, at the very end of the transcript)

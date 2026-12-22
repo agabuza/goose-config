@@ -1745,7 +1745,7 @@ there.
 (OD-GSP-SKEPTIC-001-030). `GSP_SKEPTIC=off` disables ask mode exactly
 as it disables the PR points, and each skip writes one
 `skeptic-skipped` incident row through the same `skeptic_skip_row`
-(`bin/gsp:3488`), naming the arm and the ask id in place of a PR.
+(`bin/gsp:4690`), naming the arm and the ask id in place of a PR.
 `quota_lane_gate skeptic` runs before the map is read. The role,
 its pins (`GSP_SKEPTIC_PROVIDER`/`_MODEL`), its fallback rung and its
 incident kinds are the ones §5.11 and FR-027 already define — **no new

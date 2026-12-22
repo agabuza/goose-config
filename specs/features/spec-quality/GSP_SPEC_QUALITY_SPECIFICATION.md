@@ -478,7 +478,7 @@ satisfiable by a command that validates its argument before it writes.
 this worktree's base commit (`24c4fc9`).**
 
 **`resolve_spec`'s worktree loop matches a literal path, never a
-document id.** `resolve_spec` (`bin/gsp:3957-3997`) resolves an
+document id.** `resolve_spec` (`bin/gsp:6602-6629`) resolves an
 `ENS-…` id through `spec_index path` (`:3966-3973`), which reads
 $MAIN's own prebuilt index and nothing else, then falls through to a
 loop over `git -C "$MAIN" worktree list --porcelain` (`:3981-3986`)
@@ -1690,7 +1690,7 @@ first worktree's path on a repeated run.
 
 **FR-023.** A path argument's search order is unchanged: as given,
 under `$ORIGPWD`, under `$MAIN`, then every registered worktree joined
-to the same relative path (`bin/gsp:6622-6624`, `:3982-3986`) — the
+to the same relative path (`bin/gsp:6622-6624`, `:6625-6627`) — the
 order FR-022 does not touch. A branch argument passed to
 `resolve_spec` has no effect on a path argument's resolution or order;
 it is consulted only when the first argument is read as a document id
