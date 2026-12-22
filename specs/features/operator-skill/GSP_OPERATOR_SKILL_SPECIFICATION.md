@@ -215,7 +215,7 @@ two `-amendment` recipes and `spec-paraphrase`. The Skeptic is not
 among them: FR-008's `INDEP_CHECKING_ROLES` does not yet name
 `skeptic` (`bin/gsp:1817-1821`), so `indep_checking_role("skeptic")`
 returns false and the family-partition/identical-drop block the guard
-runs (`bin/gsp:2165-2270`) never consults a Skeptic pin. An identical
+runs (`bin/gsp:3012-3117`) never consults a Skeptic pin. An identical
 Skeptic pin is therefore not yet refused by code; see the follow-up
 paragraph below.
 
@@ -447,7 +447,7 @@ reviewer is not readable without executing it.
 - **Two concurrent `gsp impl` on one `GSP_MAIN`.** Every lane calls
   `git -C "$MAIN" worktree add` (`bin/gsp:4903`, `:5187`, `:5385`,
   `:5699`, `:5933`), which writes `$MAIN/.git/config`; every lock `gsp`
-  holds is per-PR (`bin/gsp:487`, `:4377`, `:6404`), never per
+  holds is per-PR (`bin/gsp:487`, `:4377`, `:12511`), never per
   `GSP_MAIN`.
 
 **Auto-memory is scoped, factual and stale — all three, verifiably.**
@@ -470,18 +470,18 @@ goose-config night work, which `gc.env`'s own `D13`/`D21`/`D32`
 overrides had already replaced.
 
 **The two facts the skill's first step depends on already exist.**
-`libexec/gsp-drift:155` prints `installed %s is behind origin/main %s;
-run sync-goose-config --install`, and `bin/gsp:3695-3711` emits it once
+`libexec/gsp-drift:160` prints `installed %s is behind origin/main %s;
+run sync-goose-config --install`, and `bin/gsp:7687-7703` emits it once
 at command start unless `GSP_NO_DRIFT_CHECK=1`. Observed live while
 measuring the figures above: `installed 3854880 is behind origin/main
 51ec6bc`.
 
 **The install hook has exactly one shape to extend.**
-`sync-goose-config:54` (`manifest_dest`) maps `bin/gsp` and
+`sync-goose-config:71` (`manifest_dest`) maps `bin/gsp` and
 `libexec/*` and returns non-zero for anything else, so an unmapped
-manifest line is skipped by both `--install` (`:146`) and `--check`
-(`:84`). `sync-goose-config:63` (`manifest_mode`) returns 644 for
-`*.json` and 755 for every other line. `tests/install:444` derives the
+manifest line is skipped by both `--install` (`:174`) and `--check`
+(`:110`). `sync-goose-config:85` (`manifest_mode`) returns 644 for
+`*.json` and 755 for every other line. `tests/install:452` derives the
 expected `INSTALL.md` command block from the manifest using those same
 two rules. Those three places, and nothing else, are what a new
 destination family touches.
@@ -491,14 +491,14 @@ live subscriptions.** Same host, this worktree's `HEAD` (`8383dd3`).
 
 - **`GSP_DASHSCOPE=1` in both committed profiles**
   (`references/env-goose-config.md:27`, `env-storefront.md:32`).
-  `dashscope_configured()` (`bin/gsp:410`) returns true on that value
-  alone, before any key check, so `bin/gsp:669`'s "drop a DashScope
+  `dashscope_configured()` (`bin/gsp:614`) returns true on that value
+  alone, before any key check, so `bin/gsp:954`'s "drop a DashScope
   rung that has no key" filter never fires and every dead DashScope
   rung stays in every ladder and in rung 0.
 - **The storefront profile pins all three checker roles to DashScope**
   (`env-storefront.md:47-54`, `dashscope/deepseek-v4-pro-0813`) and
   pins no writer for `spec-author` or `spec-draft` at all. With
-  `spec-author`'s ladder (`bin/gsp:622`) led by
+  `spec-author`'s ladder (`bin/gsp:907`) led by
   `dashscope deepseek-v4.1-flash` and its recipe pinning
   `dashscope/glm-5.2`, an amendment round spends two dead calls per
   role and then lands writer *and* checker on
@@ -518,7 +518,7 @@ live subscriptions.** Same host, this worktree's `HEAD` (`8383dd3`).
   place that role can be routed from, which is why FR-020 reaches
   recipes and not profiles alone.
 - **The ladder's own fallback breaks the rule point 3 states.** With
-  `GSP_DASHSCOPE=0` the `spec-review` ladder (`bin/gsp:614`) is
+  `GSP_DASHSCOPE=0` the `spec-review` ladder (`bin/gsp:899`) is
   `chatgpt_codex gpt-5.6-terra` then `claude-acp claude-sonnet-5[1m]`.
   In the storefront lane the writers are `claude-sonnet-5[1m]`, so an
   unattended fallback puts the checker on the writer's *identical*
@@ -534,13 +534,13 @@ live subscriptions.** Same host, this worktree's `HEAD` (`8383dd3`).
   stops covering the moment the pin moves. `recipes/` as committed is
   clean (`29 recipe(s) clean`).
 - **Review rotation collapses to one seat, correctly.**
-  `balanced_rungs` (`bin/gsp:478`) adds the DashScope seat only when
-  `dashscope_configured` (`:483`), so `GSP_DASHSCOPE=0` leaves the
+  `balanced_rungs` (`bin/gsp:692`) adds the DashScope seat only when
+  `dashscope_configured` (`:697`), so `GSP_DASHSCOPE=0` leaves the
   Codex seat alone. The committed profiles pin reviewers explicitly, so
-  the rotation is bypassed either way (`bin/gsp:1525`) — but the root
+  the rotation is bypassed either way (`bin/gsp:2939`) — but the root
   `docs/REFERENCE.md`'s "two seats … alternating round-robin" sentence
-  (`docs/REFERENCE.md:13-15`) is now false, which is what FR-021 corrects. The
-  `Peer` tier row (`:38`) is false for the same reason, but it sits in
+  (`docs/REFERENCE.md:36-38`) is now false, which is what FR-021 corrects. The
+  `Peer` tier row (`:61`) is false for the same reason, but it sits in
   a lower dated layer of the file, below the `# Goose setup` heading;
   FR-021 supersedes it from the top rather than editing it, and says
   why.
@@ -567,11 +567,11 @@ implementing PR to re-read it and date the reading.
   repository's `.gitignore` names neither the file nor a directory
   holding it.
 - **Both writer roles treat a stated decision as binding.**
-  `gsp define` runs `spec-write` (`bin/gsp:5192`), whose narrative rule
+  `gsp define` runs `spec-write` (`bin/gsp:9863`), whose narrative rule
   reads "A preference they stated is an ANSWER, not an open question …
   Record it as a §2.6 record, `status: accepted`, `decided_by: owner`"
-  (`recipes/spec-write.yaml:61-65`). `spec-draft`, which `gsp specnew`
-  runs, carries the same rule at `recipes/spec-draft.yaml:71-76`:
+  (`recipes/spec-write.yaml:83-87`). `spec-draft`, which `gsp specnew`
+  runs, carries the same rule at `recipes/spec-draft.yaml:96-101`:
   "The narrative is intent, and its decisions bind … Putting a settled
   decision in the adoption gate is as much a failure as answering an
   open one."
@@ -631,7 +631,7 @@ completion (FR-014), and two new rows in
 Out of scope: `bin/gsp` except the two points FR-023 names, every helper under
 `libexec/`, `config.yaml`, `permission.yaml`, every recipe and every recipe key
 FR-020 does not name, every part of the root `README.md` outside FR-021's note —
-including the `Peer` tier row at `:38`, which FR-021 supersedes without editing
+including the `Peer` tier row at `:61`, which FR-021 supersedes without editing
 — `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`, the export direction of
 `sync-goose-config` (the no-flag and `--push` modes), and every specification
 other than ENS-GSP-INSTALL-001 and ENS-GSP-HYG-001.
@@ -964,15 +964,15 @@ the ones below it.
 
 **FR-016.** `install-manifest.txt` gains one line per file under
 `skills/gsp-operator/`, and `sync-goose-config`'s `manifest_dest`
-(`sync-goose-config:54`) gains one mechanical rule beside its two
+(`sync-goose-config:71`) gains one mechanical rule beside its two
 existing ones: `skills/<name>/<rest>` maps to
 `$install_home/.claude/skills/<name>/<rest>`, preserving every
 intervening directory (OD-GSP-SKILL-001-006). `manifest_mode`
-(`:63`) is extended so that a listed path under `skills/*/scripts/`
+(`:85`) is extended so that a listed path under `skills/*/scripts/`
 is 755 and a listed `*.md` is 644; the existing rules — 644 for
 `*.json`, 755 otherwise — keep their current effect on every path they
 already cover, so no `bin/` or `libexec/` entry changes mode. The
-install loop (`:146`), its backup of a differing previous copy and the
+install loop (`:174`), its backup of a differing previous copy and the
 provenance stamp are unchanged: a skill file is an ordinary manifest
 path from `--install`'s point of view.
 
@@ -997,7 +997,7 @@ file that exists.
 **FR-017.** `INSTALL.md`'s generated command block gains the
 corresponding `install -Dm<mode> skills/... ~/.claude/skills/...` line
 per manifest entry, and `tests/install`'s FR-008 checker
-(`tests/install:444`) is extended to derive the expected destination and
+(`tests/install:452`) is extended to derive the expected destination and
 mode for a `skills/` line by the same two rules FR-016 states, so the
 block and the manifest still cannot disagree. The checker's existing
 derivation for `bin/gsp` and `libexec/*` is unchanged.
@@ -1007,7 +1007,7 @@ skill line names the wrong mode.
 
 **FR-018.** No new drift code is written. `sync-goose-config --check`
 already reports `missing` or `content-differs` for every manifest line
-whose `manifest_dest` resolves (`sync-goose-config:84`), so once
+whose `manifest_dest` resolves (`sync-goose-config:110`), so once
 FR-016's mapping exists a hand-edited or absent installed skill file is
 reported as a drift row like any other and makes `--check` non-zero,
 under ENS-GSP-INSTALL-001 FR-005's unchanged logic.
@@ -1132,7 +1132,7 @@ in it.
 **FR-012.** `SKILL.md`'s first instruction, before any entry point is
 chosen, is to establish which `gsp` is in play: read the drift banner
 `gsp` already prints at command start
-(`libexec/gsp-drift:155`, `bin/gsp:3695`) and, if it says the installed
+(`libexec/gsp-drift:160`, `bin/gsp:7687`) and, if it says the installed
 copy is behind `origin/main`, run `sync-goose-config --install` itself
 from a clean checkout of `origin/main`, before relying on any
 behaviour this skill describes — hard rule 5 (FR-009) is what commits
@@ -1240,7 +1240,7 @@ invoking worktree's `origin` remote does not.
 | **FR-019** | `tests/skill` fails on any pointer the code no longer has. |
 
 **FR-019.** A new `tests/skill`, sourced by `tests/run` the way the
-other suites are (`tests/run:32-114`), runs offline against this
+other suites are (`tests/run:176-511`), runs offline against this
 repository's own `skills/` and fails when:
 
 1. a word the skill presents as a `gsp` subcommand is not a command
@@ -1361,13 +1361,13 @@ and this file's dated layers are what move there unedited.
 
 This is the one root-`docs/REFERENCE.md` edit this unit makes, and
 ENS-GSP-CORPUS-001 §0.3's own rule allows it: the section's "two seats
-… alternating round-robin" sentence (`docs/REFERENCE.md:13-15`) is a
+… alternating round-robin" sentence (`docs/REFERENCE.md:36-38`) is a
 line this same change falsifies, it is inside the section the note
 heads, and correcting such a line "is not the phase-2 split". Splitting
 or rewriting the file stays a non-goal (§5).
 
 **One falsified line is left standing, deliberately.** The `Peer` tier
-row (`docs/REFERENCE.md:38`) is falsified by the same change, and
+row (`docs/REFERENCE.md:61`) is falsified by the same change, and
 FR-021 does *not* correct it. That row sits under the `# Goose setup`
 heading, in a dated layer below the section this note heads, and the
 root `docs/REFERENCE.md` is a stack of dated layers with the newest on
@@ -1489,7 +1489,7 @@ file present (§4.11's final case).
   reserves that for its own phase). FR-021's dated note at the top of
   the model-routing section is §0.3's correction case, not the split,
   and no historic section is edited — including the `Peer` tier row at
-  `docs/REFERENCE.md:38`, which this mode falsifies and FR-021 supersedes from
+  `docs/REFERENCE.md:61`, which this mode falsifies and FR-021 supersedes from
   the top instead of correcting in place.
 - A fourth script, or any script that can merge (§0.5).
 - Teaching `sync-goose-config`'s export direction about `skills/`: the
