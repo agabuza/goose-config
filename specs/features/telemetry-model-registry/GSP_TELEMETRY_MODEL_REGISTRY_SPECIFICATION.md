@@ -77,7 +77,7 @@ things and nothing else.
   `qwen2.5-coder:14b`, `granite-agent:latest`, `ornith:9b`,
   `granite4.1:8b`, `qwen3.8-flash`, `qwen3.7-plus`, `qwen3.6-flash`) has
   `sum(total_tokens) - sum(input_tokens+output_tokens) = 0` exactly. The
-  driver is `claude-acp` (config.yaml:54): only its rows populate
+  driver is `claude-acp` (config.yaml:52): only its rows populate
   `total_tokens` independently of `input_tokens`/`output_tokens`, and only
   there does `total_tokens` exceed their sum — the discriminator FR-013
   must use is that inequality, not whether `input_tokens`/`output_tokens`
@@ -140,7 +140,7 @@ things and nothing else.
   `cap-invocations.jsonl`'s last record carries ten keys — `session_id`,
   `recipe`, `title`, `effective_cap`, `source`, `provider`, `status`,
   `turns`, `working_dir` and `recorded_at` — every one of them written
-  by the `append_history` call at libexec/gsp-calibration:722. Not one
+  by the `append_history` call at libexec/gsp-calibration:749. Not one
   of the four carries a
   PR number, a round number or a run id, and Goose's own `usage_ledger`
   — the only token data there is — is keyed by session alone. Cost per
@@ -255,7 +255,7 @@ notional cost with its basis — for the two vendors §2 names,
 the marginal plan rate FR-001 already defines) and the matching
 widening of `libexec/gsp-models`'s strict field list and of
 `tests/telemetry`'s own eight-name registry assertion
-(`tests/telemetry:77-88`), which pins the set independently of the
+(`tests/telemetry:77-94`), which pins the set independently of the
 lint. Out of scope,
 added at v1.0.9: `incidents.log` and `cap-invocations.jsonl` (neither
 carries a row for every attempt, so neither is the row §4.9 widens);
@@ -565,10 +565,10 @@ columns and in this order, exactly the facts it does not already hold:
   9 PR, 10 round, 11 session.
 - `$CACHE/run-<id>.ledger` (bin/gsp:2348), the same six columns,
   appends the same five in the same order.
-- `$CACHE/incidents.log` (`incident()`, bin/gsp:218), six TSV columns
+- `$CACHE/incidents.log` (`incident()`, bin/gsp:390), six TSV columns
   and no recipe among them, appends: 7 run id, 8 command, 9 recipe,
   10 PR, 11 round, 12 session.
-- `$CACHE/cap-invocations.jsonl` (libexec/gsp-calibration:722), a JSON
+- `$CACHE/cap-invocations.jsonl` (libexec/gsp-calibration:749), a JSON
   object already carrying the ten keys §2 enumerates — among them
   `session_id`, `recipe` and `title` — gains the keys `run_id`, `cmd`,
   `pr` and `round`.
@@ -741,7 +741,7 @@ properties bound it:
   these files already has (FR-017), stated rather than engineered away.
 - **At exit, never during a read.** It runs from the exit path, on no
   read-only reporting command (`retro`, `probe`, `usage`, `status`,
-  `fallbacks`, `incidents`, `outbox` — the list bin/gsp:4350 already
+  `fallbacks`, `incidents`, `outbox` — the list bin/gsp:7883 already
   exempts), and is non-fatal: a prune that cannot run leaves every file
   untouched and changes no exit status.
 
@@ -774,12 +774,12 @@ window. No case reads the real `$GSP_CACHE`.
 | **FR-019** | Archive always; `GSP_RETRO` gates only the model retro. |
 | **FR-024** | Empty retro response: no retry; report bounded and kept. |
 
-**FR-019.** `gsp_exit_retro` (bin/gsp:4340-4358) archives the run
+**FR-019.** `gsp_exit_retro` (bin/gsp:7873-7917) archives the run
 ledger and removes it on every exit, whatever `GSP_RETRO` says. Only
 `do_retro` — the model call that writes `$CACHE/retro/<label>.md` —
-stays behind `[[ ${GSP_RETRO:-0} == 1 ]]` (:4347). The archived rows
+stays behind `[[ ${GSP_RETRO:-0} == 1 ]]` (:7898). The archived rows
 carry the command that spent them in `retro_ledger_append`'s column 2
-(:4169-4184) and the correlation fields FR-015 appends, and the per-run
+(:7374-7380) and the correlation fields FR-015 appends, and the per-run
 file is removed only after the archive returns 0, so no row is archived
 twice and none is lost. ENS-GSP-HARD-001 FR-021 is unchanged in
 substance: the retrospective is still opt-in and still fires only at
