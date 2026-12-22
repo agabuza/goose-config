@@ -75,10 +75,10 @@ and decides nothing new.
 ### 0.3 The lens targets unowned MUSTs and duplication
 
 Two existing rules bound the new reviewer check, and neither is
-negotiable here. `recipes/spec-research.yaml:76-80` states that a
+negotiable here. `recipes/spec-research.yaml:108-112` states that a
 decision the requester stated is settled and is not reopened — "do not
 research whether they should have made it".
-`recipes/spec-review.yaml:252-254` lists, under WHAT NOT TO REPORT, "a
+`recipes/spec-review.yaml:261-262` lists, under WHAT NOT TO REPORT, "a
 rule you dislike that is consistent and satisfiable". ENS-WORKFLOW-001
 FR-018 makes a finding against an `accepted` record an OWNER item by
 definition, never MAJOR.
@@ -290,9 +290,9 @@ its own skeleton does not name.
 **Neither copy has either new section, and no recipe asks for either.**
 Searching all 29 recipes for `alternativ`, `risks`, `failure mode`,
 `already does`, `duplicat` and `reinvent` yields five lines, none of
-them a prompt for any of the three: `recipes/docs.yaml:34`,
+them a prompt for any of the three: `recipes/docs.yaml:38`,
 `recipes/spec-author.yaml:104`, `recipes/spec-author.yaml:126`,
-`recipes/spec-write.yaml:146` and `recipes/intake.yaml:28`.
+`recipes/spec-write.yaml:168` and `recipes/intake.yaml:28`.
 
 **The sections are absent here and ad hoc next door — a correction.**
 The problem statement says new specifications have no "Alternatives
@@ -317,19 +317,19 @@ Five of the corpus's 42 decision records do the same. None of the eight
 is findable from a heading, and none names who rejected the option.
 
 **The reviewer is explicitly told not to look.**
-`recipes/spec-review.yaml:252-254`: "WHAT NOT TO REPORT: prose style,
+`recipes/spec-review.yaml:261-262`: "WHAT NOT TO REPORT: prose style,
 section order, a rule you dislike that is consistent and satisfiable".
 A speculative MUST with no consumer is consistent and satisfiable, so
 nothing in the current check list reaches it. The checks run a..e
-(`recipes/spec-review.yaml:216`, `:219`, `:221`, `:224`, `:229`); there
+(`recipes/spec-review.yaml:202`, `:205`, `:207`, `:210`, `:215`); there
 is no f.
 
 **The `constitution` parameter is the pattern to copy, and it is one
-function and five call sites.** `bin/gsp:2316` defines
-`constitution_text()`; `bin/gsp:4646`, `:4958`, `:5796`, `:6057` and
-`:6539` pass its output as `--params constitution=`. The two call sites
-this unit extends are `bin/gsp:5192` (`gsp define` → `spec-write`) and
-`bin/gsp:5702` (`gsp specnew` → `spec-draft`).
+function and five call sites.** `bin/gsp:4238` defines
+`constitution_text()`; `bin/gsp:9059`, `:9617`, `:11053`, `:11366` and
+`:12684` pass its output as `--params constitution=`. The two call sites
+this unit extends are `bin/gsp:9863` (`gsp define` → `spec-write`) and
+`bin/gsp:10920` (`gsp specnew` → `spec-draft`).
 
 **A new interpolation cannot go in `instructions:`.** ENS-GSP-HYG-001
 FR-006 requires the `instructions:` block to be static, and
@@ -345,7 +345,7 @@ libexec/models.json` reports "29 recipe(s) clean".
 
 **Nothing under `recipes/` that is not `*.yaml` is installed today.**
 `libexec/gsp-recipe-sync:86` skips any name not ending `.yaml`, and
-`sync-goose-config:206` and `:213` glob `*.yaml` on the export side.
+`sync-goose-config:225` and `:232` glob `*.yaml` on the export side.
 Measured: `~/.config/goose/recipes` holds 87 files and **no
 subdirectory**, while this repository's `recipes/` has one today
 (`schemas/`) and two after this unit.
@@ -358,16 +358,16 @@ run time, and the installed `gsp` at `~/.local/bin/gsp` has no
 repository beside it.
 
 **The manifest route has three places to touch, and one fails loudly if
-missed.** `sync-goose-config:60-70` (`manifest_dest`) maps three
+missed.** `sync-goose-config:71-84` (`manifest_dest`) maps three
 families and returns non-zero for anything else, so an unmapped
 manifest line is silently skipped by both `--install`
-(`sync-goose-config:159`) and `--check` (`sync-goose-config:95`).
-`sync-goose-config:71-78` (`manifest_mode`) returns 755 under
+(`sync-goose-config:174`) and `--check` (`sync-goose-config:110`).
+`sync-goose-config:85-97` (`manifest_mode`) returns 755 under
 `skills/*/scripts/`, 644 for `*.md` and `*.json`, 755 otherwise — so a
 `*.md` line already gets the right mode with no change.
-`tests/install:447-506` derives the expected `INSTALL.md` block from the
+`tests/install:452-517` derives the expected `INSTALL.md` block from the
 manifest by the same rules and **raises** on an unmapped line
-(`tests/install:461`, `raise SystemExit("unmapped manifest line: %r")`).
+(`tests/install:470`, `raise SystemExit("unmapped manifest line: %r")`).
 A manifest line added without extending that checker therefore reds
 `bash tests/run` at once rather than drifting quietly.
 
@@ -391,7 +391,7 @@ base commit.
 **Nothing in the sequence asks whether a document says what the owner
 meant; every recipe that reads one compares it against something
 else.** `recipes/spec-review.yaml` is handed nine parameters
-(`recipes/spec-review.yaml:124-167`) — the constitution, the reading
+(`recipes/spec-review.yaml:122-173`) — the constitution, the reading
 pack, the decisions register, the prior findings — and judges the
 document against them. `recipes/spec-verify.yaml` takes two
 (`recipes/spec-verify.yaml:124-131`) and checks the document's factual
@@ -425,20 +425,20 @@ it.
 **A cloud command whose whole output is one cache file and its path is
 an existing shape, twice over.** `gsp research` writes
 `$CACHE/brief-<slug>.md` and prints the path before and after the run
-(`bin/gsp:5572-5578`), slugging its own name at `bin/gsp:5570-5571`.
+(`bin/gsp:10340-10346`), slugging its own name at `bin/gsp:10338-10339`.
 `gsp verify` runs a read-only recipe and captures to
-`$CACHE/verify-<doc>.md` (`bin/gsp:5581-5600`). `CACHE` is
+`$CACHE/verify-<doc>.md` (`bin/gsp:10349-10380`). `CACHE` is
 `${GSP_CACHE:-$HOME/.cache/gsp}` (`bin/gsp:16`). Neither command posts
 anything, and neither appears on any round or posting path.
 
 **Only one route makes a round, and it is a GitHub write.**
-`post_review` (`bin/gsp:2099-2122`) publishes through
-`libexec/gsp-review-io` at `bin/gsp:2115`, stamped `GSP_MARK`
-(`bin/gsp:2080`); `review_rounds_posted` counts reviews carrying that
-mark (`bin/gsp:2094-2097`) and `rounds_done` counts
-`## Round <n> addressed` comments (`bin/gsp:2068-2072`). The three
-`gh pr comment` writes in `bin/gsp` are `:531` (the fixer's round
-comment) and `:6424`/`:6596` (the two `--reopen` notices). A command
+`post_review` (`bin/gsp:3977-4018`) publishes through
+`libexec/gsp-review-io` at `bin/gsp:4010`, stamped `GSP_MARK`
+(`bin/gsp:3958`); `review_rounds_posted` counts reviews carrying that
+mark (`bin/gsp:3972-3975`) and `rounds_done` counts
+`## Round <n> addressed` comments (`bin/gsp:3946-3949`). The three
+`gh pr comment` writes in `bin/gsp` are `:745` (the fixer's round
+comment) and `:12531`/`:12752` (the two `--reopen` notices). A command
 that calls none of these cannot be counted as a round by any of them.
 
 **`_verdict_schema_recipe` is a closed list, so a new recipe is read as
@@ -448,9 +448,9 @@ reaches none of ENS-GSP-VERD-001's extraction path and no verdict is
 expected of it (FR-014).
 
 **The economy rung on the checking vendor exists and is served.**
-`libexec/models.json:20-28` carries `chatgpt_codex/gpt-5.6-luna` with
+`libexec/models.json:34-49` carries `chatgpt_codex/gpt-5.6-luna` with
 `"tier": "ECONOMY"` and `"served_on_plan": true`, which is what
-`libexec/gsp-recipe-lint:234-246` (ENS-GSP-HYG-001 FR-005) requires of
+`libexec/gsp-recipe-lint:248-260` (ENS-GSP-HYG-001 FR-005) requires of
 a pin. `recipes/crosscheck.yaml:8` and `recipes/specscan.yaml:8` are
 the two precedents for `extensions: []` — a recipe with no tools at
 all, which is the strongest available form of "the document and
@@ -485,7 +485,7 @@ loop over `git -C "$MAIN" worktree list --porcelain` (`:3981-3986`)
 that tests `[[ -r $wt/$1 ]]` — the id joined to the worktree root as if
 it were a relative path. An id is never a relative path, so that test
 fails in every worktree, every time, and the loop finds nothing a
-header match (`spec_id_of`, `:3877-3883`) would have. The final failure
+header match (`spec_id_of`, `:6133-6138`) would have. The final failure
 message (`:3995-3996`) is unconditional on the argument's shape —
 `tried it as given, under $ORIGPWD, under $MAIN$idx_tried, and every
 registered worktree` prints whether the argument was an id or a path,
@@ -505,9 +505,9 @@ the document was committed in that branch's own, already-registered
 worktree.
 
 **No incident is written when `resolve_spec` dies.** Neither `die`
-call inside it (`:3989-3994`, `:3995-3996`) is preceded by a call to
-`incident()` (`bin/gsp:297-305`), unlike every other failure class the
-comment at `bin/gsp:293-295` lists, or the three kinds later units
+call inside it (`:6592-6597`, `:6598-6599`) is preceded by a call to
+`incident()` (`bin/gsp:390-398`), unlike every other failure class the
+comment at `bin/gsp:386-388` lists, or the three kinds later units
 added to it (`round-cap`, `refusal`, `review`). A resolution failure is
 therefore invisible to `gsp incidents` and to retro, however many times
 it recurs.
@@ -689,8 +689,8 @@ reverse (ENS-WORKFLOW-001 FR-020).
   grades. *Rejected by owner* (OD-GSP-SPECQ-001-002: no new severity
   class; FR-011 row 2).
 - **Grade "should this feature exist".**
-  `recipes/spec-review.yaml:252` and
-  `recipes/spec-research.yaml:76-80`: the owner's design choices are not
+  `recipes/spec-review.yaml:261` and
+  `recipes/spec-research.yaml:108-112`: the owner's design choices are not
   defects. *Rejected by owner.*
 - **Apply the two-section check to every document, not only to ones a
   PR creates.** It would open every legacy document in both corpora as
@@ -1048,8 +1048,8 @@ the file neither lane halts at that gate.
 `gsp specnew` lane's `spec-draft` invocation each carry one further
 `--params skeleton="<the resolved text>"`, resolved once per lane. No
 other recipe invocation in `bin/gsp` carries the parameter. At this
-specification's base commit those two call sites are `bin/gsp:5192` and
-`bin/gsp:5702`, beside the five that already pass
+specification's base commit those two call sites are `bin/gsp:9863` and
+`bin/gsp:10920`, beside the five that already pass
 `--params constitution=`; the requirement is on the two lanes'
 invocations, not on those line numbers.
 *Acceptance:* `tests/specq` asserts, with `goose` replaced by a shim
@@ -1189,7 +1189,7 @@ destinations, the `**Version:**` line and the `**History:**` line.
 
 **FR-010.** `recipes/spec-research.yaml`'s `prompt:` block gains one
 heading, `## Simpler alternatives and reuse`, among the existing eight
-(`recipes/spec-research.yaml:124-152`), and its `instructions:` block
+(`recipes/spec-research.yaml:142-178`), and its `instructions:` block
 gains a static paragraph saying what belongs under it. It carries three
 lists and no verdict:
 
@@ -1207,7 +1207,7 @@ lists and no verdict:
 The heading **lists; it does not decide.** The researcher does not
 recommend an alternative, does not rank the three lists, and does not
 reopen a decision the requester stated —
-`recipes/spec-research.yaml:76-80` already forbids the last of these and
+`recipes/spec-research.yaml:108-112` already forbids the last of these and
 this heading does not weaken it. Where a list is empty the heading says
 so in one line rather than being omitted, because an omitted heading and
 an empty one are different facts and the drafter has to tell them apart.
@@ -1420,7 +1420,7 @@ requirements; the recipe's prose is the implementer's
    renders parameters before parsing the YAML, §2). The recipe declares
    no `reading` parameter, no `constitution`, no `decisions`, no
    `brief` and no `pr`; it does not cite `gsp reading pack`; and it is
-   not added to `tests/run:636-640`'s closed list of recipes that must.
+   not added to `tests/run:1025-1029`'s closed list of recipes that must.
 2. **No tools.** `extensions: []`, the form `recipes/crosscheck.yaml:8`
    and `recipes/specscan.yaml:8` already take. A paraphraser that can
    read the repository is no longer reading the document alone, and one
@@ -1431,14 +1431,14 @@ requirements; the recipe's prose is the implementer's
 3. **Economy tier on the checking vendor.**
    `goose_provider: chatgpt_codex`, `goose_model: gpt-5.6-luna`,
    `temperature: 0.0` — `"tier": "ECONOMY"` and
-   `"served_on_plan": true` at `libexec/models.json:20-28`, which is
-   what `libexec/gsp-recipe-lint:234-246` requires of a pin. The
+   `"served_on_plan": true` at `libexec/models.json:34-49`, which is
+   what `libexec/gsp-recipe-lint:248-260` requires of a pin. The
    `description:` names no model or provider other than this pin
    (ENS-GSP-HYG-001 FR-004).
 4. **Four output headings, in this order, and no verdict.**
    `What this requires`, `What it says exists today`,
    `Sections I could not paraphrase`, `Undefined project-specific
-   terms`. The recipe carries no `response:` block: `bin/gsp:1419-1424`
+   terms`. The recipe carries no `response:` block: `bin/gsp:2170-2175`
    is a closed list of the four recipes whose output is parsed as
    verdict JSON, this is not one of them, and so the output is prose
    that reaches none of ENS-GSP-VERD-001's extraction path (FR-014).
@@ -1454,7 +1454,7 @@ requirements; the recipe's prose is the implementer's
    under the fourth heading only when it is specific to this project —
    a document id, a path, a command, a role name, a repository noun —
    and never because it is a term of art the reader could look up.
-7. **Three phrases it may not contain.** `tests/run:641` fails the gate
+7. **Three phrases it may not contain.** `tests/run:1030` fails the gate
    on any recipe matching `Open the exact range with`,
    `read line RANGES not whole files` or
    `Read the specification end to end`. The third is the natural way to
@@ -1484,31 +1484,31 @@ exits 0 reporting 30 clean recipes; and that no line exceeds 80 columns
 
 1. **It resolves exactly one document.** A numeric argument is a PR:
    the document is `gh pr view <pr> --json files` filtered through
-   `governing_specs` (`bin/gsp:2995-3000`), first match — the same
-   resolution `bin/gsp:3994` and `:5197` already perform. A
+   `governing_specs` (`bin/gsp:6064-6069`), first match — the same
+   resolution `bin/gsp:8268` and `:9870` already perform. A
    non-numeric argument is a path or a document id, resolved by
-   `resolve_spec` (`bin/gsp:3081`). A PR whose diff touches no
+   `resolve_spec` (`bin/gsp:10421`). A PR whose diff touches no
    specification, and an argument that resolves to nothing, each exit
    non-zero saying which, before anything is written.
 2. **It writes `$GSP_CACHE/paraphrase-<id>.md` and prints that path.**
    `<id>` is the document's own `**Specification ID:**` as
-   `spec_id_of` reads it (`bin/gsp:3002-3007`), lower-cased with every
+   `spec_id_of` reads it (`bin/gsp:6133-6138`), lower-cased with every
    run of non-alphanumerics collapsed to a single `-` — the slug rule
-   `bin/gsp:5570-5571` already uses — so the same document reached
+   `bin/gsp:10338-10339` already uses — so the same document reached
    through its PR and through its path writes one file
    (OD-GSP-SPECQ-001-005). A document that states no id falls back to
    `pr<N>` for the PR form and to the file's base name for the other.
    `CACHE` is `${GSP_CACHE:-$HOME/.cache/gsp}` (`bin/gsp:16`).
 3. **The wrapper writes the file; the agent cannot.** The lane captures
    the run's output to that path, the way `gsp verify` captures to
-   `$CACHE/verify-<doc>.md` (`bin/gsp:5588`). The recipe has no tools
+   `$CACHE/verify-<doc>.md` (`bin/gsp:10356`). The recipe has no tools
    (FR-016 item 2) and therefore no `outfile` parameter: `gsp
    research`'s shape, where the model writes its own file
-   (`bin/gsp:5576`), is neither available here nor wanted (§4). This is
-   the house asymmetry `bin/gsp:2077-2079` already states for reviews
+   (`bin/gsp:10344`), is neither available here nor wanted (§4). This is
+   the house asymmetry `bin/gsp:3955-3957` already states for reviews
    — the agent reports, the wrapper writes.
 4. **A run that produces nothing fails loudly.** An empty or missing
-   file exits non-zero naming the path, the way `bin/gsp:5577` already
+   file exits non-zero naming the path, the way `bin/gsp:10345` already
    does for the research brief. A document too large for the pin's
    context fails as a context failure through the existing ladder
    classification and writes no file, so a truncated paraphrase is
@@ -1585,15 +1585,15 @@ filter's own behaviour is ENS-GSP-INDEP-001's to test
 and no surface gains anything else:
 
 1. **`bin/gsp`'s usage table.** `SUBCMD_USAGE[paraphrase]`
-   (`bin/gsp:120`), its first line beginning `usage: gsp paraphrase`,
+   (`bin/gsp:251`), its first line beginning `usage: gsp paraphrase`,
    and `subcmd_help paraphrase "${1:-}"` as the subcommand's first
    statement — before any cache write, `gh` call or model call
-   (`bin/gsp:167-174`).
-2. **`gsp help`.** One row beside `gsp verify`'s (`bin/gsp:6731`),
+   (`bin/gsp:357-364`).
+2. **`gsp help`.** One row beside `gsp verify`'s (`bin/gsp:12912`),
    naming the `<pr|spec>` argument form, that the output is a file
    under `$GSP_CACHE`, and that nothing is posted.
 3. **`docs/REFERENCE.md`.** One line in the `## Commands` block beside
-   `gsp verify`'s (`docs/REFERENCE.md:450`).
+   `gsp verify`'s (`docs/REFERENCE.md:539`).
 4. **The operator skill.** One row in
    `skills/gsp-operator/references/pointers.md`'s "Read it from"
    table, pointing the owner's plain-language read of a document at
@@ -1652,12 +1652,12 @@ one case asserting the real tree passes every check.
 **FR-022.** `resolve_spec` takes an optional second argument, a branch
 name: `resolve_spec <path|id> [branch]`. When the first argument is a
 document id — the same shape the existing index lookup already tests,
-`${1,,} == ens-*` (`bin/gsp:3966`) — resolution is no longer limited to
+`${1,,} == ens-*` (`bin/gsp:6604`) — resolution is no longer limited to
 $MAIN's prebuilt index. For every git worktree `$MAIN` has registered
 (`git -C "$MAIN" worktree list --porcelain`, which already lists $MAIN
 itself as its own first entry), `resolve_spec` finds the specification
 document under that worktree whose own header states the id — the
-same header `spec_id_of` (`bin/gsp:3878`) already reads,
+same header `spec_id_of` (`bin/gsp:6133`) already reads,
 `**Specification ID:**` or `**Document ID:**` — and returns the first
 such match in this order:
 
@@ -1690,7 +1690,7 @@ first worktree's path on a repeated run.
 
 **FR-023.** A path argument's search order is unchanged: as given,
 under `$ORIGPWD`, under `$MAIN`, then every registered worktree joined
-to the same relative path (`bin/gsp:3959-3961`, `:3982-3986`) — the
+to the same relative path (`bin/gsp:6622-6624`, `:3982-3986`) — the
 order FR-022 does not touch. A branch argument passed to
 `resolve_spec` has no effect on a path argument's resolution or order;
 it is consulted only when the first argument is read as a document id
@@ -1703,7 +1703,7 @@ file at the same relative path, that `resolve_spec <path>` returns the
 **FR-024.** `resolve_spec`'s failure message names each place it
 actually searched exactly once, and states whether the argument was
 read as a document id or as a path, before the `it is not on
-origin/$base either` observation it already carries (`bin/gsp:3989-3996`):
+origin/$base either` observation it already carries (`bin/gsp:6592-6599`):
 
 - For a path argument, the places are "as given", `$ORIGPWD`, `$MAIN`
   and "every registered worktree". `$ORIGPWD` and `$MAIN` are two
@@ -1729,9 +1729,9 @@ path and never claims the id-only places were tried.
 
 **FR-025.** Every exit `resolve_spec` takes through `die` — the
 "exists on origin/$base but in no checkout" branch and the final
-"cannot read spec" branch (`bin/gsp:3989-3996`) — first writes exactly
+"cannot read spec" branch (`bin/gsp:6592-6599`) — first writes exactly
 one row to `incidents.log` through the existing `incident()` helper
-(`bin/gsp:297-305`), the same tab-separated shape every other incident
+(`bin/gsp:390-398`), the same tab-separated shape every other incident
 uses: kind `spec`, subject the argument as given (with the branch name
 appended when one was named), result `unresolved`, and a detail
 carrying the same places FR-024's message names and whether the
@@ -1739,7 +1739,7 @@ argument was read as an id or a path. Exactly one row per failing
 `resolve_spec` invocation, never one per place tried (§4), so a caller
 that retries the same unresolvable argument is not disguised as a
 storm of distinct incidents. The row is written before `die`'s own
-`exit 1` (`bin/gsp:157`) ends the process.
+`exit 1` (`bin/gsp:161`) ends the process.
 
 This makes an unresolved spec a visible incident to `gsp incidents`
 and to retro and metrics, the way a quota halt, a gate failure or a
@@ -1939,7 +1939,7 @@ never on this PR's:
   each asserted by `tests/specq`.
 - **New documents a PR creates that can lack either section without
   anything saying so.** Before: all of them; the reviewer is told not to
-  look (`recipes/spec-review.yaml:252-254`). Target: 0, via one line in
+  look (`recipes/spec-review.yaml:261-262`). Target: 0, via one line in
   the record finding check e already produces (FR-011 row 3).
 - **Steps in the sequence that read a finished document with no reading
   pack and no context beyond the document.** Before: 0 — every recipe
