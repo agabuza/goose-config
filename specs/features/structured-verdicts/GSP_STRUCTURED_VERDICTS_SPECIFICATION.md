@@ -40,7 +40,7 @@ model's free-text markdown with `grep -qE '^[[:space:]]*`?READY'` (seven call
 sites, enumerated in §2) and a second regex, `is_decide()`, matched against
 whatever word the model happened to write after "## Verdict". Nothing
 validates the model actually produced a verdict line at all: the one guard
-that exists (bin/gsp:2900) checks for the *heading* `## Verdict`, not for a
+that exists (bin/gsp:9116) checks for the *heading* `## Verdict`, not for a
 non-empty line under it, so a round whose body is blank after that heading is
 written to disk, read back by every grep above, and is **indistinguishable
 from a round that is still working through real findings** — neither state
@@ -66,21 +66,21 @@ repository uses it yet.
   `if grep -qE '^[[:space:]]*`?READY' "$ff"; then`. The first six have an
   `is_decide` check before this grep; `loop)` checks it afterwards.
   `pr-review` and `spec-review` share every one of these consumers:
-  `specreview)` (bin/gsp:4055-4064) is a thin wrapper that `exec`s into
+  `specreview)` (bin/gsp:11383-11465) is a thin wrapper that `exec`s into
   the same `review)` block pr-review uses, with
   `GSP_REVIEW_RECIPE=spec-review`.
 - **`is_decide()`'s own comment documents a prior prose-matching failure**
-  (bin/gsp:1384-1391): "Matching the word anywhere misfired on findings that
+  (bin/gsp:4092-4099): "Matching the word anywhere misfired on findings that
   quote a register state such as 'DECIDED' (ensans #139 round 1 stopped with
   its budget unspent)." The fragility issue #28 complains about has already
   cost one full round on a real PR, by this file's own account, for a
   near-miss of the exact failure class the problem statement describes.
 - **The empty-verdict gap, precisely**: the `review)` block's own die-guard
-  (bin/gsp:2900: `if ! grep -q '## Verdict' "$tmp"; then ... die ...`) only
+  (bin/gsp:9116: `if ! grep -q '## Verdict' "$tmp"; then ... die ...`) only
   checks for the `## Verdict` *heading* — a round whose model output is
   `## Verdict\n\n## Findings\n...` (heading present, body blank) passes this
   guard, is written to `$out`, and is read back by `last_verdict()`
-  (bin/gsp:1672-1680), whose own `awk` finds no non-blank line and returns an
+  (bin/gsp:5703-5722), whose own `awk` finds no non-blank line and returns an
   empty string — silently, with no incident. Every downstream
   `grep -qE '^[[:space:]]*`?READY'` call site then behaves exactly as it
   would for a legitimate, substantive `ISSUES: n` round: it is not READY, so
@@ -94,19 +94,19 @@ repository uses it yet.
 - **`spec-verify` has a different verdict vocabulary entirely**
   (recipes/spec-verify.yaml:116-120): `CLEAN` or `DRIFT: <n>`, with per-claim
   verdicts `MATCHES`/`DRIFTED`/`UNSUPPORTED`/`UNCHECKABLE`
-  (recipes/spec-verify.yaml:64). Its one consumer, `specnew)` at
+  (recipes/spec-verify.yaml:169). Its one consumer, `specnew)` at
   `bin/gsp:3742`, only warns; the `verify)` block itself
-  (bin/gsp:3624-3637) runs the recipe and writes the output file with no
+  (bin/gsp:10349-10390) runs the recipe and writes the output file with no
   verdict check of its own. §0.1 is this fact's direct consequence.
 - **`gsp ready` persists nothing and is parsed by nothing.**
   `recipes/ready.yaml:80-86` defines a `Condition | Verdict | Evidence` table
   plus a `Report ready: YES`/`NO` line; the `ready)` block
-  (bin/gsp:4093-4134) runs it via `goose_run ready ...` and streams the
+  (bin/gsp:12178-12260) runs it via `goose_run ready ...` and streams the
   result straight to the terminal. No file is ever written, and no grep
   anywhere in `bin/gsp` or `recipes/*.yaml` matches "Report ready" — this
   recipe's output is 100% human-read today, not merely unreliable.
 - **`NEEDS_FRONTIER` is not one of these four recipes' vocabulary.** It
-  appears only in `recipes/spec-author.yaml:54,71`, as text that recipe emits
+  appears only in `recipes/spec-author.yaml:78,88`, as text that recipe emits
   as a decision packet; `grep -rn "NEEDS_FRONTIER" bin/gsp` returns nothing,
   and none of pr-review/spec-review/spec-verify/ready currently has any
   concept matching it.
@@ -128,9 +128,9 @@ repository uses it yet.
   format (not `--output-format json`) — the extraction mechanism this unit
   relies on (§4.3) works without that flag; the flag is additional
   insurance, not a precondition (§4.2 FR-009).
-- **The existing `goose_run` wrapper** (bin/gsp:977-1224) invokes `goose run
+- **The existing `goose_run` wrapper** (bin/gsp:2813-3884) invokes `goose run
   --no-session --recipe "$recipe" ... 2>&1 | tee "$raw"` at two call sites
-  (bin/gsp:1137-1141, 1143-1147) with no `--output-format` flag today; `$raw`'s
+  (bin/gsp:3455-3459, 3462-3466) with no `--output-format` flag today; `$raw`'s
   full capture is unaffected by the narration-trimming `awk` further down
   the same pipeline (that `awk` only reshapes what prints to the terminal).
 - **A partial "render from structure" precedent already exists.**
@@ -145,24 +145,24 @@ repository uses it yet.
 - **`libexec/gsp-case` (ENS-GSP-CONT-001, already merged on this branch)
   already derives a stable-id findings/decisions ledger by regex-parsing
   these same round files** (`libexec/gsp-case:1-45`, `parse_round()` at line
-  119, `round_files()` globbing `pr%d-round*.md` at line 183). It is the
+  171, `round_files()` globbing `pr%d-round*.md` at line 270). It is the
   direct, natural integration point for this unit's structured per-round
   output (§4.4 FR-017) — not a document this unit edits (per the standing
   instruction against modifying an earlier unit's specification), but code
   this unit may extend.
 - **`tests/` is a flat directory, not nested.** `tests/continuity`,
   `tests/hardening`, `tests/telemetry` are plain files sourced by
-  `tests/run`, which stops at its first failure (`tests/run:17-27`); there is
+  `tests/run`, which stops at its first failure (`tests/run:173-188`); there is
   no `tests/continuity/` subdirectory. A new suite for this unit is one more
   flat file, `tests/verdicts`, sourced the same way.
 - **A stripped verdict-schema recipe's prompt never states the envelope
-  shape it still owes.** `_acp_strip_recipe` (bin/gsp:1840) and
-  `_strip_response_recipe` (bin/gsp:1878) remove each of the four recipes'
-  `response:` key for a `claude-acp` rung (bin/gsp:2611-2629) — and since
+  shape it still owes.** `_acp_strip_recipe` (bin/gsp:2195) and
+  `_strip_response_recipe` (bin/gsp:2320) remove each of the four recipes'
+  `response:` key for a `claude-acp` rung (bin/gsp:3301-3319) — and since
   OD-GSP-SKILL-001-008 made Claude the first checker tried for every
   checking role, this stripped path is the default call shape, not a
   fallback. All four prompts lean on the removed schema alone:
-  `recipes/pr-review.yaml:252`, `recipes/spec-review.yaml:268`,
+  `recipes/pr-review.yaml:253`, `recipes/spec-review.yaml:268`,
   `recipes/spec-verify.yaml:219` and `recipes/ready.yaml:190` each read
   some form of "Populate the structured response — the schema
   [fixes/enforces] the shape" and say nothing further about what that
@@ -170,7 +170,7 @@ repository uses it yet.
   storefront spec PR: `claude-acp`/`claude-opus-5[1m]` returned a
   well-formed fenced JSON verdict on 6 of 6 attempts, missing only
   `schema_version`; `libexec/gsp-verdict`'s own message ("missing
-  required key 'schema_version'", gsp-verdict:65) rejected each one,
+  required key 'schema_version'", gsp-verdict:78) rejected each one,
   every rung failed, and a finished review carrying six blocking
   findings was discarded. FR-011 did exactly what it is specified to
   do — halting on an invalid envelope — against a model that would have
@@ -208,10 +208,10 @@ repository uses it yet.
   this variance is already paid in rounds, not merely in reviewer prose.
 - **One file, read once per run, handed to many recipes as a prompt param is
   already live, not new architecture.** `prose_rule_text()`
-  (bin/gsp:3619-3622) reads `recipes/PROSE_RULE.md` once per process;
+  (bin/gsp:4303-4306) reads `recipes/PROSE_RULE.md` once per process;
   `goose_run` appends it as a `prose_rule` param at one call site
-  (bin/gsp:2361), gated by the `PROSE_RECIPES` allowlist
-  (bin/gsp:3626-3628) and `prose_recipe()` (bin/gsp:3629-3633).
+  (bin/gsp:2852), gated by the `PROSE_RECIPES` allowlist
+  (bin/gsp:4310-4312) and `prose_recipe()` (bin/gsp:4313-4317).
   `PROSE_RECIPES` already names `pr-review`, `spec-review`,
   `pr-review-amendment` and `spec-review-amendment` among ten writing
   roles — this unit's rubric load is the identical pattern, narrowed to its
@@ -345,7 +345,7 @@ shape back out.
 **FR-003.** A `decisions[]` item:
 
     {"id": "D1", "question": "...", "options": ["merge as-is", "hold"],
-     "default_taken": "merge as-is", "where": "bin/gsp:91"}
+     "default_taken": "merge as-is", "where": "bin/gsp:95"}
 
 The problem statement's own shorthand lists `{id, question, options}`;
 `default_taken` is added here because the current OWNER-finding format
@@ -458,13 +458,13 @@ carries the three conditions per FR-004. `version:` increased.
 rendered output still ends with the fixed "Merging is the user's call
 (section 5)" sentence.
 
-**FR-009.** `goose_run` (bin/gsp:977-1224) gains a capability probe,
+**FR-009.** `goose_run` (bin/gsp:2813-3884) gains a capability probe,
 `goose_supports_output_format()` — checked once per process (cached), by
 testing whether `goose run --help`'s output lists `--output-format` among
 its flags (true for the installed 1.47.0 baseline, confirmed in §2). When
 true, and only for an invocation of one of the four recipes in scope here,
 `goose_run` passes `--output-format json` and captures stdout and stderr
-**separately** (not merged via `2>&1` as today, bin/gsp:1137-1141/1143-1147).
+**separately** (not merged via `2>&1` as today, bin/gsp:3455-3459/3462-3466).
 It then makes `$raw` by appending stderr to stdout solely for `classify_out`
 and the existing rung ladder; the pristine stdout capture remains the input
 to FR-010, so diagnostics cannot corrupt its JSONL stream. When the probe is
@@ -482,7 +482,7 @@ capture and the latter's does not, with the surrounding retry/fallback
 behaviour (classify_out, rung iteration) identical in both cases — this
 unit changes capture, never the ladder.
 
-**FR-018.** When `_strip_response_recipe` (bin/gsp:1878) produces the
+**FR-018.** When `_strip_response_recipe` (bin/gsp:2320) produces the
 `claude-acp` copy of one of the four recipes in scope, it appends one
 new section to that copy's `prompt:` block — safe to extend this way
 because `prompt:` is already the last top-level key in all four recipe
@@ -552,7 +552,7 @@ or it lacks `verdict`/`blocking_count`/`findings`/`decisions`/`coverage`, or
 `NOT READY`, not as `READY`, and not silently retried as if the round were
 merely still in progress (closing exactly the gap in §2's evidence). An
 `incident verdict-invalid <subject> <result> <detail>` is recorded (the
-existing `incident` function, bin/gsp:115-119, same convention as `incident
+existing `incident` function, bin/gsp:390-398, same convention as `incident
 retro ... empty`), and the calling command stops before anything downstream
 acts on the absent verdict — `die` in the single-round `review)`/`verify)`/
 `ready)` blocks, which exit 5 for this incident (distinct from `die`'s 1,
@@ -612,14 +612,14 @@ when no JSON sidecar exists for that round (the single rule FR-016 and
 FR-017 also use for "is this an old round," per the explicit backward-
 compatibility requirement — no version stamp or schema-version check is
 needed: presence of the `.json` file alone is the signal):
-- `is_decide()` (bin/gsp:1392-1395): when `pr$pr-round$r.json` exists, its
+- `is_decide()` (bin/gsp:4111-4121): when `pr$pr-round$r.json` exists, its
   `verdict` field equalling `"NOT READY - DECIDE"` replaces both regex
   branches. A READY verdict is never a packet — nothing blocking
   survives, so there is nothing for the owner to decide — so an older
   round's `"READY - DECIDE"` reads as READY here and in
   `verdict_is_ready`. The markdown fallback requires the `ISSUES: <n>`
   form for that same reason.
-- `last_verdict()` (bin/gsp:1672-1680): reads `.verdict` when the JSON is
+- `last_verdict()` (bin/gsp:5703-5722): reads `.verdict` when the JSON is
   present and maps it explicitly — `READY` -> `READY`; `READY - DECIDE` ->
   `READY - DECIDE`; `NOT READY` -> `ISSUES: <blocking_count>`; `NOT READY -
   DECIDE` -> `ISSUES: <blocking_count> - DECIDE` — so a DECIDE verdict with
@@ -648,7 +648,7 @@ packet then exit 3. A ninth fixture (a JSON-backed round whose JSON FR-011
 would reject) asserts the call site is never reached because the earlier halt
 fired.
 
-**FR-015.** The `ready)` block (bin/gsp:4093-4134) writes
+**FR-015.** The `ready)` block (bin/gsp:12178-12260) writes
 `$CACHE/pr$pr-ready.json` and, via FR-013, `$CACHE/pr$pr-ready.md` — files
 that do not exist today (§2: `ready`'s output is currently ephemeral stdout
 only). It prints FR-013's rendered markdown to stdout as well as writing the
@@ -723,14 +723,14 @@ either breaking ENS-GSP-CONT-001's existing id-matching test suite in
 
 **FR-019.** A new file, `recipes/SEVERITY_RUBRIC.md`, is the one copy of the
 severity rubric text, read once per process by a new `severity_rubric_text()`
-(mirroring `prose_rule_text()`, bin/gsp:3619-3622, the same never-fatal
+(mirroring `prose_rule_text()`, bin/gsp:4303-4306, the same never-fatal
 fallback when the file is unreadable). `goose_run` appends it as a
 `severity_rubric` param at one call site adjacent to the one `prose_rule`
-already uses (bin/gsp:2361), gated by a new `SEVERITY_RECIPES` allowlist —
+already uses (bin/gsp:2852), gated by a new `SEVERITY_RECIPES` allowlist —
 `pr-review`, `spec-review`, `pr-review-amendment`, `spec-review-amendment`,
 the exact four the problem statement names, not `PROSE_RECIPES`' wider ten
 — and a new `severity_recipe()` membership test, following
-`prose_recipe()`'s own pattern (bin/gsp:3626-3633). Each of the four
+`prose_recipe()`'s own pattern (bin/gsp:4310-4317). Each of the four
 recipes' own hand-written SEVERITY block (`recipes/pr-review.yaml`:228-240,
 `recipes/spec-review.yaml`'s "SEVERITY - one test…" block, and both
 amendment recipes' "SEVERITY, BUNDLING, OWNER…" abbreviated restatement) is

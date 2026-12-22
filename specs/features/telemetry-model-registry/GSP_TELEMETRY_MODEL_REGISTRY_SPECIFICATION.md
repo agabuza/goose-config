@@ -77,7 +77,7 @@ things and nothing else.
   `qwen2.5-coder:14b`, `granite-agent:latest`, `ornith:9b`,
   `granite4.1:8b`, `qwen3.8-flash`, `qwen3.7-plus`, `qwen3.6-flash`) has
   `sum(total_tokens) - sum(input_tokens+output_tokens) = 0` exactly. The
-  driver is `claude-acp` (config.yaml:54): only its rows populate
+  driver is `claude-acp` (config.yaml:52): only its rows populate
   `total_tokens` independently of `input_tokens`/`output_tokens`, and only
   there does `total_tokens` exceed their sum — the discriminator FR-013
   must use is that inequality, not whether `input_tokens`/`output_tokens`
@@ -140,7 +140,7 @@ things and nothing else.
   `cap-invocations.jsonl`'s last record carries ten keys — `session_id`,
   `recipe`, `title`, `effective_cap`, `source`, `provider`, `status`,
   `turns`, `working_dir` and `recorded_at` — every one of them written
-  by the `append_history` call at libexec/gsp-calibration:722. Not one
+  by the `append_history` call at libexec/gsp-calibration:749. Not one
   of the four carries a
   PR number, a round number or a run id, and Goose's own `usage_ledger`
   — the only token data there is — is keyed by session alone. Cost per
@@ -255,7 +255,7 @@ notional cost with its basis — for the two vendors §2 names,
 the marginal plan rate FR-001 already defines) and the matching
 widening of `libexec/gsp-models`'s strict field list and of
 `tests/telemetry`'s own eight-name registry assertion
-(`tests/telemetry:77-88`), which pins the set independently of the
+(`tests/telemetry:77-94`), which pins the set independently of the
 lint. Out of scope,
 added at v1.0.9: `incidents.log` and `cap-invocations.jsonl` (neither
 carries a row for every attempt, so neither is the row §4.9 widens);
@@ -295,7 +295,7 @@ on every exit, so that sentence as written and FR-019 cannot both hold.
 The substance of FR-021 — the retrospective is opt-in, no model call
 fires without `GSP_RETRO=1` — is untouched by FR-019, and HARD-001's
 own implemented case already tests the narrower property (`ls
-"$c"/retro/*.md`, tests/hardening:751-752). Reconciling the sentence is
+"$c"/retro/*.md`, tests/hardening:1317-1318). Reconciling the sentence is
 ENS-GSP-HARD-001's to do, under P-01; this document does not amend
 another unit's requirement. The implementing PR raises it (§4.10).
 
@@ -313,7 +313,7 @@ another unit's requirement. The implementing PR raises it (§4.10).
 
 **FR-001.** `libexec/models.json` holds one object per model, keyed
 `"<provider>/<model>"` (matching `gsp-circuit`'s `key_of` convention,
-`libexec/gsp-circuit:167-168`), each carrying: `tier` (one of `FRONTIER`,
+`libexec/gsp-circuit:273-274`), each carrying: `tier` (one of `FRONTIER`,
 `HEAVY`, `STANDARD`, `ECONOMY`, `LOCAL` — the five config.yaml:3-7
 declares); `rate_known` (bool); `cost_per_1m_input`,
 `cost_per_1m_output`, `cost_per_1m_cache_read` (number or `null`, `null`
@@ -348,7 +348,7 @@ and asserts the two rows resolve to their providers' distinct tiers —
 proving `model` alone cannot be, and is not, the lookup key.
 
 **FR-003.** A test walks every `"provider model"` rung `ladder_for`
-yields, across every recipe `ladder_for` names (bin/gsp:474 onward), and
+yields, across every recipe `ladder_for` names (bin/gsp:803 onward), and
 asserts each rung's model has a matching `"<provider>/<model>"` entry in
 `libexec/models.json`; the test fails, naming every missing pair, if any
 does not.
@@ -555,7 +555,7 @@ the coverage numerator.
 | **FR-017** | PR, round and session when the invocation has them. |
 
 **FR-015.** Every telemetry row `bin/gsp` writes carries the same six
-facts: the run id (`GSP_RUN_ID`, bin/gsp:91), the top-level command
+facts: the run id (`GSP_RUN_ID`, bin/gsp:95), the top-level command
 (`$cmd`), the role/recipe, the PR number, the round number and the Goose
 session id. Four files carry it, and each appends, after its existing
 columns and in this order, exactly the facts it does not already hold:
@@ -565,10 +565,10 @@ columns and in this order, exactly the facts it does not already hold:
   9 PR, 10 round, 11 session.
 - `$CACHE/run-<id>.ledger` (bin/gsp:2348), the same six columns,
   appends the same five in the same order.
-- `$CACHE/incidents.log` (`incident()`, bin/gsp:218), six TSV columns
+- `$CACHE/incidents.log` (`incident()`, bin/gsp:390), six TSV columns
   and no recipe among them, appends: 7 run id, 8 command, 9 recipe,
   10 PR, 11 round, 12 session.
-- `$CACHE/cap-invocations.jsonl` (libexec/gsp-calibration:722), a JSON
+- `$CACHE/cap-invocations.jsonl` (libexec/gsp-calibration:749), a JSON
   object already carrying the ten keys §2 enumerates — among them
   `session_id`, `recipe` and `title` — gains the keys `run_id`, `cmd`,
   `pr` and `round`.
@@ -632,28 +632,29 @@ checked against the tree at v1.0.7.
   `$pr` to the recipe as `--params pr=`, so the fact is in scope at the
   call and costs nothing to log.
 - **The direct call sites that hold no PR** write `-` for PR and round.
-  `specpr)`'s author call (:7137) and `impl)`'s implementer call
-  (:6874) take a spec path and a branch and never resolve a PR number —
+  `specpr)`'s author call (:11364) and `impl)`'s implementer call
+  (:11052) take a spec path and a branch and never resolve a PR number —
   `specpr)` is the command whose author run opens the PR. `build)`'s
-  implementer call (:6181) runs before the implementation PR exists;
+  implementer call (:10204) runs before the implementation PR exists;
   its `source_spec_pr` is the merged specification PR it builds from,
   which is provenance for the unit and not the PR the row belongs to,
   and it is not written to the PR column.
 - **Delegation moves no row and suppresses none: a row is written under
   the name of the command whose process made the call.** The two
   delegation shapes differ, and only one of them suppresses a name.
-  `build-pr)` execs `build` (:6026) and `specreview)` execs `review`
-  (:7165): the process *becomes* the other command, so no row is ever
+  `build-pr)` execs `build` (:10008) and `specreview)` execs `review`
+  (:11464): the process *becomes* the other command, so no row is ever
   written under `build-pr` or `specreview`, and the row carries the
   command the process became. The rest delegate by subprocess — `loop)`
-  runs `"$0" review` (:7706) and `"$0" fix` (:7718), and `build)`,
+  runs `"$0" review` (:12771) and `"$0" fix` (:12786), and `build)`,
   `define)`, `specnew)`, `feature)` and `specloop)` run `"$0" review`
-  or `"$0" specreview` the same way (:6224, :6254, :5930, :6822, :6966,
-  :7574). A subprocess driver writes a row for each `goose_run` call of
-  its own and none for its child's, so it does appear under its own
-  name whenever it makes one: `specloop)` (:7628), `define)` (:5953),
-  `specnew)` (:6840) and `feature)` (:6978) by the first bullet,
-  carrying their `$pr`, and `build)` (:6181) by the second, carrying
+  or `"$0" specreview` the same way (:10259, :9882, :10972, :11161,
+  :11247, :12623). A subprocess driver writes a row for each
+  `goose_run` call of its own and none for its child's, so it does
+  appear under its own name whenever it makes one: `specloop)`
+  (:12682), `define)` (:9913), `specnew)` (:10994) and `feature)`
+  (:11175) by the first bullet,
+  carrying their `$pr`, and `build)` (:10204) by the second, carrying
   `-`. `loop)` is the one driver that calls `goose_run` nowhere, so it
   alone contributes no `fallback.log`, run-ledger or
   `cap-invocations.jsonl` row under its own name — which does not
@@ -741,7 +742,7 @@ properties bound it:
   these files already has (FR-017), stated rather than engineered away.
 - **At exit, never during a read.** It runs from the exit path, on no
   read-only reporting command (`retro`, `probe`, `usage`, `status`,
-  `fallbacks`, `incidents`, `outbox` — the list bin/gsp:4350 already
+  `fallbacks`, `incidents`, `outbox` — the list bin/gsp:7883 already
   exempts), and is non-fatal: a prune that cannot run leaves every file
   untouched and changes no exit status.
 
@@ -774,12 +775,12 @@ window. No case reads the real `$GSP_CACHE`.
 | **FR-019** | Archive always; `GSP_RETRO` gates only the model retro. |
 | **FR-024** | Empty retro response: no retry; report bounded and kept. |
 
-**FR-019.** `gsp_exit_retro` (bin/gsp:4340-4358) archives the run
+**FR-019.** `gsp_exit_retro` (bin/gsp:7873-7917) archives the run
 ledger and removes it on every exit, whatever `GSP_RETRO` says. Only
 `do_retro` — the model call that writes `$CACHE/retro/<label>.md` —
-stays behind `[[ ${GSP_RETRO:-0} == 1 ]]` (:4347). The archived rows
+stays behind `[[ ${GSP_RETRO:-0} == 1 ]]` (:7898). The archived rows
 carry the command that spent them in `retro_ledger_append`'s column 2
-(:4169-4184) and the correlation fields FR-015 appends, and the per-run
+(:7374-7380) and the correlation fields FR-015 appends, and the per-run
 file is removed only after the archive returns 0, so no row is archived
 twice and none is lost. ENS-GSP-HARD-001 FR-021 is unchanged in
 substance: the retrospective is still opt-in and still fires only at

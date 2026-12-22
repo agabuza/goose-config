@@ -48,8 +48,8 @@ leaves `gsp`'s own fallback ladder as config.yaml's only routing authority.
   six — `impl-dashscope`, `review-dashscope`, `spec-code-dashscope`,
   `spec-draft-dashscope`, `spec-research-dashscope`, `ui-check-dashscope` —
   each returns 0. The fallback path that does exist swaps
-  `--provider`/`--model` flags on the SAME recipe call (`bin/gsp:390`
-  `reviewer_pair()`, `bin/gsp:474-592` `ladder_for()`); it never names a
+  `--provider`/`--model` flags on the SAME recipe call (`bin/gsp:673`
+  `reviewer_pair()`, `bin/gsp:803-956` `ladder_for()`); it never names a
   different recipe file.
 - **No unique rule survives a diff against each pair's current base.**
   `impl-dashscope.yaml` vs `impl.yaml`: adds a hardcoded house-rules block
@@ -113,14 +113,14 @@ leaves `gsp`'s own fallback ladder as config.yaml's only routing authority.
   `config.yaml:52-53` (`chatgpt_codex`) and `config.yaml:58-59`
   (`claude-acp`) both set `fallback_provider: dashscope` /
   `fallback_model: qwen3.8-max`. `gsp`'s own ladder
-  (`bin/gsp:474-592 ladder_for()`, `bin/gsp:977-` `goose_run()`) computes
+  (`bin/gsp:803-956 ladder_for()`, `bin/gsp:2813` `goose_run()`) computes
   an independent, ordered rung list and always passes the chosen rung as an
   explicit CLI flag — `bin/gsp:1138-1139,1144-1145`:
   `${prov:+--provider "$prov"} ${mdl:+--model "$mdl"}` — on every single
   `goose run` call, never relying on `config.yaml`'s provider-level default
-  to redirect anything. `docs/REFERENCE.md:74` already documents the rule this
-  relies on: "An explicit `GSP_*_PROVIDER`/`_MODEL` still wins outright."
-  `docs/REFERENCE.md:78-125` ("Redirection to Alibaba when Codex or Claude hit
+  to redirect anything. `docs/REFERENCE.md:97-98` already documents the rule
+  this relies on: "An explicit `GSP_*_PROVIDER`/`_MODEL` still wins outright."
+  `docs/REFERENCE.md:102-150` ("Redirection to Alibaba when Codex or Claude hit
   quota") is the one place in this repository that currently documents
   `config.yaml`'s `fallback_provider`/`fallback_model` keys as a second,
   independent routing layer; no other file references either key
@@ -157,7 +157,7 @@ and its `tests/` case file, wired into `bash tests/run`; removing the two
 reordering `recipes/pr-review.yaml` and `recipes/spec-review.yaml` only
 (OD-GSP-HYG-001-001, §0.1); removing `fallback_provider`/`fallback_model`
 from `config.yaml`'s `chatgpt_codex` and `claude-acp` blocks; rewriting
-`docs/REFERENCE.md:78-125` to document the resulting single-owner routing.
+`docs/REFERENCE.md:102-150` to document the resulting single-owner routing.
 Version
 bumps on every recipe this unit's changes touch (constitution H-03). Out of
 scope is listed in full in §5. The gate is `bash tests/run`
@@ -324,9 +324,9 @@ named, not a change to what the reviewer is told to do. `version:` is
 bumped from `2.2.0`.
 *Acceptance:* FR-006's lint passes on this file with the exception list
 NOT applied to it (proving it earned a real pass, not an allowlisted one).
-`tests/run:532-533` (parameter keys), `tests/run:542-543` (delegated-
-decision OWNER grading), `tests/run:549-552` (`gsp reading pack` /
-cite-range rules) and `tests/run:557` (indent-filter check) all still pass
+`tests/run:1008-1009` (parameter keys), `tests/run:1018-1019` (delegated-
+decision OWNER grading), `tests/run:1025-1028` (`gsp reading pack` /
+cite-range rules) and `tests/run:1034` (indent-filter check) all still pass
 unmodified — proving the content these assertions check survived the
 reorder, not just the lint. A reviewer invocation's rendered prompt for
 round 1 and round 3 (fixture `goose_run`, no real model call) is diffed
@@ -344,9 +344,9 @@ carrying `pr`, `repo`, `round`, `decisions`, `constitution`, `reading`,
 `focus`, `previous_reviewed_sha`, `case_file`. No behaviour change, same
 bar as FR-009. `version:` is bumped from `2.1.2`.
 *Acceptance:* same shape as FR-009's: lint passes unallowlisted;
-`tests/run:532` (reading/constitution/decisions keys, this file is not in
-that specific loop but shares the pattern), `tests/run:542-543`,
-`tests/run:549-552` and `tests/run:557` all still pass for this file's
+`tests/run:1008` (reading/constitution/decisions keys, this file is not in
+that specific loop but shares the pattern), `tests/run:1018-1019`,
+`tests/run:1025-1028` and `tests/run:1034` all still pass for this file's
 name where they already name it; a before/after rendered-prompt diff shows
 reordering only.
 
@@ -367,7 +367,7 @@ to remove.
 is 0; `chatgpt_codex.enabled`, `.model`, `.configured` and the equivalent
 `claude-acp` fields are unchanged.
 
-**FR-012.** `docs/REFERENCE.md:78-125` ("Redirection to Alibaba when Codex
+**FR-012.** `docs/REFERENCE.md:102-150` ("Redirection to Alibaba when Codex
 or Claude hit quota") is rewritten to state, as a decision rather than an
 open question: Goose's provider-level fallback is removed from
 `config.yaml` (FR-011) because `gsp`'s own ladder already names the next
@@ -376,7 +376,7 @@ rung deterministically and always passes it as an explicit `--provider`/
 `:1144-1145`, cited in §2) — the two layers could disagree (issue #34's
 problem statement) and the provider-level layer was never the one actually
 redirecting a run, since an explicit flag always wins
-(`docs/REFERENCE.md:74`'s existing rule). The surrounding subsections this
+(`docs/REFERENCE.md:97-98`'s existing rule). The surrounding subsections this
 change does not affect —
 "Duplicate rungs are now collapsed," "A missing key is now decided once,"
 the caveat about a
@@ -480,7 +480,7 @@ This specification is satisfied when:
    `tests/run:538`/`tests/run:549`'s lists no longer name any of them
    (§2, §4.1).
 9. `config.yaml` carries no `fallback_provider`/`fallback_model` key
-   (FR-011) and `docs/REFERENCE.md:78-125` documents why (FR-012).
+   (FR-011) and `docs/REFERENCE.md:102-150` documents why (FR-012).
 10. The owner has reviewed and accepted, changed or rejected
     OD-GSP-HYG-001-001 through -004 before the implementing PR is merged
     (§0); the PR MAY be opened and iterated on beforehand. This

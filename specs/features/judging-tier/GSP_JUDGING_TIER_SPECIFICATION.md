@@ -71,9 +71,9 @@ byte-identically after this change.
 and contradicts in nothing. The field list stays in FR-001; §5.1
 defines only what the two new fields *mean*. Two code sites close
 the set and must widen with it: `libexec/gsp-models`'s `FIELDS`
-tuple (`libexec/gsp-models:73-75`) and the `validate()` check that
+tuple (`libexec/gsp-models:149-153`) and the `validate()` check that
 reports any further key as an unknown field
-(`libexec/gsp-models:114-117`). That widening is implementation, not
+(`libexec/gsp-models:207-210`). That widening is implementation, not
 an amendment of FR-001's text (`OD-GSP-JUDGE-001-002`).
 
 **ENS-GSP-LADR-001** governs when a ladder steps: error only. A cost
@@ -166,7 +166,7 @@ outstanding verification.
 
 `retro_report`'s token query windows on time alone —
 `from usage_ledger where created_timestamp >= ?`
-(`bin/gsp:6112-6113`), and the tool census at `bin/gsp:6131` does the
+(`bin/gsp:7201-7202`), and the tool census at `bin/gsp:7239` does the
 same. `sessions.db` is one machine-wide file, so both repositories'
 reports get every call on the host.
 
@@ -184,7 +184,7 @@ goose-config 2,853 / 70,955,977 / 13,419,650; everything else 2
 calls.
 
 A second bound compounds it. `GSP_RETRO_REPORT_BYTES` caps the copy
-handed to the model at 20,000 bytes (`bin/gsp:6214`), and the
+handed to the model at 20,000 bytes (`bin/gsp:7463`), and the
 goose-config report above is 123,474 bytes — 16% of it crossed. That
 cap bit exactly **once in 307 reports**: the per-command report's
 median is 892 bytes and its p90 is 1,384. So truncation explains the
@@ -196,13 +196,13 @@ and still could not summarise them.
 
 All three `claude-acp` entries carry `cost_per_1m_input`,
 `cost_per_1m_output` and `cost_per_1m_cache_read` of `0` under
-`cost_source: "subscription"` (`libexec/models.json:32-60`), so the
+`cost_source: "subscription"` (`libexec/models.json:50-97`), so the
 registry's only cost columns collapse Opus, Sonnet and Sonnet-1M to
 one number. `tier` does not help: it is a vendor-spanning capability
 ladder (ENS-GSP-TELE-001 FR-001), and both Sonnet entries sit at
 `STANDARD`. There is no field a role could name to mean "the cheap
 one", and the field set is closed — `validate()` reports any ninth
-key as an unknown field (`libexec/gsp-models:114-117`).
+key as an unknown field (`libexec/gsp-models:207-210`).
 
 `claude-acp/claude-sonnet-5` — the registered Sonnet entry without
 the 1M window — has **zero rows in either repository's run ledger**.
@@ -414,7 +414,7 @@ unattributed line, never silently folded into either repository.
 The model receives exactly two things and reads nothing else: the
 deterministic report, and a deterministic digest of the goose session
 transcripts for those same sessions — the `messages` rows
-`retro_report` already reads at `bin/gsp:6131`, now scoped the same
+`retro_report` already reads at `bin/gsp:7239`, now scoped the same
 way the token table is. The digest is assembled by code, so what the
 model gets is still measurement rather than prose it must re-read.
 
@@ -493,9 +493,9 @@ input (§2.1, §2.2) is not a prompting problem.
 
 **Give the judging roles an Opus fallback behind the Sonnet rungs.**
 *Rejected by owner* — it reverses the unit. The brief forbids the
-cheapest tier escalating to a frontier rung, and `bin/gsp:772` records
-what happens when it may: 17 retrospectives walked to Opus or Sol in
-14 days.
+cheapest tier escalating to a frontier rung, and `bin/gsp:835-836`
+records what happens when it may: 17 retrospectives walked to Opus or
+Sol in 14 days.
 
 **Derive the multiplier from `cost_per_1m_input`.**
 *Rejected by drafter (proposed)* — every subscription entry prices at
@@ -663,7 +663,7 @@ carry `claude-acp/claude-sonnet-5` at any rung position. The set is
 `skeptic`, `docs` and `incident-review`. A rung naming a model
 outright is unaffected, including the `chatgpt_codex gpt-5.6-luna`
 rungs of `pr-fix` and `spec-author`, the `chatgpt_codex
-gpt-5.6-terra` rung of `incident-review` (`bin/gsp:8107`), and the
+gpt-5.6-terra` rung of `incident-review` (`bin/gsp:8596`), and the
 `claude-acp claude-sonnet-5[1m]` rung of `docs` (§5.3).
 *Acceptance:* extend the ENS-GSP-TELE-001 FR-003 ladder walk: assert
 no rung of those fifteen roles matches `<provider>:<cost_tier>` or

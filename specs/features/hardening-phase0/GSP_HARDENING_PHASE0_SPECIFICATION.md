@@ -28,7 +28,7 @@ behaviour change.
 - #17: a quota-killed `goose run` stream hangs for ~3h with no wall clock.
 - #18: the only turn cap is `GOOSE_MAX_TURNS=150` (config.yaml:109); Spec
   Author's own budget is "at most 12 reads", median 28 turns, max 150.
-- #19: `GOOSE_AUTO_COMPACT_THRESHOLD: 0.6` (config.yaml:99) is relative to
+- #19: `GOOSE_AUTO_COMPACT_THRESHOLD: 0.6` (config.yaml:95) is relative to
   a 400K-1M window; 0 compactions fired across 8,598 turns.
 - #20: completed reviews strand in `$GSP_CACHE/outbox` for days.
 - #21: `specloop`/`loop` re-entered after READY restart at round 0, because
@@ -46,7 +46,7 @@ behaviour change.
   instead of listing every open PR. At bin/gsp:4856,
   `w=$(worktree_for_pr "$n" 2>/dev/null || echo '(no worktree)')` places
   the `|| echo` fallback *inside* the command substitution. `worktree_for_pr`
-  (bin/gsp:2846) calls `die` (bin/gsp:157) when no worktree matches, and
+  (bin/gsp:3936) calls `die` (bin/gsp:161) when no worktree matches, and
   `die` calls `exit 1`, which terminates the substitution's subshell
   outright before that subshell's own `||` can run. The assignment `w=...`
   therefore fails with the subshell's exit 1, unguarded by any fallback,
@@ -433,7 +433,7 @@ sha, looping resumes automatically without `--reopen`. Resuming — with
 or without a `ready_ack` — starts with a review, not old findings and
 the author, when the PR's current head differs from the sha in the
 last `<!-- gsp:reviewed round=... head=... -->` marker posted on it
-(bin/gsp:7215; issue #180).
+(bin/gsp:9169; issue #180).
 *Acceptance:* seed a `ready_ack` at an old sha, head moved: `specloop`
 reviews, not "already READY". A PR whose head differs from its
 `gsp:reviewed` marker, no `ready_ack`: review runs before any author

@@ -61,7 +61,7 @@ model is asked to decide.
   register — that register was deleted by CORPUS-001 FR-006.
 - **Constitution H-02** already requires that new parsing and comparison
   logic be Python under `libexec/` with a test under `tests/`
-  (`specs/constitution.md:15-18`). This unit applies that existing rule to
+  (`specs/constitution.md:20-23`). This unit applies that existing rule to
   a set of checks; it does not create a new one.
 
 ### 0.4 Adoption gate
@@ -87,8 +87,8 @@ acceptance), rather than re-opened as questions.
 ### 0.5 Open questions, not raised to an owner decision
 
 - **The same `delegate` bullet lives in four recipes this unit does not
-  touch**: `spec-write.yaml:136`, `spec-author.yaml:177`,
-  `spec-verify.yaml:90` and `:103`, and `spec-review.yaml:81`. The problem
+  touch**: `spec-write.yaml:158`, `spec-author.yaml:177`,
+  `spec-verify.yaml:195` and `:208`, and `spec-review.yaml:81`. The problem
   statement names three recipes and this unit follows it (§3.2). Two of the
   untouched four are the heaviest measured users of `delegate` (§2.7), so
   this is a deliberate deferral, not an oversight. Recorded as
@@ -96,7 +96,7 @@ acceptance), rather than re-opened as questions.
 - **Whether `retro` leaves the model entirely** is the largest single
   saving available and is out of scope here. `retro` is 292 of the 373
   local calls in the measured week (§2.2) and its input is already a
-  deterministic table that `bin/gsp:2218-2219` states has "no model
+  deterministic table that `bin/gsp:7111-7112` states has "no model
   involved, so the numbers are facts". The model adds prose to facts.
   Recorded as `OD-GSP-CHECK-001-005`.
 - **Whether `granite-agent`'s deployed `num_ctx` should rise** toward the
@@ -221,9 +221,9 @@ volume is. Two consequences, both deliberate:
 length of 131,072, and a runtime `num_ctx` of 16,384. So the problem
 statement's "8B" and "16K context" are both right about what is deployed,
 with one correction: **16K is a host setting, not the model's ceiling.**
-`bin/gsp:1329` records the consequence this repository already lives with —
+`bin/gsp:3889` records the consequence this repository already lives with —
 `rtk` filtering is "the difference between the diff fitting in granite's
-16K context and being silently truncated". `libexec/models.json:173-181`
+16K context and being silently truncated". `libexec/models.json:306-321`
 carries the model as tier `LOCAL` at zero cost; it records no context
 window, so no code reads one.
 
@@ -240,7 +240,7 @@ carried as the requester's reported evidence, not as a reproduced figure.
 ### 2.5 `ready`: R2's arithmetic is already deterministic
 
 The decisive piece of evidence for `ready`. Before the model is invoked,
-`bin/gsp:4530-4541` already computes R2's answer in shell:
+`bin/gsp:12224-12235` already computes R2's answer in shell:
 
 - it counts the baseline (`wc -l < "$CACHE/baseline.txt"`) and the labelled
   run, and
@@ -249,10 +249,10 @@ The decisive piece of evidence for `ready`. Before the model is invoked,
   CACHED - no set comparison exists."
 
 That string is then handed to the model as the `gates` parameter, and
-`ready.yaml:46-52` asks the model to decide whether "the failing SET
+`ready.yaml:156-162` asks the model to decide whether "the failing SET
 compared against the baseline, not merely the count" is stated honestly.
 The model is therefore being asked to re-read arithmetic the shell has
-already done, and `ready.yaml:50-52` names the exact failure this is meant
+already done, and `ready.yaml:160-162` names the exact failure this is meant
 to catch: "A count that matches the baseline while the SET differs is a
 FAIL, and it is the specific failure this check exists to catch." A set
 comparison is the one thing an 8B model measurably cannot be trusted with
@@ -261,11 +261,11 @@ comparison is the one thing an 8B model measurably cannot be trusted with
 R1 is countable on the same footing. The verdict line's grammar is already
 machine-readable and already parsed by deterministic code:
 `bin/gsp:1494` matches `^`?(ISSUES: [0-9]+|READY)[^`]* - DECIDE`?` inside
-`is_decide()`. `ready.yaml:39-45` makes the rule arithmetic — "`ISSUES: n`
+`is_decide()`. `ready.yaml:147-152` makes the rule arithmetic — "`ISSUES: n`
 for any n above zero is a FAIL" — and makes absence `UNCLEAR` rather than a
 pass, because "reviewer SILENCE is never approval (FR-004)".
 
-R3 is not countable. `ready.yaml:53-58` asks whether the change "plainly
+R3 is not countable. `ready.yaml:163-168` asks whether the change "plainly
 has a surface nobody could check from a laptop" when nothing is named as
 outstanding. Whether a surface exists is a judgement about the change;
 whether a statement is present is not. The two separate cleanly.
@@ -302,7 +302,7 @@ rests on the body's own self-report.
 
 The three blocks are textually identical four-line bullets of 300 bytes
 each (~75 prompt tokens), inside each recipe's "TOOLS AND COST" section:
-`recipes/impl.yaml:108-111`, `recipes/pr-fix.yaml:130-133`,
+`recipes/impl.yaml:135-138`, `recipes/pr-fix.yaml:151-154`,
 `recipes/pr-review.yaml:94-97`.
 
 **Correction to the problem statement.** The claim that these three "cost
@@ -449,24 +449,24 @@ it is this document's primary acceptance test (§7).
 **FR-005.** R1's verdict MUST be computed by FR-001's module from the
 findings text: `ISSUES: n` with n > 0 is `FAIL`; `READY` is `PASS`; a
 missing, blank or unparseable verdict line is `UNCLEAR`, never `PASS`,
-preserving `ready.yaml:42-45`'s rule that reviewer silence is not approval.
+preserving `ready.yaml:149-152`'s rule that reviewer silence is not approval.
 The parse MUST accept the grammar `bin/gsp:1494` already matches, including
 a `- DECIDE` suffix, and the implementing PR MUST NOT introduce a second,
 divergent regex for the same line.
 *Acceptance:* fixtures for `ISSUES: 0`, `ISSUES: 3`, `READY`,
 `READY - DECIDE`, an empty findings list with no verdict line, and a
 findings body quoting the word "DECIDED" in prose (the near-miss
-`bin/gsp:1489-1491` records) each assert the stated verdict.
+`bin/gsp:4097-4099` records) each assert the stated verdict.
 
 **FR-006.** R2's verdict MUST be computed by FR-001's module from the
 baseline and labelled gate files themselves — the same two files
-`bin/gsp:4530-4541` reads — by set comparison, not from the prose summary
+`bin/gsp:12224-12235` reads — by set comparison, not from the prose summary
 built for the model. The verdict is `PASS` only when the labelled failing
 set is a subset of the baseline set; any member of the labelled set absent
 from the baseline is a `FAIL` naming that member; a missing baseline is
 `UNCLEAR`, carrying forward the existing wording that no set comparison
 exists. A count that equals the baseline while the set differs MUST be a
-`FAIL` — `ready.yaml:50-52` names that as the specific failure the check
+`FAIL` — `ready.yaml:156-157` names that as the specific failure the check
 exists to catch, and FR-004 is why no model decides it.
 *Acceptance:* a fixture whose labelled count equals the baseline count but
 whose set differs by one test asserts `FAIL` and names that test; a fixture
@@ -476,7 +476,7 @@ with no baseline file asserts `UNCLEAR`.
 outstanding-verification statement at all; that presence result is
 deterministic and MUST NOT be overridden by the model. Only the residual
 question — whether the change has a surface that could not have been
-verified locally and was left unnamed (`ready.yaml:53-58`) — is classified
+verified locally and was left unnamed (`ready.yaml:163-168`) — is classified
 by the model, and its answer is `PASS`, `FAIL` or `UNCLEAR` with a quoted
 span. Where the deterministic presence check finds no statement, the model
 MAY return `FAIL`; it MUST NOT return `PASS`.
@@ -534,7 +534,7 @@ measurement: route selection (`route.yaml:41-47`), claim status
 (`crosscheck.yaml:19-27`), obligation extraction
 (`specscan.yaml:19-38`), failure kind (`testdigest.yaml:23-39`), narrative
 bucketing (`intake.yaml`), faithful composition (`prbody.yaml:50-83`), and
-a bounded summary (`retro.yaml:28-40`). Deterministic code around them is
+a bounded summary (`retro.yaml:30-42`). Deterministic code around them is
 limited to input validation and FR-013's result validation. Two consequences
 of FR-004 are normative here: `specscan`'s trailing "Count" line MUST be
 computed from the extracted rows by code, not copied from the model's own
@@ -580,7 +580,7 @@ removing it.
 | **FR-014** | Removed from impl and pr-fix; kept in pr-review. |
 
 **FR-014.** The four-line `delegate` bullet MUST be removed from
-`recipes/impl.yaml:108-111` and `recipes/pr-fix.yaml:130-133`, which made
+`recipes/impl.yaml:135-138` and `recipes/pr-fix.yaml:151-154`, which made
 zero delegate calls across 1,504 and 894 measured turns (§2.7). It MUST be
 kept in `recipes/pr-review.yaml:94-97`, which made 14 of the week's 45
 delegate calls and whose call-site pinning
@@ -604,7 +604,7 @@ recipes/pr-fix.yaml` returns 0 for both and 1 for
 **FR-015.** The deterministic module's tests land in one new file under
 `tests/`, sourced by `tests/run` ahead of the corpus cases in the same
 manner and for the same stated reason as `tests/hardening` and
-`tests/telemetry` (`tests/run:17-25`). Coverage MUST include, for each
+`tests/telemetry` (`tests/run:173-181`). Coverage MUST include, for each
 deterministic check: a passing case, a failing case, an absent-value case,
 a malformed-value case, and — for every model-backed path — an invalid-JSON
 case and a model-unavailable case asserting FR-013's fail-closed result.

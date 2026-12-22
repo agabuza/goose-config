@@ -192,8 +192,8 @@ too, holds six documents of the downstream corpus verbatim, captured
 2026-11-20 under ENS-GSP-FREEZE-001 FR-025.
 
 Five evidence comments cite that repository's PR numbers as the reason
-a rule exists — `libexec/gsp-case:669`, `libexec/gsp-freeze:371`,
-`bin/gsp:3948`, `tests/freeze:1926`, `tests/run:1075` and `:1080`. The
+a rule exists — `libexec/gsp-case:814`, `libexec/gsp-freeze:371`,
+`bin/gsp:4099`, `tests/freeze:1941`, `tests/run:1085` and `:1090`. The
 incident is the load-bearing part; the slug is not.
 
 ### 2.4 Nothing stops it coming back
@@ -237,7 +237,7 @@ the default the PR relocates.
 Three seams already exist and this unit uses all three rather than
 adding mechanism.
 
-`gate_list_for` (`bin/gsp:6412`) and `gate_env_mode` (`bin/gsp:6445`)
+`gate_list_for` (`bin/gsp:6651`) and `gate_env_mode` (`bin/gsp:6684`)
 already branch on `agabuza/goose-config` and fall through for anything
 else, so this repository is already the named case and the downstream
 repository is already only the default arm. `scripts/merge-gate`'s
