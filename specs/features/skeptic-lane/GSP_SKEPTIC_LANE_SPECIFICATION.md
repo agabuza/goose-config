@@ -27,7 +27,7 @@ none of the twenty-one gates anything, unlike `-016` (FR-031), `-024`
 (FR-033, FR-043), which do. The
 owner's three binding requirements of 2026-11-25 are quoted where
 they bind (§0.4, §5.13) and are not delegated calls.
-**Version:** 1.3.10
+**Version:** 1.3.9
 **Date:** 2026-12-01
 **Owners:** the repository owner — adoption, and any of the twenty-five
 delegated calls of §0.4 they wish to reverse; no other approver.
@@ -63,7 +63,7 @@ ENS-GSP-PROV-001 (FR-003's two shell-appended PR-body lines and FR-005's
 body grep — the one amendment ask mode owes, ordered as FR-031's third
 follow-up, never edited here);
 ENS-GSP-METRICS-001 (§5.6, where §9's metric's threshold row belongs).
-**History:** see specs/changes/, newest v1.3.10
+**History:** see specs/changes/, newest v1.3.9
 
 ## 0. Document control and precedence
 
@@ -732,8 +732,8 @@ false and reworded here (§0.3, FR-038).
 | rung independence | `INDEP_CHECKING_ROLES` | `bin/gsp:2484-2485` |
 | a named fallback rung | `indep_fallback_vars` | `bin/gsp:2509-2538` |
 | quota before setup | `quota_lane_gate` | `bin/gsp:1478` |
-| wall clock per role | `timeout_for` | `bin/gsp:1763` |
-| turn cap per role | `max_turns_floor` | `bin/gsp:1795` |
+| wall clock per role | `timeout_for` | `bin/gsp:1316` |
+| turn cap per role | `max_turns_floor` | `bin/gsp:1345` |
 | correlation on every row | `corr_pr_round` | `bin/gsp` |
 | one incident row | `incident` | `bin/gsp` |
 | help for one subcommand | `SUBCMD_USAGE` | `bin/gsp:185` |
