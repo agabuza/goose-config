@@ -43,11 +43,13 @@ row here and a change file, not a new reference file.
    (`launch-and-wait.md`). Evidence: 1,398 poll turns and 371M context
    tokens in the fortnight to 2026-10-18, retro row C7 (§2).
 
-7. **Two concurrent `impl` lanes share one `GSP_MAIN`.** Fix: stagger
-   them; the second starts only after the first worktree exists.
-   Evidence: every lane calls `worktree add` against `GSP_MAIN`, and
-   every lock the orchestrator takes is per-PR, never per `GSP_MAIN`
-   (§2).
+7. **Two concurrent `impl` lanes share one `GSP_MAIN`.** Fix: none
+   needed — `main_locked` (ENS-GSP-QUOTA-001 FR-026) already
+   serializes every lane's `worktree add` against `GSP_MAIN`, so the
+   second lane's worktree creation waits on the lock rather than on an
+   operator noticing the race. Evidence: every lane calls `worktree
+   add` against `GSP_MAIN`, and `main_locked` wraps every such call
+   site (§2).
 
 8. **A round that refuses with an independence incident is read as a
    broken reviewer.** Fix: give the role a rung of the same family that
