@@ -11,3 +11,4 @@
 | #317 | spec(gsp-check): correct one-line-off citation in FR-006 (ENS-GSP-CHECK-001) | spec/citations-off-by-one |
 | #319 | Correct §2's resolve_spec incident-evidence sentence | spec/specq-incident-evidence |
 | #320 | Fix stale citations in GSP_SKEPTIC_LANE_SPECIFICATION §3.1 | spec/skeptic-citations-off-by-one |
+| #321 | spec(gsp-tele): v1.0.10 - the resolved-$pr bullet's amendment call and numbers | spec/telemetry-call-sites |
