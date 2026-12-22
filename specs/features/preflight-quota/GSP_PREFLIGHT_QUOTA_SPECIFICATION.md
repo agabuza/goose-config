@@ -1006,7 +1006,7 @@ same message shape FR-010's existing refusal uses.
 **FR-026.** One advisory lock, `$GSP_CACHE/gsp-main.lock`, wraps each
 of the twelve `git -C "$MAIN" worktree add` / `git clone` call sites
 named in §3
-(`bin/gsp:6304,8116,8118,8119,8433,8706,8713,8716,9488,9614,9781,9922`),
+(`bin/gsp:7569,9529,9531,9533,9856,10130,10138,10143,10915,11042,11210,11353`),
 taken immediately before that one git command and released
 immediately after it, by the same per-checkout `flock` pattern
 `balanced_rungs()` already uses (`bin/gsp:700-706`) rather than a new
