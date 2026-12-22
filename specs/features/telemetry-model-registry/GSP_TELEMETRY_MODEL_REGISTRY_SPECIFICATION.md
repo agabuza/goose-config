@@ -27,8 +27,12 @@ superseded (§3). v1.0.10 (issue #311): FR-017's first bullet said the
 amendment rounds `review)` runs reach a separate `goose_run` call;
 they now run through the same call as the review, via the
 `review_recipe` swap, and every `bin/gsp` number in that bullet is
-corrected to this head.
-**Version:** 1.0.10
+corrected to this head. v1.0.11 answers round 1 of #321: the
+subshell-export sentence and the `specloop)` acceptance case citation,
+both left over from before v1.0.10's renumbering, now carry this
+head's numbers for the same call sites; and FR-017's lead-in states
+which bullet was checked against this head versus v1.0.7.
+**Version:** 1.0.11
 
 ## 1. Purpose
 
@@ -623,8 +627,9 @@ resolved — never re-derived for the log and never fetched from GitHub
 again. The rule is stated this way because a closed list of commands
 cannot stay true as commands are added, and a list that disagrees with
 the tree would contradict FR-015's guarantee that a row carries the PR
-whenever its invocation has one. Three consequences follow; each was
-checked against the tree at v1.0.7.
+whenever its invocation has one. Three consequences follow; the first
+was checked against the tree at this head (v1.0.10), the second and
+third against v1.0.7.
 
 - **The direct call sites that hold a resolved `$pr`** are `review)`
   (bin/gsp:8675, its `goose_run` at :9056, which also runs the
@@ -690,10 +695,12 @@ none; nothing new is queried from `sessions.db` to fill it, so a
 telemetry write still costs no database read. The facts reach
 `goose_run` as exported variables, one per fact, because the call runs
 inside a subshell that inherits exported values and cannot export back
-— `review)` at :5338-5347, and the same shape at :5953, :6840, :6978,
-:7628, :7137 and :6874. Every write stays best-effort exactly as it is
-today (`2>/dev/null || true`): a correlation field that cannot be
-resolved changes no classification, no return code and no path.
+— `review)` at :9056, and the same shape at :9615, :9913, :10994,
+:11175, :12682 and :12243; `wfcheck)`'s call at :9552 is a direct call,
+not inside a subshell, and is not part of this mechanism. Every write
+stays best-effort exactly as it is today (`2>/dev/null || true`): a
+correlation field that cannot be resolved changes no classification,
+no return code and no path.
 *Acceptance:* a fixture `review` run on PR 7 at round 2, with `gh`
 stubbed and `goose` shimmed: assert the `fallback.log` row and the
 run-ledger row both carry `7` in the PR column and `2` in the round
@@ -704,7 +711,7 @@ and finds `-` in the PR and round columns of its rows with a non-`-`
 run id and command in the same rows. A third asserts the third bullet
 on a driver rather than a leaf, in both its shapes: a stubbed
 `specloop` on PR 7 whose newest findings file is `pr7-round2.md` writes
-one row under `specloop` for its own spec-author call (:7628), carrying
+one row under `specloop` for its own spec-author call (:12682), carrying
 `7` and `2`; the `specreview` child it spawns writes its own row,
 carrying `7` under a different run id and — because `specreview)` execs
 `review` — under the command name `review`, with no row anywhere under
