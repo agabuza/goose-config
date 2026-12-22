@@ -623,15 +623,14 @@ whenever its invocation has one. Three consequences follow; each was
 checked against the tree at v1.0.7.
 
 - **The direct call sites that hold a resolved `$pr`** are `review)`
-  (bin/gsp:8675, its `goose_run` at :9056, which also runs the
-  amendment rounds — ENS-GSP-AMEND-001's `pr-review-amendment`
-  and `spec-review-amendment` — through that same call), `fix)`
-  (:9555, call at :9615), `wfcheck)` (:9539, :9552), `define)`
-  (:9807, :9913), `specnew)` (:10819, :10994), `feature)` (:11067,
-  :11175), `specloop)` (:12444, :12682) and `ready)` (:12178,
-  :12243). Every one already passes that `$pr` to the recipe as
-  `--params pr=`, so the fact is in scope at the call and costs
-  nothing to log.
+  (bin/gsp:5001, its `goose_run` at :5347, including the amendment
+  rounds it runs at :5209 — ENS-GSP-AMEND-001's `pr-review-amendment`
+  and `spec-review-amendment`), `fix)` (:5634, call at :5676),
+  `wfcheck)` (:5626, :5631), `define)` (:5867, :5953), `specnew)`
+  (:6678, :6840), `feature)` (:6880, :6978), `specloop)` (:7427,
+  :7628) and `ready)` (:7235, :7281). Every one already passes that
+  `$pr` to the recipe as `--params pr=`, so the fact is in scope at the
+  call and costs nothing to log.
 - **The direct call sites that hold no PR** write `-` for PR and round.
   `specpr)`'s author call (:11364) and `impl)`'s implementer call
   (:11052) take a spec path and a branch and never resolve a PR number —

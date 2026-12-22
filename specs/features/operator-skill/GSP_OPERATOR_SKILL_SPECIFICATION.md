@@ -445,13 +445,10 @@ reviewer is not readable without executing it.
   MORNING-REPORT.md` row C7: "1,398 poll turns / 371M ctx in 2 wk",
   adopted there as an operator rule.
 - **Two concurrent `gsp impl` on one `GSP_MAIN`.** Every lane calls
-  `git -C "$MAIN" worktree add` (`bin/gsp:9529`, `:9856`, `:10130`,
-  `:10915`, `:11042`, `:11210`, `:11353`), which writes `$MAIN/.git/config`;
-  each call is wrapped in `main_locked`'s `$CACHE/gsp-main.lock`
-  (`bin/gsp:1455-1462`, ENS-GSP-QUOTA-001 FR-026), so the race is already
-  held by `gsp` itself. Every PR-scoped lock `gsp` holds is per-PR
-  (`bin/gsp:7538`, `:12510`), and the two it holds unscoped
-  (`bin/gsp:7740`, `:7810`) are per-cache.
+  `git -C "$MAIN" worktree add` (`bin/gsp:4903`, `:5187`, `:5385`,
+  `:5699`, `:5933`), which writes `$MAIN/.git/config`; every lock `gsp`
+  holds is per-PR (`bin/gsp:487`, `:4377`, `:6404`), never per
+  `GSP_MAIN`.
 
 **Auto-memory is scoped, factual and stale — all three, verifiably.**
 There are 291 project directories under `~/.claude/projects/`. The `gsp`
@@ -917,7 +914,7 @@ re-pin procedure is reachable from the one place FR-005 points at it.
 | ID | Requirement |
 |---|---|
 | **FR-007** | Every lane is launched through `scripts/launch`. |
-| **FR-008** | One bounded wait per lane; `main_locked` serializes `impl`. |
+| **FR-008** | One bounded wait per lane; concurrent `impl` is staggered. |
 | **FR-023** | A lane refuses to start another lane. |
 
 **FR-007.** The skill's only sanctioned way to start a `gsp` lane is
@@ -933,11 +930,11 @@ that notifies on exit, and never with a loop over `sleep`, `tail`,
 `pgrep` or `until` that spends a turn per iteration. It states the cost
 that bought this rule (§2, C7: 1,398 poll turns, 371M context tokens)
 so the rule is not mistaken for a style preference. It further states
-that two lanes which both run `gsp impl` against one `GSP_MAIN` need no
-staggering: `main_locked`'s `$CACHE/gsp-main.lock` (`bin/gsp:1455-1462`,
-ENS-GSP-QUOTA-001 FR-026) already serializes every lane's
-`git -C "$MAIN" worktree add` against the same `$MAIN/.git/config`
-(§2).
+that two lanes which both run `gsp impl` against one `GSP_MAIN` are
+staggered — the second starts only after the first has created its
+worktree — because every lane's `git -C "$MAIN" worktree add` writes
+the same `$MAIN/.git/config` and `gsp`'s locks are per-PR, never per
+`GSP_MAIN` (§2).
 *Acceptance:* `tests/skill` asserts `SKILL.md` or a `references/` file
 names `scripts/launch`, the words `setsid` and `nohup`, and `GSP_MAIN`;
 and that the launch script path FR-014 names exists and is executable.
@@ -1114,9 +1111,8 @@ The seven §2 measured:
    does.
 6. Polling a running `gsp` — one bounded wait on the status file
    (§4.5).
-7. Two concurrent `gsp impl` on one `GSP_MAIN` — none; `main_locked`'s
-   `$CACHE/gsp-main.lock` (ENS-GSP-QUOTA-001 FR-026) already serializes
-   the worktree-add race.
+7. Two concurrent `gsp impl` on one `GSP_MAIN` — stagger them; the
+   second starts only after the first worktree exists.
 
 Each entry names its evidence — the PR number, the retro row or the
 code line §2 cites — so a reader can tell a measured mistake from a

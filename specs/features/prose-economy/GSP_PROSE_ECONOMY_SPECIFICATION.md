@@ -100,9 +100,9 @@ the owner's shape and names the condition now in the code.
 - `recipes/pr-review.yaml:284` tests severity by what an implementer would
   build; `spec-review.yaml:273` grades MAJOR "yes under the natural reading;
   a sentence fixes it". Neither calls a clean round good.
-- `libexec/gsp-verdict:403-418` renders `summary` once (`:412`); only
-  `**Where:**` is parsed downstream (`gsp-review-io:96`, `gsp-case:157`),
-  `**What:**` surviving in fixtures alone (`tests/verdicts:803`).
+- `libexec/gsp-verdict:244-254` renders `summary` twice (`:246`, `:250`); only
+  `**Where:**` is parsed downstream (`gsp-review-io:101`, `gsp-case:138`),
+  `**What:**` surviving in fixtures alone (`tests/verdicts:586`).
 - `libexec/gsp-verdict:71` (`envelope_problems`) is a verdict's one mechanical
   check and counts no words; `gsp-recipe-lint:290` sizes nothing.
 
