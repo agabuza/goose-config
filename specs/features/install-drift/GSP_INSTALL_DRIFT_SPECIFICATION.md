@@ -80,7 +80,7 @@ same window and source convention ENS-GSP-CALIB-001 §2 used:
   `gsp-calibration`, landed in this same stack since the issue was filed
   and equally missing from the installed host).
 - **`sync-goose-config --install` cannot have copied them: it never tries
-  to.** Its `install` mode (`sync-goose-config:53-76`) loops
+  to.** Its `install` mode (`sync-goose-config:135-194`) loops
   `gsp-recipe-sync plan` output into `recipes/`, then syncs `config.yaml`
   and `permission.yaml` only if present and differing. No line in that
   branch references `bin/gsp` or any `libexec/*` path. FR-025
@@ -112,21 +112,21 @@ same window and source convention ENS-GSP-CALIB-001 §2 used:
   which is exactly 51 retrospective sessions producing zero persisted
   files.
 - **The command-start hook point already exists and is unconditional.**
-  `bin/gsp:2140-2141`:
+  `bin/gsp:7637-7681`:
   `cmd=${1:-}; shift || true` then
   `[[ -n $cmd ]] && note "starting command '$cmd' (pid $$)"` — this line
   runs for every non-empty command before any dispatch, gate, or model
-  call. `note()` (`bin/gsp:102`) writes one line to stderr. This is the
+  call. `note()` (`bin/gsp:172`) writes one line to stderr. This is the
   "command start" issue #65 names, already instrumented with the right
   idiom.
 - **The two-location libexec resolution pattern is established and
-  copy-ready.** `bin/gsp:637-648` (`gsp-circuit`) and `bin/gsp:684-690`
+  copy-ready.** `bin/gsp:1022-1033` (`gsp-circuit`) and `bin/gsp:1653-1659`
   (`gsp-calibration`) both resolve an optional helper as
   `"${GSP_LIBEXEC_DIR:-/nonexistent}/<name>"` first, then
   `"$HOME/.local/libexec/<name>"`, assign nothing on failure, and every
   caller treats a missing helper as "degrade silently, never fail the
-  run" (`circuit()`/`calibration()`, same files). `bin/gsp:1299` and
-  `:1302` show the simpler single-default form
+  run" (`circuit()`/`calibration()`, same files). `bin/gsp:3959` and
+  `:3962` show the simpler single-default form
   (`IO=${GSP_IO:-$HOME/.local/libexec/gsp-review-io}`) for helpers that
   are not optional. The drift helper (§4.5) follows the optional,
   two-location form, since it must never turn a missing install into a
@@ -403,7 +403,7 @@ called. Re-run with the stamp's sha equal to the fixture repo's
 |---|---|
 | **FR-008** | README/INSTALL.md state the post-merge install step. |
 
-**FR-008.** `INSTALL.md`'s install commands (currently `INSTALL.md:22-31`)
+**FR-008.** `INSTALL.md`'s install commands (currently `INSTALL.md:27-91`)
 are rewritten to be generated from, or asserted to match exactly,
 `install-manifest.txt` (§4.1) — same files, same `-Dm755`/`-Dm644` modes,
 same destinations, `~/.local/bin`, `~/.local/libexec`,
