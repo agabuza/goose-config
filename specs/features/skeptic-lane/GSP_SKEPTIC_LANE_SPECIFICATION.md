@@ -511,22 +511,22 @@ that route in practice even then, and the merged follow-up has since
 foreclosed it outright — ENS-GSP-SPECQ-001 v1.0.4, #189, 2026-11-25.
 
 **The heading only exists under two entry points.** `spec-research` is
-run from exactly two call sites: `gsp research` (`bin/gsp:6823`) and
-`gsp specnew` (`bin/gsp:7353`). `gsp define` reaches
+run from exactly two call sites: `gsp research` (`bin/gsp:10342`) and
+`gsp specnew` (`bin/gsp:10902`). `gsp define` reaches
 `goose_run spec-write` (`bin/gsp:6405` gates the lane for it) and never
 researches; `gsp specpr` reaches `goose_run spec-author`
-(`bin/gsp:7736-7741`) and never researches. Under either of those two
+(`bin/gsp:11363-11369`) and never researches. Under either of those two
 entry points no brief exists at all, so FR-012's condition is false by
 construction.
 
 **The reviewer is never handed the brief.** `recipes/spec-review.yaml`
 declares nine parameters — `pr`, `repo`, `round`, `reading`, `focus`,
 `previous_reviewed_sha`, `case_file`, `constitution`, `decisions`
-(`recipes/spec-review.yaml:124-163`) — and `brief` is not among them.
+(`recipes/spec-review.yaml:122-169`) — and `brief` is not among them.
 The word "brief" appears in that file exactly once, inside check f's own
 condition (`recipes/spec-review.yaml:271`), and the prompt never names
 the path the brief is written to (`$GSP_CACHE/brief-<slug>.md`,
-`bin/gsp:6821`). So even under `specnew` the reviewer cannot establish
+`bin/gsp:10340`). So even under `specnew` the reviewer cannot establish
 the condition from its own inputs.
 
 The conclusion was stronger than "effectively never asked": the one
@@ -548,7 +548,7 @@ prior round's conclusions into the next one:
   the status the fixer's own round comment gave it"
   (`libexec/gsp-case:1-30`);
 - `--prior` hands a round ≥ 2 reviewer "the compact block" of what
-  earlier rounds settled (`bin/gsp:226`, `gsp-case`'s `cmd_prior`);
+  earlier rounds settled (`bin/gsp:261`, `gsp-case`'s `cmd_prior`);
 - `previous_reviewed_sha` narrows round *n* to
   `git diff <prev-sha>..HEAD` (`recipes/spec-review.yaml:217-219`);
 - ENS-GSP-SPECQ-001 FR-011 forbids re-raising a refused finding on the
@@ -569,7 +569,7 @@ documents of this corpus. Two of those citations bear on this unit:
 - **ENS-GSP-SPECQ-001 §2** borrowed "a zoom-out standard that rejects
   abstractions built for speculative future requirements and tells the
   author to search the codebase rather than reinvent"
-  (`specs/features/spec-quality/GSP_SPEC_QUALITY_SPECIFICATION.md:192`)
+  (`specs/features/spec-quality/GSP_SPEC_QUALITY_SPECIFICATION.md:210`)
   — and landed it as a *drafting* instruction plus check f's narrowed,
   unaskable OWNER entry.
 - **ENS-GSP-INDEP-001 §0.7** borrowed "fail loudly, never degrade
@@ -591,13 +591,13 @@ Seven arms of `bin/gsp` take a PR to READY and then report it:
 
 | Arm | READY branch | Subject |
 |---|---|---|
-| `define` | `bin/gsp:6450-6463` | specification PR |
-| `specloop` | `bin/gsp:8210-8222` | specification PR |
-| `specnew` | `bin/gsp:7424-7432` | specification PR |
-| `build` | `bin/gsp:6749-6763` | implementation PR |
-| `build-pr` | `bin/gsp:6490`, execs `build` | implementation PR |
-| `loop` | `bin/gsp:8320-8324` | implementation PR |
-| `feature` | `bin/gsp:7659-7666` | implementation PR |
+| `define` | `bin/gsp:9890-9907` | specification PR |
+| `specloop` | `bin/gsp:12656-12670` | specification PR |
+| `specnew` | `bin/gsp:10978-10988` | specification PR |
+| `build` | `bin/gsp:10263-10282` | implementation PR |
+| `build-pr` | `bin/gsp:9934`, execs `build` | implementation PR |
+| `loop` | `bin/gsp:12773-12780` | implementation PR |
+| `feature` | `bin/gsp:11265-11275` | implementation PR |
 
 Each of them, at that branch, writes the READY acknowledgement
 (`ready_ack_write`, `bin/gsp:480`) and prints a block that hands the PR
@@ -695,7 +695,7 @@ tree, say nothing asks earlier.
 **The brief reaches a writer and nobody else.** `gsp define` goes
 straight to `goose_run spec-write` (`bin/gsp:6405` gates the lane for
 it) and `gsp specpr` straight to `goose_run spec-author`
-(`bin/gsp:7736-7741`). Neither researches, neither reviews, and the
+(`bin/gsp:11363-11369`). Neither researches, neither reviews, and the
 first checking role of either path runs after a PR exists (§2.2).
 
 **The writer is instructed to treat the ask as settled.**
@@ -724,19 +724,19 @@ false and reworded here (§0.3, FR-038).
 |---|---|---|
 | a read-only clone on a head | `review)`'s clone block | `bin/gsp:5579-5645` |
 | one worker per PR | `review-pr<N>.lock` | `bin/gsp:5558-5578` |
-| pull JSON out of a capture | `extract_candidate` | `libexec/gsp-verdict:212` |
-| the owner's question block | `_render_decision` | `libexec/gsp-verdict:256` |
-| gather owner questions | `gsp decide` | `bin/gsp:6013` |
-| the spec files of a diff | `governing_specs()` | `bin/gsp:3871-3876` |
+| pull JSON out of a capture | `extract_candidate` | `libexec/gsp-verdict:257` |
+| the owner's question block | `_render_decision` | `libexec/gsp-verdict:421` |
+| gather owner questions | `gsp decide` | `bin/gsp:9239` |
+| the spec files of a diff | `governing_specs()` | `bin/gsp:6064-6069` |
 | the house rules as text | `constitution_text()` | `bin/gsp` |
-| rung independence | `INDEP_CHECKING_ROLES` | `bin/gsp:1786-1788` |
-| a named fallback rung | `indep_fallback_vars` | `bin/gsp:1813-1831` |
-| quota before setup | `quota_lane_gate` | `bin/gsp:1060` |
+| rung independence | `INDEP_CHECKING_ROLES` | `bin/gsp:2484-2485` |
+| a named fallback rung | `indep_fallback_vars` | `bin/gsp:2509-2538` |
+| quota before setup | `quota_lane_gate` | `bin/gsp:1478` |
 | wall clock per role | `timeout_for` | `bin/gsp:1316` |
 | turn cap per role | `max_turns_floor` | `bin/gsp:1345` |
 | correlation on every row | `corr_pr_round` | `bin/gsp` |
 | one incident row | `incident` | `bin/gsp` |
-| help for one subcommand | `SUBCMD_USAGE` | `bin/gsp:176` |
+| help for one subcommand | `SUBCMD_USAGE` | `bin/gsp:185` |
 
 Four of those are load-bearing for this unit's own "is anything new
 where something existing should have been used" question, and the
@@ -753,11 +753,11 @@ answer has to be yes for the lane that asks it:
 - **The capture scan.** `extract_candidate` is public and already
   handles the four shapes a `goose run` capture takes — a bare last
   line, a wrapped stream event, a whole-document object and a fenced
-  block (`libexec/gsp-verdict:102-204`). `libexec/gsp-skeptic` calls
+  block (`libexec/gsp-verdict:147-249`). `libexec/gsp-skeptic` calls
   it and validates the result itself (OD-GSP-SKEPTIC-001-017).
 - **The owner question.** `gsp decide` already gathers
   `### F<n> - OWNER - <title>` blocks and reads a `Default:` line out
-  of each (`libexec/gsp-decide:38-41`, `:59-71`). The Skeptic's comment
+  of each (`libexec/gsp-decide:53-72`, `:90-102`). The Skeptic's comment
   carries exactly that shape, so the block an owner reads on a Skeptic
   comment is the block they read on a review round.
 - **The decision command.** `gsp decide <pr>` is the owner's
@@ -2744,7 +2744,7 @@ and that a second plain `gsp skeptic <pr>` call against that head, with
 a rung then shimmed available, makes no `goose_run` call and reprints
 the same record.
 
-**FR-033.** `unavailable`'s ladder. `ladder_for` (`bin/gsp:703-821`)
+**FR-033.** `unavailable`'s ladder. `ladder_for` (`bin/gsp:803-956`)
 joins `skeptic` to the existing `spec-review|spec-verify|spec-draft`
 case instead of a case of its own; `goose_run skeptic` is then called
 once, with fallback enabled, exactly as every other recipe's call is
@@ -2915,18 +2915,18 @@ test and is never re-tested here (the shape ENS-GSP-SPECQ-001 FR-019
 set).
 *Acceptance:* `tests/skeptic` asserts the conditional and never the
 filter, and only half of it is that suite's own: its FR-023 block
-(`tests/skeptic:1807-1809`) greps `bin/gsp` for `skeptic` in
+(`tests/skeptic:2926-2928`) greps `bin/gsp` for `skeptic` in
 `INDEP_CHECKING_ROLES` to pick which branch to run; on this tree's
-`listed` branch (`tests/skeptic:1834-1836`) that grep is the only
+`listed` branch (`tests/skeptic:2953-2955`) that grep is the only
 check made, not an assertion carried further. The other half — that
 `bin/gsp`'s `indep_fallback_vars` also names `skeptic`, so `gsp
 skeptic` already reads the author ledger and the model registry and
 FR-009's drop-or-refuse rule already applies to it, matching PR #195
 (merged ahead of this unit's own implementing PR) — is asserted by
 `tests/independence`'s FR-008/FR-009 cases: statically at
-`tests/independence:637-663`, and by driving the refusal, the
+`tests/independence:655-681`, and by driving the refusal, the
 same-family fallback and the named fallback rung at
-`tests/independence:1230-1280`. The implementing PR's body links the
+`tests/independence:1251-1327`. The implementing PR's body links the
 merged amendment this partition rests on; the filtered behaviour
 itself stays `tests/independence`'s to assert, never duplicated into
 `tests/skeptic`.
@@ -3024,7 +3024,7 @@ answered the ask" at `gsp decide --ask <ask-id>` (FR-044).
 3. **`gsp help`'s environment block** — `GSP_SKEPTIC`,
    `GSP_SKEPTIC_MAX_RUNS`, `GSP_SKEPTIC_PROVIDER`/`_MODEL`, and the two
    `GSP_SKEPTIC_FALLBACK_*` names in the FR-020 list beside
-   `GSP_PARAPHRASE_FALLBACK_*` (`bin/gsp:8607-8608`), plus one line
+   `GSP_PARAPHRASE_FALLBACK_*` (`bin/gsp:13171-13172`), plus one line
    naming exit 7.
 4. **`docs/REFERENCE.md`** — one row in the `## Commands` block beside
    `gsp paraphrase`'s (`docs/REFERENCE.md:531`) and one short section
