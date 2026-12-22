@@ -179,9 +179,9 @@ read-only (`bin/gsp:195`), delegates gathering to
 **Confirmed — owner decisions sit in review prose.** `libexec/gsp-decide`
 gathers them from GitHub reviews, inline comments and PR comments
 (`libexec/gsp-decide:99-106`) and writes proposed records into the local
-cache (`libexec/gsp-decide:210-218`). Each record it writes is
+cache (`libexec/gsp-decide:228-236`). Each record it writes is
 named for the PR, the round and the finding label, so a label raised twice
-keeps two records (`libexec/gsp-decide:215-216`).
+keeps two records (`libexec/gsp-decide:231-232`).
 
 **Confirmed — the case file already holds per-PR decisions.** One JSON
 file per PR at `$GSP_CACHE/case/pr<N>.json` carries a `decisions[]` array
@@ -215,9 +215,9 @@ normative text for the same reason.
 verdict enum of ENS-GSP-VERD-001 FR-001, which is `Proposed`: the
 canonical schema file it specifies, `recipes/schemas/`, does not exist on
 this branch. What `bin/gsp` recognises today is narrower — a trailing
-` - DECIDE` on the verdict line (`bin/gsp:3690-3692`) — and
+` - DECIDE` on the verdict line (`bin/gsp:4118-4120`) — and
 `NEEDS_FRONTIER` appears only as recipe prose for the spec author
-(`recipes/spec-author.yaml:54`, `:71`). FR-002 therefore requires the
+(`recipes/spec-author.yaml:78`, `:88`). FR-002 therefore requires the
 derivation to read whatever the verdict line actually says and to treat an
 unknown or absent verdict as missing evidence, never as "running".
 
@@ -228,9 +228,9 @@ this document fills a reserved slot rather than contesting one:
 
 | Specification | Line | What it defers |
 |---|---|---|
-| ENS-GSP-HARD-001 | `:468` | owner-state labels, Phase 1/2 |
-| ENS-GSP-CONT-001 | `:472` | "issue #26's owner-state machine" |
-| ENS-GSP-CONT-001 | `:1129` | labels, digest, resolution workflow |
+| ENS-GSP-HARD-001 | `:583-584` | owner-state labels, Phase 1/2 |
+| ENS-GSP-CONT-001 | `:508` | "issue #26's owner-state machine" |
+| ENS-GSP-CONT-001 | `:1378-1379` | labels, digest, resolution workflow |
 | ENS-GSP-PROV-001 | `:777` | labels, digest, GitHub status field |
 | ENS-GSP-AMEND-001 | `:231` | "owner-state labels, issue #26" |
 | ENS-GSP-AMEND-001 | `:602` | "No owner-state label of any kind" |
@@ -261,14 +261,14 @@ treatment §2.1 gives issue #26's own unmeasured claim.
 
 `state_queue` lists the repository's open PRs with `gh pr list --state
 open` and iterates them sorted by number, deterministically
-(`bin/gsp:5203-5216`). `last_verdict` reads the first non-blank line after
+(`bin/gsp:5915-5928`). `last_verdict` reads the first non-blank line after
 `## Verdict` in the newest round file and returns nothing — explicitly
 "never a value invented from a file that isn't there" — when no round has
-been reviewed (`bin/gsp:5128-5148`). `gsp case <pr>` renders the case
-file as text, `--json`, or `--prior` (`bin/gsp:8543-8570`). `gsp decide
-<pr>` gathers the per-PR owner items (`bin/gsp:8142-8422`), and
+been reviewed (`bin/gsp:5703-5723`). `gsp case <pr>` renders the case
+file as text, `--json`, or `--prior` (`bin/gsp:9627-9654`). `gsp decide
+<pr>` gathers the per-PR owner items (`bin/gsp:9239-9512`), and
 `decision_is_open` delegates the open/closed question to the index's own
-`state-is-open` (`bin/gsp:3777-3779`).
+`state-is-open` (`bin/gsp:4205-4207`).
 
 Together these cover enumeration, verdict, case decisions and open-item
 identification. Nothing else is needed, and nothing here is a database.
