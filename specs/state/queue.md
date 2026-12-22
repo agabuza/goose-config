@@ -10,3 +10,4 @@
 | #316 | Amend ENS-GSP-GATES-001: §2's run_gates caller count is stale | spec/gates-run-gates-callers |
 | #317 | spec(gsp-check): correct one-line-off citation in FR-006 (ENS-GSP-CHECK-001) | spec/citations-off-by-one |
 | #318 | spec(gsp-skeptic): correct two one-line-off citations in ENS-GSP-SKEPTIC-001 §3.1 | spec/skeptic-citation-312b |
+| #319 | Correct §2's resolve_spec incident-evidence sentence | spec/specq-incident-evidence |
