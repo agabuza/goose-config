@@ -917,7 +917,7 @@ re-pin procedure is reachable from the one place FR-005 points at it.
 | ID | Requirement |
 |---|---|
 | **FR-007** | Every lane is launched through `scripts/launch`. |
-| **FR-008** | One bounded wait per lane; concurrent `impl` is staggered. |
+| **FR-008** | One bounded wait per lane; `main_locked` serializes `impl`. |
 | **FR-023** | A lane refuses to start another lane. |
 
 **FR-007.** The skill's only sanctioned way to start a `gsp` lane is
@@ -933,11 +933,11 @@ that notifies on exit, and never with a loop over `sleep`, `tail`,
 `pgrep` or `until` that spends a turn per iteration. It states the cost
 that bought this rule (§2, C7: 1,398 poll turns, 371M context tokens)
 so the rule is not mistaken for a style preference. It further states
-that two lanes which both run `gsp impl` against one `GSP_MAIN` are
-staggered — the second starts only after the first has created its
-worktree — because every lane's `git -C "$MAIN" worktree add` writes
-the same `$MAIN/.git/config` and `gsp`'s locks are per-PR, never per
-`GSP_MAIN` (§2).
+that two lanes which both run `gsp impl` against one `GSP_MAIN` need no
+staggering: `main_locked`'s `$CACHE/gsp-main.lock` (`bin/gsp:1455-1462`,
+ENS-GSP-QUOTA-001 FR-026) already serializes every lane's
+`git -C "$MAIN" worktree add` against the same `$MAIN/.git/config`
+(§2).
 *Acceptance:* `tests/skill` asserts `SKILL.md` or a `references/` file
 names `scripts/launch`, the words `setsid` and `nohup`, and `GSP_MAIN`;
 and that the launch script path FR-014 names exists and is executable.
