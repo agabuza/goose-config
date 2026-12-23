@@ -264,6 +264,40 @@ grep -q 'post-condition unmet' "$c/incidents.log" \
   || fail "FR-004 verdict: incident did not identify post-condition unmet"
 ok
 
+# -- verdict kind, JSON mode (ENS-GSP-VERD-001 FR-009): goose's banner on
+# stderr must not cost the rung its verdict: one attempt, `ok`.
+c="$L/c-fr004j"; mkdir -p "$c"
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == run && $2 == --help ]]; then
+  printf -- '--output-format <FORMAT>\n'
+  exit 0
+fi
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+printf 'goose is ready\nLoading recipe: PR Reviewer\n' >&2
+cat "$GOOSE_SHIM_DOC"
+exit 0
+EOF
+chmod +x "$L/bin/goose"
+python3 - "$c/doc.json" <<'EOF'
+import json, sys
+v = {"schema_version": "1.0", "verdict": "READY", "blocking_count": 0,
+     "findings": [], "decisions": [], "coverage": []}
+doc = {"messages": [{"role": "assistant", "content": [
+    {"type": "text", "text": json.dumps(v)}]}],
+    "metadata": {"status": "completed"}}
+json.dump(doc, open(sys.argv[1], "w"), indent=2)
+EOF
+python3 "$repo/libexec/gsp-verdict" extract "$c/doc.json" >/dev/null \
+  || fail "FR-004 json verdict: the fixture document itself does not extract"
+GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" GSP_RETRIES=0 \
+  GOOSE_SHIM_CALLS="$c/goose.calls" GOOSE_SHIM_DOC="$c/doc.json" \
+  ladder "$L/s-fr004v.sh" || fail "FR-004 json verdict: goose_run failed"
+[[ $(cut -f3,4 "$c/fallback.log") == $'rung1/m1\tok' ]] \
+  || fail "FR-004 json verdict: the banner cost the verdict:" \
+          "$(cat "$c/fallback.log")"
+ok
+
 # -- push kind: a real bare origin, continuity's own fixture shape. ----
 PF="$L/push-fixture"; rm -rf "$PF"; mkdir -p "$PF"
 git init -q --bare "$PF/origin"

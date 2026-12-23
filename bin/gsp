@@ -3525,9 +3525,14 @@ goose_run() {
         # installed goose: tests/verdicts/fixtures/real-goose-*.raw).
         # Either shape satisfies the post-condition; a recipe not yet
         # carrying the schema still only has the heading to show.
+        # FR-009: a separated capture is read from $vstdout - $raw has
+        # goose's stderr banner after the JSON, which then fails to
+        # parse. A text-mode rung fills only $raw.
+        local vcap=$raw
+        [[ -s $vstdout ]] && vcap=$vstdout
         if ! grep -q '## Verdict' "$raw" \
            && { [[ -z ${VERDICT_LIB:-} || ! -r ${VERDICT_LIB:-} ]] \
-                || ! python3 "$VERDICT_LIB" extract "$raw" \
+                || ! python3 "$VERDICT_LIB" extract "$vcap" \
                      >/dev/null 2>&1; }; then
           cls=transient; post_detail="post-condition unmet: no verdict"
         fi
