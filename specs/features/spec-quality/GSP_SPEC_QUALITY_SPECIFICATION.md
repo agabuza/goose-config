@@ -7,9 +7,9 @@ owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
 `OD-GSP-SPECQ-001-001`, `-002`, `OD-E06-1` and `-006` are `accepted`;
 `-003`, `-004` and `-005` are `proposed` delegated calls at the defaults
 §6 is drafted to (§0.4), gating nothing.
-**Version:** 1.0.6
-**History:** see specs/changes/, newest v1.0.6
-**Date:** 2026-12-18
+**Version:** 1.0.10
+**History:** see specs/changes/, newest v1.0.10
+**Date:** 2026-12-23
 **Owners:** the repository owner (adoption, the four accepted records
 and the three proposed delegated calls of §0.4); no other approver.
 **Related specifications:** ENS-GSP-HYG-001 (FR-006, the static
@@ -504,13 +504,14 @@ with "cannot read spec … tried … every registered worktree" although
 the document was committed in that branch's own, already-registered
 worktree.
 
-**No incident is written when `resolve_spec` dies.** Neither `die`
-call inside it (`:6592-6597`, `:6598-6599`) is preceded by a call to
-`incident()` (`bin/gsp:390-398`), unlike every other failure class the
-comment at `bin/gsp:386-388` lists, or the three kinds later units
-added to it (`round-cap`, `refusal`, `review`). A resolution failure is
-therefore invisible to `gsp incidents` and to retro, however many times
-it recurs.
+**No incident was written when `resolve_spec` died.** Neither `die`
+call inside it (`:3990-3993`, `:3995-3996` at `24c4fc9`) was preceded
+by a call to `incident()` (`bin/gsp:390-398`), unlike every other
+failure class the comment at `bin/gsp:386-388` lists, or the three
+kinds later units added to it (`round-cap`, `refusal`, `review`). A
+resolution failure was therefore invisible to `gsp incidents` and to
+retro, however many times it recurred. FR-025 closed this; the call
+`resolve_spec_die` makes at `bin/gsp:6591` is the row it asks for.
 
 **ENS-GSP-INDEP-001 is not in this corpus.** `grep -rn INDEP specs/`
 matches nothing at the base commit; the document exists on the branch
