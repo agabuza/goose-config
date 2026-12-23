@@ -9,8 +9,8 @@ enforced_by: none
 revisit_when: a second workflow needs a write exception of its own
 ---
 **The question.** ENS-GSP-CORPUS-001 FR-007's post-merge job must
-commit `specs/state/queue.md` and `specs/state/decisions.md` to `main`
-after every merge, landing the answer OD-GSP-CORPUS-001-004 proposes:
+commit the two generated state files FR-007 names to `main` after
+every merge, landing the answer OD-GSP-CORPUS-001-004 proposes:
 a direct commit, from one dedicated workflow, on a push to `main`.
 FR-024 of this document bans any `.github/workflows/` job from pushing
 a ref or opening a PR, and pins `permissions: contents: read`
@@ -22,11 +22,12 @@ workflow ENS-GSP-CORPUS-001 FR-007 names — MAY hold
 `contents: write`, and only in the one job that commits. That job runs
 only on a push to `main`: never on a `pull_request`, never on
 `pull_request_target`, never on a fork's code. It may commit to `main`
-only when the commit changes no path outside `specs/state/queue.md`
-and `specs/state/decisions.md`, named literally in its commit step, not
-computed at run time. It uses that job's own default `GITHUB_TOKEN`
-and no other secret. Every other workflow, and every other job in this
-one, stays exactly as FR-024 and FR-025 already have it. The weekly
+only when the commit changes no path outside the two generated state
+files ENS-GSP-CORPUS-001 FR-007 names, named literally in its commit
+step, not computed at run time. It uses that job's own default
+`GITHUB_TOKEN` and no other secret. Every other workflow, and every
+other job in this one, stays exactly as FR-024 and FR-025 already have
+it. The weekly
 drift job FR-007 also names needs no exception: it is read-only and
 reports a mismatch by failing its own run, never by opening an issue or
 a PR.

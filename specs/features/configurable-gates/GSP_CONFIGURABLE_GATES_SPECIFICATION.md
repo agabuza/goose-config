@@ -10,7 +10,7 @@ this PR, which the owner may still withhold (§4.9): FR-024's one named
 exception for the state-regeneration workflow ENS-GSP-CORPUS-001
 FR-007 names. Until that merge, FR-007's implementing PR cannot build
 that workflow with write permission anywhere.
-**Version:** 1.0.8
+**Version:** 1.0.9
 **Date:** 2026-12-23
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
@@ -835,14 +835,15 @@ workflow ENS-GSP-CORPUS-001 FR-007 names MAY declare
 `contents: write`, and only on the one job that commits. That job's
 `on:` MUST name nothing but `push` to `main` — no `pull_request`, no
 `pull_request_target`, and no other branch, tag or path pattern, so it
-never runs on a fork's code or a PR's. Its commit step MUST name
-`specs/state/queue.md` and `specs/state/decisions.md` literally — never
-a glob, a shell variable or `git add -A` — so the paths it can touch are
-fixed in the workflow file itself, not computed at run time. It MUST
-use that job's own default `GITHUB_TOKEN` and no other secret. Every
-other workflow, every other job in this one, and every other trigger on
-this job stay under the ban this requirement states above; there is no
-second exception.
+never runs on a fork's code or a PR's. Its commit step MUST name,
+literally, the two paths ENS-GSP-CORPUS-001 FR-007 names as
+`specs/state/`'s generated files — never a glob, a shell variable or
+`git add -A` — so the paths it can touch are fixed in the workflow file
+itself, not computed at run time, and are spelled out in one place,
+FR-007's, rather than twice. It MUST use that job's own default
+`GITHUB_TOKEN` and no other secret. Every other workflow, every other
+job in this one, and every other trigger on this job stay under the
+ban this requirement states above; there is no second exception.
 *Acceptance:* `tests/ci` asserts no file under `.github/workflows/`
 matches `pull_request_target`; that every job's `permissions:` is
 `contents: read` except exactly one job, in the state-regeneration
@@ -855,7 +856,7 @@ widening, each against an injected fault applied to a copy of the
 workflow in a temp directory: one fails if any job other than that one
 declares `contents: write` or broader; one fails if that job's `on:`
 names anything but `push` to `main`; and one fails if that job's commit
-step names a path other than the two literal files above — a glob, an
+step names a path other than the two FR-007 names above — a glob, an
 added third path, or a computed variable each trip it.
 
 **FR-025.** Every job in every file under `.github/workflows/` MUST
@@ -1199,4 +1200,4 @@ This specification is satisfied when:
     setting is changed by the implementing PR, and its body says so
     (§0.4, §5, H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.8
+**History:** see specs/changes/, newest v1.0.9
