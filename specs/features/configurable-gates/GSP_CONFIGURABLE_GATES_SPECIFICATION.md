@@ -4,18 +4,26 @@
 **Status:** `Proposed` — ENS-GSP-GATES-001-ADOPT is accepted in
 `decisions/`, so implementation may begin once this specification
 merges. OD-GSP-GATES-001-001 to -004 are `accepted`, each at the
-interim default §0.4 records; no default changed.
-**Version:** 1.0.7
-**Date:** 2026-12-22
+interim default §0.4 records; no default changed. OD-GSP-GATES-001-005
+is now answered, in a `proposed` record that takes effect on merge of
+this PR, which the owner may still withhold (§4.9): FR-024's one named
+exception for the state-regeneration workflow ENS-GSP-CORPUS-001
+FR-007 names. Until that merge, FR-007's implementing PR cannot build
+that workflow with write permission anywhere.
+**Version:** 1.0.8
+**Date:** 2026-12-23
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
-approver.
+approver. OD-GSP-GATES-001-005 is the owner's own call, accepted only
+on this PR's merge (§4.9).
 **Related specifications:** ENS-GSP-HARD-001 (FR-005/FR-006 wall clocks,
 FR-018/FR-019 gate incidents), ENS-GSP-PROV-001 (FR-010 to FR-013
-`gsp clean`), ENS-GSP-CORPUS-001 (this corpus's layout, and FR-008's
-"no CI in this repository" premise — §0.6), ENS-GSP-ASBUILT-001 (§0.5,
-the same premise), ENS-GSP-CONT-001 (whose §7.6 case FR-029 guards),
-and the constitution's H-01, whose gate §4.9 puts on a machine.
+`gsp clean`), ENS-GSP-CORPUS-001 (this corpus's layout, FR-008's
+"no CI in this repository" premise — §0.6 — and FR-007's post-merge
+state job, which FR-024's one named exception now enables),
+ENS-GSP-ASBUILT-001 (§0.5, the same premise), ENS-GSP-CONT-001 (whose
+§7.6 case FR-029 guards), and the constitution's H-01, whose gate §4.9
+puts on a machine.
 
 ## 0. Scope notes and open questions
 
@@ -74,6 +82,16 @@ already pins); this is a per-round fact about one head, resolved and
 spent inside the one process driving that round, not the cross-round
 finding-identity record ENS-GSP-CONT-001's case file keeps, and it
 introduces no cache-path scheme of its own.
+
+A sixth change, to FR-024, arrived in v1.0.8 from ENS-GSP-CORPUS-001
+FR-007's post-merge state job (OD-GSP-CORPUS-001-004, 2026-12-23): that
+job must commit two generated files to `main`, which FR-024's blanket
+permissions ban forbids any `.github/workflows/` job from doing today.
+FR-024 now carries exactly one named exception, bounded to that one
+job, that one trigger and those two paths (OD-GSP-GATES-001-005); every
+other workflow and every other job stays exactly as FR-024 and FR-025
+had it before this change. This is not a new gate for some other
+repository's tree, so it changes no requirement above §4.9.
 
 ### 0.2 Normative language
 
@@ -745,7 +763,7 @@ exits 1 against a case-local git work tree and asserts the log carries
 |---|---|
 | **FR-022** | A workflow runs `bash tests/run` on every PR and on main. |
 | **FR-023** | It installs what the suite needs, named entry by entry. |
-| **FR-024** | No secret, no token, no network beyond those two steps. |
+| **FR-024** | No secret, no token; no write beyond one named exception. |
 | **FR-025** | Every job declares `timeout-minutes`; a newer push wins. |
 | **FR-026** | One job name reports the outcome of every job. |
 | **FR-027** | The step summary carries the gate's own `ok: N` line. |
@@ -798,22 +816,47 @@ true.
 the set `tests/ci` states (`python3-yaml` today); and that no step in
 the workflow names `pnpm`, `npm`, `node`, `goose` or `codex`.
 
-**FR-024.** The workflow MUST reference no secret: no `${{ secrets.* }}`
-anywhere, no `env:` entry whose name ends `TOKEN` or `KEY`, and no step
-that writes one. Its top-level `permissions:` MUST be `contents: read`,
-and no job may widen it. It MUST NOT trigger on `pull_request_target`,
-which would run a fork's PR with this repository's credentials. It MUST
-NOT call `gh`, post a comment, set a label, push a ref or open a PR,
-and MUST NOT reach a model provider. Its network use is the checkout
-and FR-023's install and nothing else: the suite is offline by
-construction (§7 item 1), its one socket is a loopback `http.server`
-(`tests/quota:127`), and a credential in the gate's environment would
-be sitting beside the shims the suite drives.
+**FR-024.** Every workflow under `.github/workflows/` MUST reference no
+secret beyond its own default `GITHUB_TOKEN`: no `${{ secrets.* }}`
+anywhere, no `env:` entry whose name ends `TOKEN` or `KEY` besides that
+default, and no step that writes one. Every workflow's top-level
+`permissions:` MUST be `contents: read`, and no job may widen it; no
+step may call `gh`, post a comment, set a label, push a ref or open a
+PR; no step may reach a model provider; and no workflow may trigger on
+`pull_request_target`, which would run a fork's PR with this
+repository's credentials. For the gate workflow (FR-022) specifically,
+its network use is the checkout and FR-023's install and nothing else:
+the suite is offline by construction (§7 item 1), its one socket is a
+loopback `http.server` (`tests/quota:127`), and a credential in the
+gate's environment would be sitting beside the shims the suite drives.
+
+A single named exception (OD-GSP-GATES-001-005): the state-regeneration
+workflow ENS-GSP-CORPUS-001 FR-007 names MAY declare
+`contents: write`, and only on the one job that commits. That job's
+`on:` MUST name nothing but `push` to `main` — no `pull_request`, no
+`pull_request_target`, and no other branch, tag or path pattern, so it
+never runs on a fork's code or a PR's. Its commit step MUST name
+`specs/state/queue.md` and `specs/state/decisions.md` literally — never
+a glob, a shell variable or `git add -A` — so the paths it can touch are
+fixed in the workflow file itself, not computed at run time. It MUST
+use that job's own default `GITHUB_TOKEN` and no other secret. Every
+other workflow, every other job in this one, and every other trigger on
+this job stay under the ban this requirement states above; there is no
+second exception.
 *Acceptance:* `tests/ci` asserts no file under `.github/workflows/`
-matches `secrets\.` or `pull_request_target`, that top-level
-`permissions:` is exactly `contents: read`, that no job declares its
-own `permissions:`, and that no step names `gh ` or an `env:` key
-ending `TOKEN` or `KEY`.
+matches `pull_request_target`; that every job's `permissions:` is
+`contents: read` except exactly one job, in the state-regeneration
+workflow, whose `permissions:` is `contents: write`; that no other job
+anywhere declares its own `permissions:`; that no step anywhere names
+`gh ` or an `env:` key ending `TOKEN` or `KEY` other than that job's
+default `GITHUB_TOKEN`; and that no step outside that one job matches
+`secrets\.`. Three further cases guard the exception itself against
+widening, each against an injected fault applied to a copy of the
+workflow in a temp directory: one fails if any job other than that one
+declares `contents: write` or broader; one fails if that job's `on:`
+names anything but `push` to `main`; and one fails if that job's commit
+step names a path other than the two literal files above — a glob, an
+added third path, or a computed variable each trip it.
 
 **FR-025.** Every job in every file under `.github/workflows/` MUST
 declare `timeout-minutes` — the rule EGM enforces in
@@ -1156,4 +1199,4 @@ This specification is satisfied when:
     setting is changed by the implementing PR, and its body says so
     (§0.4, §5, H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.7
+**History:** see specs/changes/, newest v1.0.8
