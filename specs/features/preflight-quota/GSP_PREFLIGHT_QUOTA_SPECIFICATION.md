@@ -4,8 +4,8 @@
 **Status:** `Proposed` — ENS-GSP-QUOTA-001-ADOPT and
 OD-GSP-QUOTA-001-001 to -005 are `accepted` in `decisions/`; building the
 implementing PR may begin.
-**Version:** 1.1.2
-**Date:** 2026-12-22
+**Version:** 1.1.3
+**Date:** 2026-12-23
 **Owners:** the repository owner (adoption, and the five decisions); no
 other approver.
 **Related specifications:** ENS-GSP-HARD-001 (FR-001..FR-004 the
@@ -13,7 +13,7 @@ circuit, FR-005 the per-role wall clock), ENS-GSP-LADR-001 (FR-001
 `classify_out`, FR-006..FR-008 `provider_ready` and `gsp probe`),
 ENS-GSP-GATES-001 (§4.6, the env-documentation rule this follows),
 ENS-GSP-CORPUS-001 (this corpus's layout), ENS-GSP-SKILL-001 (FR-008,
-the by-hand stagger rule §4.11 moves into code), ENS-GSP-COCKPIT-001
+whose by-hand stagger rule §4.11's lock replaced), ENS-GSP-COCKPIT-001
 (FR-008, the six-value lifecycle enum §4.11 asks a seventh word into;
 unreconciled, §0.3 and §4.11), and the constitution's H-01, H-02 and
 H-04.
@@ -125,10 +125,10 @@ built. Each record states its decision, its cost and how to reverse it.
   governor (M2): a per-provider lane cap, an explicit `parked` lane
   state visible in `gsp status` (and, once ENS-GSP-COCKPIT-001 FR-008 is
   amended to accept it, in `gsp cockpit`), and a `GSP_MAIN` worktree
-  lock replacing the by-hand stagger rule ENS-GSP-SKILL-001 FR-008
-  names. Evidence for this half is thin — two observations, §1 — so the
-  cap's own default is named as small and raisable, never as a measured
-  ceiling (§4.11).
+  lock replacing the by-hand stagger rule ENS-GSP-SKILL-001 FR-008 used
+  to name. Evidence for this half is thin — two observations, §1 — so
+  the cap's own default is named as small and raisable, never as a
+  measured ceiling (§4.11).
 
 **What only the owner can supply:** nothing this unit needs to be built.
 The soft threshold's value (95), the 60 s cache TTL, the 10 s HTTP
@@ -1010,12 +1010,12 @@ named in §3
 taken immediately before that one git command and released
 immediately after it, by the same per-checkout `flock` pattern
 `balanced_rungs()` already uses (`bin/gsp:700-706`) rather than a new
-one. ENS-GSP-SKILL-001 FR-008 named this as the operator's own job
-before this unit: two lanes that both ran `gsp impl` against one
-`GSP_MAIN` wrote the same `$MAIN/.git/config` with nothing serializing
-them. This moves the enforcement into `gsp` itself, so a lane no
-longer depends on an operator noticing the race before starting a
-second one. The lock is never held for a lane's lifetime, only for the
+one. ENS-GSP-SKILL-001 FR-008 used to name this as the operator's own
+job: two lanes that both ran `gsp impl` against one `GSP_MAIN` wrote
+the same `$MAIN/.git/config` with nothing serializing them. This
+moves the enforcement into `gsp` itself, so a lane no longer depends
+on an operator noticing the race before starting a second one. The
+lock is never held for a lane's lifetime, only for the
 one git command, so it costs no token and parks nothing: a lane waiting
 on it is waiting on a filesystem call measured in seconds, not a
 provider window, and FR-024's `parked` state does not apply to it. A
