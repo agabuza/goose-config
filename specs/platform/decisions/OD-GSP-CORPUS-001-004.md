@@ -15,19 +15,33 @@ H-05 and ENS-WORKFLOW-001 §5 reserve every merge to `main` for the
 owner. Does this job commit directly to `main`, or open a PR the
 owner merges?
 
-**Why it is not settled here.** Both answers run into
-ENS-GSP-GATES-001 FR-024, already built: no job in any file under
-`.github/workflows/` may push a ref or open a PR, and that
-specification's top-level `permissions:` is `contents: read`
-everywhere, with no job allowed to widen it. So neither a direct
-commit nor a PR can come from a plain `.github/workflows/` job
-without ENS-GSP-GATES-001 itself changing — a change to another
-specification this amendment does not make (§5). Settling "direct
-commit" or "a PR" here would answer a narrower question than the one
-the owner actually faces: amend ENS-GSP-GATES-001, run the job
-outside `.github/workflows/`, or accept that `specs/state/` stays
-stale on `main` until someone runs `gsp state write` by hand.
+**The proposed answer.** A direct commit to `main`, by one dedicated
+workflow that runs only on a push to `main` — that is, only
+immediately after a pull request the owner merged — and that may
+write nothing but `specs/state/queue.md` and `specs/state/decisions.md`.
+
+**Reasons.** This is the shape the owner asked for: a job regenerates
+after a merge. A pull request per regeneration would hand the owner
+one more merge for every merge, and would itself conflict with any
+other pull request open at the time. A commit that changes only two
+generated files is not a merge of anyone's work, so house rule H-05's
+purpose — only the owner decides what ships — is kept.
+
+**What this still needs.** This answer needs ENS-GSP-GATES-001
+FR-024 amended to let that one workflow write, where FR-024 today
+bans any `.github/workflows/` job from pushing a ref or opening a PR
+and pins `permissions: contents: read` everywhere, with no job
+allowed to widen it. That amendment is made separately, on this same
+branch, as the next step; this record names it as a dependency and
+does not make it (§5 of ENS-GSP-CORPUS-001).
 
 **What waits on this.** The implementing PR for FR-007: it cannot
-build the post-merge job before knowing where that job may run and
-how it is allowed to write to `main`.
+build the post-merge job before this answer is in place, and before
+ENS-GSP-GATES-001 FR-024 is amended to allow it.
+
+**Acceptance.** This record stays `proposed`, not accepted: the owner
+has not decided this; the drafter has proposed it in answer to the
+owner's 2026-12-23 request to unblock FR-007. The owner's merge of
+the pull request that carries this record is the act that accepts it.
+Until that merge, this is shown in the pull request body's Decisions
+line as "accepted on merge".

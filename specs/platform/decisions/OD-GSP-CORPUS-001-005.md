@@ -18,12 +18,23 @@ OD-GSP-CORPUS-001-004 lands its own commit. Does the mandatory gate
 assert anything about that window, or is the lag left to the
 post-merge job and the weekly drift check alone?
 
-**Why it is not settled here.** FR-007 already removes the one
-assertion that would otherwise fail in this window. Adding a narrower
-one back — tolerating a bounded lag but not an unbounded one, say — is
-a design the owner may want to weigh against doing nothing in
-`tests/corpus` and trusting the weekly job instead, and nothing here
-should preempt that choice.
+**The proposed answer.** Nothing: the mandatory gate asserts nothing
+about staleness in that window. `tests/corpus` checks the generated
+header's format only, the post-merge job closes the window within
+minutes of a merge, and the weekly drift job catches a post-merge job
+that failed to land.
+
+**Reasons.** Any tolerance rule — bounding the lag instead of saying
+nothing about it — would be a second mechanism guarding the same two
+generated files that the post-merge job and the weekly job already
+guard.
 
 **What waits on this.** The implementing PR for FR-007, and whatever
 `tests/corpus` case demonstrates its answer.
+
+**Acceptance.** This record stays `proposed`, not accepted: the owner
+has not decided this; the drafter has proposed it in answer to the
+owner's 2026-12-23 request to unblock FR-007. The owner's merge of
+the pull request that carries this record is the act that accepts it.
+Until that merge, this is shown in the pull request body's Decisions
+line as "accepted on merge".

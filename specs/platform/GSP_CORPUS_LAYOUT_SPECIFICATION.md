@@ -4,8 +4,11 @@
 **Status:** Proposed — owner-directed (2026-10-07);
 OD-GSP-CORPUS-001-001 and OD-GSP-CORPUS-001-002 are `accepted`; neither
 gates anything. OD-GSP-CORPUS-001-004 and OD-GSP-CORPUS-001-005 are
-`proposed`, owner-only, and gate FR-007's implementing PR (§0.5).
-**Version:** 1.0.9
+now answered, each in a `proposed` record that takes effect on merge
+of this PR, which the owner may still withhold (§0.5); neither still
+gates FR-007's implementing PR, which MAY begin once this
+specification merges.
+**Version:** 1.0.10
 
 ## 0. Scope notes and open questions
 
@@ -47,16 +50,21 @@ already stated: a record stays under the specification its scope names
 blocked drafting or building, and neither is open now; nothing waits on
 either record.
 
-**0.5 FR-007's post-merge job has two owner-only calls, recorded
-`proposed`, not delegated** (§4.5): how that job lands its commit on
-`main`, given ENS-WORKFLOW-001 §5's owner-only merge and
+**0.5 FR-007's post-merge job has two owner-only calls, now answered
+in `proposed` records, not delegated** (§4.5). How that job lands its
+commit on `main`, given ENS-WORKFLOW-001 §5's owner-only merge and
 ENS-GSP-GATES-001 FR-024's ban on any `.github/workflows/` job pushing
-a ref or opening a PR (OD-GSP-CORPUS-001-004); and what the mandatory
-per-commit gate does about staleness in the window before that
-commit lands (OD-GSP-CORPUS-001-005). Unlike §0.4's two calls, these
-gate the FR-007 implementing PR directly: it cannot build the job
-without an answer to the first, and `tests/corpus` cannot assert a
-behavior for the window without an answer to the second.
+a ref or opening a PR: a direct commit to `main`, by one dedicated
+workflow that runs only on a push to `main` and may write nothing but
+`specs/state/queue.md` and `specs/state/decisions.md`
+(OD-GSP-CORPUS-001-004). That answer needs ENS-GSP-GATES-001 FR-024
+amended to let that one workflow write; this document names that
+amendment as a dependency and does not make it (§5). What the
+mandatory per-commit gate does about staleness in the window before
+that commit lands: nothing (OD-GSP-CORPUS-001-005). Each record takes
+effect on merge of this PR, which the owner may still withhold; unlike
+§0.4's two calls, these answers unblock the FR-007 implementing PR
+directly, which MAY begin once this specification merges.
 
 ## 1. Purpose
 
@@ -303,13 +311,15 @@ a job that runs after a merge lands on `main` and writes both files
 the same way, committing the result only when it differs from what is
 already there. A second, weekly job re-renders both files the same
 way and compares them, byte for byte, against the copies committed on
-`main`, reporting any difference visibly — for instance, by opening an
-issue — rather than leaving it to be noticed. Where each job runs, and
-how the first lands its commit on `main` (a direct push, or a PR the
-owner merges, per H-05), are open, not settled here
-(OD-GSP-CORPUS-001-004, §0.5); so is what the mandatory gate does
-about staleness in the window before that commit lands
-(OD-GSP-CORPUS-001-005, §0.5).
+`main`, reporting any difference by failing its own run, visibly red
+on the Actions page, rather than leaving it to be noticed; it opens no
+issue, and so needs no write permission of any kind. How the
+post-merge job lands its commit on `main` — a direct commit, from one
+dedicated workflow scoped to a push to `main` and to writing only
+those two files — and what the mandatory gate does about staleness in
+the window before that commit lands — nothing — are now answered,
+each in a `proposed` record that takes effect on this PR's merge
+(OD-GSP-CORPUS-001-004 and -005, §0.5).
 
 **What still guarantees freshness, and where.** `gsp state write`'s
 own output is correct whenever it runs, offline, and that is
@@ -491,4 +501,4 @@ This specification is satisfied when:
     with no `queue.columns` marker still gets the six-column render
     (FR-011).
 
-**History:** see specs/changes/, newest v1.0.9
+**History:** see specs/changes/, newest v1.0.10
