@@ -9289,6 +9289,19 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
       wait_for_provider "${notrun_pm%%/*}" "${notrun_pm#*/}" \
         "${GSP_WAIT_MAX:-0}" || true
     else
+      # FR-022: a retry that reaches no provider is not a retry. The
+      # attempt that just exhausted recorded its own class against the
+      # rung it spent (ENS-GSP-HARD-001 FR-029), so the breaker is
+      # open on that rung the moment this branch runs - the retry would
+      # log `skip-cooldown`, try nothing, and return the generic 1
+      # instead of the sentinel, spending the round's one retry on no
+      # `goose run` at all. Clearing the rung the attempt row names -
+      # the same row the class came from - is what makes the bounded
+      # retry this FR grants an actual attempt; the retry's own failure
+      # records the class again and leaves the breaker armed.
+      notrun_pm=${notrun_row#*	}
+      [[ -n $notrun_pm ]] \
+        && circuit_reset "${notrun_pm%%/*}" "${notrun_pm#*/}"
       note "round $r on #$pr: $notrun_cls - retrying the same round" \
            "immediately (attempt $(( notrun_att + 1 ))/$(( notrun_max + 1 )))"
     fi
@@ -9962,6 +9975,19 @@ fix)
       wait_for_provider "${notrun_pm%%/*}" "${notrun_pm#*/}" \
         "${GSP_WAIT_MAX:-0}" || true
     else
+      # FR-022: a retry that reaches no provider is not a retry. The
+      # attempt that just exhausted recorded its own class against the
+      # rung it spent (ENS-GSP-HARD-001 FR-029), so the breaker is
+      # open on that rung the moment this branch runs - the retry would
+      # log `skip-cooldown`, try nothing, and return the generic 1
+      # instead of the sentinel, spending the round's one retry on no
+      # `goose run` at all. Clearing the rung the attempt row names -
+      # the same row the class came from - is what makes the bounded
+      # retry this FR grants an actual attempt; the retry's own failure
+      # records the class again and leaves the breaker armed.
+      notrun_pm=${notrun_row#*	}
+      [[ -n $notrun_pm ]] \
+        && circuit_reset "${notrun_pm%%/*}" "${notrun_pm#*/}"
       note "fix round $r on #$pr: $notrun_cls - retrying the same round" \
            "immediately (attempt $(( notrun_att + 1 ))/$(( notrun_max + 1 )))"
     fi
