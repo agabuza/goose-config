@@ -9,3 +9,4 @@
 | #321 | spec(gsp-tele): v1.0.12 - the resolved-$pr bullet's amendment call and numbers | spec/telemetry-call-sites |
 | #322 | Implement ENS-GSP-SKILL-001 FR-008's amendment: test the lock, drop the stale wrong case | feat/gsp-operator-skill-pr315 |
 | #324 | Reconcile ENS-GSP-QUOTA-001's stagger-rule references as history | spec/quota-stagger-references |
+| #325 | spec(gsp-corpus): OD-GSP-CORPUS-001-004/-005 answered, unblock FR-007 (v1.0.10) | spec/state-regenerated-on-main |
