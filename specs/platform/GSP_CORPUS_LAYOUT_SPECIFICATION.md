@@ -3,8 +3,9 @@
 **Specification ID:** ENS-GSP-CORPUS-001
 **Status:** Proposed — owner-directed (2026-10-07);
 OD-GSP-CORPUS-001-001 and OD-GSP-CORPUS-001-002 are `accepted`; neither
-gates anything.
-**Version:** 1.0.8
+gates anything. OD-GSP-CORPUS-001-004 and OD-GSP-CORPUS-001-005 are
+`proposed`, owner-only, and gate FR-007's implementing PR (§0.5).
+**Version:** 1.0.9
 
 ## 0. Scope notes and open questions
 
@@ -45,6 +46,17 @@ already stated: a record stays under the specification its scope names
 (FR-004), and `specs/index.json` is not committed (FR-008). Neither
 blocked drafting or building, and neither is open now; nothing waits on
 either record.
+
+**0.5 FR-007's post-merge job has two owner-only calls, recorded
+`proposed`, not delegated** (§4.5): how that job lands its commit on
+`main`, given ENS-WORKFLOW-001 §5's owner-only merge and
+ENS-GSP-GATES-001 FR-024's ban on any `.github/workflows/` job pushing
+a ref or opening a PR (OD-GSP-CORPUS-001-004); and what the mandatory
+per-commit gate does about staleness in the window before that
+commit lands (OD-GSP-CORPUS-001-005). Unlike §0.4's two calls, these
+gate the FR-007 implementing PR directly: it cannot build the job
+without an answer to the first, and `tests/corpus` cannot assert a
+behavior for the window without an answer to the second.
 
 ## 1. Purpose
 
@@ -102,6 +114,15 @@ a committed value is one machine's cache. What that cost:
   queue that was already stale.
 - Two of the three live columns are machine-local, so `gsp state check`
   cannot pass on a second machine at all.
+
+**Regeneration churn, measured 2026-12-22.** Six small specification
+pull requests open the same day each needed `specs/state/queue.md`
+and `specs/state/decisions.md` refreshed after every one of the
+others merged, because FR-007 (pre-v1.0.9) required the implementing
+PR to carry both files stamped with the current corpus sha. Any two
+such pull requests open at once conflict with each other in exactly
+those two files, regardless of what either one's specification
+actually changes, and each merge re-gates every other open one.
 
 ## 3. Scope
 
@@ -260,28 +281,62 @@ can pass 80 columns, so the two are separate code spans).
 FR-010 and FR-011 are new in v1.0.6 and sit here, after FR-009's number:
 a requirement id never moves once it is written.
 
-**FR-007.** The implementing change commits `specs/state/queue.md` and
-`specs/state/decisions.md` as written by
+**FR-007.** `specs/state/queue.md` and `specs/state/decisions.md` are
+written by
 `GSP_MAIN=<checkout> GSP_REPO=agabuza/goose-config gsp state write`;
-neither is edited by hand. `queue.md` carries exactly three columns —
-`#`, `Title`, `Branch` — one row per open PR, sorted by number, from the
-single `gh pr list` call that already yields all three. A title is
-written in full: never truncated, never ellipsised; a `|` inside it
-stays escaped as it is today. No `Rounds`, `Last verdict` or `Receipt`
-column is committed (FR-010). `decisions.md`, the generated-at header
-and the index sha that stamps it are unchanged. `gsp state check`
-re-renders those three columns and compares only them, so no live value
-can make a committed file drift, and the check reads no `$GSP_CACHE`.
-*Acceptance:* `tests/corpus` asserts, offline, that both files carry the
-generator header stamped with the current corpus sha — that assertion is
-unchanged by this amendment. A second case renders a queue into a temp
+neither is ever edited by hand. `queue.md` carries exactly three
+columns — `#`, `Title`, `Branch` — one row per open PR, sorted by
+number, from the single `gh pr list` call that already yields all
+three. A title is written in full: never truncated, never ellipsised;
+a `|` inside it stays escaped as it is today. No `Rounds`, `Last
+verdict` or `Receipt` column is committed (FR-010). `decisions.md`,
+the generated-at header and the index sha that stamps it are
+unchanged.
+
+No pull request regenerates or commits either file, and
+`tests/corpus`'s offline check of their generator header no longer
+compares the stamped corpus sha against the sha of the commit under
+test: a specification PR that leaves `specs/state/` untouched still
+passes `bash tests/run`, on the PR and on the push-to-`main` run
+ENS-GSP-GATES-001 FR-022 already makes. Freshness instead comes from
+a job that runs after a merge lands on `main` and writes both files
+the same way, committing the result only when it differs from what is
+already there. A second, weekly job re-renders both files the same
+way and compares them, byte for byte, against the copies committed on
+`main`, reporting any difference visibly — for instance, by opening an
+issue — rather than leaving it to be noticed. Where each job runs, and
+how the first lands its commit on `main` (a direct push, or a PR the
+owner merges, per H-05), are open, not settled here
+(OD-GSP-CORPUS-001-004, §0.5); so is what the mandatory gate does
+about staleness in the window before that commit lands
+(OD-GSP-CORPUS-001-005, §0.5).
+
+**What still guarantees freshness, and where.** `gsp state write`'s
+own output is correct whenever it runs, offline, and that is
+unchanged by this amendment. Before it, a committed `specs/state/*`
+was fresh everywhere, always, because every PR that could make it
+stale also regenerated it. After it, freshness is a property of
+`main` alone, and only once the post-merge job exists: nothing
+regenerates the files between this amendment's implementing PR
+merging and that job's own landing, so the implementing PR MUST build
+and land the gate relief and the post-merge job together, never the
+relief alone.
+
+*Acceptance:* `tests/corpus` keeps asserting, offline, that both files
+carry the generator header in the documented format, but no longer
+that its stamped sha equals the sha of the commit under test; a new
+case asserts that a fixture PR touching only a specification, and
+nothing under `specs/state/`, still passes. The byte-identical-
+across-a-review-round case (v1.0.6) is unchanged, still showing the
+renderer itself ignores live columns: it renders a queue into a temp
 dir with a stubbed `gh` and a `stable` marker, keeps the bytes, then
-simulates a review round on another open PR — one more
-`## Round N addressed` comment from the stub, a new `pr<N>-round<R>.md`
-and a `build-pr<N>.receipt` under a temp `$GSP_CACHE` — re-renders, and
-asserts `cmp` finds `queue.md` byte-identical. `gsp state check` reaches
-GitHub, so it is not part of `tests/run`; the implementer runs it and
-states its result in the implementing PR body (§4.7).
+simulates a review round on another open PR and asserts `cmp` finds
+`queue.md` byte-identical. `gsp state check`'s own behavior is
+unchanged by this amendment. The post-merge job's and the weekly
+job's cases — each regenerates correctly, and the post-merge job
+commits only on a diff — are the implementing PR's to add once
+OD-GSP-CORPUS-001-004 and -005 are answered; this document does not
+prescribe a workflow file it cannot yet place (§5).
 
 **FR-008.** `gsp-spec-index --root . check` reports `ok` with 0 warnings,
 0 register rows and 15 records, and indexes every specification under
@@ -360,7 +415,7 @@ Every obligation this document places on the implementing PR's body:
 
 | Requirement | PR-body evidence |
 |---|---|
-| §4.5 FR-007 | The `gsp state check` run and its result. |
+| §4.5 FR-007 | OD-GSP-CORPUS-001-004 and -005 answered (§0.5). |
 | §4.5 FR-011 | That `tests/run`'s state suite is unchanged. |
 | §6 metric | The `wc -c` figures, from the command §6 names. |
 | §7 item 8 | The moved-spec diff command and its result. |
@@ -381,6 +436,8 @@ Every obligation this document places on the implementing PR's body:
   live columns are cache, not corpus (FR-010).
 - Any change in `agabuza/ensans-storefront`, paired or otherwise
   (FR-011).
+- Any change to ENS-GSP-GATES-001, including where or how the
+  post-merge and weekly jobs of FR-007 run (OD-GSP-CORPUS-001-004).
 
 ## 6. Success metric
 
@@ -434,4 +491,4 @@ This specification is satisfied when:
     with no `queue.columns` marker still gets the six-column render
     (FR-011).
 
-**History:** see specs/changes/, newest v1.0.8
+**History:** see specs/changes/, newest v1.0.9
