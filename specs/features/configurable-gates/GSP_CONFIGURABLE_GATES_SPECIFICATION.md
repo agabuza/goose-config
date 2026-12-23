@@ -10,7 +10,7 @@ this PR, which the owner may still withhold (§4.9): FR-024's one named
 exception for the state-regeneration workflow ENS-GSP-CORPUS-001
 FR-007 names. Until that merge, FR-007's implementing PR cannot build
 that workflow with write permission anywhere.
-**Version:** 1.0.9
+**Version:** 1.0.10
 **Date:** 2026-12-23
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
@@ -19,7 +19,7 @@ on this PR's merge (§4.9).
 **Related specifications:** ENS-GSP-HARD-001 (FR-005/FR-006 wall clocks,
 FR-018/FR-019 gate incidents), ENS-GSP-PROV-001 (FR-010 to FR-013
 `gsp clean`), ENS-GSP-CORPUS-001 (this corpus's layout, FR-008's
-"no CI in this repository" premise — §0.6 — and FR-007's post-merge
+"no CI in this repository" premise, and FR-007's post-merge
 state job, which FR-024's one named exception now enables),
 ENS-GSP-ASBUILT-001 (§0.5, the same premise), ENS-GSP-CONT-001 (whose
 §7.6 case FR-029 guards), and the constitution's H-01, whose gate §4.9
@@ -1079,7 +1079,7 @@ and separate PR.
   CI. §7 items 3 to 5 bind the PR author, the suite does not check them
   today, and teaching it to is its own (P2) unit.
 - Rebuilding or committing `specs/index.json`, `specs/state/*` or any
-  other generated file from the workflow (OD-GSP-CORPUS-001-002, §0.6).
+  other generated file from the workflow (OD-GSP-CORPUS-001-002, §0.4).
 - Any live model call, `gh` call or network fetch in CI beyond the
   checkout and FR-023's install.
 - A matrix over runners, bash versions or Python versions. One
@@ -1200,4 +1200,4 @@ This specification is satisfied when:
     setting is changed by the implementing PR, and its body says so
     (§0.4, §5, H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.9
+**History:** see specs/changes/, newest v1.0.10

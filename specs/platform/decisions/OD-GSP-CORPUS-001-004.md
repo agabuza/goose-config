@@ -32,7 +32,7 @@ amended to let that one workflow write, where FR-024 today bans any
 `.github/workflows/` job from pushing a ref or opening a PR and pins
 `permissions: contents: read` everywhere, with no job allowed to
 widen it. That amendment is in this pull request, not a separate
-one: ENS-GSP-GATES-001 v1.0.8, OD-GSP-GATES-001-005, naming the one
+one: ENS-GSP-GATES-001 v1.0.9, OD-GSP-GATES-001-005, naming the one
 workflow by the two files ENS-GSP-CORPUS-001 FR-007 names.
 
 **What waits on this.** The implementing PR for FR-007: it cannot
