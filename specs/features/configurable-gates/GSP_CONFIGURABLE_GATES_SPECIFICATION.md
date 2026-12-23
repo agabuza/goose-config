@@ -10,7 +10,7 @@ this PR, which the owner may still withhold (§4.9): FR-024's one named
 exception for the state-regeneration workflow ENS-GSP-CORPUS-001
 FR-007 names. Until that merge, FR-007's implementing PR cannot build
 that workflow with write permission anywhere.
-**Version:** 1.0.11
+**Version:** 1.0.12
 **Date:** 2026-12-24
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
@@ -986,9 +986,10 @@ a copy with no repository of its own: `tests/corpus` and
 `tests/continuity` each call `git -C` on the tree under test, and a
 copy that strips `.git` fails both regardless of whether the head it
 copied would pass in a real checkout, which is the false
-`GATE FAILED` this clause corrects. This binds only the tree FR-030's
-own call runs the gate loop in; FR-005 requires no repository of
-`run_gates`'s general work directory, and nothing here asks it to.
+`GATE FAILED` this clause corrects. `run_gates` (`bin/gsp:6895`) MUST
+gain a parameter so only the tree it builds for `gates_ensure`'s call
+skips the `--exclude=./.git` tar flag; FR-005's general work directory,
+used by every other caller, is unchanged.
 When the log's `### commit:` already equals that head, `gsp`
 MUST run nothing: the cache is the log itself, keyed by the repository
 the run is already scoped to (`$REPO`) and the commit its own header
@@ -1213,4 +1214,4 @@ This specification is satisfied when:
     setting is changed by the implementing PR, and its body says so
     (§0.4, §5, H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.11
+**History:** see specs/changes/, newest v1.0.12
