@@ -10,8 +10,8 @@ this PR, which the owner may still withhold (§4.9): FR-024's one named
 exception for the state-regeneration workflow ENS-GSP-CORPUS-001
 FR-007 names. Until that merge, FR-007's implementing PR cannot build
 that workflow with write permission anywhere.
-**Version:** 1.0.10
-**Date:** 2026-12-23
+**Version:** 1.0.11
+**Date:** 2026-12-24
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
 approver. OD-GSP-GATES-001-005 is the owner's own call, accepted only
@@ -967,7 +967,7 @@ for that head (§4.11).
 
 | ID | Requirement |
 |---|---|
-| **FR-030** | `gsp` runs the gate itself, once per head, before either call. |
+| **FR-030** | `gsp` runs the gate itself, once per head, in a git tree. |
 | **FR-031** | `recipes/pr-fix.yaml` gains the same `gates` parameter. |
 | **FR-032** | Neither recipe's instructions re-run the full gate once cached. |
 | **FR-033** | An environment failure stays `unknown`; the round still runs. |
@@ -979,7 +979,17 @@ head: when `$CACHE/gates-review-pr<pr>.log` is absent, or its
 reviewed or fixed, `gsp` MUST run `run_gates` against that head and
 write that exact log before the round's `goose_run` call, counted
 against no model's wall clock — `GSP_GATE_TIMEOUT` (FR-009) bounds it
-instead. When the log's `### commit:` already equals that head, `gsp`
+instead. The tree that call's gate loop executes in MUST be one in
+which `git` commands against it succeed at that head — a
+`git worktree` or a clone checked out at that commit — and MUST NOT be
+a copy with no repository of its own: `tests/corpus` and
+`tests/continuity` each call `git -C` on the tree under test, and a
+copy that strips `.git` fails both regardless of whether the head it
+copied would pass in a real checkout, which is the false
+`GATE FAILED` this clause corrects. This binds only the tree FR-030's
+own call runs the gate loop in; FR-005 requires no repository of
+`run_gates`'s general work directory, and nothing here asks it to.
+When the log's `### commit:` already equals that head, `gsp`
 MUST run nothing: the cache is the log itself, keyed by the repository
 the run is already scoped to (`$REPO`) and the commit its own header
 names, and a second call against the same head — review then fix, or
@@ -993,7 +1003,10 @@ call and the fix call were handed byte-identical `gates` text for it.
 asserts one appears, carrying that round's own head as `### commit:`,
 before the stubbed `goose_run` runs; a second round against the same
 head asserts no gate process runs again and the log's mtime is
-unchanged.
+unchanged; a third case runs FR-030's call against a clean checkout of
+`main` whose own `bash tests/run`, run directly in that checkout,
+exits 0, and asserts the produced log's `### result:` line is not
+`fail`.
 
 **FR-031.** `recipes/pr-fix.yaml` MUST gain an optional `gates`
 parameter, identical in shape and default to the one FR-015 gave
@@ -1200,4 +1213,4 @@ This specification is satisfied when:
     setting is changed by the implementing PR, and its body says so
     (§0.4, §5, H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.10
+**History:** see specs/changes/, newest v1.0.11
