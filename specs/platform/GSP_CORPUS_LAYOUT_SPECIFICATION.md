@@ -8,7 +8,7 @@ now answered, each in a `proposed` record that takes effect on merge
 of this PR, which the owner may still withhold (§0.5); neither still
 gates FR-007's implementing PR, which MAY begin once this
 specification merges.
-**Version:** 1.0.10
+**Version:** 1.0.11
 
 ## 0. Scope notes and open questions
 
@@ -501,4 +501,4 @@ This specification is satisfied when:
     with no `queue.columns` marker still gets the six-column render
     (FR-011).
 
-**History:** see specs/changes/, newest v1.0.10
+**History:** see specs/changes/, newest v1.0.11
