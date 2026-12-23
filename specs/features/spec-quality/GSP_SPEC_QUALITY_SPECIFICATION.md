@@ -7,9 +7,9 @@ owner's act alone (constitution H-05, ENS-WORKFLOW-001 §5).
 `OD-GSP-SPECQ-001-001`, `-002`, `OD-E06-1` and `-006` are `accepted`;
 `-003`, `-004` and `-005` are `proposed` delegated calls at the defaults
 §6 is drafted to (§0.4), gating nothing.
-**Version:** 1.0.9
-**History:** see specs/changes/, newest v1.0.9
-**Date:** 2026-12-22
+**Version:** 1.0.10
+**History:** see specs/changes/, newest v1.0.10
+**Date:** 2026-12-23
 **Owners:** the repository owner (adoption, the four accepted records
 and the three proposed delegated calls of §0.4); no other approver.
 **Related specifications:** ENS-GSP-HYG-001 (FR-006, the static
@@ -505,7 +505,7 @@ the document was committed in that branch's own, already-registered
 worktree.
 
 **No incident was written when `resolve_spec` died.** Neither `die`
-call inside it (`:3989-3993`, `:3995-3996` at `24c4fc9`) was preceded
+call inside it (`:3990-3993`, `:3995-3996` at `24c4fc9`) was preceded
 by a call to `incident()` (`bin/gsp:390-398`), unlike every other
 failure class the comment at `bin/gsp:386-388` lists, or the three
 kinds later units added to it (`round-cap`, `refusal`, `review`). A
