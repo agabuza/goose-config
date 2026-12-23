@@ -78,8 +78,7 @@ situation it is the wrong answer to, and the profile to source first.
   PR number** → `build` (its profile). Wrong when a merged spec PR
   number exists: `build-pr` links the receipt for you.
 - **A branch and a first push are what is missing** → `impl` (its
-  profile). Wrong when another `impl` is already running against the
-  same `GSP_MAIN`: no staggering needed (hard rule 6).
+  profile).
 - **A code PR is open and needs review → fix → repeat to READY** →
   `loop` (its profile). Wrong when only findings are wanted and no
   push: that is `review`.

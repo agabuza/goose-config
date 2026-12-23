@@ -23,8 +23,17 @@ merge (H-07). v1.0.9 answers owner brief T3 (2026-12-16, ADOPT): §4.9
 widens the one row FR-015 already writes per attempt with real
 per-call tokens and a notional, non-billed cost for `claude-acp` and
 `chatgpt_codex`. FR-013 and FR-014 are reconciled rather than
-superseded (§3).
-**Version:** 1.0.9
+superseded (§3). v1.0.10 (issue #311): FR-017's first bullet said the
+amendment rounds `review)` runs reach a separate `goose_run` call;
+they now run through the same call as the review, via the
+`review_recipe` swap, and every `bin/gsp` number in that bullet is
+corrected to this head. v1.0.11 answers round 1 of #321: the
+subshell-export sentence and the `specloop)` acceptance case citation,
+both left over from before v1.0.10's renumbering, now carry this
+head's numbers for the same call sites. v1.0.12 answers round 2: the
+lead-in no longer claims which bullet was checked against which head,
+and the History pointer is brought even with this line.
+**Version:** 1.0.12
 
 ## 1. Purpose
 
@@ -619,18 +628,18 @@ resolved — never re-derived for the log and never fetched from GitHub
 again. The rule is stated this way because a closed list of commands
 cannot stay true as commands are added, and a list that disagrees with
 the tree would contradict FR-015's guarantee that a row carries the PR
-whenever its invocation has one. Three consequences follow; each was
-checked against the tree at v1.0.7.
+whenever its invocation has one. Three consequences follow.
 
 - **The direct call sites that hold a resolved `$pr`** are `review)`
-  (bin/gsp:5001, its `goose_run` at :5347, including the amendment
-  rounds it runs at :5209 — ENS-GSP-AMEND-001's `pr-review-amendment`
-  and `spec-review-amendment`), `fix)` (:5634, call at :5676),
-  `wfcheck)` (:5626, :5631), `define)` (:5867, :5953), `specnew)`
-  (:6678, :6840), `feature)` (:6880, :6978), `specloop)` (:7427,
-  :7628) and `ready)` (:7235, :7281). Every one already passes that
-  `$pr` to the recipe as `--params pr=`, so the fact is in scope at the
-  call and costs nothing to log.
+  (bin/gsp:8675, its `goose_run` at :9056, which also runs the
+  amendment rounds — ENS-GSP-AMEND-001's `pr-review-amendment`
+  and `spec-review-amendment` — through that same call), `fix)`
+  (:9555, call at :9615), `wfcheck)` (:9539, :9552), `define)`
+  (:9807, :9913), `specnew)` (:10819, :10994), `feature)` (:11067,
+  :11175), `specloop)` (:12444, :12682) and `ready)` (:12178,
+  :12243). Every one already passes that `$pr` to the recipe as
+  `--params pr=`, so the fact is in scope at the call and costs
+  nothing to log.
 - **The direct call sites that hold no PR** write `-` for PR and round.
   `specpr)`'s author call (:11364) and `impl)`'s implementer call
   (:11052) take a spec path and a branch and never resolve a PR number —
@@ -685,10 +694,16 @@ none; nothing new is queried from `sessions.db` to fill it, so a
 telemetry write still costs no database read. The facts reach
 `goose_run` as exported variables, one per fact, because the call runs
 inside a subshell that inherits exported values and cannot export back
-— `review)` at :5338-5347, and the same shape at :5953, :6840, :6978,
-:7628, :7137 and :6874. Every write stays best-effort exactly as it is
-today (`2>/dev/null || true`): a correlation field that cannot be
-resolved changes no classification, no return code and no path.
+— `review)` at :9056, and the same shape at :9615, :9913, :10994,
+:11175 and :12682; `ready)`'s call at :12243 reaches its subshell as a
+pipeline component (`goose_run ready ... | tee "$ready_raw"`) rather
+than a `( cd ... )` group, which still holds — a pipeline component is
+a subshell and cannot export back either. `wfcheck)`'s call at :9552
+is a direct call, not inside a subshell, and is not part of this
+mechanism. Every write
+stays best-effort exactly as it is today (`2>/dev/null || true`): a
+correlation field that cannot be resolved changes no classification,
+no return code and no path.
 *Acceptance:* a fixture `review` run on PR 7 at round 2, with `gh`
 stubbed and `goose` shimmed: assert the `fallback.log` row and the
 run-ledger row both carry `7` in the PR column and `2` in the round
@@ -699,7 +714,7 @@ and finds `-` in the PR and round columns of its rows with a non-`-`
 run id and command in the same rows. A third asserts the third bullet
 on a driver rather than a leaf, in both its shapes: a stubbed
 `specloop` on PR 7 whose newest findings file is `pr7-round2.md` writes
-one row under `specloop` for its own spec-author call (:7628), carrying
+one row under `specloop` for its own spec-author call (:12682), carrying
 `7` and `2`; the `specreview` child it spawns writes its own row,
 carrying `7` under a different run id and — because `specreview)` execs
 `review` — under the command name `review`, with no row anywhere under
@@ -1285,4 +1300,4 @@ This specification is satisfied when:
     v1.0.5-through-v1.0.8 row and a v1.0.9 row in one file, each read
     correctly by every reader FR-016 names.
 
-**History:** see specs/changes/, newest v1.0.9
+**History:** see specs/changes/, newest v1.0.12
