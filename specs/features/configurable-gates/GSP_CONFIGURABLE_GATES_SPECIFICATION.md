@@ -5,8 +5,8 @@
 `decisions/`, so implementation may begin once this specification
 merges. OD-GSP-GATES-001-001 to -004 are `accepted`, each at the
 interim default §0.4 records; no default changed.
-**Version:** 1.0.5
-**Date:** 2026-12-17
+**Version:** 1.0.7
+**Date:** 2026-12-22
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
 approver.
@@ -21,7 +21,7 @@ and the constitution's H-01, whose gate §4.9 puts on a machine.
 
 ### 0.1 What this unit changes, and what it must not
 
-`run_gates` (`bin/gsp:2147`) is one function with three defects: its gate
+`run_gates` (`bin/gsp:6855`) is one function with three defects: its gate
 list is a literal, its work directory is unnamed and unguarded, and no
 gate has a wall clock. This unit makes the list a value, moves the work
 directory onto disk under a trap, and bounds each gate. It does not
@@ -39,7 +39,7 @@ recorded decisions rather than silent changes:
    reading as `baseline` (FR-012). Without this the goose-config gate
    this unit exists to enable would report `baseline` on a red
    `tests/run`, because `failing_set` reads vitest marker lines only
-   (`bin/gsp:2142`). OD-GSP-GATES-001-004 records it.
+   (`bin/gsp:6803`). OD-GSP-GATES-001-004 records it.
 
 Two further additions beyond the dictated list are named here so a
 reviewer can see them as additions, not as smuggled scope: FR-014 (a
@@ -87,11 +87,11 @@ This document owns `run_gates`, the `gates` and `baseline` dispatch arms
 that call it, `failing_set`, the gates-tmp class in `libexec/gsp-clean`,
 the `gates` parameter of `recipes/pr-review.yaml` and, from v1.0.5, of
 `recipes/pr-fix.yaml` too, and the one `gates=` argument each of the
-`review` and `fix` arms passes to its own recipe (`bin/gsp:7632`,
-`:8193`). It owns no model call, no provider ladder rung and no
+`review` and `fix` arms passes to its own recipe (`bin/gsp:9036`,
+`:9615`). It owns no model call, no provider ladder rung and no
 review-round arithmetic —
 and, specifically, not the gate summaries `gsp body` and `gsp ready`
-build (`bin/gsp:4511-4518`, `:4571`), which ENS-GSP-PROV-001 FR-001
+build (`bin/gsp:11513-11520`, `:12244`), which ENS-GSP-PROV-001 FR-001
 reaches and §5 names as a gap this unit leaves open.
 
 From v1.0.4 it also owns `.github/workflows/gate.yml` and the `tests/ci`
@@ -161,15 +161,16 @@ Each is re-stated with its evidence in §2; none changes what §4 requires.
    `--- pnpm install ---` (`bin/gsp:2172`) but the failure line says
    `GATE FAILED: install` (`bin/gsp:2173`). Making the label the command
    text keeps the header byte-for-byte and changes the failure line.
-2. **`gsp review` never runs the gates.** `run_gates` has exactly two
-   callers, the `gates` (`bin/gsp:4644`) and `baseline`
-   (`bin/gsp:4650`) dispatch arms; the review round (`bin/gsp:3210`)
-   calls neither and is passed no gate result at all. So "every gsp
-   review there runs five pnpm gates" is not what happens: the five
-   gates run when an operator runs `gsp gates` or `gsp baseline`, and
-   the reviewer re-runs tests because `recipes/pr-review.yaml:126` tells
-   it to and nothing tells it what already ran. That is the gap FR-015
-   and FR-016 close.
+2. **`gsp review` never ran the gates, at `6f8c3ab`.** `run_gates`
+   had, then, exactly two callers, the `gates` (`bin/gsp:12429`) and
+   `baseline` (`bin/gsp:7002`) dispatch arms; the review round
+   (`bin/gsp:9056`) called neither and was passed no gate result at
+   all. So "every gsp review there runs five pnpm gates" was not what
+   happened then: the five gates ran only when an operator ran `gsp
+   gates` or `gsp baseline`, and the reviewer re-ran tests because
+   `recipes/pr-review.yaml:126` told it to and nothing told it what
+   already ran. That was the gap FR-015 and FR-016 close; §2 names
+   the caller added since.
 3. **The ENOSPC artifact is dated 2026-09-05, not 10-05 or 10-07.** The
    one gate log on this machine carrying `ERR_PNPM_ENOSPC` is
    `$GSP_CACHE/gates-review-pr71.log`, stamped
@@ -243,18 +244,20 @@ Read on `main` at `6f8c3ab` and from `$GSP_CACHE` on the owner's host,
 - 246 `gate` rows, whose subjects are only `test` (234), `check` (9) and
   `build` (3) — `$GSP_CACHE/incidents.log`.
 - 0 `gate` rows naming any goose-config label — the same file.
-- `run_gates`'s only callers are the `gates` and `baseline` dispatch
-  arms — `bin/gsp:4644`, `bin/gsp:4650`.
+- `run_gates`'s only callers, at `6f8c3ab`, were the `gates` and
+  `baseline` dispatch arms — `bin/gsp:12429`, `bin/gsp:7002`; v1.0.5's
+  FR-030 added a third, `gates_ensure` (`bin/gsp:7100`), called before
+  the review and fix rounds.
 - The review round passes no gate result to the recipe —
-  `bin/gsp:3210-3216`.
+  `bin/gsp:9056-9063`.
 - `pr-review.yaml` declares no `gates` parameter and names `pnpm` once —
-  `recipes/pr-review.yaml:14-68`, `:126`.
+  `recipes/pr-review.yaml:124-182`, `:126`.
 - `prbody` and `ready` already take a `gates` parameter —
-  `bin/gsp:4521`, `bin/gsp:4571`.
+  `bin/gsp:11523`, `bin/gsp:12244`.
 - The work dir is a bare `mktemp -d`, with no template — `bin/gsp:2161`.
 - Every other `mktemp` in the file names `${TMPDIR:-/tmp}/gsp-*` —
-  `bin/gsp:141`, `:1154`, `:1925`, `:2333`, `:2428`, `:2567`, `:2725`,
-  `:2942`, `:4597`.
+  `bin/gsp:420`, `:3203`, `:5975`, `:7426`, `:7954`, `:8169`, `:8334`,
+  `:8648`, `:12314`.
 - The copy is removed only after the gate loop returns, under no trap —
   `bin/gsp:2176`.
 - `gsp baseline` repeats the same unnamed-dir pattern — `bin/gsp:4647`,
@@ -268,12 +271,12 @@ Read on `main` at `6f8c3ab` and from `$GSP_CACHE` on the owner's host,
   `$GSP_CACHE/gates-review-pr71.log`.
 - The 2026-10-05 and 2026-10-07 gate logs carry one `GATE FAILED: test`
   each and no ENOSPC — five `$GSP_CACHE/gates-*.log`.
-- `failing_set` reads vitest marker lines only — `bin/gsp:2142-2145`.
+- `failing_set` reads vitest marker lines only — `bin/gsp:6803-6811`.
 - `timeout --kill-after=30s <budget>` is already the house pattern —
-  `bin/gsp:1209`, `:1215`, `:992`.
+  `bin/gsp:3455`, `:3462`, `:2093`.
 - `gsp clean` already sweeps by class flag, staleness and pid liveness —
-  `libexec/gsp-clean:65`, `:107`, `:122`.
-- A per-repo knob for this repository already exists — `bin/gsp:2375`.
+  `libexec/gsp-clean:82`, `:124`, `:229`.
+- A per-repo knob for this repository already exists — `bin/gsp:7698`.
 - `GSP_GATES` is used nowhere today — `git grep GSP_GATES`.
 - H-01: the gate here is `bash tests/run`, and `gsp gates` "does not
   apply to this repo" — `specs/constitution.md`.
@@ -291,13 +294,13 @@ Read on `main` at `5f8dce8` on 2026-11-13, for §4.9:
   `git ls-files '.github/*'` is empty.
 - `bash tests/run` exits 1 on `main` at `5f8dce8`, before any change of
   this amendment's: `FAIL: §7.6 recipes/pr-review.yaml version is still
-  main's 2.6.0`. The check (`tests/continuity:1902-1923`) compares the
+  main's 2.6.0`. The check (`tests/continuity:2636-2662`) compares the
   tracked recipe against `main:`'s copy and skips only when `main` is
   not a ref, so once the unit it gates has merged the two are equal and
   it fails on every host that has a `main` ref.
-- `tests/gates:388-395` makes the same comparison and guards it with a
+- `tests/gates:393-400` makes the same comparison and guards it with a
   `cmp` against `main:`'s file, so it passes on the same tree. The two
-  checks differ by that one condition — and `tests/continuity:1906`
+  checks differ by that one condition — and `tests/continuity:2640`
   says it skips "exactly as tests/gates skips its own comparison",
   which is the belief the defect lives in.
 - The same commit in a `--single-branch` clone — the ref state
@@ -330,18 +333,18 @@ Read on `main` at `5f8dce8` on 2026-11-13, for §4.9:
 - The suite executes `bash`, `git`, `python3`, `flock`, `timeout`,
   `mktemp`, `stat`, `date`, `find`, `xargs`, `grep`, `sed` and `awk`,
   and imports `yaml` besides the standard library's `sqlite3` and
-  `fcntl` — `libexec/gsp-recipe-lint:31`, `tests/hardening:936`, and a
+  `fcntl` — `libexec/gsp-recipe-lint:35`, `tests/hardening:1575`, and a
   `git grep` over `tests/` and `libexec/`.
 - It executes no `jq` (`tests/verdicts:26` and `tests/continuity:22`
   each say why), no `curl`, no `node`, no `npm` and no `pnpm`;
   `setsid` appears only as a string two suites grep for
-  (`tests/skill:521`, `tests/asbuilt:626`).
+  (`tests/skill:671`, `tests/asbuilt:633`).
 - `gh`, `goose` and `codex` are reached only through shims the suites
   put on `PATH`; the one socket opened is a loopback `http.server` —
-  `tests/quota:123`.
+  `tests/quota:127`.
 - `tests/run` closes with `echo "ok: $pass checks passed"` —
-  `tests/run:1061` — and stops at its first failure, printing
-  `FAIL: <what>` — `tests/run:33`.
+  `tests/run:1413` — and stops at its first failure, printing
+  `FAIL: <what>` — `tests/run:79`.
 - `tests/run` unsets every `GSP_*` and pins `GSP_QUOTA=off` and
   `GSP_ASBUILT_AUTO=0` before sourcing any suite — `tests/run:15-28`.
 - **Reported, not read here:** EGM (`google/elephant-goldfish-model`)
@@ -356,8 +359,8 @@ Read on `main` at `5f8dce8` on 2026-11-13, for §4.9:
 Read on `main` at `dd69a10d28bf` on 2026-12-17, for §4.10:
 
 - `gates_block` has exactly one caller: the review arm's parameter
-  assembly at `bin/gsp:7632`. The fix arm's `goose_run pr-fix` call
-  (`bin/gsp:8193-8197`) passes no `gates` parameter, and
+  assembly at `bin/gsp:9036`. The fix arm's `goose_run pr-fix` call
+  (`bin/gsp:9615-9620`) passes no `gates` parameter, and
   `recipes/pr-fix.yaml` declares none.
 - 11 `gates-review-pr<N>.log` files sit in `$GSP_CACHE`
   (`$HOME/.cache/gsp-goose-config` for this repo); none carries a
@@ -377,13 +380,13 @@ Read on `main` at `dd69a10d28bf` on 2026-12-17, for §4.10:
 
 In scope: `run_gates` and `failing_set` in `bin/gsp`; the `gates`,
 `baseline` and `clean` dispatch arms; the `review` arm's parameter
-assembly (`bin/gsp:7632`), its `gates=` argument only; `libexec/gsp-clean`;
+assembly (`bin/gsp:9036`), its `gates=` argument only; `libexec/gsp-clean`;
 `recipes/pr-review.yaml`; `gsp --help`'s env block; one new `tests/gates`
 suite sourced by `tests/run`. From v1.0.4, also: one new
 `.github/workflows/gate.yml`, one new `tests/ci` suite sourced the same
 way, and the guard condition on `tests/continuity`'s `main:`-relative
 version comparison (FR-029), that line and nothing else in that file.
-From v1.0.5, also: the `fix` arm's parameter assembly (`bin/gsp:8193`),
+From v1.0.5, also: the `fix` arm's parameter assembly (`bin/gsp:9615`),
 its `gates=` argument only, and `recipes/pr-fix.yaml`'s new `gates`
 parameter and the one instruction sentence FR-032 adds — nothing else
 in that recipe.
@@ -439,7 +442,7 @@ of the default list yields five `--- pnpm … ---` headers in that order.
 **FR-003.** When `GSP_REPO` is `agabuza/goose-config` and `GSP_GATES` is
 unset, the list MUST be `bash tests/run`. The per-repo default MUST live
 in `bin/gsp` as a table keyed on `$REPO`, next to the existing per-repo
-knob at `bin/gsp:2375`, and MUST NOT be read from the target repository's
+knob at `bin/gsp:7698`, and MUST NOT be read from the target repository's
 constitution (OD-GSP-GATES-001-001). `GSP_GATES`, when set, MUST win over
 the table for any repo.
 *Acceptance:* `tests/gates` resolves the list under
@@ -490,7 +493,7 @@ the same.
 **FR-007.** If the resolved work-dir root is under `/mnt/`, `run_gates`
 MUST `die` before copying anything, naming `GSP_GATES_TMP` and the root
 it refused. A Windows-mount work directory is the failure the copy
-exists to avoid (`bin/gsp:2162`), and discovering it through a
+exists to avoid (`bin/gsp:6892`), and discovering it through a
 half-finished `pnpm install` costs minutes and reports as a gate failure.
 *Acceptance:* `tests/gates` sets `GSP_GATES_TMP=/mnt/c/does-not-matter`
 and asserts a non-zero exit whose message names `GSP_GATES_TMP`, with no
@@ -517,7 +520,7 @@ under a stubbed `git archive` leaves no `g.*` entry behind.
 
 **FR-009.** Each entry MUST be invoked as
 `timeout --kill-after=30s "${GSP_GATE_TIMEOUT:-900}" bash -c "<entry>"`,
-matching the pattern `goose_run` already uses (`bin/gsp:1209`). A
+matching the pattern `goose_run` already uses (`bin/gsp:3455`). A
 `GSP_GATE_TIMEOUT` that is not a non-negative integer MUST `die` naming
 the variable; `0` MUST be accepted and MUST mean no bound, for the one
 case — a gate legitimately longer than any budget — where the operator
@@ -616,7 +619,7 @@ YAML, declares a `gates` parameter, contains no `pnpm`, and carries a
 form the one surviving review gate log already uses
 (`gates-review-pr71.log`, §2) — and the round MUST read no other label:
 a label the operator chose for some other tree is not evidence about
-this PR. When it invokes the review recipe (`bin/gsp:3210`), `gsp` MUST
+this PR. When it invokes the review recipe (`bin/gsp:9056`), `gsp` MUST
 pass `gates=` built, in this order, from:
 
 1. `repo: $REPO` and the effective gate list for `$REPO` resolved by
@@ -630,7 +633,7 @@ pass `gates=` built, in this order, from:
    line saying so in place of a delta, never a bare count presented as
    one. A `result:` the log does not carry MUST read `unknown`.
 3. One line comparing that `commit:` against the PR's current head
-   (`current_head`, `bin/gsp:1452`): that the evidence matches the head
+   (`current_head`, `bin/gsp:4038`): that the evidence matches the head
    under review when the two are equal, and otherwise `STALE: the gate
    ran against <gate-sha>, the head is <head-sha>` plus the instruction
    to establish the gate itself. When either side is `unknown` — no
@@ -664,11 +667,11 @@ the `STALE` line naming both shas.
 |---|---|
 | **FR-017** | `gsp --help` documents every variable and flag this unit adds. |
 
-**FR-017.** `gsp --help`'s env block (`bin/gsp:5074` onwards) MUST
+**FR-017.** `gsp --help`'s env block (`bin/gsp:13030` onwards) MUST
 document `GSP_GATES`, `GSP_GATES_TMP`, `GSP_GATE_TIMEOUT`,
 `GSP_GATES_ENV` and `GSP_CLEAN_GATES_HOURS` with their defaults, and the
 `clean --gates-tmp` flag in the `clean` entry, in the form the block
-already uses for `GSP_GATES_LOG` (`bin/gsp:5101`). The root `README.md`
+already uses for `GSP_GATES_LOG` (`bin/gsp:13100`). The root `README.md`
 is out of scope (§3); that it will therefore describe a gate list it no
 longer governs is a named gap, for the later unit
 ENS-GSP-CORPUS-001 §0.3 reserves.
@@ -687,7 +690,7 @@ five variables and `--gates-tmp`.
 written in the new label form — `--- bash tests/run ---`,
 `GATE FAILED: bash tests/run`, `GATE TIMEOUT: bash tests/run` — and MUST
 drive the FR-011 and FR-012 arithmetic through it without running any
-gate, the way `tests/hardening:555-600` drives FR-018/FR-019 today. The
+gate, the way `tests/hardening:1154-1277` drives FR-018/FR-019 today. The
 existing `tests/hardening` fixture MUST keep passing unmodified.
 *Acceptance:* both suites pass under `bash tests/run`; `tests/gates`
 replays the new fixture and `tests/hardening` replays the old one.
@@ -763,7 +766,7 @@ the step MUST declare `shell: bash`, which GitHub runs with
 `-eo pipefail`, and MUST carry no `|| true`, no `continue-on-error:`
 and nothing else that reads the status and decides for itself — the job
 fails on the first failing check, with the suite's own `FAIL: <what>`
-on stderr (`tests/run:33`). The run MUST gate the merge result, the ref
+on stderr (`tests/run:79`). The run MUST gate the merge result, the ref
 `pull_request` checks out by default, because three of the four
 regressions in §2 were green on the branch that introduced them and red
 only on the merge.
@@ -804,7 +807,7 @@ NOT call `gh`, post a comment, set a label, push a ref or open a PR,
 and MUST NOT reach a model provider. Its network use is the checkout
 and FR-023's install and nothing else: the suite is offline by
 construction (§7 item 1), its one socket is a loopback `http.server`
-(`tests/quota:123`), and a credential in the gate's environment would
+(`tests/quota:127`), and a credential in the gate's environment would
 be sitting beside the shims the suite drives.
 *Acceptance:* `tests/ci` asserts no file under `.github/workflows/`
 matches `secrets\.` or `pull_request_target`, that top-level
@@ -845,7 +848,7 @@ fail.
 
 **FR-027.** The gate step MUST append to `$GITHUB_STEP_SUMMARY`, on
 every run, the sha it gated and the gate's own closing line,
-`ok: <N> checks passed` (`tests/run:1061`), copied out of the gate's
+`ok: <N> checks passed` (`tests/run:1413`), copied out of the gate's
 captured output and never recomputed. The capture MUST NOT change the
 job's result: under FR-022's `shell: bash` the step runs with
 `-eo pipefail`, so a `tee` is safe, while a capture that swallows the
@@ -865,13 +868,13 @@ without running the gate.
 **FR-028.** `tests/ci` MUST hold at least one case per requirement in
 this section and MUST be sourced by `tests/run` the way the other
 suites are. It MUST parse every file under `.github/workflows/` with
-`python3` and `yaml`, the form `tests/hardening:936` and
-`tests/amendment:188` already use for recipes, and MUST assert on the
+`python3` and `yaml`, the form `tests/hardening:1575` and
+`tests/amendment:194` already use for recipes, and MUST assert on the
 parsed structure wherever a key is what is being checked, so that a
 reindentation cannot pass a check the structure no longer satisfies.
 Constitution H-02 is met by the parsing being Python; the logic has no
 caller outside the gate, so it stays a heredoc inside `tests/ci` rather
-than a `libexec/` entry point, exactly as `tests/amendment:188` does.
+than a `libexec/` entry point, exactly as `tests/amendment:194` does.
 Every case MUST run offline, with no network, no model call and no
 `gh`, and MUST pass whether or not the host carries Node, pnpm or a
 `main` ref. FR-024's and FR-025's cases MUST iterate the workflows
@@ -888,9 +891,9 @@ untouched.
 **FR-029.** `bash tests/run` MUST exit 0 on the runner for the
 implementing PR, and MUST NOT reach green by skipping. Two checks
 compare a tracked `version:` against `main:`'s copy.
-`tests/gates:388-395` guards itself with a `cmp` against `main:`'s file
+`tests/gates:393-400` guards itself with a `cmp` against `main:`'s file
 and so passes once the change it gates has merged;
-`tests/continuity:1902-1923` has no such guard and fails on any
+`tests/continuity:2636-2662` has no such guard and fails on any
 checkout holding a `main` ref at or after that merge — which is why
 `bash tests/run` exits 1 on `main` at `5f8dce8` today (§2). Both skip
 in silence where no `main` ref exists, which is the state
@@ -1046,10 +1049,10 @@ and separate PR.
   requirement of that unit.
 - Reading the gate list out of a constitution (OD-GSP-GATES-001-001).
 - Fixing `gsp crosscheck`'s body-claim fallback, which still greps for
-  `pnpm ` (`bin/gsp:3570`). A PR body with a `## Gates` section takes
+  `pnpm ` (`bin/gsp:9764`). A PR body with a `## Gates` section takes
   precedence there, so the fallback degrades rather than breaks; it is
   named, not fixed.
-- Fixing `constitution_text()` (`bin/gsp:1574`), which reads
+- Fixing `constitution_text()` (`bin/gsp:4238`), which reads
   `$GSP_MAIN/specs/constitution.md` regardless of `$GSP_REPO`, so a
   review round on a goose-config PR is handed the storefront's house
   rules unless `GSP_MAIN` points here. Real, adjacent, and not about
@@ -1057,7 +1060,7 @@ and separate PR.
 - Any change to the vitest failing-set arithmetic beyond FR-011's added
   line class.
 - Teaching `gsp body`'s and `gsp ready`'s own gate summaries
-  (`bin/gsp:4511-4518`, `:4571`) to read FR-021's `commit:`/`result:`
+  (`bin/gsp:11513-11520`, `:12244`) to read FR-021's `commit:`/`result:`
   lines or FR-012's gate-failure set. They keep counting the vitest set
   only, so on a `bash tests/run` that fails without a vitest marker they
   will print `0 failing` where FR-016's block prints `fail` — a named
@@ -1153,4 +1156,4 @@ This specification is satisfied when:
     setting is changed by the implementing PR, and its body says so
     (§0.4, §5, H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.7

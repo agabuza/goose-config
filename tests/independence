@@ -182,10 +182,16 @@ for k, e in reg.items():
 PY
 ok
 
-# --- FR-002: the lint takes eight fields and rejects a bad family -----
+# --- FR-002: the lint takes TEN fields and rejects a bad family -------
+# Eight until ENS-GSP-JUDGE-001 FR-001 made `cost_tier` and
+# `cost_multiplier` required too. What FR-002 asks of this case is that
+# the committed registry lints and that `family` is one of the fields
+# the lint is answering for, both unchanged; only the count in the
+# sentence moved, and a line reading "eight" over a ten-field check
+# would be false.
 ilint=$(python3 "$MODL" --registry "$MREG" lint) \
   || fail "FR-002 the committed registry failed lint"
-[[ $ilint == *"all eight fields present and consistent"* ]] \
+[[ $ilint == *"all ten fields present and consistent"* ]] \
   || fail "FR-002 lint summary reads: $ilint"; ok
 
 for _bad in missing empty nonstring; do
@@ -347,12 +353,13 @@ grep -q 'gpt-5.6-terra' "$IC/goose.calls" \
 [[ $(irungs skip-independence) == chatgpt_codex/gpt-5.6-terra ]] \
   || fail "FR-012 the drop row names $(irungs skip-independence)"; ok
 # ENS-GSP-TELE-001 FR-015 appends the five-field correlation record
-# after the six columns this row has always had, so the width is 11.
+# after the six columns this row has always had, and FR-025 appends the
+# per-call six after that, so the width is 17.
 # FR-016 is what this case still gates: columns 1-6 keep the meaning and
 # the position they had, which is why column 5 is still the status.
 [[ $(awk -F'\t' '$4=="skip-independence"{print NF"|"$5}' \
-       "$IC/fallback.log") == '11|0' ]] \
-  || fail "FR-012 the drop row is not eleven columns with 0 in column 5:
+       "$IC/fallback.log") == '17|0' ]] \
+  || fail "FR-012 the drop row is not seventeen columns with 0 in column 5:
 $(awk -F'\t' '$4=="skip-independence"{print NF"|"$5}' "$IC/fallback.log")"
 ok
 grep -q 'independence: verified' "$IC/out" \
@@ -415,12 +422,13 @@ ok
 # The ladder's own skip rows keep their shape: 0 in the status column,
 # `skip-cooldown` untouched by this unit. ENS-GSP-TELE-001 FR-015 widened
 # every fallback.log row to 11 columns by APPENDING the correlation
-# record; columns 1-6 are where they were (FR-016), which is what keeps
-# column 5 the status here.
+# record, and FR-025 widened it again to 17 by appending the per-call
+# six after that; columns 1-6 are where they were (FR-016/FR-030),
+# which is what keeps column 5 the status here.
 [[ $(irows skip-cooldown) == 1 ]] \
   || fail "§7.3 logged $(irows skip-cooldown) skip-cooldown row(s)"; ok
 [[ $(awk -F'\t' '$4=="skip-cooldown"{print NF"|"$5}' \
-       "$IC/fallback.log") == '11|0' ]] \
+       "$IC/fallback.log") == '17|0' ]] \
   || fail "§7.3 the skip-cooldown row changed shape:
 $(awk -F'\t' '$4=="skip-cooldown"{print NF"|"$5}' "$IC/fallback.log")"
 ok
@@ -607,8 +615,18 @@ ok
   || fail "FR-007 the row's recipe is not impl"; ok
 # The rung recorded is the one that SERVED, which is exactly what the
 # fallback.log row beside it reports.
+#
+# The right-hand side is QUOTED. Unquoted inside `[[ == ]]` it is a
+# PATTERN, and this fixture's serving rung is `claude-acp/claude-opus-5[1m]`
+# - whose `[1m]` is a bracket expression matching one character, so the
+# literal never matches itself. The case passed before
+# ENS-GSP-JUDGE-001 FR-007 only because both sides were the degenerate
+# `/`: the fixture recipes carry no pin, so rung 0 resolved to no
+# provider and no model and the row recorded a rung that was not one.
+# Dropping that empty placeholder is what made both sides real, and this
+# is the comparison the sentence above always described.
 [[ $(awk -F'\t' '{print $2}' "$IC/authors/b.tsv") \
-   == $(awk -F'\t' '$4=="ok"{print $3}' "$IC/fallback.log") ]] \
+   == "$(awk -F'\t' '$4=="ok"{print $3}' "$IC/fallback.log")" ]] \
   || fail "FR-007 the row names a rung that did not serve"; ok
 grep -qF "served=$(awk -F'\t' '{print $2}' "$IC/authors/b.tsv")" \
   "$IC/out" || fail "FR-007 GSP_SERVED_* is not the recorded rung"; ok
@@ -964,9 +982,12 @@ ok
   || fail "FR-023 §7.12 logged $(irows used-fallback-rung) row(s)"; ok
 [[ $(irungs used-fallback-rung) == 'claude-acp/claude-sonnet-5[1m]' ]] \
   || fail "FR-023 the row names $(irungs used-fallback-rung)"; ok
+# ENS-GSP-TELE-001 FR-025 gave this row both records it was missing -
+# FR-015's five correlation fields, which it never carried, and the
+# per-call six - so it is 17 columns now and never a 12-field shape.
 [[ $(awk -F'\t' '$4=="used-fallback-rung"{print NF"|"$5}' \
-       "$IC/fallback.log") == '6|0' ]] \
-  || fail "FR-023 the row is not six columns with 0 in column 5"; ok
+       "$IC/fallback.log") == '17|0' ]] \
+  || fail "FR-023 the row is not seventeen columns with 0 in column 5"; ok
 
 # FR-022: the lane gate counts the named rung, so `wait` no longer parks
 # a lane that has somewhere to go. The pinned Codex rung is parked and

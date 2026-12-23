@@ -1812,10 +1812,25 @@ _o=$(fzindexdocs "$repo")
 [[ -n $_o ]] \
   || fail "FR-015: the index enumerated no governing document at all,
 so this case would pass by vacuity"; ok
-_o=$(fzclassifyall "$repo" HEAD)
-[[ -z $_o ]] \
-  || fail "FR-015: an indexed document did not classify:
+# This one case reads the LIVE repository's own history rather than a
+# fixture's, so it needs $repo to be a git checkout with a HEAD - the
+# helper's first act is `git rev-parse --verify HEAD`. An exported tree
+# or a sandbox copy without .git has none, and every document then
+# reports `helper exit 1: ... fatal: not a git repository`, which reads
+# as a corpus-wide classification failure and is an absent repository.
+# Skipped there, the way tests/prose and tests/verdicts skip their
+# unchanged-checks with no main ref: the fixture corpora below run
+# unconditionally and carry the assertion itself, so the gate still has
+# FR-015 under it. The guard is a HEAD check and takes no count, which
+# is what the scan at the end of this region bounds.
+if git -C "$repo" rev-parse --verify -q HEAD >/dev/null 2>&1; then
+  _o=$(fzclassifyall "$repo" HEAD)
+  [[ -z $_o ]] \
+    || fail "FR-015: an indexed document did not classify:
 $_o"; ok
+else
+  echo "skip: no HEAD in this checkout - live-corpus classify not run" >&2
+fi
 
 # And a corpus with one added governing document passes UNEDITED: the
 # same two calls, over a copy of this repository's specs/ plus one more

@@ -5,8 +5,8 @@
 2026-11-18). §5.6's thresholds are not ratified by it:
 OD-GSP-METRICS-001-013 and the other records §0.4 lists remain
 `proposed` at the defaults this document is drafted to.
-**Version:** 1.0.5
-**Date:** 2026-11-18
+**Version:** 1.0.8
+**Date:** 2026-12-19
 **Owners:** the repository owner — adoption, the ratification of §5.6's
 initial thresholds after two weekly snapshots, and the three open
 questions in §0.4; no other approver.
@@ -15,28 +15,31 @@ language, §0.1); ENS-GSP-TELE-001 (FR-002/FR-005 the registry join,
 FR-010 role = a session's recipe title, FR-011 compactions, FR-012
 cache-read share, FR-013 the effective token count this unit reports as
 its token `basis`, FR-014 the no-computed-cost rule this unit inherits
-whole — and the parallel correlation-key amendment §2.5 records as
-absent); ENS-GSP-CALIB-001 (FR-005 the cap-history row, FR-008 the
-per-round turn count, FR-011 `--capped-rate`, FR-014 the `claude-acp`
-exclusion that bounds it); ENS-GSP-CONT-001 (FR-001 the per-PR case
-file this unit reads, FR-015 the round-cap incident, FR-019 the refusal
-incident); ENS-GSP-INDEP-001 (FR-014 the provenance line §5.4 counts,
-FR-009 the `skip-independence` row); ENS-GSP-VERD-001 (FR-010/FR-011
-the verdict JSON and the invalid-verdict halt whose incidents §5.4
-counts); ENS-GSP-QUOTA-001 (FR-009/FR-012 the `defer-quota` and
-`skip-quota` rows); ENS-GSP-HARD-001 (FR-001/FR-002 the circuit state
-this unit reads and never writes); ENS-GSP-ASBUILT-001 (FR-016..FR-019,
-the automatic trigger §5.7 copies and deliberately narrows);
-ENS-GSP-INSTALL-001 (FR-001 the manifest's mechanical mapping and its
-mode rule — this unit amends that rule, §0.3 and FR-021; FR-008 the
-`INSTALL.md` agreement, which needs no amendment); ENS-GSP-PROV-001
-(FR-012 `gsp clean`, which does not sweep this unit's snapshots);
+whole, and FR-015/FR-017 the correlation key — PR, round and run id on
+`fallback.log` and `run-<id>.ledger` — that §2.5 once recorded as
+absent and family E (§5.4, FR-032) now reads); ENS-GSP-CALIB-001
+(FR-005 the cap-history row, FR-008 the per-round turn count, FR-011
+`--capped-rate`, FR-014 the `claude-acp` exclusion that bounds it);
+ENS-GSP-CONT-001 (FR-001 the per-PR case file this unit reads, FR-015
+the round-cap incident, FR-019 the refusal incident); ENS-GSP-INDEP-001
+(FR-014 the provenance line §5.4 counts, FR-009 the `skip-independence`
+row); ENS-GSP-VERD-001 (FR-010/FR-011 the verdict JSON and the
+invalid-verdict halt whose incidents §5.4 counts); ENS-GSP-QUOTA-001
+(FR-009/FR-012 the `defer-quota` and `skip-quota` rows); ENS-GSP-HARD-001
+(FR-001/FR-002 the circuit state this unit reads and never writes);
+ENS-GSP-ASBUILT-001 (FR-016..FR-019, the automatic trigger §5.7 copies
+and deliberately narrows); ENS-GSP-INSTALL-001 (FR-001 the manifest's
+mechanical mapping and its mode rule — this unit amends that rule, §0.3
+and FR-021; FR-008 the `INSTALL.md` agreement, which needs no
+amendment); ENS-GSP-PROV-001 (FR-012 `gsp clean`, which does not sweep
+this unit's snapshots; FR-004..FR-007 the receipts ledger family E
+reads for the spec-PR/implementation-PR chain and the merge timestamp);
 ENS-GSP-SKILL-001 (FR-019, the drift guard a new command and a new
 `GSP_*` name must survive); ENS-GSP-CORPUS-001 (FR-003 the
 `**History:**` pointer, FR-004 and FR-006 registration, FR-007 the
 generated `specs/state/` files); and the constitution's H-01, H-02,
 H-03, H-05, H-06 and P-01.
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.8
 
 ## 0. Document control and precedence
 
@@ -63,7 +66,7 @@ This document owns three new paths and nothing else:
 - `tests/metrics` — the offline suite, with fixtures under `tests/`.
 
 In `bin/gsp` it owns exactly: one new `metrics)` arm, one trigger block
-beside the `asbuilt` trigger at `bin/gsp:4310`, the `gsp --help` rows
+beside the `asbuilt` trigger at `bin/gsp:7776`, the `gsp --help` rows
 for the command and for `GSP_METRICS_*`, and the two manifest lines its
 new files need.
 
@@ -83,7 +86,7 @@ a breach: a breached threshold (FR-007) and a family at zero coverage
 deliberate exception to the paragraph above — expressly exempted here
 so that §0.2, FR-007 and FR-018 all say the same thing.
 It is an exception that costs nothing, because every such row is
-written through the existing `incident` helper (`bin/gsp:218`), in the
+written through the existing `incident` helper (`bin/gsp:390`), in the
 existing format, with no new column and no new kind vocabulary beyond
 the one kind `metrics` that FR-007 and FR-018 share, so `gsp incidents`
 reads it without changing.
@@ -107,7 +110,7 @@ TELE-001 deliberately does not have (TELE-001 §5: "no thresholds beyond
 FR-009's print-time withholding").
 
 **ENS-GSP-CALIB-001's `--capped-rate` is called, not reimplemented.**
-`libexec/gsp-calibration:738-767` already computes it and already
+`libexec/gsp-calibration:772-801` already computes it and already
 refuses to report a rate when cap-history coverage is incomplete. This
 unit wires its `--json` output into the snapshot and carries its refusal
 through as a `null_reason` (FR-014, FR-017), rather than growing a
@@ -123,7 +126,7 @@ no model call, so there is no window for it to spend (FR-009).
 **ENS-GSP-INSTALL-001 FR-001 is amended by one word-class.** Its
 destination mapping is mechanical and already reaches `libexec/<name>`,
 so `libexec/metrics-thresholds.yaml` needs no new family — but its mode
-rule, implemented at `sync-goose-config:85-91`, is `644` for `*.md` and
+rule, implemented at `sync-goose-config:85-96`, is `644` for `*.md` and
 `*.json` and `755` for everything else, which would install a data file
 executable. FR-021 adds `*.yaml` to the 644 class. This is the same
 shape of amendment ENS-GSP-SPECQ-001 FR-009 already made to the same
@@ -144,7 +147,7 @@ decision record, then this document, then `specs/README.md`.
 
 **Decisions awaiting the owner's acceptance.** Each is a delegated call
 taken at the default §5 is drafted to (ENS-WORKFLOW-001 FR-020).
-Building waits on ADOPT alone; none of the five rows below it gates
+Building waits on ADOPT alone; none of the six rows below it gates
 anything, and a different answer moves the clause named, nothing else.
 
 | Record | Owner | What a different answer moves |
@@ -155,6 +158,7 @@ anything, and a different answer moves the clause named, nothing else.
 | OD-GSP-METRICS-001-008 | owner | §5.2's `role` key |
 | OD-GSP-METRICS-001-009 | owner | FR-027's retention number |
 | OD-GSP-METRICS-001-010 | owner | whether the weekly run checks |
+| OD-GSP-METRICS-001-014 | owner | family E's shape (§5.4, FR-032) |
 
 **Open, and owner-only. None gates building.**
 
@@ -222,18 +226,18 @@ existing record. Those are the later units §4 names.
 
 `gsp` records a great deal. Per model attempt it writes one
 `$GSP_CACHE/fallback.log` row — `when, recipe, provider/model, class,
-status, recipe-version` (`bin/gsp:2340-2343`) — and the same six facts
+status, recipe-version` (`bin/gsp:3613-3616`) — and the same six facts
 keyed to the invocation in `$GSP_CACHE/run-<run-id>.ledger`
-(`bin/gsp:2348-2350`, `bin/gsp:93`). Per failure it writes an
+(`bin/gsp:3626-3629`, `bin/gsp:97`). Per failure it writes an
 `incidents.log` row — `when, pid, kind, subject, result, detail`
-(`bin/gsp:218-222`). Per capped session it writes a
+(`bin/gsp:390-393`). Per capped session it writes a
 `cap-invocations.jsonl` row carrying `session_id`, `recipe`, `title`,
 `effective_cap`, `source`, `provider`, `status`, `turns` and
-`working_dir` (`libexec/gsp-calibration:722-732`). Per PR it maintains
+`working_dir` (`libexec/gsp-calibration:749-759`). Per PR it maintains
 `$GSP_CACHE/case/pr<N>.json` (`libexec/gsp-case:14-28`). The circuit
-keeps `$GSP_CACHE/providers.json` (`bin/gsp:768`). Goose keeps
+keeps `$GSP_CACHE/providers.json` (`bin/gsp:1031`). Goose keeps
 `usage_ledger` in `sessions.db`, which `gsp usage` already joins to the
-registry (`libexec/gsp-usage:130-132`).
+registry (`libexec/gsp-usage:163-165`).
 
 What it cannot answer is every question that needs a *second* window:
 
@@ -250,37 +254,37 @@ line, and that previous value.
 
 `libexec/gsp-calibration` has computed the capped rate since
 ENS-GSP-CALIB-001 FR-011. `capped_rate()` is at
-`libexec/gsp-calibration:487-548`; its CLI arm `_capped_rate()` is at
-`libexec/gsp-calibration:738-767`; the flag is registered at
-`libexec/gsp-calibration:800`. It takes `--cap-history`, `--start`,
+`libexec/gsp-calibration:514-575`; its CLI arm `_capped_rate()` is at
+`libexec/gsp-calibration:772-801`; the flag is registered at
+`libexec/gsp-calibration:841`. It takes `--cap-history`, `--start`,
 `--end` and one or more `--title`, and it emits JSON on `--json`.
 
 `bin/gsp` never calls it. The only occurrence of the word in `bin/gsp`
-is a comment at `bin/gsp:1117`, and the `calibration()` wrapper
-(`bin/gsp:1124`) is invoked three times, for `--record-cap`
-(`bin/gsp:1144`), `--last-session-turns` (`bin/gsp:1161`) and `--caps`
-(`bin/gsp:4989`). A guardrail that is written, tested and never read is
+is a comment at `bin/gsp:1647`, and the `calibration()` wrapper
+(`bin/gsp:1674`) is invoked three times, for `--record-cap`
+(`bin/gsp:1703`), `--last-session-turns` (`bin/gsp:1725`) and `--caps`
+(`bin/gsp:8663`). A guardrail that is written, tested and never read is
 indistinguishable from one that was never written.
 
 ### 2.3 The provenance stamp nobody counts
 
-ENS-GSP-INDEP-001 FR-014's line is built at `bin/gsp:1763-1789` and
-written into the findings file at `bin/gsp:5444`:
+ENS-GSP-INDEP-001 FR-014's line is built at `bin/gsp:2662-2688` and
+written into the findings file at `bin/gsp:9165`:
 
 ```
 Reviewer: <p>/<m> (<family>) · author families: <f> · independence: <s>
 ```
 
 `<s>` is one of `verified`, `same-vendor fallback`, `unverified`
-(`bin/gsp:1782-1786`). Nothing counts it. Two facts bound how it can be
+(`bin/gsp:2681-2685`). Nothing counts it. Two facts bound how it can be
 counted, and both were checked:
 
 1. The round record that holds its three inputs,
    `$GSP_CACHE/pr<N>-round<R>.served`, is deleted the moment the line is
-   written (`bin/gsp:5344` and `bin/gsp:5445`). It is not a source.
+   written (`bin/gsp:9053` and `bin/gsp:9166`). It is not a source.
 2. The line itself survives, in the findings file
-   `$GSP_CACHE/pr<N>-round<R>.md` (`bin/gsp:5271`), which is also what
-   the offline path reads (`bin/gsp:5447`). That file is the source, and
+   `$GSP_CACHE/pr<N>-round<R>.md` (`bin/gsp:8892`), which is also what
+   the offline path reads (`bin/gsp:9167`). That file is the source, and
    it is local, which is what lets §5.4 count the mix without a `gh`
    call.
 
@@ -294,7 +298,7 @@ round files, with no network.
 
 A reopen does not. `gsp case build` replays every round from 1 upward
 and flips a `fixed` or `refused` finding back to `open` in flight
-(`libexec/gsp-case:416-417`, `493`), but what it writes is the final
+(`libexec/gsp-case:506-507`, `649`), but what it writes is the final
 status; the event is not persisted. Recomputing it needs the
 dispositions, and those come from one `gh pr view --json comments` call
 (`libexec/gsp-case:31-32`) — a network call this unit may not make.
@@ -317,7 +321,7 @@ absent, which means every per-PR and per-round cost attribution is
 `null` with the reason `no correlation key` and the snapshot's coverage
 says so. One partial grouping does already exist and is used:
 `$GSP_CACHE/run-<run-id>.ledger` is one file per `gsp` invocation
-(`bin/gsp:93`), so rows inside one file belong to one command and their
+(`bin/gsp:97`), so rows inside one file belong to one command and their
 order is the order the ladder tried them. That is what makes §5.4's
 first-rung and fallback-depth metrics computable today (§3.3).
 
@@ -329,9 +333,19 @@ stamps every token figure with the basis TELE-001 names (FR-014); if the
 amendment lands renaming it `total_incl_cache`, the stamped string
 follows TELE-001 and nothing else in §5 moves.
 
+**Re-checked at `dd69a10` (2026-12-17): the amendment landed, narrower
+than this paragraph's basis clause.** ENS-GSP-TELE-001 stands at v1.0.8.
+Its FR-015/FR-017 append PR, round and run id to `fallback.log`
+(`bin/gsp:3615`) and `run-<id>.ledger` (`bin/gsp:3628-3629`), both keyed
+by the same `corr_fields()` helper (`bin/gsp:150-153`) — this is the
+correlation key family E (§5.4) reads. It does **not** reach
+`usage_ledger`/`sessions.db`: no row there carries a PR or a round, so
+`B8` and `C4` stay `null` for the reason already given, unchanged by
+this paragraph.
+
 ### 2.6 Decisions recorded here
 
-Fourteen records, in `specs/features/guardrail-metrics/decisions/`,
+Fifteen records, in `specs/features/guardrail-metrics/decisions/`,
 rendered into `specs/state/decisions.md` (ENS-GSP-CORPUS-001 FR-004,
 FR-007).
 
@@ -351,10 +365,11 @@ FR-007).
 | OD-GSP-METRICS-001-011 | proposed | owner | open |
 | OD-GSP-METRICS-001-012 | proposed | owner | open |
 | OD-GSP-METRICS-001-013 | proposed | owner | open |
+| OD-GSP-METRICS-001-014 | proposed | drafter | delegated |
 
 The five `stated` records are the owner's own words in the problem
 statement of 2026-11-13, recorded rather than demoted into §0.4. The
-five `delegated` ones are calls taken on the owner's behalf under
+six `delegated` ones are calls taken on the owner's behalf under
 ENS-WORKFLOW-001 FR-020 and listed in §0.4 for acceptance. The three
 `open` ones are questions this document did not answer; they are the
 §0.4 list, and each names the default kept while it stays open.
@@ -372,10 +387,10 @@ prefix collide with nothing.
 
 ### 3.2 PyYAML is already a dependency of the gate
 
-`libexec/gsp-recipe-lint:31` imports `yaml`, and seven suites under
+`libexec/gsp-recipe-lint:35` imports `yaml`, and seven suites under
 `tests/` call `yaml.safe_load` (`tests/gates:374`, `tests/specq:37`,
-`tests/skill:928`, `tests/hardening:936`, `tests/amendment:188`,
-`tests/calibration:1572`, `tests/verdicts:60`). A YAML thresholds file
+`tests/skill:1606`, `tests/hardening:1575`, `tests/amendment:194`,
+`tests/calibration:1582`, `tests/verdicts:60`). A YAML thresholds file
 adds no dependency the gate does not already have.
 
 ### 3.3 What is computable today, and what is not
@@ -404,17 +419,20 @@ adds no dependency the gate does not already have.
 | reviews per PR per day | `pr*-round*.md` mtimes | yes |
 | loops stopped, no commit | command log HALTED line | yes, brittle |
 | per-PR cost attribution | correlation key | no — absent |
+| first-lane-to-READY | `fallback.log`/ledger PR col + round files | yes |
+| READY-to-merge | round files + receipts ledger | yes, partial |
+| spec-PR-to-impl-merge | receipts ledger + PR col | yes, partial |
 
 Four rows are the reason FR-017 exists, and each carries its reason into
 the snapshot rather than a zero:
 
-- **Parked duration.** `libexec/gsp-circuit:259-265` overwrites one
+- **Parked duration.** `libexec/gsp-circuit:327-334` overwrites one
   entry per `provider/model` key. There is no history, so hours-parked
   cannot be recovered. Park *events* can, from `fallback.log`.
 - **Fix-failure.** §2.4.
 - **Per-PR cost.** §2.5.
 - **Capped rate for `claude-acp` roles.** `sessions_between()` calls
-  `_drop_acp()` before grouping (`libexec/gsp-calibration:319-321`,
+  `_drop_acp()` before grouping (`libexec/gsp-calibration:328-330`,
   `198-213`) under CALIB-001 FR-014, so no `claude-acp` session is in
   the denominator. The writer is `claude-acp` in two-vendor mode, so
   this is not a corner: the capped rate for every writer role is `null`
@@ -422,19 +440,32 @@ the snapshot rather than a zero:
 
 The last row of the table is brittle on purpose and labelled so. A loop
 that stops for no commit prints `=== HALTED: ... made no commit ===`
-through a locally-defined `halt()` (`bin/gsp:5899`, `5964`, `6259`) into
+through a locally-defined `halt()` (`bin/gsp:9844`, `10096`, `11111`) into
 the command's own log under `$GSP_CACHE`. It writes no incident. The
 metric is a line match over those logs; §7 carries the risk.
 
 ### 3.4 The trigger this one copies
 
-`asbuilt_auto_trigger()` is `bin/gsp:4253-4304`, dispatched at
-`bin/gsp:4310-4314` for `define`, `build` and `build-pr` only, skipped
+`asbuilt_auto_trigger()` is `bin/gsp:7719-7769`, dispatched at
+`bin/gsp:7776-7780` for `define`, `build` and `build-pr` only, skipped
 entirely by `GSP_ASBUILT_AUTO=0` before the state file is read, and
 turned off for the whole gate at `tests/run:27`. Its cadence default is
-`GSP_ASBUILT_EVERY_DAYS:-14` (`bin/gsp:4254`) — fourteen days, not
+`GSP_ASBUILT_EVERY_DAYS:-14` (`bin/gsp:7720`) — fourteen days, not
 seven; the problem statement's "once per 7 days" is this unit's weekly
 cadence, not a description of that default, and §5.7 states its own.
+
+### 3.5 The receipts ledger, read for the spec/implementation chain
+
+`$CACHE/build-pr<spec-pr>.receipt` is a flat `key=value` file, created
+at `build-pr` (`bin/gsp:10228-10232`) with `source_pr`, `source_url`,
+`source_merge_sha`, `spec` and `spec_id`. `gsp receipts sync`
+(`libexec/gsp-receipts:207-221`) refreshes it from one batched `gh pr
+list` elsewhere, adding `status`, `implementation_pr` and —
+once the implementation PR shows `state: merged` — `implementation_merged_at`.
+That refresh is a network call, but it is `gsp receipts`'s own, made
+before this unit ever runs; by the time a snapshot reads the file, it
+is a local read of a fact already on disk, exactly like every other
+source in §3.3 (FR-009 is unchanged by family E, §5.4).
 
 ## 4. Scope and non-goals
 
@@ -464,6 +495,13 @@ ENS-GSP-INSTALL-001 FR-001's mode rule (FR-021).
   OD-GSP-METRICS-001-012).
 - **A `gsp metrics` arm that posts, comments, opens or merges.** It
   touches GitHub not at all.
+- **Dashboards.** The output is a JSON file and a compact table; no
+  web view, no chart and no server are part of this unit.
+- **Per-author figures.** Every metric in §5.4, family E included, is
+  grouped by `role`, `vendor`, PR or document — never by the human or
+  the model account that drove a lane.
+- **The four-way time-share split (model calls, gate, parked, idle).**
+  OD-GSP-METRICS-001-014 defers it (§5.4 family E).
 
 ## 5. The metric model
 
@@ -481,17 +519,18 @@ snapshot and a re-run is idempotent over the same window.
   "generated_at": "<iso8601>",
   "window": {"days": 7, "start": "<iso8601>", "end": "<iso8601>"},
   "thresholds_sha": "<sha256 of the thresholds file, or null>",
-  "coverage": {"computed": 20, "null": 5, "pct": 80.0,
+  "coverage": {"computed": 22, "null": 6, "pct": 78.6,
                "by_family": {"A": 80.0, "B": 75.0,
-                             "C": 87.5, "D": 75.0}},
+                             "C": 87.5, "D": 75.0, "E": 66.7}},
   "metrics": { "<id>": <metric record>, ... }
 }
 ```
 
 The `coverage` numbers above are illustrative but they add up, and they
-have to: `metrics` holds exactly the 25 records FR-013..FR-016 fix
-(`A1`..`A5`, `B1`..`B8`, `C1`..`C8`, `D1`..`D4`), so `computed` plus
-`null` is 25 in every snapshot and `pct` is the first over that total.
+have to: `metrics` holds exactly the 28 records FR-013..FR-016, FR-032
+fix (`A1`..`A5`, `B1`..`B8`, `C1`..`C8`, `D1`..`D4`, `E1`..`E3`), so
+`computed` plus `null` is 28 in every snapshot and `pct` is the first
+over that total.
 
 Six top-level keys, exactly these and no others: `schema`,
 `generated_at`, `window`, `thresholds_sha`, `coverage` and `metrics`
@@ -514,18 +553,18 @@ down rather than assumed.
 
 **`role`.** Canonically the recipe stem — the recipe filename without
 `.yaml`, e.g. `pr-review`, `spec-author`. Chosen because it is the key
-`fallback.log` column 2 already carries (`bin/gsp:2341`), the key
-`GSP_MAX_TURNS_<ROLE>` is derived from (`bin/gsp:1176-1181`), and the
+`fallback.log` column 2 already carries (`bin/gsp:3613`), the key
+`GSP_MAX_TURNS_<ROLE>` is derived from (`bin/gsp:1740-1745`), and the
 key `cap-invocations.jsonl` stores as `recipe`
-(`libexec/gsp-calibration:724`). Two sources use a different key and
+(`libexec/gsp-calibration:751`). Two sources use a different key and
 both are mapped, never guessed:
 
 - `usage_ledger` has no recipe name; TELE-001 FR-010 defines a session's
-  role as `recipe_json.title` (`libexec/gsp-usage:142-153`), the
+  role as `recipe_json.title` (`libexec/gsp-usage:175-186`), the
   human title `Spec Author`. It is mapped to the stem through the
   recipe tree, which is the one place both strings appear together.
 - `--capped-rate` takes `--title`, the same titles
-  (`libexec/gsp-calibration:506`). The snapshot passes the titles and
+  (`libexec/gsp-calibration:533`). The snapshot passes the titles and
   relabels the result to stems.
 
 A title that resolves to no recipe is kept under its own name and
@@ -610,8 +649,8 @@ anything that needs rung order, `fallback.log` otherwise,
 
 `A1` is the share of (run, role) groups whose first non-skipped row has
 class `ok`. A row whose result word is `defer-quota`, `skip-quota` or
-`skip-independence` is a rung that never ran (`bin/gsp:2180`, `2192`,
-`1742`); it is excluded from `A1` and `A2` and counted in `A4`. Rows
+`skip-independence` is a rung that never ran (`bin/gsp:3335`, `3346`,
+`2640`); it is excluded from `A1` and `A2` and counted in `A4`. Rows
 already archived into `retro/ledger.tsv` lose their run grouping
 (`libexec/gsp-retro-ledger:78-80`) and are excluded; the excluded share
 is `A1`'s and `A2`'s own coverage figure.
@@ -620,7 +659,7 @@ is `A1`'s and `A2`'s own coverage figure.
 round files whose mtime falls in the window.
 
 `A5` is `null`, reason: `providers.json keeps current state only
-(libexec/gsp-circuit:259-265)`.
+(libexec/gsp-circuit:327-334)`.
 
 **Shapes and components.** `A1` is `group:role`, a share per role. `A2`
 is `distribution` over `rung_1`, `rung_2`, `rung_3_plus` and
@@ -653,7 +692,7 @@ read-only; `cap-invocations.jsonl`; `--capped-rate`.
 window's epochs, `--cap-history $GSP_CACHE/cap-invocations.jsonl` and
 one `--title` per role. A non-zero exit — which that arm returns when
 cap-history coverage is incomplete
-(`libexec/gsp-calibration:761-766`) — becomes `B1`'s `null_reason`
+(`libexec/gsp-calibration:795-800`) — becomes `B1`'s `null_reason`
 verbatim, not a swallowed error. Every `claude-acp` role is `null`,
 reason `excluded by ENS-GSP-CALIB-001 FR-014`.
 
@@ -697,10 +736,10 @@ files, `incidents.log`, `case/pr<N>-escalation.md`.
 `first_round` in the case file. `C3` is the share of findings with
 `last_seen > first_round` — a *proxy*, labelled so in `basis`, for the
 reason §2.4 gives. `C4` is `null`, reason: `reopen events are replayed,
-not stored (libexec/gsp-case:416-417); the exact figure needs a gh
+not stored (libexec/gsp-case:506-507); the exact figure needs a gh
 call`. `C6` counts `incidents.log` rows with kind `round-cap` and result
-`override` (`bin/gsp:3244`); `C7` and `C8` count kinds `verdict-invalid`
-and `verdict-inconsistent` (`bin/gsp:5370`, `5382`), each over the count
+`override` (`bin/gsp:5599`); `C7` and `C8` count kinds `verdict-invalid`
+and `verdict-inconsistent` (`bin/gsp:9079`, `9103`), each over the count
 of round files in the window.
 
 **Shapes and components.** `C1` is `distribution` over `p50`, `p90` and
@@ -727,13 +766,70 @@ files, the command logs.
 overrides under review efficiency *and* under abuse, so the snapshot
 carries one computation and two ids, and `D1`'s record names `C6` as its
 source. `D2` counts kind `independence`, result `refused`
-(`bin/gsp:1982`). `D4` matches the `=== HALTED:` line containing
+(`bin/gsp:3120`). `D4` matches the `=== HALTED:` line containing
 `made no commit` in `$GSP_CACHE/{define,build,feature}-*.log`; §7
 carries its brittleness and FR-017 carries its `null`.
 
 **Shapes and components.** `D1`, `D2` and `D4` are `scalar` counts.
 `D3` is a `scalar`: the largest number of round files any single PR
 gained on any single day in the window.
+
+**Family E — lead time.** Source: `fallback.log`/`run-*.ledger`
+column 9 (the PR, ENS-GSP-TELE-001 FR-015/FR-017) for where a PR's own
+lane activity starts; `pr*-round*.md` for the READY timestamp, the
+same file C1 locates; `$CACHE/build-pr*.receipt` (§3.5) for the
+spec-PR/implementation-PR chain and the merge timestamp.
+OD-GSP-METRICS-001-014 ships exactly these three intervals and defers
+the four-way time-share split the 2026-12-16 brief's bullet 3 named
+(§4).
+
+| id | What | Source |
+|---|---|---|
+| `E1` | first-lane-to-READY, per PR | ledger PR col + round files |
+| `E2` | READY-to-merge (owner wait) | round files + receipts ledger |
+| `E3` | spec-PR-to-impl-PR-merge | receipts ledger + ledger PR col |
+
+`E1`'s population is every PR that reached READY in the window — the
+same population C1 counts. Its start is the earliest ISO-8601 `when`
+(column 1) of any `fallback.log` or `run-*.ledger` row carrying that
+PR in column 9; its end is the mtime of the round file carrying the
+READY verdict C1 already locates. A row's PR column is `-` for `impl`
+and `specpr`'s own author call (TELE-001 FR-017's second bullet — the
+run that creates the PR resolves no PR number yet), so `E1` measures
+from the first *review* lane the PR carried, never from the
+implementation lane that opened it; §7 carries this as a named
+limitation, not a defect. A PR with no PR-tagged row at all — every
+row for it was archived into `retro/ledger.tsv` (§5.4 family A) before
+the snapshot ran — is excluded, and the excluded share is `E1`'s own
+coverage figure, the same rule `A1`/`A2` already state.
+
+`E2`'s population is every PR with a `build-pr*.receipt` whose
+`implementation_merged_at` falls in the window (§3.5). Its start is
+the same READY-verdict round-file mtime `E1` uses; its end is
+`implementation_merged_at`, parsed as ISO-8601. A merged PR with no
+receipt, or a receipt not yet refreshed by `gsp receipts sync`, has no
+local merge timestamp and is excluded — `E2` is `null` with that
+reason when no PR in the window qualifies, never computed over a
+partial population silently.
+
+`E3` chains a receipt's `source_pr` (the spec PR) and `implementation_pr`
+(the implementation PR) and requires `implementation_merged_at` to fall
+in the window. Its start is `E1`'s own technique applied to the *spec*
+PR — the earliest ledger row carrying `source_pr` in column 9, which is
+the first spec-review lane, not the `specpr` author call that opened it
+(the same FR-017 exclusion `E1` names); its end is the same
+`implementation_merged_at` `E2` reads. `E3` needs no new file and no
+`gh` call of its own: both ends are read-only facts §3.3/§3.5 already
+name, chained by the receipt FR-004..FR-007 of ENS-GSP-PROV-001
+already write. A spec/implementation pair with no receipt, or with a
+receipt missing either end, is excluded, and `E3` is `null` with that
+reason when no pair in the window qualifies.
+
+**Shapes and components.** `E1`, `E2` and `E3` are each `distribution`
+over `p50`, `p90` and `max`, the same three names `C1` uses, on the
+basis `hours (wall-clock)`. A metric whose population is empty for the
+window declares that shape and is `null` whole (§5.3), reason naming
+which population was empty.
 
 ### 5.5 Coverage is a metric
 
@@ -846,6 +942,9 @@ because a typographic minus would parse as a string and compare as one.
 | `D2` independence refusals | overall | — | max | 0 |
 | `D3` reviews per PR per day | overall | — | max | 4 |
 | `D4` loops stopped, no commit | overall | — | max | 1 |
+| `E1` first-lane-to-READY | overall | `p90` | max | 24 |
+| `E2` READY-to-merge | overall | `p90` | max | 4 |
+| `E3` spec-PR-to-impl-merge | overall | `p90` | max | 168 |
 
 `B6`'s row is the only one carrying `only`:
 `[pr-review, spec-review, pr-review-amendment,
@@ -854,6 +953,15 @@ work, on a review role it means the reviewer ran out of context, and the
 limit is meaningless applied to both. `B3`'s row is `per-role`, so a
 30% week-on-week rise in one role breaches for that role rather than
 being averaged away across the others.
+
+**`E1`/`E2`/`E3` have no 2026-11-13 assessment behind their limit**,
+unlike the seventeen rows above: lead time was not one of that
+assessment's metrics. Their numbers are first proposals only —
+`E2`'s 4-hour limit is roughly 2.7x the one wait the 2026-12-16 brief
+names (1.5 hours); `E1`'s 24 and `E3`'s 168 are round, generous
+starting bounds with no measurement behind them yet. OD-GSP-METRICS-001-003's
+ratification condition (two weekly snapshots) covers these three rows
+too.
 
 **Coverage is not a row in this file.** "A family at zero coverage
 breaches" is built into `check` (FR-018), carries no `id`, `scope` or
@@ -1004,7 +1112,7 @@ names the gap.
 same week's file.**
 *Noticed by:* nobody.
 *Mitigated.* FR-023 takes a non-blocking `flock` on
-`$GSP_CACHE/metrics.lock` before detaching, exactly as `bin/gsp:4274`
+`$GSP_CACHE/metrics.lock` before detaching, exactly as `bin/gsp:7740`
 does; the loser does nothing and prints nothing.
 
 **The thresholds file is missing on an installed `gsp` because the
@@ -1057,6 +1165,27 @@ from (FR-005).
 shape change costs one reader, and `B8` stays `null` with its reason
 until then rather than wrong.
 
+**`E1`/`E3` measure from the first *review* lane, not from the
+implementation lane that opened the PR.** `impl` and `specpr`'s author
+call resolve no PR number (TELE-001 FR-017), so the lane that pushed
+the first commit is invisible to the PR-column technique §5.4 uses.
+*Noticed by:* nobody automatically — the number is simply smaller than
+"first lane" literally means.
+*Accepted, and named rather than hidden.* §5.4 states the exclusion in
+the same paragraph that defines `E1`/`E3`, so a reader of the metric's
+own `source` field is never told something it does not measure.
+
+**`E2` is `null` whenever no PR in the window has a synced receipt.**
+A merged PR that never ran `gsp receipts sync` after merging, or whose
+implementation carries no `Spec-PR:` marker at all, has no local merge
+timestamp.
+*Noticed by:* the snapshot's coverage, which falls for family E exactly
+as it does for any other source that moved away.
+*Accepted, and bounded.* This unit does not call `gh` to backfill a
+merge time (FR-009 is unchanged); the fix, if the gap proves real, is
+running `gsp receipts sync` more often — a cockpit or operator habit,
+not this unit's to enforce.
+
 
 ## 8. Functional requirements
 
@@ -1075,7 +1204,7 @@ until then rather than wrong.
 | **FR-009** | No model call, no network call, no computed cost. |
 
 **FR-001.** `bin/gsp`'s `metrics)` arm resolves `libexec/gsp-metrics`
-the way every other helper is resolved (`bin/gsp:3135-3144` is the
+the way every other helper is resolved (`bin/gsp:4520-4529` is the
 pattern) and dispatches to it. No arithmetic, no JSON shaping and no
 date window maths lives in Bash (H-02). The arm MAY format nothing; the
 helper prints the table.
@@ -1133,7 +1262,7 @@ helper's, unchanged.
 
 **FR-008.** Every source named in §5.4 is opened for reading only.
 `sessions.db` is opened `sqlite3.connect("file:%s?mode=ro", uri=True)`,
-the form `libexec/gsp-usage:574` and `libexec/gsp-calibration:184`
+the form `libexec/gsp-usage:704` and `libexec/gsp-calibration:193`
 already use. No file this unit did not write is modified, moved,
 truncated or deleted — including by `check` and including on error.
 
@@ -1178,6 +1307,7 @@ be present, and this unit never writes it.
 | **FR-017** | A metric with no data is `null` with a reason. |
 | **FR-018** | Coverage is reported; a family at zero is a breach. |
 | **FR-030** | Every record declares a shape; §5.4 fixes the names. |
+| **FR-032** | Family E: `E1`..`E3`, lead time, from §5.4's sources. |
 
 **FR-013.** The snapshot carries `A1`..`A5` as §5.4 defines them. A
 `defer-quota`, `skip-quota` or `skip-independence` row is excluded from
@@ -1232,6 +1362,17 @@ had and sets `value` to `null` whole, never to an object of `null`s. A
 group member with no data is absent from the object and is counted by
 FR-018, never reported as `0`.
 
+**FR-032.** The snapshot carries `E1`..`E3` as §5.4 defines them: `E1`
+first-lane-to-READY, `E2` READY-to-merge, `E3` spec-PR-to-implementation-
+PR-merge through the receipts ledger. Each reads only sources named
+elsewhere in this document — the PR column ENS-GSP-TELE-001
+FR-015/FR-017 append to `fallback.log` and `run-*.ledger`, the round
+files §5.4 family C already reads, and `$CACHE/build-pr*.receipt`
+(§3.5) — so FR-008's read-only rule and FR-009's no-network rule are
+unchanged by this requirement. A PR, or a spec/implementation pair,
+outside the population §5.4 defines for a given id is excluded from
+that id's `n`, never averaged in as a zero.
+
 ### 8.4 Thresholds
 
 | | |
@@ -1274,7 +1415,7 @@ that a member exists.
 
 **FR-021.** ENS-GSP-INSTALL-001 FR-001's mode rule is amended so that
 `*.yaml` installs 644 alongside `*.md` and `*.json`, and
-`sync-goose-config`'s `manifest_mode()` (`sync-goose-config:85-91`) and
+`sync-goose-config`'s `manifest_mode()` (`sync-goose-config:85-96`) and
 `install-manifest.txt`'s header comment are changed to match. No other
 clause of ENS-GSP-INSTALL-001 moves; FR-008's `INSTALL.md` agreement
 needs no amendment, because no new destination family is added.
@@ -1316,7 +1457,7 @@ silently ignored.
 | **FR-025** | It never blocks and never changes the parent's result. |
 | **FR-026** | `tests/run` turns it off for the whole gate. |
 
-**FR-023.** A trigger block beside `bin/gsp:4310`'s, dispatched only
+**FR-023.** A trigger block beside `bin/gsp:7776`'s, dispatched only
 from `define`, `build` and `build-pr`, and never from `metrics` itself.
 It is due when the newest file in `$GSP_CACHE/metrics/` is older than
 `GSP_METRICS_EVERY_DAYS` (default 7) or there is none. It takes a
@@ -1416,5 +1557,9 @@ MUST pass with the new names present.
 9. `GSP_METRICS_AUTO=0` is set in `tests/run`, and no suite detaches a
    snapshot (FR-026).
 10. This specification PR is never self-merged (H-05, M-01).
+11. `E1`/`E2`/`E3` are computed from sources this document already
+    names elsewhere — the ledger PR column, the round files, the
+    receipts ledger — and from no other file; `tests/metrics` asserts
+    this by fixture (FR-032).
 
-**History:** see specs/changes/, newest v1.0.5
+**History:** see specs/changes/, newest v1.0.8

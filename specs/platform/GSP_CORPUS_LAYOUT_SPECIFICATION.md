@@ -52,7 +52,7 @@ A role working on one ENS-GSP-* unit today loads 18–44 KB per
 specification, of which the version-history table and the open-question
 narrative in §0 are a growing share, plus a 14 KB `specs/README.md` whose
 §8 register carries every decision ever taken in full prose. When `gsp`
-runs against this repository, `constitution_text()` (`bin/gsp:1574`) has
+runs against this repository, `constitution_text()` (`bin/gsp:4238`) has
 no `specs/constitution.md` to read and falls back to `specs/README.md` §3.
 
 The storefront solved the same growth by giving each fact one small file:

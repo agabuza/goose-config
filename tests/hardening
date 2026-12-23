@@ -105,8 +105,11 @@ ok
 # 2026-10-18 C26). The zone is part of the sentence, so read it.
 c="$H/c-tz"; mkdir -p "$c"
 reset_at() {   # reset_at <epoch> <text> -> the recorded ISO `until`
-  python3 "$CIRC" --file "$c/providers.json" --now "$1" record \
-    --provider p --model m --text "$2" | cut -f2
+  # A clean file per call: each case here reads one refusal, and a
+  # future reset left behind by the previous case governs this record
+  # instead of answering it (FR-031).
+  python3 "$CIRC" --file "$(mktemp -p "$c" XXXXXX.json)" --now "$1" \
+    record --provider p --model m --text "$2" | cut -f2
 }
 SUMMER=1784109600   # 2026-07-15T10:00:00Z - Warsaw is CEST, UTC+2
 WINTER=1768471200   # 2026-01-15T10:00:00Z - Warsaw is CET, UTC+1
@@ -135,8 +138,8 @@ got=$(reset_at "$SUMMER" "resets 10:10pm")
 # either: reading it as UTC is the two-hour bug above, dressed up. The
 # sentence is unparsed, so FR-002's ladder answers (F1, round 1).
 reset_src() {  # reset_src <epoch> <text> -> the recorded `source`
-  python3 "$CIRC" --file "$c/providers.json" --now "$1" record \
-    --provider p --model m --text "$2" | cut -f3
+  python3 "$CIRC" --file "$(mktemp -p "$c" XXXXXX.json)" --now "$1" \
+    record --provider p --model m --text "$2" | cut -f3
 }
 got=$(reset_src "$SUMMER" "quota spent, resets 10:10pm (Mars/Olympus)")
 [[ $got == cooldown ]] || fail "unknown zone sourced as $got"; ok
@@ -320,6 +323,340 @@ p = sys.argv[1]
 assert not os.path.exists(p) or json.load(open(p, encoding='utf-8')) == {}
 PY
 ok
+
+# ======================================================================
+# FR-029..FR-033: the breaker fires for every failure class, not quota
+# alone, with a half-open trial and a profile-time lint.
+#
+# Three shims serve the whole group. `hard_goose` writes a goose that
+# fails with a chosen error block, so classify_out returns the class a
+# case is about; `hard_goose_ok` one that succeeds past the ready
+# banner; `hard_goose_default` restores the stateless shim every case
+# outside this group uses.
+hard_goose() {   # hard_goose <error-text> [<exit>]
+  cat > "$H/bin/goose" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "\${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "goose is ready"
+echo "Ran into this error: $1"
+exit ${2:-1}
+EOF
+  chmod +x "$H/bin/goose"
+}
+hard_goose_ok() {
+  cat > "$H/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "goose is ready"
+exit 0
+EOF
+  chmod +x "$H/bin/goose"
+}
+hard_goose_default() {
+  cat > "$H/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+exit "${GOOSE_SHIM_EXIT:-0}"
+EOF
+  chmod +x "$H/bin/goose"
+}
+
+# circuit_field <providers.json> <key> <field> : one value, or the empty
+# string when the entry or the field is absent. An absent entry IS a
+# count of 0 everywhere in gsp-circuit, which is what FR-030's "the
+# count is 0" reads as on disk.
+circuit_field() {
+  python3 - "$1" "$2" "$3" <<'PY'
+import json, os, sys
+path, key, field = sys.argv[1], sys.argv[2], sys.argv[3]
+data = json.load(open(path, encoding='utf-8')) \
+    if os.path.exists(path) else {}
+entry = data.get(key) or {}
+print(entry.get(field, ''))
+PY
+}
+
+# circuit_delta <providers.json> <key> <from-epoch> : the seconds between
+# that entry's `until` and the given epoch, so a cooldown step is read as
+# the number FR-002 names rather than as a date.
+circuit_delta() {
+  python3 - "$(circuit_field "$1" "$2" until)" "$3" <<'PY'
+import sys
+from datetime import datetime
+print(int(datetime.fromisoformat(sys.argv[1]).timestamp())
+      - int(float(sys.argv[2])))
+PY
+}
+
+# circuit_seed <providers.json> <key> <consecutive> <until-epoch> [class]
+# FR-030's cases start from a rung mid-ladder, which no sequence of
+# `record` calls can produce with an `until` already in the past.
+circuit_seed() {
+  python3 - "$1" "$2" "$3" "$4" "${5:-fail}" <<'PY'
+import json, os, sys
+from datetime import datetime, timezone
+path, key, count, until, cls = sys.argv[1:6]
+data = json.load(open(path, encoding='utf-8')) \
+    if os.path.exists(path) else {}
+stamp = datetime.fromtimestamp(float(until), timezone.utc).isoformat()
+data[key] = {"until": stamp, "source": "cooldown", "class": cls,
+             "consecutive": int(count), "recorded": stamp}
+json.dump(data, open(path, "w", encoding="utf-8"))
+PY
+}
+
+# --- FR-029: a `fail` escalates on FR-002's ladder, naming its class --
+c="$H/c-fr029"; mkdir -p "$c"
+for want in 900 3600 14400; do
+  python3 "$CIRC" --file "$c/providers.json" --now "$NOW" record \
+    --provider failprov --model failmodel --class fail >/dev/null \
+    || fail "FR-029 record failed"
+  delta=$(circuit_delta "$c/providers.json" failprov/failmodel "$NOW")
+  [[ $delta == "$want" ]] || fail "FR-029 step: wanted $want, got $delta"
+  [[ $(circuit_field "$c/providers.json" failprov/failmodel class) == fail ]] \
+    || fail "FR-029 entry does not record class: fail"
+done
+ok
+
+# --- FR-029: FR-003's skip-check applies to a non-quota class's until -
+c="$H/c-fr029skip"; mkdir -p "$c"
+python3 "$CIRC" --file "$c/providers.json" record --provider testprov \
+  --model testmodel --class fail >/dev/null || fail "FR-029 skip seed"
+cat > "$H/s-fr029skip.sh" <<'EOF'
+GSP_NO_FALLBACK=1 goose_run faker --provider testprov --model testmodel \
+  || true
+EOF
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GOOSE_RECIPE_PATH="$H/recipes" GOOSE_SHIM_CALLS="$c/goose.calls" \
+  hard "$H/s-fr029skip.sh" >/dev/null 2>&1
+[[ -e "$c/goose.calls" ]] \
+  && fail "FR-029 ran goose on a rung parked by a non-quota class"; ok
+tail -1 "$c/fallback.log" | grep -q 'skip-cooldown' \
+  || fail "FR-029 fallback.log: $(tail -1 "$c/fallback.log")"; ok
+
+# --- FR-029: gsp's own stop never writes the circuit ------------------
+# `local`, `action_limit` and `empty` are gsp's stop, not a verdict
+# about the provider, and an independence-skip drop writes only its own
+# fallback.log row. Refused by the recorder itself, so the exclusion is
+# a property of the circuit rather than of one call site.
+c="$H/c-fr029no"; mkdir -p "$c"
+python3 "$CIRC" --file "$c/providers.json" --now "$NOW" record \
+  --provider noprov --model nomodel --class fail >/dev/null \
+  || fail "FR-029 no-circuit seed"
+circ_sha=$(sha256sum "$c/providers.json" | cut -d' ' -f1)
+for cls in local action_limit empty skip-independence; do
+  python3 "$CIRC" --file "$c/providers.json" --now "$NOW" record \
+    --provider noprov --model nomodel --class "$cls" >/dev/null \
+    || fail "FR-029 the recorder failed outright for $cls"
+  [[ $(sha256sum "$c/providers.json" | cut -d' ' -f1) == "$circ_sha" ]] \
+    || fail "FR-029 $cls wrote the circuit"
+done
+ok
+
+# --- FR-029: a non-quota class's text is never read for a reset -------
+# Only a quota refusal states one (FR-001), and the parser matches a
+# bare ISO timestamp anywhere in the text it is handed - so a `fail`
+# whose output happens to carry one must still cool down at 15m rather
+# than be parked to a date nobody promised and FR-031 then protect.
+c="$H/c-fr029iso"; mkdir -p "$c"
+python3 "$CIRC" --file "$c/providers.json" --now "$NOW" record \
+  --provider isoprov --model isomodel --class fail \
+  --text "diff --git a/x b/x @@ 2099-01-01T00:00:00Z @@" >/dev/null \
+  || fail "FR-029 iso-text record failed"
+[[ $(circuit_field "$c/providers.json" isoprov/isomodel source) == cooldown ]] \
+  || fail "FR-029 read a reset out of a non-quota class's text"; ok
+delta=$(circuit_delta "$c/providers.json" isoprov/isomodel "$NOW")
+[[ $delta == 900 ]] || fail "FR-029 iso-text until: wanted 900, got $delta"; ok
+
+# --- FR-029: one transient EPISODE is one consecutive failure ---------
+# The arm retries the same rung GSP_RETRIES times and the circuit is
+# written once, after the last of them has failed - never once per
+# attempt. `sleep` is shimmed for this case alone, in its own directory
+# on PATH: the arm's 15s/30s backoff is real wall clock that the class
+# under test does not depend on.
+c="$H/c-fr029tr"; mkdir -p "$c/bin"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$c/bin/sleep"
+chmod +x "$c/bin/sleep"
+hard_goose "server_is_overloaded"
+cat > "$H/s-fr029tr.sh" <<'EOF'
+GSP_NO_FALLBACK=1 goose_run faker --provider trprov --model trmodel || true
+EOF
+PATH="$c/bin:$PATH" GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GSP_RETRIES=2 GSP_WAIT_MAX=0 GOOSE_RECIPE_PATH="$H/recipes" \
+  GOOSE_SHIM_CALLS="$c/goose.calls" \
+  hard "$H/s-fr029tr.sh" >/dev/null 2>&1
+[[ $(wc -l < "$c/goose.calls") == 3 ]] \
+  || fail "FR-029 transient made $(wc -l < "$c/goose.calls") attempts, not 3"
+ok
+[[ $(circuit_field "$c/providers.json" trprov/trmodel consecutive) == 1 ]] \
+  || fail "FR-029 transient recorded per attempt, not per episode"; ok
+[[ $(circuit_field "$c/providers.json" trprov/trmodel class) == transient ]] \
+  || fail "FR-029 transient did not name its class"; ok
+delta=$(circuit_delta "$c/providers.json" trprov/trmodel \
+          "$(python3 -c "import sys
+from datetime import datetime
+print(datetime.fromisoformat(sys.argv[1]).timestamp())" \
+          "$(circuit_field "$c/providers.json" trprov/trmodel recorded)")")
+[[ $delta == 900 ]] || fail "FR-029 transient until: wanted 900, got $delta"; ok
+
+# --- FR-030: an expired cooldown buys exactly one half-open trial -----
+# Seeded mid-ladder at count 2, its 1h step already expired. The rung is
+# ATTEMPTED rather than skipped, and no skip-cooldown row is written.
+c="$H/c-fr030"; mkdir -p "$c"
+circuit_seed "$c/providers.json" hoprov/homodel 2 "$(( $(date +%s) - 60 ))"
+hard_goose_ok
+cat > "$H/s-fr030.sh" <<'EOF'
+GSP_NO_FALLBACK=1 goose_run faker --provider hoprov --model homodel || true
+EOF
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" GSP_WAIT_MAX=0 \
+  GOOSE_RECIPE_PATH="$H/recipes" GOOSE_SHIM_CALLS="$c/goose.calls" \
+  hard "$H/s-fr030.sh" >/dev/null 2>&1
+[[ -s "$c/goose.calls" ]] \
+  || fail "FR-030 skipped a rung whose cooldown had expired"; ok
+! grep -q 'skip-cooldown' "$c/fallback.log" 2>/dev/null \
+  || fail "FR-030 wrote a skip-cooldown row for an expired cooldown"; ok
+
+# --- FR-030: the trial succeeds, and the count goes to 0 --------------
+# That same attempt is the success this case is about: no `until`
+# survives it and the count is back to 0.
+[[ -z $(circuit_field "$c/providers.json" hoprov/homodel until) ]] \
+  || fail "FR-030 success left an until behind"; ok
+ho_count=$(circuit_field "$c/providers.json" hoprov/homodel consecutive)
+[[ -z $ho_count || $ho_count == 0 ]] \
+  || fail "FR-030 success did not reset the count: $ho_count"; ok
+
+# --- FR-030: the trial fails, and the cooldown resumes at 4h ----------
+# From the same seed - count 2, its 1h step expired - a failure takes
+# the step AFTER the one that expired, never back to 15m.
+c="$H/c-fr030b"; mkdir -p "$c"
+circuit_seed "$c/providers.json" hoprov/homodel 2 "$(( $(date +%s) - 60 ))"
+hard_goose "something nobody has a pattern for"
+cat > "$H/s-fr030b.sh" <<'EOF'
+GSP_NO_FALLBACK=1 goose_run faker --provider hoprov --model homodel || true
+EOF
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" GSP_WAIT_MAX=0 \
+  GOOSE_RECIPE_PATH="$H/recipes" GOOSE_SHIM_CALLS="$c/goose.calls" \
+  hard "$H/s-fr030b.sh" >/dev/null 2>&1
+[[ $(circuit_field "$c/providers.json" hoprov/homodel consecutive) == 3 ]] \
+  || fail "FR-030 failed trial did not escalate from the seeded count"; ok
+delta=$(circuit_delta "$c/providers.json" hoprov/homodel \
+          "$(python3 -c "import sys
+from datetime import datetime
+print(datetime.fromisoformat(sys.argv[1]).timestamp())" \
+          "$(circuit_field "$c/providers.json" hoprov/homodel recorded)")")
+[[ $delta == 14400 ]] \
+  || fail "FR-030 failed trial: wanted the 14400s step, got $delta"; ok
+
+# --- FR-031: a parsed reset outranks the generic breaker --------------
+# One entry never runs two cooldown clocks at once: while a `source:
+# reset` until is still ahead, a failure of any other class moves
+# neither it, nor the source, nor the count.
+c="$H/c-fr031"; mkdir -p "$c"
+python3 "$CIRC" --file "$c/providers.json" --now "$NOW" record \
+  --provider resprov --model resmodel --text "resets in 1 hour" >/dev/null \
+  || fail "FR-031 reset seed failed"
+circ_sha=$(sha256sum "$c/providers.json" | cut -d' ' -f1)
+python3 "$CIRC" --file "$c/providers.json" --now "$NOW" record \
+  --provider resprov --model resmodel --class fail >/dev/null \
+  || fail "FR-031 record failed"
+[[ $(sha256sum "$c/providers.json" | cut -d' ' -f1) == "$circ_sha" ]] \
+  || fail "FR-031 a fail overwrote a reset still in the future"; ok
+[[ $(circuit_field "$c/providers.json" resprov/resmodel source) == reset ]] \
+  || fail "FR-031 source moved off reset"; ok
+# A second quota failure is the RESET_CLASS itself, so what holds the
+# entry is the absent reset in this text, not the class: otherwise the
+# hour still owed collapses to the 15m step.
+python3 "$CIRC" --file "$c/providers.json" --now "$NOW" record \
+  --provider resprov --model resmodel --class quota \
+  --text "upstream refused, stating no reset" >/dev/null \
+  || fail "FR-031 same-class record failed"
+[[ $(sha256sum "$c/providers.json" | cut -d' ' -f1) == "$circ_sha" ]] \
+  || fail "FR-031 a second quota failure overwrote a future reset"; ok
+# Once the reset has passed, the next failure escalates from the count
+# that entry already carries rather than starting the ladder over.
+python3 "$CIRC" --file "$c/providers.json" --now "$(( NOW + 7200 ))" record \
+  --provider resprov --model resmodel --class fail >/dev/null \
+  || fail "FR-031 post-reset record failed"
+[[ $(circuit_field "$c/providers.json" resprov/resmodel consecutive) == 2 ]] \
+  || fail "FR-031 post-reset failure did not escalate from the kept count"
+ok
+
+# --- FR-032: `gsp probe lint` refuses a rung-0 pin in a bad streak ----
+# The pin comes out of the committed profile, so this case and that file
+# cannot drift apart. A count at the floor REFUSES: a warning is what
+# let the Evidence's granite rung be retried 754 times out of 754.
+PROF="$repo/skills/gsp-operator/references/env-goose-config.md"
+lint_p=$(grep -m1 '^export GSP_REVIEW_PROVIDER=' "$PROF" \
+           | cut -d= -f2- | tr -d "\"'")
+lint_m=$(grep -m1 '^export GSP_REVIEW_MODEL=' "$PROF" \
+           | cut -d= -f2- | tr -d "\"'")
+[[ -n $lint_p && -n $lint_m ]] \
+  || fail "FR-032 could not read a rung-0 pin out of $PROF"; ok
+c="$H/c-fr032"; mkdir -p "$c"
+circuit_seed "$c/providers.json" "$lint_p/$lint_m" 3 "$(( $(date +%s) - 60 ))"
+if lint_out=$(GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+     GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
+     GSP_REVIEW_PROVIDER="$lint_p" GSP_REVIEW_MODEL="$lint_m" \
+     bash "$repo/bin/gsp" probe lint 2>&1); then
+  fail "FR-032 passed a pin at the floor: $lint_out"
+fi; ok
+grep -qF "$lint_p/$lint_m" <<<"$lint_out" \
+  || fail "FR-032 did not name the rung: $lint_out"; ok
+grep -qF 'gsp probe clear' <<<"$lint_out" \
+  || fail "FR-032 did not name how to clear it: $lint_out"; ok
+# One under the floor passes, so the refusal is the count and not the
+# mere presence of an entry.
+c="$H/c-fr032b"; mkdir -p "$c"
+circuit_seed "$c/providers.json" "$lint_p/$lint_m" 2 "$(( $(date +%s) - 60 ))"
+GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
+  GSP_REVIEW_PROVIDER="$lint_p" GSP_REVIEW_MODEL="$lint_m" \
+  bash "$repo/bin/gsp" probe lint >/dev/null 2>&1 \
+  || fail "FR-032 refused a pin one under the floor"; ok
+# A _FALLBACK pin is rung 1 by construction (ENS-GSP-INDEP-001 FR-020),
+# so the same streak on it is not this command's business. A rung-0 pin
+# with no entry is exported beside it, so this is the exclusion rather
+# than an environment with nothing in it to lint.
+GSP_CACHE="$H/c-fr032" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+  GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$H/recipes" \
+  GSP_IMPL_PROVIDER=cleanprov GSP_IMPL_MODEL=cleanmodel \
+  GSP_REVIEW_FALLBACK_PROVIDER="$lint_p" \
+  GSP_REVIEW_FALLBACK_MODEL="$lint_m" \
+  bash "$repo/bin/gsp" probe lint >/dev/null 2>&1 \
+  || fail "FR-032 linted a fallback pin as if it were rung 0"; ok
+
+# --- FR-033: a lone pinned rung's open circuit stops the lane, named --
+# The return code is unchanged; the message is what this adds. A lane
+# stopped because the circuit parked its only rung reads differently
+# from one stopped because that rung was tried and failed.
+c="$H/c-fr033"; mkdir -p "$c"
+python3 "$CIRC" --file "$c/providers.json" record --provider loneprov \
+  --model lonemodel --text "resets in 3 hours" >/dev/null \
+  || fail "FR-033 seed failed"
+lone_until=$(circuit_field "$c/providers.json" loneprov/lonemodel until)
+cat > "$H/s-fr033.sh" <<'EOF'
+GSP_NO_FALLBACK=1 goose_run faker --provider loneprov --model lonemodel
+EOF
+if lone_out=$(GSP_CACHE="$c" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+     GSP_WAIT_MAX=0 GOOSE_RECIPE_PATH="$H/recipes" \
+     GOOSE_SHIM_CALLS="$c/goose.calls" \
+     hard "$H/s-fr033.sh" 2>&1); then
+  fail "FR-033 returned 0 for a ladder the circuit emptied"
+fi; ok
+# Asserted against the EXHAUSTION message, not against the capture: the
+# skip note above it has always named both, so a grep over the whole
+# output passes on the behaviour this requirement replaces.
+grep -qF "one rung, loneprov/lonemodel, and its circuit is open until \
+$lone_until" <<<"$lone_out" \
+  || fail "FR-033 did not name the rung and its until: $lone_out"; ok
+! grep -qF "every rung for 'faker' failed" <<<"$lone_out" \
+  || fail "FR-033 still reports the ladder alone: $lone_out"; ok
+[[ -e "$c/goose.calls" ]] && fail "FR-033 attempted a parked rung"; ok
+
+hard_goose_default
+unset -f hard_goose hard_goose_ok hard_goose_default
+unset -f circuit_field circuit_delta circuit_seed
+unset PROF lint_p lint_m lint_out lone_out lone_until circ_sha ho_count
 
 # --- FR-005: the wall-clock budget, per role, env-overridable ---------
 cat > "$H/s-fr005.sh" <<'EOF'

@@ -14,7 +14,7 @@ Entries are keyed `"<provider>/<model>"`, the same convention
 and this host's own ledger holds one model name served by two different
 providers at two different tiers, so `model` alone cannot be the key.
 
-Each entry carries exactly eight fields:
+Each entry carries exactly ten required fields:
 
     tier                    one of FRONTIER HEAVY STANDARD ECONOMY LOCAL
     rate_known              bool
@@ -36,6 +36,59 @@ Each entry carries exactly eight fields:
                             not share. Read by the reviewer-
                             independence guard and by nothing in the
                             cost or tier arithmetic.
+    cost_tier               one of FREE LOW MID HIGH UNPRICED
+                            (ENS-GSP-JUDGE-001 FR-001). A COST ranking,
+                            where `tier` above is a CAPABILITY one; the
+                            two enums share no value, so no reader can
+                            conflate them. Both Sonnet entries sit at
+                            `tier: STANDARD` and at different cost
+                            tiers, which is the whole reason this field
+                            exists.
+    cost_multiplier         number >= 0, or null iff cost_tier is
+                            UNPRICED (FR-001). RELATIVE QUOTA WEIGHT
+                            WITHIN ONE PROVIDER'S PLAN, NEVER MONEY
+                            (FR-002): how much of that plan's allowance
+                            one unit of work on this rung consumes,
+                            with that provider's CHEAPEST
+                            `served_on_plan` entry at 1.0 and every
+                            other served rung of the same provider
+                            expressed against it. It is NOT derived
+                            from any cost_per_1m_* field, and for a
+                            `cost_source: "subscription"` entry it
+                            cannot be: all three of those rates are 0
+                            on every subscription entry, so the
+                            derivation would return one number for
+                            three rungs. A COMPARISON ACROSS PROVIDERS
+                            IS UNDEFINED and nothing here makes one - a
+                            Codex Token Plan allowance and a Claude
+                            subscription allowance are different things
+                            and their multipliers are not
+                            commensurable. `10.0` is not ten times the
+                            money; the lint below asserts ORDER
+                            (FR-003), never magnitude. A local model
+                            consumes no plan allowance and is FREE with
+                            0; an entry with `rate_known: false` has no
+                            basis for a multiplier at all and is
+                            UNPRICED with null.
+
+ENS-GSP-TELE-001 FR-028 accepts four more, apart from the ten above.
+They are OPTIONAL: an entry nobody has cited a sticker price for omits
+all four, and only these four names are accepted beyond the ten.
+
+    list_price_per_1m_input        number, or null when nobody has
+    list_price_per_1m_output       cited one
+    list_price_per_1m_cache_read
+    list_price_source              citation string, non-null iff at
+                                   least one of the three rates is
+
+These are the vendor's PUBLISHED STICKER RATE, which is a different
+fact from the marginal plan cost the `cost_per_1m_*` fields hold at 0
+for every subscription entry. They are read only by
+`libexec/gsp-tokens`, to value one attempt's tokens as the NOTIONAL
+`cost_notional` of FR-025's widened row - never by `gsp usage`, whose
+"known cost" stays `usage_ledger.cost` and nothing else (FR-014,
+OD-GSP-TELE-001-001). `cache_write_tokens` is priced by no field here,
+which is deliberate: specification 5 excludes it.
 
 `rate_known: false` with null costs is the honest entry for a
 pay-per-token model nobody has cited a dated price for yet; FR-014 keeps
@@ -47,7 +100,7 @@ this field says a citable marginal rate exists in this file, for lint
 and a human's own rate-shopping; `gsp usage` only calls a cost known
 when `usage_ledger.cost` is non-NULL, never by consulting this field.
 
-Two commands:
+Four commands:
 
     lint                    validate a registry file against the above
     families                read "<provider>/<model>" lines on stdin and
@@ -61,6 +114,10 @@ Two commands:
                             fail, naming each one, if any is unregistered
                             (FR-003) or has served_on_plan: false
                             (FR-004)
+    cost-ladder             expand one "<provider>:<COST_TIER>" cost
+                            ladder into "<provider> <model>" rungs, two
+                            cost tiers deep and never reaching HIGH
+                            (ENS-GSP-JUDGE-001 FR-004/FR-005)
 """
 from __future__ import annotations
 import argparse
@@ -68,11 +125,41 @@ import json
 import sys
 
 TIERS = ("FRONTIER", "HEAVY", "STANDARD", "ECONOMY", "LOCAL")
+# ENS-GSP-JUDGE-001 FR-001: the COST ranking, deliberately overlapping
+# TIERS in no value at all (§5.1) - one word must not mean role fit to
+# one reader and cost to another.
+COST_TIERS = ("FREE", "LOW", "MID", "HIGH", "UNPRICED")
+# FR-004/FR-005: a cost ladder is two tiers deep and the second tier is
+# read from here, so there is exactly one place that says which tier
+# follows which - and HIGH follows nothing, which is FR-005.
+COST_LADDER_NEXT = {"LOW": "MID", "MID": None, "HIGH": None}
 COST_FIELDS = ("cost_per_1m_input", "cost_per_1m_output",
                "cost_per_1m_cache_read")
+# ENS-GSP-TELE-001 FR-028: the published list price, apart from the
+# marginal plan rate COST_FIELDS holds. Additive - every field above
+# keeps its meaning, its type rule and its already-shipped acceptance.
+LIST_FIELDS = ("list_price_per_1m_input", "list_price_per_1m_output",
+               "list_price_per_1m_cache_read")
+# ENS-GSP-JUDGE-001 FR-001 widens this tuple by exactly two names, and
+# with it the `missing` check below and the strict extra-field
+# rejection that closes the set. ENS-GSP-TELE-001 FR-001 lists what an
+# entry carries as "each carrying", a list this extends and contradicts
+# in nothing, so the widening is implementation and not an amendment of
+# that text (OD-GSP-JUDGE-001-002, §0.3).
 FIELDS = ("tier", "rate_known") + COST_FIELDS + ("served_on_plan",
                                                  "cost_source",
-                                                 "family")
+                                                 "family",
+                                                 "cost_tier",
+                                                 "cost_multiplier")
+# FR-028 widens the strict EXTRA-field rejection to accept the four
+# list-price names and nothing else. It does not widen FIELDS itself:
+# the names above stay the required set, so every entry already
+# written - and every fixture that pins one of them - keeps its
+# already-shipped acceptance unchanged, and an entry nobody has cited
+# a sticker price for simply omits all four. ENS-GSP-JUDGE-001 FR-001
+# is the other kind of widening: its two names ARE required, so they
+# are in FIELDS and every entry has to carry them.
+ACCEPTED = FIELDS + LIST_FIELDS + ("list_price_source",)
 
 # tier labels for a ledger row the registry cannot classify (FR-005).
 # Never "?": a reader has to be able to tell "the registry has a gap"
@@ -99,6 +186,12 @@ def validate(data: object) -> dict:
     if not isinstance(data, dict):
         raise RegistryError("registry is not a JSON object")
     problems = []
+    # ENS-GSP-JUDGE-001 FR-003: the LOW/MID/HIGH entries per provider,
+    # collected as they are validated and ordered against each other
+    # once every entry has been read. Keyed by the provider half of the
+    # registry key, because the multiplier is provider-local and a
+    # comparison across two providers is undefined (FR-002).
+    by_provider = {}
     for key, entry in sorted(data.items()):
         where = "%s:" % key
         if "/" not in key or key.startswith("/") or key.endswith("/"):
@@ -111,7 +204,7 @@ def validate(data: object) -> dict:
         if missing:
             problems.append("%s missing %s" % (where, ", ".join(missing)))
             continue
-        extra = sorted(set(entry) - set(FIELDS))
+        extra = sorted(set(entry) - set(ACCEPTED))
         if extra:
             problems.append("%s unknown field(s) %s"
                             % (where, ", ".join(extra)))
@@ -157,6 +250,89 @@ def validate(data: object) -> dict:
             problems.append("%s family is not a string" % where)
         elif not fam.strip():
             problems.append("%s family is empty" % where)
+        # ENS-GSP-JUDGE-001 FR-001: the two cost fields, and the pairing
+        # rule that keeps them from disagreeing with each other. An
+        # UNPRICED entry has no basis for a weight and carries null; a
+        # FREE one consumes no plan allowance and carries 0; every other
+        # value carries a number, because a LOW rung with no weight is a
+        # rung FR-004 cannot order. The `rate_known: false` coupling is
+        # asserted one way only, exactly as FR-001 states it - an entry
+        # nobody has cited a rate for cannot be anything but UNPRICED,
+        # while a priced entry is free to sit at any of the other four.
+        ctier = entry["cost_tier"]
+        cmult = entry["cost_multiplier"]
+        if ctier not in COST_TIERS:
+            problems.append("%s cost_tier %r is not one of %s"
+                            % (where, ctier, " ".join(COST_TIERS)))
+            ctier = None
+        if cmult is not None and not _is_number(cmult):
+            problems.append("%s cost_multiplier is neither a number nor "
+                            "null" % where)
+            cmult = None
+        elif _is_number(cmult) and cmult < 0:
+            problems.append("%s cost_multiplier is %r, below 0"
+                            % (where, cmult))
+            cmult = None
+        elif ctier == "UNPRICED":
+            if cmult is not None:
+                problems.append("%s cost_tier is UNPRICED but "
+                                "cost_multiplier is %r" % (where, cmult))
+            if known is True:
+                problems.append("%s cost_tier is UNPRICED but rate_known "
+                                "is true" % where)
+        elif ctier is not None and cmult is None:
+            problems.append("%s cost_tier is %s but cost_multiplier is "
+                            "null" % (where, ctier))
+        elif ctier == "FREE" and cmult != 0:
+            problems.append("%s cost_tier is FREE but cost_multiplier is "
+                            "%r, not 0" % (where, cmult))
+        if ctier in ("LOW", "MID", "HIGH") and _is_number(cmult):
+            by_provider.setdefault(key.split("/", 1)[0], []).append(
+                (ctier, cmult, key))
+        # ENS-GSP-TELE-001 FR-028: the list price. A rate is a number or
+        # null; the citation is non-null if and ONLY if at least one
+        # rate is, so a priced entry can never arrive without saying who
+        # published the price and a null-priced entry can never carry a
+        # citation for a price it does not hold. The `rate_known`
+        # coupling above is deliberately NOT reused: that field speaks
+        # for the marginal plan rate, and an entry may well have a
+        # citable sticker price with no citable plan rate, or the
+        # reverse.
+        cited = False
+        for field in LIST_FIELDS:
+            v = entry.get(field)
+            if v is not None and not _is_number(v):
+                problems.append("%s %s is neither a number nor null"
+                                % (where, field))
+                continue
+            if v is not None:
+                cited = True
+        lsrc = entry.get("list_price_source")
+        if lsrc is not None and not isinstance(lsrc, str):
+            problems.append("%s list_price_source is neither a string nor "
+                            "null" % where)
+        elif cited and (lsrc is None or not lsrc.strip()):
+            problems.append("%s has a list price but no list_price_source"
+                            % where)
+        elif not cited and lsrc is not None:
+            problems.append("%s has no list price but list_price_source is "
+                            "%r" % (where, lsrc))
+    # ENS-GSP-JUDGE-001 FR-003: within one provider, no LOW entry's
+    # multiplier may exceed any MID entry's and no MID entry's may
+    # exceed any HIGH entry's. Asserted pairwise and BOTH entries named,
+    # because "cost_tier and cost_multiplier disagree" is a statement
+    # about two rows and naming one of them leaves the reader to find
+    # the other. Order only - never magnitude (FR-002).
+    for provider in sorted(by_provider):
+        rows = by_provider[provider]
+        for lower, upper in (("LOW", "MID"), ("MID", "HIGH")):
+            for _lt, lm, lk in sorted(r for r in rows if r[0] == lower):
+                for _ut, um, uk in sorted(r for r in rows if r[0] == upper):
+                    if lm > um:
+                        problems.append(
+                            "%s: %s %s is %r, above %s %s %s %r (FR-003)"
+                            % (lk, lower, "cost_multiplier", lm, uk,
+                               upper, "cost_multiplier", um))
     if problems:
         raise RegistryError("\n".join(problems))
     return data
@@ -209,13 +385,106 @@ def family_of(registry: dict, key: str) -> str:
     return entry["family"]
 
 
+def cost_ladder(registry: dict, spec: str) -> tuple:
+    """Expand "<provider>:<COST_TIER>" into rungs (FR-004, FR-005).
+
+    That provider's `served_on_plan` entries at the named cost tier,
+    ordered by `cost_multiplier` ascending, then the same provider's
+    entries at the NEXT cost tier up in the same order. It stops there:
+    COST_LADDER_NEXT sends MID nowhere and HIGH nowhere.
+
+    FR-005 is enforced twice over, because "whatever its own tier" is
+    the words it uses. A LOW ladder cannot reach HIGH because the step
+    table stops at MID; a ladder written AT HIGH cannot yield one
+    either, because a HIGH entry is refused at the entry filter. So
+    there is no spelling of a cost ladder that puts a judging role on a
+    frontier rung.
+
+    Ties on the multiplier break on the registry key, so two rungs of
+    equal weight come out in one fixed order rather than in whatever
+    order the file happened to list them: a ladder that reorders itself
+    between two runs is not a ladder anybody can audit.
+
+    Returns (rungs, barred): the "<provider> <model>" rungs - ordinary
+    rungs, so ENS-GSP-LADR-001 walks them under its existing error-only
+    rule - and the registry keys FR-005 kept out of them, so a caller
+    can NAME the rung that was not added rather than report a short
+    ladder with no reason. Raises RegistryError on a spec this document
+    does not define.
+    """
+    if ":" not in spec:
+        raise RegistryError("%r is not \"<provider>:<cost_tier>\"" % spec)
+    provider, tier = spec.split(":", 1)
+    if not provider:
+        raise RegistryError("%r names no provider" % spec)
+    if tier not in COST_LADDER_NEXT:
+        # FREE and UNPRICED are not defined by ENS-GSP-JUDGE-001 §5.2.
+        # Refusing here is what keeps an undefined ladder from quietly
+        # expanding to something nobody specified.
+        raise RegistryError(
+            "cost ladder %r: %s is not a tier a cost ladder may name"
+            " (one of %s)" % (spec, tier,
+                              " ".join(sorted(COST_LADDER_NEXT))))
+    rungs, barred = [], []
+    for step in (tier, COST_LADDER_NEXT[tier]):
+        if step is None:
+            continue
+        at = []
+        for key, entry in registry.items():
+            if key.split("/", 1)[0] != provider:
+                continue
+            if entry.get("cost_tier") != step or not entry["served_on_plan"]:
+                continue
+            # FR-005, at the entry: a HIGH rung is never a cost-ladder
+            # rung, not even when the ladder itself was written at HIGH.
+            if step == "HIGH":
+                barred.append(key)
+                continue
+            at.append((entry["cost_multiplier"], key))
+        for _mult, key in sorted(at):
+            rungs.append(key.replace("/", " ", 1))
+    return rungs, barred
+
+
+def cmd_cost_ladder(args: argparse.Namespace) -> int:
+    try:
+        registry = load(args.registry)
+        rungs, barred = cost_ladder(registry, args.spec)
+    except RegistryError as exc:
+        print("cost ladder unavailable:\n%s" % exc, file=sys.stderr)
+        return 1
+    for key in barred:
+        print("cost ladder %s: %s is cost_tier HIGH - not a rung a cost"
+              " ladder may yield (FR-005)" % (args.spec, key),
+              file=sys.stderr)
+    if not rungs:
+        # FR-006's direction, at the one place that knows the answer: a
+        # ladder with no rung is reported as empty rather than as an
+        # empty success, so a caller cannot read "no rungs" as "any rung
+        # will do" and reach for something outside the ladder.
+        print("cost ladder %s expands to no served rung" % args.spec,
+              file=sys.stderr)
+        return 1
+    for rung in rungs:
+        print(rung)
+    return 0
+
+
 def cmd_lint(args: argparse.Namespace) -> int:
     try:
         registry = load(args.registry)
     except RegistryError as exc:
         print("model registry invalid:\n%s" % exc, file=sys.stderr)
         return 1
-    print("%s: %d entries, all eight fields present and consistent"
+    # The count is the REQUIRED set, which ENS-GSP-JUDGE-001 FR-001
+    # widens from eight to ten; the four list-price names FR-028 accepts
+    # are optional and are still not part of it. ENS-GSP-INDEP-001's own
+    # case pins this wording (tests/independence), and that case asks
+    # whether the committed registry lints - which it still does, over
+    # two more fields than it used to. FR-028 could leave the sentence
+    # alone because it added nothing required; this unit cannot, because
+    # a line reading "eight" over a ten-field check is simply false.
+    print("%s: %d entries, all ten fields present and consistent"
           % (args.registry, len(registry)))
     return 0
 
@@ -299,9 +568,15 @@ def main(argv: list) -> int:
     sub.add_parser("families",
                    help="map \"<provider>/<model>\" keys on stdin to"
                         " their weight vendor")
+    cl = sub.add_parser("cost-ladder",
+                        help="expand \"<provider>:<cost_tier>\" into"
+                             " \"<provider> <model>\" rungs")
+    cl.add_argument("spec", help="<provider>:<cost_tier>, e.g."
+                                 " claude-acp:LOW")
     args = p.parse_args(argv)
     return {"lint": cmd_lint, "ladder-lint": cmd_ladder_lint,
-            "families": cmd_families}[args.cmd](args)
+            "families": cmd_families,
+            "cost-ladder": cmd_cost_ladder}[args.cmd](args)
 
 
 if __name__ == "__main__":

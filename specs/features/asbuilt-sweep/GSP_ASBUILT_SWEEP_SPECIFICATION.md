@@ -52,7 +52,7 @@ not make it.
 
 In this repository `drift` is taken, and it means something else:
 `libexec/gsp-drift`, the command-start banner that calls it
-(`bin/gsp:3692-3705`), `sync-goose-config --check`, and the whole of
+(`bin/gsp:7684-7697`), `sync-goose-config --check`, and the whole of
 ENS-GSP-INSTALL-001 use the word for *install* drift — the gap between
 an installed `~/.local/bin/gsp` and `origin/main`. There is no `gsp
 drift` subcommand today, and that is exactly why the name must not be
@@ -293,7 +293,7 @@ EGM technique's cheapest improvement is to ask for the missing link
 once rather than silently skip the document for ever.
 
 **`gsp verify` today.** One document per invocation
-(`bin/gsp:5581-5610`): it resolves the path, runs `spec-verify` with
+(`bin/gsp:10349-10390`): it resolves the path, runs `spec-verify` with
 `GOOSE_SUBAGENT_MAX_TURNS=4`, extracts the schema'd JSON through
 `libexec/gsp-verdict extract`, halts with `die5` if there is none
 (ENS-GSP-VERD-001 FR-011), and renders
@@ -367,7 +367,7 @@ The **candidate set** is every document the index at `--main` lists
 
 A **cited path** is a single-backtick token in the document that
 resolves to an existing file under `--main`, by exactly these rules: the
-token is taken up to its first `:`, so `bin/gsp:1574` yields `bin/gsp`;
+token is taken up to its first `:`, so `bin/gsp:3153` yields `bin/gsp`;
 a token containing whitespace is not a path; a token that is absolute,
 or that resolves outside `--main`, is discarded; the target must be a
 file, never a directory, because a directory would anchor the document
@@ -637,8 +637,8 @@ or modified lies under `$GSP_CACHE`.
 **FR-010.** `SUBCMD_USAGE[asbuilt]` carries the usage text, and
 `subcmd_help asbuilt "${1:-}"` is the arm's first statement, so
 `gsp asbuilt --help` prints and exits 0 before anything runs
-(`bin/gsp:167-174`). `gsp help` gains one `gsp asbuilt` row beside the
-`gsp verify` row it depends on (`bin/gsp:6731`), marked `(cloud,
+(`bin/gsp:357-364`). `gsp help` gains one `gsp asbuilt` row beside the
+`gsp verify` row it depends on (`bin/gsp:12912`), marked `(cloud,
 read-only)`, and the env block gains `GSP_ASBUILT_MAX` with its
 default, in the form ENS-GSP-GATES-001 FR-017 requires of every new
 variable (FR-019 adds the two the trigger needs, in the same form and
@@ -653,7 +653,7 @@ other operator sections, titled so it cannot be confused with install
 drift (§0.2) — stating what the sweep selects, that `--max` is the cost
 bound, that it never edits or posts, and where the report lands; and
 one `gsp asbuilt` line in the command table that already carries
-`gsp verify` (`docs/REFERENCE.md:450`). Nothing else in that file is touched:
+`gsp verify` (`docs/REFERENCE.md:539`). Nothing else in that file is touched:
 ENS-GSP-CORPUS-001 §0.3 reserves its restructuring for a later unit,
 and documenting a new command is not that restructuring.
 *Acceptance:* `tests/asbuilt` asserts the file names `gsp asbuilt` in
@@ -679,7 +679,7 @@ ENS-GSP-INSTALL-001 needs **no** amendment: its mapping is already
 mechanical over `libexec/<name>` and its mode rule already yields 755
 for a non-`.md`, non-`.json` path, unlike the new destination family
 ENS-GSP-SKILL-001 FR-016 had to add.
-*Acceptance:* `tests/install`'s FR-008 checker (`tests/install:442-507`)
+*Acceptance:* `tests/install`'s FR-008 checker (`tests/install:447-518`)
 passes unchanged, and `tests/asbuilt` asserts the installed helper
 resolves the way `bin/gsp` resolves `gsp-quota` — `$GSP_LIBEXEC_DIR`
 first, then `~/.local/libexec` — and that a missing helper is a clean
@@ -835,7 +835,7 @@ stderr.
 `$GSP_CACHE/asbuilt.lock` as FR-004's first step and holds it for its
 whole life — a sweep a human started and a sweep FR-017 detached
 alike, on the one lock, in the form `bin/gsp` already uses for a spec
-loop (`bin/gsp:6403-6404`). The process doing the sweeping holds it,
+loop (`bin/gsp:12510-12511`). The process doing the sweeping holds it,
 never the primary command that launched it, so a `gsp build` that
 detached a sweep holds no lock of its own.
 

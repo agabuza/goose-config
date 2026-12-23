@@ -1361,13 +1361,41 @@ fi; ok
   || fail "FR-025 gsp paraphrase filed no unresolved-spec incident:
 $(cat "$PQ_CACHE7/incidents.log" 2>/dev/null)"; ok
 
-# --- FR-017 item 5: opt-in and manual - nothing calls it -------------
+# --- FR-017 item 5: opt-in and manual, bar §6.11's one step ----------
 # Every lane in bin/gsp runs its steps as `"$0" <cmd>`, so one grep
 # covers define, specnew, specreview, specloop, feature, review and
 # loop at once; `goose_run spec-paraphrase` appears exactly once, in the
 # arm itself; and no recipe, helper or gate names the command.
-grep -q '"\$0" paraphrase' "$repo/bin/gsp" \
-  && fail "FR-017 item 5: a bin/gsp lane runs paraphrase as a step"; ok
+#
+# v1.0.5 (FR-026, FR-027) adds exactly one such step, in the
+# `specreview)` arm and behind GSP_SPECQ_COMPREHENSION_FIRST, so the
+# grep is no longer "none" but "one, and in that arm" - §7 names the
+# five lanes that still gain nothing, and this asserts the count rather
+# than retiring the check. Which value runs it is FR-026's own case
+# below; this one is about the call site's location.
+pq_steps=$(grep -c '"\$0" paraphrase' "$repo/bin/gsp" || true)
+[[ $pq_steps == 1 ]] \
+  || fail "FR-017 item 5: $pq_steps bin/gsp lanes run paraphrase as a" \
+          "step, want 1 (§6.11 FR-027's)"; ok
+# Materialised rather than piped straight into `grep`, for the reason
+# tests/freeze states at its own heading guard: under `pipefail` a
+# `grep -q` that matches early leaves `awk` with a SIGPIPE, the
+# pipeline then reports 141, and this case fails claiming the step is
+# in the wrong arm when it is exactly where it should be. The
+# `specreview)` block is 4,612 bytes and the match lands inside awk's
+# first 4,096-byte flush, so whether the race bites is down to which
+# process the scheduler runs next - it was observed red once in six
+# full-gate runs on an otherwise green tree.
+awk '$0 == "specreview)" { inblk = 1; next } inblk && /^[a-z]/ { exit }
+     inblk { print }' "$repo/bin/gsp" > "$PQ/specreview.block"
+grep -q '"\$0" paraphrase' "$PQ/specreview.block" \
+  || fail "FR-017 item 5: the one paraphrase step is not in specreview)"; ok
+for pq_lane in define specnew specloop feature loop; do
+  awk -v a="$pq_lane)" '$0 == a { inblk = 1; next }
+       inblk && /^[a-z]/ { exit } inblk { print }' "$repo/bin/gsp" \
+    | grep -q 'paraphrase' \
+    && fail "FR-017 item 5/§7: the $pq_lane arm names paraphrase"
+done; unset pq_lane; ok
 [[ $(grep -c 'goose_run spec-paraphrase' "$repo/bin/gsp") == 1 ]] \
   || fail "FR-017 item 5: spec-paraphrase is run from more than one place"
 ok
@@ -1657,3 +1685,154 @@ rs_dbody=$(awk '/^resolve_spec_die\(\) \{/{f=1} f{print} f&&/^\}/{exit}' \
 ok
 unset rs_body rs_dbody rs_got
 unset -f rs_doc rs_run rs_rows
+
+# =====================================================================
+# §6.11 (FR-026, FR-027, FR-028): the comprehension-first trial round.
+#
+# FR-029 has no case here, and that is the requirement's own wording:
+# §6.11 and §8 both state it is a retro measure over 20 spec PRs on
+# each side of the flag, taken once those PRs exist, never a fact this
+# gate can check before they do (§9 item 1's one exception).
+#
+# Driven on the §6.8 fixture above - $PQ's `goose` and `gh` shims, its
+# one governing document, its PR file list and `pq_run` - because the
+# step under test resolves the document FR-017 item 1 resolves and
+# writes the file FR-017 item 2 writes. Offline like every case here:
+# no network, no model call (FR-015).
+# =====================================================================
+CF="$tmp/specq-comprehension"; mkdir -p "$CF"
+PQ_GOOSE_OUT="$PQ/answer.md"
+
+# cf_run <cache> <value|-> <args...> : pq_run with the one variable set
+# to <value>, or absent from the environment entirely when <value> is
+# `-`. `-` is the default an operator who has never heard of the trial
+# runs under, so it is an absent name and not an empty one.
+cf_run() {
+  local cache=$1 val=$2; shift 2
+  mkdir -p "$cache"
+  if [[ $val == - ]]; then
+    pq_run "$cache" "$repo/recipes" "$@"
+  else
+    GSP_SPECQ_COMPREHENSION_FIRST="$val" \
+      pq_run "$cache" "$repo/recipes" "$@"
+  fi
+}
+
+# --- FR-027: round 1 under the flag reads, prints and stops -----------
+# The fixture `$GSP_MAIN` is no git repository, so the `review` arm this
+# arm execs dies at its clone. That is the boundary every case below
+# reads: reaching the exec at all is proven by the round-count `gh`
+# calls `review` makes before the clone, and by the `gsp: starting
+# command 'review'` line, never by an exit status the fixture decides.
+CF1="$CF/c-on"; PQ_GH_LOG="$CF/gh-on.log"; : > "$PQ_GH_LOG"
+PQ_GOOSE_ARGS="$CF/argv-on.log"; : > "$PQ_GOOSE_ARGS"
+cf_out=$(cf_run "$CF1" 1 specreview 7 2>"$CF/on.err") \
+  || { cat "$CF/on.err" >&2
+       fail "FR-027 specreview under the flag exited non-zero"; }
+ok
+CF_FILE="$CF1/paraphrase-$PQ_SLUG.md"
+[[ -s $CF_FILE ]] || fail "FR-027 no paraphrase at $CF_FILE"; ok
+[[ $(tail -1 <<<"$cf_out") == "$CF_FILE" ]] \
+  || fail "FR-027 the path was not printed: $(tail -1 <<<"$cf_out")"; ok
+# The gate's own path and the arm's are the same string: the arm prints
+# the line `paraphrase_out` computed for the existence check after the
+# one `gsp paraphrase` printed for the file it wrote, so a slug that
+# drifted between the two callers would print two different lines - and
+# the one-call cap would silently stop capping (FR-028).
+[[ $(tail -2 <<<"$cf_out" | sort -u | wc -l) == 1 ]] \
+  || fail "FR-027 the gate's path and the arm's differ:
+$(tail -2 <<<"$cf_out")"; ok
+# Exactly one `goose run`, and it was spec-paraphrase: the step makes no
+# further model call in this invocation, and it never reached `review`.
+[[ $(grep -cx -- 'run' "$PQ_GOOSE_ARGS") == 1 ]] \
+  || fail "FR-027 $(grep -cx -- 'run' "$PQ_GOOSE_ARGS") goose runs, want 1"
+ok
+[[ $(grep -c 'spec-paraphrase' "$PQ_GOOSE_ARGS") == 1 ]] \
+  || fail "FR-027 the one run was not spec-paraphrase"; ok
+grep -q "starting command 'review'" "$CF/on.err" \
+  && fail "FR-027 the arm entered review instead of stopping"; ok
+# It names the next step, both halves of it (FR-027).
+grep -q "gsp specpr" "$CF/on.err" \
+  || fail "FR-027 the next step does not name gsp specpr:
+$(cat "$CF/on.err")"; ok
+grep -q "gsp specreview 7" "$CF/on.err" \
+  || fail "FR-027 the next step does not name the re-run:
+$(cat "$CF/on.err")"; ok
+# FR-028, at this new call site: `gh` was asked for nothing but a read,
+# and the cache gained no round, case or outbox state - FR-018's own
+# assertion, run again here.
+pq_c4 "$PQ_GH_LOG" || fail "FR-028 the step called gh for more than a read"
+ok
+cf_extra=$(find "$CF1" \( -name '*round*' -o -name '*findings*' \
+            -o -path '*case*' -o -path '*outbox*' \) -print 2>/dev/null)
+[[ -z $cf_extra ]] || fail "FR-028 the step left round/case/outbox state:
+$cf_extra"; ok
+
+# --- FR-027/FR-028: the second call finds the file and execs through --
+# The operator's fix lands between the two calls; the document changing
+# does not re-key the file (OD-GSP-SPECQ-001-005), so round 1 proper
+# runs with no second paraphrase - the one-call-per-document bound.
+printf '\n## 2. Added by the fix between the two calls\n' >> "$PQ_DOC"
+PQ_GH_LOG="$CF/gh-on2.log"; : > "$PQ_GH_LOG"
+PQ_GOOSE_ARGS="$CF/argv-on2.log"; : > "$PQ_GOOSE_ARGS"
+cf_run "$CF1" 1 specreview 7 >"$CF/on2.out" 2>"$CF/on2.err" || true
+[[ ! -s $PQ_GOOSE_ARGS ]] \
+  || fail "FR-028 the second call ran goose again:
+$(cat "$PQ_GOOSE_ARGS")"; ok
+grep -q "starting command 'review'" "$CF/on2.err" \
+  || fail "FR-027 the second call did not reach the review exec:
+$(cat "$CF/on2.err")"; ok
+pq_c4 "$PQ_GH_LOG" || fail "FR-028 the second call called gh for a write"
+ok
+# One `gh pr view --json files` from the gate, and nothing else added:
+# the cap costs one read, not a model call or a round.
+[[ $(grep -c -- '--json files' "$PQ_GH_LOG") == 1 ]] \
+  || fail "FR-028 the gate made $(grep -c -- '--json files' "$PQ_GH_LOG") \
+file reads, want 1"; ok
+
+# --- FR-026: unset, `0` and any non-`1` string are all off ------------
+# Each value gets its own cache, its own `gh` log and its own argv log,
+# so "nothing happened" is read off that invocation alone. The gate's
+# one `pr view --json files` read is the discriminator: with the step
+# off there is no such call at all, no paraphrase file, and no goose
+# run - and `review` is reached with the same `gh` calls, in the same
+# order, as the second call above made after its own gate ran.
+cf_base=$(grep -v -- '--json files' "$CF/gh-on2.log")
+for cf_val in - 0 yes 11 '1 '; do
+  cf_tag=off$(printf '%s' "$cf_val" | tr -c 'a-z0-9' '_')
+  PQ_GH_LOG="$CF/gh-$cf_tag.log"; : > "$PQ_GH_LOG"
+  PQ_GOOSE_ARGS="$CF/argv-$cf_tag.log"; : > "$PQ_GOOSE_ARGS"
+  cf_run "$CF/c-$cf_tag" "$cf_val" specreview 7 \
+    >"$CF/$cf_tag.out" 2>"$CF/$cf_tag.err" || true
+  grep -q -- '--json files' "$PQ_GH_LOG" \
+    && fail "FR-026 '$cf_val' resolved the document - the step ran"
+  [[ -z $(find "$CF/c-$cf_tag" -name 'paraphrase-*.md' 2>/dev/null) ]] \
+    || fail "FR-026 '$cf_val' wrote a paraphrase"
+  [[ ! -s $PQ_GOOSE_ARGS ]] \
+    || fail "FR-026 '$cf_val' made a model call:
+$(cat "$PQ_GOOSE_ARGS")"
+  grep -q "starting command 'review'" "$CF/$cf_tag.err" \
+    || fail "FR-026 '$cf_val' did not reach the review exec:
+$(cat "$CF/$cf_tag.err")"
+  [[ $(cat "$PQ_GH_LOG") == "$cf_base" ]] \
+    || fail "FR-026/FR-027 '$cf_val' changed review's own calls:
+$(diff <(printf '%s\n' "$cf_base") "$PQ_GH_LOG" || true)"
+done; unset cf_val cf_tag; ok
+
+# FR-026: one variable, read in one place, against one value - no flag,
+# no second name, and no default written anywhere in this corpus. The
+# arm's own `if` is the only read; `bin/gsp`'s help row documents it
+# without setting it, which is why the profiles are checked separately.
+[[ $(grep -c 'GSP_SPECQ_COMPREHENSION_FIRST:-' "$repo/bin/gsp") == 1 ]] \
+  || fail "FR-026 the variable is read in more than one place:
+$(grep -n 'GSP_SPECQ_COMPREHENSION_FIRST:-' "$repo/bin/gsp")"; ok
+grep -q '\[\[ ${GSP_SPECQ_COMPREHENSION_FIRST:-} == 1 \]\]' "$repo/bin/gsp" \
+  || fail "FR-026 the read is not an exact comparison against 1"; ok
+cf_sets=$(grep -rln 'GSP_SPECQ_COMPREHENSION_FIRST' \
+            "$repo/skills/gsp-operator/references" "$repo/libexec" \
+            "$repo/recipes" 2>/dev/null || true)
+[[ -z $cf_sets ]] \
+  || fail "FR-026 a profile, helper or recipe sets the trial variable:
+$cf_sets"; ok
+unset cf_out cf_extra cf_base cf_sets
+unset -f cf_run

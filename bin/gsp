@@ -203,6 +203,7 @@ declare -A SUBCMD_USAGE=(
   [body]='usage: gsp body <spec-file> "<what>" <spec-pr> [gate-label]
      [entry-point]   (local, free)'
   [decide]='usage: gsp decide <pr>   (local, free, read-only)'
+  [waiting]='usage: gsp waiting   (local, free, read-only)'
   [coverage]="usage: gsp coverage <pr> [round]
      Compares a review round's findings against the round comment that claims
      to have addressed them. Local and free - run it before believing a round.
@@ -342,9 +343,26 @@ declare -A SUBCMD_USAGE=(
      writes <lanes-root>/<tag>/launch.json mode 600 before the lane
      starts and whose failure the launcher ignores (FR-003)."
   [clean]="usage: gsp clean [<pr> | --locks|--states|--ledgers [--dry-run]]
-     Bare: review clones for PRs that are no longer open, plus any --help
-     stray. With a PR: that PR's clone, round files, locks and case file.
+     Bare: review clones whose PR is done, past GSP_CLEAN_STALE_HOURS and
+     clean, plus any --help stray. With a PR: that PR's clone, round
+     files, locks and case file.
      The class flags never combine with a PR number."
+  [doctor]="usage: gsp doctor [--fix]
+     ENS-GSP-PROV-001 §4.5: a read-only report under five headings -
+     zombie worktrees, zombie review clones, zombie lane run
+     directories, stale locks, install status. An artifact is a zombie
+     when its PR is MERGED or CLOSED, more than GSP_CLEAN_STALE_HOURS
+     past that merge/close, its tree is clean and no live lane's cwd
+     names it; a kept one is reported with the first condition that
+     failed. Liveness is read from 'gsp cockpit snapshot --json'
+     alone - no second pid probe (FR-020).
+       (bare)   list only; nothing is removed, exit 0 either way
+       --fix    perform exactly those removals, and delete a removed
+                MERGED worktree's local branch too (FR-018). An OPEN,
+                unresolved or live artifact is never removed, and the
+                install heading is report-only: only
+                'sync-goose-config --install' writes the install.
+     Local and free but for one 'gh pr list' call."
 )
 # subcmd_help <cmd> <first-arg>: -h/--help prints that subcommand's usage
 # lines and exits 0, before the subcommand does anything at all.
@@ -474,6 +492,10 @@ ready_ack_write() {   # ready_ack_write <pr> <verdict> <sha>
   printf 'verdict=%s\nsha=%s\nacked=%s\n' "$2" "${3:-}" "$(date -Is)" \
     > "$f.tmp.$$"
   mv "$f.tmp.$$" "$f"
+  # ENS-GSP-OWNER-001 FR-014: trigger 1, from the one site that writes
+  # the ack - so every arm reaching READY notifies once and none of them
+  # repeats the condition (§0.3: the ack is the event source only).
+  owner_notify "$1" ready-for-owner-merge "${3:-}"
 }
 
 ready_ack_sha() {   # ready_ack_sha <pr> -> the acked sha, or empty
@@ -752,6 +774,42 @@ diff if the mapping is not obvious." >/dev/null 2>&1; then
   fi
 }
 
+# ENS-GSP-JUDGE-001 §5.3 / FR-007: the eight recipes that JUDGE or
+# SUMMARISE, and the one cost ladder they name. Eight and no more - the
+# cheapest tier is for these and nothing else (FR-008), and the roles
+# that stay on the local rung are named in §5.3 so the boundary is not
+# a judgement call: `prbody` (H-06), `route` and `intake` (they route
+# and triage), `comms` (it drafts) and `ghwork` (it calls `gh`).
+#
+# One place, read by ladder_for below AND by goose_run's
+# exhausted-ladder message, so "which roles name a cost ladder" cannot
+# come to two different answers in one invocation.
+JUDGING_COST_LADDER="claude-acp:LOW"
+cost_ladder_of() {   # cost_ladder_of <recipe> -> "<provider>:<TIER>" or ""
+  case "$1" in
+    ready|retro|testdigest|specscan|wfcheck|crosscheck|validate|repl)
+      printf '%s\n' "$JUDGING_COST_LADDER" ;;
+  esac
+}
+
+# FR-004: the expansion, which is data-structure work and so lives in
+# libexec/gsp-models (house rule 2) beside the registry it reads. This
+# end is the lookup and the failure direction.
+#
+# A registry gsp cannot read yields NO RUNG rather than a guess. That is
+# FR-006's direction and not a degradation: the role is then skipped
+# (`retro`) or refuses (every other role of §5.3), which is exactly what
+# an unavailable ladder is specified to do. Falling back to a literal
+# model name here would be the one thing FR-006 forbids - escalating a
+# judging role onto a rung outside its ladder - and it would do it on
+# the quietest possible trigger, a missing file.
+cost_ladder_rungs() {   # cost_ladder_rungs <provider>:<COST_TIER>
+  [[ -n ${MODELS_LIB:-} && -r ${MODELS_LIB:-} \
+     && -n ${MODELS_REGISTRY:-} && -r ${MODELS_REGISTRY:-} ]] || return 1
+  python3 "$MODELS_LIB" --registry "$MODELS_REGISTRY" cost-ladder "$1" \
+    2>/dev/null
+}
+
 ladder_for() {   # ladder_for <recipe> -> one "provider model" rung per line
   # Codex is DashScope's alternative in every role (owner instruction,
   # 2026-09-16): where a DashScope rung leads or appears, the next rung is a
@@ -774,15 +832,39 @@ ladder_for() {   # ladder_for <recipe> -> one "provider model" rung per line
   # Only names the Token Plan actually serves may appear here; qwen3-coder-plus
   # and qwen3-coder-flash are NOT among them and return 404 model_not_found.
   local rungs
+  # ENS-GSP-JUDGE-001 FR-004/FR-007: a judging or summarising role names
+  # a COST TIER, not a model, and the rungs come from the registry.
+  #
+  # The local rung is gone from all eight. Measured on 2026-12-17 over a
+  # 27.0-day window, 773 of 773 `retro` rows on `ollama granite-agent`
+  # failed - 468 `transient`, 305 `empty`, zero `ok` - against a median
+  # input of 892 bytes, so the rung was not failing for want of context
+  # (§2.1, §2.2). What replaces it is the cheapest Claude rung the
+  # subscription serves with the next cost tier behind it and NO
+  # FRONTIER RUNG AT ALL, which is the other half of the 2026-09-22
+  # finding this arm's old comment recorded: 17 retrospectives had
+  # walked to Opus or Sol in 14 days.
+  #
+  # It returns HERE, before the favorable-cloud promotion below, and
+  # that is FR-006 rather than an oversight. A role that may not be
+  # escalated to any rung outside its cost ladder may not have a rung of
+  # another vendor injected ahead of it either - the night DeepSeek
+  # prepend would have done exactly that, as it silently did to the old
+  # `retro` arm whose own comment said "never escalated". The
+  # `dashscope_configured` filter is skipped with it because a cost
+  # ladder on this provider yields no dashscope rung to filter.
+  local cladder
+  cladder=$(cost_ladder_of "$1")
+  if [[ -n $cladder ]]; then
+    cost_ladder_rungs "$cladder" || {
+      note "$1: the cost ladder $cladder could not be read from the" \
+           "model registry - this role has no rung and is not" \
+           "escalated to one outside it (ENS-GSP-JUDGE-001 FR-006)"
+      return 0
+    }
+    return 0
+  fi
   case "$1" in
-    # The retrospective judges how well the tiers were spent, so it runs on the
-    # most capable model available and crosses providers before demoting.
-    # A retrospective is bookkeeping about tokens; spending frontier tokens on
-    # it is the thing it exists to prevent. Local only: if granite is down the
-    # retro is skipped, never escalated (2026-09-22: 17 retros had walked to
-    # Opus/Sol in 14 days).
-    retro)
-      rungs=$(printf '%s\n' "ollama granite-agent") ;;
     # Audit against a checklist, and the role where a third vendor buys the
     # most: leading here keeps the reviewer off both implementer tiers.
     pr-review)
@@ -971,6 +1053,42 @@ record_quota() {   # record_quota <provider> <model> <upstream-text>
     >/dev/null 2>&1 || true
 }
 
+# FR-029: the same recorder, for every class that is a verdict ABOUT
+# the provider - the breaker fired on `quota` alone, so spec-verify paid
+# for two failed Codex rungs on every call and the granite retro rung
+# was retried 754 times out of 754. The upstream text goes only with
+# `quota`, which is the one class that states a reset; the helper reads
+# no other class's words and refuses the classes that are gsp's own stop.
+circuit_record_class() {   # circuit_record_class <provider> <model> <class>
+  circuit record --provider "$1" --model "${2:-}" --class "${3:-fail}" \
+    >/dev/null 2>&1 || true
+}
+
+# FR-032: the rung-0 pins this host's environment exports, handed to the
+# helper that owns the floor arithmetic and the message. A `_FALLBACK`
+# pin is rung 1 by construction (ENS-GSP-INDEP-001 FR-020), and a role
+# naming only a provider leaves rung 0's other half to the recipe, so
+# neither names a key this can read - both are skipped rather than
+# linted against a guess.
+circuit_lint() {
+  local v role p mv m
+  local -a pins=()
+  [[ -n ${CIRCUIT:-} && -r ${CIRCUIT:-} ]] \
+    || die "no circuit helper at ${CIRCUIT:-<unset>}"
+  while IFS= read -r v; do
+    role=${v#GSP_}; role=${role%_PROVIDER}
+    case "$role" in *_FALLBACK) continue ;; esac
+    p=${!v:-}; mv="GSP_${role}_MODEL"; m=${!mv:-}
+    [[ -n $p && -n $m ]] || continue
+    pins+=(--rung "$role $p $m")
+  done < <(compgen -e | grep -E '^GSP_[A-Z0-9_]+_PROVIDER$' | sort)
+  if (( ! ${#pins[@]} )); then
+    note "no role pins both halves of a rung 0 here - nothing to lint"
+    return 0
+  fi
+  circuit lint "${pins[@]}"
+}
+
 # FR-003: prints "<until>\t<source>\t<seconds-left>" and succeeds while
 # the rung is parked; fails (silently) the moment it is usable again.
 circuit_cooling() {   # circuit_cooling <provider> <model>
@@ -1112,10 +1230,13 @@ quota_record_hard() {   # quota_record_hard <provider> <model> [reset]
 # reordered a rung is readable afterwards rather than silent.
 #
 # ENS-GSP-TELE-001 FR-015: column 7 is the five-field correlation
-# record, appended after the six this row always had.
+# record, appended after the six this row always had. FR-025: columns
+# 12 through 17 are the per-call six, all unknown here - the rung
+# behind a deferred or skipped quota row never ran, so no model call
+# happened and none of the six has anything to report.
 quota_log() {   # quota_log <recipe> <provider/model> <result> <version>
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$1" \
-    "$2" "$3" 0 "${4:-}" "$(corr_fields)" \
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$1" \
+    "$2" "$3" 0 "${4:-}" "$(corr_fields)" "$(tok_none)" \
     >> "$CACHE/fallback.log" 2>/dev/null || true
 }
 
@@ -2312,6 +2433,52 @@ if [[ -z $MODELS_REGISTRY ]]; then
     if [[ -r $_k ]]; then MODELS_REGISTRY=$_k; break; fi
   done
 fi
+TOKENS_LIB=${GSP_TOKENS_LIB:-}
+if [[ -z $TOKENS_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-tokens" \
+            "$HOME/.local/libexec/gsp-tokens"; do
+    if [[ -r $_k ]]; then TOKENS_LIB=$_k; break; fi
+  done
+fi
+
+# ENS-GSP-TELE-001 FR-025: the SIX fields a `fallback.log` or
+# `run-<id>.ledger` row appends after FR-015's eleven - input, output,
+# cache-read and cache-write tokens, then the notional cost and the
+# basis that says what it is. Two helpers, so no writer can get the
+# count or the order wrong and no reader has to guess which it got.
+#
+# tok_none is the shape for a row NO MODEL CALL stands behind: a rung
+# the breaker parked, a rung the quota check deferred, a rung the
+# independence guard dropped, a rung that merely served. None of the
+# six has anything to report there, so each is the unknown marker -
+# never a zero, which would read as "this attempt spent nothing".
+tok_none() { printf '%s\t%s\t%s\t%s\t%s\t%s' - - - - - -; }
+
+# FR-026/FR-027/FR-028: the six fields for an attempt that RAN. All of
+# the reading is in libexec/gsp-tokens (H-02); this is the call and the
+# shape check, nothing else. Best-effort to the letter - a helper that
+# is missing, dies, or answers in a shape this row cannot carry leaves
+# the row unknown rather than short, because the caller writes it from
+# a path that must change no classification and no return code.
+tok_fields() {   # tok_fields <provider> <model> <session> <since> [root]
+  local out="" ; local -a f=()
+  # FR-026 reads the attempt's OWN transcript, so $5 is the root that
+  # attempt wrote under when it was not gsp's own. An operator pin wins,
+  # and an empty value reads to the helper exactly as an unset one.
+  local troot=${GSP_CLAUDE_TRANSCRIPT_DIR:-${5:-}}
+  if [[ -n ${TOKENS_LIB:-} && -r ${TOKENS_LIB:-} ]]; then
+    out=$(GSP_CLAUDE_TRANSCRIPT_DIR="$troot" \
+      python3 "$TOKENS_LIB" attempt --provider "${1:-}" \
+      --model "${2:-}" --session "${3:-}" --since "${4:-0}" \
+      --registry "${MODELS_REGISTRY:-/nonexistent}" \
+      --db "${SESSIONS_DB:-/nonexistent}" 2>/dev/null) || out=""
+  fi
+  if [[ -n $out && $out != *$'\n'* ]]; then
+    IFS=$'\t' read -r -a f <<<"$out"
+    if (( ${#f[@]} == 6 )); then printf '%s' "$out"; return 0; fi
+  fi
+  tok_none
+}
 
 # FR-008: the checking roles, closed and in ONE place. Any other recipe
 # takes the no-op path, where no ledger and no registry read is made.
@@ -2475,9 +2642,12 @@ indep_in_set() {   # indep_in_set <needle> <newline-separated-haystack>
 # afterwards rather than silent. `gsp ladder` tallies column 4
 # generically, so the new word needs no change there. Best-effort like
 # every other fallback.log row, and deliberately NOT a circuit write.
+# ENS-GSP-TELE-001 FR-025: columns 12 through 17 are the per-call six,
+# all unknown - a DROPPED rung never ran, so there is nothing to count
+# and nothing to price.
 indep_log_drop() {   # indep_log_drop <recipe> <provider/model> <version>
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$1" "$2" \
-    skip-independence 0 "$3" "$(corr_fields)" \
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$1" "$2" \
+    skip-independence 0 "$3" "$(corr_fields)" "$(tok_none)" \
     >> "$CACHE/fallback.log" 2>/dev/null || true
 }
 
@@ -2601,6 +2771,93 @@ last_attempt_row() {   # last_attempt_row <pr> <round>
     END { if (c != "") printf "%s\t%s\n", c, pm }' "$f" 2>/dev/null || true
 }
 
+# ============================================================================
+# ENS-GSP-ISO-001 FR-002/FR-003: the lane's own CLAUDE_CONFIG_DIR
+#
+# Phase 1's whole mechanism. `CLAUDE_CONFIG_DIR` is the config root for
+# the entire chain - `claude-agent-acp` reads it and so does `claude` -
+# and it is the only lever gsp has, because the adapter hardcodes
+# `settingSources: ["user", "project", "local"]` ahead of the caller's
+# own options and gsp passes no argv to `claude` at all (§2). Pointed
+# here, a lane sees two entries gsp made and nothing else: the host's
+# 11 skills (`gsp-operator` among them), its `plugins/` tree, its
+# `PreToolUse` hook, its `statusLine`, its `enabledPlugins` map, its
+# `CLAUDE.md` and its memory files are simply not on the path the
+# adapter resolves.
+#
+# The credential is a SYMLINK and never a copy: H-04, and a second copy
+# of a live secret on disk buys nothing a link does not already give
+# (§6). Measured 2026-12-17: an empty config dir reports no usable
+# credentials and no sign-in, and this one - the link plus the settings
+# file - authenticates on the owner's subscription.
+#
+# Keyed by the lane's own working directory, so two lanes on one host
+# never share the `.claude.json` that `claude` itself writes in here,
+# and every later rung of the same lane finds the directory its earlier
+# rungs used. `gsp clean` sweeps the tree (FR-002).
+lane_config_dir() {   # lane_config_dir -> the path, created and filled
+  local key dir cred
+  key=$(printf '%s' "$PWD" | sha256sum | cut -c1-12)
+  dir="$CACHE/lane-config/$key"
+  # 700, both levels: this tree holds a link to a live credential, and
+  # the parent names every lane that has run on this host.
+  mkdir -p "$dir" 2>/dev/null || {
+    note "lane config: cannot create $dir (ENS-GSP-ISO-001 FR-002)"
+    return 1
+  }
+  chmod 700 "$CACHE/lane-config" "$dir" 2>/dev/null || true
+  # The host's own config root, which is where the live credential is.
+  # Not $CLAUDE_CONFIG_DIR: gsp refuses to start a lane from inside a
+  # lane (ENS-GSP-SKILL-001 FR-023), so an inherited one is never the
+  # host's, and chaining a link through it would leave the lane
+  # depending on a directory the parent's `gsp clean` may remove.
+  cred="$HOME/.claude/.credentials.json"
+  # §7, risk 1: a wrong link means no `claude-acp` rung authenticates,
+  # and the ladder notices at once because `auth` stops rather than
+  # swapping. Say so here, where the reason is still in hand, rather
+  # than leaving the operator to read it out of a refusal capture.
+  [[ -e $cred ]] \
+    || note "lane config: $cred does not exist - a claude-acp rung will" \
+            "not authenticate (ENS-GSP-ISO-001 FR-002)"
+  ln -sfn "$cred" "$dir/.credentials.json" || {
+    note "lane config: cannot link the credential into $dir" \
+         "(ENS-GSP-ISO-001 FR-002)"
+    return 1
+  }
+  # FR-003. These are FILE-TOOL denials, which is a guard rail and not a
+  # boundary: Claude Code's own Bash sandbox is documented as not being
+  # one, and it covers neither the file tools nor an MCP server (§5.1).
+  # Phase 2's wrap is the boundary. What the six paths have in common is
+  # that each is a way for a lane to grant itself back something gsp
+  # just took away - `.claude/**` the host settings FR-001 removed,
+  # `.mcp.json` a project-level MCP server the pinned `project`/`local`
+  # settingSources still resolve, `.git/hooks/**` and `.git/config` a
+  # command that runs on the next git invocation, `.goose/**` and
+  # `.codex/**` the same for the two other agents this host runs.
+  #
+  # Three tool names, not four: `MultiEdit` is gone from the installed
+  # `claude` (2.1.351) and naming a tool that no longer exists would
+  # read as cover this file does not have. `disableAllHooks` is the
+  # hook switch the same build reads.
+  # ENS-GSP-ISO-001 FR-003: json.dump, not a printf ladder, so an
+  # unescaped quote or backslash in a future path cannot reach
+  # settings.json unparsed. Same convention as verdict_force_not_ready().
+  python3 -c '
+import json, sys
+paths = [".git/hooks/**", ".git/config", ".claude/**",
+         ".goose/**", ".codex/**", ".mcp.json"]
+deny = ["%s(%s)" % (t, p) for p in paths
+        for t in ("Write", "Edit", "NotebookEdit")]
+json.dump({"permissions": {"deny": deny}, "disableAllHooks": True},
+          open(sys.argv[1], "w", encoding="utf-8"), indent=2)
+' "$dir/settings.json" || {
+    note "lane config: cannot write $dir/settings.json" \
+         "(ENS-GSP-ISO-001 FR-003)"
+    return 1
+  }
+  printf '%s' "$dir"
+}
+
 goose_run() {
   local recipe=$1; shift
   # ENS-GSP-TELE-001 FR-015/FR-017: the two per-attempt facts of the
@@ -2643,6 +2900,12 @@ goose_run() {
     args+=(--params prose_rule="$(prose_rule_text)")
   fi
 
+  # ENS-GSP-VERD-001 FR-019: the same one place, for the severity
+  # rubric its own four-recipe allowlist names.
+  if severity_recipe "$recipe"; then
+    args+=(--params severity_rubric="$(severity_rubric_text)")
+  fi
+
   # Rung 0: the caller's explicit override, else whatever the recipe pins.
   # Passing neither flag lets the recipe speak for itself, exactly as before.
   local -a rungs=("$pin_p|$pin_m")
@@ -2653,6 +2916,65 @@ goose_run() {
     while IFS= read -r line; do
       [[ -n $line ]] && rungs+=("${line%% *}|${line#* }")
     done < <(ladder_for "$recipe")
+  fi
+
+  # ENS-GSP-JUDGE-001 FR-007. Rung 0 is the literal "|" - "let the
+  # recipe speak for itself" - and for a recipe with NO settings pin
+  # that is not a rung at all: it is whatever GOOSE_PROVIDER and
+  # GOOSE_MODEL happen to be, which in the committed config.yaml is
+  # chatgpt_codex/gpt-5.6-sol, a frontier rung. The eight recipes of
+  # §5.3 drop their pin precisely so the ladder selects the rung, so
+  # leaving the placeholder in front of it would start every judging
+  # call on a frontier rung - the one outcome FR-005 and FR-007 exist to
+  # prevent, arrived at by a recipe saying nothing.
+  #
+  # Dropped when a ladder is there to take its place, which is the same
+  # rule the DashScope rung-0 drop below applies: with nothing behind
+  # it, failing on the recipe's own default beats reporting that the
+  # recipe has no rungs at all. That last sentence holds only for a
+  # recipe free to run on its own default; a recipe that names a COST
+  # LADDER is not, and the two arms below are what FR-006 makes of it.
+  # A caller pin is untouched - it is a rung somebody named.
+  if [[ -z $pin_p && -z $pin_m && -z $r0_p && -z $r0_m ]]; then
+    local _cl0 _cl0line
+    _cl0=$(cost_ladder_of "$recipe")
+    # GSP_NO_FALLBACK=1 skipped the ladder block above, and for one of
+    # §5.3's eight that leaves NO rung rather than "the recipe's own
+    # model": the pin is gone precisely so the ladder selects the rung.
+    # This repository's own lane exports GSP_NO_FALLBACK=1
+    # (references/env-goose-config.md), so without this the variable
+    # would put every judging role on config.yaml's frontier default in
+    # the one lane that sets it. The variable's meaning is kept exactly
+    # - one rung only - by taking the ladder's FIRST rung and nothing
+    # behind it, which is the rung the recipe used to pin.
+    if [[ -n $_cl0 && ${GSP_NO_FALLBACK:-0} == 1 ]] \
+       && (( ${#rungs[@]} == 1 )); then
+      while IFS= read -r _cl0line; do
+        [[ -n $_cl0line ]] || continue
+        rungs+=("${_cl0line%% *}|${_cl0line#* }"); break
+      done < <(ladder_for "$recipe")
+    fi
+    if (( ${#rungs[@]} > 1 )); then
+      rungs=("${rungs[@]:1}")
+      r0_p=${rungs[0]%%|*}; r0_m=${rungs[0]#*|}
+    elif [[ -n $_cl0 ]]; then
+      # FR-006, the other direction: the ladder was consulted and gave
+      # back NOTHING - an absent or unreadable registry, which is a
+      # fresh checkout before `sync-goose-config --install` or a
+      # misdirected $GSP_LIBEXEC_DIR. Rung 0 is then not a rung at all
+      # but whatever GOOSE_PROVIDER and GOOSE_MODEL happen to be, and in
+      # the committed config.yaml that is a FRONTIER rung. Calling it
+      # would be exactly the escalation FR-006 forbids, on the quietest
+      # trigger there is - a missing file - so the role takes the same
+      # answer an exhausted ladder gets: `retro` is skipped and its
+      # deterministic report stands alone with its path already
+      # printed, every other role of §5.3 refuses.
+      note "'$recipe' resolves through the cost ladder $_cl0 and not one" \
+           "rung of it could be read from the model registry, so it has" \
+           "no rung. It is NOT escalated to config.yaml's own default" \
+           "(ENS-GSP-JUDGE-001 FR-006)."
+      return 1
+    fi
   fi
 
   # A checking role takes its primary from the BALANCED PAIR, not from the
@@ -2899,10 +3221,16 @@ goose_run() {
   # of the file this attempt's evidence was kept in (empty when the
   # attempt was `ok`, or when the best-effort write could not land).
   local _att=0 _banner=0 _alog=""
+  # FR-033: the rung the breaker parked and the `until` it parked it to,
+  # retained from the skip below so the exhausted-ladder return can name
+  # them. Empty unless a skip happened, which is what distinguishes a
+  # ladder the circuit emptied from one that was tried and failed.
+  local _parked_key="" _parked_until=""
   # FR-005/007/008/010/026, resolved once: none of them depends on which
   # rung is being tried, and a per-attempt lookup would only invite the
   # four to drift apart.
   local tmo mturns mreps ctx rver cool mt_source mt_title _mt _sess_since
+  local _tok _tok_tr
   tmo=$(timeout_for "$recipe")
   # ENS-GSP-CALIB-001 FR-005/FR-009. The cap and WHERE IT CAME FROM are
   # one resolution: the caller that has to compare a finished round's
@@ -2963,6 +3291,7 @@ goose_run() {
   # unit may reorder the ladder, never shorten it.
   local -a work=("${rungs[@]}") _qdefer=()
   local _qi=0 _qsecond=0 _qparked=0 _qhard=0 _qhp="" _qhm="" qrc=0
+  local lane_cfg=""
   while :; do
     if (( _qi >= ${#work[@]} )); then
       if (( ! _qsecond )) && (( ${#_qdefer[@]} )); then
@@ -2999,11 +3328,15 @@ goose_run() {
     # indistinguishable from a ladder that was never configured.
     if cool=$(circuit_cooling "${prov:-$r0_p}" "${mdl:-$r0_m}"); then
       local until_at=${cool%%	*}
+      _parked_key="${prov:-$r0_p}/${mdl:-$r0_m}"; _parked_until=$until_at
       note "$recipe: ${prov:-$r0_p}/${mdl:-$r0_m} is cooling down"
       note "  until $until_at - skipping it (gsp probe clear overrides)"
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
-        "${prov:-$r0_p}/${mdl:-$r0_m}" skip-cooldown 0 "$rver" \
-        "$(corr_fields)" \
+      # FR-025: columns 12 through 17 are the per-call six, all
+      # unknown - a rung the breaker parked costs zero `goose run`
+      # calls, so it spent no token and owes no cost.
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" \
+        "$recipe" "${prov:-$r0_p}/${mdl:-$r0_m}" skip-cooldown 0 "$rver" \
+        "$(corr_fields)" "$(tok_none)" \
         >> "$CACHE/fallback.log" 2>/dev/null || true
       continue
     fi
@@ -3088,13 +3421,37 @@ goose_run() {
       # straight through - so a non-acp rung would silently run with
       # Claude Code's Bash settings. The `-u` flags come first because
       # `env` stops reading options at the first NAME=VALUE.
+      # ENS-GSP-ISO-001 FR-001: the one export phase 1 is, on the arm
+      # that is already here. `claude-acp` is the only rung whose chain
+      # reads a Claude Code config root, so it is the only rung that
+      # gets one - and this arm is the in-lane detection path
+      # ENS-GSP-SKILL-001 FR-023 already built, which is why no second
+      # one is added (§0.3). A directory gsp cannot create is the
+      # `local` class exactly as ENS-GSP-LADR-001 FR-012 defines it:
+      # no rung was ever asked, because gsp could not start one, so the
+      # attempt must cost nothing and must not be classified from a
+      # capture that does not exist.
       local -a run_env=()
       if [[ ${prov:-$r0_p} == claude-acp ]]; then
-        run_env+=(CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
+        # Resolved on the first claude-acp rung only, so one resolution
+        # serves every later attempt and rung: lane_config_dir() keys
+        # on $PWD, which no lane moves.
+        if [[ -z $lane_cfg ]]; then
+          lane_cfg=$(lane_config_dir) || return "$GOOSE_LOCAL_RC"
+        fi
+        run_env+=("CLAUDE_CONFIG_DIR=$lane_cfg"
+                  CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
                   BASH_DEFAULT_TIMEOUT_MS=900000
                   BASH_MAX_TIMEOUT_MS=1800000)
       else
-        run_env+=(-u CLAUDE_CODE_DISABLE_BACKGROUND_TASKS
+        # FR-001, second half: no other rung receives it. Unset and not
+        # merely unassigned, for the reason fix-140 (F1) gives above -
+        # gsp itself normally runs inside a claude-acp rung that
+        # exports it, and `env` passes that inheritance straight
+        # through, so a non-acp rung would otherwise run pointed at the
+        # parent lane's config root.
+        run_env+=(-u CLAUDE_CONFIG_DIR
+                  -u CLAUDE_CODE_DISABLE_BACKGROUND_TASKS
                   -u BASH_DEFAULT_TIMEOUT_MS
                   -u BASH_MAX_TIMEOUT_MS)
       fi
@@ -3283,11 +3640,27 @@ goose_run() {
       # from sessions.db: one helper call, once per attempt, as before.
       cap_history_write "$recipe" "$mt_title" "$mturns" "$mt_source" \
         "$_sess_since" "${prov:-$r0_p}" "$cls"
+      # ENS-GSP-TELE-001 FR-025: the per-call six, resolved ONCE here
+      # and written to both rows below, so `fallback.log` and the run
+      # ledger can never disagree about what one attempt spent - the
+      # same discipline $_dur already has. Below cap_history_write
+      # because FR-027 joins on the session id that call resolves, and
+      # above both rows because they carry its answer.
+      # ENS-GSP-ISO-001 FR-001 ran this attempt under a config root of
+      # its own, so Claude Code wrote its transcript THERE and gsp's own
+      # environment does not name it. Only the arm that got one.
+      _tok_tr=""
+      if [[ ${prov:-$r0_p} == claude-acp && -n $lane_cfg ]]; then
+        _tok_tr=$lane_cfg/projects
+      fi
+      _tok=$(tok_fields "${prov:-$r0_p}" "${mdl:-$r0_m}" \
+        "${_CORR_SESSION:-}" "$_sess_since" "$_tok_tr")
       # FR-026: the sixth column is the recipe's own `version:`.
       # FR-015: the seventh is the correlation record's five fields.
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
-        "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$rver" \
-        "$(corr_fields)" \
+      # FR-025: columns 12 through 17 are the per-call six.
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" \
+        "$recipe" "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$rver" \
+        "$(corr_fields)" "$_tok" \
         >> "$CACHE/fallback.log" 2>/dev/null || true
       # Same facts, keyed to THIS gsp invocation, so the retrospective can see
       # one command's whole shape - including the rungs it burned getting there.
@@ -3295,9 +3668,12 @@ goose_run() {
       # this row and the classification agree by construction.
       # FR-015: the run id is in the ROW as well as in the file name, so
       # an archived row (FR-019) still names its run once the file is gone.
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$recipe" \
-        "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$_dur" \
-        "$(corr_fields)" \
+      # FR-025: the same six fields the row above carries, from the
+      # one resolution above, so an archived row (FR-019) reports the
+      # same spend its live counterpart did.
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" \
+        "$recipe" "${prov:-$r0_p}/${mdl:-$r0_m}" "$cls" "$st" "$_dur" \
+        "$(corr_fields)" "$_tok" \
         >> "$RUN_LEDGER" 2>/dev/null || true
       # FR-009: $cls is final here - FR-004's post-condition override
       # included - so the evidence is kept under the class it is filed
@@ -3378,9 +3754,19 @@ goose_run() {
           if [[ -n ${INDEP_FALLBACK_KEY:-} \
                 && ${prov:-$r0_p}/${mdl:-$r0_m} == "$INDEP_FALLBACK_KEY" ]]
           then
-            printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" \
+            # ENS-GSP-TELE-001 FR-015/FR-025: this row wrote six
+            # columns and never called corr_fields, which FR-015 has
+            # required of every row `gsp` writes since v1.0.5. Both
+            # records are added together and in order - the five
+            # correlation fields, then the per-call six - so no
+            # 12-field shape is ever written. The six are all unknown:
+            # this row records that a rung SERVED, and the attempt row
+            # beside it is the one that carries what the call spent.
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+              "$(date -Iseconds)" \
               "$recipe" "${prov:-$r0_p}/${mdl:-$r0_m}" \
               used-fallback-rung 0 "$rver" \
+              "$(corr_fields)" "$(tok_none)" \
               >> "$CACHE/fallback.log" 2>/dev/null || true
           fi
           # ENS-GSP-INDEP-001 FR-007: the rung that SERVED, named to the
@@ -3416,7 +3802,12 @@ goose_run() {
             sleep "$back"; continue
           fi
           note "$recipe on ${prov:-$r0_p}:" \
-            "${post_detail:-still overloaded} after $((tries+1)) attempts" ;;
+            "${post_detail:-still overloaded} after $((tries+1)) attempts"
+          # FR-029: once, after the LAST same-rung retry has failed. One
+          # upstream episode is one consecutive failure, not GSP_RETRIES+1
+          # of them, so the write sits here and not inside the retry.
+          circuit_record_class "${prov:-$r0_p}" "${mdl:-$r0_m}" \
+            transient ;;
         empty)
           # ENS-GSP-TELE-001 FR-024. A terminal arm, the same shape as
           # `local)` and `auth)` below: no same-rung retry, no step to
@@ -3447,6 +3838,10 @@ goose_run() {
           [[ $on_limit == fail ]] && { note "GSP_ON_LIMIT=fail - not swapping providers"; return 1; } ;;
         auth)
           note "$recipe on ${prov:-$r0_p}: credentials rejected. Re-authenticate that provider - swapping would just hide it"
+          # FR-029: a rejected credential is still a verdict about this
+          # rung, and the next call has no more reason to re-ask it than
+          # a spent window does. The terminal return is unchanged.
+          circuit_record_class "${prov:-$r0_p}" "${mdl:-$r0_m}" auth
           return 1 ;;
         local)
           # FR-012: the second terminal arm, and deliberately the same
@@ -3477,9 +3872,11 @@ goose_run() {
           # one carrying a kill that arrived early (#209 item 2).
           note "$recipe on ${prov:-$r0_p}: no completion within ${tmo}s" \
                "(ran ${_dur}s)"
-          note "  the stream is hung, not slow - stepping to the next rung" ;;
+          note "  the stream is hung, not slow - stepping to the next rung"
+          circuit_record_class "${prov:-$r0_p}" "${mdl:-$r0_m}" timeout ;;
         context)
-          note "$recipe on ${prov:-$r0_p}: request exceeded the context window" ;;
+          note "$recipe on ${prov:-$r0_p}: request exceeded the context window"
+          circuit_record_class "${prov:-$r0_p}" "${mdl:-$r0_m}" context ;;
         action_limit)
           note "$recipe on ${prov:-$r0_p}: hit Goose's action limit mid-task and stopped asking to continue - its edits are still uncommitted in the worktree. A fresh session gets a fresh budget, so stepping to the next rung to finish the round" ;;
         *)
@@ -3494,11 +3891,42 @@ goose_run() {
                  "unspent, so the wall clock is not what stopped it"
           else
             note "$recipe on ${prov:-$r0_p}: failed (exit $st)"
-          fi ;;
+          fi
+          # FR-029: `fail` reaches the ladder through this arm, and the
+          # class recorded is whatever classify_out returned, so a word
+          # added there is persisted without a second call site. The
+          # helper refuses the classes that must not write.
+          circuit_record_class "${prov:-$r0_p}" "${mdl:-$r0_m}" "$cls" ;;
       esac
       break
     done
   done
+  # FR-033: a lane stopped because the circuit parked its ONLY rung
+  # reads differently from one stopped because that rung was tried and
+  # failed, and under GSP_NO_FALLBACK=1 there is no ladder to name
+  # instead. Same non-zero return; the message is what this adds.
+  if [[ ${GSP_NO_FALLBACK:-0} == 1 ]] && (( ${#rungs[@]} == 1 )) \
+     && [[ -n $_parked_key ]]; then
+    note "'$recipe' has one rung, $_parked_key, and its circuit is open" \
+         "until $_parked_until - nothing was tried. Clear it with" \
+         "\`gsp probe clear ${_parked_key%%/*} ${_parked_key#*/}\`"
+    return 1
+  fi
+  # ENS-GSP-JUDGE-001 FR-006: an exhausted COST ladder is not a ladder
+  # to step off. The role is skipped - `retro`'s deterministic report
+  # stands alone and do_retro has already printed its path - or it
+  # refuses, and either way the rungs that were unavailable are named.
+  # There is no further rung to name, which is the point: the cheapest
+  # tier does not escalate to a frontier one.
+  local _cl
+  _cl=$(cost_ladder_of "$recipe")
+  if [[ -n $_cl ]]; then
+    note "'$recipe' resolves through the cost ladder $_cl and every" \
+         "rung of it is unavailable: ${rungs[*]//|//}. It is NOT" \
+         "escalated to any rung outside that ladder" \
+         "(ENS-GSP-JUDGE-001 FR-006)."
+    return 1
+  fi
   note "every rung for '$recipe' failed. Ladder was: ${rungs[*]//|//}"
   # ENS-GSP-CONT-001 FR-021: the NOT_RUN-eligible class, named to the
   # caller. $cls is the LAST rung attempted's own classification - it is
@@ -3622,8 +4050,25 @@ review_rounds_posted() {
 }
 
 post_review() {   # post_review <pr> <round> <findings-file>
-  local pr=$1 r=$2 f=$3 existing
+  local pr=$1 r=$2 f=$3 existing led
   [[ -x $IO ]] || die "helper not found or not executable: $IO"
+  # ENS-GSP-CONT-001 FR-032. A READY comment on a PR whose case file
+  # carries deferred entries (FR-027) names each one, so the ledger
+  # travels with the verdict the owner reads instead of living only in a
+  # local file. Advisory by construction: nothing in the ledger blocks
+  # READY, and ENS-WORKFLOW-001 §3.3's own READY conditions are not
+  # redefined by it (H-06). Nothing is appended on a PR with an empty
+  # ledger, nothing on a NOT READY round - the ledger is information
+  # about a PR that is being handed on - and the marker makes a repost
+  # idempotent rather than a second copy.
+  if [[ -r $f ]] && ! grep -q '<!-- gsp:deferred -->' "$f" \
+     && verdict_is_ready "$f"; then
+    led=$(gsp_case "$pr" ledger 2>/dev/null) || led=""
+    if [[ -n $led ]]; then
+      printf '\n<!-- gsp:deferred -->\n%s\n' "$led" >> "$f"
+      note "deferred ledger: appended to the READY comment (FR-032)"
+    fi
+  fi
   # Ask GitHub whether this round is already up. If GitHub cannot answer, do NOT
   # read that as "not posted yet" - that is how a duplicate review gets posted
   # the moment the API comes back. Go straight to the outbox instead.
@@ -3838,6 +4283,11 @@ decision_is_open() {   # decision_is_open <raw-state-or-empty>
 
 decide_packet() {   # decide_packet <pr> <findings-file>
   local pr=$1 f=$2
+  # ENS-GSP-OWNER-001 FR-014: trigger 2. A1's S1 is this escalation -
+  # "already the thing that halts every loop and prints the owner's
+  # decision list" - so the state is waiting-on-owner here by the
+  # accepted table, with nothing re-derived.
+  owner_notify "$pr" waiting-on-owner
   echo ""
   echo "=== ROUND BUDGET SPENT on #$pr - owner decision needed (ENS-WORKFLOW-001 §2.3) ==="
   grep -E '^### F[0-9]+ - (BLOCKER|MAJOR)' "$f" | sed 's/^### /  /' || echo "  (no BLOCKER/MAJOR titles found in $f)"
@@ -3940,6 +4390,23 @@ prose_recipe() {   # prose_recipe <recipe> : a §5 writing role?
   for r in "${PROSE_RECIPES[@]}"; do [[ $r == "$1" ]] && return 0; done
   return 1
 }
+# ENS-GSP-VERD-001 FR-019: the severity rubric a review role is handed,
+# prose_rule_text()'s pattern and its never-fatal fallback. FR-019's
+# file is the only copy of the vocabulary and its examples.
+severity_rubric_text() {
+  local f=$RECIPES/SEVERITY_RUBRIC.md
+  if [[ -r $f ]]; then cat "$f"
+  else echo "not supplied - read recipes/SEVERITY_RUBRIC.md yourself."; fi
+}
+# ENS-GSP-VERD-001 FR-019: the four review roles that grade a severity -
+# narrower than PROSE_RECIPES on purpose. Named here and nowhere else.
+SEVERITY_RECIPES=(pr-review spec-review pr-review-amendment
+                  spec-review-amendment)
+severity_recipe() { # severity_recipe <recipe> : a FR-019 review role?
+  local r
+  for r in "${SEVERITY_RECIPES[@]}"; do [[ $r == "$1" ]] && return 0; done
+  return 1
+}
 # reading_for_body <body-file> -> the clauses the PR body names, resolved from
 # the index and capped (GSP_READING_BUDGET bytes). Nothing when GSP_READING=recipe
 # (the recipe's own default list applies) or when the body names nothing.
@@ -3999,6 +4466,27 @@ record_state() {
            | sed -nE '/^status:/{s/^status:[[:space:]]*//p;q}') || cell=''
   [[ -n $cell ]] || return 0
   spec_index state-map "$cell" 2>/dev/null || true
+}
+# decision_open_ids <body-file> -> one row per OD/DEC id the body names:
+# <id>\t<open: true|false>\t<index line>. ENS-GSP-OWNER-001 FR-010's one
+# classifier, read by both the `decide` arm and `owner_evidence`. A line
+# carrying no `state=` is a record header, whose state is `record_state`'s
+# `status:` cell; without it `decision_is_open ""` reads it as open.
+decision_open_ids() {
+  local body=$1 line raw id open
+  [[ -s $body ]] || return 0
+  while IFS= read -r line; do
+    [[ -n $line ]] || continue
+    raw=$(sed -nE 's/.*state=([A-Za-z]+).*/\1/p' <<<"$line")
+    if [[ -z $raw && $line == id:* ]]; then
+      raw=$(record_state "${line#id: }")
+      line+=" state=${raw:-unstated}"
+    fi
+    id=$(grep -oE '\b(OD|DEC)-[A-Z0-9][A-Z0-9-]*[A-Z0-9]\b' <<<"$line" \
+           | head -1) || id=''
+    if decision_is_open "$raw"; then open=true; else open=false; fi
+    printf '%s\t%s\t%s\n' "$id" "$open" "$line"
+  done <<<"$(decisions_for_body "$body" 2>/dev/null || true)"
 }
 pr_body_file() {   # pr_body_file <pr> -> cached body path (refetched each call)
   local f="$CACHE/pr$1.body"
@@ -4305,6 +4793,18 @@ if [[ -z $DECIDE_LIB ]]; then
     if [[ -r $_k ]]; then DECIDE_LIB=$_k; break; fi
   done
 fi
+
+# ENS-GSP-OWNER-001: the owner-state table (FR-001..FR-003), the digest
+# ordering (FR-007..FR-009) and the notification dedup key set
+# (FR-013..FR-017). Data-structure work, so it lives in Python under
+# libexec/ (H-02), found through the two locations every helper uses and
+# through NO new `GSP_*` override - the same shape gsp-status-prs took
+# after ENS-GSP-SKEPTIC-001 FR-043 froze that namespace.
+OWNER_LIB=
+for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-owner" \
+          "$HOME/.local/libexec/gsp-owner"; do
+  if [[ -r $_k ]]; then OWNER_LIB=$_k; break; fi
+done
 
 # ENS-GSP-SKEPTIC-001 FR-013: the Skeptic's parse/filter/render/record
 # helper, resolved by the same convention and invoked the same way -
@@ -4920,6 +5420,10 @@ for i, p in enumerate(d.get("envelope", {}).get("points") or [], 1):
   skeptic_rec resolve "$pr" "$head" --answered parked \
     --detail "parked by $arm at ${head:0:12}" >/dev/null
   incident skeptic-parked "$arm pr#$pr" parked "head=${head:0:12}"
+  # ENS-GSP-OWNER-001 FR-014: trigger 3, read from the per-head record's
+  # own park site. This unit writes nothing here and dedups elsewhere
+  # (§0.3, FR-016).
+  owner_notify "$pr" skeptic-reconsider "$head"
   skeptic_parked_report "$arm" "$pr" "$head"
 }
 # FR-036: the operator-facing report, which lists every parked PR by
@@ -5007,6 +5511,17 @@ if [[ -z $RETRO_LEDGER_LIB ]]; then
   for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-retro-ledger" \
             "$HOME/.local/libexec/gsp-retro-ledger"; do
     if [[ -r $_k ]]; then RETRO_LEDGER_LIB=$_k; break; fi
+  done
+fi
+# §4.5 (FR-016): the fourth helper of the same unit - the read-only
+# reaper's worktree/review-clone/lane-directory selection and its
+# batched PR-state join. Resolved and invoked exactly like the three
+# above, with a GSP_DOCTOR_LIB override of its own.
+DOCTOR_LIB=${GSP_DOCTOR_LIB:-}
+if [[ -z $DOCTOR_LIB ]]; then
+  for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-doctor" \
+            "$HOME/.local/libexec/gsp-doctor"; do
+    if [[ -r $_k ]]; then DOCTOR_LIB=$_k; break; fi
   done
 fi
 # ENS-GSP-INSTALL-001 FR-010: `status` parses its one `gh pr list`
@@ -5141,9 +5656,9 @@ case_build() {   # case_build <pr> [reviewed-sha]
 # FR-008: the compact unsettled block that replaces step 2's full paginated
 # comment fetch from round 2 on. Nothing when there is no case file yet, which
 # is exactly what makes round 1 behave as it always has.
-case_prior() {   # case_prior <pr>
-  local pr=$1
-  gsp_case "$pr" prior 2>/dev/null || true
+case_prior() {   # case_prior <pr> [--scoped]
+  local pr=$1; shift || true
+  gsp_case "$pr" prior "$@" 2>/dev/null || true
 }
 
 # FR-010: THE round counter. One function, so `build`, `loop` and a bare
@@ -5159,6 +5674,14 @@ case_rounds_done() {   # case_rounds_done <pr>
 # own DEFAULT_ROUND_CAP carries. 3 coincides with ENS-WORKFLOW-001 §2.3's
 # three-rounds-per-PR budget, which this cap used to sit two rounds above.
 CASE_ROUND_CAP_DEFAULT=3
+
+# FR-030/FR-026 (v1.0.8), provisional per OD-GSP-CONT-001-007 (§0.7) and
+# the same two numbers libexec/gsp-case carries. The churn cap counts
+# rounds that re-raised a finding at a site an earlier round already
+# marked `fixed`; the diff limit is the fix-diff size past which a
+# convergence-scoped round is not trusted and a full round runs instead.
+CASE_CHURN_CAP_DEFAULT=2
+CASE_SCOPED_DIFF_LIMIT_DEFAULT=150
 
 # FR-015: strip `--round-cap <n>` / `--round-cap-reason "<text>"` out of a
 # round-driving command's arguments and carry them onward as the two
@@ -5178,6 +5701,17 @@ round_cap_args() {   # round_cap_args "$@"  -> sets ROUND_CAP_REST
         [[ $# -ge 2 && -n ${2:-} ]] \
           || die "--round-cap-reason needs a reason"
         export GSP_CASE_ROUND_CAP_REASON="$2"; shift 2 ;;
+      # FR-033: deliberately a SECOND pair, never an alias of the one
+      # above, so FR-015's `override` row and this grant's own
+      # `convergence-grant` row are never confused in incidents.log.
+      --round-cap-grant)
+        [[ $# -ge 2 && -n ${2:-} ]] || die "--round-cap-grant needs a
+     number of rounds (1 or 2; FR-033)"
+        export GSP_CASE_ROUND_CAP_GRANT="$2"; shift 2 ;;
+      --round-cap-grant-reason)
+        [[ $# -ge 2 && -n ${2:-} ]] \
+          || die "--round-cap-grant-reason needs a reason"
+        export GSP_CASE_ROUND_CAP_GRANT_REASON="$2"; shift 2 ;;
       *) ROUND_CAP_REST+=("$1"); shift ;;
     esac
   done
@@ -5187,10 +5721,13 @@ round_cap_args() {   # round_cap_args "$@"  -> sets ROUND_CAP_REST
 # states why, and every accepted raise leaves exactly one incidents.log
 # row. Called from case_round_cap, so the refusal lands before any
 # goose_run on every command that drives rounds.
-case_round_cap_reason() {   # case_round_cap_reason <pr> <cap>
-  local pr=$1 cap=$2 st=0
+case_round_cap_reason() {   # case_round_cap_reason <pr> <cap> <done>
+  local pr=$1 cap=$2 done_n=${3:-0} st=0
   gsp_case "$pr" capcheck --cap "$cap" \
-    --reason "${GSP_CASE_ROUND_CAP_REASON:-}" >/dev/null 2>&1 || st=$?
+    --reason "${GSP_CASE_ROUND_CAP_REASON:-}" \
+    --rounds-done "$done_n" \
+    --churn-cap "${GSP_CASE_CHURN_CAP:-$CASE_CHURN_CAP_DEFAULT}" \
+    >/dev/null 2>&1 || st=$?
   if (( st == 1 )); then
     # Never a silent fall back to the default (that would discard the
     # operator's intent without saying so) and never a silent "cap
@@ -5203,6 +5740,21 @@ case_round_cap_reason() {   # case_round_cap_reason <pr> <cap>
      GSP_CASE_ROUND_CAP_REASON=\"<text>\" or pass --round-cap $cap
      --round-cap-reason \"<text>\". 0 means unlimited and is the largest
      raise there is, so it needs a reason too (FR-015)."
+  fi
+  if (( st == 2 )); then
+    # FR-031/FR-033 (OD-GSP-CONT-001-006, which supersedes -003 in
+    # part): at the convergence stop the general pair is retired for
+    # this PR, so an operator facing a parked PR has one door and not
+    # two. Refused here, ahead of any goose_run, exactly as an
+    # unreasoned raise is.
+    die "#$pr is parked at the convergence stop (ENS-GSP-CONT-001
+     FR-031): a cap is spent with open, refused or deferred work still
+     outstanding. FR-015's --round-cap/--round-cap-reason pair is not
+     available here - it stays live only for a raise requested BEFORE
+     the stop. The one raise past this point is the owner's own narrow
+     grant, at most 2 rounds, for a fix stated to be small and clear:
+     --round-cap-grant <n> --round-cap-grant-reason \"<text>\"
+     (FR-033). The park summary is $CACHE/case/pr$pr-escalation.md."
   fi
   (( st == 0 )) || return 0   # a broken helper is not a hard stop
   # Exactly one row per invocation. The sentinel is exported so the
@@ -5221,27 +5773,72 @@ case_round_cap_reason() {   # case_round_cap_reason <pr> <cap>
 # FR-010/FR-011: 0 while another round is allowed. On the cap it writes the
 # escalation summary, says where, and returns 1 - the caller exits 4, a code
 # that collides with neither `die` (1), `gsp coverage` (2) nor `is_decide` (3).
+# FR-033: the owner's narrow grant, applied before either cap is
+# believed. One row per invocation, like FR-015's own, and a distinct
+# `convergence-grant` result so `gsp incidents summary` reads the two
+# apart. A refusal (n above 2, or no stated reason) is a hard stop,
+# because an operator who asked for a raise and silently did not get one
+# would read the cap message below as an honestly spent budget.
+case_round_cap_grant() {   # case_round_cap_grant <pr> <cap> <done>
+  local pr=$1 cap=$2 done_n=$3 out st=0
+  [[ -n ${GSP_CASE_ROUND_CAP_GRANT:-} ]] || return 0
+  [[ ${GSP_ROUND_CAP_GRANTED:-} == 1 ]] && return 0
+  out=$(gsp_case "$pr" grant --n "$GSP_CASE_ROUND_CAP_GRANT" \
+          --reason "${GSP_CASE_ROUND_CAP_GRANT_REASON:-}" \
+          --rounds-done "$done_n" --cap "$cap" \
+          --churn-cap "${GSP_CASE_CHURN_CAP:-$CASE_CHURN_CAP_DEFAULT}" \
+          2>&1) || st=$?
+  if (( st == 1 )); then
+    die "$out
+     --round-cap-grant takes 1 or 2 rounds and a stated reason saying
+     the fix is small and clear (ENS-GSP-CONT-001 FR-033). A raise
+     wanted for any other reason, before the convergence stop, is
+     FR-015's --round-cap/--round-cap-reason pair."
+  fi
+  (( st == 0 )) || { note "$out"; return 0; }
+  note "$out (FR-033; reason: ${GSP_CASE_ROUND_CAP_GRANT_REASON:-})"
+  incident round-cap "${cmd:-gsp} pr#$pr" convergence-grant \
+    "cap=+$GSP_CASE_ROUND_CAP_GRANT \
+reason=${GSP_CASE_ROUND_CAP_GRANT_REASON:-}"
+  export GSP_ROUND_CAP_GRANTED=1
+  return 0
+}
+
 case_round_cap() {   # case_round_cap <pr>
-  local pr=$1 done_n cap esc st=0
+  local pr=$1 done_n cap esc st=0 ccap capline
   [[ -n ${CASE_LIB:-} && -r ${CASE_LIB:-} ]] || return 0
   cap=${GSP_CASE_ROUND_CAP:-$CASE_ROUND_CAP_DEFAULT}
+  ccap=${GSP_CASE_CHURN_CAP:-$CASE_CHURN_CAP_DEFAULT}
+  [[ $ccap =~ ^[0-9]+$ ]] || die "GSP_CASE_CHURN_CAP must be a
+     non-negative integer (0 = unlimited); got '$ccap'"
   # A misspelt cap is a configuration error, never a silent "cap reached":
   # treating it as the latter would stop every round on this PR and look
   # exactly like a converging loop that had run out of budget.
   [[ $cap =~ ^[0-9]+$ ]] || die "GSP_CASE_ROUND_CAP must be a non-negative
      integer (0 = unlimited); got '$cap'"
-  # FR-015, before the cap is believed: a raise without a reason is not a
-  # cap at all, and this refuses it ahead of any goose_run.
-  case_round_cap_reason "$pr" "$cap"
   done_n=$(case_rounds_done "$pr")
-  gsp_case "$pr" cap --rounds-done "$done_n" --cap "$cap" \
-    >/dev/null 2>&1 || st=$?
+  # FR-033 first: a grant given in this invocation raises the cap the
+  # two checks below then read, so the order is grant, then validate,
+  # then compare.
+  case_round_cap_grant "$pr" "$cap" "$done_n"
+  # FR-015, before the cap is believed: a raise without a reason is not a
+  # cap at all, and this refuses it ahead of any goose_run. FR-031's own
+  # refusal of the general pair at the convergence stop is in there too.
+  case_round_cap_reason "$pr" "$cap" "$done_n"
+  capline=$(gsp_case "$pr" cap --rounds-done "$done_n" --cap "$cap" \
+    --churn-cap "$ccap" 2>/dev/null) || st=$?
   # Only 4 is "the cap is spent". Anything else is the helper itself
   # failing, and a broken index must not become a hard stop on the work.
   (( st == 4 )) || return 0
   esc=$(gsp_case "$pr" escalate --rounds-done "$done_n" --cap "$cap" \
-          2>/dev/null) || esc=""
+          --churn-cap "$ccap" 2>/dev/null) || esc=""
   note ""
+  # FR-030/FR-031: the churn cap and the round cap share this one stop,
+  # and `cap` above already said which of them is spent.
+  if [[ $capline == churn* ]]; then
+    note "#$pr: $capline. A churn round raised a finding at a site an"
+    note "earlier round already marked fixed, so the fix is not holding."
+  fi
   note "#$pr has had $done_n review round(s) - the per-PR cap ($cap) is spent."
   note "This cap is state on the PR, not on this invocation: re-running any"
   note "looping command will refuse again until the findings are settled."
@@ -5251,6 +5848,12 @@ case_round_cap() {   # case_round_cap <pr>
   note "reason (FR-015): GSP_CASE_ROUND_CAP=<n> with"
   note "GSP_CASE_ROUND_CAP_REASON=\"<text>\", or --round-cap <n>"
   note "--round-cap-reason \"<text>\". 0 is unlimited and needs one too."
+  # FR-031/FR-033: with work still outstanding the general pair above is
+  # refused for this PR, and the grant is the only door left.
+  note "With open, refused or deferred work outstanding the general pair"
+  note "is refused here (FR-031): the one raise past this stop is"
+  note "--round-cap-grant <n> --round-cap-grant-reason \"<text>\", at most"
+  note "2 rounds, for a fix stated to be small and clear (FR-033)."
   return 1
 }
 
@@ -5308,6 +5911,143 @@ state_pr_list() {
     || die "cannot list open PRs for $REPO"
   STATE_PR_LIST_SET=1
   printf '%s' "$STATE_PR_LIST"
+}
+
+# ENS-GSP-OWNER-001 FR-007: `gsp waiting`'s one enumeration, in the call
+# shape state_pr_list uses above and memoised the same way. The field set
+# differs by two: A3's wait clock dates an S5 signal from `createdAt`, and
+# §10.2's message carries `url`. Neither is derivable from the three
+# fields above, and asking for them here costs no second call (FR-011).
+OWNER_PR_LIST=''; OWNER_PR_LIST_SET=''
+owner_pr_list() {
+  [[ -n $OWNER_PR_LIST_SET ]] && { printf '%s' "$OWNER_PR_LIST"; return 0; }
+  OWNER_PR_LIST=$(gh pr list --repo "$REPO" --state open \
+      --json number,title,url,createdAt \
+      -q '.[] | [.number, .createdAt, .url, .title] | @tsv') \
+    || die "cannot list open PRs for $REPO"
+  OWNER_PR_LIST_SET=1
+  printf '%s' "$OWNER_PR_LIST"
+}
+
+# The newest findings file for a PR, chosen the way last_verdict chooses
+# it (sort -V, not mtime) and silent when no round has been reviewed -
+# latest_findings dies instead, and an absent round is FR-002's missing
+# evidence, not a stop.
+owner_findings_file() {   # owner_findings_file <pr>
+  local pr=$1
+  shopt -s nullglob
+  local files=("$CACHE"/pr"$pr"-round*.md)
+  shopt -u nullglob
+  (( ${#files[@]} )) || return 0
+  printf '%s\n' "${files[@]}" | sort -V | tail -1
+}
+
+# FR-001/FR-010: one evidence object per open PR, gathered HERE because
+# every reader this unit must reuse already lives here - last_verdict,
+# is_decide, case_rounds_done, decisions_for_body/decision_is_open and
+# libexec/gsp-decide itself. libexec/gsp-owner owns the table, not the
+# reading, so no second parser of review prose exists (FR-010).
+owner_evidence() {   # owner_evidence <pr> <created-at> <url> <title>
+  local pr=$1 created=$2 url=$3 title=$4
+  local ff jf vj dj verdict suffix rounds done cj cread named nid nopen
+  ff=$(owner_findings_file "$pr")
+  verdict=$(last_verdict "$pr" 2>/dev/null || true)
+  suffix=false; vj=''
+  if [[ -n $ff ]]; then
+    is_decide "$ff" && suffix=true
+    jf="${ff%.md}.json"
+    vj=$(json_verdict_field "$jf" verdict 2>/dev/null || true)
+  fi
+  # FR-012: read-only. A gatherer that cannot answer is missing
+  # evidence (FR-006), never a guessed state.
+  if dj=$(python3 "$DECIDE_LIB" --repo "$REPO" --pr "$pr" \
+            --cache "$CACHE" 2>/dev/null); then
+    rounds=$(python3 -c 'import json, sys
+print(json.dumps(json.load(sys.stdin).get("rounds") or {}))' <<<"$dj") \
+      || rounds='{}'
+  else
+    dj=''; rounds='{}'
+  fi
+  done=$(case_rounds_done "$pr" 2>/dev/null || echo 0)
+  # FR-003: an absent or unreadable case file is unknown for this PR,
+  # never evidence that nothing is outstanding.
+  cread=true
+  if ! cj=$(gsp_case "$pr" show --json 2>/dev/null); then cread=false; cj=''
+  fi
+  # FR-010/S5: the ids the body names, open per decision_is_open, reached
+  # through decision_open_ids - the one classifier the `decide` arm reads
+  # too, so no second state list or parser exists here.
+  named=''
+  local bf; bf=$(pr_body_file "$pr")
+  while IFS=$'\t' read -r nid nopen _; do
+    [[ -n $nid ]] || continue
+    named+="$nid"$'\t'"$nopen"$'\n'
+  done <<<"$(decision_open_ids "$bf")"
+  OWNER_EV_PR=$pr OWNER_EV_TITLE=$title OWNER_EV_URL=$url \
+  OWNER_EV_CREATED=$created OWNER_EV_VERDICT=$verdict \
+  OWNER_EV_VJ=$vj OWNER_EV_SUFFIX=$suffix OWNER_EV_DONE=$done \
+  OWNER_EV_ROUNDS=$rounds OWNER_EV_CREAD=$cread OWNER_EV_CASE=$cj \
+  OWNER_EV_DECIDE=$dj OWNER_EV_NAMED=$named \
+  OWNER_EV_CASEPATH="$CACHE/case/pr$pr.json" \
+  python3 -c '
+import json, os
+ev = {
+    "pr": int(os.environ["OWNER_EV_PR"]),
+    "title": os.environ["OWNER_EV_TITLE"],
+    "url": os.environ["OWNER_EV_URL"],
+    "created_at": os.environ["OWNER_EV_CREATED"],
+    "verdict": os.environ["OWNER_EV_VERDICT"],
+    "verdict_json": os.environ["OWNER_EV_VJ"],
+    "decide_suffix": os.environ["OWNER_EV_SUFFIX"] == "true",
+    "rounds_done": int(os.environ["OWNER_EV_DONE"] or 0),
+    "round_at": json.loads(os.environ["OWNER_EV_ROUNDS"] or "{}"),
+    "case_readable": os.environ["OWNER_EV_CREAD"] == "true",
+    "case_path": os.environ["OWNER_EV_CASEPATH"],
+    "decide_readable": bool(os.environ["OWNER_EV_DECIDE"]),
+    "case_decisions": [], "owner": [], "named": [],
+}
+case = os.environ["OWNER_EV_CASE"]
+if case:
+    try:
+        ev["case_decisions"] = json.loads(case).get("decisions") or []
+    except ValueError:
+        ev["case_readable"] = False
+dec = os.environ["OWNER_EV_DECIDE"]
+if dec:
+    try:
+        ev["owner"] = json.loads(dec).get("owner") or []
+    except ValueError:
+        ev["decide_readable"] = False
+for row in os.environ["OWNER_EV_NAMED"].splitlines():
+    if not row.strip():
+        continue
+    nid, _, flag = row.partition("\t")
+    ev["named"].append({"id": nid, "open": flag == "true"})
+print(json.dumps(ev))'
+}
+
+# FR-013/FR-016/FR-017: the ONE send path. Every trigger goes through it,
+# it dedups on (pr, trigger, head) in the one cache log, and a delivery
+# that fails is logged and abandoned - never retried, so nothing here
+# reaches the outbox (FR-016). Best-effort by contract: a missing helper,
+# an unreadable PR or a hook that hangs must never fail or delay the
+# command that fired it, so every path below returns 0.
+owner_notify() {   # owner_notify <pr> <trigger> [head]
+  local pr=$1 trigger=$2 head=${3:-} title url
+  [[ -n ${OWNER_LIB:-} && -r ${OWNER_LIB:-} ]] || return 0
+  # Unset by default (FR-017), and the whole path stays off with it -
+  # no GitHub read, no log, no subprocess.
+  [[ -n ${GSP_NOTIFY_HOOK:-} ]] || return 0
+  [[ -n $head ]] || head=$(current_head "$pr" 2>/dev/null || true)
+  [[ -n $head ]] || return 0
+  # §10.2: exactly four fields, and the two that are not already here
+  # come from one read-only lookup.
+  IFS=$'\t' read -r title url < <(timeout 5 gh pr view "$pr" --repo "$REPO" \
+    --json title,url -q '[.title, .url] | @tsv' 2>/dev/null || true)
+  python3 "$OWNER_LIB" notify --cache "$CACHE" --pr "$pr" \
+    --trigger "$trigger" --head "$head" --title "${title:-}" \
+    --url "${url:-}" || true
+  return 0
 }
 
 # FR-011: the committed queue's column set is opt-in per repository, keyed
@@ -5563,6 +6303,21 @@ spec_id_of() {
   id=$(sed -n -E \
     's/^\*\*(Specification|Document) ID:\*\*[[:space:]]*//p' | head -1)
   printf '%s\n' "${id%"${id##*[![:space:]]}"}"
+}
+# ENS-GSP-SPECQ-001 FR-017 item 2, in ONE place: the paraphrase's file is
+# keyed to the DOCUMENT - its own stated id, slugged the way `research`
+# slugs a subject (OD-GSP-SPECQ-001-005) - so the same document reached
+# through its PR and through its path writes one file. §6.11's
+# pre-round-1 check READS the path the `paraphrase` arm WRITES, and the
+# trial's whole one-call budget is that the two agree (FR-028), so the
+# slug formula lives here rather than once per caller.
+# paraphrase_out <document-text> <fallback-key> -> $CACHE/paraphrase-<id>.md
+paraphrase_out() {
+  local id slug
+  id=$(printf '%s\n' "$1" | spec_id_of)
+  slug=$(printf '%s' "${id:-$2}" | tr '[:upper:]' '[:lower:]' \
+         | tr -cs 'a-z0-9' '-' | sed 's/^-*//;s/-*$//' | cut -c1-40)
+  printf '%s\n' "$CACHE/paraphrase-$slug.md"
 }
 find_spec_in_ref() { # find_spec_in_ref <name|id|path> <git-ref> -> repo-relative path
   local want=$1 ref=$2 p base id hits=""
@@ -6524,8 +7279,39 @@ gates_ensure() { # gates_ensure <pr> <src-dir> -> a log fresh for its head
 # retro_report turns both into a deterministic table - no model involved, so
 # the numbers are facts - and the retro recipe reasons over that table only.
 # This mirrors incident-review: compute first, judge second, never estimate.
-retro_report() {   # retro_report <since-epoch> <ledger> -> report on stdout
-  local since=$1 ledger=$2
+#
+# ENS-GSP-JUDGE-001 FR-009: and every one of those numbers is now scoped to
+# the repository the retrospective runs for. `sessions.db` is ONE
+# machine-wide file and these queries windowed on time alone, so both
+# repositories' reports got every call on the host: the two 504-hour reports
+# of 2026-12-15 are byte-identical in their `== token usage ==` block, 8,937
+# calls and 157,929,703 input tokens each, while grouping the same calls by
+# `sessions.working_dir` splits them 5,662 / 2,853 / 2 (§2.2). The
+# attribution was already on disk and simply not joined.
+#
+# Two scopes, because the two forms know different things:
+#
+#   sessions <ids-file>  the per-command form, scoped by the session ids ITS
+#                        OWN run ledger recorded (ENS-GSP-TELE-001 FR-015's
+#                        session column). Exact, because those are the
+#                        sessions the command created.
+#   workdir <root>       the `gsp retro <hours>` form, scoped by
+#                        `sessions.working_dir` resolving under the
+#                        repository root.
+#
+# A call whose session resolves to no working directory is counted on a
+# stated unattributed line and never folded into either repository, and so is
+# a pre-FR-015 run-ledger row whose session column is `-`.
+#
+# The scope travels as POSITIONAL arguments, never as a new environment
+# name: FR-010 introduces no second variable and this introduces none
+# either, so the set of GSP_* names bin/gsp reads is exactly what it was.
+retro_report() {   # retro_report <since> <ledger> <kind> <value> <dash-rows>
+  # The scope DEFAULTS to `sessions` with no ids, which resolves to the
+  # predicate `0`: a caller that names no scope counts nothing rather
+  # than counting the host. FR-009 fails closed in the one direction
+  # that cannot mis-attribute a call.
+  local since=$1 ledger=$2 skind=${3:-sessions} sval=${4:-} dash=${5:-0}
   echo "== recipes invoked this command (from the gsp run ledger) =="
   if [[ -s $ledger ]]; then
     printf '%-22s %-34s %-10s %6s\n' recipe rung result secs
@@ -6537,20 +7323,54 @@ retro_report() {   # retro_report <since-epoch> <ledger> -> report on stdout
     echo "  (none)"
   fi
   echo
-  GSP_RETRO_SINCE="$since" python3 - <<'PYEOF'
-import os, sqlite3, json, collections
+  GSP_RETRO_SINCE="$since" python3 - "$skind" "$sval" "$dash" <<'PYEOF'
+import os, sqlite3, json, collections, sys
 since = int(os.environ["GSP_RETRO_SINCE"])
+kind, val, dash = sys.argv[1], sys.argv[2], sys.argv[3]
 db = os.environ.get("GOOSE_SESSIONS_DB") or os.path.expanduser(
     "~/.local/share/goose/sessions/sessions.db")
 try:
     c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
 except Exception as e:
     print(f"== token usage ==\n  (sessions db unreadable: {e})"); raise SystemExit
-rows = list(c.execute("""
-  select model, count(*), sum(input_tokens), sum(output_tokens), sum(cost)
-  from usage_ledger where created_timestamp >= ?
-  group by model order by sum(coalesce(input_tokens,0)) desc""", (since,)))
+
+
+def scope(column):
+    """FR-009: the SQL predicate that keeps this repository's calls.
+
+    `column` is the session-id column of the table being filtered, so
+    one definition of "belongs to this repository" serves the token
+    table and the tool census alike. An empty session set yields the
+    predicate `0`: a command that created no recorded session counted
+    nothing, which is not the same fact as counting everything.
+    """
+    if kind == "sessions":
+        try:
+            with open(val, encoding="utf-8") as fh:
+                ids = [line.strip() for line in fh if line.strip()]
+        except OSError:
+            ids = []
+        if not ids:
+            return "0", [], "0 session(s) recorded by this command's ledger"
+        marks = ",".join("?" * len(ids))
+        return (f"{column} in ({marks})", list(ids),
+                f"{len(ids)} session(s) recorded by this command's ledger")
+    root = val.rstrip("/")
+    return (f"{column} in (select id from sessions"
+            "  where working_dir = ? or working_dir like ?)",
+            [root, root + "/%"],
+            f"sessions whose working_dir is {root or '(unset)'} or under it")
+
+
+where, params, said = scope("u.session_id")
+rows = list(c.execute(f"""
+  select u.model, count(*), sum(u.input_tokens), sum(u.output_tokens),
+         sum(u.cost)
+  from usage_ledger u where u.created_timestamp >= ? and {where}
+  group by u.model order by sum(coalesce(u.input_tokens,0)) desc""",
+                      [since] + params))
 print("== token usage in this command's window (authoritative) ==")
+print(f"  scope (ENS-GSP-JUDGE-001 FR-009): {said}")
 if not rows:
     print("  (no model calls recorded)")
 else:
@@ -6564,9 +7384,29 @@ else:
     if ti: print(f"\n  input:output ratio {ti/max(to,1):.0f}:1"
                  "   (a high ratio means context is being re-sent, not generated)")
 
+# FR-009: the unattributed line. One line, printed whether or not it is
+# zero, because "no unattributable calls" and "nobody checked" are
+# different facts and the second one used to look like the first. These
+# rows are NEVER added to the table above.
+try:
+    unres = c.execute(
+        "select count(*) from usage_ledger u"
+        " left join sessions s on s.id = u.session_id"
+        " where u.created_timestamp >= ?"
+        "   and (s.id is null or s.working_dir is null"
+        "        or trim(s.working_dir) = '')", (since,)).fetchone()[0]
+except Exception:
+    unres = "?"
+print(f"\n  unattributed: {unres} call(s) in this window resolve to no"
+      f" working directory, and {dash} run-ledger row(s) carry no session."
+      "\n  They are counted here and attributed to no repository (FR-009).")
+
 tools = collections.Counter(); shells = collections.Counter(); nbig = 0
+mwhere, mparams, _said = scope("m.session_id")
 for cj, in c.execute(
-        "select content_json from messages where created_timestamp >= ?", (since,)):
+        "select m.content_json from messages m"
+        f" where m.created_timestamp >= ? and {mwhere}",
+        [since] + mparams):
     try: items = json.loads(cj)
     except Exception: continue
     if isinstance(items, dict): items = [items]
@@ -6590,6 +7430,92 @@ print("\n== repeated identical shell commands (re-run = wasted context) ==")
 if not rep: print("  (none repeated)")
 for cmd, n in rep:
     print(f"  {n}x  {cmd[:160]}")
+PYEOF
+}
+
+# ENS-GSP-JUDGE-001 §5.4 / FR-010: the SECOND of the two things the
+# retrospective model receives, and the only one that is not the
+# deterministic report. Nothing else reaches it.
+#
+# It is a digest of the goose session transcripts for the same sessions the
+# report's token table counts - the `messages` rows retro_report already
+# reads, scoped the same way - and it is assembled BY CODE, so what the model
+# gets is still measurement rather than prose it has to re-read and summarise
+# a second time. Deterministic by construction: ordered by session, then by
+# the message timestamp, then by row id, with one role-tagged, length-capped
+# line per message, so two runs over one window render byte-identically.
+#
+# Size is deliberately not bounded here. do_retro assembles the report first
+# and lets this fill what the budget leaves, cutting this and never the
+# report (FR-010), so the cut belongs where the budget is known.
+retro_digest() {   # retro_digest <since-epoch> <kind> <value>
+  local since=$1 skind=${2:-sessions} sval=${3:-}
+  GSP_RETRO_SINCE="$since" python3 - "$skind" "$sval" <<'PYEOF'
+import os, sqlite3, json, sys
+since = int(os.environ["GSP_RETRO_SINCE"])
+kind, val = sys.argv[1], sys.argv[2]
+db = os.environ.get("GOOSE_SESSIONS_DB") or os.path.expanduser(
+    "~/.local/share/goose/sessions/sessions.db")
+try:
+    c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+except Exception:
+    raise SystemExit
+if kind == "sessions":
+    try:
+        with open(val, encoding="utf-8") as fh:
+            ids = [line.strip() for line in fh if line.strip()]
+    except OSError:
+        ids = []
+    if not ids:
+        raise SystemExit
+    where, params = ("m.session_id in (%s)" % ",".join("?" * len(ids)),
+                     list(ids))
+else:
+    root = val.rstrip("/")
+    where = ("m.session_id in (select id from sessions"
+             " where working_dir = ? or working_dir like ?)")
+    params = [root, root + "/%"]
+
+
+def text_of(content_json):
+    """Whatever TEXT a message holds, as one line, or ''.
+
+    Tool requests and responses are already counted by the report's own
+    census, so this takes the prose: what was asked and what was said.
+    """
+    try:
+        items = json.loads(content_json)
+    except Exception:
+        return ""
+    if isinstance(items, dict):
+        items = [items]
+    out = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        t = it.get("text")
+        if isinstance(t, str) and t.strip():
+            out.append(t.strip())
+    return " ".join(" ".join(out).split())
+
+
+rows = list(c.execute(
+    "select m.session_id, m.role, m.content_json from messages m"
+    " where m.created_timestamp >= ? and " + where +
+    " order by m.session_id, m.created_timestamp, m.id", [since] + params))
+print("== session transcript digest (assembled by code, not by a model) ==")
+if not rows:
+    print("  (no messages recorded for this repository's sessions)")
+    raise SystemExit
+seen = None
+for sid, role, cj in rows:
+    if sid != seen:
+        seen = sid
+        print(f"\n-- session {sid} --")
+    body = text_of(cj)
+    if not body:
+        continue
+    print(f"  {(role or '?'):<9} {len(body):>7}B  {body[:400]}")
 PYEOF
 }
 
@@ -6629,9 +7555,27 @@ retro_ledger_append() {   # retro_ledger_append <ledger> <cmd> <run-ledger>
 
 # Run the retrospective for a finished command. Never fatal: a retro that
 # cannot run must not fail the work that already succeeded.
-do_retro() {   # do_retro <label> <since-epoch> <ledger>
-  local label=$1 since=$2 ledger=$3 rpt out handed cap bytes st=0
+do_retro() {   # do_retro <label> <since-epoch> <ledger> [<kind> <value>]
+  local label=$1 since=$2 ledger=$3 skind=${4:-sessions} sval=${5:-}
+  local rpt out dgst handed cap bytes dbytes st=0 dash=0 ids="" raw=""
   out="$RETRO_DIR/${label}.md"
+  # ENS-GSP-JUDGE-001 FR-009: the per-command form's scope is the set of
+  # session ids ITS OWN run ledger recorded - the session column of
+  # ENS-GSP-TELE-001 FR-015's row, which is column 11 - plus the count
+  # of rows that carry none. A pre-FR-015 row reads `-` there, and it is
+  # counted on the report's unattributed line rather than folded into a
+  # repository nobody can show it belongs to.
+  if [[ $skind == sessions ]]; then
+    ids=$(mktemp "${TMPDIR:-/tmp}/gsp-retro-ids.XXXXXX")
+    if [[ -s $ledger ]]; then
+      raw=$(awk -F'\t' '{print (NF >= 11 && $11 != "" ? $11 : "-")}' \
+              "$ledger" 2>/dev/null) || raw=""
+      dash=$(printf '%s\n' "$raw" | grep -cxF -- '-' || true)
+      printf '%s\n' "$raw" | grep -vxF -- '-' | sort -u > "$ids" || true
+    fi
+    [[ $dash =~ ^[0-9]+$ ]] || dash=0
+    sval=$ids
+  fi
   # ENS-GSP-TELE-001 FR-024. retro_report costs no model call, no token
   # and no network, so its table is the one artefact a retrospective can
   # always leave: it is written under $RETRO_DIR beside the summary the
@@ -6639,28 +7583,75 @@ do_retro() {   # do_retro <label> <since-epoch> <ledger>
   # it went to a temporary that was deleted on the way out, so a retro
   # whose model said nothing (#230) left a terminal line and no file.
   rpt="$RETRO_DIR/${label}.report"
-  retro_report "$since" "$ledger" > "$rpt" 2>/dev/null || true
+  retro_report "$since" "$ledger" "$skind" "$sval" "$dash" \
+    > "$rpt" 2>/dev/null || true
   note "retrospective report: $rpt"
   note "retrospective: $out"
-  # FR-024. granite-agent runs at num_ctx 16384 and `gsp retro 720`'s
-  # report ran 166228 bytes - about 50000 tokens, three times that
-  # window - which is what an answer of "please resend your message"
-  # looks like from the inside. So the copy that crosses the window is
-  # capped, before the call is made; the whole report stays at $rpt.
-  # The notice goes first and the pipeline is cut as a whole, so what
-  # the model receives is never more than $cap bytes in total.
-  cap=${GSP_RETRO_REPORT_BYTES:-20000}
-  [[ $cap =~ ^[0-9]+$ ]] || cap=20000
+  # §5.4: the transcript digest, the only other thing the model is given.
+  # A temporary and not an artefact under $RETRO_DIR: the report is what
+  # ENS-GSP-TELE-001 FR-024 keeps, and the digest is a rendering of
+  # sessions.db that sessions.db still holds.
+  dgst=$(mktemp "${TMPDIR:-/tmp}/gsp-retro-dig.XXXXXX")
+  retro_digest "$since" "$skind" "$sval" > "$dgst" 2>/dev/null || true
+  # ENS-GSP-JUDGE-001 FR-010: ONE budget governs the whole hand-off, and
+  # it is the existing GSP_RETRO_REPORT_BYTES - no second environment
+  # name is introduced. Its default rises from 20,000 to 120,000: the
+  # 20,000 was sized for granite-agent's num_ctx 16384 (FR-024), and
+  # §5.3 has taken the judging roles off that rung. It bit exactly once
+  # in 307 reports, the per-command report's median being 892 bytes and
+  # its p90 1,384, so it never explained the 773 failures of §2.1 - the
+  # per-command retro was handed about 892 bytes of fact and still could
+  # not summarise them.
+  #
+  # Order matters and is specified: the report is assembled FIRST and
+  # the digest fills what remains, so a large report can never be
+  # crowded out by transcript text, and when the total would exceed the
+  # budget the DIGEST is what gets cut. A report that alone exceeds the
+  # budget therefore leaves no digest at all. The notice goes first and
+  # the pipeline is cut as a whole, so what the model receives is never
+  # more than $cap bytes in total. The whole report stays at $rpt either
+  # way (ENS-GSP-TELE-001 FR-024).
+  #
+  # Cutting the three parts as ONE pipeline is what makes "digest first"
+  # exact rather than approximate: the first $cap bytes of
+  # notice-then-report-then-digest spend nothing on the digest until the
+  # notice and the report are both through, so the digest is always the
+  # first thing short and the report loses a byte only once notice plus
+  # report cannot fit at all. Reserving the notice's bytes up front and
+  # cutting each part separately computes the same bytes (round 1 F3,
+  # checked over every size combination) - what no arrangement can do is
+  # hand the report WHOLE at that boundary, because the notice is itself
+  # part of the hand-off and the budget is a MUST NOT exceed. So the
+  # notice states THAT rule and not a whole report (round 3 F3, which
+  # read the older wording - "the report is given whole" - as a promise
+  # the boundary breaks; it was, so the sentence is gone rather than the
+  # pipeline, which the prescribed reservation would have left computing
+  # these same bytes). The `note` below states both figures on stderr
+  # whatever the cut, and the untruncated report is always at $rpt.
+  cap=${GSP_RETRO_REPORT_BYTES:-120000}
+  [[ $cap =~ ^[0-9]+$ ]] || cap=120000
   handed=$rpt
   bytes=$(wc -c < "$rpt" 2>/dev/null) || bytes=0
   [[ $bytes =~ ^[0-9]+$ ]] || bytes=0
-  if (( bytes > cap )); then
+  dbytes=$(wc -c < "$dgst" 2>/dev/null) || dbytes=0
+  [[ $dbytes =~ ^[0-9]+$ ]] || dbytes=0
+  if (( bytes > cap || dbytes > 0 )); then
     handed=$(mktemp "${TMPDIR:-/tmp}/gsp-retro.XXXXXX")
-    { printf 'NOTE: the first %s bytes of a %s-byte report.\n' \
-        "$cap" "$bytes"
-      printf 'The whole report is on disk at %s.\n\n' "$rpt"
-      cat "$rpt"; } 2>/dev/null | head -c "$cap" > "$handed" || true
-    note "the report is ${bytes}B; the retro is handed its first ${cap}B"
+    { if (( bytes + dbytes > cap )); then
+        printf 'NOTE: the first %s bytes of a %s-byte report' \
+          "$cap" "$bytes"
+        printf ' and a %s-byte transcript digest.\n' "$dbytes"
+        printf 'The digest is cut first and whole; the report only once\n'
+        printf 'this notice and the report alone exceed the budget.\n'
+        printf 'The whole report is on disk at %s.\n\n' "$rpt"
+      fi
+      cat "$rpt"
+      if (( dbytes > 0 )); then cat "$dgst"; fi; } 2>/dev/null \
+      | head -c "$cap" > "$handed" || true
+    if (( bytes + dbytes > cap )); then
+      note "the report is ${bytes}B and the digest ${dbytes}B; the retro" \
+           "is handed ${cap}B, report first"
+    fi
   fi
   # The report goes by PATH, never inlined: goose renders parameters into the
   # recipe before parsing it as YAML, so a multi-line report breaks the block
@@ -6687,6 +7678,10 @@ do_retro() {   # do_retro <label> <since-epoch> <ledger>
     incident retro "$label" fail "the retro recipe did not complete"
   fi
   [[ $handed == "$rpt" ]] || command rm -f "$handed"
+  # The two temporaries this unit added. The report under $RETRO_DIR is
+  # the artefact and is never one of them.
+  [[ -z $dgst ]] || command rm -f "$dgst"
+  [[ -z $ids ]] || command rm -f "$ids"
 }
 
 # ENS-GSP-SKEPTIC-001 FR-007: the lock-clone-clean-detach block,
@@ -7079,7 +8074,10 @@ gsp_exit_retro() {
   # code put them, which is why `$CACHE/retro/ledger.tsv` had not been
   # written in five weeks while 737 orphan run ledgers piled up.
   if [[ ${GSP_RETRO:-0} == 1 ]]; then
-    do_retro "${cmd}-${GSP_RUN_ID}" "$GSP_RUN_START" "$RUN_LEDGER" || true
+    # ENS-GSP-JUDGE-001 FR-009: the per-command form, scoped by the
+    # session ids this command's own run ledger recorded.
+    do_retro "${cmd}-${GSP_RUN_ID}" "$GSP_RUN_START" "$RUN_LEDGER" \
+      sessions || true
   fi
   # Keep the rows before dropping the per-run file, so a later `gsp retro
   # <hours>` can still attribute tokens per recipe. Without this the window
@@ -7097,6 +8095,32 @@ gsp_exit_retro() {
 }
 [[ -n $cmd ]] && trap gsp_exit_retro EXIT
 case "$cmd" in
+
+waiting)
+  # ENS-GSP-OWNER-001 §6, FR-007..FR-009: one digest over every PR
+  # GitHub currently reports open, one row per PR whose derived state is
+  # the owner-wait state, oldest current wait first. Local and free - no
+  # model call, no write to any PR, no merge (FR-012) - and it adds no
+  # store: every value is derived per invocation (FR-011).
+  subcmd_help waiting "${1:-}"
+  [[ $# -eq 0 ]] || die "usage: gsp waiting   (got: $*)"
+  [[ -n ${OWNER_LIB:-} ]] || die "libexec/gsp-owner is missing"
+  [[ -n ${DECIDE_LIB:-} && -r ${DECIDE_LIB:-} ]] \
+    || die "libexec/gsp-decide is missing"
+  wait_ev=$(mktemp "${TMPDIR:-/tmp}/gsp-waiting.XXXXXX")
+  printf '[' > "$wait_ev"
+  wait_first=1
+  while IFS=$'\t' read -r wn wcreated wurl wtitle; do
+    [[ -n $wn ]] || continue
+    (( wait_first )) || printf ',' >> "$wait_ev"
+    wait_first=0
+    owner_evidence "$wn" "$wcreated" "$wurl" "$wtitle" >> "$wait_ev"
+  done <<<"$(owner_pr_list | sort -k1,1n)"
+  printf ']' >> "$wait_ev"
+  python3 "$OWNER_LIB" digest --evidence "$wait_ev"
+  command rm -f "$wait_ev"
+  exit 0
+  ;;
 
 retro)
   # A retrospective over an arbitrary window, independent of any one command.
@@ -7124,7 +8148,14 @@ retro)
   else
     for f in "$CACHE"/run-*.ledger; do [[ -e $f ]] && cat "$f" >> "$led"; done
   fi
-  do_retro "manual-${hours}h-$(date +%Y%m%d-%H%M%S)" "$since" "$led"
+  # ENS-GSP-JUDGE-001 FR-009: the aggregate form cannot scope by session
+  # - the rolling ledger is reduced to the six columns retro_report
+  # reads above and the session column is not among them - so it scopes
+  # by `sessions.working_dir` resolving under this repository's root,
+  # which is what $MAIN names. Before this it scoped by time alone and
+  # counted both repositories' calls as one (§2.2).
+  do_retro "manual-${hours}h-$(date +%Y%m%d-%H%M%S)" "$since" "$led" \
+    workdir "$MAIN"
   command rm -f "$led"
   ;;
 
@@ -7457,6 +8488,13 @@ probe)
     fi
     exit 0
   fi
+  # FR-032: asked at profile-authoring time, not at call time - which is
+  # why it refuses rather than warns. No probe runs and no model is
+  # called: this reads the persisted count alone.
+  if [[ ${1:-} == lint ]]; then
+    lint_rc=0; circuit_lint || lint_rc=$?
+    exit "$lint_rc"
+  fi
   printf '%-16s %-24s %-12s %s\n' PROVIDER MODEL STATUS CIRCUIT
   # One read of providers.json for the whole table, so the column cannot
   # shift underneath the rows while the probes run.
@@ -7582,7 +8620,13 @@ fallbacks)
   # trailing field to `ver`, so the version cell would have rendered
   # `2.3.0<TAB>...` the moment column 7 existed. A pre-change six-field
   # row leaves PR and ROUND empty, and both render as the unknown marker.
-  fb_cols=(ts rec rung cls st ver rid rcmd pr rnd sess xtra)
+  # FR-030: the per-call six are named here too, so the same trap stays
+  # shut one widening later. A three-generation file - a 6-field row, an
+  # 11-field row and a 17-field row in one log - renders row for row:
+  # every column this listing prints is read by its own name, and a
+  # column a row does not carry is empty and renders as the marker.
+  fb_cols=(ts rec rung cls st ver rid rcmd pr rnd sess
+           tin tout tcr tcw tcost tbasis xtra)
   printf '%-20s %-13s %-27s %-11s %-10s %-5s %s\n' \
     WHEN RECIPE RUNG RESULT RECIPE-VER PR ROUND
   tail -n "$n" "$FB_LOG" \
@@ -8045,10 +9089,84 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   # instead of step 2's full paginated inline-comment fetch. No case file
   # means no block, and the recipe falls back to the fetch, which is why
   # round 1 behaves exactly as it always has.
+  # FR-026 (v1.0.8): from round 2 on the reviewer is also handed the fix
+  # diff since the head the last posted round reviewed, and asked to mark
+  # each open id ADDRESSED or NOT ADDRESSED against it rather than write
+  # a fresh finding for the same thing. The diff is a SIZE signal too:
+  # past GSP_CASE_SCOPED_DIFF_LIMIT changed lines the fixer moved enough
+  # of the PR that a narrow check cannot be trusted, and today's full
+  # round runs unchanged. The `.scope` file beside the round file is this
+  # round's own record of what it was scoped to - `gsp-case build` reads
+  # it back during the replay, which is how FR-027's deferral stays
+  # deterministic and model-free (FR-002).
+  fix_diff=""; scope_src=""; scope_f="$CACHE/pr$pr-round$r.scope"
+  rm -f "$scope_f"
+  sdlimit=${GSP_CASE_SCOPED_DIFF_LIMIT:-$CASE_SCOPED_DIFF_LIMIT_DEFAULT}
+  [[ $sdlimit =~ ^[0-9]+$ ]] || die "GSP_CASE_SCOPED_DIFF_LIMIT must be a
+     non-negative integer (0 = never scope a round); got '$sdlimit'"
+  # The recipe test is FR-026's own scope: it names `recipes/
+  # pr-review.yaml`'s step 2/3 text, and no other reviewer recipe
+  # carries that instruction - the amendment variant reviews a
+  # cumulative delta since the last READY ack (ENS-GSP-AMEND-001), and
+  # the spec-side recipes are out of this unit's reach (§5). Handing a
+  # parameter to a recipe with nothing to read it is not a widening.
+  if (( r >= 2 && sdlimit > 0 )) && [[ $review_recipe == pr-review \
+        && -n $prev_sha ]] \
+     && git -C "$REVIEW" cat-file -e "$prev_sha^{commit}" 2>/dev/null; then
+    sd_stat=$(git -C "$REVIEW" diff --shortstat "$prev_sha..HEAD" \
+                2>/dev/null) || sd_stat=""
+    # `--shortstat` is FR-026's own measure. Parsed with awk rather
+    # than a grep pipeline because an empty diff makes grep exit 1,
+    # which under `set -e` would abort the round rather than read as
+    # "nothing changed" (which is what it is).
+    sd_lines=$(awk '{ i = 0; d = 0
+                      for (k = 2; k <= NF; k++) {
+                        if ($k ~ /^insertion/) i = $(k - 1)
+                        if ($k ~ /^deletion/)  d = $(k - 1) }
+                      print i + d }' <<<"$sd_stat")
+    [[ $sd_lines =~ ^[0-9]+$ ]] || sd_lines=0
+    if (( sd_lines > 0 && sd_lines <= sdlimit )); then
+      scope_src=$(git -C "$REVIEW" diff --name-only "$prev_sha..HEAD")
+      fix_diff=$(git -C "$REVIEW" diff "$prev_sha..HEAD" 2>/dev/null)
+    elif (( sd_lines > sdlimit )); then
+      note "fix diff is $sd_lines changed line(s), over the" \
+           "$sdlimit-line limit - running a full round (FR-026)"
+    fi
+  fi
   prior=""
-  (( r >= 2 )) && prior=$(case_prior "$pr")
+  if (( r >= 2 )); then
+    prior=$(case_prior "$pr")
+    # FR-028: a scoped round is handed neither a `fixed` nor a `wontfix`
+    # id, so a settled finding cannot be re-litigated through FR-026's
+    # own ADDRESSED/NOT-ADDRESSED channel. With nothing left in the
+    # scoped feed there is no id to mark either way, so the round falls
+    # back to FR-008's own unchanged feed and is not scoped at all.
+    if [[ -n $fix_diff ]]; then
+      sprior=$(case_prior "$pr" --scoped)
+      if [[ -n $sprior ]]; then prior=$sprior; else fix_diff=""; fi
+    fi
+  fi
+  # Counted before the diff is appended below, so the line still reports
+  # unsettled ITEMS and not diff lines.
   [[ -n $prior ]] \
     && note "prior findings: $(grep -c . <<<"$prior") unsettled item(s)"
+  # FR-026: the diff rides in FR-008's own feed - §3's "round >= 2 input
+  # contract" - rather than in a parameter of its own. recipes/
+  # pr-review.yaml sits exactly on ENS-GSP-PROSE-001 FR-011's 300-line
+  # ceiling, and a 14th parameter would also pull the amendment recipe in
+  # through ENS-GSP-AMEND-001 FR-009's parity rule, which §3 keeps out of
+  # this unit; the reviewer's instruction keys off the section heading.
+  # The `.scope` file is written HERE, once the round really is scoped,
+  # because `gsp-case build` reads it back as the record of what this
+  # round was asked about (FR-027's deferral, FR-002's determinism).
+  if [[ -n $fix_diff ]]; then
+    printf '%s\n' "$scope_src" > "$scope_f"
+    prior+=$'\n\n'"FIX DIFF since ${prev_sha:0:12} (ENS-GSP-CONT-001"
+    prior+=" FR-026; this round is scoped to it):"$'\n'"$fix_diff"
+    note "convergence-scoped round: $sd_lines changed line(s) since" \
+         "${prev_sha:0:8} (limit $sdlimit) - the reviewer marks each" \
+         "open id ADDRESSED or NOT ADDRESSED (FR-026)"
+  fi
   # Shell fetches, model digests: the clauses and decisions the body names are
   # resolved from the index here and handed over, so the reviewer never greps.
   body_f=$(pr_body_file "$pr")
@@ -8225,6 +9343,18 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
         "$notrun_att" "$CACHE/pr$pr-round$r.failed.log" \
         "the reviewer produced no valid verdict JSON (FR-011).$keep"
     fi
+    # FR-022: screen each BLOCKER/MAJOR's own citation before FR-012
+    # reads the round. Advisory too: a diff gsp cannot read leaves the
+    # round exactly as the model wrote it.
+    if python3 "$VERDICT_LIB" citations "$json_out" --repo "$REPO" \
+         --pr "$pr" --head "$head_sha" --repo-dir "$REVIEW" \
+         > "$json_out.checked" 2>/dev/null; then
+      mv "$json_out.checked" "$json_out"
+    else
+      rm -f "$json_out.checked"
+      note "$review_recipe round $r pr#$pr: the reviewed diff could not" \
+           "be read - no citation was checked (FR-022)"
+    fi
     # FR-012: advisory only - logged for visibility, never a halt and
     # never an override of the model's own stated verdict.
     if [[ $(python3 "$VERDICT_LIB" mismatch "$json_out") == 1 ]]; then
@@ -8352,6 +9482,21 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
     fi
   fi
   note "findings -> $out (full trace: $raw)"
+  # FR-002/FR-007: the round succeeded, so the case file is rebuilt from it -
+  # local round files plus one `gh` call, no model. BEFORE post_review, not
+  # after: FR-032's READY comment names this PR's deferred entries, and the
+  # `gsp_case ledger` call that renders them reads the PERSISTED case file.
+  # Rebuilt after the post, that read could only ever return the previous
+  # round's ledger, so a deferral FR-027 recorded out of THIS round's own
+  # findings reached the comment one round late - and never at all on the
+  # round that reached READY, which is the one the owner reads.
+  # FR-007 is unchanged by the order: $rh is the head this round reviewed,
+  # the same value `reviewed_head()` reads back from the marker written
+  # above and the same value the builder's own offline fallback takes from
+  # that marker - a second reader of a fact GitHub already holds, never a
+  # new source of it. `reviewed_head()` still answers for the path where
+  # `current_head` could not and $rh is empty.
+  case_build "$pr" "${rh:-$(reviewed_head "$pr" 2>/dev/null || true)}"
   if [[ ${GSP_NO_POST:-0} == 1 ]]; then
     note "GSP_NO_POST=1 - not posting. Post later with: gsp post $pr $out"
   else
@@ -8362,11 +9507,6 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
      Then resume the workflow; do not re-run the completed review."
     fi
   fi
-  # FR-002/FR-007: the round succeeded, so the case file is rebuilt from it -
-  # local round files plus one `gh` call, no model. FR-007's last_reviewed_sha
-  # is `reviewed_head()`'s own value: the case file is a second reader of a
-  # fact GitHub already holds, never a new source of it.
-  case_build "$pr" "$(reviewed_head "$pr" 2>/dev/null || true)"
   cat "$out"
   ;;
 
@@ -8572,26 +9712,13 @@ print(len(json.load(sys.stdin).get("skeptic") or []))' <<<"$decide_json")
   fi
   SPEC_ROOT=$decide_root
   decide_lines=""; decide_open=0
-  if [[ -s $decide_body ]]; then
-    while IFS= read -r decide_line; do
-      [[ -n $decide_line ]] || continue
-      decide_raw=$(sed -nE 's/.*state=([A-Za-z]+).*/\1/p' <<<"$decide_line")
-      if [[ -z $decide_raw && $decide_line == id:* ]]; then
-        # A decision resolved to a specs/**/decisions record prints its
-        # header block, not a register row's `state=` line, so its own
-        # `status:` cell is the state here - read from the index under
-        # the id that line names. Without this the record's line carries
-        # no state at all and `decision_is_open ""` counts a
-        # `status: accepted` record as open.
-        decide_raw=$(record_state "${decide_line#id: }")
-        decide_line+=" state=${decide_raw:-unstated}"
-      fi
-      decide_lines+="$decide_line"$'\n'
-      if decision_is_open "$decide_raw"; then
-        decide_open=$((decide_open + 1))
-      fi
-    done <<<"$(decisions_for_body "$decide_body" 2>/dev/null || true)"
-  fi
+  while IFS=$'\t' read -r _ decide_state decide_line; do
+    [[ -n $decide_line ]] || continue
+    decide_lines+="$decide_line"$'\n'
+    if [[ $decide_state == true ]]; then
+      decide_open=$((decide_open + 1))
+    fi
+  done <<<"$(decision_open_ids "$decide_body")"
   SPEC_ROOT=""
   if [[ $owner_count -eq 0 && $decide_open -eq 0 \
         && $skeptic_count -eq 0 ]]; then
@@ -9665,9 +10792,7 @@ paraphrase)
   # (OD-GSP-SPECQ-001-005). A document that states no id falls back to
   # `pr<N>` for the PR form and to the file's base name for the other.
   pdocid=$(printf '%s\n' "$pdoc" | spec_id_of)
-  pslug=$(printf '%s' "${pdocid:-$pfall}" | tr '[:upper:]' '[:lower:]' \
-          | tr -cs 'a-z0-9' '-' | sed 's/^-*//;s/-*$//' | cut -c1-40)
-  pout="$CACHE/paraphrase-$pslug.md"
+  pout=$(paraphrase_out "$pdoc" "$pfall")
   note "paraphrase: $pf${pdocid:+ ($pdocid)} -> $pout"
   # FR-017 item 3: the WRAPPER writes the file, the agent cannot. The
   # recipe has no tools and therefore no `outfile` parameter, so this is
@@ -10636,6 +11761,57 @@ specreview)
   [[ -n ${GSP_SPEC_REVIEW_MODEL:-${GSP_REVIEW_MODEL:-}} ]] \
     && _sr+=(--model "${GSP_SPEC_REVIEW_MODEL:-$GSP_REVIEW_MODEL}")
   quota_lane_gate spec-review "${_sr[@]}" --tag "pr${1:-}"
+  # ENS-GSP-SPECQ-001 §6.11, the comprehension-first trial round.
+  #
+  # FR-026: one variable, and `1` is the only value that turns it on.
+  # Unset is the default and the silence ENS-WORKFLOW-001 §2.4 keeps for
+  # a seam nothing here writes a default for - the way GSP_RETRO and
+  # GSP_SKEPTIC are read. There is no flag and no second name.
+  #
+  # FR-027: it runs HERE, inside this arm and before the `exec` below,
+  # for the reason FR-003 and ENS-GSP-QUOTA-001 FR-010 put a halt before
+  # setup - this arm sees the PR argument before `review` does, so the
+  # step precedes every clone, worktree and round. It sits after the
+  # lane gate above because a lane whose rungs are all spent must not
+  # pay for a read it cannot follow with a round either.
+  #
+  # FR-028: the step is a CALL to `gsp paraphrase`, not a second recipe
+  # and not a change to one (§7), so it inherits FR-018 whole: no
+  # post_review, no GitHub write but the read-only `pr view --json
+  # files` below and the arm's own, and a round counted by neither
+  # review_rounds_posted nor rounds_done. At most one call per DOCUMENT,
+  # enforced by the file FR-017 item 2 already writes and nothing
+  # deletes (OD-GSP-SPECQ-001-005): round 1 writes it, and every later
+  # round - of this lane or `gsp specloop`'s - finds it and execs
+  # straight through.
+  if [[ ${GSP_SPECQ_COMPREHENSION_FIRST:-} == 1 ]]; then
+    cfrel=$(gh pr view "$1" --repo "$REPO" --json files \
+              --jq '.files[].path' 2>/dev/null | governing_specs | head -1) \
+      || true
+    cfout=""
+    if [[ -n ${cfrel:-} ]] && cffile=$(resolve_spec "$cfrel" 2>/dev/null); then
+      cfout=$(paraphrase_out "$(cat "$cffile")" "pr$1")
+    fi
+    # A PR whose diff carries no governing document, or one this
+    # worktree cannot resolve, has nothing to paraphrase: the arm execs
+    # exactly as it does with the variable unset. This unit adds a
+    # caller; it refuses no review (§3).
+    if [[ -n $cfout && ! -e $cfout ]]; then
+      note "comprehension-first: reading $cfrel before round 1 (FR-027)"
+      "$0" paraphrase "$1"
+      # The path on stdout is this invocation's own last line, named
+      # from the path the GATE computed rather than read back off the
+      # child, so the two agreeing is visible: the arm prints the same
+      # line twice, and a slug that drifted would print two. The next
+      # step is named rather than left to be guessed - round 1 itself is
+      # the re-run, and the file now exists, so the check above cannot
+      # fire for this document again.
+      printf '%s\n' "$cfout"
+      note "fix what it found with 'gsp specpr', or re-run" \
+           "'gsp specreview $1' to proceed to round 1."
+      exit 0
+    fi
+  fi
   # ENS-GSP-FREEZE-001 §5.3: the specification side, where editing
   # `specs/` is the point, so guard 1 does not run here. This arm owns
   # no guard call to omit - it `exec`s the `review` arm, which does own
@@ -11546,23 +12722,72 @@ clean)
     rm -f "$CACHE/skeptic"/pr"$1"-* "$CACHE/skeptic/pr$1.runs" \
           "$CACHE/skeptic-pr$1".*
   else
-    for d in "$REVIEWS"/review-pr*; do
-      [[ -d $d ]] || continue
-      n=${d##*review-pr}
-      if [[ $(gh pr view "$n" --repo "$REPO" --json state -q .state 2>/dev/null) == OPEN ]]; then
-        note "keeping $d (#$n still open)"
-      else
-        rm -rf "$d"; note "removed $d (#$n not open)"
-        # §4.3 live defect: `clean <pr>` above already drops this PR's
-        # head-resolved specs/ trees, but the no-argument sweep did not -
-        # so every closed PR left its headroot-pr<N>-<sha12> dirs in
-        # $CACHE forever, one per reviewed head, and nothing ever
-        # collected them. Same removal, same reasoning: an inert cache of
-        # a tree git still has.
-        rm -rf "$CACHE"/headroot-pr"$n"-*
-      fi
-    done
+    # ENS-GSP-ISO-001 FR-002: the per-lane CLAUDE_CONFIG_DIR trees. Two
+    # entries gsp made - a credential symlink and a settings file - plus
+    # whatever `claude` itself wrote beside them, all of it rebuilt by
+    # the next claude-acp rung that needs it. Keyed by a lane's working
+    # directory and never by a PR, so neither `clean <pr>` nor any
+    # class sweep was ever going to find them, and a worktree that has
+    # been removed leaves its directory here forever.
+    if [[ -d "$CACHE/lane-config" ]]; then
+      rm -rf "$CACHE/lane-config"
+      note "removed $CACHE/lane-config (lane config dirs)"
+    fi
+    # §4.5 FR-019: the bare sweep used to be one `gh pr view` per clone
+    # and an unconditional `rm -rf` for anything not OPEN - which would
+    # have destroyed a dirty clone, and did not wait for the PR to be
+    # past GSP_CLEAN_STALE_HOURS. It now calls the SAME selection
+    # `gsp doctor --fix` calls, so the two can never disagree about
+    # which clone is a zombie. Every kept clone is still named, with
+    # the condition that saved it.
+    [[ -n ${DOCTOR_LIB:-} && -r ${DOCTOR_LIB:-} ]] \
+      || die "libexec/gsp-doctor is not installed - run
+     'sync-goose-config --install' (INSTALL.md)"
+    swept_prs=$(mktemp "${TMPDIR:-/tmp}/gsp-clean-clones.XXXXXX")
+    python3 "$DOCTOR_LIB" clones --repo "$REPO" --reviews "$REVIEWS" \
+      --cockpit "${COCKPIT_LIB:-}" --fix > "$swept_prs"
+    while IFS= read -r n; do
+      [[ -n $n ]] || continue
+      # §4.3 live defect: `clean <pr>` above already drops this PR's
+      # head-resolved specs/ trees, but the no-argument sweep did not -
+      # so every closed PR left its headroot-pr<N>-<sha12> dirs in
+      # $CACHE forever, one per reviewed head, and nothing ever
+      # collected them. Same removal, same reasoning: an inert cache of
+      # a tree git still has.
+      rm -rf "$CACHE"/headroot-pr"$n"-*
+    done < "$swept_prs"
+    rm -f "$swept_prs"
   fi
+  ;;
+
+doctor)
+  # §4.5 FR-016: the read-only reaper. The no-flag form prints the
+  # five headings and removes nothing; --fix performs exactly the
+  # removals that same report would have listed (FR-023). Any other
+  # argument is a usage error, never a silent pass-through.
+  #
+  # Every judgement is the helper's (H-02): this arm resolves the four
+  # paths the helper needs and prints nothing of its own. Liveness
+  # arrives through the one `gsp cockpit snapshot --json` call the
+  # helper makes, so `gsp doctor` has no pid probe anywhere in it
+  # (FR-020), and the lock heading is FR-011's existing sweep rather
+  # than a second rule (FR-021).
+  subcmd_help doctor "${1:-}"
+  fix=
+  case "${1:-}" in
+    "") ;;
+    --fix) fix=1 ;;
+    *) die "${SUBCMD_USAGE[doctor]}" ;;
+  esac
+  [[ $# -le 1 ]] || die "${SUBCMD_USAGE[doctor]}"
+  [[ -n ${DOCTOR_LIB:-} && -r ${DOCTOR_LIB:-} ]] \
+    || die "libexec/gsp-doctor is not installed - run
+     'sync-goose-config --install' (INSTALL.md)"
+  python3 "$DOCTOR_LIB" report --main "$MAIN" --repo "$REPO" \
+    --reviews "$REVIEWS" --cache "$CACHE" \
+    --cockpit "${COCKPIT_LIB:-}" --clean-lib "${CLEAN_LIB:-}" \
+    ${fix:+--fix}
+  exit $?
   ;;
 
 gates)    run_gates "$(fixpath "${1:-$ORIGPWD}")" "${2:-$(basename "${1:-$ORIGPWD}")}" ;;
@@ -11991,6 +13216,13 @@ rather than fighting the shell over quotes.
   gsp decide   <pr>             every open OWNER finding and named OD-*/
                                 DEC-* id for this PR, from every round
                                 posted on it, in one sitting (local, free)
+  gsp waiting                   every open PR whose state is waiting on
+                                you, oldest current wait first: the PR
+                                number, the wait age and its timestamp
+                                source, every still-open decision id and
+                                one line of what is asked. Derived on
+                                demand from GitHub and the existing case
+                                file - no store (local, free, read-only)
   gsp review   <pr> [focus]     code reviewer -> findings (cloud, read-only)
   gsp fix      <pr> [file]      resolve, gate, push, comment (cloud)
   gsp impl     <spec> "<what>" <branch>   first push (cloud)
@@ -12116,11 +13348,21 @@ rather than fighting the shell over quotes.
                                 GSP_CLEAN_GATES_HOURS whose .pid is dead.
                                 --attempts retires the retained per-attempt
                                 captures whose run pid is dead
+  gsp doctor [--fix]            the read-only reaper: zombie worktrees,
+                                review clones, lane run directories, stale
+                                locks and install status. Bare lists and
+                                removes nothing; --fix removes exactly what
+                                it listed, and an OPEN, unresolved, dirty or
+                                live artifact is never touched. Liveness is
+                                gsp cockpit's own, never a second pid probe
 
   gsp probe                 which providers are answering right now, and
                             which the circuit breaker has parked
   gsp probe clear [p m|--all]
                             drop parked entries from providers.json
+  gsp probe lint            refuse a rung-0 pin whose consecutive-failure
+                            count has reached GSP_CIRCUIT_FLOOR. Reads the
+                            persisted count only - no probe, no model call
   gsp quota                 what each rung has LEFT - one row per rung, from
                             the platform's own usage endpoint
                             (local, no model call)
@@ -12207,15 +13449,26 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            96000 for spec-author/pr-fix/spec-write, 160000 for
                            spec-review/spec-verify/pr-review/impl
      GSP_RETRO=1           run the per-command retrospective (off by default)
+     GSP_SPECQ_COMPREHENSION_FIRST=1  read the document in plain language
+                           before spec-review round 1 (off by default; `1` is
+                           the only value that turns it on). gsp specreview
+                           calls gsp paraphrase once per document, prints
+                           that file's path and stops; the re-run is round 1.
+                           A trial, kept or removed on
+                           ENS-GSP-SPECQ-001 FR-029's measure
      GSP_RETRO_LEDGER_DAYS=<n>     window for $GSP_CACHE/retro/ledger.tsv
                            (default 30); older rows are dropped on append
-     GSP_RETRO_REPORT_BYTES=<n>    how much of the deterministic retro
-                           report the model is handed (default 20000,
-                           against granite-agent's num_ctx 16384). The
-                           WHOLE report is always kept at
+     GSP_RETRO_REPORT_BYTES=<n>    the ONE budget for everything the
+                           retro model is handed - the deterministic
+                           report and the session transcript digest
+                           together (default 120000). The report is
+                           assembled first and the digest fills what is
+                           left, so the digest is cut first and a report
+                           at the budget leaves none of it. The WHOLE
+                           report is always kept at
                            $GSP_CACHE/retro/<label>.report; only the copy
                            that crosses the context window is cut
-                           (OD-GSP-TELE-001-003)
+                           (OD-GSP-TELE-001-003, ENS-GSP-JUDGE-001 FR-010)
      GSP_TELEMETRY_RETAIN_DAYS=<n> retention window for fallback.log,
                            incidents.log and cap-invocations.jsonl
                            (default 90). Pruned at most once a day from
@@ -12224,6 +13477,21 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            and an undatable row is never dropped
      GSP_FALLBACK_DAYS=<n> default window for `gsp fallbacks`' tallies
                            (default 30); --all overrides it per run
+     GSP_CLAUDE_TRANSCRIPT_DIR=<dir>
+                           where Claude Code keeps its session transcripts,
+                           read to fill a claude-acp attempt's four token
+                           columns (ENS-GSP-TELE-001 FR-026). Default
+                           $CLAUDE_CONFIG_DIR/projects, else
+                           ~/.claude/projects. Only the ONE project
+                           subdirectory naming the attempt's own working
+                           directory is read, never the whole tree - a
+                           line another Claude session wrote in the same
+                           window is that session's spend. Read only,
+                           locally, with no network and no extra model
+                           call; a transcript that cannot be read, or a
+                           project directory that does not resolve,
+                           leaves the four columns unknown and changes
+                           no return code
      GSP_GATES_LOG=<file>  re-classify an existing gate log instead of
                            re-running the gates
      GSP_GATES=<list>      the `;`-separated gate list. Each entry runs as
@@ -12253,6 +13521,10 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            provider phrase is classified `local` - gsp's own
                            failure, so the ladder stops instead of charging
                            every rung for it (default 5)
+     GSP_CIRCUIT_FLOOR=<n> consecutive failures at which `gsp probe lint`
+                           refuses a role's rung-0 pin (default 3). The count
+                           falls on a success or on `gsp probe clear`, never
+                           with the cooldown
      GSP_WAIT_MAX=<secs>   how long a park may last. 0 = never wait (default
                            for one-shot commands); define/build/build-pr/loop/
                            specloop/feature default to 1800 (30m). It was 4h,
@@ -12428,7 +13700,8 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_CASE_ROUND_CAP=<n>    per-PR review-round ceiling, counted on the PR
                            and not on the invocation (default 3, which is
                            ENS-WORKFLOW-001 §2.3's budget; 0 = unlimited).
-                           Reaching it writes
+                           Reaching it, or GSP_CASE_CHURN_CAP below,
+                           writes
                            ~/.cache/gsp/case/pr<N>-escalation.md and exits 4
      GSP_CASE_ROUND_CAP_REASON=<text>  why the cap is raised above 3. REQUIRED
                            for any raise, 0 included; a raise without one is
@@ -12437,6 +13710,34 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            row to ~/.cache/gsp/incidents.log, once per
                            invocation. --round-cap <n> --round-cap-reason
                            "<text>" is the equivalent flag pair, and wins
+     GSP_CASE_CHURN_CAP=<n>    per-PR ceiling on CHURN rounds - rounds that
+                           raised a finding at a site an earlier round
+                           already marked `fixed`, so the fix did not
+                           hold where it claimed to (default 2,
+                           provisional per OD-GSP-CONT-001-007;
+                           0 = unlimited). Counted independently of
+                           GSP_CASE_ROUND_CAP and typically reached
+                           sooner; the two share one stop, exit 4
+     GSP_CASE_SCOPED_DIFF_LIMIT=<n>  changed lines (insertions plus
+                           deletions) in the fix diff past which a round
+                           >= 2 gets today's full review instead of the
+                           convergence-scoped ADDRESSED/NOT-ADDRESSED
+                           check (default 150, provisional per
+                           OD-GSP-CONT-001-007; 0 = never scope a round)
+     GSP_CASE_ROUND_CAP_GRANT=<n>  ENS-GSP-CONT-001 FR-033: the owner's
+                           narrow raise at the convergence stop, at most
+                           2 rounds, raising whichever cap(s) that stop
+                           was reached at. It is the ONLY raise past
+                           that stop - FR-015's pair above is refused
+                           there (OD-GSP-CONT-001-006) - and it needs
+                           GSP_CASE_ROUND_CAP_GRANT_REASON=<text>
+                           stating the fix is small and clear. Each
+                           accepted grant writes one
+                           round-cap/convergence-grant row, distinct
+                           from FR-015's own `override` row.
+                           --round-cap-grant <n>
+                           --round-cap-grant-reason "<text>" is the
+                           equivalent flag pair, and wins
      GSP_REVIEW_BEHIND_LIMIT=<n>  refuse to review a branch more than n commits
                            behind its base, with a rebase hint (default 20;
                            0 = no limit)
@@ -12449,6 +13750,22 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            ~/.local/libexec/gsp-amendment)
      GSP_DECIDE_LIB=<path>     the `gsp decide` gatherer (default
                            ~/.local/libexec/gsp-decide)
+     GSP_NOTIFY_HOOK=<path>    ENS-GSP-OWNER-001 FR-017: the ONE owner
+                           notification channel, unset by default. The
+                           executable is run with four arguments and no
+                           others - the PR number, its title, the
+                           trigger name and its URL - on each of four
+                           triggers (ready-for-owner-merge,
+                           waiting-on-owner, a Skeptic RECONSIDER, a
+                           lane ending, which carries neither a title
+                           nor a URL and is keyed by its lane tag), at
+                           most once per PR, trigger and head. A
+                           non-zero exit, a missing hook or a hang past
+                           a bounded timeout is logged and abandoned and
+                           never fails or delays the command that fired
+                           it. Its target is local configuration: no
+                           credential, token or topic name is committed
+                           (FR-018)
      GSP_DECISIONS="<ids>"     decision ids for the `Decisions:` line `gsp body` emits
      GSP_FIX_PROVIDER/_MODEL      fixer (default claude-sonnet-5[1m]); with no
                            GSP_IMPL_*/GSP_SPEC_WRITE_* set it still moves all
@@ -12662,6 +13979,15 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            the waiver route - waiving guard 1 on an
                            implementation PR is
                            GSP_SPEC_FREEZE_OVERRIDE's job, above
+
+     --- the lane-end observer (ENS-GSP-OBS-001) ---
+     GSP_OBSERVE=on|off    the non-model observation the launch
+                           supervisor makes between a lane's `exit=`
+                           line and its `DONE` line. On by default;
+                           `off` removes the call entirely
+     GSP_OBSERVE_TIMEOUT=<s>   wall clock for one observation (default
+                           20). Past it the supervisor appends DONE
+                           regardless and the record is whatever landed
 USAGE
   ;;
 *) die "unknown command '$cmd' (try: gsp --help)" ;;

@@ -38,15 +38,28 @@ turn per iteration. The cost that bought this rule is measured:
 2026-10-18 (ENS-GSP-SKILL-001 §2, retro row C7). It is not a style
 preference.
 
+The wait returns with the lane's own record beside it, `observed.json`
+in the run directory, written by the lane-end observer between the
+`exit=` line and the `DONE` line (ENS-GSP-OBS-001 FR-001). It holds the
+derived outcome, the raw exit code, the PR's head, checks and review
+state from one `gh pr list`, and every open PR with neither a case file
+nor a receipt. `GSP_OBSERVE=off` removes the observation;
+`GSP_OBSERVE_TIMEOUT` bounds it (default 20 seconds). Neither ever
+changes those two lines or the lane's own exit status.
+
+After the `DONE` line the observer fires `GSP_NOTIFY_HOOK` once for
+that lane end, where the owner set one (ENS-GSP-OBS-001 FR-012). It is
+after the line the wait returns on, so it delays no wait, and a hook
+that fails is abandoned rather than retried.
+
 ## Concurrency
 
-Two lanes that both run `impl` against one `GSP_MAIN` are staggered:
-the second starts only after the first has created its worktree. Every
-lane calls `git -C "$GSP_MAIN" worktree add`, which writes that
-checkout's `.git/config`, and every lock the orchestrator holds is
-per-PR, never per `GSP_MAIN`. Reviews may run in parallel under
-`docs/REFERENCE.md`'s heading "Running reviews in parallel"; `impl`
-may not.
+Two lanes that both run `impl` against one `GSP_MAIN` need no manual
+staggering: `main_locked` (ENS-GSP-QUOTA-001 FR-026) already
+serializes every lane's `git -C "$GSP_MAIN" worktree add` call, so the
+second lane's worktree creation waits on the lock rather than on an
+operator noticing the race. Reviews may also run in parallel under
+`docs/REFERENCE.md`'s heading "Running reviews in parallel".
 
 Another session's lanes, logs, status files and worktrees are never
 touched — not killed, not cleaned, not read-and-acted-on.

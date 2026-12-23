@@ -13,7 +13,7 @@ what still needs the owner, without hunting through §2/§4 prose.
 **0.1 "Implementer" names two different things.** Issue #66 writes
 "Implementer 0/4" for readability. The actual `sessions.recipe_json.title`
 for that role, verified live (§2), is `"Implementer (first push)"`
-(`recipes/impl.yaml:2`) — `role_of()` (`libexec/gsp-usage:137-155`) keys
+(`recipes/impl.yaml:2`) — `role_of()` (`libexec/gsp-usage:175-193`) keys
 on that exact string, trailing whitespace stripped, nothing abbreviated.
 This specification uses the real title everywhere a role is named in a
 requirement; issue #66's shorthand is not a second, looser key.
@@ -23,7 +23,7 @@ H-06 puts behaviour visible to the storefront workflow out of scope for
 a hardening change here, reserving only "a change here may harden how
 `gsp` runs that workflow." §4.4 forces a capped round's verdict away from
 `READY` and off the three-round `DECIDE` escalation path
-(`is_decide()`, `bin/gsp:1233-1237`) — it does not touch round counting,
+(`is_decide()`, `bin/gsp:4111-4121`) — it does not touch round counting,
 `GSP_SPECLOOP_MAX`/`GSP_LOOP_MAX`, the `DECIDE` packet itself, or the
 owner merge gate (ENS-WORKFLOW-001 §5). Preventing a technically
 incomplete round from being read as a complete one is the harden side of
@@ -32,7 +32,7 @@ ENS-GSP-HARD-001 (the READY-ack mechanism) needed no OD to touch
 `READY` handling.
 
 **0.3 Calibration input is scoped by working directory, not by repo
-name.** `max_turns_for` (`bin/gsp:694-705`) runs for every repo `gsp`
+name.** `max_turns_for` (`bin/gsp:1880-1882`) runs for every repo `gsp`
 orchestrates, present or future — scoping its calibration to one
 hard-coded repo name would silently stop calibrating the day a second
 project adopts it. The one exclusion this unit makes is `goose-config`'s
@@ -50,10 +50,10 @@ would otherwise have polluted every role's sample.
 **0.5 Two of v1.0.3's premises needed checking, and one was half-true.**
 The 2026-10-18 retrospective's candidate C23 (sources TOK-8, TOK-3)
 asserted that marking cap-reached sessions right-censored "can be
-computed today". It cannot. `cap_history_write` (`bin/gsp:716`) is
+computed today". It cannot. `cap_history_write` (`bin/gsp:1701`) is
 reached from exactly one place — `goose_run`'s `ok)` case arm
 (`bin/gsp:1279`) — so a session the cap actually stopped classifies
-`action_limit` (`classify_out`, `bin/gsp:920`), never reaches that arm,
+`action_limit` (`classify_out`, `bin/gsp:1942`), never reaches that arm,
 and leaves no record to censor. §2 verifies this against the live
 history: all three measured `impl` runaways are unlinked, and in no role
 does a single in-window session have a record whose turns reach its own
@@ -119,10 +119,10 @@ pair published in v1.0.0–v1.0.2, `[1759002000, 1759608000)`, was off by
 reproduces every figure below exactly, and no stated figure changes:
 
 - **The static floors bind exactly where issue #66 says.**
-  `max_turns_for` (`bin/gsp:694-705`): spec-author 20, {spec-review,
+  `max_turns_for` (`bin/gsp:1795-1821`): spec-author 20, {spec-review,
   spec-verify, spec-draft} 25, pr-review 25, pr-fix 30, impl 60, other 8.
   Grouped by `sessions.recipe_json.title` (`role_of()`,
-  `libexec/gsp-usage:137-155`) and counting one `usage_ledger` row per
+  `libexec/gsp-usage:175-193`) and counting one `usage_ledger` row per
   turn: Spec Author n=10, turns sorted
   `[1,1,1,1,10,14,21,24,25,34]` — 4 sessions (21,24,25,34) >= 20. Spec
   Reviewer n=14, `[1,4,4,4,8,12,15,18,19,28,32,32,33,35]` — 5 sessions
@@ -152,7 +152,7 @@ reproduces every figure below exactly, and no stated figure changes:
   hypothetical.
 - **`max_turns_for`'s grouping and `role_of()`'s grouping disagree, and
   calibration has to follow the finer one.** `max_turns_for`
-  (`bin/gsp:699`) gives spec-review, spec-verify and spec-draft the SAME
+  (`bin/gsp:1798`) gives spec-review, spec-verify and spec-draft the SAME
   static floor (25). Their recipe titles are three different strings —
   `"Spec Reviewer"` (`recipes/spec-review.yaml:2`), `"Spec As-Built
   Cross-Check"` (`recipes/spec-verify.yaml:2`), `"Spec Drafter"`
@@ -174,21 +174,21 @@ reproduces every figure below exactly, and no stated figure changes:
   checkout's own working directory). A review round's own session is
   therefore identifiable, with no new instrumentation, as the newest
   `sessions` row whose `working_dir` equals `$REVIEW`
-  (`bin/gsp:2393`, set once per PR) and whose `created_at` is at or
+  (`bin/gsp:7534`, set once per PR) and whose `created_at` is at or
   after the round's own start — and nothing else needs to be true for
   that match to be exclusive, because `review)`'s own per-PR
-  `flock` (`bin/gsp:2397`) already serialises every round against that
+  `flock` (`bin/gsp:7544`) already serialises every round against that
   same directory.
 - **The verdict line is the only place `READY` is decided, and every
   downstream reader shares one file.** `review)` extracts the findings
-  into `$out` = `$CACHE/pr$pr-round$r.md` at `bin/gsp:2521-2538`, from
+  into `$out` = `$CACHE/pr$pr-round$r.md` at `bin/gsp:9065-9184`, from
   the first non-blank line after `## Verdict`
-  (`last_verdict`/`is_decide`, `bin/gsp:1233-1237`, `1395-1405`). Six
+  (`last_verdict`/`is_decide`, `bin/gsp:4111-4121`, `5703-5723`). Six
   call sites independently `grep -qE '^[[:space:]]*`?READY'` against
   that same file (reached via `latest_findings`/`fetch_findings`, never
   a second copy): `bin/gsp:2837`, `3104`, `3311`, `3445`, `3515`, `3892`.
   Rewriting the verdict line once, before `post_review` publishes it at
-  `bin/gsp:2543`, is therefore sufficient for all six — no call site
+  `bin/gsp:9204`, is therefore sufficient for all six — no call site
   needs its own patch.
 
 Re-measured 2026-10-19 against the same live database (read-only, no
@@ -256,14 +256,14 @@ records, 373 distinct sessions):
 ## 3. Scope
 
 In scope: a new `libexec/gsp-calibration` Python module (constitution H-02);
-`bin/gsp`'s `max_turns_for` (`bin/gsp:694-705`), `cap_history_write`
-(`bin/gsp:716-722`) and the `classify_out` result arms of `goose_run`
-that reach it (`bin/gsp:1276-1340`, FR-012); the `usage)` command
-(`bin/gsp:2359-2388`); the `review)` command's round-completion path
-(`bin/gsp:2513-2549`), which both `gsp review`/`gsp loop` (PR Reviewer)
+`bin/gsp`'s `max_turns_for` (`bin/gsp:1880-1882`), `cap_history_write`
+(`bin/gsp:1701-1712`) and the `classify_out` result arms of `goose_run`
+that reach it (`bin/gsp:3682-3852`, FR-012); the `usage)` command
+(`bin/gsp:8615-8673`); the `review)` command's round-completion path
+(`bin/gsp:9054-9212`), which both `gsp review`/`gsp loop` (PR Reviewer)
 and `gsp specreview`/`gsp specloop` (Spec Reviewer) run through
-(`bin/gsp:3606-3615`); `libexec/gsp-usage`'s per-role rendering
-(`collect()`/`render()`, `libexec/gsp-usage:174-287`, `357-455`); a new
+(`bin/gsp:11383-11465`); `libexec/gsp-usage`'s per-role rendering
+(`collect()`/`render()`, `libexec/gsp-usage:236-409`, `487-658`); a new
 `tests/calibration` file sourced by `tests/run`, alongside `hardening`
 and `telemetry`. Out of scope: `ladder_for`'s rung selection
 (ENS-GSP-TELE-001 §5); the static floor VALUES themselves
@@ -271,7 +271,7 @@ and `telemetry`. Out of scope: `ladder_for`'s rung selection
 `agabuza/ensans-storefront` and ENS-WORKFLOW-001's own round/merge
 mechanics (§0.2); any requirement of ENS-GSP-HARD-001 or
 ENS-GSP-TELE-001, neither of whose own specification text this unit
-edits; `classify_out`'s own classification scheme (`bin/gsp:897-990`),
+edits; `classify_out`'s own classification scheme (`bin/gsp:1942-2078`),
 which FR-012 reads and never changes; `recipes/impl.yaml`'s
 `goose_provider` pin (§0.6). The gate is `bash tests/run` (constitution H-01).
 
@@ -294,7 +294,7 @@ open read-only `sessions.db` connection and a window in days, returns one
 list of per-session turn counts per role title: one `usage_ledger` row
 per turn, grouped by `session_id`, rolled up to the session's
 `recipe_json.title` exactly as `role_of()` does
-(`libexec/gsp-usage:137-155`). The calibration reader and `gsp usage`
+(`libexec/gsp-usage:175-193`). The calibration reader and `gsp usage`
 MUST use the same role-title mapping and percentile definition; sharing
 an implementation is permitted but not required. Sessions whose
 `working_dir` contains the literal substring `goose-config` are excluded
@@ -615,7 +615,7 @@ not be able to dilute the rate.
 | **FR-010** | Capped round: findings marked PARTIAL, verdict never READY. |
 
 **FR-008.** Immediately after `goose_run` returns successfully for the
-`review)` command's reviewer call (`bin/gsp:2513-2518`, which both PR
+`review)` command's reviewer call (`bin/gsp:9054-9063`, which both PR
 Reviewer and, via `specreview`, Spec Reviewer run through), `bin/gsp`
 resolves that round's own turn count: the single newest `sessions` row
 whose `working_dir` equals `$REVIEW` and whose `created_at` is at or
@@ -640,7 +640,7 @@ above the effective cap FR-005 resolved for that same call (not
 recomputed a second time — the number `goose_run` already used to build
 `--max-turns`), `bin/gsp` records `incident review "<recipe> round <r>
 pr#<pr>" capped "turns=<n> cap=<eff>"` via the existing `incident()`
-helper (`bin/gsp:115-119`) — producing an `incidents.log` row whose kind
+helper (`bin/gsp:390-398`) — producing an `incidents.log` row whose kind
 is `review` and whose result is `capped`, in the same tab-separated
 shape every other incident uses.
 *Acceptance:* drive the `review)` command with `goose` stubbed to

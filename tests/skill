@@ -666,7 +666,7 @@ sp=$(env -i HOME="$SKL/home" PATH="$SKL/bin:/usr/bin:/bin" \
 [[ $sp == *"/specs/"*"_SPECIFICATION.md" && -f $sp ]] \
   || fail "FR-006: ENS-GSP-QUOTA-001 does not resolve: '$sp'"; ok
 
-# --- FR-007/FR-008: launch, one bounded wait, staggered impl -----------
+# --- FR-007/FR-008: launch, one bounded wait, serialized impl ----------
 lw=$(cat "$SK/SKILL.md" "$SK"/references/*.md)
 for s in 'scripts/launch' setsid nohup GSP_MAIN; do
   grep -qF -- "$s" <<<"$lw" || fail "FR-007/8: the skill never names $s"
@@ -677,7 +677,41 @@ for s in sleep tail pgrep until poll; do
 done
 ok
 grep -qF '1,398' <<<"$lw" || fail "FR-008: the measured cost is absent"; ok
-grep -qF 'stagger' <<<"$lw" || fail "FR-008: the impl stagger is absent"; ok
+# FR-008: a bare `grep -qF stagger` passed on the withdrawn by-hand
+# rule too, so each stagger-mentioning passage is read whole instead -
+# each must say it is unneeded and name the lock that replaced it.
+python3 - "$SK" <<'EOPY' || fail "FR-008: the main_locked rule"
+import pathlib
+import re
+import sys
+
+sk = pathlib.Path(sys.argv[1])
+files = [sk / "SKILL.md"] + sorted((sk / "references").glob("*.md"))
+faults = []
+seen = 0
+for f in files:
+    for passage in re.split(r"\n[ \t]*\n|\n(?=[ \t]*(?:[-*]|[0-9]+\.)[ \t])",
+                            f.read_text(encoding="utf-8")):
+        flat = " ".join(passage.split())
+        if not re.search(r"stagger", flat, re.I):
+            continue
+        seen += 1
+        where = "%s: %s" % (f.name, flat[:60])
+        if not re.search(r"no (manual )?staggering", flat, re.I):
+            faults.append("staggering is still asked for - %s" % where)
+            continue
+        for token in ("`impl`", "main_locked", "ENS-GSP-QUOTA-001 FR-026"):
+            if token not in flat:
+                faults.append("omits %s - %s" % (token, where))
+        if not re.search(r"serializ", flat, re.I):
+            faults.append("the lock is not said to serialize - %s" % where)
+if not seen:
+    faults.append("no passage states that no staggering is needed")
+for fault in faults:
+    print("FR-008: " + fault, file=sys.stderr)
+raise SystemExit(1 if faults else 0)
+EOPY
+ok
 [[ -x "$SK/scripts/launch" ]] || fail "FR-008 scripts/launch not +x"; ok
 
 # --- FR-023: a lane refuses to start another lane ----------------------

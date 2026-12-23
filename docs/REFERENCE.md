@@ -59,7 +59,8 @@ Opus 5.
 | **Heavy+**| Claude ACP (`claude-opus-5[1m]`) | cloud tokens | 1M-context research, planning, first-push implementation |
 | **Standard** | Claude ACP (`claude-sonnet-5[1m]`) | cloud tokens | fixing and spec-writing — roles an independent reviewer checks |
 | **Peer** | DashScope (`deepseek-v4-pro`, `qwen3.8-max`, `glm-5.2`) | pay-per-token | PR review; 1M-context implementation; spec authoring and fixing |
-| **Cheap** | Ollama `granite-agent` (local) | free        | analysing output, validating, cross-checking, GitHub churn, drafting comms |
+| **Judge** | Claude `claude-acp:LOW` | plan quota | judging, summarising |
+| **Cheap** | Ollama `granite-agent` | free | routing, triage, comms |
 
 **The Peer tier is assigned by fit, not by what is left (2026-09-15).** It used
 to sit at the bottom of every ladder as a floor — see "Why the DashScope floor
@@ -385,11 +386,11 @@ model, in a different working tree.
 | 5 | **Implementer / fixer** | `pr-fix` | Claude ACP `claude-opus-5[1m]` | the worktree holding the PR branch | Yes — commit + push only |
 | 5 | **PR body composer** | `prbody` | local `granite-agent` | none (tool-free) | No |
 | 6 | **Reviewer / auditor** | `pr-review` | Codex ACP `gpt-5.6-sol` | `ensans-prs/review-pr<N>`, detached at the PR head | **No** |
-| 7 | **Ready check** | `ready` | local `granite-agent` | none (tool-free) | No |
-| — | **Spec obligations** | `specscan` | local `granite-agent` | none (tool-free) | No |
-| — | **Workflow check** | `wfcheck` | local `granite-agent` | none (tool-free) | No |
-| — | **Claims cross-check** | `crosscheck` | local `granite-agent` | none (tool-free) | No |
-| — | **Test digest** | `testdigest` | local `granite-agent` | none (tool-free) | No |
+| 7 | **Ready check** | `ready` | `claude-acp:LOW` | none (tool-free) | No |
+| — | **Spec obligations** | `specscan` | `claude-acp:LOW` | none | No |
+| — | **Workflow check** | `wfcheck` | `claude-acp:LOW` | none | No |
+| — | **Claims cross-check** | `crosscheck` | `claude-acp:LOW` | none | No |
+| — | **Test digest** | `testdigest` | `claude-acp:LOW` | none | No |
 
 ### The front half was missing until 2026-08-28
 
@@ -752,13 +753,13 @@ that snapshot with last week's and with a baseline you pinned
     gsp metrics baseline 2026-W46  pin the snapshot every diff compares to
     gsp metrics check              the thresholds, one line each
 
-Twenty-five metrics in four families — model switching, token and turn
-efficiency, review efficiency, abuse — each naming the source it was read
-from and the unit it is in. A metric with no data is `null` with a reason
-that names *which* source was missing and why; it is never a `0`, because a
-zero is indistinguishable from a measurement. Coverage of the snapshot is
-itself reported, and a family at 0% is a breach in its own right — the one
-failure a metrics system otherwise fails silently at.
+Twenty-eight metrics in five families — model switching, token and turn
+efficiency, review efficiency, abuse, lead time — each naming the source it
+was read from and the unit it is in. A metric with no data is `null` with a
+reason that names *which* source was missing and why; it is never a `0`,
+because a zero is indistinguishable from a measurement. Coverage of the
+snapshot is itself reported, and a family at 0% is a breach in its own
+right — the one failure a metrics system otherwise fails silently at.
 
 The limits live in `libexec/metrics-thresholds.yaml`, checked in and
 installed, so loosening a guardrail costs a reviewed PR. `gsp metrics check`
@@ -864,6 +865,38 @@ which would make it a second scheduler. Every state here is carried by
 a word or a symbol as well as by hue, so `NO_COLOR` and a terminal that
 cannot render the glyphs both get a rendering that still says
 everything.
+
+## What is waiting on you: `gsp waiting` (ENS-GSP-OWNER-001)
+
+    gsp waiting
+
+One digest over every PR GitHub currently reports open, one row per PR
+whose derived owner state is waiting on you, oldest current wait first
+and the PR number breaking a tie. A row carries the number, the age of
+the current wait and the GitHub field that age was measured from, every
+still-open decision id `gsp decide` identifies, and one line of what is
+being asked - or `none recorded`, which is what the row says rather
+than supplying a plausible ask. A PR whose evidence cannot be read is
+named under the rows, with the source that could not be read, and never
+guessed into a state.
+
+The state is derived on each invocation from what GitHub reports and
+the case file already on disk. Nothing is stored for it: no committed
+file, no cache database, no remote store, and no label. The command is
+local, free and read-only - it makes no model call, posts nothing, and
+never merges.
+
+**The one notification channel is `GSP_NOTIFY_HOOK`, unset by default.**
+Four owner-actionable moments reach it - a PR acknowledged READY for
+your merge, a round that halts for your decision, a Skeptic
+`RECONSIDER`, and a lane ending - each at most once per PR, trigger and
+head, a lane end keyed by its tag and carrying no title and no URL
+because the record it is read from carries neither. The hook is
+any executable of yours; `gsp help` states the contract it is called
+with. A hook that is missing, exits non-zero or hangs is logged and
+abandoned, and the command that fired it is neither failed nor delayed.
+An owner who wants a phone push writes a one-line hook that calls their
+own broker; no account, token or topic belongs in this repository.
 
 ## Fire and forget: `gsp feature`
 
@@ -1431,15 +1464,70 @@ when the first reviewer releases the lock. Set `GSP_REVIEW_LOCK_WAIT` to change
 the timeout in seconds (`0` restores fail-fast behavior). A timeout prints the
 lock path and tells the operator that the same command is safe to resume.
 
-    gsp clean         # remove clones for PRs that are no longer open
+    gsp clean         # remove clones whose PR is done, aged out and clean
     gsp clean 51      # remove one clone and its cached rounds
     gsp clean --locks|--states|--ledgers [--dry-run]
                      # sweep stale lock/state/ledger coordination files
     gsp clean --attempts [--dry-run]
                      # sweep the retained per-attempt captures (below)
 
+Bare `gsp clean` used to be one `gh pr view` per clone and an unconditional
+`rm -rf` for anything that was not `OPEN`. On 2026-12-16 that was 153 of 159
+clones already done, and the sweep would have destroyed a dirty one along
+with them. It now calls the same selection `gsp doctor --fix` calls, so the
+two can never disagree about which clone is a zombie.
+
 The old shared `ensans-prs/review-worktree` is no longer used by `gsp`. It is
 left in place in case you use it by hand; delete it when you are ready.
+
+## The read-only reaper: `gsp doctor` (ENS-GSP-PROV-001 §4.5)
+
+`gsp clean` retires files this machine wrote for coordination. What it never
+retired is the expensive litter: the worktree of a branch that merged three
+weeks ago, the review clone of a closed PR, the lane run directory of a run
+that finished. `gsp doctor` reports all of it under five headings and removes
+nothing; `gsp doctor --fix` performs exactly the removals the same report
+listed.
+
+    gsp doctor        # list, with a reason per artifact. Removes nothing
+    gsp doctor --fix  # remove exactly what the bare form listed
+
+The headings are zombie worktrees, zombie review clones, zombie lane run
+directories, stale locks and install status. One artifact is one line, with
+its own reason, so the report is never silent about why something survived:
+
+    gsp: would remove /home/me/work/gc-pr201 (merged)
+    gsp: kept /home/me/work/gc-pr248 (PR still open)
+    gsp: kept /home/me/work/gc-pr233 (not yet 48 hours past merge/close)
+    gsp: kept /home/me/work/gc-pr219 (dirty tree)
+    gsp: kept /home/me/work/gc-pr214 (live lane)
+    gsp: kept /home/me/work/gc-spec-x (unresolved)
+
+A worktree or a review clone is a zombie on four conditions, all of them:
+its newest PR is `MERGED` or `CLOSED`, more than `GSP_CLEAN_STALE_HOURS`
+(default 48) have passed since that `mergedAt`/`closedAt`, `git status
+--porcelain` prints nothing, and no live lane's own `cwd` names it. **A dirty
+tree is never removed**, however old or however merged its PR is, and neither
+is a directory another session is working in. A branch GitHub does not answer
+for at all reads `unresolved` and is only ever reported.
+
+`--fix` also deletes the local branch of a removed **merged** worktree: those
+commits are already in `origin`'s history under the merge commit, so the
+local copy is redundant. A `CLOSED`-but-unmerged branch keeps its name, since
+unlanded work has to stay reachable once the checkout is gone.
+
+Liveness is `gsp cockpit snapshot --json`'s own `health`/`lifecycle`, read in
+one call and shared by all three directory classes. `gsp doctor` contains no
+`kill`, no `/proc` read and no `pid` file open of its own, because cockpit
+already corroborates a live lane three ways and a second probe could only
+disagree with it. The stale-locks heading is `gsp clean --locks`'s existing
+rule, run and reprinted rather than restated, and the install heading is
+`sync-goose-config --check`'s manifest rows alone - `--fix` never writes the
+install, which only `sync-goose-config --install` does.
+
+One `gh pr list` call decides every PR state on the report, capped by
+`GSP_CLEAN_SYNC_LIMIT` (default 500) - the same call and the same cap
+`gsp clean --locks` already uses.
 
 ## Round numbering
 
@@ -1793,6 +1881,61 @@ A rung the ladder names but the registry does not — or names with
 Token Plan does not serve, discovered by a live `404 model_not_found` on every
 call rather than before merge.
 
+## Cost tiers and a scoped retrospective (ENS-GSP-JUDGE-001)
+
+`libexec/models.json` carries two fields beside `tier`:
+
+- **`cost_tier`** — one of `FREE`, `LOW`, `MID`, `HIGH`, `UNPRICED`. A COST
+  ranking, where `tier` is a CAPABILITY one. The two enums share no value, so
+  no reader can conflate them: both Sonnet entries sit at `tier: STANDARD` and
+  at different cost tiers, which is the whole reason the field exists.
+- **`cost_multiplier`** — relative **quota weight within one
+  provider's plan**, never money. That provider's cheapest
+  `served_on_plan` entry is `1.0` and every other served rung of the same
+  provider is expressed against it. It is not derived from any
+  `cost_per_1m_*` field and for a subscription entry it
+  cannot be: all three of those rates are `0` on every subscription entry, so
+  the derivation would return one number for three rungs. **A comparison
+  across providers is undefined** — a Codex Token Plan allowance and a Claude
+  subscription allowance are different things. `10.0` is not ten times the
+  money; `gsp-models lint` asserts ORDER, never magnitude.
+
+Today: `claude-acp` is `claude-sonnet-5` `LOW`/`1.0`, `claude-sonnet-5[1m]`
+`MID`/`2.0`, `claude-opus-5[1m]` `HIGH`/`10.0`; `chatgpt_codex` mirrors it with
+`gpt-5.6-luna`, `gpt-5.6-terra` and `gpt-5.6-sol`. Local models are `FREE`/`0`
+and every `rate_known: false` entry is `UNPRICED`/`null`.
+
+**The expansion.** `gsp-models cost-ladder <provider>:<cost_tier>` turns a cost
+ladder into ordinary `"<provider> <model>"` rungs: that provider's served
+entries at the named tier ordered by multiplier ascending, then the same
+provider's entries at the next tier up. It stops there — `MID` steps nowhere
+and a `HIGH` entry is refused at the entry as well as at the step, so no
+spelling of a cost ladder puts a judging role on a frontier rung. When every
+rung of one is unavailable the role is not escalated outside it: `retro` is
+skipped and its deterministic report stands alone, and any other of the eight
+refuses and names the rungs.
+
+**The retrospective is scoped.** `sessions.db` is one machine-wide file, and
+the retrospective's token query windowed on time alone — so both repositories'
+reports got every call on the host. The two 504-hour reports of 2026-12-15 are
+byte-identical in their `== token usage ==` block, 8,937 calls and 157,929,703
+input tokens each, while grouping the same calls by `sessions.working_dir`
+splits them 5,662 / 2,853 / 2. The attribution was already on disk and simply
+not joined. It is joined now: the per-command retrospective counts only the
+sessions its own run ledger recorded, and `gsp retro <hours>` counts only
+sessions whose `working_dir` is the repository root or under it. A call whose
+session resolves to no working directory is reported on its own line and
+attributed to no repository, and so is a pre-FR-015 run-ledger row whose
+session column is `-`.
+
+**And budgeted.** The model receives exactly two things and reads nothing else:
+the deterministic report, and a code-assembled digest of the session
+transcripts for those same sessions. One budget governs the hand-off, the
+existing `GSP_RETRO_REPORT_BYTES`, whose default is now **120,000** — the
+report is assembled first and the digest fills what is left, so the digest is
+cut first and a report at the budget leaves none of it. The whole report stays
+on disk at `$GSP_CACHE/retro/<label>.report` either way.
+
 ## Residual risk, stated plainly
 
 The push guard and the detached HEAD stop the reviewer touching the branch via
@@ -1865,6 +2008,43 @@ Every rung of those walks was charged a loss no provider caused, moving
 five rungs' ok-rates by up to four points. One `local` row replaces each
 such walk.
 
+### The breaker fires on every failure class, not on quota alone
+
+A spent window is not the only fact about a rung that outlives the
+process that found it. `spec-verify` paid for two failed Codex rungs on
+every call it made, and the storefront's granite retro rung failed 754
+times out of 754, because the breaker only ever wrote on `quota`.
+
+`transient`, `fail`, `context`, `auth` and `timeout` now take the same
+escalating cooldown (15m, 1h, 4h, capped), recorded on the rung's own
+`providers.json` entry with a `class` field naming the latest one. The
+count is the *rung's*, not the class's: a failure of any of them
+increments the one count. `local`, `action_limit` and `empty` still
+write nothing, for the reason above: they are `gsp`'s own stop.
+
+Three rules keep it honest:
+
+- **Once per episode.** `transient` retries the same rung `GSP_RETRIES`
+  times; the write happens after the last of them has failed, so one
+  upstream episode is one consecutive failure.
+- **Half-open.** Once a rung's `until` has passed, the next attempt is
+  let through whole. A success clears the entry; a failure takes the
+  step *after* the one that expired, never back to 15m.
+- **A stated reset wins.** While a `quota` refusal's own parsed reset
+  time is still ahead, a failure of any other class leaves that entry
+  untouched. One entry never runs two cooldown clocks at once.
+
+The count does not decay with the cooldown. It falls on a success, or
+on `gsp probe clear <provider> <model>` - which is why
+`gsp probe lint` refuses, rather than warns, when a role's rung-0 pin
+has `GSP_CIRCUIT_FLOOR` (default 3) failures in a row. It runs at
+profile-authoring time, outside any lane's wall clock, so a refusal
+costs a rerun of the command instead of a wasted lane.
+
+Under `GSP_NO_FALLBACK=1` a role has one rung and no ladder to name
+instead, so an open circuit there stops the lane with that rung and its
+`until` in the message. The return code is unchanged.
+
 ### One argument is capped at 128 KB, whatever `ARG_MAX` says (2026-11-27)
 
 `--params key=<value>` is ONE argv string, and Linux caps a *single* argv
@@ -1929,9 +2109,21 @@ survives a spent subscription — and only then steps down in capability. The
 | `pr-fix`, `spec-write` | claude sonnet | **codex terra** | claude opus | dashscope qwen3.8-flash |
 | `spec-review`, `spec-verify`, `spec-draft` | codex terra | **claude sonnet** | codex luna | dashscope qwen3.8-max |
 | `spec-author`, `docs` | codex luna / terra | **claude sonnet** | codex terra | dashscope qwen3.8-flash |
-| local roles | ollama granite | codex luna | — | dashscope qwen3.7-plus |
+| judging roles | claude sonnet-5 | claude sonnet-5[1m] | — | — |
+| local | ollama granite | codex luna | — | dashscope deepseek-v4.1-flash |
 
 The local rung exists for Ollama being down, not for quota — granite has none.
+
+The eight **judging roles** — `ready`, `retro`, `testdigest`, `specscan`,
+`wfcheck`, `crosscheck`, `validate`, `repl` — name a COST TIER rather than a
+model (ENS-GSP-JUDGE-001 FR-004/FR-007), and their two rungs are whatever
+`claude-acp:LOW` expands to in `libexec/models.json`. There is no third rung
+and no frontier one: a cost ladder never yields a `cost_tier: HIGH` entry
+(FR-005), and when both rungs are unavailable the role is not escalated
+outside the ladder (FR-006) — `retro` is skipped and its deterministic report
+stands alone, and any other of the eight refuses and names the rungs. They
+ran on `ollama granite-agent` until 2026-12: measured over 27.0 days, 773 of
+773 `retro` rows on that rung failed, against a median input of 892 bytes.
 
 ### Why the DashScope floor exists
 
@@ -2001,6 +2193,7 @@ fast unless you ask otherwise.
 ### Seeing it
 
     gsp probe            # which providers answer right now (6 probes, ~15s)
+    gsp probe lint       # refuse a rung-0 pin already in a bad streak
     gsp fallbacks [n]    # what the ladder did: rung, result, per-rung tally
     gsp wait <provider> [model] [min]   # queue a build behind a spent window
 

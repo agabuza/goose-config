@@ -78,8 +78,7 @@ situation it is the wrong answer to, and the profile to source first.
   PR number** → `build` (its profile). Wrong when a merged spec PR
   number exists: `build-pr` links the receipt for you.
 - **A branch and a first push are what is missing** → `impl` (its
-  profile). Wrong when another `impl` is already running against the
-  same `GSP_MAIN`: stagger them (hard rule 6).
+  profile).
 - **A code PR is open and needs review → fix → repeat to READY** →
   `loop` (its profile). Wrong when only findings are wanted and no
   push: that is `review`.
@@ -159,8 +158,8 @@ and last progress per lane - and pings or wakes one. Details there too.
    install any other way.
 6. **Another session's lanes, logs, status files and worktrees are
    never touched** — not killed, not cleaned, not read-and-acted-on.
-   Two lanes that both run `impl` against one `GSP_MAIN` are
-   staggered: the second starts only after the first worktree exists.
+   Two lanes that both run `impl` against one `GSP_MAIN` need no
+   staggering: `main_locked` (ENS-GSP-QUOTA-001 FR-026) serializes it.
 7. **A verdict or a gate is resolved by `gsp`'s own rules; the
    operator reports, it does not wait.** That covers every gate this
    skill names, the Skeptic's verdict foremost

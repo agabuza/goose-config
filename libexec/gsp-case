@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-PR review case file for gsp (ENS-GSP-CONT-001 FR-001..FR-012).
+"""Per-PR review case file for gsp (ENS-GSP-CONT-001 FR-001..FR-033).
 
 Every `goose run` this orchestrator makes is `--no-session`, so a review
 round is a cold start: round 3's `F2` has no relation to round 1's `F2`,
@@ -41,10 +41,12 @@ Subcommands:
     build     rebuild the case file from the round files and `gh`
     show      print the case file (text, or --json verbatim)
     prior     FR-008's compact unsettled-items block for the reviewer
-    cap       FR-010's round-cap comparison (exit 4 when reached)
-    capcheck  FR-015's reasoned-raise check (exit 1 when unreasoned)
+    cap       FR-010/FR-030's cap comparison (exit 4 when either is spent)
+    capcheck  FR-015's reasoned-raise check (1 unreasoned, 2 at the stop)
     escalate  FR-011's local escalation summary
     refusals  FR-018's refused ids, split by whether they cite evidence
+    grant     FR-033's narrow <= 2-round grant at FR-031's stop
+    ledger    FR-032's deferred lines for the READY comment
 """
 from __future__ import annotations
 
@@ -76,6 +78,23 @@ JACCARD_MIN = 0.4          # FR-003, the constant already in production
 # carries the same number and tests/continuity asserts the two agree.
 DEFAULT_ROUND_CAP = 3      # FR-010
 STATUSES = ("open", "fixed", "refused", "wontfix")
+# FR-026/FR-030 (v1.0.8), both provisional per OD-GSP-CONT-001-007
+# (§0.7): the churn-round ceiling, and the fix-diff size past which a
+# scoped round is not trusted and today's full round runs instead.
+# bin/gsp carries the same two numbers and tests/continuity asserts it.
+DEFAULT_CHURN_CAP = 2             # FR-030, GSP_CASE_CHURN_CAP
+DEFAULT_SCOPED_DIFF_LIMIT = 150   # FR-026, GSP_CASE_SCOPED_DIFF_LIMIT
+# FR-033: a grant is at most this many rounds, and at FR-031's stop it
+# is the only raise there is (OD-GSP-CONT-001-006 supersedes -003 here).
+GRANT_MAX = 2
+# FR-027: the one reason a deferred entry carries. It names why the
+# entry landed in the ledger rather than in `findings`, and the
+# requirement asks nothing else of it, so it is a fixed string.
+DEFERRED_REASON = "outside this fix's scope"
+# FR-027: the two severities that are never deferred (v1.0.9 widened
+# this from BLOCKER alone, so the text matches the hard rule its own
+# rationale cites: a BLOCKER or MAJOR is never overruled by an agent).
+NEVER_DEFERRED = ("BLOCKER", "MAJOR")
 
 # `### F<n> - SEVERITY - title`, with either dash the reviewer may emit.
 RE_FINDING = re.compile(
@@ -256,6 +275,26 @@ def round_files(cache: str, pr: int) -> list[tuple[int, str]]:
     return out
 
 
+def round_scope(cache: str, pr: int, rnd: int) -> set[str] | None:
+    """FR-026: the paths in the fix diff round `rnd` was scoped to.
+
+    `review)` writes `$GSP_CACHE/pr<N>-round<R>.scope`, one path per
+    line, when and only when it handed that round the scoped
+    ADDRESSED/NOT-ADDRESSED contract; over FR-026's size limit it writes
+    none and the round is an ordinary full one. Read back here during
+    the replay exactly as the round file beside it is, so a scoped round
+    replays as a scoped round and the rebuild stays deterministic
+    (FR-002). `None` means "not a scoped round" and is not the same
+    answer as an empty set.
+    """
+    path = os.path.join(cache, "pr%d-round%d.scope" % (pr, rnd))
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return {path_of(ln.strip()) for ln in fh if ln.strip()}
+    except OSError:
+        return None
+
+
 def dispositions(repo: str, pr: int) -> dict[int, dict[int, str]]:
     """{round: {F<n>: word}} from the fixer's posted round comments.
 
@@ -375,9 +414,27 @@ def match_round(candidates: list[dict], tracked: list[dict],
     return out
 
 
+def record_fields(cand: dict, rnd: int, first_round: int,
+                  fid: str) -> dict:
+    """The identity-and-content fields `findings` and `deferred` share.
+
+    FR-027: a deferred entry carries exactly what a tracked finding
+    carries, plus its `reason`, so promoting one back is a move between
+    two arrays and never a second parse of the round that raised it.
+    """
+    return {
+        "id": fid, "severity": cand["severity"],
+        "first_round": first_round, "last_seen": rnd,
+        "new_scope": first_round > 2, "clause": cand["rule"],
+        "where": cand["where"], "what": cand["what"],
+        "what_title": cand["title"],
+    }
+
+
 def ingest_findings(state: dict, rnd: int, items: list[dict],
                     prior_status: dict[str, str],
-                    prior_last_seen: dict[str, int]) -> dict[int, str]:
+                    prior_last_seen: dict[str, int],
+                    scope: set[str] | None = None) -> dict[int, str]:
     """Match/mint round `rnd`'s gradable findings. Returns F<n> -> id."""
     cands = []
     for it in items:
@@ -387,14 +444,47 @@ def ingest_findings(state: dict, rnd: int, items: list[dict],
     # FR-003: a `wontfix` item is terminal and never a match candidate.
     tracked = [f for f in state["findings"].values()
                if f["status"] != "wontfix"]
+    # FR-027: a deferred entry is a match candidate too, which is what
+    # lets a later round's fix diff reach its `where` and promote it back
+    # under the id the round that raised it already minted.
+    tracked += list(state["deferred"].values())
     tracked.sort(key=lambda f: f["id"])
     pairing = match_round(cands, tracked, "what_title")
     numbers: dict[int, str] = {}
     for ci, cand in enumerate(cands):
         tid = pairing.get(ci)
+        # FR-027: this round was scoped to a fix diff (FR-026) and the
+        # finding falls outside it, so it is ledger work rather than
+        # record work - unless it is a BLOCKER or a MAJOR, neither of
+        # which is ever deferred (v1.0.9).
+        defer = (scope is not None
+                 and path_of(cand["where"]) not in scope
+                 and cand["severity"] not in NEVER_DEFERRED)
+        if tid is not None and tid in state["deferred"]:
+            entry = state["deferred"].pop(tid)
+            fields = record_fields(cand, rnd, entry["first_round"], tid)
+            if defer:
+                state["deferred"][tid] = fields
+            else:
+                # The fix diff reached it: an ordinary `open` finding,
+                # with no status of its own to carry over (a deferred
+                # entry never had one, FR-027).
+                fields["status"] = "open"
+                state["findings"][tid] = fields
+                state["_reraised"].add(tid)
+            numbers[cand["n"]] = tid
+            continue
+        if tid is None and defer:
+            fid = mint("F", state["pr"], rnd, path_of(cand["where"]),
+                       cand["title"],
+                       set(state["findings"]) | set(state["deferred"]))
+            state["deferred"][fid] = record_fields(cand, rnd, rnd, fid)
+            numbers[cand["n"]] = fid
+            continue
         if tid is None:
             fid = mint("F", state["pr"], rnd, path_of(cand["where"]),
-                       cand["title"], set(state["findings"]))
+                       cand["title"],
+                       set(state["findings"]) | set(state["deferred"]))
             state["findings"][fid] = {
                 "id": fid, "severity": cand["severity"], "status": "open",
                 "first_round": rnd, "last_seen": rnd,
@@ -476,7 +566,8 @@ def ingest_decisions(state: dict, rnd: int,
     return numbers
 
 
-def apply_prior(state: dict, rnd: int, prior: dict[str, str]) -> None:
+def apply_prior(state: dict, rnd: int, prior: dict[str, str],
+                scoped: bool = False) -> None:
     """FR-004's reviewer-side transitions, from `## Prior findings`.
 
     Per OD-GSP-CONT-001-002 (§0.2) the reviewer-agent's own acceptance
@@ -487,6 +578,14 @@ def apply_prior(state: dict, rnd: int, prior: dict[str, str]) -> None:
     for ident, word in sorted(prior.items()):
         f = state["findings"].get(ident)
         if f is not None:
+            # FR-028: a scoped round was never handed a `fixed` or
+            # `wontfix` id (`cmd_prior --scoped` excludes both), so a
+            # line naming one cannot be an account of work this round
+            # was given - it is discarded rather than written back onto
+            # the record. FR-017's reopen-once path answers a `refused`
+            # finding and is untouched by this.
+            if scoped and f["status"] in ("fixed", "wontfix"):
+                continue
             f["last_seen"] = max(f["last_seen"], rnd)
             if word == "reopened":
                 f["status"] = "open"
@@ -544,7 +643,8 @@ def build(cache: str, pr: int, repo: str, sha: str) -> dict:
     prior_findings = (load(cache, pr) or {}).get("findings") or []
     prior_status = {f["id"]: f["status"] for f in prior_findings}
     prior_last_seen = {f["id"]: f["last_seen"] for f in prior_findings}
-    state = {"pr": pr, "findings": {}, "decisions": {}, "_reraised": set()}
+    state = {"pr": pr, "findings": {}, "decisions": {}, "deferred": {},
+             "churn": set(), "_reraised": set()}
     reopened: set[str] = set()
     for rnd, path in rounds:
         # ENS-GSP-VERD-001 FR-017: a sibling JSON file, when present,
@@ -558,13 +658,26 @@ def build(cache: str, pr: int, repo: str, sha: str) -> dict:
             items = parse_round(path)
         owners = [i for i in items if i["severity"] == "OWNER"]
         gradable = [i for i in items if i["severity"] != "OWNER"]
+        # FR-030: a site this case file already marked `fixed` BEFORE
+        # this round began. A round raising anything there is a churn
+        # round: the fix did not hold at the exact site it claimed.
+        # Snapshotted ahead of the ingest, because the ingest itself
+        # reopens a re-matched `fixed` id (FR-004) and would otherwise
+        # erase the very signal this reads.
+        fixed_sites = {path_of(f["where"])
+                       for f in state["findings"].values()
+                       if f["status"] == "fixed"}
+        if rnd >= 2 and any(path_of(i["where"]) in fixed_sites
+                            for i in gradable):
+            state["churn"].add(rnd)
+        scope = round_scope(cache, pr, rnd) if rnd >= 2 else None
         numbers = ingest_findings(state, rnd, gradable,
-                                  prior_status, prior_last_seen)
+                                  prior_status, prior_last_seen, scope)
         numbers.update(ingest_decisions(state, rnd, owners))
         prior = parse_prior(path)
         reopened.update(ident for ident, word in prior.items()
                         if word == "reopened" and ident in state["findings"])
-        apply_prior(state, rnd, prior)
+        apply_prior(state, rnd, prior, scope is not None)
         apply_dispositions(state, numbers, disp.get(rnd, {}))
     for fid, f in state["findings"].items():
         if (f["status"] == "open" and fid not in reopened
@@ -606,8 +719,27 @@ def emit(state: dict, sha: str) -> dict:
             "options": d.get("options"),
             "default_taken": d.get("default_taken"),
         })
+    # FR-027: the deferred ledger. Same identity fields `findings`
+    # carries, plus `reason`, and deliberately no `status`: an entry is
+    # neither open, fixed, refused nor wontfix until a later round's fix
+    # diff reaches its `where` and promotes it back.
+    deferred = []
+    for f in sorted(state["deferred"].values(),
+                    key=lambda x: (x["first_round"], x["id"])):
+        deferred.append({
+            "id": f["id"], "severity": f["severity"],
+            "first_round": f["first_round"], "last_seen": f["last_seen"],
+            "new_scope": f["new_scope"], "clause": f["clause"],
+            "where": f["where"], "what": f["what"],
+            "reason": DEFERRED_REASON,
+        })
     return {"pr": state["pr"], "last_reviewed_sha": sha,
-            "findings": findings, "decisions": decisions}
+            "findings": findings, "decisions": decisions,
+            "deferred": deferred,
+            # FR-030: the rounds that contributed at least one churn
+            # finding. A total of its own, counted independently of
+            # FR-010's round total and typically reached sooner.
+            "churn_rounds": sorted(state["churn"])}
 
 
 # ------------------------------------------------------------------- i/o
@@ -636,10 +768,18 @@ def save(cache: str, pr: int, data: dict) -> str:
     return path
 
 
-def unsettled(data: dict) -> tuple[list[dict], list[dict]]:
-    """What FR-008 hands the reviewer and FR-011 escalates."""
+def unsettled(data: dict,
+              scoped: bool = False) -> tuple[list[dict], list[dict]]:
+    """What FR-008 hands the reviewer and FR-011 escalates.
+
+    FR-028: a scoped round (FR-026) excludes `fixed` as well, closing
+    the one gap where a settled finding could be re-litigated through
+    the ADDRESSED/NOT-ADDRESSED channel. FR-008's own feed, and FR-011's
+    escalation, are unchanged for every other caller.
+    """
+    settled = ("wontfix", "fixed") if scoped else ("wontfix",)
     fs = [f for f in data.get("findings") or []
-          if f.get("status") != "wontfix"]
+          if f.get("status") not in settled]
     ds = list(data.get("decisions") or [])
     return fs, ds
 
@@ -655,6 +795,11 @@ def cmd_build(args) -> int:
     prior = load(args.cache, args.pr) or {}
     if prior.get(FREEZE_KEY) is not None:
         data[FREEZE_KEY] = prior[FREEZE_KEY]
+    # FR-033: a grant is a fact about this PR, given once by a human,
+    # not something the round files can be replayed into - so a rebuild
+    # carries it over for exactly the reason the freeze spend above is.
+    if prior.get(GRANT_KEY) is not None:
+        data[GRANT_KEY] = prior[GRANT_KEY]
     path = save(args.cache, args.pr, data)
     fs, ds = unsettled(data)
     print("case #%d: %d finding(s), %d unsettled, %d decision(s) -> %s"
@@ -670,6 +815,11 @@ def cmd_build(args) -> int:
 # where one sentence in a body licensed six amendments across four
 # rounds. The per-PR case file (FR-006) is where it lands.
 FREEZE_KEY = "spec_freeze_override"
+
+# FR-033. The rounds this PR's narrow grant added to each cap, and the
+# reason the owner stated for the newest one. Separate from FR-015's own
+# raise, which is configuration on the invocation and never state here.
+GRANT_KEY = "round_cap_grant"
 
 
 def cmd_freeze_get(args) -> int:
@@ -709,6 +859,18 @@ def cmd_show(args) -> int:
         print("  %-10s %-8s %-8s %-14s %s%s"
               % (d["id"], "OWNER", "-", "-", d["where"] or "-",
                  "  new-scope" if d["new_scope"] else ""))
+    # FR-032: its own labelled section, and no section at all when the
+    # ledger is empty.
+    for f in data.get("deferred") or []:
+        print("  %-10s %-8s %-8s %-14s %s  %s"
+              % (f["id"], f["severity"], "deferred", f["clause"] or "-",
+                 f["where"] or "-", f.get("reason") or DEFERRED_REASON))
+    if data.get("deferred"):
+        print("  deferred: %d entry/entries above, advisory only (FR-027)"
+              % len(data["deferred"]))
+    if data.get("churn_rounds"):
+        print("  churn rounds: %s (FR-030)"
+              % " ".join(str(n) for n in data["churn_rounds"]))
     print("  rounds: first %s, last seen %s"
           % (min([i["first_round"] for i in (data.get("findings") or [])
                   + (data.get("decisions") or [])] or [0]),
@@ -727,7 +889,7 @@ def cmd_prior(args) -> int:
     data = load(args.cache, args.pr)
     if data is None:
         return 1
-    fs, ds = unsettled(data)
+    fs, ds = unsettled(data, getattr(args, "scoped", False))
     if not fs and not ds:
         # Print nothing (FR-008): the caller's `${prior:+...}` then omits
         # the parameter exactly as it does on round 1, instead of handing
@@ -758,6 +920,45 @@ def resolve_cap(raw: str | None) -> int:
     return int(raw)
 
 
+def resolve_churn_cap(raw: str | None) -> int:
+    """FR-030: default 2, `0` unlimited - resolve_cap's own convention."""
+    if raw is None or raw == "":
+        return DEFAULT_CHURN_CAP
+    if not re.fullmatch(r"[0-9]+", raw):
+        sys.exit("gsp-case: GSP_CASE_CHURN_CAP must be a non-negative "
+                 "integer (0 = unlimited); got '%s'" % raw)
+    return int(raw)
+
+
+def cap_state(cache: str, pr: int, rounds_done: int, cap_raw: str | None,
+              churn_raw: str | None) -> tuple:
+    """Both caps after FR-033's grant, and which of them is spent.
+
+    Returns `(cap, churn_cap, churn_rounds, round_spent, churn_spent,
+    outstanding)`. `0` is unlimited on either cap and so is never spent;
+    a grant raises only the cap it was actually given for (FR-033).
+
+    `outstanding` is OD-GSP-CONT-001-006's own condition: FR-031 parks a
+    PR when a cap is spent WITH open, refused or deferred work still
+    outstanding. With nothing outstanding there is no stop, and FR-015's
+    general pair reaches the PR exactly as it did before this amendment.
+    """
+    data = load(cache, pr) or {}
+    grant = data.get(GRANT_KEY) or {}
+    cap = resolve_cap(cap_raw)
+    ccap = resolve_churn_cap(churn_raw)
+    if cap:
+        cap += int(grant.get("rounds") or 0)
+    if ccap:
+        ccap += int(grant.get("churn") or 0)
+    churn = len(data.get("churn_rounds") or [])
+    open_work = [f for f in data.get("findings") or []
+                 if f.get("status") in ("open", "refused")]
+    outstanding = bool(open_work) or bool(data.get("deferred"))
+    return (cap, ccap, churn, cap != 0 and rounds_done >= cap,
+            ccap != 0 and churn >= ccap, outstanding)
+
+
 def cap_is_raise(cap: int) -> bool:
     """FR-015: is this cap above the default, so it needs a reason?
 
@@ -771,7 +972,8 @@ def cap_is_raise(cap: int) -> bool:
 
 def cmd_capcheck(args) -> int:
     """FR-015: 0 when the cap as given is allowed, 1 when it needs a
-    reason it was not given. Print the resolved cap either way, so a
+    reason it was not given, 2 when FR-031's stop has retired FR-015's
+    general pair for this PR. Print the resolved cap either way, so a
     caller reads one number from one place.
 
     Separate from `cap` because this answers "may this cap be used at
@@ -787,22 +989,53 @@ def cmd_capcheck(args) -> int:
     print(cap)
     if not cap_is_raise(cap):
         return 0
-    return 0 if reason.strip() else 1
+    # The missing reason first: it is a configuration error on any PR,
+    # and its own message names ENS-WORKFLOW-001 §2.3. Only a raise that
+    # IS reasoned can reach FR-031's narrower refusal below.
+    if not reason.strip():
+        return 1
+    if args.rounds_done is None:
+        return 0
+    # FR-031/FR-033 (OD-GSP-CONT-001-006): at the convergence stop the
+    # only raise there is is FR-033's narrow grant, so a general raise
+    # is refused here however well it is reasoned. Measured against the
+    # cap WITHOUT this invocation's own raise - pass `None`, or every
+    # raise would define itself out of the stop it means to pass.
+    _c, _cc, _n, round_spent, churn_spent, outstanding = cap_state(
+        args.cache, args.pr, args.rounds_done, None,
+        args.churn_cap if args.churn_cap is not None
+        else os.environ.get("GSP_CASE_CHURN_CAP"))
+    if outstanding and (round_spent or churn_spent):
+        return 2
+    return 0
 
 
 def cmd_cap(args) -> int:
-    """Exit 0 while another round is allowed, 4 once the cap is reached."""
-    cap = resolve_cap(args.cap if args.cap is not None
-                      else os.environ.get("GSP_CASE_ROUND_CAP"))
+    """Exit 0 while another round is allowed, 4 once a cap is reached.
+
+    FR-030/FR-031: two caps share this one stopping mechanism and are
+    counted independently - FR-010's total-round cap, and the
+    churn-round cap, which is typically reached sooner. The printed line
+    names whichever one is spent, so FR-011's caller can say which.
+    """
+    cap, ccap, churn, round_spent, churn_spent, _o = cap_state(
+        args.cache, args.pr, args.rounds_done,
+        args.cap if args.cap is not None
+        else os.environ.get("GSP_CASE_ROUND_CAP"),
+        args.churn_cap if args.churn_cap is not None
+        else os.environ.get("GSP_CASE_CHURN_CAP"))
     done = args.rounds_done
+    if churn_spent:
+        print("churn rounds %d of %d - churn cap reached" % (churn, ccap))
+        return 4
+    if round_spent:
+        print("rounds %d of %d - cap reached" % (done, cap))
+        return 4
     if cap == 0:
         print("rounds %d of unlimited (GSP_CASE_ROUND_CAP=0)" % done)
         return 0
-    if done < cap:
-        print("rounds %d of %d" % (done, cap))
-        return 0
-    print("rounds %d of %d - cap reached" % (done, cap))
-    return 4
+    print("rounds %d of %d" % (done, cap))
+    return 0
 
 
 def cmd_escalate(args) -> int:
@@ -810,25 +1043,46 @@ def cmd_escalate(args) -> int:
     data = load(args.cache, args.pr) or {"pr": args.pr, "findings": [],
                                          "decisions": []}
     fs, ds = unsettled(data)
-    cap = resolve_cap(args.cap if args.cap is not None
-                      else os.environ.get("GSP_CASE_ROUND_CAP"))
+    cap, ccap, churn, round_spent, churn_spent, _o = cap_state(
+        args.cache, args.pr, args.rounds_done,
+        args.cap if args.cap is not None
+        else os.environ.get("GSP_CASE_ROUND_CAP"),
+        args.churn_cap if args.churn_cap is not None
+        else os.environ.get("GSP_CASE_CHURN_CAP"))
     out = os.path.join(args.cache, "case",
                        "pr%d-escalation.md" % args.pr)
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    lines = ["# Round cap reached on #%d (ENS-GSP-CONT-001 FR-011)" % args.pr,
+    # FR-031: whichever cap actually stopped the PR is named here, and
+    # both are named when both were spent in the same round - the park
+    # happens once, not twice, and FR-033's single grant answers both.
+    which = "Round cap"
+    if churn_spent and round_spent:
+        which = "Round cap and churn cap"
+    elif churn_spent:
+        which = "Churn cap"
+    lines = ["# %s reached on #%d (ENS-GSP-CONT-001 FR-011/FR-031)"
+             % (which, args.pr),
              "",
              "Rounds completed: %d. Cap: %d - ENS-WORKFLOW-001 §2.3's "
              "three-round budget." % (args.rounds_done, cap),
+             "Churn rounds: %d. Churn cap: %d (FR-030) - a round that "
+             "raised a finding at" % (churn, ccap),
+             "a site an earlier round already marked `fixed`. The two "
+             "caps are counted",
+             "independently and share this one stop (FR-031).",
              "No further automatic round will start. A new-scope finding "
              "counts toward this",
              "cap like any other (FR-012, OD-GSP-CONT-001-001's interim "
              "default).",
-             "Raising the cap past %d needs a stated reason "
-             "(GSP_CASE_ROUND_CAP=<n> with" % DEFAULT_ROUND_CAP,
-             "GSP_CASE_ROUND_CAP_REASON=\"<text>\", or --round-cap <n> "
-             "--round-cap-reason \"<text>\");",
-             "`0` is unlimited and is the largest raise, so it needs one "
-             "too (FR-015).",
+             "The only raise past this stop is the owner's own narrow "
+             "grant, at most 2",
+             "rounds and for a fix stated to be small and clear "
+             "(FR-033, OD-GSP-CONT-001-006):",
+             "--round-cap-grant <n> --round-cap-grant-reason \"<text>\". "
+             "FR-015's general",
+             "--round-cap/--round-cap-reason pair is refused here, and "
+             "stays available only",
+             "for a raise requested BEFORE this stop.",
              "",
              "## Surviving findings"]
     if fs:
@@ -850,6 +1104,20 @@ def cmd_escalate(args) -> int:
             lines.append("  %s" % d["question"])
     else:
         lines.append("none.")
+    # FR-031: the deferred ledger is part of what "parked" means, not a
+    # second artefact, so it is listed here beside the open and refused
+    # work, by id, clause and reason.
+    lines += ["", "## Deferred findings (FR-027)"]
+    dfd = data.get("deferred") or []
+    if dfd:
+        for f in dfd:
+            lines.append("- %s - %s - clause %s - %s - %s"
+                         % (f["id"], f.get("severity") or "none",
+                            f.get("clause") or "none",
+                            f.get("where") or "none",
+                            f.get("reason") or DEFERRED_REASON))
+    else:
+        lines.append("none.")
     lines += ["",
               "Options: merge with the exceptions recorded in the PR body; "
               "hold; or return",
@@ -859,6 +1127,86 @@ def cmd_escalate(args) -> int:
     with open(out, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines))
     print(out)
+    return 0
+
+
+def cmd_grant(args) -> int:
+    """FR-033: the owner's narrow raise at FR-031's stop.
+
+    At most GRANT_MAX rounds, and only with a stated reason - `n` above
+    that, or a grant with no reason, is refused exactly as FR-015's own
+    validation refuses its equivalents (exit 1). It raises whichever cap
+    FR-031 actually stopped the PR at, and both when both were spent in
+    the same round: one grant, one incident row, never two. Exit 2 when
+    there is no stop to raise, so the caller can say so rather than
+    recording a grant against nothing.
+    """
+    try:
+        n = int(args.n)
+    except (TypeError, ValueError):
+        n = -1
+    reason = (args.reason or "").strip()
+    if n < 1 or n > GRANT_MAX:
+        sys.stderr.write(
+            "gsp-case: --round-cap-grant takes 1 to %d rounds; got '%s' "
+            "(FR-033)\n" % (GRANT_MAX, args.n))
+        return 1
+    if not reason:
+        sys.stderr.write(
+            "gsp-case: a grant needs --round-cap-grant-reason \"<text>\" "
+            "stating the fix is small and clear (FR-033)\n")
+        return 1
+    data = load(args.cache, args.pr)
+    if data is None:
+        sys.stderr.write("gsp-case: no case file for #%d, so there is no "
+                         "FR-031 stop to raise\n" % args.pr)
+        return 2
+    _c, _cc, _n, round_spent, churn_spent, outstanding = cap_state(
+        args.cache, args.pr, args.rounds_done,
+        args.cap if args.cap is not None
+        else os.environ.get("GSP_CASE_ROUND_CAP"),
+        args.churn_cap if args.churn_cap is not None
+        else os.environ.get("GSP_CASE_CHURN_CAP"))
+    if not (outstanding and (round_spent or churn_spent)):
+        sys.stderr.write("gsp-case: #%d is not parked at FR-031's stop; a "
+                         "raise before the stop is FR-015's own pair\n"
+                         % args.pr)
+        return 2
+    grant = dict(data.get(GRANT_KEY) or {})
+    grant["rounds"] = int(grant.get("rounds") or 0) + (n if round_spent else 0)
+    grant["churn"] = int(grant.get("churn") or 0) + (n if churn_spent else 0)
+    grant["reason"] = reason
+    data[GRANT_KEY] = grant
+    save(args.cache, args.pr, data)
+    raised = []
+    if round_spent:
+        raised.append("round cap")
+    if churn_spent:
+        raised.append("churn cap")
+    print("granted +%d to the %s on #%d" % (n, " and the ".join(raised),
+                                            args.pr))
+    return 0
+
+
+def cmd_ledger(args) -> int:
+    """FR-032: the deferred lines the READY comment appends.
+
+    Nothing at all when the ledger is empty, so the caller's own
+    emptiness test omits the section rather than posting a bare heading.
+    FR-008's compact style: id, clause and reason, one line each.
+    """
+    data = load(args.cache, args.pr) or {}
+    dfd = data.get("deferred") or []
+    if not dfd:
+        return 0
+    print("## Deferred findings (ENS-GSP-CONT-001 FR-027)")
+    print("Advisory only: nothing here blocks READY. A later round's fix")
+    print("diff reaching one of these promotes it back to an open finding.")
+    for f in dfd:
+        print("- %s - %s - clause %s - %s - %s"
+              % (f["id"], f.get("severity") or "none",
+                 f.get("clause") or "none", f.get("where") or "none",
+                 f.get("reason") or DEFERRED_REASON))
     return 0
 
 
@@ -908,22 +1256,41 @@ def main(argv: list[str]) -> int:
     s.set_defaults(func=cmd_show)
 
     p = sub.add_parser("prior", help="FR-008's compact unsettled block")
+    # FR-028: a scoped round (FR-026) is handed neither a `fixed` nor a
+    # `wontfix` id; every other caller's feed is unchanged.
+    p.add_argument("--scoped", action="store_true",
+                   help="FR-028: exclude `fixed` as well as `wontfix`")
     p.set_defaults(func=cmd_prior)
 
-    c = sub.add_parser("cap", help="FR-010's round-cap comparison")
+    c = sub.add_parser("cap", help="FR-010/FR-030's cap comparison")
     c.add_argument("--rounds-done", required=True, type=int)
     c.add_argument("--cap", default=None)
+    c.add_argument("--churn-cap", default=None)
     c.set_defaults(func=cmd_cap)
 
     k = sub.add_parser("capcheck", help="FR-015's reasoned-raise check")
     k.add_argument("--cap", default=None)
     k.add_argument("--reason", default=None)
+    k.add_argument("--rounds-done", default=None, type=int)
+    k.add_argument("--churn-cap", default=None)
     k.set_defaults(func=cmd_capcheck)
 
     e = sub.add_parser("escalate", help="FR-011's escalation summary")
     e.add_argument("--rounds-done", required=True, type=int)
     e.add_argument("--cap", default=None)
+    e.add_argument("--churn-cap", default=None)
     e.set_defaults(func=cmd_escalate)
+
+    g = sub.add_parser("grant", help="FR-033's narrow convergence grant")
+    g.add_argument("--n", required=True)
+    g.add_argument("--reason", default=None)
+    g.add_argument("--rounds-done", required=True, type=int)
+    g.add_argument("--cap", default=None)
+    g.add_argument("--churn-cap", default=None)
+    g.set_defaults(func=cmd_grant)
+
+    dl = sub.add_parser("ledger", help="FR-032's deferred READY lines")
+    dl.set_defaults(func=cmd_ledger)
 
     fg = sub.add_parser("freeze-get",
                         help="ENS-GSP-FREEZE-001 FR-017's recorded spend")

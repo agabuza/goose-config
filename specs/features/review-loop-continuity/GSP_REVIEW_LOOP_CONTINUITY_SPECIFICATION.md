@@ -6,18 +6,24 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.7
+**Version:** 1.0.10
 
 ## 0. Decisions
 
-Five policy choices this unit depends on are the owner's call, not the
+Seven policy choices this unit depends on are the owner's call, not the
 spec author's. The first two carried an interim default so drafting and
 building were not blocked; the third fixes the round cap itself; the
 fourth fixes how hard an unevidenced refusal fails; the fifth sizes
 FR-022's retry count against the Skeptic's SLIMMER push-back on PR
-#263. All five are accepted: the fourth since §0.4's 2026-11-10 owner
-ratification, and the fifth as a delegated decision taking effect on
-this PR's own merge (H-07). Each is registered as a decision record.
+#263; the sixth narrows the third at the point §4.7's convergence rule
+stops a loop, so FR-015's general reasoned-raise and FR-033's own
+narrow grant are not two live authorities over the same ground; the
+seventh marks FR-030's churn cap and FR-026's scoped-diff limit
+provisional, against the Skeptic's SLIMMER ask on this amendment. All
+seven are accepted: the fourth since §0.4's 2026-11-10 owner
+ratification, the fifth as a delegated decision taking effect on PR
+#263's own merge (H-07), and the sixth and seventh the same way, taking
+effect on this PR's own merge. Each is registered as a decision record.
 
 ### 0.1 Does a new-scope finding count toward the round cap?
 
@@ -38,6 +44,15 @@ Recorded in `decisions/OD-GSP-CONT-001-004.md`.
 ### 0.5 How often does FR-022 retry, and does `quota` retry at zero wait?
 
 Recorded in `decisions/OD-GSP-CONT-001-005.md`.
+
+### 0.6 Does FR-015's general raise stay available at the convergence stop?
+
+Recorded in `decisions/OD-GSP-CONT-001-006.md`, which supersedes
+`OD-GSP-CONT-001-003` in part (H-07).
+
+### 0.7 Are the churn-cap and scoped-diff-limit defaults right?
+
+Recorded in `decisions/OD-GSP-CONT-001-007.md`.
 
 ## 1. Purpose
 
@@ -65,8 +80,8 @@ next reviewer can open, and routes the one it cannot to the owner.
 
 ## 2. Evidence
 
-- **Every round is a cold start.** `goose run --no-session` at bin/gsp:806,
-  985, 991 (the review and fix invocations); zero occurrences of `--resume`
+- **Every round is a cold start.** `goose run --no-session` at bin/gsp:3444,
+  3456, 3463 (the review and fix invocations); zero occurrences of `--resume`
   anywhere in `bin/gsp`.
 - **Findings have no identity that survives a round.** `recipes/pr-review.yaml`
   numbers findings `### F<n> - ...` (line 203) fresh every round; nothing
@@ -77,23 +92,23 @@ next reviewer can open, and routes the one it cannot to the owner.
   within one PR's own history, only within one rendered view of it.
 - **The fixer gets the full findings text, verbatim, every round, with no
   stable-id alternative.** `recipes/pr-fix.yaml`'s `findings` parameter
-  (`requirement: required`, line 22-25) is filled at bin/gsp:2631 with
+  (`requirement: required`, line 22-25) is filled at bin/gsp:9620 with
   `--params findings="$(cat "$ff")"` — the whole round's markdown, every
   round.
 - **The per-PR case file the recipes already expect does not exist.**
-  `recipes/pr-review.yaml:43-47` and `recipes/pr-fix.yaml:36-40` both declare
+  `recipes/pr-review.yaml:153-157` and `recipes/pr-fix.yaml:36-44` both declare
   a `case_file` parameter (pr-fix.yaml even carries a "CONTINUATION
-  CONTRACT" instruction block for it, lines 51-56); bin/gsp:2503 reads
+  CONTRACT" instruction block for it, lines 67-76); bin/gsp:2503 reads
   `$CACHE/pr$pr.case` for the reviewer call only — `[[ -r $case_file ]] ||
   case_file="none"` — but no function, command, or test anywhere in this
   repo ever writes that file. **The fixer invocation (bin/gsp:2629-2631)
   does not pass `--params case_file=...` at all**, despite the recipe
-  declaring and depending on it. `gsp clean <pr>` (bin/gsp:3685-3689) deletes
+  declaring and depending on it. `gsp clean <pr>` (bin/gsp:12262-12342) deletes
   round files and the review lock but has no knowledge of a case file either.
 - **The round cap that exists today is per-invocation, not per-PR.** Four
   separate loop drivers (`build`, `define`, `specpr`/`specnew` family,
-  `loop`) each default a local `max=${n:-3}` (bin/gsp:2795, 2884, 2935,
-  3202, 3382, 3956) and, on exhausting it, only print "hit the $max-round
+  `loop`) each default a local `max=${n:-3}` (bin/gsp:9825, 9949, 10034,
+  10830, 11101, 12733) and, on exhausting it, only print "hit the $max-round
   cap" and `break`/exit 0 (bin/gsp:3118, 3998) — nothing records that the
   cap was ever hit. Re-running the same command (or a different one against
   the same PR) resets the local counter to zero and tries `max` more rounds,
@@ -107,7 +122,7 @@ next reviewer can open, and routes the one it cannot to the owner.
   the rounds above it are the expensive ones.** `bin/gsp:1823`
   (`cap=${GSP_CASE_ROUND_CAP:-5}`) and `libexec/gsp-case:70`
   (`DEFAULT_ROUND_CAP = 5`) both default to 5, while ENS-WORKFLOW-001
-  §2.3 budgets three rounds per PR and `bin/gsp:1484`'s own comment
+  §2.3 budgets three rounds per PR and `bin/gsp:4092`'s own comment
   already says so ("three rounds per PR ... instead of running a fourth
   round"). Operator wrappers then raise the environment cap further, to
   6-11 (`cap = reviews + 5`) — reported by the 2026-10-18 retro (C31);
@@ -127,19 +142,19 @@ next reviewer can open, and routes the one it cannot to the owner.
   `$REVIEW` is `git -C "$REVIEW" fetch --force origin "pull/$pr/head"`
   (line 2430). `$REVIEW`'s own `origin/dev` is never independently fetched
   again after that first clone, and `$MAIN`'s copy of it is only refreshed
-  by unrelated commands (`gsp integrate`, bin/gsp:2752) that the review path
+  by unrelated commands (`gsp integrate`, bin/gsp:9782) that the review path
   never calls. Confirmed by issue #38 (R29): "Review clones take origin/dev
   from the local dev branch; when it is stale, reviewers flag already-merged
   work or miss sibling changes, which adds rounds."
 - **A proven, deterministic text-matching heuristic for "is this the same
   finding" already exists and is unused for identity.** `stop_if_repeats()`
-  (bin/gsp:1350-1379) parses `### F<n> - SEVERITY - title` lines, builds a
+  (bin/gsp:4482-4511) parses `### F<n> - SEVERITY - title` lines, builds a
   stop-word-filtered token set per title, and treats two findings as the
-  same when their Jaccard overlap is `>= 0.4` (bin/gsp:1357-1372) — today
+  same when their Jaccard overlap is `>= 0.4` (bin/gsp:4489-4504) — today
   only to decide whether a whole round found "nothing new," never to assign
   a persistent id to one finding.
 - **The fixer's round-comment disposition format is already a four-value
-  enum, ready to be read structurally.** `recipes/pr-fix.yaml:159-169`:
+  enum, ready to be read structurally.** `recipes/pr-fix.yaml:228-238`:
   `F<n> - taken - ...` / `refused - ...` / `accepted - ...` / `owner - ...`.
   `gsp coverage` (bin/gsp:1955-2004) already fetches this comment from
   GitHub (`gh pr view --json comments`) and checks every `F<n>` is
@@ -148,17 +163,17 @@ next reviewer can open, and routes the one it cannot to the owner.
 - **A refusal's reason is unconstrained prose, and the next reviewer is
   told to read it as settled.** `recipes/pr-fix.yaml:171` accepts
   `F<n> - refused - <one-sentence reason>` with no further condition on
-  the reason, and `recipes/spec-author.yaml:160`'s one-line form
+  the reason, and `recipes/spec-author.yaml:165`'s one-line form
   (`F<n> - taken|refused|accepted|owner - <one clause>`) accepts the
   same. Both recipes do ask for evidence one step earlier, in prose —
-  pr-fix.yaml:145 ("BLOCKER / MAJOR: fix, or refuse with evidence"),
-  spec-author.yaml:153-154 ("BLOCKER/MAJOR - take or refuse with
+  pr-fix.yaml:173 ("BLOCKER / MAJOR: fix, or refuse with evidence"),
+  spec-author.yaml:140-141 ("BLOCKER/MAJOR - take or refuse with
   evidence") — and nothing anywhere checks that the posted line
   delivered any. The reviewer side then reads the word alone as a
   closed finding: `recipes/pr-review.yaml:239-240` ("A finding already
   answered, or refused with evidence, is not a new finding. Reopening
   one requires naming the round and why its answer fails") and
-  `recipes/spec-review.yaml:205-206` ("Answered or
+  `recipes/spec-review.yaml:191-192` ("Answered or
   refused-with-evidence findings are closed"). Neither says what an
   *unevidenced* refusal is, so a reviewer who cannot find the evidence
   chooses between re-raising a finding the rules may call closed and
@@ -167,16 +182,16 @@ next reviewer can open, and routes the one it cannot to the owner.
   the clause both reviewer sentences implement, and it conditions
   closure on evidence, not on the word.
 - **Both readers of a disposition stop at the word.** `gsp coverage`,
-  now at bin/gsp:3814-3870 (the bullet above cites its
+  now at bin/gsp:8048-8144 (the bullet above cites its
   pre-implementation location), extracts ids with
-  `grep -oE '\bF[0-9]+\b'` (bin/gsp:3840) and checks only that each
+  `grep -oE '\bF[0-9]+\b'` (bin/gsp:8074) and checks only that each
   raised id appears; its own failure note already says "Each must be
-  taken or refused WITH A REASON" (bin/gsp:3861) while the code reads
+  taken or refused WITH A REASON" (bin/gsp:8127) while the code reads
   no reason at all. `libexec/gsp-case`'s `RE_DISPOSITION`
-  (libexec/gsp-case:86-88) captures the id and the disposition word and
+  (libexec/gsp-case:106-108) captures the id and the disposition word and
   discards the rest of the line; `apply_dispositions`
-  (libexec/gsp-case:450-465) turns `refused` into `status: "refused"`
-  on that word alone. `unsettled()` (libexec/gsp-case:583-588) then
+  (libexec/gsp-case:605-620) turns `refused` into `status: "refused"`
+  on that word alone. `unsettled()` (libexec/gsp-case:771-784) then
   keeps every status but `wontfix`, so a refused id is handed to the
   next round's reviewer (FR-008) and escalated at the cap (FR-011)
   carrying no record of why it was refused. The machinery this unit
@@ -243,62 +258,62 @@ next reviewer can open, and routes the one it cannot to the owner.
   that cannot yet be measured.
 - **`classify_out`'s nine terminal classes already exist and are already
   discarded at the one boundary that matters.** `classify_out`
-  (bin/gsp:1587-1722) returns exactly one of `ok`, `timeout`,
+  (bin/gsp:1942-2078) returns exactly one of `ok`, `timeout`,
   `action_limit`, `quota`, `context`, `auth`, `transient`, `local`, `fail`
   for every attempt, and every attempt's class is already written to
   `fallback.log` (confirmed live above). But `goose_run`'s own return
   value, once every rung in the ladder is exhausted, collapses all of
   that but two classes into one bare `return 1` ("every rung for
-  '$recipe' failed", bin/gsp:3220-3221) — only `local` and the
+  '$recipe' failed", bin/gsp:3882-3883) — only `local` and the
   answered-nothing case get their own sentinel (`GOOSE_LOCAL_RC=126`,
-  `GOOSE_EMPTY_RC=125`, bin/gsp:2313/2320). The class survives in the log
+  `GOOSE_EMPTY_RC=125`, bin/gsp:2717/2724). The class survives in the log
   a human can `grep`; it does not survive to the caller that would need
   it to decide anything automatically.
 - **The one no-verdict exit code that exists is wired to one of its three
   call sites, not all three.** ENS-GSP-VERD-001 FR-011's `die5`
   (exit 5, bin/gsp:166) names "the reviewer produced no valid verdict
   JSON" when `pr-review`'s schema-validated capture has no JSON matching
-  the schema (bin/gsp:7675-7682). Two screens later, the textually
+  the schema (bin/gsp:9079-9086). Two screens later, the textually
   identical condition on the markdown-only verdict path (the amendment
   recipes, which carry no `response.json_schema`) exits through the
-  generic `die` — exit 1 — instead (bin/gsp:7700-7708): the same failure,
+  generic `die` — exit 1 — instead (bin/gsp:9116-9124): the same failure,
   two different codes, because only one of the two call sites was ever
   given FR-011's own one. `fix)`'s `goose_run pr-fix --post-ref`
-  (bin/gsp:8193) has neither: when every rung fails LADR-001 FR-004's
+  (bin/gsp:9615) has neither: when every rung fails LADR-001 FR-004's
   `push` post-condition, `goose_run` returns its bare `1` and `fix)` exits
   through it under `set -euo pipefail` with no distinct code at all - a
   spent ladder on the fixer is, by exit code alone, indistinguishable from
   a bad PR number.
 - **The round-counting floor already excludes a no-verdict attempt from the
   cap, for the one call site that reaches it.** `next_round`
-  (bin/gsp:3710-3729) counts only `$CACHE/pr<N>-round<R>.md` files and
+  (bin/gsp:4432-4451) counts only `$CACHE/pr<N>-round<R>.md` files and
   GitHub-posted rounds; both no-verdict paths above write `.failed.log`
   instead of `.md` and post nothing, so `case_rounds_done` never sees
   them and FR-010's cap is not spent by one. What is missing is not the
   non-counting (it already happens) but everything downstream of it: both
   messages end "Re-run the same command when the upstream recovers"
-  (bin/gsp:7682, 7708) — a manual instruction, never an automatic bounded
+  (bin/gsp:9086, 9124) — a manual instruction, never an automatic bounded
   retry, and `fix)`'s push-post-condition gap above is not even recorded
   this well.
 - **No stage of a review round checks, before posting, whether the PR's
   head moved while the round was running.** `review)`'s only read of the
-  PR's head after the model call (`current_head "$pr"`, bin/gsp:7752)
+  PR's head after the model call (`current_head "$pr"`, bin/gsp:9168)
   happens after `goose_run` has already returned, and is used to label
   the posted marker (`<!-- gsp:reviewed round=%s head=%s -->`,
-  bin/gsp:7753) and to gate the READY ack - never to compare against the
+  bin/gsp:9169) and to gate the READY ack - never to compare against the
   head the review clone was actually synced to before the model ran. A
   push landing on the PR while a multi-minute round is in flight is
   posted, and acknowledged, as if it reviewed the new head, when the
   model only ever read the old tree. `stale_review_guard`
-  (bin/gsp:3390-3411) catches the *symmetric* case — a stale POSTED
+  (bin/gsp:4069-4090) catches the *symmetric* case — a stale POSTED
   review being consumed later by `fix`/`ready`/`skeptic` — and has no
   counterpart that protects the posting moment itself.
 - **A named-phase checkpoint is already an accepted pattern on this exact
   loop family, just not a shared one.** `specloop` persists a two-value
   `phase` (`author`/`review`) in `$CACHE/specloop-pr$pr.state`
-  (bin/gsp:10968-10976) across invocations, and both of its own "no
+  (bin/gsp:12500-12508) across invocations, and both of its own "no
   artifact" failures — "the reviewer died mid-run" and "the spec author
-  made no commit" (bin/gsp:11092, 11160) — route through the same
+  made no commit" (bin/gsp:12624, 12692) — route through the same
   `halt()` (exit 2) that its setup failures (a busy lock, a bad
   checkpoint, the wrong PR) already use. `specloop` is kept out of this
   document's review/fix mechanics by its own existing scope line (§5);
@@ -336,10 +351,10 @@ file's FR-001 schema gains no field.
 Also in scope, added by v1.0.6 (§4.6): naming the run states a
 `review`/`fix` round already passes through, implicitly, as one
 vocabulary (QUEUED/RUNNING/VERDICT/NOT_RUN/SUPERSEDED); `goose_run`'s
-return path at its ladder-exhaustion branch (bin/gsp:3220-3221), which
+return path at its ladder-exhaustion branch (bin/gsp:3882-3883), which
 gains one new sentinel alongside `GOOSE_LOCAL_RC`/`GOOSE_EMPTY_RC`; the
-two no-verdict call sites in `review)` (bin/gsp:7675-7682,
-7700-7708) and the equivalent gap in `fix)` (bin/gsp:8193), unified
+two no-verdict call sites in `review)` (bin/gsp:9079-9086,
+9116-9124) and the equivalent gap in `fix)` (bin/gsp:9615), unified
 onto one exit code; a supersession check in `review)` immediately
 before `post_review` is called; and a documented exit-code table for
 `loop`, `specloop`, `review` and `fix`. Reused without change: the nine
@@ -349,6 +364,27 @@ default. `specloop`'s own `goose_run` calls and its `halt()`
 convention are out of scope, consistent with this document's existing
 line keeping the spec-authoring loop out of these mechanics (§5); its
 two no-artifact halts are documented, not changed, by FR-025's table.
+
+Also in scope, added by v1.0.8 (§4.7): one new top-level `deferred`
+array on the FR-001 case file; the round>=2 input contract's own
+extension in `recipes/pr-review.yaml` to carry the fix diff and an
+ADDRESSED/NOT-ADDRESSED instruction; a severity-contest instruction
+(reusing FR-018's four evidence forms) in `recipes/pr-fix.yaml` and
+`recipes/spec-author.yaml`; churn detection and the churn-round cap in
+`libexec/gsp-case`; the `gsp case <pr>` rendering and the READY
+comment's own text, both already this unit's surfaces (FR-032); and
+FR-025's code-4 row, extended to name the churn cap alongside the
+round cap. This is the data half of the deferred ledger. Where the
+ledger is also shown is a question of two specifications, not one:
+`gsp case`'s own CLI rendering and the PR's READY comment are
+ENS-GSP-CONT-001's (this document's) existing surfaces and are touched
+here; the cockpit's mission-control display of a PR's case state is
+ENS-GSP-COCKPIT-001's own (v1.2.0, 44-row surface) and is **not**
+touched, required, or assumed by this amendment — showing the ledger
+there, if wanted, is a COCKPIT-001 change the owner would order
+separately. The disposition grammar (ENS-WORKFLOW-001 §3.2) gains no
+new word, the verdict schema (ENS-GSP-VERD-001) is untouched, and no
+file under `agabuza/ensans-storefront` is touched (H-06).
 
 ## 4. Requirements
 
@@ -377,7 +413,7 @@ two no-artifact halts are documented, not changed, by FR-025's table.
       ],
       "decisions": [
         {"id": "D-d4e5f6", "first_round": 2, "last_seen": 2,
-         "new_scope": false, "question": "...", "where": "bin/gsp:91"}
+         "new_scope": false, "question": "...", "where": "bin/gsp:95"}
       ]
     }
 
@@ -394,7 +430,7 @@ decision carries its reduced field set.
 **FR-002.** `libexec/gsp-case build <pr>` reads only local files already on
 disk for findings (`$GSP_CACHE/pr<N>-round<R>.md`) and one `gh` call for the
 fixer's posted round-comment disposition (the same call `gsp coverage`
-already makes, bin/gsp:1975-1992) — no `goose run`, no model, same
+already makes, bin/gsp:8066-8083) — no `goose run`, no model, same
 "deterministic... no model calls" bar `libexec/gsp-spec-index` and
 `libexec/gsp-circuit` already hold themselves to. `bin/gsp`'s `review)` and
 `fix)` blocks each call it once at the end of a successful round (replacing
@@ -409,7 +445,7 @@ fixer-disposition step simply absent for that run.
 an earlier round, any status but `wontfix`) are the **same finding**, and
 keep the earlier one's `id`, when their `**Where:**` paths match exactly
 *and* their title-plus-`**Rule:**` token sets (stop-word-filtered, as
-`stop_if_repeats()` already does at bin/gsp:1357-1372) have a Jaccard overlap
+`stop_if_repeats()` already does at bin/gsp:4489-4504) have a Jaccard overlap
 `>= 0.4` — the exact constant and tokenisation `stop_if_repeats` already
 uses in production, applied to id assignment instead of round-level
 "nothing new" detection. Where one round's candidates could match more than
@@ -432,7 +468,7 @@ higher-Jaccard one wins the reuse and the other gets a fresh `id`.
 
 **FR-004.** A finding's `status` starts `open` at `first_round`. It
 transitions only from the fixer's posted round-comment line for its
-round-local `F<n>` (recipes/pr-fix.yaml:162-165), mapped onto FR-003's
+round-local `F<n>` (recipes/pr-fix.yaml:231-234), mapped onto FR-003's
 stable `id` for that round: `taken` -> `fixed`; `refused` (BLOCKER/MAJOR) ->
 `refused`; `accepted` (MINOR/QUESTION/the one RECORD finding) -> `wontfix`
 directly, because "advisory findings never justify a round of their own"
@@ -476,9 +512,9 @@ assert the case file's `decisions` array holds exactly the former and
 
 **FR-007.** `last_reviewed_sha` is set, each time a review round completes,
 to that round's reviewed head (the same value `reviewed_head()`
-(bin/gsp:1190-1193) already computes from the posted review) — the case
+(bin/gsp:4033-4036) already computes from the posted review) — the case
 file becomes a second reader of an existing fact, not a new source of it.
-`gsp clean <pr>` (bin/gsp:3685-3689) additionally removes
+`gsp clean <pr>` (bin/gsp:12262-12342) additionally removes
 `$CACHE/case/pr$pr.json`.
 *Acceptance:* a fixture where `reviewed_head` resolves to a known SHA;
 assert the builder's output carries that exact value. `gsp clean 123` against
@@ -511,7 +547,7 @@ reviewer input names exactly the 2 open ids and does not call the
 paginated-comments path. A round-1 invocation (no case file yet) asserts
 the existing full-fetch behaviour is unchanged.
 
-**FR-009.** `bin/gsp:2629-2631`'s `goose_run pr-fix` call adds
+**FR-009.** `bin/gsp:9615-9618`'s `goose_run pr-fix` call adds
 `--params case_file="$case_file"`, filled the same way the reviewer call
 already fills it (bin/gsp:2503) — closing the exact gap in §2's evidence
 where the recipe declares and depends on the parameter but never receives
@@ -523,7 +559,7 @@ not — matching the reviewer call's existing convention exactly.
 
 **FR-010.** One function (`case_round_cap` or equivalent, under
 `libexec/gsp-case` or `bin/gsp`) is the single place that counts a PR's
-total rounds (via `next_round()`'s existing counting, bin/gsp:1300-1339) and
+total rounds (via `next_round()`'s existing counting, bin/gsp:4432-4471) and
 compares it against a cap whose default is **3**, matching
 ENS-WORKFLOW-001 §2.3's three rounds per PR — "no fourth round" —
 exactly. A cap above the default is reachable only through FR-015's
@@ -541,7 +577,7 @@ nor ENS-GSP-HARD-001's turn/wall-clock budgets (§5): both are unchanged.
 What changes is that the cap no longer sits *above* §2.3. At 3 it
 coincides with it, so a loop that would have started a fourth round now
 stops where §2.3 already said it should, and the round-3 `DECIDE` packet
-`is_decide` already builds (bin/gsp:1484-1496, 1553) is the signal that
+`is_decide` already builds (bin/gsp:4092-4122, 4209) is the signal that
 gets read instead of a fourth review.
 *Acceptance:* a fixture case file at round 2 (cap 3, GSP_CASE_ROUND_CAP
 unset) asserts the next `gsp review` call proceeds; at round 3 it refuses
@@ -560,7 +596,7 @@ outstanding (FR-012 also folds in `new_scope` ones) halts further
 automatic rounds: it does not start another `goose run`, writes a local
 summary of the surviving open findings/decisions to
 `$CACHE/case/pr<N>-escalation.md` (mirroring `decide_packet`'s existing
-local-artifact style, bin/gsp:1240-1258 — no new PR-posting behaviour is
+local-artifact style, bin/gsp:4209-4233 — no new PR-posting behaviour is
 introduced), and the calling command exits a distinct non-zero code (4,
 chosen to not collide with `die`'s 1, `gsp coverage`'s 2, or `is_decide`'s
 3) with a message naming that file. No label is set (non-goal — issue #26).
@@ -591,7 +627,7 @@ gains a second ref in the same fetch: the base branch name derived from
 `origin/dev`) — `git -C "$REVIEW" fetch --quiet origin "$base_branch"
 "pull/$pr/head"`. This runs every round, including when `$REVIEW` already
 existed from a prior round (the existing `if [[ ! -d $REVIEW/.git ]]`
-guard at bin/gsp:2418 only gates the one-time `clone`, never this fetch).
+guard at bin/gsp:7567 only gates the one-time `clone`, never this fetch).
 `$REVIEW`'s `origin/<base>` is current from the real remote directly; it no
 longer depends on `$MAIN`'s own last fetch at all.
 *Acceptance:* a fixture bare remote with a `dev` branch advanced after
@@ -606,7 +642,7 @@ any `goose_run` call, on every round including round 1 — with a rebase hint
 when that count exceeds a cap, default 20, overridable by
 `GSP_REVIEW_BEHIND_LIMIT`. The hint names the exact commands to run in the
 PR's own writable worktree (`gsp checkout <pr>`'s checkout, never `$REVIEW`,
-which cannot push — bin/gsp:2428): `git fetch origin <base> && git rebase
+which cannot push — bin/gsp:7587): `git fetch origin <base> && git rebase
 origin/<base>`. No automatic rebase is attempted; this stays the PR author's
 action, consistent with the working agreement against rewriting history
 without being asked.
@@ -632,12 +668,23 @@ flag already wins over the environment in `libexec/gsp-case`'s own cap
 resolution (`args.cap if args.cap is not None else
 os.environ.get(...)`, libexec/gsp-case:604-614).
 
+**Narrowed by v1.0.8, at one specific point only.** This general path
+stays available for a raise requested *before* FR-010's cap (or
+FR-030's churn cap) is actually reached. Once a PR is AT that stop —
+the moment §4.7's convergence rule parks it (FR-031) — this general,
+any-stated-reason path is retired for that PR's round cap; the only
+raise available there is FR-033's own narrow grant. OD-GSP-CONT-001-006
+(§0.6) supersedes OD-GSP-CONT-001-003 in part to record this; FR-010's
+default of 3 and this paragraph's reason-and-incident-row mechanism
+are otherwise unchanged by it, including for a raise requested ahead of
+the stop.
+
 A raise given without a reason MUST be refused: the command exits
 non-zero *before* any `goose_run` call, with a message naming
 ENS-WORKFLOW-001 §2.3 and the three-round budget it sets, and stating
 that a higher cap needs a stated reason. A missing reason is a
 configuration error, handled exactly as a non-numeric cap already is
-(bin/gsp:1827) — never a silent fall back to the default, which would
+(bin/gsp:5649) — never a silent fall back to the default, which would
 discard the operator's intent without saying so, and never a silent
 "cap reached", which would be indistinguishable from a loop that had
 honestly run out of budget.
@@ -647,13 +694,13 @@ carry a reason too. A value at or below the default needs none —
 lowering a ceiling needs no justification.
 
 Every accepted raise MUST write exactly one `incidents.log` row, through
-the existing `incident()` helper (bin/gsp:115-119), once per invocation
+the existing `incident()` helper (bin/gsp:390-398), once per invocation
 and not once per round: `incident round-cap "<role> pr#<pr>" override
 "cap=<n> reason=<text>"`. Kind `round-cap`, subject carrying the role
 and the PR, result `override`, detail carrying the cap and the reason —
 the same tab-separated shape every other incident uses, and the same way
 ENS-GSP-CALIB-001 FR-009 already added a kind of its own (`review`) to
-the five `bin/gsp:114` names. A PR whose cap is raised again and again
+the five `bin/gsp:386` names. A PR whose cap is raised again and again
 then shows up as a group in `gsp incidents summary` instead of as lost
 scrollback. The reason is recorded as given, subject only to
 `incident()`'s existing 400-column cut, never reworded or summarised.
@@ -700,7 +747,7 @@ decision id (`OD-...`, `DEC-...`), or a section reference
 A refusal that cannot carry one MUST be written as
 `F<n> - owner - <question> - default kept` instead — the disposition
 that already exists for a question neither role may settle
-(pr-fix.yaml:149-150, spec-author.yaml:155-157) — never as an
+(pr-fix.yaml:183-184, spec-author.yaml:147-149) — never as an
 unevidenced `refused`, and never as silence.
 
 Five rules borrowed from EGM's `egm-resolve` Step 2 (§2) are added as
@@ -733,7 +780,7 @@ all five rules, and asserts both files' `version:` differs from the
 value on `main`.
 
 **FR-017.** `recipes/pr-review.yaml:239-240` and
-`recipes/spec-review.yaml:205-206` — the two places a reviewer is told a
+`recipes/spec-review.yaml:191-192` — the two places a reviewer is told a
 refused finding is closed — MUST add that a refusal with no evidence is
 not "rejected with evidence" in ENS-WORKFLOW-001 FR-004a's sense, and
 that the reviewer MAY reopen it once, naming the round it was refused in
@@ -758,7 +805,7 @@ the FR-004a sentence and the reopen-once limit, asserts each file's
 **FR-018.** `libexec/gsp-case refusals <file|->` reads one round comment
 (a path, or `-` for stdin), parses its disposition lines with the
 `RE_DISPOSITION` pattern the module already carries
-(libexec/gsp-case:86-88), and prints every `refused` id split into two
+(libexec/gsp-case:106-108), and prints every `refused` id split into two
 sets: the ids whose line carries evidence, and the ids whose line does
 not. H-02: the detection is Python, in the module that already parses
 this comment; `bin/gsp` plumbs the text in and reads the ids out.
@@ -768,14 +815,14 @@ matches at least one of:
 
 | Form | Example |
 |---|---|
-| `path:line` | `bin/gsp:2503`, `libexec/gsp-case:70` |
+| `path:line` | `bin/gsp:4538`, `libexec/gsp-case:73` |
 | requirement id | `FR-004a`, `ENS-WORKFLOW-001 FR-004a` |
 | decision id | `OD-GSP-CONT-001-002`, any `DEC-<id>` |
 | section ref | `§2.3`, `ENS-GSP-CONT-001 §4.2` |
 
 A `path:line` is a path bearing a `/` or a dotted extension, then `:`
 and a line number — the exact shape `pr-review.yaml`'s own "anything
-without a `path:line`" rule (recipes/pr-review.yaml:309) already makes
+without a `path:line`" rule (recipes/pr-review.yaml:247) already makes
 every finding carry, so a refusal is held to the standard the finding it
 answers was. A requirement id is `FR-` and digits with an optional
 trailing letter, so FR-004a matches. A decision id is `OD-` or `DEC-`
@@ -798,7 +845,7 @@ openable, never that the citation supports the refusal. Judging that
 stays the next reviewer's job (FR-017).
 *Acceptance:* one case per row of the table above asserts the id lands
 in the evidenced set — `F1 - refused - already handled at
-bin/gsp:2503`, `F2 - refused - FR-004a reads the comment, not the
+bin/gsp:4538`, `F2 - refused - FR-004a reads the comment, not the
 commit`, `F3 - refused - settled by OD-GSP-CONT-001-002`,
 `F4 - refused - §2.3 budgets three rounds`. A prose-only line
 (`F5 - refused - this was intentional and the reviewer misread it`)
@@ -808,7 +855,7 @@ all `taken`, `accepted` or `owner` asserts both sets are empty, and a
 Reading the same comment from a file and from stdin asserts identical
 output.
 
-**FR-019.** `gsp coverage <pr> [round]` (bin/gsp:3814-3870), which
+**FR-019.** `gsp coverage <pr> [round]` (bin/gsp:8048-8144), which
 already holds the round comment in `$body`, pipes it to FR-018's command
 and, when any refused id comes back unevidenced, prints
 `UNEVIDENCED REFUSAL(S): F<n> ...` followed by one line naming
@@ -828,10 +875,10 @@ leaves the default in force.
 
 Every invocation that reports at least one unevidenced refusal writes
 exactly one `incidents.log` row through the existing `incident()` helper
-(bin/gsp:194-199): `incident refusal "pr#<pr> round <r>" <warn|strict>
+(bin/gsp:390-398): `incident refusal "pr#<pr> round <r>" <warn|strict>
 "F<n> F<n> ..."`. Kind `refusal` joins `review` (ENS-GSP-CALIB-001
 FR-009) and `round-cap` (FR-015) as a kind a later unit added of its
-own, and bin/gsp:191-193's comment naming that set is extended with it.
+own, and bin/gsp:386-388's comment naming that set is extended with it.
 Without that row OD-GSP-CONT-001-004's revisit condition — two weeks of
 real round comments with no false positive — has nothing to read; with
 it the owner reads `gsp incidents`, and flips the default or does not
@@ -866,9 +913,9 @@ not a new state machine:
   any time spent parked in `wait_for_provider` waiting out a quota
   window. Bound: `GSP_WAIT_MAX` for the park — unchanged, and
   unchanged includes its two different effective defaults: 1800s
-  under `loop`/`specloop`, which export it (bin/gsp:11185, 10921),
+  under `loop`/`specloop`, which export it (bin/gsp:12717, 12453),
   and 0 (no park at all) under a bare `review`/`fix`, which do not,
-  so `goose_run` resolves `${GSP_WAIT_MAX:-0}` (bin/gsp:2612, `gsp
+  so `goose_run` resolves `${GSP_WAIT_MAX:-0}` (bin/gsp:3168, `gsp
   help`:11554). The cap check itself is instant, never a wait.
 - **RUNNING.** `goose_run` has started at least one rung and has not
   yet returned. Bound: each rung's own `timeout_for` budget (unchanged)
@@ -909,20 +956,20 @@ at each step; a second fixture walks NOT_RUN (ladder exhausted on
 `quota`, retries exhausted); a third walks SUPERSEDED (§FR-023's own
 fixture). No fixture reaches a sixth outcome.
 
-**FR-021.** `goose_run`'s ladder-exhaustion branch (bin/gsp:3220-3221)
+**FR-021.** `goose_run`'s ladder-exhaustion branch (bin/gsp:3882-3883)
 gains one new sentinel, `GOOSE_NOTRUN_RC`, alongside the existing
-`GOOSE_LOCAL_RC`/`GOOSE_EMPTY_RC` (bin/gsp:2313/2320) — the same
+`GOOSE_LOCAL_RC`/`GOOSE_EMPTY_RC` (bin/gsp:2717/2724) — the same
 reuse-a-numeric-sentinel convention, a value that collides with
 neither. It is returned, instead of the bare `1` every other case in
 that `case` statement already falls through to, when the LAST rung
 attempted classified as one of `quota`, `timeout`, `context`,
 `action_limit`, or `transient` — every class `classify_out` reports
 except `ok`, `auth`, `fail` and `local`. `local` keeps its own
-existing `GOOSE_LOCAL_RC` (bin/gsp:3189), returned from inside the
+existing `GOOSE_LOCAL_RC` (bin/gsp:3818), returned from inside the
 ladder walk and never from the exhaustion branch this FR changes, and
 FR-022 treats it as retryable at the call site on that sentinel
 instead. `auth` keeps its own existing `return 1` INSIDE `goose_run`
-(bin/gsp:3168); its CALLER maps that 1 onto FR-024's NOT_RUN
+(bin/gsp:3797); its CALLER maps that 1 onto FR-024's NOT_RUN
 disposition rather than exiting through it. A rejected credential is
 not a condition a retry can fix, and FR-022's retry exists for
 exactly the cases a wait or a fresh session can. `fail` — reached
@@ -996,19 +1043,19 @@ total, `wait_for_provider` is never invoked, and the round resolves
 NOT_RUN naming `quota` and an attempt count of 1.
 
 **FR-023.** Before `review)` calls `post_review` (the call this guards,
-bin/gsp:7773), it reads the PR's
+bin/gsp:9204), it reads the PR's
 current head (`current_head "$pr"`) and compares it against the head
 the review clone was synced to for this round — `git -C "$REVIEW"
 rev-parse HEAD` immediately after `review_clone_sync`'s `checkout -f
---detach "refs/gsp/pr$pr"` (bin/gsp:6350), which is where FR-013's
+--detach "refs/gsp/pr$pr"` (bin/gsp:7615), which is where FR-013's
 per-round fetch (§4.3) actually lands HEAD on the PR head — captured
 once there, exported to this arm's scope, and carried to this
 comparison, not refetched. A mismatch resolves the round SUPERSEDED
 (FR-020): `post_review` is never called, `case_build` is never
 called for this round, the findings file this round already wrote
-(`$CACHE/pr$pr-round$r.md`, bin/gsp:7567) is RENAMED to
+(`$CACHE/pr$pr-round$r.md`, bin/gsp:8892) is RENAMED to
 `$CACHE/pr$pr-round$r.superseded`, which both preserves it and takes
-it out of `next_round`'s `.md` glob (bin/gsp:3719-3724) — the same
+it out of `next_round`'s `.md` glob (bin/gsp:4441-4446) — the same
 non-counting convention a `.failed.log` already gets — and both heads
 are named in it, and the command exits with FR-025's SUPERSEDED code
 naming `gsp review $pr` as the next action — the findings are never
@@ -1030,9 +1077,9 @@ code. A second fixture where the head is still
 `A` at the same point: assert `post_review` IS called and the round
 resolves VERDICT exactly as before this FR.
 
-**FR-024.** The schema-path `die5` call (bin/gsp:7675-7682), the
+**FR-024.** The schema-path `die5` call (bin/gsp:9079-9086), the
 markdown-path generic `die` call for the textually identical condition
-(bin/gsp:7700-7708), and `fix)`'s push-post-condition gap (bin/gsp:8193,
+(bin/gsp:9116-9124), and `fix)`'s push-post-condition gap (bin/gsp:9615,
 currently no distinct handling at all) are unified onto one shared
 NOT_RUN disposition and one shared exit code (FR-025 names it): each
 writes its round's `$CACHE/pr$pr-round$r.failed.log`-equivalent (`fix`
@@ -1073,11 +1120,13 @@ four subcommands can return:
   meaning. `specloop` only.
 - **3** — On `loop`/`specloop`, a round-3 `DECIDE` packet: open OWNER
   findings at the cap. On `review`/`fix`, `quota_lane_gate`'s existing
-  spent-ladder refusal (bin/gsp:1243) — current behaviour, documented
+  spent-ladder refusal (bin/gsp:1598) — current behaviour, documented
   here, not changed by this unit. The two meanings are disjoint by
   command, and nothing may add a third.
-- **4** — FR-010's round cap is spent. `review`, `fix`-driving `loop`,
-  `specloop`.
+- **4** — FR-010's round cap, or FR-030's churn-round cap, is spent
+  (v1.0.8 extends this row to the second cap; the code and the
+  escalation mechanism FR-011 already defines are unchanged).
+  `review`, `fix`-driving `loop`, `specloop`.
 - **5** — NOT_RUN: no verdict (or, on `fix`, no confirmed push) after
   FR-022's retry is spent (FR-024). `review`, `fix`, `loop` (by
   propagation).
@@ -1087,7 +1136,7 @@ four subcommands can return:
   (ENS-GSP-SKEPTIC-001 §5.7). `loop` (via `skeptic_gate`).
 - **8** — SUPERSEDED: the round's head moved while it ran (FR-023).
   `review`, `loop` (by propagation); `specreview` inherits it.
-- **9** — The lane-nest refusal (bin/gsp:6412): `GSP_LANE` is already
+- **9** — The lane-nest refusal (bin/gsp:7677): `GSP_LANE` is already
   set. All four, before any round or push. Unchanged.
 - **125** — `goose_run`'s `GOOSE_EMPTY_RC` sentinel, propagated under
   `set -euo pipefail` from the round's own pipeline. `review`, `fix`,
@@ -1099,7 +1148,7 @@ four subcommands can return:
   FR-024). Not reachable from either command's own block.
 
 `specloop`'s own two no-artifact halts ("the reviewer died mid-run",
-"the spec author made no commit", bin/gsp:11092, 11160) keep
+"the spec author made no commit", bin/gsp:12624, 12692) keep
 exiting `2` through its existing `halt()` — named in this list as
 current behaviour, not changed by this unit, consistent with `specloop`
 staying out of scope (§3, §5). Codes 1, 5 and 126 are the three this
@@ -1119,6 +1168,207 @@ from that subcommand's block is one of the codes the list names for
 it, by static grep over `bin/gsp`'s case block for that subcommand
 name — a new exit code introduced anywhere in these four blocks
 without a matching list entry fails this test.
+
+### 4.7 Convergence-scoped re-review and the deferred findings ledger (v1.0.8)
+
+| ID | Requirement |
+|---|---|
+| **FR-026** | Round >= 2: ADDRESSED/NOT ADDRESSED, under a size cap. |
+| **FR-027** | An out-of-diff finding is deferred unless BLOCKER/MAJOR. |
+| **FR-028** | A settled finding is never re-handed to the scoped reviewer. |
+| **FR-029** | Severity is reviewer-fixed; a contest is an evidenced refusal. |
+| **FR-030** | A finding at an already-fixed site is churn; capped. |
+| **FR-031** | Non-convergence parks the PR, via FR-011, plus the ledger. |
+| **FR-032** | The deferred ledger shows in `gsp case` and the READY comment. |
+| **FR-033** | The owner's narrow grant: <= 2 rounds, a stated small fix. |
+
+**FR-026.** For round >= 2, in addition to FR-008's existing compact
+open-findings/decisions feed, `bin/gsp`'s `review)` block also computes
+and passes the fix diff since `last_reviewed_sha` (the same range
+FR-008's own delta already names, pr-review.yaml:38-42) and instructs
+the reviewer to mark each open id ADDRESSED or NOT ADDRESSED against
+that diff rather than writing a fresh finding for it — an instruction
+to `recipes/pr-review.yaml`'s own step 2/3 text, carried in the same
+markdown verdict the reviewer already writes (ENS-GSP-VERD-001
+untouched), never a new disposition word. When the fix diff's own line
+count (additions + deletions, `git diff --shortstat`) exceeds
+`GSP_CASE_SCOPED_DIFF_LIMIT` (default 150, provisional —
+OD-GSP-CONT-001-007, §0.7), the reviewer instead gets today's full
+round — the diff is read as a size signal that the fixer
+changed enough of the PR that a narrow check cannot be trusted, not a
+judgement on any one finding. ENS-GSP-GATES-001 FR-030's gate-once
+guarantee (one `bash tests/run` per head, shared by both roles) is what
+a narrow check leans on for regressions outside the findings
+themselves; this requirement adds no second gate run and takes no
+credit for guarding anything FR-030 does not already cover. Two
+consecutive clean rounds before READY, considered and rejected: it adds
+a round to every PR, including the common case this requirement already
+shortens (§5).
+*Acceptance:* a fixture fix diff of 40 changed lines against two open
+ids: assert the rendered reviewer input carries the ADDRESSED/NOT-
+ADDRESSED instruction and the diff, and does not fall back to a full
+round. A second fixture at 200 changed lines (cap 150): assert the
+full-round path runs instead, unchanged from today's round>=2
+behaviour. Round 1 is unaffected, exactly as FR-008 already states.
+
+**FR-027.** A finding the round-2+ reviewer raises whose `where` falls
+outside the fix diff FR-026 just supplied is written to the case
+file's new `deferred` array (§3) rather than into `findings`, UNLESS
+its severity is BLOCKER or MAJOR — neither is ever deferred, matching
+the hard rule the requirement's own rationale cites: a BLOCKER or
+MAJOR is never overruled by an agent (the conservative reading; the
+operator rule of the same name, "a BLOCKER or MAJOR finding is never
+overruled by an operator," is unchanged by this).
+A `deferred` entry carries the same identity fields `findings` does
+(`id`, `severity`, `first_round`, `last_seen`, `new_scope`, `clause`,
+`where`, `what`), stabilised by FR-003's own matcher, plus one new
+field, `reason`, fixed to the literal string `"outside this fix's
+scope"` — it needs no prose beyond naming why it landed here rather
+than in `findings`, and `status` is absent: a deferred entry is
+neither open, fixed, refused nor wontfix until a later round's fix
+diff actually reaches its `where`, at which point FR-003's matcher
+promotes it back into `findings` as an ordinary open item.
+*Acceptance:* a fixture round-2 reviewer output with one in-diff MAJOR
+and one out-of-diff MINOR: assert the case file's `findings` holds only
+the former and `deferred` holds the latter with `reason` set. A second
+fixture with an out-of-diff BLOCKER, and a third with an out-of-diff
+MAJOR: assert both land in `findings`, not `deferred`.
+
+**FR-028.** A tracked finding whose `status` is `fixed` or `wontfix`
+(FR-004) is never included in the compact feed FR-008 renders for the
+scoped reviewer, and a round-2+ reviewer id that names one is discarded
+by `gsp-case build`, not written back onto the record — FR-008 already
+excludes `wontfix`; this requirement extends the same exclusion to
+`fixed` for the scoped round specifically, closing the one gap where a
+settled finding could otherwise be re-litigated through the new
+ADDRESSED/NOT-ADDRESSED channel FR-026 adds. FR-017's reopen-once path
+(on an unevidenced refusal, naming the round) remains the sole route
+back to `open` for a settled finding; nothing here adds a second one.
+*Acceptance:* a fixture with one `fixed` id and one `wontfix` id: assert
+neither appears in the compact feed FR-026 sends, and a fixture
+reviewer output that still names the `fixed` id is parsed with that
+line discarded, not applied to the record. A fixture exercising FR-017's
+reopen path on the same id continues to succeed, unchanged.
+
+**FR-029.** A finding's `severity` is fixed by the round that raised it
+(FR-003 already states this field is "overwritten each round from the
+newest match" by the *reviewer*, never the author). The fixer MAY
+contest a severity it believes is wrong, but only as an evidenced
+`refused` line under FR-016 — reusing FR-018's four evidence forms, now
+also accepted when the evidence argues the grade itself rather than the
+finding's existence — and never by writing a different severity
+anywhere a round comment or the case file reads one. A contest is
+recorded exactly as any other evidenced refusal is (FR-016's line,
+`incidents.log` if FR-019 applies) and is settled only by the next
+round's reviewer, under OD-GSP-CONT-001-002's existing rule that
+reviewer-agent acceptance is sufficient (§0.2): accepting it moves the
+finding to `wontfix` at its original severity (FR-004); nothing
+re-grades a BLOCKER to MINOR by a contest succeeding — FR-016 rule 4
+("do not change a severity by refusing") already forbids that, and a
+contest is not an exception to it.
+*Acceptance:* a fixture `refused` line citing a decision id as evidence
+that a BLOCKER's premise does not hold: assert it is accepted as a
+valid FR-016 evidence form and recorded. A fixture that instead writes
+a bare severity change with no evidenced line: assert `gsp coverage`
+treats it exactly as an unevidenced refusal would (FR-019) — a contest
+is not a parallel channel around FR-016's own evidence bar.
+
+**FR-030.** A round-2+ finding whose `where` matches (FR-003's own
+matching rule) a finding this case file already marked `fixed` in an
+earlier round is a **churn** finding: the fix did not hold at the exact
+site it claimed to fix. Each round contributing at least one churn
+finding counts toward a churn-round total, separate from and typically
+reached sooner than FR-010's total-round cap; at `GSP_CASE_CHURN_CAP`
+(default 2, provisional — OD-GSP-CONT-001-007, §0.7) churn rounds, the
+loop stops exactly as FR-011 already stops it at the round cap
+(FR-031) — the two caps share one stopping
+mechanism, counted independently. A finding that churns is itself an
+ordinary `open` finding (FR-004); nothing about being churn changes its
+severity, its id, or its place in `findings`.
+*Acceptance:* a fixture where round 1 raises F1 (BLOCKER), round 1's fix
+marks it `taken`, and round 2's reviewer raises a new finding at F1's
+own `where`: assert the case file's churn-round count is 1 for this PR.
+A second fixture repeating the pattern into round 3 (two churn rounds
+at cap 2): assert the loop stops before a fourth `goose_run` call, by
+the churn cap, not the round cap (round total only 3, same as the
+default — the fixture is built so the two caps are distinguishable).
+
+**FR-031.** Reaching FR-030's churn cap is folded into FR-011's existing
+cap-reached handling: no further automatic round starts, the local
+escalation file is still written, and the command still exits FR-025's
+code 4 (now naming either cap, per that row's own v1.0.8 note). FR-011's
+escalation file additionally lists every entry in the case file's
+`deferred` array (FR-027) by `id`, `clause` and `reason`, alongside the
+open/refused findings it already lists — the deferred ledger is part of
+what "parked" means, not a second artifact. This is the "cap is not
+raised by anyone" default the problem statement asks for: reaching
+either cap with open, refused or deferred work outstanding is final
+unless FR-033's own narrow grant is invoked for this PR, which is the
+only path past it (§0.6, OD-GSP-CONT-001-006).
+*Acceptance:* the FR-030 churn-cap fixture's escalation file is asserted
+to list the deferred entries from that fixture's case file by id,
+clause and reason, in addition to the open/refused findings FR-011's
+own existing acceptance already checks for a round-cap-reached fixture.
+
+**FR-032.** `gsp case <pr>` (the read command §3 already adds) renders
+the case file's `deferred` array as its own labelled section, and
+`post_review`'s READY comment — on a PR whose case file carries at
+least one `deferred` entry — appends one line per entry naming its
+`id`, `clause` and `reason`, the same compact style FR-008 already
+renders findings in. Both are this unit's own existing surfaces (§3);
+no change reaches the cockpit's mission-control display
+(ENS-GSP-COCKPIT-001's own, untouched, §3). A MINOR or QUESTION entry
+in the ledger is advisory only, exactly as an `accepted` MINOR already
+is (FR-004): nothing in the ledger blocks READY, and ENS-WORKFLOW-001
+§3.3's own READY conditions (out of this corpus's reach, H-06) are not
+redefined by this requirement — the ledger is additional information
+on a PR that was going to reach READY (or FR-031's park) under §3.3's
+existing rule regardless.
+*Acceptance:* a fixture case file with two `deferred` entries: assert
+`gsp case 123`'s output names both by id, and a fixture READY-comment
+render for the same PR includes both lines. A fixture case file with no
+`deferred` entries: assert neither surface renders the section at all.
+
+**FR-033.** The owner's own narrow exception to FR-031's "not raised by
+anyone": a human-invoked raise of at most 2 rounds above whatever cap
+FR-031 just stopped the PR at, given only for a fix the owner states, in
+the same invocation, is small and clear (the same free-text condition
+the problem statement names; this requirement adds no further test of
+"small" beyond requiring the word be there). The cap raised is whichever
+one FR-031 actually stopped the PR at: FR-010's round cap, ordinarily,
+or FR-030's churn cap when the churn cap is the one that reached its
+limit. When both are spent in the same round — the round that pushes
+the churn-round count to its cap is also, by construction, a round, so
+it can exhaust the round-cap total at the same moment — FR-031 parks
+the PR once, not twice, and the single grant raises both caps by `n`;
+no second `--round-cap-grant` invocation is needed or accepted for the
+other cap. The CLI form is
+`--round-cap-grant <n> --round-cap-grant-reason "<text>"`, `n` bounded
+to 2, distinct from FR-015's own `--round-cap`/`--round-cap-reason`
+pair so the two are never confused in `incidents.log`: this grant's row
+is `incident round-cap "<role> pr#<pr>" convergence-grant "cap=+<n>
+reason=<text>"` — kind `round-cap` (unchanged), result
+`convergence-grant` (new, alongside FR-015's `override`), written once
+per invocation regardless of whether one or both caps were raised by
+it, matching FR-015's own one-row-per-invocation convention (§4.4), so
+`gsp incidents summary` can read the two apart. `n` above 2, or a raise
+given through this pair with no reason, is refused exactly as FR-015's
+own validation already refuses its equivalents. This is the sole path
+past FR-031's stop (OD-GSP-CONT-001-006, §0.6); FR-015's general pair
+stays live for every raise requested before the stop, unchanged.
+*Acceptance:* a fixture PR parked at FR-031's stop: `--round-cap-grant 2
+--round-cap-grant-reason "single-line typo fix"` asserts the round
+proceeds and `incidents.log` gains one `round-cap`/`convergence-grant`
+row naming `cap=+2` and the reason. `--round-cap-grant 3` on the same
+fixture asserts refusal. The fixture's own `GSP_CASE_ROUND_CAP=6` with
+a reason (FR-015's general pair) asserts refusal too, once the PR is at
+FR-031's stop — proving FR-015 no longer reaches this specific PR at
+this specific point. A second fixture parks a PR by both caps at once
+(round-cap total and churn-round total both at their respective caps in
+the same round): the same single `--round-cap-grant 2
+--round-cap-grant-reason "..."` call asserts both the round cap and the
+churn cap are raised by 2, the round proceeds, and exactly one
+`round-cap`/`convergence-grant` row is written, not two.
 
 ## 5. Non-goals
 
@@ -1200,6 +1450,23 @@ never reaches either. No retry, demotion or rung change inside
 (FR-021) — the retry FR-022 adds is a second, whole-ladder attempt at
 the call site, never a change to how a single ladder walk behaves.
 
+Added by v1.0.8, for §4.7: no "two consecutive clean rounds" gate
+before READY — considered and rejected per the owner's own constraint,
+because it adds a round to every PR, the opposite of this unit's goal
+(FR-026 already states this). No severity-definition work — a MINOR,
+MAJOR or BLOCKER still means what ENS-GSP-VERD-001's severity rubric
+(ENS-GSP-VERD-001, FR-019..FR-022) already says; this unit reads a
+severity, it does not define one. No auto-merge of any kind, by any
+role, at any cap or grant — FR-033's grant raises a round cap, nothing
+about who merges (H-05, M-01). No new disposition word and no change to
+ENS-WORKFLOW-001's §3.2 grammar or §3.3 READY conditions (H-06) — the
+deferred ledger and the ADDRESSED/NOT-ADDRESSED instruction both ride
+inside the existing verdict markdown and round-comment grammar. No
+cockpit display of the deferred ledger (ENS-GSP-COCKPIT-001's own, §3).
+No change to FR-010's round-cap default, to FR-015's mechanism for a
+raise requested before FR-031's stop, or to any severity's own
+closure path (FR-004) beyond the contest FR-029 adds.
+
 ## 6. Success metric
 
 **Primary metric: share of PRs needing more than 3 review rounds**, in a
@@ -1267,6 +1534,27 @@ positive is read back against its own round comment.
 A row the owner judges a false positive — a refusal whose reason an
 opener could follow but FR-018's grammar did not match — is the reason
 to amend FR-018's forms rather than to flip the default.
+
+**Secondary metric, for §4.7 only (v1.0.8): token cost of a round 2+
+review against round 1's.** The problem statement's own figure — a
+re-review costs 72% of a first review, 0.82M tokens for rounds 2+
+against 1.14M for round 1 — is an **October study**, measured before
+FR-026's scoped feed, FR-027's deferred ledger or FR-030's churn cap
+existed. It is carried forward here as the interim point of comparison
+only, not as a saving this unit claims: the tool that would measure a
+round's own per-call token cost directly, ENS-GSP-TELE-001's per-call
+ledger (FR-025..FR-030), is still open as of this amendment (PR #267,
+spec, and PR #276, implementation, both `OPEN`, unmerged — checked
+live via `gh pr view 267 276 --repo agabuza/goose-config --json
+state`), so no post-FR-026 figure exists yet to compare against it.
+Until PR #276 merges, the October figure stands in; once it does, the
+re-measure is `gsp metrics` (or the ledger's own report) read for
+round>=2 `pr-review` calls before and after this unit's own rollout
+date, the same before/after shape §6's primary metric already uses.
+This unit's own token saving is therefore not claimed by this document
+— it is named as a re-measurement to run once the ledger exists, per
+the brief's own constraint that an older figure is re-measured, not
+re-typed, once the tool to do so is in the tree.
 
 ## 7. Acceptance
 
@@ -1338,5 +1626,28 @@ This specification is satisfied when:
     `bin/gsp`, verified by one `tests/continuity` static-grep case; no
     code path in `review` or `fix` can exit `1` for a round that reached
     `goose_run` at all (FR-024, FR-025).
+19. A round>=2 fixture under FR-026's diff-size cap receives the
+    ADDRESSED/NOT-ADDRESSED instruction and the fix diff, not a full
+    round; over the cap it receives today's full round unchanged
+    (FR-026).
+20. An out-of-diff finding lands in the case file's `deferred` array
+    with a `reason`, never in `findings`, unless it is a BLOCKER or
+    MAJOR; a settled (`fixed`/`wontfix`) id is never re-handed to a scoped
+    reviewer and a reviewer output naming one is discarded (FR-027,
+    FR-028).
+21. A churn pattern (a new finding at an already-`fixed` finding's own
+    `where`) is counted on its own total, separate from FR-010's round
+    total, and reaching `GSP_CASE_CHURN_CAP` stops the loop through
+    FR-011's existing mechanism, exit code 4, with the escalation file
+    additionally naming every `deferred` entry (FR-030, FR-031).
+22. `gsp case <pr>` and the READY comment both render the `deferred`
+    array when it is non-empty and render neither section when it is
+    empty; no cockpit file is touched (FR-032).
+23. Once FR-031's stop is reached for a PR, FR-015's general
+    `--round-cap`/`--round-cap-reason` pair is refused for that PR, and
+    only FR-033's `--round-cap-grant <n>`/`--round-cap-grant-reason`
+    pair (`n` <= 2) can raise it, writing a `round-cap`/
+    `convergence-grant` incident row distinct from FR-015's `override`
+    row (FR-033, OD-GSP-CONT-001-006).
 
-**History:** see specs/changes/, newest v1.0.7
+**History:** see specs/changes/, newest v1.0.10

@@ -24,9 +24,17 @@ run`, no write to the PR itself).
 
 prints one JSON object to stdout:
 
-    {"owner": [{"round": N, "id": "F1", "title": "...", "default": "..."}],
+    {"owner": [{"round": N, "id": "F1", "title": "...", "default": "...",
+                "raised_at": "...", "raised_from": "review"}],
      "skeptic": [{"id": "SK-<head12>", "verdict": "SLIMMER", ...}],
+     "rounds": {"1": "<review.submitted_at>"},
      "records_written": ["<cache>/decisions/pr<N>-round<R>-F<n>.md", ...]}
+
+ENS-GSP-OWNER-001 A3 adds `raised_at`/`raised_from` to each owner item
+and the `rounds` map beside them, both read off the review and comment
+payloads this module already pages. They are the wait clock's only
+source, so FR-010's one gatherer stays the one gatherer and FR-011 adds
+no store and no extra GitHub call.
 
 ENS-GSP-SKEPTIC-001 FR-016 adds the `skeptic` key and nothing else: one
 entry per Skeptic verdict posted on the PR, read from the issue-comment
@@ -95,12 +103,14 @@ def extract_default(body):
 
 
 def gather(repo, pr):
-    """-> [(round, label, title, default)], newest-raised last within a
-    round, rounds in order. One entry per round a label was actually
-    raised in again - a re-raise is a new entry, never a dedup, which is
-    the whole point of the round-numbered filename (§2's own collision)."""
+    """-> ([(round, label, title, default, raised_at, raised_from)],
+    {round: submitted_at}), newest-raised last within a round, rounds in
+    order. One entry per round a label was actually raised in again - a
+    re-raise is a new entry, never a dedup, which is the whole point of
+    the round-numbered filename (§2's own collision)."""
     items = []
     seen = set()
+    round_at = {}
 
     reviews_raw = gh("api", f"repos/{repo}/pulls/{pr}/reviews", "--paginate")
     reviews = json.loads(reviews_raw) if reviews_raw else []
@@ -113,13 +123,17 @@ def gather(repo, pr):
         if not m:
             continue
         round_of_review[rv["id"]] = int(m.group(1))
+        # ENS-GSP-OWNER-001 A3: the review that posted the round dates
+        # that round, for every signal mapped to it.
+        at = rv.get("submitted_at") or ""
+        round_at.setdefault(str(round_of_review[rv["id"]]), at)
         for label, title, block in owner_findings_in(body):
             key = (round_of_review[rv["id"]], label)
             if key in seen:
                 continue
             seen.add(key)
             items.append((round_of_review[rv["id"]], label, title,
-                          extract_default(block)))
+                          extract_default(block), at, "review"))
 
     comments_raw = gh("api", f"repos/{repo}/pulls/{pr}/comments",
                        "--paginate")
@@ -133,7 +147,8 @@ def gather(repo, pr):
             if key in seen:
                 continue
             seen.add(key)
-            items.append((rnd, label, title, extract_default(block)))
+            items.append((rnd, label, title, extract_default(block),
+                          c.get("created_at") or "", "comment"))
 
     # Issue-level discussion: findings almost never live here (checked
     # live, ENS-GSP-AMEND-001 §2 - 3 of 21 on one PR, and none of those
@@ -159,10 +174,13 @@ def gather(repo, pr):
             if key in seen:
                 continue
             seen.add(key)
-            items.append((rnd, label, title, extract_default(fblock)))
+            # The rendered comment view carries no per-comment date, so
+            # the round's own review timestamp dates it (A3).
+            items.append((rnd, label, title, extract_default(fblock),
+                          round_at.get(str(rnd), ""), "review"))
 
     items.sort(key=lambda it: (it[0], it[1]))
-    return items
+    return items, round_at
 
 
 def gather_skeptic(repo, pr):
@@ -210,7 +228,7 @@ def write_records(cache, repo, pr, items):
     os.makedirs(out_dir, exist_ok=True)
     today = date.today().isoformat()
     written = []
-    for rnd, label, title, _default in items:
+    for rnd, label, title, _default, _at, _from in items:
         path = os.path.join(out_dir, f"pr{pr}-round{rnd}-{label}.md")
         with open(path, "w", encoding="utf-8") as f:
             f.write(
@@ -236,15 +254,18 @@ def main():
     ap.add_argument("--cache", required=True)
     a = ap.parse_args()
 
-    items = gather(a.repo, a.pr)
+    items, round_at = gather(a.repo, a.pr)
     written = write_records(a.cache, a.repo, a.pr, items)
     json.dump({
         "owner": [
-            {"round": rnd, "id": label, "title": title, "default": dflt}
-            for rnd, label, title, dflt in items
+            {"round": rnd, "id": label, "title": title, "default": dflt,
+             "raised_at": at, "raised_from": src}
+            for rnd, label, title, dflt, at, src in items
         ],
         # FR-016: beside the owner findings, never inside them.
         "skeptic": gather_skeptic(a.repo, a.pr),
+        # ENS-GSP-OWNER-001 A3: the wait clock's round map.
+        "rounds": round_at,
         "records_written": written,
     }, sys.stdout)
 

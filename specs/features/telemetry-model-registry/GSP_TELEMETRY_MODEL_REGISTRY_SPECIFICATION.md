@@ -5,9 +5,10 @@
 MAY begin once this specification reaches Ready, per the owner's standing
 2026-10-01 instruction not to wait on merge for the high-impact backlog.
 OD-GSP-TELE-001-001 is accepted; merge of the implementing PR is no longer
-blocked by it. v1.0.5 adds §4.4-§4.9, the telemetry foundations §1's second
-paragraph names; OD-GSP-TELE-001-002 is `proposed` — the one default this
-amendment changes (a run ledger is archived whatever `GSP_RETRO` says),
+blocked by it. v1.0.5 adds §4.4-§4.8 and the hand-off, the telemetry
+foundations §1's second paragraph names; OD-GSP-TELE-001-002 is
+`proposed` — the one default this amendment changes (a run ledger is
+archived whatever `GSP_RETRO` says),
 recorded for owner ratification and gating nothing. v1.0.6 answers round
 1: FR-017 now states a rule rather than a closed list of commands, so it
 can no longer disagree with FR-015, and §2 enumerates the cap record's
@@ -18,8 +19,21 @@ issue #230 (empty retro response): FR-024 adds an `empty` outcome
 that is not retried, keeps the deterministic report on disk under
 `$RETRO_DIR`, and bounds it to what granite-agent's context window
 can read. OD-GSP-TELE-001-003 records the byte cap, accepted on
-merge (H-07).
-**Version:** 1.0.8
+merge (H-07). v1.0.9 answers owner brief T3 (2026-12-16, ADOPT): §4.9
+widens the one row FR-015 already writes per attempt with real
+per-call tokens and a notional, non-billed cost for `claude-acp` and
+`chatgpt_codex`. FR-013 and FR-014 are reconciled rather than
+superseded (§3). v1.0.10 (issue #311): FR-017's first bullet said the
+amendment rounds `review)` runs reach a separate `goose_run` call;
+they now run through the same call as the review, via the
+`review_recipe` swap, and every `bin/gsp` number in that bullet is
+corrected to this head. v1.0.11 answers round 1 of #321: the
+subshell-export sentence and the `specloop)` acceptance case citation,
+both left over from before v1.0.10's renumbering, now carry this
+head's numbers for the same call sites. v1.0.12 answers round 2: the
+lead-in no longer claims which bullet was checked against which head,
+and the History pointer is brought even with this line.
+**Version:** 1.0.12
 
 ## 1. Purpose
 
@@ -72,7 +86,7 @@ things and nothing else.
   `qwen2.5-coder:14b`, `granite-agent:latest`, `ornith:9b`,
   `granite4.1:8b`, `qwen3.8-flash`, `qwen3.7-plus`, `qwen3.6-flash`) has
   `sum(total_tokens) - sum(input_tokens+output_tokens) = 0` exactly. The
-  driver is `claude-acp` (config.yaml:54): only its rows populate
+  driver is `claude-acp` (config.yaml:52): only its rows populate
   `total_tokens` independently of `input_tokens`/`output_tokens`, and only
   there does `total_tokens` exceed their sum — the discriminator FR-013
   must use is that inequality, not whether `input_tokens`/`output_tokens`
@@ -135,7 +149,7 @@ things and nothing else.
   `cap-invocations.jsonl`'s last record carries ten keys — `session_id`,
   `recipe`, `title`, `effective_cap`, `source`, `provider`, `status`,
   `turns`, `working_dir` and `recorded_at` — every one of them written
-  by the `append_history` call at libexec/gsp-calibration:722. Not one
+  by the `append_history` call at libexec/gsp-calibration:749. Not one
   of the four carries a
   PR number, a round number or a run id, and Goose's own `usage_ledger`
   — the only token data there is — is keyed by session alone. Cost per
@@ -242,6 +256,46 @@ named in PR #149 and not cited by id here: its file is not in this
 corpus until that PR merges, and an unresolvable id is a corpus
 warning.) The two retention rules touch no file in common.
 
+**Added at v1.0.9, in scope:** six more fields on the one row FR-015
+already writes per attempt (§4.9) — four real token counts and a
+notional cost with its basis — for the two vendors §2 names,
+`claude-acp` and `chatgpt_codex`; four more fields on each
+`libexec/models.json` entry (a published list-price rate, apart from
+the marginal plan rate FR-001 already defines) and the matching
+widening of `libexec/gsp-models`'s strict field list and of
+`tests/telemetry`'s own eight-name registry assertion
+(`tests/telemetry:77-94`), which pins the set independently of the
+lint. Out of scope,
+added at v1.0.9: `incidents.log` and `cap-invocations.jsonl` (neither
+carries a row for every attempt, so neither is the row §4.9 widens);
+a price for `cache_write_tokens`; and any OpenTelemetry collector,
+exporter or ingestion path kept running past the implementing PR's own
+probe step (§4.9 FR-026).
+
+**FR-013 is reconciled, not superseded.** §4.9's four token fields are read
+from each attempt's own provider-native source: FR-026's claude-acp fields
+never touch `usage_ledger`; FR-027's chatgpt_codex fields are summed from
+`usage_ledger`'s own rows, joined by session, but that summation is a new read
+path for §4.9's own columns and changes nothing FR-013 already reads or
+returns. Either way, they do not touch FR-013's predicate, its scope, or its
+already-shipped acceptance.
+`gsp usage`'s own per-row and per-role token figures keep reading
+`usage_ledger` through FR-013's effective-count rule exactly as
+today; whether `gsp usage` ever prefers §4.9's row over
+`usage_ledger`'s for a `claude-acp` row is not decided here (§5).
+
+**ENS-GSP-METRICS-001's `B3`/`B4`/`B8`, extended the same way.** The
+agreement above stands unchanged: `B3`/`B4` read `usage_ledger` only.
+`B8` ("tokens per PR and per round") is recorded there as `null`,
+reason "no correlation key" (METRICS-001 §2.5, FR-012), "computable,
+unchanged in definition, the day the key appears" — and that key
+(FR-015's run id, PR and round) already appeared at v1.0.5, before
+this amendment. §4.9 adds a second source next to `usage_ledger`
+that `B8`, once computed, MAY read for its notional-cost and
+real-token columns, under the same rule METRICS-001 FR-012 already
+states for the correlation key itself: used when present, never
+required. Neither document needs a change to the other.
+
 **One disagreement, named rather than resolved here.**
 ENS-GSP-HARD-001 FR-021's acceptance sentence reads "run a stubbed
 command with `GSP_RETRO` unset and assert no file appears under
@@ -250,9 +304,9 @@ on every exit, so that sentence as written and FR-019 cannot both hold.
 The substance of FR-021 — the retrospective is opt-in, no model call
 fires without `GSP_RETRO=1` — is untouched by FR-019, and HARD-001's
 own implemented case already tests the narrower property (`ls
-"$c"/retro/*.md`, tests/hardening:751-752). Reconciling the sentence is
+"$c"/retro/*.md`, tests/hardening:1317-1318). Reconciling the sentence is
 ENS-GSP-HARD-001's to do, under P-01; this document does not amend
-another unit's requirement. The implementing PR raises it (§4.9).
+another unit's requirement. The implementing PR raises it (§4.10).
 
 ## 4. Requirements
 
@@ -268,7 +322,7 @@ another unit's requirement. The implementing PR raises it (§4.9).
 
 **FR-001.** `libexec/models.json` holds one object per model, keyed
 `"<provider>/<model>"` (matching `gsp-circuit`'s `key_of` convention,
-`libexec/gsp-circuit:167-168`), each carrying: `tier` (one of `FRONTIER`,
+`libexec/gsp-circuit:273-274`), each carrying: `tier` (one of `FRONTIER`,
 `HEAVY`, `STANDARD`, `ECONOMY`, `LOCAL` — the five config.yaml:3-7
 declares); `rate_known` (bool); `cost_per_1m_input`,
 `cost_per_1m_output`, `cost_per_1m_cache_read` (number or `null`, `null`
@@ -303,7 +357,7 @@ and asserts the two rows resolve to their providers' distinct tiers —
 proving `model` alone cannot be, and is not, the lookup key.
 
 **FR-003.** A test walks every `"provider model"` rung `ladder_for`
-yields, across every recipe `ladder_for` names (bin/gsp:474 onward), and
+yields, across every recipe `ladder_for` names (bin/gsp:803 onward), and
 asserts each rung's model has a matching `"<provider>/<model>"` entry in
 `libexec/models.json`; the test fails, naming every missing pair, if any
 does not.
@@ -510,7 +564,7 @@ the coverage numerator.
 | **FR-017** | PR, round and session when the invocation has them. |
 
 **FR-015.** Every telemetry row `bin/gsp` writes carries the same six
-facts: the run id (`GSP_RUN_ID`, bin/gsp:91), the top-level command
+facts: the run id (`GSP_RUN_ID`, bin/gsp:95), the top-level command
 (`$cmd`), the role/recipe, the PR number, the round number and the Goose
 session id. Four files carry it, and each appends, after its existing
 columns and in this order, exactly the facts it does not already hold:
@@ -520,10 +574,10 @@ columns and in this order, exactly the facts it does not already hold:
   9 PR, 10 round, 11 session.
 - `$CACHE/run-<id>.ledger` (bin/gsp:2348), the same six columns,
   appends the same five in the same order.
-- `$CACHE/incidents.log` (`incident()`, bin/gsp:218), six TSV columns
+- `$CACHE/incidents.log` (`incident()`, bin/gsp:390), six TSV columns
   and no recipe among them, appends: 7 run id, 8 command, 9 recipe,
   10 PR, 11 round, 12 session.
-- `$CACHE/cap-invocations.jsonl` (libexec/gsp-calibration:722), a JSON
+- `$CACHE/cap-invocations.jsonl` (libexec/gsp-calibration:749), a JSON
   object already carrying the ten keys §2 enumerates — among them
   `session_id`, `recipe` and `title` — gains the keys `run_id`, `cmd`,
   `pr` and `round`.
@@ -574,41 +628,42 @@ resolved — never re-derived for the log and never fetched from GitHub
 again. The rule is stated this way because a closed list of commands
 cannot stay true as commands are added, and a list that disagrees with
 the tree would contradict FR-015's guarantee that a row carries the PR
-whenever its invocation has one. Three consequences follow; each was
-checked against the tree at v1.0.7.
+whenever its invocation has one. Three consequences follow.
 
 - **The direct call sites that hold a resolved `$pr`** are `review)`
-  (bin/gsp:5001, its `goose_run` at :5347, including the amendment
-  rounds it runs at :5209 — ENS-GSP-AMEND-001's `pr-review-amendment`
-  and `spec-review-amendment`), `fix)` (:5634, call at :5676),
-  `wfcheck)` (:5626, :5631), `define)` (:5867, :5953), `specnew)`
-  (:6678, :6840), `feature)` (:6880, :6978), `specloop)` (:7427,
-  :7628) and `ready)` (:7235, :7281). Every one already passes that
-  `$pr` to the recipe as `--params pr=`, so the fact is in scope at the
-  call and costs nothing to log.
+  (bin/gsp:8675, its `goose_run` at :9056, which also runs the
+  amendment rounds — ENS-GSP-AMEND-001's `pr-review-amendment`
+  and `spec-review-amendment` — through that same call), `fix)`
+  (:9555, call at :9615), `wfcheck)` (:9539, :9552), `define)`
+  (:9807, :9913), `specnew)` (:10819, :10994), `feature)` (:11067,
+  :11175), `specloop)` (:12444, :12682) and `ready)` (:12178,
+  :12243). Every one already passes that `$pr` to the recipe as
+  `--params pr=`, so the fact is in scope at the call and costs
+  nothing to log.
 - **The direct call sites that hold no PR** write `-` for PR and round.
-  `specpr)`'s author call (:7137) and `impl)`'s implementer call
-  (:6874) take a spec path and a branch and never resolve a PR number —
+  `specpr)`'s author call (:11364) and `impl)`'s implementer call
+  (:11052) take a spec path and a branch and never resolve a PR number —
   `specpr)` is the command whose author run opens the PR. `build)`'s
-  implementer call (:6181) runs before the implementation PR exists;
+  implementer call (:10204) runs before the implementation PR exists;
   its `source_spec_pr` is the merged specification PR it builds from,
   which is provenance for the unit and not the PR the row belongs to,
   and it is not written to the PR column.
 - **Delegation moves no row and suppresses none: a row is written under
   the name of the command whose process made the call.** The two
   delegation shapes differ, and only one of them suppresses a name.
-  `build-pr)` execs `build` (:6026) and `specreview)` execs `review`
-  (:7165): the process *becomes* the other command, so no row is ever
+  `build-pr)` execs `build` (:10008) and `specreview)` execs `review`
+  (:11464): the process *becomes* the other command, so no row is ever
   written under `build-pr` or `specreview`, and the row carries the
   command the process became. The rest delegate by subprocess — `loop)`
-  runs `"$0" review` (:7706) and `"$0" fix` (:7718), and `build)`,
+  runs `"$0" review` (:12771) and `"$0" fix` (:12786), and `build)`,
   `define)`, `specnew)`, `feature)` and `specloop)` run `"$0" review`
-  or `"$0" specreview` the same way (:6224, :6254, :5930, :6822, :6966,
-  :7574). A subprocess driver writes a row for each `goose_run` call of
-  its own and none for its child's, so it does appear under its own
-  name whenever it makes one: `specloop)` (:7628), `define)` (:5953),
-  `specnew)` (:6840) and `feature)` (:6978) by the first bullet,
-  carrying their `$pr`, and `build)` (:6181) by the second, carrying
+  or `"$0" specreview` the same way (:10259, :9882, :10972, :11161,
+  :11247, :12623). A subprocess driver writes a row for each
+  `goose_run` call of its own and none for its child's, so it does
+  appear under its own name whenever it makes one: `specloop)`
+  (:12682), `define)` (:9913), `specnew)` (:10994) and `feature)`
+  (:11175) by the first bullet,
+  carrying their `$pr`, and `build)` (:10204) by the second, carrying
   `-`. `loop)` is the one driver that calls `goose_run` nowhere, so it
   alone contributes no `fallback.log`, run-ledger or
   `cap-invocations.jsonl` row under its own name — which does not
@@ -639,10 +694,16 @@ none; nothing new is queried from `sessions.db` to fill it, so a
 telemetry write still costs no database read. The facts reach
 `goose_run` as exported variables, one per fact, because the call runs
 inside a subshell that inherits exported values and cannot export back
-— `review)` at :5338-5347, and the same shape at :5953, :6840, :6978,
-:7628, :7137 and :6874. Every write stays best-effort exactly as it is
-today (`2>/dev/null || true`): a correlation field that cannot be
-resolved changes no classification, no return code and no path.
+— `review)` at :9056, and the same shape at :9615, :9913, :10994,
+:11175 and :12682; `ready)`'s call at :12243 reaches its subshell as a
+pipeline component (`goose_run ready ... | tee "$ready_raw"`) rather
+than a `( cd ... )` group, which still holds — a pipeline component is
+a subshell and cannot export back either. `wfcheck)`'s call at :9552
+is a direct call, not inside a subshell, and is not part of this
+mechanism. Every write
+stays best-effort exactly as it is today (`2>/dev/null || true`): a
+correlation field that cannot be resolved changes no classification,
+no return code and no path.
 *Acceptance:* a fixture `review` run on PR 7 at round 2, with `gh`
 stubbed and `goose` shimmed: assert the `fallback.log` row and the
 run-ledger row both carry `7` in the PR column and `2` in the round
@@ -653,7 +714,7 @@ and finds `-` in the PR and round columns of its rows with a non-`-`
 run id and command in the same rows. A third asserts the third bullet
 on a driver rather than a leaf, in both its shapes: a stubbed
 `specloop` on PR 7 whose newest findings file is `pr7-round2.md` writes
-one row under `specloop` for its own spec-author call (:7628), carrying
+one row under `specloop` for its own spec-author call (:12682), carrying
 `7` and `2`; the `specreview` child it spawns writes its own row,
 carrying `7` under a different run id and — because `specreview)` execs
 `review` — under the command name `review`, with no row anywhere under
@@ -696,7 +757,7 @@ properties bound it:
   these files already has (FR-017), stated rather than engineered away.
 - **At exit, never during a read.** It runs from the exit path, on no
   read-only reporting command (`retro`, `probe`, `usage`, `status`,
-  `fallbacks`, `incidents`, `outbox` — the list bin/gsp:4350 already
+  `fallbacks`, `incidents`, `outbox` — the list bin/gsp:7883 already
   exempts), and is non-fatal: a prune that cannot run leaves every file
   untouched and changes no exit status.
 
@@ -729,12 +790,12 @@ window. No case reads the real `$GSP_CACHE`.
 | **FR-019** | Archive always; `GSP_RETRO` gates only the model retro. |
 | **FR-024** | Empty retro response: no retry; report bounded and kept. |
 
-**FR-019.** `gsp_exit_retro` (bin/gsp:4340-4358) archives the run
+**FR-019.** `gsp_exit_retro` (bin/gsp:7873-7917) archives the run
 ledger and removes it on every exit, whatever `GSP_RETRO` says. Only
 `do_retro` — the model call that writes `$CACHE/retro/<label>.md` —
-stays behind `[[ ${GSP_RETRO:-0} == 1 ]]` (:4347). The archived rows
+stays behind `[[ ${GSP_RETRO:-0} == 1 ]]` (:7898). The archived rows
 carry the command that spent them in `retro_ledger_append`'s column 2
-(:4169-4184) and the correlation fields FR-015 appends, and the per-run
+(:7374-7380) and the correlation fields FR-015 appends, and the per-run
 file is removed only after the archive returns 0, so no row is archived
 twice and none is lost. ENS-GSP-HARD-001 FR-021 is unchanged in
 substance: the retrospective is still opt-in and still fires only at
@@ -860,7 +921,196 @@ cost-coverage token line both name the mixed basis. A second fixture
 whose rows are all `io` asserts `totals.token_basis` is `"io"` and that
 no mixed-basis line prints.
 
-### 4.9 Implementing-PR hand-off
+### 4.9 A per-call ledger: real tokens and a notional cost
+
+| ID | Requirement |
+|---|---|
+| **FR-025** | Six more fields on FR-015's per-attempt row — no new file. |
+| **FR-026** | claude-acp tokens: a probe first, transcript read as fallback. |
+| **FR-027** | chatgpt_codex tokens: summed from `usage_ledger`, by session. |
+| **FR-028** | A list-price rate apart from the plan rate; a notional cost. |
+| **FR-029** | "Exit class" is the row's own `result` field — no new taxonomy. |
+| **FR-030** | A pre-v1.0.9 row stays valid; unset fields read as `-`. |
+
+**FR-025.** Every write to `$CACHE/fallback.log` and
+`$CACHE/run-<id>.ledger` made from the one call site that follows an
+actual `goose_run` attempt — the pair FR-015 already widens to 11
+columns — gains six more fields, in this fixed order: `input_tokens`,
+`output_tokens`, `cache_read_tokens`, `cache_write_tokens`,
+`cost_notional`, `cost_basis`. Columns 1-11 keep the meaning and the
+position FR-015/FR-016 already give them; these are columns 12
+through 17. One of those sites is short of column 11 today:
+`used-fallback-rung` (bin/gsp:3099-3102) writes six columns and never
+calls `corr_fields()`, contrary to FR-015. The implementing PR adds
+FR-015's five correlation fields there first, so that row too carries
+its six new fields in columns 12 through 17 and no 12-field shape is
+ever written. No new telemetry file is created and no new row is added,
+the same discipline §4.4's own non-goal states for the four existing
+files. The other write sites that already file a row to `fallback.log`
+alone — `used-fallback-rung`, `skip-cooldown` (bin/gsp:2722-2725), and
+the `defer-quota`/`skip-quota`/`skip-independence` rows
+ENS-GSP-METRICS-001 §2.5 already excludes from its `A1`/`A2` because
+the rung behind them never ran — write `-`
+for all six: no model call happened, so none of the six has anything
+to report. `incidents.log` and `cap-invocations.jsonl` are unchanged
+by this requirement: neither carries a row for every attempt (an `ok`
+attempt files no incident, and calibration's record is a different
+sampling, ENS-GSP-CALIB-001 FR-005), so neither is the row FR-025
+widens. Population of the six fields is scoped to attempts on a
+`claude-acp` or `chatgpt_codex` rung (FR-026, FR-027); an attempt on
+any other provider writes `-` for all six unconditionally — the gap
+§2 measures is specific to those two vendors, and nothing here claims
+to price or count tokens for the rest.
+*Acceptance:* a fixture `gsp` attempt on a `claude-acp` rung and one
+on an `ollama` rung: assert both the `fallback.log` row and the
+run-ledger row carry exactly 17 tab-separated fields; the `claude-acp`
+row's six new fields are populated or `-` per FR-026, and the
+`ollama` row's six new fields are all `-`. A fixture
+`used-fallback-rung` row (no run-ledger counterpart) asserts 17
+fields, its correlation record populated and its six new fields all
+`-`. A fixture `skip-cooldown` row asserts the same, so the fifth
+site is proven widened and not left at 11 fields.
+
+**FR-026.** claude-acp's four token fields (`input_tokens`,
+`output_tokens`, `cache_read_tokens`, `cache_write_tokens` on the row
+FR-025 widens) come from what Claude Code itself recorded for that
+attempt's session — never from `usage_ledger`, whose one stub row per
+session (§2) is the gap this requirement exists to close. It is
+UNPROVEN, as of this amendment, that OpenTelemetry metrics flow when
+Claude Code is driven through the ACP adapter on a subscription — no
+document in this corpus names an OpenTelemetry consumer today, and
+standing up a collector to find out is itself the kind of new
+ingestion surface §5 excludes. The implementing PR's first step is
+therefore a recorded probe, kept as dated evidence in the PR body, of
+whether that OTel path flows for one real `claude-acp` attempt; local
+reading of Claude Code's own session transcript file for that
+attempt — already on disk, read with no network call and no extra
+model call — is named here as the fallback that ships whether or not
+the probe succeeds, because it alone is proven to need neither. A
+count the chosen source does not carry for that attempt is `-`, never
+`0` and never a guess — the same rule FR-021 already applies to a
+`NULL` `cache_read_tokens` rather than a false `0%`. `cache_write_tokens`
+is a new count this corpus has not reported in any form before
+(`usage_ledger` has no cache-write column either, per §2); it follows
+the same `-`-when-unread rule as the other three and is never derived
+from them.
+*Acceptance:* the implementing PR's body carries the probe's own
+dated output (pass or fail) for one real attempt. A fixture
+`claude-acp` attempt with a stubbed transcript file carrying all four
+counts: the row's four fields match the transcript exactly. A second
+fixture with an unreadable or missing transcript and, per the probe's
+recorded answer, no OTel path to fall back to: all four fields are
+`-`, the attempt's own exit class (FR-029) is unaffected, and the
+write stays best-effort — a missing transcript changes no return code.
+
+**FR-027.** chatgpt_codex's four token fields come from that
+attempt's own `turn.completed` events — already the source
+`usage_ledger` sums for every Codex row today (§2: Codex's
+`sum(total_tokens)` equals `sum(input_tokens+output_tokens)` exactly,
+with `cache_read_tokens` populated and `cost` never `NULL` either).
+No new read of Codex's own events is required: the attempt's session
+id (FR-017's fifth correlation field, column 11) already joins to
+every `usage_ledger` row Codex wrote for that session, and the first
+three fields are the sum of `input_tokens`, `output_tokens` and
+`cache_read_tokens` over exactly those rows; `cache_write_tokens` is
+`-` unconditionally, because `usage_ledger`'s schema (§2) has no
+column for it under any provider. A session id of `-` (FR-017's own
+case for an attempt that resolved none) or a session id that joins no
+`usage_ledger` row leaves all four `-`, with the same best-effort,
+non-fatal write FR-017 already has.
+*Acceptance:* a fixture `usage_ledger` with three rows sharing one
+session id, carrying `input_tokens`/`output_tokens`/`cache_read_tokens`
+10/20/5, 10/20/5 and 10/20/0: a fixture `chatgpt_codex` attempt
+resolving that session id asserts the row's three token fields are
+the sums 30/60/10 and `cache_write_tokens` is `-`. A second fixture
+attempt whose session id joins no `usage_ledger` row asserts all four
+fields are `-`.
+
+**FR-028.** The notional cost and its basis are two more fields,
+`cost_notional` and `cost_basis`, computed only from `input_tokens`,
+`output_tokens` and `cache_read_tokens` (never `cache_write_tokens`,
+which no rate below prices, named in §5) and a published list-price
+rate — the vendor's own sticker rate, not the plan's marginal cost
+FR-001 already holds at `0` for every subscription entry today
+(`cost_source: "subscription"`). Each `libexec/models.json` entry
+gains four fields apart from the eight it carries today (FR-001's
+seven plus ENS-GSP-INDEP-001 FR-001's `family`):
+`list_price_per_1m_input`, `list_price_per_1m_output`,
+`list_price_per_1m_cache_read` (number, or `null` when nobody has
+cited one), and `list_price_source` (a citation string, non-null iff
+at least one of the three is non-null) — additive only, so all eight
+existing fields and their already-shipped acceptance are unchanged;
+`libexec/gsp-models`'s strict extra-field
+rejection (`validate()`'s `extra = sorted(set(entry) - set(FIELDS))`)
+is widened to accept these four names and nothing else. `cost_notional`
+is the sum of each of the three priced fields' tokens valued at its
+entry's list-price rate, or `-` when any token count it needs is `-`
+or any rate it needs is `null`. `cost_basis` names what `cost_notional`
+is: the fixed string `list_price_subscription` when the entry's own
+`cost_source` is `"subscription"` (today's case for both named
+vendors) — stating outright, on every row, that the figure is not
+what was billed, because nothing is billed per token under a
+flat-rate plan — or `list_price` for an entry priced outside a
+subscription; `-` whenever `cost_notional` is `-`. Neither field is
+ever read by FR-008's coverage share, FR-009's withholding threshold,
+or any other place this document defines `usage_ledger.cost` as the
+one source of a "known" cost: FR-014's rule — a cost is known if and
+only if `usage_ledger.cost` is non-`NULL`, and a registry rate is
+never multiplied against a row's tokens to manufacture one — is
+restated here unchanged, because `cost_notional` lands in its own
+column on its own row, never in `usage_ledger.cost` and never summed
+into a figure FR-008/FR-009 print. `cost_notional` is written as USD
+rounded to six decimal places with trailing zeros stripped, so one
+attempt's figure is one string every reader reproduces; the rate
+fields themselves are per-million-token numbers, unrounded.
+*Acceptance:* a fixture registry entry for
+`claude-acp/claude-sonnet-5[1m]` with `list_price_per_1m_input: 3`,
+`_output: 15`, `_cache_read: 0.3`, a dated `list_price_source`, and a
+fixture attempt row with `input_tokens=1000000, output_tokens=200000,
+cache_read_tokens=500000`: assert `cost_notional` is `6.15` (3 + 3 +
+0.15) and `cost_basis` is `list_price_subscription`. A second fixture
+entry with all three list-price fields `null`: assert `cost_notional`
+and `cost_basis` are both `-`. A third test asserts `gsp usage`'s
+FR-008 coverage share and FR-009's withholding decision, over one
+fixture ledger, are identical whether or not any row carries a
+non-`-` `cost_notional` — proving the new column is read by neither.
+
+**FR-029.** "Exit class" is the row's own `result` field, column 4 —
+nothing new is added for it. `classify_out`'s closed vocabulary
+(`ok`, `fail`, `timeout`, `quota`, `auth`, `context`, `transient`,
+`local`, and `empty` per FR-024) is already written to that column by
+every attempt, already correlated to PR and round by FR-015/FR-017,
+and already readable without any of this section's new fields. No
+`exit_class` column is added to the row, and no third taxonomy is
+defined alongside it: a reader that wants an attempt's exit class
+reads column 4 of the same row FR-025 widens, exactly as `gsp
+fallbacks` and `gsp retro` already do today.
+*Acceptance:* a fixture attempt classified `quota`: assert the
+widened row's column 4 is `quota` and no 18th column or second
+classification exists anywhere on the row.
+
+**FR-030.** A pre-v1.0.9 row stays valid, the same way a pre-v1.0.5
+row does. A row written before this amendment — 6 fields, or the 11
+fields FR-015/FR-016 already widen it to — is valid input for every
+reader FR-016 names (`gsp fallbacks`, `gsp retro`, `gsp incidents`,
+`libexec/gsp-calibration`, `libexec/gsp-usage`) and for any reader of
+this section's six new fields. Each such reader fills a field a row
+does not carry with the unknown marker FR-016 already established
+(`-`), reports it as unknown, and never fails or misreads a trailing
+field into the wrong column — the same `read` trap FR-016 names, now
+six fields wider: a reader of the widened row is given one variable
+per column it reads plus a trailing catch-all, never a bare loop that
+lets column 17 run into column 16 the way an unwidened `read` once
+let column 7 run into column 6.
+*Acceptance:* one fixture `fallback.log` holding a pre-v1.0.5 6-field
+row, a v1.0.5-through-v1.0.8 11-field row, and a v1.0.9 17-field row,
+in one file; run every reader FR-016 names over it; assert each exits
+0, each reports the 6-field and 11-field rows' new six fields as
+unknown, and reports the 17-field row's own values correctly —
+proving a three-generation file is readable end to end, not just a
+two-generation one.
+
+### 4.10 Implementing-PR hand-off
 
 Every obligation this document places on the implementing PR's body:
 
@@ -876,6 +1126,12 @@ Every obligation this document places on the implementing PR's body:
 | §4.8 FR-021 | The role table's `-` cell for a role with no figure. |
 | §4.8 FR-022 | The `--json` `token_basis` of two rows, one per basis. |
 | §4.8 FR-023 | The `--json` `tokens_by_basis` of a mixed-basis window. |
+| §4.9 FR-025 | A widened 17-field row, and a `-`-filled skip row beside it. |
+| §4.9 FR-026 | The probe's own dated output, and a transcript-sourced row. |
+| §4.9 FR-027 | A chatgpt_codex row's four fields summed from `usage_ledger`. |
+| §4.9 FR-028 | `cost_notional`/`cost_basis` added; FR-008/FR-009 unchanged. |
+| §4.9 FR-029 | Column 4 read as exit class; no 18th column. |
+| §4.9 FR-030 | Three vintages of row read by one reader, end to end. |
 | §3 | The ENS-GSP-HARD-001 FR-021 sentence, raised as §3 names it. |
 | §6 | The two counted figures, from the commands §6 names. |
 | §7 item 2 | `bash tests/run` exit status, from a fresh checkout. |
@@ -907,8 +1163,28 @@ implementing change carries no correlation record and never gains one,
 and every reader reports it as unknown rather than guessing (FR-016).
 No change to `gsp clean`'s sweep (ENS-GSP-PROV-001), to the circuit, to
 `ladder_for`, or to any recipe's prompt. No change to Goose, to
-`usage_ledger` or to `sessions`. FR-014 stands unchanged: no cost is
-ever computed from a registry rate, and nothing in §4.8 prices a row.
+`usage_ledger` or to `sessions`. FR-014 stands unchanged: no *known*
+cost is ever computed from a registry rate — `usage_ledger.cost` alone
+defines one — and nothing in §4.8 prices a row. v1.0.9's
+`cost_notional` is a labelled notional figure in its own column and is
+no exception to that rule (§4.9 FR-028).
+
+Added at v1.0.9: no price for `cache_write_tokens` — the registry
+gains no `list_price_per_1m_cache_write`, so that count is recorded
+and never priced; pricing it is a later amendment's to make, if a
+citable rate ever exists. No OpenTelemetry collector, exporter, or
+ingestion path is stood up or kept running past the implementing PR's
+own probe step (§4.9 FR-026); if the probe succeeds, naming how that
+path ships in production is that PR's to do, not this document's. No
+backfill: an attempt that ran before the implementing change carries
+none of §4.9's six fields and never gains them, the same rule FR-016
+already states for the five correlation fields. No change to
+`usage_ledger`, to `sessions`, or to FR-014's rule (§4.9 FR-028). No
+per-turn granularity inside
+one `claude-acp` or `chatgpt_codex` attempt: the row stays one row
+per attempt, aggregated, exactly as `fallback.log` and the run ledger
+already are today — not one row per internal turn a long attempt
+makes.
 
 ## 6. Success metric
 
@@ -1011,5 +1287,17 @@ This specification is satisfied when:
 15. `do_retro`'s own call: an empty response classifies `empty`, not
     `transient`, is never retried, and the deterministic report is
     always on disk with its path printed (FR-024).
+16. A test proves FR-025's scoping: a `claude-acp`/`chatgpt_codex`
+    attempt's six new fields populate or read `-` per FR-026/FR-027,
+    any other provider's six fields are unconditionally `-`, and a
+    skip/defer-only `fallback.log` row carries `-` for all six.
+17. The implementing PR's body carries the dated probe output FR-026
+    requires, before any transcript-reading code ships as the path of
+    record.
+18. A test proves `cost_notional`/`cost_basis` are never read by
+    FR-008's coverage share or FR-009's withholding decision (FR-028).
+19. A test proves FR-030 three ways: a pre-v1.0.5 row, a
+    v1.0.5-through-v1.0.8 row and a v1.0.9 row in one file, each read
+    correctly by every reader FR-016 names.
 
-**History:** see specs/changes/, newest v1.0.8
+**History:** see specs/changes/, newest v1.0.12

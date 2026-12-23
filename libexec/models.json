@@ -7,7 +7,13 @@
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
     "cost_source": "subscription",
-    "family": "openai"
+    "family": "openai",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "HIGH",
+    "cost_multiplier": 10.0
   },
   "chatgpt_codex/gpt-5.6-terra": {
     "tier": "STANDARD",
@@ -17,7 +23,13 @@
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
     "cost_source": "subscription",
-    "family": "openai"
+    "family": "openai",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "MID",
+    "cost_multiplier": 2.0
   },
   "chatgpt_codex/gpt-5.6-luna": {
     "tier": "ECONOMY",
@@ -27,7 +39,13 @@
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
     "cost_source": "subscription",
-    "family": "openai"
+    "family": "openai",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "LOW",
+    "cost_multiplier": 1.0
   },
   "claude-acp/claude-opus-5[1m]": {
     "tier": "FRONTIER",
@@ -37,7 +55,13 @@
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
     "cost_source": "subscription",
-    "family": "anthropic"
+    "family": "anthropic",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "HIGH",
+    "cost_multiplier": 10.0
   },
   "claude-acp/claude-sonnet-5[1m]": {
     "tier": "STANDARD",
@@ -47,7 +71,13 @@
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
     "cost_source": "subscription",
-    "family": "anthropic"
+    "family": "anthropic",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "MID",
+    "cost_multiplier": 2.0
   },
   "claude-acp/claude-sonnet-5": {
     "tier": "STANDARD",
@@ -57,7 +87,13 @@
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
     "cost_source": "subscription",
-    "family": "anthropic"
+    "family": "anthropic",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "LOW",
+    "cost_multiplier": 1.0
   },
   "dashscope/qwen3.8-max": {
     "tier": "FRONTIER",
@@ -67,7 +103,13 @@
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
     "cost_source": null,
-    "family": "alibaba"
+    "family": "alibaba",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "UNPRICED",
+    "cost_multiplier": null
   },
   "dashscope/qwen3.8-flash": {
     "tier": "STANDARD",
@@ -77,7 +119,13 @@
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
     "cost_source": null,
-    "family": "alibaba"
+    "family": "alibaba",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "UNPRICED",
+    "cost_multiplier": null
   },
   "dashscope/qwen3.7-max": {
     "tier": "FRONTIER",
@@ -87,7 +135,13 @@
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
     "cost_source": null,
-    "family": "alibaba"
+    "family": "alibaba",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "UNPRICED",
+    "cost_multiplier": null
   },
   "dashscope/qwen3.7-plus": {
     "tier": "ECONOMY",
@@ -97,7 +151,13 @@
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
     "cost_source": null,
-    "family": "alibaba"
+    "family": "alibaba",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "UNPRICED",
+    "cost_multiplier": null
   },
   "dashscope/qwen3.6-flash": {
     "tier": "ECONOMY",
@@ -107,7 +167,13 @@
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
     "cost_source": null,
-    "family": "alibaba"
+    "family": "alibaba",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "UNPRICED",
+    "cost_multiplier": null
   },
   "dashscope/glm-5.2": {
     "tier": "STANDARD",
@@ -117,7 +183,13 @@
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
     "cost_source": null,
-    "family": "zhipu"
+    "family": "zhipu",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "UNPRICED",
+    "cost_multiplier": null
   },
   "dashscope/deepseek-v4-pro": {
     "tier": "HEAVY",
@@ -127,7 +199,13 @@
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
     "cost_source": null,
-    "family": "deepseek"
+    "family": "deepseek",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "UNPRICED",
+    "cost_multiplier": null
   },
   "dashscope/deepseek-v4-pro-0813": {
     "tier": "HEAVY",
@@ -137,7 +215,13 @@
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
     "cost_source": null,
-    "family": "deepseek"
+    "family": "deepseek",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "UNPRICED",
+    "cost_multiplier": null
   },
   "dashscope/deepseek-v4.1-flash": {
     "tier": "ECONOMY",
@@ -147,7 +231,13 @@
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
     "cost_source": null,
-    "family": "deepseek"
+    "family": "deepseek",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "UNPRICED",
+    "cost_multiplier": null
   },
   "dashscope/deepseek-v4-flash-0731": {
     "tier": "ECONOMY",
@@ -157,7 +247,13 @@
     "cost_per_1m_cache_read": null,
     "served_on_plan": true,
     "cost_source": null,
-    "family": "deepseek"
+    "family": "deepseek",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "UNPRICED",
+    "cost_multiplier": null
   },
   "dashscope/deepseek-v4-flash": {
     "tier": "ECONOMY",
@@ -167,7 +263,13 @@
     "cost_per_1m_cache_read": null,
     "served_on_plan": false,
     "cost_source": null,
-    "family": "deepseek"
+    "family": "deepseek",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "UNPRICED",
+    "cost_multiplier": null
   },
   "dashscope/qwen3-coder-plus": {
     "tier": "STANDARD",
@@ -177,7 +279,13 @@
     "cost_per_1m_cache_read": null,
     "served_on_plan": false,
     "cost_source": null,
-    "family": "alibaba"
+    "family": "alibaba",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "UNPRICED",
+    "cost_multiplier": null
   },
   "dashscope/qwen3-coder-flash": {
     "tier": "ECONOMY",
@@ -187,7 +295,13 @@
     "cost_per_1m_cache_read": null,
     "served_on_plan": false,
     "cost_source": null,
-    "family": "alibaba"
+    "family": "alibaba",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "UNPRICED",
+    "cost_multiplier": null
   },
   "ollama/granite-agent": {
     "tier": "LOCAL",
@@ -197,7 +311,13 @@
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
     "cost_source": "local ollama, no vendor billing (2026-10-01)",
-    "family": "ibm"
+    "family": "ibm",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "FREE",
+    "cost_multiplier": 0
   },
   "ollama/granite-agent:latest": {
     "tier": "LOCAL",
@@ -207,7 +327,13 @@
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
     "cost_source": "local ollama, no vendor billing (2026-10-01)",
-    "family": "ibm"
+    "family": "ibm",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "FREE",
+    "cost_multiplier": 0
   },
   "ollama/granite4.1:8b": {
     "tier": "LOCAL",
@@ -217,7 +343,13 @@
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
     "cost_source": "local ollama, no vendor billing (2026-10-01)",
-    "family": "ibm"
+    "family": "ibm",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "FREE",
+    "cost_multiplier": 0
   },
   "ollama/qwen2.5-coder:14b": {
     "tier": "LOCAL",
@@ -227,7 +359,13 @@
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
     "cost_source": "local ollama, no vendor billing (2026-10-01)",
-    "family": "alibaba"
+    "family": "alibaba",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "FREE",
+    "cost_multiplier": 0
   },
   "ollama/qwen3.5:9b": {
     "tier": "LOCAL",
@@ -237,7 +375,13 @@
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
     "cost_source": "local ollama, no vendor billing (2026-10-01)",
-    "family": "alibaba"
+    "family": "alibaba",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "FREE",
+    "cost_multiplier": 0
   },
   "ollama/ornith:9b": {
     "tier": "LOCAL",
@@ -247,6 +391,12 @@
     "cost_per_1m_cache_read": 0,
     "served_on_plan": true,
     "cost_source": "local ollama, no vendor billing (2026-10-01)",
-    "family": "ollama/ornith:9b"
+    "family": "ollama/ornith:9b",
+    "list_price_per_1m_input": null,
+    "list_price_per_1m_output": null,
+    "list_price_per_1m_cache_read": null,
+    "list_price_source": null,
+    "cost_tier": "FREE",
+    "cost_multiplier": 0
   }
 }
