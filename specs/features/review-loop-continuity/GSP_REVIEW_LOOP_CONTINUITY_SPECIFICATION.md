@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.21
+**Version:** 1.0.22
 
 ## 0. Decisions
 
@@ -1538,13 +1538,10 @@ text the same way it acts on a READY declaration at the other five
 sites, closing issue #181's gap directly rather than by a bare
 assertion that `checks_gate` was called somewhere in `feature`'s
 path. An eighth fixture covers `feature)`'s other three outcomes
-against the same stubs fixtures (2), (4) and (6) use: on pending,
-`feature` prints "READY, checks pending" in place of `=== done ===`;
-on clear, `=== done ===` prints byte-for-byte as today; on unknown,
-`feature` prints "checks unknown" in its place — the same
-substitution rule stated above, each outcome asserted on `feature`'s
-own printed line rather than inferred from `ready`'s subprocess
-output.
+against the same stubs fixtures (2), (4) and (6) use, asserting the
+same three outcome strings the second set above asserts — on
+`feature`'s own completion line, in place of `=== done ===`, rather
+than inferred from `ready`'s subprocess output.
 
 ## 5. Non-goals
 
@@ -1836,10 +1833,10 @@ This specification is satisfied when:
     never "READY, checks pending" and never a clean READY; and the
     same four outcomes hold whether `GSP_SKEPTIC` is `on` or `off`. A
     sixth call site, `feature)`, is added by this amendment (issue
-    #181): one fixture asserts a failing check at the head `feature`
-    captures prints no `=== done ===` completion line, per FR-034's
-    own outcome text — the same refuse outcome the other five already
-    assert, read off `feature`'s own completion text rather than a
-    READY declaration (FR-034).
+    #181): two fixtures assert all four outcomes at the head
+    `feature` captures, read off `feature`'s own completion line
+    rather than a READY declaration — refuse prints no `=== done ===`
+    line, per FR-034's own outcome text, and pending, clear and
+    unknown substitute that line the same way (FR-034).
 
-**History:** see specs/changes/, newest v1.0.21
+**History:** see specs/changes/, newest v1.0.22
