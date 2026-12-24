@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.17
+**Version:** 1.0.18
 
 ## 0. Decisions
 
@@ -1404,9 +1404,11 @@ Four outcomes, from the counts' own keys:
 - Before this reduction, `checks_gate` folds each rollup entry
   carrying neither `conclusion` nor `status` — a legacy commit
   status — into that same field, from its own `state`: `SUCCESS` to
-  `SUCCESS`, `ERROR` or `FAILURE` to `FAILURE`, `PENDING` to
-  `QUEUED`. `checks_of` then sees a `conclusion`/`status` value for
-  every entry this fold can place.
+  `SUCCESS`, `ERROR` or `FAILURE` to `FAILURE`, `PENDING` or
+  `EXPECTED` to `QUEUED` — the same in-progress placeholder
+  `PENDING` already uses, since `EXPECTED` is itself GitHub's own
+  not-yet-started legacy state. `checks_of` then sees a
+  `conclusion`/`status` value for every entry this fold can place.
 - A `by_conclusion` key naming `FAILURE`, `CANCELLED`, `TIMED_OUT`,
   `ACTION_REQUIRED` or `STARTUP_FAILURE`: **refuse**, naming the
   failing conclusion and its count (e.g. `FAILURE: 2`) — `checks_of`'s
@@ -1416,9 +1418,14 @@ Four outcomes, from the counts' own keys:
   reduction cannot otherwise place.
 - No key above fires, but at least one rollup entry carries no
   `conclusion` yet (an in-progress `status` such as `QUEUED` or
-  `IN_PROGRESS`): **pending**.
-- `statusCheckRollup` is empty or absent (no checks configured):
-  **clear**.
+  `IN_PROGRESS`, including a legacy `PENDING`/`EXPECTED` status once
+  folded above): **pending**.
+- Neither outcome above fires, for a non-empty `statusCheckRollup`:
+  **clear**, the fall-through once refuse and pending are both ruled
+  out — every entry resolved to a concluded, non-failing
+  `conclusion`/`status` (e.g. all `SUCCESS`). `statusCheckRollup`
+  empty or absent (no checks configured) is **clear** too, by that
+  same outcome, covering that sub-case alone.
 - The `gh pr view` call itself fails (non-zero exit, timeout,
   unparseable JSON), or its `headRefOid` does not match the head it
   was given (a push landed between the capture and the read):
@@ -1481,9 +1488,14 @@ stubbing the `gh pr view ... --json headRefOid,statusCheckRollup`
 call: (1) a rollup with one `FAILURE` conclusion returns refuse,
 naming `FAILURE: 1`; (2) a rollup with one entry carrying `status:
 IN_PROGRESS` and no `conclusion` returns pending; (3) an empty
-`statusCheckRollup` array returns clear; (4) the stub exits non-zero,
-or returns a `headRefOid` differing from the given head, returns
-unknown — distinct from (2)'s outcome. A second set, one fixture per
+`statusCheckRollup` array returns clear; (4) a non-empty rollup
+whose every entry carries a concluded `conclusion` of `SUCCESS`
+returns clear too, distinct from (3)'s empty-array case; (5) a
+rollup with one legacy commit-status entry carrying `state:
+EXPECTED` and no other entry returns pending, folded the same as a
+`PENDING` status; (6) the stub exits non-zero, or returns a
+`headRefOid` differing from the given head, returns unknown —
+distinct from (2)'s and (5)'s outcome. A second set, one fixture per
 call site (`ready`, `review`, `build`, `loop`, `specloop`), asserts
 each of the five: calls `checks_gate` with the head that site
 captures for this call; on refuse, writes no READY declaration
@@ -1786,4 +1798,4 @@ This specification is satisfied when:
     same four outcomes hold whether `GSP_SKEPTIC` is `on` or `off`
     (FR-034).
 
-**History:** see specs/changes/, newest v1.0.17
+**History:** see specs/changes/, newest v1.0.18
