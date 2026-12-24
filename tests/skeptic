@@ -113,6 +113,18 @@ json.dump({"headRefOid": head, "title": title, "body": body,
     *headRefName*baseRefName*)
       printf '%s\t%s\n' "${SK_BRANCH:-feat/fixture}" \
                          "${SK_BASE:-main}" ;;
+    # ENS-GSP-CONT-001 FR-034: one shared gate reads the PR's own
+    # checks before any clean READY is declared, and `ready)` is one of
+    # its six call sites - ahead of this lane's own stop in that arm. A
+    # shim that answered this pair with the bare sha the row below
+    # prints would leave the gate `unknown` and stop every `ready` case
+    # before the thing under test. The head is this fixture's own and
+    # the rollup is empty: no checks configured, FR-034's own `clear`
+    # sub-case. Ahead of `*headRefOid*)`, whose pattern this field pair
+    # also matches, for the same reason guard 1's @tsv row above is.
+    *statusCheckRollup*)
+      printf '{"headRefOid":"%s","statusCheckRollup":[]}\n' \
+        "${SK_HEAD:-}" ;;
     *headRefOid*) printf '%s\n' "${SK_HEAD:-}" ;;
     # `pr_branch`'s own single-field read, which `worktree_for_pr` and
     # the `fix` arm's post-condition ref both go through. Behind the

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-PR review case file for gsp (ENS-GSP-CONT-001 FR-001..FR-033).
+"""Per-PR review case file for gsp (ENS-GSP-CONT-001 FR-001..FR-034).
 
 Every `goose run` this orchestrator makes is `--no-session`, so a review
 round is a cold start: round 3's `F2` has no relation to round 1's `F2`,
@@ -47,12 +47,15 @@ Subcommands:
     refusals  FR-018's refused ids, split by whether they cite evidence
     grant     FR-033's narrow <= 2-round grant at FR-031's stop
     ledger    FR-032's deferred lines for the READY comment
+    checks-gate  FR-034's one gate on a clean READY, for a given head
 """
 from __future__ import annotations
 
 import argparse
 import glob
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -95,6 +98,36 @@ DEFERRED_REASON = "outside this fix's scope"
 # this from BLOCKER alone, so the text matches the hard rule its own
 # rationale cites: a BLOCKER or MAJOR is never overruled by an agent).
 NEVER_DEFERRED = ("BLOCKER", "MAJOR")
+
+# FR-034's four outcomes. `clear` is the fall-through once refuse and
+# pending are both ruled out, and `unknown` is deliberately not
+# READY-prefixed at the call sites: "still running" and "could not tell"
+# must not read alike to the owner.
+GATE_CLEAR = "clear"
+GATE_PENDING = "pending"
+GATE_REFUSE = "refuse"
+GATE_UNKNOWN = "unknown"
+# FR-034: the `by_conclusion` keys that refuse a clean READY, in the
+# order the outcome text names one when more than one fired. `checks_of`
+# counts conclusions and carries no per-check name, so the detail is the
+# conclusion and its count ("FAILURE: 2") and nothing finer.
+GATE_REFUSING = ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED",
+                 "STARTUP_FAILURE")
+# FR-034's legacy commit-status fold. A rollup entry carrying neither
+# `conclusion` nor `status` is one of GitHub's older commit statuses,
+# which reports a `state` instead. SUCCESS/ERROR/FAILURE are concluded,
+# so they fold into `conclusion`; PENDING and EXPECTED have not started,
+# so they fold into `status` as the same in-progress placeholder a
+# modern check uses - EXPECTED being GitHub's own not-yet-started legacy
+# state. After the fold `checks_of` sees a `conclusion`/`status` value
+# for every entry this fold can place, which is what leaves its
+# `unknown` key meaning "a shape this reduction cannot place" alone.
+GATE_LEGACY_CONCLUSION = {"SUCCESS": "SUCCESS", "ERROR": "FAILURE",
+                          "FAILURE": "FAILURE"}
+GATE_LEGACY_STATUS = {"PENDING": "QUEUED", "EXPECTED": "QUEUED"}
+# The wall clock on the module's one `gh` reader, unchanged from the
+# value FR-002's disposition read has always given itself.
+GH_TIMEOUT = 60
 
 # `### F<n> - SEVERITY - title`, with either dash the reviewer may emit.
 RE_FINDING = re.compile(
@@ -295,6 +328,34 @@ def round_scope(cache: str, pr: int, rnd: int) -> set[str] | None:
         return None
 
 
+def gh_json(repo: str, pr: int, fields: str):
+    """THE module's one subprocess: `gh pr view <pr> --json <fields>`.
+
+    FR-002: no model call is reachable from this module, and `gh` is the
+    only process it knows how to start. One reader, so that stays true
+    by construction rather than by every call site agreeing to it - the
+    two readers below (FR-002's dispositions and FR-034's checks) ask
+    for different fields and nothing else differs.
+
+    `None` when the call did not answer at all - a non-zero exit, a
+    timeout, or output that is not the JSON object `gh` promises. What
+    that costs is the caller's own decision: a disposition step for one,
+    FR-034's `unknown` outcome for the other.
+    """
+    if not repo:
+        return None
+    try:
+        raw = subprocess.run(
+            ["gh", "pr", "view", str(pr), "--repo", repo,
+             "--json", fields],
+            check=True, capture_output=True, text=True,
+            timeout=GH_TIMEOUT).stdout
+        doc = json.loads(raw)
+    except Exception:
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
 def dispositions(repo: str, pr: int) -> dict[int, dict[int, str]]:
     """{round: {F<n>: word}} from the fixer's posted round comments.
 
@@ -303,16 +364,10 @@ def dispositions(repo: str, pr: int) -> dict[int, dict[int, str]]:
     nothing else - the caller still writes a case file from the local
     round files alone.
     """
-    if not repo:
+    doc = gh_json(repo, pr, "comments")
+    if doc is None:
         return {}
-    try:
-        raw = subprocess.run(
-            ["gh", "pr", "view", str(pr), "--repo", repo,
-             "--json", "comments"],
-            check=True, capture_output=True, text=True, timeout=60).stdout
-        comments = json.loads(raw).get("comments") or []
-    except Exception:
-        return {}
+    comments = doc.get("comments") or []
     out: dict[int, dict[int, str]] = {}
     for c in comments:
         body = (c or {}).get("body") or ""
@@ -331,6 +386,125 @@ def dispositions(repo: str, pr: int) -> dict[int, dict[int, str]]:
         if got:
             out[rnd] = got
     return out
+
+
+def _observe_module():
+    """Import the sibling `gsp-observe` (hyphenated, so not importable).
+
+    FR-034 reduces the rollup through ENS-GSP-OBS-001's own `checks_of`
+    rather than writing that reduction a second time. Importing the
+    module runs no observation - `gsp-observe` guards its `main` behind
+    `__name__` - and OBS-001 FR-009 ("nothing it does can change the
+    lane") is untouched by the reuse: the gating decision below is this
+    module's own, taken on top of the reused reducer and never inside
+    OBS-001's `observe` arm.
+
+    Loaded lazily, from `checks_gate` alone: `build`, `cap` and every
+    other subcommand here must not pay for an import they never read.
+    """
+    path = os.environ.get("GSP_OBSERVE_LIB") or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "gsp-observe")
+    if not os.path.isfile(path):
+        return None
+    loader = importlib.machinery.SourceFileLoader("gsp_observe", path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    was = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader.exec_module(mod)
+    except Exception:
+        return None
+    finally:
+        sys.dont_write_bytecode = was
+    return mod
+
+
+def fold_legacy(rollup: list) -> list:
+    """FR-034: give every legacy commit status a `conclusion`/`status`.
+
+    Runs BEFORE the reduction, so `checks_of` sees one field shape. The
+    entries it cannot place - neither `conclusion`, `status` nor a
+    `state` this fold knows - are left exactly as they came, which is
+    what makes `checks_of` count them `unknown` and the gate refuse.
+    """
+    out = []
+    for check in rollup:
+        if not isinstance(check, dict):
+            out.append(check)
+            continue
+        if check.get("conclusion") or check.get("status"):
+            out.append(check)
+            continue
+        state = str(check.get("state") or "").upper()
+        row = dict(check)
+        if state in GATE_LEGACY_CONCLUSION:
+            row["conclusion"] = GATE_LEGACY_CONCLUSION[state]
+        elif state in GATE_LEGACY_STATUS:
+            row["status"] = GATE_LEGACY_STATUS[state]
+        out.append(row)
+    return out
+
+
+def checks_gate(pr: int, head: str, repo: str) -> tuple[str, str]:
+    """FR-034: may a clean READY be declared for `head`?
+
+    Returns `(outcome, detail)`, outcome one of `clear`, `pending`,
+    `refuse` or `unknown`, and detail the text the outcome carries (a
+    failing conclusion and its count for `refuse`, the reason the read
+    could not be trusted for `unknown`, empty otherwise).
+
+    It derives NO head of its own: every call site hands it the head it
+    already captured for this call, and an empty one is `unknown` rather
+    than a read of whatever the PR happens to be at now - the whole
+    point being that the checks read and the READY action that follows
+    it are about one head and never two. The call's own returned
+    `headRefOid` is compared against that head for the same reason: a
+    rollup for a commit none of the call sites reviewed is never
+    trusted, and a push that landed between the capture and the read
+    folds into `unknown`.
+    """
+    if not head:
+        return (GATE_UNKNOWN, "no head was given to gate")
+    if not repo:
+        return (GATE_UNKNOWN, "no repository was given to read")
+    obs = _observe_module()
+    if obs is None or not hasattr(obs, "checks_of"):
+        return (GATE_UNKNOWN, "the rollup reducer (gsp-observe) is unreadable")
+    row = gh_json(repo, pr, "headRefOid,statusCheckRollup")
+    if row is None:
+        return (GATE_UNKNOWN, "the checks read for #%d did not answer" % pr)
+    got = str(row.get("headRefOid") or "")
+    if got.lower() != head.lower():
+        return (GATE_UNKNOWN,
+                "the checks are for %s, not the reviewed head %s"
+                % (got[:8] or "no head", head[:8]))
+    rollup = row.get("statusCheckRollup")
+    # Empty or absent (no checks configured) is `clear` by the same
+    # fall-through a fully concluded rollup takes, covering that
+    # sub-case alone and never standing in for a read that failed.
+    if not isinstance(rollup, list) or not rollup:
+        return (GATE_CLEAR, "")
+    folded = fold_legacy(rollup)
+    counts = obs.checks_of({"statusCheckRollup": folded})
+    if not counts:
+        return (GATE_CLEAR, "")
+    by = counts.get("by_conclusion") or {}
+    for word in GATE_REFUSING:
+        if by.get(word):
+            return (GATE_REFUSE, "%s: %d" % (word, by[word]))
+    # An `unknown` key is refuse, never pending: after the fold above it
+    # holds only an entry with neither `conclusion`, `status` nor a
+    # `state` - a shape this reduction cannot otherwise place.
+    if by.get(obs.UNKNOWN):
+        return (GATE_REFUSE, "%s: %d" % (obs.UNKNOWN, by[obs.UNKNOWN]))
+    # No refusing key fired, so an entry still carrying no `conclusion`
+    # is an in-progress `status` (QUEUED, IN_PROGRESS, or a legacy
+    # PENDING/EXPECTED once folded above).
+    for check in folded:
+        if isinstance(check, dict) and not check.get("conclusion"):
+            return (GATE_PENDING, "")
+    return (GATE_CLEAR, "")
 
 
 def has_evidence(reason: str) -> bool:
@@ -1188,6 +1362,20 @@ def cmd_grant(args) -> int:
     return 0
 
 
+def cmd_checks_gate(args) -> int:
+    """FR-034: the outcome for one (pr, head), one line on stdout.
+
+    `<outcome>` alone, or `<outcome> <detail>`. Always exit 0: the
+    outcome IS the answer, and a non-zero here would be indistinguishable
+    from the helper itself failing - which the caller already reads as
+    `unknown`. The caller prints the owner-facing text; this writes none
+    of it, so the four strings FR-034 names live at one end only.
+    """
+    outcome, detail = checks_gate(args.pr, args.head or "", args.repo or "")
+    print("%s %s" % (outcome, detail) if detail else outcome)
+    return 0
+
+
 def cmd_ledger(args) -> int:
     """FR-032: the deferred lines the READY comment appends.
 
@@ -1292,6 +1480,14 @@ def main(argv: list[str]) -> int:
     dl = sub.add_parser("ledger", help="FR-032's deferred READY lines")
     dl.set_defaults(func=cmd_ledger)
 
+    cg = sub.add_parser("checks-gate", help="FR-034's gate on a clean READY")
+    cg.add_argument("--repo", default="", help="owner/name for the gh call")
+    # Required with no default: FR-034's gate never derives its own head,
+    # so an absent one must reach `checks_gate` as the empty string it
+    # answers `unknown` to, not as a head this module invented.
+    cg.add_argument("--head", default="", help="the head the caller captured")
+    cg.set_defaults(func=cmd_checks_gate)
+
     fg = sub.add_parser("freeze-get",
                         help="ENS-GSP-FREEZE-001 FR-017's recorded spend")
     fg.set_defaults(func=cmd_freeze_get)
@@ -1307,7 +1503,13 @@ def main(argv: list[str]) -> int:
     r.set_defaults(func=cmd_refusals)
 
     args = ap.parse_args(argv)
-    if args.cmd != "refusals" and (args.cache is None or args.pr is None):
+    # FR-034's `checks-gate` reads the PR's own checks from `gh` and
+    # touches no case file, so the PR is required of it and the cache is
+    # not - the one other subcommand with a narrower need than the rest.
+    if args.cmd == "checks-gate":
+        if args.pr is None:
+            ap.error("--pr is required for 'checks-gate'")
+    elif args.cmd != "refusals" and (args.cache is None or args.pr is None):
         ap.error("--cache and --pr are required for '%s'" % args.cmd)
     return args.func(args)
 

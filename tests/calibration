@@ -57,6 +57,19 @@ case "$want" in
   headRefName) printf '%s\n' "${GH_SHIM_BRANCH:-spec/thing}" ;;
   files)       printf '%s\n' "${GH_SHIM_FILES:-specs/THING_SPEC.md}" ;;
   headRefOid)  ;;   # head unknown: the review marker is skipped
+  # ENS-GSP-CONT-001 FR-034: one shared gate reads the PR's own checks
+  # before a clean READY is declared, and `specloop`'s acknowledgement
+  # below is one of its six call sites. An unanswerable read is that
+  # requirement's `unknown` outcome, which writes no ack at all, so the
+  # FR-010 cases that are ABOUT the ack need the read answered. The
+  # head is the one `head_of` gives those cases (the fixture origin's
+  # own `spec/thing` tip, passed in as GH_SHIM_HEAD_OID) and the rollup
+  # is empty - no checks configured, FR-034's own `clear` sub-case.
+  # Unrelated to the `headRefOid` row above, which stays unknown on
+  # purpose so the review marker keeps being skipped.
+  headRefOid,statusCheckRollup)
+    printf '{"headRefOid":"%s","statusCheckRollup":[]}\n' \
+      "${GH_SHIM_HEAD_OID:-}" ;;
   body)        ;;
   *) exit 1 ;;
 esac
@@ -891,6 +904,8 @@ specloop_cal() {   # specloop_cal <cache> <pr>
       GOOSE_SESSIONS_DB="$C/absent.db" GSP_CALIBRATION="$CAL" \
       GSP_CIRCUIT="$repo/libexec/gsp-circuit" \
       GOOSE_SHIM_CALLS="$1/goose.calls" GH_SHIM_BRANCH=spec/thing \
+      GH_SHIM_HEAD_OID="$(git -C "$C/main" ls-remote origin \
+                            refs/heads/spec/thing | cut -f1)" \
       GH_SHIM_FILES=specs/THING_SPEC.md GSP_SPECLOOP_MAX=1 \
       GSP_WAIT_MAX=0 GSP_NO_FALLBACK=1 GSP_RETRIES=0 \
       bash "$repo/bin/gsp" specloop "$2"

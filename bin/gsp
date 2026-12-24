@@ -5485,6 +5485,54 @@ case_build() {   # case_build <pr> [reviewed-sha]
   fi
 }
 
+# FR-034: ONE place reads a pull request's checks and decides whether a clean
+# READY may be declared for the head it is given. Six call sites - `ready`,
+# `review`, `build`, `loop`, `specloop` and `feature` - each hand it the head
+# they already captured for this call, so the checks read and whatever READY
+# action follows it are always about one head and never two. It derives no
+# head of its own: an empty one is `unknown` here and in the module, never a
+# read of whatever the PR happens to be at now.
+#
+# stdout: the owner-facing line for a non-clear outcome; nothing on clear.
+# exit:   0 clear, 1 refuse, 2 pending, 3 unknown - so a call site reads
+#            if cg=$(checks_gate "$pr" "$head"); then <clean READY> else ...
+#         and prints "$cg" with whichever printer that arm already uses.
+#
+# The three non-clear lines are FR-034's own outcome text. "READY, checks
+# pending" and "checks unknown" are literal and deliberately unalike: the
+# owner reading any one of these sites must not be able to mistake "still
+# running" for "could not tell", which is why only the pending line is
+# READY-prefixed. The refuse line carries no "READY" at all, for the same
+# reason - a refused clean READY must not read as a granted one.
+#
+# A missing CASE_LIB degrades to clear, exactly as every other `gsp_case`
+# call degrades to the behaviour before this unit existed. An absent helper
+# is not the same fact as a `gh` that could not answer, which is what
+# `unknown` reports; a helper that is PRESENT and cannot answer is.
+checks_gate() {   # checks_gate <pr> <head>
+  local pr=$1 head=${2:-} out outcome detail
+  [[ -n ${CASE_LIB:-} && -r ${CASE_LIB:-} ]] || return 0
+  out=$(gsp_case "$pr" checks-gate --repo "$REPO" --head "$head" 2>/dev/null) \
+    || out=""
+  outcome=${out%% *}
+  detail=${out#* }
+  [[ $detail == "$out" ]] && detail=""
+  case "$outcome" in
+    clear)   return 0 ;;
+    pending) echo "READY, checks pending"; return 2 ;;
+    refuse)
+      echo "checks failed at ${head:0:8} - ${detail:-a check did not pass}.
+     No clean verdict is declared for this head; read the PR's own checks."
+      return 1 ;;
+    *)
+      # Every other answer, the empty one included: a helper that printed
+      # nothing could not tell either, and that is never "pending".
+      echo "checks unknown${detail:+ - $detail}.
+     Neither a clean verdict nor a refusal is declared for this head."
+      return 3 ;;
+  esac
+}
+
 # FR-008: the compact unsettled block that replaces step 2's full paginated
 # comment fetch from round 2 on. Nothing when there is no case file yet, which
 # is exactly what makes round 1 behave as it always has.
@@ -9190,8 +9238,19 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
     # written here: this file is what the offline path reads. AFTER
     # mark_verdict_partial, so a turn-capped READY is never acked.
     if verdict_is_ready "$out"; then
-      ready_ack_write "$pr" READY "$rh"
-      note "ready ack: #$pr acknowledged READY at ${rh:0:8}"
+      # FR-034: the ack IS a READY declaration, so the PR's own checks
+      # gate it - against $rh, the head this round reviewed and the head
+      # the ack would record, captured once above. Reached every round
+      # `build` and `loop` make internally through `"$0" review "$pr"`,
+      # before either command's own gate below ever runs. On refuse,
+      # pending or unknown nothing is written, so a later call still sees
+      # the PR as open rather than already acknowledged.
+      if cg=$(checks_gate "$pr" "$rh"); then
+        ready_ack_write "$pr" READY "$rh"
+        note "ready ack: #$pr acknowledged READY at ${rh:0:8}"
+      else
+        note "$cg"
+      fi
     fi
   fi
   note "findings -> $out (full trace: $raw)"
@@ -10280,6 +10339,20 @@ build)
       skeptic_gate build "$pr"
       say ""; say "--- step 7: the section 3.3 conditions ---"
       "$0" ready "$pr" 2>&1 | tee -a "$LOG" || true
+      # FR-034: this arm's OWN READY declaration, against a head captured
+      # here for this call - the block below holds no head of its own, and
+      # the `gsp ready` subprocess above gates only its own render, whose
+      # exit code this arm discards. Before the receipt is marked READY,
+      # so a refused, pending or unreadable head leaves no READY state
+      # behind either.
+      bd_head=$(head_of "$br")
+      if ! cg=$(checks_gate "$pr" "$bd_head"); then
+        say ""
+        say "gsp: $cg"
+        say " Nothing was merged. Merge sequencing is yours (section 5)."
+        say "log: $LOG"
+        exit 0
+      fi
       say ""
       say "=================================================================="
       say " PR #$pr is READY after $i round(s), on $br."
@@ -11280,6 +11353,21 @@ feature)
   skeptic_gate feature "$ipr"
   say ""; say "--- step 7: the section 3.3 conditions ---"
   "$0" ready "$ipr" 2>&1 | tee -a "$LOG" || true
+  # ENS-GSP-CONT-001 FR-034 (issue #181): `feature` has no READY
+  # declaration of its own - it hands off to `ready)` as the subprocess
+  # one line above and discards that subprocess's exit code - so the same
+  # four outcomes gate its COMPLETION line instead. The capture and the
+  # gate are this arm's own, against the implementation branch's head,
+  # rather than an outcome inferred from the subprocess's text: that call
+  # printed whatever it found and this arm never saw it.
+  ft_head=$(head_of "$br")
+  if ! cg=$(checks_gate "$ipr" "$ft_head"); then
+    say ""
+    say "gsp: $cg"
+    say "Nothing was merged. Merge sequencing is yours (section 5)."
+    say "log: $LOG"
+    exit 0
+  fi
   say ""
   say "=== done. PR #$ipr on $br${pr:+  (spec PR #$pr)} ==="
   say "Nothing was merged. Merge sequencing is yours (section 5)."
@@ -12214,13 +12302,28 @@ ready)
   # superseded head cannot answer that in either direction, so refuse rather
   # than return a confident verdict built on it.
   [[ ${GSP_STALE_OK:-0} == 1 ]] || stale_review_guard "$pr" hard
+  # ENS-GSP-CONT-001 FR-034: the head this arm judges, captured once and
+  # UNCONDITIONALLY. It used to be taken inside the `skeptic_on` branch
+  # below, so with the Skeptic switched off this arm held no head at all;
+  # both that branch and the gate on the next statement read this one
+  # capture, which is what makes a PR gated identically whether the
+  # Skeptic is on or off.
+  ready_head=$(current_head "$pr" 2>/dev/null || true)
+  [[ -n $ready_head ]] || ready_head=$(ready_ack_sha "$pr" || true)
+  # FR-034: before the model call, not after it. A PR whose checks are
+  # failing, still running or unreadable gets no clean READY from this
+  # arm, so paying for the verdict first would only buy an answer the arm
+  # may not print. Nothing is written either way - `ready` renders, it
+  # never acknowledges - so the PR is left exactly as it was found.
+  if ! cg=$(checks_gate "$pr" "$ready_head"); then
+    echo "gsp: $cg"
+    exit 0
+  fi
   # ENS-GSP-SKEPTIC-001 FR-017: an unanswered Skeptic verdict refuses at
   # exit 7, AFTER review_publication_ready and stale_review_guard and
   # BEFORE `goose_run ready`, so a refused PR costs no model call. The
   # message names the verdict, the two outcomes and the exact command.
   if skeptic_on; then
-    ready_head=$(current_head "$pr" 2>/dev/null || true)
-    [[ -n $ready_head ]] || ready_head=$(ready_ack_sha "$pr" || true)
     skeptic_answered "$pr" "$ready_head" \
       || skeptic_stop ready "$pr" "$ready_head"
   else
@@ -12664,13 +12767,29 @@ specloop)
     # already passed. Round 1 F1: and it reads verdict_is_ready, not the
     # whole-file grep this PR replaced in `review)` - acking a tree the
     # round did not pass is the same defect whichever call site does it.
-    sl_ready=0
+    sl_ready=0; sl_clear=0; sl_cg=""
     if verdict_is_ready "$ff"; then sl_ready=1; fi
     if (( sl_ready )); then
-      ready_ack_write "$pr" READY "$(head_of "$br")"
+      # ENS-GSP-CONT-001 FR-034: captured ONCE into a variable rather
+      # than inline at the ready_ack_write argument below, and reused for
+      # both the checks read and that argument - the two can no longer be
+      # about different heads. The outcome is carried to the hand-off
+      # block rather than printed here, so a `READY - DECIDE` round still
+      # reaches decide_packet exactly as it does today.
+      sl_head=$(head_of "$br")
+      if sl_cg=$(checks_gate "$pr" "$sl_head"); then
+        sl_clear=1
+        ready_ack_write "$pr" READY "$sl_head"
+      fi
     fi
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
     if (( sl_ready )); then
+      # FR-034: refuse, pending and unknown each replace the hand-off
+      # below with their own outcome text, and no ack was written above.
+      if (( ! sl_clear )); then
+        say ""; say "gsp: $sl_cg"
+        exit 0
+      fi
       # FR-022: after ready_ack_write above, before the hand-off block.
       skeptic_gate specloop "$pr"
       say ""
@@ -12784,7 +12903,17 @@ loop)
     f=$(latest_findings "$pr")
     if verdict_is_ready_or_decide "$f"; then
       # FR-014: the verdict is about ONE tree; record which.
-      ready_ack_write "$pr" READY "$(head_of "$lp_br")"
+      # FR-034: captured ONCE into a variable rather than inline at the
+      # ready_ack_write argument below, and reused for both the checks
+      # read and that argument - the two can no longer be about different
+      # heads. On refuse, pending or unknown no ack is written at all, so
+      # a later call still sees the PR as open.
+      lp_ready_head=$(head_of "$lp_br")
+      if ! cg=$(checks_gate "$pr" "$lp_ready_head"); then
+        echo "gsp: $cg"
+        exit 0
+      fi
+      ready_ack_write "$pr" READY "$lp_ready_head"
       # FR-022: after the acknowledgement, and instead of printing
       # READY when the verdict is unanswered.
       skeptic_gate loop "$pr"

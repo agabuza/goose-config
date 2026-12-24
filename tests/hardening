@@ -1080,6 +1080,18 @@ if [[ $1 == pr && $2 == view ]]; then
       # GH_HEAD_OID, and one case overrides it to push the PR's head
       # and the posted review's apart without touching any real ref.
       headRefOid) echo "${GH_HEAD_OID:-}"; exit 0 ;;
+      # ENS-GSP-CONT-001 FR-034: one shared gate reads the PR's own
+      # checks before any clean READY is declared, and `specloop`'s
+      # acknowledgement below is one of its six call sites. An
+      # unanswerable read is that requirement's `unknown` outcome,
+      # which writes no ack at all - and every case from here down is
+      # ABOUT the ack. Answered with the head `sl` already pins and an
+      # empty rollup: no checks configured, FR-034's own `clear`
+      # sub-case, which leaves these cases exactly as they were.
+      headRefOid,statusCheckRollup)
+        printf '{"headRefOid":"%s","statusCheckRollup":[]}\n' \
+          "${GH_HEAD_OID:-}"
+        exit 0 ;;
       files) echo specs/FIXTURE_SPECIFICATION.md; exit 0 ;;
       reviews) echo "gsp:review round=1 sha=deadbeef"; exit 0 ;;
       body) echo "fixture body"; exit 0 ;;
