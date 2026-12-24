@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.16
+**Version:** 1.0.17
 
 ## 0. Decisions
 
@@ -1401,12 +1401,19 @@ for a commit none of these call sites actually reviewed is never
 trusted.
 
 Four outcomes, from the counts' own keys:
+- Before this reduction, `checks_gate` folds each rollup entry
+  carrying neither `conclusion` nor `status` — a legacy commit
+  status — into that same field, from its own `state`: `SUCCESS` to
+  `SUCCESS`, `ERROR` or `FAILURE` to `FAILURE`, `PENDING` to
+  `QUEUED`. `checks_of` then sees a `conclusion`/`status` value for
+  every entry this fold can place.
 - A `by_conclusion` key naming `FAILURE`, `CANCELLED`, `TIMED_OUT`,
-  `ACTION_REQUIRED`, `STARTUP_FAILURE` or `ERROR`: **refuse**, naming
-  the failing conclusion and its count (e.g. `FAILURE: 2`) —
-  `checks_of`'s own counts carry no per-check name. An `unknown` key
-  is **refuse**, never **pending** — `checks_of` cannot tell a
-  finished-and-failed commit status from a queued check run.
+  `ACTION_REQUIRED` or `STARTUP_FAILURE`: **refuse**, naming the
+  failing conclusion and its count (e.g. `FAILURE: 2`) — `checks_of`'s
+  own counts carry no per-check name. An `unknown` key is **refuse**
+  too, never **pending** — after the fold above it holds only an
+  entry with neither `conclusion`, `status` nor `state`, a shape this
+  reduction cannot otherwise place.
 - No key above fires, but at least one rollup entry carries no
   `conclusion` yet (an in-progress `status` such as `QUEUED` or
   `IN_PROGRESS`): **pending**.
@@ -1779,4 +1786,4 @@ This specification is satisfied when:
     same four outcomes hold whether `GSP_SKEPTIC` is `on` or `off`
     (FR-034).
 
-**History:** see specs/changes/, newest v1.0.16
+**History:** see specs/changes/, newest v1.0.17
