@@ -4,8 +4,7 @@ status: accepted
 decided_by: owner (by merge of PR #331)
 date: 2026-12-23
 scope: ENS-GSP-HARD-001 FR-005
-supersedes: OD-GSP-HARD-001-001, OD-GSP-HARD-001-002 (spec-author,
-  pr-fix, spec-write and impl values only)
+supersedes: OD-GSP-HARD-001-001 (spec-author and pr-fix values only)
 enforced_by: tests/run (FR-005's resolution case)
 revisit_when: telemetry shows a p90 above 80 percent of a default
 ---
@@ -18,19 +17,21 @@ killed at the limit is re-run from the start on the next rung, so
 each timeout pays for the writer's whole attempt again, not just the
 remainder. Do FR-005's defaults rise to match, and by how much?
 
-**The proposed answer.** spec-author becomes 3600; pr-fix and
-spec-write become 5400; impl becomes 9000. Each stays overridable by
-its existing `GSP_TIMEOUT_<ROLE>` variable, unchanged by this record.
-Every other FR-005 default — spec-review, spec-verify, spec-draft and
-pr-review at 1500, and the 600-second catch-all — is untouched: issue
-#186 measured only pr-fix and spec-author, and the owner's delegation
-reaches those two plus the two defaults already tied to them in
-FR-005's prose (spec-write, grouped with pr-fix since
-OD-GSP-HARD-001-002; impl, the one remaining role whose 5400 default
-predates any measurement of its own).
+**The proposed answer.** spec-author becomes 3600; pr-fix becomes
+5400. Each stays overridable by its existing `GSP_TIMEOUT_<ROLE>`
+variable, unchanged by this record. spec-write and impl are
+untouched by this record: spec-write stays at 2400
+(OD-GSP-HARD-001-002) and impl stays at 5400
+(OD-GSP-HARD-001-001). Neither has a measurement of its own the way
+issue #186 gave spec-author and pr-fix theirs; both wait for their
+own timeout measurements before either default moves. Every other
+FR-005 default — spec-review, spec-verify, spec-draft and pr-review
+at 1500, and the 600-second catch-all — is likewise untouched: issue
+#186 measured only pr-fix and spec-author, and the owner's
+delegation reaches only those two.
 
 **Reasons.** The brief that raised this question gave issue #186's
-numbers directly and asked for these four values; no further
+numbers directly and asked for these two values; no further
 derivation is made here. The owner delegated the call on 2026-12-23
 ("make the necessary decisions without waiting on me") and reviews
 it at the merge of the pull request carrying this record.
@@ -40,7 +41,7 @@ killed writer resumes rather than re-running from the start, was
 raised against this question (Skeptic ask-mode, ask `8b223398eae4`,
 point 1) as a fix for the 24.4 model-hours figure that does not
 depend on retuning any default. It is not taken up here: the brief
-that poses this question scopes it to FR-005's four values and the
+that poses this question scopes it to FR-005's two values and the
 one decision record that confirms them, and a restart mechanism is a
 different piece of `goose_run`'s attempt loop, not a wall-clock
 default. Nothing above claims raising the ceiling is the cheapest fix
@@ -48,7 +49,7 @@ for the measured cost, only that it is the fix this delegation asked
 for; a resume-from-checkpoint restart remains open for a future unit
 to pursue on its own evidence.
 
-Keeping the four values at their pre-#186 defaults was the other
+Keeping the two values at their pre-#186 defaults was the other
 alternative, rejected on the same evidence FR-005's prose already
 names: both measured roles were running past their own p90 at the
 old numbers.

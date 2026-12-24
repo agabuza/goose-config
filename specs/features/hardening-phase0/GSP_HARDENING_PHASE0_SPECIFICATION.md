@@ -6,12 +6,13 @@
 OD-GSP-HARD-001-003 is `accepted` (owner, by merge of PR #331) under
 house rule H-07, so FR-027's gate is satisfied for every default these
 records cover and implementation may begin once this specification
-merges. FR-005's spec-author default is 3600, its pr-fix default is
-5400, its spec-write default is 5400 and its impl default is 9000,
-confirmed by OD-GSP-HARD-001-003, which supersedes
-OD-GSP-HARD-001-001 and OD-GSP-HARD-001-002 for those four values
-alone; every other FR-005 default stands as OD-GSP-HARD-001-001
-already confirmed it.
+merges. FR-005's spec-author default is 3600 and its pr-fix default
+is 5400, confirmed by OD-GSP-HARD-001-003, which supersedes
+OD-GSP-HARD-001-001 for those two values alone; its spec-write
+default stands at 2400 (OD-GSP-HARD-001-002) and its impl default at
+5400 (OD-GSP-HARD-001-001), neither measured by issue #186 and so
+neither touched by OD-GSP-HARD-001-003; every other FR-005 default
+stands as OD-GSP-HARD-001-001 already confirmed it.
 **Version:** 1.0.10
 
 ## 1. Purpose
@@ -264,7 +265,7 @@ quiet return.
 loop is wrapped in `timeout <seconds>`, where `<seconds>` is
 `GSP_TIMEOUT_<ROLE>` if set, else a per-role default: spec-author 3600;
 spec-review, spec-verify and spec-draft 1500; pr-review 1500; pr-fix
-and spec-write 5400; impl 9000; every other recipe 600.
+5400; spec-write 2400; impl 5400; every other recipe 600.
 
 Note: the problem statement fixes the turn budgets (§4.3) and context
 limits (§4.4) by number but leaves the wall-clock minutes themselves to
@@ -294,11 +295,13 @@ spec-author, both past the seconds above, and 32 timeouts in one
 month costing 24.4 model-hours — each a writer killed at its limit
 and re-run from the start on the next rung.
 `decisions/OD-GSP-HARD-001-003.md` (status `proposed`) raises
-spec-author to 3600, pr-fix and spec-write to 5400, and impl to
-9000, each still overridable by its existing `GSP_TIMEOUT_<ROLE>`
-variable; spec-review, spec-verify, spec-draft, pr-review and the
-600-second catch-all are unchanged, issue #186 having measured only
-pr-fix and spec-author.
+spec-author to 3600 and pr-fix to 5400, each still overridable by its
+existing `GSP_TIMEOUT_<ROLE>` variable; spec-review, spec-verify,
+spec-draft, pr-review and the 600-second catch-all are unchanged,
+issue #186 having measured only pr-fix and spec-author. spec-write
+(2400, OD-GSP-HARD-001-002) and impl (5400, OD-GSP-HARD-001-001) are
+likewise unchanged: issue #186 did not measure either, and both wait
+for their own timeout measurements before either default moves.
 The owner delegated this call on 2026-12-23 ("make the necessary
 decisions without waiting on me") and reviews it at this
 specification's own merge, which is what accepts the record under
@@ -317,7 +320,7 @@ post-condition override (below) closes it: such a run now classifies
 
 *Acceptance:* a unit test resolves the timeout budget for each named
 recipe and for an unnamed one, asserting the seconds above —
-3600/1500/1500/1500/1500/5400/5400/9000/600 for spec-author,
+3600/1500/1500/1500/1500/5400/2400/5400/600 for spec-author,
 spec-review, spec-verify, spec-draft, pr-review, pr-fix, spec-write,
 impl and an unnamed recipe respectively; a second assertion sets
 `GSP_TIMEOUT_IMPL=99` and confirms it overrides impl's default; a third
@@ -580,11 +583,12 @@ MUST NOT begin until the owner accepts OD-GSP-HARD-001-002. The owner
 accepted it on 2026-11-22, so that default is now clear to implement,
 same as every other FR-005 default.
 
-OD-GSP-HARD-001-003 raises FR-005's spec-author, pr-fix, spec-write
-and impl defaults, superseding OD-GSP-HARD-001-001 and
-OD-GSP-HARD-001-002 for those four values alone; under house rule
-H-07 it takes effect at this pull request's merge, and implementation
-of those four defaults MUST NOT begin until then.
+OD-GSP-HARD-001-003 raises FR-005's spec-author and pr-fix defaults
+alone, superseding OD-GSP-HARD-001-001 for those two values alone; it
+leaves spec-write's and impl's defaults exactly as
+OD-GSP-HARD-001-002 and OD-GSP-HARD-001-001 already confirmed them.
+Under house rule H-07 it takes effect at this pull request's merge,
+and implementation of those two defaults MUST NOT begin until then.
 *Acceptance:* before implementation begins, its author verifies that
 `decisions/OD-GSP-HARD-001-001.md` reads `status: accepted` — the
 register that `§8` named before ENS-GSP-CORPUS-001 FR-006 deleted it is
@@ -593,9 +597,15 @@ now `specs/state/decisions.md`, generated from that record. Verified
 spec-write's default specifically, the author also verifies
 `decisions/OD-GSP-HARD-001-002.md` reads `status: accepted`. Verified
 2026-11-22: the record reads `accepted`, so that step is clear too.
-Before implementing those four defaults, the author also verifies
-`decisions/OD-GSP-HARD-001-003.md` reads `status: accepted`. Verified
-2026-12-24: the record reads `accepted`, so that step is clear too.
+Before implementing spec-author's and pr-fix's raised defaults, the
+author also verifies both that `decisions/OD-GSP-HARD-001-003.md`
+reads `status: accepted` and that the pull request carrying it has
+merged: the record is written `status: accepted` under H-07 in
+anticipation of that merge (its own Acceptance section says so), but
+the sentence above gates on the merge itself, not on the record's
+status alone. As of 2026-12-24 the record reads `accepted` and this
+pull request is still open, so this step is not yet clear; it clears
+at the merge, not before.
 
 ### 4.11 Status listing completeness
 
