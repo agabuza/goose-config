@@ -2854,10 +2854,17 @@ _rv=$(awk 'BEGIN{p=0} /^review\)$/{p=1; next}
       p && /^[a-z"][a-z|"-]*\)$/ {exit} p {print}' "$repo/bin/gsp")
 [[ $(grep -c 'r=$(next_round "$pr")' <<<"$_rv") -eq 1 ]] \
   || fail "FR-022 review) asks next_round more than once"; ok
-[[ $(awk '/r=\$\(next_round/{n=NR} /notrun_att=\$\(\( notrun_att/{
+[[ $(awk '/r=\$\(next_round/{n=NR} /^ *notrun_loop /{
       if (n && NR > n) c++ } END{print c+0}' <<<"$_rv") -eq 1 ]] \
   || fail "FR-022 the retry loop is not strictly below next_round"; ok
 unset _rv
+# ...and the loop itself cannot ask: the round is a parameter of
+# notrun_loop, which holds no next_round of its own.
+_nl=$(awk '/^notrun_loop\(\) \{/,/^\}/' "$repo/bin/gsp")
+[[ -n $_nl ]] || fail "FR-022 bin/gsp has no notrun_loop helper"; ok
+grep -q 'next_round' <<<"$_nl" \
+  && fail "FR-022 notrun_loop re-derives the round number"; ok
+unset _nl
 # FR-010's cap is untouched - no round file, nothing counted.
 [[ ! -e "$c22/pr7-round1.md" ]] \
   || fail "FR-022 a NOT_RUN round still wrote a findings file"; ok
@@ -2921,13 +2928,21 @@ done; unset _c; ok
 # The budget is what bounds it: attempt 2 of 1 retry is refused.
 [[ $(rk timeout 1800 2 1) == 1 ]] \
   || fail "FR-022 the retry count does not bound the loop"; ok
-# The park is reached only from rc 2, in both arms.
-[[ $(grep -c 'notrun_rk == 2' "$repo/bin/gsp") -eq 2 ]] \
-  || fail "FR-022 the park branch is not in both call sites"; ok
-[[ $(awk '/notrun_rk == 2/{n=NR}
+# The park is reached only from rc 2, and both arms reach it through
+# the one shared loop: the branch is written once, inside notrun_loop,
+# and `review)`/`fix)` differ only in what they hand that loop.
+_nl=$(awk '/^notrun_loop\(\) \{/,/^\}/' "$repo/bin/gsp")
+[[ $(grep -c 'nl_rk == 2' <<<"$_nl") -eq 1 ]] \
+  || fail "FR-022 notrun_loop does not hold exactly one park branch"; ok
+[[ $(grep -c 'nl_rk == 2' "$repo/bin/gsp") -eq 1 ]] \
+  || fail "FR-022 the park branch was copied back out of notrun_loop"; ok
+[[ $(awk '/nl_rk == 2/{n=NR}
           /^ *wait_for_provider "/{if(n && NR-n<8) c++}
-          END{print c+0}' "$repo/bin/gsp") -eq 2 ]] \
-  || fail "FR-022 a call-site wait_for_provider is not under rc 2"; ok
+          END{print c+0}' <<<"$_nl") -eq 1 ]] \
+  || fail "FR-022 notrun_loop's wait_for_provider is not under rc 2"; ok
+[[ $(grep -cE '^ *notrun_loop (review|fix) ' "$repo/bin/gsp") -eq 2 ]] \
+  || fail "FR-022 the shared loop does not have both call sites"; ok
+unset _nl
 # The default is 1 - provisional, OD-GSP-CONT-001-005 - and it is not
 # GSP_RETRIES's 2.
 [[ $(bash -c 'source "$1"; notrun_retries' _ "$L21") == 1 ]] \

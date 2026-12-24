@@ -4638,6 +4638,78 @@ notrun_retries() {
   printf '%s' "$n"
 }
 
+# ENS-GSP-CONT-001 FR-022/FR-024: the bounded retry, written once.
+# `review)` and `fix)` differ only in the `goose_run` invocation, the
+# capture file and the word in the notes, so those are the parameters
+# and the loop around them cannot differ between the two call sites.
+#   notrun_loop <label> <pr> <round> <capture> <attempt-fn>
+# <attempt-fn> makes ONE attempt, appending its own output to
+# <capture>, and returns what goose_run returned. <capture> is
+# truncated here rather than per attempt, which is what lets it
+# accumulate: FR-024's preserved trace names all
+# `1 + GSP_NOTRUN_RETRIES` attempts and not only the last. The round
+# number is a parameter, never re-derived - every attempt is the same
+# round, `next_round` is not asked again and FR-010's cap is untouched.
+# $notrun_att and $run_rc are left in the caller's scope, which is what
+# FR-024's disposition below each call site reads.
+notrun_loop() {
+  local nl_label=$1 nl_pr=$2 nl_r=$3 nl_raw=$4 nl_fn=$5
+  local nl_max nl_row nl_cls nl_rk nl_pm
+  nl_max=$(notrun_retries)
+  notrun_att=0; run_rc=0
+  # The state is read BEFORE the capture file exists, which is the one
+  # instant QUEUED is still true: the truncation below is itself the
+  # first RUNNING fact on disk.
+  note "$nl_label round $nl_r on #$nl_pr:" \
+       "$(round_state "$nl_pr" "$nl_r") -> RUNNING"
+  : > "$nl_raw"
+  while :; do
+    notrun_att=$(( notrun_att + 1 ))
+    note "$nl_label round $nl_r on #$nl_pr: RUNNING" \
+         "(attempt $notrun_att/$(( nl_max + 1 )))"
+    run_rc=0
+    "$nl_fn" || run_rc=$?
+    # FR-021: the two sentinels FR-022 retries. Every other return - 0,
+    # the bare 1 `auth` and `fail` keep, and GOOSE_EMPTY_RC - is
+    # settled by the caller below this loop.
+    (( run_rc == GOOSE_NOTRUN_RC || run_rc == GOOSE_LOCAL_RC )) || break
+    nl_row=$(last_attempt_row "$nl_pr" "$nl_r")
+    nl_cls=${nl_row%%	*}
+    # FR-021: `local` never reaches the exhaustion branch - it returns
+    # its own sentinel from inside the ladder walk - so the sentinel,
+    # not the row, is what names it here.
+    (( run_rc == GOOSE_LOCAL_RC )) && nl_cls=local
+    [[ -n $nl_cls ]] || nl_cls=fail
+    nl_rk=0
+    notrun_retry_kind "$nl_cls" "$notrun_att" "$nl_max" || nl_rk=$?
+    (( nl_rk == 1 )) && break
+    # The rung the attempt row names - the same row the class came
+    # from, so the two cannot disagree about which rung was spent.
+    nl_pm=${nl_row#*	}
+    if (( nl_rk == 2 )); then
+      # FR-022: the park the existing wait_for_provider already is.
+      note "$nl_label round $nl_r on #$nl_pr: $nl_cls -" \
+           "parking before retry" \
+           "${nl_pm:+on $nl_pm} (GSP_WAIT_MAX=${GSP_WAIT_MAX:-0})"
+      wait_for_provider "${nl_pm%%/*}" "${nl_pm#*/}" \
+        "${GSP_WAIT_MAX:-0}" || true
+    else
+      # FR-022: a retry that reaches no provider is not a retry. The
+      # attempt that just exhausted recorded its own class against the
+      # rung it spent (ENS-GSP-HARD-001 FR-029), so the breaker is open
+      # on that rung the moment this branch runs - the retry would log
+      # `skip-cooldown`, try nothing, and return the generic 1 instead
+      # of the sentinel, spending the round's one retry on no
+      # `goose run` at all. The retry's own failure records the class
+      # again and leaves the breaker armed.
+      [[ -n $nl_pm ]] && circuit_reset "${nl_pm%%/*}" "${nl_pm#*/}"
+      note "$nl_label round $nl_r on #$nl_pr: $nl_cls -" \
+           "retrying the same round immediately" \
+           "(attempt $(( notrun_att + 1 ))/$(( nl_max + 1 )))"
+    fi
+  done
+}
+
 # Did this round find anything genuinely NEW? Compares round N's finding titles
 # against round N-1's: a finding whose distinctive words substantially overlap an
 # earlier one is a REPEAT however it was reworded. When every finding repeats,
@@ -9230,29 +9302,16 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   export GSP_ROUND_RECORD="$CACHE/pr$pr-round$r.served"
   rm -f "$GSP_ROUND_RECORD"
   # ENS-GSP-CONT-001 FR-020/FR-022. The round leaves QUEUED here: the
-  # cap check (FR-010) passed long above, and the capture file below is
-  # the first on-disk fact that says a `goose_run` attempt started.
+  # cap check (FR-010) passed long above, and the capture file
+  # notrun_loop truncates is the first on-disk fact that says a
+  # `goose_run` attempt started.
   #
-  # FR-022: the retried call reads the same case file, findings file and
-  # branch as the first - every argument below is resolved above the
-  # loop and none of it is recomputed - and APPENDS its capture rather
-  # than replacing it, so the NOT_RUN trace FR-024 preserves names all
-  # `1 + GSP_NOTRUN_RETRIES` attempts and not only the last. Truncated
-  # once here rather than by `tee` per attempt, which is what makes the
-  # accumulation possible. It is not a new round: `next_round` is never
-  # asked again inside this loop and FR-010's cap is never touched.
-  notrun_max=$(notrun_retries)
-  notrun_att=0; run_rc=0
-  # The state is read BEFORE the capture file exists, which is the one
-  # instant QUEUED is still true: `: > "$raw"` below is itself the first
-  # RUNNING fact on disk.
-  note "review round $r on #$pr: $(round_state "$pr" "$r") -> RUNNING"
-  : > "$raw"
-  while :; do
-    notrun_att=$(( notrun_att + 1 ))
-    note "round $r on #$pr: RUNNING" \
-         "(attempt $notrun_att/$(( notrun_max + 1 )))"
-    run_rc=0
+  # FR-022: every argument below is resolved ABOVE the loop and none of
+  # it is recomputed, so the retried call reads the same case file,
+  # findings file and branch as the first. The loop itself, the
+  # accumulation and FR-021's two sentinels are notrun_loop's, shared
+  # with `fix)` rather than copied into it.
+  review_attempt() {
     ( cd "$REVIEW" && GOOSE_SUBAGENT_MAX_TURNS=4 \
         GSP_REVIEW_BRANCH="$review_branch" \
         goose_run "$review_recipe" "${REVIEW_OVERRIDE[@]}" \
@@ -9264,48 +9323,9 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
         ${prior:+--params prior_findings="$prior"} \
         ${reading:+--params reading="$reading"} \
         ${decisions:+--params decisions="$decisions"} \
-        ${focus:+--params focus="$focus"} ) | tee -a "$raw" >&2 || run_rc=$?
-    # FR-021: the two sentinels FR-022 retries at this call site. Every
-    # other return - 0, the bare 1 `auth` and `fail` keep, and
-    # GOOSE_EMPTY_RC - is settled below the loop.
-    (( run_rc == GOOSE_NOTRUN_RC || run_rc == GOOSE_LOCAL_RC )) || break
-    notrun_row=$(last_attempt_row "$pr" "$r")
-    notrun_cls=${notrun_row%%	*}
-    # FR-021: `local` never reaches the exhaustion branch - it returns
-    # its own sentinel from inside the ladder walk - so the sentinel,
-    # not the row, is what names it here.
-    (( run_rc == GOOSE_LOCAL_RC )) && notrun_cls=local
-    [[ -n $notrun_cls ]] || notrun_cls=fail
-    notrun_rk=0
-    notrun_retry_kind "$notrun_cls" "$notrun_att" "$notrun_max" || notrun_rk=$?
-    (( notrun_rk == 1 )) && break
-    if (( notrun_rk == 2 )); then
-      # FR-022: the park the existing wait_for_provider already is, on
-      # the rung the attempt row names - the same row the class came
-      # from, so the two cannot disagree about which rung was spent.
-      notrun_pm=${notrun_row#*	}
-      note "round $r on #$pr: $notrun_cls - parking before retry" \
-           "${notrun_pm:+on $notrun_pm} (GSP_WAIT_MAX=${GSP_WAIT_MAX:-0})"
-      wait_for_provider "${notrun_pm%%/*}" "${notrun_pm#*/}" \
-        "${GSP_WAIT_MAX:-0}" || true
-    else
-      # FR-022: a retry that reaches no provider is not a retry. The
-      # attempt that just exhausted recorded its own class against the
-      # rung it spent (ENS-GSP-HARD-001 FR-029), so the breaker is
-      # open on that rung the moment this branch runs - the retry would
-      # log `skip-cooldown`, try nothing, and return the generic 1
-      # instead of the sentinel, spending the round's one retry on no
-      # `goose run` at all. Clearing the rung the attempt row names -
-      # the same row the class came from - is what makes the bounded
-      # retry this FR grants an actual attempt; the retry's own failure
-      # records the class again and leaves the breaker armed.
-      notrun_pm=${notrun_row#*	}
-      [[ -n $notrun_pm ]] \
-        && circuit_reset "${notrun_pm%%/*}" "${notrun_pm#*/}"
-      note "round $r on #$pr: $notrun_cls - retrying the same round" \
-           "immediately (attempt $(( notrun_att + 1 ))/$(( notrun_max + 1 )))"
-    fi
-  done
+        ${focus:+--params focus="$focus"} ) | tee -a "$raw" >&2
+  }
+  notrun_loop review "$pr" "$r" "$raw" review_attempt
   CAP_PRERESOLVED=""
   # FR-025: 125 is goose_run's GOOSE_EMPTY_RC sentinel, preserved
   # unchanged by FR-021 and still propagated from this round's own
@@ -9924,10 +9944,10 @@ fix)
   # round that started and then failed, never one that never started.
   note "$FIX_START_MARKER - the fix writer is running in $wt"
   # ENS-GSP-CONT-001 FR-022/FR-024. The second of the two call sites
-  # that can receive GOOSE_NOTRUN_RC, and it gets the identical
-  # treatment `review)`'s does - the bounded retry on the same round
-  # number, the accumulated capture, and FR-024's one disposition - from
-  # the same three helpers, so the two cannot drift apart.
+  # that can receive GOOSE_NOTRUN_RC. It runs the SAME loop `review)`
+  # runs - notrun_loop, parameterized by the invocation below, the
+  # capture file and the label - so the bounded retry, the accumulated
+  # capture and the attempt accounting cannot drift between the two.
   #
   # `fix` had no capture file at all before this unit, which is the
   # whole of FR-024's "`fix)`'s push-post-condition gap": every rung
@@ -9943,15 +9963,7 @@ fix)
   fix_const=$(constitution_text)
   fix_findings=$(cat "$ff")
   fix_raw="$CACHE/pr$pr-round$r.fix.raw.log"
-  notrun_max=$(notrun_retries)
-  notrun_att=0; run_rc=0
-  note "fix round $r on #$pr: $(round_state "$pr" "$r") -> RUNNING"
-  : > "$fix_raw"
-  while :; do
-    notrun_att=$(( notrun_att + 1 ))
-    note "round $r on #$pr: RUNNING" \
-         "(attempt $notrun_att/$(( notrun_max + 1 )))"
-    run_rc=0
+  fix_attempt() {
     ( cd "$wt" && GSP_REVIEW_BRANCH="$fix_branch" \
         goose_run pr-fix "${FIX_OVERRIDE[@]}" "${CL[@]}" \
         --post-ref "$fix_branch" \
@@ -9959,39 +9971,9 @@ fix)
         --params constitution="$fix_const" \
         --params repo="$REPO" --params case_file="$case_file" \
         --params gates="$gates_blk" \
-        --params findings="$fix_findings" ) | tee -a "$fix_raw" || run_rc=$?
-    (( run_rc == GOOSE_NOTRUN_RC || run_rc == GOOSE_LOCAL_RC )) || break
-    notrun_row=$(last_attempt_row "$pr" "$r")
-    notrun_cls=${notrun_row%%	*}
-    (( run_rc == GOOSE_LOCAL_RC )) && notrun_cls=local
-    [[ -n $notrun_cls ]] || notrun_cls=fail
-    notrun_rk=0
-    notrun_retry_kind "$notrun_cls" "$notrun_att" "$notrun_max" || notrun_rk=$?
-    (( notrun_rk == 1 )) && break
-    if (( notrun_rk == 2 )); then
-      notrun_pm=${notrun_row#*	}
-      note "fix round $r on #$pr: $notrun_cls - parking before retry" \
-           "${notrun_pm:+on $notrun_pm} (GSP_WAIT_MAX=${GSP_WAIT_MAX:-0})"
-      wait_for_provider "${notrun_pm%%/*}" "${notrun_pm#*/}" \
-        "${GSP_WAIT_MAX:-0}" || true
-    else
-      # FR-022: a retry that reaches no provider is not a retry. The
-      # attempt that just exhausted recorded its own class against the
-      # rung it spent (ENS-GSP-HARD-001 FR-029), so the breaker is
-      # open on that rung the moment this branch runs - the retry would
-      # log `skip-cooldown`, try nothing, and return the generic 1
-      # instead of the sentinel, spending the round's one retry on no
-      # `goose run` at all. Clearing the rung the attempt row names -
-      # the same row the class came from - is what makes the bounded
-      # retry this FR grants an actual attempt; the retry's own failure
-      # records the class again and leaves the breaker armed.
-      notrun_pm=${notrun_row#*	}
-      [[ -n $notrun_pm ]] \
-        && circuit_reset "${notrun_pm%%/*}" "${notrun_pm#*/}"
-      note "fix round $r on #$pr: $notrun_cls - retrying the same round" \
-           "immediately (attempt $(( notrun_att + 1 ))/$(( notrun_max + 1 )))"
-    fi
-  done
+        --params findings="$fix_findings" ) | tee -a "$fix_raw"
+  }
+  notrun_loop fix "$pr" "$r" "$fix_raw" fix_attempt
   # FR-025: 125 stays 125 here exactly as it does on `review`.
   if (( run_rc == GOOSE_EMPTY_RC )); then exit "$run_rc"; fi
   # FR-024: no confirmed push after FR-022's retry is spent. The `push`
