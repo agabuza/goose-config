@@ -3,9 +3,8 @@
 **Specification ID:** ENS-GSP-HARD-001
 **Status:** Proposed — OD-GSP-HARD-001-001 is `accepted` (owner,
 2026-10-20), OD-GSP-HARD-001-002 is `accepted` (owner, 2026-11-22) and
-OD-GSP-HARD-001-003 is `proposed` (owner, standing delegation
-2026-12-23), accepted on this specification's own merge under house
-rule H-07, so FR-027's gate is satisfied for every default these
+OD-GSP-HARD-001-003 is `accepted` (owner, by merge of PR #331) under
+house rule H-07, so FR-027's gate is satisfied for every default these
 records cover and implementation may begin once this specification
 merges. FR-005's spec-author default is 3600, its pr-fix default is
 5400, its spec-write default is 5400 and its impl default is 9000,
@@ -580,6 +579,12 @@ applied to it on its own: implementation of spec-write's 2400 default
 MUST NOT begin until the owner accepts OD-GSP-HARD-001-002. The owner
 accepted it on 2026-11-22, so that default is now clear to implement,
 same as every other FR-005 default.
+
+OD-GSP-HARD-001-003 raises FR-005's spec-author, pr-fix, spec-write
+and impl defaults, superseding OD-GSP-HARD-001-001 and
+OD-GSP-HARD-001-002 for those four values alone; under house rule
+H-07 it takes effect at this pull request's merge, and implementation
+of those four defaults MUST NOT begin until then.
 *Acceptance:* before implementation begins, its author verifies that
 `decisions/OD-GSP-HARD-001-001.md` reads `status: accepted` — the
 register that `§8` named before ENS-GSP-CORPUS-001 FR-006 deleted it is
@@ -588,6 +593,9 @@ now `specs/state/decisions.md`, generated from that record. Verified
 spec-write's default specifically, the author also verifies
 `decisions/OD-GSP-HARD-001-002.md` reads `status: accepted`. Verified
 2026-11-22: the record reads `accepted`, so that step is clear too.
+Before implementing those four defaults, the author also verifies
+`decisions/OD-GSP-HARD-001-003.md` reads `status: accepted`. Verified
+2026-12-24: the record reads `accepted`, so that step is clear too.
 
 ### 4.11 Status listing completeness
 

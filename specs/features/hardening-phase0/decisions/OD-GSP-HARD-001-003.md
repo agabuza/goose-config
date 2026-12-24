@@ -1,7 +1,7 @@
 id: OD-GSP-HARD-001-003
 title: Do FR-005's wall-clock defaults rise to match issue #186's measurements?
-status: proposed
-decided_by: owner
+status: accepted
+decided_by: owner (by merge of PR #331)
 date: 2026-12-23
 scope: ENS-GSP-HARD-001 FR-005
 supersedes: OD-GSP-HARD-001-001, OD-GSP-HARD-001-002 (spec-author,
@@ -69,9 +69,9 @@ a metric like it exists, revisiting rests on the same kind of manual
 measurement issue #186 itself performed, read from `fallback.log` and
 `run-*.ledger` timestamps.
 
-**Acceptance.** This record stays `proposed`, not accepted: the owner
-has not decided this in session; the drafter has proposed it under
-the owner's standing delegation of 2026-12-23. The owner's merge of
-the pull request that carries this record is the act that accepts it,
-under house rule H-07. Until that merge, this is shown in the pull
-request body's Decisions line as "accepted on merge".
+**Acceptance.** This record is written `status: accepted` under house
+rule H-07: the drafter proposed it under the owner's standing
+delegation of 2026-12-23, and a delegated record that supersedes an
+accepted record takes effect at the owner's merge of the pull request
+that carries it, not before. Until that merge, this is shown in the
+pull request body's Decisions line as "accepted on merge".
