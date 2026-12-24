@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.11
+**Version:** 1.0.12
 
 ## 0. Decisions
 
@@ -1381,11 +1381,16 @@ before `build)`'s and `loop)`'s own READY declarations
 (bin/gsp:10273-10282, 12775-12780), and before `specloop)`'s
 (bin/gsp:12656-12670) call `ready_ack_write ... READY` and print it,
 each reads the pull request's `statusCheckRollup` at the one head
-already in hand at that point — `ready)`'s own (already confirmed
-non-stale by `stale_review_guard`, bin/gsp:12204), and `build)`/
-`loop)`/`specloop)`'s own `head_of "$br"` — never a second,
-independently fetched head, so the answer can never be about a commit
-none of these blocks actually reviewed.
+already in hand at that point — `ready)`'s own, captured into a
+variable by the `current_head` call made immediately after
+`stale_review_guard` (bin/gsp:12204, whose own internal call discards
+the head it checked), and `build)`/`loop)`/`specloop)`'s own
+`head_of "$br"`, captured once into a variable and reused for both
+this read and the `ready_ack_write` call that follows. The `gh pr
+view` call's own returned `headRefOid` is compared against that
+captured head; a mismatch reports "checks unknown" rather than
+trusting a rollup for a commit none of these blocks actually
+reviewed.
 
 The read extends the one field `current_head` (bin/gsp:4038) already
 requests — `gh pr view <pr> --repo "$REPO" --json
@@ -1402,7 +1407,8 @@ arm, and the gating decision is this requirement's own, never OBS-001's.
 Four outcomes, from the counts' own keys:
 - A `by_conclusion` key naming `FAILURE`, `CANCELLED`, `TIMED_OUT`,
   `ACTION_REQUIRED` or `STARTUP_FAILURE` refuses the clean READY,
-  naming the failed check(s) by name in the refusal.
+  naming the failing conclusion and its count (e.g. `FAILURE: 2`) in
+  the refusal — `checks_of`'s own counts carry no per-check name.
 - No key above fires, but at least one rollup entry carries no
   `conclusion` yet (an in-progress `status` such as `QUEUED` or
   `IN_PROGRESS`): reports the literal string "READY, checks pending"
@@ -1413,22 +1419,26 @@ Four outcomes, from the counts' own keys:
 - `statusCheckRollup` is empty or absent (no checks configured):
   unaffected — the clean READY proceeds exactly as it does today.
 - The `gh pr view` call itself fails (non-zero exit, timeout,
-  unparseable JSON): reports the literal string "checks unknown" —
-  never "READY, checks pending" and never the clean READY. This string
-  is deliberately not `READY`-prefixed, unlike the pending case's,
-  so the owner reading `ready`'s output or `build`/`loop`/`specloop`'s
-  own text cannot mistake "still running" for "could not tell."
+  unparseable JSON), or succeeds but returns a `headRefOid` that no
+  longer matches the head captured before the call (a push landed
+  between the capture and this read): reports the literal string
+  "checks unknown" — never "READY, checks pending" and never the
+  clean READY. This string is deliberately not `READY`-prefixed,
+  unlike the pending case's, so the owner reading `ready`'s output or
+  `build`/`loop`/`specloop`'s own text cannot mistake "still running"
+  for "could not tell."
 *Acceptance:* four fixtures, each stubbing the `gh pr view ... --json
 headRefOid,statusCheckRollup` call in place of a real one. (1) A
 rollup with one `FAILURE` conclusion: `ready <pr>` reports the refusal
-naming that check, and a `build`/`loop`/`specloop` fixture reaching
+naming `FAILURE: 1`, and a `build`/`loop`/`specloop` fixture reaching
 this point writes no `ready_ack_write` and prints no "READY" text.
 (2) A rollup with one entry carrying `status: IN_PROGRESS` and no
 `conclusion`: the literal string "READY, checks pending" appears in
 `ready`'s render and in `build`/`loop`/`specloop`'s own text, and no
 ready-ack is written. (3) An empty `statusCheckRollup` array: the
 clean READY path runs byte-for-byte as it does today, with no new
-text and no new ack behaviour. (4) The stub itself exits non-zero:
+text and no new ack behaviour. (4) The stub itself exits non-zero, or
+returns a `headRefOid` differing from the captured head:
 the literal string "checks unknown" appears, distinct from fixture
 (2)'s string, and no clean READY and no ready-ack results.
 
@@ -1713,10 +1723,11 @@ This specification is satisfied when:
     row (FR-033, OD-GSP-CONT-001-006).
 24. A fixture PR with a failing check at the reviewed head refuses the
     clean READY from `ready`, `build`/`loop` and `specloop` alike,
-    naming the check; a fixture with a check still running reports
-    "READY, checks pending" and writes no ready-ack; a fixture with no
-    checks configured is unaffected; a fixture where the `gh` read
-    itself fails reports "checks unknown", never "READY, checks
-    pending" and never a clean READY (FR-034).
+    naming the failing conclusion and its count; a fixture with a
+    check still running reports "READY, checks pending" and writes no
+    ready-ack; a fixture with no checks configured is unaffected; a
+    fixture where the `gh` read itself fails, or returns a head other
+    than the one captured, reports "checks unknown", never "READY,
+    checks pending" and never a clean READY (FR-034).
 
-**History:** see specs/changes/, newest v1.0.11
+**History:** see specs/changes/, newest v1.0.12
