@@ -2473,9 +2473,16 @@ fi
   || fail "FR-026: the helper reads an override itself"; ok
 grep -qE '^die[0-9]+\(\)' "$repo/bin/gsp" \
   || fail "FR-026: no distinct exit-code helper"; ok
-[[ $(grep -cE '^die[0-9]+\(\) \{' "$repo/bin/gsp") == 2 ]] \
-  || fail "FR-026: $(grep -cE '^die[0-9]+\(\) \{' "$repo/bin/gsp") \
-dieN helpers, wanted die5 and die6"; ok
+# The SET, not a bare count: FR-026 binds what the freeze unit itself
+# widened (die6, beside ENS-GSP-VERD-001's die5), and a count alone
+# forbids every later unit from ever naming an exit code of its own -
+# the same over-reach the recipes/ guard above is fenced off from.
+# ENS-GSP-CONT-001 FR-023/FR-025 is the first of those: SUPERSEDED's 8.
+[[ $(grep -oE '^die[0-9]+' "$repo/bin/gsp" | sort -u | tr '\n' ' ') \
+   == "die5 die6 die8 " ]] \
+  || fail "FR-026: the dieN helpers are \
+$(grep -oE '^die[0-9]+' "$repo/bin/gsp" | sort -u | tr '\n' ' ')- \
+wanted die5, die6 and ENS-GSP-CONT-001 FR-023's die8"; ok
 
 # ---- FR-024: the offline contract held -----------------------------
 # The strict pair logs and FAILS, and it is what every helper-only case
