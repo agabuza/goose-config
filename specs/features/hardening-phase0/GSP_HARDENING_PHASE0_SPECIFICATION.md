@@ -13,7 +13,7 @@ default stands at 2400 (OD-GSP-HARD-001-002) and its impl default at
 5400 (OD-GSP-HARD-001-001), neither measured by issue #186 and so
 neither touched by OD-GSP-HARD-001-003; every other FR-005 default
 stands as OD-GSP-HARD-001-001 already confirmed it.
-**Version:** 1.0.10
+**Version:** 1.0.11
 
 ## 1. Purpose
 
@@ -603,9 +603,9 @@ reads `status: accepted` and that the pull request carrying it has
 merged: the record is written `status: accepted` under H-07 in
 anticipation of that merge (its own Acceptance section says so), but
 the sentence above gates on the merge itself, not on the record's
-status alone. As of 2026-12-24 the record reads `accepted` and this
-pull request is still open, so this step is not yet clear; it clears
-at the merge, not before.
+status alone. This step clears once the pull request carrying
+OD-GSP-HARD-001-003 — PR #331 — merges; it merged on 2026-12-24, so
+this step is clear.
 
 ### 4.11 Status listing completeness
 
@@ -661,4 +661,4 @@ This specification is satisfied when:
 8. The owner has reviewed and merged it (ENS-WORKFLOW-001 §5); this
    specification PR itself is never self-merged.
 
-**History:** see specs/changes/, newest v1.0.10
+**History:** see specs/changes/, newest v1.0.11

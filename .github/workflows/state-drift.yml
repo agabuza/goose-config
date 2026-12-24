@@ -1,0 +1,55 @@
+# ENS-GSP-CORPUS-001 FR-007: the weekly drift job. It re-renders both
+# generated state files the way `gsp state write` does and compares
+# them, byte for byte, against the copies committed on main, reporting
+# any difference by failing its own run - visibly red on the Actions
+# page - rather than leaving it to be noticed.
+#
+# It writes nothing anywhere and reports through its own result alone,
+# so it needs no write permission of any kind
+# (OD-GSP-GATES-001-005): ENS-GSP-GATES-001 FR-024's one named
+# exception is the post-merge job of state.yml, not this one.
+name: state-drift
+
+on:
+  # Weekly, Monday 06:17 UTC - an hour nothing else here runs at.
+  # Nothing else triggers it: no push and no pull-request trigger of
+  # either kind (ENS-GSP-GATES-001 FR-024).
+  schedule:
+    - cron: '17 6 * * 1'
+
+# FR-024: a read of the tree is all a comparison needs.
+permissions:
+  contents: read
+
+# ENS-GSP-GATES-001 FR-025: the same group and the same expression the
+# other two workflows carry. A scheduled run is never a pull request,
+# so the expression is false and a run is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    # FR-025: one render and two comparisons.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: the committed render must match a fresh one
+        shell: bash
+        env:
+          GSP_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          GSP_NO_DRIFT_CHECK: '1'
+        run: |
+          # tests/corpus extracts the block between the two markers
+          # below and drives it over a fixture checkout with a stubbed
+          # PR listing, both current and drifted.
+          # --- state drift begin
+          GSP_MAIN="$PWD" \
+          GSP_SPEC_INDEX="$PWD/libexec/gsp-spec-index" \
+          GSP_CACHE="${RUNNER_TEMP:-/tmp}/gsp-cache" \
+            bash bin/gsp state check specs/state
+          echo "the committed render matches a fresh one"
+          # --- state drift end
