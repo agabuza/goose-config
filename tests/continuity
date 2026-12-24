@@ -3202,15 +3202,15 @@ for name, body in blocks.items():
 seen = {int(m.group(1)) for body in blocks.values() for l in body
         for m in re.finditer(r'\b(?:exit|return) (\d+)\b', l)}
 # review) states 4; loop) states 0, 3 and 4; specloop) states 0, 2 and
-# - since round 1 F1 - 3. `review)`'s 6 is named in its PROSE alone
+# 3 as well. `review)`'s 6 is named in its PROSE alone
 # (bin/gsp:8877, a sentence about `gsp specreview`), and the read above
 # drops comments, so 6 is not part of this floor - a scan that counted
 # it would be asserting that a comment exists. Everything else these
 # four return comes from a helper (die, die5, die6, die8,
 # round_not_run) or from `exit "$run_rc"`.
 assert {0, 2, 3, 4} <= seen, sorted(seen)
-# Round 1 F1: FR-025 gives 3 the same meaning on `loop` and `specloop`,
-# so BOTH DECIDE arms must literally exit it. `specloop` used to `break`
+# FR-025 gives 3 the same meaning on `loop` and `specloop`, so BOTH
+# DECIDE arms must literally exit it. `specloop` used to `break`
 # out of its while loop instead, falling off the end of the arm with no
 # exit of its own and colliding with 0. Pinned per block, because the
 # set assertion above is satisfied by `loop)` alone.

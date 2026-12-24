@@ -4307,6 +4307,24 @@ decide_packet() {   # decide_packet <pr> <findings-file>
   ls "$dir"/pr"$pr"-F*.md >/dev/null 2>&1 && echo "  Proposed records: $dir/pr$pr-F*.md (status: proposed)"
 }
 
+# H-05: the spec hand-off, one copy for `define)` and `specloop)`. The
+# round count is optional because `specloop)` resumes a checkpoint and
+# cannot name how many rounds the PR has cost in total.
+handoff_banner() {   # handoff_banner <pr> <spec> [rounds]
+  local hb_pr=$1 hb_spec=$2 hb_n=${3:-}
+  say ""
+  say "=================================================================="
+  say " Spec PR #$hb_pr is clean${hb_n:+ after $hb_n round(s)}."
+  say "${hb_spec:+ Document: $hb_spec}"
+  say ""
+  say " OVER TO YOU: read it, then merge it yourself. Nothing here merges"
+  say " (ENS-WORKFLOW-001 section 5), and this is a spec-only unit, so it"
+  say " leaves at step 3 - there is no implementation phase to follow."
+  say ""
+  say " Once it is merged:   gsp build ${hb_spec:-<the spec>}"
+  say "=================================================================="
+}
+
 # The constitution a recipe is handed in place of the house-rules block every
 # recipe used to carry verbatim: specs/constitution.md once the corpus has one
 # (roadmap step 2), README section 3 until then.
@@ -4638,21 +4656,10 @@ notrun_retries() {
   printf '%s' "$n"
 }
 
-# ENS-GSP-CONT-001 FR-022/FR-024: the bounded retry, written once.
-# `review)` and `fix)` differ only in the `goose_run` invocation, the
-# capture file and the word in the notes, so those are the parameters
-# and the loop around them cannot differ between the two call sites.
-#   notrun_loop <label> <pr> <round> <capture> <attempt-fn>
-# <attempt-fn> makes ONE attempt, appending its own output to
-# <capture>, and returns what goose_run returned. <capture> is
-# truncated here rather than per attempt, which is what lets it
-# accumulate: FR-024's preserved trace names all
-# `1 + GSP_NOTRUN_RETRIES` attempts and not only the last. The round
-# number is a parameter, never re-derived - every attempt is the same
-# round, `next_round` is not asked again and FR-010's cap is untouched.
-# $notrun_att and $run_rc are left in the caller's scope, which is what
-# FR-024's disposition below each call site reads.
-notrun_loop() {
+# FR-022: one call site for review) and fix), parameterized by the
+# goose_run invocation, the capture file and the notes word; the
+# retry loop itself cannot differ between the two call sites.
+notrun_loop() {   # <label> <pr> <round> <capture> <fn>; sets notrun_att run_rc
   local nl_label=$1 nl_pr=$2 nl_r=$3 nl_raw=$4 nl_fn=$5
   local nl_max nl_row nl_cls nl_rk nl_pm
   nl_max=$(notrun_retries)
@@ -4694,14 +4701,9 @@ notrun_loop() {
       wait_for_provider "${nl_pm%%/*}" "${nl_pm#*/}" \
         "${GSP_WAIT_MAX:-0}" || true
     else
-      # FR-022: a retry that reaches no provider is not a retry. The
-      # attempt that just exhausted recorded its own class against the
-      # rung it spent (ENS-GSP-HARD-001 FR-029), so the breaker is open
-      # on that rung the moment this branch runs - the retry would log
-      # `skip-cooldown`, try nothing, and return the generic 1 instead
-      # of the sentinel, spending the round's one retry on no
-      # `goose run` at all. The retry's own failure records the class
-      # again and leaves the breaker armed.
+      # FR-022: a retry that reaches no provider is not a retry - the
+      # exhausted attempt left this rung's breaker open, so clear it or
+      # the retry logs `skip-cooldown` and spends itself on nothing.
       [[ -n $nl_pm ]] && circuit_reset "${nl_pm%%/*}" "${nl_pm#*/}"
       note "$nl_label round $nl_r on #$nl_pr: $nl_cls -" \
            "retrying the same round immediately" \
@@ -9289,7 +9291,7 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   # once, and handed to goose_run: judging the finished round against a
   # number recomputed afterwards would judge it against a cap it never
   # ran under. $cap_since is the attribution floor for this round's own
-  # session - the per-PR flock above holds $REVIEW for the whole round,
+  # session - the per-PR flock (bin/gsp:1726) spans the whole round,
   # so "newest at that directory, created at or after this" is exact.
   CAP_PRERESOLVED=$(max_turns_resolve "$review_recipe")
   review_cap=${CAP_PRERESOLVED%%	*}
@@ -10264,17 +10266,7 @@ define)
       # and the hand-off block. An unanswered verdict stops the lane at
       # exit 7 and the hand-off below is never printed.
       skeptic_gate define "$pr"
-      say ""
-      say "=================================================================="
-      say " Spec PR #$pr is clean after $i round(s)."
-      say "${spec:+ Document: $spec}"
-      say ""
-      say " OVER TO YOU: read it, then merge it yourself. Nothing here merges"
-      say " (ENS-WORKFLOW-001 section 5), and this is a spec-only unit, so it"
-      say " leaves at step 3 - there is no implementation phase to follow."
-      say ""
-      say " Once it is merged:   gsp build ${spec:-<the spec>}"
-      say "=================================================================="
+      handoff_banner "$pr" "${spec:-}" "$i"
       say "log: $LOG"
       exit 0
     fi
@@ -13021,30 +13013,22 @@ specloop)
     # ABOVE the is_decide break below, which used to swallow it - a
     # `READY - DECIDE` round broke out one line before the ack and left
     # the next round to pay for a full re-review of a tree that had
-    # already passed. Round 1 F1: and it reads verdict_is_ready, not the
-    # whole-file grep this PR replaced in `review)` - acking a tree the
-    # round did not pass is the same defect whichever call site does it.
+    # already passed. It reads verdict_is_ready, not the whole-file grep
+    # replaced in `review)` - acking a tree the round did not pass is
+    # the same defect whichever call site does it.
     sl_ready=0
     if verdict_is_ready "$ff"; then sl_ready=1; fi
     if (( sl_ready )); then
       ready_ack_write "$pr" READY "$(head_of "$br")"
     fi
-    # Round 1 F1 (FR-025): `exit 3`, not `break`. A break fell out of the
-    # while loop to the end of this arm with no exit of its own, so a
-    # DECIDE packet returned whatever decide_packet's last `ls` left -
-    # 0 when a record was written - which the SAME list spends on
-    # "READY or nothing left open to act on". `loop)` already exits 3
-    # here (bin/gsp:11621); the two meanings are one per FR-025.
+    # FR-025: `exit 3`, not `break` - a break fell out of this arm with
+    # no exit of its own, returning decide_packet's last `ls` status, 0
+    # when a record was written, which the same list spends on READY.
     if is_decide "$ff"; then decide_packet "$pr" "$ff"; exit 3; fi
     if (( sl_ready )); then
       # FR-022: after ready_ack_write above, before the hand-off block.
       skeptic_gate specloop "$pr"
-      say ""
-      say "=================================================================="
-      say " Spec PR #$pr is clean. Document: $spec"
-      say " OVER TO YOU: read it, then merge it yourself (section 5)."
-      say " Once merged:  gsp build $(basename "${spec%.md}")"
-      say "=================================================================="
+      handoff_banner "$pr" "$spec"
       exit 0
     fi
 
