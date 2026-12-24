@@ -661,12 +661,16 @@ unset PROF lint_p lint_m lint_out lone_out lone_until circ_sha ho_count
 # --- FR-005: the wall-clock budget, per role, env-overridable ---------
 cat > "$H/s-fr005.sh" <<'EOF'
 # ENS-GSP-SKEPTIC-001 FR-025 adds the `skeptic 1500` row: a named arm,
-# never the 600s catch-all. pr-fix is 2400 per OD-GSP-HARD-001-001
-# (accepted 2026-10-20, v1.0.3) and spec-write 2400 per
-# OD-GSP-HARD-001-002 (accepted 2026-11-22, v1.0.5) - a named arm too,
-# so #165's 600s kill cannot recur.
-for pair in "spec-author 1200" "spec-review 1500" "spec-verify 1500" \
-            "spec-draft 1500" "pr-review 1500" "pr-fix 2400" \
+# never the 600s catch-all. spec-write is 2400 per OD-GSP-HARD-001-002
+# (accepted 2026-11-22, v1.0.5) - a named arm too, so #165's 600s kill
+# cannot recur. spec-author is 3600 and pr-fix 5400 per
+# OD-GSP-HARD-001-003 (accepted under H-07, v1.0.10) on issue #186's
+# measured p90s of ~41 and ~56 minutes; that record supersedes
+# OD-GSP-HARD-001-001 for those two values alone, so spec-write's 2400,
+# impl's 5400, the four 1500s and the 600s catch-all must not move with
+# them - #186 measured only the two roles above.
+for pair in "spec-author 3600" "spec-review 1500" "spec-verify 1500" \
+            "spec-draft 1500" "pr-review 1500" "pr-fix 5400" \
             "spec-write 2400" "impl 5400" "probe 600" "retro 600" \
             "skeptic 1500"; do
   set -- $pair
@@ -678,6 +682,14 @@ got=$(GSP_TIMEOUT_IMPL=99 timeout_for impl)
 got=$(GSP_TIMEOUT_SPEC_WRITE=99 timeout_for spec-write)
 [[ $got == 99 ]] \
   || { echo "GSP_TIMEOUT_SPEC_WRITE did not override: $got"; exit 1; }
+# OD-GSP-HARD-001-003: each raised default "stays overridable by its
+# existing GSP_TIMEOUT_<ROLE> variable, unchanged by this record".
+got=$(GSP_TIMEOUT_SPEC_AUTHOR=99 timeout_for spec-author)
+[[ $got == 99 ]] \
+  || { echo "GSP_TIMEOUT_SPEC_AUTHOR did not override: $got"; exit 1; }
+got=$(GSP_TIMEOUT_PR_FIX=99 timeout_for pr-fix)
+[[ $got == 99 ]] \
+  || { echo "GSP_TIMEOUT_PR_FIX did not override: $got"; exit 1; }
 EOF
 GSP_CACHE="$H/c-fr005" GSP_MAIN="$H/main" GOOSE_RECIPE_PATH="$H/recipes" \
   hard "$H/s-fr005.sh" || fail "FR-005 timeout table"; ok

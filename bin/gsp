@@ -1760,14 +1760,25 @@ role_env() {   # role_env <kind> <recipe> -> the override, or empty
 # spec-write's 2400 is OD-GSP-HARD-001-002 (accepted, owner, 2026-11-22)
 # on #165: `gsp define` for issue #45 was killed at the catch-all 600 s
 # with nothing written, and finished under GSP_TIMEOUT_SPEC_WRITE=2400.
+#
+# spec-author's 3600 and pr-fix's 5400 are OD-GSP-HARD-001-003 (accepted
+# under house rule H-07, owner, by merge of the PR carrying the record)
+# on #186, which measured p90 `goose run` wall-clock lengths of about 41
+# minutes for spec-author (then 1200) and 56 minutes for pr-fix (then
+# 2400) - 32 timeouts in one month, 24.4 model-hours, each a writer
+# killed at its limit and re-run from the start on the next rung. That
+# record supersedes OD-GSP-HARD-001-001 for those two values alone:
+# spec-write stays 2400, impl stays 5400, and the 1500s and the 600s
+# catch-all are untouched, #186 having measured only these two roles.
 timeout_for() {   # timeout_for <recipe> -> seconds
   local v; v=$(role_env TIMEOUT "$1")
   if [[ -n $v ]]; then printf '%s' "$v"; return 0; fi
   case "$1" in
-    spec-author)                        printf 1200 ;;
+    spec-author)                        printf 3600 ;;
     spec-review|spec-verify|spec-draft) printf 1500 ;;
     pr-review)                          printf 1500 ;;
-    pr-fix|spec-write)                  printf 2400 ;;
+    pr-fix)                             printf 5400 ;;
+    spec-write)                         printf 2400 ;;
     impl)                               printf 5400 ;;
     # ENS-GSP-AMEND-001 FR-008: the same timeout as each recipe's full
     # counterpart - a brand-new recipe name with no arm here would fall
@@ -13041,10 +13052,12 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            tier is the point (review, impl). 'fail' is the old
                            behaviour.
      GSP_TIMEOUT_<ROLE>=<secs>     wall clock per goose run. Defaults:
-                           spec-author 1200; spec-review/verify/draft 1500;
-                           pr-review 1500; pr-fix 2400; spec-write 2400;
+                           spec-author 3600; spec-review/verify/draft 1500;
+                           pr-review 1500; pr-fix 5400; spec-write 2400;
                            impl 5400; else 600. Binding, per
-                           OD-GSP-HARD-001-001 and -002 (both accepted)
+                           OD-GSP-HARD-001-001, -002 and -003 (all
+                           accepted; -003 raised spec-author and pr-fix
+                           on issue #186's measured p90s)
      GSP_MAX_TURNS_<ROLE>=<n>      turns per goose run. Defaults: spec-author
                            20; spec-review/verify/draft 25; pr-review 25;
                            pr-fix 30; impl 60; spec-write 40;
