@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.18
+**Version:** 1.0.19
 
 ## 0. Decisions
 
@@ -1465,13 +1465,17 @@ that head before acting:
   `head_of` call and no acknowledgement of its own today, so this is
   the one call site whose capture this requirement adds.
 - `loop)`, before its own READY declaration (bin/gsp:12775-12780),
-  against `head_of "$lp_br"` — captured once into a variable and
-  reused both for this call and for the `ready_ack_write` argument at
-  bin/gsp:12775, so the two are never about different heads.
+  against `head_of "$lp_br"` — today a fresh inline call at the
+  `ready_ack_write` argument (bin/gsp:12775: `ready_ack_write "$pr"
+  READY "$(head_of "$lp_br")"`), never stored; this requirement
+  captures it once into a variable and reuses it for both this read
+  and that argument, so the two are never about different heads.
 - `specloop)`, before it calls `ready_ack_write ... READY` and prints
-  it (bin/gsp:12656-12670), against `head_of "$br"` — captured once
-  into a variable and reused the same way, for this call and for the
-  `ready_ack_write` argument at bin/gsp:12658.
+  it (bin/gsp:12656-12670), against `head_of "$br"` — today a fresh
+  inline call at the `ready_ack_write` argument (bin/gsp:12658:
+  `ready_ack_write "$pr" READY "$(head_of "$br")"`), never stored;
+  this requirement captures it once into a variable and reuses it the
+  same way, for this read and that argument.
 
 This list names the places; it does not re-describe the capture-head,
 read-checks, branch sequence for each one, and a citation of today's
@@ -1495,7 +1499,12 @@ rollup with one legacy commit-status entry carrying `state:
 EXPECTED` and no other entry returns pending, folded the same as a
 `PENDING` status; (6) the stub exits non-zero, or returns a
 `headRefOid` differing from the given head, returns unknown —
-distinct from (2)'s and (5)'s outcome. A second set, one fixture per
+distinct from (2)'s and (5)'s outcome; (7) a rollup with one legacy
+commit-status entry carrying `state: SUCCESS` and no other entry
+returns clear, folded the same as a concluded `SUCCESS` conclusion;
+(8) a rollup with one legacy commit-status entry carrying `state:
+ERROR` and no other entry returns refuse, naming `FAILURE: 1`,
+folded the same as a `FAILURE` conclusion. A second set, one fixture per
 call site (`ready`, `review`, `build`, `loop`, `specloop`), asserts
 each of the five: calls `checks_gate` with the head that site
 captures for this call; on refuse, writes no READY declaration
@@ -1789,7 +1798,7 @@ This specification is satisfied when:
 24. One shared `checks_gate` fixture set covers all five call sites
     (`ready`, `review`, `build`, `loop`, `specloop`): a failing check
     at the reviewed head refuses the clean READY from every one of
-    them alike, naming the failing conclusion and its count; a check
+    them alike, per FR-034's own outcome text; a check
     still running reports "READY, checks pending" and writes no
     ready-ack from any of them; no checks configured leaves all five
     unaffected; a `gh` read that fails, or returns a head other than
@@ -1798,4 +1807,4 @@ This specification is satisfied when:
     same four outcomes hold whether `GSP_SKEPTIC` is `on` or `off`
     (FR-034).
 
-**History:** see specs/changes/, newest v1.0.18
+**History:** see specs/changes/, newest v1.0.19
