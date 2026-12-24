@@ -6863,8 +6863,9 @@ gates_body() {   # gates_body <work> <src> <label>
   return 0
 }
 
-run_gates() {     # run_gates <src-dir> <label> [commit-sha]
-  local src="$1" label="$2" work log q
+run_gates() {     # run_gates <src-dir> <label> [commit-sha] [keep-git]
+  local src="$1" label="$2" keepgit="${4:-}" work log q
+  local -a tarx=(--exclude=./node_modules --exclude=./dist)
   [[ -d $src ]] || die "not a directory: $src"
   log="$CACHE/gates-$label.log"
   # GSP_GATES_LOG re-classifies an EXISTING gate log instead of running
@@ -6901,10 +6902,18 @@ run_gates() {     # run_gates <src-dir> <label> [commit-sha]
     trap 'gates_rm_all; exit 143' TERM
     trap 'gates_rm_all; exit 130' INT
     # pnpm install fails on the Windows mount - specs/README.md §4.
+    # FR-030. The fourth argument is the ONE caller that keeps `.git`:
+    # gates_ensure's tree has to be one git works in at the head it
+    # judges, because `bash tests/run` reaches tests/corpus and
+    # tests/continuity, and both call `git -C` on the tree under test
+    # - a copy with no repository of its own failed them on every
+    # head, whether or not that head would pass in a real checkout
+    # (#294). Every other caller gets FR-005's work directory
+    # unchanged, `.git` excluded.
+    [[ -n $keepgit ]] || tarx+=(--exclude=./.git)
     note "copying $src to $work before running the gates"
     note "gates ($GATE_ENV env, ${GATE_BUDGET}s each): $GATE_LIST"
-    tar -cf - -C "$src" --exclude=./node_modules --exclude=./.git \
-      --exclude=./dist . | (cd "$work" && tar -xf -)
+    tar -cf - -C "$src" "${tarx[@]}" . | (cd "$work" && tar -xf -)
     { gates_body "$work" "$src" "$label"; } | tee "$log" &
     wait $! || true
     gates_rm "$work"
@@ -7108,7 +7117,10 @@ gates_ensure() { # gates_ensure <pr> <src-dir> -> a log fresh for its head
   # directory it could not make, and `die` exits whatever shell reaches
   # it - hence the subshell. With no log written, gates_block reads
   # exactly as it does with no log at all, which is today's behaviour.
-  if ! ( run_gates "$src" "$lbl" "$head" ); then
+  # FR-030. The fourth argument keeps `.git` in the tree this gate
+  # loop runs in, so `git -C` against it succeeds at $head - the
+  # copy-without-a-repository is the false GATE FAILED (#294).
+  if ! ( run_gates "$src" "$lbl" "$head" keep-git ); then
     note "the gate could not run for #$pr - the round proceeds without it"
   fi
   return 0
