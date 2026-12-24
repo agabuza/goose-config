@@ -13417,7 +13417,8 @@ FR-025). One list; nothing in these four commands may add a code to it.
        The two meanings are disjoint by command.
   4    the per-PR round cap (FR-010) is spent.  review, fix-driving loop
   5    NOT_RUN: no verdict - or, on fix, no confirmed push - after the
-       bounded retry is spent (FR-022/FR-024).       review, fix, loop
+       bounded retry is spent (FR-022/FR-024); GSP_NOTRUN_RETRIES in Env
+       below sizes it, provisionally.                review, fix, loop
   6    a spec-freeze guard 1 or guard 2 refusal.     review, fix, specloop
   7    the Skeptic's unresolved-verdict code.                     loop
   8    SUPERSEDED: the PR head moved while the round ran (FR-023). The
@@ -13732,6 +13733,13 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            convergence-scoped ADDRESSED/NOT-ADDRESSED
                            check (default 150, provisional per
                            OD-GSP-CONT-001-007; 0 = never scope a round)
+     GSP_NOTRUN_RETRIES=<n>    extra attempts a round gets at the SAME
+                           round number after a ladder exhaustion left no
+                           verdict, exit 5 above (default 1, provisional
+                           per OD-GSP-CONT-001-005 - watch `gsp fallbacks`
+                           and recalibrate it; 0 = no retry at all).
+                           `auth` and `fail` are never retried, nor is a
+                           `quota` exhaustion under GSP_WAIT_MAX=0
      GSP_CASE_ROUND_CAP_GRANT=<n>  ENS-GSP-CONT-001 FR-033: the owner's
                            narrow raise at the convergence stop, at most
                            2 rounds, raising whichever cap(s) that stop

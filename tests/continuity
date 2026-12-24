@@ -2949,6 +2949,22 @@ unset _nl
   || fail "FR-022 GSP_NOTRUN_RETRIES does not default to 1"; ok
 GSP_NOTRUN_RETRIES=nope bash -c 'source "$1"; notrun_retries' _ "$L21" \
   >/dev/null 2>&1 && fail "FR-022 a non-integer retry count was accepted"; ok
+# A provisional default an operator cannot see is not provisional, so
+# `gsp help` names the figure, the word, the record and the recalibration,
+# and exit 5's own entry points at the knob (FR-022).
+c22h="$K/c-fr022h"; newcache "$c22h"
+H22=$(gspq "$c22h" help 2>/dev/null) || fail "FR-022 gsp help failed"
+grep -q 'GSP_NOTRUN_RETRIES=<n>' <<<"$H22" \
+  || fail "FR-022 gsp help does not document GSP_NOTRUN_RETRIES"; ok
+grep -q 'default 1, provisional' <<<"$H22" \
+  || fail "FR-022 gsp help does not call the default 1 provisional"; ok
+grep -q 'OD-GSP-CONT-001-005 - watch' <<<"$H22" \
+  || fail "FR-022 gsp help does not name the record and the watch"; ok
+grep -q 'recalibrate it' <<<"$H22" \
+  || fail "FR-022 gsp help does not tell the operator to recalibrate"; ok
+grep -A2 '^  5 ' <<<"$H22" | grep -q 'GSP_NOTRUN_RETRIES' \
+  || fail "FR-022 exit 5's entry does not point at GSP_NOTRUN_RETRIES"; ok
+unset H22
 # 0 retries means the single attempt, and the round still resolves
 # NOT_RUN rather than exiting through anything else.
 c22d="$K/c-fr022d"; newcache "$c22d"
