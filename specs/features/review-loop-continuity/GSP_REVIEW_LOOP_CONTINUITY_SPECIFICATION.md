@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.12
+**Version:** 1.0.13
 
 ## 0. Decisions
 
@@ -1377,20 +1377,24 @@ churn cap are raised by 2, the round proceeds, and exactly one
 | **FR-034** | `ready`, `build`/`loop`, `specloop` read checks before READY. |
 
 **FR-034.** Before `ready)` renders a clean READY (bin/gsp:12178-12259),
-before `build)`'s and `loop)`'s own READY declarations
-(bin/gsp:10273-10282, 12775-12780), and before `specloop)`'s
-(bin/gsp:12656-12670) call `ready_ack_write ... READY` and print it,
-each reads the pull request's `statusCheckRollup` at the one head
-already in hand at that point — `ready)`'s own, captured into a
-variable by the `current_head` call made immediately after
-`stale_review_guard` (bin/gsp:12204, whose own internal call discards
-the head it checked), and `build)`/`loop)`/`specloop)`'s own
-`head_of "$br"`, captured once into a variable and reused for both
-this read and the `ready_ack_write` call that follows. The `gh pr
-view` call's own returned `headRefOid` is compared against that
-captured head; a mismatch reports "checks unknown" rather than
-trusting a rollup for a commit none of these blocks actually
-reviewed.
+before `review)`'s own unconditional ack write (bin/gsp:9180-9182) —
+reached every time `build)` (bin/gsp:10259) and `loop)`
+(bin/gsp:12771) call `"$0" review "$pr"` internally each round, before
+either command's own READY declaration runs — writes
+`ready_ack_write ... READY`, before `build)`'s and `loop)`'s own READY
+declarations (bin/gsp:10273-10282, 12775-12780), and before
+`specloop)`'s (bin/gsp:12656-12670) call `ready_ack_write ... READY`
+and print it, each reads the pull request's `statusCheckRollup` at the
+one head already in hand at that point — `ready)`'s own and
+`review)`'s own, the `$rh` captured by the `current_head` call
+immediately after `stale_review_guard` (bin/gsp:12204) or inside
+`review)`'s own post-round block (bin/gsp:9168), and
+`build)`/`loop)`/`specloop)`'s own `head_of "$br"`, captured once into
+a variable and reused for both this read and the `ready_ack_write`
+call that follows. The `gh pr view` call's own returned `headRefOid`
+is compared against that captured head; a mismatch reports "checks
+unknown" rather than trusting a rollup for a commit none of these
+blocks actually reviewed.
 
 The read extends the one field `current_head` (bin/gsp:4038) already
 requests — `gh pr view <pr> --repo "$REPO" --json
@@ -1730,4 +1734,4 @@ This specification is satisfied when:
     than the one captured, reports "checks unknown", never "READY,
     checks pending" and never a clean READY (FR-034).
 
-**History:** see specs/changes/, newest v1.0.12
+**History:** see specs/changes/, newest v1.0.13
