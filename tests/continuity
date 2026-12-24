@@ -2438,6 +2438,15 @@ grep -q 'gsp:deferred' "$c32b/posted.md" \
 # jointly unsatisfiable. The obligation this row carries is that the
 # ledger reaches no cockpit file; this form states it directly and
 # holds whatever else the cockpit gains.
+# §7 item 22 summarises this row as "no cockpit file is touched",
+# which is looser than FR-032 itself. §7 is a point-in-time
+# acceptance list for THIS unit's own implementing change - its
+# items 4, 5 and 6 say as much, scoping themselves to "the
+# implementing change" and to the value "on `main`" - so it binds no
+# later PR, and ENS-GSP-HARD-001 FR-005's cockpit mirror does not
+# falsify it. The standing obligation is FR-032's own body: "no
+# change reaches the cockpit's mission-control display". That is
+# what this grep asserts.
 grep -q 'deferred' "$repo/libexec/gsp-cockpit" \
   && fail "FR-032 the cockpit renders the deferred ledger"; ok
 
