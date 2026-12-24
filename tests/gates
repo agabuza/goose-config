@@ -626,6 +626,103 @@ grep -q "the gate ran against the head under review ($G_HEAD)" <<<"$b1" \
   || fail "FR-030 the ensured log does not read as this head's:
 $b1"; ok
 
+# (f) the tree that call's gate loop runs in is a GIT tree, at the head
+#     under test. This is #294: `bash tests/run` reaches tests/corpus
+#     and tests/continuity and both call `git -C` on the tree under
+#     test, so a copy with no repository of its own failed them on every
+#     head - a GATE FAILED that said nothing about the head it judged.
+#     The three entries below ask that tree the questions those two
+#     suites ask it.
+c="$G/c-fr030f"; mkdir -p "$c"
+GSP_GATES='test -d .git;git rev-parse HEAD;git rev-parse --show-toplevel' \
+  GSP_GATES_TMP="$G/t-fr030f" ens "$c" 9 "$G/src" >"$c-out" 2>&1 \
+  || fail "FR-030 the call against a git tree failed:
+$(cat "$c-out")"
+_L="$c/gates-review-pr9.log"
+grep -q '^GATE FAILED: ' "$_L" \
+  && fail "FR-030 git does not work in the tree the call built:
+$(cat "$_L")"; ok
+grep -qx "$G_HEAD" "$_L" \
+  || fail "FR-030 git in that tree does not resolve HEAD to $G_HEAD:
+$(cat "$_L")"; ok
+# ... and it answered for the COPY the gate ran in, not for the source
+# tree beside it: a `.git` that reached the copy by accident would name
+# $G/src here and nothing would notice.
+_top=$(awk '/^--- git rev-parse --show-toplevel ---$/{getline; print; exit}' \
+         "$_L")
+[[ $_top != "$G/src" && $_top == */g.* ]] \
+  || fail "FR-030 the gate loop's git tree is '$_top', not its work copy"; ok
+# (g) ... and every OTHER caller's tree is FR-005's, unchanged: the
+#     parameter is an opt-in, and `gsp gates` - which does not pass it -
+#     still gets the copy with no repository of its own.
+c="$G/c-fr030g"
+GSP_GATES='test -e .git' gg "$c" "$G/t-fr030g" gates "$G/src" plain \
+  >/dev/null 2>&1 || fail "FR-030 the plain gate run failed"
+grep -qx -- 'GATE FAILED: test -e .git' "$c/gates-plain.log" \
+  || fail "FR-030 FR-005's general work directory now carries .git:
+$(cat "$c/gates-plain.log")"; ok
+unset _L _top
+# (h) FR-030's own call against a CLEAN CHECKOUT OF MAIN, whose own
+#     `bash tests/run` exits 0 run directly in it: the log that call
+#     writes MUST NOT read `fail`, which is the whole of #294 stated as
+#     an outcome rather than as a mechanism. Two full suite runs - the
+#     control and the gate's own - so the case is opt-in:
+#
+#         GATES_CLEAN_MAIN=1 bash tests/run
+#
+#     The name carries no GSP_ prefix deliberately. tests/run unsets
+#     every GSP_* at its top and FR-004's clean env strips them from the
+#     gate as well, so a GSP_-named opt-in could not reach this case at
+#     all. Both nested runs below are invoked with it unset, so neither
+#     recurses into this case: the nesting is exactly one deep.
+if [[ -n ${GATES_CLEAN_MAIN:-} ]]; then
+  CM="$G/clean-main"
+  git clone -q --no-hardlinks "$repo" "$CM" \
+    || fail "FR-030 could not clone $repo for the clean-main case"
+  git -C "$CM" checkout -q main \
+    || fail "FR-030 the clone carries no main to check out"
+  [[ -z $(git -C "$CM" status --porcelain) ]] \
+    || fail "FR-030 the checkout of main is not clean:
+$(git -C "$CM" status --porcelain)"; ok
+  CM_HEAD=$(git -C "$CM" rev-parse HEAD)
+  ( cd "$CM"; unset GATES_CLEAN_MAIN; bash tests/run ) \
+    >"$G/clean-main-control.log" 2>&1 \
+    || fail "FR-030 the control run is red, so the case cannot judge the
+gate: \`bash tests/run\` in $CM exits nonzero at ${CM_HEAD:0:12}:
+$(tail -3 "$G/clean-main-control.log")"; ok
+  # The baseline arithmetic is FR-012's and this case does not restate
+  # it: an empty cached baseline is what `gsp baseline` leaves on a
+  # repository with no vitest, and without one FR-019 reads every run
+  # `fail` by construction - including a green one.
+  c="$G/c-fr030h"; mkdir -p "$c"; : > "$c/baseline.txt"
+  : > "$c/gatefail-baseline.txt"
+  ( unset GATES_CLEAN_MAIN
+    GSP_REPO=agabuza/goose-config GSP_GATE_TIMEOUT=3600 \
+      GSP_GATES_TMP="$G/t-fr030h" ens "$c" 9 "$CM" ) \
+    >"$G/clean-main-gate.log" 2>&1 \
+    || fail "FR-030 the clean-main call failed:
+$(tail -3 "$G/clean-main-gate.log")"
+  _L="$c/gates-review-pr9.log"
+  [[ -r $_L ]] || fail "FR-030 the clean-main call wrote no log"; ok
+  grep -qx "### commit: $CM_HEAD" "$_L" \
+    || fail "FR-030 the clean-main log is not that checkout's head:
+$(grep '^### commit:' "$_L")"; ok
+  grep -qx '### gates: bash tests/run' "$_L" \
+    || fail "FR-030 the clean-main run did not resolve this repo's gate:
+$(grep '^### gates:' "$_L")"; ok
+  _res=$(sed -n 's/^### result: //p' "$_L" | head -1)
+  [[ $_res != fail ]] \
+    || fail "FR-030 a clean main recorded a gate failure (#294):
+$(grep -E '^(GATE FAILED|GATE TIMEOUT): ' "$_L")
+$(tail -20 "$_L")"; ok
+  [[ -n $_res ]] || fail "FR-030 the clean-main log carries no result:"; ok
+  unset _L _res CM CM_HEAD
+else
+  note_skip="FR-030's clean-main case is opt-in: GATES_CLEAN_MAIN=1"
+  echo "skip: $note_skip (two full suite runs)" >&2
+  unset note_skip
+fi
+
 # --- FR-031: the fixer gets the same parameter, from the same log ------
 PRF="$repo/recipes/pr-fix.yaml"
 python3 - "$PRF" "$PRR" <<'PY' || fail "FR-031 pr-fix.yaml's gates parameter"

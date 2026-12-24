@@ -2,12 +2,18 @@
 
 **Specification ID:** ENS-GSP-HARD-001
 **Status:** Proposed — OD-GSP-HARD-001-001 is `accepted` (owner,
-2026-10-20) and OD-GSP-HARD-001-002 is `accepted` (owner, 2026-11-22),
-so FR-027's gate is satisfied for every default both records cover and
-implementation may begin once this specification merges. FR-005's
-pr-fix default is 2400 and its spec-write default is 2400, confirmed
-by both records.
-**Version:** 1.0.9
+2026-10-20), OD-GSP-HARD-001-002 is `accepted` (owner, 2026-11-22) and
+OD-GSP-HARD-001-003 is `accepted` (owner, by merge of PR #331) under
+house rule H-07, so FR-027's gate is satisfied for every default these
+records cover and implementation may begin once this specification
+merges. FR-005's spec-author default is 3600 and its pr-fix default
+is 5400, confirmed by OD-GSP-HARD-001-003, which supersedes
+OD-GSP-HARD-001-001 for those two values alone; its spec-write
+default stands at 2400 (OD-GSP-HARD-001-002) and its impl default at
+5400 (OD-GSP-HARD-001-001), neither measured by issue #186 and so
+neither touched by OD-GSP-HARD-001-003; every other FR-005 default
+stands as OD-GSP-HARD-001-001 already confirmed it.
+**Version:** 1.0.10
 
 ## 1. Purpose
 
@@ -66,6 +72,11 @@ behaviour change.
   fixed, because nothing compared the branch head against the last
   reviewed head. (#179, `specloop`'s missing `--round-cap` pair, is
   ENS-GSP-CONT-001's to fix — FR-015 names it there.)
+- #186: measured p90 `goose run` wall-clock lengths of about 56
+  minutes for pr-fix and 41 minutes for spec-author ran past FR-005's
+  then-current defaults (2400s, 1200s); 32 timeouts in one month cost
+  24.4 model-hours, each a writer killed at its limit and re-run from
+  the start on the next rung.
 - M4 (owner ADOPT, 2026-12-16, orchestrator landscape review): the
   circuit FR-001/FR-002 built only fires on `quota`. spec-verify pays
   for two failed Codex rungs on every call it makes, and the granite
@@ -252,9 +263,9 @@ quiet return.
 
 **FR-005.** Every `goose run` invocation inside `goose_run`'s attempt
 loop is wrapped in `timeout <seconds>`, where `<seconds>` is
-`GSP_TIMEOUT_<ROLE>` if set, else a per-role default: spec-author 1200;
+`GSP_TIMEOUT_<ROLE>` if set, else a per-role default: spec-author 3600;
 spec-review, spec-verify and spec-draft 1500; pr-review 1500; pr-fix
-and spec-write 2400; impl 5400; every other recipe 600.
+5400; spec-write 2400; impl 5400; every other recipe 600.
 
 Note: the problem statement fixes the turn budgets (§4.3) and context
 limits (§4.4) by number but leaves the wall-clock minutes themselves to
@@ -278,6 +289,26 @@ opened PR #164. Implementing this one default passed the same FR-027
 gate OD-GSP-HARD-001-001 passed through, applied again to this single
 value.
 
+Issue #186 later measured p90 `goose run` wall-clock lengths against
+those defaults: about 56 minutes for pr-fix and 41 minutes for
+spec-author, both past the seconds above, and 32 timeouts in one
+month costing 24.4 model-hours — each a writer killed at its limit
+and re-run from the start on the next rung.
+`decisions/OD-GSP-HARD-001-003.md` (status `proposed`) raises
+spec-author to 3600 and pr-fix to 5400, each still overridable by its
+existing `GSP_TIMEOUT_<ROLE>` variable; spec-review, spec-verify,
+spec-draft, pr-review and the 600-second catch-all are unchanged,
+issue #186 having measured only pr-fix and spec-author. spec-write
+(2400, OD-GSP-HARD-001-002) and impl (5400, OD-GSP-HARD-001-001) are
+likewise unchanged: issue #186 did not measure either, and both wait
+for their own timeout measurements before either default moves.
+The owner delegated this call on 2026-12-23 ("make the necessary
+decisions without waiting on me") and reviews it at this
+specification's own merge, which is what accepts the record under
+house rule H-07 — the same FR-027 gate every other FR-005 default
+already passed through, met here by the merge itself rather than a
+separate confirming session.
+
 Note (FR-005/FR-006): the same run that validated 2400 was then
 reported as hung, because its `goose run` stream had finished its work
 — committed, pushed, opened the PR — without closing its pipe; a caller
@@ -289,7 +320,7 @@ post-condition override (below) closes it: such a run now classifies
 
 *Acceptance:* a unit test resolves the timeout budget for each named
 recipe and for an unnamed one, asserting the seconds above —
-1200/1500/1500/1500/1500/2400/2400/5400/600 for spec-author,
+3600/1500/1500/1500/1500/5400/2400/5400/600 for spec-author,
 spec-review, spec-verify, spec-draft, pr-review, pr-fix, spec-write,
 impl and an unnamed recipe respectively; a second assertion sets
 `GSP_TIMEOUT_IMPL=99` and confirms it overrides impl's default; a third
@@ -551,6 +582,13 @@ applied to it on its own: implementation of spec-write's 2400 default
 MUST NOT begin until the owner accepts OD-GSP-HARD-001-002. The owner
 accepted it on 2026-11-22, so that default is now clear to implement,
 same as every other FR-005 default.
+
+OD-GSP-HARD-001-003 raises FR-005's spec-author and pr-fix defaults
+alone, superseding OD-GSP-HARD-001-001 for those two values alone; it
+leaves spec-write's and impl's defaults exactly as
+OD-GSP-HARD-001-002 and OD-GSP-HARD-001-001 already confirmed them.
+Under house rule H-07 it takes effect at this pull request's merge,
+and implementation of those two defaults MUST NOT begin until then.
 *Acceptance:* before implementation begins, its author verifies that
 `decisions/OD-GSP-HARD-001-001.md` reads `status: accepted` — the
 register that `§8` named before ENS-GSP-CORPUS-001 FR-006 deleted it is
@@ -559,6 +597,15 @@ now `specs/state/decisions.md`, generated from that record. Verified
 spec-write's default specifically, the author also verifies
 `decisions/OD-GSP-HARD-001-002.md` reads `status: accepted`. Verified
 2026-11-22: the record reads `accepted`, so that step is clear too.
+Before implementing spec-author's and pr-fix's raised defaults, the
+author also verifies both that `decisions/OD-GSP-HARD-001-003.md`
+reads `status: accepted` and that the pull request carrying it has
+merged: the record is written `status: accepted` under H-07 in
+anticipation of that merge (its own Acceptance section says so), but
+the sentence above gates on the merge itself, not on the record's
+status alone. As of 2026-12-24 the record reads `accepted` and this
+pull request is still open, so this step is not yet clear; it clears
+at the merge, not before.
 
 ### 4.11 Status listing completeness
 
@@ -614,4 +661,4 @@ This specification is satisfied when:
 8. The owner has reviewed and merged it (ENS-WORKFLOW-001 §5); this
    specification PR itself is never self-merged.
 
-**History:** see specs/changes/, newest v1.0.9
+**History:** see specs/changes/, newest v1.0.10
