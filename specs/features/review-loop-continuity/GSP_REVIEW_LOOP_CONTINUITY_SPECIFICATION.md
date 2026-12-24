@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.13
+**Version:** 1.0.14
 
 ## 0. Decisions
 
@@ -1386,12 +1386,17 @@ declarations (bin/gsp:10273-10282, 12775-12780), and before
 `specloop)`'s (bin/gsp:12656-12670) call `ready_ack_write ... READY`
 and print it, each reads the pull request's `statusCheckRollup` at the
 one head already in hand at that point — `ready)`'s own and
-`review)`'s own, the `$rh` captured by the `current_head` call
-immediately after `stale_review_guard` (bin/gsp:12204) or inside
-`review)`'s own post-round block (bin/gsp:9168), and
-`build)`/`loop)`/`specloop)`'s own `head_of "$br"`, captured once into
-a variable and reused for both this read and the `ready_ack_write`
-call that follows. The `gh pr view` call's own returned `headRefOid`
+`review)`'s own, the `$rh` captured by a `current_head` call placed
+immediately after `stale_review_guard` (bin/gsp:12204) and run
+unconditionally — not only inside the `skeptic_on` branch that
+captures it today (bin/gsp:12209-12210) — or inside `review)`'s own
+post-round block (bin/gsp:9168), and `build)`/`loop)`/`specloop)`'s
+own `head_of "$br"` — captured once into a variable before this read,
+with `bin/gsp:12658` and `bin/gsp:12775`'s own `ready_ack_write` calls
+changed from their current fresh `head_of "$br"` / `head_of "$lp_br"`
+argument to that same captured variable, so the ack and the checks
+read are never about two different heads. The `gh pr view` call's own
+returned `headRefOid`
 is compared against that captured head; a mismatch reports "checks
 unknown" rather than trusting a rollup for a commit none of these
 blocks actually reviewed.
@@ -1734,4 +1739,4 @@ This specification is satisfied when:
     than the one captured, reports "checks unknown", never "READY,
     checks pending" and never a clean READY (FR-034).
 
-**History:** see specs/changes/, newest v1.0.13
+**History:** see specs/changes/, newest v1.0.14
