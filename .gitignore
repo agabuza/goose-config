@@ -10,3 +10,6 @@ apps/
 # Python bytecode is rebuilt by every helper run; never track it.
 __pycache__/
 *.pyc
+
+# Gate logs belong under $CACHE; a local probe run can drop one here.
+.gates.log
