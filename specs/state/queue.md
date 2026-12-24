@@ -12,3 +12,4 @@
 | #330 | Amend ENS-GSP-CONT-001 v1.0.17: READY reads the PR's own checks | spec/ready-reads-ci-checks |
 | #331 | ENS-GSP-HARD-001 v1.0.10: raise FR-005 wall-clock defaults (issue #186) | spec/hard-wall-clock-defaults |
 | #332 | feat(gsp-gates): ENS-GSP-GATES-001 FR-030 - the once-per-head gate runs in a git tree (#294) | feat/gsp-configurable-gates-pr328 |
+| #333 | ENS-GSP-HARD-001 FR-005: raise spec-author to 3600 and pr-fix to 5400 (issue #186) | feat/gsp-hardening-phase0-pr331 |
