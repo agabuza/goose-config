@@ -169,6 +169,12 @@ die5() { echo "gsp: $*" >&2; exit 5; }
 # DECIDE packet's 3, a spent round cap's 4 and an invalid verdict's 5
 # without parsing stderr.
 die6() { echo "gsp: $*" >&2; exit 6; }
+# ENS-GSP-CONT-001 FR-023/FR-025: SUPERSEDED. A round whose head moved
+# while it ran is neither a verdict nor a failure - the findings are
+# sound, they simply describe a tree that no longer exists - so it gets
+# its own code rather than sharing `die`'s 1 with a usage error or
+# `die5`'s 5 with a round that produced nothing.
+die8() { echo "gsp: $*" >&2; exit 8; }
 note() { echo "gsp: $*" >&2; }
 
 # ============================================================================
@@ -184,11 +190,15 @@ note() { echo "gsp: $*" >&2; }
 # untouched.
 declare -A SUBCMD_USAGE=(
   [review]='usage: gsp review <pr> [focus]
-     [--round-cap <n> --round-cap-reason "<text>"]   (cloud, read-only)'
-  [fix]='usage: gsp fix <pr> [findings-file]   (cloud)'
+     [--round-cap <n> --round-cap-reason "<text>"]   (cloud, read-only)
+     Exit codes: see EXIT CODES in `gsp help` (FR-025).'
+  [fix]='usage: gsp fix <pr> [findings-file]   (cloud)
+     Exit codes: see EXIT CODES in `gsp help` (FR-025).'
   [loop]='usage: gsp loop <pr> [max-rounds] [--reopen "<reason>"]
-     [--round-cap <n> --round-cap-reason "<text>"]   (cloud)'
-  [specloop]='usage: gsp specloop <pr> [--reopen "<reason>"]   (cloud)'
+     [--round-cap <n> --round-cap-reason "<text>"]   (cloud)
+     Exit codes: see EXIT CODES in `gsp help` (FR-025).'
+  [specloop]='usage: gsp specloop <pr> [--reopen "<reason>"]   (cloud)
+     Exit codes: see EXIT CODES in `gsp help` (FR-025).'
   [specreview]='usage: gsp specreview <pr> [focus]   (cloud)'
   [body]='usage: gsp body <spec-file> "<what>" <spec-pr> [gate-label]
      [entry-point]   (local, free)'
@@ -2722,6 +2732,44 @@ GOOSE_LOCAL_RC=126
 # non-zero value exactly as it sees 1. 125 is the one code beside 126
 # the shell does not already spend on a specific meaning.
 GOOSE_EMPTY_RC=125
+# ENS-GSP-CONT-001 FR-021. The third such code, and the same contract as
+# the two above it: a value the CALLER can act on without re-classifying
+# a capture it does not own. Returned from the ladder-exhaustion branch
+# below in place of the bare 1 every case there falls through to, when
+# the LAST rung attempted classified as one of `quota`, `timeout`,
+# `context`, `action_limit` or `transient` - every class classify_out
+# reports except `ok`, `auth`, `fail` and `local`. It says "a round that
+# reached goose_run answered nothing, and a wait or a fresh session is
+# the kind of thing that could fix it" (FR-020's NOT_RUN), which is
+# exactly what FR-022's bounded retry exists for. `auth` and `fail` keep
+# their own `return 1` - a rejected credential is not a condition a
+# retry can fix, and `fail` is classify_out's catch-all, the one class
+# this unit has no evidence is retry-worthy. 124 is the one code left
+# beside 125 and 126 that the shell does not already spend on a meaning
+# gsp needs (127 is "not found", which goose_run's own missing-recipe
+# check answers separately), so it collides with neither.
+GOOSE_NOTRUN_RC=124
+
+# ENS-GSP-CONT-001 FR-021/FR-022: the class and the rung of the LAST
+# attempt THIS invocation made, read back from the row goose_run already
+# wrote - never from a new side channel. Identified by ENS-GSP-TELE-001
+# FR-015's correlation fields in columns 7-11, never by position alone,
+# so a concurrent lane on another PR cannot be mistaken for this call's
+# last attempt. Column 4 is classify_out's own word; rows whose column 4
+# is one of the ladder's book-keeping words (`skip-cooldown`,
+# `skip-independence`, `used-fallback-rung`) are not attempts and are
+# skipped. Prints "<class>\t<provider/model>", or nothing when this
+# invocation wrote no attempt row at all.
+last_attempt_row() {   # last_attempt_row <pr> <round>
+  local f="$CACHE/fallback.log"
+  [[ -r $f ]] || return 0
+  awk -F'\t' -v rid="${GSP_RUN_ID:-}" -v pr="$1" -v rnd="$2" '
+    BEGIN { split("ok quota transient timeout context auth " \
+                  "action_limit local fail empty", w, " ")
+            for (i in w) att[w[i]] = 1 }
+    $7 == rid && $9 == pr && $10 == rnd && ($4 in att) { c = $4; pm = $3 }
+    END { if (c != "") printf "%s\t%s\n", c, pm }' "$f" 2>/dev/null || true
+}
 
 # ============================================================================
 # ENS-GSP-ISO-001 FR-002/FR-003: the lane's own CLAUDE_CONFIG_DIR
@@ -3880,6 +3928,33 @@ goose_run() {
     return 1
   fi
   note "every rung for '$recipe' failed. Ladder was: ${rungs[*]//|//}"
+  # ENS-GSP-CONT-001 FR-021: the NOT_RUN-eligible class, named to the
+  # caller. $cls is the LAST rung attempted's own classification - it is
+  # assigned once per attempt above and never cleared. Written
+  # `${cls:-}` because `local cls` leaves it DECLARED and UNSET, so a
+  # walk that reached no attempt at all - every rung cooling or dropped
+  # - would trip `set -u` here rather than fall through to the generic 1
+  # that case already had (tests/hardening FR-003 is that walk).
+  #
+  # The second test is `$cmd`, and it is what keeps FR-025's list true.
+  # FR-022 names the two callers that ACT on this sentinel, and both are
+  # a `goose_run` in `review)` or `fix)` - `loop` reaches them as child
+  # processes and `specreview` by `exec`, so each of those children is
+  # itself `cmd=review` or `cmd=fix`. Every other caller invokes
+  # goose_run bare under `set -e`, where a changed return value becomes
+  # the COMMAND's exit code: `specloop`'s spec-author call would have
+  # exited 124 rather than reaching the "the author pushed nothing" halt
+  # FR-025 documents as unchanged (tests/telemetry-foundations FR-017
+  # caught exactly that), and `define`, `build`, `impl` and `specpr`
+  # would each have gained an exit code no list names. They keep the
+  # bare 1 they have always returned; nothing else about the branch
+  # differs between the two.
+  case "${cls:-}" in
+    quota|timeout|context|action_limit|transient)
+      case "${cmd:-}" in
+        review|fix) return "$GOOSE_NOTRUN_RC" ;;
+      esac ;;
+  esac
   return 1
 }
 
@@ -4232,6 +4307,24 @@ decide_packet() {   # decide_packet <pr> <findings-file>
   ls "$dir"/pr"$pr"-F*.md >/dev/null 2>&1 && echo "  Proposed records: $dir/pr$pr-F*.md (status: proposed)"
 }
 
+# H-05: the spec hand-off, one copy for `define)` and `specloop)`. The
+# round count is optional because `specloop)` resumes a checkpoint and
+# cannot name how many rounds the PR has cost in total.
+handoff_banner() {   # handoff_banner <pr> <spec> [rounds]
+  local hb_pr=$1 hb_spec=$2 hb_n=${3:-}
+  say ""
+  say "=================================================================="
+  say " Spec PR #$hb_pr is clean${hb_n:+ after $hb_n round(s)}."
+  say "${hb_spec:+ Document: $hb_spec}"
+  say ""
+  say " OVER TO YOU: read it, then merge it yourself. Nothing here merges"
+  say " (ENS-WORKFLOW-001 section 5), and this is a spec-only unit, so it"
+  say " leaves at step 3 - there is no implementation phase to follow."
+  say ""
+  say " Once it is merged:   gsp build ${hb_spec:-<the spec>}"
+  say "=================================================================="
+}
+
 # The constitution a recipe is handed in place of the house-rules block every
 # recipe used to carry verbatim: specs/constitution.md once the corpus has one
 # (roadmap step 2), README section 3 until then.
@@ -4468,6 +4561,155 @@ next_round() {   # next_round <pr>
   note "Override with GSP_ROUND=<n> if you know better."
   incident gh "next_round #$1" degraded "local high-water $local_high; github unreachable"
   echo $(( local_high + 1 ))
+}
+
+# ENS-GSP-CONT-001 FR-020: the five named run states, read off the files
+# the round left on disk. Not a new state machine - every one of these
+# files is already written by the mechanisms section 2 names - just the
+# one place the five words are spelled, so a message, a test and a
+# future reader take them from the same list.
+#
+# The tests are ordered by WHEN the file is written, newest first, so a
+# round that left more than one of them is named by its LAST state. The
+# two terminal dispositions come before VERDICT for a reason each: a
+# SUPERSEDED round's findings file is renamed out of the way (FR-023),
+# and a round can reach NOT_RUN with a `.md` still beside its trace -
+# `fix`'s own round file is the REVIEW round's verdict, and even on
+# `review` an earlier attempt's findings are deliberately left untouched
+# ("this round's earlier findings at $out are untouched").
+round_state() {   # round_state <pr> <round> -> one of FR-020's five
+  local b="$CACHE/pr$1-round$2"
+  if [[ -e $b.superseded ]]; then echo SUPERSEDED
+  elif [[ -e $b.failed.log || -e $b.fix.failed.log ]]; then echo NOT_RUN
+  elif [[ -e $b.md ]]; then echo VERDICT
+  elif [[ -e $b.raw.log || -e $b.fix.raw.log || -e $b.served ]]; then
+    echo RUNNING
+  else echo QUEUED
+  fi
+}
+
+# ENS-GSP-CONT-001 FR-024: the ONE disposition a round that reached
+# goose_run and produced no verdict - or, on `fix`, no confirmed push -
+# ends through, whichever of the four paths got there. Before this, the
+# schema path exited 5, the markdown path exited 1 for the textually
+# identical condition, and `fix`'s spent push post-condition had no
+# distinct handling at all, so a round that started and failed was
+# indistinguishable from a usage error. All four now write the round's
+# own trace, name the failure class and the number of attempts spent,
+# and exit through FR-025's 5.
+#
+# <log> is the round's `.failed.log`-equivalent: the file the markdown
+# path already writes, or the one `fix` gains. It is only ever appended
+# to, so FR-022's accumulated capture is not displaced by this header.
+round_not_run() {   # round_not_run <pr> <round> <class> <attempts> <log> <why>
+  local pr=$1 r=$2 ncls=$3 att=$4 log=$5 why=$6
+  {
+    printf '\n=== NOT_RUN round %s pr#%s at %s ===\n' \
+      "$r" "$pr" "$(date -Iseconds)"
+    printf 'class: %s\nattempts: %s\nwhy: %s\n' "$ncls" "$att" "$why"
+  } >> "$log" 2>/dev/null || true
+  incident round "round $r pr#$pr" not-run "class=$ncls attempts=$att"
+  note "round $r on #$pr is $(round_state "$pr" "$r"): $why"
+  note "  class: $ncls, after $att attempt(s) (GSP_NOTRUN_RETRIES)."
+  note "  Trace: $log"
+  note "  Nothing was handed on and no round was counted against FR-010's"
+  note "  cap. Re-run the same command when the upstream recovers."
+  exit 5
+}
+
+# ENS-GSP-CONT-001 FR-022: may this NOT_RUN class be retried, and does
+# the retry owe a park first? Answered in one place so the two call
+# sites - `review)`'s reviewer call and `fix)`'s pr-fix call - cannot
+# drift apart from each other or from the FR.
+#   rc 0 - retry now.
+#   rc 1 - do not retry; the round resolves NOT_RUN on this attempt.
+#   rc 2 - retry, but park on the provider first (a `quota` exhaustion
+#          where GSP_WAIT_MAX is non-zero).
+# A `quota` exhaustion under GSP_WAIT_MAX=0 - the bare `review`/`fix`
+# default (FR-020's QUEUED bound) - gets no retry at all: an attempt
+# fired with no wait would repeat the identical rejection the same quota
+# window just gave, which is no retry. The other four classes retry
+# immediately regardless of the budget, matching how classify_out's own
+# cases already step rungs with no added wait.
+notrun_retry_kind() {   # notrun_retry_kind <class> <attempt> <retries>
+  local ncls=$1 att=$2 retries=$3
+  (( att <= retries )) || return 1
+  case "$ncls" in
+    quota)
+      [[ ${GSP_WAIT_MAX:-0} =~ ^[0-9]+$ ]] || return 1
+      (( ${GSP_WAIT_MAX:-0} > 0 )) || return 1
+      return 2 ;;
+    timeout|context|action_limit|transient|local) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# ENS-GSP-CONT-001 FR-022: the retry budget, validated where it is read
+# rather than at each call site. Default 1 - provisional, OD-GSP-CONT-
+# 001-005 - and deliberately NOT GSP_RETRIES's same-rung default of 2:
+# that is a different layer of the same convention, and no post-#260
+# sample exists yet to size this one against it.
+notrun_retries() {
+  local n=${GSP_NOTRUN_RETRIES:-1}
+  [[ $n =~ ^[0-9]+$ ]] \
+    || die "GSP_NOTRUN_RETRIES must be a non-negative integer, not '$n'"
+  printf '%s' "$n"
+}
+
+# FR-022: one call site for review) and fix), parameterized by the
+# goose_run invocation, the capture file and the notes word; the
+# retry loop itself cannot differ between the two call sites.
+notrun_loop() {   # <label> <pr> <round> <capture> <fn>; sets notrun_att run_rc
+  local nl_label=$1 nl_pr=$2 nl_r=$3 nl_raw=$4 nl_fn=$5
+  local nl_max nl_row nl_cls nl_rk nl_pm
+  nl_max=$(notrun_retries)
+  notrun_att=0; run_rc=0
+  # The state is read BEFORE the capture file exists, which is the one
+  # instant QUEUED is still true: the truncation below is itself the
+  # first RUNNING fact on disk.
+  note "$nl_label round $nl_r on #$nl_pr:" \
+       "$(round_state "$nl_pr" "$nl_r") -> RUNNING"
+  : > "$nl_raw"
+  while :; do
+    notrun_att=$(( notrun_att + 1 ))
+    note "$nl_label round $nl_r on #$nl_pr: RUNNING" \
+         "(attempt $notrun_att/$(( nl_max + 1 )))"
+    run_rc=0
+    "$nl_fn" || run_rc=$?
+    # FR-021: the two sentinels FR-022 retries. Every other return - 0,
+    # the bare 1 `auth` and `fail` keep, and GOOSE_EMPTY_RC - is
+    # settled by the caller below this loop.
+    (( run_rc == GOOSE_NOTRUN_RC || run_rc == GOOSE_LOCAL_RC )) || break
+    nl_row=$(last_attempt_row "$nl_pr" "$nl_r")
+    nl_cls=${nl_row%%	*}
+    # FR-021: `local` never reaches the exhaustion branch - it returns
+    # its own sentinel from inside the ladder walk - so the sentinel,
+    # not the row, is what names it here.
+    (( run_rc == GOOSE_LOCAL_RC )) && nl_cls=local
+    [[ -n $nl_cls ]] || nl_cls=fail
+    nl_rk=0
+    notrun_retry_kind "$nl_cls" "$notrun_att" "$nl_max" || nl_rk=$?
+    (( nl_rk == 1 )) && break
+    # The rung the attempt row names - the same row the class came
+    # from, so the two cannot disagree about which rung was spent.
+    nl_pm=${nl_row#*	}
+    if (( nl_rk == 2 )); then
+      # FR-022: the park the existing wait_for_provider already is.
+      note "$nl_label round $nl_r on #$nl_pr: $nl_cls -" \
+           "parking before retry" \
+           "${nl_pm:+on $nl_pm} (GSP_WAIT_MAX=${GSP_WAIT_MAX:-0})"
+      wait_for_provider "${nl_pm%%/*}" "${nl_pm#*/}" \
+        "${GSP_WAIT_MAX:-0}" || true
+    else
+      # FR-022: a retry that reaches no provider is not a retry - the
+      # exhausted attempt left this rung's breaker open, so clear it or
+      # the retry logs `skip-cooldown` and spends itself on nothing.
+      [[ -n $nl_pm ]] && circuit_reset "${nl_pm%%/*}" "${nl_pm#*/}"
+      note "$nl_label round $nl_r on #$nl_pr: $nl_cls -" \
+           "retrying the same round immediately" \
+           "(attempt $(( notrun_att + 1 ))/$(( nl_max + 1 )))"
+    fi
+  done
 }
 
 # Did this round find anything genuinely NEW? Compares round N's finding titles
@@ -7673,6 +7915,16 @@ review_clone_sync() {   # review_clone_sync <pr>
   fi
   # Detached HEAD: there is no branch here for the reviewer to commit onto.
   git -C "$REVIEW" checkout -f --detach "refs/gsp/pr$pr" >&2
+  # ENS-GSP-CONT-001 FR-023: the head THIS round is reviewing, captured
+  # where FR-013's per-round fetch actually lands it. The posting-time
+  # check compares against this value and never refetches: a second read
+  # of the ref would answer "the head now", which is the other half of
+  # the comparison, not this one. A `rev-parse` that cannot answer
+  # leaves it empty, and an empty value is not a mismatch - an
+  # unanswerable head must not manufacture a SUPERSEDED claim, the same
+  # rule stale_review_state's own unknown return already follows.
+  REVIEW_SYNCED_HEAD=$(git -C "$REVIEW" rev-parse HEAD 2>/dev/null) \
+    || REVIEW_SYNCED_HEAD=""
   # FR-014: a branch far behind its base makes a reviewer judge a tree nobody
   # will ever merge. Fail fast, before the dependency bootstrap and before any
   # model call, and hand the author the two commands - in their OWN worktree,
@@ -9099,7 +9351,7 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   # once, and handed to goose_run: judging the finished round against a
   # number recomputed afterwards would judge it against a cap it never
   # ran under. $cap_since is the attribution floor for this round's own
-  # session - the per-PR flock above holds $REVIEW for the whole round,
+  # session - the per-PR flock (bin/gsp:1726) spans the whole round,
   # so "newest at that directory, created at or after this" is exact.
   CAP_PRERESOLVED=$(max_turns_resolve "$review_recipe")
   review_cap=${CAP_PRERESOLVED%%	*}
@@ -9111,17 +9363,52 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   # has been written.
   export GSP_ROUND_RECORD="$CACHE/pr$pr-round$r.served"
   rm -f "$GSP_ROUND_RECORD"
-  ( cd "$REVIEW" && GOOSE_SUBAGENT_MAX_TURNS=4 \
-      GSP_REVIEW_BRANCH="$review_branch" \
-      goose_run "$review_recipe" "${REVIEW_OVERRIDE[@]}" \
-      --params pr="$pr" --params repo="$REPO" --params round="$r" \
-      --params previous_reviewed_sha="${prev_sha:-none}" --params case_file="$case_file" \
-      --params constitution="$constitution" \
-      --params gates="$gates_blk" \
-      ${prior:+--params prior_findings="$prior"} \
-      ${reading:+--params reading="$reading"} ${decisions:+--params decisions="$decisions"} \
-      ${focus:+--params focus="$focus"} ) | tee "$raw" >&2
+  # ENS-GSP-CONT-001 FR-020/FR-022. The round leaves QUEUED here: the
+  # cap check (FR-010) passed long above, and the capture file
+  # notrun_loop truncates is the first on-disk fact that says a
+  # `goose_run` attempt started.
+  #
+  # FR-022: every argument below is resolved ABOVE the loop and none of
+  # it is recomputed, so the retried call reads the same case file,
+  # findings file and branch as the first. The loop itself, the
+  # accumulation and FR-021's two sentinels are notrun_loop's, shared
+  # with `fix)` rather than copied into it.
+  review_attempt() {
+    ( cd "$REVIEW" && GOOSE_SUBAGENT_MAX_TURNS=4 \
+        GSP_REVIEW_BRANCH="$review_branch" \
+        goose_run "$review_recipe" "${REVIEW_OVERRIDE[@]}" \
+        --params pr="$pr" --params repo="$REPO" --params round="$r" \
+        --params previous_reviewed_sha="${prev_sha:-none}" \
+        --params case_file="$case_file" \
+        --params constitution="$constitution" \
+        --params gates="$gates_blk" \
+        ${prior:+--params prior_findings="$prior"} \
+        ${reading:+--params reading="$reading"} \
+        ${decisions:+--params decisions="$decisions"} \
+        ${focus:+--params focus="$focus"} ) | tee -a "$raw" >&2
+  }
+  notrun_loop review "$pr" "$r" "$raw" review_attempt
   CAP_PRERESOLVED=""
+  # FR-025: 125 is goose_run's GOOSE_EMPTY_RC sentinel, preserved
+  # unchanged by FR-021 and still propagated from this round's own
+  # pipeline - the capture above only stopped `set -e` from doing the
+  # propagating, so this line does it explicitly.
+  if (( run_rc == GOOSE_EMPTY_RC )); then exit "$run_rc"; fi
+  # FR-024: every other non-zero is a round that REACHED goose_run and
+  # produced no verdict, the bare 1 `auth` and `fail` return included.
+  # Its caller maps that 1 onto this disposition rather than exiting
+  # through it - what those two classes do not get is FR-022's retry,
+  # not the record.
+  if (( run_rc != 0 )); then
+    notrun_row=$(last_attempt_row "$pr" "$r")
+    notrun_cls=${notrun_row%%	*}
+    (( run_rc == GOOSE_LOCAL_RC )) && notrun_cls=local
+    [[ -n $notrun_cls ]] || notrun_cls=fail
+    mv "$raw" "$CACHE/pr$pr-round$r.failed.log" 2>/dev/null || true
+    round_not_run "$pr" "$r" "$notrun_cls" "$notrun_att" \
+      "$CACHE/pr$pr-round$r.failed.log" \
+      "the reviewer never produced a verdict - every rung was spent"
+  fi
   tmp="$CACHE/pr$pr-round$r.partial"
   json_out="$CACHE/pr$pr-round$r.json"
   if _verdict_schema_recipe "$review_recipe"; then
@@ -9141,9 +9428,15 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
       keep=""
       [[ -r $out ]] \
         && keep=" (this round's earlier findings at $out are untouched)"
-      die5 "the reviewer produced no valid verdict JSON (FR-011).
-     Trace: $CACHE/pr$pr-round$r.failed.log$keep
-     Nothing was handed on. Re-run the same command when the upstream recovers."
+      # ENS-GSP-CONT-001 FR-024: the same NOT_RUN disposition and the
+      # same exit code the markdown path below and `fix)` now take. The
+      # code is unchanged - this path already exited 5 through `die5` -
+      # but the trace now names the failure class, which is
+      # ENS-GSP-VERD-001 FR-011's extraction-level one rather than any
+      # of classify_out's: the capture itself was `ok`.
+      round_not_run "$pr" "$r" "no verdict in an otherwise ok capture" \
+        "$notrun_att" "$CACHE/pr$pr-round$r.failed.log" \
+        "the reviewer produced no valid verdict JSON (FR-011).$keep"
     fi
     # FR-022: screen each BLOCKER/MAJOR's own citation before FR-012
     # reads the round. Advisory too: a diff gsp cannot read leaves the
@@ -9179,9 +9472,14 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
       keep=""
       [[ -r $out ]] \
         && keep=" (this round's earlier findings at $out are untouched)"
-      die "the reviewer produced no verdict - it died mid-run.
-     Trace: $CACHE/pr$pr-round$r.failed.log$keep
-     Nothing was handed on. Re-run the same command when the upstream recovers."
+      # ENS-GSP-CONT-001 FR-024. The textually identical condition to
+      # the schema path's above, and until this unit the one place it
+      # exited 1 - a round that started and failed, indistinguishable
+      # from a usage error. It keeps the trace file it already wrote and
+      # takes the one shared code.
+      round_not_run "$pr" "$r" "no verdict in an otherwise ok capture" \
+        "$notrun_att" "$CACHE/pr$pr-round$r.failed.log" \
+        "the reviewer produced no verdict - it died mid-run.$keep"
     fi
     mv "$tmp" "$out"
   fi
@@ -9224,8 +9522,44 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   # to the posting helper.
   insert_amendment_note "$out" "$(indep_provenance_line)"
   rm -f "$GSP_ROUND_RECORD"; unset GSP_ROUND_RECORD
+  # ENS-GSP-CONT-001 FR-023: the posting-time counterpart to
+  # stale_review_guard's existing consumption-time check. The head the
+  # review clone was synced to for THIS round was captured in
+  # review_clone_sync, where FR-013's per-round fetch landed it; this is
+  # the other half of the comparison, read once, here. A mismatch means
+  # the branch was pushed while the round ran, so the findings describe
+  # a tree that no longer exists: they are never posted, the case file
+  # is never rebuilt from them, and they are never silently discarded
+  # either - the findings file is RENAMED to `.superseded`, which both
+  # preserves it and takes it out of next_round's `.md` glob, the same
+  # non-counting convention a `.failed.log` already gets.
+  #
+  # Before the reviewed marker and the READY ack below, not after: a
+  # round that is not posted must not acknowledge a head it did not see.
+  # `rh` is this arm's own current-head read either way, so the guard
+  # costs no second `gh` call.
+  rh=$(current_head "$pr") || rh=""
+  if [[ -n $rh && -n ${REVIEW_SYNCED_HEAD:-} && $rh != "$REVIEW_SYNCED_HEAD" ]]
+  then
+    sup="$CACHE/pr$pr-round$r.superseded"
+    mv "$out" "$sup"
+    {
+      printf '\n<!-- gsp:superseded round=%s reviewed=%s head=%s -->\n' \
+        "$r" "$REVIEW_SYNCED_HEAD" "$rh"
+      printf 'This round reviewed %s. The PR head is now %s - it moved\n' \
+        "$REVIEW_SYNCED_HEAD" "$rh"
+      printf 'while the round ran, so nothing was posted (FR-023).\n'
+    } >> "$sup"
+    note "round $r on #$pr is $(round_state "$pr" "$r"): the head moved" \
+         "while it ran."
+    note "  reviewed: $REVIEW_SYNCED_HEAD"
+    note "  head now: $rh"
+    die8 "nothing was posted and no round was counted against FR-010's cap.
+     The findings are preserved, with both heads, at $sup
+     Next: gsp review $pr"
+  fi
   # The offline path reads this file, not GitHub, so it needs the same fact.
-  if rh=$(current_head "$pr") && [[ -n $rh ]]; then
+  if [[ -n $rh ]]; then
     printf '\n<!-- gsp:reviewed round=%s head=%s -->\n' "$r" "$rh" >> "$out"
     # ENS-GSP-AMEND-001 FR-004 (retro 2026-10-18). Every READY writes the
     # ack, not just the two loops. ready_ack_write was reached from `loop`
@@ -9682,13 +10016,53 @@ fix)
   # FR-034: past this line the writer is running, so a nonzero exit is a
   # round that started and then failed, never one that never started.
   note "$FIX_START_MARKER - the fix writer is running in $wt"
-  ( cd "$wt" && GSP_REVIEW_BRANCH="$fix_branch" \
-      goose_run pr-fix "${FIX_OVERRIDE[@]}" "${CL[@]}" \
-      --post-ref "$fix_branch" \
-      --params pr="$pr" --params round="$r" --params constitution="$(constitution_text)" \
-      --params repo="$REPO" --params case_file="$case_file" \
-      --params gates="$gates_blk" \
-      --params findings="$(cat "$ff")" )
+  # ENS-GSP-CONT-001 FR-022/FR-024. The second of the two call sites
+  # that can receive GOOSE_NOTRUN_RC. It runs the SAME loop `review)`
+  # runs - notrun_loop, parameterized by the invocation below, the
+  # capture file and the label - so the bounded retry, the accumulated
+  # capture and the attempt accounting cannot drift between the two.
+  #
+  # `fix` had no capture file at all before this unit, which is the
+  # whole of FR-024's "`fix)`'s push-post-condition gap": every rung
+  # failing the `push` post-condition classified as `transient`,
+  # exhausted the ladder and left the arm exiting 1 through `set -e`
+  # with nothing on disk to tell that from a usage error. The capture is
+  # kept on stdout as it always was AND teed to this file.
+  #
+  # The two large parameters are resolved ONCE, above the loop: FR-022's
+  # retry reads the same case file, findings file and branch as the
+  # first attempt, and re-reading them per attempt is how that stops
+  # being true.
+  fix_const=$(constitution_text)
+  fix_findings=$(cat "$ff")
+  fix_raw="$CACHE/pr$pr-round$r.fix.raw.log"
+  fix_attempt() {
+    ( cd "$wt" && GSP_REVIEW_BRANCH="$fix_branch" \
+        goose_run pr-fix "${FIX_OVERRIDE[@]}" "${CL[@]}" \
+        --post-ref "$fix_branch" \
+        --params pr="$pr" --params round="$r" \
+        --params constitution="$fix_const" \
+        --params repo="$REPO" --params case_file="$case_file" \
+        --params gates="$gates_blk" \
+        --params findings="$fix_findings" ) | tee -a "$fix_raw"
+  }
+  notrun_loop fix "$pr" "$r" "$fix_raw" fix_attempt
+  # FR-025: 125 stays 125 here exactly as it does on `review`.
+  if (( run_rc == GOOSE_EMPTY_RC )); then exit "$run_rc"; fi
+  # FR-024: no confirmed push after FR-022's retry is spent. The `push`
+  # post-condition is what goose_run already verified per rung, so this
+  # arm needs no second check of the branch - it needs the record the
+  # arm never kept.
+  if (( run_rc != 0 )); then
+    notrun_row=$(last_attempt_row "$pr" "$r")
+    notrun_cls=${notrun_row%%	*}
+    (( run_rc == GOOSE_LOCAL_RC )) && notrun_cls=local
+    [[ -n $notrun_cls ]] || notrun_cls=fail
+    mv "$fix_raw" "$CACHE/pr$pr-round$r.fix.failed.log" 2>/dev/null || true
+    round_not_run "$pr" "$r" "$notrun_cls" "$notrun_att" \
+      "$CACHE/pr$pr-round$r.fix.failed.log" \
+      "the fixer confirmed no push - every rung was spent"
+  fi
   # FR-002: the fixer has posted its round comment, so the dispositions it
   # recorded there are now readable. Rebuilding here is what turns
   # `F<n> - taken` into this PR's stable id going to `fixed` (FR-004).
@@ -9963,17 +10337,7 @@ define)
       # and the hand-off block. An unanswered verdict stops the lane at
       # exit 7 and the hand-off below is never printed.
       skeptic_gate define "$pr"
-      say ""
-      say "=================================================================="
-      say " Spec PR #$pr is clean after $i round(s)."
-      say "${spec:+ Document: $spec}"
-      say ""
-      say " OVER TO YOU: read it, then merge it yourself. Nothing here merges"
-      say " (ENS-WORKFLOW-001 section 5), and this is a spec-only unit, so it"
-      say " leaves at step 3 - there is no implementation phase to follow."
-      say ""
-      say " Once it is merged:   gsp build ${spec:-<the spec>}"
-      say "=================================================================="
+      handoff_banner "$pr" "${spec:-}" "$i"
       say "log: $LOG"
       exit 0
     fi
@@ -12764,9 +13128,9 @@ specloop)
     # ABOVE the is_decide break below, which used to swallow it - a
     # `READY - DECIDE` round broke out one line before the ack and left
     # the next round to pay for a full re-review of a tree that had
-    # already passed. Round 1 F1: and it reads verdict_is_ready, not the
-    # whole-file grep this PR replaced in `review)` - acking a tree the
-    # round did not pass is the same defect whichever call site does it.
+    # already passed. It reads verdict_is_ready, not the whole-file grep
+    # replaced in `review)` - acking a tree the round did not pass is
+    # the same defect whichever call site does it.
     sl_ready=0; sl_clear=0; sl_cg=""
     if verdict_is_ready "$ff"; then sl_ready=1; fi
     if (( sl_ready )); then
@@ -12782,7 +13146,10 @@ specloop)
         ready_ack_write "$pr" READY "$sl_head"
       fi
     fi
-    if is_decide "$ff"; then decide_packet "$pr" "$ff"; break; fi
+    # FR-025: `exit 3`, not `break` - a break fell out of this arm with
+    # no exit of its own, returning decide_packet's last `ls` status, 0
+    # when a record was written, which the same list spends on READY.
+    if is_decide "$ff"; then decide_packet "$pr" "$ff"; exit 3; fi
     if (( sl_ready )); then
       # FR-034: refuse, pending and unknown each replace the hand-off
       # below with their own outcome text, and no ack was written above.
@@ -12792,12 +13159,7 @@ specloop)
       fi
       # FR-022: after ready_ack_write above, before the hand-off block.
       skeptic_gate specloop "$pr"
-      say ""
-      say "=================================================================="
-      say " Spec PR #$pr is clean. Document: $spec"
-      say " OVER TO YOU: read it, then merge it yourself (section 5)."
-      say " Once merged:  gsp build $(basename "${spec%.md}")"
-      say "=================================================================="
+      handoff_banner "$pr" "$spec"
       exit 0
     fi
 
@@ -13168,6 +13530,32 @@ rather than fighting the shell over quotes.
 
 Findings and gate logs live in ~/.cache/gsp.
 
+EXIT CODES of gsp loop / specloop / review / fix (ENS-GSP-CONT-001
+FR-025). One list; nothing in these four commands may add a code to it.
+  0    a verdict was reached and posted or pushed; on loop/specloop,
+       READY or nothing left open to act on.                 all four
+  1    usage/argument error, before any round or push.        all four
+  2    a `gsp coverage` refusal; on specloop alone, also its own setup
+       halt (busy lock, bad checkpoint, wrong PR).            specloop
+  3    on loop/specloop, a round-3 DECIDE packet (open OWNER findings at
+       the cap); on review/fix, quota_lane_gate's spent-ladder refusal.
+       The two meanings are disjoint by command.
+  4    the per-PR round cap (FR-010) is spent.  review, fix-driving loop
+  5    NOT_RUN: no verdict - or, on fix, no confirmed push - after the
+       bounded retry is spent (FR-022/FR-024); GSP_NOTRUN_RETRIES in Env
+       below sizes it, provisionally.                review, fix, loop
+  6    a spec-freeze guard 1 or guard 2 refusal.     review, fix, specloop
+  7    the Skeptic's unresolved-verdict code.                     loop
+  8    SUPERSEDED: the PR head moved while the round ran (FR-023). The
+       findings are kept at pr<N>-round<R>.superseded, naming both
+       heads, and nothing was posted.  review, loop; specreview inherits
+  9    the lane-nest refusal: GSP_LANE is already set.         all four
+  125  goose_run's GOOSE_EMPTY_RC sentinel, propagated from the round's
+       own pipeline.                               review, fix, loop
+  126  goose_run's GOOSE_LOCAL_RC sentinel. FR-022 retries it at the
+       call site, so it reaches neither command's own exit: a retry that
+       succeeds is 0 and an exhausted one is 5.      not reachable there
+
 Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
 
      --- provider fallback (every model call goes through one ladder) ---
@@ -13470,6 +13858,13 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            convergence-scoped ADDRESSED/NOT-ADDRESSED
                            check (default 150, provisional per
                            OD-GSP-CONT-001-007; 0 = never scope a round)
+     GSP_NOTRUN_RETRIES=<n>    extra attempts a round gets at the SAME
+                           round number after a ladder exhaustion left no
+                           verdict, exit 5 above (default 1, provisional
+                           per OD-GSP-CONT-001-005 - watch `gsp fallbacks`
+                           and recalibrate it; 0 = no retry at all).
+                           `auth` and `fail` are never retried, nor is a
+                           `quota` exhaustion under GSP_WAIT_MAX=0
      GSP_CASE_ROUND_CAP_GRANT=<n>  ENS-GSP-CONT-001 FR-033: the owner's
                            narrow raise at the convergence stop, at most
                            2 rounds, raising whichever cap(s) that stop

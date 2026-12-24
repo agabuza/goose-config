@@ -1,0 +1,108 @@
+# ENS-GSP-CORPUS-001 FR-007: specs/state/queue.md and
+# specs/state/decisions.md are generated, and no pull request
+# regenerates or commits either one. Freshness is a property of main
+# alone: this workflow re-renders both files after a merge lands and
+# commits the result only when it differs from what is already there
+# (OD-GSP-CORPUS-001-004).
+#
+# ENS-GSP-GATES-001 FR-024's one named exception
+# (OD-GSP-GATES-001-005) is the `contents: write` on the single job
+# below: one job, one trigger - a push to main, so never a fork's code
+# and never a pull request's - and the two literal paths FR-007 names,
+# spelled out in the commit step rather than computed at run time. A
+# job added beside it does not inherit the exception.
+#
+# The commit is made with this job's own default GITHUB_TOKEN, which
+# GitHub does not let trigger a further workflow run, so this workflow
+# cannot re-trigger itself. A re-run would in any case render the same
+# bytes and commit nothing: the index whose sha the header stamps skips
+# specs/state/ (FR-008).
+name: state
+
+on:
+  # FR-024: nothing but a push to main. No pull-request trigger of
+  # either kind, no other branch, no tag and no path pattern, so this
+  # job never runs on a fork's code or on a pull request's.
+  push:
+    branches: [main]
+
+# FR-024: the file's own default stays read. Only the one job below
+# widens it, and only to contents: write.
+permissions:
+  contents: read
+
+# ENS-GSP-GATES-001 FR-025: grouped by workflow and ref, like the
+# gate. The expression is false on a push to main, so two merges in
+# quick succession queue rather than cancel each other - main's
+# history keeps one render per commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  regenerate:
+    # FR-024's one named exception, bounded to this one job.
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    # FR-025: one render is a single PR listing and two disk writes.
+    timeout-minutes: 10
+    steps:
+      # The whole history, not a shallow slice: this job pushes the
+      # commit it makes, and a shallow checkout is a poor thing to
+      # push from.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: render both generated files, commit only a difference
+        shell: bash
+        env:
+          # FR-007: agabuza/goose-config, read from the run itself.
+          GSP_REPO: ${{ github.repository }}
+          # FR-024: this job's own default token, and no other secret.
+          GH_TOKEN: ${{ github.token }}
+          # The install-drift banner would be the one fetch in here
+          # that the render does not need.
+          GSP_NO_DRIFT_CHECK: '1'
+        run: |
+          # tests/corpus extracts the block between the two markers
+          # below and drives it over a fixture checkout with a stubbed
+          # PR listing and a local origin, so the block reads only
+          # $PWD and $RUNNER_TEMP.
+          # --- state regenerate begin
+          # A runner carries no git identity of its own, and this job
+          # makes a commit, so it states one.
+          git config user.name 'gsp state'
+          git config user.email 'state@gsp.invalid'
+          # Each attempt renders against what main actually holds, not
+          # against the sha this run checked out. Two merges landing
+          # within a minute queue on this workflow's concurrency
+          # group, and the second run's checkout predates the first
+          # run's commit; re-rendering from main's tip makes the push
+          # a fast-forward instead of a conflict to resolve.
+          for attempt in 1 2 3; do
+            git fetch --quiet origin main
+            git reset --quiet --hard origin/main
+            GSP_MAIN="$PWD" \
+            GSP_SPEC_INDEX="$PWD/libexec/gsp-spec-index" \
+            GSP_CACHE="${RUNNER_TEMP:-/tmp}/gsp-cache" \
+              bash bin/gsp state write specs/state >/dev/null
+            # FR-024: the two paths, literally, in the one place this
+            # job can touch anything at all.
+            git add -- specs/state/queue.md specs/state/decisions.md
+            if git diff --cached --quiet; then
+              echo "the committed render is current - nothing to do"
+              exit 0
+            fi
+            git commit -q -m 'Regenerate the generated state files' \
+              -- specs/state/queue.md specs/state/decisions.md
+            if git push origin HEAD:main; then
+              echo "committed and landed a fresh render"
+              exit 0
+            fi
+            echo "push rejected on attempt $attempt - main moved" >&2
+          done
+          echo "could not land a fresh render in three attempts" >&2
+          exit 1
+          # --- state regenerate end
