@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.19
+**Version:** 1.0.20
 
 ## 0. Decisions
 
@@ -1381,10 +1381,10 @@ living in `bin/gsp` or `libexec/gsp-case`, never inside
 `libexec/gsp-observe` itself — is the single place that reads a pull
 request's checks and decides whether a clean READY may be declared for
 the head it is given. It never derives its own head: every call site
-below hands it one — four of the five from a capture they already
-make, `build)` from a capture this requirement adds — so the checks
-read and whatever READY action follows it are always about one head,
-never two.
+below hands it one — four of the six from a capture they already
+make, `build)` and `feature)` from a capture this requirement adds —
+so the checks read and whatever READY action follows it are always
+about one head, never two.
 
 `checks_gate` extends the one field `current_head` (bin/gsp:4038)
 already requests — `gh pr view <pr> --repo "$REPO" --json
@@ -1443,11 +1443,16 @@ exactly as it does today; `unknown` reports the literal string
 READY. "checks unknown" is deliberately not `READY`-prefixed, unlike
 the pending outcome's own string, so the owner reading any one of
 these call sites' output cannot mistake "still running" for "could
-not tell."
+not tell." `feature)` has no READY declaration of its own to gate —
+it hands off to `ready)` as a subprocess — so for it these same four
+outcomes gate its own completion line instead: `refuse`/`pending`/
+`unknown` replace that line with the same outcome text named above,
+and only `clear` leaves it printed as today.
 
-Five call sites declare or acknowledge READY. Each already captures a
-head for a purpose it already has, and each calls `checks_gate` with
-that head before acting:
+Six call sites declare or acknowledge READY, or — for `feature)`
+alone — report completion. Each already captures a head for a purpose
+it already has, and each calls `checks_gate` with that head before
+acting:
 
 - `ready)`, before it renders a clean READY (bin/gsp:12178-12259),
   against the head `current_head` captures immediately after
@@ -1476,6 +1481,16 @@ that head before acting:
   `ready_ack_write "$pr" READY "$(head_of "$br")"`), never stored;
   this requirement captures it once into a variable and reuses it the
   same way, for this read and that argument.
+- `feature)`, before it reports completion for the implementation PR
+  it opened (bin/gsp:11272-11274), against a head captured for this
+  call — that block holds no head capture of its own today (issue
+  #181). It already runs `"$0" ready "$ipr"` as a subprocess one line
+  above (bin/gsp:11270), which reaches the `ready)` site above in its
+  own right, but discards that subprocess's exit code (`|| true`) and
+  prints its own completion line regardless of what it found; this
+  requirement's capture and `checks_gate` call are `feature`'s own,
+  gating that completion line directly rather than inferring an
+  outcome from the subprocess's text.
 
 This list names the places; it does not re-describe the capture-head,
 read-checks, branch sequence for each one, and a citation of today's
@@ -1514,7 +1529,14 @@ runs the clean READY path byte-for-byte as today; on unknown, prints
 "checks unknown" and writes no `ready_ack_write`. A sixth fixture runs
 `ready)` twice, once with `GSP_SKEPTIC=on` and once `=off`, both
 against the same refuse-outcome stub, and asserts both runs refuse
-identically.
+identically. A seventh fixture is `feature)`'s own: against the head
+it captures for its completion line, a failing check (the same
+refuse-outcome stub as fixture (1)) asserts `feature` prints no
+`=== done ===` line at all, naming the failing conclusion and its
+count in its place — the gate acting on `feature`'s completion text
+the same way it acts on a READY declaration at the other five sites,
+closing issue #181's gap directly rather than by a bare assertion
+that `checks_gate` was called somewhere in `feature`'s path.
 
 ## 5. Non-goals
 
@@ -1795,16 +1817,21 @@ This specification is satisfied when:
     pair (`n` <= 2) can raise it, writing a `round-cap`/
     `convergence-grant` incident row distinct from FR-015's `override`
     row (FR-033, OD-GSP-CONT-001-006).
-24. One shared `checks_gate` fixture set covers all five call sites
-    (`ready`, `review`, `build`, `loop`, `specloop`): a failing check
-    at the reviewed head refuses the clean READY from every one of
-    them alike, per FR-034's own outcome text; a check
+24. One shared `checks_gate` fixture set covers all five original call
+    sites (`ready`, `review`, `build`, `loop`, `specloop`): a failing
+    check at the reviewed head refuses the clean READY from every one
+    of them alike, per FR-034's own outcome text; a check
     still running reports "READY, checks pending" and writes no
     ready-ack from any of them; no checks configured leaves all five
     unaffected; a `gh` read that fails, or returns a head other than
     the one captured, reports "checks unknown" from any of them,
     never "READY, checks pending" and never a clean READY; and the
-    same four outcomes hold whether `GSP_SKEPTIC` is `on` or `off`
-    (FR-034).
+    same four outcomes hold whether `GSP_SKEPTIC` is `on` or `off`. A
+    sixth call site, `feature)`, is added by this amendment (issue
+    #181): one fixture asserts a failing check at the head `feature`
+    captures prints no `=== done ===` completion line, naming the
+    failing conclusion and its count in its place — the same refuse
+    outcome the other five already assert, read off `feature`'s own
+    completion text rather than a READY declaration (FR-034).
 
-**History:** see specs/changes/, newest v1.0.19
+**History:** see specs/changes/, newest v1.0.20
