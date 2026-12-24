@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.22
+**Version:** 1.0.23
 
 ## 0. Decisions
 
@@ -1538,10 +1538,11 @@ text the same way it acts on a READY declaration at the other five
 sites, closing issue #181's gap directly rather than by a bare
 assertion that `checks_gate` was called somewhere in `feature`'s
 path. An eighth fixture covers `feature)`'s other three outcomes
-against the same stubs fixtures (2), (4) and (6) use, asserting the
-same three outcome strings the second set above asserts — on
-`feature`'s own completion line, in place of `=== done ===`, rather
-than inferred from `ready`'s subprocess output.
+against the same stubs fixtures (2), (4) and (6) use: on pending and
+on unknown, FR-034's own outcome text for that outcome replaces
+`feature`'s `=== done ===` line; on clear, that line prints as today
+— each read off `feature`'s own printed line, rather than inferred
+from `ready`'s subprocess output.
 
 ## 5. Non-goals
 
@@ -1835,8 +1836,8 @@ This specification is satisfied when:
     sixth call site, `feature)`, is added by this amendment (issue
     #181): two fixtures assert all four outcomes at the head
     `feature` captures, read off `feature`'s own completion line
-    rather than a READY declaration — refuse prints no `=== done ===`
-    line, per FR-034's own outcome text, and pending, clear and
-    unknown substitute that line the same way (FR-034).
+    rather than a READY declaration — refuse, pending and unknown
+    each replace that line with FR-034's own outcome text, and clear
+    leaves it printed as today (FR-034).
 
-**History:** see specs/changes/, newest v1.0.22
+**History:** see specs/changes/, newest v1.0.23
