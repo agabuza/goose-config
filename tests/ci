@@ -17,16 +17,23 @@
 #
 # Uses $tmp, $repo, fail() and ok() from tests/run.
 
-CI="$tmp/ci"; mkdir -p "$CI"
+CI="$tmp/ci"; mkdir -p "$CI/orig"
 WFD="$repo/.github/workflows"
 WF="$WFD/gate.yml"
+# ENS-GSP-CORPUS-001 FR-007's two workflows, which FR-024's one named
+# exception is about: the post-merge job that commits the two
+# generated state files, and the weekly read-only drift job.
+WFS="$WFD/state.yml"
+WFDR="$WFD/state-drift.yml"
 CK="$CI/check.py"
 
 [[ -d $WFD ]] || fail "FR-022 $WFD does not exist"
 [[ -r $WF ]] || fail "FR-022 $WF does not exist"; ok
-# the snapshot FR-028's last case compares against: no fault
-# below may reach the tracked file
-cp "$WF" "$CI/gate.yml.orig"
+[[ -r $WFS ]] || fail "FR-024 $WFS does not exist"; ok
+[[ -r $WFDR ]] || fail "FR-024 $WFDR does not exist"; ok
+# the snapshot FR-028's last case compares against: no fault below may
+# reach any tracked workflow file
+cp "$WFD"/*.yml "$CI/orig/"
 
 cat > "$CK" <<'PY'
 """One requirement of ENS-GSP-GATES-001 §4.9 per mode.
@@ -58,6 +65,16 @@ PACKAGES = ("python3-yaml",)
 ENTRIES = ("bash", "git", "python3", "yaml", "flock", "timeout",
            "mktemp", "stat", "date", "find", "xargs", "grep", "sed",
            "awk")
+# FR-024's one named exception (OD-GSP-GATES-001-005): the two
+# generated files ENS-GSP-CORPUS-001 FR-007 names, and the only paths
+# the one writing job may stage. Spelled out here because the check is
+# that the workflow spells them out too, literally.
+STATE_PATHS = ("specs/state/decisions.md", "specs/state/queue.md")
+# FR-024: the only two values an env key ending TOKEN or KEY may hold -
+# a job's own default GITHUB_TOKEN, under either spelling GitHub gives
+# it. The `secrets.` spelling is itself allowed only inside the one
+# excepted job, which the `secrets\.` scan below enforces separately.
+DEFAULT_TOKEN = ("${{ github.token }}", "${{ secrets.GITHUB_TOKEN }}")
 
 
 def die(msg):
@@ -117,10 +134,122 @@ def step_text(step):
 
 
 def bad_env(env, where):
-    for key in (env or {}):
+    for key, val in (env or {}).items():
         up = str(key).upper()
-        if up.endswith("TOKEN") or up.endswith("KEY"):
-            die("%s declares the env key %s" % (where, key))
+        if not (up.endswith("TOKEN") or up.endswith("KEY")):
+            continue
+        # FR-024: "no env: entry whose name ends TOKEN or KEY besides
+        # that default" - the job's own GITHUB_TOKEN, and nothing else.
+        if str(val).strip() in DEFAULT_TOKEN:
+            continue
+        die("%s declares the env key %s" % (where, key))
+
+
+def dump(obj):
+    return yaml.safe_dump(obj, default_flow_style=False, sort_keys=True)
+
+
+def folded(run):
+    """A step's run: lines, comments dropped, continuations folded in.
+
+    FR-024's path check reads one `git add` or `git commit` command at
+    a time, and a command written across continuation lines is still
+    one command.
+    """
+    out, buf = [], ""
+    for line in (run or "").splitlines():
+        if not buf and line.strip().startswith("#"):
+            continue
+        buf += line
+        if buf.rstrip().endswith("\\"):
+            buf = buf.rstrip()[:-1] + " "
+            continue
+        out.append(buf)
+        buf = ""
+    if buf:
+        out.append(buf)
+    return out
+
+
+def exception_job():
+    """FR-024's one named exception: the single job that commits.
+
+    The one job, in any workflow under the directory, that declares a
+    `permissions:` of its own. Dies unless there is exactly one and it
+    holds `contents: write` and nothing broader, so a second writing
+    job - including one added beside this one in the same file - never
+    inherits the exception.
+    """
+    found = []
+    for path in files():
+        base = os.path.basename(path)
+        doc = load(path)
+        for jid, job in jobs_of(doc, base).items():
+            if "permissions" in job:
+                found.append((base, doc, jid, job))
+    if len(found) != 1:
+        die("%d jobs declare their own permissions: %s"
+            % (len(found), ["%s %s" % (b, j) for b, _d, j, _o in found]))
+    base, doc, jid, job = found[0]
+    if job["permissions"] != {"contents": "write"}:
+        die("%s job %s declares permissions %r, not {contents: write}"
+            % (base, jid, job["permissions"]))
+    return base, doc, jid, job
+
+
+def exception_trigger(base, doc):
+    """That job's on: names nothing but a push to main."""
+    trig = on_of(doc)
+    if not isinstance(trig, dict):
+        die("%s on: is %r, not a mapping" % (base, trig))
+    extra = sorted(k for k in trig if k != "push")
+    if extra:
+        die("%s triggers the writing job on %s beside push"
+            % (base, extra))
+    push = trig.get("push")
+    if not isinstance(push, dict):
+        die("%s push: is %r, not a mapping" % (base, push))
+    if push.get("branches") != ["main"]:
+        die("%s push.branches is %r, not ['main']"
+            % (base, push.get("branches")))
+    over = sorted(set(push) - {"branches"})
+    if over:
+        die("%s push carries more than branches: %s" % (base, over))
+
+
+def exception_paths(base, jid, job):
+    """That job's commit step names the two FR-007 paths, literally."""
+    steps = [s for s in steps_of(job)
+             if re.search(r"(?<![\w-])git\s+add(?![\w-])",
+                          s.get("run") or "")]
+    if len(steps) != 1:
+        die("%s job %s has %d steps running git add"
+            % (base, jid, len(steps)))
+    cmds = [l for l in folded(steps[0].get("run"))
+            if re.search(r"(?<![\w-])git(?![\w-])", l)
+            and re.search(r"(?<![\w-])(add|commit)(?![\w-])", l)]
+    if not cmds:
+        die("%s job %s stages nothing" % (base, jid))
+    named, loose = set(), []
+    for line in cmds:
+        if re.search(r"(?<![\w-])add\s+(-A|--all|\.)(\s|$)", line):
+            die("%s job %s stages with a blanket git add" % (base, jid))
+        parts = line.split(" -- ", 1)
+        if len(parts) != 2:
+            die("%s job %s runs `%s` with no `--` path list"
+                % (base, jid, line.strip()))
+        for tok in parts[1].split():
+            t = tok.strip("'\"")
+            if "$" in t or "`" in t or [c for c in "*?[]" if c in t]:
+                loose.append(t)
+            else:
+                named.add(t)
+    if loose:
+        die("%s job %s stages a computed or globbed path: %s"
+            % (base, jid, loose))
+    if named != set(STATE_PATHS):
+        die("%s job %s stages %s, not the two FR-007 paths %s"
+            % (base, jid, sorted(named), list(STATE_PATHS)))
 
 
 def gate_step():
@@ -227,12 +356,14 @@ def fr023():
 
 
 def fr024():
+    # The exception first, so everything after it knows which one job
+    # is allowed to be different, and why.
+    xbase, xdoc, xjid, xjob = exception_job()
+    exception_trigger(xbase, xdoc)
+    exception_paths(xbase, xjid, xjob)
     for path in files():
         base = os.path.basename(path)
-        text = raw(path)
-        if re.search(r"secrets\s*\.", text):
-            die("%s references secrets." % base)
-        if "pull_request_target" in text:
+        if "pull_request_target" in raw(path):
             die("%s names pull_request_target" % base)
         doc = load(path)
         perms = doc.get("permissions")
@@ -240,11 +371,22 @@ def fr024():
             die("%s top-level permissions is %r, not {contents: read}"
                 % (base, perms))
         bad_env(doc.get("env"), "%s top level" % base)
+        # Everything in the file that is not a job: no secret reaches
+        # a trigger, a concurrency group or a workflow-level env.
+        outside = dict((k, v) for k, v in doc.items() if k != "jobs")
+        if re.search(r"secrets\s*\.", dump(outside)):
+            die("%s references secrets. outside a job" % base)
         for jid, job in jobs_of(doc, base).items():
-            if "permissions" in job:
+            mine = (base == xbase and jid == xjid)
+            if "permissions" in job and not mine:
                 die("%s job %s declares its own permissions"
                     % (base, jid))
             bad_env(job.get("env"), "%s job %s" % (base, jid))
+            # FR-024: no step outside the one excepted job may so much
+            # as name `secrets.`; inside it, the default GITHUB_TOKEN
+            # is the one secret it may name.
+            if not mine and re.search(r"secrets\s*\.", dump(job)):
+                die("%s job %s references secrets." % (base, jid))
             for step in steps_of(job):
                 bad_env(step.get("env"),
                         "%s job %s step" % (base, jid))
@@ -372,15 +514,21 @@ PY
 # directory unless another is named.
 cck() { python3 "$CK" "$1" "${2:-$WFD}"; }
 
-# cifault <name> [sed args...]: a workflows directory under $tmp
-# holding a copy of the tracked gate.yml with a fault injected. The
-# tracked file is never written (FR-028).
+# cifault <name> [-f <file>] [sed args...]: a workflows directory under
+# $tmp holding a copy of every tracked workflow file, with a fault
+# injected into one of them - gate.yml unless -f names another. The
+# whole directory is copied because FR-024's and FR-025's checks
+# iterate it (FR-028), and FR-024's one named exception lives in
+# state.yml: a directory holding gate.yml alone would fail every
+# FR-024 case for the wrong reason. The tracked files are never
+# written.
 cifault() {
-  local n=$1; shift
+  local n=$1 f=$WF; shift
+  if [[ ${1:-} == -f ]]; then f=$WFD/$2; shift 2; fi
   local d="$CI/f-$n"
   rm -rf "$d"; mkdir -p "$d"
-  if [[ $# -gt 0 ]]; then sed "$@" "$WF" > "$d/gate.yml"
-  else cp "$WF" "$d/gate.yml"; fi
+  cp "$WFD"/*.yml "$d/"
+  if [[ $# -gt 0 ]]; then sed "$@" "$f" > "$d/${f##*/}"; fi
   printf '%s\n' "$d"
 }
 
@@ -468,6 +616,75 @@ cck FR-024 "$d" >/dev/null 2>&1 \
 d=$(cifault fr024d -e 's#^  contents: read$#  contents: write#')
 cck FR-024 "$d" >/dev/null 2>&1 \
   && fail "FR-024 accepts contents: write"; ok
+
+# --- FR-024: the one named exception, guarded against widening -----
+# OD-GSP-GATES-001-005 bounds the exception to one job, one trigger and
+# two literal paths. These three cases are the three the requirement
+# names, each against a fault injected into a copy of the
+# state-regeneration workflow - the tracked file is never written.
+#
+# 1. any job other than that one declaring contents: write or broader.
+# A job added beside the excepted one in its own file does not inherit
+# the exception merely by sitting there.
+d=$(cifault fr024e)
+cat >> "$d/state.yml" <<'YML'
+
+  beside:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo beside
+        shell: bash
+YML
+cck FR-024 "$d" >/dev/null 2>&1 \
+  && fail "FR-024 accepts a second writing job beside the exception"; ok
+# nor in another file
+d=$(cifault fr024f -f state-drift.yml \
+      -e 's#^    runs-on: ubuntu-latest$#\
+    permissions:\n      contents: write\n    runs-on: ubuntu-latest#')
+cck FR-024 "$d" >/dev/null 2>&1 \
+  && fail "FR-024 accepts a writing job in a second workflow"; ok
+# and not a broader permission on the excepted job itself
+d=$(cifault fr024g -f state.yml \
+      -e 's#^      contents: write$#\
+      contents: write\n      actions: write#')
+cck FR-024 "$d" >/dev/null 2>&1 \
+  && fail "FR-024 accepts a broader permission on the writing job"; ok
+
+# 2. that job's on: naming anything but push to main - a second
+# trigger, a second branch, or a path pattern beside it.
+d=$(cifault fr024h -f state.yml \
+      -e 's#^  push:$#  pull_request:\n  push:#')
+cck FR-024 "$d" >/dev/null 2>&1 \
+  && fail "FR-024 accepts a pull_request trigger on the writing job"; ok
+d=$(cifault fr024i -f state.yml \
+      -e 's#^    branches: \[main\]$#    branches: [main, dev]#')
+cck FR-024 "$d" >/dev/null 2>&1 \
+  && fail "FR-024 accepts a second branch on the writing job"; ok
+d=$(cifault fr024j -f state.yml \
+      -e 's#^    branches: \[main\]$#\
+    branches: [main]\n    paths: ["specs/**"]#')
+cck FR-024 "$d" >/dev/null 2>&1 \
+  && fail "FR-024 accepts a path pattern on the writing job"; ok
+
+# 3. that job's commit step naming a path other than the two FR-007
+# names - a glob, an added third path, or a computed variable.
+add='git add -- specs/state/queue.md specs/state/decisions.md'
+d=$(cifault fr024k -f state.yml -e "s#$add#git add -- specs/state/*.md#")
+cck FR-024 "$d" >/dev/null 2>&1 \
+  && fail "FR-024 accepts a glob in the commit step"; ok
+d=$(cifault fr024l -f state.yml -e "s#$add#$add README.md#")
+cck FR-024 "$d" >/dev/null 2>&1 \
+  && fail "FR-024 accepts a third path in the commit step"; ok
+d=$(cifault fr024m -f state.yml -e "s#$add#git add -- \$FILES#")
+cck FR-024 "$d" >/dev/null 2>&1 \
+  && fail "FR-024 accepts a computed path in the commit step"; ok
+d=$(cifault fr024n -f state.yml -e "s#$add#git add -A#")
+cck FR-024 "$d" >/dev/null 2>&1 \
+  && fail "FR-024 accepts git add -A in the commit step"; ok
+unset add
 
 # --- FR-025: the budget and the concurrency rule -------------------
 cck FR-025 || fail "FR-025 $(cck FR-025)"; ok
@@ -564,16 +781,23 @@ for f in FR-022 FR-023 FR-024 FR-025 FR-026 FR-027; do
 done; ok
 cck FR-030 >/dev/null 2>&1 \
   && fail "FR-028 the checker accepted an unknown mode"; ok
-# every fault above was applied to a copy under $tmp: the tracked file
-# is byte-identical to the snapshot taken before the first case
-cmp -s "$WF" "$CI/gate.yml.orig" \
-  || fail "FR-028 a fault case wrote the tracked workflow"; ok
+# every fault above was applied to a copy under $tmp: every tracked
+# workflow file is byte-identical to the snapshot taken before the
+# first case
+for f in "$WFD"/*.yml; do
+  cmp -s "$f" "$CI/orig/${f##*/}" \
+    || fail "FR-028 a fault case wrote the tracked ${f##*/}"
+done; ok
+[[ $(ls -1 "$WFD"/*.yml | wc -l) -eq $(ls -1 "$CI/orig" | wc -l) ]] \
+  || fail "FR-028 a fault case added or removed a tracked workflow"; ok
 
-# --- §7.11: the two files §4.9 adds are data, mode 644 -------------
+# --- §7.11: every file §4.9 and FR-007 add are data, mode 644 ------
 m=$(stat -c '%a' "$repo/tests/ci")
 [[ $m == 644 ]] || fail "§7.11 tests/ci is mode $m, not 644"; ok
-m=$(stat -c '%a' "$WF")
-[[ $m == 644 ]] || fail "§7.11 gate.yml is mode $m, not 644"; ok
+for f in "$WFD"/*.yml; do
+  m=$(stat -c '%a' "$f")
+  [[ $m == 644 ]] || fail "§7.11 ${f##*/} is mode $m, not 644"
+done; ok
 
 # --- FR-029: the gate skips nothing silently -----------------------
 # The one condition FR-029 names: tests/continuity's §7.6 comparison
@@ -679,4 +903,4 @@ unset cfgmain cfgid cfgmail ident k v i
 
 rm -rf "$CI"/f-*
 unset -f cck cifault
-unset CI WFD WF CK d m
+unset CI WFD WF WFS WFDR CK d m f
