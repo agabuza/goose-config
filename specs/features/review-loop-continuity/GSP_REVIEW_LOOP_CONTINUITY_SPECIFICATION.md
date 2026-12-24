@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.14
+**Version:** 1.0.15
 
 ## 0. Decisions
 
@@ -1374,82 +1374,113 @@ churn cap are raised by 2, the round proceeds, and exactly one
 
 | ID | Requirement |
 |---|---|
-| **FR-034** | `ready`, `build`/`loop`, `specloop` read checks before READY. |
+| **FR-034** | One shared function gates `ready`/`review`/`build`/`loop`/`specloop`. |
 
-**FR-034.** Before `ready)` renders a clean READY (bin/gsp:12178-12259),
-before `review)`'s own unconditional ack write (bin/gsp:9180-9182) —
-reached every time `build)` (bin/gsp:10259) and `loop)`
-(bin/gsp:12771) call `"$0" review "$pr"` internally each round, before
-either command's own READY declaration runs — writes
-`ready_ack_write ... READY`, before `build)`'s and `loop)`'s own READY
-declarations (bin/gsp:10273-10282, 12775-12780), and before
-`specloop)`'s (bin/gsp:12656-12670) call `ready_ack_write ... READY`
-and print it, each reads the pull request's `statusCheckRollup` at the
-one head already in hand at that point — `ready)`'s own and
-`review)`'s own, the `$rh` captured by a `current_head` call placed
-immediately after `stale_review_guard` (bin/gsp:12204) and run
-unconditionally — not only inside the `skeptic_on` branch that
-captures it today (bin/gsp:12209-12210) — or inside `review)`'s own
-post-round block (bin/gsp:9168), and `build)`/`loop)`/`specloop)`'s
-own `head_of "$br"` — captured once into a variable before this read,
-with `bin/gsp:12658` and `bin/gsp:12775`'s own `ready_ack_write` calls
-changed from their current fresh `head_of "$br"` / `head_of "$lp_br"`
-argument to that same captured variable, so the ack and the checks
-read are never about two different heads. The `gh pr view` call's own
-returned `headRefOid`
-is compared against that captured head; a mismatch reports "checks
-unknown" rather than trusting a rollup for a commit none of these
-blocks actually reviewed.
+**FR-034.** One function — `checks_gate(pr, head)` or equivalent,
+living in `bin/gsp` or `libexec/gsp-case`, never inside
+`libexec/gsp-observe` itself — is the single place that reads a pull
+request's checks and decides whether a clean READY may be declared for
+the head it is given. It never derives its own head: every call site
+below captures one first, for a purpose it already has, and hands that
+same value to `checks_gate`, so the checks read and whatever READY
+action follows it are always about one head, never two.
 
-The read extends the one field `current_head` (bin/gsp:4038) already
-requests — `gh pr view <pr> --repo "$REPO" --json
-headRefOid,statusCheckRollup` — and reduces the rollup through
-`libexec/gsp-observe`'s own `checks_of` (ENS-GSP-OBS-001's per-check
-`conclusion`-or-`status` count), taken as a shared helper rather than
-written a second time: this requirement adds the READY-gating decision
-below on top of that one existing reducer; it does not add a second,
-independent parser of the same field. OBS-001's own FR-009 ("nothing it
-does can change the lane") is unchanged by this reuse — this call site
-is `ready`/`build`/`loop`/`specloop`'s own, never OBS-001's `observe`
-arm, and the gating decision is this requirement's own, never OBS-001's.
+`checks_gate` extends the one field `current_head` (bin/gsp:4038)
+already requests — `gh pr view <pr> --repo "$REPO" --json
+headRefOid,statusCheckRollup` — and reduces the returned rollup
+through `libexec/gsp-observe`'s own `checks_of` (ENS-GSP-OBS-001's
+per-check `conclusion`-or-`status` count), taken as a shared helper for
+that reduction alone, not written a second time. OBS-001's own FR-009
+("nothing it does can change the lane") is unchanged by this reuse:
+the gating decision below is `checks_gate`'s own, taken on top of the
+reused reducer, never inside OBS-001's `observe` arm. `checks_gate`
+also compares the call's own returned `headRefOid` against the head it
+was given; a mismatch folds into the fourth outcome below — a rollup
+for a commit none of these call sites actually reviewed is never
+trusted.
 
 Four outcomes, from the counts' own keys:
 - A `by_conclusion` key naming `FAILURE`, `CANCELLED`, `TIMED_OUT`,
-  `ACTION_REQUIRED` or `STARTUP_FAILURE` refuses the clean READY,
-  naming the failing conclusion and its count (e.g. `FAILURE: 2`) in
-  the refusal — `checks_of`'s own counts carry no per-check name.
+  `ACTION_REQUIRED` or `STARTUP_FAILURE`: **refuse**, naming the
+  failing conclusion and its count (e.g. `FAILURE: 2`) — `checks_of`'s
+  own counts carry no per-check name.
 - No key above fires, but at least one rollup entry carries no
   `conclusion` yet (an in-progress `status` such as `QUEUED` or
-  `IN_PROGRESS`): reports the literal string "READY, checks pending"
-  in place of the clean READY, in `ready)`'s own render and in
-  `build)`/`loop)`/`specloop)`'s own printed line alike, and skips the
-  round's `ready_ack_write` — a later call sees the PR as still open,
-  not already acknowledged.
+  `IN_PROGRESS`): **pending**.
 - `statusCheckRollup` is empty or absent (no checks configured):
-  unaffected — the clean READY proceeds exactly as it does today.
+  **clear**.
 - The `gh pr view` call itself fails (non-zero exit, timeout,
-  unparseable JSON), or succeeds but returns a `headRefOid` that no
-  longer matches the head captured before the call (a push landed
-  between the capture and this read): reports the literal string
-  "checks unknown" — never "READY, checks pending" and never the
-  clean READY. This string is deliberately not `READY`-prefixed,
-  unlike the pending case's, so the owner reading `ready`'s output or
-  `build`/`loop`/`specloop`'s own text cannot mistake "still running"
-  for "could not tell."
-*Acceptance:* four fixtures, each stubbing the `gh pr view ... --json
-headRefOid,statusCheckRollup` call in place of a real one. (1) A
-rollup with one `FAILURE` conclusion: `ready <pr>` reports the refusal
-naming `FAILURE: 1`, and a `build`/`loop`/`specloop` fixture reaching
-this point writes no `ready_ack_write` and prints no "READY" text.
-(2) A rollup with one entry carrying `status: IN_PROGRESS` and no
-`conclusion`: the literal string "READY, checks pending" appears in
-`ready`'s render and in `build`/`loop`/`specloop`'s own text, and no
-ready-ack is written. (3) An empty `statusCheckRollup` array: the
-clean READY path runs byte-for-byte as it does today, with no new
-text and no new ack behaviour. (4) The stub itself exits non-zero, or
-returns a `headRefOid` differing from the captured head:
-the literal string "checks unknown" appears, distinct from fixture
-(2)'s string, and no clean READY and no ready-ack results.
+  unparseable JSON), or its `headRefOid` does not match the head it
+  was given (a push landed between the capture and the read):
+  **unknown**.
+
+Every call site acts on `checks_gate`'s outcome the same way, in its
+own render or printed line: `refuse` refuses the clean READY, naming
+the failing conclusion and its count, and writes no READY declaration
+or acknowledgement; `pending` reports the literal string "READY,
+checks pending" in place of the clean READY and skips that round's
+READY declaration or acknowledgement entirely, so a later call still
+sees the PR as open, not already acknowledged; `clear` changes
+nothing — the clean READY proceeds exactly as it does today; `unknown`
+reports the literal string "checks unknown" — never "READY, checks
+pending" and never a clean READY. "checks unknown" is deliberately not
+`READY`-prefixed, unlike the pending outcome's own string, so the
+owner reading any one of these call sites' output cannot mistake
+"still running" for "could not tell."
+
+Five call sites declare or acknowledge READY. Each already captures a
+head for a purpose it already has, and each calls `checks_gate` with
+that head before acting:
+
+- `ready)`, before it renders a clean READY (bin/gsp:12178-12259),
+  against the head `current_head` captures immediately after
+  `stale_review_guard` — that capture runs unconditionally, not only
+  inside the `skeptic_on` branch that captures it today
+  (bin/gsp:12209-12210).
+- `review)`, before its own unconditional `ready_ack_write ... READY`
+  call (bin/gsp:9180-9182) — reached every round `build)`
+  (bin/gsp:10259) and `loop)` (bin/gsp:12771) make internally via
+  `"$0" review "$pr"`, before either command's own call below ever
+  runs — against the head its post-round block already captures
+  (bin/gsp:9168).
+- `build)` and `loop)`, before their own READY declarations
+  (bin/gsp:10273-10282, 12775-12780), against `head_of "$br"` /
+  `head_of "$lp_br"` — each captured once into a variable and reused
+  both for this call and for the `ready_ack_write` argument that
+  follows (bin/gsp:12658, 12775), so the two are never about
+  different heads.
+- `specloop)`, before it calls `ready_ack_write ... READY` and prints
+  it (bin/gsp:12656-12670), against its own head captured the same
+  way.
+
+This list names the places; it does not re-describe the capture-head,
+read-checks, branch sequence for each one, and a citation of today's
+line numbers above is a location to change, never a claim that the
+gating already happens there.
+
+This holds whether `GSP_SKEPTIC` is `on` or `off`: every capture named
+above runs from its site's own unconditional flow, never from inside a
+Skeptic-only branch, and `checks_gate` itself takes no Skeptic
+argument — a PR reviewed with the Skeptic switched off is gated
+identically to one reviewed with it on.
+*Acceptance:* one set of fixtures exercises `checks_gate` itself,
+stubbing the `gh pr view ... --json headRefOid,statusCheckRollup`
+call: (1) a rollup with one `FAILURE` conclusion returns refuse,
+naming `FAILURE: 1`; (2) a rollup with one entry carrying `status:
+IN_PROGRESS` and no `conclusion` returns pending; (3) an empty
+`statusCheckRollup` array returns clear; (4) the stub exits non-zero,
+or returns a `headRefOid` differing from the given head, returns
+unknown — distinct from (2)'s outcome. A second set, one fixture per
+call site (`ready`, `review`, `build`, `loop`, `specloop`), asserts
+each of the five: calls `checks_gate` with the head it already
+captured for its own purpose; on refuse, writes no READY declaration
+or acknowledgement and prints no "READY" text; on pending, prints
+"READY, checks pending" and writes no `ready_ack_write`; on clear,
+runs the clean READY path byte-for-byte as today; on unknown, prints
+"checks unknown" and writes no `ready_ack_write`. A sixth fixture runs
+`ready)` twice, once with `GSP_SKEPTIC=on` and once `=off`, both
+against the same refuse-outcome stub, and asserts both runs refuse
+identically.
 
 ## 5. Non-goals
 
@@ -1730,13 +1761,16 @@ This specification is satisfied when:
     pair (`n` <= 2) can raise it, writing a `round-cap`/
     `convergence-grant` incident row distinct from FR-015's `override`
     row (FR-033, OD-GSP-CONT-001-006).
-24. A fixture PR with a failing check at the reviewed head refuses the
-    clean READY from `ready`, `build`/`loop` and `specloop` alike,
-    naming the failing conclusion and its count; a fixture with a
-    check still running reports "READY, checks pending" and writes no
-    ready-ack; a fixture with no checks configured is unaffected; a
-    fixture where the `gh` read itself fails, or returns a head other
-    than the one captured, reports "checks unknown", never "READY,
-    checks pending" and never a clean READY (FR-034).
+24. One shared `checks_gate` fixture set covers all five call sites
+    (`ready`, `review`, `build`, `loop`, `specloop`): a failing check
+    at the reviewed head refuses the clean READY from every one of
+    them alike, naming the failing conclusion and its count; a check
+    still running reports "READY, checks pending" and writes no
+    ready-ack from any of them; no checks configured leaves all five
+    unaffected; a `gh` read that fails, or returns a head other than
+    the one captured, reports "checks unknown" from any of them,
+    never "READY, checks pending" and never a clean READY; and the
+    same four outcomes hold whether `GSP_SKEPTIC` is `on` or `off`
+    (FR-034).
 
-**History:** see specs/changes/, newest v1.0.14
+**History:** see specs/changes/, newest v1.0.15
