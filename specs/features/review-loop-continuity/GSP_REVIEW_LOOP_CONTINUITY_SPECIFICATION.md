@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.15
+**Version:** 1.0.16
 
 ## 0. Decisions
 
@@ -1374,16 +1374,17 @@ churn cap are raised by 2, the round proceeds, and exactly one
 
 | ID | Requirement |
 |---|---|
-| **FR-034** | One shared function gates `ready`/`review`/`build`/`loop`/`specloop`. |
+| **FR-034** | One shared function gates every clean READY. |
 
 **FR-034.** One function — `checks_gate(pr, head)` or equivalent,
 living in `bin/gsp` or `libexec/gsp-case`, never inside
 `libexec/gsp-observe` itself — is the single place that reads a pull
 request's checks and decides whether a clean READY may be declared for
 the head it is given. It never derives its own head: every call site
-below captures one first, for a purpose it already has, and hands that
-same value to `checks_gate`, so the checks read and whatever READY
-action follows it are always about one head, never two.
+below hands it one — four of the five from a capture they already
+make, `build)` from a capture this requirement adds — so the checks
+read and whatever READY action follows it are always about one head,
+never two.
 
 `checks_gate` extends the one field `current_head` (bin/gsp:4038)
 already requests — `gh pr view <pr> --repo "$REPO" --json
@@ -1401,9 +1402,11 @@ trusted.
 
 Four outcomes, from the counts' own keys:
 - A `by_conclusion` key naming `FAILURE`, `CANCELLED`, `TIMED_OUT`,
-  `ACTION_REQUIRED` or `STARTUP_FAILURE`: **refuse**, naming the
-  failing conclusion and its count (e.g. `FAILURE: 2`) — `checks_of`'s
-  own counts carry no per-check name.
+  `ACTION_REQUIRED`, `STARTUP_FAILURE` or `ERROR`: **refuse**, naming
+  the failing conclusion and its count (e.g. `FAILURE: 2`) —
+  `checks_of`'s own counts carry no per-check name. An `unknown` key
+  is **refuse**, never **pending** — `checks_of` cannot tell a
+  finished-and-failed commit status from a queued check run.
 - No key above fires, but at least one rollup entry carries no
   `conclusion` yet (an in-progress `status` such as `QUEUED` or
   `IN_PROGRESS`): **pending**.
@@ -1415,18 +1418,18 @@ Four outcomes, from the counts' own keys:
   **unknown**.
 
 Every call site acts on `checks_gate`'s outcome the same way, in its
-own render or printed line: `refuse` refuses the clean READY, naming
-the failing conclusion and its count, and writes no READY declaration
-or acknowledgement; `pending` reports the literal string "READY,
-checks pending" in place of the clean READY and skips that round's
-READY declaration or acknowledgement entirely, so a later call still
-sees the PR as open, not already acknowledged; `clear` changes
-nothing — the clean READY proceeds exactly as it does today; `unknown`
-reports the literal string "checks unknown" — never "READY, checks
-pending" and never a clean READY. "checks unknown" is deliberately not
-`READY`-prefixed, unlike the pending outcome's own string, so the
-owner reading any one of these call sites' output cannot mistake
-"still running" for "could not tell."
+own render or printed line: `refuse` refuses the clean READY and
+writes no READY declaration or acknowledgement; `pending` reports
+the literal string "READY, checks pending" in place of the clean
+READY and skips that round's READY declaration or acknowledgement
+entirely, so a later call still sees the PR as open, not already
+acknowledged; `clear` changes nothing — the clean READY proceeds
+exactly as it does today; `unknown` reports the literal string
+"checks unknown" — never "READY, checks pending" and never a clean
+READY. "checks unknown" is deliberately not `READY`-prefixed, unlike
+the pending outcome's own string, so the owner reading any one of
+these call sites' output cannot mistake "still running" for "could
+not tell."
 
 Five call sites declare or acknowledge READY. Each already captures a
 head for a purpose it already has, and each calls `checks_gate` with
@@ -1443,15 +1446,18 @@ that head before acting:
   `"$0" review "$pr"`, before either command's own call below ever
   runs — against the head its post-round block already captures
   (bin/gsp:9168).
-- `build)` and `loop)`, before their own READY declarations
-  (bin/gsp:10273-10282, 12775-12780), against `head_of "$br"` /
-  `head_of "$lp_br"` — each captured once into a variable and reused
-  both for this call and for the `ready_ack_write` argument that
-  follows (bin/gsp:12658, 12775), so the two are never about
-  different heads.
+- `build)`, before its own READY declaration (bin/gsp:10273-10282),
+  against a head captured for this call — that block holds no
+  `head_of` call and no acknowledgement of its own today, so this is
+  the one call site whose capture this requirement adds.
+- `loop)`, before its own READY declaration (bin/gsp:12775-12780),
+  against `head_of "$lp_br"` — captured once into a variable and
+  reused both for this call and for the `ready_ack_write` argument at
+  bin/gsp:12775, so the two are never about different heads.
 - `specloop)`, before it calls `ready_ack_write ... READY` and prints
-  it (bin/gsp:12656-12670), against its own head captured the same
-  way.
+  it (bin/gsp:12656-12670), against `head_of "$br"` — captured once
+  into a variable and reused the same way, for this call and for the
+  `ready_ack_write` argument at bin/gsp:12658.
 
 This list names the places; it does not re-describe the capture-head,
 read-checks, branch sequence for each one, and a citation of today's
@@ -1472,8 +1478,8 @@ IN_PROGRESS` and no `conclusion` returns pending; (3) an empty
 or returns a `headRefOid` differing from the given head, returns
 unknown — distinct from (2)'s outcome. A second set, one fixture per
 call site (`ready`, `review`, `build`, `loop`, `specloop`), asserts
-each of the five: calls `checks_gate` with the head it already
-captured for its own purpose; on refuse, writes no READY declaration
+each of the five: calls `checks_gate` with the head that site
+captures for this call; on refuse, writes no READY declaration
 or acknowledgement and prints no "READY" text; on pending, prints
 "READY, checks pending" and writes no `ready_ack_write`; on clear,
 runs the clean READY path byte-for-byte as today; on unknown, prints
@@ -1773,4 +1779,4 @@ This specification is satisfied when:
     same four outcomes hold whether `GSP_SKEPTIC` is `on` or `off`
     (FR-034).
 
-**History:** see specs/changes/, newest v1.0.15
+**History:** see specs/changes/, newest v1.0.16
