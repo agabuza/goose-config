@@ -46,16 +46,38 @@ ladder() { GOOSE_SESSIONS_DB="${GOOSE_SESSIONS_DB:-$L/absent.db}" \
              bash -euo pipefail -c 'source "$1"; source "$2"' \
              _ "$LLIB" "$1"; }
 
-# `post_condition_for() { :; }`, the one line several snippets below
-# open with. They drive goose_run through `impl` because it was the
-# recipe with no post-condition to verify, and they are about the
-# ladder - the rung switch, the retained capture, the local-failure
-# stop - and not about the post-condition at all. ENS-GSP-HARD-001
-# FR-035 gave `impl` the `push` kind, which refuses the invocation
-# without a --post-ref and reads origin before the first rung, and
-# these fixtures have no origin to read. The stub restores impl's
-# pre-FR-035 answer for those cases alone; FR-003's own table case and
-# FR-004's two post-condition cases call the real function.
+# -- push kind: a real bare origin, continuity's own fixture shape. ----
+# Built here rather than beside FR-004's own cases because every case
+# that drives `impl` needs it: ENS-GSP-HARD-001 FR-035 gave `impl` the
+# `push` kind, so those calls read origin/$post_ref before the first
+# rung and name it with --post-ref. $PF/wt is the worktree the shims
+# commit and push from; $PF/origin is the ref they move.
+PF="$L/push-fixture"; rm -rf "$PF"; mkdir -p "$PF"
+git init -q --bare "$PF/origin"
+git init -q -b main "$PF/seed" >/dev/null
+git -C "$PF/seed" config user.email t@example.invalid
+git -C "$PF/seed" config user.name tester
+echo base > "$PF/seed/f.txt"
+git -C "$PF/seed" add -A
+git -C "$PF/seed" commit -qm base
+git -C "$PF/seed" remote add origin "$PF/origin"
+git -C "$PF/seed" push -q origin main
+git -C "$PF/seed" checkout -q -b feat/push-test
+git -C "$PF/seed" push -q origin feat/push-test
+git clone -q "$PF/origin" "$PF/wt" >/dev/null
+git -C "$PF/wt" config user.email t@example.invalid
+git -C "$PF/wt" config user.name tester
+git -C "$PF/wt" checkout -q feat/push-test
+# lpush : what an implementer leaves behind on a clean run - one commit
+# on origin/feat/push-test. A `push` recipe's `ok` is only kept when
+# the ref actually moved, so every shim below that plays a successful
+# `impl` round calls this.
+cat > "$L/bin/lpush" <<'EOF'
+#!/usr/bin/env bash
+git -C "$SHIM_PUSH_REPO" commit -q --allow-empty -m "fixture round"
+git -C "$SHIM_PUSH_REPO" push -q origin HEAD:refs/heads/feat/push-test
+EOF
+chmod +x "$L/bin/lpush"
 
 # A `goose` that records its whole argv and plays back whatever text a
 # case asks for. Individual cases below overwrite this with a more
@@ -151,8 +173,9 @@ GSP_CACHE="$L/c-fr001e" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
 
 # --- FR-002: no second mechanism - the existing quota/transient switch -
 # already drives the fallback once FR-001 reclassifies an error-only ok.
-# The post-condition is stubbed out (see the note above), so this case
-# is about the ladder switch alone.
+# Rung 1 answers with the quota phrase, so the push post-condition never
+# asks the ref about it; rung 2 pushes, which is what an implementer's
+# `ok` has to prove - so this case is about the ladder switch alone.
 c="$L/c-fr002"; mkdir -p "$c"; echo 0 > "$c/goose.state"
 cat > "$L/bin/goose" <<'EOF'
 #!/usr/bin/env bash
@@ -161,16 +184,18 @@ n=$(( $(cat "$GOOSE_SHIM_STATE") + 1 )); printf '%s' "$n" > "$GOOSE_SHIM_STATE"
 echo "goose is ready"
 if [[ $n -eq 1 ]]; then
   echo "Rate limit exceeded: The usage limit has been reached."
+else
+  lpush
 fi
 exit 0
 EOF
 chmod +x "$L/bin/goose"
 cat > "$L/s-fr002.sh" <<'EOF'
-post_condition_for() { :; }   # FR-035: see the note above
 ladder_for() { printf '%s\n' "rung2 m2"; }
-goose_run impl --provider rung1 --model m1
+goose_run impl --provider rung1 --model m1 --post-ref feat/push-test
 EOF
-GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+GSP_CACHE="$c" GSP_MAIN="$PF/wt" GOOSE_RECIPE_PATH="$L/recipes" \
+  SHIM_PUSH_REPO="$PF/wt" \
   GOOSE_SHIM_CALLS="$c/goose.calls" GOOSE_SHIM_STATE="$c/goose.state" \
   ladder "$L/s-fr002.sh" || fail "FR-002 goose_run did not return 0"
 [[ $(sed -n '1p' "$c/fallback.log" | cut -f3,4) == $'rung1/m1\tquota' ]] \
@@ -194,17 +219,19 @@ printf 'bg=%s dt=%s mt=%s %s\n' \
   "${BASH_MAX_TIMEOUT_MS:-unset}" "$*" \
   >> "${GOOSE_SHIM_CALLS:-/dev/null}"
 echo "goose is ready"
+lpush
 EOF
 chmod +x "$L/bin/goose"
 c="$L/c-acpfg"; mkdir -p "$c"
 cat > "$L/s-acpfg.sh" <<'EOF'
-post_condition_for() { :; }   # FR-035: see the note above
-goose_run impl --provider claude-acp --model 'claude-opus-5[1m]'
-goose_run impl --provider rung1 --model m1
+goose_run impl --provider claude-acp --model 'claude-opus-5[1m]' \
+  --post-ref feat/push-test
+goose_run impl --provider rung1 --model m1 --post-ref feat/push-test
 EOF
 export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 \
        BASH_DEFAULT_TIMEOUT_MS=111 BASH_MAX_TIMEOUT_MS=222
-GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+GSP_CACHE="$c" GSP_MAIN="$PF/wt" GOOSE_RECIPE_PATH="$L/recipes" \
+  SHIM_PUSH_REPO="$PF/wt" \
   GSP_QUOTA=off GOOSE_SHIM_CALLS="$c/goose.calls" \
   ladder "$L/s-acpfg.sh" || fail "acp foreground: goose_run failed"
 unset CLAUDE_CODE_DISABLE_BACKGROUND_TASKS BASH_DEFAULT_TIMEOUT_MS \
@@ -279,24 +306,6 @@ row1=$(sed -n '1p' "$c/fallback.log")
 grep -q 'post-condition unmet' "$c/incidents.log" \
   || fail "FR-004 verdict: incident did not identify post-condition unmet"
 ok
-
-# -- push kind: a real bare origin, continuity's own fixture shape. ----
-PF="$L/push-fixture"; rm -rf "$PF"; mkdir -p "$PF"
-git init -q --bare "$PF/origin"
-git init -q -b main "$PF/seed" >/dev/null
-git -C "$PF/seed" config user.email t@example.invalid
-git -C "$PF/seed" config user.name tester
-echo base > "$PF/seed/f.txt"
-git -C "$PF/seed" add -A
-git -C "$PF/seed" commit -qm base
-git -C "$PF/seed" remote add origin "$PF/origin"
-git -C "$PF/seed" push -q origin main
-git -C "$PF/seed" checkout -q -b feat/push-test
-git -C "$PF/seed" push -q origin feat/push-test
-git clone -q "$PF/origin" "$PF/wt" >/dev/null
-git -C "$PF/wt" config user.email t@example.invalid
-git -C "$PF/wt" config user.name tester
-git -C "$PF/wt" checkout -q feat/push-test
 
 c="$L/c-fr004p"; mkdir -p "$c"
 cat > "$L/bin/goose" <<'EOF'
@@ -526,16 +535,16 @@ if [[ $n -eq 1 ]]; then
   exit 1
 fi
 echo "rung1 did the work"
+lpush
 exit 0
 EOF
 chmod +x "$L/bin/goose"
 cat > "$L/s-fr009a.sh" <<'EOF'
-post_condition_for() { :; }   # FR-035: see the note above
 ladder_for() { printf '%s\n' "rung2 m2"; }
-goose_run impl --provider rung1 --model m1
+goose_run impl --provider rung1 --model m1 --post-ref feat/push-test
 EOF
-GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
-  GSP_RUN_ID="$RID" TMPDIR="$c/tmp" \
+GSP_CACHE="$c" GSP_MAIN="$PF/wt" GOOSE_RECIPE_PATH="$L/recipes" \
+  GSP_RUN_ID="$RID" TMPDIR="$c/tmp" SHIM_PUSH_REPO="$PF/wt" \
   GOOSE_SHIM_CALLS="$c/goose.calls" GOOSE_SHIM_STATE="$c/goose.state" \
   ladder "$L/s-fr009a.sh" || fail "FR-009: goose_run did not reach rung 2"
 [[ -f "$c/attempt-$RID-1.log" ]] \
@@ -565,10 +574,10 @@ exit 1
 EOF
 chmod +x "$L/bin/goose"
 cat > "$L/s-fr009b.sh" <<'EOF'
-post_condition_for() { :; }   # FR-035: see the note above
-GSP_NO_FALLBACK=1 goose_run impl --provider rung1 --model m1 || true
+GSP_NO_FALLBACK=1 goose_run impl --provider rung1 --model m1 \
+  --post-ref feat/push-test || true
 EOF
-GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+GSP_CACHE="$c" GSP_MAIN="$PF/wt" GOOSE_RECIPE_PATH="$L/recipes" \
   GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GSP_ATTEMPT_LOG_BYTES=64 \
   ladder "$L/s-fr009b.sh" >/dev/null 2>&1 \
   || fail "FR-009 cap fixture: snippet failed"
@@ -590,13 +599,13 @@ echo "goose is ready"; echo "rung said no"; exit 1
 EOF
 chmod +x "$L/bin/goose"
 cat > "$L/s-fr009c.sh" <<'EOF'
-post_condition_for() { :; }   # FR-035: see the note above
-if GSP_NO_FALLBACK=1 goose_run impl --provider rung1 --model m1; then
+if GSP_NO_FALLBACK=1 goose_run impl --provider rung1 --model m1 \
+     --post-ref feat/push-test; then
   echo "expected a failing rung"; exit 1
 fi
 EOF
 c="$L/c-fr009ctl"; mkdir -p "$c/retro" "$c/tmp"
-GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+GSP_CACHE="$c" GSP_MAIN="$PF/wt" GOOSE_RECIPE_PATH="$L/recipes" \
   GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GOOSE_SHIM_CALLS="$c/goose.calls" \
   ladder "$L/s-fr009c.sh" >/dev/null 2>&1 \
   || fail "FR-009 control: goose_run did not report the rung failed"
@@ -604,7 +613,7 @@ ctl_rows=$(cut -f2,3,4,5 "$c/fallback.log"); ctl_calls=$(grep -c . \
   "$c/goose.calls")
 c="$L/c-fr009ro"; mkdir -p "$c/retro" "$c/tmp"
 chmod 500 "$c"
-GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+GSP_CACHE="$c" GSP_MAIN="$PF/wt" GOOSE_RECIPE_PATH="$L/recipes" \
   GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GOOSE_SHIM_CALLS="$L/c-fr009ro.calls" \
   ladder "$L/s-fr009c.sh" >/dev/null 2>&1 \
   || { chmod 700 "$c"
@@ -631,13 +640,13 @@ exit 1
 EOF
 chmod +x "$L/bin/goose"
 cat > "$L/s-fr009d.sh" <<'EOF'
-post_condition_for() { :; }   # FR-035: see the note above
 # the transient backoff is 15s of real sleeping and nothing under test
 # depends on it elapsing, so it is stubbed out for this case only.
 sleep() { :; }
-GSP_NO_FALLBACK=1 goose_run impl --provider rung1 --model m1 || true
+GSP_NO_FALLBACK=1 goose_run impl --provider rung1 --model m1 \
+  --post-ref feat/push-test || true
 EOF
-GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+GSP_CACHE="$c" GSP_MAIN="$PF/wt" GOOSE_RECIPE_PATH="$L/recipes" \
   GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GSP_RETRIES=1 \
   GOOSE_SHIM_STATE="$c/goose.state" \
   ladder "$L/s-fr009d.sh" >/dev/null 2>&1 \
@@ -695,11 +704,10 @@ exit 1
 EOF
 chmod +x "$L/bin/goose"
 cat > "$L/s-fr012a.sh" <<'EOF'
-post_condition_for() { :; }   # FR-035: see the note above
 ladder_for() { printf '%s\n' "rung2 m2"; }
-goose_run impl --provider rung1 --model m1
+goose_run impl --provider rung1 --model m1 --post-ref feat/push-test
 EOF
-if GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+if GSP_CACHE="$c" GSP_MAIN="$PF/wt" GOOSE_RECIPE_PATH="$L/recipes" \
      GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GOOSE_SHIM_CALLS="$c/goose.calls" \
      ladder "$L/s-fr012a.sh" >/dev/null 2>&1; then
   fail "FR-012: a local failure must make goose_run return non-zero"
@@ -734,7 +742,7 @@ echo "Unauthorized: invalid_api_key" >&2
 exit 1
 EOF
 chmod +x "$L/bin/goose"
-if GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+if GSP_CACHE="$c" GSP_MAIN="$PF/wt" GOOSE_RECIPE_PATH="$L/recipes" \
      GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GOOSE_SHIM_CALLS="$c/goose.calls" \
      ladder "$L/s-fr012a.sh" >/dev/null 2>&1; then
   fail "FR-012 auth boundary: goose_run should have returned non-zero"
@@ -757,11 +765,11 @@ if [[ $n -eq 1 ]]; then
   echo "Could not connect to the upstream" >&2
   exit 1
 fi
-echo "goose is ready"; echo "rung 2 did the work"; exit 0
+echo "goose is ready"; echo "rung 2 did the work"; lpush; exit 0
 EOF
 chmod +x "$L/bin/goose"
-GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
-  GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GSP_RETRIES=0 \
+GSP_CACHE="$c" GSP_MAIN="$PF/wt" GOOSE_RECIPE_PATH="$L/recipes" \
+  GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GSP_RETRIES=0 SHIM_PUSH_REPO="$PF/wt" \
   GOOSE_SHIM_CALLS="$c/goose.calls" GOOSE_SHIM_STATE="$c/goose.state" \
   ladder "$L/s-fr012a.sh" >/dev/null 2>&1 \
   || fail "FR-012 transient boundary: rung 2 was never reached"
@@ -780,7 +788,7 @@ printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
 exit 1
 EOF
 chmod +x "$L/bin/goose"
-if GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+if GSP_CACHE="$c" GSP_MAIN="$PF/wt" GOOSE_RECIPE_PATH="$L/recipes" \
      GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GSP_RETRIES=2 \
      GOOSE_SHIM_CALLS="$c/goose.calls" \
      ladder "$L/s-fr012a.sh" >/dev/null 2>&1; then
