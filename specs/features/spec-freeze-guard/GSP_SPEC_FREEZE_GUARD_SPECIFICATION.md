@@ -1399,13 +1399,15 @@ an exception that unwinds past `Records` uncaught by `main()`'s own
 `except Env` (exit 1). A context manager already gives this on all
 three paths, so no bespoke `try`/`finally` is written to get it.
 *Acceptance:* `tests/freeze` points `TMPDIR` at one empty directory
-and runs `gsp-freeze agreed` three times: once over a fixture that
-scores `agreed`, once over one that scores `not-agreed`, and once
-over one built so a record file `Records._file` reads is not valid
-UTF-8 text — raising past `agreed()` rather than returning a verdict
-— and asserts the directory is empty after each of the three,
-including the third, where `gsp-freeze` itself exits nonzero with no
-`gsp-freeze:`-prefixed message.
+and runs `gsp-freeze agreed` twice, covering the two ways the
+clean-up path is reached: once over a fixture that returns a
+verdict — `agreed` or `not-agreed`, either one leaves through the
+same normal return — and once over one built so a record file
+`Records._file` reads is not valid UTF-8 text — raising past
+`agreed()` rather than returning a verdict — and asserts the
+directory is empty after each of the two, including the second,
+where `gsp-freeze` itself exits nonzero with no `gsp-freeze:`-prefixed
+message.
 
 ### 8.2 Guard 1 in `bin/gsp`
 
@@ -1777,4 +1779,5 @@ its source; proposing a row is a later unit (§4).
     self-merged (H-05, M-01).
 13. `TMPDIR` is empty after `gsp-freeze agreed` returns a verdict and
     after it raises unhandled, checked over the same fixture directory
-    for a passing, a refusing and an unhandled-error call (FR-028).
+    for a verdict call (either `agreed` or `not-agreed`) and an
+    unhandled-error call (FR-028).
