@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.24
+**Version:** 1.0.25
 
 ## 0. Decisions
 
@@ -319,6 +319,22 @@ next reviewer can open, and routes the one it cannot to the owner.
   document's review/fix mechanics by its own existing scope line (§5);
   its two halts are named directly in FR-025's table as existing
   behaviour this unit documents, not changes.
+- **`specloop`'s own CLI never reaches `round_cap_args`, though FR-015
+  already says it should (v1.0.25, issue #179).** `specloop)`'s own
+  argument loop (bin/gsp:12996-13006) recognises only `--reopen`; every
+  other token, including `--round-cap` and `--round-cap-grant`, falls
+  through to its catch-all (`*) sl_args+=("$1"); shift ;;`,
+  bin/gsp:13003) and reaches the `[[ $# -eq 1 ]] || die "usage: ..."`
+  check two lines later (bin/gsp:13008) before `case_round_cap`
+  (bin/gsp:5941-5985) — the function that reads
+  `GSP_CASE_ROUND_CAP_GRANT` and enforces the cap — ever runs, exactly
+  the usage error issue #179 reports. The only route that reaches it
+  today is exporting the environment pair around the `specloop` launch.
+  `specloop`'s own usage text, both the top-level map entry
+  (bin/gsp:200-201) and the arm's own `die` message
+  (bin/gsp:13008-13014), also never names the flag pair `loop`'s own
+  usage text does (bin/gsp:197-199), so an operator reading either
+  finds no hint the pair exists for this command.
 
 ## 3. Scope
 
@@ -668,6 +684,20 @@ flag already wins over the environment in `libexec/gsp-case`'s own cap
 resolution (`args.cap if args.cap is not None else
 os.environ.get(...)`, libexec/gsp-case:604-614).
 
+**Closed by v1.0.25, for `specloop`'s own CLI (issue #179).** The flag
+pair reaches `specloop` through the same `round_cap_args` function
+`loop`/`build`/`build-pr`/`feature`/`review` already call
+(bin/gsp:5825-5847): `specloop`'s own argument loop (bin/gsp:12996-
+13006) calls it exactly where it currently special-cases only
+`--reopen`, before its `need_pr`/usage check, so `--round-cap`/
+`--round-cap-reason` are stripped and exported the same way for every
+caller rather than reaching `specloop`'s own catch-all. `specloop`'s
+own usage text — the top-level usage map entry (bin/gsp:200-201) and
+the arm's own usage-error text (bin/gsp:13008-13014) alike — names the
+pair exactly as `loop`'s own usage text already does (bin/gsp:197-199),
+so an operator reading either one, not only this specification, finds
+the flag documented.
+
 **Narrowed by v1.0.8, at one specific point only.** This general path
 stays available for a raise requested *before* FR-010's cap (or
 FR-030's churn cap) is actually reached. Once a PR is AT that stop —
@@ -725,7 +755,14 @@ the round is governed by 2 and no row is written. The flag pair asserts
 identically to the environment pair, and the two together assert the
 flag's value is the one logged. `specloop --round-cap 6` with no
 `--round-cap-reason` asserts the same refusal, before any `goose_run`
-call.
+call. `specloop --round-cap 6 --round-cap-reason "owner: release
+blocker"` against the same fixture asserts the round proceeds and
+leaves the same single `round-cap`/`override` row the `loop` case
+above leaves — proving `round_cap_args` governs `specloop`'s success
+path identically, not only its refusal path. A `gsp help specloop` (or
+the arm's own usage error, forced by an invalid PR argument) fixture
+asserts the printed text names `--round-cap <n> --round-cap-reason
+"<text>"`, matching `loop`'s own usage text on that point.
 
 ### 4.5 A refusal cites evidence (v1.0.3)
 
@@ -1357,6 +1394,17 @@ given through this pair with no reason, is refused exactly as FR-015's
 own validation already refuses its equivalents. This is the sole path
 past FR-031's stop (OD-GSP-CONT-001-006, §0.6); FR-015's general pair
 stays live for every raise requested before the stop, unchanged.
+
+**Closed by v1.0.25, for `specloop`'s own CLI (issue #179).** This pair
+is parsed by the same `round_cap_args` function FR-015's pair is
+(bin/gsp:5825-5847), on every command that function governs —
+`specloop` included, once FR-015's own v1.0.25 closure (§4.4) routes
+`specloop`'s argument loop through it. A `specloop` whose case file is
+parked at FR-031's stop accepts `--round-cap-grant <n>
+--round-cap-grant-reason "<text>"` exactly as `loop` does, with the
+same validation and the same single `convergence-grant` row;
+`specloop`'s own usage text (FR-015, §4.4) names this pair alongside
+FR-015's.
 *Acceptance:* a fixture PR parked at FR-031's stop: `--round-cap-grant 2
 --round-cap-grant-reason "single-line typo fix"` asserts the round
 proceeds and `incidents.log` gains one `round-cap`/`convergence-grant`
@@ -1369,7 +1417,12 @@ this specific point. A second fixture parks a PR by both caps at once
 the same round): the same single `--round-cap-grant 2
 --round-cap-grant-reason "..."` call asserts both the round cap and the
 churn cap are raised by 2, the round proceeds, and exactly one
-`round-cap`/`convergence-grant` row is written, not two.
+`round-cap`/`convergence-grant` row is written, not two. A third
+fixture runs the same `--round-cap-grant 2 --round-cap-grant-reason
+"single-line typo fix"` call through `specloop` instead of `loop`
+against its own PR parked at FR-031's stop: asserts the round proceeds
+and leaves the same single `round-cap`/`convergence-grant` row,
+proving the grant pair governs `specloop` identically to `loop`.
 
 ### 4.8 The READY report reads the PR's own checks (v1.0.11)
 
@@ -1577,9 +1630,12 @@ AMENDMENT rounds: FR-015's reasoned override is the only route past cap
 ENS-WORKFLOW-001 (ENS-GSP-AMEND-001 §0.4). No change to the
 spec-authoring loop `specloop` drives, and no change to FR-013/FR-014/
 FR-016/FR-017 for it — those stay scoped to the PR-implementation
-review/fix loop. FR-015's flag pair alone now also governs `specloop`
-(issue #179), narrowed from the blanket exclusion this sentence read
-before v1.0.5. No change to `ladder_for`, model
+review/fix loop. FR-015's flag pair, and — from v1.0.25 — FR-033's own
+grant pair and both pairs' presence in `specloop`'s own usage text,
+alone now also govern `specloop` (issue #179), narrowed from the
+blanket exclusion this sentence read before v1.0.5; v1.0.25 touches
+only `specloop`'s argument loop and usage text, nothing past it. No
+change to `ladder_for`, model
 routing, `config.yaml`, `custom_providers/dashscope.json`,
 ENS-GSP-TELE-001, or `agabuza/ensans-storefront`'s own workflow definition
 (specs/README.md §1, constitution H-06).
@@ -1841,4 +1897,4 @@ This specification is satisfied when:
     each replace that line with FR-034's own outcome text, and clear
     leaves it printed as today (FR-034).
 
-**History:** see specs/changes/, newest v1.0.24
+**History:** see specs/changes/, newest v1.0.25
