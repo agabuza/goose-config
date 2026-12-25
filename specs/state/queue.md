@@ -9,7 +9,6 @@
 | #341 | spec(gsp-freeze): v1.0.8 — FR-028, a context-manager scratch dir | spec/freeze-removes-its-temp-dirs |
 | #343 | feat(gsp-freeze): ENS-GSP-FREEZE-001 FR-028 — agreed()'s scratch directory is a context manager (#334) | feat/gsp-spec-freeze-guard-pr341 |
 | #344 | spec(calib): a complete capped verdict is not PARTIAL; empty PARTIAL skips the fixer | spec/clean-capped-review-is-not-partial |
-| #345 | feat(gates): ENS-GSP-GATES-001 FR-030/FR-009 — one re-run for a timed-out gate log; a per-repo budget table (#338) | feat/gsp-configurable-gates-pr342 |
 | #346 | ENS-GSP-HARD-001 v1.0.12: recover a killed role that finished first | spec/killed-finished-role-is-recovered |
 | #347 | feat(gsp): ENS-GSP-HARD-001 FR-034/FR-035/FR-036 — a killed role that finished first (#295, #175) | feat/gsp-hardening-phase0-pr346 |
 | #348 | feat(calib): FR-010 - a complete capped verdict stands, and no writer gets a zero-finding PARTIAL round | feat/gsp-calibrated-turn-caps-pr344 |
