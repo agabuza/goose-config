@@ -54,6 +54,16 @@ if [[ $1 == pr && $2 == list ]]; then
   # `gh pr list` through libexec/gsp-doctor, not one `pr view` per
   # clone. GH_PR_LIST names the fixture document for the one case here
   # that drives the sweep; no other case reaches this arm.
+  # FR-034: `build` and `feature` resolve the implementation PR they
+  # then gate with `--json number -q '.[0].number'`. GH_PR_NUMBER
+  # answers THAT read alone, matched on its own jq expression, so
+  # `closed_pr`'s `--state all --json number,state` read keeps the
+  # empty answer every case written before this one asked for.
+  if [[ -n ${GH_PR_NUMBER:-} ]]; then
+    for a in "$@"; do
+      [[ $a == '.[0].number' ]] && { printf '%s\n' "$GH_PR_NUMBER"; exit 0; }
+    done
+  fi
   if [[ -r ${GH_PR_LIST:-/nonexistent} ]]; then cat "$GH_PR_LIST"; exit 0; fi
   echo '[]'; exit 0
 fi
@@ -65,6 +75,8 @@ if [[ $1 == pr && $2 == view ]]; then
         want=$a ;;
       # ENS-GSP-FREEZE-001 FR-008: guard 1 asks for both fields at once.
       headRefName,baseRefName) want=$a ;;
+      # FR-034: `checks_gate`'s one read, the two fields together.
+      headRefOid,statusCheckRollup) want=$a ;;
       -q|--jq) jq=1 ;;
     esac
   done
@@ -95,6 +107,20 @@ if [[ $1 == pr && $2 == view ]]; then
     headRefName,baseRefName)
       printf '%s\t%s\n' "${GH_BRANCH:-feat/fixture}" \
                          "${GH_BASE_REF:-dev}"; exit 0 ;;
+    # FR-034: the rollup document this run is to answer with. Named by
+    # GH_CHECKS_JSON so one fixture file carries both fields - the head
+    # the gate compares and the rollup it reduces - exactly as the real
+    # call returns them together. Unset means no checks configured,
+    # which is FR-034's own `clear` sub-case and the shape every case
+    # written before this requirement existed implicitly asked for.
+    headRefOid,statusCheckRollup)
+      if [[ -r ${GH_CHECKS_JSON:-/nonexistent} ]]; then
+        cat "$GH_CHECKS_JSON"
+      else
+        printf '{"headRefOid":"%s","statusCheckRollup":[]}\n' \
+          "${GH_HEAD_OID:-}"
+      fi
+      exit 0 ;;
   esac
   echo '{}'; exit 0
 fi
@@ -929,6 +955,9 @@ gspr() {
       GSP_DECIDE_LIB="$repo/libexec/gsp-decide" \
       GH_CLOSED="${GH_CLOSED:-}" \
       GH_PR_LIST="${GH_PR_LIST:-}" LAUNCH_DIR="$cache/lanes" \
+      GH_CHECKS_JSON="${GH_CHECKS_JSON:-}" \
+      GH_PR_NUMBER="${GH_PR_NUMBER:-}" \
+      GSP_FEATURE_LOCAL_ROUTE="${GSP_FEATURE_LOCAL_ROUTE:-0}" \
       GSP_IO="$K/bin/io" GSP_SPEC_INDEX="$repo/libexec/gsp-spec-index" \
       GOOSE_RECIPE_PATH="$repo/recipes" \
       GSP_READING="${GSP_READING:-recipe}" \
@@ -946,11 +975,14 @@ gspr() {
       bash "$repo/bin/gsp" "$@"
 }
 
-# Two of those are defaults rather than pins: a case that has to watch
+# Three of those are defaults rather than pins: a case that has to watch
 # `review)` actually POST (FR-032's ledger ordering) needs GSP_NO_POST=0,
-# and one that needs the reviewer to answer with something other than a
-# bare READY needs its own GOOSE_SAY_JSON. Every other caller inherits
-# exactly what it always did - no post, and the shared READY envelope.
+# one that needs the reviewer to answer with something other than a bare
+# READY needs its own GOOSE_SAY_JSON, and FR-034's `feature` cases need
+# their own GOOSE_SAY - that arm's router call is the one `goose_run`
+# here whose answer has to carry section headings rather than a verdict.
+# Every other caller inherits exactly what it always did - no post, and
+# the shared READY envelope.
 
 # gspq <cache> <args...> : gspr with FR-014's commits-behind check
 # switched off. Everything from FR-008 down runs after the fixture `dev`
@@ -2687,6 +2719,481 @@ kr "$K/regrade.md" > "$K/regrade.out"
 grep -q 'unevidenced: F1' "$K/regrade.out" \
   || fail "FR-029 a bare re-grade was read as evidenced: \
 $(cat "$K/regrade.out")"; ok
+
+# --- FR-034: the checks a clean READY is gated on (v1.0.11, §7 item 24)
+# Two sets, exactly as the requirement's acceptance asks for them. The
+# first drives `checks_gate` itself through the module, stubbing the one
+# `gh pr view ... --json headRefOid,statusCheckRollup` read it makes;
+# the second drives each of the six call sites and reads the outcome off
+# that site's own printed line.
+#
+# THE head every fixture below is about, and it has to be ONE sha at
+# three readers at once. `ready` and `review` capture it through
+# `current_head` - the `gh` shim's GH_HEAD_OID - while `build`, `loop`,
+# `specloop` and `feature` capture it through `head_of`, the fixture
+# origin's own branch tip; and every one of the six reaches `review)`,
+# whose ENS-GSP-CONT-001 FR-023 guard compares the head it declares
+# against REVIEW_SYNCED_HEAD - the clone's checkout of refs/pull/7/head.
+# That is FR-034's own property rather than a fixture convenience: a
+# site whose gate read one head while its declaration recorded another
+# is precisely the defect the requirement exists to prevent, and a
+# fixture that let them differ would assert nothing.
+#
+# Earlier cases in this file have pushed fixer commits onto
+# feat/fixture, so the branch tip has DRIFTED off refs/pull/7/head,
+# which nothing here republishes. Pin the branch back onto the PR head
+# before reading it: GitHub keeps refs/pull/<n>/head at the PR branch's
+# tip, so a fixture where the two disagree is modelling a state the real
+# remote does not have - and under FR-023 every round below would be
+# SUPERSEDED rather than gated, which is a different requirement's case.
+git -C "$FR/seed" push -q -f origin \
+  "$PR_HEAD:refs/heads/feat/fixture"
+CG_HEAD=$(git -C "$FR/main" ls-remote origin refs/pull/7/head \
+          | cut -f1)
+[[ -n $CG_HEAD ]] || fail "FR-034 the fixture PR has no remote head"
+# ...and the pin held, at both refs the six sites read between them.
+[[ $CG_HEAD == "$PR_HEAD" ]] \
+  || fail "FR-034 refs/pull/7/head is not the fixture PR head"
+[[ $(git -C "$FR/main" ls-remote origin refs/heads/feat/fixture \
+     | cut -f1) == "$CG_HEAD" ]] \
+  || fail "FR-034 the branch tip and the PR head still disagree"
+export GH_HEAD_OID="$CG_HEAD" IO_HEAD="$CG_HEAD"
+
+# cgdoc <name> <headRefOid> <rollup-array-json> : one stub document, in
+# the shape the real call returns - both fields together, so the head
+# the gate compares and the rollup it reduces can never disagree about
+# which commit they are about.
+cgdoc() {
+  python3 -c 'import json, sys
+json.dump({"headRefOid": sys.argv[2],
+           "statusCheckRollup": json.loads(sys.argv[3])},
+          open(sys.argv[1], "w", encoding="utf-8"))' \
+    "$K/cg-$1.json" "$2" "$3"
+}
+# cg <name> [head] : the module's own answer for that document. The head
+# defaults to the fixture PR's, and an explicitly EMPTY one is passed
+# through as empty - FR-034's gate derives no head of its own, so that
+# case has to be reachable from here.
+cg() {
+  GH_CHECKS_JSON="$K/cg-$1.json" PATH="$K/bin:$PATH" \
+    python3 "$KC" --pr 7 checks-gate --repo fixture/repo \
+      --head "${2-$CG_HEAD}"
+}
+
+# (1) a rollup with one FAILURE conclusion: refuse, naming FAILURE: 1.
+cgdoc fail "$CG_HEAD" '[{"name":"gate","status":"COMPLETED",
+                         "conclusion":"FAILURE"}]'
+[[ $(cg fail) == "refuse FAILURE: 1" ]] \
+  || fail "FR-034 (1) a failing check is not refuse: $(cg fail)"; ok
+# ...and the count is the rollup's own, not a bare 1.
+cgdoc fail2 "$CG_HEAD" '[{"conclusion":"FAILURE"},{"conclusion":"FAILURE"},
+                         {"conclusion":"SUCCESS"}]'
+[[ $(cg fail2) == "refuse FAILURE: 2" ]] \
+  || fail "FR-034 (1) the refusal does not carry the count: $(cg fail2)"; ok
+# (2) one entry with an in-progress `status` and no `conclusion`: pending.
+cgdoc prog "$CG_HEAD" '[{"name":"gate","status":"IN_PROGRESS"}]'
+[[ $(cg prog) == pending ]] \
+  || fail "FR-034 (2) an in-progress check is not pending: $(cg prog)"; ok
+# (3) an EMPTY statusCheckRollup - no checks configured at all: clear.
+cgdoc empty "$CG_HEAD" '[]'
+[[ $(cg empty) == clear ]] \
+  || fail "FR-034 (3) an empty rollup is not clear: $(cg empty)"; ok
+# ...and so is an ABSENT one, which is the same sub-case.
+printf '{"headRefOid":"%s"}' "$CG_HEAD" > "$K/cg-absent.json"
+[[ $(cg absent) == clear ]] \
+  || fail "FR-034 (3) an absent rollup is not clear: $(cg absent)"; ok
+# (4) a NON-EMPTY rollup whose every entry concluded SUCCESS: clear too,
+#     distinct from (3)'s empty-array case and reached by the same
+#     fall-through once refuse and pending are both ruled out.
+cgdoc succ "$CG_HEAD" '[{"name":"gate","status":"COMPLETED",
+                         "conclusion":"SUCCESS"}]'
+[[ $(cg succ) == clear ]] \
+  || fail "FR-034 (4) an all-SUCCESS rollup is not clear: $(cg succ)"; ok
+# (5) one LEGACY commit status carrying `state: EXPECTED` and nothing
+#     else: pending, folded the same as a `PENDING` status - EXPECTED is
+#     GitHub's own not-yet-started legacy state.
+cgdoc expected "$CG_HEAD" '[{"context":"ci/legacy","state":"EXPECTED"}]'
+[[ $(cg expected) == pending ]] \
+  || fail "FR-034 (5) a legacy EXPECTED state is not pending: \
+$(cg expected)"; ok
+cgdoc legpend "$CG_HEAD" '[{"context":"ci/legacy","state":"PENDING"}]'
+[[ $(cg legpend) == pending ]] \
+  || fail "FR-034 (5) a legacy PENDING state is not pending: \
+$(cg legpend)"; ok
+# (6) the stub exits non-zero: unknown - and DISTINCT from (2)'s and
+#     (5)'s pending, which is the whole reason the two strings differ.
+[[ $(GH_FAIL=1 cg empty) == unknown* ]] \
+  || fail "FR-034 (6) a failed gh read is not unknown: $(GH_FAIL=1 cg empty)"
+ok
+# ...and so is a rollup for a head other than the one it was given: a
+#     push landed between the capture and the read, and a rollup for a
+#     commit no call site reviewed is never trusted.
+cgdoc moved "$DEV0" '[{"conclusion":"SUCCESS"}]'
+[[ $(cg moved) == unknown* ]] \
+  || fail "FR-034 (6) a moved head is not unknown: $(cg moved)"; ok
+cg moved | grep -q "${CG_HEAD:0:8}" \
+  || fail "FR-034 (6) the unknown line does not name the head it was given"
+ok
+# ...and so is no head at all: the gate never reads whatever the PR
+#     happens to be at now in place of a head it was not handed.
+[[ $(cg empty '') == unknown* ]] \
+  || fail "FR-034 (6) an absent head is not unknown: $(cg empty '')"; ok
+# (7) one legacy commit status carrying `state: SUCCESS`: clear, folded
+#     the same as a concluded SUCCESS conclusion.
+cgdoc legsucc "$CG_HEAD" '[{"context":"ci/legacy","state":"SUCCESS"}]'
+[[ $(cg legsucc) == clear ]] \
+  || fail "FR-034 (7) a legacy SUCCESS state is not clear: \
+$(cg legsucc)"; ok
+# (8) one legacy commit status carrying `state: ERROR`: refuse, naming
+#     FAILURE: 1, folded the same as a FAILURE conclusion.
+cgdoc legerr "$CG_HEAD" '[{"context":"ci/legacy","state":"ERROR"}]'
+[[ $(cg legerr) == "refuse FAILURE: 1" ]] \
+  || fail "FR-034 (8) a legacy ERROR state is not refuse FAILURE: 1: \
+$(cg legerr)"; ok
+# The other four refusing conclusions are the same outcome, by name.
+for cgw in CANCELLED TIMED_OUT ACTION_REQUIRED STARTUP_FAILURE; do
+  cgdoc "r$cgw" "$CG_HEAD" "[{\"conclusion\":\"$cgw\"}]"
+  [[ $(cg "r$cgw") == "refuse $cgw: 1" ]] \
+    || fail "FR-034 a $cgw conclusion is not refuse: $(cg "r$cgw")"
+done; unset cgw; ok
+# An entry this reduction cannot place - neither conclusion, status nor
+# a `state` the fold knows - is REFUSE, never pending.
+cgdoc shapeless "$CG_HEAD" '[{"context":"ci/legacy"}]'
+[[ $(cg shapeless) == "refuse unknown: 1" ]] \
+  || fail "FR-034 an unplaceable entry is not refuse: $(cg shapeless)"; ok
+# The reduction itself is ENS-GSP-OBS-001's `checks_of`, imported from
+# the sibling module rather than written a second time, and the gate
+# lives in libexec/gsp-case - never inside libexec/gsp-observe.
+grep -q 'checks_of' "$KC" \
+  || fail "FR-034 libexec/gsp-case does not reuse OBS-001's reducer"; ok
+[[ $(grep -c 'def checks_of' "$repo/libexec/gsp-observe") -eq 1 ]] \
+  || fail "FR-034 the rollup reducer is defined more than once"; ok
+grep -q 'def checks_of' "$KC" \
+  && fail "FR-034 the reducer was written a second time in gsp-case"; ok
+grep -q 'def checks_gate' "$repo/libexec/gsp-observe" \
+  && fail "FR-034 the gate was put inside libexec/gsp-observe"; ok
+# ...and the gate makes no second subprocess: FR-002's one `gh` reader
+# serves both field sets (asserted by count at the top of this suite).
+grep -q 'headRefOid,statusCheckRollup' "$KC" \
+  || fail "FR-034 the gate does not extend current_head's own field"; ok
+
+# The second set: one fixture per call site, four outcomes each, read
+# off that site's own output and its own ready-ack file.
+#
+# cgstub <outcome> : the document above that produces it. `unknown` is
+# driven by the moved-head document rather than a failing `gh`, because
+# gspr's own env list does not carry GH_FAIL into the arms - and the
+# moved head is the outcome's more interesting cause anyway: a push that
+# landed between the site's capture and the gate's read.
+cgstub() {
+  case "$1" in
+    refuse)  printf '%s\n' "$K/cg-fail.json" ;;
+    pending) printf '%s\n' "$K/cg-prog.json" ;;
+    clear)   printf '%s\n' "$K/cg-succ.json" ;;
+    unknown) printf '%s\n' "$K/cg-moved.json" ;;
+  esac
+}
+# cgassert <outcome> <cache> <out-file> <site> : the three facts every
+# site owes each outcome - the ack file, the outcome's own text, and the
+# absence of the two texts that outcome must never print.
+cgassert() {
+  local o=$1 c=$2 f=$3 site=$4
+  case "$o" in
+    clear)
+      [[ -r "$c/ready-ack-pr7" ]] \
+        || fail "FR-034 $site: clear wrote no ready-ack: $(tail -20 "$f")"
+      grep -q "sha=$CG_HEAD" "$c/ready-ack-pr7" \
+        || fail "FR-034 $site: the ack names another head: \
+$(cat "$c/ready-ack-pr7")"
+      grep -q 'checks pending\|checks unknown\|checks failed' "$f" \
+        && fail "FR-034 $site: clear printed a gate outcome anyway" ;;
+    pending)
+      [[ ! -e "$c/ready-ack-pr7" ]] \
+        || fail "FR-034 $site: pending wrote a ready-ack"
+      grep -q 'READY, checks pending' "$f" \
+        || fail "FR-034 $site: pending does not print its own text: \
+$(tail -20 "$f")"
+      grep -q 'checks unknown' "$f" \
+        && fail "FR-034 $site: pending printed the unknown text too" ;;
+    unknown)
+      [[ ! -e "$c/ready-ack-pr7" ]] \
+        || fail "FR-034 $site: unknown wrote a ready-ack"
+      grep -q 'checks unknown' "$f" \
+        || fail "FR-034 $site: unknown does not print its own text: \
+$(tail -20 "$f")"
+      grep -q 'READY, checks pending' "$f" \
+        && fail "FR-034 $site: unknown printed the pending text" ;;
+    refuse)
+      [[ ! -e "$c/ready-ack-pr7" ]] \
+        || fail "FR-034 $site: refuse wrote a ready-ack"
+      grep -q 'checks failed' "$f" \
+        || fail "FR-034 $site: refuse does not print its own text: \
+$(tail -20 "$f")"
+      grep -q 'FAILURE: 1' "$f" \
+        || fail "FR-034 $site: refuse does not name the conclusion"
+      grep -q 'READY, checks pending\|checks unknown' "$f" \
+        && fail "FR-034 $site: refuse printed another outcome's text" ;;
+  esac
+  return 0
+}
+
+# --- call site 2: `review`, before its own unconditional ready-ack ---
+# Reached every round `build` and `loop` make internally, before either
+# command's own gate runs, so this is the one the two loops inherit.
+for cgo in refuse pending clear unknown; do
+  cgc="$K/c-fr034-review-$cgo"; newcache "$cgc"
+  GH_CHECKS_JSON=$(cgstub "$cgo") gspq "$cgc" review 7 >"$cgc/out" 2>&1 \
+    || fail "FR-034 review ($cgo) failed: $(tail -20 "$cgc/out")"
+  cgassert "$cgo" "$cgc" "$cgc/out" "review"
+  # The gate made its one read, with both fields together.
+  grep -q 'pr view 7 .*--json headRefOid,statusCheckRollup' "$cgc/gh.calls" \
+    || fail "FR-034 review ($cgo) never read the PR's checks"
+  # Whatever the outcome, the round itself still happened: the gate is
+  # on the DECLARATION, never on the review.
+  [[ -r "$cgc/pr7-round1.md" ]] \
+    || fail "FR-034 review ($cgo) lost the round's own findings file"
+  # On anything but clear the arm prints no READY declaration of its own.
+  if [[ $cgo != clear ]]; then
+    grep -q 'acknowledged READY' "$cgc/out" \
+      && fail "FR-034 review ($cgo) still declared READY"
+  else
+    grep -q 'acknowledged READY' "$cgc/out" \
+      || fail "FR-034 review (clear) lost today's acknowledgement"
+  fi
+done; ok
+
+# --- call site 1: `ready`, before it renders a clean READY ------------
+# The head is captured unconditionally now, so the gate runs before the
+# model call and a non-clear outcome costs no verdict at all.
+for cgo in refuse pending clear unknown; do
+  cgc="$K/c-fr034-ready-$cgo"; newcache "$cgc"
+  round "$cgc" 7 1 <<'EOF'
+## Verdict
+`READY`
+
+## Findings
+none
+EOF
+  GH_CHECKS_JSON=$(cgstub "$cgo") gspq "$cgc" ready 7 >"$cgc/out" 2>&1 \
+    || fail "FR-034 ready ($cgo) failed: $(tail -20 "$cgc/out")"
+  grep -q 'pr view 7 .*--json headRefOid,statusCheckRollup' "$cgc/gh.calls" \
+    || fail "FR-034 ready ($cgo) never read the PR's checks"
+  if [[ $cgo == clear ]]; then
+    [[ -r "$cgc/pr7-ready.md" ]] \
+      || fail "FR-034 ready (clear) rendered nothing: $(tail -20 "$cgc/out")"
+    [[ -s "$cgc/goose.argv" ]] \
+      || fail "FR-034 ready (clear) made no model call"
+  else
+    [[ ! -e "$cgc/pr7-ready.md" ]] \
+      || fail "FR-034 ready ($cgo) rendered a verdict anyway"
+    [[ ! -s "$cgc/goose.argv" ]] \
+      || fail "FR-034 ready ($cgo) paid for a model call it cannot print"
+    grep -q 'READY, checks pending\|checks unknown\|checks failed' \
+      "$cgc/out" \
+      || fail "FR-034 ready ($cgo) printed no outcome: $(tail -20 "$cgc/out")"
+  fi
+done; ok
+# On refuse the arm prints no READY text at all - not the word, in any
+# form a reader could take for a verdict.
+grep -q 'READY' "$K/c-fr034-ready-refuse/out" \
+  && fail "FR-034 ready (refuse) printed READY somewhere: \
+$(cat "$K/c-fr034-ready-refuse/out")"; ok
+
+# A gate that cannot be READ is `unknown` as well - FR-034's fourth
+# outcome covers a helper that is absent exactly as it covers a `gh`
+# that did not answer. The stub here is the CLEAR one, so the only
+# reason this run cannot tell is the unreadable helper itself.
+cgc="$K/c-fr034-ready-nolib"; newcache "$cgc"
+round "$cgc" 7 1 <<'EOF'
+## Verdict
+`READY`
+
+## Findings
+none
+EOF
+cgkc=$KC; KC="$K/no-such-case-lib"
+[[ ! -r $KC ]] || fail "FR-034 the missing-helper fixture is readable"
+GH_CHECKS_JSON=$(cgstub clear) gspq "$cgc" ready 7 >"$cgc/out" 2>&1 \
+  || fail "FR-034 ready (no helper) failed: $(tail -20 "$cgc/out")"
+KC=$cgkc; unset cgkc
+grep -q 'checks unknown' "$cgc/out" \
+  || fail "FR-034 an unreadable gate is not unknown: $(tail -20 "$cgc/out")"
+ok
+[[ ! -e "$cgc/pr7-ready.md" ]] \
+  || fail "FR-034 an unreadable gate still rendered a clean READY"; ok
+[[ ! -s "$cgc/goose.argv" ]] \
+  || fail "FR-034 an unreadable gate still paid for a verdict"; ok
+# The sixth fixture: the same refuse stub with the Skeptic ON and OFF.
+# The capture is this arm's own and unconditional, so the two runs are
+# gated identically - a PR reviewed with the Skeptic off is not gated
+# differently from one reviewed with it on.
+for cgs in on off; do
+  cgc="$K/c-fr034-ready-sk$cgs"; newcache "$cgc"
+  round "$cgc" 7 1 <<'EOF'
+## Verdict
+`READY`
+
+## Findings
+none
+EOF
+  GSP_SKEPTIC=$cgs GH_CHECKS_JSON="$K/cg-fail.json" \
+    gspq "$cgc" ready 7 >"$cgc/out" 2>&1 \
+    || fail "FR-034 ready (skeptic $cgs) failed: $(tail -20 "$cgc/out")"
+  grep -q 'checks failed' "$cgc/out" \
+    || fail "FR-034 ready (skeptic $cgs) did not refuse: $(tail -20 "$cgc/out")"
+  [[ ! -e "$cgc/pr7-ready.md" ]] \
+    || fail "FR-034 ready (skeptic $cgs) rendered a verdict anyway"
+done; unset cgs; ok
+# ...and identically means the same line, not merely the same outcome.
+cmp -s <(grep 'checks failed' "$K/c-fr034-ready-skon/out") \
+       <(grep 'checks failed' "$K/c-fr034-ready-skoff/out") \
+  || fail "FR-034 the Skeptic changed the refusal text"; ok
+# The capture itself is out of the Skeptic-only branch for good: with
+# the Skeptic off the arm still read the checks at a head.
+grep -q 'pr view 7 .*--json headRefOid,statusCheckRollup' \
+  "$K/c-fr034-ready-skoff/gh.calls" \
+  || fail "FR-034 ready captures its head only when the Skeptic is on"; ok
+
+# --- call site 4: `loop`, before its own READY declaration ------------
+# The head is captured ONCE into a variable now, and that one value is
+# both what the gate reads and what the acknowledgement records.
+for cgo in refuse pending clear unknown; do
+  cgc="$K/c-fr034-loop-$cgo"; newcache "$cgc"
+  GH_CHECKS_JSON=$(cgstub "$cgo") gspq "$cgc" loop 7 >"$cgc/out" 2>&1 \
+    || fail "FR-034 loop ($cgo) failed: $(tail -25 "$cgc/out")"
+  cgassert "$cgo" "$cgc" "$cgc/out" "loop"
+  if [[ $cgo == clear ]]; then
+    grep -q 'reviewer returned READY' "$cgc/out" \
+      || fail "FR-034 loop (clear) lost today's hand-off line"
+  else
+    grep -q 'reviewer returned READY' "$cgc/out" \
+      && fail "FR-034 loop ($cgo) still declared READY"
+  fi
+done; ok
+# The inline `head_of` at the ready_ack_write argument is gone: one
+# capture, read twice, so the gate and the ack cannot disagree.
+grep -q 'ready_ack_write "$pr" READY "$(head_of "$lp_br")"' "$repo/bin/gsp" \
+  && fail "FR-034 loop still captures its head inline at the ack"; ok
+
+# --- call site 5: `specloop`, before its own READY hand-off ------------
+# Exported because gspr's own env list does not carry them, and unset
+# again immediately so no later case inherits either.
+export GH_FILES=specs/FIXTURE_SPECIFICATION.md
+export GSP_SPECLOOP_MAX=1
+for cgo in refuse pending clear unknown; do
+  cgc="$K/c-fr034-specloop-$cgo"; newcache "$cgc"; mkdir -p "$cgc/wt"
+  git -C "$FR/main" worktree add -q "$cgc/wt/pr7" feat/fixture 2>/dev/null \
+    || git -C "$FR/main" worktree add -q "$cgc/wt/pr7" -b feat/fixture \
+         origin/feat/fixture 2>/dev/null || true
+  # A clear spec round already on file: this arm resumes at `author`
+  # from a fresh checkpoint, so the round it gates is the one it reads
+  # back rather than one it pays a reviewer for here.
+  round "$cgc" 7 1 <<'EOF'
+## Verdict
+`READY`
+
+## Findings
+none
+EOF
+  GH_CHECKS_JSON=$(cgstub "$cgo") gspq "$cgc" specloop 7 >"$cgc/out" 2>&1 \
+    || fail "FR-034 specloop ($cgo) failed: $(tail -25 "$cgc/out")"
+  cgassert "$cgo" "$cgc" "$cgc/out" "specloop"
+  if [[ $cgo == clear ]]; then
+    grep -q 'OVER TO YOU' "$cgc/out" \
+      || fail "FR-034 specloop (clear) lost today's hand-off block"
+  else
+    grep -q 'OVER TO YOU' "$cgc/out" \
+      && fail "FR-034 specloop ($cgo) still handed the spec PR over"
+  fi
+done
+unset GH_FILES GSP_SPECLOOP_MAX
+ok
+grep -q 'ready_ack_write "$pr" READY "$(head_of "$br")"' "$repo/bin/gsp" \
+  && fail "FR-034 specloop still captures its head inline at the ack"; ok
+
+# --- call site 3: `build`, before its own READY declaration -----------
+# `continue` mode, so the implementation push the fixture origin already
+# carries is reused and no implementer call is paid for: this case is
+# about the gate on step 7's declaration, not about step 5.
+export GH_PR_NUMBER=7
+for cgo in refuse pending clear unknown; do
+  cgc="$K/c-fr034-build-$cgo"; newcache "$cgc"
+  GH_CHECKS_JSON=$(cgstub "$cgo") \
+    gspq "$cgc" build continue FIXTURE_SPECIFICATION \
+      >"$cgc/out" 2>&1 \
+    || fail "FR-034 build ($cgo) failed: $(tail -25 "$cgc/out")"
+  cgassert "$cgo" "$cgc" "$cgc/out" "build"
+  if [[ $cgo == clear ]]; then
+    grep -q "PR #7 is READY after" "$cgc/out" \
+      || fail "FR-034 build (clear) lost today's READY banner"
+  else
+    grep -q 'is READY after' "$cgc/out" \
+      && fail "FR-034 build ($cgo) still declared READY"
+  fi
+done
+unset GH_PR_NUMBER
+ok
+
+# --- call site 6: `feature`, before its own COMPLETION line -----------
+# The sixth site, added by v1.0.23 (issue #181). `feature` declares no
+# READY of its own - it hands off to `ready)` as a subprocess and throws
+# that subprocess's exit code away - so all four outcomes are read off
+# `feature`'s OWN printed line, never inferred from `ready`'s output and
+# never from a bare assertion that the gate was called somewhere in its
+# path.
+#
+# The router's answer, which is what this arm's first `goose_run` has to
+# return: two headings and the lines under them, in the shape the arm's
+# own awk reads. The same file answers the implementer call, which asks
+# nothing of its text beyond the absence of a RETURN-TO-STEP-1 line.
+# `goose is ready` first, for the same reason $K/verdict.txt opens with
+# it: that line is goose_run's own ready-banner fact, and an attempt
+# that never printed it is classified a LOCAL failure however it exited.
+cat > "$K/cg-route.txt" <<'EOF'
+goose is ready
+
+## Governs?
+
+Yes - ENS-FIXTURE-001 governs this unit.
+
+## Enters at
+
+step 5 - implement; the document is agreed and needs no amendment.
+EOF
+export GH_PR_NUMBER=7
+for cgo in refuse pending clear unknown; do
+  cgc="$K/c-fr034-feature-$cgo"; newcache "$cgc"
+  GSP_FEATURE_LOCAL_ROUTE=1 GOOSE_SAY="$K/cg-route.txt" \
+    GH_CHECKS_JSON=$(cgstub "$cgo") \
+    gspq "$cgc" feature specs/FIXTURE_SPECIFICATION.md \
+      "gate the completion line on the PR's own checks" feat/fixture 1 \
+      >"$cgc/out" 2>&1 \
+    || fail "FR-034 feature ($cgo) failed: $(tail -30 "$cgc/out")"
+  cgassert "$cgo" "$cgc" "$cgc/out" "feature"
+  if [[ $cgo == clear ]]; then
+    grep -q '=== done\. PR #7' "$cgc/out" \
+      || fail "FR-034 feature (clear) lost its completion line: \
+$(tail -20 "$cgc/out")"
+  else
+    grep -q '=== done' "$cgc/out" \
+      && fail "FR-034 feature ($cgo) printed its completion line anyway: \
+$(tail -20 "$cgc/out")"
+  fi
+done
+unset GH_PR_NUMBER
+ok
+# The refuse fixture names the failing conclusion in the completion
+# line's place - the gate acting on `feature`'s own text, the same way
+# it acts on a READY declaration at the other five sites.
+grep -q 'FAILURE: 1' "$K/c-fr034-feature-refuse/out" \
+  || fail "FR-034 feature (refuse) does not name the failing conclusion"; ok
+# ...and the capture is this arm's own: it read the checks for #7 after
+# the `gsp ready` subprocess had already had its own turn.
+[[ $(grep -c 'pr view 7 .*--json headRefOid,statusCheckRollup' \
+       "$K/c-fr034-feature-refuse/gh.calls") -ge 2 ]] \
+  || fail "FR-034 feature inferred its outcome from ready's subprocess"; ok
+
+unset GH_HEAD_OID IO_HEAD
 
 # --- `gsp case <pr>`: the read command (§3) --------------------------
 cse=$(gspq "$c10b" case 7 2>/dev/null) || fail "gsp case 7 failed"
