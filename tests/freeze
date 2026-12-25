@@ -1095,6 +1095,125 @@ if dead:
 PY
 ok
 
+# ---- FR-028: agreed()'s one scratch directory is a context manager --
+# TMPDIR points at ONE EMPTY directory, so "the helper left nothing
+# behind" is an `ls -A` of that directory and nothing else. Two runs,
+# for the two ways agreed()'s clean-up path is reached: a verdict
+# returned to main_agreed, and an exception that unwinds past
+# `Records` - here a record file that is not valid UTF-8 text, which
+# the text-mode decode of `git show` raises on inside `Records._file`,
+# uncaught by main()'s own `except Env`.
+FT="$FZ/tmpdir"; rm -rf "$FT"; mkdir -p "$FT"
+FTR="$FZ/fx-tmpdir"
+rm -rf "$FTR" "$FTR.origin.git"
+git init -q --bare "$FTR.origin.git"
+git init -q -b main "$FTR"
+git -C "$FTR" remote add origin "$FTR.origin.git"
+# Both documents carry the same §5.4 blocker clause, so both reach
+# `Records._file` and both write into the scratch directory; only the
+# record file the second one names is undecodable.
+for _d in fta ftb; do
+  mkdir -p "$FTR/specs/features/$_d/decisions"
+  { printf '# %s\n\n**Specification ID:** ENS-%s-001\n' "$_d" "${_d^^}"
+    printf '**Status:** Proposed — implementation may begin once '
+    printf 'OD-%s-001-001 is accepted.\n' "${_d^^}"
+    printf '**Version:** 1.0.0\n'
+  } > "$FTR/specs/features/$_d/${_d^^}_SPEC.md"
+done; unset _d
+cat > "$FTR/specs/features/fta/decisions/OD-FTA-001-001.md" <<'EOF'
+id: OD-FTA-001-001
+title: fixture record
+status: accepted
+decided_by: owner
+date: 2026-11-10
+scope: fixture
+supersedes: none
+enforced_by: tests/freeze
+revisit_when: never
+---
+A fixture record: only its `status:` is read (§5.4 step 3).
+EOF
+# A lone 0xff can begin no UTF-8 sequence, so this blob decodes to no
+# string at all - the shape FR-028's second run needs.
+printf 'id: OD-FTB-001-001\ntitle: \377\376 undecodable\nstatus: \n' \
+  > "$FTR/specs/features/ftb/decisions/OD-FTB-001-001.md"
+python3 -c 'import sys,pathlib
+try:
+    pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+except UnicodeDecodeError:
+    sys.exit(0)
+sys.exit(1)' "$FTR/specs/features/ftb/decisions/OD-FTB-001-001.md" \
+  || fail "FR-028: the second fixture record decodes as UTF-8 after all"
+ok
+git -C "$FTR" add -A; fzci "$FTR" 'FR-028: the two scratch-dir shapes'
+git -C "$FTR" push -q origin main; git -C "$FTR" fetch -q origin
+
+# Run 1: a verdict returned - `agreed` or `not-agreed`, either one
+# leaves agreed() through the same normal return.
+set +e
+_o=$(TMPDIR="$FT" fzh agreed --main "$FTR" --base origin/main \
+       --spec specs/features/fta/FTA_SPEC.md 2>"$FZ/fr028a.err")
+_rc=$?
+set -e
+grep -qE '^(agreed|not-agreed)	' <<<"$_o" \
+  || fail "FR-028: the verdict run printed no verdict: $_o"; ok
+(( _rc == 0 || _rc == 2 )) \
+  || fail "FR-028: the verdict run exited $_rc, not 0 or 2"; ok
+[[ -z $(ls -A "$FT") ]] \
+  || fail "FR-028: a returned verdict left $(ls -A "$FT") under TMPDIR"; ok
+
+# Run 2: an exception that unwinds past `Records`. gsp-freeze exits
+# nonzero with NO `gsp-freeze:`-prefixed message - the proof it is not
+# an `Env` main() handled - and the directory is still gone.
+set +e
+_o=$(TMPDIR="$FT" fzh agreed --main "$FTR" --base origin/main \
+       --spec specs/features/ftb/FTB_SPEC.md 2>"$FZ/fr028b.err")
+_rc=$?
+set -e
+(( _rc != 0 )) \
+  || fail "FR-028: the raising run exited 0, so nothing raised"; ok
+grep -q '^gsp-freeze: ' "$FZ/fr028b.err" \
+  && fail "FR-028: the raising run printed a handled gsp-freeze: message"; ok
+[[ -z $(ls -A "$FT") ]] \
+  || fail "FR-028: an exception left $(ls -A "$FT") under TMPDIR"; ok
+unset _o _rc
+
+# ...and the shape itself, read as code and not as text: ONE `tempfile`
+# call in the whole helper, it is `TemporaryDirectory`, it is the
+# context expression of a `with` inside `agreed()`, and no bespoke
+# `try`/`finally` was written there to get the removal FR-028 wants.
+python3 - "$FZB" "$FZ/fr028.shape" <<'PY' \
+  || fail "FR-028: $(cat "$FZ/fr028.shape")"
+import ast, pathlib, sys
+tree = ast.parse(pathlib.Path(sys.argv[1]).read_text())
+calls = [n for n in ast.walk(tree)
+         if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+         and isinstance(n.func.value, ast.Name)
+         and n.func.value.id == 'tempfile']
+bad = []
+if len(calls) != 1:
+    bad.append('%d tempfile call sites, not the one FR-028 names'
+               % len(calls))
+elif calls[0].func.attr != 'TemporaryDirectory':
+    bad.append('the one call is tempfile.%s' % calls[0].func.attr)
+fn = next(n for n in ast.walk(tree)
+          if isinstance(n, ast.FunctionDef) and n.name == 'agreed')
+withs = [n for n in ast.walk(fn)
+         if isinstance(n, ast.With)
+         and any(isinstance(i.context_expr, ast.Call)
+                 and isinstance(i.context_expr.func, ast.Attribute)
+                 and i.context_expr.func.attr == 'TemporaryDirectory'
+                 for i in n.items)]
+if len(withs) != 1:
+    bad.append('agreed() holds %d such `with`, not 1' % len(withs))
+if any(isinstance(n, ast.Try) and n.finalbody for n in ast.walk(fn)):
+    bad.append('agreed() writes a bespoke try/finally')
+if bad:
+    pathlib.Path(sys.argv[2]).write_text('; '.join(bad), encoding='utf-8')
+    sys.exit(1)
+PY
+ok
+
 # ---- FR-006: 0 when clean, 2 when there is something to refuse, 1 ---
 # ---- for a usage or environment error, and nothing on stdout then ---
 fzh diff --main "$FR" --base origin/main --head origin/clean-code \
