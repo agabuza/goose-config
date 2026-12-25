@@ -6994,12 +6994,30 @@ gate_env_mode() {   # gate_env_mode <repo> -> clean|inherit
   esac
 }
 
-# FR-009. `timeout --kill-after=30s <budget>` is the pattern goose_run
-# already uses over a model call. 0 is accepted and means no bound, for
-# the one case - a gate legitimately longer than any budget - where the
-# operator has decided to wait.
-gate_budget() {   # gate_budget -> the per-gate budget in seconds
-  local b=${GSP_GATE_TIMEOUT:-900}
+# FR-009. The default budget is a per-repository table, keyed on $REPO
+# and living here beside FR-003's gate-list table - not one global
+# number. `bash tests/run` takes about 16 minutes on Actions (15m54s and
+# 16m42s on two recent runs), so 900 s ended this repository's own gate
+# in `GATE TIMEOUT: bash tests/run` while Actions passed the same
+# commit, and FR-030 then handed that unfinished log to every later call
+# at the head (OD-GSP-GATES-001-006). 2400 s gives that measured run
+# about 23 minutes of margin. Every other repository keeps 900 s: the
+# measurement behind 2400 is this suite's, and raising a storefront's
+# budget on the strength of it would be ungrounded.
+gate_budget_for() {   # gate_budget_for <repo> -> the default, in seconds
+  case "$1" in
+    agabuza/goose-config) printf '%s' 2400 ;;
+    *)                    printf '%s' 900 ;;
+  esac
+}
+
+# `timeout --kill-after=30s <budget>` is the pattern goose_run already
+# uses over a model call. 0 is accepted and means no bound, for the one
+# case - a gate legitimately longer than any budget - where the operator
+# has decided to wait. GSP_GATE_TIMEOUT wins over the table for any
+# repo, exactly as GSP_GATES wins over FR-003's.
+gate_budget() {   # gate_budget [repo] -> the per-gate budget in seconds
+  local b=${GSP_GATE_TIMEOUT:-$(gate_budget_for "${1:-$REPO}")}
   [[ $b =~ ^[0-9]+$ ]] \
     || die "GSP_GATE_TIMEOUT must be a non-negative integer (got '$b')"
   printf '%s' "$b"
@@ -7127,6 +7145,11 @@ gates_body() {   # gates_body <work> <src> <label>
   echo "### gates: $GATE_LIST"
   echo "### repo: $REPO"
   echo "### commit: $GATE_COMMIT"
+  # FR-030. The marker for "this head's one re-run is spent" is written
+  # in the HEADER, before the first gate starts, not appended when the
+  # loop ends: a re-run killed inside its own first gate must still
+  # count, or a head that times out forever would be retried forever.
+  [[ -n $GATE_RETRIED ]] && echo "### retried: 1"
   if [[ $GATE_ENV == clean ]]; then
     while IFS= read -r e; do
       [[ -n $e ]] && genv+=(-u "$e")
@@ -7152,7 +7175,7 @@ gates_body() {   # gates_body <work> <src> <label>
   return 0
 }
 
-run_gates() {     # run_gates <src-dir> <label> [commit-sha] [keep-git]
+run_gates() {   # run_gates <src> <label> [sha] [keep-git] [retried]
   local src="$1" label="$2" keepgit="${4:-}" work log q
   local -a tarx=(--exclude=./node_modules --exclude=./dist)
   [[ -d $src ]] || die "not a directory: $src"
@@ -7173,8 +7196,12 @@ run_gates() {     # run_gates <src-dir> <label> [commit-sha] [keep-git]
     [[ -n $GATE_ENTRIES ]] || die "GSP_GATES resolved to no gate at all.
      The list was '$GATE_LIST', which holds no non-empty entry, so this
      run would have reported a pass without running anything."
-    GATE_BUDGET=$(gate_budget)
+    GATE_BUDGET=$(gate_budget "$REPO")
     GATE_ENV=$(gate_env_mode "$REPO")
+    # FR-030. Set by gates_ensure's one re-run of a timed-out log, and
+    # by nothing else: a log carrying no `### retried:` line is a head
+    # whose re-run has not been spent yet.
+    GATE_RETRIED="${5:-}"
     # FR-021. The sha the caller resolved wins ($BASELINE_REF's, for the
     # `baseline` arm, whose extraction is not a work tree at all).
     GATE_COMMIT=${3:-}
@@ -7385,7 +7412,7 @@ gates_block() {   # gates_block <pr> -> the `gates` parameter text
 # second call against the same head - review then fix, or either
 # repeated - reuses it and runs nothing. No new path, no new record.
 gates_ensure() { # gates_ensure <pr> <src-dir> -> a log fresh for its head
-  local pr=$1 src=$2 lbl glog sha head
+  local pr=$1 src=$2 lbl glog sha head retried=""
   lbl="review-pr$pr"
   glog="$CACHE/gates-$lbl.log"
   head=$(git -C "$src" rev-parse HEAD 2>/dev/null) || head=""
@@ -7396,8 +7423,27 @@ gates_ensure() { # gates_ensure <pr> <src-dir> -> a log fresh for its head
     # An unknown on either side is never a match - FR-016 part 3's rule,
     # applied to the decision to re-run rather than to the text.
     if [[ -n $sha && $sha != unknown && $sha == "$head" ]]; then
-      note "the gate already judged ${head:0:12} - reusing $glog"
-      return 0
+      # FR-030. A log holding a GATE TIMEOUT line is not a judgement of
+      # the head it names: the gate did not finish, so it is neither a
+      # pass nor a GATE FAILED, and reusing it handed a fixer nothing to
+      # change (OD-GSP-GATES-001-006). Read with the same expression
+      # failing_set and gates_block read, so the three cannot disagree.
+      if ! grep -q 'GATE TIMEOUT: ' "$glog" 2>/dev/null; then
+        note "the gate already judged ${head:0:12} - reusing $glog"
+        return 0
+      fi
+      # ONE re-run per head, and the log itself is the ledger: the
+      # marker travels with the head it was written for, so the retry a
+      # review round's call spends also counts against a fix round's
+      # later call at that same head, and a gate that can never finish
+      # costs each head exactly one extra run.
+      if grep -q '^### retried: 1$' "$glog" 2>/dev/null; then
+        note "the gate timed out twice at ${head:0:12} - reusing $glog,"
+        note "  which records the gate failing to finish, not a verdict"
+        return 0
+      fi
+      retried=1
+      note "the gate timed out at ${head:0:12} and has one re-run left"
     fi
   fi
   note "running the gate for #$pr against ${head:0:12} before the round"
@@ -7408,8 +7454,10 @@ gates_ensure() { # gates_ensure <pr> <src-dir> -> a log fresh for its head
   # exactly as it does with no log at all, which is today's behaviour.
   # FR-030. The fourth argument keeps `.git` in the tree this gate
   # loop runs in, so `git -C` against it succeeds at $head - the
-  # copy-without-a-repository is the false GATE FAILED (#294).
-  if ! ( run_gates "$src" "$lbl" "$head" keep-git ); then
+  # copy-without-a-repository is the false GATE FAILED (#294). The
+  # fifth marks the log this run overwrites as the head's one re-run,
+  # whether or not the re-run itself ends in GATE TIMEOUT.
+  if ! ( run_gates "$src" "$lbl" "$head" keep-git "$retried" ); then
     note "the gate could not run for #$pr - the round proceeds without it"
   fi
   return 0
@@ -13650,8 +13698,10 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_GATES_TMP=<dir>   root for the `g.XXXXXX` gate work dirs (default
                            $GSP_CACHE/gates-tmp). A root under /mnt/ is
                            refused before anything is copied
-     GSP_GATE_TIMEOUT=<s>  wall clock per gate (default 900). 0 means no
-                           bound; a non-integer is refused
+     GSP_GATE_TIMEOUT=<s>  wall clock per gate. Default: 2400 for
+                           agabuza/goose-config, else 900. Set, it wins over
+                           that per-repo table; 0 means no bound; a
+                           non-integer is refused
      GSP_GATES_ENV=clean|inherit
                            whether a gate runs with every GSP_* removed from
                            its environment. Default clean for
