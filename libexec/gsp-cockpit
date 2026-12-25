@@ -226,12 +226,12 @@ def cmd_record_launch(argv):
 # so the two cannot drift - no second table of seconds is written.
 # =====================================================================
 TIMEOUTS = {
-    "spec-author": 1200,
+    "spec-author": 3600,
     "spec-review": 1500,
     "spec-verify": 1500,
     "spec-draft": 1500,
     "pr-review": 1500,
-    "pr-fix": 2400,
+    "pr-fix": 5400,
     "spec-write": 2400,
     "impl": 5400,
     "pr-review-amendment": 1500,

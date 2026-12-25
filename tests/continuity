@@ -2478,10 +2478,27 @@ IO_POST_OUT="$c32b/posted.md" gspr "$c32b" post 7 "$c32b/ready.md" \
   || fail "FR-032 gsp post failed: $(tail -20 "$c32b/post.out")"; ok
 grep -q 'gsp:deferred' "$c32b/posted.md" \
   && fail "FR-032 an empty ledger still reached the READY comment"; ok
-# §3/FR-032: no cockpit file is touched by this amendment.
-git -C "$repo" diff --name-only main -- libexec/gsp-cockpit \
-  | grep -q . \
-  && fail "FR-032 ENS-GSP-COCKPIT-001's own surface was touched"; ok
+# §3/FR-032: no cockpit display of the deferred ledger
+# (ENS-GSP-COCKPIT-001's own surface, untouched). Asserted as the
+# absence of a `deferred` surface in that file rather than as a zero
+# diff against main: the diff form also failed any later, unrelated
+# cockpit change carried on a branch, and ENS-GSP-HARD-001 FR-005's
+# timeout mirror was the first - tests/cockpit's FR-012 case requires
+# that mirror to track bin/gsp's timeout_for, so the two guards were
+# jointly unsatisfiable. The obligation this row carries is that the
+# ledger reaches no cockpit file; this form states it directly and
+# holds whatever else the cockpit gains.
+# §7 item 22 summarises this row as "no cockpit file is touched",
+# which is looser than FR-032 itself. §7 is a point-in-time
+# acceptance list for THIS unit's own implementing change - its
+# items 4, 5 and 6 say as much, scoping themselves to "the
+# implementing change" and to the value "on `main`" - so it binds no
+# later PR, and ENS-GSP-HARD-001 FR-005's cockpit mirror does not
+# falsify it. The standing obligation is FR-032's own body: "no
+# change reaches the cockpit's mission-control display". That is
+# what this grep asserts.
+grep -q 'deferred' "$repo/libexec/gsp-cockpit" \
+  && fail "FR-032 the cockpit renders the deferred ledger"; ok
 
 # FR-032, the ordering: the ledger the READY comment carries is THIS
 # round's own. The two cases above drive `gsp post` against a case file
