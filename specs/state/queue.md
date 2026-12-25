@@ -6,7 +6,6 @@
 | #259 | fix(gsp): storefront checkout and review worktrees default to the Linux filesystem | fix/storefront-linux-filesystem-paths |
 | #304 | Adopt ENS-GSP-PUB-001 (v1.0.1): ADOPT and OD-002..007 accepted | spec/public-hygiene-adoption |
 | #327 | fix(gsp): keep a finished review's verdict when goose prints to stderr | fix/verdict-post-condition-clean-stdout |
-| #343 | feat(gsp-freeze): ENS-GSP-FREEZE-001 FR-028 — agreed()'s scratch directory is a context manager (#334) | feat/gsp-spec-freeze-guard-pr341 |
 | #344 | spec(calib): a complete capped verdict is not PARTIAL; empty PARTIAL skips the fixer | spec/clean-capped-review-is-not-partial |
 | #346 | ENS-GSP-HARD-001 v1.0.12: recover a killed role that finished first | spec/killed-finished-role-is-recovered |
 | #347 | feat(gsp): ENS-GSP-HARD-001 FR-034/FR-035/FR-036 — a killed role that finished first (#295, #175) | feat/gsp-hardening-phase0-pr346 |
