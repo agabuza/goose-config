@@ -13,7 +13,7 @@ default stands at 2400 (OD-GSP-HARD-001-002) and its impl default at
 5400 (OD-GSP-HARD-001-001), neither measured by issue #186 and so
 neither touched by OD-GSP-HARD-001-003; every other FR-005 default
 stands as OD-GSP-HARD-001-001 already confirmed it.
-**Version:** 1.0.11
+**Version:** 1.0.12
 
 ## 1. Purpose
 
@@ -77,6 +77,14 @@ behaviour change.
   then-current defaults (2400s, 1200s); 32 timeouts in one month cost
   24.4 model-hours, each a writer killed at its limit and re-run from
   the start on the next rung.
+- #295: a `pr-review`/`spec-review`/`spec-verify` call killed at its
+  wall clock after it had already written a complete verdict was
+  discarded and re-run on the next rung, for want of a check FR-006's
+  push promotion never extended to the `verdict` post-condition kind:
+  8 of 11 reviewer attempts on one pull request ended this way, each
+  1500 to 2700 seconds. The same run also filtered a named
+  same-vendor fallback rung; why is not established here, and this
+  document does not address it.
 - M4 (owner ADOPT, 2026-12-16, orchestrator landscape review): the
   circuit FR-001/FR-002 built only fires on `quota`. spec-verify pays
   for two failed Codex rungs on every call it makes, and the granite
@@ -260,6 +268,9 @@ quiet return.
 |---|---|
 | **FR-005** | Wrap every `goose run` call in `timeout <budget>`. |
 | **FR-006** | Classify exit 124/137 as `timeout`, unless already finished. |
+| **FR-034** | A killed `verdict` role with a captured verdict is `ok`. |
+| **FR-035** | `impl` gets `pr-fix`'s push post-condition promotion. |
+| **FR-036** | A killed push role's unpushed commit is named, not pushed. |
 
 **FR-005.** Every `goose run` invocation inside `goose_run`'s attempt
 loop is wrapped in `timeout <seconds>`, where `<seconds>` is
@@ -342,6 +353,86 @@ retry, a `timeout` row logged. `st=137` at 2s of a 600s budget:
 "stream left open", no rung step. `st=137` at 2s of a 600s budget
 with `push` already met: `ok`, "stream left open", no rung step,
 not `fail`.
+
+**FR-034.** FR-006's push promotion extends to the other
+post-condition kind. When a call for a role whose `post_condition_for`
+(bin/gsp:1932) returns `verdict` is classified `timeout`, or `fail` by
+FR-006's early-137 arm (bin/gsp:1985-1990), the verdict post-condition
+check that already gates an `ok` attempt (bin/gsp:3579-3592) runs
+against that same capture before the kill's classification is
+accepted: a `## Verdict` heading, or `VERDICT_LIB extract`
+(libexec/gsp-verdict) finding a valid schema'd envelope. When it finds
+one, the call is promoted to `ok`, logged "finished, stream left
+open" (FR-006's own wording for the push case), and that envelope is
+the verdict the caller uses downstream, exactly as an `ok` attempt's
+own envelope already is. The ladder stops where it is - the same
+tiebreak FR-006 already states for `push`. When it finds none, the
+call stays `timeout`/`fail` precisely as today: no promotion, no
+second check, no retry beyond what FR-006 already allows. "For the
+head under review" names what the envelope is about, not a second ref
+this adds: the schema (recipes/schemas/review-response.schema.json)
+carries no sha for a comparison to be made against, the head is
+whatever the recipe's own params already named for this call, and
+none is added here. This is the kill side of FR-006's gap only;
+detecting completion before the wall clock expires is unaddressed and
+out of scope (issue #295).
+*Acceptance:* a `goose` shim for a `verdict`-kind recipe prints a
+complete, valid verdict - either a `## Verdict` heading or the
+schema's JSON object - then sleeps past the configured budget;
+`goose_run` kills it at 124 or 137; assert the row logs `ok`,
+"finished, stream left open", and that the verdict used downstream
+matches what the shim printed. A second fixture has the same shim
+sleep past budget with only partial prose on stdout - no heading, no
+valid JSON; assert the call stays `timeout`, exactly as before this
+requirement.
+
+**FR-035.** `post_condition_for` (bin/gsp:1932) adds `impl` to its
+`push` case, beside `spec-author` and `pr-fix`; `impl`'s call sites
+(bin/gsp:10649, :11511, :11681) each pass `--post-ref` naming the
+branch the implementer is building, exactly as `pr-fix`'s call site
+already does (bin/gsp:10052). FR-006's push promotion then applies to
+`impl` unchanged: a killed call whose branch moved on origin is `ok`,
+"finished, stream left open"; one whose branch did not move keeps the
+class `classify_out` gave it. This supersedes ENS-GSP-LADR-001 FR-003's
+listing of `impl` among the recipes `post_condition_for` returns
+nothing for, and that specification's §7 non-goal deferring `impl`'s
+post-condition as unscheduled future work; ENS-GSP-LADR-001 itself is
+not amended by this document - this is the later specification's own
+statement of where that deferral ends. Issue #175 is the evidence:
+a finished implementer whose stream stayed open was reported as a hang
+and re-run on the next rung, the same failure FR-006 already fixed for
+spec-author and pr-fix.
+*Acceptance:* seed a fixture branch; a `goose` shim commits, pushes,
+then sleeps past the `impl` budget; call `goose_run impl --post-ref
+<branch> ...`; assert the row logs `ok`, "finished, stream left
+open", no rung step - the same assertion FR-006's own push fixture
+already makes for pr-fix, now made for impl.
+
+**FR-036.** When a `push`-kind call is killed (FR-006: exit 124, or
+137 at or past budget) and the ref did not move - `head_of_checked`
+(bin/gsp:6758) reads the same value before and after
+(bin/gsp:3624-3641) - the worktree `goose_run` already runs inside for
+every push-kind call (each caller `cd`s into it before invoking
+`goose_run`: bin/gsp:10049 for pr-fix, bin/gsp:10648 for impl) is
+checked for commits ahead of that ref. When its `HEAD` is not an
+ancestor of, and differs from, `$post_before`, the call's incident
+(`post_detail`, filed at bin/gsp:3708-3710) names that explicitly and
+names `HEAD`'s abbreviated sha, instead of the generic "Ran into this
+error" tail (bin/gsp:3722-3725) an unrelated kill already falls back
+to. The class itself is unchanged by this requirement - still
+whatever FR-006 already gave it, the ladder still steps to the next
+rung - this only makes the incident say what was actually stranded.
+`goose_run` MUST NOT push, create a branch, or otherwise write to
+origin to resolve this: the commit stays exactly where the writer left
+it, for a human or a later rung to pick up.
+*Acceptance:* a `goose` shim commits once in the worktree, then sleeps
+past the budget without pushing; call `goose_run` for a push-kind
+recipe with `--post-ref` naming a branch whose origin ref predates
+that commit; assert the call stays `timeout` (or `fail`, for an early
+137) exactly as before this requirement, and that `incidents.log`'s
+row for that attempt names the commit's abbreviated sha and that it
+was never pushed; assert no `git push` ever ran (a `git` shim that
+fails loudly if invoked with `push`).
 
 ### 4.3 Turn and tool-repetition budgets
 
@@ -661,4 +752,4 @@ This specification is satisfied when:
 8. The owner has reviewed and merged it (ENS-WORKFLOW-001 §5); this
    specification PR itself is never self-merged.
 
-**History:** see specs/changes/, newest v1.0.11
+**History:** see specs/changes/, newest v1.0.12
