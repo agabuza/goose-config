@@ -13399,8 +13399,23 @@ loop)
   # empty `PARTIAL` rounds and a round that does carry findings clears it
   # again below.
   lp_empty_partial=0
-  for i in $(seq 1 "$max"); do
-    echo "=================== gsp loop: iteration $i/$max ==================="
+  # And the re-run it mandates is not one of the $max rounds this
+  # invocation was asked to spend on the fixer. `for i in $(seq 1
+  # "$max")` spent one of them on it, so a re-run that landed on the
+  # last allowed iteration never happened at all: the arm fell out to
+  # the budget message below at exit 0, reporting a PR stuck on a
+  # partial review as ordinary exhaustion instead of this clause's own
+  # non-zero halt. The empty-`PARTIAL` branch below extends the budget
+  # by the single round it is about to take, the same way `specloop`
+  # leaves its author attempt counter untouched on that path. $max
+  # still bounds the rounds that reach `gsp fix` - each re-run is
+  # granted once per run of empty rounds, and consumed by that re-run -
+  # and `case_round_cap` below still counts the re-run as the ordinary
+  # round it is, exit 4 included.
+  lp_budget=$max
+  i=1
+  while (( i <= lp_budget )); do
+    echo "============== gsp loop: iteration $i/$lp_budget =============="
     # FR-010: two separate `gsp loop <pr>` invocations each start $i at 1.
     # The cap they both answer to is the PR's own cumulative round count,
     # read from the case file, so the SECOND invocation refuses where the
@@ -13452,10 +13467,14 @@ loop)
      the round's raw trace, then decide (FR-010)."
       fi
       lp_empty_partial=1
+      # The round this grants is the re-run itself, so the budget is
+      # one wider than it was and the fixer-bound rounds $max asked for
+      # are all still there.
+      ((lp_budget+=1))
       echo "gsp: round $i on #$pr is PARTIAL with no findings - nothing for"
       echo "     the fixer to resolve. Re-running the reviewer once on the"
       echo "     same branch (FR-010)."
-      continue
+      ((i+=1)); continue
     fi
     lp_empty_partial=0
     b=$(remote_head_or_die "$(pr_branch "$pr")" "before the fixer")
@@ -13466,6 +13485,7 @@ loop)
      or hit an upstream error (see above). Reviewing an unchanged PR would just
      rediscover the same findings, so this stops. Findings kept at $f."
     fi
+    ((i+=1))
   done
   echo "gsp: this invocation's $max-round budget is spent without a READY"
   echo "     verdict. Read $CACHE/pr$pr-round*.md and decide. The per-PR cap"

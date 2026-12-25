@@ -1196,6 +1196,26 @@ ok
 grep -q 'the fixer made no commit' "$C/l6.log" \
   && fail "FR-010 the stop went out through the fixer's no-push guard"; ok
 
+# ...and the same two rounds when the invocation was asked for ONE. The
+# re-run FR-010 mandates is not one of the $max rounds the fixer gets,
+# so a `max` of 1 does not starve it: the second round still runs and
+# the stop is still this clause's own, not the budget message at exit 0.
+mkdir -p "$C/c-l12/seq"
+cp "$C/review-frontier.txt" "$C/c-l12/seq/1"
+rc=0
+loop_cal "$C/c-l12" 1 1 GOOSE_SHIM_SEQ="$C/c-l12/seq" \
+  > "$C/l12.log" 2>&1 || rc=$?
+(( rc != 0 )) || { tail -20 "$C/l12.log" >&2
+  fail "FR-010 a max of 1 swallowed the re-run and exited 0"; }; ok
+[[ $(grep -c -- '--recipe .*/pr-review\.yaml' "$C/c-l12/goose.calls") == 2 ]] \
+  || { cat "$C/c-l12/goose.calls" >&2
+       fail "FR-010 the mandated re-run was spent on the \$max budget"; }; ok
+grep -q 'left on a partial review' "$C/l12.log" \
+  || { tail -20 "$C/l12.log" >&2
+       fail "FR-010 a max of 1 stopped on the budget, not the partial"; }; ok
+grep -q 'pr-fix' "$C/c-l12/goose.calls" \
+  && fail "FR-010 the max-of-1 re-run path called the fixer"; ok
+
 # FR-010's SEVENTH fixture: the re-run comes back READY instead.
 mkdir -p "$C/c-l7/seq"
 cp "$C/review-frontier.txt" "$C/c-l7/seq/1"
