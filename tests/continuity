@@ -2981,6 +2981,31 @@ done; ok
 grep -q 'READY' "$K/c-fr034-ready-refuse/out" \
   && fail "FR-034 ready (refuse) printed READY somewhere: \
 $(cat "$K/c-fr034-ready-refuse/out")"; ok
+
+# A gate that cannot be READ is `unknown` as well - FR-034's fourth
+# outcome covers a helper that is absent exactly as it covers a `gh`
+# that did not answer. The stub here is the CLEAR one, so the only
+# reason this run cannot tell is the unreadable helper itself.
+cgc="$K/c-fr034-ready-nolib"; newcache "$cgc"
+round "$cgc" 7 1 <<'EOF'
+## Verdict
+`READY`
+
+## Findings
+none
+EOF
+cgkc=$KC; KC="$K/no-such-case-lib"
+[[ ! -r $KC ]] || fail "FR-034 the missing-helper fixture is readable"
+GH_CHECKS_JSON=$(cgstub clear) gspq "$cgc" ready 7 >"$cgc/out" 2>&1 \
+  || fail "FR-034 ready (no helper) failed: $(tail -20 "$cgc/out")"
+KC=$cgkc; unset cgkc
+grep -q 'checks unknown' "$cgc/out" \
+  || fail "FR-034 an unreadable gate is not unknown: $(tail -20 "$cgc/out")"
+ok
+[[ ! -e "$cgc/pr7-ready.md" ]] \
+  || fail "FR-034 an unreadable gate still rendered a clean READY"; ok
+[[ ! -s "$cgc/goose.argv" ]] \
+  || fail "FR-034 an unreadable gate still paid for a verdict"; ok
 # The sixth fixture: the same refuse stub with the Skeptic ON and OFF.
 # The capture is this arm's own and unconditional, so the two runs are
 # gated identically - a PR reviewed with the Skeptic off is not gated

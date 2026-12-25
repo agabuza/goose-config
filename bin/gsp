@@ -5747,13 +5747,12 @@ case_build() {   # case_build <pr> [reviewed-sha]
 # READY-prefixed. The refuse line carries no "READY" at all, for the same
 # reason - a refused clean READY must not read as a granted one.
 #
-# A missing CASE_LIB degrades to clear, exactly as every other `gsp_case`
-# call degrades to the behaviour before this unit existed. An absent helper
-# is not the same fact as a `gh` that could not answer, which is what
-# `unknown` reports; a helper that is PRESENT and cannot answer is.
+# A missing or unreadable CASE_LIB is `unknown`, the same outcome a `gh` that
+# could not answer and a module that could not import already take: a gate
+# that cannot be read has not read the checks, and must never declare a
+# clean READY on the strength of its own absence.
 checks_gate() {   # checks_gate <pr> <head>
   local pr=$1 head=${2:-} out outcome detail
-  [[ -n ${CASE_LIB:-} && -r ${CASE_LIB:-} ]] || return 0
   out=$(gsp_case "$pr" checks-gate --repo "$REPO" --head "$head" 2>/dev/null) \
     || out=""
   outcome=${out%% *}
