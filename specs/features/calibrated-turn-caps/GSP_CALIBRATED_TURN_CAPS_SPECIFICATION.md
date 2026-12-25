@@ -659,17 +659,22 @@ recognized forms `verdict_is_ready` and `is_decide` parse
 `_human_verdict_line` renders for a NOT READY verdict
 (`libexec/gsp-verdict:389-400`) — a complete, parseable verdict value,
 not a `## Verdict` heading with nothing recognizable beneath it — and
-the reviewed marker for this round's own head,
-`<!-- gsp:reviewed round=... head=... -->`, was written for it
-(`bin/gsp:9571-9573`, written only once `current_head` resolves
-`$rh`). When both hold, the round's own verdict is published
-unchanged and FR-009's `incident review ... capped` row still records
-that it ran at its cap — the cap stays noted even though the verdict
-is not demoted. When either is missing — the capture produced no
-recognized verdict value, or the round's head could not be confirmed —
-`bin/gsp` marks the round verdict `PARTIAL` exactly as before,
-including its observed turns and applied cap. It preserves the
-findings body verbatim in either case. A round still marked `PARTIAL`
+this round's own head is confirmable: `current_head` (`bin/gsp:4124`)
+resolves a non-empty value for this round, the same signal that gates
+the reviewed-marker write (`bin/gsp:9571-9573`). Head-confirmed is
+defined by `current_head` resolving for this round, not by the marker
+line already being present in the findings file at the moment this
+check runs — the cap check (`bin/gsp:9496-9508`) MAY run before the
+marker write (`bin/gsp:9571-9573`) in the existing control flow, and
+is not required to be reordered after it. When both hold, the
+round's own verdict is published unchanged and FR-009's `incident
+review ... capped` row still records that it ran at its cap — the
+cap stays noted even though the verdict is not demoted. When either
+is missing — the capture produced no recognized verdict value, or
+the round's head could not be confirmed — `bin/gsp` marks the
+round verdict `PARTIAL` exactly as before, including its observed
+turns and applied cap. It preserves the findings body verbatim in
+either case. A round still marked `PARTIAL`
 by this rule MUST NOT be interpreted as `READY`, trigger a READY
 acknowledgement, or enter the `DECIDE` escalation path; uncapped
 verdict handling is unchanged. The published findings file is the
