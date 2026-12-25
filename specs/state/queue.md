@@ -6,4 +6,3 @@
 | #259 | fix(gsp): storefront checkout and review worktrees default to the Linux filesystem | fix/storefront-linux-filesystem-paths |
 | #304 | Adopt ENS-GSP-PUB-001 (v1.0.1): ADOPT and OD-002..007 accepted | spec/public-hygiene-adoption |
 | #327 | fix(gsp): keep a finished review's verdict when goose prints to stderr | fix/verdict-post-condition-clean-stdout |
-| #337 | feat(gsp-case): ENS-GSP-CONT-001 FR-034 - a clean READY reads the PR's own checks (#181) | feat/gsp-review-loop-continuity-pr330 |
