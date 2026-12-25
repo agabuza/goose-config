@@ -529,14 +529,19 @@ def load_spec_index(main):
 
 
 class Records:
-    """The records of one corpus, as they stand at one ref."""
+    """The records of one corpus, as they stand at one ref.
 
-    def __init__(self, main, ref, specdir):
+    FR-028: the scratch directory `_file()` writes into is handed in by
+    the caller, not made here. `agreed()` holds it in a
+    `tempfile.TemporaryDirectory()` for the length of its own call, so
+    the directory is gone on a verdict and on an exception alike."""
+
+    def __init__(self, main, ref, specdir, tmp):
         self.main = main
         self.ref = ref
         self.specdir = specdir
         self.ix = load_spec_index(main)
-        self.tmp = tempfile.mkdtemp(prefix='gsp-freeze-')
+        self.tmp = tmp
         self.paths = [p for p in git(main, 'ls-tree', '-r',
                                      '--name-only', ref, '--',
                                      'specs').split('\n') if p.strip()]
@@ -596,7 +601,10 @@ def resolve_blocker(clause, records):
 
 def agreed(main, base, rel):
     """§5.4's five steps over one document. -> (verdict, class, clause,
-    [(record id, status)])"""
+    [(record id, status)])
+
+    FR-028: this is the helper's only temporary-directory call site, and
+    it lives no longer than this call."""
     try:
         text = git(main, 'show', '%s:%s' % (base, rel))
     except Env:
@@ -611,41 +619,47 @@ def agreed(main, base, rel):
     if wcls == 'undefined':
         return 'not-agreed', 'undefined', flat[:400], []
     specdir = rel.rsplit('/', 1)[0] if '/' in rel else 'specs'
-    records = Records(main, base, specdir)
-    cs = [(c, clause_class(c)) for c in clauses(rest)]
-    blockers, auths = [], []
-    for c, cls in cs:
-        if cls == 'blocker':
-            blockers.append(c)
-        elif cls == 'authorisation':
-            auths.append(c)
-    bad, recs = [], []
-    good = []
-    for b in blockers:
-        state, found = resolve_blocker(b, records)
-        recs.extend(found)
-        if state == 'resolved':
-            good.append(b)
-        else:
-            bad.append((state, b))
-    # Row 3 is tested before rows 1 and 2: an unresolved blocker beside
-    # an authorisation satisfies all three, and §0.3's instruction for
-    # that shape is to name it `contradictory` and pick no reading.
-    if bad and auths:
-        return 'not-agreed', 'contradictory', bad[0][1], recs
-    if bad:
-        state = bad[0][0]
-        cls = 'blocked' if state == 'unresolved' else 'unresolvable'
-        return 'not-agreed', cls, bad[0][1], recs
-    if wcls == 'adopted':
-        clause = (auths or good or [flat])[0]
-        return 'agreed', 'adopted', clause[:400], recs
-    # §5.4 step 4's `bare` row: says nothing about implementation and
-    # names no record.
-    if not blockers and not auths and not RECORD_ID.search(flat):
-        return 'not-agreed', 'bare', flat[:400], recs
-    clause = (good or auths)[0] if (good or auths) else flat
-    return 'agreed', 'authorised', clause[:400], recs
+    # FR-028: the one scratch directory this helper makes, held for
+    # the length of this call. Every exit below - a verdict returned,
+    # or an exception unwinding past `Records` - leaves through the
+    # context manager, so the directory is removed on all of them
+    # without a bespoke `try`/`finally`.
+    with tempfile.TemporaryDirectory(prefix='gsp-freeze-') as tmp:
+        records = Records(main, base, specdir, tmp)
+        cs = [(c, clause_class(c)) for c in clauses(rest)]
+        blockers, auths = [], []
+        for c, cls in cs:
+            if cls == 'blocker':
+                blockers.append(c)
+            elif cls == 'authorisation':
+                auths.append(c)
+        bad, recs = [], []
+        good = []
+        for b in blockers:
+            state, found = resolve_blocker(b, records)
+            recs.extend(found)
+            if state == 'resolved':
+                good.append(b)
+            else:
+                bad.append((state, b))
+        # Row 3 is tested before rows 1 and 2: an unresolved blocker beside
+        # an authorisation satisfies all three, and §0.3's instruction for
+        # that shape is to name it `contradictory` and pick no reading.
+        if bad and auths:
+            return 'not-agreed', 'contradictory', bad[0][1], recs
+        if bad:
+            state = bad[0][0]
+            cls = 'blocked' if state == 'unresolved' else 'unresolvable'
+            return 'not-agreed', cls, bad[0][1], recs
+        if wcls == 'adopted':
+            clause = (auths or good or [flat])[0]
+            return 'agreed', 'adopted', clause[:400], recs
+        # §5.4 step 4's `bare` row: says nothing about implementation and
+        # names no record.
+        if not blockers and not auths and not RECORD_ID.search(flat):
+            return 'not-agreed', 'bare', flat[:400], recs
+        clause = (good or auths)[0] if (good or auths) else flat
+        return 'agreed', 'authorised', clause[:400], recs
 
 
 # --------------------------------------------------------------- front end
