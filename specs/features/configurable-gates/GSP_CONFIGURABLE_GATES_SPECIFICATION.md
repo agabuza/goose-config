@@ -9,13 +9,15 @@ is now answered, in a `proposed` record that takes effect on merge of
 this PR, which the owner may still withhold (§4.9): FR-024's one named
 exception for the state-regeneration workflow ENS-GSP-CORPUS-001
 FR-007 names. Until that merge, FR-007's implementing PR cannot build
-that workflow with write permission anywhere.
-**Version:** 1.0.12
-**Date:** 2026-12-24
+that workflow with write permission anywhere. OD-GSP-GATES-001-006 is
+now answered too, `proposed` on the same terms: FR-009's default
+per-gate budget rises from 900 s to 2400 s (§0.4, §4.3).
+**Version:** 1.0.13
+**Date:** 2026-12-25
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
-approver. OD-GSP-GATES-001-005 is the owner's own call, accepted only
-on this PR's merge (§4.9).
+approver. OD-GSP-GATES-001-005 and -006 are the owner's own calls,
+each accepted only on this PR's merge (§4.9, §4.3).
 **Related specifications:** ENS-GSP-HARD-001 (FR-005/FR-006 wall clocks,
 FR-018/FR-019 gate incidents), ENS-GSP-PROV-001 (FR-010 to FR-013
 `gsp clean`), ENS-GSP-CORPUS-001 (this corpus's layout, FR-008's
@@ -93,6 +95,20 @@ other workflow and every other job stays exactly as FR-024 and FR-025
 had it before this change. This is not a new gate for some other
 repository's tree, so it changes no requirement above §4.9.
 
+A seventh change, to FR-030 and FR-009, arrived in v1.0.13 from #338: a
+stored gate log whose own run never finished is not a judgement of the
+head it was computed for, and the 900 s FR-009 set undercuts this
+repository's own `bash tests/run`, which two recent runs on GitHub
+Actions already take 15m54s and 16m42s to pass. FR-030 now treats a
+log holding a `GATE TIMEOUT:` line exactly as an absent one —
+`gates_ensure` runs the gate again rather than handing that log to a
+second review or fix call — and FR-009's default rises to 2400 s, an
+owner decision of its own (OD-GSP-GATES-001-006), not the problem
+statement's number any more. Neither change touches `run_gates`'s
+arithmetic, FR-021's header lines, or any other requirement in §4. How
+long `bash tests/run` itself takes is issue #298's subject, not this
+one's.
+
 ### 0.2 Normative language
 
 MUST, MUST NOT, SHOULD and MAY carry their ENS-SDS-001 meanings. Every
@@ -160,11 +176,13 @@ Nothing in this tree waits on it: the workflow runs, reports and fails
 on its own, and no requirement here is unmet while the check is only
 advisory. It is named here rather than written as a decision record
 because no document and no requirement depends on which way it goes.
-Everything else this unit needs is settled. The 900 s
-per-gate budget, the `;` separator, the one-day prune and the
-`bash tests/run` default are the problem statement's own numbers; §4.9's
-30-minute job budget, its `ubuntu-latest` runner and its tool list are
-read from the suite and from the local gate's own wall clock (§2).
+Everything else this unit needs is settled. The `;` separator, the
+one-day prune and the `bash tests/run` default are the problem
+statement's own numbers; the per-gate budget is now
+OD-GSP-GATES-001-006's 2400 s (§4.3), not the problem statement's
+900 s; §4.9's 30-minute job budget, its `ubuntu-latest` runner and its
+tool list are read from the suite and from the local gate's own wall
+clock (§2).
 OD-GSP-HARD-001-001 is `accepted` (owner,
 2026-10-20) on `goose_run`'s per-role timeouts; it does not govern
 `GSP_GATE_TIMEOUT`, which is a new budget over a gate process, not over
@@ -531,21 +549,21 @@ under a stubbed `git archive` leaves no `g.*` entry behind.
 
 | ID | Requirement |
 |---|---|
-| **FR-009** | Each gate runs under `timeout`, 900 s by default. |
+| **FR-009** | Each gate runs under `timeout`, 2400 s by default. |
 | **FR-010** | 124/137 writes `GATE TIMEOUT:`; other non-zero, `GATE FAILED:`. |
 | **FR-011** | `failing_set` reads a `GATE TIMEOUT:` line as a failure. |
 | **FR-012** | A new gate failure reads `fail`, not `baseline`. |
 
 **FR-009.** Each entry MUST be invoked as
-`timeout --kill-after=30s "${GSP_GATE_TIMEOUT:-900}" bash -c "<entry>"`,
+`timeout --kill-after=30s "${GSP_GATE_TIMEOUT:-2400}" bash -c "<entry>"`,
 matching the pattern `goose_run` already uses (`bin/gsp:3455`). A
 `GSP_GATE_TIMEOUT` that is not a non-negative integer MUST `die` naming
 the variable; `0` MUST be accepted and MUST mean no bound, for the one
 case — a gate legitimately longer than any budget — where the operator
 has decided to wait.
 *Acceptance:* `tests/gates` asserts the non-integer value exits non-zero
-naming `GSP_GATE_TIMEOUT`, and that the resolved budget is 900 when the
-variable is unset.
+naming `GSP_GATE_TIMEOUT`, and that the resolved budget is 2400 when
+the variable is unset.
 
 **FR-010.** A gate exiting 124 or 137 — `timeout`'s SIGTERM and SIGKILL
 codes, classified exactly as ENS-GSP-HARD-001 FR-006 classifies them for
@@ -974,12 +992,13 @@ for that head (§4.11).
 
 **FR-030.** Before invoking the review recipe or the fix recipe for a
 round, `gsp` MUST itself ensure a gate log exists for that PR's current
-head: when `$CACHE/gates-review-pr<pr>.log` is absent, or its
+head: when `$CACHE/gates-review-pr<pr>.log` is absent, its
 `### commit:` line (FR-021) does not equal the head about to be
-reviewed or fixed, `gsp` MUST run `run_gates` against that head and
-write that exact log before the round's `goose_run` call, counted
-against no model's wall clock — `GSP_GATE_TIMEOUT` (FR-009) bounds it
-instead. The tree that call's gate loop executes in MUST be one in
+reviewed or fixed, or the log holds a `GATE TIMEOUT:` line (FR-010),
+`gsp` MUST run `run_gates` against that head and write that exact log
+before the round's `goose_run` call, counted against no model's wall
+clock — `GSP_GATE_TIMEOUT` (FR-009) bounds it instead. The tree that
+call's gate loop executes in MUST be one in
 which `git` commands against it succeed at that head — a
 `git worktree` or a clone checked out at that commit — and MUST NOT be
 a copy with no repository of its own: `tests/corpus` and
@@ -990,16 +1009,23 @@ copied would pass in a real checkout, which is the false
 gain a parameter so only the tree it builds for `gates_ensure`'s call
 skips the `--exclude=./.git` tar flag; FR-005's general work directory,
 used by every other caller, is unchanged.
-When the log's `### commit:` already equals that head, `gsp`
-MUST run nothing: the cache is the log itself, keyed by the repository
-the run is already scoped to (`$REPO`) and the commit its own header
-names, and a second call against the same head — review then fix, or
-either repeated — reuses it rather than running again. This is what
-FR-016's `STALE` line today tells a reviewer to do by hand; FR-030
-makes `gsp` do it first, so neither call is ever handed a log for a
-tree it did not see. The implementing PR's body MUST show one round
-where this ran: the head the log was computed for, and that the review
-call and the fix call were handed byte-identical `gates` text for it.
+When the log's `### commit:` already equals that head and it holds no
+`GATE TIMEOUT:` line, `gsp` MUST run nothing: the cache is the log
+itself, keyed by the repository the run is already scoped to (`$REPO`)
+and the commit its own header names, and a second call against the
+same head — review then fix, or either repeated — reuses it rather
+than running again. This is what FR-016's `STALE` line today tells a
+reviewer to do by hand; FR-030 makes `gsp` do it first, so neither call
+is ever handed a log for a tree it did not see. A log whose
+`### commit:` line already equals that head but which holds a
+`GATE TIMEOUT:` line is not a judgement of that head — the gate did
+not finish, so it is neither a pass nor a `GATE FAILED:` — and `gsp`
+MUST run the gate again and overwrite that log exactly as it would for
+a head the log never recorded; a log that completed, pass or
+`GATE FAILED:`, is reused exactly as before this change. The
+implementing PR's body MUST show one round where this ran: the head
+the log was computed for, and that the review call and the fix call
+were handed byte-identical `gates` text for it.
 *Acceptance:* `tests/gates` drives a round with no cached log and
 asserts one appears, carrying that round's own head as `### commit:`,
 before the stubbed `goose_run` runs; a second round against the same
@@ -1007,7 +1033,12 @@ head asserts no gate process runs again and the log's mtime is
 unchanged; a third case runs FR-030's call against a clean checkout of
 `main` whose own `bash tests/run`, run directly in that checkout,
 exits 0, and asserts the produced log's `### result:` line is not
-`fail`.
+`fail`; a fourth case stubs a cached log whose `### commit:` already
+equals the round's head but which ends in `GATE TIMEOUT: <label>` and
+asserts a fresh gate process runs and overwrites it, while a fifth case
+stubs a cached log at the same head ending in a completed result —
+`GATE FAILED:` or a clean pass — and asserts no process runs, exactly
+as the second case already established.
 
 **FR-031.** `recipes/pr-fix.yaml` MUST gain an optional `gates`
 parameter, identical in shape and default to the one FR-015 gave
@@ -1214,4 +1245,4 @@ This specification is satisfied when:
     setting is changed by the implementing PR, and its body says so
     (§0.4, §5, H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.12
+**History:** see specs/changes/, newest v1.0.13
