@@ -29,16 +29,42 @@ calsh() { bash -euo pipefail -c 'source "$1"; source "$2"' _ "$CLIB" "$1"; }
 
 # A `goose` that records every invocation, prints a fixture review and
 # never reaches a model.
-cat > "$C/bin/goose" <<'EOF'
+# ENS-GSP-CALIB-001 FR-010 (v1.0.5): written from ONE place. Three cases
+# install a variant of their own and then restore this body, and a third
+# copy of it is a third thing to keep in step - FR-010's loop cases below
+# need the shim to answer a round and its RE-RUN differently, and that
+# change would otherwise have had to land in all three byte for byte.
+goose_shim_default() {
+  cat > "$C/bin/goose" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
 # ENS-GSP-LADR-001 FR-011: the ready banner is what says this run
 # reached a provider; a success without one is `local` by definition.
 echo "goose is ready"
-[[ -r ${GOOSE_SHIM_OUT:-} ]] && cat "$GOOSE_SHIM_OUT"
+# ENS-GSP-CALIB-001 FR-010 (v1.0.5): a loop case needs a round and its
+# re-run to answer DIFFERENTLY, which one GOOSE_SHIM_OUT cannot do.
+# GOOSE_SHIM_SEQ names a directory of captures numbered from 1: the nth
+# REVIEWER call in the lane reads the nth file, and the highest-numbered
+# one answers every call past the end. Only reviewer calls advance the
+# counter, so a fixer or author call in the same lane cannot shift which
+# capture a round gets. Unset - every case but FR-010's loop ones -
+# leaves the single GOOSE_SHIM_OUT answer exactly as it was.
+gshim_out=${GOOSE_SHIM_OUT:-}
+if [[ -n ${GOOSE_SHIM_SEQ:-} ]] \
+   && { [[ $* == *pr-review* ]] || [[ $* == *spec-review* ]]; }; then
+  gshim_n=$(( $(cat "$GOOSE_SHIM_SEQ/n" 2>/dev/null || echo 0) + 1 ))
+  printf '%s\n' "$gshim_n" > "$GOOSE_SHIM_SEQ/n"
+  while (( gshim_n > 1 )) && [[ ! -r $GOOSE_SHIM_SEQ/$gshim_n ]]; do
+    gshim_n=$(( gshim_n - 1 ))
+  done
+  gshim_out="$GOOSE_SHIM_SEQ/$gshim_n"
+fi
+[[ -r ${gshim_out:-} ]] && cat "$gshim_out"
 exit "${GOOSE_SHIM_EXIT:-0}"
 EOF
-chmod +x "$C/bin/goose"
+  chmod +x "$C/bin/goose"
+}
+goose_shim_default
 # A `gh` that answers only the read-only lookups these cases need and
 # fails everything else, so nothing can silently reach GitHub.
 cat > "$C/bin/gh" <<'EOF'
@@ -56,7 +82,15 @@ case "$want" in
                        "${GH_SHIM_BASE:-dev}" ;;
   headRefName) printf '%s\n' "${GH_SHIM_BRANCH:-spec/thing}" ;;
   files)       printf '%s\n' "${GH_SHIM_FILES:-specs/THING_SPEC.md}" ;;
-  headRefOid)  ;;   # head unknown: the review marker is skipped
+  # ENS-GSP-CALIB-001 FR-010 (v1.0.5) made `current_head` - this row -
+  # one half of its published-unchanged exception, so a case now has to
+  # be able to turn it ON. Unset stays UNKNOWN, which is what every case
+  # written before that amendment relies on: the review marker is
+  # skipped, and a capped round with a recognized verdict is still
+  # rewritten to PARTIAL over the missing head alone (FR-010's fifth
+  # acceptance fixture). Distinct from GH_SHIM_HEAD_OID below, which
+  # answers FR-034's checks read and never this one.
+  headRefOid)  printf '%s' "${GH_SHIM_CURRENT_HEAD:-}" ;;
   # ENS-GSP-CONT-001 FR-034: one shared gate reads the PR's own checks
   # before a clean READY is declared, and `specloop`'s acknowledgement
   # below is one of its six call sites. An unanswerable read is that
@@ -71,6 +105,15 @@ case "$want" in
     printf '{"headRefOid":"%s","statusCheckRollup":[]}\n' \
       "${GH_SHIM_HEAD_OID:-}" ;;
   body)        ;;
+  # `posted_round` reads the newest posted review's round number through
+  # this field, and pipes `gh` into `sed`: under `pipefail` a shim that
+  # refuses the read aborts the whole command with no message at all.
+  # Answering with NOTHING is the honest fixture - no review is posted
+  # here (GSP_NO_POST=1) - and it leaves the caller on its own
+  # `${r:-$saved_round}` fallback. Reached first by ENS-GSP-CALIB-001
+  # FR-010's specloop cases, which are the first to drive a review from
+  # inside `gsp specloop`.
+  reviews)     ;;
   *) exit 1 ;;
 esac
 EOF
@@ -445,16 +488,7 @@ GSP_CACHE="$C/c-fr005c" GSP_MAIN="$C/fr005-main" \
   calsh "$C/s-fr005c.sh" >/dev/null 2>&1 \
   || fail "FR-005 goose_run failed"
 # Restore the default shim review_cal/specloop_cal below rely on.
-cat > "$C/bin/goose" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
-# ENS-GSP-LADR-001 FR-011: the ready banner is what says this run
-# reached a provider; a success without one is `local` by definition.
-echo "goose is ready"
-[[ -r ${GOOSE_SHIM_OUT:-} ]] && cat "$GOOSE_SHIM_OUT"
-exit "${GOOSE_SHIM_EXIT:-0}"
-EOF
-chmod +x "$C/bin/goose"
+goose_shim_default
 python3 - "$C/c-fr005c/cap-invocations.jsonl" <<'PY' \
   || fail "FR-005 cap-history records"
 import json, sys
@@ -898,17 +932,18 @@ grep -qE '^[[:space:]]*`?READY' "$C/c-uncapped/pr2-round1.md" \
 # another author iteration. GSP_SPECLOOP_MAX=1 stops it at the author
 # call, and the author shim makes no commit - so the run halts there and
 # the decision it made on the way is the whole assertion.
-specloop_cal() {   # specloop_cal <cache> <pr>
-  env GSP_CACHE="$1" GSP_MAIN="$C/main" GSP_REVIEWS="$C/prs" \
+specloop_cal() {   # specloop_cal <cache> <pr> [extra env assignments...]
+  local cache=$1 pr=$2; shift 2
+  env GSP_CACHE="$cache" GSP_MAIN="$C/main" GSP_REVIEWS="$C/prs" \
       GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$C/recipes" \
       GOOSE_SESSIONS_DB="$C/absent.db" GSP_CALIBRATION="$CAL" \
       GSP_CIRCUIT="$repo/libexec/gsp-circuit" \
-      GOOSE_SHIM_CALLS="$1/goose.calls" GH_SHIM_BRANCH=spec/thing \
+      GOOSE_SHIM_CALLS="$cache/goose.calls" GH_SHIM_BRANCH=spec/thing \
       GH_SHIM_HEAD_OID="$(git -C "$C/main" ls-remote origin \
                             refs/heads/spec/thing | cut -f1)" \
       GH_SHIM_FILES=specs/THING_SPEC.md GSP_SPECLOOP_MAX=1 \
-      GSP_WAIT_MAX=0 GSP_NO_FALLBACK=1 GSP_RETRIES=0 \
-      bash "$repo/bin/gsp" specloop "$2"
+      GSP_WAIT_MAX=0 GSP_NO_FALLBACK=1 GSP_RETRIES=0 "$@" \
+      bash "$repo/bin/gsp" specloop "$pr"
 }
 mkdir -p "$C/c-loop-partial"
 cp "$FOUND" "$C/c-loop-partial/pr1-round1.md"
@@ -939,6 +974,326 @@ grep -q '^verdict=READY$' "$C/c-loop-ready/ready-ack-pr1" \
   || fail "FR-010 the acknowledgement does not record READY"; ok
 grep -q 'OVER TO YOU' "$C/loop-ready.log" \
   || fail "FR-010 specloop cleared without the banner"; ok
+
+# ---- FR-010 (v1.0.5): a COMPLETE capped verdict is not PARTIAL -------
+# The capped round above is FR-010's FIFTH acceptance fixture as it
+# stands: it published a recognized `READY`, and the `gh` shim answers
+# `headRefOid` with nothing, so `current_head` cannot confirm the
+# round's head and the verdict is rewritten to PARTIAL over that gap
+# alone. The assertions for it are the ones already above; this is the
+# half of "the findings file and its sidecar state the same verdict"
+# that applies on the demoted branch.
+vfield() {   # vfield <json-file> <key>
+  python3 -c 'import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+sys.stdout.write(str(d.get(sys.argv[2], "")))' "$1" "$2"
+}
+[[ $(vfield "$C/c-capped/pr1-round1.json" verdict) == "NOT READY" ]] \
+  || fail "FR-010 the demoted round's sidecar still reads READY"; ok
+
+# The one head three different reads have to agree on: FR-023's
+# REVIEW_SYNCED_HEAD (the review clone's own HEAD), FR-010's
+# head-confirmed signal (`current_head`) and FR-034's checks read. The
+# fixture origin pushed every ref at one commit, so they can be the same
+# value - asserted here rather than assumed, because a mismatch would
+# make the cases below fail for FR-023's reason and not FR-010's.
+CAP_HEAD=$(git -C "$C/main" ls-remote origin refs/heads/spec/thing \
+             | cut -f1)
+[[ -n $CAP_HEAD ]] || fail "FR-010 the fixture origin has no spec/thing"; ok
+[[ $(git -C "$C/prs/review-pr1" rev-parse HEAD) == "$CAP_HEAD" ]] \
+  || fail "FR-010 the review clone is not at the fixture head"; ok
+
+# The captures FR-010's remaining fixtures feed to the reviewer. Built in
+# Python for the same reason the READY one above is: one envelope per
+# verdict shape, with the renderer - not a handwritten markdown twin -
+# left to say what each one looks like published.
+python3 - "$C" <<'PY' || fail "FR-010 verdict captures"
+import json, os, sys
+C = sys.argv[1]
+base = {"schema_version": "1.0", "blocking_count": 0, "findings": [],
+        "decisions": [], "coverage": []}
+nit = {"id": "F1", "severity": "MINOR", "clause": "correctness",
+       "file": "a.ts", "line": 1, "summary": "a cosmetic nit",
+       "fix": "Nothing material in the diff."}
+dec = {"id": "F1", "question": "which base branch?", "where": "a.ts",
+       "options": ["dev", "main"], "default_taken": "dev"}
+cases = {
+    # 1st fixture: `READY` with an EMPTY findings section.
+    "review-ready-empty.txt": dict(base, verdict="READY"),
+    # 2nd fixture: the bare `ISSUES: <n>` line _human_verdict_line
+    # renders for a plain NOT READY.
+    "review-issues.txt": dict(base, verdict="NOT READY",
+                              blocking_count=2, findings=[nit]),
+    # 3rd fixture: a DECIDE packet `is_decide` parses.
+    "review-decide.txt": dict(base, verdict="NOT READY - DECIDE",
+                              blocking_count=1, decisions=[dec]),
+    # 4th fixture: a `## Verdict` heading with no value any reader
+    # recognises beneath it. `NEEDS_FRONTIER` is in the envelope enum
+    # (libexec/gsp-verdict:58-61), so the capture is valid and the round
+    # exists, and it is none of FR-010's three recognized forms - which
+    # is exactly the gap this fixture is about.
+    "review-frontier.txt": dict(base, verdict="NEEDS_FRONTIER"),
+    # 10th fixture: the same unrecognized verdict with a finding under
+    # it, so the demoted round's findings section is NOT empty.
+    "review-frontier-f1.txt": dict(base, verdict="NEEDS_FRONTIER",
+                                   blocking_count=1, findings=[nit]),
+}
+for name, obj in cases.items():
+    with open(os.path.join(C, name), "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(obj) + "\n")
+PY
+ok
+
+# FR-014's provenance line and FR-023's reviewed marker are both appended
+# after the verdict is settled, so neither is part of the body FR-010 may
+# not rewrite. The trailing blank line the marker is appended behind goes
+# with it.
+nomark() {   # nomark <findings-file>
+  grep -v -e '^Reviewer: .* independence: ' -e '^<!-- gsp:reviewed ' "$1" \
+    | python3 -c 'import sys
+sys.stdout.write(sys.stdin.read().rstrip("\n") + "\n")'
+}
+
+# FR-010's published-unchanged branch needs BOTH halves. GH_SHIM_CURRENT_HEAD
+# answers `current_head`, which is the head-confirmed one; GH_SHIM_HEAD_OID
+# answers FR-034's checks read, so a round that stays READY can still
+# reach its acknowledgement.
+review_cal_confirmed() {   # review_cal_confirmed <cache> <capture>
+  mkdir -p "$1"
+  review_cal "$1" 1 "$C/round.db" GOOSE_SHIM_OUT="$2" \
+    GH_SHIM_CURRENT_HEAD="$CAP_HEAD" GH_SHIM_HEAD_OID="$CAP_HEAD"
+}
+
+# FR-010's FIRST fixture: capped, `READY`, an empty findings section, a
+# recognized verdict and a confirmed head.
+rc=0
+review_cal_confirmed "$C/c-ok" "$C/review-ready-empty.txt" \
+  > "$C/ok.out" 2>"$C/ok.err" || rc=$?
+(( rc == 0 )) || { tail -20 "$C/ok.err" >&2
+  fail "FR-010 a capped-but-complete round failed (exit $rc)"; }; ok
+OKF="$C/c-ok/pr1-round1.md"
+awk -F'\t' '$3=="review" && $5=="capped" {print $6}' \
+  "$C/c-ok/incidents.log" | grep -q 'turns=5 cap=5' \
+  || { cat "$C/c-ok/incidents.log" >&2
+       fail "FR-010 the cap is no longer recorded when the verdict stands"; }
+ok
+sed -n '2p' "$OKF" | grep -qx 'READY' \
+  || { head -4 "$OKF" >&2
+       fail "FR-010 a complete capped verdict was still demoted"; }; ok
+grep -q 'PARTIAL' "$OKF" \
+  && fail "FR-010 the unchanged round gained a PARTIAL line anyway"; ok
+[[ $(vfield "$C/c-ok/pr1-round1.json" verdict) == READY ]] \
+  || fail "FR-010 the sidecar was forced NOT READY under an unchanged line"
+ok
+python3 "$repo/libexec/gsp-verdict" render "$C/review-ready-empty.txt" \
+  --recipe pr-review > "$C/ok-rendered.md"
+nomark "$OKF" > "$C/ok-actual.md"
+cmp -s "$C/ok-actual.md" "$C/ok-rendered.md" \
+  || { diff "$C/ok-rendered.md" "$C/ok-actual.md" >&2
+       fail "FR-010 the unchanged round is not what the model produced"; }; ok
+# ready_ack_write's own file, by its own name (ready_ack_file).
+[[ -e "$C/c-ok/ready-ack-pr1" ]] \
+  || { ls "$C/c-ok" >&2
+       fail "FR-010 a complete capped READY never reached ready_ack_write"; }
+ok
+
+# FR-010's SECOND fixture: the bare `ISSUES: <n>` NOT READY form.
+review_cal_confirmed "$C/c-issues" "$C/review-issues.txt" \
+  > "$C/issues.out" 2>"$C/issues.err" \
+  || { tail -20 "$C/issues.err" >&2
+       fail "FR-010 the capped bare-ISSUES round failed"; }
+IF="$C/c-issues/pr1-round1.md"
+sed -n '2p' "$IF" | grep -qx 'ISSUES: 2' \
+  || { head -4 "$IF" >&2
+       fail "FR-010 a capped bare-ISSUES verdict was rewritten"; }; ok
+awk -F'\t' '$3=="review" && $5=="capped"' "$C/c-issues/incidents.log" \
+  | grep -q . || fail "FR-010 the bare-ISSUES round recorded no capped row"
+ok
+[[ -e "$C/c-issues/ready-ack-pr1" ]] \
+  && fail "FR-010 a NOT READY round was acknowledged READY"; ok
+
+# FR-010's THIRD fixture: a DECIDE packet. `decide_packet` runs on
+# exactly what `is_decide` claims, in both loops, so the gateway it
+# consults is what this asserts.
+review_cal_confirmed "$C/c-decide" "$C/review-decide.txt" \
+  > "$C/decide2.out" 2>"$C/decide2.err" \
+  || { tail -20 "$C/decide2.err" >&2
+       fail "FR-010 the capped DECIDE round failed"; }
+DCF="$C/c-decide/pr1-round1.md"
+sed -n '2p' "$DCF" | grep -qx 'ISSUES: 1 - DECIDE' \
+  || { head -4 "$DCF" >&2
+       fail "FR-010 a capped DECIDE verdict was rewritten"; }; ok
+cat > "$C/s-decide-kept.sh" <<EOF
+if ! is_decide "$DCF"; then
+  echo "a capped DECIDE stopped reading as DECIDE"; exit 1
+fi
+EOF
+GSP_CACHE="$C/c-fr010e" GSP_MAIN="$C/absent" \
+  GOOSE_RECIPE_PATH="$C/recipes" GOOSE_SESSIONS_DB="$C/absent.db" \
+  calsh "$C/s-decide-kept.sh" \
+  || fail "FR-010 a capped DECIDE no longer reaches decide_packet"; ok
+
+# FR-010's FOURTH fixture: a verdict value no reader recognises, at a
+# confirmed head. The head is there, so this is the OTHER gap on its own.
+review_cal_confirmed "$C/c-frontier" "$C/review-frontier.txt" \
+  > "$C/frontier.out" 2>"$C/frontier.err" \
+  || { tail -20 "$C/frontier.err" >&2
+       fail "FR-010 the unrecognized-verdict round failed"; }
+PWF="$C/c-frontier/pr1-round1.md"
+sed -n '2p' "$PWF" | grep -q 'PARTIAL' \
+  || { head -4 "$PWF" >&2
+       fail "FR-010 an unrecognized capped verdict was NOT demoted"; }; ok
+sed -n '2p' "$PWF" | grep -q 'turns=5 cap=5' \
+  || fail "FR-010 that PARTIAL verdict omits turns or cap"; ok
+# ...and it is the PARTIAL-with-no-findings round the loop cases need:
+# `## Findings` followed by `None.`
+awk '/^[[:space:]]*## Findings/{f=1; next} f && /[^[:space:]]/{print; exit}' \
+  "$PWF" | grep -qx 'None.' \
+  || { sed -n '1,14p' "$PWF" >&2
+       fail "FR-010 that round's findings section is not empty"; }; ok
+
+# ---- FR-010 (v1.0.5): no writer is handed a zero-finding PARTIAL -----
+# `gsp loop` end to end, on the fixture origin. The reviewer answers from
+# GOOSE_SHIM_SEQ, so a round and its re-run can differ; `pr-fix` in
+# goose.calls is the fixer being called at all, and its absence is the
+# requirement.
+loop_cal() {   # loop_cal <cache> <pr> <max> [extra env assignments...]
+  local cache=$1 pr=$2 max=$3; shift 3
+  mkdir -p "$cache"
+  env GSP_CACHE="$cache" GSP_MAIN="$C/main" GSP_REVIEWS="$C/prs" \
+      GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$C/recipes" \
+      GOOSE_SESSIONS_DB="$C/round.db" GSP_CALIBRATION="$CAL" \
+      GSP_CIRCUIT="$repo/libexec/gsp-circuit" \
+      GOOSE_SHIM_CALLS="$cache/goose.calls" \
+      GH_SHIM_BRANCH=spec/thing GH_SHIM_BASE=dev \
+      GH_SHIM_CURRENT_HEAD="$CAP_HEAD" GH_SHIM_HEAD_OID="$CAP_HEAD" \
+      GSP_NO_POST=1 GSP_NO_FALLBACK=1 GSP_TRANSPARENT=1 GSP_RETRIES=0 \
+      GSP_WAIT_MAX=0 GSP_MAX_TURNS_PR_REVIEW=5 "$@" \
+      bash "$repo/bin/gsp" loop "$pr" "$max"
+}
+
+# FR-010's SIXTH fixture: both the round and its re-run come back PARTIAL
+# with an empty findings section. One capture in the sequence answers
+# every call, so the re-run is the same shape as the round.
+mkdir -p "$C/c-l6/seq"
+cp "$C/review-frontier.txt" "$C/c-l6/seq/1"
+rc=0
+loop_cal "$C/c-l6" 1 3 GOOSE_SHIM_SEQ="$C/c-l6/seq" \
+  > "$C/l6.log" 2>&1 || rc=$?
+(( rc != 0 )) || { tail -20 "$C/l6.log" >&2
+  fail "FR-010 gsp loop exited 0 on two empty PARTIAL rounds"; }; ok
+grep -q 'pr-fix' "$C/c-l6/goose.calls" \
+  && { tail -20 "$C/l6.log" >&2
+       fail "FR-010 gsp loop handed an empty PARTIAL round to the fixer"; }
+ok
+[[ $(grep -c -- '--recipe .*/pr-review\.yaml' "$C/c-l6/goose.calls") == 2 ]] \
+  || { cat "$C/c-l6/goose.calls" >&2
+       fail "FR-010 gsp loop did not re-run its reviewer exactly once"; }; ok
+grep -q 'left on a partial review' "$C/l6.log" \
+  || { tail -20 "$C/l6.log" >&2
+       fail "FR-010 the stop does not report a PR left on a partial review"; }
+ok
+grep -q 'the fixer made no commit' "$C/l6.log" \
+  && fail "FR-010 the stop went out through the fixer's no-push guard"; ok
+
+# FR-010's SEVENTH fixture: the re-run comes back READY instead.
+mkdir -p "$C/c-l7/seq"
+cp "$C/review-frontier.txt" "$C/c-l7/seq/1"
+cp "$C/review-ready-empty.txt" "$C/c-l7/seq/2"
+rc=0
+loop_cal "$C/c-l7" 1 3 GOOSE_SHIM_SEQ="$C/c-l7/seq" \
+  > "$C/l7.log" 2>&1 || rc=$?
+(( rc == 0 )) || { tail -20 "$C/l7.log" >&2
+  fail "FR-010 gsp loop did not clear on the re-run's READY (exit $rc)"; }; ok
+[[ -e "$C/c-l7/ready-ack-pr1" ]] \
+  || { tail -20 "$C/l7.log" >&2
+       fail "FR-010 the re-run's READY never reached ready_ack_write"; }; ok
+grep -q 'pr-fix' "$C/c-l7/goose.calls" \
+  && fail "FR-010 the re-run path called the fixer after all"; ok
+
+# FR-010's TENTH fixture: a PARTIAL round that DOES carry a finding is
+# handed to the fixer exactly as before. The fixer then pushes nothing
+# (the shim is not an author), so the loop stops on its own no-push
+# guard - which is the guard this paragraph must not have replaced.
+mkdir -p "$C/c-l10/seq"
+cp "$C/review-frontier-f1.txt" "$C/c-l10/seq/1"
+rc=0
+loop_cal "$C/c-l10" 1 1 GOOSE_SHIM_SEQ="$C/c-l10/seq" \
+  > "$C/l10.log" 2>&1 || rc=$?
+grep -q 'pr-fix' "$C/c-l10/goose.calls" \
+  || { cat "$C/c-l10/goose.calls" >&2; tail -20 "$C/l10.log" >&2
+       fail "FR-010 a PARTIAL round WITH a finding never reached the fixer"; }
+ok
+grep -q 'left on a partial review' "$C/l10.log" \
+  && fail "FR-010 a PARTIAL round with a finding took the empty-round stop"
+ok
+
+# FR-010's ELEVENTH fixture: an UNCAPPED READY round, through the loop.
+# PR #2's session is 4 turns against the same cap of 5.
+mkdir -p "$C/c-l11/seq"
+cp "$C/review-ready-empty.txt" "$C/c-l11/seq/1"
+rc=0
+loop_cal "$C/c-l11" 2 3 GOOSE_SHIM_SEQ="$C/c-l11/seq" \
+  > "$C/l11.log" 2>&1 || rc=$?
+(( rc == 0 )) || { tail -20 "$C/l11.log" >&2
+  fail "FR-010 an uncapped READY stopped clearing the loop (exit $rc)"; }; ok
+awk -F'\t' '$3=="review" && $5=="capped"' "$C/c-l11/incidents.log" \
+  2>/dev/null | grep -q . \
+  && fail "FR-010 a round below its cap was recorded capped"; ok
+sed -n '2p' "$C/c-l11/pr2-round1.md" | grep -qx 'READY' \
+  || fail "FR-010 an uncapped READY verdict was rewritten"; ok
+[[ -e "$C/c-l11/ready-ack-pr2" ]] \
+  || fail "FR-010 an uncapped READY never reached ready_ack_write"; ok
+
+# FR-010's EIGHTH fixture: the same stop in `gsp specloop`, whose writer
+# is the spec author. The round it starts from is the demoted one built
+# above; its re-run goes through `gsp specreview`, so the sequence's one
+# capture is that re-run's.
+mkdir -p "$C/c-s8/seq"
+cp "$C/review-frontier.txt" "$C/c-s8/seq/1"
+cp "$PWF" "$C/c-s8/pr1-round1.md"
+cp "$C/c-frontier/pr1-round1.json" "$C/c-s8/pr1-round1.json"
+rc=0
+specloop_cal "$C/c-s8" 1 GOOSE_SESSIONS_DB="$C/round.db" \
+  GSP_MAX_TURNS_SPEC_REVIEW=5 GSP_NO_POST=1 GSP_TRANSPARENT=1 \
+  GH_SHIM_CURRENT_HEAD="$CAP_HEAD" GOOSE_SHIM_SEQ="$C/c-s8/seq" \
+  > "$C/s8.log" 2>&1 || rc=$?
+(( rc != 0 )) || { tail -20 "$C/s8.log" >&2
+  fail "FR-010 specloop exited 0 on two empty PARTIAL rounds"; }; ok
+grep -q 'spec-author' "$C/c-s8/goose.calls" \
+  && { tail -20 "$C/s8.log" >&2
+       fail "FR-010 specloop handed an empty PARTIAL round to its author"; }
+ok
+[[ $(grep -c -- '--recipe .*/spec-review\.yaml' \
+       "$C/c-s8/goose.calls") == 1 ]] \
+  || { cat "$C/c-s8/goose.calls" >&2
+       fail "FR-010 specloop did not re-run its reviewer exactly once"; }; ok
+grep -q 'left on a partial review' "$C/s8.log" \
+  || { tail -20 "$C/s8.log" >&2
+       fail "FR-010 specloop's stop does not report the partial review"; }; ok
+grep -q 'the spec author made no commit' "$C/s8.log" \
+  && fail "FR-010 specloop's stop went out through its no-push halt"; ok
+
+# FR-010's NINTH fixture: specloop's re-run comes back READY.
+mkdir -p "$C/c-s9/seq"
+cp "$C/review-ready-empty.txt" "$C/c-s9/seq/1"
+cp "$PWF" "$C/c-s9/pr1-round1.md"
+cp "$C/c-frontier/pr1-round1.json" "$C/c-s9/pr1-round1.json"
+rc=0
+specloop_cal "$C/c-s9" 1 GOOSE_SESSIONS_DB="$C/round.db" \
+  GSP_MAX_TURNS_SPEC_REVIEW=5 GSP_NO_POST=1 GSP_TRANSPARENT=1 \
+  GH_SHIM_CURRENT_HEAD="$CAP_HEAD" GOOSE_SHIM_SEQ="$C/c-s9/seq" \
+  > "$C/s9.log" 2>&1 || rc=$?
+(( rc == 0 )) || { tail -20 "$C/s9.log" >&2
+  fail "FR-010 specloop did not clear on the re-run's READY (exit $rc)"; }; ok
+grep -q 'OVER TO YOU' "$C/s9.log" \
+  || { tail -20 "$C/s9.log" >&2
+       fail "FR-010 specloop reached READY without its hand-off"; }; ok
+[[ -e "$C/c-s9/ready-ack-pr1" ]] \
+  || fail "FR-010 specloop's re-run READY never reached ready_ack_write"; ok
+grep -q 'spec-author' "$C/c-s9/goose.calls" \
+  && fail "FR-010 specloop called its author on the way to a READY re-run"
+ok
 
 # ---- FR-011: the §6 capped-rate, over recorded caps -----------------
 cat > "$C/spec-rate.json" <<'EOF'
@@ -1262,16 +1617,7 @@ ok
 # Restore the default shim: every case below this point is written
 # against the GOOSE_SHIM_OUT/GOOSE_SHIM_CALLS form - including the
 # banner, because the shim at the top of this file is what it restores.
-cat > "$C/bin/goose" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
-# ENS-GSP-LADR-001 FR-011: the ready banner is what says this run
-# reached a provider; a success without one is `local` by definition.
-echo "goose is ready"
-[[ -r ${GOOSE_SHIM_OUT:-} ]] && cat "$GOOSE_SHIM_OUT"
-exit "${GOOSE_SHIM_EXIT:-0}"
-EOF
-chmod +x "$C/bin/goose"
+goose_shim_default
 # FR-012's fifth case, and §7 item 9: feed the history those runs wrote
 # straight to FR-013 and the action_limit session is censored. FR-013
 # alone would pass its own cases and change nothing (§0.5) - this is the
