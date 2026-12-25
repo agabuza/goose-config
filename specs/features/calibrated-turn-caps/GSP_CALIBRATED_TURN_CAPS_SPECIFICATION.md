@@ -667,9 +667,12 @@ line already being present in the findings file at the moment this
 check runs — the cap check (`bin/gsp:9496-9508`) MAY run before the
 marker write (`bin/gsp:9571-9573`) in the existing control flow, and
 is not required to be reordered after it. When both hold, the
-round's own verdict is published unchanged and FR-009's `incident
-review ... capped` row still records that it ran at its cap — the
-cap stays noted even though the verdict is not demoted. When either
+round's own verdict is published unchanged in
+BOTH the findings file and its JSON sidecar — neither
+`mark_verdict_partial` nor `verdict_force_not_ready`
+(`bin/gsp:9508-9512`) runs for that round — and FR-009's `incident
+review ... capped` row still records that it ran at its cap: the cap
+stays noted even though the verdict is not demoted. When either
 is missing — the capture produced no recognized verdict value, or
 the round's head could not be confirmed — `bin/gsp` marks the
 round verdict `PARTIAL` exactly as before, including its observed
@@ -677,8 +680,10 @@ turns and applied cap. It preserves the findings body verbatim in
 either case. A round still marked `PARTIAL`
 by this rule MUST NOT be interpreted as `READY`, trigger a READY
 acknowledgement, or enter the `DECIDE` escalation path; uncapped
-verdict handling is unchanged. The published findings file is the
-single verdict source for every downstream reader.
+verdict handling is unchanged. The published findings file and its
+JSON sidecar state the same verdict, which is what every downstream
+reader gets: the sidecar is consulted first (`bin/gsp:4274-4278`,
+`4197-4202`) and can never outvote the published line.
 
 A `PARTIAL` round whose findings section rendered empty — `## Findings`
 followed by `None.`, from an empty `findings` array and an empty
@@ -688,7 +693,10 @@ followed by `None.`, from an empty `findings` array and an empty
 `gsp specloop` (`bin/gsp:13176-13199`) MUST NOT call its spec-author
 on one either. Each instead re-runs its own reviewer once on the same
 branch — `gsp loop` runs `gsp review "$pr"` again; `gsp specloop` runs
-`gsp specreview "$pr"` again. If that re-run's round is again
+`gsp specreview "$pr"` again. This re-run is an ordinary round and is
+counted against ENS-GSP-CONT-001 FR-010's per-PR cap; when that cap
+refuses it, the cap's own exit 4 stands and this paragraph's stop
+does not apply. If that re-run's round is again
 `PARTIAL` with an empty findings section, the loop stops without
 calling its writer and without exiting through either command's own
 no-push halt — `gsp loop`'s fixer no-push guard
@@ -709,8 +717,10 @@ said `` `READY` `` with an empty findings section, a recognized
 verdict line, and a confirmed head), assert the published `$out`
 verdict line stays `` `READY` ``, that `incidents.log` still gains the
 FR-009 `capped` row, and that the findings body beneath it is
-byte-identical to what the model produced. A second fixture, identical
-except the capture is the bare `ISSUES: <n>` NOT READY form
+byte-identical to what the model produced. Assert also that the
+sidecar's `verdict` field is still `READY`, so `verdict_is_ready`
+returns true and the round reaches `ready_ack_write`. A second
+fixture, identical except the capture is the bare `ISSUES: <n>` NOT READY form
 `_human_verdict_line` renders, asserts the same: the verdict line is
 published unchanged and the `capped` row is still recorded. A third
 fixture, identical except the capture is a `DECIDE` packet `is_decide`
