@@ -3,7 +3,7 @@
 **Specification ID:** ENS-GSP-CALIB-001
 **Status:** Proposed — binds drafting nothing. OD-GSP-CALIB-001-001 is
 accepted, so no open decision blocks merging the implementing PR.
-**Version:** 1.0.3
+**Version:** 1.0.4
 
 ## 0. Scope notes and open questions
 
@@ -612,7 +612,7 @@ not be able to dilute the rate.
 |---|---|
 | **FR-008** | Resolve a just-finished review round's own turn count. |
 | **FR-009** | `incident review ... capped` when turns >= effective cap. |
-| **FR-010** | Capped round: findings marked PARTIAL, verdict never READY. |
+| **FR-010** | Capped PARTIAL only if incomplete; empty one skips the fixer. |
 
 **FR-008.** Immediately after `goose_run` returns successfully for the
 `review)` command's reviewer call (`bin/gsp:9054-9063`, which both PR
@@ -650,24 +650,74 @@ to the resolved cap; assert `incidents.log` gains a row with kind
 turn count and the cap. A second run whose matching session has turns
 strictly below the cap asserts no such row is added.
 
-**FR-010.** When FR-009 fires, before publication, `bin/gsp` marks
-the round verdict `PARTIAL`, including its observed turns and applied
-cap. It preserves the findings body verbatim. A capped round MUST NOT be
-interpreted as `READY`, trigger a READY acknowledgement, or enter the
-`DECIDE` escalation path; uncapped verdict handling is unchanged. The
-published findings file is the single verdict source for every downstream
-reader.
+**FR-010.** When FR-009 fires, before publication, `bin/gsp` marks the
+round verdict `PARTIAL`, including its observed turns and applied cap,
+UNLESS both of the following already hold for that round's own
+published findings file: its verdict line already matches one of the
+recognized forms `verdict_is_ready` and `is_decide` parse
+(`bin/gsp:4274-4282`, `4197-4207`), or the bare `ISSUES: <n>` form
+`_human_verdict_line` renders for a NOT READY verdict
+(`libexec/gsp-verdict:389-400`) — a complete, parseable verdict value,
+not a `## Verdict` heading with nothing recognizable beneath it — and
+the reviewed marker for this round's own head,
+`<!-- gsp:reviewed round=... head=... -->`, was written for it
+(`bin/gsp:9571-9573`, written only once `current_head` resolves
+`$rh`). When both hold, the round's own verdict is published
+unchanged and FR-009's `incident review ... capped` row still records
+that it ran at its cap — the cap stays noted even though the verdict
+is not demoted. When either is missing — the capture produced no
+recognized verdict value, or the round's head could not be confirmed —
+`bin/gsp` marks the round verdict `PARTIAL` exactly as before,
+including its observed turns and applied cap. It preserves the
+findings body verbatim in either case. A round still marked `PARTIAL`
+by this rule MUST NOT be interpreted as `READY`, trigger a READY
+acknowledgement, or enter the `DECIDE` escalation path; uncapped
+verdict handling is unchanged. The published findings file is the
+single verdict source for every downstream reader.
+
+A `PARTIAL` round whose findings section rendered empty — `## Findings`
+followed by `None.`, from an empty `findings` array and an empty
+`decisions` array in the JSON sidecar (`libexec/gsp-verdict:433-449`)
+— has nothing for a fixer to resolve. `gsp loop`
+(`bin/gsp:13267-13306`) MUST NOT call `gsp fix` on such a round. It
+instead runs `gsp review "$pr"` again on the same branch. If that
+re-run's round is again `PARTIAL` with an empty findings section, `gsp
+loop` stops without calling `gsp fix` and without exiting through the
+fixer's own no-push guard (`bin/gsp:13298-13305`, "the fixer made no
+commit") — it reports the PR as left on a partial review and exits
+non-zero for that reason alone, not for an absent push. If the re-run
+instead resolves to `READY`, a `DECIDE` packet, or a `PARTIAL`/`NOT
+READY` round carrying at least one finding, `gsp loop` continues
+exactly as it already does for that verdict. A `PARTIAL` round
+carrying one or more findings is unchanged by this paragraph: it is
+handed to the fixer exactly as before. This paragraph governs `gsp
+loop` and `gsp fix` only, as named above; `gsp specloop`'s direct
+`spec-author` call and its own no-push halt (`bin/gsp:13176-13199`)
+are unchanged.
 *Acceptance:* with FR-009's fixture (a capped round whose model output
-said `` `READY` ``), assert the published `$out` content's verdict line
-no longer matches `^[[:space:]]*`?READY` anywhere, that it contains
-`PARTIAL`, and that the findings body beneath it is byte-identical to
-what the model produced. Drive `gsp loop`/`gsp specloop` against that
-same fixture file with `goose`/`gh` stubbed to fail the test if asked
-for another model call; assert the loop does NOT call `ready_ack_write`
-and does NOT print "clean"/"READY" — it proceeds to another author
-iteration exactly as an `ISSUES: N` round would. A second fixture whose
-round was NOT capped and said `` `READY` `` asserts the verdict line is
-untouched and the loop does reach `ready_ack_write`.
+said `` `READY` `` with an empty findings section, a recognized
+verdict line, and a confirmed head), assert the published `$out`
+verdict line stays `` `READY` ``, that `incidents.log` still gains the
+FR-009 `capped` row, and that the findings body beneath it is
+byte-identical to what the model produced. A second fixture whose
+capped round's capture produced a `## Verdict` heading with no
+recognized value beneath it asserts the verdict line is rewritten to
+`PARTIAL` exactly as today. A third fixture whose capped round
+produced a recognized verdict but whose head could not be confirmed
+(`current_head` fails, `$rh` empty) asserts the verdict line is
+likewise rewritten to `PARTIAL`. A fourth fixture — a `PARTIAL` round,
+from either gap above, whose rendered findings section is `None.` —
+drives `gsp loop` with `goose`/`gh` stubbed to fail the test if `gsp
+fix` is invoked; assert the loop instead re-runs `gsp review` once,
+and that a second such `PARTIAL`-with-no-findings round makes the loop
+stop without ever calling `gsp fix` and without reaching the fixer's
+no-push guard. A fifth fixture, identical to the fourth except the
+re-run round comes back `READY`, asserts the loop reaches
+`ready_ack_write` exactly as any other READY round would. A sixth
+fixture whose `PARTIAL` round carries at least one finding asserts
+`gsp loop` calls `gsp fix` exactly as before. A seventh fixture whose
+round was NOT capped and said `` `READY` `` asserts the verdict line
+is untouched and the loop does reach `ready_ack_write`.
 
 ### 4.5 Implementing-PR hand-off
 
@@ -828,4 +878,4 @@ This specification is satisfied when:
    the implementing PR is merged; the PR MAY be opened and iterated on
    beforehand. This specification PR itself is never self-merged.
 
-**History:** see specs/changes/, newest v1.0.3
+**History:** see specs/changes/, newest v1.0.4
