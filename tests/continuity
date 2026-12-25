@@ -2710,18 +2710,36 @@ $(cat "$K/regrade.out")"; ok
 # the second drives each of the six call sites and reads the outcome off
 # that site's own printed line.
 #
-# THE head every fixture below is about. `ready` and `review` capture it
-# through `current_head` - the `gh` shim's GH_HEAD_OID - while `build`,
-# `loop`, `specloop` and `feature` capture it through `head_of`, which
-# is the fixture origin's own branch tip; earlier cases in this file
-# have pushed fixer commits onto that branch, so the two are pinned to
-# one value here. That is FR-034's own property rather than a fixture
-# convenience: a site whose gate read one head while its declaration
-# recorded another is precisely the defect the requirement exists to
-# prevent, and a fixture that let them differ would assert nothing.
-CG_HEAD=$(git -C "$FR/main" ls-remote origin refs/heads/feat/fixture \
+# THE head every fixture below is about, and it has to be ONE sha at
+# three readers at once. `ready` and `review` capture it through
+# `current_head` - the `gh` shim's GH_HEAD_OID - while `build`, `loop`,
+# `specloop` and `feature` capture it through `head_of`, the fixture
+# origin's own branch tip; and every one of the six reaches `review)`,
+# whose ENS-GSP-CONT-001 FR-023 guard compares the head it declares
+# against REVIEW_SYNCED_HEAD - the clone's checkout of refs/pull/7/head.
+# That is FR-034's own property rather than a fixture convenience: a
+# site whose gate read one head while its declaration recorded another
+# is precisely the defect the requirement exists to prevent, and a
+# fixture that let them differ would assert nothing.
+#
+# Earlier cases in this file have pushed fixer commits onto
+# feat/fixture, so the branch tip has DRIFTED off refs/pull/7/head,
+# which nothing here republishes. Pin the branch back onto the PR head
+# before reading it: GitHub keeps refs/pull/<n>/head at the PR branch's
+# tip, so a fixture where the two disagree is modelling a state the real
+# remote does not have - and under FR-023 every round below would be
+# SUPERSEDED rather than gated, which is a different requirement's case.
+git -C "$FR/seed" push -q -f origin \
+  "$PR_HEAD:refs/heads/feat/fixture"
+CG_HEAD=$(git -C "$FR/main" ls-remote origin refs/pull/7/head \
           | cut -f1)
-[[ -n $CG_HEAD ]] || fail "FR-034 the fixture branch has no remote head"
+[[ -n $CG_HEAD ]] || fail "FR-034 the fixture PR has no remote head"
+# ...and the pin held, at both refs the six sites read between them.
+[[ $CG_HEAD == "$PR_HEAD" ]] \
+  || fail "FR-034 refs/pull/7/head is not the fixture PR head"
+[[ $(git -C "$FR/main" ls-remote origin refs/heads/feat/fixture \
+     | cut -f1) == "$CG_HEAD" ]] \
+  || fail "FR-034 the branch tip and the PR head still disagree"
 export GH_HEAD_OID="$CG_HEAD" IO_HEAD="$CG_HEAD"
 
 # cgdoc <name> <headRefOid> <rollup-array-json> : one stub document, in
