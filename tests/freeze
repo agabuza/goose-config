@@ -1491,12 +1491,18 @@ exit 0
 EOF
 chmod +x "$FZ/pushbin/goose"
 
-# `impl` with a shim that pushes nothing: the note is printed and the
-# arm exits 0, because an implementation push that produced no PR has
-# nothing to classify.
+# `impl` with a shim that pushes but leaves no PR: the note is printed
+# and the arm exits 0, because an implementation push that produced no
+# PR has nothing to classify.
+#
+# The shim PUSHES (FZ_GOOSE_PUSH=1) rather than doing nothing:
+# ENS-GSP-HARD-001 FR-035 gave `impl` the `push` post-condition, so an
+# implementer that moves no ref is a failed round the ladder walks and
+# the arm never reaches this guard at all. "No PR to classify" is the
+# state under test, and FZ_PR="" is what produces it.
 _c="$FZ/fr011-impl"
 set +e
-FZ_BIN="$FZ/pushbin" FZ_GOOSE_PUSH=0 FZ_PR="" fzgsp "$_c" "$FC" impl \
+FZ_BIN="$FZ/pushbin" FZ_GOOSE_PUSH=1 FZ_PR="" fzgsp "$_c" "$FC" impl \
   specs/features/gspasbuilt001/GSPASBUILT001_SPECIFICATION.md \
   "a unit" feat/fr011 >"$FZ/fr011-impl.out" 2>&1
 _rc=$?

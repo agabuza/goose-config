@@ -711,13 +711,24 @@ SOFT_CODEX='{"rate_limit":{"allowed":true,"limit_reached":false,
 OK_CODEX='{"rate_limit":{"allowed":true,"limit_reached":false,
  "primary_window":{"used_percent":4,"reset_after_seconds":7200}}}'
 
+# `post_condition_for() { :; }`, the line all three snippets open with.
+# They drive goose_run through `impl` because it was the recipe with no
+# post-condition to verify, and they are about the LANE GATE - which
+# rungs the platform's own quota leaves to try - not about the artifact
+# a role leaves behind. ENS-GSP-HARD-001 FR-035 gave `impl` the `push`
+# kind, which refuses the invocation without a --post-ref and reads
+# origin before the first rung, and this harness has no origin to read.
+# The stub restores impl's pre-FR-035 answer for these cases alone.
 cat > "$Q/s-impl.sh" <<'EOF'
+post_condition_for() { :; }
 goose_run impl || true
 EOF
 cat > "$Q/s-impl-rc.sh" <<'EOF'
+post_condition_for() { :; }
 goose_run impl && echo "RUN_RC=0" || echo "RUN_RC=$?"
 EOF
 cat > "$Q/s-one.sh" <<'EOF'
+post_condition_for() { :; }
 GSP_NO_FALLBACK=1 goose_run impl && echo "RUN_RC=0" || echo "RUN_RC=$?"
 EOF
 

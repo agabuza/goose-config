@@ -560,6 +560,12 @@ grep -qE '^rc=[1-9]' "$IC/out" \
 
 # --- §7.9/FR-008: a non-checking role is untouched --------------------
 cat > "$I/s-ladder.sh" <<'EOF'
+# ENS-GSP-HARD-001 FR-035 gave `impl` the `push` post-condition, which
+# refuses the invocation without a --post-ref and reads origin before
+# the first rung. This case is about the RUNG SELECTION a non-checking
+# role makes, and $I/main is not a repository with an origin to read -
+# so impl keeps its pre-FR-035 answer here.
+post_condition_for() { :; }
 goose_run impl >/dev/null
 printf 'served=%s/%s\n' "$GSP_SERVED_PROVIDER" "$GSP_SERVED_MODEL"
 EOF
@@ -600,6 +606,10 @@ IAUTH=""; IMODL=""
 
 # --- FR-007: the author roles record, and only on `ok` ----------------
 cat > "$I/s-author.sh" <<'EOF'
+# ENS-GSP-HARD-001 FR-035, as for s-ladder.sh above: `impl` keeps its
+# pre-FR-035 answer, and `pr-review` - the only other recipe this
+# snippet is run with - keeps the `verdict` kind the shim satisfies.
+post_condition_for() { case "$1" in pr-review) printf 'verdict' ;; esac; }
 rc=0
 goose_run "$IRECIPE" >/dev/null 2>&1 || rc=$?
 printf 'rc=%s served=%s/%s\n' "$rc" "${GSP_SERVED_PROVIDER:-}" \
@@ -1211,7 +1221,9 @@ unset icallsites
 # the same drive with no _FALLBACK_ variable set. (pr-fix and
 # spec-author are `push` recipes and refuse invocation without a
 # --post-ref, which this offline harness has no real ref for; the table
-# assertion above is what covers those two.)
+# assertion above is what covers them. `impl` joined them when
+# ENS-GSP-HARD-001 FR-035 gave it the same post-condition, so the two
+# author roles left without one carry this assertion.)
 I14=(GSP_NO_FALLBACK=1
      GSP_REVIEW_FALLBACK_PROVIDER=claude-acp
      'GSP_REVIEW_FALLBACK_MODEL=claude-sonnet-5[1m]'
@@ -1225,7 +1237,7 @@ I14=(GSP_NO_FALLBACK=1
      'GSP_PARAPHRASE_FALLBACK_MODEL=claude-sonnet-5[1m]'
      GSP_SKEPTIC_FALLBACK_PROVIDER=claude-acp
      'GSP_SKEPTIC_FALLBACK_MODEL=claude-sonnet-5[1m]')
-for _ar in impl spec-draft spec-write; do
+for _ar in spec-draft spec-write; do
   irun "$I/s-refuse.sh" IRECIPE="$_ar" GSP_NO_FALLBACK=1 \
     GOOSE_SHIM_EXIT=7
   _arplain=$(iladder); _arcalls=$(cat "$IC/goose.calls")
