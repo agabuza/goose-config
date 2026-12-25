@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.23
+**Version:** 1.0.24
 
 ## 0. Decisions
 
@@ -1196,11 +1196,12 @@ count (additions + deletions, `git diff --shortstat`) exceeds
 OD-GSP-CONT-001-007, §0.7), the reviewer instead gets today's full
 round — the diff is read as a size signal that the fixer
 changed enough of the PR that a narrow check cannot be trusted, not a
-judgement on any one finding. ENS-GSP-GATES-001 FR-030's gate-once
-guarantee (one `bash tests/run` per head, shared by both roles) is what
-a narrow check leans on for regressions outside the findings
-themselves; this requirement adds no second gate run and takes no
-credit for guarding anything FR-030 does not already cover. Two
+judgement on any one finding. ENS-GSP-GATES-001 FR-030's
+completed-gate guarantee (one judged `bash tests/run` result per
+head, shared by both roles, re-run only when a cached log never
+finished) is what a narrow check leans on for regressions outside the
+findings themselves; this requirement adds no second gate run and
+takes no credit for guarding anything FR-030 does not already cover. Two
 consecutive clean rounds before READY, considered and rejected: it adds
 a round to every PR, including the common case this requirement already
 shortens (§5).
@@ -1840,4 +1841,4 @@ This specification is satisfied when:
     each replace that line with FR-034's own outcome text, and clear
     leaves it printed as today (FR-034).
 
-**History:** see specs/changes/, newest v1.0.23
+**History:** see specs/changes/, newest v1.0.24

@@ -26,7 +26,7 @@ non-negative integer, `die` otherwise) and the meaning of `0` (no
 bound) are unchanged by this decision — only the number that applies
 when `GSP_GATE_TIMEOUT` is unset moves.
 
-**Reasons.** 2400 s gives the measured ~16-minute run roughly 8
+**Reasons.** 2400 s gives the measured ~16-minute run roughly 23
 minutes of margin, which is the kind of headroom the 900 s figure was
 supposed to give a shorter suite and no longer does.
 `GSP_GATE_TIMEOUT` bounds one gate subprocess and is counted against

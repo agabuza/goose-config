@@ -12,7 +12,7 @@ FR-007 names. Until that merge, FR-007's implementing PR cannot build
 that workflow with write permission anywhere. OD-GSP-GATES-001-006 is
 now answered too, `proposed` on the same terms: FR-009's default
 per-gate budget rises from 900 s to 2400 s (§0.4, §4.3).
-**Version:** 1.0.13
+**Version:** 1.0.14
 **Date:** 2026-12-25
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
@@ -153,7 +153,7 @@ and a disk-backed work directory.
 **Accepted on 2026-10-19.** ENS-GSP-GATES-001-ADOPT is accepted, so
 building may begin once this specification PR merges, and each of the
 four decisions below is accepted at the interim default this section
-already recorded — no default was changed by the acceptance. The five
+already recorded — no default was changed by the acceptance. The six
 records in `decisions/` carry the delegation the acceptance rests on
 and the one-line background for it. What was accepted:
 
@@ -981,11 +981,11 @@ in a `--single-branch` clone of the same commit, which has no `main`
 ref; the PR body carries both `ok: <N>` lines and the workflow run URL
 for that head (§4.11).
 
-### 4.10 The gate runs once per head, for both roles
+### 4.10 The gate reuses a completed log, for both roles
 
 | ID | Requirement |
 |---|---|
-| **FR-030** | `gsp` runs the gate itself, once per head, in a git tree. |
+| **FR-030** | `gsp` runs the gate unless a log is complete, in a git tree. |
 | **FR-031** | `recipes/pr-fix.yaml` gains the same `gates` parameter. |
 | **FR-032** | Neither recipe's instructions re-run the full gate once cached. |
 | **FR-033** | An environment failure stays `unknown`; the round still runs. |
@@ -1245,4 +1245,4 @@ This specification is satisfied when:
     setting is changed by the implementing PR, and its body says so
     (§0.4, §5, H-05, M-01).
 
-**History:** see specs/changes/, newest v1.0.13
+**History:** see specs/changes/, newest v1.0.14
