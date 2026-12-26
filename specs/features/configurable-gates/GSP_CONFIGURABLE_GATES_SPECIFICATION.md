@@ -16,7 +16,7 @@ per-repository default-budget table; `agabuza/goose-config` rises from
 OD-GSP-GATES-001-007 is now answered too, `proposed` on the same
 terms: FR-036's CI-pending wait budget defaults to 1800 s (30 minutes)
 for every repository (§4.11).
-**Version:** 1.0.19
+**Version:** 1.0.20
 **Date:** 2026-12-26
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
@@ -142,15 +142,13 @@ change touches `run_gates`, §4.1 to §4.8, or §4.10.
 A ninth change, FR-034 to FR-040 (§4.11), arrived in v1.0.19 from
 issue #375: a reviewed head was gated twice, once by `gates_ensure`
 running `run_gates` locally (FR-030) and again by the Actions workflow
-§4.9 already runs on every push, at a measured cost — one workstation,
-2026-12-25/26, up to five lanes — of 20 to 40 minutes locally against
-15 to 22 minutes for the same suite in Actions, with machine load of
-15 to 17 while several lanes ran their gates and reviewer and Skeptic
-timeouts in exactly those periods. Two concrete failures trace to the
-local run alone: a Skeptic that wanders into running the gate itself
-and times out with no verdict (#364), and a leaked work directory from
-an unattended local run (#369). The review call site's own
-`gates_ensure` now reads the Actions result for the exact head first —
+§4.9 already runs on every push, at a cost measured in §2, with
+reviewer and Skeptic timeouts recorded there in exactly those periods.
+Two concrete failures trace to the local run alone: a Skeptic that
+wanders into running the gate itself and times out with no verdict
+(#364), and a leaked work directory from an unattended local run
+(#369). The review call site's own `gates_ensure` now reads the
+Actions result for the exact head first —
 reusing `checks_of` (ENS-GSP-OBS-001) the same way `checks_gate`
 (ENS-GSP-CONT-001 FR-034) already does, for a second, independent
 decision, not a call to that function — waits out a pending run within
@@ -894,14 +892,14 @@ states the result is from CI, and nowhere prints a vitest delta.
 
 **FR-017.** `gsp --help`'s env block (`bin/gsp:13030` onwards) MUST
 document `GSP_GATES`, `GSP_GATES_TMP`, `GSP_GATE_TIMEOUT`,
-`GSP_GATES_ENV` and `GSP_CLEAN_GATES_HOURS` with their defaults, and the
-`clean --gates-tmp` flag in the `clean` entry, in the form the block
-already uses for `GSP_GATES_LOG` (`bin/gsp:13100`). The root `README.md`
-is out of scope (§3); that it will therefore describe a gate list it no
-longer governs is a named gap, for the later unit
-ENS-GSP-CORPUS-001 §0.3 reserves.
+`GSP_GATES_ENV`, `GSP_CLEAN_GATES_HOURS` and `GSP_CI_GATE_WAIT` with
+their defaults, and the `clean --gates-tmp` flag in the `clean` entry,
+in the form the block already uses for `GSP_GATES_LOG`
+(`bin/gsp:13100`). The root `README.md` is out of scope (§3); that it
+will therefore describe a gate list it no longer governs is a named
+gap, for the later unit ENS-GSP-CORPUS-001 §0.3 reserves.
 *Acceptance:* `tests/gates` asserts `gsp --help` output names each of the
-five variables and `--gates-tmp`.
+six variables and `--gates-tmp`.
 
 ### 4.7 The three fixtures the problem statement names
 
@@ -1279,7 +1277,7 @@ right fix rather than a hidden flake.
 in a checkout whose `main` ref equals that head's recipe versions and
 in a `--single-branch` clone of the same commit, which has no `main`
 ref; the PR body carries both `ok: <N>` lines and the workflow run URL
-for that head (§4.11).
+for that head (§4.12).
 
 ### 4.10 The gate reuses a completed log, for both roles
 
@@ -1765,11 +1763,10 @@ v1.0.19 adds a fifth, over §4.11:
 This specification is satisfied when:
 
 1. Every requirement in §4.1 to §4.8, §4.10 and §4.11 has a case in a
-   new `tests/gates` — except FR-039, whose own enforcement is the
-   companion change it names, not this suite — and every requirement
-   in §4.9 has one in a new `tests/ci`, each sourced by `tests/run` the
-   way `hardening` and `install` are, and each running offline with no
-   pnpm, no network and no model call (FR-028).
+   new `tests/gates` and every requirement in §4.9 has one in a new
+   `tests/ci`, each sourced by `tests/run` the way `hardening` and
+   `install` are, and each running offline with no pnpm, no network
+   and no model call (FR-028).
 2. `bash tests/run` exits 0.
 3. Every recipe under `recipes/` parses as YAML, and
    `recipes/pr-review.yaml` and `recipes/pr-fix.yaml` each carry a
@@ -1807,4 +1804,4 @@ This specification is satisfied when:
     loosened, skipped or removed by the implementing PR; its body says
     so (§4.12).
 
-**History:** see specs/changes/, newest v1.0.19
+**History:** see specs/changes/, newest v1.0.20
