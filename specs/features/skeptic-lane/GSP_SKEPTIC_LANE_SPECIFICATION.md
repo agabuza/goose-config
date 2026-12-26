@@ -27,7 +27,7 @@ none of the twenty-one gates anything, unlike `-016` (FR-031), `-024`
 (FR-033, FR-043), which do. The
 owner's three binding requirements of 2026-11-25 are quoted where
 they bind (§0.4, §5.13) and are not delegated calls.
-**Version:** 1.3.11
+**Version:** 1.3.12
 **Date:** 2026-12-26
 **Owners:** the repository owner — adoption, and any of the twenty-five
 delegated calls of §0.4 they wish to reverse; no other approver.
@@ -63,7 +63,7 @@ ENS-GSP-PROV-001 (FR-003's two shell-appended PR-body lines and FR-005's
 body grep — the one amendment ask mode owes, ordered as FR-031's third
 follow-up, never edited here);
 ENS-GSP-METRICS-001 (§5.6, where §9's metric's threshold row belongs).
-**History:** see specs/changes/, newest v1.3.11
+**History:** see specs/changes/, newest v1.3.12
 
 ## 0. Document control and precedence
 
@@ -1220,18 +1220,21 @@ and the PR is ready — terminal for that head until a new READY head or
 `GSP_FORCE=1` (FR-033). It never blocks.
 
 **`SLIMMER` on an implementation PR** — `gsp` takes the slimmer
-alternative itself: the lane runs **one** `gsp fix` round whose brief
-is the Skeptic's own named alternative, and review then continues as
-usual over that round's head. The record is written
-`answered: auto-slimmer` with the fix round's head. **Exception:**
-when the fix writer finds that taking the alternative would break an
-acceptance criterion of the governing specification — the merged
-specification being the owner's own prior decision, which this unit
-does not reopen — it does not take the alternative; the record is
-written `answered: auto-proceed` naming the criterion, and the next
-review round checks that the criterion still holds. The fix writer is
-the component that makes this call; the following review round is the
-component that checks it (FR-034).
+points itself: the lane runs **one** `gsp fix` round whose brief
+carries every surviving point, one finding per point, and review
+then continues as usual over that round's head. The record is
+written `answered: auto-slimmer` naming the fix round's resulting
+head, reported only when the round was briefed on, and took, every
+point. **Exception:** when the fix writer finds that taking any one
+point's alternative would break an acceptance criterion of the
+governing specification — the merged specification being the
+owner's own prior decision, which this unit does not reopen — it
+makes no change to any point; the record is written
+`answered: auto-proceed` naming the first such conflicting
+criterion, and the next review round checks that the criterion
+still holds. The fix writer is the component that makes this call;
+the following review round is the component that checks it
+(FR-034).
 
 **`SLIMMER` on a specification PR** — the verdict is posted on the
 spec PR before the owner merges it, so **the owner's merge of that PR
@@ -3503,9 +3506,9 @@ quantities and their sources; proposing a row is a later unit (§4).
    skeptic`'s own ladder is exhausted, recorded
    `answered: implicit-unavailable` (FR-021, FR-033).
 10. A code-mode `SLIMMER` fixture triggers exactly one `gsp fix` round
-    on the Skeptic's own named alternative, or, on the acceptance-
+    whose brief carries every surviving point, or, on the acceptance-
     criterion exception, zero fix rounds and an `auto-proceed` record
-    naming the criterion (FR-034).
+    naming the first conflicting criterion (FR-034).
 11. A merged-specification-PR `SLIMMER` fixture never blocks
     `gsp build-pr`, which exits 0 reading `answered: merge` (FR-035).
 12. A `RECONSIDER` fixture ends with the PR drafted, labelled,
