@@ -3,8 +3,8 @@
 **Specification ID:** ENS-GSP-LADR-001
 **Status:** `Proposed` — ENS-GSP-LADR-001-ADOPT is accepted, so
 implementation may begin once this specification merges.
-**Version:** 1.0.6
-**History:** see specs/changes/, newest v1.0.6
+**Version:** 1.0.7
+**History:** see specs/changes/, newest v1.0.7
 **Date:** 2026-10-01
 **Owners:** agabuza (adoption and implementation-PR merge)
 **Governing and related specifications:** ENS-SDS-001; ENS-WORKFLOW-001;
@@ -814,8 +814,9 @@ the unchanged 3-attempt behaviour before falling to rung 1.
 (bin/gsp:3579-3592) finds the post-condition unmet, and only when
 `$VERDICT_LIB` is set and readable (the identical guard the existing
 check already applies, bin/gsp:3588), `goose_run` runs
-`python3 "$VERDICT_LIB" reasons "$raw"` — ENS-GSP-VERD-001 FR-011's own
-diagnostic command, which exists for exactly this purpose ("so it can
+`python3 "$VERDICT_LIB" reasons "$raw"` — the `libexec/gsp-verdict`
+diagnostic command §0.3 already credits in support of FR-011's incident
+text, which exists for exactly this purpose ("so it can
 explain what was wrong, not just that nothing valid was found") but is
 never called from `goose_run` today — against the same `$raw` the
 existing `extract` call already reads (bin/gsp:3589; the separate defect
@@ -933,8 +934,8 @@ below it, and a ladder FR-013 exhausts faster still returns through
 exactly the same `GOOSE_NOTRUN_RC` path that layer already reads. No
 change to the `push`-kind post-condition's own retry count, its message,
 or its ref-read logic (§6.2 FR-004) — FR-013 names it explicitly as a
-cause this amendment does not touch. No change to `gsp-verdict`'s
-`reasons` command itself (ENS-GSP-VERD-001 FR-011) — FR-014 only calls
+cause this amendment does not touch. No change to `libexec/gsp-verdict`'s
+`reasons` command itself (§0.3) — FR-014 only calls
 it from a new site; its output and the capture it reads are unchanged.
 No change to FR-010's `RE_ATTEMPT` regex or to `--locks`, `--states` and
 `--ledgers` — FR-015 adds a field to the attempt log's own name that the
