@@ -7,6 +7,5 @@
 | #304 | Adopt ENS-GSP-PUB-001 (v1.0.1): ADOPT and OD-002..007 accepted | spec/public-hygiene-adoption |
 | #327 | fix(gsp): keep a finished review's verdict when goose prints to stderr | fix/verdict-post-condition-clean-stdout |
 | #347 | feat(gsp): ENS-GSP-HARD-001 FR-034/FR-035/FR-036 — a killed role that finished first (#295, #175) | feat/gsp-hardening-phase0-pr346 |
-| #360 | feat(gates): ENS-GSP-GATES-001 FR-022 — the gate fetches the base refs its checks compare against (#296) | feat/gsp-configurable-gates-pr354 |
 | #362 | feat(gsp): bound the no-verdict retry (ENS-GSP-LADR-001 FR-013/FR-014/FR-015, issue #231) | feat/gsp-ladder-correctness-pr355 |
 | #363 | ENS-GSP-CORPUS-001 v1.0.12: build-pr takes a specification id | spec/build-pr-takes-spec-id |
