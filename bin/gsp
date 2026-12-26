@@ -13024,8 +13024,8 @@ specloop)
   --round-cap <n> with --round-cap-reason \"<text>\" raises the per-PR
   round cap with a stated reason (FR-015); --round-cap-grant <n> with
   --round-cap-grant-reason \"<text>\" is the narrow grant past the
-  convergence stop (FR-033). Both reach the `review` round this loop
-  drives, exactly as they do on `gsp loop`."
+  convergence stop (FR-033). Both reach the \`review\` round this loop
+  drives, exactly as they do on \`gsp loop\`."
   pr=$1; max=${GSP_SPECLOOP_MAX:-3}
   review_publication_ready "$pr" || die "review publication is incomplete; spec authoring stopped before any model call"
   [[ $max =~ ^[0-9]+$ ]] || die "GSP_SPECLOOP_MAX must be zero or a positive integer"

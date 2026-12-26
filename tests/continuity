@@ -3801,6 +3801,14 @@ grep -qF -- '--round-cap <n> --round-cap-reason' <<<"$SLD" \
   || fail "FR-015 the specloop usage error omits the pair: $SLD"; ok
 grep -qF -- '--round-cap-grant <n> --round-cap-grant-reason' <<<"$SLD" \
   || fail "FR-033 the specloop usage error omits the grant pair: $SLD"; ok
+# ...and that text is DATA, not script: the backticked words in it are
+# escaped, so the arm's own `die` quotes them literally instead of
+# command-substituting them. Unescaped, bash runs a real nested `gsp
+# loop` before the usage error is ever printed, and drops both words.
+grep -qF -- '`review` round' <<<"$SLD" \
+  || fail "FR-033 the specloop usage error ate \`review\`: $SLD"; ok
+grep -qF -- 'they do on `gsp loop`' <<<"$SLD" \
+  || fail "FR-033 the specloop usage error ate \`gsp loop\`: $SLD"; ok
 # ...and neither pair reaches that check any more: round_cap_args runs
 # in specloop's OWN process, ahead of need_pr and of any grandchild.
 for _p in --round-cap --round-cap-reason --round-cap-grant \
