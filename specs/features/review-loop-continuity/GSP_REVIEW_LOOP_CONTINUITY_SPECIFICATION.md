@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.25
+**Version:** 1.0.26
 
 ## 0. Decisions
 
@@ -326,9 +326,10 @@ next reviewer can open, and routes the one it cannot to the owner.
   through to its catch-all (`*) sl_args+=("$1"); shift ;;`,
   bin/gsp:13003) and reaches the `[[ $# -eq 1 ]] || die "usage: ..."`
   check two lines later (bin/gsp:13008) before `case_round_cap`
-  (bin/gsp:5941-5985) — the function that reads
-  `GSP_CASE_ROUND_CAP_GRANT` and enforces the cap — ever runs, exactly
-  the usage error issue #179 reports. The only route that reaches it
+  (bin/gsp:5939-5990) — the function that enforces the cap, and whose
+  `case_round_cap_grant` (bin/gsp:5914-5937) reads
+  `GSP_CASE_ROUND_CAP_GRANT` — ever runs, exactly the usage error issue
+  #179 reports. The only route that reaches it
   today is exporting the environment pair around the `specloop` launch.
   `specloop`'s own usage text, both the top-level map entry
   (bin/gsp:200-201) and the arm's own `die` message
@@ -678,7 +679,9 @@ in the same invocation that raises it: `GSP_CASE_ROUND_CAP=<n>` together
 with a non-empty `GSP_CASE_ROUND_CAP_REASON="<text>"`, or the equivalent
 CLI pair (`--round-cap <n> --round-cap-reason "<text>"`) on a command
 that drives rounds — `specloop` included, through the same
-`round_cap_args` `loop`/`fix` already call (issue #179). The two forms
+`round_cap_args`
+`review`/`build`/`build-pr`/`feature`/`loop` already call
+(bin/gsp:9050, 10431, 10512, 11582, 13281; issue #179). The two forms
 carry identical weight; where both are given the flag wins, exactly as a
 flag already wins over the environment in `libexec/gsp-case`'s own cap
 resolution (`args.cap if args.cap is not None else
@@ -686,10 +689,10 @@ os.environ.get(...)`, libexec/gsp-case:604-614).
 
 **Closed by v1.0.25, for `specloop`'s own CLI (issue #179).** The flag
 pair reaches `specloop` through the same `round_cap_args` function
-`loop`/`build`/`build-pr`/`feature`/`review` already call
-(bin/gsp:5825-5847): `specloop`'s own argument loop (bin/gsp:12996-
-13006) calls it exactly where it currently special-cases only
-`--reopen`, before its `need_pr`/usage check, so `--round-cap`/
+this requirement already names (bin/gsp:5825-5847): `specloop`'s own
+argument loop (bin/gsp:12996-13006) is followed by the call, after its
+`--reopen` pass and before its `need_pr`/usage check, exactly as
+`loop)` orders the two (bin/gsp:13279-13281), so `--round-cap`/
 `--round-cap-reason` are stripped and exported the same way for every
 caller rather than reaching `specloop`'s own catch-all. `specloop`'s
 own usage text — the top-level usage map entry (bin/gsp:200-201) and
@@ -726,7 +729,18 @@ lowering a ceiling needs no justification.
 Every accepted raise MUST write exactly one `incidents.log` row, through
 the existing `incident()` helper (bin/gsp:390-398), once per invocation
 and not once per round: `incident round-cap "<role> pr#<pr>" override
-"cap=<n> reason=<text>"`. Kind `round-cap`, subject carrying the role
+"cap=<n> reason=<text>"`. "Invocation" here binds to whichever process
+actually calls `case_round_cap` and holds the exported sentinel
+(`GSP_ROUND_CAP_LOGGED`, bin/gsp:5892-5901): for `review`, `build`,
+`build-pr`, `feature` and `loop`, that process is the command the
+operator typed, so the rule is one row for the whole command.
+`specloop` never calls `case_round_cap` itself (§5) and instead spawns
+a fresh `review` grandchild each iteration (bin/gsp:13160 ->
+bin/gsp:11986 -> bin/gsp:9089), so for `specloop` the rule binds per
+grandchild invocation instead: a multi-round `specloop` run
+legitimately writes one row per round, each filed under `review
+pr#<pr>` — the grandchild's own subject — not under `specloop pr#<pr>`.
+Kind `round-cap`, subject carrying the role
 and the PR, result `override`, detail carrying the cap and the reason —
 the same tab-separated shape every other incident uses, and the same way
 ENS-GSP-CALIB-001 FR-009 already added a kind of its own (`review`) to
@@ -755,14 +769,24 @@ the round is governed by 2 and no row is written. The flag pair asserts
 identically to the environment pair, and the two together assert the
 flag's value is the one logged. `specloop --round-cap 6` with no
 `--round-cap-reason` asserts the same refusal, before any `goose_run`
-call. `specloop --round-cap 6 --round-cap-reason "owner: release
-blocker"` against the same fixture asserts the round proceeds and
-leaves the same single `round-cap`/`override` row the `loop` case
-above leaves — proving `round_cap_args` governs `specloop`'s success
-path identically, not only its refusal path. A `gsp help specloop` (or
-the arm's own usage error, forced by an invalid PR argument) fixture
-asserts the printed text names `--round-cap <n> --round-cap-reason
-"<text>"`, matching `loop`'s own usage text on that point.
+call — `round_cap_args`'s own validation runs in `specloop`'s own
+process, ahead of any `review` grandchild. `specloop --round-cap 6
+--round-cap-reason "owner: release blocker"` against a fixture that
+runs two author iterations inside one invocation asserts both rounds
+proceed and `incidents.log` gains two `round-cap`/`override` rows —
+one per `review` grandchild round, each filed under `review pr#<pr>`,
+not the single `specloop pr#<pr>` row the `loop` case above leaves —
+proving `round_cap_args` governs `specloop`'s success path
+identically, not only its refusal path, at the per-grandchild-
+invocation scope this requirement now states. A `gsp specloop --help`
+fixture (`subcmd_help`, bin/gsp:12984, which prints the map entry at
+bin/gsp:200-201) and a `gsp specloop <valid-pr> <extra-arg>` fixture
+(which reaches the arm's own `die` at bin/gsp:13008, where an invalid
+PR argument would stop one line earlier at `need_pr`, bin/gsp:13007)
+each assert the printed text names `--round-cap <n>
+--round-cap-reason "<text>"` and `--round-cap-grant <n>
+--round-cap-grant-reason "<text>"`, the two pairs §5 requires on both
+surfaces.
 
 ### 4.5 A refusal cites evidence (v1.0.3)
 
@@ -1389,7 +1413,11 @@ reason=<text>"` — kind `round-cap` (unchanged), result
 `convergence-grant` (new, alongside FR-015's `override`), written once
 per invocation regardless of whether one or both caps were raised by
 it, matching FR-015's own one-row-per-invocation convention (§4.4), so
-`gsp incidents summary` can read the two apart. `n` above 2, or a raise
+`gsp incidents summary` can read the two apart. That convention binds
+per invocation of whichever process calls `case_round_cap_grant`
+itself (§4.4): for `specloop`, whose own process never calls it, the
+row is written once per `review` grandchild round, filed under
+`review pr#<pr>`, exactly as FR-015's own row is. `n` above 2, or a raise
 given through this pair with no reason, is refused exactly as FR-015's
 own validation already refuses its equivalents. This is the sole path
 past FR-031's stop (OD-GSP-CONT-001-006, §0.6); FR-015's general pair
@@ -1404,7 +1432,10 @@ parked at FR-031's stop accepts `--round-cap-grant <n>
 --round-cap-grant-reason "<text>"` exactly as `loop` does, with the
 same validation and the same single `convergence-grant` row;
 `specloop`'s own usage text (FR-015, §4.4) names this pair alongside
-FR-015's.
+FR-015's. As with FR-015's own row (§4.4), the "single row" below binds
+per `review` grandchild invocation, not per `specloop` invocation, so a
+multi-round `specloop` run writes one `convergence-grant` row per
+grandchild round, filed under `review pr#<pr>`.
 *Acceptance:* a fixture PR parked at FR-031's stop: `--round-cap-grant 2
 --round-cap-grant-reason "single-line typo fix"` asserts the round
 proceeds and `incidents.log` gains one `round-cap`/`convergence-grant`
@@ -1419,10 +1450,14 @@ the same round): the same single `--round-cap-grant 2
 churn cap are raised by 2, the round proceeds, and exactly one
 `round-cap`/`convergence-grant` row is written, not two. A third
 fixture runs the same `--round-cap-grant 2 --round-cap-grant-reason
-"single-line typo fix"` call through `specloop` instead of `loop`
-against its own PR parked at FR-031's stop: asserts the round proceeds
-and leaves the same single `round-cap`/`convergence-grant` row,
-proving the grant pair governs `specloop` identically to `loop`.
+"single-line typo fix"` call through `specloop` instead of `loop`,
+against a `specloop` PR parked at FR-031's stop for two author
+iterations inside one invocation: asserts both rounds proceed and
+`incidents.log` gains two `round-cap`/`convergence-grant` rows, one
+per `review` grandchild round, each filed under `review pr#<pr>` — not
+the single `specloop pr#<pr>` row `loop` leaves — proving the grant
+pair governs `specloop` at the same per-grandchild-invocation scope
+FR-015's own pair does.
 
 ### 4.8 The READY report reads the PR's own checks (v1.0.11)
 
@@ -1897,4 +1932,4 @@ This specification is satisfied when:
     each replace that line with FR-034's own outcome text, and clear
     leaves it printed as today (FR-034).
 
-**History:** see specs/changes/, newest v1.0.25
+**History:** see specs/changes/, newest v1.0.26
