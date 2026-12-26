@@ -2,9 +2,9 @@
 
 **Specification ID:** ENS-GSP-PROV-001
 **Status:** `Proposed` — OD-GSP-PROV-001-001 is accepted; the
-implementing PR (#77) is merged. §4.5 (`gsp doctor`, v1.0.7) is new and
-unimplemented.
-**Version:** 1.0.8
+implementing PR (#77) is merged. §4.5 (`gsp doctor`, v1.0.7) and §4.6
+(`gsp clean --test-tmp`, v1.0.9) are new and unimplemented.
+**Version:** 1.0.9
 
 ## 0. Decisions (accepted 2026-10-06)
 
@@ -48,6 +48,21 @@ means (§2); `--fix` removes exactly what the report listed. This is the
 same question this unit already asks of a receipt or a lock file —
 "is this still earning its place on disk" — asked of a `git worktree`
 and a `scripts/launch` run directory instead of a `$CACHE` file.
+
+Issue #369 names a fourth shape, outside `$CACHE` and outside git
+entirely: the gate suite's own temp-directory litter. `tests/run`
+creates `${TMPDIR:-/tmp}/gsp-index-test.XXXXXX` per run and relies on
+an `EXIT` trap (`tests/run:77`) that a killed or crashed run never
+reaches, so the directory survives it; a full temp filesystem then
+fails every lane at once with an error that never names the cause.
+§4.6 asks the same question of this one directory family. Per this
+amendment's own scope note and the Skeptic's SLIMMER ask
+(7f8f6d9cb14a), it stops at `gsp-index-test.*` alone: `run_gates`'s
+own `g.XXXXXX` work directories already have a sweep of this shape
+under ENS-GSP-GATES-001 FR-013/FR-014, and `gsp-freeze-*` leaks are
+ENS-GSP-FREEZE-001 FR-028's own closed ground (its acceptance item
+13); converging either into one engine is named follow-up, not this
+amendment's work.
 
 ## 2. Evidence
 
@@ -199,6 +214,45 @@ and a `scripts/launch` run directory instead of a `$CACHE` file.
   one included, so FR-022 (§4.5) composes only the manifest rows
   rather than reprinting it.
 
+- **Verified operator-side, this host, 2026-12-25 to 2026-12-26: the
+  gate suite's own temp directories fill the temp filesystem, not
+  `$GSP_CACHE`.** `tests/run` creates
+  `${TMPDIR:-/tmp}/gsp-index-test.XXXXXX` per run and removes it with
+  an `EXIT` trap (`tests/run:77`) that does not fire when the gate is
+  killed by its own timeout, by a lane being stopped, or by the
+  machine going down; some ordinary runs leave the directory too.
+  Across up to five lanes running gates concurrently, each leftover
+  directory held 27,000-48,000 entries; the temp directory is a
+  tmpfs with 1,048,576 inodes and reached 92% or more six times in
+  about twelve hours, and at 100% every lane fails at once with an
+  error that does not name the cause (see #334, where the first
+  evidence was collected). A stopgap operator rule — remove every
+  `gsp-index-test.*` directory older than 90 minutes that no live
+  process references, run whenever inode use reached 92% — ran about
+  30 times without removing anything still in use; one directory
+  could only be partly removed. `gsp clean` already sweeps attempt
+  logs, ledgers and `run_gates`'s own `g.XXXXXX` work directories
+  (FR-011, FR-012; ENS-GSP-GATES-001 FR-013) but not this one, so the
+  gap §4.6 closes is the one directory family nothing in `gsp`
+  already sweeps.
+- **The two adjacent leak classes this amendment does not take on
+  already have their own mechanism or their own closed ground.**
+  `run_gates`'s `g.XXXXXX` work directories already carry a `.pid`
+  sibling and a `--gates-tmp` class flag under `libexec/gsp-clean`
+  (ENS-GSP-GATES-001 FR-005/FR-008/FR-013/FR-014) — the same shape
+  §4.6 gives `gsp-index-test.*`, in a document another open PR is
+  already amending, so FR-024/FR-025 below name convergence as
+  follow-up rather than building a second general sweep engine now
+  (Skeptic ask 7f8f6d9cb14a, point 1, taken). `gsp-freeze-*` leaked
+  the same way before #343; 90,000 of them older than a day were
+  found and removed by hand, but `agreed()`'s one `mkdtemp()` call
+  site is already a `tempfile.TemporaryDirectory()` under
+  ENS-GSP-FREEZE-001 FR-028, whose own acceptance item 13 already
+  claims `TMPDIR` is empty after `gsp-freeze agreed` returns a
+  verdict or raises; a repeat leak there is a regression in that fix,
+  not a second sweep target for this document (Skeptic ask
+  7f8f6d9cb14a, point 3, taken).
+
 ## 3. Scope
 
 In scope: the `body)`, `receipts)`, `clean)` and `retro)` case blocks in
@@ -242,6 +296,18 @@ FR-022): its "behind `origin/main`" line already prints once, from
 `bin/gsp`'s own command-start banner, on every invocation including
 the one running `gsp doctor` itself. `libexec/gsp-doctor` gets its own
 cases under `tests/provenance`.
+
+§4.6 adds no new module: FR-024-FR-028 extend the existing
+`libexec/gsp-clean` (§4.3) with one more class flag and `bin/gsp`'s
+existing `clean)` block with the threshold check, and touch
+`tests/run`'s own `mktemp -d` call site (`tests/run:77`) to write the
+`.pid` sibling FR-025 reads. It does not amend ENS-GSP-GATES-001 or
+ENS-GSP-FREEZE-001, or either document's own work-directory sweep —
+this branch's own instructions already rule out touching
+ENS-GSP-GATES-001, which another open PR is amending; it reads
+nothing from and writes nothing to `$GSP_GATES_TMP` or any path
+`agreed()`'s `TemporaryDirectory` owns. New cases live under the same
+`tests/provenance` this section already names.
 
 ## 4. Requirements
 
@@ -772,6 +838,135 @@ FR-013's existing `--dry-run` convention.
 doctor --fix` removes only the first and leaves the other two, each
 still reported with its own line on a second `gsp doctor` call.
 
+### 4.6 `gsp clean`: the gate suite's own `gsp-index-test.*` work dirs
+
+| ID | Requirement |
+|---|---|
+| **FR-024** | `gsp clean --test-tmp` sweeps `gsp-index-test.*` dirs. |
+| **FR-025** | A `.pid` sibling is the liveness marker; age is the second test. |
+| **FR-026** | `gsp clean` always runs it; a low-space/inode run drops the age floor. |
+| **FR-027** | Still short after the sweep: name the directory, say so plainly. |
+| **FR-028** | A directory that cannot be fully removed is reported once. |
+
+**FR-024.** `bin/gsp`'s `clean)` flag branch (FR-010) gains a fifth
+class, `--test-tmp`, combinable with `--locks`/`--states`/`--ledgers`/
+`--dry-run` exactly as those four already compose. Selected alone or
+with any of the other four, it invokes `libexec/gsp-clean sweep` with
+`--test-tmp` added to the selected classes, which globs
+`${TMPDIR:-/tmp}/gsp-index-test.*` — the pattern `tests/run:77`'s own
+`mktemp -d` already writes — for candidate directories. This class is
+scoped to that one pattern only: it is not a second general sweep
+engine for an arbitrary temp-directory family, it does not match
+`g.XXXXXX` (`run_gates`'s own pattern, already swept by
+ENS-GSP-GATES-001's `--gates-tmp`, FR-013/FR-014), and it does not
+match `gsp-freeze-*` (ENS-GSP-FREEZE-001 FR-028's own closed ground,
+§2) — both dropped from this amendment per the Skeptic's SLIMMER ask
+(7f8f6d9cb14a, points 1 and 3). Converging this class with
+`--gates-tmp` into one mechanism is named follow-up once
+ENS-GSP-GATES-001's own open PR lands; this document does not design
+that convergence now.
+*Acceptance:* a fixture `${TMPDIR:-/tmp}` with two `gsp-index-test.*`
+directories and one unrelated directory; `gsp clean --test-tmp`
+exercises only the two matching directories against FR-025's rule,
+and a fixture `g.XXXXXX`/`gsp-freeze-*` pair in the same tree is
+asserted untouched by any `--test-tmp` run.
+
+**FR-025.** `tests/run`'s own creation site (`tests/run:77`) writes a
+`.pid` sibling alongside each `gsp-index-test.XXXXXX` directory it
+creates — `<dir>.pid`, containing the pid of the `tests/run` process
+that owns it — the same shape `g.XXXXXX`'s own `.pid` sibling already
+takes (ENS-GSP-GATES-001 FR-008), named directly in this amendment's
+own Requirement 2 rather than invented fresh. The same `EXIT` trap
+that already removes the directory removes this sibling too. For
+each `gsp-index-test.*` directory `--test-tmp` finds,
+`libexec/gsp-clean` reads `<dir>.pid`: a directory with no sibling,
+or whose sibling names a pid `kill -0` finds dead, is unowned; one
+whose sibling names a live pid is never a candidate, regardless of
+age. An unowned directory is removed only when, additionally, its
+mtime is older than `GSP_CLEAN_STALE_HOURS` (default 48 — FR-011's
+own variable and default, reused rather than minted, exactly as
+FR-017 already reuses it) — "read, not inferred from age alone," age
+staying the second condition exactly as this amendment's own
+Requirement 2 states.
+*Acceptance:* fixture (owned, old): a sibling names a live
+backgrounded `sleep` pid, directory mtime 72 hours old — kept.
+Fixture (unowned, old): sibling missing, mtime 72 hours old —
+removed. Fixture (unowned, new): sibling missing, mtime 1 hour old —
+kept, too new. Fixture (dead pid, old): sibling names a pid that does
+not exist on the test host, mtime 72 hours old — removed.
+
+**FR-026.** The `--test-tmp` sweep (FR-024/FR-025) runs on every
+invocation of `gsp clean` — bare, PR-numbered, or any
+`--locks`/`--states`/`--ledgers`/`--dry-run` combination — without
+the operator passing `--test-tmp` itself, the "without the operator
+asking" half of this amendment's own Requirement 3. Before sweeping,
+`libexec/gsp-clean` reads `${TMPDIR:-/tmp}`'s filesystem free-space
+and free-inode percentages (`df -P` and `df -i -P` 'Avail'/'Use%'
+columns for that mount); when either free percentage is at or below
+`GSP_CLEAN_TMP_MIN_PCT` (default 10), FR-025's age floor is dropped
+for that run only — every unowned directory is removed regardless of
+mtime — so a run close to full frees everything it safely can,
+without minting a second, shorter age constant next to
+`GSP_CLEAN_STALE_HOURS`. This stays inside `gsp clean`'s own dispatch
+arm and `libexec/gsp-clean`; per the Skeptic's SLIMMER ask
+(7f8f6d9cb14a, point 2, taken), it does not hook any other command's
+dispatch, including the gate-dispatch entry point
+(`run_gates`/`gates)`/`baseline)`, ENS-GSP-GATES-001 §3) this
+amendment's own scope note already puts off-limits; a trigger at the
+start of every gate-running command is named follow-up for
+ENS-GSP-GATES-001 once its own open PR lands.
+*Acceptance:* a fixture with free space/inodes above threshold and an
+old unowned directory and a new unowned directory: bare `gsp clean`
+(no flags, and separately the PR-numbered form) removes the old one
+and keeps the new one, with no `--test-tmp` passed. A second fixture
+with free inodes at exactly the threshold and only the new unowned
+directory present asserts it is removed anyway (age floor dropped). A
+third fixture asserts `libexec/gsp-clean`'s test double records no
+call reaching any `gates)`/`baseline)`/`run_gates` code path.
+
+**FR-027.** After the sweep (FR-024-FR-026), `libexec/gsp-clean`
+re-reads the same free-space/free-inode percentages. If either is
+still at or below `GSP_CLEAN_TMP_MIN_PCT`, `gsp clean` prints one
+line per remaining `gsp-index-test.*` directory naming its path and
+why it survived (`live` for a live `.pid`, `too new` for an unowned
+directory under the age floor — moot whenever the floor was already
+dropped by FR-026), followed by one summary line naming the current
+free-space and free-inode percentages against the threshold, in
+plain words, on stderr. This runs whether or not any directory
+qualified for removal at all, so a caller sees the shortage named
+before a later, unrelated command fails against a full temp
+filesystem instead. Exit status is unchanged by this report alone —
+0 unless an unrelated failure already set it — matching Requirement 4
+as written: advisory only, no new non-zero-exit policy.
+*Acceptance:* a fixture where free inodes stay below threshold after
+the sweep, with one directory kept live and one kept too new: asserts
+both per-directory lines and the summary line appear on stderr, and
+the command's own exit status is still 0. A fixture where the sweep
+brings free inodes back above threshold asserts neither the
+per-directory lines nor the summary line print.
+
+**FR-028.** A `gsp-index-test.*` directory FR-025/FR-026 selected for
+removal but whose `rm -rf` exits non-zero (EBUSY, a sibling process
+still writing into it, or similar) is recorded, once, to
+`$CACHE/clean-stuck.list` (one path per line, created if absent) and
+named on stderr exactly once at the point of that failure. On a later
+`gsp clean` invocation, a path already listed in `clean-stuck.list`
+is attempted again (removal is cheap and idempotent; a transient
+EBUSY often clears on its own) but is never re-named on stderr unless
+the retry itself also fails for the first time after a prior success
+— in which case it is treated as new again. A path that does
+eventually come off disk is pruned from `clean-stuck.list` on the run
+that confirms it is gone. This is Requirement 5 as written: "reported
+once, not retried on every command" names the report, not the removal
+attempt itself, which stays cheap enough to repeat silently.
+*Acceptance:* a fixture directory whose removal is stubbed to fail
+once then succeed: the first `gsp clean --test-tmp` names it on
+stderr and writes it to `clean-stuck.list`; a second invocation (stub
+now succeeding) removes it silently and prunes the list, with no
+second stderr line. A fixture whose removal is stubbed to fail on
+every invocation: three successive runs assert exactly one stderr
+line total, on the first.
+
 ## 5. Non-goals
 
 No owner-state labels, digest, or GitHub-side status field for a receipt or
@@ -819,6 +1014,26 @@ and runs no `kill` or `/proc` read of its own (Skeptic ask
 `libexec/gsp-drift`, or `sync-goose-config` — each is called as an
 existing, separately specified command and none is this unit's to
 govern (ENS-GSP-COCKPIT-001, ENS-GSP-INSTALL-001).
+
+No sweep of `gsp-freeze-*` or any ENS-GSP-FREEZE-001-owned temporary
+directory (§4.6 non-goal) — `agreed()`'s own `TemporaryDirectory` is
+that document's closed ground (FR-028, its own acceptance item 13); a
+repeat leak there is a regression report against ENS-GSP-FREEZE-001,
+not a second class under this unit's `gsp clean` (Skeptic ask
+7f8f6d9cb14a, point 3). No sweep of `g.XXXXXX` or any change to
+`--gates-tmp` (§4.6 non-goal) — ENS-GSP-GATES-001 FR-013/FR-014
+already owns that pattern's own sweep, with its own `.pid`-sibling
+liveness test; converging the two mechanisms is named follow-up once
+that document's own open PR lands, not this amendment's work
+(Skeptic ask 7f8f6d9cb14a, point 1). No hook into any other
+command's dispatch entry point to trigger FR-024's sweep before it
+runs — including `gates)`, `baseline)`, or `run_gates` itself
+(ENS-GSP-GATES-001 §3) — the sweep in §4.6 triggers only from inside
+`gsp clean`'s own invocation (FR-026); a trigger at the start of
+every gate-running command is named follow-up for ENS-GSP-GATES-001
+once its own open PR lands (Skeptic ask 7f8f6d9cb14a, point 2). No
+new non-zero-exit policy from FR-027's report (§4.6 non-goal) — it is
+advisory, stated once on stderr, exactly as Requirement 4 asks.
 
 ## 6. Success metric
 
@@ -929,5 +1144,18 @@ This specification is satisfied when:
 14. `clean)`'s bare-argument review-clone sweep and `gsp doctor --fix`
     agree on every fixture in `tests/provenance`: neither removes a
     dirty or not-yet-stale review clone the other would keep (FR-019).
+15. `gsp clean --test-tmp` and bare `gsp clean` agree on every
+    fixture in `tests/provenance`: neither removes a live or
+    not-yet-stale `gsp-index-test.*` directory the other would keep,
+    and `gsp clean --test-tmp --dry-run` removes nothing (FR-024,
+    FR-025, FR-026).
+16. A free-space/free-inode fixture at or below
+    `GSP_CLEAN_TMP_MIN_PCT` drops FR-025's age floor for that run
+    only, and a fixture above threshold never drops it (FR-026's
+    acceptance test).
+17. `clean-stuck.list` gains exactly one line per directory the
+    first time its removal fails, never a second line for the same
+    directory while it keeps failing, and loses that line the run
+    its removal first succeeds (FR-028's acceptance test).
 
-**History:** see specs/changes/, newest v1.0.8
+**History:** see specs/changes/, newest v1.0.9
