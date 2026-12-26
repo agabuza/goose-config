@@ -8,7 +8,7 @@ now answered, each in a `proposed` record that takes effect on merge
 of this PR, which the owner may still withhold (§0.5); neither still
 gates FR-007's implementing PR, which MAY begin once this
 specification merges.
-**Version:** 1.0.13
+**Version:** 1.0.14
 
 ## 0. Scope notes and open questions
 
@@ -445,7 +445,11 @@ message rather than two separately worded ones: it names every changed
 specification found and the `--spec <id>` form that selects one, then
 states, for a multi-specification PR given no id, that none was given,
 or, for an id given that matches none of the changed specifications,
-which id was given and that it matched none of them. This id-selection
+which id was given and that it matched none of them. That shared
+message still contains the phrase "exactly one governing
+specification", unchanged from today's refusal, so the existing
+`tests/corpus` case for a two-specification PR passes unmodified. This
+id-selection
 is local to `build-pr`'s own candidate list; it does not route through
 ENS-GSP-SKEPTIC-001 FR-018's shared `resolve_source_spec_pr`, which
 answers a different question — an already-built implementation PR's
@@ -545,4 +549,4 @@ This specification is satisfied when:
     with no `queue.columns` marker still gets the six-column render
     (FR-011).
 
-**History:** see specs/changes/, newest v1.0.13
+**History:** see specs/changes/, newest v1.0.14
