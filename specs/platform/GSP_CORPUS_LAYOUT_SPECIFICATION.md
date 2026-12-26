@@ -25,9 +25,10 @@ ENS-WORKFLOW-001 §2.5 (corpus layout) and §2.6 (decision records), in
 not restate them; it maps this corpus onto them and states only where the
 mapping needs a choice (§4). Adopting the storefront's layout here does
 not redefine the storefront workflow (H-06): no recipe and no
-`libexec/` behaviour change, and the one `bin/gsp` change this unit makes
-— the queue renderer of FR-007 and FR-010 — is opt-in per repository
-(FR-011), so a storefront render stays byte-identical.
+`libexec/` behaviour change, and of the two `bin/gsp` changes this unit
+makes — the queue renderer of FR-007 and FR-010, and `build-pr`'s
+specification-id argument of FR-012 — only the renderer is opt-in per
+repository (FR-011), so a storefront render stays byte-identical.
 
 **0.3 The top-level `README.md` is out of scope.** The 100 KB operator
 manual at the repository root, and `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`
@@ -135,10 +136,12 @@ actually changes, and each merge re-gates every other open one.
 ## 3. Scope
 
 In scope: every file under `specs/`; one new `tests/corpus` suite
-sourced by `tests/run`; in `bin/gsp` the `gsp state` renderer alone —
+sourced by `tests/run`; in `bin/gsp` the `gsp state` renderer —
 `state_queue`, `state_queue_row`, `state_write`, `state_check` and the
-`state` usage line (FR-007, FR-010, FR-011); and the three root
-`README.md` lines that document that command (§0.3).
+`state` usage line (FR-007, FR-010, FR-011) — and, scoped to just that
+behaviour, `build-pr`'s specification-id argument and refusal message
+(FR-012); and the three root `README.md` lines that document the
+`state` command (§0.3).
 
 Out of scope: the rest of the root `README.md`,
 `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`, `INSTALL.md`, every other
@@ -465,6 +468,7 @@ Every obligation this document places on the implementing PR's body:
 |---|---|
 | §4.5 FR-007 | OD-GSP-CORPUS-001-004 and -005 answered (§0.5). |
 | §4.5 FR-011 | That `tests/run`'s state suite is unchanged. |
+| §4.7 FR-012 | The `tests/corpus` fixture cases its acceptance names. |
 | §6 metric | The `wc -c` figures, from the command §6 names. |
 | §7 item 8 | The moved-spec diff command and its result. |
 
