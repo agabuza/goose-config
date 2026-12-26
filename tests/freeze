@@ -2192,9 +2192,8 @@ unset _c _rc
 # force" shape - a lead clause authorising one named, labelled unit
 # beside a bullet truthfully reporting a different, labelled unit as
 # blocked - into `not-agreed / contradictory`, and no wording of the
-# blocked unit could clear it (issue #253, agabuza/ensans-storefront
-# #429). The exclusion is scoped by LABEL, so it fires on that shape
-# and on nothing else.
+# blocked unit could clear it (issue #253). The exclusion is scoped
+# by LABEL, so it fires on that shape and on nothing else.
 #
 # Five fixtures. `fr029other` is the one that changes class against
 # the pre-FR-029 helper (`contradictory` -> `agreed`); the other four
