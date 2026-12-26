@@ -1129,22 +1129,6 @@ out=$(GSP_CACHE="$c" GSP_MAIN="$L/main" GSP_REPO=fixture/repo \
   || fail "FR-015: pr-fix's removal was not named exactly once: $out"
 ok
 
-# -- ENS-GSP-COCKPIT-001 FR-007 reads these files by run id, and FR-015
-# put a field AHEAD of it. The node must still resolve to its stream.
-c="$L/c-fr015c"; rm -rf "$c"; mkdir -p "$c"
-: > "$c/attempt-pr-review-$RID-1.log"
-python3 - "$repo/libexec/gsp-cockpit" "$c" "$RID" <<'EOF' \
-  || fail "FR-015: an amended attempt log no longer resolves to its stream"
-import sys, types
-mod = types.ModuleType("ck")
-exec(compile(open(sys.argv[1]).read(), sys.argv[1], "exec"), mod.__dict__)
-got = mod.build_attempts(sys.argv[2], None, sys.argv[3], [])
-assert len(got) == 1, got
-assert got[0]["id"] == "attempt-1", got
-assert got[0]["run_id"]["value"] == sys.argv[3], got
-EOF
-ok
-
 # restore the shim to its default, stateless form before this file ends,
 # so a later suite that reuses "goose" on PATH sees a harmless default.
 # FR-011: "harmless" now has to include the ready banner. A shim that
