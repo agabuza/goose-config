@@ -221,17 +221,10 @@ d3=$(ISO_WORK="$ISO/work2" GSP_CACHE="$c" iso "$ISO/s-fr002.sh") \
 [[ $d3 != "$d" ]] || fail "FR-002: two lanes share one config directory"; ok
 
 # --- FR-002: the credential link is race-safe (issue #340) ------------
-# The step used to be one `ln -sfn` into the final name, which is
-# remove-then-create and not one atomic step: two `gsp specpr` lanes
-# started in the same second resolved to this one directory, the loser
-# found the name taken between its own unlink and its own symlink, and
-# the lane stopped before its first model call over a link that was
-# already correct. Four cases, in the order FR-002 states its rules.
+# FR-002: four cases below, in the order its rules are stated.
 
-# 1. A link already resolving to the credential satisfies the step
-#    without being touched again. The inode is the evidence: a replaced
-#    symlink is a new one, and `stat` reads the link itself and not what
-#    it points at.
+# 1. FR-002: an already-correct link is left untouched - the inode is
+#    the evidence, since a replaced symlink is a new one.
 ino=$(stat -c %i "$d/.credentials.json")
 d4=$(ISO_WORK="$ISO/work" GSP_CACHE="$c" iso "$ISO/s-fr002.sh") \
   || fail "FR-002: a start against a correct link failed"
@@ -240,13 +233,9 @@ d4=$(ISO_WORK="$ISO/work" GSP_CACHE="$c" iso "$ISO/s-fr002.sh") \
   || fail "FR-002: a credential link that already resolved to the
      credential was replaced, wanted it left untouched"; ok
 
-# 2. Anything else is built under a temporary name IN THIS DIRECTORY and
-#    renamed into place. Deterministic, because a wall-clock race is not:
-#    with $ISO_LN_GUARD set, the `ln` on PATH refuses the final name
-#    outright, so only a step that creates the link under a temporary
-#    name and renames it over the final one can still succeed. The log
-#    it writes is also how this case knows the temporary name was inside
-#    $dir, which is what makes the rename one rename(2) and not a copy.
+# 2. FR-002: anything else is built under a temp name in $dir and
+#    renamed into place. $ISO_LN_GUARD makes that deterministic by
+#    refusing `ln` at the final name; its log is the proof.
 cat > "$ISO/bin/ln" <<'EOF'
 #!/usr/bin/env bash
 # Inert unless $ISO_LN_GUARD names a log: every other case on this PATH
@@ -283,7 +272,7 @@ got=$(cd "$dg" && printf '%s ' $(ls -A | sort))
      returned, wanted exactly '.credentials.json settings.json' - the
      temporary name must not remain"; ok
 
-# 3. A link that is wrong is repaired rather than left, and the step
+# 3. FR-002: a wrong link is repaired rather than left, and the step
 #    fails only if it is still wrong afterwards.
 c="$ISO/c-fr002bad"; mkdir -p "$c"
 db=$(ISO_WORK="$ISO/work" GSP_CACHE="$c" iso "$ISO/s-fr002.sh") \
@@ -300,14 +289,9 @@ got=$(cd "$db" && printf '%s ' $(ls -A | sort))
 [[ $got == '.credentials.json settings.json ' ]] \
   || fail "FR-002: the repair left '$got' behind"; ok
 
-# 4. FR-002's concurrent-start case: several starts at once against ONE
-#    directory, each its own process, exactly as two lanes are. Every
-#    start must succeed, the link must be correct afterwards, and no
-#    temporary name may remain. The starts wait on a barrier file rather
-#    than racing from `&`, because each has a whole bin/gsp library to
-#    source first and without the barrier the first would be finished
-#    before the last had started - which is the shape of run that let
-#    #340 sit undetected.
+# 4. FR-002: concurrent starts against one directory must all succeed,
+#    correctly, with no temp name left - a barrier file stands in for
+#    the wall-clock race that let #340 sit undetected.
 c="$ISO/c-fr002race"; mkdir -p "$c" "$ISO/race"
 cat > "$ISO/s-race.sh" <<'EOF'
 cd "$ISO_WORK"
