@@ -13,7 +13,7 @@ that workflow with write permission anywhere. OD-GSP-GATES-001-006 is
 now answered too, `proposed` on the same terms: FR-009 gains a
 per-repository default-budget table; `agabuza/goose-config` rises from
 900 s to 2400 s, every other repository keeps 900 s (§0.4, §4.3).
-**Version:** 1.0.17
+**Version:** 1.0.18
 **Date:** 2026-12-26
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
@@ -926,6 +926,36 @@ stacks on — is
 this requirement is met once both `origin/main` and bare `main`
 resolve, whichever of the two a given check goes on to read.
 
+Resolving to a name is not resolving to shared history. The default
+`fetch-depth: 1` checkout and the single-commit fetches above leave
+`origin/main` and bare `main` each pointing at a commit fetched in
+isolation, sharing no ancestor with the checked-out head: on a
+`pull_request` run `git merge-base origin/main HEAD` finds none, and a
+check that diffs across that range — `tests/skeptic`'s `git diff
+--name-only "$SKBASE...HEAD"` — dies `fatal: ...: no merge base`, exit
+128, on every such run (§2, issue #367); a `push` to `main` does not
+hit this, because `HEAD` there already is `main`. The checkout step
+MUST therefore also carry `fetch-depth: 0` — the same full-history
+shape `state.yml`'s own checkout already carries for its own git
+comparisons (ENS-GSP-CORPUS-001 FR-007) — rather than a second,
+narrower mechanism tuned to this one need: a non-shallow checkout's
+fetch of the event ref already carries that ref's full ancestry, so
+the `origin/main` and bare-`main` fetches the paragraph above makes
+land on objects already present and genuinely reachable from `HEAD`,
+giving every base-comparing check in this suite a real merge base to
+diff from, not only a resolvable name. `fetch-depth: 0` remains, on
+its own, not sufficient to resolve bare `main` (the paragraph above);
+the two requirements are independent and both apply.
+
+The same `run:` step MUST then assert, on a `pull_request` run
+specifically (`$GITHUB_EVENT_NAME` is `pull_request`), that a merge
+base exists between `HEAD` and each ref it just resolved — `git
+merge-base origin/main HEAD` and `git merge-base main HEAD` — and MUST
+fail, naming both refs of whichever pair has none, rather than leave
+that absence to surface later as whichever base-comparing check happens
+to run first and its own `git` error. Outside a `pull_request` run of
+this workflow this assertion MUST NOT run.
+
 A check in this repository's own suite that compares the tree under
 test against a base ref MUST NOT read an absent base ref as a pass when
 it runs inside this workflow: on a `pull_request` run here
@@ -954,6 +984,25 @@ drives that check with `GITHUB_ACTIONS=true` and
 and asserts a non-zero exit naming
 the missing ref — and that the same case with neither variable exported
 still exits zero by skipping, unchanged.
+
+A further case asserts the checkout step (`uses: actions/checkout@v4`)
+declares `with: fetch-depth: 0`, and fails against a copy of the
+workflow missing that key or pinning any other value. A further case
+asserts the base-refs step's `run:` also names `git merge-base`
+against both `origin/main` and `main`, guarded on
+`GITHUB_EVENT_NAME == 'pull_request'`; this case is driven, on a
+fixture repository shaped like two independently-fetched single
+commits with no shared ancestor, with `GITHUB_EVENT_NAME=pull_request`
+exported, and asserts a non-zero exit naming both refs — and that a
+copy of the same step, driven with `GITHUB_EVENT_NAME` unset or set to
+`push`, does not run the assertion at all. A further case drives the
+whole workflow against a `pull_request`-shaped fixture — a shallow,
+single-commit checkout of a head branch with no history shared with
+its base — and asserts that the combination of `fetch-depth: 0` and
+the base-refs step leaves a `git merge-base origin/main HEAD` that
+exits 0, so the push case (§2, already green) and the pull-request
+case are both covered, not only the push case FR-022's acceptance
+exercised through v1.0.17.
 
 **FR-023.** The job MUST install exactly the tools the suite executes
 and no others, and the workflow MUST name, beside each entry, what
@@ -1418,4 +1467,4 @@ This specification is satisfied when:
     found a base ref still absent inside this workflow, that the case
     failed naming the ref rather than skipped (§4.11).
 
-**History:** see specs/changes/, newest v1.0.17
+**History:** see specs/changes/, newest v1.0.18
