@@ -12,8 +12,10 @@ delegated records, `-002` to `-008`, which stay `proposed` calls at the
 defaults §5 is drafted to (ENS-WORKFLOW-001 FR-020) and gate nothing.
 v1.0.6 retracts a false owner-written-instruction claim about `-009`/
 `-010`, and takes the Skeptic's SLIMMER: FR-015 drops its two-anchor
-assertion for FR-004's existing coverage (round 4's F1).
-**Version:** 1.0.7
+assertion for FR-004's existing coverage (round 4's F1). v1.0.8 adds
+FR-028, `agreed()`'s one scratch directory held by a context manager
+(issue #334), taking the Skeptic's SLIMMER (ask a4f7c20e1afa).
+**Version:** 1.0.8
 **Date:** 2026-11-19
 **Owners:** the repository owner — adoption, and the eight delegated
 calls of §0.4 should they wish to reverse any; no other approver.
@@ -32,7 +34,7 @@ runs beside); ENS-GSP-CONT-001 (FR-006 the per-PR case file that holds
 the single-use override marker); ENS-GSP-SKILL-001 (FR-003 and FR-019,
 the operator skill and its drift guard); ENS-GSP-METRICS-001 (§5.6, the
 threshold surface §9 hands its metric to).
-**History:** see specs/changes/, newest v1.0.7
+**History:** see specs/changes/, newest v1.0.8
 
 ## 0. Document control and precedence
 
@@ -1276,6 +1278,7 @@ next is a refusal that gets worked around.
 | **FR-005** | The clause markers are one declared table. |
 | **FR-006** | Both modes print machine-readable lines and exit 0/2. |
 | **FR-007** | A helper that cannot read its rules refuses, never passes. |
+| **FR-028** | `agreed()`'s one scratch directory is a context manager. |
 
 **FR-001.** The repository gains exactly one new file under
 `libexec/`, mode 755, importing only the standard library, in the shape
@@ -1381,6 +1384,30 @@ path pointed at a non-existent file, at a non-executable file and at a
 script that exits 1, and asserts all three refuse, that the message
 names `INSTALL.md` or `sync-goose-config`, and that no model call and
 no clone happened.
+
+**FR-028.** `agreed()`'s one temporary-directory call site —
+`Records.__init__`'s `self.tmp = tempfile.mkdtemp(...)`, the single
+creation site issue #334 names — becomes a
+`tempfile.TemporaryDirectory()` context manager scoped to `agreed()`'s
+own call, in place of `mkdtemp()` with no matching removal. `diff`
+builds no `Records` and has no scratch directory to leak; this
+requirement names the one call site that has one, not an open-ended
+"every temporary directory", because a second one does not exist
+today. The directory MUST be gone whichever of `agreed()`'s three
+exits is taken: a verdict returned to `main_agreed` (exit 0 or 2), or
+an exception that unwinds past `Records` uncaught by `main()`'s own
+`except Env` (exit 1). A context manager already gives this on all
+three paths, so no bespoke `try`/`finally` is written to get it.
+*Acceptance:* `tests/freeze` points `TMPDIR` at one empty directory
+and runs `gsp-freeze agreed` twice, covering the two ways the
+clean-up path is reached: once over a fixture that returns a
+verdict — `agreed` or `not-agreed`, either one leaves through the
+same normal return — and once over one built so a record file
+`Records._file` reads is not valid UTF-8 text — raising past
+`agreed()` rather than returning a verdict — and asserts the
+directory is empty after each of the two, including the second,
+where `gsp-freeze` itself exits nonzero with no `gsp-freeze:`-prefixed
+message.
 
 ### 8.2 Guard 1 in `bin/gsp`
 
@@ -1750,3 +1777,7 @@ its source; proposing a row is a later unit (§4).
     `tests/install` and `tests/skill` pass unchanged (FR-022, FR-023).
 12. This specification PR, and the implementing PR after it, are never
     self-merged (H-05, M-01).
+13. `TMPDIR` is empty after `gsp-freeze agreed` returns a verdict and
+    after it raises unhandled, checked over the same fixture directory
+    for a verdict call (either `agreed` or `not-agreed`) and an
+    unhandled-error call (FR-028).

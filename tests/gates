@@ -233,12 +233,47 @@ $(grep '^### commit:' "$c/gates-baseline.log")"; ok
 # --- FR-009: the budget, and what is not a budget ---------------------
 got=$(glib 'printf "%s" "$(gate_budget)"')
 [[ $got == 900 ]] || fail "FR-009 the default budget is '$got', not 900"; ok
+# The default is a PER-REPOSITORY table (OD-GSP-GATES-001-006), keyed on
+# $REPO beside FR-003's gate-list table: this repository's own
+# `bash tests/run` takes ~16 minutes on Actions, which 900 s cut short.
+got=$(GSP_REPO=agabuza/goose-config glib 'printf "%s" "$(gate_budget)"')
+[[ $got == 2400 ]] \
+  || fail "FR-009 the goose-config default budget is '$got', not 2400"; ok
+got=$(GSP_REPO=agabuza/ensans-storefront glib 'printf "%s" "$(gate_budget)"')
+[[ $got == 900 ]] \
+  || fail "FR-009 another repo's default budget is '$got', not 900"; ok
+# ... and the table lives in bin/gsp, not in the target repo's tree
+grep -q '^gate_budget_for() {' "$repo/bin/gsp" \
+  || fail "FR-009 there is no per-repo budget table in bin/gsp"; ok
+# GSP_GATE_TIMEOUT wins over the table for ANY repo, exactly as
+# GSP_GATES wins over FR-003's.
+got=$(GSP_REPO=agabuza/goose-config GSP_GATE_TIMEOUT=7 \
+        glib 'printf "%s" "$(gate_budget)"')
+[[ $got == 7 ]] \
+  || fail "FR-009 GSP_GATE_TIMEOUT lost to the per-repo table: '$got'"; ok
+got=$(GSP_REPO=agabuza/ensans-storefront GSP_GATE_TIMEOUT=7 \
+        glib 'printf "%s" "$(gate_budget)"')
+[[ $got == 7 ]] \
+  || fail "FR-009 GSP_GATE_TIMEOUT lost to the default budget: '$got'"; ok
 got=$(GSP_GATE_TIMEOUT=0 glib 'printf "%s" "$(gate_budget)"')
 [[ $got == 0 ]] || fail "FR-009 0 was not accepted as 'no bound'"; ok
+# ... and 0 still means no bound under the repo whose table entry rose
+got=$(GSP_REPO=agabuza/goose-config GSP_GATE_TIMEOUT=0 \
+        glib 'printf "%s" "$(gate_budget)"')
+[[ $got == 0 ]] \
+  || fail "FR-009 0 was not 'no bound' for agabuza/goose-config"; ok
 rc=0; out=$(GSP_GATE_TIMEOUT=9m glib 'gate_budget' 2>&1) || rc=$?
 [[ $rc -ne 0 ]] || fail "FR-009 a non-integer budget was accepted"; ok
 grep -q 'GSP_GATE_TIMEOUT' <<<"$out" \
   || fail "FR-009 the message does not name GSP_GATE_TIMEOUT: $out"; ok
+# the same refusal under the repo with a table entry of its own: the
+# table is a DEFAULT, never a fallback for a value the operator got wrong
+rc=0; out=$(GSP_REPO=agabuza/goose-config GSP_GATE_TIMEOUT=40m \
+              glib 'gate_budget' 2>&1) || rc=$?
+[[ $rc -ne 0 ]] \
+  || fail "FR-009 a non-integer fell back to the per-repo table"; ok
+grep -q 'GSP_GATE_TIMEOUT' <<<"$out" \
+  || fail "FR-009 that message does not name GSP_GATE_TIMEOUT: $out"; ok
 grep -q 'timeout --kill-after=30s "$GATE_BUDGET" bash -c "$e"' \
   "$repo/bin/gsp" || fail "FR-009 the timeout invocation is not the
      documented one"; ok
@@ -598,7 +633,130 @@ GSP_GATES='echo after-unknown' GSP_GATES_TMP="$G/t-fr030d" \
 $(cat "$c-out")"
 grep -qx -- '--- echo after-unknown ---' "$c/gates-review-pr9.log" \
   || fail "FR-030 an 'unknown' commit was taken as a match"; ok
-# (e) BOTH arms run it before their own goose_run, and read the one
+
+# --- FR-030's one re-run of a log that never finished -----------------
+# A stored log holding a `GATE TIMEOUT:` line is not a judgement of the
+# head it names: the gate did not finish, so it is neither a pass nor a
+# `GATE FAILED:`, and reusing it left a fixer nothing to change
+# (OD-GSP-GATES-001-006). It earns exactly ONE re-run per head, and the
+# `### retried: 1` line the re-run writes is what spends it - for every
+# caller at that head, not just the one that happened to find it first.
+#
+# gstub <file> <commit> <retried> <outcome> <result>: a cached gate log
+# in the shape gates_body writes, so each case below states the one
+# thing it varies. No gate ran to produce it: that is the point.
+gstub() {
+  local f=$1 sha=$2 r=$3 outcome=$4 res=$5
+  { echo "### gsp gates: review-pr9"
+    echo "### source: $G/src"
+    echo "### date: 2026-12-25T00:00:00+01:00"
+    echo "### gates: echo stub"
+    echo "### repo: fixture/repo"
+    echo "### commit: $sha"
+    if [[ $r == 1 ]]; then echo "### retried: 1"; fi
+    echo "--- echo stub ---"
+    if [[ -n $outcome ]]; then printf '%s\n' "$outcome"; fi
+    echo "### result: $res"
+  } > "$f"
+  return 0
+}
+# A first run spends no re-run: without this, the very first timed-out
+# log would already read as "retried" and no head would ever get one.
+grep -q '^### retried: ' "$G/c-fr030a/gates-review-pr9.log" \
+  && fail "FR-030 a first run wrote a '### retried:' line"; ok
+# (e) a cached log at THIS head that ended in GATE TIMEOUT: the gate
+#     runs again, overwrites it, and the new log says the re-run is
+#     spent - whether or not the re-run itself timed out.
+c="$G/c-fr030e"; mkdir -p "$c"
+gstub "$c/gates-review-pr9.log" "$G_HEAD" 0 \
+  "GATE TIMEOUT: echo stub" fail
+GSP_GATES='echo re-ran-after-timeout' GSP_GATES_TMP="$G/t-fr030e" \
+  ens "$c" 9 "$G/src" >"$c-out" 2>&1 \
+  || fail "FR-030 the timed-out-log call failed:
+$(cat "$c-out")"
+grep -qx -- '--- echo re-ran-after-timeout ---' "$c/gates-review-pr9.log" \
+  || fail "FR-030 a GATE TIMEOUT log at this head was reused as a verdict:
+$(cat "$c/gates-review-pr9.log")"; ok
+grep -q 'GATE TIMEOUT: echo stub' "$c/gates-review-pr9.log" \
+  && fail "FR-030 the re-run did not overwrite the timed-out log:
+$(cat "$c/gates-review-pr9.log")"; ok
+grep -qx '### retried: 1' "$c/gates-review-pr9.log" \
+  || fail "FR-030 the re-run's log carries no '### retried: 1':
+$(cat "$c/gates-review-pr9.log")"; ok
+grep -qx "### commit: $G_HEAD" "$c/gates-review-pr9.log" \
+  || fail "FR-030 the re-run's log is not this head's:
+$(grep '^### commit:' "$c/gates-review-pr9.log")"; ok
+# (f) ... and the head's ONE re-run is then spent: a log carrying both
+#     `### retried: 1` and a GATE TIMEOUT line runs nothing and is
+#     reused exactly as it stands.
+c="$G/c-fr030f1"; mkdir -p "$c"
+gstub "$c/gates-review-pr9.log" "$G_HEAD" 1 \
+  "GATE TIMEOUT: echo stub" fail
+before=$(stat -c '%Y %s' "$c/gates-review-pr9.log")
+GSP_GATES='exit 7' GSP_GATES_TMP="$G/t-fr030f1" \
+  ens "$c" 9 "$G/src" >"$c-out" 2>&1 \
+  || fail "FR-030 the spent-re-run call failed:
+$(cat "$c-out")"
+grep -q -- 'exit 7' "$c/gates-review-pr9.log" \
+  && fail "FR-030 a head's re-run was spent twice:
+$(cat "$c/gates-review-pr9.log")"; ok
+[[ -e "$G/t-fr030f1" ]] \
+  && fail "FR-030 the spent-re-run call made a gate work directory"; ok
+[[ $(stat -c '%Y %s' "$c/gates-review-pr9.log") == "$before" ]] \
+  || fail "FR-030 the spent-re-run call rewrote the log"; ok
+grep -q 'failing to finish' "$c-out" \
+  || fail "FR-030 the reused log is not presented as a gate that did not
+finish: $(cat "$c-out")"; ok
+# (g) a log at this head that COMPLETED - GATE FAILED, or a clean pass -
+#     runs nothing, exactly as case (b) established. A red gate is a
+#     judgement of the head; only an unfinished one is not.
+for _case in "GATE FAILED: echo stub|fail" "|baseline"; do
+  c="$G/c-fr030g-${_case#*|}"; mkdir -p "$c"
+  gstub "$c/gates-review-pr9.log" "$G_HEAD" 0 \
+    "${_case%%|*}" "${_case#*|}"
+  before=$(stat -c '%Y %s' "$c/gates-review-pr9.log")
+  GSP_GATES='exit 7' GSP_GATES_TMP="$G/t-fr030g-${_case#*|}" \
+    ens "$c" 9 "$G/src" >"$c-out" 2>&1 \
+    || fail "FR-030 the completed-log call failed:
+$(cat "$c-out")"
+  grep -q -- 'exit 7' "$c/gates-review-pr9.log" \
+    && fail "FR-030 a completed ${_case#*|} log at this head was re-run:
+$(cat "$c/gates-review-pr9.log")"
+  [[ -e "$G/t-fr030g-${_case#*|}" ]] \
+    && fail "FR-030 the completed-log call made a gate work directory"
+  [[ $(stat -c '%Y %s' "$c/gates-review-pr9.log") == "$before" ]] \
+    || fail "FR-030 the completed-log call rewrote the log"
+done; unset _case; ok
+# (h) the re-run is spent ACROSS CALLERS, not per caller: a gate that
+#     can never finish costs each head one extra run in total, however
+#     many review and fix rounds reach that head. Two consecutive calls
+#     over a list that always times out, counted by the gate entry
+#     itself - an absolute path, because FR-004 strips GSP_* from the
+#     gate's environment and its cwd is the work copy, not this cache.
+c="$G/c-fr030h1"; mkdir -p "$c"
+CTR="$c/gate-runs"; : > "$CTR"
+gstub "$c/gates-review-pr9.log" "$G_HEAD" 0 \
+  "GATE TIMEOUT: echo stub" fail
+for _n in 1 2; do
+  GSP_GATE_TIMEOUT=1 GSP_GATES="printf 'r\n' >> $CTR; sleep 30" \
+    GSP_GATES_TMP="$G/t-fr030h1" ens "$c" 9 "$G/src" >"$c-out$_n" 2>&1 \
+    || fail "FR-030 the always-timing-out call $_n failed:
+$(cat "$c-out$_n")"
+done; unset _n
+[[ $(grep -c . "$CTR") -eq 1 ]] \
+  || fail "FR-030 $(grep -c . "$CTR") gate processes ran across two calls
+at one head, not exactly 1:
+$(cat "$c-out1")
+---
+$(cat "$c-out2")"; ok
+grep -q 'GATE TIMEOUT: ' "$c/gates-review-pr9.log" \
+  || fail "FR-030 the re-run's own timeout was not recorded:
+$(cat "$c/gates-review-pr9.log")"; ok
+grep -qx '### retried: 1' "$c/gates-review-pr9.log" \
+  || fail "FR-030 the re-run that also timed out spent no re-run:
+$(cat "$c/gates-review-pr9.log")"; ok
+unset CTR before
+# (i) BOTH arms run it before their own goose_run, and read the one
 #     block: a round that ran it after the call is a round that handed
 #     the model a log for a tree it did not see.
 ra=$(grep -nF 'gates_ensure "$pr" "$REVIEW"' "$repo/bin/gsp" | cut -d: -f1)
@@ -626,7 +784,7 @@ grep -q "the gate ran against the head under review ($G_HEAD)" <<<"$b1" \
   || fail "FR-030 the ensured log does not read as this head's:
 $b1"; ok
 
-# (f) the tree that call's gate loop runs in is a GIT tree, at the head
+# (j) the tree that call's gate loop runs in is a GIT tree, at the head
 #     under test. This is #294: `bash tests/run` reaches tests/corpus
 #     and tests/continuity and both call `git -C` on the tree under
 #     test, so a copy with no repository of its own failed them on every
@@ -652,7 +810,7 @@ _top=$(awk '/^--- git rev-parse --show-toplevel ---$/{getline; print; exit}' \
          "$_L")
 [[ $_top != "$G/src" && $_top == */g.* ]] \
   || fail "FR-030 the gate loop's git tree is '$_top', not its work copy"; ok
-# (g) ... and every OTHER caller's tree is FR-005's, unchanged: the
+# (k) ... and every OTHER caller's tree is FR-005's, unchanged: the
 #     parameter is an opt-in, and `gsp gates` - which does not pass it -
 #     still gets the copy with no repository of its own.
 c="$G/c-fr030g"
@@ -662,7 +820,7 @@ grep -qx -- 'GATE FAILED: test -e .git' "$c/gates-plain.log" \
   || fail "FR-030 FR-005's general work directory now carries .git:
 $(cat "$c/gates-plain.log")"; ok
 unset _L _top
-# (h) FR-030's own call against a CLEAN CHECKOUT OF MAIN, whose own
+# (l) FR-030's own call against a CLEAN CHECKOUT OF MAIN, whose own
 #     `bash tests/run` exits 0 run directly in it: the log that call
 #     writes MUST NOT read `fail`, which is the whole of #294 stated as
 #     an outcome rather than as a mechanism. Two full suite runs - the
