@@ -3539,6 +3539,29 @@ skbase() {   # skbase <repo> -> the base ref to diff against, or nothing
     printf '%s' "$cand" | sort -n | awk 'NR==1{print $2}'
   fi
 }
+skmine() {   # skmine <repo> <base> -> the files this PR changed
+  local r=$1 b=$2
+  # Three-dot is the PR's own change set, and it needs a MERGE BASE -
+  # which a runner's checkout does not have. `actions/checkout@v4`
+  # fetches one commit, and the base ref `.github/workflows/gate.yml`
+  # fetches beside it (ENS-GSP-GATES-001 FR-022 v1.0.16) is one commit
+  # too, so both ends are grafted roots. `<base>...HEAD` is then `fatal:
+  # no merge base` and exit 128, which took `bash tests/run` down with
+  # no FAIL line of its own on every pull-request run from the moment
+  # that fetch step made `origin/main` resolve here at all.
+  #
+  # Where no merge base exists, HEAD on that runner IS the pull request
+  # already merged into its base, so the two-dot TREE comparison
+  # against the base tip is the same change set rather than a degraded
+  # stand-in - and where the base has moved since, it can only name
+  # MORE files than the PR touched, never fewer, so the caller's guard
+  # stays at least as strict either way.
+  if git -C "$r" merge-base "$b" HEAD > /dev/null 2>&1; then
+    git -C "$r" diff --name-only "$b...HEAD" || true
+  else
+    git -C "$r" diff --name-only "$b" HEAD || true
+  fi
+}
 # The runner's own shape, as a fixture, because that is the shape the
 # round-3 abort needed and no clone here has: one remote-tracking ref,
 # and it is HEAD. The exit status is asserted explicitly - a non-zero
@@ -3580,7 +3603,41 @@ _skgot=$(GITHUB_BASE_REF="" GSP_SKEPTIC_TEST_BASE=origin/c1 skbase "$_SKB")
 [[ $_skgot == origin/c1 ]] \
   || fail "FR-031 GSP_SKEPTIC_TEST_BASE resolved '$_skgot', not origin/c1"
 ok
-unset _SKB _skrc _skgot _skb_c1 _skb_c2 _skb_c3
+# ... and the change set resolved against that base survives the shape
+# the runner actually hands it: a base ref with NO merge base against
+# HEAD, which is what a shallow checkout plus a shallow base fetch
+# leaves. The three-dot diff is `fatal: no merge base` and exit 128
+# there, and an unguarded one aborts the whole suite; the status is
+# asserted explicitly so this case fails loudly instead.
+_SKBG="$SK/fix/skmine-grafted"; mkdir -p "$_SKBG"
+git -C "$_SKBG" init -q
+printf 'base\n' > "$_SKBG/kept.txt"
+git -C "$_SKBG" add -A
+git -C "$_SKBG" commit -qm 'grafted base'
+git -C "$_SKBG" update-ref refs/remotes/origin/grafted HEAD
+# An unrelated root, so the two ends share no commit at all - the same
+# "both are grafted roots" relation a doubly shallow fetch leaves.
+git -C "$_SKBG" checkout -q --orphan pr
+printf 'base\n' > "$_SKBG/kept.txt"
+printf 'mine\n' > "$_SKBG/changed.txt"
+git -C "$_SKBG" add -A
+git -C "$_SKBG" commit -qm 'the pull request, merged into its base'
+git -C "$_SKBG" merge-base origin/grafted HEAD > /dev/null 2>&1 \
+  && fail "FR-031 the grafted fixture HAS a merge base, so it is not
+the runner's shape and asserts nothing"; ok
+_skrc=0
+_skgot=$(skmine "$_SKBG" origin/grafted) || _skrc=$?
+[[ $_skrc -eq 0 ]] \
+  || fail "FR-031 the change set resolution exited $_skrc against a base
+with no merge base - bash tests/run aborts there with no FAIL line"; ok
+[[ $(printf '%s\n' "$_skgot" | grep -c .) -eq 1 ]] \
+  || fail "FR-031 the change set against a grafted base names
+'$_skgot', want the one changed file"; ok
+printf '%s\n' "$_skgot" | grep -qx changed.txt \
+  || fail "FR-031 the change set against a grafted base does not name
+changed.txt: '$_skgot'"; ok
+rm -rf "$_SKBG"
+unset _SKB _SKBG _skrc _skgot _skb_c1 _skb_c2 _skb_c3
 SKBASE=$(skbase "$repo")
 # FR-031 asserts this of "the Skeptic's own implementing PR" - the one
 # that adds the lane - so the diff half is asked only where this branch
@@ -3588,8 +3645,7 @@ SKBASE=$(skbase "$repo")
 # amend, the second of them by the very specpr FR-031 owes, and a
 # standing refusal here would be this unit blocking its own follow-up.
 SKMINE=""
-[[ -n $SKBASE ]] \
-  && SKMINE=$(git -C "$repo" diff --name-only "$SKBASE...HEAD")
+[[ -z $SKBASE ]] || SKMINE=$(skmine "$repo" "$SKBASE")
 if printf '%s\n' "$SKMINE" | grep -Fxq libexec/gsp-skeptic; then
   for _d in specs/features/reviewer-independence \
             specs/features/spec-quality; do
