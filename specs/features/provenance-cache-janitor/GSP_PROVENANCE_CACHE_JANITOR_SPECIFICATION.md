@@ -935,21 +935,23 @@ present afterward.
 re-reads the same free-space/free-inode percentages. If either is
 still at or below `GSP_CLEAN_TMP_MIN_PCT`, `gsp clean` prints one
 line per remaining `gsp-index-test.*` directory naming its path and
-why it survived (`live` for a live `.pid`, `stuck` for a directory
-FR-028 recorded as irremovable), followed by one summary line
-naming the current free-space and free-inode percentages against
-the threshold, in plain words, on stderr. This runs whether or not any directory
-qualified for removal at all, so a caller sees the shortage named
-before a later, unrelated command fails against a full temp
-filesystem instead. Exit status is unchanged by this report alone —
-0 unless an unrelated failure already set it — matching Requirement 4
-as written: advisory only, no new non-zero-exit policy.
+why it survived (`live` for a live `.pid`; a directory FR-028
+already recorded as irremovable is named by FR-028's own one-time
+report, not repeated here), followed by one summary line naming the
+current free-space and free-inode percentages against the
+threshold, in plain words, on stderr. This runs whether or not any
+directory qualified for removal at all, so a caller sees the
+shortage named before a later, unrelated command fails against a
+full temp filesystem instead. Exit status is unchanged by this
+report alone — 0 unless an unrelated failure already set it —
+matching Requirement 4 as written: advisory only, no new
+non-zero-exit policy.
 *Acceptance:* a fixture where free inodes stay below threshold after
-the sweep, with one directory kept live and one FR-028 recorded as
-irremovable: asserts both per-directory lines and the summary line
-appear on stderr, and the command's own exit status is still 0. A
-fixture where the sweep brings free inodes back above threshold
-asserts neither the per-directory lines nor the summary line print.
+the sweep, with two directories kept live: asserts both
+per-directory lines and the summary line appear on stderr, and the
+command's own exit status is still 0. A fixture where the sweep
+brings free inodes back above threshold asserts neither the
+per-directory lines nor the summary line print.
 
 **FR-028.** A `gsp-index-test.*` directory FR-025/FR-026 selected for
 removal but whose `rm -rf` exits non-zero (EBUSY, a sibling process
