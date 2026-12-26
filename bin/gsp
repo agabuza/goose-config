@@ -5740,10 +5740,15 @@ fi
 # follow-up for ENS-GSP-GATES-001 - and it reads nothing under
 # $GSP_GATES_TMP. `|| true` because FR-027 is advisory: the always-on
 # sweep must never be what fails an operator's `gsp clean <pr>`.
-clean_test_tmp() {   # clean_test_tmp [dry]
+#
+# No `--dry-run` passthrough: the only two forms that reach this helper
+# are the bare and PR-numbered ones, and neither parses `--dry-run` at
+# all. FR-026's dry-run half is the flag branch's own single sweep call,
+# which carries `--test-tmp` beside `${dry:+--dry-run}`.
+clean_test_tmp() {
   [[ -n ${CLEAN_LIB:-} && -r ${CLEAN_LIB:-} ]] || return 0
   python3 "$CLEAN_LIB" --cache "$CACHE" --repo "$REPO" \
-    sweep --test-tmp ${1:+--dry-run} || true
+    sweep --test-tmp || true
 }
 # ENS-GSP-INSTALL-001 FR-010: `status` parses its one `gh pr list`
 # capture through gsp-status-prs (house rule H-02), resolved the same
