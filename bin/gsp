@@ -197,7 +197,9 @@ declare -A SUBCMD_USAGE=(
   [loop]='usage: gsp loop <pr> [max-rounds] [--reopen "<reason>"]
      [--round-cap <n> --round-cap-reason "<text>"]   (cloud)
      Exit codes: see EXIT CODES in `gsp help` (FR-025).'
-  [specloop]='usage: gsp specloop <pr> [--reopen "<reason>"]   (cloud)
+  [specloop]='usage: gsp specloop <pr> [--reopen "<reason>"]
+     [--round-cap <n> --round-cap-reason "<text>"]
+     [--round-cap-grant <n> --round-cap-grant-reason "<text>"]   (cloud)
      Exit codes: see EXIT CODES in `gsp help` (FR-025).'
   [specreview]='usage: gsp specreview <pr> [focus]   (cloud)'
   [body]='usage: gsp body <spec-file> "<what>" <spec-pr> [gate-label]
@@ -4206,10 +4208,12 @@ is_decide() {   # is_decide <findings-file>
   grep -qE '^`?ISSUES: [0-9]+[^`]* - DECIDE`?[[:space:]]*$' "$1"
 }
 
-# ENS-GSP-CALIB-001 FR-010. A round that ran into its turn cap was
-# stopped mid-job, and its final turn may be a partial read of the diff -
-# on the one gate that decides whether a PR goes back to the owner to
-# merge. So it says so, in the only place a verdict is read from: the
+# ENS-GSP-CALIB-001 FR-010. A round that ran into its turn cap AND left
+# the job unfinished - no verdict value a reader recognises, or a head
+# this round cannot confirm (v1.0.5, and the call site decides which) -
+# may have read the diff only partly on its final turn, on the one gate
+# that decides whether a PR goes back to the owner to merge. So it says
+# so, in the only place a verdict is read from: the
 # first non-blank line after "## Verdict" in the published findings file.
 # Six call sites grep exactly that file for READY, every one of them
 # reached through latest_findings/fetch_findings rather than a second
@@ -4256,11 +4260,13 @@ insert_amendment_note() {   # <findings-file> <line>
 #      "## Verdict", the one line mark_verdict_partial rewrites.
 # Never a grep over the whole file: that also matches the word inside a
 # finding's own prose (quoted prior-round text is the live case). A
-# turn-capped round reads `PARTIAL: ... - not READY` here and is
-# correctly not a READY, which is why the ack call site in `review)`
-# runs after mark_verdict_partial, never before it - and why
+# turn-capped round that FR-010 demoted reads `PARTIAL: ... - not READY`
+# here and is correctly not a READY, which is why the ack call site in
+# `review)` runs after mark_verdict_partial, never before it - and why
 # verdict_force_not_ready rewrites the sidecar at the same moment, so
-# layer 1 can never outvote a PARTIAL stamped into layer 2.
+# layer 1 can never outvote a PARTIAL stamped into layer 2. A capped
+# round FR-010 (v1.0.5) left alone was never stamped, so it reads here
+# as whatever verdict it published.
 # This is THE verdict reader: every call site named in
 # ENS-GSP-VERD-001 §2 goes through it or through its _or_decide
 # sibling, and the raw READY grep lives here and nowhere else.
@@ -4279,6 +4285,66 @@ verdict_is_ready() {   # verdict_is_ready <findings-file>
   v=$(awk '/^[[:space:]]*## Verdict/{f=1; next}
            f && /[^[:space:]]/{print; exit}' "$1")
   grep -qE '^[[:space:]]*`?READY' <<<"$v"
+}
+
+# ENS-GSP-CALIB-001 FR-010: the first non-blank line under a heading,
+# the one shape every verdict reader here asks its file for.
+section_first_line() {   # section_first_line <file> <heading-regex>
+  awk -v re="$2" '$0 ~ re {f=1; next}
+                  f && /[^[:space:]]/{print; exit}' "$1"
+}
+
+# ENS-GSP-CALIB-001 FR-010 (v1.0.5). Does THIS round's published findings
+# file carry a complete, parseable verdict VALUE - one of the forms the
+# readers already recognise - rather than a `## Verdict` heading with
+# nothing recognizable beneath it? A capped round that got that far
+# finished the one thing the cap could have cut short, so FR-010 publishes
+# it unchanged instead of demoting it to PARTIAL.
+#
+# The first two forms are asked of the readers THEMSELVES
+# (verdict_is_ready above, is_decide at the top of this block), never
+# re-expressed here, so no third copy of either vocabulary can drift from
+# the readers the rest of the loop consults. The third is the bare
+# `ISSUES: <n>` line _human_verdict_line renders for a plain NOT READY
+# (libexec/gsp-verdict:389-400), which is a complete verdict value that
+# neither reader claims. The JSON sidecar is consulted first on that
+# branch too, exactly as both readers do, so a structured verdict can
+# never be outvoted by the rendered line. A sidecar that parses but
+# carries no verdict at all answers "not recognized", which is precisely
+# the heading-with-nothing-beneath-it case.
+verdict_value_recognized() {   # verdict_value_recognized <findings-file>
+  local f=$1 jf="${1%.md}.json" v
+  [[ -r $f ]] || return 1
+  verdict_is_ready "$f" && return 0
+  is_decide "$f" && return 0
+  if v=$(json_verdict_field "$jf" verdict 2>/dev/null); then
+    [[ $v == "NOT READY" ]]; return
+  fi
+  v=$(section_first_line "$f" '^[[:space:]]*## Verdict')
+  grep -qE '^[[:space:]]*`?ISSUES: [0-9]+`?[[:space:]]*$' <<<"$v"
+}
+
+# ENS-GSP-CALIB-001 FR-010 (v1.0.5). A round the turn cap demoted to
+# PARTIAL whose findings section rendered EMPTY - `## Findings` followed
+# by `None.`, which libexec/gsp-verdict:433-449 prints for an empty
+# `findings` array together with an empty `decisions` array and for
+# nothing else - has nothing a writer could resolve. Handing it to one
+# buys a cloud call that can only rediscover the same nothing.
+#
+# Read from the published markdown rather than the sidecar, because the
+# markdown is the file BOTH loops hold: `specloop` writes the POSTED body
+# to $ff (bin/gsp:13120-13127) and no sidecar travels with it. `PARTIAL`
+# itself lives in the markdown verdict line alone in any case -
+# verdict_force_not_ready writes the sidecar's matching `NOT READY`, never
+# the word this reads - so the markdown is where both halves of the
+# question are answerable at once.
+partial_without_findings() {   # partial_without_findings <findings-file>
+  local f=$1 v
+  [[ -r $f ]] || return 1
+  v=$(section_first_line "$f" '^[[:space:]]*## Verdict')
+  grep -qE '^[[:space:]]*`?PARTIAL' <<<"$v" || return 1
+  v=$(section_first_line "$f" '^[[:space:]]*## Findings')
+  grep -qE '^[[:space:]]*None\.[[:space:]]*$' <<<"$v"
 }
 
 # ENS-GSP-AMEND-001 FR-012. "Open" means gsp-spec-index's own STATUS_MAP
@@ -9541,6 +9607,18 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
     fi
     mv "$tmp" "$out"
   fi
+  # ENS-GSP-CALIB-001 FR-010 (v1.0.5). This round's own head, read ONCE
+  # for both of the two places that need it: FR-010's head-confirmed
+  # condition immediately below, and FR-023's superseded guard further
+  # down, which is where this read used to live. Hoisted rather than
+  # repeated, so the two can never be about different heads and the arm
+  # still makes exactly one `gh` call for them. FR-010 defines
+  # head-confirmed as `current_head` resolving a non-empty value for this
+  # round - the same signal that gates the reviewed-marker write below -
+  # and explicitly NOT as the marker line already being present in the
+  # findings file, so this cap check stays where it is in the control
+  # flow and nothing is reordered after the marker write.
+  rh=$(current_head "$pr") || rh=""
   # ENS-GSP-CALIB-001 FR-008/FR-009/FR-010. Best-effort by contract: an
   # unknown turn count is NOT capped, because this signal exists to
   # describe a review that already succeeded and must never be able to
@@ -9548,16 +9626,37 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   round_turns=$(review_round_turns "$REVIEW" "$cap_since")
   if [[ -n $round_turns && $review_cap =~ ^[0-9]+$ ]] \
      && (( round_turns >= review_cap )); then
-    note "round $r on #$pr stopped at its turn cap ($round_turns/$review_cap)."
-    note "  Its last turn may be a partial read, so the verdict is PARTIAL and"
-    note "  cannot be read as READY (FR-010). Findings are kept verbatim."
+    # FR-009 records that the round ran at its cap either way: the cap
+    # stays noted even where FR-010 leaves the verdict alone below.
     incident review "$review_recipe round $r pr#$pr" capped \
       "turns=$round_turns cap=$review_cap"
-    mark_verdict_partial "$out" "$round_turns" "$review_cap"
-    # FR-014: a JSON-first reader must see the same PARTIAL/not-READY
-    # fact the markdown now states, or it would trust a stale READY the
-    # turn-cap just overrode in the rendered file alone.
-    [[ -s $json_out ]] && verdict_force_not_ready "$json_out"
+    # FR-010 (v1.0.5): a turn-capped round is PARTIAL only where it is
+    # INCOMPLETE. Running to the cap is not by itself incompleteness - a
+    # round that published a verdict value the readers recognise, at a
+    # head this round can confirm, finished the one thing the cap could
+    # have cut short. Only a missing one of those two is evidence the
+    # last turn was a partial read, and only then is the claim to have
+    # finished unearned.
+    if verdict_value_recognized "$out" && [[ -n $rh ]]; then
+      note "round $r on #$pr ran to its turn cap" \
+           "($round_turns/$review_cap)."
+      note "  It published a complete verdict at a confirmed head, so the"
+      note "  verdict stands as written (FR-010). The cap is recorded."
+    else
+      note "round $r on #$pr stopped at its turn cap" \
+           "($round_turns/$review_cap)."
+      note "  Its last turn may be a partial read, so the verdict is" \
+           "PARTIAL and"
+      note "  cannot be read as READY (FR-010). Findings are kept verbatim."
+      mark_verdict_partial "$out" "$round_turns" "$review_cap"
+      # FR-014: a JSON-first reader must see the same PARTIAL/not-READY
+      # fact the markdown now states, or it would trust a stale READY the
+      # turn-cap just overrode in the rendered file alone. The converse
+      # is FR-010's own: where the verdict is published unchanged, the
+      # sidecar is left unchanged too, so the file and its sidecar state
+      # the same verdict in both directions.
+      [[ -s $json_out ]] && verdict_force_not_ready "$json_out"
+    fi
   fi
   # ENS-GSP-AMEND-001 FR-006. Only when FR-005 actually selected a light
   # recipe for this round, and only after mark_verdict_partial above, so
@@ -9595,8 +9694,8 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   # Before the reviewed marker and the READY ack below, not after: a
   # round that is not posted must not acknowledge a head it did not see.
   # `rh` is this arm's own current-head read either way, so the guard
-  # costs no second `gh` call.
-  rh=$(current_head "$pr") || rh=""
+  # costs no second `gh` call - it is the one taken above the cap check,
+  # which FR-010 needs for the same round (ENS-GSP-CALIB-001 FR-010).
   if [[ -n $rh && -n ${REVIEW_SYNCED_HEAD:-} && $rh != "$REVIEW_SYNCED_HEAD" ]]
   then
     sup="$CACHE/pr$pr-round$r.superseded"
@@ -13004,14 +13103,26 @@ specloop)
     esac
   done
   set -- "${sl_args[@]+"${sl_args[@]}"}"
+  # FR-015/FR-033 (issue #179): the same two round-cap pairs every other
+  # round driver already accepts, after --reopen has had its own say and
+  # before need_pr, exactly as `loop)` orders the two. Without this the
+  # flags fell through sl_args' catch-all into the usage check below.
+  round_cap_args "$@"; set -- "${ROUND_CAP_REST[@]+"${ROUND_CAP_REST[@]}"}"
   need_pr "${1:-}" specloop
   [[ $# -eq 1 ]] || die "usage: gsp specloop <pr> [--reopen \"<reason>\"]
+     [--round-cap <n> --round-cap-reason \"<text>\"]
+     [--round-cap-grant <n> --round-cap-grant-reason \"<text>\"]
 
   Fix -> review -> repeat on an open spec PR, until the reviewer says READY.
   Resumes automatically from its per-PR checkpoint. ENS-WORKFLOW-001 §2.3
   budgets three rounds per PR: GSP_SPECLOOP_MAX defaults to 3 (0 = unlimited,
   for an attended run only). --reopen \"<reason>\" retracts a READY
-  acknowledgement, posts the reason on the PR, and loops again."
+  acknowledgement, posts the reason on the PR, and loops again.
+  --round-cap <n> with --round-cap-reason \"<text>\" raises the per-PR
+  round cap with a stated reason (FR-015); --round-cap-grant <n> with
+  --round-cap-grant-reason \"<text>\" is the narrow grant past the
+  convergence stop (FR-033). Both reach the \`review\` round this loop
+  drives, exactly as they do on \`gsp loop\`."
   pr=$1; max=${GSP_SPECLOOP_MAX:-3}
   review_publication_ready "$pr" || die "review publication is incomplete; spec authoring stopped before any model call"
   [[ $max =~ ^[0-9]+$ ]] || die "GSP_SPECLOOP_MAX must be zero or a positive integer"
@@ -13145,6 +13256,11 @@ specloop)
   say "RDR resume: checkpoint says phase=$phase round=$saved_round sha=${saved_sha:-none} iteration=$iteration"
 
   attempts=0
+  # ENS-GSP-CALIB-001 FR-010 (v1.0.5): "re-runs its own reviewer ONCE".
+  # One invocation-scoped flag, the twin of `gsp loop`'s, so the re-run is
+  # granted once per run of empty `PARTIAL` rounds and a round that does
+  # carry findings clears it again below.
+  sl_empty_partial=0
   while :; do
     # A pushed author commit followed by a failed review resumes at review. It
     # must not spend another author call reprocessing the same findings.
@@ -13220,6 +13336,38 @@ specloop)
       handoff_banner "$pr" "$spec"
       exit 0
     fi
+
+    # ENS-GSP-CALIB-001 FR-010 (v1.0.5). The spec-author twin of `gsp
+    # loop`'s guard on `gsp fix`: a `PARTIAL` round whose findings section
+    # rendered `None.` gives the author nothing to address, so no author
+    # call is made on one. The reviewer runs again instead - by putting
+    # this loop back into its review phase, so the re-run is the ordinary
+    # `gsp specreview` the top of the loop already makes, counted against
+    # the per-PR round cap by the `review` it execs into, and durable
+    # across a restart like every other phase change here.
+    #
+    # Once. A second such round in a row stops the loop, non-zero for THIS
+    # reason and never through the author's own no-push halt below, which
+    # would report an absent push the author was never asked for. The
+    # author attempt counter is untouched: no author iteration was spent.
+    if partial_without_findings "$ff"; then
+      if (( sl_empty_partial )); then
+        say ""
+        say "RDR decision: round ${r:-?} is PARTIAL with an empty findings"
+        say "  section, and so was the round before it. There is nothing for"
+        say "  the spec author to address, so none was called."
+        halt "#$pr is left on a partial review (FR-010). The findings are on
+     the PR and at $ff; read them and the round's raw trace, then decide."
+      fi
+      sl_empty_partial=1
+      say ""
+      say "RDR decision: round ${r:-?} is PARTIAL with no findings - nothing"
+      say "  for the spec author to address. Re-running the reviewer once on"
+      say "  the same branch (FR-010)."
+      checkpoint review "${r:-0}" "$(head_of "$br")" "$iteration"
+      continue
+    fi
+    sl_empty_partial=0
 
     ((attempts+=1)); ((iteration+=1))
     if (( max > 0 && attempts > max )); then
@@ -13312,8 +13460,18 @@ loop)
     fi
     echo "gsp: head moved past the READY ack ${lp_ack:0:8} - looping again."
   fi
-  for i in $(seq 1 "$max"); do
-    echo "=================== gsp loop: iteration $i/$max ==================="
+  # ENS-GSP-CALIB-001 FR-010 (v1.0.5): "re-runs its own reviewer ONCE".
+  # One invocation-scoped flag, so the re-run is granted once per run of
+  # empty `PARTIAL` rounds and a round that does carry findings clears it
+  # again below.
+  lp_empty_partial=0
+  # ENS-GSP-CALIB-001 FR-010: the mandated re-run is not one of $max's
+  # fixer-bound rounds. The empty-PARTIAL branch below widens this
+  # budget by the one round it is about to spend on the re-run.
+  lp_budget=$max
+  i=1
+  while (( i <= lp_budget )); do
+    echo "============== gsp loop: iteration $i/$lp_budget =============="
     # FR-010: two separate `gsp loop <pr>` invocations each start $i at 1.
     # The cap they both answer to is the PR's own cumulative round count,
     # read from the case file, so the SECOND invocation refuses where the
@@ -13343,6 +13501,35 @@ loop)
     if is_decide "$f"; then
       decide_packet "$pr" "$f"; exit 3
     fi
+    # ENS-GSP-CALIB-001 FR-010 (v1.0.5). A `PARTIAL` round whose findings
+    # section rendered `None.` has nothing for the fixer to resolve, so
+    # `gsp fix` is never called on one: the call would buy a cloud round
+    # that can only rediscover the same nothing and then trip the no-push
+    # guard below over an absent commit it was never given anything to
+    # make. The reviewer runs again instead - the next iteration of this
+    # same loop, which is why the per-PR round cap above sees the re-run
+    # as the ordinary round it is and its own exit 4 still stands where
+    # the cap refuses it.
+    #
+    # Once. A second such round in a row is the branch going nowhere, and
+    # it stops here - non-zero for THIS reason, named as this reason, and
+    # never through the fixer's no-push halt below, which would report an
+    # absent push the fixer was never asked for.
+    if partial_without_findings "$f"; then
+      if (( lp_empty_partial )); then
+        die "#$pr is left on a partial review: round $i came back PARTIAL
+     with an empty findings section, and so did the round before it. There
+     is nothing for the fixer to resolve, so none was called. Read $f and
+     the round's raw trace, then decide (FR-010)."
+      fi
+      lp_empty_partial=1
+      ((lp_budget+=1))
+      echo "gsp: round $i on #$pr is PARTIAL with no findings - nothing for"
+      echo "     the fixer to resolve. Re-running the reviewer once on the"
+      echo "     same branch (FR-010)."
+      ((i+=1)); continue
+    fi
+    lp_empty_partial=0
     b=$(remote_head_or_die "$(pr_branch "$pr")" "before the fixer")
     "$0" fix "$pr" "$f"
     a=$(remote_head_or_die "$(pr_branch "$pr")" "after the fixer")
@@ -13351,6 +13538,7 @@ loop)
      or hit an upstream error (see above). Reviewing an unchanged PR would just
      rediscover the same findings, so this stops. Findings kept at $f."
     fi
+    ((i+=1))
   done
   echo "gsp: this invocation's $max-round budget is spent without a READY"
   echo "     verdict. Read $CACHE/pr$pr-round*.md and decide. The per-PR cap"

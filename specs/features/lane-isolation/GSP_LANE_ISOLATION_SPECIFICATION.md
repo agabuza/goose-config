@@ -8,9 +8,9 @@ may still withhold). DRAFT implementation MAY begin now
 The four records `-001` to `-004` are `accepted`, being the owner's own
 words of 2026-12-16; `-005` to `-007` are `proposed` delegated calls
 the owner may reverse (§0.4).
-**Version:** 1.0.3
-**History:** see specs/changes/, newest v1.0.3
-**Date:** 2026-12-18
+**Version:** 1.0.5
+**History:** see specs/changes/, newest v1.0.5
+**Date:** 2026-12-26
 **Owners:** the repository owner — adoption, and the one fact only they
 can supply (§0.4); no other approver.
 **Governing and related specifications:** ENS-SDS-001 (normative
@@ -283,11 +283,22 @@ receives it, and no second in-lane detection path is added.
 **FR-002.** That directory MUST live under `$GSP_CACHE`, be created
 mode 700, and hold exactly two entries gsp makes: a symlink to the
 host's `.credentials.json` and a `settings.json` gsp writes. gsp MUST
-NOT copy or re-serialise the credential (H-04). `gsp clean` MUST sweep
-it.
+NOT copy or re-serialise the credential (H-04). Creating that symlink
+MUST be safe under two lanes starting in the same directory at once: a
+link already resolving to the credential satisfies this step without
+being touched again; otherwise gsp MUST create the link under a
+temporary name in `$dir` and rename it into place, removing that
+temporary name if it is still present once that completes, and the
+step fails only if the link is still wrong afterward. `gsp clean` MUST
+sweep any temporary name this step leaves behind, along with the
+directory itself.
 *Acceptance:* the listing is those two names, the symlink resolves, no
-`skills/`, `plugins/` or `CLAUDE.md` is present, and `gsp clean`
-removes the directory.
+`skills/`, `plugins/` or `CLAUDE.md` is present and no temporary name
+remains once this step returns, `gsp clean` removes the directory and
+any temporary name left behind, and a case that starts this step
+several times concurrently against one directory asserts every start
+succeeds, the link is correct afterward, and no temporary name
+remains.
 
 **FR-003.** That `settings.json` MUST deny the file tools' writes to
 `.git/hooks/**`, `.git/config`, `.claude/**`, `.goose/**`,
