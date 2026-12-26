@@ -14,8 +14,13 @@ v1.0.6 retracts a false owner-written-instruction claim about `-009`/
 `-010`, and takes the Skeptic's SLIMMER: FR-015 drops its two-anchor
 assertion for FR-004's existing coverage (round 4's F1). v1.0.8 adds
 FR-028, `agreed()`'s one scratch directory held by a context manager
-(issue #334), taking the Skeptic's SLIMMER (ask a4f7c20e1afa).
-**Version:** 1.0.8
+(issue #334), taking the Skeptic's SLIMMER (ask a4f7c20e1afa). v1.0.9
+adds FR-029 (issue #253): a blocker clause whose own label names a
+unit other than every labelled authorisation's no longer reads as
+contradicting it, recorded as `OD-GSP-FREEZE-001-011`, a drafter call
+under FR-020 since it picks one of several possible readings — takes
+the Skeptic's SLIMMER (ask 5035db03d931).
+**Version:** 1.0.9
 **Date:** 2026-11-19
 **Owners:** the repository owner — adoption, and the eight delegated
 calls of §0.4 should they wish to reverse any; no other approver.
@@ -34,7 +39,7 @@ runs beside); ENS-GSP-CONT-001 (FR-006 the per-PR case file that holds
 the single-use override marker); ENS-GSP-SKILL-001 (FR-003 and FR-019,
 the operator skill and its drift guard); ENS-GSP-METRICS-001 (§5.6, the
 threshold surface §9 hands its metric to).
-**History:** see specs/changes/, newest v1.0.8
+**History:** see specs/changes/, newest v1.0.9
 
 ## 0. Document control and precedence
 
@@ -142,6 +147,7 @@ failure PR agabuza/ensans-storefront#71 actually exhibits (§2.1).
 | OD-GSP-FREEZE-001-008 | proposed | drafter | delegated |
 | OD-GSP-FREEZE-001-009 | accepted | owner | delegated |
 | OD-GSP-FREEZE-001-010 | accepted | owner | delegated |
+| OD-GSP-FREEZE-001-011 | proposed | drafter | delegated |
 
 **The one thing the owner alone can supply.**
 `ENS-GSP-FREEZE-001-ADOPT` gates implementation. It is now `accepted`
@@ -802,6 +808,22 @@ conditional marker — `MUST NOT`, `may not`, `not implementation-ready`,
 `only after`, `until`, `once`, `before`, `blocked`, `outstanding`,
 `awaiting`, `pending` — and otherwise an **authorisation**.
 
+A third exclusion applies once every clause in the block has a class
+of its own (FR-029, `OD-GSP-FREEZE-001-011`): a clause's **label** is
+the bold (`**…**`) or backtick-quoted text, if any, that opens it
+before any other character, markup stripped and compared
+case-insensitively. Where at least one authorisation clause in the
+block carries a label, a blocker clause that also carries a label is
+dropped to **out of scope** when its label matches none of those
+authorisation labels — it names a different, named unit than the one
+any authorisation in the block was given, and blocks nothing this
+Status line is being asked to agree to. A blocker clause matching at
+least one authorisation label is unaffected and still blocks; so is
+every blocker clause with no label of its own, and so is every clause
+in a block where no authorisation carries a label at all — the
+ordinary, unscoped shape, where this exclusion never fires and every
+blocker is read exactly as it was before this paragraph.
+
 **Step 3 — resolving a blocker.** A blocker is resolved only if every
 condition it names resolves:
 
@@ -858,7 +880,13 @@ The `contradictory` row is §0.3's third table row — ENS-BOOKING-002,
 implementation', in one line" — and §0.3's instruction for it is
 explicit: "this specification does **not** pick a reading … Record it
 as a register item … and the unit waits". The guard refuses and names
-the class, so the refusal tells the owner which defect to fix.
+the class, so the refusal tells the owner which defect to fix. Step
+2's third exclusion (FR-029) has already dropped a labelled blocker
+naming a different unit than every labelled authorisation out of the
+`blockers` list by the time this row is reached, so this row still
+fires only where the blocker and the authorisation are about the same
+unit — the same reading as before FR-029, for every block this
+exclusion does not touch.
 
 ### 5.5 Guard 2 against the current corpus, document by document
 
@@ -1486,6 +1514,7 @@ printed and the arm exits 0.
 | **FR-015** | A corpus regression case derives its rows from the index. |
 | **FR-016** | The `entry` parameter is built, not asserted. |
 | **FR-027** | `status_block` reads the bullets after the lead sentence. |
+| **FR-029** | A labelled blocker naming a different unit does not contradict. |
 
 **FR-012.** A new `spec_agreed_guard <repo-relative-spec> <base>` in
 `bin/gsp` calls `gsp-freeze agreed` against `origin/<base>` and
@@ -1559,6 +1588,33 @@ line, so a missed-bullet `not-agreed` verdict is traceable.
 sentence, one blank line, then bullets classifies by its bullets'
 content, and that a resulting refusal message states the
 bullet-inclusion rule in one line.
+
+**FR-029.** §5.4 step 2's clause classifier gains a third exclusion
+(`OD-GSP-FREEZE-001-011`): once every clause in the block is
+classified, a clause's **label** — the bold (`**…**`) or
+backtick-quoted text, if any, opening it before any other character,
+markup stripped, compared case-insensitively — is read against every
+other clause's label in the same block. Where at least one
+authorisation clause in the block carries a label, a blocker clause
+that also carries a label is reclassified **out of scope** when its
+label matches none of those authorisation labels, so it is never
+placed beside an authorisation for step 4's `contradictory` row and
+never tested for resolution under step 3. A blocker clause with no
+label, and every clause in a block where no authorisation carries a
+label, is unaffected: step 4's existing rows are reached exactly as
+they were before this requirement. This is the house's "partly in
+force" shape — a lead clause that authorises one named, labelled unit
+and a bullet that truthfully reports a different, labelled unit as
+not yet authorised or still blocked — read as buildable rather than
+`not-agreed / contradictory`.
+*Acceptance:* `tests/freeze` asserts two generic fixtures: a block
+whose labelled authorisation and labelled blocker name the same unit
+still scores `not-agreed / contradictory`, and a block whose labelled
+blocker names a unit other than the block's one labelled authorisation
+scores `agreed`, with the blocked bullet's own clause nowhere in the
+verdict's relied-on clause. Every one of FR-004's twenty-one existing
+status-block fixtures keeps its asserted verdict unchanged, since none
+of them carries a labelled clause.
 
 ### 8.4 The two overrides, and what each records
 
@@ -1781,3 +1837,9 @@ its source; proposing a row is a later unit (§4).
     after it raises unhandled, checked over the same fixture directory
     for a verdict call (either `agreed` or `not-agreed`) and an
     unhandled-error call (FR-028).
+14. A block whose labelled blocker and labelled authorisation name the
+    same unit still scores `not-agreed / contradictory`; a block whose
+    labelled blocker names a different unit than the block's one
+    labelled authorisation scores `agreed`; and every one of FR-004's
+    twenty-one existing fixtures keeps its asserted verdict unchanged
+    (FR-029).
