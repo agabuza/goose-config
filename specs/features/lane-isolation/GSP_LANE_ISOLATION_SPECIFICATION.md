@@ -8,8 +8,8 @@ may still withhold). DRAFT implementation MAY begin now
 The four records `-001` to `-004` are `accepted`, being the owner's own
 words of 2026-12-16; `-005` to `-007` are `proposed` delegated calls
 the owner may reverse (§0.4).
-**Version:** 1.0.4
-**History:** see specs/changes/, newest v1.0.4
+**Version:** 1.0.5
+**History:** see specs/changes/, newest v1.0.5
 **Date:** 2026-12-26
 **Owners:** the repository owner — adoption, and the one fact only they
 can supply (§0.4); no other approver.
@@ -287,14 +287,18 @@ NOT copy or re-serialise the credential (H-04). Creating that symlink
 MUST be safe under two lanes starting in the same directory at once: a
 link already resolving to the credential satisfies this step without
 being touched again; otherwise gsp MUST create the link under a
-temporary name in `$dir` and rename it into place, and the step fails
-only if the link is still wrong once that completes. `gsp clean` MUST
-sweep it.
+temporary name in `$dir` and rename it into place, removing that
+temporary name if it is still present once that completes, and the
+step fails only if the link is still wrong afterward. `gsp clean` MUST
+sweep any temporary name this step leaves behind, along with the
+directory itself.
 *Acceptance:* the listing is those two names, the symlink resolves, no
-`skills/`, `plugins/` or `CLAUDE.md` is present, `gsp clean` removes
-the directory, and a case that starts this step several times
-concurrently against one directory asserts every start succeeds and
-the link is correct afterward.
+`skills/`, `plugins/` or `CLAUDE.md` is present and no temporary name
+remains once this step returns, `gsp clean` removes the directory and
+any temporary name left behind, and a case that starts this step
+several times concurrently against one directory asserts every start
+succeeds, the link is correct afterward, and no temporary name
+remains.
 
 **FR-003.** That `settings.json` MUST deny the file tools' writes to
 `.git/hooks/**`, `.git/config`, `.claude/**`, `.goose/**`,
