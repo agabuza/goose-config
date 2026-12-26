@@ -27,8 +27,8 @@ none of the twenty-one gates anything, unlike `-016` (FR-031), `-024`
 (FR-033, FR-043), which do. The
 owner's three binding requirements of 2026-11-25 are quoted where
 they bind (§0.4, §5.13) and are not delegated calls.
-**Version:** 1.3.10
-**Date:** 2026-12-22
+**Version:** 1.3.14
+**Date:** 2026-12-26
 **Owners:** the repository owner — adoption, and any of the twenty-five
 delegated calls of §0.4 they wish to reverse; no other approver.
 **Governing and related specifications:** ENS-SDS-001 (normative
@@ -63,7 +63,7 @@ ENS-GSP-PROV-001 (FR-003's two shell-appended PR-body lines and FR-005's
 body grep — the one amendment ask mode owes, ordered as FR-031's third
 follow-up, never edited here);
 ENS-GSP-METRICS-001 (§5.6, where §9's metric's threshold row belongs).
-**History:** see specs/changes/, newest v1.3.10
+**History:** see specs/changes/, newest v1.3.14
 
 ## 0. Document control and precedence
 
@@ -346,9 +346,10 @@ building. In one line each:
   ENS-GSP-VERD-001;
 - **-018** the lane runs in seven arms, `specnew` and `feature`
   included, which the problem statement does not name;
-- **-021** a code-mode `SLIMMER` runs one automatic `gsp fix` round on
-  the named alternative, unless that would break a governing
-  acceptance criterion, in which case it is `auto-proceed`;
+- **-021** a code-mode `SLIMMER` runs one automatic `gsp fix` round
+  whose brief carries every surviving point, unless taking any one
+  point's alternative would break a governing acceptance criterion,
+  in which case it is `auto-proceed`;
 - **-022** a spec-mode `SLIMMER` is resolved by the owner's merge of
   the spec PR with the verdict visible — never a block on `gsp build`
   or `build-pr` — and, while the PR is still open, at most one
@@ -459,8 +460,8 @@ comment, and `gsp` resolves it by its own rules (§5.7): a `PROCEED`
 verdict needs no action — the owner's merge is the decision; an
 `unavailable` verdict means `goose_run`'s own ladder found no rung
 that could answer, and the PR is then ready either way; a `SLIMMER` on an
-implementation PR runs one automatic `gsp fix` round on the Skeptic's
-own named alternative;
+implementation PR runs one automatic `gsp fix` round whose brief
+carries every surviving point, one finding per point;
 a `SLIMMER` on a specification PR is resolved by the owner's merge of
 that PR with the verdict already posted on it; and a `RECONSIDER`
 parks the PR — draft, a label, a comment — and the lane moves to other
@@ -1220,18 +1221,21 @@ and the PR is ready — terminal for that head until a new READY head or
 `GSP_FORCE=1` (FR-033). It never blocks.
 
 **`SLIMMER` on an implementation PR** — `gsp` takes the slimmer
-alternative itself: the lane runs **one** `gsp fix` round whose brief
-is the Skeptic's own named alternative, and review then continues as
-usual over that round's head. The record is written
-`answered: auto-slimmer` with the fix round's head. **Exception:**
-when the fix writer finds that taking the alternative would break an
-acceptance criterion of the governing specification — the merged
-specification being the owner's own prior decision, which this unit
-does not reopen — it does not take the alternative; the record is
-written `answered: auto-proceed` naming the criterion, and the next
-review round checks that the criterion still holds. The fix writer is
-the component that makes this call; the following review round is the
-component that checks it (FR-034).
+points itself: the lane runs **one** `gsp fix` round whose brief
+carries every surviving point, one finding per point, and review
+then continues as usual over that round's head. The record is
+written `answered: auto-slimmer` naming the fix round's resulting
+head, reported only when the round was briefed on, and took, every
+point. **Exception:** when the fix writer finds that taking any one
+point's alternative would break an acceptance criterion of the
+governing specification — the merged specification being the
+owner's own prior decision, which this unit does not reopen — it
+makes no change to any point; the record is written
+`answered: auto-proceed` naming the first such conflicting
+criterion, and the next review round checks that the criterion
+still holds. The fix writer is the component that makes this call;
+the following review round is the component that checks it
+(FR-034).
 
 **`SLIMMER` on a specification PR** — the verdict is posted on the
 spec PR before the owner merges it, so **the owner's merge of that PR
@@ -2774,38 +2778,45 @@ ask-mode call's notes carry the ask id, never `$pr`, under `set -u`.
 **FR-034.** code-mode `SLIMMER` resolution. On an implementation PR,
 the arm that owns the resolution (one of `build`, `build-pr`'s `exec`
 into `build`, `loop`, `feature`) runs **one** `"$0" fix "$pr"` round
-whose brief is rendered from the Skeptic's own `alternative` text for
-its first surviving point, counted against FR-019's run cap. The
-rendered brief is a findings file `"$0" fix` accepts unchanged,
-carrying a `## Verdict` line the entry guard requires. When
-that round lands a new head, the per-head record for the judged head
-is written `answered: auto-slimmer` naming the fix round's resulting
-head, and review continues as usual over it (§5.8 case 2).
-**Exception:** if `pr-fix`'s own run reports that taking the
-alternative would break an acceptance criterion of the PR's governing
+whose brief carries every one of the Skeptic's surviving points, one
+finding per point, each rendered from that point's own `alternative`
+text, counted against FR-019's run cap. The rendered brief is a
+findings file `"$0" fix` accepts unchanged, carrying a `## Verdict`
+line the entry guard requires. When that round lands a new head, the
+per-head record for the judged head is written `answered:
+auto-slimmer` naming the fix round's resulting head — reported only
+when the round was briefed on, and took, every point — and review
+continues as usual over it (§5.8 case 2).
+**Exception:** the round's resolution is all-or-nothing per round: if
+`pr-fix`'s own run reports that taking any one point's alternative
+would break an acceptance criterion of the PR's governing
 specification — read the same way FR-005 reads one — it makes no
-change, and the record is written `answered: auto-proceed` naming the
-criterion by id; the next review round's `pr-review` checks that the
-named criterion still holds, exactly as any other acceptance criterion
-it already checks. The fix writer is the component that decides
-whether to take the alternative; the following review round is the
-component that checks the exception's own claim. When the round
-fails to start, the `skeptic-stop` row's detail and the printed
-refusal each name the reason (FR-027, §5.9); the per-head record
-stays unresolved, so the next run of the same lane resumes it.
+change to any point, and the record is written `answered:
+auto-proceed` naming the first such conflicting criterion by id; the
+next review round's `pr-review` checks that the named criterion still
+holds, exactly as any other acceptance criterion it already checks.
+The fix writer is the component that decides whether to take the
+round's points; the following review round is the component that
+checks the exception's own claim. When the round fails to start, the
+`skeptic-stop` row's detail and the printed refusal each name the
+reason (FR-027, §5.9); the per-head record stays unresolved, so the
+next run of the same lane resumes it.
 *Acceptance:* `tests/skeptic` asserts a code-mode `SLIMMER` fixture
-triggers exactly one `fix` invocation with the alternative text in its
-brief, checked by running `"$0" fix` itself with its `pr-fix` model
-call shimmed, so the brief clears the real `## Verdict` guard rather
-than a re-implementation of it; that a second `SLIMMER` run on the
-same PR does not trigger
-a second one until the first round's head is judged; that a `pr-fix`
-run shimmed to report the acceptance-criterion exception yields
-`answered: auto-proceed` naming the criterion with no `fix` push made;
-that a round shimmed to fail to start leaves the `skeptic-stop`
-row's detail and the printed refusal naming the reason, and the
-per-head record still unresolved; and that `gsp build`/`gsp build-pr`
-pass at exit 0 once either resolution's record is written.
+with two surviving points yields a brief with two findings, one per
+point, each carrying that point's own alternative text, checked by
+running `"$0" fix` itself with its `pr-fix` model call shimmed, so
+the brief clears the real `## Verdict` guard rather than a
+re-implementation of it; that the round triggers exactly one `fix`
+invocation regardless of how many points it briefs; that a second
+`SLIMMER` run on the same PR does not trigger a second one until the
+first round's head is judged; that a `pr-fix` run shimmed to report
+the acceptance-criterion exception on one of the two points yields
+`answered: auto-proceed` naming that point's criterion, with no
+`fix` push made and neither point taken; that a round shimmed to
+fail to start leaves the `skeptic-stop` row's detail and the printed
+refusal naming the reason, and the per-head record still unresolved;
+and that `gsp build`/`gsp build-pr` pass at exit 0 once either
+resolution's record is written.
 
 **FR-035.** spec-mode `SLIMMER` resolution. On a specification PR, no
 automatic action is required for the PR to proceed: the verdict is
@@ -3496,9 +3507,9 @@ quantities and their sources; proposing a row is a later unit (§4).
    skeptic`'s own ladder is exhausted, recorded
    `answered: implicit-unavailable` (FR-021, FR-033).
 10. A code-mode `SLIMMER` fixture triggers exactly one `gsp fix` round
-    on the Skeptic's own named alternative, or, on the acceptance-
+    whose brief carries every surviving point, or, on the acceptance-
     criterion exception, zero fix rounds and an `auto-proceed` record
-    naming the criterion (FR-034).
+    naming the first conflicting criterion (FR-034).
 11. A merged-specification-PR `SLIMMER` fixture never blocks
     `gsp build-pr`, which exits 0 reading `answered: merge` (FR-035).
 12. A `RECONSIDER` fixture ends with the PR drafted, labelled,
