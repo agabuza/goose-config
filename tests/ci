@@ -325,6 +325,36 @@ def fr022():
         if "actions/checkout" in str(item.get("uses") or ""):
             if (item.get("with") or {}).get("ref"):
                 die("the checkout pins a ref, not the merge result")
+    # v1.0.16 (issue #296): the checkout must leave both names a
+    # base-comparing check resolves - origin/main, which
+    # tests/asbuilt:948 reads, and bare main, which
+    # tests/continuity:2061 and :3770 read - resolvable before the
+    # gate step runs. checkout@v4's default fetch-depth: 1 creates
+    # neither; fetch-depth: 0 and a bare `git fetch origin main` each
+    # create origin/main only and leave the two bare-main guards as
+    # blind as they are today (§2), so one step before the gate step
+    # must name the whole pair FR-022 spells out.
+    steps = steps_of(job)
+    want = ("git fetch",
+            "+refs/heads/main:refs/remotes/origin/main",
+            "git rev-parse --verify -q refs/heads/main",
+            "git branch main origin/main")
+    fetchers = []
+    for item in steps[:steps.index(step)]:
+        body = "\n".join(folded(item.get("run")))
+        if all(w in body for w in want):
+            fetchers.append(item)
+    if len(fetchers) != 1:
+        die("%d steps before the gate step fetch both the base refs"
+            " FR-022 names" % len(fetchers))
+    # FR-022: and no step may fetch into refs/heads/main, which git
+    # refuses on the push to main this on: block requires (exit 128).
+    for item in steps:
+        for line in folded(item.get("run")):
+            if re.search(r"(?<![\w-])git\s+fetch(?![\w-])", line) \
+                    and "main:refs/heads/main" in line:
+                die("a step fetches into refs/heads/main, which git"
+                    " refuses on a push to main")
 
 
 def fr023():
@@ -552,6 +582,27 @@ d=$(cifault fr022c \
       -e 's#^  pull_request:$#  pull_request:\n    paths: ["bin/**"]#')
 cck FR-022 "$d" >/dev/null 2>&1 \
   && fail "FR-022 accepts a paths: filter"; ok
+# FR-022 (v1.0.16, issue #296): the base-ref fetch itself, and the two
+# shapes §2 shows resolve origin/main alone - a full-depth checkout,
+# and a bare `git fetch origin main` - neither of which makes bare
+# `main` resolvable for tests/continuity:2061 and :3770.
+ciref='+refs/heads/main:refs/remotes/origin/main'
+d=$(cifault fr022d \
+      -e '/^      - name: base refs the/,/^$/d' \
+      -e 's#@v4$#@v4\n        with:\n          fetch-depth: 0#')
+cck FR-022 "$d" >/dev/null 2>&1 \
+  && fail "FR-022 accepts fetch-depth: 0 for the base-ref fetch"; ok
+d=$(cifault fr022e -e "s#origin $ciref#origin main#" \
+      -e '/rev-parse --verify -q refs\/heads\/main >/,/branch main/d')
+cck FR-022 "$d" >/dev/null 2>&1 \
+  && fail "FR-022 accepts a bare git fetch origin main"; ok
+# and the one refspec FR-022 forbids: git refuses a fetch into the
+# branch the push-to-main checkout leaves checked out (exit 128).
+cibad='git fetch origin main:refs/heads/main'
+d=$(cifault fr022f -e "s#origin $ciref\$#&\n          $cibad#")
+cck FR-022 "$d" >/dev/null 2>&1 \
+  && fail "FR-022 accepts a fetch into refs/heads/main"; ok
+unset ciref cibad
 
 # --- FR-023: the preflight, the package set, the absent toolchain ---
 cck FR-023 || fail "FR-023 $(cck FR-023)"; ok
