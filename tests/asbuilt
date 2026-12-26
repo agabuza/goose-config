@@ -945,7 +945,23 @@ ab_head_diff() {   # ab_head_diff <repo> <baseref> <path> <out>
   diff <(grep -E '^#{1,6} ' "$o.base") \
        <(grep -E '^#{1,6} ' "$r/$w") > "$o" || true
 }
-if git -C "$repo" rev-parse --verify -q origin/main >/dev/null; then
+# ENS-GSP-GATES-001 FR-022 (v1.0.16, issue #296): the no-base-ref path
+# below is a skip, and inside the gate workflow a skip here is this
+# check printing `ok` for a comparison it never made - how #277 reached
+# READY with a recipe version still at main's. On a pull_request run of
+# that workflow an absent ref is a failure naming the ref; outside it -
+# an operator's own checkout, with or without the ref - today's skip
+# stands exactly as it runs now.
+ab_base_ref() {   # ab_base_ref <repo> <ref> <what>
+  if git -C "$1" rev-parse --verify -q "$2" >/dev/null; then return 0; fi
+  if [[ ${GITHUB_ACTIONS:-} == true &&
+        ${GITHUB_EVENT_NAME:-} == pull_request ]]; then
+    fail "$3 $2 is not reachable inside the gate workflow, so the" \
+         "comparison it guards never ran (ENS-GSP-GATES-001 FR-022)"
+  fi
+  return 1
+}
+if ab_base_ref "$repo" origin/main FR-011; then
   ab_head_diff "$repo" origin/main docs/REFERENCE.md "$AB/readme-heads"
   [[ $(grep -c '^> ' "$AB/readme-heads") -le 1 ]] \
     || fail "FR-011 the reference diff touches more than one heading:
@@ -956,6 +972,33 @@ $(cat "$AB/readme-heads")"; ok
 else
   ok
 fi
+# FR-022's own case: the guard above, over a repository that has no
+# base ref at all. Inside the gate workflow on a pull_request run it
+# exits non-zero naming the ref it could not find; with neither
+# variable exported it returns the skip it returns today and says
+# nothing, so the check still prints `ok`, unchanged.
+ABNB="$AB/nobaseref"; rm -rf "$ABNB"; mkdir -p "$ABNB"
+git init -q "$ABNB"
+git -C "$ABNB" rev-parse --verify -q origin/main >/dev/null \
+  && fail "FR-022 the no-base-ref fixture resolves origin/main"; ok
+( export GITHUB_ACTIONS=true GITHUB_EVENT_NAME=pull_request
+  ab_base_ref "$ABNB" origin/main FR-011 ) > "$ABNB/gate" 2>&1 \
+  && fail "FR-022 an absent origin/main read as a pass in the gate"; ok
+grep -q 'origin/main is not reachable' "$ABNB/gate" \
+  || fail "FR-022 the gate failure names no missing ref:
+$(cat "$ABNB/gate")"; ok
+grep -q 'FR-022' "$ABNB/gate" \
+  || fail "FR-022 the gate failure names no clause:
+$(cat "$ABNB/gate")"; ok
+ab_rc=0
+( unset GITHUB_ACTIONS GITHUB_EVENT_NAME
+  ab_base_ref "$ABNB" origin/main FR-011 ) > "$ABNB/local" 2>&1 || ab_rc=$?
+[[ $ab_rc -eq 1 ]] \
+  || fail "FR-022 outside the gate the guard returned $ab_rc, not 1"; ok
+[[ ! -s $ABNB/local ]] \
+  || fail "FR-022 outside the gate the guard printed:
+$(cat "$ABNB/local")"; ok
+unset ab_rc
 # FR-010: the resolver's own fixture pair, so the guard cannot pass
 # vacuously once the manual has moved. `premove` is the move PR's own
 # base shape - README.md there, the reference here - and `postmove` is
