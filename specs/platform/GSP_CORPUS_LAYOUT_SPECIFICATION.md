@@ -427,8 +427,9 @@ it searches for.
 
 **FR-012.** `gsp build-pr <merged-spec-pr> ["focus"] [max-rounds] [--spec
 <id>]` resolves the governing specification to build from the merged PR's
-changed files; `governing_specs()`'s own filtering (§4.6's "none of those
-is the specification being built") is unchanged. When it finds exactly
+changed files; `governing_specs()`'s own filtering (`bin/gsp`'s
+`governing_specs()` comment: "none of those is the specification being
+built") is unchanged. When it finds exactly
 one, behaviour is as today and `--spec` is not needed. When it finds more
 than one, `--spec <id>` selects which is built; `<id>` is matched the way
 `gsp build`'s own `<spec name|id|path>` argument already resolves a
