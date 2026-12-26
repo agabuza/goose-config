@@ -875,6 +875,268 @@ exit "${GOOSE_SHIM_EXIT:-0}"
 EOF
 chmod +x "$H/bin/goose"
 
+# --- FR-034 (#295): a killed reviewer that already wrote its verdict --
+# FR-006's push promotion only ever reached the `push` post-condition
+# kind, so a reviewer killed at its wall clock AFTER writing a complete
+# verdict was discarded and re-run on the next rung: 8 of 11 reviewer
+# attempts on one pull request ended that way, each 1500 to 2700
+# seconds spent on a verdict that was already captured. The promotion
+# now reaches the `verdict` kind too, and verdict_post_met is the one
+# question both it and the `ok` gate ask.
+#
+# These cases use a REAL `timeout`: the recipe's budget is cut to 1s
+# with GSP_TIMEOUT_PR_REVIEW and the shim `exec sleep`s past it, so the
+# 124 under test is the one `timeout` itself produces rather than an
+# exit status a shim invented. `exec` rather than a plain `sleep`
+# because the sleeping process must be the one `timeout` signals - an
+# orphan holding the capture pipe open would keep `tee` waiting for its
+# whole 30 seconds.
+#
+# `pr-review` is one of post_condition_for's `verdict` recipes, so the
+# fixture $RECIPES has to hold it (§4.3).
+printf '# hardening fixture: pr-review\n' > "$H/recipes/pr-review.yaml"
+cat > "$H/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+# ENS-GSP-VERD-001 FR-009's capability probe is not a rung attempt and
+# is never logged (tests/ladder:230 gives it the same exemption). It
+# answers with no --output-format, so these cases take the text capture
+# path and the verdict reaches the caller through `tee` as it is
+# printed.
+if [[ $1 == run && $2 == --help ]]; then exit 0; fi
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "goose is ready"
+# Rung 2 answers properly, so a case that is SUPPOSED to step has
+# somewhere to step to and the ladder ends in an `ok`.
+if [[ -n ${GOOSE_SHIM_CALLS:-} ]] \
+   && [[ $(grep -c . "$GOOSE_SHIM_CALLS") -gt 1 ]]; then
+  echo "## Verdict"; echo "READY"; exit 0
+fi
+printf '%s\n' "${SHIM_VERDICT_TEXT:-partial prose and nothing else}"
+if [[ ${SHIM_EXIT_EARLY:-0} == 1 ]]; then exit 137; fi
+exec sleep 30
+EOF
+chmod +x "$H/bin/goose"
+cat > "$H/s-fr034.sh" <<'EOF'
+ladder_for() { printf '%s\n' "rung2 m2"; }
+goose_run pr-review --provider rung1 --model m1
+EOF
+# fr034_run <cache> <what-the-shim-prints> [early-137] [budget] [lib]
+# The library path defaults to one that does not exist, so a case that
+# does not name it tests the `## Verdict` heading alone and never picks
+# up whatever gsp-verdict this host happens to have installed.
+fr034_run() {
+  GOOSE_SESSIONS_DB="$H/absent.db" \
+    GSP_CACHE="$1" GSP_MAIN="$H/main" GSP_CIRCUIT="$CIRC" \
+    GOOSE_RECIPE_PATH="$H/recipes" GOOSE_SHIM_CALLS="$1/goose.calls" \
+    GSP_TIMEOUT_PR_REVIEW="${4:-1}" GSP_RETRIES=0 \
+    GSP_VERDICT_LIB="${5:-$H/absent-verdict}" \
+    SHIM_VERDICT_TEXT="$2" SHIM_EXIT_EARLY="${3:-0}" \
+    bash -euo pipefail -c 'source "$1"; source "$2"' _ "$HLIB" \
+      "$H/s-fr034.sh"
+}
+# -- a `## Verdict` heading in the capture: promoted, and the verdict
+#    the caller reads downstream is the one the shim printed.
+c="$H/c-fr034a"; mkdir -p "$c"
+fr034_run "$c" '## Verdict
+READY' > "$c/out" 2> "$c/err" \
+  || fail "FR-034 a finished reviewer did not succeed: $(cat "$c/err")"
+head -1 "$c/fallback.log" | cut -f4 | grep -qx ok \
+  || fail "FR-034 a captured verdict was not promoted: $(cut -f4 \
+       "$c/fallback.log")"; ok
+grep -q 'finished, stream left open' "$c/err" \
+  || fail "FR-034 no 'stream left open' note: $(cat "$c/err")"; ok
+[[ $(grep -c . "$c/goose.calls") -eq 1 ]] \
+  || fail "FR-034 a finished reviewer stepped to the next rung"; ok
+grep -qx 'READY' "$c/out" \
+  || fail "FR-034 the promoted verdict did not reach the caller: \
+$(cat "$c/out")"; ok
+
+# -- the schema's JSON object is the other shape a complete verdict
+#    takes (ENS-GSP-VERD-001 FR-009), and VERDICT_LIB is what finds it.
+c="$H/c-fr034b"; mkdir -p "$c"
+# One LINE is what gsp-verdict's own line scan reads (its other two
+# shapes are a --output-format json document and a ```json fence), so
+# the envelope is assembled here and printed whole.
+fr034_env='{"schema_version":"1.0","verdict":"READY","blocking_count":0,'
+fr034_env+='"findings":[],"decisions":[],"coverage":[{"id":"C1",'
+fr034_env+='"claim":"x","verdict":"MATCHES","evidence":"a:1"}]}'
+fr034_run "$c" "$fr034_env" \
+  0 1 "$repo/libexec/gsp-verdict" > "$c/out" 2> "$c/err" \
+  || fail "FR-034 a schema'd verdict did not succeed: $(cat "$c/err")"
+head -1 "$c/fallback.log" | cut -f4 | grep -qx ok \
+  || fail "FR-034 a schema'd envelope was not promoted: $(cut -f4 \
+       "$c/fallback.log")"; ok
+[[ $(grep -c . "$c/goose.calls") -eq 1 ]] \
+  || fail "FR-034 a schema'd envelope stepped to the next rung"; ok
+grep -q '"verdict":"READY"' "$c/out" \
+  || fail "FR-034 the promoted envelope did not reach the caller"; ok
+
+# -- partial prose, no heading and no valid envelope: unchanged. The
+#    call stays `timeout` and walks the ladder exactly as before.
+c="$H/c-fr034c"; mkdir -p "$c"
+fr034_run "$c" 'I have read about half of the diff so far' \
+  >/dev/null 2>"$c/err" || fail "FR-034 partial fixture: $(cat "$c/err")"
+head -1 "$c/fallback.log" | cut -f4 | grep -qx timeout \
+  || fail "FR-034 a partial capture was promoted: $(cut -f4 \
+       "$c/fallback.log")"; ok
+grep -q 'finished, stream left open' "$c/err" \
+  && fail "FR-034 a partial capture claimed it had finished"; ok
+[[ $(grep -c . "$c/goose.calls") -eq 2 ]] \
+  || fail "FR-034 a partial capture did not step to the next rung"; ok
+
+# -- FR-006's early-137 arm is the other kill FR-034 promotes: a 137
+#    with most of the budget unspent classifies `fail`, not `timeout`,
+#    and a captured verdict still wins - the same tiebreak FR-006
+#    states for `push`. The budget is the full 600 here precisely so
+#    the kill reads as early (#209 item 2).
+c="$H/c-fr034d"; mkdir -p "$c"
+fr034_run "$c" '## Verdict
+READY' 1 600 >/dev/null 2>"$c/err" \
+  || fail "FR-034 early-137 tiebreak: $(cat "$c/err")"
+head -1 "$c/fallback.log" | cut -f4 | grep -qx ok \
+  || fail "FR-034 a verdict must beat an early 137: $(cut -f4 \
+       "$c/fallback.log")"; ok
+[[ $(grep -c . "$c/goose.calls") -eq 1 ]] \
+  || fail "FR-034 the early-137 tiebreak stepped to the next rung"; ok
+
+# --- FR-035 (#175): impl gets spec-author's and pr-fix's promotion ----
+# post_condition_for's `push` case gains `impl` beside the other two
+# writers (the table itself is asserted in tests/ladder's FR-003 case).
+# The assertion here is FR-006's own push fixture, made for impl: a
+# killed implementer whose branch moved on origin finished, and the
+# ladder stops where it is.
+printf '# hardening fixture: impl\n' > "$H/recipes/impl.yaml"
+cat > "$H/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+git -C "$SHIM_PUSH_REPO" commit -q --allow-empty -m "implementer round"
+git -C "$SHIM_PUSH_REPO" push -q origin HEAD:refs/heads/feat/push
+echo "goose is ready"
+exit "${GOOSE_SHIM_EXIT:-0}"
+EOF
+chmod +x "$H/bin/goose"
+cat > "$H/s-fr035.sh" <<'EOF'
+ladder_for() { printf '%s\n' "rung2 m2"; }
+goose_run impl --provider rung1 --model m1 --post-ref feat/push
+EOF
+c="$H/c-fr035"; mkdir -p "$c"
+GOOSE_SESSIONS_DB="$H/absent.db" \
+  GSP_CACHE="$c" GSP_MAIN="$PFX/main" GSP_CIRCUIT="$CIRC" \
+  GOOSE_RECIPE_PATH="$H/recipes" GOOSE_SHIM_CALLS="$c/goose.calls" \
+  GOOSE_SHIM_EXIT=124 SHIM_PUSH_REPO="$PFX/main" \
+  bash -euo pipefail -c 'source "$1"; source "$2"' _ "$HLIB" \
+    "$H/s-fr035.sh" >/dev/null 2>"$c/err" \
+  || fail "FR-035 a finished implementer did not succeed: $(cat "$c/err")"
+head -1 "$c/fallback.log" | cut -f4 | grep -qx ok \
+  || fail "FR-035 impl's push promotion did not fire: $(cut -f4 \
+       "$c/fallback.log")"; ok
+grep -q 'finished, stream left open' "$c/err" \
+  || fail "FR-035 no 'stream left open' note: $(cat "$c/err")"; ok
+[[ $(grep -c . "$c/goose.calls") -eq 1 ]] \
+  || fail "FR-035 a finished implementer stepped to the next rung"; ok
+# A push recipe with no --post-ref is refused before any rung
+# (ENS-GSP-LADR-001 FR-005), so impl's three call sites each name the
+# branch the implementer is building, exactly as pr-fix's already does.
+fr035_sites=$(grep -c 'goose_run impl ' "$repo/bin/gsp")
+[[ $fr035_sites -eq 3 ]] \
+  || fail "FR-035: expected impl's three call sites, found $fr035_sites"; ok
+[[ $(grep -A1 'goose_run impl ' "$repo/bin/gsp" \
+     | grep -c -- '--post-ref "\$br"') -eq 3 ]] \
+  || fail "FR-035: impl's three call sites must each pass --post-ref"; ok
+
+# --- FR-036: a killed writer's unpushed commit is NAMED, not pushed ---
+# The ref did not move, so this kill really did interrupt the writer -
+# but the writer may still have COMMITTED before it was killed, and that
+# commit is then stranded in the worktree with nothing naming it. The
+# incident says what was left behind. gsp does not push it: the commit
+# stays exactly where the writer left it, for a human or a later rung.
+NPF="$H/strand"; rm -rf "$NPF"; mkdir -p "$NPF"
+git init -q --bare "$NPF/origin"
+git init -q -b main "$NPF/wt"
+git -C "$NPF/wt" config user.email t@example.invalid
+git -C "$NPF/wt" config user.name tester
+printf 'fixture\n' > "$NPF/wt/README.md"
+git -C "$NPF/wt" add -A
+git -C "$NPF/wt" commit -qm "strand fixture"
+git -C "$NPF/wt" remote add origin "$NPF/origin"
+git -C "$NPF/wt" push -q origin HEAD:refs/heads/feat/strand
+strand_before=$(git -C "$NPF/wt" rev-parse HEAD)
+# A writer that commits and is killed BEFORE it pushes.
+cat > "$H/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+git -C "$SHIM_PUSH_REPO" commit -q --allow-empty -m "unpushed round"
+echo "goose is ready"
+exit 124
+EOF
+chmod +x "$H/bin/goose"
+# A `git` that refuses to push and records the attempt, so "no push ever
+# ran" is asserted rather than assumed. Everything else passes through
+# to the real binary, which goose_run needs for ls-remote, rev-parse and
+# merge-base. Resolved BEFORE the shim exists, so $H/bin/git on PATH
+# cannot resolve to itself.
+GIT_REAL=$(command -v git)
+cat > "$H/bin/git" <<EOF
+#!/usr/bin/env bash
+for a in "\$@"; do
+  if [[ \$a == push ]]; then
+    printf 'git push: %s\n' "\$*" >> "\${GIT_SHIM_PUSHES:-/dev/null}"
+    exit 99
+  fi
+done
+exec "$GIT_REAL" "\$@"
+EOF
+chmod +x "$H/bin/git"
+cat > "$H/s-fr036.sh" <<'EOF'
+ladder_for() { :; }
+# Every push-kind caller cd's into the worktree before invoking
+# goose_run (bin/gsp:10049 for pr-fix, bin/gsp:10648 for impl), which is
+# the tree FR-036 reads, so this snippet does the same.
+cd "$SHIM_PUSH_REPO"
+GSP_NO_FALLBACK=1 goose_run impl --provider rung1 --model m1 \
+  --post-ref feat/strand
+EOF
+c="$H/c-fr036"; mkdir -p "$c"
+fr036_rc=0
+GOOSE_SESSIONS_DB="$H/absent.db" \
+  GSP_CACHE="$c" GSP_MAIN="$NPF/wt" GSP_CIRCUIT="$CIRC" \
+  GOOSE_RECIPE_PATH="$H/recipes" GOOSE_SHIM_CALLS="$c/goose.calls" \
+  SHIM_PUSH_REPO="$NPF/wt" GIT_SHIM_PUSHES="$c/pushes" \
+  bash -euo pipefail -c 'source "$1"; source "$2"' _ "$HLIB" \
+    "$H/s-fr036.sh" >/dev/null 2>"$c/err" || fr036_rc=$?
+(( fr036_rc != 0 )) \
+  || fail "FR-036 a killed writer that pushed nothing must still fail"; ok
+# The class is untouched: FR-036 changes what the incident SAYS, never
+# the classification the ladder acted on.
+head -1 "$c/fallback.log" | cut -f4 | grep -qx timeout \
+  || fail "FR-036 the class changed: $(cut -f4 "$c/fallback.log")"; ok
+fr036_detail() { awk -F'\t' '$3=="model" && $5=="timeout"{print $6}' \
+  "$c/incidents.log"; }
+strand_sha=$(git -C "$NPF/wt" rev-parse --short HEAD)
+fr036_detail | grep -qF "$strand_sha" \
+  || fail "FR-036 the incident does not name the stranded commit \
+$strand_sha: $(fr036_detail)"; ok
+fr036_detail | grep -q 'never pushed' \
+  || fail "FR-036 the incident does not say it was never pushed: \
+$(fr036_detail)"; ok
+fr036_detail | grep -q 'Ran into this error' \
+  && fail "FR-036 the incident kept the generic error tail"; ok
+[[ ! -s "$c/pushes" ]] \
+  || fail "FR-036 goose_run wrote to origin: $(cat "$c/pushes")"; ok
+# ...and the commit is exactly where the writer left it.
+[[ $(git -C "$NPF/origin" rev-parse refs/heads/feat/strand) \
+   == "$strand_before" ]] \
+  || fail "FR-036 the stranded commit reached origin"; ok
+command rm -f "$H/bin/git"
+# Back to a plain recording shim for everything below.
+cat > "$H/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+echo "goose is ready"
+exit "${GOOSE_SHIM_EXIT:-0}"
+EOF
+chmod +x "$H/bin/goose"
+
 # --- FR-007: per-role --max-turns -------------------------------------
 cat > "$H/s-fr007.sh" <<'EOF'
 # v1.0.2 added the two authoring floors: spec-write 40 and

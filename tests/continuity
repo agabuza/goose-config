@@ -215,11 +215,26 @@ done
 # ENS-GSP-CONT-001 FR-024: GOOSE_NO_PUSH=1 answers `ok` and makes no
 # commit, which is the one way to reach "every rung failed the `push`
 # post-condition" - the gap FR-024 closes in `fix)` - from a fixture.
+# ENS-GSP-HARD-001 FR-035 gave `impl` the same post-condition, for the
+# same reason and with the same call-site shape (the implementer runs
+# inside a worktree on the branch it is building), so it answers the
+# same way here - except that a NEW commit would move the branch off
+# the one head the FR-034 documents below are all about. GOOSE_PUSH_TO
+# names a commit that already exists instead: the ref still moves, so
+# the post-condition is met, and where it moves to is a sha the fixture
+# named rather than one the shim minted.
 for a in "$@"; do
-  if [[ $a == */pr-fix.yaml && ${GOOSE_NO_PUSH:-0} != 1 ]]; then
-    git commit --allow-empty -qm "fixture fix" >/dev/null 2>&1
-    git push -q origin "HEAD:$(git symbolic-ref --short HEAD)" \
-      >/dev/null 2>&1
+  if [[ ( $a == */pr-fix.yaml || $a == */impl.yaml ) \
+        && ${GOOSE_NO_PUSH:-0} != 1 ]]; then
+    if [[ -n ${GOOSE_PUSH_TO:-} ]]; then
+      git push -q origin \
+        "$GOOSE_PUSH_TO:refs/heads/$(git symbolic-ref --short HEAD)" \
+        >/dev/null 2>&1
+    else
+      git commit --allow-empty -qm "fixture fix" >/dev/null 2>&1
+      git push -q origin "HEAD:$(git symbolic-ref --short HEAD)" \
+        >/dev/null 2>&1
+    fi
     break
   fi
 done
@@ -3219,8 +3234,18 @@ Yes - ENS-FIXTURE-001 governs this unit.
 step 5 - implement; the document is agreed and needs no amendment.
 EOF
 export GH_PR_NUMBER=7
+# ENS-GSP-HARD-001 FR-035: step 5's implementer is a `push` recipe now,
+# so goose_run will not trust its `ok` until feat/fixture has MOVED -
+# and every assertion below is about the ONE head this file pinned the
+# branch and refs/pull/7/head to. Both hold at once by starting each
+# case with the branch one commit behind that head and letting the
+# implementer's push carry it back onto it: the ref moves, and where it
+# lands is still $CG_HEAD. GOOSE_PUSH_TO is what tells the shim to push
+# that commit rather than mint one of its own.
+export GOOSE_PUSH_TO="$PR_HEAD"
 for cgo in refuse pending clear unknown; do
   cgc="$K/c-fr034-feature-$cgo"; newcache "$cgc"
+  git -C "$FR/seed" push -q -f origin "$PR_HEAD^:refs/heads/feat/fixture"
   GSP_FEATURE_LOCAL_ROUTE=1 GOOSE_SAY="$K/cg-route.txt" \
     GH_CHECKS_JSON=$(cgstub "$cgo") \
     gspq "$cgc" feature specs/FIXTURE_SPECIFICATION.md \
@@ -3238,7 +3263,13 @@ $(tail -20 "$cgc/out")"
 $(tail -20 "$cgc/out")"
   fi
 done
-unset GH_PR_NUMBER
+unset GH_PR_NUMBER GOOSE_PUSH_TO
+# ...and the branch the implementer pushed is back on the PR head every
+# assertion above reads, which is what made those assertions the gate's
+# and not the fixture's.
+[[ $(git -C "$FR/main" ls-remote origin refs/heads/feat/fixture \
+     | cut -f1) == "$CG_HEAD" ]] \
+  || fail "FR-034 feature left the branch off the PR head"
 ok
 # The refuse fixture names the failing conclusion in the completion
 # line's place - the gate acting on `feature`'s own text, the same way

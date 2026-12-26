@@ -6,6 +6,9 @@
 | #259 | fix(gsp): storefront checkout and review worktrees default to the Linux filesystem | fix/storefront-linux-filesystem-paths |
 | #304 | Adopt ENS-GSP-PUB-001 (v1.0.1): ADOPT and OD-002..007 accepted | spec/public-hygiene-adoption |
 | #327 | fix(gsp): keep a finished review's verdict when goose prints to stderr | fix/verdict-post-condition-clean-stdout |
-| #347 | feat(gsp): ENS-GSP-HARD-001 FR-034/FR-035/FR-036 — a killed role that finished first (#295, #175) | feat/gsp-hardening-phase0-pr346 |
-| #362 | feat(gsp): bound the no-verdict retry (ENS-GSP-LADR-001 FR-013/FR-014/FR-015, issue #231) | feat/gsp-ladder-correctness-pr355 |
 | #363 | ENS-GSP-CORPUS-001 v1.0.12: build-pr takes a specification id | spec/build-pr-takes-spec-id |
+| #365 | feat(iso): ENS-GSP-ISO-001 FR-002 — the lane-config credential link is race-safe (#340) | feat/gsp-lane-isolation-pr361 |
+| #366 | Implement ENS-GSP-SKEPTIC-001 FR-034: the fix brief carries every surviving point (#350) | feat/gsp-skeptic-lane-pr359 |
+| #368 | Amend ENS-GSP-GATES-001 FR-022: merge base on PR runs (#367) | spec/actions-gate-has-merge-base |
+| #370 | Amend ENS-GSP-PROV-001 v1.0.9: gsp clean sweeps gsp-index-test.* dirs | spec/clean-sweeps-suite-work-dirs |
+| #371 | feat(gates): ENS-GSP-GATES-001 FR-022 — the gate checks out full history, so a PR run has a merge base (#367) | feat/gsp-configurable-gates-pr368 |
