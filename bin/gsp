@@ -3575,7 +3575,13 @@ goose_run() {
       # still has to prove the artifact landed - checked per rung, here,
       # before the ladder trusts it, not after goose_run has already
       # returned 0.
-      local post_detail=""
+      # FR-013: the per-attempt fact that THIS attempt's `transient` came
+      # from the verdict post-condition and not from anything in the
+      # text. Reset HERE, beside post_detail's own reset and after
+      # classify_out has returned, so a value left by the previous
+      # attempt - or by a different rung's recipe - can never carry the
+      # tighter bound onto an attempt the verdict check did not demote.
+      local post_detail="" post_verdict_demoted=0
       if [[ $cls == ok && $post_kind == verdict ]]; then
         # ENS-GSP-VERD-001 FR-009: pr-review/spec-review/spec-verify no
         # longer write a "## Verdict" heading themselves once
@@ -3588,7 +3594,22 @@ goose_run() {
            && { [[ -z ${VERDICT_LIB:-} || ! -r ${VERDICT_LIB:-} ]] \
                 || ! python3 "$VERDICT_LIB" extract "$raw" \
                      >/dev/null 2>&1; }; then
-          cls=transient; post_detail="post-condition unmet: no verdict"
+          cls=transient; post_verdict_demoted=1
+          post_detail="post-condition unmet: no verdict"
+          # FR-014: `gsp-verdict reasons` exists to say WHAT was wrong
+          # with the capture, not merely that nothing valid was found,
+          # and it has never been called from here - so 92 incidents in
+          # one month recorded the same six words. Same guard and same
+          # $raw as the `extract` call just above, and best-effort: an
+          # unreadable VERDICT_LIB, a failing command or an empty stdout
+          # all leave the fixed phrase exactly as it was.
+          if [[ -n ${VERDICT_LIB:-} && -r ${VERDICT_LIB:-} ]]; then
+            local _vwhy
+            _vwhy=$(python3 "$VERDICT_LIB" reasons "$raw" 2>/dev/null \
+                      | awk 'NF { printf "%s%s", s, $0; s="; " }') || true
+            [[ -n $_vwhy ]] \
+              && post_detail="post-condition unmet: no verdict: $_vwhy"
+          fi
         fi
       elif [[ $post_kind == push ]]; then
         # FR-004/FR-006 (#175, #209 item 2). One push post-condition,
@@ -3697,7 +3718,14 @@ goose_run() {
       # cannot land changes no classification, no path and no return.
       _alog=""
       if [[ $cls != ok ]]; then
-        _alog="$CACHE/attempt-$GSP_RUN_ID-$_att.log"
+        # FR-015: the recipe is a field of the name. Two goose_run calls
+        # inside one top-level invocation share $GSP_RUN_ID and each
+        # restarts $_att at 1, so without it a later role's log
+        # overwrote an earlier role's - the exact evidence FR-009
+        # exists to keep. FR-010's RE_ATTEMPT already tolerates it: its
+        # greedy `.*` lands on the rightmost pid and counter fields
+        # whatever sits ahead of them, and no recipe name is numeric.
+        _alog="$CACHE/attempt-$recipe-$GSP_RUN_ID-$_att.log"
         if ! ( umask 077
                tail -c "${GSP_ATTEMPT_LOG_BYTES:-8192}" "$raw" \
                  > "$_alog" ) 2>/dev/null; then
@@ -3805,15 +3833,32 @@ goose_run() {
           fi
           return 0 ;;
         transient)
-          if (( attempt <= tries )); then
+          # FR-013: a rung that produced no extractable verdict on the
+          # first retry is not showing new evidence it might produce one
+          # on the second - nothing about the prompt, the recipe or the
+          # provider changed between attempts, and 92 incidents in one
+          # month each spent ~6 minutes and ~360k tokens re-asking the
+          # identical unproductive question a third time. So a
+          # verdict-demoted attempt is bounded by GSP_NOVERDICT_RETRIES
+          # (default 1) instead of GSP_RETRIES. Selected from the flag
+          # the demotion itself set, never from post_detail's wording,
+          # so FR-014 stays free to reword that text. Every other route
+          # to `transient` - a phrase classify_out matched directly, or
+          # the push kind's own unmet check - leaves the flag 0 and
+          # reads `tries` exactly as before.
+          local _tr=$tries
+          if (( post_verdict_demoted )); then
+            _tr=${GSP_NOVERDICT_RETRIES:-1}
+          fi
+          if (( attempt <= _tr )); then
             back=$(( 15 * (1 << (attempt - 1)) ))
             note "$recipe on ${prov:-$r0_p}:" \
               "${post_detail:-upstream overloaded} - retrying in ${back}s" \
-              "(attempt $((attempt+1))/$((tries+1)))"
+              "(attempt $((attempt+1))/$((_tr+1)))"
             sleep "$back"; continue
           fi
           note "$recipe on ${prov:-$r0_p}:" \
-            "${post_detail:-still overloaded} after $((tries+1)) attempts"
+            "${post_detail:-still overloaded} after $((_tr+1)) attempts"
           # FR-029: once, after the LAST same-rung retry has failed. One
           # upstream episode is one consecutive failure, not GSP_RETRIES+1
           # of them, so the write sits here and not inside the retry.
@@ -13710,7 +13755,8 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            gate work dir (default 24); one whose .pid names a
                            live process is kept at any age
      GSP_ATTEMPT_LOG_BYTES=<n>     how much of a non-ok attempt's output is
-                           retained in $GSP_CACHE/attempt-<run>-<k>.log
+                           retained in
+                           $GSP_CACHE/attempt-<recipe>-<run>-<k>.log
                            (default 8192, the tail, mode 600)
      GSP_LOCAL_MAX_SECONDS=<n>     at or below this many seconds, an attempt
                            that never printed `goose is ready` and matched no
@@ -13733,6 +13779,14 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            spends no tokens; the probe is one tool-free turn.
      GSP_RETRIES=<n>       attempts per rung on a TRANSIENT error (default 2,
                            so 3 tries) with 15s/30s backoff.
+     GSP_NOVERDICT_RETRIES=<n>
+                           attempts per rung when the transient is the
+                           verdict post-condition finding no extractable
+                           verdict (default 1, so 2 tries). A rung that
+                           produced none on the first retry will not produce
+                           one on the second, and each re-ask costs about six
+                           minutes and 360k tokens. Every other transient
+                           cause still reads GSP_RETRIES
      GSP_NO_FALLBACK=1     one rung only - the recipe's own model. Use when you
                            are measuring a specific model, not shipping. It
                            cuts the LADDER; it does not cut the named reviewer

@@ -2026,7 +2026,8 @@ Three rules keep it honest:
 
 - **Once per episode.** `transient` retries the same rung `GSP_RETRIES`
   times; the write happens after the last of them has failed, so one
-  upstream episode is one consecutive failure.
+  upstream episode is one consecutive failure. The one exception is a
+  `transient` the *verdict post-condition* produced — see below.
 - **Half-open.** Once a rung's `until` has passed, the next attempt is
   let through whole. A success clears the entry; a failure takes the
   step *after* the one that expired, never back to 15m.
@@ -2083,12 +2084,13 @@ gone — 67 of 152 `model` incidents in that same window, and 19 of 19 of
 the `fail`-result ones.
 
 Every attempt that is not `ok` now keeps a capped copy at
-`~/.cache/gsp/attempt-<run-id>-<k>.log`, mode 600: the last
+`~/.cache/gsp/attempt-<recipe>-<run-id>-<k>.log`, mode 600: the last
 `GSP_ATTEMPT_LOG_BYTES` bytes (default 8192), because the end is where a
 failure's own words are. `<k>` counts attempts, not rungs, so a same-rung
-retry cannot overwrite the evidence a repeated failure is made of. An `ok`
-attempt keeps nothing, and the original capture is still deleted on
-return.
+retry cannot overwrite the evidence a repeated failure is made of, and the
+`<recipe>` field keeps two roles that share one run id from overwriting
+each other. An `ok` attempt keeps nothing, and the original capture is
+still deleted on return.
 
 `gsp clean --attempts` retires them on the same two-condition rule
 `--ledgers` already uses: older than `GSP_CLEAN_STALE_HOURS` (default 48)
@@ -2202,6 +2204,33 @@ one rung is the signal to **retier that role**, not to keep swapping.
 
     GSP_NO_FALLBACK=1    # one rung only — for measuring a model, not shipping
     GSP_RETRIES=<n>      # attempts per rung on a transient error (default 2)
+    GSP_NOVERDICT_RETRIES=<n>   # …but 1 when the cause is "no verdict"
+
+### A no-verdict rung is retried once, not twice (2026-12-26)
+
+A reviewer run that exits cleanly but leaves no `## Verdict` heading and
+no extractable envelope fails its post-condition, which demotes the rung
+to `transient` so the ladder can try the next provider. Until now that
+demotion also bought the full `GSP_RETRIES` budget: the identical,
+unproductive question was re-asked on the identical rung up to three
+times before any provider swap. Ninety-two incidents in one month went
+that way, each costing about six minutes and 360k tokens.
+
+A rung that produced no verdict on the first retry is not showing
+evidence it might produce one on the second — nothing about the prompt,
+the recipe or the provider changed between attempts. So that one cause
+is bounded by `GSP_NOVERDICT_RETRIES` (default 1, so two attempts) while
+every other transient cause keeps `GSP_RETRIES`. The bound is selected
+from the demotion itself, not from the message text: a network error on
+a `pr-review` attempt is classified `transient` by phrase and still gets
+the full budget, and so does the `push` kind's own unmet check.
+
+The incident row now also says *what* was wrong. When `VERDICT_LIB` is
+readable, `goose_run` asks `gsp-verdict reasons` about the same capture
+the extractor just read and appends its answer, so the detail field
+reads `post-condition unmet: no verdict: <reason>; <reason>` instead of
+the bare six words. It is best-effort — an unreadable library, a failing
+command or empty output all leave the fixed phrase exactly as it was.
 
 ### Granular review tiering (opt-in)
 

@@ -1135,9 +1135,10 @@ def build_stream(root, tag, now, jumps=(), superseded=()):
 
 
 def build_attempts(cache, pr, run_id, bad):
-    """FR-007: a `retro/ledger.tsv` row or an `attempt-<run-id>-<k>.log`
-    carrying the stream's run id, resolved from the pid while it exists
-    and from the run's PR column otherwise.
+    """FR-007: a `retro/ledger.tsv` row or an
+    `attempt-[<recipe>-]<run-id>-<k>.log` carrying the stream's run id,
+    resolved from the pid while it exists and from the run's PR column
+    otherwise.
     """
     out = []
     rows = None
@@ -1171,7 +1172,18 @@ def build_attempts(cache, pr, run_id, bad):
         match = ATTEMPT_FILE.match(name)
         if not match:
             continue
-        if run_id is None or match.group(1) != run_id:
+        if run_id is None:
+            continue
+        # ENS-GSP-LADR-001 FR-015 inserted the recipe as a field AHEAD
+        # of the run id, so the captured prefix is the bare run id on a
+        # name written before that change and `<recipe>-<run-id>` on one
+        # written after it. Both name the same stream, which is the only
+        # question this comparison asks; without the second test an
+        # amended name resolves to no stream at all and FR-007's attempt
+        # node disappears. The recipe stays unknown(): naming it is
+        # ENS-GSP-COCKPIT-001's own call, not a side effect of a rename.
+        prefix = match.group(1)
+        if prefix != run_id and not prefix.endswith("-" + run_id):
             continue
         out.append({
             "id": "attempt-%s" % match.group(2),
@@ -1182,7 +1194,7 @@ def build_attempts(cache, pr, run_id, bad):
             "class": unknown(),
             "exit": unknown(),
             "seconds": unknown(),
-            "run_id": val(match.group(1), REPORTED),
+            "run_id": val(run_id, REPORTED),
             "capture": val(name, REPORTED),
         })
     return out
