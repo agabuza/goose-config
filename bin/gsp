@@ -8,11 +8,11 @@
 set -euo pipefail
 
 REPO=${GSP_REPO:-agabuza/ensans-storefront}
-MAIN=${GSP_MAIN:-/mnt/c/Users/gabuz/projects/ensans-storefront}
+MAIN=${GSP_MAIN:-$HOME/work/repos/ensans-storefront}
 # One review clone per PR, so several reviews can run at once without fighting
 # over a shared checkout. Independent clones, not worktrees: a worktree shares
 # the main repo's remotes, and the push guard must apply to the reviewer only.
-REVIEWS=${GSP_REVIEWS:-/mnt/c/Users/gabuz/projects/ensans-prs}
+REVIEWS=${GSP_REVIEWS:-$HOME/work/ensans-prs}
 CACHE=${GSP_CACHE:-$HOME/.cache/gsp}
 BASELINE_REF=${GSP_BASELINE_REF:-origin/dev}
 WORKTREES=${GSP_WORKTREES:-$(dirname "$MAIN")}
