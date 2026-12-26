@@ -257,7 +257,9 @@ def tmp_min_pct() -> int:
     return int(v) if v.isdigit() else 10
 
 
-def tmp_shortage(root: str, min_pct: int) -> tuple[bool, int | None, int | None]:
+def tmp_shortage(
+    root: str, min_pct: int
+) -> tuple[bool, int | None, int | None]:
     """(short, free-space %, free-inode %) for `root`'s mount.
 
     `short` is true when EITHER free percentage is at or below
