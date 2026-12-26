@@ -3,8 +3,8 @@
 **Specification ID:** ENS-GSP-LADR-001
 **Status:** `Proposed` — ENS-GSP-LADR-001-ADOPT is accepted, so
 implementation may begin once this specification merges.
-**Version:** 1.0.7
-**History:** see specs/changes/, newest v1.0.7
+**Version:** 1.0.8
+**History:** see specs/changes/, newest v1.0.8
 **Date:** 2026-10-01
 **Owners:** agabuza (adoption and implementation-PR merge)
 **Governing and related specifications:** ENS-SDS-001; ENS-WORKFLOW-001;
@@ -779,18 +779,38 @@ provider changed between attempts.
 **ENS-GSP-LADR-001-FR-013.** Inside the `transient)` arm (bin/gsp:3808,
 `if (( attempt <= tries )); then`), the attempt counter is compared
 against `${GSP_NOVERDICT_RETRIES:-1}` instead of `tries`
-(`${GSP_RETRIES:-2}`, bin/gsp:3226) for exactly the attempt whose
-`post_detail` (FR-004) is `post-condition unmet: no verdict`, or starts
-with `post-condition unmet: no verdict: ` (FR-014's `$reasons` suffix),
-set by the `verdict`-kind check (bin/gsp:3591). Every other
-transient cause reads `tries` exactly as today, `GSP_RETRIES` unchanged
-for all of them — explicitly including the `push`-kind post-condition's
-own `post_detail`, `post-condition unmet: no push to $post_ref`
-(bin/gsp:3635), which this requirement does not touch, and a generic
-transient phrase with no `post_detail` at all. The same `attempt` counter
-FR-002 already uses decides both bounds; this requirement changes only
-which bound a no-verdict attempt is compared against. The retry message
-and the circuit-record call already in that arm (bin/gsp:3809-3821) are
+(`${GSP_RETRIES:-2}`, bin/gsp:3226) when, and only when, a new
+per-attempt flag, `post_verdict_demoted`, is `1`. The `verdict`-kind
+post-condition check (bin/gsp:3579-3592) sets `post_verdict_demoted=1`
+in the same branch, and at the same point, it already sets `post_detail`
+(bin/gsp:3591) — carrying the fact that it was *this* check, not any
+phrase in the text it wrote, that turned an `ok` classification into
+`transient`. The flag MUST be reset to `0` at the top of every attempt,
+before `classify_out` runs — the same per-attempt lifecycle `post_detail`
+already has — so a value left over from a previous attempt, or from a
+different rung's recipe, can never misapply the tighter bound to an
+attempt the verdict check did not just demote. No other path to a
+`transient` classification ever sets it, so it stays `0` for all of
+them: a generic transient phrase `classify_out` itself matches directly
+(FR-001's phrase sets, checked before the post-condition check ever
+runs, since that check only runs on a `cls == ok` result, FR-004); and
+the `push`-kind post-condition's own unmet check (bin/gsp:3635), which
+this requirement does not touch. This also covers a `verdict`-role
+recipe (`post_condition_for` returns `verdict`) whose attempt is
+classified `transient` for a reason other than the post-condition — a
+network error on a `pr-review` attempt, say: `classify_out` returns
+`transient` directly, the post-condition check never runs because `cls`
+was never `ok`, and `post_verdict_demoted` stays `0`, so that attempt
+still reads `tries`, `GSP_RETRIES` unchanged. The recipe's role alone
+therefore decides nothing; only the fact that *this* attempt was just
+demoted by the verdict check does. The same `attempt` counter FR-002
+already uses decides both bounds; this requirement changes only which
+bound an attempt is compared against, and does so by reading a fact the
+demotion already holds rather than re-deriving it from `post_detail`'s
+own text — FR-014 remains free to reword that text, or its `$reasons`
+suffix, without this requirement ever needing a matching edit, since
+nothing here inspects the string. The retry message and the
+circuit-record call already in that arm (bin/gsp:3809-3821) are
 unchanged in every other respect except that the message's own attempt
 count (`$((tries+1))`, bin/gsp:3812,3816) reads the same bound the
 comparison just used — never a mix of the two — so a no-verdict message
@@ -803,12 +823,25 @@ remains its own, separately-sized bound.
 default 2: rung 0's stub exits 0 every attempt with ordinary text and no
 `## Verdict` heading (the markdown path), rung 1's stub succeeds with one.
 Asserts exactly 2 attempts against rung 0 — both classified `transient`
-with `post_detail` `post-condition unmet: no verdict`, the first retried
-and the second not — before rung 1 is tried once and returns `ok`; never
-the 3 attempts a generic transient cause still gets. A second fixture,
-same ladder, whose rung-0 stub instead prints `Network error: Could not
-connect` every attempt (status 0, no post-condition involved): asserts
-the unchanged 3-attempt behaviour before falling to rung 1.
+with `post_verdict_demoted=1`, the first retried and the second not —
+before rung 1 is tried once and returns `ok`; never the 3 attempts a
+generic transient cause still gets. This fixture is re-run once with
+`VERDICT_LIB` unset (`post_detail` the fixed phrase) and once with it
+pointed at a stub `reasons` command that prints arbitrary text (FR-014's
+suffix): both runs assert the identical 2-attempt bound, proving the
+gate does not depend on the wording `post_detail` carries. A second
+fixture, same ladder and the same `verdict`-role recipe (`pr-review`),
+whose rung-0 stub instead prints `Network error: Could not connect`
+every attempt (status 0): `classify_out` returns `transient` directly,
+so the post-condition check never runs. Asserts the unchanged 3-attempt
+behaviour before falling to rung 1, and `post_verdict_demoted` unset
+(`0`) on every attempt — proving a `verdict`-role recipe that is
+transient for a reason other than the post-condition still gets the
+full `GSP_RETRIES` budget. A third fixture: rung 0, same recipe, whose
+stub prints a quota phrase every attempt (status 0) — classified
+`quota` by FR-001, so neither the post-condition check nor the
+`transient)` arm is ever reached: asserts the existing `quota`-arm
+behaviour, unaffected by this requirement.
 
 **ENS-GSP-LADR-001-FR-014.** When the `verdict`-kind post-condition
 (bin/gsp:3579-3592) finds the post-condition unmet, and only when
