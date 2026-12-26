@@ -42,6 +42,16 @@ jobs:
       # in §2 were green on the branch that introduced them and red
       # only on the merge.
       - uses: actions/checkout@v4
+        with:
+          # FR-022 (v1.0.18, issue #367): the whole history, the shape
+          # state.yml's own checkout carries. A name that resolves is
+          # not shared history: at the default fetch-depth: 1 the step
+          # below landed both names on a commit sharing no ancestor
+          # with HEAD, and tests/skeptic's `git diff "$SKBASE...HEAD"`
+          # died `no merge base`, exit 128, on every pull_request run.
+          # Full history alone still does not resolve bare `main`
+          # (below), so both are here.
+          fetch-depth: 0
 
       # FR-022 (v1.0.16, issue #296): the ref a base-comparing check in
       # the suite resolves against is not one name - tests/asbuilt
@@ -67,6 +77,24 @@ jobs:
           # names resolve here, or the step fails naming the one that
           # does not - never the suite skipping a comparison silently.
           git rev-parse origin/main refs/heads/main
+          # FR-022 (v1.0.18, issue #367): a name that resolves is
+          # not a merge base. On a pull_request run both refs must
+          # share history with HEAD, and this step says so naming
+          # them, rather than leave it to whichever base-comparing
+          # check runs first and its own fatal git error. A push to
+          # main needs none: HEAD there already is main.
+          if [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then
+            nobase=
+            git merge-base origin/main HEAD >/dev/null 2>&1 \
+              || nobase="$nobase origin/main"
+            git merge-base main HEAD >/dev/null 2>&1 \
+              || nobase="$nobase main"
+            if [ -n "$nobase" ]; then
+              echo "no merge base with HEAD for:$nobase" >&2
+              echo "the checkout must carry fetch-depth: 0" >&2
+              exit 1
+            fi
+          fi
 
       # Several suites drive gsp under `env -i` with a fixture HOME, which
       # drops tests/run's GIT_CONFIG_* pin; git then derives an identity
