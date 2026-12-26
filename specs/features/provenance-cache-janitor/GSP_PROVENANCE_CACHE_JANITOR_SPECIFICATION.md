@@ -843,9 +843,9 @@ still reported with its own line on a second `gsp doctor` call.
 | ID | Requirement |
 |---|---|
 | **FR-024** | `gsp clean --test-tmp` sweeps `gsp-index-test.*` dirs. |
-| **FR-025** | A `.pid` sibling is the liveness marker; age is the second test. |
-| **FR-026** | `gsp clean` always runs it; a low-space/inode run drops the age floor. |
-| **FR-027** | Still short after the sweep: name the directory, say so plainly. |
+| **FR-025** | A `.pid` sibling marks liveness; age is the second test. |
+| **FR-026** | `gsp clean` always runs it; low space drops the age floor. |
+| **FR-027** | Still short after the sweep: name the dir, say so plainly. |
 | **FR-028** | A directory that cannot be fully removed is reported once. |
 
 **FR-024.** `bin/gsp`'s `clean)` flag branch (FR-010) gains one more
@@ -928,8 +928,8 @@ directory present asserts it is removed anyway (age floor dropped). A
 third fixture asserts `libexec/gsp-clean`'s test double records no
 call reaching any `gates)`/`baseline)`/`run_gates` code path. A
 fourth fixture with an old unowned directory asserts `gsp clean
---locks --dry-run` removes nothing and the directory is still
-present afterward.
+--locks --dry-run` removes nothing, prints its own `would remove`
+line to stderr, and leaves the directory present afterward.
 
 **FR-027.** After the sweep (FR-024-FR-026), `libexec/gsp-clean`
 re-reads the same free-space/free-inode percentages. If either is
