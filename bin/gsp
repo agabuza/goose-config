@@ -3662,9 +3662,10 @@ goose_run() {
                        && $_strand_head != "$post_before" ]] \
                  && ! git merge-base --is-ancestor \
                         "$_strand_head" "$post_before" 2>/dev/null; then
-                _strand_short=$(git rev-parse --short \
-                                  "$_strand_head" 2>/dev/null) \
-                  || _strand_short=${_strand_head:0:8}
+                # No fallback: $_strand_head is the sha `git rev-parse
+                # --verify -q HEAD` just resolved above, so abbreviating
+                # it in the same repo has no reachable failure mode.
+                _strand_short=$(git rev-parse --short "$_strand_head")
                 post_detail="killed with work unpushed:"
                 post_detail+=" commit $_strand_short is in the worktree"
                 post_detail+=" $PWD and is not contained in"
