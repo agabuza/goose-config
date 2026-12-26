@@ -223,6 +223,20 @@ for a in "$@"; do
     break
   fi
 done
+# ENS-GSP-CONT-001 FR-015/FR-033 (v1.0.25, issue #179): `specloop` halts
+# its author iteration unless the branch actually moved, so a fixture
+# that has to run TWO iterations inside one invocation needs the spec
+# author to push exactly as the fixer above does. Opt-in through
+# GOOSE_SPEC_PUSH, so every case written before this one still sees the
+# author that commits nothing (tests/calibration relies on that halt).
+for a in "$@"; do
+  if [[ $a == */spec-author.yaml && ${GOOSE_SPEC_PUSH:-0} == 1 ]]; then
+    git commit --allow-empty -qm "fixture spec author" >/dev/null 2>&1
+    git push -q origin "HEAD:$(git symbolic-ref --short HEAD)" \
+      >/dev/null 2>&1
+    break
+  fi
+done
 exit 0
 EOF
 # `pnpm exec vitest --version` answers, so the review clone's dependency
@@ -964,6 +978,7 @@ gspr() {
       GH_BODY="${GH_BODY:-fixture body}" \
       GSP_NO_POST="${GSP_NO_POST:-1}" GSP_TRANSPARENT=1 \
       GSP_NO_FALLBACK=1 \
+      GOOSE_SPEC_PUSH="${GOOSE_SPEC_PUSH:-0}" \
       GOOSE_SAY="${GOOSE_SAY:-$K/verdict.txt}" \
       GOOSE_SAY_JSON="${GOOSE_SAY_JSON:-$K/verdict-json.txt}" \
       GOOSE_ARGV="$cache/goose.argv" \
@@ -3756,6 +3771,228 @@ gspq "$K/c-fr025" review --help >/dev/null 2>&1 || rc=$?
 rc=0
 gspq "$K/c-fr025" review notanumber >/dev/null 2>&1 || rc=$?
 [[ $rc -eq 1 ]] || fail "FR-025 a usage error exited $rc, want 1"; ok
+
+# --- FR-015/FR-033: specloop's own CLI reaches round_cap_args --------
+# v1.0.25/v1.0.26, issue #179. `specloop)` recognised only `--reopen`;
+# every other token - the two round-cap pairs among them - fell through
+# its catch-all into the `[[ $# -eq 1 ]]` usage check two lines later,
+# so the flags `loop` has always taken were a usage error here. The
+# closure names two surfaces (the argument loop, and the usage text on
+# both the top-level map entry and the arm's own `die`) and one scope:
+# `specloop` never calls `case_round_cap` itself, it spawns a fresh
+# `review` grandchild per iteration, so a two-author-iteration
+# invocation leaves one row per grandchild, each filed under
+# `review pr#7` and never under `specloop pr#7`.
+
+# Surface 1: `gsp specloop --help`, which prints SUBCMD_USAGE's entry.
+SLH=$(gspq "$K/c-fr025" specloop --help 2>&1) \
+  || fail "FR-015 gsp specloop --help failed: $SLH"
+grep -qF -- '--round-cap <n> --round-cap-reason "<text>"' <<<"$SLH" \
+  || fail "FR-015 specloop --help does not name the pair: $SLH"; ok
+grep -qF -- '--round-cap-grant <n> --round-cap-grant-reason "<text>"' \
+  <<<"$SLH" \
+  || fail "FR-033 specloop --help does not name the grant pair: $SLH"; ok
+# Surface 2: the arm's own `die`, reached by a second positional - an
+# argument that is not a PR number stops one line earlier, at need_pr.
+rc=0; SLD=$(gspq "$K/c-fr025" specloop 7 extra 2>&1) || rc=$?
+[[ $rc -eq 1 ]] \
+  || fail "FR-015 the specloop usage error exited $rc, want 1"; ok
+grep -qF -- '--round-cap <n> --round-cap-reason' <<<"$SLD" \
+  || fail "FR-015 the specloop usage error omits the pair: $SLD"; ok
+grep -qF -- '--round-cap-grant <n> --round-cap-grant-reason' <<<"$SLD" \
+  || fail "FR-033 the specloop usage error omits the grant pair: $SLD"; ok
+# ...and neither pair reaches that check any more: round_cap_args runs
+# in specloop's OWN process, ahead of need_pr and of any grandchild.
+for _p in --round-cap --round-cap-reason --round-cap-grant \
+          --round-cap-grant-reason; do
+  rc=0; SLD=$(gspq "$K/c-fr025" specloop 7 "$_p" 2>&1) || rc=$?
+  [[ $rc -eq 1 ]] || fail "FR-015 a valueless $_p on specloop exited $rc"
+  grep -qF -- "$_p needs" <<<"$SLD" \
+    || fail "FR-015 round_cap_args never ran in specloop's own process \
+for $_p: $SLD"
+done; unset _p; ok
+
+# The behaviour, over the fixture PR. One shared worktree on the PR
+# branch, resolved the way `worktree_for_pr` resolves it (by branch over
+# $MAIN's whole worktree list) rather than by path, so these cases reuse
+# whichever one is already checked out instead of failing to add a
+# second on the same branch.
+slwt() {   # slwt -> the worktree path on feat/fixture, created if absent
+  local w
+  w=$(git -C "$FR/main" worktree list --porcelain \
+      | awk '/^worktree /{p=$2}
+             /^branch refs\/heads\/feat\/fixture$/{print p}' | head -1)
+  if [[ -z $w ]]; then
+    w="$K/sl-wt"
+    git -C "$FR/main" worktree add -q "$w" feat/fixture >/dev/null 2>&1 \
+      || git -C "$FR/main" worktree add -q "$w" -b feat/fixture \
+           origin/feat/fixture >/dev/null 2>&1
+  fi
+  printf '%s\n' "$w"
+}
+# The spec author pushes from that tree, so it has to start level with
+# the branch tip or the push is a non-fast-forward and `specloop` halts
+# on "the author made no commit" - a different requirement's failure.
+slreset() {
+  local w; w=$(slwt)
+  [[ -n $w ]] || fail "FR-015 no worktree on the fixture PR branch"
+  git -C "$w" fetch -q origin feat/fixture >/dev/null 2>&1 || true
+  git -C "$w" reset -q --hard FETCH_HEAD >/dev/null 2>&1 || true
+}
+# The reviewer's answer for every round below: NOT READY - recipes/spec-
+# review.yaml's own enum, not pr-review's `ISSUES: N` - so the loop keeps
+# going instead of acknowledging READY on its first grandchild.
+printf '%s\n' "goose is ready" > "$K/sl-issues.txt"
+python3 -c '
+import json
+print(json.dumps({
+    "schema_version": "1.0", "verdict": "NOT READY", "blocking_count": 1,
+    "findings": [{"id": "F1", "severity": "BLOCKER",
+                  "summary": "a finding this spec round carries over",
+                  "file": "specs/FIXTURE_SPECIFICATION.md", "line": 7,
+                  "clause": "FR-015", "fix": "state it plainly."}],
+    "decisions": [], "coverage": []}))
+' >> "$K/sl-issues.txt"
+# slround <cache> <n> : a non-READY round already on file, so the loop's
+# first author iteration has findings to address.
+slround() {
+  round "$1" 7 "$2" <<EOF
+## Verdict
+\`ISSUES: 1\`
+
+## Findings
+
+### F1 - BLOCKER - a finding this spec round carries over
+- **Where:** \`specs/FIXTURE_SPECIFICATION.md:7\`
+- **Rule:** FR-015
+- **What:** still open after round $2.
+EOF
+}
+# slrows <cache> <result> : round-cap rows of that result filed under the
+# grandchild's own subject.
+slrows() {
+  [[ -r "$1/incidents.log" ]] || { echo 0; return; }
+  awk -F'\t' -v r="$2" \
+    '$3 == "round-cap" && $5 == r && $4 == "review pr#7"' \
+    "$1/incidents.log" | grep -c . || true
+}
+export GH_FILES=specs/FIXTURE_SPECIFICATION.md
+
+# An unreasoned raise is refused before any goose_run, exactly as it is
+# on `review`'s own invocation. Driven from a `review`-phase checkpoint
+# so the grandchild is the first thing the loop spends anything on -
+# from `author` the refusal would land after an author call, which is
+# the one fact this case is about.
+c15i="$K/c-fr015i"; newcache "$c15i"; slreset
+printf 'phase=review\nround=0\nsha=\niteration=0\nupdated=x\n' \
+  > "$c15i/specloop-pr7.state"
+rc=0
+GSP_SPECLOOP_MAX=1 GOOSE_SAY_JSON="$K/sl-issues.txt" \
+  gspq "$c15i" specloop 7 --round-cap 6 >"$c15i/out" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] \
+  || fail "FR-015 specloop accepted an unreasoned --round-cap"; ok
+grep -q '§2.3' "$c15i/out" \
+  || fail "FR-015 specloop's refusal does not name §2.3: \
+$(tail -25 "$c15i/out")"; ok
+grep -q 'stated reason' "$c15i/out" \
+  || fail "FR-015 specloop's refusal does not say a reason is needed"; ok
+[[ ! -e "$c15i/goose.argv" ]] \
+  || fail "FR-015 specloop's unreasoned raise still reached goose_run"; ok
+[[ $(capcount "$c15i") -eq 0 ]] \
+  || fail "FR-015 specloop logged a REFUSED raise as an override"; ok
+
+# The same raise WITH a reason governs specloop's success path too: two
+# author iterations inside one invocation, two `review` grandchildren,
+# and one override row per grandchild - filed under `review pr#7`, not
+# under the single `specloop pr#7` row `loop` leaves, because specloop's
+# own process never calls case_round_cap and so never holds the
+# GSP_ROUND_CAP_LOGGED sentinel that keeps a child quiet (§4.4).
+c15j="$K/c-fr015j"; newcache "$c15j"; slreset; slround "$c15j" 1
+rc=0
+GSP_SPECLOOP_MAX=2 GOOSE_SPEC_PUSH=1 GOOSE_SAY_JSON="$K/sl-issues.txt" \
+  gspq "$c15j" specloop 7 --round-cap 6 \
+    --round-cap-reason "owner: release blocker" >"$c15j/out" 2>&1 || rc=$?
+# GSP_SPECLOOP_MAX=2 halts (exit 2) once the third iteration's findings
+# are in hand, which is what bounds "two author iterations" here.
+[[ $rc -eq 2 ]] \
+  || fail "FR-015 the reasoned specloop exited $rc, want 2: \
+$(tail -30 "$c15j/out")"; ok
+[[ -r "$c15j/pr7-round2.md" && -r "$c15j/pr7-round3.md" ]] \
+  || fail "FR-015 specloop's two grandchild rounds did not both run: \
+$(ls "$c15j")"; ok
+[[ $(grep -c 'spec-author' "$c15j/goose.argv") -ge 2 ]] \
+  || fail "FR-015 specloop ran fewer than two author iterations"; ok
+[[ $(capcount "$c15j") -eq 2 ]] \
+  || fail "FR-015 want 2 round-cap rows from specloop, got \
+$(capcount "$c15j")"; ok
+[[ $(slrows "$c15j" override) -eq 2 ]] \
+  || fail "FR-015 specloop's rows are not both filed under review pr#7: \
+$(awk -F'\t' '$3 == "round-cap"' "$c15j/incidents.log")"; ok
+grep -q 'specloop pr#7' "$c15j/incidents.log" \
+  && fail "FR-015 a round-cap row was filed under specloop's own name"; ok
+grep -q 'cap=6' "$c15j/incidents.log" \
+  || fail "FR-015 specloop's rows do not carry the flag's cap"; ok
+grep -q 'owner: release blocker' "$c15j/incidents.log" \
+  || fail "FR-015 specloop's rows do not carry the reason as given"; ok
+
+# FR-033's grant pair, through specloop, on a PR parked at FR-031's
+# stop. Four rounds against the default cap of 3 with one finding still
+# open parks it; the grant raises the cap by 2 each time the loop meets
+# the stop again, so both grandchild rounds proceed and each leaves one
+# convergence-grant row of its own.
+c33c="$K/c-fr033c"; newcache "$c33c"; slreset
+for _n in 1 2 3 4; do slround "$c33c" "$_n"; done; unset _n
+PATH="$K/bin:$PATH" GH_FAIL=1 kc "$c33c" 7 build --repo f/r >/dev/null 2>&1
+python3 - "$c33c/case/pr7.json" <<'PY' || fail "FR-033 specloop fixture"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert [f for f in d["findings"] if f["status"] in ("open", "refused")], d
+PY
+ok
+rc=0
+GSP_SPECLOOP_MAX=2 GOOSE_SPEC_PUSH=1 GOOSE_SAY_JSON="$K/sl-issues.txt" \
+  gspq "$c33c" specloop 7 --round-cap-grant 2 \
+    --round-cap-grant-reason "single-line typo fix" \
+    >"$c33c/out" 2>&1 || rc=$?
+[[ $rc -eq 2 ]] \
+  || fail "FR-033 the granted specloop exited $rc, want 2: \
+$(tail -30 "$c33c/out")"; ok
+[[ -r "$c33c/pr7-round5.md" && -r "$c33c/pr7-round6.md" ]] \
+  || fail "FR-033 specloop's granted rounds did not both run: \
+$(ls "$c33c")"; ok
+[[ $(grantcount "$c33c") -eq 2 ]] \
+  || fail "FR-033 want 2 convergence-grant rows from specloop, got \
+$(grantcount "$c33c")"; ok
+[[ $(slrows "$c33c" convergence-grant) -eq 2 ]] \
+  || fail "FR-033 specloop's grant rows are not filed under review pr#7: \
+$(awk -F'\t' '$3 == "round-cap"' "$c33c/incidents.log")"; ok
+grep -q 'cap=+2' "$c33c/incidents.log" \
+  || fail "FR-033 specloop's grant rows do not carry cap=+2"; ok
+grep -q 'single-line typo fix' "$c33c/incidents.log" \
+  || fail "FR-033 specloop's grant rows lose the reason as given"; ok
+[[ $(capcount "$c33c") -eq 0 ]] \
+  || fail "FR-033 specloop's grant was logged as FR-015's own override"; ok
+# A grant above the bound is refused in the grandchild, before any
+# goose_run of its own, exactly as it is on `review`'s own invocation.
+c33d="$K/c-fr033d"; newcache "$c33d"; slreset
+printf 'phase=review\nround=0\nsha=\niteration=0\nupdated=x\n' \
+  > "$c33d/specloop-pr7.state"
+for _n in 1 2 3 4; do slround "$c33d" "$_n"; done; unset _n
+PATH="$K/bin:$PATH" GH_FAIL=1 kc "$c33d" 7 build --repo f/r >/dev/null 2>&1
+rc=0
+GSP_SPECLOOP_MAX=1 GOOSE_SAY_JSON="$K/sl-issues.txt" \
+  gspq "$c33d" specloop 7 --round-cap-grant 3 \
+    --round-cap-grant-reason "single-line typo fix" \
+    >"$c33d/out" 2>&1 || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-033 specloop accepted a 3-round grant"; ok
+grep -q '1 to 2 rounds' "$c33d/out" \
+  || fail "FR-033 specloop's refusal does not state the bound: \
+$(tail -25 "$c33d/out")"; ok
+[[ ! -e "$c33d/goose.argv" ]] \
+  || fail "FR-033 specloop's refused grant still reached goose_run"; ok
+[[ $(grantcount "$c33d") -eq 0 ]] \
+  || fail "FR-033 specloop logged a refused grant"; ok
+unset GH_FILES
 
 # --- the acceptance conditions this suite can check itself (§7) ------
 # 6. every recipe this unit touches moved its version off main's value

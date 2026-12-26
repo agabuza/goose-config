@@ -197,7 +197,9 @@ declare -A SUBCMD_USAGE=(
   [loop]='usage: gsp loop <pr> [max-rounds] [--reopen "<reason>"]
      [--round-cap <n> --round-cap-reason "<text>"]   (cloud)
      Exit codes: see EXIT CODES in `gsp help` (FR-025).'
-  [specloop]='usage: gsp specloop <pr> [--reopen "<reason>"]   (cloud)
+  [specloop]='usage: gsp specloop <pr> [--reopen "<reason>"]
+     [--round-cap <n> --round-cap-reason "<text>"]
+     [--round-cap-grant <n> --round-cap-grant-reason "<text>"]   (cloud)
      Exit codes: see EXIT CODES in `gsp help` (FR-025).'
   [specreview]='usage: gsp specreview <pr> [focus]   (cloud)'
   [body]='usage: gsp body <spec-file> "<what>" <spec-pr> [gate-label]
@@ -13004,14 +13006,26 @@ specloop)
     esac
   done
   set -- "${sl_args[@]+"${sl_args[@]}"}"
+  # FR-015/FR-033 (issue #179): the same two round-cap pairs every other
+  # round driver already accepts, after --reopen has had its own say and
+  # before need_pr, exactly as `loop)` orders the two. Without this the
+  # flags fell through sl_args' catch-all into the usage check below.
+  round_cap_args "$@"; set -- "${ROUND_CAP_REST[@]+"${ROUND_CAP_REST[@]}"}"
   need_pr "${1:-}" specloop
   [[ $# -eq 1 ]] || die "usage: gsp specloop <pr> [--reopen \"<reason>\"]
+     [--round-cap <n> --round-cap-reason \"<text>\"]
+     [--round-cap-grant <n> --round-cap-grant-reason \"<text>\"]
 
   Fix -> review -> repeat on an open spec PR, until the reviewer says READY.
   Resumes automatically from its per-PR checkpoint. ENS-WORKFLOW-001 §2.3
   budgets three rounds per PR: GSP_SPECLOOP_MAX defaults to 3 (0 = unlimited,
   for an attended run only). --reopen \"<reason>\" retracts a READY
-  acknowledgement, posts the reason on the PR, and loops again."
+  acknowledgement, posts the reason on the PR, and loops again.
+  --round-cap <n> with --round-cap-reason \"<text>\" raises the per-PR
+  round cap with a stated reason (FR-015); --round-cap-grant <n> with
+  --round-cap-grant-reason \"<text>\" is the narrow grant past the
+  convergence stop (FR-033). Both reach the `review` round this loop
+  drives, exactly as they do on `gsp loop`."
   pr=$1; max=${GSP_SPECLOOP_MAX:-3}
   review_publication_ready "$pr" || die "review publication is incomplete; spec authoring stopped before any model call"
   [[ $max =~ ^[0-9]+$ ]] || die "GSP_SPECLOOP_MAX must be zero or a positive integer"
