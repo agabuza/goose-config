@@ -7,4 +7,14 @@
 | #304 | Adopt ENS-GSP-PUB-001 (v1.0.1): ADOPT and OD-002..007 accepted | spec/public-hygiene-adoption |
 | #327 | fix(gsp): keep a finished review's verdict when goose prints to stderr | fix/verdict-post-condition-clean-stdout |
 | #347 | feat(gsp): ENS-GSP-HARD-001 FR-034/FR-035/FR-036 — a killed role that finished first (#295, #175) | feat/gsp-hardening-phase0-pr346 |
-| #348 | feat(calib): FR-010 - a complete capped verdict stands, and no writer gets a zero-finding PARTIAL round | feat/gsp-calibrated-turn-caps-pr344 |
+| #352 | spec(cont): ENS-GSP-CONT-001 v1.0.25 — specloop's CLI closes issue #179 | spec/specloop-round-cap-specpr-file |
+| #353 | spec(freeze-guard): FR-029 — a labelled blocker naming a different unit does not contradict | spec/partly-in-force-status-is-buildable |
+| #354 | spec(gates): fetch the base ref the Actions gate's checks compare against | spec/actions-gate-fetches-base |
+| #355 | ENS-GSP-LADR-001: bound the no-verdict retry (issue #231) | spec/no-verdict-retried-once |
+| #356 | feat(gsp-freeze): ENS-GSP-FREEZE-001 FR-029 — a labelled blocker naming a different unit does not contradict (#253) | feat/gsp-spec-freeze-guard-pr353 |
+| #358 | Implement ENS-GSP-CONT-001 FR-015/FR-033: specloop's own round-cap CLI (#179) | feat/gsp-review-loop-continuity-pr352 |
+| #359 | spec(skeptic): FR-034's fix brief carries every surviving point | spec/slimmer-fix-briefs-every-point |
+| #360 | feat(gates): ENS-GSP-GATES-001 FR-022 — the gate fetches the base refs its checks compare against (#296) | feat/gsp-configurable-gates-pr354 |
+| #361 | ENS-GSP-ISO-001 v1.0.5: lane-config credential link is race-safe | spec/lane-config-link-is-race-safe |
+| #362 | feat(gsp): bound the no-verdict retry (ENS-GSP-LADR-001 FR-013/FR-014/FR-015, issue #231) | feat/gsp-ladder-correctness-pr355 |
+| #363 | ENS-GSP-CORPUS-001 v1.0.12: build-pr takes a specification id | spec/build-pr-takes-spec-id |
