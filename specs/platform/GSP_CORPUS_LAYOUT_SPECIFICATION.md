@@ -8,7 +8,7 @@ now answered, each in a `proposed` record that takes effect on merge
 of this PR, which the owner may still withhold (§0.5); neither still
 gates FR-007's implementing PR, which MAY begin once this
 specification merges.
-**Version:** 1.0.11
+**Version:** 1.0.12
 
 ## 0. Scope notes and open questions
 
@@ -419,7 +419,44 @@ one, and are left alone (§0.2).
 `specs/changes/` and in `tests/corpus` itself, which names the pattern
 it searches for.
 
-### 4.7 Implementing-PR hand-off
+### 4.7 build-pr's specification id
+
+| ID | Requirement |
+|---|---|
+| **FR-012** | An id selects which changed specification `build-pr` builds. |
+
+**FR-012.** `gsp build-pr <merged-spec-pr> ["focus"] [max-rounds] [--spec
+<id>]` resolves the governing specification to build from the merged PR's
+changed files; `governing_specs()`'s own filtering (§4.6's "none of those
+is the specification being built") is unchanged. When it finds exactly
+one, behaviour is as today and `--spec` is not needed. When it finds more
+than one, `--spec <id>` selects which is built; `<id>` is matched the way
+`gsp build`'s own `<spec name|id|path>` argument already resolves a
+specification — by file name, by Specification ID, or by path — against
+the PR's changed specifications only, never the rest of the corpus, and
+it MUST name one of them. Two cases refuse, and share one message rather
+than two separately worded ones: it names every changed specification
+found and the `--spec <id>` form that selects one, then states, for a
+multi-specification PR given no id, that none was given, or, for an id
+given that matches none of the changed specifications, which id was given
+and that it matched none of them. This id-selection is local to
+`build-pr`'s own candidate list; it does not route through
+ENS-GSP-SKEPTIC-001 FR-018's shared `resolve_source_spec_pr`, which
+answers a different question — an already-built implementation PR's
+governing specification, found after the fact — and keeps doing only
+that. Once a specification is selected, by either path, the build, the
+receipt and its link back to the specification PR proceed exactly as for
+a single-specification PR.
+*Acceptance:* `tests/corpus` adds a fixture PR changing two governing
+specifications and one changing three; each asserts that `build-pr` with
+no `--spec` refuses, naming every changed specification and the `--spec
+<id>` form; that `--spec <wrong-id>` refuses with the same message plus
+the given id and that it matched none; and that `--spec <right-id>`
+selects that specification and reaches the same receipt-writing path a
+single-specification PR reaches. The existing single-specification case
+is unchanged and still passes.
+
+### 4.8 Implementing-PR hand-off
 
 Every obligation this document places on the implementing PR's body:
 
@@ -501,4 +538,4 @@ This specification is satisfied when:
     with no `queue.columns` marker still gets the six-column render
     (FR-011).
 
-**History:** see specs/changes/, newest v1.0.11
+**History:** see specs/changes/, newest v1.0.12
