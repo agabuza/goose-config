@@ -5368,26 +5368,46 @@ skeptic_resolve() {   # skeptic_resolve <arm> <pr> <head>
   esac
   return 0
 }
-# FR-034: a code-mode SLIMMER. `gsp` takes the alternative itself - one
-# `gsp fix` round briefed from the Skeptic's own named alternative, and
-# review then continues as usual over that round's head (§5.8 case 2).
+# FR-034: a code-mode SLIMMER. `gsp` takes the alternatives itself -
+# one `gsp fix` round whose brief carries EVERY one of the Skeptic's
+# surviving points, one finding per point, each rendered from that
+# point's own `alternative` text, and review then continues as usual
+# over that round's head (§5.8 case 2).
+#
+# v1.3.11 (issue #350) is the plural: the brief used to be rendered
+# from the FIRST surviving point alone, so a verdict with three points
+# was answered `auto-slimmer` having taken one of them and silently
+# dropped two - the record claiming a resolution the round had not
+# made. One finding per point, and `auto-slimmer` is reported only for
+# a round briefed on, and taking, all of them.
 #
 # The EXCEPTION is the fix writer's call, not this function's: when
-# taking the alternative would break an acceptance criterion of the
-# governing specification - the merged specification being the owner's
-# own prior decision, which this unit does not reopen - it makes no
-# change and says so with the one marker below, and the record is
-# written `answered: auto-proceed` naming the criterion. The next review
-# round's `pr-review` is what checks that claim.
+# taking any ONE point's alternative would break an acceptance
+# criterion of the governing specification - the merged specification
+# being the owner's own prior decision, which this unit does not reopen
+# - it makes no change to ANY point and says so with the one marker
+# below, and the record is written `answered: auto-proceed` naming the
+# first such criterion. The round is all-or-nothing per round rather
+# than per finding: a partial take would leave the PR carrying some of
+# a verdict's points with no record of which, and the next review round
+# checks one named criterion, not a set. The next review round's
+# `pr-review` is what checks that claim.
 SKEPTIC_EXC_MARKER='SKEPTIC-ACCEPTANCE-EXCEPTION:'
 # FR-034: `fix` prints this once the writer is actually running, so a
 # caller reading the log tells a round that never started from one that
 # started and then failed.
 FIX_START_MARKER='GSP-FIX-WRITER-STARTED'
 skeptic_fix_round() {   # skeptic_fix_round <arm> <pr> <head>
-  local arm=$1 pr=$2 head=$3 alt brief log crit
-  alt=$(skeptic_rec alternative "$pr" "$head" 2>/dev/null) || alt=""
-  if [[ -z $alt ]]; then
+  local arm=$1 pr=$2 head=$3 brief log crit n i
+  local -a alts=()
+  # FR-034: every surviving point, in the verdict's own order. `record
+  # alternatives` prints one per LINE and collapses any whitespace
+  # inside each, so the line count IS the point count and `mapfile` can
+  # be trusted with it.
+  mapfile -t alts \
+    < <(skeptic_rec alternatives "$pr" "$head" 2>/dev/null) || true
+  n=${#alts[@]}
+  if [[ $n -eq 0 ]]; then
     # A SLIMMER with no surviving alternative cannot be taken, and code
     # never invents one (§5.5). It is a PROCEED the filter already
     # rewrote, so there is nothing here to resolve.
@@ -5407,27 +5427,39 @@ skeptic_fix_round() {   # skeptic_fix_round <arm> <pr> <head>
   brief="$CACHE/skeptic/pr$pr-${head:0:12}.skeptic-round0.md"
   mkdir -p "$CACHE/skeptic"
   {
-    printf '# The Skeptic named a slimmer alternative\n\n'
-    printf 'Take it. This is one bounded fix round, briefed from the\n'
-    printf 'Skeptic verdict on head %s (ENS-GSP-SKEPTIC-001 FR-034).\n\n' \
+    printf '# The Skeptic named %d slimmer alternative(s)\n\n' "$n"
+    printf 'Take them ALL. This is one bounded fix round, briefed from\n'
+    printf 'the Skeptic verdict on head %s (ENS-GSP-SKEPTIC-001\n' \
       "${head:0:12}"
+    printf 'FR-034), carrying one finding per surviving point.\n\n'
     # FR-034: the brief is a findings file `"$0" fix` accepts unchanged,
     # so it carries the `## Verdict` that arm's entry guard requires.
-    # One MAJOR survives below, so the value is a count, never `READY`.
-    printf '## Verdict\n\nISSUES: 1\n\n'
+    # Every MAJOR below survives, so the value is the POINT COUNT and
+    # never `READY` - and never a count short of the findings, which
+    # would leave a point looking already answered.
+    printf '## Verdict\n\nISSUES: %d\n\n' "$n"
     printf '## Findings\n\n'
-    printf '### F1 - MAJOR - Take the slimmer alternative\n'
-    printf -- '- **What:** %s\n' "$alt"
-    printf -- '- **Where:** the implementation on this PR\n\n'
-    printf 'If taking it would break an acceptance criterion of this\n'
-    printf "PR's governing specification, make NO change and print\n"
-    printf '`%s <criterion-id>` instead.\n' "$SKEPTIC_EXC_MARKER"
+    # One finding PER POINT, each carrying that point's own alternative
+    # under its own F-number, so the writer is told which point each
+    # change answers rather than reading several alternatives under one.
+    for ((i = 0; i < n; i++)); do
+      printf '### F%d - MAJOR - Take slimmer alternative %d of %d\n' \
+        "$((i + 1))" "$((i + 1))" "$n"
+      printf -- '- **What:** %s\n' "${alts[i]}"
+      printf -- '- **Where:** the implementation on this PR\n\n'
+    done
+    printf 'This round is ALL OR NOTHING. If taking any one of the\n'
+    printf 'findings above would break an acceptance criterion of this\n'
+    printf "PR's governing specification, make NO change for any of\n"
+    printf 'them - not even the ones that break nothing - and print\n'
+    printf '`%s <criterion-id>` instead, naming that one criterion.\n' \
+      "$SKEPTIC_EXC_MARKER"
     printf 'The merged specification is the owner'"'"'s own prior\n'
     printf 'decision and is not reopened here.\n'
   } > "$brief"
   log="$CACHE/skeptic/pr$pr-${head:0:12}.fix.log"
-  note "skeptic: taking #$pr's slimmer alternative in one automatic fix" \
-       "round (FR-034): $alt"
+  note "skeptic: taking #$pr's $n slimmer alternative(s) in one" \
+       "automatic fix round (FR-034): ${alts[*]}"
   if ! "$0" fix "$pr" "$brief" 2>&1 | tee "$log" >&2; then
     # §5.9: the resolution step itself did not complete. Transient, and
     # the next run of the same lane resumes it. The row is
@@ -5453,22 +5485,39 @@ skeptic_fix_round() {   # skeptic_fix_round <arm> <pr> <head>
   local sk_trim='s/^[^[:alnum:]]+//; s/[^[:alnum:]]+$//'
   if crit=$(sed -nE "$sk_exc" "$log" | head -1 | sed -E "$sk_trim") \
      && [[ -n $crit ]]; then
+    # All-or-nothing: the marker answers the WHOLE round, so no point
+    # was taken and no `auto-slimmer` is recorded for the ones the
+    # writer did not object to. One resolution per round, and this is
+    # it.
     skeptic_rec resolve "$pr" "$head" --answered auto-proceed \
       --detail "would break acceptance criterion $crit" >/dev/null
+    # The detail is the criterion id and NOTHING else: §9 reads this
+    # row to learn which criterion the next review round must check,
+    # and the point count the round carried is already on the brief and
+    # in the note below.
     incident skeptic-auto-proceed "$arm pr#$pr" auto-proceed \
       "criterion=$crit"
-    note "skeptic: taking #$pr's alternative would break acceptance" \
-         "criterion $crit, so it was not taken - the PR proceeds as" \
-         "specified and the next review round checks $crit (FR-034)"
+    note "skeptic: taking one of #$pr's $n alternative(s) would break" \
+         "acceptance criterion $crit, so none of them was taken - the" \
+         "round is all-or-nothing, the PR proceeds as specified and" \
+         "the next review round checks $crit (FR-034)"
     return 0
   fi
+  # FR-034: `auto-slimmer` is reported only for a round briefed on, and
+  # taking, EVERY point - so the record and the row each say how many
+  # the round carried, and a later reader can tell a one-point take
+  # from a three-point one without re-reading the verdict.
+  local newhead detail
+  newhead=$(current_head "$pr" 2>/dev/null) || newhead=""
+  detail="one automatic fix round over $n point(s),"
+  detail+=" head ${newhead:-unknown}"
   skeptic_rec resolve "$pr" "$head" --answered auto-slimmer \
-    --detail "one automatic fix round, head $(current_head "$pr" \
-      2>/dev/null || echo unknown)" >/dev/null
+    --detail "$detail" >/dev/null
   incident skeptic-auto-slimmer "$arm pr#$pr" auto-slimmer \
-    "head=${head:0:12}"
-  note "skeptic: #$pr's slimmer alternative was taken in one fix round" \
-       "- review continues over its head (FR-034, §5.8 case 2)"
+    "head=${head:0:12} points=$n"
+  note "skeptic: all $n of #$pr's slimmer alternative(s) were taken in" \
+       "one fix round - review continues over its head (FR-034," \
+       "§5.8 case 2)"
   return 0
 }
 # FR-035: a spec-mode SLIMMER. No automatic action is REQUIRED for the

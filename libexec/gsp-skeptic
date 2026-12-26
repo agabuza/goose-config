@@ -1288,20 +1288,37 @@ def cmd_record(a):
     # to hold open. Nothing writes or reads the flag; a record carrying
     # one from before this change still resolves, because
     # `planned_resolution` no longer looks at it.
-    if a.op == "alternative":
-        # FR-034: the text the one automatic `gsp fix` round's brief is
-        # rendered from - the first SURVIVING point's, never a dropped
-        # one, because a dropped point never reached the owner either.
+    if a.op == "alternatives":
+        # FR-034: the texts the one automatic `gsp fix` round's brief
+        # is rendered from - EVERY surviving point's, in the verdict's
+        # own order, never a dropped one, because a dropped point never
+        # reached the owner either. v1.3.11 made this the plural it is:
+        # the brief raises one finding per line printed here, so a
+        # caller that read only the first line would drop every point
+        # after it (issue #350).
+        #
+        # One point per LINE, which is why the text is whitespace-
+        # collapsed rather than merely stripped: an `alternative` is
+        # capped at MAX_POINT_WORDS words but nothing forbids a newline
+        # inside it, and one newline would otherwise read downstream as
+        # a point that does not exist.
+        #
+        # A surviving point whose `alternative` is empty has nothing to
+        # take and is skipped rather than printed blank - exit 1 when
+        # that leaves none at all, which is the signal the caller
+        # already reads for "no surviving alternative" (§5.5).
         doc = rec_read(cache, a.pr, a.head)
         if doc is None:
             return 1
         env, _ = _parts(doc)
+        found = 0
         for pt in env.get("points") or []:
-            alt = str((pt or {}).get("alternative") or "").strip()
+            alt = " ".join(
+                str((pt or {}).get("alternative") or "").split())
             if alt:
                 print(alt)
-                return 0
-        return 1
+                found += 1
+        return 0 if found else 1
     if a.op == "verdict":
         doc = rec_read(cache, a.pr, a.head)
         if doc is None:
