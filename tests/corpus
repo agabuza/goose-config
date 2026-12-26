@@ -638,3 +638,138 @@ bpr "$c" "$BR/files-two" >"$c/out" 2>"$c/err" || rc=$?
 [[ $rc -ne 0 ]] || fail "C42 build-pr accepted two governing specs"; ok
 grep -q 'exactly one governing specification' "$c/err" \
   || fail "C42 two-spec refusal changed: $(cat "$c/err")"; ok
+
+# --- FR-012: `--spec <id>` picks among several changed specifications --
+# One fixture PR changes three governing specifications. With no id
+# `build-pr` refuses; with an id that matches none it refuses the same
+# way; with the right id - given as a Specification ID or as a file
+# basename - the chosen path is the one handed to `gsp build`. Offline:
+# `gh` is the stub above, `goose` never runs, and $GSP_WORKTREES points
+# inside a regular file so the exec'd `gsp build` stops at the worktree
+# it cannot create, one step past the hand-over.
+TR="$CP/buildpr-three"; rm -rf "$TR"; mkdir -p "$TR/bin"
+git init -q --bare "$TR/origin.git"
+git clone -q "$TR/origin.git" "$TR/main" 2>/dev/null
+git -C "$TR/main" config user.email gsp-test@example.invalid
+git -C "$TR/main" config user.name "gsp test"
+for _s in alpha beta gamma; do
+  _u=$(printf '%s' "$_s" | tr '[:lower:]' '[:upper:]')
+  mkdir -p "$TR/main/specs/features/$_s"
+  {
+    printf '# %s\n\n' "$_u"
+    printf '**Specification ID:** ENS-BPR-%s-001\n' "$_u"
+    printf '**Status:** Accepted (2026-12-26)\n'
+    printf '**Version:** 1.0.0\n'
+  } > "$TR/main/specs/features/$_s/${_u}_SPECIFICATION.md"
+done
+unset _s _u
+git -C "$TR/main" add -A
+git -C "$TR/main" commit -qm "three governing specifications on dev"
+git -C "$TR/main" push -q origin HEAD:refs/heads/dev
+git -C "$TR/main" fetch -q origin
+tr_meta=$(printf 'MERGED\t2026-12-26T00:00:00Z\t%s\thttp://x/55\tdev' \
+  "$(git -C "$TR/main" rev-parse HEAD)")
+cat > "$TR/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *"--json files"*) cat "$GH_FILES" ;;
+  *mergeCommit*) printf '%s\n' "$GH_META" ;;
+  *) echo "gh: unexpected: $*" >&2; exit 1 ;;
+esac
+EOF
+printf '#!/bin/sh\necho "FR-012 test: goose must not run" >&2\nexit 97\n' \
+  > "$TR/bin/goose"
+chmod +x "$TR/bin/gh" "$TR/bin/goose"
+printf 'not a directory\n' > "$TR/blocker"
+cat > "$TR/files" <<'EOF'
+specs/features/alpha/ALPHA_SPECIFICATION.md
+specs/features/beta/BETA_SPECIFICATION.md
+specs/features/gamma/GAMMA_SPECIFICATION.md
+specs/changes/2026-12-26-ens-bpr-alpha-001-v1.0.0.md
+specs/README.md
+EOF
+tbpr() {  # tbpr <cache> [--spec <id>] -> `gsp build-pr <flags> 55`
+  local cache=$1; shift; mkdir -p "$cache"
+  git -C "$TR/main" branch -D feat/gamma-pr55 >/dev/null 2>&1 || true
+  env -u GSP_LANE PATH="$TR/bin:$PATH" GSP_CACHE="$cache" \
+    GSP_MAIN="$TR/main" GSP_REPO=fixture/repo GSP_SPEC_BASE=dev \
+    GSP_SKEPTIC=off GSP_QUOTA=off GSP_ASBUILT_AUTO=0 GSP_METRICS_AUTO=0 \
+    GSP_FREEZE_LIB="$repo/libexec/gsp-freeze" \
+    GSP_REVIEWS="$cache/reviews" GSP_WORKTREES="$TR/blocker/wt" \
+    GH_FILES="$TR/files" GH_META="$tr_meta" \
+    "$repo/bin/gsp" build-pr "$@" 55
+}
+
+# no id: refused, naming every changed specification and the form that
+# selects one, in today's wording.
+c="$TR/c-none"; rc=0
+tbpr "$c" >"$c.out" 2>"$c.err" || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-012 a three-specification PR was accepted"; ok
+grep -q 'exactly one governing specification' "$c.err" \
+  || fail "FR-012 the refusal lost today's phrase: $(cat "$c.err")"; ok
+for _s in alpha beta gamma; do
+  _u=$(printf '%s' "$_s" | tr '[:lower:]' '[:upper:]')
+  grep -q "specs/features/$_s/${_u}_SPECIFICATION.md" "$c.err" \
+    || fail "FR-012 the refusal does not name $_s: $(cat "$c.err")"
+done
+unset _s _u; ok
+grep -q -- '--spec <id>' "$c.err" \
+  || fail "FR-012 the refusal does not show the --spec <id> form"; ok
+grep -q -- 'no --spec <id> was given' "$c.err" \
+  || fail "FR-012 the refusal does not say no id was given"; ok
+
+# an id that matches none: the SAME message, plus the id and that it
+# matched none of them.
+c="$TR/c-wrong"; rc=0
+tbpr "$c" --spec ENS-BPR-NOPE-001 >"$c.out" 2>"$c.err" || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-012 --spec ENS-BPR-NOPE-001 was accepted"; ok
+grep -q 'exactly one governing specification' "$c.err" \
+  || fail "FR-012 the wrong-id refusal is a second message"; ok
+grep -q 'specs/features/beta/BETA_SPECIFICATION.md' "$c.err" \
+  || fail "FR-012 the wrong-id refusal names no candidate"; ok
+grep -q -- '--spec ENS-BPR-NOPE-001 was given and matched none of them' \
+  "$c.err" || fail "FR-012 the wrong-id refusal does not name the id"; ok
+
+# the right id, as a Specification ID and as a file basename: gamma is
+# third in the candidate list, so a selection that silently fell back to
+# the first would be caught here.
+for _w in ENS-BPR-GAMMA-001 GAMMA_SPECIFICATION.md; do
+  c="$TR/c-ok-$_w"; rc=0
+  tbpr "$c" --spec "$_w" >"$c.out" 2>"$c.err" || rc=$?
+  grep -q 'exactly one governing specification' "$c.err" \
+    && fail "FR-012 --spec $_w was refused: $(cat "$c.err")"
+  grep -q "^gsp: --spec $_w selects specs/features/gamma/\
+GAMMA_SPECIFICATION.md\$" "$c.err" \
+    || fail "FR-012 --spec $_w selected nothing: $(cat "$c.err")"
+  grep -q "^spec:   specs/features/gamma/GAMMA_SPECIFICATION.md   \
+(ENS-BPR-GAMMA-001) (resolved from origin/dev)\$" "$c.err" \
+    || fail "FR-012 --spec $_w did not hand gamma to gsp build:
+$(cat "$c.err")"
+  grep -qE 'specs/features/(alpha|beta)/' "$c.err" \
+    && fail "FR-012 --spec $_w also carried another specification"
+  ok
+done
+unset _w
+
+# `--spec` with nothing after it is a usage error, the way FR-015's own
+# flag pair is.
+c="$TR/c-bare"; mkdir -p "$c"; rc=0
+env -u GSP_LANE PATH="$TR/bin:$PATH" GSP_CACHE="$c" GSP_MAIN="$TR/main" \
+  GSP_REPO=fixture/repo GSP_ASBUILT_AUTO=0 GSP_METRICS_AUTO=0 \
+  "$repo/bin/gsp" build-pr --spec >"$c.out" 2>"$c.err" || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-012 a bare --spec was accepted"; ok
+grep -q -- '--spec needs a Specification ID' "$c.err" \
+  || fail "FR-012 a bare --spec is not a usage error: $(cat "$c.err")"; ok
+
+# FR-012: the selection is local to build-pr's own candidate list - it
+# does not route through ENS-GSP-SKEPTIC-001 FR-018's shared resolver,
+# which answers the other direction.
+sed -n '/^build_pr_pick_spec() {/,/^}/p' "$repo/bin/gsp" \
+  | grep -q resolve_source_spec_pr \
+  && fail "FR-012 the id selection routes through resolve_source_spec_pr"
+ok
+# and the usage line carries the flag, which FR-012 names as the whole
+# synopsis.
+"$repo/bin/gsp" build-pr --help 2>/dev/null \
+  | grep -q -- '--spec <id>' \
+  || fail "FR-012 the build-pr usage line does not show --spec <id>"; ok
