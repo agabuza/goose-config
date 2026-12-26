@@ -4285,6 +4285,13 @@ verdict_is_ready() {   # verdict_is_ready <findings-file>
   grep -qE '^[[:space:]]*`?READY' <<<"$v"
 }
 
+# ENS-GSP-CALIB-001 FR-010: the first non-blank line under a heading,
+# the one shape every verdict reader here asks its file for.
+section_first_line() {   # section_first_line <file> <heading-regex>
+  awk -v re="$2" '$0 ~ re {f=1; next}
+                  f && /[^[:space:]]/{print; exit}' "$1"
+}
+
 # ENS-GSP-CALIB-001 FR-010 (v1.0.5). Does THIS round's published findings
 # file carry a complete, parseable verdict VALUE - one of the forms the
 # readers already recognise - rather than a `## Verdict` heading with
@@ -4311,8 +4318,7 @@ verdict_value_recognized() {   # verdict_value_recognized <findings-file>
   if v=$(json_verdict_field "$jf" verdict 2>/dev/null); then
     [[ $v == "NOT READY" ]]; return
   fi
-  v=$(awk '/^[[:space:]]*## Verdict/{f=1; next}
-           f && /[^[:space:]]/{print; exit}' "$f")
+  v=$(section_first_line "$f" '^[[:space:]]*## Verdict')
   grep -qE '^[[:space:]]*`?ISSUES: [0-9]+`?[[:space:]]*$' <<<"$v"
 }
 
@@ -4333,11 +4339,9 @@ verdict_value_recognized() {   # verdict_value_recognized <findings-file>
 partial_without_findings() {   # partial_without_findings <findings-file>
   local f=$1 v
   [[ -r $f ]] || return 1
-  v=$(awk '/^[[:space:]]*## Verdict/{f=1; next}
-           f && /[^[:space:]]/{print; exit}' "$f")
+  v=$(section_first_line "$f" '^[[:space:]]*## Verdict')
   grep -qE '^[[:space:]]*`?PARTIAL' <<<"$v" || return 1
-  v=$(awk '/^[[:space:]]*## Findings/{f=1; next}
-           f && /[^[:space:]]/{print; exit}' "$f")
+  v=$(section_first_line "$f" '^[[:space:]]*## Findings')
   grep -qE '^[[:space:]]*None\.[[:space:]]*$' <<<"$v"
 }
 
