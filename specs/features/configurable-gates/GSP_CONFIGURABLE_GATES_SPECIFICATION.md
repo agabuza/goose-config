@@ -933,11 +933,12 @@ isolation, sharing no ancestor with the checked-out head: on a
 `pull_request` run `git merge-base origin/main HEAD` finds none, and a
 check that diffs across that range — `tests/skeptic`'s `git diff
 --name-only "$SKBASE...HEAD"` — dies `fatal: ...: no merge base`, exit
-128, on every such run (§2, issue #367); a `push` to `main` does not
+128, on every such run (issue #367); a `push` to `main` does not
 hit this, because `HEAD` there already is `main`. The checkout step
 MUST therefore also carry `fetch-depth: 0` — the same full-history
-shape `state.yml`'s own checkout already carries for its own git
-comparisons (ENS-GSP-CORPUS-001 FR-007) — rather than a second,
+shape `state.yml`'s own checkout already carries because a shallow
+checkout is a poor thing to push a commit from
+(`.github/workflows/state.yml:51-53`) — rather than a second,
 narrower mechanism tuned to this one need: a non-shallow checkout's
 fetch of the event ref already carries that ref's full ancestry, so
 the `origin/main` and bare-`main` fetches the paragraph above makes
@@ -1001,8 +1002,7 @@ single-commit checkout of a head branch with no history shared with
 its base — and asserts that the combination of `fetch-depth: 0` and
 the base-refs step leaves a `git merge-base origin/main HEAD` that
 exits 0, so the push case (§2, already green) and the pull-request
-case are both covered, not only the push case FR-022's acceptance
-exercised through v1.0.17.
+case are both covered.
 
 **FR-023.** The job MUST install exactly the tools the suite executes
 and no others, and the workflow MUST name, beside each entry, what
