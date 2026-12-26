@@ -2802,12 +2802,34 @@ last_attempt_row() {   # last_attempt_row <pr> <round>
 # credentials and no sign-in, and this one - the link plus the settings
 # file - authenticates on the owner's subscription.
 #
+# FR-002: does $1 already resolve to the credential $2? lane_config_dir
+# asks this before its rename-into-place and again after it, because
+# both of FR-002's race-safety rules are this one question - a link that
+# already resolves is left untouched, and the step fails only if the
+# link is still wrong once the rename has been attempted.
+#
+# The link gsp writes carries the credential's path literally, so the
+# text comparison is the ordinary answer, and it needs no credential on
+# disk: a dangling link to a credential that does not exist is still the
+# link to the credential, and §7 risk 1 has already said so with a note.
+# The resolved comparison after it is for a link written through some
+# other but equivalent path, which resolves to the credential too and
+# which FR-002 therefore counts as correct as well.
+lane_cred_link_ok() {   # lane_cred_link_ok <link> <credential>
+  local tgt
+  [[ -L $1 ]] || return 1
+  tgt=$(readlink "$1" 2>/dev/null) || return 1
+  [[ $tgt == "$2" ]] && return 0
+  [[ -e $1 && $(readlink -f "$1" 2>/dev/null) \
+     == "$(readlink -f "$2" 2>/dev/null)" ]]
+}
+
 # Keyed by the lane's own working directory, so two lanes on one host
 # never share the `.claude.json` that `claude` itself writes in here,
 # and every later rung of the same lane finds the directory its earlier
 # rungs used. `gsp clean` sweeps the tree (FR-002).
 lane_config_dir() {   # lane_config_dir -> the path, created and filled
-  local key dir cred
+  local key dir cred link tmp
   key=$(printf '%s' "$PWD" | sha256sum | cut -c1-12)
   dir="$CACHE/lane-config/$key"
   # 700, both levels: this tree holds a link to a live credential, and
@@ -2823,6 +2845,7 @@ lane_config_dir() {   # lane_config_dir -> the path, created and filled
   # host's, and chaining a link through it would leave the lane
   # depending on a directory the parent's `gsp clean` may remove.
   cred="$HOME/.claude/.credentials.json"
+  link="$dir/.credentials.json"
   # §7, risk 1: a wrong link means no `claude-acp` rung authenticates,
   # and the ladder notices at once because `auth` stops rather than
   # swapping. Say so here, where the reason is still in hand, rather
@@ -2830,11 +2853,44 @@ lane_config_dir() {   # lane_config_dir -> the path, created and filled
   [[ -e $cred ]] \
     || note "lane config: $cred does not exist - a claude-acp rung will" \
             "not authenticate (ENS-GSP-ISO-001 FR-002)"
-  ln -sfn "$cred" "$dir/.credentials.json" || {
-    note "lane config: cannot link the credential into $dir" \
-         "(ENS-GSP-ISO-001 FR-002)"
-    return 1
-  }
+  # FR-002, issue #340: two lanes can start in this one directory at
+  # once, and `ln -sfn` - which is what this step used before - is
+  # remove-then-create and not one atomic step. The loser of that race
+  # found the name taken between its own unlink and its own symlink,
+  # `ln` exited non-zero, and a lane stopped before its first model call
+  # over a link that was already correct. Three rules make the step
+  # safe, in the order FR-002 states them:
+  #
+  #   1. a link already resolving to the credential satisfies the step
+  #      and is not touched again - which is the whole of what a second
+  #      lane arriving after the first has finished needs;
+  #   2. anything else is built under a temporary name IN THIS SAME
+  #      DIRECTORY and renamed over the final one. `mv -fT` is one
+  #      rename(2) on one filesystem, so a concurrent lane reading the
+  #      name sees the old link or the new one and never an absent
+  #      name. The temporary name carries $BASHPID, so two lanes - or
+  #      two subshells of one - never contend for it;
+  #   3. the step fails only if the link is still wrong AFTERWARD. A
+  #      lane that lost the rename to another lane writing the same
+  #      link has still got what it came for, and that is not a reason
+  #      to refuse to start.
+  #
+  # The temporary name is removed once the rename has completed. A
+  # rename that never completes - the process is killed mid-step - can
+  # leave one behind, which `gsp clean` sweeps along with the directory
+  # (FR-002).
+  if ! lane_cred_link_ok "$link" "$cred"; then
+    tmp="$link.new.$BASHPID"
+    if ln -sfn "$cred" "$tmp" 2>/dev/null; then
+      mv -fT "$tmp" "$link" 2>/dev/null || true
+    fi
+    rm -f "$tmp" 2>/dev/null || true
+    lane_cred_link_ok "$link" "$cred" || {
+      note "lane config: cannot link the credential into $dir" \
+           "(ENS-GSP-ISO-001 FR-002)"
+      return 1
+    }
+  fi
   # FR-003. These are FILE-TOOL denials, which is a guard rail and not a
   # boundary: Claude Code's own Bash sandbox is documented as not being
   # one, and it covers neither the file tools nor an MCP server (§5.1).
@@ -12902,6 +12958,14 @@ clean)
     # directory and never by a PR, so neither `clean <pr>` nor any
     # class sweep was ever going to find them, and a worktree that has
     # been removed leaves its directory here forever.
+    #
+    # FR-002 also makes this the sweep for a temporary name that
+    # lane_config_dir's rename-into-place left behind - a process killed
+    # mid-step can leave one `.credentials.json.new.<pid>` beside the
+    # link. Removing the parent removes the directory AND any temporary
+    # name inside it in one step, which is why there is no second glob
+    # here: a glob would have to run while another lane may legitimately
+    # hold a temporary name of its own open.
     if [[ -d "$CACHE/lane-config" ]]; then
       rm -rf "$CACHE/lane-config"
       note "removed $CACHE/lane-config (lane config dirs)"

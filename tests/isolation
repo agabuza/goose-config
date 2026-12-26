@@ -220,6 +220,139 @@ d3=$(ISO_WORK="$ISO/work2" GSP_CACHE="$c" iso "$ISO/s-fr002.sh") \
   || fail "FR-002: the second lane's resolution failed"
 [[ $d3 != "$d" ]] || fail "FR-002: two lanes share one config directory"; ok
 
+# --- FR-002: the credential link is race-safe (issue #340) ------------
+# The step used to be one `ln -sfn` into the final name, which is
+# remove-then-create and not one atomic step: two `gsp specpr` lanes
+# started in the same second resolved to this one directory, the loser
+# found the name taken between its own unlink and its own symlink, and
+# the lane stopped before its first model call over a link that was
+# already correct. Four cases, in the order FR-002 states its rules.
+
+# 1. A link already resolving to the credential satisfies the step
+#    without being touched again. The inode is the evidence: a replaced
+#    symlink is a new one, and `stat` reads the link itself and not what
+#    it points at.
+ino=$(stat -c %i "$d/.credentials.json")
+d4=$(ISO_WORK="$ISO/work" GSP_CACHE="$c" iso "$ISO/s-fr002.sh") \
+  || fail "FR-002: a start against a correct link failed"
+[[ $d4 == "$d" ]] || fail "FR-002: the re-resolution printed '$d4'"; ok
+[[ $(stat -c %i "$d/.credentials.json") == "$ino" ]] \
+  || fail "FR-002: a credential link that already resolved to the
+     credential was replaced, wanted it left untouched"; ok
+
+# 2. Anything else is built under a temporary name IN THIS DIRECTORY and
+#    renamed into place. Deterministic, because a wall-clock race is not:
+#    with $ISO_LN_GUARD set, the `ln` on PATH refuses the final name
+#    outright, so only a step that creates the link under a temporary
+#    name and renames it over the final one can still succeed. The log
+#    it writes is also how this case knows the temporary name was inside
+#    $dir, which is what makes the rename one rename(2) and not a copy.
+cat > "$ISO/bin/ln" <<'EOF'
+#!/usr/bin/env bash
+# Inert unless $ISO_LN_GUARD names a log: every other case on this PATH
+# gets the host's own `ln`.
+if [[ -n ${ISO_LN_GUARD:-} ]]; then
+  printf '%s\n' "$*" >> "$ISO_LN_GUARD"
+  for _a in "$@"; do :; done
+  if [[ $_a == */.credentials.json ]]; then exit 1; fi
+fi
+exec /bin/ln "$@"
+EOF
+chmod +x "$ISO/bin/ln"
+c="$ISO/c-fr002tmp"; mkdir -p "$c"
+: > "$ISO/ln.log"
+dg=$(ISO_LN_GUARD="$ISO/ln.log" ISO_WORK="$ISO/work" GSP_CACHE="$c" \
+       iso "$ISO/s-fr002.sh") \
+  || fail "FR-002: with the final name refused, lane_config_dir failed -
+     the link must be created under a temporary name and renamed into
+     place, not written straight to its final name"; ok
+[[ -s "$ISO/ln.log" ]] || fail "FR-002: the step linked nothing"; ok
+tgt=$(awk 'END { print $NF }' "$ISO/ln.log")
+[[ $tgt == "$dg/"* ]] \
+  || fail "FR-002: the step created the link at '$tgt', wanted a
+     temporary name inside $dg"; ok
+[[ $tgt != "$dg/.credentials.json" ]] \
+  || fail "FR-002: the step created the link at its final name"; ok
+[[ $(readlink "$dg/.credentials.json") \
+   == "$ISO/home/.claude/.credentials.json" ]] \
+  || fail "FR-002: the renamed credential link is
+     '$(readlink "$dg/.credentials.json")'"; ok
+got=$(cd "$dg" && printf '%s ' $(ls -A | sort))
+[[ $got == '.credentials.json settings.json ' ]] \
+  || fail "FR-002: the lane directory holds '$got' once the step
+     returned, wanted exactly '.credentials.json settings.json' - the
+     temporary name must not remain"; ok
+
+# 3. A link that is wrong is repaired rather than left, and the step
+#    fails only if it is still wrong afterwards.
+c="$ISO/c-fr002bad"; mkdir -p "$c"
+db=$(ISO_WORK="$ISO/work" GSP_CACHE="$c" iso "$ISO/s-fr002.sh") \
+  || fail "FR-002: the fresh resolution failed"
+ln -sfn /dev/null "$db/.credentials.json"
+db2=$(ISO_WORK="$ISO/work" GSP_CACHE="$c" iso "$ISO/s-fr002.sh") \
+  || fail "FR-002: a start against a wrong link failed, wanted it
+     repaired"
+[[ $db2 == "$db" ]] || fail "FR-002: the repair printed '$db2'"; ok
+[[ $(readlink "$db/.credentials.json") \
+   == "$ISO/home/.claude/.credentials.json" ]] \
+  || fail "FR-002: a wrong credential link was not repaired"; ok
+got=$(cd "$db" && printf '%s ' $(ls -A | sort))
+[[ $got == '.credentials.json settings.json ' ]] \
+  || fail "FR-002: the repair left '$got' behind"; ok
+
+# 4. FR-002's concurrent-start case: several starts at once against ONE
+#    directory, each its own process, exactly as two lanes are. Every
+#    start must succeed, the link must be correct afterwards, and no
+#    temporary name may remain. The starts wait on a barrier file rather
+#    than racing from `&`, because each has a whole bin/gsp library to
+#    source first and without the barrier the first would be finished
+#    before the last had started - which is the shape of run that let
+#    #340 sit undetected.
+c="$ISO/c-fr002race"; mkdir -p "$c" "$ISO/race"
+cat > "$ISO/s-race.sh" <<'EOF'
+cd "$ISO_WORK"
+for _w in $(seq 1 500); do
+  if [[ -e $ISO_RACE_GO ]]; then break; fi
+  sleep 0.02
+done
+lane_config_dir
+EOF
+: > "$ISO/race/err"; rm -f "$ISO/race/go"
+for _i in 1 2 3 4 5 6; do
+  ( ISO_RACE_GO="$ISO/race/go" ISO_WORK="$ISO/work" GSP_CACHE="$c" \
+      iso "$ISO/s-race.sh" > "$ISO/race/out.$_i" 2> "$ISO/race/log.$_i" \
+      || printf 'start %s failed: %s\n' "$_i" \
+           "$(tr '\n' ' ' < "$ISO/race/log.$_i")" >> "$ISO/race/err" ) &
+done
+sleep 0.5; : > "$ISO/race/go"; wait
+[[ ! -s "$ISO/race/err" ]] \
+  || fail "FR-002: concurrent starts in one lane directory did not all
+     succeed: $(cat "$ISO/race/err")"; ok
+dc=$(cat "$ISO/race/out.1")
+[[ -n $dc && -d $dc ]] \
+  || fail "FR-002: a concurrent start printed '$dc'"; ok
+for _i in 2 3 4 5 6; do
+  [[ $(cat "$ISO/race/out.$_i") == "$dc" ]] \
+    || fail "FR-002: concurrent start $_i resolved to
+       '$(cat "$ISO/race/out.$_i")', not the one directory $dc"
+done
+ok
+[[ -L "$dc/.credentials.json" \
+   && $(readlink "$dc/.credentials.json") \
+      == "$ISO/home/.claude/.credentials.json" ]] \
+  || fail "FR-002: the credential link is wrong after concurrent starts"
+ok
+got=$(cd "$dc" && printf '%s ' $(ls -A | sort))
+[[ $got == '.credentials.json settings.json ' ]] \
+  || fail "FR-002: concurrent starts left '$got' in the lane directory,
+     wanted exactly '.credentials.json settings.json' - no temporary
+     name may remain"; ok
+python3 -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))' \
+  "$dc/settings.json" \
+  || fail "FR-002: concurrent starts left an unparsable settings.json"; ok
+
+c="$ISO/c-fr002"
+
 # --- FR-003: six deny paths for the file tools, and hooks off ---------
 python3 - "$d/settings.json" <<'PY' || fail "FR-003: settings.json"
 import json, sys
@@ -241,6 +374,14 @@ ok
 
 # FR-002: `gsp clean` sweeps it. Bare, with no review clone to find, so
 # no `gh` call is reachable from this case.
+#
+# And it sweeps a temporary name the rename-into-place left behind: a
+# process killed mid-step can leave one `.credentials.json.new.<pid>`
+# beside the link, and FR-002 makes `gsp clean` the sweep for it along
+# with the directory itself. Planted here, so the case proves the sweep
+# and not just that nothing was there to sweep.
+stray="$d/.credentials.json.new.999999"
+ln -sfn "$ISO/home/.claude/.credentials.json" "$stray"
 env -i HOME="$ISO/home" PATH="/usr/bin:/bin" GSP_NO_DRIFT_CHECK=1 \
   GSP_QUOTA=off GSP_ASBUILT_AUTO=0 GSP_METRICS_AUTO=0 GSP_SKEPTIC=off \
   GSP_REPO=agabuza/goose-config GSP_MAIN="$ISO/main" \
@@ -249,3 +390,5 @@ env -i HOME="$ISO/home" PATH="/usr/bin:/bin" GSP_NO_DRIFT_CHECK=1 \
   || fail "FR-002: gsp clean failed"
 [[ -e "$c/lane-config" ]] \
   && fail "FR-002: gsp clean left $c/lane-config behind"; ok
+[[ -L $stray || -e $stray ]] \
+  && fail "FR-002: gsp clean left the temporary name $stray behind"; ok
