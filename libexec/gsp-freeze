@@ -85,6 +85,11 @@ STATE_HEADER = re.compile(
 # so `sub()` finds every bullet and not only a leading one.
 STATUS_BULLET = re.compile(r'^[ \t]*[-*+][ \t]+', re.M)
 
+# FR-029: a clause's LABEL, in the two markups §5.4 step 2's third
+# exclusion names. Anchored, so markup anywhere but the opening is not
+# a label (ENS-GSP-GATES-001 names `decisions/` mid-clause).
+LABEL_OPEN = re.compile(r'^(?:\*\*(?P<bold>[^*]+)\*\*|`(?P<tick>[^`]+)`)')
+
 # FR-005: one declared table, one row per marker, each row carrying the
 # marker and the clause class it assigns. Nothing matches by a regular
 # expression written inline.
@@ -409,16 +414,24 @@ def plain(s):
     return s.replace('**', '').replace('`', '')
 
 
-def normalise(block):
+def status_body(block):
+    """The block with its `**Status:**` header taken off and its bullet
+    breaks turned into the `;` step 2 splits on - the one text
+    `normalise()` strips markup from and `clause_labels()` keeps it in.
+    """
     body = re.sub(r'^\*\*Status:\*\*', '', block)
     # FR-027: a bullet break IS a clause break, so it has to survive
-    # the whitespace collapse below. `;` because step 2 already splits
-    # on it: two bullets are two clauses, not one sentence that happens
-    # to run across a line. Without this an authorising bullet and a
-    # blocking one merge into a single clause and the `contradictory`
-    # class can never be reached from the house shape.
-    body = STATUS_BULLET.sub('; ', body)
-    return re.sub(r'\s+', ' ', plain(body)).strip()
+    # the whitespace collapse in `normalise()`. `;` because step 2
+    # already splits on it: two bullets are two clauses, not one
+    # sentence that happens to run across a line. Without this an
+    # authorising bullet and a blocking one merge into a single clause
+    # and the `contradictory` class can never be reached from the house
+    # shape.
+    return STATUS_BULLET.sub('; ', body)
+
+
+def normalise(block):
+    return re.sub(r'\s+', ' ', plain(status_body(block))).strip()
 
 
 def status_word(flat):
@@ -490,6 +503,52 @@ def clause_class(clause):
 def blocker_markers(clause):
     return (occurrences(clause, 'blocker-bare')
             + occurrences(clause, 'blocker-cond'))
+
+
+def label_of(clause):
+    """FR-029's label of one still-marked clause, markup stripped and
+    lowercased; `''` where it opens with anything else."""
+    m = LABEL_OPEN.match(clause.strip())
+    if not m:
+        return ''
+    return plain(m.group('bold') or m.group('tick')).strip().lower()
+
+
+def clause_labels(block, flat_clauses):
+    """FR-029. One label per clause of `flat_clauses`, in order, read
+    from a second pass over the block that keeps the markup `plain()`
+    has already deleted from step 2's text. `clauses()` splits both, so
+    there is one splitter; where markup moves a sentence boundary and
+    the two disagree, no clause carries a label and step 4 is reached
+    exactly as it was before this requirement."""
+    parts = clauses(re.sub(r'\s+', ' ', status_body(block)).strip())
+    # The marked pass still carries the status word's own clause, which
+    # `status_word()` has already taken off the front of `rest`.
+    while parts and [plain(p).strip() for p in parts] != flat_clauses:
+        parts.pop(0)
+    if [plain(p).strip() for p in parts] != flat_clauses:
+        return [''] * len(flat_clauses)
+    return [label_of(p) for p in parts]
+
+
+def label_scope(cs, labels):
+    """§5.4 step 2's third exclusion (FR-029, OD-GSP-FREEZE-001-011),
+    applied once every clause already has a class of its own: where an
+    authorisation in the block is labelled, a labelled blocker matching
+    none of those labels names a different unit, so it drops to `out`
+    and reaches neither step 3 nor step 4. An unlabelled blocker, and
+    every clause of a block whose authorisations are unlabelled, is
+    untouched."""
+    authorised = {lab for (_c, cls), lab in zip(cs, labels)
+                  if cls == 'authorisation' and lab}
+    if not authorised:
+        return cs
+    out = []
+    for (clause, cls), lab in zip(cs, labels):
+        if cls == 'blocker' and lab and lab not in authorised:
+            cls = 'out'
+        out.append((clause, cls))
+    return out
 
 
 def load_spec_index(main):
@@ -626,7 +685,13 @@ def agreed(main, base, rel):
     # without a bespoke `try`/`finally`.
     with tempfile.TemporaryDirectory(prefix='gsp-freeze-') as tmp:
         records = Records(main, base, specdir, tmp)
-        cs = [(c, clause_class(c)) for c in clauses(rest)]
+        flat_clauses = clauses(rest)
+        cs = [(c, clause_class(c)) for c in flat_clauses]
+        # FR-029's third exclusion, after every clause above has a class
+        # of its own and before the two lists below are built, so a
+        # labelled blocker naming a unit other than every labelled
+        # authorisation's reaches neither step 3 nor step 4.
+        cs = label_scope(cs, clause_labels(block, flat_clauses))
         blockers, auths = [], []
         for c, cls in cs:
             if cls == 'blocker':
