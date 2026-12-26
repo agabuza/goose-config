@@ -3,8 +3,8 @@
 **Specification ID:** ENS-GSP-LADR-001
 **Status:** `Proposed` — ENS-GSP-LADR-001-ADOPT is accepted, so
 implementation may begin once this specification merges.
-**Version:** 1.0.5
-**History:** see specs/changes/, newest v1.0.5
+**Version:** 1.0.6
+**History:** see specs/changes/, newest v1.0.6
 **Date:** 2026-10-01
 **Owners:** agabuza (adoption and implementation-PR merge)
 **Governing and related specifications:** ENS-SDS-001; ENS-WORKFLOW-001;
@@ -58,9 +58,9 @@ own, FR-009/FR-010's invention from the start, reusing only PROV-001's
 generic stale-hours/dead-pid test — FR-015 (§6.6) adds a field to that
 name and leaves the matching rule unchanged, for the reason stated there.
 ENS-GSP-VERD-001 FR-011 remains the authority for explaining a rejected
-verdict; FR-014 (§6.6) only calls the `reasons` command that requirement
-already defines, against the same capture FR-004's existing `extract`
-call already reads.
+verdict; FR-014 (§6.6) only calls the `reasons` command `libexec/gsp-verdict`
+already implements in support of FR-011's incident text, against the same
+capture FR-004's existing `extract` call already reads.
 
 ### 0.4 Adoption gate
 
@@ -780,8 +780,9 @@ provider changed between attempts.
 `if (( attempt <= tries )); then`), the attempt counter is compared
 against `${GSP_NOVERDICT_RETRIES:-1}` instead of `tries`
 (`${GSP_RETRIES:-2}`, bin/gsp:3226) for exactly the attempt whose
-`post_detail` (FR-004) is the literal string `post-condition unmet: no
-verdict` set by the `verdict`-kind check (bin/gsp:3591). Every other
+`post_detail` (FR-004) is `post-condition unmet: no verdict`, or starts
+with `post-condition unmet: no verdict: ` (FR-014's `$reasons` suffix),
+set by the `verdict`-kind check (bin/gsp:3591). Every other
 transient cause reads `tries` exactly as today, `GSP_RETRIES` unchanged
 for all of them — explicitly including the `push`-kind post-condition's
 own `post_detail`, `post-condition unmet: no push to $post_ref`
