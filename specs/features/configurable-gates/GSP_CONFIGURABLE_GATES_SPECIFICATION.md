@@ -13,8 +13,8 @@ that workflow with write permission anywhere. OD-GSP-GATES-001-006 is
 now answered too, `proposed` on the same terms: FR-009 gains a
 per-repository default-budget table; `agabuza/goose-config` rises from
 900 s to 2400 s, every other repository keeps 900 s (§0.4, §4.3).
-**Version:** 1.0.15
-**Date:** 2026-12-25
+**Version:** 1.0.17
+**Date:** 2026-12-26
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
 approver. OD-GSP-GATES-001-005 and -006 are the owner's own calls,
@@ -116,6 +116,23 @@ Neither change touches `run_gates`'s arithmetic, FR-021's header
 lines, or any other requirement in §4. How long `bash tests/run`
 itself takes is issue #298's subject, not this one's.
 
+An eighth change, to FR-022 and FR-024, arrived in v1.0.16 from issue
+#296: the gate's own `actions/checkout@v4` step fetches one commit and
+creates no `origin/main`, so a check that compares the tree under test
+against the base ref has, on every run of this workflow, taken its
+no-base-ref path rather than the path that runs the comparison, with
+the regression that reached READY on that path recorded in §2. FR-022
+now also requires the checkout to make that ref resolvable, and
+requires such a check to fail, naming the ref, rather than skip when it
+still cannot, on a `pull_request` run of this workflow specifically —
+local runs keep today's skip. FR-024's "offline by construction" bound
+is reconciled, not loosened: fetching the repository's own ref at
+checkout time is the checkout, not a call the suite makes. Which ref a
+*stacked* branch's own check should read against is
+ENS-GSP-ASBUILT-001's question (issue #296's second point, about
+`tests/asbuilt`'s FR-011 heading check), not answered here. Neither
+change touches `run_gates`, §4.1 to §4.8, or §4.10.
+
 ### 0.2 Normative language
 
 MUST, MUST NOT, SHOULD and MAY carry their ENS-SDS-001 meanings. Every
@@ -138,9 +155,16 @@ reaches and §5 names as a gap this unit leaves open.
 From v1.0.4 it also owns `.github/workflows/gate.yml` and the `tests/ci`
 suite that holds that file to §4.9 — the only two paths §4.9 adds — and
 `tests/continuity`'s `main:`-relative version comparison to the extent
-FR-029 names, which is its guard condition and nothing else. It owns no
-branch-protection rule, no required-check list and no other repository
-setting: those live in GitHub, not in this tree (§0.4, §5).
+FR-029 names, which is its guard condition and nothing else. From
+v1.0.16 it owns, the same narrow way, the fail-vs-skip switch FR-022
+adds to a check that compares against a base ref when that check runs
+inside this workflow — `tests/asbuilt:948`'s guard and
+`tests/continuity:2061`'s and `:3770`'s — and nothing else about any of
+them: which ref each one reads, and which commit a stacked branch's own
+check should read it against, stay ENS-GSP-ASBUILT-001's and
+ENS-GSP-CONT-001's calls. It owns no branch-protection rule, no
+required-check list and no other repository setting: those live in
+GitHub, not in this tree (§0.4, §5).
 
 Per the constitution's P-01, an accepted decision record outranks this
 document. Registration here follows ENS-GSP-CORPUS-001 FR-004 and FR-006,
@@ -420,6 +444,46 @@ Read on `main` at `dd69a10d28bf` on 2026-12-17, for §4.10:
   `claude-acp/claude-opus-5[1m]` rung, of which 10 also read `timeout`,
   against a 2400 s budget — the same pressure, on the other role.
 
+Read on `main` at `263d646` on 2026-12-26, for issue #296:
+
+- `.github/workflows/gate.yml`'s checkout step is a bare
+  `uses: actions/checkout@v4` with no `with:` block — no
+  `fetch-depth`, no explicit fetch of any ref —
+  `.github/workflows/gate.yml:44`.
+- `tests/asbuilt`'s heading check guards itself with
+  `git rev-parse --verify -q origin/main` and takes its skip branch
+  when that fails — `tests/asbuilt:948-955`.
+- `tests/continuity`'s §7.13 reviewer-schema comparison guards itself
+  the same way, against bare `main` — `tests/continuity:2061`.
+- `tests/continuity`'s §7.6 recipe-version comparison carries no
+  `rev-parse` guard at all: `git show "main:recipes/$r.yaml"` under
+  `2>/dev/null`, and an empty result (`[[ -n $mv ]] || continue`) takes
+  the same skip path — `tests/continuity:3770-3772`.
+- Issue #296: #277 was READY with `recipes/pr-review.yaml` changed and
+  still at `main`'s `2.9.0`, caught only by a local run, "seen on
+  2026-12-20" — `gh issue view 296`.
+- A fetch naming only `origin/main` resolves exactly that and nothing
+  named bare `main`: tested against a fresh clone of this repository,
+  2026-12-26, `git fetch origin main` after a shallow checkout reports
+  one new branch, `main -> origin/main`, and leaves
+  `git rev-parse --verify -q main` failing; simulating `fetch-depth: 0`
+  the same way does not create a local `main` branch either. Only an
+  explicit `git fetch origin main:refs/heads/main` reports two new
+  branches, `main -> origin/main` and `main -> main`, and leaves both
+  `origin/main` and bare `main` resolvable.
+- On a `push` to `main` — the other state this workflow's `on:` block
+  requires — `actions/checkout@v4` leaves local `main` checked out as
+  the current branch, and `git fetch origin main:refs/heads/main`
+  then refuses: `fatal: refusing to fetch into branch
+  'refs/heads/main' checked out at ...`, exit 128, reproduced on a
+  fixture repository, 2026-12-26. `git fetch origin
+  +refs/heads/main:refs/remotes/origin/main` does not write to that
+  branch and exits 0 in both ref states; followed by
+  `git rev-parse --verify -q refs/heads/main >/dev/null || git branch
+  main origin/main`, which creates bare `main` only where the
+  `pull_request` state left it absent, both `origin/main` and bare
+  `main` resolve in each state, including in a `--depth 1` clone.
+
 ## 3. Scope
 
 In scope: `run_gates` and `failing_set` in `bin/gsp`; the `gates`,
@@ -433,7 +497,10 @@ version comparison (FR-029), that line and nothing else in that file.
 From v1.0.5, also: the `fix` arm's parameter assembly (`bin/gsp:9615`),
 its `gates=` argument only, and `recipes/pr-fix.yaml`'s new `gates`
 parameter and the one instruction sentence FR-032 adds — nothing else
-in that recipe.
+in that recipe. From v1.0.16, also: the fail-vs-skip condition FR-022
+adds to `tests/continuity`'s guards at `:2061` and `:3770` and to
+`tests/asbuilt`'s guard at `:948`, each bounded to that one condition
+and nothing else in either file.
 
 Out of scope: `bin/gsp` outside those arms, every other recipe, the root
 `README.md` (ENS-GSP-CORPUS-001 §0.3 holds it for a later unit), and the
@@ -823,10 +890,70 @@ on stderr (`tests/run:79`). The run MUST gate the merge result, the ref
 `pull_request` checks out by default, because three of the four
 regressions in §2 were green on the branch that introduced them and red
 only on the merge.
+
+The checkout MUST also make the ref each base-comparing check resolves
+against reachable before the gate step runs — and that is not one
+name: `tests/asbuilt:948` resolves `origin/main`, while
+`tests/continuity:2061` and `:3770` resolve bare `main` (§2).
+A `run:` step of its own, after the checkout and before the gate
+step, MUST therefore run `git fetch origin
++refs/heads/main:refs/remotes/origin/main` and then `git rev-parse
+--verify -q refs/heads/main >/dev/null || git branch main
+origin/main`, naming both literally: that pair resolves `origin/main`
+and bare `main` in both ref states this workflow runs in (§2). `git
+fetch origin main:refs/heads/main` MUST NOT be used: on the `push` to
+`main` this same `on:` block requires, `actions/checkout` leaves
+`main` as the current branch (FR-029), and git refuses a fetch into
+the checked-out branch — `refusing to fetch into branch
+'refs/heads/main'`, exit 128 — failing the step on every push (§2). A
+full-depth checkout (`actions/checkout@v4` with
+`fetch-depth: 0`) or a bare `git fetch origin main` is NOT sufficient
+on its own — each resolves `origin/main` only and leaves the two
+bare-`main` guards exactly as blind as they are today (§2).
+`actions/checkout@v4`'s own default, `fetch-depth: 1`, fetches one
+commit and creates neither ref; on a `pull_request` run that default is
+why `tests/asbuilt:948`'s and `tests/continuity:2061`'s and `:3770`'s
+guards have taken their no-base-ref path on every run of this workflow
+(§2, issue #296) — never the path that runs the comparison each exists
+to make. FR-024 bounds this workflow's network use to the checkout and
+FR-023's install and nothing else. A step that does nothing but fetch
+the repository's own base refs, immediately after the checkout, is
+part of that checkout, not a network call the suite under test makes,
+so it widens nothing FR-024 forbids. Which ref a *stacked* branch's
+own check should then compare against — `main`, or the branch it
+stacks on — is
+`tests/asbuilt`'s and ENS-GSP-ASBUILT-001's question, not this one's;
+this requirement is met once both `origin/main` and bare `main`
+resolve, whichever of the two a given check goes on to read.
+
+A check in this repository's own suite that compares the tree under
+test against a base ref MUST NOT read an absent base ref as a pass when
+it runs inside this workflow: on a `pull_request` run here
+(`$GITHUB_ACTIONS` is `true` and `$GITHUB_EVENT_NAME` is
+`pull_request`), a comparison that still finds no base ref — the
+paragraph above having failed to make one reachable some other way, a
+case a check MUST NOT assume away — MUST fail, naming the ref it could
+not find, and MUST NOT print `ok` by skipping the comparison it exists
+to make. Outside this workflow — an operator's own checkout, with or
+without a `main` ref — today's skip stands exactly as it runs now: this
+paragraph binds what runs *in this workflow*, not every invocation of
+`bash tests/run` anywhere.
 *Acceptance:* `tests/ci` parses the workflow and asserts `pull_request`
 is present with no `branches:`, `paths:` or `paths-ignore:` key, that
 `push` names `main` and nothing else, and that one step declares
-`shell: bash` and a `run:` holding `bash tests/run`.
+`shell: bash` and a `run:` holding `bash tests/run`. A further case
+asserts a step before the gate step declares a `run:`
+naming `git fetch`, `+refs/heads/main:refs/remotes/origin/main` and
+`git branch main origin/main` together, and fails
+that case against a copy of the workflow carrying only `fetch-depth: 0`
+or only a bare `git fetch origin main` — neither resolves bare `main`
+(§2), so neither satisfies this case. A further case, in whichever
+suite owns the check under test (`tests/asbuilt`, `tests/continuity`),
+drives that check with `GITHUB_ACTIONS=true` and
+`GITHUB_EVENT_NAME=pull_request` exported and no base ref reachable,
+and asserts a non-zero exit naming
+the missing ref — and that the same case with neither variable exported
+still exits zero by skipping, unchanged.
 
 **FR-023.** The job MUST install exactly the tools the suite executes
 and no others, and the workflow MUST name, beside each entry, what
@@ -860,10 +987,12 @@ step may call `gh`, post a comment, set a label, push a ref or open a
 PR; no step may reach a model provider; and no workflow may trigger on
 `pull_request_target`, which would run a fork's PR with this
 repository's credentials. For the gate workflow (FR-022) specifically,
-its network use is the checkout and FR-023's install and nothing else:
-the suite is offline by construction (§7 item 1), its one socket is a
-loopback `http.server` (`tests/quota:127`), and a credential in the
-gate's environment would be sitting beside the shims the suite drives.
+its network use is the checkout — which, from v1.0.16, includes
+fetching the repository's own base refs, FR-022's own bound — and
+FR-023's install and nothing else: the suite is offline by
+construction (§7 item 1), its one socket is a loopback `http.server`
+(`tests/quota:127`), and a credential in the gate's environment would
+be sitting beside the shims the suite drives.
 
 A single named exception (OD-GSP-GATES-001-005): the state-regeneration
 workflow ENS-GSP-CORPUS-001 FR-007 names MAY declare
@@ -1132,6 +1261,7 @@ and separate PR.
 | §7 item 12 | That `install-manifest.txt` is unchanged. |
 | §7 item 13 | That no branch-protection or repository setting moved. |
 | §4.9 FR-022 | The sha the run gated, and that it was the merge ref. |
+| §4.9 FR-022 | The base-ref fetch, and any fail-not-skip case it hit. |
 | §4.9 FR-023 | The preflight output: every entry, found or installed. |
 | §4.9 FR-025 | The `timeout-minutes` value and the run's wall clock. |
 | §4.9 FR-026 | The reporting job's name, for the owner to mark required. |
@@ -1161,6 +1291,11 @@ and separate PR.
   other generated file from the workflow (OD-GSP-CORPUS-001-002, §0.4).
 - Any live model call, `gh` call or network fetch in CI beyond the
   checkout and FR-023's install.
+- A stacked PR's own `tests/continuity` §7.13 reviewer-schema check
+  going red when its parent branch's schema has legitimately moved
+  ahead of `main`'s: FR-022 only makes bare `main` resolvable, it does
+  not change which ref a check reads, so that case stays red until the
+  parent merges (ENS-GSP-ASBUILT-001, ENS-GSP-CONT-001 §0.3).
 - A matrix over runners, bash versions or Python versions. One
   `ubuntu-latest` job is the gate; a second axis costs time with no
   stated question behind it.
@@ -1278,5 +1413,9 @@ This specification is satisfied when:
 13. No branch-protection rule, required-check list or other repository
     setting is changed by the implementing PR, and its body says so
     (§0.4, §5, H-05, M-01).
+14. The implementing PR's own gate run shows the base ref resolved
+    (the fetch evidence FR-022 now requires), and, for any case that
+    found a base ref still absent inside this workflow, that the case
+    failed naming the ref rather than skipped (§4.11).
 
-**History:** see specs/changes/, newest v1.0.15
+**History:** see specs/changes/, newest v1.0.17

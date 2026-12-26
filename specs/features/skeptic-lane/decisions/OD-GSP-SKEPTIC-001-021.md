@@ -12,14 +12,16 @@ revisit_when: the acceptance-criterion exception is found to fire on
 on nearly every `SLIMMER`, which would mean the exception is really
 the common case and the rule should invert.
 
-**The call taken.** The lane runs one `gsp fix` round whose brief is
-the Skeptic's own named alternative, through the writer role that
-already exists for exactly this (`pr-fix`), rather than inventing a
-second writer. **Exception:** when `pr-fix` finds the alternative
-would break an acceptance criterion of the governing specification —
-the merged specification being the owner's own prior decision, which
-this unit does not reopen — it makes no change and the record is
-`auto-proceed`, naming the criterion.
+**The call taken.** The lane runs one `gsp fix` round whose brief
+carries every surviving point, one finding per point, through the
+writer role that already exists for exactly this (`pr-fix`), rather
+than inventing a second writer. **Exception:** the resolution is
+all-or-nothing per round: when `pr-fix` finds that taking any one
+point's alternative would break an acceptance criterion of the
+governing specification — the merged specification being the
+owner's own prior decision, which this unit does not reopen — it
+makes no change to any point and the record is `auto-proceed`,
+naming the first such conflicting criterion.
 
 **Why `gsp fix` and not a new mechanism.** `gsp fix <pr>` is already
 the bounded, round-capped way this corpus turns a named critique into

@@ -521,16 +521,17 @@ GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
   GSP_RUN_ID="$RID" TMPDIR="$c/tmp" \
   GOOSE_SHIM_CALLS="$c/goose.calls" GOOSE_SHIM_STATE="$c/goose.state" \
   ladder "$L/s-fr009a.sh" || fail "FR-009: goose_run did not reach rung 2"
-[[ -f "$c/attempt-$RID-1.log" ]] \
+[[ -f "$c/attempt-impl-$RID-1.log" ]] \
   || fail "FR-009: no attempt log retained for rung 1's non-ok attempt"
 [[ $(ls -1 "$c"/attempt-*.log | wc -l) -eq 1 ]] \
   || fail "FR-009: expected exactly one attempt log, not one per rung"
-[[ ! -e "$c/attempt-$RID-2.log" ]] \
+[[ ! -e "$c/attempt-impl-$RID-2.log" ]] \
   || fail "FR-009: rung 2's \`ok\` attempt retained a log; an ok keeps none"
-grep -q 'rung0 line three' "$c/attempt-$RID-1.log" \
+grep -q 'rung0 line three' "$c/attempt-impl-$RID-1.log" \
   || fail "FR-009: the retained log is not the attempt's own output"
-[[ $(stat -c %a "$c/attempt-$RID-1.log") == 600 ]] \
-  || fail "FR-009: retained log is mode $(stat -c %a "$c/attempt-$RID-1.log")"
+[[ $(stat -c %a "$c/attempt-impl-$RID-1.log") == 600 ]] \
+  || fail "FR-009: retained log is mode \
+$(stat -c %a "$c/attempt-impl-$RID-1.log")"
 [[ -z $(ls -1 "$c/tmp"/gsp-run.* 2>/dev/null) ]] \
   || fail "FR-009: \$raw outlived goose_run - the RETURN trap was weakened"
 ok
@@ -554,10 +555,10 @@ GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
   GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GSP_ATTEMPT_LOG_BYTES=64 \
   ladder "$L/s-fr009b.sh" >/dev/null 2>&1 \
   || fail "FR-009 cap fixture: snippet failed"
-[[ $(stat -c %s "$c/attempt-$RID-1.log") -eq 64 ]] \
+[[ $(stat -c %s "$c/attempt-impl-$RID-1.log") -eq 64 ]] \
   || fail "FR-009: GSP_ATTEMPT_LOG_BYTES=64 retained \
-$(stat -c %s "$c/attempt-$RID-1.log") bytes"
-grep -q 'THE-VERY-LAST-WORDS' "$c/attempt-$RID-1.log" \
+$(stat -c %s "$c/attempt-impl-$RID-1.log") bytes"
+grep -q 'THE-VERY-LAST-WORDS' "$c/attempt-impl-$RID-1.log" \
   || fail "FR-009: the cap kept the head, not the tail, of the capture"
 ok
 
@@ -622,11 +623,11 @@ GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
   GOOSE_SHIM_STATE="$c/goose.state" \
   ladder "$L/s-fr009d.sh" >/dev/null 2>&1 \
   || fail "FR-009 retry fixture: snippet failed"
-[[ -f "$c/attempt-$RID-1.log" && -f "$c/attempt-$RID-2.log" ]] \
+[[ -f "$c/attempt-impl-$RID-1.log" && -f "$c/attempt-impl-$RID-2.log" ]] \
   || fail "FR-009: a same-rung retry did not get its own attempt log"
-grep -q 'ATTEMPT-NUMBER-1' "$c/attempt-$RID-1.log" \
+grep -q 'ATTEMPT-NUMBER-1' "$c/attempt-impl-$RID-1.log" \
   || fail "FR-009: attempt log 1 does not hold attempt 1's own output"
-grep -q 'ATTEMPT-NUMBER-2' "$c/attempt-$RID-2.log" \
+grep -q 'ATTEMPT-NUMBER-2' "$c/attempt-impl-$RID-2.log" \
   || fail "FR-009: attempt log 2 does not hold attempt 2's own output"
 ok
 
@@ -697,7 +698,7 @@ $(grep -c . "$c/fallback.log") - the ladder was walked"
 [[ $(cut -f5 "$c/incidents.log") == local ]] \
   || fail "FR-012: the incident's result is not local: \
 $(cat "$c/incidents.log")"
-cut -f6 "$c/incidents.log" | grep -q "attempt-$RID-1.log" \
+cut -f6 "$c/incidents.log" | grep -q "attempt-impl-$RID-1.log" \
   || fail "FR-012: the incident detail does not name the attempt log path"
 cut -f6 "$c/incidents.log" | grep -q 'could not parse recipe' \
   || fail "FR-012: the incident detail does not carry the attempt's own lines"
@@ -868,6 +869,264 @@ if GSP_CACHE="$L/c-fr010g" GSP_MAIN="$L/main" GSP_REPO=fixture/repo \
      bash "$repo/bin/gsp" clean --dry-run >/dev/null 2>&1; then
   fail "FR-010: 'gsp clean --dry-run' alone should name no artifact class"
 fi
+ok
+
+# --- FR-013: a no-verdict transient retries ONCE, not GSP_RETRIES ------
+# The bound is selected from the per-attempt flag the verdict
+# post-condition sets, never from the wording post_detail carries, so
+# each fixture below pins GSP_VERDICT_LIB rather than inheriting
+# whatever ~/.local/libexec this host happens to hold.
+
+# fr013_noverdict <cache> <verdict-lib> : the markdown path - rung 1
+# replies with ordinary prose and no `## Verdict` on every attempt,
+# rung 2 replies with one. Prints nothing; asserts in the caller.
+fr013_noverdict() {   # fr013_noverdict <cache> <verdict-lib>
+  local cc=$1 vl=$2
+  rm -rf "$cc"; mkdir -p "$cc" "$cc/tmp"; echo 0 > "$cc/goose.state"
+  cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == run && $2 == --help ]]; then
+  printf -- '--output-format <FORMAT>\n'
+  exit 0
+fi
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+n=$(( $(cat "$GOOSE_SHIM_STATE") + 1 )); printf '%s' "$n" > "$GOOSE_SHIM_STATE"
+echo "goose is ready"
+if [[ $n -le 2 ]]; then
+  echo "an ordinary successful-looking reply, no verdict here"
+else
+  echo "## Verdict"; echo '`READY`'
+fi
+exit 0
+EOF
+  chmod +x "$L/bin/goose"
+  GSP_CACHE="$cc" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+    GSP_RUN_ID="$RID" TMPDIR="$cc/tmp" GSP_VERDICT_LIB="$vl" \
+    GOOSE_SHIM_CALLS="$cc/goose.calls" GOOSE_SHIM_STATE="$cc/goose.state" \
+    ladder "$L/s-fr013a.sh"
+}
+cat > "$L/s-fr013a.sh" <<'EOF'
+# the transient backoff is real sleeping and nothing under test depends
+# on it elapsing, so it is stubbed out for these cases only.
+sleep() { :; }
+ladder_for() { printf '%s\n' "rung2 m2"; }
+goose_run pr-review --provider rung1 --model m1
+EOF
+
+# -- GSP_RETRIES at its default 2, so a generic transient would get 3
+# attempts on rung 1. The verdict post-condition gets 2.
+c="$L/c-fr013a"
+fr013_noverdict "$c" "$repo/libexec/gsp-verdict" >/dev/null 2>&1 \
+  || fail "FR-013: goose_run did not fall through to rung 2"
+[[ $(grep -c . "$c/goose.calls") -eq 3 ]] \
+  || fail "FR-013: expected 3 goose calls (2 on rung 1, 1 on rung 2), got \
+$(grep -c . "$c/goose.calls")"
+[[ $(cut -f3,4 "$c/fallback.log" | head -2 | sort -u) \
+   == $'rung1/m1\ttransient' ]] \
+  || fail "FR-013: rung 1's two rows are not both transient: \
+$(cut -f3,4 "$c/fallback.log")"
+[[ $(sed -n '3p' "$c/fallback.log" | cut -f3,4) == $'rung2/m2\tok' ]] \
+  || fail "FR-013: rung 2 did not run and succeed: $(cat "$c/fallback.log")"
+[[ $(grep -c 'post-condition unmet: no verdict' "$c/incidents.log") -eq 2 ]] \
+  || fail "FR-013: both demoted attempts must file a no-verdict incident"
+# the message never claims a budget it was not given.
+ok
+
+# -- the identical bound with VERDICT_LIB unreadable (post_detail the
+# fixed phrase) and with a stub `reasons` printing arbitrary text: the
+# gate reads the flag, not the wording.
+cat > "$L/verdict-stub" <<'EOF'
+#!/usr/bin/env python3
+import sys
+if sys.argv[1] == "reasons":
+    print("ARBITRARY STUB WORDING")
+    sys.exit(0)
+sys.exit(1)
+EOF
+chmod +x "$L/verdict-stub"
+for _vl in "$L/absent-verdict-lib" "$L/verdict-stub"; do
+  c="$L/c-fr013b"
+  fr013_noverdict "$c" "$_vl" >/dev/null 2>&1 \
+    || fail "FR-013: goose_run did not fall through with VERDICT_LIB=$_vl"
+  [[ $(grep -c . "$c/goose.calls") -eq 3 ]] \
+    || fail "FR-013: VERDICT_LIB=$_vl changed the 2-attempt bound: \
+$(grep -c . "$c/goose.calls") goose calls"
+done; unset _vl
+ok
+
+# -- a `verdict`-role recipe that is transient for ANOTHER reason still
+# gets the full GSP_RETRIES budget: classify_out returns transient
+# directly, the post-condition check never runs, and the flag stays 0.
+c="$L/c-fr013c"; mkdir -p "$c" "$c/tmp"; echo 0 > "$c/goose.state"
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == run && $2 == --help ]]; then
+  printf -- '--output-format <FORMAT>\n'
+  exit 0
+fi
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+n=$(( $(cat "$GOOSE_SHIM_STATE") + 1 )); printf '%s' "$n" > "$GOOSE_SHIM_STATE"
+echo "goose is ready"
+if [[ $n -le 3 ]]; then
+  echo "Network error: Could not connect"
+else
+  echo "## Verdict"; echo '`READY`'
+fi
+exit 0
+EOF
+chmod +x "$L/bin/goose"
+GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  GSP_RUN_ID="$RID" TMPDIR="$c/tmp" \
+  GSP_VERDICT_LIB="$repo/libexec/gsp-verdict" \
+  GOOSE_SHIM_CALLS="$c/goose.calls" GOOSE_SHIM_STATE="$c/goose.state" \
+  ladder "$L/s-fr013a.sh" >/dev/null 2>&1 \
+  || fail "FR-013 generic transient: goose_run did not reach rung 2"
+[[ $(grep -c . "$c/goose.calls") -eq 4 ]] \
+  || fail "FR-013: a generic transient must still get 3 attempts on rung 1, \
+got $(( $(grep -c . "$c/goose.calls") - 1 ))"
+[[ $(cut -f3,4 "$c/fallback.log" | head -3 | sort -u) \
+   == $'rung1/m1\ttransient' ]] \
+  || fail "FR-013: rung 1's three rows are not all transient"
+if grep -q 'post-condition unmet' "$c/incidents.log"; then
+  fail "FR-013: a phrase-matched transient must not read as a demotion"
+fi
+ok
+
+# -- a quota phrase on the same recipe never reaches either the
+# post-condition check or the transient arm: one attempt, then the swap.
+c="$L/c-fr013d"; mkdir -p "$c" "$c/tmp"; echo 0 > "$c/goose.state"
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == run && $2 == --help ]]; then
+  printf -- '--output-format <FORMAT>\n'
+  exit 0
+fi
+printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
+n=$(( $(cat "$GOOSE_SHIM_STATE") + 1 )); printf '%s' "$n" > "$GOOSE_SHIM_STATE"
+echo "goose is ready"
+if [[ $n -eq 1 ]]; then
+  echo "Rate limit exceeded"
+else
+  echo "## Verdict"; echo '`READY`'
+fi
+exit 0
+EOF
+chmod +x "$L/bin/goose"
+GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  GSP_RUN_ID="$RID" TMPDIR="$c/tmp" \
+  GSP_VERDICT_LIB="$repo/libexec/gsp-verdict" \
+  GOOSE_SHIM_CALLS="$c/goose.calls" GOOSE_SHIM_STATE="$c/goose.state" \
+  ladder "$L/s-fr013a.sh" >/dev/null 2>&1 \
+  || fail "FR-013 quota: goose_run did not reach rung 2"
+[[ $(grep -c . "$c/goose.calls") -eq 2 ]] \
+  || fail "FR-013: a quota refusal must not be retried on its own rung"
+[[ $(sed -n '1p' "$c/fallback.log" | cut -f3,4) == $'rung1/m1\tquota' ]] \
+  || fail "FR-013: rung 1 was not classified quota: $(cat "$c/fallback.log")"
+ok
+
+# --- FR-014: the extractor's own stated reason lands in the incident ---
+# `gsp-verdict reasons` exists to say WHAT was wrong with the capture,
+# and has never been called from goose_run. Same $raw and same guard as
+# the `extract` call beside it; best-effort, so an unreadable library
+# leaves the fixed phrase exactly as it was.
+c="$L/c-fr014a"; mkdir -p "$c" "$c/tmp"
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == run && $2 == --help ]]; then
+  printf -- '--output-format <FORMAT>\n'
+  exit 0
+fi
+echo "goose is ready"
+echo '{"verdict": "READY"}'
+exit 0
+EOF
+chmod +x "$L/bin/goose"
+cat > "$L/s-fr014.sh" <<'EOF'
+sleep() { :; }
+GSP_NO_FALLBACK=1 goose_run pr-review --provider rung1 --model m1 || true
+EOF
+GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GSP_RETRIES=0 \
+  GSP_VERDICT_LIB="$repo/libexec/gsp-verdict" \
+  ladder "$L/s-fr014.sh" >/dev/null 2>&1 \
+  || fail "FR-014: the no-verdict fixture failed"
+# the expectation is gsp-verdict's OWN output for this capture, joined
+# the way the requirement states, never a phrase copied into the test.
+printf 'goose is ready\n{"verdict": "READY"}\n' > "$c/expect.raw"
+want=$(python3 "$repo/libexec/gsp-verdict" reasons "$c/expect.raw" \
+         | awk 'NF { printf "%s%s", s, $0; s="; " }')
+[[ -n $want ]] || fail "FR-014: the fixture produced no reasons to assert on"
+got=$(cut -f6 "$c/incidents.log")
+[[ $got == "post-condition unmet: no verdict: $want" ]] \
+  || fail "FR-014: the incident detail is not the extractor's own reason: $got"
+ok
+
+# -- an unreadable VERDICT_LIB leaves the fixed phrase untouched.
+c="$L/c-fr014b"; mkdir -p "$c" "$c/tmp"
+GSP_CACHE="$c" GSP_MAIN="$L/main" GOOSE_RECIPE_PATH="$L/recipes" \
+  GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GSP_RETRIES=0 \
+  GSP_VERDICT_LIB="$L/absent-verdict-lib" \
+  ladder "$L/s-fr014.sh" >/dev/null 2>&1 \
+  || fail "FR-014: the unreadable-VERDICT_LIB fixture failed"
+[[ $(cut -f6 "$c/incidents.log") == 'post-condition unmet: no verdict' ]] \
+  || fail "FR-014: an unreadable VERDICT_LIB changed the fixed phrase: \
+$(cut -f6 "$c/incidents.log")"
+ok
+
+# --- FR-015: the attempt log's name carries the recipe -----------------
+# Two goose_run calls inside ONE top-level invocation share $GSP_RUN_ID
+# and each restarts its own $_att at 1, so without the recipe field the
+# second call's log overwrote the first's.
+c="$L/c-fr015a"; mkdir -p "$c" "$c/tmp"
+cat > "$L/bin/goose" <<'EOF'
+#!/usr/bin/env bash
+echo "goose is ready"
+echo "MARKER $*"
+exit 0
+EOF
+chmod +x "$L/bin/goose"
+cat > "$L/s-fr015a.sh" <<'EOF'
+sleep() { :; }
+cd "$MAIN"
+# a rung of its own per call: the first call's failure records a
+# cooldown on the rung it used, and a second call on the SAME rung
+# would be parked by the breaker before it ran any goose at all.
+GSP_NO_FALLBACK=1 goose_run spec-author --provider rungA --model mA \
+  --post-ref feat/push-test || true
+GSP_NO_FALLBACK=1 goose_run pr-fix --provider rungB --model mB \
+  --post-ref feat/push-test || true
+EOF
+GSP_CACHE="$c" GSP_MAIN="$PF/wt" GOOSE_RECIPE_PATH="$L/recipes" \
+  GSP_RUN_ID="$RID" TMPDIR="$c/tmp" GSP_RETRIES=0 \
+  ladder "$L/s-fr015a.sh" >/dev/null 2>&1 \
+  || fail "FR-015: the two-recipe fixture failed"
+[[ -f "$c/attempt-spec-author-$RID-1.log" ]] \
+  || fail "FR-015: no attempt log named for spec-author: $(ls -1 "$c")"
+[[ -f "$c/attempt-pr-fix-$RID-1.log" ]] \
+  || fail "FR-015: no attempt log named for pr-fix: $(ls -1 "$c")"
+grep -q 'spec-author' "$c/attempt-spec-author-$RID-1.log" \
+  || fail "FR-015: spec-author's log does not hold its own call's output"
+if grep -q 'spec-author' "$c/attempt-pr-fix-$RID-1.log"; then
+  fail "FR-015: pr-fix's log holds spec-author's output - the names collided"
+fi
+ok
+
+# -- FR-010's unchanged rule still sweeps the amended name: the greedy
+# `.*` lands group 1 on the pid whatever recipe now sits ahead of it.
+c="$L/c-fr015b"; clean_fixture "$c"
+A="$c/attempt-spec-author-20260101-000000-$DEADPID-1.log"
+B="$c/attempt-pr-fix-20260101-000000-$DEADPID-1.log"
+printf 'x\n' > "$A"; printf 'x\n' > "$B"
+touch -d '72 hours ago' "$A" "$B"
+out=$(GSP_CACHE="$c" GSP_MAIN="$L/main" GSP_REPO=fixture/repo \
+        bash "$repo/bin/gsp" clean --attempts 2>&1) \
+  || fail "FR-015: gsp clean --attempts exited non-zero on an amended name"
+[[ ! -e $A && ! -e $B ]] \
+  || fail "FR-015: an amended attempt-log name was not swept: $out"
+[[ $(grep -c "removed .*$(basename "$A")" <<<"$out") -eq 1 ]] \
+  || fail "FR-015: spec-author's removal was not named exactly once: $out"
+[[ $(grep -c "removed .*$(basename "$B")" <<<"$out") -eq 1 ]] \
+  || fail "FR-015: pr-fix's removal was not named exactly once: $out"
 ok
 
 # restore the shim to its default, stateless form before this file ends,

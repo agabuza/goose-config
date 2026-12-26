@@ -43,6 +43,31 @@ jobs:
       # only on the merge.
       - uses: actions/checkout@v4
 
+      # FR-022 (v1.0.16, issue #296): the ref a base-comparing check in
+      # the suite resolves against is not one name - tests/asbuilt
+      # reads origin/main, tests/continuity reads bare main - and
+      # checkout@v4's default fetch-depth: 1 fetches one commit and
+      # creates neither, so every one of those guards has taken its
+      # no-base-ref path on every run of this workflow. The pair below
+      # resolves both names, in both ref states this workflow runs in.
+      # A fetch written `origin main:refs/heads/main` is NOT usable
+      # here: on the push to main this file's `on:` block requires,
+      # the checkout leaves main as the current branch and git refuses
+      # a fetch into it ("refusing to fetch into branch
+      # 'refs/heads/main'", exit 128). Fetching the repository's own
+      # base refs immediately after the checkout is part of that
+      # checkout, so it widens nothing FR-024 bounds.
+      - name: base refs the suite's comparisons resolve against
+        shell: bash
+        run: |
+          git fetch origin +refs/heads/main:refs/remotes/origin/main
+          git rev-parse --verify -q refs/heads/main >/dev/null \
+            || git branch main origin/main
+          # §7 item 14's evidence, and this step's own assertion: both
+          # names resolve here, or the step fails naming the one that
+          # does not - never the suite skipping a comparison silently.
+          git rev-parse origin/main refs/heads/main
+
       # Several suites drive gsp under `env -i` with a fixture HOME, which
       # drops tests/run's GIT_CONFIG_* pin; git then derives an identity
       # from the account, which works on a workstation and fails on a
