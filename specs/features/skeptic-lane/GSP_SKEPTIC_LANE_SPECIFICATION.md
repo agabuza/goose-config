@@ -27,7 +27,7 @@ none of the twenty-one gates anything, unlike `-016` (FR-031), `-024`
 (FR-033, FR-043), which do. The
 owner's three binding requirements of 2026-11-25 are quoted where
 they bind (§0.4, §5.13) and are not delegated calls.
-**Version:** 1.3.12
+**Version:** 1.3.13
 **Date:** 2026-12-26
 **Owners:** the repository owner — adoption, and any of the twenty-five
 delegated calls of §0.4 they wish to reverse; no other approver.
@@ -63,7 +63,7 @@ ENS-GSP-PROV-001 (FR-003's two shell-appended PR-body lines and FR-005's
 body grep — the one amendment ask mode owes, ordered as FR-031's third
 follow-up, never edited here);
 ENS-GSP-METRICS-001 (§5.6, where §9's metric's threshold row belongs).
-**History:** see specs/changes/, newest v1.3.12
+**History:** see specs/changes/, newest v1.3.13
 
 ## 0. Document control and precedence
 
@@ -346,9 +346,10 @@ building. In one line each:
   ENS-GSP-VERD-001;
 - **-018** the lane runs in seven arms, `specnew` and `feature`
   included, which the problem statement does not name;
-- **-021** a code-mode `SLIMMER` runs one automatic `gsp fix` round on
-  the named alternative, unless that would break a governing
-  acceptance criterion, in which case it is `auto-proceed`;
+- **-021** a code-mode `SLIMMER` runs one automatic `gsp fix` round
+  whose brief carries every surviving point, unless taking any one
+  point's alternative would break a governing acceptance criterion,
+  in which case it is `auto-proceed`;
 - **-022** a spec-mode `SLIMMER` is resolved by the owner's merge of
   the spec PR with the verdict visible — never a block on `gsp build`
   or `build-pr` — and, while the PR is still open, at most one
@@ -459,8 +460,8 @@ comment, and `gsp` resolves it by its own rules (§5.7): a `PROCEED`
 verdict needs no action — the owner's merge is the decision; an
 `unavailable` verdict means `goose_run`'s own ladder found no rung
 that could answer, and the PR is then ready either way; a `SLIMMER` on an
-implementation PR runs one automatic `gsp fix` round on the Skeptic's
-own named alternative;
+implementation PR runs one automatic `gsp fix` round whose brief
+carries every surviving point, one finding per point;
 a `SLIMMER` on a specification PR is resolved by the owner's merge of
 that PR with the verdict already posted on it; and a `RECONSIDER`
 parks the PR — draft, a label, a comment — and the lane moves to other
