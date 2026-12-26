@@ -1250,3 +1250,327 @@ grep -q 'dirty libexec/gsp-y (content-differs)' "$F5/out" \
   || fail "FR-016 the bare form removed the lock"; ok
 git -C "$F5/main" show-ref --verify -q refs/heads/f5-branch \
   || fail "FR-016 the bare form deleted a branch"; ok
+
+# ======================================================================
+# §4.6 (v1.0.9): `gsp clean` and the gate suite's own work dirs
+# ======================================================================
+# FR-024..FR-028. Every case below pins TMPDIR to its own fixture tree:
+# FR-026 puts this sweep on EVERY `gsp clean`, and an unpinned case
+# would reach the host's real temp filesystem from inside the gate -
+# including the `$tmp` this very suite is running out of.
+#
+# `df` is shimmed so the free-space/free-inode readings are the
+# fixture's and not the host's. The shim answers from two queue files
+# inside the pinned TMPDIR - one Use%/IUse% reading per line, consumed
+# in order, the last line repeating - because FR-027 re-reads after the
+# sweep and the two halves of that requirement differ only in what the
+# second read says. Keyed off $TMPDIR rather than an env variable of
+# its own so nothing leaks out of a case into the suites sourced after
+# this one.
+T6="$P/testtmp"; mkdir -p "$T6/bin" "$T6/reviews"
+T6_DF=$(command -v df)
+cat > "$T6/bin/df" <<EOF
+#!/usr/bin/env bash
+# ENS-GSP-PROV-001 FR-026/FR-027's headroom seam. No queue in \$TMPDIR:
+# the host's own df, unchanged, for every other case in this suite.
+q=\${TMPDIR:-/tmp}/.df-space-q
+for a in "\$@"; do [[ \$a == -i ]] && q=\${TMPDIR:-/tmp}/.df-inode-q; done
+[[ -r \$q ]] || exec "$T6_DF" "\$@"
+v=\$(head -1 "\$q")
+if [[ \$(wc -l < "\$q") -gt 1 ]]; then
+  tail -n +2 "\$q" > "\$q.n" && mv "\$q.n" "\$q"
+fi
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "fixture 1000 1 999 \${v}% /fixture"
+exit 0
+EOF
+chmod +x "$T6/bin/df"
+
+# t6q <tmp-root> <space-use%> <inode-use%...> : pin the df readings for
+# the next run under that root. 10% used is 90% free, nine times
+# FR-026's default 10% floor, which is what "headroom to spare" means
+# in every case that is not about the shortage itself.
+t6q() {
+  local root=$1; shift
+  printf '%s\n' "$1" > "$root/.df-space-q"; shift
+  printf '%s\n' "$@" > "$root/.df-inode-q"
+}
+
+# t6 <tmp-root> <cache> <args...> : prov() with TMPDIR and the df shim
+# pinned. Takes $P/bin's `gh`, so no case here can reach GitHub either.
+t6() {
+  local root=$1 cache=$2; shift 2
+  env PATH="$T6/bin:$P/bin:$PATH" TMPDIR="$root" GSP_CACHE="$cache" \
+    GSP_MAIN="$P/main" GSP_SPEC_BASE=dev GSP_REVIEWS="$T6/reviews" \
+    GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$P/recipes" \
+    GOOSE_SESSIONS_DB="$P/absent.db" GH_SHIM_CALLS="$cache/gh-calls" \
+    "$repo/bin/gsp" "$@"
+}
+
+# --- FR-024: the class globs gsp-index-test.* and nothing else --------
+T="$T6/fr024"; C="$T6/c-fr024"; mkdir -p "$T" "$C"
+mkdir -p "$T/gsp-index-test.aaaaaa" "$T/gsp-index-test.bbbbbb" \
+         "$T/unrelated.dir" "$T/g.ZZZZZZ" "$T/gsp-freeze-storefront"
+touch -d '-72 hours' "$T/gsp-index-test.aaaaaa" "$T/gsp-index-test.bbbbbb" \
+      "$T/unrelated.dir" "$T/g.ZZZZZZ" "$T/gsp-freeze-storefront"
+t6q "$T" 10 10
+t6 "$T" "$C" clean --test-tmp --dry-run >"$C/d.out" 2>"$C/d.err" \
+  || { cat "$C/d.err" >&2; fail "FR-024 --test-tmp --dry-run failed"; }
+grep -q "would remove $T/gsp-index-test.aaaaaa" "$C/d.err" \
+  || fail "FR-024 the dry run did not name the first match:
+$(cat "$C/d.err")"; ok
+grep -q "would remove $T/gsp-index-test.bbbbbb" "$C/d.err" \
+  || fail "FR-024 the dry run did not name the second match"; ok
+grep -q 'unrelated.dir' "$C/d.err" \
+  && fail "FR-024 the dry run named an unrelated directory"; ok
+grep -q 'g.ZZZZZZ' "$C/d.err" \
+  && fail "FR-024 the dry run named run_gates' own g.XXXXXX pattern"; ok
+grep -q 'gsp-freeze' "$C/d.err" \
+  && fail "FR-024 the dry run named ENS-GSP-FREEZE-001's own pattern"; ok
+# and the real run exercises exactly those two
+t6q "$T" 10 10
+t6 "$T" "$C" clean --test-tmp >"$C/out" 2>"$C/err" \
+  || { cat "$C/err" >&2; fail "FR-024 --test-tmp failed"; }
+[[ ! -d "$T/gsp-index-test.aaaaaa" ]] \
+  || fail "FR-024 the first match survived"; ok
+[[ ! -d "$T/gsp-index-test.bbbbbb" ]] \
+  || fail "FR-024 the second match survived"; ok
+[[ -d "$T/unrelated.dir" ]] || fail "FR-024 an unrelated dir was removed"; ok
+[[ -d "$T/g.ZZZZZZ" ]] || fail "FR-024 a g.XXXXXX dir was removed"; ok
+[[ -d "$T/gsp-freeze-storefront" ]] \
+  || fail "FR-024 a gsp-freeze-* dir was removed"; ok
+# the class on its own reaches no GitHub surface at all
+[[ ! -s "$C/gh-calls" ]] \
+  || fail "FR-024 --test-tmp alone called gh: $(cat "$C/gh-calls")"; ok
+
+# --- FR-025: the .pid sibling is read first, age second ---------------
+T="$T6/fr025"; C="$T6/c-fr025"; mkdir -p "$T" "$C"
+sleep 300 & t6live=$!
+mkdir -p "$T/gsp-index-test.owned" "$T/gsp-index-test.unownd" \
+         "$T/gsp-index-test.fresh0" "$T/gsp-index-test.deadpd"
+printf '%s\n' "$t6live" > "$T/gsp-index-test.owned.pid"
+printf '999999\n' > "$T/gsp-index-test.deadpd.pid"
+touch -d '-72 hours' "$T/gsp-index-test.owned" "$T/gsp-index-test.unownd" \
+      "$T/gsp-index-test.deadpd"
+touch -d '-1 hour' "$T/gsp-index-test.fresh0"
+t6q "$T" 10 10
+t6 "$T" "$C" clean --test-tmp >"$C/out" 2>"$C/err" \
+  || { kill "$t6live" 2>/dev/null; cat "$C/err" >&2
+       fail "FR-025 --test-tmp failed"; }
+kill "$t6live" 2>/dev/null || true; wait "$t6live" 2>/dev/null || true
+[[ -d "$T/gsp-index-test.owned" ]] \
+  || fail "FR-025 a live .pid sibling did not save a 72h-old dir"; ok
+[[ ! -d "$T/gsp-index-test.unownd" ]] \
+  || fail "FR-025 an unowned 72h-old dir survived"; ok
+grep -q "removed $T/gsp-index-test.unownd (stale+no-pid)" "$C/err" \
+  || fail "FR-025 the no-sibling reason was not named: $(cat "$C/err")"; ok
+[[ -d "$T/gsp-index-test.fresh0" ]] \
+  || fail "FR-025 an unowned 1h-old dir went; age is the second test"; ok
+[[ ! -d "$T/gsp-index-test.deadpd" ]] \
+  || fail "FR-025 a dead-pid 72h-old dir survived"; ok
+grep -q "removed $T/gsp-index-test.deadpd (stale+dead-pid 999999)" "$C/err" \
+  || fail "FR-025 the dead-pid reason was not named"; ok
+[[ ! -e "$T/gsp-index-test.deadpd.pid" ]] \
+  || fail "FR-025 the removed dir's own .pid sibling survived"; ok
+# FR-013: a kept artifact prints nothing while there is no shortage
+grep -q 'gsp-index-test.fresh0' "$C/err" \
+  && fail "FR-025 a kept, too-new dir was named with headroom to spare"; ok
+# ...and the rule itself lives in libexec, not in the shell (H-02)
+grep -q 'def sweep_test_tmp' "$repo/libexec/gsp-clean" \
+  || fail "FR-025 the selection rule is not in libexec/gsp-clean"; ok
+
+# --- FR-025: tests/run writes the sibling this rule reads -------------
+grep -q 'printf .*[$][$].* > "[$]tmp[.]pid"' "$repo/tests/run" \
+  || fail "FR-025 tests/run does not write its work dir's .pid sibling"; ok
+grep -q 'rm -rf "[$]tmp" "[$]tmp[.]pid"' "$repo/tests/run" \
+  || fail "FR-025 tests/run's EXIT trap does not remove the sibling"; ok
+[[ -r "$tmp.pid" && $(cat "$tmp.pid") == "$$" ]] \
+  || fail "FR-025 this very run's sibling does not name this very run"; ok
+
+# --- FR-026: the sweep runs with no --test-tmp passed -----------------
+# Bare `gsp clean`, then the PR-numbered form, each with headroom to
+# spare: the old unowned dir goes and the new one stays, and the
+# operator passed no class flag at all.
+for t6form in bare numbered; do
+  T="$T6/fr026-$t6form"; C="$T6/c-fr026-$t6form"; mkdir -p "$T" "$C"
+  mkdir -p "$T/gsp-index-test.old$t6form" "$T/gsp-index-test.new$t6form"
+  touch -d '-72 hours' "$T/gsp-index-test.old$t6form"
+  t6args=(clean); [[ $t6form == bare ]] || t6args=(clean 41)
+  t6q "$T" 10 10
+  t6 "$T" "$C" "${t6args[@]}" >"$C/out" 2>"$C/err" \
+    || { cat "$C/err" >&2; fail "FR-026 $t6form gsp clean failed"; }
+  [[ ! -d "$T/gsp-index-test.old$t6form" ]] \
+    || fail "FR-026 the $t6form form left the old unowned dir:
+$(cat "$C/err")"; ok
+  [[ -d "$T/gsp-index-test.new$t6form" ]] \
+    || fail "FR-026 the $t6form form removed the new unowned dir"; ok
+done
+
+# FR-026: at the threshold exactly, the age floor is dropped and the
+# only directory present - 1 hour old and unowned - goes anyway.
+T="$T6/fr026-floor"; C="$T6/c-fr026-floor"; mkdir -p "$T" "$C"
+mkdir -p "$T/gsp-index-test.new000"
+t6q "$T" 10 90            # 90% of inodes used -> 10% free, == the floor
+t6 "$T" "$C" clean --test-tmp >"$C/out" 2>"$C/err" \
+  || { cat "$C/err" >&2; fail "FR-026 the at-threshold run failed"; }
+[[ ! -d "$T/gsp-index-test.new000" ]] \
+  || fail "FR-026 free inodes at the floor did not drop the age floor:
+$(cat "$C/err")"; ok
+grep -q "removed $T/gsp-index-test.new000 (low-space+no-pid)" "$C/err" \
+  || fail "FR-026 the dropped-floor removal was not named as such"; ok
+
+# FR-026/§3: no gate-dispatch path is reachable from the always-on
+# sweep. A stale `g.XXXXXX` whose .pid is dead sits in the gates root
+# through a bare `gsp clean` that named no --gates-tmp, and the helper
+# carrying the always-on call passes neither a gates root nor any other
+# class.
+T="$T6/fr026-gates"; C="$T6/c-fr026-gates"; mkdir -p "$T" "$C/gates-tmp"
+mkdir -p "$C/gates-tmp/g.DEADXX"
+printf '999999\n' > "$C/gates-tmp/g.DEADXX.pid"
+touch -d '-72 hours' "$C/gates-tmp/g.DEADXX"
+t6q "$T" 10 10
+t6 "$T" "$C" clean >"$C/out" 2>"$C/err" \
+  || { cat "$C/err" >&2; fail "FR-026 the gates-scope run failed"; }
+[[ -d "$C/gates-tmp/g.DEADXX" ]] \
+  || fail "FR-026 a bare gsp clean swept ENS-GSP-GATES-001's work dir"; ok
+grep -q 'g.DEADXX' "$C/err" \
+  && fail "FR-026 the always-on sweep named a gate work dir"; ok
+python3 - "$repo/bin/gsp" <<'PY' \
+  || fail "FR-026 the always-on call is not scoped to --test-tmp"
+import re
+import sys
+src = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r'^clean_test_tmp\(\) \{.*?^\}', src, re.S | re.M)
+assert m, "clean_test_tmp() is not defined in bin/gsp"
+body = m.group(0)
+for forbidden in ("run_gates", "gates_root", "--gates-tmp", "--locks",
+                  "--states", "--ledgers", "--attempts"):
+    assert forbidden not in body, f"clean_test_tmp names {forbidden}"
+assert "--test-tmp" in body
+PY
+ok
+
+# FR-026: --dry-run reaches this class with every other one. The old
+# unowned dir is named with `would remove` and is still there after.
+T="$T6/fr026-dry"; C="$T6/c-fr026-dry"; mkdir -p "$T" "$C"
+mkdir -p "$T/gsp-index-test.drydry"
+touch -d '-72 hours' "$T/gsp-index-test.drydry"
+touch "$C/review-pr5.lock"
+t6q "$T" 10 10
+t6 "$T" "$C" clean --locks --dry-run >"$C/out" 2>"$C/err" \
+  || { cat "$C/err" >&2; fail "FR-026 clean --locks --dry-run failed"; }
+grep -q "would remove $T/gsp-index-test.drydry" "$C/err" \
+  || fail "FR-026 --dry-run did not name the dir it would remove:
+$(cat "$C/err")"; ok
+[[ -d "$T/gsp-index-test.drydry" ]] \
+  || fail "FR-026 --dry-run removed the dir anyway"; ok
+[[ -e "$C/review-pr5.lock" ]] \
+  || fail "FR-026 --dry-run removed the lock it was given too"; ok
+
+# --- FR-027: a shortage that survives the sweep is named --------------
+# Two live dirs, free inodes under the floor on both reads: one line per
+# surviving directory, one summary line, and exit status still 0.
+T="$T6/fr027"; C="$T6/c-fr027"; mkdir -p "$T" "$C"
+sleep 300 & t6l1=$!
+sleep 300 & t6l2=$!
+mkdir -p "$T/gsp-index-test.live01" "$T/gsp-index-test.live02"
+printf '%s\n' "$t6l1" > "$T/gsp-index-test.live01.pid"
+printf '%s\n' "$t6l2" > "$T/gsp-index-test.live02.pid"
+touch -d '-72 hours' "$T/gsp-index-test.live01" "$T/gsp-index-test.live02"
+t6q "$T" 10 95            # 5% of inodes free, before the sweep and after
+t6rc=0
+t6 "$T" "$C" clean --test-tmp >"$C/out" 2>"$C/err" || t6rc=$?
+kill "$t6l1" "$t6l2" 2>/dev/null || true
+wait "$t6l1" 2>/dev/null || true; wait "$t6l2" 2>/dev/null || true
+[[ $t6rc -eq 0 ]] || fail "FR-027 the advisory report changed the exit status
+($t6rc): $(cat "$C/err")"; ok
+grep -q "kept $T/gsp-index-test.live01 (live pid $t6l1)" "$C/err" \
+  || fail "FR-027 the first survivor was not named: $(cat "$C/err")"; ok
+grep -q "kept $T/gsp-index-test.live02 (live pid $t6l2)" "$C/err" \
+  || fail "FR-027 the second survivor was not named"; ok
+grep -q 'still short on space' "$C/err" \
+  || fail "FR-027 no summary line naming the shortage"; ok
+grep -q '5% of its inodes are free' "$C/err" \
+  || fail "FR-027 the summary did not name the free-inode percentage"; ok
+grep -q 'GSP_CLEAN_TMP_MIN_PCT' "$C/err" \
+  || fail "FR-027 the summary did not name the threshold"; ok
+
+# FR-027: a sweep that brings the filesystem back above the floor prints
+# neither the per-directory lines nor the summary. The queue's second
+# reading is what the post-sweep re-read sees.
+T="$T6/fr027b"; C="$T6/c-fr027b"; mkdir -p "$T" "$C"
+sleep 300 & t6l3=$!
+mkdir -p "$T/gsp-index-test.live03" "$T/gsp-index-test.goes00"
+printf '%s\n' "$t6l3" > "$T/gsp-index-test.live03.pid"
+touch -d '-72 hours' "$T/gsp-index-test.live03" "$T/gsp-index-test.goes00"
+t6q "$T" 10 95 5          # 5% free before the sweep, 95% after
+t6 "$T" "$C" clean --test-tmp >"$C/out" 2>"$C/err" \
+  || { kill "$t6l3" 2>/dev/null; cat "$C/err" >&2
+       fail "FR-027b --test-tmp failed"; }
+kill "$t6l3" 2>/dev/null || true; wait "$t6l3" 2>/dev/null || true
+[[ ! -d "$T/gsp-index-test.goes00" ]] \
+  || fail "FR-027b the unowned stale dir survived"; ok
+grep -q 'kept .*live03' "$C/err" \
+  && fail "FR-027b named a survivor although the shortage cleared:
+$(cat "$C/err")"; ok
+grep -q 'still short on space' "$C/err" \
+  && fail "FR-027b printed the summary although the shortage cleared"; ok
+
+# --- FR-028: an irremovable directory is reported exactly once --------
+# A read-only work directory with a file inside it: `rm -rf` cannot
+# unlink the file, so the tree does not come fully off disk. Root
+# ignores the mode bits, so the two cases below are skipped there
+# rather than asserted falsely.
+if [[ $(id -u) -ne 0 ]]; then
+  T="$T6/fr028"; C="$T6/c-fr028"; mkdir -p "$T" "$C"
+  mkdir -p "$T/gsp-index-test.stuck0"
+  : > "$T/gsp-index-test.stuck0/held"
+  touch -d '-72 hours' "$T/gsp-index-test.stuck0"
+  chmod 500 "$T/gsp-index-test.stuck0"
+  t6q "$T" 10 10
+  t6 "$T" "$C" clean --test-tmp >"$C/out" 2>"$C/1.err" \
+    || { chmod 700 "$T/gsp-index-test.stuck0"; cat "$C/1.err" >&2
+         fail "FR-028 the first run failed"; }
+  [[ -d "$T/gsp-index-test.stuck0" ]] \
+    || fail "FR-028 the fixture was removable after all"; ok
+  [[ $(grep -c "could not remove $T/gsp-index-test.stuck0" "$C/1.err") \
+     -eq 1 ]] \
+    || fail "FR-028 the first run did not name it exactly once:
+$(cat "$C/1.err")"; ok
+  grep -qx "$T/gsp-index-test.stuck0" "$C/clean-stuck.list" \
+    || fail "FR-028 it was not recorded in clean-stuck.list"; ok
+  # the removal is retried on the next run, and silently: the tree is
+  # writable again, the directory goes, and the list is pruned.
+  chmod 700 "$T/gsp-index-test.stuck0"
+  t6q "$T" 10 10
+  t6 "$T" "$C" clean --test-tmp >"$C/out" 2>"$C/2.err" \
+    || { cat "$C/2.err" >&2; fail "FR-028 the second run failed"; }
+  [[ ! -d "$T/gsp-index-test.stuck0" ]] \
+    || fail "FR-028 the retry did not remove it"; ok
+  grep -q 'could not remove' "$C/2.err" \
+    && fail "FR-028 the retry named it a second time"; ok
+  [[ ! -e "$C/clean-stuck.list" ]] \
+    || fail "FR-028 the path was not pruned once it came off disk:
+$(cat "$C/clean-stuck.list")"; ok
+
+  # a directory that fails on every run is named once, total, over three
+  T="$T6/fr028b"; C="$T6/c-fr028b"; mkdir -p "$T" "$C"
+  mkdir -p "$T/gsp-index-test.stuck1"
+  : > "$T/gsp-index-test.stuck1/held"
+  touch -d '-72 hours' "$T/gsp-index-test.stuck1"
+  chmod 500 "$T/gsp-index-test.stuck1"
+  : > "$C/all.err"
+  for t6n in 1 2 3; do
+    t6q "$T" 10 10
+    t6 "$T" "$C" clean --test-tmp >"$C/out" 2>>"$C/all.err" \
+      || { chmod 700 "$T/gsp-index-test.stuck1"; cat "$C/all.err" >&2
+           fail "FR-028b run $t6n failed"; }
+  done
+  [[ $(grep -c 'could not remove' "$C/all.err") -eq 1 ]] \
+    || fail "FR-028b three runs did not produce exactly one report:
+$(cat "$C/all.err")"; ok
+  grep -qx "$T/gsp-index-test.stuck1" "$C/clean-stuck.list" \
+    || fail "FR-028b the path came off the list while still on disk"; ok
+  # leave nothing the suite's own EXIT trap cannot remove
+  chmod 700 "$T/gsp-index-test.stuck1"
+fi

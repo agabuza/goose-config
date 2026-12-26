@@ -344,11 +344,17 @@ declare -A SUBCMD_USAGE=(
      (FR-035). record-launch is the launcher's own call, which
      writes <lanes-root>/<tag>/launch.json mode 600 before the lane
      starts and whose failure the launcher ignores (FR-003)."
-  [clean]="usage: gsp clean [<pr> | --locks|--states|--ledgers [--dry-run]]
+  [clean]="usage: gsp clean [<pr> |
+     --locks|--states|--ledgers|--gates-tmp|--attempts|--test-tmp
+     [--dry-run]]
      Bare: review clones whose PR is done, past GSP_CLEAN_STALE_HOURS and
      clean, plus any --help stray. With a PR: that PR's clone, round
      files, locks and case file.
-     The class flags never combine with a PR number."
+     The class flags never combine with a PR number.
+     ENS-GSP-PROV-001 FR-026: --test-tmp (the gate suite's own
+     gsp-index-test.* work dirs under \${TMPDIR:-/tmp}, kept while
+     their .pid sibling names a live process) runs on EVERY form of
+     this command, whether or not the flag is given."
   [doctor]="usage: gsp doctor [--fix]
      ENS-GSP-PROV-001 §4.5: a read-only report under five headings -
      zombie worktrees, zombie review clones, zombie lane run
@@ -5720,6 +5726,25 @@ if [[ -z $DOCTOR_LIB ]]; then
     if [[ -r $_k ]]; then DOCTOR_LIB=$_k; break; fi
   done
 fi
+# ENS-GSP-PROV-001 FR-026: the `--test-tmp` class (FR-024/FR-025) runs
+# on EVERY `gsp clean` - bare, PR-numbered, or any flag combination -
+# without the operator passing `--test-tmp` at all, so the gate suite's
+# leftover work directories are collected by a command an operator
+# already runs rather than by one nobody knew to run. The flag branch
+# folds `--test-tmp` into its own single sweep call; the bare and
+# PR-numbered branches have no sweep call of their own, so this is it.
+#
+# Scope is `${TMPDIR:-/tmp}` and the `gsp-index-test.*` pattern alone.
+# It reaches no gate dispatch - `gates)`, `baseline)` and `run_gates`
+# are off-limits to this amendment (§3) and a trigger there is named
+# follow-up for ENS-GSP-GATES-001 - and it reads nothing under
+# $GSP_GATES_TMP. `|| true` because FR-027 is advisory: the always-on
+# sweep must never be what fails an operator's `gsp clean <pr>`.
+clean_test_tmp() {   # clean_test_tmp [dry]
+  [[ -n ${CLEAN_LIB:-} && -r ${CLEAN_LIB:-} ]] || return 0
+  python3 "$CLEAN_LIB" --cache "$CACHE" --repo "$REPO" \
+    sweep --test-tmp ${1:+--dry-run} || true
+}
 # ENS-GSP-INSTALL-001 FR-010: `status` parses its one `gh pr list`
 # capture through gsp-status-prs (house rule H-02), resolved the same
 # two-location way as every helper above it, minus the per-helper
@@ -12963,8 +12988,13 @@ clean)
   # FR-010: --locks|--states|--ledgers [--dry-run] sweeps coordination
   # litter by a stated rule; a bare PR number keeps its old meaning (FR-014
   # extends it). The two forms never combine.
-  if [[ ${1:-} == --* ]]; then
-    locks=; states=; ledgers=; gatestmp=; attempts=; dry=
+  # The flag branch's own `while` consumes every argument, so `$1` is
+  # empty by the time the arm ends - the FR-026 call below cannot ask
+  # `$1` which form ran. Recorded here, before anything shifts.
+  clean_flagform=
+  [[ ${1:-} != --* ]] || clean_flagform=1
+  if [[ -n $clean_flagform ]]; then
+    locks=; states=; ledgers=; gatestmp=; attempts=; testtmp=; dry=
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --locks) locks=1 ;;
@@ -12979,24 +13009,37 @@ clean)
         # per-attempt captures FR-009 retains are run-keyed, never
         # PR-keyed, so nothing else was ever going to sweep them.
         --attempts) attempts=1 ;;
+        # ENS-GSP-PROV-001 FR-024. A sixth class, parsed and combined
+        # exactly as the five above: the gate suite's own
+        # `gsp-index-test.*` work dirs under ${TMPDIR:-/tmp}, which are
+        # keyed by neither a PR nor a pid in their name and which
+        # nothing has ever swept. FR-026 passes it on every invocation
+        # below, so naming it here only selects it explicitly.
+        --test-tmp) testtmp=1 ;;
         --dry-run) dry=1 ;;
         *) die "usage: gsp clean --locks|--states|--ledgers|--gates-tmp
-     |--attempts [--dry-run]
+     |--attempts|--test-tmp [--dry-run]
      (got '$1'; flags do not combine with a PR number)" ;;
       esac
       shift
     done
     [[ -n $locks || -n $states || -n $ledgers || -n $gatestmp \
-       || -n $attempts ]] \
+       || -n $attempts || -n $testtmp ]] \
       || die "usage: gsp clean --dry-run names no artifact class
-     (need --locks, --states, --ledgers, --gates-tmp or --attempts)"
+     (need --locks, --states, --ledgers, --gates-tmp, --attempts or
+     --test-tmp)"
     [[ -n ${CLEAN_LIB:-} && -r ${CLEAN_LIB:-} ]] \
       || die "libexec/gsp-clean is missing"
     ledger_list=$(mktemp "${TMPDIR:-/tmp}/gsp-clean.XXXXXX")
+    # FR-026: `--test-tmp` is UNCONDITIONAL here, folded into the same
+    # single sweep call rather than given one of its own - the flag only
+    # ever adds it to a selection it is already in. `--dry-run` reaches
+    # it with everything else, so a dry run names what it would remove
+    # and removes nothing, exactly as FR-013 requires of every class.
     python3 "$CLEAN_LIB" --cache "$CACHE" --repo "$REPO" \
       --gates-root "$(gates_root)" sweep \
       ${locks:+--locks} ${states:+--states} ${ledgers:+--ledgers} \
-      ${gatestmp:+--gates-tmp} ${attempts:+--attempts} \
+      ${gatestmp:+--gates-tmp} ${attempts:+--attempts} --test-tmp \
       ${dry:+--dry-run} > "$ledger_list"
     # FR-012: a qualifying ledger's rows are archived before the file is
     # removed, so a non-empty ledger survives even with GSP_RETRO=0. gsp-clean
@@ -13075,6 +13118,10 @@ clean)
     done < "$swept_prs"
     rm -f "$swept_prs"
   fi
+  # FR-026: the bare and PR-numbered forms reach the `--test-tmp` sweep
+  # here, since neither has a sweep call of its own; the flag branch
+  # above already carries the class and must not run it twice.
+  [[ -n $clean_flagform ]] || clean_test_tmp
   ;;
 
 doctor)
@@ -13766,12 +13813,23 @@ rather than fighting the shell over quotes.
   GitHub is the review surface - findings are posted to the PR and read back:
   gsp post <pr> [file]   gsp findings <pr>   gsp checkout <pr>
   gsp clean [pr]                remove one PR's clones and cached rounds
-  gsp clean --locks|--states|--ledgers|--gates-tmp|--attempts [--dry-run]
+  gsp clean --locks|--states|--ledgers|--gates-tmp|--attempts|--test-tmp
+            [--dry-run]
                                 sweep stale coordination files (local-ish).
                                 --gates-tmp retires gate work dirs older than
                                 GSP_CLEAN_GATES_HOURS whose .pid is dead.
                                 --attempts retires the retained per-attempt
-                                captures whose run pid is dead
+                                captures whose run pid is dead.
+                                --test-tmp retires the gate suite's own
+                                gsp-index-test.* work dirs under
+                                ${TMPDIR:-/tmp} whose .pid sibling names no
+                                live process and which are past
+                                GSP_CLEAN_STALE_HOURS - and it runs on EVERY
+                                gsp clean, flag or no flag (FR-026); a temp
+                                filesystem at or below
+                                GSP_CLEAN_TMP_MIN_PCT drops that age floor
+                                for the run and is named on stderr if it is
+                                still short afterwards
   gsp doctor [--fix]            the read-only reaper: zombie worktrees,
                                 review clones, lane run directories, stale
                                 locks and install status. Bare lists and
@@ -13942,6 +14000,14 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_CLEAN_GATES_HOURS=<n>     age at which `clean --gates-tmp` retires a
                            gate work dir (default 24); one whose .pid names a
                            live process is kept at any age
+     GSP_CLEAN_TMP_MIN_PCT=<n>     the free-space/free-inode floor for
+                           ${TMPDIR:-/tmp} (default 10). At or below it,
+                           `clean --test-tmp` drops GSP_CLEAN_STALE_HOURS for
+                           that run and removes every unowned
+                           gsp-index-test.* dir regardless of age; still
+                           short after the sweep, it names each surviving dir
+                           and both percentages on stderr. Advisory: the
+                           report alone never changes the exit status
      GSP_ATTEMPT_LOG_BYTES=<n>     how much of a non-ok attempt's output is
                            retained in
                            $GSP_CACHE/attempt-<recipe>-<run>-<k>.log

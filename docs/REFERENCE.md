@@ -1470,6 +1470,9 @@ lock path and tells the operator that the same command is safe to resume.
                      # sweep stale lock/state/ledger coordination files
     gsp clean --attempts [--dry-run]
                      # sweep the retained per-attempt captures (below)
+    gsp clean --test-tmp [--dry-run]
+                     # sweep the gate suite's own work dirs (below) -
+                     # and this one runs on EVERY gsp clean anyway
 
 Bare `gsp clean` used to be one `gh pr view` per clone and an unconditional
 `rm -rf` for anything that was not `OPEN`. On 2026-12-16 that was 153 of 159
@@ -2097,6 +2100,58 @@ still deleted on return.
 **and** the pid embedded in the name is dead. There is no archive step —
 the file is already a capped copy of transient output, so
 `retro/ledger.tsv` is never touched.
+
+## The gate suite's own work dirs: `clean --test-tmp` (ENS-GSP-PROV-001 §4.6)
+
+`bash tests/run` builds a throw-away corpus under
+`${TMPDIR:-/tmp}/gsp-index-test.XXXXXX` and removes it in an `EXIT` trap.
+A run that is `SIGKILL`ed, loses power or sleeps through its own timeout
+never reaches that trap, and the tree stays — several thousand files each,
+on the filesystem every later `mktemp` needs. Nothing swept them.
+
+    gsp clean --test-tmp [--dry-run]   # sweep them explicitly
+
+**It runs on every `gsp clean` anyway** — bare, with a PR number, or with
+any other class flag — because an operator who has to know the flag exists
+is an operator who finds out when `/tmp` is already full. The rule is two
+conditions in a fixed order, liveness first:
+
+1. Each work directory has a `.pid` sibling naming the `tests/run` process
+   that owns it, the same shape `g.XXXXXX` already uses. A sibling naming a
+   live pid keeps the directory **at any age** — `bash tests/run` takes the
+   better part of twenty minutes, and must never be swept out from under
+   itself. No sibling, or a sibling whose pid is dead, is unowned.
+2. An unowned directory goes when it is also older than
+   `GSP_CLEAN_STALE_HOURS` (default 48) — the same variable `--locks`,
+   `--ledgers` and `--attempts` already use, not a second constant.
+
+The class is scoped to that one pattern. It does not match `g.XXXXXX`
+(`gsp clean --gates-tmp`'s own ground, ENS-GSP-GATES-001) and it does not
+match `gsp-freeze-*` (ENS-GSP-FREEZE-001's).
+
+Before sweeping, `gsp clean` reads the temp filesystem's free-space and
+free-inode percentages (`df -P` and `df -i -P`). When **either** is at or
+below `GSP_CLEAN_TMP_MIN_PCT` (default 10), condition 2 is dropped for that
+run and every unowned directory goes regardless of age — a run close to
+full frees everything it safely can. Inodes are read as well as blocks
+because a temp filesystem full of small trees runs out of inodes first.
+
+Afterwards it re-reads both. Still at or below the floor, it names each
+surviving directory with the condition that saved it and then both
+percentages against the threshold, on stderr:
+
+    gsp: kept /tmp/gsp-index-test.Ab12Cd (live pid 48123)
+    gsp: /tmp is still short on space: 41% of its blocks and 7% of its
+         inodes are free, at or below the 10% floor
+         (GSP_CLEAN_TMP_MIN_PCT) - a later command needing a temp file
+         here will fail against this, not against anything it did
+
+That report is advisory: it never changes the exit status. A directory
+whose `rm -rf` cannot take the whole tree off disk (EBUSY, a sibling
+process still writing) is named on stderr **once** and recorded in
+`$GSP_CACHE/clean-stuck.list`. Later runs retry it silently — removal is
+cheap and idempotent, and a transient EBUSY often clears — and the path is
+pruned from the list by the run that confirms it is gone.
 
 Rung 0 is always whatever the **recipe** pins, so recipes stay the single source
 of truth for tiering and the ladder is purely the chain below them. Rungs are
