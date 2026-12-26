@@ -10,5 +10,4 @@
 | #365 | feat(iso): ENS-GSP-ISO-001 FR-002 — the lane-config credential link is race-safe (#340) | feat/gsp-lane-isolation-pr361 |
 | #366 | Implement ENS-GSP-SKEPTIC-001 FR-034: the fix brief carries every surviving point (#350) | feat/gsp-skeptic-lane-pr359 |
 | #370 | Amend ENS-GSP-PROV-001 v1.0.9: gsp clean sweeps gsp-index-test.* dirs | spec/clean-sweeps-suite-work-dirs |
-| #371 | feat(gates): ENS-GSP-GATES-001 FR-022 — the gate checks out full history, so a PR run has a merge base (#367) | feat/gsp-configurable-gates-pr368 |
 | #373 | Amend ENS-GSP-CONT-001 FR-034: fold legacy commit-status into checks_of | spec/checks-fold-in-one-place |
