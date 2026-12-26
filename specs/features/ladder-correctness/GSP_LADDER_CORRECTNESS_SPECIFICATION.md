@@ -3,8 +3,8 @@
 **Specification ID:** ENS-GSP-LADR-001
 **Status:** `Proposed` — ENS-GSP-LADR-001-ADOPT is accepted, so
 implementation may begin once this specification merges.
-**Version:** 1.0.8
-**History:** see specs/changes/, newest v1.0.8
+**Version:** 1.0.9
+**History:** see specs/changes/, newest v1.0.9
 **Date:** 2026-10-01
 **Owners:** agabuza (adoption and implementation-PR merge)
 **Governing and related specifications:** ENS-SDS-001; ENS-WORKFLOW-001;
@@ -786,8 +786,10 @@ in the same branch, and at the same point, it already sets `post_detail`
 (bin/gsp:3591) — carrying the fact that it was *this* check, not any
 phrase in the text it wrote, that turned an `ok` classification into
 `transient`. The flag MUST be reset to `0` at the top of every attempt,
-before `classify_out` runs — the same per-attempt lifecycle `post_detail`
-already has — so a value left over from a previous attempt, or from a
+immediately after `classify_out` returns — the same per-attempt point
+`post_detail`'s own reset (bin/gsp:3578) already uses, not before
+`classify_out` itself runs (bin/gsp:3557) — so a value left over from a
+previous attempt, or from a
 different rung's recipe, can never misapply the tighter bound to an
 attempt the verdict check did not just demote. No other path to a
 `transient` classification ever sets it, so it stays `0` for all of
