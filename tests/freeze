@@ -2186,6 +2186,147 @@ grep -q 'FR-027' "$FZ/fr027.out" \
   || fail "FR-027: the refusal does not name the rule by id"; ok
 unset _c _rc
 
+# ---- FR-029: a labelled blocker naming a different unit ------------
+# §5.4 step 2's third exclusion (OD-GSP-FREEZE-001-011). FR-027 made
+# the bullets part of the status, which turned the house's "partly in
+# force" shape - a lead clause authorising one named, labelled unit
+# beside a bullet truthfully reporting a different, labelled unit as
+# blocked - into `not-agreed / contradictory`, and no wording of the
+# blocked unit could clear it (issue #253, agabuza/ensans-storefront
+# #429). The exclusion is scoped by LABEL, so it fires on that shape
+# and on nothing else.
+#
+# Five fixtures. `fr029other` is the one that changes class against
+# the pre-FR-029 helper (`contradictory` -> `agreed`); the other four
+# are the bounds FR-029 names as unaffected, and each must stay
+# `contradictory`. `OD-FR029-A` to `-E` are fixture-only ids, written
+# by `fzrec_at` and read back from the fixture repository; they are
+# not decisions of this repository.
+mkdir -p "$FC/specs/features/fr029same/decisions" \
+         "$FC/specs/features/fr029other/decisions" \
+         "$FC/specs/features/fr029nolabel/decisions" \
+         "$FC/specs/features/fr029noauth/decisions" \
+         "$FC/specs/features/fr029case/decisions"
+# 1. the labelled blocker names the SAME unit as the labelled
+#    authorisation: it still blocks, and the pair is still a defect
+cat > "$FC/specs/features/fr029same/FR029SAME_SPEC.md" <<'EOF'
+# A
+
+**Specification ID:** ENS-FR029SAME-001
+**Status:** `Proposed` — **U1** is agreed and the implementing PR MAY begin.
+
+- **U1** MUST NOT begin until `OD-FR029-A` is `accepted`.
+
+**Version:** 1.0.0
+EOF
+fzrec_at fr029same OD-FR029-A proposed
+# 2. the labelled blocker names a DIFFERENT unit: out of scope, and
+#    the lead authorisation carries the verdict
+cat > "$FC/specs/features/fr029other/FR029OTHER_SPEC.md" <<'EOF'
+# B
+
+**Specification ID:** ENS-FR029OTHER-001
+**Status:** `Proposed` — **U1** is agreed and the implementing PR MAY begin.
+
+- **U2** MUST NOT begin until `OD-FR029-B` is `accepted`.
+
+**Version:** 1.0.0
+EOF
+fzrec_at fr029other OD-FR029-B proposed
+# 3. the blocker carries NO label of its own: unaffected, so a
+#    document cannot buy the exclusion by labelling one clause
+cat > "$FC/specs/features/fr029nolabel/FR029NOLABEL_SPEC.md" <<'EOF'
+# C
+
+**Specification ID:** ENS-FR029NOLABEL-001
+**Status:** `Proposed` — **U1** is agreed and the implementing PR MAY begin.
+
+- Implementation MUST NOT begin until `OD-FR029-C` is `accepted`.
+
+**Version:** 1.0.0
+EOF
+fzrec_at fr029nolabel OD-FR029-C proposed
+# 4. NO authorisation in the block is labelled: the ordinary, unscoped
+#    shape, where the exclusion never fires at all
+cat > "$FC/specs/features/fr029noauth/FR029NOAUTH_SPEC.md" <<'EOF'
+# D
+
+**Specification ID:** ENS-FR029NOAUTH-001
+**Status:** `Proposed` — the implementing PR MAY begin for the unit below.
+
+- **U2** MUST NOT begin until `OD-FR029-D` is `accepted`.
+
+**Version:** 1.0.0
+EOF
+fzrec_at fr029noauth OD-FR029-D proposed
+# 5. the match is on the label's TEXT, markup stripped and compared
+#    case-insensitively: a backtick-quoted `unit a` is **Unit A**
+cat > "$FC/specs/features/fr029case/FR029CASE_SPEC.md" <<'EOF'
+# E
+
+**Specification ID:** ENS-FR029CASE-001
+**Status:** `Proposed` — **Unit A** is agreed and the implementing PR MAY begin.
+
+- `unit a` MUST NOT begin until `OD-FR029-E` is `accepted`.
+
+**Version:** 1.0.0
+EOF
+fzrec_at fr029case OD-FR029-E proposed
+git -C "$FC" add -A; fzci "$FC" 'FR-029 labelled blockers'
+git -C "$FC" push -q origin main; git -C "$FC" fetch -q origin
+while IFS=$'\t' read -r _s _v _c; do
+  [[ -n $_s ]] || continue
+  fzagreed "specs/features/$_s/${_s^^}_SPEC.md"
+  [[ $(printf '%s' "$FZ_LINE" | cut -f1) == "$_v" ]] \
+    || fail "FR-029 $_s: verdict $(printf '%s' "$FZ_LINE" | cut -f1),
+want $_v - the label scoping read the wrong clause"
+  [[ $(printf '%s' "$FZ_LINE" | cut -f2) == "$_c" ]] \
+    || fail "FR-029 $_s: class $(printf '%s' "$FZ_LINE" | cut -f2),
+want $_c"
+done <<'EOF'
+fr029same	not-agreed	contradictory
+fr029other	agreed	authorised
+fr029nolabel	not-agreed	contradictory
+fr029noauth	not-agreed	contradictory
+fr029case	not-agreed	contradictory
+EOF
+unset _s _v _c; ok
+# The excluded bullet is nowhere in the verdict it did not reach: not
+# as the clause relied on, and not as a record row either, because it
+# was never tested for resolution under step 3.
+fzagreed specs/features/fr029other/FR029OTHER_SPEC.md
+[[ $(printf '%s' "$FZ_LINE" | cut -f3) == *'U1 is agreed'* ]] \
+  || fail "FR-029: the clause relied on is not the authorisation:
+$FZ_LINE"; ok
+[[ $FZ_OUT != *'U2'* && $FZ_OUT != *'OD-FR029-B'* ]] \
+  || fail "FR-029: the excluded bullet reached the verdict:
+$FZ_OUT"; ok
+# Every one of FR-004's twenty-one measured status blocks is untouched
+# because not one of their clauses carries a label at all - the premise
+# FR-029 rests on, read here rather than assumed. Their verdicts
+# themselves are asserted individually, by id, further up.
+FZ_LABELLED=$(python3 - "$FZB" "$FC" $FC_DIRS <<'PY'
+import importlib.machinery, importlib.util, pathlib, sys
+ldr = importlib.machinery.SourceFileLoader('f', sys.argv[1])
+spec = importlib.util.spec_from_loader(ldr.name, ldr)
+mod = importlib.util.module_from_spec(spec); ldr.exec_module(mod)
+root = pathlib.Path(sys.argv[2]) / 'specs' / 'features'
+for d in sys.argv[3:]:
+    p = root / d / ('%s_SPECIFICATION.md' % d.upper())
+    block = mod.status_block(p.read_text(encoding='utf-8'))
+    _word, _cls, rest = mod.status_word(mod.normalise(block))
+    cs = mod.clauses(rest)
+    for clause, label in zip(cs, mod.clause_labels(block, cs)):
+        if label:
+            print('%s\t%s\t%s' % (d, label, clause[:50]))
+PY
+) || fail "FR-029: the label read is not reachable over the corpus"
+[[ -z $FZ_LABELLED ]] \
+  || fail "FR-029: a measured status block carries a label, so this
+exclusion is not inert over the corpus §5.5 scores:
+$FZ_LABELLED"; ok
+unset FZ_LABELLED
+
 # ---- FR-017: the guard-1 override, dated and spent on one head -----
 _c="$FZ/fr017"
 set +e
