@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.27
+**Version:** 1.0.28
 
 ## 0. Decisions
 
@@ -1485,38 +1485,40 @@ part of that reduction — including the legacy-commit-status fold named
 below, which moves into `checks_of` itself rather than living a second
 time at this call site. Taken as a shared helper for that reduction
 alone, not written a second time: the shape of `statusCheckRollup` is
-now interpreted in exactly one place, closing the two-definitions gap
-the paragraph below names. OBS-001's own FR-009 ("nothing it does can
-change the lane") is unchanged by this reuse: the gating decision below
-is `checks_gate`'s own, taken on top of the reused reducer, never
-inside OBS-001's `observe` arm. `checks_gate` also compares the call's
-own returned `headRefOid` against the head it was given; a mismatch
-folds into the fourth outcome below — a rollup for a commit none of
-these call sites actually reviewed is never trusted.
+now interpreted in exactly one place. OBS-001's own FR-009 ("nothing
+it does can change the lane") is unchanged by this reuse: the gating
+decision below is `checks_gate`'s own, taken on top of the reused
+reducer, never inside OBS-001's `observe` arm. `checks_gate` also
+compares the call's own returned `headRefOid` against the head it was
+given; a mismatch folds into the fourth outcome below — a rollup for
+a commit none of these call sites actually reviewed is never trusted.
 
-**Required companion amendment to ENS-GSP-OBS-001 (not made by this
-PR).** `checks_of` (`libexec/gsp-observe:198-213`) MUST fold each
-rollup entry carrying neither a `conclusion` nor a `status` key — a
-legacy commit-status entry, identified only by its own `state` — into
-that same field, before it builds `by_conclusion`: `state: SUCCESS` to
-`status: SUCCESS`; `state: ERROR` or `state: FAILURE` to
-`status: FAILURE`; `state: PENDING` or `state: EXPECTED` to
-`status: QUEUED` — the same in-progress placeholder `PENDING` already
-uses, since `EXPECTED` is itself GitHub's own not-yet-started legacy
-state. An entry carrying none of `conclusion`, `status` or `state`
-stays counted under `UNKNOWN`, unchanged. This is the exact mapping
-`checks_gate` performs today, pre-amendment — moved, not changed: every
+**Required companion amendment to ENS-GSP-OBS-001.** `checks_of`
+(`libexec/gsp-observe:198-213`) MUST fold each rollup entry carrying
+neither a `conclusion` nor a `status` key — a legacy commit-status
+entry, identified only by its own `state` — into a `conclusion` or a
+`status` by the mapping below, before it builds `by_conclusion`:
+`state: SUCCESS` to `conclusion: SUCCESS`; `state: ERROR` or
+`state: FAILURE` to `conclusion: FAILURE`; `state: PENDING` or
+`state: EXPECTED` to `status: QUEUED` — the same in-progress
+placeholder `PENDING` already uses, since `EXPECTED` is itself
+GitHub's own not-yet-started legacy state. An entry carrying none of
+`conclusion`, `status` or `state` stays counted under `unknown`,
+unchanged. `checks_of` MUST also return `pending`: the count of
+rollup entries left carrying no `conclusion` after the fold, whatever
+their `status` word. The fold also corrects `observed.json`'s own
+`checks` field, which reads `checks_of` too (ENS-GSP-OBS-001 §5.2);
+that document's amendment states the effect on its record. Every
 fixture FR-034's own acceptance already runs against a legacy
 commit-status entry (its items 5, 7 and 8 below) asserts the identical
 outcome before and after, because the four-outcome table below is
 unchanged and only ever reads `checks_of`'s output. Until
 ENS-GSP-OBS-001 states this, `checks_of`'s own `UNKNOWN` bucket still
-swallows a legacy commit-status entry regardless of its `state` — the
-exact miscount v1.0.17 patched at the `checks_gate` layer alone
-(`specs/changes/2026-12-24-ens-gsp-cont-001-v1.0.17.md`) — so this
-requirement's own implementing PR MUST NOT land before, or separately
-from, that OBS-001 amendment: `checks_gate`, after this amendment, has
-no fold of its own left to fall back on.
+swallows a legacy commit-status entry regardless of its `state` — so
+`fold_legacy` and its call site (`libexec/gsp-case:422-446` and
+`:488`) stay exactly as they are until that OBS-001 amendment lands,
+and are removed by the same PR that lands it — never by one before
+it.
 
 Four outcomes, from the counts' own keys:
 - A `by_conclusion` key naming `FAILURE`, `CANCELLED`, `TIMED_OUT`,
@@ -1527,11 +1529,10 @@ Four outcomes, from the counts' own keys:
   amendment above) has run, it holds only an entry with neither
   `conclusion`, `status` nor `state`, a shape this reduction cannot
   otherwise place.
-- No key above fires, but at least one rollup entry carries no
-  `conclusion` yet (an in-progress `status` such as `QUEUED` or
-  `IN_PROGRESS`, including a legacy `PENDING`/`EXPECTED` status once
-  `checks_of` has folded it, per the companion amendment above):
-  **pending**.
+- No key above fires, but `checks_of`'s own `pending` count is
+  non-zero — an entry with no `conclusion` yet, whatever in-progress
+  `status` it carries, including a legacy `PENDING`/`EXPECTED` entry
+  the fold placed: **pending**.
 - Neither outcome above fires, for a non-empty `statusCheckRollup`:
   **clear**, the fall-through once refuse and pending are both ruled
   out — every entry resolved to a concluded, non-failing
@@ -1633,9 +1634,7 @@ returns clear, folded the same as a concluded `SUCCESS` conclusion;
 ERROR` and no other entry returns refuse, naming `FAILURE: 1`,
 folded the same as a `FAILURE` conclusion. Fixtures (5), (7) and (8)
 exercise `checks_gate`'s call into the real `checks_of`, never a
-second, `checks_gate`-local copy of the fold — they are this
-requirement's own evidence that the companion amendment above landed,
-not a test of logic this function keeps for itself. A second set, one
+second, `checks_gate`-local copy of the fold. A second set, one
 fixture per call site (`ready`, `review`, `build`, `loop`, `specloop`), asserts
 each of the five: calls `checks_gate` with the head that site
 captures for this call; on refuse, writes no READY declaration
@@ -1959,4 +1958,4 @@ This specification is satisfied when:
     each replace that line with FR-034's own outcome text, and clear
     leaves it printed as today (FR-034).
 
-**History:** see specs/changes/, newest v1.0.27
+**History:** see specs/changes/, newest v1.0.28
