@@ -147,7 +147,7 @@ A_REPORT_PARKED = "report-parked"
 A_STOP = "stop"
 PLAN_ACTION = {
     # FR-034: a code-mode SLIMMER. One automatic `gsp fix` round,
-    # briefed from the Skeptic's own named alternative.
+    # briefed from every surviving point, one finding per point.
     "auto-slimmer-pending": "fix-round",
     # FR-035: a spec-mode SLIMMER. The owner's merge decides; the one
     # `gsp specpr` round is the MAY that arm declines, with its reason.

@@ -14283,12 +14283,12 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      (OD-GSP-SKEPTIC-001-019): `gsp` resolves every verdict by §5.7's
      rules - a PROCEED needs nothing, an `unavailable` retries once on
      the named fallback rung and then proceeds, a code-mode SLIMMER
-     runs one automatic `gsp fix` round on the named alternative (or
-     records `auto-proceed` when taking it would break a governing
-     acceptance criterion), a spec-mode SLIMMER is settled by your merge
-     of the specification PR with the verdict visible on it, and a
-     RECONSIDER parks the PR as a draft and the lane moves on. Your only
-     act is the merge.
+     runs one automatic `gsp fix` round on every surviving point (or
+     records `auto-proceed` when taking any one of them would break a
+     governing acceptance criterion), a spec-mode SLIMMER is settled by
+     your merge of the specification PR with the verdict visible on it,
+     and a RECONSIDER parks the PR as a draft and the lane moves on.
+     Your only act is the merge.
      EXIT 7 in `gsp ready`, `gsp build`, `gsp build-pr` and the seven
      arms that reach READY means one thing only: a resolution step did
      not finish in this run. It is transient, it does not wait on you,
