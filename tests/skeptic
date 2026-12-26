@@ -1958,12 +1958,16 @@ skres() {
       "$SK/bin/gsp-shim" "$SKLIBSH" "$c/snip.sh" \
       > "$c/res.out" 2> "$c/res.err" || SKRC=$?
 }
-# skseedm <cache> <head> <verdict> <mode> : a record of either mode.
+# skseedm <cache> <head> <verdict> <mode> [points-json] : a record of
+# either mode. The fifth argument overrides the one-point default, so a
+# FR-034 case can seed the several surviving points its brief has to
+# carry one finding each for.
 skseedm() {
   local c=$1 h=$2 v=$3 m=$4 pts='[]'
   [[ $v == PROCEED ]] \
     || pts='[{"what":"the lane is wider than the problem",
 "alternative":"one arm, not seven","evidence":"bin/tool:1"}]'
+  [[ -z ${5:-} ]] || pts=$5
   mkdir -p "$c"
   skenv "$c/env.json" "$m" "$v" "$h" "$(tr -d '\n' <<<"$pts")"
   python3 "$SKLIB_SRC" record write 1 "$h" --cache "$c" \
@@ -2319,19 +2323,69 @@ grep -qx 'shape=yes' "$_SKACP/acp.recipe" \
   || fail "FR-033 the stripped copy the rung ran states no shape:
 $(cat "$_SKACP/acp.recipe")"; ok
 # --- FR-034: a code-mode SLIMMER runs one automatic fix round -------
+# v1.3.11 of the specification: the brief carries EVERY surviving point,
+# one finding per point, each rendered from that point's own
+# `alternative`. The fixture therefore has TWO surviving points, which
+# is what makes "one finding per point" and "exactly one fix round
+# regardless of how many points" both assertable. Assembled rather than
+# written on one line: H-01's 80-column rule covers JSON literals too.
+SKPT2='[{"what":"the lane is wider than the problem",'
+SKPT2+='"alternative":"one arm, not seven",'
+SKPT2+='"evidence":"bin/tool:1"},'
+SKPT2+='{"what":"the lane rebuilds the clone",'
+SKPT2+='"alternative":"reuse review_clone_sync",'
+SKPT2+='"evidence":"bin/tool:1"}]'
 _SKR2="$SK/run-fr034-slimmer"; mkdir -p "$_SKR2"
-skseedm "$_SKR2" cafe00000001 SLIMMER code
+skseedm "$_SKR2" cafe00000001 SLIMMER code "$SKPT2"
+# The record has to carry both points, or every assertion below about
+# the second one is vacuous.
+[[ $(python3 "$SKLIB_SRC" record alternatives 1 cafe00000001 \
+       --cache "$_SKR2" | grep -c .) -eq 2 ]] \
+  || fail "FR-034 the two-point fixture's record carries
+$(python3 "$SKLIB_SRC" record alternatives 1 cafe00000001 \
+   --cache "$_SKR2" | grep -c .) surviving alternative(s), want 2"; ok
 skres "$_SKR2" cafe00000001 build
 [[ $SKRC -eq 0 ]] \
   || fail "FR-034 the auto-slimmer resolution exited $SKRC, want 0:
 $(tail -5 "$_SKR2/res.err")"; ok
+# ONE round, two points: the count of `fix` invocations does not follow
+# the count of points.
 [[ $(sknum "$_SKR2/self.calls" '^fix 1 ') -eq 1 ]] \
   || fail "FR-034 the resolution made $(sknum "$_SKR2/self.calls" \
-'^fix 1 ') fix invocations, want exactly 1:
+'^fix 1 ') fix invocations over two points, want exactly 1:
 $(cat "$_SKR2/self.calls" 2>/dev/null)"; ok
+# One finding PER POINT, each carrying that point's own alternative.
 grep -q 'one arm, not seven' "$_SKR2/fix.brief" \
-  || fail "FR-034 the fix brief does not carry the Skeptic's own named
-alternative: $(cat "$_SKR2/fix.brief" 2>/dev/null)"; ok
+  || fail "FR-034 the fix brief does not carry the first surviving
+point's own alternative: $(cat "$_SKR2/fix.brief" 2>/dev/null)"; ok
+grep -q 'reuse review_clone_sync' "$_SKR2/fix.brief" \
+  || fail "FR-034 the fix brief drops the SECOND surviving point's
+alternative - v1.3.11's whole amendment:
+$(cat "$_SKR2/fix.brief" 2>/dev/null)"; ok
+[[ $(sknum "$_SKR2/fix.brief" '^### F[0-9]* - MAJOR - ') -eq 2 ]] \
+  || fail "FR-034 the two-point brief raises
+$(sknum "$_SKR2/fix.brief" '^### F[0-9]* - MAJOR - ') finding(s),
+want one per point: $(cat "$_SKR2/fix.brief" 2>/dev/null)"; ok
+# ...and each alternative sits under its OWN finding heading, so the
+# writer is told which point each one answers rather than reading two
+# alternatives under one F-number.
+python3 - "$_SKR2/fix.brief" <<'PY' \
+  || fail "FR-034 the two alternatives are not one per finding"
+import re, sys
+body = open(sys.argv[1], encoding="utf-8").read()
+blocks = re.split(r'^### F\d+ - MAJOR - ', body, flags=re.M)[1:]
+wanted = ["one arm, not seven", "reuse review_clone_sync"]
+if len(blocks) != len(wanted):
+    print("%d finding block(s), want %d" % (len(blocks), len(wanted)))
+    raise SystemExit(1)
+for want, block in zip(wanted, blocks):
+    others = [w for w in wanted if w != want]
+    if want not in block or any(o in block for o in others):
+        print("finding block does not carry exactly %r: %r"
+              % (want, block))
+        raise SystemExit(1)
+PY
+ok
 # FR-034: and that brief is a findings file `"$0" fix` accepts
 # UNCHANGED - checked by running `"$0" fix` ITSELF over it with only
 # its `pr-fix` model call shimmed, so the brief clears the real
@@ -2375,11 +2429,12 @@ brief: $(cat "$_SKBRIEF")"; ok
 # Those two runs each took $SKC with them, and the counters below read
 # it: point it back at the resolution's own cache.
 SKC="$_SKR2"
-# One MAJOR survives in that brief, so the verdict is an ISSUES count
+# Every MAJOR in that brief survives, so the verdict is the POINT COUNT
 # and never READY - a READY brief would tell the writer there is
-# nothing to do in the very round that exists to do it.
-grep -qx 'ISSUES: 1' "$_SKR2/fix.brief" \
-  || fail "FR-034 the brief's verdict is not \`ISSUES: 1\`:
+# nothing to do in the very round that exists to do it, and a count
+# short of the findings would leave one point looking already answered.
+grep -qx 'ISSUES: 2' "$_SKR2/fix.brief" \
+  || fail "FR-034 the two-point brief's verdict is not \`ISSUES: 2\`:
 $(cat "$_SKR2/fix.brief" 2>/dev/null)"; ok
 grep -qx 'READY' "$_SKR2/fix.brief" \
   && fail "FR-034 the brief's verdict reads READY"; ok
@@ -2387,8 +2442,19 @@ grep -q '"answered": "auto-slimmer"' \
   "$_SKR2/skeptic/pr1-cafe00000001.json" \
   || fail "FR-034 the record does not read answered: auto-slimmer:
 $(cat "$_SKR2/skeptic/pr1-cafe00000001.json")"; ok
+# FR-034: `auto-slimmer` is reported only for a round briefed on, and
+# taking, EVERY point, so the record says how many it carried.
+grep -q 'one automatic fix round over 2 point(s)' \
+  "$_SKR2/skeptic/pr1-cafe00000001.json" \
+  || fail "FR-034 the auto-slimmer record does not say every point was
+briefed: $(cat "$_SKR2/skeptic/pr1-cafe00000001.json")"; ok
 [[ $(skincident skeptic-auto-slimmer) -eq 1 ]] \
   || fail "FR-034 no skeptic-auto-slimmer row was written"; ok
+awk -F'\t' '$3=="skeptic-auto-slimmer"{print $6}' \
+  "$_SKR2/incidents.log" | grep -q 'points=2' \
+  || fail "FR-034 the auto-slimmer row does not name the point count:
+$(awk -F'\t' '$3=="skeptic-auto-slimmer"{print $6}' \
+  "$_SKR2/incidents.log")"; ok
 python3 "$SKLIB_SRC" record answered 1 cafe00000001 --cache "$_SKR2" \
   || fail "FR-034 an auto-slimmer record is not answered (FR-014)"; ok
 [[ -r "$_SKR2/handoff" ]] \
@@ -2402,10 +2468,12 @@ skres "$_SKR2" cafe00000001 build
 # glob `posted_round` and `next_round` read.
 [[ -z $(find "$_SKR2" -maxdepth 1 -name 'pr1-round*.md' -print -quit) ]] \
   || fail "FR-034 the fix brief was written as a round artefact"; ok
-# FR-034's EXCEPTION: the fix writer reports that taking the alternative
-# would break an acceptance criterion, so it is NOT taken.
+# FR-034's EXCEPTION, v1.3.11: the fix writer reports that taking ONE of
+# the two points would break an acceptance criterion, and the round is
+# all-or-nothing - so NEITHER point is taken and the record names that
+# one point's criterion.
 _SKR3="$SK/run-fr034-exception"; mkdir -p "$_SKR3"
-skseedm "$_SKR3" cafe00000002 SLIMMER code
+skseedm "$_SKR3" cafe00000002 SLIMMER code "$SKPT2"
 skres "$_SKR3" cafe00000002 build SK_FIX_EXC=FR-007
 [[ $SKRC -eq 0 ]] \
   || fail "FR-034 the auto-proceed exception exited $SKRC, want 0:
@@ -2421,6 +2489,72 @@ awk -F'\t' '$3=="skeptic-auto-proceed"{print $6}' \
   || fail "FR-034 the incident row does not name the criterion"; ok
 python3 "$SKLIB_SRC" record answered 1 cafe00000002 --cache "$_SKR3" \
   || fail "FR-034 an auto-proceed record is not answered (FR-014)"; ok
+# All-or-nothing: NEITHER point was taken, so no `auto-slimmer` is
+# recorded for the other one and the head keeps the single resolution.
+[[ $(skincident skeptic-auto-slimmer) -eq 0 ]] \
+  || fail "FR-034 the exception still recorded an auto-slimmer for the
+point it did not object to - the round is all-or-nothing"; ok
+grep -q '"answered": "auto-slimmer"' \
+  "$_SKR3/skeptic/pr1-cafe00000002.json" \
+  && fail "FR-034 the exception record was overwritten auto-slimmer:
+$(cat "$_SKR3/skeptic/pr1-cafe00000002.json")"; ok
+# ... and the brief it refused was still briefed on BOTH points, which
+# is what makes "one of them conflicts" the writer's call to make.
+[[ $(sknum "$_SKR3/fix.brief" '^### F[0-9]* - MAJOR - ') -eq 2 ]] \
+  || fail "FR-034 the refused round was briefed on
+$(sknum "$_SKR3/fix.brief" '^### F[0-9]* - MAJOR - ') point(s), want 2:
+$(cat "$_SKR3/fix.brief" 2>/dev/null)"; ok
+# ... and the brief told the writer the round is all or nothing, which
+# is the instruction the exception's own shape depends on.
+grep -q 'make NO' "$_SKR3/fix.brief" \
+  || fail "FR-034 the brief does not tell the writer to make no change
+on a conflict: $(cat "$_SKR3/fix.brief" 2>/dev/null)"; ok
+grep -qi 'all or nothing' "$_SKR3/fix.brief" \
+  || fail "FR-034 the brief does not state the round is all-or-nothing:
+$(cat "$_SKR3/fix.brief" 2>/dev/null)"; ok
+# ... and `gsp fix` made no push of its own: the resolution's only
+# invocation of the arm is the one round, and it ended in the
+# exception.
+[[ $(sknum "$_SKR3/self.calls" '^fix 1 ') -eq 1 ]] \
+  || fail "FR-034 the exception made $(sknum "$_SKR3/self.calls" \
+'^fix 1 ') fix invocations, want exactly 1:
+$(cat "$_SKR3/self.calls" 2>/dev/null)"; ok
+# ... and the one point the ONE-point path still has keeps working: the
+# singular brief is `ISSUES: 1` with one finding, so the count tracks
+# the points and is not hard-wired either way.
+_SKR2B="$SK/run-fr034-one-point"; mkdir -p "$_SKR2B"
+skseedm "$_SKR2B" cafe00000012 SLIMMER code
+skres "$_SKR2B" cafe00000012 build
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-034 the one-point resolution exited $SKRC, want 0:
+$(tail -5 "$_SKR2B/res.err")"; ok
+grep -qx 'ISSUES: 1' "$_SKR2B/fix.brief" \
+  || fail "FR-034 the one-point brief's verdict is not \`ISSUES: 1\`:
+$(cat "$_SKR2B/fix.brief" 2>/dev/null)"; ok
+[[ $(sknum "$_SKR2B/fix.brief" '^### F[0-9]* - MAJOR - ') -eq 1 ]] \
+  || fail "FR-034 the one-point brief raises
+$(sknum "$_SKR2B/fix.brief" '^### F[0-9]* - MAJOR - ') finding(s),
+want 1: $(cat "$_SKR2B/fix.brief" 2>/dev/null)"; ok
+grep -q '"answered": "auto-slimmer"' \
+  "$_SKR2B/skeptic/pr1-cafe00000012.json" \
+  || fail "FR-034 the one-point round did not record auto-slimmer:
+$(cat "$_SKR2B/skeptic/pr1-cafe00000012.json")"; ok
+# ... and a SLIMMER whose points were ALL dropped still has nothing to
+# take, which is the zero-point path (§5.5): no fix round at all.
+_SKR2C="$SK/run-fr034-no-point"; mkdir -p "$_SKR2C"
+skseedm "$_SKR2C" cafe00000013 SLIMMER code '[]'
+skres "$_SKR2C" cafe00000013 build
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-034 the no-point resolution exited $SKRC, want 0:
+$(tail -5 "$_SKR2C/res.err")"; ok
+[[ $(sknum "$_SKR2C/self.calls" '^fix 1 ') -eq 0 ]] \
+  || fail "FR-034 a SLIMMER with no surviving point still ran a fix
+round: $(cat "$_SKR2C/self.calls" 2>/dev/null)"; ok
+grep -q 'no surviving alternative to take' \
+  "$_SKR2C/skeptic/pr1-cafe00000013.json" \
+  || fail "FR-034 a SLIMMER with no surviving point did not record the
+no-alternative auto-proceed:
+$(cat "$_SKR2C/skeptic/pr1-cafe00000013.json")"; ok
 # ... and the same exception written the way the brief's own example
 # shows it: backtick-quoted. The id must reach the record, the incident
 # row and the operator note with no stray punctuation attached, or the
@@ -3405,6 +3539,29 @@ skbase() {   # skbase <repo> -> the base ref to diff against, or nothing
     printf '%s' "$cand" | sort -n | awk 'NR==1{print $2}'
   fi
 }
+skmine() {   # skmine <repo> <base> -> the files this PR changed
+  local r=$1 b=$2
+  # Three-dot is the PR's own change set, and it needs a MERGE BASE -
+  # which a runner's checkout does not have. `actions/checkout@v4`
+  # fetches one commit, and the base ref `.github/workflows/gate.yml`
+  # fetches beside it (ENS-GSP-GATES-001 FR-022 v1.0.16) is one commit
+  # too, so both ends are grafted roots. `<base>...HEAD` is then `fatal:
+  # no merge base` and exit 128, which took `bash tests/run` down with
+  # no FAIL line of its own on every pull-request run from the moment
+  # that fetch step made `origin/main` resolve here at all.
+  #
+  # Where no merge base exists, HEAD on that runner IS the pull request
+  # already merged into its base, so the two-dot TREE comparison
+  # against the base tip is the same change set rather than a degraded
+  # stand-in - and where the base has moved since, it can only name
+  # MORE files than the PR touched, never fewer, so the caller's guard
+  # stays at least as strict either way.
+  if git -C "$r" merge-base "$b" HEAD > /dev/null 2>&1; then
+    git -C "$r" diff --name-only "$b...HEAD" || true
+  else
+    git -C "$r" diff --name-only "$b" HEAD || true
+  fi
+}
 # The runner's own shape, as a fixture, because that is the shape the
 # round-3 abort needed and no clone here has: one remote-tracking ref,
 # and it is HEAD. The exit status is asserted explicitly - a non-zero
@@ -3446,7 +3603,41 @@ _skgot=$(GITHUB_BASE_REF="" GSP_SKEPTIC_TEST_BASE=origin/c1 skbase "$_SKB")
 [[ $_skgot == origin/c1 ]] \
   || fail "FR-031 GSP_SKEPTIC_TEST_BASE resolved '$_skgot', not origin/c1"
 ok
-unset _SKB _skrc _skgot _skb_c1 _skb_c2 _skb_c3
+# ... and the change set resolved against that base survives the shape
+# the runner actually hands it: a base ref with NO merge base against
+# HEAD, which is what a shallow checkout plus a shallow base fetch
+# leaves. The three-dot diff is `fatal: no merge base` and exit 128
+# there, and an unguarded one aborts the whole suite; the status is
+# asserted explicitly so this case fails loudly instead.
+_SKBG="$SK/fix/skmine-grafted"; mkdir -p "$_SKBG"
+git -C "$_SKBG" init -q
+printf 'base\n' > "$_SKBG/kept.txt"
+git -C "$_SKBG" add -A
+git -C "$_SKBG" commit -qm 'grafted base'
+git -C "$_SKBG" update-ref refs/remotes/origin/grafted HEAD
+# An unrelated root, so the two ends share no commit at all - the same
+# "both are grafted roots" relation a doubly shallow fetch leaves.
+git -C "$_SKBG" checkout -q --orphan pr
+printf 'base\n' > "$_SKBG/kept.txt"
+printf 'mine\n' > "$_SKBG/changed.txt"
+git -C "$_SKBG" add -A
+git -C "$_SKBG" commit -qm 'the pull request, merged into its base'
+git -C "$_SKBG" merge-base origin/grafted HEAD > /dev/null 2>&1 \
+  && fail "FR-031 the grafted fixture HAS a merge base, so it is not
+the runner's shape and asserts nothing"; ok
+_skrc=0
+_skgot=$(skmine "$_SKBG" origin/grafted) || _skrc=$?
+[[ $_skrc -eq 0 ]] \
+  || fail "FR-031 the change set resolution exited $_skrc against a base
+with no merge base - bash tests/run aborts there with no FAIL line"; ok
+[[ $(printf '%s\n' "$_skgot" | grep -c .) -eq 1 ]] \
+  || fail "FR-031 the change set against a grafted base names
+'$_skgot', want the one changed file"; ok
+printf '%s\n' "$_skgot" | grep -qx changed.txt \
+  || fail "FR-031 the change set against a grafted base does not name
+changed.txt: '$_skgot'"; ok
+rm -rf "$_SKBG"
+unset _SKB _SKBG _skrc _skgot _skb_c1 _skb_c2 _skb_c3
 SKBASE=$(skbase "$repo")
 # FR-031 asserts this of "the Skeptic's own implementing PR" - the one
 # that adds the lane - so the diff half is asked only where this branch
@@ -3454,8 +3645,7 @@ SKBASE=$(skbase "$repo")
 # amend, the second of them by the very specpr FR-031 owes, and a
 # standing refusal here would be this unit blocking its own follow-up.
 SKMINE=""
-[[ -n $SKBASE ]] \
-  && SKMINE=$(git -C "$repo" diff --name-only "$SKBASE...HEAD")
+[[ -z $SKBASE ]] || SKMINE=$(skmine "$repo" "$SKBASE")
 if printf '%s\n' "$SKMINE" | grep -Fxq libexec/gsp-skeptic; then
   for _d in specs/features/reviewer-independence \
             specs/features/spec-quality; do

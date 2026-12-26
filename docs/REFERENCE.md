@@ -607,10 +607,11 @@ merge. A `PROCEED` needs nothing — the merge *is* the decision. An
 answer — its own pin, the shared checking-role ladder it joins, then
 its named fallback, all walked inside that one call — and it then
 proceeds on `implicit-unavailable`, which is terminal for that head. A
-code-mode `SLIMMER` runs **one**
-automatic `gsp fix` round briefed from the Skeptic's own named alternative, or
-records `auto-proceed` when the fix writer finds that taking the alternative
-would break an acceptance criterion of the governing specification. A spec-mode
+code-mode `SLIMMER` runs **one** automatic `gsp fix` round briefed from
+every one of the Skeptic's surviving points, one finding per point, or
+records `auto-proceed` when the fix writer finds that taking any one
+point's alternative would break an acceptance criterion of the governing
+specification, in which case it takes none of them. A spec-mode
 `SLIMMER` is settled by the owner's merge of that specification PR with the
 verdict already visible on it (`merge`). A `RECONSIDER` **parks** the PR — a
 draft, a `gsp:reconsider` label, one comment with the points — and the lane
