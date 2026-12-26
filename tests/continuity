@@ -2070,10 +2070,26 @@ for r in pr-review spec-review; do
     || fail "FR-017 recipes/$r.yaml does not keep the finding in findings[]"
 done
 ok
+# ENS-GSP-GATES-001 FR-022 (v1.0.16, issue #296): both `main`-relative
+# comparisons in this suite - this one and §7.6's below - skip where
+# `main` is not a ref, which is the state actions/checkout leaves on a
+# pull_request run, so inside the gate workflow each has printed `ok`
+# for a comparison it never made. There an absent ref is a failure
+# naming the ref; outside that workflow today's skip stands unchanged.
+kc_base_ref() {   # kc_base_ref <repo> <ref> <what>
+  if git -C "$1" rev-parse --verify -q "$2" >/dev/null; then return 0; fi
+  if [[ ${GITHUB_ACTIONS:-} == true &&
+        ${GITHUB_EVENT_NAME:-} == pull_request ]]; then
+    fail "$3 $2 is not reachable inside the gate workflow, so the" \
+         "comparison it guards never ran (ENS-GSP-GATES-001 FR-022)"
+  fi
+  return 1
+}
 # §7.13: the schema block is byte-identical to main's (ENS-GSP-VERD-001
 # is untouched). Skipped where `main` is not in this checkout, exactly
-# as tests/gates skips its own version comparison.
-if git -C "$repo" rev-parse --verify -q main >/dev/null; then
+# as tests/gates skips its own version comparison - except inside the
+# gate workflow, where FR-022 makes that absence a failure.
+if kc_base_ref "$repo" main "§7.13"; then
   python3 - "$repo" <<'PY' || fail "§7.13 a reviewer schema moved"
 import subprocess, sys
 repo = sys.argv[1]
@@ -2097,6 +2113,33 @@ for r in ("pr-review", "spec-review"):
 PY
   ok
 fi
+# FR-022's own case: the switch above, over a repository that has no
+# base ref at all. Inside the gate workflow on a pull_request run it
+# exits non-zero naming the ref it could not find; with neither
+# variable exported it returns the skip both sites take today and says
+# nothing, so each still skips exactly as it does now.
+KNB="$K/nobaseref"; rm -rf "$KNB"; mkdir -p "$KNB"
+git init -q "$KNB"
+git -C "$KNB" rev-parse --verify -q main >/dev/null \
+  && fail "FR-022 the no-base-ref fixture resolves main"; ok
+( export GITHUB_ACTIONS=true GITHUB_EVENT_NAME=pull_request
+  kc_base_ref "$KNB" main "§7.13" ) > "$KNB/gate" 2>&1 \
+  && fail "FR-022 an absent main read as a pass inside the gate"; ok
+grep -q 'main is not reachable' "$KNB/gate" \
+  || fail "FR-022 the gate failure names no missing ref:
+$(cat "$KNB/gate")"; ok
+grep -q 'FR-022' "$KNB/gate" \
+  || fail "FR-022 the gate failure names no clause:
+$(cat "$KNB/gate")"; ok
+kc_rc=0
+( unset GITHUB_ACTIONS GITHUB_EVENT_NAME
+  kc_base_ref "$KNB" main "§7.13" ) > "$KNB/local" 2>&1 || kc_rc=$?
+[[ $kc_rc -eq 1 ]] \
+  || fail "FR-022 outside the gate the switch returned $kc_rc, not 1"; ok
+[[ ! -s $KNB/local ]] \
+  || fail "FR-022 outside the gate the switch printed:
+$(cat "$KNB/local")"; ok
+unset kc_rc
 
 # --- FR-026..FR-033: convergence-scoped re-review and the deferred
 #     ledger (v1.0.8, widened v1.0.9, defaults registered v1.0.10) ------
@@ -4014,7 +4057,14 @@ for r in pr-review pr-fix spec-author spec-review; do
   [[ -n $v ]] || fail "§7.6 recipes/$r.yaml has no version: on line 1"
   mv=$(git -C "$repo" show "main:recipes/$r.yaml" 2>/dev/null \
     | sed -n '1s/^version: //p') || true
-  [[ -n $mv ]] || continue
+  # FR-022: an empty read is either `main` not being a ref here, which
+  # inside the gate workflow is a failure naming it rather than a skip,
+  # or a recipe this branch adds that main has no copy of at all - a
+  # skip in both places. Only the switch below tells the two apart.
+  if [[ -z $mv ]]; then
+    kc_base_ref "$repo" main "§7.6" || :
+    continue
+  fi
   # H-03 binds a change that touches the recipe; once that change is on
   # main the two files match and there is nothing left to bump (the same
   # rule tests/gates applies to FR-015).
