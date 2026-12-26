@@ -565,13 +565,14 @@ RESOLUTION_DEFAULT = {
                              "not run on any rung, so your merge is "
                              "the decision (FR-033)"),
     "auto-slimmer-pending": ("go slimmer - gsp is running one automatic "
-                             "fix round on the alternative above, and "
+                             "fix round on every alternative above, and "
                              "review continues over its head (FR-034)"),
-    "auto-slimmer": ("go slimmer - gsp ran one automatic fix round on "
-                     "the alternative above (FR-034)"),
-    "auto-proceed": ("proceed as specified - taking the alternative "
-                     "would break a governing acceptance criterion, so "
-                     "gsp did not take it (FR-034)"),
+    "auto-slimmer": ("go slimmer - gsp ran one automatic fix round, "
+                     "taking every alternative above (FR-034)"),
+    "auto-proceed": ("proceed as specified - taking one of the "
+                     "alternatives above would break a governing "
+                     "acceptance criterion, so gsp took none of them "
+                     "(FR-034)"),
     "merge": ("proceed as written - your merge of this specification "
               "PR, with this verdict visible on it, is the decision "
               "(FR-035)"),

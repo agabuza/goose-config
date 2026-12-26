@@ -5372,14 +5372,8 @@ skeptic_resolve() {   # skeptic_resolve <arm> <pr> <head>
 # one `gsp fix` round whose brief carries EVERY one of the Skeptic's
 # surviving points, one finding per point, each rendered from that
 # point's own `alternative` text, and review then continues as usual
-# over that round's head (§5.8 case 2).
-#
-# v1.3.11 (issue #350) is the plural: the brief used to be rendered
-# from the FIRST surviving point alone, so a verdict with three points
-# was answered `auto-slimmer` having taken one of them and silently
-# dropped two - the record claiming a resolution the round had not
-# made. One finding per point, and `auto-slimmer` is reported only for
-# a round briefed on, and taking, all of them.
+# over that round's head (§5.8 case 2). `auto-slimmer` is reported
+# only for a round briefed on, and taking, all of them.
 #
 # The EXCEPTION is the fix writer's call, not this function's: when
 # taking any ONE point's alternative would break an acceptance
