@@ -37,11 +37,15 @@ import time
 RE_LOCK = re.compile(r'^(?:review|specloop)-pr(\d+)\.lock$')
 RE_STATE = re.compile(r'^specloop-pr(\d+)\.state$')
 RE_LEDGER = re.compile(r'^run-.*-(\d+)\.ledger$')
-# ENS-GSP-LADR-001 FR-009/FR-010. `attempt-<run-id>-<k>.log`, where the
-# run id is itself `<timestamp>-<pid>`: the pid is the second-to-last
-# dash-separated field and the attempt counter the last. Greedy `.*`
-# therefore lands group 1 on the pid, which is the one field the sweep
-# rule needs - the same embedded-pid liveness RE_LEDGER relies on.
+# ENS-GSP-LADR-001 FR-009/FR-010/FR-015.
+# `attempt-<recipe>-<run-id>-<k>.log`, where the run id is itself
+# `<timestamp>-<pid>`: the pid is the second-to-last dash-separated
+# field and the attempt counter the last. Greedy `.*` therefore lands
+# group 1 on the pid, which is the one field the sweep rule needs - the
+# same embedded-pid liveness RE_LEDGER relies on. FR-015 inserted the
+# recipe field ahead of the run id and this pattern is UNCHANGED by it:
+# `.*` already swallows everything left of the rightmost two numeric
+# fields, and no recipe name post_condition_for lists is numeric.
 RE_ATTEMPT = re.compile(r'^attempt-.*-(\d+)-\d+\.log$')
 # ENS-GSP-GATES-001 FR-013. `g.XXXXXX` is run_gates' work-dir template;
 # its `.pid` sibling names the gsp process that owns it.

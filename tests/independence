@@ -53,6 +53,16 @@ printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
 echo "goose is ready"
 echo "## Verdict"
 echo "READY"
+# ENS-GSP-HARD-001 FR-035: `impl` carries the `push` post-condition, so
+# a clean implementer round has to leave origin/feat/push moved or
+# goose_run demotes its `ok`. Only the cases that point $GSP_MAIN at the
+# push worktree drive one; a round meant to FAIL (GOOSE_SHIM_EXIT
+# non-zero) pushes nothing, as a real one would not.
+if [[ $* == *impl.yaml* && ${GOOSE_SHIM_EXIT:-0} -eq 0 \
+      && -d $GSP_MAIN/.git ]]; then
+  git -C "$GSP_MAIN" commit -q --allow-empty -m "implementer round"
+  git -C "$GSP_MAIN" push -q origin HEAD:refs/heads/feat/push
+fi
 exit "${GOOSE_SHIM_EXIT:-0}"
 EOF
 chmod +x "$I/bin/goose"
@@ -138,6 +148,24 @@ ibranch trail/openai "Co-Authored-By: Codex <noreply@openai.com>"
 ibranch trail/other "Co-Authored-By: A Person <someone@example.invalid>"
 ibranch trail/none
 igit checkout -q dev || fail "fixture back to dev"
+
+# A second, throw-away worktree with a bare `origin` of its own, for the
+# cases that drive `impl`. `impl` carries the `push` post-condition
+# since ENS-GSP-HARD-001 FR-035: those calls name a real --post-ref, the
+# ref is read from $GSP_MAIN before the first rung, and a clean round
+# has to leave it moved. Separate from $IFIX so a round that commits
+# here cannot move a trailer branch the FR-005 cases read.
+IPUSH="$I/push"; rm -rf "$IPUSH"; mkdir -p "$IPUSH"
+git init -q --bare "$IPUSH/origin" || fail "push fixture bare init"
+git init -q -b main "$IPUSH/wt" || fail "push fixture init"
+git -C "$IPUSH/wt" config user.email t@t.invalid
+git -C "$IPUSH/wt" config user.name t
+git -C "$IPUSH/wt" commit -q --allow-empty -m base \
+  || fail "push fixture base commit"
+git -C "$IPUSH/wt" remote add origin "$IPUSH/origin" \
+  || fail "push fixture remote"
+git -C "$IPUSH/wt" push -q origin HEAD:refs/heads/feat/push \
+  || fail "push fixture push"
 
 # --- FR-001: every entry carries a family, and the 25 are the table ---
 python3 - "$MREG" <<'PY' || fail "FR-001 the family table"
@@ -331,7 +359,8 @@ EOF
 cat > "$I/s-refuse.sh" <<'EOF'
 rc=0
 goose_run "$IRECIPE" ${IPIN:+--provider} ${IPIN:+$IPIN} \
-  ${IMODEL:+--model} ${IMODEL:+$IMODEL} >/dev/null || rc=$?
+  ${IMODEL:+--model} ${IMODEL:+$IMODEL} \
+  ${IPOSTREF:+--post-ref} ${IPOSTREF:+$IPOSTREF} >/dev/null || rc=$?
 printf 'rc=%s\n' "$rc"
 EOF
 
@@ -559,8 +588,12 @@ grep -qE '^rc=[1-9]' "$IC/out" \
   || fail "§7.8 the self-review cost $(icalls) goose call(s)"; ok
 
 # --- §7.9/FR-008: a non-checking role is untouched --------------------
+# This case and FR-007's below drive `impl`, a `push` recipe, so both
+# run against the push worktree and name its ref. $IMAIN is cleared
+# again once FR-007's cases are done.
+IMAIN="$IPUSH/wt"
 cat > "$I/s-ladder.sh" <<'EOF'
-goose_run impl >/dev/null
+goose_run impl --post-ref feat/push >/dev/null
 printf 'served=%s/%s\n' "$GSP_SERVED_PROVIDER" "$GSP_SERVED_MODEL"
 EOF
 irun "$I/s-ladder.sh" GSP_REVIEW_BRANCH=feat/i
@@ -600,8 +633,11 @@ IAUTH=""; IMODL=""
 
 # --- FR-007: the author roles record, and only on `ok` ----------------
 cat > "$I/s-author.sh" <<'EOF'
+# --post-ref is `impl`'s to use; `pr-review` - the only other recipe
+# this snippet is run with - carries the `verdict` kind the shim
+# satisfies and ignores the ref.
 rc=0
-goose_run "$IRECIPE" >/dev/null 2>&1 || rc=$?
+goose_run "$IRECIPE" --post-ref feat/push >/dev/null 2>&1 || rc=$?
 printf 'rc=%s served=%s/%s\n' "$rc" "${GSP_SERVED_PROVIDER:-}" \
   "${GSP_SERVED_MODEL:-}"
 EOF
@@ -645,6 +681,7 @@ irun "$I/s-author.sh" IRECIPE=impl
 (( IRC == 0 )) || { cat "$IC/err"; fail "FR-007 a branchless impl failed"; }
 [[ ! -d "$IC/authors" ]] \
   || fail "FR-007 a branchless round created the ledger"; ok
+IMAIN=""
 
 # --- FR-008: the list is closed, and it is exactly FR-008's ----------
 # A static read of the assignment itself, because the list is the one
@@ -1210,8 +1247,11 @@ unset icallsites
 # exported, an author role's rungs are rung 0 alone - byte-identical to
 # the same drive with no _FALLBACK_ variable set. (pr-fix and
 # spec-author are `push` recipes and refuse invocation without a
-# --post-ref, which this offline harness has no real ref for; the table
-# assertion above is what covers those two.)
+# --post-ref, which no call site here names; the table assertion above
+# is what covers those two. `impl` carries the same post-condition
+# since ENS-GSP-HARD-001 FR-035, so the loop below hands all three the
+# push worktree and its ref - inert for the two without a
+# post-condition, and what keeps `impl` in this assertion.)
 I14=(GSP_NO_FALLBACK=1
      GSP_REVIEW_FALLBACK_PROVIDER=claude-acp
      'GSP_REVIEW_FALLBACK_MODEL=claude-sonnet-5[1m]'
@@ -1225,18 +1265,20 @@ I14=(GSP_NO_FALLBACK=1
      'GSP_PARAPHRASE_FALLBACK_MODEL=claude-sonnet-5[1m]'
      GSP_SKEPTIC_FALLBACK_PROVIDER=claude-acp
      'GSP_SKEPTIC_FALLBACK_MODEL=claude-sonnet-5[1m]')
+IMAIN="$IPUSH/wt"
 for _ar in impl spec-draft spec-write; do
-  irun "$I/s-refuse.sh" IRECIPE="$_ar" GSP_NO_FALLBACK=1 \
-    GOOSE_SHIM_EXIT=7
+  irun "$I/s-refuse.sh" IRECIPE="$_ar" IPOSTREF=feat/push \
+    GSP_NO_FALLBACK=1 GOOSE_SHIM_EXIT=7
   _arplain=$(iladder); _arcalls=$(cat "$IC/goose.calls")
-  irun "$I/s-refuse.sh" IRECIPE="$_ar" GOOSE_SHIM_EXIT=7 "${I14[@]}"
+  irun "$I/s-refuse.sh" IRECIPE="$_ar" IPOSTREF=feat/push \
+    GOOSE_SHIM_EXIT=7 "${I14[@]}"
   [[ $(iladder) == "$_arplain" ]] \
     || fail "FR-020 $_ar's rungs moved with the pairs set: $(iladder)"
   [[ $(cat "$IC/goose.calls") == "$_arcalls" ]] \
     || fail "FR-020 $_ar's calls moved with the pairs set"
   grep -q 'claude-sonnet-5\[1m\]' "$IC/goose.calls" \
     && fail "FR-020 $_ar was handed a reviewer fallback rung"
-done; unset _ar _arplain _arcalls; ok
+done; unset _ar _arplain _arcalls; IMAIN=""; ok
 # ...and with GSP_ON_LIMIT=wait and that one rung spent, the lane gate
 # parks for an author role exactly as it does today, while the same
 # drive for a checking role passes on its named fallback (FR-022).
