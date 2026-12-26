@@ -232,9 +232,9 @@ amendment's work.
   30 times without removing anything still in use; one directory
   could only be partly removed. `gsp clean` already sweeps attempt
   logs, ledgers and `run_gates`'s own `g.XXXXXX` work directories
-  (FR-011, FR-012; ENS-GSP-GATES-001 FR-013) but not this one, so the
-  gap §4.6 closes is the one directory family nothing in `gsp`
-  already sweeps.
+  (ENS-GSP-LADR-001 FR-010; FR-012; ENS-GSP-GATES-001 FR-013) but
+  not this one, so the gap §4.6 closes is the one directory family
+  nothing in `gsp` already sweeps.
 - **The two adjacent leak classes this amendment does not take on
   already have their own mechanism or their own closed ground.**
   `run_gates`'s `g.XXXXXX` work directories already carry a `.pid`
@@ -848,10 +848,11 @@ still reported with its own line on a second `gsp doctor` call.
 | **FR-027** | Still short after the sweep: name the directory, say so plainly. |
 | **FR-028** | A directory that cannot be fully removed is reported once. |
 
-**FR-024.** `bin/gsp`'s `clean)` flag branch (FR-010) gains a fifth
+**FR-024.** `bin/gsp`'s `clean)` flag branch (FR-010) gains one more
 class, `--test-tmp`, combinable with `--locks`/`--states`/`--ledgers`/
-`--dry-run` exactly as those four already compose. Selected alone or
-with any of the other four, it invokes `libexec/gsp-clean sweep` with
+`--gates-tmp`/`--attempts` and with `--dry-run` exactly as those five
+classes already compose (`libexec/gsp-clean:6`). Selected alone or
+with any of the other classes, it invokes `libexec/gsp-clean sweep` with
 `--test-tmp` added to the selected classes, which globs
 `${TMPDIR:-/tmp}/gsp-index-test.*` — the pattern `tests/run:77`'s own
 `mktemp -d` already writes — for candidate directories. This class is
@@ -899,9 +900,12 @@ not exist on the test host, mtime 72 hours old — removed.
 invocation of `gsp clean` — bare, PR-numbered, or any
 `--locks`/`--states`/`--ledgers`/`--dry-run` combination — without
 the operator passing `--test-tmp` itself, the "without the operator
-asking" half of this amendment's own Requirement 3. Before sweeping,
-`libexec/gsp-clean` reads `${TMPDIR:-/tmp}`'s filesystem free-space
-and free-inode percentages (`df -P` and `df -i -P` 'Avail'/'Use%'
+asking" half of this amendment's own Requirement 3. When `--dry-run`
+is among those flags, this sweep removes nothing and only names what
+it would remove, exactly as FR-013 already requires of every class.
+Before sweeping, `libexec/gsp-clean` reads `${TMPDIR:-/tmp}`'s
+filesystem free-space and free-inode percentages (`df -P` and
+`df -i -P` 'Avail'/'Use%'
 columns for that mount); when either free percentage is at or below
 `GSP_CLEAN_TMP_MIN_PCT` (default 10), FR-025's age floor is dropped
 for that run only — every unowned directory is removed regardless of
@@ -922,28 +926,30 @@ and keeps the new one, with no `--test-tmp` passed. A second fixture
 with free inodes at exactly the threshold and only the new unowned
 directory present asserts it is removed anyway (age floor dropped). A
 third fixture asserts `libexec/gsp-clean`'s test double records no
-call reaching any `gates)`/`baseline)`/`run_gates` code path.
+call reaching any `gates)`/`baseline)`/`run_gates` code path. A
+fourth fixture with an old unowned directory asserts `gsp clean
+--locks --dry-run` removes nothing and the directory is still
+present afterward.
 
 **FR-027.** After the sweep (FR-024-FR-026), `libexec/gsp-clean`
 re-reads the same free-space/free-inode percentages. If either is
 still at or below `GSP_CLEAN_TMP_MIN_PCT`, `gsp clean` prints one
 line per remaining `gsp-index-test.*` directory naming its path and
-why it survived (`live` for a live `.pid`, `too new` for an unowned
-directory under the age floor — moot whenever the floor was already
-dropped by FR-026), followed by one summary line naming the current
-free-space and free-inode percentages against the threshold, in
-plain words, on stderr. This runs whether or not any directory
+why it survived (`live` for a live `.pid`, `stuck` for a directory
+FR-028 recorded as irremovable), followed by one summary line
+naming the current free-space and free-inode percentages against
+the threshold, in plain words, on stderr. This runs whether or not any directory
 qualified for removal at all, so a caller sees the shortage named
 before a later, unrelated command fails against a full temp
 filesystem instead. Exit status is unchanged by this report alone —
 0 unless an unrelated failure already set it — matching Requirement 4
 as written: advisory only, no new non-zero-exit policy.
 *Acceptance:* a fixture where free inodes stay below threshold after
-the sweep, with one directory kept live and one kept too new: asserts
-both per-directory lines and the summary line appear on stderr, and
-the command's own exit status is still 0. A fixture where the sweep
-brings free inodes back above threshold asserts neither the
-per-directory lines nor the summary line print.
+the sweep, with one directory kept live and one FR-028 recorded as
+irremovable: asserts both per-directory lines and the summary line
+appear on stderr, and the command's own exit status is still 0. A
+fixture where the sweep brings free inodes back above threshold
+asserts neither the per-directory lines nor the summary line print.
 
 **FR-028.** A `gsp-index-test.*` directory FR-025/FR-026 selected for
 removal but whose `rm -rf` exits non-zero (EBUSY, a sibling process
@@ -952,11 +958,10 @@ still writing into it, or similar) is recorded, once, to
 named on stderr exactly once at the point of that failure. On a later
 `gsp clean` invocation, a path already listed in `clean-stuck.list`
 is attempted again (removal is cheap and idempotent; a transient
-EBUSY often clears on its own) but is never re-named on stderr unless
-the retry itself also fails for the first time after a prior success
-— in which case it is treated as new again. A path that does
-eventually come off disk is pruned from `clean-stuck.list` on the run
-that confirms it is gone. This is Requirement 5 as written: "reported
+EBUSY often clears on its own) but is never re-named on stderr while
+it stays listed. A path that does eventually come off disk is pruned
+from `clean-stuck.list` on the run that confirms it is gone. This is
+Requirement 5 as written: "reported
 once, not retried on every command" names the report, not the removal
 attempt itself, which stays cheap enough to repeat silently.
 *Acceptance:* a fixture directory whose removal is stubbed to fail
@@ -1157,5 +1162,8 @@ This specification is satisfied when:
     first time its removal fails, never a second line for the same
     directory while it keeps failing, and loses that line the run
     its removal first succeeds (FR-028's acceptance test).
+18. A free-inode fixture still below `GSP_CLEAN_TMP_MIN_PCT` after
+    the sweep prints one line per surviving `gsp-index-test.*`
+    directory and one summary line on stderr, and exits 0 (FR-027).
 
 **History:** see specs/changes/, newest v1.0.9
