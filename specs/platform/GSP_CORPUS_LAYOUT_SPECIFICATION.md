@@ -8,7 +8,7 @@ now answered, each in a `proposed` record that takes effect on merge
 of this PR, which the owner may still withhold (§0.5); neither still
 gates FR-007's implementing PR, which MAY begin once this
 specification merges.
-**Version:** 1.0.11
+**Version:** 1.0.13
 
 ## 0. Scope notes and open questions
 
@@ -25,9 +25,10 @@ ENS-WORKFLOW-001 §2.5 (corpus layout) and §2.6 (decision records), in
 not restate them; it maps this corpus onto them and states only where the
 mapping needs a choice (§4). Adopting the storefront's layout here does
 not redefine the storefront workflow (H-06): no recipe and no
-`libexec/` behaviour change, and the one `bin/gsp` change this unit makes
-— the queue renderer of FR-007 and FR-010 — is opt-in per repository
-(FR-011), so a storefront render stays byte-identical.
+`libexec/` behaviour change, and of the two `bin/gsp` changes this unit
+makes — the queue renderer of FR-007 and FR-010, and `build-pr`'s
+specification-id argument of FR-012 — only the renderer is opt-in per
+repository (FR-011), so a storefront render stays byte-identical.
 
 **0.3 The top-level `README.md` is out of scope.** The 100 KB operator
 manual at the repository root, and `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`
@@ -135,10 +136,12 @@ actually changes, and each merge re-gates every other open one.
 ## 3. Scope
 
 In scope: every file under `specs/`; one new `tests/corpus` suite
-sourced by `tests/run`; in `bin/gsp` the `gsp state` renderer alone —
+sourced by `tests/run`; in `bin/gsp` the `gsp state` renderer —
 `state_queue`, `state_queue_row`, `state_write`, `state_check` and the
-`state` usage line (FR-007, FR-010, FR-011); and the three root
-`README.md` lines that document that command (§0.3).
+`state` usage line (FR-007, FR-010, FR-011) — and, scoped to just that
+behaviour, `build-pr`'s specification-id argument and refusal message
+(FR-012); and the three root `README.md` lines that document the
+`state` command (§0.3).
 
 Out of scope: the rest of the root `README.md`,
 `GSP_CONTEXT_AND_TOKEN_EFFICIENCY.md`, `INSTALL.md`, every other
@@ -419,7 +422,47 @@ one, and are left alone (§0.2).
 `specs/changes/` and in `tests/corpus` itself, which names the pattern
 it searches for.
 
-### 4.7 Implementing-PR hand-off
+### 4.7 build-pr's specification id
+
+| ID | Requirement |
+|---|---|
+| **FR-012** | An id selects which changed specification `build-pr` builds. |
+
+**FR-012.** `build-pr` takes an optional `--spec <id>`, parsed before the
+positional arguments the way the command's existing flags are; the full
+synopsis is the usage text's (`bin/gsp`'s `build-pr` usage line), not
+restated here. With it or without it, `build-pr` resolves the governing
+specification to build from the merged PR's changed files;
+`governing_specs()`'s own filtering (`bin/gsp`'s `governing_specs()`
+comment: "none of those is the specification being built") is unchanged.
+When it finds exactly one, behaviour is as today and `--spec` is not
+needed. When it finds more than one, `--spec <id>` selects which is
+built: `<id>` is matched, among only the specifications the PR changes,
+as an exact Specification ID or an exact file basename — nothing is
+resolved from disk, unlike `gsp build`'s own `<spec name|id|path>`
+argument — and it MUST name one of them. Two cases refuse, and share one
+message rather than two separately worded ones: it names every changed
+specification found and the `--spec <id>` form that selects one, then
+states, for a multi-specification PR given no id, that none was given,
+or, for an id given that matches none of the changed specifications,
+which id was given and that it matched none of them. This id-selection
+is local to `build-pr`'s own candidate list; it does not route through
+ENS-GSP-SKEPTIC-001 FR-018's shared `resolve_source_spec_pr`, which
+answers a different question — an already-built implementation PR's
+governing specification, found after the fact — and keeps doing only
+that. Once a specification is selected, by either path, the build, the
+receipt and its link back to the specification PR proceed exactly as for
+a single-specification PR.
+*Acceptance:* `tests/corpus` adds one fixture PR changing three governing
+specifications; it asserts that `build-pr` with no `--spec` refuses,
+naming every changed specification and the `--spec <id>` form; that
+`--spec <wrong-id>` refuses with the same message plus the given id and
+that it matched none; and that `--spec <right-id>` hands the chosen
+specification's path to `gsp build`, the last observable point before
+the hand-over to it. The receipt path stays covered by the existing,
+unchanged single-specification case.
+
+### 4.8 Implementing-PR hand-off
 
 Every obligation this document places on the implementing PR's body:
 
@@ -427,6 +470,7 @@ Every obligation this document places on the implementing PR's body:
 |---|---|
 | §4.5 FR-007 | OD-GSP-CORPUS-001-004 and -005 answered (§0.5). |
 | §4.5 FR-011 | That `tests/run`'s state suite is unchanged. |
+| §4.7 FR-012 | The `tests/corpus` fixture cases its acceptance names. |
 | §6 metric | The `wc -c` figures, from the command §6 names. |
 | §7 item 8 | The moved-spec diff command and its result. |
 
@@ -501,4 +545,4 @@ This specification is satisfied when:
     with no `queue.columns` marker still gets the six-column render
     (FR-011).
 
-**History:** see specs/changes/, newest v1.0.11
+**History:** see specs/changes/, newest v1.0.13
