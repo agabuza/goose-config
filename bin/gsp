@@ -1931,12 +1931,26 @@ context_limit_for() {   # context_limit_for <recipe> -> limit, or empty
 # required to leave, not a second classification scheme. An unlisted
 # recipe keeps today's behaviour exactly, the same convention
 # context_limit_for already uses for an unlisted role.
+#
+# FR-035 (ENS-GSP-HARD-001). `impl` joins the `push` case: it writes and
+# pushes exactly as spec-author and pr-fix do, so the same
+# post-condition governs it.
 post_condition_for() {   # post_condition_for <recipe> -> kind, or empty
   case "$1" in
     pr-review|spec-review|spec-verify|review-dashscope|\
     spec-code-dashscope)               printf 'verdict' ;;
-    spec-author|pr-fix)                printf 'push' ;;
+    spec-author|pr-fix|impl)           printf 'push' ;;
   esac
+}
+
+# FR-034 (ENS-GSP-HARD-001). The verdict post-condition's one test, so
+# the `ok` gate and a killed call's promotion ask the same question of
+# the same capture. A heading or a schema'd envelope: either counts.
+verdict_post_met() {   # verdict_post_met <capture-file> -> rc 0 when a
+                       # complete verdict is in it
+  grep -q '## Verdict' "$1" && return 0
+  [[ -n ${VERDICT_LIB:-} && -r ${VERDICT_LIB:-} ]] || return 1
+  python3 "$VERDICT_LIB" extract "$1" >/dev/null 2>&1
 }
 
 # classify_out <text> <exit-status> [<elapsed-seconds>] [<banner-seen>]
@@ -3584,34 +3598,40 @@ goose_run() {
       # attempt - or by a different rung's recipe - can never carry the
       # tighter bound onto an attempt the verdict check did not demote.
       local post_detail="" post_verdict_demoted=0
-      if [[ $cls == ok && $post_kind == verdict ]]; then
-        # ENS-GSP-VERD-001 FR-009: pr-review/spec-review/spec-verify no
-        # longer write a "## Verdict" heading themselves once
-        # response.json_schema is set - their final answer is the
-        # schema's JSON object instead (confirmed against the real,
-        # installed goose: tests/verdicts/fixtures/real-goose-*.raw).
-        # Either shape satisfies the post-condition; a recipe not yet
-        # carrying the schema still only has the heading to show.
-        if ! grep -q '## Verdict' "$raw" \
-           && { [[ -z ${VERDICT_LIB:-} || ! -r ${VERDICT_LIB:-} ]] \
-                || ! python3 "$VERDICT_LIB" extract "$raw" \
-                     >/dev/null 2>&1; }; then
-          cls=transient; post_verdict_demoted=1
-          post_detail="post-condition unmet: no verdict"
-          # FR-014: `gsp-verdict reasons` exists to say WHAT was wrong
-          # with the capture, not merely that nothing valid was found,
-          # and it has never been called from here - so 92 incidents in
-          # one month recorded the same six words. Same guard and same
-          # $raw as the `extract` call just above, and best-effort: an
-          # unreadable VERDICT_LIB, a failing command or an empty stdout
-          # all leave the fixed phrase exactly as it was.
-          if [[ -n ${VERDICT_LIB:-} && -r ${VERDICT_LIB:-} ]]; then
-            local _vwhy
-            _vwhy=$(python3 "$VERDICT_LIB" reasons "$raw" 2>/dev/null \
-                      | awk 'NF { printf "%s%s", s, $0; s="; " }') || true
-            [[ -n $_vwhy ]] \
-              && post_detail="post-condition unmet: no verdict: $_vwhy"
+      # FR-034 (ENS-GSP-HARD-001). "Killed by the clock" - exit 124, or
+      # the early 137 - resolved once, above both post-condition kinds,
+      # so the two can never disagree about what a kill is.
+      local post_killed=0
+      if [[ $cls == timeout || $cls == fail ]] \
+         && (( st == 124 || st == 137 )); then post_killed=1; fi
+      if [[ $post_kind == verdict ]]; then
+        # FR-034 (ENS-GSP-HARD-001). An `ok` must prove a verdict
+        # landed; a kill that already captured one finished and merely
+        # left its stream open, so it is `ok` and the ladder stops.
+        if [[ $cls == ok ]]; then
+          if ! verdict_post_met "$raw"; then
+            cls=transient; post_verdict_demoted=1
+            post_detail="post-condition unmet: no verdict"
+            # FR-014: `gsp-verdict reasons` exists to say WHAT was wrong
+            # with the capture, not merely that nothing valid was found,
+            # and it has never been called from here - so 92 incidents in
+            # one month recorded the same six words. Same guard and same
+            # $raw as the `extract` call just above, and best-effort: an
+            # unreadable VERDICT_LIB, a failing command or an empty stdout
+            # all leave the fixed phrase exactly as it was.
+            if [[ -n ${VERDICT_LIB:-} && -r ${VERDICT_LIB:-} ]]; then
+              local _vwhy
+              _vwhy=$(python3 "$VERDICT_LIB" reasons "$raw" 2>/dev/null \
+                        | awk 'NF { printf "%s%s", s, $0; s="; " }') || true
+              [[ -n $_vwhy ]] \
+                && post_detail="post-condition unmet: no verdict: $_vwhy"
+            fi
           fi
+        elif (( post_killed )) && verdict_post_met "$raw"; then
+          note "$recipe on ${prov:-$r0_p}: finished, stream left open" \
+               "- a complete verdict was already captured in ${_dur}s," \
+               "so the kill (exit $st) interrupted nothing (FR-034)"
+          cls=ok
         fi
       elif [[ $post_kind == push ]]; then
         # FR-004/FR-006 (#175, #209 item 2). One push post-condition,
@@ -3640,9 +3660,8 @@ goose_run() {
         # left alone, the ref unread. The read is fatal only for the
         # `ok`, whose whole claim rests on it - a kill with an
         # unreadable ref simply has no promotion to make.
-        local post_killed=0
-        if [[ $cls == timeout || $cls == fail ]] \
-           && (( st == 124 || st == 137 )); then post_killed=1; fi
+        #
+        # $post_killed is resolved above, beside the verdict kind.
         if [[ $cls == ok ]] || (( post_killed )); then
           if post_after=$(head_of_checked "$post_ref"); then
             if [[ -n $post_after && $post_after != "$post_before" ]]; then
@@ -3656,6 +3675,28 @@ goose_run() {
             elif [[ $cls == ok ]]; then
               cls=transient
               post_detail="post-condition unmet: no push to $post_ref"
+            elif (( post_killed )); then
+              # FR-036 (ENS-GSP-HARD-001). Name what the kill
+              # stranded in $PWD: a HEAD differing from, and not
+              # contained in, $post_before. Named, never pushed.
+              local _strand_head _strand_short
+              if _strand_head=$(git rev-parse --verify -q HEAD 2>/dev/null) \
+                 && [[ -n $_strand_head \
+                       && $_strand_head != "$post_before" ]] \
+                 && ! git merge-base --is-ancestor \
+                        "$_strand_head" "$post_before" 2>/dev/null; then
+                # No fallback: $_strand_head is the sha `git rev-parse
+                # --verify -q HEAD` just resolved above, so abbreviating
+                # it in the same repo has no reachable failure mode.
+                _strand_short=$(git rev-parse --short "$_strand_head")
+                post_detail="killed with work unpushed:"
+                post_detail+=" commit $_strand_short is in the worktree"
+                post_detail+=" $PWD and is not contained in"
+                post_detail+=" origin/$post_ref"
+                post_detail+=" (${post_before:-no such ref}), so it was"
+                post_detail+=" never pushed - gsp does not push it for"
+                post_detail+=" the writer (FR-036)"
+              fi
             fi
           elif [[ $cls == ok ]]; then
             note "$recipe on ${prov:-$r0_p}: cannot read origin/$post_ref"
@@ -10839,6 +10880,7 @@ build)
     [[ -z $source_pr ]] || provenance=" This implementation is the follow-up to merged specification PR #$source_pr ($source_url), merge $source_merge_sha. Link that PR explicitly in the implementation PR body."
     ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
         goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
+        --post-ref "$br" \
         --params unit="Implement ${id:-$rel}.${focus:+ Focus: $focus}$provenance" \
         --params spec="$rel" --params entry="$SPEC_AGREED_ENTRY" \
         --params source_spec_pr="${source_pr:-none}" \
@@ -11701,6 +11743,7 @@ impl)
   {
   ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
       goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
+      --post-ref "$br" \
       --params constitution="$(constitution_text)" \
       --params ask_points="$ASK_POINTS" \
       --params unit="$unit" --params spec="$rel" --params entry="$entry" \
@@ -11871,6 +11914,7 @@ feature)
   impl_out="$CACHE/feature-$slug-impl.log"
   ( cd "$wt" && GSP_REVIEW_BRANCH="$br" \
       goose_run impl "${IMPL_OVERRIDE[@]}" "${CL[@]}" \
+      --post-ref "$br" \
       --params ask_points="$ASK_POINTS" \
       --params unit="$unit" --params spec="$rel" --params entry="$enters" \
       --params branch="$br" --params base="${GSP_SPEC_BASE:-dev}" --params repo="$REPO" ) \

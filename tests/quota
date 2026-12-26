@@ -45,6 +45,15 @@ cat > "$Q/bin/goose" <<'EOF'
 printf '%s\n' "$*" >> "${GOOSE_SHIM_CALLS:-/dev/null}"
 printf '%s\n' "goose is ready"
 printf '%s\n' "${GOOSE_SHIM_SAY:-## Verdict}"
+# ENS-GSP-HARD-001 FR-035: `impl` carries the `push` post-condition, so
+# a clean implementer round has to leave origin/feat/push moved or
+# goose_run demotes its `ok` to transient. $GSP_MAIN is the fixture
+# worktree qrun hands every case; a round the case means to FAIL
+# (GOOSE_SHIM_EXIT non-zero) pushes nothing, as a real one would not.
+if [[ $* == *impl.yaml* && ${GOOSE_SHIM_EXIT:-0} -eq 0 ]]; then
+  git -C "$GSP_MAIN" commit -q --allow-empty -m "implementer round"
+  git -C "$GSP_MAIN" push -q origin HEAD:refs/heads/feat/push
+fi
 exit "${GOOSE_SHIM_EXIT:-0}"
 EOF
 chmod +x "$Q/bin/goose"
@@ -711,14 +720,31 @@ SOFT_CODEX='{"rate_limit":{"allowed":true,"limit_reached":false,
 OK_CODEX='{"rate_limit":{"allowed":true,"limit_reached":false,
  "primary_window":{"used_percent":4,"reset_after_seconds":7200}}}'
 
+# The three snippets below drive goose_run through `impl`, and they are
+# about the LANE GATE - which rungs the platform's own quota leaves to
+# try - not about the artifact a role leaves behind. `impl` carries the
+# `push` post-condition since ENS-GSP-HARD-001 FR-035, so each names a
+# real --post-ref and $Q/main - the $GSP_MAIN every case runs with - is
+# a worktree with a real bare `origin` behind it, the ref the gate's
+# rungs read before they run and the goose shim moves when a round
+# succeeds.
+git init -q --bare "$Q/origin"
+git init -q -b main "$Q/main"
+git -C "$Q/main" config user.email t@example.invalid
+git -C "$Q/main" config user.name tester
+git -C "$Q/main" commit -q --allow-empty -m base
+git -C "$Q/main" remote add origin "$Q/origin"
+git -C "$Q/main" push -q origin HEAD:refs/heads/feat/push
 cat > "$Q/s-impl.sh" <<'EOF'
-goose_run impl || true
+goose_run impl --post-ref feat/push || true
 EOF
 cat > "$Q/s-impl-rc.sh" <<'EOF'
-goose_run impl && echo "RUN_RC=0" || echo "RUN_RC=$?"
+goose_run impl --post-ref feat/push && echo "RUN_RC=0" \
+  || echo "RUN_RC=$?"
 EOF
 cat > "$Q/s-one.sh" <<'EOF'
-GSP_NO_FALLBACK=1 goose_run impl && echo "RUN_RC=0" || echo "RUN_RC=$?"
+GSP_NO_FALLBACK=1 goose_run impl --post-ref feat/push \
+  && echo "RUN_RC=0" || echo "RUN_RC=$?"
 EOF
 
 # --- FR-009: with every rung `hard`, goose is never invoked ----------
