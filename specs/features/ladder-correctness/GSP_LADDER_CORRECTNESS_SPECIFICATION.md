@@ -3,13 +3,13 @@
 **Specification ID:** ENS-GSP-LADR-001
 **Status:** `Proposed` — ENS-GSP-LADR-001-ADOPT is accepted, so
 implementation may begin once this specification merges.
-**Version:** 1.0.4
-**History:** see specs/changes/, newest v1.0.4
+**Version:** 1.0.5
+**History:** see specs/changes/, newest v1.0.5
 **Date:** 2026-10-01
 **Owners:** agabuza (adoption and implementation-PR merge)
 **Governing and related specifications:** ENS-SDS-001; ENS-WORKFLOW-001;
 ENS-GSP-HARD-001 §4.2; ENS-GSP-TELE-001 §7; ENS-GSP-CONT-001 §4;
-ENS-GSP-PROV-001 §4.3.
+ENS-GSP-PROV-001 §4.3; ENS-GSP-VERD-001 FR-011.
 
 ## 0. Document control and precedence
 
@@ -52,7 +52,15 @@ class alongside the three that specification defines, and reuses its
 stale-hours rule (FR-011), its dead-pid rule (FR-012) and its
 one-note-per-removal rule (FR-013) unchanged. `--locks`, `--states` and
 `--ledgers` keep their exact present meaning, including `--ledgers`'
-archive-then-remove step, which the new class does not use.
+archive-then-remove step, which the new class does not use. The attempt
+log's own name and its matching rule (`RE_ATTEMPT`) stay this document's
+own, FR-009/FR-010's invention from the start, reusing only PROV-001's
+generic stale-hours/dead-pid test — FR-015 (§6.6) adds a field to that
+name and leaves the matching rule unchanged, for the reason stated there.
+ENS-GSP-VERD-001 FR-011 remains the authority for explaining a rejected
+verdict; FR-014 (§6.6) only calls the `reasons` command that requirement
+already defines, against the same capture FR-004's existing `extract`
+call already reads.
 
 ### 0.4 Adoption gate
 
@@ -64,6 +72,9 @@ and non-goals are specified in §§4-8. The 2026-10-18 retrospective's two
 additions (§6.4's attempt-log retention, §6.5's `local` class) carry their
 own stated defaults — an 8 KB cap, a 5-second ceiling, and the ready-banner
 test — so they open no new design parameter and the accepted gate stands.
+Issue #231's three fixes (§6.6) carry the same kind of stated default —
+`GSP_NOVERDICT_RETRIES` defaults to 1 — so they likewise open no new
+design parameter.
 The ADOPT record's `revisit_when` ("the implementing PR finds a requirement
 it cannot meet") is not triggered by an amendment that only adds
 requirements. The standing 2026-10-01 owner
@@ -276,7 +287,11 @@ already writes (bin/gsp:3613-3629); one new `local)` arm in the per-rung
 `case` (bin/gsp:3682-3852); and the fourth artifact class in the
 `clean)` case arm's `--locks|--states|--ledgers` flag branch with its
 selection rule in
-`libexec/gsp-clean`. The gate is `bash tests/run`
+`libexec/gsp-clean`. Added by issue #231 (§6.6): the `transient)` arm's
+same-rung retry bound (bin/gsp:3807-3821), which reads a second env var,
+`GSP_NOVERDICT_RETRIES`, for one cause; the `verdict`-kind post-condition
+check's diagnostic call (bin/gsp:3579-3592); and the attempt-capture
+path (bin/gsp:3700), which gains the recipe field. The gate is `bash tests/run`
 (constitution H-01); new classification and concurrency-bookkeeping logic
 beyond plain string matching goes under `libexec/` with tests under
 `tests/ladder` (mirroring `tests/hardening`, `tests/telemetry`,
@@ -575,7 +590,8 @@ than `ok`:
 
 *Acceptance:* a fixture whose rung-0 stub exits 1 printing three lines and
 no "Ran into this error" block, and whose rung-1 stub succeeds: asserts
-exactly one `attempt-<run>-1.log` exists under the fixture `$CACHE`, that
+exactly one `attempt-<recipe>-<run>-1.log` exists under the fixture
+`$CACHE` (the recipe field FR-015, §6.6, adds), that
 its content is the stub's own output, that its mode is 600, that no file
 is written for rung 1's `ok` attempt, and that the capture `$raw` itself
 is gone after the call. A second fixture sets `GSP_ATTEMPT_LOG_BYTES=64`
@@ -584,7 +600,8 @@ holds the **last** 64 bytes. A third fixture makes `$CACHE` unwritable:
 asserts `goose_run`'s classification, fallback rows and return value are
 byte-for-byte what they are without the failure. A fourth fixture forces
 two `transient` attempts on one rung (`GSP_RETRIES=1`): asserts two
-distinct files, `attempt-<run>-1.log` and `attempt-<run>-2.log`, each
+distinct files, `attempt-<recipe>-<run>-1.log` and
+`attempt-<recipe>-<run>-2.log`, each
 holding its own attempt's output.
 
 **ENS-GSP-LADR-001-FR-010.** `gsp clean` gains a fourth artifact class,
@@ -728,7 +745,8 @@ before the ready banner: asserts `goose_run` returns non-zero, that
 `local`, that **no** row exists for rung 1 and rung 1's stub was never
 invoked, that `providers.json` is byte-identical before and after, and
 that `incidents.log` holds one row whose result is `local` and whose
-detail names the `attempt-<run>-1.log` path. A second fixture whose
+detail names the `attempt-<recipe>-<run>-1.log` path (FR-015, §6.6). A
+second fixture whose
 rung-0 stub prints an auth error before the banner and exits 1: asserts
 one `auth` row, not `local`, and the same single-rung stop — the class
 boundary, asserted at the ladder and not only in `classify_out`. A third
@@ -737,6 +755,120 @@ exits 1: asserts rung 1 **is** tried and its `ok` row follows rung 0's
 `transient` row, proving `local` did not swallow the provider case the
 ladder exists for. A fourth fixture asserts a `local` failure writes no
 `skip-cooldown`, no retry row, and leaves `GSP_RETRIES` unspent.
+
+### 6.6 Issue #231: a same-rung retry limit, the extractor's own reason,
+and a role-safe log name
+
+| ID | Requirement |
+|---|---|
+| **FR-013** | A no-verdict `transient` retries once, not `GSP_RETRIES`. |
+| **FR-014** | The extractor's stated reason lands in the incident row. |
+| **FR-015** | The attempt log's name carries the recipe; FR-010 is unchanged. |
+
+Ninety-two incidents in one month (issue #231), each about six minutes
+and 360k tokens, share one shape: FR-004's `verdict` post-condition
+(bin/gsp:3579-3592) finds no `## Verdict` heading and no extractable
+envelope, overrides `cls` to `transient`, and the `transient)` arm
+(bin/gsp:3807-3821) then retries the identical, unproductive question on
+the identical rung up to `GSP_RETRIES` (default 2) times — three attempts
+total — before the ladder finally swaps providers. A rung that cannot
+produce a verdict on the first retry is not showing new evidence it might
+produce one on the second; nothing about the prompt, the recipe or the
+provider changed between attempts.
+
+**ENS-GSP-LADR-001-FR-013.** Inside the `transient)` arm (bin/gsp:3808,
+`if (( attempt <= tries )); then`), the attempt counter is compared
+against `${GSP_NOVERDICT_RETRIES:-1}` instead of `tries`
+(`${GSP_RETRIES:-2}`, bin/gsp:3226) for exactly the attempt whose
+`post_detail` (FR-004) is the literal string `post-condition unmet: no
+verdict` set by the `verdict`-kind check (bin/gsp:3591). Every other
+transient cause reads `tries` exactly as today, `GSP_RETRIES` unchanged
+for all of them — explicitly including the `push`-kind post-condition's
+own `post_detail`, `post-condition unmet: no push to $post_ref`
+(bin/gsp:3635), which this requirement does not touch, and a generic
+transient phrase with no `post_detail` at all. The same `attempt` counter
+FR-002 already uses decides both bounds; this requirement changes only
+which bound a no-verdict attempt is compared against. The retry message
+and the circuit-record call already in that arm (bin/gsp:3809-3821) are
+unchanged in every other respect except that the message's own attempt
+count (`$((tries+1))`, bin/gsp:3812,3816) reads the same bound the
+comparison just used — never a mix of the two — so a no-verdict message
+never claims a 3-attempt budget it was not given. This narrows nothing about
+ENS-GSP-CONT-001 FR-021/FR-022's own whole-ladder retry, one layer above
+this one (§7): that requirement still reads `GOOSE_NOTRUN_RC` off
+whatever this rung-local arm ultimately returns, and `GSP_NOTRUN_RETRIES`
+remains its own, separately-sized bound.
+*Acceptance:* a fixture ladder of two rungs with `GSP_RETRIES` at its
+default 2: rung 0's stub exits 0 every attempt with ordinary text and no
+`## Verdict` heading (the markdown path), rung 1's stub succeeds with one.
+Asserts exactly 2 attempts against rung 0 — both classified `transient`
+with `post_detail` `post-condition unmet: no verdict`, the first retried
+and the second not — before rung 1 is tried once and returns `ok`; never
+the 3 attempts a generic transient cause still gets. A second fixture,
+same ladder, whose rung-0 stub instead prints `Network error: Could not
+connect` every attempt (status 0, no post-condition involved): asserts
+the unchanged 3-attempt behaviour before falling to rung 1.
+
+**ENS-GSP-LADR-001-FR-014.** When the `verdict`-kind post-condition
+(bin/gsp:3579-3592) finds the post-condition unmet, and only when
+`$VERDICT_LIB` is set and readable (the identical guard the existing
+check already applies, bin/gsp:3588), `goose_run` runs
+`python3 "$VERDICT_LIB" reasons "$raw"` — ENS-GSP-VERD-001 FR-011's own
+diagnostic command, which exists for exactly this purpose ("so it can
+explain what was wrong, not just that nothing valid was found") but is
+never called from `goose_run` today — against the same `$raw` the
+existing `extract` call already reads (bin/gsp:3589; the separate defect
+in which capture the extractor should read is open in another pull
+request and untouched here). Its stdout, one reason per line, is joined
+with `"; "` and appended: `post_detail="post-condition unmet: no
+verdict: $reasons"`. When `VERDICT_LIB` is unset or unreadable, or the
+command's stdout is empty, `post_detail` stays exactly today's fixed
+phrase, `post-condition unmet: no verdict` — a best-effort diagnostic
+call introduces no new failure mode. This changes only the text
+`incident model ... "$post_detail"` (bin/gsp:3709-3711) writes for this
+one case; `incident()`'s shape and its 400-character truncation
+(ENS-GSP-TELE-001 FR-015/FR-016) are unchanged, and `fallback.log` and
+the run ledger, which never carried `post_detail`, are unaffected.
+*Acceptance:* a fixture whose rung-0 stub exits 0 printing a JSON object
+missing a field `envelope_problems` checks (no `## Verdict` heading),
+with `VERDICT_LIB` pointed at the real `libexec/gsp-verdict`: asserts the
+`incidents.log` row's detail field reads `post-condition unmet: no
+verdict: ` followed by the exact text `gsp-verdict reasons` prints for
+that fixture's own JSON, not the fixed phrase alone. A second fixture
+with `VERDICT_LIB` unset: asserts the detail field is exactly the
+unchanged fixed phrase.
+
+**ENS-GSP-LADR-001-FR-015.** FR-009's retained attempt-log path
+(bin/gsp:3700, `"$CACHE/attempt-$GSP_RUN_ID-$_att.log"`) gains one new
+field, the recipe this attempt ran:
+`"$CACHE/attempt-$recipe-$GSP_RUN_ID-$_att.log"` — `$recipe`, the exact
+string `goose_run`'s own first argument already is, the same value
+`post_condition_for`, `fallback.log`'s column 2 and `incident model
+"$recipe ..."`'s subject already carry, inserted as a new field
+immediately after the literal `attempt-` prefix and before the existing
+`$GSP_RUN_ID` field. A later `goose_run` call for a different recipe
+inside the same top-level invocation — same `$GSP_RUN_ID`, its own
+`$_att` restarting at 1 (FR-009, unchanged) — therefore never names the
+path a different recipe's call already wrote, closing the exact overwrite
+the problem statement names: a later role's log overwriting an earlier
+role's. FR-010's matching rule, `RE_ATTEMPT = r'^attempt-.*-(\d+)-\d+\.log$'`
+(`libexec/gsp-clean`), needs no change: its greedy `.*` already matches
+everything between the literal `attempt-` prefix and the rightmost two
+numeric, dash-separated fields, so it continues to land group 1 on the
+embedded pid and the final `\d+` on the attempt counter exactly as it
+does today, whatever recipe name — none of which (§6.2 FR-003's full
+list) is itself purely numeric — now sits ahead of them. FR-010's
+stale-hours rule, its dead-pid rule and its one-note-per-removal
+convention are otherwise unchanged.
+*Acceptance:* a fixture that calls `goose_run` twice inside one top-level
+invocation sharing one `$GSP_RUN_ID` — once for `spec-author`, once for
+`pr-fix`, each stubbed to fail its first attempt: asserts two distinct
+files, `attempt-spec-author-$GSP_RUN_ID-1.log` and
+`attempt-pr-fix-$GSP_RUN_ID-1.log`, each holding only its own call's
+output. A second fixture runs `gsp clean --attempts` over both, each
+with a dead embedded pid and a stale mtime: asserts both are removed,
+each named once on stderr, exactly as FR-010's own fixture already
+asserts for the unamended name.
 
 ## 7. Non-goals
 
@@ -791,6 +923,22 @@ circuit behaviour of any kind — FR-012's whole contribution to the
 circuit is to leave it alone. No change to `--locks`, `--states`,
 `--ledgers`, bare `gsp clean`, or `gsp clean <pr>` (ENS-GSP-PROV-001
 §4.3): FR-010 adds a fourth class beside them.
+
+Added by issue #231 (§6.6). No change to ENS-GSP-CONT-001 FR-021/
+FR-022's own whole-ladder retry, the separate, higher layer that retries
+an exhausted ladder up to `GSP_NOTRUN_RETRIES` additional times once
+every rung has failed: FR-013 narrows only the same-rung bound one layer
+below it, and a ladder FR-013 exhausts faster still returns through
+exactly the same `GOOSE_NOTRUN_RC` path that layer already reads. No
+change to the `push`-kind post-condition's own retry count, its message,
+or its ref-read logic (§6.2 FR-004) — FR-013 names it explicitly as a
+cause this amendment does not touch. No change to `gsp-verdict`'s
+`reasons` command itself (ENS-GSP-VERD-001 FR-011) — FR-014 only calls
+it from a new site; its output and the capture it reads are unchanged.
+No change to FR-010's `RE_ATTEMPT` regex or to `--locks`, `--states` and
+`--ledgers` — FR-015 adds a field to the attempt log's own name that the
+existing regex already tolerates, named explicitly there so no edit to
+`libexec/gsp-clean` is implied.
 
 ## 8. Success metric
 
@@ -944,7 +1092,8 @@ This specification is satisfied when:
    duration, with the fixture setting the cap below the per-probe timeout —
    proving the overall cap, not just the per-rung one, binds.
 9. For every fixture in FR-009's acceptance, exactly one
-   `attempt-<run>-<k>.log` exists per non-`ok` attempt and none for an
+   `attempt-<recipe>-<run>-<k>.log` exists per non-`ok` attempt
+   (FR-015, §6.6) and none for an
    `ok` attempt; each is at most `GSP_ATTEMPT_LOG_BYTES` and mode 600;
    and `$raw` is still gone once `goose_run` has returned.
 10. A `local` classification produces exactly one `fallback.log` row for
@@ -959,3 +1108,15 @@ This specification is satisfied when:
    `--states` and `--ledgers` behaving exactly as ENS-GSP-PROV-001 §4.3
    specifies (its own `tests/provenance` cases still pass unchanged).
 13. This specification PR is not self-merged (ENS-WORKFLOW-001 §5).
+14. A `verdict`-kind post-condition failure retries at most once on the
+   same rung (FR-013's two-attempt fixture), while a generic transient
+   cause and the `push`-kind post-condition failure still retry up to
+   `GSP_RETRIES` (FR-013's second fixture).
+15. The `incidents.log` detail field for a no-verdict post-condition
+   failure carries `gsp-verdict reasons`' own stated reason when
+   `VERDICT_LIB` is readable, and the unchanged fixed phrase when it is
+   not (FR-014 acceptance).
+16. An attempt log's name carries the recipe that produced it, two
+   different recipes sharing one `$GSP_RUN_ID` never collide, and
+   `gsp clean --attempts` still sweeps the amended name on FR-010's
+   unchanged rule (FR-015 acceptance).
