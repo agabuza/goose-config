@@ -38,7 +38,7 @@ cp "$WFD"/*.yml "$CI/orig/"
 cat > "$CK" <<'PY'
 """One requirement of ENS-GSP-GATES-001 §4.9 per mode.
 
-    check.py <FR-0nn|parse|snippet> <workflows-dir>
+    check.py <FR-0nn|parse|snippet|baserefs> <workflows-dir>
 
 Exits 0 when the directory satisfies that requirement, and 1 with the
 reason on stdout when it does not. The directory is an argument so a
@@ -277,6 +277,30 @@ def gate_step():
     return doc, job, found[0]
 
 
+# FR-022: the four literals the one base-refs step spells out. Found
+# by its body rather than by its `name:`, so the step a case drives is
+# the step the requirement binds, whatever it is called.
+BASE_REFS = ("git fetch",
+             "+refs/heads/main:refs/remotes/origin/main",
+             "git rev-parse --verify -q refs/heads/main",
+             "git branch main origin/main")
+
+
+def base_refs_step():
+    """The gate job, its suite step, and the one base-refs step."""
+    doc, job, step = gate_step()
+    steps = steps_of(job)
+    found = []
+    for item in steps[:steps.index(step)]:
+        body = "\n".join(folded(item.get("run")))
+        if all(w in body for w in BASE_REFS):
+            found.append(item)
+    if len(found) != 1:
+        die("%d steps before the gate step fetch both the base refs"
+            " FR-022 names" % len(found))
+    return doc, job, step, found[0]
+
+
 def word(needle, haystack):
     return re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(needle),
                      haystack) is not None
@@ -323,8 +347,22 @@ def fr022():
         die("the gate step records the status and never re-raises it")
     for item in steps_of(job):
         if "actions/checkout" in str(item.get("uses") or ""):
-            if (item.get("with") or {}).get("ref"):
+            with_ = item.get("with") or {}
+            if with_.get("ref"):
                 die("the checkout pins a ref, not the merge result")
+            # v1.0.18 (issue #367): resolving a name is not resolving
+            # to shared history. At checkout@v4's default
+            # fetch-depth: 1 the fetches below land on a commit
+            # fetched in isolation, `git merge-base origin/main HEAD`
+            # finds none, and tests/skeptic's `git diff --name-only
+            # "$SKBASE...HEAD"` dies exit 128 on every pull_request
+            # run. The whole history, the shape state.yml's own
+            # checkout already carries, is what carries the ancestry.
+            depth = with_.get("fetch-depth")
+            if depth is None:
+                die("the checkout declares no fetch-depth: 0")
+            if str(depth) != "0":
+                die("the checkout pins fetch-depth: %s, not 0" % depth)
     # v1.0.16 (issue #296): the checkout must leave both names a
     # base-comparing check resolves - origin/main, which
     # tests/asbuilt:948 reads, and bare main, which
@@ -335,18 +373,29 @@ def fr022():
     # blind as they are today (§2), so one step before the gate step
     # must name the whole pair FR-022 spells out.
     steps = steps_of(job)
-    want = ("git fetch",
-            "+refs/heads/main:refs/remotes/origin/main",
-            "git rev-parse --verify -q refs/heads/main",
-            "git branch main origin/main")
-    fetchers = []
-    for item in steps[:steps.index(step)]:
-        body = "\n".join(folded(item.get("run")))
-        if all(w in body for w in want):
-            fetchers.append(item)
-    if len(fetchers) != 1:
-        die("%d steps before the gate step fetch both the base refs"
-            " FR-022 names" % len(fetchers))
+    refs_step = base_refs_step()[3]
+    # v1.0.18 (issue #367): that same step asserts the merge base the
+    # full-history checkout leaves, on a pull_request run and nowhere
+    # else - a push to main does not need it, because HEAD there
+    # already is main - so the absence is named here rather than left
+    # to whichever base-comparing check runs first and its own fatal
+    # git error.
+    body = folded(refs_step.get("run"))
+    bases = [i for i, l in enumerate(body)
+             if re.search(r"(?<![\w-])git\s+merge-base(?![\w-])", l)]
+    for ref in ("origin/main", "main"):
+        pat = r"git\s+merge-base\s+%s\s+HEAD" % re.escape(ref)
+        if not any(re.search(pat, body[i]) for i in bases):
+            die("the base-refs step never runs"
+                " `git merge-base %s HEAD`" % ref)
+    guards = [i for i, l in enumerate(body)
+              if "GITHUB_EVENT_NAME" in l and "pull_request" in l]
+    if not guards:
+        die("the merge-base assertion is not guarded on"
+            " GITHUB_EVENT_NAME being pull_request")
+    if min(guards) > min(bases):
+        die("the pull_request guard comes after the merge-base"
+            " assertion it has to bound")
     # FR-022: and no step may fetch into refs/heads/main, which git
     # refuses on the push to main this on: block requires (exit 128).
     for item in steps:
@@ -524,6 +573,17 @@ def snippet():
     sys.stdout.write("\n".join(lines[begin + 1:end]) + "\n")
 
 
+def baserefs():
+    """The base-refs step's own body, for a case to drive.
+
+    FR-022's pull-request case runs this over a fixture repository
+    shaped the way actions/checkout leaves one, so the step under test
+    is the step in the tracked workflow and not a copy of it.
+    """
+    refs_step = base_refs_step()[3]
+    sys.stdout.write((refs_step.get("run") or "").rstrip("\n") + "\n")
+
+
 def parse():
     for path in files():
         doc = load(path)
@@ -534,7 +594,7 @@ def parse():
 
 MODES = {"FR-022": fr022, "FR-023": fr023, "FR-024": fr024,
          "FR-025": fr025, "FR-026": fr026, "FR-027": fr027,
-         "parse": parse, "snippet": snippet}
+         "parse": parse, "snippet": snippet, "baserefs": baserefs}
 if MODE not in MODES:
     die("is not a mode this checker knows")
 MODES[MODE]()
@@ -603,6 +663,101 @@ d=$(cifault fr022f -e "s#origin $ciref\$#&\n          $cibad#")
 cck FR-022 "$d" >/dev/null 2>&1 \
   && fail "FR-022 accepts a fetch into refs/heads/main"; ok
 unset ciref cibad
+
+# FR-022 (v1.0.18, issue #367): the full-history checkout, and the
+# merge-base assertion the base-refs step makes on a pull_request run.
+# A name that resolves is not a merge base: at checkout@v4's default
+# fetch-depth: 1 both names pointed at a commit fetched in isolation,
+# and tests/skeptic's `git diff --name-only "$SKBASE...HEAD"` died
+# `fatal: ...: no merge base`, exit 128, on every such run.
+d=$(cifault fr022g -e '/^        with:$/,/^          fetch-depth: 0$/d')
+cck FR-022 "$d" >/dev/null 2>&1 \
+  && fail "FR-022 accepts a checkout declaring no fetch-depth"; ok
+d=$(cifault fr022h -e 's#^          fetch-depth: 0$#          fetch-depth: 1#')
+cck FR-022 "$d" >/dev/null 2>&1 \
+  && fail "FR-022 accepts a checkout pinning fetch-depth: 1"; ok
+# the assertion itself dropped, which leaves the absence to surface as
+# whichever base-comparing check runs first and its own git error
+d=$(cifault fr022i -e '/GITHUB_EVENT_NAME/,/^          fi$/d')
+cck FR-022 "$d" >/dev/null 2>&1 \
+  && fail "FR-022 accepts a base-refs step asserting no merge base"; ok
+# and the guard dropped, which would run the assertion on the push to
+# main too, where HEAD already is main
+d=$(cifault fr022j -e 's#"\${GITHUB_EVENT_NAME:-}" = pull_request#true#')
+cck FR-022 "$d" >/dev/null 2>&1 \
+  && fail "FR-022 accepts an unguarded merge-base assertion"; ok
+
+# FR-022 (v1.0.18): the tracked step's own body, driven over the two
+# checkout depths. The suite is offline and runs no action, so the
+# fixture models what actions/checkout leaves on a pull_request run: a
+# clone of a head branch at depth 1 (today's default, the regression
+# #367 reports) and the same clone at full depth (fetch-depth: 0). The
+# head branch does descend from the base commit, so it is the shallow
+# slice alone that leaves the fetched `main` sharing no ancestor with
+# HEAD - the push-to-main case needs no fixture, because HEAD there
+# already is main.
+cck baserefs > "$CI/baserefs.sh" \
+  || fail "FR-022 no base-refs step to drive"
+ciorigin="$CI/origin.git"
+git init -q "$CI/src"
+git -C "$CI/src" commit -q --allow-empty -m base
+git -C "$CI/src" checkout -q -b head
+git -C "$CI/src" commit -q --allow-empty -m head
+git init -q --bare "$ciorigin"
+git -C "$CI/src" remote add origin "$ciorigin"
+git -C "$CI/src" push -q origin main head
+# cihead <name> [clone args]: a checkout of that head branch, shaped
+# the way actions/checkout leaves one at the depth named. `file://` so
+# git honours --depth, which it ignores for a plain local path.
+cihead() {
+  local n=$1; shift
+  rm -rf "${CI:?}/$n"
+  git clone -q --branch head "$@" "file://$ciorigin" "$CI/$n" \
+    || return 1
+  printf '%s\n' "$CI/$n"
+}
+# 1. the regression: depth 1, on a pull_request run. Both names
+# resolve, and the step then fails naming both refs.
+d=$(cihead shallow --depth 1) || fail "FR-022 no shallow fixture clone"
+out=$( (cd "$d" && GITHUB_EVENT_NAME=pull_request \
+          bash -eo pipefail "$CI/baserefs.sh") 2>&1 ) \
+  && fail "FR-022 the base-refs step passed with no merge base:
+$out"; ok
+# read off the step's own complaint, not the fetch chatter beside it,
+# which names `main` on its own as the branch it just created
+cimb=$(grep -i 'merge base' <<<"$out" || true)
+grep -qF 'origin/main' <<<"$cimb" \
+  || fail "FR-022 the merge-base failure names no origin/main:
+$out"; ok
+grep -qE '(^| )main( |$)' <<<"$cimb" \
+  || fail "FR-022 the merge-base failure names no bare main:
+$out"; ok
+# 2. the same shape outside a pull_request run: the assertion must not
+# run at all, with the event name set to push or not set.
+d=$(cihead shallow-push --depth 1) || fail "FR-022 no push fixture clone"
+out=$( (cd "$d" && GITHUB_EVENT_NAME=push \
+          bash -eo pipefail "$CI/baserefs.sh") 2>&1 ) \
+  || fail "FR-022 the base-refs step asserted on a push run:
+$out"; ok
+d=$(cihead shallow-bare --depth 1) || fail "FR-022 no bare fixture clone"
+out=$( (cd "$d" && env -u GITHUB_EVENT_NAME \
+          bash -eo pipefail "$CI/baserefs.sh") 2>&1 ) \
+  || fail "FR-022 the base-refs step asserted with no event name:
+$out"; ok
+# 3. fetch-depth: 0 and that same step together, on a pull_request
+# run: the merge base every base-comparing check in this suite diffs
+# from, not only a resolvable name.
+d=$(cihead full) || fail "FR-022 no full fixture clone"
+out=$( (cd "$d" && GITHUB_EVENT_NAME=pull_request \
+          bash -eo pipefail "$CI/baserefs.sh") 2>&1 ) \
+  || fail "FR-022 the base-refs step failed on a full checkout:
+$out"; ok
+git -C "$d" merge-base origin/main HEAD >/dev/null \
+  || fail "FR-022 fetch-depth: 0 leaves no merge base with origin/main"; ok
+git -C "$d" merge-base main HEAD >/dev/null \
+  || fail "FR-022 fetch-depth: 0 leaves no merge base with bare main"; ok
+unset -f cihead
+unset ciorigin out cimb
 
 # --- FR-023: the preflight, the package set, the absent toolchain ---
 cck FR-023 || fail "FR-023 $(cck FR-023)"; ok
