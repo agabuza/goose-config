@@ -48,6 +48,14 @@ REPORTED = "reported"
 INFERRED = "inferred"
 UNKNOWN = "unknown"
 
+# §5.2: a legacy commit status, folded into the field a modern check
+# would have carried. SUCCESS/ERROR/FAILURE are concluded; PENDING and
+# EXPECTED are GitHub's own not-yet-started words (ENS-GSP-CONT-001
+# FR-034).
+LEGACY_CONCLUSION = {"SUCCESS": "SUCCESS", "ERROR": "FAILURE",
+                     "FAILURE": "FAILURE"}
+LEGACY_STATUS = {"PENDING": "QUEUED", "EXPECTED": "QUEUED"}
+
 
 def graded(value, grade):
     """FR-003: no value is emitted without a grade, and a value with
@@ -198,19 +206,40 @@ def pr_list(repo, timeout):
 def checks_of(row):
     """§5.2: the one call's per-check conclusions, as counts. The record
     holds no log text, so there is nothing in it to redact.
+
+    A legacy commit status - an entry with neither `conclusion` nor
+    `status`, identified only by its own `state` - is folded into one of
+    those two fields by LEGACY_CONCLUSION/LEGACY_STATUS before
+    `by_conclusion` is built, so `unknown` holds only an entry carrying
+    none of the three: a shape this reduction cannot place at all.
+
+    `pending` is the count of entries left carrying no `conclusion`
+    after that fold, whatever `status` word they carry - the one signal
+    `by_conclusion` cannot give back on its own, since a check that is
+    still running reports its word there beside the concluded ones.
     """
     rollup = (row or {}).get("statusCheckRollup")
     if not isinstance(rollup, list):
         return None
     counts = {}
+    pending = 0
     for check in rollup:
         if not isinstance(check, dict):
             continue
-        word = check.get("conclusion") or check.get("status") or UNKNOWN
+        conclusion = check.get("conclusion")
+        status = check.get("status")
+        if not conclusion and not status:
+            state = str(check.get("state") or "").upper()
+            conclusion = LEGACY_CONCLUSION.get(state)
+            status = LEGACY_STATUS.get(state)
+        word = conclusion or status or UNKNOWN
         counts[str(word)] = counts.get(str(word), 0) + 1
+        if not conclusion:
+            pending += 1
     if not counts:
         return None
-    return {"total": len(rollup), "by_conclusion": counts}
+    return {"total": len(rollup), "by_conclusion": counts,
+            "pending": pending}
 
 
 def ready_ack(cache, number):

@@ -2934,6 +2934,27 @@ done; unset cgw; ok
 cgdoc shapeless "$CG_HEAD" '[{"context":"ci/legacy"}]'
 [[ $(cg shapeless) == "refuse unknown: 1" ]] \
   || fail "FR-034 an unplaceable entry is not refuse: $(cg shapeless)"; ok
+# An entry with an in-progress `status` the gate does not name is
+# pending too: the third outcome reads the reducer's own `pending`
+# count - entries left carrying no `conclusion` - and never a list of
+# in-progress words the gate would have to keep even with GitHub's.
+for cgp in QUEUED WAITING REQUESTED; do
+  cgdoc "p$cgp" "$CG_HEAD" "[{\"name\":\"gate\",\"status\":\"$cgp\"}]"
+  [[ $(cg "p$cgp") == pending ]] \
+    || fail "FR-034 a $cgp check is not pending: $(cg "p$cgp")"
+done; unset cgp; ok
+# ...and that count is not confused by a concluded entry sitting beside
+# a running one: one SUCCESS plus one IN_PROGRESS is still pending, not
+# the clear its only concluded entry would give on its own.
+cgdoc mixed "$CG_HEAD" '[{"conclusion":"SUCCESS"},{"status":"IN_PROGRESS"}]'
+[[ $(cg mixed) == pending ]] \
+  || fail "FR-034 a half-finished rollup is not pending: $(cg mixed)"; ok
+# ...while a failing conclusion beside a running one still refuses: the
+# outcomes are ordered, and refuse is read before pending.
+cgdoc mixfail "$CG_HEAD" '[{"conclusion":"FAILURE"},{"status":"IN_PROGRESS"}]'
+[[ $(cg mixfail) == "refuse FAILURE: 1" ]] \
+  || fail "FR-034 a failure beside a running check is not refuse:
+$(cg mixfail)"; ok
 # The reduction itself is ENS-GSP-OBS-001's `checks_of`, imported from
 # the sibling module rather than written a second time, and the gate
 # lives in libexec/gsp-case - never inside libexec/gsp-observe.
@@ -2943,6 +2964,17 @@ grep -q 'checks_of' "$KC" \
   || fail "FR-034 the rollup reducer is defined more than once"; ok
 grep -q 'def checks_of' "$KC" \
   && fail "FR-034 the reducer was written a second time in gsp-case"; ok
+# ...in ONE unmodified call, restating no part of the reduction: the
+# legacy commit-status fold is `checks_of`'s own (issue #336), so the
+# shape of `statusCheckRollup` is interpreted in exactly one place and
+# the gate holds no second copy of it under any name.
+[[ $(grep -c 'obs\.checks_of(' "$KC") -eq 1 ]] \
+  || fail "FR-034 the gate calls the reducer
+$(grep -c 'obs\.checks_of(' "$KC") times, wanted exactly one"; ok
+grep -q 'def fold_legacy' "$KC" \
+  && fail "FR-034 the gate still folds a legacy commit status itself"; ok
+grep -qE '"(SUCCESS|ERROR|FAILURE|PENDING|EXPECTED)"[[:space:]]*:' "$KC" \
+  && fail "FR-034 the gate maps a legacy state word itself"; ok
 grep -q 'def checks_gate' "$repo/libexec/gsp-observe" \
   && fail "FR-034 the gate was put inside libexec/gsp-observe"; ok
 # ...and the gate makes no second subprocess: FR-002's one `gh` reader

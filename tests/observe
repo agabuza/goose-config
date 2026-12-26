@@ -428,6 +428,130 @@ OB_GH_JSON="$OB/open4.json" obrun "$d7c" \
   || fail "FR-007: the log is
 $(tr '\n' ' ' < "$OBC/observe/uncovered.log"), wanted '3 4 '"; ok
 
+# --- §5.2: `checks_of` classifies every rollup entry, at one source --
+# ENS-GSP-CONT-001 FR-034's required companion amendment. A legacy
+# commit status - an entry with neither `conclusion` nor `status`,
+# carrying only its own `state` - is folded into one of those two fields
+# HERE, so no caller writes that mapping a second time; and the reducer
+# returns `pending`, the count of entries left with no `conclusion`
+# after the fold, which `by_conclusion` alone cannot give back.
+#
+# Driven through the module's own function rather than a lane end: the
+# cases below are a pure reduction over one document, and a lane-end
+# fixture per rollup shape would assert the same thing through four
+# more moving parts.
+#
+# ckof <rollup-array-json> : "<total> <pending> <word>:<n>,..." - the
+# whole reduction on one line, keys sorted so the comparison is stable.
+# A reduction that returns nothing at all prints `none`.
+ckof() {
+  OB_CK_LIB="$OBH" python3 - "$1" <<'PY'
+import importlib.machinery, importlib.util, json, os, sys
+loader = importlib.machinery.SourceFileLoader(
+    "gsp_observe_ck", os.environ["OB_CK_LIB"])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+loader.exec_module(mod)
+got = mod.checks_of({"statusCheckRollup": json.loads(sys.argv[1])})
+if got is None:
+    print("none")
+else:
+    print("%d %d %s" % (
+        got["total"], got["pending"],
+        ",".join("%s:%d" % kv
+                 for kv in sorted(got["by_conclusion"].items()))))
+PY
+}
+# A modern check: its own `conclusion` wins and nothing is pending.
+[[ $(ckof '[{"name":"g","status":"COMPLETED","conclusion":"SUCCESS"}]') \
+   == '1 0 SUCCESS:1' ]] \
+  || fail "§5.2: a concluded check reduces to
+$(ckof '[{"name":"g","status":"COMPLETED","conclusion":"SUCCESS"}]')"; ok
+# A check with a `status` and no `conclusion` yet is the `pending` one
+# - for EVERY in-progress word GitHub has, not only IN_PROGRESS. A
+# WAITING or REQUESTED entry reports its own word under `by_conclusion`
+# beside the concluded ones, and this count is what tells them apart.
+for _w in QUEUED IN_PROGRESS WAITING REQUESTED PENDING; do
+  [[ $(ckof "[{\"name\":\"g\",\"status\":\"$_w\"}]") == "1 1 $_w:1" ]] \
+    || fail "§5.2: a $_w check reduces to
+$(ckof "[{\"name\":\"g\",\"status\":\"$_w\"}]"), wanted one pending"
+done; unset _w; ok
+# The legacy fold, one `state` word per row of the mapping. SUCCESS,
+# ERROR and FAILURE are concluded, so they fold into `conclusion` and
+# are NOT pending; PENDING and EXPECTED have not started, so they fold
+# into `status` as QUEUED and are.
+[[ $(ckof '[{"context":"ci/legacy","state":"SUCCESS"}]') \
+   == '1 0 SUCCESS:1' ]] \
+  || fail "§5.2: a legacy SUCCESS state reduces to
+$(ckof '[{"context":"ci/legacy","state":"SUCCESS"}]')"; ok
+for _s in ERROR FAILURE; do
+  [[ $(ckof "[{\"context\":\"ci/legacy\",\"state\":\"$_s\"}]") \
+     == '1 0 FAILURE:1' ]] \
+    || fail "§5.2: a legacy $_s state reduces to
+$(ckof "[{\"context\":\"ci/legacy\",\"state\":\"$_s\"}]"), wanted a
+concluded FAILURE"
+done; unset _s; ok
+for _s in PENDING EXPECTED; do
+  [[ $(ckof "[{\"context\":\"ci/legacy\",\"state\":\"$_s\"}]") \
+     == '1 1 QUEUED:1' ]] \
+    || fail "§5.2: a legacy $_s state reduces to
+$(ckof "[{\"context\":\"ci/legacy\",\"state\":\"$_s\"}]"), wanted one
+pending QUEUED"
+done; unset _s; ok
+# ...and the fold reads the `state` case-insensitively, since it is the
+# only field this entry shape carries to be read at all.
+[[ $(ckof '[{"context":"ci/legacy","state":"success"}]') \
+   == '1 0 SUCCESS:1' ]] \
+  || fail "§5.2: a lower-case legacy state is not folded:
+$(ckof '[{"context":"ci/legacy","state":"success"}]')"; ok
+# An entry with NONE of the three stays `unknown`, unchanged - the fold
+# widened what can be placed, never what `unknown` means.
+[[ $(ckof '[{"context":"ci/legacy"}]') == '1 1 unknown:1' ]] \
+  || fail "§5.2: an entry with no conclusion, status or state reduces to
+$(ckof '[{"context":"ci/legacy"}]'), wanted unknown"; ok
+# ...and so does a `state` word the mapping does not know: it is not
+# silently read as one of the five.
+[[ $(ckof '[{"context":"ci/legacy","state":"NEITHER"}]') \
+   == '1 1 unknown:1' ]] \
+  || fail "§5.2: an unmapped legacy state reduces to
+$(ckof '[{"context":"ci/legacy","state":"NEITHER"}]'), wanted unknown"; ok
+# A mixed rollup: the counts are the rollup's own and `pending` counts
+# the entries, not the words.
+[[ $(ckof '[{"conclusion":"SUCCESS"},{"conclusion":"FAILURE"},
+            {"status":"IN_PROGRESS"},{"context":"c","state":"PENDING"},
+            {"context":"d","state":"SUCCESS"}]') \
+   == '5 2 FAILURE:1,IN_PROGRESS:1,QUEUED:1,SUCCESS:2' ]] \
+  || fail "§5.2: a mixed rollup reduces to
+$(ckof '[{"conclusion":"SUCCESS"},{"conclusion":"FAILURE"},
+         {"status":"IN_PROGRESS"},{"context":"c","state":"PENDING"},
+         {"context":"d","state":"SUCCESS"}]')"; ok
+# An empty rollup, and a row carrying none at all, still reduce to
+# nothing - §5.4 grades that `unknown` and the fold changed neither.
+[[ $(ckof '[]') == none ]] \
+  || fail "§5.2: an empty rollup reduces to $(ckof '[]')"; ok
+# The mapping lives in this module and nowhere else: FR-034's gate is a
+# single call into it and restates no part of the reduction.
+[[ $(grep -c 'def checks_of' "$OBH") -eq 1 ]] \
+  || fail "§5.2: the reducer is defined more than once"; ok
+grep -q 'def fold_legacy' "$repo/libexec/gsp-case" \
+  && fail "§5.2: libexec/gsp-case still folds a legacy state itself"; ok
+# ...checked by the mapping's own shape, not only by that one name: a
+# legacy `state` word used as a dict key in gsp-case is the fold being
+# written there a second time under whatever name.
+grep -qE '"(SUCCESS|ERROR|FAILURE|PENDING|EXPECTED)"[[:space:]]*:' \
+  "$repo/libexec/gsp-case" \
+  && fail "§5.2: libexec/gsp-case maps a legacy state word itself"; ok
+# ...and the record's own `checks` cell carries the new count, so a
+# reader of observed.json can tell a running check from a concluded one
+# (§5.2's own field, read off a real lane end rather than asserted).
+OB_CK_WANT='reported:{"by_conclusion": {"SUCCESS": 1}, "pending": 0,'
+OB_CK_WANT+=' "total": 1}'
+[[ $(obfield "$d6" checks) == "$OB_CK_WANT" ]] \
+  || fail "§5.2: the record's checks cell is $(obfield "$d6" checks),
+wanted $OB_CK_WANT"; ok
+unset OB_CK_WANT
+
 # --- FR-012: one fire per lane end, through FR-017's one primitive ---
 # End to end: this helper's own `notify` arm, the real libexec/gsp-owner
 # send path beside it, and a shim hook logging the four arguments that
@@ -820,7 +944,7 @@ not a command name"; ok
 bash "$repo/bin/gsp" observe >/dev/null 2>&1 \
   && fail "§0.2: this unit added a gsp subcommand"; ok
 
-unset -f obmk obrun obfield obout oback ckrun obreport obnorm obshim \
+unset -f obmk obrun obfield obout oback ckrun ckof obreport obnorm obshim \
          oblaunch obwait obfailcase obnotify
 unset OB OBH OBL OBC OBC2 OB_GH_CALLS OB_GH_JSON OB_CK OBS OBR d dn db \
       d5 d5b d5c d6 d6b d7a d7b d7c d11 dsig OB_REPORTS OBN OBCN \
