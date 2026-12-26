@@ -10,7 +10,6 @@
 | #352 | spec(cont): ENS-GSP-CONT-001 v1.0.25 — specloop's CLI closes issue #179 | spec/specloop-round-cap-specpr-file |
 | #354 | spec(gates): fetch the base ref the Actions gate's checks compare against | spec/actions-gate-fetches-base |
 | #355 | ENS-GSP-LADR-001: bound the no-verdict retry (issue #231) | spec/no-verdict-retried-once |
-| #356 | feat(gsp-freeze): ENS-GSP-FREEZE-001 FR-029 — a labelled blocker naming a different unit does not contradict (#253) | feat/gsp-spec-freeze-guard-pr353 |
 | #358 | Implement ENS-GSP-CONT-001 FR-015/FR-033: specloop's own round-cap CLI (#179) | feat/gsp-review-loop-continuity-pr352 |
 | #359 | spec(skeptic): FR-034's fix brief carries every surviving point | spec/slimmer-fix-briefs-every-point |
 | #360 | feat(gates): ENS-GSP-GATES-001 FR-022 — the gate fetches the base refs its checks compare against (#296) | feat/gsp-configurable-gates-pr354 |
