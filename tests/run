@@ -74,7 +74,16 @@ export GIT_CONFIG_KEY_2=user.email
 export GIT_CONFIG_VALUE_2=fixture@gsp.invalid
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); repo=$(dirname "$here")
 IX="$repo/libexec/gsp-spec-index"
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/gsp-index-test.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
+# ENS-GSP-PROV-001 FR-025: the `.pid` sibling that marks this work
+# directory's owner, the same shape `g.XXXXXX` already takes
+# (ENS-GSP-GATES-001 FR-008). `gsp clean --test-tmp` reads it to tell a
+# running suite's tree from a leak left by one that was SIGKILLed, a
+# power loss or a host sleep - read, not inferred from age alone, so an
+# 18-minute run is never swept out from under itself. The same EXIT
+# trap that removes the directory removes the sibling.
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/gsp-index-test.XXXXXX")
+printf '%s\n' "$$" > "$tmp.pid"
+trap 'rm -rf "$tmp" "$tmp.pid"' EXIT
 mkdir -p "$tmp/specs/features/thing/decisions"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass=0; ok() { pass=$((pass+1)); }
