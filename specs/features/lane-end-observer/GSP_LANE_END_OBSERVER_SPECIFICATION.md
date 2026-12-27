@@ -7,8 +7,8 @@ may still withhold). Implementation MAY begin once this specification
 merges. The four delegated records `OD-GSP-OBS-001-001` to `-004` are
 `proposed` calls the owner may reverse (§0.4); none of them gates
 drafting.
-**Version:** 1.0.2
-**History:** see specs/changes/, newest v1.0.2
+**Version:** 1.0.3
+**History:** see specs/changes/, newest v1.0.3
 **Date:** 2026-12-19
 **Owners:** the repository owner — adoption, and the one fact only they
 can supply (§0.4); no other approver.
@@ -304,6 +304,21 @@ reads `unknown` rather than a guess. The record holds no log text, no
 diff, no finding and no comment body, so there is nothing in it to
 redact and no second redaction pattern set exists.
 
+**`checks_of` folds a legacy commit-status entry before it counts
+(FR-015, FR-016).** A `statusCheckRollup` entry carrying neither
+`conclusion` nor `status` — a legacy commit-status entry, identified
+only by its own `state` — is folded into one of those two fields
+first: `SUCCESS` to a `conclusion`, `ERROR`/`FAILURE` to a failing
+`conclusion`, `PENDING`/`EXPECTED` to a queued `status`. An entry
+carrying none of `conclusion`, `status` or `state` still falls to
+`unknown`, as today. `checks_of` also returns the count still
+carrying no `conclusion` once the fold has run. Two effects follow on
+this record's own `checks` field: a legacy commit-status entry now
+reports its mapped outcome instead of `unknown`, and a pending check
+reads distinguishably from a concluded one. ENS-GSP-CONT-001 FR-034's
+`checks_gate` reuses this same, unmodified reduction for its own
+gating decision and is not amended here.
+
 ### 5.3 The derived outcome
 
 The lane's exit code alone does not say what happened (§2), so the
@@ -475,6 +490,8 @@ or the decision that accepts it.
 | **FR-012** | Delivery is ENS-GSP-OWNER-001 FR-017's one primitive. |
 | **FR-013** | It reads: no merge, push, comment, edit or launch. |
 | **FR-014** | SKILL-001 FR-014's amendment, and the PR order. |
+| **FR-015** | `checks_of` folds a legacy commit-status entry before counting. |
+| **FR-016** | `checks_of` also returns a pending count. |
 
 **FR-001.** `scripts/launch`'s supervisor MUST append the
 `exit=<rc>[ SIG<name>]` line, then call the observer, then append the
@@ -578,3 +595,22 @@ check 1).
 *Acceptance:* `tests/install` asserts the manifest row; `tests/skill`'s
 existing drift guard asserts the two `GSP_*` names are read by the code
 and that no `gsp observe` appears under `skills/`.
+
+**FR-015.** `checks_of` MUST fold a rollup entry carrying neither
+`conclusion` nor `status`, identified only by its own `state`, into
+one of those fields before counting: `SUCCESS` to `conclusion:
+SUCCESS`; `ERROR` or `FAILURE` to `conclusion: FAILURE`; `PENDING` or
+`EXPECTED` to `status: QUEUED`. An entry carrying none of the three
+stays `unknown`, as today.
+*Acceptance:* `tests/observe` asserts a `state: SUCCESS` entry counts
+under `conclusion: SUCCESS`; a `state: ERROR` and a `state: FAILURE`
+entry each count under `conclusion: FAILURE`; a `state: PENDING` and a
+`state: EXPECTED` entry each count under `status: QUEUED`.
+
+**FR-016.** `checks_of` MUST also return `pending`: the count of
+rollup entries holding no `conclusion` after the fold, so a reader can
+tell a running check from a concluded one.
+*Acceptance:* `tests/observe` asserts a rollup with one unresolved
+`status: IN_PROGRESS` entry and one resolved `SUCCESS` entry returns
+`pending: 1`; a rollup with a `state: PENDING` entry returns
+`pending: 1` too, not `unknown`.
