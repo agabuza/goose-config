@@ -344,11 +344,19 @@ declare -A SUBCMD_USAGE=(
      (FR-035). record-launch is the launcher's own call, which
      writes <lanes-root>/<tag>/launch.json mode 600 before the lane
      starts and whose failure the launcher ignores (FR-003)."
-  [clean]="usage: gsp clean [<pr> | --locks|--states|--ledgers [--dry-run]]
+  [clean]="usage: gsp clean [<pr> |
+     --locks|--states|--ledgers|--gates-tmp|--attempts|--test-tmp
+     [--dry-run]]
      Bare: review clones whose PR is done, past GSP_CLEAN_STALE_HOURS and
      clean, plus any --help stray. With a PR: that PR's clone, round
      files, locks and case file.
-     The class flags never combine with a PR number."
+     The class flags never combine with a PR number.
+     ENS-GSP-PROV-001 FR-026: --test-tmp (the gate suite's own
+     gsp-index-test.* work dirs under \${TMPDIR:-/tmp}, kept while
+     their .pid sibling names a live process, and otherwise past
+     GSP_CLEAN_TEST_TMP_STALE_HOURS - default 2, that one class's own
+     floor rather than the 48-hour GSP_CLEAN_STALE_HOURS above) runs
+     on EVERY form of this command, whether or not the flag is given."
   [doctor]="usage: gsp doctor [--fix]
      ENS-GSP-PROV-001 §4.5: a read-only report under five headings -
      zombie worktrees, zombie review clones, zombie lane run
@@ -5495,26 +5503,40 @@ skeptic_resolve() {   # skeptic_resolve <arm> <pr> <head>
   esac
   return 0
 }
-# FR-034: a code-mode SLIMMER. `gsp` takes the alternative itself - one
-# `gsp fix` round briefed from the Skeptic's own named alternative, and
-# review then continues as usual over that round's head (§5.8 case 2).
+# FR-034: a code-mode SLIMMER. `gsp` takes the alternatives itself -
+# one `gsp fix` round whose brief carries EVERY one of the Skeptic's
+# surviving points, one finding per point, each rendered from that
+# point's own `alternative` text, and review then continues as usual
+# over that round's head (§5.8 case 2). `auto-slimmer` is reported
+# only for a round briefed on, and taking, all of them.
 #
 # The EXCEPTION is the fix writer's call, not this function's: when
-# taking the alternative would break an acceptance criterion of the
-# governing specification - the merged specification being the owner's
-# own prior decision, which this unit does not reopen - it makes no
-# change and says so with the one marker below, and the record is
-# written `answered: auto-proceed` naming the criterion. The next review
-# round's `pr-review` is what checks that claim.
+# taking any ONE point's alternative would break an acceptance
+# criterion of the governing specification - the merged specification
+# being the owner's own prior decision, which this unit does not reopen
+# - it makes no change to ANY point and says so with the one marker
+# below, and the record is written `answered: auto-proceed` naming the
+# first such criterion. The round is all-or-nothing per round rather
+# than per finding: a partial take would leave the PR carrying some of
+# a verdict's points with no record of which, and the next review round
+# checks one named criterion, not a set. The next review round's
+# `pr-review` is what checks that claim.
 SKEPTIC_EXC_MARKER='SKEPTIC-ACCEPTANCE-EXCEPTION:'
 # FR-034: `fix` prints this once the writer is actually running, so a
 # caller reading the log tells a round that never started from one that
 # started and then failed.
 FIX_START_MARKER='GSP-FIX-WRITER-STARTED'
 skeptic_fix_round() {   # skeptic_fix_round <arm> <pr> <head>
-  local arm=$1 pr=$2 head=$3 alt brief log crit
-  alt=$(skeptic_rec alternative "$pr" "$head" 2>/dev/null) || alt=""
-  if [[ -z $alt ]]; then
+  local arm=$1 pr=$2 head=$3 brief log crit n i
+  local -a alts=()
+  # FR-034: every surviving point, in the verdict's own order. `record
+  # alternatives` prints one per LINE and collapses any whitespace
+  # inside each, so the line count IS the point count and `mapfile` can
+  # be trusted with it.
+  mapfile -t alts \
+    < <(skeptic_rec alternatives "$pr" "$head" 2>/dev/null) || true
+  n=${#alts[@]}
+  if [[ $n -eq 0 ]]; then
     # A SLIMMER with no surviving alternative cannot be taken, and code
     # never invents one (§5.5). It is a PROCEED the filter already
     # rewrote, so there is nothing here to resolve.
@@ -5534,27 +5556,39 @@ skeptic_fix_round() {   # skeptic_fix_round <arm> <pr> <head>
   brief="$CACHE/skeptic/pr$pr-${head:0:12}.skeptic-round0.md"
   mkdir -p "$CACHE/skeptic"
   {
-    printf '# The Skeptic named a slimmer alternative\n\n'
-    printf 'Take it. This is one bounded fix round, briefed from the\n'
-    printf 'Skeptic verdict on head %s (ENS-GSP-SKEPTIC-001 FR-034).\n\n' \
+    printf '# The Skeptic named %d slimmer alternative(s)\n\n' "$n"
+    printf 'Take them ALL. This is one bounded fix round, briefed from\n'
+    printf 'the Skeptic verdict on head %s (ENS-GSP-SKEPTIC-001\n' \
       "${head:0:12}"
+    printf 'FR-034), carrying one finding per surviving point.\n\n'
     # FR-034: the brief is a findings file `"$0" fix` accepts unchanged,
     # so it carries the `## Verdict` that arm's entry guard requires.
-    # One MAJOR survives below, so the value is a count, never `READY`.
-    printf '## Verdict\n\nISSUES: 1\n\n'
+    # Every MAJOR below survives, so the value is the POINT COUNT and
+    # never `READY` - and never a count short of the findings, which
+    # would leave a point looking already answered.
+    printf '## Verdict\n\nISSUES: %d\n\n' "$n"
     printf '## Findings\n\n'
-    printf '### F1 - MAJOR - Take the slimmer alternative\n'
-    printf -- '- **What:** %s\n' "$alt"
-    printf -- '- **Where:** the implementation on this PR\n\n'
-    printf 'If taking it would break an acceptance criterion of this\n'
-    printf "PR's governing specification, make NO change and print\n"
-    printf '`%s <criterion-id>` instead.\n' "$SKEPTIC_EXC_MARKER"
+    # One finding PER POINT, each carrying that point's own alternative
+    # under its own F-number, so the writer is told which point each
+    # change answers rather than reading several alternatives under one.
+    for ((i = 0; i < n; i++)); do
+      printf '### F%d - MAJOR - Take slimmer alternative %d of %d\n' \
+        "$((i + 1))" "$((i + 1))" "$n"
+      printf -- '- **What:** %s\n' "${alts[i]}"
+      printf -- '- **Where:** the implementation on this PR\n\n'
+    done
+    printf 'This round is ALL OR NOTHING. If taking any one of the\n'
+    printf 'findings above would break an acceptance criterion of this\n'
+    printf "PR's governing specification, make NO change for any of\n"
+    printf 'them - not even the ones that break nothing - and print\n'
+    printf '`%s <criterion-id>` instead, naming that one criterion.\n' \
+      "$SKEPTIC_EXC_MARKER"
     printf 'The merged specification is the owner'"'"'s own prior\n'
     printf 'decision and is not reopened here.\n'
   } > "$brief"
   log="$CACHE/skeptic/pr$pr-${head:0:12}.fix.log"
-  note "skeptic: taking #$pr's slimmer alternative in one automatic fix" \
-       "round (FR-034): $alt"
+  note "skeptic: taking #$pr's $n slimmer alternative(s) in one" \
+       "automatic fix round (FR-034): ${alts[*]}"
   if ! "$0" fix "$pr" "$brief" 2>&1 | tee "$log" >&2; then
     # §5.9: the resolution step itself did not complete. Transient, and
     # the next run of the same lane resumes it. The row is
@@ -5580,22 +5614,39 @@ skeptic_fix_round() {   # skeptic_fix_round <arm> <pr> <head>
   local sk_trim='s/^[^[:alnum:]]+//; s/[^[:alnum:]]+$//'
   if crit=$(sed -nE "$sk_exc" "$log" | head -1 | sed -E "$sk_trim") \
      && [[ -n $crit ]]; then
+    # All-or-nothing: the marker answers the WHOLE round, so no point
+    # was taken and no `auto-slimmer` is recorded for the ones the
+    # writer did not object to. One resolution per round, and this is
+    # it.
     skeptic_rec resolve "$pr" "$head" --answered auto-proceed \
       --detail "would break acceptance criterion $crit" >/dev/null
+    # The detail is the criterion id and NOTHING else: §9 reads this
+    # row to learn which criterion the next review round must check,
+    # and the point count the round carried is already on the brief and
+    # in the note below.
     incident skeptic-auto-proceed "$arm pr#$pr" auto-proceed \
       "criterion=$crit"
-    note "skeptic: taking #$pr's alternative would break acceptance" \
-         "criterion $crit, so it was not taken - the PR proceeds as" \
-         "specified and the next review round checks $crit (FR-034)"
+    note "skeptic: taking one of #$pr's $n alternative(s) would break" \
+         "acceptance criterion $crit, so none of them was taken - the" \
+         "round is all-or-nothing, the PR proceeds as specified and" \
+         "the next review round checks $crit (FR-034)"
     return 0
   fi
+  # FR-034: `auto-slimmer` is reported only for a round briefed on, and
+  # taking, EVERY point - so the record and the row each say how many
+  # the round carried, and a later reader can tell a one-point take
+  # from a three-point one without re-reading the verdict.
+  local newhead detail
+  newhead=$(current_head "$pr" 2>/dev/null) || newhead=""
+  detail="one automatic fix round over $n point(s),"
+  detail+=" head ${newhead:-unknown}"
   skeptic_rec resolve "$pr" "$head" --answered auto-slimmer \
-    --detail "one automatic fix round, head $(current_head "$pr" \
-      2>/dev/null || echo unknown)" >/dev/null
+    --detail "$detail" >/dev/null
   incident skeptic-auto-slimmer "$arm pr#$pr" auto-slimmer \
-    "head=${head:0:12}"
-  note "skeptic: #$pr's slimmer alternative was taken in one fix round" \
-       "- review continues over its head (FR-034, §5.8 case 2)"
+    "head=${head:0:12} points=$n"
+  note "skeptic: all $n of #$pr's slimmer alternative(s) were taken in" \
+       "one fix round - review continues over its head (FR-034," \
+       "§5.8 case 2)"
   return 0
 }
 # FR-035: a spec-mode SLIMMER. No automatic action is REQUIRED for the
@@ -5802,6 +5853,30 @@ if [[ -z $DOCTOR_LIB ]]; then
     if [[ -r $_k ]]; then DOCTOR_LIB=$_k; break; fi
   done
 fi
+# ENS-GSP-PROV-001 FR-026: the `--test-tmp` class (FR-024/FR-025) runs
+# on EVERY `gsp clean` - bare, PR-numbered, or any flag combination -
+# without the operator passing `--test-tmp` at all, so the gate suite's
+# leftover work directories are collected by a command an operator
+# already runs rather than by one nobody knew to run. The flag branch
+# folds `--test-tmp` into its own single sweep call; the bare and
+# PR-numbered branches have no sweep call of their own, so this is it.
+#
+# Scope is `${TMPDIR:-/tmp}` and the `gsp-index-test.*` pattern alone.
+# It reaches no gate dispatch - `gates)`, `baseline)` and `run_gates`
+# are off-limits to this amendment (§3) and a trigger there is named
+# follow-up for ENS-GSP-GATES-001 - and it reads nothing under
+# $GSP_GATES_TMP. `|| true` because FR-027 is advisory: the always-on
+# sweep must never be what fails an operator's `gsp clean <pr>`.
+#
+# No `--dry-run` passthrough: the only two forms that reach this helper
+# are the bare and PR-numbered ones, and neither parses `--dry-run` at
+# all. FR-026's dry-run half is the flag branch's own single sweep call,
+# which carries `--test-tmp` beside `${dry:+--dry-run}`.
+clean_test_tmp() {
+  [[ -n ${CLEAN_LIB:-} && -r ${CLEAN_LIB:-} ]] || return 0
+  python3 "$CLEAN_LIB" --cache "$CACHE" --repo "$REPO" \
+    sweep --test-tmp || true
+}
 # ENS-GSP-INSTALL-001 FR-010: `status` parses its one `gh pr list`
 # capture through gsp-status-prs (house rule H-02), resolved the same
 # two-location way as every helper above it, minus the per-helper
@@ -7343,6 +7418,11 @@ gates_body() {   # gates_body <work> <src> <label>
   # loop ends: a re-run killed inside its own first gate must still
   # count, or a head that times out forever would be retried forever.
   [[ -n $GATE_RETRIED ]] && echo "### retried: 1"
+  # FR-037. CI's own conclusion for this head, beside FR-021's lines and
+  # never in place of them: `### result:` is still the one line FR-016
+  # reads, and it records THIS run's own verdict. The log carries both
+  # so a reader can see which of the two the round relied on.
+  [[ -n $GATE_CI ]] && echo "### ci_result: $GATE_CI"
   if [[ $GATE_ENV == clean ]]; then
     while IFS= read -r e; do
       [[ -n $e ]] && genv+=(-u "$e")
@@ -7368,7 +7448,7 @@ gates_body() {   # gates_body <work> <src> <label>
   return 0
 }
 
-run_gates() {   # run_gates <src> <label> [sha] [keep-git] [retried]
+run_gates() {   # run_gates <src> <label> [sha] [keep-git] [retried] [ci]
   local src="$1" label="$2" keepgit="${4:-}" work log q
   local -a tarx=(--exclude=./node_modules --exclude=./dist)
   [[ -d $src ]] || die "not a directory: $src"
@@ -7395,6 +7475,10 @@ run_gates() {   # run_gates <src> <label> [sha] [keep-git] [retried]
     # by nothing else: a log carrying no `### retried:` line is a head
     # whose re-run has not been spent yet.
     GATE_RETRIED="${5:-}"
+    # FR-037. Set by gates_ensure when a finished RED CI run sent this
+    # local run to confirm it, and by nothing else: a log carrying no
+    # `### ci_result:` line is a run no CI answer preceded.
+    GATE_CI="${6:-}"
     # FR-021. The sha the caller resolved wins ($BASELINE_REF's, for the
     # `baseline` arm, whose extraction is not a work tree at all).
     GATE_COMMIT=${3:-}
@@ -7596,6 +7680,136 @@ gates_block() {   # gates_block <pr> -> the `gates` parameter text
   return 0
 }
 
+# ============================================================================
+# ENS-GSP-GATES-001 §4.11: the review round reads CI before the local gate
+#
+# The same head is gated twice today - once by `run_gates` here (FR-030) and
+# again by the Actions workflow §4.9 added - and the second run is 16 minutes
+# of the owner's wall clock spent re-deriving a fact the first one already
+# published (issue #375). From v1.0.19 the REVIEW call site reads the
+# published one first and runs locally only when CI cannot answer. The FIX
+# call site is untouched: it never reads CI, and its own pre-push gate
+# (recipes/pr-fix.yaml method step 3) stays exactly what it was.
+#
+# Three things this is careful about, each a requirement rather than a taste:
+#   - the answer binds to the EXACT head the round captured (FR-035), so a
+#     push that lands between the capture and the read is no answer at all;
+#   - a pending run is waited out, never read as a failure (FR-036);
+#   - a finished RED run is confirmed by one local run before the round may
+#     read the gate as failed (FR-037) - #367 is the recorded case where CI
+#     was red for a reason outside the code and a full local clone was right.
+
+# FR-036 / OD-GSP-GATES-001-007. How long a review round waits for a pending
+# CI answer before FR-038's local run. 1800 s (30 minutes) for every
+# repository FR-003's table governs: the gate job itself cannot run past
+# `timeout-minutes: 30` (FR-025), so 30 minutes already bounds the run phase
+# of any answer once the job starts, and nothing this corpus has measured
+# says anything about this account's own queueing delay. GSP_CI_GATE_WAIT
+# wins over it, exactly as GSP_GATE_TIMEOUT wins over FR-009's table.
+CI_GATE_WAIT_DEFAULT=1800
+ci_gate_wait() {   # ci_gate_wait -> the budget in seconds
+  local w=${GSP_CI_GATE_WAIT:-$CI_GATE_WAIT_DEFAULT}
+  [[ $w =~ ^[0-9]+$ ]] \
+    || die "GSP_CI_GATE_WAIT must be a non-negative integer (got '$w')"
+  printf '%s' "$w"
+}
+
+# FR-036's floor: no second read inside 30 s. GSP_CI_GATE_POLL exists because
+# §4.11's own acceptance text asks for the interval to be shortened for the
+# offline cases in tests/gates ("with the poll interval shortened for the
+# case to keep it offline and fast"); it is a test seam in the same sense
+# GSP_GATES_PRUNE_MINUTES is, not a second knob on the wait budget, which is
+# GSP_CI_GATE_WAIT's alone. FR-017 documents every variable this unit adds,
+# so --help names it too, said as the seam it is.
+CI_GATE_POLL_DEFAULT=30
+ci_gate_poll() {   # ci_gate_poll -> the seconds between two reads
+  local s=${GSP_CI_GATE_POLL:-$CI_GATE_POLL_DEFAULT}
+  [[ $s =~ ^[0-9]+$ ]] \
+    || die "GSP_CI_GATE_POLL must be a non-negative integer (got '$s')"
+  printf '%s' "$s"
+}
+
+# FR-034. ONE `gh pr view <pr> --json headRefOid,baseRefName,
+# statusCheckRollup` call, reduced through the shared `checks_of`
+# (ENS-GSP-OBS-001) that ENS-GSP-CONT-001 FR-034's `checks_gate` already
+# reuses - the one place that counts a rollup by `conclusion`-or-`status`,
+# read here for a second and independent decision rather than written a
+# second time. Not a call to `checks_gate`: that function folds an empty
+# rollup in with "everything passed", which is right for gating a READY
+# declaration and wrong here, where an empty rollup means no CI ran for
+# this head at all (FR-038).
+#
+# stdout: "<outcome> [detail]", outcome one of pass, pending, fail, none,
+#         stacked or unknown. A helper that could not answer at all is
+#         `unknown`, which is FR-038's case like every other no-answer.
+ci_gate_read() {   # ci_gate_read <pr> <head>
+  local out
+  out=$(gsp_case "$1" ci-gate --repo "$REPO" --head "$2" 2>/dev/null) || out=""
+  [[ -n $out ]] || out="unknown the CI gate helper did not answer"
+  printf '%s\n' "$out"
+}
+
+# FR-036. The read, waited out. `pending` is never this function's answer:
+# it polls the same call, no more often than ci_gate_poll seconds, until
+# every check has concluded or the budget elapses - and an elapsed budget is
+# FR-038's no-answer case, never a failure of the head.
+#
+# stdout: "<outcome> [detail]" with outcome one of pass, fail, none, stacked
+#         or unknown.
+ci_gate_answer() {   # ci_gate_answer <pr> <head>
+  local pr=$1 head=$2 budget poll t0 spent out outcome
+  budget=$(ci_gate_wait)
+  poll=$(ci_gate_poll)
+  t0=$SECONDS
+  while :; do
+    out=$(ci_gate_read "$pr" "$head")
+    outcome=${out%% *}
+    if [[ $outcome != pending ]]; then printf '%s\n' "$out"; return 0; fi
+    spent=$(( SECONDS - t0 ))
+    if (( spent >= budget )); then
+      printf 'unknown CI was still pending after %ss\n' "$budget"
+      return 0
+    fi
+    note "CI is still running for #$pr at ${head:0:12}"
+    note "  - waiting (${spent}s of ${budget}s, GSP_CI_GATE_WAIT)"
+    sleep "$poll"
+  done
+}
+
+# FR-034. The gate log for a head CI already judged, written without
+# running a gate: `### source: ci` in place of the work tree this header
+# otherwise names, beside FR-021's own lines, and `### result: baseline`,
+# which is always true for a run with zero failing checks and is not a
+# third verdict (FR-021). No failing set is written beside it - this round
+# measured none, and an empty `gates-<label>.txt` would read as a vitest
+# delta of zero rather than as "no delta was computed".
+#
+# The `### ci_result:` line is FR-037's own line name, not a second one:
+# the same field that records a confirmed red run records the green one
+# this log was written for, so a reader of either log asks one question to
+# learn what CI said and reads `### result:` for what the round relied on.
+#
+# The two sets `run_gates` writes beside the log are REMOVED, not left:
+# `gates_block` pairs `gates-<label>.txt` with the log it found, so an
+# earlier head's failing set surviving beside this head's log would print
+# as this head's vitest delta - a measurement of a tree this round never
+# saw, which is the one thing FR-021's `### commit:` line exists to make
+# impossible. Absent, FR-016 prints "no vitest delta can be read", which
+# is what a round that measured none has to say.
+gates_log_ci() {   # gates_log_ci <pr> <head> <log> <detail>
+  local pr=$1 head=$2 log=$3 detail=${4:-}
+  rm -f "$CACHE/gates-review-pr$pr.txt" "$CACHE/gatefail-review-pr$pr.txt"
+  { printf '### gsp gates: review-pr%s\n' "$pr"
+    printf '### source: ci\n'
+    printf '### date: %s\n' "$(date -Is)"
+    printf '### gates: %s\n' "$(gate_list_for "$REPO")"
+    printf '### repo: %s\n' "$REPO"
+    printf '### commit: %s\n' "$head"
+    printf '### ci_result: pass%s\n' "${detail:+ ($detail)}"
+    printf '### result: baseline\n'
+  } > "$log"
+}
+
 # FR-030. The gate runs ONCE PER HEAD, and gsp runs it - not the model.
 # FR-016 handed the reviewer a log and a STALE line telling it to
 # establish the gate itself; on this repository that meant `bash
@@ -7604,8 +7818,14 @@ gates_block() {   # gates_block <pr> -> the `gates` parameter text
 # IS the cache: one per PR number, carrying the commit it judged, so a
 # second call against the same head - review then fix, or either
 # repeated - reuses it and runs nothing. No new path, no new record.
-gates_ensure() { # gates_ensure <pr> <src-dir> -> a log fresh for its head
-  local pr=$1 src=$2 lbl glog sha head retried=""
+# §4.11 amends this function for the REVIEW call site alone. `role` names
+# which call site is asking: `review` reads CI for the head first (FR-034 to
+# FR-040), `fix` runs exactly what FR-030 always ran. A caller that names no
+# role gets the fix path - the CI read binds one call site, and a caller
+# that has not said it is that one is not it.
+gates_ensure() { # gates_ensure <pr> <src-dir> [role] -> a log for its head
+  local pr=$1 src=$2 role=${3:-fix} lbl glog sha head retried="" ci=""
+  local ans outcome detail
   lbl="review-pr$pr"
   glog="$CACHE/gates-$lbl.log"
   head=$(git -C "$src" rev-parse HEAD 2>/dev/null) || head=""
@@ -7639,6 +7859,47 @@ gates_ensure() { # gates_ensure <pr> <src-dir> -> a log fresh for its head
       note "the gate timed out at ${head:0:12} and has one re-run left"
     fi
   fi
+  # FR-034 to FR-040. The review call site reads the published result for
+  # this exact head before it falls back to running the gate itself. Every
+  # outcome but `pass` ends up at the local run below; `fail` passes CI's
+  # own conclusion down to it so FR-037's `### ci_result:` line records
+  # which of the two results the round relied on.
+  if [[ $role == review && $head != unknown ]]; then
+    if [[ ${GSP_FORCE:-0} == 1 ]]; then
+      # FR-040. The one convention this corpus already has for spending an
+      # already-judged result again, given its own meaning here: run the
+      # local gate for this round in place of a CI answer this would
+      # otherwise have accepted.
+      note "GSP_FORCE=1 - the local gate runs for this round, not CI"
+    else
+      ans=$(ci_gate_answer "$pr" "$head")
+      outcome=${ans%% *}
+      detail=${ans#* }
+      [[ $detail == "$ans" ]] && detail=""
+      case "$outcome" in
+        pass)
+          # FR-034. Nothing runs locally for this round.
+          note "CI already judged ${head:0:12} green${detail:+ ($detail)}"
+          note "  - no local gate for this round (ENS-GSP-GATES-001 FR-034)"
+          gates_log_ci "$pr" "$head" "$glog" "$detail"
+          note "the CI result for ${head:0:12} is recorded at $glog"
+          return 0 ;;
+        fail)
+          # FR-037. A finished red run is never, on its own, the round's
+          # gate result: the failure may be transient or have a cause
+          # outside the code (#367), so one local run confirms it and the
+          # local run's own result governs `### result:`.
+          note "CI is red at ${head:0:12} ($detail) - confirming it locally"
+          ci="fail ($detail)" ;;
+        *)
+          # FR-038. Every remaining outcome reads as "no CI answer" and
+          # takes the local run FR-030 already describes. None of them is
+          # a failure of the head.
+          note "no CI answer for ${head:0:12} ($outcome${detail:+: $detail})"
+          note "  - the local gate runs for this round (FR-038)" ;;
+      esac
+    fi
+  fi
   note "running the gate for #$pr against ${head:0:12} before the round"
   # FR-033. A gate that could not START is not a reason to lose the
   # round: run_gates `die`s on FR-007's empty list and on a work
@@ -7650,7 +7911,7 @@ gates_ensure() { # gates_ensure <pr> <src-dir> -> a log fresh for its head
   # copy-without-a-repository is the false GATE FAILED (#294). The
   # fifth marks the log this run overwrites as the head's one re-run,
   # whether or not the re-run itself ends in GATE TIMEOUT.
-  if ! ( run_gates "$src" "$lbl" "$head" keep-git "$retried" ); then
+  if ! ( run_gates "$src" "$lbl" "$head" keep-git "$retried" "$ci" ); then
     note "the gate could not run for #$pr - the round proceeds without it"
   fi
   return 0
@@ -9595,7 +9856,7 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   # FR-030. What DOES run it is the line above the block: once, here, on
   # gsp's own clock, so the reviewer is handed a result for this very
   # head instead of FR-016's STALE line telling it to go and get one.
-  gates_ensure "$pr" "$REVIEW"
+  gates_ensure "$pr" "$REVIEW" review
   gates_blk=$(gates_block "$pr")
   [[ -n $reading ]] && note "reading: $(head -1 <<<"$reading")"
   # ENS-GSP-CALIB-001 FR-005/FR-008/FR-009. The cap is resolved HERE,
@@ -10295,7 +10556,7 @@ fix)
   # is not the one that log judged. The writer's own post-fix gate (its
   # method step 3) is untouched - that one judges a head which does not
   # exist until it pushes.
-  gates_ensure "$pr" "$wt"
+  gates_ensure "$pr" "$wt" fix
   gates_blk=$(gates_block "$pr")
   # FR-034: past this line the writer is running, so a nonzero exit is a
   # round that started and then failed, never one that never started.
@@ -13116,8 +13377,13 @@ clean)
   # FR-010: --locks|--states|--ledgers [--dry-run] sweeps coordination
   # litter by a stated rule; a bare PR number keeps its old meaning (FR-014
   # extends it). The two forms never combine.
-  if [[ ${1:-} == --* ]]; then
-    locks=; states=; ledgers=; gatestmp=; attempts=; dry=
+  # The flag branch's own `while` consumes every argument, so `$1` is
+  # empty by the time the arm ends - the FR-026 call below cannot ask
+  # `$1` which form ran. Recorded here, before anything shifts.
+  clean_flagform=
+  [[ ${1:-} != --* ]] || clean_flagform=1
+  if [[ -n $clean_flagform ]]; then
+    locks=; states=; ledgers=; gatestmp=; attempts=; testtmp=; dry=
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --locks) locks=1 ;;
@@ -13132,24 +13398,37 @@ clean)
         # per-attempt captures FR-009 retains are run-keyed, never
         # PR-keyed, so nothing else was ever going to sweep them.
         --attempts) attempts=1 ;;
+        # ENS-GSP-PROV-001 FR-024. A sixth class, parsed and combined
+        # exactly as the five above: the gate suite's own
+        # `gsp-index-test.*` work dirs under ${TMPDIR:-/tmp}, which are
+        # keyed by neither a PR nor a pid in their name and which
+        # nothing has ever swept. FR-026 passes it on every invocation
+        # below, so naming it here only selects it explicitly.
+        --test-tmp) testtmp=1 ;;
         --dry-run) dry=1 ;;
         *) die "usage: gsp clean --locks|--states|--ledgers|--gates-tmp
-     |--attempts [--dry-run]
+     |--attempts|--test-tmp [--dry-run]
      (got '$1'; flags do not combine with a PR number)" ;;
       esac
       shift
     done
     [[ -n $locks || -n $states || -n $ledgers || -n $gatestmp \
-       || -n $attempts ]] \
+       || -n $attempts || -n $testtmp ]] \
       || die "usage: gsp clean --dry-run names no artifact class
-     (need --locks, --states, --ledgers, --gates-tmp or --attempts)"
+     (need --locks, --states, --ledgers, --gates-tmp, --attempts or
+     --test-tmp)"
     [[ -n ${CLEAN_LIB:-} && -r ${CLEAN_LIB:-} ]] \
       || die "libexec/gsp-clean is missing"
     ledger_list=$(mktemp "${TMPDIR:-/tmp}/gsp-clean.XXXXXX")
+    # FR-026: `--test-tmp` is UNCONDITIONAL here, folded into the same
+    # single sweep call rather than given one of its own - the flag only
+    # ever adds it to a selection it is already in. `--dry-run` reaches
+    # it with everything else, so a dry run names what it would remove
+    # and removes nothing, exactly as FR-013 requires of every class.
     python3 "$CLEAN_LIB" --cache "$CACHE" --repo "$REPO" \
       --gates-root "$(gates_root)" sweep \
       ${locks:+--locks} ${states:+--states} ${ledgers:+--ledgers} \
-      ${gatestmp:+--gates-tmp} ${attempts:+--attempts} \
+      ${gatestmp:+--gates-tmp} ${attempts:+--attempts} --test-tmp \
       ${dry:+--dry-run} > "$ledger_list"
     # FR-012: a qualifying ledger's rows are archived before the file is
     # removed, so a non-empty ledger survives even with GSP_RETRO=0. gsp-clean
@@ -13232,6 +13511,10 @@ clean)
     done < "$swept_prs"
     rm -f "$swept_prs"
   fi
+  # FR-026: the bare and PR-numbered forms reach the `--test-tmp` sweep
+  # here, since neither has a sweep call of its own; the flag branch
+  # above already carries the class and must not run it twice.
+  [[ -n $clean_flagform ]] || clean_test_tmp
   ;;
 
 doctor)
@@ -13923,12 +14206,25 @@ rather than fighting the shell over quotes.
   GitHub is the review surface - findings are posted to the PR and read back:
   gsp post <pr> [file]   gsp findings <pr>   gsp checkout <pr>
   gsp clean [pr]                remove one PR's clones and cached rounds
-  gsp clean --locks|--states|--ledgers|--gates-tmp|--attempts [--dry-run]
+  gsp clean --locks|--states|--ledgers|--gates-tmp|--attempts|--test-tmp
+            [--dry-run]
                                 sweep stale coordination files (local-ish).
                                 --gates-tmp retires gate work dirs older than
                                 GSP_CLEAN_GATES_HOURS whose .pid is dead.
                                 --attempts retires the retained per-attempt
-                                captures whose run pid is dead
+                                captures whose run pid is dead.
+                                --test-tmp retires the gate suite's own
+                                gsp-index-test.* work dirs under
+                                ${TMPDIR:-/tmp} whose .pid sibling names no
+                                live process and which are past
+                                GSP_CLEAN_TEST_TMP_STALE_HOURS (default 2,
+                                this class's own floor, not the 48-hour
+                                GSP_CLEAN_STALE_HOURS) - and it runs on
+                                EVERY gsp clean, flag or no flag (FR-026);
+                                a temp filesystem at or below
+                                GSP_CLEAN_TMP_MIN_PCT drops that age floor
+                                for the run and is named on stderr if it is
+                                still short afterwards
   gsp doctor [--fix]            the read-only reaper: zombie worktrees,
                                 review clones, lane run directories, stale
                                 locks and install status. Bare lists and
@@ -14099,6 +14395,32 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_CLEAN_GATES_HOURS=<n>     age at which `clean --gates-tmp` retires a
                            gate work dir (default 24); one whose .pid names a
                            live process is kept at any age
+     GSP_CLEAN_TEST_TMP_STALE_HOURS=<n>
+                           age at which `clean --test-tmp` retires an
+                           unowned gsp-index-test.* work dir (default 2,
+                           hours). This one class's own floor, NOT FR-011's
+                           48-hour GSP_CLEAN_STALE_HOURS, which keeps its
+                           default and its meaning for every other class
+     GSP_CLEAN_TMP_MIN_PCT=<n>     the free-space/free-inode floor for
+                           ${TMPDIR:-/tmp} (default 10). At or below it,
+                           `clean --test-tmp` drops
+                           GSP_CLEAN_TEST_TMP_STALE_HOURS for
+                           that run and removes every unowned
+                           gsp-index-test.* dir regardless of age; still
+                           short after the sweep, it names each surviving dir
+                           and both percentages on stderr. Advisory: the
+                           report alone never changes the exit status
+     GSP_CI_GATE_WAIT=<s>  how long a REVIEW round waits for a pending CI
+                           run for its own head before it falls back to the
+                           local gate (default 1800). A pending run is never
+                           read as a failure; an elapsed budget is "no CI
+                           answer" and runs the local gate. A red CI run is
+                           always confirmed by one local run before the round
+                           reads the gate as failed, and GSP_FORCE=1 runs the
+                           local gate for a review round whatever CI says
+     GSP_CI_GATE_POLL=<s>  seconds between two reads of that CI result
+                           (default 30). A test seam: tests/gates shortens it
+                           to keep its own cases offline and fast
      GSP_ATTEMPT_LOG_BYTES=<n>     how much of a non-ok attempt's output is
                            retained in
                            $GSP_CACHE/attempt-<recipe>-<run>-<k>.log
@@ -14397,12 +14719,12 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      (OD-GSP-SKEPTIC-001-019): `gsp` resolves every verdict by §5.7's
      rules - a PROCEED needs nothing, an `unavailable` retries once on
      the named fallback rung and then proceeds, a code-mode SLIMMER
-     runs one automatic `gsp fix` round on the named alternative (or
-     records `auto-proceed` when taking it would break a governing
-     acceptance criterion), a spec-mode SLIMMER is settled by your merge
-     of the specification PR with the verdict visible on it, and a
-     RECONSIDER parks the PR as a draft and the lane moves on. Your only
-     act is the merge.
+     runs one automatic `gsp fix` round on every surviving point (or
+     records `auto-proceed` when taking any one of them would break a
+     governing acceptance criterion), a spec-mode SLIMMER is settled by
+     your merge of the specification PR with the verdict visible on it,
+     and a RECONSIDER parks the PR as a draft and the lane moves on.
+     Your only act is the merge.
      EXIT 7 in `gsp ready`, `gsp build`, `gsp build-pr` and the seven
      arms that reach READY means one thing only: a resolution step did
      not finish in this run. It is transient, it does not wait on you,
