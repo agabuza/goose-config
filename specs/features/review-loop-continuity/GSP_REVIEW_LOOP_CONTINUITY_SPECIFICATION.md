@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.33
+**Version:** 1.0.34
 
 ## 0. Decisions
 
@@ -1729,9 +1729,11 @@ immediate retries are exhausted and the round would resolve NOT_RUN
 `GSP_NOTRUN_DELAY_RETRIES` is non-zero, `gsp` waits (FR-039's delay)
 and makes one further whole attempt of the same round — the same round
 number, the same case file, the same findings file, captured in a
-`$raw` of its own: by the time the hook is reached `$raw` has already
-been renamed to `pr<pr>-round<r>.failed.log` (bin/gsp:9826, 10513), a
-path keyed by pr and round only (bin/gsp:9625), not by attempt, and
+`$raw` of its own: by the time the hook is reached, `review)`'s
+`$raw` has already been renamed to `pr<pr>-round<r>.failed.log`
+(bin/gsp:9826) and `fix)`'s `$fix_raw` to
+`pr<pr>-round<r>.fix.failed.log` (bin/gsp:10513) — both paths keyed
+by pr and round only (bin/gsp:9625, 10490), not by attempt, and
 `notrun_loop` truncates `$raw` at the head of every invocation
 (bin/gsp:4858) — so the hook this amendment adds must itself copy
 that file to an attempt-numbered path, e.g.
@@ -2197,4 +2199,4 @@ This specification is satisfied when:
     NOT_RUN and exits code 5 rather than taking a truncated wait
     (FR-039).
 
-**History:** see specs/changes/, newest v1.0.33
+**History:** see specs/changes/, newest v1.0.34
