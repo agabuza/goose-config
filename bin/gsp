@@ -6566,15 +6566,16 @@ build_pr_spec_arg() {   # build_pr_spec_arg "$@" -> BUILD_PR_REST
 # changes and nothing else: the id is matched against their
 # Specification IDs and their file basenames, and nothing is resolved
 # from disk the way `gsp build`'s own <spec name|id|path> argument is.
-# A candidate's id is read from the checkout's copy of it when there is
-# one; a candidate the checkout does not carry still matches by
-# basename.
-build_pr_pick_spec() {   # build_pr_pick_spec <id> <changed>... -> <path>
-  local want=$1 p sid
-  shift
+# A candidate's id is read out of the merged commit the source PR
+# produced, pinned by its sha - never off whichever commit the
+# long-lived $MAIN checkout happens to be sitting on, which need not be
+# synced to that merge at all. A candidate that commit does not carry
+# still matches by basename.
+build_pr_pick_spec() {   # build_pr_pick_spec <sha> <id> <changed>... -> <path>
+  local sha=$1 want=$2 p sid
+  shift 2
   for p in "$@"; do
-    [[ -r "$MAIN/$p" ]] || continue
-    sid=$(spec_id_of < "$MAIN/$p")
+    sid=$(git -C "$MAIN" show "$sha:$p" 2>/dev/null | spec_id_of)
     if [[ -n $sid && $want == "$sid" ]]; then
       printf '%s\n' "$p"; return 0
     fi
@@ -10726,6 +10727,14 @@ build-pr)
     || die "PR #$source_pr merged into '$source_base', but this run builds from '$base' (set GSP_SPEC_BASE=$source_base if intentional)."
   mapfile -t source_specs < <(gh pr view "$source_pr" --repo "$REPO" --json files -q '.files[].path' \
     | governing_specs)
+  # Ahead of FR-012's selection below, not after it: that selection
+  # reads a candidate's Specification ID out of $merge_sha, so the
+  # commit has to be in $MAIN's object store - and verified contained in
+  # origin/$base - before it is read from.
+  note "fetching origin/$base and verifying merge ${merge_sha:0:12}"
+  git -C "$MAIN" fetch origin "$base" >&2
+  git -C "$MAIN" merge-base --is-ancestor "$merge_sha" "origin/$base" \
+    || die "PR #$source_pr says it merged, but merge commit $merge_sha is not contained in origin/$base."
   # ENS-GSP-CORPUS-001 FR-012. One changed governing specification
   # builds exactly as it always has and needs no id; more than one needs
   # `--spec <id>` to say which. The selection is local to this candidate
@@ -10733,7 +10742,7 @@ build-pr)
   # the other direction (an already-built implementation PR -> its
   # governing specification) and is not involved here.
   if [[ -n $BUILD_PR_SPEC ]]; then
-    rel=$(build_pr_pick_spec "$BUILD_PR_SPEC" \
+    rel=$(build_pr_pick_spec "$merge_sha" "$BUILD_PR_SPEC" \
             "${source_specs[@]+"${source_specs[@]}"}") \
       || build_pr_spec_die "$source_pr" \
            "--spec $BUILD_PR_SPEC was given and matched none of them." \
@@ -10746,10 +10755,6 @@ build-pr)
       "found ${#source_specs[@]}, and no --spec <id> was given." \
       "${source_specs[@]+"${source_specs[@]}"}"
   fi
-  note "fetching origin/$base and verifying merge ${merge_sha:0:12}"
-  git -C "$MAIN" fetch origin "$base" >&2
-  git -C "$MAIN" merge-base --is-ancestor "$merge_sha" "origin/$base" \
-    || die "PR #$source_pr says it merged, but merge commit $merge_sha is not contained in origin/$base."
   # A specification merged before ENS-GSP-CORPUS-001 names its old flat
   # path; follow it by the id the document states, not by the path.
   if ! git -C "$MAIN" cat-file -e "origin/$base:$rel" 2>/dev/null; then

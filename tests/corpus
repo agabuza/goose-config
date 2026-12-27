@@ -751,6 +751,24 @@ $(cat "$c.err")"
 done
 unset _w
 
+# ... and the id a candidate is matched by is read out of the merged
+# commit, not off whichever commit $MAIN is sitting on: with the
+# working tree's copies rewritten to other ids, --spec still selects
+# gamma by the id the PR actually merged.
+for _s in alpha beta gamma; do
+  _u=$(printf '%s' "$_s" | tr '[:lower:]' '[:upper:]')
+  sed -i "s/ENS-BPR-$_u-001/ENS-BPR-STALE-001/" \
+    "$TR/main/specs/features/$_s/${_u}_SPECIFICATION.md"
+done
+unset _s _u
+c="$TR/c-stale"; rc=0
+tbpr "$c" --spec ENS-BPR-GAMMA-001 >"$c.out" 2>"$c.err" || rc=$?
+grep -q "^gsp: --spec ENS-BPR-GAMMA-001 selects specs/features/gamma/\
+GAMMA_SPECIFICATION.md\$" "$c.err" \
+  || fail "FR-012 the id was matched off the working tree, not the merge:
+$(cat "$c.err")"; ok
+git -C "$TR/main" checkout -q -- specs
+
 # `--spec` with nothing after it is a usage error, the way FR-015's own
 # flag pair is.
 c="$TR/c-bare"; mkdir -p "$c"; rc=0
