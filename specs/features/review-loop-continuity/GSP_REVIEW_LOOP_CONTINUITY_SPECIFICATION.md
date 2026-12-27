@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.31
+**Version:** 1.0.32
 
 ## 0. Decisions
 
@@ -1728,9 +1728,13 @@ immediate retries are exhausted and the round would resolve NOT_RUN
 (FR-020) on a class FR-037 marks eligible, and
 `GSP_NOTRUN_DELAY_RETRIES` is non-zero, `gsp` waits (FR-039's delay)
 and makes one further whole attempt of the same round — the same round
-number, the same case file, the same findings file, appended to `$raw`
-exactly as FR-022's own retry already appends to it (§4.6) — instead of
-taking FR-025's code-5 exit. This repeats, FR-039's own growing delay
+number, the same case file, the same findings file, captured in a
+`$raw` of its own: by the time the hook is reached `$raw` has already
+been renamed to `pr<pr>-round<r>.failed.log` (bin/gsp:9826, 10513),
+and `notrun_loop` truncates its capture at the head of every
+invocation (bin/gsp:4858), so each delayed attempt keeps its own
+trace under a per-attempt name and none overwrites the one before —
+instead of taking FR-025's code-5 exit. This repeats, FR-039's own growing delay
 apart each time, until an attempt resolves VERDICT (the round proceeds
 from there exactly as today), the class stops being eligible (FR-037),
 `GSP_NOTRUN_DELAY_RETRIES` attempts have been spent, or FR-039's total
@@ -1779,10 +1783,14 @@ rejected credential or an unclassified refusal is not fixed by elapsed
 time, and the command stops exactly as today, naming the class and what
 the operator must do (FR-024's existing NOT_RUN message) — the class
 "a refused model" or "an expired sign-in" names is `auth`, and neither
-is retried here on any setting. `context` and `action_limit` are also
-excluded: FR-022 already retries both, inside the same round, with no
-wait, because what clears them is a fresh session's budget, not time
-for an upstream to recover — adding a delay there would only slow down
+is retried here on any setting. `local` — the ninth class, named from
+`GOOSE_LOCAL_RC` rather than from the attempt row (bin/gsp:9824) — is
+excluded for the same reason, though FR-022 retries it in-round: a
+local-side failure is not an upstream outage waiting to clear.
+`context` and `action_limit` are also excluded: FR-022 already
+retries both, inside the same round, with no wait, because what
+clears them is a fresh session's budget, not time for an upstream
+to recover — adding a delay there would only slow down
 a retry that already works at zero cost. A `quota`-classed exhaustion
 is excluded regardless of `GSP_WAIT_MAX`: FR-022 already gives it its
 own wait, through `wait_for_provider` and (once ENS-GSP-QUOTA-001
@@ -1802,7 +1810,7 @@ identically to a `timeout`-classed one.
 `incidents.log` row, through the existing `incident()` helper
 (bin/gsp:402) — no new log file and no new row shape, joining
 `refusal` (FR-019) and `round-cap` (FR-015) as a kind this same
-document adds of its own to the set bin/gsp:386-388 already names —
+document adds of its own to the set bin/gsp:398-400 already names —
 `convergence-grant` (FR-033) stays `round-cap`'s own result value, not
 a second kind: `incident notrun-delay "<role> pr#<pr>
 round <r>" retry "attempt=<n> delay=<s>s class=<timeout|transient>"`.
@@ -2185,4 +2193,4 @@ This specification is satisfied when:
     NOT_RUN and exits code 5 rather than taking a truncated wait
     (FR-039).
 
-**History:** see specs/changes/, newest v1.0.31
+**History:** see specs/changes/, newest v1.0.32

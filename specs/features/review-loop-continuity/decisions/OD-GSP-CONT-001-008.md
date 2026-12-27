@@ -58,9 +58,10 @@ required variable with no suggested value is indistinguishable, in
 `gsp --help`'s env block, from one nobody has thought about; a stated
 default that is openly provisional is more honest than a mandatory
 field with no guidance. A linear schedule (a fixed delay repeated,
-rather than doubling) — rejected because this corpus already uses
-doubling nowhere else for a retry and a growing delay is what the brief
-itself asks for ("growing delays"), which a fixed interval is not.
+rather than doubling) — rejected because a fixed interval is not the
+growing delay the brief itself asks for ("growing delays"), and this
+corpus sets no precedent either way for the shape a retry's own
+backoff takes.
 
 **What reversing it changes.** Raising or lowering either default once
 the measurement above exists is a one-line edit to FR-039 and its test
