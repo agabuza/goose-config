@@ -12,3 +12,7 @@
 | #379 | feat(gsp-skeptic): FR-031's base is the merge base, not a literal ancestor | feat/gsp-skeptic-lane-pr378 |
 | #380 | feat(gsp): ENS-GSP-CORPUS-001 FR-012 — gsp build-pr takes --spec <id> (#363) | feat/gsp-corpus-layout-pr363 |
 | #381 | Implement ENS-GSP-CONT-001 FR-034: checks_of classifies a legacy commit status, checks_gate is one call into it (#336) | feat/gsp-review-loop-continuity-pr373 |
+| #384 | Amend ENS-GSP-GATES-001 v1.0.21: run_gates triggers PROV-001's test-tmp sweep (#369) | spec/gate-start-sweeps-test-tmp |
+| #385 | Amend ENS-GSP-OBS-001 FR-015/FR-016: checks_of classifies a legacy commit status | spec/checks-of-classifies-commit-status |
+| #387 | ENS-GSP-SKEPTIC-001 v1.3.16: hand the Skeptic the gate result it keeps re-deriving | spec/skeptic-is-handed-the-gate-result |
+| #388 | feat(gates): ENS-GSP-GATES-001 FR-041–FR-044 — run_gates triggers PROV-001's test-tmp sweep (#369) | feat/gsp-configurable-gates-pr384 |
