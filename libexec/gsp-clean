@@ -3,11 +3,15 @@
 
 ENS-GSP-PROV-001 FR-010..FR-013, ENS-GSP-GATES-001 FR-013 and
 ENS-GSP-LADR-001 FR-010.
-`gsp clean --locks|--states|--ledgers|--gates-tmp|--attempts`
-retires the lock, checkpoint, per-run-ledger and retained-attempt files
-that no command ever swept: a lock or state is removed when its PR is
-done (MERGED/CLOSED) or when it is stale AND unheld; a run ledger and an
-attempt log are removed when stale AND their embedded pid is dead.
+`gsp clean --locks|--states|--ledgers|--gates-tmp|--attempts|--test-tmp`
+retires the lock, checkpoint, per-run-ledger, retained-attempt and gate
+suite work-directory litter that no command ever swept: a lock or state
+is removed when its PR is done (MERGED/CLOSED) or when it is stale AND
+unheld; a run ledger and an attempt log are removed when stale AND their
+embedded pid is dead; a `gsp-index-test.*` work directory is removed
+when its `.pid` sibling names no live process AND it is older than
+`GSP_CLEAN_TEST_TMP_STALE_HOURS` (default 2), that one class's own age
+floor rather than the 48-hour `GSP_CLEAN_STALE_HOURS` the rest read.
 Selection and liveness live here (house rule 2) as real data-shaping,
 not string/line plumbing.
 
@@ -20,7 +24,13 @@ reference `$RETRO_DIR/ledger.tsv` is supplied by the shell. An attempt
 log is NOT special in that way: it is already a capped copy of transient
 output rather than a ledger of rows, so there is nothing to archive and
 this module removes it outright, touching `retro/ledger.tsv` never and
-stdout never.
+stdout never. The `--test-tmp` class (ENS-GSP-PROV-001 FR-024..FR-028)
+is not special either - it removes its own trees - but it is the one
+class `clean)` passes on EVERY invocation (FR-026), so it also reads the
+temp filesystem's own free-space and free-inode headroom: at or below
+`GSP_CLEAN_TMP_MIN_PCT` the age floor is dropped for that run, and a
+shortage that survives the sweep is named rather than left for an
+unrelated command to fail against.
 """
 from __future__ import annotations
 
@@ -50,6 +60,17 @@ RE_ATTEMPT = re.compile(r'^attempt-.*-(\d+)-\d+\.log$')
 # ENS-GSP-GATES-001 FR-013. `g.XXXXXX` is run_gates' work-dir template;
 # its `.pid` sibling names the gsp process that owns it.
 RE_GATES = re.compile(r'^g\.[A-Za-z0-9]{6}$')
+# ENS-GSP-PROV-001 FR-024. `gsp-index-test.XXXXXX` is `tests/run`'s own
+# work-dir template (tests/run:77) and its `.pid` sibling (FR-025) names
+# the suite process that owns it. This class is scoped to that ONE
+# pattern: it is deliberately not a general temp-directory sweeper, it
+# does not match `g.XXXXXX` (RE_GATES above, ENS-GSP-GATES-001's own
+# ground) and it does not match `gsp-freeze-*` (ENS-GSP-FREEZE-001
+# FR-028's).
+RE_TEST_TMP = re.compile(r'^gsp-index-test\.[^/]+$')
+
+# FR-028's one-time report of a directory that would not come off disk.
+STUCK_LIST = "clean-stuck.list"
 
 TERMINAL = ("merged", "closed")
 
@@ -141,7 +162,7 @@ def emit(path: str, reason: str, dry: bool) -> None:
 
 
 def keep(path: str, reason: str) -> None:
-    """FR-013: a kept gate work dir is REPORTED kept, not passed over.
+    """FR-013: a kept work dir is REPORTED kept, not passed over.
 
     An operator looking for the tree that is filling the disk has to be
     able to tell "still running" from "swept".
@@ -193,6 +214,231 @@ def sweep_gates(root: str, dry: bool) -> None:
         emit(path, reason, False)
 
 
+def tmp_root() -> str:
+    """FR-024's own `${TMPDIR:-/tmp}` expansion, resolved in one place so
+    the explicit `--test-tmp` flag form and FR-026's always-on sweep can
+    never disagree about which filesystem they are looking at."""
+    return os.environ.get("TMPDIR") or "/tmp"
+
+
+def df_free_pct(root: str, inodes: bool) -> int | None:
+    """FR-026: `root`'s mount free percentage, from `df -P` / `df -i -P`.
+
+    POSIX `-P` guarantees one line per filesystem, so the single token
+    ending in `%` on the data line is the Capacity (`Use%`) or
+    ICapacity (`IUse%`) column and free is its complement - read that
+    way rather than from `Avail` alone, because a percentage is what
+    the threshold is stated in and the two columns are the same
+    reading.
+
+    A filesystem that reports no inode accounting at all (tmpfs and
+    btrfs print a literal `-`), or a `df` that is absent or fails,
+    yields None - which reads as "no shortage known" at every call
+    site below. That is the conservative half deliberately: the
+    alternative is dropping FR-025's age floor on a guess.
+    """
+    argv = ["df", "-i", "-P", root] if inodes else ["df", "-P", root]
+    try:
+        p = subprocess.run(argv, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True,
+                           encoding="utf-8")
+    except OSError:
+        return None
+    if p.returncode != 0:
+        return None
+    lines = [ln for ln in p.stdout.splitlines() if ln.strip()]
+    for ln in reversed(lines[1:] or lines):
+        for tok in ln.split():
+            if tok.endswith("%") and tok[:-1].isdigit():
+                return 100 - int(tok[:-1])
+    return None
+
+
+def tmp_min_pct() -> int:
+    v = os.environ.get("GSP_CLEAN_TMP_MIN_PCT", "10")
+    return int(v) if v.isdigit() else 10
+
+
+def test_tmp_hours() -> int:
+    """FR-025's age floor: this one class's own setting, default 2 hours.
+
+    The owner's decision recorded in ENS-GSP-PROV-001 §0/§4.6 (v1.0.9)
+    gives `gsp-index-test.*` `GSP_CLEAN_TEST_TMP_STALE_HOURS` rather
+    than FR-011's `GSP_CLEAN_STALE_HOURS`, which keeps its 48-hour
+    default and its meaning for every other class this module sweeps.
+    A gate run finishes in well under an hour, so no legitimate work
+    directory of this family is ever two hours old, and FR-025's `.pid`
+    check already protects a still-running one at any age - one knob
+    per class, not a pair an operator could apply to the wrong one.
+    """
+    v = os.environ.get("GSP_CLEAN_TEST_TMP_STALE_HOURS", "2")
+    return int(v) if v.isdigit() else 2
+
+
+def tmp_shortage(
+    root: str, min_pct: int
+) -> tuple[bool, int | None, int | None]:
+    """(short, free-space %, free-inode %) for `root`'s mount.
+
+    `short` is true when EITHER free percentage is at or below
+    `min_pct` - inodes run out before blocks do on a temp filesystem
+    full of small trees, so neither reading alone is the shortage.
+    """
+    space = df_free_pct(root, False)
+    inodes = df_free_pct(root, True)
+    short = ((space is not None and space <= min_pct)
+             or (inodes is not None and inodes <= min_pct))
+    return short, space, inodes
+
+
+def pct(v: int | None) -> str:
+    return "unknown" if v is None else f"{v}%"
+
+
+def stuck_file(cache: str) -> str:
+    return os.path.join(cache, STUCK_LIST)
+
+
+def read_stuck(cache: str) -> list[str]:
+    """FR-028's list, in order; a missing file is an empty list."""
+    try:
+        with open(stuck_file(cache), encoding="utf-8") as fh:
+            return [ln.strip() for ln in fh if ln.strip()]
+    except OSError:
+        return []
+
+
+def write_stuck(cache: str, paths: list[str]) -> None:
+    """Rewrite FR-028's list, created if absent, removed when empty."""
+    path = stuck_file(cache)
+    if not paths:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return
+    try:
+        os.makedirs(cache, exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write("".join(p + "\n" for p in paths))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def remove_tree(path: str) -> bool:
+    """`rm -rf` the tree; True when nothing of it is left on disk.
+
+    FR-028 is stated as "`rm -rf` exits non-zero", which is exactly the
+    case where something under the tree could not be unlinked - an EBUSY
+    mount, a no-write-permission parent, a sibling process still
+    writing. `ignore_errors` plus one existence check is that status
+    without an exception path, and it also catches a PARTIAL removal,
+    which is what FR-028's heading ("cannot be FULLY removed") asks for.
+    """
+    shutil.rmtree(path, ignore_errors=True)
+    return not os.path.exists(path)
+
+
+def sweep_test_tmp(root: str, cache: str, dry: bool) -> None:
+    """FR-024..FR-028: the gate suite's own `gsp-index-test.*` work dirs.
+
+    Liveness is the first test and age the second, per FR-025: a
+    directory whose `.pid` sibling names a live process is never a
+    candidate at any age, because `bash tests/run` takes the better part
+    of twenty minutes and must not be swept out from under itself. An
+    unowned directory - no sibling, or a sibling naming a pid `kill -0`
+    finds dead - goes only when it is also older than
+    `GSP_CLEAN_TEST_TMP_STALE_HOURS` (default 2 hours, this class's own
+    setting - see `test_tmp_hours`, and NOT FR-011's
+    `GSP_CLEAN_STALE_HOURS`), unless FR-026's headroom read says the
+    temp filesystem is at or below `GSP_CLEAN_TMP_MIN_PCT`, in which
+    case the age floor is dropped for this run alone.
+    """
+    hours = test_tmp_hours()
+    min_pct = tmp_min_pct()
+    short, _, _ = tmp_shortage(root, min_pct)
+    stuck = read_stuck(cache)
+    listed = set(stuck)
+    newly_stuck: list[str] = []
+    # FR-027's subjects: everything still on disk afterwards, with the
+    # condition that saved it. A directory FR-028 records as irremovable
+    # is deliberately NOT collected here - FR-028 names it once, and
+    # FR-027 says not to repeat that.
+    survived: list[tuple[str, str]] = []
+    for fn in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        if not RE_TEST_TMP.match(fn) or fn.endswith(".pid"):
+            continue
+        path = os.path.join(root, fn)
+        # A symlink wearing the pattern's name is not a work directory
+        # and `rm -rf` on it would retire whatever it points at.
+        if os.path.islink(path) or not os.path.isdir(path):
+            continue
+        pid = owner_pid(path)
+        if pid is not None and pid_alive(pid):
+            survived.append((path, f"live pid {pid}"))
+            continue
+        stale = stale_now(path, hours)
+        if not stale and not short:
+            # FR-013: a kept artifact prints nothing here. FR-027 is the
+            # one place a survivor is named, and only under shortage.
+            survived.append((path, f"newer than {hours}h"))
+            continue
+        owner = f"dead-pid {pid}" if pid is not None else "no-pid"
+        reason = f"stale+{owner}" if stale else f"low-space+{owner}"
+        if dry:
+            emit(path, reason, True)
+            survived.append((path, "dry run"))
+            continue
+        if remove_tree(path):
+            try:
+                os.unlink(path + ".pid")
+            except OSError:
+                pass
+            emit(path, reason, False)
+            continue
+        # FR-028: named on stderr exactly once, at the point of the
+        # failure, and never again while it stays listed. The removal
+        # itself is retried silently on every later run - it is cheap
+        # and idempotent, and a transient EBUSY often clears.
+        newly_stuck.append(path)
+        if path not in listed:
+            sys.stderr.write(
+                f"gsp: could not remove {path} - recorded in "
+                f"{stuck_file(cache)}\n")
+
+    if not dry:
+        # A listed path that is gone is pruned on this, the run that
+        # confirms it; one still on disk stays listed so its report is
+        # not repeated.
+        keep_listed = [p for p in stuck if os.path.exists(p)]
+        for p in newly_stuck:
+            if p not in keep_listed:
+                keep_listed.append(p)
+        if keep_listed != stuck:
+            write_stuck(cache, keep_listed)
+
+    # FR-027: re-read the same two percentages. Still short, and the
+    # caller hears which directories are holding the space and how far
+    # under the floor the filesystem is - whether or not anything
+    # qualified above. Advisory only: this report sets no exit status.
+    short_after, space, inodes = tmp_shortage(root, min_pct)
+    if not short_after:
+        return
+    for path, why in survived:
+        # `keep()` is FR-013's own kept-artifact line, reused verbatim:
+        # a survivor here is the same fact `--gates-tmp` already reports
+        # and an operator should not have to learn a second wording.
+        keep(path, why)
+    sys.stderr.write(
+        f"gsp: {root} is still short on space: {pct(space)} of its blocks "
+        f"and {pct(inodes)} of its inodes are free, at or below the "
+        f"{min_pct}% floor (GSP_CLEAN_TMP_MIN_PCT) - a later command "
+        f"needing a temp file here will fail against this, not against "
+        f"anything it did\n")
+
+
 def sweep_attempts(cache: str, entries: list[str], hours: int,
                    dry: bool) -> None:
     """FR-010: a retained attempt log is removed on the identical
@@ -232,13 +478,19 @@ def sweep_attempts(cache: str, entries: list[str], hours: int,
 
 def sweep(cache: str, repo: str, locks: bool, states: bool,
           ledgers: bool, dry: bool, gates_tmp: bool = False,
-          gates_root: str = "", attempts: bool = False) -> int:
+          gates_root: str = "", attempts: bool = False,
+          test_tmp: bool = False) -> int:
     hours_env = os.environ.get("GSP_CLEAN_STALE_HOURS", "48")
     hours = int(hours_env) if hours_env.isdigit() else 48
     limit_env = os.environ.get("GSP_CLEAN_SYNC_LIMIT", "500")
     limit = int(limit_env) if limit_env.isdigit() else 500
 
     entries = sorted(os.listdir(cache)) if os.path.isdir(cache) else []
+
+    # FR-026: `clean)` passes this class on every invocation, so it runs
+    # first and it runs alone when nothing else was selected.
+    if test_tmp:
+        sweep_test_tmp(tmp_root(), cache, dry)
 
     if gates_tmp:
         sweep_gates(gates_root or os.path.join(cache, "gates-tmp"), dry)
@@ -333,10 +585,11 @@ def main(argv: list[str]) -> int:
     s.add_argument("--ledgers", action="store_true")
     s.add_argument("--gates-tmp", action="store_true")
     s.add_argument("--attempts", action="store_true")
+    s.add_argument("--test-tmp", action="store_true")
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(func=lambda a: sweep(
         a.cache, a.repo, a.locks, a.states, a.ledgers, a.dry_run,
-        a.gates_tmp, a.gates_root, a.attempts))
+        a.gates_tmp, a.gates_root, a.attempts, a.test_tmp))
     args = ap.parse_args(argv)
     return args.func(args)
 
