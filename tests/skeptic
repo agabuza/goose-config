@@ -5050,14 +5050,18 @@ for _b in 'gates_ensure' 'gates-review-pr' 'gates_block' 'tests/run' \
 result, and a second path to it is a second thing to keep in sync"
 done; unset _b; ok
 # `gates_ensure` gains no caller at all in this unit, and `gates_block`
-# stays the one reader rather than becoming two.
-if [[ -n $SK364_BASE ]]; then
+# stays the one reader rather than becoming two. Measured against
+# $SKBASE - the PR's OWN base - and not against `main` as the version
+# bump above is: FR-046 asks that the count be unchanged by THIS unit's
+# implementing PR, and a branch behind `main` would otherwise fail here
+# on a caller some other unit added or removed.
+if [[ -n $SKBASE ]]; then
   _n=$(sknum "$repo/bin/gsp" 'gates_ensure')
-  git -C "$repo" show "$SK364_BASE:bin/gsp" > "$SK/gsp-base.txt"
+  git -C "$repo" show "$SKBASE:bin/gsp" > "$SK/gsp-base.txt"
   _m=$(sknum "$SK/gsp-base.txt" 'gates_ensure')
   [[ $_n -eq $_m ]] \
     || fail "FR-046 bin/gsp names gates_ensure $_n times against $_m on
-$SK364_BASE - this unit is a consumer of that mechanism, not a second
+$SKBASE - this unit is a consumer of that mechanism, not a second
 caller of it"
   unset _n _m
 fi
