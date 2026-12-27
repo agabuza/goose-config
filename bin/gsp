@@ -12707,7 +12707,22 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
   # it. Each takes the recipe's own default, which states the review
   # round is the evidence and names no gate for this role to run - and
   # which is why the spec-mode parameter list is unchanged by this unit.
-  if [[ $sk_mode == code && -n ${GSP_SKEPTIC_GATES:-} ]]; then
+  #
+  # A fourth case takes that default too, and for the same reason the
+  # other three do: `gates_block` found NO cached log for this head and
+  # rendered `$GATES_NONE` instead - which is not a gate result at all
+  # but FR-015's instruction to establish one yourself, the single
+  # sentence FR-046 names as the reason this role carries a default of
+  # its own ("FR-015's default ends `establish it yourself` and FR-045
+  # forbids this role exactly that"). Handing that text down would tell
+  # the Skeptic to do the one thing FR-045 states it does not do, so a
+  # block carrying it is no hand-down: the key is omitted and the
+  # recipe's own default - the review round at this head is the
+  # evidence, and you do not establish one yourself - supplies the
+  # value. The test is `$GATES_NONE` itself, never a copy of its
+  # wording, so the two cannot drift (ENS-GSP-GATES-001 FR-015).
+  if [[ $sk_mode == code && -n ${GSP_SKEPTIC_GATES:-} \
+        && $GSP_SKEPTIC_GATES != *"$GATES_NONE"* ]]; then
     sk_params+=(--params gates="$(param_bound "gate result" \
                                     "The review round at this head
      established it; this role establishes none of its own (FR-045)." \

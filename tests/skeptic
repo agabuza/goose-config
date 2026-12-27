@@ -5151,6 +5151,51 @@ $(diff "$_SKG3/block.direct" "$_SKG3/handed-down" | head -10)"; ok
 grep -q 'result: PASS' "$_SKG3/handed-down" \
   || fail "FR-046 the handed-down block carries no gate result:
 $(cat "$_SKG3/handed-down")"; ok
+# 6. FR-045/FR-046: the absent-log fallback is NOT a gate result. With
+# no cached log for this head `gates_block` renders ENS-GSP-GATES-001
+# FR-015's `establish it yourself` sentence - the one instruction
+# FR-045 denies this role, and the stated reason FR-046 gives it a
+# default of its own. So a block carrying that sentence is no
+# hand-down: the arm omits the key and the recipe's own default
+# supplies the value, exactly as in spec and ask mode.
+_SKG4="$SK/run-364-none"; mkdir -p "$_SKG4"
+printf 'printf "%%s" "$(gates_block 1)" > "$GSP_CACHE/block.none"\n' \
+  > "$_SKG4/snip.sh"
+env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" \
+    TMPDIR="${TMPDIR:-/tmp}" GSP_REPO=fixture/skeptic \
+    GSP_CACHE="$_SKG4" GSP_MAIN="$SK/fix/corpus" \
+    GSP_REVIEWS="$_SKG4/reviews" GSP_WORKTREES="$_SKG4/wt" \
+    GOOSE_RECIPE_PATH="$SK/recipes" GOOSE_SESSIONS_DB="$_SKG4/absent.db" \
+    GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_VERDICT_LIB="$SKVERD" \
+    GSP_QUOTA=off GSP_RETRO=0 GSP_NO_FALLBACK=1 GSP_SKEPTIC=on \
+    SK_HEAD="$SK_CORPUS_HEAD" SK_GH_CALLS="$_SKG4/gh.calls" \
+    SK_GOOSE_CALLS="$_SKG4/goose.calls" SK_POSTED="$_SKG4/posted" \
+    SK_SELF_CALLS="$_SKG4/self.calls" \
+    bash -euo pipefail -c 'source "$1"; source "$2"' \
+    "$SK/bin/gsp-shim" "$SKLIBSH" "$_SKG4/snip.sh" \
+    > "$_SKG4/out" 2> "$_SKG4/err" || true
+# The premise: with no log, the block really does carry that sentence.
+grep -qi 'establish the gate' "$_SKG4/block.none" \
+  || fail "FR-046 the absent-log block carries no 'establish the gate'
+sentence - this check's premise is gone:
+$(cat "$_SKG4/block.none" 2>/dev/null; tail -5 "$_SKG4/err")"; ok
+SK_FILES=$(skfiles sk364none bin/tool)
+skenv "$SK/env-364-none.json" code PROCEED "$SK_CORPUS_HEAD" '[]'
+_SKG5="$SK/run-364-nonearm"; mkdir -p "$_SKG5"
+skarm "$_SKG5" "$SK_CORPUS_HEAD" "$SK_FILES" "$SK/env-364-none.json" \
+  GSP_SKEPTIC_GATES="$(cat "$_SKG4/block.none")" \
+  SK_GOOSE_ARGV0="$_SKG5/goose.argv0"
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-046 the absent-log code-mode run exited $SKRC:
+$(tail -5 "$_SKG5/err")"; ok
+python3 - "$_SKG5/goose.argv0" <<'PY' \
+  || fail "FR-045 the arm handed the Skeptic 'establish it yourself'"
+import sys
+args = open(sys.argv[1], "rb").read().split(b"\0")[:-1]
+got = [a for a in args if a.startswith(b"gates=")]
+assert not got, "gates= was passed anyway: %r" % got[0][:300]
+PY
+ok
 
 # ---------------------------------------------------------------------
 # FR-047: a wall-clock exhaustion reads apart from an invalid envelope
