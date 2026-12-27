@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.29
+**Version:** 1.0.30
 
 ## 0. Decisions
 
@@ -59,7 +59,7 @@ Recorded in `decisions/OD-GSP-CONT-001-006.md`, which supersedes
 
 Recorded in `decisions/OD-GSP-CONT-001-007.md`.
 
-### 0.8 Are GSP_NOTRUN_DELAY_BASE and GSP_NOTRUN_DELAY_BUDGET's provisional defaults right?
+### 0.8 Are GSP_NOTRUN_DELAY_BASE and GSP_NOTRUN_DELAY_BUDGET's defaults right?
 
 Recorded in `decisions/OD-GSP-CONT-001-008.md`.
 
@@ -432,12 +432,13 @@ Also in scope, added by v1.0.29 (§4.9): a delayed, bounded,
 growing-interval re-run of a round that would otherwise resolve NOT_RUN
 (FR-020, FR-024) on the `timeout` or `transient` class alone, hooked at
 the three call sites FR-024 already unifies onto one disposition
-(bin/gsp:9079-9086, 9116-9124, 9615) immediately before the exit
-FR-025's code 5 would otherwise take; three new `GSP_NOTRUN_DELAY_*`
-variables in the `gsp --help` env block, alongside `GSP_NOTRUN_RETRIES`
-(§4.6). `loop`, `specloop` and `build` gain no call of their own — they
-drive `review`/`fix`, which gate themselves, the same pattern FR-010's
-lane gate and FR-015's cap check already follow (§4.2, §4.4). Out of
+(bin/gsp:9856-9858, 9899-9901, 10514-10516) immediately before the
+exit FR-025's code 5 would otherwise take; three new
+`GSP_NOTRUN_DELAY_*` variables in the `gsp --help` env block, alongside
+`GSP_NOTRUN_RETRIES` (§4.6). `loop`, `specloop` and `build` gain no
+call of their own — they drive `review`/`fix`, which gate themselves,
+the same pattern FR-010's lane gate and FR-015's cap check already
+follow (§4.2, §4.4). Out of
 scope, named directly because the brief's own "What happens today"
 section names it as a sibling behaviour a separate specification owns:
 `wait_for_provider`'s existing wait for quota (ENS-GSP-QUOTA-001's own)
@@ -1798,10 +1799,11 @@ identically to a `timeout`-classed one.
 
 **FR-038.** Each delayed re-run FR-035 makes writes exactly one
 `incidents.log` row, through the existing `incident()` helper
-(bin/gsp:390-398) — no new log file and no new row shape, joining
-`refusal` (FR-019), `round-cap` (FR-015) and `convergence-grant`
-(FR-033) as a kind this same document adds of its own to the set
-bin/gsp:386-388 already names: `incident notrun-delay "<role> pr#<pr>
+(bin/gsp:402) — no new log file and no new row shape, joining
+`refusal` (FR-019) and `round-cap` (FR-015) as a kind this same
+document adds of its own to the set bin/gsp:386-388 already names —
+`convergence-grant` (FR-033) stays `round-cap`'s own result value, not
+a second kind: `incident notrun-delay "<role> pr#<pr>
 round <r>" retry "attempt=<n> delay=<s>s class=<timeout|transient>"`.
 One row per delayed attempt, not one per invocation — unlike FR-015's
 and FR-033's own one-row-per-invocation convention (§4.4) — because
@@ -2182,4 +2184,4 @@ This specification is satisfied when:
     NOT_RUN and exits code 5 rather than taking a truncated wait
     (FR-039).
 
-**History:** see specs/changes/, newest v1.0.29
+**History:** see specs/changes/, newest v1.0.30
