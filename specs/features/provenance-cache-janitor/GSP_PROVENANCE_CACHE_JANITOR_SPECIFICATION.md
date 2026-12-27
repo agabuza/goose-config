@@ -235,6 +235,19 @@ amendment's work.
   (ENS-GSP-LADR-001 FR-010; FR-012; ENS-GSP-GATES-001 FR-013) but
   not this one, so the gap §4.6 closes is the one directory family
   nothing in `gsp` already sweeps.
+- **Owner decision, 2026-12-16 round: the formal age floor for this
+  one class is 2 hours, not FR-011's 48-hour
+  `GSP_CLEAN_STALE_HOURS`.** A gate run finishes in well under an
+  hour — the stopgap rule above already operated on 90 minutes as
+  "old" — and FR-025's `.pid` liveness check protects a still-running
+  directory regardless of age, so no legitimate `gsp-index-test.*`
+  directory is ever actually two hours old; the free-space/free-inode
+  trigger (FR-026) stays at the existing `GSP_CLEAN_TMP_MIN_PCT`
+  default of 10 percent. `GSP_CLEAN_TEST_TMP_STALE_HOURS` (default 2,
+  hours) is documented here beside `GSP_CLEAN_STALE_HOURS` (FR-011) so
+  the two read as one staleness scheme — one knob per class, not a
+  pair an operator could apply to the wrong one — rather than as two
+  unrelated mechanisms discovered separately (issue #369).
 - **The two adjacent leak classes this amendment does not take on
   already have their own mechanism or their own closed ground.**
   `run_gates`'s `g.XXXXXX` work directories already carry a `.pid`
@@ -884,17 +897,22 @@ each `gsp-index-test.*` directory `--test-tmp` finds,
 or whose sibling names a pid `kill -0` finds dead, is unowned; one
 whose sibling names a live pid is never a candidate, regardless of
 age. An unowned directory is removed only when, additionally, its
-mtime is older than `GSP_CLEAN_STALE_HOURS` (default 48 — FR-011's
-own variable and default, reused rather than minted, exactly as
-FR-017 already reuses it) — "read, not inferred from age alone," age
+mtime is older than `GSP_CLEAN_TEST_TMP_STALE_HOURS` (default 2,
+hours) — a setting of its own rather than FR-011's
+`GSP_CLEAN_STALE_HOURS` (default 48, unchanged for every other class
+this document's `gsp clean` sweeps), documented beside it for that
+reason (§2): a gate run finishes in well under an hour and the `.pid`
+check just above already guards a still-running one regardless of
+age, so this one class alone carries a floor far tighter than the
+general 48-hour one — "read, not inferred from age alone," age
 staying the second condition exactly as this amendment's own
 Requirement 2 states.
 *Acceptance:* fixture (owned, old): a sibling names a live
-backgrounded `sleep` pid, directory mtime 72 hours old — kept.
-Fixture (unowned, old): sibling missing, mtime 72 hours old —
+backgrounded `sleep` pid, directory mtime 3 hours old — kept.
+Fixture (unowned, old): sibling missing, mtime 3 hours old —
 removed. Fixture (unowned, new): sibling missing, mtime 1 hour old —
 kept, too new. Fixture (dead pid, old): sibling names a pid that does
-not exist on the test host, mtime 72 hours old — removed.
+not exist on the test host, mtime 3 hours old — removed.
 
 **FR-026.** The `--test-tmp` sweep (FR-024/FR-025) runs on every
 invocation of `gsp clean` — bare, PR-numbered, or any
@@ -907,12 +925,12 @@ Before sweeping, `libexec/gsp-clean` reads `${TMPDIR:-/tmp}`'s
 filesystem free-space and free-inode percentages (`df -P` and
 `df -i -P` 'Avail'/'Use%'
 columns for that mount); when either free percentage is at or below
-`GSP_CLEAN_TMP_MIN_PCT` (default 10), FR-025's age floor is dropped
-for that run only — every unowned directory is removed regardless of
-mtime — so a run close to full frees everything it safely can,
-without minting a second, shorter age constant next to
-`GSP_CLEAN_STALE_HOURS`. This stays inside `gsp clean`'s own dispatch
-arm and `libexec/gsp-clean`; per the Skeptic's SLIMMER ask
+`GSP_CLEAN_TMP_MIN_PCT` (default 10), FR-025's own
+`GSP_CLEAN_TEST_TMP_STALE_HOURS` floor is dropped for that run only
+— every unowned directory is removed regardless of mtime — so a run
+close to full frees everything it safely can. This stays inside `gsp
+clean`'s own dispatch arm and `libexec/gsp-clean`; per the Skeptic's
+SLIMMER ask
 (7f8f6d9cb14a, point 2, taken), it does not hook any other command's
 dispatch, including the gate-dispatch entry point
 (`run_gates`/`gates)`/`baseline)`, ENS-GSP-GATES-001 §3) this

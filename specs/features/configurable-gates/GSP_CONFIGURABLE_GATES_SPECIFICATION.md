@@ -13,20 +13,26 @@ that workflow with write permission anywhere. OD-GSP-GATES-001-006 is
 now answered too, `proposed` on the same terms: FR-009 gains a
 per-repository default-budget table; `agabuza/goose-config` rises from
 900 s to 2400 s, every other repository keeps 900 s (§0.4, §4.3).
-**Version:** 1.0.17
+OD-GSP-GATES-001-007 is now answered too, `proposed` on the same
+terms: FR-036's CI-pending wait budget defaults to 1800 s (30 minutes)
+for every repository (§4.11).
+**Version:** 1.0.20
 **Date:** 2026-12-26
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
-approver. OD-GSP-GATES-001-005 and -006 are the owner's own calls,
-each accepted only on this PR's merge (§4.9, §4.3).
+approver. OD-GSP-GATES-001-005, -006 and -007 are the owner's own
+calls, each accepted only on this PR's merge (§4.9, §4.3, §4.11).
 **Related specifications:** ENS-GSP-HARD-001 (FR-005/FR-006 wall clocks,
 FR-018/FR-019 gate incidents), ENS-GSP-PROV-001 (FR-010 to FR-013
 `gsp clean`), ENS-GSP-CORPUS-001 (this corpus's layout, FR-008's
 "no CI in this repository" premise, and FR-007's post-merge
 state job, which FR-024's one named exception now enables),
 ENS-GSP-ASBUILT-001 (§0.5, the same premise), ENS-GSP-CONT-001 (whose
-§7.6 case FR-029 guards), and the constitution's H-01, whose gate §4.9
-puts on a machine.
+§7.6 case FR-029 guards, and whose FR-034 `checks_gate` §4.11 reuses
+the shared reducer of, not the function itself), ENS-GSP-OBS-001
+(`checks_of`, that reducer), ENS-GSP-SKEPTIC-001 (the companion change
+§4.11's FR-039 names, not made here), and the constitution's H-01,
+whose gate §4.9 puts on a machine.
 
 ## 0. Scope notes and open questions
 
@@ -132,6 +138,35 @@ checkout time is the checkout, not a call the suite makes. Which ref a
 ENS-GSP-ASBUILT-001's question (issue #296's second point, about
 `tests/asbuilt`'s FR-011 heading check), not answered here. Neither
 change touches `run_gates`, §4.1 to §4.8, or §4.10.
+
+A ninth change, FR-034 to FR-040 (§4.11), arrived in v1.0.19 from
+issue #375: a reviewed head was gated twice, once by `gates_ensure`
+running `run_gates` locally (FR-030) and again by the Actions workflow
+§4.9 already runs on every push, at a cost measured in §2, with
+reviewer and Skeptic timeouts recorded there in exactly those periods.
+Two concrete failures trace to the local run alone: a Skeptic that
+wanders into running the gate itself and times out with no verdict
+(#364), and a leaked work directory from an unattended local run
+(#369). The review call site's own `gates_ensure` now reads the
+Actions result for the exact head first —
+reusing `checks_of` (ENS-GSP-OBS-001) the same way `checks_gate`
+(ENS-GSP-CONT-001 FR-034) already does, for a second, independent
+decision, not a call to that function — waits out a pending run within
+a stated budget (OD-GSP-GATES-001-007), and confirms a finished red
+run with exactly one local run before the round treats the gate as
+failed, per the owner's own condition, never weakened. The fix call
+site's own local gate (FR-030, FR-031) is unchanged: this is a
+review-side change only. A pull request whose base is not the
+repository's default branch takes the same local-run path as a head
+CI cannot answer for at all, since CI there tested the branch against
+a base this corpus does not accept as standing in for `main`; no
+fourth outcome, and no acceptance text of its own, is added for it.
+`GSP_FORCE=1` — the one convention this corpus already uses, in
+ENS-GSP-SKEPTIC-001 and ENS-GSP-INDEP-001, for spending an
+already-judged result a second time — forces the local run for one
+round. The Skeptic's own hand-off (FR-039) needs a companion change to
+`recipes/skeptic.yaml` and the `skeptic)` dispatch arm, both
+ENS-GSP-SKEPTIC-001's; it is named at FR-039, not made here.
 
 ### 0.2 Normative language
 
@@ -484,6 +519,56 @@ Read on `main` at `263d646` on 2026-12-26, for issue #296:
   `pull_request` state left it absent, both `origin/main` and bare
   `main` resolve in each state, including in a `--depth 1` clone.
 
+Read on `main` at `e7e661c` on 2026-12-26, for issue #375:
+
+- Measured on one workstation, 2026-12-25/26, with up to five lanes:
+  20 to 40 minutes per local gate run against 15 to 22 minutes for the
+  same suite in Actions; machine load of 15 to 17 while several lanes
+  ran their gates, with reviewer and Skeptic timeouts in exactly those
+  periods — `gh issue view 375`.
+- Issue #364: a Skeptic run on PR #347 made 16 terminal calls reading
+  files and "verify the gate actually passes", then seven more with no
+  text, and ended on its 1500 s wall clock with no envelope, recorded
+  `skeptic-unavailable ... every rung spent or failed`; 11 `timeout`
+  incident rows for the Skeptic between 2026-12-17 and 2026-12-26, not
+  all traced to the gate, this one's log showing it — `gh issue view
+  364`.
+- Issue #369: leftover gate work directories measured at 27,000 to
+  48,000 entries each, the tmpfs reaching 92% or more six times in
+  about twelve hours, with every lane failing at once at 100% —
+  `gh issue view 369`.
+- Issue #367 (closed, fixed by v1.0.16 to v1.0.18): the Actions gate
+  failed on every open pull request for a reason outside the code — a
+  missing merge base the workflow's own fetch introduced — while "the
+  local gate that `gsp review` runs is unaffected (a full clone), so
+  reviews still pass; the two signals now disagree" — `gh issue view
+  367`.
+- `checks_gate` (ENS-GSP-CONT-001 FR-034) already makes
+  `gh pr view <pr> --repo "$REPO" --json headRefOid,statusCheckRollup`
+  and reduces the rollup through `libexec/gsp-observe`'s `checks_of`
+  (ENS-GSP-OBS-001) into four outcomes — refuse, pending, clear,
+  unknown — folding an empty or absent `statusCheckRollup` into
+  **clear**, the same outcome a rollup of all-`SUCCESS` checks gets.
+- `gh pr view`'s `baseRefName` field is already read by this corpus for
+  an unrelated purpose: `spec_freeze_guard` (ENS-GSP-FREEZE-001 FR-008)
+  makes its own `gh pr view --json headRefName,baseRefName` call, and
+  the retro-PR check (ENS-GSP-INSTALL-001) reads
+  `baseRefName,mergedAt,mergeCommit` from its own call — each a
+  separate call scoped to its own document, not a shared helper.
+- This document's own §6 item 3 already reads the gate workflow's
+  result by head sha without going through `checks_gate`:
+  `gh run list --workflow gate.yml --json conclusion,headSha,event`.
+- FR-025 already bounds the gate job to `timeout-minutes: 30`; nothing
+  this corpus keeps measures GitHub Actions' own queueing delay on this
+  account separately from that run-phase bound.
+- `GSP_FORCE=1` is already a per-document convention for spending an
+  already-judged result a second time, not a single shared mechanism:
+  ENS-GSP-SKEPTIC-001 FR-037 names it "the one way to spend a second
+  call on an ask already judged"; ENS-GSP-INDEP-001 FR-016 names it,
+  by exclusion, as a variable that MUST NOT restore an identical rung;
+  ENS-GSP-COCKPIT-001 FR-034 strips it, among others, from the
+  environment `wake` hands a launcher.
+
 ## 3. Scope
 
 In scope: `run_gates` and `failing_set` in `bin/gsp`; the `gates`,
@@ -500,13 +585,22 @@ parameter and the one instruction sentence FR-032 adds — nothing else
 in that recipe. From v1.0.16, also: the fail-vs-skip condition FR-022
 adds to `tests/continuity`'s guards at `:2061` and `:3770` and to
 `tests/asbuilt`'s guard at `:948`, each bounded to that one condition
-and nothing else in either file.
+and nothing else in either file. From v1.0.19, also: the review call
+site's own extension to `gates_ensure` (FR-034 to FR-038, FR-040), the
+gate log's two new optional header lines (`### source:`, `### ci_result:`,
+FR-034, FR-037), and FR-016's own block assembly where it reads one
+(the one added sentence at FR-016) — nothing else in `bin/gsp`, and no
+change to `recipes/pr-review.yaml` beyond what v1.0.4 and v1.0.5
+already scope.
 
 Out of scope: `bin/gsp` outside those arms, every other recipe, the root
 `README.md` (ENS-GSP-CORPUS-001 §0.3 holds it for a later unit), and the
 storefront's own CI. This repository's own CI was out of scope until
 v1.0.4; it is now §4.9's, bounded to the two files and the one condition
 named above, and to nothing in GitHub's own settings (§0.4).
+`recipes/skeptic.yaml` and the `skeptic)` dispatch arm are out of scope
+from v1.0.19 too: FR-039 names the companion change ENS-GSP-SKEPTIC-001
+needs; this PR and its implementing PR make none of it.
 
 ## 4. Requirements
 
@@ -771,15 +865,24 @@ failed gate — which is why part 2 carries `result:` and the
 `GATE FAILED:` labels and not a count. `gsp` MUST NOT run the gates as
 part of a review round (§0.5 item 2): resolving the list is free, running
 it is not.
+
+From v1.0.19: when the log part 2 reads carries `### source: ci`
+(§4.11), part 2 MUST state that the result is the repository's CI run
+for that commit, in place of the vitest delta — a delta FR-011 never
+computes for a log no gate wrote, so a block built from an absent
+`gates-<label>.txt` would otherwise read as a silent, unmeasured "0
+new failures" rather than "not measured this way".
 *Acceptance:* `tests/gates` drives the round's parameter assembly with a
-stubbed `goose run` and asserts, in three cases, that the recorded
+stubbed `goose run` and asserts, in four cases, that the recorded
 `gates` parameter (a) holds `bash tests/run` and the no-cached-run line
 under `GSP_REPO=agabuza/goose-config` with no gate log present; (b) for a
 fixture `gates-review-pr<pr>.log` carrying a `commit:`, `result: fail`,
 one `GATE FAILED: bash tests/run` and no vitest marker line, names that
 sha, `fail` and that label, and nowhere says `0 failing`; (c) for a
 fixture whose `commit:` differs from a stubbed `current_head`, carries
-the `STALE` line naming both shas.
+the `STALE` line naming both shas; (d) for a fixture carrying
+`### source: ci` and `### result: baseline`, names the commit and
+states the result is from CI, and nowhere prints a vitest delta.
 
 ### 4.6 The variables are documented where they are read
 
@@ -789,14 +892,14 @@ the `STALE` line naming both shas.
 
 **FR-017.** `gsp --help`'s env block (`bin/gsp:13030` onwards) MUST
 document `GSP_GATES`, `GSP_GATES_TMP`, `GSP_GATE_TIMEOUT`,
-`GSP_GATES_ENV` and `GSP_CLEAN_GATES_HOURS` with their defaults, and the
-`clean --gates-tmp` flag in the `clean` entry, in the form the block
-already uses for `GSP_GATES_LOG` (`bin/gsp:13100`). The root `README.md`
-is out of scope (§3); that it will therefore describe a gate list it no
-longer governs is a named gap, for the later unit
-ENS-GSP-CORPUS-001 §0.3 reserves.
+`GSP_GATES_ENV`, `GSP_CLEAN_GATES_HOURS` and `GSP_CI_GATE_WAIT` with
+their defaults, and the `clean --gates-tmp` flag in the `clean` entry,
+in the form the block already uses for `GSP_GATES_LOG`
+(`bin/gsp:13100`). The root `README.md` is out of scope (§3); that it
+will therefore describe a gate list it no longer governs is a named
+gap, for the later unit ENS-GSP-CORPUS-001 §0.3 reserves.
 *Acceptance:* `tests/gates` asserts `gsp --help` output names each of the
-five variables and `--gates-tmp`.
+six variables and `--gates-tmp`.
 
 ### 4.7 The three fixtures the problem statement names
 
@@ -926,6 +1029,37 @@ stacks on — is
 this requirement is met once both `origin/main` and bare `main`
 resolve, whichever of the two a given check goes on to read.
 
+Resolving to a name is not resolving to shared history. The default
+`fetch-depth: 1` checkout and the single-commit fetches above leave
+`origin/main` and bare `main` each pointing at a commit fetched in
+isolation, sharing no ancestor with the checked-out head: on a
+`pull_request` run `git merge-base origin/main HEAD` finds none, and a
+check that diffs across that range — `tests/skeptic`'s `git diff
+--name-only "$SKBASE...HEAD"` — dies `fatal: ...: no merge base`, exit
+128, on every such run (issue #367); a `push` to `main` does not
+hit this, because `HEAD` there already is `main`. The checkout step
+MUST therefore also carry `fetch-depth: 0` — the same full-history
+shape `state.yml`'s own checkout already carries because a shallow
+checkout is a poor thing to push a commit from
+(`.github/workflows/state.yml:51-53`) — rather than a second,
+narrower mechanism tuned to this one need: a non-shallow checkout's
+fetch of the event ref already carries that ref's full ancestry, so
+the `origin/main` and bare-`main` fetches the paragraph above makes
+land on objects already present and genuinely reachable from `HEAD`,
+giving every base-comparing check in this suite a real merge base to
+diff from, not only a resolvable name. `fetch-depth: 0` remains, on
+its own, not sufficient to resolve bare `main` (the paragraph above);
+the two requirements are independent and both apply.
+
+The same `run:` step MUST then assert, on a `pull_request` run
+specifically (`$GITHUB_EVENT_NAME` is `pull_request`), that a merge
+base exists between `HEAD` and each ref it just resolved — `git
+merge-base origin/main HEAD` and `git merge-base main HEAD` — and MUST
+fail, naming both refs of whichever pair has none, rather than leave
+that absence to surface later as whichever base-comparing check happens
+to run first and its own `git` error. Outside a `pull_request` run of
+this workflow this assertion MUST NOT run.
+
 A check in this repository's own suite that compares the tree under
 test against a base ref MUST NOT read an absent base ref as a pass when
 it runs inside this workflow: on a `pull_request` run here
@@ -954,6 +1088,24 @@ drives that check with `GITHUB_ACTIONS=true` and
 and asserts a non-zero exit naming
 the missing ref — and that the same case with neither variable exported
 still exits zero by skipping, unchanged.
+
+A further case asserts the checkout step (`uses: actions/checkout@v4`)
+declares `with: fetch-depth: 0`, and fails against a copy of the
+workflow missing that key or pinning any other value. A further case
+asserts the base-refs step's `run:` also names `git merge-base`
+against both `origin/main` and `main`, guarded on
+`GITHUB_EVENT_NAME == 'pull_request'`; this case is driven, on a
+fixture repository shaped like two independently-fetched single
+commits with no shared ancestor, with `GITHUB_EVENT_NAME=pull_request`
+exported, and asserts a non-zero exit naming both refs — and that a
+copy of the same step, driven with `GITHUB_EVENT_NAME` unset or set to
+`push`, does not run the assertion at all. A further case drives the
+whole workflow against a `pull_request`-shaped fixture — a shallow,
+single-commit checkout of a head branch with no history shared with
+its base — and asserts that the combination of `fetch-depth: 0` and
+the base-refs step leaves a `git merge-base origin/main HEAD` that
+exits 0, so the push case (§2, already green) and the pull-request
+case are both covered.
 
 **FR-023.** The job MUST install exactly the tools the suite executes
 and no others, and the workflow MUST name, beside each entry, what
@@ -1125,7 +1277,7 @@ right fix rather than a hidden flake.
 in a checkout whose `main` ref equals that head's recipe versions and
 in a `--single-branch` clone of the same commit, which has no `main`
 ref; the PR body carries both `ok: <N>` lines and the workflow run URL
-for that head (§4.11).
+for that head (§4.12).
 
 ### 4.10 The gate reuses a completed log, for both roles
 
@@ -1143,7 +1295,14 @@ head: when `$CACHE/gates-review-pr<pr>.log` is absent, its
 reviewed or fixed, or the log holds a `GATE TIMEOUT:` line (FR-010),
 `gsp` MUST run `run_gates` against that head and write that exact log
 before the round's `goose_run` call, counted against no model's wall
-clock — `GSP_GATE_TIMEOUT` (FR-009) bounds it instead. The tree that
+clock — `GSP_GATE_TIMEOUT` (FR-009) bounds it instead. From v1.0.19,
+for the **review** call site only, this paragraph's `run_gates` call
+runs only after FR-034 to FR-038 have found no CI answer to accept for
+that head; a log FR-034 or FR-037 produces that way carries
+`### source: ci` or `### ci_result:` (§4.11) in place of this
+paragraph's own run. For the **fix** call site this paragraph is
+unchanged and runs exactly as before: FR-034 to FR-040 bind the review
+call site alone. The tree that
 call's gate loop executes in MUST be one in
 which `git` commands against it succeed at that head — a
 `git worktree` or a clone checked out at that commit — and MUST NOT be
@@ -1244,13 +1403,205 @@ reading FR-015's default string exactly as when no log exists today; a
 second case stubs a log with no `### result:` line and asserts `gates`
 still reads it `unknown`, unchanged by this unit.
 
-### 4.11 Implementing-PR hand-off
+### 4.11 The review round reads CI before the local gate
+
+| ID | Requirement |
+|---|---|
+| **FR-034** | A pushed head's result is read from CI before any local run. |
+| **FR-035** | The result binds to the exact head; a mismatch is no answer. |
+| **FR-036** | A pending run waits within a budget; it is never a fail. |
+| **FR-037** | A finished red run is confirmed locally before it fails. |
+| **FR-038** | CI cannot answer, a stacked base included: the local gate runs. |
+| **FR-039** | The Skeptic is handed the result the round established. |
+| **FR-040** | `GSP_FORCE=1` forces the local gate for one round. |
+
+This section amends FR-030's `gates_ensure`, for the **review** call
+site only (`bin/gsp:9036`). FR-031's fix call site, and its own
+pre-push gate (`recipes/pr-fix.yaml`'s method step 3), are unchanged
+by every requirement below: the local run FR-030 already describes is
+still what the fix round is handed and still what it runs on its own
+account before it pushes (issue #375 requirement 6).
+
+**FR-034.** Before `gates_ensure` falls back to running `run_gates`
+locally for the review call site's head, `gsp` MUST make one
+`gh pr view <pr> --repo "$REPO" --json
+headRefOid,baseRefName,statusCheckRollup` call and reduce the returned
+`statusCheckRollup` through the same shared `checks_of`
+(ENS-GSP-OBS-001, `libexec/gsp-observe`) that `checks_gate`
+(ENS-GSP-CONT-001 FR-034) already reuses for its own purpose — the one
+place that counts a rollup by `conclusion`-or-`status`, read here for
+a second, independent decision, not written a second time. This is
+not a call to `checks_gate` itself: that function's own **clear**
+outcome folds an empty or absent `statusCheckRollup` in with every
+check having concluded and passed, which is the right answer for
+gating a READY declaration and the wrong one here, where an empty
+rollup means no CI ran for this head at all (FR-038) — a case this
+reduction MUST answer differently than `checks_gate` does. Needing
+that one different answer is why this is its own reduction over the
+shared counts rather than a second call to `checks_gate`;
+ENS-GSP-CONT-001 needs no companion change for this reuse. When every
+rollup entry has concluded with none of the five conclusions
+`checks_gate` already treats as failing (`FAILURE`, `CANCELLED`,
+`TIMED_OUT`, `ACTION_REQUIRED`, `STARTUP_FAILURE`) and
+`statusCheckRollup` is non-empty, `gates_ensure` MUST run no local
+gate for that round and MUST write the head's gate log with
+`### source: ci` beside FR-021's existing header lines and
+`### result: baseline` — always true for a run with zero failing
+checks, never a third verdict (FR-021).
+*Acceptance:* `tests/gates` stubs the `gh pr view` call returning a
+non-empty rollup of all `SUCCESS` conclusions and a matching
+`headRefOid`, drives the review call site, and asserts exactly one
+`gh pr view` call, zero `run_gates` invocations, and a log carrying
+`### source: ci` and `### result: baseline`.
+
+**FR-035.** The rollup FR-034 reads is trusted only when the call's
+own returned `headRefOid` equals the head `gates_ensure` was given,
+exactly as `checks_gate` already compares it (ENS-GSP-CONT-001
+FR-034) — the one case this guards is a push landing between the
+capture and the read, since `statusCheckRollup` is always GitHub's
+rollup for the PR's *current* head, never an older one, so there is no
+earlier commit's result to mistake for this one. A mismatch, like an
+empty rollup, is FR-038's case: `gates_ensure` MUST NOT treat a result
+for some other commit as a pass or a fail for this one.
+*Acceptance:* `tests/gates` stubs a `headRefOid` differing from the
+round's own head and asserts the local gate runs, with no pass or
+`GATE FAILED:` recorded from the stubbed rollup.
+
+**FR-036.** When FR-034's reduction finds at least one rollup entry
+with no `conclusion` yet (an in-progress `status`, or a legacy
+`PENDING`/`EXPECTED` `state`, folded exactly as `checks_gate` folds
+them), `gates_ensure` MUST poll the same call again, no more often
+than once every 30 seconds, until either every entry has concluded or
+`GSP_CI_GATE_WAIT` seconds (default per OD-GSP-GATES-001-007) have
+passed since the first call. A pending result, at any point in that
+wait, MUST NOT be read as a failure and MUST NOT fall back to the
+local gate while the budget remains. Exhausting the budget while still
+pending is FR-038's case, not a failure of the head.
+*Acceptance:* `tests/gates` stubs a rollup that stays `IN_PROGRESS` for
+two polls and then resolves `SUCCESS`, with the poll interval
+shortened for the case to keep it offline and fast, and asserts no
+local gate ran and the round's result is the resolved one; a second
+case stubs a rollup that never resolves and asserts the local gate
+runs once `GSP_CI_GATE_WAIT` elapses, not before.
+
+**FR-037.** When FR-034's reduction resolves at least one rollup entry
+to a failing conclusion and none is still pending, `gates_ensure` MUST
+run `run_gates` locally against that head exactly as FR-030 already
+does when no CI answer exists, before the round may read the gate as
+failed. This is the owner's own condition and is not weakened by any
+budget, retry count or `GSP_GATE_TIMEOUT` value this document
+otherwise allows: a finished red CI run is never, on its own, read as
+the round's gate result — the failure may be transient or have a
+cause outside the code, a hosting incident or a billing or quota
+problem on the account, so the local run confirms it (issue #375
+requirement 4; issue #367 is one instance where CI was red for a
+reason outside the code while a local, full-clone run was right). The
+local run's own result governs `### result:`, pass or fail, never
+CI's; CI's conclusion and the failing count MUST also be written, as
+`### ci_result: fail (<conclusion>: <count>)`, beside FR-021's
+existing lines, so the log and the round both carry which of the two
+results it relied on. A log written this way satisfies FR-016's
+existing block assembly with no change to that requirement beyond the
+one FR-016 already states for `### source: ci`: `### result:` is still
+the one line it reads, and `### ci_result:` is additional.
+*Acceptance:* `tests/gates` stubs a rollup resolving one `FAILURE`
+conclusion and a `run_gates` stub that then exits 0, and asserts the
+log's `### result:` reads the local pass, `### ci_result:` reads
+`fail (FAILURE: 1)`, and both lines are present; a second case stubs
+the local run failing too and asserts `### result: fail` with both
+lines present, naming the same failing check once each.
+
+**FR-038.** `gates_ensure` MUST run `run_gates` locally for the review
+call site, exactly as FR-030 already does, whenever FR-034 to FR-037
+do not resolve to a usable CI answer:
+
+- the rollup FR-034 reads is empty or absent — no CI configured for
+  `$REPO`, or none has run for this pull request at all;
+- the budget FR-036 allows elapses while the rollup is still pending;
+- the `gh pr view` call itself fails — a non-zero exit, a timeout, or
+  unparseable JSON, exactly the cases `checks_gate` already folds into
+  `unknown` (ENS-GSP-CONT-001 FR-034) — or returns a `headRefOid`
+  FR-035 finds does not match; or
+- the pull request's base is not the repository's default branch —
+  `baseRefName`, from the same one `gh pr view` call FR-034 makes,
+  compared against `main`, which is the default branch for every
+  repository FR-003's table governs. CI tests the branch merged with
+  *its own base*, and for a stacked pull request that base is not
+  `main`; a green result there says nothing about whether the branch
+  merges cleanly against `main`, which is what every other case above
+  is answering (issue #375 requirement 8). This is the same local-run
+  path every other no-answer case above takes, not a fourth outcome
+  with acceptance text of its own.
+
+None of these four cases is a failure of the head; each reads exactly
+as "no CI answer" and proceeds to the local run FR-030 already
+describes, with the local run's own result the one `### result:` line
+records.
+*Acceptance:* `tests/gates` asserts the local gate runs, with no `gh`
+call result treated as a verdict, for: an empty `statusCheckRollup`; a
+`gh pr view` stub exiting non-zero; a `headRefOid` mismatch (shared
+with FR-035's case); and a pull request whose `baseRefName` is a
+branch other than `main`, stubbed independently of its
+`statusCheckRollup`'s own content — the base check runs before the
+rollup is read for any verdict, so a stacked PR with an all-`SUCCESS`
+rollup still takes this path.
+
+**FR-039.** The Skeptic receives the `gates` text the round
+established — CI's result or the local run's, whichever FR-034 to
+FR-038 produced — the same block FR-016 assembles and FR-031 already
+hands the fix round, and MUST NOT run `bash tests/run` or any other
+gate command to answer a question about the suite: the review round at
+the same head is the evidence for that, not a second one the Skeptic
+derives (issue #364). This document owns no change to
+`recipes/skeptic.yaml` or the `skeptic)` dispatch arm — both are
+ENS-GSP-SKEPTIC-001's — so the companion change that document needs is
+named here, not made here: a `gates` parameter on `recipes/skeptic.yaml`
+identical in shape to FR-015's, and the `skeptic)` arm passing it the
+same block its own call site's review or fix round already has for
+that head, exactly as FR-031 extended `recipes/pr-fix.yaml`. Until
+that companion change lands, nothing here changes what the Skeptic's
+own recipe says today, and issue #364's failure mode is unresolved on
+that side alone; what this requirement guarantees is that the
+information the companion change would read is no longer missing by
+the time a round reaches the Skeptic.
+*Acceptance:* `tests/gates` asserts that once `gates_ensure` returns
+for a round, `$CACHE/gates-review-pr<pr>.log` exists and carries a
+readable `### result:` line — the one fact a companion change to
+`recipes/skeptic.yaml` would read — and that no case in `tests/gates`
+invokes `recipes/skeptic.yaml` or the `skeptic)` arm, since this
+document makes no change to either.
+
+**FR-040.** `GSP_FORCE=1` MUST make `gates_ensure` skip FR-034 to
+FR-038 for the review call site and run `run_gates` locally for that
+round, exactly as if CI could not answer, regardless of what the
+rollup would have read. This reuses the one convention this corpus
+already has for spending an already-judged result again rather than
+adding a second, independent flag (§2): `GSP_FORCE=1` is "the one way
+to spend a second call on an ask already judged" for
+ENS-GSP-SKEPTIC-001's own ask mode (FR-037), and is named, by
+exclusion, in ENS-GSP-INDEP-001 FR-016's list of variables that MUST
+NOT restore an identical rung — two different lanes, the same one
+variable, each deciding for itself what "spend it again" means in its
+own scope. This document now adds its own meaning: spend the local
+gate again for one round, in place of a CI answer this unit would
+otherwise have accepted. It MUST NOT change FR-030's own behaviour for
+the fix call site, which never reads CI and so has nothing for
+`GSP_FORCE` to override here.
+*Acceptance:* `tests/gates` asserts that `GSP_FORCE=1` against a
+stubbed rollup of all `SUCCESS` conclusions still runs the local gate
+once for the review call site, and that the same variable, unset,
+against the same stub, runs it zero times; a second case asserts
+`GSP_FORCE=1` has no effect on the fix call site's own unconditional
+local run (FR-030, FR-031), which runs it exactly once either way.
+
+### 4.12 Implementing-PR hand-off
 
 Every obligation this document places on an implementing PR's body.
 Items 6 and 7 bind the PR that implements §4.1 to §4.8; the FR-030 row
 binds the PR that implements §4.10, layered on that same machinery;
-every other row binds the PR that implements §4.9, which is a later
-and separate PR.
+the two §4.11 rows bind the PR that implements §4.11, layered on that
+same `gates_ensure` machinery; every other row binds the PR that
+implements §4.9, which is a later and separate PR.
 
 | Requirement | PR-body evidence |
 |---|---|
@@ -1269,6 +1620,9 @@ and separate PR.
 | §4.9 FR-029 | The two `ok: N` figures, runner and local, reconciled. |
 | §4.9 FR-029 | The `tests/continuity` guard diff; that no FR moved. |
 | §4.10 FR-030 | The head it ran against; review/fix got identical `gates`. |
+| §4.11 FR-034 | One round where the head's gate came from CI, not local. |
+| §4.11 FR-037 | One round where a red CI run was confirmed locally. |
+| §4.11 (all) | No case already in `tests/gates` was loosened or removed. |
 
 ## 5. Non-goals
 
@@ -1333,6 +1687,24 @@ and separate PR.
 - Changing `recipes/pr-fix.yaml`'s own post-fix gate run (its method
   step 3). FR-031 hands the fixer the pre-fix result; that run verifies
   the fix itself, against a head that does not exist until it pushes.
+- Reading CI for the fix or implementation round, or running only the
+  suites a change touches. Issue #375 requirement 6 scopes this to the
+  review side alone; the first is FR-030's and FR-031's unchanged
+  local run, the second is a separate improvement the brief itself
+  excludes.
+- Amending `recipes/skeptic.yaml` or the `skeptic)` dispatch arm.
+  FR-039 names the companion change ENS-GSP-SKEPTIC-001 needs; this
+  unit makes none of it, the same way FR-022 named
+  ENS-GSP-ASBUILT-001's and ENS-GSP-CONT-001's own questions without
+  answering them (§0.1, eighth change).
+- A queueing-delay margin added on top of FR-036's 1800 s wait budget.
+  OD-GSP-GATES-001-007 names why: nothing in this corpus's evidence
+  measures GitHub Actions queueing on this account, so none is
+  assumed; a margin found necessary later is `GSP_CI_GATE_WAIT`'s
+  override, not a second number baked into the default.
+- A fourth outcome, with its own acceptance text, for a stacked pull
+  request's CI result. FR-038 folds it into the existing local-run
+  path instead (§4.11, issue #375 requirement 8).
 
 ## 6. Success metric
 
@@ -1375,12 +1747,23 @@ v1.0.5 adds a fourth, over §4.10:
    filter over `$GSP_CACHE/retro/ledger.tsv` §2 used, restricted to
    rows newer than the merge.
 
+v1.0.19 adds a fifth, over §4.11:
+
+5. **A majority of review rounds on a pushed, non-stacked head carry
+   `### source: ci` in their gate log, and no Skeptic run in the same
+   window starts `bash tests/run` or any other gate command**, for the
+   30 days after the implementing merge. Read as
+   `grep -l '### source: ci' $GSP_CACHE/gates-review-pr*.log` against
+   the same window's logs, and the Skeptic's own raw logs for a
+   gate-command line (issue #364's own evidence pattern), restricted
+   to rows newer than the merge.
+
 ## 7. Acceptance
 
 This specification is satisfied when:
 
-1. Every requirement in §4.1 to §4.8 and §4.10 has a case in a new
-   `tests/gates`, and every requirement in §4.9 has one in a new
+1. Every requirement in §4.1 to §4.8, §4.10 and §4.11 has a case in a
+   new `tests/gates` and every requirement in §4.9 has one in a new
    `tests/ci`, each sourced by `tests/run` the way `hardening` and
    `install` are, and each running offline with no pnpm, no network
    and no model call (FR-028).
@@ -1416,6 +1799,9 @@ This specification is satisfied when:
 14. The implementing PR's own gate run shows the base ref resolved
     (the fetch evidence FR-022 now requires), and, for any case that
     found a base ref still absent inside this workflow, that the case
-    failed naming the ref rather than skipped (§4.11).
+    failed naming the ref rather than skipped (§4.12).
+15. No case already passing in `tests/gates` or `tests/ci` is
+    loosened, skipped or removed by the implementing PR; its body says
+    so (§4.12).
 
-**History:** see specs/changes/, newest v1.0.17
+**History:** see specs/changes/, newest v1.0.20
