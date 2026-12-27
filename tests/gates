@@ -533,7 +533,8 @@ grep -q 'gates_blk=$(gates_block "$pr")' "$repo/bin/gsp" \
 # --- FR-017: --help documents every variable and the flag -------------
 h=$(gg "$G/c-fr017" "$G/t-fr017" --help 2>&1) || true
 for v in GSP_GATES GSP_GATES_TMP GSP_GATE_TIMEOUT GSP_GATES_ENV \
-         GSP_CLEAN_GATES_HOURS GSP_CI_GATE_WAIT --gates-tmp; do
+         GSP_CLEAN_GATES_HOURS GSP_CI_GATE_WAIT GSP_CI_GATE_POLL \
+         --gates-tmp; do
   grep -q -- "$v" <<<"$h" || fail "FR-017 --help never names $v"
 done
 ok

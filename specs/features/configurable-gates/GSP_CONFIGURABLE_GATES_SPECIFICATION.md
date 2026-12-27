@@ -16,8 +16,8 @@ per-repository default-budget table; `agabuza/goose-config` rises from
 OD-GSP-GATES-001-007 is now answered too, `proposed` on the same
 terms: FR-036's CI-pending wait budget defaults to 1800 s (30 minutes)
 for every repository (§4.11).
-**Version:** 1.0.20
-**Date:** 2026-12-26
+**Version:** 1.0.21
+**Date:** 2026-12-27
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
 approver. OD-GSP-GATES-001-005, -006 and -007 are the owner's own
@@ -892,14 +892,18 @@ states the result is from CI, and nowhere prints a vitest delta.
 
 **FR-017.** `gsp --help`'s env block (`bin/gsp:13030` onwards) MUST
 document `GSP_GATES`, `GSP_GATES_TMP`, `GSP_GATE_TIMEOUT`,
-`GSP_GATES_ENV`, `GSP_CLEAN_GATES_HOURS` and `GSP_CI_GATE_WAIT` with
-their defaults, and the `clean --gates-tmp` flag in the `clean` entry,
-in the form the block already uses for `GSP_GATES_LOG`
-(`bin/gsp:13100`). The root `README.md` is out of scope (§3); that it
-will therefore describe a gate list it no longer governs is a named
-gap, for the later unit ENS-GSP-CORPUS-001 §0.3 reserves.
+`GSP_GATES_ENV`, `GSP_CLEAN_GATES_HOURS`, `GSP_CI_GATE_WAIT` and
+`GSP_CI_GATE_POLL` with their defaults, and the `clean --gates-tmp`
+flag in the `clean` entry, in the form the block already uses for
+`GSP_GATES_LOG` (`bin/gsp:13100`). `GSP_CI_GATE_POLL` is FR-036's test
+seam, not a second knob on the wait budget, and MUST be documented as
+the seam it is; "every variable this unit adds" admits no exemption
+for a seam, exactly as it admits none for `GSP_GATES_TMP`. The root
+`README.md` is out of scope (§3); that it will therefore describe a
+gate list it no longer governs is a named gap, for the later unit
+ENS-GSP-CORPUS-001 §0.3 reserves.
 *Acceptance:* `tests/gates` asserts `gsp --help` output names each of the
-six variables and `--gates-tmp`.
+seven variables and `--gates-tmp`.
 
 ### 4.7 The three fixtures the problem statement names
 
@@ -1804,4 +1808,4 @@ This specification is satisfied when:
     loosened, skipped or removed by the implementing PR; its body says
     so (§4.12).
 
-**History:** see specs/changes/, newest v1.0.20
+**History:** see specs/changes/, newest v1.0.21
