@@ -404,6 +404,181 @@ GSP_GATES='echo x' gg "$c" "$t" gates "$G/src" prune >/dev/null 2>&1 \
 left=$(ls -A "$t" | grep -v '^g.LIVEXX' || true)
 [[ -z $left ]] || fail "FR-014 the run's own entry survived: $left"; ok
 
+# --- FR-041/FR-042/FR-043/FR-044: the `gsp-index-test.*` sweep trigger -
+# ENS-GSP-PROV-001 §4.6 (FR-024-FR-028) owns the sweep; this unit owns
+# the one call run_gates makes into it. Every case here therefore stubs
+# that entry point and asserts about the CALL, never about a removal -
+# and drives it with TMPDIR pointed at its own fixture directory, because
+# this suite's own work directory ($tmp, tests/run:77) is itself a
+# `gsp-index-test.*` directory under the real one (FR-044).
+SWEEP_REAL_TMP=${TMPDIR:-/tmp}
+SWEEP_STUB="$G/sweep-stub.py"
+cat > "$SWEEP_STUB" <<'SWEEPSTUB'
+#!/usr/bin/env python3
+"""tests/gates: a stand-in for `libexec/gsp-clean sweep --test-tmp`.
+
+ENS-GSP-GATES-001 FR-041 to FR-044. It sweeps nothing. It records the
+glob root it was handed (`$TMPDIR`, which is what ENS-GSP-PROV-001
+FR-024's own glob reads), how many `g.*` work dirs existed under the
+gates root at the moment it was called - zero proves it ran before
+FR-005's `mktemp -d` and after FR-014's prune - and its own argv, then
+exits the code the case asked for.
+"""
+import glob
+import os
+import sys
+
+argv = sys.argv[1:]
+root = ""
+if "--gates-root" in argv:
+    root = argv[argv.index("--gates-root") + 1]
+here = [p for p in glob.glob(os.path.join(root, "g.*"))
+        if not p.endswith(".pid")] if root else []
+with open(os.environ["GATES_SWEEP_RECORD"], "a") as fh:
+    fh.write("%s\t%d\t%s\n"
+             % (os.environ.get("TMPDIR", "/tmp"), len(here), " ".join(argv)))
+sys.exit(int(os.environ.get("GATES_SWEEP_RC", "0")))
+SWEEPSTUB
+
+# sweep_run <fixture-tmpdir> <stub-rc> <skip> <cache> <gates-tmp> <arg...>
+# One pinned `gsp` run with the sweep entry point stubbed. The exports
+# live in a subshell: an assignment prefixing a FUNCTION call persists in
+# bash, and a GSP_CLEAN_LIB left behind would stub the sweep for every
+# case after this one. <skip> empty means GSP_GATES_SKIP_SWEEP unset.
+sweep_run() {
+  local ft=$1 rc=$2 skip=$3 cache=$4 gt=$5; shift 5
+  ( export TMPDIR="$ft" GATES_SWEEP_RC="$rc" \
+      GATES_SWEEP_RECORD="$ft/record" GSP_CLEAN_LIB="$SWEEP_STUB"
+    if [[ -n $skip ]]; then export GSP_GATES_SKIP_SWEEP="$skip"
+    else unset GSP_GATES_SKIP_SWEEP; fi
+    gg "$cache" "$gt" "$@" )
+}
+
+# FR-041: called exactly once, after FR-014's prune and before FR-005's
+# `mktemp -d`. The seeded old dead-pid entry is the prune's own work: the
+# stub sees zero `g.*` under the root, which is true only between the two.
+c="$G/c-fr041"; t="$G/t-fr041"; ft="$G/ft-fr041"
+mkdir -p "$c" "$t" "$ft" "$t/g.DEADXX"
+printf '999999\n' > "$t/g.DEADXX.pid"
+touch -d '3 hours ago' "$t/g.DEADXX"
+GSP_GATES='echo swept' sweep_run "$ft" 0 "" "$c" "$t" gates "$G/src" sweep \
+  >"$c/out" 2>"$c/err" || { cat "$c/err" >&2; fail "FR-041 the run failed"; }
+[[ -r "$ft/record" ]] \
+  || fail "FR-041 the sweep entry point was never called"; ok
+[[ $(grep -c . "$ft/record") -eq 1 ]] \
+  || fail "FR-041 the sweep was called $(grep -c . "$ft/record") times, not once:
+$(cat "$ft/record")"; ok
+grep -q -- '--test-tmp' "$ft/record" \
+  || fail "FR-041 the call does not select the --test-tmp class:
+$(cat "$ft/record")"; ok
+grep -q -- 'sweep --test-tmp' "$ft/record" \
+  || fail "FR-041 the call is not the 'sweep' subcommand:
+$(cat "$ft/record")"; ok
+[[ $(cut -f2 "$ft/record") == 0 ]] \
+  || fail "FR-041 the sweep ran after the work dir existed, not before it:
+$(cat "$ft/record")"; ok
+[[ -e "$t/g.DEADXX" ]] \
+  && fail "FR-041 the sweep ran before FR-014's prune, not after it"; ok
+grep -q 'sweep --test-tmp' "$repo/bin/gsp" \
+  || fail "FR-041 bin/gsp does not reach the --test-tmp entry point"; ok
+grep -qE "(find|rm -rf|kill -0)[^#]*gsp-index-test" "$repo/bin/gsp" \
+  && fail "FR-041 run_gates duplicates the sweep's own logic inline"; ok
+# ... and `baseline`'s own work directory (FR-008) is unchanged by it.
+c="$G/c-fr041b"; t="$G/t-fr041b"; ft="$G/ft-fr041b"
+mkdir -p "$c" "$t" "$ft"
+GSP_GATES='echo bl' GSP_BASELINE_REF=HEAD \
+  sweep_run "$ft" 0 "" "$c" "$t" baseline >/dev/null 2>&1 \
+  || fail "FR-041 the baseline run failed"
+[[ $(grep -c . "$ft/record" 2>/dev/null || echo 0) -eq 1 ]] \
+  || fail "FR-041 baseline's extraction dir triggered a second sweep:
+$(cat "$ft/record" 2>/dev/null)"; ok
+
+# ... and a sweep with nothing to report adds no line to the gate's log.
+c="$G/c-fr041c"; t="$G/t-fr041c"; ft="$G/ft-fr041c"
+mkdir -p "$c" "$t" "$ft"
+GSP_GATES='echo quiet' sweep_run "$ft" 0 "" "$c" "$t" gates "$G/src" quiet \
+  >/dev/null 2>&1 || fail "FR-041 the quiet run failed"
+c2="$G/c-fr041d"; t2="$G/t-fr041d"; ft2="$G/ft-fr041d"
+mkdir -p "$c2" "$t2" "$ft2"
+GSP_GATES='echo quiet' sweep_run "$ft2" 0 1 "$c2" "$t2" gates "$G/src" quiet \
+  >/dev/null 2>&1 || fail "FR-041 the skipped-sweep run failed"
+# `### date:` is the one line that cannot match between two runs.
+diff <(grep -v '^### date: ' "$c/gates-quiet.log") \
+     <(grep -v '^### date: ' "$c2/gates-quiet.log") >"$G/fr041.diff" 2>&1 \
+  || fail "FR-041 a no-op sweep changed the gate's own log:
+$(cat "$G/fr041.diff")"; ok
+
+# FR-042: a non-zero sweep is the TRIGGER failing, never the gate.
+c="$G/c-fr042"; t="$G/t-fr042"; ft="$G/ft-fr042"
+mkdir -p "$c" "$t" "$ft"
+GSP_GATES='echo ran' sweep_run "$ft" 3 "" "$c" "$t" gates "$G/src" swfail \
+  >"$c/out" 2>"$c/err" \
+  || { cat "$c/err" >&2; fail "FR-042 a failing sweep aborted run_gates"; }
+grep -qx -- '--- echo ran ---' "$c/gates-swfail.log" \
+  || fail "FR-042 the gate list did not run after the sweep failed:
+$(cat "$c/gates-swfail.log")"; ok
+grep -qx 'ran' "$c/gates-swfail.log" \
+  || fail "FR-042 the work dir never carried the gate's own output"; ok
+grep -q 'GATE FAILED' "$c/gates-swfail.log" \
+  && fail "FR-042 the sweep's failure was recorded as a gate failure"; ok
+[[ $(grep -c 'gsp-index-test\.\* sweep' "$c/err") -eq 1 ]] \
+  || fail "FR-042 the failure is not named in exactly one line:
+$(cat "$c/err")"; ok
+grep -q 'gsp-index-test\.\* sweep exited 3' "$c/err" \
+  || fail "FR-042 the one line does not name the failure:
+$(grep 'sweep' "$c/err")"; ok
+
+# FR-043: GSP_GATES_SKIP_SWEEP=1 skips the call, and nothing else.
+c="$G/c-fr043"; t="$G/t-fr043"; ft="$G/ft-fr043"
+mkdir -p "$c" "$t" "$ft"
+GSP_GATES='echo skip' sweep_run "$ft" 0 1 "$c" "$t" gates "$G/src" skipped \
+  >/dev/null 2>&1 || fail "FR-043 the skipped run failed"
+[[ -e "$ft/record" ]] \
+  && fail "FR-043 GSP_GATES_SKIP_SWEEP=1 still called the sweep:
+$(cat "$ft/record")"; ok
+grep -qx -- '--- echo skip ---' "$c/gates-skipped.log" \
+  || fail "FR-043 skipping the sweep stopped the gate list too"; ok
+# ... and the same stub, with the variable unset, records exactly one.
+c="$G/c-fr043b"; t="$G/t-fr043b"; ft="$G/ft-fr043b"
+mkdir -p "$c" "$t" "$ft"
+GSP_GATES='echo skip' sweep_run "$ft" 0 "" "$c" "$t" gates "$G/src" unset \
+  >/dev/null 2>&1 || fail "FR-043 the unset run failed"
+[[ $(grep -c . "$ft/record" 2>/dev/null || echo 0) -eq 1 ]] \
+  || fail "FR-043 unset, the trigger ran $(grep -c . "$ft/record" \
+       2>/dev/null || echo 0) times, not once"; ok
+# ... and any other value runs it exactly as FR-041 states.
+c="$G/c-fr043c"; t="$G/t-fr043c"; ft="$G/ft-fr043c"
+mkdir -p "$c" "$t" "$ft"
+GSP_GATES='echo skip' sweep_run "$ft" 0 0 "$c" "$t" gates "$G/src" zero \
+  >/dev/null 2>&1 || fail "FR-043 the GSP_GATES_SKIP_SWEEP=0 run failed"
+[[ $(grep -c . "$ft/record" 2>/dev/null || echo 0) -eq 1 ]] \
+  || fail "FR-043 GSP_GATES_SKIP_SWEEP=0 did not run the trigger"; ok
+
+# FR-044: every call this suite made resolved its glob root inside that
+# case's own fixture directory - never the suite's inherited TMPDIR, and
+# never /tmp. Asserted over every record file the cases above wrote, so a
+# case added later that forgets its fixture TMPDIR is caught here.
+swn=0
+for _rec in "$G"/ft-fr04*/record; do
+  [[ -r $_rec ]] || continue
+  while IFS=$'\t' read -r _root _n _argv; do
+    [[ -n $_root ]] || continue
+    swn=$((swn+1))
+    [[ $_root == "$G"/ft-fr04* ]] \
+      || fail "FR-044 a sweep ran against '$_root', not a fixture TMPDIR"
+    [[ $_root == "$SWEEP_REAL_TMP" ]] \
+      && fail "FR-044 a sweep ran against the suite's own TMPDIR '$_root'"
+    [[ $_root == /tmp ]] && fail "FR-044 a sweep ran against /tmp"
+  done < "$_rec"
+done; unset _rec _root _n _argv
+[[ $swn -ge 4 ]] \
+  || fail "FR-044 only $swn sweep calls were recorded; the cases above
+     make at least four, so the assertion is not reaching them"; ok
+# ... and the suite as a whole never leaves the trigger on for a case
+# that is not one of these: tests/run turns it off for every suite.
+grep -q '^export GSP_GATES_SKIP_SWEEP=1$' "$repo/tests/run" \
+  || fail "FR-044 tests/run does not turn the trigger off for the suite"; ok
+
 # --- FR-015: the recipe takes `gates` and names no pnpm ---------------
 PRR="$repo/recipes/pr-review.yaml"
 python3 -c 'import sys,yaml; yaml.safe_load(open(sys.argv[1]))' "$PRR" \
@@ -533,7 +708,7 @@ grep -q 'gates_blk=$(gates_block "$pr")' "$repo/bin/gsp" \
 # --- FR-017: --help documents every variable and the flag -------------
 h=$(gg "$G/c-fr017" "$G/t-fr017" --help 2>&1) || true
 for v in GSP_GATES GSP_GATES_TMP GSP_GATE_TIMEOUT GSP_GATES_ENV \
-         GSP_CLEAN_GATES_HOURS --gates-tmp; do
+         GSP_CLEAN_GATES_HOURS GSP_GATES_SKIP_SWEEP --gates-tmp; do
   grep -q -- "$v" <<<"$h" || fail "FR-017 --help never names $v"
 done
 ok
