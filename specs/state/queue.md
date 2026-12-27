@@ -14,4 +14,3 @@
 | #388 | feat(gates): ENS-GSP-GATES-001 FR-041–FR-044 — run_gates triggers PROV-001's test-tmp sweep (#369) | feat/gsp-configurable-gates-pr384 |
 | #389 | spec(cont): ENS-GSP-CONT-001 v1.0.29 — delayed re-run after a transient outage | spec/delayed-rerun-after-transient-outage |
 | #390 | Implement ENS-GSP-SKEPTIC-001 FR-045/FR-046/FR-047: the gate the Skeptic does not run (#364) | feat/gsp-skeptic-lane-pr387 |
-| #391 | impl(prov): ENS-GSP-PROV-001 — gsp clean --test-tmp (carries #374 to main) | feat/gsp-provenance-cache-janitor-pr370 |
