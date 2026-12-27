@@ -3345,49 +3345,9 @@ done; unset _f; ok
 # not fetched lately - then fails this case over
 # `specs/features/spec-quality/`, a file this PR does not touch.
 #
-# Resolution order: what CI states the base is, then an explicit
-# override, then this branch's MERGE BASE with the default branch - the
-# commit it was cut from - and, where no default branch resolves at
-# all, the closest remote-tracking ref that is itself a fork point of
-# HEAD. Its own branch's ref is never the answer, attached or
-# detached alike, and neither is a ref at HEAD nor a merge base at
-# HEAD: either would make the comparison vacuous rather than wrong.
-#
-# Issue #376, and why the merge base rather than a literal ancestor:
-# the search below took its candidates from
-# `for-each-ref --merged HEAD`, so the default branch dropped out of
-# them the moment it gained a commit past the fork point - and on a
-# detached HEAD the branch's own name dropped out of the exclusion too,
-# leaving its own remote ref the closest candidate. In a review
-# worktree with an advanced `origin/main` that resolved to a stale base
-# or to none at all, failing FR-031's own acceptance and FR-043's "no
-# new GSP_* name" check, which reads this same base, while the hosted
-# gate passed on the very same head. FR-031 states the base as the
-# merge base whether or not the default branch has advanced and whether
-# or not HEAD is detached; this is how the base is found, never what is
-# checked against it, and no assertion below is weakened by it.
-#
-# A detached HEAD still has a branch name where the hosted gate sets
-# it: a `pull_request` run of .github/workflows/gate.yml exports
-# GITHUB_HEAD_REF, so the exclusion an attached HEAD gets from
-# `rev-parse --abbrev-ref` is read from there instead and the branch's
-# own remote-tracking ref is skipped either way (FR-031).
-#
-# What this function prints IS the base commit, which is why the
-# default-branch rung prints a merge base and the last rung prints a
-# ref: that ref need not be the fork point, while a bare ref named as
-# the base must be it, or the `git show "$SKBASE:bin/gsp"` below reads
-# a tree that is not the base's.
-#
-# Where none resolves the comparison is against the working tree, which
-# still catches an uncommitted edit - and that is not a hypothetical
-# shallow clone, it is the push-to-main run of
-# .github/workflows/gate.yml, where HEAD IS main and the only candidate
-# is the branch's own ref. A `pull_request` run of it checks
-# `refs/remotes/pull/N/merge` out detached, so `origin/$GITHUB_BASE_REF`
-# does not exist; the step after that checkout fetches `origin/main`
-# for the suite's base-comparing checks, and that is what the
-# default-branch rung resolves there.
+# The resolution order, the merge base it answers with and the
+# exclusion of the branch's own ref are FR-031's. Where none resolves,
+# the comparison is against the working tree.
 #
 # Round 3 F1: that shape used to abort the whole gate. The resolution
 # below was a pipeline whose `while` body ended on
@@ -3408,7 +3368,7 @@ done; unset _f; ok
 # surviving `sort` is read to EOF by `awk` rather than closed early by
 # `head`.
 skbase() {   # skbase <repo> -> a rev that IS the base commit, or nothing
-  local r=$1 b here def ref head mb n cand=""
+  local r=$1 b here def ref head mb n cand="" seen=" "
   for b in "${GITHUB_BASE_REF:+origin/$GITHUB_BASE_REF}" \
            "${GSP_SKEPTIC_TEST_BASE:-}"; do
     [[ -n $b ]] || continue
@@ -3417,21 +3377,19 @@ skbase() {   # skbase <repo> -> a rev that IS the base commit, or nothing
     fi
   done
   here=$(git -C "$r" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-  # A detached HEAD - the runner's checkout - reports the literal
-  # "HEAD", which is no branch name; GITHUB_HEAD_REF is where the
-  # hosted gate still names the branch, and the exclusion is read from
-  # there rather than dropped (FR-031).
+  # A detached HEAD reports the literal "HEAD", which is no branch name;
+  # the hosted gate still names the branch in GITHUB_HEAD_REF, so the
+  # exclusion is read from there rather than dropped (FR-031).
   if [[ $here == HEAD ]]; then here=${GITHUB_HEAD_REF:-}; fi
   head=$(git -C "$r" rev-parse HEAD 2>/dev/null || true)
-  # The default branch, under the three names a clone carries it by:
-  # `origin/HEAD`'s target where that alias was ever set, then the two
-  # literal names. The merge base with it is the answer whether or not
-  # it has advanced past that commit, so the SHA is printed rather than
-  # the ref - the ref is only where the search starts.
+  # The default branch, under the three names a clone carries it by,
+  # deduplicated: `origin/HEAD`'s target is usually a literal name too.
+  # The merge base with it is printed, not the ref itself (FR-031).
   for def in "$(git -C "$r" symbolic-ref --quiet --short \
                   refs/remotes/origin/HEAD 2>/dev/null || true)" \
              origin/main origin/master; do
-    if [[ -z $def ]]; then continue; fi
+    if [[ -z $def || $seen == *" $def "* ]]; then continue; fi
+    seen+="$def "
     if [[ -n $here && $def == */$here ]]; then continue; fi
     mb=$(git -C "$r" merge-base "$def" HEAD 2>/dev/null || true)
     if [[ -z $mb || $mb == "$head" ]]; then continue; fi
@@ -3496,25 +3454,16 @@ _skgot=$(GITHUB_BASE_REF="" GSP_SKEPTIC_TEST_BASE=origin/c1 skbase "$_SKB")
   || fail "FR-031 GSP_SKEPTIC_TEST_BASE resolved '$_skgot', not origin/c1"
 ok
 unset _SKB _skrc _skgot _skb_c1 _skb_c2 _skb_c3
-# Issue #376's own two shapes, which no fixture above has: the default
-# branch ADVANCED past the fork point, and the same checkout DETACHED.
-# `skadv` is a review worktree's shape - `origin/main` has gained two
-# commits since this branch was cut, and the branch's own remote ref is
-# one unpushed commit behind HEAD, so that ref IS a literal ancestor
-# and was the closest candidate. Both halves of the regression are
-# here: attached, the advanced default branch dropped out of the
-# `--merged HEAD` candidates and the branch's own ref was the only one
-# left to skip, so NO base resolved at all; detached, the branch's own
-# name was not read anywhere, so its own ref was chosen - a base one
-# commit short of HEAD, reporting none of the commits this branch made.
+# `skadv`: the default branch advanced two commits past the fork point,
+# with the branch's own remote ref one commit behind HEAD - attached,
+# then detached. FR-031 names the merge base as the base in both.
 _SKA="$SK/fix/skadv"; mkdir -p "$_SKA"
 git -C "$_SKA" init -q
 git -C "$_SKA" commit -q --allow-empty -m m1
 _ska_fork=$(git -C "$_SKA" rev-parse HEAD)
-# The default branch's own line, past the fork. Built on a local branch
-# of any name and pointed at by `refs/remotes/origin/main`: what the
-# resolution reads is the remote-tracking ref, and the fixture must not
-# depend on what `git init` called the branch it started on.
+# The default branch's own line, past the fork: a local branch of any
+# name, pointed at by `refs/remotes/origin/main`, because what the
+# resolution reads is the remote-tracking ref (FR-031).
 git -C "$_SKA" checkout -q -b advanced
 git -C "$_SKA" commit -q --allow-empty -m m2
 git -C "$_SKA" commit -q --allow-empty -m m3
@@ -3560,10 +3509,9 @@ detached HEAD, not the merge base $_ska_fork"; ok
 [[ $_skrev != "$_ska_f1" ]] \
   || fail "FR-031 base resolution chose the branch's own remote-tracking
 ref on a detached HEAD"; ok
-# And the exclusion is the branch name's, not the default branch's
-# doing: with no default branch in the repository at all the search
-# falls to the closest fork point, where the branch's own ref is the
-# closest one there is - and is still not the base, detached.
+# With no default branch at all the search falls to the closest fork
+# point, where the branch's own ref is the closest there is - and is
+# still not the base, detached (FR-031).
 git -C "$_SKA" update-ref refs/remotes/origin/other "$_ska_fork"
 git -C "$_SKA" update-ref -d refs/remotes/origin/main
 _skgot=$(GITHUB_BASE_REF="" GSP_SKEPTIC_TEST_BASE="" \
