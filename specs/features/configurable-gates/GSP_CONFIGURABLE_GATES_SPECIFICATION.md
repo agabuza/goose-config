@@ -16,7 +16,7 @@ per-repository default-budget table; `agabuza/goose-config` rises from
 OD-GSP-GATES-001-007 is now answered too, `proposed` on the same
 terms: FR-036's CI-pending wait budget defaults to 1800 s (30 minutes)
 for every repository (§4.11).
-**Version:** 1.0.21
+**Version:** 1.0.22
 **Date:** 2026-12-27
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
@@ -176,8 +176,9 @@ A tenth change, FR-041 to FR-044 (§4.4), arrived in v1.0.21 from issue
 change's evidence names (§2) also fills `${TMPDIR:-/tmp}` with
 `tests/run`'s own `gsp-index-test.*` directories, measured there at
 92 percent or more of that filesystem's inodes six times in about
-twelve hours, with up to five lanes running gates at once (§2, issue
-#369). ENS-GSP-PROV-001's own open amendment already gives `gsp clean`
+twelve hours (§2, issue #369); up to five lanes running gates at once
+is issue #375's own measurement (§2), not issue #369's.
+ENS-GSP-PROV-001's own open amendment already gives `gsp clean`
 a stated sweep for exactly that pattern (§4.6, FR-024-FR-028), but
 runs it only when an operator runs `gsp clean`; nothing calls it on an
 unattended run. `run_gates` now makes that one call itself, before
@@ -1904,4 +1905,4 @@ This specification is satisfied when:
     loosened, skipped or removed by the implementing PR; its body says
     so (§4.12).
 
-**History:** see specs/changes/, newest v1.0.21
+**History:** see specs/changes/, newest v1.0.22
