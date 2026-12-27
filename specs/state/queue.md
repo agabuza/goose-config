@@ -6,7 +6,6 @@
 | #259 | fix(gsp): storefront checkout and review worktrees default to the Linux filesystem | fix/storefront-linux-filesystem-paths |
 | #304 | Adopt ENS-GSP-PUB-001 (v1.0.1): ADOPT and OD-002..007 accepted | spec/public-hygiene-adoption |
 | #327 | fix(gsp): keep a finished review's verdict when goose prints to stderr | fix/verdict-post-condition-clean-stdout |
-| #366 | Implement ENS-GSP-SKEPTIC-001 FR-034: the fix brief carries every surviving point (#350) | feat/gsp-skeptic-lane-pr359 |
 | #380 | feat(gsp): ENS-GSP-CORPUS-001 FR-012 — gsp build-pr takes --spec <id> (#363) | feat/gsp-corpus-layout-pr363 |
 | #381 | Implement ENS-GSP-CONT-001 FR-034: checks_of classifies a legacy commit status, checks_gate is one call into it (#336) | feat/gsp-review-loop-continuity-pr373 |
 | #385 | Amend ENS-GSP-OBS-001 FR-015/FR-016: checks_of classifies a legacy commit status | spec/checks-of-classifies-commit-status |
