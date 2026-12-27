@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.32
+**Version:** 1.0.33
 
 ## 0. Decisions
 
@@ -1730,15 +1730,19 @@ immediate retries are exhausted and the round would resolve NOT_RUN
 and makes one further whole attempt of the same round — the same round
 number, the same case file, the same findings file, captured in a
 `$raw` of its own: by the time the hook is reached `$raw` has already
-been renamed to `pr<pr>-round<r>.failed.log` (bin/gsp:9826, 10513),
-and `notrun_loop` truncates its capture at the head of every
-invocation (bin/gsp:4858), so each delayed attempt keeps its own
-trace under a per-attempt name and none overwrites the one before —
-instead of taking FR-025's code-5 exit. This repeats, FR-039's own growing delay
-apart each time, until an attempt resolves VERDICT (the round proceeds
-from there exactly as today), the class stops being eligible (FR-037),
-`GSP_NOTRUN_DELAY_RETRIES` attempts have been spent, or FR-039's total
-budget runs out — whichever comes first. Default 0 means a bare
+been renamed to `pr<pr>-round<r>.failed.log` (bin/gsp:9826, 10513), a
+path keyed by pr and round only (bin/gsp:9625), not by attempt, and
+`notrun_loop` truncates `$raw` at the head of every invocation
+(bin/gsp:4858) — so the hook this amendment adds must itself copy
+that file to an attempt-numbered path, e.g.
+`pr<pr>-round<r>.attempt<n>.failed.log`, immediately after each
+exhaustion and before the next delayed attempt starts, or each
+attempt's trace overwrites the one before — instead of taking
+FR-025's code-5 exit. This repeats, FR-039's own growing delay apart
+each time, until an attempt resolves VERDICT (the round proceeds
+from there exactly as today), the class stops being eligible
+(FR-037), `GSP_NOTRUN_DELAY_RETRIES` attempts have been spent, or
+FR-039's total budget runs out — whichever comes first. Default 0 means a bare
 `review`/`fix` invocation, and every `loop`/`specloop`/`build`
 invocation that does not export the variable, behaves exactly as today
 (§2's own evidence: "Re-run the same command when the upstream
@@ -1796,13 +1800,13 @@ is excluded regardless of `GSP_WAIT_MAX`: FR-022 already gives it its
 own wait, through `wait_for_provider` and (once ENS-GSP-QUOTA-001
 ships) a platform-stated reset, and this section adds no second,
 competing wait for the one class that already has one (§3).
-*Acceptance:* four fixtures, one per excluded class (`auth`, `fail`, a
-`context`-classed exhaustion already retried once by FR-022, and a
-`quota`-classed exhaustion with `GSP_WAIT_MAX=0`), each with
-`GSP_NOTRUN_DELAY_RETRIES=3` set: assert none takes FR-035's delayed
-path — each resolves NOT_RUN or exits exactly as it does on `main`
-today, with no sleep taken and no `notrun-delay` row FR-038 would
-otherwise write. A fifth fixture asserts a `transient`-classed
+*Acceptance:* five fixtures, one per excluded class (`auth`, `fail`,
+`local`, a `context`-classed exhaustion already retried once by
+FR-022, and a `quota`-classed exhaustion with `GSP_WAIT_MAX=0`), each
+with `GSP_NOTRUN_DELAY_RETRIES=3` set: assert none takes FR-035's
+delayed path — each resolves NOT_RUN or exits exactly as it does on
+`main` today, with no sleep taken and no `notrun-delay` row FR-038
+would otherwise write. A sixth fixture asserts a `transient`-classed
 exhaustion (the `connection closed` phrase) takes the delayed path
 identically to a `timeout`-classed one.
 
@@ -2193,4 +2197,4 @@ This specification is satisfied when:
     NOT_RUN and exits code 5 rather than taking a truncated wait
     (FR-039).
 
-**History:** see specs/changes/, newest v1.0.32
+**History:** see specs/changes/, newest v1.0.33
